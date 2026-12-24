@@ -209,14 +209,14 @@ export async function pictureEditSession() {
 
 // camapp 1 (the other bodies' default; on E143 by the option): S-RELSEQ's release, REC_IMAGE's stand-in and S-PLAYVIEW:
 // the file is 1600 x 1200, and PLAY's IMG1 is that frame between black bars, not the live view's 3:2 (the control), with
-// Image Aspect at 16:9 by then where the live view follows it: its area is the live view's again after PLAY
+// Image Aspect at 16:9 by then: the picture has the whole display, and its area is the live view's again after PLAY
 export async function standinViewSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
-  const { areaFns } = await import('../src/lab/lvarea.mjs'), { BOARD } = await import('../src/fw/board.mjs');
+  const { areaFns } = await import('../src/lab/lvarea.mjs');
   const { MODEL, pl, s, ca, idle, run, press, shot } = await open({ device: 'tft', camapp: '1' });
   try {
     idle(1500);
@@ -225,8 +225,8 @@ export async function standinViewSession() {
     const im = ca.images.at(-1), view = ca.views.get(im?.release), st = s.storage, v = openVolume((lba, n) => st.card.read(lba, n));
     const d = decodeJpeg(v.data(v.find(im.file.path.slice(3).replaceAll('\\', '/')))), e = view ? lumaError(d, s.picture_frame(view)) : Infinity;
     ok(d.width === 1600 && d.height === 1200 && e < NEAR && pl.stand_ins_in_use().includes('H-PICSIZE'), `${MODEL} camapp 1: the file ${d.width} x ${d.height}, the luma error against its scene ${e.toFixed(2)}`);
-    const area = () => JSON.stringify([s.lv.geometry.size, s.lv.geometry.at]), follows = areaFns(s.lab.image) !== undefined;
-    if (follows) { s.set(IMAGE_ASPECT, WIDE); idle(300); }
+    const area = () => JSON.stringify([s.lv.geometry.size, s.lv.geometry.at]);
+    s.set(areaFns(s.lab.image).aspect, WIDE); idle(300);
     const live = area();
     press('play', 1500);
     const held = area(), [W, H, words] = s.frame();                                   // with the few OSD pixels of the simple view
@@ -242,7 +242,7 @@ export async function standinViewSession() {
     const own = near(s.picture_frame(view, im.size)), wide = near(s.picture_frame(view, [1620, 1080]));
     ok(own < 2 * NEAR && wide > FAR * own, `${MODEL} camapp 1: PLAY (${s.status().gui_name}, ${W} x ${H}): the luma error against the file's frame between bars ${own.toFixed(2)}, against the live view's frame ${wide.toFixed(2)}`);
     press('play', 1500);
-    ok(held === (BOARD.vsc.kind === 3 ? live : JSON.stringify(s.lab.panel_fit('tft', im.size))) && (!follows || held !== live) && area() === live && s.playview_hold === false, `${MODEL} camapp 1: the live view's area ${live}, PLAY's ${held}, afterwards ${area()}`);
+    ok(held === JSON.stringify(s.lab.panel_fit('tft', im.size, s.lv.geometry.pixel)) && held !== live && area() === live && s.playview_hold === false, `${MODEL} camapp 1: the live view's area ${live}, PLAY's ${held}, afterwards ${area()}`);
   } catch (e) { bad.push(`${MODEL} camapp 1: ${e.message.slice(0, 800)}`); }
   finally { pl.close_session(); }
   return { checks, bad };

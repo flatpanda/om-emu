@@ -17,6 +17,11 @@
 //
 // The source: S-SCENE's frame is the whole 4:3 sensor (SENSOR_FRAME) and the request crops the aspect ratio out of its
 // middle, as the camera's aspect ratios crop its sensor (I).
+//
+// All 19 bodies hold these functions, eleven of them the view getter in an older form (facts.mjs liveArea). The
+// rectangle is in panel pixels, which are not square on E145 (1440 x 480) and on E129 and E132 (960 x 480): the view
+// getter also gives the shape of the view, 3:2 there (X), and the fit reckons with it (1:1 is 960 x 480 and 640 x 480,
+// X). lvArea's `pixel` is the width of a pixel by its height from the two (docs/hle-gaps/4.2.md 4.2.13)
 import { liveArea } from '../fw/facts.mjs';
 import { FirmwareError, runtime } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
@@ -30,7 +35,7 @@ const AT = { aspect: 260, component: 280, object: 288, vtable: 292, kind: 320, a
 const LIVE_KIND = 17;                       // CapHis's word 0x62b07cb8 for the live view (0x50bb60ac)
 
 const rules = new WeakMap(), scratch = new WeakMap();
-// the body's functions (facts.mjs liveArea), undefined on one without that EVF style; read once per block
+// the body's functions (facts.mjs liveArea), undefined for an image without them; read once per block
 export function areaFns(img) { if (!rules.has(img)) rules.set(img, liveArea(img)); return rules.get(img); }
 
 // the largest part of the sensor's frame with the ratio of w x h, in its middle: [[x, y], [width, height]], all even
@@ -68,9 +73,13 @@ export function areaOn({ size }, panel) {
   return { size: fit, at: [((panel[0] - fit[0]) >>> 1) & ~1, (panel[1] - fit[1]) >>> 1] };
 }
 
-// The live view's rectangle on the display the application has open: {size: [w, h], at: [x, y], view: [w, h], aspect,
-// style}; null on a body without the rule. device: the lab's, 'tft' or 'evf' (the firmware's property names the same one after
-// a switch, play.mjs)
+// The width of a panel pixel by its height, for a view of w x h pixels with the shape rw:rh; 1 where they agree to 1 %
+// (record 4 of the older bodies' EVF style is 1009 x 673 with the shape 3:2, X: whole pixels)
+export function pixelShape([w, h], [rw, rh]) { const p = (rw * h) / (rh * w); return Math.abs(p - 1) < 0.01 ? 1 : p; }
+
+// The live view's rectangle on the display the application has open: {size: [w, h], at: [x, y], view: [w, h], pixel,
+// aspect, style}; null on an image without the rule. device: the lab's, 'tft' or 'evf' (the firmware's property names
+// the same one after a switch, play.mjs)
 export function lvArea(lab, device) {
   const f = areaFns(lab.image);
   if (f === undefined) return null;
@@ -86,7 +95,7 @@ export function lvArea(lab, device) {
   block.set(pack('<I', LIVE_KIND), AT.kind);
   lab.sim.write(at, block);
   lab.calls(f.view, { a0: at + AT.object, d0: 1, a1: at + AT.out, d1: at + AT.ratio }, undefined, undefined, LIMIT);
-  const pair = () => [lab.sim.u32(at + AT.out), lab.sim.u32(at + AT.out + 4)], view = pair();
+  const pair = (a = AT.out) => [lab.sim.u32(at + a), lab.sim.u32(at + a + 4)], view = pair(), ratio = pair(AT.ratio);
   lab.call(f.fit, { a0: at, d0: at + AT.kind, d1: at + AT.area, a1: at + AT.out }, null, null, LIMIT);
   const size = pair(), org = [((view[0] - size[0]) >>> 1) & ~1, (view[1] - size[1]) >>> 1];
   const style = device === 'evf' && lab.call(f.style, null, null, null, LIMIT).d0 === 1;
@@ -95,5 +104,6 @@ export function lvArea(lab, device) {
     org[0] += u16(at + AT.corners); org[1] += u16(at + AT.corners + 2);
   }
   if (!(size[0] > 0 && size[1] > 0 && size[0] <= view[0] && size[1] <= view[1])) throw new FirmwareError(`H-REQ: the live view's area ${size} is not in its view ${view}`);
-  return { size, at: org, view, aspect, style };
+  if (!(ratio[0] > 0 && ratio[1] > 0)) throw new FirmwareError(`H-REQ: the view getter gives the shape ${ratio}`);
+  return { size, at: org, view, pixel: pixelShape(view, ratio), aspect, style };
 }

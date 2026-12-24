@@ -4643,20 +4643,20 @@ export class PlaySession extends N.NavSession {
     this.scene.frame_no += 1;
     return SC.renderFrame(sc, src[0], src[1], t_s, this.scene.frame_no, undefined, into);
   }
-  // The size of S-SCENE's live-view frame: the whole 4:3 sensor where the firmware's own area places it (lvarea.mjs), else
-  // the lab's 3:2 frame (LV_SCALED: a body without that rule, or the mutant lv-scaled)
+  // The size of S-SCENE's live-view frame: the whole 4:3 sensor, which the firmware's own area places (lvarea.mjs);
+  // under the mutant lv-scaled the lab's 3:2 frame (LV_SCALED)
   lv_frame() { return this.lv_native() ? LV.SENSOR_FRAME : D.LV_SCALED[this.device][0]; }
   lv_native() { return this.opts.mutant !== 'lv-scaled' && LV.areaFns(this.lab.image) !== undefined; }
   // H-REQ's geometry on the lab's device now: the frame, the crop of it shown ([x, y], [w, h]) and the rectangle of the
-  // display it fills ([w, h], [x, y])
+  // display it fills ([w, h], [x, y]); pixel where the panel's are not square (lvarea.mjs pixelShape)
   lv_geometry() {
     const frame = this.lv_frame();
     let area = this.lv_native() ? this.hist_area(D.DEVICE[this.device].mask) : null;
     if (area === null && this.lv_native()) area = LV.lvArea(this.lab, this.device);
     if (area !== null && !area.asked && this.hdmi_view?.open()) area = LV.areaOn(area, MODEL_INFO.panels[this.device]);   // (the area is the HDMI output's)
     if (area === null) { const [src, size, at] = this.lab.lv_scaled(this.device); return { frame, crop: [0, 0], src, size, at }; }
-    const [crop, src] = LV.sensorCrop(area.size, frame);
-    return { frame, crop, src, size: area.size, at: area.at };
+    const { size, at, pixel = 1 } = area, [crop, src] = LV.sensorCrop([size[0] * pixel, size[1]], frame);
+    return { frame, crop, src, size, at, ...(pixel !== 1 && { pixel }) };
   }
   // The live view's step and its time (s): a moving scene is rendered once per 1/15 s of lab time, at the step's
   // start (so the subjects of subject.mjs are where the shown frame has them); a still one at step 0, now.
@@ -4675,7 +4675,7 @@ export class PlaySession extends N.NavSession {
     if (sc === null || !sc.liveview || lv === null) return;
     // S-K3IMG: a GUI redraw takes IMG1 off on kind 3 (DMA7 bit 0x20); the lab's attach again, outside a device event
     if (D.K3 && !in_event && lv.device === this.device && this.opts.mutant !== 'k3-no-img1' && !this.lab.k3_attached(this.device, lv.start)) {
-      this.lab.live_view_k3(this.device, lv.address, D.LV_SCALED[this.device][0]);
+      this.k3_attach(lv.geometry);
     }
     if (this.recview_hold || this.playview_hold) return;   // S-RECVIEW / S-PLAYVIEW: the shown capture stays
     const direct = in_event ? lv.address : null;
@@ -4802,12 +4802,13 @@ export class PlaySession extends N.NavSession {
     if (!same) this.lv_request(g);
     this.playview_hold = true;
   }
-  // H-REQ's geometry for a picture held (S-PLAYVIEW). The live view's own where the TH API may not be asked (kind 3; the
-  // through permit off): the picture is fitted into that
+  // H-REQ's geometry for a picture held (S-PLAYVIEW). The live view's own where the TH API may not be asked (the
+  // through permit off; kind 3 has the lab's attach): the picture is fitted into that
   playview_geometry([w, h]) {
-    if (D.K3 || !this.lab.through_permitted(this.lv.device)) return this.lv.geometry;
-    const frame = this.lv_frame(), [crop, src] = LV.sensorCrop([w, h], frame), [size, at] = this.lab.panel_fit(this.lv.device, src);
-    return { frame, crop, src, size, at };
+    if (!D.K3 && !this.lab.through_permitted(this.lv.device)) return this.lv.geometry;
+    const { pixel = 1 } = this.lv.geometry;
+    const frame = this.lv_frame(), [crop, src] = LV.sensorCrop([w, h], frame), [size, at] = this.lab.panel_fit(this.lv.device, src, pixel);
+    return { frame, crop, src, size, at, ...(pixel !== 1 && { pixel }) };
   }
   // a frame of any size (YC422 rows) in the live-view bank's, as large as fits in the part a request shows of it (the
   // geometry's crop), its samples the nearest, black around; stretch: over all of that part, whatever its shape
@@ -4938,8 +4939,9 @@ export class PlaySession extends N.NavSession {
     }
     // not now, and a restart or a changed area waits
     if (this.through_off || this.playview_hold || lv.device !== this.device || (by_permit && !lab.through_permitted(lv.device))) return false;
-    // (kind 3: the lab's own IMG1 attach, S-K3IMG, whose state is the channel's registers, not IMG_STATE)
-    const on = D.K3 ? lab.k3_attached(lv.device, lv.start) : this.lv_held();
+    // (kind 3: the lab's own IMG1 attach, S-K3IMG, whose state is the channel's registers, not IMG_STATE. A redraw that
+    // took it off is mended at the next composite, scene_frame, with the last geometry, so a changed area goes first)
+    const on = D.K3 ? (this.lv_area_due && !this.through_restart) || lab.k3_attached(lv.device, lv.start) : this.lv_held();
     if (on) {
       if (!this.through_restart && !this.lv_area_due) return false;
       this.through_restart = false;
@@ -4991,11 +4993,12 @@ export class PlaySession extends N.NavSession {
     this.hdmi_view?.attach();                      // and on the HDMI output, where it is open
   }
   // S-SCENE's frame into the bank, at the lab's place in the buffer (LV_SCALED_CROP), the same for each frame of an
-  // attach. g: the geometry of the request to come. On kind 2 the place is moved left by up to 30 pixels, so that the
-  // request's crop starts on a 64-byte boundary: there the TH API leaves the rest of the start to the plane's position
-  // register, whose effect vsccompose2.mjs does not have (SPOS_UNMODELLED; 1:1 and 3:4 start at x 180 and 314)
+  // attach. g: the geometry of the request to come. On kinds 2 and 3 the place is moved left by up to 30 pixels, so
+  // that the request's crop starts on a 64-byte boundary: on kind 2 the TH API leaves the rest of the start to the
+  // plane's position register, whose effect vsccompose2.mjs does not have (SPOS_UNMODELLED; 1:1 and 3:4 start at x 180
+  // and 314), and S-K3IMG writes no such register
   lv_load(frame, direct = null, g = null) {
-    if (g !== null) this.lv_origin = [D.LV_SCALED_CROP[0] - (BOARD.vsc.kind === 2 ? g.crop[0] % 32 : 0), D.LV_SCALED_CROP[1]];
+    if (g !== null) this.lv_origin = [D.LV_SCALED_CROP[0] - (BOARD.vsc.kind !== 1 ? g.crop[0] % 32 : 0), D.LV_SCALED_CROP[1]];
     return this.lab.load_lv_frame(frame, SCENE_BANK, 1, this.lv_origin, direct);
   }
   // H-REQ: the TH API's request for the frame in the bank, with this geometry (nested: display.mjs live_view)
@@ -5003,13 +5006,18 @@ export class PlaySession extends N.NavSession {
     const { lab, lv } = this, { device: dev, address } = lv, [x, y] = this.lv_origin;
     // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has
     // it, and th-no-request does where the TH API is (test/test_k2lv.mjs's control)
-    const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : lab.live_view_k3(dev, address, g.src))
+    const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : this.k3_attach(g))
       : this.opts.mutant === 'th-no-request' ? { img0: address, start: address }
         : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, [x + g.crop[0], y + g.crop[1]], g.src, g.size, g.at), [], [], nested);
     if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
     lv.start = th.start;
     lv.geometry = g;
     if (BOARD.vsc.kind === 1) lv.area = this.lv_area();
+  }
+  // S-K3IMG's attach of the frame in the bank with H-REQ's geometry
+  k3_attach({ crop, src, size, at }) {
+    const [x, y] = this.lv_origin;
+    return this.lab.live_view_k3(this.lv.device, this.lv.address, [x + crop[0], y + crop[1]], src, size, at);
   }
   scene_blank() {
     this.lv_load(this.black_frame());

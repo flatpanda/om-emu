@@ -1800,11 +1800,12 @@ if (take("live view's histogram")) {
   bad += lu.bad.length;
 }
 // the live view on the kind-2 VSC through the body's own TH API (test_k2lv.mjs; docs/model-survey.md finding 169): its
-// units here, a body of each bank, request layout and panel in a process of its own (E144 and E148 on the EVF too)
+// units here, a body of each bank, request layout and panel in a process of its own (E144, E148 and E125 on the EVF
+// too)
 if (take("live view on the kind-2 VSC")) {
   const { k2lvUnits } = await import('../test/test_k2lv.mjs');
-  const runs = ['E144', 'E148', 'E137', 'E134', 'E125', 'E130', 'E145'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_k2lv.mjs', import.meta.url).pathname, '--session'],
-    { env: { ...process.env, OM_EMU_MODEL: m, OM_EMU_K2LV_EVF: m === 'E144' || m === 'E148' ? '1' : '' } })]);
+  const runs = ['E144', 'E148', 'E137', 'E134', 'E125', 'E130', 'E145', 'E129'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_k2lv.mjs', import.meta.url).pathname, '--session'],
+    { env: { ...process.env, OM_EMU_MODEL: m, OM_EMU_K2LV_EVF: ['E144', 'E148', 'E125'].includes(m) ? '1' : '' } })]);
   const ku = await k2lvUnits(), out = [], fails = [...ku.bad];
   for (const [m, run] of runs) {
     const r = await run;

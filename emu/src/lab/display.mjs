@@ -188,7 +188,7 @@ export const LV_BANKS = new Map([[0x0A, [BOARD.lv_bank.base, BOARD.lv_bank.size,
 export const LV_FROM_AREA = BOARD.lv_bank.area;
 export const LV_STRIDE = 2 * LV_FROM_AREA[0];
 // S-K3IMG (kind 3, the E118 family): the lab's own live-view buffer in the scene bank's element, which the lab's IMG1
-// attach (DisplayLab.live_view_k3) shows: 1920 x 1080 YC422 rows, so the scene's 1620 x 1080 fits from x 0, y 0
+// attach (DisplayLab.live_view_k3) shows: 1920 x 1080 YC422 rows, so the scene's 1440 x 1080 fits (LV_SCALED_CROP)
 const LV_FROM_AREA_K3 = [1920, 1080], LV_STRIDE_K3 = 2 * LV_FROM_AREA_K3[0];
 export const TH_REQUEST_SIZE = 224;
 export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)'],
@@ -1347,9 +1347,9 @@ export class DisplayLab extends OsdLab {
   // Write a test frame into live-view bank `bank` element `element` at buffer pixel `crop`, through the bus window.
   // direct: the element's address, known from an earlier load; the rows then go through the bus device, with no
   // firmware call and no bus-window mapping (a load made inside a device event, play.mjs scene_frame).
-  // kind 3: the lab's own buffer (S-K3IMG: LV_FROM_AREA_K3, the frame at x 0, y 0; its IMG1 attach does the crop's work)
+  // kind 3: the lab's own buffer (S-K3IMG: LV_FROM_AREA_K3)
   load_lv_frame(frame, bank = 0x0A, element = 1, crop = [0, 0], direct = null) {
-    const [width, height, rows] = frame, [x, y] = K3 ? [0, 0] : crop;
+    const [width, height, rows] = frame, [x, y] = crop;
     const area = K3 ? LV_FROM_AREA_K3 : LV_FROM_AREA, stride = K3 ? LV_STRIDE_K3 : LV_STRIDE;
     if (x % 2 || x + width > area[0] || y + height > area[1]) {
       throw new ValueError(`${width}x${height} at ${show([x, y])} does not fit the ${show(area)} live-view buffer`);
@@ -1381,12 +1381,15 @@ export class DisplayLab extends OsdLab {
   }
   // S-K3IMG (kind 3, the E118 family): the live view's IMG1 attach. Those bodies place neither the TH API nor the bus
   // window (docs/hle-gaps/4.9.md 4.9.4), so the lab writes the channel's IMG1 registers itself: the buffer (DMA9) and
-  // stride (DMA15), the window from the channel's view (AREA22..24 into AREA1..3), the scaler steps for src onto the view
-  // (RSZ1..4), YC422 at the full level (IMGCTL1) and IMG1 on (DMA7 bit 0x20). Returns {img0, start} as live_view does.
-  live_view_k3(device, address, src) {
+  // stride (DMA15), the window (AREA1..3: H-REQ's rectangle in the channel's view, AREA22..24), the scaler steps for
+  // src onto it (RSZ1..4), YC422 at the full level (IMGCTL1) and IMG1 on (DMA7 bit 0x20). address: the element's; from:
+  // the source's first pixel in it, src its size. Returns {img0, start} as live_view does.
+  live_view_k3(device, address, from, src, [vw, vh], at) {
     const c = lookup(DEVICE, device).channel, base = VSC_CHANNEL[c];
     const a22 = this.sim.u32(base + 0x0F8), a23 = this.sim.u32(base + 0x0FC), a24 = this.sim.u32(base + 0x100);
-    const ox = a22 >>> 16, vw = a22 & 0xFFFF, oy = a23 >>> 16, vh = a24 & 0xFFFF;
+    const ox = (a22 >>> 16) + at[0], oy = (a23 >>> 16) + at[1];
+    if (at[0] < 0 || at[1] < 0 || at[0] + vw > (a22 & 0xFFFF) || at[1] + vh > (a24 & 0xFFFF)) throw new ValueError(`S-K3IMG: ${vw}x${vh} at ${show(at)} is not in the ${device}'s view`);
+    const start = (address + from[1] * LV_STRIDE_K3 + 2 * from[0]) >>> 0;
     const [sw, sh] = src;
     const stepH = vw === sw ? 4096 : Math.floor(((sw - 1) * 4096) / vw);
     const stepV = vh === sh ? 4096 : Math.floor(((sh - 1) * 4096) / vh);
@@ -1396,7 +1399,7 @@ export class DisplayLab extends OsdLab {
       vsc.write(c * BV.stride + off, val, 4, false);
       if (ch.latched) { ch.m[off / 4] = val >>> 0; vsc.dbg[mf + off / 4] = 1; }
     };
-    wreg(0x038, address >>> 0);                                  // DMA9: IMG1's buffer
+    wreg(0x038, start);                                          // DMA9: IMG1's buffer
     wreg(0x050, LV_STRIDE_K3 / 64);                              // DMA15: its stride, in 64 B
     wreg(0x0A4, (ox << 16) | vw);                                // AREA1
     wreg(0x0A8, (oy << 16) | oy);                                // AREA2
@@ -1407,9 +1410,9 @@ export class DisplayLab extends OsdLab {
     if (rszCtl & 0x10) wreg(0x110, stepV);                       // RSZ4: the vertical step
     wreg(0x194, 0x100);                                          // IMGCTL1: format 0 (YC422), level 0x100
     wreg(0x030, this.sim.u32(base + 0x030) | 0x20);              // DMA7: IMG1 on
-    this.img_attach.set(c, { regs: null, src: [...src], base: address >>> 0, stride: LV_STRIDE_K3, path: 'K3', frame: this._frame_rect() });
+    this.img_attach.set(c, { regs: null, src: [...src], base: start, stride: LV_STRIDE_K3, path: 'K3', frame: this._frame_rect() });
     this.img_path = 'kind-3 VSC IMG1, the lab\'s attach (S-K3IMG)';
-    return { img0: address >>> 0, start: address >>> 0 };
+    return { img0: start, start };
   }
   // whether the lab's kind-3 IMG1 attach is still on the device's channel: its buffer in DMA9 and IMG1 on (a GUI redraw
   // clears DMA7 bit 0x20)
@@ -1445,20 +1448,24 @@ export class DisplayLab extends OsdLab {
     }
     return { written: changed[0], mirror: changed[1], img0, request: address, start };
   }
-  // The scaled request's source, size and place on the device's panel (H-REQ): LV_SCALED on kind 1. On kind 2 the panels
-  // differ per body (720 x 480, 1024 x 768; 1440 x 480 on E145, 960 x 480 on E129 and E132, whose pixels are not square),
-  // so the largest picture of the source's aspect in the channel's view (AREA22 and AREA24, as its open wrote them),
-  // centred, in even pixels. A panel pixel's shape is its OSD planes' steps, the canvas's pixels it covers each way (I:
-  // the GUI draws its canvas in square pixels)
+  // The scaled request's source, size and place on the device's panel without the application's own area functions, the
+  // layout the mutant lv-scaled asks for: LV_SCALED on kind 1, on kind 2 the largest picture of the source's aspect in
+  // the channel's view, on kind 3 the whole view
   lv_scaled(device) {
     const fixed = lookup(LV_SCALED, device), [src] = fixed;
-    return GEN2 ? [src, ...this.panel_fit(device, src)] : fixed;
+    return GEN2 ? [src, ...this.panel_fit(device, src)] : K3 ? [src, this.view_size(device), [0, 0]] : fixed;
   }
-  // [size, at] of a picture's aspect ratio, src [w, h], on the whole display: the largest rectangle, even, in the middle
-  panel_fit(device, src) {
+  // the channel's view, AREA22 and AREA24 as its open wrote them (kinds 2 and 3)
+  view_size(device) {
+    const base = VSC_CHANNEL[lookup(DEVICE, device).channel];
+    return [this.sim.u32(base + 0x0F8) & 0xFFFF, this.sim.u32(base + 0x100) & 0xFFFF];
+  }
+  // [size, at] of a picture's aspect ratio, src [w, h], on the whole display: the largest rectangle, even, in the
+  // middle. On kind 2 the panels differ per body (720 x 480, 1024 x 768; 1440 x 480 on E145, 960 x 480 on E129 and
+  // E132, whose pixels are not square). pixel: a panel pixel's width by its height (lvarea.mjs pixelShape)
+  panel_fit(device, src, pixel = 1) {
     if (!GEN2) { const { size, at } = areaOn({ size: src }, MODEL_INFO.panels[device]); return [size, at]; }
-    const base = VSC_CHANNEL[lookup(DEVICE, device).channel], vw = this.sim.u32(base + 0x0F8) & 0xFFFF, vh = this.sim.u32(base + 0x100) & 0xFFFF;
-    const [sh, sv] = this.vsc.osd_steps(lookup(DEVICE, device).channel) ?? [1, 1], aspect = (src[0] * sv) / (src[1] * sh);
+    const [vw, vh] = this.view_size(device), aspect = src[0] / (src[1] * pixel);
     const w = Math.min(vw, Math.floor(vh * aspect) & ~1), h = Math.min(vh, Math.floor(vw / aspect) & ~1);
     return [[w, h], [(vw - w) >> 1, (vh - h) >> 1]];
   }

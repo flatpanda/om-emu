@@ -4197,22 +4197,33 @@ export function queueBindInit(img) {
 //   a0,a2; call; cmp 0,d0; beq`), and in it `cmp 32,d0; bne; mov a2,a0; call STYLE; cmp 0,d0; beq; mov sp,a2; add N,a2;
 //   mov 4,d0; mov a2,a0; call CORNERS`: on the EVF (32) with the finder style that leaves room for the shooting data
 //   (STYLE 0x50d85a63) the view is record 4 of the layout table (CORNERS 0x503e42e0), else the whole display.
-// The eight bodies with that EVF style hold view: E143, E146, E147, E139, E140, E142, E144 and E148. Returns {fit,
-// view, style, corners, getter, aspect, finder} (disassembly notation; aspect and finder the ids of the two properties,
-// finder MODE_FINDER_STYLE_MENU, `mov ID,d0; call; cmp 1,d0; beq; cmp 2,d0; bne` in STYLE), undefined without view
+// The eight bodies E143, E146, E147, E139, E140, E142, E144 and E148 hold that view. The other eleven hold it in an
+// older form (AREA_VIEW_8), the same virtual at +24 of the same component's vtable (D: E118 0x5092995d, the vtable
+// 0x60a5aca8; E125 0x50a57d36; E134 0x50ad5dfb), whose EVF is the device 8: `movm; add -N,sp; mov d1,a3; mov a1,Dn`
+// and within AREA_VIEW_SPAN bytes `cmp 8,Dn; bne; mov a2,a0; call STYLE` and the same reads of record 4. A few other
+// functions open so; none has that branch. An image holds one view, of one form.
+// Returns {fit, view, style, corners, getter, aspect, finder} (disassembly notation; aspect and finder the ids of the
+// two properties, finder MODE_FINDER_STYLE_MENU, `mov ID,d0; call; cmp 1,d0; beq; cmp 2,d0; bne` in STYLE), undefined
+// without a view
 const AREA_FIT = [0x86, 0x47, 0x04, 0x83, 0x93, 0xf1, 0xe8, 0x70, 0xa0, 0x00, 0xc9, 0x12, 0xfa, 0x23, 0x18, 0x01];
 const AREA_FIT_ASPECT = [0xa5, 0x02, 0xc9, 0x0c, 0x2c, null, null, 0xdd];
 const AREA_VIEW = [0xcf, 0xf0, 0xf8, 0xfe, null, 0xf1, 0xe7, 0x47, 0x18, 0x83, 0x92, 0xdd, null, null, null, null, null, null, 0xa0, 0x00, 0xc8];
 const AREA_VIEW_EVF = [0xa0, 0x20, 0xc9, null, 0x98, 0xcd, null, null, null, null, 0xa0, 0x00, 0xc8, null, 0x3e, 0x22, null, 0x80, 0x04, 0x98, 0xdd];
+const AREA_VIEW_8 = [0xcf, 0xf0, 0xf8, 0xfe, null, 0xf1, 0xe7, 0xf1], AREA_VIEW_SPAN = 0x60;
+// (the device in d0 or d2: cmp 8,d0 on seven bodies and E134, cmp 8,d2 on the E118 family)
+const AREA_VIEW_EVF_8 = [[0xa0, 0x08], [0xaa, 0x08]].map((cmp) => [...cmp, ...AREA_VIEW_EVF.slice(2)]);
 const AREA_STYLE = [0x2c, null, null, 0xdd, null, null, null, null, null, null, 0xa0, 0x01, 0xc8, null, 0xa0, 0x02, 0xc9];
 export function liveArea(img) {
   const rule = 'liveArea', D = (o) => h8(0x50000000 + o);
   const find = (pat, from, to) => { const out = []; for (let p = img.indexOf(pat[0], from); p >= 0 && p < to; p = img.indexOf(pat[0], p + 1)) if (bytesAt(img, p, pat)) out.push(p); return out; };
-  const views = find(AREA_VIEW, 0, img.length);
+  // each view with its EVF branch's place
+  const evfOf = (v, forms) => forms.flatMap((f) => find(f, v, v + AREA_VIEW_SPAN));
+  const views = [...find(AREA_VIEW, 0, img.length).map((v) => [v, evfOf(v, [AREA_VIEW_EVF])]),
+    ...find(AREA_VIEW_8, 0, img.length).map((v) => [v, evfOf(v, AREA_VIEW_EVF_8)]).filter(([, evf]) => evf.length)];
   if (!views.length) return undefined;
   const fits = find(AREA_FIT, 0, img.length);
-  if (views.length !== 1 || fits.length !== 1) throw new Error(`${rule}: ${views.length} view getters (${views.map(D)}) and ${fits.length} aspect fits (${fits.map(D)}), want one of each`);
-  const [view] = views, [fit] = fits, ids = find(AREA_FIT_ASPECT, fit, fit + 0x60), evf = find(AREA_VIEW_EVF, view, view + 0x60);
+  if (views.length !== 1 || fits.length !== 1) throw new Error(`${rule}: ${views.length} view getters (${views.map(([v]) => D(v))}) and ${fits.length} aspect fits (${fits.map(D)}), want one of each`);
+  const [[view, evf]] = views, [fit] = fits, ids = find(AREA_FIT_ASPECT, fit, fit + 0x60);
   if (ids.length !== 1 || evf.length !== 1) throw new Error(`${rule}: ${ids.length} reads of the aspect's property in ${D(fit)} and ${evf.length} EVF branches in ${D(view)}, want one of each`);
   const n = (o) => 0x50000000 + callAt(img, o).to, style = n(evf[0] + 5), menu = find(AREA_STYLE, style - 0x50000000, style - 0x50000000 + 0x40);
   if (menu.length !== 1) throw new Error(`${rule}: ${menu.length} tests of the finder style in ${h8(style)}, want one`);

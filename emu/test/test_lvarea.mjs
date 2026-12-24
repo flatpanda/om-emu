@@ -20,7 +20,7 @@ export async function lvAreaUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { sensorCrop, tapsInside } = await import('../src/lab/lvarea.mjs');
+  const { sensorCrop, tapsInside, pixelShape } = await import('../src/lab/lvarea.mjs');
   const { liveArea } = await import('../src/fw/facts.mjs');
   for (const [name, size, want] of [
     ['4:3', [800, 600], [[0, 0], [1440, 1080]]], ['4:3, 1:1 on E147', [1024, 768], [[0, 0], [1440, 1080]]],
@@ -44,6 +44,20 @@ export async function lvAreaUnits() {
   let refused = '';
   try { liveArea(two); } catch (e) { refused = e.message; }
   ok(/2 view getters/.test(refused), `two view getters are refused: ${J(refused)}`);
+  // the older form: its opening counts only with the branch for the EVF, the device 8, in d0 or in d2
+  const old = [0xcf, 0xf0, 0xf8, 0xfe, 0x90, 0xf1, 0xe7, 0xf1], evf = [0x08, 0xc9, 0x58, 0x98, 0xcd, 0, 0, 0, 0, 0xa0, 0x00, 0xc8, 0x4e, 0x3e, 0x22, 0x18, 0x80, 0x04, 0x98, 0xdd];
+  for (const [what, cmp, want] of [['without the branch', null, null], ['cmp 8,d0', 0xa0, /1 view getters/], ['cmp 8,d2', 0xaa, /1 view getters/]]) {
+    const img = new Uint8Array(4096);
+    img.set(old, 256);
+    if (cmp !== null) img.set([cmp, ...evf], 256 + 0x20);
+    let got = null;
+    try { got = liveArea(img) ?? null; } catch (e) { got = e.message; }
+    ok(want === null ? got === null : want.test(got), `the older form, ${what}: ${J(got)}`);
+  }
+  // a pixel's shape from the view's size and shape (X: the TFTs', E145's, E129's, the older EVFs' and record 4's)
+  for (const [view, ratio, want] of [[[900, 600], [3, 2], 1], [[1440, 480], [3, 2], 0.5], [[960, 480], [3, 2], 0.75], [[1024, 768], [4, 3], 1], [[1009, 673], [3, 2], 1], [[1596, 1080], [1596, 1080], 1]]) {
+    ok(pixelShape(view, ratio) === want, `the pixel of ${view} shaped ${ratio}: ${pixelShape(view, ratio)}, want ${want}`);
+  }
   return { checks, bad };
 }
 

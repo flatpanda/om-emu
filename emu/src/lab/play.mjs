@@ -4957,6 +4957,8 @@ export class PlaySession extends N.NavSession {
     this.lv_load(this.black_frame());
     this.lv = null;
   }
+  // the mode dial at the position the build names MOVIE
+  dial_at_movie() { return MODE_DIAL.names[this.mode_index]?.name === 'MOVIE'; }
   status() {
     const lab = this.lab, s = lab.state();
     let menu = null;

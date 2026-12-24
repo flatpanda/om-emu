@@ -412,6 +412,18 @@ if (take("the recording's seconds per body")) {
   runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
   bad += runs.filter(([, rc]) => rc !== 0).length;
 }
+// the REC mark with the mode dial at Movie (test_movieid.mjs movieMarkSession, docs/model-survey.md finding 179): E139 with
+// its counter, E145 and E129; S-RELSEQ's old order of callbacks as the control. Each in a process of its own
+if (take("the REC mark at the dial's Movie")) {
+  const { MARK_BODIES } = await import('../test/test_movieid.mjs');
+  const runs = await Promise.all(MARK_BODIES.flatMap((m) => [[m, null], [m, 'no-moviestart']]).map(async ([m, mutant]) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_movieid.mjs', import.meta.url).pathname, 'mark', ...(mutant ? [mutant] : [])], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [mutant ? `${m} (${mutant})` : m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  console.log(`the REC mark at the dial's Movie: ${runs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
+  bad += runs.filter(([, rc]) => rc !== 0).length;
+}
 // the Fn lever and the AF mode in the default session (test_fnlever.mjs, docs/hle-gaps/4.3.md 4.3.8; E143): the idle lever
 // at API_LEVER_SW_1, S-SEQSTANDBY at the standby gate, S1 with and without the half-press AF; the sequence parts' own
 // StartFocus by the focus mode under control camapp 3

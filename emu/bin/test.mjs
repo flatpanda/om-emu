@@ -3303,10 +3303,13 @@ if (take("the touch driver's pins")) {
 // the 12-40 on the mount (S-LENS, or natively with S-LENSMCU) and the camera's own exposure plan (S-EXPOSE)
 if (take("lens and exposure plan (S-EXPOSE) in play")) {
   const { exposeSessions } = await import('../test/test_expose.mjs');
-  const ex = await exposeSessions();
-  console.log(`lens and exposure plan (S-EXPOSE) in play: ${ex.checks - ex.bad.length}/${ex.checks}`);
-  ex.bad.forEach((x) => console.log('  ', x));
-  bad += ex.bad.length;
+  // the plan while a setting is made, on each body in a process of its own (docs/hle-gaps/4.2.md 4.2.13)
+  const setRuns = Promise.all(['E143', 'E146', 'E147', 'E144', 'E118'].map(async (m) => [m, await spawnPool(process.execPath,
+    [new URL('../test/test_expose.mjs', import.meta.url).pathname, '--settings'], { env: { ...process.env, OM_EMU_MODEL: m } })]));
+  const ex = await exposeSessions(), set = await setRuns;
+  console.log(`lens and exposure plan (S-EXPOSE) in play: ${ex.checks - ex.bad.length}/${ex.checks}; while a setting is made: ${set.map(([m, r]) => `${m} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...ex.bad, ...set.filter(([, r]) => r.status !== 0).map(([m, r]) => `${m}: ${(r.stdout + r.stderr).trim()}`)].forEach((x) => console.log('  ', x));
+  bad += ex.bad.length + set.filter(([, r]) => r.status !== 0).length;
 }
 // S-EXPOSE's readers under camapp 1 and control camapp 3, and the EXP callback that would write the AE results run natively as far
 // as it goes (test_expcb.mjs, --take probe with --cpu2 native: EXP_MOVIE's AE request stops before the callback);

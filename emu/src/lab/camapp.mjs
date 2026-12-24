@@ -310,7 +310,9 @@ import { driveIds, DRIVE_NORMAL, DRIVE_SELF, DRIVE_CUSTOM, MODE_RECVIEW, MODE_SH
 //              scene is S-SCENE's when it has one, else its default (EV 12); the zoom step is the one nearest the
 //              scene's focal length. The camera meters the live view continuously (EXP's AE requests, not run,
 //              docs/hle-gaps/4.2.md 4.2.2): the lab plans once the application has started and again after each
-//              input on the shooting screen
+//              input on the shooting screen. On the setting screens over the live view (+/-, ISO, the direct menus)
+//              the application runs the calculation itself as the value changes, and the lab takes its plan over
+//              (plan_follow, 4.2.13)
 
 // BROKER_INIT: the event broker's init, which the boot chain calls through its wrapper (the port places it by
 // src/fw/facts.mjs brokerInit)
@@ -1149,6 +1151,11 @@ const AE_PLAN = A(0x62A919DC), PLAN = fact('ae_plan', AE_PLAN_FIELDS_E143), STAT
 // the GUI's screens that pick the ART filter or the scene over the live view, where a body's mode dial at ART or SCN
 // lands and stays until OK (SS_MENU_LV's states, by the build's own names: E148 0x040f..0x0412, 0x0419 and 0x041a)
 const MODE_PICK_STATE = /\/ID_ST_(ART_SELECT|SCN_SELECT|SCN_TOP)_MODE_/;
+// the GUI's other screens over the live view, where a setting is made (+/- and ISO, the direct menus, the super control
+// panel): the build's own groups of names, SS_REC (ID_ST_SETVAL among them) and SS_MENU_LV, on all 19 bodies (D). The
+// full menu is SS_MENU, playback SS_PLAY_*. There the firmware plans by itself: take_expose_calculate runs once a
+// detent of the dial and at each repeat of a held arrow key (X, E143; docs/hle-gaps/4.2.md 4.2.13)
+const SETTING_STATE = /^SS_(REC|MENU_LV)\//;
 // S-ANIMATION: the event that ends a GUI animation state, EVT_END_ANIMATION's number in the body's event-name table
 // (fact gui_events.animation_end, src/fw/facts.mjs animationEnd)
 const ANIMATION_END = fact('gui_events.animation_end', ANIMATION_END_E143);
@@ -1346,7 +1353,7 @@ export const CAMAPP_STAND_INS = {
   "S-LENS": "(unless the lens runs natively: the default on E143, E146 and E147, S-LENSMCU; OM_EMU_LENS=stand-in for S-LENS there) a lens locked on the mount (the lens lock pin switch LLPSW 0x121c released in the idle image), the session's lens model (src/lab/lenses.mjs, OM_EMU_LENS_MODEL or the page's lens_model: the M.Zuiko 12-40mm F2.8 PRO by default, or another of its Micro Four Thirds lenses): lens 0's attach and data-valid flags (0xa32d4b9a, 0xa32d4b98) are 1 and its record (0xa32caa8c -> the driver's static 0xa3193780) is filled through the driver's current copies and its own commits 0x502ac838 / 0x502acb96, the zoom entries at +1164; the field layout is the record dump's (0x50118662, 0x50118ab7, 0x50118d20), the values I (the 12-40's 12-40 mm, F2.8-F22 as APEX x 256 761 / 2283; a variable-aperture zoom's widest aperture per zoom step, measured or estimated between measured focal lengths); the driver's derived apertures and focal lengths run natively, the focal length again at each zoom step S-SCENE's focal length moves to, and for a variable-aperture zoom all of them with that step's aperture wide open and zoom entry, so the exposure plan opens no wider than the lens there; the lens-ready byte 0xa32d4b94 is 1 (0x50127ba2 answers 1, not 0x21, which DISP_FRAME requires, I); where it is asked for on E143, E146 and E147, the driver's lock halfword 0xa32caac0 is 1 too, as its power-on path 0x502c0934 leaves it (0x50127ba2 then answers 0, on which S1 focuses), and the native TAKE route's LENS_EXEC camera-on and camera-off (commands 1, 4 and 2, 3) get LENS_MAIN's reply {0, token, buffer} (0x502a5e8f), any other command an error; set before the application starts",
   "S-ZOOMNO": "(E129 and E132, the TG-5) the built-in lens's zoom number byte (fact lens.focal's zoom.word) is 1, the wide end, as the lens module's variable init (zoom.init, which the boot's lens init calls, D) stores it first; the init itself is not run, as it goes on to divide by a rate the lab leaves 0 (X). The focal length getter the EXIF set calls then runs natively at a capture and the picture's record carries its 4.5 mm (docs/model-survey.md finding 158); S-ZOOMDRV writes the zoom's later steps there. Set before the application starts",
   "S-ANIMATION": "(camapp 1) the end of a GUI animation: in SS_MENU_LV/ID_ST_ANIMATION, which a press of right on the shooting screen enters on E118, E120, E122 and the other bodies of docs/hle-gaps/4.4.md 4.4.11, the lab posts EVT_END_ANIMATION (0x9ac9, its number in the body's event-name table: src/fw/facts.mjs animationEnd) through GESetEvent, which no HLS display component's completion posts here (docs/hle-gaps/4.1.md 4.1.50)",
-  "S-EXPOSE": "the brightness the exposure plan follows: the AE result objects 0xc12a / 0xc0ba / 0xc0ca (the AE result writer 0x50596187 copies them from EXP's result record, in the callback TAKE_EXPOSE puts in its AE request to EXP; one per metering mode, I; read natively only by the plan and the application's get by index, docs/hle-gaps/4.2.md 4.2.2) set through the property setter 0x5004188b to the scene's BV = (EV100 - 5) x 256 (S-SCENE's scene, else its default EV 12), the zoom step nearest its focal length; take_expose_calculate 0x50597e82 runs natively, once the application has started on the shooting screen (else, as on --take native, where the GUI reaches it only after TAKE's power-on through start, at the first pump that finds it there: docs/hle-gaps/4.1.md 4.1.32; the mutant no-exposeshoot keeps the start's call alone) and after each input on the shooting screen; its plan (0x62a919dc +6 Tv, +10 Sv, +14 Av) is the shutter, aperture and ISO the screen shows and, in S-SCENE's auto, the live view's and the captures' exposure. The camera meters the live view continuously (EXP's AE requests, not run: the lab never reaches the through start's request, and posted by hand it stops before the callback, docs/hle-gaps/4.2.md 4.2.2). In BULB and LIVE TIME the plan gives no time (Tv 0x8000): the live view keeps the time that meters the scene (I), as does the lab's picture of the shot, whatever time it was held, and S-TAKEPIC holds the exposure open to TAKE_MAIN's own stop, the camera driver's request 7 of type 2 at S2's release, at most the bulb limit of the exposure record (docs/hle-gaps/4.3.md 4.3.76)",
+  "S-EXPOSE": "the brightness the exposure plan follows: the AE result objects 0xc12a / 0xc0ba / 0xc0ca (the AE result writer 0x50596187 copies them from EXP's result record, in the callback TAKE_EXPOSE puts in its AE request to EXP; one per metering mode, I; read natively only by the plan and the application's get by index, docs/hle-gaps/4.2.md 4.2.2) set through the property setter 0x5004188b to the scene's BV = (EV100 - 5) x 256 (S-SCENE's scene, else its default EV 12), the zoom step nearest its focal length; take_expose_calculate 0x50597e82 runs natively, once the application has started on the shooting screen (else, as on --take native, where the GUI reaches it only after TAKE's power-on through start, at the first pump that finds it there: docs/hle-gaps/4.1.md 4.1.32; the mutant no-exposeshoot keeps the start's call alone) and after each input on the shooting screen (on the screens over the live view where a setting is made the application runs it itself as the value changes, and the lab takes that plan over, running it only for a change of the scene or the lens: docs/hle-gaps/4.2.md 4.2.13; the mutant no-exposeset keeps the plan until the shooting screen); its plan (0x62a919dc +6 Tv, +10 Sv, +14 Av) is the shutter, aperture and ISO the screen shows and, in S-SCENE's auto, the live view's and the captures' exposure. The camera meters the live view continuously (EXP's AE requests, not run: the lab never reaches the through start's request, and posted by hand it stops before the callback, docs/hle-gaps/4.2.md 4.2.2). In BULB and LIVE TIME the plan gives no time (Tv 0x8000): the live view keeps the time that meters the scene (I), as does the lab's picture of the shot, whatever time it was held, and S-TAKEPIC holds the exposure open to TAKE_MAIN's own stop, the camera driver's request 7 of type 2 at S2's release, at most the bulb limit of the exposure record (docs/hle-gaps/4.3.md 4.3.76)",
   "S-OUTDISP": "while the lab's display switch (SWITCH: H-CONNECT 131 with lOutput 7) has the EVF open, the application's getOutputDisplay (0x5104fd44) answers 6 (INTERNAL_EVF), the device H-CONNECT's lOutput 7 stands for; on the TFT it runs natively. Without it the application, told of the GUI's change, answers the TFT (its EVF branch needs a monitor position the lab's switch bits do not give, docs/om1-shutter-spec.md section 7 item 53) and sends 131 with lOutput 2, and the two alternate. The camera decides from the eye sensor, the monitor position and the settings (I). Under control camapp 3 it answers 6 from the start of a SWITCH to the EVF (play.mjs native_switch), the input that with H-EYESTATE starts the firmware's own output change (docs/hle-gaps/4.3.md 4.3.10). At the monitor's normal position (A-MONPINS-2) with H-EYESTATE's eye state at the finder (2) the function's own internal EVF branch answers 6 and it runs natively, under every control (docs/hle-gaps/4.7.md 4.7.32): listed there only when it answered, i.e. an EVF start before its first switch",
   "S-OUTDEV": "(--hdmi on, a body where CapIod's singleton, its event 224's constructor and the property setter are placed: E143, E146, E147) the application's change of output device, TRA 588, which S-TRAACK answers at the exec: the part its component would do (CmpCst_Function, CmpSqp_SequencePartsBase: the IO-device capability's event 224 with the request's device), done after the step, the event built by its own constructor and dispatched to CapIod_IODevice natively, as its OXF thread would; CapIod opens the device natively (the HDMI output 8 at the plug), and S-PROP's output-device property follows the value CapIod writes. The components' own steps around it (the through image's bank, their reply to the transaction, the change's notification 494) are not done. Not used under control camapp 3: there the component answers TRA 588 natively and the device opens through it (X)",
   "S-THROUGH": "(with S-SCENE's live view) the application's through-image control OlyHfwOpeShoot::ctrlAutoThrough (0x50abd373; ctrl 0 as the menu opens, 1 as it closes, D from its log) stops and restarts S-SCENE's frames: while stopped the live-view plane shows black (I: what the camera's plane shows while the through image is stopped). At the restart (under control camapp 3 whenever the firmware's through permit is on, docs/hle-gaps/4.2.md 4.2.11), where the channel's IMG1 no longer holds H-REQ's frame (img[0] taken by a request of the application's meanwhile: under control camapp 3 the menu's DISPLAY cmd 28 on the EVF carries an IMG1 entry of address 0, X), H-REQ's TH request is sent again after the step, as MVR_IMG's requests for the running through image would put IMG1 back (I; docs/hle-gaps/4.3.md 4.3.41)",
@@ -1570,6 +1577,8 @@ export class CamApp {
     this.boot_finished = false; // S-BOOTDONE: the category left its state 3
     this.started = false;
     this.expose_deferred = false;   // S-EXPOSE: the start's step ended before the shooting screen (pump)
+    this.planned_for = null;        // S-EXPOSE: the scene's brightness, zoom and focus the last plan was made for
+    this.plans_followed = 0;        // S-EXPOSE: the firmware's own plans taken on the setting screens (plan_follow)
     this.shooting = false;     // S-RELSEQ: the shooting service runs
     // S-SHUTTERSND (shuttersnd.mjs): the mechanical shutter's sound at each release, where the host plays sound
     // and TAKE's shutter mode at each release whose Standby ran: none at the electronic shutter (shutterModeSite)
@@ -1787,27 +1796,57 @@ export class CamApp {
     const lab = this.s.lab, st = lab.state();
     return st === STATE_SHOOTING || (this.s.opts.mutant !== 'no-exposepick' && MODE_PICK_STATE.test(lab.state_names.get(st) ?? ''));
   }
+  // Whether the GUI is on a screen over the live view where the camera itself plans again as a setting changes
+  // (SETTING_STATE), the choice screens of ART and SCN apart, which exposes() has; the mutant no-exposeset: never
+  // (test/test_expose.mjs's control)
+  setting_screen() {
+    const lab = this.s.lab, name = lab.state_names.get(lab.state()) ?? '';
+    return this.s.opts.mutant !== 'no-exposeset' && SETTING_STATE.test(name) && !MODE_PICK_STATE.test(name);
+  }
   // S-EXPOSE: the camera's exposure plan for the scene's brightness; null before the application has started or off
-  // the screens it plans on (exposes; the last plan stays)
+  // the screens it plans on (exposes; the last plan stays). On a setting screen over the live view the plan is the one
+  // the firmware's own run left (plan_follow), and the lab's run is due only where what it plans from has changed: the
+  // scene's brightness or the lens's zoom or focus
   expose() {
     const s = this.s, lab = s.lab;
-    if (!this.started || !this.exposes()) return this.plan ?? null;
-    const sc = s.scene ?? SC.startScene(s.scene_lens);
+    if (!this.started) return this.plan ?? null;
+    const sc = s.scene ?? SC.startScene(s.scene_lens), planned_for = [sc.ev, sc.lens.focal_mm, sc.lens.focus_m].join();
+    if (!this.exposes() && !(this.plan && this.setting_screen() && planned_for !== this.planned_for)) { this.plan_follow(); return this.plan ?? null; }
+    this.planned_for = planned_for;
     this.lens_zoom(sc.lens.focal_mm);
     if (s.opts.mutant !== 'no-lens-focus') this.lens_focus(sc.lens.focus_m);
     const bv = Math.round((sc.ev - 5) * 256);
     for (const id of BV_OBJECTS) lab.call(PROP_SET, { d0: id, d1: 0, a0: 0, a1: bv & 0xFFFF }, null, null, 2000000);
     lab.call(EXPOSE_CALC, { d0: 0 }, null, null, 20000000);
     s.settle('S-EXPOSE');
-    const at = (k) => { const v = lab.sim.read(AE_PLAN + PLAN[k], 2); return ((v[0] | v[1] << 8) << 16) >> 16; };
-    const tv = at('tv'), av = at('av'), sv = at('sv');
     this.expose_deferred = false;
+    return this.plan_take(bv, this.plan_read());
+  }
+  // the plan's [Tv, Av, Sv] as the firmware's last calculation left them
+  plan_read() {
+    const v = (k) => { const b = this.s.lab.sim.read(AE_PLAN + PLAN[k], 2); return ((b[0] | b[1] << 8) << 16) >> 16; };
+    return [v('tv'), v('av'), v('sv')];
+  }
+  // the plan taken over: S-EXPOSE's and, with S-SCENE, the live view's exposure
+  plan_take(bv, [tv, av, sv]) {
+    const s = this.s, sc = s.scene ?? SC.startScene(s.scene_lens);
     this.plan = { bv, tv, av, sv, ...SC.apexExposure(tv, av, sv) };
     // BULB and TIME (Tv 0x8000, 0x50597033; docs/hle-gaps/4.3.md 4.3.76) plan no time: the live view keeps the time
     // that meters the scene at the plan's aperture and ISO (I: B's live view gain is not read), the shot its own
     if (tv === TV_OPEN) this.plan.shutter_s = SC.meteredShutter(sc, this.plan.aperture, this.plan.iso);
     if (s.scene) { s.scene.exposure.camera = { shutter_s: this.plan.shutter_s, aperture: this.plan.aperture, iso: this.plan.iso }; SC.touchScene(s.scene); }
     return this.plan;
+  }
+  // On a setting screen: the firmware's own plan, where it has made another since; true when it was taken. It reads
+  // memory alone: no lab time, no call. After each input (expose) and each tick, as a held arrow key goes on changing
+  // the value between inputs
+  plan_follow() {
+    if (!this.plan || !this.setting_screen()) return false;
+    const { bv, tv, av, sv } = this.plan, now = this.plan_read();
+    if (now[0] === tv && now[1] === av && now[2] === sv && (!this.s.scene || this.s.scene.exposure.camera)) return false;
+    this.plan_take(bv, now);
+    this.plans_followed += 1;
+    return true;
   }
   // the VSC channels A19 and A20 are assumed on: the EVF's and the TFT's, and with the HDMI port channel 0, where the
   // same registers take the same forms (X, E143, E146 and E147: PLAY writes HILIGHT1 = 0 there, and a shot, or S1
@@ -4147,6 +4186,7 @@ export class CamApp {
   tick() {
     const d0 = this.delivered;
     this.pump();
+    this.plan_follow();                                                            // S-EXPOSE on a setting screen
     this.movleft_run();
     const t = this.s.lab.lab_time();
     for (const [n, due] of [...this.long_timers].sort((a, b) => a[1] - b[1])) {

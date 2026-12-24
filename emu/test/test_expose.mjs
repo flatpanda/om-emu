@@ -4,9 +4,17 @@
 //                   the application gets at its start keeps Tv + Av - Sv = BV for the default scene (EV 12); a brighter
 //                   S-SCENE scene gives a shorter shutter time or a smaller aperture, a darker one a longer time or a
 //                   higher ISO; the live view's exposure in auto is the plan's; the aperture never opens past F2.8
-//   node emu/test/test_expose.mjs
+//   exposeSetSession  the plan while a setting is being made (docs/hle-gaps/4.2.md 4.2.13), on the body of OM_EMU_MODEL
+//                   (bin/test.mjs runs E143, E146, E147, E144 and E118, each in a process of its own): on the setting
+//                   screen of +/- (ID_ST_SETVAL) six detents move the plan by 2 EV and the live view's frame with it, on
+//                   the ISO's screen the ISO; closing the screen changes neither. The lab makes no plan of its own
+//                   there (take_expose_calculate from the lab, counted) but where the scene's brightness changes, and
+//                   none in the menu. On E143 a held arrow key moves both between inputs. Control: the mutant
+//                   no-exposeset leaves plan and frame until the screen closes
+//   node emu/test/test_expose.mjs [--session | --settings]
 import zlib from 'node:zlib';
 
+const CALC = 0x50597E82;      // take_expose_calculate (E143's; A() on another body)
 const FOCAL = { wide: 0xA32D4BB0, tele: 0xA32D4BB4, now: 0xA32D4BB8 };
 
 export async function exposeSessions() {
@@ -44,9 +52,96 @@ export async function exposeSessions() {
   return { checks, bad };
 }
 
+// each body's way to a setting screen: the key that opens it, the dial that sets it, the key that closes it
+const EV = { open: 'exp', dial: 'main', close: 'exp', state: 'SS_REC/ID_ST_SETVAL', ev: 2 };
+const SCREENS = {
+  E143: [EV, { open: 'iso', dial: 'main', close: 'iso', state: 'SS_MENU_LV/ID_ST_MUTE_CONTROL_2ND', ev: 0 }],
+  E146: [EV, { open: 'iso', dial: 'main', close: 'iso', state: 'SS_MENU_LV/ID_ST_MUTE_CONTROL_2ND', ev: 0 }],
+  E147: [EV], E144: [EV],                          // (no ISO key in their UI_IN tables)
+  // E118: the sub dial opens the ISO's screen itself and sets it; its +/- (Fn2) opens the tone curve
+  E118: [{ dial: 'sub', detents: 3, close: 'ok', state: 'SS_REC/ID_ST_SETVAL', ev: 0 }],
+};
+async function settings(mutant) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })),
+    wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, cam = s.camapp;
+  let seq = 0, runs = 0;
+  const calls = lab.call.bind(lab), { A } = await import('../src/fw/model.mjs');
+  lab.call = (f, ...rest) => { if (f === A(CALC)) runs++; return calls(f, ...rest); };       // the lab's own runs
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const now = () => { s.frame('boundary'); return { state: lab.state_names.get(lab.state()), plan: [cam.plan.tv, cam.plan.av, cam.plan.sv], picture: lab.img.sha256, runs }; };
+  const input = (inp, ms) => { runs = 0; pl.apply({ ...inp, t_wall: pl.wall(), seq: ++seq }); const r = runs; idle(ms); return { ...now(), runs: r }; };
+  const key = (id) => { input({ type: 'key', id, action: 'down' }, 150); return input({ type: 'key', id, action: 'up' }, 600); };
+  idle(3000);
+  input({ type: 'scene', change: { liveview: true, preset: 'static' } }, 300);
+  const out = { MODEL, screens: [] };
+  for (const sc of SCREENS[MODEL] ?? []) {
+    const start = now();
+    if (sc.open) key(sc.open);
+    const open = now(), set = input({ type: 'dial', id: sc.dial, detents: sc.detents ?? 6 }, 600), closed = key(sc.close);
+    out.screens.push({ want: sc, start, open, set, closed });
+  }
+  if (MODEL === 'E143') {
+    key('exp');
+    const at = now(), down = input({ type: 'key', id: 'left', action: 'down' }, 100);
+    const held = [down, ...[0, 0, 0].map(() => { idle(200); return now(); })];
+    const up = input({ type: 'key', id: 'left', action: 'up' }, 300);
+    const ev = input({ type: 'scene', change: { ev: 9 } }, 100);
+    key('exp');
+    const menu = key('menu');
+    out.held = { at, held, up, ev, menu };
+  }
+  pl.close_session();
+  return out;
+}
+
+export async function exposeSetSession() {
+  const bad = [];
+  let checks = 0;
+  const J = JSON.stringify, ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const r = await settings(undefined), c = await settings('no-exposeset'), who = r.MODEL;
+  ok(r.screens.length > 0, `${who}: a body of the list (${Object.keys(SCREENS).join(', ')})`);
+  const same = (a, b) => J(a.plan) === J(b.plan) && a.picture === b.picture;
+  // the exposure's EV at ISO 100 less the ISO: what the picture's brightness follows (APEX x 256)
+  const light = ({ plan: [tv, av, sv] }) => sv - tv - av;
+  r.screens.forEach((x, i) => {
+    const m = c.screens[i], name = `${who}, ${x.want.open ?? x.want.dial}`;
+    ok(x.set.state === x.want.state && m.set.state === x.want.state, `${name}: the setting screen ${x.want.state}: ${J([x.set.state, m.set.state])}`);
+    ok(x.want.open === undefined || same(x.start, x.open), `${name}: opening the screen changes neither the plan nor the picture: ${J([x.start, x.open])}`);
+    ok(!same(x.set, x.open) && J(x.set.plan) !== J(x.open.plan) && x.set.picture !== x.open.picture, `${name}: the dial changes the plan and the picture on the screen: ${J([x.open, x.set])}`);
+    ok(Math.abs(light(x.set) - light(x.open) - 256 * x.want.ev) <= 8, `${name}: the picture's exposure moves by ${x.want.ev} EV: ${(light(x.set) - light(x.open)) / 256}`);
+    ok(x.set.runs === 0, `${name}: the plan is the firmware's own run's, the lab's ${x.set.runs}`);
+    ok(same(x.set, x.closed), `${name}: closing the screen changes neither again: ${J([x.set, x.closed])}`);
+    ok(same(m.open, m.set) && J(m.closed.plan) === J(x.closed.plan) && m.closed.picture !== m.set.picture,
+      `${name}, the mutant no-exposeset: plan and picture stay until the screen closes: ${J([m.open, m.set, m.closed])}`);
+  });
+  if (r.held) {
+    const { at, held, up, ev, menu } = r.held, tv = held.map((x) => x.plan[0] + x.plan[1]);
+    ok(new Set([J(at.plan), ...held.map((x) => J(x.plan))]).size >= 3 && tv.every((v, i) => i === 0 || v >= tv[i - 1]) && tv.at(-1) > at.plan[0] + at.plan[1],
+      `${who}: left held on the screen darkens the picture step by step between the inputs: ${J([at.plan, held.map((x) => x.plan)])}`);
+    ok(ev.runs === 1 && Math.abs(light(ev) - light(up) - 768) <= 8, `${who}: a scene 3 EV darker on the screen: one plan of the lab's, 3 EV more exposure: ${J([up, ev])}`);
+    ok(menu.state.startsWith('SS_MENU/') && menu.runs === 0, `${who}: no plan in the menu: ${J(menu)}`);
+    const h = c.held;
+    ok([...h.held, h.ev].every((x) => J(x.plan) === J(h.at.plan)), `${who}, the mutant no-exposeset: the plan stays with the key held and the scene changed: ${J([h.at.plan, h.held.map((x) => x.plan), h.ev.plan])}`);
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const r = await exposeSessions();
-  console.log(`the lens and S-EXPOSE: ${r.checks - r.bad.length}/${r.checks}`);
-  r.bad.forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length ? 1 : 0);
+  const argv = process.argv.slice(2), all = !argv.includes('--session') && !argv.includes('--settings');
+  let n = 0;
+  for (const [flag, what, fn] of [['--session', 'the lens and S-EXPOSE', exposeSessions], ['--settings', 'the plan while a setting is made', exposeSetSession]]) {
+    if (!all && !argv.includes(flag)) continue;
+    const r = await fn();
+    console.log(`${what}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  process.exit(n ? 1 : 0);
 }

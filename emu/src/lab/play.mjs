@@ -3288,8 +3288,8 @@ export class PlaySession extends N.NavSession {
   }
   // ---- lab time and frames (H-IDLE)
   // One ELAPSE slice to target (ns) between inputs: the budgets of a WAIT of that length, no step record. Where its
-  // tick acted (a delivery, a log entry or lab time moved) the Player is told its target, for the log that --replay
-  // reads (player.mjs log_input).
+  // tick acted (a delivery, a log entry, a plan taken over or lab time moved) the Player is told its target, for the
+  // log that --replay reads (player.mjs log_input).
   idle_slice(target) {
     const lab = this.lab;
     const now = lab.lab_time();
@@ -3311,9 +3311,9 @@ export class PlaySession extends N.NavSession {
     const zoomed = this.zoom_tick();                    // S-ZOOMDRV
     if (zoomed && this.on_idle_tick !== null) this.on_idle_tick(target);
     if (this.camapp !== null && this.camapp.started) {
-      const ca = this.camapp, t0 = lab.lab_time(), n0 = ca.delivered, l0 = ca.log.length;
+      const ca = this.camapp, t0 = lab.lab_time(), n0 = ca.delivered, l0 = ca.log.length, p0 = ca.plans_followed;
       ca.tick();
-      if (!zoomed && this.on_idle_tick !== null && (lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0)) this.on_idle_tick(target);
+      if (!zoomed && this.on_idle_tick !== null && (lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0 || ca.plans_followed !== p0)) this.on_idle_tick(target);
     }
     this.audio_hw?.drain();
     this.check_sends(`an idle slice to ${target} ns`);

@@ -13,13 +13,14 @@ import { cardImage } from './sdcard.mjs';
 export const QUIET_NS = 1e9;          // H: lab time without a write before the card is saved
 export const STILL_MS = 1000;         // H: or, with lab time standing still (the player paused), the time it has stood
 // H: each save writes the whole card, on the lab's thread, so the next one waits REST times as long as the last took
-// (a large card costs at most about 5% of the time), and RETRY_MS after one that failed
+// (a large card costs at most about 5% of the time), and RETRY_MS after one that failed;
+// files the user put on the card are not left waiting (soon)
 export const REST = 20, RETRY_MS = 10000;
 
 // card: the SdCard, as loaded or new; place: {file (its name for the user), put(bytes)}, put a write that is whole or
 // not at all: undefined once done, or a promise; note(text): a line for the user; now(): ms.
 export function keptCard({ card, place, note = () => {}, now = () => performance.now() }) {
-  let seen = -1, since = 0, last = 0, still = 0, next = 0, writing = null, queued = null, torn = false, told = null;
+  let seen = -1, since = 0, last = 0, still = 0, next = 0, writing = null, queued = null, torn = false, asked = false, told = null;
   const tell = (text) => { if (text !== told) note(told = text); };
   const ended = (t0, error) => {
     if (error === null) { told = null; next = now() + REST * (now() - t0); return; }
@@ -40,7 +41,7 @@ export function keptCard({ card, place, note = () => {}, now = () => performance
   };
   const save = () => {
     const t0 = now();
-    torn = false;
+    torn = asked = false;
     card.take_dirty();
     const bytes = cardImage(card);
     if (writing !== null) queued = bytes; else write(bytes, t0);
@@ -63,8 +64,10 @@ export function keptCard({ card, place, note = () => {}, now = () => performance
       const t = st.lab.lab_time(), wall = now();
       if (t !== last) { last = t; still = wall; }
       if (card.writes !== seen || t < since) { seen = card.writes; since = t; still = wall; return; }
-      if ((t - since >= QUIET_NS || wall - still >= STILL_MS) && now() >= next && st.settled()) save();
+      if ((t - since >= QUIET_NS || wall - still >= STILL_MS) && (asked || now() >= next) && st.settled()) save();
     },
+    // the user put files on the card (src/lab/player.mjs card_put): saved at its next rest, REST not waited for
+    soon() { asked = true; },
     // the write in flight and the one behind it (a promise), or null
     pending() { return writing; },
   };

@@ -46,7 +46,11 @@ export const PAGE = path.join(REPO, 'emu/web/play.html');
 export const ASSETS = {
   '/ui.css': [path.join(REPO, 'emu/web/ui.css'), 'text/css; charset=utf-8'],
   '/ui.mjs': [path.join(REPO, 'emu/web/ui.mjs'), 'application/javascript; charset=utf-8'],
-  '/src/lab/sources.mjs': [path.join(REPO, 'emu/src/lab/sources.mjs'), 'application/javascript; charset=utf-8'],   // (ui.mjs imports it)
+  // (what ui.mjs imports, by the paths its imports resolve to: test/test_sources.mjs)
+  '/addphotos.mjs': [path.join(REPO, 'emu/web/addphotos.mjs'), 'application/javascript; charset=utf-8'],
+  '/photo.mjs': [path.join(REPO, 'emu/web/photo.mjs'), 'application/javascript; charset=utf-8'],
+  '/src/lab/jpeg.mjs': [path.join(REPO, 'emu/src/lab/jpeg.mjs'), 'application/javascript; charset=utf-8'],
+  '/src/lab/sources.mjs': [path.join(REPO, 'emu/src/lab/sources.mjs'), 'application/javascript; charset=utf-8'],
 };
 export const OUT = path.join(REPO, 'emu/out/play', MODEL);
 // The options, in the order session.json's args keep

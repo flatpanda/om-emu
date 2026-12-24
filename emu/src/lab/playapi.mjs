@@ -57,7 +57,8 @@
 //   input (src/lab/player.mjs card_put: the card out of the slot, written, in again). path: a DOS path, or none for the
 //   next DCF name in DCIM; date ('YYYY:MM:DD HH:MM:SS'), or none, dates the entry. It never writes over a file. The
 //   answer, once it ran (?timeout=S, default 300; none: 504), is {files: [{path, size, sha256, replaced}], inserted
-//   (false: the card was out and stays out)}; 409 {error} for a refusal: nothing was put (a blank or full card, a name
+//   (false: the card was out and stays out), playback (whether PLAY draws a picture in this session: a body whose play
+//   module does not run in the lab shows its number alone)}; 409 {error} for a refusal: nothing was put (a blank or full card, a name
 //   that is taken, a body with no card switch in the lab, no session).
 // - GET /api/session-log: the session so far as one file for --replay (src/lab/player.mjs session_log,
 //   src/lab/sessionfile.mjs: what is in it), a {type: 'sessionlog'} input on the queue, answered once it ran

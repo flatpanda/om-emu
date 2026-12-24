@@ -73,6 +73,20 @@ export async function cardkeepUnits() {
     ok(r.saved.length === 2 && r.k.open() === r.card, 'the next session saves it once at rest');
   }
   {
+    // files put by the user (soon): no rest since the last save, though one was in flight; still at rest
+    let done = null;
+    const r = rig(() => { r.puts = (r.puts ?? 0) + 1; r.t.ms += 100; return new Promise((x) => { done = x; }); });
+    const write = (n) => { r.card.writeSector(n, sector(n)); r.step(0); r.step(QUIET_NS); };
+    write(1); r.k.soon(); r.t.ms += 100; done(); await r.k.pending();
+    r.card.writeSector(2, sector(2)); r.t.rest = false; r.step(0); r.step(QUIET_NS);
+    const before = r.puts;
+    r.t.rest = true; r.step(0);
+    ok(before === 1 && r.puts === 2, `files put by the user are saved at the next rest: ${before}, ${r.puts}`);
+    done(); await r.k.pending();
+    write(3);
+    ok(r.puts === 2, `control: a write of the camera's waits REST times the last save: ${r.puts}`);
+  }
+  {
     // the player paused: lab time stands still, and only the host's goes on
     const r = rig(), idle = (ms) => { r.t.ms += ms; r.step(0); };
     r.t.ns = 5e9; r.card.writeSector(5, sector(1)); r.step(0); idle(STILL_MS - 1);

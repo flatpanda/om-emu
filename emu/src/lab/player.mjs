@@ -1151,7 +1151,9 @@ export class Player {
     }
     // a replay has the files' names and digests alone: the card goes out and in as it did, without them
     if (replay) this.dropped.add('replay: files put on the card, which the log does not hold');
-    return s.card_put(files, { replace: get(inp, 'replace') === true });
+    const rec = s.card_put(files, { replace: get(inp, 'replace') === true });
+    this.env.card?.soon?.();
+    return rec;
   }
   // The session so far as one file ({type: 'sessionlog'}: GET /api/session-log, the pages' Save session), read between
   // ticks as a card's files are, with or without a session: the session goes on as if it had not been asked. The log

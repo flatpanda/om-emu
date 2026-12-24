@@ -2,6 +2,7 @@
 // controls, keyboard/pointer/touch input, status/frame/audio loops, S-SCENE, Card/HDMI/tilt panel,
 // tabs, and ?selftest=1. Browser-only (no Node built-ins).
 import { frameSource, pictureSource } from '../src/lab/sources.mjs';
+import { cardPicture, drawFile } from './addphotos.mjs';
 
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -123,7 +124,7 @@ export const hdmiShown = (port, live) => !!(live && port && port.cable === 'in' 
 // What a saved session holds (Save session; src/lab/sessionfile.mjs makes the file), the line under the buttons
 export const SAVE_NOTE = 'Save session writes a file for a report: every input to the camera with its time, the start options, the lens and the camera model and firmware version; '
   + 'the camera\'s kept settings as they were when the session began, with anything entered in its menus, and this computer\'s date and time then; '
-  + 'a patch\'s file name and digests, not the patch. It holds no pictures and no other card files (of a picture of yours used as the scene only its size and digests), no firmware, and no paths or account names of this computer. Nothing is sent: the file goes to your downloads.';
+  + 'a patch\'s file name and digests, not the patch. It holds no pictures and no other card files (of pictures you added, their names on the card, sizes and digests; of a picture of yours used as the scene, only its size and digests), no firmware, and no paths or account names of this computer. Nothing is sent: the file goes to your downloads.';
 // The name of a saved file: kind-MODEL-YYYYMMDD-HHMMSS.ext, in local time
 export function saveName(kind, model, ext, d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
@@ -1279,6 +1280,7 @@ export function createPlayerUI(host) {
   function showCardButtons(s) {
     const slot = CARD && CARD.slot, live = LIVE.has(s.phase);
     offer([['card-remove', !!(slot && slot.session && slot.present && live)], ['card-insert', !!(slot && slot.session && !slot.present && live)]]);
+    offer([['card-add', live && !adding]]);
   }
   // GET /api/card: the card's document, then the list and the thumbnails; one read at a time (a call meanwhile reads
   // again after it)
@@ -1373,6 +1375,72 @@ export function createPlayerUI(host) {
     if (res && res.error) note('refused: ' + res.error);
     await cardRefresh();
   }
+  // The user's pictures on the running camera's card (web/addphotos.mjs, then POST /api/card/file: the lab takes the card
+  // out, writes them under the next DCF names and puts it in again). A picture that is not one the camera shows is
+  // converted first, and each file's line says what became of it. Parts of ADD_BYTES at most, each one card change
+  const ADD_BYTES = 48 << 20, READ_MAX = 256 << 20;
+  const NO_VIEW = 'In this session PLAY gives a picture\'s number and count, not the picture: this body\'s playback is not in the lab yet.';
+  let adding = false;
+  async function addPictures(files) {
+    if (adding || !files.length) return;
+    const lines = [], show = (now) => { $('card-added').textContent = [...lines, now].filter(Boolean).join('\n'); };
+    if (!LIVE.has(STATUS.phase)) { show('pictures can be added once the camera runs'); return; }
+    adding = true; showCardButtons(STATUS);
+    let part = [], size = 0;
+    const put = async () => {
+      if (!part.length) return;
+      const now = part; part = []; size = 0;
+      show(`putting ${now.length} picture(s) on the card…`);
+      let d;
+      try {
+        const r = await host.api('/api/card/file', { files: now.map(({ base64, date }) => ({ base64, ...(date ? { date } : {}) })) });
+        d = await r.json();
+      } catch (e) { d = { error: e.message }; }
+      now.forEach((p, i) => lines.push(d.files ? `${p.name}: added as ${d.files[i].path}${p.converted ? `, converted to a JPEG of ${p.width} x ${p.height} (${p.converted})` : ''}` : `${p.name}: not added: ${d.error}`));
+      if (d.files && !d.playback && !lines.includes(NO_VIEW)) lines.push(NO_VIEW);
+      if (d.files && !d.inserted) lines.push('The card is out of the slot: Put in shows them to the camera.');
+    };
+    try {
+      for (const file of files) {
+        show(`reading ${file.name}…`);
+        await sleep(20);                                  // the line drawn before the page is busy
+        try {
+          if (file.size > READ_MAX) throw new Error(`${file.name}: ${fmtBytes(file.size)}, more than a picture`);
+          const p = await cardPicture(file.name, new Uint8Array(await file.arrayBuffer()), { modified: file.lastModified, draw: drawFile(file) });
+          if (size + p.bytes.length > ADD_BYTES || part.length === 100) await put();
+          part.push({ ...p, bytes: null, name: file.name, base64: await base64Of(p.bytes) }); size += p.bytes.length;
+        } catch (e) { lines.push(`not added: ${e.message}`); }
+      }
+      await put();
+    } finally { adding = false; showCardButtons(STATUS); }
+    show('');
+    await cardRefresh();
+  }
+  const base64Of = (bytes) => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => reject(r.error);
+    r.readAsDataURL(new Blob([bytes]));
+  });
+  onPress('card-add', () => $('card-addfile').click());
+  $('card-addfile').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; addPictures(files); };
+  // files dropped anywhere on the page: never a navigation. A drop a part of the page has taken (preventDefault), and
+  // index.html's before the start (the firmware: host.ownDrop), is theirs
+  const dropped = (e) => !e.defaultPrevented && !host.ownDrop?.() && !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  addEventListener('dragover', (e) => {
+    if (!dropped(e)) return;
+    e.preventDefault();
+    const on = LIVE.has(STATUS.phase) && !adding;
+    e.dataTransfer.dropEffect = on ? 'copy' : 'none';
+    document.body.classList.toggle('dropping', on);
+  });
+  addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+  addEventListener('drop', (e) => {
+    if (!dropped(e)) return;
+    e.preventDefault();
+    document.body.classList.remove('dropping');
+    $('cardpanel').open = true;
+    addPictures([...e.dataTransfer.files]);
+  });
   onPress('hdmi-plug', () => send({ type: 'hdmi', action: 'plug' }));
   onPress('hdmi-unplug', () => send({ type: 'hdmi', action: 'unplug' }));       // the transmitter's side A-HDMI-1
   onPress('usb-plug', () => portInput({ type: 'usb', action: 'plug' }));

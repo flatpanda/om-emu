@@ -3865,7 +3865,7 @@ export class PlaySession extends N.NavSession {
   // in again, each change by the card switch (card_input), so the firmware unmounts the volume, mounts it again and
   // reads the new files itself, and nothing it holds of the old volume is written over them. A card already out gets
   // the files and stays out. Written to a copy first: a blank or full card, a name refused or taken (unless replace)
-  // leaves the camera and the card as they were. The step's record is the insertion's, with cardput: {files, inserted}
+  // leaves the camera and the card as they were. The step's record is the insertion's, with cardput: {files, inserted, playback}
   card_put(files, { replace = false } = {}) {
     const st = this.storage, card = st.card, was_in = card.present, opts = { replace, names: st.f.names };
     let done;
@@ -3876,7 +3876,8 @@ export class PlaySession extends N.NavSession {
     const put = done.map((r, i) => ({ path: r.path, size: r.size, sha256: files[i].sha256, replaced: r.replaced }));
     if (was_in) this.card_input('remove');
     cardPut(card, files.map((f, i) => ({ ...f, path: put[i].path })), opts);
-    const cardput = { files: put, inserted: was_in };
+    // playback: whether this session's playback decodes a picture (playmod.mjs), or names and counts it alone
+    const cardput = { files: put, inserted: was_in, playback: !!this.camapp.play_native };
     if (was_in) return { ...this.card_input('insert'), cardput };
     const tag = 'cardput';
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);

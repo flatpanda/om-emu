@@ -192,7 +192,7 @@ import { cardfsUnits, cardCliTests } from '../test/test_cardfs.mjs';
 import { photoUnits } from '../test/test_playphoto.mjs';
 import { playIndexUnits } from '../test/test_playold.mjs';
 import { playSweepUnits } from '../test/test_playsweep.mjs';
-import { photoputUnits } from '../test/test_photoput.mjs';
+import { photoputUnits, addphotoUnits } from '../test/test_photoput.mjs';
 import { sessionUnits } from '../test/test_session.mjs';
 import { setnamesUnits } from '../test/test_setnames.mjs';
 import { mcpUnits } from '../test/test_mcp.mjs';
@@ -330,6 +330,7 @@ report('a plain JPEG for the camera\'s playback: its Exif header and thumbnail, 
 report('pictures put on the running card: the next DCF name, the input\'s checks, the saved session (src/lab/cardfs.mjs, src/lab/player.mjs)', await photoputUnits());
 report('playback\'s index view and calendar: the grid, the answers, the page and cursor against the native module\'s (src/lab/playindex.mjs)', playIndexUnits());
 report('the sweep of playback\'s keys: the judge of its steps and its known failures', playSweepUnits());
+report('pictures put on the running card: what the pages convert, and how (web/addphotos.mjs)', await addphotoUnits());
 report('subject frames: the scene\'s subject boxes, DISP_FRAME\'s transform taken back (S-SUBJECT)', subjectUnits());
 report('the DML engine\'s register file: images, output area, completion, refusals (S-DML)', dmlUnits());
 report('the PDT / TRC unit\'s register file: resets, images, results, completions, refusals (S-PDT)', pdtUnits());

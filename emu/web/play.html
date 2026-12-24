@@ -180,7 +180,10 @@
   <div class="row"><span class="lbl">Card</span>
     <button class="tb" id="card-remove" disabled>Take out</button><button class="tb" id="card-insert" disabled>Put in</button>
     <button class="tb" id="card-read">Read the card</button>
+    <button class="tb" id="card-add" disabled title="Your own pictures on the card, for the camera's playback: a JPEG it shows as it is, any other picture this browser reads converted to one. The card goes out of the slot and in again. Pictures can be dropped on the page too">Add pictures…</button>
+    <input type="file" id="card-addfile" accept="image/*" multiple hidden>
     <span class="note" id="card-state"></span></div>
+  <p class="note" id="card-added" role="status" style="white-space:pre-line"></p>
   <div class="row"><span class="lbl">Card 2</span>
     <button class="tb" id="card2-remove" disabled>Take out</button><button class="tb" id="card2-insert" disabled>Put in</button>
     <select id="card2-size" style="width:auto" title="the capacity of the new blank card the first Put in puts into the empty second slot" disabled><option value="8">8 GiB</option><option value="64">64 GiB</option><option value="128">128 GiB</option></select>

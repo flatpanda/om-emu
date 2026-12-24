@@ -85,8 +85,15 @@ export async function sourcesUnits() {
   }
   ok(same && n === 36, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
   const { ASSETS } = await import('../host/playcli.mjs');
-  const imports = [...fs.readFileSync(path.join(EMU, 'web/ui.mjs'), 'utf8').matchAll(/^import .* from '([^']+)';/gm)].map((m) => new URL(m[1], 'http://play/ui.mjs').pathname);
-  ok(imports.length > 0 && imports.every((p) => ASSETS[p]?.[0] === path.join(EMU, p) && fs.existsSync(ASSETS[p][0])), `the play server serves what ui.mjs imports: ${imports.join(' ')}`);
+  // (every module reached from ui.mjs, at the path the browser asks for: web/ is the server's root)
+  const imports = [], walk = (url, file) => {
+    for (const m of fs.readFileSync(file, 'utf8').matchAll(/^(?:import|export) .*from '([^']+)';/gm)) {
+      const p = new URL(m[1], `http://play${url}`).pathname, at = path.join(EMU, p.startsWith('/src/') ? p : `web${p}`);
+      if (!imports.some(([x]) => x === p)) { imports.push([p, at]); walk(p, at); }
+    }
+  };
+  walk('/ui.mjs', path.join(EMU, 'web/ui.mjs'));
+  ok(imports.length > 0 && imports.every(([p, at]) => ASSETS[p]?.[0] === at && fs.existsSync(at)), `the play server serves what ui.mjs imports: ${imports.map(([p]) => p).join(' ')}`);
   return t;
 }
 

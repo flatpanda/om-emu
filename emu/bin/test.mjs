@@ -586,17 +586,17 @@ if (take("the user's photos in playback (E143)")) {
   bad += u.bad.length + r.bad.length;
 }
 // pictures put on the running camera's card (test_photoput.mjs): the units, a session script on E143 here and on E146 and
-// E147 each in a process of its own
+// E147 each in a process of its own, and the two pages in Chrome (Chrome and the .BIN, else named as not run)
 if (take("pictures put on the running card")) {
-  const { photoputUnits, photoputSession } = await import('../test/test_photoput.mjs');
-  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
-    const r = await spawnPool(process.execPath, [new URL('../test/test_photoput.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
-    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  const { photoputUnits, addphotoUnits, photoputSession } = await import('../test/test_photoput.mjs');
+  const othersRun = Promise.all([['E146', '--session'], ['E147', '--session'], ['E143', '--browser']].map(async ([m, part]) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_photoput.mjs', import.meta.url).pathname, part], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [`${m} ${part.slice(2)}`, r.status, r.stdout.split('\n').some(isNotRun), (r.stdout + r.stderr).trim().split('\n').filter((l) => !isNotRun(l) && (l.startsWith('   ') || r.status !== 0))];
   }));
-  const u = await photoputUnits(), r = await photoputSession(), others = await othersRun;
-  console.log(`pictures put on the running card: units ${u.checks - u.bad.length}/${u.checks}; E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...u.bad, ...r.bad, ...others.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
-  bad += u.bad.length + r.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  const u = await photoputUnits(), a = await addphotoUnits(), r = await photoputSession(), others = await othersRun;
+  console.log(`pictures put on the running card: units ${u.checks - u.bad.length + a.checks - a.bad.length}/${u.checks + a.checks}; E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc, not]) => `${m} ${rc !== 0 ? 'FAILED' : not ? 'NOT RUN' : 'ok'}`).join(', ')}`);
+  [...u.bad, ...a.bad, ...r.bad, ...others.flatMap(([m, , , lines]) => lines.map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + a.bad.length + r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // PLAY and INFO of a file above the loader's 0x40000 bytes on E143 (test_playmod.mjs playPartsSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.51): the stream's limit, the codec's stop at it and the go on with the rest

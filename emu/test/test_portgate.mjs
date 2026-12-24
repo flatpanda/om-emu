@@ -43,7 +43,7 @@ export const REVIEWED = [
   ['E146 E147', [0x62a00000, 0x62c00000], 'the lab\'s HLS heap (camapp.mjs HLS_HEAP)'],
   // E143 firmware variables without a place
   ['*', [0xa3193780], 'the lens record of a body without the fact lens_record.static (camapp.mjs lensStatic)'],
-  ['*', [0xa32ddaf6], 'camapp.mjs TFT_FRAME_STATE, written 0'],
+  [`${K3} E125 E129 E132 E139 E140 E142 E144`, [0xa32ddaf4], 'camapp.mjs TFT_FRAME_STATE\'s base; its byte is written with DISP_FRAME (E143, E146, E147) only'],
   [`${SEVEN} E134 E137`, [0xa3209010], 'camapp.mjs DF_MODE, read'],
   [`${SEVEN} E134 E137 E140 E142 E145`, [0xa3212700, 0xa32a9788, 0xa32a978c], 'menu.mjs REPLACE_INFO, written when a saved settings store is put back'],
   [ALL_BUT_FAMILY, [0xa3212704], 'menu.mjs REPLACE_INFO, a value written'],

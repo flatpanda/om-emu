@@ -861,7 +861,7 @@ export async function openSession(o = {}) {
         if (!pl?.session) throw new SessionRefused(`no session (${pl?.phase ?? 'none'})`);
         const [w, h, raw] = pl.session.hdmi_frame(), file = local(st.file);
         writeLocal(file, pngRaw(w, h, raw));
-        Object.assign(rec, { file, size: [w, h], device: 'hdmi', source: frameSource('hdmi', false), sha16: createHash('sha256').update(raw).digest('hex').slice(0, 16) });
+        Object.assign(rec, { file, size: [w, h], device: 'hdmi', source: frameSource('hdmi', !!pl.scene_used), sha16: createHash('sha256').update(raw).digest('hex').slice(0, 16) });
       } else if (st.kind === 'shot') {
         if (!frame) throw new SessionRefused('no frame published yet in this session');
         const file = local(st.file);

@@ -137,6 +137,8 @@ This runs on any checkout: the ISA vectors, the CPU's two execution tiers in loc
 
 ## Documentation
 
+- [AGENTS.md](AGENTS.md): how to change this repository: the rules, the firmware and checks each change needs, and the
+  steps of a pull request.
 - [emu/README.md](emu/README.md): the user and developer guide (running, the debug API, the browser player, tests,
   performance).
 - [emu/ARCHITECTURE.md](emu/ARCHITECTURE.md): how emu is built and what counts as ground truth;

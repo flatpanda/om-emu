@@ -73,6 +73,7 @@ export class Cores {
     this.statsOf = { [second]: this.stats };
     for (const n of more) this.statsOf[n] = { turns: 0, insns: 0, switches: 0, halts: 0, wakes: 0, skipped: 0 };
     this.problems = [];
+    this.faultNote = null;             // (address) -> what the lab knows of a faulting address, for the trap line, or null
     const c0 = this.ctx[0];
     for (const p of [CORE_PAGE, LOCAL_PAGE]) c0.pages.set(p, pageState(p));
     // each other core's own pages: RAM, zero but for its core number (the hardware's register, which no code writes,
@@ -334,7 +335,8 @@ export class Cores {
   _fault(c, f) {
     const lines = trapLines(f, R[PC]).map((l) => l.replace(/^om-emu: /, `om-emu: cpu${c.n} `));
     for (const l of lines) this.m.stderr(l);
-    c.parked = `core ${c.n} fault ${f.code} at ${h8(R[PC])} address ${h8(f.addr)}`;
+    const note = this.faultNote?.(f.addr >>> 0);
+    c.parked = `core ${c.n} fault ${f.code} at ${h8(R[PC])} address ${h8(f.addr)}${note ? ` (${note})` : ''}`;
     this.problems.push(new Error(c.parked));
     return { kind: 'parked', pc: R[PC] >>> 0, fault: f.code };
   }

@@ -189,7 +189,7 @@ export const CPU1_STARTS = [
 const START_NAMES = { SYS_WDT_CPU1: 'SYS_WDT1', FACE_BEAUTY: 'TSK_FACE_BEAUTY', DBG_MESSAGE_CPU1: 'DBG_MESS1', SYS_CA53_PWR_MNG: 'TSK_CA53PWR_MNGR' };
 // the block's task starts by name, read once per block (the rule scans the whole block)
 const startLists = new WeakMap();
-const startsFor = (img) => { if (!startLists.has(img)) startLists.set(img, taskStarts(img, OLY_TA_ST)); return startLists.get(img); };
+export const startsFor = (img) => { if (!startLists.has(img)) startLists.set(img, taskStarts(img, OLY_TA_ST)); return startLists.get(img); };
 // the task entries core 1 may start: its init task's starts (D 0x50008c36..0x50008cf5: act_tsk of the id words
 // 0x60043404 / 06 and 0x600433d0), CPUCONN's proxies for a call from CPU 0, 2 or 3 (0x5002cf2d / 6e / 8f: each
 // 0x5002d5fe(source), then 0x5002d4d5 and 0x500107e0, D; CPU 2's and CPU 3's since 2026-12-13, which a print of

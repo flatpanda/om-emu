@@ -91,6 +91,10 @@ export async function cores3Units() {
 const BOOT_LOG = ['skip H-CPU3CACHE: (0x98101008) = 16', 'skip H-CPU3UART: "3"', 'skip K-BOOTSYNC3: 0x50015a61', 'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0x7',
   'start BOOT_CPU3', 'skip H-CPU3JOBS: AJ flash read 0x400a0000 -> 0xa34fd280 (0x500022c2)', 'skip H-CPU3JOBS: MLS 0x5003e0a1', 'skip H-CPU3JOBS: pis 0x50040aeb',
   'start CPUCONN3', 'start CPUCALL3', 'start CONTEST_CPU3', 'start USTART_L3', 'skip H-CPU3LOADER: USTART_L3 returns to 0x5001182d', 'boot idle at 0x50038b09 after 27332 instructions',
+  // H-CPU3FACE (test_face.mjs)
+  'init H-CPU3FACE: the face detector\'s step 0x505171ae (the call at 0x5002427b) on CPU 0, S-FACEDICT: items 1 and 0 not read',
+  'start CPUCONN proxy (CPU 0)', 'start FACE_FD', 'start H-CPU3FACE: FACE_FD 0x3008 through OlyTaSt from CPU 0',
+  'start CPUCONN proxy (CPU 0)', 'start FACE_MAIN', 'start H-CPU3FACE: FACE_MAIN 0x3009 through OlyTaSt from CPU 0',
   'init H-CPU3TASKS: DISP_FRAME\'s init 0x5100d04a (the call at 0x501ea067) on CPU 0', 'start CPUCONN proxy (CPU 0)', 'start DISP_FRAME',
   'start H-CPU3TASKS: DISP_FRAME 0x300d through OlyTaSt from CPU 0'];
 // DISP_FRAME's device accesses: the log mark's us clock read and the VSC's channel registers its swap wait reads

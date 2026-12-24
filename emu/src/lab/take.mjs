@@ -543,7 +543,7 @@ const UHS_FRAME_NS = 50e6;
 // S-THRTAKEOVER: CapThr's state word, its setter and the value the boot take-over's kinds 1 and 2 write
 export const THR_TAKEOVER = { set: 0x50BCECB8, word: 0x60362B38, value: 0x01010202 };   // E143's (camapp.mjs thr_takeover ports them, A())
 // S-TAKEREQ's queues for TAKE_MAIN's requests: CPU 3's FACE_FD (queue 2 of CPU 3's run in the object-name table,
-// pointer at 0x6034d0d4 + 0x20 * 5 + 4 * 3)
+// pointer at 0x6034d0d4 + 0x20 * 5 + 4 * 3), only where core 3 does not run the task (H-CPU3FACE, face_sync)
 Object.assign(TAKE_REQ_QUEUES, { 0x3002: 'FACE_FD', [SERIES.rec.queue]: 'REC_EXEC_MAIN' });
 // CA53_POWER_MNG_REQ (0x1018, the id word 0x600435a6; 2026-12-04, docs/hle-gaps/4.1.md 4.1.32; D unless tagged):
 // TAKE_POWER_MANAGER's slot 1 is the A53. TAKE_FUNC 29 (0x5039c6a3) asks it state 2 where the settings 61633 and 7729
@@ -573,6 +573,7 @@ export class TakeProbe {
   constructor(session, camapp) {
     this.s = session; this.camapp = camapp; this.lab = session.lab;
     bind_queues(this.lab);                                // (the body's queue ids, QID)
+    this.face_asked = new Map();                          // face_sync: the task -> the face queue its next post goes to
     // the record, in order: {dir 'in', task, command, reply, token, parameter} for each message TAKE takes and {dir
     // 'out', task, queue (null for a driver call), name, command, parameter, token, sync, from, via, answer} for each
     // request it makes
@@ -746,7 +747,8 @@ export class TakeProbe {
       return;
     }
     if (this.focus_tid && this.focus_post(h, r, prev, task, q, via, w, from)) return;   // round 3
-    if (this.native.has(q) || via === T_REPLY || FOCUS_REPLIES.has(via)) {       // natively, recorded (round 3 too)
+    if (this.face_asked.get(task) === q) { this.face_asked.delete(task); return prev(h, r); }   // face_sync's own post
+    if (this.native.has(q) || this.face_queue(q) || via === T_REPLY || FOCUS_REPLIES.has(via)) {       // natively, recorded (round 3 too)
       const reply = via === T_REPLY || NB.replies.has(via);              // (round 2: TAKE_EXPOSE's own reply too)
       this.record({ task, queue: q, name: this.name(q), command: reply ? null : w[2], parameter: w[3], token: w[1], status: reply ? w[0] & 0xFFFF : null, sync: via === NB.imd_send_return, from, via, answer: reply ? 'native: TAKE\'s reply to the requester' : 'native' });
       return prev(h, r);
@@ -878,11 +880,23 @@ export class TakeProbe {
     // (4.1.28) TAKE_FUNC's synchronous request to TAKE_FUNC_CP, whose task runs: natively, as to a native neighbour
     // (TAKE_FUNC 31 at REC's stop, through the request API 0x506d9854, X)
     if (path === 'TAKE_FUNC_IMDFUNC' && q === QID.TAKE_FUNC_CP && task === 'TAKE_FUNC') return this.neighbour_sync(h, r);
+    if (this.face_queue(q)) return this.face_sync(h, r, task, path, q);                            // H-CPU3FACE
     if (this.focus_tid && q === FOCUS_E143.queue) return this.focus_sync(h, r, task, path);       // round 3
     if (this.native.has(q)) throw new TakeError(`${task}'s synchronous request to its own or a native queue ${q} from ${where(r.mdr)}: not read`);
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} asks ${this.name(q)} (queue 0x${q.toString(16)}) command ${r.d1 >>> 0} synchronously from ${h8(this.sender(r.mdr))} (${path}): not a queue the probe knows`);
     this.record({ task, queue: q, name: this.name(q), command: r.d1 >>> 0, parameter: r.a0 >>> 0, token: null, sync: true, from: this.sender(r.mdr), via: path, answer: 'status 0' });
     h.finish(r, { d0: 0 });
+  }
+  // H-CPU3FACE (face.mjs, docs/hle-gaps/4.6.md 4.6.30): the name of a queue of core 3's face tasks where they run
+  face_queue(q) { return this.s.cpu3?.face?.queues.get(q) ?? null; }
+  // a synchronous request to one of them, natively: recorded once, here, where its sender is known; the kernel's
+  // synchronous send that TAKE_FUNC's own (0x502ce86d) makes of it comes here too, and the kernel's post of it to send:
+  // neither is recorded
+  face_sync(h, r, task, path, q) {
+    if (path !== 'TAKE_FUNC_IMDFUNC' && this.face_asked.get(task) === q) return this.lab.passthrough(r);
+    this.record({ task, queue: q, name: this.face_queue(q), command: r.d1 >>> 0, parameter: r.a0 >>> 0, token: null, sync: true, from: this.sender(r.mdr), via: path, answer: 'native' });
+    this.face_asked.set(task, q);
+    return this.lab.passthrough(r);
   }
   // after the step (CamApp.pump): the answers TAKE waits for, each followed by a settle
   deliver() {

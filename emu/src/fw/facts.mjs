@@ -4304,6 +4304,51 @@ export function taskStarts(img, taSt) {
   return out;
 }
 
+// The face detector's two CPU 3 tasks, their boot step and their queues (src/lab/face.mjs H-CPU3FACE; docs/hle-gaps/4.6.md
+// 4.6.30), read from the block. starts: taskStarts' of the block. All of it is D, E143's addresses:
+//   - the starts are those of the names "TSK_FACE_FD" (0x501e9685) and "TSK_FACE_MAIN" (0x501e96a7);
+//   - the boot step (0x505171ae, its one call at 0x5002427b in USTART_L, mark FDS) reads the dictionary, the two items
+//     of resource 0x800b, each to a constant place (`mov ITEM's size + 1024 on the stack; mov 0x800b,d0; ...; mov DEST,a0;
+//     mov 0,a1; call res_read`), attaches the detector's interrupt and binds FACE_FD's queue to its flag (0x50524e30:
+//     `movhu (QUEUE),d0; movhu (FLAG),d1`), without which a message there wakes nobody;
+//   - the queues' id words are those of the object creates by name (0x5052489f: `movhu (WORD),d0; mov NAME,a0; exth d0`)
+//     for "FACE_EXEC" (FACE_MAIN's) and "FACE_FD".
+// Returns {fd, main: {site, word}, init, call, loads: [the two calls of res_read], queues: {exec, fd, flag}}, or null for
+// a build that starts neither task (E146 and E147: X, and none of the names is in their blocks). Throws where one of
+// the parts is there without the others, twice, or in another form
+const FACE_CALL = (regs, size) => [0xdd, null, null, null, null, regs, size], FACE_RES = [0xfc, 0xcc, 0x0b, 0x80, 0, 0], FACE_A0 = [0xfc, 0xdc, null, null, null, null];
+const FACE_INIT_FORM = [...FACE_RES, 0x85, 1, ...FACE_CALL(0xe0, 0x10), 0x2e, 0, 4, 0xe8, 0x42, 4,
+  ...FACE_RES, 0x85, 1, ...FACE_A0, 0x95, 0, ...FACE_CALL(0xf0, 0x28),
+  ...FACE_RES, 0x04, ...FACE_CALL(0xe0, 0x10), 0xe8, 0x42, 4,
+  ...FACE_RES, 0x04, ...FACE_A0, 0x95, 0, ...FACE_CALL(0xf0, 0x28),
+  ...FACE_A0, ...FACE_CALL(0, 4), ...FACE_CALL(0xc0, 0x0c), 0xdf, 0x80, 0x0c];
+const FACE_LOADS = [0x25, 0x4c], FACE_BIND = 0x60;
+export function faceTasks(img, starts) {
+  const rule = 'faceTasks', { base } = imageBase(img), D = (o) => 0x50000000 + o;
+  const one = (hits, what) => { if (hits.length !== 1) throw new Error(`${rule}: ${what}: ${hits.length} of them (${hits.slice(0, 4).map((x) => h8(x)).join(', ') || 'none'}), want one`); return hits[0]; };
+  const start = (name) => starts.filter((x) => x.name === name && x.word !== null);
+  const [fds, mains] = [start('TSK_FACE_FD'), start('TSK_FACE_MAIN')];
+  if (!fds.length && !mains.length) return null;
+  const at = (hits, name) => { const s = one(hits.map((x) => x.site), `the starts of ${name}`), x = hits.find((y) => y.site === s); return { site: x.site, word: x.word }; };
+  const fd = at(fds, 'TSK_FACE_FD'), main = at(mains, 'TSK_FACE_MAIN');
+  const inits = [];
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) if (img[p + 1] === 0xcc && img[p + 2] === 0x0b && bytesAt(img, p, FACE_INIT_FORM)) inits.push(p);
+  const init = one(inits.map(D), 'the dictionary steps') - 0x50000000, calls = [];
+  for (let p = img.indexOf(0xdd); p >= 0 && p + 5 <= img.length; p = img.indexOf(0xdd, p + 1)) if (p + s32(img, p + 1) === init) calls.push(D(p));
+  const call = one(calls, `the calls of ${h8(D(init))}`);
+  const bind = init + FACE_BIND + s32(img, init + FACE_BIND + 1);
+  if (!bytesAt(img, bind, [0xfc, 0xac, null, null, null, null, 0xfc, 0xad, null, null, null, null, 0x18, 0x19])) throw new Error(`${rule}: ${h8(D(bind))} does not bind a queue to a flag`);
+  const words = { FACE_EXEC: [], FACE_FD: [] };
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) {
+    if (img[p + 1] !== 0xac || !bytesAt(img, p + 6, [0xfc, 0xdc, null, null, null, null, 0x18])) continue;
+    const o = u32(img, p + 8) - base;
+    for (const [name, out] of Object.entries(words)) if (o > 0 && o + name.length < img.length && img[o + name.length] === 0 && [...name].every((c, k) => img[o + k] === c.charCodeAt(0))) out.push(u32(img, p + 2));
+  }
+  const exec = one(words.FACE_EXEC, 'the creates of the queue FACE_EXEC'), queue = one(words.FACE_FD, 'the creates of the queue FACE_FD');
+  if (u32(img, bind + 2) !== queue) throw new Error(`${rule}: ${h8(D(bind))} binds the queue at ${h8(u32(img, bind + 2))}, not FACE_FD's ${h8(queue)}`);
+  return { fd, main, init: D(init), call, loads: FACE_LOADS.map((o) => D(init + o)), queues: { exec, fd: queue, flag: u32(img, bind + 8) } };
+}
+
 // The A/D driver's init (fact 'adc', src/lab/play.mjs H-ADINIT; docs/hle-gaps/4.7.md 4.7.20), which the boot calls at
 // stage 0_3..0_l (E143 0x5004d3c3 from 0x50023f55, D) and which alone fills the channel table the driver's requests
 // look their channel up in (0x5004d62d). Its form (E143 0x5004d3c3..0x5004d42b, D): `clr d0` and three stores of the

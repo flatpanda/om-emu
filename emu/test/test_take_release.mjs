@@ -134,7 +134,7 @@ export const START_FOCUS = ['TAKE_FUNC -> TAKE_FOCUS 0 sync (native)', 'TAKE_FOC
 // TAKE's init registers for key 0x02000100 (0x503c2737 -> 0x5014c420), 0x503c4104, which posts token 75 to TAKE_MAIN's
 // mailbox (0x503c411b) while 0x62a4cf1c is 0; TAKE_MAIN takes it and stays where it is
 export const S1_KEY = (state) => `TAKE_MAIN <= mailbox token 75 in ${state}`;
-export const S1_FOCUS = [S1_KEY('Idle'), 'TAKE_MAIN <= TAKE_EXEC 0 in Idle (handler 0x503a1172)', 'TAKE_MAIN -> FACE_FD 15 sync (answered)',
+export const S1_FOCUS = [S1_KEY('Idle'), 'TAKE_MAIN <= TAKE_EXEC 0 in Idle (handler 0x503a1172)', 'TAKE_MAIN -> FACE_FD 15 sync (native)',
   'TAKE_MAIN -> TAKE_FUNC 80 sync (native)', 'TAKE_FUNC <= 80', 'TAKE_FUNC -> reply',
   // RdyFcsRdy1: TAKE_FOCUS's RELEASE_READY_START, which posts tokens 5, 0, 2 and 3 to TAKE_MAIN's mailbox at once
   'TAKE_MAIN -> TAKE_FOCUS 768 (native)', 'TAKE_FOCUS <= 768',

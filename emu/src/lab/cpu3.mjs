@@ -34,12 +34,14 @@
 //   H-CPU3MDET     MDET's six tasks (MDET_STARTS) started through the boot stage's OlyTaSt sites at MDET's first
 //                  request (mdet.mjs install_native, which adds its own stops here: add_stops); MDET then runs on
 //                  core 3 natively and S-MDETDL is not used
+//   H-CPU3FACE, S-FACEDICT  FACE_FD and FACE_MAIN at the end of core 3's bring-up (face.mjs, where the block has them)
 // Core 3's error logs (the logger 0x50047313) are recorded by a stop (errlogs) and run natively.
 import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
 import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
+import { FaceLab } from './face.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16, unpack } from '../util/bytes.mjs';
 
@@ -109,6 +111,7 @@ export class Cpu3 {
     this.df_tid = null;              // DISP_FRAME's id once started
     this.df_turns = [];              // DISP_FRAME's turns: [the flag bits its wait returned, lab ns]
     this.display_msgs = [];          // S-DISPQ3: core 3's DISPLAY messages {cmd, reply queue, kept, lab_ns}
+    this.face = null;                // H-CPU3FACE (face.mjs), at the end of the boot
     this.errlogs = [];               // the error logs core 3's code makes (the logger 0x50047313, run natively): [code, caller, task]
   }
   note(kind, detail) { this.log.push([kind, detail]); }
@@ -173,7 +176,7 @@ export class Cpu3 {
       return 'step';
     }]);
     t.set(D(0x50011825), ['task_start', (api) => {
-      const entry = disasm(api.R[6] >>> 0), name = CPU3_TASKS.get(entry);
+      const entry = disasm(api.R[6] >>> 0), name = CPU3_TASKS.get(entry) ?? self.face?.entries.get(entry);
       self.started.push([h8(entry), name ?? null]);
       if (!name) return api.park(`core 3 would start task entry ${h8(entry)} (exinf 0x${(api.R[2] >>> 0).toString(16)}): not modelled`);
       self.note('start', name);
@@ -229,6 +232,8 @@ export class Cpu3 {
     const run = (...x) => { if (prev) prev(...x); this.trace_run(...x); };
     cpu2.run_trace = run;
     m.setMmioTrace(run);
+    this.face = new FaceLab(this);
+    this.face.start();                                                  // H-CPU3FACE
   }
   // S-DISPQ3: a message core 3 sends to the DISPLAY queue (DISP_FRAME's draw's synchronous sends: 0x5100de40 ->
   // 0x501c42b1 -> 0x5002e39d, whose post 0x5002e40c is a cpu_conn kind 1 to CPU 0, X) reaches CPU 0's CPUCONN proxy,

@@ -39,6 +39,7 @@ import { OLYQEWR } from './display.mjs';
 import * as K from './kernel.mjs';
 import * as N from './nav.mjs';
 import { LensMcu, frameName } from './lensmcu.mjs';
+import { touchScene } from './scene.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { pack32 } from '../util/bytes.mjs';
 
@@ -70,6 +71,8 @@ export class NativeLens {
     this.nand_erase = MODEL_INFO.res_nand?.erase ?? null;   // the flash area driver's erase (S-RESNAND's too)
     this.llpsw = llpsw;
     this.mcu = new LensMcu(session.lens_model);
+    this.mcu.stuck = session.opts.mutant === 'lens-stuck';
+    this.given = null;                   // the scene's focus distance the focus group was last put to
     this.ssc = null;
     this.area = null;                    // S-LENSNAND: the caches' area once the firmware writes or erases it
     this.nand_writes = 0; this.nand_erases = 0;
@@ -133,7 +136,16 @@ export class NativeLens {
   }
   // the controller's far end: S-LENSMCU (an unknown frame throws a LensError, which the controller reports on its
   // line and turns into a bus error: the session stops there, naming the frame)
-  frame(fr) { return this.mcu.frame(fr); }
+  // a frame that moves the focus group moves the scene's focus with it: the picture is rendered where the lens stands
+  frame(fr) {
+    const from = this.mcu.position, reply = this.mcu.frame(fr), to = this.mcu.position;
+    if (to !== from) {
+      const sc = this.s.scene, m = this.mcu.focus_m();
+      this.log.push(['focus', `position ${from} -> ${to} (${+m.toFixed(3)} m) by ${frameName(fr)}`]);
+      if (sc) { sc.lens.focus_m = this.given = m; touchScene(sc); }
+    }
+    return reply;
+  }
   // S-LENSNAND (and S-FSNAND below it): the lens caches' area erased, the firmware's writes kept
   _nand(h, r, prev) {
     const [base, size] = this.f.cache_area, flash = r.a1 >>> 0, n = r.d0 >>> 0, op = r.d1 >>> 0;
@@ -174,6 +186,13 @@ export class NativeLens {
   // state poll (X: every 100 ms)
   zoom(focal_mm) {
     if (this.mcu.setFocal(focal_mm)) this.log.push(['zoom', `${this.mcu.focal()} mm`]);
+  }
+  // the focus group to the scene's focus distance (S1's focus, or the scene's own setting), as an AF the lab does not
+  // run would leave it: the lens reports the position at the next state poll
+  focus(focus_m) {
+    if (focus_m === this.given) return;
+    this.given = focus_m;
+    if (this.mcu.setFocus(focus_m)) this.log.push(['focus', `position ${this.mcu.position} (${+focus_m.toFixed(3)} m)`]);
   }
   status() { return { started: this.started, flags: this.flags(), frames: this.mcu.frames_n, counts: Object.fromEntries(this.mcu.counts), zoom: this.mcu.focal() }; }
   take_log() { return this.log.splice(0); }

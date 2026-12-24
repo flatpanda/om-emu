@@ -212,7 +212,9 @@
 //               0x503bceee), whose 0x508c9bfe runs the library's per-mode function through 0xa33b262c (0x508c9cdd), an
 //               image-library job on the unit at 0x9c600000 the lab does not model (op 3, mode 0): not run, as the AF
 //               library does not run in the lab (S-AFRESULT's reason); the AF fields it writes into the record are not
-//               written (I)
+//               written (I). One call of it runs natively in its place: Focus BKT's and Focus Stacking's plan
+//               0x508c23f9 (0x508c9d04), which sets the step from the lens's record on the series' first frame and does
+//               nothing with both off (docs/hle-gaps/4.4.md 4.4.15; the mutant no-focusplan leaves it out)
 //   S-DARKSUB   a shot with a dark frame (B, a long time of M or S; docs/hle-gaps/4.3.md 4.3.76): the image library's
 //               job that takes the dark frame off the exposure, at TAKE_MAIN's call of it (0x503bdd9c): not run, status
 //               0. S-TAKEPIC holds BULB's exposure open and times the dark frame (still_step, still_open_stop,
@@ -233,6 +235,7 @@ import { OLYQEWR, EXPECTED_ERRLOG } from './display.mjs';
 import { HotShoe } from './shoe.mjs';
 import { apexExposure } from './scene.mjs';
 import { CPU2_TASKS } from './cpu2.mjs';
+import { STATE_READ } from './mec.mjs';
 import { CamFe } from '../dev/camfe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { TAKE_FILLS_E143 } from '../fw/facts-const.mjs';
@@ -457,9 +460,9 @@ export const STILL_STEP_MS = 500;
 //                works on the shot's readout (0x50538536 from 0x5053d694; I: its development), which the lab does not
 //                run
 //   focus        TAKE_FOCUS's command by which a focus series is known: HsContRdy asks it there and not in an HDR
-//                series (X). Its frames differ in focus alone, which the lab's lens does not give (the request finds
-//                the lens record's +40 and +22 0 and ends the series, 4.3.74): camapp.mjs takepic_still_reply stops by
-//                name before the second one's picture
+//                series (X). Its frames differ in focus alone: the lens takes the target it leaves in the driver before
+//                the next capture (series_lens, docs/hle-gaps/4.4.md 4.4.15), and camapp.mjs takepic_still_reply stops
+//                by name at a frame whose lens did not move
 //   prepro_sent  the return of 0x503c0d61's call of REC's pre-process request 0x5053a473 (mode 0x2001 at the block's
 //                +20, the callback 0x503c0fbf at its +92): it fills a slot of the packet ring 0xa3323328 and sets CPU
 //                2's REC_MAIN_CPU2 flag (the word 0x6004365a), whose task hands the packet to REC_PREPRO_STLNML
@@ -480,6 +483,24 @@ const SERIES = {
   prepro_sent: A(0x503C0EE9), slot_find: A(0x5054E61B), slot_take: A(0x5054E855), flag: A(0x6004365A), callback: A(0x503C0FBF),
   bit: 2, owner: 1, packet: 316, taken: A(0x5053976D), at: null,   // (at: slot_reader's {callback, status}, at first use)
 };
+// Focus BKT and Focus Stacking (docs/hle-gaps/4.4.md 4.4.15): the AF library's plan of the series (0x508c23f9, called
+// by the AF maker-note fill at 0x508c9d04: the step and Focus Stacking's targets; it stores {the step u16, the target's
+// number u8} in the shot's record at the offsets of the two stores after it, 0x508c9d11 `movhu d0,(d32,a2)` and
+// 0x508c9d1a `movbu d0,(d32,a2)`), the two settings it tests (the ids of its `mov imm32,d0` at 0x508c23fc and
+// 0x508c2418), and the lens driver's aperture module (0x506ee09e, a0 its request block)
+const FOCUS_SERIES = {
+  plan: A(0x508C23F9), stores: [A(0x508C9D11), A(0x508C9D1A)], settings: [A(0x508C23FC), A(0x508C2418)], drive: A(0x506EE09E),
+  block: 32, av_at: 6, busy: A(0x6296E242), at: null,           // (at: focus_series's reading, at first use)
+};
+function focus_series(image) {
+  const imm = (a, op) => {
+    const o = a - 0x50000000;
+    if (image[o] !== 0xFC || image[o + 1] !== op) throw new TakeError(`Focus BKT: ${h8(a)} is not the instruction fc ${op.toString(16)} read on E143`);
+    return (image[o + 2] | image[o + 3] << 8 | image[o + 4] << 16 | image[o + 5] << 24) >>> 0;
+  };
+  const F = FOCUS_SERIES;
+  return { step: imm(F.stores[0], 0x72), number: imm(F.stores[1], 0x52), settings: F.settings.map((a) => imm(a, 0xCC)) };
+}
 // where REC_MAIN's reader finds the callback and the status in the packet it took (D): its `calls (a0)` SERIES.taken
 // follows `mov (X,sp),a0; movhu (Y,sp),d0` (5c X; f8 bc Y), and the packet lies at `mov sp,a3; add B,a3` (3f 23 B),
 // one in the function before it: X - B and Y - B, 12 and 208 on E143 (0x50539768), 8 and 184 on E146 and E147
@@ -1282,7 +1303,33 @@ export class TakeProbe {
     for (const at of fact('take_fills', TAKE_FILLS_E143).pic.crop) this.lab.sim.write(rec + at, pack('<HHHH', ...STILL.af_area));
     this.afinfo_skips += 1;
     this.log.push(['afinfo', `the AF maker-note fill ${h8(STILL.afinfo)} on the record ${h8(rec)} from ${h8(disasm(r.mdr))}: not run, its crop areas the full frame (S-AFMKNT)`]);
-    h.finish(r, {});
+    if (this.s.opts.mutant === 'no-focusplan') return h.finish(r, {});
+    const F = FOCUS_SERIES, at = (F.at ??= focus_series(this.lab.image));
+    h.finish_after(r, F.plan, { a0: rec + at.step, a1: rec + at.number }, h.frame(F.plan));
+  }
+  // The lens's part of a capture request 7 in a Focus BKT or Focus Stacking series, which S-TAKEPIC takes whole:
+  // cam.c's still sequence asks its lens sub-module to stop the lens down before the exposure (cam_lens's request 128
+  // at 0x5014feef, whose step 0x5015026b gives the driver's aperture module 0x506ee09e a block of kind 0 with the
+  // exposure record's Av, D), and the aperture module takes the focus target TAKE_FOCUS's 0x603 left in the driver
+  // (0x502bf2dd) with that drive, in one: 0x506ee98b -> 0x502bf1bb -> the target (type 4) -> the aperture. The lab
+  // makes that call, with cam_lens's block but no completion (+0); the frames reach S-LENSMCU by the native driver. The
+  // opening after the exposure (request 129, kind 1, 0x5015008d) is not made: the lens's state poll reports it wide
+  // open again. shot.lens_moved: whether a further frame has its own focus: the lens stands elsewhere than at the frame
+  // before, or at the far end (position 0), past which the firmware asks for nothing (0x508c20b9 holds its target
+  // there)
+  series_lens(rq, shot) {
+    const F = FOCUS_SERIES, s = this.s, lab = this.lab, lens = s.lens;
+    if (!lens) return;
+    const at = (F.at ??= focus_series(lab.image));
+    if (!at.settings.some((id) => (lab.call(STATE_READ, { d0: id, d1: 0, a0: 0 }, null, null, 20000).d0 & 0xFF) !== 0)) return;
+    const from = shot.series && shot.focus ? this.lens_at : null, block = new Uint8Array(F.block), av = lab.sim.read(rq.rec + STILL.exposure.av, 2);
+    block.set(av, F.av_at);
+    lab.call(F.drive, { a0: lab.alloc(block, 4) }, null, null, 2000000);
+    s.settle('S-TAKEPIC: the lens stopped down');
+    if (lab.sim.read(F.busy, 1)[0]) throw new TakeError(`S-TAKEPIC: the aperture module ${h8(F.drive)} is still busy (${h8(F.busy)}) after the lens's drive`);
+    this.lens_at = lens.mcu.position;
+    shot.lens_moved = from !== null && (from !== this.lens_at || this.lens_at === 0);
+    this.log.push(['lens', `the series' frame ${shot.id}: the lens stopped down to Av ${av[0] | av[1] << 8}, its focus at ${this.lens_at}${from === null ? '' : ` (${from} at the frame before)`}`]);
   }
   // S-DARKSUB: the image library's job that takes the dark frame off the exposure (0x5049076d, a job of the pipeline
   // block with its unit at +0x2900, X), at its one call in TAKE_MAIN: not run, status 0. The request is zeroed when it

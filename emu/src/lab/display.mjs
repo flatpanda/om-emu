@@ -170,6 +170,9 @@ export const MM_BANK_TABLE = A(0x606DC498), MM_BANKS = 0x77;
 // ---- live view through the firmware's own API (M7)
 export const TH_API = A(0x501C3F4D), THROUGH_PERMIT = A(0x501C40D0), PERMIT_WORD = A(0xA32DB3A8), OPENED_WORD = A(0xA32DB39C);
 export const IMG_STATE = A(0xA32DB480), CTRL_FIELD_BYTE = A(0xA32DDD3C), CMM_STATE_BYTE = A(0xA32DDB81), MM_ADDRESS = A(0x50534DD1);
+// MM's size of a handle's element: d0 the handle, a0 and a1 where its width and height go (u16), d1 a third output (u32)
+// not read; 0 for a handle it knows (rec_misc's call 0x5054c1e4, whose from_area the two are)
+export const MM_SIZE = A(0x50535324);
 // the state's bytes per channel, what the request has less than E143's before its coordinates and whether they name the
 // element's size (fact display.through, src/fw/facts.mjs throughApi; without it E143's)
 const THROUGH = fact('display.through', null) ?? { stride: 3112, cut: 0, area: true };

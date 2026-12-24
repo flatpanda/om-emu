@@ -80,7 +80,8 @@
 //              the application's still record request (REC_EXEC_MAIN command 16), published before S-MODACK's reply:
 //              the record controller's CmpSts_ObserverNotifyTakeFree builds TakeFree (788), and the application frees
 //              the shot natively at the next S1 (TAKEFREE_E143's comment). S-RECVIEW on S-TAKEPIC's native route
-//              follows the sequence's own REQUEST_DISPLAY_RECVIEW and END_RECVIEW (CBS_REQUEST_DISPLAY_RECVIEW)
+//              follows the sequence's own REQUEST_DISPLAY_RECVIEW and END_RECVIEW (CBS_REQUEST_DISPLAY_RECVIEW), and
+//              draws the picture the application asks REC_VIEW for (RECVIEW_REQUEST)
 //   S-AFRESULT (with S-TAKEPIC, E143, E146 and E147 by the rule afResult; docs/hle-gaps/4.1.md 4.1.18, 4.1.21) TAKE_FOCUS's AF result at a half press: the module
 //              event 0x04040024 (in focus) or 0x04040025 published through 0x50025088, as the AF library's result
 //              callback 0x509ad97d publishes it before the take-ready's end (AFRESULT_E143; D). The sequence takes
@@ -707,6 +708,20 @@ export const CBS = fact('cbs', CBS_E143);
 // section; D), which it posts at the release (phase 109 -> 110), then END_RECVIEW (X on E143, E146 and E147); null
 // on a body where the row was not read
 export const CBS_REQUEST_DISPLAY_RECVIEW = { E143: 294, E146: 294, E147: 294 }[MODEL] ?? null;
+// S-RECVIEW's picture on that route (docs/hle-gaps/4.1.md 4.1.53): the application's request for the rec view's image,
+// REC_EXEC_MAIN command 19 of Mode 0x2001, sent after the capture and before its DISPLAY cmd 5 puts the image on as IMG2.
+// The parameter block's fields as REC_MAIN copies them into its packet (E143 0x50539c13..0x50539dfb, E146 from
+// 0x5051721a, E147 from 0x50526302: the same offsets; D): +8 the shot, +84 the display form (low byte; 3 sends the TH
+// request 0x5054c1ad) and the image's format bits, +86 MM's handle of the element, +88 another handle taken before it,
+// +94 the view's size, +98 the picture's centre in the view, +102 its size. REC's destination record (0x505472ca..
+// 0x50547318, E146 from 0x50525070, E147 from 0x50534275; D): the picture at (centre - size / 2) with x and the width
+// even, YC422 (3074; 3298 with the bit 0x4000), in rows of the element's width. 3298 is 3074 with the output direction 3
+// and the mirror bit (4.8.41), whose first pixel goes to the first row's right end (0x5047f1bb..0x5047f1fe, D), so the
+// picture's left and right change places (I: from the start); the application asks for it at the monitor's selfie
+// position (X, MODE_SELF_SHOT 1). api_rec sets 0x4000 by bit 0 of the application's flags (0x504166e0..0x504166ef), 0x8000
+// and 0x2000 for others not read, and the form 1 (0x504166c3..0x504166dc; D)
+export const RECVIEW_REQUEST = { command: 19, mode: 0x2001, mirrored: 0x4000, bytes: 106, shot_at: 8, mode_at: 72, form_at: 84,
+  handle_at: 86, first_at: 88, view_at: 94, centre_at: 98, size_at: 102 };
 // S-RELSEQ under control camapp 3 (docs/hle-gaps/4.1.md 4.1.12, docs/hle-gaps/4.3.md 4.3.8; D, X): when the native
 // shooting sequence runs (through image on, phase 101 -> 102 -> 103 -> 106), the firmware's own shooting reactive
 // posts START_SHOOTING_PICTURE (at S1 READY entry), START_FOCUS (at S1 READY entry when half-press AF is on),
@@ -1128,7 +1143,7 @@ export const CAMAPP_STAND_INS = {
   "S-PLAYVIEW": "(with S-SCENE's live view) while the GUI shows a card image, from startSingleFrame's finish to endPlayService (sync request 1) or the erase of the last picture (H-OBJDEL; then as at a play start with none, I), the live-view plane holds the frame S-SCENE renders again from the scene kept with the image, at the file's own size, fitted to the whole display by H-REQ's request, whatever area the live view has there, between black bars where the file's aspect ratio is not the display's (black for an image taken without it); from the service's end the live view's own request again: the camera would decode the file onto its image plane, which the lab does not have (I: same plane, same scaling as S-RECVIEW)",
   "S-DISPFRAME": "CPU 3's task DISP_FRAME on the lab CPU: its start (the frame colour table 0x51016eb1, the data pointers of the three settings objects its draws read), the TFT and EVF channels' eight face-plane colours converted from that table as the channel setup does (0x501db1b4), the TFT frame-state byte 0xa32ddaf6 at 0 (the value of a display setup with the configuration word 0xFACE, I), and one turn of its loop, natively, for each post to its flag (ring [3][0], function 0x5002587a); its 1 ms sleeps while it waits for the frame plane's buffer swap (0x5100d398..) run on the display clock (A10), so the VSC latches the new address at a frame boundary. It draws the AF frames, the focus indicator and S-SUBJECT's subject frames into its 8-bit plane (VSC IMG3, format 2); the composite shows the plane under the A19 opt-in",
   "H-DFTASK": "(the clamp-form bodies whose frame plane has an AF upload: E144, E139, E134, E137, E142, E140, E133, E125, E130) DISP_FRAME, there a task of CPU 0's own table (E144 0x31, entry 0x50ca0879), started at the camera application's start as the boot starts it: its module init and OlyTaSt of its id word, both read at the boot's own call sites (E144 0x5019007b, 0x50190082). It then runs natively in the kernel, woken by each S-AFOSD upload. It draws nothing yet: its draw asks the TAKE module's through permit (E144 0x50172776) and the display's through-image state (0x506060ef), and the frame plane's enable (0x50187a8a) asks the live view's plane, IMG1, to be on; the lab has no live view on these bodies' VSC, and on E142, E140, E133 and E130 its lens state also says no lens (docs/model-survey.md finding 166)",
-  "S-RECVIEW": "(with S-SCENE's live view) from START_RECVIEW to END_RECVIEW (S-RELSEQ's; on S-TAKEPIC's native route, E143, E146 and E147, from the sequence's own REQUEST_DISPLAY_RECVIEW, CBS id 294, to its own END_RECVIEW, docs/hle-gaps/4.1.md 4.1.19) the live-view plane holds the frame S-SCENE rendered at the capture (S2 down; on S-TAKEPIC's native route the capture's start; the exposure in use) instead of the live scene; the camera would show the developed image through its playback path, which the lab does not run (I)",
+  "S-RECVIEW": "(with S-SCENE's live view) from START_RECVIEW to END_RECVIEW (S-RELSEQ's; on S-TAKEPIC's native route, E143, E146 and E147, from the sequence's own REQUEST_DISPLAY_RECVIEW, CBS id 294, to its own END_RECVIEW, docs/hle-gaps/4.1.md 4.1.19) the live-view plane holds the frame S-SCENE rendered at the capture (S2 down; on S-TAKEPIC's native route the capture's start; the exposure in use) instead of the live scene. On S-TAKEPIC's native route the rec view has a plane of its own over that one, IMG2 (docs/hle-gaps/4.1.md 4.1.53): the application fills its buffer and asks REC for the image in it (REC_EXEC_MAIN command 19 of Mode 0x2001), and the lab, which does not run REC_VIEW, puts the picture as it was recorded there, reduced to the size and at the place the request gives, before S-MODACK's reply (black for a picture taken without the live view); the camera develops that image from the sensor's data (D: the request and its destination; I: that it is the picture at that size, which the lab takes from its own drawn picture)",
   "S-TAKEFRAME": "the frame display mode the TAKE module sets for the live view (0x5039f583 -> 0x500256d9): 4, the AF frames and the indicator (the mask TAKE requests in S-AF is I); on E143, where MDET_DL runs natively, with 1 added (TAKE's request 1, the subject frames DISP_FRAME draws from MDET's frame table) while S-TAKEMDET has subject detection started and the live scene is shown, and taken away otherwise (I: TAKE's live-view request sets that bit unless one of its conditions clears it, which are not read in a running camera, docs/om1-subject-spec.md 5.1 and U10). On the clamp form of the frame plane (the E144 family, fact frame_plane) 3, the one number its AF upload acts in and its own TAKE module asks for (E144 0x5028a982, D); E143's 4 is no number that set keeps (stored as 0, docs/model-survey.md finding 165)",
   "S-AFOSD": "the AF module's OSD upload (upload_af_info 0x508c8554 -> 0x500257ce) at S-RELSEQ's END_FOCUS (on S-AFRESULT's native route, at its AF result, by the same in-focus decision): in focus, indicator 1 and one frame at the AF target (centre 400, 300, 60 x 60 in DISP_FRAME's coordinates, I); not in focus, indicator 9 and no frame (I); at the S1 release, none; where S1 runs no AF (E143: MF or the half-press AF off, S-RELSEQ) no upload at all (I). A build whose frame plane has no AF upload (E145, the TG-7: modes 1 and 2 only, src/fw/facts.mjs framePlane) is given none: no code of its image stores the plane's mode-3 frames (X, a byte scan), so the camera's AF draws none there either (I)",
   "S-AFLOCK": "(E143, while UI_OUT runs: H-UIOUTSTART) the AF lock as the shooting sequence, the take capability and the AF module would hold it, fed from S-RELSEQ's focus callbacks: S1 down sets the still sequence's READY bit (2) of the shared take status's word 0 and END_FOCUS(OK) its READY_FINISH bit (4), both through the status's own setter 0x50ab61ee (which bit is which state: D, the sequence parts' READY and READY_FINISH entries call the setters of 2 and 4), and the take information's isFocus (0x62af6e28) as CapTre_TakeReady::notifyAFOK stores it; while the lock holds the AF module's state getter 0x509b06f6 answers indicator 1, S-AFOSD's in-focus code (natively it answers 0: the module is not initialised in the lab); S1 up clears the two bits through the status's clear 0x50ab52ad and isFocus. The application's getCondition then sees the lock, and its changedFocus plays the AF beep natively through playAfSound, the sound control's playTarget and api_sound to UI_OUT's sound request (X: sound 0, volume 60, the settings id 18 the Setup item 1037 sets too; with the audio hardware it sounds, S-SOUNDRES's lab-made beep). The GUI plays it once per lock until its own afSound flag is cleared again: S-AFLOCK posts the AF lock's callback CBS_AF_LOCK (155) through S-RELSEQ's post, 1 after END_FOCUS(OK) and 0 at S1 up, and the application turns 0 into GUI event 0x0300002d, whose handlers clear the flag (D), so each half press in focus beeps once (X); that the camera's sequence posts it so is I (the shooting reactive's AF lock case posts CBS_AF_LOCK with 1 or 0, D; when the AF module raises it is not traced). Where S1 runs no AF (MF or the half-press AF off, S-RELSEQ) S1 down sets READY's and READY_FINISH's bits at once and nothing else: no isFocus, the getter native, no CBS_AF_LOCK, so no beep (X: control camapp 3's own sequence with TAKE native reaches READY_FINISH in S1's step in MF, the word 0x00100007, isFocus 0; docs/hle-gaps/4.3.md 4.3.8). Not installed under control camapp 2 (the HLS components run there)",
@@ -1262,6 +1277,9 @@ export class CamApp {
     // S-TAKEFREE: the shots whose picture S-TAKEPIC recorded and answered and whose take-free event is still to come,
     // and the events published so far
     this.takepic_shots = new Set();
+    // S-RECVIEW: the application's shot -> the release whose picture was recorded for it, and the rec view images drawn
+    this.takepic_releases = new Map();
+    this.recview_images = 0;
     this.takefree_events = 0;
     // S-RECVIEW on S-TAKEPIC's native route: a release went that route and its rec view has not ended (takepic_route);
     // the sequence's rec view callback still to take up after its run (recview_due: true for REQUEST_DISPLAY_RECVIEW,
@@ -1837,13 +1855,13 @@ export class CamApp {
     const held = this.takepic_held;
     this.takepic_held = { id: shot, used: false, native: true };
     this.log.push(['cbs', `TAKE_PROXY's event for the shot ${shot} of a burst: the lab's picture first (S-UHSCAP)`]);
-    if (this.takepic_silent.length) this.record_picture(this.takepic_silent.shift());   // (silent Sequential: its capture's)
-    else {
-      this.expose_release();                                                       // (each frame its own scene)
-      this.record_picture();
-    }
+    const silent = this.takepic_silent.length > 0;                                 // (silent Sequential: its capture's)
+    if (!silent) this.expose_release();                                            // (each frame its own scene)
+    const release = silent ? this.takepic_silent.shift() : this.release;
+    this.record_picture(release);
     this.takepic_held = held;
     this.takepic_shots?.add(shot);
+    this.takepic_releases?.set(shot, release);
   }
   // S-TAKEPIC, High Res Shot (TAKERDY_E143's command 18; docs/hle-gaps/4.3.md 4.3.75): the request goes to TAKE_MAIN
   // natively and its shot is noted, as command 11's; its frames' captures are the lab's exposures. The picture is the
@@ -1937,6 +1955,7 @@ export class CamApp {
     this.takepic_replies += 1;
     this.log.push(['takerdy', `${this.queue_name(held.q)} cmd ${held.w[2]} token ${h8(held.w[1])}: TAKE_MAIN's reply after the picture of shot ${held.id} (S-TAKEPIC)`]);
     this.takepic_shots?.add(held.id);                                              // S-TAKEFREE's shot
+    this.takepic_releases?.set(held.id, this.release);                              // S-RECVIEW's
     // S-TAKECMPL: StlEnd2's take-complete event after the reply, to the queue the packet named when the request was
     // taken (held.to; Standby's command 11 keeps it, 0x503b790c)
     const tc = takeComplete();
@@ -2033,6 +2052,29 @@ export class CamApp {
     if (mode !== null) this.s.storage.rec.picture_mode = mode;
     try { this.record_picture(release); } finally { this.takepic_picture = null; if (mode !== null) this.s.storage.rec.picture_mode = null; }
     return !!shot.used;
+  }
+  // S-RECVIEW (RECVIEW_REQUEST's comment): the request for the rec view's image among those the API sender posts to
+  // S-MODACK's queue q (w its four words), read as REC_MAIN reads it; null for another request, or for a shot without a
+  // picture of the lab's (an HDR merge's frame), whose view keeps the application's own fill (logged)
+  recview_request(q, w, queues = apiQueues()) {
+    const R = RECVIEW_REQUEST;
+    if (!this.takepic_on || queues[TAKEFREE_E143.queue] !== q || (w[2] >>> 0) !== R.command) return null;
+    const b = this.s.lab.sim.read(w[3] >>> 0, R.bytes), u = (at) => b[at] | b[at + 1] << 8, pair = (at) => [u(at), u(at + 2)];
+    const shot = (u(R.shot_at) | u(R.shot_at + 2) << 16) >>> 0, release = this.takepic_releases.get(shot);
+    const what = `${this.queue_name(q)} cmd ${w[2]} token ${h8(w[1])} (shot ${shot}, Mode ${hex(u(R.mode_at))})`;
+    if (u(R.mode_at) !== R.mode) { this.log.push(['recview', `${what}: not the rec view's image`]); return null; }
+    if (release === undefined) { this.log.push(['recview', `${what}: no picture of the lab's for the shot, the rec view's image is not drawn`]); return null; }
+    const form = u(R.form_at), mirrored = form === R.mirrored;
+    if ((form && !mirrored) || u(R.first_at)) throw new FirmwareError(`S-RECVIEW: ${what} with the display form and format bits ${hex(form)} and the handle ${hex(u(R.first_at))} at +${R.first_at}: only 0 or ${hex(R.mirrored)}, and 0, are modelled`);
+    return { release, handle: u(R.handle_at), view: pair(R.view_at), centre: pair(R.centre_at), size: pair(R.size_at), mirrored };
+  }
+  // S-RECVIEW: the picture of the shot, as its file has it, where REC_VIEW would put the image it develops for the view
+  recview_draw({ release, ...rq }) {
+    const s = this.s, img = this.images.find((x) => x.release === release);
+    if (s.opts.mutant === 'recview-unfilled') return;                              // (test/test_recview.mjs's control)
+    const at = s.recview_image(rq, s.picture_frame(this.views.get(release) ?? null, img?.size));
+    this.recview_images += 1;
+    this.log.push(['recview', `the rec view's image: the picture of release ${release}, ${rq.size.join(' x ')}${rq.mirrored ? ' mirrored' : ''} at ${at.at.join(', ')} of ${rq.view.join(' x ')} in handle ${hex(rq.handle)} (${h8(at.address)}, S-RECVIEW)`]);
   }
   // S-RELSEQ / S-AFRESULT: whether the AF finds focus now: not where S-SCENE's live view has nothing focusable under
   // its AF point
@@ -2238,7 +2280,8 @@ export class CamApp {
       if (disasm(r.mdr) === API_SEND_RETURN && this.module_queues.has(q)) {
         const p = lab.sim.u32(r.a0 >>> 0), w = [0, 1, 2, 3].map((k) => lab.sim.u32(p + 4 * k));
         const then = this.take_ready(q, w), before = this.multi_request(q, w) ?? this.take_free(q, w);   // S-TAKERDY, S-MULTIEXP, S-TAKEFREE
-        if (then !== 'take') this.acks.push({ q, w, ...(then ? { then } : {}), ...(before ? { before } : {}) });
+        const view = this.recview_request(q, w);                                   // S-RECVIEW
+        if (then !== 'take') this.acks.push({ q, w, ...(then ? { then } : {}), ...(before ? { before } : {}), ...(view ? { view } : {}) });
         h.finish(r, { d0: 0 });                                                    // taken: not left in the queue
         return;
       }
@@ -2493,7 +2536,8 @@ export class CamApp {
       }
       if (this.acks.length) {
         if (++n > 200) throw new FirmwareError(`S-MODACK: more than 200 module requests in one step (${this.acks.length} pending)`);
-        const { q, w, then, before, sync } = this.acks.shift();
+        const { q, w, then, before, view, sync } = this.acks.shift();
+        if (view) this.recview_draw(view);                                         // S-RECVIEW: REC's image, then its reply
         if (before?.merge) this.takepic_merge_picture(before.merge);               // HDR1, HDR2: REC's one file first
         else if (before && (!before.multi || this.multi_record(before.multi))) {   // S-TAKEFREE: REC_IMAGE's event first
           const F = takeFree();
@@ -3185,7 +3229,10 @@ export class CamApp {
     if (held === this.takepic_held) this.takepic_held = null;
     else this.takepic_series.splice(this.takepic_series.indexOf(held), 1);
     this.takepic_replies += 1;
-    if (!this.takepic_merge.has(held.id) && !multi && !art) this.takepic_shots?.add(held.id);   // S-TAKEFREE's shot
+    if (!this.takepic_merge.has(held.id)) {
+      if (!multi && !art) this.takepic_shots?.add(held.id);                        // S-TAKEFREE's shot
+      this.takepic_releases?.set(held.id, held.release ?? this.release);            // S-RECVIEW's
+    }
     this.take.reply(q, words);
   }
   at(delay_ns, name, param = 0) { this.timed.push([this.s.lab.lab_time() + delay_ns, name, param]); this.timed.sort((a, b) => a[0] - b[0]); }

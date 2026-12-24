@@ -4700,14 +4700,54 @@ export class PlaySession extends N.NavSession {
     return at >= img.base && at < img.base + img.height * img.stride ? null : `IMG1 at ${h8(at)}`;
   }
   // S-RECVIEW (camapp mode, at the application's START_RECVIEW / END_RECVIEW callbacks): while the GUI shows its rec
-  // view, the live-view plane holds the frame of the last capture instead of the live scene. The camera would show the
-  // developed image through its playback path, which the lab does not run (I: same plane, same scaling).
+  // view, the live-view plane holds the frame of the last capture instead of the live scene (I: same plane, same
+  // scaling). On S-TAKEPIC's native route the application shows the rec view on IMG2, over this plane, which the hold
+  // keeps still: its picture is recview_image's.
   scene_recview(on) {
     const sc = this.scene, lv = this.lv;
     if (!on) { if (this.recview_hold) { this.recview_hold = false; if (lv) lv.key = null; } return; }
     if (sc === null || !sc.liveview || lv === null || !this.capture_frame) return;
     this.lv_load(this.capture_frame);
     this.recview_hold = true;
+  }
+  // S-RECVIEW on S-TAKEPIC's native route (camapp.mjs recview_draw; docs/hle-gaps/4.1.md 4.1.53): the picture ([w, h,
+  // rows]) into the element the application's request names, reduced to the size and at the place the request gives, as
+  // REC_VIEW's destination record has them. MM gives the element's address and size. The application's DISPLAY cmd 5 then
+  // shows the element as IMG2, over the live view's plane. mirrored: the picture's left and right change places
+  recview_image({ handle, view, centre, size: [w, h], mirrored = false }, picture) {
+    const lab = this.lab, bus = lab.sim.m.devices.bus, name = `S-RECVIEW: the rec view's image, handle ${h4(handle)}`;
+    const out = lab.alloc(new Uint8Array(8), 4);
+    const status = lab.call(D.MM_SIZE, { d0: handle, a0: out, a1: out + 2, d1: out + 4 }).d0 & 0xFFFF, [W, H] = unpack('<2H', lab.sim.read(out, 4));
+    const address = status ? 0 : lab.call(D.MM_ADDRESS, { d0: handle }).d0 >>> 0;
+    const at = [(centre[0] - (w >> 1)) & ~1, centre[1] - (h >> 1)], wide = w & ~1, [pw, ph] = picture;
+    if (!address || !bus.span(address, 2 * W * H)) throw new FirmwareError(`${name}: MM gives no element in the bus's memory (status ${status}, ${W} x ${H} at ${h8(address)})`);
+    if (!wide || !h || at[0] < 0 || at[1] < 0 || at[0] + w > view[0] || at[1] + h > view[1] || view[0] > W || view[1] > H) {
+      throw new FirmwareError(`${name}: ${w} x ${h} centred at ${centre.join(', ')} does not fit the view ${view.join(' x ')} in ${W} x ${H}`);
+    }
+    if (Math.abs(w * ph - h * pw) > 2 * Math.max(pw, ph)) throw new FirmwareError(`${name}: ${w} x ${h} has not the picture's shape, ${pw} x ${ph}`);
+    this.reduce_frame(picture, [wide, h]).forEach((row, y) => {
+      // (a pair of pixels keeps its Cb and Cr)
+      const out = !mirrored ? row : Uint8Array.from(row, (_, i) => row[2 * wide - 4 - (i & ~3) + (i & 1 ? i & 3 : 2 - (i & 3))]);
+      bus.write(address + 2 * (W * (at[1] + y) + at[0]), out);
+    });
+    return { address, at };
+  }
+  // a frame (YC422 rows) at another size, two-tap linear each way between the samples' centres; the rows alone
+  reduce_frame([w, h, rows], [W, H]) {
+    if (w === W && h === H) return rows;
+    // the taps of one axis: [the first sample, the second, the second's weight of 256]
+    const taps = (n, N) => Array.from({ length: N }, (_, i) => {
+      const p = Math.max(0, Math.min(n - 1, (i + 0.5) * n / N - 0.5)), a = Math.floor(p);
+      return [a, Math.min(n - 1, a + 1), Math.round((p - a) * 256)];
+    });
+    const luma = taps(w, W), chroma = taps(w >> 1, W >> 1);
+    return taps(h, H).map(([a, b, f]) => {
+      const p = rows[a], q = rows[b], out = new Uint8Array(2 * W);
+      const mix = (i, j, g) => ((p[i] * (256 - g) + p[j] * g) * (256 - f) + (q[i] * (256 - g) + q[j] * g) * f + 32768) >> 16;
+      luma.forEach(([i, j, g], x) => { out[2 * x] = mix(2 * i, 2 * j, g); });
+      chroma.forEach(([i, j, g], x) => { for (const c of [1, 3]) out[4 * x + c] = mix(4 * i + c, 4 * j + c, g); });
+      return out;
+    });
   }
   // S-PLAYVIEW (at S-PLAYSEQ's startSingleFrame finish and endPlayService): while the GUI shows a card image, the
   // live-view plane holds the frame rendered again from the scene the image kept (view: S-CARD's, false for an image

@@ -2598,6 +2598,17 @@ if (take("RAW without REC_IMAGE (E144, E130, E118)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
   }
 }
+// The Exif size and IFD1's thumbnail where S-RECIMAGE stands in for REC_IMAGE (test_exif_old.mjs; docs/model-survey.md
+// finding 178): rec_ImgPro_Jpeg_Result's fields and the thumbnail's place read on the body, two pictures read back
+// from the card; the mutant writes the fields where the firmware does not read them
+if (take("the Exif size and thumbnail without REC_IMAGE (E144, E148, E139)")) {
+  for (const model of ['E144', 'E148', 'E139']) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_exif_old.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: model } });
+    const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));
+    console.log(sums.length ? sums.join('; ') : `the Exif size and thumbnail without REC_IMAGE (${model}): FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // The WB and ISO brackets (test_bracket.mjs; docs/hle-gaps/4.3.md 4.3.70): REC_IMAGE's loop makes a file a frame, their
 // Exif ISO and maker-note WhiteBalanceBracket each frame's own; control: the frame count forced to 1 stops the session
 if (take("the WB and ISO brackets (E143, E146, E147)")) {

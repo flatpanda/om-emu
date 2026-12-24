@@ -310,8 +310,11 @@
 //               unit at 0x9c200000 starts the JPEG codec at 0x99900000 / 0x99901000, which takes no buffer address of
 //               its own (D), so the primary is made in the development's pass from the shot's Bayer source (I); the
 //               lab has neither the unit nor the source, so the run stays stood in, with the lab's stream. On the
-//               E144 family rec_jpeg_make_image as a whole, in S-RECIMAGE's call, on E144, E148 and E139 in
-//               REC_IMAGE's own task. (Until 2026-11-10 on E146 and
+//               E144 family and the other bodies S-RECIMAGE serves rec_jpeg_make_image as a whole, in its call, on
+//               E144, E148 and E139 in REC_IMAGE's own task: the stream and Size, and what Jpeg_Result would leave in
+//               the shot's record (jpegResultFields reads it on each body): the thumbnail at its record's place in the
+//               header area, its length, and the width and height, there the picture's own (docs/model-survey.md
+//               finding 178). (Until 2026-11-10 on E146 and
 //               E147 also the header clear's fill, which runs natively on the imgpro unit now that REC_IMAGE's
 //               task does, 4.3.5; until 2026-11-11 on E146 and E147 rec_jpeg_make_image as a whole)
 //
@@ -690,6 +693,50 @@ export function jpegResultTail(img, result) {
   return { packet, start: D(start), resume: D(resume), ctx, base, size, prim, thumb, len, w: img[geo[0] + 2], h: img[geo[1] + 2], zero,
     tags: { thumb: u16(stores[0] + 2), width: u16(stores[2] + 2), height: u16(stores[3] + 2) } };
 }
+// The same where S-RECIMAGE stays and rec_jpeg_make_image is stood in as a whole (finding 178), read from the body's
+// code (D, one form each on the 16):
+// - rec_ImgPro_Jpeg_Result is the last but one of make_image's calls (the release is the last). After its `add
+//   41984,Dn` (the header and the primary: no preview) come its stores to displacements of a halfword: the packet's
+//   Size, three preview fields, the thumbnail's length (tags.thumb, IFD1's 0x202), the width (tags.width, Exif 0xa002;
+//   twice where a second arm writes it), the height (tags.height, 0xa003, the width's + 4), the last two from the
+//   primary record's halfwords +12 and +14
+// - the builder of the thumbnail's destination record: `add P,a2; mov (A,a0),d1; mov (a2),d0; mov 41984,d2; add d0,d1;
+//   mov d1,(a3); mov (a2),d0; sub d0,d2; clr d0; mov d0,(4,a3); mov W,d0; movhu d0,(10,a3); movhu d0,(12,a3); mov H,d0;
+//   movhu d0,(14,a3)`: the thumbnail lies at the packet's Addr (A) + the shot record's word at +P (place), in the
+//   header area up to the primary, W x H (160 x 120)
+// jpeg: the facts' jpeg entry (rec_file). Returns {result, tags, place, w, h}, or {skip: why}
+const THUMB_DST = [0xFA, 0xD2, null, null, 0xFA, 0x04, null, null, 0x72, 0xFC, 0xCE, null, null, 0x00, 0x00, 0xE1, 0x67, 0x72, 0xF1, 0x02, 0x00, 0xF8, 0x13, 0x04,
+  0x2C, null, null, 0xF8, 0x73, 0x0A, 0xF8, 0x73, 0x0C, 0x80, null, 0xF8, 0x73, 0x0E];
+const DST = { place: 2, addr: 6, header: 11, w: 25, h: 34 }, MAKE_SPAN = 0x200, PRIMARY_W = 12;
+export function jpegResultFields(img, jpeg) {
+  const at = (p, pat) => pat.every((v, k) => v === null || img[p + k] === v), u16 = (p) => img[p] | img[p + 1] << 8;
+  const no = (why) => ({ skip: why }), ret = (p) => img[p] === 0xDF || img[p] === 0xDE;
+  const walk = (o, n) => { const ins = []; for (let p = o; p < o + n; p += insnLength(img[p], img[p + 1])) ins.push(p); return ins; };
+  const make = walk((jpeg.make_image - 0x50000000) >>> 0, MAKE_SPAN), end = make.findIndex(ret);
+  const calls = make.slice(0, Math.max(end, 0)).filter((p) => img[p] === 0xDD || img[p] === 0xCD);
+  if (calls.length < 2) return no(`rec_jpeg_make_image ${h8(jpeg.make_image)} has ${calls.length} calls before its return`);
+  const c = calls.at(-2), o0 = c + (img[c] === 0xDD ? u16(c + 1) | u16(c + 3) << 16 : u16(c + 1) << 16 >> 16), result = (0x50000000 + o0) >>> 0;
+  const ins = walk(o0, JR_SPAN), a = ins.findIndex((p) => at(p, [0xFC]) && (img[p + 1] & 0xFC) === 0xC0 && u16(p + 2) === jpeg.header && u16(p + 4) === 0);
+  const stop = ins.findIndex((p, k) => k > a && ret(p));
+  if (a < 0 || stop < 0) return no(`rec_ImgPro_Jpeg_Result ${h8(result)} has no add ${jpeg.header} and return after it`);
+  const tail = ins.slice(a, stop), stores = tail.filter((p) => img[p] === 0xFA && (img[p + 1] & 0xF0) === 0x10), to = stores.map((p) => u16(p + 2));
+  const geo = tail.filter((p) => p > stores[4] && img[p] === 0xF8 && (img[p + 1] & 0xF0) === 0x60).map((p) => img[p + 2]);
+  const [width, height] = to.slice(-2);
+  if (!(to.length === 7 || (to.length === 8 && to[5] === width)) || to[0] !== jpeg.image.size || height !== width + 4 || geo.join() !== `${PRIMARY_W},${PRIMARY_W + 2}`) {
+    return no(`rec_ImgPro_Jpeg_Result ${h8(result)} stores ${to.join(', ')} after its add ${jpeg.header}, the geometry read at ${geo.join(', ')}`);
+  }
+  const dst = [];
+  for (let p = img.indexOf(THUMB_DST[0]); p >= 0; p = img.indexOf(THUMB_DST[0], p + 1)) if (at(p, THUMB_DST)) dst.push(p);
+  if (dst.length !== 1) return no(`${dst.length} builders of the thumbnail's destination record, want 1`);
+  const D = (k) => u16(dst[0] + DST[k]);
+  if (D('addr') !== jpeg.image.addr || D('header') !== jpeg.header) return no(`the thumbnail's destination takes its address at the packet's +${D('addr')} and its end at ${D('header')}, the rule's +${jpeg.image.addr} and ${jpeg.header}`);
+  return { result, tags: { thumb: to[4], width, height }, place: D('place'), w: D('w'), h: img[dst[0] + DST.h] };
+}
+// A baseline JPEG's [width, height], from its SOF0
+export function streamSize(b) {
+  for (let p = 2; p + 9 <= b.length && b[p] === 0xFF; p += 2 + (b[p + 2] << 8 | b[p + 3])) if (b[p + 1] === 0xC0) return [b[p + 7] << 8 | b[p + 8], b[p + 5] << 8 | b[p + 6]];
+  throw new RangeError('streamSize: no SOF0');
+}
 // S-JPEGENC's part of rec_ImgPro_Orf_Result (docs/hle-gaps/4.8.md 4.8.36, 4.8.39), read from the body's code (D, E143
 // 0x50542e9e, E146 0x5052015b, E147 0x5052f24a): the destination records are Jpeg_Result's (context + base + size n,
 // the length at +len; raw_facts checks that): the one `add B,a2` before the 51200-byte copy (base: B, 6688, 7444),
@@ -810,6 +857,8 @@ export class RecFile {
     this.request_packets = 0;      // the packets REC_MAIN's own function built (request_packet)
     this.aspect_at = undefined;    // aspectFill's reading (aspect(): at first use, where S-RECIMAGE stays)
     this.type_at = undefined;      // typeFill's (file_type(): the same)
+    this.result_at = undefined;    // jpegResultFields' (image_lab: the same)
+    this.result = null;            // the last picture's Jpeg_Result as image_lab wrote it: {w, h, thumb: {at, len, w, h}}
     this.raw = undefined;          // S-RAWFRAME's geometry with H-SHOTALLOC's shot (raw_geometry(): read at first use)
     // H-RECWB with S-RAWTHUMB, and the parameter set natively (with S-RAWFRAME: wb_geometry()) (the session's
     // env.rec_wb, else OM_EMU_REC_WB: 'on' by default since 2026-12-14, 'off' the opt-out, src/lab/play.mjs rec_wb)
@@ -1783,12 +1832,24 @@ export class RecFile {
     // at it
     if (I.record) lab.call(I.record.init, { a0: pk, a1: lab.alloc(new Uint8Array(I.record.bytes), 4) }, null, null, 2000000);
     const image = () => (I.record ? sim.u32(pk + I.record.at) >>> 0 : pk);
-    // S-JPEGENC: the encode and the header area's fill, for this run of rec_jpeg_exec only
+    // S-JPEGENC: the encode, rec_ImgPro_Jpeg_Result's fields of the shot's record (the picture's width and height, the
+    // thumbnail and its length; jpegResultFields) and the header area's fill, for this run of rec_jpeg_exec only
+    const x = sim.u32(pk + P.pExifParam) >>> 0, F = this.result_at ??= jpegResultFields(lab.image, J);
+    if (F.skip) throw new RecError(`S-JPEGENC: the Exif size and the thumbnail are not read on this body: ${F.skip}`);
+    const [width, height] = streamSize(stream), thumb = thumbStream(stream, F.w, F.h);
     let encoded = 0;
+    this.result = null;
     lab.hook(J.make_image, (h, r) => {
       const at = image(), addr = sim.u32(at + I.addr) >>> 0;   // (the header maker runs after the encode)
       sim.write(addr + J.header, stream);
       sim.write(at + I.size, pack('<I', J.header + stream.length));
+      const place = sim.u32(x + F.place) >>> 0;
+      // (the header area is not cleared on these bodies: from the second picture on the pool's buffer holds the last
+      // one's header, X, so what follows the thumbnail may be an older one's end)
+      if (!place || place + thumb.length > J.header) throw new RecError(`S-JPEGENC: the thumbnail's ${thumb.length} bytes at the header area's +${place} (the record's +${F.place}) do not fit before ${J.header}`);
+      sim.write(addr + place, thumb);
+      for (const [f, v] of [['thumb', thumb.length], ['width', width], ['height', height]]) sim.write(x + F.tags[f], pack('<I', v));
+      this.result = { w: width, h: height, thumb: { at: place, len: thumb.length, w: F.w, h: F.h } };
       encoded += 1;
       this.ran.add('S-JPEGENC');
       h.finish(r, { d0: 0 });

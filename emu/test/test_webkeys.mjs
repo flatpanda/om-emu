@@ -9,7 +9,7 @@
 //   webkeysBrowser (firmware E143 and Chrome): the node player with its page in headless Chrome, driven with real key and
 //     mouse events, what the page posts read at its fetch: a slider's keys and a click on the monitor and on INFO giving
 //     them back (control: without that click the arrow stays the slider's); a menu open, and shut again; Tab to MENU and Enter; Tab
-//     to Pause and Space; Tab to Save session and to the USB cable's buttons and Space, which keep the
+//     to Pause and Space; Tab to Save session (its file in the run's own directory) and to the USB cable's buttons and Space, which keep the
 //     focus; Pause clicked with the mouse, then M and Space (the shutter, where :focus-visible says button); Escape; a held Enter; element.click() and Shift+Space on MENU; the accessible names Chrome computes; the monitor's
 //     right, Ctrl and left click; then the page's own ?selftest=1
 //   node emu/test/test_webkeys.mjs [--units] [--browser]
@@ -102,7 +102,7 @@ export function webkeysUnits() {
 // ---- the node player and its page in Chrome ----------------------------------------------------------------------------
 export async function webkeysBrowser() {
   const t = tester(), { ok } = t, notes = [];
-  const { startChrome, openPage, defaultChrome, NO_CHROME } = await import('../host/chrome.mjs');
+  const { startChrome, openPage, defaultChrome, downloadsOutside, NO_CHROME } = await import('../host/chrome.mjs');
   const chrome = defaultChrome();
   if (!chrome) return { ...t, checks: t.checks, notes, not_run: NO_CHROME };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -118,7 +118,6 @@ export async function webkeysBrowser() {
     for (let i = 0; i < 240 && !url; i++) { await sleep(500); url = /play: (http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+)/.exec(log)?.[1] ?? null; }
     if (!url) { ok(false, `the player gave no address within 120 s: ${log.slice(-400)}`); return { ...t, checks: t.checks, notes }; }
     c = await startChrome({ chrome, prof: path.join(prof, 'chrome'), name: 'webkeys' });
-    await c.send('Browser.setDownloadBehavior', { behavior: 'deny' });      // Save session's file, else in the user's downloads
     const p = await openPage(c, url, { waitLoad: true });
     const status = () => p.ev(`fetch('/api/status', { headers: { 'X-Token': new URLSearchParams(location.search).get('t') } }).then((r) => r.json())`);
     const until = async (pred, ms = 60000) => { let s = null; for (const t0 = Date.now(); Date.now() - t0 < ms;) { s = await status(); if (pred(s)) return s; await sleep(200); } return s; };
@@ -230,6 +229,14 @@ export async function webkeysBrowser() {
     ok(await focused() === 'save-session', `Save session keeps the focus: ${await focused()}`);
     await tap('Space');
     is(await sent(), [], 'Space on Save session, while it works and after');
+    // its file is in Chrome's own directory of this run, not in the user's Downloads (host/chrome.mjs downloadDir)
+    for (const t0 = Date.now(); Date.now() - t0 < 30000 && !(c.downloads.length && c.downloads.every((d) => d.state !== 'inProgress'));) await sleep(100);
+    const isSession = (f) => /^session-E143-.*\.json$/.test(f);
+    ok(c.downloads.length > 0 && c.downloads.every((d) => isSession(d.name)) && J(downloadsOutside(c.downloads, c.downloadDir)) === '[]' && fs.readdirSync(c.downloadDir).some(isSession),
+      `Save session's file in the run's own directory: ${J(c.downloads)}`);
+    const other = path.join(prof, 'elsewhere.json');
+    fs.writeFileSync(other, '{}');
+    ok(downloadsOutside([{ name: 'elsewhere.json', state: 'completed', file: other }, { name: 'a.json', state: 'completed', file: null }], c.downloadDir).length === 2, 'control: a download elsewhere, and one whose place is not known, are found');
     await p.ev(`document.getElementById('cardpanel').open = true; 0`);
     const usb = (id) => p.ev(`new Promise((r) => { const e = document.getElementById('${id}'), t0 = Date.now(), t = setInterval(() => { if ((!e.disabled && e.getAttribute('aria-disabled') !== 'true') || Date.now() - t0 > 30000) { clearInterval(t); r(document.activeElement.id || document.activeElement.tagName); } }, 50); })`);
     await usb('usb-plug');
@@ -291,6 +298,7 @@ export async function webkeysBrowser() {
     await q.ev(`(() => { const f = window.fetch; window.fetch = (u, o) => { if (String(u) === '/api/pagetest') window.RESULT = JSON.parse(o.body); return f(u, o); }; return 0; })()`);
     let steps = null;
     for (const t0 = Date.now(); !steps && Date.now() - t0 < 240000;) { await sleep(500); steps = await q.ev('window.RESULT?.steps ?? null'); }
+    ok(downloadsOutside(c.downloads, c.downloadDir).length === 0, `no download outside the run's own directory: ${J(downloadsOutside(c.downloads, c.downloadDir))}`);
     ok(steps?.length > 15 && steps.every((s) => s.ok), `?selftest=1: ${steps?.filter((s) => s.ok).length} of ${steps?.length} steps: ${J(steps?.filter((s) => !s.ok) ?? null).slice(0, 600)}`);
   } catch (e) {
     ok(false, `${e.stack || e}`.slice(0, 600));

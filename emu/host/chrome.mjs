@@ -18,8 +18,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Chrome (the executable chrome) headless on the profile directory prof, connected. onCleanup runs once, after Chrome's
 // process group is killed: at process exit and on SIGINT, SIGTERM and SIGHUP (then exit 130, 143, 129). Chrome not
 // writing its DevToolsActivePort within 20 s: `<name>: Chrome did not start: <its stderr>`, exit 2.
+// A page's downloads go to the profile's own downloads directory, never to the user's (a headless Chrome without a
+// download behaviour of its own saves to ~/Downloads); a harness that wants them elsewhere sends its own
+// Browser.setDownloadBehavior after this.
 // Returns {chrome (the child process), send(method, params, sessionId) (the result, or a rejection with the protocol
-// error), listeners (a Set of functions each event message is handed to), ws, cleanup}.
+// error), listeners (a Set of functions each event message is handed to), ws, cleanup, downloadDir, downloads (each
+// download so far: {name, state (inProgress, completed, canceled), file (where Chrome wrote it, once completed)})}.
 export async function startChrome({ chrome: exe, prof, name, onCleanup = () => {} }) {
   const chrome = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${prof}`, '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--window-size=1400,1300', 'about:blank'],
@@ -53,7 +57,20 @@ export async function startChrome({ chrome: exe, prof, name, onCleanup = () => {
     else for (const l of listeners) l(msg);
   };
   const send = (method, params = {}, sessionId) => new Promise((res, rej) => { const i = ++msgId; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
-  return { chrome, send, listeners, ws, cleanup };
+  const downloadDir = path.join(prof, 'downloads'), downloads = [], byGuid = new Map();
+  fs.mkdirSync(downloadDir, { recursive: true });
+  listeners.add((m) => {
+    if (m.method === 'Browser.downloadWillBegin') { const d = { name: m.params.suggestedFilename, state: 'inProgress', file: null }; byGuid.set(m.params.guid, d); downloads.push(d); }
+    if (m.method === 'Browser.downloadProgress') { const d = byGuid.get(m.params.guid); if (d) { d.state = m.params.state; d.file = m.params.filePath ?? d.file; } }
+  });
+  await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadDir, eventsEnabled: true });
+  return { chrome, send, listeners, ws, cleanup, downloadDir, downloads };
+}
+// what is wrong with a run's downloads (startChrome's list) for a harness that keeps them in dir: each that did not end
+// in a file there, as text; [] when all did
+export function downloadsOutside(downloads, dir) {
+  const root = fs.realpathSync(dir) + path.sep;
+  return downloads.filter((d) => !(d.state === 'completed' && d.file && fs.existsSync(d.file) && fs.realpathSync(d.file).startsWith(root))).map((d) => `${d.name}: ${d.state}, ${d.file}`);
 }
 
 // A page target on url with its Workers auto-attached (each paused at start until its Network, Runtime and auto-attach

@@ -118,6 +118,7 @@ export async function webkeysBrowser() {
     for (let i = 0; i < 240 && !url; i++) { await sleep(500); url = /play: (http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+)/.exec(log)?.[1] ?? null; }
     if (!url) { ok(false, `the player gave no address within 120 s: ${log.slice(-400)}`); return { ...t, checks: t.checks, notes }; }
     c = await startChrome({ chrome, prof: path.join(prof, 'chrome'), name: 'webkeys' });
+    await c.send('Browser.setDownloadBehavior', { behavior: 'deny' });      // Save session's file, else in the user's downloads
     const p = await openPage(c, url, { waitLoad: true });
     const status = () => p.ev(`fetch('/api/status', { headers: { 'X-Token': new URLSearchParams(location.search).get('t') } }).then((r) => r.json())`);
     const until = async (pred, ms = 60000) => { let s = null; for (const t0 = Date.now(); Date.now() - t0 < ms;) { s = await status(); if (pred(s)) return s; await sleep(200); } return s; };

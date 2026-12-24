@@ -20,6 +20,8 @@
 //   list holds what ran, not which picture is meant, and an .ORF's own embedded JPEGs list S-JPEGENC too. An .ORF is
 //   the firmware's header, the lab's JPEG only as its preview and thumbnail, and S-RAWFRAME's pattern as the image
 //   data, uncompressed (src/lab/rec.mjs image_native; docs/hle-gaps/4.8.md 4.8.36).
+//   Where the body makes no .ORF a RAW + JPEG picture's JPEG is recorded alone (S-NOORF), which a sentence after
+//   the picture's says from then on.
 //   Before the session's first picture there is nothing to say.
 // Worker-safe: no import.
 const FRAME = (dev) => `the lab's ${dev} frame: the VSC model's composite of the planes the firmware programmed, not a capture of a panel`;
@@ -45,6 +47,7 @@ export const SOURCES = {
     file: `A picture taken in this session is S-RECFILE's file, a JPEG the lab encodes, with no EXIF: ${PIXELS}. ${ELSEWHERE}`,
   },
   raw: { take: rawHeader(EXIF.take), fills: rawHeader(EXIF.fills), exifprm: rawHeader(EXIF.exifprm) },
+  no_orf: 'The lab makes no .ORF on this body: a RAW + JPEG picture is its JPEG alone (S-NOORF).',
 };
 // The frame of a device ('tft' or 'evf', or 'hdmi', the HDMI output's channel, which takes S-SCENE's live view too:
 // src/lab/hdmilv.mjs); scene: S-SCENE is among the session's stand-ins in use
@@ -55,7 +58,7 @@ export function frameSource(device, scene) {
 // A picture the session took, by the stand-ins in use (the status's stand_ins): '' where neither the recorder's
 // encode nor S-RECFILE is listed (no picture yet, or a body without the card's file system)
 export function pictureSource(standIns) {
-  const used = new Set(standIns ?? []);
-  if (used.has('S-JPEGENC')) return SOURCES[used.has('S-CIC') ? 'raw' : 'picture'][used.has('H-TAKEFILLS') ? 'fills' : used.has('S-EXIFPRM') ? 'exifprm' : 'take'];
+  const used = new Set(standIns ?? []), without = used.has('S-NOORF') ? ` ${SOURCES.no_orf}` : '';
+  if (used.has('S-JPEGENC')) return SOURCES[used.has('S-CIC') ? 'raw' : 'picture'][used.has('H-TAKEFILLS') ? 'fills' : used.has('S-EXIFPRM') ? 'exifprm' : 'take'] + without;
   return used.has('S-RECFILE') ? SOURCES.picture.file : '';
 }

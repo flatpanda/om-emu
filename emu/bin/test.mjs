@@ -2587,6 +2587,17 @@ if (take("the aspect ratio of S-RECIMAGE's picture (E144, E130, E118)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
   }
 }
+// RAW and RAW + JPEG where S-RECIMAGE stands in for REC_IMAGE (test_raw_old.mjs; docs/model-survey.md finding 178):
+// TAKE's making of the file type read on the body, RAW + JPEG's JPEG recorded with its missing .ORF named (S-NOORF),
+// RAW alone refused by name; the mutant takes every picture for a JPEG
+if (take("RAW without REC_IMAGE (E144, E130, E118)")) {
+  for (const model of ['E144', 'E130', 'E118']) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_raw_old.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: model } });
+    const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));
+    console.log(sums.length ? sums.join('; ') : `RAW without REC_IMAGE (${model}): FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // The WB and ISO brackets (test_bracket.mjs; docs/hle-gaps/4.3.md 4.3.70): REC_IMAGE's loop makes a file a frame, their
 // Exif ISO and maker-note WhiteBalanceBracket each frame's own; control: the frame count forced to 1 stops the session
 if (take("the WB and ISO brackets (E143, E146, E147)")) {

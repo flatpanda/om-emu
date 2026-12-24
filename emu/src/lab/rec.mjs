@@ -406,7 +406,8 @@ const NO_MEDIA = 0xFFFF;     // Media2: no second slot (0x5053dd14)
 const dualFacts = () => fact('dual_slot', DUAL_SLOT_E143);
 // a slot's file type for a JPEG quality: TAKE's fill writes 0 there for a quality other than RAW (4) and TIFF (3) where
 // MODE_RAW is not 1 (D: E143 0x503bbb62, E146 0x503bc48f)
-const TYPE_JPEG = 0, TYPE_RAW = 2, TYPE_RAWJPEG = 5;
+const TYPE_JPEG = 0, TYPE_TIFF = 1, TYPE_RAW = 2, TYPE_RAWJPEG = 5;
+const TYPE_NAMES = { [TYPE_JPEG]: 'JPEG', [TYPE_TIFF]: 'TIFF', [TYPE_RAW]: 'RAW', [TYPE_RAWJPEG]: 'RAW + JPEG' };
 // RAW and RAW + JPEG (docs/hle-gaps/4.8.md 4.8.36, 4.8.39), E143's, each address taken through A(): for a shot whose file type
 // is 2 or 5 REC_IMAGE's frame runs rec_raw_exec (FileType 3; for 5 as the second frame, after the JPEG's): the header
 // area (rec_raw_make_header's size: S53140 + 166912 and two table sizes) and 33549312 bytes for the strip, the RAW
@@ -580,6 +581,39 @@ export function aspectFill(img) {
   if (hits.length !== 1) return { skip: `${hits.length} copies of the setting ${ASPECT_ID} to the shot's record in TAKE's form, want 1` };
   const [p] = hits, c = p + ASPECT_CALL, rel = img[c + 1] | img[c + 2] << 8 | img[c + 3] << 16 | img[c + 4] << 24;
   return { id: ASPECT_ID, at: img[p + ASPECT_AT] | img[p + ASPECT_AT + 1] << 8, settings: (0x50000000 + c + rel) >>> 0 };
+}
+// The shot's file type on the same 16 bodies (finding 178), read from TAKE's shot-record fill (D): `mov 33089,d0; mov
+// 0,a0; clr d1; call Q` (MODE_QUALITY's value, kept in the record), then its tests `cmp 4,d0; bne; mov AT,R; add; mov
+// 2,d0` (RAW), at the branch `cmp 3,d0; bne; mov AT,R; add; mov 1,d0` (TIFF), at the next `mov 33329,d0; mov 0,a0; clr
+// d1; call M; [extbu d0;] cmp 1,d0; bne; mov AT,R; add; mov 5,d0` (MODE_RAW 1: RAW + JPEG), at the last `mov AT,R; add;
+// clr d0` (JPEG); R is d2, on the E118 family a0. AT is the record's halfword the type goes to, the same in the four.
+// Returns {at: AT, quality: {id, fn: Q}, raw: {id, fn: M}, type(q, m): the type as the tests give it}, or {skip: why}
+// where the image has not this form exactly once
+const QUALITY_ID = 33089, RAW_ID = 33329, TYPE_SPAN = 0x80, SETTING_READ = 16;
+export function typeFill(img) {
+  const at = (p, pat) => pat.every((v, k) => v === null || img[p + k] === v), u16 = (p) => img[p] | img[p + 1] << 8;
+  const read = (p, id) => (at(p, [0xFC, 0xCC, id & 0xFF, id >> 8, 0x00, 0x00, 0x90, 0x00, 0x04, 0xDD])
+    ? (0x50000000 + p + 9 + (u16(p + 10) | u16(p + 12) << 16)) >>> 0 : null);
+  // `mov AT,R; add; mov N,d0` (n null: `clr d0`): AT, or null
+  const put = (p, n) => {
+    const e = img[p] === 0x2E ? p + 4 : img[p] === 0x24 && img[p + 3] === 0xF1 ? p + 5 : -1;
+    return e > 0 && at(e, n === null ? [0x00] : [0x80, n]) ? u16(p + 1) : null;
+  };
+  const hits = [];
+  for (let p = img.indexOf(0xFC); p >= 0; p = img.indexOf(0xFC, p + 1)) {
+    const Q = read(p, QUALITY_ID);
+    if (Q === null) continue;
+    for (let q = p + SETTING_READ; q < p + TYPE_SPAN; q++) {
+      if (!at(q, [0xA0, 0x04, 0xC9])) continue;
+      const tiff = q + 2 + img[q + 3], raw = tiff + 2 + img[tiff + 3], M = read(raw, RAW_ID);
+      const c = raw + SETTING_READ + (img[raw + SETTING_READ] === 0x14 ? 1 : 0), jpeg = c + 2 + img[c + 3];
+      if (!at(tiff, [0xA0, 0x03, 0xC9]) || M === null || !at(c, [0xA0, 0x01, 0xC9])) continue;
+      const to = [put(q + 4, TYPE_RAW), put(tiff + 4, TYPE_TIFF), put(c + 4, TYPE_RAWJPEG), put(jpeg, null)];
+      if (to[0] !== null && to.every((v) => v === to[0])) hits.push({ at: to[0], quality: { id: QUALITY_ID, fn: Q }, raw: { id: RAW_ID, fn: M } });
+    }
+  }
+  if (hits.length !== 1) return { skip: `${hits.length} makings of the shot's file type from the settings ${QUALITY_ID} and ${RAW_ID} in TAKE's form, want 1` };
+  return { ...hits[0], type: (q, m) => (q === 4 ? TYPE_RAW : q === 3 ? TYPE_TIFF : m === 1 ? TYPE_RAWJPEG : TYPE_JPEG) };
 }
 // S-JPEGENC's part of rec_ImgPro_Jpeg_Result (docs/hle-gaps/4.3.md 4.3.58), read from the body's code (D, E143
 // 0x50542ce1, E146 0x5051ff9a, E147 0x5052f089): the function opens `mov a0,(P,sp)` (packet: P, the packet's frame
@@ -775,6 +809,7 @@ export class RecFile {
     this.kind_at = null;           // merge_frame's rule (thumbGeometry's reading)
     this.request_packets = 0;      // the packets REC_MAIN's own function built (request_packet)
     this.aspect_at = undefined;    // aspectFill's reading (aspect(): at first use, where S-RECIMAGE stays)
+    this.type_at = undefined;      // typeFill's (file_type(): the same)
     this.raw = undefined;          // S-RAWFRAME's geometry with H-SHOTALLOC's shot (raw_geometry(): read at first use)
     // H-RECWB with S-RAWTHUMB, and the parameter set natively (with S-RAWFRAME: wb_geometry()) (the session's
     // env.rec_wb, else OM_EMU_REC_WB: 'on' by default since 2026-12-14, 'off' the opt-out, src/lab/play.mjs rec_wb)
@@ -1201,6 +1236,14 @@ export class RecFile {
     const [id, settings] = I ? [I.take[ASPECT_FILL][0], I.settings] : [this.aspect_at.id, this.aspect_at.settings];
     return this.lab.call(settings, { d0: id, d1: 0, a0: 0 }, null, null, 2000000).d0 & 0xFF;
   }
+  // The shot's file type where S-RECIMAGE stays: the settings TAKE's fill makes it from, read as it reads them
+  file_type() {
+    this.type_at ??= typeFill(this.lab.image);
+    const T = this.type_at;
+    if (T.skip) throw new RecError(`S-RECIMAGE: the shot's file type is not read on this body: ${T.skip}`);
+    const read = ({ id, fn }) => this.lab.call(fn, { d0: id, d1: 0, a0: 0 }, null, null, 2000000).d0 & 0xFF;
+    return T.type(read(T.quality), read(T.raw));
+  }
   // H-PICSIZE: [width, height] of the picture the next record is given
   picture_size() {
     const lab = this.lab, aspect = this.aspect();
@@ -1221,6 +1264,10 @@ export class RecFile {
   // none. Returns the files' records {path, size, folder, number, cluster, stamp, clock, header, date}, Media's first
   record(jpeg, media = 0, media2 = NO_MEDIA, mode = 0) {
     const lab = this.lab, sim = lab.sim, R = this.R, P = R.packet.fields, who = this.image ? 'S-RECREQ' : 'S-RECIMAGE';
+    // S-RECIMAGE makes no .ORF and no .TIF: a picture that is one alone is refused, RAW + JPEG's JPEG is recorded
+    // without its .ORF (S-NOORF; docs/model-survey.md finding 178)
+    const lone = this.image ? TYPE_JPEG : this.file_type();
+    if (lone === TYPE_RAW || lone === TYPE_TIFF) throw new RecError(`S-RECIMAGE: a picture of the file type ${lone} (${TYPE_NAMES[lone]}): not made on this body, where REC_IMAGE does not run natively; choose a JPEG quality, or RAW + JPEG for its JPEG alone (docs/model-survey.md finding 178)`);
     if (!this.started) this.bring_up();
     if (!this.waiting()) throw new RecError(`${who}: REC_FILE (task ${R.task.id}) is not waiting on its input`);
     if (this.image && !this.waiting(this.image.task.id)) throw new RecError(`${who}: REC_IMAGE (task ${this.image.task.id}) is not waiting on its queue`);
@@ -1258,7 +1305,7 @@ export class RecFile {
     let type = TYPE_JPEG;
     if (this.fills && shot) { const b = sim.read(x + dualFacts().types[0], 2); type = b[0] | b[1] << 8; }
     if (type !== TYPE_JPEG) {
-      const no = (why) => { throw new RecError(`${who}: a picture of the file type ${type} (${{ [TYPE_RAW]: 'RAW', [TYPE_RAWJPEG]: 'RAW + JPEG' }[type] ?? 'TIFF'}): ${why} (docs/hle-gaps/4.8.md 4.8.36)`); };
+      const no = (why) => { throw new RecError(`${who}: a picture of the file type ${type} (${TYPE_NAMES[type] ?? '?'}): ${why} (docs/hle-gaps/4.8.md 4.8.36)`); };
       if (type !== TYPE_RAW && type !== TYPE_RAWJPEG) no('not read');
       if (media !== 0 || media2 !== NO_MEDIA) no(`Media ${media}, Media2 ${media2}: only the first slot alone is read`);
       if (this.raw_facts().skip) no(`not read on this body: ${this.recraw.skip}`);
@@ -1270,6 +1317,12 @@ export class RecFile {
         this.ran.add('H-CICINIT');
       }
       this.raw_pictures += 1;
+    }
+    // (the record's own type stays the template's 0, the JPEG frame's: the header maker reads it and knows 0, 1 and 2
+    // alone, D; with the shot's 5 there it logs and faults, X)
+    if (lone === TYPE_RAWJPEG) {
+      this.ran.add('S-NOORF');
+      this.st.log.push(['rec', 'S-NOORF: a RAW + JPEG picture: its JPEG is recorded, its .ORF is not made on this body']);
     }
     const pk = lab.alloc(new Uint8Array(R.packet.size), 4);
     const put = (field, fmt, v) => sim.write(pk + P[field], pack(fmt, v));
@@ -1805,7 +1858,7 @@ export class RecFile {
 // its fills are the application's and TAKE_MAIN's, so H-SHOTALLOC, H-TAKEFILLS and S-EXIFPRM are not in the list
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
 export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
-  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-JPEGENC',
+  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC',
   'H-CICINIT', 'S-CIC', 'A-CIC-1', 'S-MULTIEXP', 'A-MULTIEXP-1'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the
 // card still holds (a power cycle)

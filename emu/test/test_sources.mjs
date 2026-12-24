@@ -61,8 +61,11 @@ export async function sourcesUnits() {
     ok(pictureSource(['S-CARD', ...list]) === want, `a picture ${what}: ${pictureSource(['S-CARD', ...list])}`);
   }
   ok(pictureSource(undefined) === '', 'no sentence without a list');
+  // a RAW + JPEG picture where the body makes no .ORF: said after the JPEG's sentence, and only there
+  const noOrf = pictureSource([...INPUTS, 'S-NOORF']);
+  ok(noOrf === `${pictureSource(INPUTS)} ${SOURCES.no_orf}` && /makes no \.ORF on this body/.test(noOrf) && !/\.ORF/.test(pictureSource(INPUTS)) && pictureSource(['S-NOORF']) === '', `a RAW + JPEG picture without its .ORF: ${noOrf.slice(-90)}`);
   // every stand-in a sentence names has a row
-  const texts = [...Object.values(SOURCES.frame).flatMap((x) => Object.values(x)), ...Object.values(SOURCES.picture), ...Object.values(SOURCES.raw)];
+  const texts = [...Object.values(SOURCES.frame).flatMap((x) => Object.values(x)), ...Object.values(SOURCES.picture), ...Object.values(SOURCES.raw), SOURCES.no_orf];
   const named = new Set(texts.flatMap((x) => x.match(/\b[SH]-[A-Z0-9]+\b/g) ?? [])), rows = standInRows();
   ok(named.size >= 4 && [...named].every((l) => typeof rows[l] === 'string'), `the stand-ins the sentences name have rows: ${[...named].filter((l) => !(l in rows)).join(' ') || [...named].join(' ')}`);
   // the pages: no sentence of their own, showSources from ui.mjs, which picks what the module's functions pick; the

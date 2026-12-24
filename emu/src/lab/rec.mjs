@@ -693,7 +693,7 @@ export function jpegResultTail(img, result) {
   return { packet, start: D(start), resume: D(resume), ctx, base, size, prim, thumb, len, w: img[geo[0] + 2], h: img[geo[1] + 2], zero,
     tags: { thumb: u16(stores[0] + 2), width: u16(stores[2] + 2), height: u16(stores[3] + 2) } };
 }
-// The same where S-RECIMAGE stays and rec_jpeg_make_image is stood in as a whole (finding 178), read from the body's
+// The same where rec_jpeg_make_image is stood in as a whole (whole_result; finding 178), read from the body's
 // code (D, one form each on the 16):
 // - rec_ImgPro_Jpeg_Result is the last but one of make_image's calls (the release is the last). After its `add
 //   41984,Dn` (the header and the primary: no preview) come its stores to displacements of a halfword: the packet's
@@ -1800,6 +1800,7 @@ export class RecFile {
       const at = r.a0 >>> 0, addr = sim.u32(at + M.addr) >>> 0, x = u32(at, 'pExifParam');
       if (x !== u32(pk, 'pExifParam')) throw new RecError(`S-JPEGENC: rec_jpeg_make_image on a packet ${h8(at)} that is not S-RECREQ's`);
       sim.write(addr + J.header, stream);                              // (the header maker runs after the encode)
+      this.whole_result(x, addr, stream);
       sim.write(at + M.size, pack('<I', image));
       run.encodes.push({ addr, size: image, slot: null, task: lab.lt.current() === lab.nk.tcb(I.task.id) ? I.task.id : null, iso: u16(x + iso) });
       this.ran.add('S-JPEGENC');

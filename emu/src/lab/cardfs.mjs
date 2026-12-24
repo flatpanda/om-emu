@@ -126,10 +126,24 @@ class Writer {
   mkdir(path, { stamp = FIXED_STAMP } = {}) {
     return this._do(() => { const made = []; this._dir(partsOf(path), stamp, made); return { op: 'mkdir', path, made }; });
   }
-  put(path, bytes, { stamp = FIXED_STAMP } = {}) {
+  // replace: false refuses a path that is there already (a player's put never writes over a file of the user's)
+  put(path, bytes, { stamp = FIXED_STAMP, replace = true } = {}) {
     return this._do(() => {
       const parts = partsOf(path), made = [], dir = this._dir(parts.slice(0, -1), stamp, made);
+      if (!replace && this._find(dir, parts.at(-1))) throw new CardFsError(`${path} is on the card already`);
       return { op: 'put', path, made, ...this._put(dir, parts.at(-1), bytes, stamp) };
+    });
+  }
+  // the names in a directory, [{name, dir}]; none where there is no such directory
+  names(path) {
+    return this._do(() => {
+      let dir = this._root();
+      for (const p of partsOf(path)) {
+        const e = this._find(dir, p);
+        if (!e?.dir) return [];
+        dir = this._open(e);
+      }
+      return this._names(dir);
     });
   }
   rm(path) {
@@ -285,6 +299,17 @@ class FatWriter extends Writer {
       if (ascii(s, o, 11) === name11) return { i, slots: sl, cluster: (u16(s, o + 20) << 16 | u16(s, o + 26)) >>> 0, size: u32(s, o + 28), dir: (attr & ATTR_DIR) !== 0 };
     }
     return null;
+  }
+  _names(dir) {
+    const sl = this._slots(dir), out = [];
+    for (let i = 0; i < sl.count; i++) {
+      const [lba, o] = sl.at(i), s = this.sec.get(lba), attr = s[o + 11];
+      if (s[o] === 0) break;
+      if (s[o] === 0xe5 || s[o] === 0x2e || attr === ATTR_LFN || attr & ATTR_LABEL) continue;
+      const ext = ascii(s, o + 8, 3).trimEnd();
+      out.push({ name: ascii(s, o, 8).trimEnd() + (ext ? `.${ext}` : ''), dir: (attr & ATTR_DIR) !== 0 });
+    }
+    return out;
   }
   // a free slot (first byte 0 or 0xe5), the directory grown by a zeroed cluster when it has none
   _slot(dir) {
@@ -492,17 +517,24 @@ class ExfatWriter extends Writer {
     }
     return out;
   }
+  // an entry set's name, or null for a set that is no file's or directory's
+  _nameOf({ n, bytes: b }) {
+    if (b[0] !== FILE || n < 3 || b[32] !== STREAM) return null;
+    const len = b[32 + 3];
+    let text = '';
+    for (let k = 2; k < n && text.length < len; k++) if (b[32 * k] === NAME) for (let j = 0; j < 15 && text.length < len; j++) text += String.fromCharCode(u16(b, 32 * k + 2 + 2 * j));
+    return text;
+  }
+  _names(dir) {
+    return this._sets(dir).flatMap((s) => { const name = this._nameOf(s); return name === null ? [] : [{ name, dir: (u16(s.bytes, 4) & ATTR_DIR) !== 0 }]; });
+  }
   // the file or directory named name: {name, set: {dir, i, n}, attr, dir, cluster, size, contiguous}, or null
   _find(dir, name) {
     this._name(name);
     const want = this.up(name);
     for (const s of this._sets(dir)) {
-      const b = s.bytes;
-      if (b[0] !== FILE || s.n < 3 || b[32] !== STREAM) continue;
-      const len = b[32 + 3];
-      let text = '';
-      for (let k = 2; k < s.n && text.length < len; k++) if (b[32 * k] === NAME) for (let j = 0; j < 15 && text.length < len; j++) text += String.fromCharCode(u16(b, 32 * k + 2 + 2 * j));
-      if (this.up(text) !== want) continue;
+      const b = s.bytes, text = this._nameOf(s);
+      if (text === null || this.up(text) !== want) continue;
       return { name: text, set: { dir, i: s.i, n: s.n }, attr: u16(b, 4), dir: (u16(b, 4) & ATTR_DIR) !== 0, cluster: u32(b, 32 + 20), size: u64(b, 32 + 24), contiguous: (b[33] & NO_FAT_CHAIN) !== 0 };
     }
     return null;
@@ -588,11 +620,26 @@ class ExfatWriter extends Writer {
   }
 }
 
-// Files written to a card before the firmware mounts it ([{path, bytes}], each put as put() does, with the stamp),
-// on the card the firmware formatted (a blank card is refused: openCardFs). The writer's results, in order
-export function cardPut(card, files, { stamp = FIXED_STAMP } = {}) {
+// The DCF name a picture put on the card gets (DCF: DCIM's directories of a number from 100 to 999 and five characters,
+// files of four characters and a number from 0001 to 9999): the number after the highest in the directory of the
+// highest number, whatever the characters and the extension beside it, so that no picture is written over and the new
+// one is the last in the camera's order; after 9999 the next directory. names: the body's own, {folder: 'OMSYS', file:
+// 'P101'} (src/lab/storage.mjs STORAGE names): its directory 100 where the card has none
+export function nextDcfPath(fs, names) {
+  const dirs = fs.names('DCIM').filter((e) => e.dir).map((e) => /^([1-9]\d\d)([A-Z0-9_]{5})$/i.exec(e.name)).filter(Boolean).sort((a, b) => a[1] - b[1]);
+  let [, folder, chars] = dirs.at(-1) ?? [null, 100, names.folder], n = 1;
+  for (const e of fs.names(`DCIM/${folder}${chars}`)) { const m = /^[A-Z0-9_]{4}(\d{4})(?:\.|$)/i.exec(e.name); if (m && !e.dir) n = Math.max(n, Number(m[1]) + 1); }
+  if (n > 9999) { folder = Number(folder) + 1; chars = names.folder; n = 1; }
+  if (folder > 999) throw new CardFsError('the card has no DCF number left: its directory 999 holds a picture 9999');
+  return `DCIM/${folder}${chars}/${names.file}${String(n).padStart(4, '0')}.JPG`;
+}
+
+// Files written to a card while the firmware does not have it ([{path, bytes, stamp?}], each put as put() does, with its
+// own stamp or the call's), on the card the firmware formatted (a blank card is refused: openCardFs). A file with no
+// path gets the next DCF name (names: nextDcfPath). The writer's results, in order
+export function cardPut(card, files, { stamp = FIXED_STAMP, replace = true, names = null } = {}) {
   const fs = openCardFs(cardDevice(card));
-  return files.map((f) => fs.put(f.path, f.bytes, { stamp }));
+  return files.map((f) => fs.put(f.path ?? nextDcfPath(fs, names), f.bytes, { stamp: f.stamp ?? stamp, replace }));
 }
 // The bytes of a file on a card, as its sectors hold it now (an exFAT volume a session has mounted may be marked dirty)
 export const cardFile = (card, path) => openCardFs(cardDevice(card), { read: true }).get(path);

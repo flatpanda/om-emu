@@ -36,6 +36,9 @@
 // session_log): the session so far as a file --replay runs, in the result's log field. And {type: 'hdmiframe', after?}
 // (the players' HDMI picture, hdmi_picture): the HDMI output's picture as it stands, its size, lab time and sha in the
 // result's hdmi field, its pixels to the host's onHdmiFrame(w, h, raw, meta) just before (raw and meta as onFrame's).
+// Files put on the running camera's card ({type: 'cardput', files: [{path?, base64, date?}], replace?}, the Card panel's
+// Add pictures, a session's card-put: and card-photo:) are an input of the camera's (card_put): in the log by their
+// names on the card, sizes and digests, without their bytes, so that a replay cannot put them (replay_put).
 import * as P from './play.mjs';
 import { PlaySession, PlayError, BY_ID, KEPT_SWITCHES, MODE_DIAL, B7_GATE, envVar, usbRefusal, slot2Refusal } from './play.mjs';
 import { LabError, ValueError, KeyError } from './errors.mjs';
@@ -45,10 +48,12 @@ import { S } from '../core/cpu.mjs';
 import { MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
 import { show } from '../util/show.mjs';
 import { decimalInt, intLiteral } from '../util/parse.mjs';
+import { base64Bytes } from '../util/bytes.mjs';
 import { setKey } from '../util/tracejson.mjs';
 import { LiveDebug } from '../debug/live.mjs';
 import { memoryCard, memorySlot } from './sdcard.mjs';
 import { STORAGE } from './storage.mjs';
+import { fatStamp, CardFsError } from './cardfs.mjs';
 import { recStandIns } from './rec.mjs';
 import { AudioRing } from './audio.mjs';
 import { patchLine } from '../fw/patch.mjs';
@@ -70,7 +75,10 @@ export const PNG_CACHE = 8, SLICE_NS = 50000000;
 const GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000;
 const SHORTEST_WAIT_NS = 2000;               // --replay (run_replay): a wait shorter than this ends after its target
 export const BEHIND_NS = 250000000;
-const CARD_SETTLE_NS = 3000000000;       // card_settle: H, longer than a picture's write takes
+const CARD_SETTLE_NS = 3000000000;       // card_settle, card_put: H, longer than a picture's write takes
+// one cardput input: a file at most as large as the Card panel reads back (web/cardfiles.mjs FILE_MAX), all of them, and
+// their number (H: each input is one JSON text, and the lab stands still while its files are written)
+const PUT_FILE_MAX = 16 << 20, PUT_MAX = 64 << 20, PUT_FILES = 100;
 const DIAL_CAP = 8, TOUCH_MIN_NS = 20000000, TOUCH_GAP_CAP_NS = 2000000000, TOUCH_TAP_CAP_NS = 320000000;
 const ORDER_WAIT_S = 0.3;
 export const TRIM_EVERY = 100;
@@ -217,7 +225,7 @@ function tokenInt(tok, parse) {
 const LIGHT_KEEP = ['n', 'token', 'kind', 'indices', 'messages', 'state_before', 'state_after', 'panels', 'engine_commands', 'errlog',
   'writes', 'seconds', 'control', 'action', 'uiin', 'camseq', 'gestures', 'tp_status', 'touch_posted', 'cafwd', 'mode_dial_index', 'position', 'device',
   'set', 'wait', 'get', 'tp_image', 'held_ms', 'uiin_decoded', 'dial_unread', 'dispq', 'keymap', 'switch', 'info', 'state_from', 'from_state',
-  'ca_posts', 'power_save'];
+  'ca_posts', 'power_save', 'cardput'];
 export function light(rec) {
   if (rec === null || rec === undefined) return null;
   const st = rec.state || {};
@@ -1108,6 +1116,43 @@ export class Player {
       kind: card.kind, sectors: card.sectors };
     this.finish(inp, null, null, { card: { slot, ...(op === 'list' ? view.list(read) : view.read(read, path)) } });
   }
+  // A cardput input's files as src/lab/cardfs.mjs cardPut takes them: {path (null: the next DCF name), bytes, stamp,
+  // sha256}, checked before the card is touched
+  put_files(inp) {
+    const files = get(inp, 'files'), bad = (why) => new ValueError(`cardput: ${why}`);
+    if (!Array.isArray(files) || !files.length || files.length > PUT_FILES) throw bad(`files: a list of 1 to ${PUT_FILES} {path, base64, date}`);
+    let total = 0;
+    return files.map((f, i) => {
+      const path = get(f, 'path'), date = get(f, 'date'), b64 = get(f, 'base64');
+      if (path !== null && (typeof path !== 'string' || !path)) throw bad(`file ${i + 1}: path ${field(f, 'path', 80)} is not a card path`);
+      const bytes = typeof b64 === 'string' ? base64Bytes(b64) : null, what = path ?? `file ${i + 1}`;
+      if (bytes === null || !bytes.length) throw bad(`${what}: base64 is not a file's bytes`);
+      if (bytes.length > PUT_FILE_MAX) throw bad(`${what}: ${bytes.length} bytes, past the ${PUT_FILE_MAX} of one file`);
+      if ((total += bytes.length) > PUT_MAX) throw bad(`the files are more than ${PUT_MAX} bytes together: put them in parts`);
+      let stamp;
+      if (date !== null) {
+        const m = typeof date === 'string' ? /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)$/.exec(date) : null;
+        if (!m) throw bad(`${what}: date ${field(f, 'date', 40)} is not YYYY:MM:DD HH:MM:SS`);
+        try { stamp = fatStamp(m.slice(1).map(Number)); } catch (e) { if (!(e instanceof CardFsError)) throw e; throw bad(`${what}: ${e.message}`); }
+      }
+      return { path, bytes, stamp, sha256: this.env.createHash('sha256').update(bytes).digest('hex') };
+    });
+  }
+  // Files put on the first slot's card while the camera runs (play.mjs card_put: the card out, written, in again). The
+  // camera may be writing to it (a picture, a format): lab time runs on until the card is at rest (Storage.settled),
+  // CARD_SETTLE_NS at most, else the input is refused and nothing was done (a movie being recorded)
+  card_put(inp) {
+    const s = this.session, st = s.storage, replay = this.replaying && !get(inp, 'files')?.some?.((f) => has(f, 'base64'));
+    const files = replay ? [] : this.put_files(inp), end = s.lab.lab_time() + CARD_SETTLE_NS;
+    s.card_put_check();
+    while (!st.settled()) {
+      if (s.lab.lab_time() >= end) throw new ValueError(`cardput: the camera is still writing to the card after ${CARD_SETTLE_NS / 1e9} s: nothing was put on it, try again when it is done`);
+      s.idle_slice(s.lab.lab_time() + SLICE_NS);
+    }
+    // a replay has the files' names and digests alone: the card goes out and in as it did, without them
+    if (replay) this.dropped.add('replay: files put on the card, which the log does not hold');
+    return s.card_put(files, { replace: get(inp, 'replace') === true });
+  }
   // The session so far as one file ({type: 'sessionlog'}: GET /api/session-log, the pages' Save session), read between
   // ticks as a card's files are, with or without a session: the session goes on as if it had not been asked. The log
   // ends with an entry at the lab time the frame shown was asked for at (or the last input's, when nothing was drawn
@@ -1408,7 +1453,9 @@ export class Player {
     // --replay, waiting once to the next input, does not)
     if (!(t === 'token' && /^WAIT(_UNTIL)?:/.test(get(inp, 'token') ?? ''))) s.camapp?.expose();
     this.input_error = rec.dial_unread ?? rec.switch_unmade ?? null;   // switch_unmade: play.mjs native_switch
-    const entry = this.log_input(inp, rec, lab_ns);
+    // (a put's files by name, size and digest: neither the log nor the status holds a picture)
+    const kept = t === 'cardput' && rec.cardput ? { ...inp, files: rec.cardput.files.length ? rec.cardput.files.map(({ path, size, sha256 }) => ({ path, size, sha256 })) : inp.files } : inp;
+    const entry = this.log_input(kept, rec, lab_ns);
     this.after_lab_time(m);
     entry.frame = this.frame ? this.frame[3] : null;
     this.env.onLogUpdate?.(entry);                   // the one log entry changed after it was appended
@@ -1418,7 +1465,7 @@ export class Player {
     s.trim(this.trim_keep);
     this.anchor();
     const latency = round((this.wall() - inp.t_wall) * 1000, 1);
-    this.last = { input: without(inp, ['t_wall', 'seq']), latency_ms: latency, record: light(rec) };
+    this.last = { input: without(kept, ['t_wall', 'seq']), latency_ms: latency, record: light(rec) };
     this.flush_log();
     this.set_phase('running');
     this.finish(inp, rec);
@@ -1502,6 +1549,7 @@ export class Player {
       const slot = has(inp, 'slot') ? get(inp, 'slot') : 1, size = has(inp, 'size') ? get(inp, 'size') : null;
       return s.card_input(get(inp, 'action'), slot, size);
     }
+    if (t === 'cardput') return this.card_put(inp);
     if (t === 'tilt') {                                              // degrees, fractions kept; a field left out is 0
       const deg = (k) => {
         if (!has(inp, k)) return 0;

@@ -83,6 +83,7 @@ export function sessionUnits() {
     ['expect:setting:MODE_MOVIE=1', '{"kind":"expect","expect":{"what":"setting","setting":"MODE_MOVIE","op":"=","value":1}}'],
     ['expect:setting:2!=-256', '{"kind":"expect","expect":{"what":"setting","setting":2,"op":"!=","value":-256}}'],
     ['card-ls', '{"kind":"card-ls"}'], ['card-get:\\DCIM\\X.JPG=x.jpg', '{"kind":"card-get","path":"DCIM/X.JPG","local":"x.jpg"}'], ['exif:DCIM/100OMSYS/*.JPG', '{"kind":"exif","path":"DCIM/100OMSYS/*.JPG"}'],
+    ['card-put:\\OM3MOD\\A.BIN=a.bin', '{"kind":"card-put","path":"OM3MOD/A.BIN","local":"a.bin"}'], ['card-photo:my=a.jpg', '{"kind":"card-put","photo":true,"local":"my=a.jpg"}'],
     ['expect:gui=SS_MENU/ID_ST_MENU', '{"kind":"expect","expect":{"what":"gui","op":"=","text":"SS_MENU/ID_ST_MENU"}}'],
     ['expect:gui~PICTUREMODE', '{"kind":"expect","expect":{"what":"gui","op":"~","text":"PICTUREMODE"}}'],
     ['expect:mem:0x20=FF03', '{"kind":"expect","expect":{"what":"mem","addr":32,"op":"=","hex":"ff03"}}'],
@@ -93,7 +94,7 @@ export function sessionUnits() {
   ];
   for (const [x, want] of forms) { const got = thrown(() => p(x)) ?? p(x); ok(got === want, `${x}: ${got}`); }
   const refusals = ['', 'OK', 'ok:sideways', 'main_dial:+9', 'main_dial:+0', 'wait:-1', 'wait:1.5', 'read:0x10:0', 'read:0x10:70000', 'read:zz:4', 'write:0x10=abc',
-    'write:0x1ffffffff=00', 'call:0x10:sp=1', 'call:0x10:d0', 'call:0x10:d0=0x100000000', 'call:0x10:space=flash', 'shot:a.jpg', 'card-get:A.JPG', 'exif:DCIM/*/A.JPG',
+    'write:0x1ffffffff=00', 'call:0x10:sp=1', 'call:0x10:d0', 'call:0x10:d0=0x100000000', 'call:0x10:space=flash', 'shot:a.jpg', 'card-get:A.JPG', 'card-put:A.JPG', 'card-put:DCIM/*.JPG=a.jpg', 'card-photo', 'card-photo:', 'exif:DCIM/*/A.JPG',
     'expect:gui', 'expect:mem:0x10=a', 'setting', 'setting:', 'setting:mode_movie', 'setting:-1', 'setting:MODE MOVIE', 'expect:setting:MODE_MOVIE', 'expect:setting:MODE_MOVIE=x', 'expect:exif:A.JPG:Nope=1', 'expect:standin:lower', 'expect:nothing', 'switch:creative_dial', 'hold:ok:x', 'restart:x', 'a-b'];
   for (const x of refusals) ok(thrown(() => parseToken(x)) instanceof TokenError, `refused: ${JSON.stringify(x)} -> ${thrown(() => parseToken(x))?.message ?? 'taken'}`);
   // the Player inputs
@@ -163,7 +164,8 @@ export function sessionUnits() {
     ['frame=MASK/SIZE', 'call:0x10:frame=0xf0/20', 'call'], ['mdr=V', 'call:0x10:mdr=0x12', 'call'], ['space=notation|runtime', 'call:0x10:space=runtime', 'call'], ['call:@FILE', 'call:@q.json', 'call'],
     ['setting:ID or setting:NAME', 'setting:44', 'setting'], ['setting:ID or setting:NAME', 'setting:MODE_MOVIE', 'setting'], ['setting:44, setting:MODE_MOVIE', 'setting:MODE_MOVIE', 'setting'],
     ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:44=1', 'expect'], ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:MODE_MOVIE!=1', 'expect'],
-    ['card-ls', 'card-ls', 'card-ls'], ['card-get:DOS/PATH=LOCAL', 'card-get:DCIM/X.JPG=x.jpg', 'card-get'], ['exif:DOS/PATH', 'exif:DCIM/X.JPG', 'exif'],
+    ['card-ls', 'card-ls', 'card-ls'], ['card-get:DOS/PATH=LOCAL', 'card-get:DCIM/X.JPG=x.jpg', 'card-get'],
+    ['card-put:DOS/PATH=LOCAL', 'card-put:DCIM/X.JPG=x.jpg', 'card-put'], ['card-photo:LOCAL', 'card-photo:x.jpg', 'card-put'], ['exif:DOS/PATH', 'exif:DCIM/X.JPG', 'exif'],
     ['expect:gui=NAME (or ~TEXT)', 'expect:gui=SS_MENU/ID_ST_MENU', 'expect'], ['expect:gui=NAME (or ~TEXT)', 'expect:gui~MENU', 'expect'],
     ['expect:mem:ADDR=HEX (or', 'expect:mem:0x20=ff03', 'expect'], ['!=HEX)', 'expect:mem:0x20!=ff03', 'expect'], ['expect:card:DOS/PATH', 'expect:card:DCIM/X.JPG', 'expect'],
     ['expect:standin:NAME', 'expect:standin:S-CARD', 'expect'], ['expect:exif:DOS/PATH:FIELD=TEXT (or ~TEXT)', 'expect:exif:DCIM/X.JPG:Model=OM-3', 'expect'],

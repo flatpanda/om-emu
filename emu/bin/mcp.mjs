@@ -39,7 +39,7 @@ export const TOOLS = [
   }),
   tool('om_step', 'Run session tokens in order on the running camera, stopping at the first that fails; the next call goes on from there. '
     + 'Tokens: KEY (press), KEY:down, KEY:up, hold:KEY:MS, main_dial:+1, sub_dial:-2, switch:ID=V, wait:MS, power:off, restart, setting:NAME, read:ADDR:LEN, '
-    + 'expect:gui~TEXT, card-ls and the others of bin/session.mjs. om_keys lists the KEY, dial and switch ids.', {
+    + 'expect:gui~TEXT, card-ls, card-photo:FILE (a JPEG of yours put on the running camera\'s card, for playback) and the others of bin/session.mjs. om_keys lists the KEY, dial and switch ids.', {
     tokens: list('The tokens, such as ["info", "main_dial:+1", "wait:500"].'),
     screenshot: bool('Also return the display as a picture after the last token.'),
   }, ['tokens']),

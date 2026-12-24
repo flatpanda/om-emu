@@ -53,6 +53,12 @@
 //   X-Image-Size the picture's own width x height; 422 for a file the decoder refuses. P is percent-decoded; max is
 //   the drawn picture's larger side, 0 (default) for its own size. 409 for the Player's refusal (no reader, no card on
 //   this body), 404 {error, slot} for a file the volume does not give.
+// - POST /api/card/file {files: [{path, base64, date}, ...]}: files put on the running camera's card, a {type: 'cardput'}
+//   input (src/lab/player.mjs card_put: the card out of the slot, written, in again). path: a DOS path, or none for the
+//   next DCF name in DCIM; date ('YYYY:MM:DD HH:MM:SS'), or none, dates the entry. It never writes over a file. The
+//   answer, once it ran (?timeout=S, default 300; none: 504), is {files: [{path, size, sha256, replaced}], inserted
+//   (false: the card was out and stays out)}; 409 {error} for a refusal: nothing was put (a blank or full card, a name
+//   that is taken, a body with no card switch in the lab, no session).
 // - GET /api/session-log: the session so far as one file for --replay (src/lab/player.mjs session_log,
 //   src/lab/sessionfile.mjs: what is in it), a {type: 'sessionlog'} input on the queue, answered once it ran
 //   (?timeout=S, default 60; none: 504; 409 once the session has stopped).
@@ -390,6 +396,15 @@ export class PlayApi {
       this.opts.onSubmit?.(seq);
       if (args.sync === '1') return pl.wait_result(seq, timeout).then((res) => this.send(200, { seq, result: res }));
       return this.send(200, { seq });
+    }
+    if (path === '/api/card/file') {
+      if (!isDict(body)) return this.send(400, { error: `files to put are a JSON object, not ${jsonType(body)}` });
+      const timeout = Object.hasOwn(args, 'timeout') ? decimalNumber(args.timeout) : 300;
+      if (timeout === null) return this.send(400, { error: 'timeout' });
+      const seq = pl.submit({ type: 'cardput', files: Object.hasOwn(body, 'files') ? body.files : null });
+      this.opts.onSubmit?.(seq);
+      return pl.wait_result(seq, timeout).then((res) => (res === null ? this.send(504, { error: `no answer in ${timeout} s` })
+        : res.error !== null ? this.send(409, { error: res.error.replace(/^ValueError: (cardput: )?/, '') }) : this.send(200, res.record.cardput)));
     }
     if (path === '/api/debug') {
       // the live debug route (src/debug/live.mjs): the body is one JSON-lines request, queued as a debug input; the

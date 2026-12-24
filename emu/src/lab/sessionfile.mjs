@@ -6,7 +6,8 @@
 //   - a patch overlay's summary with its files' names, not their paths; not the patch itself;
 //   - the kept state each session started from (S-NVRAM, src/lab/nvramdoc.mjs) with the host's local time then: the
 //     camera's settings as they were, whatever was entered in its menus among them. A replay needs it;
-//   - of the card only its capacity and whether it was blank: its files are not in the document;
+//   - of the card only its capacity and whether it was blank: its files are not in the document, and files put on it
+//     while the camera ran are there by their names on the card, sizes and digests (src/lab/player.mjs card_put);
 //   - of a picture of the user's own put before the lens (S-SCENE, src/lab/scenephoto.mjs) its size and digests, in the
 //     input and once more in the document's pictures, which says that a replay needs it: never the picture.
 // An error's text is left out (it may name a file of the host), and so are environment variables: the lens stand-in and
@@ -127,11 +128,14 @@ export function replayPhotos(file, text) {
   } catch { return []; }
 }
 // The cards a log's first session started with, {card, card2} ({sectors, blank} or null), so that a replay starts with blank
-// ones of their capacities; note: what a card that was not blank means for the replay, or null
+// ones of their capacities; note: what a card that was not blank means for the replay, or null; put: the same for
+// files put on the card while the camera ran, whose bytes the log does not hold
 export function replayCards(file, text) {
   const doc = documentOf(file, text);
   const of = (c) => (isDict(c) && Number.isSafeInteger(c.sectors) ? { sectors: c.sectors, blank: c.blank !== false } : null);
   const card = of(doc?.card), card2 = of(doc?.card2);
   const kept = [[card, 'first'], [card2, 'second']].filter(([c]) => c && !c.blank).map(([, n]) => n);
-  return { card, card2, note: kept.length ? `the card in the ${kept.join(' and the ')} slot was not blank when the session began and its files are not in the log: the replay starts with a blank one, so what depends on them (playback, file numbers, the space left) differs` : null };
+  const files = (Array.isArray(doc?.inputs) ? doc.inputs : []).flatMap((e) => (e?.input?.type === 'cardput' && Array.isArray(e.input.files) ? e.input.files : []));
+  const put = files.length ? `${files.length} file(s) put on the running camera's card are not in the log: the replay takes the card out and in without them, so what depends on them differs` : null;
+  return { card, card2, put, note: kept.length ? `the card in the ${kept.join(' and the ')} slot was not blank when the session began and its files are not in the log: the replay starts with a blank one, so what depends on them (playback, file numbers, the space left) differs` : null };
 }

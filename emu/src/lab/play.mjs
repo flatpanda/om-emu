@@ -15,6 +15,7 @@ import { HdmiView } from './hdmilv.mjs';
 import { Accelerometer, accOf } from './acc.mjs';
 import { Storage, STORAGE, SECOND } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
+import { cardPut, CardFsError } from './cardfs.mjs';
 import { NativeLens, lockLens } from './lens.mjs';
 import { lensOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE, MAX_ZOOM_STEPS } from './lenses.mjs';
 import { ResNand } from './resnand.mjs';
@@ -3852,6 +3853,34 @@ export class PlaySession extends N.NavSession {
     this.camapp.pump();                                                            // S-MEDIA's change, in the step
     return this.input_wait(lab.lab_time() + CARD_MS * 1000000, tag,
       { kind: 'card', extra: () => ({ card: st.status(), slot: st.slot(drive), media: media.status(), uiin_codes: codes.map(h8) }) });
+  }
+  // Whether files can be put on the first slot's card now (the Player's cardput input): thrown with the reason if not
+  card_put_check() {
+    const st = this.storage, media = this.camapp?.media ?? null;
+    if (!st || !media) throw new ValueError(`cardput: ${MODEL} has no card in the lab with its file system and its HLS media side (src/fw/models.mjs card_fs)`);
+    if (!media.f.slots[0]) throw new ValueError(`cardput: ${MODEL}'s HLS media side has no card switch here: the camera cannot be told of new files`);
+  }
+  // Files put on the first slot's card while the camera runs (src/lab/cardfs.mjs cardPut's list, checked and the card at
+  // rest: Player.card_put), as a user does it with a card reader: the card out of the slot, the files written, the card
+  // in again, each change by the card switch (card_input), so the firmware unmounts the volume, mounts it again and
+  // reads the new files itself, and nothing it holds of the old volume is written over them. A card already out gets
+  // the files and stays out. Written to a copy first: a blank or full card, a name refused or taken (unless replace)
+  // leaves the camera and the card as they were. The step's record is the insertion's, with cardput: {files, inserted}
+  card_put(files, { replace = false } = {}) {
+    const st = this.storage, card = st.card, was_in = card.present, opts = { replace, names: st.f.names };
+    let done;
+    try { done = cardPut(new SdCard({ sectors: card.sectors, data: new Map(card.data) }), files, opts); } catch (e) {
+      if (!(e instanceof CardFsError)) throw e;
+      throw new ValueError(`cardput: ${e.message}`);
+    }
+    const put = done.map((r, i) => ({ path: r.path, size: r.size, sha256: files[i].sha256, replaced: r.replaced }));
+    if (was_in) this.card_input('remove');
+    cardPut(card, files.map((f, i) => ({ ...f, path: put[i].path })), opts);
+    const cardput = { files: put, inserted: was_in };
+    if (was_in) return { ...this.card_input('insert'), cardput };
+    const tag = 'cardput';
+    this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
+    return this.end(tag, 'card', [], [], { cardput, card: st.status(), slot: st.slot() });
   }
   // a card switch's bit in S-KEYBITS' image of its UI_IN group (the switch's entry of CONTROLS), at the level of a
   // card in the slot or of none; returns the group

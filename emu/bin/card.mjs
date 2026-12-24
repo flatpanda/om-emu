@@ -17,7 +17,7 @@
 // only; parent directories made as needed; entries dated 1980-01-01 00:00:00 unless --stamp gives a time: now, or a
 // local time) and save CARD again (a temporary file, then a rename). put --photo: LOCAL is a JPEG for the camera's
 // playback, which shows no picture for a file without an Exif header: one without gets a header (its size, a thumbnail,
-// and --stamp's time as its date), and one the camera would not show in full is refused (host/photo.mjs); DOS/PATH is
+// and --stamp's time as its date), and one the camera would not show in full is refused (web/photo.mjs); DOS/PATH is
 // then a DCF name, as DCIM/100OMSYS/P1010002.JPG. DOS/PATH takes '/' or '\' and is compared without case. Exit 0; 1
 // refused or failed (the reason on stderr after 'card.mjs: ': a LOCAL get cannot write, a CARD that cannot be saved,
 // left as it was); 2 a usage error (with the usage line).
@@ -30,7 +30,7 @@ import { cardImage, cardFromImage, cardSectors, SECTOR } from '../src/lab/sdcard
 import { openCardFs, cardDevice, fatStamp, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { mbrPartition } from '../refs/fat.mjs';
-import { cameraPhoto } from '../host/photo.mjs';
+import { cameraPhoto } from '../web/photo.mjs';
 
 const PROG = 'card.mjs';
 const CARD = { name: 'card', positional: true, metavar: 'CARD.omsd' };

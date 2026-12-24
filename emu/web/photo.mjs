@@ -1,7 +1,8 @@
-// A plain JPEG made a picture the camera's playback shows (bin/card.mjs put --photo; docs/hle-gaps/4.8.md 4.8.43). The
-// play module answers a file without an Exif APP1 with ID_ST_NO_PICTURE, and shows one whose APP1 is no more than Exif
-// asks for, with no maker note (X, E143): so what goes in front of the picture is written here from the Exif standard
-// (JEITA CP-3451, DCF's APP1 right after SOI), not copied from a camera's file. Node-free.
+// A plain JPEG made a picture the camera's playback shows (bin/card.mjs put --photo, a session's card-photo: token and
+// the pages' Add pictures, web/addphotos.mjs; docs/hle-gaps/4.8.md 4.8.43). The play module answers a file without an
+// Exif APP1 with ID_ST_NO_PICTURE, and shows one whose APP1 is no more than Exif asks for, with no maker note (X, E143):
+// so what goes in front of the picture is written here from the Exif standard (JEITA CP-3451, DCF's APP1 right after
+// SOI), not copied from a camera's file. Node-free.
 //   cameraPhoto(bytes, { date }) -> { bytes, width, height, sampling: '4:2:2' or '4:2:0', had_exif }
 // bytes: SOI, the APP1 (the picture's own width and height, the date where one is given, 'YYYY:MM:DD HH:MM:SS', and a
 // thumbnail of 160 x 120, the picture fitted into it on black: the index view shows the thumbnail alone, and an empty
@@ -13,7 +14,8 @@
 //   other than 162, 0x5042928a and 0x504292c0; and all four tables have to be there, since the scan's check of an AC
 //   selector tests the DC table's bit, 0x504292d8..f3 against 0x50429734..56): of such a file it shows the thumbnail
 //   alone, at 400 x 300 (X). A file with optimized tables is one; jpegtran without -optimize writes the standard ones;
-//   segments before the scan that do not fit the header area of 66560 bytes with the APP1 (4.8.11)
+//   segments before the scan that do not fit the header area of 66560 bytes with the APP1 (4.8.11): of a file with a
+//   longer header of its own (a phone's, with a large colour profile or gain map) it shows the thumbnail alone (X, E143)
 import { decodeJpeg, encodeJpeg, dhtTables } from '../src/lab/jpeg.mjs';
 
 const TRAN = '(jpegtran in.jpg > out.jpg writes it without loss as a file the camera shows)';
@@ -88,9 +90,13 @@ export function cameraPhoto(bytes, { date = null } = {}) {
   }
   const odd = [[0x00, 12], [0x01, 12], [0x10, 162], [0x11, 162]].filter(([id, n]) => codes.get(id) !== n);
   if (odd.length) throw new RangeError(`cameraPhoto: the Huffman tables are not the four the camera takes (${odd.map(([id, n]) => `${id >> 4 ? 'AC' : 'DC'} ${id & 1}: ${codes.has(id) ? `${codes.get(id)} codes, not ${n}` : 'none'}`).join('; ')}): it would show the thumbnail alone ${TRAN}`);
-  if (exif) return { ...out, bytes, had_exif: true };
+  const scan = at + 2 + (bytes[at + 2] << 8 | bytes[at + 3]);
+  if (exif) {
+    if (scan > HEADER_AREA) throw new RangeError(`cameraPhoto: the file's scan starts at byte ${scan}, past the header area of ${HEADER_AREA} bytes: the camera would show the thumbnail alone`);
+    return { ...out, bytes, had_exif: true };
+  }
   // the thumbnail as fine as the APP1 and the header area take it
-  const encode = thumbnail(pic), room = Math.min(APP1_MAX, HEADER_AREA - 2 - (at + 2 + (bytes[at + 2] << 8 | bytes[at + 3]) - from));
+  const encode = thumbnail(pic), room = Math.min(APP1_MAX, HEADER_AREA - 2 - (scan - from));
   let app1 = null;
   for (let q = 8; q <= 128 && !(app1?.length <= room); q *= 2) app1 = exifApp1(pic.width, pic.height, date, encode(q));
   if (app1.length > room) throw new RangeError(`cameraPhoto: the file's segments before its scan leave ${Math.max(0, room)} bytes for the Exif header, which takes ${app1.length}`);

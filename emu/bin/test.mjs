@@ -577,13 +577,26 @@ if (take("the play module's pre-reduction codes 3 (E143)")) {
   bad += r.bad.length;
 }
 // the user's own photos in playback on E143 (test_playphoto.mjs playPhotoSession, docs/hle-gaps/4.8.md 4.8.43): a 4:2:0
-// file, one above 0x80000 bytes and one of an odd size, put on the card behind host/photo.mjs's header
+// file, one above 0x80000 bytes and one of an odd size, put on the card behind web/photo.mjs's header
 if (take("the user's photos in playback (E143)")) {
   const { photoUnits, playPhotoSession } = await import('../test/test_playphoto.mjs');
   const u = photoUnits(), r = await playPhotoSession();
   console.log(`the user's photos in playback (E143): the header ${u.checks - u.bad.length}/${u.checks}; in play ${r.checks - r.bad.length}/${r.checks}`);
   [...u.bad, ...r.bad].forEach((x) => console.log('  ', x));
   bad += u.bad.length + r.bad.length;
+}
+// pictures put on the running camera's card (test_photoput.mjs): the units, a session script on E143 here and on E146 and
+// E147 each in a process of its own
+if (take("pictures put on the running card")) {
+  const { photoputUnits, photoputSession } = await import('../test/test_photoput.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_photoput.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  const u = await photoputUnits(), r = await photoputSession(), others = await othersRun;
+  console.log(`pictures put on the running card: units ${u.checks - u.bad.length}/${u.checks}; E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...u.bad, ...r.bad, ...others.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // PLAY and INFO of a file above the loader's 0x40000 bytes on E143 (test_playmod.mjs playPartsSession, H-TESTFRAME,
 // docs/hle-gaps/4.1.md 4.1.51): the stream's limit, the codec's stop at it and the go on with the rest

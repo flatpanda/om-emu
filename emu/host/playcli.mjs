@@ -387,6 +387,7 @@ export async function main(argv) {
     const cards = replayText === null ? null : replayCards(a.replay, replayText);     // (a saved session has only these)
     if (k) say(`play: --replay: a blank card at each start: the log's first session started with a kept card (${k.stored} sectors written), which the log does not hold, so what the sessions show of its pictures and file numbers differs`);
     if (cards?.note && (!k || cards.card2?.blank === false)) say(`play: --replay: ${cards.note}`);
+    if (cards?.put) say(`play: --replay: ${cards.put}`);
     if (cd.envIgnored) say('play: --replay: OM_EMU_CARD ignored, a blank card at each start');
   }
   photoLines.forEach(say);

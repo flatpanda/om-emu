@@ -302,6 +302,14 @@ export function parseToken(t) {
   if ((m = /^card:in:2:size=(\d+)$/.exec(t))) return step('card', { action: 'insert', slot: 2, size: Number(m[1]) });
   if (/^card:/.test(t)) throw new TokenError(`${t}: card:out or card:in, :2 for the second slot (card:in:2:size=GIB: a new card's capacity)`);
   if (t === 'card-ls') return step('card-ls');
+  // files put on the running camera's card (the Player's cardput): card-put:DOS/PATH=LOCAL as it is, replacing one of
+  // that name; card-photo:LOCAL a JPEG made ready for playback (web/photo.mjs), under the next DCF name (the record's put)
+  if ((m = /^card-put:([^=]+)=(.+)$/.exec(t))) {
+    if (/[*?]/.test(m[1])) throw new TokenError(`${t}: ${JSON.stringify(m[1])} is not one card path (DOS/PATH, no '*' or '?')`);
+    return step('card-put', { path: dosPath(t, m[1]), local: m[2] });
+  }
+  if ((m = /^card-photo:(.+)$/.exec(t))) return step('card-put', { photo: true, local: m[1] });
+  if (/^card-(?:put|photo)(?::|$)/.test(t)) throw new TokenError(`${t}: card-put:DOS/PATH=LOCAL (the file as it is) or card-photo:LOCAL (a JPEG for playback, under the next DCF name)`);
   if ((m = /^card-get:([^=]+)=(.+)$/.exec(t))) return step('card-get', { path: dosPath(t, m[1]), local: m[2] });
   if ((m = /^exif:(.+)$/.exec(t))) return step('exif', { path: dosPath(t, m[1]) });
   if (t.startsWith('expect:')) return step('expect', { expect: parseExpect(t) });
@@ -314,7 +322,7 @@ export function parseToken(t) {
     return step('dial', { id: m[1], detents: n });
   }
   if (new RegExp(`^${ID}$`).test(t)) return step('press', { id: t });
-  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], usb:plug|unplug, hdmi:plug|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
+  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], usb:plug|unplug, hdmi:plug|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, card-put:DOS=LOCAL, card-photo:LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
 }
 // A call:@FILE token's request: the file's text (name: the file, for the refusals) as a JSON object of the call op's
 // fields (CALL_FILE_KEYS; src/debug/call.mjs checks their values), else TokenError
@@ -378,6 +386,7 @@ export function stepInputs(st, settle = SETTLE_MS) {
       return [...out, at('up', st.to ?? st.at), ...wait(settle)];
     }
     case 'scene': return [{ type: 'scene', change: st.change }];
+    case 'card-put': return [{ type: 'cardput', files: st.files, ...(st.photo ? {} : { replace: true }) }];   // (files: openSession's putFile)
     case 'cable': return [{ type: st.port, action: st.action }];       // the player's step waits its own lab time
     case 'read': return [{ type: 'debug', op: 'read', addr: st.addr, size: st.len }];
     case 'setting': return [{ type: 'debug', op: 'setting', setting: st.id ?? st.setting }];
@@ -474,6 +483,8 @@ export async function openSession(o = {}) {
   const { openVolume } = await import('../refs/volume.mjs');
   const { readExif } = await import('../refs/exif.mjs');
   const { fileCard } = await import('./card.mjs');
+  const { cameraPhoto } = await import('../web/photo.mjs');
+  const { bytesBase64 } = await import('../src/util/bytes.mjs');
   const { nvramChoice, fileNvram } = await import('./nvram.mjs');
   const { pngRaw } = await import('./server.mjs');
   const { callSpec } = await import('../src/debug/call.mjs');
@@ -509,10 +520,10 @@ export async function openSession(o = {}) {
       if (st.kind !== 'press') throw new TokenError(`${st.text}: ${id} switches the display at its press (the token ${id}${id === 'eye' ? ', or switch:eye=1|0' : ''}); it has no down, up or hold of its own`);
       return { ...st, kind: 'display' };
     }
-    if (['card-ls', 'card-get', 'exif'].includes(st.kind) || st.expect?.what === 'card' || st.expect?.what === 'exif') {
+    if (['card-ls', 'card-get', 'card-put', 'exif'].includes(st.kind) || st.expect?.what === 'card' || st.expect?.what === 'exif') {
       if (!STORAGE) throw new TokenError(`${st.text}: ${MODEL} has no card with a file system in the lab (S-CARD)`);
     }
-    if (st.kind === 'card' && !STORAGE?.hls) throw new TokenError(`${st.text}: ${MODEL} has no card with its HLS media side in the lab (src/fw/models.mjs card_fs.hls)`);
+    if (['card', 'card-put'].includes(st.kind) && !STORAGE?.hls) throw new TokenError(`${st.text}: ${MODEL} has no card with its HLS media side in the lab (src/fw/models.mjs card_fs.hls)`);
     if (st.kind === 'card' && st.slot === 2 && slot2Refusal() !== null) throw new TokenError(`${st.text}: ${slot2Refusal()}`);
     if (st.size !== undefined && st.kind === 'card') {
       try { new SdCard({ sectors: cardSectors(st.size) }); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
@@ -830,6 +841,14 @@ export async function openSession(o = {}) {
     if (f.e.dir) throw new SessionRefused(`${p} is a directory`);
     return { path: f.path, bytes: f.vol.data(f.e) };
   };
+  // card-put:'s and card-photo:'s local file, read when the step runs (an earlier step may have written it)
+  const putFile = (st) => {
+    const file = local(st.local);
+    let bytes;
+    try { bytes = new Uint8Array(fs.readFileSync(file)); } catch (e) { throw new SessionRefused(`${file}: cannot read it (${e.code ?? e.message})`); }
+    if (!st.photo) return { path: st.path, base64: bytesBase64(bytes) };
+    try { return { base64: bytesBase64(cameraPhoto(bytes).bytes) }; } catch (e) { if (e instanceof RangeError) throw new SessionRefused(`${file}: ${e.message}`); throw e; }
+  };
   const exifOf = (p) => {
     const f = fileBytes(p);
     if (!f) return null;
@@ -922,6 +941,7 @@ export async function openSession(o = {}) {
         if (why !== null) fail(rec, `expect failed: ${why}`);
       } else {
         let last = null;
+        if (st.kind === 'card-put') st = { ...st, files: [putFile(st)] };
         const t0 = pl.session?.lab?.lab_time() ?? 0;
         for (const inp of playerInputs(stepInputs(st, settle))) {
           const before = pl.dropped.toObject(), res = apply(inp);
@@ -954,6 +974,7 @@ export async function openSession(o = {}) {
           if (rec.power_save.not_saved) say(`${st.text}: ${rec.power_save.not_saved}`);
         }
         if (st.kind === 'token' && HARNESS_TOKEN.test(st.token)) harness.push({ step: rec.step, token: st.token });
+        if (st.kind === 'card-put' && rec.ok) rec.put = last.record.cardput.files;
         if (rec.ok && pl.session) Object.assign(rec, inputState(st, t0));
         // play's GET: and SET: (by id or by name): the setting with its name, and what the Player's record read
         if (st.kind === 'token' && st.setting && rec.ok) {
@@ -995,6 +1016,7 @@ export async function openSession(o = {}) {
     if (st.kind === 'touch') return { gestures: s.lab.gestures.filter((g) => g.lab_ns >= t0).map(({ name, x, y }) => ({ name, x, y })) };
     if (st.kind === 'scene') return { scene: { liveview: !!s.scene?.liveview, preset: s.scene?.preset ?? null, ...(s.scene?.layers[0]?.photo ? { photo: s.scene.layers[0].photo } : {}) } };
     if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out' } : s.hdmi_status() };
+    if (st.kind === 'card-put') return { slot: { slot: 1, present: !!s.storage?.card.present } };
     if (st.kind === 'card') return { slot: { slot: st.slot, present: !!s.storage?.card_of(st.slot - 1)?.present } };
     return {};
   };

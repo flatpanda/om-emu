@@ -40,7 +40,10 @@
 // an address outside the image's two ranges), call:@FILE (the call op's whole request as JSON, sp in its scratch among it;
 // one with mem is a poke), setting:ID or setting:NAME (a setting's value by the getter, with its id and the firmware's
 // own name for it and for the value (value_name): setting:44, setting:MODE_MOVIE; a name is this body's, read from its .BIN, and one it lacks is a
-// usage error), card-ls, card-get:DOS/PATH=LOCAL, exif:DOS/PATH, and the checks expect:gui=NAME (or ~TEXT),
+// usage error), card-ls, card-get:DOS/PATH=LOCAL, card-put:DOS/PATH=LOCAL (the file as it is on the first slot's card
+// while the camera runs, by taking the card out, writing it and putting it in again), card-photo:LOCAL (a JPEG put there
+// for playback, as bin/card.mjs put --photo makes it, under the next DCF name, which the record's put field gives),
+// exif:DOS/PATH, and the checks expect:gui=NAME (or ~TEXT),
 // expect:mem:ADDR=HEX (or !=HEX), expect:setting:ID=V (or NAME, or !=V), expect:card:DOS/PATH, expect:standin:NAME, expect:exif:DOS/PATH:FIELD=TEXT (or ~TEXT); a card path may end in a
 // pattern with * and ? (the last match by name). Relative LOCAL and FILE paths of the tokens resolve against --out.
 // Traces and stops: trace:PC[,PC...][:stack=N] and trace:mem:ADDR:LEN[:r|w|rw] record each hit in the later steps'

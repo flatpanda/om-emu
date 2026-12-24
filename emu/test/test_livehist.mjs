@@ -30,9 +30,9 @@ const HEIGHTS = {
     return i >= barAt(b) && i <= barAt(b + 1) && rows ? Math.min(48, rows + 1) : 0;
   })),
 };
-// E143's box is elsewhere and blended over the picture, so its columns are not read here (test_hist.mjs has the same
-// code's on CPU 2)
-const BLENDED = new Set(['E143', 'E146', 'E147']);
+// These have the box on the first screen, elsewhere and blended over the picture (E143 at 4, 110, E148 at 4, 90), so its
+// columns are not read here (test_hist.mjs has the same code's on CPU 2)
+const BLENDED = new Set(['E143', 'E146', 'E147', 'E148']);
 const WHITE = 0x8080FE, GREEN = 0x152B95;
 // the bodies that start under a first screen the keys leave (the TGs' card and clock ones)
 const CLOCK = ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'];
@@ -131,7 +131,7 @@ export async function livehistSession() {
       };
       t.idle(3000);
       for (const k of START[MODEL] ?? []) t.key(k);
-      // INFO's views in turn, up to the one that asks while it stands (E143's first screen does)
+      // INFO's views in turn, up to the one that asks while it stands (BLENDED's first screen does)
       let asks = 0;
       for (let i = 0; i < 6 && !asks; i++) { if (i || !BLENDED.has(MODEL)) t.key('info'); got = null; t.scene({ ev: 12 + i / 100 }); asks = got ? 1 : 0; }
       ok(asks, `${who}: a view of INFO's asks for the histogram as it stands`);

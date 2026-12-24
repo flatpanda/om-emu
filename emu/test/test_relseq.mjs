@@ -14,7 +14,9 @@
 //   bulbSession    (firmware) E144 at the dial's B and E130 in M past 60 s, MODE_SHUTTER -32768: no file while S2 is
 //                  held, one after it goes up whose ExposureTime is the time held, for two times; LIVE TIME's and LIVE
 //                  COMP's shots stop with their names. Control: the mutant bulb-default ends it at a shutter time
-//   node emu/test/test_relseq.mjs [--units] [--recview] [--selftimer] [--bulb]          (exit 1 on a failure)
+//   seriesSession  (firmware) a sequential drive's and an AE bracket's release stop by name with no picture, and a
+//                  bracket set but switched off takes one. Control: the mutant series-single takes one single picture
+//   node emu/test/test_relseq.mjs [--units] [--recview] [--selftimer] [--bulb] [--series]   (exit 1 on a failure)
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E144';
 
 // one body of each GUI: E144 (E143's), E130 (the shooting phase a word) and E118 (no RecView names)
@@ -78,6 +80,14 @@ export async function relseqUnits() {
   };
   ok(bulb(2048) === false && bulb(-32768) === true && [bulb(32767), bulb(-32767), bulb(-32768, { left: 1 }), bulb(-32768, null, [])].every((e) => /^S-RELSEQ: a (LIVE TIME|LIVE COMP|BULB) shot .* not modelled/.test(e)),
     `BULB by MODE_SHUTTER, LIVE TIME, LIVE COMP, a BULB after a timer and one with no S2 refused: ${J([bulb(2048), bulb(-32768), bulb(32767), bulb(-32767), bulb(-32768, { left: 1 }), bulb(-32768, null, [])])}`);
+  const single = (drive, ae, menu, auto, bracket = { ae: 30, menu: 31, auto: 5 }) => {
+    const c = stub(0, { drive_ids: { drive: 7, records: new Map([[0, { take: 0 }], [11, { take: 1 }]]), bracket } });
+    c.s.lab.get = (id) => ({ 7: drive, 30: ae, 31: menu, 5: auto })[id];
+    try { c.release_single(); return null; } catch (e) { return e.message; }
+  };
+  const alone = { ae: 30, menu: null, auto: null }, refused = [single(11, 0, 0, 0), single(0, 6, 1, 0), single(0, 6, 1, 6), single(0, 0, 1, 30), single(0, 4, undefined, undefined, alone)];
+  ok(single(0, 6, 0, 0) === null && single(0, 0, 1, 0) === null && single(0, 0, undefined, undefined, alone) === null, 'a single drive with the bracket off is taken');
+  ok(refused.map((e) => /^S-RELSEQ: (a sequential drive|an AE bracket|a bracket) .* is not modelled$/.exec(e ?? '')?.[1]).join() === 'a sequential drive,an AE bracket,an AE bracket,a bracket,an AE bracket', `a series is refused: ${J(refused)}`);
   const run = (t, now) => {
     const wrote = [], c = stub(0, { timer: { left: 1, ms: 2000, interval: 0, t0: 0, due: 2e9, ...t }, log: [], timed: [[1, 'START_EXPOSE', 0], [1, 'END_SELF_TIMER', 0], [1, 'START_SELF_TIMER', 0]] });
     Object.assign(c.s.lab, { lab_time: () => now, sim: { write: (a, b) => wrote.push(b[0] | b[1] << 8) } });
@@ -196,15 +206,22 @@ export async function recviewSession() {
   return u;
 }
 
-// the drive's group set to the record its getter answers as value, through the firmware's own setter
-export function setDrive(x, value) {
-  const { lab } = x.s, sim = lab.sim, d = lab.descriptor(x.ids.drive).address, u16 = (a) => sim.u32(a) & 0xffff;
+// the group id set to the record its getter answers as value, through the firmware's own setter
+function setGroup(x, id, value) {
+  const { lab } = x.s, sim = lab.sim, d = lab.descriptor(id).address, u16 = (a) => sim.u32(a) & 0xffff;
   const allowed = sim.u32(d + 4), values = sim.u32(d + 8), n = u16(d + 12) / 64;
   const k = Array.from({ length: n }, (_, i) => sim.u32(values + 4 * i)).indexOf(value);
-  const S = x.s.constructor, budget = S.SET_HOOKS;
-  S.SET_HOOKS = 20000;                             // (the rules the setter evaluates read more settings than a scalar's)
-  try { x.s.set_group(x.ids.drive, Array.from({ length: 16 }, (_, i) => sim.u32(allowed + 64 * k + 4 * i) >>> 0)); } finally { S.SET_HOOKS = budget; }
+  withRules(x, () => x.s.set_group(id, Array.from({ length: 16 }, (_, i) => sim.u32(allowed + 64 * k + 4 * i) >>> 0)));
 }
+// (the rules these setters evaluate read more settings than a scalar's usual ones)
+function withRules(x, f) {
+  const S = x.s.constructor, budget = S.SET_HOOKS;
+  S.SET_HOOKS = 20000;
+  try { f(); } finally { S.SET_HOOKS = budget; }
+}
+const setDrive = (x, value) => setGroup(x, x.ids.drive, value);
+// an AE bracket of 5 frames, its switch on or off
+const bracket = (x, on) => { setGroup(x, x.ids.bracket.ae, 4); if (x.ids.bracket.menu !== null) withRules(x, () => x.s.set(x.ids.bracket.menu, on)); };
 const DRIVE_FOUND = { E144: [3265, 468], E130: [2081, 469], E118: [2075, 469] };   // the ids as probes found them (X)
 const SELF_2S = 4, SELF_12S = 5, SELF_CUSTOM = 24, SINGLE = 0;
 
@@ -354,9 +371,43 @@ export async function bulbSession() {
   return u;
 }
 
+export async function seriesSession() {
+  const u = checker(), { ok } = u;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { driveIds } = await import('../src/lab/drive.mjs');
+  const open = async (mutant) => { const x = await openRelease(mutant); x.ids = driveIds(x.s.lab.image); return x; };
+  const release = (x) => { try { x.shoot(400); return null; } catch (e) { return e.message; } };
+  for (const [what, set] of [['a sequential drive', (x) => setDrive(x, 11)], ['an AE bracket', (x) => bracket(x, 1)]]) {
+    const x = await open(undefined);
+    let e = null;
+    try { set(x); e = release(x); } catch (err) { e = `not set: ${err.message}`; }
+    ok((e ?? '').startsWith(`S-RELSEQ: ${what} (`) && x.files().length === 0 && x.posts.length === 0, `${MODEL}: ${what} stops by name: ${String(e).slice(0, 200)}, ${x.files().length} file(s), ${x.posts.length} callback(s)`);
+    x.close();
+  }
+  {
+    const x = await open(undefined);
+    try {
+      if (x.ids.bracket.menu !== null) {                       // (E148 has no switch: its AE group alone is the bracket)
+        bracket(x, 0);
+        ok(release(x) === null && x.files().length === 1, `${MODEL}: the bracket switched off: ${x.files().length} file(s)`);
+      }
+    } catch (e) { ok(false, `${MODEL}: ${e.message.slice(0, 400)}`); }
+    x.close();
+  }
+  {
+    const x = await open('series-single');
+    try {
+      setDrive(x, 11);
+      ok(release(x) === null && x.files().length === 1, `${MODEL}, the mutant series-single: one single picture (${x.files().length})`);
+    } catch (e) { ok(false, `${MODEL}, the mutant series-single: ${e.message.slice(0, 400)}`); }
+    x.close();
+  }
+  return u;
+}
+
 // [flag, name, part, the bodies it runs on (RELSEQ_BODIES)]
 export const RELSEQ_PARTS = [['--units', 'S-RELSEQ, units', relseqUnits], ['--recview', 'the rec view\'s length', recviewSession],
-  ['--selftimer', 'the self timer', selftimerSession], ['--bulb', 'BULB', bulbSession, BULB_BODIES]];
+  ['--selftimer', 'the self timer', selftimerSession], ['--bulb', 'BULB', bulbSession, BULB_BODIES], ['--series', 'a sequential drive and an AE bracket', seriesSession, [...RELSEQ_BODIES, 'E148']]];
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2);
   let n = 0;

@@ -426,8 +426,8 @@ export const MODELS = {
     // and list, the
     // subjects' boxes (0xa33790b2 + 8 n, valid at 0xa337d53c + n; n from 0, or from 1 in that state, up to 8 records,
     // 0x5082af23..0x5082af98). The writer that runs in the lab is another, mdet.table_writer, which writes the main and
-    // part flags 0 and the list alone. A record is four corners (x, y) as halfwords, top left, top right, bottom left,
-    // bottom right (the writer's order; FACE's 0x50523fe3 takes x0, y0, x1 and the third corner's y for the centre,
+    // part flags 0 and the list alone. A record is 16 bytes (size), four corners (x, y) as halfwords, top left, top
+    // right, bottom left, bottom right (the writer's order; FACE's 0x50523fe3 takes x0, y0, x1 and the third corner's y for the centre,
     // width and height). active: the byte 0x50839ed0 returns, which the getter requires
     // (else no frames) and the writer requires before it posts UP_FACE (0x5082af9a..0x5082afee). aspect: the pair of
     // bytes the getter maps to the frame's aspect code (0x5083a368..0x5083a3f8; all zero: no frames): code -> pair
@@ -442,7 +442,7 @@ export const MODELS = {
     // 0x500258d4()) the index; 0x5100d77d..0x5100d7a5) and the aspect (0x50025931(code) the row)
     subject: {
       setting: 0x1E71, prop_read: 0x500417DA,
-      table: { main: [0xA337EFA1, 0xA337EFA2], part: [0xA337EFB2, 0xA337EFB4], count: 0xA337EFC4, list: 0xA337EFC6, max: 8 },
+      table: { main: [0xA337EFA1, 0xA337EFA2], part: [0xA337EFB2, 0xA337EFB4], count: 0xA337EFC4, list: 0xA337EFC6, max: 8, size: 16 },
       active: 0xA337F084, aspect: [0xA3378119, 0xA337811A],
       aspect_pairs: { 1: [4, 3], 2: [3, 2], 3: [16, 9], 4: [6, 6], 9: [3, 4], 10: [17, 9] },
       up_face: 0x50025747,
@@ -553,9 +553,12 @@ export const MODELS = {
     // logger init 0x5080445f is left out. cpu3_deferred: CPU 3's deferred-call ring (the post 0x500503d4 picks it by
     // the core register; its write and read indexes at +0x180 / +0x184, the runner 0x5005062d), cpu3_handlers: CPU 3's
     // IRQ handler table (ATTACH 0x5002e84e stores core 3's handlers there; core 0's at 0xa32600c0)
+    // kinds: the last kind start takes. record.tail: what a longer record holds past these fields (E146, E147:
+    // src/fw/facts.mjs mdetFacts)
     mdet: {
+      kinds: 5,
       api: { start: 0x5080A5E2, end: 0x5080A6DC, change_mode: 0x5080A79A, offer: 0x5080A912 },
-      record: { size: 96, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34 },
+      record: { size: 96, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail: [] },
       post: { done: 0x5080AEE5, busy: 0x5080ADE0, fn: 0x5080B987, slot: 0xA3375B98 },
       tasks: [{ name: 'MDET_DL_REQ', entry: 0x5080BAE8, flag: 0x600436D0, bit: 1 },
         { name: 'MDET_DL_LDL', entry: 0x5080C8A1, flag: 0x600436D2, bit: 2 },

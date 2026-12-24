@@ -30,7 +30,7 @@ import {
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
-  API_SEND_RETURN_E143, API_TARGETS_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
+  MDET_E143, API_SEND_RETURN_E143, API_TARGETS_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
 } from './facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
@@ -8724,6 +8724,147 @@ export function playDecode(img, issue) {
   };
 }
 
+// CPU 3's MDET_DL and the subject frames (facts 'subject' and 'mdet', src/lab/subject.mjs and mdet.mjs; the parts are
+// those of E143's entry in src/fw/models.mjs, which has their evidence), on the bodies whose MDET is E143's: E143, E146
+// and E147. D, from E143's code and the two others' beside it; MDET_E143's functions at their places, and:
+// - the RAM words: the operand of the instruction that uses each (MDET_E143.words)
+// - api.start and api.end, which the map does not pair: the callers of the request poster that hand it the kinds 1 and
+//   2 (`mov KIND,d0; movbu d0,(N,sp)`, the last before their call), entered after `movm; add -N,sp` as the call does;
+//   kinds 3 and 5 must be the placed change_mode and offer. start's compares `cmp k,d1` for k = 1.. give the kinds it takes:
+//   5 on E143, 6 on E146 and E147 (HUMAN, docs/om1-subject-spec.md 3.5)
+// - record.size: the words offer copies, `mov -WORDS,d1; setlb`: 24 on E143, 28 on the others. The fields the lab fills
+//   sit where E143's do (D: the handlers' reads and take_mov's packer, side by side). record.tail: what the longer
+//   record adds, [offset, the byte take_mov reads for it, the value it is compared with or null for the byte itself],
+//   from the packer's last instructions before its call of offer: `movbu (A),d0; movbu (B),d1; movbu d0,(N + 1,sp); clr
+//   d0; cmp 1,d1; bne; mov d1,d0; movbu d0,(N,sp); mov (8,sp),a0`, the record at sp + R (`mov sp,a1; add R,a1; mov
+//   a1,(8,sp)`)
+// - dml.callback: word 9 of the request image, `mov IMAGE,a1; mov REQUEST,a0; mov -11,d1; setlb; mov (a1),d0`
+//   between the poster and MDET_DL_REQ's entry; its set
+//   of the flag the offer waits on, `movhu (W),d0; mov 4,d1`, gives dml_done
+// - result: `mov 1,d0; movbu d0,(END); mov WORD,a0; call` to LAF's setter: eight records from WORD + 4 to END, 32 bytes
+//   each on E143 (a body and two parts of 10 bytes), 42 on the others (three parts)
+// - take: its callback's `movbu (GUARD),d0`, message and handler, and queue; the callback's registration (set) the one
+//   `mov CALLBACK,a0; call`; the tracking sources' bits the immediates the two builders return
+// - table: the frame table's writer clears `main, part, count`, which lie one record of 16 bytes (four corners, E143) or
+//   24 (E146, E147: the box as {cx, cy, w, h} at +16) after each other; the list follows them (its `mov LIST,a3`)
+// - aspect_pairs: the getter's compares of the pair and the code each gives
+// Throws where a form is missing
+export function mdetFacts(img, at) {
+  const rule = 'mdetFacts', K = MDET_E143, { base } = imageBase(img), D = (o) => h8(0x50000000 + o), N = null;
+  const fail = (what) => { throw new Error(`${rule}: ${what}`); };
+  const fn = (e143) => at(e143) ?? fail(`E143 ${h8(e143)} is not placed`), off = (e143) => fn(e143) - 0x50000000;
+  const all = (v) => (Array.isArray(v) ? v.map(all) : typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, all(x)])) : fn(v));
+  const need = (o, form, what) => (bytesAt(img, o, form) ? o : fail(`${what} at ${D(o)} is not E143's form`));
+  const first = (from, span, form, what) => { for (let o = from; o < from + span; o++) if (bytesAt(img, o, form)) return o; return fail(`no ${what} from ${D(from)}`); };
+  const callee = (o, what) => 0x50000000 + (callAt(img, o) ?? fail(`${what} at ${D(o)} is no call`)).to;
+  const code = (rt) => rt - base + 0x50000000;
+  const w = Object.fromEntries(Object.entries(K.words).map(([k, [site, op]]) => [k, u32(img, need(off(site), [0xfc, op], `the use of ${k}`) + 2)]));
+  // the poster's callers by the request kind
+  const poster = off(K.poster), callers = new Map();
+  for (let o = 0x24; o + 7 < img.length; o++) {
+    if ((img[o] !== 0xdd && img[o] !== 0xcd) || callAt(img, o)?.to !== poster) continue;
+    let m = o;
+    while (m > o - 0x24 && !bytesAt(img, m, [0x80, N, 0xf8, 0x92])) m--;
+    if (m === o - 0x24) continue;
+    const kind = img[m + 1];
+    if (callers.has(kind)) fail(`two callers of the poster ${D(poster)} with the kind ${kind}`);
+    callers.set(kind, o);
+  }
+  const entry = (kind) => {
+    const c = callers.get(kind) ?? fail(`no caller of the poster ${D(poster)} with the kind ${kind}`);
+    for (let o = c; o > c - 0x200; o--) if (bytesAt(img, o - 6, [0xcf, N, 0xfa, 0xfe])) return o;
+    return fail(`no entry before the poster's call at ${D(c)}`);
+  };
+  const start = entry(1), api = { start: 0x50000000 + start, end: 0x50000000 + entry(2), ...all(K.api) };
+  if (entry(3) !== api.change_mode - 0x50000000) fail(`the poster's kind 3 is ${D(entry(3))}'s, change_mode is at ${h8(api.change_mode)}`);
+  let kinds = 0;
+  for (let o = first(start, 0x80, [0xa5, 1, 0xc8], 'compare of the kind'); bytesAt(img, o, [0xa5, kinds + 1]); o += 4) kinds++;
+  const offer = api.offer - 0x50000000, copy = first(offer, 0x100, [0x85, N, 0xdb], 'copy of the offer\'s record');
+  const bytes = 4 * (256 - img[copy + 1]), tail = [];
+  if (bytes !== 96) {
+    const calls = [];
+    for (let o = 0; o + 7 < img.length; o++) if ((img[o] === 0xdd || img[o] === 0xcd) && callAt(img, o)?.to === offer) calls.push(o);
+    if (calls.length !== 1) fail(`${calls.length} calls of offer ${D(offer)}, want take_mov's`);
+    const p = need(calls[0] - 26, [0xfc, 0xa8, N, N, N, N, 0xfc, 0xa9, N, N, N, N, 0xf8, 0x92, N, 0x00, 0xa5, 0x01, 0xc9, 0x03, 0x84, 0xf8, 0x92, N, 0x5c, 0x08], 'the packer\'s end');
+    const R = img[first(p - 0xc0, 0xc0, [0x3d, 0x21, N, 0x47, 0x08], 'record of the packer') + 2];
+    tail.push([img[p + 23] - R, u32(img, p + 8), 1], [img[p + 14] - R, u32(img, p + 2), null]);
+    if (tail.some(([k]) => k <= 95 || k >= bytes)) fail(`the packer's last bytes are at ${tail.map(([k]) => k)} of a record of ${bytes}`);
+  }
+  // the poster's post: the request function and MDET's slot
+  const pf = need(off(K.post_fn), [0xfc, 0xdc, N, N, N, N, 0xfc, 0xdd, N, N, N, N, 0x80, 0x03, 0xdd], 'the poster\'s post');
+  const slot = u32(img, pf + 8), post = { ...all(K.post), fn: code(u32(img, pf + 2)), slot };
+  // the engine's completion callback and its flag
+  const image = oneAt(img, [0xfc, 0xdd, N, N, N, N, 0xfc, 0xdc, N, N, N, N, 0x85, 0xf5, 0xdb, 0x71], rule, 'copies of the request image', poster, off(K.tasks[0][1])) ?? fail('no copy of the request image');
+  const callback = code(u32(img, u32(img, image + 2) - base + 36));
+  const done = u32(img, first(callback - 0x50000000, 0x100, [0xfc, 0xac, N, N, N, N, 0x85, 4], 'set of the engine\'s flag') + 2);
+  // the subjects' records
+  const setter = off(K.setter), results = [];
+  for (let o = offer; o < offer + 0x4000; o++) if (bytesAt(img, o, [0x80, 0x01, 0xfc, 0x82, N, N, N, N, 0xfc, 0xdc]) && callAt(img, o + 14)?.to === setter) results.push(o);
+  if (results.length !== 1) fail(`${results.length} offers hand LAF's setter ${D(setter)} their result, want one`);
+  const word = u32(img, results[0] + 10), size = (u32(img, results[0] + 4) - word - 4) / 8;
+  if (size !== 32 && size !== 42) fail(`the subjects' records are ${size} bytes`);
+  let release = results[0] - 0x40;
+  for (let o = release; o < results[0]; o++) if (bytesAt(img, o, [0xf8, 0xbc, N, 0xdd, N, N, N, N, N, N, 0x1c])) release = o + 3;
+  const lock = 2 + first(offer, 0x100, [0xf0, 0x63, 0xdd, N, N, N, N, N, N, 0x82], 'lock of the YC buffer');
+  // TAKE's status callback and the tracking sources
+  const take = off(K.take), guard = u32(img, first(take, 8, [0xfc, 0xa8], 'guard') + 2);
+  const msg = first(take, 0x40, [0x80, N, 0x42, 0x0c, 0xfc, 0xcc, N, N, N, N, 0x42, 0x10], 'message');
+  const queue = u32(img, first(msg, 0x30, [0xfc, 0xac], 'queue') + 2);
+  const reg = oneAt(img, [0xfc, 0xdc, ...le32(take + base), 0xdd], rule, 'registrations of TAKE\'s callback') ?? fail('no registration of TAKE\'s callback');
+  const s0 = off(K.source), s1 = 3 + first(s0, 0x80, [0xdf, N, N, 0xcd], 'second tracking source');
+  if (callee(s1, 'the second tracking source') !== callee(s0 + 1, 'the first tracking source')) fail(`the tracking sources ${D(s0)} and ${D(s1)} ask two functions`);
+  const bits = (o) => { let v = 0; for (o += callAt(img, o).len; img[o] !== 0xdf; o += insnLength(img[o], img[o + 1])) v |= img[o] === 0x80 ? img[o + 1] : img[o] === 0x2c ? u32(img, o) >>> 8 & 0xffff : 0; return v; };
+  const lafSources = bits(s0 + 1), mask = lafSources | bits(s1);
+  // learning_data_load's read
+  const ln = need(off(K.learn), [0xfc, 0xdc, N, N, N, N, 0x95, 0x00, 0xdd], 'learning_data_load\'s read');
+  // the frame table
+  const writer = off(K.writer), t = first(writer, 0x140, [0x80, 0x01, 0xfc, 0x82, N, N, N, N, 0x00, 0xfc, 0x82, N, N, N, N, 0xfc, 0x82, N, N, N, N, 0xfc, 0x82], 'clear of the frame table');
+  const [main, part, count] = [11, 17, 23].map((k) => u32(img, t + k)), rec = part - main - 1;
+  const list = count + 2;
+  if ((rec !== 16 && rec !== 24) || count !== part + 2 + rec) fail(`the frame table's flags ${[main, part, count].map(h8).join(', ')} are not E143's order`);
+  first(writer, t - writer, [0xfc, 0xdf, ...le32(list)], `load of the frame table's list ${h8(list)}`);
+  // the getter's aspect map
+  const pairs = {}, A = off(K.aspect), pair = [u32(img, A + 2), u32(img, A + 2) + 1];
+  for (let o = A; bytesAt(img, o, [0xfc, 0xa8, ...le32(pair[0]), 0xa0, N, 0xc9, N, 0xfc, 0xa8, ...le32(pair[1]), 0xa0, N, 0xc9]);) {
+    const c = img[o + 20] === 0xcc ? o + 20 + (img[o + 21] | img[o + 22] << 8) : o + 20;
+    pairs[img[need(c, [0x80], 'an aspect code') + 1]] = [img[o + 7], img[o + 17]];
+    o += 8 + img[o + 9];
+  }
+  if (Object.keys(pairs).length !== 6) fail(`the getter's aspect map at ${D(A)} has ${Object.keys(pairs).length} codes, want 6`);
+  const set = need(off(K.setting), [0x2c, N, N, 0x90, 0x00, 0x04, 0xdd], 'TAKE\'s read of the setting');
+  const obj = need(off(K.object), [0xfc, 0xcc, N, N, N, N, 0xdd, N, N, N, N, N, N, 0xfc, 0x80], 'DISP_FRAME\'s object');
+  const active = need(off(K.active), [0xfc, 0xa8, N, N, N, N, 0xde], 'the active byte\'s getter');
+  const [req, ldl, send, calc, pdt, trc] = K.tasks.map(([name, e]) => ({ name, entry: fn(e) }));
+  return {
+    subject: {
+      setting: img[set + 1] | img[set + 2] << 8, prop_read: fn(K.prop_read),
+      table: { main: [main, main + 1], part: [part, part + 2], count, list, max: 8, size: rec },
+      active: u32(img, active + 2), aspect: pair, aspect_pairs: pairs, up_face: fn(K.up_face), aspect_code: fn(K.aspect_code), state: fn(K.state),
+      transform: { table: w.transform, index: fn(K.transform.index), object: [u32(img, obj + 2), u32(img, obj + 15)], device: fn(K.transform.device), row: fn(K.transform.row) },
+    },
+    mdet: {
+      kinds, api,
+      record: { size: bytes, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail },
+      post,
+      tasks: [{ ...req, flag: w.req, bit: 1 }, { ...ldl, flag: w.ldl, bit: 2 }, { ...send, flag: w.e_send, bit: 0xFE77003E }, { ...calc, queue: w.queue },
+        { ...pdt, flag: w.pdt, bit: 1, core3: true }, { ...trc, flag: w.trc, bit: 0x100, core3: true }],
+      flags: [w.req, w.ldl, w.dml_free, done, w.e_send, w.pdt, w.trc, w.nested],
+      nested_wait: w.nested, queue_message: 16, events: all(K.events), posts: all(K.posts), init: all(K.init),
+      cpu3_deferred: w.cpu3_deferred, cpu3_handlers: w.cpu3_handlers,
+      laf: { observe: all(K.observe), area: w.area, candidates: w.candidates, tracking: w.tracking, tracking_seen: w.tracking_seen, main_state: w.main_state },
+      status_cb: { set: callee(reg + 6, 'the registration of TAKE\'s callback'), take: 0x50000000 + take, record: w.cb_record },
+      take: { posted: guard, queue, message: img[msg + 1], handler: code(u32(img, msg + 6)), ctx: w.ctx, sources: [0x50000000 + s0, 0x50000000 + s1],
+        mask, laf_sources: lafSources, lv_kind: fn(K.lv_kind), mode_set: fn(K.mode_set), laf_mode: w.laf_mode, laf_wait: w.laf_wait },
+      fcs: { init: all(K.fcs_init), target: w.target },
+      dml_done: [done, 4], deferred: 53, dml: { irq_handler: fn(K.irq_handler), callback },
+      learning: { read: callee(ln + 8, 'learning_data_load\'s read'), group: 0x800F, dest: u32(img, ln + 2), size: 0x8F3000 },
+      yc: { lock: callee(lock, 'the lock'), address: fn(K.address), release: callee(release, 'the release') },
+      result: { word, records: word + 4, count: 8, size, body: 2, parts: size === 32 ? [12, 22] : [12, 22, 32] },
+      table_writer: 0x50000000 + writer,
+    },
+  };
+}
+
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's
 // placement; null: not placed). Returns {app: {module9_readers, module9_switch, module9_outline, module9_pair}},
@@ -8887,6 +9028,8 @@ export function readPlacedFacts({ img, at }) {
   const playIssue = recF !== undefined ? at(PLAY_ISSUE_E143) : null, playStarts = recF !== undefined ? playTasks(img) : undefined;
   if (playStarts !== undefined) facts.play.tasks = playStarts;
   if (playIssue !== null) facts.play.decode = playDecode(img, playIssue);
+  // CPU 3's MDET and the subject frames, on the same bodies
+  if (recF !== undefined) Object.assign(facts, mdetFacts(img, at));
   const apiReturn = at(API_SEND_RETURN_E143);
   if (apiReturn !== null) facts.api = { ...apiTargets(img, apiReturn), pc_pd: objectNameId(img, PC_PD_NAME) };
   return facts;

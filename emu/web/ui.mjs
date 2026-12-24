@@ -1015,7 +1015,7 @@ export function createPlayerUI(host) {
   }
 
   // ---- subject detection's frames (MDET's table, or S-SUBJECT's), read from the status --------------------------------
-  const SUBJECT_KINDS = { 1: 'motorsports', 2: 'airplanes', 3: 'trains', 4: 'birds', 5: 'animals' };    // src/lab/subject.mjs KINDS
+  const SUBJECT_KINDS = { 1: 'motorsports', 2: 'airplanes', 3: 'trains', 4: 'birds', 5: 'animals', 6: 'humans' };    // src/lab/subject.mjs KINDS
   // a setting id's name where the host has the firmware's names (the browser player: host.settingName, web/setnames.mjs)
   const nm1682 = () => { const n = host.settingName ? host.settingName(1682) : null; return n ? ` (${n})` : ''; };
   function showSubject(s) {

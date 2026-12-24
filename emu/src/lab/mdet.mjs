@@ -2,7 +2,7 @@
 // (docs/om1-subject-spec.md 5.3 to 5.7, step C's parts; src/fw/models.mjs mdet has the firmware's side with its
 // evidence, src/dev/dml.mjs the engine's model).
 //
-// With CPU 3 native (--cpu3 auto on E143, the default since 2026-12-02; cpu3.mjs) MDET's tasks run on core 3 instead
+// With CPU 3 native (--cpu3 auto on E143, E146 and E147, the default; cpu3.mjs) MDET's tasks run on core 3 instead
 // (install_native, H-CPU3MDET; docs/hle-gaps/4.6.md 4.6.15): what follows about the lab CPU, S-MDETDL and S-CPU3 is the
 // --cpu3 stand-in path; S-TAKEMDET, S-DML, S-LEARNDATA, H-FCSAF and H-MDETINIT serve both.
 //
@@ -123,6 +123,24 @@
 // draws that table (X, spec 5.5). The table's main and part records stay empty: the state that fills them is set by
 // LAF's main-subject trace at its end-frame event (spec U9, 5.7), which only LAF's chase cycle posts (spec 5.8).
 // S-SUBJECT does not run on such a body: its writes are for one where MDET_DL does not run natively (subject.mjs).
+//
+// E146 and E147 (docs/hle-gaps/4.6.md 4.6.31): the facts are src/fw/facts.mjs mdetFacts' reads (FACTS). Their MDET is
+// E143's with a sixth kind, HUMAN (mdet.kinds, S-LEARNDATA's item 5), a longer offer record (112 bytes; mdet.record.tail,
+// the two bytes past E143's fields, is filled from take_mov's own bytes as its packer does: MDET keeps +109 with its
+// result, and at 0 the frame getter clears its answer for the kinds other than HUMAN, E147 0x508517bf..0x50851894, D;
+// TAKE's start sets it to 1, E147 0x503ae781, X), subject records of three parts and a frame table of 24-byte records
+// (subject.mjs TABLE_BOX). Without MDET's tasks a request there waits for ever, as TAKE's does on the camera's own
+// condition: mdet_dl_start's wait on the CPU 0 flag has no timeout (E143 0x5080a658..0x5080a66a). The rule reads at
+// these E143 places, named here for the port (it translates the literals of src/lab alone):
+// 0x500094b0, 0x50025747, 0x500258d4, 0x500258e8, 0x50025931, 0x500417da, 0x500502a6, 0x502cd07b, 0x5039ac95,
+// 0x503a425b, 0x503a47ae, 0x506d9101, 0x506d93d0, 0x506d98ed, 0x506e691b, 0x506e6aba, 0x507f6abd, 0x507f9c18,
+// 0x507fbdd9, 0x50800b03, 0x50800b1f, 0x50800fe2, 0x50801316, 0x50801c63, 0x50802b6d, 0x50802c2d, 0x50802ced,
+// 0x50802da5, 0x50802e65, 0x50802f1d, 0x50802fdd, 0x5080309d, 0x508033f5, 0x508034ad, 0x5080356d, 0x5080a79a,
+// 0x5080a912, 0x5080ad65, 0x5080ade0, 0x5080aec7, 0x5080aee5, 0x5080bae8, 0x5080bb09, 0x5080c8a1, 0x5080c8b7,
+// 0x5080c93a, 0x5080ca14, 0x508231a1, 0x508251d2, 0x50825b54, 0x50825ceb, 0x50829b5e, 0x50835002,
+// 0x508375dc, 0x508375f3, 0x5083942e, 0x50839ed0, 0x50839ede, 0x5083a368, 0x5083a766, 0x5083a9d2, 0x50841edd,
+// 0x50842033, 0x50842051, 0x508486c6, 0x50848822, 0x50848840, 0x50855239, 0x508c33f4, 0x508c70c0, 0x509748d7,
+// 0x5099cbd9, 0x5100d08d, 0x5100d469, 0x5100d799, 0x5100dfbc
 import { FirmwareError, disasm, runtime, where, ISR_SP, ISR_CALLER, HEAP_END, CORE_INDEX } from './hle.mjs';
 import * as K from './kernel.mjs';
 import { RTOS } from './rtos.mjs';
@@ -130,7 +148,7 @@ import { HANDLER_TABLE } from './irq.mjs';
 import { TASK_STACKS, TASK_CALLERS, EXPECTED_ERRLOG } from './display.mjs';
 import { packRegs } from './sim.mjs';
 import { pack } from '../util/bytes.mjs';
-import { KINDS } from './subject.mjs';
+import { KINDS, TABLE_BOX } from './subject.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 class MdetError extends FirmwareError {}
@@ -239,6 +257,8 @@ export class MdetDl {
     }, 'S-TAKEMDET LAF mode');
   }
   get used() { return this.requests.length > 0; }
+  // whether MDET runs at a kind (its start's own range, 1..kinds: 5 on E143, 6 on E146 and E147)
+  runs(kind) { return kind >= 1 && kind <= this.f.kinds; }
   lab() { return this.s.lab; }
   u16(a) { const b = this.lab().sim.read(a, 2); return b[0] | b[1] << 8; }
   log(kind, what) { this.camapp.log.push([kind, what]); }
@@ -356,7 +376,7 @@ export class MdetDl {
     const R = api.R, L = this.f.learning;
     if ((R[0] & 0xFFFF) !== L.group) return 'step';
     const item = R[1] & 0xFFFF;
-    if ((R[4] >>> 0) !== L.dest || item >= Object.keys(KINDS).length) {
+    if ((R[4] >>> 0) !== L.dest || item >= this.f.kinds) {
       return api.park(`S-LEARNDATA: read of group ${h8(L.group)} item ${item} to ${h8(R[4])} on core 3 from ${h8(disasm(R[11] >>> 0))}: not learning_data_load's`);
     }
     this.loads.push(item);
@@ -563,7 +583,7 @@ export class MdetDl {
     const lab = this.lab(), L = this.f.learning;
     if ((r.d0 & 0xFFFF) !== L.group) { lab.passthrough(r); return; }
     const item = r.d1 & 0xFFFF;
-    if ((r.a0 >>> 0) !== L.dest || item >= Object.keys(KINDS).length) {
+    if ((r.a0 >>> 0) !== L.dest || item >= this.f.kinds) {
       throw new MdetError(`S-LEARNDATA: read of group ${h8(L.group)} item ${item} to ${h8(r.a0)} from ${where(r.mdr)}: not learning_data_load's`);
     }
     const rec = lab.alloc(pack('<II', L.dest, L.size), 4);
@@ -578,7 +598,7 @@ export class MdetDl {
     const s = this.s, sub = this.camapp.subject;
     if (!this.camapp.started || !sub) return;
     if (this.take_native) { this.tick_take(); return; }
-    const live = sub.live(), kind = live ? sub.kind() : null, run = kind !== null && Object.hasOwn(KINDS, kind);
+    const live = sub.live(), kind = live ? sub.kind() : null, run = kind !== null && this.runs(kind);
     if (run) {
       if (this.kind === null) this.request('start', kind);
       else if (kind !== this.kind) this.request('change_mode', kind);
@@ -600,7 +620,7 @@ export class MdetDl {
     const sub = this.camapp.subject, lab = this.lab();
     if (!this.take_seen) return;
     if (!this.installed) this.install();
-    if (this.kind === null || !Object.hasOwn(KINDS, this.kind) || !sub.live()) return;
+    if (this.kind === null || !this.runs(this.kind) || !sub.live()) return;
     if (lab.sim.read(this.f.post.slot, 1)[0] || lab.sim.read(sub.f.active, 1)[0] !== 1) return;
     const step = Math.floor(lab.lab_time() / OFFER_NS);
     if (step !== this.step) { this.step = step; this.offer(); }
@@ -634,6 +654,7 @@ export class MdetDl {
     rec[R.movie] = STILL;
     dv.setUint16(R.zoom, NO_ZOOM, true);
     rec[R.aspect] = sub.call(sub.f.aspect_code).d0 & 0xFF;
+    for (const [o, a, is] of R.tail) { const v = lab.sim.read(a, 1)[0]; rec[o] = is === null ? v : +(v === is); }
     this.requests.push(['offer', this.offers]);
     const records = this.records(), e0 = lab.kernel.errors.length;
     this.dml.source = () => records;                                               // S-DML's output, this run
@@ -734,25 +755,26 @@ export class MdetDl {
     if (bad.length) throw new MdetError(`${label}: ${label === 'S-TAKEMDET' ? 'mdet_dl_' : ''}${what}: the firmware logged ${bad.map(([c, , , w]) => `${h8(c)} from ${w}`).join('; ')}`);
   }
   // MDET's subject records (set_subject_detect_result's, mdet.result): [{sbj_kind, body, parts: [part 1, part 2]}]
-  // of the slots whose kind is not 0, each box [cx, cy, w, h, rel, dtct] (all 0: none)
+  // of the slots whose kind is not 0 and that hold a detected box (at HUMAN the writer gives all 8 slots the kind 13,
+  // the empty ones with their boxes 0: X on E147), each box [cx, cy, w, h, rel, dtct] (all 0: none)
   subjects() {
     const lab = this.lab(), R = this.f.result, out = [];
     for (let i = 0; i < R.count; i++) {
       const b = lab.sim.read(R.records + R.size * i, R.size), dv = new DataView(b.buffer, b.byteOffset, b.length);
       const box = (o) => [dv.getUint16(o, true), dv.getUint16(o + 2, true), dv.getUint16(o + 4, true), dv.getUint16(o + 6, true), b[o + 8], b[o + 9]];
-      const kind = dv.getUint16(0, true);
-      if (kind) out.push({ sbj_kind: kind, body: box(R.body), parts: R.parts.map(box) });
+      const kind = dv.getUint16(0, true), body = box(R.body), parts = R.parts.map(box);
+      if (kind && [body, ...parts].some((x) => x[5])) out.push({ sbj_kind: kind, body, parts });
     }
     return out;
   }
   // The subject frames MDET's table holds as the getter would give them to DISP_FRAME (src/fw/models.mjs subject): the
   // kind, the device, the aspect code of the getter's pair, the scene time of the last offer, the list records as
-  // [x0, y0, x1, y1] (the first and last corners), the main and part records' flags (0 in the lab's sessions, where the
+  // [x0, y0, x1, y1] (subject.mjs TABLE_BOX), the main and part records' flags (0 in the lab's sessions, where the
   // list is all of it, X; the state that fills them is spec U9) and the runs of MDET's writer
   frames_status() {
     const lab = this.lab(), F = this.camapp.subject.f, tb = F.table, rd = (a) => lab.sim.read(a, 1)[0];
     const n = rd(F.active) === 1 ? rd(tb.count) : 0, boxes = [];
-    for (let i = 0; i < n; i++) { const w = [...new Uint16Array(lab.sim.read(tb.list + 16 * i, 16).slice().buffer)]; boxes.push([w[0], w[1], w[6], w[7]]); }
+    for (let i = 0; i < n; i++) boxes.push(TABLE_BOX[tb.size](new Uint16Array(lab.sim.read(tb.list + tb.size * i, tb.size).slice().buffer)));
     const pair = [rd(F.aspect[0]), rd(F.aspect[1])];
     const aspect = Number(Object.keys(F.aspect_pairs).find((k) => F.aspect_pairs[k][0] === pair[0] && F.aspect_pairs[k][1] === pair[1]) ?? 0);
     return { source: 'mdet', kind: this.kind, device: this.s.device, aspect, t: this.offer_t, frames: boxes.length, boxes, main: rd(tb.main[0]), part: rd(tb.part[0]), writes: this.table_writes };

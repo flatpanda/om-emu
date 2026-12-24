@@ -230,6 +230,35 @@ export const TAKE_FILLS_E143 = { context: 0x62A4A358, packet: 0x62A4A350,
   take: { capture: 0x503BCAA2, key: 0x503BAA2D, count: 0x62A4AF68, after: 0x503BC4FE },
   pic: { fn: 0x503BCD51, mode: 3122, af: 0x509B08F0, crop: [40858, 40866], lens: 0x503BD137, third: 0x503BD1FA },
   strobe: { request: 0x503B8126, at: 3144, status: 3140, decision: 0x501BC976, props: { fill: 0x501C20B0, table: 0x60350410, count: 122 } } };
+// CPU 3's MDET_DL and the subject frames as src/lab/mdet.mjs and subject.mjs run them (facts 'mdet' and 'subject',
+// src/fw/facts.mjs mdetFacts; E143's values are its entry's in src/fw/models.mjs, with their evidence): the E143
+// functions the rule takes at their places (fns), and the instructions it reads an operand of (words: the
+// instruction, its opcode bytes). src/lab/mdet.mjs names them too, for the port
+export const MDET_E143 = {
+  setter: 0x50839EDE, poster: 0x5080AD65, post_fn: 0x5080AEC7, setting: 0x5039AC95, aspect: 0x5083A368, active: 0x50839ED0,
+  address: 0x50534DD1, learn: 0x5080CA14, object: 0x5100D08D, kinds: 5,
+  api: { change_mode: 0x5080A79A, offer: 0x5080A912 }, post: { done: 0x5080AEE5, busy: 0x5080ADE0 },
+  tasks: [['MDET_DL_REQ', 0x5080BAE8], ['MDET_DL_LDL', 0x5080C8A1], ['MDET_E_SEND_CPU3', 0x50800FE2], ['MDET_CALC_MAIN_CPU3', 0x50800B03],
+    ['MDET_PDT_CPU3', 0x50842033], ['MDET_TRC_CPU3', 0x50848822]],
+  events: { laf_init: 0x50802B6D, laf_start: 0x50802C2D, laf_start_request: 0x50802CED, laf_end: 0x50802DA5,
+    laf_end_request: 0x50802E65, laf_end_frame: 0x50802F1D, laf_moving_object_detect: 0x50802FDD,
+    laf_chase_object_trc_e1: 0x5080309D, laf_end_wait_clear: 0x508033F5, laf_start_still: 0x508034AD,
+    laf_end_still: 0x5080356D, ems2_info_clear: 0x508251D2 },
+  posts: { pdt_dispatch: 0x50841EDD, trc_dispatch: 0x508486C6 },
+  init: [0x50855239, 0x507F9C18, 0x507FBDD9], fcs_init: [0x509748D7, 0x508C70C0, 0x5099CBD9],
+  observe: { end_frame_calc: 0x50825B54, exec_trace: 0x50825CEB, internal_start: 0x50835002, offer_data: 0x50829B5E },
+  take: 0x506D98ED, source: 0x506D9101, lv_kind: 0x506D93D0, mode_set: 0x503A47AE, irq_handler: 0x507F6ABD, writer: 0x5083A766,
+  prop_read: 0x500417DA, up_face: 0x50025747, aspect_code: 0x5100D469, state: 0x5100DFBC,
+  transform: { index: 0x500258E8, device: 0x500258D4, row: 0x50025931 },
+  words: {
+    req: [0x5080BB09, 0xAC], ldl: [0x5080C8B7, 0xAC], dml_free: [0x5080C93A, 0xAC], e_send: [0x50801316, 0xAC],
+    pdt: [0x50842051, 0xAC], trc: [0x50848840, 0xAC], nested: [0x5083A9D2, 0xAC], queue: [0x50800B1F, 0xAC],
+    cpu3_deferred: [0x500502A6, 0xD0], cpu3_handlers: [0x500094B0, 0xDC],
+    area: [0x508375F3, 0xAD], candidates: [0x508375DC, 0xA8], tracking: [0x506E6ABA, 0xA8], tracking_seen: [0x5083942E, 0xA9],
+    main_state: [0x508231A1, 0x82], cb_record: [0x506E691B, 0x88], ctx: [0x502CD07B, 0x81],
+    laf_mode: [0x503A425B, 0x83], laf_wait: [0x50801C63, 0xAC], target: [0x508C33F4, 0xDF], transform: [0x5100D799, 0xDC],
+  },
+};
 export const AF_MKNT_E143 = 0x509B08F0;
 export const BROKER_E143 = 0x502A48B6;
 export const FUNC_DIRECT_E143 = 0x51068E37;

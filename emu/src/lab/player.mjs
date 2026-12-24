@@ -33,7 +33,9 @@
 // Card reads ({type: 'cardfiles', op, path?}, the players' Card panel) go to env.cardView (web/cardfiles.mjs, the
 // host's reader of the card's files): between ticks, with or without a session, outside the session log and the B7
 // gate, answering with the result's card field (card_files). So does {type: 'sessionlog'} (the players' Save session,
-// session_log): the session so far as a file --replay runs, in the result's log field.
+// session_log): the session so far as a file --replay runs, in the result's log field. And {type: 'hdmiframe', after?}
+// (the players' HDMI picture, hdmi_picture): the HDMI output's picture as it stands, its size, lab time and sha in the
+// result's hdmi field, its pixels to the host's onHdmiFrame(w, h, raw, meta) just before (raw and meta as onFrame's).
 import * as P from './play.mjs';
 import { PlaySession, PlayError, BY_ID, KEPT_SWITCHES, MODE_DIAL, B7_GATE, envVar, usbRefusal, slot2Refusal } from './play.mjs';
 import { LabError, ValueError, KeyError } from './errors.mjs';
@@ -1135,6 +1137,24 @@ export class Player {
       usb: usb !== null ? { refused: usb } : { cable: s === null ? null : s.usb_cable_in() ? 'in' : 'out' },
       card2: slot2 !== null ? { refused: slot2 } : { present: !!card?.present, kind: card?.kind ?? null, sectors: card?.sectors ?? null, file: this.env.card2?.file ?? null } } });
   }
+  // The HDMI output's picture as it stands between ticks ({type: 'hdmiframe', after?}: the pages' HDMI row,
+  // src/lab/playapi.mjs /api/hdmi-frame): a read as cardfiles is (nothing of the lab runs, no lab time passes, not in
+  // the log or --replay; play.mjs hdmi_frame). The answer is the result's hdmi field, {w, h, lab_ns, sha16, same}, and
+  // the pixels, 8 MB of them, go to the host beside it (env.onHdmiFrame), so that no kept result holds a picture; none
+  // where the sha is the one asked about (after: same true). The result's error is why there is no picture: no port,
+  // the cable out, the output not open, or what the composite refuses, which leaves the session as it is.
+  hdmi_picture(inp) {
+    const s = this.session;
+    let w, h, raw;
+    try { [w, h, raw] = s.hdmi_frame(); } catch (e) {
+      if (!(e instanceof LabError || e instanceof Unported)) throw e;
+      this.finish(inp, null, cut(e.message, 600));
+      return;
+    }
+    const lab_ns = s.lab.lab_time(), sha16 = this.env.createHash('sha256').update(raw).digest('hex').slice(0, 16), same = get(inp, 'after') === sha16;
+    if (!same) this.env.onHdmiFrame?.(w, h, raw, { seq: inp.seq, device: 'hdmi', lab_ns, sha16 });
+    this.finish(inp, null, null, { hdmi: { w, h, lab_ns, sha16, same } });
+  }
   run() {
     // the --replay file's entries (env.readReplay: the host's file read); a read error, a malformed file or a patched
     // session's log without the overlay (replayPatchRefusal) is raised out of run(), before the session starts
@@ -1341,6 +1361,7 @@ export class Player {
     if (t === 'cardfiles') { this.card_files(inp); return; }
     if (t === 'sessionlog') { this.session_log(inp); return; }
     if (t === 'ports') { this.ports(inp); return; }
+    if (t === 'hdmiframe') { this.hdmi_picture(inp); return; }
     const held_ns = this.hold_for_gate(inp);
     if (this.session === null) { this.finish(inp, null, 'no session'); return; }
     this.set_phase('busy');

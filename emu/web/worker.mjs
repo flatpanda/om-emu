@@ -207,6 +207,7 @@ async function boot(msg) {
         sendFrame();
         api.notify();
       },
+      onHdmiFrame: (w, h, raw, meta) => api.onHdmiFrame(w, h, raw, meta),     // answered to its request (/api/hdmi-frame)
       // the session's sound (src/lab/audio.mjs): with it the lab emits sound for this page (S-SHUTTERSND); posted
       // without a transfer, since the stand-in's clicks are shared arrays
       onAudio: (events) => { post({ type: 'audio', events }); api?.notify(); },

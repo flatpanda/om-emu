@@ -3385,16 +3385,16 @@ export class PlaySession extends N.NavSession {
   // The HDMI output's picture as VSC channel 0 stands now ([width, height, raw bytes]) under the session's A15 rule, or
   // raises: the firmware brackets this channel's CTRL3 writes as the panel's (X, E143 and E147: one closed bracket
   // after a plug). A look between steps: no frame is run to and no lab time passes (H-LABWAIT, as status()'s menu),
-  // and the shown device's frame and its A15 line stay
+  // and the shown device's frame and its A15 line, the count of its frames in it, stay
   hdmi_frame() {
     if (!this.hdmi_port) throw new ValueError('hdmi: the session has no HDMI port (--hdmi on)');
     if (!this.hdmi_plugged) throw new ValueError('hdmi: no picture, the cable is out');
     if (!this.lab.line_ns.has('hdmi')) throw new ValueError('hdmi: no picture, the firmware has not opened the HDMI device');
-    const mt = this.lab.sim.m, held = mt?.machineTime ? mt.timeHold(true) : false;
+    const mt = this.lab.sim.m, held = mt?.machineTime ? mt.timeHold(true) : false, n = this.a15_frames;
     try {
       this.a15_apply('hdmi');
       return this.composed(this.lab.compose('hdmi', false, true), true);
-    } finally { if (mt?.machineTime) mt.timeHold(held); }
+    } finally { this.a15_frames = n; if (mt?.machineTime) mt.timeHold(held); }
   }
   a15_apply(dev) {
     const lab = this.lab, ch = dev === 'hdmi' ? D.HDMI_CHANNEL : lookup(D.DEVICE, dev).channel;

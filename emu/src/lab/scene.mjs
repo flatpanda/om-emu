@@ -407,7 +407,11 @@ const gammaTable = () => Float64Array.from({ length: GAMMA_N + 2 }, (_, i) => 25
 // scale: the frame is rendered at width/scale x height/scale and each pixel repeated (the live view's cost).
 // The bytes are those of the plain form of this (test/scene_ref.mjs, which test_scene.mjs compares it with).
 export function renderFrame(scene, width, height, t_s, frame, scale = 2) {
-  const w = Math.ceil(width / scale), h = Math.ceil(height / scale);
+  const exp = composite(scene, Math.ceil(width / scale), Math.ceil(height / scale), t_s);
+  return [width, height, develop(exp, frame, width, height, scale)];
+}
+// The scene's layers at lab time t_s into the buffers' linear R, G, B (w x h); returns the exposure they take
+function composite(scene, w, h, t_s) {
   const { R, G, B } = buffers(w, h);
   const { focal_mm: f } = scene.lens, exp = exposureOf(scene), lens = { ...scene.lens, aperture: exp.aperture };
   const mmPerPx = sensorOf(scene)[0] / w;
@@ -428,7 +432,35 @@ export function renderFrame(scene, width, height, t_s, frame, scale = 2) {
     if (n === 0) [R, G, B].forEach((p, c) => p.set(drawn.planes[c]));
     else if (drawn) overlay(drawn);
   });
-  return [width, height, develop(exp, frame, width, height, scale)];
+  return exp;
+}
+// A-HDRMERGE-1 (docs/hle-gaps/4.3.md 4.3.79; the lab's own arithmetic, no firmware evidence): one picture of a merge's
+// captures views ({scene, t}: the scene at the capture's exposure, its lab time), as renderFrame's result. Each capture
+// is composited and held to the sensor's range, 0 to 1; a pixel is the sum of the captures that do not clip it over the
+// sum of their exposures (a clipped capture has a channel at 1 or more; the shortest always counts, held at 1), times
+// the captures' mean exposure in EV. That reaches past 1 by mean / shortest at most, M, and the brightest channel v
+// goes through v (1 + v / M^2) / (1 + v), which is v near 0 and 1 at M, the other two with it. Then renderFrame's noise (one
+// frame's, at the ISO of the first) and transfer curve
+export function mergeFrame(views, width, height, frame, scale = 2) {
+  const w = Math.ceil(width / scale), h = Math.ceil(height / scale), n = w * h;
+  const sum = [0, 1, 2].map(() => new Float32Array(n)), weight = new Float32Array(n);
+  const exps = views.map((v) => exposureOf(v.scene)), low = Math.min(...exps.map((e) => e.exposure));
+  const mean = 2 ** (exps.reduce((a, e) => a + Math.log2(e.exposure), 0) / exps.length), M = mean / low;
+  const order = views.map((_, k) => k).sort((a, b) => exps[a].exposure - exps[b].exposure);
+  for (const [j, k] of order.entries()) {
+    const g = composite(views[k].scene, w, h, views[k].t).exposure, { R, G, B } = buf;
+    for (let i = 0; i < n; i++) {
+      const r = R[i] * g, v = G[i] * g, b = B[i] * g;
+      if (j && (r >= 1 || v >= 1 || b >= 1)) continue;
+      sum[0][i] += Math.min(r, 1); sum[1][i] += Math.min(v, 1); sum[2][i] += Math.min(b, 1); weight[i] += g;
+    }
+  }
+  const { R, G, B } = buf;
+  for (let i = 0; i < n; i++) {
+    const c = mean / weight[i], r = sum[0][i] * c, v = sum[1][i] * c, b = sum[2][i] * c, m = Math.max(r, v, b), k = (1 + m / (M * M)) / (1 + m);
+    R[i] = r * k; G[i] = v * k; B[i] = b * k;
+  }
+  return [width, height, develop({ ...exps[0], exposure: 1 }, frame, width, height, scale)];
 }
 // The composite's exposure, noise, transfer curve (gamma 1/2.2) and full-range BT.601, a row at a time: the output rows.
 const luma = (r, g, b) => clamp(Math.round(0.299 * r + 0.587 * g + 0.114 * b), 0, 255);

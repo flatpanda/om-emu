@@ -1,13 +1,18 @@
-// An HDR bracketing series and HDR1 on TAKE_MAIN's high-speed states (src/lab/take.mjs SERIES, still_next,
-// series_prepro; src/lab/camapp.mjs takepic_series_note, takepic_still_reply; docs/hle-gaps/4.3.md 4.3.73): setting
-// MODE_BRACKET_HDR (471) at one of its values, then S1 and S2 as a finger holds them for the series
+// An HDR bracketing series and the HDR merges on TAKE_MAIN's high-speed states (src/lab/take.mjs SERIES, still_next,
+// series_prepro; src/lab/camapp.mjs takepic_series_note, takepic_still_reply, takepic_merge_picture;
+// docs/hle-gaps/4.3.md 4.3.73, 4.3.79): setting MODE_BRACKET_HDR (471) at one of its values, then S1 and S2 as a finger holds them for the
+// series
 //   seriesSession   value 25 (3 frames, 2.0 EV; on E143 also 26, 5 frames, 2.0 EV, whose fifth frame's Bayer buffer
 //                   lies outside the CPU's view of the DRAM): the application's command 11 and one command 12 a
 //                   further frame; HsContRdy's request 7 once a further frame, REC's pre-process answered once a
 //                   frame, a reply and a file a frame, each file's Exif exposure (ExposureTime and FNumber) the
 //                   series' step from the first's; TAKE_MAIN through HsContEndPre and HsContEnd back to Idle
-//   mergeSession    value 30 (HDR1): four frames captured, no file, and the session stops by name at the merge's record
-//                   request (REC_EXEC_MAIN 16, Mode 4108) with TAKE_MAIN back in Idle
+//   mergeSession    values 30 (HDR1) and 31 (HDR2), two presses each: four frames captured, one file at the merge's
+//                   record request (REC_EXEC_MAIN 16, Mode 4108), its packet REC_MAIN's own, TAKE_MAIN back in Idle and
+//                   the four shots freed; the file's exposure is the frames' mean and its maker note's StackedImage the
+//                   merge's. The scene gets 1.5 EV brighter between S1 and S2: where a single still of it is white, the
+//                   merged file keeps the sky's shades. A request of another Mode and a merge of RAW + JPEG
+//                   stop by name; without a card the application asks for no merge
 //   controlSession  the mutant no-recprepro: without REC's pre-process answers the three frames are captured but none
 //                   is replied to: no file, TAKE_MAIN waits in HsContWait. MODE_BRACKET_HDR at its off value: one
 //                   picture, no command 12, none of the series' stand-ins
@@ -21,10 +26,12 @@ import { decodeJpeg } from '../refs/jpeg.mjs';
 
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };       // (test_take_native.mjs's)
 const MAIN_STATE = A(0x62A3F018), MAIN_STATES = A(0x605BFBC8);
-const EXPOSURE_TIME = 0x829A, F_NUMBER = 0x829D;
+const EXPOSURE_TIME = 0x829A, F_NUMBER = 0x829D, MAKER_NOTE = 0x927C;
 const SERIES_STANDINS = ['S-RECPREPRO'];
+// the module event post, and REC_IMAGE's take-free event (docs/hle-gaps/4.1.md 4.1.19)
+const MODULE_EVENT_POST = A(0x50025095), TAKE_FREE_EVENT = 0x040800f0;
 
-async function open(value, extra = {}) {
+export async function open(value, extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -50,7 +57,7 @@ async function open(value, extra = {}) {
   return { pl, s, lab, ca, take, idle, state, id };
 }
 // S1, S2 held hold ms, the releases; the error the session stopped with, or null
-function press(x, hold) {
+export function press(x, hold) {
   const { s, ca, idle } = x, key = (k, d) => { s.key(k, d); ca.pump(); };
   try { key('s1', 'down'); idle(700); key('s2', 'down'); idle(hold); key('s2', 'up'); key('s1', 'up'); idle(1500); } catch (e) { return e.message; }
   return null;
@@ -61,7 +68,7 @@ function files(x) {
   const card = x.s.storage.card, v = openVolume((lba, n) => card.read(lba, n));
   return x.ca.images.map((im) => {
     const b = v.data(v.find(im.file.path.replace(/^C:\\/, '').replaceAll('\\', '/'))), exif = readExif(b)?.exif, y = decodeJpeg(b).components[0].samples;
-    return { e: [EXPOSURE_TIME, F_NUMBER].map((k) => { const q = exif?.get(k); return q ? q[0] / q[1] : null; }), luma: y.reduce((s, v) => s + v, 0) / y.length };
+    return { y, stacked: stackedImage(exif?.get(MAKER_NOTE) ?? []), e: [EXPOSURE_TIME, F_NUMBER].map((k) => { const q = exif?.get(k); return q ? q[0] / q[1] : null; }), luma: y.reduce((s, v) => s + v, 0) / y.length };
   });
 }
 
@@ -98,17 +105,89 @@ export async function seriesSession() {
   return { checks, bad };
 }
 
-export async function mergeSession() {
-  const bad = [], tag = 'MODE_BRACKET_HDR 30 (HDR1)';
-  let checks = 0, x = null;
-  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+// S1 held, the scene made EV_UP brighter, S2: a picture whose exposure was metered before the change
+const EV_UP = 1.5, WHITE = 254;
+function bright_press(x, hold) {
+  const { s, pl, ca, idle } = x, key = (k, d) => { s.key(k, d); ca.pump(); };
   try {
-    x = await open(30);
-    const { ca, take, state } = x, stop = press(x, 1200);
-    ok(/S-TAKEPIC: the HDR merge: .*one file of the 4 frames \d+, \d+, \d+, \d+ .*Mode 4108/.test(stop ?? ''), `${tag}: the session stops at the merge's record request, by name: ${(stop ?? 'no stop').slice(0, 300)}`);
-    ok(ca.takepic_replies === 4 && ca.images.length === 0 && state() === 'Idle', `${tag}: four frames captured and replied to, no picture, TAKE_MAIN in Idle: ${ca.takepic_replies} ${ca.images.length} ${state()} (commands ${commands(take)})`);
-  } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); checks++; }
+    key('s1', 'down'); idle(700);
+    pl.run_input({ type: 'scene', change: { ev: s.scene.ev + EV_UP } });
+    key('s2', 'down'); idle(hold); key('s2', 'up'); key('s1', 'up'); idle(1500);
+  } catch (e) { return e.message; }
+  return null;
+}
+const live = (x) => { x.pl.run_input({ type: 'scene', change: { liveview: true } }); x.idle(300); };
+// the maker note mn's StackedImage (CameraSettings' tag 0x0804, two LONGs at an offset in the note: the kind, the
+// frames), found by its directory entry's first eight bytes, or null
+const STACKED_ENTRY = [0x04, 0x08, 4, 0, 2, 0, 0, 0];
+function stackedImage(mn) {
+  const u32 = (o) => (mn[o] | mn[o + 1] << 8 | mn[o + 2] << 16 | mn[o + 3] << 24) >>> 0;
+  const at = mn.findIndex((_, k) => STACKED_ENTRY.every((v, j) => mn[k + j] === v));
+  return at < 0 ? null : [u32(u32(at + 8)), u32(u32(at + 8) + 4)];
+}
+const spread = (v) => { const m = v.reduce((a, b) => a + b, 0) / v.length; return { mean: m, sd: Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length) }; };
+
+export async function mergeSession() {
+  const bad = [];
+  let checks = 0, x = null, white = [];
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  // the control picture: one still of the brighter scene, whose sky is white
+  try {
+    x = await open(0); live(x);
+    const stop = bright_press(x, 400), y = files(x)[0]?.y ?? [];
+    white = [...y.keys()].filter((i) => y[i] >= WHITE);
+    ok(stop === null && x.ca.images.length === 1 && white.length > 0.2 * y.length && !x.pl.stand_ins_in_use().includes('A-HDRMERGE-1'), `a single still of the brighter scene: a fifth of it white, no merge: ${white.length} of ${y.length} ${(stop ?? '').slice(0, 200)}`);
+  } catch (e) { bad.push(`the control still: ${e.message.slice(0, 600)}`); checks++; }
   x?.pl.close_session();
+  // [the value, its name, the frames' EV from the second (X), StackedImage's kind (X)]
+  for (const [value, name, stops, kind] of [[30, 'HDR1', [-1, 0, 1, 2], 5], [31, 'HDR2', [-1.5, 0, 1, 2.5], 6]]) {
+    const tag = `MODE_BRACKET_HDR ${value} (${name})`;
+    x = null;
+    try {
+      x = await open(value); live(x);
+      const { pl, s, ca, take, state } = x, sim = s.lab.sim, rec = s.storage.rec, T = rec.shot.record;
+      const used = (id) => { const b = sim.read(T.table + T.entry * id, 2); return (b[0] | b[1] << 8) !== 0; };   // the entry's flags
+      const seen = [], events = [], own = ca.takepic_merge_picture.bind(ca);
+      ca.takepic_merge_picture = (m) => { seen.push({ shots: m.shots, held: m.shots.map(used) }); own(m); };
+      s.lab.observe(MODULE_EVENT_POST, (l, r) => { if ((r.d0 >>> 0) === TAKE_FREE_EVENT) events.push(r.d1 >>> 0); }, 'obs-hdrmerge');
+      for (const [k, go] of [[0, press], [1, bright_press]]) {
+        const caps = s.scene.captures.length, stop = go(x, 1200), t = `${tag}, press ${k + 1}`, m = seen[k];
+        ok(stop === null, `${t}: the session goes on: ${(stop ?? '').slice(0, 300)}`);
+        ok(ca.takepic_replies === 4 * (k + 1) && ca.images.length === k + 1 && ca.takepic_merges === k + 1 && state() === 'Idle', `${t}: four frames replied to, one picture, TAKE_MAIN in Idle: ${ca.takepic_replies} ${ca.images.length} ${ca.takepic_merges} ${state()} (commands ${commands(take)})`);
+        ok(rec.request_packets === k + 1 && m?.shots.length === 4 && events.length === k + 1 && events[k] === m.shots[1], `${t}: REC_MAIN's own packet, and REC_IMAGE's take-free event for the second shot: ${rec.request_packets} ${events} of ${m?.shots}`);
+        ok(m?.held.every(Boolean) && !m.shots.some(used) && ca.takepic_merge.size === 0, `${t}: the four shots' records held at the request and free after it: ${m?.held} ${m?.shots.map(used)}`);
+        const ev = s.scene.captures.slice(caps).map((c) => c.ev_offset);
+        ok(ev.length === 4 && ev.every((v, j) => Math.abs(v - ev[1] - stops[j]) < 0.1), `${t}: the frames at ${stops} EV from the second: ${ev}`);
+      }
+      const out = files(x), metered = x.s.scene.captures.at(-1);
+      ok(out.length === 2 && out.every((f) => Math.abs(Math.log2(f.e[0] / metered.shutter_s) + (metered.ev_offset - EV_UP)) < 0.2 && f.e[1] !== null), `${tag}: the files' ExposureTime is the frames' mean: ${out.map((f) => f.e)} (last frame ${metered.shutter_s} s at ${metered.ev_offset} EV)`);
+      ok(out.every((f) => f.stacked?.[0] === kind && f.stacked[1] === 4), `${tag}: StackedImage ${kind}, 4 frames: ${out.map((f) => f.stacked)}`);
+      // the pixels a single still of the brighter scene has white: shades below white in the merged file
+      const sky = white.map((i) => out[1].y[i]), { mean, sd } = spread(sky);
+      ok(sky.length > 0 && mean < 240 && sd > 5, `${tag}: detail where the single still is white: mean ${mean.toFixed(1)}, deviation ${sd.toFixed(2)}`);
+      ok(['A-HDRMERGE-1', 'S-RECREQ', ...SERIES_STANDINS].every((l) => pl.stand_ins_in_use().includes(l)), `${tag}: A-HDRMERGE-1 in use`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); checks++; }
+    x?.pl.close_session();
+  }
+  // the controls: what is not modelled stops by name, and without a card the application asks for no merge
+  const control = async (what, prepare, check) => {
+    x = null;
+    try {
+      x = await open(30); live(x);
+      prepare(x);
+      const stop = press(x, 1200);
+      ok(check(stop, x), `HDR1 ${what}: ${x.ca.images.length} pictures, ${x.ca.takepic_replies} replies, ${x.state()}: ${(stop ?? 'no stop').slice(0, 300)}`);
+    } catch (e) { bad.push(`HDR1 ${what}: ${e.message.slice(0, 600)}`); checks++; }
+    x?.pl.close_session();
+  };
+  await control('with another Mode in the request', ({ ca, s }) => {
+    const free = ca.take_free.bind(ca);
+    ca.take_free = (q, w, ...r) => { if (ca.takepic_merge.size === 4 && w[2] === 16) s.lab.sim.write(w[3] + 72, Uint8Array.of(0x01, 0x10)); return free(q, w, ...r); };
+  }, (stop, { ca }) => /S-TAKEPIC: the HDR merge: .*4 frames .*Mode 4097\): not the request of Mode 4108/.test(stop ?? '') && ca.images.length === 0);
+  await control('at RAW + JPEG', ({ s, idle }) => { s.set_group(settingNames(MODEL).id('MODE_QUALITY'), [1, 1]); idle(500); },
+    (stop) => /S-RECREQ: an HDR merge of the file type 5 \(RAW \+ JPEG\)/.test(stop ?? ''));
+  await control('without a card', ({ pl, idle }) => { pl.run_input({ type: 'card', action: 'remove' }); idle(800); },
+    (stop, { ca, s, state }) => stop === null && ca.takepic_replies === 4 && ca.images.length === 0 && ca.takepic_merges === 0 && s.storage.rec.request_packets === 0 && state() === 'Idle');
   return { checks, bad };
 }
 
@@ -140,7 +219,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();
-    console.log(`HDR bracketing and HDR1 on ${MODEL} ${k}: ${r.checks - r.bad.length}/${r.checks}`);
+    console.log(`HDR bracketing and the HDR merges on ${MODEL} ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((v) => console.log('  ', v));
     failed += r.bad.length;
   }

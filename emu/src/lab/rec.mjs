@@ -247,6 +247,9 @@
 //               (ObjResponse 0): the reply is taken there and answered as sent. Lab time runs until the reply and until
 //               REC_IMAGE and REC_FILE wait on their inputs again. (S-RECIMAGE on E146 and E147 retired 2026-11-10:
 //               REC_IMAGE runs natively there, its rec_jpeg_exec in its own task; docs/hle-gaps/4.3.md 4.3.5)
+//               An HDR merge's packet (HDR1, HDR2; docs/hle-gaps/4.3.md 4.3.79) is REC_MAIN's own, built natively from
+//               the application's request (request_packet)
+//   A-HDRMERGE-1  the merged picture's pixels: the lab's arithmetic on its four captures (scene.mjs mergeFrame)
 //   S-RECIMAGE  (the E144 family) REC_IMAGE's part (its task does not run there: its addresses are not read by a rule):
 //               the packet as REC_IMAGE hands a single-slot JPEG to REC_FILE (the fields below), REC_IMAGE's
 //               rec_jpeg_exec run natively on it, which allocates the file's buffer from REC's pool 3 (0x5054bb12),
@@ -322,7 +325,7 @@ import { FirmwareError, MEMCPY, runtime, disasm, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { K_CFLUSH } from './menu.mjs';
 import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
-import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143,
+import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143, REC_REQUEST_E143,
   PIC_SIZES_E143 } from '../fw/facts-const.mjs';
 import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -741,6 +744,7 @@ export class RecFile {
     // src/fw/facts.mjs takeFills)
     this.fills = this.exposure && this.shot ? fact('take_fills', TAKE_FILLS_E143) : null;
     this.kind_at = null;           // merge_frame's rule (thumbGeometry's reading)
+    this.request_packets = 0;      // the packets REC_MAIN's own function built (request_packet)
     this.raw = undefined;          // S-RAWFRAME's geometry with H-SHOTALLOC's shot (raw_geometry(): read at first use)
     // H-RECWB with S-RAWTHUMB, and the parameter set natively (with S-RAWFRAME: wb_geometry()) (the session's
     // env.rec_wb, else OM_EMU_REC_WB: 'on' by default since 2026-12-14, 'off' the opt-out, src/lab/play.mjs rec_wb)
@@ -1219,6 +1223,13 @@ export class RecFile {
       if (P.RecordDevice !== null) put('RecordDevice', '<H', CARD);
       put('FileType', '<B', JPEG);
     }
+    // (an HDR merge: REC_MAIN's own packet of the application's request, over the fields above)
+    const request = shot?.app ? this.s.camapp.takepic_request?.() ?? null : null;
+    if (request) {
+      if (type !== TYPE_JPEG) throw new RecError(`${who}: an HDR merge of the file type ${type} (${{ [TYPE_RAW]: 'RAW', [TYPE_RAWJPEG]: 'RAW + JPEG' }[type] ?? 'TIFF'}): only its JPEG is read (docs/hle-gaps/4.3.md 4.3.79)`);
+      this.request_packet(pk, request, shot, media, media2, mode);
+      this.ran.add('A-HDRMERGE-1');
+    }
     const frames = this.image ? this.frames(x) : 1;
     const { header, size, size2 = size } = this.image ? this.image_native(pk, stream, take, exposure, shot, second, !!wb, type, frames) : this.image_lab(pk, stream);
     if (raw) this.images[this.images.length - 1].raw = raw;
@@ -1272,6 +1283,28 @@ export class RecFile {
     });
     this.pictures += 1;
     return files;
+  }
+  // S-RECREQ for an HDR merge (docs/hle-gaps/4.3.md 4.3.79): the packet pk as REC_MAIN itself builds it from the
+  // application's record request w ({reply queue, token, 16, parameter block}): its function run natively (fact
+  // rec_request) with the message handed over at its receive, as REC_EXEC_MAIN's queue would give it. It copies the
+  // block (the Mode, the frames' shots to +56.., their count, the progress callback, Media) and, for Mode 4108 with a
+  // frame of kind 11, takes HandleTarget and pExifParam from the second shot (0x5053a003..0x5053a030). FileType, which
+  // it does not write, stays S-RECREQ's. The packet must name the shot and the cards the lab records
+  request_packet(pk, w, shot, media, media2, mode) {
+    const lab = this.lab, sim = lab.sim, F = fact('rec_request', REC_REQUEST_E143), P = this.R.packet.fields, e0 = lab.kernel.errors.length;
+    let given = 0, r;
+    lab.hook(F.receive, (h, q) => {
+      if (disasm(q.mdr) !== F.back) { lab.passthrough(q); return; }
+      if (given++ || q.d1 !== 16) throw new RecError(`S-RECREQ: REC_MAIN's receive ${h8(F.receive)} asked ${given} times, for ${q.d1} bytes (want once, 16)`);
+      sim.write(q.a0 >>> 0, pack('<IIII', ...w.map((v) => v >>> 0)));
+      h.finish(q, { d0: 0 });
+    }, 'S-RECREQ');
+    try { r = lab.call(F.build, { d0: 0, a0: pk }, null, null, 2000000); } finally { lab.hooks.delete(runtime(F.receive)); }
+    const u32 = (k) => sim.u32(pk + P[k]) >>> 0, u16 = (k) => { const b = sim.read(pk + P[k], 2); return b[0] | b[1] << 8; };
+    const got = [r.d0 | 0, given, u32('HandleTarget'), u32('pExifParam'), u32('Command'), u16('Media'), u16('Media2'), sim.read(pk + P.RecordMediaMode, 1)[0]];
+    const want = [1, 1, shot.id, shot.record, STILL_COMMAND, media, media2, mode], logs = lab.kernel.errors.slice(e0).map(([c]) => h8(c));
+    if (got.some((v, i) => v !== want[i]) || logs.length) throw new RecError(`S-RECREQ: REC_MAIN's ${h8(F.build)} built a packet of [result, receives, HandleTarget, pExifParam, Command, Media, Media2, RecordMediaMode] ${got.map(h8).join(' ')}, want ${want.map(h8).join(' ')} (error logs: ${logs.join(' ') || 'none'})`);
+    this.request_packets += 1;
   }
   // A recorded file by its fnode fn and its DCF block blk (storage.mjs REC's layouts) on the slot of Media media (the
   // file layer's letter 'C' + media): {path, size, folder, number, cluster, stamp}
@@ -1643,7 +1676,7 @@ export class RecFile {
 // its fills are the application's and TAKE_MAIN's, so H-SHOTALLOC, H-TAKEFILLS and S-EXIFPRM are not in the list
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
 export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
-  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'S-RECIMAGE', 'S-JPEGENC',
+  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-JPEGENC',
   'H-CICINIT', 'S-CIC', 'A-CIC-1'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the
 // card still holds (a power cycle)

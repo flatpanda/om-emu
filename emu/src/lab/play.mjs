@@ -4862,7 +4862,8 @@ export class PlaySession extends N.NavSession {
     if (!view) return this.black_frame([w, h]);
     const src = this.lv_frame(), full = Math.max(w, 2 * Math.round(h * src[0] / src[1] / 2));
     const x = (full - w) >> 2 << 1;
-    const [, , rows] = SC.renderFrame(view.scene, full, h, view.t, view.frame_no);
+    // (an HDR merge's: the lab's picture of its captures, A-HDRMERGE-1)
+    const [, , rows] = view.merge ? SC.mergeFrame(view.merge, full, h, view.frame_no) : SC.renderFrame(view.scene, full, h, view.t, view.frame_no);
     return [w, h, full === w ? rows : rows.map((r) => r.subarray(2 * x, 2 * (x + w)))];
   }
   black_frame([w, h] = this.lv_frame()) {

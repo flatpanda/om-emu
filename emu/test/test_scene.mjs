@@ -60,6 +60,15 @@ export function sceneUnits() {
   ok(sha(a) === sha(b), 'the same scene, time and frame number give the same frame');
   const moving = SC.applySceneChange(base, { preset: 'moving' });
   ok(sha(SC.renderFrame(moving, 162, 108, 0.5, 3, 1)) !== sha(SC.renderFrame(moving, 162, 108, 1.5, 3, 1)), 'a moving layer: another frame at another time');
+  // an HDR merge's picture (A-HDRMERGE-1): four captures of a static scene, a stop apart from 0 EV up: what a
+  // single frame at 1.5 EV has white keeps shades, no pixel gets white; the same bytes again, in any order; captures of one exposure in range are the single frame
+  const at = (up) => ({ scene: SC.applySceneChange(base, { mode: 'manual', shutter_s: SC.exposureOf(base).shutter_s * 2 ** up }), t: 1 });
+  const lum = (f) => f[2].flatMap((r) => Array.from(r).filter((_, i) => !(i & 1))), views = [0, 1, 2, 3].map(at);
+  const single = lum(SC.renderFrame(at(1.5).scene, 162, 108, 1, 3, 1)), merged = lum(SC.mergeFrame(views, 162, 108, 3, 1));
+  const white = [...single.keys()].filter((i) => single[i] >= 254), kept = new Set(white.map((i) => merged[i]));
+  ok(white.length > 1000 && kept.size > 10 && Math.max(...merged) < 254, `mergeFrame: ${white.length} pixels white at 1.5 EV have ${kept.size} shades in the merge, its brightest ${Math.max(...merged)}`);
+  ok(sha(SC.mergeFrame(views, 162, 108, 3, 1)) === sha(SC.mergeFrame(views, 162, 108, 3, 1)) && sha(SC.mergeFrame(views.toReversed(), 162, 108, 3, 1)) === sha(SC.mergeFrame(views, 162, 108, 3, 1)), 'mergeFrame: the same captures, in any order, give the same frame');
+  ok(sha(SC.mergeFrame([at(-1), at(-1)], 162, 108, 3, 1)) === sha(SC.renderFrame(at(-1).scene, 162, 108, 1, 3, 1)), 'mergeFrame: captures of one exposure: the frame itself');
   // the scene's key: by value, recomputed after touchScene, the version kept off the object
   const ks = SC.applySceneChange(base, {}), k0 = SC.sceneKey(ks);
   ok(k0 === JSON.stringify([ks.preset, ks.layers, ks.ev, ks.lens, ks.exposure]) && SC.sceneKey(ks, 'subject') === JSON.stringify([ks.preset, ks.layers, ks.lens]), 'sceneKey is the JSON of the fields a frame depends on');

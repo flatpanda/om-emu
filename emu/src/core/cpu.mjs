@@ -103,8 +103,14 @@ function bitOp(addr, bits, kind) {   // 0 tst 1 set 2 clr
   if (kind === 2) st8(addr, old & ~bits);
   pswFlags((old & bits & 0xff) ? 0 : Z, 15, 0);
 }
+// The registers of a MOVM / CALL / RET mask, in their order on the stack: a list per value of the mask's bits 7..3, made
+// once (every call and return of the firmware asks), not to be changed
+const SAVED = Array.from({ length: 32 }, (_, k) => savedList(k << 3)), LOADED = new Int32Array(11);
 export function savedRegs(mask) {
   if (mask & 7) throw new Fault(4, mask);
+  return SAVED[mask >>> 3 & 31];
+}
+function savedList(mask) {
   const r = [];
   if (mask & 0x80) r.push(D0 + 2);
   if (mask & 0x40) r.push(D0 + 3);
@@ -115,9 +121,9 @@ export function savedRegs(mask) {
 }
 function save(mask, top) { const r = savedRegs(mask); for (let i = 0; i < r.length; i++) st32(top - 4 * (i + 1), R[r[i]]); }
 function restore(mask, top) {
-  const r = savedRegs(mask), v = [];
-  for (let i = 0; i < r.length; i++) v.push(ld32(top - 4 * (i + 1)));
-  for (let i = 0; i < r.length; i++) R[r[i]] = v[i];
+  const r = savedRegs(mask);
+  for (let i = 0; i < r.length; i++) LOADED[i] = ld32(top - 4 * (i + 1));     // (all read before one is set: a load may fault)
+  for (let i = 0; i < r.length; i++) R[r[i]] = LOADED[i];
 }
 // 64-bit multiply high words without BigInt
 export function mulhu(a, b) {

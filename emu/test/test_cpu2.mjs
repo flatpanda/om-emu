@@ -41,7 +41,8 @@ export function coresUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  return import('../src/machine.mjs').then(({ createMachine }) => {
+  return import('../src/machine.mjs').then(async ({ createMachine }) => {
+    const I = await import('../src/core/interp.mjs');
     const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, quantum: 1000 } });
     const P0 = 0xA3000000, P2 = 0xA3000100, OUT = 0xA3000800;
     // core 0: its core number to OUT, bank 2's pending bit 8, then IRQ 324's level 2 into bank 2 (+0x510): the level
@@ -119,6 +120,19 @@ export function coresUnits() {
       mk.cont({ budget: 4000 }); if (mk.paused()) mk.halt();
       ok(hit !== null && hit[0] === H && hit[1] === 1001,
         `core 0's IPI for core 2 (oneInsn ${oneInsn}): core 2's handler ${hit ? `at ${hit[0].toString(16)} after ${hit[1]} instructions` : 'not reached'} (want after 1001)`);
+    }
+    // each core's breakpoints are its own, whatever the other's change to between two switches
+    {
+      const now = () => `${[...I.BP].sort()}/${[1, 2, 3, 4, 5].filter((pc) => I.BPH[pc])}`, other = { bp: [3, 4], watch: -1, lookedPc: -1, lookedN: -1 };
+      I.setBreakpoints([1, 2]);
+      const zero = I.coreInterp(), seen = [];
+      I.setCoreInterp(other); seen.push(now());
+      I.setBreakpoints([5]); seen.push(now());
+      I.setCoreInterp(zero); seen.push(now());
+      I.setBreakpoints([2, 5]); I.setCoreInterp(other); seen.push(now());
+      I.setCoreInterp(zero); seen.push(now());
+      ok(seen.join(' ') === '3,4/3,4 5/5 1,2/1,2 3,4/3,4 1,2/1,2', `the breakpoints after each switch and change: ${seen.join(' ')}`);
+      I.setBreakpoints([]);
     }
     return { checks, bad };
   });

@@ -42,7 +42,8 @@ export function setInterpState(s) { SEGS = new Set(s.SEGS); }
 
 // Breakpoints: a stop before any instruction at these pcs (the Z0 set). BPH is a hash filter over BP and
 // the watched pc (a gate-1 pc that is not a breakpoint), so a watch costs no per-instruction test.
-export const BP = new Set(), BPH = new Uint8Array(65536);
+export let BP = new Set();
+export const BPH = new Uint8Array(65536);
 let WATCH = -1;                                      // the watched gate pc, or -1
 // The debugger's exec probes (setProbes): PROBE_FN(pc) right before the instruction at a pc of PROBE runs, with
 // nothing else changed: no stop, no TB end, no look, no decode kind (the probe pcs join BPH, the filter the run loop
@@ -77,7 +78,7 @@ export function probeStep() { if (PROBE_FN !== null && PROBE.has(R[PC])) probeAt
 // the second of two harness pushes' arrivals at 0x5014c8c3)
 export function probeForget() { P_PC = -1; P_N = -1; }
 export function setBreakpoints(list) {
-  BP.clear(); BPH.fill(0);
+  ownBreakpoints(); BPH.fill(0);
   for (const pc of list) { BP.add(pc | 0); BPH[pc & 0xffff] = 1; }
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 1;
   markProbes();
@@ -100,14 +101,22 @@ export function setWatch(pc) {
 let LOCAL_PAGE = -1;
 const localSlots = [];
 export function setLocalPage(p) { LOCAL_PAGE = p; localSlots.length = 0; }
+// A core's list keeps its Set (bpSets), so that a switch (two at each core's turn) builds neither again: while bpList is
+// not null, BP is the Set of that list and is not to be changed.
+let bpList = null;
+const bpSets = new WeakMap();
+function ownBreakpoints() { if (bpList === null) BP.clear(); else { BP = new Set(); bpList = null; } }
 export function coreInterp() {
-  return { bp: [...BP], watch: WATCH, lookedPc: LOOKED_PC, lookedN: LOOKED_N, probe: PROBE_FN === null ? null : { fn: PROBE_FN, pc: P_PC, n: P_N } };
+  if (bpList === null) bpSets.set(bpList = [...BP], BP);
+  return { bp: bpList, watch: WATCH, lookedPc: LOOKED_PC, lookedN: LOOKED_N, probe: PROBE_FN === null ? null : { fn: PROBE_FN, pc: P_PC, n: P_N } };
 }
 export function setCoreInterp(s) {
   for (const b of BP) BPH[b & 0xffff] = 0;
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 0;
-  BP.clear();
-  for (const pc of s.bp) { BP.add(pc | 0); BPH[pc & 0xffff] = 1; }
+  let set = bpSets.get(s.bp);
+  if (set === undefined) bpSets.set(s.bp, set = new Set(s.bp.map((pc) => pc | 0)));
+  bpList = s.bp; BP = set;
+  for (const pc of BP) BPH[pc & 0xffff] = 1;
   WATCH = s.watch;
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 1;
   markProbes();
@@ -145,7 +154,7 @@ chunkVer[0] = 1;
 export function resetInterp() {
   chunkVer = new Uint32Array((TOTAL >>> CHUNK) + 1);
   chunkVer[0] = 1;
-  ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); BP.clear(); BPH.fill(0);
+  ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); ownBreakpoints(); BPH.fill(0);
   PROBE.clear(); PROBE_FN = null; P_PC = -1; P_N = -1;
   WATCH = -1; MUT = 0; ONE = false; SEGS = new Set([0x17]); FORCE_FB = false;
   MMIO = false; LOOKED_PC = -1; LOOKED_N = -1;

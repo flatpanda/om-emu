@@ -1067,6 +1067,18 @@ if (take("CPU 3 natively (--cpu3 auto) in play, DISP_FRAME and MDET on it")) {
   c3.bad.forEach((x) => console.log('  ', x));
   bad += c3.bad.length;
 }
+// the face detector's tasks FACE_FD and FACE_MAIN on core 3 (test_face.mjs; docs/hle-gaps/4.6.md 4.6.30): every face mode
+// on and off from the panel, its OK screen and a button's function 241, S1, S2 and REC with them; the control: the
+// tasks not started, where the first mode's step stops; nothing to start on E146 and E147
+if (take("the face detector's tasks on CPU 3 (E143; none on E146, E147)")) {
+  const cases = [...['panel', 'function', 'shoot', 'no-tasks', 'engine'].map((c) => ['E143', ['--case', c]]), ['E143', ['--units']], ['E146', []], ['E147', []]];
+  const runs = cases.map(([m, a]) => [`${m} ${a.join(' ')}`, spawnPool(process.execPath, [new URL('../test/test_face.mjs', import.meta.url).pathname, ...a], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [c, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines.filter((l) => /^the face /.test(l)).at(-1) ?? `the face tasks, ${c}: FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${c}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // CPU 1 natively (--cpu1 auto, the default on E143): its boot to the idle loop beside CPUs 2 and 3, segment 8's step,
 // the boot stages' CPU 1 starts and the AV init's on it, the frames as a --cpu1 stand-in session's (docs/hle-gaps/4.6.md
 // 4.6.16, 4.6.17)

@@ -23,7 +23,8 @@
 // the OSD engine's picture runs across a row end (test_osdwrap.mjs osdWrapUnits, A-BMPWRAP),
 // the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO),
 // the RAW codec's register file (test_raw.mjs cicUnits, S-CIC),
-// the image engine's register file (test_dspeng.mjs dspengUnits, S-DSPENG),
+// the image engine's register file (test_dspeng.mjs dspengUnits, S-DSPENG), the face detector's engines' refusals
+// (test_face.mjs faceUnits),
 // unit 11's register file (test_imgpro11.mjs imgpro11Units, S-IMGPRO11),
 // the image engine's emulator on the words fenykl's own Python ran (test_fenykl.mjs fenyklWordUnits),
 // unit 12's register file and the pipeline block's still mode (test_imgpro11.mjs stillUnits, S-IMGPRO12, S-PIPESTILL),
@@ -127,6 +128,7 @@ import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits } from '../test/test_imgpro.mjs';
 import { cicUnits } from '../test/test_raw.mjs';
 import { dspengUnits } from '../test/test_dspeng.mjs';
+import { faceUnits } from '../test/test_face.mjs';
 import { imgpro11Units, stillUnits } from '../test/test_imgpro11.mjs';
 import { fenyklWordUnits } from '../test/test_fenykl.mjs';
 import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.mjs';
@@ -299,6 +301,7 @@ report('the OSD engine\'s picture runs across a row end: drawn as one stream, co
 report('the imgpro unit\'s register file: the fills, their bytes and ends, refusals (S-IMGPRO)', imgproUnits());
 report('the RAW codec\'s register file: a run\'s end at the output limit, refusals (S-CIC)', cicUnits());
 report('the image engine\'s register file: an allowed run\'s end, an abort, refusals (S-DSPENG)', dspengUnits());
+report('the face detector\'s engines: refused by name', faceUnits());
 report('unit 11\'s register file: the start pair, the end and its IRQ, refusals (S-IMGPRO11)', imgpro11Units());
 report('the image engine\'s emulator (src/dev/fenykl/) on fenykl\'s recorded words: notes and states as the Python\'s', fenyklWordUnits());
 report('unit 12\'s register file and the pipeline block\'s still mode: storage, the still\'s go kept, refusals (S-IMGPRO12, S-PIPESTILL)', stillUnits());

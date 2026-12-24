@@ -135,11 +135,11 @@ export function evfLevelWord(word, level) {
   const cb = 128 + ((((word >>> 8) & 0xFF) - 128) * level + 64 >> 7), cr = 128 + ((((word >>> 16) & 0xFF) - 128) * level + 64 >> 7);
   return ((word & 0xFF000000) | cr << 16 | cb << 8 | y) >>> 0;
 }
-// A-IMGLEVEL-1 (opt-in, bit 8 of the channel's assumptions: CH_ASSUME_HIGH's bit 0; docs/hle-gaps/4.3.md 4.3.80): IMG2 with a PLANC of 2 x a level 1..127 is
-// blended over the planes below it, (a L + b (128 - L) + 64) >> 7 per component. The level is 128 - the image request's
-// img_trans, a transmittance by its name (DISPLAY cmd 5 0x501da2e7..0x501da315, cmd 6 0x501db0f0..0x501db114, D);
-// Multiple Exposure's overlay of the last frame on the live view writes 39 (PLANC 0x4e, X). The curve is I. IMG1,
-// IMG3, an odd PLANC and one above 0x100 stay PLANC_UNOBSERVED
+// A-IMGLEVEL-1 (opt-in, bit 8 of the channel's assumptions: CH_ASSUME_HIGH's bit 0; docs/hle-gaps/4.3.md 4.3.80): IMG2
+// with a PLANC of 2 x a level 1..127 is blended over the planes below it, (a L + b (128 - L) + 64) >> 7 per component.
+// The level is 128 - the image request's img_trans, a transmittance by its name (DISPLAY cmds 5 and 6, D; their
+// addresses are in 4.3.80, as the port would vote with them). Multiple Exposure's overlay of the last frame on the live
+// view writes 39 (PLANC 0x4e, X). The curve is I. IMG1, IMG3, an odd PLANC and one above 0x100 stay PLANC_UNOBSERVED
 const A_IMGLEVEL_BIT = 256;
 export function levelBlend(a, b, level) {
   const k = 128 - level, f = (n) => ((a >>> n & 0xFF) * level + (b >>> n & 0xFF) * k + 64 >> 7) << n;

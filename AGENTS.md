@@ -122,8 +122,10 @@ docs/mcp.md has the setup, the tools and how to read their answers.
 - It runs the checkout it was registered from: with several worktrees, check the path.
 - Each `om_start` loads the lab's code again, so call it after an edit. A change to `mcp.mjs` itself needs the server
   restarted.
-- After a write with `om_setting` or `om_mem`, what the camera does may be something it never does by itself: do not
-  give it as evidence of the firmware's behaviour without saying so.
+- To see what the firmware does at an address, hold it there: a `break:` token in `om_step`, then `om_debug` for the
+  registers, single steps and stack, and the token `resume` to go on. (docs/mcp.md, "The debugger")
+- After a write with `om_setting`, `om_mem` or `om_debug` (`setReg`, `setRegs`), what the camera does may be something
+  it never does by itself: do not give it as evidence of the firmware's behaviour without saying so.
 - For a run others can repeat, use a script for `emu/bin/session.mjs`. Neither replaces a test.
 
 ## Before a push

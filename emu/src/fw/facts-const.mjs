@@ -288,6 +288,8 @@ export const COMPONENT_GETTER_E143 = 0x50D7570B;
 export const STILL_CONVERT_E143 = 0x50ACC981, STILL_WRAPPER_E143 = 0x50ACF1FA;
 export const STILL_E143 = { convert: STILL_CONVERT_E143, focal: { at: 148, size: 4 }, iso: { at: 100, size: 4 } };
 export const INDEX_RECORD_E143 = 76;
+export const ENLARGE_CONVERT_E143 = 0x50B6F751, ENLARGE_STATUS_E143 = 56;
+export const ZOOM_STEPS_E143 = { table: 0x60E636D8, rows: 6 };
 export const AE_INTERP = 0x50563138, AE_INIT_E143 = 0x50560B29;
 export const FRAME_PERIOD_E143 = { tft: { vtotal: 0x501D8ABA, word: 0xA32DB47C }, evf: { vtotal: 0x50023BAB, word: 0xA32DB428 } };
 export const HW_TIMER_INIT_E143 = 0x500642DD, HW_TIMER_PTR_E143 = 0xA32CA47C;

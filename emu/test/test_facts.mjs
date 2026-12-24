@@ -1428,6 +1428,15 @@ const NAV_FOUND = {
   E137: { devices: { devices: 0x6230DB34, stride: 164, count: 3, callback_at: 104 } },
   E122: { icons: { table: 0x61A8E328, table_at: 'record', aux: 0x61618A70, aux_at: 16 }, devices: { devices: 0x61A8DFE8, stride: 160, count: 3, callback_at: 104 } },
 };
+// The enlarged view's step table (play.zoom_steps; src/fw/facts.mjs zoomSteps) as read at each getter's first loop (D:
+// E143's `add 0x60e636d8,a1` at 0x50bc048b), and the status word's place in getEnlargeInfo's record
+// (play.enlarge_status; enlargeStatus) as read in each converter (D: E143's `mov (56,a1),d0`, E142's `mov (40,a1),d0`
+// at 0x507fae9a)
+const ZOOM_FOUND = {
+  E143: [0x60E636D8, 56], E146: [0x60E76FBC, 56], E147: [0x60E84378, 56], E144: [0x60BE3B04, 56], E148: [0x60BE35A4, 56],
+  E139: [0x60B96434, 56], E134: [0x60BA3444, 56], E125: [0x60B26CC0, 56], E142: [0x60AF6D84, 40], E140: [0x60AE84A8, 40],
+  E137: [0x60B28448, 40], E133: [0x60E58E50, 40], E145: [0x60A3E894, 40], E130: [0x60E567D4, 40], E129: [0x60DDBC94, 40],
+  E132: [0x60DE65A8, 40], E118: [0x609D9DD0, 40], E120: [0x60B13314, 40], E122: [0x609CA8EC, 40] };
 // The still information's layout (play.still; src/fw/facts.mjs stillFields) at the port's place of E143's converter
 // 0x50acc981: E143's (D: `mov (148,a3),d0` to the GUI's +56 at 0x50accaf3, `mov (100,a3),d0` to +88 at 0x50accaa4,
 // the u32 +100 S-PLAYCOMP's pattern found), E122's (D: 0x506a9e36 and 0x506a9deb, `movhu (90,a3),d0`), E144's at the
@@ -2532,6 +2541,8 @@ export function factsTests() {
     if (PORTS[code] && placed?.gui_devices) ok(PORTS[code][0x62B3DC94] === placed.gui_devices.devices, `${code}: A() of the GUI's device records ${hx(PORTS[code][0x62B3DC94])}, the rule's ${hx(placed.gui_devices)}`);
     if (Object.hasOwn(STILL_FOUND, code) && (code === 'E143' || PORTS[code])) ok(same(placed?.play?.still, STILL_FOUND[code]), `${code}: play.still ${hx(placed?.play?.still ?? placed)}, found ${hx(STILL_FOUND[code])}`);
     if (code === 'E143' || PORTS[code]) ok(placed?.play?.index?.record === INDEX_FOUND[code], `${code}: play.index ${hx(placed?.play?.index ?? placed)}, found ${INDEX_FOUND[code]}`);
+    const zf = ZOOM_FOUND[code], zp = placed?.play;
+    if (zf && (code === 'E143' || PORTS[code])) ok(same([zp?.zoom_steps, zp?.enlarge_status], [{ table: zf[0], rows: 6 }, zf[1]]), `${code}: play.zoom_steps ${hx(zp?.zoom_steps ?? placed)}, enlarge_status ${zp?.enlarge_status}, found ${hx(zf)}`);
     if (Object.hasOwn(TAKE_FOUND, code)) ok(got.menu?.take === TAKE_FOUND[code], `${code}: menu.take ${hx(got.menu ?? got)}, found ${hx(TAKE_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(CALLER_FOUND, code)) ok(got.menu?.caller === CALLER_FOUND[code], `${code}: menu.caller ${hx(got.menu ?? got)}, found ${hx(CALLER_FOUND[code])}`);
     // every body with a take has its caller where its port places E143's (the rule's place)

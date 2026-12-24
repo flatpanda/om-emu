@@ -27,7 +27,7 @@ import {
   TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, MOVIE_SETUP_E143, MOVIE_COPY_OUT_E143, MOVIE_RATE_GETTER_E143,
   MOVIE_RATE_CODES_E143, MOVIE_RATE_TABLE_E143, MOVIE_INCREMENT_E143, MOVIE_START_POST_E143, MOVIE_STOP_POST_E143,
   MOVIE_RATE_CODES, MOVIE_RATES, MOVIE_SECOND_E143, MOVIE_REC_SET_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
-  dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143,
+  dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, ENLARGE_CONVERT_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
   MDET_E143, API_SEND_RETURN_E143, API_TARGETS_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
@@ -8411,6 +8411,52 @@ function stillConverter(img, at) {
   throw new Error(`stillConverter: no call within ${STILL_AFTER} instructions after the getStillInfo wrapper's call at ${h8(0x50000000 + calls[0])}`);
 }
 
+// The enlarged view's limits and record (facts 'play.zoom_steps' and 'play.enlarge_status', src/lab/playzoom.mjs,
+// S-PLAYSEQ and S-PLAYCOMP). zoomSteps: the table of the play module's position class: how many steps the part shown
+// moves from the picture's centre at a magnification. The class's getter (E143 0x50bc0468, d0 ten times the
+// magnification) tests two flag bytes and, with both 0, walks six rows {u16 from, u16 to, pointer to {s16 x, s16 y}}
+// for the magnification, then keeps {magnification, x, y} in three halfwords, whose address it returns (D; X: the
+// native module's positions on E143). Read by the getter's two forms: the tail that keeps the three, `mov (a1),a0;
+// movhu (a0)..(2,a0)` around `movhu d0,(X+2)` and `(X+4)` (E143 0x50bc04f7), and at most ZOOM_GETTER bytes before it
+// the tests `cmp 0,Dn; bne; movbu (abs32),Dm; cmp 0,Dm; bne` (0x50bc0471), which are before the standard table's loop
+// alone; the table is the first `add imm32,a1` after them (0x50bc048b, 0x60e636d8). One of each on the 19 bodies
+// (X), the port not needed. A second table of half the steps belongs to the function before it, and the tables behind
+// the flags to pictures and views the lab has none of (I). Throws on none or two.
+// enlargeStatus: where getEnlargeInfo's record ends in its status word. The GUI side's converter of the record (E143
+// 0x50b6f751, E122 0x50732dfa) copies the four directions' words from +24, +28, +32 and +36 by `mov (d8,a1),d0`, then
+// the status: +56 after four diagonals' words on E143, E146, E147, E144, E148, E139, E134 and E125, +40 with no
+// diagonals on the other eleven (D, X). null where the port places no converter
+const ZOOM_GETTER = 0x180, ZOOM_ROWS = 6, ENLARGE_WALK = 0x100, ENLARGE_DIRECTIONS = [24, 28, 32, 36];
+export function zoomSteps(img) {
+  const u32 = (o) => (img[o] | img[o + 1] << 8 | img[o + 2] << 16 | img[o + 3] << 24) >>> 0;
+  const store = (o) => img[o] === 0xfc && img[o + 1] === 0x83, zero = (o) => (img[o] & 0xf0) === 0xa0 && (img[o] & 3) === (img[o] >> 2 & 3) && img[o + 1] === 0;
+  const tails = [], out = [];
+  for (let o = img.indexOf(0x51); o >= 0; o = img.indexOf(0x51, o + 1)) {
+    if (store(o + 1) && img[o + 7] === 0xf0 && img[o + 8] === 0x01 && img[o + 9] === 0xf0 && img[o + 10] === 0x60 && store(o + 11) && u32(o + 13) === u32(o + 3) + 2
+      && img[o + 17] === 0xf0 && img[o + 18] === 0x01 && img[o + 19] === 0xf8 && img[o + 20] === 0x60 && img[o + 21] === 2 && store(o + 22) && u32(o + 24) === u32(o + 3) + 4) tails.push(o);
+  }
+  if (tails.length !== 1) throw new Error(`zoomSteps: ${tails.length} getters of the enlarged view's steps (${tails.map((t) => h8(0x50000000 + t)).join(', ')}), want 1`);
+  for (let o = Math.max(0, tails[0] - ZOOM_GETTER); o < tails[0]; o++) {
+    if (!zero(o) || img[o + 2] !== 0xc9 || img[o + 4] !== 0xfc || (img[o + 5] & 0xfc) !== 0xa8 || !zero(o + 10) || img[o + 12] !== 0xc9) continue;
+    let k = o + 14;
+    while (k < tails[0] && !(img[k] === 0xfc && img[k + 1] === 0xd1)) k++;
+    if (k < tails[0]) out.push(u32(k + 2));
+  }
+  if (out.length !== 1) throw new Error(`zoomSteps: ${out.length} tables behind the flags' tests before ${h8(0x50000000 + tails[0])}, want 1`);
+  return { table: out[0], rows: ZOOM_ROWS };
+}
+export function enlargeStatus(img, convert) {
+  const from = [];
+  for (let p = convert - 0x50000000, end = p + ENLARGE_WALK; p < end && from.length <= ENLARGE_DIRECTIONS.length;) {
+    if (img[p] === 0xf8 && img[p + 1] === 0x01) from.push(img[p + 2]);              // mov (d8,a1),d0
+    const c = callAt(img, p);
+    p += c ? c.len : insnLength(img[p], img[p + 1]);
+  }
+  const status = from.pop();
+  if (from.join() !== ENLARGE_DIRECTIONS.join() || (status !== 40 && status !== 56)) throw new Error(`enlargeStatus: the converter ${h8(convert)} copies the words +${[...from, status].join(', +')}, want +24, +28, +32, +36 and +40 or +56`);
+  return status;
+}
+
 // The language's settings-store id (fact 'text.lang_setting', src/lab/text.mjs LANG_SETTING): the language loader
 // (E143's 0x51257bfb, at its place in the build) gets the settings object with a call and reads the language through
 // the object's vtable, `mov imm16,d0` then `calls (An)` (E143: mov 3009,d0 at 0x51257c0b, mov (12,a2),a2, calls (a2)
@@ -9402,7 +9448,9 @@ export function readPlacedFacts({ img, at }) {
   if (Object.keys(dispq).length) facts.dispq = dispq;
   // (no wrappers where the getter is not placed: then bin/port.mjs places none of E143's, placedRulePlaces)
   const convert = stillConverter(img, at), still = convert !== null ? stillFields(img, convert) : null;
-  facts.play = { wrappers: component !== null ? componentWrappers(img, component) : [], ...(convert !== null && { still: still && { convert, ...still } }), index: { record: indexRecord(img) } };
+  const enlarge = at(ENLARGE_CONVERT_E143);
+  facts.play = { wrappers: component !== null ? componentWrappers(img, component) : [], ...(convert !== null && { still: still && { convert, ...still } }), index: { record: indexRecord(img) },
+    zoom_steps: zoomSteps(img), ...(enlarge !== null && { enlarge_status: enlargeStatus(img, enlarge) }) };
   if (loader !== null) facts.text = { lang_setting: langSetting(img, loader) };
   const rows = aeRows(img);
   if (interp !== null && rows) throw new Error(`readPlacedFacts: the AE interpolation is placed at ${h8(interp)} and aeRows finds a row form at ${h8(rows.init)}`);

@@ -6,9 +6,10 @@
 //                     returned as it is; a 4:4:4, a progressive and a cut file, one with other Huffman tables than the
 //                     camera's parse takes, one with no room for the header and a wrong date refused
 //   playPhotoSession  (firmware; E143 by default, OM_EMU_MODEL E146 or E147) under control camapp 3, PLAY and the left
-//                     arrow over five files: a 4:2:0 one through the helper; a 4:2:2 one above 0x80000 bytes through
+//                     arrow over six files: a 4:2:0 one through the helper; a 4:2:2 one above 0x80000 bytes through
 //                     the helper, decoded in at least three parts, so that the go on with a part that is not the last
-//                     runs (4.1.51); bin/card.mjs put --photo on that card; a 4:2:0 one of 1023 x 683; each view's
+//                     runs (4.1.51); bin/card.mjs put --photo on that card; a 4:2:0 one of 1023 x 683, which
+//                     MAIN+1 then enlarges; a 4:2:2 one of 1000 x 667, whose full-size decode OK runs; each view's
 //                     bytes the test's own computation from the independent decoder's samples (rows420, expectedView).
 //                     Controls: the first file as it was, without the header, shows no picture (ID_ST_NO_PICTURE), and
 //                     a 4:4:4 one behind the helper's header stops the session by the codec's name
@@ -102,8 +103,9 @@ export async function playPhotoSession() {
   photoCli(ok, cardImage(card), plain, full);
   const photo = cameraPhoto(plain, { date: DATE }).bytes, big = cameraPhoto(encodeJpeg(1080, 720, noisy(1080, 720, 40), [2, 1], 5), { date: DATE }).bytes;
   const odd = cameraPhoto(encodeJpeg(1023, 683, picture(1023, 683), [2, 2], 4), { date: DATE }).bytes;
+  const tall = cameraPhoto(encodeJpeg(1000, 667, picture(1000, 667), [2, 1], 4), { date: DATE }).bytes;
   // (the 4:4:4 file behind the header of a 4:2:0 one of its size)
-  const half = cameraPhoto(encodeJpeg(480, 360, small, [2, 2], 12), { date: DATE }).bytes, files = [Uint8Array.from([...half.subarray(0, app1End(half)), ...full.subarray(2)]), plain, odd, big, photo];
+  const half = cameraPhoto(encodeJpeg(480, 360, small, [2, 2], 12), { date: DATE }).bytes, files = [Uint8Array.from([...half.subarray(0, app1End(half)), ...full.subarray(2)]), plain, tall, odd, big, photo];
   cardPut(card, files.map((bytes, i) => ({ path: `DCIM/100OMSYS/P101000${i + 1}.JPG`, bytes })));
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3' }, env);
@@ -115,17 +117,32 @@ export async function playPhotoSession() {
     // size
     const shown = (w) => { for (let k = 0; k < 40 && !([w, w & ~1].includes(pm.decodes.at(-1)?.width) && !unit.busy()); k++) idle(100); idle(200); };
     const press = (k) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); idle(400); };
-    const cut = (pic, w) => ({ ...pic, width: w, components: pic.components.map((c, i) => { const cw = i ? w >> 1 : w; return { ...c, width: cw, samples: Uint8Array.from({ length: cw * c.height }, (_, k) => c.samples[Math.floor(k / cw) * c.width + k % cw]) }; }) });
-    for (const [key, file, name, label, size, parts, width] of [['play', photo, 'the 4:2:0 photo', 'A-IMGPIPE-20', [800, 600], 1, 960], ['left', big, `the file of ${big.length} bytes`, null, [900, 600], 3, 1080], ['left', odd, 'the 1023 x 683 photo', 'A-IMGPIPE-21', [898, 600], 1, 1023]]) {
+    const cut = (pic, w, h) => ({ ...pic, width: w, height: h, components: pic.components.map((c, i) => { const cw = i ? w >> 1 : w; return { ...c, width: cw, height: h, samples: Uint8Array.from({ length: cw * h }, (_, k) => c.samples[Math.floor(k / cw) * c.width + k % cw]) }; }) });
+    for (const [key, file, name, label, size, parts, width] of [['play', photo, 'the 4:2:0 photo', 'A-IMGPIPE-20', [800, 600], 1, 960], ['left', big, `the file of ${big.length} bytes`, null, [900, 600], 3, 1080], ['left', odd, 'the 1023 x 683 photo', 'A-IMGPIPE-21', [898, 600], 1, 1023], ['left', tall, 'the 1000 x 667 photo', null, [900, 600], 1, 1000]]) {
       const before = pl.stand_ins_in_use().includes(label);
       press(key); shown(width);
       const dec = pm.decodes.at(-1), run = unit.last(), row = 2 * run.dst_width, got = new Uint8Array(row * run.dst_height);
       for (let y = 0; y < run.dst_height; y++) bus.read(run.dst + y * run.pitch, got, y * row, row);
-      const raw = decodeJpeg(file), as = file === big ? raw : rows420(raw), oddx = raw.width & 1, pic = oddx ? cut(as, raw.width - 1) : as;
-      const want = expectedView(pic, ...size, run.taps[0], run.reduction ?? null, false, null, [0, raw.height & 1]).out, wrong = want.length === got.length ? got.reduce((a, b, i) => a + (b !== want[i] ? 1 : 0), 0) : -1;
+      const raw = decodeJpeg(file), as = file === big || file === tall ? raw : rows420(raw), oddx = raw.width & 1, pic = oddx || run.height !== raw.height ? cut(as, raw.width - oddx, run.height) : as;
+      const want = expectedView(pic, ...size, run.taps[0], run.reduction ?? null, false, null, [0, run.height & 1]).out, wrong = want.length === got.length ? got.reduce((a, b, i) => a + (b !== want[i] ? 1 : 0), 0) : -1;
       ok(s.status().gui_name === SINGLE && (parts > 1 ? dec.parts >= parts && file.length > BIG && run.stops === dec.parts - 1 : (dec.parts ?? 1) <= Math.ceil(file.length / PIECE)) && run.bytes === file.length && wrong === 0,
         `${MODEL}: ${key}, ${name}: ${s.status().gui_name}, ${dec.width} x ${dec.height} (format ${dec.format}) in ${dec.parts ?? 1} part(s) to ${run.dst_width} x ${run.dst_height}, ${run.bytes} of ${file.length} bytes; ${wrong} of ${want.length} bytes differ from the reference's`);
       if (label) ok(!before && pl.stand_ins_in_use().includes(label), `${MODEL}: ${name}: ${label} in use with it (${before}, ${pl.stand_ins_in_use().includes(label)})`);
+      if (file === odd) {                          // MAIN+1 and back: from the work buffer, which holds the pairs
+        const n = unit.log.length;
+        s.dial_input('main', 1); idle(1500);
+        const z = unit.log.slice(n), zoom = s.status().gui_name;
+        s.dial_input('main', -1); idle(1500);
+        ok(/ZOOM_MODE2/.test(zoom) && z.some((r) => r.memory && r.width === 1024) && z.some((r) => JSON.stringify(r.reduced) === '[256,170]') && s.status().gui_name === SINGLE, `${MODEL}: MAIN+1 on ${name}: ${zoom}, ${JSON.stringify(z.map((r) => [r.width, r.height, r.reduced]))}, back at ${s.status().gui_name}`);
+      }
+      if (file === tall) {                         // OK: the full-size decode, every row of it, and out again
+        const n = unit.log.length, Y = raw.components[0];
+        press('ok'); idle(1200);
+        const f = unit.log.slice(n).find((r) => r.full), got1 = new Uint8Array(2000), off = f ? [0, 665, 666].map((y) => { bus.read(f.dst + y * f.pitch, got1); return got1.reduce((a, b, i) => a + (i % 2 === 0 && b !== Y.samples[y * 1000 + (i >> 1)] ? 1 : 0), 0); }) : null;
+        const wizard = s.status().gui_name;
+        press('menu'); idle(1200);
+        ok(/WIZARD/.test(wizard) && f.dst_height === 667 && off.every((x) => x === 0) && s.status().gui_name === SINGLE, `${MODEL}: OK on ${name}: ${wizard}, the full-size decode ${f?.dst_width} x ${f?.dst_height}, its rows 0, 665 and 666 (${off} samples differ), back at ${s.status().gui_name}`);
+      }
     }
     const runs = unit.runs;
     press('left'); idle(1500);

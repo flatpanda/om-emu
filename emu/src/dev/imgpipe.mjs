@@ -123,7 +123,10 @@
 // - 1) * 8, 0x50478434..5e, 0x504784e3..e5; X: 1363 * 8 for 1365 rows) while its steps are the whole size's: the first
 // position is up to half a pixel before the source (X: -0.49). A-IMGPIPE-21 (I): the resizer takes the words' size from
 // the first pixel of the codec's output, whose place and pitch they are, and a position before the first sample takes
-// that sample
+// that sample; that output, which the enlarged view reads again, is the stream's whole picture, and of an odd width its
+// last pair's second Y repeats the last column (the stream's own padding is as likely). The full-size decode of an odd
+// height names the size with the last row and the last pixel without it (X: 667 and 665, +0xb5a0 and +0xb5ac): all the
+// rows of the size are written. The reduced enlarged view of an odd width: startMemory's note
 // The limited stream (docs/hle-gaps/4.1.md 4.1.51; X: PLAY of a file above 0x40000 bytes): the play module's loader reads
 // a file in pieces of 0x40000 (0x518a4f55) and has the view decoded once the first is in memory. The request's +40 (the
 // issue block's +20, 0x5048f3b1..ba) then holds the bytes there, -1 for the whole file; the codec's packing writes it to
@@ -882,22 +885,23 @@ export class ImgPipe {
     if (pic.components.length !== 3 || cy.h !== 2 || cy.v !== v || [cb, cr].some((c) => c.h !== 1 || c.v !== 1)) return `the stream's sampling ${pic.components.map((c) => `${c.h}x${c.v}`)} is not ${v === 2 ? '4:2:0' : '4:2:2'}, the mode of the codec's words`;
     if (![w, w & ~1].includes(sw) || ![h, h & ~1].includes(sh) || r(P.mcu_cols) !== Math.ceil(w / 16) || r(P.mcu_rows) !== Math.ceil(h / (8 * v))) return `the stream's ${w} x ${h} against the words' size ${hex8(r(P.src_size))} and MCUs ${r(P.mcu_cols)} x ${r(P.mcu_rows)}`;
     if (v === 2) { for (const c of [cb, cr]) twoRows(c, h); }
+    // the codec's rows are the stream's own, whatever part of them the resizer is told of
+    const codec = full ? null : this.codecRows(pic, work);
+    if (typeof codec === 'string') return codec;
     if (sw !== w || sh !== h) {
       firstOf(cy, sw, sh);
       for (const c of [cb, cr]) firstOf(c, (sw + 1) >> 1, sh);
       Object.assign(pic, { width: sw, height: sh });
     }
-    const why = full ? this.startFull(pic, work) : this.scaled(pic, work, { nopf, pre });
+    const why = full ? this.startFull(pic, work) : this.scaled(pic, work, codec, { nopf, pre });
     if (why === null && v === 2) { this.v420_runs += 1; this.pending.rec.sampling = '4:2:0'; }
     if (why === null && odd) { this.odd_runs += 1; this.pending.rec.stream_size = [w, h]; }
     return why;
   }
   // The decode's picture (4:2:2 planes) through the reduction unit, the prefilter and the map
-  scaled(pic, work, { nopf, pre }) {
+  scaled(pic, work, codec, { nopf, pre }) {
     const r = (o) => this.r(o);
     const { width: w, height: h, components: [cy, cb, cr] } = pic;
-    const codec = this.codecRows(pic, work);
-    if (typeof codec === 'string') return codec;
     // the reduction unit (A-IMGPIPE-8): the planes reduced by code + 1 per axis, the map's source the reduced picture
     const red = pre ? this.reduce(pic) : null;
     if (typeof red === 'string') return red;
@@ -924,14 +928,15 @@ export class ImgPipe {
     return null;
   }
   // A-IMGPIPE-14: the codec's picture as the view decode leaves it in its work buffer, the 3074 pairs Y Cb Y Cr of the
-  // direct program (A-IMGPIPE-3) in rows +0xb010 << 4 bytes apart: {dst, pitch, rows, row, out}, or why it is refused
+  // direct program (A-IMGPIPE-3) in rows +0xb010 << 4 bytes apart: {dst, pitch, rows, row, out}, or why it is refused.
+  // The whole picture of the stream; of an odd width the last pair's second Y is the last column's (A-IMGPIPE-21)
   codecRows(pic, work) {
-    const { width: w, height: h, components: [cy, cb, cr] } = pic, row = 2 * w, pitch = (this.r(D.out_pitch) << 4) >>> 0;
+    const { width: sw, height: h, components: [cy, cb, cr] } = pic, w = sw + (sw & 1), row = 2 * w, pitch = (this.r(D.out_pitch) << 4) >>> 0;
     if (pitch < row) return `the work buffer's rows of ${row} bytes at a pitch of ${pitch}`;
     if (!this.bus.span(work, (h - 1) * pitch + row)) return `the work buffer's ${h} rows of ${row} bytes from ${hex8(work)} (pitch ${pitch}) are not on the bus's memory`;
     const out = new Uint8Array(row * h);
     for (let y = 0; y < h; y++) for (let x = 0, o = y * row, l = y * cy.width, c = y * cb.width; x < w; x++, o += 2) {
-      out[o] = cy.samples[l + x]; out[o + 1] = (x & 1 ? cr : cb).samples[c + (x >> 1)];
+      out[o] = cy.samples[l + Math.min(x, sw - 1)]; out[o + 1] = (x & 1 ? cr : cb).samples[c + (x >> 1)];
     }
     return { dst: work, pitch, rows: h, row, out };
   }
@@ -1073,7 +1078,9 @@ export class ImgPipe {
     const r = (o) => this.r(o);
     const { width: w, height: h, components: [cy, cb, cr] } = pic;
     const dw = r(P.dst_size) & 0xffff, dh = r(P.dst_size) >>> 16;
-    if (dw !== w || dh !== h || r(P.dst_last) !== (((h - 1) << 16) | (w - 1)) >>> 0) return `the full-size decode's destination ${hex8(r(P.dst_size))} / ${hex8(r(P.dst_last))} is not the source's ${w} x ${h}`;
+    // (of an odd size the last pixel's word may be the even size's, X: 1000 x 667 with 665; A-IMGPIPE-21)
+    const last = r(P.dst_last), ends = (v, n) => v === n - 1 || v === (n & ~1) - 1;
+    if (dw !== w || dh !== h || !ends(last & 0xffff, w) || !ends(last >>> 16, h)) return `the full-size decode's destination ${hex8(r(P.dst_size))} / ${hex8(r(P.dst_last))} is not the source's ${w} x ${h}`;
     const map = this.unmapped(w, h, 'full-size decode');
     if (typeof map === 'string') return map;
     this.runs += 1;
@@ -1134,7 +1141,10 @@ export class ImgPipe {
     const [rw, rh] = red ? red.size : [pw, ph];
     if (red) {
       [sy, sb, sr] = pic.components.map((c) => c.samples); cw = pic.components[1].width;
-      map = this.map(rw, rh);
+      // a picture of an odd width lies in pairs, a column more than it has, and the map is the picture's own: a
+      // reduced column less where that column completes a block (X: 1023 x 683 by 4, 255 of 256; A-IMGPIPE-21)
+      const own = Math.floor((w - 1) / (red.codes[0] + 1));
+      map = this.map(own > 0 && r(P.cx) === (own - 1) << 3 ? own : rw, rh);
       if (typeof map === 'string') return map;
     }
     const at = { ...map, x0: map.x0 - c0 * 4096, y0: map.y0 - r0 * 4096 };

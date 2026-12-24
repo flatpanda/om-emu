@@ -944,6 +944,53 @@ export function imgpipeUnits() {
       `the memory program with the prefilter: the ${w} x ${h} picture at ${pdw} x ${pdh}, the test's own prefilter and interpolation (${wrong} bytes differ, ${spilled} beside them)`);
   }
   ack(); end();
+  // pictures of an odd size through both (A-IMGPIPE-21, docs/hle-gaps/4.8.md 4.8.43), as playback's enlarged view and OK
+  // run them (X): the view decode told of the even size leaves the whole stream's picture in its work buffer, the last
+  // pair's second Y the last column's, and the memory program reads it with the last row (the control: of the words' rows
+  // alone); reduced by 4, its map is the 159 columns' own, 39 blocks of the buffer's 40
+  {
+    const kept = mem(FDST, 2 * FPITCH * h), OW = 159, OH = 95, st = encodeJpeg(OW, OH, picture(OW, OH), [2, 2], 3), d = rows420(refDecode(st)), [Y, B, R] = d.components;
+    const cut = { ...d, width: OW - 1, height: OH - 1, components: d.components.map((c, i) => { const cw = i ? 79 : 158; return { ...c, width: cw, height: OH - 1, samples: Uint8Array.from({ length: cw * (OH - 1) }, (_, k) => c.samples[Math.floor(k / cw) * c.width + k % cw]) }; }) };
+    bus.write(SRC, st); bus.write(WORK, new Uint8Array(2 * FPITCH * OH).fill(0x5a));
+    t0 = clock.t;
+    request({ ...q0, pic: cut, v: 2, w: OW - 1, h: OH - 1 }); go(); clock.advance(t0 + RUN_NS); ack(); end();
+    const pairs = mem(WORK, 2 * FPITCH * OH);
+    let wrong = 0;
+    for (let y = 0; y < OH; y++) for (let x = 0; x < OW + 1; x++) {
+      const o = 2 * (y * FPITCH + x);
+      if (pairs[o] !== Y.samples[y * OW + Math.min(x, OW - 1)] || pairs[o + 1] !== (x & 1 ? R : B).samples[y * B.width + (x >> 1)]) wrong++;
+    }
+    ok(wrong === 0, `a ${OW} x ${OH} picture asked for as ${OW - 1} x ${OH - 1}: the work buffer holds the stream's ${OH} rows in whole pairs (${wrong} pixels differ)`);
+    const wide = { ...d, width: OW + 1, components: d.components.map((c, i) => (i ? c : { ...c, width: OW + 1, samples: Uint8Array.from({ length: (OW + 1) * OH }, (_, k) => c.samples[Math.floor(k / (OW + 1)) * OW + Math.min(k % (OW + 1), OW - 1)]) })) };
+    const size = { [P.src_size]: OH << 16 | OW + 1, 0xb554: (FPITCH * OH) >>> 4 }, both = (x, y, e) => ({ [P.cx]: x, [P.ccx]: x, [P.cy]: y, [P.ccy]: y, [P.ax]: e.ax, [P.cax]: e.ax, [P.ay]: e.ay, [P.cay]: e.ay,
+      [P.x0]: Math.trunc((e.ax * -(pdw - 1)) / 2), [P.y0]: Math.trunc((e.ay * -(pdh - 1)) / 2) });
+    const differ = (e, dw = pdw, dh = pdh) => { const got = mem(MDST, ppitch * 2 * dh); let n = 0; for (let y = 0; y < dh; y++) for (let x = 0; x < 2 * dw; x++) if (got[y * 2 * ppitch + x] !== e.out[y * 2 * dw + x]) n++; return n; };
+    const eo = expectedView(wide, pdw, pdh, ptaps), hole = expectedView({ ...wide, components: wide.components.map((c) => ({ ...c, samples: c.samples.map((v, k) => (k >= c.width * (OH - 1) ? 0 : v)) })) }, pdw, pdh, ptaps);
+    t0 = clock.t;
+    pmem({ ...size, ...both(OW << 3, (OH - 1) << 3, eo) }); mgo(); clock.advance(t0 + RUN_NS); ack(); end();
+    const n = differ(eo), c0 = differ(hole);
+    ok(n === 0 && c0 > 0, `the memory program over that work buffer: ${OW + 1} x ${OH} at ${pdw} x ${pdh}, the last row the picture's (${n} bytes differ; from a view of an unwritten last row ${c0})`);
+    // (taps that change nothing)
+    const pre = { 0x014: 0x101001, 0xf00: 0x303, 0xce8: 1, 0xcd8: 0xd1a00, 0xd00: 1, 0xd04: 0, 0xb4dc: 0x1a01, [P.pfx]: 128, [P.pfx2]: 0, [P.pfy]: 128, [P.pfy2]: 0, [P.pfx_b]: 128, [P.pfx2_b]: 0, [P.pfy_b]: 128, [P.pfy2_b]: 0 };
+    const er = expectedView(d, pdw, pdh, null, [3, 3]);
+    t0 = clock.t;
+    pmem({ ...size, ...pre, ...both(38 << 3, 22 << 3, er) }); mgo(); clock.advance(t0 + RUN_NS); ack(); end();
+    ok(differ(er) === 0 && JSON.stringify(u.last().reduced) === '[40,23]', `reduced by 4 with the centre of 39 columns: the test's own view of the 159 columns' 39 blocks (${differ(er)} bytes differ)`);
+    pmem({ ...size, ...pre, ...both(37 << 3, 22 << 3, er) });
+    ok(refused(/are not the source's and the destination's/, mgo), `the centre of 38 columns is refused: ${said.slice(said.indexOf('('))}`);
+    // the full-size decode of an odd height: the size names the last row, the last pixel's word does not (X)
+    const s160 = encodeJpeg(w, OH, picture(w, OH), [2, 1], 3), p160 = refDecode(s160), fo160 = { ...fq, pic: p160, h: OH, dh: OH };
+    bus.write(SRC, s160); bus.write(FDST, new Uint8Array(2 * FPITCH * OH).fill(0x5a));
+    t0 = clock.t;
+    const ef = request(fo160, { [P.dst_last]: (OH - 2) << 16 | (w - 1) }, { masks: fmasks, skip: mapPf }); go(); clock.advance(t0 + RUN_NS); ack(); end();
+    const got = mem(FDST, 2 * FPITCH * OH);
+    let bad = 0;
+    for (let y = 0; y < OH; y++) for (let x = 0; x < 2 * w; x++) if (got[2 * y * FPITCH + x] !== ef.out[2 * y * w + x]) bad++;
+    ok(bad === 0 && u.last().full === true && u.last().dst_height === OH, `the full-size decode of ${w} x ${OH} whose last pixel is row ${OH - 2}: all ${OH} rows (${bad} bytes differ)`);
+    request(fo160, { [P.dst_last]: (OH - 3) << 16 | (w - 1) }, { masks: fmasks, skip: mapPf });
+    ok(refused(/full-size decode's destination/, go), `the full-size decode of ${w} x ${OH} whose last pixel is row ${OH - 3} is refused: ${said.slice(said.indexOf('('))}`);
+    bus.write(SRC, ac); bus.write(FDST, kept);
+  }
   pmem({}, { skip: [P.pfy2_b] });
   ok(refused(/\+0x2e8c not written/, mgo), `the memory program with the prefilter: a prefilter word not written since the last run is refused: ${said.slice(said.indexOf('('))}`);
   pmem({ [P.pfx]: 0x220045, [P.pfx_b]: 0x220045 });

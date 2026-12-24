@@ -335,9 +335,9 @@ for (const k of ['no_bgdraw', 'debug_api']) if (Q.get(k) === '1') ARGS[k] = true
 if (Q.get('nvram') !== '0') ARGS.nvram = true;
 // and so is the kept card (src/lab/cardkeep.mjs), unless the query says card=0
 if (Q.get('card') !== '0') ARGS.card = true;
-// the start options (HDMI port, PER_ROTATE, the camera's own sleep, the stand-in lens, kept settings): the query's, changed here until the
-// start (the query follows, so a reload keeps them); kept settings: checked by default, nvram=0 in the query when
-// unchecked; PER_ROTATE: checked by default (rotate auto, on where the body has it), rotate=off when unchecked
+// the start options (HDMI port, PER_ROTATE, the camera's own sleep, the stand-in lens, kept settings): the query's,
+// changed here until the start (the query follows, so a reload keeps them); kept settings: checked by default, nvram=0
+// in the query when unchecked; PER_ROTATE: checked by default (rotate auto, on where the body has it), rotate=off when unchecked
 const START_OPTS = [['opt-hdmi', 'hdmi', 'on'], ['opt-usb', 'usb', 'host'], ['opt-rotate', 'rotate', 'on'], ['opt-sleep', 'sleep', 'on'], ['opt-lens', 'lens', 'stand-in'], ['opt-nvram', 'nvram', '1']];
 const START_OFF = { nvram: '0', rotate: 'off' };     // the options checked by default: their query value when unchecked
 for (const [id, k, on] of START_OPTS) {

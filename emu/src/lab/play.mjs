@@ -4758,7 +4758,9 @@ export class PlaySession extends N.NavSession {
   // request for the part of the plane's frame that has the file's aspect ratio (playview_geometry). The service's end
   // makes the live view's own due again. The camera decodes the file onto its image plane (I: same plane; the fit as the
   // play module's own view, X on E143: 1600 x 1200 to 800 x 600 at x 50 of 900).
-  scene_playview(view, size = undefined) {
+  // part: the enlarged view's window in the file's pixels (playzoom.mjs zoomWindow), which fills the display instead
+  // (nav: with the whole file small in the navigator's place, as the camera's module draws it in the same plane, X)
+  scene_playview(view, size = undefined, part = null) {
     const sc = this.scene, lv = this.lv;
     if (view === null) {
       if (!this.playview_hold) return;
@@ -4767,8 +4769,8 @@ export class PlaySession extends N.NavSession {
       return;
     }
     if (sc === null || !sc.liveview || lv === null) return;
-    const picture = view ? this.picture_frame(view, size) : this.black_frame(), g = this.playview_geometry(picture), same = deepEqual(g, lv.geometry);
-    this.lv_load(view ? this.fit_frame(picture, g) : picture, null, same ? null : g);
+    const picture = view ? this.picture_frame(view, size) : this.black_frame(), g = this.playview_geometry(part?.view ?? picture), same = deepEqual(g, lv.geometry);
+    this.lv_load(!view ? picture : part ? this.part_frame(picture, g, part) : this.fit_frame(picture, g), null, same ? null : g);
     if (!same) this.lv_request(g);
     this.playview_hold = true;
   }
@@ -4819,6 +4821,32 @@ export class PlaySession extends N.NavSession {
       }
       return out;
     })];
+  }
+  // the window at (px, py), pw x ph, of a picture (YC422 rows) in the live-view bank's frame, over the largest place of
+  // the window's shape in the part a request shows of it, and over that the whole picture in the navigator's place (nav,
+  // on a screen of the size `screen`); the samples the nearest, black outside the picture
+  part_frame([w, h, rows], { crop: [cx, cy], src: [sw, sh] }, { at, size: [pw, ph], screen, nav }) {
+    const [W, H, black] = this.black_frame(), k = Math.min(sw / pw, sh / ph), out = black.map((b) => b.slice());
+    const draw = (x0, y0, fw, fh, [px, py], [dx, dy]) => {
+      const from = Array.from({ length: fw }, (_, x) => Math.floor(px + (x + 0.5) * dx / fw));
+      for (let y = Math.max(0, y0); y < Math.min(H, y0 + fh); y++) {
+        const v = Math.floor(py + (y - y0 + 0.5) * dy / fh), row = rows[v];
+        if (v < 0 || v >= h) continue;
+        for (let x = 0; x < fw; x++) {
+          const u = from[x];
+          if (u < 0 || u >= w || x0 + x >= W) continue;
+          out[y][2 * (x0 + x)] = row[2 * u];
+          out[y][2 * (x0 + x) + 1] = row[2 * (u & ~1) + 1 + 2 * (x & 1)];
+        }
+      }
+    };
+    const fw = 2 * Math.round(pw * k / 2), fh = Math.round(ph * k), x0 = cx + ((sw - fw) >> 2 << 1), y0 = cy + ((sh - fh) >> 1);
+    draw(x0, y0, fw, fh, at, [pw, ph]);
+    if (nav) {
+      const [nx, ny, nw, nh] = nav, sx = fw / screen[0], sy = fh / screen[1];
+      draw(x0 + 2 * Math.round((nx - nw / 2) * sx / 2), y0 + Math.round((ny - nh / 2) * sy), 2 * Math.round(nw * sx / 2), Math.round(nh * sy), [0, 0], [w, h]);
+    }
+    return [W, H, out];
   }
   // S-THROUGH (camapp mode, at the application's ctrlAutoThrough 0x50abd373(ctrl)): ctrl 0 (the menu opens) stops the
   // through image, and the live-view plane shows black until ctrl 1 (I: what the camera's plane shows meanwhile). Called

@@ -17,8 +17,8 @@ const IMG1 = 0x20, IMG2 = 0x10, MOVING = 10;
 const REC = { tft: [50, 0, 800, 600], evf: [80, 4, 1440, 1080], evf_1024: [0, 0, 1024, 768] };
 const PLAY = { tft: [50, 0, 800, 600], evf: [0, 0, 1600, 1200], evf_1024: [0, 0, 1024, 768] };
 // the comparison: the mean Y, Cb and Cr of CELLS cells of the picture, without the rows the GUI writes on. X: a picture's
-// two views are 0.08 to 0.13 apart, two pictures' 2.3 to 6.1 (E143)
-const CELLS = [40, 30], ROWS = [4, 25], SAME = 0.5, OTHER = 2, BLACK = 16;
+// two views are 0.08 to 0.13 apart, two pictures' 1.97 to 6.1 by the moving scene's time at each release (E143)
+const CELLS = [40, 30], ROWS = [4, 25], SAME = 0.5, OTHER = 1, BLACK = 16;
 
 export async function recviewUnits() {
   const bad = [];

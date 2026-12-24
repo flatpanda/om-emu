@@ -544,6 +544,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       if (out === null) throw new RspError('E14');
       return out;
     },
+    dbgWord(a) { live(); return mem.dbgWord(a); },      // the word there, or -1: read it by dbgRead
     dbgWrite(a, bytes) { live(); runnable('dbgWrite'); notPaused('dbgWrite'); mem.dbgWrite(a, bytes); },
     failed() { return failed; },
     stderrTail(size = 600) { const t = stderrLines.join('\n').trim(); return t.slice(Math.max(0, t.length - size)); },

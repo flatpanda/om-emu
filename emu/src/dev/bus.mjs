@@ -23,6 +23,7 @@ const PAGE4K = 0x1000;
 const WINREG = 0x98100000, WINREG_OFF = 0x58, WINREG_RESET = 0x17161514, WINDOW = 0xB8000000, WINDOW_SIZE = 0x08000000;
 const SEGMENT = 2 ** 27, PAGE = 0x10000;
 const WIN_BUF = new Uint8Array(4);
+let watches = 0;                              // (not the bus's: a machine restored from a snapshot gives no id twice)
 export class Bus {
   // play: the board's play_banks [first, end) (src/fw/board.mjs; MM's banks 0x5a and 0x22, which the play module's
   // image programs use: docs/hle-gaps/4.3.md 4.3.38), rounded out to 4 KiB, or null; pool: its
@@ -50,6 +51,7 @@ export class Bus {
       this.base.push(lo); this.size.push(hi - lo);
     }
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array
+    this.watched = null;                      // {id, lo, hi, touched}: the range last given to watch()
     this.onRemap = null;                      // the machine's: (segment) after every remap
     addRegion({ base: WINREG, size: 0x1000, kind: K_MMIO, name: 'om1.buswin',
       dev: { read: (a, w, dbg) => this.winregRead(a - WINREG, w, dbg), write: (a, v, w, dbg) => this.winregWrite(a - WINREG, v, w, dbg) } });
@@ -180,6 +182,15 @@ export class Bus {
       i += n;
     }
   }
+  // From now on note whether a byte of addr .. addr + len - 1 is written: an id for untouched(), or null for a range in
+  // the bus DRAM, which the CPU's stores reach past this object. One range at a time.
+  watch(addr, len) {
+    addr >>>= 0;
+    if (addr < BUS_DRAM + DRAM_SIZE && addr + len > BUS_DRAM) return null;
+    this.watched = { id: ++watches, lo: addr, hi: addr + len, touched: false };
+    return watches;
+  }
+  untouched(id) { return id !== null && this.watched?.id === id && !this.watched.touched; }
   write(addr, data, at = 0, len = data.length - at) {
     addr >>>= 0;
     if (addr >= BUS_DRAM && addr - BUS_DRAM < DRAM_SIZE) {
@@ -189,6 +200,7 @@ export class Bus {
       invalidateRange(o, len);
       return;
     }
+    if (this.watched !== null && addr < this.watched.hi && addr + len > this.watched.lo) this.watched.touched = true;
     for (let i = 0; i < len; ) {
       const a = addr + i, page = Math.floor(a / 4096), po = a % 4096, n = Math.min(len - i, 4096 - po);
       let p = this.lvPages.get(page);

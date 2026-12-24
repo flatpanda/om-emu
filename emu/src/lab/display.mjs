@@ -17,7 +17,7 @@ import { ValueError, IndexError, RuntimeError, AssertionError, lookup } from './
 import { vscTables } from '../dev/vscregs.mjs';
 import { show } from '../util/show.mjs';
 import { deepEqual } from '../util/equal.mjs';
-import { pack, unpack, unpackFrom, bytesHex, u32, u16 } from '../util/bytes.mjs';
+import { pack, unpack, unpackFrom, bytesHex, u32, u16, sameBytes } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8 } from '../util/hex.mjs';
 import { gui_palette } from './osdfmt.mjs';
 import { TOUCH_ARGS_E143, DISPLAY_START_E143 } from '../fw/facts-const.mjs';
@@ -516,8 +516,9 @@ export class VscDebug {
     return out;
   }
   output(width, height) { const raw = this.output_raw(width, height); return Array.from(new Uint32Array(raw.buffer, raw.byteOffset, raw.length >> 2)); }
-  // The last composite as raw little-endian words (Cr << 16 | Cb << 8 | Y): one debugger read (no side effects).
-  output_raw(width, height) { return this.sim.m.dbgRead(OUTPUT, 4 * width * height).slice(); }
+  // The last composite as raw little-endian words (Cr << 16 | Cb << 8 | Y), an array of the caller's own: one debugger
+  // read (no side effects).
+  output_raw(width, height) { return this.sim.m.dbgRead(OUTPUT, 4 * width * height); }
 }
 
 export function format_vsc_error(e) {
@@ -578,6 +579,7 @@ export class DisplayLab extends OsdLab {
     kernel._wait = (h, r) => this._wait(h, r);
     this.line_ns = new Map();
     this.img = null;
+    this.bank_watch = null;
     this.img_attach = new Map();
     this.img_decoded = null;       // the frames a decode wrote (src/lab/playmod.mjs), for the IMG edge guard
     this.img_filled = null;        // the imgpro unit's fills (the same, decoded_fit)
@@ -1204,16 +1206,24 @@ export class DisplayLab extends OsdLab {
       throw new ValueError(`${width}x${height} does not fit the IMG region (${IMG_STRIDE} B x ${Math.floor(IMG_SIZE / IMG_STRIDE)} rows)`);
     }
     rows.forEach((row, y) => this.sim.write(IMG_BASE + y * IMG_STRIDE, row));
-    this.img = { width, height, base: IMG_BASE, stride: IMG_STRIDE, sha256: this._sha(rows) };
+    this.img = this.loaded_frame({ width, height, base: IMG_BASE, stride: IMG_STRIDE }, rows);
+  }
+  // The record of a loaded frame: its place, its digest (made when it is first asked for: the live view loads 15 frames
+  // a second that nobody asks) and, not enumerable, its rows, which stay the caller's, and the bus's watch over them
+  loaded_frame(place, rows, watch = null) {
+    const lab = this;
+    let sha = null;
+    return Object.defineProperties({ ...place, get sha256() { return sha ??= lab._sha(rows); } }, { rows: { value: rows }, watch: { value: watch } });
   }
   // The test frame rows still hold what load_img / load_lv_frame wrote (run before every composite); a frame in a
-  // live-view bank is re-read through the firmware's bus window.
+  // live-view bank is re-read through the firmware's bus window, unless the bus had no write there since (the window is
+  // mapped all the same: the calls take lab time).
   check_img_unchanged() {
     const n = 2 * this.img.width;
-    let rows;
-    if (this.img.bus) rows = this.bus_rows(this.img.base, this.img.stride, n, this.img.height);
-    else { rows = []; for (let y = 0; y < this.img.height; y++) rows.push(this.sim.read(IMG_BASE + y * IMG_STRIDE, n)); }
-    if (this._sha(rows) !== this.img.sha256) {
+    let same = true;
+    if (this.img.bus) this.bus_rows(this.img.base, this.img.stride, n, this.img.height, null, (row, r) => { same &&= sameBytes(row, this.img.rows[r]); }, () => this.sim.m.devices.bus.untouched(this.img.watch));
+    else for (let y = 0; y < this.img.height; y++) same &&= sameBytes(this.sim.read(IMG_BASE + y * IMG_STRIDE, n), this.img.rows[y]);
+    if (!same) {
       // the firmware's own picture there since: playback's page in the live view's bank (X: the index view's way back
       // fills all of bank 0, 11136 x 2160 bytes, and draws the page in it, docs/hle-gaps/4.8.md 4.8.37). The loaded
       // frame is gone; a plane attached to it is then refused (_th_source), until the lab loads a frame again
@@ -1273,23 +1283,28 @@ export class DisplayLab extends OsdLab {
     }
   }
   // Read (data null) or write `rows` rows of n bytes at bus base + r * stride, mapping the window once per 128 MiB
-  // segment with the firmware's own functions.
-  bus_rows(base, stride, n, rows, data = null) {
+  // segment with the firmware's own functions. each(row, r): the rows read go to it one by one, in one array for all,
+  // and none is returned; skip(): asked before each, a row not to read. A write leaves this.bank_watch, the bus's watch
+  // over the rows from the last one's write on (null: none).
+  bus_rows(base, stride, n, rows, data = null, each = null, skip = () => false) {
+    const bus = this.sim.m.devices.bus, one = each && new Uint8Array(n);
     // kinds 2 and 3: no BUS_WINDOW to map the element with (the kind-3 bodies place none, docs/hle-gaps/4.9.md 4.9.4; the
     // E144 family has no function that sets the window alone, src/fw/overrides-E144.mjs 0x50036da4): the rows go through
     // the bus device
     if (LATER) {
-      const bus = this.sim.m.devices.bus;
       if (!bus.span(base, (rows - 1) * stride + n)) throw new FirmwareError(`bus_rows: ${h8(base)} is not in the bus's memory`);
-      if (data !== null) { data.forEach((row, r) => bus.write(base + r * stride, row)); return []; }
+      if (data !== null) { data.forEach((row, r) => bus.write(base + r * stride, row)); this.bank_watch = bus.watch(base, (rows - 1) * stride + n); return []; }
+      if (each) { for (let r = 0; r < rows; r++) if (!skip()) { bus.read(base + r * stride, one, 0, n); each(one, r); } return []; }
       return Array.from({ length: rows }, (_, r) => { const buf = new Uint8Array(n); bus.read(base + r * stride, buf, 0, n); return buf; });
     }
     const out = [], segMask = ~(BUS_SEGMENT - 1) >>> 0;
     let r = 0;
+    if (data !== null) this.bank_watch = null;
     while (r < rows) {
       const a = base + r * stride, seg = (a & segMask) >>> 0;
       if ((((a + n - 1) & segMask) >>> 0) !== seg) {               // this row crosses a segment end
-        if (data === null) out.push(this.bus_read(a, n)); else this.bus_write(a, data[r]);
+        if (each) each(this.bus_read(a, n), r);
+        else if (data === null) out.push(this.bus_read(a, n)); else this.bus_write(a, data[r]);
         r += 1;
         continue;
       }
@@ -1299,9 +1314,14 @@ export class DisplayLab extends OsdLab {
           const a2 = base + r * stride;
           if (((a2 & segMask) >>> 0) !== seg || (((a2 + n - 1) & segMask) >>> 0) !== seg) break;
           const cpu = (0xB8000000 | (a2 & (BUS_SEGMENT - 1))) >>> 0;
-          if (data === null) out.push(this.sim.read(cpu, n)); else this.sim.write(cpu, data[r]);
+          if (each) {
+            const at = bus.busOf(cpu);
+            if (skip()) { /* nothing wrote there */ } else if (bus.span(at, n)) { bus.read(at, one, 0, n); each(one, r); }   // (as the window shows it)
+            else each(this.sim.read(cpu, n), r);
+          } else if (data === null) out.push(this.sim.read(cpu, n)); else this.sim.write(cpu, data[r]);
           r += 1;
         }
+        if (data !== null && r === rows) this.bank_watch = bus.watch(base, (rows - 1) * stride + n);
       } finally { this.bus_unmap(); }
     }
     return out;
@@ -1338,8 +1358,9 @@ export class DisplayLab extends OsdLab {
       const bus = this.sim.m.devices.bus;
       if (!bus.span(base, (height - 1) * stride + 2 * width)) throw new FirmwareError(`load_lv_frame: ${h8(base)} is not in the bus's memory`);
       rows.forEach((row, r) => bus.write(base + r * stride, row));
+      this.bank_watch = bus.watch(base, (height - 1) * stride + 2 * width);
     }
-    this.img = { width, height, base, stride, sha256: this._sha(rows), bus: true, bank, element, crop: [x, y], address, loaded_ns: this.lab_time() };
+    this.img = this.loaded_frame({ width, height, base, stride, bus: true, bank, element, crop: [x, y], address, loaded_ns: this.lab_time() }, rows, this.bank_watch);
     return address;
   }
   // The device's through permit as 0x501c41a5 reads it: (0xa32db3a8 & mask) != 0 (not kind 3's, which takes no mask)

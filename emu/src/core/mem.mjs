@@ -486,6 +486,14 @@ function nextRegionStart(a) {      // the first region base above a within its 6
   if (list !== null) for (const r of list) if (r.base > a && r.base < end) end = r.base;
   return end;
 }
+// The little-endian word at a as dbgRead gives it where a RAM or ROM region holds all of it, else -1 (ask dbgRead)
+export function dbgWord(a) {
+  a >>>= 0;
+  const r = findRegion(a);
+  if (r === null || r.kind === K_MMIO || a + 4 > r.end) return -1;
+  const o = r.off + (a - r.base);
+  return (U8[o] | U8[o + 1] << 8 | U8[o + 2] << 16 | U8[o + 3] << 24) >>> 0;
+}
 // address_space_write_rom: RAM, ROM and ROM-device RAM are stored (code invalidated), anything else is skipped.
 export function dbgWrite(a, bytes) {
   let pos = a >>> 0, i = 0;

@@ -290,18 +290,25 @@ export class Simulator {
   }
   _read_rsp(address, size) {
     this._alive();
+    if (size > 0 && size <= MAX_READ) return this._read_piece(address, size);
     const out = new Uint8Array(size);
     for (let offset = 0; offset < size; offset += MAX_READ) {
-      const n = Math.min(MAX_READ, size - offset), a = address + offset;
-      try { out.set(this.m.dbgRead(a >>> 0, n), offset); } catch (e) {
-        if (e instanceof RspError) throw new RuntimeError(`GDB m${signedHex(a)},${n.toString(16)}: ${e.code}`);
-        throw e;
-      }
+      out.set(this._read_piece(address + offset, Math.min(MAX_READ, size - offset)), offset);
     }
     return out;
   }
+  _read_piece(a, n) {
+    try { return this.m.dbgRead(a >>> 0, n); } catch (e) {
+      if (e instanceof RspError) throw new RuntimeError(`GDB m${signedHex(a)},${n.toString(16)}: ${e.code}`);
+      throw e;
+    }
+  }
   read(address, size) { return this._read_rsp(address, size); }
-  u32(address) { return u32le(this.read(address, 4), 0); }
+  u32(address) {
+    this._alive();
+    const word = this.m.dbgWord(address);
+    return word >= 0 ? word : u32le(this.read(address, 4), 0);
+  }
   word(address, value) { this.write(address, le4(value >>> 0)); }
   break_at(addresses) {
     this.breakpoints = new Set(addresses);

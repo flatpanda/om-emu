@@ -31,7 +31,8 @@
 // the lab's baseline JPEG decoder and the pipeline block's register file (test_imgpipe.mjs jpegUnits, imgpipeUnits,
 // S-IMGPIPE), the IMG edge guard's frames over a decode (decodedFitUnits),
 // S-MODPOST's rule, the guard's report of it and the object-name table's rule (test_modpost.mjs modpostUnits),
-// S-TAKERDY's rule (test_take_ready.mjs takeReadyUnits),
+// S-TAKERDY's rule (test_take_ready.mjs takeReadyUnits), the touch shutter's release (test_touchshot.mjs
+// touchshotUnits),
 // the Setup menu's cursor-memory rule (test_menurow.mjs menuRowUnits),
 // the page-6 clock's date and the swprintf conversions of its handlers (test_menupage6.mjs menuPage6Units),
 // the boot's firmware version step's rule and a container tail's check (test_fwversion.mjs fwversionUnits),
@@ -137,6 +138,7 @@ import { faceUnits } from '../test/test_face.mjs';
 import { imgpro11Units, stillUnits } from '../test/test_imgpro11.mjs';
 import { fenyklWordUnits } from '../test/test_fenykl.mjs';
 import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.mjs';
+import { touchshotUnits } from '../test/test_touchshot.mjs';
 import { modpostUnits } from '../test/test_modpost.mjs';
 import { takeReadyUnits } from '../test/test_take_ready.mjs';
 import { menuRowUnits } from '../test/test_menurow.mjs';
@@ -326,6 +328,7 @@ report('the boot\'s firmware version step and the container\'s tail (src/fw/fact
 report('S-DISPQ\'s queue: posts in an open DISPLAY run kept for the outermost run\'s end, in order (src/lab/dispq.mjs)', await dispqUnits());
 report('K-DISPTASK\'s option: auto by default, task, lab, refusals (src/lab/disptask.mjs)', await disptaskUnits());
 report('S-HEAP\'s fill option: off, a hex word, refusals (src/lab/play.mjs heapFill)', heapFillUnits());
+report('the touch shutter under camapp 1: the fact on every body, S-RELSEQ\'s release from the application\'s gestures (src/lab/camapp.mjs)', await touchshotUnits());
 report('S-RELSEQ\'s S1 by the focus mode (HALF_AF) and S-SEQSTANDBY\'s rest test (src/lab/camapp.mjs)', await fnLeverUnits());
 report('S-RELSEQ\'s release by the settings: the rec view, the self timer (src/lab/camapp.mjs, src/lab/drive.mjs)', await relseqUnits());
 report('the camera front end\'s control plane: the second init\'s program, A-CAMFE-1 / 2, SSG1\'s command unit (A-CAMFE-3 / 4), refusals (S-CAMFE)', camFeUnits());

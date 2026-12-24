@@ -5,7 +5,8 @@
 //                   from the lab's copy (withBody; past it refused), the index rules (nandIndex: the head's version,
 //                   the entries up to an empty or erased one), the extract a browser keeps (the heads and tails, the
 //                   index areas, a sub-block's index, the small records; a large record refused, but for one keep names
-//                   by its sub-block and entry in the large-data block; its bytes and back),
+//                   by its sub-block and entry in the large-data block and all of the images block's; its bytes and
+//                   back; an older extract's name and digest not taken),
 //                   the sound area builder in the TG-7's format with synthesized (lab-made) WAVE files read back by the
 //                   firmware's index rules (the OE head at 0x4e420000 with the area's length and flags 0x0103, entry 0
 //                   at +1024, 512-aligned entries padded with zeros, the container's checksum, each WAVE's format) and
@@ -20,8 +21,8 @@
 //                   and E147's in BODY); the lens data lookup's record of type 0x8002 read, not 0 bytes at 0; the
 //                   erased sound area's res_size(2, 0) = 0xffffffff, version 0xffff0000, USTART_L's sound 0 load taking its error path once, its one
 //                   0x1f000003 log, and a later load answered from the descriptor it left without a log); the
-//                   provisioned extract the one labNand makes from the .BIN, and the whole container giving the same
-//                   session; with a lab-made sound area (env.soundArea) res_size(2, i), USTART_L's sound 0 load at
+//                   provisioned extract the one labNand makes from the .BIN with every record of the images block, and
+//                   the whole container giving the same session; with a lab-made sound area (env.soundArea) res_size(2, i), USTART_L's sound 0 load at
 //                   0xa4000000, res_read(2, 1)'s descriptor {0xa4000000, size + 1024} with the WAVE at the pointer,
 //                   and the firmware's own type-2 write (0x501a98c8: an erase and two writes inside the guard window)
 //                   read back by res_read; an area larger than the guard window (a 2 s sound 1) read by res_read past
@@ -30,7 +31,8 @@
 import { walk, sum32, PERM } from '../src/fw/olyfw.mjs';
 import * as N from '../src/fw/nand.mjs';
 import { ResNand, ResNandError } from '../src/lab/resnand.mjs';
-import { MODELS } from '../src/fw/models.mjs';
+import { MODELS, nandPath } from '../src/fw/models.mjs';
+import { checkNand } from '../src/fw/labfw.mjs';
 
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const throwsAs = (fn, cls, re = null) => { try { fn(); return false; } catch (e) { return e instanceof cls && (!re || re.test(e.message)); } };
@@ -122,9 +124,21 @@ export async function resnandUnits() {
       const has = [[r0, 0x11000], [r1, 0x12000]].map(([a, n]) => { try { return same(x3.read(a, n), src3.read(a, n)); } catch (e) { if (!(e instanceof N.NandError)) throw e; return false; } });
       ok(same(has, want), `the extract of a block of flags 0x${flags.toString(16)}: its sub-block 0's large records 0 and 1 kept: ${has}, want ${want}`);
     }
+    // the images block (IMAGES_FLAGS): the same top index keeps its large record too; the control is src2 above, the
+    // same block under the large-data block's flags
+    {
+      const binI = stored(N.IMAGES_FLAGS, top, L), readI = (off, len) => binI.slice(off, off + len), srcI = N.nandSource(readI, (await walk(readI, binI.length)).blocks);
+      const xI = N.extractSource(N.decodeExtract(N.encodeExtract(await N.nandExtract(srcI.areas, srcI.read))));
+      ok(same(xI.read(big, 0x18000), srcI.read(big, 0x18000)) && same(xI.read(rec, 0x300), srcI.read(rec, 0x300)), `the extract of the images block (flags 0x${N.IMAGES_FLAGS.toString(16)}): its record above ${N.RECORD_MAX} bytes kept`);
+    }
     const xs = await N.nandExtract(src2.areas, src2.read, { skip: [L] });
     ok(xs.spans.length === 2 && xs.spans.every(([, b]) => b.length === 32), 'the extract of a skipped block: its head and tail only');
     ok(throwsAs(() => N.decodeExtract(new Uint8Array(12)), N.NandError, /not a NAND extract/), 'the extract: other bytes refused');
+    // an extract made before it kept the images: the file has another name (nandPath), so it counts as missing and is made
+    // again, and its digest is refused by name (E143's of 2026-12-23, .nand2.bin)
+    const paths = Object.values(MODELS).filter((m) => m.res_nand).map(nandPath);
+    ok(paths.length === 3 && paths.every((p) => p.endsWith('.BIN.nand3.bin')), `the extracts' names: ${paths}`);
+    ok(throwsAs(() => checkNand('d1bb5199e8621fc3dcbfd8393519393f75c4f7cbd723e7a493c9858d5cda6fa5'), Error, /the NAND extract is not/), 'an older extract\'s digest is refused');
     soundUnits(ok);
     resnandLayer(ok);
     return { checks, bad };
@@ -207,11 +221,11 @@ function resnandLayer(ok) {
 // type-2 write (E143 0x501a98c8; E146 0x501ae68d, E147 0x501b6681, the same entry, D); what the tables answer for
 // res_size(0, 0), (0, 37), (3, 0), (0x8000, 0), (0x8002, 0) and res_version(0, 1, 3, 0x8000) (X: the heads' versions,
 // E147's images block's 0x1000), and the lens data lookup's read of S-LENSMCU's lens record [NAND address, bytes] (X:
-// the same record on the three)
+// the same record on the three); images: the images block's records above RECORD_MAX (X)
 const BODY = {
-  E143: { version: 0x501A971E, write: 0x501A98C8, sizes: [0xE2800, 0x1D7400, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x01000000, 0x01000000], lens: [0x4709DE00, 13824] },
-  E146: { version: 0x501AE4E3, write: 0x501AE68D, sizes: [0xE7000, 0x1DD600, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x01000000, 0x01000000], lens: [0x4709DE00, 13824] },
-  E147: { version: 0x501B64D7, write: 0x501B6681, sizes: [0x11AE00, 0x193A00, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x10000000, 0x01000000], lens: [0x4709DE00, 13824] },
+  E143: { version: 0x501A971E, write: 0x501A98C8, sizes: [0xE2800, 0x1D7400, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x01000000, 0x01000000], lens: [0x4709DE00, 13824], images: 7 },
+  E146: { version: 0x501AE4E3, write: 0x501AE68D, sizes: [0xE7000, 0x1DD600, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x01000000, 0x01000000], lens: [0x4709DE00, 13824], images: 4 },
+  E147: { version: 0x501B64D7, write: 0x501B6681, sizes: [0x11AE00, 0x193A00, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x10000000, 0x01000000], lens: [0x4709DE00, 13824], images: 7 },
 };
 export async function resnandSession() {
   const bad = [];
@@ -301,7 +315,13 @@ export async function resnandSession() {
       pl = open({ nand: N.nandSource(read, (await walk(read, size)).blocks) });
       const t1 = tables(pl.session.lab), b1 = pl.session.steps.find((y) => y.resnand)?.resnand;
       ok(same(t1, t0) && JSON.stringify(b1?.log) === JSON.stringify(bring?.log), 'the whole container: the same tables and the same reads');
-      ok(same(xsrc.read(e0k.address, e0k.size), N.nandSource(read, (await walk(read, size)).blocks).read(e0k.address, e0k.size)), 'the kept record is the .BIN\'s');
+      const whole = N.nandSource(read, (await walk(read, size)).blocks);
+      ok(same(xsrc.read(e0k.address, e0k.size), whole.read(e0k.address, e0k.size)), 'the kept record is the .BIN\'s');
+      // the images block: every record its index names, the large ones too, is in the extract with the .BIN's bytes
+      const im = whole.areas.filter((a) => a.flags === N.IMAGES_FLAGS), recs = im.length === 1 ? N.nandIndex(whole.read(im[0].load, im[0].size)).entries : [];
+      const missing = recs.filter(({ address, size: n }) => { try { return !same(xsrc.read(address, n), whole.read(address, n)); } catch (e) { if (!(e instanceof N.NandError)) throw e; return true; } });
+      ok(recs.length === 611 && missing.length === 0 && recs.filter((r) => r.size > N.RECORD_MAX).length === body.images,
+        `the images block's ${recs.length} records in the extract, ${recs.filter((r) => r.size > N.RECORD_MAX).length} above ${N.RECORD_MAX} bytes (want ${body.images}): ${missing.length} missing or different (${missing.slice(0, 3).map((r) => h8(r.address))})`);
       pl.close_session();
       fs.closeSync(fd);
     }

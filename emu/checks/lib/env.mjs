@@ -104,8 +104,9 @@ export function loadBlock() { return block ??= checkBlock(readBytes(BLOCK)); }
 // The NAND the play bring-up loads the resource tables from (env.nand; src/lab/resnand.mjs H-RESINIT, S-RESNAND), on a
 // body whose MODELS entry gives res_nand (else null): the model's NAND extract in unpacked/<code> (src/fw/models.mjs
 // nandPath), which provisioning makes from the .BIN (host/firmware.mjs; the browser's, src/fw/labfw.mjs labNand: the
-// blocks' heads and tails, their indexes, the records of at most 64 KiB and Grainy Film's grain), checked against
-// MODELS res_nand.extract_sha256; a missing or different file throws. A read outside the extract stops the session.
+// blocks' heads and tails, their indexes, the images, the other records of at most 64 KiB and Grainy Film's grain),
+// checked against MODELS res_nand.extract_sha256; a missing or different file throws. A read outside the extract stops
+// the session.
 let nand;
 export const NAND = nandPath(MODEL_INFO) && path.join(REPO, nandPath(MODEL_INFO));
 export function loadNand() {
@@ -140,7 +141,7 @@ function binTail(file) {
 }
 // The whole NAND from the model's .BIN (its path in BLOBS.sha256, fw/ or fw/old/, else $OM_FW_DIR/<its name>; checked
 // against its BLOBS.sha256 pin), for a session that reads a record the extract does not keep (one above 64 KiB that
-// src/fw/nand.mjs KEPT_RESOURCES does not name), and for a test of the extract against it: the
+// is no image and src/fw/nand.mjs KEPT_RESOURCES does not name), and for a test of the extract against it: the
 // container's blocks in the NAND window as nandSource serves them (src/fw/nand.mjs; H-RESINIT still takes the resource
 // block's body from env.resBlock). Null on a body without res_nand; a missing or other .BIN throws.
 let nandBin;

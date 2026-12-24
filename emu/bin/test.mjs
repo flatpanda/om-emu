@@ -48,7 +48,8 @@
 // firmware mounting what it wrote on E143 and E147 (test_cardfs.mjs), a power-on with no card and the media status
 // around a removal on E143 and E147 (test_nocard.mjs), the MCP server with a camera on E143 (test_mcp.mjs), INFO's still information
 // in playback with two pictures, RIGHT, LEFT, OK's wizard, INFO's three views and the erase on the 19 bodies
-// (test_playinfo.mjs), the erase in playback natively on the 19 bodies (test_erase.mjs), turned pictures in playback on
+// (test_playinfo.mjs), the erase in playback natively on the 19 bodies (test_erase.mjs), the playback wizard's Protect,
+// Share Order and Rotate on six bodies and the ten-frame jump on four (test_playedit.mjs), turned pictures in playback on
 // E143, E146 and E147 (test_playrotate.mjs), the playback menu's Erase All natively on E143, E146, E147 and E148
 // (test_eraseall.mjs), its Copy All to the second card natively on E143, E146, E139, E125 and E134 (test_copyall.mjs),
 // the creative dial refused on E143 and turned on E147 and E122 (test_cdial.mjs),
@@ -1995,6 +1996,24 @@ if (take("the erase in playback")) {
   console.log(`the erase in playback: E143 ${er.checks - er.bad.length}/${er.checks}; ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
   [...er.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += er.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// the playback wizard's Protect, Share Order and Rotate and the ten-frame jump where S-PLAYSEQ answers the play requests
+// (docs/hle-gaps/4.8.md 4.8.49): each body in a process of its own, at most four at once
+if (take("the playback wizard's edits")) {
+  const { EDIT_BODIES, JUMP_BODIES } = await import('../test/test_playedit.mjs');
+  const { spawn } = await import('node:child_process');
+  const queue = [...new Set([...Object.keys(EDIT_BODIES), ...JUMP_BODIES])], order = [...queue], done = [];
+  const one = (m) => new Promise((end) => {
+    const c = spawn(process.execPath, [new URL('../test/test_playedit.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => end([m, rc, out.trim().split('\n')]));
+  });
+  await Promise.all(Array.from({ length: Math.min(4, JOBS) }, async () => { while (queue.length) done.push(await one(queue.shift())); }));
+  done.sort((x, y) => order.indexOf(x[0]) - order.indexOf(y[0]));
+  console.log(`the playback wizard's edits: ${done.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines.map((l) => l.split(': ').pop()).join(' and ') : 'FAILED'}`).join(', ')}`);
+  done.filter(([, rc]) => rc !== 0).forEach(([m, , lines]) => lines.forEach((l) => console.log('  ', `${m}: ${l.trim()}`)));
+  bad += done.filter(([, rc]) => rc !== 0).length;
 }
 // turned pictures in playback (S-IMGPIPE's output directions, docs/hle-gaps/4.8.md 4.8.41): the wizard's Rotate at each
 // UP and after OK, the file's Orientation, a shot taken at roll 52: E143 here, E146 and E147 each in a process of its own

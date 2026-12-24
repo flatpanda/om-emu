@@ -795,7 +795,7 @@ export async function storageSession() {
         // length, S-JPEGENC's thumbnail's (docs/hle-gaps/4.3.md 4.3.58; test_exifsrc.mjs pins the tags against the
         // records), else the one S-JPEGENC writes in its place (docs/model-survey.md finding 178; test_exif_old.mjs)
         const whole = !!rec.image && !rec.image.encode;       // (E144, E148 and E139: src/lab/rec.mjs image_queue)
-        const thumbLen = (rec.image && !whole ? rec.images[0]?.results?.[0] : rec.result)?.thumb?.len ?? null;
+        const thumbLen = (rec.result ?? rec.images[0]?.results?.[0])?.thumb?.len ?? null;
         ok(version === body?.version && x.makernote?.header === body.notes && x.ifd1?.has(0x201) && thumbLen > 0 && x.ifd1.get(0x202) === thumbLen,
           `ExifVersion ${version} (${MODEL}'s ${body?.version}), the maker notes '${x?.makernote?.header}' (${MODEL}'s '${body?.notes}', ${x?.makernote?.length} bytes), IFD1's thumbnail slot of length ${thumbLen} (S-JPEGENC's thumbnail): ${x?.ifd1?.get(0x202)}`);
         // REC_IMAGE's own task made the picture where REC is recFile's version, E143, E146 and E147 (src/lab/rec.mjs

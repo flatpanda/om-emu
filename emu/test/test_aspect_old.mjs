@@ -60,7 +60,7 @@ export async function aspectSession() {
     const s = pl.session, lab = s.lab, rec = s.storage.rec, sim = lab.sim, R = rec.R, header = R.jpeg.header;
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (k, d) => { s.key(k, d); s.camapp.pump(); };
-    ok(rec.image === null, `${MODEL}: S-RECIMAGE stands in for REC_IMAGE here`);
+    ok(!rec.fills, `${MODEL}: TAKE's own fill does not write the shot's record here`);
     const packets = [];
     lab.observe(R.jpeg.exec, (l, r) => { const a = r.a0 >>> 0; packets.push([sim.read(a + R.packet.fields.ImgAspect, 1)[0], sim.read((sim.u32(a + R.packet.fields.pExifParam) >>> 0) + RECORD_AT[MODEL], 1)[0]]); }, 'test: rec_jpeg_exec');
     // one picture: its size and its bytes, read back from the card
@@ -94,7 +94,7 @@ export async function aspectSession() {
     try { rec.picture_size(); } catch (e) { why = e.message; }
     ok(why === `H-PICSIZE: the image aspect ${NO_SIZE} has no size in the firmware's list`, `an aspect without a size is refused by name: ${why}`);
     rec.aspect = own;
-    ok(pl.stand_ins_in_use().includes('H-PICSIZE') && pl.stand_ins_in_use().includes('S-RECIMAGE'), 'H-PICSIZE and S-RECIMAGE are listed');
+    ok(pl.stand_ins_in_use().includes('H-PICSIZE') && pl.stand_ins_in_use().includes('S-JPEGENC'), 'H-PICSIZE and S-JPEGENC are listed');
   } catch (e) {
     ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`);
   } finally { try { pl.close_session(); } catch { /* closed */ } }

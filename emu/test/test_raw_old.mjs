@@ -7,8 +7,8 @@
 //   rawSession  (E144, E130, E118 in bin/test.mjs) MODE_QUALITY and MODE_RAW set as a group. A JPEG quality records a
 //               .JPG and lists no S-NOORF; the same quality with RAW records its .JPG (read back from the card and
 //               decoded), its header made with the JPEG frame's 0 in the shot's record, lists S-NOORF, says so in the
-//               record log and in the picture's sentence, and makes no .ORF; RAW alone stops with the file type and
-//               S-RECIMAGE in the message and no file. The mutant: file_type() answering 0, as the lab took every
+//               record log and in the picture's sentence, and makes no .ORF; RAW alone stops with the file type in
+//               the message and no file. The mutant: file_type() answering 0, as the lab took every
 //               picture before, records RAW alone as a .JPG without a word
 //   node emu/test/test_raw_old.mjs [--form] [--session]       (OM_EMU_MODEL=E144 | E130 | E118 | another of the 16)
 import { openVolume } from '../refs/volume.mjs';
@@ -68,7 +68,7 @@ export async function rawSession() {
     const types = [];
     lab.observe(R.jpeg.exec, (l, r) => { const b = sim.read((sim.u32((r.a0 >>> 0) + R.packet.fields.pExifParam) >>> 0) + RECORD_AT[MODEL], 2); types.push(b[0] | b[1] << 8); }, 'test: rec_jpeg_exec');
     const shoot = () => { key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(1200); };
-    ok(rec.image === null, `${MODEL}: S-RECIMAGE stands in for REC_IMAGE here`);
+    ok(!rec.fills, `${MODEL}: TAKE's own fill does not write the shot's record here`);
     idle(1500);
     s.set_group(QUALITY, [HQ, 0]); idle(300); shoot();
     ok(onCard() === 'P1010001.JPG' && types.join() === '0' && !used().includes('S-NOORF') && said() === 0 && pictureSource(used()) === SOURCES.picture.exifprm,
@@ -85,7 +85,7 @@ export async function rawSession() {
     rec.file_type = own;
     let why = null;
     try { shoot(); } catch (x) { why = String(x?.message ?? x); }
-    ok(/^S-RECIMAGE: a picture of the file type 2 \(RAW\): not made on this body/.test(why ?? '') && onCard() === 'P1010001.JPG,P1010002.JPG,P1010003.JPG', `${MODEL}: RAW alone is refused by name and records nothing (${onCard()}): ${why?.slice(0, 200)}`);
+    ok(/^S-REC(IMAGE|REQ): a picture of the file type 2 \(RAW\) is not made on this body/.test(why ?? '') && onCard() === 'P1010001.JPG,P1010002.JPG,P1010003.JPG', `${MODEL}: RAW alone is refused by name and records nothing (${onCard()}): ${why?.slice(0, 200)}`);
   } catch (e) {
     ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`);
   } finally { try { pl.close_session(); } catch { /* closed */ } }

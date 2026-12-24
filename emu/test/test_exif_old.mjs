@@ -63,7 +63,7 @@ export async function exifSession() {
     const s = pl.session, lab = s.lab, rec = s.storage.rec, header = rec.R.jpeg.header;
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (k, d) => { s.key(k, d); s.camapp.pump(); };
-    ok(rec.image === null, `${MODEL}: S-RECIMAGE stands in for REC_IMAGE here`);
+    ok(!rec.fills, `${MODEL}: rec_jpeg_make_image is stood in as a whole here`);
     // one picture read back: {size: what its data decodes to, exif: the two tags, thumb: what is wrong with it, or ''}
     const shoot = () => {
       key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(1200);

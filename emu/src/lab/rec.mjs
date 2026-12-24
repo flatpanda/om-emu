@@ -857,8 +857,8 @@ export class RecFile {
     this.request_packets = 0;      // the packets REC_MAIN's own function built (request_packet)
     this.aspect_at = undefined;    // aspectFill's reading (aspect(): at first use, where S-RECIMAGE stays)
     this.type_at = undefined;      // typeFill's (file_type(): the same)
-    this.result_at = undefined;    // jpegResultFields' (image_lab: the same)
-    this.result = null;            // the last picture's Jpeg_Result as image_lab wrote it: {w, h, thumb: {at, len, w, h}}
+    this.result_at = undefined;    // jpegResultFields' (whole_result: at first use)
+    this.result = null;            // the last picture's Jpeg_Result as whole_result wrote it: {w, h, thumb: {at, len, w, h}}
     this.raw = undefined;          // S-RAWFRAME's geometry with H-SHOTALLOC's shot (raw_geometry(): read at first use)
     // H-RECWB with S-RAWTHUMB, and the parameter set natively (with S-RAWFRAME: wb_geometry()) (the session's
     // env.rec_wb, else OM_EMU_REC_WB: 'on' by default since 2026-12-14, 'off' the opt-out, src/lab/play.mjs rec_wb)
@@ -1285,11 +1285,12 @@ export class RecFile {
     const [id, settings] = I ? [I.take[ASPECT_FILL][0], I.settings] : [this.aspect_at.id, this.aspect_at.settings];
     return this.lab.call(settings, { d0: id, d1: 0, a0: 0 }, null, null, 2000000).d0 & 0xFF;
   }
-  // The shot's file type where S-RECIMAGE stays: the settings TAKE's fill makes it from, read as it reads them
+  // The shot's file type where TAKE's own fill does not write it: the settings the fill makes it from, read as it
+  // reads them
   file_type() {
     this.type_at ??= typeFill(this.lab.image);
     const T = this.type_at;
-    if (T.skip) throw new RecError(`S-RECIMAGE: the shot's file type is not read on this body: ${T.skip}`);
+    if (T.skip) throw new RecError(`S-NOORF: the shot's file type is not read on this body: ${T.skip}`);
     const read = ({ id, fn }) => this.lab.call(fn, { d0: id, d1: 0, a0: 0 }, null, null, 2000000).d0 & 0xFF;
     return T.type(read(T.quality), read(T.raw));
   }
@@ -1313,10 +1314,10 @@ export class RecFile {
   // none. Returns the files' records {path, size, folder, number, cluster, stamp, clock, header, date}, Media's first
   record(jpeg, media = 0, media2 = NO_MEDIA, mode = 0) {
     const lab = this.lab, sim = lab.sim, R = this.R, P = R.packet.fields, who = this.image ? 'S-RECREQ' : 'S-RECIMAGE';
-    // S-RECIMAGE makes no .ORF and no .TIF: a picture that is one alone is refused, RAW + JPEG's JPEG is recorded
-    // without its .ORF (S-NOORF; docs/model-survey.md finding 178)
-    const lone = this.image ? TYPE_JPEG : this.file_type();
-    if (lone === TYPE_RAW || lone === TYPE_TIFF) throw new RecError(`S-RECIMAGE: a picture of the file type ${lone} (${TYPE_NAMES[lone]}): not made on this body, where REC_IMAGE does not run natively; choose a JPEG quality, or RAW + JPEG for its JPEG alone (docs/model-survey.md finding 178)`);
+    // where TAKE's own fill does not write the shot's record the lab makes no .ORF and no .TIF: a picture that is one
+    // alone is refused, RAW + JPEG's JPEG is recorded without its .ORF (S-NOORF; docs/model-survey.md finding 178)
+    const lone = this.fills ? TYPE_JPEG : this.file_type();
+    if (lone === TYPE_RAW || lone === TYPE_TIFF) throw new RecError(`${who}: a picture of the file type ${lone} (${TYPE_NAMES[lone]}) is not made on this body; choose a JPEG quality, or RAW + JPEG for its JPEG alone (docs/model-survey.md finding 178)`);
     if (!this.started) this.bring_up();
     if (!this.waiting()) throw new RecError(`${who}: REC_FILE (task ${R.task.id}) is not waiting on its input`);
     if (this.image && !this.waiting(this.image.task.id)) throw new RecError(`${who}: REC_IMAGE (task ${this.image.task.id}) is not waiting on its queue`);
@@ -1551,6 +1552,20 @@ export class RecFile {
       for (const e of entries.filter((x) => x.drive === drive)) files.push({ ...f, path: `${f.path.slice(0, f.path.lastIndexOf('\\') + 1)}${e.name.slice(0, 8)}.${e.name.slice(8)}`, size: e.size, cluster: e.cluster });
       entries.splice(0, entries.length, ...entries.filter((x) => x.drive !== drive));
     }, 'obs-rec-fileclbk');
+  }
+  // S-JPEGENC where it stands in for rec_jpeg_make_image as a whole: what rec_ImgPro_Jpeg_Result leaves for the header
+  // maker (jpegResultFields; docs/model-survey.md finding 178). The lab's thumbnail in the header area of the image at
+  // addr, its length and the picture's own width and height in the shot's record x
+  whole_result(x, addr, stream) {
+    const lab = this.lab, sim = lab.sim, J = this.R.jpeg, F = this.result_at ??= jpegResultFields(lab.image, J);
+    if (F.skip) throw new RecError(`S-JPEGENC: the Exif size and the thumbnail are not read on this body: ${F.skip}`);
+    const [w, h] = streamSize(stream), thumb = thumbStream(stream, F.w, F.h), at = sim.u32(x + F.place) >>> 0;
+    // (the header area is not cleared on these bodies: from the second picture on the pool's buffer holds the last
+    // one's header, X, so what follows the thumbnail may be an older one's end)
+    if (!at || at + thumb.length > J.header) throw new RecError(`S-JPEGENC: the thumbnail's ${thumb.length} bytes at the header area's +${at} (the record's +${F.place}) do not fit before ${J.header}`);
+    sim.write(addr + at, thumb);
+    for (const [f, v] of [['thumb', thumb.length], ['width', w], ['height', h]]) sim.write(x + F.tags[f], pack('<I', v));
+    this.result = { w, h, thumb: { at, len: thumb.length, w: F.w, h: F.h } };
   }
   // S-RECREQ's post of the packet pk to REC_IMAGE's queue (REC_PREPRO's post; on E146 and E147 REC_RAWNR's),
   // REC_IMAGE's task natively with S-JPEGENC's encode (the lab's stream), REC_FILE natively, S-RECREQ's reply taken;
@@ -1832,24 +1847,14 @@ export class RecFile {
     // at it
     if (I.record) lab.call(I.record.init, { a0: pk, a1: lab.alloc(new Uint8Array(I.record.bytes), 4) }, null, null, 2000000);
     const image = () => (I.record ? sim.u32(pk + I.record.at) >>> 0 : pk);
-    // S-JPEGENC: the encode, rec_ImgPro_Jpeg_Result's fields of the shot's record (the picture's width and height, the
-    // thumbnail and its length; jpegResultFields) and the header area's fill, for this run of rec_jpeg_exec only
-    const x = sim.u32(pk + P.pExifParam) >>> 0, F = this.result_at ??= jpegResultFields(lab.image, J);
-    if (F.skip) throw new RecError(`S-JPEGENC: the Exif size and the thumbnail are not read on this body: ${F.skip}`);
-    const [width, height] = streamSize(stream), thumb = thumbStream(stream, F.w, F.h);
+    // S-JPEGENC: the encode with Jpeg_Result's part (whole_result), and the header area's fill, for this run of
+    // rec_jpeg_exec only
     let encoded = 0;
-    this.result = null;
     lab.hook(J.make_image, (h, r) => {
       const at = image(), addr = sim.u32(at + I.addr) >>> 0;   // (the header maker runs after the encode)
       sim.write(addr + J.header, stream);
       sim.write(at + I.size, pack('<I', J.header + stream.length));
-      const place = sim.u32(x + F.place) >>> 0;
-      // (the header area is not cleared on these bodies: from the second picture on the pool's buffer holds the last
-      // one's header, X, so what follows the thumbnail may be an older one's end)
-      if (!place || place + thumb.length > J.header) throw new RecError(`S-JPEGENC: the thumbnail's ${thumb.length} bytes at the header area's +${place} (the record's +${F.place}) do not fit before ${J.header}`);
-      sim.write(addr + place, thumb);
-      for (const [f, v] of [['thumb', thumb.length], ['width', width], ['height', height]]) sim.write(x + F.tags[f], pack('<I', v));
-      this.result = { w: width, h: height, thumb: { at: place, len: thumb.length, w: F.w, h: F.h } };
+      this.whole_result(sim.u32(pk + P.pExifParam) >>> 0, addr, stream);
       encoded += 1;
       this.ran.add('S-JPEGENC');
       h.finish(r, { d0: 0 });

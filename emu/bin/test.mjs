@@ -1098,12 +1098,13 @@ if (take("SCPU clock, ports, link pins and the sub-CPU (S-SCPUDEV)")) {
 // Interval Shooting in play, its pictures taken by the SCPU interface's alarm (docs/hle-gaps/4.7.md 4.7.56): E143
 // here, E146 and E147 in their own processes
 if (take("Interval Shooting (the SCPU's alarm channels)")) {
-  const { intervalSession } = await import('../test/test_interval.mjs');
+  const { intervalSession, intervalPlay } = await import('../test/test_interval.mjs');
   const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_interval.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
   }));
-  const is = await intervalSession(), others = await othersRun;
+  const is = await intervalSession(), ip = await intervalPlay(), others = await othersRun;   // (PLAY while it runs)
+  is.checks += ip.checks; is.bad.push(...ip.bad);
   console.log(`Interval Shooting (the SCPU's alarm channels): E143 ${is.checks - is.bad.length}/${is.checks}, ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...is.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += is.bad.length + others.filter(([, rc]) => rc !== 0).length;

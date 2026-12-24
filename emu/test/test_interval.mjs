@@ -6,9 +6,12 @@
 //                    register cleared (masked) after them the alarm stands and no picture follows for 2.5 s; unmasked,
 //                    the alarm is taken and the pictures go on; MENU ends it: the channel stops, the setting is off
 //                    and no picture follows for 2.5 s
+//   intervalPlay     PLAY while it runs with the live view on, at three times after S2 (one within a shot's black, where
+//                    the live view's request is due), and PLAY back: a frame at each step, the live view's own area again
+//                    (play.mjs lv_area_kept); control: without that rule no frame composes in playback at one of them
 //   node emu/test/test_interval.mjs      (OM_EMU_MODEL=E146 node emu/test/test_interval.mjs: another body)
 const ON = 'wait:1500 menu wait:400 sub_dial:-1 sub_dial:-1 sub_dial:-1 wait:300 main_dial:+1 down ok ok down ok menu wait:400 menu wait:500';
-const SLICE = 100, S = 1e9;
+const SLICE = 100, S = 1e9, PHASES = [1000, 1400, 2000];
 
 export async function intervalSession() {
   const bad = [];
@@ -59,9 +62,41 @@ export async function intervalSession() {
   return { checks, bad };
 }
 
+export async function intervalPlay() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { openSession } = await import('../host/session.mjs');
+  // the steps' errors and refused frames of one session: PLAY `ms` after S2, 1.5 s, PLAY, 1.5 s
+  const go = async (ms, control = false) => {
+    const s = await openSession({}), out = { due: false, bad: [] };
+    try {
+      const step = (t) => { const r = s.step(t); if (!r.ok) throw new Error(`${t}: ${r.error}`); if (r.frame_error) out.bad.push(`${t} on ${r.gui}: ${r.frame_error}`); return r; };
+      for (const t of ON.split(' ')) step(t);
+      const play = s.player.session, kept = play.lv_area_kept.bind(play);
+      play.lv_area_kept = () => { const x = kept(); if (!x) out.due = true; return x || control; };
+      s.player.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } });
+      for (const t of ['wait:300', 's1', 's2', `wait:${ms}`, 'play', 'wait:1500', 'play', 'wait:1500']) step(t);
+      out.at = play.lv.geometry.size.join('x');
+    } catch (e) { out.bad.push(e.message.slice(0, 500)); } finally { s.close?.(); }
+    return out;
+  };
+  const runs = [];
+  for (const ms of PHASES) runs.push([ms, await go(ms)]);
+  for (const [ms, r] of runs) ok(!r.bad.length && r.at === '800x600', `PLAY ${ms} ms after S2 and back: ${r.at}, ${r.bad.join('; ')}`);
+  const due = runs.find(([, r]) => r.due);
+  ok(due !== undefined, `the live view's request is due as playback opens at one of ${PHASES.join(', ')} ms`);
+  if (due) { const c = await go(due[0], true); ok(c.bad.some((x) => /DMABN_SHORT/.test(x)), `control, sent there all the same (${due[0]} ms): ${c.bad.join('; ') || 'every frame composed'}`); }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const r = await intervalSession();
-  console.log(`Interval Shooting in play: ${r.checks - r.bad.length}/${r.checks}`);
-  r.bad.forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length ? 1 : 0);
+  let n = 0;
+  for (const [name, run] of [['Interval Shooting in play', intervalSession], ['PLAY while Interval Shooting runs', intervalPlay]]) {
+    const r = await run();
+    console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  process.exit(n ? 1 : 0);
 }

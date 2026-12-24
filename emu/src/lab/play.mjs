@@ -1876,10 +1876,11 @@ export class PlaySession extends N.NavSession {
     this.yield_rests = 0;          // the steps H-YIELDREST ran lab time in
     this.rest_off = false;         // a --replay's wait to an input's logged lab time ends at it (replay_wait)
     this.scene = null;             // S-SCENE, once a scene input turns the live view on
-    this.lv = null;                // the live view's attach: { device, address, start, geometry, key, step }
+    this.lv = null;                // the live view's attach: { device, address, start, geometry, area (its registers), key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
     this.through_restart = false;  // S-THROUGH: the application restarted it, H-REQ's request due again (through_resend)
     this.app_hist = { live: false, size: null, at: null, on: false, mask: 0 };   // the application's histogram (hist_message)
+    this.lv_area_due = false;      // the aspect ratio or the EVF's style written: IMG1's area to be looked at (through_resend)
     this.lv_watched = false;       // the aspect ratio's and the EVF style's writes observed (scene_attach)
     this.through_resends = 0;      // the H-REQ requests sent again after a restart (through_resend)
     this.capture_frame = null; this.recview_hold = false;   // S-RECVIEW: the last capture's frame, held during the rec view
@@ -4699,6 +4700,18 @@ export class PlaySession extends N.NavSession {
     }
     return hv?.follow() || sent;
   }
+  // Whether IMG1's area is still the request's: startPaintBlack takes the image off and leaves its registers, while the
+  // command that opens playback (DISPLAY cmd 6, X) fits IMG1's area, scaler and burst count to playback's own picture,
+  // and cmd 5 then gives the address and the burst count alone. A request of the lab's in between left the live view's
+  // area and scaler under playback's burst count (DMABN_SHORT at every composite, X). The through permit does not tell:
+  // it goes off with the image, in a cmd 18 before cmd 6, but where a shot's black has taken the image off already only
+  // with that cmd 5 (X, PLAY while Interval Shooting runs, test/test_interval.mjs); nor does the GUI's state, which is
+  // still the shooting screen's then on E146 (X)
+  lv_area_kept() { return deepEqual(this.lv_area(), this.lv.area); }
+  lv_area() {
+    const { w } = this.lab.sim.m.devices.vsc.ch[lookup(D.DEVICE, this.lv.device).channel];
+    return ['IMG1AREA1', 'IMG1AREA2'].map((n) => w[this.lab.vsc.offsets.get(n) / 4] >>> 0);
+  }
   // whether the channel's img[0] holds the request's frame
   lv_held() { return this.lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * lookup(D.DEVICE, this.lv.device).channel) === this.lv.start; }
   // H-REQ again: on the camera MVR_IMG's tasks call the TH API for the through image's frames (docs/hle-gaps/4.2.md 4.2,
@@ -4716,20 +4729,23 @@ export class PlaySession extends N.NavSession {
   // (CamApp.pump), where the harness may call the firmware; true when it sent. The mutant through-no-resend sends
   // nothing (test/test_subject.mjs's control)
   through_resend() {
-    const lab = this.lab, lv = this.lv, sc = this.scene, by_permit = lab.bgdraw_native && !D.K3, due = this.through_restart;
-    if (!due && !by_permit) return false;
-    if (this.opts.mutant === 'through-no-resend' || this.opts.mutant === 'k3-no-img1' || lv === null || sc === null || !sc.liveview) { this.through_restart = false; return false; }
-    // not now, and a changed area waits
+    const lab = this.lab, lv = this.lv, sc = this.scene, by_permit = lab.bgdraw_native && !D.K3;
+    if (!this.through_restart && !this.lv_area_due && !by_permit) return false;
+    if (['through-no-resend', 'k3-no-img1'].includes(this.opts.mutant) || lv === null || sc === null || !sc.liveview) {
+      this.through_restart = this.lv_area_due = false;
+      return false;
+    }
+    // not now, and a restart or a changed area waits
     if (this.through_off || this.playview_hold || lv.device !== this.device || (by_permit && !lab.through_permitted(lv.device))) return false;
     // (kind 3: the lab's own IMG1 attach, S-K3IMG, whose state is the channel's registers, not IMG_STATE)
     const on = D.K3 ? lab.k3_attached(lv.device, lv.start) : this.lv_held();
     if (on) {
-      if (!due) return false;
+      if (!this.through_restart && !this.lv_area_due) return false;
+      this.through_restart = false;
       // while the application's histogram runs IMG1 keeps its area (hist_message), and the setting's waits for its stop
-      const asked = this.lv_native() && this.hist_area(D.DEVICE[lv.device].mask) !== null;
-      this.through_restart = asked;
+      this.lv_area_due &&= this.lv_native() && this.hist_area(D.DEVICE[lv.device].mask) !== null;
       if (deepEqual(this.lv_geometry(), lv.geometry)) return false;
-    }
+    } else if (!this.through_restart && !(by_permit && this.lv_area_kept())) return false;   // (IMG1 is playback's)
     this.through_restart = false;
     this.through_resends += 1;
     this.scene_attach();
@@ -4757,14 +4773,14 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, dev = this.device;
     lab.through_permit(dev, 1);
     const address = lab.load_lv_frame(this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.scene_render(), SCENE_BANK, 1, D.LV_SCALED_CROP);
-    this.lv = { device: dev, address, start: null, geometry: null, key: this.through_off ? 'through off' : null, step: null };
+    this.lv = { device: dev, address, start: null, geometry: null, area: null, key: this.through_off ? 'through off' : null, step: null };
     this.lv_request(this.lv_geometry());
     // a write of the aspect ratio or of the EVF's style (the super control panel's too, which stops no through image):
     // H-REQ's request due again, sent where the area changed (through_resend); I: the camera's next frame has the new area
     const fns = this.lv_native() ? LV.areaFns(lab.image) : undefined;
     if (fns !== undefined && !this.lv_watched) {
       this.lv_watched = true;
-      lab.observe(MM.PROP_SET, (l, r) => { if ([fns.aspect, fns.finder].includes(r.d0 & 0xFFFF) && this.lv !== null) this.through_restart = true; }, 'obs-lv-area');
+      lab.observe(MM.PROP_SET, (l, r) => { if ([fns.aspect, fns.finder].includes(r.d0 & 0xFFFF) && this.lv !== null) this.lv_area_due = true; }, 'obs-lv-area');
     }
     // the VSC's histogram unit reads the bank at the end of the frame it measures: the scene's frame of that time
     lab.sim.m.devices.vsc.histSource = () => this.scene_frame(true);
@@ -4781,6 +4797,7 @@ export class PlaySession extends N.NavSession {
     if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
     lv.start = th.start;
     lv.geometry = g;
+    if (BOARD.vsc.kind === 1) lv.area = this.lv_area();
   }
   scene_blank() {
     this.lab.load_lv_frame(this.black_frame(), SCENE_BANK, 1, D.LV_SCALED_CROP);

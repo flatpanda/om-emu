@@ -16,7 +16,12 @@
 //                  COMP's shots stop with their names. Control: the mutant bulb-default ends it at a shutter time
 //   seriesSession  (firmware) a sequential drive's and an AE bracket's release stop by name with no picture, and a
 //                  bracket set but switched off takes one. Control: the mutant series-single takes one single picture
-//   node emu/test/test_relseq.mjs [--units] [--recview] [--selftimer] [--bulb] [--series]   (exit 1 on a failure)
+//   touchSession   (firmware) the same settings with the touch shutter's release (docs/hle-gaps/4.3.md 4.3.84), E144 and
+//                  E130: a tap at the 2 s self timer has its picture after it; the rec view lasts MODE_RECVIEW from the
+//                  finger's lift on, as E143's own does, and at its AUTO the playback opens after the lift; at BULB the
+//                  application asks for no picture. Control: the mutant no-touch-hold (the holds read the session's
+//                  keys alone) starts the rec view under the finger
+//   node emu/test/test_relseq.mjs [--units] [--recview] [--selftimer] [--bulb] [--series] [--touch]   (exit 1 on a failure)
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E144';
 
 // one body of each GUI: E144 (E143's), E130 (the shooting phase a word) and E118 (no RecView names)
@@ -60,6 +65,23 @@ export async function relseqUnits() {
     ok(c.posts.join() === want && c.timed.map(([, n]) => n).join() === 'UPDATE_SHOOTING_TIME' && off.posts.length === 0 && off.timed.length === 3,
       `the rec view ended by ${by}: ${c.posts.join()} (want ${want}), left ${J(c.timed)}; with none on ${off.posts.join() || 'nothing'}`);
   }
+  // a touch release's rec view waits for the finger's lift, and keeps the time the exposure still needs
+  const finger = (opts, now) => {
+    let t = 0;
+    const c = stub(10, { touch_held: true, touch_gestures: [], touch_recview: null, touch_releases: 1, log: [], key() {} });
+    c.s.opts = opts;
+    c.s.lab.lab_time = () => t;
+    c.release_recview(8e6);
+    const before = c.timed.length;
+    t = now;
+    c.touch_gestures.push(1);
+    c.touch_release();
+    return J([before, c.timed.map(([at]) => at / 1e6)]);
+  };
+  ok(finger({}, 5e6) === '[0,[8,1008,1008]]' && finger({}, 500e6) === '[0,[500,1500,1500]]' && finger({ mutant: 'no-touch-hold' }, 500e6) === '[3,[8,1008,1008]]',
+    `a touch release's rec view from the lift: ${finger({}, 5e6)}, ${finger({}, 500e6)}, no-touch-hold ${finger({ mutant: 'no-touch-hold' }, 500e6)}`);
+  const rests = [false, true].map((touch_held) => { const c = stub(0, { touch_held, recording: null }); c.s.pressed = new Set(); return [c.standby(), c.end_rest()]; });
+  ok(J(rests) === '[[true,true],[false,false]]', `the sequence at rest without and with a touch release's finger: ${J(rests)}`);
   // the drive's self timer: the settings' records as src/lab/drive.mjs gives them
   const ids = { drive: 7, custom: 20, records: new Map([[0, { take: 0, drive: 0, seconds: 2 }], [5, { take: 0, drive: 1, seconds: 12 }],
     [24, { take: 0, drive: 5, seconds: 2 }], [9, { take: 0, drive: 2, seconds: 2 }]]) };
@@ -107,12 +129,12 @@ export async function relseqUnits() {
 
 // A session under control camapp 1 with a card in memory; posts: S-RELSEQ's callbacks [lab ms, name]; files(): the
 // pictures on the card, read by refs/volume.mjs
-export async function openRelease(mutant) {
+export async function openRelease(mutant, more = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', x_mutant: mutant },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', x_mutant: mutant, ...more },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
   pl.open_session();
   const s = pl.session, cam = s.camapp, posts = [], own = cam.post_all.bind(cam);
@@ -405,9 +427,74 @@ export async function seriesSession() {
   return u;
 }
 
+export async function touchSession() {
+  const u = checker(), { ok } = u;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { driveIds } = await import('../src/lab/drive.mjs');
+  const open = async (mutant) => {
+    const x = await openRelease(mutant, { touch: 'gui' });
+    x.ids = driveIds(x.s.lab.image);
+    x.press('s1');                                   // closes the start's date prompt, which a tap would answer
+    x.s.set(MODE_RECVIEW, 0);
+    return x;
+  };
+  const finger = (x, action, ms) => { x.pl.run_input({ type: 'touch', action, x: 300, y: 200 }); x.idle(ms); };
+  // a finger on the live view for ms and gone for after: the files and callbacks while it is there, and after it
+  const tap = (x, ms, after) => {
+    const n = x.files().length, t0 = x.cam.touch_releases;
+    x.posts.length = 0;
+    finger(x, 'down', ms);
+    const r = { held: x.files().length - n, state: x.state(), before: x.posts.map(([, k]) => k).filter((k) => !/FOCUS/.test(k)).join() };
+    finger(x, 'up', after);
+    return { ...r, files: x.files().length - n, after: x.posts.map(([, k]) => k).filter((k) => !/FOCUS/.test(k)).join(), touches: x.cam.touch_releases - t0, down: x.cam.touch_held };
+  };
+  const ENDS = 'END_EXPOSE,END_SHOOTING_PICTURE', STARTS = 'START_SHOOTING_PICTURE,START_EXPOSE', THROUGH = 'START_THROUGH_IMAGE_PROCESS';
+  {
+    const x = await open(undefined);
+    try {
+      setDrive(x, SELF_2S);
+      x.idle(300);
+      const early = tap(x, 60, 1500), n = x.files().length;
+      x.idle(1000);
+      ok(early.touches === 1 && early.files === 0 && !early.down && early.after === 'START_SHOOTING_PICTURE,START_SELF_TIMER' && x.files().length === n + 1
+        && Math.abs(x.ms('START_EXPOSE', 'START_SELF_TIMER') - 2000) <= FRAME_MS, `${MODEL}: a tap at the 2 s timer: ${J(early)}, ${x.files().length - n} file(s) after ${x.ms('START_EXPOSE', 'START_SELF_TIMER')} ms`);
+      setDrive(x, SINGLE);
+      x.s.set(MODE_RECVIEW, 10);
+      const v = tap(x, 800, 1500);
+      ok(v.files === 1 && !v.down && !v.before.includes('RECVIEW') && Math.abs(x.ms('END_RECVIEW', 'START_RECVIEW') - 1000) <= FRAME_MS && x.state() === SHOOTING, `${MODEL}: a tap's rec view at MODE_RECVIEW 10: ${x.ms('END_RECVIEW', 'START_RECVIEW')} ms, ${J(v)}, ${x.state()}`);
+      x.s.set(MODE_RECVIEW, 255);
+      const auto = tap(x, 800, 1500);
+      ok(auto.held === 1 && auto.state !== PLAYING && !auto.before.includes('REQUEST_PLAY') && auto.after.includes('REQUEST_PLAY') && x.state() === PLAYING, `${MODEL}: at MODE_RECVIEW_AUTO the playback opens after the lift: ${J(auto)}, ${x.state()}`);
+      x.press('play');
+      x.s.set(MODE_RECVIEW, 0);
+      const again = tap(x, 60, 1000);
+      ok(again.files === 1 && again.after === `${STARTS},${ENDS},${THROUGH}` && x.state() === SHOOTING, `${MODEL}: a tap after it: ${J(again)}, ${x.state()}`);
+      toBulb(x);
+      x.press('s1');
+      ok(shutter(x) === BULB, `${MODEL}: MODE_SHUTTER ${shutter(x)}`);
+      const b = tap(x, 1200, 600);
+      ok(b.touches === 0 && b.files === 0 && b.after === '' && x.state() === SHOOTING, `${MODEL}: a finger held 1200 ms at BULB asks for no picture: ${J(b)}`);
+      x.press('menu');
+      ok(x.state() === MENU, `${MODEL}: MENU after it: ${x.state()}`);
+    } catch (e) { ok(false, `${MODEL}: ${e.message.slice(0, 400)}`); }
+    x.close();
+  }
+  {
+    const x = await open('no-touch-hold');
+    try {
+      x.s.set(MODE_RECVIEW, 10);
+      const v = tap(x, 800, 1500);
+      ok(v.files === 1 && v.before.includes('START_RECVIEW'), `${MODEL}, the mutant no-touch-hold: the rec view under the finger: ${J(v)}`);
+    } catch (e) { ok(false, `${MODEL}, the mutant no-touch-hold: ${e.message.slice(0, 400)}`); }
+    x.close();
+  }
+  return u;
+}
+
 // [flag, name, part, the bodies it runs on (RELSEQ_BODIES)]
 export const RELSEQ_PARTS = [['--units', 'S-RELSEQ, units', relseqUnits], ['--recview', 'the rec view\'s length', recviewSession],
-  ['--selftimer', 'the self timer', selftimerSession], ['--bulb', 'BULB', bulbSession, BULB_BODIES], ['--series', 'a sequential drive and an AE bracket', seriesSession, [...RELSEQ_BODIES, 'E148']]];
+  ['--selftimer', 'the self timer', selftimerSession], ['--bulb', 'BULB', bulbSession, BULB_BODIES], ['--series', 'a sequential drive and an AE bracket', seriesSession, [...RELSEQ_BODIES, 'E148']],
+  ['--touch', 'the touch shutter\'s release', touchSession, BULB_BODIES]];
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2);
   let n = 0;

@@ -56,6 +56,7 @@ import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READER
 import { MecCount, STATE_WRITE } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
+import { SoundIn } from './soundin.mjs';
 import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
 import { Cpu3 } from './cpu3.mjs';
 import { Cpu1 } from './cpu1.mjs';
@@ -1921,6 +1922,7 @@ export class PlaySession extends N.NavSession {
     this.hdmi_plugged = false;
     this.hdmi_view = hdmi === 'on' ? new HdmiView(this) : null;   // the live view on channel 0 (hdmilv.mjs)
     this.audio_on = audioOn;
+    this.sound_in = null;          // S-SOUNDIN: the last sound input's source, null before the first
     this.audio_hw = null;          // the audio hardware (audiohw.mjs), from the bring-up on with --audio auto or on
     this.sound_area = null;        // the sound area S-RESNAND serves: 'host' (env.soundArea), S-SOUNDRES's or null (erased)
     if (opts.mutant === 'monitor-inverted') set_bit(this.images[MONITOR_OPEN[0]], MONITOR_OPEN[1], MONITOR_OPEN[2], 0);   // the monitor reads closed: touches rejected
@@ -3869,6 +3871,17 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, tag = `tilt ${roll} ${pitch}`;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
     return this.input_wait(lab.lab_time() + (this.acc.rotate ? ROTATE_TILT_MS : TILT_MS) * 1000000, tag, { kind: 'tilt', extra: () => ({ acc: this.acc.status(), gauge: this.acc.gauge() }) });
+  }
+  // The sound at the camera's sound input (S-SOUNDIN, soundin.mjs): a tone on each channel, or null for silence, from
+  // the audio port's slot under way on; no lab time of its own
+  sound_input(source) {
+    if (this.audio_hw === null) throw new ValueError(`sound: this session has no audio hardware (--audio on, or auto where the body runs it: ${MODEL}, src/fw/models.mjs audio)`);
+    const on = new SoundIn(source), src = on.source;
+    const tag = src === null ? 'sound off' : `sound tone ${src.tone.join('/')} Hz level ${src.level.map((v) => v ?? 'off').join('/')} dB`;
+    this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SOUNDIN`);
+    this.audio_hw.port.sound = src === null ? null : on;
+    this.sound_in = on;
+    return this.end(tag, 'sound', [], [], { sound: src });
   }
   // The card in a slot (a body with the file system native and its HLS side, src/fw/models.mjs card_fs.hls): 'remove'
   // takes it out (S-SDCARD's card answers no command), 'insert' puts the same card back. The slot's card

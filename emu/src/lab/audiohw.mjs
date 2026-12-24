@@ -244,6 +244,7 @@ export class AudioHw {
   status() {
     return { main_tid: this.main_tid, codec: this.codec?.status() ?? null, cpu2: Object.fromEntries([...this.cpu2].map(([id, r]) => ['0x' + id.toString(16), r.name])),
       ...(this.s.cpu2 && { cpu2_native: Object.fromEntries([...this.cpu2].map(([id, r]) => ['0x' + id.toString(16), r.native ? (r.ended ?? true) : false])) }), port: this.port.status(),
+      ...(this.s.sound_in && { sound_in: this.s.sound_in.report() }),                // S-SOUNDIN, once a sound input came
       sink: { blocks: this.blocks, events: this.events, frames: this.frames, unplayed: this.unplayed }, time_steps: this.steps };
   }
 }

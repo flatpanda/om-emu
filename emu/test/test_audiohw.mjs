@@ -57,6 +57,7 @@ import { CTRL, TX_CTRL, TX_ADDR, TX_LEN, TX_STATUS, TX_IE, RX_IE, TX_FMT_A, ARM,
 import { Wm8946, Wm8946Error, VOLUME_REGS } from '../src/lab/wm8946.mjs';
 import { AudioHw, NATIVE_SOURCE } from '../src/lab/audiohw.mjs';
 import { AudioOut } from '../src/lab/audio.mjs';
+import { SoundIn, soundSource } from '../src/lab/soundin.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const SLOT = 768, PERIOD_NS = 4000000;
@@ -313,6 +314,51 @@ function rxTests(ok) {
     ['a halfword +0x20 write', () => wr(RX_STATUS, 0, 2)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
 }
 
+// S-SOUNDIN (docs/hle-gaps/4.5.md 4.5.6): the source's samples in the RX slots, both formats, and its refusals
+function soundTests(ok) {
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0, audio: true });
+  const { audio: p, clock } = m.devices, wr = (o, v) => p.write(o, v, 4, false), A = 0xA4200000;
+  const setup = (f04, f0c, len) => {
+    wr(CTRL, 0x11); wr(RX_STATUS, 0xf); wr(RX_FMT_A, f04); wr(RX_CTRL, f0c | 4);
+    [0, 1].forEach((s) => { wr(RX_ADDR[s], (A + s * len) >>> 4); wr(RX_LEN[s], len); });
+    wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
+    const t0 = clock.t;
+    wr(CTRL, 0x51);
+    for (const n of [1, 2]) clock.advance(t0 + n * PERIOD_NS, true);
+    return t0;
+  };
+  // the two slots' samples of a channel, as fractions of full scale
+  const channel = (ch, len, width) => {
+    const b = m.dbgRead(A, 2 * len), out = [];
+    for (let at = ch * width; at < b.length; at += 2 * width) { let v = 0; for (let k = 0; k < width; k++) v |= b[at + k] << (8 * k); out.push((v << (32 - 8 * width) >> (32 - 8 * width)) / (2 ** (8 * width - 1) - 1)); }
+    return out;
+  };
+  // the amplitude of a tone at hz over whole periods (a single-bin transform)
+  const at = (x, hz, rate) => { let c = 0, s = 0; x.forEach((v, i) => { c += v * Math.cos(2 * Math.PI * hz * i / rate); s += v * Math.sin(2 * Math.PI * hz * i / rate); }); return 2 * Math.hypot(c, s) / x.length; };
+  const db = (v) => 20 * Math.log10(v);
+  clock.advance(1234567, true);                       // a start at a lab time that is no slot's multiple
+  for (const [f04, f0c, len, width, rate, tag] of [[RFMT04, RFMT0C, SLOT, 2, 48000, '16-bit 48 kHz'], [RFMT04_24, RFMT0C_24, SLOT24, 3, 96000, '24-bit 96 kHz']]) {
+    p.sound = new SoundIn({ tone: [1000, 2000], level: [-12, -30] });
+    const t0 = setup(f04, f0c, len), l = channel(0, len, width), r = channel(1, len, width);
+    ok(Math.abs(db(at(l, 1000, rate)) + 12) < 0.05 && Math.abs(db(at(r, 2000, rate)) + 30) < 0.05 && at(l, 2000, rate) < 1e-3 && at(r, 1000, rate) < 1e-3,
+      `${tag}: 1 kHz at ${db(at(l, 1000, rate)).toFixed(2)} dB left, 2 kHz at ${db(at(r, 2000, rate)).toFixed(2)} dB right, neither in the other`);
+    const want = l.map((_, i) => 10 ** (-12 / 20) * Math.sin(2 * Math.PI * 1000 * (t0 / 1e9 + i / rate))), off = Math.max(...l.map((v, i) => Math.abs(v - want[i])));
+    ok(off < 1.1 / 2 ** (8 * width - 1) + 1e-6, `${tag}: each sample is the sine at its own lab time, over the slots' join too (off by ${off} at most)`);
+    p.sound = new SoundIn({ tone: 1000, level: [null, 0] });
+    setup(f04, f0c, len);
+    const full = channel(1, len, width);
+    ok(channel(0, len, width).every((v) => v === 0) && Math.max(...full) <= 1 && Math.max(...full) > 0.99, `${tag}: a level null is a silent channel, 0 dB reaches full scale and no more (${Math.max(...full)})`);
+    for (const none of [null, new SoundIn(null)]) {
+      p.sound = none; m.dbgWrite(A, new Uint8Array(2 * len).fill(0x5a));
+      setup(f04, f0c, len);
+      ok(m.dbgRead(A, 2 * len).every((v) => v === 0), `control, ${tag}: ${none === null ? 'no source' : 'the source off'}: silence`);
+    }
+  }
+  const bad = [[undefined, /null \(silence\)/], [{ hz: 1 }, /hz: the fields are/], [{ tone: 5 }, /20\.\.20000 Hz/], [{ tone: NaN }, /Hz/], [{ tone: [1000] }, /\[left, right\]/], [{ level: 1 }, /-96\.\.0 dB/], [{ level: '-3' }, /dB/]];
+  for (const [src, re] of bad) { let e = null; try { soundSource(src); } catch (x) { e = x; } ok(e instanceof RangeError && re.test(e.message), `a source ${JSON.stringify(src)} is refused: ${e?.message}`); }
+  ok(JSON.stringify(soundSource({})) === '{"tone":[1000,1000],"level":[-20,-20]}', `the defaults: ${JSON.stringify(soundSource({}))}`);
+}
+
 // H-AUDTIME on a machine's port with a lab stand-in around it: the ISR the firmware attaches stands as one that clears
 // the status and re-arms the finished slot
 function timeTests(ok) {
@@ -401,7 +447,7 @@ export function audioHwUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  for (const t of [portTests, rxTests, chipTests, sinkTests, timeTests]) {
+  for (const t of [portTests, rxTests, soundTests, chipTests, sinkTests, timeTests]) {
     try { t(ok); } catch (e) { bad.push(`${t.name} threw: ${e.stack}`); }
   }
   return { checks, bad };

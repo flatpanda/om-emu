@@ -129,7 +129,11 @@
 //                  time query gives 2, 0.5, 2 and 1 seconds of clip per second of lab time, through its other variant
 //                  at 120. The control: the mutant no-movframes, 0 s recorded. Units: the pairs whose kind is no speed
 //                  of theirs, a rate and a code without a kind refused
-//   node emu/test/test_moviedial.mjs [session|control|hires|rec|recp|power|probe|time|left|calc|leftrec|hs|tc|frames|sq]
+//   movieSoundSession (docs/hle-gaps/4.5.md 4.5.6) S-SOUNDIN's tone at the mode dial's Movie under E143's default, at 16-bit
+//                  48 kHz and at 24-bit 96 kHz: -12 and -30 dB give two different meter pictures, a channel alone moves its
+//                  own meter alone, off gives the silent frame's again; the session's log replayed gives the same meters. The
+//                  controls: without a sound input the meters stand still, and so in the replay of the log without them
+//   node emu/test/test_moviedial.mjs [session|control|hires|rec|recp|power|probe|time|left|calc|leftrec|hs|tc|frames|sound|sq]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
@@ -290,6 +294,87 @@ export async function movieHiresSession() {
       ok(lab.get(MODE_EXPOSE) === 3 && !p.running && p.recording === null && x.pl.phase === 'running', `${tag}: back at P RX has stopped: ${JSON.stringify(p)}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
+  }
+  return { checks, bad };
+}
+
+// S-SOUNDIN at the mode dial's Movie on E143's default (docs/hle-gaps/4.5.md 4.5.6): the sound input's tone reaches the
+// two level meters, which the firmware computes and draws itself. The left channel's bar is the upper one (X)
+const METER = { x: [100, 340], left: [378, 392], right: [402, 416] };
+const meterBox = ([y0, y1]) => (i) => { const x = i % 900, y = (i / 900) | 0; return x >= METER.x[0] && x < METER.x[1] && y >= y0 && y <= y1; };
+export async function movieSoundSession() {
+  const { settingNames } = await import('../host/setnames.mjs');
+  const { loadImage, loadBlock, loadNand, createHash, scpuEnv } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const args = (more) => ({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...more });
+  const env = (more) => ({ rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, ...scpuEnv(), wallClock: () => performance.now() / 1000, ...more });
+  const left = meterBox(METER.left), right = meterBox(METER.right);
+  let text = null;                                            // the 16-bit session's log
+  const shown = [];                                           // its meters after each tone, and the frame's digest
+  for (const hires of [false, true]) {
+    const tag = hires ? '24-bit 96 kHz' : '16-bit 48 kHz';
+    let pl = null;
+    try {
+      pl = new Player(args({}), env({ logSink: (name, body) => { if (name === 'session.json' && !hires) text = body; } }));
+      pl.open_session();
+      const s = pl.session, lab = s.lab, port = s.audio_hw.port;
+      const send = (inp) => { pl.submit(inp); pl.tick(); if (pl.input_error || pl.phase !== 'running') throw new Error(`${JSON.stringify(inp)}: ${pl.input_error ?? pl.error?.message}`); };
+      const wait = (ms) => send({ type: 'token', token: `WAIT:${ms}` });
+      const frame = () => Uint32Array.from(s.frame()[2]);
+      const meters = (src) => { if (src !== undefined) send({ type: 'sound', source: src }); wait(1000); const f = frame(), d = differing(silent, f); return { left: d.filter(left).length, right: d.filter(right).length, f }; };
+      wait(1000);
+      if (hires) send({ type: 'token', token: `SET:${settingNames(MODEL).id('MODE_AUDIO_QUALITY')}=1` });
+      send({ type: 'switch', id: 'mode_dial', value: s.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE') });
+      wait(2500);
+      const silent = frame();
+      const none = meters();                                  // the control: no source
+      ok(none.left === 0 && none.right === 0 && port.sound === null && !pl.stand_ins_in_use().includes('S-SOUNDIN') && !('sound_in' in s.audio_hw.status()),
+        `${tag}, control: without a sound input the meters stand still and S-SOUNDIN is not listed: ${none.left}, ${none.right} pixels`);
+      const list = [[{ tone: 1000, level: -12 }, 'both'], [{ tone: 1000, level: -30 }, 'both'], [{ tone: 1000, level: [-12, null] }, 'left'], [{ tone: 1000, level: [null, -12] }, 'right'], [null, 'none']];
+      const got = list.map(([src]) => meters(src));
+      list.forEach(([src, want], i) => {
+        const g = got[i], l = want === 'both' || want === 'left', r = want === 'both' || want === 'right';
+        ok((g.left > 0) === l && (g.right > 0) === r, `${tag}, ${JSON.stringify(src)}: ${want === 'none' ? 'no meter, the silent frame\'s again' : `the ${want} meter${want === 'both' ? 's' : ''} alone`}: ${g.left} and ${g.right} pixels`);
+        if (!hires) shown.push([g.left, g.right]);
+      });
+      ok(got[0].left > got[1].left && got[0].right > got[1].right && got[2].left === got[0].left && got[3].right === got[0].right,
+        `${tag}: -12 dB fills more of each bar than -30 dB, and a channel alone as much as with the other: ${got.map((g) => `${g.left}/${g.right}`)}`);
+      const rx = port.status().rx, used = pl.stand_ins_in_use();
+      ok(rx.format === (hires ? 's24 stereo 96 kHz' : 's16 stereo 48 kHz') && rx.running && rx.overruns === 0 && rx.late === 0 && used.includes('S-SOUNDIN') && used.includes('A-SOUNDIN-1'),
+        `${tag}: ${JSON.stringify(rx)}, S-SOUNDIN and A-SOUNDIN-1 listed (${used.filter((u) => /SOUND/.test(u))})`);
+      let refused = null;
+      try { pl.run_input({ type: 'sound', source: { tone: 5 } }); } catch (e) { refused = e.message; }
+      ok(/20\.\.20000 Hz/.test(refused ?? '') && port.sound === null, `${tag}: a tone of 5 Hz is refused and changes nothing: ${refused}`);
+      pl.write_log();
+      pl.close_session();
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; pl?.close_session(); }
+  }
+  // the log replayed: the same meters after each sound input's wait; the control, the log without them
+  const inputs = (doc) => doc.inputs.filter((e) => e.input.type === 'sound').map((e) => e.input.source);
+  const logged = text === null ? null : JSON.parse(text);
+  ok(logged !== null && inputs(logged).length === 5, `the session's log holds the sound inputs: ${logged && JSON.stringify(inputs(logged))}`);
+  for (const drop of logged === null ? [] : [false, true]) {
+    const tag = drop ? 'control, the replay of the log without its sound inputs' : 'the log\'s replay';
+    const log = drop ? JSON.stringify({ ...logged, inputs: logged.inputs.filter((e) => e.input.type !== 'sound') }) : text;
+    const p = new Player(args({ replay: 'log/session.json', debug_api: false }), env({ readReplay: () => log }));
+    const seen = [], own = p.run_input.bind(p);
+    let silent = null, waits = 0;
+    p.run_input = (inp) => {
+      const rec = own(inp);
+      if (inp.type === 'token' && inp.token === 'WAIT:2500') silent = Uint32Array.from(p.session.frame()[2]);
+      if (inp.type === 'token' && inp.token === 'WAIT:1000' && silent !== null && waits++ > 0) { const d = differing(silent, Uint32Array.from(p.session.frame()[2])); seen.push([d.filter(left).length, d.filter(right).length]); }
+      return rec;
+    };
+    p.submit({ type: 'control', op: 'quit' });
+    let err = null;
+    try { p.run(); } catch (e) { err = e.message; }
+    err ??= p.error?.message ?? null;
+    ok(err === null && seen.length === 5 && (drop ? seen.every(([l, r]) => l === 0 && r === 0) : JSON.stringify(seen) === JSON.stringify(shown)),
+      `${tag}: the meters ${JSON.stringify(seen)}, the session's ${JSON.stringify(shown)} ${err ?? ''}`);
   }
   return { checks, bad };
 }
@@ -541,6 +626,7 @@ export async function recAtPSession() {
 // E147's still / movie switch at movie (1), the stills position the dial's P and the switch's stills (2)
 const BODY_SEQ_PHASE_EVENT = { E146: 0x50C68E08, E147: 0x50C753C1 }[MODEL];
 const BODY_RATE = { E146: 60, E147: 30 }[MODEL];
+const UI_OUT_SOUND = 0x5014F7E0;   // E143's (the port's place on the body): UI_OUT's sound request, a0 the message, its first byte the op
 async function movieRecBody() {
   const bad = [];
   let checks = 0;
@@ -555,6 +641,8 @@ async function movieRecBody() {
       const seq = [];
       let last = null;
       lab.observe(BODY_SEQ_PHASE_EVENT, (l, r) => { last = r.d3 >>> 0; const e = l.sim.u32((r.sp >>> 0) + 16) & 0xFFFF; if (e !== 944) seq.push(`${last}:${e}`); }, 'test: the sequence\'s phase and event');
+      const ui = [];
+      lab.observe(A(UI_OUT_SOUND), (l, r) => ui.push(l.sim.read(r.a0 >>> 0, 1)[0]), 'test: UI_OUT\'s sound requests');
       const files = () => {
         const v = openVolume((lba, n) => s.storage.card.read(lba, n)), out = [];
         const walk = (dir, at) => { for (const e of v.list(dir)) if (e.name !== '.' && e.name !== '..') { if (e.dir) walk(e.cluster, `${at}${e.name}/`); else out.push(`${at}${e.name} ${e.size}`); } };
@@ -576,6 +664,7 @@ async function movieRecBody() {
       rec(); idle(1200);
       const f1 = frame(); idle(1000);
       const f2 = frame(); idle(800);
+      const rx = s.audio_hw?.port.status().rx;
       const first = seq.splice(0), p1 = last, rq1 = take.requests.slice(r0), m1 = ca.movframes && { ...ca.movframes };
       const r1 = take.requests.length;
       rec(); idle(2000);
@@ -601,7 +690,13 @@ async function movieRecBody() {
         ok(ca.movframes === null && ca.movframes_writes === 0 && !used.includes('S-MOVFRAMES'), `${tag}: no S-MOVFRAMES: ${JSON.stringify(ca.movframes)}, ${ca.movframes_writes} writes`);
         ok(d12.every(sqBlink), `${tag}: the REC counter does not count (two frames 1 s apart differ in no item but the two that blink, whose phase at REC is the session's: ${d12.length} pixels, ${d12.filter((i) => !sqBlink(i)).length} elsewhere)`);
       }
+      // the sound input (docs/hle-gaps/4.5.md 4.5.6): UI_OUT opens the audio port's RX at Movie, 750 slots of 768 bytes a
+      // second from then on and through the recording, each re-armed in time; closed at the stills position
+      ok(ui.some((o) => o === 4) && rx?.running && rx.starts === 1 && rx.overruns === 0 && rx.late === 0 && rx.slots > 750 * 3 / 4,
+        `${tag}: UI_OUT's op 4 opened the sound input, which runs on under REC with no overrun: ops ${ui}, ${JSON.stringify(rx)}`);
       position(false); idle(1500);
+      const rx0 = s.audio_hw.port.status().rx;
+      ok(ui.at(-1) === 5 && !rx0.running && rx0.overruns === 0, `${tag}: back at the stills position UI_OUT's op 5 closes it: ops ${ui}, ${JSON.stringify(rx0)}`);
       const n0 = ca.card_images();
       s.key('s1', 'down'); ca.pump(); idle(600); s.key('s2', 'down'); ca.pump(); idle(700);
       s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(2000);
@@ -627,7 +722,6 @@ export async function movieSqSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   if (MODEL !== 'E147') return { checks: 1, bad: ['the S&Q session is E147\'s (OM_EMU_MODEL=E147)'] };
   const { movFrames, movieSpeedOf } = await import('../src/lab/camapp.mjs');
-const UI_OUT_SOUND = 0x5014F7E0;   // E143's (the port's place on the body): UI_OUT's sound request, a0 the message, its first byte the op
   const M = movFrames();
   const speed = (code, v) => { try { const r = movieSpeedOf(M, code, v); return `${r.kind} ${r.fps.toFixed(2)}`; } catch (e) { return e.message; } };
   ok(speed(30, 0) === '100 29.97' && speed(30, 60) === '50 59.94' && speed(30, 15) === '200 14.99' && speed(60, 120) === '50 119.88' && speed(60, 60) === '100 59.94' && speed(24, 1) === '2402 1.00',
@@ -642,8 +736,6 @@ const UI_OUT_SOUND = 0x5014F7E0;   // E143's (the port's place on the body): UI_
       x = await open(null, null, mutant ? { x_mutant: 'no-movframes' } : {});
       const { pl, s, lab, idle } = x, ca = s.camapp;
       const u16 = (a) => { const b = lab.sim.read(a, 2); return b[0] | b[1] << 8; };
-      const ui = [];
-      lab.observe(A(UI_OUT_SOUND), (l, r) => ui.push(l.sim.read(r.a0 >>> 0, 1)[0]), 'test: UI_OUT\'s sound requests');
       let last = null, fast = 0;
       const seq = [], polls = [];
       lab.observe(BODY_SEQ_PHASE_EVENT, (l, r) => { last = r.d3 >>> 0; const e = l.sim.u32((r.sp >>> 0) + 16) & 0xFFFF; if (e !== 944) seq.push(`${last}:${e}`); }, 'test: the sequence\'s phase and event');
@@ -665,7 +757,6 @@ const UI_OUT_SOUND = 0x5014F7E0;   // E143's (the port's place on the body): UI_
       for (const [set, v, code, kind] of mutant ? [[4, 60, 30, 50]] : [[4, 60, 30, 50], [10, 15, 30, 200], [9, 120, 60, 50], [null, 0, 30, 100]]) {
         const t = `${tag}, ${set === null ? 'back at movie' : `the set ${v} at ${code}`}`;
         turn('still_movie', 1, 1000);
-      const rx = s.audio_hw?.port.status().rx;
         if (set !== null) {
           lab.call(SQ_SET, { d0: SQ_QUALITY, d1: set }, null, null, 50000000);
           s.settle('test MODE_IMAGE_QUALITY_MOVIE_SQ');
@@ -690,13 +781,7 @@ const UI_OUT_SOUND = 0x5014F7E0;   // E143's (the port's place on the body): UI_
         ok(runs.length > 3 && runs.at(-1)[1] === want(runs.at(-1)) * 1000 && runs.filter((p) => Math.abs(p[1] - want(p) * 1000) > 1000).length === 0,
           `${t}: the query's recorded time runs at ${100 / kind} of lab time: ${runs.at(-1)} (want ${want(runs.at(-1))} s) over ${runs.length} polls`);
         ok(v >= 100 ? n > 0 : n === 0, `${t}: the query's variant for 100 and more ran ${n} times`);
-      // the sound input (docs/hle-gaps/4.5.md 4.5.6): UI_OUT opens the audio port's RX at Movie, 750 slots of 768 bytes a
-      // second from then on and through the recording, each re-armed in time; closed at the stills position
-      ok(ui.some((o) => o === 4) && rx?.running && rx.starts === 1 && rx.overruns === 0 && rx.late === 0 && rx.slots > 750 * 3 / 4,
-        `${tag}: UI_OUT's op 4 opened the sound input, which runs on under REC with no overrun: ops ${ui}, ${JSON.stringify(rx)}`);
         const d = differing(f1, f2);
-      const rx0 = s.audio_hw.port.status().rx;
-      ok(ui.at(-1) === 5 && !rx0.running && rx0.overruns === 0, `${tag}: back at the stills position UI_OUT's op 5 closes it: ops ${ui}, ${JSON.stringify(rx0)}`);
         // (the time left: at 120 the query's variant counts it, at the others S-MOVLEFT, at 60 and 15 one off a clip second)
         ok(d.some(recBox) && d.some(sqLeft) && d.every((i) => recBox(i) || sqBlink(i) || sqLeft(i) || tcBox(i)), `${t}: the REC counter counts: two frames 2.1 s apart differ in its box (${d.filter(recBox).length} of ${d.length} pixels) and in no item but the blinking ones, the time code and the time left (${d.filter(sqLeft).length} of its pixels)`);
         // the seconds taken: the lab's at the standard movie, the clip's in the file step's place up to 60, none above
@@ -1402,7 +1487,7 @@ export async function movieFramePathSession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, hires: movieHiresSession, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, calc: movieRemainCalcSession, leftrec: movieTimeLeftRecSession, hs: movieHighSpeedSession, tc: movieTimeCodeSession, frames: movieFramePathSession, sq: movieSqSession };
+  const parts = { session: movieDialSession, control: movieDialControl, hires: movieHiresSession, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, calc: movieRemainCalcSession, leftrec: movieTimeLeftRecSession, hs: movieHighSpeedSession, tc: movieTimeCodeSession, frames: movieFramePathSession, sound: movieSoundSession, sq: movieSqSession };
   const run = which === 'all' ? Object.keys(parts).filter((k) => (k === 'sq') === (MODEL === 'E147') || !['sq', 'hs'].includes(k)) : [which];
   let failed = 0;
   for (const k of run) {

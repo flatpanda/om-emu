@@ -1142,6 +1142,15 @@ if (take("the movie's 96 kHz 24-bit audio input")) {
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
+// the sound input's tone on the level meters at the dial's Movie on E143 (test_moviedial.mjs movieSoundSession;
+// docs/hle-gaps/4.5.md 4.5.6): two levels, each channel alone, off, 16 and 24 bits, and the session's log replayed
+if (take("the movie's sound input")) {
+  const { movieSoundSession } = await import('../test/test_moviedial.mjs');
+  const r = await movieSoundSession();
+  console.log(`the movie's sound input: a tone on the level meters, its log replayed ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // REC at the still / movie switch's S&Q on E147's default (test_moviedial.mjs movieSqSession; docs/hle-gaps/4.3.md
 // 4.3.64), in a process of its own: refused with the creative dial off its centre; at the centre the sets 60 / 30,
 // 15 / 30 and 120 / 60 counted at the recorded rate and stopped, the time left with them, then the standard movie; the control no-movframes

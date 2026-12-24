@@ -146,6 +146,10 @@
     <label><span>Shutter</span><select id="sc-sh"></select><output></output></label>
     <label><span>ISO</span><select id="sc-iso"></select><output></output></label>
     <label><span>Compensation</span><input id="sc-comp" type="range" min="-3" max="3" step="0.3" value="0"><output></output></label>
+    <h4>Sound input</h4>
+    <label><span>Tone</span><select id="sn-tone"><option value="">off (silence)</option><option value="100">100 Hz</option><option value="440">440 Hz</option><option value="1000">1 kHz</option><option value="4000">4 kHz</option><option value="10000">10 kHz</option></select><output></output></label>
+    <label><span>Level left</span><input id="sn-left" type="range" min="-61" max="0" step="1" value="-20"><output></output></label>
+    <label><span>Level right</span><input id="sn-right" type="range" min="-61" max="0" step="1" value="-20"><output></output></label>
     <h4>Layers (back to front)</h4>
     <div id="sc-layers" style="display:contents"></div>
   </div>
@@ -153,6 +157,9 @@
   <p class="note">Your picture: choose a file above or drop it on this panel. The page decodes it and hands the pixels to the player on this computer; a saved session has only
   its size and digests. It stands 3 m away and fills the frame at the focal length the lens has when you choose it, so zoom, focus,
   exposure and noise act on it. Pictures over 1600 pixels a side are scaled down. It has no subjects for subject detection.</p>
+  <p class="note">Sound input: a tone in place of the microphones (S-SOUNDIN), which the audio port records while the
+  camera has its sound input open (Movie); the camera's level meters show it. The level is that of the recorded samples: the
+  camera's own sound level setting does not change it here (A-SOUNDIN-1).</p>
   <p class="note">Subject detection: the scene's subjects are its patterns' (the moving scene's rider and the race
   scene's two motorcycles stand for motorsport subjects, the motorcycles' helmets for their parts); the scene takes no
   subjects of its own at run time. The camera's own setting chooses the kind (id 1682, 1

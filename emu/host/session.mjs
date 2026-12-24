@@ -78,6 +78,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { UsageError, intValue } from '../checks/lib/args.mjs';
+import { soundSource } from '../src/lab/soundin.mjs';
 
 export const PRESS_MS = 150, HOLD_MS = 2000, SETTLE_MS = 600, DIAL_MAX = 8, READ_MAX = 0x10000;
 export const DRAG_MS = 300;             // touch:X,Y-X2,Y2's time on the panel, a move each WAIT_SLICE_MS of it
@@ -146,7 +147,7 @@ const PLAY_TOKEN = /^(?:(?:WAIT|WAIT_UNTIL|EV|SET|CLOCK|GET|XCALL|WINDOWS):\S+|O
 // play's tokens that are harness inputs, not the camera's (the summary lists them): a GUI event posted, a setting
 // set through its native setter, the clock set, a native call of the lab's
 const HARNESS_TOKEN = /^(?:EV:|SET:|CLOCK:|XCALL:|OPEN$|CLOSE$)/;
-const RESERVED = ['wait', 'hold', 'tilt', 'touch', 'scene', 'usb', 'hdmi', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'exif', 'expect', 'core', 'trace', 'break', 'resume'];
+const RESERVED = ['wait', 'hold', 'tilt', 'touch', 'scene', 'sound', 'usb', 'hdmi', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'exif', 'expect', 'core', 'trace', 'break', 'resume'];
 // a setting as a token gives it: an id (decimal or 0x) or a name of the firmware's own (MODE_MOVIE), resolved per body
 // by openSession (src/fw/setnames.mjs; the names read from the user's firmware, host/setnames.mjs)
 const SETTING = '(?:\\d+|0x[0-9a-fA-F]+|[A-Z][A-Z0-9_]*)';
@@ -216,6 +217,27 @@ function sceneChange(t, text) {
   return change;
 }
 
+// A sound: token's fields as the input's source (src/lab/soundin.mjs, which checks the ranges): V, or L/R for the
+// left and the right channel; a level 'off' is a silent channel
+const SOUND_FORMS = 'sound:off or sound:tone=HZ[/HZ][,level=DB[/DB]] (dB of full scale, off for a silent channel; L/R: left and right)';
+function soundOf(t, text) {
+  if (text === 'off') return null;
+  const source = {}, bad = (why) => new TokenError(`${t}: ${why}: ${SOUND_FORMS}`);
+  for (const kv of text.split(',')) {
+    const m = /^(tone|level)=([^=/]+)(?:\/([^=/]+))?$/.exec(kv);
+    if (!m) throw bad(`${JSON.stringify(kv)} is not tone= or level=`);
+    if (Object.hasOwn(source, m[1])) throw bad(`${m[1]}= given twice`);
+    const value = (v) => {
+      if (m[1] === 'level' && v === 'off') return null;
+      if (!new RegExp(`^${NUM}$`).test(v)) throw bad(`${m[1]} ${JSON.stringify(v)} is not a number`);
+      return Number(v);
+    };
+    source[m[1]] = m[3] === undefined ? value(m[2]) : [value(m[2]), value(m[3])];
+  }
+  try { soundSource(source); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${t}: ${e.message}`); throw e; }
+  return source;
+}
+
 // One token -> its step: {text, kind, ...}. TokenError for a token the grammar does not have.
 export function parseToken(t) {
   if (typeof t !== 'string' || !t) throw new TokenError(`a token is a non-empty string, not ${JSON.stringify(t)}`);
@@ -241,6 +263,8 @@ export function parseToken(t) {
   if (/^touch(?::|$)/.test(t)) throw new TokenError(`${t}: touch:X,Y[:MS], touch:X,Y-X2,Y2[:MS] or touch:down|move|up:X,Y (pixels of the TFT panel)`);
   if ((m = /^scene:(.+)$/.exec(t))) return step('scene', { change: sceneChange(t, m[1]) });
   if (/^scene(?::|$)/.test(t)) throw new TokenError(`${t}: ${SCENE_FORMS}`);
+  if ((m = /^sound:(.+)$/.exec(t))) return step('sound', { source: soundOf(t, m[1]) });
+  if (/^sound(?::|$)/.test(t)) throw new TokenError(`${t}: ${SOUND_FORMS}`);
   if ((m = /^(usb|hdmi):(plug|unplug)$/.exec(t))) return step('cable', { port: m[1], action: m[2] });
   if ((m = /^(usb|hdmi)(?::|$)/.exec(t))) throw new TokenError(`${t}: ${m[1]}:plug or ${m[1]}:unplug`);
   if ((m = /^restart(?::card=(.+))?$/.exec(t))) return step('restart', { card: m[1] ?? null });
@@ -322,7 +346,7 @@ export function parseToken(t) {
     return step('dial', { id: m[1], detents: n });
   }
   if (new RegExp(`^${ID}$`).test(t)) return step('press', { id: t });
-  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], usb:plug|unplug, hdmi:plug|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, card-put:DOS=LOCAL, card-photo:LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
+  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], sound:off|tone=HZ[,level=DB], usb:plug|unplug, hdmi:plug|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, card-put:DOS=LOCAL, card-photo:LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
 }
 // A call:@FILE token's request: the file's text (name: the file, for the refusals) as a JSON object of the call op's
 // fields (CALL_FILE_KEYS; src/debug/call.mjs checks their values), else TokenError
@@ -387,6 +411,7 @@ export function stepInputs(st, settle = SETTLE_MS) {
     }
     case 'scene': return [{ type: 'scene', change: st.change }];
     case 'card-put': return [{ type: 'cardput', files: st.files, ...(st.photo ? {} : { replace: true }) }];   // (files: openSession's putFile)
+    case 'sound': return [{ type: 'sound', source: st.source }];
     case 'cable': return [{ type: st.port, action: st.action }];       // the player's step waits its own lab time
     case 'read': return [{ type: 'debug', op: 'read', addr: st.addr, size: st.len }];
     case 'setting': return [{ type: 'debug', op: 'setting', setting: st.id ?? st.setting }];
@@ -1009,12 +1034,13 @@ export async function openSession(o = {}) {
     }
     return pl.app_blocked();
   };
-  // what the lab holds after a touch:, scene:, usb:, hdmi: or card: step, read from the lab's own records (no lab time):
-  // the gestures HFW's touch callback took since the step began, the scene, the cable, the slot
+  // what the lab holds after a touch:, scene:, sound:, usb:, hdmi: or card: step, read from the lab's own records (no
+  // lab time): the gestures HFW's touch callback took since the step began, the scene, the sound, the cable, the slot
   const inputState = (st, t0) => {
     const s = pl.session;
     if (st.kind === 'touch') return { gestures: s.lab.gestures.filter((g) => g.lab_ns >= t0).map(({ name, x, y }) => ({ name, x, y })) };
     if (st.kind === 'scene') return { scene: { liveview: !!s.scene?.liveview, preset: s.scene?.preset ?? null, ...(s.scene?.layers[0]?.photo ? { photo: s.scene.layers[0].photo } : {}) } };
+    if (st.kind === 'sound') return { sound: s.sound_in?.report().source ?? null };
     if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out' } : s.hdmi_status() };
     if (st.kind === 'card-put') return { slot: { slot: 1, present: !!s.storage?.card.present } };
     if (st.kind === 'card') return { slot: { slot: st.slot, present: !!s.storage?.card_of(st.slot - 1)?.present } };

@@ -873,6 +873,7 @@ export function createPlayerUI(host) {
     else eb.innerHTML = '';
     if (s.dropped && Object.keys(s.dropped).length) $('s-last').title = 'dropped: ' + JSON.stringify(s.dropped);
     showScene(s.scene, s.lens_mount ?? null);
+    soundSync(s);
     showSubject(s);
     showPorts(s);
     showStandIns(s);
@@ -1006,6 +1007,28 @@ export function createPlayerUI(host) {
     const upd = (now) => { out.textContent = el.value; sceneSend({ af_point: [Number($('sc-afx').value), Number($('sc-afy').value)] }, now); };
     el.addEventListener('input', () => upd(false)); el.addEventListener('change', () => upd(true));
     out.textContent = el.value;
+  }
+  // the sound input (S-SOUNDIN): a tone and its level on each channel; the slider's lowest step is a silent channel. A
+  // level alone, with the tone off, sends nothing
+  const soundDb = (v) => (Number(v) < -60 ? null : Number(v)), soundText = (db) => (db === null ? 'off' : `${db} dB`);
+  const soundSend = () => send({ type: 'sound', source: $('sn-tone').value === '' ? null : { tone: Number($('sn-tone').value), level: [soundDb($('sn-left').value), soundDb($('sn-right').value)] } });
+  $('sn-tone').addEventListener('change', soundSend);
+  for (const id of ['sn-left', 'sn-right']) {
+    const el = $(id), out = el.parentElement.querySelector('output'), show = () => { out.textContent = soundText(soundDb(el.value)); };
+    el.addEventListener('input', show);
+    el.addEventListener('change', () => { show(); if ($('sn-tone').value !== '') soundSend(); });
+    show();
+  }
+  // the controls follow the source the server reports when that changes (another page, a new session: silent), and are off
+  // in a session without the audio hardware. A tone the menu does not have shows as none chosen
+  let soundKey = 'null';
+  function soundSync(s) {
+    for (const id of ['sn-tone', 'sn-left', 'sn-right']) $(id).disabled = !s.audio;
+    const src = s.audio?.sound_in?.source ?? null, key = JSON.stringify(src);
+    if (key === soundKey) return;
+    soundKey = key;
+    $('sn-tone').value = src ? String(src.tone[0]) : '';
+    if (src) [['sn-left', 0], ['sn-right', 1]].forEach(([id, ch]) => { $(id).value = String(src.level[ch] ?? -61); $(id).parentElement.querySelector('output').textContent = soundText(src.level[ch]); });
   }
   let sceneLayersKey = '';
   function sceneLayers(layers) {

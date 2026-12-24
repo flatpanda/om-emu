@@ -29,7 +29,8 @@
 // touch:X,Y[:MS] (a tap, or a press held MS, at a pixel of the TFT panel), touch:X,Y-X2,Y2[:MS] (a drag),
 // touch:down:X,Y, touch:move:X,Y, touch:up:X,Y (one sample), scene:on, scene:off (S-SCENE's live view) and
 // scene:KEY=VALUE[,KEY=VALUE] (the scene before the lens, preset=moving, ev=3, shutter_s=1/125, af_point=X/Y,
-// layer.0.speed=2, photo=FILE.jpg (a picture of your own, a baseline JPEG, as the scene), ...), usb:plug,
+// layer.0.speed=2, photo=FILE.jpg (a picture of your own, a baseline JPEG, as the scene), ...), sound:tone=HZ[,level=DB], sound:off (S-SOUNDIN, a tone at the sound input; L/R for the two
+// channels, level=off a silent one), usb:plug,
 // usb:unplug (the USB cable; with --usb host a host answers and the camera shows its USB select screen), hdmi:plug, hdmi:unplug (the HDMI cable, with --hdmi on),
 // switch:ID=V,
 // switch:ID+N or switch:ID-N (creative_dial, mode_dial, still_movie, lever, ...), power:off, restart[:card=FILE] (a new session in this process

@@ -203,6 +203,18 @@ export async function webkeysBrowser() {
     await tap('Space');
     is(await sent(), ['control resume'], 'Space again');
     await until((s) => s.idle !== 'off');
+    // the sound input's controls (S-SOUNDIN; docs/hle-gaps/4.5.md 4.5.6): the tone, then a level, then off; with the tone
+    // off a level alone sends nothing
+    const soundSet = (id, v) => p.ev(`(() => { const el = document.getElementById('${id}'); el.value = '${v}'; el.dispatchEvent(new Event('change')); return 0; })()`);
+    const sources = async () => { await sleep(400); return p.ev('SENT.splice(0).map((x) => (x.type === \'sound\' ? x.source : x))'); };
+    await sources(); await soundSet('sn-left', -12);
+    is(await sources(), [], 'a sound level with the tone off');
+    await soundSet('sn-tone', 1000); await soundSet('sn-right', -61);
+    is(await sources(), [{ tone: 1000, level: [-12, -20] }, { tone: 1000, level: [-12, null] }], 'the tone, then the right channel silent');
+    const snd = await until((s) => s.audio?.sound_in?.source?.level[1] === null, 20000);
+    ok(J(snd.audio?.sound_in?.source) === J({ tone: [1000, 1000], level: [-12, null] }) && snd.stand_ins.includes('S-SOUNDIN'), `the session has it: ${J(snd.audio?.sound_in)}`);
+    await soundSet('sn-tone', '');
+    is(await sources(), [null], 'the tone off');
     await p.ev(`document.getElementById('scene').open = false; document.querySelector('#scene summary').focus(); 0`);
     await tap('Enter');
     ok(await p.ev(`document.getElementById('scene').open`) && !(await sent()).length, 'Enter on the Scene summary opens it and sends nothing');

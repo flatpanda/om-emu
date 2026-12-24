@@ -77,8 +77,10 @@
 // records into RX slot A, then slot B, and so on, each armed slot in turn, for len / (rate x frame bytes) seconds of
 // lab time; at the slot's end its bytes are written to memory, its done bit (0 / 1) is set (one interrupt per slot)
 // and the other slot, if armed, starts at once. The lab has no microphone: the bytes are digital silence, zeros
-// (A-AUDIO-2; signed samples, I as TX's). A slot ending with the other not armed is an overrun: the port stops
-// recording (counted; no status bit is set: which the hardware sets is ?, the ISR only logs bits 2 and 3). Clearing RX
+// (A-AUDIO-2; signed samples, I as TX's), or what the source the lab gives the port (.sound, S-SOUNDIN,
+// src/lab/soundin.mjs; off by default) fills the slot with, in the format's samples from the slot's lab start time
+// on. A slot ending with the other not armed is an overrun: the port stops recording (counted; no status bit is set:
+// which the hardware sets is ?, the ISR only logs bits 2 and 3). Clearing RX
 // run (the ISR's stop, at a done interrupt with RX enable cleared) ends the slot being recorded at once, nothing written
 // and no interrupt (I: the driver's stop callback follows at once and the slots are not read after it). The format is
 // the RX configuration's: the driver copies one of two templates by its format record (0x50aab1eb: the RX words from
@@ -137,6 +139,7 @@ export class AudioPort {
     this.rxNext = 0;                 // the RX slot the port records next
     this.rxFormat = null;
     this.rxTap = null;               // (t0, at, bytes, format) for each finished RX slot, or null (S-MOVFILE)
+    this.sound = null;               // what RX records: null (silence) or a source, fill(bytes, t0_ns, format)
     this.rxStats = { starts: 0, slots: 0, bytes: 0, overruns: 0, late: 0, irqs: 0, stops: 0 };
     this.armed = [null, null];       // per slot: {addr, len} latched at its arm
     this.playing = null;             // the slot playing: {slot, t0, end, bytes}
@@ -328,9 +331,14 @@ export class AudioPort {
     this.recording = { slot: s, t0: t, end: t + Math.round(a.len / frame * 1e9 / this.rxFormat.rate), addr: a.addr, len: a.len };
     this.rxNext = 1 - s;
   }
-  // what the port heard in a slot {t0, end, len}: silence (A-AUDIO-2)
-  rxBytes(r) { return new Uint8Array(r.len); }
-  // the clock: the RX slot being recorded ends at `at`: its bytes (A-AUDIO-2) to memory, its done bit set
+  // what the port heard in a slot {t0, end, len}: silence (A-AUDIO-2), or the source's
+  rxBytes(r) {
+    const bytes = new Uint8Array(r.len);
+    this.sound?.fill(bytes, r.t0, this.rxFormat);
+    return bytes;
+  }
+  // the clock: the RX slot being recorded ends at `at`: its bytes (A-AUDIO-2, or the source's) to memory,
+  // its done bit set
   rxSlotEnd(at) {
     const r = this.recording, bytes = this.rxBytes(r);
     this.bus.write(r.addr, bytes);

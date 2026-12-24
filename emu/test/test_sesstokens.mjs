@@ -40,6 +40,8 @@ export function sessTokenUnits() {
     ['scene:preset=moving,liveview=1,ev=-2.5', [{ type: 'scene', change: { preset: 'moving', liveview: true, ev: -2.5 } }]],
     ['scene:zoom_drive=-1', [{ type: 'scene', change: { zoom_drive: -1 } }]],
     ['scene:shutter_s=1/125,af_point=0.25/0.5', [{ type: 'scene', change: { shutter_s: 1 / 125, af_point: [0.25, 0.5] } }]],
+    ['sound:off', [{ type: 'sound', source: null }]], ['sound:tone=1000,level=-12', [{ type: 'sound', source: { tone: 1000, level: -12 } }]],
+    ['sound:tone=440/1000,level=-6.5/off', [{ type: 'sound', source: { tone: [440, 1000], level: [-6.5, null] } }]], ['sound:level=-30', [{ type: 'sound', source: { level: -30 } }]],
     ['scene:layer.1.depth_m=3,layer.1.speed=-2', [{ type: 'scene', change: { layer: { index: 1, depth_m: 3, speed: -2 } } }]],
     ['usb:plug', [{ type: 'usb', action: 'plug' }]], ['usb:unplug', [{ type: 'usb', action: 'unplug' }]],
     ['hdmi:plug', [{ type: 'hdmi', action: 'plug' }]], ['hdmi:unplug', [{ type: 'hdmi', action: 'unplug' }]],
@@ -49,6 +51,7 @@ export function sessTokenUnits() {
   ok(moved === DRAG_MS && drag.filter((x) => x.action === 'move').length === DRAG_MS / WAIT_SLICE_MS, `a drag takes ${DRAG_MS} ms by default, a move each ${WAIT_SLICE_MS}: ${moved} ms, ${J(drag)}`);
   ok(J(parseToken('shot:hdmi:h.png')) === '{"text":"shot:hdmi:h.png","kind":"shot","file":"h.png","hdmi":true}' && !('hdmi' in parseToken('shot:h.png')), 'shot:hdmi:FILE is the output\'s picture, shot:FILE the shown display\'s');
   for (const [x, re] of [['touch', /touch:X,Y/], ['touch:5', /touch:X,Y/], ['touch:-1,5', /touch:X,Y/], ['touch:down:1,2:50', /touch:X,Y/], ['touch:1.5,2', /touch:X,Y/],
+    ['sound', /sound:off/], ['sound:on', /is not tone= or level=/], ['sound:tone=off', /tone "off" is not a number/], ['sound:tone=1,level=-3', /20\.\.20000 Hz/], ['sound:level=3', /-96\.\.0 dB/], ['sound:tone=440,tone=441', /given twice/],
     ['scene', /scene:on/], ['scene:moving', /is not KEY=VALUE/], ['scene:liveview=2', /not 1 or 0/], ['scene:ev=1,ev=2', /given twice/], ['scene:af_point=1', /not X\/Y/], ['scene:layer=1', /KEY=VALUE/],
     ['scene:layer.0.speed=1,layer.1.speed=1', /in one token/], ['usb:in', /usb:plug or usb:unplug/], ['usb', /usb:plug/], ['hdmi:on', /hdmi:plug or hdmi:unplug/],
     ['card:in:2:size=x', /card:in:2:size=GIB/], ['card:in:size=8', /card:in:2:size=GIB/], ['card:out:2:size=8', /card:in:2:size=GIB/]]) {

@@ -192,14 +192,14 @@ session at `f2b326b` it read 0 at open and after S2 (X), as the lab runs no load
 loader leaves it (`emu/FIDELITY-NOTES.md` 7.17): it reads `0x3ff` at open with no write, stock and under v0.29 (X).
 
 The phase mask beside it, `0xa32de58c` (`FACTS.E147.boot.stage`), has three references: the wait `0x50024e1b` and the
-per-section step's `or` at `0x5002503e..0x50025046` (X, the same scan). Bit n - 1 is set by section n's step after
-its static constructors; CPU 0 runs the steps of every section but 8, whose step CPU 1 runs, and the steps of 9 and 10
-are posted only after stage 8's bit (D, `docs/hle-gaps/4.6.md` 4.6.4). S-BOOTSTAGE sets the bits of sections 1 to 7, whose
+per-section step's `or` at `0x5002503e..0x50025046` (X, the same scan). Bit n - 1 is set by section n's step after its
+static constructors; CPU 0 runs the steps of every section but 8, whose step CPU 1 runs, and the steps of 9 and 10 are
+posted only after stage 8's bit (D, `docs/hle-gaps/4.6.md` 4.6.4). S-BOOTSTAGE sets the bits of sections 1 to 7, whose
 constructors the lab runs (or which have none), and the word reads `0x7f` at open (X, 2026-11-14; it read 1, bit 0
-alone, before). Their gate does not test it; only the card-load worker of v0.25..v0.27 waited for bits `0x2e9` (D,
-their source), which include bits 7 and 9. Of those releases the patch audit lists a task in patched bytes for v0.26.2
-and v0.27 only (X, the regression run of 4.2), and there the worker never gets past that wait: setting bits 7 and 9
-would need CPU 1 to run section 8's six constructors.
+alone, before; `0x3ff` since 2026-12-23, CPU 1 native). Their gate does not test it; only the card-load worker of
+v0.25..v0.27 waited for bits `0x2e9` (D, their source), which include bits 7 and 9. Of those releases the patch audit
+lists a task in patched bytes for v0.26.2 and v0.27 only (X, the regression run of 4.2), and there the worker gets past
+that wait since 2026-12-23, when CPU 1 went native on E147 (`docs/hle-gaps/4.6.md` 4.6.27).
 
 ### 2.3 The media word and its setter
 
@@ -465,8 +465,9 @@ The third round (base `a68dca3`, 2026-11-14) adds:
   boot mounts nothing and the shooting screen shows "No Card"; a restart keeps the slot as the last session left it.
   S-MEDIA and S-CARD write the first slot's media word as the firmware does (2.3), so v0.29.1's films with no card need
   no poke (4.2; `docs/hle-gaps/4.8.md` 4.8.3, `emu/test/test_nocard.mjs`).
-- **The boot-stage bits** (S-BOOTSTAGE, `emu/FIDELITY-NOTES.md` 7.19): bits 0 to 6, the sections whose static
-  constructors the lab runs or which have none (2.2). Their v0.26.2 / v0.27 worker still waits, for bits 7 and 9.
+- **The boot-stage bits** (`emu/FIDELITY-NOTES.md` 7.19): bits 0 to 6 by S-BOOTSTAGE, the sections whose static
+  constructors the lab runs or which have none (2.2), bits 7 to 9 by the firmware's own steps with CPU 1 native, so that
+  their v0.26.2 / v0.27 worker runs (4.2).
 - **The camera's pipeline constructor for a still** (`docs/hle-gaps/4.3.md` 4.3.12): S-RECREQ's packet carries the
   requester's still Command 16 and S-EXIFPRM writes the picture mode as TAKE's fill does, so on E147 at COLOR, MONO and
   ART the image library's create takes the constructor `0x504966f7` and the second step's stub `0x50496710`, after
@@ -578,21 +579,20 @@ pin is reported as unpinned and the others still run. The flow: the release's ca
 pinned patch audit; the copied mask; their state word 0 at 4.5 s and set after S1; the Picture Mode page; from v0.24.1
 the names of FILM 1, 2 and 20 as their string getter gives them for the list's title ids (`0x7f10` + j, their source),
 right five times to FILM 2 and OK; S2 and the picture's ImageDescription and photo code prefix (`FILM 2 Gold 200`,
-`Caduceus FILM 2 Gold 200 om3.1.` from v0.27; the films of v0.29 and v0.29.1 give `Portra 160`); the page's title by
-the same getter (id 203, which their code answers with the selected film's name); the card's `OM3MOD` files (v0.24.1 to
+`Caduceus FILM 2 Gold 200 om3.1.` from v0.27; the films of v0.29 and v0.29.1 give `Portra 160`); the page's title by the
+same getter (id 203, which their code answers with the selected film's name); the card's `OM3MOD` files (v0.24.1 to
 v0.28 write `EDITS.BIN`, `BUNDLES.BIN` and `.NEW` copies, v0.29 on nothing); `power:off`, a restart (from v0.29 on a
 blank card), S1, S2 and the title again: the film kept; for v0.29-beta, v0.29 and v0.29.1 the no-card part below. Frames
-are not pinned. Measured (X, 2026-11-13, on `d38ceff`): all 19 folders from v0.16 to v0.29.1 as pinned, 24 to 35 s
-each, 3 min 20 s with three at once; again on `ea57fac` (2026-11-14, the waits sliced), 35 to 50 s each, 6 min 31 s
-with two at once on a machine other jobs loaded. That round moved two pins: the no-card part of the three releases
-(below), and the notes of v0.26.2 and v0.27, whose outcome did not change. The pins' controls are
-in the test: v0.29 with section 6's end word put back to stock stops at the open naming section 6 (651 ranges in the
-audit's `unloaded`), and a pin with one digest character changed fails; with S-SECLOADED left out of the lab the flows
-of v0.16, v0.25, v0.29 and v0.29.1 fail (X, by hand). What it cannot show, pinned as such: v0.16 to v0.22 keep their
-looks on the colour wheel's page, whose plane the lab does not compose; v0.26.2's and v0.27's load at power-on never
-runs, as their worker (H-PATCHTASK) waits for boot-stage bits `0x2e9` at `0xa32de58c`, of which S-BOOTSTAGE sets the
-bits of sections 1 to 7 and not bits 7 and 9, which follow section 8's step on CPU 1 (2.2; D, their source; X: the
-state word is still 0 after 4.5 s), so the half press loads the films.
+are not pinned. Measured (X, 2026-11-13, on `d38ceff`): all 19 folders from v0.16 to v0.29.1 as pinned, 24 to 35 s each,
+3 min 20 s with three at once; again on `ea57fac` (2026-11-14, the waits sliced), 35 to 50 s each, 6 min 31 s with two
+at once on a machine other jobs loaded. That round moved two pins: the no-card part of the three releases (below), and
+the notes of v0.26.2 and v0.27, whose outcome did not change. The pins' controls are in the test: v0.29 with section 6's
+end word put back to stock stops at the open naming section 6 (651 ranges in the audit's `unloaded`), and a pin with one
+digest character changed fails; with S-SECLOADED left out of the lab the flows of v0.16, v0.25, v0.29 and v0.29.1 fail
+(X, by hand). What it cannot show, pinned as such: v0.16 to v0.22 keep their looks on the colour wheel's page, whose
+plane the lab does not compose. v0.26.2's and v0.27's load at power-on (their worker, H-PATCHTASK, waits for boot-stage
+bits `0x2e9` at `0xa32de58c`, 2.2) runs since 2026-12-23 (X: the state word is set 4.5 s after the open, before the half
+press; it was 0 before CPU 1 went native on E147).
 
 **Below the pixels, per release** (4.6; each reads `$C/releases/$OM_CADUCEUS_RELEASE`, `v0.29` by default, and runs
 about 20 to 30 s):
@@ -663,9 +663,10 @@ Their main driver (`tools/emulator/session_ed1.mjs`, D) against `bin/session.mjs
   stages and kinds do not run (S-JPEGENC), nor do TAKE's shot-record fill and takepic, of which S-EXIFPRM stands in for
   the exposure copy (`docs/hle-gaps/4.3.md` 4.3.12, 4.3.13; X, pinned per body in `emu/test/test_storage.mjs`). The stages
   their hooks sit in are reached only by calls, on a job the test writes (4.6).
-- **A film with Grain at S2**: their work-list hook asks the stock texture builder, whose build is a request to the
-  pipeline unit, and the lab has no model of the page it writes: the session stops there (4.6, X). So such a film is
-  checked by calls, not by a shot.
+- **A film with Grain at S2**: their work-list hook asks the stock texture builder, whose build S-PIPETEX stands in for
+  since 2026-12-13 (`docs/hle-gaps/4.3.md` 4.3.49): with the whole NAND from the `.BIN` S2 writes the film's picture
+  (`emu/test/test_stillsetup.mjs --caduceus`), whose pixels are the lab's, without the grain. The NAND extract holds the
+  texture's source since 2026-12-23 (`docs/hle-gaps/4.8.md` 4.8.43); their film was not run on it.
 - **The bus window inside a call**: a buffer that the window maps (where the camera keeps its images) is not reached
   by a call: the mapper's own flush and the window's second register stop it (4.6); a buffer in the window's present
   segment is reached since the lab's DRAM is 512 MiB (2026-11-23, X in `test_lookcode.mjs`).
@@ -686,8 +687,6 @@ Their main driver (`tools/emulator/session_ed1.mjs`, D) against `bin/session.mjs
   one their pictures use.
 - **The second slot's media word** where no media manager runs (camapp 1): S-MEDIA and S-CARD write the first slot's
   only (`docs/hle-gaps/4.8.md` 4.8.3). The OM-3 has one slot.
-- **Their power-on film load (v0.26.2, v0.27)**: its worker waits for boot-stage bits 7 and 9, which need CPU 1 to run
-  section 8's constructors (2.2, 4.2); the half press loads the films instead.
 - **Some of E147's keys**: OK on their custom Picture Mode row, which the camera takes as another event than the lab
   (their test 12; section 6), the ISO key and the other Fn-type keys (not wired on E147), and what tells the still /
   movie switch's two movie positions apart (`docs/hle-gaps/4.1.md` 4.1.13).
@@ -827,31 +826,30 @@ glow (the Soft Focus job flags and the blend weight) is not checked.
 shows only "off", and the films used here are the release's with those bytes set by the test, a `LOOKS.BIN` their
 format defines (the CRC recomputed), put on the card as any other.
 
-*What their set-up code does at S2* (`emu/test/test_stillsetup.mjs --caduceus`, 15 checks on v0.29 and v0.29.1;
-traces and one breakpoint through `host/session.mjs`; the same seen with `trace:`, `trace:mem:`, `break:` and `read:`
-through `bin/session.mjs` on both releases, by hand). With the shipped FILM 3 (no Grain) the S2 press runs their
-work-list hook's site `0x50497d71` once, the `.hook_su` site and the stock set-up `0x504987bb` once each, their set-up
-entry (the code block's +112, the block's address read from their heap block) once, called from their stub after the
-stock set-up returns, and the stock texture builder `0x504ac901` and attach `0x5049b0af` never. A watch on job+8324
-over the press sees three accesses (by hand): a stock store of 0 (`0x50492868`, among the job's other fields), one
-read by their code (0) and one by the stock clean-up `0x50498cb9` (at `0x50498cc1`). So **without Grain their set-up
-code writes nothing into the job**; the one stock function it calls is the settings getter, for the effective COLOR
-profile (D, their `xb_slot`). With FILM 3's Grain set to Med the press stops at a breakpoint on the builder: reached
-from their code block, after the work-list site and before the set-up, with a0 the still's resource manager (the
-word at S+10280) and the 6-byte key `00 10 00 01 00 00`, which is the block the stock set-up makes for Grainy Film at
-`0x504989a6` (the still parameters' u16 at +40 and byte at +44, the stock helper `0x504967db`'s answer, the byte at
-+55, 0; D on both sides; their code calls the helper itself, X); the job's key is 11 and job+8324 still 0. This
-agrees with their `xblock.s` (`xb_wl`, `xb_tex`, `xb_su`): since their ft8b the texture is asked for when the work
-list is built, and the set-up's entry only marks a texture made earlier. Two places of their `research/NOTES.md`
-differ from it and from the stock code: the ft1 paragraph, which has the set-up make the texture, describes the
-earlier build; and "Grainy Film's grain path" gives the builder a 7-byte block with the byte at (20,sp), which is the
-block of the three other builders the set-up calls (at `0x5049883a`, `0x5049889c` and `0x50498916`), where the block
-made at `0x504989a6` has 6 bytes and no such byte (D), as their `xb_tex` makes it. Let go, the builder does not come
-back in the lab: nothing is cached, so it builds (`0x504ae099`, the place their notes leave open), and the build is a
-kind-3 request with stage `0xf002` to the pipeline unit, which stops the session at the page that takes the stages'
-output block (`om1.imgpipe UNKNOWN write 0x9c201014`, at `0x50482e5c`; `docs/hle-gaps/4.3.md` 4.3.12). So in the lab **a
-film with Grain does not finish S2**, at any level (X, Low and Med), the test pins that as the lab's limit, and the
-store of the texture at job+8324 is not reached.
+*What their set-up code does at S2* (`emu/test/test_stillsetup.mjs --caduceus`, 15 checks on v0.29 and v0.29.1; traces
+and one breakpoint through `host/session.mjs`; the same seen with `trace:`, `trace:mem:`, `break:` and `read:` through
+`bin/session.mjs` on both releases, by hand). With the shipped FILM 3 (no Grain) the S2 press runs their work-list
+hook's site `0x50497d71` once, the `.hook_su` site and the stock set-up `0x504987bb` once each, their set-up entry (the
+code block's +112, the block's address read from their heap block) once, called from their stub after the stock set-up
+returns, and the stock texture builder `0x504ac901` and attach `0x5049b0af` never. A watch on job+8324 over the press
+sees three accesses (by hand): a stock store of 0 (`0x50492868`, among the job's other fields), one read by their code
+(0) and one by the stock clean-up `0x50498cb9` (at `0x50498cc1`). So **without Grain their set-up code writes nothing
+into the job**; the one stock function it calls is the settings getter, for the effective COLOR profile (D, their
+`xb_slot`). With FILM 3's Grain set to Med the press stops at a breakpoint on the builder: reached from their code
+block, after the work-list site and before the set-up, with a0 the still's resource manager (the word at S+10280) and
+the 6-byte key `00 10 00 01 00 00`, which is the block the stock set-up makes for Grainy Film at `0x504989a6` (the still
+parameters' u16 at +40 and byte at +44, the stock helper `0x504967db`'s answer, the byte at +55, 0; D on both sides;
+their code calls the helper itself, X); the job's key is 11 and job+8324 still 0. This agrees with their `xblock.s`
+(`xb_wl`, `xb_tex`, `xb_su`): since their ft8b the texture is asked for when the work list is built, and the set-up's
+entry only marks a texture made earlier. Two places of their `research/NOTES.md` differ from it and from the stock code:
+the ft1 paragraph, which has the set-up make the texture, describes the earlier build; and "Grainy Film's grain path"
+gives the builder a 7-byte block with the byte at (20,sp), which is the block of the three other builders the set-up
+calls (at `0x5049883a`, `0x5049889c` and `0x50498916`), where the block made at `0x504989a6` has 6 bytes and no such
+byte (D), as their `xb_tex` makes it. Let go, nothing is cached, so the builder builds (`0x504ae099`, the place their
+notes leave open): a kind-3 request with stage `0xf002` to the pipeline unit. On 2026-11-14 this stopped the session at
+the page that takes the stages' output block (`om1.imgpipe UNKNOWN write 0x9c201014`, at `0x50482e5c`;
+`docs/hle-gaps/4.3.md` 4.3.12); since 4.3.49 the build succeeds and S2 writes the film's picture where the session reads
+the whole NAND from the `.BIN` (X, Med).
 
 *The route at its sites, by calls* (`emu/test/test_lookcode.mjs`, with `OM_CADUCEUS`; 68 checks on v0.29 and v0.29.1,
 about 30 s). The job is written into each call's scratch from the stock code's reads (`docs/hle-gaps/4.3.md` 4.3.12, D):
@@ -1075,9 +1073,9 @@ and 6 (halation by a call, on a buffer in main DRAM) in the fourth (4.1, 4.6). W
 5. **The bus window inside a call**, for `hl_run`'s window branch: what the register `0x9810004c` is, and the mapper's
    flush listed once its caller is read (6). Size: days to a week, if the register's
    role can be read (I). Payoff: low until a film sets halation.
-6. **CPU 1 for section 8's constructors**: the six constructors and the step that sets stage 8's bit, run on a CPU 1
-   of the lab's (`docs/hle-gaps/4.6.md` 4.6, 4.6.4), not by setting the bits. Size: weeks (I: the lab runs no CPU 1).
-   Payoff: v0.26.2's and v0.27's power-on load; S-STAGE9 and S-SECLOADED's bits 8 and 9 in the camera's order.
+6. **CPU 1 for section 8's constructors**: the six constructors and the step that sets stage 8's bit, run on a CPU 1 of
+   the lab's, not by setting the bits. **Done 2026-12-23** (`docs/hle-gaps/4.6.md` 4.6.27): v0.26.2's and v0.27's
+   power-on load runs (4.2).
 7. **The boot order of sections** on E147: copy sections as the loader does, at its point in the boot, so code that
    calls a later section early faults; sections 9 and 10 absent until stages 7 and 8 (2.2, `docs/hle-gaps/4.6.md` 4.6.4,
    FIDELITY 7.18). Size: weeks (it is CPU 2's boot job, and section 10's copy waits on 7). Payoff: the v0.20-t1 class of

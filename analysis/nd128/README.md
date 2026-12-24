@@ -70,14 +70,18 @@ coincidence. This is not a full control-flow proof over every handler and every 
   step 6 multiplies with `udf00 6,d2`; the UDF semantics were settled from firmware evidence when the instruction set
   was completed ([UDF spec](../../docs/om1-udf-spec.md)), before which it trapped. The check is
   `node emu/checks/check_nd128.mjs`, which needs the candidate's main code block in `artifacts/nd128/`.
+- E143's own update validation (`0x5103565f`, mode 2), run in the lab on the whole candidate, answers 0, and `0x3211` to
+  the same main block under the stock checksum or with one bit changed (X 2026-12-23, `emu/test/test_fwcheck.mjs`,
+  `analysis/oly-fw-analysis/README.md` 9).
 
-**Not yet confirmed:** whether the camera's updater accepts the modified firmware, and how a playback screen shows the
-stop value. The image composition does have its own ND64 limit: its frame list holds 64 frames on the OM-1 and 128 on
-the Mark II, so the candidate's 128 frames do not fit (the section "The ND info consumer behind 0x553f48" below; Live
-View and EXIF are there too). Other paths that read the original parameter directly, and the menus, may still see 6,
-which leaves a consistency problem. A passing checksum only shows the container is well formed locally; it does not show
-that the updater accepts the file or that the camera shoots normally. No camera write was done. The candidate carries a
-risk of bricking the camera and must not be treated as a finished image to flash until these questions are answered.
+**Not yet confirmed:** whether a camera installs and starts the modified firmware (its validation code accepts the file
+in the lab; the flash write and the boot are not run), and how a playback screen shows the stop value. The image
+composition does have its own ND64 limit: its frame list holds 64 frames on the OM-1 and 128 on the Mark II, so the
+candidate's 128 frames do not fit (the section "The ND info consumer behind 0x553f48" below; Live View and EXIF are
+there too). Other paths that read the original parameter directly, and the menus, may still see 6, which leaves a
+consistency problem. A passing validation shows that the file is well formed for the updater; it does not show that the
+install succeeds or that the camera starts or shoots normally. No camera write was done. The candidate carries a risk of
+bricking the camera and must not be treated as a finished image to flash until these questions are answered.
 
 ## The ND info consumer behind 0x553f48 (2026-12-22)
 

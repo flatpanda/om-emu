@@ -199,6 +199,7 @@ import { movieUnits } from '../test/test_playmovie.mjs';
 import { sessionUnits } from '../test/test_session.mjs';
 import { setnamesUnits } from '../test/test_setnames.mjs';
 import { mcpUnits } from '../test/test_mcp.mjs';
+import { walkUnits } from '../test/test_walk.mjs';
 import { traceUnits } from '../test/test_trace.mjs';
 import { toolsUnits } from '../test/test_tools.mjs';
 import { looksUnits } from '../test/test_looks.mjs';
@@ -422,6 +423,7 @@ if (runFacts) {
   const fa = factsTests();
   report(`firmware facts (${fa.models} unpacked main blocks)`, fa);
 }
+report('walks: kinds, signatures, the seeded choice, the shrinking, the table of known stops (host/walk.mjs, host/walkstops.mjs)', await walkUnits());
 report('MCP server: the protocol, the tools\' arguments, docs/mcp.md (bin/mcp.mjs)', await mcpUnits());
 const pu = purity();
 report('purity', { checks: pu.files, bad: pu.bad });

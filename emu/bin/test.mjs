@@ -2533,6 +2533,18 @@ if (take("the frames of a sequential and of an AE bracket (E143, E146, E147)")) 
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${c}: ${l.trim()}`)); bad += 1; }
   }
 }
+// silent Sequential (test_silentseq.mjs; docs/hle-gaps/4.6.md 4.6.29): one request for the series, a file a frame at
+// TAKE_PROXY's events, TAKE_MAIN back in Idle, PLAY and a single picture after; the control: no through frame shown
+if (take("silent Sequential (E143, E146, E147)")) {
+  const { casesOf } = await import('../test/test_silentseq.mjs');
+  const cases = ['E143', 'E146', 'E147'].flatMap((m) => casesOf(m).map((c) => [m, c]));
+  const runs = cases.map(([m, c]) => [`${m} ${c}`, spawnPool(process.execPath, [new URL('../test/test_silentseq.mjs', import.meta.url).pathname, '--case', c], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [c, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines.find((l) => /^silent Sequential, /.test(l)) ?? `silent Sequential, ${c}: FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${c}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // H-SERVSTART over 8 full shots under control camapp 3 (test_servmain.mjs; E143's default, E146 and E147 with camapp
 // 3): SERV_MAIN takes the AF module's four events of each shot, so the fifth and later shots record; its control (the
 // mutant no-servstart) stops at the send to the full queue 253: the fifth S1's, the fourth shot's last on E143's native

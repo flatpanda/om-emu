@@ -746,10 +746,10 @@ export class TakeProbe {
     if (this.still && task === 'TAKE_PROXY' && q === TAKE_EVENT.queue && w[1] === PROXY_SHOT_EVENT) return this.proxy_shot(h, r, q, w, via, from);
     // S-TAKEPIC at StlTake (the header's StlTake paragraph): TAKE_MAIN's reply to the take-picture request it took
     // (the request's reply queue and token), taken off; after the step the lab's picture, then this reply
-    // (a burst's: command 18's request without High Res Shot, no capture of its own; its pictures are S-UHSCAP's, so
-    // the reply goes as it is)
+    // (a burst's: command 18's request without High Res Shot: its pictures are recorded at TAKE_PROXY's events, so the
+    // reply goes as it is)
     const open = this.still && task === 'TAKE_MAIN' && n === 12 ? this.camapp.takepic_open(q, w[1]) : null;
-    if (open?.highres && !open.captured && !this.highres_mode()) this.camapp.takepic_held = null;
+    if (open?.highres && !this.highres_mode()) this.camapp.takepic_held = null;
     else if (open) {
       const words = [w[0] & 0xFFFF, w[1], w[2]];
       this.record({ task, queue: q, name: this.name(q), command: null, parameter: w[2], token: w[1], status: words[0], sync: false, from, via, answer: 'S-TAKEPIC: TAKE_MAIN\'s reply to the take-picture request, posted after the lab\'s picture' });
@@ -764,7 +764,7 @@ export class TakeProbe {
       this.record({ task, queue: q, name: this.name(q), command: reply ? null : w[2], parameter: w[3], token: w[1], status: reply ? w[0] & 0xFFFF : null, sync: via === NB.imd_send_return, from, via, answer: reply ? 'native: TAKE\'s reply to the requester' : 'native' });
       return prev(h, r);
     }
-    if (task === 'TAKE_MAIN' && this.camapp.takepic_held?.highres) this.pixshift_merge(q, w, from);   // (throws)
+    if (task === 'TAKE_MAIN' && this.highres_held()) this.pixshift_merge(q, w, from);   // (throws)
     if (q === QID.LENS_EXEC && this.camapp.slens() && this.s.opts.mutant !== 'no-lensexec') return this.lens_exec(h, r, task, w, via, from);   // S-LENS
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} sends to ${this.name(q)} (queue 0x${q.toString(16)}) [${w.map(h8).join(' ')}] from ${h8(from)} (via ${h8(via)}): not a queue the probe knows`);
     let answer = 'none: word 0 is 0, nothing waits';
@@ -1290,13 +1290,15 @@ export class TakeProbe {
     for (const b of bits) this.pending.push({ what: `S-STLCAP: the next still request 7's event 0x100 bit ${h8(b)}: ${h8(disasm(slot))}`, run: () => lab.calls(disasm(slot), { d0: 0, d1: b, a0: q }, undefined, undefined, LIMIT) });
     this.pending.push({ what: `S-STLCAP: the next still request 7's completion ${h8(disasm(cb))}(0, request)`, run: () => lab.calls(disasm(cb), { d0: 0, a0: q }, undefined, undefined, LIMIT) });
     this.next_caps.push({ q, t_ns: lab.lab_time() });
-    this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request 7 (HsContRdy, ${this.camapp.takepic_held?.highres ? 'High Res Shot\'s next frame' : `the series' next still ${h8(SERIES.next)}`}, type ${type})`, command: 7, parameter: q, token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer: `S-STLCAP: accepted (0), then its event 0x100 bits ${bits.map(h8).join(' and ')} and its completion after the step` });
+    this.record({ task: 'TAKE_MAIN', queue: null, name: `camera driver request 7 (HsContRdy, ${this.highres_held() ? 'High Res Shot\'s next frame' : `the series' next still ${h8(SERIES.next)}`}, type ${type})`, command: 7, parameter: q, token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer: `S-STLCAP: accepted (0), then its event 0x100 bits ${bits.map(h8).join(' and ')} and its completion after the step` });
     h.finish(r, { d0: 0 });
   }
   // whether TAKE_MAIN's open request is High Res Shot's: its own byte (HIGH_RES), set from the shot's settings after the
   // request and before the first capture. The application sends command 18 for SH1's, SH2's and silent Sequential's
   // series too (X), with the byte 0
   highres_mode() { return this.lab.sim.read(HIGH_RES, 1)[0] === 1; }
+  // whether the open request is High Res Shot's: TAKE_EXEC 18, which silent Sequential and SH1 send too, with its byte 1
+  highres_held() { return !!this.camapp.takepic_held?.highres && this.highres_mode(); }
   // S-RECPREPRO (SERIES' comment): REC's pre-process request, made by TAKE_MAIN at SERIES.prepro_sent's call (its
   // result r.d0): after the step REC_MAIN's own reader of the answer, on the slot the request took: the slot found by
   // the flag and state it was marked with, taken (its record's callback and status; the slot free), the callback called
@@ -1459,7 +1461,7 @@ export class TakeProbe {
     if (this.still && this.task() === 'TAKE_MAIN' && q === R.queue && w[2] === R.command && w[1] === R.token) {
       const u16 = (at) => { const b = this.lab.sim.read((w[3] >>> 0) + at, 2); return b[0] | b[1] << 8; }, mode = u16(R.mode_at), readout = u16(R.readout_at);
       if (mode !== R.mode) throw new TakeError(`S-TAKEREQ: TAKE_MAIN asks REC_EXEC_MAIN ${w[2]} of Mode ${mode} (+${R.readout_at} ${readout}): not the Mode ${R.mode} read (${h8(w[3])})`);
-      if (this.camapp.takepic_held?.highres && readout !== R.readout) throw new TakeError(`High Res Shot: TAKE_MAIN asks REC_EXEC_MAIN ${w[2]} of Mode ${mode} with the readout word ${readout}: not the merge's ${R.readout}`);
+      if (this.highres_held() && readout !== R.readout) throw new TakeError(`High Res Shot: TAKE_MAIN asks REC_EXEC_MAIN ${w[2]} of Mode ${mode} with the readout word ${readout}: not the merge's ${R.readout}`);
       this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> TAKE_POST (REC_EXEC_MAIN ${w[2]}'s reply)`, run: () => this.reply(TAKE_POST, [0, w[1], w[3]]) });
       return `S-TAKEREQ: REC_MAIN's reply {0, token 0x${w[1].toString(16)}, parameter} to TAKE_POST (Mode ${mode}, +${R.readout_at} ${readout}: its work on the shot's readout is not run)`;
     }

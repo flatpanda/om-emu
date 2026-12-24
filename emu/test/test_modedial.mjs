@@ -16,7 +16,7 @@
 //   node emu/test/test_modedial.mjs [sweep|control|switch]       (OM_EMU_MODEL=E140 by default; all three)
 import { fileURLToPath } from 'node:url';
 
-process.env.OM_EMU_MODEL ??= 'E140';
+if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E140';
 export const BODIES = ['E140', 'E130', 'E120', 'E145', 'E129', 'E132'];
 export const SWITCH_BODIES = ['E140', 'E130', 'E120', 'E142', 'E133'];
 const STROBE_SWITCH = 0x1215, CHARGE_ON = 257, CHARGE_OFF = 256, PROPERTY_LOG = 0x24000615;

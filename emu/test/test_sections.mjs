@@ -42,6 +42,7 @@ import { spawnSync } from 'node:child_process';
 import { sectionLoader, headCopies, SECTIONS_E143 } from '../src/fw/facts.mjs';
 import { unloadedRuns } from '../src/lab/patchaudit.mjs';
 import { bootLoads, gapAt, gapMessage, unshownMessage, rangeMessage, POISON } from '../src/fw/sections.mjs';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
@@ -350,7 +351,7 @@ export async function sectionsFlash() {
   const { expandBlobs } = await import('../src/fw/expand.mjs');
   for (const [model, [count, end1, head, out]] of Object.entries(FLASH_FOUND)) {
     const m = MODELS[model], file = path.join(EMU, '..', romPath(m));
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) { notRun(`the reset head's copies on ${model}`, 'its main block is not unpacked'); continue; }
     bodies++;
     const img = expandBlobs(new Uint8Array(fs.readFileSync(file))), base = m.image_base, f = sectionLoader(img);
     ok(same(f, FACTS[model].sections), `${model}: the fact is src/fw/ports.mjs's: ${JSON.stringify(f)}`);

@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CALLER = 0x51084994;                                  // E143's, as src/lab/play.mjs names it (CA_CALL)
@@ -34,7 +35,7 @@ export async function touchEventUnits() {
   const thrown = (f) => { try { return `returned ${f()}`; } catch (e) { return e.message; } };
   for (const [code, m] of Object.entries(MODELS)) {
     const file = path.join(EMU, '../unpacked', code, `${m.bin}.blk00000000.OE.0100.bin`);
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) { notRun(`the touch event's rule on ${code}`, 'its main block is not unpacked'); continue; }
     bodies++;
     const img = expandImage(new Uint8Array(fs.readFileSync(file)), { base: m.image_base, preload: [] });
     const at = code === 'E143' ? CALLER : PORTS[code][CALLER], o = at - 0x50000000;

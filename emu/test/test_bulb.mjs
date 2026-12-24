@@ -16,6 +16,7 @@ import path from 'node:path';
 import { exposureParams, EXPOSURE_PARAMS_E143 } from '../src/fw/facts.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname), REPO = path.dirname(EMU);
 const tester = () => {
@@ -69,7 +70,7 @@ export function bulbUnits() {
   let bodies = 0;
   for (const [m, o] of Object.entries(MODELS)) {
     const p = path.join(REPO, romPath(o));
-    if (!fs.existsSync(p)) continue;
+    if (!fs.existsSync(p)) { notRun(`the parameter init's rule on ${m}`, 'its main block is not unpacked'); continue; }
     bodies++;
     const r = exposureParams(expandImage(new Uint8Array(fs.readFileSync(p)), { base: o.image_base, preload: [] }));
     ok(hx(r) === hx(FOUND[m]), `${m}: ${hx(r)}, want ${hx(FOUND[m])}`);

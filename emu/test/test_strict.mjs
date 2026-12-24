@@ -39,6 +39,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
@@ -97,7 +98,7 @@ export async function strictRules() {
   const { strictRanges } = await import('../src/lab/strict.mjs');
   for (const [model, m] of Object.entries(MODELS)) {
     const file = path.join(EMU, '..', romPath(m));
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) { notRun(`the allowlist's rules on ${model}`, 'its main block is not unpacked'); continue; }
     bodies++;
     const base = m.image_base, end = base + m.rom_len, preload = boardOf(model).preload;
     const raw = expandImage(new Uint8Array(fs.readFileSync(file)), { base, preload: [] }), img = expandImage(raw, { base, preload, expanded: true });

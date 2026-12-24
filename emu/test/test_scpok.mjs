@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { notRun } from './testrun.mjs';
 
 const EMU = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PANEL = 'SS_MENU_LV/ID_ST_MENU_DTL_SCP', SHOOTING = 'SS_COMMON/ID_ST_CA_REQ_DISP';
@@ -37,7 +38,7 @@ export async function heapBlocksUnits() {
   let bodies = 0;
   for (const [code, m] of Object.entries(MODELS)) {
     const file = path.join(EMU, '../unpacked', code, `${m.bin}.blk00000000.OE.0100.bin`);
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) { notRun(`the heap's pools on ${code}`, 'its main block is not unpacked'); continue; }
     bodies++;
     const img = new Uint8Array(fs.readFileSync(file)), at = code === 'E143' ? MALLOC : PORTS[code][MALLOC];
     let got;

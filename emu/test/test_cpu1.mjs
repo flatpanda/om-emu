@@ -36,6 +36,7 @@
 //                name read as changed, a start whose mark goes to another function refused
 //   [OM_EMU_MODEL=E146|E147] node emu/test/test_cpu1.mjs [--units | --starts]
 import { fileURLToPath } from 'node:url';
+import { notRun } from './testrun.mjs';
 
 const MOV_ID = [0x30, 0x50, 0x80], ST = (a) => [0xFC, 0x81, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];
 const IMM = (v) => [0xFC, 0xCC, v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24];
@@ -110,7 +111,7 @@ export async function taskStartUnits() {
   const TA_ST = 0x5002C546, h = (v) => (v >>> 0).toString(16);
   for (const m of ['E143', 'E146', 'E147']) {
     const file = path.join(new URL('../../', import.meta.url).pathname, romPath(MODELS[m]));
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) { notRun(`CPU 1's boot starts on ${m}`, 'its main block is not unpacked'); continue; }
     const at = (v) => (m === 'E143' ? v : PORTS[m][v] ?? v), img = new Uint8Array(fs.readFileSync(file)), r = taskStarts(img, at(TA_ST));
     const of = (n) => r.filter((x) => x.name === n);
     ok(NAMES.every((n) => of(n).length === 1), `${m}: CPU 1's boot starts by name ${NAMES.map((n) => `${n} ${of(n).map((x) => h(x.site))}`)}`);

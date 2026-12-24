@@ -77,6 +77,11 @@ export async function recviewUnits() {
     put(R.form_at, 0);
     put(R.first_at, 0xa01); refused(ask, /the handle 0xa01 at \+88/, 'another handle first'); put(R.first_at, 0);
     put(R.shot_at, 4); ok(ask() === null && /no picture of the lab's/.test(ca.log.at(-1)[1]), 'a shot without a picture: logged, not drawn');
+    // Multiple Exposure's frame: the shot at +12, with one shot in the list
+    put(R.shot_at, 0, 0, 3); put(R.mode_at, R.frame_mode); put(R.count_at, 1);
+    ok(ask()?.release === 9, `Mode 0x2002 of one shot: the shot at +12: ${JSON.stringify(ask())}`);
+    put(R.count_at, 2);
+    ok(ask() === null && /not the rec view's image/.test(ca.log.at(-1)[1]), 'Mode 0x2002 of two shots: logged, not drawn');
     put(R.mode_at, 0x1001); ok(ask() === null && /not the rec view's image/.test(ca.log.at(-1)[1]), 'another Mode: logged, not drawn');
   }
   return { checks, bad };

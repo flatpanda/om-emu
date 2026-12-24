@@ -6,6 +6,8 @@
 //                   file, recorded at the application's Mode 4097 request, behind its Mode 4098 for the two shots;
 //                   the shots are free again, and the picture is brighter than the control's; a second pair makes the
 //                   second file. With Auto Gain the frames weigh a half each: a single picture's brightness
+//   viewSession     the rec view on the composites the page gets (S-RECVIEW): the first frame's own picture (Mode 8194),
+//                   then the combination, brighter than it. Control: the mutant recview-unfilled leaves both black
 //   aloneSession    the setting written without the menu: the application asks for the first shot's own file, and the
 //                   next two shots make one
 //   overlaySession  after the first shot's rec view the live view is shown again under the overlay plane the application
@@ -13,7 +15,7 @@
 //                   (A-IMGLEVEL-1). Control: without the assumption the composite is refused (PLANC_UNOBSERVED), as
 //                   it was when the display stayed on the black rec view
 //   controlSession  the mode off: two shots, two files, neither stand-in in use
-//   node emu/test/test_multiexp.mjs [units|pair|alone|overlay|control]       (OM_EMU_MODEL=E146 or E147)
+//   node emu/test/test_multiexp.mjs [units|pair|view|alone|overlay|control]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { gainFields, sourceGain, combineFrames, COMBINE, GAIN_ONE } from '../src/lab/multiexp.mjs';
@@ -54,12 +56,12 @@ export function multiUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
-async function open(settings, menu = true) {
+async function open(settings, menu = true, opts = {}, onFrame = undefined) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'native', ...BODY_OPTS }, env);
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, onFrame };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'native', ...BODY_OPTS, ...opts }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp;
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
@@ -136,6 +138,47 @@ export async function pairSession() {
   return { checks: t.checks, bad: t.bad };
 }
 
+export async function viewSession() {
+  const t = tester(), { ok } = t, BLACK = 16;
+  for (const mutant of ON_LAB_MODEL ? [null, 'recview-unfilled'] : [null]) {
+    const tag = `the rec view of 2 frames${mutant ? `, ${mutant}` : ''}`;
+    let x = null, frame = null;
+    try {
+      x = await open([[AUTO_GAIN, 0], [FRAMES, 2]], true, { x_mutant: mutant }, (w, h, raw) => { frame = { w, h, raw: raw.slice() }; });
+      const { pl, s, lab, ca } = x;
+      // (through the player's inputs, so that each step's composite is published)
+      const idle = (ms) => { for (let n = 0; n < ms; n += 50) { const m = pl.marks(); s.idle_slice(lab.lab_time() + 50e6); pl.after_lab_time(m); } };
+      const key = (id, action) => {
+        pl.apply({ type: 'key', id, action, seq: ++pl.input_seq, t_wall: pl.wall() });
+        if (pl.phase === 'error' || pl.input_error) throw pl.error ?? new Error(pl.input_error);
+      };
+      // the mean Y of the composite's middle, a second into the shot's rec view (3 s)
+      const luma = () => {
+        const { w, h, raw } = frame, at = (v, k) => Math.round(v * k / 100);
+        let sum = 0, n = 0;
+        for (let y = at(h, 20); y < at(h, 80); y += 3) for (let i = at(w, 20); i < at(w, 80); i += 3, n++) sum += raw[4 * (y * w + i)];
+        return sum / n;
+      };
+      const shot = () => {
+        const drawn = ca.recview_images;
+        key('s1', 'down'); idle(700); key('s2', 'down'); idle(300); key('s2', 'up'); key('s1', 'up'); idle(1000);
+        const y = luma();
+        idle(3500);
+        return { y, drawn: ca.recview_images - drawn };
+      };
+      const a = shot(), b = shot(), seen = `${a.y.toFixed(1)}, then ${b.y.toFixed(1)}`;
+      if (mutant) ok(a.y < BLACK && b.y < BLACK, `${tag}: black (control): the mean Y ${seen}`);
+      else {
+        ok(a.drawn === 1 && b.drawn === 1, `${tag}: an image drawn a shot: ${a.drawn}, ${b.drawn}`);
+        ok(a.y > 100 && b.y > a.y + 20, `${tag}: the frame's picture, then the combination's, brighter: the mean Y ${seen}`);
+      }
+      ok(ca.images.length === 1, `${tag}: one file: ${ca.images.length}`);
+    } catch (e) { t.bad.push(`${tag}: ${e.message.slice(0, 600)}`); t.checks++; }
+    x?.pl.close_session();
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
 export async function overlaySession() {
   const t = tester(), { ok } = t, tag = 'the overlay after the first of 2 frames', TFT = 2, PLANC = 0x4E, IMG2PLANC = 0x624, IMG1 = 1, IMG2 = 2;
   let x = null;
@@ -180,8 +223,8 @@ export async function aloneSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const parts = { units: multiUnits, control: controlSession, pair: pairSession, alone: aloneSession, overlay: overlaySession }, which = process.argv[2] ?? 'all';
-  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, alone, overlay or control`); process.exit(2); }
+  const parts = { units: multiUnits, control: controlSession, pair: pairSession, view: viewSession, alone: aloneSession, overlay: overlaySession }, which = process.argv[2] ?? 'all';
+  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, view, alone, overlay or control`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();

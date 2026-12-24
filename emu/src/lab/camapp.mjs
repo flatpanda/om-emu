@@ -720,8 +720,10 @@ export const CBS_REQUEST_DISPLAY_RECVIEW = { E143: 294, E146: 294, E147: 294 }[M
 // picture's left and right change places (I: from the start); the application asks for it at the monitor's selfie
 // position (X, MODE_SELF_SHOT 1). api_rec sets 0x4000 by bit 0 of the application's flags (0x504166e0..0x504166ef), 0x8000
 // and 0x2000 for others not read, and the form 1 (0x504166c3..0x504166dc; D)
-export const RECVIEW_REQUEST = { command: 19, mode: 0x2001, mirrored: 0x4000, bytes: 106, shot_at: 8, mode_at: 72, form_at: 84,
-  handle_at: 86, first_at: 88, view_at: 94, centre_at: 98, size_at: 102 };
+// Mode 0x2002, Multiple Exposure's view of a frame that waits for the next one (X: +8 is 0, +12 the shot, +124 1): REC
+// takes the shot at +8 + 4 * +124 and, where +124 is 1, makes the image by Mode 0x2001's own routine (0x5054cbe8; D)
+export const RECVIEW_REQUEST = { command: 19, mode: 0x2001, frame_mode: 0x2002, mirrored: 0x4000, bytes: 126,
+  shot_at: 8, mode_at: 72, form_at: 84, handle_at: 86, first_at: 88, view_at: 94, centre_at: 98, size_at: 102, count_at: 124 };
 // S-RELSEQ under control camapp 3 (docs/hle-gaps/4.1.md 4.1.12, docs/hle-gaps/4.3.md 4.3.8; D, X): when the native
 // shooting sequence runs (through image on, phase 101 -> 102 -> 103 -> 106), the firmware's own shooting reactive
 // posts START_SHOOTING_PICTURE (at S1 READY entry), START_FOCUS (at S1 READY entry when half-press AF is on),
@@ -1143,7 +1145,7 @@ export const CAMAPP_STAND_INS = {
   "S-PLAYVIEW": "(with S-SCENE's live view) while the GUI shows a card image, from startSingleFrame's finish to endPlayService (sync request 1) or the erase of the last picture (H-OBJDEL; then as at a play start with none, I), the live-view plane holds the frame S-SCENE renders again from the scene kept with the image, at the file's own size, fitted to the whole display by H-REQ's request, whatever area the live view has there, between black bars where the file's aspect ratio is not the display's (black for an image taken without it); from the service's end the live view's own request again: the camera would decode the file onto its image plane, which the lab does not have (I: same plane, same scaling as S-RECVIEW)",
   "S-DISPFRAME": "CPU 3's task DISP_FRAME on the lab CPU: its start (the frame colour table 0x51016eb1, the data pointers of the three settings objects its draws read), the TFT and EVF channels' eight face-plane colours converted from that table as the channel setup does (0x501db1b4), the TFT frame-state byte 0xa32ddaf6 at 0 (the value of a display setup with the configuration word 0xFACE, I), and one turn of its loop, natively, for each post to its flag (ring [3][0], function 0x5002587a); its 1 ms sleeps while it waits for the frame plane's buffer swap (0x5100d398..) run on the display clock (A10), so the VSC latches the new address at a frame boundary. It draws the AF frames, the focus indicator and S-SUBJECT's subject frames into its 8-bit plane (VSC IMG3, format 2); the composite shows the plane under the A19 opt-in",
   "H-DFTASK": "(the clamp-form bodies whose frame plane has an AF upload: E144, E139, E134, E137, E142, E140, E133, E125, E130) DISP_FRAME, there a task of CPU 0's own table (E144 0x31, entry 0x50ca0879), started at the camera application's start as the boot starts it: its module init and OlyTaSt of its id word, both read at the boot's own call sites (E144 0x5019007b, 0x50190082). It then runs natively in the kernel, woken by each S-AFOSD upload. It draws nothing yet: its draw asks the TAKE module's through permit (E144 0x50172776) and the display's through-image state (0x506060ef), and the frame plane's enable (0x50187a8a) asks the live view's plane, IMG1, to be on; the lab has no live view on these bodies' VSC, and on E142, E140, E133 and E130 its lens state also says no lens (docs/model-survey.md finding 166)",
-  "S-RECVIEW": "(with S-SCENE's live view) from START_RECVIEW to END_RECVIEW (S-RELSEQ's; on S-TAKEPIC's native route, E143, E146 and E147, from the sequence's own REQUEST_DISPLAY_RECVIEW, CBS id 294, to its own END_RECVIEW, docs/hle-gaps/4.1.md 4.1.19) the live-view plane holds the frame S-SCENE rendered at the capture (S2 down; on S-TAKEPIC's native route the capture's start; the exposure in use) instead of the live scene. On S-TAKEPIC's native route the rec view has a plane of its own over that one, IMG2 (docs/hle-gaps/4.1.md 4.1.53): the application fills its buffer and asks REC for the image in it (REC_EXEC_MAIN command 19 of Mode 0x2001), and the lab, which does not run REC_VIEW, puts the picture as it was recorded there, reduced to the size and at the place the request gives, before S-MODACK's reply (black for a picture taken without the live view); the camera develops that image from the sensor's data (D: the request and its destination; I: that it is the picture at that size, which the lab takes from its own drawn picture)",
+  "S-RECVIEW": "(with S-SCENE's live view) from START_RECVIEW to END_RECVIEW (S-RELSEQ's; on S-TAKEPIC's native route, E143, E146 and E147, from the sequence's own REQUEST_DISPLAY_RECVIEW, CBS id 294, to its own END_RECVIEW, docs/hle-gaps/4.1.md 4.1.19) the live-view plane holds the frame S-SCENE rendered at the capture (S2 down; on S-TAKEPIC's native route the capture's start; the exposure in use) instead of the live scene. On S-TAKEPIC's native route the rec view has a plane of its own over that one, IMG2 (docs/hle-gaps/4.1.md 4.1.53): the application fills its buffer and asks REC for the image in it (REC_EXEC_MAIN command 19 of Mode 0x2001, or 0x2002 for a multiple exposure's first frame), and the lab, which does not run REC_VIEW, puts the picture as it was recorded there, reduced to the size and at the place the request gives, before S-MODACK's reply (black for a picture taken without the live view); an ART bracket's images (Mode 0x2006) and an HDR merge's (in its own request, command 16) are not drawn, and the view stays as the application filled it, black; the camera develops that image from the sensor's data (D: the request and its destination; I: that it is the picture at that size, which the lab takes from its own drawn picture)",
   "S-TAKEFRAME": "the frame display mode the TAKE module sets for the live view (0x5039f583 -> 0x500256d9): 4, the AF frames and the indicator (the mask TAKE requests in S-AF is I); on E143, where MDET_DL runs natively, with 1 added (TAKE's request 1, the subject frames DISP_FRAME draws from MDET's frame table) while S-TAKEMDET has subject detection started and the live scene is shown, and taken away otherwise (I: TAKE's live-view request sets that bit unless one of its conditions clears it, which are not read in a running camera, docs/om1-subject-spec.md 5.1 and U10). On the clamp form of the frame plane (the E144 family, fact frame_plane) 3, the one number its AF upload acts in and its own TAKE module asks for (E144 0x5028a982, D); E143's 4 is no number that set keeps (stored as 0, docs/model-survey.md finding 165)",
   "S-AFOSD": "the AF module's OSD upload (upload_af_info 0x508c8554 -> 0x500257ce) at S-RELSEQ's END_FOCUS (on S-AFRESULT's native route, at its AF result, by the same in-focus decision): in focus, indicator 1 and one frame at the AF target (centre 400, 300, 60 x 60 in DISP_FRAME's coordinates, I); not in focus, indicator 9 and no frame (I); at the S1 release, none; where S1 runs no AF (E143: MF or the half-press AF off, S-RELSEQ) no upload at all (I). A build whose frame plane has no AF upload (E145, the TG-7: modes 1 and 2 only, src/fw/facts.mjs framePlane) is given none: no code of its image stores the plane's mode-3 frames (X, a byte scan), so the camera's AF draws none there either (I)",
   "S-AFLOCK": "(E143, while UI_OUT runs: H-UIOUTSTART) the AF lock as the shooting sequence, the take capability and the AF module would hold it, fed from S-RELSEQ's focus callbacks: S1 down sets the still sequence's READY bit (2) of the shared take status's word 0 and END_FOCUS(OK) its READY_FINISH bit (4), both through the status's own setter 0x50ab61ee (which bit is which state: D, the sequence parts' READY and READY_FINISH entries call the setters of 2 and 4), and the take information's isFocus (0x62af6e28) as CapTre_TakeReady::notifyAFOK stores it; while the lock holds the AF module's state getter 0x509b06f6 answers indicator 1, S-AFOSD's in-focus code (natively it answers 0: the module is not initialised in the lab); S1 up clears the two bits through the status's clear 0x50ab52ad and isFocus. The application's getCondition then sees the lock, and its changedFocus plays the AF beep natively through playAfSound, the sound control's playTarget and api_sound to UI_OUT's sound request (X: sound 0, volume 60, the settings id 18 the Setup item 1037 sets too; with the audio hardware it sounds, S-SOUNDRES's lab-made beep). The GUI plays it once per lock until its own afSound flag is cleared again: S-AFLOCK posts the AF lock's callback CBS_AF_LOCK (155) through S-RELSEQ's post, 1 after END_FOCUS(OK) and 0 at S1 up, and the application turns 0 into GUI event 0x0300002d, whose handlers clear the flag (D), so each half press in focus beeps once (X); that the camera's sequence posts it so is I (the shooting reactive's AF lock case posts CBS_AF_LOCK with 1 or 0, D; when the AF module raises it is not traced). Where S1 runs no AF (MF or the half-press AF off, S-RELSEQ) S1 down sets READY's and READY_FINISH's bits at once and nothing else: no isFocus, the getter native, no CBS_AF_LOCK, so no beep (X: control camapp 3's own sequence with TAKE native reaches READY_FINISH in S1's step in MF, the word 0x00100007, isFocus 0; docs/hle-gaps/4.3.md 4.3.8). Not installed under control camapp 2 (the HLS components run there)",
@@ -2011,9 +2013,11 @@ export class CamApp {
   // the application's record request whose picture is being recorded (rec.mjs record), null for a still's
   takepic_request() { return this.takepic_picture?.request ?? null; }
   // S-MULTIEXP: Multiple Exposure's still record requests (multiexp.mjs; docs/hle-gaps/4.3.md 4.3.80), of take_free's
-  // form (q the queue, w the four words). Mode 4098 names the combination's target and its sources, noted; Mode 4097 of
-  // the target, or of a frame on its own, asks for the file: {shot, multi: {id, frames}} for multi_record, which pump
-  // runs before S-TAKEFREE's event and the reply. Else null, and take_free's rule holds
+  // form (q the queue, w the four words). Mode 4098 names the combination's target and its sources, noted; its view is
+  // from then on the frames' with their gains (play.mjs picture_frame, A-MULTIEXP-1), in the last frame's place in the
+  // kept views, as the application asks for its rec view before its file (X). Mode 4097 of the target, or of a frame on
+  // its own, asks for the file: {shot, multi: {id, frames}} for multi_record, which pump runs before S-TAKEFREE's event
+  // and the reply. Else null, and take_free's rule holds
   multi_request(q, w, queues = apiQueues()) {
     const F = takeFree();
     if (!this.takepic_on || !F || queues[F.queue] !== q || (w[2] >>> 0) !== F.command) return null;
@@ -2024,8 +2028,13 @@ export class CamApp {
       const from = `the combination of the ${n} shots ${ids.join(', ')} into the shot ${shot} (${what}, Mode ${mode})`;
       const unknown = ids.filter((id) => !this.multi_shots.has(id));
       if (n < 1 || n > COMBINE.max || unknown.length) throw new FirmwareError(`S-MULTIEXP: ${from}: ${unknown.length ? `the shot ${unknown.join(', ')} is no frame of a multiple exposure the lab captured (Overlay takes one from a RAW file, setting 268)` : `1 to ${COMBINE.max} sources are read`}: not modelled, no picture is written`);
-      this.multi_target = { id: shot, frames: ids.map((id) => this.multi_shots.get(id)) };
+      const frames = ids.map((id) => this.multi_shots.get(id)), release = frames.at(-1).release;
+      const views = frames.map((f) => ({ view: this.views.get(f.release) ?? null, gain: f.gain }));
+      const last = views.findLast((v) => v.view);
+      this.multi_target = { id: shot, frames };
       for (const id of ids) this.multi_shots.delete(id);
+      if (last && n > 1) this.views.set(release, { ...last.view, combine: views });
+      this.takepic_releases.set(shot, release);                                    // S-RECVIEW's
       this.log.push(['takerdy', `S-MULTIEXP: ${from}: noted, its file at the request for it`]);
       return null;
     }
@@ -2036,17 +2045,12 @@ export class CamApp {
     if (m === this.multi_target) this.multi_target = null; else this.multi_shots.delete(shot);
     return { shot, multi: m };
   }
-  // S-MULTIEXP: the picture multi_request asked for: a frame's own, or the combination's, whose view is the frames'
-  // with their gains (play.mjs picture_frame, A-MULTIEXP-1) and takes the last frame's place in the kept views.
-  // Whether it was recorded (not without a card)
+  // S-MULTIEXP: the picture multi_request asked for: a frame's own, or the combination's. Whether it was recorded (not
+  // without a card)
   // mode: the ART bracket's request, whose Mode REC_IMAGE counts the files by
   multi_record({ id, frames, mode = null }) {
     const release = frames.at(-1).release;
-    if (frames.length > 1) {
-      const views = frames.map((f) => ({ view: this.views.get(f.release) ?? null, gain: f.gain })), last = views.findLast((v) => v.view);
-      if (last) this.views.set(release, { ...last.view, combine: views });
-      this.s.storage.rec.multi_combined();
-    }
+    if (frames.length > 1) this.s.storage.rec.multi_combined();
     const shot = this.takepic_picture = { id };
     this.log.push(['takerdy', `${mode === ART_MODE ? 'S-TAKEPIC: the files' : 'S-MULTIEXP: the file'} of the shot ${id}, ${frames.length > 1 ? `the releases ${frames.map((f) => f.release).join(', ')} added with the gains ${frames.map((f) => f.gain).join(', ')} (2048: 1.0)` : mode === ART_MODE ? 'an ART bracket' : 'a multiple exposure\'s frame on its own'}`]);
     if (mode !== null) this.s.storage.rec.picture_mode = mode;
@@ -2060,9 +2064,10 @@ export class CamApp {
     const R = RECVIEW_REQUEST;
     if (!this.takepic_on || queues[TAKEFREE_E143.queue] !== q || (w[2] >>> 0) !== R.command) return null;
     const b = this.s.lab.sim.read(w[3] >>> 0, R.bytes), u = (at) => b[at] | b[at + 1] << 8, pair = (at) => [u(at), u(at + 2)];
-    const shot = (u(R.shot_at) | u(R.shot_at + 2) << 16) >>> 0, release = this.takepic_releases.get(shot);
-    const what = `${this.queue_name(q)} cmd ${w[2]} token ${h8(w[1])} (shot ${shot}, Mode ${hex(u(R.mode_at))})`;
-    if (u(R.mode_at) !== R.mode) { this.log.push(['recview', `${what}: not the rec view's image`]); return null; }
+    const mode = u(R.mode_at), frame = mode === R.frame_mode && u(R.count_at) === 1, at = R.shot_at + (frame ? 4 : 0);
+    const shot = (u(at) | u(at + 2) << 16) >>> 0, release = this.takepic_releases.get(shot);
+    const what = `${this.queue_name(q)} cmd ${w[2]} token ${h8(w[1])} (shot ${shot}, Mode ${hex(mode)})`;
+    if (mode !== R.mode && !frame) { this.log.push(['recview', `${what}: not the rec view's image`]); return null; }
     if (release === undefined) { this.log.push(['recview', `${what}: no picture of the lab's for the shot, the rec view's image is not drawn`]); return null; }
     const form = u(R.form_at), mirrored = form === R.mirrored;
     if ((form && !mirrored) || u(R.first_at)) throw new FirmwareError(`S-RECVIEW: ${what} with the display form and format bits ${hex(form)} and the handle ${hex(u(R.first_at))} at +${R.first_at}: only 0 or ${hex(R.mirrored)}, and 0, are modelled`);

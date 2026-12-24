@@ -366,7 +366,14 @@ const STILL = {
   // the same tables). The other one sent as well logs 0x25002003 (X)
   // Bit 0x80000 the same way: its token 32 clears word 0's 0x10 (0x503b8a55, 0x503b26b0), which a sequential's capture
   // sets and StlEnd2 waits on before the next frame; a single's does neither (X)
-  capture: { from: A(0x503B89F7), type: 1, events: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x10000, 'kind'], [0x100, 0x40000], [0x100, 0x80000, [0, 0x10]], [0x100, 0x400, [2, 0x8]], [0xB00, 2], [0x500, 2], [0x600, 2], [0x700, 2], [0xC00, 2], 'completion'] },
+  capture: { from: A(0x503B89F7), type: 1, events: [[0x100, 0x10000, 'kind'], [0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x40000], [0x100, 0x80000, [0, 0x10]], [0x100, 0x400, [2, 0x8]], [0xB00, 2], [0x500, 2], [0x600, 2], [0x700, 2], [0xC00, 2], 'completion'] },
+  // Bit 0x10000 (a sequential's or a bracket's, `sequential` below) comes before the exposure's end, event 0xb00 bit 1 (D,
+  // the firmware's need; when the driver raises it is not read, I): that event's token 28 (0x503b24e2) takes the decision
+  // from 0x62a4b6cc, which the take's start clears (0x503b0b06) and the bit's slot sets (0x503b8aec). At 1 TAKE_FUNC 84
+  // and TAKE_EXPOSE 0x800 ready the next frame (0x503b2554 -> 0x503b313e); at 0 the picture is taken for the last and
+  // TAKE_EXPOSE's 0x601 (0x503b25e7 -> 0x503b7078) has TAKE_FOCUS sent RELEASE_END (0x503b6ab7), after which the AF
+  // between two frames, TAKE_CONTINUE_START, is refused and never ends (0x509aa3f4 in the state 1; X: the lab's order
+  // until 4.6.29, the mutant seqnext-late)
   // the capture's one more event where its packet has a second output (docs/hle-gaps/4.6.md 4.6.26): StlTake sets bit 3
   // of the wait byte where the packet's words +12 and +16 are both not 0 (0x503b89ce..0x503b89dd; 0xcf in a sequential
   // or a bracket, X), and only the slot 0x300's bit 2 clears it, as the other ends then posting token 30 at 0 (0x503b8dfc)
@@ -382,7 +389,9 @@ const STILL = {
   // at 0x503b5df4), with the capture's slot 0x503b8a0b, whose bits give for the types 5 and 6 0x20 token 35, 0x100
   // token 38 and 0x400 token 39 (its table 0x605c2324), and the completion 0x503b9044 token 42; the mask's 0x120 only
   // where TAKE's context +3122 is 3, as in an HDR series: another mask throws
-  end_readout: { from: A(0x503B9040), type: 5, events: [[0x100, 0x20], [0x100, 0x100], [0x100, 0x400], 'completion'] },
+  // ContEnd makes the same request (0x503b4a66, its continuation 0x503b4a63 once token 84 has cleared 0x10000), with the
+  // mask 0x400 alone (0x503b8faf; X), and waits for its tokens 39 and 42 (0x503b4964, 0x503b6cbd), not for 35 or 38
+  end_readout: { from: A(0x503B9040), type: 5, events: [[0x100, 0x20, 'series'], [0x100, 0x100, 'series'], [0x100, 0x400], 'completion'] },
   // the exposure record the capture request's +4 names (docs/hle-gaps/4.3.md 4.3.76; D): its Tv +6 (0x8000 an exposure
   // held open: BULB and TIME, which the plan gives the same code; 0x8001 Live Composite's), its Av +10 and Sv +14 (each
   // frame of an HDR series its own, the ISO of the seventh among them; X, against the files' Exif), the bulb limit +28 in ms
@@ -423,8 +432,8 @@ const STILL = {
   darksub: A(0x503BDD9C),
   afinfo: A(0x509B08F0), af_area: [0, 0, 1, 1],   // (S-AFMKNT's areas, rec.mjs AF_AREA)
 };
-// TAKE_MAIN's state ContEnd: a sequential's or an AE bracket's end, from ContAf and ContWait, where the first frame waits for the next one's
-// conditions (0x503b7865, polled by token 91; X: they do not come true)
+// TAKE_MAIN's state ContEnd: the end of a sequential or an AE bracket, from the states between two pictures (its
+// continuation 0x503b4a74 goes on to StlEnd1; docs/hle-gaps/4.6.md 4.6.29)
 const CONT_END = 24;
 const STILL_LIVE_TAKE = 16;   // TAKE_MAIN's state StlLiveTake (0x605bfbc8's names, D)
 // the running time's steps the token 25 and 26 handlers post (0x503b28ed.., 0x503b2958..)
@@ -587,6 +596,7 @@ export class TakeProbe {
     this.mov_tid = null;                                  // H-TAKEMOV's task (the native route)
     this.through_rq = null;                               // S-TAKECAM's open through request {q, cb} (the native route)
     this.through_ends = 0;
+    this.thr_frame_due = false; this.thr_frame_sets = [];  // S-THRFRAME's answers {k, t_ns}
     this.thr_ready_sets = 0;                              // S-THRREADY's sets (the native route)
     this.ae_answers = 0;                                  // S-TAKEAE's replies so far
     this.fcs_req_answers = 0;                             // S-FCSREQ's replies so far
@@ -662,6 +672,7 @@ export class TakeProbe {
     lab.observe(THR_READY.wait, () => this.thr_ready(this.task() === 'TAKE_FUNC' ? 'TAKE_FUNC' : 'TAKE_FUNC_CP', THR_READY.wait),
       'S-THRREADY (the live-view mode update\'s wait)');
     lab.observe(THR_READY.wait_func, () => this.thr_ready('TAKE_FUNC', THR_READY.wait_func), 'S-THRREADY (TAKE_FUNC 25\'s wait)');
+    if (this.still) for (const k of Object.keys(THR_FRAME)) lab.observe(THR_FRAME[k].read, () => this.thr_frame(k), `S-THRFRAME (${THR_FRAME[k].what})`);
     lab.hook(USF.gate_on, (h, r) => this.usf_gate(h, r), 'S-TAKEUSF');
     lab.wrap(OLYQEWR, (prev) => (h, r) => (this.tids && this.task() ? this.send(h, r, prev) : prev(h, r)), null);
     this.neighbours_install();                                          // round 2 (below)
@@ -871,6 +882,23 @@ export class TakeProbe {
     } });
     this.record({ task: waiter, queue: null, name: 'through frame-path flag', command: T.bit, parameter: lab.sim.read(T.ready, 1)[0], token: null, sync: true, from: site, via: 'flag (0x600431a0)', answer: 'S-THRREADY: the setter 0x5039f1bb after the step' });
   }
+  // S-THRFRAME (the still states; THR_FRAME's comment): TAKE waits for one of the three things the through's first frame
+  // does (k 'shown': TAKE_MAIN in ContWait; 'idle': TAKE_FUNC 83 behind its through stop; 'seen': TAKE_FUNC 84 behind
+  // its through start): where its byte reads as before that frame, after the step what the frame does to it
+  thr_frame(k) {
+    const lab = this.lab, F = THR_FRAME[k];
+    if (!this.tids || this.task() !== F.task || this.thr_frame_due || lab.sim.read(F.at, 1)[0] !== F.before || this.s.opts.mutant === `no-thrframe-${k}`) return;
+    if (k !== 'idle' && !this.through_rq) { this.log.push(['thrframe', `${F.task} polls ${h8(F.at)} with no through request open: not answered`]); return; }
+    this.thr_frame_due = true;
+    this.pending.push({ what: `S-THRFRAME: ${F.what}`, run: () => {
+      this.thr_frame_due = false;
+      if (k === 'idle') lab.call(F.give, { a0: lab.call(F.take, null, null, null, LIMIT).a0 }, null, null, LIMIT);
+      else { if (F.set) lab.call(F.set, null, null, null, LIMIT); lab.sim.write(F.at, pack('<B', 1 - F.before)); }
+      if (lab.sim.read(F.at, 1)[0] === F.before) throw new TakeError(`S-THRFRAME: ${h8(F.at)} still reads ${F.before} after ${F.what}: TAKE_MOV holds a through frame's record`);
+      this.thr_frame_sets.push({ k, t_ns: lab.lab_time() });
+    } });
+    this.record({ task: F.task, queue: null, name: 'through frame byte', command: null, parameter: F.at, token: null, sync: true, from: F.read, via: `the byte ${h8(F.at)}`, answer: `S-THRFRAME: ${F.what}, after the step` });
+  }
   // a synchronous request from TAKE: recorded, status 0
   sync_request(h, r, path) {
     const task = this.tids ? this.task() : null;
@@ -1056,10 +1084,6 @@ export class TakeProbe {
       h.finish(r, { d0: 0 });
       return true;
     }
-    if (kind === 'end_readout') {
-      const st = lab.sim.read(TAKE_MAIN_E143.state, 2);
-      if ((st[0] | st[1] << 8) === CONT_END) throw new TakeError(`S-TAKEPIC: a sequential's end (or an AE bracket's; TAKE_MAIN's ContEnd, its readout ${h8(q)} from ${h8(from)}): its frames after the first are not modelled: TAKE_MAIN waited in ContAf (0x503b7865) and took no other (docs/hle-gaps/4.6.md 4.6.26)`);
-    }
     const spec = S[kind];
     if (kind === 'after') {
       if (id !== spec[from].id || !cb) throw new TakeError(`S-TAKEPIC: TAKE_MAIN's request ${id} at ${h8(q)} from ${h8(from)} has the completion ${h8(cb && disasm(cb))}: not the request ${spec[from].id} read (${spec[from].what})`);
@@ -1081,9 +1105,10 @@ export class TakeProbe {
     }
     // (an event with a pending bit only where TAKE_MAIN waits on it; the mutant no-rsevent never sends the capture's
     // 0x400, the lab until 4.3.71)
-    const waits = (e) => e === 'kind' ? S.sequential.includes(lab.sim.read(UHS_E143.mode, 1)[0]) : wait_bit(e);
+    const waits = (e) => e === 'kind' ? S.sequential.includes(lab.sim.read(UHS_E143.mode, 1)[0]) : e === 'series' ? lab.sim.read(TAKE_MAIN_E143.state, 1)[0] !== CONT_END : wait_bit(e);
     const wait_bit = ([word, bit]) => (lab.sim.u32(TAKE_MAIN_E143.state + TAKE_MAIN_E143.pending + 4 * word) & bit) !== 0 && !(kind === 'capture' && this.s.opts.mutant === 'no-rsevent');
     rq.events = (rq.dark ? rq.dark.exposure : spec.events).filter((e) => e === 'completion' || !e[2] || waits(e[2]));
+    if (rq.events[0][2] === 'kind' && this.s.opts.mutant === 'seqnext-late') rq.events.splice(1, 0, rq.events.shift());
     for (const e of [...rq.events, ...(rq.dark ? [...rq.dark.frame, rq.dark.step] : []), ...(rq.open ? [S.open_step] : [])]) {
       if (e === 'completion') continue;
       const [ev, bit] = e, n = ev >> 8, slot = lab.sim.u32(q + 76 + 4 * (n - 1)) >>> 0, mask = lab.sim.u32(q + 128 + 4 * (n - 1)) >>> 0;
@@ -1864,6 +1889,28 @@ const FCS_REQ = {
 // REC's prepare does not wait; at the dial's P the prepare's own command 80 (TAKE_MAIN's 0x503c2e5b) is the first
 // (X, docs/hle-gaps/4.3.md 4.3.63). The mutant thrready-cp-only leaves that one unanswered (the control)
 const THR_READY = { wait: A(0x5039C828), wait_func: A(0x506D8927), bit: 0x400000, setter: A(0x5039F1BB), guard: A(0x62A415BF), history: A(0x62A4164C), ready: A(0x62A3F392) };
+// S-THRFRAME (docs/hle-gaps/4.6.md 4.6.29; D unless tagged): three things the through's first frame does in TAKE, and
+// that TAKE waits for between two pictures of a mechanical sequential. The lab's through request runs no frame (S-TAKECAM):
+//   shown  0x62a415b8: the through builder sets it to 1 (0x506da1dd, 0x506da25d); the frame callback 0x506daed0 clears
+//          it (0x506daf60) at the first frame whose flags have no 0x4000. TAKE_MAIN's ContWait (entry 0x503b44d9, then
+//          token 91's 0x503b461f, 16 ms apart) goes on once 0x503a5140 no longer reads 1. The store is made here as the
+//          callback makes it: the callback's other work needs the frame
+//   idle   0x62a48608: whether TAKE_MOV has given back all five of its frame records: a frame's start takes one and
+//          clears it (0x506e4ea8), the end of TAKE_MOV's work on it gives it back and sets it once all five are in
+//          (0x506e4ef7). TAKE_FUNC 83 (the through's stop before the next picture) waits for it (0x5039ea1c..0x5039ea3b,
+//          1 ms apart). The init leaves it 0 with all five in, so with no frame ever run it stays 0: here the two
+//          functions run natively on one record, which is a frame TAKE_MOV had nothing to do for
+//   seen   0x62a48609: whether TAKE_MOV has had a frame whose flags have none of 0xc000 and 0x800000 since the last
+//          through start of TAKE_FUNC 84 cleared it (0x503a7c00): at the first one it sets bit 4 of TAKE_FUNC's flag
+//          (0x5039ef66, for 0x62a3f2b9 1) and the byte (0x506e4745..0x506e476d, 0x506e47b7..0x506e47df). TAKE_FUNC 84
+//          (the through between two pictures, for the AF of the next one) waits for the bit at 0x5039ed25 before its
+//          live-view update and its reply. The setter runs natively, then the store
+// When the first frame comes on the camera is not read (I: within a frame of the start; here after the step)
+const THR_FRAME = {
+  shown: { task: 'TAKE_MAIN', read: A(0x503A5140), at: A(0x62A415B8), before: 1, what: 'the through\'s first frame is shown (0x506daf60)' },
+  seen: { task: 'TAKE_FUNC', read: A(0x5039ED25), at: A(0x62A48609), before: 0, set: A(0x5039EF66), what: 'TAKE_MOV has the through\'s first frame (0x5039ef66)' },
+  idle: { task: 'TAKE_FUNC', read: A(0x503A7BEE), at: A(0x62A48608), before: 0, take: A(0x506E4EA8), give: A(0x506E4EF7), what: 'a through frame\'s record taken and given back (0x506e4ea8, 0x506e4ef7)' },
+};
 // S-FCSRESULT: TAKE_FOCUS's context pointer, its result and end relays and the words they call (TAKE_MAIN's tokens 2
 // and 3), and RELEASE_READY_START's command
 const FCS_RESULT = { command: 0x300, ctx: A(0xA33D9560), result_at: 108, end_at: 116, result_relay: A(0x509AD948), end_relay: A(0x509AF010) };

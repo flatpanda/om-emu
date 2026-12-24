@@ -4365,7 +4365,8 @@ export class PlaySession extends N.NavSession {
     // the GUI the return to the shooting screen, message 0x9052 (sendEvent 64 with 1), at which the GUI leaves the
     // screen for 0x0104 (SS_COMMON/ID_ST_BLACK_SCREEN), where the eye is at the finder and the monitor's position does
     // not restrict the eye sensor (D: E118 0x50b85217, isEyeSensorRestrictSubAppMdlDispDevice 0x50b6e10f; E120 and E122
-    // have the same row; X on E118, from both: docs/hle-gaps/4.9.md 4.9.10). The switch then holds the re-entry to the
+    // have the same row; X on E118, from both, and in playback on E120, E122, E139 and E144 at the monitor's normal
+    // position: docs/hle-gaps/4.9.md 4.9.10). The switch then holds the re-entry to the
     // shooting screen, only where the GUI's own state log has it leave the screen on that message. The mutant
     // app-return-unheld leaves the rule out
     const returned = state0 !== STATE_SHOOTING && lab.state() === STATE_SHOOTING && panel1 === SHOOT_PANEL && this.opts.mutant !== 'app-return-unheld'

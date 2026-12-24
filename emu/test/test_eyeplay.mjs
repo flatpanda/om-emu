@@ -4,10 +4,10 @@
 //                   every body; the masks its table gives on the user's firmware are the session's part
 //   eyeplaySession  one body with an EVF (OM_EMU_MODEL), a card with two pictures taken in the session:
 //     playback      PLAY, the eye to the EVF, LEFT, RIGHT, the eye back, INFO, LV, LV, PLAY: the same playback screen on
-//                   the other display and, back on the TFT, the frame it had there. On E118 the application itself ends
-//                   playback at the eye (its monitor position's rule): the shooting screen on the EVF, and PLAY again
-//                   there. Controls: sequence-reader-2 on E143, play-rpc-refused and play-unfinished on
-//                   the other bodies, app-return-unheld on E118
+//                   the other display and, back on the TFT, the frame it had there. On five bodies (ENDS_PLAYBACK) the
+//                   application itself ends playback at the eye (its monitor position's rule): the shooting screen on
+//                   the EVF, and PLAY again there. Controls: sequence-reader-2 on E143, play-rpc-refused and play-unfinished on
+//                   the other bodies, app-return-unheld on those five
 //     recording     REC (E143 and E146: at the dial's Movie), the eye twice, LV twice, REC, PLAY: the recording runs on,
 //                   and the GUI's recording screen and its gesture mask are those of REC with no switch. Control: a mask
 //                   that is not the screen's stops the switch
@@ -15,8 +15,9 @@
 const J = JSON.stringify;
 export const EYEPLAY_BODIES = ['E143', 'E146', 'E147', 'E148', 'E144', 'E139', 'E134', 'E137', 'E125', 'E140', 'E130', 'E122', 'E120', 'E118'];
 const NATIVE = ['E143', 'E146', 'E147'];
-// the bodies whose application ends playback at the eye sensor's event (docs/hle-gaps/4.9.md 4.9.10)
-const ENDS_PLAYBACK = ['E118'];
+// the bodies whose application ends playback at the eye sensor's event (docs/hle-gaps/4.9.md 4.9.10), four of them only at
+// the monitor's normal position (docs/model-survey.md finding 180)
+const ENDS_PLAYBACK = ['E118', 'E120', 'E122', 'E139', 'E144'];
 
 export async function eyeplayUnits() {
   const bad = [];

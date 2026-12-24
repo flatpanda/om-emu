@@ -27,7 +27,7 @@ import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, heapBlocks, caTouchEvent, callAt } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, lvStateSetting, evfRefused, heapBlocks, caTouchEvent, callAt } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { GUI_TOUCH_E143, TAKE_FILLS_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
@@ -52,7 +52,7 @@ import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
 import * as LV from './lvarea.mjs';
 import { combineFrames } from './multiexp.mjs';
-import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue } from './camapp.mjs';
+import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY } from './camapp.mjs';
 import { MecCount, STATE_WRITE } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -827,25 +827,34 @@ export const CODE0_KEYS = [[0, 0, 3], [0, 0, 4], [0, 0, 5]];
 export const TYPE2_KEYS = [...UIIN_ENTRIES.values()].filter((e) => e[4] === 2).map(([g, b, bit, , , pol]) => [g, b, bit, pol])
   .concat(CODE0_KEYS.map(([g, b, bit]) => [g, b, bit, 0]));
 const MONITOR_OPEN = [1, 0, 4];
-// The Shooting module's monitor position word (& 15; 4 the selfie position, 0 the normal one), on the bodies where it
-// was read: E143's, and E146's and E147's through the port. 0x50abe5ce sets it from UI_IN's three monitor switches
-// (docs/hle-gaps/4.7.md 4.7.24, which corrects 4.7.21: it is not MONITOR_POSITION 0x510516d7's result);
-// Shooting::getStatusMonitorRotateSelfView reads it, and at 4 the firmware mirrors the AF target's left / right and
-// the subject frames. A-MONPINS-1 is listed while it reads 4
-const MONITOR_POSITION = A(0x6035E87C), MONITOR_POSITION_BODIES = new Set(['E143', 'E146', 'E147']);
-// A-MONPINS-2: on those bodies the start's levels of the three switches [0x2403, 0x2402, 0x2401], 1, 1, 0: the TFT
-// not closed (the touch driver logs "TFT CLOSE" at 0x2402's pin low, 4.7.21), the joint closed, not rotated, which
-// the Shooting module takes as its position 1 or 2 (word 0) and MONITOR_POSITION composes into 2 (X, 4.7.24). Until
-// 2026-12-13 only 0x2402 was set (0, 1, 0: the selfie position, A-MONPINS-1). The mutant monpins-selfie keeps that
-export const MONITOR_CODES = [0x2403, 0x2402, 0x2401], MONITOR_NORMAL = [1, 1, 0];
-const MONITOR_PINS = new Map([[0x2403, [1, 0, 3]], [0x2402, [1, 0, 4]], [0x2401, [1, 0, 5]]]);   // E143's; apply_uiin_layout
-export const monitorNormalStart = () => MONITOR_POSITION_BODIES.has(MODEL);
-// H-LVSTATE: MODE_LV_STATE (setting 452, E146's and E147's the same id: X, setting:452 names it), the monitor
-// button's state (its one writer found, 0x5104f7a0..0x5104f846, toggles it; I: the monitor button's handler, by a log
-// after it), written 1 before the GUI exists on a blank store at the normal start: with its default 0 the
-// application's getOutputDisplay (0x5104fd44, branch -12) answers LEGACY_SCP at the normal position and the TFT shows
-// the Super Control Panel, not the live view (D, X, 4.7.24)
-export const MODE_LV_STATE = 452;
+// The Shooting module's monitor position word (& 15; 4 the selfie position, 0 the normal one, 1 rotated). E143's
+// 0x50abe5ce, and the same function on each body with a monitor switch (D, docs/model-survey.md finding 180), sets it
+// from the states of UI_IN's three monitor switches (docs/hle-gaps/4.7.md 4.7.24, which corrects 4.7.21: it is not
+// MONITOR_POSITION 0x510516d7's result); Shooting::getStatusMonitorRotateSelfView reads it, and at 4 the firmware
+// mirrors the AF target's left / right and the subject frames. A-MONPINS-1 is listed while it reads 4
+const MONITOR_POSITION = A(0x6035E87C);
+// A-MONPINS-2: the start's states of the monitor's switches [0x2403 joint, 0x2402 lift, 0x2401 rotate] on every body
+// that has any of them (the three TGs have none). A state is UI_IN's: 0 with the bit at the entry's polarity, which
+// differs between the bodies (E143's states 1, 0, 1 are its levels 1, 1, 0). Two normal positions:
+//   a monitor that turns (E143 and nine others): 1, 0, 1: the TFT not closed (the touch driver logs "TFT CLOSE" at
+//     0x2402's state 1, 4.7.21), the joint closed, not rotated; the Shooting module's word 0, MONITOR_POSITION 2 (X)
+//   a monitor that tilts (E120, E122, E130, E140; E133 and E142 have no lift switch): 1, 1, 1: not lifted. There
+//     MONITOR_POSITION answers 2 with the lift at state 0 and the application refuses the EVF at 2 (evfRefused): the
+//     lifted monitor. Not lifted it answers 1, and the EVF branch runs (X)
+// apply_uiin_layout reads which of the two from the image. Until 2026-12-24 only E143, E146 and E147 had it and the
+// others started with every switch at bit 0 but 0x2402 (E144 and six more at the selfie position; E133, E140 and E142
+// rotated; X). The mutant monpins-selfie starts at the selfie position (A-MONPINS-1), E143's start before 2026-12-13
+export const MONITOR_CODES = [0x2403, 0x2402, 0x2401], MONITOR_SELFIE = [0, 0, 1];
+export const MONITOR_NORMAL = [1, 0, 1];
+const MONITOR_PINS = new Map([[0x2403, [1, 0, 3, 0]], [0x2402, [1, 0, 4, 1]], [0x2401, [1, 0, 5, 1]]]);   // [g, byte, bit, polarity], E143's; apply_uiin_layout
+export const monitorNormalStart = () => MONITOR_PINS.size > 0;
+// H-LVSTATE: MODE_LV_STATE (setting 452 on E143; the id is read from the body's getOutputDisplay, 453 on E118, E120,
+// E122 and E125), the monitor button's state (its one writer found, 0x5104f7a0..0x5104f846, toggles it; I: the monitor
+// button's handler, by a log after it), written 1 before the GUI exists on a blank store at the normal start: with its
+// default 0 the application's getOutputDisplay (0x5104fd44, branch -12) answers LEGACY_SCP at the normal position and
+// the TFT shows the Super Control Panel, not the live view (D, X, 4.7.24). null where getOutputDisplay does not ask
+// for it and never answers LEGACY_SCP (E130, E133, E140, E142)
+export const lv_state_setting = (image) => lvStateSetting(image, OUTPUT_DISPLAY);
 
 // Tables: the firmware's EV names, code -> EV translations, switch table, GUI message names (cached per image)
 const TABLES = new WeakMap();
@@ -1024,20 +1033,19 @@ export function idle_images() {
   for (const [g, b, bit, pol] of TYPE2_KEYS) set_bit(imgs[g], b, bit, 1 - pol);
   for (const [g, b, bit] of CODE0_KEYS) set_bit(imgs[g], b, bit, 1);
   set_bit(imgs[MONITOR_OPEN[0]], MONITOR_OPEN[1], MONITOR_OPEN[2], 1);
-  if (monitorNormalStart()) monitor_levels(imgs, MONITOR_NORMAL);   // A-MONPINS-2
+  if (monitorNormalStart()) monitor_states(imgs, MONITOR_NORMAL);   // A-MONPINS-2
   if (E143_FAMILY.includes(MODEL) && BY_ID.get('lever').uiin) set_lever(imgs, LEVER_IDLE_STATE);
   imgs[MODE_DIAL.group].set(mode_image(mode_start()));
   for (const [g, b, bit, pol] of POSITION_SWITCHES) set_bit(imgs[g], b, bit, pol);
   for (const [g, b, bit, level] of STATE_SWITCHES) set_bit(imgs[g], b, bit, level);
   return imgs;
 }
-// The levels of the monitor's three switches (MONITOR_CODES' order) into the images; a body whose tables lack one of
-// them is an error
-export function monitor_levels(imgs, levels) {
+// The states of the monitor's switches (MONITOR_CODES' order) into the images, each at its entry's polarity for state
+// 0; a switch the body's tables lack is left out
+export function monitor_states(imgs, states) {
   MONITOR_CODES.forEach((code, i) => {
     const at = MONITOR_PINS.get(code);
-    if (!at) throw new PlayError(`the monitor's switch 0x${fx(code, 4)} is not in ${MODEL}'s UI_IN tables`);
-    set_bit(imgs[at[0]], at[1], at[2], levels[i]);
+    if (at) set_bit(imgs[at[0]], at[1], at[2], states[i] === 0 ? at[3] : 1 - at[3]);
   });
 }
 // The image's UI_IN key matrix (docs/om1-input-spec.md "Groups"): N records of 12 bytes at UIIN_GROUPS, {u32
@@ -1121,7 +1129,7 @@ export function apply_uiin_layout(image) {
   groups.forEach(({ entries }, g) => entries.forEach(([b, bit, code, typ, pol]) => {
     if (code === 0) { if (typ === 2) code0.push([g, b, bit]); return; }
     if (code === 0x2402) monitor = [g, b, bit];
-    if (MONITOR_CODES.includes(code) && !monitorPins.has(code)) monitorPins.set(code, [g, b, bit]);
+    if (MONITOR_CODES.includes(code) && !monitorPins.has(code)) monitorPins.set(code, [g, b, bit, pol]);
     if (code !== MODE_DIAL_CODE && !at.has(code)) at.set(code, [g, b, bit, code, typ, pol]);
   }));
   const dials = groups.flatMap(({ entries }, g) => (entries.length > 1 && entries.every((e) => e[2] === MODE_DIAL_CODE) ? [g] : []));
@@ -1178,6 +1186,7 @@ export function apply_uiin_layout(image) {
   if (monitor) MONITOR_OPEN.splice(0, 3, ...monitor);
   MONITOR_PINS.clear();
   for (const [c, at] of monitorPins) MONITOR_PINS.set(c, at);
+  if (monitorPins.size) MONITOR_NORMAL[1] = evfRefused(image, OUTPUT_DISPLAY).includes(2) ? 1 : 0;   // A-MONPINS-2: tilts, or turns
   UIIN_ENTRIES.clear();
   // REC's code is the one the build names EV_PRESS_MOVIE_KEY: 0x120a on every body but E133 (E-PL9), whose names have
   // 0x1209 there and 0x120a as EV_PRESS_CUSTOM3_KEY (D, a key each in its group 1; docs/hle-gaps/4.5.md 4.5.4). There
@@ -1866,7 +1875,7 @@ export class PlaySession extends N.NavSession {
     apply_uiin_layout(env.rom);                    // the model's key matrix (E143: checked against CONTROLS)
     this.images = idle_images();
     this.monitor_normal = monitorNormalStart() && opts.mutant !== 'monpins-selfie';   // A-MONPINS-2 (MONITOR_NORMAL above)
-    if (monitorNormalStart() && !this.monitor_normal) monitor_levels(this.images, [0, 1, 0]);   // monpins-selfie: A-MONPINS-1's start before 2026-12-13
+    if (monitorNormalStart() && !this.monitor_normal) monitor_states(this.images, MONITOR_SELFIE);   // monpins-selfie: A-MONPINS-1's start before 2026-12-13
     if (take === 'probe') set_lever(this.images, LEVER_PROBE_STATE);   // (E143 only, checked above; not --take native's, 4.1.29)
     // keys held down at power-on (opts.held: control ids of kind 'key'), in the images before UI_IN starts, released
     // once the start is done (start_keys_release): the user's hold through the power-on, as MENU for the hidden menu
@@ -2137,7 +2146,8 @@ export class PlaySession extends N.NavSession {
     lab.mutant = this.opts.mutant ?? null;           // (nvram-b-unread: menu.mjs nvram_load)
     if (BOARD.vsc.kind === 1) lab.on_display_message = (words) => this.hist_message(words);   // (the later kinds: no unit)
     // H-LVSTATE (MODE_LV_STATE above; menu.mjs persist_inputs) at the normal start; the mutant lvstate-default leaves it
-    lab.lv_state = this.monitor_normal && lab.mutant !== 'lvstate-default' ? [MODE_LV_STATE, 1] : null;
+    const lv = this.monitor_normal && lab.mutant !== 'lvstate-default' ? lv_state_setting(this.env.rom) : null;
+    lab.lv_state = lv === null ? null : [lv, 1];
     if (lab.mutant === 'no-taskpsw') lab.lt.task_psw = 0;   // H-TASKPSW off from here (test_moviedial.mjs's control)
     this.usb_idle = usbIdle(this.opts, this.env);    // USB_IDLE: the sub-CPU's PC13 at the start (menu.mjs store_init)
     lab.scan_idle = { ...SCAN_IDLE, PC13: USB_IDLE[this.usb_idle] };
@@ -3226,9 +3236,16 @@ export class PlaySession extends N.NavSession {
   // [null, EV name] of a code UI_IN passes on: the camera application maps its codes itself (S-KEYMAP is gone).
   keymap(code) { return [null, this.tables.ev_name(code)]; }
   gate_open() { return this.lab.sim.u32(B7_GATE) === 0; }
-  // the camera application's monitor position (MONITOR_POSITION above), null on a body where its word was not read
+  // the camera application's monitor position (MONITOR_POSITION above), null on a body with no monitor switch
   // and on a killed lab (whose reads raise: the Player's stand-ins ask outside status()'s guard)
-  monitor_position() { return MONITOR_POSITION_BODIES.has(MODEL) && !this.lab.sim.killed() ? this.lab.sim.u32(MONITOR_POSITION) & 15 : null; }
+  monitor_position() { return monitorNormalStart() && !this.lab.sim.killed() ? this.lab.sim.u32(MONITOR_POSITION) & 15 : null; }
+  // whether the application takes the EVF at the monitor's position now (S-OUTDISP, src/lab/camapp.mjs): at a normal
+  // start, not rotated and, on a body whose monitor tilts, not lifted (evfRefused's positions, src/fw/facts.mjs)
+  monitor_takes_evf() {
+    if (!this.monitor_normal) return false;
+    const state = (code) => { const at = MONITOR_PINS.get(code); return at ? (((this.images[at[0]][at[1]] >> at[2]) & 1) === at[3] ? 0 : 1) : 1; };
+    return state(0x2401) === 1 && (MONITOR_NORMAL[1] === 0 || state(0x2402) === 1);
+  }
   // ---- inputs (each one step)
   key(cid, action) {
     cid = controlId(cid);

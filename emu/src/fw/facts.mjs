@@ -2615,6 +2615,48 @@ export function dialPost(img, { writer, lookup }, post) {
   return at[0];
 }
 
+// MODE_LV_STATE's setting id (src/lab/play.mjs H-LVSTATE; docs/model-survey.md finding 180), read where the application's
+// getOutputDisplay (E143's 0x5104fd44 by the port) asks for it: its last question before the TFT is `mov ID,d0; call the
+// setting getter; cmp 0,d0; bne; call isRecording; ...; mov 3,Dn`, 3 being LEGACY_SCP (E143 0x5104ff6f, ID 452; E118
+// 0x50b6cfa0.., 453; D). ID is the only 16-bit number the function loads into d0 there: the other settings it asks for
+// (42) are 8-bit loads or answer another output (E140's 305). Returns the id, or null where the function has no such
+// question (E130, E133, E140, E142: it never answers LEGACY_SCP); throws on two.
+const LV_STATE_SPAN = 0x2a0, MOV_3 = [0x80, 0x85, 0x8a, 0x8f];
+export function lvStateSetting(img, outputDisplay) {
+  const o = outputDisplay - 0x50000000, ids = [];
+  for (let p = o; p < o + LV_STATE_SPAN; p++) {
+    const get = img[p] === 0x2c ? callAt(img, p + 3) : null, q = get ? p + 3 + get.len : 0;
+    if (!get || !bytesAt(img, q, [0xa0, 0x00, 0xc9])) continue;
+    const rec = callAt(img, q + 4), r = rec ? q + 4 + rec.len : 0;
+    if (rec && [...Array(8).keys()].some((k) => MOV_3.includes(img[r + k]) && img[r + k + 1] === 3)) ids.push(img[p + 1] | img[p + 2] << 8);
+  }
+  if (ids.length > 1) throw new Error(`lvStateSetting: ${ids.length} settings asked before LEGACY_SCP in ${h8(outputDisplay)} (${ids.join(', ')}), want one`);
+  return ids.length ? ids[0] : null;
+}
+
+// The monitor positions (the codes of MONITOR_POSITION) at which getOutputDisplay's eye sensor branches refuse the EVF
+// (src/lab/play.mjs A-MONPINS-2; docs/model-survey.md finding 180): the function's one callee that starts with a list of
+// `cmp N,Dn; beq` and a last `cmp N,Dn; bne` past `clr`, 1 being its answer for every other position. E143 0x510517a1:
+// 4, 6 and, by a setting, 3; E118 0x50b6e311: 4, 3; E122 0x50b776c0: 4, 3, 2; E140 0x50ca9f49: 2, 3 (D). Position 2 is
+// refused on the bodies whose monitor tilts (E120, E122, E130, E133, E140, E142): there it is the monitor lifted.
+// Returns the codes, sorted; throws unless exactly one callee has the form
+const OUTPUT_SPAN = 0x2a0;
+export function evfRefused(img, outputDisplay) {
+  const o = outputDisplay - 0x50000000, found = new Map();
+  for (let p = o; p < o + OUTPUT_SPAN; p++) {
+    const c = callAt(img, p);
+    if (!c || found.has(c.to) || !(c.to >= 0 && c.to + 24 < img.length)) continue;
+    let t = bytesAt(img, c.to, [0x81, 0x80, 0x01]) ? c.to + 3 : bytesAt(img, c.to, [0x8a, 0x01]) ? c.to + 2 : -1;
+    if (t < 0) continue;
+    const codes = [];
+    for (; (img[t] === 0xa0 || img[t] === 0xa5) && img[t + 2] === 0xc8; t += 4) codes.push(img[t + 1]);
+    if (!codes.length || !(img[t] === 0xa0 || img[t] === 0xa5) || img[t + 2] !== 0xc9) continue;
+    found.set(c.to, [...codes, img[t + 1]].sort());
+  }
+  if (found.size !== 1) throw new Error(`evfRefused: ${found.size} position checks called from ${h8(outputDisplay)}, want one`);
+  return [...found.values()][0];
+}
+
 // The joystick init of a build whose multi-selectors hang on the sub-CPU (src/lab/play.mjs H-JSINIT; docs/hle-gaps/4.7.md
 // 4.7.49), from UI_IN's code entry (E143's 0x5014c12e by the port). The entry's first `call d16` after its last `cmp
 // imm16,d1; beq / bne` is the joystick decoder (E134 0x5010968f, E139 0x50110473), the decoder's first the code

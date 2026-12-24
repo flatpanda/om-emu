@@ -3332,6 +3332,21 @@ if (take("E147's multi-selector")) {
   [...xu.bad, ...xs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += xu.bad.length + xs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// The monitor's normal position on the bodies beside E143, E146 and E147 (test_monitorbodies.mjs, docs/model-survey.md
+// finding 180): on all 19 the positions getOutputDisplay refuses the EVF at, the start's switch states that follow,
+// MODE_LV_STATE's id and the setting write's place; in sessions of six bodies the start's monitor word, |o|'s toggle,
+// the eye sensor with getOutputDisplay's own answers (a tilted monitor lifted as the control) and on E144 the AF
+// target's left, against the selfie start. Each body in a process of its own
+if (take("the monitor's position on the other bodies")) {
+  const { BODIES } = await import('../test/test_monitorbodies.mjs');
+  const inPlay = ['E118', 'E122', 'E133', 'E137', 'E140', 'E144'];
+  const file = new URL('../test/test_monitorbodies.mjs', import.meta.url).pathname;
+  const got = await Promise.all(Object.keys(BODIES).map(async (m) => [m, await spawnPool(process.execPath, inPlay.includes(m) ? [file] : [file, 'units'], { env: { ...process.env, OM_EMU_MODEL: m } })]));
+  const failed = got.filter(([, r]) => r.status !== 0);
+  console.log(`the monitor's position on the other bodies: ${got.length - failed.length}/${got.length} bodies (${inPlay.join(', ')} in play too)`);
+  for (const [m, r] of failed) console.log(`   ${m}: ${(r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 1).join(' | ').slice(0, 1500)}`);
+  bad += failed.length;
+}
 // S-OUTDISP at the monitor's normal position (test_outdisp.mjs): the eye sensor's switches with the firmware's own
 // getOutputDisplay answers and S-OUTDISP unlisted, against the selfie start (S-OUTDISP answering; passed through, no
 // change) and the EVF start (S-OUTDISP answering). E143 here, E146 and E147 each in a process of its own

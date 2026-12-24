@@ -84,7 +84,10 @@ export const GETTER = A(0x503C49AB), PROP_SET = A(0x503EE412);
 // the firmware's own setting write (d0 id, d1 value): the working copy's write 0x503ee8d7, then PROP_SET (X, the
 // monitor button's MODE_LV_STATE toggle, 2026-12-14; the menu's writes, test_menureset.mjs). A mode change reloads the
 // properties from the working copy (docs/hle-gaps/4.7.md 4.7.47)
-export const SETTING_SET = A(0x503C49B4);
+// It is the wrapper right after the getter's, `exthu d0; call; ret [],4` of 9 bytes each, on all 19 bodies (E143
+// 0x503c49b4; D). The map places E143's address on another wrapper of the row on E144, E139 and E134 (E144 0x502aedfe,
+// the setter is 0x502aee19), so it is taken from the getter's place
+export const SETTING_SET = GETTER + 9;
 // the property store's module init and its three object words (src/fw/facts.mjs propStore; H-STOREINIT): read where the
 // store starts
 export const propStoreInit = () => fact('prop_store', PROP_STORE_E143);

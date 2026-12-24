@@ -5,20 +5,26 @@
 //                     redraws the screen, PLAY then enters playback and leaves it, MENU opens a screen and
 //                     comes back to the live view (E120's position 3 by way of its own list, so with a third press; a
 //                     TG's first press may close a note on the live view); the application's strobe set asks the
-//                     charge task for 257 (charge on) at one position at least. After the start no property read logs
+//                     charge task for 257 (charge on) at one position at least (SWITCH_BODIES with their strobe raised
+//                     first, which a session starts closed). After the start no property read logs
 //                     0x24000615. The TGs' date and time setting is answered first (test_storage.mjs START_PROMPT)
-//   modeDialControl   the mutant no-stbcharge (STB_CHARGE not started, the lab before finding 172): at the first
-//                     position that asks 257 PLAY does not enter playback after it and MENU changes nothing
+//   modeDialControl   the mutant no-stbcharge (STB_CHARGE not started, the lab before finding 172), the strobe raised
+//                     as in modeDialSession: at the first position that asks 257 PLAY does not enter playback after it
+//                     and MENU changes nothing
 //   strobeSwitchSession (SWITCH_BODIES: the bodies whose UI_IN tables hold the pop-up strobe's switch 0x1215) the
-//                     charge follows the switch: at its state 1 (closed) a turn asks 256, at state 0 (raised) 257, and
-//                     PLAY answers after both; the control, no-stbcharge with the strobe raised, wedges (E142 and
-//                     E133 too, whose start has it closed)
+//                     control strobe (value 1 raised, 0 closed, each body's polarity its own) starts closed, status
+//                     and raw bit; raised and closed, twice: UI_IN posts its code at each, and the shooting screen or
+//                     OK's panel (E120) follows it; the charge follows it: closed a turn asks 256, raised
+//                     257, and PLAY answers after both. A picture is recorded with it raised. A session carried on
+//                     with it raised (a power-on after the lever's off) starts raised. The control, no-stbcharge
+//                     with the strobe raised, wedges
 //   node emu/test/test_modedial.mjs [sweep|control|switch]       (OM_EMU_MODEL=E140 by default; all three)
 import { fileURLToPath } from 'node:url';
 
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E140';
 export const BODIES = ['E140', 'E130', 'E120', 'E145', 'E129', 'E132'];
 export const SWITCH_BODIES = ['E140', 'E130', 'E120', 'E142', 'E133'];
+const NAMES = 'EV_FLASH_POPUP/EV_FLASH_POPDOWN';     // the build's names of the code 0x02021215 at states 0 and 1
 const STROBE_SWITCH = 0x1215, CHARGE_ON = 257, CHARGE_OFF = 256, PROPERTY_LOG = 0x24000615;
 
 const tester = () => {
@@ -52,18 +58,19 @@ async function open(mutant) {
   };
   const press = (id) => { s.key(id, 'down'); s.key(id, 'up'); s.camapp.pump(); idle(800); return look(); };
   const turn = (k) => { asked.length = 0; s.switch_input('mode_dial', k); s.camapp.pump(); idle(1200); return { ...look(), asked: [...asked] }; };
-  // the strobe's switch at a state: its bit at the entry's polarity for state 0 (UI_IN's reading), the group pushed
-  const strobe = (state) => {
-    const hit = P.uiin_layout(rom).groups.flatMap((g, i) => g.entries.filter((e) => e[2] === STROBE_SWITCH).map((e) => [i, ...e]))[0];
-    if (!hit) return false;
-    const [g, b, bit, , , pol] = hit, v = state === 0 ? pol : 1 - pol;
-    s.images[g][b] = v ? s.images[g][b] | 1 << bit : s.images[g][b] & ~(1 << bit) & 0xFF;
-    s.push_group(g);
+  // the strobe raised (1) or closed (0) by its control: the EV names UI_IN posted, then its raw bit's state by the
+  // tables' own entry (0 = the bit at the polarity), read here and not from the control's row
+  const strobe = (up) => {
+    const rec = s.switch_input('strobe', up);
     s.camapp.pump();
-    idle(300);
-    return true;
+    idle(800);
+    return rec.uiin.map((x) => x.ev);
   };
-  return { pl, s, lab, settled, look, press, turn, strobe, start: P.mode_start(), n: s.status().mode_dial_positions.length };
+  const strobeState = () => {
+    const [g, b, bit, , , pol] = P.uiin_layout(rom).groups.flatMap((x, i) => x.entries.filter((e) => e[2] === STROBE_SWITCH).map((e) => [i, ...e]))[0];
+    return ((s.images[g][b] >> bit) & 1) === pol ? 0 : 1;
+  };
+  return { pl, s, lab, idle, settled, look, press, turn, strobe, strobeState, start: P.mode_start(), n: s.status().mode_dial_positions.length };
 }
 
 const same = (a, b) => a.gui === b.gui && a.frame === b.frame;
@@ -73,6 +80,7 @@ export async function modeDialSession() {
   try {
     ok(x.pl.stand_ins_in_use().includes('H-STBCHARGE') && x.s.stb_charge_tid > 0, `${M}: H-STBCHARGE in use, STB_CHARGE task ${x.s.stb_charge_tid}`);
     await x.settled();
+    if (SWITCH_BODIES.includes(M)) x.strobe(1);
     const e0 = x.lab.kernel.errors.length;
     let last = x.look(), on = 0;
     for (const k of [...Array(x.n).keys()].filter((i) => i !== x.start).concat([x.start])) {
@@ -109,6 +117,7 @@ export async function modeDialControl() {
   try {
     t.ok(!x.pl.stand_ins_in_use().includes('H-STBCHARGE'), `${M} no-stbcharge: H-STBCHARGE is listed`);
     await x.settled();
+    if (SWITCH_BODIES.includes(M)) x.strobe(1);
     const w = wedged(x, [...Array(x.n).keys()].filter((i) => i !== x.start));
     t.ok(w?.dead === true, `${M} no-stbcharge: PLAY and MENU after the first charge request change nothing: ${JSON.stringify(w)}`);
   } finally { x.pl.close_session(); }
@@ -120,18 +129,39 @@ export async function strobeSwitchSession() {
   const x = await open(null);
   try {
     await x.settled();
+    x.idle(3000);                                // past the start's first frame
+    const st = () => `${x.s.status().bits.strobe},${x.strobeState()}`, f0 = x.look();   // the status's value, UI_IN's state
+    ok(st() === '0,1' && x.s.positions().strobe === 0, `${M}: the start has the strobe closed: ${st()}`);
+    // raised, closed, raised, closed: the settled screens (the default settings' icons go some seconds after a start;
+    // E120's shows no strobe icon then), and the panel OK opens
+    const seen = [1, 0, 1, 0].map((v) => { const ev = x.strobe(v).join(); x.idle(3000);
+      const f = x.look(), o = x.press('ok'); x.press('s1');
+      return { v, ev, st: st(), gui: f.gui, frame: `${f.frame} ${o.frame}`, back: x.look().gui };
+    });
+    ok(seen.every((r) => r.ev === NAMES && r.st === `${r.v},${1 - r.v}` && r.gui === f0.gui && r.back === f0.gui), `${M}: raised, closed, twice: ${JSON.stringify(seen)}`);
+    ok(same(seen[0], seen[2]) && same(seen[1], seen[3]) && !same(seen[0], seen[1]), `${M}: the shooting screen, or OK's panel, follows the strobe: ${JSON.stringify(seen)}`);
     const [a, b] = [...Array(x.n).keys()].filter((i) => i !== x.start);
     for (const [state, want, k] of [[1, CHARGE_OFF, a], [0, CHARGE_ON, b], [1, CHARGE_OFF, a]]) {
-      ok(x.strobe(state), `${M}: UI_IN's tables hold the strobe's switch 0x1215`);
+      if (st() !== `${1 - state},${state}`) x.strobe(1 - state);
       const d = x.turn(k), p = x.press('play'), q = x.press('play');
       ok(d.asked.length > 0 && d.asked.every((r) => r === want), `${M}: the strobe at state ${state}: the turn to ${k} asked ${d.asked.join(', ') || 'nothing'}, want ${want}`);
       ok(p.gui === '0x0605' && q.gui === '0x0108', `${M}: the strobe at state ${state}: PLAY ${p.gui} and back ${q.gui}`);
     }
+    x.turn(x.start);
+    x.strobe(1);
+    const n = x.s.camapp.images.length;
+    for (const [k, how] of [['s1', 'down'], ['s2', 'down'], ['s2', 'up'], ['s1', 'up']]) { x.s.key(k, how); x.idle(800); }
+    x.idle(1500);
+    ok(x.s.camapp.images.length === n + 1 && x.look().gui === f0.gui, `${M}: S1 and S2 with the strobe raised: ${x.s.camapp.images.length - n} picture(s), ${JSON.stringify(x.look())}`);
+    // the power lever's off and on with the strobe raised: the next session starts with it raised
+    x.pl.power('off'); x.pl.control({ type: 'control', op: 'power', value: 1 });
+    const c = x.pl.session, pos = c.positions();
+    ok(c !== x.s && pos.strobe === 1 && c.status().bits.strobe === 1, `${M}: a power-on after the strobe was left raised: ${JSON.stringify(pos)}`);
   } finally { x.pl.close_session(); }
   const y = await open('no-stbcharge');
   try {
     await y.settled();
-    y.strobe(0);
+    y.strobe(1);
     const w = wedged(y, [...Array(y.n).keys()].filter((i) => i !== y.start));
     ok(w?.dead === true, `${M} no-stbcharge, the strobe raised: PLAY and MENU after the charge request change nothing: ${JSON.stringify(w)}`);
   } finally { y.pl.close_session(); }

@@ -775,6 +775,16 @@ for (const [id, name, code, slot, gui] of GRIP_DIALS) {
   const off = slot === null ? { status: 'not-wired', reason: `0x${fx(code, 8)} is not in E143's dial table 0x60223dbc` } : {};
   CONTROLS.push(row(id, name, 'dial', null, [gui, null, null], { dial: [code, slot], ...off }));
 }
+// The pop-up strobe (docs/model-survey.md findings 172 and 180): UI_IN's switch 0x1215 on E140, E130, E120 (polarity 0),
+// E142 and E133 (polarity 1), which every build's switch table names EV_FLASH_POPUP for state 0 and EV_FLASH_POPDOWN
+// for state 1 (D). A row of bodyswitch is wired by apply_uiin_layout where the body's tables hold the code as a switch;
+// its input value is not the raw bit but the position, 1 = state 0 (switch_level): raised on each body whatever its
+// polarity. It starts closed (IDLE_SWITCH_STATES). The switch only: the latch that lifts the strobe, its lamp and
+// its charge are not modelled
+export const STROBE_CODE = 0x1215;
+CONTROLS.push(row('strobe', 'Pop-up strobe', 'switch', null, [null, null, null], { bodyswitch: STROBE_CODE, status: 'not-wired', reason: "0x1215 is not in E143's UI_IN tables" }));
+// the raw bit of a switch's input value: the value itself, or for a row of bodyswitch the entry's polarity for 1
+const switch_level = (c, value) => (c.bodyswitch ? (value ? c.uiin[5] : 1 - c.uiin[5]) : value);
 export const FW_KEYS = [
   [0, 0, 6, 0x1229, 1, 0], [1, 0, 2, 0x000B, 2, 0], [1, 0, 3, 0x2403, 1, 0], [1, 0, 6, 0x200D, 2, 0],
   [1, 0, 7, 0x2007, 1, 1], [1, 1, 0, 0x1506, 1, 0], [1, 1, 1, 0x1518, 1, 0], [1, 1, 2, 0x1712, 1, 0],
@@ -959,7 +969,9 @@ export const POSITION_SWITCHES = [];
 // _DISCONNECTED, D) with no cable (state 1): at state 0 E122's application took the composite output as connected
 // (getCompositeState: the switch query on 0x0500, docs/model-survey.md finding 31, D), so its output choice answered
 // VIDEO where the GUI had the TFT, and it asked the GUI for an output change after every panel refresh, for good (X)
-export const IDLE_SWITCH_STATES = [[0x000C, 0], [0x0400, 1], [0x0500, 1]];
+// The pop-up strobe 0x1215 (STROBE_CODE) closed, as a camera at rest has it (I): bit 0 was a raised one on E140, E130
+// and E120, whose turns of the mode dial then asked for the charge (docs/model-survey.md findings 172 and 180)
+export const IDLE_SWITCH_STATES = [[0x000C, 0], [0x0400, 1], [0x0500, 1], [STROBE_CODE, 1]];
 const PRODUCER_CODE = 0x0501;
 // The group of the firmware's group-4 producer (G4_SET, image G4_IMAGE): the UI_IN group that holds the HDMI report
 // 0x0501 and the USB switch 0x0400, whose image and old state UI_IN's module init sets (E143 0x5014d49e) and its port
@@ -1220,6 +1232,12 @@ export function apply_uiin_layout(image) {
     const e = at.get(c.bodykey);
     if (e && e[4] === 2) Object.assign(c, { uiin: e, status: 'wired', reason: null });
     else c.reason = e ? `0x${fx(c.bodykey, 4)} is of type ${e[4]}, not a key (2), in ${MODEL}'s UI_IN tables` : `0x${fx(c.bodykey, 4)} is not in ${MODEL}'s UI_IN tables`;
+  }
+  for (const c of CONTROLS) {                      // the switches only some bodies have (strobe)
+    if (!c.bodyswitch) continue;
+    const e = at.get(c.bodyswitch);
+    if (e && e[4] === 1) Object.assign(c, { uiin: e, status: 'wired', reason: null });
+    else c.reason = e ? `0x${fx(c.bodyswitch, 4)} is of type ${e[4]}, not a switch (1), in ${MODEL}'s UI_IN tables` : `0x${fx(c.bodyswitch, 4)} is not in ${MODEL}'s UI_IN tables`;
   }
   for (const c of CONTROLS) if (c.uiin && c.uiin[3] !== MODE_DIAL_CODE) UIIN_ENTRIES.set(c.uiin.slice(0, 3).join(','), c.uiin);
   MODE_DIAL.names = mode_dial_names(imageView(image, IMAGE_BASE, MODEL), MODE_DIAL.positions.length);
@@ -1932,6 +1950,12 @@ export class PlaySession extends N.NavSession {
         if (!ON_LAB_MODEL || (lever !== 0 && lever !== 1)) throw new ValueError(`carried Fn lever ${show(lever)}: a bit, on E143`);
         const [g, b, bit] = BY_ID.get('lever').uiin;
         set_bit(this.images[g], b, bit, lever);
+      }
+      const strobe = this.carried.strobe ?? null;
+      if (strobe !== null) {
+        const c = BY_ID.get('strobe');
+        if (c.status !== 'wired' || (strobe !== 0 && strobe !== 1)) throw new ValueError(`carried pop-up strobe ${show(strobe)}: 0 or 1, on a body with its switch`);
+        set_bit(this.images[c.uiin[0]], c.uiin[1], c.uiin[2], switch_level(c, strobe));
       }
     }
     this.js_held = new Map(); this.js_posted = null;   // js_held: the direction held, by the selector's code
@@ -3549,9 +3573,10 @@ export class PlaySession extends N.NavSession {
   // the Fn lever's bit on E143, whose start sets the lever (idle_images; a ported body's lever bit is left as the image has it and is not carried)
   positions() {
     return { mode_dial: this.mode_index, ...(this.cdial_index !== null ? { creative_dial: this.cdial_index } : {}),
-      ...Object.fromEntries(KEPT_SWITCHES.filter((id) => this.posswitch_at.has(id)).map((id) => [id, this.posswitch_at.get(id)])), ...(ON_LAB_MODEL ? { lever: this.bit_of('lever') } : {}) };
+      ...Object.fromEntries(KEPT_SWITCHES.filter((id) => this.posswitch_at.has(id)).map((id) => [id, this.posswitch_at.get(id)])), ...(ON_LAB_MODEL ? { lever: this.bit_of('lever') } : {}),
+      ...(BY_ID.get('strobe').status === 'wired' ? { strobe: this.bit_of('strobe') } : {}) };
   }
-  // Fn lever, monitor, rotate, power, fw switches (value 0 or 1 = the bit), mode dial and creative dial (value = a
+  // Fn lever, monitor, rotate, power, fw switches (value 0 or 1 = the bit), the strobe (1 = raised), mode dial and creative dial (value = a
   // position, from 0).
   switch_input(cid, value) {
     cid = controlId(cid);
@@ -3577,7 +3602,7 @@ export class PlaySession extends N.NavSession {
     if (!this.hdmi_port && this.camapp?.native_tra && c.uiin[3] === HDMI_SWITCH) {
       throw new ValueError(`${c.name}: under control camapp 3 the HDMI report starts the components' own output change to the HDMI device, which needs the HDMI port (--hdmi on, input hdmi)`);
     }
-    const [g, b, bit, code, , pol] = c.uiin;
+    const [g, b, bit, code, , pol] = c.uiin, level = dial ? null : switch_level(c, value);
     const viaG4 = g === 4 && g4set() && this.opts.mutant !== 'no-g4set';
     // (H-G4SET sets one code's state; a position switch in the producer's group is not modelled)
     if (c.kind === 'posswitch' && viaG4) throw new PlayError(`${c.name}: in UI_IN's group 4, which H-G4SET's producer pushes on ${MODEL}; a position there is not modelled`);
@@ -3585,8 +3610,8 @@ export class PlaySession extends N.NavSession {
     if (MONITOR_CODES.includes(code)) this.takeover_end();
     if (c.kind === 'modedial') { this.images[MODE_DIAL.group].set(mode_image(value)); this.mode_index = value; }
     else if (c.kind === 'posswitch') this.posswitch_image(c, value);
-    else if (!viaG4) set_bit(this.images[g], b, bit, value);
-    const [codes, decoded] = viaG4 ? this.g4_set(code, value === pol ? 0 : 1) : this.push_group(g);   // H-G4SET: 0 = bit at its polarity
+    else if (!viaG4) set_bit(this.images[g], b, bit, level);
+    const [codes, decoded] = viaG4 ? this.g4_set(code, level === pol ? 0 : 1) : this.push_group(g);   // H-G4SET: 0 = bit at its polarity
     const posted = [];
     for (const code_ of codes) {
       const [idx] = this.keymap(code_);
@@ -3941,7 +3966,7 @@ export class PlaySession extends N.NavSession {
     if (c === undefined) throw new KeyError(show(cid));
     if (c.status === 'not-wired') throw new PlayError(`${c.name}: not wired (${c.reason})`);
     const [g, b, bit] = c.uiin;
-    return (this.images[g][b] >> bit) & 1;
+    return switch_level(c, (this.images[g][b] >> bit) & 1);          // (its own inverse)
   }
   // A dial's detents: with H-ENCINIT (this.encoder, src/lab/encoder.mjs) each a turn of the dial's encoder channel
   // (A-ENC-1), IRQ 318's handler and the encoder reader natively; else (H-DIALSTEP, the control) per detent the
@@ -5293,7 +5318,7 @@ export class PlaySession extends N.NavSession {
     heap.top = lab.heap - HLE.HEAP;
     const bits = {};
     // (null for a switch the model's UI_IN does not read: E142 has no Fn lever or monitor switch, apply_uiin_layout)
-    for (const c of ['lever', 'monitor', 'rotate']) bits[c] = BY_ID.get(c).status === 'not-wired' ? null : this.bit_of(c);
+    for (const c of ['lever', 'monitor', 'rotate', 'strobe']) bits[c] = BY_ID.get(c).status === 'not-wired' ? null : this.bit_of(c);
     return { gui: h4(s), gui_name: lab.state_names.get(s) ?? '?', panel: lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null,
       screen: this.screen(), device: this.device, tp_mask: mask,
       tp_gestures: [...GESTURES].sort((a, b) => a[0] - b[0]).filter(([b]) => mask && (mask & b)).map(([, n]) => n),

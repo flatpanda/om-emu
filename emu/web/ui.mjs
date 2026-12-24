@@ -648,7 +648,7 @@ export function createPlayerUI(host) {
     document.querySelectorAll('[data-ctl]').forEach((b) => {
       const c = BYID[b.dataset.ctl];
       if (!c) return;
-      b.hidden = !!c.zoom;                         // (a built-in lens's zoom keys: the zoom control's W and T)
+      b.hidden = !!c.zoom || (!!c.bodyswitch && c.status === 'not-wired');   // (a built-in lens's zoom keys: the zoom control's W and T; a strobe the body lacks)
       if (c.label) b.textContent = c.label;
       b.classList.add(c.status === 'wired' ? 'wired' : c.status === 'decoded' ? 'decoded' : 'none');
       const holdHint = isHoldableControl(c) ? ' — Shift+click or right-click to hold down' : '';
@@ -859,6 +859,7 @@ export function createPlayerUI(host) {
     $('pause').textContent = s.idle === 'off' ? 'Resume time' : 'Pause time';
     $('eyecup').textContent = s.device === 'evf' ? 'EVF (shown)' : 'EVF';
     document.querySelectorAll('[data-ctl="eye"]').forEach((b) => b.classList.toggle('on', s.device === 'evf'));
+    document.querySelectorAll('[data-ctl="strobe"]').forEach((b) => { b.classList.toggle('on', s.bits?.strobe === 1); b.setAttribute('aria-pressed', String(s.bits?.strobe === 1)); });
     const ov = $('ovl'), mod = host.getModel ? host.getModel() : null;
     if (s.phase === 'starting' || s.phase === 'off' || s.phase === 'stopped' || s.phase === 'error') { latch.resetLocal(); sentDown.clear(); }
     if (s.phase === 'starting') { ov.textContent = 'starting the lab… (3-5 s)'; $('screen').classList.add('show-ovl'); }

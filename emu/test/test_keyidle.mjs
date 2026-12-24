@@ -6,7 +6,9 @@
 // 0x000a, grip2_ok..grip2_right 0x2008..0x200c) are wired exactly on the bodies whose tables hold their codes as keys,
 // the wired set and the EV names the body's build gives them (or none) as BODY_KEY_EV pins, and no type-2 key is left
 // without a row (NO_ROW_YET, empty since 2026-12-14); vjs_ok (0x1237) and the vjs_ directions (0x1236) are wired exactly
-// where the code entry branches on their codes (uiin_inject_codes) and the joystick decoder's code table holds them, not wired with its reason elsewhere. No session runs: each body's
+// where the code entry branches on their codes (uiin_inject_codes) and the joystick decoder's code table holds them, not
+// wired with its reason elsewhere; the pop-up strobe's row (strobe, the switch 0x1215) is wired on STROBE_POLARITY's
+// bodies and idles closed. No session runs: each body's
 // main block, its tables read by uiin_layout, in a child process of its own (the model is fixed when the lab is
 // imported).
 //   keyIdleTests  every body of src/fw/ports.mjs PORTS and E143; a body whose unpacked block is missing is a failure
@@ -47,6 +49,8 @@ export const NO_ROW_YET = [];
 // docs/hle-gaps/4.7.md 4.7.39), and those of them whose joystick decoder's code table holds the codes (D, 4.7.49)
 const VJS_BRANCHES = ['E134', 'E139'];
 export const VJS_BODIES = ['E134'];
+// the polarity of the pop-up strobe's switch 0x1215 on the bodies that have it (D, their UI_IN tables)
+export const STROBE_POLARITY = { E140: 0, E130: 0, E120: 0, E142: 1, E133: 1 };
 // The application's button behind each wired row of bodykey (and on E143 the rows of 4.7.38's chain and
 // test_fnkeys' functions), by src/fw/buttons.mjs buttonMap on the body's main block (docs/hle-gaps/4.7.md 4.7.38):
 // [button index, still setting, movie setting, the still setting's default], null where a step has none (the button
@@ -121,6 +125,15 @@ export async function bodyTests() {
     ok(pin !== undefined && (pin === null ? ev[0] === null && ev[1] === null : ev[0] === `EV_PRESS_${pin}` && ev[1] === `EV_RELEASE_${pin}`),
       `${c.id} (0x${c.bodykey.toString(16)}): the build names ${ev.join(' / ')}, pinned ${pin}`);
   }
+  // the pop-up strobe's row (bodyswitch): wired exactly on the pinned bodies, a switch at the pinned polarity whose two
+  // states the build names raised and closed, and idle at state 1, closed
+  const strobe = P.BY_ID.get('strobe'), pol = STROBE_POLARITY[MODEL] ?? null;
+  const held = groups.flatMap(({ entries }, g) => entries.filter((e) => e[2] === P.STROBE_CODE).map((e) => [g, ...e]));
+  ok(pol === null ? held.length === 0 && strobe.status === 'not-wired' && strobe.uiin === null && /0x1215 is not in /.test(strobe.reason)
+    : held.length === 1 && strobe.status === 'wired' && strobe.uiin.join() === held[0].join() && held[0][4] === 1 && held[0][5] === pol,
+  `strobe: ${strobe.status}, ${JSON.stringify(strobe.uiin)} (${strobe.reason}); the tables ${JSON.stringify(held)}, pinned polarity ${pol}`);
+  if (held.length) ok(((imgs[held[0][0]][held[0][1]] >> held[0][2]) & 1) === 1 - pol, 'the strobe idles raised');
+  ok(t.ev_name(0x02020000 | P.STROBE_CODE) === 'EV_FLASH_POPUP/EV_FLASH_POPDOWN', `0x1215: the build names ${t.ev_name(0x02020000 | P.STROBE_CODE)}`);
   // the vjs_ rows: wired exactly where the code entry branches on their codes and the decoder's table holds them, on the
   // pinned bodies; vjs_ok's EV names wherever wired
   const vjs = P.CONTROLS.filter((c) => c.id.startsWith('vjs_')), injected = P.uiin_inject_codes(image), branches = vjs.every((c) => injected.has(c.inject[0]));

@@ -122,7 +122,7 @@ export async function playPhotoSession() {
       const dec = pm.decodes.at(-1), run = unit.last(), row = 2 * run.dst_width, got = new Uint8Array(row * run.dst_height);
       for (let y = 0; y < run.dst_height; y++) bus.read(run.dst + y * run.pitch, got, y * row, row);
       const raw = decodeJpeg(file), as = file === big ? raw : rows420(raw), oddx = raw.width & 1, pic = oddx ? cut(as, raw.width - 1) : as;
-      const want = expectedView(pic, ...size, run.taps[0], run.reduction ?? null, false, [0, raw.height & 1]).out, wrong = want.length === got.length ? got.reduce((a, b, i) => a + (b !== want[i] ? 1 : 0), 0) : -1;
+      const want = expectedView(pic, ...size, run.taps[0], run.reduction ?? null, false, null, [0, raw.height & 1]).out, wrong = want.length === got.length ? got.reduce((a, b, i) => a + (b !== want[i] ? 1 : 0), 0) : -1;
       ok(s.status().gui_name === SINGLE && (parts > 1 ? dec.parts >= parts && file.length > BIG && run.stops === dec.parts - 1 : (dec.parts ?? 1) <= Math.ceil(file.length / PIECE)) && run.bytes === file.length && wrong === 0,
         `${MODEL}: ${key}, ${name}: ${s.status().gui_name}, ${dec.width} x ${dec.height} (format ${dec.format}) in ${dec.parts ?? 1} part(s) to ${run.dst_width} x ${run.dst_height}, ${run.bytes} of ${file.length} bytes; ${wrong} of ${want.length} bytes differ from the reference's`);
       if (label) ok(!before && pl.stand_ins_in_use().includes(label), `${MODEL}: ${name}: ${label} in use with it (${before}, ${pl.stand_ins_in_use().includes(label)})`);

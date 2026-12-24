@@ -3842,7 +3842,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      nothing else would have told them apart. Files written by the build before this change load on E143, E146 and E147
      with the same stores, frame, lab time and setting as there, with and without the model's name, and stay byte for
      byte as they were (X).
-   - *Run.* `test_nvram.mjs body` on all 16 bodies outside the E143 family, 10 of 10 or 11 of 11 each: setting 32
+   - *Run.* `test_nvram.mjs body` on all 16 bodies outside the E143 family, 12 of 12 or 13 of 13 each: setting 32
      (MODE_SLEEP) changed, the menu opened and closed, the lever's off where the body saves there, and a second session
      on the same file with 'MlR.', 'ElR.' and the setting. Controls: the file as it was before that save restores M and
      E without the setting; a document without a model is refused. The lever's off from the menu and from playback runs

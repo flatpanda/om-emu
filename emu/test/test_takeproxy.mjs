@@ -1,4 +1,4 @@
-// A burst drive's S2 (src/lab/take.mjs H-TAKEPROXY, S-UHSCAP; docs/hle-gaps/4.3.md 4.3.72): TAKE_PROXY (task 120, entry
+// A burst drive's S2 (src/lab/take.mjs H-TAKEPROXY, S-UHSCAP; docs/hle-gaps/4.3.md 4.3.72, 4.3.78): TAKE_PROXY (task 120, entry
 // 0x503a9880) runs natively and TAKE_MAIN's StlUhs takes its frames from the camera driver's stand-in. The drive is set
 // through its setting group (store 3265, the record by its value read from the body's descriptor), since E147's drive
 // key is not wired; on the process's model (OM_EMU_MODEL), E146 and E147 with control camapp 3 and CPUs 2 and 3 native
@@ -7,15 +7,20 @@
 //                  TAKE_PROXY takes TAKE_PROXY_EXEC's command 0x80000000 and answers it itself (status 0 to TAKE_IMDFUNC,
 //                  posted by the task); TAKE_MAIN is back in state 0 with nothing pending after the releases, the request
 //                  is closed and each shot had TAKE_PROXY's event once; then drive 0 and one shot takes one picture
+//   burstSession(SH2)  the same at SH2 (41), whose request has the event 0x200 and the AE's planes too (4.3.78)
+//   burstSh2Controls  the mutant uhs-all-slots (events for the plane 0xa00 too, which SH2's request has no packet for): the
+//                  first frame never ends, so the second picture's shot has no record of TAKE's and the session stops (at the
+//                  fill's check, on E147 at the shot's flags);
+//                  and S2 held 2.5 s stops by name before EXP_MOVIE's 2 s wait for the AE's evaluation ends
 //   burstControl   the mutant no-takeproxy (the task not started, the lab until 4.3.72): the same S2 stops the session at
 //                  TAKE_MAIN's synchronous request to queue 0xc5, no picture taken
 //   burstProCapture Pro Capture SH1 (the drive's value 42): TAKE_MAIN takes command 11 and 12s, and the session ends by name
 //                  at StlUhs's request, no frame started and no picture taken
-//   node emu/test/test_takeproxy.mjs [burst|control|procapture]
+//   node emu/test/test_takeproxy.mjs [burst|sh2|control|sh2control|procapture]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
-const DRIVE = 3265, SINGLE = 0, SH1 = 40, PRO_CAPTURE_SH1 = 42;
+const DRIVE = 3265, SINGLE = 0, SH1 = 40, SH2 = 41, PRO_CAPTURE_SH1 = 42;
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };
 const START = 0x80000000, PICTURE = 0x0408003B;
 const MAIN_STATE = A(0x62A3F018), MAIN_PENDING = MAIN_STATE + 0x24;     // and two more words (docs/hle-gaps/4.1.md 4.1.10)
@@ -54,14 +59,14 @@ async function open(extra = {}) {
 }
 const tester = () => { const bad = []; let checks = 0; return { bad, ok: (c, what) => { checks++; if (!c) bad.push(what); return !!c; }, get checks() { return checks; } }; };
 
-export async function burstSession() {
+export async function burstSession(drive = SH1) {
   const t = tester(), { ok } = t;
   let x = null;
   try {
     x = await open();
     const { pl, ca, take } = x;
     ok(take.proxy_tid === 120, `TAKE_PROXY runs (task ${take.proxy_tid})`);
-    ok(x.drive(SH1) === SH1, `the drive reads ${x.lab.get(DRIVE)}, SH1's ${SH1}`);
+    ok(x.drive(drive) === drive, `the drive reads ${x.lab.get(DRIVE)}, the burst's ${drive}`);
     pl.run_input({ type: 'scene', change: { liveview: true } }); ca.pump(); x.idle(300);
     const r0 = take.requests.length;
     x.release(400);
@@ -87,6 +92,8 @@ export async function burstSession() {
   return t;
 }
 
+export const burstSh2 = () => burstSession(SH2);
+
 export async function burstControl() {
   const t = tester(), { ok } = t;
   let x = null, stop = null;
@@ -99,6 +106,24 @@ export async function burstControl() {
     ok(x.ca.card_images() === 0, `no-takeproxy: no picture: ${x.ca.card_images()}`);
   } catch (e) { ok(false, `no-takeproxy: ${e.message.slice(0, 800)}`); }
   try { x?.pl.close_session(); } catch { /* the session has stopped */ }
+  return t;
+}
+
+export async function burstSh2Controls() {
+  const t = tester(), { ok } = t;
+  for (const [what, extra, held, re] of [
+    ['uhs-all-slots', { x_mutant: 'uhs-all-slots' }, 400, /^S-TAKEPIC: (TAKE_MAIN's shot-record fill 0x[0-9a-f]+ left the record's|the application's shot \d+ has the flags 0x0, no record)/],
+    ['SH2 held 2.5 s', {}, 2500, /^S-UHSCAP: a SH2 burst of \d+ frames: EXP_MOVIE waits 2000 ms/]]) {
+    let x = null, stop = null;
+    try {
+      x = await open(extra);
+      x.drive(SH2);
+      try { x.release(held); } catch (e) { stop = e.message; }
+      ok(re.test(stop ?? ''), `${what}: the session stops: ${(stop ?? 'no stop').slice(0, 300)}`);
+      ok(held < 2000 || x.ca.card_images() > 2, `${what}: the pictures before the stop are on the card: ${x.ca.card_images()}`);
+    } catch (e) { ok(false, `${what}: ${e.message.slice(0, 800)}`); }
+    try { x?.pl.close_session(); } catch { /* the session has stopped */ }
+  }
   return t;
 }
 
@@ -119,8 +144,8 @@ export async function burstProCapture() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const which = process.argv[2] ?? 'all', parts = { burst: burstSession, control: burstControl, procapture: burstProCapture };
-  if (which !== 'all' && !parts[which]) { console.error(`test_takeproxy.mjs: ${which}: not burst, control or procapture`); process.exit(2); }
+  const which = process.argv[2] ?? 'all', parts = { burst: burstSession, sh2: burstSh2, control: burstControl, sh2control: burstSh2Controls, procapture: burstProCapture };
+  if (which !== 'all' && !parts[which]) { console.error(`test_takeproxy.mjs: ${which}: not burst, sh2, control, sh2control or procapture`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();

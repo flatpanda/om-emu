@@ -54,7 +54,7 @@ import { accelerometer, modeDial, pictureErase, nvramStores, queueIds, menuRecor
 import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
-  PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
+  PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
@@ -692,7 +692,11 @@ const PLAY_FOUND = {
 // REC_FILE's handler E146 0x5051c153 replying at 0x5051c20d; TAKE's fills E146 0x503bc653..0x503bc6c5 and 0x503bc962
 // with the settings read 0x500423e1, at E143's offsets less 348; X: their sessions make S2's picture in REC_IMAGE's
 // task with them; 2026-11-14, D: the picture mode's fill on the three, the same form, and the code's and the art
-// parameter's, at the offsets CreateParam's format helper adds), none on the other 15 bodies (recFile reads no REC_FILE there). S-JPEGENC's points (encode,
+// parameter's, at the offsets CreateParam's format helper adds), on the other bodies recFile reads no REC_FILE: E144's, E148's and E139's by the
+// second form, recImageQueue (D, 2026-12-24: E144's as read in its code, the task 32 at 0x503f89f8, its queue's read
+// 0x503f8a06, REC_FILE's reply 0x503f5e21, TAKE's fills 0x502a753d..0x502a7810; E148's and E139's the same forms at
+// their offsets, E139's fills calling the settings read themselves; docs/model-survey.md finding 177), null on the 13
+// others. S-JPEGENC's points (encode,
 // 2026-11-11): E143's as src/lab/rec.mjs gave them by hand before the rule (D), E146's and E147's as read in their code
 // (D: rec_jpeg_make_image E146 0x50527c29 / E147 0x50536e37 calling CreateParam, the create, ImageParam 0x5051f7c2 /
 // 0x5052e8b2, the run, Jpeg_Result and the release, the create's handle stored through the image record, `mov
@@ -715,6 +719,13 @@ const REC_IMAGE_FOUND = {
       [38017, 37689, 1, 6, 40209], [49169, 37660, 2], [17601, 38224, 1]],
     encode: { set_call: 0x5052F03F, set: 0x50492DE6, run: 0x5052E743, result: 0x5052F089, release: 0x5052F657, id: 0, packet: 24 },
     iso: 0x50581F24 },
+  ...Object.fromEntries([
+    ['E144', { id: 32, entry: 0x503F89F8, queue: 0x60041866 }, { fn: 0x503F1192, from: 0x503F5E26 }, 0x5003EA6D, 28764],
+    ['E148', { id: 32, entry: 0x503FD2C0, queue: 0x60041880 }, { fn: 0x503F5A63, from: 0x503FA6EE }, 0x5003EA89, 28772],
+    ['E139', { id: 31, entry: 0x503F74B1, queue: 0x6004165C }, { fn: 0x503EE246, from: 0x503F3CEE }, 0x5003EA7C, 26124],
+  ].map(([code, task, reply, settings, b]) => [code, { task, shared: null, imgpro: null, reply, alive: 0, settings,
+    take: [[35217, b, 2], [38737, b + 2, 2], [38769, b + 4, 2], [38785, b + 6, 2], [40401, b + 12, 1], [12417, b + 48, 1],
+      [35841, b - 3, 1], [38753, b - 2, 1], [40426, b + 14, 2], [41034, b + 100, 2]], sv: b + 102, encode: null }])),
 };
 // TAKE's request protocol (take_requests; src/fw/facts.mjs takeRequests) where recFile reads: E143's as S-MODPOST's
 // and S-TAKERDY's E143 lists use it (src/lab/camapp.mjs MODPOST_E143's API_POST and TAKE_SEND, TAKERDY_E143's event
@@ -2002,7 +2013,7 @@ export function factsTests() {
       const got4 = [read((m) => { m[BULB + 3] = 0x0b; }), read((m) => m.copyWithin(0x100, BULB, BULB + 25)), read((m) => { m[LIMIT + 2] += 8; }), read((m) => m.fill(0xcb, ISO, ISO + 2)), read(() => {})];
       ok(got4[0] === 'none' && /2 bulb stores/.test(got4[1]) && /does not read Tv's limits/.test(got4[2]) && /0 stores of an Sv's ISO/.test(got4[3]) && got4[4] === 'read', `E144's changed Exif exposure refused: ${JSON.stringify(got4)}`);
     }
-    if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_image, REC_IMAGE_FOUND[code]), `${code}: rec_image ${hx(placed?.rec_image ?? placed)}, found ${hx(REC_IMAGE_FOUND[code] ?? 'none')}`);
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_image, REC_IMAGE_FOUND[code] ?? null), `${code}: rec_image ${hx(placed?.rec_image ?? placed)}, found ${hx(REC_IMAGE_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.play?.tasks, PLAY_FOUND[code]?.tasks) && same(placed?.play?.decode, PLAY_FOUND[code]?.decode), `${code}: play.tasks and play.decode ${hx(placed?.play ? { tasks: placed.play.tasks, decode: placed.play.decode } : placed)}, found ${hx(PLAY_FOUND[code] ?? 'none')}`);
     // playDecode refuses a builder without the destination's offsets: E143's image with the y offset's store
     // `movhu d1,(18,a2)` (0x518b4697) made `movhu d1,(20,a2)`, a field no rule reads (docs/hle-gaps/4.1.md 4.1.49)
@@ -2027,6 +2038,15 @@ export function factsTests() {
       // (36,a2)) and the status test after the parameter set's call made `mov d0,d3` (0x50542c9e: 82 -> 83)
       const kept = refused(0x50549b8e, 0x12, /keeps the create's handle at 0x50549b8d in another form/), set = refused(0x50542c9e, 0x83, /0 times in the set's form/);
       ok(kept === true && set === true, `recImage: the create's handle kept in another form and another test after the set's call refused: ${kept}, ${set}`);
+    }
+    // recImageQueue: a task that opens in another form is not read (E144's receive `mov a2,a0` 0x503f8a0c made `mov
+    // a3,a0`); a part of it in another form is refused: the reply's test of Free (0x503f5e0c: 290 -> 291), the bracket
+    // test (0x503f2aa9: the A-B field read into d1) and the second ISO frame's Sv (0x503f35c7: its sub made another)
+    if (code === 'E144' && placed?.rec_file) {
+      const kcb = at(KCB0_E143), read = (change) => { const m = img.slice(); change(m); try { return recImageQueue(m, kcb, placed.rec_file) === undefined ? 'none' : 'read'; } catch (e) { return e.message; } };
+      const set = (a, v) => (m) => { m[a - 0x50000000] = v; };
+      const got = [read(() => {}), read(set(0x503F8A0C, 0x9C)), read(set(0x503F5E0E, 0x23)), read(set(0x503F2AAA, 0x67)), read(set(0x503F35C8, 0xE1))];
+      ok(got[0] === 'read' && got[1] === 'none' && /tests Free \(sp \+ 290\) 0 times/.test(got[2]) && /has no bracket test/.test(got[3]) && /has no ISO bracket's step/.test(got[4]), `recImageQueue: E144's changed forms refused: ${JSON.stringify(got)}`);
     }
     // TAKE's request protocol (take_requests, src/fw/facts.mjs takeRequests) where recFile reads: E143's equals the
     // values S-MODPOST's and S-TAKERDY's E143 lists use; E146's and E147's as found (docs/hle-gaps/4.1.md 4.1.13)

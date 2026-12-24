@@ -5787,6 +5787,118 @@ export function recImage(img, kcb, rec) {
   };
 }
 
+// REC_IMAGE's task natively on the E144 family's REC version (fact 'rec_image' where recFileQueue reads REC_FILE: rec,
+// its result; src/lab/rec.mjs image_queue; docs/model-survey.md finding 177). D on E144 unless tagged; the functions by
+// their traces, as recImage finds them:
+// - task {id, entry, queue}: the one static task whose code calls rec_bracket_entry (0x503f2982) within
+//   REC_IMAGE_SPAN bytes (32, 0x503f89f8; the call 0x503f8a32), the packet at sp + 4 (`mov sp,a2; inc4 a2`), its loop
+//   opening `movhu (Q),d0; mov a2,a0; exth d0; call RECV` (0x503f8a06): one queue with no test of (0x8050) (E143's
+//   REC runs on two CPUs, this one on one), RECV REC_FILE's own receive (0x503f1206)
+// - alive: as recImage's, after rec_make_image_finish (0x503f8ad5)
+// - reply {fn, from}: REC_FILE's task answers the packet's ObjResponse itself after its finish, `movbu (4 + Free,sp),
+//   d1; cmp 0,d1; beq L; ..; mov a2,a0; mov d2,d0; exthu d0; call R; L:` (0x503f5e0c, the call 0x503f5e21), R "REC
+//   post_msg_main"'s function (0x503f1192), L from
+// - settings: the settings read TAKE's fills go through: each fill calls a wrapper for its type (0x5029b30d for a byte,
+//   0x5029b3b2 for a signed halfword), which tests the id's low four bits and calls it with the id, a0 and d1 as given
+//   (0x5003ea6d); one for all. E139's fills call it themselves (0x5003ea7c)
+// - take: the bracket test's five fields and the aspect in recImage's order (0x503f2aa9, 0x503f2ac5; 0x503f2bc9), then
+//   what the frames differ by: the white-balance steps' A-B and G-M (rec_bracket_update_wb's two bytes, 0x503f32e0,
+//   0x503f32f8: +28761, +28762) and the ISO step (+28778, rec_bracket_set_sv's, 0x503f35c3: taken from the record's Sv
+//   in the second frame, added in the third), each with TAKE's one fill of it, `mov ID,d0; mov 0,a0; clr d1; call S;
+//   mov d3,a0; [extbu d0;] movhu d0,(B,a0)` (0x502a753d..0x502a75c1, 0x502a7810); last the record's exposed Sv
+//   (+28864, which the ISO's digital gain is taken from, 0x503f3609), TAKE's exposure record's +8 (0x502a843a),
+//   setting 41034 by StlRdy1's fill of the record (0x502aab8c)
+// - sv: the record's Sv (+28866, 0x503f35bf), from which REC_IMAGE makes the ISO; TAKE fills it from its own state
+// Its shared objects' init, the imgpro unit's init and S-JPEGENC's points are recFile's version's: null (REC_FILE waits
+// on its queue alone, the header clear asks no image engine, and rec_jpeg_make_image is stood in as a whole). Returns
+// the parts, or undefined where no static task calls rec_bracket_entry or its loop or REC_FILE's opens otherwise (E145,
+// E129 and E132, whose REC_FILE inlines its start and finish, and the other bodies); throws where a part of it is not
+// found in its shape or is found twice.
+const REC_BRACKET_Q = [0xfa, null, null, null, 0xa0, 0x00, 0xc9, null, 0xfa, null, null, null, 0xa0, 0x00, 0xc9, null,
+  0xfa, null, null, null, 0xa0, 0x01, 0xc8];
+const REC_ISO_LESS = [0xfa, 0x66, null, null, 0xfa, 0x62, null, null, 0xf1, 0x01, 0xf0, 0x74];
+const REC_ISO_BASE = [0x24, null, null, 0xf1, 0x78, 0x43, null, 0xf0, 0x60, 0x5c, null, 0x1a, 0x18, 0xf1, 0x02];
+// takepic's `movhu (8,am),d0; mov B,a0; add an,a0`: am the exposure record, an the shot's (a2, a3; E139 a3, a2)
+const TAKE_SV_COPY = [[0xf8, 0x62, 0x08, 0x24, null, null, 0xf1, 0x7c], [0xf8, 0x63, 0x08, 0x24, null, null, 0xf1, 0x78]];
+const SHOT_SV_EXPOSED = 41034, REC_WRAPPER_SPAN = 0x40;
+const TAKE_SV_FILL = [0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf8, 0x72, 0x08];
+export function recImageQueue(img, kcb, rec) {
+  const rule = 'recImageQueue', D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8;
+  const step = (p) => p + (callAt(img, p)?.len ?? insnLength(img[p], img[p + 1]));
+  const scan = recTraceScan(img, rule);
+  if (scan === null) return undefined;
+  const bracketEntry = recTraced(img, scan, rule, 'rec_bracket_entry', 0x3101);
+  if (bracketEntry === undefined) return undefined;
+  // the code from `from` to its first return, within span bytes: the instructions, and the calls among them
+  const walk = (from, span) => { const v = []; for (let p = from; p < from + span && !isRet(img, p); p = step(p)) v.push(p); return v; };
+  const callsIn = (from, span) => walk(from, span).filter((p) => callAt(img, p)).map((p) => ({ at: p, ...callAt(img, p) }));
+  // the task
+  const rows = taskRows(img, kcb, rule).filter(({ entry }) => callsIn(entry - 0x50000000, REC_IMAGE_SPAN).some((c) => c.to === bracketEntry));
+  if (rows.length > 1) throw new Error(`${rule}: ${rows.length} static tasks call rec_bracket_entry ${D(bracketEntry)}, want one`);
+  if (!rows.length) return undefined;
+  const [task] = rows, e = task.entry - 0x50000000, calls = callsIn(e, REC_IMAGE_SPAN), recv = calls[0];
+  const file = rec.task.entry - 0x50000000, fileCalls = callsIn(file, REC_IMAGE_SPAN);
+  if (![[e, recv], [file, fileCalls[0]]].every(([t, c]) => c && c.to === recv.to && c.at - t >= 8 && bytesAt(img, c.at - 8, REC_QUEUE_RECV))) return undefined;
+  const traced = (name, kind) => {
+    const fn = recTraced(img, scan, rule, name, kind);
+    if (fn === undefined) throw new Error(`${rule}: no function holds the trace of "${name}" (kind 0x${kind.toString(16)})`);
+    return fn;
+  };
+  const queue = u32(img, recv.at - 6);
+  if (!walk(e, recv.at - e).some((p) => img[p] === 0x3e && img[p + 1] === 0x52)) throw new Error(`${rule}: REC_IMAGE's task ${D(e)} keeps no packet at sp + 4 before its receive ${D(recv.at)}`);
+  const finish = traced('rec_make_image_finish', 0x3101), fin = calls.find((c) => c.to === finish), after = fin ? fin.at + fin.len : -1;
+  if (after < 0 || !bytesAt(img, after, [0x5c, null, 0x00, 0x60]) || img[after + 1] < 4) throw new Error(`${rule}: REC_IMAGE's task ${D(e)} clears no word through the packet after rec_make_image_finish ${D(finish)}`);
+  // REC_FILE's reply in its task's loop
+  const reply = traced('REC post_msg_main', 0x1101), F = 4 + rec.packet.fields.Free, rc = fileCalls.filter((c) => c.to === reply);
+  const free = walk(file, REC_IMAGE_SPAN).filter((p) => bytesAt(img, p, [0xfa, 0xb9, F & 0xff, F >> 8, 0xa5, 0x00, 0xc8]));
+  if (rc.length !== 1 || free.length !== 1 || free[0] + 6 + (img[free[0] + 7] << 24 >> 24) !== rc[0].at + rc[0].len) throw new Error(`${rule}: REC_FILE's task ${D(file)} replies by "REC post_msg_main" ${D(reply)} ${rc.length} times and tests Free (sp + ${F}) ${free.length} times, want one reply that the test skips`);
+  // the record fields the task reads
+  const bracketUpdate = traced('rec_bracket_update', 0x3100);
+  // (An the record: a3 on E144, a2 on E139 0x503effa5)
+  const tests = [2, 3].map((r) => oneAt(img, REC_BRACKET_Q.with(1, 0x60 | r).with(9, 0x60 | r).with(17, 0x40 | r), rule, 'bracket tests', bracketEntry, bracketEntry + REC_IMAGE_SPAN));
+  const an = tests[0] !== null ? 2 : 3, bt = tests[0] !== null && tests[1] !== null ? null : tests[an - 2];
+  const pair = bt === null ? null : oneAt(img, [0xfa, null, null, null, 0xfa, null, null, null, 0xfa, 0x40 | an, img[bt + 18], img[bt + 19]], rule, 'products of the bracket counts', bt + REC_BRACKET_Q.length, bt + 0x40);
+  if (pair === null || (img[pair + 1] & 0xf3) !== (0x60 | an) || (img[pair + 5] & 0xf3) !== (0x60 | an)) throw new Error(`${rule}: rec_bracket_entry ${D(bracketEntry)} has no bracket test with a product of its counts after it`);
+  const IA = rec.packet.fields.ImgAspect;
+  const as = oneAt(img, [0xfa, null, null, null, 0xca, 0x04, 0x80, 0x01, 0x5c, 0x08, 0xfa, 0x50, IA & 0xff, IA >> 8], rule, 'aspect reads', bracketUpdate, bracketUpdate + REC_IMAGE_SPAN);
+  if (as === null || (img[as + 1] & 0xf0) !== 0x40) throw new Error(`${rule}: rec_bracket_update ${D(bracketUpdate)} sets ImgAspect (+${IA}) from no record field`);
+  // the ISO frames: the record's Sv less its step, and the exposed Sv behind it; the white balance's: the two bytes of
+  // the nine-frame part
+  const setSv = traced('rec_bracket_set_sv', 0x3101), less = oneAt(img, REC_ISO_LESS, rule, "ISO bracket's second frames", setSv, setSv + REC_IMAGE_SPAN);
+  const base = less === null ? null : oneAt(img, REC_ISO_BASE, rule, "ISO bracket's exposed Sv", less, setSv + REC_IMAGE_SPAN);
+  if (base === null) throw new Error(`${rule}: rec_bracket_set_sv ${D(setSv)} has no ISO bracket's step`);
+  const sv = u16(less + 2), wb = traced('rec_bracket_update_wb', 0x3101), steps = walk(wb, REC_IMAGE_SPAN).filter((p) => img[p] === 0xfa && img[p + 1] === 0x42).map((p) => u16(p + 2));
+  if (steps.length !== 2 || steps[0] === steps[1]) throw new Error(`${rule}: rec_bracket_update_wb ${D(wb)} reads the steps +${steps.join(', +')} for its nine frames, want two`);
+  const fields = [[u16(bt + 2), 2], [u16(bt + 10), 2], [u16(pair + 2), 2], [u16(pair + 6), 2], [u16(bt + 18), 1], [u16(as + 2), 1], [steps[0], 1], [steps[1], 1], [u16(less + 6), 2]];
+  // TAKE's fill of each; the settings read, or the one a wrapper of it ends in: `exthu d2; mov d2,d1; mov a2,a0; mov
+  // d3,d0; call`
+  const reads = new Set(), take = [];
+  const readOf = (w) => { const c = callsIn(w, REC_WRAPPER_SPAN).pop(); reads.add(c && bytesAt(img, c.at - 4, [0x1e, 0x89, 0x98, 0x8c]) ? c.to : w); };
+  const idBefore = (o) => (img[o - 6] === 0xfc && img[o - 5] === 0xcc ? u32(img, o - 4) : img[o - 3] === 0x2c ? u16(o - 2) : null);
+  for (const [at, n] of fields) {
+    const sites = [];
+    for (let o = img.indexOf(0x90); o >= 0; o = img.indexOf(0x90, o + 1)) {
+      if (!bytesAt(img, o, [0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf1, 0xec])) continue;
+      const w = o + (img[o + 12] === 0x14 ? 13 : 12), id = idBefore(o);
+      if (id !== null && bytesAt(img, w, [0xfa, n === 2 ? 0x70 : 0x50, at & 0xff, at >> 8])) sites.push({ id, wrapper: callAt(img, o + 3).to });
+    }
+    if (sites.length !== 1) throw new Error(`${rule}: ${sites.length} fills of the record's +${at} from the settings store, want one`);
+    take.push([sites[0].id, at, n]); readOf(sites[0].wrapper);
+  }
+  // the exposed Sv: takepic's copy of the exposure record's +8, which StlRdy1's fill takes from the settings store
+  const exposed = u16(base + 1), copies = TAKE_SV_COPY.map((f) => oneAt(img, f.with(4, exposed & 0xff).with(5, exposed >> 8), rule, "copies of the exposure record's Sv")).filter((o) => o !== null);
+  const svs = [];
+  for (let o = img.indexOf(0x90); o >= 0; o = img.indexOf(0x90, o + 1)) if (bytesAt(img, o, TAKE_SV_FILL) && idBefore(o) === SHOT_SV_EXPOSED) svs.push(o);
+  if (copies.length !== 1 || svs.length !== 1) throw new Error(`${rule}: ${copies.length} copies of the exposure record's +8 into the record's +${exposed}, and ${svs.length} fills of that +8 from setting ${SHOT_SV_EXPOSED}, want one each`);
+  take.push([SHOT_SV_EXPOSED, exposed, 2]); readOf(callAt(img, svs[0] + 3).to);
+  if (reads.size !== 1) throw new Error(`${rule}: TAKE's fills end in ${reads.size} settings reads, want one`);
+  return {
+    task: { id: task.id, entry: task.entry, queue }, shared: null, imgpro: null,
+    reply: { fn: 0x50000000 + reply, from: 0x50000000 + rc[0].at + rc[0].len },
+    alive: img[after + 1] - 4, settings: 0x50000000 + [...reads][0], take, sv, encode: null,
+  };
+}
+
 // Dual Independent's second image (fact 'dual_slot', src/lab/rec.mjs record and image_native; docs/hle-gaps/4.8.md
 // 4.8.24, 4.8.28), read where recFile reads REC_FILE (rec, its result: E143, E146, E147). D on E143 and E146 unless
 // tagged:
@@ -9190,8 +9302,10 @@ export function readPlacedFacts({ img, at }) {
   // lab does not run (rec_file's exif without a set); null where exifShot reads none: the template's values stay
   if (facts.rec_file !== undefined && facts.rec_file.exif.set === undefined) facts.exif_shot = exifShot(img) ?? null;
   // REC_IMAGE's parts where REC is recFile's version (REC_FILE on its flag, which REC's shared init binds); the E144
-  // family's version (recFileQueue: REC_FILE on its queue alone) is not recImage's form
+  // family's version (recFileQueue: REC_FILE on its queue alone) has its own rule, which reads E144, E148 and E139;
+  // null where neither reads the task (S-RECIMAGE)
   if (recF !== undefined) facts.rec_image = recImage(img, kcb, recF);
+  else if (facts.rec_file !== undefined) facts.rec_image = (rec !== undefined ? recImageQueue(img, kcb, rec) : undefined) ?? null;
   // Dual Independent's second image (SlotNo, the double-slot buffer, the slots' settings and file types), on the same
   if (recF !== undefined) facts.dual_slot = dualSlot(img, recF);
   // TAKE's requests as S-MODPOST and S-TAKERDY take them, on the same bodies (E143, E146, E147)

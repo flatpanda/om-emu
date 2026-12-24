@@ -51,6 +51,7 @@
 // the lens models on the mount, S-SCENE's mount and S-LENSMCU's apertures per zoom step (test_lensmodel.mjs),
 // the page's lens part: the focal length slider, the lens line, the aperture menu and a lens change
 // (test_lenspage.mjs), the zoom motor of a power zoom (test_zoom.mjs), a session saved as a file (test_sessionlog.mjs),
+// a picture of the user's own as the scene (test_scenephoto.mjs),
 // PER_SIO's served IIC transfers and the TG-5's charger (test_sio.mjs),
 // the debug API's argument checks, halt,
 // trace filters and live-route units (test_live.mjs liveUnits: a machine on a blank image), the call op's argument
@@ -111,6 +112,7 @@ import { multiUnits } from '../test/test_multiexp.mjs';
 import { artUnits } from '../test/test_artbkt.mjs';
 import { zoomArithmetic } from '../test/test_playzoom1.mjs';
 import { lvLoupeUnits } from '../test/test_lvloupe.mjs';
+import { scenePhotoUnits } from '../test/test_scenephoto.mjs';
 import { composeUnits, movedUnits } from '../test/test_composefast.mjs';
 import { recviewUnits } from '../test/test_recview.mjs';
 import { factsTests } from '../test/test_facts.mjs';
@@ -275,6 +277,7 @@ report('Multiple Exposure\'s gains and combination (S-MULTIEXP, A-MULTIEXP-1)', 
 report('the ART bracket\'s list of modes (src/lab/artbkt.mjs)', artUnits());
 report('scene stand-in: renderFrame\'s bytes against its plain form (test/scene_ref.mjs)', renderUnits());
 report('the part of the sensor the live view shows: the renderer\'s window, the rule (A-LVZOOM)', await lvLoupeUnits());
+report('a picture of the user\'s own as the scene (src/lab/scenephoto.mjs)', await scenePhotoUnits());
 report('the live view\'s plane in a composite against its old form (vsccompose.mjs imgRow, imgRows)', composeUnits());
 report('the OSD planes in a composite against their old form on the boards of E143, E137, E122 and E118, the debugger\'s word read, the bus\'s watch (test_osdplane.mjs)', osdPlaneUnits());
 report('the frames a moving scene publishes (Player.scene_moved, PlaySession.scene_covered)', movedUnits());

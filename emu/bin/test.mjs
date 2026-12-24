@@ -297,6 +297,19 @@ if (take("scene stand-in")) {
   [...su.bad, ...ru.bad, ...ss.bad].forEach((x) => console.log('  ', x));
   bad += su.bad.length + ru.bad.length + ss.bad.length;
 }
+// a picture of the user's own as the scene (test_scenephoto.mjs): its units here; a session on E143 (its log played back)
+// and E118, a process each; the two pages in Chrome on E143, one after the other
+if (take("the user's picture as the scene")) {
+  const { scenePhotoUnits } = await import('../test/test_scenephoto.mjs');
+  const file = new URL('../test/test_scenephoto.mjs', import.meta.url).pathname;
+  const sessions = Promise.all(['E143', 'E118'].map((m) => spawnPool(process.execPath, [file, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })));
+  const pu = await scenePhotoUnits(), rs = (await sessions).map((r, i) => [['E143', 'E118'][i], r]);
+  for (const host of ['play', 'web']) rs.push([`${host} in Chrome`, await spawnPool(process.execPath, [file, '--browser', host], { env: { ...process.env } })]);
+  console.log(`the user's picture as the scene: units ${pu.checks - pu.bad.length}/${pu.checks}; ${rs.map(([n, r]) => `${n} ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'NOT RUN' : 'ok'}`).join('; ')}`);
+  pu.bad.forEach((x) => console.log('  ', x));
+  for (const [n, r] of rs) if (r.status !== 0) (r.stdout + r.stderr).trim().split('\n').forEach((l) => console.log(`   ${n}: ${l.trim()}`));
+  bad += pu.bad.length + rs.filter(([, r]) => r.status !== 0).length;
+}
 // the live view's plane in a composite against its old form, and the frames a moving scene publishes: none in the menu
 // and in playback while nothing draws, with a --replay
 if (take("live view compose and publish")) {

@@ -121,7 +121,7 @@ export function tcFrames(seconds, frame, nominal, drop) {
 }
 const lengthOf = (runs) => runs.reduce((n, r) => n + (typeof r === 'number' ? r : r.length), 0);
 // The file: { code, frames, frame: [w, h, rows], sound: null or { rate, channels, bytes, runs: [bytes, or a count of
-// zeros, ...] }, tc: { seconds, frame, drop }, clock: [year, month, day, hour, minute, second], model, thumb and
+// zeros, ...] }, tc: { seconds, frame, drop, first (the count itself, or null) }, clock: [year, month, day, hour, minute, second], model, thumb and
 // screen: { size, jpeg } }. Returns { size, runs } (runs as the sound's), with its tracks' numbers
 export function movFile({ code, frames, frame, sound, tc, clock, model, thumb, screen }) {
   const rate = MOV_RATES[code];
@@ -135,7 +135,7 @@ export function movFile({ code, frames, frame, sound, tc, clock, model, thumb, s
   if (slen % unit) throw new MovError(`${slen} bytes of sound are not whole samples of ${unit} bytes`);
   const samples = slen / unit, heard = sound ? Math.round(samples / sound.rate * scale) : 0, drop = !!tc.drop;
   if (drop && nominal !== 30) throw new MovError(`a drop frame time code at rate code ${code}`);
-  const start = tcFrames(tc.seconds, tc.frame, nominal, drop);
+  const start = tc.first ?? tcFrames(tc.seconds, tc.frame, nominal, drop);
   const avc1 = atom('avc1', zeros(6), u16(1), zeros(16), u16(size[0]), u16(size[1]), u32(0x480000), u32(0x480000), u32(0), u16(1), u8(NAME.length), padded(NAME, 31), u16(24), u16(0xFFFF),
     atom('avcC', u8(1, 66, 0xC0, LEVEL, 0xFF, 0xE1), u16(sps.length), sps, u8(1), u16(PPS.length), PPS));
   const sample = () => {

@@ -131,6 +131,9 @@ async function main(argv) {
     const { cpuFaultsLine } = await import('../src/core/cpufaults.mjs');
     err(cpuFaultsLine(sum.cpu_faults));
   }
+  if (sum.play_unanswered) {
+    err(`playback requests with no answer modelled (S-PLAYSEQ, S-PLAYCOMP): ${Object.entries(sum.play_unanswered).map(([id, n]) => `${id} x${n}`).join(', ')}`);
+  }
   const f = sum.failed;
   const poked = sum.pokes.length ? `; POKED: ${sum.pokes.length} write(s) (${sum.pokes.map((p) => `step ${p.step} ${p.addr ?? p.token}`).join(', ')}): the run depends on memory the firmware did not write` : '; no poke';
   const e = sum.ended_at_stop, atStop = e ? `; ended at the debug stop of step ${e.step} (${e.kind} at ${e.pc}): nothing ran after it` : '';

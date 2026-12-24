@@ -23,8 +23,8 @@ const SINGLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', INDEX = 'SS_PLAY_INDEX/ID_ST_
 // tick, a second apart in the two, X)
 const CLOCK = 1762605296;
 const PREPARE = 'SS_PLAY_INDEX/ID_ST_INDEX_PREPARE';
-// [toward the index view and the calendar, back]
-export const INDEX_KEYS = { E129: ['afon', 'zoom_up'], E132: ['afon', 'zoom_up'], E145: ['afon', 'zoom_up'] };
+// [toward the index view and the calendar, back; null: E133, none of whose keys the lab has leads back (X)]
+export const INDEX_KEYS = { E129: ['afon', 'zoom_up'], E132: ['afon', 'zoom_up'], E145: ['afon', 'zoom_up'], E133: ['exp', null] };
 export const indexKeys = (model) => INDEX_KEYS[model] ?? ['main_dial:-1', 'main_dial:+1'];
 // a start that waits at a prompt: S1 leaves it (E145's and E129's), but E132's date and time setting has no Cancel
 // (test/test_erase.mjs START_KEYS)

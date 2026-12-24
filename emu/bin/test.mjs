@@ -495,6 +495,20 @@ if (take("the index view without the native play module")) {
   [...u.bad, ...r.bad, ...c.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += u.bad.length + r.bad.length + c.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// a sweep of playback's keys on every body (test_playsweep.mjs, docs/hle-gaps/4.8.md 4.8.47): no screen holds the camera,
+// the requests with no answer are KNOWN's, no more and no fewer, and none with the play module native; each body in a
+// process of its own; the control (request 26 ended as before) on E144
+if (take("playback's keys")) {
+  const { SWEEP_BODIES, playSweepUnits } = await import('../test/test_playsweep.mjs');
+  const sweep = async (m, ...args) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_playsweep.mjs', import.meta.url).pathname, ...args], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [[m, ...args].join(' '), r.status, (r.stdout + r.stderr).trim().split('\n')];
+  };
+  const u = playSweepUnits(), rs = await Promise.all([...SWEEP_BODIES.map((m) => sweep(m)), sweep('E144', '--control')]);
+  console.log(`playback's keys: the units ${u.checks - u.bad.length}/${u.checks}; ${rs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...u.bad, ...rs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + rs.filter(([, rc]) => rc !== 0).length;
+}
 // the picture of a release is the scene at that release (test_livepic.mjs, docs/hle-gaps/4.3.md 4.3.69): three presets, a
 // touch release and the self-timer, each file the frame of its own scene; its size by the image aspect and playback's
 // Trim and Aspect of it; camapp 1's view of it. E146, E147, E144 and E118 (the last two camapp 1's alone) each in a

@@ -50,7 +50,8 @@
 // a lab error during the boot is the first step's failure, not a throw.
 // The session's methods (each step's record is the JSON line bin/session.mjs prints):
 //   step(text)   one token -> {step, token, ok, phase, lab_ns, gui, frame, ...its result, cpu_faults? (lenient: the
-//                assumptions the step hit, {id: count}), app_blocked? (the camera application blocked for good, which
+//                assumptions the step hit, {id: count}), play_unanswered? (the playback requests the step met that the
+//                stand-ins of the play module have no answer for, {id or name: count}), app_blocked? (the camera application blocked for good, which
 //                fails the step: src/lab/appwait.mjs), error?}; after a failed step
 //                (a firmware or lab error, a refused input, a failed expect) the session takes no more steps; a step
 //                that met a debug stop returns the record that ran last (resume's), the others went to onRecord
@@ -68,7 +69,7 @@
 //                call that ran among calls; a poke's token is 'input', the others' entries have via 'input')
 //   status()     the Player's status document (play's GET /api/status)
 //   summary()    {summary, ok, model, patch, patch_audit, stand_ins, pokes, harness_inputs, calls, card, nvram, errors,
-//                steps, failed, traces ({armed: the arming steps, now, counts, hits_dropped, stops} or null),
+//                steps, failed, play_unanswered? (their sum over the run), traces ({armed: the arming steps, now, counts, hits_dropped, stops} or null),
 //                ended_at_stop ({step, token, kind, pc, lab_ns} or null)}
 //   close()      the session closed, --card-get's files copied off, the logs written; the summary
 // Node-only (host/).
@@ -588,6 +589,20 @@ export async function openSession(o = {}) {
     faultCounts = now;
     if (Object.keys(d).length) rec.cpu_faults = d;
   };
+  // a step's record carries play_unanswered, {id or name: count} of the playback requests it met that S-PLAYSEQ and
+  // S-PLAYCOMP have no answer for (src/lab/camapp.mjs play_unanswered); the summary their sum over the run
+  let playApp = null, playCounts = {};
+  const playTotals = {};
+  const stepPlay = (rec) => {
+    const app = pl?.session?.camapp ?? playApp;
+    if (app !== playApp) { playApp = app; playCounts = {}; }
+    if (!app) return;
+    const d = {};
+    for (const [id, n] of Object.entries(app.play_unanswered)) if (n !== (playCounts[id] ?? 0)) d[id] = n - (playCounts[id] ?? 0);
+    playCounts = { ...app.play_unanswered };
+    for (const [id, n] of Object.entries(d)) playTotals[id] = (playTotals[id] ?? 0) + n;
+    if (Object.keys(d).length) rec.play_unanswered = d;
+  };
   const nandArg = o.nand ?? 'extract';
   if (!['extract', 'bin'].includes(nandArg)) throw new TokenError(`--nand ${nandArg}: extract or bin`);
   const irqArg = o.irq ?? 'any';
@@ -982,6 +997,7 @@ export async function openSession(o = {}) {
     const st2 = pl?.status_doc ?? {};
     Object.assign(rec, { phase: pl?.phase ?? null, lab_ns: pl?.session?.lab?.lab_time() ?? null, gui: pl?.session ? st2.gui_name ?? null : null, frame: pl?.frame?.[3] ?? null });
     stepFaults(rec);
+    stepPlay(rec);
     if (kind === 'restart') {
       rec.nvram = st2.nvram ?? null;          // the stores the new session restored (S-NVRAM)
       rec.carried = st2.carried ?? null;      // the controls' positions carried from power:off (null: a fresh start)
@@ -1091,6 +1107,7 @@ export async function openSession(o = {}) {
     Object.assign(rec, { phase: pl?.phase ?? null, lab_ns: pl?.session?.lab?.lab_time() ?? null, gui: pl?.session ? pl.status_doc.gui_name ?? null : null, frame: pl?.frame?.[3] ?? null,
       session: sessionNo, ...(pl?.status_doc?.nvram ? { nvram: pl.status_doc.nvram } : {}) });
     stepFaults(rec);
+    stepPlay(rec);
     const osd = osdErrors();
     if (osd) osdFail(rec, osd);
     note();
@@ -1102,6 +1119,7 @@ export async function openSession(o = {}) {
     return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
       card: cardRows, card_file: cardFile, nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
       ...(cpuFaultsArg !== 'strict' ? { cpu_faults: cpuFaultsDoc() } : {}),
+      ...(Object.keys(playTotals).length ? { play_unanswered: { ...playTotals } } : {}),
       traces: armedLog.length ? { armed: armedLog, now: describe(), counts: Object.fromEntries(hitTotals), hits_dropped: hitsDropped, stops: stopCount } : null, ended_at_stop: ended,
       ...(timeOpt ? { time: pl?.session?.lab?.sim?.m?.timeState() ?? null } : {}) };
   };

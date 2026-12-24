@@ -15,7 +15,8 @@
 // (test_acc.mjs), the SD card model (SDHC and SDXC) and the FAT and exFAT readers (test_storage.mjs), the host's
 // writer of the card's FAT32 and exFAT volumes read back by those readers, and bin/card.mjs on a card the test makes
 // (test_cardfs.mjs cardfsUnits, cardCliTests), the header put before a plain JPEG for playback (test_playphoto.mjs),
-// the index view's and the calendar's pages and answers in playback (test_playold.mjs playIndexUnits),
+// the index view's and the calendar's pages and answers in playback (test_playold.mjs playIndexUnits), the sweep of
+// playback's keys' judge (test_playsweep.mjs playSweepUnits),
 // S-SUBJECT's subject boxes and transform (test_subject.mjs), the DML engine's register file (test_mdet.mjs dmlUnits,
 // S-DML), the PDT / TRC unit's register file (test_pdt.mjs pdtUnits, S-PDT),
 // the A53's ISC node-4 service against the oracle's recorded exchanges (test_a53isc.mjs a53iscUnits, S-A53ISC),
@@ -182,6 +183,7 @@ import { cardkeepUnits } from '../test/test_cardkeep.mjs';
 import { cardfsUnits, cardCliTests } from '../test/test_cardfs.mjs';
 import { photoUnits } from '../test/test_playphoto.mjs';
 import { playIndexUnits } from '../test/test_playold.mjs';
+import { playSweepUnits } from '../test/test_playsweep.mjs';
 import { sessionUnits } from '../test/test_session.mjs';
 import { setnamesUnits } from '../test/test_setnames.mjs';
 import { mcpUnits } from '../test/test_mcp.mjs';
@@ -308,6 +310,7 @@ report('the host\'s card writer on FAT32 and exFAT, read back by refs/ (src/lab/
 report('bin/card.mjs on a card the test makes: ls, put, get, mkdir, rm, refusals and usage errors', cardCliTests());
 report('a plain JPEG for the camera\'s playback: its Exif header and thumbnail, refusals (host/photo.mjs)', photoUnits());
 report('playback\'s index view and calendar: the grid, the answers, the page and cursor against the native module\'s (src/lab/playindex.mjs)', playIndexUnits());
+report('the sweep of playback\'s keys: the judge of its steps and its known failures', playSweepUnits());
 report('subject frames: the scene\'s subject boxes, DISP_FRAME\'s transform taken back (S-SUBJECT)', subjectUnits());
 report('the DML engine\'s register file: images, output area, completion, refusals (S-DML)', dmlUnits());
 report('the PDT / TRC unit\'s register file: resets, images, results, completions, refusals (S-PDT)', pdtUnits());

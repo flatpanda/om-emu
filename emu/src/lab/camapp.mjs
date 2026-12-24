@@ -1032,6 +1032,9 @@ const EDIT_SAVE = new Map([[120, 'EditResize::save'], [131, 'EditTrimming::save'
 // build's calls and the DCF database holds the pictures: H-OBJDEL), a refusal's text (an erase the lab does not
 // perform, an edit's save), or null (finished as the play module would finish it). unnative: why play_erase cannot
 // run on this body (CamApp erase_unnative), null where it can
+// The asynchronous requests whose work S-PLAYSEQ stands in; 238 is OlyHfwOpePlySnd::start (0x50b7175b), whose callback
+// takes neither kind (0x50b7183b..0x50b718c6, D). Any other one is finished with nothing done (play_unanswered)
+const PLAY_ASYNC = new Set([PLAY_START, PLAY_SINGLE_FRAME, PLAY_MOVE, PLAY_ERASE_CURRENT, PI.INDEX_START, PI.INDEX_NUMBER, PI.INDEX_MOVE, 238, PI.CAL_START]);
 export function playRequestKind(id, unnative) {
   if (id === PLAY_ERASE_CURRENT && unnative === null) return { erase: true };
   if (ERASE_REQUESTS.has(id)) {
@@ -1439,6 +1442,9 @@ export class CamApp {
     this.play_pending = [];    // S-PLAYSEQ: play requests to finish after the step
     this.play_cur = null;      // S-PLAYCOMP: the index of the image shown (in play_list)
     this.play_exec = null;     // S-PLAYSEQ: the play request whose transaction runs next
+    this.play_unanswered = {}; // S-PLAYSEQ, S-PLAYCOMP: the requests and wrappers the session met with no answer modelled,
+    //                            {id or name: count}: a synchronous one's response left as it was, an asynchronous one
+    //                            finished with nothing done, a wrapper's 0 (the player's status, bin/session.mjs)
     this.play_index = null;    // S-PLAYSEQ: the index view's page (playindex.mjs IndexPage) while the view is open
     this.play_calendar = null; // S-PLAYSEQ: the calendar's page (CalendarPage; cells: the GUI's) while it is open
     this.rsb_head = null;      // S-PLAYSEQ: the copy of a freed RSB's head the notify gets (play_execute)
@@ -2945,6 +2951,7 @@ export class CamApp {
     if (p.days) this.calendar_open(p.days);
     if (p.id === PLAY_SINGLE_FRAME) this.play_index = null;
     this.log.push(['play', `request ${p.id} finished`]);
+    if (!PLAY_ASYNC.has(p.id)) this.play_miss(p.id);
     if (p.id === PLAY_MOVE) lab.sim.write(MOVE_STATE, pack('<H', 0));             // S-PLAYCOMP: the move completes
     // the result: 4 bytes, but for moveCurrent, whose +12 (the page changed) its callback reads (0x50b6c748), its data
     const result = lab.alloc(p.data ?? new Uint8Array(4), 4), rsb = p.head ? (this.rsb_head ??= lab.alloc(p.head, 4)) : p.rsb;
@@ -3085,8 +3092,10 @@ export class CamApp {
       this.log.push(['play', `moveCurrent ${p.param}: image ${this.play_cur + 1} of ${n}`]);
     } else if (p.sync !== undefined && p.sync !== SYNC_PLAY_END) {                 // its response left as it is
       this.log.push(['play', `sync request ${p.sync}: not answered`]);
+      this.play_miss(p.sync);
     }
   }
+  play_miss(what) { this.play_unanswered[what] = (this.play_unanswered[what] ?? 0) + 1; }
   // S-PLAYSEQ's index view (playindex.mjs has the requests' layouts, D, and the page's moves, X): the page opened with
   // the grid of the GUI's request, at the image shown
   index_open(grid) {
@@ -3197,6 +3206,7 @@ export class CamApp {
       return;
     } else if (!['isRecording', 'getStillInfo'].includes(name)) {
       this.log.push(['playcomp', `${name} from ${where(r.mdr)}: not modelled, 0`]);
+      this.play_miss(name);
     }
     h.finish(r, { d0: 0 });
   }

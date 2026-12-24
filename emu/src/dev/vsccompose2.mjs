@@ -382,7 +382,7 @@ export function compose2(v, c) {
       const unwritten = count[OSD.UNWRITTEN], outside = count[OSD.OUTSIDE], field = count[OSD.FIELD];
       if (unwritten) { cerror(E.PAL_UNWRITTEN, bankOff, unwritten, p, entry(at[OSD.UNWRITTEN]), 0); palUnwritten = (palUnwritten + unwritten) >>> 0; }
       if (outside) cerror(E.PAL_FIELD, bankOff, outside, p, at[OSD.OUTSIDE], 0);
-      if (field) cerror(E.PAL_FIELD, bankOff, field, p, words[at[OSD.FIELD]], 0);
+      if (field) cerror(E.PAL_FIELD, bankOff, field, p, pal[first + entry(at[OSD.FIELD])], 0);
       hdr[HDR.DRAWN] |= 1 << p;
     }
     // A-EVFLEVEL-2: the composites that drew a plane at another level than full (the player's list)

@@ -5,7 +5,7 @@
 //   up to three OSD planes over an image plane in YC 4:2:2 (sizes, places, steps, strides, the OSD order; most of a plane
 //   one byte, as the GUI leaves it, or all of it random), palettes of random words: transparent, opaque, blended, with
 //   bits above tra, never written; on E143 on the TFT's and the EVF's channel, there also at a level of the EVF's table
-//   (A-EVFLEVEL-1)
+//   (A-EVFLEVEL-1), on kinds 2 and 3 at a level below, at and above full, with the opt-in A-EVFLEVEL-2 and without
 //   every pixel of the composite, the error records, the notes and the header's counts are the plain form's
 //   the control: a class table that takes tra 1 for transparent gives another plane
 // and what the live view's frames go through on the way (E143's child): the debugger's word read, the bus's watch over
@@ -134,7 +134,8 @@ async function child() {
         if (level) notes.push([V.NOTE.ASSUMED, 0x62C + 4 * q]);
       }
     } else {
-      const code = rnd(6);
+      const code = rnd(6), level2 = k % 2 === 1;
+      v.dbg[V.chanDbg(c, V.CH.ASSUME)] = level2 ? 32 : 0;
       order = [0, 1, 2, ...[...C2.ORDER_CODES[code]].reverse().map((q) => 3 + q)];
       for (const [off, x] of [[0x0F8, OX << 16 | vw], [0x0FC, OY << 16 | OY], [0x100, vh], [0x190, BG], [0x1B0, kind === 2 ? 0x111111 : 0x111], [0x1B4, 0x11], [0x1A4, code], [0x030, dma], [0x080, 0]]) reg(off, x);
       for (const pl of planes) {
@@ -143,7 +144,8 @@ async function child() {
         reg((o ? 0x044 : 0x038) + 4 * q, pl.base); reg((o ? 0x05C : 0x050) + 4 * q, pl.stride / 64);
         [0x11, pl.sh, 0, pl.sv, 0, 0].forEach((x, i) => { if (i < 5 || o) reg(rsz + 4 * i, x); });
         if (!o) { reg(0x194, 0x100); reg(0x068, pl.stride / 64); if (kind === 3 && !BOARD.vsc.levels) notes.push([V.NOTE.ASSUMED, 0x194]); continue; }
-        reg(0x2E0 + 4 * q, pick([0x100, 0xCC]));
+        const levels = kind === 2 || BOARD.vsc.levels, set = pick([0x100, 0xCC, 0x146]), planc = levels ? set : 0x100, dim = level2 && planc < 0x100;
+        reg(0x2E0 + 4 * q, set);
         const flip = rnd(2), one = kind === 3 && q < 2, n = one ? 32 : 128;
         if (kind === 2) reg(0x364 + 8 * q, flip << 4); else if (q === 2) reg(0x1B8, flip << 4);
         const off = kind === 2 ? 0x800 + 0x800 * q + 0x200 * flip : one ? (q ? 0x680 : 0x600) : 0x800 + 0x200 * flip;
@@ -151,8 +153,8 @@ async function child() {
         if (k > 0) ch.store ??= new Uint32Array((BOARD.vsc.store?.[1] ?? 0x4000) - STORE_BASE >> 2);
         palette(ch.store, at, n);
         const word = (x) => ch.store[at + index(x)];
-        osd.set(pl.p, { off, word, index, entry: (x) => (index(x) >= n ? { bad: 'outside' } : !v.dbg[flags + index(x)] ? { bad: 'unwritten' } : word(x) >>> 29 ? { bad: 'field' } : { word: word(x) }) });
-        if (kind === 3 && !BOARD.vsc.levels) notes.push([V.NOTE.ASSUMED, 0x2E0 + 4 * q]);
+        osd.set(pl.p, { off, word, index, entry: (x) => (index(x) >= n ? { bad: 'outside' } : !v.dbg[flags + index(x)] ? { bad: 'unwritten' } : word(x) >>> 29 ? { bad: 'field' } : { word: dim ? C1.evfLevelWord(word(x), planc >> 1) : word(x) }) });
+        if (!levels || planc !== 0x100) notes.push([V.NOTE.ASSUMED, 0x2E0 + 4 * q]);
       }
     }
     ch.latched = true;

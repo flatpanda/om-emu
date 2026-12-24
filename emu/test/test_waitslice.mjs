@@ -262,8 +262,8 @@ export async function waitSliceInputs() {
   }
   // the deliveries due inside the settle: at a tick inside it sliced, at the end under the control
   const reply = /^dispq DISPLAY reply/;
-  for (const [name, re, what, timer] of [['tilt', reply, 'a DISPLAY reply (S-DISPQ)', null], ['card insert', /long timer 0x03010032/, 'the long timer 0x03010032', 0x32],
-    ['usb plug', /long timer 0x03010033/, 'the long timer 0x03010033', 0x33]]) {
+  for (const [name, re, what, timer] of [['tilt', reply, 'a DISPLAY reply (S-DISPQ)', null], ['card insert', /long timer 0x03010032/, 'the long timer 0x03010032', 0x03010032],
+    ['usb plug', /long timer 0x03010033/, 'the long timer 0x03010033', 0x03010033]]) {
     const a = at(sl[name], re), b = at(one[name], re), due = sl[name].due.find(([n]) => n === timer)?.[1] ?? null;
     // a timer is due inside the settle or came due before it, in the input's own step (the card insert's media change)
     ok(a?.inside && (timer === null || (due !== null && due < sl[name].target && a.at >= due && a.at < Math.max(due, 0) + 100)),

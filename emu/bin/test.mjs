@@ -2301,6 +2301,23 @@ if (take("turned pictures in playback")) {
   [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the camera's own sleep (src/lab/sleep.mjs, the option sleep on; docs/hle-gaps/4.7.md 4.7.59): the timer set again by a
+// key, the followed power-off and the sleep's command, the wake by a key, Sleep off, and the default awake (H-AWAKE):
+// E143 here with a replay of it, E146 and E147 each in a process of its own
+if (take("the camera's own sleep")) {
+  const { sleepSession, sleepReplay, SLEEP_BODIES } = await import('../test/test_sleep.mjs');
+  const { spawn } = await import('node:child_process');
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_sleep.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', () => {});
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const othersRun = Promise.all(SLEEP_BODIES.map(one)), rs = [await sleepSession(), await sleepReplay()], others = await othersRun;
+  console.log(`the camera's own sleep: E143 ${rs.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(' and ')} (its replay); ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...rs.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += rs.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
+}
 // JPEG Edit's Black & White, Sepia and Saturation under camapp 3 (the pipeline block's colour program, docs/hle-gaps/4.8.md
 // 4.8.42): each from a 1616 x 1080 picture to a new file, read back from the card by the independent readers: E143
 // here, E146 and E147 each in a process of its own

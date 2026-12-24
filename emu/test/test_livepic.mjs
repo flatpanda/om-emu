@@ -118,8 +118,8 @@ export async function livePictureSession() {
 // H-PICSIZE (docs/hle-gaps/4.3.md 4.3.69) and what playback's edits make of it: a picture at Image Aspect 16:9 and one at
 // 4:3, each its size in the firmware's list; then by keys, from the 4:3 one, JPEG Edit's Trim and Aspect each save a
 // new file, a crop of the source; the 3:2 file Aspect made is refused by Aspect (the control; the 1620 x 1080 frame the
-// colour check refuses is test_erase.mjs nativePlayEditSession's); Black & White last, whose size check passes: it goes
-// on to the pipeline block's program for it, which S-IMGPIPE may refuse by stopping the session
+// colour check refuses is test_erase.mjs nativePlayEditSession's); Black & White last, whose size check passes: it
+// saves the 3:2 picture as a fifth file, its luma the 3:2 one's, its chroma 128 (the edits' test: test_coloredit.mjs)
 const IMAGE_ASPECT = 269, WIDE = 3, COLOR_CHECK = 0x518A6AE1, COLOR_CHECK_ANSWER = 0x518A6B49, SINGLE = /^SS_PLAY_SINGLE\/ID_ST_DISP_SIMPLE$/;
 const PLAY_VIEW = [800, 600], PLAY_TAPS = [64, 34, -2];
 export async function pictureEditSession() {
@@ -196,10 +196,9 @@ export async function pictureEditSession() {
   if (!bad.length) {
     let stop = null;
     try { for (const k of ['ok', 'ok', 'down', 'down', 'down', 'down', 'ok', 'ok', 'ok']) press(k, 1200); idle(3000); } catch (e) { stop = e.message; }
-    const refused = said.find((x) => /imgpipe UNKNOWN/.test(x)) ?? null;
     if (MODEL === 'E143') ok(JSON.stringify(colour[0]) === '[1584,1056,1]', `${MODEL}: Black & White's size check ${JSON.stringify(colour)} (1584 x 1056, the answer 1)`);
-    ok(stop === null ? files().length === 5 : refused !== null, `${MODEL}: Black & White: ${stop === null ? `${files().length} files` : `the session stopped: ${refused ?? stop.slice(0, 300)}`}`);
-    if (refused) console.log(`   ${MODEL}: Black & White stops at ${refused.trim().slice(0, 260)}`);
+    const f = stop === null ? files() : [], bw = f[4], luma = bw ? against(bw, f[3], 0, 0) : Infinity, grey = bw?.components.slice(1).every((c) => c.samples.every((v) => v === 128));
+    ok(f.length === 5 && bw.width === 1584 && bw.height === 1056 && luma < 1 && grey, `${MODEL}: Black & White: ${stop === null ? `${gui()}, ${sizes(f)}, luma error ${luma.toFixed(2)}, chroma ${grey ? 'all' : 'not all'} 128` : `the session stopped: ${stop.slice(0, 300)}`}`);
   }
   m.stderr = stderr;
   pl.close_session();

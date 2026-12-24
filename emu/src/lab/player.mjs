@@ -730,6 +730,7 @@ export class Player {
     if (this.session?.camapp?.erased) used.push('H-OBJDEL');                                 // a picture erased in playback (camapp.mjs)
     if (this.session?.camapp?.aflock_fed) used.push('S-AFLOCK');                             // an AF lock fed (E143)
     if (this.session?.camapp?.standby_answers || this.session?.camapp?.end_answers) used.push('S-SEQSTANDBY');   // the standby gate answered (E143), endShootingService's (E142's kind)
+    if (this.session?.camapp?.movarea_answers) used.push('S-MOVAREA');                       // the area a touch may name answered (control camapp 1 and 2)
     if (this.session?.camapp?.modpost_taken) used.push('S-MODPOST');                         // a direct module post taken (E143)
     if (this.session?.camapp?.takerdy_events) used.push('S-TAKERDY');                        // a take-ready finished (E143, camapp 3)
     if (this.session?.camapp?.c3d?.draws) used.push('S-C3D');                                // Color Creator wheel drawn (c3d.mjs)

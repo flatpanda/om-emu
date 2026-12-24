@@ -55,7 +55,7 @@ import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E1
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
-  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
+  TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, MOVIE_TIMECODE_E143, movieTimecode, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
@@ -831,6 +831,13 @@ const MDET_FOUND = {
   E147: { setting: 0x1E71, table: { main: [0xA33AC395, 0xA33AC396], part: [0xA33AC3AE, 0xA33AC3B0], count: 0xA33AC3C8, list: 0xA33AC3CA, max: 8, size: 24 }, active: 0xA33AC4D8, aspect: [0xA33A4A01, 0xA33A4A02],
     kinds: 6, start: 0x5081F18F, end: 0x5081F28D, offer: 0x5081F4CB, record: { size: 112, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail: [[108, 0x62A6A0E4, 1], [109, 0x62A6A21A, null]] },
     fn: 0x508208DE, slot: 0xA33A1C18, result: { word: 0xA33A2BF8, records: 0xA33A2BFC, count: 8, size: 42, body: 2, parts: [12, 22, 32] }, mask: 0x550, laf_sources: 0x510, callback: 0x508254BA, done: 0x60043680, writer: 0x50851AF4 } };
+// The time code of a recording as S-MOVFRAMES runs it (movie_timecode; src/fw/facts.mjs movieTimecode) where recFile
+// reads: E143's as read for docs/hle-gaps/4.3.md 4.3.82, E146's and E147's as read in their code by hand (D, 2026-12-24):
+// the start E146 0x5044431c / E147 0x5045298a, called at 0x50458784 / 0x50466f36 with the copy's +14; the frame
+// 0x50444259 / 0x504528c7; the end 0x504443a1 / 0x50452a0f, called at 0x5042a61c / 0x50438922, on E147 after `cmp 60,d1;
+// bgt`; the raw count's reader 0x50444250 / 0x504528be, `mov RAW,a0`
+const MOVIE_TIMECODE_FOUND = { E143: MOVIE_TIMECODE_E143, E146: { begin: 0x5044431C, update: 0x50444259, end: 0x504443A1, raw: 0xA32E8EA8, to: 0 },
+  E147: { begin: 0x5045298A, update: 0x504528C7, end: 0x50452A0F, raw: 0xA32E81B8, to: 60 } };
 // TAKE's exposure for a still's record (take_exposure; src/fw/facts.mjs takeExposure) where recFile reads: E143's as
 // S-EXIFPRM gives it, E146's and E147's as read in their code by hand (D, 2026-11-14: StlRdy1's call of the ring's
 // getter E146 0x503bb6f1 / E147 0x503c597f, `udfu01 96,d0`, and of the fill with the record alone, E146 0x503bfe9c /
@@ -2275,6 +2282,21 @@ export function factsTests() {
         refused(0x5042db26, 0xc6, /is handed the copy's \+710, the set-up stores the recording byte at \+711/), refused(0x504651ad, 1, /setter 0x5044be0f is called with (3,1|1,3), want one/),
         refused(0x5045a81c, 1, /movie file's step before 0x5045a933 does not test the mode 3 and the recorded rate/)];
       ok(got.every((r) => r === true), `movieLeft: the callback's other mode, its slot elsewhere, the copy's other byte, a second recording value and the file step's other rate refused: ${got.join(', ')}`);
+    }
+    // the recording's time code (movie_timecode, src/fw/facts.mjs movieTimecode) on the same bodies, none on the others
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.movie_timecode, MOVIE_TIMECODE_FOUND[code]), `${code}: movie_timecode ${hx(placed?.movie_timecode ?? placed)}, found ${hx(MOVIE_TIMECODE_FOUND[code] ?? 'none')}`);
+    // and refuses a form it does not know: E143's image with the start's test of the recorded rate 1 (0x5044efb8: cmp
+    // 0,d2), with the end run in Free Run (0x5044f048: cmp 1,d0), with the file's frame counting the odd frames' halves
+    // by another bit (0x50449cfe: btst 1,d0), and E147's with its end called up to the rate 61 (0x5043891b: cmp 60,d1)
+    if ((code === 'E143' || code === 'E147') && placed?.movie_timecode) {
+      const refused = (o, v, re) => {
+        const m = run.slice();
+        m[o - 0x50000000] = v;
+        try { movieTimecode(m, at); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
+      };
+      const got = code === 'E143' ? [refused(0x5044efb9, 1, /the time code's start at 0x5044efa6 does not test the recorded rate/), refused(0x5044f049, 2, /the time code's end at 0x5044f02b does not test the count up for Rec Run/),
+        refused(0x50449d00, 2, /0 counts of a frame, halved at 50 and 60/)] : [refused(0x5043891c, 61, /up to the recorded rate 61, its start counts up to 60/)];
+      ok(got.every((r) => r === true), `movieTimecode (${code}): ${code === 'E143' ? 'the start\'s other rate, the end\'s other mode and the count\'s other halving' : 'the end\'s other rate'} refused: ${got.join(', ')}`);
     }
     // TAKE's exposure for a still's record (take_exposure, src/fw/facts.mjs takeExposure) where recFile reads: E143's
     // equals the values S-EXIFPRM uses there; E146's and E147's as found (docs/hle-gaps/4.3.md 4.3.13)

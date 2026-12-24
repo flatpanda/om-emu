@@ -27,7 +27,7 @@ import {
   TAKE_FREE_E143, TAKE_FREE_COPY_E143, TAKE_FREE_HANDLE_E143,
   TAKE_FREE_POST_E143, MODULE_EVENT_POST_E143, MOVIE_SETUP_E143, MOVIE_COPY_OUT_E143, MOVIE_RATE_GETTER_E143,
   MOVIE_RATE_CODES_E143, MOVIE_RATE_TABLE_E143, MOVIE_INCREMENT_E143, MOVIE_START_POST_E143, MOVIE_STOP_POST_E143,
-  MOVIE_RATE_CODES, MOVIE_RATES, MOVIE_SECOND_E143, MOVIE_REC_SET_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
+  MOVIE_RATE_CODES, MOVIE_RATES, MOVIE_SECOND_E143, MOVIE_REC_SET_E143, MOVIE_TIMECODE_E143, MOVIE_FRAME_FILE_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, ENLARGE_CONVERT_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
@@ -6606,6 +6606,59 @@ export function movieLeft(img, at, frames) {
   return { rec_at: recs[0], rec: [...sets][0], second: 0x50000000 + second, record, words, file_to: img[step - MOVIE_FILE_RATE + 4] };
 }
 
+// The time code of a recording as S-MOVFRAMES runs it (fact 'movie_timecode', src/lab/camapp.mjs movtc_run;
+// docs/hle-gaps/4.3.md 4.3.82): the movie module's functions by E143's places, each checked by its form. D on E143, E146
+// and E147:
+// - begin (0x5044efa6, d0 the copy's +14): gives the raw count's word the time code's from the settings (the library's
+//   command 4), or 0 where `cmp N,d2` and a `bne` (N 0: E143, E146) or a `bgt` (E147, 60) finds a recorded rate above N:
+//   to. Its one caller hands on the copy's +14 on the recording's first frame (the copy's +74 at 1)
+// - update (0x5044eee3, d0 the copy's recording byte): where that is not 0 the library's command 1 on the raw word, whose
+//   seconds and frame it stores for the display; one caller hands on the byte on each frame
+// - end (0x5044f02b, d0 the last frame's count): the raw count kept in the settings, in Rec Run alone (`cmp 1,d0`). Its
+//   one caller tests the recorded rate against the same N
+// - the raw word's count, by the file writer's frame function (0x50449c20, d1 the frame's number from 1): one per frame,
+//   at the rate codes 50 and 60 one per even frame (`btst 1`), none at a recorded rate its test keeps out (E143 not 0,
+//   E147 from 100 on), which must leave every rate up to N in
+// Throws where a site is not placed or not its form
+const MOVIE_FRAME_COUNT_SPAN = 0x140;
+export function movieTimecode(img, at) {
+  const rule = 'movieTimecode', D = (o) => h8(0x50000000 + o), n = null;
+  const site = (e143, what) => {
+    const p = at(e143);
+    if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`);
+    return p - 0x50000000;
+  };
+  const T = MOVIE_TIMECODE_E143, begin = site(T.begin, 'the time code\'s start'), update = site(T.update, 'the time code\'s frame'), end = site(T.end, 'the time code\'s end');
+  const above = (o) => (img[o] === 0xc9 ? 0 : img[o] === 0xc1 ? 1 : null);                    // bne, bgt
+  if (!bytesAt(img, begin, [0x82, 0x2c, 0x00, 0x20, 0xfc, 0xdc, n, n, n, n, 0xdd, n, n, n, n, 0x00, 0x04, 0x1e, 0xaa, n, n, n]) || above(begin + 20) === null || (above(begin + 20) === 0 && img[begin + 19] !== 0)) {
+    throw new Error(`${rule}: the time code's start at ${D(begin)} does not test the recorded rate`);
+  }
+  const to = img[begin + 19], none = begin + 20 + img[begin + 21];
+  if (!bytesAt(img, none, [0x00, 0xfc, 0x81])) throw new Error(`${rule}: the time code's start at ${D(begin)} does not give the raw count 0 at ${D(none)}`);
+  const raw = u32(img, none + 3), rawBytes = [raw & 255, raw >>> 8 & 255, raw >>> 16 & 255, raw >>> 24];
+  if (!bytesAt(img, update, [0x83, 0x2c, 0x00, 0x20, 0xfc, 0xdc]) || !bytesAt(img, update + 26, [0x17, 0xaf, 0x00, 0xc9, 0x25]) || !bytesAt(img, update + 82, [0xfc, 0xa4, ...rawBytes, 0x8a, 0x01])
+    || !bytesAt(img, update + 147, [0xaf, 0x00, 0xc8, n, 0x58, n, 0xfc, 0x81, ...rawBytes])) throw new Error(`${rule}: the time code's frame at ${D(update)} does not take the raw count ${h8(raw)}`);
+  if (!bytesAt(img, end, [0x3e, 0x22, 0x24, 0xfc, 0xdc]) || !bytesAt(img, end + 26, [0xf8, 0xb8, n, 0xa0, 0x01, 0xc8, 0x05, 0xdf])) throw new Error(`${rule}: the time code's end at ${D(end)} does not test the count up for Rec Run`);
+  // their callers
+  const calls = { [begin]: [], [update]: [], [end]: [] };
+  for (let o = 0; o + 8 < img.length; o++) { const c = callAt(img, o); if (c && calls[c.to]) calls[c.to].push(o); }
+  const [b] = calls[begin], frames = calls[update].filter((o) => bytesAt(img, o - 3, [0xf8, 0x43, 0x0b])), [e] = calls[end];
+  if (calls[begin].length !== 1 || !bytesAt(img, b - 7, [0xa0, 0x01, 0xc9, 0x0c, 0xf8, 0x60, 0x0e])) throw new Error(`${rule}: the time code's start is called at ${calls[begin].map(D)}, want one with the copy's +14 on the first frame`);
+  if (frames.length !== 1) throw new Error(`${rule}: the time code's frame is called with the copy's recording byte at ${frames.map(D)}, want one`);
+  const bound = calls[end].length !== 1 ? null : bytesAt(img, e - 9, [0xf8, 0xbd, n, 0xa9, 0xc9, n, 0xf8, 0x02, 0x04]) ? 0 : bytesAt(img, e - 10, [0xf8, 0xbd, n, 0xa5, n, 0xc1, n, 0xf8, 0x02, 0x04]) ? img[e - 6] : null;
+  if (bound !== to) throw new Error(`${rule}: the time code's end is called at ${calls[end].map(D)} up to the recorded rate ${bound}, its start counts up to ${to}`);
+  // the raw count
+  const file = site(MOVIE_FRAME_FILE_E143, 'the movie file\'s frame'), counts = [];
+  for (let o = file; o < file + MOVIE_FRAME_COUNT_SPAN; o++) {
+    if (bytesAt(img, o, [0xf8, 0x66, 0x0e, 0xa5, n, n, n, 0x22, 0x10, 0xf0, 0x62, 0xa0, 0x32, 0xc8, 0x08, 0xf0, 0x66, 0xa5, 0x3c, 0xc9, 0x24, 0x58, n, 0xf8, 0xec, 0x01, 0xc9, 0x12, 0x5c, n, 0x2c, 0x00, 0x20, 0x74, 0x44, 0x64])
+      && bytesAt(img, o + 55, [0x5c, n, 0x2c, 0x00, 0x20, 0x74, 0x44, 0x64])) counts.push(o);
+  }
+  if (counts.length !== 1) throw new Error(`${rule}: ${counts.length} counts of a frame, halved at 50 and 60, in the movie file's frame at ${D(file)}, want one`);
+  const out = img[counts[0] + 5], lim = img[counts[0] + 4];
+  if (!((out === 0xc9 && lim === 0 && to === 0) || (out === 0xc2 && lim > to))) throw new Error(`${rule}: the raw count's test of the recorded rate at ${D(counts[0])} keeps out one up to ${to}`);
+  return { begin: 0x50000000 + begin, update: 0x50000000 + update, end: 0x50000000 + end, raw, to };
+}
+
 // TAKE_FOCUS's AF result as S-AFRESULT publishes it (fact 'af_result', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.18,
 // 4.1.21), read at the E143 places where recFile reads REC_FILE (E143, E146, E147). D on E143 unless tagged; each site
 // is E143's instructions with the values read left open (X: E146 and E147 hold both forms):
@@ -9697,7 +9750,7 @@ export function shootHistogram(img) {
 // forward}}, {touch_start: {init, id_word}}, {touch_mask: {word}},
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
 // {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}} and {rec_file: {exif, init,
-// task, packet, jpeg, contexts, clock_set}}, {movie_frames, movie_left} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
+// task, packet, jpeg, contexts, clock_set}}, {movie_frames, movie_left, movie_timecode} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
 // return is not placed; no connect_state part where SetConnectState is not placed; no state_log part where
 // the GUI state log is not placed or has not one call; no gui_states part where the state table is not placed or
 // stateTableBound reads no bound; no still where the getStillInfo converter is not found, still null where
@@ -9851,6 +9904,7 @@ export function readPlacedFacts({ img, at }) {
   if (recF !== undefined) facts.movie_frames = movieFrames(img, at);
   // the movie's time left counted down as S-MOVLEFT runs it, on the same bodies
   if (recF !== undefined) facts.movie_left = movieLeft(img, at, facts.movie_frames);
+  if (recF !== undefined) facts.movie_timecode = movieTimecode(img, at);
   // TAKE's exposure for a still's record as S-EXIFPRM gives it, on the same bodies
   if (recF !== undefined) facts.take_exposure = takeExposure(img, at);
   // TAKE's shot for a still as H-SHOTALLOC allocates it, on the same bodies

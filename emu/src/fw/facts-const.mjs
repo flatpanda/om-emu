@@ -244,6 +244,12 @@ export const MOVIE_START_POST_E143 = 0x503F1AB8, MOVIE_STOP_POST_E143 = 0x503F1B
 // takes the seconds in the callback's place, 4.3.82), and the two sites the rule reads at beside movieFrames': the
 // callback (0x50431c01) and the recording byte's setter (0x5044be0f)
 export const MOVIE_LEFT_E143 = { rec_at: 711, rec: 3, second: 0x50431C01, record: 0xA32E22C0, words: [0xA32ED404, 0xA32ED408], file_to: 0 };
+// The time code of a recording as S-MOVFRAMES runs it (fact 'movie_timecode', src/fw/facts.mjs movieTimecode;
+// docs/hle-gaps/4.3.md 4.3.82): E143's values (the movie module's functions for a recording's start, each frame and its
+// end, the raw count's word, and the highest recorded rate they count at), and the file writer's frame function, whose
+// count of the raw word the rule reads
+export const MOVIE_TIMECODE_E143 = { begin: 0x5044EFA6, update: 0x5044EEE3, end: 0x5044F02B, raw: 0xA32EC7BC, to: 0 };
+export const MOVIE_FRAME_FILE_E143 = 0x50449C20;
 export const MOVIE_SECOND_E143 = 0x50431C01, MOVIE_REC_SET_E143 = 0x5044BE0F;
 // the query's rate codes in their order (its index into the rate table) and the table's doubles (E143's, D)
 export const MOVIE_RATE_CODES = [23, 24, 25, 30, 50, 60], MOVIE_RATES = [23.97602, 24, 25, 29.97, 50, 59.94];

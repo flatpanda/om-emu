@@ -1200,6 +1200,22 @@ if (take("REC at FHD 120/60p (E143, E146 default)")) {
   bad += hs.bad.length;
   if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
 }
+// the time code of a recording (test_moviedial.mjs movieTimeCodeSession; docs/hle-gaps/4.3.md 4.3.82) on E143, E146 and
+// E147: Rec Run in step with the REC counter, in drop frame, kept at the stop and gone on from; Free Run chosen in the
+// menu, in the standby and a recording (E143, E146); the control no-movtimecode. E146 and E147 in processes of their own
+if (take("the movie's time code (E143, E146, E147 default)")) {
+  const { movieTimeCodeSession } = await import('../test/test_moviedial.mjs');
+  const others = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_moviedial.mjs', import.meta.url).pathname, 'tc'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const tc = await movieTimeCodeSession();
+  console.log(`the movie's time code (E143 default): ${tc.checks - tc.bad.length}/${tc.checks}`);
+  tc.bad.forEach((x) => console.log('  ', x));
+  bad += tc.bad.length;
+  for (const [m, p] of others) {
+    const r = await p, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`the movie's time code (${m} default): ${lines[0]}`);
+    if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
+  }
+}
 // what S-MOVFRAMES stands for (test_moviedial.mjs movieFramePathSession; docs/hle-gaps/4.3.md 4.3.51): recording on
 // E143's default, the through request 7's event slots never run (no notifier, no slot +4 or +12 of TAKE_MOV's record,
 // no take job) and TAKE_FUNC 30's MOV_COMMAND 16 is S-TAKEREQ's, MVR's recording byte left 0; the control

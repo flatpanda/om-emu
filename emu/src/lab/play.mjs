@@ -4625,21 +4625,36 @@ export class PlaySession extends N.NavSession {
   }
   // S-PLAYVIEW (at S-PLAYSEQ's startSingleFrame finish and endPlayService): while the GUI shows a card image, the
   // live-view plane holds the frame rendered again from the scene the image kept (view: S-CARD's, false for an image
-  // taken without the live view: black; null: the play service ended), the file's own frame (picture_frame) fitted in
-  // it, between black bars where its aspect is not the view's. The camera decodes the file onto its image plane (I: same
-  // plane, same scaling as S-RECVIEW; the bars as the play module's own view, X on E143: 1600 x 1200 to 800 x 600 at
-  // x 50 of 900).
-  scene_playview(view) {
+  // taken without the live view: black; null: the play service ended), the file's own frame (picture_frame; size: the
+  // file's) fitted to the whole display, whatever area the live view has there (Image Aspect, the EVF's style): H-REQ's
+  // request for the part of the plane's frame that has the file's aspect ratio (playview_geometry). The service's end
+  // makes the live view's own due again. The camera decodes the file onto its image plane (I: same plane; the fit as the
+  // play module's own view, X on E143: 1600 x 1200 to 800 x 600 at x 50 of 900).
+  scene_playview(view, size = undefined) {
     const sc = this.scene, lv = this.lv;
-    if (view === null) { if (this.playview_hold) { this.playview_hold = false; if (lv) lv.key = null; } return; }
+    if (view === null) {
+      if (!this.playview_hold) return;
+      this.playview_hold = false; this.lv_area_due = true;
+      if (lv) lv.key = null;
+      return;
+    }
     if (sc === null || !sc.liveview || lv === null) return;
-    this.lv_load(view ? this.fit_frame(this.picture_frame(view)) : this.black_frame());
+    const picture = view ? this.picture_frame(view, size) : this.black_frame(), g = this.playview_geometry(picture), same = deepEqual(g, lv.geometry);
+    this.lv_load(view ? this.fit_frame(picture, g) : picture, null, same ? null : g);
+    if (!same) this.lv_request(g);
     this.playview_hold = true;
   }
-  // a frame of any size (YC422 rows) in the live-view bank's, as large as fits in the part H-REQ shows of it (its
+  // H-REQ's geometry for a picture held (S-PLAYVIEW). The live view's own where the TH API may not be asked (kind 3; the
+  // through permit off): the picture is fitted into that
+  playview_geometry([w, h]) {
+    if (D.K3 || !this.lab.through_permitted(this.lv.device)) return this.lv.geometry;
+    const frame = this.lv_frame(), [crop, src] = LV.sensorCrop([w, h], frame), [size, at] = this.lab.panel_fit(this.lv.device, src);
+    return { frame, crop, src, size, at };
+  }
+  // a frame of any size (YC422 rows) in the live-view bank's, as large as fits in the part a request shows of it (the
   // geometry's crop), its samples the nearest, black around
-  fit_frame([w, h, rows]) {
-    const [W, H, black] = this.black_frame(), { crop: [cx, cy], src: [sw, sh] } = this.lv.geometry, k = Math.min(sw / w, sh / h);
+  fit_frame([w, h, rows], { crop: [cx, cy], src: [sw, sh] }) {
+    const [W, H, black] = this.black_frame(), k = Math.min(sw / w, sh / h);
     if (w === W && h === H && sw === W && sh === H) return [w, h, rows];
     const fw = 2 * Math.round(w * k / 2), fh = Math.round(h * k), x0 = cx + ((sw - fw) >> 2 << 1), y0 = cy + ((sh - fh) >> 1);
     const at = Array.from({ length: fw }, (_, x) => Math.min(w - 1, Math.floor((x + 0.5) / k)));

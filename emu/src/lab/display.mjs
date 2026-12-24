@@ -6,6 +6,7 @@
 // write_png / write_outputs need zlib and a file system: checks/lib/png.mjs (node), handed to src as env.writeOutputs.
 // Addresses are disassembly notation (0x50000000 + body offset) unless marked run-time.
 import { A, MODEL, MODEL_INFO, IMAGE_BASE, fact, refuseUnmapped } from '../fw/model.mjs';
+import { areaOn } from './lvarea.mjs';
 import { BOARD } from '../fw/board.mjs';
 import * as IRQ from './irq.mjs';
 import { OsdLab, OSD_DEFAULTS } from './osd.mjs';
@@ -1418,11 +1419,15 @@ export class DisplayLab extends OsdLab {
   // the GUI draws its canvas in square pixels)
   lv_scaled(device) {
     const fixed = lookup(LV_SCALED, device), [src] = fixed;
-    if (!GEN2) return fixed;
+    return GEN2 ? [src, ...this.panel_fit(device, src)] : fixed;
+  }
+  // [size, at] of a picture's aspect ratio, src [w, h], on the whole display: the largest rectangle, even, in the middle
+  panel_fit(device, src) {
+    if (!GEN2) { const { size, at } = areaOn({ size: src }, MODEL_INFO.panels[device]); return [size, at]; }
     const base = VSC_CHANNEL[lookup(DEVICE, device).channel], vw = this.sim.u32(base + 0x0F8) & 0xFFFF, vh = this.sim.u32(base + 0x100) & 0xFFFF;
     const [sh, sv] = this.vsc.osd_steps(lookup(DEVICE, device).channel) ?? [1, 1], aspect = (src[0] * sv) / (src[1] * sh);
     const w = Math.min(vw, Math.floor(vh * aspect) & ~1), h = Math.min(vh, Math.floor(vw / aspect) & ~1);
-    return [src, [w, h], [(vw - w) >> 1, (vh - h) >> 1]];
+    return [[w, h], [(vw - w) >> 1, (vh - h) >> 1]];
   }
   _frame_rect() {
     if (!this.img) return null;

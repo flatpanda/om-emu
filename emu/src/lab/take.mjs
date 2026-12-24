@@ -88,6 +88,12 @@
 //               S1 and TAKE keeps the frames: the shots kept before S2 are posted after it, so their pictures are the
 //               lab's of that moment, not of their frames'. The mutant uhs-all-slots: events for a plane without a
 //               packet too, and SH2's first frame never ends
+//   S-PIXMAP    (4.4.18) Setup's Pixel Mapping: TAKE_FUNC's mapping (0x503a87b4) sends LENS_EXEC command 6 (natively
+//               with the native lens) and asks the camera driver for an exposure (request 7 from 0x503a8e5c), then has
+//               the image pipe look for defects in it. The lab has no sensor frame to look in: the exposure's completion
+//               comes after the step with the status 0x5100, the one the mapping keeps as its result where the pipe's
+//               request answers it (0x503a91b2..0x503a91c0), so the mapping skips its detections and ends (another
+//               status, 1, ended it too, but no picture came after it, X). It says nothing about a sensor's defects
 //   S-THRTAKEOVER (control camapp 3) the through image capability's state word (0x60362b38, CapThr_ThroughImage's
 //               "entryState": a byte scan finds only its getter 0x50bcccc9 and its setter 0x50bcecb8 naming it) set to
 //               0x01010202 through that setter, as the boot take-over (API 70405, 0x50adffda) sets it together with
@@ -238,7 +244,7 @@ import { CPU2_TASKS } from './cpu2.mjs';
 import { STATE_READ } from './mec.mjs';
 import { CamFe } from '../dev/camfe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
-import { TAKE_FILLS_E143 } from '../fw/facts-const.mjs';
+import { TAKE_FILLS_E143, PIXEL_MAP_E143 } from '../fw/facts-const.mjs';
 
 class TakeError extends FirmwareError {}
 
@@ -341,6 +347,9 @@ const USF = { gate_on: A(0x50064A69) };
 // called from 0x506decd9). The front end would end the request at its next frame after the stop (I); the stand-in
 // calls the completion after the step in which the stop was set. The through stop then hands TAKE_MOV a function
 // (0x503a7bb8, H-TAKEMOV) and waits on its own flag for bit 0x200
+// S-PIXMAP: Pixel Mapping (docs/hle-gaps/4.4.md 4.4.18; D, src/fw/facts.mjs pixelMapping): {from, the return address of
+// the call that starts its exposure; refused, the status}
+const pixelMap = () => fact('pixel_map', PIXEL_MAP_E143);
 const CAM_THROUGH = { from: A(0x506DEFA9), stop: A(0x506DEFAD) };
 // S-TAKEAE (the native route): TAKE_EXPOSE's queue and the commands answered in its reply form (0x500 and 0x501 native
 // since 4.1.32: their EXP side is take_ae_exp's; commands_4128 is the mutant takeae-500's, 4.1.28's form; with the
@@ -663,6 +672,7 @@ export class TakeProbe {
     this.stbseq_tid = null;                               // H-STBSEQ's task
     this.still_caps = [];                                 // S-STLCAP's requests {q, t_ns}
     this.uhs = null;                                      // S-UHSCAP's open request {q, cb, slots, number, frames, next}
+    this.pixmaps = 0;                                     // S-PIXMAP's refusals
     this.uhs_frames = 0;                                  // its frames started, all bursts
     this.next_caps = [];                                  // a series' further ones (SERIES.next), {q, t_ns}
     this.prepros = 0;                                     // S-RECPREPRO's answers so far
@@ -959,6 +969,9 @@ export class TakeProbe {
     // (TAKE_FUNC 31 at REC's stop, through the request API 0x506d9854, X)
     if (path === 'TAKE_FUNC_IMDFUNC' && q === QID.TAKE_FUNC_CP && task === 'TAKE_FUNC') return this.neighbour_sync(h, r);
     if (this.face_queue(q)) return this.face_sync(h, r, task, path, q);                            // H-CPU3FACE
+    // (4.4.18) Pixel Mapping's request to LENS_EXEC, command 6 (E143 0x503a882b), with the native lens: natively, LENS_MAIN
+    // answers it
+    if (q === QID.LENS_EXEC && this.native.has(q) && task === 'TAKE_FUNC') return this.neighbour_sync(h, r);
     if (this.focus_tid && q === FOCUS_E143.queue) return this.focus_sync(h, r, task, path);       // round 3
     if (this.native.has(q)) throw new TakeError(`${task}'s synchronous request to its own or a native queue ${q} from ${where(r.mdr)}: not read`);
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} asks ${this.name(q)} (queue 0x${q.toString(16)}) command ${r.d1 >>> 0} synchronously from ${h8(this.sender(r.mdr))} (${path}): not a queue the probe knows`);
@@ -1054,6 +1067,15 @@ export class TakeProbe {
     }
     this.camapp.pump();
   }
+  // S-PIXMAP (from cam_request): Pixel Mapping's exposure (q the request, cb its completion) refused: accepted, then
+  // its completion with the status the mapping returns where a detection cannot be made
+  pixmap_refuse(h, r, q, cb) {
+    const lab = this.lab, at = disasm(cb), { from, refused } = pixelMap();
+    this.pixmaps += 1;
+    this.pending.push({ what: `S-PIXMAP: Pixel Mapping's exposure refused: completion ${h8(at)}(0x${refused.toString(16)}, request)`, run: () => lab.calls(at, { d0: refused, a0: q }, undefined, undefined, LIMIT) });
+    this.record({ task: 'TAKE_FUNC', queue: null, name: 'camera driver request 7 (Pixel Mapping, the exposure)', command: 7, parameter: q, token: null, sync: false, from, via: 'camera driver 0x502a4a46', answer: `S-PIXMAP: no sensor frame: its completion ${h8(at)} with status 0x${refused.toString(16)}` });
+    h.finish(r, { d0: 0 });
+  }
   // S-TAKECAM: the camera driver's request switch (0x502a4a46, a0 the 192-byte request) from TAKE's tasks
   cam_request(h, r) {
     const lab = this.lab, task = this.tids ? this.task() : null;
@@ -1064,6 +1086,7 @@ export class TakeProbe {
     if (this.still && id === 7 && task === 'TAKE_MAIN' && disasm(r.mdr) === SERIES.next) return this.still_next(h, r, q, cb);   // S-STLCAP
     if (this.still && task === 'TAKE_MAIN' && this.still_request(h, r, q, id, cb)) return;   // S-TAKEPIC at StlTake
     if (this.still && task === 'TAKE_MAIN' && id === 7 && disasm(r.mdr) === UHS_E143.from) return this.uhs_request(h, r, q, cb);   // S-UHSCAP
+    if (id === 7 && task === 'TAKE_FUNC' && !through && cb && disasm(r.mdr) === pixelMap().from) return this.pixmap_refuse(h, r, q, cb);   // S-PIXMAP
     if (!CAM_REQUESTS[id] && !through) {
       // LIVE TIME (and BULB with Live Bulb's display on, I) shoots from TAKE_MAIN's state StlLiveTake (16): its request 7
       // reads the frame out while it is exposed (events 0x100, 0x500, 0x600, 0x700, 0xb00 and 0xc00 of a slot table of

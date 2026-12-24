@@ -8610,6 +8610,29 @@ export function caTouchEvent(img, caller) {
   return events[0];
 }
 
+// Pixel Mapping's exposure (fact 'pixel_map', src/lab/take.mjs S-PIXMAP; docs/hle-gaps/4.4.md 4.4.18): from, the return
+// address of the camera driver's call that starts it (E143 0x503a8e55, D): `clr d0; mov (64,a0),a0; movhu d0,(a0)`, the
+// packet's phase 0, `mov (N,sp),a0; call; mov -1,d0; mov d0,(4,sp); movhu (flag),d0`, then the wait for its completion;
+// the phases 1 and 6 of the same request have `mov n,d0` for the `clr`. refused: the status that the mapping's detection
+// (within PIXEL_MAP_SPAN after it, E143 0x503a91b2) keeps as the mapping's result: `cmp S,d1; beq; cmp S+1,d1; bne`.
+// One such call on E143, E146 (0x503a8326) and E147 (0x503b24df), none on the other 16 images (X, a byte scan):
+// undefined there. Throws on two, or without the detection's compare
+const PIXEL_MAP_SPAN = 0x400;
+export function pixelMapping(img) {
+  const at = [];
+  for (let o = img.indexOf(0xf8); o >= 0; o = img.indexOf(0xf8, o + 1)) {
+    const c = img[o - 1] === 0x00 && bytesAt(img, o, [0xf8, 0x20, 0x40, 0xf0, 0x70, 0x5c, null]) ? callAt(img, o + 7) : null;
+    if (c && bytesAt(img, o + 7 + c.len, [0x80, 0xff, 0x42, 0x04, 0xfc, 0xac])) at.push(o + 7 + c.len);
+  }
+  if (!at.length) return undefined;
+  const keeps = [];
+  for (let p = at[0]; p < at[0] + PIXEL_MAP_SPAN; p++) {
+    if (bytesAt(img, p, [0xfa, 0xc9, null, null, 0xc8, null, 0xfa, 0xc9, null, img[p + 3], 0xc9]) && img[p + 8] === img[p + 2] + 1) keeps.push(img[p + 2] | img[p + 3] << 8);
+  }
+  if (at.length !== 1 || keeps.length !== 1) throw new Error(`pixelMapping: ${at.length} exposures (${at.map((o) => h8(0x50000000 + o)).join(', ')}) and ${keeps.length} detections' statuses, want one of each`);
+  return { from: 0x50000000 + at[0], refused: keeps[0] };
+}
+
 // The accelerometer's module, PER_SLOPE and PER_ROTATE (fact 'acc', src/lab/acc.mjs; docs/hle-gaps/4.7.md 4.7.3, 4.7.7,
 // 4.4.md 4.4.18), read at the port's place of E143's CPU 0 kcb. E143's values (ACC_E143) with their evidence, D unless
 // tagged:
@@ -9132,6 +9155,8 @@ export function readPlacedFacts({ img, at }) {
     const off = flashSave !== null ? powerOff(img, flashSave) : undefined;
     facts.power = { task: powerTask(img, kcb), ...(flashSave !== null && { off }), ...(off && { later: powerLater(img, off.pwr.init) }) };
   }
+  const pixmap = pixelMapping(img);
+  if (pixmap !== undefined) facts.pixel_map = pixmap;
   const acc = kcb !== null ? accelerometer(img, kcb) : undefined;
   if (acc !== undefined) facts.acc = acc;
   const tpStart = kcb !== null && tpTask !== null && taSt !== null ? touchStart(img, kcb, tpTask, taSt) : undefined;

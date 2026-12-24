@@ -51,7 +51,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { accelerometer, modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
-import { ACC_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
+import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
@@ -343,6 +343,9 @@ const ACC_FOUND = {
     pool: { get: 0x500028E6, put: 0x500028F0, bytes: 16448 } },
   ...Object.fromEntries(['E134', 'E125', 'E145', 'E133', 'E130', 'E129', 'E132', 'E118', 'E122', 'E120'].map((m) => [m, undefined])),
 };
+// Pixel Mapping's exposure and the status its detection keeps (pixel_map; src/fw/facts.mjs pixelMapping), as read by hand
+// (D: E143 0x503a8e55 and 0x503a91b2, E146 0x503a831f and 0x503a8630, E147 0x503b24d8 and 0x503b27e9); none elsewhere
+const PIXEL_MAP_FOUND = { E143: PIXEL_MAP_E143, E146: { from: 0x503A8326, refused: 0x5100 }, E147: { from: 0x503B24DF, refused: 0x5100 } };
 // the bodies whose probe reads another sensor's or channel's (acc.dev, acc.who_am_i): the rule's, X
 const ACC_DEV = { E144: [10, 0x6A], E139: [9, 0x6A], E137: [10, 0x6A], E142: [9, 0x6A], E140: [10, 0x6A] };
 // The touch task's command queue (touch_task; src/fw/facts.mjs touchQueue): E143's as the lab gives it
@@ -1969,6 +1972,7 @@ export function factsTests() {
     // the power-off's facts, where the rule reads them
     if (code in POWER_SEQ_FOUND && (code === 'E143' || PORTS[code])) ok(same(placed?.power?.off, POWER_SEQ_FOUND[code]), `${code}: power.off ${hx(placed?.power ?? placed)}, found ${hx(POWER_SEQ_FOUND[code])}`);
     if (code in POWER_SEQ_FOUND && (code === 'E143' || PORTS[code])) ok(same(placed?.power?.later, POWER_LATER_FOUND[code]), `${code}: power.later ${hx(placed?.power ?? placed)}, found ${hx(POWER_LATER_FOUND[code] ?? 'none')}`);
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.pixel_map, PIXEL_MAP_FOUND[code]), `${code}: pixel_map ${hx(placed?.pixel_map ?? placed)}, found ${hx(PIXEL_MAP_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(ACC_FOUND, code) && (code === 'E143' || PORTS[code])) ok(same(placed?.acc, ACC_FOUND[code]), `${code}: acc ${hx(placed?.acc ?? placed)}, found ${hx(ACC_FOUND[code] ?? 'none')}`);
     if (ACC_DEV[code] && PORTS[code]) ok(same([placed?.acc?.dev[0], placed?.acc?.who_am_i[1]], ACC_DEV[code]), `${code}: acc ${hx(placed?.acc ?? placed)}, want the probe's ${hx(ACC_DEV[code])}`);
     // the rule finds none without the probe's WHO_AM_I read, and refuses a second probe

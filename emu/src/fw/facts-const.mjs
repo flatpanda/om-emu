@@ -65,6 +65,7 @@ export const ACC_E143 = {
   rotate: { init: 0x5005A08C, main: 0x5005A17E, get: 0x5005A155, pose: 0xA32C64F8, index: 0xA32C64F4, publish: 0x50025088, event: 0x04020310 },
   pool: { get: 0x5000314C, put: 0x50003156, bytes: 16512 },
 };
+export const PIXEL_MAP_E143 = { from: 0x503A8E5C, refused: 0x5100 };
 export const TOUCH_INIT_E143 = 0x501E3DCA, TOUCH_TASK_E143 = 0x501E3EAC, TOUCH_TASK_ID_E143 = 0x60042DCC, OLYTAST_E143 = 0x5002C546;
 export const OLYEVWT_E143 = 0x5002BDD8, TP_FLAG_E143 = 0x6004306C;
 export const OLYTASS_E143 = 0x5002C6E5;

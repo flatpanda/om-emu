@@ -1385,6 +1385,17 @@ if (take("the firmware version")) {
   parts(vi); parts(vs);
   bad += vu.bad.length + vi.bad.length + vs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// Setup's Pixel Mapping, refused by S-PIXMAP, and a picture after it (test_menupages.mjs, docs/hle-gaps/4.4.md 4.4.18), on
+// E143, E146 and E147 (each in a process of its own)
+if (take("Pixel Mapping")) {
+  const runs = await Promise.all(['E143', 'E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_menupages.mjs', import.meta.url).pathname, '--pixmap'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`Pixel Mapping: ${runs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.filter(([, rc]) => rc !== 0).forEach(([m, , lines]) => lines.forEach((l) => console.log('  ', `${m}: ${l.trim()}`)));
+  bad += runs.filter(([, rc]) => rc !== 0).length;
+}
 // Setup's Certification page on the NAND extract (test_menupages.mjs, docs/hle-gaps/4.4.md 4.4.18): its frame the whole
 // .BIN's, on E143, E146 and E147 (each in a process of its own)
 if (take("the Certification page")) {

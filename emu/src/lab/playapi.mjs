@@ -157,7 +157,7 @@ export class PlayApi {
   }
   // ---- host hooks
   onFrame(w, h, raw, meta) { this.raw = { w, h, raw, meta }; }
-  onHdmiFrame(w, h, raw, meta) { this.hdmi = { w, h, raw: raw.slice(), meta }; }
+  onHdmiFrame(w, h, raw, meta) { this.hdmi = { w, h, raw, meta }; }
   notify() {
     const keep = [];
     for (const x of this.waiters) {

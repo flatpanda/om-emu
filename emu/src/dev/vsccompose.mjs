@@ -117,7 +117,7 @@ const A_HILIGHT_OFF_BIT = 64;
 // output 2, 0x501ed351..0x501ed38f, taken off by the setter 0x501ef8fc..0x501ef902 in 13 bits; X: 0x1fe60400 on its EVF,
 // whose window starts at 20). So the screen's x is the register's + 46 - [0x580] (I: that the chip's two are one delay)
 const A_HILIGHT_ON_BIT = 128, HI_LAYER_PLANE = 0, HI_DELAY = 0x580, HI_LEAD = 46, HI_X_MASK = 0x1FFF;
-const blinkOn = (frames, half) => Math.floor(frames / half) % 2 === 0;
+export const blinkOn = (frames, half) => Math.floor(frames / half) % 2 === 0;
 // Whether channel c's latched bank blinks and, if so, whether its frame shows the colours (true, false), else null: a
 // frame of the same planes differs from the last at each turn, which the player publishes (src/lab/player.mjs)
 export function hilightBlink(v, c) {

@@ -97,16 +97,33 @@
 // LEVELS false, so the unwritten low 9 bits are assumed full level). That kind 3's IMG registers sit at kind 2's
 // offsets is X for E118's IMG2 only (the Color Creator wheel at its place); for IMG1, IMG3 and the other kind-3
 // bodies it is I.
+//   highlight and shadow unit (A-HILIGHT-3, opt-in, CH_ASSUME bit 7; docs/model-survey.md finding 181; D unless
+//                  tagged, E144's addresses). HILIGHT1 (+0x250; kind 2's name table names the four) holds the
+//                  highlight's mode [9:8] and the shadow's [5:4], 0 off, 1 steady, 2 blinking (DISPLAY cmd 8,
+//                  0x50187504), and the layer in bit 0 (0x5018746c); HILIGHT2 the low-pass filter [23:16] and the two
+//                  levels [15:8] and [7:0], as they are where E143's are the low byte of 4 x the level (0x5018748e);
+//                  HILIGHT3 and HILIGHT4 the two colours, Cr << 16 | Cb << 8 | Y (0x501874aa, 0x501874c6). The callers
+//                  take a highlight level of 192..255 and a shadow level of 0..63 (0x508442f9, 0x50844373;
+//                  0x50953038, 0x509530c7). Kind 2's window is AREA28..AREA30 (+0x320..+0x328) in the video area's
+//                  three-word form and coordinates (0x50187408..0x5018744b; X: the video area itself on every body),
+//                  its blink's half period in frames BC3 [7:0] (+0x350, 0x5018730e). Read as kind 1's A-HILIGHT-2
+//                  (I): IMG1's scaled Y compared, a marked pixel replaced whole under the planes above, layer 0 IMG1,
+//                  a blinking mode shown first. The kind-3 set-up writes the four HILIGHT words alone (E122
+//                  0x50308b9d, 0x50308c04) and nothing read names a window or a period there: the window is taken as
+//                  the video area (I) and a blinking mode is held in its shown half (the period is ?). With the modes
+//                  0 the unit is not looked at; on in any other form, or without the opt-in, the composite is refused
+//                  (FEATURE_UNOBSERVED)
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
-import { OSD, argbRow, drawOsdPlane, imgRows, osdClass, osdCol } from './vsccompose.mjs';
+import { OSD, argbRow, blinkOn, drawOsdPlane, imgRows, osdClass, osdCol } from './vsccompose.mjs';
 
 const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, DMA21: 0x068, DMAPOS: 0x080, AREA1: 0x0A4, AREA10: 0x0C8,
   AREA22: 0x0F8, AREA23: 0x0FC, AREA24: 0x100,
-  BG1: 0x190, IMGCTL: 0x194, OSD1: 0x1A4, OSD7: 0x2E0, RSZ: [0x104, 0x118, 0x130, 0x148, 0x160, 0x178] };
+  HILIGHT1: 0x250, HILIGHT2: 0x254, HILIGHT3: 0x258, HILIGHT4: 0x25C, BG1: 0x190, IMGCTL: 0x194, OSD1: 0x1A4, OSD7: 0x2E0, RSZ: [0x104, 0x118, 0x130, 0x148, 0x160, 0x178] };
 const HDR = { CHANNEL: 0, WIDTH: 1, HEIGHT: 2, FRAME: 3, ERRORS: 4, PAL_UNWRITTEN: 5, SKIPPED: 6, DRAWN: 7, OX: 8, OY: 9,
   MIX_FLAGS: 10, T_LO: 11, T_HI: 12, STATUS: 13, ASSUMED: 14, VIEW: 15 };
-const PLANES = 6, P_OSD1 = 3;
+const PLANES = 6, P_IMG1 = 0, P_OSD1 = 3;
+const A_HILIGHT_BIT = 128, HILIGHT_MODES = 0x330;
 // The OSD order codes: code k's three OSD planes (0 OSD1, 1 OSD2, 2 OSD3) from the top. The table is the GUI's
 // (GPISetOsdOrder's six {code, plane, plane, plane} records, the same 24 bytes in E143, E144, E122, E118, E120 and
 // E130, D: docs/model-survey.md finding 96), the code the layer-custom path writes into OSD1. Reading a record as the
@@ -120,11 +137,12 @@ const ORDER_STACK = new Map(ORDER_CODES.map((top, k) => [k, top.map((q) => P_OSD
 // after the control that must be zero; palette(q), OSD plane q's palette: sel, the word holding its bank bit (null:
 // one bank), bit, banks [shown while the bit is clear, while it is set] (byte offsets in the channel), entries, mask
 // (the pixel bits that index it; null: a pixel of entries or more is not drawn); stack, OSD1's values and the OSD
-// planes each puts from the bottom up (the order codes on both kinds)
+// planes each puts from the bottom up (the order codes on both kinds); hilight, the highlight unit's window (its first
+// word) and blink register, null where the kind's code names none
 const KINDS = {
-  2: { mix: [[0x1B0, 0x111111]], burst: true, rszZero: [8, 16, 20], stack: ORDER_STACK,
+  2: { mix: [[0x1B0, 0x111111]], burst: true, rszZero: [8, 16, 20], stack: ORDER_STACK, hilight: { area: 0x320, blink: 0x350 },
     palette: (q) => ({ sel: 0x364 + 8 * q, bit: 0x10, banks: [0x800 + 0x800 * q, 0xA00 + 0x800 * q], entries: 128, mask: 0x7F }) },
-  3: { mix: [[0x1B0, 0x111], [0x1B4, 0x11]], rszZero: [8], stack: ORDER_STACK,
+  3: { mix: [[0x1B0, 0x111], [0x1B4, 0x11]], rszZero: [8], stack: ORDER_STACK, hilight: { area: null, blink: null },
     palette: (q) => (q === 2 ? { sel: 0x1B8, bit: 0x10, banks: [0x800, 0xA00], entries: 128, mask: 0x7F }
       : { sel: null, bit: 0, banks: [q === 1 ? 0x680 : 0x600], entries: 32, mask: null }) },
 };
@@ -146,6 +164,24 @@ export function imgPlane2(v, c, on = true) {
   const x0 = (at(a1) >>> 16) - (at(R.AREA22) >>> 16), y0 = (at(a1 + 4) >>> 16) - (at(R.AREA23) >>> 16);
   if (x0 < 0 || y0 < 0 || !w || !h || x0 + w > vw || y0 + h > vh) return null;
   return { vw, vh, x0, y0, w, h, base: at(R.DMA9), stride: at(R.DMA15) * 64, sh: k & 1 ? at(rsz + 4) : 4096, sv: k & 0x10 ? at(rsz + 12) : 4096, uv: 4096 };
+}
+
+// A-HILIGHT-3: the latched unit's modes where one is on, else 0 (a word never written is off)
+const hilightModes = (v, c) => (v.dbg[v.mFlags(c) + R.HILIGHT1 / 4] ? v.ch[c].m[R.HILIGHT1 / 4] : 0);
+// Whether channel c's frame shows a blinking mode's colours, null where nothing blinks (vsccompose.mjs hilightBlink;
+// null on kind 3, whose period is ?)
+export function hilightBlink2(v, c) {
+  const ch = v.ch[c], modes = hilightModes(v, c), at = K.hilight.blink;
+  if (!ch.latched || !modes || at === null || !(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_BIT) || !v.dbg[v.mFlags(c) + at / 4]) return null;
+  const half = ch.m[at / 4] & 0xFF;
+  return half && ((modes >>> 8 & 3) === 2 || (modes >>> 4 & 3) === 2) ? blinkOn(ch.frames, half) : null;
+}
+// A-HILIGHT-3: the pixels i0 .. i1 - 1 of IMG1's output row o, the marked ones replaced
+function hilightRow2(u, o, i0, i1) {
+  for (let i = i0; i < i1; i++) {
+    const y = o[i] & 0xFF;
+    if (y >= u.high) o[i] = u.highColour; else if (y <= u.low) o[i] = u.lowColour;
+  }
 }
 
 export function compose2(v, c) {
@@ -185,6 +221,32 @@ export function compose2(v, c) {
     hdr[HDR.VIEW] = view;
     if (view !== 0x3F) v.noteRecord(NOTE.VIEW, c, 0, view);
     hdr[HDR.WIDTH] = vw; hdr[HDR.HEIGHT] = vh; hdr[HDR.OX] = ox; hdr[HDR.OY] = oy;
+    // the highlight unit where a mode is on: its window in output pixels, its levels (256 and -1 mark nothing: a mode
+    // that is off, or in its blink's other half) and colours; refused in any other form than its writers'
+    let hi = null;
+    const modes = hilightModes(v, c);
+    if (modes) {
+      const refuse = (off) => { cerror(E.FEATURE_UNOBSERVED, off, m[off / 4], mw(off), 0, 0); };
+      const high = modes >>> 8 & 3, low = modes >>> 4 & 3, levels = m[R.HILIGHT2 / 4], { area, blink } = K.hilight;
+      const regs = [R.HILIGHT1, R.HILIGHT2, R.HILIGHT3, R.HILIGHT4, ...(area === null ? [] : [area, area + 4, area + 8, blink])];
+      let bad = regs.find((off) => !mw(off)) ?? null, x0 = 0, y0 = 0, x1 = vw, y1 = vh, half = 0;
+      if (area !== null) {
+        const [a1, a2, a3] = [0, 4, 8].map((k) => m[(area + k) / 4]);
+        x0 = (a1 >>> 16) - ox; y0 = (a2 >>> 16) - oy; x1 = x0 + (a1 & 0xFFFF); y1 = y0 + a3; half = m[blink / 4];
+        if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || x1 > vw || y1 > vh || (a2 & 0xFFFF) !== a2 >>> 16) bad ??= area;
+        if (half & ~0xFF || (!half && (high === 2 || low === 2))) bad ??= blink;
+      }
+      if (levels >>> 16 || (levels >>> 8) < 192 || (levels & 0xFF) > 63) bad ??= R.HILIGHT2;
+      if (m[R.HILIGHT3 / 4] >>> 24) bad ??= R.HILIGHT3;
+      if (m[R.HILIGHT4 / 4] >>> 24) bad ??= R.HILIGHT4;
+      if ((modes & ~HILIGHT_MODES) || high === 3 || low === 3 || !(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_BIT)) bad = R.HILIGHT1;
+      if (bad !== null) { refuse(bad); status = E.FEATURE_UNOBSERVED; break run; }
+      const shown = (mode) => mode === 1 || (mode === 2 && (!half || blinkOn(ch.frames, half)));
+      hi = { high: shown(high) ? levels >>> 8 : 256, low: shown(low) ? levels & 0xFF : -1, highColour: m[R.HILIGHT3 / 4], lowColour: m[R.HILIGHT4 / 4], x0, y0, x1, y1 };
+      hdr[HDR.ASSUMED] |= A_HILIGHT_BIT;
+      for (const off of regs) v.noteRecord(NOTE.ASSUMED, c, off, m[off / 4]);
+      v.dset(D.HILIGHT_ON, v.dget(D.HILIGHT_ON) + 1);
+    }
     out.fill(bg, 0, vw * vh);
     // IMG plane p (kinds 2 and 3) in format 3 at 1:1 (the head's 'IMG plane p'); a code other than 0 skips the plane
     const drawImg2 = (p, info) => {
@@ -196,6 +258,8 @@ export function compose2(v, c) {
       const fmt = (ctl >>> 20) & 0xF;
       // format 0 (YC422, scaled by RSZ bits 0x01 / 0x10; the head's 'IMG plane p in format 0')
       const yc = fmt === 0 && !(ctl & ~0x1FF);
+      // (the unit's layer in another format than YC: what it compares there is ?)
+      if (p === P_IMG1 && hi && !yc) { cerror(E.FEATURE_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.FEATURE_UNOBSERVED; }
       if (fmt !== 3 && !yc) { cerror(E.FMT_UNMODELLED, ctlOff, ctl, p, 0, 0); return E.FMT_UNMODELLED; }
       if (fmt === 3 && rsz) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], rsz, p, 0, 0); return E.RSZ_UNMODELLED; }
       const level = LEVELS ? (ctl & 0x1FF) : FULL_LEVEL;
@@ -231,7 +295,12 @@ export function compose2(v, c) {
         }
         v.dset(info, 0x100);
         [x0, y0, pw, ph, base, stride, 0].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
-        imgRows(v.bus, { base, stride, w: pw, sh, sv, uv: 4096 }, 0, ph, (j, row) => out.set(row, (y0 + j) * vw + x0));
+        const marks = p === P_IMG1 && hi !== null;
+        imgRows(v.bus, { base, stride, w: pw, sh, sv, uv: 4096 }, 0, ph, (j, row) => {
+          const y = y0 + j, at = y * vw + x0;
+          out.set(row, at);
+          if (marks && y >= hi.y0 && y < hi.y1) hilightRow2(hi, out.subarray(at, at + pw), Math.max(0, hi.x0 - x0), Math.min(pw, hi.x1 - x0));
+        });                                            // (marked in the output: imgRows takes its row again)
         return 0;
       }
       if (!stride || stride < 4 * pw || !v.bus.span(base, (ph - 1) * stride + 4 * pw)) {

@@ -57,6 +57,7 @@ import { CPU3_STAND_INS } from './cpu3.mjs';
 import { CPU1_STAND_INS } from './cpu1.mjs';
 import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
 import { camappOf, LENS_MOUNT } from './camapp.mjs';
+import { LATER } from './display.mjs';
 import { sceneKey } from './scene.mjs';
 import { cpuFaultMode, cpuFaultsDoc } from '../core/cpufaults.mjs';
 import { watchApp } from './appwait.mjs';
@@ -801,7 +802,7 @@ export class Player {
     if (vsc?.levelAssumed()) used.push('A-EVFLEVEL-1');                                   // camapp 3: an EVF OSD level drawn (vsccompose.mjs)
     if (vsc?.imgLevelAssumed()) used.push('A-IMGLEVEL-1');                                 // IMG2 drawn at a level (vsccompose.mjs)
     if (vsc?.hilightOff()) used.push('A-HILIGHT-1');                                      // the highlight unit set up and off (vsccompose.mjs)
-    if (vsc?.hilightOn()) used.push('A-HILIGHT-2');                                       // and on, drawn
+    if (vsc?.hilightOn()) used.push(LATER ? 'A-HILIGHT-3' : 'A-HILIGHT-2');                // and on, drawn (vsccompose2.mjs on kinds 2 and 3)
     if (vsc?.fieldsAssumed()) used.push('A-EVFFIELDS-1');                                 // the EVF's two-field scan (vsccompose.mjs)
     if (vsc?.argbAssumed()) used.push('A-IMGARGB-1');                                     // the plane C3D draws into, shown (vsccompose.mjs)
     if (this.session?.camapp?.imgpro_inited) used.push('H-IMGPROINIT');                     // camapp 3 (camapp.mjs)

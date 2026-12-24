@@ -26,7 +26,8 @@ import { queueBindInit, stageZeroCalls } from '../fw/facts.mjs';
 // the model's VSC (src/fw/board.mjs; E143: 0x9bb80000, channels of 0x8000, the output block 0x9bb98000)
 // kinds 2 and 3 (LATER): the TFT and the EVF on channel 0, no output block; kind 3 has one timing bank for both
 // (src/dev/vsc.mjs), so the channel takes the line time of the device the session opens (DisplayLab.open)
-const BV = BOARD.vsc, GEN2 = BV.kind === 2, LATER = GEN2 || BV.kind === 3;
+const BV = BOARD.vsc, GEN2 = BV.kind === 2;
+export const LATER = GEN2 || BV.kind === 3;
 export const K3 = BV.kind === 3;
 export const VSC = BV.base, VSC_CHANNEL = Array.from({ length: BV.channels }, (_, c) => BV.base + BV.stride * c);
 export const VSC_OUTBLOCK = LATER ? null : 0x9BB98000;
@@ -200,6 +201,7 @@ export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x50
   'A-HILIGHT-2': 'the highlight unit on (HILIGHT1 [9:8] the highlight\'s and [5:4] the shadow\'s mode: 1 steady, 2 blinking), its registers in the forms of their writers: inside HIAREA the IMG1 pixels whose Y is at or above the highlight\'s level (HILIGHT2 [15:8], 192 + the byte / 4) show HILIGHT3\'s colour and those at or below the shadow\'s ([7:0] / 4) HILIGHT4\'s, under the planes above; a blinking mode shows them for HIBC frames of the channel\'s count and not for the next HIBC (D: the modes, the levels, the colours, the period; I: Y as the level compared, the whole replacement, the layer 0 as IMG1, the blink\'s phase)',
   'A-EVFFIELDS-1': 'on the EVF (channel 1) a two-field scan (SYNC1 bit 24 clear, SYNC4 the second field\'s lines, every area\'s y and height halved and its AREA3 the same y) shows the picture the progressive scan does: each field every other row, the first the even ones, the planes\' vertical steps being the whole picture\'s; and CTRL2 1, CTRL3 8, VLFRM 0x1110, a blink count of 31 and a kept AREA3, which a change between the two scans leaves, change nothing in either (I)',
   'A-IMGARGB-1': 'IMG2 with format 3 (R8G8B8a8) and PLANC 0x1100 (the per-pixel alpha bit at the full level) is rows of 4-byte pixels alpha, B, G, R, each colour through the full-range BT.601 of the palettes and blended by alpha / 255 over the planes below, at 1:1; a scaled plane shows nothing while every pixel of it has alpha 0, and is refused otherwise (I: the byte order, kind 2\'s, and the blend)',
+  'A-HILIGHT-3': 'the highlight unit of the kind-2 and kind-3 VSC on (HILIGHT1 +0x250, its modes where A-HILIGHT-2 has them), its registers in the forms of their writers: the IMG1 pixels whose Y is at or above HILIGHT2 [15:8] show HILIGHT3\'s colour and those at or below [7:0] HILIGHT4\'s, under the planes above, as A-HILIGHT-2 reads the unit; on kind 2 inside AREA28-30 and a blinking mode for BC3 [7:0] frames of the channel\'s count and not for the next (D: the modes, the levels, the colours, the window, the period; I: what A-HILIGHT-2 infers); on kind 3, whose code writes no window and no period, over the whole video area (I) and a blinking mode held in its shown half (the period is ?)',
   'A-IMGLEVEL-1': 'IMG2 at a PLANC of 2 x a level 1..127 is blended over the planes below it by level / 128 (D: the level is 128 - the image request\'s img_trans; I: the curve); any other PLANC but 0x100 stays PLANC_UNOBSERVED',
   'A-VSCHIST-3': 'the histogram unit\'s registers (HIST1, HISTAREA1-3, HIST2, HIST3) written in the forms of their only writers (the set-up A(0x501e127f), A(0x501e1488), the start A(0x501e14a4)) leave the mixer output unchanged: the unit is a measurement the CPU reads back (bins at +0x4000) and the histogram shown is drawn by CPU 2 into a GUI layer from them (D, X); that the unit adds nothing to the output is I',
   'A-EVFLEVEL-1': 'on the EVF (channel 1) an OSD plane whose PLANC is 2 x a level below 128 of the EVF level table A(0x602ae4b4) (126 .. 38: the brightness steps\' OSD levels, 101 at +-0 and 89 the menu\'s dim among them) shows its palette colours scaled toward black by level / 128, each pixel still blended by its own tra: the level is the OSD\'s own brightness, not its opacity (I: only the EVF\'s brightness path writes it, trading it against the panel\'s byte; the TFT\'s brightness writes none; DISPLAY cmd 5 / 6 name the IMG field a transmittance); any other level, plane or channel stays PLANC_UNOBSERVED' };
@@ -1596,10 +1598,11 @@ export class DisplayLab extends OsdLab {
     return sends;
   }
   // Opt-in assumptions in the VSC model's debug window: A15, A19, A20, A-VSCHIST-3, A-EVFLEVEL-1 (which acts on
-  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2, A-IMGLEVEL-1, A-IMGARGB-1 and A-EVFFIELDS-1 (channel 1 alone).
+  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2, A-IMGLEVEL-1, A-IMGARGB-1 and A-EVFFIELDS-1 (channel 1 alone); on kinds 2 and 3
+  // A-HILIGHT-3 in A-HILIGHT-2's bit.
   assume(name, on, channels = [1, 2]) {
     const bit = { A15: 1, A19: A19_BIT, A20: A20_BIT, 'A-VSCHIST-3': A_VSCHIST3_BIT, 'A-EVFLEVEL-1': A_EVFLEVEL_BIT,
-      'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT, 'A-IMGLEVEL-1': A_IMGLEVEL_BIT,
+      'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT, 'A-IMGLEVEL-1': A_IMGLEVEL_BIT, 'A-HILIGHT-3': A_HILIGHT_ON_BIT,
       'A-IMGARGB-1': A_IMGARGB_BIT, 'A-EVFFIELDS-1': A_FIELDS_BIT }[name];
     if (bit === undefined) throw new ValueError(`unknown opt-in assumption ${name}`);
     for (const c of channels) {

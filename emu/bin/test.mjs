@@ -680,6 +680,21 @@ if (take("the EVF's two-field scan")) {
     if (r.status !== 0) bad += 1;
   }
 }
+// the same unit in the kind-2 and kind-3 compositor, firmware-free, and the camera's warning on those bodies (TFT, and the
+// EVF on E144 and E122), each in a process of its own (test_hilight2.mjs, docs/model-survey.md finding 181)
+if (take("the kind-2 and kind-3 highlight unit")) {
+  const { hilight2Units } = await import('../test/test_hilight2.mjs');
+  const runs = ['E144', 'E148', 'E139', 'E140', 'E142', 'E122'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_hilight2.mjs', import.meta.url).pathname, '--session', ...(m === 'E144' || m === 'E122' ? ['--evf'] : [])], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const hu = hilight2Units();
+  console.log(`the kind-2 and kind-3 highlight unit: ${hu.checks - hu.bad.length}/${hu.checks}`);
+  hu.bad.forEach((x) => console.log('  ', x));
+  bad += hu.bad.length;
+  for (const [m, run] of runs) {
+    const r = await run;
+    console.log(`${m}: ${r.stdout.trim() || r.stderr.trim().slice(0, 400)}`);
+    if (r.status !== 0) bad += 1;
+  }
+}
 // the imgpro unit's model (S-IMGPRO) on a bare machine; the firmware's driver on it runs in camapp 3 above
 if (take("the imgpro unit (S-IMGPRO)")) {
   const { imgproUnits } = await import('../test/test_imgpro.mjs');

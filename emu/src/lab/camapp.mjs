@@ -3703,7 +3703,10 @@ export class CamApp {
     const img = { folder: CARD_FOLDER, number: this.images.length + 1, release, clock: this.clock(), focal_mm: this.lens_focal() };
     this.images.push(img);
     if (s.storage) {                                                               // S-RECFILE (storage.mjs)
-      const frame = s.picture_frame(this.views.get(img.release) ?? null), n0 = s.storage.files.length;
+      const view = this.views.get(img.release) ?? null, held = this.takepic_picture;
+      // the Digital Tele-converter as TAKE recorded it for the shot (docs/hle-gaps/4.2.md 4.2.12)
+      if (view && held !== null) s.view_tele(view, s.storage.rec?.zoom_ratio(held.id) ?? null);
+      const frame = s.picture_frame(view), n0 = s.storage.files.length;
       img.file = s.storage.write_picture(jpegOfFrame(frame, this.play_native ? { dht: this.play_native.dht } : {}), to.drives, to.mode);   // A-JPEGDHT-1
       img.folder = img.file.folder; img.number = img.file.number;                 // its DCF name's numbers
       img.size = [frame[0], frame[1]];                                              // the JPEG's own size

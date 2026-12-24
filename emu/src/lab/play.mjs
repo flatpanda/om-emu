@@ -52,7 +52,7 @@ import * as SC from './scene.mjs';
 import * as LV from './lvarea.mjs';
 import { combineFrames } from './multiexp.mjs';
 import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_LEGACY_SCP } from './camapp.mjs';
-import { MecCount } from './mec.mjs';
+import { MecCount, STATE_WRITE } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
 import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
@@ -1893,6 +1893,7 @@ export class PlaySession extends N.NavSession {
     this.zoom_drive = null;        // S-ZOOMDRV while the zoom lever is held: { dir, from_ns, from_mm } (zoomdrv.mjs)
     this.zoom_driven = false;      // S-ZOOMDRV ran in this session
     this.lv_zoomed = false;        // A-LVZOOM: the live view showed a part of the sensor's frame (lvarea.mjs)
+    this.lv_tele = null;           // the Digital Tele-converter's settings, {on, ratio in percent} (tele_read)
     this.zoom_replan = null;       // the lab time a native lens has told the camera its new zoom step by (zoom_tick)
     this.lv = null;                // the live view's attach: { device, address, start, geometry, area (its registers), key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
@@ -4634,8 +4635,10 @@ export class PlaySession extends N.NavSession {
     const e = SC.exposureOf(sc), lab_ns = this.lab.lab_time();
     const cap = { n: sc.captures.length + 1, lab_ns, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, ev_offset: +e.ev_offset.toFixed(2), focus_m: sc.lens.focus_m, af: sc.af };
     sc.captures.push(cap);
-    const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: lab_ns / 1e9, frame_no: noise ?? this.scene.frame_no + 1, capture: cap };
-    this.capture_frame = this.scene_render(lab_ns / 1e9, sc, null);              // (the picture is not magnified)
+    // window: the Digital Tele-converter's (record_picture takes the shot record's ratio where TAKE filled one); magnify
+    // is the live view's alone
+    const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: lab_ns / 1e9, frame_no: noise ?? this.scene.frame_no + 1, capture: cap, window: this.tele_window() };
+    this.capture_frame = this.scene_render(lab_ns / 1e9, sc, view.window);
     return view;
   }
   // window: the part of the frame drawn (lvarea.mjs), by default the live view's now; into: a buffer for the rows
@@ -4645,9 +4648,36 @@ export class PlaySession extends N.NavSession {
     this.scene.frame_no += 1;
     return SC.renderFrame(sc, src[0], src[1], t_s, this.scene.frame_no, 2, window, into);
   }
-  // The part of the sensor the live view shows now (magnify: lvarea.mjs), null for all of it. It reads memory alone. The
-  // mutant lv-unzoomed shows all of it always, as the lab did before (test/test_lvloupe.mjs's control)
-  lv_window() { return this.opts.mutant === 'lv-unzoomed' ? null : LV.magnifyWindow(this.lab.sim, LV.zoomFns(this.lab.image).magnify); }
+  // The part of the sensor the live view shows now (lvarea.mjs: magnify's area, else the Digital Tele-converter's), null
+  // for all of it, without a call of the firmware. The mutant lv-unzoomed ignores magnify and tele-unzoomed the converter,
+  // as the lab did before (test/test_lvloupe.mjs's controls)
+  lv_window() {
+    const magnify = this.opts.mutant === 'lv-unzoomed' ? null : LV.magnifyWindow(this.lab.sim, LV.zoomFns(this.lab.image).magnify);
+    return magnify ?? this.tele_window();
+  }
+  tele_window() { return this.lv_tele === null || this.opts.mutant === 'tele-unzoomed' ? null : LV.teleWindow(this.lv_tele.on, this.lv_tele.ratio); }
+  // a picture's view with the converter's ratio (percent) TAKE left in the shot's record, null where none is read
+  view_tele(view, ratio) { if (ratio !== null && this.opts.mutant !== 'tele-unzoomed') view.window = LV.teleWindow(1, ratio); }
+  // The converter's two settings: read with the application's getter at each attach, then followed at every write of the
+  // camera states that keep them (STATE_WRITE: d0 kind, d1 index, a1 the value), since a histogram run asks for the frame
+  // where the lab may not call the firmware. The reads move no lab time
+  tele_read() {
+    const { lab } = this, T = LV.zoomFns(lab.image).tele;
+    if (T === undefined || isUnmapped(STATE_WRITE)) return;
+    const mt = lab.sim.m, held = mt?.machineTime ? mt.timeHold(true) : false, u16 = (v) => v & 0xFFFF;
+    const call = (fn, d0, a0 = 0) => u16(lab.call(fn, { d0, a0 }, null, null, 2000000).d0);
+    try {
+      this.lv_tele = { on: call(T.get, T.on), ratio: call(T.get, T.ratio) };
+      if (this.tele_watched) return;
+      this.tele_watched = true;
+      const out = lab.alloc(new Uint8Array(4), 4), at = (id) => [call(T.kind, id, out), call(T.index, id)], on = at(T.on), ratio = at(T.ratio);
+      const is = (r, [kind, index]) => u16(r.d0) === kind && u16(r.d1) === index;
+      lab.observe(STATE_WRITE, (l, r) => {
+        if (is(r, on)) this.lv_tele.on = u16(r.a1);
+        else if (is(r, ratio)) this.lv_tele.ratio = u16(r.a1);
+      }, 'obs-lv-tele');
+    } finally { if (mt?.machineTime) mt.timeHold(held); }
+  }
   // The size of S-SCENE's live-view frame: the whole 4:3 sensor, which the firmware's own area places (lvarea.mjs);
   // under the mutant lv-scaled the lab's 3:2 frame (LV_SCALED)
   lv_frame() { return this.lv_native() ? LV.SENSOR_FRAME : D.LV_SCALED[this.device][0]; }
@@ -4972,7 +5002,7 @@ export class PlaySession extends N.NavSession {
     const src = this.lv_frame(), full = Math.max(w, 2 * Math.round(h * src[0] / src[1] / 2));
     const x = (full - w) >> 2 << 1;
     // (an HDR merge's: the lab's picture of its captures, A-HDRMERGE-1)
-    const [, , rows] = view.merge ? SC.mergeFrame(view.merge, full, h, view.frame_no) : SC.renderFrame(view.scene, full, h, view.t, view.frame_no);
+    const [, , rows] = view.merge ? SC.mergeFrame(view.merge, full, h, view.frame_no) : SC.renderFrame(view.scene, full, h, view.t, view.frame_no, 2, view.window);
     return [w, h, full === w ? rows : rows.map((r) => r.subarray(2 * x, 2 * (x + w)))];
   }
   black_frame([w, h] = this.lv_frame()) {
@@ -4983,6 +5013,7 @@ export class PlaySession extends N.NavSession {
   scene_attach() {
     const lab = this.lab, dev = this.device;
     lab.through_permit(dev, 1);
+    this.tele_read();
     const frame = this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.scene_render(), g = this.lv_geometry();
     const address = this.lv_load(frame, null, g);
     this.lv = { device: dev, address, start: null, geometry: null, area: null, key: this.through_off ? 'through off' : null, step: null, window: null };

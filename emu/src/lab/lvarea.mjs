@@ -54,6 +54,11 @@ export function magnifyWindow(sim, m) {
   const b = sim.read(m.x, 6), s16 = (o) => (b[o] | b[o + 1] << 8) << 16 >> 16, rate = s16(4);
   return rate > 100 ? { at: [0.5 + s16(0) / m.unit, 0.5 + s16(2) / m.unit], part: 100 / rate } : null;
 }
+// The Digital Tele-converter: on where its setting is 1 and its ratio over 100 percent (the application's own test, facts.mjs
+// liveZoom tele); the middle of the frame, 100 over the ratio of its sides. on, ratio: the two settings' values. While
+// magnify shows its area the converter changes nothing: the area and the rate stay the whole sensor's, and the screen
+// prints the rate divided by the ratio (X).
+export const teleWindow = (on, ratio) => (on === 1 && ratio > 100 ? { at: [0.5, 0.5], part: 100 / ratio } : null);
 // a box [u0, v0, u1, v1] of the frame as the window shows it, clipped to it; null where nothing of it shows
 export function inWindow(box, window) {
   if (window === null) return box;

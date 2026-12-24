@@ -4232,7 +4232,8 @@ export function liveArea(img) {
 }
 
 // The part of the sensor the live view shows (src/lab/lvarea.mjs lvWindow; docs/hle-gaps/4.2.md 4.2.12; D, the addresses
-// E143's): magnify's area. Undefined where an image lacks a form; a form found twice throws.
+// E143's): magnify's area and the Digital Tele-converter's ratio. Undefined for the half an image has no form of; a form
+// found twice throws.
 // magnify, four forms:
 // - store: the capture driver keeps what the application's setMagnifyAfFrame hands it (0x50418dab -> 0x503a04da ->
 //   0x50599836): `movbu d2,(ON); movhu d3,(X); mov a2,d0; movhu d0,(Y); mov a3,d0; movhu d0,(RATE); ret` (0x50599874; ON
@@ -4244,11 +4245,18 @@ export function liveArea(img) {
 //   `exthu d2; mov 1,d0; call SET; mov 1403,d0; mov d2,d1; call`, 0x50c82df1; SET 0x50ab5f9a `mov d0,(WORD); retf`) and to
 //   0 where the area's frame alone is shown (0x50c82e98) or magnify ends (0x50c82d1a). The store does not tell the two
 //   apart: it is on from the first press.
-// Returns {magnify: {on, x, y, rate, unit: 200, shown}} (run-time addresses of the words)
+// tele (0x50bcde95): `mov ON,d0; call GET; cmp 1,d0; bne; mov RATIO,d0; call GET; cmp 100,d0; bls; mov 1,d0; bra; clr d0`:
+//   whether the converter is on, by the settings 34 and 33, the second its ratio in percent (0x50bd300c); once on 16 of 19
+//   images, not on E139, E144 and E148. GET's inner function (0x503ee3c8) asks two others for the camera state a setting
+//   is kept in, its kind and its index there: `mov d2,d0; mov sp,a0; inc4 a0; call KIND; mov d0,d3; mov d2,d0; call INDEX`
+//   (0x503ee3e5: 0x503ee4f0, 0x503ee740), once in its first 64 bytes: a write of the setting is a write of that state
+// Returns {magnify: {on, x, y, rate, unit: 200, shown}, tele: {active, get, kind, index, on, ratio}} (run-time addresses of the words,
+// disassembly notation for the functions, the ids of the two settings)
 const ZOOM_STORE = [0xfc, 0x8a, null, null, null, null, 0xfc, 0x8f, null, null, null, null, 0xf1, 0xd8, 0xfc, 0x83, null, null, null, null,
   0xf1, 0xdc, 0xfc, 0x83, null, null, null, null, 0xdf, 0xf0];
 const ZOOM_SHOWN = [0x1e, 0x80, 0x01, 0xdd, null, null, null, null, 0x00, 0x00, 0x2c, null, null, 0x89, 0xdd];
-const ZOOM_UNIT = 200;
+const ZOOM_UNIT = 200, ZOOM_TELE = [0x80, null, 0xdd, null, null, null, null, 0x00, 0x04, 0xa0, 0x01, 0xc9, null,
+  0x80, null, 0xdd, null, null, null, null, 0x00, 0x04, 0xa0, 0x64, 0xc7, null, 0x80, 0x01, 0xca, 0x03, 0x00];
 export function liveZoom(img) {
   const rule = 'liveZoom', D = (o) => h8(0x50000000 + o);
   // the one place of a form, looked for by the byte at `by`; undefined for none
@@ -4266,9 +4274,22 @@ export function liveZoom(img) {
   if (unit.length > 1) throw new Error(`${rule}: ${unit.length} places of the form unit (${unit.map(D)}), want one`);
   const shown = one('shown', ZOOM_SHOWN, 13), set = shown === undefined ? null : callAt(img, shown + 3).to;
   if (set !== null && !(img[set] === 0xfc && img[set + 1] === 0x81 && img[set + 6] === 0xde)) throw new Error(`${rule}: ${D(set)}, called at ${D(shown + 3)}, does not store one word`);
+  const tele = one('tele', ZOOM_TELE, 23), get = tele === undefined ? null : [2, 15].map((k) => callAt(img, tele + k).to);
+  if (get !== null && get[0] !== get[1]) throw new Error(`${rule}: ${D(tele)} reads its two settings with ${get.map(D)}`);
+  const state = [];
+  if (get !== null) {
+    const inner = callAt(img, get[0] + 1)?.to ?? -1;
+    for (let p = inner; inner >= 0 && p < inner + 64; p++) {
+      if (!bytesAt(img, p, [0x88, 0x3c, 0x50])) continue;
+      const kind = callAt(img, p + 3), index = kind && bytesAt(img, p + 3 + kind.len, [0x83, 0x88]) ? callAt(img, p + 5 + kind.len) : null;
+      if (index) state.push([kind.to, index.to]);
+    }
+    if (state.length !== 1) throw new Error(`${rule}: ${state.length} pairs of state calls in ${D(get[0])}, want one`);
+  }
   return {
     magnify: store === undefined || !unit.length || set === null ? undefined
       : { on: u32(img, store + 2), x: u32(img, store + 8), y: u32(img, store + 16), rate: u32(img, store + 24), unit: ZOOM_UNIT, shown: u32(img, set + 2) },
+    tele: get === null ? undefined : { active: 0x50000000 + tele, get: 0x50000000 + get[0], kind: 0x50000000 + state[0][0], index: 0x50000000 + state[0][1], on: img[tele + 1], ratio: img[tele + 14] },
   };
 }
 

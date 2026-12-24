@@ -1002,6 +1002,17 @@ export class RecFile {
   }
   // a combination of frames recorded (camapp.mjs multi_record)
   multi_combined() { for (const n of ['S-MULTIEXP', 'A-MULTIEXP-1']) this.ran.add(n); }
+  // the Digital Tele-converter's ratio the shot id was taken with, as TAKE's EXIF set left it in the shot's record
+  // (DigitalZoomRatio, numerator and denominator), in percent; null where no rule reads the record or the tag
+  zoom_ratio(id) {
+    const at = this.R.exif?.tags?.zoom ?? null;
+    if (!this.shot || at === null) return null;
+    const record = this.lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
+    if (!record) return null;
+    const num = this.lab.sim.u32(record + at) >>> 0, den = this.lab.sim.u32(record + at + 4) >>> 0;
+    if (!den) throw new RecError(`the shot ${id}'s DigitalZoomRatio is ${num} / 0`);
+    return 100 * num / den;
+  }
   // RAW and RAW + JPEG on this body (RECRAW_E143): {cic_init, orf_result, orf: orfResult's reading}, or {skip: the
   // reason}
   raw_facts() {

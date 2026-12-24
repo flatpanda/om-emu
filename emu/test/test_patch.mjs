@@ -33,7 +33,7 @@
 //                 tools (exit 1) before any lab; play.mjs --replay of the patched session.json without --patch is
 //                 refused before the server starts; the patched block as --main through debug.mjs (the loaded-ranges
 //                 mode on as with --patch: 0xA5 at the run-time address and the start line; --loaded off: the new
-//                 bytes, not checked) and nav.mjs (the audit's line, no port table on E143, the tail unloaded), --main
+//                 bytes, not checked) and nav.mjs (the audit's line, no address the lab names, the tail unloaded), --main
 //                 with --patch and a block of another length refused by all three; the hook rule: a byte of malloc's
 //                 hooked first instruction changed stops nav.mjs, the byte after it does not (and is loaded); a
 //                 pass-through observer (obs-setting-value at a settings read's return) on patched bytes does not
@@ -44,20 +44,40 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { PatchRefused, readPatchText, applyPatches, patchLayout, resolveBlock, patchLine, mainPatches } from '../src/fw/patch.mjs';
 import { createHash } from '../src/util/sha256.mjs';
 import { replayPatchRefusal } from '../src/lab/player.mjs';
-import { PatchRanges, PatchHooked, auditTables, auditLine, unloadedRuns, unloadedLine, factLeaves } from '../src/lab/patchaudit.mjs';
+import { PatchRanges, PatchHooked, auditTables, auditedAddresses, auditLine, unloadedRuns, unloadedLine, factLeaves } from '../src/lab/patchaudit.mjs';
 import { LabTask } from '../src/lab/kernel.mjs';
 import { MenuLab, K_CFLUSH_RETURN } from '../src/lab/menu.mjs';
-import { IMAGE_BASE } from '../src/fw/model.mjs';
+import { IMAGE_BASE, MODEL, placeOf, seenAddresses } from '../src/fw/model.mjs';
+import { SECTIONS_E143 } from '../src/fw/facts-const.mjs';
+import { KEPT } from '../src/fw/ports.mjs';
 import { nvramChoice } from '../host/nvram.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const REPO = path.dirname(EMU);
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const b64 = (b) => Buffer.from(b).toString('base64');
+const hx8 = (v) => '0x' + v.toString(16).padStart(8, '0');
 const refusal = (fn) => { try { fn(); return null; } catch (e) { if (e instanceof PatchRefused) return e.message; throw e; } };
+
+// The addresses the audit checks on this body (auditedAddresses) against a patch of one byte at each code address of
+// AUDITED in turn and at the byte after it, on an image of one-byte instructions: a child process per body (--audit)
+const AUDITED = {
+  E143: [0x5000f879, 0x5002bd01, 0x503ee3bf],     // act_tsk, set_flg and a settings getter: E143's own, no table
+  E146: [0x5000f879], E147: [0x5000f879, 0x5002bd01, 0x5002c151],     // the same in both builds (SAME), no row in PORTS
+  E139: [],
+};
+function auditHere() {
+  const image = new Uint8Array(0x2000000), { ports, facts } = auditedAddresses(), end = SECTIONS_E143.ends[5];
+  const at = (off) => auditTables(new PatchRanges([[off, 1]], image), { hooks: [], ports, facts, len: image.length }).ported.map((p) => p.fact ?? p.e143.join());
+  return { hits: AUDITED[MODEL].map((a) => [at(a - 0x50000000), at(a - 0x50000000 + 1)]),
+    end: MODEL === 'E143' ? [at(end + 3 - IMAGE_BASE), at(end + 4 - IMAGE_BASE)] : null,
+    kept: seenAddresses().filter((v) => KEPT[MODEL]?.includes(v) && (ports[v]?.includes(v) || placeOf(v).to !== null)),
+    nKept: KEPT[MODEL]?.length ?? 0, unseen: placeOf(0x51234567), moved: placeOf(0x510bb079).to, keptWhy: placeOf(0xa3193780) };
+}
 
 export function patchUnits() {
   const bad = [];
@@ -243,7 +263,20 @@ export function patchUnits() {
   ok(JSON.stringify(au.hooks) === '[{"at":"0x50000010","name":"h1"}]', `audit: the hooks on patched bytes: ${JSON.stringify(au.hooks)}`);
   ok(JSON.stringify(au.ported) === JSON.stringify([{ at: '0x50000042', e143: ['0x50002000', '0x50002002'] }, { at: '0x60000041', e143: ['0x60005000'] }, { at: '0x60000015', fact: 't.a' }, { at: '0x50000040', fact: 'c' }]),
     `audit: the ported addresses and facts on patched bytes (a hooked one is the hook's; data by its byte): ${JSON.stringify(au.ported)}`);
-  ok(auditTables(pr, { hooks: [], ports: null, facts: null, len: 0x100 }).ported === null, 'audit: no tables (E143), ported null');
+  ok(auditTables(pr, { hooks: [], ports: null, facts: null, len: 0x100 }).ported === null, 'audit: no tables, ported null');
+  // the audited addresses of a body: those the port left at E143's value and, on E143, the lab's own, each listed for a
+  // patch of its byte and not for one of the byte after it (the control); a kept address is never a ported one
+  for (const m of Object.keys(AUDITED)) {
+    const c = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--audit'], { encoding: 'utf8', timeout: 60000, env: { ...process.env, OM_EMU_MODEL: m } });
+    let r = null;
+    try { r = JSON.parse(c.stdout); } catch { /* reported below */ }
+    ok(r && r.hits.length === AUDITED[m].length && r.hits.every(([on, off], i) => on.includes(hx8(AUDITED[m][i])) && off.length === 0), `${m}: the audit lists a patch of an address in place, not of the byte after it: ${JSON.stringify(r?.hits)} ${c.stderr.slice(0, 300)}`);
+    if (m === 'E143') ok(r && r.end[0].includes('SECTIONS_E143.ends[5]') && r.end[1].length === 0, `E143: section 6's end word, over its 4 bytes: ${JSON.stringify(r?.end)}`);
+    else {
+      ok(r && r.nKept > 50 && r.kept.length === 0 && r.keptWhy.to === null && /no place found/.test(r.keptWhy.why), `${m}: no kept address (${r?.nKept}) is audited or given a place: ${JSON.stringify(r?.kept)} ${JSON.stringify(r?.keptWhy)}`);
+      ok(r && r.unseen.to === null && /not an address the lab ports/.test(r.unseen.why) && r.moved !== null && r.moved !== 0x510bb079, `${m}: an address the port has not seen, and a moved one: ${JSON.stringify(r?.unseen)} ${r?.moved}`);
+    }
+  }
   // a pass-through observer is no hook that stops the session: left out, and a port at its pc is reported as ported
   const aup = auditTables(pr, { hooks: [[0x60000010, 'obs', true]], ports: { 0x50000010: [0x50001000] }, facts: [], len: 0x100 });
   ok(JSON.stringify(aup.hooks) === '[]' && JSON.stringify(aup.ported) === '[{"at":"0x50000010","e143":["0x50001000"]}]', `audit: a pass-through observer left out: ${JSON.stringify(aup)}`);
@@ -391,9 +424,9 @@ export async function patchSession() {
       ok(rd.ok && rd.hex === stale && rf.ok && rf.hex === hexNew && st.stand_ins?.includes('S-STALERAM'),
         `the live route after the bring-up: the patched tail's DRAM ${rd.hex} (S-STALERAM), its flash view ${rf.hex}, the stand-ins ${st.stand_ins?.filter((x) => /STALE/.test(x))}`);
       const un = st.patch_audit?.unloaded ?? [];
-      ok(JSON.stringify(st.patch_audit?.hooks) === '[]' && st.patch_audit.ported === null && JSON.stringify(st.patch_audit.tasks) === '[]' &&
+      ok(JSON.stringify(st.patch_audit?.hooks) === '[]' && JSON.stringify(st.patch_audit.ported) === '[]' && JSON.stringify(st.patch_audit.tasks) === '[]' &&
         un.length === 1 && un[0].at === hx(run) && un[0].len === 16 && un[0].n === 10 && !st.stand_ins.includes('H-PATCHTASK'),
-        `the status's patch audit on E143: no hook on the patched bytes, no port table, the tail past section 10's end: ${JSON.stringify(st.patch_audit)}`);
+        `the status's patch audit on E143: no hook and no address the lab names on the patched bytes, the tail past section 10's end: ${JSON.stringify(st.patch_audit)}`);
       ok(pl.lines.some((l) => l.startsWith(`play: patch audit: 1 patched range(s) where the boot does not load`) && l.includes(`${hx(run)}+16 (past section 10's loaded end`)),
         `play's start line on the tail the boot does not load: ${pl.lines.join(' | ')}`);
       const sw = await pl.req('POST', '/api/model', { model: 'E146' });
@@ -457,9 +490,9 @@ export async function patchSession() {
     let nmj = null;
     try { nmj = JSON.parse(fs.readFileSync(path.join(navMain, 'session.json'), 'utf8')); } catch { /* reported below */ }
     ok(nm.status === 0 && nm.stdout.startsWith(`patched: 1 patch (16 bytes changed) from ${mainBin}; main block sha256 ${wantSha.slice(0, 16)}`) &&
-      nm.stdout.includes('patch audit: no lab hook on patched bytes; ports and facts not audited (E143: the lab\'s own build)') &&
+      nm.stdout.includes('patch audit: no lab hook on patched bytes; no ported address or fact on patched bytes') &&
       /\npatch audit: 1 patched range\(s\) where the boot does not load/.test(nm.stdout) &&
-      nmj?.patch?.blocks?.[0]?.sha256 === wantSha && JSON.stringify({ ...nmj.patch_audit, unloaded: nmj.patch_audit?.unloaded?.length }) === '{"hooks":[],"ported":null,"unloaded":1,"tasks":[]}',
+      nmj?.patch?.blocks?.[0]?.sha256 === wantSha && JSON.stringify({ ...nmj.patch_audit, unloaded: nmj.patch_audit?.unloaded?.length }) === '{"hooks":[],"ported":[],"unloaded":1,"tasks":[]}',
       `nav.mjs --main: rc ${nm.status} ${nm.stdout.slice(0, 400)} ${JSON.stringify(nmj?.patch_audit)} ${nm.stderr.slice(-300)}`);
     for (const [tool, args] of [['debug.mjs', ['--entry', '0x502d0336']], ['play.mjs', ['--no-browser', '--nvram', 'off', '--card', 'off']], ['nav.mjs', ['--png', 'none', 'DOWN']]]) {
       const x = node([path.join(EMU, 'bin', tool), ...args, '--main', mainBin, '--patch', file], { timeout: 60000 });
@@ -627,7 +660,8 @@ export async function patchModelSession() {
   return { checks, bad };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--audit')) console.log(JSON.stringify(auditHere()));
+else if (import.meta.url === `file://${process.argv[1]}`) {
   const u = patchUnits();
   console.log(`patch overlay units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));

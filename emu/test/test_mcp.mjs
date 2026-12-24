@@ -3,7 +3,8 @@
 //               and how, the end of stdin; the arguments' check; every tool named in docs/mcp.md and no other
 //   mcpSession  (firmware, E143) a camera through the server: the boot's picture, a menu and its texts, a failed expect
 //               and a refused control with the next call going on, a lab error with nothing but restart after it, a
-//               second om_start, om_stop; settings and memory; a breakpoint held over several calls (registers, single
+//               second om_start, om_stop; settings, memory and om_port (on E147 too: an address left in place, a moved
+//               one, one with no place and one the lab does not name); a breakpoint held over several calls (registers, single
 //               steps, a refused key), let go with the same picture as a run without it, om_stop at one; the control: openSession without goOn refuses the step after a failure
 import fs from 'node:fs';
 import os from 'node:os';
@@ -161,6 +162,12 @@ export async function mcpSession() {
     const r = await s.tool('om_step', { tokens: ['restart', 'wait:1500', 'menu', 'expect:gui~MENU'] });
     ok(!r.bad && r.doc?.status.stopped === false && r.doc.status.errors.length === 2, `restart after it: ${r.text.slice(0, 900)}`);
   });
+  const ported = withServer(async (s) => {
+    await s.tool('om_start', { model: 'E147', wait_ms: 0 });
+    const po = await s.tool('om_port', { addresses: ['0x5000f879', '0x510bb079', '0xa3193780', '0x51234567'] }), a = po.doc?.addresses ?? [];
+    ok(po.doc?.model === 'E147' && a[0]?.address === '0x5000f879' && !a[0].why && a[1]?.address === '0x510d4686' && a[2]?.address === null && /no place found/.test(a[2].why) &&
+      a[3]?.address === null && /not an address the lab ports/.test(a[3].why), `om_port on E147: ${po.text}`);
+  });
   let heldFrame = null;
   const debug = withServer(async (s) => {
     const PC = '0x510a568c';                     // where the menus' caller of DrawText gets it back (X: mdr at DrawText)
@@ -183,7 +190,7 @@ export async function mcpSession() {
     const h = await s.tool('om_step', { tokens: [`break:${PC}`, 'menu', 'menu'] }), z = await s.tool('om_stop'), o = await s.tool('om_status');
     ok(h.doc?.status.paused && !z.bad && z.doc?.stopped && o.doc?.running === false, `om_stop with the firmware held: ${h.text.slice(0, 300)} ${z.text.slice(0, 300)}`);
   });
-  await Promise.all([flow, stopped, debug]);
+  await Promise.all([flow, stopped, ported, debug]);
   ok(menuFrame !== null && menuFrame === heldFrame, `the menu's picture after the stops is the unstopped run's: ${heldFrame}, ${menuFrame}`);
 
   // the control: without goOn the session takes no step after a failure (the scripting contract)

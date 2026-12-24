@@ -13,8 +13,7 @@ import { provision } from './firmware.mjs';
 import { nvramDefault } from './nvram.mjs';
 import { PortQueue } from './portqueue.mjs';
 import { settingNames } from './setnames.mjs';
-import { MODEL, MODEL_INFO, ON_LAB_MODEL, isUnmapped } from '../src/fw/model.mjs';
-import { PORTS } from '../src/fw/ports.mjs';
+import { MODEL, MODEL_INFO, isUnmapped, placeOf } from '../src/fw/model.mjs';
 import { CONTROLS } from '../src/lab/play.mjs';
 import { BODY_ALIASES, BODY_CONTROLS } from '../src/lab/playui.mjs';
 import { DRAW_TEXT } from '../src/lab/text.mjs';
@@ -200,13 +199,11 @@ function mem(a) {
   if (a.hex !== undefined) token(`write:${at}=${a.hex.replace(/\s+/g, '')}`);
   return { address: at, ...(a.hex !== undefined ? { written: true } : {}), hex: token(`read:${at}:${a.hex !== undefined ? a.hex.replace(/\s+/g, '').length / 2 : a.length ?? 64}`).hex };
 }
-// E143 addresses the lab uses, in the running model's build (src/fw/ports.mjs PORTS, as A() reads it)
+// E143 addresses the lab uses, in the running model's build (src/fw/model.mjs placeOf)
 function port(a) {
-  const table = PORTS[MODEL] ?? {};
   return { model: MODEL, addresses: a.addresses.map((x) => {
-    const e143 = addr(x, 'an address'), to = ON_LAB_MODEL ? e143 : table[e143];
-    return { e143: hex8(e143), address: to === undefined || to === null ? null : hex8(to >>> 0),
-      ...(to === undefined ? { why: 'not an address the lab ports (emu/bin/xto.mjs looks up any code address)' } : to === null ? { why: `no place found in ${MODEL}'s build` } : {}) };
+    const e143 = addr(x, 'an address'), { to, why } = placeOf(e143);
+    return { e143: hex8(e143), address: to === null ? null : hex8(to), ...(why ? { why } : {}) };
   }) };
 }
 

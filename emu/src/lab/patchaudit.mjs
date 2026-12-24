@@ -13,9 +13,12 @@
 //                    a task the patch made (no stock task's code is there), run natively and listed
 //   patchAudit       after the bring-up (src/lab/player.mjs, host/navcli.mjs): the lab hooks installed then on patched
 //                    bytes (each would stop the session when reached; pass-through observers are left out), and the
-//                    model's ported addresses and facts (src/fw/ports.mjs PORTS and FACTS) on patched bytes: the lab
-//                    calls or reads the patched bytes there, which is reported, not refused. E143 has no such table
-//                    (its addresses are src/lab's own literals): ported is null there
+//                    addresses the lab names (src/fw/model.mjs seenAddresses: those the port moved and those it left at
+//                    E143's value, but none it found no place for) and the model's facts (src/fw/ports.mjs FACTS) on
+//                    patched bytes: the lab calls or reads the patched bytes there, which is reported, not refused. The
+//                    port reads src/'s comments too, so an address only a comment names is listed as well. On E143
+//                    (since 2026-12-24; ported was null) the same addresses as they are, and the E143 values of
+//                    src/fw/facts-const.mjs, under the constant's name
 //   unloadedRuns     the changed bytes that lie where the boot does not load (S-STALERAM's gaps, src/lab/sim.mjs
 //                    loadedRanges): on the camera they never reach DRAM; and, a class of their own, those where it is
 //                    not shown to load (bootLoads' unshown, ?): no copy the lab reads puts them in DRAM. Code there
@@ -28,9 +31,10 @@
 //                    a section whose stage bit was clear; as secReadyReport's {static, watched, findings by class}
 import { insnLength } from '../core/cpu.mjs';
 import { FirmwareError, ValueError } from './errors.mjs';
-import { IMAGE_BASE, IMAGE_END, MODEL, ON_LAB_MODEL, fact } from '../fw/model.mjs';
+import { IMAGE_BASE, IMAGE_END, MODEL, ON_LAB_MODEL, fact, placeOf, seenAddresses } from '../fw/model.mjs';
 import { BOARD } from '../fw/board.mjs';
-import { PORTS, FACTS } from '../fw/ports.mjs';
+import { FACTS } from '../fw/ports.mjs';
+import * as NAMED from '../fw/facts-const.mjs';
 import { SECTIONS_E143, BOOT_E143 } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { SecReadyAudit, secLayout, secOrder, secReadyLine, secReadyReport } from './secready.mjs';
@@ -136,7 +140,7 @@ export function auditTables(ranges, { hooks, ports, facts, len }) {
 // The facts known to name a 32-bit word, by path: their whole word is checked (a patch may change its bytes +1..+3
 // alone, as caduceus-om3's raise of an end word does, their report). sections.ends: the section loader's end words,
 // which src/fw/sections.mjs bootLoads reads as u32. Any other fact is checked at its first byte
-const WORD_FACTS = /^sections\.ends\[\d+\]$/;
+const WORD_FACTS = /^(?:sections|SECTIONS_E143)\.ends\[\d+\]$/;
 
 // [[path, value, width]] of every number in a FACTS entry (width 4 for WORD_FACTS, else 1)
 export function factLeaves(x, path = '', out = []) {
@@ -146,17 +150,23 @@ export function factLeaves(x, path = '', out = []) {
   return out;
 }
 
+// The tables patchAudit checks on this body, for auditTables: {ports: {address here: [the E143 addresses the lab names
+// it by]}, facts: factLeaves' of the model's facts, on E143 of the named constants (src/fw/facts-const.mjs)}
+export function auditedAddresses() {
+  const ports = {};
+  for (const from of seenAddresses()) {
+    const { to } = placeOf(from);
+    if (to !== null) (ports[to] ??= []).push(from);
+  }
+  return { ports, facts: factLeaves(ON_LAB_MODEL ? { ...NAMED } : FACTS[MODEL] ?? {}) };
+}
+
 // After the bring-up: the audit of lab's hooks and of this model's ports and facts against the overlay of its HLE
 // (src/lab/hle.mjs patch), or null without one
 export function patchAudit(lab) {
   const ranges = lab.patch;
   if (!ranges) return null;
-  let ports = null, facts = null;
-  if (!ON_LAB_MODEL) {
-    ports = {};
-    for (const [from, to] of Object.entries(PORTS[MODEL] ?? {})) if (to !== null) (ports[to >>> 0] ??= []).push(Number(from));
-    facts = factLeaves(FACTS[MODEL] ?? {});
-  }
+  const { ports, facts } = auditedAddresses();
   const hooks = [...lab.hooks].map(([pc, [, name, pass]]) => [pc, name, pass === true]);
   const a = auditTables(ranges, { hooks, ports, facts, len: lab.image.length });
   const w = lab.sim?.secReady ?? null;
@@ -228,7 +238,7 @@ export function unloadedLine(u) {
 // The audit as one line (host/navcli.mjs; the play status carries the object)
 export function auditLine(a, tasks = []) {
   const hooks = a.hooks.length ? `${a.hooks.length} lab hook(s) on patched bytes, each stopping the session when reached: ${a.hooks.map((h) => `${h.name} ${h.at}`).join(', ')}` : 'no lab hook on patched bytes';
-  const ported = a.ported === null ? 'ports and facts not audited (E143: the lab\'s own build)'
+  const ported = a.ported === null ? 'ports and facts not audited'
     : a.ported.length ? `${a.ported.length} ported address(es) or fact(s) on patched bytes, which the lab calls or reads as patched: ${a.ported.map((p) => p.fact ? `${p.at} (fact ${p.fact})` : `${p.at} (E143 ${p.e143.join(', ')})`).join(', ')}`
       : 'no ported address or fact on patched bytes';
   const unloaded = a.unloaded === undefined ? '' : `; ${unloadedLine(a.unloaded)}`;

@@ -919,6 +919,11 @@ export async function openSession(o = {}) {
             if (st.kind === 'write') pokes.push({ step: rec.step, token: st.text, addr: h8(st.addr), hex: st.hex });
           }
         }
+        // the power lever's off (S-NVRAM, src/lab/play.mjs power_save_wait): whether the settings were saved
+        if (last?.record?.power_save) {
+          rec.power_save = last.record.power_save;
+          if (rec.power_save.not_saved) say(`${st.text}: ${rec.power_save.not_saved}`);
+        }
         if (st.kind === 'token' && HARNESS_TOKEN.test(st.token)) harness.push({ step: rec.step, token: st.token });
         if (rec.ok && pl.session) Object.assign(rec, inputState(st, t0));
         // play's GET: and SET: (by id or by name): the setting with its name, and what the Player's record read

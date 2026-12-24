@@ -3508,10 +3508,11 @@ export class PlaySession extends N.NavSession {
   // return 0x503f01a4 has no place: E137, E142, E140, E125, E145, E133, E130, E129, E132, E118, E122 and E120) a
   // changed setting is saved here and not at the menu's close (X). The call comes in the lever's step on most, 60 ms
   // after it on E137 (its TRA 974 answered first), about 3.4 s after it on E145, E129 and E132 when their warning screen
-  // 0x105 comes first, and not at all on E134 (6 s watched; its last transaction is TRA 12974 from 0x50843b6d), which
-  // keeps what its menu close saved (X). power_save_arm, before the lever's step, watches the call; power_save_wait
-  // returns {called: its return address or null, saved: whether M was written, lab_ns: the wait}, or null (no S-NVRAM,
-  // or the power-off runs natively)
+  // 0x105 comes first. It does not come on E134 (6 s watched; its last transaction is TRA 12974 from 0x50843b6d), which
+  // keeps what its menu close saved, nor on any of them while a movie is recorded (X): the settings changed since the
+  // last save are then lost, and not_saved says so. power_save_arm, before the lever's step, watches the call;
+  // power_save_wait returns {called: its return address or null, saved: whether M was written, lab_ns: the wait,
+  // not_saved: the statement, only without the call}, or null (no S-NVRAM, or the power-off runs natively)
   power_save_arm() {
     const lab = this.lab, nv = lab.store_log.nvram;
     if (!nv || this.power_runs()) return;
@@ -3523,7 +3524,8 @@ export class PlaySession extends N.NavSession {
     if (!ps) return null;
     const t0 = lab.lab_time();
     for (let ms = POWER_SAVE_SLICE_MS; ps.called === null && ms <= POWER_SAVE_MS; ms += POWER_SAVE_SLICE_MS) this.idle_slice(t0 + ms * 1e6);
-    return { called: ps.called, saved: lab.store_log.nvram.saves.slice(ps.n0).some((x) => x.store === 'M'), lab_ns: lab.lab_time() - t0 };
+    return { called: ps.called, saved: lab.store_log.nvram.saves.slice(ps.n0).some((x) => x.store === 'M'), lab_ns: lab.lab_time() - t0,
+      ...(ps.called === null ? { not_saved: `the application did not save its settings within ${POWER_SAVE_MS / 1000} s of the power lever's off (${(this.camapp?.recording ?? null) !== null ? 'a movie was being recorded; ' : ''}S-NVRAM): what was changed since its last save is not kept` } : {}) };
   }
   power_down() {
     if (!this.power_runs()) return null;

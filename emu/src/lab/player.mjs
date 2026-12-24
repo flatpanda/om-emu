@@ -213,7 +213,7 @@ function tokenInt(tok, parse) {
 const LIGHT_KEEP = ['n', 'token', 'kind', 'indices', 'messages', 'state_before', 'state_after', 'panels', 'engine_commands', 'errlog',
   'writes', 'seconds', 'control', 'action', 'uiin', 'camseq', 'gestures', 'tp_status', 'touch_posted', 'cafwd', 'mode_dial_index', 'position', 'device',
   'set', 'wait', 'get', 'tp_image', 'held_ms', 'uiin_decoded', 'dial_unread', 'dispq', 'keymap', 'switch', 'info', 'state_from', 'from_state',
-  'ca_posts'];
+  'ca_posts', 'power_save'];
 export function light(rec) {
   if (rec === null || rec === undefined) return null;
   const st = rec.state || {};
@@ -472,6 +472,7 @@ export class Player {
     this.live = null;                // the live debug route (debug_input), made at the first debug input
     this.patch_audit = null;         // a patch overlay's audit (open_session), and the patch's tasks started in any session
     this.off_positions = null;       // the physical controls' positions the power lever's off left, for the next power-on (power)
+    this.settings_not_saved = null;  // the last power lever's off without the application's settings save: the statement (power)
     this.carried_record = null;      // where the first session's controls started (off_positions then): session.json's carried
     this.card_out_record = false;    // the first slot empty at the first session's start: session.json's card_out
     this.cards_start = { card: null, card2: null };   // the slots' cards then, {sectors, blank}: session.json's card, card2
@@ -554,6 +555,7 @@ export class Player {
       this.env.onPlaySession?.(this, s, s.lab ?? null);
     }
     this.off_positions = null;                 // taken by this session (its status: carried)
+    this.settings_not_saved = null;
     this.frame_from = 0;
     this.idle_slices = [];
     s.on_idle_tick = (t) => { this.idle_slices.push(t); };
@@ -616,6 +618,7 @@ export class Player {
       ...(this.env.patch ? { patch: this.env.patch } : {}),                                              // a patch overlay only
       ...(this.patch_audit ? { patch_audit: this.patch_audit_doc() } : {}),                              // likewise, once the lab is up
       ...(s?.lab?.sim?.strict ? { strict: s.lab.sim.strict.doc() } : {}),                                // --strict on only (src/lab/strict.mjs)
+      ...(this.settings_not_saved !== null ? { settings_not_saved: this.settings_not_saved } : {}),        // likewise, until the next session
       ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}),                                  // --cpu-faults lenient only
       ...(this.env.nvram && s?.lab?.store_log?.nvram ? { nvram: { loaded: [...s.lab.store_log.nvram.loaded], saves: s.lab.store_log.nvram.saves.length } } : {}) };   // S-NVRAM only: the stores restored, the saves
     if (s !== null && s.lab !== null) {
@@ -1537,6 +1540,7 @@ export class Player {
       const rec = s.switch_input('power', 1 - s.bit_of('power'));
       const save = s.power_save_wait?.() ?? null;
       if (save !== null) rec.power_save = save;
+      this.settings_not_saved = save?.not_saved ?? null;
       return this.power_close(rec);
     }
     return null;

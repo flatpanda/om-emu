@@ -18,7 +18,9 @@
 //                  the bootstrap builds every store; a setting changed (32, on every body's list) is back in the next
 //                  session on the same file, whose bootstrap restores M and E ('MlR.', 'ElR.'): saved as the menu
 //                  closes where the build has E143's menu-close save, at the power lever's off on the others (B too);
-//                  the lever's off with nothing changed saves nothing and closes;
+//                  the lever's off with nothing changed saves nothing and closes; at the lever's off while a movie is
+//                  recorded the application saves nothing (X), and the step's record, the session's stderr and the
+//                  player's status say that the change is lost;
 //                  controls: the file as it was before that save (nothing written since) restores M and E without the
 //                  setting, and a document that names no model is refused
 //   nvramHost     bin/play.mjs (HOME a fresh directory): by default the state is kept in ~/.om-emu/nvram-E143.json
@@ -280,6 +282,18 @@ export async function nvramBodySession() {
   // (E134's application makes none here, src/lab/play.mjs power_save_arm)
   const clean = pl.power('off')?.power_save;
   ok(!!clean && clean.saved === false && (clean.called !== null) === (MODEL !== 'E134') && pl.session === null, `the lever's off with nothing changed: ${JSON.stringify(clean)}`);
+  // the lever's off while a movie is recorded: no save, said so (host/session.mjs); the next session has the old value
+  const lines = [], { openSession } = await import('../host/session.mjs');
+  const rs = await openSession({ settle: 1500, nvram: path.join(out, 'rec.json'), out: path.join(out, 'rec'), say: (l) => lines.push(l) });
+  try {
+    const steps = [`SET:${BODY_SID}=${value}`, 's1', 'rec', 'wait:2500'].map((t) => rs.step(t)), rolling = rs.player.session.camapp.recording !== null;
+    const off = rs.step('power:off'), status = rs.player.status_doc.settings_not_saved, said = off.power_save?.not_saved ?? '';
+    ok(steps.every((x) => x.ok) && rolling && off.ok && off.power_save.saved === false && /a movie was being recorded/.test(said) && status === said && lines.includes(`power:off: ${said}`),
+      `the lever's off while a movie is recorded says that nothing was saved: recording ${rolling}, ${JSON.stringify(off.power_save)}, status ${status}, stderr ${lines.slice(-1)}`);
+    rs.step('restart');
+    const now = rs.step(`GET:${BODY_SID}`).setting?.value;
+    ok(now === was && rs.player.status_doc.settings_not_saved === undefined, `the next session has the setting as it was: ${now}, want ${was}; ${rs.player.status_doc.settings_not_saved}`);
+  } finally { rs.close(); }
   // control 1: the file as it was before the save
   pl = open(before); s = pl.session;
   ok(prints(s).includes('MlR.') && s.get(BODY_SID) === was, `without the save the setting is not kept: prints ${prints(s)}, ${BODY_SID} = ${s.get(BODY_SID)}, want ${was}`);

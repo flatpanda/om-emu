@@ -143,6 +143,7 @@ export async function camappSession() {
       const green = (png) => { const f = path.join(out, 'f.png'); fs.writeFileSync(f, png); const [, , rows] = read_png(f); let n = 0;
         for (const row of rows) for (let i = 0; i + 2 < row.length; i += 3) if (row[i] < 40 && row[i + 1] > 200 && row[i + 2] < 40) n++; return n; };
       ok(green(f1b) > 200 && green(f0) === 0, `S1: CPU 3's DISP_FRAME draws the green AF frame and focus indicator (S-DISPFRAME, S-AFOSD): ${green(f1b)} green pixels`);
+      await pl.input({ type: 'token', token: 'SET:19=5' });   // MODE_RECVIEW 0.5 s (E143's blank store: 0, no rec view)
       await pl.key('s2', 'down');
       s = await pl.status();
       const [f2] = await pl.frame();
@@ -346,6 +347,7 @@ export async function heapWorkloadSession() {
         for (const k of new Set([...b0.keys(), ...b1.keys()])) { const d = (b1.get(k) ?? 0) - (b0.get(k) ?? 0); if (d) grew[k] = d; }
         return { grew, gui: s.status().gui };
       };
+      s.set(19, 5);                    // MODE_RECVIEW 0.5 s: with 0, the blank store's, a release has no rec view
       idle(10000);
       pass(); pass();                  // the one-offs, and the event task's parked replies up to their 10
       for (let i = 2; i <= 3; i++) {
@@ -490,6 +492,7 @@ export async function traRoutingSession() {
         s.key('s2', 'down'); s.camapp.pump(); idle(700);
         s.key('s2', 'up'); s.camapp.pump(); s.key('s1', 'up'); s.camapp.pump(); idle(2000);
       };
+      s.set(19, 5);                    // MODE_RECVIEW 0.5 s: S2's 1030 comes with a rec view
       pass();
       const n0 = oxf();
       pass(); pass();

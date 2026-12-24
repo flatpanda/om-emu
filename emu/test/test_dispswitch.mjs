@@ -80,6 +80,7 @@ export async function dispswitchSession() {
   const recviewSwitch = (more = {}, camapp = '1') => {
     const pl = open({ ...(camapp ? { camapp } : {}), ...more }), s = pl.session;
     idle(pl, 1500);
+    if (camapp) s.set(19, 5);                       // MODE_RECVIEW 0.5 s: 0, no rec view, on some blank stores (E144's)
     s.key('s2', 'down'); s.camapp.pump(); idle(pl, 150); s.key('s2', 'up'); s.camapp.pump(); idle(pl, 100);
     const at = { inside: s.camapp.in_recview, panel: s.lab.panels.at(-1)?.[1] };
     let rec = null;

@@ -53,7 +53,7 @@ import path from 'node:path';
 import { accelerometer, modeDial, pictureErase, nvramStores, queueIds, menuRecords, menuViewerRecord, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
-  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
+  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, ANIMATION_END_E143, aePlanCommit, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
@@ -360,6 +360,10 @@ const TOUCH_QUEUE_FOUND = {
 // docs/om1-shutter-spec.md item 20), and E142's, E140's and E133's, whose CBS_END_SHOOTING_PICTURE is 369 in their CBS
 // name tables (E142 0x60a6c7f4, D)
 const CBS_FOUND = { E143: CBS_E143, ...Object.fromEntries(['E142', 'E140', 'E133'].map((m) => [m, { ...CBS_E143, END_SHOOTING_PICTURE: 369 }])) };
+// The release's places in the application (release; src/fw/facts.mjs releaseCalls): cancelRecview as a run meets it at
+// MENU in a rec view, and the self timer's count halfword as getSelfTimerCount reads it (X, docs/hle-gaps/4.3.md 4.3.83)
+const RELEASE_FOUND = { E143: RELEASE_E143, E144: { cancel_recview: 0x50855B41, self_timer: 0x61E416FE }, E130: { cancel_recview: 0x5070A930, self_timer: 0x6239818A },
+  E118: { cancel_recview: 0x506C0C8F, self_timer: 0x615DED62 } };
 // The lens record's zoom table (lens_record.zoom_table; src/fw/facts.mjs lensZoomTable): E143's as the lab gave it
 // (src/lab/camapp.mjs S-LENS, the focal-length read's `add 1164,a0` at 0x5012998f, D), E140's and E130's (their
 // interpolations' index, E140 0x500d9660 `add 1156,a2`, D)
@@ -1570,6 +1574,7 @@ const E143_FACTS = {
     sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] }, through: null },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },
   touch_panel: { driver: true }, lens: { mount: true, focal: null, ...LENS_PARTS_FOUND.E143 }, ae_plan: AE_PLAN_FIELDS_E143, gui_events: { animation_end: ANIMATION_END_E143 }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
+  release: RELEASE_FOUND.E143,
   func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143,
   broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143 },
   boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
@@ -2344,6 +2349,7 @@ export function factsTests() {
       const e = got.shooting_end, want = SHOOTING_END_FOUND[code];
       ok(want ? same(e && [e.gate, e.word, e.standby], [...want, 1]) : e === undefined, `${code}: shooting_end ${hx(e ?? 'none')}, found ${hx(want ?? 'none')}`);
     }
+    ok(RELEASE_FOUND[code] ? same(got.release, RELEASE_FOUND[code]) : !!got.release, `${code}: release ${hx(got.release ?? got)}, found ${hx(RELEASE_FOUND[code] ?? 'any')}`);
     if (Object.hasOwn(DIRECT_FOUND, code)) ok(same(got.func_direct, DIRECT_FOUND[code]), `${code}: func_direct ${hx(got.func_direct ?? got)}, found ${hx(DIRECT_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(MOVIE_FOUND, code)) ok(got.func_movie === MOVIE_FOUND[code], `${code}: func_movie ${hx(got.func_movie ?? got)}, found ${MOVIE_FOUND[code]}`);
     if (code === 'E143' || PORTS[code]) ok(same(got.movie_second, MOVIE_SECOND_FOUND[code]), `${code}: movie_second ${hx(got.movie_second ?? got)}, found ${hx(MOVIE_SECOND_FOUND[code] ?? 'none')}`);

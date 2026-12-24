@@ -29,7 +29,10 @@ export const RECVIEW_E143 = { word: 0x6035E9C8, standby: 1 };
 export const CBS_E143 = { START_FOCUS: 213, END_FOCUS: 214, START_SHOOTING_PICTURE: 210, START_EXPOSE: 136, END_EXPOSE: 21,
   END_SHOOTING_PICTURE: 211, START_RECVIEW: 89, END_RECVIEW: 27, START_READY_MOVIE: 205, END_READY_MOVIE: 206,
   START_RECORDING_MOVIE: 216, END_RECORDING_MOVIE: 217, START_SHOOTING_MOVIE: 92, STOP_SHOOTING_MOVIE: 97,
-  UPDATE_SHOOTING_TIME: 108, START_THROUGH_IMAGE_PROCESS: 258 };
+  UPDATE_SHOOTING_TIME: 108, START_THROUGH_IMAGE_PROCESS: 258, START_SELF_TIMER: 220, END_SELF_TIMER: 221, REQUEST_PLAY: 203 };
+// S-RELSEQ's rec view and self timer (fact 'release', src/fw/facts.mjs releaseCalls): the application's cancelRecview at
+// its opening trace, and the word its getSelfTimerCount reads
+export const RELEASE_E143 = { cancel_recview: 0x50AD6A15, self_timer: 0x6035EF3E };
 export const MODE_DIAL_E143 = { table: 0x602243A0, names: [[1, 'P'], [2, 'A'], [3, 'S'], [4, 'M'], [10, 'MOVIE'], [53, 'MY_MODE1'],
   [54, 'MY_MODE2'], [55, 'MY_MODE3'], [56, 'MY_MODE4'], [62, 'B']] };
 export const PIC_SIZES_E143 = 0x50E56170;

@@ -200,10 +200,10 @@ export async function takePicUnits() {
   const keyStub = (afr, { route = false, downs = ['s1'], funcs = [] } = {}) => {
     const st = { posts: [], timed: [], uploads: [], log: [], funcs: [...funcs], recording: null, takepic_held: null, takepic_due: null, takepic_on: route, shooting: true, s1_af: null, af_stage: null,
       native_cbs_step: new Set(), native_shot_started: false, afresult_step: afr, release: 0, views: new Map(),
-      s: { scene: null, lab: { lab_time: () => 0 }, pressed: new Set(downs) },
+      in_recview: false, s: { scene: null, opts: {}, lab: { lab_time: () => 0, get: (id) => (id === 19 ? 5 : 0) }, pressed: new Set(downs) },
       half_af: () => true, focus_ok: () => true, af_lock() {}, af_lock_post() {}, post(n) { st.posts.push(n); }, at(t, n) { st.timed.push(n); }, tick() {},
       af_upload(i, f) { st.uploads.push([i, f.length]); } };
-    for (const m of ['key', 'relseq_retired']) st[m] = CamApp.prototype[m];
+    for (const m of ['key', 'relseq_retired', 'release_start', 'release_expose', 'release_recview']) st[m] = CamApp.prototype[m];
     st.key(downs);
     return st;
   };

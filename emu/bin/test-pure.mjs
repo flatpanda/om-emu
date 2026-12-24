@@ -38,6 +38,7 @@
 // S-DISPQ's queue discipline (test_dispq.mjs dispqUnits), K-DISPTASK's option (test_disptask.mjs disptaskUnits),
 // S-HEAP's fill option's forms (test_heapfill.mjs heapFillUnits),
 // S-RELSEQ's S1 rule by the focus mode and S-SEQSTANDBY's rest test (test_fnlever.mjs fnLeverUnits),
+// S-RELSEQ's release by the camera's settings (test_relseq.mjs relseqUnits),
 // the camera front end's control plane as cam.c's second init programs it, with the clock enables of the sensor's
 // power-on (test_camfe.mjs camFeUnits, S-CAMFE),
 // the lens serial controller, the deferred-call triggers and S-LENSMCU's replies (test_lens.mjs), its focus
@@ -145,6 +146,7 @@ import { dispqUnits } from '../test/test_dispq.mjs';
 import { disptaskUnits } from '../test/test_disptask.mjs';
 import { heapFillUnits } from '../test/test_heapfill.mjs';
 import { fnLeverUnits } from '../test/test_fnlever.mjs';
+import { relseqUnits } from '../test/test_relseq.mjs';
 import { camFeUnits } from '../test/test_camfe.mjs';
 import { lensUnits } from '../test/test_lens.mjs';
 import { focusLensUnit } from '../test/test_focusbkt.mjs';
@@ -325,6 +327,7 @@ report('S-DISPQ\'s queue: posts in an open DISPLAY run kept for the outermost ru
 report('K-DISPTASK\'s option: auto by default, task, lab, refusals (src/lab/disptask.mjs)', await disptaskUnits());
 report('S-HEAP\'s fill option: off, a hex word, refusals (src/lab/play.mjs heapFill)', heapFillUnits());
 report('S-RELSEQ\'s S1 by the focus mode (HALF_AF) and S-SEQSTANDBY\'s rest test (src/lab/camapp.mjs)', await fnLeverUnits());
+report('S-RELSEQ\'s release by the settings: the rec view (src/lab/camapp.mjs, src/lab/drive.mjs)', await relseqUnits());
 report('the camera front end\'s control plane: the second init\'s program, A-CAMFE-1 / 2, SSG1\'s command unit (A-CAMFE-3 / 4), refusals (S-CAMFE)', camFeUnits());
 report('the lens serial controller, deferred-call triggers and the lens (S-LENSMCU)', lensUnits());
 report('the lens\'s focus group (S-LENSMCU, A-LENSMCU-4)', focusLensUnit());

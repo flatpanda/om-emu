@@ -3826,6 +3826,34 @@ export function shootingService(img) {
   return Object.keys(out).length ? out : undefined;
 }
 
+// What S-RELSEQ's rec view and self timer take from the application's shooting service (fact 'release', src/lab/camapp.mjs;
+// docs/hle-gaps/4.3.md 4.3.83): cancel_recview, the load of cancelRecview's opening trace (`mov <name>,d0`, E143
+// 0x50ad6a15), which the application calls to end a rec view; self_timer, the halfword its getSelfTimerCount answers
+// with, the time left in ms: the one call before the load of the result's trace, `call F; mov d0,d2; mov <name>,d0`
+// (E143 0x50adcf0b..0x50adcf13), of a getter `movhu (W),d0; retf` (fc ac W, de 00 00; E143 0x50ab57d7, W 0x6035ef3e;
+// E144 0x50834e71, W 0x61e416fe; D). Each trace is held once and loaded once on each of the 19 expanded images (X, a
+// byte scan). Returns {cancel_recview (disassembly notation), self_timer (run-time)}; undefined where neither trace is
+// held; throws for a trace held or loaded twice, one alone, or another form before the result's trace.
+const RELEASE_TRACE = { cancel_recview: 'OlyHfwOpeShoot::cancelRecview start', self_timer: '[FWK]getSelfTimerCount ret %d' };
+export function releaseCalls(img) {
+  const { base } = imageBase(img), site = {};
+  for (const [k, name] of Object.entries(RELEASE_TRACE)) {
+    const at = findString(img, name, { nul: true });
+    if (!at.length) continue;
+    const sites = loadsOf(img, base + at[0]).filter((o) => img[o + 1] === 0xcc);                    // mov <name>,d0
+    if (at.length > 1 || sites.length !== 1) throw new Error(`releaseCalls: "${name}" ${at.length} times, loaded ${sites.length} times, want one each`);
+    site[k] = sites[0];
+  }
+  const held = Object.keys(site);
+  if (!held.length) return undefined;
+  if (held.length !== Object.keys(RELEASE_TRACE).length) throw new Error(`releaseCalls: only "${RELEASE_TRACE[held[0]]}" is held`);
+  const o = site.self_timer, c = [7, 5].map((len) => callAt(img, o - 1 - len)).find((x, i) => x && x.len === [7, 5][i]);
+  if (img[o - 1] !== 0x82 || !c || !bytesAt(img, c.to, [0xfc, 0xac]) || !bytesAt(img, c.to + 6, [0xde, 0, 0])) {
+    throw new Error(`releaseCalls: no 'call F; mov d0,d2' of a halfword getter before ${h8(0x50000000 + o)}`);
+  }
+  return { cancel_recview: 0x50000000 + site.cancel_recview, self_timer: u32(img, c.to + 2) };
+}
+
 // The standby gate of OlyHfwOpeShoot::endShootingService on the bodies whose shooting phase is a word (fact
 // 'shooting_end', src/lab/camapp.mjs S-SEQSTANDBY): the one call within SHOOTING_END_SPAN bytes after the function's
 // opening trace (shootingService's end), before the load of the refusal it guards (0xf0000058, returned with the service
@@ -9352,7 +9380,7 @@ export function readPlacedFacts({ img, at }) {
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
-// {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {func_direct:
+// {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
 // {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
@@ -9406,6 +9434,8 @@ export function readFacts({ img, family, resLoad }) {
   if (shooting !== undefined) facts.shooting = shooting;
   const shootEnd = shootingEnd(img);
   if (shootEnd !== undefined) facts.shooting_end = shootEnd;
+  const release = releaseCalls(img);
+  if (release !== undefined) facts.release = release;
   const direct = funcDirect(img);
   if (direct !== undefined) facts.func_direct = direct;
   const movie = funcMovie(img);

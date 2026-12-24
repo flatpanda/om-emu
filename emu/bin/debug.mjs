@@ -12,7 +12,8 @@
 // The options parse as the checks' do (checks/lib/args.mjs: an unknown option or a malformed value, an item option's
 // too, exits 2 with the usage line); ADDR, VALUE, SIZE and LEN are integers (decimal or 0x...), HEX pairs of hex
 // digits; an ADDR outside 0..0xffffffff and a VALUE outside 32 bits (signed or unsigned) are usage errors. The run prints JSON on stdout (indent 2, registers as 0x%08x, memory and stack only when asked for); on a
-// nonzero fault it prints the whole device and trap stderr after it and exits 1, and a debugger read error is an
+// nonzero fault it prints the device and trap stderr after it (the lines the machine kept, at most 2,000, after a line
+// that counts the ones it dropped) and exits 1, and a debugger read error is an
 // uncaught 'RuntimeError: GDB m...: E14' (its stack, exit 1). --image defaults to
 // artifacts/nd128/OM1_v1.9_ND128.main-code.bin, built in memory from artifacts/nd128/manifest.json's patches (the file
 // itself is not read). --patch FILE (repeatable; not with --image) runs the stock main code block with FILE's patches
@@ -197,7 +198,8 @@ function main(argv) {
     }
     process.stdout.write(JSON.stringify(output, null, 2) + '\n');
     if (result.fault) {
-      const lines = sim.m.stderrSince(0);
+      const { first, lines } = sim.m.stderrFrom(0);        // the lines the machine kept, first: how many it dropped
+      if (first) process.stderr.write(`${PROG}: the first ${first} of ${first + lines.length} device lines were dropped, the rest:\n`);
       if (lines.length) process.stderr.write(lines.join('\n') + '\n');
       return 1;
     }

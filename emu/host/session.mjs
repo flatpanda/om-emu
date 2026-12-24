@@ -982,6 +982,10 @@ export async function openSession(o = {}) {
           if (res.error) { fail(r, res.error); break; }
           if (res.dropped) { fail(r, `the player dropped ${JSON.stringify(inp)} (${Object.keys(pl.dropped.toObject()).filter((k) => pl.dropped.toObject()[k] !== before[k]).join(', ') || 'no reason counted'})`); break; }
           if (pl.input_error && inp.type !== 'debug') { fail(r, `the input was not taken: ${pl.input_error}`); break; }
+          // the power lever's own token (switch:power=0, power, hold:power) powered the camera off, as power:off does:
+          // no camera is left for the settle or the lever's up. The input above took it: at a camera that was already
+          // off the Player refuses it ('no session (off)'), and with the USB cable in the session goes on
+          if (pl.phase === 'off' && BY_ID.get(st.id)?.kind === 'power') break;
           if (res.debug) {
             // a call:@FILE request with mem writes memory the firmware did not (a poke, as input()'s call with mem)
             if (st.kind === 'call' && st.request?.mem?.length) pokes.push({ step: rec.step, token: st.text, mem: st.request.mem });

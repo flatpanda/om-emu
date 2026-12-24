@@ -223,7 +223,7 @@ if (take("Stage 3a open item 1, check runner, command-line parser")) {
   bad += c6.bad.length + ck.bad.length + ar.bad.length;
 }
 if (take("debug API units")) {
-  const dw = watchUnits(), dsn = snapshotUnits(), dp = protocolUnits(), dl = limitUnits(), dat = attachUnits(), dtr = traceRuleUnits();
+  const dw = watchUnits(), dsn = snapshotUnits(), dp = protocolUnits(), dl = await limitUnits(), dat = attachUnits(), dtr = traceRuleUnits();
   console.log(`debug API: watch units ${dw.checks - dw.bad.length}/${dw.checks}, snapshot units ${dsn.checks - dsn.bad.length}/${dsn.checks}, protocol units ${dp.checks - dp.bad.length}/${dp.checks}, trace-file, watch-log and stderr limits ${dl.checks - dl.bad.length}/${dl.checks}, lab-session and disasm units ${dat.checks - dat.bad.length}/${dat.checks}, trace rules and edge cases ${dtr.checks - dtr.bad.length}/${dtr.checks}`);
   [...dw.bad, ...dsn.bad, ...dp.bad, ...dl.bad, ...dat.bad, ...dtr.bad].forEach((x) => console.log('  ', x));
   bad += dw.bad.length + dsn.bad.length + dp.bad.length + dl.bad.length + dat.bad.length + dtr.bad.length;

@@ -266,6 +266,12 @@ async function e143({ ok }, { T, newCard, step, sameFile, hello }) {
   const pr = cli(['--model', 'E143', 'wait:500', 'switch:lever=0', 'power:off', 'restart', 'wait:500', 'restart', 'wait:100']);
   const [r1, r2] = pr.steps.filter((x) => x.token === 'restart');
   ok(pr.rc === 0 && r1?.carried?.lever === 0 && Number.isInteger(r1.carried.mode_dial) && r2?.carried === null, `E143 restart after power:off carries the controls, a second restart does not: ${JSON.stringify(r1?.carried)} ${JSON.stringify(r2?.carried)} | ${pr.last}`);
+  // the lever's own tokens end the camera's session as power:off does (until 2026-12-24 they failed after it, at the
+  // settle or the lever's up: 'no session (off)'), a restart carries the controls after them too; control: a key at the
+  // camera that is off still fails, naming it
+  const lv = cli(['--model', 'E143', 'wait:300', 'switch:power=0', 'restart', 'power', 's1']);
+  ok(lv.rc === 1 && ['switch:power=0', 'power'].every((x) => step(lv, x).ok === true && step(lv, x).phase === 'off') && Number.isInteger(step(lv, 'restart').carried?.mode_dial) &&
+    /^session\.mjs: FAILED at step 5 \(s1\): no session \(off\); 6 step\(s\) on E143; no poke$/.test(lv.last), `E143 switch:power=0 and power: rc ${lv.rc} ${JSON.stringify(step(lv, 'switch:power=0'))} ${JSON.stringify(step(lv, 'power'))} | ${lv.last}`);
   // control: a call over its budget is the step's failure
   const c = cli(['--model', 'E143', 'call:0x503c49ab:d0=24,limit=5', 'wait:100']);
   ok(c.rc === 1 && /FAILED at step 1 \(call:0x503c49ab:d0=24,limit=5\): call: CallLimit/.test(c.last) && c.steps.length === 2, `E143 control: CallLimit: rc ${c.rc} | ${c.last}`);

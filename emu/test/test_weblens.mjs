@@ -11,9 +11,10 @@
 //            the 100-400's, the zoom moved to 300 mm; then E146's own .BIN: the session has the lens, at 300 mm
 //   change   E143 patched, with its settings and card kept: a setting changed and saved by the menu's close, and at once
 //            another lens: the new camera has the lens, the patch, the setting and the scene; the zoom slider moves the
-//            camera's; a picture, then a prime, none asked for, a lens again, the picture on the card each time; the page loaded by hand waits for a start
+//            camera's; a picture, then a prime, none asked for, a Lumix, the picture on the card each time, and the zoom
+//            control with the new lens's range at every moment of the start; the page loaded by hand waits for a start
 //   refuse   E143: the cached firmware forgotten, then another lens: refused, the menu back, the same session running
-//            on; and E145, started: its menu off, its zoom control its own lens's
+//            on, and a status without a lens, a failed start's, leaves the picked one on the zoom control; and E145, started: its menu off, its zoom control its own lens's
 //   node emu/test/test_weblens.mjs [--group NAME]... [--png DIR]      (needs Chrome and the .BINs, $OM_FW_DIR)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,7 +27,7 @@ import { buildSite, serveSite } from '../bin/site.mjs';
 import { notRun } from './testrun.mjs';
 
 const J = JSON.stringify, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const K = { L12_50: 'olympus-12-50-3.5-6.3', L100_400: 'olympus-100-400-5-6.3', L150_600: 'olympus-150-600-5-6.3' };
+const K = { LUMIX: 'panasonic-12-60-3.5-5.6', L12_50: 'olympus-12-50-3.5-6.3', L100_400: 'olympus-100-400-5-6.3', L150_600: 'olympus-150-600-5-6.3' };
 const SID = 571, VALUE = 3200;                  // the front upper button's function -> off, as test/test_nvram.mjs sets it
 const PRIME = Object.values(LENSES).find((l) => l.zoom.length === 1).key;
 const fnum = (n) => String(Number(n.toFixed(1)));
@@ -55,8 +56,12 @@ function differs(v, key) {
 // a page of a group's Chrome, with the hands of its user
 async function hands(chrome, url) {
   const errors = [];
-  const p = await openPage(chrome, url, { waitLoad: true, onEvent: (m) => { if (m.method === 'Runtime.exceptionThrown') errors.push(J(m.params.exceptionDetails).slice(0, 400)); } });
+  const p = await openPage(chrome, 'about:blank', { waitLoad: true, onEvent: (m) => { if (m.method === 'Runtime.exceptionThrown') errors.push(J(m.params.exceptionDetails).slice(0, 400)); } });
+  // everything the zoom control showed since the page was ready
+  await p.S('Page.addScriptToEvaluateOnNewDocument', { source: `window.__shown = []; setInterval(() => { const z = document.getElementById('lens-zoom'); if (!window.__playPage || !z) return; const v = z.min + '-' + z.max + ' ' + document.getElementById('lens-tag').textContent; if (!window.__shown.includes(v)) window.__shown.push(v); }, 20);` });
   const until = async (x, ms = 120000) => { for (const end = Date.now() + ms; ;) { const v = await p.ev(x, 20000).catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(100); } };
+  await p.S('Page.navigate', { url });
+  await until(`location.href !== 'about:blank' && document.readyState === 'complete'`, 60000);
   const h = {
     ...p, errors, until,
     seen: () => p.ev(SEEN),
@@ -174,6 +179,8 @@ const GROUPS = {
       ok(v.live === true && J(v.patch) === J(['padding.json']) && J(v.loaded) === J(['M', 'E']) && v.fw.includes('from the cache'), `${what}, what came with it: ${J([v.live, v.patch, v.loaded, v.fw])}`);
       const now = await p.setting(SID);
       ok(now === VALUE, `${what}: setting ${SID} is ${now}, want ${VALUE}`);
+      const shown = await p.ev('window.__shown'), z = LENSES[key]?.zoom ?? [8, 150];
+      ok(shown.length === 1 && shown[0].startsWith(`${z[0]}-${z.at(-1)} `), `${what}: the zoom control from the page's load to the running camera: ${J(shown)}`);
       ok(J(await p.pictures()) === J(shot), `${what}: the picture on the card: ${J(await p.pictures())}`);
       return v;
     };
@@ -190,12 +197,12 @@ const GROUPS = {
     ok(shot.length === 1, `a picture on the card: ${J(shot)}`);
     await change(PRIME, `the prime ${PRIME}`);
     await change(null, 'none asked for');
-    const last = await change(K.L12_50, 'the 12-50');
+    const last = await change(K.LUMIX, 'the Lumix 12-60');
     // the page loaded by hand is a plain start: no carry left, nothing starts by itself
     await p.goto(await p.ev('location.href') + '&x=1');
     await sleep(1500);
     const v = await p.seen();
-    ok(last && v.phase === null && !differs(v, K.L12_50), `loaded again by hand it waits for a start, with the lens: ${v.phase} ${differs(v, K.L12_50)}`);
+    ok(last && v.phase === null && !differs(v, K.LUMIX), `loaded again by hand it waits for a start, with the lens: ${v.phase} ${differs(v, K.LUMIX)}`);
   },
 
   async refuse({ page, base, ok }) {
@@ -211,6 +218,9 @@ const GROUPS = {
     const v = await p.seen(), seq = await p.ev('window.__playPage.status.lab_ns');
     ok(await p.ev('window.__old === true') && v.note.startsWith('no change to the ') && v.note.includes('not cached') && v.phase === 'running' && !v.off && v.mount === K.L12_50 && !differs(v, K.L12_50), `refused without a cached firmware: ${J([v.note, v.phase, v.off])} ${differs(v, K.L12_50)}`);
     ok(await p.until(`window.__playPage.status.lab_ns > ${seq}`, 20000), 'the session runs on');
+    // (a status as a start's failure gives it, without a lens; the session's next one comes over it)
+    const held = await p.ev(`(async () => { const s = window.__player.status; window.__player.message({ type: 'status', doc: { seq: s.seq + 0.5, phase: 'error', error: { message: 'a test' } } }); const t0 = performance.now(); while (document.getElementById('phase').textContent !== 'error' && performance.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 1)); return [document.getElementById('phase').textContent, document.getElementById('lens-zoom').min, document.getElementById('lens-zoom').max]; })()`);
+    ok(J(held) === J(['error', '12', '50']), `a status without a lens: ${J(held)}`);
     await p.close();
     const t = await page(`${base}web/index.html?model=E145`);
     await t.ready();

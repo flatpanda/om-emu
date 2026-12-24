@@ -105,12 +105,12 @@ const cmd = (index, rt, acmd = false) => index | (acmd ? 0x40 : 0) | rt << 8;
 export const cardQueries = (A) => ({ SHOTS: A(0x50419164), MOVIE: A(0x5042DA58) });
 // ExposureTime, FNumber, ISO and FocalLength of a picture of the default scene (EV 12) where the lab converts the plan
 // for the file (src/lab/rec.mjs exif_values; X, 2026-12-23, and the shooting screen's shutter, f-number and ISO on the
-// same frame): the E144 family and the older bodies 1/250 F5.6, the E118 family's f-number rounded down, E122's own
-// program, and the built-in lenses' wide end at 4.5 mm
+// same frame): the E144 family, the older bodies and E122 (its compensation dial at 0 EV; 1/100 F3.5 at +2.7) 1/250
+// F5.6, E118's and E120's f-number rounded down, and the built-in lenses' wide end at 4.5 mm
 const SHOWN = [[1, 250], [56, 10], 200, [25, 1]], SHOWN_E118 = [[1, 250], [50, 10], 200, [25, 1]], SHOWN_TG = [[1, 500], [28, 10], 100, [450, 100]];
 const EXIF_SHOWN = {
   ...Object.fromEntries(['E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E130', 'E133'].map((m) => [m, SHOWN])),
-  E118: SHOWN_E118, E120: SHOWN_E118, E122: [[1, 100], [35, 10], 200, [25, 1]], E145: SHOWN_TG, E129: SHOWN_TG, E132: SHOWN_TG,
+  E118: SHOWN_E118, E120: SHOWN_E118, E122: SHOWN, E145: SHOWN_TG, E129: SHOWN_TG, E132: SHOWN_TG,
 };
 // What each body's firmware writes in the file's Exif where REC_FILE runs natively (src/lab/rec.mjs): IFD0's Model
 // and the Exif version (X, read by refs/exif.mjs and exiftool, 2026-11-08; the Model strings are in each image, D:
@@ -712,6 +712,8 @@ export async function storageSession() {
       { rom: loadImage(), resBlock, nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
     try {
       pl.open_session();
+      // E132 stays in its start's date and time setting, where S-EXPOSE does not plan, until its fields are answered
+      if (MODEL === 'E132') familyStart(pl.session, MODEL);
       const rec = pl.session.storage.rec, DATE = [2026, 11, 8, 12, 34, 56], HEADER = rec?.header, body = EXIF_BODY[MODEL], setRuns = [], stamps = Object.assign([], { harness: [] });
       let clockSet = null;
       const still = rec?.image && STILL_PATH[MODEL] ? { ...STILL_PATH[MODEL], runs: new Map(), requests: [] } : null;

@@ -2586,6 +2586,17 @@ if (take("the WB and ISO brackets (E143, E146, E147)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
   }
 }
+// REC_IMAGE's own task on the E144 family's REC version (test_recimage_old.mjs; docs/model-survey.md finding 177): a
+// plain shot's file and three each of an ISO and a white-balance bracket from the task; controls: S-RECIMAGE in its
+// place, the record without its Sv, the frame count forced to 1
+if (take("REC_IMAGE's task on the E144 family (E144, E148, E139)")) {
+  const runs = ['E144', 'E148', 'E139'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_recimage_old.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [m, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`${m}: ${lines.find((l) => /^REC_IMAGE's task on the E144 family/.test(l)) ?? "REC_IMAGE's task on the E144 family: FAILED"}`);
+    if (r.status !== 0) { lines.filter((l) => !/^REC_IMAGE's task/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // the image engine's job at S2 of a sequential and of an AE bracket (test_dspeng.mjs; docs/hle-gaps/4.6.md 4.6.26): the
 // AF second stage's request from CPU 1, its end through the firmware's handler and callbacks, once a series, and a
 // picture a frame, drive 11 on E146 and E147 too; the controls: a single picture asks for none, no unit,

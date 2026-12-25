@@ -3,7 +3,8 @@
 //   switchRefusals  (firmware, the process's model: E145, which has no viewfinder, no second slot and no HDMI port) the
 //                   options startRefusal names on it, and none of them without; the control: a start without them
 //   switchHost      (firmware, E143) a server started with --device evf: a switch to E145 refused, the session running
-//                   on, then one to E147, which has a viewfinder, taken
+//                   on, then one to E147, which has a viewfinder, taken; one started with --patch: a lens change refused
+//                   with the patch file gone, and taken with it back
 //   node emu/test/test_switchopts.mjs [--refusals]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -58,6 +59,19 @@ export async function switchHost() {
       ok((await pl.status()).phase === 'running' && !key.error, `the session runs on: ${J(key).slice(0, 200)}`);
       const n0 = pl.lines.length, [taken, doc] = await post(pl, '/api/model', { model: 'E147' }), phase = await again(pl, n0);
       ok(taken === 200 && phase === 'running' && (await pl.get('/api/model')).model === 'E147', `control: a switch to a body with one: ${taken} ${doc.slice(0, 200)}, ${phase}`);
+    });
+    const { loadImage } = await import('../checks/lib/env.mjs');
+    const at = 0x100, was = loadImage().subarray(at, at + 1), b64 = (b) => Buffer.from(b).toString('base64');
+    const patch = path.join(scratch, 'one.json'), text = J([{ block: 0, offset: at, old: b64(was), new: b64([was[0] ^ 1]) }]);
+    fs.writeFileSync(patch, text);
+    await withPlay('patch', ['--patch', patch], async (pl) => {
+      const lens = { lens: 'olympus-12-100-4' };
+      fs.rmSync(patch);
+      const [status, why] = await post(pl, '/api/lens', lens);
+      ok(status === 409 && /would refuse --patch now: .*one\.json: cannot read it \(ENOENT\)/.test(why) && (await pl.status()).phase === 'running', `a lens change with the patch file gone: ${status} ${why.slice(0, 300)}`);
+      fs.writeFileSync(patch, text);
+      const n0 = pl.lines.length, [taken, doc] = await post(pl, '/api/lens', lens), phase = await again(pl, n0);
+      ok(taken === 200 && phase === 'running', `control: with it back: ${taken} ${doc.slice(0, 200)}, ${phase}`);
     });
   } finally {
     for (const l of logs) { const m = /^play: stopped; session log (.*)\/session\.json$/.exec(l); if (m) fs.rmSync(m[1], { recursive: true, force: true }); }

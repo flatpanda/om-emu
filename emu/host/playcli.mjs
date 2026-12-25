@@ -371,10 +371,18 @@ export async function main(argv) {
   // POST /api/lens: a reason to refuse, or null (the change is taken: playapi queues the quit). The lens model is the
   // lab worker's environment (OM_EMU_LENS_MODEL, src/lab/play.mjs lens_model_option), so a change restarts the server
   // on the same model with it, as a switch of model does ('': without it); --out and --replay refuse it (session.json
-  // would be overwritten; the log's sessions ran with the lens they had)
+  // would be overwritten; the log's sessions ran with the lens they had), and so do patch files that are not there any
+  // more or do not apply
   const onLens = (key) => {
     if (pending() !== null) return `already switching to ${pending()}`;
     if (a.out !== null || a.replay !== null) return `a session with ${a.out !== null ? '--out' : '--replay'} cannot change the lens: start ${PROG} --lens ${key || 'none'}`;
+    // the restart reads the --patch or --main files again: what it would refuse is refused while this session runs
+    if (patches) {
+      try { patchedFirmware(overlayPatches(a)); } catch (e) {
+        if (!(e instanceof PatchRefused)) throw e;
+        return `a restart with the lens would refuse ${a.main !== null ? '--main' : '--patch'} now: ${e.message}`;
+      }
+    }
     lensTo = key;
     return null;
   };

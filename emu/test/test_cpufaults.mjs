@@ -7,15 +7,19 @@
 // entry's pushes with SP in the flash view, in both modes. lenientSession (firmware, bin/test.mjs): an E143 session
 // from boot through S1, S2, the menu and playback under both modes, every record equal and no assumption hit; control:
 // a call that divides by 0 reports A-CPU-DIV0 in its step's record and the summary.
+// heldFaultUnits: bin/modelcheck.mjs's rule for a run's hits (checks/lib/heldfaults.mjs) and its controls. pageSession
+// (firmware, E147): which code stores into CPU 0's page, and that nothing reads a byte there before a store.
 //   node emu/test/test_cpufaults.mjs [--session]
 //   OM_EMU_MODEL=E118 node emu/test/test_cpufaults.mjs --movie-rate     movieRateSession
+//   OM_EMU_MODEL=E147 node emu/test/test_cpufaults.mjs --page           pageSession
 import fs from 'node:fs';
 import { createMachine } from '../src/machine.mjs';
 import { R, S, PC, PSW, MDR, FAULT, UNDEF, HAZ, SP, step, execInterrupt } from '../src/core/cpu.mjs';
 import { run, stepAny } from '../src/core/interp.mjs';
 import { Fault } from '../src/core/mem.mjs';
 import { lockstep } from './test_core.mjs';
-import { CPU_ASSUMPTIONS, cpuFaults, cpuFaultMode, cpuFaultsDoc, cpuFaultsLine, resetCpuFaultHits, setCpuFaults } from '../src/core/cpufaults.mjs';
+import { CPU_ASSUMPTIONS, cpuFaults, cpuFaultMode, cpuFaultsDoc, cpuFaultsLine, flashRamSites, resetCpuFaultHits, setCpuFaults } from '../src/core/cpufaults.mjs';
+import { heldFaults, FLASHRAM_E147 } from '../checks/lib/heldfaults.mjs';
 
 const CODE = 0x1000, STACK = 0x20100;
 const Z = 1, N = 2, C = 4, V = 8;
@@ -137,6 +141,7 @@ function memoryCases(m, mode, engine, ok) {
       ok(R[FAULT] === 0 && R[PC] === at + 1, `${tag} A-FLASHRAM store to ${h8(addr)}: fault ${R[FAULT]} pc ${hex(R[PC])}, want none, ${hex(at + 1)}`);
       ok(word(addr) === 0x12345678, `${tag} A-FLASHRAM: ${h8(addr)} reads ${h8(word(addr))}, want 0x12345678`);
       ok(hits['A-FLASHRAM']?.count === 1 && hits['A-FLASHRAM'].first_pc === h8(at), `${tag} A-FLASHRAM hits ${JSON.stringify(hits)}, want 1 at ${h8(at)}`);
+      ok(JSON.stringify(flashRamSites()) === JSON.stringify([[at, 1]]), `${tag} A-FLASHRAM's places ${JSON.stringify(flashRamSites())}, want one store at ${h8(at)}`);
     } else {
       ok(R[FAULT] === 2 && R[PC] === at, `${tag} store to ${h8(addr)}: fault ${R[FAULT]} pc ${hex(R[PC])}, want 2 at ${hex(at)}`);
       ok(!Object.keys(hits).length, `${tag} store to ${h8(addr)}: hits ${JSON.stringify(hits)}, want none`);
@@ -253,6 +258,36 @@ export function cpuFaultUnits() {
   return { checks, bad };
 }
 
+// modelcheck's rule on made-up hits: a listed assumption at its instruction or its sites passes and is named; the
+// controls each fail
+export function heldFaultUnits() {
+  const bad = [];
+  let checks = 0;
+  const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
+  const hit = (sites) => ({ count: sites.reduce((n, [, k]) => n + k, 0), first_pc: h8(sites[0][0]), last_pc: h8(sites.at(-1)[0]) });
+  const judge = (sites, expect, more = {}, mode = 'lenient') => heldFaults({ doc: { mode, hits: { ...(sites.length ? { 'A-FLASHRAM': hit(sites) } : {}), ...more } }, sites, expect }).problems;
+  const want = [[0x60001000, 1], [0x60001006, 4], [0x60001010, 2]], row = [{ id: 'A-FLASHRAM', sites: want, why: 'w' }];
+  const div = { id: 'A-CPU-DIV0', at: 0x50002000, pc: '0x60023020', why: 'd' }, at = (pc, count = 3) => ({ 'A-CPU-DIV0': { count, first_pc: pc, last_pc: pc } });
+  const pass = (p, what) => { checks++; if (p.length) bad.push(`${what}: ${p.join('; ')}`); };
+  const fails = (p, re, what) => { checks++; if (p.length !== 1 || !re.test(p[0])) bad.push(`control: ${what}: ${JSON.stringify(p)}`); };
+  pass(judge(want, row), 'the listed stores');
+  pass(judge([want[2], want[0], want[1]], row), 'the same stores in another order');
+  pass(judge([], []), 'no hit, none listed');
+  pass(judge([], [div], at(div.pc)), 'a listed divide');
+  pass(judge([], [], { 'A-LVFETCH': { count: 1, first_pc: '0x1', last_pc: '0x1' } }), 'A-LVFETCH is noted');
+  fails(judge(want, []), /A-FLASHRAM 7 x .* not in CPU_FAULTS/, 'stores on a body with no row');
+  fails(judge([], row), /A-FLASHRAM 0 x, expected 7/, 'no store on the body with the row');
+  fails(judge([want[0], [0x60001006, 5], want[2]], row), /8 x, expected 7 .*at 0x60001006 5 x, expected 4/, 'one store more');
+  fails(judge([want[0], [0x60001006, 3], [0x60001008, 1], want[2]], row), /at 0x60001006 3 x, expected 4, at 0x60001008 1 x, expected 0/, 'one store from another place, the count, the first and the last the same');
+  fails(judge([], [div]), /no A-CPU-DIV0 at 0x60023020/, 'a listed divide not met');
+  fails(judge([], [div], at('0x60023024')), /expected at 0x60023020 alone/, 'the divide elsewhere');
+  fails(judge([], [{ ...div, pc: null }]), /does not have/, 'an instruction the image has not');
+  fails(judge([], [], {}, 'strict'), /mode strict/, 'the strict mode');
+  checks++;
+  if (new Set(FLASHRAM_E147.map(([pc]) => pc)).size !== FLASHRAM_E147.length || FLASHRAM_E147.reduce((n, [, k]) => n + k, 0) !== 35) bad.push(`FLASHRAM_E147: ${FLASHRAM_E147.length} places, want 35 stores, each place once`);
+  return { checks, bad };
+}
+
 // A full E143 session under both modes (needs the firmware): the open (boot to the shooting screen), S1 and S2 (a
 // picture on the card), the menu and back, playback, the next picture and back. Every record (token, ok, gui, frame,
 // lab_ns) equal in the two modes and no assumption hit: lenient changes nothing on a path strict completes. Control: a
@@ -317,8 +352,70 @@ export async function movieRateSession() {
   return { checks: 4, bad, note: `A-CPU-DIV0 ${h['A-CPU-DIV0']?.count ?? 0} x at ${pc} (${hex(mr.div)}); strict stopped at ${stop ? stop.token : '-'}` };
 }
 
+// E147's variables in CPU 0's page 0x5000 (FIDELITY-NOTES 3.2; needs the firmware and OM_EMU_MODEL=E147, bin/test.mjs
+// runs it in a child): a log watch over the page from the machine's first run on. Its stores are FLASHRAM_E147's, all in
+// the start, and no core reads a byte there that nothing stored before (the page starts with the flash view's code on CPU
+// 0). The lab's own writes (its memset hook's) are not counted as stores. Controls, at the end, by code poked over a
+// function: a load of 0x50003000, which nothing has stored, is found; one store more fails modelcheck's rule.
+const PAGE_SESSION = ['wait:1500', 's1', 's2', 'wait:1500', 'play', 'info', 'play', 'menu', 'down', 'menu', 'wait:500'];
+// the accesses [{core, dir, addr, size, ...}] that read a byte their core had not stored
+export function readsBeforeStore(log) {
+  const stored = new Set(), out = [];
+  for (const r of log) for (let i = 0, found = false; i < r.size; i++) {
+    const k = r.core * 2 ** 32 + r.addr + i;
+    if (r.dir === 'w') stored.add(k); else if (!stored.has(k) && !found) { found = true; out.push(r); }
+  }
+  return out;
+}
+export async function pageSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, msg) => { checks++; if (!cond) bad.push(msg); };
+  const { openSession } = await import('../host/session.mjs');
+  const { MODEL, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { callAt } = await import('../src/fw/facts.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
+  const { Simulator } = await import('../src/lab/sim.mjs');
+  if (MODEL !== 'E147') return { checks: 1, bad: [`the model is ${MODEL}, want E147 (OM_EMU_MODEL)`], note: '' };
+  // the watch goes on at the machine's first use, before any of the firmware runs
+  const log = [], METHODS = ['run', 'write', 'set_registers'], was = METHODS.map((k) => Simulator.prototype[k]), armed = new WeakSet();
+  METHODS.forEach((k, i) => {
+    Simulator.prototype[k] = function (...a) {
+      if (!armed.has(this)) { armed.add(this); this.m.setWatchpoints([{ id: 1, lo: 0x50000000, hi: 0x50010000, kind: 3, stop: false }], { onLog: (r) => log.push({ core: this.m.cores?.cur ?? 0, ...r }) }); }
+      return was[i].apply(this, a);
+    };
+  });
+  let s, first;
+  try { s = await openSession({ model: MODEL, goOn: true }); } finally { METHODS.forEach((k, i) => { Simulator.prototype[k] = was[i]; }); }
+  first = log.length;
+  const recs = [s.first, ...s.run(PAGE_SESSION)], own = log.filter((r) => r.core === 0), early = readsBeforeStore(log);
+  const expect = [{ id: 'A-FLASHRAM', sites: FLASHRAM_E147.map(([a, n]) => [runtime(a) >>> 0, n]), why: 'cam.c' }];
+  const judge = () => heldFaults({ doc: cpuFaultsDoc(), sites: flashRamSites(), expect }).problems;
+  const show = (r) => `core ${r.core} pc ${hex(r.pc)} ${r.dir} ${hex(r.addr)}+${r.size}`;
+  ok(recs.every((r) => r.ok), `a step failed: ${JSON.stringify(recs.filter((r) => !r.ok).map((r) => [r.token, r.error]))}`);
+  ok(!judge().length, `the stores: ${judge().join('; ')}`);
+  const stores = own.filter((r) => r.dir === 'w'), reads = own.filter((r) => r.dir === 'r');
+  ok(stores.length === 35 && stores.every((r) => r.addr >= 0x50003078 && r.addr < 0x500030c0), `CPU 0's stores seen by the watch: ${stores.length}, ${stores.filter((r) => r.addr < 0x50003078 || r.addr >= 0x500030c0).map(show)}`);
+  ok(log.slice(first).every((r) => r.core !== 0), `CPU 0's accesses after the start: ${log.slice(first).filter((r) => r.core === 0).map(show).slice(0, 5)}`);
+  ok(reads.length > 0 && !early.length, `reads before a store: ${early.slice(0, 5).map(show)}; CPU 0's reads ${reads.length}`);
+  // the controls
+  const lab = s.player.session.lab, img = lab.image;
+  let to = null;
+  for (let o = 0x8000; to === null; o++) { const c = callAt(img, o); if (c && c.to > 0x8000 && c.to < img.length && ![...Array(9).keys()].some((k) => lab.hooks.has(IMAGE_BASE + c.to + k))) to = c.to; }
+  const rt = IMAGE_BASE + to, orig = Buffer.from(img.subarray(to, to + 9)).toString('hex');
+  // code, then `ret [],0`
+  const poke = (code) => { s.step(`write:${hex(rt)}=${code}df0000`); const r = s.step(`call:${hex(0x50000000 + to)}:frame=0/0,d0=0`); s.step(`write:${hex(rt)}=${orig}`); return r; };
+  const load = poke('fca400300050'), now = readsBeforeStore(log).filter((r) => r.core === 0);                 // mov (0x50003000),d0
+  ok(load.ok && now.length === 1 && now[0].addr === 0x50003000 && now[0].pc === rt, `control: a load of 0x50003000: ${load.error ?? 'ok'}, ${now.map(show)}`);
+  const store = poke('fc8100300050'), p = judge();                                                            // mov d0,(0x50003000)
+  ok(store.ok && p.length === 1 && p[0].includes(`at ${hex(rt)} 1 x, expected 0`), `control: a store more: ${store.error ?? 'ok'}, ${p.join('; ')}`);
+  s.close();
+  return { checks, bad, note: `CPU 0 stores ${stores.length} times into ${hex(Math.min(...stores.map((r) => r.addr)))}..${hex(Math.max(...stores.map((r) => r.addr + r.size - 1)))} and reads ${reads.length} times, ${early.length} before a store on any core` };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const r = cpuFaultUnits();
+  const r = cpuFaultUnits(), held = heldFaultUnits();
+  r.checks += held.checks; r.bad.push(...held.bad);
   console.log(`cpu strictness faults (src/core/cpufaults.mjs): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   let sb = [];
@@ -327,6 +424,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`E118's movie record time under A-CPU-DIV0: ${t.checks - t.bad.length}/${t.checks} (${t.note})`);
     t.bad.forEach((x) => console.log('  ', x));
     sb = t.bad;
+  }
+  if (process.argv.includes('--page')) {
+    const t = await pageSession();
+    console.log(`E147's variables in CPU 0's page 0x5000: ${t.checks - t.bad.length}/${t.checks} (${t.note})`);
+    t.bad.forEach((x) => console.log('  ', x));
+    sb = [...sb, ...t.bad];
   }
   if (process.argv.includes('--session')) {
     const t = await lenientSession();

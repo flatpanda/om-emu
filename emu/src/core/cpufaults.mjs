@@ -76,6 +76,9 @@ CPU_ASSUMPTIONS.forEach((a, k) => { a.k = k; });
 let LENIENT = true, MODE = 'lenient';
 const N = CPU_ASSUMPTIONS.length;
 const HITS = new Float64Array(N), FIRST = new Int32Array(N), LAST = new Int32Array(N);
+// A-FLASHRAM's stores by instruction (pc -> count): code that keeps its variables in the page stores from several places,
+// which the first and last pc do not tell apart (checks/lib/heldfaults.mjs holds them)
+const SITES = new Map();
 
 // The mode from an option value: 'strict', 'lenient', 'report', or undefined / null (lenient, the default).
 export function cpuFaultMode(opt) {
@@ -86,7 +89,7 @@ export function cpuFaultMode(opt) {
 export function setCpuFaults(mode) { MODE = cpuFaultMode(mode); LENIENT = MODE !== 'strict'; }
 // 'lenient' or 'strict': what an unspecified case does (report is lenient there)
 export function cpuFaults() { return LENIENT ? 'lenient' : 'strict'; }
-export function resetCpuFaultHits() { HITS.fill(0); FIRST.fill(0); LAST.fill(0); }
+export function resetCpuFaultHits() { HITS.fill(0); FIRST.fill(0); LAST.fill(0); SITES.clear(); }
 
 // assume(k, pc): the case of assumption k at pc. Strict: false, and the caller raises its fault. Lenient: the hit is
 // counted and true is returned, and the caller goes on with the assumption's value.
@@ -94,6 +97,7 @@ export function assume(k, pc) {
   if (!LENIENT) return false;
   if (HITS[k]++ === 0) FIRST[k] = pc;
   LAST[k] = pc;
+  if (k === A_FLASHRAM) SITES.set(pc >>> 0, (SITES.get(pc >>> 0) ?? 0) + 1);
   return true;
 }
 
@@ -103,6 +107,9 @@ export function cpuFaultCounts() {
   for (let k = 0; k < N; k++) if (HITS[k]) out[CPU_ASSUMPTIONS[k].id] = HITS[k];
   return out;
 }
+
+// [[pc, count], ...]: A-FLASHRAM's stores by instruction (run time), in the order each first ran
+export function flashRamSites() { return [...SITES]; }
 
 // {mode, hits: {id: {count, first_pc, last_pc}}}: only the assumptions hit (session status, session.json).
 export function cpuFaultsDoc() {

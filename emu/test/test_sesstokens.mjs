@@ -40,6 +40,8 @@ export function sessTokenUnits() {
     ['scene:preset=moving,liveview=1,ev=-2.5', [{ type: 'scene', change: { preset: 'moving', liveview: true, ev: -2.5 } }]],
     ['scene:zoom_drive=-1', [{ type: 'scene', change: { zoom_drive: -1 } }]],
     ['scene:shutter_s=1/125,af_point=0.25/0.5', [{ type: 'scene', change: { shutter_s: 1 / 125, af_point: [0.25, 0.5] } }]],
+    ['sound:off', [{ type: 'sound', source: null }]], ['sound:tone=1000,level=-12', [{ type: 'sound', source: { tone: 1000, level: -12 } }]],
+    ['sound:tone=440/1000,level=-6.5/off', [{ type: 'sound', source: { tone: [440, 1000], level: [-6.5, null] } }]], ['sound:level=-30', [{ type: 'sound', source: { level: -30 } }]],
     ['scene:layer.1.depth_m=3,layer.1.speed=-2', [{ type: 'scene', change: { layer: { index: 1, depth_m: 3, speed: -2 } } }]],
     ['usb:plug', [{ type: 'usb', action: 'plug' }]], ['usb:unplug', [{ type: 'usb', action: 'unplug' }]],
     ['hdmi:plug', [{ type: 'hdmi', action: 'plug' }]], ['hdmi:unplug', [{ type: 'hdmi', action: 'unplug' }]],
@@ -49,6 +51,7 @@ export function sessTokenUnits() {
   ok(moved === DRAG_MS && drag.filter((x) => x.action === 'move').length === DRAG_MS / WAIT_SLICE_MS, `a drag takes ${DRAG_MS} ms by default, a move each ${WAIT_SLICE_MS}: ${moved} ms, ${J(drag)}`);
   ok(J(parseToken('shot:hdmi:h.png')) === '{"text":"shot:hdmi:h.png","kind":"shot","file":"h.png","hdmi":true}' && !('hdmi' in parseToken('shot:h.png')), 'shot:hdmi:FILE is the output\'s picture, shot:FILE the shown display\'s');
   for (const [x, re] of [['touch', /touch:X,Y/], ['touch:5', /touch:X,Y/], ['touch:-1,5', /touch:X,Y/], ['touch:down:1,2:50', /touch:X,Y/], ['touch:1.5,2', /touch:X,Y/],
+    ['sound', /sound:off/], ['sound:on', /is not tone= or level=/], ['sound:tone=off', /tone "off" is not a number/], ['sound:tone=1,level=-3', /20\.\.20000 Hz/], ['sound:level=3', /-96\.\.0 dB/], ['sound:tone=440,tone=441', /given twice/],
     ['scene', /scene:on/], ['scene:moving', /is not KEY=VALUE/], ['scene:liveview=2', /not 1 or 0/], ['scene:ev=1,ev=2', /given twice/], ['scene:af_point=1', /not X\/Y/], ['scene:layer=1', /KEY=VALUE/],
     ['scene:layer.0.speed=1,layer.1.speed=1', /in one token/], ['usb:in', /usb:plug or usb:unplug/], ['usb', /usb:plug/], ['hdmi:on', /hdmi:plug or hdmi:unplug/],
     ['card:in:2:size=x', /card:in:2:size=GIB/], ['card:in:size=8', /card:in:2:size=GIB/], ['card:out:2:size=8', /card:in:2:size=GIB/]]) {
@@ -61,6 +64,11 @@ export function sessTokenUnits() {
   ok(a.usb.plug && !a.usb.unplug && /cable out/.test(a.usb.text) && a.card2.insert && !a.card2.remove && a.card2.size && /empty/.test(a.card2.text), `the cable out, the slot empty: ${J(a)}`);
   const b = port({ cable: 'in' }, { present: true, kind: 'SDXC', sectors: 64 * 2097152, file: null });
   ok(!b.usb.plug && b.usb.unplug && /cable in/.test(b.usb.text) && !b.card2.insert && b.card2.remove && !b.card2.size && /in the slot.*64 GiB SDXC/.test(b.card2.text), `the cable in, a card in: ${J(b)}`);
+  // the USB row with a host behind the cable (--usb host), and what it says without one
+  const hostRow = (usb) => port(usb, { refused: 'one slot' }).usb, end = 'the connection stops here';
+  ok(/USB screen/.test(hostRow({ cable: 'out', host: 'on', choice: null, end: null }).text) && hostRow({ cable: 'out', host: 'on', choice: null, end: null }).plug
+    && /MTP chosen.*stops here/.test(hostRow({ cable: 'in', host: 'on', choice: 'MTP', end }).text) && !/no host/.test(hostRow({ cable: 'in', host: 'on', choice: 'MTP', end }).text), `the USB row with a host: ${J(hostRow({ cable: 'in', host: 'on', choice: 'MTP', end }))}`);
+  ok(/no host answers.*\?usb=host/.test(portRows({ session: true, usb: { cable: 'in' }, card2: { refused: 'one slot' } }, true, 'start with ?usb=host').usb.text), 'without a host the row says how to get one');
   const c = port({ cable: 'in' }, { present: false, kind: 'SDHC', sectors: 8 * 2097152, file: null });
   ok(c.card2.insert && !c.card2.remove && !c.card2.size && /out of the slot/.test(c.card2.text), `the card out: Put in puts the same card back, no size: ${J(c.card2)}`);
   const d = port({ refused: 'no port' }, { refused: 'one slot' });

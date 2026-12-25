@@ -3,7 +3,8 @@
 // - m4Units: hand-written vectors on each tier: the decoder on encodings from the ARMv7-M ARM, the executor on short
 //   programs (flags, shifts, IT blocks, PUSH / POP, TBB, divide, LDREX / STREX), and the exception model (SVC entry
 //   and return on MSP and PSP, PendSV, SysTick, PRIMASK and BASEPRI, fault escalation and the enabled UsageFault,
-//   lockup, exception return's INVPC, WFI, BKPT, the lazy FP context); then the two tiers in lockstep, compared after
+//   lockup, exception return's INVPC, WFI, BKPT, the lazy FP context, an external line's pending latched at its rise
+//   and at its handler's return); then the two tiers in lockstep, compared after
 //   every instruction (registers, flags, the special and system registers, SysTick, the cycle count, the bus writes)
 //   on those programs
 //   and on the cache's hazards: code in SRAM that stores over itself (an instruction already run, a 32-bit
@@ -200,6 +201,34 @@ function unitChecks(tier) {
     steps(cpu, 2); eq('BASEPRI 0x40 masks priority 0x40', cpu.ipsr, 0);
     cpu.sys.prio[14] = 0x20; cpu.irqDirty = true;
     steps(cpu, 1); eq('BASEPRI 0x40 lets 0x20 in', cpu.ipsr, 14);
+  }
+  // an external line (IRQ 0): how often its handler (three NOPs, BX LR) runs; at[k]: the line's calls after k steps
+  // in the handler's first run (a peripheral gives its level again at each register access)
+  const irqRuns = (at, on = () => {}) => {
+    const { cpu } = machine([0xe7fe], { handlers: { 16: [0xbf00, 0xbf00, 0xbf00, 0x4770] } });
+    cpu.sys.write(0xe000e100, 4, 1);
+    cpu.sys.irqLine(0, true);
+    let runs = 0, inside = false;
+    for (let k = 0; k < 40; k++) {
+      cpu.step();
+      if (cpu.ipsr === 16 && !inside) runs++;
+      inside = cpu.ipsr === 16;
+      if (runs === 1 && inside) for (const v of at[cpu.pc - 0x400 >> 1] ?? []) cpu.sys.irqLine(0, v);
+      if (runs === 1 && inside) on(cpu.sys, cpu.pc - 0x400 >> 1);
+      if (runs === 2 && inside) cpu.sys.irqLine(0, false);
+    }
+    return `${runs} runs, pending ${cpu.sys.pending[16]}`;
+  };
+  eq('a line lowered in its handler', irqRuns({ 1: [false] }), '1 runs, pending 0');
+  eq('a line given high again, then lowered in its handler (two flags cleared in turn)', irqRuns({ 1: [true], 2: [false] }), '1 runs, pending 0');
+  eq('a line still high at the return', irqRuns({}), '2 runs, pending 0');
+  eq('a line that falls and rises in its handler', irqRuns({ 1: [false, true], 2: [false] }), '2 runs, pending 0');
+  eq('... its pending cleared by ICPR with the line high: the return samples the line', irqRuns({ 1: [false, true], 3: [false] }, (s, k) => { if (k === 2) s.write(0xe000e280, 4, 1); }), '1 runs, pending 0');
+  { // ICPR on an interrupt that is not active: pending stays while the line is high, goes once it is low
+    const { cpu } = machine([0xe7fe]), s = cpu.sys;
+    s.irqLine(3, true); s.write(0xe000e280, 4, 8); eq('ICPR with the line high', s.pending[19], 1);
+    s.irqLine(3, false); eq('a line that falls before its handler runs stays pending', s.pending[19], 1);
+    s.write(0xe000e280, 4, 8); eq('ICPR with the line low', s.pending[19], 0);
   }
   { // SysTick: reload 3 on the processor clock, the exception after the count reaches 0; COUNTFLAG clears on read
     const { cpu } = machine([0xe7fe], { handlers: { 15: [0xe7fe] } });

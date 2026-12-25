@@ -8,9 +8,10 @@
 // slot is kept the same way, in ~/.om-emu/card-<model>.omsd: --card off (or OM_EMU_CARD=off) for a blank one, --card
 // FILE or OM_EMU_CARD=FILE for another file (host/card.mjs cardChoice). --card-put DOS/PATH=LOCAL (repeatable) puts
 // a file on the kept card before the first session mounts it (src/lab/cardfs.mjs; emu/README.md "The
-// card's files").
+// card's files"). --scene-photo FILE gives a replay the user's picture its log names (the log does not hold it).
 //   node emu/bin/play.mjs [--model CODE|list] [--lens KEY|none|list] [--nvram on|off|FILE] [--idle off] [--debug-api]
-//                         [--no-browser] [--out DIR] [--replay FILE] [--card-put DOS/PATH=LOCAL]...
+//                         [--no-browser] [--out DIR] [--replay FILE [--scene-photo FILE]...]
+//                         [--card-put DOS/PATH=LOCAL]...
 import { takeModel, importLab } from '../host/modelarg.mjs';
 
 const argv = takeModel('play.mjs', process.argv.slice(2));

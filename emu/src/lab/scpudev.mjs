@@ -76,10 +76,16 @@
 // 1) goes to bkground when PC13 reads low (0x80166d0), else to pwr_save when mode 1's second byte was 1, else to
 // standby (0x80163a3); 9 (mode 3) to pwr_save (0x801648d); 7 (mode 4) to hibernation (0x80163ed). From steady_wait and
 // bkground, 5 goes to steady; every other pair of these is the task's illegal message (0x8016373: logged, the state
-// kept). Leaving steady, the task stops the link: PC3 drops (below, sysctrl). Its other messages (the sub-CPU's own
-// wake and charge events) are not modelled, and nor is the wake from a power-off: with the flag set the manager
-// ignores PB12's request (0x8012922) until the system-control task clears it (0x8013572), so a request then stops the
-// session.
+// kept). Leaving steady, the task stops the link: PC3 drops (below, sysctrl).
+// The sleep's wake (docs/hle-gaps/4.7.md 4.7.62, D and X on both images): entering hibernation the task arms the
+// edges of PA0 (the MN's pin 100), PC13 and, not on E147, PC5 (0x801665a(1)) and wakes at once when PA0 is high
+// (event 11) or PC13 low (event 12). An edge wakes it (events 11, 12 and 13, 0x8016535, 0x8016539, 0x801653d): the
+// state steady_wait, the power-off flag cleared and the command manager started again (0x801675c -> 0x8013572), PC3
+// high; for PC13 and PC5 PC2 then goes low for one tick (0x80161c2), which tells the sleeping MN by its port. The
+// MN's 0x85 {5} then takes it to steady, where the port scan, off since the hibernation, reports a change of PC13.
+// Its other messages (the sub-CPU's own hibernation and charge events) are not modelled, and nor is the wake from a
+// power-off: with the flag set the manager ignores PB12's request (0x8012922), so a request then stops the session,
+// and so does a rise of PA0.
 // The port scan (per_port_scan.c, D): its task samples GIO ports 45 and 37, PC13 and PC5 (the table 0x80128e0), with
 // a debounce of 3 samples (0x8012828, thresholds set at 0x80127da) into a result byte, bit 0 PC13 and bit 1 PC5
 // (0x8012866..0x801289a). The 0x88 handler (0x80126d7) answers {result, busy}, the result only while the scan is not
@@ -119,16 +125,21 @@
 // (0x8014340 -> 0x80143a8 -> 0x80143d8): 1 unless a frame with the header 0x3a (0xca for a command whose table byte
 // says so), the command, the length and the checksum came back. With no pack on the UART, nothing comes back: result
 // 1 and the buffer as cleared (X, slot 0, kind 0: the image on the lab board answers {0, 0, 0, 1, 0x33, 1, 51 zero
-// bytes} 0.48 s of lab time after the request). The model posts that answer at once (A-SCPUDEV-1) for slot 0 and
-// kinds 0..2: the body's battery pack is not modelled, so its slot reads as no pack answering, as the lab board's
-// (I: what a pack answers, the record's fields and what the MN makes of a result 0, are ?). Kinds 3 and 4 (a
-// request of another form to the pack, 0x8019c44, whose answer is {0, slot, kind, 1, 2, result, u16}), slot 1 (the
-// PBH's pack on its own UART, not run) and a body whose sub-CPU image has no battery entry in SCPU_IMAGES are refused;
-// any other kind is logged by the task and answered with nothing (0x8019ad6..0x8019ae6). E147's image (another build,
-// docs/hle-gaps/4.7.md 4.7.45, D) dispatches 0x11 to 0x8014349, its battery task is 0x80185b1, and both, with the
-// frame check, the record request and the sender to the MN, are E143's instruction for instruction but for the branch
-// targets, the log strings' addresses and the queue ids (the battery task's 59 for 60, the link's 51 for 52), so its
-// answer is E143's.
+// bytes} 0.48 s of lab time after the request). The model posts its answer at once (A-SCPUDEV-1) for slot 0 and
+// kinds 0..2: with `battery` null that one; with a percent (S-BATTERY, src/lab/play.mjs; docs/hle-gaps/4.7.md 4.7.62)
+// the one of a pack that answers, result 0 and the record's byte 6 the percent, the one byte of it the MN's battery
+// check reads (0x500437aa copies the record whole, 0x50042c42 takes the byte as the percent, D); the record's other
+// bytes but the count are 0 here (what a pack gives there is ?). Kinds 3 and 4 write the pack's count of shots: once a
+// pack has answered, the MN sends {0, slot, kind, 0, u16} after a shot, the record's count and the shots since
+// (0x50042ac7, kind 3 or 4 by the pack's type; D). The task gives the pack the u16 with the pack command 1 (0x8019c44)
+// and posts the 8 bytes {0, slot, kind, 1, 2, result, the same u16} (0x8019d22..0x8019d34, D), which the MN copies to
+// the record's bytes 41 and 42 (0x500437db). The model's pack takes it and gives it in its record from then on (I).
+// Slot 1 (the PBH's pack on its own UART, not run) and a body whose sub-CPU image has no battery entry in SCPU_IMAGES
+// are refused; any other kind is logged by the task and answered with nothing (0x8019ad6..0x8019ae6). E147's image
+// (another build, docs/hle-gaps/4.7.md 4.7.45, D) dispatches 0x11 to 0x8014349, its battery task is 0x80185b1, and
+// both, with the frame check, the record request and the sender to the MN, are E143's instruction for instruction but
+// for the branch targets, the log strings' addresses and the queue ids (the battery task's 59 for 60, the link's 51 for
+// 52), so its answer is E143's.
 // The multi-selectors (docs/hle-gaps/4.7.md 4.7.49, D both ends): E134's and E139's sub-CPUs, of other lineages, own them
 // (joystick.c). The MN's joystick init sends the read 0xa1 without data; the handler (E134 0x801195a, E139 0x800d0fc)
 // sets the module's report flag (E134 0x8011c24, E139 0x800d38a) and answers the scan's bytes, one a selector: two on
@@ -139,6 +150,15 @@
 // while the flag is set goes to the MN as the message 0x22 with the same bytes (E134 0x8011c02, E139 0x800d368), the
 // raw producer of the MN's 0x1234..0x1237 (its handler E134 0x5010971d); the model posts none: the lab's rows enter
 // at UI_IN's code entry (H-JSINJECT). A body whose image has no joystick entry in SCPU_IMAGES has its 0xa1 refused.
+// The GIO write (docs/hle-gaps/4.5.md 4.5.6, D both ends): 0x02 {port, value} drives a pin by its number in the image's
+// GIO table (E147's 0x8005e7c, 52 rows; the handler 0x800c511 -> 0x800c332, which sets the pin's output bit where value
+// is not 0 and clears it where it is, and answers nothing: a write). The sender seen is E147's audio driver at the
+// start of a sound input (0x50ac38de..0x50ac38ea, through the MN's GIO write 0x50053ea4 of a pin of type 1): port 50,
+// PH1, level 0 (X). E143's and E146's drivers write that port where the board byte is 6 or more and a pin of the body
+// expander below, the lab's (S-IOEXP, 4.1.25). The pin's level is kept and nothing else follows (X: the image's own
+// firmware on the M4 machine drives PH1 low after it, and the session goes on the same); what the pin drives is ?
+// (I, from its writer: a switch of the audio input). Another port, and a body whose image has no gio entry in
+// SCPU_IMAGES, is refused.
 import { FirmwareError } from './hle.mjs';
 import { bytesHex } from '../util/bytes.mjs';
 
@@ -155,6 +175,9 @@ export const BAT_INFO = 0x11;
 // the battery information's answer for kinds 0..2 (0x8019d38..0x8019d4a): its form byte 0x33 (the record's 51 bytes
 // follow the result), the result of an exchange no pack answered (0x80143d8), and the message's size (0x8019cf0)
 const BAT_RECORD = 0x33, BAT_NO_ANSWER = 1, BAT_INFO_BYTES = 57;
+// S-BATTERY's record: result 0 (a valid frame of the pack's, 0x80143d8) and the pack's percent at the record's byte 6,
+// which the MN's 0x50042c42 takes as u8 (E143; docs/hle-gaps/4.7.md 4.7.62)
+const BAT_ANSWERED = 0, BAT_PERCENT = 6, BAT_COUNT = 41, BAT_INFO_RECORD = 6;
 // the power manager's handshake: the MN's 0x12 {5} becomes its message 12 (0x801570b -> 0x801534c), whose handler
 // answers with the message 0x12 {5} (0x801a53c -> 0x801526e), D (docs/om1-scpu-spec.md 3.3, 3.4)
 const PWR_SYNC = 5;
@@ -166,12 +189,17 @@ const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
 // and the battery information's 0x11: E143's, which E146 carries too, and E147's. battery: the 0x11's handler and the
 // battery task; sources: the 0x14's handler, message 11's, the manager's object (its slots, 10 bytes each) and pbh,
 // what a changed inserted byte calls to bring the grip up, null where that function is empty. The multi-selectors'
-// 0xa1: E134's and E139's. joystick: its handler and how many selectors it answers for, a byte each
+// 0xa1: E134's and E139's. joystick: its handler and how many selectors it answers for, a byte each. gio: the 0x02's
+// handler and the ports whose writes are known to end at the pin. The hibernation's wakes: the function that arms the
+// edges (handler), and their ports (E143's PC5 from hardware phase 4 on, which the lab's board has, X; E147's image arms
+// no PC5)
 export const SCPU_IMAGES = new Map([
   ['2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807', { body: 'E143',
-    battery: { handler: 0x80150a5, task: 0x8019a2d }, sources: { handler: 0x8015345, message: 0x801a4d2, slots: 0x2000a7c8, pbh: 0x801acb0 } }],
+    battery: { handler: 0x80150a5, task: 0x8019a2d }, sources: { handler: 0x8015345, message: 0x801a4d2, slots: 0x2000a7c8, pbh: 0x801acb0 },
+    wakes: { handler: 0x801665a, ports: ['PA0', 'PC13', 'PC5'] } }],
   ['9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377', { body: 'E147',
-    battery: { handler: 0x8014349, task: 0x80185b1 }, sources: { handler: 0x80145e9, message: 0x80256c4, slots: 0x2000a67c, pbh: null } }],
+    battery: { handler: 0x8014349, task: 0x80185b1 }, sources: { handler: 0x80145e9, message: 0x80256c4, slots: 0x2000a67c, pbh: null },
+    gio: { handler: 0x800c511, ports: { 50: 'PH1' } }, wakes: { handler: 0x801585e, ports: ['PA0', 'PC13'] } }],
   ['dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0', { body: 'E134', joystick: { handler: 0x801195a, selectors: 2 } }],
   ['0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09', { body: 'E139', joystick: { handler: 0x800d0fc, selectors: 1 } }],
 ]);
@@ -193,6 +221,9 @@ export const SCAN_PORTS = { PC13: { gio: 45, bit: 0 }, PC5: { gio: 37, bit: 1 } 
 // lever's off then makes the application call shutDown itself, which H-POWER follows, and the 0x85's message 6 takes
 // the model to standby (docs/hle-gaps/4.10.md 4.10.3, X)
 export const SCAN_IDLE = { PC13: 0, PC5: 0 };
+// the wake sources of hibernation, by the port that gives the edge: [the levels it wakes at, whether PC2 pulses]
+// (PC13 is never low in hibernation, so only its fall comes; PC5's rise and its fall wake, X)
+const WAKES = { PA0: [[1], false], PC13: [[0], true], PC5: [[0, 1], true] };
 // the power states (the system-control task's, by number) and the message each 0x85 mode posts it (0x80130c0..)
 const POWER_STATES = ['steady', 'steady_wait', 'bkground', 'pwr_save', 'hibernation', 'standby'];
 const SYSCTRL_MESSAGE = { 1: 6, 2: 5, 3: 9, 4: 7, 5: 5 };
@@ -284,9 +315,13 @@ export class ScpuDev {
   // memory: an ScpuMemory; body: {words: the backup words the body uses, [index, byte]; quiet: its writes without
   // an effect (facts scpu.words, scpu.quiet); image: its sub-CPU image's sha256, without which, or with one whose entry
   // in SCPU_IMAGES does not give them, the power manager's 0x14, the battery check's 0x11 and the 0xa1 are refused}
-  constructor(memory, { words, quiet, image = null, scan = SCAN_IDLE }) {
+  // battery: the percent the body's battery pack answers the 0x11 with (S-BATTERY), or null for a pack that does not
+  constructor(memory, { words, quiet, image = null, scan = SCAN_IDLE, battery = null }) {
     this.memory = memory;
     this.words = words;
+    if (battery !== null && !(Number.isInteger(battery) && battery >= 0 && battery <= 100)) throw new ScpuError(`S-BATTERY: a pack of ${battery} percent: 0 to 100`);
+    this.battery = battery;
+    this.batteryCount = 0;                               // the shots the pack counts (kinds 3 and 4)
     this.image = SCPU_IMAGES.get(image) ?? null;          // what is read from its image: the 0x14, the 0x11, the 0xa1
     for (const c of quiet) if (c & 0x80 || c === CHUNK || [SET_DATE, WRITE_WORD, SYSCTRL, GIO_WRITE, PWR_WRITE, PWR_SOURCES, BAT_INFO].includes(c)) throw new ScpuError(`S-SCPUDEV: quiet command ${hx(c)}: not a write of its own`);
     this.quiet = new Set(quiet);
@@ -294,13 +329,13 @@ export class ScpuDev {
     this.lines = null;
     this.state = S.IDLE;
     this.out = { ready: 1, message: 1 };     // the levels of PC3 and PC2: running, idle, no message
-    this.input = { request: 1, reset: 0 };   // the MN's lines as the sub-CPU last saw them
+    this.input = { request: 1, reset: 0, wake: 0 };   // the MN's lines as the sub-CPU last saw them
     this.powered = false;                    // the gate's flag (0x20008390 +0)
     this.ctx = new Uint8Array(CONTEXT_BYTES);
     this.rx = null;                          // the armed receive {buf, count, got}
     this.tx = null;                          // the armed transmit {bytes, pos}
     this.long = null;                        // a long write {cmd, size, buf, got} or a long read {left}
-    this.events = [];                        // the command manager's queue: request, release, rx, tx, boot, message
+    this.events = [];                        // the command manager's queue: request, release, rx, tx, boot, message; and wake PA0, PC13, PC5
     this.actions = [];                       // level changes not yet made: [line, level]
     this.frames = [];                        // every frame taken: {cmd, data, reply} (hex), the link's oracle
     // the inbound direction: messages posted and not yet taken by the manager, the current message (context +116),
@@ -313,9 +348,11 @@ export class ScpuDev {
     this.power = POWER_STATES[0];            // the system-control task's state
     this.offArg = 0;                         // mode 1's second byte, kept by the 0x85 handler (the task's +21)
     this.scan = { ...SCAN_IDLE, ...scan };   // the port scan's input levels (USB_IDLE's choice of PC13)
+    this.reported = this.scan.PC13;          // PC13 as the scan last took it
     this.scanReport = false;                 // the scan's report enabled (by a 0x88 read)
     this.selectors = Array(this.image?.joystick?.selectors ?? 0).fill(JOYSTICK_REST);   // the multi-selectors' bytes
     this.sources = blankSources();           // the power manager's two slots: the two bytes it keeps of each
+    this.gio = {};                           // the output pins the MN's 0x02 drove, by name: 0 or 1
     this.log = [];                           // the sub-CPU's own events: messages, power states (text)
   }
   // ---- the model's inputs on the sub-CPU's side (an LLE's own tasks make these)
@@ -338,14 +375,36 @@ export class ScpuDev {
     const v = level ? 1 : 0;
     if (this.scan[name] === v) return null;
     this.scan[name] = v;
-    return name === 'PC13' && this.scanReport ? this.post(SCAN_REPORT, [v]) : null;
+    this.edge(name, v);
+    return name === 'PC13' ? this.report() : null;
+  }
+  // the scan's report of a change of PC13; the scan is off from hibernation (0x8016810 -> 0x8012692: its flag 0) until
+  // steady (0x801670c -> 0x801289e: 1), and the change is reported then (X: right after the MN's 0x85 {5})
+  report() {
+    if (this.power === 'hibernation' || this.power === 'steady_wait') return null;
+    const v = this.scan.PC13, was = this.reported;
+    this.reported = v;
+    return this.scanReport && v !== was ? this.post(SCAN_REPORT, [v]) : null;
+  }
+  // a wake source's level changed: its edge is armed in hibernation alone
+  edge(source, v) {
+    if (this.power !== 'hibernation' || this.state === S.RESET) return;
+    if (!this.image?.wakes) this.fail(`${source} changes in hibernation: its wakes are read from ${imagesRead('wakes')} only, and this body's image is another`);
+    if (this.image.wakes.ports.includes(source) && WAKES[source][0].includes(v)) this.events.push(`wake ${source}`);
+  }
+  wake(source) {
+    if (this.power !== 'hibernation') { this.log.push(`system control: the wake by ${source} in state ${this.power}: nothing`); return; }
+    this.power = 'steady_wait'; this.dropping = false; this.state = S.IDLE;
+    this.log.push(`system control: the wake by ${source}, hibernation -> steady_wait`);
+    this.later('ready', 1);
+    if (WAKES[source][1]) { this.later('message', 0); this.later('message', 1); }
   }
   scanResult() { return Object.entries(SCAN_PORTS).reduce((r, [n, p]) => r | this.scan[n] << p.bit, 0); }
-  // lines: {ready(level), message(level)}; inputs: the MN's lines' levels now {request, reset}, taken without an event
+  // lines: {ready(level), message(level)}; inputs: the MN's lines' levels now {request, reset, wake}, taken without an event
   // (the sub-CPU has been running before the MN's code looks at it: idle, as the reset pulse would leave it)
   connect(lines, inputs) {
     this.lines = lines;
-    this.input = { request: inputs.request ? 1 : 0, reset: inputs.reset ? 1 : 0 };
+    this.input = { request: inputs.request ? 1 : 0, reset: inputs.reset ? 1 : 0, wake: inputs.wake ? 1 : 0 };
     if (this.input.reset) this.hold();
   }
   fail(what) { throw new ScpuError(`S-SCPUDEV: ${what}`); }
@@ -357,6 +416,13 @@ export class ScpuDev {
       this.input.reset = v;
       if (v) this.hold();
       else this.events.push('boot');
+      return;
+    }
+    if (name === 'wake') {
+      if (v === this.input.wake) return;
+      this.input.wake = v;
+      if (v && ['bkground', 'pwr_save', 'standby'].includes(this.power)) this.fail(`PA0 rises after a power-off (the sub-CPU ${this.power}): its wake from there is not modelled`);
+      this.edge('PA0', v);
       return;
     }
     if (name !== 'request') this.fail(`no input ${name}`);
@@ -404,8 +470,9 @@ export class ScpuDev {
     this.powered = false;
     for (const m of [...this.inbox, ...(this.slot ? [this.slot] : []), ...this.queue]) m.fate = 'lost';
     this.inbox = []; this.slot = null; this.queue = [];
-    this.dropping = false; this.power = POWER_STATES[0]; this.offArg = 0; this.scanReport = false;
+    this.dropping = false; this.power = POWER_STATES[0]; this.offArg = 0; this.scanReport = false; this.reported = this.scan.PC13;
     this.sources = blankSources();           // I: the manager's object is loaded again at the start (its values X)
+    this.gio = {};
     this.drive('ready', 0);
     this.drive('message', 1);                // I: an input while the reset is held, as PC3
   }
@@ -428,9 +495,10 @@ export class ScpuDev {
   armTx(bytes) { this.tx = { bytes, pos: 0 }; }
   handle(ev) {
     const bad = () => this.fail(`event ${ev} in state ${this.state}: the command manager has no transition (its invalid handler 0x80132f1)`);
+    if (ev.startsWith('wake ')) return this.wake(ev.slice(5));
     if (this.state !== S.RESET) {
       if (ev === 'message') return this.message();
-      if (ev === 'request' && this.dropping) return this.fail(`a request after a power-off (0x85 mode ${this.ctx[2]}, the sub-CPU ${this.power}): the command manager ignores it while its power-off flag is set (0x8012922), and the system-control task's wake that clears the flag (0x8013572) is not modelled`);
+      if (ev === 'request' && this.dropping) return this.fail(`a request after a power-off (0x85 mode ${this.ctx[2]}, the sub-CPU ${this.power}): the command manager ignores it while its power-off flag is set (0x8012922), and nothing here woke it (from hibernation the MN's pin 100 does; from the other states the wake is not modelled)`);
     }
     switch (this.state) {
       case S.RESET:
@@ -559,6 +627,8 @@ export class ScpuDev {
     // hibernation's 0x8016810 (0x8013510), D; the MN polls pin 102 low after its power-off (docs/hle-gaps/4.7.md 4.7.4)
     if (from === 'steady' && to !== 'steady') { this.later('ready', 0); this.log.push('the link stopped: PC3 low'); }
     this.power = to;
+    if (from === 'steady_wait') this.report();
+    if (to === 'hibernation') { if (this.input.wake) this.edge('PA0', 1); else if (!this.scan.PC13) this.edge('PC13', 0); }
   }
   // a long write's header [7, 0x0f, u32 size, command] (0x8012f1a) and its chunks (0x8013181)
   longStart() {
@@ -589,7 +659,7 @@ export class ScpuDev {
   size(cmd, data, n, name) { if (data.length !== n) this.fail(`${name} (${hx(cmd)}) with ${data.length} data bytes: its senders send ${n}`); }
   unknown(cmd, data) {
     const h = HANDLERS.get(cmd);
-    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.image?.sources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are${this.selectors.length ? ', and 0xa1' : ''})`);
+    return this.fail(`command ${hx(cmd)} (data ${bytesHex(data)}): not modelled (${h ? `the sub-CPU's handler ${hx(h, 7)}; ` : 'no handler in the sub-CPU\'s table; '}only 0x85, 0x01 / 0x81, 0x06 / 0x86, 0x88, 0x82 of the scan's ports${this.image?.sources ? ', 0x12 {5}, 0x14 and 0x11 of slot 0' : ' and 0x12 {5}'}${this.quiet.size ? ` and the body's quiet ${[...this.quiet].map((c) => hx(c)).join(', ')}` : ''} are${this.selectors.length ? ', and 0xa1' : ''}${this.image?.gio ? `, and 0x02 of port ${Object.keys(this.image.gio.ports).join(', ')}` : ''})`);
   }
   // the register a word request {index, ..., byte} names, refused unless the body uses it
   word(data) {
@@ -608,6 +678,14 @@ export class ScpuDev {
       return;
     }
     if (cmd === BAT_INFO) return this.batteryInfo(data);
+    if (cmd === GIO_WRITE && this.image?.gio) {                             // {port, value} (0x800c511 -> 0x800c332)
+      this.size(cmd, data, 2, 'GIO write');
+      const pin = this.image.gio.ports[data[0]];
+      if (pin === undefined) this.fail(`GIO write of port ${data[0]} = ${data[1]}: only the ports ${Object.entries(this.image.gio.ports).map(([n, p]) => `${n} ${p}`).join(', ')} are known to end at their pin (docs/hle-gaps/4.5.md 4.5.6)`);
+      this.gio[pin] = data[1] ? 1 : 0;
+      this.log.push(`GIO write: port ${data[0]} ${pin} ${this.gio[pin]}`);
+      return;
+    }
     if (this.quiet.has(cmd)) return;
     this.unknown(cmd, data);
   }
@@ -630,7 +708,7 @@ export class ScpuDev {
     this.log.push(`power sources: ${this.sources.map(text).join(', ')}`);
   }
   // the battery information request 0x11 (0x80150a5 -> the battery task's message 5, 0x8019aca; E147's 0x8014349,
-  // 0x801864e): the answer of a slot whose pack does not answer, posted as the task's message 0x11 (0x8019ce2)
+  // 0x801864e): the answer of slot 0's pack, or of one that does not answer, posted as the task's message 0x11 (0x8019ce2)
   batteryInfo(data) {
     const bad = (why) => this.fail(`command ${hx(BAT_INFO)} (data ${bytesHex(data)}): ${why}`);
     if (!this.image?.battery) bad(`the battery task's answer is read from ${imagesRead('battery')} only (docs/hle-gaps/4.7.md 4.7.19, 4.7.45), and this body's image is another`);
@@ -638,12 +716,19 @@ export class ScpuDev {
     if (data[0] !== 0) { this.log.push(`battery information ${bytesHex(data)}: byte 0 not 0, not taken (0x80150a5)`); return; }
     const slot = data[1], kind = data[2];
     if (kind > 4) { this.log.push(`battery information: kind ${kind} logged by the battery task, no answer (0x8019ae2)`); return; }
-    if (kind >= 3) bad(`kind ${kind}: the battery task's request of that form to the pack (0x8019c44) and its 8-byte answer are not modelled (the MN's battery check sends kind 0)`);
-    this.size(BAT_INFO, data, 4, 'battery information');
-    if (slot !== 0) bad(`slot ${slot}: the PBH's pack is asked on its own UART (0x8014108's table by slot), which was not run; only slot 0 (the body's, no pack answering, X) is modelled`);
+    this.size(BAT_INFO, data, kind >= 3 ? 6 : 4, 'battery information');
+    if (slot !== 0) bad(`slot ${slot}: the PBH's pack is asked on its own UART (0x8014108's table by slot), which was not run; only slot 0 (the body's) is modelled`);
     const msg = new Uint8Array(BAT_INFO_BYTES);
-    msg.set([0, slot, kind, 1, BAT_RECORD, BAT_NO_ANSWER]);
-    this.log.push(`battery information: slot ${slot} kind ${kind}, no pack answering (result ${BAT_NO_ANSWER})`);
+    const pack = this.battery;
+    if (kind >= 3) {
+      if (pack !== null) this.batteryCount = data[4] | data[5] << 8;
+      this.log.push(`battery information: slot ${slot} kind ${kind}, ${data[4] | data[5] << 8} shots to ${pack === null ? `a pack that does not answer (result ${BAT_NO_ANSWER})` : 'the pack (S-BATTERY)'}`);
+      this.post(BAT_INFO, new Uint8Array([0, slot, kind, 1, 2, pack === null ? BAT_NO_ANSWER : BAT_ANSWERED, data[4], data[5]]));
+      return;
+    }
+    msg.set([0, slot, kind, 1, BAT_RECORD, pack === null ? BAT_NO_ANSWER : BAT_ANSWERED]);
+    if (pack !== null) { msg[BAT_INFO_RECORD + BAT_PERCENT] = pack; msg.set([this.batteryCount & 255, this.batteryCount >> 8], BAT_INFO_RECORD + BAT_COUNT); }
+    this.log.push(`battery information: slot ${slot} kind ${kind}, ${pack === null ? `no pack answering (result ${BAT_NO_ANSWER})` : `the pack at ${pack} percent (S-BATTERY)`}`);
     this.post(BAT_INFO, msg);
   }
   read(cmd, data) {

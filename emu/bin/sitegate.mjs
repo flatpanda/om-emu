@@ -17,13 +17,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MODEL, MODEL_INFO, LAB_MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { buildSite, serveSite } from './site.mjs';
 import { defaultChrome, CHROME_PATHS, startChrome, openPage as openTarget } from '../host/chrome.mjs';
 import { parseArgs } from '../checks/lib/args.mjs';
 import { exitFor } from '../checks/lib/env.mjs';
 
-const EMU = path.resolve(new URL('..', import.meta.url).pathname);
+const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const argv = process.argv.slice(2);
 let args;
 try {

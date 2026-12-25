@@ -15,7 +15,9 @@
 //               extension (X);
 //               PWR_MAIN then waits on its flag for its queue's messages. Checked: the task waiting, every frame of the
 //               start answered, no errlog. The task is the static task whose id the starter's id word holds
-//   S-IOEXP     the IO expanders' tasks, PER_IOEXP and PER_IOEXP_PBH, do not run (their PER_SIO channels, their chips
+//   S-IOEXP     (since 2026-12-24 with ioexp_task off, or a mutant that takes away what the tasks need: play.mjs
+//               ioexpTaskOn; else the tasks run natively, H-IOEXPTASK and H-IOEXPPBH)
+//               the IO expanders' tasks, PER_IOEXP and PER_IOEXP_PBH, do not run (their PER_SIO channels, their chips
 //               and their interrupt lines are not modelled; the boot's inits that start them do not run): each request
 //               their APIs post is taken off at the post and completed at the next idle point as the task completes it,
 //               in interrupt context: a request without data by its completion flag's bit 1, which its caller waits
@@ -79,6 +81,7 @@ import { STEP_HOOKS, STORM, WAIT_HOOKS_PER_MS, WAIT_STORM_PER_MS } from './nav.m
 import { STORAGE } from './storage.mjs';
 import { FLASH_SAVE } from './menu.mjs';
 import { EXPECTED_ERRLOG } from './display.mjs';
+import { isTrace } from './ismcu.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { bytesHex } from '../util/bytes.mjs';
 
@@ -113,7 +116,9 @@ const POWER_OFF_MS = 10000;
 // of SHUTDOWN_SLICE_MS. A step settles the firmware at one lab time, and the application's power-off can wait on a
 // device first: at the dial's Movie the movie standby's TRA 692 asks UI_OUT to close the audio input (op 5), whose
 // AUD_EXEC 0x84 ends at the port's next RX slot interrupt, up to 4 ms on (docs/hle-gaps/4.1.md 4.1.32, D). The limit
-// is the lab's bound (I), far above that wait
+// is the lab's bound (I), far above that wait. With a Bluetooth start under way (camapp.mjs S-WIFIMNGR: the pairing page,
+// the failed start's answer 5 s on) the application's shutDown comes after that answer only (X, E143, E146 and E147), so
+// the limit counts from the last answer due
 const SHUTDOWN_WAIT_MS = 1000, SHUTDOWN_SLICE_MS = 1;
 // the sub-CPU's steps per poll of pin 102 (H-SCPUPOLL), and the polls before the lab gives up on the pin
 const POLL_STEPS = 64, POLL_LIMIT = 1000;
@@ -308,6 +313,32 @@ export function ioexpPbhInit(image, base, init) {
   return { init: disasm(pbh), task: dv.getUint32(o + 2, true) };
 }
 
+// The MN's sleep and wake of the sub-CPU (E143 0x5005cf4e(0) and (1); docs/hle-gaps/4.7.md 4.7.62), read from the image:
+// {fn, wake, sleep}, the two polls of the ready pin: the wake's, `mov pin,d0; call the pin's read; cmp 1,d0; beq; inc d2;
+// cmp d3,d2; bcs` back to it (0x5005cf98, at most 10,000,000 times), and after its 0x85 the sleep's, `...; cmp 0,d0; bne`
+// back to it, with no end (0x5005d033). Refuses on none or two
+export function scpuSleepOf(image, pin) {
+  const has = (o, bytes) => bytes.every((b, k) => image[o + k] === b), read = (o) => image[o] === 0x80 && image[o + 1] === pin && has(o + 2, [0xDD]) && has(o + 7, [0x00, 0x04, 0xA0]);
+  const wakes = [];
+  for (let o = image.indexOf(0x80); o >= 0 && o + 0x100 < image.length; o = image.indexOf(0x80, o + 1)) if (read(o) && has(o + 10, [0x01, 0xC8, 0x06, 0x48, 0xAE, 0xC4, 0xF1, 0xAB, 0xC5])) wakes.push(o);
+  if (wakes.length !== 1 || !has(wakes[0] - 0x4A, [0x3C, 0x20, 0x14, 0x43])) throw new PowerError(`H-SCPUPOLL: ${wakes.length} polls of pin ${pin} for the sub-CPU's wake, want one in its function`);
+  const sleeps = [];
+  for (let o = wakes[0] + 0x20; o < wakes[0] + 0xC0; o++) if (read(o) && has(o + 10, [0x00, 0xC9, 0xF5])) sleeps.push(o);
+  if (sleeps.length !== 1) throw new PowerError(`H-SCPUPOLL: ${sleeps.length} polls of pin ${pin} after the sleep's 0x85, want one`);
+  return { fn: 0x50000000 + wakes[0] - 0x4A, wake: 0x50000000 + wakes[0], sleep: 0x50000000 + sleeps[0] };
+}
+// H-SCPUPOLL at one of these polls: the sub-CPU's turn as at an idle point, until pin 102 has the level the MN waits for
+function pollTurn(lab, at, level) {
+  const pins = lab.sim.m.devices.linkpins, dev = lab.scpu_dev;
+  let polls = 0, since = -1;
+  lab.hook(at, (h, r) => {
+    if (since !== dev.frames.length) { since = dev.frames.length; polls = 0; }
+    for (let k = 0; k < POLL_STEPS && pins.level.ready !== level; k++) if (!dev.step()) break;
+    if (pins.level.ready !== level && ++polls >= POLL_LIMIT) throw new PowerError(`H-SCPUPOLL: the sub-CPU's ready pin still ${pins.level.ready} after ${polls} polls at ${h8(at)} for its ${level ? 'wake' : 'sleep'} (${dev.state}, ${dev.power ?? '?'})`);
+    lab.passthrough(r);
+  }, 'H-SCPUPOLL');
+}
+
 // H-PWRSTART (f: power.off pwr)
 export function startPowerManager(session, f) {
   const lab = session.lab, dev = lab.scpu_dev, { init } = f, w = lab.sim.read(f.id_word, 2), tid = w[0] | w[1] << 8;
@@ -324,11 +355,14 @@ export function startPowerManager(session, f) {
   if (lab.nk.state(tid) !== 0x4 || unanswered.length || errlog.length) {
     throw new PowerError(`H-PWRSTART: after the power manager's start: task ${tid} state 0x${lab.nk.state(tid).toString(16)}, frames ${JSON.stringify(frames)}, errlog ${JSON.stringify(errlog)}: not waiting with its requests answered`);
   }
+  const s = scpuSleepOf(lab.image, lab.sim.m.devices.linkpins.cfg.ready.pin);
+  pollTurn(lab, s.wake, 1); pollTurn(lab, s.sleep, 0);
   lab.pwr_main_tid = tid;                                                         // H-PWRSEND (menu.mjs): its queue's sends go to it
   return { tid, frames, later: null };
 }
 
-// H-PWRLATER (opt-in, power_later 'on' or OM_POWER_LATER=on; docs/hle-gaps/4.7.md 4.7.6, 4.7.10 and 4.7.16): the
+// H-PWRLATER (by default where the deferred calls' handlers are attached, laterReady; power_later or OM_POWER_LATER off
+// leaves it out, on refuses a start without them; docs/hle-gaps/4.7.md 4.7.6, 4.7.10, 4.7.16 and 4.7.62): the
 // boot's two later inits of the power manager (fact 'power.later', src/fw/facts.mjs powerLater; E143's 0x50044ed7,
 // called from 0x50024d43: the source check {0x10, 2} through the task's handler, then UI_IN's and the timer API's
 // calls; and 0x50044f7d, from 0x501e9943: {0x10, 2} again, event 9 posted to queue 10, 0x5002cdb7(0x61125841), then
@@ -339,12 +373,15 @@ export function startPowerManager(session, f) {
 // driver's init (the mutant no-adinit), on its 'no channel' path, so without the deferred calls' handlers the lab task
 // waits for good (4.7.16, X). The second init's battery
 // check sends the sub-CPU 0x11, which S-SCPUDEV answers at once and the sub-CPU's own firmware (OM_EMU_SCPU=native)
-// about 0.5 s later (4.7.19; E147's image so too, 4.7.45).
+// about 0.5 s later (4.7.19; E147's image so too, 4.7.45). With S-BATTERY's pack its answer sets the battery level the
+// application reads (0x5041fe53: 111 at 100 percent), which without these inits stays 0, an empty battery (4.7.62).
 // Checked: each init returns, PWR_MAIN waits again, no errlog in the inits' window, and after the second A and C are 1.
 // tid: PWR_MAIN's task
+// laterReady: whether the deferred calls' handlers are attached
+export const laterReady = ({ sim }) => !!sim.m.devices.dpc?.cfg.irqs.every((n) => sim.u32(IRQ.HANDLER_TABLE + 4 * n));
 export function laterInits(session, tid) {
-  const lab = session.lab, dev = lab.scpu_dev, dpc = lab.sim.m.devices.dpc, f = fact('power.later', POWER_LATER_E143), out = [];
-  if (!dpc || !dpc.cfg.irqs.every((n) => lab.sim.u32(IRQ.HANDLER_TABLE + 4 * n))) {
+  const lab = session.lab, dev = lab.scpu_dev, f = fact('power.later', POWER_LATER_E143), out = [];
+  if (!laterReady(lab)) {
     throw new PowerError('H-PWRLATER: the deferred calls\' handlers are not attached (H-DPCINIT): the source check\'s A/D request would complete through a deferred call nothing runs');
   }
   for (const init of [f.early, f.late]) {
@@ -412,6 +449,12 @@ export class PowerOff {
     watch(at.entry, (r) => this.calls.push({ fn: 'shutDown', from: where(r.mdr), lab_ns: lab.lab_time(), mode: r.d0 >>> 0, reason: r.d1 >>> 0 }), 'obs-shutdown');
     watch(at.start, (r) => this.calls.push({ fn: 'startShutDown', from: where(r.mdr), lab_ns: lab.lab_time() }), 'obs-start-shutdown');
   }
+  // armed inside the application's own call of shutDown (r: the entry's registers), which is counted here: the camera's
+  // own sleep with an empty battery (src/lab/sleep.mjs), which comes at no input
+  arm_at(r) {
+    this.arm();
+    this.calls.push({ fn: 'shutDown', from: where(r.mdr), lab_ns: this.lab.lab_time(), mode: r.d0 >>> 0, reason: r.d1 >>> 0 });
+  }
   run() {
     const lab = this.lab, sd = this.f.shutdown, ioexp = this.ioexp, at = this.at, follow = this.follow;
     const count = (name) => this.calls.filter((c) => c.fn === name).length;
@@ -425,11 +468,18 @@ export class PowerOff {
       // step it was armed for or in lab time run on after it, as an idle slice runs it (SHUTDOWN_WAIT_MS: the
       // application's power-off waiting on a device first); the power-off may reach its last write in that time
       if (count('shutDown') === 0 && this.s.opts?.mutant !== 'no-shutdown-wait') {   // (the mutant: the step alone)
-        const t1 = lab.lab_time(), wait_end = t1 + SHUTDOWN_WAIT_MS * 1e6;
-        lab.step_storm = STORM + Math.ceil(SHUTDOWN_WAIT_MS * WAIT_STORM_PER_MS);
+        const t1 = lab.lab_time();
+        let wait_end = 0;
+        const until = (t) => {
+          if (t <= wait_end) return;
+          wait_end = t;
+          lab.step_storm = STORM + Math.ceil(((t - t1) / 1e6) * WAIT_STORM_PER_MS);
+        };
+        until(t1 + SHUTDOWN_WAIT_MS * 1e6);
         this.running = true;
         try {
           while (count('shutDown') === 0 && lab.lab_time() < wait_end) {
+            for (const x of this.s.camapp?.wifi_due ?? []) until(x.due + SHUTDOWN_WAIT_MS * 1e6);
             lab.lt.elapse_until(Math.min(wait_end, lab.lab_time() + SHUTDOWN_SLICE_MS * 1e6), () => lab.lab_time(), (t) => lab.run_to_event(t), STEP_HOOKS * 4 + SHUTDOWN_SLICE_MS * WAIT_HOOKS_PER_MS);
             if (this.s.camapp?.started) this.s.camapp.tick();   // the stand-ins' replies after each slice, as after an idle slice
           }
@@ -439,7 +489,7 @@ export class PowerOff {
         } finally { this.running = false; }
         this.waited_ns = lab.lab_time() - t1;
       }
-      if (count('shutDown') !== 1 || count('startShutDown') > 1) throw new PowerError(`H-POWER: the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the step it was armed for (the lever's off with no USB cable, or an unplug with the lever off) and the ${SHUTDOWN_WAIT_MS} ms of lab time after it (${JSON.stringify(this.calls)}), not once each`);
+      if (count('shutDown') !== 1 || count('startShutDown') > 1) throw new PowerError(`H-POWER: the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the step it was armed for (the lever's off with no USB cable, or an unplug with the lever off) and the ${Math.round(this.waited_ns / 1e6)} ms of lab time after it (${JSON.stringify(this.calls)}), not once each`);
     } else {
       obj = lab.call(at.object, null, null, null, 200000).a0 >>> 0;
       fn = disasm(lab.sim.u32(lab.sim.u32(obj) + 4 * sd.slot));
@@ -466,7 +516,7 @@ export class PowerOff {
       if (!follow) { lt.on_idle = previous; lt.settling = settling; }
     }
     const who = follow ? 'H-POWER (the application\'s shutdown)' : 'S-SHUTDOWN';
-    const errlog = lab.kernel.errors.slice(e0), unexpected = errlog.filter(([c]) => !EXPECTED_ERRLOG.has(c));
+    const errlog = lab.kernel.errors.slice(e0), unexpected = errlog.filter((e) => !EXPECTED_ERRLOG.has(e[0]) && !isTrace(e) && !this.s.usb_dev?.trace_line(e[0], e[1]));
     const logged = unexpected.map(([c, , , caller]) => `${h8(c)} from ${caller}`).join('; ');
     // (the follow's wait ends at the deadline itself: that comes first, with what the firmware logged on the way)
     if (follow && !ended) throw new PowerError(`${who}: the power-off had not reached its last write (${h8(at.end)}) ${POWER_OFF_MS} ms after the application's shutDown; errlog ${logged || 'none'}; tasks ${JSON.stringify([...lab.task_states()])}`);

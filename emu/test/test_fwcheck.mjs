@@ -23,6 +23,8 @@
 //      the same kind replacing the earlier; an unknown kind is only printed.
 //      Other letters have their own rows; an unknown letter is only printed.
 // It compares no version, no load address and no list of blocks that must be there: the tests below show each accepted.
+// The load address is where it writes the block, so --bin says of a file it takes where the heads differ from the
+// release's (src/fw/identify.mjs releaseDiffs); the exit status stays the updater's.
 //
 // Harness, beside src/lab/hle.mjs's own (this test's, not a session's): the kernel's prints are recorded, and its cache
 // flush returns at once (the lab has no caches; K-CFLUSH of src/lab/menu.mjs answers only its listed callers). The
@@ -45,6 +47,8 @@ import path from 'node:path';
 import * as F from '../src/fw/olyfw.mjs';
 import { callAt } from '../src/fw/facts.mjs';
 import { mainFilePatches } from '../src/fw/patch.mjs';
+import { releaseDiffs, releaseHead } from '../src/fw/identify.mjs';
+import { BIN_BLOCKS } from '../src/fw/binblocks.mjs';
 import { notRun } from './testrun.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
@@ -138,6 +142,18 @@ export async function fwcheckUnits() {
   };
   ok(taken(whole({})) >= 1, `--main's file with whole blocks: ${taken(whole({}))}`);
   ok(/^PatchRefused: X\.BIN: its resource block at 0x00000140: its head and tail differ at byte 0x10 /.test(taken(whole({ edit: (x) => { x[16] ^= 1; } }))), `--main's resource block with another tail: ${taken(whole({ edit: (x) => { x[16] ^= 1; } }))}`);
+  // --bin's remarks on a file the updater takes (a made-up answer here): none for the release's blocks, one for each
+  // thing it does not check; none where it answers an error, whose reason comes first
+  const blocksOf = (edit = {}, drop = []) => cat(...BIN_BLOCKS.E143.filter(([f]) => !drop.includes(f)).map(([f, load]) => packBlock(makeHead({ model: 0x1430, len: 256, kind: f & 0xff, load, ...(edit[f] ?? {}) }), body)));
+  const said = (u8, code = 0) => { const a = binAnswer({ verdict: () => ({ code, prints: ['USR Gets'] }) }, 'E143', 'X.BIN', u8); return { code: a.code, warn: a.text.split('\n').filter((l) => /WARNING, not checked by the updater: /.test(l)).map((l) => l.replace(/^.*updater: /, '')) }; };
+  for (const [what, u8, res] of [['the release\'s heads', blocksOf(), []],
+    ['another load address', blocksOf({ 0x0100: { load: 0x41ec0000 } }), [/^the head of its block of flags 0x0100 gives the load address 0x41ec0000, the release's 0x50000000: the camera's updater writes the block where its head says$/]],
+    ['a block missing', blocksOf({}, [0x0106]), [/^its 5 block\(s\) are of flags 0x0100, 0x0101, 0x010e, 0x0102, 0x0107, the release's 6 of 0x0100, 0x0101, 0x0106, /]],
+    ['another version', blocksOf({ 0x0100: { ver: 0x1745 } }), [/^its main code block's version field is 0x1745, the release's 0x1900$/]]]) {
+    const a = said(u8);
+    ok(a.code === 0 && a.warn.length === res.length && res.every((re, i) => re.test(a.warn[i])), `--bin's warnings, ${what}: ${JSON.stringify(a)}`);
+  }
+  { const a = said(blocksOf({ 0x0100: { load: 0x41ec0000 } }), 0x3211); ok(a.code === 1 && a.warn.length === 0, `--bin's warnings, a file the updater refuses: ${JSON.stringify(a)}`); }
   // the rule on made-up code: a splitter, its caller, and a caller of that; none and two are refused
   const code = () => {
     const c = new Uint8Array(0x400).fill(0xcb), call = (o, to) => { c[o] = 0xcd; c[o + 1] = (to - o) & 0xff; c[o + 2] = ((to - o) >> 8) & 0xff; };
@@ -191,6 +207,13 @@ export async function openChecker() {
   return { verdict, entry, close: () => lab.close() };
 }
 
+// What the heads of a file the updater takes say that the model's release does not: phrases, none for the release's. The
+// main block's version field is one (E-M1-Miii's builder writes its test builds' numbers there on purpose)
+export function headRemarks(model, u8) {
+  const walked = F.walkBytes(u8), out = releaseDiffs(walked, u8.length, model), main = walked.blocks.find((b) => b.typ === 'OE' && b.flags === 0x0100), rel = releaseHead(model);
+  if (main && main.ver !== rel.ver) out.push(`its main code block's version field is ${h4(main.ver)}, the release's ${h4(rel.ver)}`);
+  return out;
+}
 // --bin: what is said of the user's file, {text, code (the exit status)}. The splitter gives an empty file no block, so
 // the validator finds nothing wrong with it: refused here, not passed on. Bytes that are no blocks can fill the
 // validator's rows (d3 0, as for 32 blocks in fwcheckSession) or stop its code (0xff bytes: a length past the memory)
@@ -204,7 +227,8 @@ export function binAnswer(C, model, name, u8) {
   // a file of zeros is 32 blocks of length 0 of no known type to it: each sum is 0, and an unknown type is only printed
   const took = r.prints.some((l) => / Gets\b/.test(l)), prints = [...new Set(r.prints)];
   const what = r.code ? '' : took ? ' (its checks pass; the flash write and the boot are not run)' : ', but it took none of the blocks for one it writes (no "Gets" line)';
-  return { text: `${name}: ${model}'s updater answers ${h4(r.code)}${what}\n   ${prints.join('\n   ')}`, code: r.code || !took ? 1 : 0 };
+  const unchecked = r.code || !took ? [] : headRemarks(model, u8).map((x) => `WARNING, not checked by the updater: ${x}`);
+  return { text: `${name}: ${model}'s updater answers ${h4(r.code)}${what}\n   ${[...prints, ...unchecked].join('\n   ')}`, code: r.code || !took ? 1 : 0 };
 }
 
 // The model's .BIN: its pinned place, else $OM_FW_DIR's; null when it is not here
@@ -217,7 +241,6 @@ async function binOf(info) {
 
 export async function fwcheckSession({ quick = false } = {}) {
   const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
-  const { releaseHead } = await import('../src/fw/identify.mjs');
   const { sha256, readPatched, ND128_MANIFEST } = await import('../checks/lib/env.mjs');
   const t = tester(), { bad, ok } = t, not_run = [], notes = [];
   const C = await openChecker();

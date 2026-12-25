@@ -71,10 +71,10 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // register` of its IRQ 320 callback (through scpu_port's register); callback, that callback; state_desc and
 // state_map, the expander task's state machine set-up's `mov desc,d0` and `mov map,d0`, whose state 1 row for the
 // callback's event is the handler. Each is checked against its bytes at the bring-up. A body without it keeps group 3
-// on S-KEYBITS. init and task, for H-IOEXPTASK (opt-in, src/lab/play.mjs ioexp_task_bring_up; docs/hle-gaps/4.7.md
-// 4.7.44): the driver init (boot stage 1_b), whose first call is the state machine's set-up (the one state_desc sits
-// in, at +0xb5) and whose call at +0x5a the function register_at sits in (at +0x38), and PER_IOEXP's task entry, the
-// static task's; checked so at the bring-up
+// on S-KEYBITS. init and task, for H-IOEXPTASK (src/lab/play.mjs ioexp_task_bring_up; docs/hle-gaps/4.7.md
+// 4.7.44; the default where both are given, 4.7.60): the driver init (boot stage 1_b), whose first call is the state
+// machine's set-up (the one state_desc sits in, at +0xb5) and whose call at +0x5a the function register_at sits in (at
+// +0x38), and PER_IOEXP's task entry, the static task's; checked so at the bring-up
 //
 // `uiin_init`: UI_IN's module init run natively at the play bring-up (src/lab/play.mjs H-UIININIT, S-WAKEFACTOR;
 // docs/hle-gaps/4.7.md 4.7.17), in the model's disassembly notation: init, the module init, whose calls the lab reads
@@ -105,38 +105,16 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // of the hot-plug pin finds no free slot and does nothing); state [address, bytes], the driver's EDID state, which its
 // getter reads (0xf0 the EDID read and parsed, 0xff failed, 0 not read). A body without it has no HDMI port
 //
-// `acc`: the accelerometer, stood in at its sample cache (src/lab/acc.mjs H-ACCINIT, S-ACCREG, S-ACCSAMPLE,
-// H-SLOPEINIT; docs/hle-gaps/4.7.md 4.7.3), in the model's disassembly notation (data at run-time addresses): init, the ACC
-// module init, run natively with its device part, the call at device (the data-ready pin's set-up and the register
-// API's kernel objects), stepped over; ptrs [counter slot, copy slot], the two pointers the init stores (the sample
-// counter's address and the cache copy's run-time address); main, ACC_MAIN's entry (task 121, which the init starts);
-// probed, the halfword ACC_MAIN sets to 1 after a successful probe; reg {open, read, write, close}, the sensor's
-// register API, and dev [channel, device], what the probe opens; who_am_i [register, value], the probe's read and the
-// value it wants; setup, the probe's register writes [register, value]; copy and correct, the cache copy and the
-// correction ACC_MAIN calls each cycle; words [accelerometer x/y/z, temperature], the halfwords the sample read's
-// completion packs, and counter, the sample counter it increments; cycle_ms, ACC_MAIN's period (80 when not given);
-// refs, the six pose references the init computes (pose 0 is the level camera); axes, the axis order and polarity the
-// remap reads; slope {init, main, get}, PER_SLOPE's init, its task entry (task 78) and the gauge's getter; rotate
-// {init, main, get, pose, index, publish, event}, PER_ROTATE for --rotate on (H-ROTINIT): its init (the boot calls it
-// after PER_SLOPE's), its task entry (task 59), the orientation getter (the EXIF code of the reported index), the
-// orientation word its readers take (0..5) and the reported index (0..4), the event publish it calls on a change and
-// that event. A body without it keeps the accelerometer and PER_SLOPE off
-// (the gauge reads the BSS)
+// `acc_native`: the accelerometer's module, PER_SLOPE and PER_ROTATE run natively, the sensor stood in at its sample
+// cache (src/lab/acc.mjs H-ACCINIT, S-ACCREG, S-ACCSAMPLE, H-SLOPEINIT, H-ROTINIT; docs/hle-gaps/4.7.md 4.7.3), at the
+// addresses src/fw/facts.mjs accelerometer reads (fact 'acc'), and S-HEAP (src/lab/play.mjs) serves the block get and
+// release of the heap's pool 2, which Level Adjust's sampling loop calls instead of malloc and free; given for a body
+// whose gauge and Level Adjust are known to run so (X). A body without it keeps the accelerometer and PER_SLOPE off
+// (the gauge reads the BSS; Level Adjust's loop waits for samples that never come)
 //
 // `sio_devices`: the devices on PER_SIO's channels the lab has, [{channel, device}] (src/lab/sio.mjs S-SIOIIC and
 // H-SIOMAP; a device name of its DEVICES, 'charger': src/lab/charger.mjs S-CHARGER). A body without it runs PER_SIO's
 // channels natively against lab-stub pages, its channel map unset
-//
-// `modack_queues`: the module queues of the body's API target table that E143's has no counterpart of, [queue id,
-// its name in the object-name table], which S-MODACK answers too (src/lab/camapp.mjs module_queues)
-//
-// `heap_pool`: the firmware heap's block get and release of its pool 2 (get, put, the pool's block bytes), which Level
-// Adjust's sampling loop calls instead of malloc and free; S-HEAP (src/lab/play.mjs), whose memory is that pool's,
-// serves them too. A body without it runs them natively
-//
-// `heap_blocks`: 'pool' where S-HEAP hands out blocks of the firmware heap's own sizes (src/fw/facts.mjs heapBlocks) in
-// place of the request rounded up to 16 bytes: a body whose code stores past the end of a block it asked for, which the
-// camera's block has room for (E125, docs/model-survey.md finding 176)
 //
 // `card_fs`: whether the card's file system runs natively (src/lab/storage.mjs; docs/hle-gaps/4.8.md 4.8.4): native, at
 // the seams src/fw/facts.mjs fileSystem reads (fact storage); errlog, the error logs its card's queries make in the lab
@@ -155,12 +133,13 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // tasks [word, name] (the first, its wake-up, posts the reply), OlyTaStCpu and the wake-up's reply. A body without it
 // runs --audio auto as off and refuses --audio on
 //
-// `ui_out`: UI_OUT, the module of the camera's lamps (and on E143 its operation sounds), where the lab runs it
+// `ui_out`: UI_OUT, the module of the camera's lamps, its operation sounds and its sound input, where the lab runs it
 // (src/lab/play.mjs H-UIOUTSTART: E134, whose file layer asks it for the card's access lamp; E143, whose AF beep is a
-// request to it): init, its init's entry, and task, its static task's entry. A body without it does not run UI_OUT
+// request to it; E146 and E147, as E143). Its init and its static task are read by src/fw/facts.mjs uiOutStart (fact
+// ui_out_start). A body without it does not run UI_OUT
 // `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
-// E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init and task as ui_out's. A body
-// without it does not run SERV_MAIN
+// E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init, its init's entry, and task,
+// its static task's entry. A body without it does not run SERV_MAIN
 // `lens_native`: the lens on the mount runs natively, the default (src/lab/lens.mjs with S-LENSMCU; OM_EMU_LENS=stand-in
 // takes S-LENS; docs/hle-gaps/4.4.md 4.4.2), on a body whose card's file system runs too; the driver's addresses are read
 // by src/fw/facts.mjs lensDriver (fact lens_driver). A body without it has S-LENS (src/lab/camapp.mjs), locked on the
@@ -170,7 +149,7 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // res_size and res_read; slot, where USTART_L loads sound 0; erase, the NAND access's erase operation; sound {load,
 // guard, end}, the sound area's address, the flash access guard's window for its writes, and the most of it a host's
 // image may cover; extract_sha256, the digest of the NAND extract the hosts keep (src/fw/labfw.mjs labNand; on node
-// unpacked/<code>/<bin>.nand2.bin, nandPath). A body without it (or a host without env.nand) keeps the tables at 0
+// unpacked/<code>/<bin>.nand4.bin, nandPath). A body without it (or a host without env.nand) keeps the tables at 0
 // `power_native`: the power manager starts at the play bring-up and the power lever's off runs the firmware's own
 // power-off to its last write (src/lab/power.mjs H-PWRSTART, S-IOEXP, S-SHUTDOWN, H-POWER; docs/hle-gaps/4.7.md 4.7.4), at
 // the addresses src/fw/facts.mjs powerOff reads (fact 'power.off'); given for a body whose power-off is known to run so
@@ -182,7 +161,10 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // docs/hle-gaps/4.3.md 4.3.3, docs/hle-gaps/4.3.md 4.3.5), at the addresses and layouts src/fw/facts.mjs recFile and recImage read (facts 'rec_file' and
 // 'rec_image'; recImage throws where REC_IMAGE's forms differ, so a body with recFile's parts read has both); on the
 // E144 family's REC version (REC_FILE waiting on its queue alone, no header fill) at the addresses src/fw/facts.mjs
-// recFileQueue reads, with no 'rec_image': REC_IMAGE's part in the lab's call (H-EXIFINIT, H-RECINIT, H-RECFILE,
+// recFileQueue reads: REC_IMAGE natively on E144, E148, E139 and E145, by recImageQueue ('rec_image'; H-RECIMAGE,
+// S-RECREQ, S-JPEGENC in rec_jpeg_make_image's place; docs/model-survey.md findings 177 and 186; E129 and E132 of the
+// version below too), on the others 'rec_image' null:
+// REC_IMAGE's part in the lab's call (H-EXIFINIT, H-RECINIT, H-RECFILE,
 // S-EXIFPRM, S-RECIMAGE, S-JPEGENC; E145's loop inlining its start and finish); on the REC version before the family's
 // (E130, E133, E129, E132: a 284-byte packet, REC_FILE's loop inlining its start and finish, rec_make_file's file
 // context on its stack, E132's reached through rec_file_destination_record) at the addresses src/fw/facts.mjs
@@ -218,7 +200,7 @@ export const MODELS = {
     // object through holds 0x20008390, whose byte +0 is the flag (D)
     scpu_lle: {
       block: 'blk0e560000.OE.0107.bin', sha256: '2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807',
-      pins: { request: 'PB12', ready: 'PC3', message: 'PC2' }, gate: 0x20008390,
+      pins: { request: 'PB12', ready: 'PC3', message: 'PC2', wake: 'PA0' }, gate: 0x20008390,
     },
     // the SCPU init 0x5004dc55 attaches 0x5004e1fd at level 5 (0x5004de8e..99); 0x5004ded1 adds a callback to its
     // table of 4; UI_IN's port init 0x5014e3ab registers 0x5014e534 (0x5014e50e..14); UI_IN's start stage 0x5014bfc6
@@ -250,26 +232,8 @@ export const MODELS = {
     // addresses with their evidence): PER_SIO's channel of the sound IC, which the register access exec_data
     // 0x50a632c5 opens (`mov 14,d0` before 0x5005f0f7) and its callback 0x50a63385 configures (src/lab/wm8946.mjs), D
     audio: { codec_channel: 14 },
-    // the module init 0x50048cad calls the device part 0x500493ac at 0x50048cb4, stores 0x6034d9d4 and the run-time
-    // 0x6006a221 (= 0x50049201) at 0x50048cbf / 0x50048ccb, starts ACC_MAIN through OlyTaSt (0x50048ce2); the probe
-    // 0x50048fd1 opens (6, 107), reads register 0x0f, wants 0x6a and writes 0x10 = 0x10, 0x0d = 1, and 0x50048ead then
-    // sets 0x62963fb8 to 1; the completion 0x5004910a packs
-    // 0x62963fd6..da and 0x62963fde and increments 0x6034d9d4; 0x50048d14 writes the references at 0x6034d9b0; the remap
-    // 0x5005ff7d reads 0x6034e170; PER_SLOPE's init 0x5005fb31 starts task 78 (0x5005fb9c); the gauge's getter
-    // 0x5005f982; ACC_MAIN's cycle calls the copy through 0x62963f5c and then the correction 0x500493dc; the boot
-    // calls PER_ROTATE's init 0x5005a08c at 0x501e9c2b, after PER_SLOPE's at 0x501e9c17; it starts task 59 (entry
-    // 0x5005a17e, the task table's run-time word at 0x50018724) and sets its state 0x62965124 to 1; the task keeps the
-    // orientation in 0xa32c64f8 and the reported index in 0xa32c64f4, which the getter 0x5005a155 maps through the
-    // halfwords 0x6034e164 {11, 1, 6, 3, 8}, and on a change calls the publish 0x50025088 with event 0x4020310 (D)
-    acc: {
-      init: 0x50048CAD, device: 0x50048CB4, ptrs: [0x62963F58, 0x62963F5C], main: 0x50048EC2, probed: 0x62963FB8,
-      reg: { open: 0x5004C971, read: 0x5004CB57, write: 0x5004CB6D, close: 0x5004CB4C },
-      dev: [6, 107], who_am_i: [0x0F, 0x6A], setup: [[0x10, 0x10], [0x0D, 0x01]],
-      copy: 0x50049201, correct: 0x500493DC, words: [0x62963FD6, 0x62963FDE], counter: 0x6034D9D4,
-      refs: 0x6034D9B0, axes: 0x6034E170,
-      slope: { init: 0x5005FB31, main: 0x5005FB9C, get: 0x5005F982 },
-      rotate: { init: 0x5005A08C, main: 0x5005A17E, get: 0x5005A155, pose: 0xA32C64F8, index: 0xA32C64F4, publish: 0x50025088, event: 0x04020310 },
-    },
+    // the accelerometer (src/fw/facts.mjs ACC_E143, its evidence at the rule accelerometer)
+    acc_native: true,
     // the lens on the mount natively, the default (src/lab/lens.mjs, src/lab/lensmcu.mjs; docs/hle-gaps/4.4.md 4.4.2): the
     // driver's entry points, LENS_EXEC's queue, the lens-0 flags and the lens caches' NAND are read by src/fw/facts.mjs
     // lensDriver (E143's LENS_DRIVER_E143 there, with their evidence)
@@ -281,15 +245,17 @@ export const MODELS = {
     // for it (0x50000735: writes and erases in 0x4e420000..0x4e460000) (D); end: the guard's next window, the RAM log
     // at 0x4e820000 (D), taken as the most a host's image may cover (I: the area's real extent is not known);
     // extract_sha256: the digest of the NAND extract the hosts keep (src/fw/labfw.mjs labNand, src/fw/nand.mjs
-    // nandExtract over this .BIN: 557 spans, 5,822,171 bytes, X)
+    // nandExtract over this .BIN: 565 spans, 8,567,671 bytes, X)
     res_nand: {
       loader: 0x501A8CA0, size: 0x501A976D, read: 0x501A921F, slot: 0xA4000000, erase: 0x10300,
       sound: { load: 0x4E420000, guard: [0x4E420000, 0x4E460000], end: 0x4E820000 },
-      extract_sha256: 'd1bb5199e8621fc3dcbfd8393519393f75c4f7cbd723e7a493c9858d5cda6fa5',
+      extract_sha256: '68729adf7a927dd3bcb4ab4e537eac9871290bf7b63035add7c77051fd7321cb',
     },
-    // 0x5000314c / 0x50003156 run the heap's get 0x5000319c / release 0x50003466 with pool 2, whose block size is 16512
-    // (the table 0x60029908) and whose memory is 0x62424700.. (0x50003211), S-HEAP's (D)
-    heap_pool: { get: 0x5000314C, put: 0x50003156, bytes: 16512 },
+    // the AF Target Mode Settings screen's constructor 0x511b1665 clears 2344 bytes from +2160 (0x511b16c0..0x511b16c8)
+    // of an object its creator 0x511b1645 allocates with 3040: 1464 bytes past it (D). The camera's 3040-byte request
+    // gets a 16512-byte block (heapBlocks: 192 / 256, 2112 / 2176, 16448 / 16512); packed at 16 bytes the clear took
+    // the next blocks, at the screen's second opening the 8-byte object of the GUI's sub-state: with its vtable word 0
+    // the dispatch at 0x51238a6f called address 0 (X; docs/hle-gaps/4.4.md 4.4.16, src/lab/play.mjs heapPools)
     // the power manager started and the power-off run natively (src/lab/power.mjs; docs/hle-gaps/4.7.md 4.7.4), at the
     // addresses src/fw/facts.mjs powerOff reads (POWER_OFF_E143 there, with their evidence)
     power_native: true,
@@ -305,7 +271,7 @@ export const MODELS = {
     // with {u16 status, word 1, word 3} to the queue in its word 0 (0x5014f6aa..0x5014f736), S-MODACK's layout; a
     // message of kind 2 is a sound request (0x5014f7e0). The sound API 0x5041ee45 the AF beep reaches sends to the
     // first (docs/hle-gaps/4.5.md 4.5)
-    ui_out: { init: 0x5014F4E9, task: 0x5014F56C },
+    ui_out: true,
     // SERV_MAIN, the AF module's event service (src/lab/play.mjs H-SERVSTART; docs/hle-gaps/4.3.md 4.3.31; D unless
     // tagged): the boot calls its init 0x509b2281 after its checkpoint "3_e" (0x501e9aa4; the init clears the eight
     // subscriber slots 0x62af2350.. and their count, the byte 0x62af2370), then starts the task whose id is the
@@ -420,8 +386,8 @@ export const MODELS = {
     // and list, the
     // subjects' boxes (0xa33790b2 + 8 n, valid at 0xa337d53c + n; n from 0, or from 1 in that state, up to 8 records,
     // 0x5082af23..0x5082af98). The writer that runs in the lab is another, mdet.table_writer, which writes the main and
-    // part flags 0 and the list alone. A record is four corners (x, y) as halfwords, top left, top right, bottom left,
-    // bottom right (the writer's order; FACE's 0x50523fe3 takes x0, y0, x1 and the third corner's y for the centre,
+    // part flags 0 and the list alone. A record is 16 bytes (size), four corners (x, y) as halfwords, top left, top
+    // right, bottom left, bottom right (the writer's order; FACE's 0x50523fe3 takes x0, y0, x1 and the third corner's y for the centre,
     // width and height). active: the byte 0x50839ed0 returns, which the getter requires
     // (else no frames) and the writer requires before it posts UP_FACE (0x5082af9a..0x5082afee). aspect: the pair of
     // bytes the getter maps to the frame's aspect code (0x5083a368..0x5083a3f8; all zero: no frames): code -> pair
@@ -436,7 +402,7 @@ export const MODELS = {
     // 0x500258d4()) the index; 0x5100d77d..0x5100d7a5) and the aspect (0x50025931(code) the row)
     subject: {
       setting: 0x1E71, prop_read: 0x500417DA,
-      table: { main: [0xA337EFA1, 0xA337EFA2], part: [0xA337EFB2, 0xA337EFB4], count: 0xA337EFC4, list: 0xA337EFC6, max: 8 },
+      table: { main: [0xA337EFA1, 0xA337EFA2], part: [0xA337EFB2, 0xA337EFB4], count: 0xA337EFC4, list: 0xA337EFC6, max: 8, size: 16 },
       active: 0xA337F084, aspect: [0xA3378119, 0xA337811A],
       aspect_pairs: { 1: [4, 3], 2: [3, 2], 3: [16, 9], 4: [6, 6], 9: [3, 4], 10: [17, 9] },
       up_face: 0x50025747,
@@ -547,9 +513,12 @@ export const MODELS = {
     // logger init 0x5080445f is left out. cpu3_deferred: CPU 3's deferred-call ring (the post 0x500503d4 picks it by
     // the core register; its write and read indexes at +0x180 / +0x184, the runner 0x5005062d), cpu3_handlers: CPU 3's
     // IRQ handler table (ATTACH 0x5002e84e stores core 3's handlers there; core 0's at 0xa32600c0)
+    // kinds: the last kind start takes. record.tail: what a longer record holds past these fields (E146, E147:
+    // src/fw/facts.mjs mdetFacts)
     mdet: {
+      kinds: 5,
       api: { start: 0x5080A5E2, end: 0x5080A6DC, change_mode: 0x5080A79A, offer: 0x5080A912 },
-      record: { size: 96, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34 },
+      record: { size: 96, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail: [] },
       post: { done: 0x5080AEE5, busy: 0x5080ADE0, fn: 0x5080B987, slot: 0xA3375B98 },
       tasks: [{ name: 'MDET_DL_REQ', entry: 0x5080BAE8, flag: 0x600436D0, bit: 1 },
         { name: 'MDET_DL_LDL', entry: 0x5080C8A1, flag: 0x600436D2, bit: 2 },
@@ -597,7 +566,9 @@ export const MODELS = {
     // gio_keys: UI_IN's GIO key pins, E143's eight (pin words, interrupt records, IRQs and bits): E146's pin table
     // 0x60026000 (the class-0 pin read 0x50002a36), slot table 0x60026790 and records 0x600268fc (the port's places of
     // E143's; each record's +0 is the pin's word) hold E143's values for them (D, emu/test/test_giokeys.mjs units)
-    board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000], gio_keys: GIO_KEYS_E143 },
+    // work_pool: the pool of REC's work buffers (its construction's words, 0x50512f29 and 0x50512f2f, D)
+    board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000],
+      work_pool: [0x47FD8000, 0x47FD8000 + 0x2DFE3400], gio_keys: GIO_KEYS_E143 },
     vsc_extra: [0x6800, 0x1400],
     // the touch panel runs (no touch: false) since 2026-11-14, as E147's: E143's driver and controller with a close
     // that waits for the touch task before its release (0x501ea754: OlyEvSt of pattern 4 on its flag at 0x501ea77d,
@@ -611,6 +582,9 @@ export const MODELS = {
     // halfword 0x60042d94 (0x501f00a8..0x501f00af). The post 0x509cacd5 is called only by the AF module's event post
     // (0x5041b98b), the command post 0x509cad1e only by the adjustment module's subscription (0x5181a720)
     serv_main: { init: 0x509CAB41, task: 0x509CAB5F },
+    // UI_OUT, the lamps' and the operation sounds' module (src/lab/play.mjs H-UIOUTSTART; docs/hle-gaps/4.5.md 4.5.6):
+    // E143's, its init 0x5015324a and its task 0x501532cd (39)
+    ui_out: true,
     g4set: G4SET_UNCHECKED,
     // the lens on the mount natively, the default (src/lab/lens.mjs; docs/hle-gaps/4.4.md 4.4.3): its driver is E143's
     // but for addresses, the debug log's line numbers and the order of a few instructions (X: its serial layer, init
@@ -624,17 +598,17 @@ export const MODELS = {
     // (0x501ada85: 0x4e3e0000, E143's 0x4e420000; the loader's tables and its eleven sub-indexes, src/fw/facts.mjs
     // resTables); guard, the flash access guard 0x50000735's window for it (0x4e3e0000..0x4e420000, the window below
     // E143's); end, the guard's next window, the RAM log at 0x4e820000 as E143's (the area's real extent is I);
-    // extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (562 spans, 6,061,883 bytes, X)
+    // extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (567 spans, 8,529,822 bytes, X)
     res_nand: {
       loader: 0x501ADA65, size: 0x501AE532, read: 0x501ADFE4, slot: 0xA4000000, erase: 0x10300,
       sound: { load: 0x4E3E0000, guard: [0x4E3E0000, 0x4E420000], end: 0x4E820000 },
-      extract_sha256: '2a68d594f6c2242212e8acd164a035b69b9ed8815fdc1fd034c8f3ff2201c4bf',
+      extract_sha256: '2320440dfe99193e0a7cfe45b3f83a136f45745cc7ab09ae4a70265a6d5da9ba',
     },
     // the SCPU's block at file offset 0x0e520000, byte-identical to E143's (docs/om1-scpu-spec.md section 2; D: the same
     // sha256), so E143's pins and gate
     scpu_lle: {
       block: 'blk0e520000.OE.0107.bin', sha256: '2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807',
-      pins: { request: 'PB12', ready: 'PC3', message: 'PC2' }, gate: 0x20008390,
+      pins: { request: 'PB12', ready: 'PC3', message: 'PC2', wake: 'PA0' }, gate: 0x20008390,
     },
     // the SCPU's backed-up words the firmware writes and reads, [index, byte], and its writes without data or an
     // answer (src/lab/scpudev.mjs S-SCPUDEV; E143's [2, 0] and none): the time-zone record's write and read wrappers
@@ -669,25 +643,11 @@ export const MODELS = {
     uiin_init: { init: 0x5014FCF2, left: [], wake: [0xA32BFF5E, 0x5004F94A], ad_errlog: [0x28001511, 0x50150B61],
       keys: [0x5015138F, 0x6034FACC, 0x500029AE], ad: [[12, 0x629B3260, 2]],
       ioexp_keys: 0x501516DB, start: [0x5014FD27, 0x50150C6B] },
-    // as E143's (D: the module init, ACC_MAIN, the probe, the sampler's completion, the copy, the correction, the
-    // register API and PER_SLOPE compare instruction for instruction with E143's but for addresses; the gauge's getter
-    // calls the adjust state machine with a 72-byte frame, which has a seventh operation): the init 0x5004999e calls the
-    // device part at 0x500499a5 and stores 0x6034d9d4 and the run-time 0x6006af12 (= 0x50049ef2) at 0x6298d750 /
-    // 0x6298d754; the completion 0x50049dfb packs 0x6298d7ce..d2 and 0x6298d7d6; the remap 0x50061a33 reads 0x6034e2c4;
-    // PER_ROTATE's init 0x5005bb0e and task 0x5005bc00 compare with E143's instruction for instruction but for absolute
-    // addresses, with the same two hysteresis tables, the same words 0xa32c64f0..f8 and the getter's halfwords at
-    // 0x6034e2b8; its publish is 0x50025153 (D)
-    acc: {
-      init: 0x5004999E, device: 0x500499A5, ptrs: [0x6298D750, 0x6298D754], main: 0x50049BB3, probed: 0x6298D7B0,
-      reg: { open: 0x5004E3F3, read: 0x5004E5D9, write: 0x5004E5EF, close: 0x5004E5CE },
-      dev: [6, 107], who_am_i: [0x0F, 0x6A], setup: [[0x10, 0x10], [0x0D, 0x01]],
-      copy: 0x50049EF2, correct: 0x5004A0CD, words: [0x6298D7CE, 0x6298D7D6], counter: 0x6034D9D4,
-      refs: 0x6034D9B0, axes: 0x6034E2C4,
-      slope: { init: 0x500615E7, main: 0x50061652, get: 0x50061436 },
-      rotate: { init: 0x5005BB0E, main: 0x5005BC00, get: 0x5005BBD7, pose: 0xA32C64F8, index: 0xA32C64F4, publish: 0x50025153, event: 0x04020310 },
-    },
-    // as E143's (D): pool 2's get 0x5000314d and release 0x50003157, block 16512 (the table 0x60029910), memory 0x62424700
-    heap_pool: { get: 0x5000314D, put: 0x50003157, bytes: 16512 },
+    // the accelerometer: as E143's (D: the module init, ACC_MAIN, the probe, the sampler's completion, the copy, the
+    // correction, the register API, PER_SLOPE and PER_ROTATE compare instruction for instruction with E143's but for
+    // addresses; the gauge's getter calls the adjust state machine with a 72-byte frame, which has a seventh operation)
+    acc_native: true,
+    // as E143's: the constructor 0x511c00e5 clears 2344 bytes from +2160 of 3040 (0x511c00ce, the memset at 0x511c0148)
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card), and its HLS side (src/lab/media.mjs;
     // docs/hle-gaps/4.8.md 4.8.7): E143's (its entry has the meaning of each field), each function paired by the map
     // (bin/xto.mjs) and compared with E143's instruction for instruction but for absolute addresses and source line
@@ -793,12 +753,12 @@ export const MODELS = {
     // erase operation 0x10300 (the type-2 write path's, 0x501b682f); the sound area: load, the loader's first read
     // (0x501b5a79: 0x4e3e0000, as E146's; its tables and eleven sub-indexes, src/fw/facts.mjs resTables); guard, the
     // flash access guard 0x50000724's window for it (0x4e3e0000..0x4e420000); end, the RAM log at 0x4e820000 as E143's
-    // (the area's real extent is I); extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (560 spans, 5,881,622
+    // (the area's real extent is I); extract_sha256: src/fw/nand.mjs nandExtract over this .BIN (580 spans, 15,914,146
     // bytes, X)
     res_nand: {
       loader: 0x501B5A59, size: 0x501B6526, read: 0x501B5FD8, slot: 0xA4000000, erase: 0x10300,
       sound: { load: 0x4E3E0000, guard: [0x4E3E0000, 0x4E420000], end: 0x4E820000 },
-      extract_sha256: '327182226aeb4dc9aee9ab99d318121ca7e64658e0b67dc2759c5acb0bb6a08f',
+      extract_sha256: '5b4504f72bc5234072d7ede70ad2d8c1f30c99ada118789b8ddeb9c0243e28d6',
     },
     // property 4513 (the output device) reads the play path makes from one more site than E143's GUI (X)
     prop_sites: [0x503DAF24],
@@ -815,7 +775,7 @@ export const MODELS = {
     // and 0x8012710. gate: the literal 0x8012aa8 its power-on gate 0x8012256 and the release 0x8012540 load (D)
     scpu_lle: {
       block: 'blk0e520000.OE.0107.bin', sha256: '9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377',
-      pins: { request: 'PB12', ready: 'PC3', message: 'PC2' }, gate: 0x200083a0,
+      pins: { request: 'PB12', ready: 'PC3', message: 'PC2', wake: 'PA0' }, gate: 0x200083a0,
     },
     // as E143's (D): the SCPU init attaches 0x5004f9bc at level 5 (0x5004f64c..57), its registration 0x5004f690 keeps
     // its count at 0xa32bff60 (E143's 0xa32bff5c); UI_IN's port init registers 0x501595dc (0x501595b6..bc); its start
@@ -936,33 +896,10 @@ export const MODELS = {
     // codec's register access 0x50a632e5 and callback 0x50a633a5 are E143's but for `mov 13,d0` where E143 has
     // `mov 14,d0`, twice in each (D; E147's hot shoe is one channel lower too, 4.1.34)
     audio: { codec_channel: 13 },
-    // E146's layout with E147's own probe and cadence (D; docs/hle-gaps/4.7.md 4.7.3, 2026-11-22): the init 0x50049416
-    // clears the enable halfword 0x6298d7b0, calls the device part at 0x5004941d, stores the counter 0x603579d4 and
-    // the run-time 0x6006a9c1 (= the copy 0x500499a1) at 0x6298d750 / 0x6298d754, the references 0x5004947d write
-    // 0x603579b0.., and it starts ACC_MAIN 0x50049640 (task id halfword 0x60042dc0). ACC_MAIN's first call 0x5004962b
-    // runs the probe 0x50049771 (open (6, 107) 0x5004e19f, read 0x0f 0x5004e385 wanting 0x70, write 0x5004e39b 0x10 =
-    // 3 and 0x0d = 1, close 0x5004e37a, the pin enable 0x50052e65(129)) and on its 0 sets 0x6298d7b0 = 1, the probe's
-    // success flag and ACC_MAIN's enable at once (E143's 0x62963fb8 and its setter 0x50048ead); else ACC_MAIN
-    // returns. Then, while the halfword is 1, the copy through 0x6298d754 (calls), the correction 0x50049b74 and
-    // 0x5002c6e5(30): every 30 ms (cycle_ms; E143's 80). The completion 0x500498aa packs the temperature 0x6298d7d6,
-    // three more halfwords 0x6298d7d8..dc (no reader here) and the accelerometer 0x6298d7ce..d2, which the copy reads,
-    // and increments 0x603579d4 (0x50049955..5e); the remap
-    // 0x5005cb7c reads the axis table 0x60357e74 (1, -2, 3 in the image); PER_SLOPE's init 0x5005c730 starts task
-    // 0x5005c79b (id 0x60042d6c); the gauge's getter 0x5005c57f; PER_ROTATE's init 0x50056cf8, task 0x50056dea,
-    // getter 0x50056dc1 (the halfwords 0x60357e68), orientation 0xa32c5690 (0x50056de1), reported index 0xa32c568c,
-    // and on a change the publish 0x500250d2 with event 0x4020310 (0x50057089..a0)
-    acc: {
-      init: 0x50049416, device: 0x5004941D, ptrs: [0x6298D750, 0x6298D754], main: 0x50049640, probed: 0x6298D7B0,
-      reg: { open: 0x5004E19F, read: 0x5004E385, write: 0x5004E39B, close: 0x5004E37A },
-      dev: [6, 107], who_am_i: [0x0F, 0x70], setup: [[0x10, 0x03], [0x0D, 0x01]], cycle_ms: 30,
-      copy: 0x500499A1, correct: 0x50049B74, words: [0x6298D7CE, 0x6298D7D6], counter: 0x603579D4,
-      refs: 0x603579B0, axes: 0x60357E74,
-      slope: { init: 0x5005C730, main: 0x5005C79B, get: 0x5005C57F },
-      rotate: { init: 0x50056CF8, main: 0x50056DEA, get: 0x50056DC1, pose: 0xA32C5690, index: 0xA32C568C, publish: 0x500250D2, event: 0x04020310 },
-    },
-    // pool 2's get 0x50003136 and release 0x50003140 (mov 2,d0 into the heap's get 0x50003186 / release
-    // 0x50003450), block 16512 (the table 0x60029914's word 2) (D)
-    heap_pool: { get: 0x50003136, put: 0x50003140, bytes: 16512 },
+    // the accelerometer: E146's layout with E147's own probe (WHO_AM_I 0x70) and cadence (30 ms) (D;
+    // docs/hle-gaps/4.7.md 4.7.3 and 4.7.7)
+    acc_native: true,
+    // as E143's: the constructor 0x511d18f2 clears 2680 bytes from +2464 of 3456 (0x511d18db, the memset at 0x511d1955)
     extra_tasks: [
       0x501E3ECA,   // started by the display task init (0x501cfd03, E143 0x501c2f13 starts no task), X
     ],
@@ -973,6 +910,9 @@ export const MODELS = {
     // halfword 0x60042d14 (0x501f7e78..0x501f7e7f). The post 0x509cfa26 is called only by the AF module's event post
     // (0x50429ae0), the command post 0x509cfa6f only by the adjustment module's subscription (0x51824673)
     serv_main: { init: 0x509CF892, task: 0x509CF8B0 },
+    // UI_OUT, the lamps' and the operation sounds' module (src/lab/play.mjs H-UIOUTSTART; docs/hle-gaps/4.5.md 4.5.6):
+    // E143's, its init 0x5015a6c7 and its task 0x5015a74a (39)
+    ui_out: true,
     // E143's board (src/fw/board.mjs) but for the flash library, which E147 runs from its image head linked at
     // 0x3FFDEFE0 (memcpy/memset, the core-id getter: d32 calls from flash into it, X); the compositor leaves the
     // register blocks VSC_UNAPPLIED unapplied. The play banks (src/fw/board.mjs play_banks): MM's bank 0x5a at
@@ -983,9 +923,10 @@ export const MODELS = {
     // interrupt record 0x60026900 + 32 x (0x60026794)[pin] (the port's places of E143's tables; each record's +0 is the
     // pin's word): all dedicated but 49 and 108, which are each the only modelled pin of their groups, thirteen IRQs
     // (D, the tables' bytes; emu/test/test_giokeys.mjs units)
+    // work_pool: the pool of REC's work buffers (its construction's words, 0x505220ad and 0x505220b3, D)
     board: {
       family: 'E143', library: { base: 0x3FFD0000, size: 0x30000, image: [0, 0x30000 - 0xEFE0, 0xEFE0] },
-      vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000],
+      vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000], work_pool: [0x4DFD4400, 0x4DFD4400 + 0x31FE0C00],
       gio_keys: { pins: [
         { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },
         { pin: 20, word: 0x9B880700, status: 0x9B882F94, enable: 0x9B8830D4, bits: [0x1, 0x2], irq: 68, shared: false },
@@ -1002,7 +943,10 @@ export const MODELS = {
         { pin: 30, word: 0x9B880980, status: 0x9B882FBC, enable: 0x9B8830FC, bits: [0x1, 0x2], irq: 78, shared: false },
       ] },
     },
-    overrides: FACE_BEAUTY_NONE('0x501f7a74', '0x60042da0'),
+    overrides: {
+      ...FACE_BEAUTY_NONE('0x501f7a74', '0x60042da0'),
+      '0x50468ad3': { to: '0x50468a69', why: 'MVR_MOVIE\'s handler of command 21 (src/lab/mvrec.mjs MVR.prepare), which the map has no place for (the frame is 136 bytes, E143\'s 80): the same steps with d0 the context: the parameter test with 40197, the copy of 168 bytes at 0x50468aa0, the state store at 0x50468b78 (1 here and on E146, E143\'s 13) (D)' },
+    },
   },
   E144: {
     name: 'OM-5', bin: 'OLY_E_144_1200_0000_0000.BIN', version: '1.2', res_block: 'blk017c0000.OE.0101.bin', checked: true,
@@ -1023,6 +967,9 @@ export const MODELS = {
     // control itself, as the E118 family's), since 2026-11-11 (docs/model-survey.md findings 151 and 152; X:
     // test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
+    // the accelerometer: E143's sensor and 80 ms cadence on channel 10, its axis table {-1, 2, 3} (D;
+    // docs/hle-gaps/4.4.md 4.4.18). Without it Level Adjust's Adjust never ended (X)
+    acc_native: true,
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'OM-5')
     rec_native: true,
@@ -1100,6 +1047,9 @@ export const MODELS = {
     // its family's group-4 stand-in (H-G4SET not applied; the producer, the port's place of E143's, is not checked on
     // E144 either, and its start and S1 run so; X: modelcheck)
     g4set: G4SET_UNCHECKED,
+    // the accelerometer: E147's sensor and cadence on channel 10, its axis table {-1, 2, 3} the other way round (D;
+    // docs/hle-gaps/4.4.md 4.4.18). Without it Level Adjust's Adjust never ended (X)
+    acc_native: true,
     // its board family's (src/fw/board.mjs FAMILIES.E144; the same MMIO family the survey reads, ISC 0x8fe00000,
     // VSC 0x9c000000, engine 0x9c100000), as E144's
     board: { family: 'E144' },
@@ -1136,6 +1086,8 @@ export const MODELS = {
     // media control's command 2, whose case of the application's switch (0x5080624c..) calls the picture file API's copy
     // all (0x502dcc55, D); S-MDAEND takes its end (docs/hle-gaps/4.8.md 4.8.30; X: test/test_copyall.mjs)
     card_fs: { native: true, hls: 'rule', second_slot: true, cab: { copy_all: 2 } },
+    // the accelerometer: as E144's, on channel 9 (X: test/test_acc.mjs --session)
+    acc_native: true,
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-M1MarkIII')
     rec_native: true,
@@ -1195,7 +1147,7 @@ export const MODELS = {
     // 0x5010caa2 reads) sends a 44-byte message to the queue of the halfword 0x6004192e (117), which the init sets up
     // (0x5010cb61), with no timeout (0x50030432(queue, -1) at 0x5010c35f). X: with the init and the task run, the task
     // waits, and a session's 72 lamp requests to the shooting screen, S2 and PLAY all complete
-    ui_out: { init: 0x5010CB57, task: 0x5010CBDA },
+    ui_out: true,
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card), since UI_OUT runs: E134's file
     // layer asks for the card's access lamp around its accesses (0x5066dea4: lamp 6, 0xffff and 500 to start, 0 to
     // stop, I: a blink of 500 ms; from the file layer's 0x50648255, 0x506483cf, 0x5064840c, 0x50648540, 0x50648562 and
@@ -1292,6 +1244,8 @@ export const MODELS = {
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
+    // the accelerometer: as E144's (X: test/test_acc.mjs --session)
+    acc_native: true,
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-M5MarkIII')
     rec_native: true,
@@ -1338,6 +1292,8 @@ export const MODELS = {
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
+    // the accelerometer: as E144's, on channel 9, its axis table {-1, -2, -3} (X: test/test_acc.mjs --session)
+    acc_native: true,
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-P7')
     rec_native: true,
@@ -1376,6 +1332,8 @@ export const MODELS = {
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card); its HLS media side by the rule
     // as E144's (hls 'rule', X: test/test_storage.mjs --hls)
     card_fs: { native: true, hls: 'rule' },
+    // the accelerometer: as E144's, its axis table E142's (X: test/test_acc.mjs --session)
+    acc_native: true,
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-M10MarkIV')
     rec_native: true,
@@ -1447,7 +1405,6 @@ export const MODELS = {
     // D). The camera's 240-byte request gets a 2112-byte block (heapBlocks: 128 / 192, 2048 / 2112, 16384 / 16448);
     // packed at 16 bytes the last two words fell on the child object allocated next, 1 over its vtable word
     // (X: 0x50e366e7), and the panel's destructor 0x50e366fa faulted on it at 0x50e3672e
-    heap_blocks: 'pool',
     // S-CARD's mount test (src/lab/camapp.mjs): E125's DCF remain count 0x505f49ad tests the drive status 0x5061cb03
     // returns for its error bits only, `btst 63,d0; mov 1,d1; beq` at 0x505f49d0, where E143's (0x5087d7dc) goes on
     // only with the mount bit 0x1000 set too, `btst 4096,d1; bne` at 0x5087d80a, the status's bit 12 copied from the
@@ -1557,7 +1514,7 @@ export const MODELS = {
     rec_native: true,
     // the family's stub pages and the serial controllers' blocks of channels 9, 2 and 3, as E132's (its sessions write
     // those blocks and no other, X)
-    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000] },
+    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000, 0x99F00000] },
     // the map from E143 pairs 0.94M instructions; from E145 2.61M with 33 conflicts, from E142 1.76M (129), from E140
     // 1.84M (117); through E145 137 of the overrides carry (72 nulls) and 2 fail, through E142 116 (60) and 16, through
     // E140 117 (60) and 16 (X: port.json port_via.map, carried, carry_failed, bin/port.mjs with each). Through E142 and
@@ -1593,7 +1550,7 @@ export const MODELS = {
     // 0x98500000.., index 3's at 0x98600000.. (D). The driver's configurations write them; the transfers on channel 9
     // are S-SIOIIC's, on channel 2 the panel's, on channel 3 the IIC bus driver's (the compass's and the
     // accelerometer's, whose waits S-IICWAIT answers) (I: the pages keep what is written, as the family's)
-    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000] },
+    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000, 0x99F00000] },
     // as E129, a TG-5 whose main block has E129's size and base: E145 is taken; the map from E145 pairs 2.68M
     // instructions with 20 conflicts, 137 of the overrides carry (72 nulls) and 2 fail (X: port.json port_via.map,
     // carried, carry_failed); the other references were not measured
@@ -1610,20 +1567,6 @@ export const MODELS = {
     // 0 (the polled path 0x50050821), and the interrupt's ends 0x50051719..0x50051770 and 0x500519f2..0x50051a84
     // dispatch through 0x50051814 (D)
     sio_devices: [{ channel: 9, device: 'charger' }],
-    // module queues of its API target table (0x608542fc, by target) that E143's has no counterpart of, which S-MODACK
-    // answers as it answers E143's (src/lab/camapp.mjs module_queues): target 38 -> 0xe6 and 43 -> 0xdf, named
-    // CATEGORY_MAIN and LOGGER_MAIN in the object-name table (name[24] + u16 id, their records at 0x512ef790 and
-    // 0x512ef6da, D). Their tasks do not run in the lab. CATEGORY_MAIN: the start's error factor check (0x50be0796,
-    // setErrorFactor) asks isCategoryUpdate first (0x50be13b8), which on this body (an industrial TG-5,
-    // OlyHfwOpeIndustrial, the CALS quality) is a real check: the synchronous DISPLAY cmd 43 (0x5029c9e9 ->
-    // 0x50299470), whose status 0 reads as "update" (the DISPLAY loop's reply word (36,sp), cleared at 0x501ecf4f, is
-    // not set by cmd 43's handler 0x501ed607, D; that the send returns it, I); so the start shows "Update folder
-    // Allocation"'s progress screen (factor 22 -> request 267 -> GUI 0x10c, "Busy") and updateCategoryInfo
-    // (0x50710d83) posts its request to CATEGORY_MAIN (D; E145 has the same check as a stub that returns 0,
-    // 0x50743489, D). Without the answer the screen stayed (X). LOGGER_MAIN: its request is posted at the start;
-    // without the answer the session stopped after the clock was set, the application's queue 6 full (X; why is ?);
-    // it no longer stops without it (X, 2026-11-10: three of its queue's four messages held; docs/hle-gaps/4.3.md 4.3.2)
-    modack_queues: [[0xE6, 'CATEGORY_MAIN'], [0xDF, 'LOGGER_MAIN']],
   },
   E118: {
     name: 'E-M5 II', bin: 'OLY_E_118_4100_0000_0000.BIN', version: '4.1', res_block: 'blk01460000.OE.0101.bin', checked: true,
@@ -1648,12 +1591,6 @@ export const MODELS = {
     // state 0x0108 panel 206, where E143's is 324 (X: ShowPanelEx(206) at the start, the frame's orange clock and Y/M/D,
     // then panel 10 about 3 s of lab time on; docs/hle-gaps/4.9.md 4.9.5)
     date_prompt_panel: 206,
-    // A-TPMASK-1 (src/lab/play.mjs tp_mask_check): the TFT shooting screen's (0x0108 panel 10) gesture mask is 0x1f1,
-    // E143's TP_MASK_START, not E143's 0x11f1: the word (0x62a3ebc0's counterpart) reads 0x1f1 on panel 10 once the
-    // start's panel 206 (0x11f1, about 2 s of lab time) has gone, and after every rebuild over a switch back to the TFT,
-    // written by TP_MASK from the GUI task (X: a Player session; docs/hle-gaps/4.9.md 4.9.4). E118's
-    // alone: E122's and E120's word reads E143's 0x11f1 there (X, 4.9.5)
-    tp_mask_shooting: 0x01F1,
     // through E122 (port_via): the family's reference, whose overrides it takes over (the evidence at E122's entry)
     port_via: 'E122',
     // as E122's (src/fw/models.mjs E122, the evidence there): the reset path's early driver inits, the table walk
@@ -1826,11 +1763,14 @@ export const MODELS = {
 };
 export const codeOf = (m) => 'E' + m.bin.slice(6, 9);
 export const romPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.blk00000000.OE.0100.bin`;
+// the main code block's container tail (32 bytes, src/fw/olyfw.mjs), which provisioning keeps beside the blocks; a
+// checkout provisioned before it has none, and reads it from the .BIN (checks/lib/env.mjs loadRomTail)
+export const tailPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.blk00000000.tail.bin`;
 export const resPath = (m) => `unpacked/${codeOf(m)}/${m.bin}.${m.res_block}`;
 // the NAND extract of a body that gives res_nand (src/fw/labfw.mjs labNand, made at provisioning), else null. The name
-// changes with what nandExtract keeps (2: Grainy Film's grain, until then .nand.bin), so an extract an older checkout
-// made is not taken for this one's: it counts as missing and is made again (host/firmware.mjs provision), and the older
-// file stays for a checkout that shares the directory
-export const nandPath = (m) => (m.res_nand ? `unpacked/${codeOf(m)}/${m.bin}.nand2.bin` : null);
+// changes with what nandExtract keeps (2: Grainy Film's grain, until then .nand.bin; 3: every image; 4: C3D's sprites),
+// so an extract an older checkout made is not taken for this one's: it counts as missing and is made again
+// (host/firmware.mjs provision), and the older file stays for a checkout that shares the directory
+export const nandPath = (m) => (m.res_nand ? `unpacked/${codeOf(m)}/${m.bin}.nand4.bin` : null);
 // the SCPU block of a body that gives scpu_lle, else null
 export const scpuPath = (m) => (m.scpu_lle ? `unpacked/${codeOf(m)}/${m.bin}.${m.scpu_lle.block}` : null);

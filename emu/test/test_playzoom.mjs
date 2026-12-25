@@ -13,6 +13,10 @@
 //                    part of the source, against the test's computation over the whole picture.
 //                    Control: with the work buffer cleared and the decode's write of it left out, as before 4.8.40, the
 //                    enlarged view is all zero
+//                    A swipe to the other picture, a tap (the zoom bar appears) and a tap on the bar (4.8.45): the camera
+//                    asks for the picture's face search first, on E143 the luma plane of 640 x 426 in the image format
+//                    3076 (A-IMGPIPE-22), against the test's scale of the file's luma and, the control, of the other
+//                    file's; then the enlarged view, the bank and the composite against the file as above
 //   node emu/test/test_playzoom.mjs    (OM_EMU_MODEL=E146 / E147 for the other bodies)
 import { fileURLToPath } from 'node:url';
 
@@ -24,6 +28,9 @@ const PICTURE = [1620, 1080], LARGE = [2592, 1944], BLOCK = 8;
 const PART = { 2: [810, 540], 3: [540, 360] }, PART_LARGE = [1458, 972], TAPS_LARGE = [80, 31, -7];
 // the navigator's two scales (X): the picture by the codes 3 and 3 to a work image, then to its place
 const NAV_CODES = [3, 3], NAV_TAPS = [68, 34, -4];
+// the part the zoom bar's tap at BAR shows (X: the steps 0x4c9 and 0x4c8 of 1/4096 pixel, six times the view), and the face search's picture
+// with the library's prefilter row for its ratio 2.53
+const BAR = [850, 300], PART_BAR = [270, 180], FACE = [640, 426], FACE_TAPS = [50, 33, 6];
 const STAND_INS = ['S-IMGPIPE', 'A-IMGPIPE-4', 'A-IMGPIPE-8', 'A-IMGPIPE-14', 'A-IMGPIPE-15'];
 const VIEW_IMG = 1, VIEW_ALL = 0x3f;
 
@@ -172,6 +179,31 @@ export async function playZoomSession() {
     v = against(lr, large, PART_LARGE, at(lr), TAPS_LARGE, lbox);
     ok(gui() === ZOOM && large.width === LARGE[0] && pm.decodes.length === n && runs.length === 3 && lr.part === true && JSON.stringify(lr.taps) === JSON.stringify([TAPS_LARGE, TAPS_LARGE]) && v.wrong === 0 && composite(lr).ok,
       `${MODEL}: ${LARGE.join(' x ')} at two times (${gui()}): the part ${PART_LARGE} around ${at(lr)} of the prefiltered picture (${v.wrong} pixels differ): ${JSON.stringify(lr)}`);
+
+    // a swipe on from the last picture to the first, then two taps at the zoom bar's place: the first shows the bar
+    step(-1);
+    const touch = (action, x, y) => { pl.run_input({ type: 'touch', action, x, y }); ca.pump(); };
+    const tap = ([x, y]) => { touch('down', x, y); idle(150); touch('up', x, y); idle(1300); };
+    touch('down', 700, 300);
+    for (let x = 650; x >= 200; x -= 75) { idle(50); touch('move', x, 300); }
+    touch('up', 200, 300); idle(1500);
+    const swiped = gui(), n0 = imgpipe.runs;
+    tap(BAR);
+    const bared = gui(), n1 = imgpipe.runs, lumas = imgpipe.luma_runs;
+    tap(BAR);
+    const made = imgpipe.log.filter((r) => r.n > n1), face = made.find((r) => r.format), view2 = made.findLast((r) => r.dst_width === VIEW[0] && r.dst_height === VIEW[1]);
+    const nav2 = made.at(-1), vbox = view2 && [(nav2.dst - (nav2.dst_x ?? 0) * 2 - view2.dst) % view2.pitch / 2 + (nav2.dst_x ?? 0), Math.floor((nav2.dst - view2.dst) / view2.pitch), nav2.dst_width, nav2.dst_height];
+    ok(swiped === SINGLE && n1 === n0 && gui() === ZOOM && imgpipe.luma_runs === lumas + (MODEL === 'E143' ? 1 : 0) && face?.format === (MODEL === 'E143' ? 3076 : 3079) && view2?.memory,
+      `${MODEL}: a swipe (${swiped}), a tap (${bared}, ${n1 - n0} runs) and a tap on the zoom bar (${gui()}): ${JSON.stringify(made)}`);
+    if (MODEL === 'E143') {
+      const plane = new Uint8Array(face.pitch * face.dst_height), far = (p) => { const want = expectedView(p, ...FACE, FACE_TAPS).out; let k = 0; for (let y = 0; y < FACE[1]; y++) for (let x = 0; x < FACE[0]; x++) if (plane[y * face.pitch + x] !== want[2 * (y * FACE[0] + x)]) k++; return k; };
+      bus.read(face.dst, plane);
+      const wrong = far(pic), other = far({ components: large.components.map((c, k) => ({ ...c, width: PICTURE[0] >> (k ? 1 : 0), height: PICTURE[1], samples: c.samples })) });
+      ok(face.dst_width === FACE[0] && face.dst_height === FACE[1] && face.pitch === FACE[0] && wrong === 0 && other > FACE[0] * FACE[1] / 2 && pl.stand_ins_in_use().includes('A-IMGPIPE-22'),
+        `${MODEL}: the face search's plane: the luma of the file at ${face.dst_width} x ${face.dst_height}, a byte a pixel (${wrong} bytes differ; ${other} from the other picture's)`);
+    }
+    v = against(view2, pic, PART_BAR, at(view2), null, vbox); c = composite(view2);
+    ok(v.wrong === 0 && c.ok, `${MODEL}: the zoom bar's view: the bank is the test's scale of ${PART_BAR} around ${at(view2)} (${v.wrong} pixels differ), the composite the bank's: ${JSON.stringify(c)}`);
   } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
   finally { pl.close_session(); }
   return { checks, bad };

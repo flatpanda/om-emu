@@ -3,7 +3,7 @@
 // tools/fenykl/replay.mjs log.jsonl [max-report]
 import fs from 'node:fs';
 import readline from 'node:readline';
-const P = new URL('../../emu/src/dev/fenykl/', import.meta.url).pathname;
+const P = new URL('../../emu/src/dev/fenykl/', import.meta.url).href;
 const core = await import(P + 'core.mjs');
 const M = await import(P + 'machine.mjs');
 const E = await import(P + 'emu.mjs');

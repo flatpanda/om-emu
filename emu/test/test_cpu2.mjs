@@ -4,10 +4,11 @@
 //                (H-CPUCONN0), then the second core runs CPU 2 from its entry 0x50008f01 through its kernel
 //                (K-BOOTSYNC2, K-STARTBITS) to its idle loop's halt 0x50038b09 with its 37 static tasks (and CPUCONN's
 //                proxy) created and its init task's starts made, USTART_L2 returning at its entry (H-CPU2LOADER) with
-//                no cross-core call, its first device accesses as recorded; WB_MOV, MVR_MAIN, SDET and OSD_DRAW_CPU2
+//                no cross-core call, its first device accesses as recorded; WB_MOV, MVR_MAIN, SDET, OSD_DRAW_CPU2, MVR_ENC and MVR_MOVIE
 //                started through OlyTaSt from CPU 0 (H-CPU2TASKS) and waiting at their own waits with no device
 //                access but the kernel's ISC lock byte (and, under control camapp 3, E143's default, OSD_DRAW_CPU2's
-//                replies to the GUI's histogram sends, each taken); AUD_WAKEUP and AUD_LEVEL_MONITOR started on it through CPUCONN's proxy at AUD_MAIN's start,
+//                replies to the GUI's histogram sends, each taken, and WB_MOV's to TAKE's requests, test_wbmov.mjs);
+//                AUD_WAKEUP and AUD_LEVEL_MONITOR started on it through CPUCONN's proxy at AUD_MAIN's start,
 //                AUD_WAKEUP's power-on list written to S-WM8946 from core 2 and its reply posted by it, with no
 //                S-AUDCPU2 (the control cpu2-no-audwakeup: the stand-in answers again), and the Super
 //                Control Panel's posts answered by it with the frame and the reply bytes of the default session's
@@ -30,6 +31,7 @@
 //                refuses a snapshot; an IPI core 2 raises for core 0 in its turn is taken after core 0's next
 //                instruction (insns 1001) with the TB mode, the one-instruction mode and budget pauses alike, and
 //                one core 0 raises for core 2 between core 2's turns after core 2's next instruction in both modes
+//   coresWatchUnits  (no firmware) a stopping watchpoint hit by any core (its comment below)
 //   node emu/test/test_cpu2.mjs
 import { fileURLToPath } from 'node:url';
 import { cpuFaultCounts, resetCpuFaultHits } from '../src/core/cpufaults.mjs';
@@ -37,11 +39,95 @@ import { cpuFaultCounts, resetCpuFaultHits } from '../src/core/cpufaults.mjs';
 // MN10300 code: mov (0x8050),d0; mov d0,(abs32); mov imm32,d0; inc d1 / d2; bra to the inc
 const MOV_ID = [0x30, 0x50, 0x80], ST = (a) => [0xFC, 0x81, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];
 const IMM = (v) => [0xFC, 0xCC, v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24];
+// A stopping watchpoint hit by any core ends core 0's continue after the access (machine.mjs watchHooks, Cores._turns), on
+// a blank image, with the lab clock's two forms, cores 2 and 3 and a quantum of 200. Each core stores its number + 1 to one
+// watched word once: core 2 at its instruction 101, core 3 at its 51st, core 0 at its 601st:
+//   - the stops come in the order of the accesses, each naming its core, with the other cores held where they were;
+//   - after the last one, core 0 at a breakpoint, every core has run what it runs without a watchpoint (the control, and
+//     with a logging one); a snapshot at the first stop brings back the turns still owed;
+//   - a hit in a turn the lab runs outside a continue (Cores.idleTurn) ends the next continue before its first
+//     instruction, and is reported by the next step; the woken turn's (A-COREWAKE) ends the continue at once
+export async function coresWatchUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { createMachine } = await import('../src/machine.mjs');
+  const P0 = 0xA3000000, P2 = 0xA3010000, P3 = 0xA3020000, W = 0xA3100000, NOP = 0xCB, LOOP = [0x44, 0xCA, 0xFF];
+  const nops = (n) => Array(n).fill(NOP);
+  // core 0: 600 nops (its value set with its registers), the store, 1000 more, then the breakpoint
+  const END = P0 + 600 + 6 + 1000;
+  const mk = ({ time, oneInsn = false, stop = null }) => {
+    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, oneInsn, cores: { second: 2, more: [3], quantum: 200 }, ...(time ? { time: { nsPerInsn: 1 } } : {}) });
+    m.dbgWrite(P0, Uint8Array.from([...nops(600), ...ST(W), ...nops(1010)]));
+    m.dbgWrite(P2, Uint8Array.from([...nops(100), ...ST(W), ...LOOP]));
+    m.dbgWrite(P3, Uint8Array.from([...nops(50), ...ST(W), ...LOOP]));
+    const r = m.getRegs(); r[0] = 1; r[9] = P0; r[10] = 0; r[15] = 0; m.setRegs(r);
+    m.cores.start(P2, 0); m.cores.start(P3, 0, {}, 3);
+    m.cores.regs(2)[0] = 3; m.cores.regs(3)[0] = 4;
+    m.cores.interleave = true;
+    m.setBreakpoints([END]);
+    if (stop !== null) m.setWatchpoints([{ id: 'w', lo: W, hi: W + 4, kind: 2, stop }]);
+    return m;
+  };
+  const insns = (m) => [m.getRegs()[15], m.cores.state(2).insns, m.cores.state(3).insns];
+  const at = (m) => { const h = m.watchHit(); return `${m.lastStop().kind} ${h === null ? null : `core ${h.core} value ${h.value} pc ${(h.pc >>> 0).toString(16)}`} at ${insns(m)}`; };
+  const WANT = [`watch core 2 value 3 pc ${(P2 + 100).toString(16)} at 200,101,0`, `watch core 3 value 4 pc ${(P3 + 50).toString(16)} at 200,200,51`,
+    `watch core 0 value 1 pc ${(P0 + 600).toString(16)} at 601,600,600`];
+  const FINAL = 'break null at 1601,1600,1600';
+  for (const time of [false, true]) {
+    for (const oneInsn of [false, true]) {
+      const what = `${time ? 'machine time' : 'no time option'}${oneInsn ? ', one-instruction mode' : ''}`;
+      const m = mk({ time, oneInsn, stop: true }), got = [];
+      let snap = null;
+      for (let k = 0; k < 4; k++) { m.cont(); got.push(at(m)); if (k === 0) snap = m.snapshot(); }
+      ok(JSON.stringify(got) === JSON.stringify([...WANT, FINAL]), `${what}: the stops ${JSON.stringify(got)}, want ${JSON.stringify([...WANT, FINAL])}`);
+      const t = m.devices.clock.t;
+      m.restore(snap);
+      m.cont();
+      ok(at(m) === WANT[1], `${what}: after a restore of the first stop: ${at(m)}, want ${WANT[1]}`);
+      for (const stop of [null, false]) {
+        const c = mk({ time, oneInsn, stop });
+        c.cont();
+        const log = c.drainWatchLog().map((h) => h.value);
+        ok(at(c) === FINAL && c.devices.clock.t === t && JSON.stringify(log) === (stop === null ? '[]' : '[3,4,1]'),
+          `${what}: control, ${stop === null ? 'no watchpoint' : 'a logging one'}: ${at(c)}, log ${JSON.stringify(log)}, clock ${c.devices.clock.t} (with the stops ${t})`);
+      }
+    }
+    // a turn outside a continue
+    const m = mk({ time, stop: true });
+    m.cores.idleTurn(200, 2);
+    m.cont();
+    const first = at(m), want = `watch core 2 value 3 pc ${(P2 + 100).toString(16)} at 0,200,200`;
+    m.cont();
+    ok(first === want && at(m) === `watch core 0 value 1 pc ${(P0 + 600).toString(16)} at 601,800,800`, `an idle turn's hit, then the next continue's: ${first} (want ${want}), then ${at(m)}`);
+    const s = mk({ time, stop: true });
+    s.cores.idleTurn(200, 2);
+    s.step();
+    ok(at(s) === `watch core 2 value 3 pc ${(P2 + 100).toString(16)} at 1,200,200`, `an idle turn's hit, reported by the next step: ${at(s)}`);
+  }
+  // A-COREWAKE: core 2 halts; core 0 raises its IPI (IRQ 324 at level 2 on bank 2); its handler's first instruction stores
+  const H = 0x60030400, m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, quantum: 1000 }, time: { nsPerInsn: 1 } });
+  m.dbgWrite(P0, Uint8Array.from([...nops(20), ...IMM(4), ...ST(0x99B00510), ...IMM(8), ...ST(0x99B00808), ...LOOP]));
+  m.dbgWrite(P2, Uint8Array.from([...IMM(0x400), ...ST(0x8008), NOP, 0xCA, 0x00]));
+  m.dbgWrite(H, Uint8Array.from([...ST(W), ...LOOP]));
+  const r = m.getRegs(); r[9] = P0; r[10] = 0; r[15] = 0; m.setRegs(r);
+  m.cores.start(P2, 0xF00, { halts: [P2 + 12] });
+  m.cores.regs()[8] = 0x50002800;
+  m.cores.interleave = true;
+  m.cores.turn(1000);
+  m.setWatchpoints([{ id: 'w', lo: W, hi: W + 4, kind: 2, stop: true }]);
+  m.cont({ budget: 900 }); if (m.paused()) m.halt();
+  const h = m.watchHit(), n0 = m.getRegs()[15];
+  ok(m.lastStop().kind === 'watch' && h?.core === 2 && h.pc === H && m.cores.evWakes[2] === 1 && n0 >= 24 && n0 <= 26, `a woken core's store: ${JSON.stringify(m.lastStop())}, ${JSON.stringify(h)}, core 0 at ${n0} instructions, woken turns ${m.cores.evWakes[2]}`);
+  return { checks, bad };
+}
+
 export function coresUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  return import('../src/machine.mjs').then(({ createMachine }) => {
+  return import('../src/machine.mjs').then(async ({ createMachine }) => {
+    const I = await import('../src/core/interp.mjs');
     const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, quantum: 1000 } });
     const P0 = 0xA3000000, P2 = 0xA3000100, OUT = 0xA3000800;
     // core 0: its core number to OUT, bank 2's pending bit 8, then IRQ 324's level 2 into bank 2 (+0x510): the level
@@ -120,27 +206,46 @@ export function coresUnits() {
       ok(hit !== null && hit[0] === H && hit[1] === 1001,
         `core 0's IPI for core 2 (oneInsn ${oneInsn}): core 2's handler ${hit ? `at ${hit[0].toString(16)} after ${hit[1]} instructions` : 'not reached'} (want after 1001)`);
     }
+    // each core's breakpoints are its own, whatever the other's change to between two switches
+    {
+      const now = () => `${[...I.BP].sort()}/${[1, 2, 3, 4, 5].filter((pc) => I.BPH[pc])}`, other = { bp: [3, 4], watch: -1, lookedPc: -1, lookedN: -1 };
+      I.setBreakpoints([1, 2]);
+      const zero = I.coreInterp(), seen = [];
+      I.setCoreInterp(other); seen.push(now());
+      I.setBreakpoints([5]); seen.push(now());
+      I.setCoreInterp(zero); seen.push(now());
+      I.setBreakpoints([2, 5]); I.setCoreInterp(other); seen.push(now());
+      I.setCoreInterp(zero); seen.push(now());
+      ok(seen.join(' ') === '3,4/3,4 5/5 1,2/1,2 3,4/3,4 1,2/1,2', `the breakpoints after each switch and change: ${seen.join(' ')}`);
+      I.setBreakpoints([]);
+    }
     return { checks, bad };
   });
 }
 
-const DEVICES = [['R', '0x98900284', 'om1.timer', '0x50002bfa'], ['W', '0x99b00514', 'om1.intc', '0x50008f72'],
+const DEVICES = [['R', '0x9870001c', 'om1.debug-uart', '0x500003ea'], ['W', '0x98700018', 'om1.debug-uart', '0x500003f8'],
+  ['R', '0x98900284', 'om1.timer', '0x50002bfa'], ['W', '0x99b00514', 'om1.intc', '0x50008f72'],
   ['R', '0x97000000', 'om1.isc-locks', '0x50017bd8']];
-const BOOT_LOG = ['start CPU 0: CPUCONN_CPU0 153, CPUCALL_CPU0 154', 'skip H-CPU2CACHE: (0x98100808) = 16', 'skip H-CPU2UART: "2"',
+const BOOT_LOG = ['start CPU 0: CPUCONN_CPU0 153, CPUCALL_CPU0 154', 'skip H-CPU2CACHE: (0x98100808) = 16',
   'skip K-BOOTSYNC2: 0x50015a61', 'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0xb', 'start BOOT_CPU2', 'start CPUCONN2', 'start CPUCALL2',
-  'start CONTEST_CPU2', 'start USTART_L2', 'skip H-CPU2LOADER: USTART_L2 returns to 0x5001182d', 'boot idle at 0x50038b09 after 35135 instructions'];
+  'start CONTEST_CPU2', 'start USTART_L2', 'skip H-CPU2LOADER: USTART_L2 returns to 0x5001182d', 'uart "2"', 'boot idle at 0x50038b09 after 35163 instructions'];
 // H-CPU2TASKS, each through CPUCONN2's proxy for CPU 0: [name, id, the return address in its code its wait leaves on
 // its stack]: WB_MOV in OlyQeRd on its queue 0x2006 (0x5046aadb), MVR_MAIN in OlyEvWt on its flag 0x2003
 // (0x5045fd45 -> 0x5044ec9c), SDET in OlyEvWt on its flag 0x2005 (0x5050cd1d -> 0x50510aad), OSD_DRAW_CPU2 in OlyQeRd
-// on 0x2013 (0x51015f4f)
-const TASKS = [['WB_MOV', 0x200F, 0x5046AAE2], ['MVR_MAIN', 0x2002, 0x5045FD4C], ['SDET', 0x2010, 0x5050CD22], ['OSD_DRAW_CPU2', 0x2015, 0x51015F56]];
+// on 0x2013 (0x51015f4f), MVR_ENC in OlyQeRd on 0x200d (0x5045a292 -> 0x50459960), MVR_MOVIE in OlyEvWt on its flag
+// 0x2004 (0x50466436 -> 0x5044ec8e)
+const TASKS = [['WB_MOV', 0x200F, 0x5046AAE2], ['MVR_MAIN', 0x2002, 0x5045FD4C], ['SDET', 0x2010, 0x5050CD22], ['OSD_DRAW_CPU2', 0x2015, 0x51015F56],
+  ['MVR_ENC', 0x2008, 0x5045A297], ['MVR_MOVIE', 0x2003, 0x5046643D]];
 const PROXY = 'CPUCONN proxy (CPU 0)';
 // where CPU 1 is native (E143's default since 2026-12-02) the AV init's AVM2 follows (H-CPU1AVM, docs/hle-gaps/4.6.md 4.6.17);
 // on TAKE's probe and native routes (--take probe or native, or auto where it resolves to native, 4.1.32) H-EXPINIT
 // then starts EXP_MOVIE2 and EXP_MOVIE3 on CPU 2 through OlyTaSt as USTART2's stage does (D: 0x501e910e, 0x501e912f;
-// src/lab/take.mjs cam_exp_bring_up), which the stand-in route leaves unstarted
-const STARTS = (cpu1, exp) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU2', 'USTART_L2', ...TASKS.flatMap(([n]) => [PROXY, n]), ...(cpu1 ? [PROXY, 'AVM2'] : []),
-  PROXY, 'AUD_WAKEUP', PROXY, 'AUD_LEVEL_MONITOR', ...(exp ? [PROXY, 'EXP_MOVIE2', PROXY, 'EXP_MOVIE3'] : [])];
+// src/lab/take.mjs cam_exp_bring_up), which the stand-in route leaves unstarted; with the play module native the movie
+// player's MOVP_ASB and the AV middleware's three CPU 2 tasks come last (H-MOVPSTART, docs/hle-gaps/4.8.md 4.8.46)
+const STARTS = (cpu1, exp, movie, wb) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU2', 'USTART_L2', ...TASKS.flatMap(([n]) => [PROXY, n]), ...(cpu1 ? [PROXY, 'AVM2'] : []),
+  PROXY, 'AUD_WAKEUP', PROXY, 'AUD_LEVEL_MONITOR', ...(exp ? [PROXY, 'EXP_MOVIE2', PROXY, 'EXP_MOVIE3'] : []),
+  ...(movie ? ['MOVP_ASB', 'AVM_COM2', 'AVM_A2', 'AVM_V2'].flatMap((n) => [PROXY, n]) : []),
+  ...Array(wb).fill(PROXY)];   // wb: TAKE's requests to WB_MOV so far, each through the proxy (docs/hle-gaps/4.6.md 4.6.32)
 // AUD_WAKEUP on core 2 (docs/hle-gaps/4.6.md 4.6.7, X): its power-on list's PER_SIO calls of channel 14 served by
 // S-WM8946 at core 2's stops (open, configure, transfer, close: 7 opens and closes, 1356 register writes), its reply
 // 0x50035afd(0, 0x60a83d95, 0) (the call of 0x50a62d75) posted from its own task, 248 ms of lab time after its start
@@ -148,10 +253,11 @@ const STARTS = (cpu1, exp) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU
 // goes on in the lab's 1 ms wait slice that ends past 257.6 ms (A-INSNTIME, A-CORETIME: 257,596,364 ns, X,
 // 2026-12-03), so the check takes the lab-time floor and at most 20 ms more
 const WAKEUP_CALLS = { open: 7, configure: 1356, transfer: 1356, close: 7, transfers: 1356 }, WAKEUP_MS = 248, WAKEUP_SLACK_MS = 20;
-// a CPU 2 task waits with the return address ret on its stack (the first 64 words above its TCB's saved sp)
+// a CPU 2 task waits with the return address ret on its stack (the first 128 words above its TCB's saved sp: MVR_ENC's
+// receive has a frame of 124 bytes)
 function waitsAt(lab, k2, id, ret) {
   const sp = lab.sim.u32(k2.tcb(id) + 24) >>> 0, at = (ret + 0x10021020) >>> 0;
-  for (let k = 0; k < 64; k++) if ((lab.sim.u32(sp + 4 * k) >>> 0) === at) return (k2.state(id) & 0xF) === 4;
+  for (let k = 0; k < 128; k++) if ((lab.sim.u32(sp + 4 * k) >>> 0) === at) return (k2.state(id) & 0xF) === 4;
   return false;
 }
 
@@ -204,12 +310,13 @@ export async function cpu2Session() {
         `native: core 2 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot.slice(0, BOOT_LOG.length)) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot)}, want ${JSON.stringify(BOOT_LOG)}...`);
       const expInit = ['probe', 'native'].includes(s.opts.take);
-      ok(JSON.stringify(st.started.map(([, n]) => n)) === JSON.stringify(STARTS(s.cpu1 !== null, expInit)) && pl.stand_ins_in_use().includes('H-EXPINIT') === expInit,
+      const wbAsked = s.camapp?.take?.requests.filter((q) => q.dir === 'out' && q.name === 'WB_MOV' && q.answer === 'native').length ?? 0;
+      ok((s.opts.take !== 'native' || wbAsked === 1) && JSON.stringify(st.started.map(([, n]) => n)) === JSON.stringify(STARTS(s.cpu1 !== null, expInit, !!s.camapp.play_native?.movie, wbAsked)) && pl.stand_ins_in_use().includes('H-EXPINIT') === expInit,
         `native: core 2's task starts (TAKE's route ${s.opts.take ?? 'stand-in'}) ${JSON.stringify(st.started)}`);
       const dev = c2.devices.slice(0, DEVICES.length).map(([d, a, , , r, pc]) => [d, a, r, pc]);
       ok(JSON.stringify(dev) === JSON.stringify(DEVICES), `native: core 2's first device accesses ${JSON.stringify(c2.devices.slice(0, 6))}`);
       // H-CPUCONN0: CPU 0's CPUCONN_CPU0 and CPUCALL_CPU0 wait; H-CPU2LOADER: USTART_L2 made no cross-core call and
-      // is dormant again; H-CPU2TASKS: the four tasks wait where their code waits, with no device access of their own
+      // is dormant again; H-CPU2TASKS: the tasks wait where their code waits, with no device access of their own
       // AUD_WAKEUP natively on core 2: no S-AUDCPU2, its list's writes to the sound IC, its own reply
       const au = s.audio_hw.status(), wk = au.cpu2_native?.['0x2017'], used = pl.stand_ins_in_use();
       const wkReply = c2.posts.filter((p) => p.path === 'sys_callrequest' && p.task === '0x2017').map((p) => [p.target, p.fn]);
@@ -239,14 +346,15 @@ export async function cpu2Session() {
       const after = c2.status();
       ok(after.turns > st.turns && after.wakes > 0 && !after.parked && after.accepted === after.presented,
         `native: core 2 takes its interrupts and sleeps between them (${JSON.stringify({ turns: after.turns, wakes: after.wakes, presented: after.presented, accepted: after.accepted })})`);
-      // the halt word set, the loop halts itself every pass (H-CPU2POLL not used); no device access in the four tasks'
-      // contexts but the kernel's ISC lock byte, which their service calls take (run_locks: each of the four has some,
+      // the halt word set, the loop halts itself every pass (H-CPU2POLL not used); no device access in the tasks'
+      // contexts but the kernel's ISC lock byte, which their service calls take (run_locks: each has some,
       // so the accesses are put down to the running task); the GUI's histogram sends stay S-MODACK's under camapp 1
       // (nothing writes their bins there). Under control camapp 3 (E143's default since 2026-12-03) the sends go to
       // OSD_DRAW_CPU2, each taken and answered, and its accesses are its replies' cross-core sends alone
-      // (cpu2Histogram's OSD_SEND_ACCESSES, X)
-      const c3app = pl.camapp_native_tra, send = new Set(OSD_SEND_ACCESSES);
-      const sendsOnly = (id, e) => c3app && id === 0x2015 && e.first.every(([d, a, , , , pc]) => send.has(`${d} ${a} ${pc}`));
+      // (cpu2Histogram's OSD_SEND_ACCESSES, X). WB_MOV answers TAKE's requests there (docs/hle-gaps/4.6.md 4.6.32): its
+      // accesses are its replies' sends' and its reads of the free-running timer
+      const c3app = pl.camapp_native_tra, send = new Set([...OSD_SEND_ACCESSES, ...WB_SEND_ACCESSES]);
+      const sendsOnly = (id, e) => c3app && (id === 0x2015 || id === 0x200F) && e.first.every(([d, a, , , , pc]) => send.has(`${d} ${a} ${pc}`));
       const own = TASKS.filter(([, id]) => { const e = c2.run_devices.get('0x' + id.toString(16)); return e && !sendsOnly(id, e); }).map(([n]) => n);
       const locks = TASKS.map(([, id]) => c2.run_locks.get('0x' + id.toString(16)) ?? 0);
       const hist = c3app ? after.osd.routed === true && after.osd.sent > 0 && after.osd.taken === after.osd.sent && after.osd.replies === after.osd.sent
@@ -297,6 +405,9 @@ const HIST_BUFFERS = [0xB7493000, 0xB767A800], HIST_STRIDE = 1664, HIST_COLUMNS 
 // the device accesses of a cpu_conn send from core 2 to CPU 0 (OSD_DRAW_CPU2's reply): [R/W, address, pc]
 const OSD_SEND_ACCESSES = ['R 0x97000040 0x5003b310', 'W 0x97000040 0x5003b310', 'R 0x97000040 0x5003b31a', 'W 0x97000040 0x5003b31a',
   'W 0x99200808 0x5002d6dc'];
+// WB_MOV's in a reply to TAKE (X): its queue send takes the locks 0x97000080 and 0x970000c0
+const WB_SEND_ACCESSES = [...['0x97000080', '0x970000c0'].flatMap((a) => ['0x5003b310', '0x5003b31a'].flatMap((pc) => [`R ${a} ${pc}`, `W ${a} ${pc}`])),
+  'R 0x98900284 0x50002bfa'];
 export async function cpu2Histogram() {
   const bad = [];
   let checks = 0;
@@ -376,11 +487,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const u = await coresUnits();
   console.log(`the machine's second core: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
+  const w = await coresWatchUnits();
+  console.log(`a stopping watchpoint hit by any core: ${w.checks - w.bad.length}/${w.checks}`);
+  w.bad.forEach((x) => console.log('  ', x));
   const r = await cpu2Session();
   console.log(`CPU 2 natively: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   const h = await cpu2Histogram();
   console.log(`CPU 2's queues, the histogram on OSD_DRAW_CPU2: ${h.checks - h.bad.length}/${h.checks}`);
   h.bad.forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length || u.bad.length || h.bad.length ? 1 : 0);
+  process.exit(r.bad.length || u.bad.length || w.bad.length || h.bad.length ? 1 : 0);
 }

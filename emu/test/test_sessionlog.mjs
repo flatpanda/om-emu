@@ -1,6 +1,7 @@
 // The session as a file (src/lab/sessionfile.mjs, src/lab/player.mjs session_log, GET /api/session-log, the pages'
 // Save session and Save screen; emu/README.md "Scripted sessions", beside --replay):
 //   sessionlogUnits (firmware-free)
+//     the log's files (host/logfiles.mjs): a second run in the same directory replaces the first one's
 //     the options: SAVED_ARGS holds every play.mjs option that moves the lab with its default, and no other; the
 //         command a file gives (its replay field) parses back to the session's options
 //     what the file discloses: a Player with paths in its output directory, replay path and patch files, a page's id
@@ -51,6 +52,21 @@ export async function sessionlogUnits() {
   const { ACTIONS, parsePlayArgs } = await import('../host/playcli.mjs');
   const { playerArgs } = await import('../web/args.mjs');
   const U = await import('../web/ui.mjs');
+
+  // ---- the log's files in a directory used before (host/logfiles.mjs, bin/play.mjs's --out): the first write removes
+  // an earlier run's inputs and what it started from, and nothing before it (a --replay may read that log); another
+  // session's files stay
+  const { logSink } = await import('../host/logfiles.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessionlog-out-')), has = (d) => Object.fromEntries(fs.readdirSync(d).sort().map((f) => [f, fs.readFileSync(path.join(d, f), 'utf8')]));
+  try {
+    const one = logSink(dir);
+    for (const [n, x] of [['session.nvram.json', 'n1'], ['session.card.json', 'c1'], ['session.carried.json', 'p1'], ['session.jsonl', 'a\n'], ['session.jsonl', 'b\n'], ['session.json', 'j1']]) one(n, x);
+    fs.writeFileSync(path.join(dir, 'session-2.jsonl'), 'other');
+    const first = has(dir), two = logSink(dir);
+    ok(first['session.jsonl'] === 'a\nb\n' && Object.keys(first).length === 6 && J(has(dir)) === J(first), `one run's files, untouched before the next one writes: ${J(first)}`);
+    two('session.jsonl', 'c\n'); two('session.jsonl', 'd\n'); two('session.json', 'j2');
+    ok(J(has(dir)) === J({ 'session-2.jsonl': 'other', 'session.json': 'j2', 'session.jsonl': 'c\nd\n' }), `the next run's alone: ${J(has(dir))}`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
   // ---- the options
   const HOST_ONLY = ['evf_layout', 'port', 'no_browser', 'out', 'replay', 'x_trim_keep', 'card'];     // (evf_layout: a no-op; card: the kept card's file)

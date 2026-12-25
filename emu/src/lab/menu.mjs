@@ -22,11 +22,12 @@ import { show } from '../util/show.mjs';
 import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { Tally } from '../util/tally.mjs';
-import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, objectNameId, NVRAM_E143 } from '../fw/facts.mjs';
+import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, versionStore, VERSION_STORE_E143, VERSION_KIND, objectNameId, NVRAM_E143, eventSlot, moreModuleQueues } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
+import { parseHead } from '../fw/olyfw.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { resetWatch } from './verdicts.mjs';
-import { nmiReport } from './nmi.mjs';
+import { nmiReport, coreFaultText } from './nmi.mjs';
 // an om1.scpu command line on stderr (src/dev/scpu.mjs): its value, pc and count
 const SCPU_COMMAND = /^om-emu: scpu command 0x([0-9a-f]+) pc 0x([0-9a-f]+) #([0-9]+)(?: |$)/;
 
@@ -83,7 +84,10 @@ export const GETTER = A(0x503C49AB), PROP_SET = A(0x503EE412);
 // the firmware's own setting write (d0 id, d1 value): the working copy's write 0x503ee8d7, then PROP_SET (X, the
 // monitor button's MODE_LV_STATE toggle, 2026-12-14; the menu's writes, test_menureset.mjs). A mode change reloads the
 // properties from the working copy (docs/hle-gaps/4.7.md 4.7.47)
-export const SETTING_SET = A(0x503C49B4);
+// It is the wrapper right after the getter's, `exthu d0; call; ret [],4` of 9 bytes each, on all 19 bodies (E143
+// 0x503c49b4; D). The map places E143's address on another wrapper of the row on E144, E139 and E134
+// (docs/model-survey.md finding 180), so it is taken from the getter's place
+export const SETTING_SET = GETTER + 9;
 // the property store's module init and its three object words (src/fw/facts.mjs propStore; H-STOREINIT): read where the
 // store starts
 export const propStoreInit = () => fact('prop_store', PROP_STORE_E143);
@@ -101,6 +105,13 @@ export function settingsChainOf(rom) {
 export function exposureParamsOf(rom) {
   const f = exposureParams(rom);
   if (ON_LAB_MODEL && JSON.stringify(f) !== JSON.stringify(EXPOSURE_PARAMS_E143)) throw new MenuError(`exposureParams: E143's init read as ${show(f)}, not ${show(EXPOSURE_PARAMS_E143)}`);
+  return f ?? null;
+}
+// the boot's firmware version step (S-FWVERSION, version_store below), read from the body's image by src/fw/facts.mjs
+// versionStore; null where it reads none
+export function versionStoreOf(rom) {
+  const f = versionStore(rom);
+  if (ON_LAB_MODEL && JSON.stringify(f) !== JSON.stringify(VERSION_STORE_E143)) throw new MenuError(`versionStore: E143's step read as ${show(f)}, not ${show(VERSION_STORE_E143)}`);
   return f ?? null;
 }
 export const API_SET = A(0x50AC4AFE), API_WRITE = A(0x50B4F28B);
@@ -172,6 +183,13 @@ export function backupImageValid(words, format) {
   for (const w of words) sum += (w & 0xFFFF) + (w >>> 16);
   return (words[0] & 0xFFFF) === (format & 0xFF) && (sum & 0xFFFF) === 0;
 }
+// The module queues of this body's API target table that E143's has no counterpart of, [[queue id, name]] (none on
+// E143), whose tasks do not run in the lab: S-MODACK answers their requests (camapp.mjs module_queues) and their
+// synchronous sends (_sync_send); what each asks and what goes unanswered without it: src/fw/facts.mjs moreModuleQueues
+let more_queues = null;
+export function more_module_queues(image) {
+  return more_queues ??= ON_LAB_MODEL ? [] : moreModuleQueues(image, fact('api'), IMAGE_BASE);
+}
 // Why S-NVRAM cannot run on this model, or null: one of the functions the stores' facts are read at has no place in the
 // build (src/fw/model.mjs A). The hosts keep no state there and say why (host/nvram.mjs, web/worker.mjs). Every ported
 // body has them all (docs/model-survey.md finding 173)
@@ -231,7 +249,14 @@ const NATIVE_HOOK_LIMIT = 2000000;
 export const CTOR_TABLES = fact('ctors', CTORS_E143).slice(1, -1);
 if (ON_LAB_MODEL && CTOR_TABLES.map(([t]) => t).join() !== [A(0x60EF9AD0), A(0x615C71D4)].join()) throw new Error('CTOR_TABLES: not E143\'s tables of modules 6 and 7');
 export const RPC_ENTRIES = [[A(0x50AF8487), A(0x50AF848C)], [A(0x50AC7347), A(0x50AC734C)]];
-const RPC_ORIGINS = [['finder-style', [A(0x5120CC98), A(0x5120CC9A)]], ['background-jpeg', [A(0x512504F1), A(0x512504F8)]]];
+// The two GUI calls S-RPC's log names as a request's origin (`origin`), each [call, its length]: the return address is
+// the call's end (`call (a1)`, 2 bytes, 0x5120cc9a; `call d32`, 7, 0x512504f8; D, the same forms wherever the call has
+// a place), not a port of its own: the port places 0x5120cc9a off the call on E130, E133, E140 and E142. The return
+// address is also where the firmware goes round the finder-style call: `beq` at 0x5120cc67 (the halfword at (112,sp) is
+// 1) and `bne` at 0x5120cc79 (0x510e1ba1 answers other than 0) jump to 0x5120cc9a itself (D; the same two on E146,
+// E147, E144 and E148), the first at the Lens Info Settings screen's open (X); no branch reaches 0x512504f8 (D). So a
+// mark carries its call's sp, and the return takes only the mark its own call left (_pop_marker)
+export const RPC_ORIGINS = [['finder-style', [A(0x5120CC98), 2]], ['background-jpeg', [A(0x512504F1), 7]]];
 const RES_BITMAPS_CALLERS = [A(0x51251C22), A(0x51251C53)];   // the bitmaps record's loads (E143 record 37)
 
 // S-SASIC (_sync_send): the slave ASIC's queue and the task that reads it, by their names in the object-name table
@@ -315,7 +340,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.lv_state = null;                            // H-LVSTATE: [id, value] (a play session's lab_created, src/lab/play.mjs MODE_LV_STATE)
     this.lv_state_written = null;
     this.prop_sites = [...PROP_GUI_SITES, ...(store === 'native' ? STORE_PROP_SITES : []), ...(MODEL_INFO.prop_sites ?? [])];
-    this.store_log = { phases: [], persist: [], scpu_waits: [], scpu_requests: [], scpu_replies: [], scpu_frames: [], cflush: new Map(), crt134d: [], flash_save: [], dial: null };
+    this.store_log = { phases: [], persist: [], scpu_waits: [], scpu_requests: [], scpu_replies: [], scpu_frames: [], cflush: new Map(), crt134d: [], flash_save: [], dropped_saves: [], dial: null };
     this.patch_flushes = [];            // H-PATCHFLUSH: the return addresses (disassembly notation) of a patch's own cache flushes
     this.key_mode_wanted = opts.key_mode ?? 'refuse';
     this.settings_log = [];
@@ -333,7 +358,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.native_calls = [];
     this.ctor_results = [];
     this.dropped_sends = [];
-    this.modack_sends = [];             // S-MODACK's synchronous sends to a body's modack_queues (_sync_send)
+    this.modack_sends = [];             // S-MODACK's synchronous sends to more_module_queues' (_sync_send)
     this.sasic_sends = [];              // S-SASIC's synchronous sends to the slave ASIC's queue (_sync_send)
     this.power_started = null;          // power_start
     this.gui_sleep_ms = 0;              // H-GUISLEEP (gui_sleep)
@@ -342,6 +367,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.phase = 'init';
     this.stub_hits = new Tally();
     this.persist_ids = persist_ids(new M.Image(this.image));
+    this.event_slot = eventSlot(this.image, SET_EVENT);   // GESetEvent's event: 28 above its sp, E148 32 (D)
     super.preinit({ ...opts, kernel: 'native' });
   }
   // ---- hook helpers
@@ -365,6 +391,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.state_names = state_names(this.image);
     resetWatch(this);
     if (this.sim.env.cpuFaults === 'report') this.fault_report = (r) => nmiReport(this, r);
+    if (this.sim.m.cores) this.sim.m.cores.faultText = (...x) => coreFaultText(this, ...x);
     this.nk = new K.NativeKernel(this);
     this.nk.boot();
     this.kernel.go_native(this.nk.intc);
@@ -396,7 +423,24 @@ export class MenuLab extends T.TextDisplayLab {
   // clock such a task never blocks: E143's PER_SLOPE (task 78, OlyTaSS(20) in a loop), dispatched inside the HDMI
   // open's run, looped 40,000 times while the interrupts' handlers filled the handler-proc queue (0x50053505, 32
   // entries); its full path (0x50053600) returns with ssc lock 0x15 still taken, and the next post spun on it (fault 7)
+  // While the DISPLAY task sleeps in the kernel (K-CHGTASK, src/lab/disptask.mjs) whatever runs is another task, also in
+  // the lab's own OPEN, a display run: PER_SLOPE's loop, on the lab clock there, kept the CHANGE task from running (X)
+  // So too in a call of the lab task's own outside a display run, although step() counts every step as one: a task whose
+  // sleep ends inside the call sleeps natively again. On the lab clock it never blocked, and the tasks below it waited
+  // for good: E143's 59 and 121 (OlyTaSS(100) and (80) in a loop), awake in the 2 ms of the power manager's later init
+  // (H-PWRLATER), kept PER_SCPU from its transfer until its timer ran out and it asked for a reset (X, with nand_ctl
+  // native and the audio off; whether a sleep ends there is the start's timing alone). DISPLAY's and CHANGE's own sleeps
+  // stay as K-CHGTASK has them, and those of the CHANGE task a body's EVF creates at its first open (display.mjs
+  // CHANGE_ENTRY): DISPLAY waits for it in the lab's OPEN, where no lab time runs, and natively asleep it left every
+  // task blocked (E144 at a start on the EVF, X). Without K-DISPTASK a step may itself be the display's run (the lab's
+  // OPEN), as before
+  preempts_lab_call() {
+    return !!this.display_task && (this.call_depth ?? 0) > 0 && !this.lt.settling && this.lt.time_mode && (this.depth ?? 0) === 0
+      && !this.display_task.running() && !this.change_task?.running() && !this.created_change_runs() && this.lt.current() !== this.lt.tcb(this.lt.tid);
+  }
+  created_change_runs() { return D.CHANGE_ENTRY !== null && this.nk.running_entry() === D.CHANGE_ENTRY; }
   sleeps_on_lab_clock() {
+    if (this.display_task?.sleeping() || this.preempts_lab_call()) return false;
     if (this.lab_task_call() || this.display_runs > 0 || this.display_task?.running()) return true;
     return (this.depth ?? 0) > 0 && (this.run_task == null || this.lt.current() === this.run_task);
   }
@@ -439,8 +483,8 @@ export class MenuLab extends T.TextDisplayLab {
         // are in docs/model-survey.md). Their wait for the channel's grant, on the same flag, which the request's own
         // callback sets before the request returns (D), is answered too
         return (hle, r) => {
-          // K-DISPVSYNC (src/lab/disptask.mjs): the DISPLAY task's own vsync wait blocks in the kernel
-          if (vsync.has(r.d0 & 0xFFFF) && this.display_task?.vsync_wait(r)) { this.route_log.add([name, 'K-DISPVSYNC']); return; }
+          // K-DISPVSYNC (src/lab/disptask.mjs): the DISPLAY and the CHANGE task's own vsync waits block in the kernel
+          if (vsync.has(r.d0 & 0xFFFF) && (this.display_task?.vsync_wait(r) || this.change_task?.vsync_wait(r))) { this.route_log.add([name, 'K-DISPVSYNC']); return; }
           // S-FRAMEWAIT (a later model): the display code's wait for frames through a flag its VSC frame callback sets
           // (E144: the callback 0x5018220c, registered by 0x50185044, sets 0x600416ac; the open waits at 0x50181d17):
           // the lab clock runs to the channel's next frame boundary and the wait runs natively, so the frame IRQ's
@@ -485,12 +529,14 @@ export class MenuLab extends T.TextDisplayLab {
       }, name + '(scoped)');
       else if (name === 'OlyEvSt' || name === 'iOlyEvSt') this.wrap(address, (stub) => {
         const inner = scoped(name, stub, (r) => vsync.has(r.d0 & 0xFFFF));
-        // K-DISPVSYNC: a set of the flag the DISPLAY task waits on in the kernel is the host flags' and the kernel's
-        return (hle, r) => { if (!(vsync.has(r.d0 & 0xFFFF) && this.display_task?.vsync_set(name, r))) inner(hle, r); };
+        // K-DISPVSYNC: a set of the flag either task waits on in the kernel is the host flags' and the kernel's
+        return (hle, r) => { if (!(vsync.has(r.d0 & 0xFFFF) && (this.display_task?.vsync_set(name, r) || this.change_task?.vsync_set(name, r)))) inner(hle, r); };
       }, name + '(scoped)');
       else if (EV_WRAPPERS.has(name)) this.wrap(address, (stub) => scoped(name, stub, (r) => vsync.has(r.d0 & 0xFFFF)), name + '(scoped)');
       else if (name === 'OlyQeWr') this.wrap(address, (stub) => scoped(name, stub, (r) => (r.d0 & 0xFFFF) === change), name + '(scoped)');
-      else if (name === 'OlyTaSS') this.wrap(address, (stub) => scoped(name, stub, () => this.sleeps_on_lab_clock()), name + '(scoped)');
+      else if (name === 'OlyTaSS') this.wrap(address, (stub) => scoped(name, stub, (r) => !this.display_task?.sleeps_natively(r) && this.sleeps_on_lab_clock()), name + '(scoped)');
+      // K-CHGTASK (src/lab/disptask.mjs): the CHANGE task's receive
+      else if (name === 'OlyQeRd' && this.change_task) this.observe(address, (lab, r) => { lab.change_task.receive(r); lab._native_call(name, r); }, name + '(native)', true);
       else this.observe(address, (lab, r) => lab._native_call(name, r), name + '(native)', true);
     }
     // S-TPINTWAIT (the touch driver of the E118 and E144 families, src/fw/facts.mjs touchIntWait): the touch panel
@@ -561,7 +607,7 @@ export class MenuLab extends T.TextDisplayLab {
   // ---- bring-up, step 2
   kernel_display(device = 'tft', ctors = true, before_open = null) {
     this.route_rtos();
-    if (ctors) this.run_static_ctors();
+    if (ctors) { if (this.native_loader) this.native_loader(); else this.run_static_ctors(); }   // (src/lab/loader.mjs)
     if (D.HAS_CHANGE) {
       this.hooks.delete(runtime(D.CHANGE_WAIT_POLL));
       refuseUnmapped(CHANGE_TASK, 'CHANGE task');
@@ -569,10 +615,12 @@ export class MenuLab extends T.TextDisplayLab {
       for (const [t, [e]] of this.nk.tasks()) if (e === CHANGE_TASK) ids.push(t);
       if (ids.length !== 1) throw new MenuError(`CHANGE task: static tasks with entry ${h8(CHANGE_TASK)}: ${show(ids)}`);
       this.change_tid = ids[0];
+      this.change_task?.begin(this.change_tid);
       const [rc] = this.nk.svc('act_tsk', { d0: this.change_tid });
       if (rc !== K.E_OK || this.nk.state(this.change_tid) !== 4 || this.nk.timed_waiters().length) {
         throw new MenuError(`act_tsk(CHANGE task ${this.change_tid}) = ${rc}, state ${show(this.task_states())}`);
       }
+      this.change_task?.check_started();
     }
     this.start();
     if (before_open) before_open();
@@ -852,7 +900,13 @@ export class MenuLab extends T.TextDisplayLab {
     if (nvram) {                                      // S-NVRAM: the stores' saves run natively down to the NAND write
       this.hook(NAND_WRITE, (h, r) => this._s_nand_write(h, r, false), 'S-NVRAM');
       if (NAND_POST !== null) this.hook(NAND_POST, (h, r) => this._s_nand_write(h, r, true), 'S-NVRAM (flash task)');
-    } else this.hook(FLASH_SAVE, (h, r) => this._s_flash_save(h, r), 'S-FLASHSAVE');
+    } else {
+      this.hook(FLASH_SAVE, (h, r) => this._s_flash_save(h, r), 'S-FLASHSAVE');
+      if (nvramUnsupported() === null) {              // S-SETSAVE: a store the firmware saves at once, not kept
+        this.hook(NAND_WRITE, (h, r) => this._s_nand_write(h, r, false), 'S-SETSAVE (store)');
+        if (NAND_POST !== null) this.hook(NAND_POST, (h, r) => this._s_nand_write(h, r, true), 'S-SETSAVE (store, flash task)');
+      }
+    }
     // the sub-CPU's memory: S-NVRAM's, kept in its file, its date the host's local time at the session's start
     // advancing with lab time, else a blank one whose date advances with lab time (a session stays hermetic)
     this.scpu_memory = nvram ? new ScpuMemory(() => hostT0 + Math.floor((this.lab_time() - labT0) / 1e9), { clock_offset: saved?.clock_offset ?? 0, clock_status: saved?.clock_status ?? 0, words: saved?.scpu_words ?? {} }, (st) => nvram.saveScpuMemory(st))
@@ -868,7 +922,7 @@ export class MenuLab extends T.TextDisplayLab {
     // E134 and E139, 4.7.49)
     if (SCPU_BACKUP) {
       this.scpu_dev = this.scpu_native() ? this.scpu_m4(nvram)
-        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), image: MODEL_INFO.scpu_lle?.sha256 ?? MODEL_INFO.scpu_sha256 ?? null, scan: this.scan_idle ?? SCAN_IDLE });
+        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), image: MODEL_INFO.scpu_lle?.sha256 ?? MODEL_INFO.scpu_sha256 ?? null, scan: this.scan_idle ?? SCAN_IDLE, battery: this.battery ?? null });
       this.store_log.scpu_frames = this.scpu_dev.frames;
       this.scpu_link = new ScpuLink(this, this.scpu_dev);
       this.scpu_link.bring_up();
@@ -941,7 +995,25 @@ export class MenuLab extends T.TextDisplayLab {
     // device state logs that slot's fill on first read (E140)
     const dbErrlog = db.errlog.filter(([c]) => !D.EXPECTED_ERRLOG.has(parseInt(c, 16)));
     if ((JSON.stringify(db.prints) !== JSON.stringify(dbPrints) && !backupSave) || dbErrlog.length) throw new MenuError(`settings-DB init: prints ${show(db.prints)}, errlog ${show(dbErrlog.slice(0, 4))}`);
+    this.version_store();
     this.store_log.scpu = this.scpu_registers();
+  }
+  // S-FWVERSION: the release the camera shows as its Firmware Version and writes in every file's Exif Software. The boot
+  // reads the main code block's container tail, 32 bytes, from its place in flash and, after the settings-DB init and
+  // before the EXIF module's init, stores the tail's version field (u16 at +16, BCD) in the camera state kind 0xc082
+  // through the state write (src/fw/facts.mjs versionStore, the addresses; docs/hle-gaps/4.7.md 4.7.58). The lab does
+  // not run those two boot steps: here the tail the host read from the user's .BIN (env.romTail) is put in the buffer
+  // the flash read fills, and the firmware's own state write stores the field, in the boot's order. The tail must be the
+  // block's whose place the boot reads. A host that gives no tail leaves the state at its template, 0 ("0.0")
+  version_store() {
+    const tail = this.env.romTail ?? null, f = tail === null ? null : versionStoreOf(this.env.rom);
+    if (f === null) return;
+    const h = parseHead(tail);
+    if (h.load + h.len + tail.length !== f.flash) throw new MenuError(`S-FWVERSION: the tail given is of a block whose tail lies at ${h8(h.load + h.len + tail.length)} in flash, and the boot reads ${h8(f.flash)}`);
+    this.sim.write(f.buffer, tail);
+    const r = this.native(f.set, { d0: VERSION_KIND, d1: 0, a0: 0, a1: h.ver }, `firmware version ${h4(h.ver)} to state 0xc082`);
+    if (r.prints.length || r.errlog.length) throw new MenuError(`S-FWVERSION: the state write ${h8(f.set)}: prints ${show(r.prints)}, errlog ${show(r.errlog)}`);
+    this.fw_version = h.ver;
   }
   // S-BOOTSTAGE: the boot's stages readied, their bits set in the stages' ready word (fact 'boot.stage',
   // src/fw/facts.mjs bootState) before the store's start, as the boot's stage steps would have set them, which the
@@ -952,8 +1024,9 @@ export class MenuLab extends T.TextDisplayLab {
   // settings flash read waits for bit 0 (2 ms sleeps, no timeout, D), and without it the store's registry bootstrap
   // blocked (X); the other bodies' starts test the bits at most. The addresses are in docs/model-survey.md (E129) and
   // docs/hle-gaps/4.6.md 4.6.4 (E143, E146, E147)
+  stage_word() { return bootFacts().stage; }
   boot_stage() {
-    if (bootFacts().stage === null) return;          // a build without the stage test (the E118 family's)
+    if (bootFacts().stage === null || this.native_loader) return;   // a build without the stage test (the E118 family's); --loader native
     const word = bootFacts().stage, bits = this.stage_bits(), v = this.sim.u32(word);
     if (v & bits) throw new MenuError(`S-BOOTSTAGE: the stage word ${h8(word)} holds ${h8(v)} before the store's start`);
     this.sim.write(word, pack('<I', (v | bits) >>> 0));
@@ -972,9 +1045,8 @@ export class MenuLab extends T.TextDisplayLab {
   // lab has not run (all of them ok): 0x7f where run_static_ctors ran, 0x1f where it did not; section 8's bit and
   // those after it stay clear (their steps follow section 8's on the camera). Elsewhere the stage step is another form
   // (E129's, docs/model-survey.md), read for stage 1 alone: bit 0. So too on the flash-copy family's loader (board
-  // fact reset_head: E125, E130, E133, E137, E140, E142): there the boot calls the per-section step from other
-  // places (stage 1's from the boot task, the others' from module code; E142's addresses in src/fw/facts.mjs
-  // sectionLoader, D) and the lab reads neither their order nor their constructor blocks
+  // fact reset_head: every body but E143, E146 and E147 that has a loader): there the boot calls the per-section step from other
+  // places (the start tasks, src/fw/facts.mjs sectionOrder, D) and the lab does not read their constructor blocks
   stage_bits() {
     const f = sectionsFact();
     if (f === null || BOARD.reset_head === 'flash-copy') return 1;
@@ -996,7 +1068,7 @@ export class MenuLab extends T.TextDisplayLab {
   // (USTART_L2; on the flash-copy family the boot task's calls, src/fw/facts.mjs sectionLoader), which the lab does
   // not run (docs/hle-gaps/4.6.md 4.6.3): the lab's image is in place from the machine's creation, every section of it
   // (S-STALERAM leaves out only what lies past a section's end). The count is the image's own, the cases of its end
-  // switch (patched firmware's as it is: 10 on E143, E146, E147 and E137, 9 on E125, E130, E133, E140 and E142). On
+  // switch (patched firmware's as it is: 10 on E143, E146, E147, E137, E139, E144, E148 and E134, 9 on the others). On
   // E143, E146 and E147 no stock instruction reads the word (X); on the flash-copy family the per-section step waits
   // for its bit (D), a step the lab does not run either. Code a patch adds may read it (caduceus-om3's half-press
   // gate tests it for every section, their editor.s pr_gate; caduceus-ep7's SD loader tests E142's nine bits before
@@ -1005,7 +1077,7 @@ export class MenuLab extends T.TextDisplayLab {
   // in lab_created): the stand-in left out, a negative control
   sections_loaded() {
     const f = sectionsFact();
-    if (f === null || this.no_secloaded) return;     // a build without the loader the rule reads (E144, E139, E118 ...)
+    if (f === null || this.no_secloaded || this.native_loader) return;     // a build without the loader the rule reads (the E118 family)
     const count = sectionEnds(this.env.rom, IMAGE_BASE, f.switch, 'S-SECLOADED').length, word = this.sim.u32(f.copied);
     if (word !== 0) throw new MenuError(`S-SECLOADED: the copied mask ${h8(f.copied)} holds ${h8(word)} before the store's start`);
     this.sim.write(f.copied, pack('<I', (2 ** count - 1) >>> 0));
@@ -1079,20 +1151,30 @@ export class MenuLab extends T.TextDisplayLab {
   }
   // S-NVRAM's save: the store image goes to its mirror (the NAND write's read-back) and to the host; a posted save
   // calls its callback with the write's result as the flash task does. Only a write of a listed store is modelled.
+  // Without a kept state (S-SETSAVE) the write is answered the same and its image goes to the mirror alone, which the
+  // session's next save compares the store with (0x5003f61b, D): the save is lost with the session, listed in
+  // store_log.dropped_saves and handed to save_dropped (src/lab/camapp.mjs). Another write than a store's runs natively
+  // there, as before, into the flash controller the lab does not have
   _s_nand_write(hle, r, posted) {
     const size = r.d0 >>> 0, dst = r.a1 >>> 0;
     const name = Object.keys(STORE_MIRRORS).find((k) => STORE_MIRRORS[k][0] === dst);
+    if (!name && !this.env.nvram) { this.passthrough(r); return; }
     if (!name || (r.d1 >>> 0) !== NV.write_op || size !== STORE_MIRRORS[name][1]) {
       throw new MenuError(`S-NVRAM: NAND write d0 0x${size.toString(16)} d1 0x${(r.d1 >>> 0).toString(16)} to ${h8(dst)} from ${where(r.mdr)}: not a store save`);
     }
     const cb = posted ? this.stack_args(r, 1)[0] : 0;
     const img = this.sim.read(r.a0 >>> 0, size).slice();
     this.sim.write(dst, img);
-    const nvram = this.env.nvram, scpu = {};
-    nvram.save(name, img);
-    for (const off of SCPU_BACKED) scpu[off] = this.sim.u32(SCPU + off);
-    nvram.saveScpu(scpu);
-    this.store_log.nvram.saves.push({ store: name, from: where(r.mdr), posted });
+    const nvram = this.env.nvram ?? null, scpu = {}, save = { store: name, from: where(r.mdr), posted };
+    if (nvram) {
+      nvram.save(name, img);
+      for (const off of SCPU_BACKED) scpu[off] = this.sim.u32(SCPU + off);
+      nvram.saveScpu(scpu);
+      this.store_log.nvram.saves.push(save);
+    } else {
+      this.store_log.dropped_saves.push(save);
+      this.save_dropped?.(save);
+    }
     if (cb) hle.finish_after(r, disasm(cb), { d0: 0 }); else hle.finish(r, { d0: 0 });
   }
   scpu_registers() {
@@ -1116,9 +1198,12 @@ export class MenuLab extends T.TextDisplayLab {
   // stock caller's code is there and it is the patch's own flush, not a stock flow the lab has not read; a stock call
   // followed by a patched instruction (a hook placed right after it) stays refused (H-PATCHFLUSH, listed in
   // patch_flushes by its return address)
+  // The store save's flush (E143 0x5003f677, before its NAND write) is answered with and without a kept state: the
+  // firmware saves a store at once from some menu actions too (Reset Wi-Fi Settings, E148's Pixel Mapping), and the write
+  // after it has its answer in both (the mutant cflush-kept-only: with one alone, the lab before 2026-12-24)
   _k_cflush(hle, r) {
-    const k = disasm(r.mdr);
-    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !(this.env.nvram && STORE_SAVE_CFLUSH_RETURN !== null && k === STORE_SAVE_CFLUSH_RETURN)) {
+    const k = disasm(r.mdr), saves = k === STORE_SAVE_CFLUSH_RETURN && (this.env.nvram || this.mutant !== 'cflush-kept-only');
+    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !saves) {
       const patched = this.patch && this.patch.code(r.mdr) !== null && this.patch.hit((((r.mdr >>> 0) - this.patch.base) | 0) - 1, 1) !== null;
       if (!patched) throw new MenuError(`K-CFLUSH: 0x5004e68a called from ${where(r.mdr)}; only 0x50040863 (return ${h8(K_CFLUSH_RETURN)}) is listed`);
       if (!this.patch_flushes.includes(k)) this.patch_flushes.push(k);
@@ -1321,11 +1406,11 @@ export class MenuLab extends T.TextDisplayLab {
         return;
       }
     }
-    // S-MODACK's synchronous sends (src/lab/camapp.mjs, the play session's), for the module queues a body's
-    // src/fw/models.mjs modack_queues names, whose tasks do not run in the lab: E_OK, nothing written back (I). E132's
+    // S-MODACK's synchronous sends (src/lab/camapp.mjs, the play session's), for the module queues E143's API target
+    // table has no counterpart of (more_module_queues): E_OK, nothing written back (I). E132's
     // menu open asks CATEGORY_MAIN (0xe6) through 0x50299470 (from 0x5029ca1c, the queue word 0x60421552, D), which
     // a play session's S-MODACK answers so (X: its menu opens)
-    if ((MODEL_INFO.modack_queues ?? []).some(([id]) => id === q)) {
+    if (more_module_queues(this.image).some(([id]) => id === q)) {
       this.kernel.events.push(['send', `queue ${q} cmd ${cmd}`, `param 0x${r.a0.toString(16)}`, where(r.mdr)]);
       this.modack_sends.push([q, cmd, h8(site)]);
       hle.finish(r, { d0: 0 });
@@ -1405,18 +1490,18 @@ export class MenuLab extends T.TextDisplayLab {
     const req = r.a1;
     const vt = req ? this.sim.u32(req) : 0;
     this.rpc_log.push({ entry: h8(disasm(r.pc)), request: h8(req), vtable: h8(vt), caller: where(r.mdr),
-      origin: this.markers.length ? this.markers[this.markers.length - 1] : null });
+      origin: this.markers.length ? this.markers[this.markers.length - 1].label : null });
     if (RPC_ENTRIES.some(([e]) => e === disasm(r.pc))) this.finish_calls(r, { d0: 0 });
     else this.finish(r, { d0: 0 });
   }
   // ---- observers
   install_observers() {
-    for (const [label, [site, ret]] of RPC_ORIGINS) {
-      if (isUnmapped(site) || isUnmapped(ret)) continue;      // a diagnostic marker a ported model may not have
-      this.observe(site, (lab) => lab.markers.push(label), `obs-${label}`);
-      this.observe(ret, (lab) => lab._pop_marker(label), `obs-${label}-return`);
+    for (const [label, [site, length]] of RPC_ORIGINS) {
+      if (isUnmapped(site)) continue;      // a diagnostic marker a ported model may not have
+      this.observe(site, (lab, r) => lab.markers.push({ label, sp: r.sp >>> 0 }), `obs-${label}`);
+      this.observe(site + length, (lab, r) => lab._pop_marker(label, r.sp >>> 0), `obs-${label}-return`);
     }
-    const onSet = (lab, r) => { const w = unpack('<7I', lab.sim.read(r.sp + 28, 28)); lab.events.push(['set', h4(w[0])]); };
+    const onSet = (lab, r) => { const w = unpack('<7I', lab.sim.read(r.sp + lab.event_slot, 28)); lab.events.push(['set', h4(w[0])]); };
     const onTake = (lab, r) => {
       const w = unpack('<7I', lab.sim.read(r.sp + 396, 28));
       lab.events.push(['take', h4(w[0])]);
@@ -1479,8 +1564,14 @@ export class MenuLab extends T.TextDisplayLab {
       this.observe(addr, fn, 'obs-' + nm);
     }
   }
-  _pop_marker(label) {
-    if (!this.markers.length || this.markers[this.markers.length - 1] !== label) throw new MenuError(`call-site marker ${label}: stack ${show(this.markers)}`);
+  // A call site's return address reached (RPC_ORIGINS): with the site's own mark on top (its label and its sp, which a
+  // call leaves as it was) the call returned; with no such mark a branch came here past the call, and nothing is taken;
+  // with it below another the marks do not nest, an error (as is every return without its mark for the mutant
+  // marker-pop, the lab before 2026-12-24)
+  _pop_marker(label, sp) {
+    const own = this.markers.findLastIndex((m) => m.label === label && m.sp === sp);
+    if (own < 0 && this.mutant !== 'marker-pop') return;
+    if (own < 0 || own !== this.markers.length - 1) throw new MenuError(`call-site marker ${label}: stack ${show(this.markers.map((m) => m.label))}`);
     this.markers.pop();
   }
   // Move the engine's execution log into exec_history and clear it.

@@ -6,7 +6,7 @@
 // has not seen, neither moved (PORTS) nor left where E143 has it (SAME), throws: it was E143's own address on every body
 // until 2026-12-23, read and written there without an error (test/test_portgate.mjs is the gate of the committed table).
 import { MODELS } from './models.mjs';
-import { PORTS, SAME, FACTS, KNOBS } from './ports.mjs';
+import { PORTS, SAME, KEPT, FACTS, KNOBS } from './ports.mjs';
 import { inBuild } from './portlits.mjs';
 import { valueAt } from './facts-const.mjs';
 import { hex8 } from '../util/hex.mjs';
@@ -36,6 +36,29 @@ export function A(address) {
   if (to !== undefined) return to >>> 0;
   if (inBuild(v) && !STAYS.has(v)) throw new Error(`${MODEL}: src/fw/ports.mjs has no entry for the E143 address ${hex8(v)}: node emu/bin/port.mjs ${MODEL} places the 8-digit literals of emu/src (a computed address is no literal: add the offset to A() of its base)`);
   return v;
+}
+// What the tables say of an E143 address on this body: {to} its address here (moved, or seen and left at E143's own
+// value; on E143 the address itself), {to: null, why} where the port found no place for it (null in PORTS, or KEPT,
+// where A() gives E143's address without a place behind it) or has not seen it. For the reports that must not take a
+// kept address for a place (src/lab/patchaudit.mjs, host/mcpworker.mjs om_port); the lab's own accesses go through A().
+export function placeOf(address) {
+  const v = address >>> 0;
+  if (ON_LAB_MODEL) return { to: v };
+  const to = PORT?.[v];
+  if (to !== undefined && to !== null) return { to: to >>> 0 };
+  if (to === null) return { to: null, why: `no place found in ${MODEL}'s build` };
+  if (KEPT[MODEL]?.includes(v)) return { to: null, why: `no place found in ${MODEL}'s build: the lab uses E143's address as it is` };
+  return STAYS.has(v) ? { to: v } : { to: null, why: 'not an address the lab ports (emu/bin/xto.mjs looks up any code address)' };
+}
+// The E143 addresses the port has seen in src/ (comments included), one set for every ported body: the keys of PORTS and
+// SAME. It is E143's own list of what the lab names too, which has no table of its own
+export function seenAddresses() {
+  const out = new Set();
+  for (const code of Object.keys(PORTS)) {
+    for (const k of Object.keys(PORTS[code])) out.add(Number(k));
+    for (const v of SAME[code] ?? []) out.add(v);
+  }
+  return [...out];
 }
 // A per-model fact the lab needs besides an address: E143's own value (`e143`, given at the use with its evidence) on
 // E143, and on another model the value at `path` ('res.font_limit') that bin/port.mjs read from its firmware

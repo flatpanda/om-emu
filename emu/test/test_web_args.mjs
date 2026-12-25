@@ -43,6 +43,11 @@ export function webArgsUnits() {
     ok(a.play_native === v, `play_native=${v}: got ${JSON.stringify(a.play_native)}`);
   }
 
+  for (const v of ['cable', 'host']) {
+    const a = playerArgs({ usb: v });
+    ok(a.usb === v && playerArgs({}).usb === 'cable', `usb=${v}: got ${JSON.stringify(a.usb)}`);
+  }
+
   // Combined valid options alongside existing options
   {
     const a = playerArgs({ cpu2: 'native', camapp: '3', play_native: 'on', hdmi: 'on', creative_dial: '2' });
@@ -55,6 +60,7 @@ export function webArgsUnits() {
     ['cpu2', ['', 'on', 'off', 'standin', 'AUTO', 0, null, true]],
     ['camapp', ['', '0', '4', 'native', '1a', 1, 2, null, false]],
     ['play_native', ['', '1', '0', 'true', 'false', 'native', 'ON', 1, null, true]],
+    ['usb', ['', 'on', 'off', 'HOST', 1, null, true]],
   ]) {
     for (const v of badVals) {
       const e = thrown(() => playerArgs({ [k]: v }));

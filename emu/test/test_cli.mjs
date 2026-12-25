@@ -36,19 +36,23 @@ export function mutant(root, name, file, oldText, newText) {
   const d = path.join(root, name);
   fs.mkdirSync(path.join(d, 'emu/out'), { recursive: true });
   for (const x of ['bin', 'src', 'scenarios', 'test', 'refs', 'checks', 'host', 'web', 'package.json', 'golden.json']) if (fs.existsSync(path.join(J, x))) fs.cpSync(path.join(J, x), path.join(d, 'emu', x), { recursive: true });
-  for (const x of ['unpacked']) fs.symlinkSync(path.join(REPO, x), path.join(d, x));
+  // (BLOBS.sha256: the start of every session reads it for the .BIN's path, checks/lib/env.mjs loadRomTail)
+  for (const x of ['unpacked', 'BLOBS.sha256']) fs.symlinkSync(path.join(REPO, x), path.join(d, x));
   const f = path.join(d, 'emu', file), t = fs.readFileSync(f, 'utf8');
   if (t.split(oldText).length !== 2) throw new Error(`mutant ${name}: ${file} does not hold the text once`);
   fs.writeFileSync(f, t.replace(oldText, newText));
   return path.join(d, 'emu');
 }
 // bin/golden.mjs check of one session in the copy emu dir m: null when it reports the session with every layer of
-// `layers` changed (and exits 1 when one of them gates), else what it reported
-function goldenReports(m, session, layers) {
+// `layers` changed (and exits 1 when one of them gates), else what it reported. A session that threw is no such report,
+// whatever changed, but where the control is that it throws (threw)
+function goldenReports(m, session, layers, threw = false) {
   const r = spawnSync('node', [path.join(m, 'bin/golden.mjs'), 'check', session], { cwd: path.dirname(m), encoding: 'utf8', maxBuffer: 1 << 28 });
   const line = r.stdout.split('\n').find((l) => l.startsWith(`${session}: `)) ?? '';
   const changed = /\(([\w, ]+) changed\)$/.exec(line)?.[1].split(', ') ?? [];
   const gates = layers.some((k) => ['screen', 'devices', 'output'].includes(k));
+  const div = path.join(m, 'out/golden/current', `${session}.divergence.json`), stop = fs.existsSync(div) ? readJson(div).exception ?? {} : null;
+  if ((stop !== null) !== threw) return stop ? `${session} threw ${stop.class}: ${String(stop.message).slice(0, 300)}` : `${session} did not throw`;
   if (layers.every((k) => changed.includes(k)) && r.status === (gates ? 1 : 0)) return null;
   return `golden exit ${r.status}, line ${JSON.stringify(line)}, want ${layers.join(', ')} changed\n${r.stdout.slice(-300)}${r.stderr.slice(-300)}`;
 }
@@ -79,7 +83,7 @@ export function cli() {
   if (r.status !== 1 || !/kernel-1: THREW FirmwareError/.test(r.stdout) || !/kernel-7: THREW FirmwareError/.test(r.stdout)) bad.push(`throwing scenarios: exit ${r.status}, want 1 and a THREW line for each\n${r.stdout}${r.stderr.slice(-300)}`);
   if (doc?.exception?.class !== 'FirmwareError') bad.push(`kernel-1 divergence file: ${JSON.stringify(doc?.exception ?? null).slice(0, 300)}`);
   if (!fs.existsSync(path.join(out, 'kernel-1.partial.json')) || !fs.existsSync(path.join(out, 'kernel-7.divergence.json'))) bad.push('throwing scenarios: partial trace of kernel-1 or the kernel-7 divergence file missing');
-  const g = goldenReports(mb, 'kernel-1', ['devices']);
+  const g = goldenReports(mb, 'kernel-1', ['devices'], true);
   if (g) bad.push(`golden on the throwing kernel-1: ${g}`);
   fs.rmSync(root, { recursive: true, force: true });
   return { checks: 10, bad };
@@ -92,7 +96,7 @@ export function cli2() {
   fs.mkdirSync(root, { recursive: true });
   // a wrong OSD fill colour: golden's screen layer
   const mf = mutant(root, 'fill', 'src/dev/engine.mjs', 'const row = new Uint8Array(width).fill(w[1]);', 'const row = new Uint8Array(width).fill(w[1] ^ 1);');
-  const g = goldenReports(mf, 'osd', ['screen']);
+  const g = goldenReports(mf, 'osd', ['screen'], true);                    // (the scenario compares its pixels with refs/ and stops)
   if (g) bad.push(`golden on the osd fill mutant: ${g}`);
   const before = fs.readFileSync(path.join(mf, 'golden.json'), 'utf8');
   const r = sh('node', [path.join(mf, 'bin/golden.mjs'), 'record', '--tooling-only', '--reason', 'a control', 'osd']);

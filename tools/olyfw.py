@@ -92,15 +92,21 @@ if __name__ == '__main__':
     f = open(path, 'rb').read()
     blocks, end = walk(f)
     print(f"file={path} size={len(f)} parsed_to={end:#x} blocks={len(blocks)}")
+    cut = False
     for off, hd, dbody in blocks:
         print(f"  @{off:#010x} {hd['typ'].decode(errors='replace'):2s} model={hd['model']} "
               f"load={hd['load']:#010x} len={hd['len']:#x} ver={hd['ver']:#06x} "
-              f"flags={hd['flags']:#06x} scram={hd['scrambled']} cksum_ok={hd.get('cksum_ok')} ends_ok={hd.get('ends_ok')}")
+              f"flags={hd['flags']:#06x} scram={hd['flags'] != 0} cksum_ok={hd.get('cksum_ok')} ends_ok={hd.get('ends_ok')}")
+        if 'error' in hd:
+            cut = True
+            print(f"      {hd['error']}: the head gives {hd['len']} bytes, the file has {max(0, len(f) - off - 32)} after it (cut short?)")
         if dump and dbody is not None:
             base = path.rsplit('/',1)[-1]
             out = f"{base}.blk{off:08x}.{hd['typ'].decode(errors='replace')}.{hd['flags']:04x}.bin"
             open(out, 'wb').write(dbody)
             print(f"      -> wrote {out} ({len(dbody)} bytes)")
-    if end < len(f):
+    if end < len(f) and not cut:
         tail_pad = f[end:end+16]
         print(f"  trailing @ {end:#x}: {tail_pad.hex()} (remaining {len(f)-end} bytes)")
+    if cut:
+        sys.exit(1)

@@ -25,6 +25,12 @@
 //   does not have, the document again for the lens on the mount, 409 on a body with a built-in lens or with the host's
 //   reason, 501 when the host cannot restart (no opts.onLens: the browser's Worker, whose start options pick the lens),
 //   else {lens, switching: true}, the session stopping as for /api/quit.
+// - /api/start: the start options a restart changes (node: host/startopts.mjs). GET answers opts.startDoc(): {started (this
+//   start of the server: another one after a restart), options, refused (why none can be changed now, or null)};
+//   POST {KEY: value, ...} through opts.onStart(body): 400 {error, reason} for a value no option takes, 409 with the host's
+//   reason, 501 without the hook (the browser's Worker, whose page has its start options; a node without
+//   process.execve), GET's document again when nothing changes, else {started, switching: true}, the session stopping as
+//   for /api/quit.
 // - /api/model: GET answers the run's model and the models
 //   (src/fw/modeldoc.mjs modelDoc); POST {model} switches the host to another model: 400 for a code MODELS does not
 //   have, the document again for the run's own, 501 when the host cannot switch (no opts.onSwitch: the browser's
@@ -53,11 +59,28 @@
 //   X-Image-Size the picture's own width x height; 422 for a file the decoder refuses. P is percent-decoded; max is
 //   the drawn picture's larger side, 0 (default) for its own size. 409 for the Player's refusal (no reader, no card on
 //   this body), 404 {error, slot} for a file the volume does not give.
+// - GET /api/card/save: the whole card as a saved card's file (.omsd: bin/card.mjs, --card, the browser player's Card
+//   file option), in parts: {id, size, part} of a copy made of the card at rest, then /api/card/save?id=I&at=N its bytes
+//   from N, `part` of them at most (application/octet-stream), the last of which ends the copy. 409 {error, busy: true}
+//   while the camera writes to the card (ask again), 404 for a copy that is gone.
+// - POST /api/card/file {files: [{path, base64, date}, ...]}: files put on the running camera's card, a {type: 'cardput'}
+//   input (src/lab/player.mjs card_put: the card out of the slot, written, in again). path: a DOS path, or none for the
+//   next DCF name in DCIM; date ('YYYY:MM:DD HH:MM:SS'), or none, dates the entry. It never writes over a file. The
+//   answer, once it ran (?timeout=S, default 300; none: 504), is {files: [{path, size, sha256, replaced}], inserted
+//   (false: the card was out and stays out), playback (whether PLAY draws a picture in this session: a body whose play
+//   module does not run in the lab shows its number alone)}; 409 {error} for a refusal: nothing was put (a blank or full card, a name
+//   that is taken, a body with no card switch in the lab, no session).
 // - GET /api/session-log: the session so far as one file for --replay (src/lab/player.mjs session_log,
 //   src/lab/sessionfile.mjs: what is in it), a {type: 'sessionlog'} input on the queue, answered once it ran
 //   (?timeout=S, default 60; none: 504; 409 once the session has stopped).
 // - GET /api/ports: the USB cable and the second card slot, or the reason the body has none in the lab (the Card
 //   panel's rows): a {type: 'ports'} input (src/lab/player.mjs ports), answered as /api/card is.
+// - GET /api/hdmi-frame?after=SHA: the HDMI output's picture as it stands when the input runs, 1920 x 1080 (a session
+//   with --hdmi on, the cable in and the output open): a {type: 'hdmiframe'} input (src/lab/player.mjs hdmi_picture;
+//   ?timeout=S as /api/card), so no lab time passes for it and the session log does not hold it. PNG or raw RGBA as
+//   /api/frame, with X-Lab-Ns and X-Frame-Sha (the composite's sha, as X-Frame-Sha is there) and, as RGBA,
+//   X-Image-Width and X-Image-Height; 204 with the two when the picture is still the one of the sha given; 409 with the
+//   reason when there is none.
 // - GET /api/audio?after=N: the sound the Player published after its event N (src/lab/audio.mjs audioDoc: {seq,
 //   dropped, events}, each event's samples as base64 of little-endian 16-bit words), a long poll as /api/status is:
 //   it answers once an event after N is there (or at once when N is not the newest seq, a page of an earlier
@@ -65,13 +88,14 @@
 //   starts, so that it plays only what comes after it). The player gives an AudioRing as audio (the Player's, or the
 //   node host's proxy's copy); the browser's page answers this route itself (web/page.mjs).
 // The host calls notify() after every published status, frame and sound and when the Player stops,
-// and onFrame(w, h, raw, meta) from the Player's env.onFrame, which keeps the newest composite for /api/frame.
+// and onFrame(w, h, raw, meta) from the Player's env.onFrame, which keeps the newest composite for /api/frame, and
+// onHdmiFrame(w, h, raw, meta) from its env.onHdmiFrame, kept until the /api/hdmi-frame request it is for has answered.
 // Worker-safe.
 import { LENSES } from './lenses.mjs';
 import { controlsDoc, screensDoc, STAND_INS, BODY_CONTROLS } from './playui.mjs';
 import { CAMAPP_STAND_INS, LENS_MOUNT } from './camapp.mjs';
 import { jsonType } from './player.mjs';
-import { CONTROLS, apply_uiin_layout, rotateOn } from './play.mjs';
+import { CONTROLS, apply_uiin_layout, noHolderRows, rotateOn } from './play.mjs';
 import { decimalInt, decimalNumber } from '../util/parse.mjs';
 import { base64Bytes } from '../util/bytes.mjs';
 import { MODEL, MODEL_INFO, ON_LAB_MODEL } from '../fw/model.mjs';
@@ -143,12 +167,14 @@ export class PlayApi {
     this.tables = opts.tables;               // play.mjs Tables of the image (/api/controls)
     this.frameRgba = opts.frameRgba ?? null;
     this.waiters = [];                       // [predicate, resolve, timer]
-    this.raw = null;                         // the newest composite: {w, h, raw (a copy), meta}
+    this.raw = null;                         // the newest composite: {w, h, raw, meta}
+    this.hdmi = null;                        // the HDMI output's picture on its way to its request, likewise
     this.timeScale = opts.timeScale ?? 1;    // the long polls' 25 s (a test shortens it)
     this._controls = null;
   }
   // ---- host hooks
-  onFrame(w, h, raw, meta) { this.raw = { w, h, raw: raw.slice(), meta }; }
+  onFrame(w, h, raw, meta) { this.raw = { w, h, raw, meta }; }
+  onHdmiFrame(w, h, raw, meta) { this.hdmi = { w, h, raw, meta }; }
   notify() {
     const keep = [];
     for (const x of this.waiters) {
@@ -239,26 +265,30 @@ export class PlayApi {
     if (path === '/api/log') return this.send(200, { inputs: [...pl.log] });
     if (path === '/api/model') return this.send(200, modelDoc(MODEL));
     if (path === '/api/lens') return this.send(200, this.lensDoc());
+    if (path === '/api/start') return this.opts.startDoc ? this.send(200, this.opts.startDoc()) : this.send(501, { error: 'start' });
     if (path === '/api/session') return this.send(200, this.sessionDoc());
     if (path === '/api/session-log') return this.sessionLog(args);
     if (path === '/api/ports') return this.ports(args);
+    if (path === '/api/hdmi-frame') return this.hdmiFrame(args);
+    if (path === '/api/card/save') return this.saveCard(args);
     if (path === '/api/card' || path === '/api/card/file' || path === '/api/card/image') return this.card(path, args);
     return this.send(404, { error: 'not found' });
   }
   sessionDoc() {
     const a = this.player.a;
-    return { host: null, lens: 'native', lens_model: null, lens_name: null, nvram: null, card: null, card_size: null, ...(this.opts.session ?? {}), hdmi: a.hdmi ?? 'off', audio: a.audio ?? 'auto', rotate: rotateOn(a.rotate) ? 'on' : 'off', debug_api: !!a.debug_api,
+    return { host: null, lens: 'native', lens_model: null, lens_name: null, nvram: null, card: null, card_size: null, ...(this.opts.session ?? {}), hdmi: a.hdmi ?? 'off', ...(a.usb === 'host' ? { usb: 'host' } : {}), audio: a.audio ?? 'auto', rotate: rotateOn(a.rotate) ? 'on' : 'off', ...(a.sleep === 'on' ? { sleep: 'on' } : {}), debug_api: !!a.debug_api,
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}), card_image: !!this.opts.cardImage };
   }
   // /api/controls' live rows as the model's UI_IN tables wire them (plus per-body control labels/names from BODY_CONTROLS):
   // E143's rows are CONTROL_ROWS (playui.mjs); ported models update uiin, status and reason for every UI_IN control.
+  // The battery grip's keys are not wired where the IO expanders' tasks run (play.mjs noHolderRows).
   liveRows() {
     const image = this.tables?.image, body = BODY_CONTROLS[MODEL] ?? {};
     if (!image) return body;
     apply_uiin_layout(image);
-    const rows = [];
+    const rows = [], unheld = noHolderRows(image, { mutant: this.player.a.x_mutant }, this.player.env);
     for (const c of CONTROLS) {
-      const over = body[c.id];
+      const over = Object.hasOwn(unheld, c.id) ? { ...body[c.id], status: 'not-wired', reason: unheld[c.id] } : body[c.id];
       if (c.posswitch) {
         rows.push([c.id, { uiin: c.uiin, positions: c.positions, labels: c.labels, status: c.status, reason: c.reason, ...over }]);
       } else if (c.bodykey || (!ON_LAB_MODEL && c.uiin !== undefined) || over) {
@@ -288,6 +318,39 @@ export class PlayApi {
     this.opts.onSubmit?.(seq);
     return pl.wait_result(seq, timeout).then((res) => (res === null ? this.send(504, { error: `no answer in ${timeout} s` })
       : res.error !== null ? this.send(409, { error: res.error }) : this.send(200, res.ports)));
+  }
+  // GET /api/hdmi-frame (the header says what it answers)
+  hdmiFrame(args) {
+    const pl = this.player, timeout = Object.hasOwn(args, 'timeout') ? decimalNumber(args.timeout) : CARD_TIMEOUT_S, after = args.after || null;
+    if (timeout === null) return this.send(400, { error: 'timeout' });
+    if (after !== null && !/^[0-9a-f]{16}$/.test(after)) return this.send(400, { error: 'after' });
+    const seq = pl.submit({ type: 'hdmiframe', ...(after !== null ? { after } : {}) });
+    this.opts.onSubmit?.(seq);
+    return pl.wait_result(seq, timeout).then((res) => {
+      if (res === null) return this.send(504, { error: `no answer in ${timeout} s` });
+      if (res.error !== null) return this.send(409, { error: res.error });
+      const { w, h, lab_ns, sha16, same } = res.hdmi, r = this.hdmi, about = [['X-Lab-Ns', String(lab_ns)], ['X-Frame-Sha', sha16]];
+      if (same) return this.send(204, new Uint8Array(0), 'text/plain', about);
+      if (r?.meta.seq !== seq) return this.send(409, { error: 'another request\'s picture took this one\'s place: ask again' });
+      this.hdmi = null;
+      if (this.opts.framePng) return this.send(200, this.opts.framePng(w, h, r.raw, sha16), 'image/png', about);
+      return this.send(200, this.frameRgba(w, h, r.raw), 'application/octet-stream', [...about, ['X-Image-Width', String(w)], ['X-Image-Height', String(h)]]);
+    });
+  }
+  // GET /api/card/save
+  saveCard(args) {
+    const pl = this.player, id = Object.hasOwn(args, 'id') ? intArg(args, 'id') : undefined, at = id === undefined ? 0 : intArg(args, 'at');
+    if (id === null || at === null) return this.send(400, { error: 'id, at' });
+    const seq = pl.submit(id === undefined ? { type: 'cardfiles', op: 'copy' } : { type: 'cardfiles', op: 'part', id, at });
+    this.opts.onSubmit?.(seq);
+    return pl.wait_result(seq, CARD_TIMEOUT_S).then((res) => {
+      if (res === null) return this.send(504, { error: `no answer in ${CARD_TIMEOUT_S} s` });
+      if (res.error !== null) return this.send(409, { error: res.error });
+      const { busy, error, base64, ...c } = res.card;
+      if (busy) return this.send(409, { error: busy, busy: true });
+      if (error !== undefined) return this.send(404, { error });
+      return id === undefined ? this.send(200, c) : this.send(200, base64Bytes(base64), 'application/octet-stream');
+    });
   }
   // GET /api/card, /api/card/file and /api/card/image (the header says what each answers)
   card(path, args) {
@@ -363,6 +426,15 @@ export class PlayApi {
       if (args.sync === '1') return pl.wait_result(seq, timeout).then((res) => this.send(200, { seq, result: res }));
       return this.send(200, { seq });
     }
+    if (path === '/api/card/file') {
+      if (!isDict(body)) return this.send(400, { error: `files to put are a JSON object, not ${jsonType(body)}` });
+      const timeout = Object.hasOwn(args, 'timeout') ? decimalNumber(args.timeout) : 300;
+      if (timeout === null) return this.send(400, { error: 'timeout' });
+      const seq = pl.submit({ type: 'cardput', files: Object.hasOwn(body, 'files') ? body.files : null });
+      this.opts.onSubmit?.(seq);
+      return pl.wait_result(seq, timeout).then((res) => (res === null ? this.send(504, { error: `no answer in ${timeout} s` })
+        : res.error !== null ? this.send(409, { error: res.error.replace(/^ValueError: (cardput: )?/, '') }) : this.send(200, res.record.cardput)));
+    }
     if (path === '/api/debug') {
       // the live debug route (src/debug/live.mjs): the body is one JSON-lines request, queued as a debug input; the
       // answer is its response object once it ran (?timeout=S as for ?sync=1: a cont waits for the next stop)
@@ -408,6 +480,15 @@ export class PlayApi {
         if (why) return this.send(409, { error: 'lens', reason: why });
         this.quit();
         return this.send(200, { lens: key, switching: true });
+      });
+    }
+    if (path === '/api/start') {
+      if (!this.opts.onStart) return this.send(501, { error: 'start' });
+      return Promise.resolve(this.opts.onStart(body)).then(({ bad, reason, same }) => {
+        if (bad || reason) return this.send(bad ? 400 : 409, { error: 'start', reason: bad ?? reason });
+        if (same) return this.send(200, this.opts.startDoc());
+        this.quit();
+        return this.send(200, { started: this.opts.startDoc().started, switching: true });
       });
     }
     return this.send(404, { error: 'not found' });

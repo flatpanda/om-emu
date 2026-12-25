@@ -174,7 +174,7 @@ export class OsdLab extends HLE {
     this.kernel.add_source(IRQ_ENGINE, () => this.engine.irq_line() !== 0);
     install_core_index(this.sim, cpu);
     this.data = DATA;
-    for (const ctor of mm_ctors(this.image)) this.calls(ctor);
+    if (!env.nativeLoader) for (const ctor of mm_ctors(this.image)) this.calls(ctor);   // (src/lab/loader.mjs)
     // H-MMINIT: a build whose boot chain calls a module init of its own at stage 3 (src/fw/facts.mjs mmInit, fact
     // mm_init: the E118 family's, which sets up the slot managers the application's property reads reach), which the
     // lab's start, ending the init task, skips: natively here

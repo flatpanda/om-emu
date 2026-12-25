@@ -241,10 +241,11 @@ export class ExfatVolume {
   list(dir = null) {
     return this._sets(this._dirBytes(dir)).filter((set) => set[0] === FILE).map((set) => this._file(set));
   }
-  // the entry at a path ('DCIM/100OMSYS/P1010001.JPG', names compared up-cased by the volume's table), or null
+  // the entry at a path ('DCIM/100OMSYS/P1010001.JPG', '/' or '\' between the names, which holds neither; names compared
+  // up-cased by the volume's table), or null
   find(path) {
     let dir = null, entry = null;
-    for (const part of path.split('/').filter(Boolean)) {
+    for (const part of path.split(/[/\\]/).filter(Boolean)) {
       if (dir !== null && !dir.dir) return null;
       const want = this.upName(part);
       entry = this.list(dir).find((e) => this.upName(e.name) === want) ?? null;

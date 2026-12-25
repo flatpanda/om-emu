@@ -42,6 +42,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { walk, descramble, TYPES } from '../src/fw/olyfw.mjs';
 
 const PROG = 'pubaudit.mjs';
@@ -55,8 +56,8 @@ const SHOW = 20;
 export const ALLOW = [
   { rule: 'size', path: '**/isa_vectors.json', max: 2 << 20,
     reason: 'the recorded ISA vectors: instruction encodings and register values, memory from a seeded generator (about 1.3 MB)' },
-  { rule: 'size', path: 'emu/src/fw/ports.mjs', max: 2 << 20,
-    reason: "bin/port.mjs's generated address tables of the ported bodies: addresses and facts (about 1.05 MB)" },
+  { rule: 'size', path: 'emu/src/fw/ports.mjs', max: 2_480_000,
+    reason: "bin/port.mjs's generated address tables of the 18 ported bodies: addresses and facts (2,467,464 bytes)" },
   { rule: 'firmware', path: 'artifacts/nd128/manifest.json', blob: 'aef7d3028a',
     reason: "the ND128 patch's preimage at its patch site (58 bytes of E143 code), as tools/om1_nd128.py records it" },
   { rule: 'binary', path: 'docs/img/om3-setup-menu.png', blob: '222dc7de78',
@@ -646,7 +647,7 @@ function report(r, all, explain) {
   return out.join('\n');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   let args;
   try {
     args = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: {

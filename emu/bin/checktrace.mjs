@@ -15,9 +15,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { loadRuns, select, runEnv } from './checks.mjs';
 
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 const refuse = (msg) => { console.error(`checktrace.mjs: ${msg}`); process.exit(2); };
 

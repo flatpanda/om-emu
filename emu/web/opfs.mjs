@@ -11,11 +11,15 @@
 // and so does the kept card (loadCard, storeCard).
 // A browser without OPFS (no navigator.storage.getDirectory: WebKitGTK as it ships, node's worker threads) keeps
 // nothing: unsupported() names why, info() and loadNvram() find nothing, clear() and clearNvram() have nothing to
-// remove, and store() and storeNvram() throw that reason, as they throw any failure of a browser whose OPFS is there but
-// refuses (WebKitGTK 2.54 with its Storage API switched on: getDirectory rejects with UnknownError in an automation
-// session, createSyncAccessHandle with NotSupportedError outside one; docs/model-survey.md finding 78). The Worker then
-// runs from the .BIN alone.
+// remove, and store() and storeNvram() throw that reason. A browser whose OPFS is there but does not open (a private
+// window of Firefox: getDirectory rejects with SecurityError; WebKitGTK 2.54 with its Storage API switched on, in an
+// automation session: UnknownError) keeps nothing either: refused() names why, which the Worker asks before it reads
+// the kept settings and card. One that opens and gives no access handle (that WebKitGTK outside an automation session:
+// NotSupportedError; docs/model-survey.md finding 78) finds nothing kept, and each store throws. The Worker then runs
+// from the .BIN alone.
 import { checkFirmware } from '../src/fw/labfw.mjs';
+import { isTailOf } from '../src/fw/olyfw.mjs';
+import { bytesHex, hexBytes } from '../src/util/bytes.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 
 export const DIR = `firmware-${MODEL}`;
@@ -37,6 +41,12 @@ export function unsupported() {
   if (typeof navigator === 'undefined' || typeof navigator.storage?.getDirectory !== 'function') return 'this browser has no Origin Private File System (navigator.storage.getDirectory)';
   if (typeof FileSystemFileHandle === 'undefined' || typeof FileSystemFileHandle.prototype.createSyncAccessHandle !== 'function') return 'this browser\'s Origin Private File System has no sync access handles (createSyncAccessHandle)';
   return null;
+}
+// The same, or why the one it has does not open: getDirectory's rejection, asked each time
+export async function refused() {
+  const why = unsupported();
+  if (why) return why;
+  try { await navigator.storage.getDirectory(); return null; } catch (e) { return `this browser refuses its Origin Private File System (${e?.name ?? 'Error'}: ${e?.message ?? e})`; }
 }
 async function root() {
   const why = unsupported();
@@ -75,15 +85,17 @@ async function get(d, name) {
   const fh = await d.getFileHandle(name);
   return new Uint8Array(await (await fh.getFile()).arrayBuffer());
 }
+const absent = (e) => { if (e?.name !== 'NotFoundError') throw e; };
 const hex = (createHash, b) => createHash('sha256').update(b).digest('hex');
 
 // Store the blocks: meta = {bin: {name, size, lastModified}, res_full: the resource block's full length}; sha: the
 // blocks' sha256 when the caller has them ({rom, res, nand}), else computed here; nand: the NAND extract's bytes, or
-// null on a body without one.
-export async function store(rom, res, meta, createHash, sha = {}, nand = null) {
+// null on a body without one; romTail: the main code block's container tail (env.romTail), kept in the manifest.
+export async function store(rom, res, meta, createHash, sha = {}, nand = null, romTail = null) {
   const d = await dir(true);
+  await d.removeEntry(FILES.manifest).catch(absent);     // first: a store that fails leaves no cache, not half of one
   const manifest = { version: VERSION, ...meta, rom: { len: rom.length, sha256: sha.rom ?? hex(createHash, rom) }, res: { len: res.length, sha256: sha.res ?? hex(createHash, res) },
-    nand: nand ? { len: nand.length, sha256: sha.nand ?? hex(createHash, nand) } : null };
+    nand: nand ? { len: nand.length, sha256: sha.nand ?? hex(createHash, nand) } : null, ...(romTail ? { rom_tail: bytesHex(romTail) } : {}) };
   await put(d, FILES.rom, rom);
   await put(d, FILES.res, res);
   if (nand) await put(d, FILES.nand, nand);
@@ -98,8 +110,11 @@ export async function info() {
     return current(m) ? m : null;
   } catch { return null; }
 }
-// {rom, res, nand, manifest} from the cache, verified, or null when nothing (or an older cache, info) is cached. nand:
-// the NAND extract's bytes (null on a body without one), its digest the model's (current).
+// {rom, romTail, res, nand, manifest} from the cache, verified, or null when nothing (or an older cache, info) is
+// cached. nand: the NAND extract's bytes (null on a body without one), its digest the model's (current). romTail: the
+// main code block's container tail, or null from a cache made before it was kept (the camera then says version 0.0,
+// S-FWVERSION, until the .BIN is chosen again); one that is not the block's (src/fw/olyfw.mjs isTailOf) is a damaged
+// cache.
 export async function load(createHash) {
   const m = await info();
   if (!m) return null;
@@ -112,7 +127,9 @@ export async function load(createHash) {
       throw new Error(`OPFS cache: ${k} block does not match its manifest (cleared; load the .BIN again)`);
     }
   }
-  return { rom, res, nand, manifest: m };
+  const romTail = m.rom_tail ? hexBytes(m.rom_tail) : null;
+  if (romTail && !isTailOf(romTail, rom)) { await clear(); throw new Error('OPFS cache: the main code block\'s container tail does not match the block (cleared; load the .BIN again)'); }
+  return { rom, romTail, res, nand, manifest: m };
 }
 export async function clear() {
   if (unsupported()) return;                         // nothing kept
@@ -123,29 +140,50 @@ export async function clear() {
 // S-NVRAM's document for the browser player (web/nvram.mjs: the camera's settings stores, the SCPU's backed-up words
 // and the sub-CPU's memory, as host/nvram.mjs's file holds them): one JSON file in a directory of its own per model,
 // apart from the firmware, so forgetting the firmware keeps it and forgetting it keeps the firmware. Patched firmware
-// (the page's Patch option) keeps its own: nvramDir.
+// (the page's Patch option) keeps its own: nvramDir. A save never writes over the document before it, as the kept
+// card's does not: it goes to a file of the next number (nvram-<n>.json; nvram.json, a page's from before the numbers,
+// is 0), and then the older ones are removed. A write that fails (no space left) or is cut leaves the document before
+// it: a part of a JSON object is not JSON, so the newest whole one is the kept one.
 export const NVRAM_DIR = `nvram-${MODEL}`, NVRAM_FILE = 'nvram.json';
+const nvramFile = (n) => `nvram-${n}.json`;
+// a directory's documents, [number, name], the newest first
+async function nvramFiles(d) {
+  const out = [];
+  for await (const name of d.keys()) {
+    const n = name === NVRAM_FILE ? 0 : Number(/^nvram-([1-9]\d*)\.json$/.exec(name)?.[1] ?? NaN);
+    if (!Number.isNaN(n)) out.push([n, name]);
+  }
+  return out.sort((a, b) => b[0] - a[0]);
+}
 // The directory of a build's document: build, patched firmware's main code block sha256 (null for stock), keys it as
 // host/nvram.mjs nvramDefault keys bin/play.mjs's file: nvram-<model>-<its first 8 hex digits>, so that a patched
 // build and the stock one never load each other's state
 export const nvramDir = (build = null) => (build ? `${NVRAM_DIR}-${build.slice(0, 8)}` : NVRAM_DIR);
 const OWN_DIR = new RegExp(`^${NVRAM_DIR}(-[0-9a-f]{8})?$`);
-// The document in dir, or null when none is kept; a file that is not JSON is an error that says how to drop it.
+// The document in dir, the newest whole one, or null when none is kept; files of which none is JSON are an error that
+// says how to drop them.
 export async function loadNvram(dir = NVRAM_DIR) {
   if (unsupported()) return null;                    // nothing kept (storeNvram says why)
   const r = await root();
-  let bytes;
-  try { bytes = await get(await r.getDirectoryHandle(dir), NVRAM_FILE); } catch (e) {
-    if (e?.name === 'NotFoundError') return null;
-    throw e;
+  let d, why = null;
+  try { d = await r.getDirectoryHandle(dir); } catch (e) { absent(e); return null; }
+  for (const [, name] of await nvramFiles(d)) {
+    let text;
+    try { text = new TextDecoder().decode(await get(d, name)); } catch (e) { absent(e); return loadNvram(dir); }     // another tab's save took its place
+    try { return JSON.parse(text); } catch (e) { why ??= `OPFS ${dir}/${name}: ${e.message} (forget the kept settings to start blank)`; }
   }
-  try { return JSON.parse(new TextDecoder().decode(bytes)); } catch (e) {
-    throw new Error(`OPFS ${dir}/${NVRAM_FILE}: ${e.message} (forget the kept settings to start blank)`);
-  }
+  if (why) throw new Error(why);
+  return null;
 }
 export async function storeNvram(text, dir = NVRAM_DIR) {
-  const r = await root();
-  await put(await r.getDirectoryHandle(dir, { create: true }), NVRAM_FILE, new TextEncoder().encode(text));
+  const d = await (await root()).getDirectoryHandle(dir, { create: true });
+  const old = await nvramFiles(d), name = nvramFile((old[0]?.[0] ?? 0) + 1);
+  try { await put(d, name, new TextEncoder().encode(text)); } catch (e) {
+    // (not a file another tab is writing: that one is its save)
+    if (e?.name !== 'NoModificationAllowedError') await d.removeEntry(name).catch(() => {});
+    throw e;
+  }
+  for (const [, was] of old) await d.removeEntry(was).catch(() => {});      // (one that stays is older than this one: the next save's)
 }
 // Forget this model's kept documents: the stock build's and every patched build's (the page does not know the build
 // before a boot); returns the directories removed
@@ -170,7 +208,6 @@ export const cardDir = (build = null) => (build ? `${CARD_DIR}-${build.slice(0, 
 const OWN_CARD = new RegExp(`^${CARD_DIR}(-[0-9a-f]{8})?$`);
 const SLOTS = ['a', 'b'], cardFile = (s) => `card-${s}.omsd`, cardManifest = (s) => `card-${s}.json`;
 const sha256 = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
-const absent = (e) => { if (e?.name !== 'NotFoundError') throw e; };
 
 // {bytes, slot, save}: the newest whole save in dir, or null when none is kept; one that does not match its manifest
 // is an error that names it, and nothing is removed
@@ -205,19 +242,28 @@ export async function storeCard(bytes, last, dir = CARD_DIR) {
   if (last) { await drop(cardManifest(last.slot)); await drop(cardFile(last.slot)); }
   return { slot, save };
 }
-// Forget this model's kept cards, the stock build's and every patched build's; returns the directories removed
-export async function clearCard() {
+// The directories of this model's kept cards, the stock build's and every patched build's
+export async function cardDirs() {
   if (unsupported()) return [];
-  const r = await root(), names = [];
-  for await (const name of r.keys()) if (OWN_CARD.test(name)) names.push(name);
-  for (const name of names.sort()) try { await r.removeEntry(name, { recursive: true }); } catch (e) { absent(e); }
+  const names = [];
+  for await (const name of (await root()).keys()) if (OWN_CARD.test(name)) names.push(name);
+  return names.sort();
+}
+// Forget this model's kept cards, the stock build's and every patched build's (only: the one in it); returns the directories removed
+export async function clearCard(only = null) {
+  if (unsupported()) return [];
+  const r = await root(), names = (await cardDirs()).filter((n) => only === null || n === only);
+  for (const name of names) try { await r.removeEntry(name, { recursive: true }); } catch (e) { absent(e); }
   return names;
 }
-// One tab to a kept card: two that start from the same one would each save its own pictures over the other's. The
-// Worker holds a Web Lock while its player runs, which the browser drops with the Worker; ms: how long to wait for one
-// (a reload's old Worker may still be going). Returns {release()}, or {why} it is not held.
+// One tab to a kept card, and to kept settings (dir: nvramDir's): two that start from the same one would each save its
+// own pictures, or its own whole settings document, over the other's. The Worker holds a Web Lock while its player runs,
+// which the browser drops with the Worker; ms: how long to wait for one (a reload's old Worker may still be going).
+// Returns {release()}, or {why} it is not held (an OPFS that does not open too).
 export async function holdCard(dir = CARD_DIR, ms = 3000) {
-  if (typeof navigator.locks?.request !== 'function') return { why: 'this browser has no Web Locks, which keep two tabs from writing the same card' };
+  const no = await refused();
+  if (no) return { why: no };
+  if (typeof navigator.locks?.request !== 'function') return { why: 'this browser has no Web Locks, which keep two tabs from writing the same files' };
   return new Promise((resolve) => {
     navigator.locks.request(`om-emu ${dir}`, { signal: AbortSignal.timeout(ms) }, () => new Promise((release) => { resolve({ release }); }))
       .catch((e) => resolve({ why: ['TimeoutError', 'AbortError'].includes(e?.name) ? `another tab runs with it (OPFS ${dir})` : String(e?.message ?? e) }));

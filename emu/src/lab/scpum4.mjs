@@ -8,6 +8,7 @@
 // The wiring (the image's pins, scpu_lle.pins, D: scpu spec 3.1; the MN's ends are its board's, src/fw/board.mjs
 // scpu_link and scpu.events / scpu.message, so no body has code of its own here):
 //   request  MN pin 103 -> the level the board drives on PB12, the EXTI input whose edges start and end a transaction
+//   wake     MN pin 100 -> PA0, whose rising edge wakes the sub-CPU from hibernation (docs/hle-gaps/4.7.md 4.7.62)
 //   reset    MN pin 107 -> the NRST pin (Stm32l4 nrst): high holds the sub-CPU in reset (A-SCPUM4-3)
 //   ready    PC3 -> MN pin 102; message  PC2 -> the MN's message line (the window's port 3); a line the sub-CPU does
 //            not drive (its pin not an output, the reset held) reads as S-SCPUDEV's lines while its reset is held
@@ -143,14 +144,14 @@ export class ScpuM4 {
     this.m = new Stm32l4(image, { ...board, drive: { ...SCAN_IDLE, ...(board.drive ?? {}) } });
     this.spi = this.m.spi2;
     this.lineAt = new Map(LINES.map((line) => [pinOf(this.pins[line]).join(':'), line]));
-    pinOf(this.pins.request);
+    pinOf(this.pins.request); pinOf(this.pins.wake);
     // the lines' levels on the sub-CPU's side, as of its own time, and as the MN was last told; the changes not yet
     // told, in order: [line, level]
     this.level = Object.fromEntries(LINES.map((line) => [line, this.lineLevel(this.m.gpio.driven(this.pins[line]), line)]));
     this.out = { ...this.level };
     this.actions = [];
     this.m.gpio.onOutput((port, pin, v) => this.output(port, pin, v));
-    this.input = { request: 1, reset: 0 };   // the MN's lines as the sub-CPU last saw them
+    this.input = { request: 1, reset: 0, wake: 0 };   // the MN's lines as the sub-CPU last saw them
     this.lines = null;
     this.clock = null;
     this.wire = new WireFrames();
@@ -169,24 +170,26 @@ export class ScpuM4 {
     this.actions.push([line, v]);
   }
   // ---- S-SCPUDEV's seam
-  // lines: {ready(level), message(level)}; inputs: the MN's lines' levels now {request, reset}. The sub-CPU is powered on
+  // lines: {ready(level), message(level)}; inputs: the MN's lines' levels now {request, reset, wake}. The sub-CPU is powered on
   // here, at this lab time (A-SCPUM4-3), and has not run yet
   connect(lines, inputs) {
     this.lines = lines;
     this.clock = new LeadClock(this.now(), this.m.seconds());
-    this.input = { request: inputs.request ? 1 : 0, reset: inputs.reset ? 1 : 0 };
+    this.input = { request: inputs.request ? 1 : 0, reset: inputs.reset ? 1 : 0, wake: inputs.wake ? 1 : 0 };
     this.m.gpio.drive(this.pins.request, this.input.request);
+    this.m.gpio.drive(this.pins.wake, this.input.wake);
     this.m.nrst(this.input.reset === 1);
     if (!this.input.request) this.wire.request(0);
     this.clock.open(this.m.seconds(), this.boot);
   }
   pin(name, level) {
-    if (name !== 'request' && name !== 'reset') this.fail(`no input ${name}`);
+    if (!Object.hasOwn(this.input, name)) this.fail(`no input ${name}`);
     const v = level ? 1 : 0;
     if (v === this.input[name]) return;
     this.catchUp();
     this.input[name] = v;
     if (name === 'reset') this.m.nrst(v === 1);
+    else if (name === 'wake') this.m.gpio.drive(this.pins.wake, v);
     else { this.m.gpio.drive(this.pins.request, v); this.wire.request(v); }
     this.clock.open(this.m.seconds(), name === 'reset' && !v ? this.boot : this.lead);
   }

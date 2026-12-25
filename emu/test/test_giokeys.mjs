@@ -25,9 +25,10 @@
 //   gioPressSession a play session's key inputs of group 1 through the pins (H-GIOKEYS' inputs, play.mjs gio_push):
 //                   AF-ON (0x000b) down sets its pin low, makes no S-KEYBITS push, and UI_IN decodes and forwards
 //                   EV_PRESS 0x0200000b (an EV name the application's tables give) once its callback has pushed; up,
-//                   the pin high again and 0x0201000b; S2 down (s1 then s2) the same through pin 47. On E143 and E146
-//                   an IO expander bit of group 1 (0x2005, bit 15) is S-KEYBITS' push of UI_IN's working image with no
-//                   pin moved, and OK through its pin after it decodes OK's press alone (the working image holds the
+//                   the pin high again and 0x0201000b; S2 down (s1 then s2) the same through pin 47; no S-KEYBITS push
+//                   of the group at the start. On E143 and E146 with ioexp_task off (the default's: test_ioexp.mjs) an
+//                   IO expander bit of group 1 (0x2005, bit 15) is S-KEYBITS' push of UI_IN's working image with no pin
+//                   moved, and OK through its pin after it decodes OK's press alone (the working image holds the
 //                   expander bit, so the callback's push does not undo it). Control: the mutant no-giopress, AF-ON is
 //                   an S-KEYBITS push of group 1 with no pin moved (the path before)
 //   gioGroupUnits   (firmware-free) the device's GIO groups: two pins of one group share one status and one enable
@@ -56,13 +57,15 @@ const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // its variant-0 pin table and pins (as the table names them), its count of IO expander pins, the class-0 map list
 // (the +4 of the class-0 entry the map's `add entries,a3` names: E143's at 0x500029cb, E147's at +0x20), and the
 // session's expectations: the pins [bit, table pin, pin, level] and group 1's old state after the init (X); pin 48
-// (UI_IN's 0x2403, a monitor switch) at 1 since the monitor's normal start (A-MONPINS-2, docs/hle-gaps/4.7.md 4.7.24)
+// (UI_IN's 0x2403, a monitor switch) at 1 since the monitor's normal start (A-MONPINS-2, docs/hle-gaps/4.7.md 4.7.24);
+// the old state's byte 1 on E143 and E146 the IO expanders' pins as their drivers' RAM has them (H-IOEXPTASK: f2,
+// 4.7.51; 00 with ioexp_task off)
 const PIN_WORDS = 0x60025FF8, SLOTS = 0x60026788, RECORDS = 0x600268F4;
 const BODIES = {
   E143: { init: 0x5014D62E, old: 0xA32DADAC, table: 0x602241D0, pins: [18, 47, 20, 48, 49, 108, 25, 131], expanders: 8, maps: 0x6034DEF4,
-    levels: [1, 1, 1, 1, 1, 0, 1, 0], state: '5f00' },
+    levels: [1, 1, 1, 1, 1, 0, 1, 0], state: '5ff2' },
   E146: { init: 0x5015138F, old: 0xA32DADAC, table: 0x60238F0C, pins: [18, 47, 20, 48, 49, 108, 25, 131], expanders: 8, maps: 0x6034E048,
-    levels: [1, 1, 1, 1, 1, 0, 1, 0], state: '5f00' },
+    levels: [1, 1, 1, 1, 1, 0, 1, 0], state: '5ff2' },
   E147: { init: 0x50159114, old: 0xA32DA084, table: 0x60240938, pins: [18, 20, 87, 25, 27, 28, 29, 47, 48, 49, 108, 31, 30], expanders: 0, maps: 0x60357DD0,
     levels: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0], state: 'ff03' },
 };
@@ -267,11 +270,11 @@ export async function gioTouchIntUnits() {
   return t;
 }
 
-async function session(mutant, act) {
+async function session(mutant, act, ioexp_task) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ioexp_task };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
   pl.open_session();
   try { return await act(pl, pl.session, pl.session.lab); } finally { pl.close_session(); }
@@ -356,9 +359,12 @@ export async function gioTouchPins() {
   });
   await session('gpio-tp-ones', (pl, s, lab) => {
     s.idle_slice(lab.lab_time() + 500e6);            // (E146's session opens with the GUI still at work)
-    const reads = watch(lab), lv = levels(lab), r = tap(s, lab, reads);
-    ok(!s.gpio_tp_native && s.gpio_tp_answered > 0 && pl.stand_ins_in_use().includes('S-GPIO-TP') && lv[2] === 0 && r.reads.every(([, v]) => v === 1) && show(r.gestures) === TAPPED && !r.soon,
-      `control (gpio-tp-ones): S-GPIO-TP's answers ${s.gpio_tp_answered}, levels ${lv}, ${show(r)}`);
+    // (what releases the held PRESS can come inside the down sample's step, by the tap's time: E146 at some of them, X;
+    // so four taps, each 23 ms later against the ones before)
+    const reads = watch(lab), lv = levels(lab), taps = [0, 1, 2, 3].map(() => { s.idle_slice(lab.lab_time() + 23e6); return tap(s, lab, reads); });
+    ok(!s.gpio_tp_native && s.gpio_tp_answered > 0 && pl.stand_ins_in_use().includes('S-GPIO-TP') && lv[2] === 0 && taps.every((r) => r.reads.every(([, v]) => v === 1) && show(r.gestures) === TAPPED) && taps.some((r) => !r.soon),
+      `control (gpio-tp-ones): S-GPIO-TP's answers ${s.gpio_tp_answered}, levels ${lv}, ${show(taps)}`);
+    if (process.env.GIOKEYS_SHOW) console.log(taps.map((r) => r.soon).join());
   });
   return t;
 }
@@ -382,8 +388,7 @@ export async function gioPressSession() {
   await session(null, (pl, s, lab) => {
     const afon = pinOf(s, 'afon'), s2 = pinOf(s, 's2'), okp = pinOf(s, 'ok');
     ok(s.gio_route?.group === 1 && afon === 20 && s2 === 47 && okp === OK_PIN && s.uiin_init.keys.route === true, `the route: group ${s.gio_route?.group}, AF-ON's pin ${afon}, S2's ${s2}, OK's ${okp}`);
-    ok(!s.keybits_pushes.some(([g, img]) => g === 1 && img !== bytesHexOf(s.images[1])) && (body.expanders ? s.keybits_pushes.filter(([g]) => g === 1).length === 1 : !s.keybits_pushes.some(([g]) => g === 1)),
-      `the start's S-KEYBITS pushes ${JSON.stringify(s.keybits_pushes)}: group 1 ${body.expanders ? 'once, its expander bits into the working image' : 'none'}`);
+    ok(!s.keybits_pushes.some(([g]) => g === 1), `the start's S-KEYBITS pushes ${JSON.stringify(s.keybits_pushes)}: group 1 none`);
     s.idle_slice(lab.lab_time() + 500e6);
     const down = step(s, lab, 'afon', 'down');
     ok(!down[0].some(([g]) => g === 1) && JSON.stringify(down[1]) === JSON.stringify([[20, 0]]) && down[2].includes(AFON_PRESS) && down[3].includes(AFON_PRESS) && s.tables.ev_name(AFON_PRESS),
@@ -394,14 +399,19 @@ export async function gioPressSession() {
     ok(!sd[0].some(([g]) => g === 1) && JSON.stringify(sd[1]) === JSON.stringify([[47, 0]]) && sd[2].includes(S2_PRESS), `S2 down: ${show(sd)}`);
     step(s, lab, 's2', 'up');
     ok(s.gio_presses.length >= 4 && s.gio_presses.every(([g, , ns]) => g === 1 && ns > 0 && ns < 500e6), `the pin inputs' lab times ${JSON.stringify(s.gio_presses)}`);
-    if (body.expanders) {
+  });
+  if (body.expanders) {
+    await session(null, (pl, s, lab) => {
+      ok(s.keybits_pushes.filter(([g, img]) => g === 1 && img === bytesHexOf(s.images[1])).length === 1 && s.keybits_pushes.filter(([g]) => g === 1).length === 1,
+        `ioexp_task off: the start's S-KEYBITS pushes ${JSON.stringify(s.keybits_pushes)}: group 1 once, its expander bits into the working image`);
+      s.idle_slice(lab.lab_time() + 500e6);
       const x = step(s, lab, 'fw_2005', 'down'), work = s.uiin_init.keys.work;
       ok(x[0].length === 1 && x[0][0][0] === 1 && !x[1].length && x[2].includes(KEY2005) && bytesHexOf(lab.sim.read(Number(work), 2)) === x[0][0][1],
         `0x2005 down (an expander bit): ${show(x)}, the working image ${work} ${bytesHexOf(lab.sim.read(Number(work), 2))}`);
       const o = step(s, lab, 'ok', 'down');
       ok(!o[0].length && JSON.stringify(o[1]) === JSON.stringify([[OK_PIN, 0]]) && JSON.stringify(o[2]) === JSON.stringify([OK_PRESS]), `OK down after it: ${show(o)} (OK's press alone)`);
-    }
-  });
+    }, 'off');
+  }
   await session('no-giopress', (pl, s, lab) => {
     const down = step(s, lab, 'afon', 'down');
     ok(s.gio_route === null && down[0].some(([g]) => g === 1) && !down[1].length && down[2].includes(AFON_PRESS), `control (no-giopress): AF-ON down ${show(down)}: an S-KEYBITS push, no pin moved`);

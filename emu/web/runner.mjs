@@ -43,6 +43,7 @@ export function runScenario(name, env, calls = null) {
     if (!calls) throw new Error(`runner: ${name} needs its calls document`);
     lenv.resBlock = env.resBlock;
     if (env.nand) lenv.nand = env.nand;
+    lenv.romTail = env.romTail ?? null;
     lenv.sessionName(calls.format === S1.CALLS2_FORMAT ? [name, ...[2, 3, 4, 5, 6, 7, 8, 9].map((k) => `${name}#${k}`)] : name);
     rc = S1.replay(lenv, calls);
     source = SOURCES.replay;
@@ -59,7 +60,7 @@ export function runScenario(name, env, calls = null) {
 // counts), startup, the digest, lab time, hook-log length, the sum of the phases' wall seconds and the frame count.
 export { PLAY_SCRIPT };
 export function playWorkload(env, script = PLAY_SCRIPT) {
-  const res = runWorkload({ rom: env.rom, resBlock: env.resBlock, ...(env.nand ? { nand: env.nand } : {}), createHash: env.createHash, ...(env.slice ? { slice: env.slice } : {}) }, script);
+  const res = runWorkload({ rom: env.rom, resBlock: env.resBlock, ...(env.nand ? { nand: env.nand } : {}), romTail: env.romTail ?? null, createHash: env.createHash, ...(env.slice ? { slice: env.slice } : {}) }, script);
   delete res.hashed;
   res.phases = res.phases.map(({ name, wall, lab_ns, insns }) => ({ name, wall, lab_ns, insns }));
   res.phase_sum = Math.round(res.phases.reduce((x, p) => x + p.wall * 1000, 0)) / 1000;

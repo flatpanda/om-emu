@@ -57,6 +57,8 @@ export const SUB_TABLES = [0xA32DB1C4, 0xA32DB1F4], SUB_COUNT = 12;
 // its error path (0x501a942a) (D; E146's at the same addresses, E147's 0xa32da434 and 0xa32da430, D: its 0x501b6164,
 // 0x501b6107)
 export const SOUND_DESCRIPTOR = A(0xA32DB188), SOUND_LAST = A(0xA32DB184), SOUND_ERASED_LOG = 0x1F000003;
+// the sub-table of group 0x8006 by the firmware's byte map (test/test_resnand.mjs checks it against that map)
+export const SPRITE_SUB = 5;
 // the tables of a resTables layout as TABLES and SUB_TABLES give E143's: {tables: {[type]: [buffer, table]}, sub:
 // [buffers, tables], count}
 export function layoutTables(t) {
@@ -72,9 +74,7 @@ export class ResNand {
     this.info = info;
     this.f = fact('storage', STORAGE_E143).nand;
     if (!nand || typeof nand.read !== 'function' || !Array.isArray(nand.areas)) throw new ResNandError('S-RESNAND: env.nand gives no NAND view ({areas, read(addr, n)}, src/fw/nand.mjs)');
-    // the resource block's body from the lab's own copy (env.resBlock: a patch overlay's, or the browser's prefix)
-    const res = session.env.resBlock;
-    this.nand = res ? withBody(nand, loadAddress(res), res) : nand;
+    this.nand = ResNand.source({ nand, resBlock: session.env.resBlock });
     const { load, guard, end } = info.sound;
     if (image !== null && !(image instanceof Uint8Array)) throw new ResNandError('S-RESNAND: env.soundArea is not a Uint8Array');
     if (image && image.length > end - load) throw new ResNandError(`S-RESNAND: a sound area of ${image.length} bytes, more than the ${end - load} up to the RAM log (${h8(end)})`);
@@ -96,6 +96,9 @@ export class ResNand {
     this.sound0 = null;
     this.layout = null;     // the loader's (src/fw/facts.mjs resTables), read at bring_up
   }
+  // the host's NAND with the resource block's body from the lab's own copy (env.resBlock: a patch overlay's, or the
+  // browser's prefix)
+  static source({ nand, resBlock: res }) { return res ? withBody(nand, loadAddress(res), res) : nand; }
   bring_up() {
     const s = this.s, lab = s.lab, { access } = this.f;
     // the loader's tables and reads, from its own bytes (src/fw/facts.mjs resTables; it throws where the loader's
@@ -107,7 +110,8 @@ export class ResNand {
     if (this.layout.sound.nand !== info.sound.load) throw new ResNandError(`H-RESINIT: the loader ${h8(info.loader)} reads the sound index at ${h8(this.layout.sound.nand)}, MODELS res_nand.sound.load is ${h8(info.sound.load)}`);
     if (this.layout.last !== SOUND_LAST) throw new ResNandError(`H-RESINIT: the loader ${h8(info.loader)} clears ${h8(this.layout.last)} first, res_read's last entry is ${h8(SOUND_LAST)}`);
     const layer = (prev) => (h, r) => this._nand(h, r, prev);
-    if (lab.hooks.has(runtime(access))) lab.wrap(access, layer, 'S-FSNAND, S-RESNAND');
+    if (s.nand_ctl) { /* S-NANDCTL (nandctl.mjs) runs the access itself */ }
+    else if (lab.hooks.has(runtime(access))) lab.wrap(access, layer, 'S-FSNAND, S-RESNAND');
     else lab.hook(access, layer((h, r) => { throw new ResNandError(`S-RESNAND: NAND access 0x${(r.d1 >>> 0).toString(16)} of ${r.d0 >>> 0} bytes at ${h8(r.a1)} from ${where(r.mdr)}: no layer below serves it`); }), 'S-RESNAND');
     const { loader, size, read, slot } = this.info;
     lab.step('H-RESINIT the resource loader 0x501a8ca0 (USTART_L 0x500241d8)', () => lab.call(loader, null, null, null, 2000000));
@@ -137,6 +141,16 @@ export class ResNand {
     for (const [t, [buffer]] of Object.entries(this.tableAt)) out.push([`type ${Number(t) >= 0x8000 ? '0x' + Number(t).toString(16) : t}`, sim.u32(buffer)]);
     for (let i = 0; i < this.subCount; i++) out.push([`sub ${i}`, sim.u32(this.subAt[0] + 4 * i)]);
     return out;
+  }
+  // the bytes of item id of resource group 0x8006, the atlases C3D's drawings take their sprites from
+  // (src/lab/c3dtask.mjs), as res_read would read them: the entry of sub-table SPRITE_SUB, {address, size}; null where
+  // there is no such item or the host's NAND extract has not kept it
+  sprites(id) {
+    const sim = this.s.lab.sim, at = sim.u32(this.subAt[1] + 4 * SPRITE_SUB), e = at + 16 * id;
+    if (this.tables === null || at === 0) return null;
+    const address = sim.u32(e), size = sim.u32(e + 4);
+    if (address === 0 || address === 0xFFFFFFFF) return null;
+    try { return this.nand.read(address, size); } catch (x) { if (x instanceof NandError) return null; throw x; }
   }
   // the table pointers by name: [type]: the table (buffer + 32), sub<i>: sub-table i
   pointers() {

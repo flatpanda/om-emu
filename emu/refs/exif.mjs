@@ -1,6 +1,7 @@
 // An independent reader of a JPEG file's segments and its Exif APP1 (JEITA CP-3451 / TIFF 6.0), written from the
 // specifications, not from the firmware, to check the files the lab's card holds (test/test_storage.mjs).
-//   jpegSegments(bytes) -> [{marker, at, length}] up to SOS (length: the segment's own length field, 0 for SOI)
+//   jpegSegments(bytes) -> [{marker, at, length}] up to SOS (length: the segment's own length field, 0 for SOI; at:
+//                      the marker's own 0xff, behind any fill bytes)
 //   readExif(bytes) -> {order, ifd0, exif, ifd1, makernote} or null without an Exif APP1; each IFD a Map tag -> value
 //                      (ASCII as a string without its NUL, SHORT / LONG as a number or an array, RATIONAL as [num, den]
 //                      or an array of them, UNDEFINED as its bytes)
@@ -13,6 +14,7 @@ export function jpegSegments(b) {
   if (b[0] !== 0xFF || b[1] !== SOI) throw new Error('jpegSegments: no SOI');
   const out = [{ marker: SOI, at: 0, length: 0 }];
   for (let i = 2; i + 4 <= b.length;) {
+    if (b[i] === 0xFF && b[i + 1] === 0xFF) { i += 1; continue; }      // T.81 B.1.1.2: a fill byte before the marker
     if (b[i] !== 0xFF) throw new Error(`jpegSegments: no marker at ${i}`);
     const marker = b[i + 1], length = b[i + 2] << 8 | b[i + 3];
     // the length field counts itself: below 2 the segment would end inside its own head

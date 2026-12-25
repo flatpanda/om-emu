@@ -1,6 +1,8 @@
 // The dial encoder block at 0x9ba80000 (board encoder; docs/hle-gaps/4.7.md 4.7.34, 4.7.41): its four channels'
 // counters and their interrupt, as the encoder driver programs and reads them. D on E143 unless tagged (disassembly
-// notation; E146's and E147's drivers are the same instructions at their addresses, 4.7.41):
+// notation; E146's and E147's drivers are the same instructions at their addresses, 4.7.41; ten bodies of the E144
+// family have the same driver on a block at 0x9bd00000 with IRQ 165, src/fw/facts.mjs encoderInit, docs/model-survey.md
+// finding 182):
 //   - the driver's init 0x50059ec1 clears the in-use byte 0xa32c64ec and the four callback words 0x62965114 and
 //     attaches IRQ 318 at level 5 to the handler 0x5005a021 (0x50053f76(318, 5, 0x6007b041));
 //   - the attach 0x50059eee(channel, callback) stores the callback; for the first channel at all it opens clock gate 4

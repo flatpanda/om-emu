@@ -30,10 +30,11 @@
 //                    the A/D init (adDriver); on the other bodies (no "0_k" mark) none. Controls on copies of E143's
 //                    block: dbg_init's SET store changed is refused, a mark's string changed gives none
 //   stageZeroSession (a Player session of OM_EMU_MODEL, E143, E146 or E147) the calls run in H-BOOTTIME in the boot's
-//                    order (0_9's empty functions before the queue bind init, the pool after it, before H-DEFER),
-//                    H-STAGE0 listed, each pool record the table's id with its free byte 0; dbg_init not run (its
-//                    operation setting 0, the system error report's short path); the negative control, mutant
-//                    no-stage0: none of the steps, H-STAGE0 not listed, the records 0
+//                    order (0_7's dbg_init and 0_9's empty functions before the queue bind init, the pool after it, before H-DEFER),
+//                    H-STAGE0 listed, each pool record the table's id with its free byte 0; dbg_init before them,
+//                    its operation setting 1 (the system error report's full path, test_uart.mjs), its exec state
+//                    and once-only byte 0; the negative control, mutant no-stage0: none of the steps, H-STAGE0
+//                    not listed, the records and the setting 0
 //   node emu/test/test_bootstage.mjs [--session | --stage0]   (OM_EMU_MODEL=E146 or E147 for those bodies)
 import { callAt, bootState, sectionLoader, headCopies, ctorTables } from '../src/fw/facts.mjs';
 import { bootLoads } from '../src/fw/sections.mjs';
@@ -261,7 +262,7 @@ async function stageZeroStart(mutant) {
     const lab = pl.session.lab, sim = lab.sim, p = rule.pool, g = rule.dbg_init;
     return { rule, rec: lab.stage0, steps: lab.time_log_boot.steps.map(([fn]) => fn), used: pl.stand_ins_in_use(),
       records: [...Array(p.count).keys()].map((i) => [sim.u32(p.records + 8 * i), sim.read(p.records + 8 * i + 4, 1)[0]]),
-      copies: p.dst.map((a) => sim.u32(a)), set: sim.u32(g.set), qb: lab.queue_bind?.init };
+      copies: p.dst.map((a) => sim.u32(a)), dbg: [sim.u32(g.set), sim.u32(g.exec), sim.read(g.guard, 1)[0]], qb: lab.queue_bind?.init };
   } finally { pl.close_session(); }
 }
 export async function stageZeroSession() {
@@ -270,16 +271,16 @@ export async function stageZeroSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL } = await import('../src/fw/model.mjs');
   const n = await stageZeroStart(null), c = await stageZeroStart('no-stage0'), r = n.rule, J = (x) => JSON.stringify(x);
-  const want = [...r.empty.map(h8), n.qb, h8(r.pool.init)];
+  const want = [h8(r.dbg_init.init), ...r.empty.map(h8), n.qb, h8(r.pool.init)];
   const i0 = n.steps.indexOf(want[0]);
   ok(i0 > 0 && J(n.steps.slice(i0, i0 + want.length)) === J(want) && i0 + want.length === n.steps.length - 1, `${MODEL}: H-BOOTTIME's steps ${J(n.steps)}, want ${J(want)} before the deferred task's init`);
-  ok(n.rec && n.used.includes('H-STAGE0') && J(n.rec.skipped) === J([r.dbg_init.init, ...r.skipped].map(h8)) && !n.steps.includes(h8(r.dbg_init.init)), `${MODEL}: the record ${J(n.rec)}, H-STAGE0 listed ${n.used.includes('H-STAGE0')}`);
+  ok(n.rec && n.used.includes('H-STAGE0') && J(n.rec.skipped) === J(r.skipped.map(h8)) && n.rec.dbg_init === h8(r.dbg_init.init), `${MODEL}: the record ${J(n.rec)}, H-STAGE0 listed ${n.used.includes('H-STAGE0')}`);
   const ids = r.pool.src.map((a, i) => (0xffff8000 | (0xf5 + i)) >>> 0);
   ok(J(n.records) === J(ids.map((id) => [id, 0])) && J(n.copies) === J(ids), `${MODEL}: the pool's records ${J(n.records.map(([id, f]) => [h8(id), f]))}, copies ${n.copies.map(h8)}`);
-  ok(n.set === 0, `${MODEL}: dbg_init not run: its operation setting ${n.set}, want 0 (the system error report's short path)`);
+  ok(n.dbg.join() === '1,0,0', `${MODEL}: dbg_init's operation setting, exec state and once-only byte ${n.dbg}, want 1,0,0`);
   // the control: none of the steps, not listed, the pool and the setting as the lab left them before
   ok(c.rec === null && !c.used.includes('H-STAGE0') && !want.filter((f) => f !== c.qb).some((f) => c.steps.includes(f)), `${MODEL} no-stage0: the record ${J(c.rec)}, steps ${J(c.steps)}, listed ${c.used.includes('H-STAGE0')}`);
-  ok(c.records.every(([id, f]) => id === 0 && f === 0) && c.copies.every((x) => x === 0), `${MODEL} no-stage0: the records ${J(c.records)}, copies ${c.copies.map(h8)}`);
+  ok(c.records.every(([id, f]) => id === 0 && f === 0) && c.copies.every((x) => x === 0) && c.dbg[0] === 0, `${MODEL} no-stage0: the records ${J(c.records)}, copies ${c.copies.map(h8)}, dbg_init's setting ${c.dbg[0]}`);
   return { checks, bad };
 }
 

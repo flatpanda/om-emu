@@ -23,12 +23,14 @@
 //                  bytes, as with the sub-CPU's own firmware (env.scpu 'native'), whose power manager's object holds
 //                  the same bytes after it.
 //                  The second S1 is event 826 in phase 111, which makes no take request: no 794, TAKE takes only S1's key callback token 75;
-//                  MENU after it reaches UI_IN and sets the GUI's key event 0x0001, which the GUI takes and stays
-//                  on the shooting screen, with no event to the sequence and no isCtrlReleaseEnable call (where it is
-//                  dropped: not read). Before docs/hle-gaps/4.1.md 4.1.32 it set no GUI event: the start's S-EXPOSE
+//                  MENU after it reaches UI_IN and the GUI stays on the shooting screen, with no event to the
+//                  sequence and no isCtrlReleaseEnable call (where it is dropped: not read). The GUI's event 0x0001 is
+//                  set there every 10 ms with or without a key (X; who sets it is not read), so MENU adds none: until
+//                  2026-12-24 one of them, in MENU's step by the start's phase, was taken for MENU's
+//                  (docs/hle-gaps/4.7.md 4.7.60). Before 4.1.32 there was none: the start's S-EXPOSE
 //                  did not run on this route (the GUI not yet on the shooting screen), nor its zoom of the lens to
-//                  S-SCENE's 25 mm; the mutant no-exposeshoot keeps that (X; which gate the zoom's event opens for the
-//                  key is not read)
+//                  S-SCENE's 25 mm; the mutant no-exposeshoot keeps that (X; what the zoom has to do with the events is
+//                  not read)
 //   takeReadyUnits  (no firmware) S-TAKERDY's rule take_ready_rule (src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.12): a
 //                  request the API sender posts to TAKE_EXEC is the take-ready (command 0 of the packet's kind 0: the
 //                  reply, then TAKE's event), the take-picture request (command 11: taken, not answered), a command 0
@@ -106,7 +108,8 @@ export async function secondShotSession() {
   const { disasm, runtime } = await import('../src/lab/hle.mjs');
   const { S1_EXP, S1_KEY, canon2, PWR_14_FRAME } = await import('./test_take_release.mjs');
   const { SRAM } = await import('../src/core/m4/boot.mjs');
-  const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // power_later off: with H-PWRLATER, the default, the first source check and its 0x14 come at the start
+  const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, power_later: 'off' };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'probe', cpu2: 'native' };
   for (const native of [false, true]) {
     const tag = native ? 'the sub-CPU\'s firmware' : 'S-SCPUDEV';
@@ -216,14 +219,24 @@ export async function secondShotSession() {
         && JSON.stringify(seen4) === JSON.stringify(['event 827 in phase 111', 'phase 111\'s default case for 827'])
         && JSON.stringify(s3) === JSON.stringify([S1_KEY('RdyFcsRdy3')]) && !s4.length && held() === 1 && lab.sim.u32(SEQ_PHASE) === STOP_PHASE,
         `${tag}: the second S1 and its release in phase 111 go to its default case, make no take request and get no 794 (${JSON.stringify([...seen3, ...seen4])}), TAKE takes only the key callback's token 75 (${JSON.stringify([...s3, ...s4])}), TAKE_EXEC holds ${held()}`);
-      // and the keys: MENU reaches UI_IN and sets the GUI's key event 0x0001 (none before 4.1.32's start S-EXPOSE, above),
-      // which the GUI takes, on the shooting screen; nothing reaches the sequence and isCtrlReleaseEnable
-      // is not asked (in phase 102 it refuses MENU, docs/hle-gaps/4.3.md 4.3.2)
+      // and the keys: MENU reaches UI_IN on the shooting screen and adds nothing to the GUI's events of the idle
+      // before it (0x0001 every 10 ms among them); nothing reaches the sequence and isCtrlReleaseEnable is not asked
+      // (in phase 102 it refuses MENU, docs/hle-gaps/4.3.md 4.3.2)
       refused.length = 0;
-      const rec = s.key('menu', 'down'); s.camapp.pump(); idle(100); s.key('menu', 'up'); s.camapp.pump(); idle(800);
+      // the GUI's event sets of a stretch of lab time: [the ids set, the sets of 0x0001 per 100 ms]
+      const sets = (fn) => {
+        const e0 = lab.events.length, t = lab.lab_time(); fn();
+        const ids = lab.events.slice(e0).filter(([k]) => k === 'set').map(([, id]) => id);
+        return [[...new Set(ids)], ids.filter((id) => id === '0x0001').length / (lab.lab_time() - t) * 1e8];
+      };
+      let rec = null;
+      const rest = sets(() => idle(400));
+      seen.length = 0;
+      const pressed = sets(() => { rec = s.key('menu', 'down'); s.camapp.pump(); idle(400); });
+      s.key('menu', 'up'); s.camapp.pump(); idle(800);
       const seen5 = seen.splice(0);
-      ok(JSON.stringify(rec.events) === JSON.stringify([['set', '0x0001'], ['take', '0x0001']]) && rec.uiin?.[0]?.ev === 'EV_PRESS_MENU_KEY' && !refused.length && !seen5.length && s.status().gui === '0x0108',
-        `${tag}: MENU's ${rec.uiin?.[0]?.ev} sets the GUI's key event 0x0001, which the GUI takes (${JSON.stringify(rec.events)}), the sequence takes ${JSON.stringify(seen5)}, isCtrlReleaseEnable's refusals ${refused}, GUI ${s.status().gui}`);
+      ok(rest[0].includes('0x0001') && pressed[0].every((id) => rest[0].includes(id)) && Math.abs(pressed[1] - rest[1]) < 0.5 && rec.uiin?.[0]?.ev === 'EV_PRESS_MENU_KEY' && !refused.length && !seen5.length && s.status().gui === '0x0108',
+        `${tag}: MENU's ${rec.uiin?.[0]?.ev} adds no GUI event: the ids set and 0x0001's sets in 100 ms, before it ${JSON.stringify(rest)} and with it ${JSON.stringify(pressed)}; the sequence takes ${JSON.stringify(seen5)}, isCtrlReleaseEnable's refusals ${refused}, GUI ${s.status().gui}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); }
     pl.close_session();
   }

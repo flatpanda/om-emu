@@ -9,9 +9,11 @@
 //                   so far handed over; the played slots come out of take() in order with their start times; +0x20
 //                   bit 24 (the port enable's) kept as storage; refused: an RX start without RX enabled, an RX arm
 //                   of an empty slot, a start without the port and TX enabled or with another format, an arm of a slot
-//                   outside memory, another +0x44 bit, a halfword, a debugger write, an SCA start; the direct play's template
+//                   outside memory, another +0x44 bit, a halfword, a debugger write, an SCA run that is not a copy; the direct play's template
 //                   with the whole sound in slot A and slot B armed empty: one interrupt at A's end with TX enable
-//                   cleared by the port, then none; the SCA page's storage;
+//                   cleared by the port, then none; the SCA page's storage; its copy (A-SCA-1, docs/hle-gaps/4.5.md
+//                   4.5.7) in the driver's register order: the bytes at the run's end and not before, status bit 5 and
+//                   IRQ 45 by +0x08 until the handler's write, both formats, and each other word refused by name;
 //                   the sound IC's register file (a write kept, a read answering it, a read of an unwritten register
 //                   and another frame refused) and its volume registers; the sink: consecutive slots merged into one
 //                   event of source 'native', a gap starting another, nothing emitted (but counted) without an audio
@@ -28,7 +30,9 @@
 //                   cleared ends the slot being recorded at once with nothing written; TX and RX run together, each
 //                   with its own slots and status; refused: an RX start with another RX configuration or without the
 //                   port enabled, an RX arm outside memory, another +0x20 bit; H-AUDTIME steps a vsync jump while the
-//                   port only records (one interrupt per RX slot end, no overrun), and without it the jump overruns
+//                   port only records (one interrupt per RX slot end, no overrun), and without it the jump overruns;
+//                   a slot that is not whole frames refused at the start, slot A or B, or at an arm while the port
+//                   runs, TX and RX, never at its turn on the lab clock
 //   audioHwSession  (E143 firmware) a play session with --audio on: H-AUDSTART (AUD_MAIN and AUD_COPY_DATA waiting,
 //                   both CPU 2 starts answered by S-AUDCPU2, IRQ 43 and 45 attached), the status lists H-AUDSTART,
 //                   S-AUDCPU2, S-WM8946, A-AUDIO-1 and H-AUDTIME; then AUD_EXEC posted directly as UI_OUT's sound
@@ -53,10 +57,11 @@
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { CTRL, TX_CTRL, TX_ADDR, TX_LEN, TX_STATUS, TX_IE, RX_IE, TX_FMT_A, ARM, S_READY, S_SLOT, S_DONE, SCA_START, RX_CTRL, RX_STATUS, RX_ADDR, RX_LEN, RX_ARM, R_DONE, RX_FMT_A } from '../src/dev/audio.mjs';
+import { CTRL, TX_CTRL, TX_ADDR, TX_LEN, TX_STATUS, TX_IE, RX_IE, TX_FMT_A, ARM, S_READY, S_SLOT, S_DONE, SCA_START, SCA_STATUS, SCA_IE, SCA_GO, SCA_SRC, SCA_DST, SCA_LENS, SCA_DONE, RX_CTRL, RX_STATUS, RX_ADDR, RX_LEN, RX_ARM, R_DONE, RX_FMT_A } from '../src/dev/audio.mjs';
 import { Wm8946, Wm8946Error, VOLUME_REGS } from '../src/lab/wm8946.mjs';
 import { AudioHw, NATIVE_SOURCE } from '../src/lab/audiohw.mjs';
 import { AudioOut } from '../src/lab/audio.mjs';
+import { SoundIn, soundSource } from '../src/lab/soundin.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const SLOT = 768, PERIOD_NS = 4000000;
@@ -141,7 +146,8 @@ function portTests(ok) {
   // refusals
   for (const [what, fn] of [['an RX start without RX enabled', () => wr(CTRL, 0x51)], ['an RX arm of an empty slot', () => wr(0x20, 0x300)], ['another +0x44 bit', () => wr(TX_STATUS, 0x1000)], ['a halfword read', () => rd(TX_CTRL, 2)], ['an unaligned write', () => wr(0x31, 0)],
     ['a debugger write', () => p.write(TX_CTRL, 0, 4, true)], ['an arm outside memory', () => { wr(TX_ADDR[0], 0x01000000); wr(TX_STATUS, ARM[0]); }],
-    ['an SCA start', () => p.scaWrite(SCA_START, 1, 4, false)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
+    ['an SCA run that is not configured', () => { p.scaWrite(SCA_START, 1, 4, false); p.scaWrite(SCA_GO, 1, 4, false); }],
+    ['the SCA\'s slot 1', () => p.scaWrite(SCA_START, 0x10, 4, false)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
   wr(0x20, 0);
   ok(rd(0x20) === 0, 'the ISR\'s write-back of an RX status of 0 is taken');
   wr(TX_ADDR[0], A0 >>> 4); wr(TX_STATUS, ARM[0]);
@@ -186,6 +192,44 @@ function portTests(ok) {
   wr(CTRL, 0x11);
   p.scaWrite(0x08, 0x3e0, 4, false); p.scaWrite(0x3b0, 1, 4, false);
   ok(p.scaRead(0x08, 4, false) === 0x3e0 && p.scaRead(0x3b0, 4, false) === 1 && !intc.line[BOARD.audio.sca_irq], 'the SCA page keeps its init\'s writes; its IRQ stays low');
+}
+
+// the SCA's copy (A-SCA-1): the words of the driver's template 0x60dbf368 / 0x60dbf5f0 that decide it, as 0x50aab688
+// writes them, then the run's in the driver's order (0x50aabd6a, 0x50aabcfe)
+function scaTests(ok) {
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0, audio: true });
+  const { audio: p, intc, clock } = m.devices, line = () => intc.line[BOARD.audio.sca_irq] === 1;
+  const wr = (o, v) => p.scaWrite(o, v, 4, false), rd = (o) => p.scaRead(o, 4, false);
+  const FROM = 0xA4100000, TO = 0xA4200000, LEN = 768, src = Uint8Array.from({ length: LEN }, (_, i) => (i * 13 + 5) & 255), blank = new Uint8Array(LEN).fill(0xee);
+  const at = (a) => { const b = new Uint8Array(LEN); p.bus.read(a, b); return b; };
+  const same = (x, y) => x.every((v, i) => v === y[i]);
+  const setup = (fmt, more = []) => {
+    m.dbgWrite(FROM, src); m.dbgWrite(TO, blank);
+    for (const [o, v] of [[0x14, 0], [0x40, fmt], [0x5c, 0x100], [0x68, 0], [0x78, fmt], [0x170, 0x02000200], [0x180, 0], [0x184, 0x02000200], [SCA_SRC, FROM >>> 4], [SCA_DST, TO >>> 4],
+      ...SCA_LENS.map((l) => [l, LEN]), ...more]) wr(o, v);
+    wr(SCA_START, rd(SCA_START) | 1); wr(0x00, 0); wr(0x3b0, 0); wr(0x3b4, 0); wr(SCA_START, 1); wr(0x344, 1);
+  };
+  wr(SCA_IE, 0x3e0);
+  for (const fmt of [0x111, 0x121]) {
+    setup(fmt);
+    ok(p.scaRun === null && !p.busy(), `SCA 0x${fmt.toString(16)}: +0xa0 alone starts nothing`);
+    wr(SCA_GO, 1);
+    const end = p.scaRun?.end;
+    ok(end > clock.t && p.busy() && rd(SCA_STATUS) === 0 && same(at(TO), blank), `SCA 0x${fmt.toString(16)}: +0x0c = 1 starts the run, nothing written yet`);
+    clock.advance(end, false);
+    ok(same(at(TO), src) && rd(SCA_STATUS) === SCA_DONE && line() && !p.busy(), `SCA 0x${fmt.toString(16)}: at its end the source's bytes are at the destination, status bit 5 and IRQ 45 (0x${rd(SCA_STATUS).toString(16)})`);
+    wr(SCA_STATUS, rd(SCA_STATUS));
+    ok(rd(SCA_STATUS) === 0 && !line(), `SCA 0x${fmt.toString(16)}: the handler's write clears both`);
+  }
+  for (const [what, more, want] of [['a mono source', [[0x40, 0x110]], /from format 0x110 to 0x111/], ['a second source', [[0x68, LEN]], /\+0x68 = 0x00000300/], ['another gain', [[0x170, 0x01000200]], /\+0x170 = 0x01000200/],
+    ['two lengths', [[SCA_LENS[1], 64]], /lengths 768, 64, 768/], ['a source outside memory', [[SCA_SRC, 0x100000]], /not in memory/]]) {
+    setup(0x111, more);
+    const said = [], stderr = m.stderr;
+    m.stderr = (x) => said.push(x);
+    const threw = throwsAs(() => wr(SCA_GO, 1), BUS);
+    m.stderr = stderr;
+    ok(threw && want.test(said.join()) && p.scaRun === null, `SCA, ${what}: refused by name: ${said}`);
+  }
 }
 
 function chipTests(ok) {
@@ -254,6 +298,12 @@ function rxTests(ok) {
   clock.advance(t0 + 2 * PERIOD_NS, true);
   const st2 = rd(RX_STATUS);
   ok(st2 === R_DONE[1] && line() && silent(B) && held(C) && p.recording?.slot === 0, `slot B ends 4 ms later (0x${st2.toString(16)}), the re-armed slot A recording`);
+  // H-CPU0SERVE's question (rxDue): B's interrupt waits and no slot is armed after A, so within the last 2 ms it is due
+  const due = [p.rxDue(2e6)];
+  clock.advance(t0 + 2.75 * PERIOD_NS, true); due.push(p.rxDue(2e6));
+  p.rxStatus = 0x01000000; due.push(p.rxDue(2e6)); p.rxStatus = st2;
+  p.rxArmed[1] = { addr: B, len: SLOT }; due.push(p.rxDue(2e6)); p.rxArmed[1] = null;
+  ok(String(due) === 'false,true,false,false', `an overrun is due in the slot's last 2 ms with a done bit not taken and no slot armed, not before, without the bit or with a slot armed (${due})`);
   clock.advance(t0 + 3 * PERIOD_NS, true);      // B's interrupt not taken: late; slot B not armed: an overrun
   ok(p.rxStats.late === 0 && p.rxStats.overruns === 1 && p.recording === null && silent(C) && rd(RX_STATUS) === (R_DONE[0] | R_DONE[1]),
     `an end with the other slot not armed is an overrun and recording stops: ${JSON.stringify(p.rxStats)}`);
@@ -313,6 +363,88 @@ function rxTests(ok) {
     ['a halfword +0x20 write', () => wr(RX_STATUS, 0, 2)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
 }
 
+// S-SOUNDIN (docs/hle-gaps/4.5.md 4.5.6): the source's samples in the RX slots, both formats, and its refusals
+function soundTests(ok) {
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0, audio: true });
+  const { audio: p, clock } = m.devices, wr = (o, v) => p.write(o, v, 4, false), A = 0xA4200000;
+  const setup = (f04, f0c, len) => {
+    wr(CTRL, 0x11); wr(RX_STATUS, 0xf); wr(RX_FMT_A, f04); wr(RX_CTRL, f0c | 4);
+    [0, 1].forEach((s) => { wr(RX_ADDR[s], (A + s * len) >>> 4); wr(RX_LEN[s], len); });
+    wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
+    const t0 = clock.t;
+    wr(CTRL, 0x51);
+    for (const n of [1, 2]) clock.advance(t0 + n * PERIOD_NS, true);
+    return t0;
+  };
+  // the two slots' samples of a channel, as fractions of full scale
+  const channel = (ch, len, width) => {
+    const b = m.dbgRead(A, 2 * len), out = [];
+    for (let at = ch * width; at < b.length; at += 2 * width) { let v = 0; for (let k = 0; k < width; k++) v |= b[at + k] << (8 * k); out.push((v << (32 - 8 * width) >> (32 - 8 * width)) / (2 ** (8 * width - 1) - 1)); }
+    return out;
+  };
+  // the amplitude of a tone at hz over whole periods (a single-bin transform)
+  const at = (x, hz, rate) => { let c = 0, s = 0; x.forEach((v, i) => { c += v * Math.cos(2 * Math.PI * hz * i / rate); s += v * Math.sin(2 * Math.PI * hz * i / rate); }); return 2 * Math.hypot(c, s) / x.length; };
+  const db = (v) => 20 * Math.log10(v);
+  clock.advance(1234567, true);                       // a start at a lab time that is no slot's multiple
+  for (const [f04, f0c, len, width, rate, tag] of [[RFMT04, RFMT0C, SLOT, 2, 48000, '16-bit 48 kHz'], [RFMT04_24, RFMT0C_24, SLOT24, 3, 96000, '24-bit 96 kHz']]) {
+    p.sound = new SoundIn({ tone: [1000, 2000], level: [-12, -30] });
+    const t0 = setup(f04, f0c, len), l = channel(0, len, width), r = channel(1, len, width);
+    ok(Math.abs(db(at(l, 1000, rate)) + 12) < 0.05 && Math.abs(db(at(r, 2000, rate)) + 30) < 0.05 && at(l, 2000, rate) < 1e-3 && at(r, 1000, rate) < 1e-3,
+      `${tag}: 1 kHz at ${db(at(l, 1000, rate)).toFixed(2)} dB left, 2 kHz at ${db(at(r, 2000, rate)).toFixed(2)} dB right, neither in the other`);
+    const want = l.map((_, i) => 10 ** (-12 / 20) * Math.sin(2 * Math.PI * 1000 * (t0 / 1e9 + i / rate))), off = Math.max(...l.map((v, i) => Math.abs(v - want[i])));
+    ok(off < 1.1 / 2 ** (8 * width - 1) + 1e-6, `${tag}: each sample is the sine at its own lab time, over the slots' join too (off by ${off} at most)`);
+    p.sound = new SoundIn({ tone: 1000, level: [null, 0] });
+    setup(f04, f0c, len);
+    const full = channel(1, len, width);
+    ok(channel(0, len, width).every((v) => v === 0) && Math.max(...full) <= 1 && Math.max(...full) > 0.99, `${tag}: a level null is a silent channel, 0 dB reaches full scale and no more (${Math.max(...full)})`);
+    for (const none of [null, new SoundIn(null)]) {
+      p.sound = none; m.dbgWrite(A, new Uint8Array(2 * len).fill(0x5a));
+      setup(f04, f0c, len);
+      ok(m.dbgRead(A, 2 * len).every((v) => v === 0), `control, ${tag}: ${none === null ? 'no source' : 'the source off'}: silence`);
+    }
+  }
+  const bad = [[undefined, /null \(silence\)/], [{ hz: 1 }, /hz: the fields are/], [{ tone: 5 }, /20\.\.20000 Hz/], [{ tone: NaN }, /Hz/], [{ tone: [1000] }, /\[left, right\]/], [{ level: 1 }, /-96\.\.0 dB/], [{ level: '-3' }, /dB/]];
+  for (const [src, re] of bad) { let e = null; try { soundSource(src); } catch (x) { e = x; } ok(e instanceof RangeError && re.test(e.message), `a source ${JSON.stringify(src)} is refused: ${e?.message}`); }
+  ok(JSON.stringify(soundSource({})) === '{"tone":[1000,1000],"level":[-20,-20]}', `the defaults: ${JSON.stringify(soundSource({}))}`);
+}
+
+// A slot whose length is not whole frames, TX and RX: refused at a CPU access (the start, for either slot armed by then;
+// the arm, while the port runs), never at the slot's turn, which comes on the lab clock while the CPU runs other code.
+// A loop at 0xa3000000 runs under machine time while the port plays or records
+function frameTests(ok) {
+  const LOOP = 0xA3000000, MEM = 0xA4100000, BAD = SLOT + 2;
+  for (const tx of [true, false]) {
+    const k = tx ? 'TX' : 'RX', [ADDR, LEN, ARMS, STATUS, DONE, RUN] = tx ? [TX_ADDR, TX_LEN, ARM, TX_STATUS, S_DONE, 0x31] : [RX_ADDR, RX_LEN, RX_ARM, RX_STATUS, R_DONE, 0x51];
+    const setup = (lenA, lenB) => {
+      const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0, audio: true, time: { nsPerInsn: 2 } }), err = [];
+      m.stderr = (s) => err.push(s);
+      m.dbgWrite(LOOP, Uint8Array.of(0x40, 0xca, 0xff));           // inc d0; bra back
+      const r = m.getRegs(); r[9] = LOOP; r[15] = 0; m.setRegs(r);
+      const p = m.devices.audio, wr = (o, v) => p.write(o, v, 4, false);
+      wr(TX_FMT_A, tx ? FMT04 : RFMT04);
+      const arm = (s, len) => { wr(ADDR[s], (MEM + s * 0x1000) >>> 4); wr(LEN[s], len); wr(STATUS, ARMS[s]); };
+      arm(0, lenA); arm(1, lenB);
+      wr(CTRL, 0x11); wr(tx ? TX_CTRL : RX_CTRL, 0x44);
+      return { m, p, wr, arm, err, start: () => wr(CTRL, RUN), slot: () => (tx ? p.playing : p.recording)?.slot ?? null };
+    };
+    for (const [a, b, name] of [[BAD, SLOT, 'A'], [SLOT, BAD, 'B']]) {
+      const { p, err, start, slot } = setup(a, b);
+      ok(throwsAs(start, BUS) && slot() === null && (p.read(CTRL, 4, false) & 0x60) === 0 && (tx ? p.stats : p.rxStats).starts === 0 && err.some((l) => l.includes(`slot ${name} of ${BAD} bytes`)),
+        `${k}: a start with slot ${name} of ${BAD} bytes is a bus error and starts nothing: ${err.join(' | ')}`);
+    }
+    // the control: whole frames; both slots run out under the CPU's loop, then a re-arm while the port runs
+    const { m, p, arm, start, slot } = setup(SLOT, SLOT);
+    start();
+    let thrown = null;
+    try { m.cont({ budget: 2100000 }); } catch (e) { thrown = e; }   // 4.2 ms: slot B's turn
+    ok(thrown === null && slot() === 1, `${k}: with whole frames slot B's turn comes under the CPU's loop (${thrown ?? `slot ${slot()}`})`);
+    const st = p.read(STATUS, 4, false);
+    ok(throwsAs(() => arm(0, BAD), BUS) && (tx ? p.armed : p.rxArmed)[0] === null && p.read(STATUS, 4, false) === st && (st & DONE[0]) !== 0, `${k}: an arm of ${BAD} bytes while the port runs is a bus error and arms nothing`);
+    arm(0, SLOT);
+    ok((tx ? p.armed : p.rxArmed)[0]?.len === SLOT, `${k}: an arm of whole frames while the port runs is taken`);
+  }
+}
+
 // H-AUDTIME on a machine's port with a lab stand-in around it: the ISR the firmware attaches stands as one that clears
 // the status and re-arms the finished slot
 function timeTests(ok) {
@@ -330,7 +462,7 @@ function timeTests(ok) {
       wr(TX_ADDR[slot], (RING + (idx++ % PERIODS) * SLOT) >>> 4); wr(TX_LEN[slot], SLOT); wr(TX_STATUS, ARM[slot]);
       isr.runs += 1;
     };
-    const kernel = { add_source: (irq, level) => { kernel.level = level; }, deliver: () => { if (kernel.level?.() ?? p.pending()) handler(); } };
+    const kernel = { levels: new Map(), add_source: (irq, level) => { kernel.levels.set(irq, level); }, deliver: () => { if (kernel.levels.get(BOARD.audio.irq)?.() ?? p.pending()) handler(); } };
     const ch = { running: true, line_ns: 16700, length: 1000, frame_start: 0 };
     const lab = { sim: { m }, kernel, time_log: [], vsync_frames: new Map(), lab_time: () => clock.t, run_to_event: (limit) => clock.advance(limit, true),
       advance: (ns) => { clock.advance(clock.t + ns, false); kernel.deliver(); }, run_to_frame: () => clock.advance(ch.frame_start + ch.length * ch.line_ns, false),
@@ -401,7 +533,7 @@ export function audioHwUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  for (const t of [portTests, rxTests, chipTests, sinkTests, timeTests]) {
+  for (const t of [portTests, scaTests, rxTests, frameTests, soundTests, chipTests, sinkTests, timeTests]) {
     try { t(ok); } catch (e) { bad.push(`${t.name} threw: ${e.stack}`); }
   }
   return { checks, bad };

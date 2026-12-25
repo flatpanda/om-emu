@@ -2,13 +2,16 @@
 //   sceneUnits (pure)  the exposure triangle (auto puts mid-grey at mid-grey, a stop of aperture is a stop of exposure,
 //                      manual over- and underexposes), the circle of confusion (zero at the focus distance, growing
 //                      away from it, smaller stopped down), the S1 focus on the layer under the AF point, every change
-//                      checked (a refused change names its field), a frame the same for the same lab time and frame
+//                      checked (a refused change names its field), the light a meter sees (sceneLight) of a
+//                      flat, a half-and-half and a window scene, a frame the same for the same lab time and frame
 //                      number and another for another time when a layer moves, the scene key (sceneKey) by value and
-//                      recomputed after touchScene
+//                      recomputed after touchScene; the noise seed: a still scene's by its key alone, a capture's by its
+//                      number, neither by the frames rendered before (which a --replay has fewer of)
 //   renderUnits (pure) renderFrame's bytes: the digests of nine frames of the renderer it had until 2026-12-23, and the
 //                      bytes of that renderer's plain form (scene_ref.mjs) over every preset at many sizes, scales,
-//                      times, lenses and exposures, one of them full size; the control: with the rider's extent cut the
-//                      comparison fails
+//                      times, lenses and exposures, one of them full size; frames rendered one after another into one
+//                      buffer (frameBuffer), a buffer of another size left alone; the control: with the rider's extent
+//                      cut the comparison fails
 //   sceneBench         (--bench) the CPU time of one 1620 x 1080 frame, plain form and renderFrame in turn
 //   sceneSession       bin/play.mjs with --a15 on: a scene input turns the live view on and the composite stays clean,
 //                      the frame changes; S1 focuses (AF ok), S2 records a capture, REC twice a clip; a bad change is refused; the
@@ -18,6 +21,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as SC from '../src/lab/scene.mjs';
+import { keepPhoto } from '../src/lab/scenephoto.mjs';
+import { PlaySession } from '../src/lab/play.mjs';
 import { renderFrame as plainFrame } from './scene_ref.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
@@ -48,11 +53,37 @@ export function sceneUnits() {
   ok(SC.focusAt(SC.applySceneChange(base, { af_point: [0.1, 0.05] })) === 200, 'the AF point on the sky focuses at the background');
   // refused changes
   for (const [c, want] of [[{ aperture: 0.9 }, /aperture 0\.9/], [{ preset: 'x' }, /preset "x"/], [{ bogus: 1 }, /unknown field "bogus"/],
-    [{ layer: { index: 9, speed: 1 } }, /layer index 9/], [{ af_point: [2, 0] }, /af_point x 2/], [[1], /a change is an object/]]) {
+    [{ layer: { index: 9, speed: 1 } }, /layer index 9/], [{ af_point: [2, 0] }, /af_point x 2/], [{ meter: 'spot' }, /meter "spot"/], [[1], /a change is an object/]]) {
     let got = 'accepted';
     try { SC.applySceneChange(base, c); } catch (e) { got = e.message; }
     ok(want.test(got), `refused ${JSON.stringify(c)}: ${got}`);
   }
+  // the light a meter sees (S-METER): a flat scene, one half bright and half dark, the bright window, a layer that moves
+  const G = { cols: 18, rows: 18, field: [0.94, 0.94], spot: [0.14, 0.18] }, light = (sc, t = 0, g = G) => SC.sceneLight(sc, t, 0.75, g);
+  const flat = light(SC.applySceneChange(base, { preset: 'grey' }));
+  ok(flat.cells.length === 324 && [...flat.cells, flat.spot].every((v) => near(v, 1, 1e-12)), `a grey card is at the scene's level in each cell and the spot: ${flat.cells[0]}, ${flat.spot}`);
+  SC.PATTERNS.halves = (X, Y, o) => { o[0] = o[1] = o[2] = X < 0 ? 0.09 : 0.72; o[3] = 1; };
+  const two = light({ ...SC.applySceneChange(base, { preset: 'grey' }), layers: [{ name: 'background', depth_m: 3, speed: 0, x_m: 0, pattern: 'halves' }] });
+  delete SC.PATTERNS.halves;
+  ok(two.cells.every((v, k) => near(v, k % 18 < 9 ? 0.5 : 4, 1e-12)) && near(two.spot, 2.25, 1e-12), `half dark, half bright: the left cells at 0.5, the right at 4, the spot between: ${two.cells[0]}, ${two.cells[17]}, ${two.spot}`);
+  const win = light(SC.applySceneChange(base, { preset: 'window' })), corners = [0, 17, 306, 323].map((k) => win.cells[k]);
+  ok(near(win.spot, 4, 1e-12) && near(win.cells[9 * 18 + 9], 4, 1e-12) && corners.every((v) => near(v, 0.25, 1e-12)), `the window: the spot and the middle at 4, the corners at 0.25: ${win.spot}, ${corners}`);
+  // the same places as in the picture: a pixel is bright where its cell of the whole frame's grid is
+  const pic = SC.renderFrame(SC.applySceneChange(base, { preset: 'window' }), 180, 136, 0, 1, 1)[2];
+  const whole = light(SC.applySceneChange(base, { preset: 'window' }), 0, { ...G, field: [1, 136 / 180 / 0.75] }).cells;
+  const off = [...whole].filter((v, k) => (v > 3.99 || v < 0.26) && (pic[Math.floor((Math.floor(k / 18) + 0.5) * 136 / 18)][2 * (k % 18 * 10 + 5)] > 140) !== (v > 3.99));
+  ok(off.length === 0 && whole.filter((v) => v > 3.99).length > 20, `the light lies where the picture shows it: ${off.length} cells differ`);
+  ok(new Set(win.cells).size > 2, 'a cell on the window\'s edge lies between its two levels');
+  // the user's picture (scenephoto.mjs) is metered as it is drawn: its left half black, its right half white
+  // (the two columns of cells at the edge between them take the drawing's interpolation)
+  const photo = keepPhoto({ w: 64, h: 48, rgb: Uint8Array.from({ length: 64 * 48 * 3 }, (_, i) => (Math.floor(i / 3) % 64 < 32 ? 0 : 255)) });
+  const shot = light(SC.applySceneChange(base, { photo }));
+  ok(shot.cells.every((v, k) => k % 18 === 8 || k % 18 === 9 || near(v, k % 18 < 9 ? 0 : 1 / 0.18, 1e-9)) && near(shot.spot, 0.5 / 0.18, 0.1), `the user's picture, half black and half white: ${shot.cells[0]}, ${shot.cells[17]}, the spot ${shot.spot}`);
+  const run = SC.applySceneChange(base, { preset: 'race' });
+  ok(String(light(run, 1).cells) === String(light(run, 1).cells) && String(light(run, 1).cells) !== String(light(run, 1.2).cells), 'moving layers: the same light at the same time, another at another');
+  ok(String(light(base).cells) === String(light(SC.applySceneChange(base, { ev: 5, aperture: 8, iso: 3200 })).cells), 'the light is relative to the scene\'s level: neither its EV nor the exposure changes it');
+  ok(!('meter' in base) && SC.applySceneChange(base, { meter: 'frame' }).meter === 'frame' && !('meter' in SC.applySceneChange(SC.applySceneChange(base, { meter: 'frame' }), { meter: 'ev' })),
+    'meter: absent by default, frame, and ev takes it away');
   // frames
   const sha = (f) => f[2].reduce((h, r) => { for (let i = 0; i < r.length; i += 97) h = (Math.imul(h, 31) + r[i]) >>> 0; return h; }, 7);
   const a = SC.renderFrame(base, 162, 108, 1, 3, 1), b = SC.renderFrame(base, 162, 108, 1, 3, 1);
@@ -60,6 +91,18 @@ export function sceneUnits() {
   ok(sha(a) === sha(b), 'the same scene, time and frame number give the same frame');
   const moving = SC.applySceneChange(base, { preset: 'moving' });
   ok(sha(SC.renderFrame(moving, 162, 108, 0.5, 3, 1)) !== sha(SC.renderFrame(moving, 162, 108, 1.5, 3, 1)), 'a moving layer: another frame at another time');
+  // an HDR merge's picture (A-HDRMERGE-1): four captures of a static scene, a stop apart from 0 EV up: what a
+  // single frame at 1.5 EV has white keeps shades, no pixel gets white; the same bytes again, in any order; captures of one exposure in range are the single frame
+  const at = (up) => ({ scene: SC.applySceneChange(base, { mode: 'manual', shutter_s: SC.exposureOf(base).shutter_s * 2 ** up }), t: 1 });
+  const lum = (f) => f[2].flatMap((r) => Array.from(r).filter((_, i) => !(i & 1))), views = [0, 1, 2, 3].map(at);
+  const single = lum(SC.renderFrame(at(1.5).scene, 162, 108, 1, 3, 1)), merged = lum(SC.mergeFrame(views, 162, 108, 3, 1));
+  const white = [...single.keys()].filter((i) => single[i] >= 254), kept = new Set(white.map((i) => merged[i]));
+  ok(white.length > 1000 && kept.size > 10 && Math.max(...merged) < 254, `mergeFrame: ${white.length} pixels white at 1.5 EV have ${kept.size} shades in the merge, its brightest ${Math.max(...merged)}`);
+  ok(sha(SC.mergeFrame(views, 162, 108, 3, 1)) === sha(SC.mergeFrame(views, 162, 108, 3, 1)) && sha(SC.mergeFrame(views.toReversed(), 162, 108, 3, 1)) === sha(SC.mergeFrame(views, 162, 108, 3, 1)), 'mergeFrame: the same captures, in any order, give the same frame');
+  ok(sha(SC.mergeFrame([at(-1), at(-1)], 162, 108, 3, 1)) === sha(SC.renderFrame(at(-1).scene, 162, 108, 1, 3, 1)), 'mergeFrame: captures of one exposure: the frame itself');
+  const window = { at: [0.5, 0.5], part: 0.5 }, part = (ev) => ({ ...at(ev), window });
+  ok(sha(SC.mergeFrame([part(-1), part(-1)], 162, 108, 3, 1)) === sha(SC.renderFrame(at(-1).scene, 162, 108, 1, 3, 1, window))
+    && sha(SC.mergeFrame([part(-1), part(-1)], 162, 108, 3, 1)) !== sha(SC.mergeFrame([at(-1), at(-1)], 162, 108, 3, 1)), 'mergeFrame: captures of a part of the frame (the Digital Tele-converter): that part');
   // the scene's key: by value, recomputed after touchScene, the version kept off the object
   const ks = SC.applySceneChange(base, {}), k0 = SC.sceneKey(ks);
   ok(k0 === JSON.stringify([ks.preset, ks.layers, ks.ev, ks.lens, ks.exposure]) && SC.sceneKey(ks, 'subject') === JSON.stringify([ks.preset, ks.layers, ks.lens]), 'sceneKey is the JSON of the fields a frame depends on');
@@ -70,6 +113,19 @@ export function sceneUnits() {
   ok(k1 !== k0 && k1 === JSON.stringify([ks.preset, ks.layers, ks.ev, ks.lens, ks.exposure]), 'touchScene: the key follows the change');
   SC.touchScene(ks);
   ok(SC.sceneKey(ks) === k1, 'touchScene with the same values: an equal key');
+  // the noise seed (play.mjs scene_render, scene_capture on a session's fields): the same after more frames
+  const seeds = (preset, before) => {
+    const s = { scene: { ...SC.applySceneChange(base, { preset }), liveview: true, captures: [], clips: [], frame_no: 0 }, lab: { lab_time: () => 5e8 }, lv_frame: () => [162, 108], lv_window: () => null, tele_window: () => null,
+      scene_render: PlaySession.prototype.scene_render };
+    for (let i = 0; i < before; i++) s.scene_render();
+    const one = PlaySession.prototype.scene_capture.call(s), rec = s.capture_frame;
+    return { live: sha(s.scene_render()), one: one.frame_no, rec: sha(rec), two: PlaySession.prototype.scene_capture.call(s).frame_no, native: PlaySession.prototype.scene_capture.call(s, 9).frame_no, count: s.scene.frame_no };
+  };
+  const st1 = seeds('static', 1), st4 = seeds('static', 4), mv1 = seeds('moving', 1), mv4 = seeds('moving', 4);
+  ok(st1.live === st4.live && st1.count === st4.count - 3, `a still scene's frame does not follow the ${st1.count} or ${st4.count} frames rendered`);
+  ok([st1, st4, mv1, mv4].every((x) => x.one === 1 && x.two === 2 && x.native === 9) && st1.rec === st4.rec && mv1.rec === mv4.rec, `a capture's noise is its number, on the held frame too: ${JSON.stringify([st4, mv4])}`);
+  ok(mv1.live !== mv4.live, 'the control: a moving scene\'s frame follows the count');
+  ok(SC.stillSeed(ks) !== SC.stillSeed(base) && SC.stillSeed(base) === SC.stillSeed(SC.applySceneChange(base, {})) && SC.stillSeed(ks) >= 1 && SC.stillSeed(ks) <= 2 ** 20, 'the still seed is the key\'s own');
   ok(!JSON.stringify(ks).includes('"v"') && Object.keys(ks).join() === Object.keys(base).join(), 'the version is not on the scene object');
   return { checks, bad };
 }
@@ -115,6 +171,14 @@ export function renderUnits() {
     for (const [t, n] of [[5 * rnd(), i], [1e4 * rnd(), i + 1]]) ok(compare(sc, w, h, t, n, scale), `not the plain form's bytes: ${w} x ${h}, scale ${scale}, ${t} s, frame ${n}, ${JSON.stringify(sc)}`);
   }
   ok(compare(make('moving'), 1620, 1080, 1 / 3, 5, 2), 'moving at 1620 x 1080: not the plain form\'s bytes');
+  // the live view's frames, in one buffer: each has its own bytes, and one of another size gets a new buffer
+  const kept = SC.frameBuffer(324, 216), sc = make('moving');
+  for (const t of [0, 0.4, 0.8]) {
+    const f = SC.renderFrame(sc, 324, 216, t, 1 + 10 * t, 2, null, SC.frameBuffer(324, 216, 2, kept));
+    ok(f[2][0].buffer === kept.buffer && sameRows(f, plainFrame(sc, 324, 216, t, 1 + 10 * t, 2)), `a frame at ${t} s in the kept buffer: not the plain form's bytes`);
+  }
+  const before = kept.slice(), other = SC.renderFrame(sc, 162, 108, 0, 1, 2, null, kept);
+  ok(other[2][0].buffer !== kept.buffer && Buffer.compare(before, kept) === 0 && sameRows(other, plainFrame(sc, 162, 108, 0, 1, 2)), 'a frame of another size is written into the kept buffer');
   // the control: without the rider's wheels in his extent the frames differ
   const whole = SC.EXTENTS.rider;
   try { SC.EXTENTS.rider = [[-0.91, -1.2, 0.91, 0.3], whole[1]]; ok(!compare(make('moving'), 324, 216, 0, 1, 1), 'the rider\'s extent cut, and the comparison still passes'); } finally { SC.EXTENTS.rider = whole; }

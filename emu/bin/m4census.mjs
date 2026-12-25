@@ -7,11 +7,12 @@
 // of the gaps decodes (data decoded as code among them); --json writes the counts.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { census } from '../src/core/m4/census.mjs';
 import { parseArgs } from '../checks/lib/args.mjs';
 import { exitFor } from '../checks/lib/env.mjs';
 
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const DEFAULT = path.join(REPO, 'unpacked/E143/OLY_E_143_1900_0000_0000.BIN.blk0e560000.OE.0107.bin');
 const hex = (v) => '0x' + (v >>> 0).toString(16);
 

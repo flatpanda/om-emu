@@ -1,6 +1,6 @@
 // OM-Emu's DMA bus "om1.bus" as the OSD engine sees it, and its backed ranges:
-// 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges and the play module's banks (the board's
-// play_banks and edit_pool, where it gives them), RAM
+// 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges, the play module's banks (the board's
+// play_banks and edit_pool, where it gives them) and REC's work pool (work_pool), RAM
 // allocated lazily (zero until written; the ranges may overlap and share pages).
 // The CPU window 0xB8000000..0xBFFFFFFF and its register 0x98100058 (A17): the window aliases om1.bus at (byte 3 of the
 // register) << 27, re-pointed by every valid CPU store to the register (a debugger store is refused). Its reads, bad
@@ -12,6 +12,13 @@
 // in bulk (a read that meets an unbacked range fails, E14; a write skips it), and refuses a
 // code fetch from a live-view range (Unported; read as RAM under --cpu-faults lenient, A-LVFETCH). At every remap the machine drops the decode-cache slots of window pcs
 // (onRemap) and the next instruction boundary looks at a pending interrupt (S.kick, interp.mjs).
+// The same register page holds the command words of the four NACH units (n = 0..3 at 0x98100c00 + 4n; the name is the
+// firmware's: "NACH(n) is already enabled!!", its driver 0x500027e2, D; I: a cache of the uncached DRAM view
+// 0xa0000000..0xbfffffff), with each unit's range at 0x98100c10 + 4n and 0x98100c20 + 4n. Bit 4 is a flush, polled
+// until it is clear: the cache maintenance 0x50aa4866 writes it to all four, enabled or not, and the AV middleware's
+// 0x50528cf0 to unit 3 (D). The lab has no such cache, so a flush is over at once: a write of 16 is taken and the word
+// reads 0 (A-NACH-1). Any other value and the range words are UNKNOWN: the firmware's enable (unit 0, the reset head
+// 0x500000d5) is not run here.
 import { Unported, BUS, K_MMIO, K_RAM, addRegion, remapPages, ioMark, U8, DRAM_OFF, DRAM_SIZE, invalidateRange, markDirty, ctx } from '../core/mem.mjs';
 import { hex8Digits } from '../util/hex.mjs';
 import { cpuFaults } from '../core/cpufaults.mjs';
@@ -22,17 +29,21 @@ const PAGE4K = 0x1000;
 
 const WINREG = 0x98100000, WINREG_OFF = 0x58, WINREG_RESET = 0x17161514, WINDOW = 0xB8000000, WINDOW_SIZE = 0x08000000;
 const SEGMENT = 2 ** 27, PAGE = 0x10000;
+const NACH_OFF = 0xC00, NACH_UNITS = 4, NACH_FLUSH = 0x10;
 const WIN_BUF = new Uint8Array(4);
+let watches = 0;                              // (not the bus's: a machine restored from a snapshot gives no id twice)
 export class Bus {
   // play: the board's play_banks [first, end) (src/fw/board.mjs; MM's banks 0x5a and 0x22, which the play module's
   // image programs use: docs/hle-gaps/4.3.md 4.3.38), rounded out to 4 KiB, or null; pool: its
   // edit_pool [first, end), the work buffers of the play module's edits (4.3.62), whole pages below the live-view
   // banks, or null; bank: its lv_bank {base, size, count}, MM's live-view bank 0x0a, backed where the ranges above do not
   // hold it (the E144 family's at 0xdec39800 or 0xfaaf7400, src/fw/facts.mjs lvBank; the others' lies in E143's ranges
-  // or the DRAM), or null
-  constructor(machine = null, play = null, pool = null, bank = null) {
+  // or the DRAM), or null; work: its work_pool [first, end), MM's pool of REC's work buffers (docs/hle-gaps/4.3.md
+  // 4.3.89), rounded out to 4 KiB, below the live-view banks, or null
+  constructor(machine = null, play = null, pool = null, bank = null, work = null) {
     this.m = machine;
     this.winreg = WINREG_RESET;
+    this.nach_flushes = 0;                    // A-NACH-1
     this.base = [BUS_DRAM, LV[0][0], LV[1][0]];
     this.size = [DRAM_SIZE, LV[0][1] - LV[0][0], LV[1][1] - LV[1][0]];
     if (play) {
@@ -49,7 +60,13 @@ export class Bus {
       if (!(lo >= BUS_DRAM + DRAM_SIZE && hi <= 2 ** 32)) throw new Error(`om1.bus: the live-view bank 0x${hex8Digits(bank.base)} is not above the bus DRAM`);
       this.base.push(lo); this.size.push(hi - lo);
     }
+    if (work) {
+      const lo = Math.floor(work[0] / PAGE4K) * PAGE4K, hi = Math.ceil(work[1] / PAGE4K) * PAGE4K;
+      if (!(lo < hi && hi <= LV[0][0] && (!pool || lo >= pool[1]))) throw new Error(`om1.bus: the work pool ${work.map((x) => '0x' + hex8Digits(x)).join('..')} is not between the edit pool and the live-view banks`);
+      this.base.push(lo); this.size.push(hi - lo);
+    }
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array
+    this.watched = null;                      // {id, lo, hi, touched}: the range last given to watch()
     this.onRemap = null;                      // the machine's: (segment) after every remap
     addRegion({ base: WINREG, size: 0x1000, kind: K_MMIO, name: 'om1.buswin',
       dev: { read: (a, w, dbg) => this.winregRead(a - WINREG, w, dbg), write: (a, v, w, dbg) => this.winregWrite(a - WINREG, v, w, dbg) } });
@@ -68,12 +85,16 @@ export class Bus {
     if (!dbg && this.m) this.m.stderr(`om-emu: buswin UNKNOWN ${kind} 0x${hex8Digits(WINREG + off)} size ${size} value 0x${hex8Digits(value)} pc 0x${hex8Digits(ctx.pc())}${why}`);
     throw BUS;
   }
+  // the command word of one of the four NACH units (the file's head)
+  nach(off, size) { return size === 4 && off >= NACH_OFF && off < NACH_OFF + 4 * NACH_UNITS && off % 4 === 0; }
   winregRead(off, size, dbg) {
+    if (this.nach(off, size)) return 0;
     if (size !== 4 || off !== WINREG_OFF) this.unknown('read', off, size, 0, dbg);
     return this.winreg;
   }
   winregWrite(off, value, size, dbg) {
     if (dbg) throw BUS;
+    if (this.nach(off, size) && value === NACH_FLUSH) { this.nach_flushes += 1; return; }
     if (size !== 4 || off !== WINREG_OFF) this.unknown('write', off, size, value, dbg);
     if ((value & 0xFFFFFF) !== (WINREG_RESET & 0xFFFFFF)) this.unknown('write', off, size, value, dbg, ' (bytes 0..2 other than 14 15 16)');
     const seg = this.winreg >>> 24;
@@ -165,6 +186,24 @@ export class Bus {
     for (let i = 0; i < this.base.length; i++) if (addr >= this.base[i] && addr - this.base[i] < this.size[i]) n = Math.max(n, this.size[i] - (addr - this.base[i]));
     return n;
   }
+  // The bus as one device sees it under the strict mode's data-cache model (src/core/dcache.mjs, --strict cache): its
+  // reads of the bus DRAM are shown to seen(offset in the machine's memory, length) before they are done. A device
+  // takes it in this bus's place (src/machine.mjs), so without the model a read is what it was. A device model that
+  // reads more than its unit takes (a stream whose length only its decoding finds) reads ahead() of it, which is not
+  // shown, and then names the bytes the unit took with took(); shown: whether a view is there to show them to
+  get shown() { return false; }
+  ahead(addr, out, at = 0, len = out.length - at) { Bus.prototype.read.call(this, addr, out, at, len); }
+  took() {}
+  seenBy(seen) {
+    const bus = this, v = Object.create(this);
+    Object.defineProperty(v, 'shown', { value: true });
+    v.took = (addr, len) => { if (len > 0 && bus.dram(addr)) seen(DRAM_OFF + ((addr >>> 0) - BUS_DRAM), len); };
+    v.read = (addr, out, at = 0, len = out.length - at) => {
+      v.took(addr, len);
+      bus.read(addr, out, at, len);
+    };
+    return v;
+  }
   // address_space_read / write on om1.bus of a range the caller checked with span() (or left()).
   read(addr, out, at = 0, len = out.length - at) {
     addr >>>= 0;
@@ -180,6 +219,15 @@ export class Bus {
       i += n;
     }
   }
+  // From now on note whether a byte of addr .. addr + len - 1 is written: an id for untouched(), or null for a range in
+  // the bus DRAM, which the CPU's stores reach past this object. One range at a time.
+  watch(addr, len) {
+    addr >>>= 0;
+    if (addr < BUS_DRAM + DRAM_SIZE && addr + len > BUS_DRAM) return null;
+    this.watched = { id: ++watches, lo: addr, hi: addr + len, touched: false };
+    return watches;
+  }
+  untouched(id) { return id !== null && this.watched?.id === id && !this.watched.touched; }
   write(addr, data, at = 0, len = data.length - at) {
     addr >>>= 0;
     if (addr >= BUS_DRAM && addr - BUS_DRAM < DRAM_SIZE) {
@@ -189,6 +237,7 @@ export class Bus {
       invalidateRange(o, len);
       return;
     }
+    if (this.watched !== null && addr < this.watched.hi && addr + len > this.watched.lo) this.watched.touched = true;
     for (let i = 0; i < len; ) {
       const a = addr + i, page = Math.floor(a / 4096), po = a % 4096, n = Math.min(len - i, 4096 - po);
       let p = this.lvPages.get(page);

@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Debugger } from '../src/debug/debugger.mjs';
 import { Protocol } from '../src/debug/protocol.mjs';
@@ -264,7 +265,7 @@ function protocolUnitsBody() {
 }
 
 // ---- fix2: trace files restarted or shared, the watch log's cap, the stderr ring's drop (bin/debug.mjs's real sinks) -
-export function limitUnits() {
+export async function limitUnits() {
   const bad = [];
   let n = 0;
   fs.mkdirSync(path.join(os.homedir(), '.cache/om-emu-tmp'), { recursive: true });
@@ -310,6 +311,21 @@ export function limitUnits() {
     expect({ op: 'stderr' }, (r) => r.ok && r.count === 2200 && r.first === 1000 && r.dropped === 1000 && r.lines.length === 1200, 'stderr since 0 after the ring dropped 1,000');
     expect({ op: 'stderr', since: 2100 }, (r) => r.ok && r.first === 2100 && r.dropped === 0 && r.lines.length === 100, 'stderr since 2100');
     expect({ op: 'quit' }, (r) => r.ok, 'quit');
+    // bin/debug.mjs's own run past the ring: N stores to the sub-CPU's command register, a device line each (mov d0,(a0);
+    // add -1,d1; bne), then a break (fault 5). It ends with the registers, the kept lines and the count of the dropped
+    // ones (it ended in stderrSince's exception, no line shown); the control under the ring's size drops none
+    const { BOARD } = await import('../src/fw/board.mjs');
+    const run = (count) => spawnSync(process.execPath, [path.join(REPO, 'emu/bin/debug.mjs'), '--entry', '0xa3000000', '--write', '0xa3000000=6029ffc9fdff',
+      '--reg', `a0=${0x98e00000 + BOARD.scpu.command}`, '--reg', `d1=${count}`], { encoding: 'utf8', timeout: 120000 });
+    for (const [count, head, kept] of [[2100, 'debug.mjs: the first 1000 of 2101 device lines were dropped, the rest:', 1101], [5, null, 6]]) {
+      n++;
+      const r = run(count), err = r.stderr.split('\n').filter(Boolean), dev = head === null ? err : err.slice(1);
+      let regs = null;
+      try { regs = JSON.parse(r.stdout).registers; } catch { /* reported below */ }
+      if (r.status !== 1 || regs?.pc !== '0xa3000005' || (head !== null && err[0] !== head) || dev.length !== kept || !dev.at(-2).includes(` #${count} `) || !/MN10300 trap reason=5 pc=0xa3000005/.test(dev.at(-1))) {
+        bad.push(`limits: debug.mjs after ${count} device lines: rc ${r.status}, regs ${JSON.stringify(regs)?.slice(0, 80)}, ${err.length} lines, ${JSON.stringify([err[0], ...err.slice(-2)]).slice(0, 500)}`);
+      }
+    }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   return { checks: n, bad };
 }
@@ -349,10 +365,9 @@ export function attachUnits() {
 }
 
 // ---- the trace rules and edge cases no firmware session reaches (firmware-free: a machine on a blank image) -------
-// ROADMAP "Debug API follow-ups" items 1-3. No session of the golden workload, the native lens, the HDMI plug or the
-// E144 bring-up makes a halfword device access (X, 2026-10-29: every sub-word CPU access there is the ISC lock bytes
-// and the HDMI EDID bytes), so the halfword gate is a JSON-lines session of its own on the lab stub's registers, which
-// take every width:
+// No session of the golden workload, the native lens, the HDMI plug or the E144 bring-up makes a halfword device access
+// (X, 2026-10-29: every sub-word CPU access there is the ISC lock bytes and the HDMI EDID bytes), so the halfword gate
+// is a JSON-lines session of its own on the lab stub's registers, which take every width:
 //   halfwordSession  movhu and movbu stores and loads on stub registers through the Protocol (the interpreter's inline
 //                    forms in a continue, the helper's in single steps) and debugger reads of 2 bytes: the qemu-format
 //                    lines with the stored halfword and byte (sub-word values of a register with high bits), the
@@ -547,7 +562,7 @@ function entryWatch(check) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   let n = 0;
   for (const [name, f] of [['watch', watchUnits], ['snapshot', snapshotUnits], ['protocol', protocolUnits], ['limits', limitUnits], ['attach', attachUnits], ['trace rules', traceRuleUnits]]) {
-    const r = f();
+    const r = await f();
     console.log(`${name}: ${JSON.stringify({ ...r, bad: r.bad.length })}`);
     r.bad.forEach((x) => console.log('  ', x));
     n += r.bad.length;

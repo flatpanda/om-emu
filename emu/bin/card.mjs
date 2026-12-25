@@ -17,20 +17,21 @@
 // only; parent directories made as needed; entries dated 1980-01-01 00:00:00 unless --stamp gives a time: now, or a
 // local time) and save CARD again (a temporary file, then a rename). put --photo: LOCAL is a JPEG for the camera's
 // playback, which shows no picture for a file without an Exif header: one without gets a header (its size, a thumbnail,
-// and --stamp's time as its date), and one the camera would not show in full is refused (host/photo.mjs); DOS/PATH is
+// and --stamp's time as its date), and one the camera would not show in full is refused (web/photo.mjs); DOS/PATH is
 // then a DCF name, as DCIM/100OMSYS/P1010002.JPG. DOS/PATH takes '/' or '\' and is compared without case. Exit 0; 1
 // refused or failed (the reason on stderr after 'card.mjs: ': a LOCAL get cannot write, a CARD that cannot be saved,
 // left as it was); 2 a usage error (with the usage line).
 import fs from 'node:fs';
 import path from 'node:path';
 import { takeModel } from '../host/modelarg.mjs';
-import { writeFileAtomic } from '../host/atomic.mjs';
+import { writeFileParts } from '../host/atomic.mjs';
+import { readCardFile, writeCardFile, readLocal, fileStamp } from '../host/cardfile.mjs';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
-import { cardImage, cardFromImage, cardSectors, SECTOR } from '../src/lab/sdcard.mjs';
+import { cardSectors, SECTOR } from '../src/lab/sdcard.mjs';
 import { openCardFs, cardDevice, fatStamp, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { mbrPartition } from '../refs/fat.mjs';
-import { cameraPhoto } from '../host/photo.mjs';
+import { cameraPhoto } from '../web/photo.mjs';
 
 const PROG = 'card.mjs';
 const CARD = { name: 'card', positional: true, metavar: 'CARD.omsd' };
@@ -47,13 +48,12 @@ const HELP = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice
 
 class Refused extends Error {}
 const readCard = (file) => {
-  let bytes;
-  try { bytes = new Uint8Array(fs.readFileSync(file)); } catch (e) { throw new Refused(`${file}: cannot read it (${e.code ?? e.message})`); }
-  try { return cardFromImage(bytes); } catch (e) { throw new Refused(`${file}: ${e.message}`); }
+  try { return readCardFile(file); } catch (e) { throw new Refused(e.code ? `${file}: cannot read it (${e.code})` : `${file}: ${e.message}`); }
 };
-// CARD saved through a temporary file and a rename (host/atomic.mjs), so a failed save leaves the card as it was (and no .tmp behind)
-const saveCard = (file, card) => {
-  try { writeFileAtomic(file, cardImage(card)); } catch (e) {
+// CARD saved through a temporary file and a rename (host/atomic.mjs), so a failed save leaves the card as it was (and no .tmp behind);
+// was: its stamp when it was read (writeCardFile)
+const saveCard = (file, card, was) => {
+  try { writeCardFile(file, card, was); } catch (e) {
     throw new Refused(`${file}: cannot save it (${e.code ?? e.message})`);
   }
 };
@@ -103,14 +103,14 @@ function cmdLs(a) {
       if (e.dir && a.recursive) walk(vol.type === 'exFAT' ? e : e.cluster, p);
     }
   };
-  if (!a.path) {
+  const p = (a.path ?? '').split(/[/\\]/).filter(Boolean).join('/');
+  if (!p) {                                          // the root, by '/' too
     process.stdout.write(`# ${describe(card, vol)}\n`);
     walk(vol.type === 'exFAT' ? null : vol.rootCluster, '');
     return 0;
   }
   const e = vol.find(a.path);
   if (!e) throw new Refused(`${a.card}: ${a.path}: no such file or directory`);
-  const p = a.path.replace(/^[/\\]+/, '').replaceAll('\\', '/');
   if (!e.dir) process.stdout.write(line(e, p));
   else walk(vol.type === 'exFAT' ? e : e.cluster, p);
   return 0;
@@ -123,7 +123,7 @@ function cmdGet(a) {
   const bytes = vol.data(e);
   if (a.local === '-') process.stdout.write(bytes);
   else {
-    try { fs.writeFileSync(a.local, bytes); } catch (e) { throw new Refused(`${a.local}: cannot write it (${e.code ?? e.message})`); }
+    try { writeFileParts(a.local, [bytes]); } catch (e) { throw new Refused(`${a.local}: cannot write it (${e.code ?? e.message})`); }
     process.stderr.write(`${PROG}: ${a.path} (${bytes.length} bytes) -> ${a.local}\n`);
   }
   return 0;
@@ -133,7 +133,7 @@ function cmdWrite(cmd, a) {
   const stamp = cmd === 'rm' ? null : stampOf(a.stamp, a.error);
   let bytes = null;
   if (cmd === 'put') {
-    try { bytes = new Uint8Array(fs.readFileSync(a.local)); } catch (e) { throw new Refused(`${a.local}: cannot read it (${e.code ?? e.message})`); }
+    try { bytes = readLocal(a.local); } catch (e) { throw new Refused(`${a.local}: cannot read it (${e.code ?? e.message})`); }
   }
   let photo = null;
   if (a.photo) {
@@ -143,13 +143,13 @@ function cmdWrite(cmd, a) {
     }
     bytes = photo.bytes;
   }
-  const card = readCard(a.card);
+  const was = fileStamp(a.card), card = readCard(a.card);
   let r;
   try {
     const w = openCardFs(cardDevice(card));
     r = cmd === 'put' ? w.put(a.path, bytes, { stamp }) : cmd === 'mkdir' ? w.mkdir(a.path, { stamp }) : w.rm(a.path);
   } catch (e) { if (e instanceof CardFsError) throw new Refused(`${a.card}: ${e.message}`); throw e; }
-  saveCard(a.card, card);
+  saveCard(a.card, card, was);
   const made = r.made?.length ? ` (made ${r.made.join(', ')})` : '';
   process.stdout.write(cmd === 'put' ? `${a.card}: ${r.replaced ? 'replaced' : 'wrote'} ${a.path}, ${r.size} bytes in ${r.clusters} cluster(s)${made}${photo ? `; a ${photo.width} x ${photo.height} picture, ${photo.sampling}, ${photo.had_exif ? 'its own Exif header kept' : 'an Exif header and a thumbnail put before it'}` : ''}\n`
     : cmd === 'mkdir' ? `${a.card}: ${r.made.length ? `made ${r.made.join(', ')}` : `${a.path} was there`}\n`

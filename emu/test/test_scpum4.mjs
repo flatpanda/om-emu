@@ -204,7 +204,9 @@ export async function scpuM4Session() {
     return { checks, bad, skipped };
   }
   sourcesTests(ok, MODEL, scpuImage, MODEL_INFO.scpu_lle);
-  const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // without H-PWRLATER (power_later off): its battery check's 0x11 is answered by the sub-CPU's own firmware 0.48 s later
+  // and with no pack (test_pwrlater.mjs), by S-SCPUDEV at once
+  const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, power_later: 'off', wallClock: () => performance.now() / 1000 };
   // S-SCPUDEV, whatever OM_EMU_SCPU says
   const p0 = new Player({ ...PLAYER_PARSER, ...PLAY_ARGS }, { ...base, scpu: 'off' });
   p0.open_session();

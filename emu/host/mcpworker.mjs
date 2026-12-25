@@ -10,11 +10,11 @@ import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { openSession, parseToken } from './session.mjs';
 import { provision } from './firmware.mjs';
-import { nvramDefault } from './nvram.mjs';
 import { PortQueue } from './portqueue.mjs';
 import { settingNames } from './setnames.mjs';
-import { MODEL, MODEL_INFO, ON_LAB_MODEL, isUnmapped } from '../src/fw/model.mjs';
-import { PORTS } from '../src/fw/ports.mjs';
+import { pngRgba } from './server.mjs';
+import { jpegRgba } from '../web/cardfiles.mjs';
+import { MODEL, MODEL_INFO, isUnmapped, placeOf } from '../src/fw/model.mjs';
 import { CONTROLS } from '../src/lab/play.mjs';
 import { BODY_ALIASES, BODY_CONTROLS } from '../src/lab/playui.mjs';
 import { DRAW_TEXT } from '../src/lab/text.mjs';
@@ -22,7 +22,7 @@ import { notationOf } from '../src/debug/live.mjs';
 import { addr } from '../src/debug/protocol.mjs';
 import { hex8 } from '../src/util/hex.mjs';
 
-const TEXTS_MAX = 80, PANELS_MAX = 12, BOOT_WAIT_MS = 1500, SETTINGS_MAX = 40;
+const TEXTS_MAX = 80, PANELS_MAX = 12, BOOT_WAIT_MS = 1500, SETTINGS_MAX = 40, CARD_PICTURE_MAX = 1600;
 let sess = null, tmp = null;
 let watched = null, textGui = null, texts = new Map();      // the lab observed, and the texts drawn since the GUI state last changed
 
@@ -63,24 +63,38 @@ function status() {
   };
 }
 
-function screenshot(file) {
+// the display's picture, the HDMI output's (output 'hdmi') or a JPEG's on the card (card, its DOS path), by the
+// session's own tokens; file: kept there too
+function screenshot({ file, output = 'display', card } = {}) {
+  need();
+  if (card !== undefined && output !== 'display') throw new Error('om_screenshot takes output "hdmi" or card, one of them');
   tmp ??= fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-mcp-'));
-  const target = file ? path.resolve(file) : path.join(tmp, 'frame.png');
-  const rec = need().step(`shot:${target}`);
-  if (!rec.ok) throw new Error(rec.error);
-  return { ...(file ? { file: target } : {}), size: rec.size, device: rec.device, source: rec.source, gui: rec.gui, png: fs.readFileSync(target).toString('base64') };
+  const target = file ? path.resolve(file) : path.join(tmp, 'frame.png'), kept = file ? { file: target } : {};
+  if (card !== undefined) {
+    if (card.includes('=')) throw new Error(`card ${card}: a path on the card has no =`);
+    const jpg = path.join(tmp, 'card.jpg'), rec = token(`card-get:${card}=${jpg}`), im = jpegRgba(new Uint8Array(fs.readFileSync(jpg)), CARD_PICTURE_MAX);
+    if (im.error) throw new Error(`${rec.path}: ${im.error}`);
+    const png = pngRgba(im.w, im.h, im.rgba);
+    if (file) { try { fs.writeFileSync(target, png); } catch (e) { throw new Error(`${target}: cannot write it (${e.code ?? e.message})`); } }
+    return { ...kept, card: rec.path, bytes: rec.size, picture: [im.width, im.height], size: [im.w, im.h], source: `the JPEG on the card, decoded by refs/jpeg.mjs${rec.source ? `. ${rec.source}` : ''}`, png: Buffer.from(png).toString('base64') };
+  }
+  const rec = token(`shot:${output === 'hdmi' ? 'hdmi:' : ''}${target}`);
+  // stale: an older frame, the display's composite was refused (openSession's frameErrors)
+  return { ...(rec.stale ? { stale: rec.stale } : {}), ...kept, size: rec.size, device: rec.device, source: rec.source, gui: rec.gui, png: fs.readFileSync(target).toString('base64') };
 }
+
+// om_start's arguments that are not openSession's options as they are, and the option's key of the others
+const OWN_ARGS = new Set(['model', 'nvram', 'settle_ms', 'wait_ms', 'screenshot']);
+const optionKey = (k) => k.replace(/_(.)/g, (_, c) => c.toUpperCase());
 
 async function start(a) {
   // no download here, as bin/session.mjs
   if (await provision('mcp.mjs', { make: false })) throw new Error(`${MODEL}'s firmware is not here: node emu/bin/fetch-fw.mjs --model ${MODEL}`);
   const notes = [];
+  // every other argument is openSession's option of the name (card_put: cardPut); an empty text is an argument not given
+  const options = Object.fromEntries(Object.entries(a).filter(([k, v]) => !OWN_ARGS.has(k) && v !== '').map(([k, v]) => [optionKey(k), v]));
   sess = await openSession({ model: MODEL, goOn: true, atStop, say: (line) => notes.push(line),
-    nvram: a.nvram === 'default' ? nvramDefault(MODEL) : a.nvram ?? 'off',
-    ...(a.patch ? { patch: a.patch } : {}), ...(a.main ? { main: a.main } : {}), ...(a.card ? { card: a.card } : {}),
-    ...(a.card_put ? { cardPut: a.card_put } : {}), ...(a.device ? { device: a.device } : {}), ...(a.lang ? { lang: a.lang } : {}),
-    ...(a.loaded ? { loaded: a.loaded } : {}), ...(a.strict ? { strict: a.strict } : {}), ...(a.sec_ready ? { secReady: true } : {}),
-    ...(a.settle_ms !== undefined ? { settle: a.settle_ms } : {}), ...(a.out ? { out: a.out } : {}) });
+    ...(a.nvram === 'default' ? { nvramDefault: true } : { nvram: a.nvram ?? 'off' }), ...(a.settle_ms !== undefined ? { settle: a.settle_ms } : {}), ...options });
   watchText();
   let ok = sess.first.ok;
   const wait = a.wait_ms ?? BOOT_WAIT_MS;
@@ -199,13 +213,11 @@ function mem(a) {
   if (a.hex !== undefined) token(`write:${at}=${a.hex.replace(/\s+/g, '')}`);
   return { address: at, ...(a.hex !== undefined ? { written: true } : {}), hex: token(`read:${at}:${a.hex !== undefined ? a.hex.replace(/\s+/g, '').length / 2 : a.length ?? 64}`).hex };
 }
-// E143 addresses the lab uses, in the running model's build (src/fw/ports.mjs PORTS, as A() reads it)
+// E143 addresses the lab uses, in the running model's build (src/fw/model.mjs placeOf)
 function port(a) {
-  const table = PORTS[MODEL] ?? {};
   return { model: MODEL, addresses: a.addresses.map((x) => {
-    const e143 = addr(x, 'an address'), to = ON_LAB_MODEL ? e143 : table[e143];
-    return { e143: hex8(e143), address: to === undefined || to === null ? null : hex8(to >>> 0),
-      ...(to === undefined ? { why: 'not an address the lab ports (emu/bin/xto.mjs looks up any code address)' } : to === null ? { why: `no place found in ${MODEL}'s build` } : {}) };
+    const e143 = addr(x, 'an address'), { to, why } = placeOf(e143);
+    return { e143: hex8(e143), address: to === null ? null : hex8(to), ...(why ? { why } : {}) };
   }) };
 }
 
@@ -222,10 +234,10 @@ function stop() {
   const sum = sess?.close() ?? null;
   sess = null;
   if (tmp) { fs.rmSync(tmp, { recursive: true, force: true }); tmp = null; }
-  return { stopped: true, ...(sum ? { ok: sum.ok, errors: sum.errors, steps: sum.steps, nvram: sum.nvram, card: sum.card_file } : {}) };
+  return { stopped: true, ...(sum ? { ok: sum.ok, errors: sum.errors, steps: sum.steps, nvram: sum.nvram, card: sum.card_file, ...(sum.card_notes ? { card_notes: sum.card_notes } : {}) } : {}) };
 }
 
-const COMMANDS = { start, keys, setting, mem, port, debug, stop, status: () => ({ ...status(), ...(sess ? { stand_ins: sess.summary().stand_ins } : {}) }), screenshot: (a) => screenshot(a.file) };
+const COMMANDS = { start, keys, setting, mem, port, debug, stop, status: () => ({ ...status(), ...(sess ? { stand_ins: sess.summary().stand_ins } : {}) }), screenshot };
 const queue = new PortQueue(parentPort, workerData.flags, (m) => m);
 parentPort.on('message', async ({ id, cmd, args }) => {
   try {

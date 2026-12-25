@@ -12,6 +12,7 @@
 // once forever.
 import { createHash } from '../src/util/sha256.mjs';
 import { AudioRing } from '../src/lab/audio.mjs';
+import { withoutPixels } from './ui.mjs';
 
 const dec = new TextDecoder();
 const now = () => (performance.timeOrigin + performance.now()) / 1000;
@@ -129,7 +130,7 @@ export class PagePlayer {
     }
     if (body === undefined && p === '/api/log') return jsonRes(200, { inputs: this.log });
     if (!this.worker) throw new Error(`${path}: no Worker`);
-    if (p === '/api/input' && body !== undefined) this.sent.push(body);
+    if (p === '/api/input' && body !== undefined) this.sent.push(withoutPixels(body));
     const id = this.nextId++;
     const res = new Promise((resolve, reject) => this.pending.set(id, [resolve, reject]));
     this.worker.postMessage({ type: 'req', id, method: body === undefined ? 'GET' : 'POST', path, body: body === undefined ? undefined : JSON.stringify(body), t_page: now() });

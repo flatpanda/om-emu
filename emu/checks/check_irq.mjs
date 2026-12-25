@@ -7,6 +7,7 @@
 // machine mutant 20..31 (the machine option mutant, passed to every lab of the group); --only runs the
 // named groups. A Group's eq compares with deepEqual and prints both values with show().
 //   node emu/checks/check_irq.mjs [--mutants] [--only I1,I2,...]
+import { pathToFileURL } from 'node:url';
 import { labEnv, loadImage, loadBlock, runMain } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -888,4 +889,4 @@ function main(argv) {
   console.log(`${!bad ? 'all groups passed' : 'FAILED'} (${bad} problem(s), ${secs()} s)`);
   return bad ? 1 : 0;
 }
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_irq.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_irq.mjs', main);

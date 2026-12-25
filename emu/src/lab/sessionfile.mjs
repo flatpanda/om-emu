@@ -6,7 +6,10 @@
 //   - a patch overlay's summary with its files' names, not their paths; not the patch itself;
 //   - the kept state each session started from (S-NVRAM, src/lab/nvramdoc.mjs) with the host's local time then: the
 //     camera's settings as they were, whatever was entered in its menus among them. A replay needs it;
-//   - of the card only its capacity and whether it was blank: its files are not in the document.
+//   - of the card only its capacity and whether it was blank: its files are not in the document, and files put on it
+//     while the camera ran are there by their names on the card, sizes and digests (src/lab/player.mjs card_put);
+//   - of a picture of the user's own put before the lens (S-SCENE, src/lab/scenephoto.mjs) its size and digests, in the
+//     input and once more in the document's pictures, which says that a replay needs it: never the picture.
 // An error's text is left out (it may name a file of the host), and so are environment variables: the lens stand-in and
 // the lens model, which can come from one, are recorded as the options they are.
 // And what --replay refuses of a log that names its model, options or missing inputs (replay*Refusal; the others are
@@ -18,12 +21,12 @@ import { show } from '../util/show.mjs';
 export const SESSION_FORMAT = 'om-emu session', SESSION_VERSION = 1;
 // the play options a session depends on, with their defaults (host/playcli.mjs ACTIONS; test_sessionlog.mjs compares)
 export const SAVED_ARGS = Object.freeze({ lang: 'en', device: 'tft', a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall', touch: 'gui',
-  us_clock: 'lab', hdmi: 'off', audio: 'auto', rotate: 'auto', take: 'auto', cpu2: 'auto', irq: 'any', cpu3: 'auto', cpu1: 'auto', time: 'machine',
+  us_clock: 'lab', hdmi: 'off', usb: 'cable', audio: 'auto', rotate: 'auto', sleep: 'off', take: 'auto', cpu2: 'auto', irq: 'any', cpu3: 'auto', cpu1: 'auto', mvr: 'stand-in', loader: 'stand-in', time: 'machine',
   insn_ns: null, camapp: 'auto', play_native: 'auto', creative_dial: null, held: Object.freeze([]), no_bgdraw: false, compose: 'boundary', debug_api: false,
   x_mutant: null });
 const PAGE_FIELDS = ['client', 'cseq', 't_client'];
 // session_doc's fields that go into the file as they are
-const AS_IS = ['model', 'firmware', 'stand_ins', 'assumptions_in_use', 'lens_model', 'patch_audit', 'nvram', 'carried', 'card_out', 'card', 'card2', 'inputs_dropped', 'cpu_faults'];
+const AS_IS = ['model', 'firmware', 'stand_ins', 'assumptions_in_use', 'lens_model', 'patch_audit', 'nvram', 'carried', 'card_out', 'card_locked', 'card', 'card2', 'inputs_dropped', 'cpu_faults'];
 const NOT_COMPARED = ['idle', 'time', 'camapp', 'debug_api'];     // a replay's own (idle), player.mjs's refusals, one-sided
 
 const isDict = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -59,6 +62,17 @@ function replayCommand(doc) {
 // a slot's card at the first session's start ({sectors, blank}: Storage.card_start) as the log keeps it
 export const cardDoc = (c) => (c.blank ? c : { ...c, note: 'the card was not blank: its files are not in this document, and a replay starts with a blank card of its capacity' });
 
+// The user's pictures a log's inputs put before the lens, each once: [{sha256, w, h, file_sha256?}] (scenephoto.mjs)
+export function scenePhotos(inputs) {
+  const seen = new Map();
+  for (const e of inputs) {
+    const p = e?.input?.type === 'scene' ? e.input.change?.photo : null;
+    if (isDict(p) && typeof p.sha256 === 'string') seen.set(p.sha256, p);
+  }
+  return [...seen.values()];
+}
+const PICTURES_NOTE = 'the scene was a picture of the user\'s own: it is not in this document, only its size and digests; a replay shows a grey card with a cross in its place unless play.mjs --scene-photo gives it the file';
+
 // base: Player.session_doc()'s document; end: {phase, entry (the log's last entry, at the moment of the save: --replay
 // runs on to it; null with no session), lens ('stand-in' when S-LENS took the native lens's place, else null)}
 export function sessionFile(base, end) {
@@ -67,6 +81,8 @@ export function sessionFile(base, end) {
   if (base.patch) doc.patch = patchNames(base.patch);
   if (end.lens) doc.lens = end.lens;
   doc.inputs = [...base.inputs, ...(end.entry ? [end.entry] : [])].map((e) => ({ ...e, input: Object.fromEntries(Object.entries(e.input).filter(([k]) => !PAGE_FIELDS.includes(k))) }));
+  const photos = scenePhotos(doc.inputs);
+  if (photos.length) doc.pictures = { note: PICTURES_NOTE, photos };
   doc.replay = replayCommand(doc);
   return doc;
 }
@@ -103,12 +119,23 @@ export function replayFileRefusal(file, text, a, lens) {
   if ((doc.lens === 'stand-in') !== (lens === 'stand-in') && MODEL_INFO.lens_native) why.push(doc.lens === 'stand-in' ? 'OM_EMU_LENS=stand-in' : 'no OM_EMU_LENS=stand-in');
   return why.length ? `--replay ${file}: the session ran with ${why.join(', ')}: refused with other options (give them as its replay field does)` : null;
 }
+// The user's pictures a --replay file's log needs (scenePhotos), of a document or a session.jsonl; [] for a file that
+// is neither, which the Player refuses with its reason
+export function replayPhotos(file, text) {
+  try {
+    const inputs = String(file).endsWith('.json') ? JSON.parse(text)?.inputs : text.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+    return Array.isArray(inputs) ? scenePhotos(inputs) : [];
+  } catch { return []; }
+}
 // The cards a log's first session started with, {card, card2} ({sectors, blank} or null), so that a replay starts with blank
-// ones of their capacities; note: what a card that was not blank means for the replay, or null
+// ones of their capacities; note: what a card that was not blank means for the replay, or null; put: the same for
+// files put on the card while the camera ran, whose bytes the log does not hold
 export function replayCards(file, text) {
   const doc = documentOf(file, text);
   const of = (c) => (isDict(c) && Number.isSafeInteger(c.sectors) ? { sectors: c.sectors, blank: c.blank !== false } : null);
   const card = of(doc?.card), card2 = of(doc?.card2);
   const kept = [[card, 'first'], [card2, 'second']].filter(([c]) => c && !c.blank).map(([, n]) => n);
-  return { card, card2, note: kept.length ? `the card in the ${kept.join(' and the ')} slot was not blank when the session began and its files are not in the log: the replay starts with a blank one, so what depends on them (playback, file numbers, the space left) differs` : null };
+  const files = (Array.isArray(doc?.inputs) ? doc.inputs : []).flatMap((e) => (e?.input?.type === 'cardput' && Array.isArray(e.input.files) ? e.input.files : []));
+  const put = files.length ? `${files.length} file(s) put on the running camera's card are not in the log: the replay takes the card out and in without them, so what depends on them differs` : null;
+  return { card, card2, put, note: kept.length ? `the card in the ${kept.join(' and the ')} slot was not blank when the session began and its files are not in the log: the replay starts with a blank one, so what depends on them (playback, file numbers, the space left) differs` : null };
 }

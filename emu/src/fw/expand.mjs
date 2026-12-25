@@ -33,6 +33,28 @@ export function expandImage(rom, { base = IMAGE_BASE, preload = BOARD.preload, e
 // is applied to (E-M1-Miii's mods.json, src/fw/patch.mjs), before the preload rows copy out of it. A function of rom
 // alone; rom itself when it holds no container.
 export const expandBlobs = (rom) => expand(rom);
+// The bytes in which image differs from stock (one length), as sorted [offset, length] runs
+export function changedRanges(stock, image) {
+  if (stock.length !== image.length) throw new Error(`changedRanges: ${image.length} bytes against ${stock.length}`);
+  const out = [];
+  for (let i = 0; i < image.length; i++) {
+    if (image[i] === stock[i]) continue;
+    const at = i;
+    while (i < image.length && image[i] !== stock[i]) i++;
+    out.push([at, i - at]);
+  }
+  return out;
+}
+// A patch overlay's run-time image and the bytes the patches changed in it, {rom, changed}: blocks is applyPatches' (the
+// patched main block, or its patched run-time image), stock the stock block's run-time image (expandImage's). changed is
+// the lab's env.patchRanges, read as run-time offsets, so it is the difference of the two images and not the patches'
+// own offsets in the stored block: a stored byte inside a container is no byte of the image, and one of a preload row's
+// source is at the row's destination too (E139 0x816172, inside a container, is run time 0x60853488; E142 0x22130c is
+// 0x6024132c and its copy 0x61fa906c, X). Where the block has neither, the two are the same.
+export function overlayImage(stock, blocks, o = {}) {
+  const rom = blocks.image ? expandImage(blocks.image, { ...o, expanded: true }) : expandImage(blocks.main, o);
+  return { rom, changed: changedRanges(stock, rom) };
+}
 // The reset head's copies of image data to RAM past the image (src/fw/board.mjs preload; E144: the boot data and the
 // chunks linked at 0x61e3xxxx), rows [file offset, length, run-time address]: the image grows to cover them, each at
 // its run-time offset (address - base), so every reader of the image by run-time address sees what the code sees,

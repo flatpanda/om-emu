@@ -11,8 +11,6 @@
 //                  0x77777777, which BOOT_CPU1 waits for (0x5003b5c3(0) at 0x50008cde) and which CPU 0's stage 0
 //                  writes (0x5003b542(1) at 0x50024042) after its four SYS_WDT starts, code the lab does not run
 //   H-CPU1CACHE    the entry's write of 16 to its cache-control word 0x98100408 (0x50008b95), skipped: no caches
-//   H-CPU1UART     the entry's UART mark "1" (0x50000426 called at 0x50008bb2) and BOOT_CPU1's "!" (called at
-//                  0x50008c41), skipped: no UART
 //   K-BOOTSYNC1    (core 1) the boot ring 0x50015a61 returns at once (CPU 1 waits on 2, kicks 0, waits on 0, kicks
 //                  2: CPU 2 has passed its own part, K-BOOTSYNC2, and CPU 0's lab skips it, K-BOOTSYNC)
 //   K-STARTBITS    (core 1) the kernel-start barrier 0x50012367 natively, with the bits of CPUs 0, 2 and 3 set before
@@ -58,23 +56,21 @@
 //   H-CPU1TASKS    the CPU 1 tasks of CPU1_STARTS started as CPU 0's boot stages start them (the module init the
 //                  stage calls before each start, natively on CPU 0, then OlyTaSt from the lab task: cpu_conn kind 9
 //                  to CPU 1's CPUCONN, whose proxy for CPU 0 starts it there); the stages' other steps between are
-//                  not run. A row whose task the body's block does not start is left out (FACE_BEAUTY on E146, E147)
-//   H-DBGOUT       CPU 0's DBG_OUT (0x8095, entry 0x5012a5e8; stage 1's start at 0x50024931) started from the lab
-//                  task through OlyTaSt before the CPU 1 starts, and its output: the line it takes from CPU 0's debug
-//                  buffer (the id word 0x60042d0a, which only DBG_MESSAGE_CPU1 writes) into 0xa32d4bc4 is recorded as
-//                  a print ('dbg_out') at its character loop 0x5012a631, which then goes back to the receive
-//                  0x5012a5fa without the loop's UART writes (0x500003e4 per character, the UART at 0x98700018): the
-//                  lab has no UART (as H-CPU2UART)
+//                  not run. A row whose task the body's block does not start is left out (FACE_BEAUTY on E146, E147).
+//                  With them CPU 0's DBG_OUT (0x8095, entry 0x5012a5e8; stage 1's start at 0x50024931), the other end
+//                  of DBG_MESSAGE_CPU1, before the CPU 1 starts: it prints each line it takes from CPU 0's debug buffer
+//                  (the id word 0x60042d0a, which only DBG_MESSAGE_CPU1 writes) on the debug UART (src/dev/uart.mjs)
 // Core 1's task starts are guarded (CPU1_TASKS; any other entry parks it), its cross-core calls recorded and run
 // natively, its device accesses recorded by context, as core 2's and core 3's.
-import { A, MODEL, isUnmapped } from '../fw/model.mjs';
+import { A, IMAGE_BASE, MODEL, isUnmapped } from '../fw/model.mjs';
 import { taskStarts } from '../fw/facts.mjs';
-import { runtime, disasm, where } from './hle.mjs';
+import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
-import { Cpu2, CPU2_QUANTUM, CPU2_TASKS } from './cpu2.mjs';
+import { Cpu2, CPU2_QUANTUM, CPU2_TASKS, cpu0_serve } from './cpu2.mjs';
 import { STUB } from './display.mjs';
 import { DspLab } from './dspeng.mjs';
+import { coreResetWatch } from './verdicts.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16, pack } from '../util/bytes.mjs';
 
@@ -89,7 +85,7 @@ const ISC_LOCK = A(0x97000000), STARTBITS = A(0x97F00000);
 const WDT_MAGIC = A(0x97F006FC), MAGIC = 0x77777777;
 const CMD_BLOCK = A(0x97F0009C), CMD_BLOCK_SIZE = 0x78, IDLE_LOOP = A(0x5003883A), HALT_WORD1 = A(0x97F000FC);
 const K_CFLUSH = A(0x5004E68A);
-const OLY_TA_ST = A(0x5002C546);
+export const OLY_TA_ST = A(0x5002C546);
 // CPU 0's CPUCONN proxy for a call from CPU 1 (cores spec 5.1: entries 0x5002cf2d/4d/6e/8f by source)
 const CPU0_PROXY1 = A(0x5002CF4D);
 // H-CPU1SEG8: the per-segment step (posted as its run-time address, a1 the segment), segment 8's constructor table
@@ -129,7 +125,8 @@ export const AVM_IRQS = [303, 304, 305, 306];
 // registers a callback before a codec opens (docs/hle-gaps/4.6.md 4.6.18)
 export const AVM_IRQ_CALLBACKS = [[303, A(0x603956B4), A(0x6039626C)], [304, A(0x603957EC), A(0x603963A4)], [305, A(0x603957F4), A(0x603963AC)]];
 // The AV back end's CPU 1 tasks that no boot stage starts: each is started on demand by an object of a movie
-// pipeline (record or playback), which no lab session builds (docs/hle-gaps/4.6.md 4.6.18). [the id word, name, the
+// pipeline (record or playback; docs/hle-gaps/4.6.md 4.6.18). The movie player's open starts AVMDL_THREADs
+// (playmod.mjs H-MOVPSTART, 4.8.46, X); no lab session starts the others. [the id word, name, the
 // site that loads the id word (D: movhu (word),dn), the function it lies in]: AVMDL_THREAD00..20, the AV framework's
 // thread pool 0x51669f44 (a 20-byte slot taken from the pool 0x603919a8, the slots from 0x60391804, gives the task
 // (0x60043410) + its index, act_tsk 0x5000f879), called only from a module method (0x516d288a, in a vtable at
@@ -151,13 +148,11 @@ export const AV_ON_DEMAND = [...Array(21).keys()].map(AVMDL).concat([[A(0x600434
 export const ISC_NODE_RECORDS = A(0xA3251704), ISC_NODE_SIZE = 0xEA8, ISC_INIT = A(0x50AA3B93), ISC_INIT_SITE = A(0x5003B715);
 // DBG_MESSAGE_CPU1 (0x9023): started by USTART3 at 0x501e9ced (its mark 3_r, after F2C, before USTART4); it takes the
 // 128-byte lines the other cores' task-context prints put in CPU 1's buffer (the id word 0x60043578, 0x50002d55's
-// path 0x50002db1..0x50002dbf) and forwards each to CPU 0's buffer (0x60042d0a), which DBG_OUT prints (H-DBGOUT); a
+// path 0x50002db1..0x50002dbf) and forwards each to CPU 0's buffer (0x60042d0a), which DBG_OUT prints; a
 // row of CPU1_STARTS since 2026-12-13 (docs/hle-gaps/4.6.md 4.6.18, 4.6.19)
 export const DBG_MESSAGE_START = [A(0x600433AC), A(0x501E9CED), A(0x5012A652), 'DBG_MESSAGE_CPU1', null];
-// H-DBGOUT: DBG_OUT's [id word, start site (stage 1, mark 1_6..1_e: movhu (0x60042cec),d0 then OlyTaSt), entry, name];
-// its character loop's head (movbu (a2),d0: a2 the line 0xa32d4bc4) and its receive's head (mov 0xa32d4bc4,a2), D
+// DBG_OUT's [id word, start site (stage 1, mark 1_6..1_e: movhu (0x60042cec),d0 then OlyTaSt), entry, name], D
 export const DBG_OUT_START = [A(0x60042CEC), A(0x50024931), A(0x5012A5E8), 'DBG_OUT'];
-export const DBG_OUT_LOOP = A(0x5012A631), DBG_OUT_RECV = A(0x5012A5FA), DBG_OUT_LINE = A(0xA32D4BC4);
 // H-CPU1TASKS: the CPU 1 tasks CPU 0's boot stages start (cores spec 3.7; the OlyTaSt sites of the id words, D), in the
 // boot's order, [task id word, its start site, entry, name, the site of the module init the stage calls before it, or
 // null]: SYS_WDT_CPU1 (stage 0, 0x50023fef), the DSP request service's three tasks (USTART2 0x501e917a..0x501e91b0; the
@@ -189,7 +184,7 @@ export const CPU1_STARTS = [
 const START_NAMES = { SYS_WDT_CPU1: 'SYS_WDT1', FACE_BEAUTY: 'TSK_FACE_BEAUTY', DBG_MESSAGE_CPU1: 'DBG_MESS1', SYS_CA53_PWR_MNG: 'TSK_CA53PWR_MNGR' };
 // the block's task starts by name, read once per block (the rule scans the whole block)
 const startLists = new WeakMap();
-const startsFor = (img) => { if (!startLists.has(img)) startLists.set(img, taskStarts(img, OLY_TA_ST)); return startLists.get(img); };
+export const startsFor = (img) => { if (!startLists.has(img)) startLists.set(img, taskStarts(img, OLY_TA_ST)); return startLists.get(img); };
 // the task entries core 1 may start: its init task's starts (D 0x50008c36..0x50008cf5: act_tsk of the id words
 // 0x60043404 / 06 and 0x600433d0), CPUCONN's proxies for a call from CPU 0, 2 or 3 (0x5002cf2d / 6e / 8f: each
 // 0x5002d5fe(source), then 0x5002d4d5 and 0x500107e0, D; CPU 2's and CPU 3's since 2026-12-13, which a print of
@@ -203,7 +198,7 @@ export const CPU1_TASKS = new Map([[A(0x50008C36), 'BOOT_CPU1'], [A(0x5002CED4),
 // H-CPU1AVM: the AV init's CPU 1 tasks (AVM_MEDIAPATH_1 and _2 share an entry); DBG_MESSAGE_CPU1 (H-CPU1TASKS)
 for (const [, core, entry, name] of AVM_TASKS) if (core === CORE) CPU1_TASKS.set(entry, CPU1_TASKS.has(entry) ? `${CPU1_TASKS.get(entry)}, ${name}` : name);
 CPU1_TASKS.set(DBG_MESSAGE_START[2], DBG_MESSAGE_START[3]);
-export const CPU1_STAND_INS = ['H-CPU1RELEASE', 'H-CPU1CACHE', 'H-CPU1UART', 'K-BOOTSYNC1', 'K-STARTBITS', 'K-CFLUSH1', 'H-CPU1POLL', 'H-CPU1SEG8', 'H-SEG910', 'A-DBGSUP', 'H-CPU1TASKS', 'A-CA53OFF', 'H-CPU1AVM', 'H-DBGOUT',
+export const CPU1_STAND_INS = ['H-CPU1RELEASE', 'H-CPU1CACHE', 'K-BOOTSYNC1', 'K-STARTBITS', 'K-CFLUSH1', 'H-CPU1POLL', 'H-CPU1SEG8', 'H-SEG910', 'A-DBGSUP', 'H-CPU1TASKS', 'A-CA53OFF', 'H-CPU1AVM',
   'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE'];
 const BOOT_TURNS = 200, IDLE_TURNS = 2000, DEVICE_LOG = 64, TASK_DEVICES = 8;
 
@@ -226,9 +221,9 @@ export class Cpu1 {
     this.segs_after8 = [];           // H-SEG910: [{n, word, highest, reads, writes}] for each step run on CPU 0
     this.ca53off = null;             // A-CA53OFF: the power controller's accesses during SYS_CA53_PWR_MNG's init
     this.av_tasks = [];              // H-CPU1AVM: [id, core, name] waiting after the init
-    this.dbg_out = null;             // H-DBGOUT: DBG_OUT's id once started
-    this.dbg_lines = [];             // H-DBGOUT: the lines DBG_OUT took, [text, lab ns]
+    this.dbg_out = null;             // H-CPU1TASKS: DBG_OUT's id once started
     this.table = null;
+    this.on_demand = new Map();      // the tasks a pipeline starts on demand, allowed beside CPU1_TASKS: entry -> name (playmod.mjs H-MOVPSTART)
     this.polled = 0;
     this.boot_result = null;
     this.idle_runs = 0;
@@ -256,9 +251,6 @@ export class Cpu1 {
   stops() {
     const self = this, t = new Map();
     t.set(D(0x50008B95), ['H-CPU1CACHE', (api) => { self.note('skip', 'H-CPU1CACHE: (0x98100408) = 16'); api.R[9] += 4; return 'go'; }]);
-    for (const site of [0x50008BB2, 0x50008C41]) {
-      t.set(D(site), ['H-CPU1UART', (api) => { self.note('skip', `H-CPU1UART: "${String.fromCharCode(api.read(api.R[4] >>> 0, 1)[0])}"`); api.R[9] += 7; return 'go'; }]);
-    }
     t.set(D(0x50015A61), ['K-BOOTSYNC1', (api) => { self.note('skip', 'K-BOOTSYNC1: 0x50015a61'); return self.finish(api); }]);
     t.set(D(0x50012367), ['K-STARTBITS', (api) => {
       const v = api.read(STARTBITS, 2), w = (v[0] | v[1] << 8) | 0xd;
@@ -266,6 +258,7 @@ export class Cpu1 {
       self.note('stand-in', `K-STARTBITS: (u16)0x97f00000 0x${(v[0] | v[1] << 8).toString(16)} -> 0x${w.toString(16)}`);
       return 'step';
     }]);
+    coreResetWatch(this.lab, CORE, t);
     t.set(D(0x50017B86), ['kbreak', (api) => api.park(`core 1: kernel break(${api.R[0]}) from ${h8(disasm(api.R[11]))}`)]);
     t.set(D(0x5001258B), ['xcpu_wait', (api) => api.park(`core 1: inter-CPU handshake with CPU ${api.R[0]} from ${h8(disasm(api.R[11]))}`)]);
     const post = (name, fmt) => (api) => {
@@ -282,11 +275,11 @@ export class Cpu1 {
     }]);
     // H-CPU1SEG8: segment 8's constructors, recorded as the step's hook enters each (run-time addresses, D)
     for (let i = 0; i < SEG8_COUNT; i++) {
-      const fn = this.lab.sim.u32(SEG8_CTORS + 4 * i) >>> 0;
+      const fn = i32(this.lab.image, SEG8_CTORS - IMAGE_BASE + 4 * i) >>> 0;   // (the image: --loader native has not loaded it yet)
       t.set(fn, ['seg8_ctor', () => { self.seg8.push(h8(disasm(fn))); return 'step'; }]);
     }
     t.set(D(0x50011825), ['task_start', (api) => {
-      const entry = disasm(api.R[6] >>> 0), name = CPU1_TASKS.get(entry);
+      const entry = disasm(api.R[6] >>> 0), name = CPU1_TASKS.get(entry) ?? self.on_demand.get(entry);
       self.started.push([h8(entry), name ?? null]);
       if (!name) return api.park(`core 1 would start task entry ${h8(entry)} (exinf 0x${(api.R[2] >>> 0).toString(16)}): not modelled`);
       self.note('start', name);
@@ -309,6 +302,17 @@ export class Cpu1 {
   }
   // core 1 from its entry until it sleeps (BOOT_TURNS turns at most); core 2 is up (H-CPU2RELEASE wrote the words)
   boot() {
+    this.boot_core();
+    this.segment8();
+    this.segments_after8();
+    this.boot_tasks();
+  }
+  boot_tasks() {
+    this.start_tasks();
+    this.av_init();
+    this.dsp = new DspLab(this);                                        // H-DSPINIT, S-DSPLOAD (src/lab/dspeng.mjs)
+  }
+  boot_core() {
     const lab = this.lab, cores = this.cores, table = this.table = this.stops(), cpu2 = this.s.cpu2;
     lab.lt.allow.add(CPU0_PROXY1);
     if (lab.sim.u32(WDT_MAGIC) !== 0) throw new FirmwareError(`H-CPU1RELEASE: (${h8(WDT_MAGIC)}) = ${h8(lab.sim.u32(WDT_MAGIC))} before the release`);
@@ -339,18 +343,16 @@ export class Cpu1 {
     this.boot_result = { kind: r.kind, pc: h8(disasm(r.pc)), turns: turns + 1, insns: st.insns, polling: st.polling };
     if (st.parked) throw new FirmwareError(`--cpu1 native: core 1's boot stopped: ${st.parked}`);
     if (r.kind !== 'halt') throw new FirmwareError(`--cpu1 native: core 1 did not reach its idle loop in ${BOOT_TURNS} turns (at ${h8(disasm(r.pc))})`);
+    this.note('uart', JSON.stringify(m.devices.uart.flush(CORE)));
     this.note('boot', `idle at ${h8(disasm(r.pc))} after ${st.insns} instructions`);
     this.lab.lt.idle_steps.push(() => this.idle_step());
     // cpu2.run_trace is the hook the next core's (cpu3.mjs, when it boots after this one) chains, so it is ours now
     const run = (...x) => { if (prev) prev(...x); this.trace_run(...x); };
     cpu2.run_trace = run;
     m.setMmioTrace(run);
-    this.segment8();
-    this.segments_after8();
-    this.start_tasks();
-    this.av_init();
-    this.dsp = new DspLab(this);                                        // H-DSPINIT, S-DSPLOAD (src/lab/dspeng.mjs)
   }
+  // --loader native: fn with A-DBGSUP's window open, the ten segments' steps in it (src/lab/loader.mjs)
+  with_dbgsup(fn) { this.dbgsup = this.with_window('A-DBGSUP', DBGSUP, DBGSUP_SIZE, fn); }
   // H-CPU1SEG8: the segment step posted from CPU 0 with CREQ(1, step, 8) as USTART_L2 posts it, run by CPUCALL_CPU1
   // in its task context, with A-DBGSUP's window open while it runs
   segment8() {
@@ -453,7 +455,7 @@ export class Cpu1 {
     this.note('init', `H-CPU1AVM: the AV init ${h8(AV_INIT)} on CPU 0, ${ids.length} tasks waiting (CPU 0 ${AVM_TASKS.filter(([, k]) => k === 0).length}, CPU 1 ${AVM_TASKS.filter(([, k]) => k === 1).length}, CPU 2 ${AVM_TASKS.filter(([, k]) => k === 2).length})`);
   }
   // H-CPU1TASKS: each task of CPU1_STARTS started as its CPU 0 boot stage starts it (cpu2.mjs start_task's rule);
-  // H-DBGOUT's DBG_OUT in its place, stage 1, after stage 0's SYS_WDT_CPU1 and before USTART2's DSP0
+  // CPU 0's DBG_OUT in its place, stage 1, after stage 0's SYS_WDT_CPU1 and before USTART2's DSP0
   start_tasks() {
     const [stage0, ...rest] = CPU1_STARTS.filter((row) => this.boot_start(row));
     this.start_task(stage0);
@@ -474,36 +476,23 @@ export class Cpu1 {
     }
     return true;
   }
-  // H-DBGOUT: DBG_OUT started on CPU 0 through OlyTaSt from the lab task, its UART loop replaced by a print record
+  // H-CPU1TASKS: DBG_OUT started on CPU 0 through OlyTaSt from the lab task
   start_dbg_out() {
     const lab = this.lab, sim = lab.sim, k0 = new NativeKernel(lab, 0), [word, site, entry, name] = DBG_OUT_START;
     const b = sim.read(word, 2), id = b[0] | b[1] << 8, s = sim.read(runtime(site), 6);
     if (s[0] !== 0xFC || s[1] !== 0xAC || (s[2] | s[3] << 8 | s[4] << 16 | s[5] << 24) >>> 0 !== word >>> 0) {
-      throw new FirmwareError(`H-DBGOUT: ${name}'s start site ${h8(site)} does not load the id word ${h8(word)}`);
+      throw new FirmwareError(`H-CPU1TASKS: ${name}'s start site ${h8(site)} does not load the id word ${h8(word)}`);
     }
     if (((id >> 12) & 3) !== 0 || k0.entry(id) !== entry || k0.state(id) !== 0x10) {
-      throw new FirmwareError(`H-DBGOUT: ${name}'s task 0x${id.toString(16)} on CPU 0: entry ${h8(k0.entry(id) ?? 0)}, state 0x${k0.state(id).toString(16)}: not ${h8(entry)}, dormant`);
+      throw new FirmwareError(`H-CPU1TASKS: ${name}'s task 0x${id.toString(16)} on CPU 0: entry ${h8(k0.entry(id) ?? 0)}, state 0x${k0.state(id).toString(16)}: not ${h8(entry)}, dormant`);
     }
-    // the loop's head movbu (a2),d0 (f0 42) and the receive's head mov DBG_OUT_LINE,a2 (fc de imm32), D
-    const loop = sim.read(runtime(DBG_OUT_LOOP), 2), recv = sim.read(runtime(DBG_OUT_RECV), 6);
-    if (loop[0] !== 0xF0 || loop[1] !== 0x42 || recv[0] !== 0xFC || recv[1] !== 0xDE || i32(recv, 2) >>> 0 !== DBG_OUT_LINE >>> 0) {
-      throw new FirmwareError(`H-DBGOUT: ${h8(DBG_OUT_LOOP)} / ${h8(DBG_OUT_RECV)} are not DBG_OUT's character loop and receive as read`);
-    }
-    const self = this;
-    lab.hook(DBG_OUT_LOOP, (hle, r) => {
-      const a = sim.read(r.a2 >>> 0, 128), z = a.indexOf(0);
-      let text = ''; for (const c of (z < 0 ? a : a.subarray(0, z))) text += String.fromCharCode(c);
-      self.dbg_lines.push([text, lab.lab_time()]);
-      lab.kernel.events.push(['print', 'dbg_out', text, where(runtime(DBG_OUT_LOOP))]);
-      hle.sim.set_registers({ ...r, pc: runtime(DBG_OUT_RECV), fault: 0 });
-    }, 'H-DBGOUT');
     lab.lt.allow.add(entry);
     const r = lab.call(OLY_TA_ST, { d0: id }, null, null, 200000);
-    if ((r.d0 | 0) !== 0) throw new FirmwareError(`H-DBGOUT: OlyTaSt(0x${id.toString(16)}) = ${r.d0 | 0}`);
-    this.s.settle(`H-DBGOUT ${name}`);
-    if ((k0.state(id) & 0xF) !== 4) throw new FirmwareError(`H-DBGOUT: ${name} (0x${id.toString(16)}) is ${k0.state(id)} after its start, not waiting`);
+    if ((r.d0 | 0) !== 0) throw new FirmwareError(`H-CPU1TASKS: OlyTaSt(0x${id.toString(16)}) = ${r.d0 | 0}`);
+    this.s.settle(`H-CPU1TASKS ${name}`);
+    if ((k0.state(id) & 0xF) !== 4) throw new FirmwareError(`H-CPU1TASKS: ${name} (0x${id.toString(16)}) is ${k0.state(id)} after its start, not waiting`);
     this.dbg_out = id;
-    this.note('start', `H-DBGOUT: ${name} 0x${id.toString(16)} through OlyTaSt on CPU 0`);
+    this.note('start', `H-CPU1TASKS: ${name} 0x${id.toString(16)} through OlyTaSt on CPU 0`);
     return id;
   }
   start_task([word, site, entry, name, initSite = null, window = null]) {
@@ -545,17 +534,20 @@ export class Cpu1 {
   idle_step() {
     const cores = this.cores;
     if (!cores.runnable(CORE)) return false;
+    const serve = cpu0_serve(this.lab);
     for (let k = 0; k < IDLE_TURNS; k++) {
       const r = cores.idleTurn(CPU2_QUANTUM, CORE);
-      if (r.kind === 'parked') throw new FirmwareError(`--cpu1 native: ${cores.state(CORE).parked}`);
+      if (r.kind === 'parked') throw new FirmwareError(this.problem());
       if (r.kind === 'halted') return k ? 'again' : false;
       if (!cores.runnable(CORE)) { this.idle_runs += 1; return 'again'; }
+      if (serve()) return 'again';                                    // H-CPU0SERVE (cpu2.mjs)
     }
     throw new FirmwareError(`--cpu1 native: core 1 ran ${IDLE_TURNS} turns at one idle point without sleeping (at ${h8(disasm(cores.state(CORE).pc))})`);
   }
   problem() {
     const st = this.cores.state(CORE);
-    return st.parked ? `--cpu1 native: ${st.parked}` : null;
+    const why = this.m.devices.vdec?.refused?.why;                         // the movie decoder's operation (src/dev/vdec.mjs)
+    return st.parked ? `--cpu1 native: ${st.parked}${why ? ` (${why})` : ''}` : null;
   }
   status() {
     const st = this.cores.state(CORE), e = this.lab.sim.m.devices.intc.secOf(CORE);

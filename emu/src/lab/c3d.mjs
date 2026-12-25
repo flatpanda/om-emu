@@ -13,6 +13,61 @@
 // Creator session of flatpanda/om-emu#17). The stand-in is set up on every body with a C3D queue; that another
 // body's commands 5..7 mean the same is I. The wheel's colours and geometry are the lab's own, not the firmware's
 // OpenVG drawing (I: close to the camera's screen by eye, not by pixel).
+//
+// S-C3DREQ: the same queue on the older boards (VSC kinds 2 and 3), whose requests S-MODACK answers with nothing drawn,
+// in one of two forms, by the build's C3D task (docs/hle-gaps/4.2.md 4.2.17). Five commands a kind, 5 kind + 0 START,
+// + 1 UPDATE, + 2 END, + 3 UPDATE_POST, + 4 none: the task's jump table (E125 0x50c8d211, to command 28; E130
+// 0x50ba12cd, to 48) or its compares (E118 0x50ae7990, to 8), D; X: E125's ART selection sends 25, 26 and 27, E118's
+// Color Creator 5, 6 and 7. Where the table goes to 48 the commands from 45 are START .. for any kind, the kind in the
+// request as on the OM-1, whose first word points at {kind u8, .., the parameter's address at +4} (E130 0x50ba1781, D;
+// X: 5 ART, 7 SCN, 8 the ADV and Movie selections). A kind-2 board without the table has the OM-1's commands, 0 START, 1
+// UPDATE and 2 END, by the task's compares (E134 0x50ca0e9b, E140 0x50c312bf, E142 0x50c33153, E145 0x50b6c97b, D) and by
+// what the GUI sends (E140, E144, X; E139's, E144's and E148's task was not found by either form). The kinds are the
+// firmware's own list of draw kinds (C3D_KINDS; D: c3d_debug.c's two name tables; E140, E142, E145, E133, E134 and E137
+// hold its names, D), but for E142's ninth, PROFILE_SELECT.
+// A START's parameter begins with the addresses of two buffers, one after the other, the first of them the plane the GUI
+// shows (X: ART and SCN on E125, E130, E140 and E144, the ADV and Movie selections on E130 and E140; E143's kinds 5 and
+// 9 the same). The still pipe uses the same memory, and after a picture it held that picture's bytes (X, E125, E140 and
+// E144). The stand-in clears both at a START, as the drawing it replaces begins (D on the OM-1's board, I here).
+// The OM-1's board (VSC kind 1: E143, E146, E147) runs the module's task itself, src/lab/c3dtask.mjs; this file gives it
+// the names of the draw kinds.
+import { BOARD } from '../fw/board.mjs';
+
+export const C3D_KINDS = ['PART_COLOR', 'COLOR_CREATOR', 'COLOR_CREATOR2', 'MONOCHROME_CREATOR', 'SHADING_CONTROL',
+  'ART_FILTER', 'TOUGH_GEAR', 'SCN_TOP', 'SELECT_SHOOTING', 'LIVE_GND', 'PROFILE_SELECT'];
+const BUFFER_MOST = 4 << 20;                 // (the largest plane seen is 900 x 600 of 4 bytes)
+const START = 0, PER_KIND = 5, BY_REQUEST = 45, COLOR_CREATOR = 1;
+
+// The last command of the C3D task's jump table in a run-time image at base (28 or 48, see the head), or null where the
+// task has none: `cmp N,d0; bls; jmp; asl2 d0; mov TABLE,a0; mov (d0,a0),a0; jmp (a0)` with every fifth entry, the
+// command no kind has, the same target. Refuses on two places
+export function c3dTableEnd(image, base) {
+  const dv = new DataView(image.buffer, image.byteOffset, image.byteLength), found = [];
+  const is = (o, ...b) => b.every((x, k) => x === null || image[o + k] === x);
+  for (let i = image.indexOf(0xDC); i >= 0 && i + 10 <= image.length; i = image.indexOf(0xDC, i + 1)) {
+    if (i < 9 || !is(i - 9, 0xA0, null, 0xC7, 0x05, 0xCC, null, null, 0x54, 0xFC)) continue;
+    if (!is(i + 5, 0xF3, 0x80, 0xF0, 0xF4)) continue;
+    const n = image[i - 8], t = dv.getUint32(i + 1, true) - base;
+    if (n < 2 * PER_KIND || n % PER_KIND !== 3 || t < 0 || t + 4 * (n + 1) > image.length) continue;
+    const entry = (k) => dv.getUint32(t + 4 * k, true), none = entry(4);
+    let same = true;
+    for (let k = 0; k <= n; k++) if ((entry(k) === none) !== (k % PER_KIND === 4)) same = false;
+    if (same) found.push(n);
+  }
+  if (found.length > 1) throw new Error(`C3D: ${found.length} jump tables of five commands a kind in the image`);
+  return found[0] ?? null;
+}
+
+// S-C3DREQ: the two buffers a START's parameter names, cleared. Returns how many of their bytes were not 0, or null where
+// the parameter does not begin with two buffers in a row: then nothing is written
+export function clearStart(sim, param) {
+  const [front, back] = param ? [0, 4].map((o) => sim.u32(param + o) >>> 0) : [0, 0];
+  if (!front || back <= front || back - front > BUFFER_MOST) return null;
+  let held = 0;
+  for (const x of sim.read(front, 2 * (back - front))) if (x) held++;
+  if (held) sim.write(front, new Uint8Array(2 * (back - front)));
+  return held;
+}
 
 const W = 256, H = 256, CX = 128, CY = 128;
 const R_IN = 60, R_OUT = 112;
@@ -96,12 +151,37 @@ export function renderColorCreatorWheel(hue, sat) {
 }
 
 export class C3dStandIn {
-  constructor(sim) {
+  // image, base: the run-time image and its address, read at the first request on a kind-2 VSC's board
+  constructor(sim, image = null, base = 0) {
     this.sim = sim;
+    this.image = image; this.base = base;
+    this.tableEnd = undefined;
     this.buf = 0;
     this.backBuf = 0;
     this.draws = 0;
     this.last = null;
+    this.undrawn = [];               // S-C3DREQ: the kinds started, by name, each once
+    this.held = null;                // and the bytes the last one's buffers held (clearStart)
+  }
+
+  // S-C3DREQ: a request's draw kind by name where it is a START the lab does not draw, else null
+  started(cmd, a0) {
+    if (!a0) return null;
+    let kind = null;
+    if (BOARD.vsc.kind === 2 && this.tableEnd === undefined) this.tableEnd = this.image ? c3dTableEnd(this.image, this.base) : null;
+    let param = a0 >>> 0;
+    const perKind = BOARD.vsc.kind === 3 || (BOARD.vsc.kind === 2 && this.tableEnd !== null);
+    if (perKind && cmd < BY_REQUEST) {
+      if (cmd % PER_KIND !== START || cmd === PER_KIND * COLOR_CREATOR) return null;   // (S-C3D draws that one)
+      kind = cmd / PER_KIND;
+    } else if (cmd === (perKind ? BY_REQUEST : START)) {
+      const request = this.sim.u32(a0 >>> 0) >>> 0;
+      kind = this.sim.read(request, 1)[0]; param = this.sim.u32(request + 4) >>> 0;
+    } else return null;
+    this.held = clearStart(this.sim, param);
+    const name = (kind === 9 ? 'PROFILE_SELECT' : C3D_KINDS[kind]) ?? `kind ${kind}`;
+    if (!this.undrawn.includes(name)) this.undrawn.push(name);
+    return name;
   }
 
   // Handle a synchronous send to the C3D module queue (cmd 5 = start, cmd 6 = update, cmd 7 = end).

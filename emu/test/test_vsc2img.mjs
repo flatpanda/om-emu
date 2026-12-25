@@ -4,9 +4,12 @@
 // enabled) and IMG2 (plane 1) at 16 x 8 near the area's corner, composited by compose2:
 //   format 3 with per-pixel alpha (bit 12): an opaque pixel drawn through the firmware's BT.601 (R, G, B each), alpha 0
 //     not drawn, alpha 128 blended over the background; without bit 12 every pixel opaque, its alpha byte ignored
-//   the refusals: format 0 with the alpha bit (FMT_UNMODELLED), a scaled plane in format 3 (RSZ_UNMODELLED), a level
-//     other than 0 and 0x100 (PLANC_UNOBSERVED), each skipping the plane; a level 0 not drawn (PLANC_ZERO noted); a
-//     window off the area (WINDOW); an unwritten control word (UNWRITTEN)
+//   format 3 scaled (the EVF's ART and SCN selection, RSZ1 0x11): with alpha 0 throughout not drawn and not refused, on
+//     IMG2 and IMG3; refused (RSZ_UNMODELLED) with one pixel of alpha 1 at the first or the last source pixel the
+//     steps reach, without the per-pixel alpha bit, and with a word beside the four; one past the reach is not read
+//   the refusals: format 0 with the alpha bit (FMT_UNMODELLED), a level other than 0 and 0x100 (PLANC_UNOBSERVED), each
+//     skipping the plane; a level 0 not drawn (PLANC_ZERO noted); a window off the area (WINDOW); an unwritten control
+//     word (UNWRITTEN)
 //   format 0 (YC422, the live view) on IMG1: 1:1, and 32 x 16 onto 16 x 8 with the steps the firmware's setters give,
 //     against a two-tap reference of the test's own; refused with bursts that do not cover the row (DMABN_SHORT), a
 //     start position or a start off the 64-byte boundary (SPOS_UNMODELLED), a scaler bit or word beside the four
@@ -47,7 +50,7 @@ async function child() {
   const mix = (s, d, a) => [16, 8, 0].reduce((x, sh) => x | ((((s >>> sh & 0xFF) * a + (d >>> sh & 0xFF) * (255 - a) + 127) / 255) | 0) << sh, 0);
   // a TFT open as E137's leaves channel 0 (X, the lab's E137 runs; the GUI's words), IMG2 enabled with ctl, its window
   // at (ox + 10, oy + 6); the buffer's pixels [a, b, g, r] (row 0 holds the cases, the rest opaque blue)
-  const run = (ctl, { rsz = 0, at = [10, 6], writeCtl = true } = {}) => {
+  const run = (ctl, { rsz = 0, at = [10, 6], writeCtl = true, regs = {}, pixels = null } = {}) => {
     const m = createMachine({ rom: new Uint8Array(0x1000) }), v = m.devices.vsc, ch = v.ch[0], mf = v.mFlags(0);
     // the latched bank as a frame boundary leaves it (the register file's tables are read from the firmware image, so
     // the words go straight into the latched copy with their written flags)
@@ -59,11 +62,12 @@ async function child() {
     const px = new Uint8Array(STRIDE * PH);
     for (let j = 0; j < PH; j++) for (let i = 0; i < PW; i++) px.set([255, 255, 0, 0], j * STRIDE + 4 * i);
     px.set([255, 0, 0, 255], 0); px.set([0, 0, 255, 0], 4); px.set([128, 0, 255, 0], 8); px.set([255, 0, 255, 0], 12);
-    m.dbgWrite(BUF, px);
+    m.dbgWrite(BUF, pixels ?? px);
     reg(0x030, 0x10); reg(0x03C, BUF); reg(0x054, STRIDE / 64);
     reg(0x0B0, xs << 16 | PW); reg(0x0B4, ys << 16 | ys); reg(0x0B8, PH);
     if (writeCtl) reg(0x198, ctl);
     if (rsz) reg(0x118, rsz);
+    for (const [off, value] of Object.entries(regs)) reg(+off, value);
     const e0 = v.dget(V.D.ERR_TOTAL), n0 = v.dget(V.D.NOTE_TOTAL);
     const status = compose2(v, 0), h = (i) => v.dget(V.D.HDR + 4 * i), w = h(1), ox = h(8), oy = h(9);
     const n = v.dget(V.D.ERR_TOTAL), errors = [];
@@ -90,7 +94,31 @@ async function child() {
   const refused = (what, r, code, off) => ok(r.skipped === 1 << 1 && !r.drawn && r.errors.some((e) => e.code === code && e.off === off) && r.pix(0) === BG,
     `${what}: skipped ${hex(r.skipped)} drawn ${hex(r.drawn)} ${JSON.stringify(r.errors)} ${hex(r.pix(0))}`);
   refused('format 0 with the alpha bit', run(0x001100), V.E.FMT_UNMODELLED, 0x198);
-  refused('a scaled plane', run(0x301100, { rsz: 0x11 }), V.E.RSZ_UNMODELLED, 0x118);
+  refused('a scaled plane', run(0x301100, { rsz: 0x11, regs: { 0x11C: 0x800, 0x124: 0x800 } }), V.E.RSZ_UNMODELLED, 0x118);
+  // half the steps: 16 x 8 of the output reach the source's columns 0..8 and rows 0..4 (the second tap's included)
+  {
+    const HALF = { 0x118: 0x11, 0x11C: 0x800, 0x124: 0x800 }, clear = (...dots) => {
+      const b = new Uint8Array(STRIDE * PH);                          // colour under alpha 0, as the GPU leaves it
+      for (let k = 0; k < b.length; k += 4) b.set([0, 9, 99, 199], k);
+      for (const [x, y] of dots) b[y * STRIDE + 4 * x] = 1;
+      return b;
+    };
+    const none = (what, r) => ok(r.status === 0 && !r.drawn && !r.skipped && !r.errors.length && r.pix(0) === BG && r.pix(15, 7) === BG,
+      `${what}: skipped ${hex(r.skipped)} drawn ${hex(r.drawn)} ${JSON.stringify(r.errors)} ${hex(r.pix(0))}`);
+    none('scaled, transparent', run(0x301100, { regs: HALF, pixels: clear() }));
+    none('scaled, a dot past the reach', run(0x301100, { regs: HALF, pixels: clear([9, 0], [0, 5]) }));
+    refused('scaled, a dot at the first pixel', run(0x301100, { regs: HALF, pixels: clear([0, 0]) }), V.E.RSZ_UNMODELLED, 0x118);
+    refused('scaled, a dot at the last pixel', run(0x301100, { regs: HALF, pixels: clear([8, 4]) }), V.E.RSZ_UNMODELLED, 0x118);
+    refused('scaled without the alpha bit', run(0x300100, { regs: HALF, pixels: clear() }), V.E.RSZ_UNMODELLED, 0x118);
+    refused('scaled with RSZ3 set', run(0x301100, { regs: { ...HALF, 0x120: 1 }, pixels: clear() }), V.E.RSZ_UNMODELLED, 0x120);
+    refused('scaled, a step unwritten', run(0x301100, { regs: { 0x118: 0x11, 0x11C: 0x800 }, pixels: clear() }), V.E.UNWRITTEN, 0x124);
+    // IMG3's words (SCN's selection): IMG2 off
+    const IMG3 = (pixels) => run(0x301100, { pixels, regs: { 0x030: 8, 0x040: BUF, 0x058: STRIDE / 64, 0x0BC: 0x28 << 16 | PW, 0x0C0: 0x0E000E, 0x0C4: PH,
+      0x19C: 0x301100, 0x130: 0x11, 0x134: 0x800, 0x13C: 0x800 } });
+    none('IMG3 scaled, transparent', IMG3(clear()));
+    const r = IMG3(clear([8, 4]));
+    ok(r.skipped === 1 << 2 && r.errors.some((e) => e.code === V.E.RSZ_UNMODELLED && e.off === 0x130), `IMG3 scaled, a dot: skipped ${hex(r.skipped)} ${JSON.stringify(r.errors)}`);
+  }
   refused('level 0xcc', run(0x3011CC), V.E.PLANC_UNOBSERVED, 0x198);
   refused('level 0x1ff', run(0x3011FF), V.E.PLANC_UNOBSERVED, 0x198);
   refused('a window off the area', run(0x301100, { at: [710, 6] }), V.E.WINDOW, 0x0B0);

@@ -42,7 +42,7 @@
 //   monitorPosScpSwitch the TFT's Super Control Panel through LV to the EVF and back (issue 14's third report;
 //                      docs/hle-gaps/4.7.md 4.7.48): from the dial's C1 (MODE_LV_STATE 0 from C1's bank) and from |o|
 //                      at P, getOutputDisplay LEGACY_SCP, the switches pass with the gesture mask 0x1f1 taken as the
-//                      SCP's (the switch record's tp_mask_scp). Control: |o|'s own change to the SCP, no switch, leaves
+//                      SCP's (the switch record's tp_mask_screen). Control: |o|'s own change to the SCP, no switch, leaves
 //                      0x1f1 and its change back 0x11f1 (the firmware's masks for the two screens)
 //   node emu/test/test_monitorpos.mjs [units|session|reset|lvkey|modedial|scpswitch]
 // The Shooting module's monitor word on each body (play.mjs MONITOR_POSITION through the port: E143 0x6035e87c, E146
@@ -74,19 +74,19 @@ export async function monitorPosUnits() {
     const g = groups.findIndex((x) => x.entries.some((e) => e[2] === code)), e = groups[g]?.entries.find((x) => x[2] === code);
     return e ? (imgs[g][e[0]] >> e[1]) & 1 : null;
   });
-  ok(P.monitorNormalStart() && JSON.stringify(levels) === JSON.stringify(P.MONITOR_NORMAL) && JSON.stringify(P.MONITOR_NORMAL) === '[1,1,0]',
-    `${MODEL}: the idle image's 0x2403, 0x2402, 0x2401: ${JSON.stringify(levels)}`);
-  // control: the old start's levels through the same writer give the selfie triple back
+  ok(P.monitorNormalStart() && JSON.stringify(levels) === '[1,1,0]' && JSON.stringify(P.MONITOR_NORMAL) === '[1,0,1]',
+    `${MODEL}: the idle image's 0x2403, 0x2402, 0x2401: levels ${JSON.stringify(levels)}, states ${JSON.stringify(P.MONITOR_NORMAL)}`);
+  // control: the old start's states through the same writer give the selfie triple's levels back
   const sel = P.idle_images();
-  P.monitor_levels(sel, [0, 1, 0]);
+  P.monitor_states(sel, P.MONITOR_SELFIE);
   const selLevels = P.MONITOR_CODES.map((code) => {
     const g = groups.findIndex((x) => x.entries.some((e) => e[2] === code)), e = groups[g].entries.find((x) => x[2] === code);
     return (sel[g][e[0]] >> e[1]) & 1;
   });
-  ok(JSON.stringify(selLevels) === '[0,1,0]', `${MODEL}: control: monitor_levels(0, 1, 0) gives ${JSON.stringify(selLevels)}`);
+  ok(JSON.stringify(selLevels) === '[0,1,0]', `${MODEL}: control: the selfie states give the levels ${JSON.stringify(selLevels)}`);
   const { settingNames } = await import('../host/setnames.mjs');
-  const name = settingNames(MODEL).name(P.MODE_LV_STATE);
-  ok(P.MODE_LV_STATE === 452 && name === 'MODE_LV_STATE', `${MODEL}: the body's setting ${P.MODE_LV_STATE} is ${name}`);
+  const lv = P.lv_state_setting(image), name = settingNames(MODEL).name(lv);
+  ok(lv === 452 && name === 'MODE_LV_STATE', `${MODEL}: the body's setting ${lv} is ${name}`);
   // the multi-selector (4.7.33): the code entry's own branches, H-JSINJECT's rows, `cmp 0x1235,d1` (fa c9 35 12) in
   // the whole image
   const codes = [...P.uiin_inject_codes(image)].sort((a, b) => a - b), js = P.CONTROLS.filter((c) => c.kind === 'inject' && !c.bodyinject);   // the nine (vjs_ok: test_keyidle.mjs)
@@ -434,7 +434,7 @@ async function scpRun(tokens, reads) {
         const res = pl.pop_result(seq);
         if (res?.error) throw new Error(`${MODEL} ${token}: ${res.error}`);
         const sw = JSON.stringify(res ?? {});
-        if (sw.includes('tp_mask_scp')) notes.push('scp');
+        if (sw.includes('tp_mask_screen')) notes.push('scp');
         if (sw.includes('tp_mask_race')) notes.push('race');
       }
     };

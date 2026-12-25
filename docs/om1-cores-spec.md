@@ -82,7 +82,7 @@ On mismatch each goes to `0x50017b86`, whose first instruction is `break`. Then 
 
 ### 3.4 Per-core local RAM window at `0x50000000` (D, role I)
 
-CPU 0 fills `0xa1a91000` from offset `0x1a6ffe0` (at `0x500001dc`); every core then copies 4 KiB `0xa1a91000 -> 0x50002000` (CPU 0 at `0x500001fe`). A CALL target T = `0x3ffe1xxx` in disasm notation runs at run-time T + 0x10021020 and its code is at disasm T + 0x11a8f000: `0x3ffe18ea` = memcpy (130 call sites), `0x3ffe134d` = `mov (0x98e000e8),d0; retf` (1 site; reads the SCPU block, "clock" is I). I that the window is per core: CPUs 1..3 use the same early sp `0x500027fc` concurrently and all copy to the same `0x50002000`. I that it holds code which must not touch DRAM (standby or DRAM change): window entry `0x51a6ffe0` posts commands to CPUs 1..3 at `0x97f000c0..c8`, waits for acks at `0x97f000d8..e0`, kicks them via `+0x810` for command 0x20002, and PWR_STANDBY (`0x9d`, queue QPWRSTANDBY) has its stack at `0x50000080..0x50000880` and calls window code `0x3ffe10cd`. The window size, and whether the CPU 1..3 early stack (top `0x500027fc`) overwrites live window bytes `0x7e0..0x7fc`, are ?.
+CPU 0 fills `0xa1a91000` from offset `0x1a6ffe0` (at `0x500001dc`); every core then copies 4 KiB `0xa1a91000 -> 0x50002000` (CPU 0 at `0x500001fe`). A CALL target T = `0x3ffe1xxx` in disasm notation runs at run-time T + 0x10021020 and its code is at disasm T + 0x11a8f000: `0x3ffe18ea` = memcpy (130 call sites), `0x3ffe134d` = `mov (0x98e000e8),d0; retf` (1 site; reads the SCPU block, "clock" is I). I that the window is per core: CPUs 1..3 use the same early sp `0x500027fc` concurrently and all copy to the same `0x50002000`. I that it holds code which must not touch DRAM (standby or DRAM change): window entry `0x51a6ffe0` posts commands to CPUs 1..3 at `0x97f000c0..c8`, waits for acks at `0x97f000d8..e0`, kicks them via `+0x810` for command 0x20002, and PWR_STANDBY (`0x9d`, queue QPWRSTANDBY) has its stack at `0x50000080..0x50000880` and calls window code `0x3ffe10cd`. The window size, and whether the CPU 1..3 early stack (top `0x500027fc`) overwrites live window bytes `0x7e0..0x7fc`, are ?. E147 links static variables of the camera application into this window, `0x50003000..0x50003bbb` (D; `emu/FIDELITY-NOTES.md` 3.2); E143 and E146 have them in DRAM.
 
 ### 3.5 Init tasks and boot handshakes (D)
 
@@ -219,7 +219,7 @@ K-CFLUSH `0x5004e68a` clears bit 1 of the own `(0x8070)`, waits while bit 3 is s
 
 ## 7. What the emulator models today
 
-The lab runs one MN10300 core as CPU 0 (`(0x8050)` written 0). Per kernel spec 5.1 and intc/timer spec sections 2 and 5:
+Without native second cores the lab runs one MN10300 core as CPU 0 (`(0x8050)` written 0). Per kernel spec 5.1 and intc/timer spec sections 2 and 5:
 
 | Label | What it does | What the real firmware does instead |
 |---|---|---|
@@ -227,10 +227,10 @@ The lab runs one MN10300 core as CPU 0 (`(0x8050)` written 0). Per kernel spec 5
 | K-BOOTSYNC | skips `0x50015a61` | the 3-2-1-0-1-2-3 kick/wait ring (3.3) |
 | K-IPI | skips `0x50012651`, replays its three clears | clears plus a CALL of the `retf` stub kcb[304] (section 8, item 1) |
 | no kernel start | `0x500119ab` not run | the `(u16)0x97f00000` = 0xf barrier, then dispatch |
-| H-IPIINIT, A-IPI | `0x5002ce4d` runs natively; `+0x808` pending bits OR / read, `+0x80c` clears; bank 0 drives IRQ 324, banks 1..3 drive nothing and are logged | four handlers on four cores |
+| H-IPIINIT, A-IPI | `0x5002ce4d` runs natively; `+0x808` pending bits OR / read, `+0x80c` clears; bank 0 drives IRQ 324, banks 1..3 drive it for their own native core (nothing without one) and are logged | four handlers on four cores |
 | S-CPU2 | serves the GUI's one allow-listed post (`0x50aa9d4e`, return `0x50aa9d55`) as task `0x200e` command 3 and posts the reply to ring [0][2] | AUD_LEVEL_MONITOR on CPU 2 with live level data; its swap path `0x50aaad0e` |
 | K-CFLUSH | returns at once | the handshake in 6.3 |
-| `--cpu2 native` (2026-11-09, off by default) | a second MN103 core runs CPU 2 from its entry `0x50008f01` to its idle loop's halt `0x50038b09`, then beside CPU 0 (own registers, `0x0000` page and local RAM at `0x50000000`; bank 2 presents to it; turns of 2,000 instructions); stand-ins H-CPU2RELEASE, H-CPU2CACHE, H-CPU2UART, K-BOOTSYNC2, K-STARTBITS; S-CPU2 lifted, AUD_LEVEL_MONITOR native (hle-gaps/4.6.md 4.6.1). Round 2 (4.6.2): CPU 0's CPUCONN_CPU0 / CPUCALL_CPU0 native (H-CPUCONN0), USTART_L2 stood in (H-CPU2LOADER), WB_MOV, MVR_MAIN, SDET and OSD_DRAW_CPU2 started through OlyTaSt (H-CPU2TASKS), the histogram drawn by OSD_DRAW_CPU2 under camapp 3 | CPUs 1 and 3, CPU 0's reset head, boot ring and kernel start, the overlay loader (the flash DMA `0x98d00200`), the boot stages' other steps before the CPU 2 starts |
+| `--cpu2 native` (2026-11-09, off by default) | a second MN103 core runs CPU 2 from its entry `0x50008f01` to its idle loop's halt `0x50038b09`, then beside CPU 0 (own registers, `0x0000` page and local RAM at `0x50000000`; bank 2 presents to it; turns of 2,000 instructions); stand-ins H-CPU2RELEASE, H-CPU2CACHE, A-UARTFREE, K-BOOTSYNC2, K-STARTBITS; S-CPU2 lifted, AUD_LEVEL_MONITOR native (hle-gaps/4.6.md 4.6.1). Round 2 (4.6.2): CPU 0's CPUCONN_CPU0 / CPUCALL_CPU0 native (H-CPUCONN0), USTART_L2 stood in (H-CPU2LOADER), WB_MOV, MVR_MAIN, SDET and OSD_DRAW_CPU2 started through OlyTaSt (H-CPU2TASKS), the histogram drawn by OSD_DRAW_CPU2 under camapp 3 | CPUs 1 and 3, CPU 0's reset head, boot ring and kernel start, the overlay loader (the flash DMA `0x98d00200`), the boot stages' other steps before the CPU 2 starts |
 
 All overlay segments are present in the lab image, so CPU 2's loader role is not needed there (I).
 
@@ -245,9 +245,9 @@ What modelling each other core would take (I unless marked):
 
 1. Kernel spec 5.1, the K-IPI stand-in: `0x50012651` CALLs kcb[304], which is a `retf` stub on all four CPUs (`de 00 00` at `0x60085d99`/`db7`/`dd5`/`df3`). `0x5000f195` is kcb[316] (run-time `0x600301b5`), the kick used by the boot barrier and the cross-CPU ready request; it is not reached from K-IPI (D).
 2. Kernel spec 5.1 K-BOOTSYNC "through `0x8900+`": the kick is a write to the neighbour's INTC bank `+0x810`; the wait polls the own GxICR `0x8958` (D, 3.3).
-3. Task `0x200e` is named AUD_LEVEL_MONITOR in the name table (CPU 2 task 14); its reply sets CPU 0 flag 186 LEVEL_MONITOR_UPDATE, and CPU 0 semaphore 86 is AUD_LEVELMONITOR (D). "Audio sequencer" (intc spec, ROADMAP) describes its aud_seq code strings, not its name.
+3. Task `0x200e` is named AUD_LEVEL_MONITOR in the name table (CPU 2 task 14); its reply sets CPU 0 flag 186 LEVEL_MONITOR_UPDATE, and CPU 0 semaphore 86 is AUD_LEVELMONITOR (D). "Audio sequencer" (intc spec) describes its aud_seq code strings, not its name.
 4. K-CRT-134D (settings spec): `0x3ffe134d` is `mov (0x98e000e8),d0; retf` at window code `0x51a7034d` (D).
-5. ROADMAP "which core runs the GUI": CPU 0 (I, strong): the GUI creator is in CA_MAIN's code, CA_MAIN, the draw flag 0x79 OSD_CONTROL, DISPLAY, UI_IN and TOUCHPANEL are CPU 0 objects (D), and `scOsIsTaskContextCPU0` `0x50b020c2` exists in the GUI SDK (D, 2 callers). `OSDDRAW_CPU2` is a CPU 2 object fed by the GUI, not a sign the GUI runs on CPU 2.
+5. Which core runs the GUI: CPU 0 (I, strong): the GUI creator is in CA_MAIN's code, CA_MAIN, the draw flag 0x79 OSD_CONTROL, DISPLAY, UI_IN and TOUCHPANEL are CPU 0 objects (D), and `scOsIsTaskContextCPU0` `0x50b020c2` exists in the GUI SDK (D, 2 callers). `OSDDRAW_CPU2` is a CPU 2 object fed by the GUI, not a sign the GUI runs on CPU 2.
 
 ## 9. Open questions, ranked
 

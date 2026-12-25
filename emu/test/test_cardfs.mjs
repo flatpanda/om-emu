@@ -10,7 +10,7 @@
 //                   empty file; refused: a name FAT32's 8.3 or exFAT's rules do not take (on FAT32 one that only Unicode's
 //                   upper-casing makes 8.3, by put and rm, and not found by the reader), a path through a file, a
 //                   missing file, a directory, a blank card, a FAT16 volume and a full card (the volume unchanged:
-//                   each operation is all or nothing); a card's sector store written directly (zero sectors not
+//                   each operation is all or nothing), a damaged size or first cluster of an entry; a card's sector store written directly (zero sectors not
 //                   kept, the card marked dirty so a closing session saves it) and the session hook (withCardFiles:
 //                   once, at the first open; a blank card refused). Negative controls: on the written volume a cleared
 //                   FAT entry, a cross-linked chain, a lost cluster, FSInfo's free count off by one, a FAT copy
@@ -36,7 +36,9 @@
 //                   and on the card it saved; its refusals before the server starts)
 //   node emu/test/test_cardfs.mjs [--session]
 import { SdCard, SECTOR, cardImage, cardFromImage, cardSectors } from '../src/lab/sdcard.mjs';
-import { openCardFs, cardDevice, cardPut, withCardFiles, fatStamp, shortName, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
+import { openCardFs, cardDevice, cardPut, cardFile, withCardFiles, fatStamp, shortName, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
+import { Storage } from '../src/lab/storage.mjs';
+import { FirmwareError } from '../src/lab/hle.mjs';
 import { FatVolume } from '../refs/fat.mjs';
 import { ExfatVolume } from '../refs/exfat.mjs';
 import { openVolume } from '../refs/volume.mjs';
@@ -46,6 +48,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+const ascii = (b, text) => Buffer.from(b.buffer, b.byteOffset, b.length).indexOf(text);
 const throwsLike = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message); } };
 const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => v === b[i]);
 const bytes = (n, k = 1) => Uint8Array.from({ length: n }, (_, i) => (i * 7 + k * 13 + (i >> 9)) & 255);
@@ -156,6 +159,7 @@ function exfatUnits(ok) {
   w.put(`OM3MOD/Sub Dir/${name}`, b);
   v = vol();
   const e2 = v.find(`om3mod/SUB DIR/${name.toUpperCase()}`);
+  ok(v.find(`OM3MOD\\Sub Dir\\${name}`)?.cluster === e2?.cluster && e2, 'found by a path with \'\\\' on exFAT too');
   ok(e2 && e2.name === name && same(v.data(e2), b) && v.find('OM3MOD').dir && v.find('OM3MOD').size === SECTOR && v.check().length === 0 && v.chain(4).length === 2,
     `a new path's directories (the root grown to ${v.chain(4).length} clusters), the name as given, found up-cased: ${e2?.name}; consistent: ${v.check()}`);
   // a contiguous directory grown: DCIM (NoFatChain, one cluster) chained, its lengths and set checksum updated
@@ -197,15 +201,83 @@ function exfatUnits(ok) {
   ok(throwsLike(() => new ExfatVolume(z.read, z.start).list(), /set checksum/), 'a changed byte in a written set: its set checksum refused by the reader');
 }
 
+// A damaged entry: a size no volume holds (64 bits on exFAT, contiguous or chained; 4 GiB - 1 on FAT32) and a first
+// cluster outside the volume are refused by name in get and head, before any memory is asked for by them
+function damageUnits(ok) {
+  const put64 = (d, o, v) => { for (let k = 0; k < 8; k++) d[o + k] = Math.floor(v / 2 ** (8 * k)) % 256; };
+  const refused = (fn) => { try { fn(); return 'nothing'; } catch (e) { return `${e.constructor.name}: ${e.message}`; } }, named = (l) => l.every((m) => /^CardFsError: /.test(m));
+  const x = buildExfat(), w = openCardFs(diskDevice(x));
+  w.put('LOOKS.BIN', bytes(700));
+  let at = -1;
+  for (let o = x.cl(4); o < x.cl(5) && at < 0; o += 32) if (x.disk[o] === 0x85 && x.disk[o + 64] === 0xc1 && x.disk[o + 66] === 0x4c) at = o + 32;
+  const kept = x.disk.slice(), got = [];
+  for (const contiguous of [true, false]) {
+    x.disk.set(kept);
+    if (contiguous) x.disk[at + 1] |= 2;
+    put64(x.disk, at + 24, 2 ** 60);
+    got.push(refused(() => openCardFs(diskDevice(x)).get('LOOKS.BIN')));
+  }
+  x.disk.set(kept); x.disk[at + 23] = 0x7f;
+  got.push(refused(() => openCardFs(diskDevice(x)).get('LOOKS.BIN')), refused(() => openCardFs(diskDevice(x)).head('LOOKS.BIN')));
+  // the up-case table's own size
+  x.disk.set(kept);
+  for (let o = x.cl(4); o < x.cl(5); o += 32) if (x.disk[o] === 0x82) put64(x.disk, o + 24, 2 ** 60);
+  got.push(refused(() => openCardFs(diskDevice(x))));
+  ok(at > 0 && named(got), `exFAT, a size of 2^60 contiguous and chained, a first cluster outside, the up-case table's size: ${JSON.stringify(got)}`);
+  const f = buildFat32(), fw = openCardFs(diskDevice(f)), fat = [];
+  fw.put('LOOKS.BIN', bytes(700));
+  const e = Buffer.from(f.disk.buffer, f.disk.byteOffset, f.disk.length).indexOf('LOOKS   BIN'), was = f.disk.slice(e, e + 32);
+  f.disk.fill(255, e + 28, e + 32);
+  fat.push(refused(() => openCardFs(diskDevice(f)).get('LOOKS.BIN')));
+  f.disk.set(was, e); f.disk[e + 21] = 0x0f;
+  fat.push(refused(() => openCardFs(diskDevice(f)).get('LOOKS.BIN')), refused(() => openCardFs(diskDevice(f)).head('LOOKS.BIN')));
+  ok(e > 0 && named(fat), `FAT32, a size of 4 GiB - 1 and a first cluster outside: ${JSON.stringify(fat)}`);
+}
+
+// head: a file's first sector, read without a write, on FAT32 and on an exFAT volume a session has mounted (VolumeDirty
+// set, which every writing open refuses); and what the lab reads by it, the count in the album manager's file
+// (src/lab/storage.mjs albums, docs/hle-gaps/4.8.md 4.8.52)
+function headUnits(ok) {
+  for (const [name, build] of [['FAT32', buildFat32], ['exFAT', buildExfat]]) {
+    const x = build(), dev = diskDevice(x), w = openCardFs(dev), file = bytes(1300, 5);
+    w.put('ALBM/ALBUM.BIN', file); w.put('EMPTY.BIN', new Uint8Array(0));
+    if (name === 'exFAT') x.disk[x.sec(0) + 106] |= 2;
+    const snap = x.disk.slice(), r = openCardFs(dev, { read: true }), h = r.head('albm/album.bin');
+    ok(h?.size === 1300 && same(h.bytes, file.slice(0, SECTOR)), `${name}: a file's head: ${h?.size} bytes, ${h?.bytes.length} read`);
+    ok(r.head('EMPTY.BIN')?.bytes.length === 0 && r.head('ALBM/NONE.BIN') === null && r.head('NONE/ALBUM.BIN') === null && r.head('ALBM') === null && r.head('ALBM/ALBUM.BIN/X') === null,
+      `${name}: an empty file's head is empty; no file, no directory, a directory and a path through a file give null`);
+    ok(same(x.disk, snap), `${name}: reading writes nothing`);
+    if (name === 'exFAT') ok(throwsLike(() => openCardFs(dev), /marked dirty/) && throwsLike(() => r.put('X.BIN', file), /marked dirty/), 'exFAT: a dirty volume is still refused to a writer, one opened for reading too');
+  }
+  const f = buildFat32(), card = new SdCard();
+  const albums = (c, d = null) => Storage.prototype.albums.call({ card: c, second: { card: d } });
+  ok(albums(card) === 0, 'a blank card has no album');
+  for (let i = 0; i < f.disk.length / SECTOR; i++) { const s = f.disk.slice(i * SECTOR, (i + 1) * SECTOR); if (s.some((v) => v)) card.data.set(i, s); }
+  ok(albums(card) === 0, 'a card without the album file has no album');
+  cardPut(card, [{ path: 'ALBM/ALBUM.BIN', bytes: Uint8Array.of(0x30, 0x30, 0x30, 0x31, 0, 0, 0) }]);
+  ok(albums(card) === 0, 'an album file of no album');
+  cardPut(card, [{ path: 'ALBM/ALBUM.BIN', bytes: Uint8Array.of(0x30, 0x30, 0x30, 0x31, 0, 3, 9) }]);
+  const three = `${albums(card)}, ${albums(new SdCard(), card)}`;
+  // the file's directory at a cluster outside the volume: an error of the session's by the card's name, no bug's
+  const part = [...card.data.keys()].find((lba) => ascii(card.data.get(lba), 'ALBM       ') >= 0), s = card.data.get(part), o = ascii(s, 'ALBM       '), keep = s.slice();
+  s[o + 21] = 0x0f;
+  const says = [[card], [new SdCard(), card]].map((c) => { try { return albums(...c); } catch (e) { return `${e instanceof FirmwareError} ${e.message}`; } });
+  s.set(keep);
+  ok(says.every((m, k) => new RegExp(`^true S-PLAYSEQ: the short-movie albums' file ALBM/ALBUM\\.BIN of the card in slot ${k + 1} cannot be read: FAT: `).test(m)), `a damaged ALBM directory: ${JSON.stringify(says)}`);
+  ok(three === '3, 3' && albums(card) === 3 && albums(new SdCard(), card) === 3, `an album file of three albums, in either slot: ${albums(card)}`);
+}
+
 export function cardfsUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  for (const [name, fn] of [['FAT32', fatUnits], ['exFAT', exfatUnits]]) {
+  for (const [name, fn] of [['FAT32', fatUnits], ['exFAT', exfatUnits], ['damage', damageUnits], ['head', headUnits]]) {
     try { fn(ok); } catch (e) { bad.push(`${name}: ${e.stack.split('\n').slice(0, 3).join(' ')}`); }
   }
   // the stamp
   ok(JSON.stringify(fatStamp([1980, 1, 1, 0, 0, 0])) === JSON.stringify(FIXED_STAMP) && throwsLike(() => fatStamp([1979, 12, 31, 0, 0, 0]), /1980 to 2107/), 'fatStamp: the FAT epoch is FIXED_STAMP; 1979 refused');
+  const big = buildFat32();
+  ok(throwsLike(() => openCardFs(diskDevice(big)).put('BIG.MOV', { length: 2 ** 32 }), /BIG\.MOV: 4294967296 bytes: a file on FAT32 has at most 4294967295/), 'a file of 4 GiB refused on FAT32, whose entry cannot hold its size');
   // a card: blank refused; its sector store written directly (zero sectors not kept), the card's own counters unchanged
   const blank = new SdCard();
   ok(throwsLike(() => openCardFs(cardDevice(blank)), /blank .*card\.mjs new/) && throwsLike(() => cardPut(blank, [{ path: 'A.TXT', bytes: bytes(5) }]), /blank/), 'a blank card is refused, with the way to format one');
@@ -215,6 +287,19 @@ export function cardfsUnits() {
   const back = cardFromImage(cardImage(card)), cv = openVolume((lba, n) => back.read(lba, n));
   ok(res.length === 2 && same(cv.data(cv.find('OM3MOD/LOOKS.BIN')), bytes(1000)) && cv.find('OM3MOD/DEBUG.TXT')?.size === 5 && cv.check().length === 0 && card.writes === writes && card.take_dirty() && [...card.data.values()].every((s) => s.some((b) => b)),
     'cardPut on a card: read back through its saved image, consistent, its command counters untouched, its dirty flag set (a session saves it), no zero sector stored');
+  // get: a file's bytes over several clusters on both volumes, nothing written; what is no file refused
+  const changed = card.take_dirty();
+  for (const [name, w] of [['FAT32', openCardFs(cardDevice(card))], ['exFAT', openCardFs(diskDevice(buildExfat()))]]) {
+    w.put('GET/LONG.BIN', bytes(200001, 3)); w.put('GET/NONE.BIN', bytes(0));
+    ok(same(w.get('GET/LONG.BIN'), bytes(200001, 3)) && w.get('\\GET\\NONE.BIN').length === 0 && throwsLike(() => w.get('GET/MISSING.BIN'), /no such file/) && throwsLike(() => w.get('GET'), /a directory/),
+      `${name}: get returns a file's bytes, refuses a missing file and a directory`);
+  }
+  card.take_dirty();
+  ok(!changed && same(cardFile(card, 'OM3MOD/LOOKS.BIN'), bytes(1000)) && !card.take_dirty(), 'cardFile: the bytes of a file on a card, the card not changed');
+  const wet = buildExfat(), dev = diskDevice(wet);
+  openCardFs(dev).put('WET.BIN', bytes(700));
+  wet.disk[wet.sec(0) + 106] |= 2;                             // VolumeDirty
+  ok(throwsLike(() => openCardFs(dev), /VolumeDirty/) && same(openCardFs(dev, { read: true }).get('WET.BIN'), bytes(700)), 'an exFAT volume marked dirty: refused to write, taken to read');
   // the session hook: the files at the first open only; a blank card refused at the open
   let opened = 0, got = null;
   const c2 = cardFromImage(cardImage(back)), hook = withCardFiles({ open: () => { opened++; return c2; }, save() {}, file: 'x' }, [{ path: 'HOOK.TXT', bytes: bytes(3) }], { results: (r) => { got = r; } });
@@ -257,6 +342,11 @@ export function cardCliTests() {
     ok(r.status === 0 && /F +5000 {2}1980-01-01 00:00 {2}OM3MOD\/LOOKS\.BIN\n/.test(text(ls)) && /F +5000 {2}2026-11-13 12:34 {2}OM3MOD\/DEBUG\.TXT\n/.test(text(ls)), `ls PATH with the stamps: ${text(ls)}`);
     r = cardTool('mkdir', file, 'A/B');
     ok(r.status === 0 && /made A, A\/B/.test(text(r)) && cardTool('ls', file, '--recursive').stdout.toString().includes('A/B\n'), `mkdir and ls --recursive: ${text(r)}`);
+    // DOS/PATH with '\\' and with a separator at its end, and the root by '/', in ls and get as in put
+    const byBack = cardTool('get', file, 'OM3MOD\\LOOKS.BIN', '-'), dirs = ['OM3MOD', 'OM3MOD\\', '/om3mod/'].map((p) => text(cardTool('ls', file, p)).toUpperCase());
+    ok(byBack.status === 0 && same(new Uint8Array(byBack.stdout), bytes(5000)) && dirs[0].includes('  OM3MOD/LOOKS.BIN\n') && dirs.every((x) => x === dirs[0]), `get and ls by a path with '\\': ${byBack.status} ${byBack.stderr} ${JSON.stringify(dirs)}`);
+    const roots = [[], ['/'], ['\\']].map((p) => cardTool('ls', file, ...p));
+    ok(roots.every((x) => x.status === 0 && text(x) === text(roots[0])), `ls of the root by '/': ${roots.map(text).join(' | ').slice(0, 300)}`);
     r = cardTool('rm', file, 'OM3MOD/LOOKS.BIN');
     const gone = cardTool('get', file, 'OM3MOD/LOOKS.BIN', back);
     ok(r.status === 0 && /deleted OM3MOD\/LOOKS\.BIN \(5000 bytes, 10 cluster\(s\) free again\)/.test(text(r)) && gone.status === 1 && /^card\.mjs: .*OM3MOD\/LOOKS\.BIN: no such file\n$/.test(text(gone)), `rm, then get refused: ${text(r)} ${text(gone)}`);

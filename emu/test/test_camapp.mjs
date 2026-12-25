@@ -140,9 +140,11 @@ export async function camappSession() {
       ok(sha(f1) !== sha(f0), 'S1: the date prompt goes, the shooting information comes');
       await pl.input({ type: 'token', token: 'WAIT:600' });
       const [f1b] = await pl.frame();
+      // (outside the histogram's columns, 128 of two pixels from (4, 110) to row 172, whose second area is green)
       const green = (png) => { const f = path.join(out, 'f.png'); fs.writeFileSync(f, png); const [, , rows] = read_png(f); let n = 0;
-        for (const row of rows) for (let i = 0; i + 2 < row.length; i += 3) if (row[i] < 40 && row[i + 1] > 200 && row[i + 2] < 40) n++; return n; };
+        rows.forEach((row, y) => { for (let i = 0; i + 2 < row.length; i += 3) if (row[i] < 40 && row[i + 1] > 200 && row[i + 2] < 40 && !(i / 3 >= 4 && i / 3 < 260 && y >= 110 && y <= 172)) n++; }); return n; };
       ok(green(f1b) > 200 && green(f0) === 0, `S1: CPU 3's DISP_FRAME draws the green AF frame and focus indicator (S-DISPFRAME, S-AFOSD): ${green(f1b)} green pixels`);
+      await pl.input({ type: 'token', token: 'SET:19=5' });   // MODE_RECVIEW 0.5 s (E143's blank store: 0, no rec view)
       await pl.key('s2', 'down');
       s = await pl.status();
       const [f2] = await pl.frame();
@@ -292,8 +294,9 @@ export async function heapSession() {
 //     (camapp 2) it frees them and they are gone
 //   the 72-byte request object (vtable 0x60de54e8, 0x50ac722a) S-RPC answers at its method's entry 0x50ac734c,
 //     whose freeing after a reply no code of its class shows (D)
-// (S-HEAP rounds to 16 bytes) and nothing else: before S-DISPQ's replies went to the application's queue, its display manager's 192-byte
-// request buffers (0x503eb91b) stayed as well, 6 a pass (the control below)
+// (each in S-HEAP's 256-byte block, the firmware heap's smallest, docs/hle-gaps/4.4.md 4.4.16) and nothing else: before
+// S-DISPQ's replies went to the application's queue, its display manager's 192-byte request buffers (0x503eb91b) stayed
+// as well, 6 a pass (the control below)
 // Event 294 is the user setting manager's notification of a setting written (OlyHfwUserSettingManager.cpp, 0x50b7d1c7
 // -> the observer 0x50d7e0f4): 16 a pass since the monitor's normal start (2026-12-13, docs/hle-gaps/4.7.md 4.7.24),
 // 19 before: the selfie start's three more were 2108's writes at 0x5105a2cb (X: once a pass each at S2, the menu and
@@ -302,7 +305,8 @@ export async function heapSession() {
 // (679) and MODE_SELF_SHOT_CUSTOM (680) besides 2108: the application writes those two only where the Fn lever stands
 // at API_LEVER_SW_2 with MODE_AF_CHANGE still 0, the state the refused setFocusModeChange left the lab in (X: the same
 // three writes again with S-SEQSTANDBY's standby taken away and the lever moved; docs/hle-gaps/4.3.md 4.3.8)
-const HEAP_KINDS = [['event 294', 32, 0x60EF3504], ['event 0x60dcb42c', 32, 0x60DCB42C], ['S-RPC request', 80, 0x60DE54E8]];
+const HEAP_BLOCK = 256;
+const HEAP_KINDS = [['event 294', HEAP_BLOCK, 0x60EF3504], ['event 0x60dcb42c', HEAP_BLOCK, 0x60DCB42C], ['S-RPC request', HEAP_BLOCK, 0x60DE54E8]];
 const HEAP_PASS_KEPT = { default: { 'event 294': 16, 'event 0x60dcb42c': 1, 'S-RPC request': 5 }, components: { 'S-RPC request': 5 } };
 // (8 since H-TASKPSW, docs/hle-gaps/4.1.md 4.1.27: the pass's tasks take their interrupts inside their runs and the
 // display manager sends 8 requests in it; 6 before, X)
@@ -344,6 +348,7 @@ export async function heapWorkloadSession() {
         for (const k of new Set([...b0.keys(), ...b1.keys()])) { const d = (b1.get(k) ?? 0) - (b0.get(k) ?? 0); if (d) grew[k] = d; }
         return { grew, gui: s.status().gui };
       };
+      s.set(19, 5);                    // MODE_RECVIEW 0.5 s: with 0, the blank store's, a release has no rec view
       idle(10000);
       pass(); pass();                  // the one-offs, and the event task's parked replies up to their 10
       for (let i = 2; i <= 3; i++) {
@@ -354,7 +359,7 @@ export async function heapWorkloadSession() {
       // control: S-DISPQ's replies recorded only, as before: the display manager's request buffers stay
       if (mode === 'default') {
         lab.dispq_deliver = null;
-        const p = pass(), n = p.grew[`192 bytes from 0x${DISPQ_BUFFER.toString(16)}`];
+        const p = pass(), n = p.grew[`${HEAP_BLOCK} bytes from 0x${DISPQ_BUFFER.toString(16)}`];
         ok(n === DISPQ_BUFFERS_A_PASS, `control: with S-DISPQ's replies not delivered a pass keeps ${n} (${JSON.stringify(p.grew)}) of the display manager's 192-byte buffers, want ${DISPQ_BUFFERS_A_PASS}`);
       }
     } catch (e) { bad.push(`${mode}: ${e.message.slice(0, 600)}`); }
@@ -482,12 +487,13 @@ export async function traRoutingSession() {
       lab.observe(0x50417CD9, (l, r) => takeApi.push(r.d0 >>> 0), 'test: the take API');
       lab.observe(0x50D77EAF, () => built794.push(lab.lab_time()), 'test: the 794 build');
       // passes of S1 and S2: the OXF main thread's events do not stay (docs/hle-gaps/4.4.md 4.4.2)
-      const oxf = () => [...lab.heap_sizes].filter(([a, size]) => size === 32 && [0x60EF3504, 0x60DCB42C].includes(lab.sim.u32(a) >>> 0)).length;
+      const oxf = () => [...lab.heap_sizes].filter(([a, size]) => size === HEAP_BLOCK && [0x60EF3504, 0x60DCB42C].includes(lab.sim.u32(a) >>> 0)).length;
       const pass = () => {
         s.key('s1', 'down'); s.camapp.pump(); idle(600);
         s.key('s2', 'down'); s.camapp.pump(); idle(700);
         s.key('s2', 'up'); s.camapp.pump(); s.key('s1', 'up'); s.camapp.pump(); idle(2000);
       };
+      s.set(19, 5);                    // MODE_RECVIEW 0.5 s: S2's 1030 comes with a rec view
       pass();
       const n0 = oxf();
       pass(); pass();
@@ -719,15 +725,16 @@ export async function camapp3FramesSession() {
     ok(diff.length === FRAMES_HIST_COLUMN.pixels && JSON.stringify(box) === JSON.stringify(FRAMES_HIST_COLUMN.box),
       `--cpu2 native: OSD_DRAW_CPU2's histogram changes ${diff.length} pixels in ${JSON.stringify(box)}, want ${FRAMES_HIST_COLUMN.pixels} in ${JSON.stringify(FRAMES_HIST_COLUMN.box)}`);
   } else ok(false, 'the two shooting frames for the histogram comparison');
-  // the pinned differences against camapp 1 (FRAMES_AF_MODE, FRAMES_SLOT_ROW; docs/hle-gaps/4.3.md 4.3.7)
+  // the pinned differences against camapp 1, whose histogram is drawn (livehist.mjs) where camapp 3's is not without CPU 2
+  // native: FRAMES_HIST_COLUMN, and none against the frame with it (FRAMES_AF_MODE, FRAMES_SLOT_ROW; docs/hle-gaps/4.3.md 4.3.7)
   const [c3, c1] = [pinned['camapp 3'], pinned['camapp 1']], same = (d, want) => d.pixels === want.pixels && JSON.stringify(d.box) === JSON.stringify(want.box);
   const keys = ['start', 'menu', 'before', 'lever', 'back'];
   const frames = keys.every((k) => Array.isArray(c3?.[k]) && Array.isArray(c1?.[k])) && Array.isArray(c1?.flagged);
   ok(frames, `the frames of camapp 3 and camapp 1 for the comparison: ${JSON.stringify(keys.map((k) => [Array.isArray(c3?.[k]), Array.isArray(c1?.[k])]))}, camapp 1's flagged menu ${Array.isArray(c1?.flagged)}`);
   if (frames) {
-    const af = framesDiff(c1.start, c3.start);
-    ok(af.pixels === 0 && c3.af === 0 && c1.af === 0 && c3.phase === PHASE[3] && c1.phase === PHASE[1],
-      `the shooting screen with the lever at its idle API_LEVER_SW_1: camapp 3 (535 = ${c3.af}, shooting phase ${c3.phase}) and camapp 1 (535 = ${c1.af}, the lab's query ${c1.phase}) show the same frame but for ${af.pixels} pixels`);
+    const af = framesDiff(c1.start, c3.start), drawn = framesDiff(c1.start, b);
+    ok(same(af, FRAMES_HIST_COLUMN) && drawn.pixels === 0 && c3.af === 0 && c1.af === 0 && c3.phase === PHASE[3] && c1.phase === PHASE[1],
+      `the shooting screen with the lever at its idle API_LEVER_SW_1: camapp 3 (535 = ${c3.af}, shooting phase ${c3.phase}) and camapp 1 (535 = ${c1.af}, the lab's query ${c1.phase}) show the same frame but for ${af.pixels} pixels in ${JSON.stringify(af.box)}, the histogram's column, and for ${drawn.pixels} with CPU 2's histogram in camapp 3`);
     const row = framesDiff(c1.menu, c3.menu);
     ok(c3.gui === GUI_MENU && c1.gui === GUI_MENU && row.pixels === 0 && c3.flags.join() === '1,0' && c1.flags.join() === '1,0'
       && c3.slot2 === SLOT2_STATUS[3] && c1.slot2 === SLOT2_STATUS[1],
@@ -737,9 +744,9 @@ export async function camapp3FramesSession() {
       `control: camapp 1 with both media flags set (${hx(MEDIA_FLAG_SET)}) has the row enabled (${c1.gui_flagged}): ${flagged.pixels} pixels differ in ${JSON.stringify(flagged.box)} (want ${FRAMES_SLOT_ROW.pixels} in ${JSON.stringify(FRAMES_SLOT_ROW.box)})`);
     // to API_LEVER_SW_2: both write 1 behind the gate's 1 and show MF, the same frame; S-SEQSTANDBY in camapp 1 alone
     const lever = framesDiff(c1.lever, c3.lever), mf3 = framesDiff(c3.before, c3.lever), mf1 = framesDiff(c1.before, c1.lever);
-    ok(c3.af_lever === 1 && c1.af_lever === 1 && lever.pixels === 0 && same(mf3, FRAMES_AF_MODE) && same(mf1, FRAMES_AF_MODE)
+    ok(c3.af_lever === 1 && c1.af_lever === 1 && same(lever, FRAMES_HIST_COLUMN) && same(mf3, FRAMES_AF_MODE) && same(mf1, FRAMES_AF_MODE)
       && c3.gates.join() === '1,1' && c1.gates.join() === '1,1' && c1.used.includes('S-SEQSTANDBY') && !c3.used.includes('S-SEQSTANDBY'),
-      `the Fn lever to API_LEVER_SW_2: camapp 3 writes 535 = ${c3.af_lever}, camapp 1 ${c1.af_lever}; MF and no AF target, ${mf3.pixels} and ${mf1.pixels} pixels in ${JSON.stringify(mf3.box)} and ${JSON.stringify(mf1.box)} (want ${FRAMES_AF_MODE.pixels} in ${JSON.stringify(FRAMES_AF_MODE.box)}), the two frames differing in ${lever.pixels}; the gate at the two changes camapp 3 ${c3.gates}, camapp 1 ${c1.gates}; S-SEQSTANDBY listed in camapp 1 ${c1.used.includes('S-SEQSTANDBY')}, camapp 3 ${c3.used.includes('S-SEQSTANDBY')}`);
+      `the Fn lever to API_LEVER_SW_2: camapp 3 writes 535 = ${c3.af_lever}, camapp 1 ${c1.af_lever}; MF and no AF target, ${mf3.pixels} and ${mf1.pixels} pixels in ${JSON.stringify(mf3.box)} and ${JSON.stringify(mf1.box)} (want ${FRAMES_AF_MODE.pixels} in ${JSON.stringify(FRAMES_AF_MODE.box)}), the two frames differing in ${lever.pixels}, the histogram's column; the gate at the two changes camapp 3 ${c3.gates}, camapp 1 ${c1.gates}; S-SEQSTANDBY listed in camapp 1 ${c1.used.includes('S-SEQSTANDBY')}, camapp 3 ${c3.used.includes('S-SEQSTANDBY')}`);
     // back to API_LEVER_SW_1: both write 0 and show the frame before
     const back3 = framesDiff(c3.before, c3.back), back1 = framesDiff(c1.before, c1.back);
     ok(c3.af_back === 0 && c1.af_back === 0 && back3.pixels === 0 && back1.pixels === 0,

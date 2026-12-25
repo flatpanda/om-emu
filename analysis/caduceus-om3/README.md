@@ -1220,7 +1220,9 @@ Contradictions with om-emu's docs: one. Section 2.7 called the Creative Dial fam
    Payoff: their #54 class of bug shown by the lab, and their test's poke dropped.
 3. **A count of instructions run with interrupts masked**, per step in the session record (the lock's PSW write to
    the unlock), with the longest window named. Size: a day (I). Payoff: their test-3 freeze class flagged before the
-   camera; a stock baseline first, since the lab cannot say how long is too long.
+   camera; a stock baseline first, since the lab cannot say how long is too long. (Done 2026-12-24: `--mask-report` of
+   `bin/session.mjs`, emu/README.md "Interrupts masked". The stock baseline is 181,547 instructions on E143 and 185,856
+   on E147 at the bring-up, and below 3,000 in a step after it, X.)
 4. **The shot's extra developments** (job types `0x110` / `0x120`) in `docs/hle-gaps/4.3.md` 4.3.12's map of the still
    path: where E147 requests them and which is the review picture and which the embedded preview (D). Size: days (I).
    Payoff: their #65 class (an effect reaching the small developments) visible once the image library runs (4.6,

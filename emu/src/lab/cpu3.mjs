@@ -7,7 +7,6 @@
 //                  0x98d00148), PSW 0, every register 0 (A-CPU2RESET's rule), after H-CPU2RELEASE has written the two
 //                  words it waits for too (the release flag 0xa3258360 and the tick magic 0x97f00088)
 //   H-CPU3CACHE    the entry's write of 16 to its cache-control word 0x98101008 (0x500092a6), skipped: no caches
-//   H-CPU3UART     the entry's UART mark "3" (0x50000426, called at 0x500092c3), skipped: no UART
 //   K-BOOTSYNC3    (core 3) the boot ring 0x50015a61 returns at once (CPU 3 kicks 2, then waits on 2: CPU 2 has
 //                  passed its own part, K-BOOTSYNC2)
 //   K-STARTBITS    (core 3) the kernel-start barrier 0x50012367 natively, with the bits of CPUs 0, 1 and 2 set before
@@ -34,12 +33,15 @@
 //   H-CPU3MDET     MDET's six tasks (MDET_STARTS) started through the boot stage's OlyTaSt sites at MDET's first
 //                  request (mdet.mjs install_native, which adds its own stops here: add_stops); MDET then runs on
 //                  core 3 natively and S-MDETDL is not used
+//   H-CPU3FACE, S-FACEDICT  FACE_FD and FACE_MAIN at the end of core 3's bring-up (face.mjs, where the block has them)
 // Core 3's error logs (the logger 0x50047313) are recorded by a stop (errlogs) and run natively.
 import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
-import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
+import { Cpu2, CPU2_QUANTUM, cpu0_serve } from './cpu2.mjs';
+import { FaceLab } from './face.mjs';
+import { coreResetWatch } from './verdicts.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16, unpack } from '../util/bytes.mjs';
 
@@ -84,7 +86,7 @@ export const MDET_STARTS = [
   [A(0x600436B0), A(0x501E97A1), A(0x50800FE2), 'MDET_E_SEND_CPU3'],
   [A(0x600436B6), A(0x501E97BC), A(0x50842033), 'MDET_PDT_CPU3'],
   [A(0x600436B8), A(0x501E97D7), A(0x50848822), 'MDET_TRC_CPU3']];
-export const CPU3_STAND_INS = ['H-CPU3RELEASE', 'H-CPU3CACHE', 'H-CPU3UART', 'K-BOOTSYNC3', 'K-STARTBITS', 'H-CPU3JOBS', 'H-CPU3LOADER',
+export const CPU3_STAND_INS = ['H-CPU3RELEASE', 'H-CPU3CACHE', 'K-BOOTSYNC3', 'K-STARTBITS', 'H-CPU3JOBS', 'H-CPU3LOADER',
   'K-CFLUSH3', 'H-CPU3POLL', 'H-CPU3TASKS', 'H-DFCOLOURS', 'S-DISPQ3', 'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE'];
 // IDLE_TURNS: DISP_FRAME's erase of its plane runs some million instructions at one idle point (X)
 const BOOT_TURNS = 200, IDLE_TURNS = 20000, DEVICE_LOG = 64, TASK_DEVICES = 8;
@@ -109,6 +111,7 @@ export class Cpu3 {
     this.df_tid = null;              // DISP_FRAME's id once started
     this.df_turns = [];              // DISP_FRAME's turns: [the flag bits its wait returned, lab ns]
     this.display_msgs = [];          // S-DISPQ3: core 3's DISPLAY messages {cmd, reply queue, kept, lab_ns}
+    this.face = null;                // H-CPU3FACE (face.mjs), at the end of the boot
     this.errlogs = [];               // the error logs core 3's code makes (the logger 0x50047313, run natively): [code, caller, task]
   }
   note(kind, detail) { this.log.push([kind, detail]); }
@@ -134,7 +137,6 @@ export class Cpu3 {
   stops() {
     const self = this, t = new Map();
     t.set(D(0x500092A6), ['H-CPU3CACHE', (api) => { self.note('skip', 'H-CPU3CACHE: (0x98101008) = 16'); api.R[9] += 4; return 'go'; }]);
-    t.set(D(0x500092C3), ['H-CPU3UART', (api) => { self.note('skip', `H-CPU3UART: "${String.fromCharCode(api.read(api.R[4] >>> 0, 1)[0])}"`); api.R[9] += 7; return 'go'; }]);
     t.set(D(0x50015A61), ['K-BOOTSYNC3', (api) => { self.note('skip', 'K-BOOTSYNC3: 0x50015a61'); return self.finish(api); }]);
     t.set(D(0x50012367), ['K-STARTBITS', (api) => {
       const v = api.read(STARTBITS, 2), w = (v[0] | v[1] << 8) | 0x7;
@@ -145,6 +147,7 @@ export class Cpu3 {
     for (const [site, len, what] of JOBS) {
       t.set(runtime(site), ['H-CPU3JOBS', (api) => { self.note('skip', `H-CPU3JOBS: ${what}`); api.R[9] += len; return 'go'; }]);
     }
+    coreResetWatch(this.lab, CORE, t);
     t.set(D(0x50017B86), ['kbreak', (api) => api.park(`core 3: kernel break(${api.R[0]}) from ${h8(disasm(api.R[11]))}`)]);
     // the error logger (CPU 0's is the lab kernel's hook, rtos.mjs ERRLOG): core 3's logs recorded, run natively
     t.set(D(0x50047313), ['errlog', (api) => { if (self.errlogs.length < 256) self.errlogs.push([api.R[0] >>> 0, h8(disasm(api.R[11] >>> 0)), self.current_task(api)]); return 'step'; }]);
@@ -173,7 +176,7 @@ export class Cpu3 {
       return 'step';
     }]);
     t.set(D(0x50011825), ['task_start', (api) => {
-      const entry = disasm(api.R[6] >>> 0), name = CPU3_TASKS.get(entry);
+      const entry = disasm(api.R[6] >>> 0), name = CPU3_TASKS.get(entry) ?? self.face?.entries.get(entry);
       self.started.push([h8(entry), name ?? null]);
       if (!name) return api.park(`core 3 would start task entry ${h8(entry)} (exinf 0x${(api.R[2] >>> 0).toString(16)}): not modelled`);
       self.note('start', name);
@@ -223,12 +226,15 @@ export class Cpu3 {
     this.boot_result = { kind: r.kind, pc: h8(disasm(r.pc)), turns: turns + 1, insns: st.insns, polling: st.polling };
     if (st.parked) throw new FirmwareError(`--cpu3 native: core 3's boot stopped: ${st.parked}`);
     if (r.kind !== 'halt') throw new FirmwareError(`--cpu3 native: core 3 did not reach its idle loop in ${BOOT_TURNS} turns (at ${h8(disasm(r.pc))})`);
+    this.note('uart', JSON.stringify(m.devices.uart.flush(CORE)));
     this.note('boot', `idle at ${h8(disasm(r.pc))} after ${st.insns} instructions`);
     this.lab.lt.idle_steps.push(() => this.idle_step());
     this.display_route();
     const run = (...x) => { if (prev) prev(...x); this.trace_run(...x); };
     cpu2.run_trace = run;
     m.setMmioTrace(run);
+    this.face = new FaceLab(this);
+    this.face.start();                                                  // H-CPU3FACE
   }
   // S-DISPQ3: a message core 3 sends to the DISPLAY queue (DISP_FRAME's draw's synchronous sends: 0x5100de40 ->
   // 0x501c42b1 -> 0x5002e39d, whose post 0x5002e40c is a cpu_conn kind 1 to CPU 0, X) reaches CPU 0's CPUCONN proxy,
@@ -303,11 +309,13 @@ export class Cpu3 {
   idle_step() {
     const cores = this.cores;
     if (!cores.runnable(CORE)) return false;
+    const serve = cpu0_serve(this.lab);
     for (let k = 0; k < IDLE_TURNS; k++) {
       const r = cores.idleTurn(CPU2_QUANTUM, CORE);
       if (r.kind === 'parked') throw new FirmwareError(`--cpu3 native: ${cores.state(CORE).parked}`);
       if (r.kind === 'halted') return k ? 'again' : false;
       if (!cores.runnable(CORE)) { this.idle_runs += 1; return 'again'; }
+      if (serve()) return 'again';                                    // H-CPU0SERVE (cpu2.mjs)
     }
     throw new FirmwareError(`--cpu3 native: core 3 ran ${IDLE_TURNS} turns at one idle point without sleeping (at ${h8(disasm(cores.state(CORE).pc))})`);
   }

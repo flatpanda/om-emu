@@ -10,8 +10,10 @@
 //                 (100, 200) to the application as 69 and the application takes TOUCH_START_SHOOTING (0x0200000e) and
 //                 enters its touch-release state (event table 0x612ebb4c), which it leaves only on CBK_START_EXPOSE,
 //                 CBK_UPDATE_FLASH_CHARGE or CBK_UPDATE_PROGRESS; the main dial's steps after it fall through to the
-//                 base table 0x61304e68 (D, X). Under camapp 1 S-TRAACK answers TRA 988 at its exec, the reply read
-//                 returns 0xf0000001, the GUI finds no area (55) and the application takes TOUCH_NONE (0x02000000)
+//                 base table 0x61304e68 (D, X). Under camapp 1 S-MOVAREA answers TRA 988 at its exec with the same
+//                 function's area, so the same query, forward and event follow (docs/hle-gaps/4.3.md 4.3.84); with the
+//                 mutant no-movarea S-TRAACK alone answers it, the reply read returns 0xf0000001, the GUI finds no area
+//                 (55) and the application takes TOUCH_NONE (0x02000000)
 //   arrowRulesSession  the arrow keys' function properties 50..53 at the shooting screen: under camapp 3 the
 //                 components' CapMod_ModeInformation calls the HLS changeMode (0x50ab50e1) with the mode dial's P (1),
 //                 the mode change runs the setting rules, and with property 158 at its default 0 the rules write 3200
@@ -104,8 +106,8 @@ export async function touchShutterSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { player, watch, idle } = await setup();
-  const run = (camapp) => {
-    const pl = player(camapp), s = pl.session, lab = s.lab, t = { fwd: [], replies: [], lookups: [] };
+  const run = (camapp, mutant) => {
+    const pl = player(camapp, { x_mutant: mutant }), s = pl.session, lab = s.lab, t = { fwd: [], replies: [], lookups: [] };
     try {
       watch(lab, CA_FORWARD, (l, r) => { const a = r.a1 >>> 0; if (l.sim.u32(a) === TOUCH_FWD) t.fwd.push(l.sim.u32(a + 4)); }, 'test: the GUI\'s CA forward');
       watch(lab, TRA988_REPLY, (l, r) => t.replies.push(r.d0 >>> 0), 'test: TRA 988\'s reply read');
@@ -130,16 +132,19 @@ export async function touchShutterSession() {
     try { pl.close_session(); } catch { /* the session stopped */ }
     return t;
   };
-  const c3 = run(3), c1 = run(1);
+  const c3 = run(3), c1 = run(1), c0 = run(1, 'no-movarea');
   const ev3 = c3.lookups.slice(0, c3.after_touch).map(([e]) => e), dial3 = c3.lookups.slice(c3.after_touch).filter(([e]) => e === MAIN_DIAL);
   ok(!c3.error && c3.replies[0] === 0 && c3.fwd[0] === FWD_AREA && ev3.includes(TOUCH_START_SHOOTING)
     && c3.lookups.some(([e, tb]) => e === TOUCH_START_SHOOTING && tb === SHOOT_TABLE),
     `camapp 3: TRA 988's reply read returns ${h8(c3.replies[0])}, the GUI forwards ${c3.fwd} and the application takes ${ev3.map(h8)} in the shooting table (${c3.error ?? 'no error'})`);
   ok(dial3.length > 0 && dial3.every(([, tb], i) => tb === (i % 2 ? BASE_TABLE : TOUCH_RELEASE_TABLE)),
     `camapp 3: after the touch release the main dial is looked up in the touch-release table, then the base table: ${JSON.stringify(dial3.map(([, tb]) => h8(tb)))}`);
-  const ev1 = c1.lookups.slice(0, c1.after_touch).map(([e]) => e);
-  ok(!c1.error && c1.replies[0] === NO_REPLY && c1.fwd.every((p) => p === FWD_NO_AREA) && ev1.includes(TOUCH_NONE) && !ev1.includes(TOUCH_START_SHOOTING),
-    `camapp 1: TRA 988's reply read returns ${h8(c1.replies[0])} (S-TRAACK), the GUI forwards ${c1.fwd} and the application takes ${ev1.map(h8)} (${c1.error ?? 'no error'})`);
+  const ev1 = c1.lookups.map(([e]) => e);
+  ok(!c1.error && c1.replies[0] === 0 && c1.fwd[0] === FWD_AREA && c1.lookups.some(([e, tb]) => e === TOUCH_START_SHOOTING && tb === SHOOT_TABLE) && !ev1.includes(TOUCH_NONE),
+    `camapp 1: TRA 988's reply read returns ${h8(c1.replies[0])} (S-MOVAREA), the GUI forwards ${c1.fwd} and the application takes ${ev1.map(h8)} (${c1.error ?? 'no error'})`);
+  const ev0 = c0.lookups.slice(0, c0.after_touch).map(([e]) => e);
+  ok(!c0.error && c0.replies[0] === NO_REPLY && c0.fwd.every((p) => p === FWD_NO_AREA) && ev0.includes(TOUCH_NONE) && !ev0.includes(TOUCH_START_SHOOTING),
+    `camapp 1, the mutant no-movarea: TRA 988's reply read returns ${h8(c0.replies[0])} (S-TRAACK), the GUI forwards ${c0.fwd} and the application takes ${ev0.map(h8)} (${c0.error ?? 'no error'})`);
   return { checks, bad };
 }
 

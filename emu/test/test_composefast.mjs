@@ -2,7 +2,8 @@
 //   composeUnits (pure)  vsccompose.mjs imgRow and imgRows against the form they had until 2026-12-23 (plainRow,
 //                        plainRows below: a component at a time, a division each), byte for byte on random planes: at the
 //                        scaler steps of the live view on the TFT and the EVF (X, E143), at those of S-K3IMG's rule for
-//                        the other panels' sizes, at random steps, over a part of the rows; the control: a rounding
+//                        the other panels' sizes, at random steps, over a part of the rows, and on planes whose rows
+//                        come in equal pairs, as S-SCENE's do (imgRows scales one of the two); the control: a rounding
 //                        constant one lower differs
 //   movedUnits (pure)    Player.scene_moved: a moving scene is a new frame per 1/15 s; with the plane held (S-RECVIEW,
 //                        S-PLAYVIEW), black (S-THROUGH), IMG1 off or at another buffer (PlaySession.scene_covered) one
@@ -69,8 +70,9 @@ let seed = 1;
 const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return Math.floor((seed >>> 8) / 2 ** 24 * n); };
 // a plane of random bytes at BASE, as the bus gives it
 const BASE = 0x98D4D800, STRIDE = 3328;
-const randomBus = (rows) => {
+const randomBus = (rows, pairs = false) => {
   const mem = Uint8Array.from({ length: rows * STRIDE }, () => rnd(256));
+  if (pairs) for (let r = 1; r < rows; r += 2) mem.copyWithin(r * STRIDE, (r - 1) * STRIDE, r * STRIDE);
   return { read(addr, out, at, len) { const o = addr - BASE; if (o < 0 || o + len > mem.length) throw new RangeError(`row outside the plane: ${o} + ${len}`); out.set(mem.subarray(o, o + len), at); } };
 };
 const plane = (w, h, sh, sv, uv) => ({ base: BASE, stride: STRIDE, w, h, sh, sv, uv });
@@ -96,6 +98,8 @@ export function composeUnits() {
   }
   for (const pl of planes) ok(draw(plainRows, bus, pl).equals(draw(imgRows, bus, pl)), `imgRows differs from the plain form: ${JSON.stringify(pl)}`);
   ok(draw(plainRows, bus, EVF, 100, 333).equals(draw(imgRows, bus, EVF, 100, 333)), 'imgRows over rows 100 to 332 differs from the plain form');
+  const paired = randomBus(1081, true);
+  for (const pl of planes) ok(draw(plainRows, paired, pl).equals(draw(imgRows, paired, pl)), `imgRows differs from the plain form on equal rows: ${JSON.stringify(pl)}`);
   const b = new Uint8Array(STRIDE).map(() => rnd(256)), S = Int32Array.from({ length: 900 }, (_, i) => i * TFT.sh >>> 12), F = Int32Array.from({ length: 900 }, (_, i) => i * TFT.sh & 4095);
   const one = new Uint32Array(900), two = new Uint32Array(900);
   plainRow(b, 900, S, F, one); imgRow(b, 900, S, F, two);

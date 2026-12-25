@@ -1,16 +1,16 @@
-// The accelerometer (src/fw/models.mjs acc; docs/hle-gaps/4.7.md 4.7.3), stood in at its sample cache: what the firmware
+// The accelerometer (accOf below; docs/hle-gaps/4.7.md 4.7.3), stood in at its sample cache: what the firmware
 // runs natively and what the lab stands in for.
 //
 // Natively: the ACC module init (H-ACCINIT runs it in the boot's place, its device part stepped over), ACC_MAIN (task
-// 121: the probe once, then every 80 ms the cache copy and the correction; on E147 every 30 ms, cycle_ms), PER_SLOPE
-// (task 78: while the GUI has started it, every 20 ms the remap, the conversion to mg, the asin table and the stability
-// test, its results for the gauge's getter and its event 0x4125000 to the application) and every reader: the GUI's gauge and Level Adjust's
-// sampling loop. Stood in: the sensor's register file at the register API (S-ACCREG: the probe's WHO_AM_I read and its
+// 121: the probe once, then every 80 ms the cache copy and the correction; on E147 and E148 every 30 ms, cycle_ms),
+// PER_SLOPE (task 78: while the GUI has started it, every 20 ms the remap, the conversion to mg, the asin table and the
+// stability test, its results for the gauge's getter and its event 0x4125000 to the application) and every reader: the
+// GUI's gauge and Level Adjust's sampling loop. Stood in: the sensor's register file at the register API (S-ACCREG: the probe's WHO_AM_I read and its
 // two set-up writes), and the sensor with its data-ready pin, the sampler task ACC_SENS_MAIN and its transfer
 // (S-ACCSAMPLE: before each of ACC_MAIN's cache copies, one new sample as the read's completion stores it, the packed
 // halfwords and the counter + 1). The lab runs neither the data-ready pin (a GIO interrupt) nor PER_SIO's transfer
 // layer, which ACC_SENS_MAIN would need; the probe's and the completion's effects are D, the cadence is A-ACC-2.
-// On a body whose fact gives rotate (E143, E146, E147) PER_ROTATE runs natively too, by default since 2026-11-23
+// On a body with it (accOf) PER_ROTATE runs natively too, by default since 2026-11-23
 // (play's --rotate auto; H-ROTINIT: its init in the boot's
 // place, which starts task 59): every 100 ms the corrected sample, the remap, mg, the magnitude gate, the orientation
 // with its hysteresis and, on a change, event 0x4020310, which the GUI answers by reading the orientation through the
@@ -19,8 +19,8 @@
 //
 // The sample: a camera at rest reads gravity's reaction, 1 g along the body's up axis. The level camera's sample is the
 // firmware's own pose-0 reference (the init computes the six pose references, +-16384 on one axis each, from the axis
-// order and polarity 1, -2, 3 that the remap's table also holds; pose 0, "rotate 0", is the level camera, the sign
-// PER_ROTATE's orientation 0 wants, D), and a tilt turns it: in the body's axes (the remap's output, in which the level
+// order and polarity that the remap's table also holds, E143's 1, -2, 3; pose 0, "rotate 0", is the level camera, the
+// sign PER_ROTATE's orientation 0 wants, D), and a tilt turns it: in the body's axes (the remap's output, in which the level
 // camera's 1 g is on y; which way x and z point on the body is not read) the reading is G (-sin roll cos pitch, cos
 // roll cos pitch, -sin pitch), G the reference's length (16384, the firmware's 1 g), mapped back to the sensor's axes
 // through the inverse of the axis table. So the gauge's getter reads roll back as its horizon (-asin x) and pitch / 3
@@ -30,8 +30,14 @@
 import { FirmwareError, runtime, where } from './hle.mjs';
 import { ValueError } from './errors.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
+import { MODEL_INFO, fact } from '../fw/model.mjs';
+import { ACC_E143 } from '../fw/facts-const.mjs';
 
 export class AccError extends FirmwareError {}
+
+// This body's accelerometer (src/fw/facts.mjs accelerometer, in the model's disassembly notation, data at run-time
+// addresses), or null on a body whose src/fw/models.mjs entry does not run it (acc_native)
+export const accOf = () => (MODEL_INFO.acc_native ? fact('acc', ACC_E143) : null);
 
 // A-ACC-2: without PER_ROTATE the tilts the lab takes keep the body's y axis the dominant one, the orientation
 // PER_ROTATE (not run) would keep at 0 (it compares the axes' magnitudes, D); a larger tilt would turn the camera's
@@ -72,11 +78,11 @@ export function tiltRefusal(roll, pitch, rotate = false) {
 }
 
 export class Accelerometer {
-  // lab: the PlayLab; f: the model's fact acc; mutant: the session's mutant (acc-still: no sample is delivered, the
+  // lab: the PlayLab; f: accOf's; mutant: the session's mutant (acc-still: no sample is delivered, the
   // counter stays; tilt-ignored: the tilt is not applied; no-rotinit: PER_ROTATE's range without H-ROTINIT, so
   // PER_ROTATE does not run); rotate: PER_ROTATE natively (f.rotate; play's --rotate auto or on)
   constructor(lab, f, mutant = null, rotate = false) {
-    if (rotate && !f.rotate) throw new AccError('--rotate on: the model\'s fact acc gives no PER_ROTATE (rotate)');
+    if (rotate && !f.rotate) throw new AccError('--rotate on: the body\'s fact acc gives no PER_ROTATE (rotate)');
     this.lab = lab; this.f = f; this.mutant = mutant; this.rotate = rotate;
     this.regs = new Map([[f.who_am_i[0], f.who_am_i[1]]]);     // the register file: WHO_AM_I and what the probe writes
     this.reg_log = [];                                         // [op, register, value or count] of every access

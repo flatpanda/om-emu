@@ -15,9 +15,14 @@ export const STATE_LOG_E143 = 0x5124BA59;
 export const SET_CONNECT_E143 = 0x510C4946, MODULE9_OUTLINE_E143 = 0x50ABCFD7, MODULE9_PAIR_E143 = 0x50ABB039;
 export const PALETTE_RESEND_E143 = 0x503E52C7, DISPLAY_SYNC_SEND_E143 = 0x503EC094, SYNC_SEND_E143 = 0x5002E39D;
 export const RESEND_RETURN_E143 = 0x503EC117;
+// the GUI's gesture set for a screen and its getter of the screen's record (facts.mjs guiTouch)
+export const GUI_TOUCH_SET_E143 = 0x5126DCEC, GUI_SCREEN_RECORD_E143 = 0x5125F139;
+export const GUI_TOUCH_E143 = { screen: 0x60375B3C, table: 0x615AB914, setting: 425 };
 export const STATE_TABLE_E143 = 0x61596FB8, STATE_PARENTS_E143 = 12;
 export const MENU_STATE_NAMES = ['SS_MENU', 'ID_ST_MENU'];
 export const ICON_RETURN_E143 = 0x51257D3D, ICON_TABLE_E143 = 0x62B3E364, ICON_AUX_E143 = 0x60370AF8;
+export const FONT_ATTRS_E143 = 0x62B3E3BC;
+export const API_METHODS_E143 = { write: 0x50B4F28B, draw: 0x50B3DCCA };
 export const API_OBJECT_E143 = 0x603613B0;
 export const GUI_DEVICES_E143 = 0x62B3DC94, GPI_TEXT_CALLBACK_E143 = 0x510BC7D8;
 export const DISPLAY_TASK_INIT_E143 = 0x501C2F13;
@@ -29,7 +34,11 @@ export const RECVIEW_E143 = { word: 0x6035E9C8, standby: 1 };
 export const CBS_E143 = { START_FOCUS: 213, END_FOCUS: 214, START_SHOOTING_PICTURE: 210, START_EXPOSE: 136, END_EXPOSE: 21,
   END_SHOOTING_PICTURE: 211, START_RECVIEW: 89, END_RECVIEW: 27, START_READY_MOVIE: 205, END_READY_MOVIE: 206,
   START_RECORDING_MOVIE: 216, END_RECORDING_MOVIE: 217, START_SHOOTING_MOVIE: 92, STOP_SHOOTING_MOVIE: 97,
-  UPDATE_SHOOTING_TIME: 108, START_THROUGH_IMAGE_PROCESS: 258 };
+  UPDATE_SHOOTING_TIME: 108, START_THROUGH_IMAGE_PROCESS: 258, START_SELF_TIMER: 220, END_SELF_TIMER: 221, REQUEST_PLAY: 203 };
+// S-RELSEQ's rec view and self timer (fact 'release', src/fw/facts.mjs releaseCalls): the application's cancelRecview at
+// its opening trace, the word its getSelfTimerCount reads, and the camera application's abort of the timer
+export const RELEASE_E143 = { cancel_recview: 0x50AD6A15, self_timer: 0x6035EF3E, abort_timer: 0x5107BBD2 };
+export const SOUND_LEVEL_E143 = { request: 671, end: 0x50B8398E };
 export const MODE_DIAL_E143 = { table: 0x602243A0, names: [[1, 'P'], [2, 'A'], [3, 'S'], [4, 'M'], [10, 'MOVIE'], [53, 'MY_MODE1'],
   [54, 'MY_MODE2'], [55, 'MY_MODE3'], [56, 'MY_MODE4'], [62, 'B']] };
 export const PIC_SIZES_E143 = 0x50E56170;
@@ -40,12 +49,14 @@ export const CTORS_E143 = [[0x60714E78, 15], [0x60EF9AD0, 48], [0x615C71D4, 64],
 export const ERRLOG_E143 = 0x50047313;
 export const HANDLER_TABLE_E143 = 0xA32600C0;
 export const IPI_DESC_E143 = 0x60092CD4, IPI_REGS_E143 = 0x60092DD4, IPI_POST_E143 = 0x50035AFD;
+export const MUTEX_E143 = { loc: 0x500112F2, unl: 0x500168FB };
 export const LEVEL_POST_RETURN_E143 = 0x50AA9D55, LEVEL_FUNC_E143 = 0x50AAA173;
 export const KCB0_E143 = 0x6004381C, INIT_TASK_E143 = 0x5002CCA5;
 export const OLYQERD_E143 = 0x5002C067, DISPLAY_LOOP_E143 = 0x501C3035;
 export const DISPLAY_START_E143 = [0x501C3075], DISPLAY_RECEIVE_E143 = [0x501C308B, 0x501C3092];
 export const DISPLAY_REPLIES_E143 = [0x501C4913, 0x501C4974];
 export const UI_IN_E143 = 0x5014B736, UI_IN_FLAG_E143 = 0x60043010;
+export const UI_INJECT_E143 = 0x5014C12E;
 export const UI_IN_POST_E143 = 0x5014C956, UI_IN_SINK_E143 = 0xA32DABA4;
 export const POWER_OFF_E143 = {
   pwr: { init: 0x50044EB6, id_word: 0x60042D3A },
@@ -56,10 +67,24 @@ export const POWER_OFF_E143 = {
 };
 export const POWER_OFF_LIB = { ioexp_write: 1, ioexp_held: 2 };
 export const POWER_LATER_E143 = { handler: 0x5004408F, early: 0x50044ED7, late: 0x50044F7D, a: 0xA32BFB58, c: 0xA32BFB59 };
+export const ACC_E143 = {
+  init: 0x50048CAD, device: 0x50048CB4, ptrs: [0x62963F58, 0x62963F5C], main: 0x50048EC2, probed: 0x62963FB8,
+  reg: { open: 0x5004C971, read: 0x5004CB57, write: 0x5004CB6D, close: 0x5004CB4C },
+  dev: [6, 107], who_am_i: [0x0F, 0x6A], setup: [[0x10, 0x10], [0x0D, 0x01]], cycle_ms: 80,
+  copy: 0x50049201, correct: 0x500493DC, words: [0x62963FD6, 0x62963FDE], counter: 0x6034D9D4, refs: 0x6034D9B0, axes: 0x6034E170,
+  slope: { init: 0x5005FB31, main: 0x5005FB9C, get: 0x5005F982 },
+  rotate: { init: 0x5005A08C, main: 0x5005A17E, get: 0x5005A155, pose: 0xA32C64F8, index: 0xA32C64F4, publish: 0x50025088, event: 0x04020310 },
+  pool: { get: 0x5000314C, put: 0x50003156, bytes: 16512 },
+};
+export const PIXEL_MAP_E143 = { from: 0x503A8E5C, refused: 0x5100 };
+// UI_OUT's init, which the boot calls at 0x501e8f31, and its static task's entry (facts.mjs uiOutStart)
+export const UI_OUT_START_E143 = { init: 0x5014F4E9, task: 0x5014F56C };
+export const POWER_SLEEP_E143 = { task: 0x5012ABFD, save: 0x50AF7532, queue: 0x6004324C };
 export const TOUCH_INIT_E143 = 0x501E3DCA, TOUCH_TASK_E143 = 0x501E3EAC, TOUCH_TASK_ID_E143 = 0x60042DCC, OLYTAST_E143 = 0x5002C546;
 export const OLYEVWT_E143 = 0x5002BDD8, TP_FLAG_E143 = 0x6004306C;
 export const OLYTASS_E143 = 0x5002C6E5;
 export const TOUCH_TASK_QUEUE_E143 = { flag: 0x6004306C, queue: 0x600432E8, bit: 8 };
+export const SETTING_GET_E143 = 0x503C49AB, SETTING_SET_E143 = 0x503C49B4;
 export const WUP_TSK_E143 = 0x50016BF0, OLYTAWU_E143 = 0x5002C6A7;
 export const TSND_DTQ_E143 = 0x50016578;
 export const DB_INIT_E143 = 0x503C5473, FLASH_SAVE_E143 = 0x503EEE94, DB_SAVE_RETURN_E143 = 0x503C5537;
@@ -84,10 +109,17 @@ export const LENS_DRIVER_E143 = {
   tasks: [0x502A5E37, 0x50115A08, 0x502A8193], exec_queue: 0x60043220,
   flags: { valid: 0xA32D4B98, attach: 0xA32D4B9A, ready: 0xA32D4B94, lock: 0xA32CAAC0 }, cache_area: [0x416E0000, 0x1C0000],
 };
+export const LENS_STATE_E143 = 0x50127BA2;
 export const LENS_FOCAL_NOW_E143 = 0x50129980, LENS_ZOOM_TABLE_E143 = 1164;
 export const LENS_RECORD_E143 = 0xA32CAA8C;
 export const LENS_APERTURE_E143 = 0x502A63C2, LENS_FOCUS_E143 = 8;
 export const AE_PLAN_E143 = 0x62A919DC, AE_PLAN_FIELDS_E143 = { tv: 6, sv: 10, av: 14 };
+// The AE result's writer and the record fields it takes, and the metering job's request (src/fw/facts.mjs aeResult and
+// aeMeter; S-EXPOSE and S-METER, src/lab/camapp.mjs)
+export const AE_RESULT_E143 = { writer: 0x50596187, spot: 0, esp: 2, esp_alone: 128, centre: 4, mean: 6, inner: 8, outer: 10, limit: 12, face_max: 196, face_min: 198, faces: 208 };
+export const AE_RESULT_IDS = { spot: 0xC12A, esp: 0xC0BA, esp_alone: 0xC57A, centre: 0xC0CA, mean: 0xC2EA, inner: 0xC2DA, outer: 0xC2CA, limit: 0xC4BA, face_max: 0xCDCA, face_min: 0xCDDA, faces: 0xCDB1 };
+export const AE_METER_E143 = { job: 0x5058391C, state: 2620, record: 2060, buffers: 240, std: 52, cells: 196, grid: 200, black: 216,
+  areas: 1296, area: { row: 10, gains: 180, sums: 188 }, zoom: 1762, offset: 1772, spots: 1964 };
 export const ANIMATION_END_E143 = 0x9AC9;
 export const IIC_WAITS_E143 = [0x5004CBF6];
 export const TOUCH_ARGS_E143 = { write_len: { sp: 20 }, read_len: { reg: 'a1' }, read_addr: ['d1'] };
@@ -97,6 +129,7 @@ export const SHOTS_QUERY_E143 = 0x50419164;
 export const CARD_DETECT_E143 = { table: 0xA33AF3D4, drives: 2 };
 export const CARD_SLOTS_E143 = { port: 12, detect: { fn: 0x508B0221, switches: [0x1506, 0x1518], pins: [[0xA32C5314, 7], [0xA32C5318, 0]] },
   record: { mode: 1129, slot: 1130 } };
+export const CARD_PROTECT_E143 = { fn: 0x508B01F7, pins: [[0xA32C5318, 5], [0xA32C5318, 6]], expander: [21, 22] };
 export const DPC_E143 = { init: 0x50050279 };
 export const AD_E143 = { init: 0x5004D3C3, configs: 0x60118724, table: 0xA32BFF10, count: 0xA32BFF14, irq: 319 };
 export const SIO_E143 = { tx_start: 0x5005DC03, rx_start: 0x5005DEF6, done: [0xA32C96B0, 0xA32C96DC], dispatch: 0x5005ED65, restart: 0xA32C9760, channels: 0xA32C9E48, map_init: 0x5005F0B2 };
@@ -106,6 +139,8 @@ export const WATCHDOG_E143 = { set: 0x5000275E, word: 0x98E000DC };
 export const SECTIONS_E143 = { loader: 0x50024E6B, switch: 0x50024E02, table: 0x60029B1C, copied: 0xA32DF1F8,
   ends: [0x60045E3A, 0x60045E42, 0x60045E7A, 0x60045E4A, 0x60045E6A, 0x60045E52, 0x60045E5A, 0x60045E72, 0x60045E62, 0x60045E83],
   head: [0x50000155, 0x50000178, 0x5000019B, 0x500001BA, 0x500001DC] };
+// each section's load tier by the start tasks' waits (src/fw/facts.mjs sectionOrder, D); none names section 5
+export const SECTION_TIERS_E143 = [0, 0, 0, 0, null, 1, 1, 2, 2, 2];
 export const SECTION_SWITCH = [0x04, 0xa0, 0x01, 0xc0, null, 0xa0, null, 0xc1, null, 0x28, 0xff, 0x54, 0xfc, 0xdc, null, null, null, null, 0xf3, 0x80, 0xf0, 0xf4];
 export const SECTION_ROW = 12;
 export const STORAGE_E143 = {
@@ -125,6 +160,7 @@ export const MEDIA_LIB = { mount: { unmounted: 0, mounted: 8, rec_end: 2, end: 8
 export const RECORDER_E143 = { time: 0x5012B7CD };
 export const DCF_COUNTS_E143 = 0xA33AA5B4;
 export const ERASE_E143 = { object_delete: 0x503FD974, attribute: 0x503FDCB1, erase_all: 0x503FDAF6, unlock_all: 0x503FF28B, rating_erase: 0x5040263E };
+export const PICTURE_EDIT_E143 = { lock: 0x503FDD97, share_set: 0x50400A78, share_get: 0x50400CB4, share_size: 1857 };
 export const MEDIA_STATUS_E143 = 0x60360BEC;
 export const MOUNT_STATE_E143 = 0x60360BFC;
 export const REC_FILE_E143 = {
@@ -185,6 +221,10 @@ export const AF_PUBLISH_E143 = 0x50025088, AF_TAKE_CB_E143 = 0x509AD948;
 // (0x50bcacce) and the property getter the test calls (0x503ee3bf; its setting reads call 0x503c4ba8)
 export const HALF_AF_E143 = { prop: 25, store: 25, star: [11, 12], saf: 1933, caf: 1934, star_start: 2092 };
 export const HALF_AF_TEST_E143 = 0x50CCEF3C, HALF_AF_STAR_E143 = 0x50BCACCE, HALF_AF_PROP_GET_E143 = 0x503EE3BF;
+// The touch shutter's two requests on a body whose shooting component does not run (fact 'touch_shoot',
+// src/fw/facts.mjs touchShoot, which has the evidence; src/lab/camapp.mjs S-MOVAREA and S-RELSEQ): E143's
+export const TOUCH_SHOOT_E143 = { exec: 0x50AF7CBE, area: { tra: 988, fn: 0x50BCD19D, object: 0x60362B4C, alloc: 0x50D9BA50 },
+  gesture: { tra: 984, kind: 1 } };
 // REC_IMAGE's take-free event for the still record request (fact 'take_free', src/fw/facts.mjs takeFree; S-TAKEFREE):
 // E143's values (the request's command and the parameter block's HandleTarget and flag offsets), and the three sites
 // the rule reads at: REC_MAIN's receive's 15-word copy of the parameter block (its store 0x50539c5f), the still
@@ -193,10 +233,17 @@ export const HALF_AF_TEST_E143 = 0x50CCEF3C, HALF_AF_STAR_E143 = 0x50BCACCE, HAL
 export const TAKE_FREE_E143 = { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 };
 export const TAKE_FREE_COPY_E143 = 0x50539C5F, TAKE_FREE_HANDLE_E143 = 0x5053A339, TAKE_FREE_POST_E143 = 0x505421DB;
 export const MODULE_EVENT_POST_E143 = 0x50025095;
+// REC_MAIN's receive of a request (fact 'rec_request', src/fw/facts.mjs recRequest; S-RECREQ for an HDR merge): E143's
+// function that builds REC's packet from the requester's message, and its call of the queue receive with its return
+export const REC_REQUEST_E143 = { build: 0x50539B9C, receive: 0x5054DD40, back: 0x50539BC1 };
+// The wireless manager's request path as S-WIFIMNGR answers it (fact 'wifi_manager', src/fw/facts.mjs wifiManager,
+// which has the evidence): E143's values
+export const WIFI_MANAGER_E143 = { wait: 0x50A6BF22, ready: 0xA33EBF34, queue: 0x60043580, free: 0x50003090, ble_off: 0xA3212170 };
 // The movie module's copy as S-MOVFRAMES writes it (fact 'movie_frames', src/fw/facts.mjs movieFrames; MOVFRAMES_E143
 // in src/lab/camapp.mjs; docs/hle-gaps/4.3.md 4.3.47, 4.3.53): E143's values (the copy and its size, its one reader, the
 // rate code's and the frame count's offsets in it, the movie module's mode byte's pointer, the rate getter's and the
-// kind getter's word for each mode (the kind getter 0x5044d5f0, the request fill's +8: kind_form 'getter'),
+// kind getter's word for each mode (the kind getter 0x5044d5f0, the request fill's +8: kind_form 'getter'), the +14's
+// (the recorded rate of a mode that has one, else 0: its getter 0x5044d649) and its offset in the copy,
 // api_movie's start after its post of TAKE_FUNC 30 and its stop at its post of 31), and the sites the rule reads at:
 // the take job's set-up (0x5045c3fd), the copy's reader (0x5045c4bb), the rate getter (0x5044d53e), the movie time
 // query's rate code conversion (0x5044949b) and its rate table's accessor (0x50447ca1, the doubles MOVIE_RATES at
@@ -204,19 +251,37 @@ export const MODULE_EVENT_POST_E143 = 0x50025095;
 export const MOVIE_FRAMES_E143 = { copy: 0xA32ED128, size: 728, copy_out: 0x5045C4BB, code_at: 720, frames_at: 724, mode_ptr: 0xA32EC610,
   rates: [[1, 0xA32EC6A0], [2, 0xA32EC6A4], [3, 0xA32EC6A8], [4, 0xA32EC6AC], [7, 0xA32EC6B0], [8, 0xA32EC6B4]],
   kinds: [[1, 0xA32EC6D0], [2, 0xA32EC6D4], [3, 0xA32EC6D8], [4, 0xA32EC6DC], [7, 0xA32EC6E0], [8, 0xA32EC6E4]],
-  kind_form: 'getter', started: 0x503F1AB8, stop: 0x503F1B80 };
+  kind_form: 'getter', speed: { at: 716, words: [[1, 0xA32EC6E8], [2, 0xA32EC6EC], [3, 0xA32EC6F0], [4, 0xA32EC6F4], [7, 0xA32EC6F8], [8, 0xA32EC6FC]] },
+  started: 0x503F1AB8, stop: 0x503F1B80 };
 export const MOVIE_SETUP_E143 = 0x5045C3FD, MOVIE_COPY_OUT_E143 = 0x5045C4BB, MOVIE_RATE_GETTER_E143 = 0x5044D53E;
 export const MOVIE_RATE_CODES_E143 = 0x5044949B, MOVIE_RATE_TABLE_E143 = 0x50447CA1;
-// (the count's increment at each take job, 1 for every kind but 100, 4.3.47: read where the kind is E147's 'speed')
+// (the count's increment at each take job, 1 for every kind but 100, 4.3.47)
 export const MOVIE_INCREMENT_E143 = 0x5044C310;
 export const MOVIE_START_POST_E143 = 0x503F1AB8, MOVIE_STOP_POST_E143 = 0x503F1B80;
 // The movie's time left counted down while recording as S-MOVLEFT runs it (fact 'movie_left', src/fw/facts.mjs
 // movieLeft; MOVLEFT_E143 in src/lab/camapp.mjs; docs/hle-gaps/4.3.md 4.3.65, 4.3.77): E143's values (the recording
 // byte's offset in the movie module's copy and the value a recording's start gives it, the audio record's once-a-second
-// callback, that record and the remain words), and the two sites the rule reads at beside movieFrames': the callback
-// (0x50431c01) and the recording byte's setter (0x5044be0f)
-export const MOVIE_LEFT_E143 = { rec_at: 711, rec: 3, second: 0x50431C01, record: 0xA32E22C0, words: [0xA32ED404, 0xA32ED408] };
+// callback, that record and the remain words, and the highest recorded rate at which the movie file's step 0x5045a933
+// takes the seconds in the callback's place, 4.3.82), and the two sites the rule reads at beside movieFrames': the
+// callback (0x50431c01) and the recording byte's setter (0x5044be0f)
+export const MOVIE_LEFT_E143 = { rec_at: 711, rec: 3, second: 0x50431C01, record: 0xA32E22C0, words: [0xA32ED404, 0xA32ED408], file_to: 0 };
+// The time code of a recording as S-MOVFRAMES runs it (fact 'movie_timecode', src/fw/facts.mjs movieTimecode;
+// docs/hle-gaps/4.3.md 4.3.82): E143's values (the movie module's functions for a recording's start, each frame and its
+// end, the raw count's word, and the highest recorded rate they count at), and the file writer's frame function, whose
+// count of the raw word the rule reads
+export const MOVIE_TIMECODE_E143 = { begin: 0x5044EFA6, update: 0x5044EEE3, end: 0x5044F02B, raw: 0xA32EC7BC, to: 0 };
+export const MOVIE_FRAME_FILE_E143 = 0x50449C20;
 export const MOVIE_SECOND_E143 = 0x50431C01, MOVIE_REC_SET_E143 = 0x5044BE0F;
+// The movie recorder's file as S-MOVFILE makes it (fact 'movie_file', src/fw/facts.mjs movieFile, which has the
+// evidence; src/lab/camapp.mjs movfile_run; docs/hle-gaps/4.3.md 4.3.81): E143's values, and the sites the rule reads
+// at (the file's opening is open's; the drive byte's store 0x5052d06f; the stop's completion from its frames' minimum
+// on, 0x5052d47a; the fnode's fill; the settings the movie module collects, 0x504648aa; the time code's
+// store as it is copied, 0x5044f290, and the drop frame byte's getter 0x5044d6ad)
+export const MOVIE_FILE_E143 = { open: 0x5052EF51, index: 0xA32FC102, drive: 0xA32FC103, block: 0xA32F7600, fill: 0x50876993, remove: 0x50895796, kind: 4,
+  least: [[23, 27, 5], [24, 27, 27], [25, 27, 5], [30, 33, 6], [50, 51, 9], [60, 63, 11]],
+  tc: { store: 0xA32EC7C0, drop: 0xA32EC704 }, settings: { mode: 61473, size: 61489, slot: 21201 } };
+export const MOVIE_DRIVE_E143 = 0x5052D06F, MOVIE_LEAST_E143 = 0x5052D47A, MOVIE_SETTINGS_E143 = 0x504648AA;
+export const MOVIE_TC_E143 = 0x5044F290, MOVIE_DROP_E143 = 0x5044D6AD;
 // the query's rate codes in their order (its index into the rate table) and the table's doubles (E143's, D)
 export const MOVIE_RATE_CODES = [23, 24, 25, 30, 50, 60], MOVIE_RATES = [23.97602, 24, 25, 29.97, 50, 59.94];
 export const TAKE_EXPOSURE_E143 = { record: { size: 96, fill: 0x503BF619, flags: 0x40000000, reads: [[41002, 6], [41034, 8], [41018, 10], [41082, 12]] },
@@ -230,6 +295,35 @@ export const TAKE_FILLS_E143 = { context: 0x62A4A358, packet: 0x62A4A350,
   take: { capture: 0x503BCAA2, key: 0x503BAA2D, count: 0x62A4AF68, after: 0x503BC4FE },
   pic: { fn: 0x503BCD51, mode: 3122, af: 0x509B08F0, crop: [40858, 40866], lens: 0x503BD137, third: 0x503BD1FA },
   strobe: { request: 0x503B8126, at: 3144, status: 3140, decision: 0x501BC976, props: { fill: 0x501C20B0, table: 0x60350410, count: 122 } } };
+// CPU 3's MDET_DL and the subject frames as src/lab/mdet.mjs and subject.mjs run them (facts 'mdet' and 'subject',
+// src/fw/facts.mjs mdetFacts; E143's values are its entry's in src/fw/models.mjs, with their evidence): the E143
+// functions the rule takes at their places (fns), and the instructions it reads an operand of (words: the
+// instruction, its opcode bytes). src/lab/mdet.mjs names them too, for the port
+export const MDET_E143 = {
+  setter: 0x50839EDE, poster: 0x5080AD65, post_fn: 0x5080AEC7, setting: 0x5039AC95, aspect: 0x5083A368, active: 0x50839ED0,
+  address: 0x50534DD1, learn: 0x5080CA14, object: 0x5100D08D, kinds: 5,
+  api: { change_mode: 0x5080A79A, offer: 0x5080A912 }, post: { done: 0x5080AEE5, busy: 0x5080ADE0 },
+  tasks: [['MDET_DL_REQ', 0x5080BAE8], ['MDET_DL_LDL', 0x5080C8A1], ['MDET_E_SEND_CPU3', 0x50800FE2], ['MDET_CALC_MAIN_CPU3', 0x50800B03],
+    ['MDET_PDT_CPU3', 0x50842033], ['MDET_TRC_CPU3', 0x50848822]],
+  events: { laf_init: 0x50802B6D, laf_start: 0x50802C2D, laf_start_request: 0x50802CED, laf_end: 0x50802DA5,
+    laf_end_request: 0x50802E65, laf_end_frame: 0x50802F1D, laf_moving_object_detect: 0x50802FDD,
+    laf_chase_object_trc_e1: 0x5080309D, laf_end_wait_clear: 0x508033F5, laf_start_still: 0x508034AD,
+    laf_end_still: 0x5080356D, ems2_info_clear: 0x508251D2 },
+  posts: { pdt_dispatch: 0x50841EDD, trc_dispatch: 0x508486C6 },
+  init: [0x50855239, 0x507F9C18, 0x507FBDD9], fcs_init: [0x509748D7, 0x508C70C0, 0x5099CBD9],
+  observe: { end_frame_calc: 0x50825B54, exec_trace: 0x50825CEB, internal_start: 0x50835002, offer_data: 0x50829B5E },
+  take: 0x506D98ED, source: 0x506D9101, lv_kind: 0x506D93D0, mode_set: 0x503A47AE, irq_handler: 0x507F6ABD, writer: 0x5083A766,
+  prop_read: 0x500417DA, up_face: 0x50025747, aspect_code: 0x5100D469, state: 0x5100DFBC,
+  transform: { index: 0x500258E8, device: 0x500258D4, row: 0x50025931 },
+  words: {
+    req: [0x5080BB09, 0xAC], ldl: [0x5080C8B7, 0xAC], dml_free: [0x5080C93A, 0xAC], e_send: [0x50801316, 0xAC],
+    pdt: [0x50842051, 0xAC], trc: [0x50848840, 0xAC], nested: [0x5083A9D2, 0xAC], queue: [0x50800B1F, 0xAC],
+    cpu3_deferred: [0x500502A6, 0xD0], cpu3_handlers: [0x500094B0, 0xDC],
+    area: [0x508375F3, 0xAD], candidates: [0x508375DC, 0xA8], tracking: [0x506E6ABA, 0xA8], tracking_seen: [0x5083942E, 0xA9],
+    main_state: [0x508231A1, 0x82], cb_record: [0x506E691B, 0x88], ctx: [0x502CD07B, 0x81],
+    laf_mode: [0x503A425B, 0x83], laf_wait: [0x50801C63, 0xAC], target: [0x508C33F4, 0xDF], transform: [0x5100D799, 0xDC],
+  },
+};
 export const AF_MKNT_E143 = 0x509B08F0;
 export const BROKER_E143 = 0x502A48B6;
 export const FUNC_DIRECT_E143 = 0x51068E37;
@@ -237,6 +331,9 @@ export const dramSize = ({ banks: [[base, size, count]] }) => cached(base) + siz
 export const COMPONENT_GETTER_E143 = 0x50D7570B;
 export const STILL_CONVERT_E143 = 0x50ACC981, STILL_WRAPPER_E143 = 0x50ACF1FA;
 export const STILL_E143 = { convert: STILL_CONVERT_E143, focal: { at: 148, size: 4 }, iso: { at: 100, size: 4 } };
+export const INDEX_RECORD_E143 = 76;
+export const ENLARGE_CONVERT_E143 = 0x50B6F751, ENLARGE_STATUS_E143 = 56;
+export const ZOOM_STEPS_E143 = { table: 0x60E636D8, rows: 6 };
 export const AE_INTERP = 0x50563138, AE_INIT_E143 = 0x50560B29;
 export const FRAME_PERIOD_E143 = { tft: { vtotal: 0x501D8ABA, word: 0xA32DB47C }, evf: { vtotal: 0x50023BAB, word: 0xA32DB428 } };
 export const HW_TIMER_INIT_E143 = 0x500642DD, HW_TIMER_PTR_E143 = 0xA32CA47C;
@@ -249,6 +346,9 @@ export const API_SEND_RETURN_E143 = 0x503EBA07;
 export const API_TARGETS_E143 = { XTC_APP_EXEC: 0, PLAY_EXEC: 3, TFT_EXEC: 4, TAKE_EXEC: 6, REC_EXEC_MAIN: 12,
   FILECLBK_UEXEC: 14, ADJ_SLF_EXEC: 33, BC_EXEC: 34, UI_OUT_EXEC: 39, LENS_EXEC: 18, ADJ_EXEC: 24, TAKE_FUNC: 25,
   ZOOM_EXEC: 26, FCS_EXEC: 27, PWR_EXEC: 28, AUD_EXEC: 37, LENS_COMMAND: 40, MOVE_MAIN: 41, C3D: 42 };
+// the targets E143's table gives API_DUMMY (queue 5, whose place API_DUMMY_TARGET holds on every body) and some bodies'
+// a module queue (src/fw/facts.mjs moreModuleQueues)
+export const API_TARGETS_MORE = { CATEGORY_MAIN: 38, LOGGER_MAIN: 43 }, API_DUMMY_TARGET = 1;
 export const PC_PD_NAME = 'PC_PD_CMD_EXEC';
 export const PLAY_TASK_NAMES = ['PLAY_MAIN', 'PLAY_LOAD', 'PLAY_IMAGE', 'PLAY_SOUND', 'PLAY_DECODE', 'PLAY_LOADDRAW'];
 export const PLAY_TASKS_E143 = [[0x60042D58, 'PLAY_MAIN'], [0x60042D56, 'PLAY_LOAD'], [0x60042D54, 'PLAY_IMAGE'], [0x60042D5A, 'PLAY_SOUND'],
@@ -258,4 +358,7 @@ export const PLAY_DECODE_E143 = {
   request: { src: 0, format: 8, width: 12, height: 14, area_width: 16, area_height: 18, work: 28, bytes: 36 },
   dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14, x: 16, y: 18 },
 };
+export const REACTIVE_VT_E143 = { camera: 0x60EF0B88, still: 0x60EF81D0 };
 export const PLAY_ISSUE_E143 = PLAY_DECODE_E143.issue;
+export const SHOOT_HIST_E143 = { event: 944, off: 64,
+  osd: { queue_word: 0x60043698, check: 0x51015E30, draw: 0x51015F9A, done: 0x5101608A, series: 68, masks: 60 } };

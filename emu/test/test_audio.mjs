@@ -26,18 +26,20 @@
 //                 --audio off keeps the sound area erased and has no audio hardware; there, and on a host without
 //                 env.nand (H-RESINIT skipped, the audio hardware on), two half presses make one UI_OUT request each,
 //                 no native sound, and the session runs on
-//   afBeepNativeSession E143's default path (control camapp 3 with S-TAKEPIC): two half presses in focus, one
+//   afBeepNativeSession the default path of E143, E146 and E147 (control camapp 3 with S-TAKEPIC): two half presses in focus, one
 //                 sound request and one beep each through S-AFRESULT's AF state, the rest of the AF lock native and
 //                 the beep re-armed at S1 up with no CBS_AF_LOCK; none without the AF state or with the beep Off
-//   afNotInFocusSession E143's default path, S-SCENE's chart nearer than the minimum focus distance: the not-in-focus
+//   afNotInFocusSession the default path of E143, E146 and E147, S-SCENE's chart nearer than the minimum focus distance: the not-in-focus
 //                 publish, END_FOCUS natively, the GUI's focus icon state 171 with 2 and no beep; S2 releases (the
 //                 lab's); the control in focus: 171 with 1 and one beep
-//   node emu/test/test_audio.mjs [--session | --shutter]
+//   node emu/test/test_audio.mjs [--session | --shutter | --beep]
 //   --shutter runs the units and audioSession only, on the body OM_EMU_MODEL names (E146 and E147 from test.mjs:
-//   the gate's shutter mode word placed by the port there; the AF beep sessions are E143's)
+//   the gate's shutter mode word placed by the port there); --beep afBeepNativeSession and afNotInFocusSession only, on
+//   that body too (docs/hle-gaps/4.5.md 4.5.6); afBeepSession is E143's
 import { audioEvent, AudioOut, AudioRing, AudioError, audioDoc, pcmBytes, AUDIO_PENDING } from '../src/lab/audio.mjs';
 import { shutterClick, ShutterSound, shutterModeSite, STANDBY, SHUTTER_RATE, CLICK_S, STAND_IN } from '../src/lab/shuttersnd.mjs';
 import { runtime } from '../src/lab/hle.mjs';
+import { MODEL } from '../src/fw/model.mjs';
 import { FirmwareError } from '../src/lab/errors.mjs';
 import { base64Bytes } from '../src/util/bytes.mjs';
 
@@ -392,9 +394,10 @@ export async function afBeepSession() {
 
 // The AF beep on the default path (control camapp 3 with S-TAKEPIC; docs/hle-gaps/4.3.md 4.3.34): two half presses in
 // focus, each one sound request to UI_OUT (sound 0, volume 60) and the lab-made beep's frames on the host's audio
-// output, with isFocus and the take status native and S-AFRESULT's AF state answering the AF module's getter; the
-// afSound flag re-armed natively at S1 up (no CBS_AF_LOCK posted); S-AFLOCK not installed; without S-AFRESULT's AF
-// state, and with the beep Off, no request and no sound
+// output, with isFocus, the take status and the AF module's state getter native (4.4.19: S-AFRESULT's AF state answers
+// nothing on the native TAKE route); the afSound flag re-armed natively at S1 up (no CBS_AF_LOCK posted); S-AFLOCK not
+// installed; with a result the AF library tells nobody (the mutant fcs-untold), and with the beep Off, no request and
+// no sound
 export async function afBeepNativeSession() {
   const bad = [];
   let checks = 0;
@@ -411,7 +414,7 @@ export async function afBeepNativeSession() {
   pl.open_session();
   const s = pl.session, lab = s?.lab, ca = s?.camapp;
   ok(pl.phase === 'running' && s.audio_hw && ca.native_tra && ca.takepic_on && ca.afstate && !ca.aflock,
-    `the default on E143: control camapp 3 with S-TAKEPIC, the audio hardware, S-AFRESULT's AF state installed, S-AFLOCK not (${pl.phase} ${pl.error?.message ?? ''})`);
+    `the default on ${MODEL}: control camapp 3 with S-TAKEPIC, the audio hardware, S-AFRESULT's AF state installed, S-AFLOCK not (${pl.phase} ${pl.error?.message ?? ''})`);
   if (!s?.audio_hw || !ca?.afstate) { pl.close_session(); return { checks, bad }; }
   const key = (id, action) => { pl.submit({ type: 'key', id, action }); pl.tick(); pl.publish_audio(); };
   const idle = (ms) => { for (let t = 0; t < ms; t += 50) { s.idle_slice(lab.lab_time() + 50e6); pl.publish_audio(); } };
@@ -421,42 +424,44 @@ export async function afBeepNativeSession() {
   const press = () => {
     const e0 = events.length, s0 = sound.length, c0 = ca.native_cbs.length, a0 = ca.afstate_answers;
     key('s1', 'down'); idle(600);
-    const held = [lab.sim.u32(0x62AF6D00) & 0x6, lab.sim.u32(0x62AF6E28), lab.sim.read(AF_SOUND, 1)[0]];
+    const held = [lab.sim.u32(A(0x62AF6D00)) & 0x6, lab.sim.u32(A(0x62AF6E28)), lab.sim.read(A(AF_SOUND), 1)[0]];
     key('s1', 'up'); idle(600);
-    return { held, after: lab.sim.read(AF_SOUND, 1)[0], sound: sound.slice(s0), frames: events.slice(e0).filter((e) => e.source === 'native').reduce((n, e) => n + e.frames, 0),
+    return { held, after: lab.sim.read(A(AF_SOUND), 1)[0], sound: sound.slice(s0), frames: events.slice(e0).filter((e) => e.source === 'native').reduce((n, e) => n + e.frames, 0),
       cbs: ca.native_cbs.slice(c0).map(([id]) => id), answers: ca.afstate_answers - a0 };
   };
   for (const n of [1, 2]) {
     const p = press();
     ok(p.sound.length === 1 && p.sound[0].join() === '0,0,60' && p.frames === BEEP_FRAMES,
       `half press ${n}: one sound request to UI_OUT (play, sound 0, volume 60) and the beep's ${BEEP_FRAMES} frames: ${JSON.stringify(p.sound)}, ${p.frames} frames`);
-    ok(p.held.join() === '6,1,1' && p.after === 0 && p.answers > 0 && p.cbs.includes(CBS.END_FOCUS) && !p.cbs.includes(CBS_AF_LOCK),
-      `half press ${n}: READY | READY_FINISH and isFocus natively, afSound set while held and cleared at S1 up with no CBS_AF_LOCK, S-AFRESULT's AF state answered: ${JSON.stringify(p)}`);
+    ok(p.held.join() === '6,1,1' && p.after === 0 && p.answers === 0 && p.cbs.includes(CBS.END_FOCUS) && !p.cbs.includes(CBS_AF_LOCK),
+      `half press ${n}: READY | READY_FINISH and isFocus natively, afSound set while held and cleared at S1 up with no CBS_AF_LOCK, the AF state the firmware's own: ${JSON.stringify(p)}`);
   }
-  ca.afstate = false;                                // the control: the AF module's getter native (its zeros)
+  s.opts.mutant = 'fcs-untold';                      // the control: a result the AF library tells nobody
   const bare = press();
-  ok(bare.sound.length === 0 && bare.frames === 0 && bare.held.join() === '6,1,0', `without S-AFRESULT's AF state: no sound request and no sound (isFocus still native): ${JSON.stringify(bare)}`);
-  ca.afstate = true;
-  pl.submit({ type: 'token', token: 'SET:1037=0' }); pl.tick();
+  ok(bare.sound.length === 0 && bare.frames === 0 && bare.held[1] === 0 && bare.held[2] === 0, `without the AF's result told: no isFocus, no sound request and no sound: ${JSON.stringify(bare)}`);
+  s.opts.mutant = null;
+  pl.submit({ type: 'token', token: `SET:${BEEP_MENU}=0` }); pl.tick();
   const off = press();
   ok(off.sound.length === 0 && off.frames === 0, `beep Off: no sound request and no sound: ${JSON.stringify(off)}`);
   const used = pl.stand_ins_in_use();
-  ok(used.includes('S-AFRESULT') && !used.includes('S-AFLOCK') && pl.phase === 'running', `S-AFRESULT listed, S-AFLOCK not, the session runs on (${pl.phase} ${pl.error?.message ?? ''})`);
+  ok(used.includes('S-FCSREQ') && !used.includes('S-AFRESULT') && !used.includes('S-AFLOCK') && pl.phase === 'running', `S-FCSREQ listed, S-AFRESULT and S-AFLOCK not, the session runs on (${pl.phase} ${pl.error?.message ?? ''})`);
   pl.close_session();
   return { checks, bad };
 }
-const AF_SOUND = 0x62B2E0C4, CBS_AF_LOCK = 155;   // the GUI's afSound flag; CBS_AF_LOCK (src/lab/camapp.mjs)
+const AF_SOUND = 0x62B2E0C4, CBS_AF_LOCK = 155, BEEP_MENU = MODEL === 'E147' ? 1071 : 1037;   // the GUI's afSound flag (E143's); CBS_AF_LOCK (src/lab/camapp.mjs); MODE_BEEP_MENU
 const DRIVE = 3265;   // the drive's store id, a group (the Super Control Panel's Drive cell, docs/om1-menu-spec.md)
 
 // The not-in-focus result on the default path (control camapp 3 with S-TAKEPIC; docs/hle-gaps/4.3.md 4.3.61): with
 // S-SCENE's chart nearer than the lens's minimum focus distance (focusAt's null: no preset gives one, so the test sets
 // the layer's depth itself) S1 publishes TAKE_FOCUS's not-in-focus code, the sequence still posts END_FOCUS and reaches
-// READY | READY_FINISH, isFocus stays 0, S-AFRESULT's AF state does not answer (the getter's zeros), and the GUI's
+// READY | READY_FINISH, isFocus stays 0, the AF module's getter gives the indicator 2 by itself (4.4.19), and the GUI's
 // END_FOCUS handler 0x51052b6f leaves the focus icon state STATE_CHANGE_FOCUS_ICON (171) with 2 (no confirmation) and
 // calls no playAfSound: no sound request, no beep. The control: the same session in focus gives 171 with 1 and one
-// beep, so the handler's observation is not vacuous. S2 while held releases in the lab (a capture): the lab's
-// behaviour, not the camera's (the release priority's gate is not read, 4.3.61's Open)
-const GUI_FOCUS_TEST = 0x51052C37, GUI_FOCUS_END = 0x51052C51, PLAY_AF_SOUND = 0x51052444, FOCUS_ICON_STATE = 171, AFRESULT_NG = 0x04040025;
+// beep, so the handler's observation is not vacuous. S2 while held releases nothing with the S-AF release priority off
+// (MODE_RELESE_PRIORITY_SAF, setting 79, its default 0) and takes a picture with it on: the firmware's own decision
+// since its AF result is native (4.4.19). GUI_FOCUS_END is the test's end
+// past its start: the same instructions on E146 (0x5105f310) and E147 (0x51069967) (D)
+const GUI_FOCUS_TEST = 0x51052C37, GUI_FOCUS_END = 0x1A, PLAY_AF_SOUND = 0x51052444, FOCUS_ICON_STATE = 171, AFRESULT_NG = 0x04040025;
 export async function afNotInFocusSession() {
   const bad = [];
   let checks = 0;
@@ -473,7 +478,7 @@ export async function afNotInFocusSession() {
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true }, { ...base, onAudio: (e) => events.push(...e) });
   pl.open_session();
   const s = pl.session, lab = s?.lab, ca = s?.camapp;
-  ok(pl.phase === 'running' && s.audio_hw && ca.native_tra && ca.takepic_on && ca.afstate, `the default on E143: control camapp 3 with S-TAKEPIC, S-AFRESULT's AF state (${pl.phase} ${pl.error?.message ?? ''})`);
+  ok(pl.phase === 'running' && s.audio_hw && ca.native_tra && ca.takepic_on && ca.afstate, `the default on ${MODEL}: control camapp 3 with S-TAKEPIC, S-AFRESULT's AF state (${pl.phase} ${pl.error?.message ?? ''})`);
   if (!s?.audio_hw || !ca?.afstate) { pl.close_session(); return { checks, bad }; }
   const key = (id, action) => { pl.submit({ type: 'key', id, action }); pl.tick(); pl.publish_audio(); };
   const idle = (ms) => { for (let t = 0; t < ms; t += 50) { s.idle_slice(lab.lab_time() + 50e6); pl.publish_audio(); } };
@@ -485,18 +490,18 @@ export async function afNotInFocusSession() {
   // the handler's test (rec view's d0, indicator (48,sp), isFocus (44,sp)) and, at its return, the icon record it
   // leaves at d2 +32 / +36 (the test's pass writes 1 over the 2 after the test)
   lab.observe(A(GUI_FOCUS_TEST), (l, r) => { const sp = r.sp >>> 0; gui.push({ recview: r.d0 >>> 0, indicator: l.sim.u32(sp + 48), isFocus: l.sim.u32(sp + 44) }); }, 'test GUI focus test');
-  lab.observe(A(GUI_FOCUS_END), (l, r) => { const d2 = r.d2 >>> 0, g = gui.at(-1); if (g) Object.assign(g, { state: l.sim.u32(d2 + 32), param: l.sim.u32(d2 + 36) }); }, 'test GUI focus end');
+  lab.observe(A(GUI_FOCUS_TEST) + GUI_FOCUS_END, (l, r) => { const d2 = r.d2 >>> 0, g = gui.at(-1); if (g) Object.assign(g, { state: l.sim.u32(d2 + 32), param: l.sim.u32(d2 + 36) }); }, 'test GUI focus end');
   lab.observe(A(PLAY_AF_SOUND), () => { plays += 1; }, 'test playAfSound');
   const ngs = [];
   const press = (near, shoot) => {
     s.scene.layers[0].depth_m = near ? 0.1 : 3; SC.touchScene(s.scene);
-    const e0 = events.length, s0 = sound.length, g0 = gui.length, p0 = plays, c0 = ca.native_cbs.length, a0 = ca.afstate_answers, f0 = ca.afresult_events, r0 = ca.release, cap0 = s.scene.captures.length;
+    const e0 = events.length, s0 = sound.length, g0 = gui.length, p0 = plays, c0 = ca.native_cbs.length, a0 = ca.afstate_answers, f0 = ca.af_results, r0 = ca.release, cap0 = s.scene.captures.length;
     const focus = ca.focus_ok();
     key('s1', 'down'); idle(600);
-    const held = [lab.sim.u32(0x62AF6D00) & 0x6, lab.sim.u32(0x62AF6E28), lab.sim.read(AF_SOUND, 1)[0]];
+    const held = [lab.sim.u32(A(0x62AF6D00)) & 0x6, lab.sim.u32(A(0x62AF6E28)), lab.sim.read(A(AF_SOUND), 1)[0]];
     if (shoot) { key('s2', 'down'); idle(1500); key('s2', 'up'); }
     key('s1', 'up'); idle(600);
-    return { focus, held, gui: gui.slice(g0), plays: plays - p0, sound: sound.length - s0, answers: ca.afstate_answers - a0, results: ca.afresult_events - f0,
+    return { focus, held, gui: gui.slice(g0), plays: plays - p0, sound: sound.length - s0, answers: ca.afstate_answers - a0, results: ca.af_results - f0,
       frames: events.slice(e0).filter((e) => e.source === 'native').reduce((n, e) => n + e.frames, 0), cbs: ca.native_cbs.slice(c0).map(([id]) => id),
       released: ca.release - r0, captures: s.scene.captures.length - cap0, af: s.scene.af };
   };
@@ -504,14 +509,19 @@ export async function afNotInFocusSession() {
   const ng = press(true, true);
   ok(!ng.focus && ng.af === 'ng' && ng.results === 1 && ngs.length === 1 && ng.cbs.includes(CBS.END_FOCUS) && ng.held.join() === '6,0,0' && ng.answers === 0,
     `not in focus: one not-in-focus publish, END_FOCUS from the sequence, READY | READY_FINISH with isFocus 0 and afSound 0, the AF state not answered: ${JSON.stringify({ ...ng, ngs })}`);
-  ok(ng.gui.length === 1 && ng.gui[0].recview === 0 && ng.gui[0].indicator === 0 && ng.gui[0].isFocus === 0 && ng.gui[0].state === FOCUS_ICON_STATE && ng.gui[0].param === 2,
-    `not in focus: the GUI's END_FOCUS handler leaves STATE_CHANGE_FOCUS_ICON with 2 (no confirmation), indicator 0, isFocus 0: ${JSON.stringify(ng.gui)}`);
+  ok(ng.gui.length === 1 && ng.gui[0].recview === 0 && ng.gui[0].indicator === 2 && ng.gui[0].isFocus === 0 && ng.gui[0].state === FOCUS_ICON_STATE && ng.gui[0].param === 2,
+    `not in focus: the GUI's END_FOCUS handler leaves STATE_CHANGE_FOCUS_ICON with 2 (no confirmation), indicator 2, isFocus 0: ${JSON.stringify(ng.gui)}`);
   ok(ng.plays === 0 && ng.sound === 0 && ng.frames === 0, `not in focus: no playAfSound, no sound request, no beep: ${JSON.stringify([ng.plays, ng.sound, ng.frames])}`);
-  ok(ng.released === 1 && ng.captures === 1, `not in focus: S2 while held releases in the lab (the release priority's gate not read): ${JSON.stringify([ng.released, ng.captures])}`);
+  ok(ng.released === 0 && ng.captures === 0, `not in focus, the release priority off: S2 while held releases nothing: ${JSON.stringify([ng.released, ng.captures])}`);
+  pl.submit({ type: 'token', token: 'SET:79=1' }); pl.tick();
+  const prio = press(true, true);
+  ok(!prio.focus && prio.captures === 1 && prio.plays === 0, `not in focus, the release priority on (setting 79 at ${lab.get(79)}): S2 takes a picture: ${JSON.stringify([prio.released, prio.captures, prio.plays])}`);
+  pl.submit({ type: 'token', token: 'SET:79=0' }); pl.tick();
+  ngs.length = 1;
   const inF = press(false, false);              // the control: the same session in focus
   ok(inF.focus && inF.gui.length === 1 && inF.gui[0].indicator === 1 && inF.gui[0].isFocus === 1 && inF.gui[0].state === FOCUS_ICON_STATE && inF.gui[0].param === 1 && inF.plays === 1 && inF.sound === 1 && inF.frames === BEEP_FRAMES && ngs.length === 1,
     `the control, in focus: STATE_CHANGE_FOCUS_ICON with 1, playAfSound and one beep: ${JSON.stringify(inF)}`);
-  ok(pl.stand_ins_in_use().includes('S-AFRESULT') && pl.phase === 'running', `S-AFRESULT listed, the session runs on (${pl.phase} ${pl.error?.message ?? ''})`);
+  ok(pl.stand_ins_in_use().includes('S-FCSREQ') && pl.phase === 'running', `S-FCSREQ listed, the session runs on (${pl.phase} ${pl.error?.message ?? ''})`);
   pl.close_session();
   return { checks, bad };
 }
@@ -521,24 +531,26 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`audio output and S-SHUTTERSND units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
   let n = u.bad.length;
-  const shutterOnly = process.argv.includes('--shutter');
+  const shutterOnly = process.argv.includes('--shutter'), beepOnly = process.argv.includes('--beep');
   if (shutterOnly || process.argv.includes('--session')) {
     const s = await audioSession();
     console.log(`S-SHUTTERSND in play (${process.env.OM_EMU_MODEL || 'E143'}): ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     n += s.bad.length;
   }
-  if (!shutterOnly && process.argv.includes('--session')) {
+  if (!shutterOnly && !beepOnly && process.argv.includes('--session')) {
     const b = await afBeepSession();
     console.log(`the AF beep end to end (E143): ${b.checks - b.bad.length}/${b.checks}`);
     b.bad.forEach((x) => console.log('  ', x));
     n += b.bad.length;
+  }
+  if (beepOnly || (!shutterOnly && process.argv.includes('--session'))) {
     const d = await afBeepNativeSession();
-    console.log(`the AF beep on the default path (E143): ${d.checks - d.bad.length}/${d.checks}`);
+    console.log(`the AF beep on the default path (${MODEL}): ${d.checks - d.bad.length}/${d.checks}`);
     d.bad.forEach((x) => console.log('  ', x));
     n += d.bad.length;
     const g = await afNotInFocusSession();
-    console.log(`the not-in-focus result on the default path (E143): ${g.checks - g.bad.length}/${g.checks}`);
+    console.log(`the not-in-focus result on the default path (${MODEL}): ${g.checks - g.bad.length}/${g.checks}`);
     g.bad.forEach((x) => console.log('  ', x));
     n += g.bad.length;
   }

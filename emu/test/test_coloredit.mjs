@@ -11,6 +11,11 @@
 //                 from 128 (the control: the source's own chroma); the source's file and the files before it unchanged.
 //                 The file's second picture, 1600 x 1064 (the scaled encode), has the edited picture's means.
 //                 On E143 the requests as the GUI sends them: start 133, canColor 136, the preview 263, the save 142
+//                 Last, Shadow Adj (4.8.55): its five requests in order (the block means, the unit's run, the copy with the
+//                 maps), a new file whose pixels are the SOURCE'S within the encoder's step (S-SATMAP applies no tone
+//                 correction; the control: the source upside down), and the session saying so: the stand-ins listed, the
+//                 frame's and the Card panel's sentences, still after the camera is powered off;
+//                 and in the session after, Shadow Adj as its first edit saves a file
 //   node emu/test/test_coloredit.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -36,6 +41,7 @@ export async function colourEditSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
+  const { frameSource, pictureSource } = await import('../src/lab/sources.mjs');
   const { openVolume } = await import('../refs/volume.mjs'), { decodeJpeg } = await import('../refs/jpeg.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000,
     deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)) };
@@ -106,6 +112,43 @@ export async function colourEditSession() {
       before = after;
     }
     ok(!said.some((x) => /UNKNOWN/.test(x)), `${T}: ${said.filter((x) => /UNKNOWN/.test(x)).join(' ').slice(0, 300) || 'no bus error'}`);
+    // Shadow Adj, the list's first item (4.8.55), from the source again
+    {
+      const tag = `${T}: Shadow Adj`, lumas = pipe.luma_runs, n0 = pipe.runs, sat = m.devices.imgsat, SAID = /THE LAB DOES NOT APPLY ITS TONE CORRECTION \(S-SATMAP\)/;
+      const told = () => { const used = pl.stand_ins_in_use(); return [used, frameSource('tft', false, used.includes('S-SATMAP')), pictureSource(used)]; };
+      const early = told();
+      ok(['S-SATMAP', 'S-IMGSAT', 'A-IMGPIPE-23'].every((x) => !early[0].includes(x)) && !SAID.test(early[1]) && !SAID.test(early[2]), `${tag}: nothing of it is listed or said before it`);
+      for (let k = 0; k < EDITS.length; k++) press('left');
+      for (const k of ['ok', 'ok', 'ok']) press(k);
+      const at = name(), shadow = pipe.log.filter((r) => r.n > n0 && r.shadow), last = shadow.at(-1);
+      ok(at === WIZARD && shadow.map((r) => `${r.dst_width} x ${r.dst_height}`).join(', ') === `101 x 67, 40 x 30, 202 x 135, ${W} x ${H}` && last.sat && last.src === shadow[0].src && last.src === shadow[2].src && sat.runs === 1 && last.unit_run === 1 && pipe.luma_runs === lumas + (MODEL === 'E143' ? 1 : 0),
+        `${tag}: the preview: ${at}, ${shadow.map((r) => `${r.dst_width} x ${r.dst_height}`).join(', ')}, ${sat.runs} run of the unit, ${pipe.luma_runs - lumas} luma planes`);
+      press('ok'); idle(1500e6);
+      const after = files(), added = [...after.keys()].filter((f) => !before.has(f));
+      ok(pipe.log.some((r) => r.n > last.n && r.encode && !r.measure && r.width === W && r.height === H && r.src === last.dst), `${tag}: the save encodes the copy's picture`);
+      ok(name() === SINGLE && added.length === 1 && [...before].every(([f, b]) => after.get(f)?.sha === b.sha), `${tag}: ${name()}, new on the card: ${added.join(' ') || 'nothing'}; the others with their bytes`);
+      if (added.length === 1) {
+        const pic = decodeJpeg(after.get(added[0]).data), d = pic.components.map((p, k) => far(p, (x, r) => src.components[k].samples[r * p.width + x])), turned = far(pic.components[0], (x, r) => sy.samples[(H - 1 - r) * sy.width + x]);
+        ok(pic.width === W && pic.height === H && d.every((v) => v < 1) && turned > 10, `${tag}: ${added[0]} is ${pic.width} x ${pic.height}, its Y, Cb, Cr ${d.map((v) => v.toFixed(3)).join(', ')} from the source's (upside down ${turned.toFixed(1)}): no tone correction`);
+      }
+      const [used, frame, card] = told();
+      ok(['S-SATMAP', 'S-IMGSAT', 'A-IMGSAT-1', 'A-IMGSAT-2', 'A-IMGPIPE-23', 'A-IMGPIPE-24'].every((x) => used.includes(x)) && SAID.test(frame) && SAID.test(card), `${tag}: listed and said: ${used.filter((x) => /SAT|IMGPIPE-2[34]/.test(x)).join(' ')}; ${card}`);
+      ok(!said.some((x) => /UNKNOWN/.test(x)) && said.some((x) => /S-IMGSAT: run 1 ended without writing its maps/.test(x)) && said.some((x) => /S-SATMAP: Shadow Adj's 1616 x 1080 picture .* is not applied/.test(x)), `${tag}: ${said.filter((x) => /UNKNOWN|SAT/.test(x)).join(' ').slice(0, 400) || 'nothing said'}`);
+      // the next session of the same player: the card keeps the file, and the sentence stays
+      pl.close_session(); pl.open_session();
+      ok(pl.session !== s && pl.stand_ins_in_use().includes('S-SATMAP') && SAID.test(pictureSource(pl.stand_ins_in_use())), `${tag}: said in the next session too`);
+      // and there Shadow Adj is the first edit: the play module stores 112 bytes in a block of 14 it asked for (E143
+      // 0x518afaae), which stopped the session on E143 while S-HEAP packed its blocks to 16 bytes (play.mjs heapPools)
+      const s2 = pl.session, lab2 = s2.lab, run2 = () => lab2.sim.m.devices.imgsat.runs, had = files().size;
+      const wait = (ns) => { const to = lab2.lab_time() + ns; while (lab2.lab_time() < to) s2.idle_slice(Math.min(to, lab2.lab_time() + 50e6)); };
+      const tap = (k) => { s2.key(k, 'down'); s2.camapp.pump(); wait(150e6); s2.key(k, 'up'); s2.camapp.pump(); wait(1200e6); };
+      wait(1500e6);
+      const none = run2();
+      for (const k of ['play', 'ok', 'ok', 'ok', 'ok']) tap(k);
+      wait(1500e6);
+      const v2 = openVolume((lba, n) => s2.storage.card.read(lba, n)), d2 = v2.list(v2.find('DCIM')).find((e) => e.dir && /^1\d\d/.test(e.name)), now = v2.list(d2).filter((e) => /\.JPG$/i.test(e.name)).length;
+      ok(none === 0 && run2() === 1 && now === had + 1 && lab2.state_names.get(lab2.state()) === SINGLE, `${tag} as a session's first edit: ${run2()} run of the unit, ${had} files, then ${now}, ${lab2.state_names.get(lab2.state())}`);
+    }
   } catch (e) { bad.push(`${T}: ${said.filter((x) => /UNKNOWN/.test(x)).join(' ').slice(0, 600) || String(e?.message ?? e).slice(0, 300)} (${name()})`); }
   finally { m.stderr = stderr; }
   return { checks, bad };

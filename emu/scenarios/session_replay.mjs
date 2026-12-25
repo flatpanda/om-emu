@@ -161,8 +161,14 @@ export const CALLS2_FORMAT = 'om-emu-player-inputs/1';
 // (2026-12-14; emu/FIDELITY-NOTES.md, "The play workload"), three of 2026-12-23 to this value: the exposure module's
 // parameter init in the bring-up (11 us more lab time, the same frames; 4ae93c4c59b68c8e), the live view back after the
 // menu (the frames after it; 86e232ba5cdf0199) and a key's step that ends after the job the GUI waits for (four frames
-// of the keys' steps and 143 ms more lab time)
-export const WORKLOAD_DIGEST = 'd7b22016e0db678a';
+// of the keys' steps and 143 ms more lab time; d7b22016e0db678a). 2026-12-24: the power manager's later inits by default
+// (H-PWRLATER, S-BATTERY; docs/hle-gaps/4.7.md 4.7.62), more hook stops, the same frames and lab times; with
+// OM_POWER_LATER=off it is the value before (e8b21559c1a00344); and the IO expanders' own tasks by default (H-IOEXPTASK;
+// 4.7.60): 16.7 ms more lab time at the start, up to 0.1 ms a phase and about 280 more hook stops for a MENU press, the
+// same frames; with OM_IOEXP_TASK=off it is e8b21559c1a00344 (these two alone: 2c0f5f49ea05676c); and dbg_init in the
+// start's stage 0_7 (4.6.33) with DISPLAY_CHANGE as a kernel task (K-CHGTASK; docs/hle-gaps/4.1.md 4.1.54): 1.7 us more
+// lab time, the same frames, GUI state and hook log; with OM_IOEXP_TASK=off it is cf9eb1905dbc982a, these two alone
+export const WORKLOAD_DIGEST = '78a4679ac3d9ad11';
 // The play parser's defaults and the keys the recording adds: the ctor's kwargs must have exactly
 // these keys.
 export const PLAYER_PARSER = { lang: 'en', device: 'tft', evf_layout: false, a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall',
@@ -172,7 +178,7 @@ export const PLAYER_EXTRA_KEYS = ['no_wait_on_error'];
 // keys a later option added: a recording made before it lacks them, and the Player takes the option's default (irq,
 // play's --irq of 2026-12-02, too: the recordings hold inputs only, so one made under the TB-layout model replays on
 // the default, any, and its outcomes are golden's)
-export const PLAYER_ADDED_KEYS = ['hdmi', 'audio', 'rotate', 'take', 'cpu2', 'irq', 'cpu3', 'cpu1', 'time', 'insn_ns', 'camapp', 'play_native', 'creative_dial'];
+export const PLAYER_ADDED_KEYS = ['hdmi', 'usb', 'audio', 'rotate', 'take', 'cpu2', 'irq', 'cpu3', 'cpu1', 'mvr', 'time', 'insn_ns', 'camapp', 'play_native', 'creative_dial', 'sleep', 'loader'];
 export const OUT_PLACEHOLDER = '<out>', REPLAY_PLACEHOLDER = '<replay>';
 export const WALL_PATHS = {
   step: [['seconds']],

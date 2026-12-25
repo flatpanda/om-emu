@@ -17,6 +17,9 @@
 //                 and raises its line, the slices end where events fall due, a snapshot and restore bring the clock,
 //                 the queue and the instruction count back, and a RUN_TO_EVENT whose limit the instructions passed
 //                 moves nothing (H-RUNTOPAST) where without the option it is refused
+//   eventErrorUnits  a device whose event throws the bus error (BUS): no CPU access takes it, not even the store or load
+//                 of another device that commits the event's time: a host error of the clock, after which every run
+//                 is HostStopped; a thrown value that is not an Error is named by HostStopped too
 //   coresTimeUnits  the cores option with machine time (A-CORETIME, A-COREWAKE; below)
 //   mtimeSession  (E143's firmware) the open, S1 / S2, the menu and playback with --time machine (below)
 //   node emu/test/test_mtime.mjs [--session]
@@ -241,6 +244,41 @@ export async function machineUnits() {
 //     before core 0's next instructions; the control (no wake events: Cores.wakeAt null) waits for core 0's quantum
 //   - a snapshot and restore bring the wake device and the clock back
 const BANK0 = 0x99200000, BANK2 = 0x99B00000, IVAR2 = 0x8008, H2 = 0x60030400;
+export async function eventErrorUnits() {
+  const t = tester(), { ok } = t;
+  const { createMachine, HostStopped } = await import('../src/machine.mjs');
+  // [what the loop does, its code (then bra back)], a0 at the IRQ controller's +0x884 (storage). The loops with a device
+  // access schedule the event at their first access, 3 ns on: inside the slice, so the next access's commit fires it
+  for (const [what, code] of [['an unrelated loop', [0x40, 0xca, 0xff]], ['a loop of stores to another device', [0x60, 0xca, 0xff]], ['a loop of loads from another device', [0x70, 0xca, 0xff]]]) {
+    for (const bus of [false, true]) {
+      const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, time: { nsPerInsn: 2 } });
+      load(m, code);
+      const r = m.getRegs(); r[0] = 0; r[4] = 0x99200884; m.setRegs(r);
+      const { sched, clock } = m.devices, owner = { fired: 0, onEvent() { owner.fired++; if (bus) throw BUS; } };
+      if (code[0] === 0x40) sched.at(1001, owner, 1);
+      else m.setMmioTrace(() => { m.setMmioTrace(null); sched.at(clock.t + 3, owner, 1); });
+      let e = null, res = null;
+      try { res = m.cont({ budget: 2000 }); } catch (x) { e = x; }
+      if (!bus) { ok(e === null && res === 'paused' && owner.fired === 1, `${what}: the control event passes (${e ?? res}, fired ${owner.fired})`); continue; }
+      ok(e instanceof Error && /event at \d+ ns ended in a bus error/.test(e.message), `${what}: a bus error in an event is a host error naming its time, no fault of the CPU: ${e ? `${e.name} ${e.message} ${JSON.stringify(e)}` : `${res} ${JSON.stringify(m.lastStop())}`}`);
+      let n = null;
+      try { m.step(); } catch (x) { n = x; }
+      ok(n instanceof HostStopped && n.cause === e, `${what}: the next step is HostStopped: ${n?.name} ${n?.message}`);
+    }
+  }
+  // a thrown value that is no Error, from a hook of the run
+  for (const v of [BUS, 'a string', undefined]) {
+    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, time: { nsPerInsn: 2 } });
+    load(m, LOOP);
+    m.setProbes([P0], () => { throw v; });
+    let threw = false, n = null;
+    try { m.cont({ budget: 10 }); } catch (x) { threw = x === v; }
+    try { m.step(); } catch (x) { n = x; }
+    ok(threw && n instanceof HostStopped && n.cause === v, `a host error that is not an Error (${v === BUS ? 'BUS' : v}): ${n?.name} ${n?.message}`);
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
 export async function coresTimeUnits() {
   const t = tester(), { ok } = t;
   const { createMachine } = await import('../src/machine.mjs');
@@ -494,7 +532,7 @@ export async function playerCamappUnits() {
 }
 
 export async function mtimeUnits() {
-  const parts = [schedUnits(), await timerUnits(), await machineUnits(), await coresTimeUnits(), await playerTimeUnits(), await playerCamappUnits()];
+  const parts = [schedUnits(), await timerUnits(), await machineUnits(), await eventErrorUnits(), await coresTimeUnits(), await playerTimeUnits(), await playerCamappUnits()];
   return { checks: parts.reduce((n, p) => n + p.checks, 0), bad: parts.flatMap((p) => p.bad) };
 }
 

@@ -30,7 +30,8 @@ import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
-import { checkImage, checkBlock, loadNand, envMachine } from '../checks/lib/env.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkImage, checkBlock, loadNand, loadRomTail, envMachine } from '../checks/lib/env.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODEL_INFO } from '../src/fw/model.mjs';
 import { romPath, resPath } from '../src/fw/models.mjs';
@@ -38,7 +39,7 @@ import { Session, dump, logical, inventory, STAGE2_SCENARIOS, STAGE3_SCENARIOS }
 import * as K from '../scenarios/kernel.mjs';
 import { R, S, PC } from '../src/core/cpu.mjs';
 
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const IMAGE = path.join(REPO, romPath(MODEL_INFO));
 const KERNEL = K.SESSIONS;
 const STAGE0 = [...KERNEL, 'osd'];
@@ -62,14 +63,15 @@ const BLOCK = path.join(REPO, resPath(MODEL_INFO));
 export function loadImage() { return expandImage(checkImage(new Uint8Array(fs.readFileSync(IMAGE)), IMAGE)); }   // the run-time image (src/fw/expand.mjs)
 export function loadBlock() { return checkBlock(new Uint8Array(fs.readFileSync(BLOCK)), BLOCK); }
 export { loadNand };              // the NAND the play bring-up's resource tables are read from (src/lab/resnand.mjs)
+export { loadRomTail };           // the main block's container tail (src/lab/menu.mjs S-FWVERSION)
 
 // Run scenario names; returns { sessions: [Session], rc, stdout }. calls: the directory of the inputs (default
 // emu/scenarios/calls): the replayed scenarios read <calls>/<scenario>.calls.json (scenarios/session_replay.mjs), osd
 // <calls>/osd.calls.json or, without one, the generated inputs (osdInputs). onSession(session) is called as each
 // session begins (a caller that must see a session's partial trace after a throw collects them there). resBlock: the
 // resource block (loaded on first use when not given); nand: the NAND view (env.nand, src/lab/resnand.mjs; loadNand()'s
-// when not given).
-export async function runScenarios(names, { rom, resBlock, nand, trace = false, onSession = null, onAction = null, clock, replayStats, slice, calls = CALLS_DIR } = {}) {
+// when not given); romTail: the main block's container tail (env.romTail; loadRomTail()'s when not given).
+export async function runScenarios(names, { rom, resBlock, nand, romTail, trace = false, onSession = null, onAction = null, clock, replayStats, slice, calls = CALLS_DIR } = {}) {
   const sessions = [];
   const stdout = [];
   let pending = null, current = null;
@@ -108,6 +110,7 @@ export async function runScenarios(names, { rom, resBlock, nand, trace = false, 
     const S1 = await import('../scenarios/session_replay.mjs');
     env.resBlock = resBlock ?? loadBlock();
     env.nand = nand ?? loadNand();
+    env.romTail = romTail === undefined ? loadRomTail() : romTail;
     for (const n of replayed) {
       const file = path.join(calls, `${n}.calls.json`);
       if (!CALLS.has(file)) CALLS.set(file, JSON.parse(fs.readFileSync(file, 'utf8')));
@@ -330,4 +333,4 @@ export function firstDivergence(ref, tr, prefix = false) {
   return null;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) await main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();

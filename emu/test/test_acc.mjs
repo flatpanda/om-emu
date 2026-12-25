@@ -1,12 +1,17 @@
-// The accelerometer stand-in's sample (src/lab/acc.mjs), without firmware:
+// The accelerometer stand-in (src/lab/acc.mjs). Its sample, without firmware:
 //   accUnits  the body's reading of a tilt (level: 1 g up; roll and pitch: the x and z components the gauge's getter
 //             reads back as -asin), the axis table's inverse (E143's {1, -2, 3}: sensor y = -body y) round-tripped
 //             through the firmware's remap, a non-permutation and a sample past 16 bits refused, and A-ACC-2's range
 //             (45 degrees either way, the body's y axis dominant) with its reasons; with PER_ROTATE (--rotate on) the
 //             whole range, roll within 180 and pitch within 90 degrees, and the readings PER_ROTATE turns on (portrait:
 //             1 g along the body's x axis; the lens down: along z)
-//   node emu/test/test_acc.mjs
-import { bodyReading, sensorOf, bodyOf, tiltRefusal, AccError, TILT_MAX_DEG, ROLL_MAX_DEG, PITCH_MAX_DEG } from '../src/lab/acc.mjs';
+// and in a session on a body that runs it (OM_EMU_MODEL; docs/hle-gaps/4.4.md 4.4.18):
+//   accSession  the probe's register accesses, the level sample in the body's own axes (E148's table {-1, 2, 3}: 0,
+//               +16384, 0), the gauge's getter and the orientation after tilts, and Setup's Level Adjust: Adjust takes
+//               its samples, stores the tilted one as the user's pose, and the camera is back on the shooting screen.
+//               Control: with no sample delivered (acc-still) the camera stays in Adjust
+//   node emu/test/test_acc.mjs [--session]
+import { accOf, bodyReading, sensorOf, bodyOf, tiltRefusal, AccError, TILT_MAX_DEG, ROLL_MAX_DEG, PITCH_MAX_DEG } from '../src/lab/acc.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e instanceof cls) return true; throw e; } };
 const near = (a, b, eps = 1e-9) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= eps);
@@ -39,7 +44,71 @@ export function accUnits() {
   return { checks, bad };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const SHOOTING = 'SS_COMMON/ID_ST_CA_REQ_DISP';
+// the keys to Level Adjust's Adjust, by the body's menu (X): on E143, E146, E147 and E148 the fourth row of Setup's last
+// page; on E144, E139 and E137 the third row of the custom menu's J1, on E142 and E140 the second row of its last section
+const DOWNS = (n) => Array(n).fill('down');
+const J1 = ['menu', 'left', ...DOWNS(4), 'right', 'up', 'up', 'right', 'down', 'down', 'ok', 'down', 'ok'];
+const LAST = ['menu', 'left', ...DOWNS(5), 'right', 'up', 'right', 'down', 'ok', 'down', 'ok'];
+const TO_ADJUST = { E144: J1, E139: J1, E137: J1, E142: LAST, E140: LAST };
+const SETUP = ['menu', 'right', 'right', 'right', 'right', 'right', ...DOWNS(3), 'ok', 'down', 'ok'];
+// [roll, pitch, the getter's horizon and vertical (0.1 degree: the roll, and a third of the pitch), the orientation's
+// EXIF code]
+const TILTS = [[5, 0, 50, 0, 1], [-3, 6, -30, 20, 1], [0, -9, 0, -30, 1], [90, 0, null, 0, 8], [180, 0, null, 0, 3], [0, 0, 0, 0, 1]];
+export async function accSession() {
+  const bad = [], J = JSON.stringify;
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { openSession } = await import('../host/session.mjs');
+  const ACC = accOf();
+  const near2 = (a, b) => b === null || Math.abs(a - b) <= 2;
+  const { A, MODEL } = await import('../src/fw/model.mjs');
+  // the data-object read 0x500417da and the user pose kinds x, y, z, temperature that Adjust writes (D, as
+  // checks/check_level.mjs)
+  const STORE_READ = A(0x500417DA), USER_POSE = [0x4EBA, 0x4ECA, 0x4EDA, 0x4EEA];
+  // Level Adjust at a tilt, as its user pose is then not the level one: the camera is back on the shooting screen, and
+  // MENU opens the menu and leaves it (E144's and the others' custom menu has a level more): [the failed step or null,
+  // the samples it took]
+  const back = [`expect:gui=${SHOOTING}`, 'menu', 'menu', ...(TO_ADJUST[MODEL] ? ['menu'] : []), 'wait:1000', `expect:gui=${SHOOTING}`];
+  const adjust = (s) => {
+    const acc = s.player.session.acc, n0 = acc.samples;
+    for (const t of ['tilt:roll=2,pitch=-3', ...(TO_ADJUST[MODEL] ?? SETUP), 'wait:3000', ...back]) {
+      const r = s.step(t);
+      if (!r.ok) return [`${t}: ${r.error}`, acc.samples - n0];
+    }
+    return [null, acc.samples - n0];
+  };
+  const s = await openSession({ nvram: 'off', say: () => {} });
+  try {
+    const acc = s.player.session.acc;
+    s.step('wait:500');
+    ok(J(acc.reg_log) === J([['open', ...ACC.dev], ['read', ...ACC.who_am_i], ...ACC.setup.map((w) => ['write', ...w]), ['close', ACC.dev[0]]]), `the probe's accesses ${J(acc.reg_log)}`);
+    ok(J(acc.level) === J(sensorOf(bodyReading(0, 0, 16384), acc.axes)), `the level sample ${J(acc.level)}, the axis table ${J(acc.axes)}`);
+    for (const [roll, pitch, horizon, vertical, exif] of TILTS) {
+      const r = s.step(`tilt:roll=${roll},pitch=${pitch}`), g = acc.gauge(), turn = acc.status().rotation;
+      ok(r.ok && near2(g.horizon, horizon) && near2(g.vertical, vertical) && g.horizon_ok === 1 && g.vertical_ok === 1 && turn?.exif === exif,
+        `roll ${roll}, pitch ${pitch}: the gauge ${J(g)}, the orientation ${J(turn)}, want ${horizon}, ${vertical}, EXIF ${exif} ${r.error ?? ''}`);
+    }
+    const [err, n] = adjust(s), lab = s.player.session.lab;
+    ok(err === null && n > 12, `Level Adjust: ${err ?? ''} ${n} samples`);
+    const pose = USER_POSE.map((k) => (lab.call(STORE_READ, { d0: k, d1: 0, a0: 0 }, null, null, 20000).d0 << 16) >> 16);
+    ok(J(pose) === J([...sensorOf(bodyReading(2, -3, 16384), acc.axes), 250]), `the store's user pose 0 ${J(pose)}, want the adjusted sample and 25.0 degC`);
+  } finally { s.close(); }
+  const c = await openSession({ nvram: 'off', say: () => {} });
+  try {
+    c.player.session.acc.mutant = 'acc-still';
+    const [err] = adjust(c);
+    ok(/^expect:gui/.test(err ?? ''), `control: without samples Adjust does not end: ${err ?? 'it ended'}`);
+  } finally { c.close(); }
+  return { checks, bad };
+}
+
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--session')) {
+  const u = await accSession();
+  console.log(`the accelerometer in play: ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  process.exit(u.bad.length ? 1 : 0);
+} else if (import.meta.url === `file://${process.argv[1]}`) {
   const u = accUnits();
   console.log(`accelerometer sample units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));

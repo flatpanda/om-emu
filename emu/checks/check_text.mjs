@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FIXTURES, labEnv, loadImage, loadBlock, runMain, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -193,7 +194,7 @@ function apply_mutant(name) {
 function run_mutants() {
   let bad = 0;
   for (const [name, what] of MUTANTS) {
-    const r = spawnSync(process.execPath, [new URL(import.meta.url).pathname], { encoding: 'utf8', env: { ...process.env, OM_TEXT_MUTANT: name, OM_RNG_TAPE: '', OM_CHECK_RESULTS: '' }, maxBuffer: 1 << 26 });
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { encoding: 'utf8', env: { ...process.env, OM_TEXT_MUTANT: name, OM_RNG_TAPE: '', OM_CHECK_RESULTS: '' }, maxBuffer: 1 << 26 });
     const out = (r.stdout + r.stderr).trim().split(/\r\n|\r|\n/).filter((_, i, a) => a.length > 1 || a[0] !== '');
     const fails = out.filter((line) => line.startsWith('[FAIL]'));
     const ok = eq(!!(r.status === 1 && !hasStack(out) && out.length && out.at(-1).startsWith('FAILED') && (fails.length || out.at(-1).startsWith('FAILED:'))), true);
@@ -561,4 +562,4 @@ export async function main(argv) {
   return passed ? 0 : 1;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_text.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_text.mjs', main);

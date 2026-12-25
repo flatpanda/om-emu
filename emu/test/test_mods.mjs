@@ -80,7 +80,7 @@ export function modsUnits() {
   const t = tester(), { ok } = t;
   const N = 4096, BASE = 0x60021020, A = random(N, 1), RES = random(512, 4), SPAN = [0x400, 0x800];
   // the made-up body: its resource block follows the main block, the lab reads its first 256 bytes
-  const M = { E901: { name: 'Made-up A', bin: 'OLY_E_901_1200_0000_0000.BIN', version: '1.2', rom_len: N, rom_sha256: sha(A), res_block: `blk${(N + 64).toString(16).padStart(8, '0')}.OE.0101.bin`, res_len: 256, image_base: BASE } };
+  const M = { E901: { name: 'Made-up A', bin: 'OLY_E_901_1200_0000_0000.BIN', version: '1.2', rom_len: N, rom_sha256: sha(A), res_block: `blk${(N + 64).toString(16).padStart(8, '0')}.OE.0101.bin`, res_len: 256, image_base: BASE, bin_blocks: [[0x0100, 0x1000], [0x0101, 0x2000]] } };
   const layout = patchLayout(M.E901);
   // an expand that decodes the span to other bytes, as an olycompress container does (a function of the block alone)
   const expand = (rom) => { const out = rom.slice(); for (let i = SPAN[0]; i < SPAN[1]; i++) out[i] = rom[i] ^ 0x5a; return out; };
@@ -275,6 +275,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   };
   if (all || process.argv.includes('--units')) say('mods.json and version-only containers, units', modsUnits());
   if (all || process.argv.includes('--files')) say('mods.json on E139\'s blocks', await modsFiles());
-  if (process.argv.includes('--session')) say(`mods.json and --main on E139 (bin/session.mjs)`, await modsSession());
+  // a skip fails here: the suite's block (bin/test.mjs) reads this child's exit status alone
+  if (process.argv.includes('--session')) { const r = await modsSession(); say(`mods.json and --main on E139 (bin/session.mjs)`, r); fail += r.skipped.length; }
   process.exit(fail ? 1 : 0);
 }

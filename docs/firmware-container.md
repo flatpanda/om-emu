@@ -81,7 +81,8 @@ The encoding is the long-known Olympus `oly_fw_manip` scheme (community tool wit
 - Checksum: the sum of the u32 little-endian words over the head, the descrambled body and the tail is 0.
 - The camera's updater checks, in this order: the length, the first 20 bytes of head against tail, the sum, the type's
   first letter and the model (the Mark II also takes the OM-1's); not the version, the load address (where it writes the
-  block) or which blocks are there (X on E143, `analysis/oly-fw-analysis/README.md` 9).
+  block) or which blocks are there (X on E143, `analysis/oly-fw-analysis/README.md` 9). `node emu/test/test_fwcheck.mjs
+  --bin FILE` warns of each.
 - Main code load address: head field `0x08`, `0x50000000` on the OM-1 and the OM-1 Mark II. The run-time base the
   code's pointers assume is a different matter (`0x60021020` on E143; `docs/model-survey.md`).
 
@@ -91,8 +92,8 @@ use the same container and scramble as the old E-series. Block `blk02000000` is 
 
 Readers: `emu/src/fw/olyfw.mjs` (the JS unpacker the emulator uses; `emu/test/test_unpack.mjs` checks the blocks it
 walks against the files in `unpacked/E143`) and `tools/olyfw.py <BIN> [--dump]` (walks the blocks, descrambles, verifies
-the checksums and with `--dump` writes each block to the current directory). `olyfw.py` also has the inverse
-`scramble()`; all six OM-1 v1.9 blocks round-trip byte for byte.
+the checksums and with `--dump` writes each block to the current directory). A block that overruns the file is named and
+the exit status is 1. `olyfw.py` also has the inverse `scramble()`; all six OM-1 v1.9 blocks round-trip byte for byte.
 
 The descrambled main code is full of readable text: `OM-1`, `OM SYSTEM CAMERA`, lens names,
 `- uITRON Error Code -` (the RTOS is uITRON) and debug symbols such as `[GUI App] Class::method()`, about 97,000

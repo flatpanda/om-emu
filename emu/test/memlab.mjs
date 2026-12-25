@@ -42,7 +42,7 @@ function fakeSession() {
     frame() {
       const px = new Uint8Array(W * H * 4).fill(n & 0xff);
       px[0] = n >> 8;                                // a new composite each dial: a new sha, a new PNG
-      if (leak === 'worker') kept.push(px);
+      if (leak === 'worker') kept.push(px.slice());   // (px itself goes to the main thread)
       if (leak === 'heap') kept.push(Array.from({ length: HEAP_LEAK_N }, (_, i) => ({ i, n })));   // JS objects: heap, not external
       return [W, H, px];
     },

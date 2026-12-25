@@ -8,11 +8,13 @@
 // it serves only each body's latest release, so one other than the release MODELS pins is refused), checked against
 // its BLOBS.sha256 pin (a file that is not the pinned one is refused with what src/fw/identify.mjs finds it to be),
 // unpacked with the JS unpacker (src/fw/olyfw.mjs labBlocks), and both blocks and the extract checked against MODELS
-// (src/fw/labfw.mjs checkFirmware, labNand) before any is written. Node only.
+// (src/fw/labfw.mjs checkFirmware, labNand) before any is written. With them goes the main code block's container tail
+// (tailPath, 32 bytes: the version the camera shows, checks/lib/env.mjs loadRomTail, which reads it from the .BIN where
+// it is not kept, so blocks unpacked before it are not made again for it). Node only.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { romPath, resPath, nandPath } from '../src/fw/models.mjs';
+import { romPath, resPath, nandPath, tailPath } from '../src/fw/models.mjs';
 import { REPO, binPin, blocksPresent } from './blobs.mjs';
 import { writeFileAtomic } from './atomic.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
@@ -89,6 +91,7 @@ export async function provision(prog, { make = true, verify = false, bin = null 
     fs.mkdirSync(path.dirname(rom), { recursive: true });
     put(rom, blocks.rom.data);
     put(res, blocks.res.data);
+    put(path.join(REPO, tailPath(MODEL_INFO)), blocks.rom.tail);
     if (extract) put(nand, extract);
     say(`${dir} ready`);
     return 0;

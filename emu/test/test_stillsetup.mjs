@@ -26,15 +26,16 @@
 //                       Film (the still parameters' +40 u16 and +44, the stock helper's answer for them, +55, 0), the
 //                       job's key 11 and no texture at job+8324 yet. Let go (the session reads the whole NAND from
 //                       the .BIN, nand 'bin'), the build runs the pipeline block's texture program (S-PIPETEX) and the
-//                       imgpro unit's band copies (S-PROCOPY), the object is made ready, the stock set-up runs and S2's
+//                       imgpro unit's band copies, the object is made ready, the stock set-up runs and S2's
 //                       picture is FILM 3's (docs/hle-gaps/4.3.md 4.3.49; until then the session stopped at the
 //                       pipeline unit's first write, the page 0x9c201000). No Caduceus byte is in this file
 //   grainyFilmSession   (E143, E146 and E147; the .BIN in fw/ or $OM_FW_DIR) stock Grainy Film at S2: on E147 the
 //                       creative dial at ART; the picture mode (setting 38017) set to Grainy Film, 104, by the
 //                       firmware's settings write (a call), S2: the stock set-up asks the texture builder once, the
 //                       build issues its 4 column requests and its 2 band copies, the object is made ready (never the
-//                       failed build's path) and freed after the shot, the picture is written, and S-PIPETEX and
-//                       S-PROCOPY are in use; control: the start's picture mode written back (E147's ART: Pop Art,
+//                       failed build's path) and freed after the shot, the picture is written, S-PIPETEX is in
+//                       use and S-PROCOPY is not (the texture lies in REC's work pool, on the bus's memory: the
+//                       copies move their bytes); control: the start's picture mode written back (E147's ART: Pop Art,
 //                       100), the next shot never calls the builder. Once with the whole NAND from the .BIN and once
 //                       with the extract, which keeps the resource 0x8001 the build reads (src/fw/nand.mjs
 //                       KEPT_RESOURCES)
@@ -221,7 +222,7 @@ export async function caduceusSetupSession() {
         `the film with Grain: the builder is called from their code block (return ${h8(at.mdr ?? 0)}, the block at ${h8(code)}) with the still's resource manager ${h8(at.res ?? 0)} (a0 ${h8(at.a0 ?? 0)}) and Grainy Film's key block ${want} (${at.block})`);
       ok(at.key === 11 && at.texture === 0, `the film with Grain: the job is COLOR's (key ${at.key}) and holds no texture yet (job+8324 ${h8(at.texture ?? 1)})`);
       // let go (the whole NAND from the .BIN: the build reads the resource 0x8001, docs/hle-gaps/4.3.md 4.3.49): the build
-      // runs the pipeline block's texture program (S-PIPETEX) and the imgpro unit's band copies (S-PROCOPY), the object
+      // runs the pipeline block's texture program (S-PIPETEX) and the imgpro unit's band copies, the object
       // is made ready and S2 finishes with the film's picture
       const after = {};
       for (const r of recs.slice(n0)) for (const [pc, n] of Object.entries(r.hit_counts ?? {})) after[pc] = (after[pc] ?? 0) + n;
@@ -232,7 +233,7 @@ export async function caduceusSetupSession() {
     } finally {
       const sum = g.close();
       ok(sum.pokes.length === 0 && sum.harness_inputs.length === 0, `the film with Grain: no poke and no harness input: ${JSON.stringify({ pokes: sum.pokes, harness: sum.harness_inputs })}`);
-      ok(['S-PIPETEX', 'S-PROCOPY'].every((l) => sum.stand_ins.includes(l)), `the film with Grain: the texture program and the copy in use: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
+      ok(sum.stand_ins.includes('S-PIPETEX') && !sum.stand_ins.includes('S-PROCOPY'), `the film with Grain: the texture program in use, and the copies move their bytes: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -243,7 +244,7 @@ export async function caduceusSetupSession() {
 // Stock Grainy Film at S2 on E147, E143 and E146 (docs/hle-gaps/4.3.md 4.3.49): E147's creative dial at ART, the
 // picture mode set to Grainy Film through the firmware's own settings write (a call the summary lists), S2; the stock
 // set-up asks the cached texture builder for its texture, whose build runs the pipeline block's texture program
-// (S-PIPETEX) a column at a time and copies the first band down the texture with the imgpro unit (S-PROCOPY), and the
+// (S-PIPETEX) a column at a time and copies the first band down the texture with the imgpro unit, and the
 // picture is written. The build reads the resource 0x8001, a large-data record of 2359296 bytes: once from the whole
 // NAND of the .BIN (openSession's nand 'bin'), once from the extract, which keeps it by its id (4.8.md 4.8.43).
 // Control: with the start's picture mode written back (E147's ART: Pop Art, 100) the next shot never calls the builder.
@@ -311,7 +312,7 @@ export async function grainyFilmSession() {
         `${G.dial === null ? 'the start\'s picture mode' : 'ART at its own art filter'} again (setting 38017 ${m2}, the start's ${m0}${G.dial === null ? '' : `, want Pop Art ${POPART}`}): the texture builder never: ${JSON.stringify(c2)} ${failed ? JSON.stringify(failed).slice(0, 300) : ''}`);
     } finally {
       const sum = s.close();
-      ok(['S-PIPETEX', 'S-PROCOPY', 'A-IMGPIPE-1', 'A-IMGPRO-1'].every((l) => sum.stand_ins.includes(l)), `Grainy Film: the stand-ins in use name the texture program and the copy: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
+      ok(['S-PIPETEX', 'A-IMGPIPE-1', 'A-IMGPRO-1'].every((l) => sum.stand_ins.includes(l)) && !sum.stand_ins.includes('S-PROCOPY'), `Grainy Film: the stand-ins in use name the texture program, and the copies move their bytes: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
       ok(sum.pokes.length === 0 && sum.harness_inputs.length === 0, `no poke and no harness input (the settings write is a call): ${JSON.stringify({ pokes: sum.pokes, harness: sum.harness_inputs })}`);
     }
   }
@@ -448,7 +449,7 @@ export async function grainAfterShotSession() {
     } finally {
       const sum = s.close();
       if (keys) {
-        ok(['S-PIPETEX', 'S-PROCOPY'].every((l) => sum.stand_ins.includes(l)), `${who}: the texture program and the copy in use: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
+        ok(sum.stand_ins.includes('S-PIPETEX') && !sum.stand_ins.includes('S-PROCOPY'), `${who}: the texture program in use, and the copies move their bytes: ${JSON.stringify(sum.stand_ins.filter((l) => /PIPE|PRO/.test(l)))}`);
         ok(sum.pokes.length === 0 && sum.harness_inputs.length === 0 && sum.calls.length > 0 && sum.calls.every((x) => x.fn === h8(GET)),
           `${who}: no poke and no harness input, and no call but the settings read: ${JSON.stringify({ pokes: sum.pokes, harness: sum.harness_inputs, calls: sum.calls })}`);
       }

@@ -13,13 +13,16 @@
 //     watchdog's set returns (nothing restarts the camera); the run ends at the reporter's branch to itself.
 // The step fails as before, with the lab's own text first. Nothing here runs without the option or without a trap; the
 // registers are put back after it, the memory the handler wrote (the stack below the trap, its save area) is not.
+// CPU 0's trap only: a native second core's is named by the same classes in every mode (coreFaultText), and the handler is
+// not run for it.
 import { A, fact, IMAGE_BASE } from '../fw/model.mjs';
 import { WATCHDOG_E143 } from '../fw/facts.mjs';
 import { BOARD } from '../fw/board.mjs';
-import { runtime } from './hle.mjs';
+import { runtime, where } from './hle.mjs';
+import { NativeKernel } from './kernel.mjs';
 import { PRINTS } from './rtos.mjs';
 import { STUB } from './display.mjs';
-import { afterCall } from './verdicts.mjs';
+import { afterCall, lastCall } from './verdicts.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 // the lab's trap codes (src/core/cpu.mjs) that a system error's class stands for: {bit of 0x8044, its name}
@@ -63,6 +66,21 @@ export function nmiReport(lab, r, classBit = NMI_CLASSES[r.fault]?.bit) {
   }
   const said = text.replace(/\r/g, '').trim();
   return `${end ? "the firmware's NMI report" : `the firmware's NMI report, incomplete (${why})`} (--cpu-faults report):\n${said || '(nothing)'}`;
+}
+// What the lab adds to a native second core's fault (src/core/cores.mjs faultText): the system error's class as above, the
+// core's running task ('an interrupt' while its nesting byte is not 0), the CALL it made or was entered by last, and
+// CPU 0's own line for a stop (hle.mjs _stopped). f: the Fault, R: the core's registers, lines: its trap lines
+export function coreFaultText(lab, core, f, R, lines) {
+  const nk = new NativeKernel(lab, core), said = [];
+  if (NMI_CLASSES[f.code]) said.push(NMI_CLASSES[f.code].name);
+  try {                                                  // before the core's kernel is up its block points nowhere
+    const tcb = lab.sim.u32(nk.kcb(96));
+    if (lab.sim.read(nk.kcb(28), 1)[0]) said.push('in an interrupt');
+    else if (tcb) { const b = lab.sim.read(tcb + 16, 2); said.push(`task 0x${(b[0] | b[1] << 8).toString(16)}`); }
+  } catch { said.push('no task'); }
+  const call = lastCall(lab.image, IMAGE_BASE, R[11] >>> 0);
+  if (call !== null) said.push(`its last call at ${where(call)}`);
+  return `${said.length ? ` (${said.join(', ')})` : ''}: stopped at ${where(R[9])} fault=${f.code}: ${lines.join('\n')}`;
 }
 // a free entry of the lab stub's allow table (src/dev/stub.mjs), or -1
 function allowSlot(sim) {

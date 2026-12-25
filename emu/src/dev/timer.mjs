@@ -20,6 +20,14 @@ export class Clock {
     return at;
   }
   publish() { for (const s of this.src) if (s.publish) s.publish(); }
+  // An event is no CPU access, even one that falls due while an access commits its time (src/core/mem.mjs ctx.io): a
+  // device that answers one with a bus error has a hole in the model, not a fault for the instruction that runs then
+  fire(s, at) {
+    try { s.fire(at); } catch (e) {
+      if (e === BUS) throw new Error(`lab clock: a device's event at ${at} ns ended in a bus error with no CPU access to take it (model bug)`);
+      throw e;
+    }
+  }
   advance(target, firstOnly) {
     let fired = 0;
     for (;;) {
@@ -30,7 +38,7 @@ export class Clock {
       this.t = at;
       fired = 0;
       for (let i = 0; i < this.src.length; i++) {
-        if (this.src[i].next() === at) { this.src[i].fire(at); fired |= 1 << i; }
+        if (this.src[i].next() === at) { this.fire(this.src[i], at); fired |= 1 << i; }
       }
       if (firstOnly) break;
     }

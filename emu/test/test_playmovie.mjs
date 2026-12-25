@@ -1,0 +1,263 @@
+// A movie file on the card in playback (H-MOVPSTART, src/lab/playmod.mjs MoviePlayer; docs/hle-gaps/4.8.md 4.8.46):
+// PLAY with control camapp 3 and the play module native. The files are built here (buildMov), an ISO QuickTime file with
+// the vendor data the firmware's parser wants (0x5052afc4, its udta 0x5052b859); no camera's file is used.
+//   movieUnits         without firmware: the built file's atoms nest and end where their sizes say, moov lies before
+//                      an empty mdat, in the second one the time code's word, the pictures and the sound; a control
+//   vdecUnits          without firmware: the movie decoder's register file (src/dev/vdec.mjs, A-VDEC-1) takes the
+//                      driver's reset and set-up and refuses an operation by name, and the NACH units' flush
+//                      (src/dev/bus.mjs, A-NACH-1); the refusals are the controls
+//   playMovieSession   the process's model (E143, E146 or E147): PLAY shows the last file's movie view with the file's own
+//                      thumbnail, movp_open, movp_get_file_info and movp_close return 0 to the play module and the
+//                      record holds the file's size in pixels, rate, length and time code; LEFT, a file whose vendor
+//                      halfword is not the camera's: refused, No Picture; LEFT, a second movie with other values and
+//                      another thumbnail. Then the end of the way: OK on the view, OK on its menu's Play Movie:
+//                      the camera's checks take the file and CPU 1 stops by name at the decoder's first operation
+//                      (docs/hle-gaps/4.8.md 4.8.54)
+//   playMovieForm      a file whose video track has no edit list: its view is shown, Play Movie ends in the camera's
+//                      warning and the decoder is not touched (the control of the file's form)
+//   playMovieControl   the mutant no-movpstart (the lab before): the same card, No Picture and no request answered
+//   node emu/test/test_playmovie.mjs [--session]          (OM_EMU_MODEL=E146 or E147 for the other two)
+import { fileURLToPath } from 'node:url';
+import { jpegSegments } from '../refs/exif.mjs';
+import { encodeJpeg as encodeOneTable } from './test_imgpipe.mjs';
+import { createMachine } from '../src/machine.mjs';
+import { BUS } from '../src/core/mem.mjs';
+
+const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
+const cat = (...parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
+const u8 = (...v) => Uint8Array.from(v);
+const u16 = (...v) => cat(...v.map((x) => u8(x >>> 8 & 255, x & 255)));
+const u32 = (...v) => cat(...v.map((x) => u8(x >>> 24, x >>> 16 & 255, x >>> 8 & 255, x & 255)));
+const zeros = (n) => new Uint8Array(n);
+const text = (s, n = s.length) => { const out = new Uint8Array(n); for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out; };
+const atom = (type, ...parts) => { const b = cat(...parts); return cat(u32(b.length + 8), text(type), b); };
+const MATRIX = u32(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000);
+
+// the encoder's stream with its two Huffman tables under the ids 1 too: the play module's JPEG parse asks for all four
+// (0x50429758: 0x3097 without them)
+export function fourTables(b) {
+  const segs = jpegSegments(b), sos = segs.at(-1).at;
+  const more = segs.filter((s) => s.marker === 0xc4).flatMap((s) => { const c = [...b.subarray(s.at, s.at + 2 + s.length)]; c[4] |= 1; return c; });
+  return cat(b.subarray(0, sos), u8(...more), b.subarray(sos));
+}
+// a w x h JPEG (4:2:2) of 4 x 3 flat patches, each [Y, Cb, Cr]
+const patches = (w, h, colours) => {
+  const p = [0, 1, 2].map(() => new Uint8Array(w * h));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) p[c][y * w + x] = colours[Math.floor(3 * y / h) * 4 + Math.floor(4 * x / w)][c];
+  return fourTables(encodeOneTable(w, h, p, [2, 1], 4));
+};
+
+// a movie as the firmware's parser takes it: ftyp, moov (mvhd; avc1, sowt and tmcd tracks; udta with the vendor data),
+// mdat (empty), mdat (the time code's one sample, the pictures, the sound). CPU 0's parser reads the time code 8 bytes
+// past the end of the first mdat (0x5052b355..0x5052b36f) and CPU 1's demuxer goes on from it to the pictures. The
+// picture samples are placeholders, a slice's first bits (first_mb_in_slice 0, slice_type 7 or 5, which the demuxer
+// reads itself, 0x516e9908..0x516e99c3) and zeros: nothing here decodes them. The form is the one CPU 1's box walk
+// 0x5175c6a7, its check 0x5176097b and the demuxer's open 0x516e488e take (docs/hle-gaps/4.8.md 4.8.54): ftyp's 16
+// bytes, one edit in each track, the sound description's version 1, TAGS's first bytes, the time scales of RATES.
+// rate_code: the vendor data's code of the rate (0x5052b859's table: 3 = 25, 4 = 30); vendor: the halfword 0x518c4bdb
+// checks; edits: false leaves edts out
+const RATES = { 3: [90000, 3600, 25], 4: [90000, 3003, 30] };          // rate_code -> time scale, frame time, nominal fps
+export function buildMov({ width = 1920, height = 1080, rate_code = 4, frames = 90, rate = 48000, vendor = 0xff05, thumb, screen, date = '2026:12:24 10:00:00', timecode = 0, edits = true }) {
+  const [TS, STEP, fps] = RATES[rate_code], dur = frames * STEP, sound = Math.floor(dur * rate / TS);
+  const pictures = Array.from({ length: frames }, (_, i) => (i ? cat(u32(6), u8(0x41, 0x9a), zeros(4)) : cat(u32(40), u8(0x65, 0x88, 0x80), zeros(37))));
+  const tkhd = (id, w, h, volume) => atom('tkhd', u32(0xf, 0, 0, id, 0, dur), zeros(8), u16(0, 0, volume, 0), MATRIX, u32(w * 65536, h * 65536));
+  const mdhd = (scale, d) => atom('mdhd', u32(0, 0, 0, scale, d), u16(0, 0));
+  const hdlr = (a, b) => atom('hdlr', u32(0), text(a), text(b), zeros(13));
+  const dinf = atom('dinf', atom('dref', u32(0, 1), atom('url ', u32(1))));
+  const sps = u8(0x67, 0x64, 0, 0x2a, 0xac, 0x2c, 0xac, 0x07, 0x80, 0x22, 0x7e, 0x54), pps = u8(0x68, 0xee, 0x3c, 0x80);
+  const avcC = atom('avcC', u8(1, 0x64, 0, 0x2a, 0xff, 0xe1), u16(sps.length), sps, u8(1), u16(pps.length), pps);
+  const avc1 = atom('avc1', zeros(6), u16(1), zeros(16), u16(width, height), u32(0x480000, 0x480000, 0), u16(1), zeros(32), u16(24, 0xffff), avcC);
+  const sowt = atom('sowt', zeros(6), u16(1), u16(1), zeros(6), u16(2, 16, 0, 0), u32(rate * 65536, 1, 2, 4, 2));
+  const tmcd = atom('tmcd', zeros(6), u16(1), u32(0, 0, TS, STEP), u8(fps, 0));
+  const stbl = (entry, n, delta, sizes, offsets, per, ...extra) => atom('stbl', atom('stsd', u32(0, 1), entry), atom('stts', u32(0, 1, n, delta)), ...extra,
+    atom('stsc', u32(0, 1, 1, per, 1)), Array.isArray(sizes) ? atom('stsz', u32(0, 0, n, ...sizes)) : atom('stsz', u32(0, sizes, n)), atom('stco', u32(0, offsets.length, ...offsets)));
+  const trak = (head, scale, d, kind, media, table) => atom('trak', head, ...(edits ? [atom('edts', atom('elst', u32(0, 1, dur, 0, 0x10000)))] : []), atom('mdia', mdhd(scale, d), hdlr('mhlr', kind), atom('minf', media, hdlr('dhlr', 'url '), dinf, table)));
+  // the vendor data: TAGS / OLYM (or OMDS) / prms, thmb, scrn (0x5052b8c4..0x5052bf9f)
+  const prms = zeros(588), put = (at, b) => prms.set(b, at);
+  put(18, text('OM Digital Solutions')); put(44, text('OM-1')); put(129, u16(vendor)); put(131, text(date)); put(157, text(date));
+  const head = zeros(12);
+  // class 3 and 2; the rate's code and 2; the size; the sound: 16 bit PCM at 48 kHz, two channels, 1536 kbit/s
+  head.set([0x32, rate_code << 4 | 2, ...u16(width, height), 0x22, 2 << 5 | 18], 4);
+  const udta = atom('udta', atom('TAGS', head, atom('OLYM', atom('prms', prms), atom('thmb', u16(160, 120), u32(thumb.length), thumb), atom('scrn', u16(0), u32(screen.length), screen))));
+  const ftyp = atom('ftyp', text('qt  '), u32(0), text('qt  '), u32(0));
+  const moov = (base) => {
+    const at = [];
+    let o = base + 4;
+    for (const p of pictures) { at.push(o); o += p.length; }
+    return atom('moov', atom('mvhd', u32(0, 0, 0, TS, dur, 0x10000), u16(0x100), zeros(10), MATRIX, zeros(24), u32(4)),
+      trak(tkhd(1, width, height, 0), TS, dur, 'vide', atom('vmhd', u32(1, 0, 0)), stbl(avc1, frames, STEP, pictures.map((p) => p.length), at, 1, atom('stss', u32(0, 1, 1)))),
+      trak(tkhd(2, 0, 0, 0x100), rate, sound, 'soun', atom('smhd', u32(0, 0)), stbl(sowt, sound, 1, 4, [o], sound)),
+      trak(tkhd(3, 0, 0, 0), TS, dur, 'tmcd', atom('gmhd', atom('gmin', u32(0), u16(0x40, 0x8000, 0x8000, 0x8000, 0, 0)), atom('tmcd', atom('tcmi', u32(0), zeros(20)))), stbl(tmcd, 1, dur, 4, [base], 1)),
+      udta);
+  };
+  const base = ftyp.length + moov(0).length + 16;
+  return cat(ftyp, moov(base), atom('mdat'), atom('mdat', u32(timecode), ...pictures, zeros(sound * 4)));
+}
+
+// the built file read back by this small reader of its own
+const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'udta']);
+function atoms(b, at, end, path = '') {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), out = [];
+  while (at < end) {
+    const size = v.getUint32(at), type = String.fromCharCode(...b.subarray(at + 4, at + 8));
+    if (size < 8 || at + size > end) throw new Error(`${path}${type} at ${at}: size ${size} does not fit in ${end - at}`);
+    out.push({ path: path + type, at, size });
+    if (CONTAINERS.has(type)) out.push(...atoms(b, at + 8, at + size, `${path}${type}/`));
+    at += size;
+  }
+  return out;
+}
+const COLOURS = [[60, 128, 128], [200, 100, 140], [120, 160, 100], [90, 110, 180], [180, 128, 128], [70, 90, 150], [140, 150, 110], [220, 120, 120], [100, 170, 120], [160, 100, 100], [80, 140, 160], [130, 128, 128]];
+const SECOND = COLOURS.map((c, i) => COLOURS[(i + 5) % 12]);
+const thumbOf = (c) => patches(160, 120, c), screenOf = (c) => patches(640, 480, c);
+const TC1 = 0x1234, TC2 = 25 * 61 + 7;
+const FIRST = () => buildMov({ thumb: thumbOf(COLOURS), screen: screenOf(COLOURS), timecode: TC1 });
+const OTHER = (more = {}) => buildMov({ width: 1280, height: 720, rate_code: 3, frames: 250, thumb: thumbOf(SECOND), screen: screenOf(SECOND), timecode: TC2, ...more });
+
+export function movieUnits() {
+  const t = tester(), { ok } = t;
+  for (const [name, b, frames, sound, tc] of [['the first movie', FIRST(), 90, 144144, TC1], ['the second', OTHER(), 250, 480000, TC2]]) {
+    const list = atoms(b, 0, b.length), v = new DataView(b.buffer), top = list.filter((a) => !a.path.includes('/')), mdat = top[3];
+    ok(top.map((a) => a.path).join(' ') === 'ftyp moov mdat mdat' && top[2].size === 8 && v.getUint32(mdat.at + 8) === tc, `${name}: ${top.map((a) => a.path)}, the time code ${v.getUint32(mdat.at + 8)}`);
+    const co = list.filter((a) => a.path.endsWith('/stco')), offs = co.map((a) => Array.from({ length: v.getUint32(a.at + 12) }, (_, i) => v.getUint32(a.at + 16 + 4 * i)));
+    ok(offs[0].length === frames && offs[0][0] === mdat.at + 12 && b[offs[0][0] + 4] === 0x65 && offs[0].slice(1).every((o) => b[o + 4] === 0x41) && offs[1][0] + sound * 4 === mdat.at + mdat.size && offs[2][0] === mdat.at + 8,
+      `${name}: the tracks' samples: ${offs.map((o) => `${o.length} from ${o[0]} to ${o.at(-1)}`).join('; ')}, mdat ${mdat.at} + ${mdat.size}`);
+  }
+  const cut = FIRST().slice();
+  cut[33] ^= 0x40;                                 // a size byte of mvhd, moov's first atom
+  let threw = '';
+  try { atoms(cut, 0, cut.length); } catch (e) { threw = e.message; }
+  ok(/does not fit/.test(threw), `the control, a wrong size inside moov: ${threw || 'read'}`);
+  return { checks: t.checks, bad: t.bad };
+}
+
+// the decoder's register file and the NACH flush, driven as the firmware's code does
+export function vdecUnits() {
+  const t = tester(), { ok } = t;
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }), { vdec: u, bus } = m.devices, lines = [];
+  m.stderr = (l) => lines.push(l);
+  const refused = (f) => { try { f(); return false; } catch (e) { return e === BUS; } };
+  ok(u !== undefined && u.cfg.base === 0x99400000 && !u.touched, 'the machine builds the units on the E143 board, untouched');
+  for (const unit of [0, 1, 2]) {
+    const at = unit << 16, wr = (o, v, w = 4) => u.write(at + o, v, w, false), rd = (o, w = 4) => u.read(at + o, w, false);
+    ok(rd(0x18) === 0 && rd(0x8000) === 0, `unit ${unit}: a word reads 0 before the first write`);
+    wr(0, 0); wr(8, 2); wr(0xa8, 1); wr(0xa0, 0); wr(0x18, 0x684); wr(0x8000, 0x8db0); wr(0x4178, 0); wr(0xb0, 0xa56b0020); wr(0xa0, 1); wr(0x800c, 0x1808);
+    ok(rd(8) === 0 && rd(0xa8) === 0 && rd(0x18) === 0x684 && rd(0x8000) === 0x8db0 && rd(0x4000) === 0 && rd(0x8004) === 0 && rd(0xb0) === 0xa56b0020, `unit ${unit}: the reset and the set-up: the self-clearing bits read 0, the rest as written`);
+    lines.length = 0;
+    ok(refused(() => wr(0x8004, 0x100)) && u.refused.unit === unit && u.refused.stage === 'stage B' && lines.length === 1 && lines[0].includes('the movie decoder is not modelled') && lines[0].includes(`0x994${unit}00e4`), `unit ${unit}: an operation is refused by name: ${lines}`);
+    ok(refused(() => wr(0x4004, 0x100)) && u.refused.stage === 'stage A', `unit ${unit}: stage A's too`);
+    ok([() => wr(0, 1), () => wr(8, 1), () => wr(0xa8, 2), () => wr(0x10, 0), () => rd(0x8010), () => rd(0xe4), () => wr(0x18, 0, 2), () => rd(0x18, 1), () => wr(0x154, 0), () => u.write(at + 0x18, 0, 4, true)].every(refused), `unit ${unit}: other words, values, widths and a debugger write are refused`);
+  }
+  const nach = (o, v, w = 4) => bus.winregWrite(0xc00 + o, v, w, false), nr = (o, w = 4) => bus.winregRead(0xc00 + o, w, false);
+  ok([0, 4, 8, 12].every((o) => { nach(o, 16); return nr(o) === 0; }) && bus.nach_flushes === 4, `a flush of each NACH unit is over at once: ${bus.nach_flushes}`);
+  ok([() => nach(12, 1), () => nach(12, 17), () => nach(16, 16), () => nr(16), () => nach(12, 16, 2), () => nr(12, 1), () => bus.winregWrite(0xc0c, 16, 4, true)].every(refused) && bus.nach_flushes === 4, 'another value, a range word, another width and a debugger write are refused');
+  return { checks: t.checks, bad: t.bad };
+}
+
+// the play module's calls of the player's API and their returns (disassembly notation; E143 0x518b8c58, 0x518b8c6f,
+// 0x518b8c78): the instruction after each; the record it gets (d3 at the second) and where its fields lie (X: read
+// back from the files here): width, height, fps, the length in 1/600 s, the time code in seconds and frames
+export const RETURNS = { E143: [0x518b8c5f, 0x518b8c76, 0x518b8c7f], E146: [0x518c772f, 0x518c7746, 0x518c774f], E147: [0x518cf614, 0x518cf62b, 0x518cf634] };
+export const RECORD = { width: 2, height: 4, fps: 10, length: 16, timecode: 292 };
+export const MENU = 'SS_MENU_MAIN/ID_ST_WIZARD_MENU_ENTRY', WARNING = 'SS_PLAY_MOVIE_SLIDE/ID_ST_MOVIE_WARNING';
+const NONE = 'SS_PLAY_SINGLE/ID_ST_NO_PICTURE';
+export const MOVIE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE_MOVIE';
+
+async function openCard(files, extra = {}) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { formatCard } = await import('../host/card.mjs');
+  const { cardPut } = await import('../src/lab/cardfs.mjs');
+  const { card } = await formatCard();
+  cardPut(card, files.map((bytes, i) => ({ path: `DCIM/100OMSYS/P101000${i + 1}.MOV`, bytes })));
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3', ...extra }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, ca = s.camapp;
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const press = (k, state) => {
+    s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump();
+    for (let i = 0; i < 40 && s.status().gui_name !== state; i++) idle(100);
+    idle(600);
+    return s.status().gui_name;
+  };
+  return { pl, s, lab, ca, idle, press };
+}
+// the shown thumbnail against its patches: the 12 patches' centres of the 800 x 600 picture in the 900 x 600 frame (Y, Cb,
+// Cr each at most `most` off: the scaling and the JPEG's own quantizer)
+function shown(s, colours, most = 6) {
+  const [w, , px] = s.frame(), rgba = new Uint8Array(Uint32Array.from(px).buffer);
+  return colours.filter((c, i) => { const at = 4 * ((100 + 200 * Math.floor(i / 4)) * w + 150 + 200 * (i % 4)); return c.some((v, k) => Math.abs(rgba[at + k] - v) > most); }).length;
+}
+
+export async function playMovieSession() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (!RETURNS[MODEL]) throw new Error(`playMovieSession: ${MODEL}: only ${Object.keys(RETURNS).join(', ')} have the play module native`);
+  let x = null;
+  try {
+    x = await openCard([OTHER(), OTHER({ vendor: 0x1234 }), FIRST()]);
+    const { pl, s, lab, ca, press, idle } = x, mv = ca.play_native.movie, rcs = [[], [], []], records = [];
+    ok(mv && mv.tids.length === 10 && pl.stand_ins_in_use().includes('H-MOVPSTART'), `${MODEL}: H-MOVPSTART: ${mv?.tids.map(([i, n]) => `${n} 0x${i.toString(16)}`).join(', ')}`);
+    RETURNS[MODEL].forEach((at, i) => lab.observe(at, (l, r) => {
+      rcs[i].push(r.d0 & 0xffff);
+      if (i !== 1) return;
+      const b = lab.sim.read(r.d3 >>> 0, 548), v = new DataView(b.buffer, b.byteOffset);
+      records.push(Object.fromEntries(Object.entries(RECORD).map(([k, o]) => [k, k === 'length' ? v.getUint32(o, true) : k === 'timecode' ? [v.getUint32(o, true), v.getUint16(o + 4, true)] : v.getUint16(o, true)])));
+    }, 'obs-movie'));
+    const take = () => { const r = { rcs: rcs.map((l) => l.splice(0)), rec: records.splice(0).at(-1), requests: mv.requests.splice(0).map((q) => q.cmd) }; return r; };
+    const zero = (r) => r.rcs.every((l) => l.length > 0 && l.every((v) => v === 0)), show = (r) => JSON.stringify(r);
+    // 90 frames of 3003 at 90000: 3.003 s, 1801 of the record's 1/600 s; the time code 4660 frames, 155 s and 10 frames
+    let gui = press('play', MOVIE), r = take(), off = shown(s, COLOURS);
+    ok(gui === MOVIE && zero(r) && r.requests.slice(0, 3).join() === '0,2,1' && r.rec.width === 1920 && r.rec.height === 1080 && r.rec.fps === 30 && r.rec.length === 1801 && r.rec.timecode.join() === '155,10' && off === 0,
+      `${MODEL}: PLAY, the 1920 x 1080 movie: ${gui}, ${show(r)}, ${off} of 12 patches of the thumbnail off`);
+    // the vendor halfword: movp_open refuses it (0x518c4bdb), its record is not read
+    gui = press('left', NONE); r = take();
+    ok(gui === NONE && r.rcs[0].length > 0 && r.rcs[0].every((v) => v !== 0) && r.rcs[1].length === 0, `${MODEL}: the control, LEFT to the file with another vendor halfword: ${gui}, ${show(r)}`);
+    gui = press('left', MOVIE); r = take(); off = shown(s, SECOND);
+    ok(gui === MOVIE && zero(r) && r.rec.width === 1280 && r.rec.height === 720 && r.rec.fps === 25 && r.rec.length === 6000 && r.rec.timecode.join() === '61,7' && off === 0 && shown(s, COLOURS) > 6,
+      `${MODEL}: LEFT to the 1280 x 720 movie: ${gui}, ${show(r)}, ${off} of 12 patches off`);
+    ok(!s.cpu1.problem() && !s.cpu2.problem(), `${MODEL}: ${s.cpu1.problem() ?? s.cpu2.problem()}`);
+    // Play Movie: the whole way through the file's checks and the demuxer to the decoder's first operation
+    const menu = press('ok', MENU), dev = lab.sim.m.devices, flushes = dev.bus.nach_flushes;
+    let stop = '';
+    try { press('ok', ''); idle(1000); } catch (e) { stop = e.message; }
+    const used = pl.stand_ins_in_use(), q = dev.vdec.refused;
+    ok(menu === MENU && flushes === 0 && dev.bus.nach_flushes > 0 && /core 1 fault 2 at 0x[0-9a-f]{8} address 0x99408004 \(MEM, task 0x10[0-9a-f]{2}, .*\(the movie decoder is not modelled: unit 0, stage B's operation.*0x994000e4 with IRQ 305\)/s.test(stop)
+      && q?.unit === 0 && q.value === 0x100 && used.includes('A-NACH-1') && used.includes('A-VDEC-1'),
+    `${MODEL}: OK, then OK on the menu: ${menu}, ${dev.bus.nach_flushes} flushes, ${JSON.stringify(q)}, the stop: ${stop.slice(0, 900) || s.status().gui_name}`);
+  } catch (e) { t.bad.push(`${MODEL}: ${e.message.slice(-800)}`); }
+  finally { try { x?.pl.close_session(); } catch { /* stopped */ } }
+  return { checks: t.checks, bad: t.bad };
+}
+export async function playMovieForm() {
+  const t = tester(), { ok } = t;
+  let x = null;
+  try {
+    x = await openCard([buildMov({ thumb: thumbOf(COLOURS), screen: screenOf(COLOURS), timecode: TC1, edits: false })]);
+    const states = [x.press('play', MOVIE), x.press('ok', MENU), x.press('ok', WARNING)], v = x.lab.sim.m.devices.vdec;
+    ok(states.join() === [MOVIE, MENU, WARNING].join() && !v.touched && !x.pl.stand_ins_in_use().includes('A-VDEC-1'), `the control, a movie without edit lists: ${states}, the decoder ${v.touched ? '' : 'not '}touched`);
+  } catch (e) { t.bad.push(e.message.slice(-800)); }
+  finally { try { x?.pl.close_session(); } catch { /* stopped */ } }
+  return { checks: t.checks, bad: t.bad };
+}
+export async function playMovieControl() {
+  const t = tester(), { ok } = t;
+  let x = null;
+  try {
+    x = await openCard([FIRST()], { x_mutant: 'no-movpstart' });
+    const gui = x.press('play', NONE);
+    ok(gui === NONE && x.ca.play_native.movie === null && !x.pl.stand_ins_in_use().includes('H-MOVPSTART'), `the control without the movie player's tasks: ${gui}`);
+  } catch (e) { t.bad.push(e.message.slice(-800)); }
+  finally { try { x?.pl.close_session(); } catch { /* stopped */ } }
+  return { checks: t.checks, bad: t.bad };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const rows = [['the built file', movieUnits()], ['the decoder\'s registers', vdecUnits()]];
+  if (process.argv.includes('--session')) rows.push(['in play', await playMovieSession()], ['a file of another form', await playMovieForm()], ['the control', await playMovieControl()]);
+  console.log(`a movie file in playback: ${rows.map(([n, r]) => `${n} ${r.checks - r.bad.length}/${r.checks}`).join('; ')}`);
+  rows.flatMap(([, r]) => r.bad).forEach((b) => console.log('  ', b));
+  process.exit(rows.some(([, r]) => r.bad.length) ? 1 : 0);
+}

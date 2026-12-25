@@ -11,7 +11,8 @@
 //                         where the firmware opens each display itself; else 1, where S-TRAACK's request has it opened):
 //                         no output is a black TFT; MENU and PLAY show their screen on the EVF, a picture with no error,
 //                         and go back to no output; the eye at the finder and away; the TFT's picture when the monitor is
-//                         turned back; on E148, the monitor open, the menu's EVF Adjust on the EVF and back.
+//                         turned back; the monitor turned to the body in the menu, then PLAY; on E148, the monitor open,
+//                         the menu's EVF Adjust on the EVF and back.
 //                         Control: output-unfollowed ends in a storm, or keeps the TFT (camapp 3)
 //   node emu/test/test_monitorrotate.mjs [units|session|closed ...]
 import fs from 'node:fs';
@@ -147,6 +148,15 @@ export async function monitorClosedSession() {
   let alive = true;
   for (const [token, shown, gui] of list) if (!(alive = shown === null ? x.step(token) === null : go(token, shown, gui))) break;
   if (alive) x.close();
+  {
+    // turned to the body in the menu, then PLAY: an event storm on E122 before the display followed the application's
+    // own output (X)
+    const m = await open(null, null);
+    let e = null;
+    for (const token of [`switch:monitor=${1 - lift}`, 'menu', `switch:rotate=${rot}`, 'play', 'wait:500']) if ((e = m.step(token)) !== null) break;
+    ok(e === null && (m.s().device === 'evf' || WAKES.has(MODEL)), `${MODEL}, closed in the menu, then PLAY: ${e?.slice(0, 300) ?? m.s().device}`);
+    if (e === null) m.close();
+  }
   if (MODEL === 'E148') {
     // the monitor open: the menu's EVF Adjust shows its screen on the EVF, and OK goes back to the TFT
     const m = await open(null, null), at = [], ADJUST = ['menu', 'right', 'right', 'down', 'down', 'ok', 'ok'];

@@ -773,7 +773,7 @@ export class Player {
     if (this.session?.camapp?.c3d?.tid) used.push('H-C3DSTART');                            // C3D started at its first request (c3dtask.mjs)
     if (this.session?.camapp?.c3d?.pictures) used.push('S-C3DEXE');                         // a picture asked of the GPU answered (c3dtask.mjs)
     if (this.session?.camapp?.c3d?.drawn) used.push('S-C3DDRAW');                           // and drawn (c3ddraw.mjs)
-    if (this.session?.camapp?.c3d?.undrawn.length) used.push('S-C3DREQ');                    // a GPU drawing asked for and missing (c3dtask.mjs)
+    if (this.session?.camapp?.c3d?.undrawn.length || this.session?.camapp?.c3d?.refused) used.push('S-C3DREQ');                    // a GPU drawing asked for and missing (c3dtask.mjs)
     if (this.session?.camapp?.takepic_replies) used.push('S-TAKEPIC');                       // a take-picture request answered (camapp 3: E143's default)
     if (this.session?.camapp?.takecmpl_events) used.push('S-TAKECMPL');                      // TAKE's take-complete event posted (with S-TAKEPIC)
     if (this.session?.camapp?.takefree_events) used.push('S-TAKEFREE');                      // REC_IMAGE's take-free event published (with S-TAKEPIC)

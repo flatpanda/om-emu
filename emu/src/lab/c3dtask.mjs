@@ -13,8 +13,11 @@
 //               extract lacks, or a plane the display controller scales (the EVF's), whose mix of pixels with an alpha
 //               is not known (A-IMGARGB-1). Its buffer is cleared, as every drawing of the firmware begins (D), so the
 //               plane is transparent and the live view shows under it: the still pipe uses the same memory, and after
-//               a picture it holds that picture's bytes (X; the mutant c3d-uncleared leaves them)
-import { C3D_KINDS } from './c3d.mjs';
+//               a picture it holds that picture's bytes (X; the mutant c3d-uncleared leaves them). A kind C3D's gate
+//               refuses (D; ART_FILTER, which the mode dial's ART selection asks for on all three bodies, X) gets no
+//               drawing on the camera either, but the GUI shows its plane all the same (X), so the buffers of a START
+//               are cleared too while no drawing is on. What the camera's memory holds there is not known (?)
+import { C3D_KINDS, clearStart } from './c3d.mjs';
 import { Sprites, drawPicture, parameterBytes } from './c3ddraw.mjs';
 import { c3dModule, c3dSprites } from '../fw/facts.mjs';
 import { SVC } from './kernel.mjs';
@@ -25,8 +28,8 @@ import { FirmwareError } from './errors.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { pack, u16 } from '../util/bytes.mjs';
 
-// what C3D sends to CPU 1's C3D_EXE: START and END, and each kind's drawing at DRAW + kind; what C3D_UPDATE sends back
-const EXE_START = 1, EXE_END = 2, DRAW = 3, UPDATE_POST = 3;
+// the GUI's request; what C3D sends to CPU 1's C3D_EXE: START and END, and each kind's drawing at DRAW + kind; what C3D_UPDATE sends back
+const START = 0, EXE_START = 1, EXE_END = 2, DRAW = 3, UPDATE_POST = 3;
 const DORMANT = 0x10, START_LIMIT = 200000;
 
 // The module on the OM-1's board: C3D native, C3D_EXE and C3D_UPDATE in the lab. lab: the session's; queue: C3D's
@@ -44,6 +47,7 @@ export class C3dTask {
     this.last = null;                // the last picture: {kind, param (its parameter's address), buffer}
     this.drawn = 0;                  // S-C3DDRAW: the pictures drawn
     this.undrawn = [];               // S-C3DREQ: the kinds with a picture not drawn, by name, each once
+    this.refused = null;             // S-C3DREQ: the kind of a START whose buffers were cleared and that began nothing
     this.sprites = null;
     this.draws = 0;                  // (S-C3D's count: never here)
   }
@@ -71,6 +75,10 @@ export class C3dTask {
     const q = r.d0 & 0xFFFF;
     if (q === this.queue) {
       if (!this.tid) this.start(r);
+      if (r.d1 >>> 0 === START && this.kind === null && this.mutant !== 'c3d-uncleared') {
+        const sim = this.lab.sim, request = sim.u32(r.a0 >>> 0) >>> 0, kind = sim.read(request, 1)[0];
+        if (clearStart(sim, sim.u32(request + 4) >>> 0) !== null) this.refused = C3D_KINDS[kind] ?? `kind ${kind}`;
+      }
       this.lab.passthrough(r);
       return true;
     }
@@ -91,7 +99,7 @@ export class C3dTask {
       // {kind + 1, 0, 0, width and height u16, device kind, status}: the module's own words from the width on (D)
       const kind = sim.u32(param) - 1, wh = sim.u32(param + 12);
       if (param + 12 !== this.words.width) throw new FirmwareError(`S-C3DEXE: START's record ${h8(param)} is not the module's`);
-      this.kind = kind; this.size = [wh & 0xFFFF, wh >>> 16]; this.turn = 0;
+      this.kind = kind; this.size = [wh & 0xFFFF, wh >>> 16]; this.turn = 0; this.refused = null;
       h.finish(r, { d0: 0 });
       return true;
     }

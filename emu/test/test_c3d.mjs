@@ -10,7 +10,7 @@
 //                 of a look-up and a changed form are refused
 //   c3dSession    (the process's model: E143, E146 or E147) requests sent to C3D's queue in a play session as the GUI
 //                 sends them: a START of kind 5, which the firmware's gate refuses, answers 0 and leaves the module idle
-//                 with nothing drawn; kind 1's UPDATEs are drawn into START's two buffers in turn, the first one first,
+//                 with nothing drawn and its buffers cleared (control: the mutant c3d-uncleared); kind 1's UPDATEs are drawn into START's two buffers in turn, the first one first,
 //                 each cleared whole, and the drawn buffer's word follows; one of another kind draws nothing; END makes
 //                 the module idle, and a START after it begins with the first buffer again; a START while a drawing
 //                 is on waits for its END. Control: with the lab's turn held the word does not change
@@ -144,10 +144,16 @@ export async function c3dSession() {
     const MARK = 0x5A5A5A5A, first = state();
     marked();
     const refused = [send(START, 5, BUFFERS), send(UPDATE, 5, [0, 0])];
-    ok(same(refused, [0, 0]) && same(state(), first) && first.status === 0 && first.pictures === 0 && c3d.tid > 0 && words(BUFFERS[0])[0] === MARK, `kind 5: ${refused}, ${JSON.stringify(state())}, before ${JSON.stringify(first)}, task ${c3d.tid}`);
+    ok(same(refused, [0, 0]) && same(state(), first) && first.status === 0 && first.pictures === 0 && c3d.tid > 0 && c3d.refused === 'ART_FILTER' && pl.stand_ins_in_use().includes('S-C3DREQ')
+      && same(BUFFERS.map((b) => words(b)[0]), [0, 0]), `kind 5: ${refused}, ${JSON.stringify(state())}, before ${JSON.stringify(first)}, task ${c3d.tid}`);
     ok(same(used(), ['H-C3DSTART']), `after it: in use ${used()}`);
+    // its buffers are cleared, as the GUI shows them; control: the mutant c3d-uncleared leaves them
+    marked();
+    c3d.mutant = 'c3d-uncleared'; send(START, 5, BUFFERS); c3d.mutant = null;
+    ok(BUFFERS.every((b) => words(b)[0] === MARK), `kind 5 under the mutant: ${BUFFERS.map((b) => h(words(b)[0]))}`);
     // the hue 0 at the GUI's 0 of vivid
     const started = send(START, 1, BUFFERS), on = state();
+    marked();
     ok(started === 0 && on.status === 2 && on.pictures === 0, `START of kind 1: ${started}, ${JSON.stringify(on)}`);
     const turns = (n) => Array.from({ length: n }, (_, k) => [send(UPDATE, 1, [(4 + (k & 1)) << 16, 0]), state().drawn]);
     const three = turns(3), [A, B] = BUFFERS.map(h);

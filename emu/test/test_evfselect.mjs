@@ -6,9 +6,10 @@
 //                     fifth entry with a target of its own, another entry with the fifth's, a bound off the form, two
 //                     tables (refused), none
 //   evfSelectSession  (the process's model: E125, E130, E140, E144 and the family's others whose dial has ART or SCN)
-//                     the mode dial round in the viewfinder: at each ART and SCN selection no frame is refused, a new
+//                     after a still, the mode dial round in the viewfinder: at each ART and SCN selection no frame is refused, a new
 //                     frame is published, one IMG plane is in format 3 at the scaler's 0x11 and shows nothing, and the
-//                     session names the missing drawing. Control: a pixel of alpha 1 in the plane's buffer is refused,
+//                     session names the missing drawing. The still pipe left bytes in the plane's memory (X, but on
+//                     E130), which the START clears. Control: a pixel of alpha 1 in the plane's buffer is refused,
 //                     RSZ_UNMODELLED at the plane's scaler, and the player keeps the frame before
 //   node emu/test/test_evfselect.mjs [--units] [--session]       (OM_EMU_MODEL=E130, ... for the session)
 import { c3dTableEnd } from '../src/lab/c3d.mjs';
@@ -55,8 +56,12 @@ export async function evfSelectSession() {
   const seen = new Set();
   try {
     const step = (t) => { const r = s.step(t); if (!r.ok) throw new Error(`${t}: ${r.error}`); return r; };
-    ['wait:1500', 's1', 'switch:eye=1', 'wait:300'].forEach(step);
-    const pl = s.player, lab = pl.session.lab, v = lab.sim.m.devices.vsc, c = v.ch[0].m;
+    ['wait:1500', 's1', 's2', 'wait:2500', 's1', 'switch:eye=1', 'wait:300'].forEach(step);
+    const pl = s.player, held = [];
+    check(pl.session.camapp.images.length === 1, `a still: ${pl.session.camapp.images.length} files`);
+    const c3d = pl.session.camapp.c3d, started = c3d.started.bind(c3d);
+    c3d.started = (cmd, a0) => { const name = started(cmd, a0); if (name !== null) held.push(c3d.held); return name; };
+    const lab = pl.session.lab, v = lab.sim.m.devices.vsc, c = v.ch[0].m;
     for (let k = 0; k < POSITIONS; k++) {
       const seq = pl.frame_seq, r = step('switch:mode_dial+1'), what = SELECT.exec(r.gui ?? '')?.[1];
       if (!what || seen.has(what)) continue;
@@ -76,7 +81,10 @@ export async function evfSelectSession() {
       check(dot.errors.length === 1 && dot.errors[0].name === 'RSZ_UNMODELLED' && dot.errors[0].offset === RSZ[p[0]] && pl.frame_seq === published,
         `${what}, one pixel of alpha 1: ${JSON.stringify(dot.errors).slice(0, 300)}, ${pl.frame_seq - published} new frames`);
       lab.sim.write(base, was);
+      pl.publish_frame();
+      pl.take_frames_refused();                                  // (the control's, not the next step's)
     }
+    check(held.length > 0 && held[0] !== null && (MODEL === 'E130' || held[0] > 0) && held.slice(1).every((n) => n === 0), `the bytes the STARTs cleared: ${held}`);
     check(seen.size > 0, 'the dial reached no ART or SCN selection');
   } catch (e) { t.bad.push(`${MODEL}: ${String(e.stack).slice(0, 600)}`); }
   finally { try { s.close(); } catch { /* the session stopped */ } }

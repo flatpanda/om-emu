@@ -656,10 +656,13 @@ export function subjectsAt(scene, t_s = 0, aspect = 2 / 3) {
     const shift = layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s, span = width * 1.25;
     // the pattern at X shows at frame X + shift + k span for the k that wrap it into view (k = 0 for a still layer)
     const ks = layer.speed ? [-1, 0, 1].map((d) => Math.round(-shift / span) + d) : [0];
+    // a copy is drawn from -span / 2 to span / 2 of its own coordinates alone (drawLayer's wrap): what of the pattern
+    // lies past that, once the frame is narrower on the layer than about its extent, is not in the picture
+    const half = layer.speed ? span / 2 : Infinity;
     for (const k of ks) {
       const off = shift + k * span;
       const place = ([X0, Y0, X1, Y1]) => {
-        const u0 = 0.5 + (X0 + off) / width, u1 = 0.5 + (X1 + off) / width;
+        const u0 = 0.5 + (Math.max(X0, -half) + off) / width, u1 = 0.5 + (Math.min(X1, half) + off) / width;
         const v0 = 0.5 - Y1 / height, v1 = 0.5 - Y0 / height;
         return [clamp(u0, 0, 1), clamp(v0, 0, 1), clamp(u1, 0, 1), clamp(v1, 0, 1)];
       };

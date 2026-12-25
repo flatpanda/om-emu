@@ -114,6 +114,21 @@ export function subjectUnits() {
   ok(both.length === 2 && both.every((x) => x.parts.helmet) && (both[0].box[2] <= both[1].box[0] || both[1].box[2] <= both[0].box[0]),
     `race: two motorsport subjects side by side, each with its helmet: ${JSON.stringify(both.map((x) => x.box.map((v) => +v.toFixed(3))))}`);
   ok(JSON.stringify(SC.subjectsAt(riderScene(0), 0, H / W)[0].parts) === '{}', 'the rider has no part');
+  // a long lens: the frame on the layer narrower than the pattern's extent, which the picture shows cut at half a wrap
+  // (drawLayer). Each column of it is one copy's, so a layer's boxes never overlap: at 150 mm one rider at time 0, with
+  // the box that is its extent cut so. The control: a wide lens sees two copies at a time, apart
+  const at = (preset, mm) => SC.applySceneChange(SC.applySceneChange(SC.defaultScene(), { preset }), { focal_mm: mm });
+  const one = SC.subjectsAt(at('moving', 150), 0, 3 / 4), over = [];
+  ok(one.length === 1 && one[0].box[0] === 0 && one[0].box[2] === 1, `moving, 150 mm, t 0: one rider: ${JSON.stringify(one.map((x) => x.box.map((v) => +v.toFixed(2))))}`);
+  let pairs = 0;
+  for (const [preset, mm] of [['moving', 150], ['moving', 300], ['race', 150], ['race', 25], ['moving', 12]]) for (let i = 0; i < 60; i++) {
+    const s = SC.subjectsAt(at(preset, mm), i / 20, 3 / 4);
+    s.forEach((a, j) => s.slice(j + 1).filter((b) => b.layer === a.layer).forEach((b) => {
+      pairs++;
+      if (Math.min(a.box[2], b.box[2]) - Math.max(a.box[0], b.box[0]) > 1e-9) over.push(`${preset} ${mm} mm, t ${i / 20}`);
+    }));
+  }
+  ok(pairs > 0 && !over.length, `the boxes of one layer's copies do not overlap (${pairs} pairs): ${over.slice(0, 4).join('; ') || 'none'}`);
   // DISP_FRAME's TFT transform for 4:3 (the table 0x60365754's first output, row 0: 900 x 600, x 10/8 + 50, y 10/8,
   // clip 50..850 x 0..600, D) as its 24 bytes
   const bytes = new Uint8Array(new Int16Array([900, 600, 10, 8, 10, 8, 50, 0, 50, 0, 850, 600]).buffer);

@@ -516,6 +516,51 @@ export function resTables(img, loader) {
   return { last: u32(img, at + 9), read, sound, images, large, resource, sub };
 }
 
+// The NAND driver's bad-block table and controller (src/lab/nandctl.mjs H-NANDBBM, S-NANDCTL; docs/hle-gaps/4.6.md
+// 4.6.35), read from the driver in the reset head (E143's and E146's addresses the same, E147's 0x11 lower; D):
+// - the replacement of a bad block (E143 0x500009de) opens its search of the spares `mov <first spare>,d2; mov <end>,d3;
+//   mov <table>,a2; mov <first spare x 8>,d1; setlb` (2e, 2f, fc de, 2d, db): user blocks below the first spare
+// - the table's sum (E143 0x50000bcf: `clr d1; mov d1,d2; mov <table>,a0; setlb`, a loop over both words of an entry to
+//   `cmp <blocks>,d2; lcs`, then `not d1; inc d1; mov d1,(<sum>)`) names the entries, and the word that makes the whole
+//   sum 0, which each write and erase checks first (0x50000b6e)
+// - the page read (E143 0x50000e3a: `add 0x08000000,d1; mov d1,(<address>); mov 0x01402001,d0; mov d0,(<data>)`) names
+//   the controller's command registers, at +0x800 and +0x804
+// - each interrupt attach `mov <irq>,d0; mov 5,d1; mov <handler>,a0` (E143 0x50000ddb and three more) after an enable
+//   `mov 4,d0; mov d0,(<base + 0x108>); mov (0x8050),d2`: one IRQ and handler
+// - the access's dispatch (E143 0x500022cd: `mov 0x300,d1; mov d3,d0; and d1,d0; cmp 0x100,d0; bne; ..; call <write>`)
+//   names the write function, whose third call (E143 0x5003f097, 0x10 into it) is the kernel's cache flush, between the
+//   interrupts' save and restore: {fn, ret} its function and return address
+// Returns {table, blocks, spares: [first, end], sum, sum_set (its function), base, irq, handler, flush}; undefined where the
+// head has neither the spare search nor the sum (every body but E143, E146 and E147: E144's, E148's and five more have
+// the page read alone, in another driver, X); throws where one is missing or there are two answers.
+const NAND_HEAD_SPAN = 0x10000;
+const NAND_SPARES = [0x2e, null, null, 0x2f, null, null, 0xfc, 0xde, null, null, null, null, 0x2d, null, null, 0xdb];
+const NAND_SUM = [0x04, 0x86, 0xfc, 0xdc, null, null, null, null, 0xdb, 0x70, 0x48, 0xe4, 0xf8, 0x04, 0x04, 0x20, 0x08, 0xe1, 0xfa, 0xca, null, null, 0xd4,
+  0xf2, 0x31, 0x44, 0xfc, 0x85, null, null, null, null, 0xde];
+const NAND_READ = [0xfc, 0xc1, 0x00, 0x00, 0x00, 0x08, 0xfc, 0x85, null, null, null, null, 0xfc, 0xcc, 0x01, 0x20, 0x40, 0x01, 0xfc, 0x81];
+const NAND_IRQ = [0x80, 0x04, 0xfc, 0x81, null, null, null, null, 0x32, 0x50, 0x80, 0x2c, null, null, 0x85, 0x05, 0xfc, 0xdc];
+const NAND_DISPATCH = [0x2d, 0x00, 0x03, 0x8c, 0xf2, 0x04, 0xfa, 0xc8, 0x00, 0x01, 0xc9, 0x0f, 0x8d, 0x88, 0x9d, 0x98, 0xdd];
+const NAND_WRITE = [0x92, 0xf1, 0xe7, 0x42, 0x10, 0x47, 0x14, 0x00, 0xdd, null, null, null, null, null, null, 0x82, 0xdd, null, null, null, null, null, null, 0x88, 0xdd];
+export function nandDriver(img) {
+  const all = (form) => {
+    const out = [], end = Math.min(NAND_HEAD_SPAN, img.length - form.length);
+    for (let o = img.indexOf(form[0]); o >= 0 && o < end; o = img.indexOf(form[0], o + 1)) if (bytesAt(img, o, form)) out.push(o);
+    return out;
+  };
+  const u16 = (o) => img[o] | img[o + 1] << 8, spares = all(NAND_SPARES), sums = all(NAND_SUM), reads = all(NAND_READ), irqs = all(NAND_IRQ);
+  if (!spares.length && !sums.length) return undefined;
+  if (spares.length !== 1 || sums.length !== 1 || reads.length !== 1 || !irqs.length) throw new Error(`nandDriver: ${spares.length} spare searches, ${sums.length} table sums, ${reads.length} page reads and ${irqs.length} interrupt attaches in the reset head, want one, one, one and some`);
+  const [p] = spares, [s] = sums, [r] = reads, first = u16(p + 1), end = u16(p + 4), table = u32(img, p + 8), blocks = u16(s + 20);
+  const base = (u32(img, r + 8) - 0x800) >>> 0, one = new Set(irqs.map((o) => `${u32(img, o + 4)} ${u16(o + 12)} ${u32(img, o + 18)}`));
+  if (u16(p + 13) !== 8 * first || u32(img, s + 4) !== table || !(first < end && end < blocks) || u32(img, r + 20) !== base + 0x804 || one.size !== 1 || u32(img, irqs[0] + 4) !== base + 0x108) {
+    throw new Error(`nandDriver: the spare search ${h8(0x50000000 + p)} (blocks ${first}..${end}, table ${h8(table)}), the sum ${h8(0x50000000 + s)} (${blocks} entries of ${h8(u32(img, s + 4))}), the page read ${h8(0x50000000 + r)} (${h8(base)}) and the interrupt attaches (${[...one].join('; ')}) do not agree`);
+  }
+  const calls = all(NAND_DISPATCH), w = calls.length === 1 ? calls[0] + 16 + s32(img, calls[0] + 17) : -1;
+  if (w < 0 || !bytesAt(img, w, NAND_WRITE)) throw new Error(`nandDriver: ${calls.length} dispatches of the NAND access (want one), its write function ${w < 0 ? 'not read' : `${h8(0x50000000 + w)} not of the form with the cache flush`}`);
+  const flush = { fn: 0x50000000 + w + 16 + s32(img, w + 17), ret: 0x50000000 + w + 23 };
+  return { table, blocks, spares: [first, end], sum: u32(img, s + 28), sum_set: 0x50000000 + s, base, irq: u16(irqs[0] + 12), handler: u32(img, irqs[0] + 18), flush };
+}
+
 // The resource loader's slots: where it copies a language's font and string records and the two image records
 // (src/lab/resources.mjs FONT_SLOT, STRING_SLOT, BLOB_LOADS) and the slots' size limits. The loader reads the
 // block's 32-byte head and index as INDEX_READ bytes from the block's load address, `mov <load>,a0; ..; mov

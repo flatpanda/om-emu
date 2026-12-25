@@ -134,6 +134,14 @@ export function withBody(source, load, body) {
       }
       return out;
     },
+    // the parts of a range inside one area that read() serves, [[addr, n]] (extractSource's; src/lab/nandctl.mjs)
+    kept(addr, n) {
+      addr >>>= 0;
+      const other = (lo, hi) => (lo >= hi ? [] : source.kept ? source.kept(lo, hi - lo) : [[lo, hi - lo]]);
+      if (addr < load || addr + n > end) return other(addr, addr + n);
+      const lo = Math.max(addr, b0), hi = Math.min(addr + n, b0 + body.length);
+      return [...other(addr, Math.min(addr + n, b0)), ...(lo < hi ? [[lo, hi - lo]] : []), ...other(Math.max(addr, b1), addr + n)];
+    },
   };
 }
 
@@ -230,12 +238,24 @@ export function decodeExtract(bytes) {
   if (o !== bytes.length) throw new NandError(`a NAND extract of ${bytes.length} bytes, its spans end at ${o}`);
   return { areas: meta.areas, spans };
 }
-// The NAND view of an extract: {areas, read(addr, n)}, as nandSource's, a read inside an area but outside the kept
-// spans refused (NandError: the record is not in the extract).
+// The NAND view of an extract: {areas, read(addr, n), kept(addr, n)}, as nandSource's, a read inside an area but outside
+// the kept spans refused (NandError: the record is not in the extract); kept: the parts of a range the spans hold,
+// [[addr, n]] in address order (the NAND controller reads whole pages, src/lab/nandctl.mjs).
 export function extractSource(x) {
   const { areas, spans } = x;
   return {
     areas,
+    kept(addr, n) {
+      addr >>>= 0;
+      let lo = 0, hi = spans.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (spans[m][0] + spans[m][1].length <= addr) lo = m + 1; else hi = m; }
+      const out = [];
+      for (; lo < spans.length && spans[lo][0] < addr + n; lo++) {
+        const a = Math.max(addr, spans[lo][0]), b = Math.min(addr + n, spans[lo][0] + spans[lo][1].length);
+        out.push([a, b - a]);
+      }
+      return out;
+    },
     read(addr, n) {
       addr >>>= 0;
       if (!areaOf(areas, addr, n)) return null;

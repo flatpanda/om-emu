@@ -26,7 +26,9 @@
 //                  is ?; the control cpu2-loader runs it
 //   H-CPU2TASKS    the CPU 2 tasks of CPU2_STARTS started as CPU 0's boot stages start them (the module init the
 //                  stage calls before each start, natively on CPU 0, then OlyTaSt from the lab task, natively to core
-//                  2); the stages' other steps between are not run (for SDET, two starts on CPUs 3 and 1 among them)
+//                  2); the stages' other steps between are not run (for SDET, two starts on CPUs 3 and 1 among them).
+//                  WB_MOV answers TAKE's requests itself (take_route; docs/hle-gaps/4.6.md 4.6.32); MVR_MAIN's and SDET's
+//                  queues stay S-TAKEREQ's (take.mjs)
 // Core 2's task starts are guarded (CPU2_TASKS; any other entry parks it), its cross-core calls recorded (the post
 // 0x50035afd, CREQ 0x50036120, the cpu_conn sender 0x5002d679) and run natively, its device accesses recorded (the
 // boot's first, then the first of each context). OSD_DRAW_CPU2's queue: osd_route.
@@ -110,6 +112,7 @@ const CPU2_STARTS = [
   [A(0x600435EA), A(0x501E9233), A(0x5045FCDD), 'MVR_MAIN', A(0x501E91EE)],
   [A(0x60043606), A(0x501E96F1), A(0x5050CC2A), 'SDET', A(0x501E96A0)],
   [A(0x60043610), A(0x501EA04C), A(0x51015F1D), 'OSD_DRAW_CPU2', null]];
+const WB_RECEIVE = 0x29;                         // WB_MOV's code from its entry to its receive's call (take_route)
 // the halt word of core 2's idle loop (0x97f000fc[core - 1], in the command block): H-CPU2POLL sleeps while it is 0
 const HALT_WORD2 = A(0x97F00100);
 // OSD_DRAW_CPU2's queue (the id word 0x60043698, 0x2013), the GUI's synchronous send to it (OSDControl::drawHistogram
@@ -133,6 +136,7 @@ export class Cpu2 {
     this.run_locks = new Map();      // the kernel's ISC lock byte's accesses after its boot, by context: count
     this.cpu0_tids = null;           // H-CPUCONN0: CPU 0's [tid, name]
     this.tasks_started = [];         // H-CPU2TASKS: [id, name]
+    this.take_queues = new Map();    // TAKE's queues whose task answers here (take_route): id -> name
     this.osd = null;                 // OSD_DRAW_CPU2's queue: {queue, routed, sent, taken, replies}
     this.table = null;               // core 2's stops: pc -> [name, handler]
     this.polled = 0;                 // H-CPU2POLL's sleeps (only while the halt word is clear)
@@ -301,6 +305,7 @@ export class Cpu2 {
       if (e.first.length < TASK_DEVICES) e.first.push([dir ? 'W' : 'R', h8(a), h8(v), w, name, h8(disasm(cores.regs()[9])), err]);
     });
     this.start_tasks();
+    this.take_route();
     this.osd_route();
   }
   // H-CPU2TASKS: each CPU 2 task of CPU2_STARTS started as its CPU 0 boot stage starts it, OlyTaSt(id) from CPU 0 (the
@@ -334,6 +339,18 @@ export class Cpu2 {
       this.note('start', `H-CPU2TASKS: ${name} 0x${id.toString(16)} through OlyTaSt from CPU 0`);
       return id;
     }
+  }
+  // WB_MOV's queue, which TAKE's requests then go to natively (take.mjs cpu2_queue; docs/hle-gaps/4.6.md 4.6.32): the id
+  // from the word its own receive loads, the one `movhu (abs32),d0` (fc ac) in the task's first WB_RECEIVE bytes (D).
+  // The mutant no-wbmov: S-TAKEREQ answers them, as before
+  take_route() {
+    if (this.s.opts.mutant === 'no-wbmov') return;
+    const [, , entry, name] = CPU2_STARTS[0], b = this.lab.sim.read(runtime(entry), WB_RECEIVE + 4), at = [];
+    for (let k = 0; k < WB_RECEIVE - 1; k++) if (b[k] === 0xFC && b[k + 1] === 0xAC) at.push(k + 2);
+    if (at.length !== 1) throw new FirmwareError(`H-CPU2TASKS: ${name} at ${h8(entry)} loads ${at.length} queue ids before its receive, not one`);
+    const w = this.lab.sim.read(i32(b, at[0]) >>> 0, 2), q = w[0] | w[1] << 8;
+    if (q >> 12 !== 2) throw new FirmwareError(`H-CPU2TASKS: ${name}'s queue 0x${q.toString(16)} is not one of CPU 2's`);
+    this.take_queues.set(q, name);
   }
   // OSD_DRAW_CPU2's queue: under control camapp 3 the GUI's drawHistogram send goes to it natively; under camapp 1
   // and 2 it stays S-MODACK's, which draws it with this task's own code on the GUI's time (livehist.mjs): the bins the

@@ -5090,12 +5090,12 @@ export class PlaySession extends N.NavSession {
   scene_playindex(cells) {
     const sc = this.scene, lv = this.lv;
     if (sc === null || !sc.liveview || lv === null) return;
-    const { size: [pw, ph], step: [sx, sy] } = this.lab.panel_view(lv.device);
-    const g = this.playview_geometry([pw * sx, ph * sy]), same = deepEqual(g, lv.geometry);
+    const { size: [pw, ph] } = this.lab.panel_view(lv.device), pixel = this.panel_pixel();
+    const g = this.playview_geometry([pw * pixel, ph]), same = deepEqual(g, lv.geometry);
     const [, , rows] = this.black_frame([pw, ph]), page = rows.map((r) => r.map((v, k) => (k & 1 ? v : INDEX_GREY)));
     for (const { x, y, w, h, picture: { size: [iw, ih], view } } of cells) {
-      const k = iw && ih ? Math.min(w * sx / iw, h * sy / ih) : 0;                    // in the canvas's square pixels
-      const fw = k ? 2 * Math.round(iw * k / sx / 2) : w & ~1, fh = k ? Math.round(ih * k / sy) : h;
+      const k = iw && ih ? Math.min(w * pixel / iw, h / ih) : 0;                      // in square pixels
+      const fw = k ? 2 * Math.round(iw * k / pixel / 2) : w & ~1, fh = k ? Math.round(ih * k) : h;
       const [, , cell] = this.picture_frame(view, [fw, fh]), x0 = (x + ((w - fw) >> 1)) & ~1, y0 = y + ((h - fh) >> 1);
       if (x0 < 0 || y0 < 0 || x0 + fw > pw || y0 + fh > ph) throw new FirmwareError(`S-PLAYVIEW: the index view's cell ${w} x ${h} at (${x}, ${y}) is not on the ${pw} x ${ph} display`);
       cell.forEach((r, n) => page[y0 + n].set(r, 2 * x0));
@@ -5106,6 +5106,13 @@ export class PlaySession extends N.NavSession {
     this.lv_load(this.fit_frame(part, g, true), null, same ? null : g);
     if (!same) this.lv_request(g);
     this.playview_hold = true;
+  }
+  // a pixel's width by its height on the lab's display (lvarea.mjs pixelShape): the live view's, or without one the
+  // firmware's view getter's, called where the GUI's canvas is scaled (E129, E132 and E145: no other panel is not square)
+  panel_pixel() {
+    const g = this.lv?.geometry;
+    if (g) return g.pixel ?? 1;
+    return this.lab.panel_view(this.device).scaled ? LV.lvArea(this.lab, this.device)?.pixel ?? 1 : 1;
   }
   // H-REQ's geometry for a picture held (S-PLAYVIEW). The live view's own where the TH API may not be asked (the
   // through permit off; kind 3 has the lab's attach): the picture is fitted into that

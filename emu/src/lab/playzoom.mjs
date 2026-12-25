@@ -14,12 +14,11 @@
 // from the picture's centre. view: the display's size in square pixels, size: the picture's. screen: the display's size
 // as the GUI's requests name it, which is the view but on the TGs, whose displays' pixels are not square.
 
-// a display's size in square pixels. steps: its OSD scaler's [horizontal, vertical] in 1/4096 (display.mjs osd_steps) or
-// null for 1:1. The GUI's canvas behind the scaler has square pixels; its width is even, the step is cut (X, the TG-5s:
-// 960 at 2728 for 640)
-export function squareView([w, h], steps) {
-  return steps ? [2 * Math.round(w * steps[0] / 8192), 2 * Math.round(h * steps[1] / 8192)] : [w, h];
-}
+// a display's size in square pixels. pixel: a panel pixel's width by its height (lvarea.mjs pixelShape: the shape the
+// firmware's view getter gives). The GUI reckons with it: a 4:3 picture's place in INFO's detail view is 688 x 258 on
+// E145 (pixel 0.5), 459 x 258 on E129 and E132 (0.75) and 344 x 258 on E118 and E144 (1) (X). Not the OSD scaler's
+// step, which is 2/3 on E129 and E132: their canvas of 640 x 480 has no square pixels
+export function squareView([w, h], pixel) { return [2 * Math.round(w * pixel / 2), h]; }
 
 // the picture's scale in the view at 1x, as [numerator, denominator]
 const fit = ([vw, vh], [w, h]) => (vw * h <= vh * w ? [vw, w] : [vh, h]);

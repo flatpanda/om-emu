@@ -30,9 +30,8 @@ const SYMBOLS = { E143: 0.001 }, SYMBOLS_OTHER = 0.04;
 // the native module's record at each step of the session on E143 (X): picture, centre and size of the part
 const NATIVE = { 2: [1600, 1200, 800, 600, 900, 600], 3: [1600, 1200, 800, 600, 600, 400],
   right: [1600, 1200, 832, 600, 600, 400], down: [1600, 1200, 832, 626, 600, 400] };
-// the same steps on the TG-5s' 4:3 display, 640 x 480 in square pixels (I: by the same arithmetic, reckoned by hand)
-const NATIVE43 = { 2: [1600, 1200, 800, 600, 800, 600], 3: [1600, 1200, 800, 600, 532, 400],
-  right: [1600, 1200, 834, 600, 532, 400], down: [1600, 1200, 834, 626, 532, 400] };
+// two times on a 4:3 display, E143's EVF, on the native module (X)
+const EVF_TWO = [1600, 1200, 800, 600, 800, 600];
 // the touch bar's six times by the same arithmetic (I: E143 has no touch bar)
 const SIX = [1600, 1200, 800, 600, 300, 200];
 // the bodies whose zoom is a lever, by keys (no main dial; their GUI's enlarged view is ID_ST_ZOOM_MODE1, X); those
@@ -114,7 +113,7 @@ export async function playZoomStandInSession() {
       if (e.status !== 'NONE') throw new Error(`composite ${e.status}`);
       return { w: e.header.width, h: e.header.height, y: Uint8Array.from(e.words, (v) => v & 0xff) };
     };
-    const ZOOM = `SS_PLAY_SINGLE/ID_ST_ZOOM_MODE${LEVER.has(MODEL) ? 1 : 2}`, WANT = MODEL === 'E129' || MODEL === 'E132' ? NATIVE43 : NATIVE;
+    const ZOOM = `SS_PLAY_SINGLE/ID_ST_ZOOM_MODE${LEVER.has(MODEL) ? 1 : 2}`, WANT = NATIVE;
     const [plus, minus] = LEVER.has(MODEL) ? ['zoom_up', 'afon'] : MODEL === 'E133' ? ['custom_key', 'ok'] : ['main_dial:+1', 'main_dial:-1'];
     await step(...(START_KEYS[MODEL] ?? []), 'scene:on', 'wait:500', 's1', 's2', 'wait:1000');
     const gui0 = await step('play', 'wait:600');
@@ -187,7 +186,7 @@ export async function playZoomStandInSession() {
       await step(minus, minus, 'eye', 'wait:500');
       records.length = 0;
       const gui = await step(plus);
-      ok(gui === ZOOM && same(records.at(-1), NATIVE43[2]), `${MODEL}: two times on the EVF: ${gui}, the record ${records.at(-1)}, wanted ${NATIVE43[2]}`);
+      ok(gui === ZOOM && same(records.at(-1), EVF_TWO), `${MODEL}: two times on the EVF: ${gui}, the record ${records.at(-1)}, wanted ${EVF_TWO}`);
     }
   } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
   finally { await s?.close(); }

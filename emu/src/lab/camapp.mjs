@@ -1609,6 +1609,7 @@ export class CamApp {
     this.play_index = null;    // S-PLAYSEQ: the index view's page (playindex.mjs IndexPage) while the view is open
     this.play_calendar = null; // S-PLAYSEQ: the calendar's page (CalendarPage; cells: the GUI's) while it is open
     this.play_place = null;    // S-PLAYSEQ: the size of the picture's place as startSingleFrame named it
+    this.play_pixel = 1;       // S-PLAYSEQ: a panel pixel's width by its height, read at the play start
     this.play_nav = null;      // S-PLAYSEQ: the navigator's place on it, as setEnlargeViewArea named it
     this.play_zoom = NO_ZOOM;  // S-PLAYSEQ: the enlarged view: magnification, and place in steps (playzoom.mjs)
     this.rsb_head = null;      // S-PLAYSEQ: the copy of a freed RSB's head the notify gets (play_execute)
@@ -3217,6 +3218,7 @@ export class CamApp {
     if (p.id === PLAY_START) {
       this.play_list = this.card_list();
       this.play_cur = this.play_list.length ? this.play_list.length - 1 : null;
+      this.play_pixel = s.panel_pixel();
       lab.call(SYNC_RESPONSE_GET, null, null, null, 2000000);                      // the response block, as its first reader makes it
     }
     if (p.erase) this.play_erase(p);                                              // H-OBJDEL
@@ -3257,7 +3259,7 @@ export class CamApp {
     return this.s.lab.panel_view(this.s.lv?.device ?? this.s.device).size;
   }
   // the display in square pixels: the TGs' are not (I: that their modules reckon with it, as the picture at 1x does)
-  zoom_view() { return squareView(this.play_view, this.s.osd_steps()); }
+  zoom_view() { return squareView(this.play_view, this.play_pixel); }
   // the image the enlarged view is of: the one shown, with its size and the display's known, else null (the record
   // then stays as it was, and the GUI enlarges nothing)
   zoom_image() { const img = this.shown(); return img?.size && this.play_view !== null ? img : null; }

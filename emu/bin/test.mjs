@@ -565,14 +565,20 @@ if (take("playback's enlarged view (E143)")) {
 // the same view without the play module, on E143 with control camapp 1 (test_playzoom1.mjs, docs/hle-gaps/4.8.md
 // 4.8.48): the stand-ins' arithmetic against the native module's records, then MAIN+1 to two and three times, RIGHT,
 // DOWN and back, the record and the picture, from the detail view after the index view and on the EVF; the controls
-// without the part, with getEnlargeInfo unanswered and with the picture's place for the display (the other bodies
-// by OM_EMU_MODEL, by hand)
-if (take("playback's enlarged view without the play module (E143)")) {
+// without the part, with getEnlargeInfo unanswered and with the picture's place for the display; then on E144
+// and E129, whose pixels are not square, each in a process of its own (the other bodies by OM_EMU_MODEL, by hand)
+if (take("playback's enlarged view without the play module")) {
   const { zoomArithmetic, playZoomStandInSession } = await import('../test/test_playzoom1.mjs');
+  const others = ['E144', 'E129'].map((m) => spawnPool(process.execPath, [new URL('../test/test_playzoom1.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } }));
   for (const r of [zoomArithmetic(), await playZoomStandInSession()]) {
     console.log(`playback's enlarged view without the play module (E143): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;
+  }
+  for (const r of await Promise.all(others)) {
+    const lines = (r.stdout + r.stderr).trim().split('\n').slice(r.status === 0 ? 1 : 0);
+    lines.forEach((l) => console.log(l));
+    bad += r.status === 0 ? 0 : 1;
   }
 }
 // the image library's pre-reduction codes 3 in a play on E143 (test_playmod.mjs playLargeSession, H-TESTFRAME,

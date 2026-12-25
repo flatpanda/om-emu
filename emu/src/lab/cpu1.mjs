@@ -537,7 +537,7 @@ export class Cpu1 {
     const serve = cpu0_serve(this.lab);
     for (let k = 0; k < IDLE_TURNS; k++) {
       const r = cores.idleTurn(CPU2_QUANTUM, CORE);
-      if (r.kind === 'parked') throw new FirmwareError(`--cpu1 native: ${cores.state(CORE).parked}`);
+      if (r.kind === 'parked') throw new FirmwareError(this.problem());
       if (r.kind === 'halted') return k ? 'again' : false;
       if (!cores.runnable(CORE)) { this.idle_runs += 1; return 'again'; }
       if (serve()) return 'again';                                    // H-CPU0SERVE (cpu2.mjs)
@@ -546,7 +546,8 @@ export class Cpu1 {
   }
   problem() {
     const st = this.cores.state(CORE);
-    return st.parked ? `--cpu1 native: ${st.parked}` : null;
+    const why = this.m.devices.vdec?.refused?.why;                         // the movie decoder's operation (src/dev/vdec.mjs)
+    return st.parked ? `--cpu1 native: ${st.parked}${why ? ` (${why})` : ''}` : null;
   }
   status() {
     const st = this.cores.state(CORE), e = this.lab.sim.m.devices.intc.secOf(CORE);

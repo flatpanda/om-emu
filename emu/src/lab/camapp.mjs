@@ -4106,10 +4106,12 @@ export class CamApp {
   }
   find_reactive() {
     if (this.reactive !== null) return this.reactive;
-    const lab = this.s.lab, heap = lab.sim.read(HEAP, HEAP_END - HEAP);
-    const dv = new DataView(heap.buffer, heap.byteOffset, heap.byteLength);
-    for (let o = 0; o + 4 <= heap.length; o += 4) {
-      if (dv.getUint32(o, true) === SHOOT_REACTIVE_VT) return (this.reactive = HEAP + o);
+    const lab = this.s.lab;
+    for (const [lo, hi] of [[HEAP, HEAP_END], ...lab.heap_own_used()]) {
+      const heap = lab.sim.read(lo, hi - lo), dv = new DataView(heap.buffer, heap.byteOffset, heap.byteLength);
+      for (let o = 0; o + 4 <= heap.length; o += 4) {
+        if (dv.getUint32(o, true) === SHOOT_REACTIVE_VT) return (this.reactive = lo + o);
+      }
     }
     throw new FirmwareError(`S-RELSEQ: the HLS shooting reactive (vtable ${h8(SHOOT_REACTIVE_VT)}) is not on the heap`);
   }

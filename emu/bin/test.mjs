@@ -1029,11 +1029,20 @@ if (take("S-HEAP's fill")) {
   [...hu.bad, ...hs.bad].forEach((x) => console.log('  ', x));
   bad += hu.bad.length + hs.bad.length;
 }
-// S-HEAP's block sizes (test_scpok.mjs, docs/model-survey.md finding 176): the firmware heap's pools read on every body;
+// S-HEAP's block sizes (test_scpok.mjs, docs/model-survey.md findings 176, 184): the firmware heap's pools read on every body;
 // on E125, in a process of its own, OK, a value change and OK again on every cell of the Super Control Panel, whose
 // object stores 8 bytes past its request; control: the lab's 16-byte packing stops at the second OK
 if (take("S-HEAP's block sizes and E125's panel at OK")) {
   const r = await spawnPool(process.execPath, [new URL('../test/test_scpok.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E125' } });
+  const lines = (r.stdout + r.stderr).trim().split('\n');
+  console.log(lines[0]);
+  if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }
+}
+// the heap's pools in their own memory (test_scpok.mjs heapOwnSession, docs/model-survey.md finding 184) on E130, whose
+// malloc names a pool by an id word: every block in its pool, each pool's own get and release, the frames of the 16-byte
+// packing; controls: every block from pool 2's memory, and the native get
+if (take("S-HEAP's pools in their own memory on E130")) {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_scpok.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E130' } });
   const lines = (r.stdout + r.stderr).trim().split('\n');
   console.log(lines[0]);
   if (r.status !== 0) { lines.slice(1).forEach((l) => console.log('  ', l.trim())); bad += 1; }

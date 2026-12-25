@@ -10249,43 +10249,104 @@ export function accelerometer(img, kcb) {
 
 // The firmware heap's three pools, [[limit, block]] in bytes: malloc (its place, disassembly notation) takes the first
 // pool whose limit the request does not exceed, `cmp <limit>,d0; bhi <next>` three times, and every request gets that
-// pool's whole block. Two forms of what follows a compare are read:
-// - an index, `clr d0` / `mov 1,d0` / `mov 2,d0`, all to one call whose callee loads the table of the block sizes,
-//   `mov <table>,a1`, a run-time address of three words (E143 0x50002fdc, 0x5000319c, 0x60029908; the E143 family,
-//   E144, E148, E139, E137, E142, E140 and E145, D);
+// pool's whole block. After each compare it loads what names the pool, then all three run into one call. Three forms:
+// - an index, `clr d0` / `mov 1,d0` / `mov 2,d0`; the callee loads the table of the block sizes, `mov <table>,a1`, a
+//   run-time address of three words (E143 0x50002fdc, 0x5000319c, 0x60029908; the E143 family, E144, E148, E139,
+//   E137, E142, E140 and E145, D);
 // - the pool's own get, `mov <function>,a0`, which turns the block's index into its address, `udf00 <block>,Dn; add
-//   <pool>,Dn` (E125 0x500021de: 0x5000247b, 0x5000260b, 0x5000255c; E129, E132 and the E118 family, D).
-// A block is 64 bytes longer than its pool's limit on each of them (X, test/test_scpok.mjs). E134, E130 and E133 pass
-// a pool id word instead (`mov 0x10001,d0`), whose sizes no caller needs: not read, thrown like any other form
-const HEAP_POOLS = 3, HEAP_GET_SPAN = 0xa0, HEAP_INDEX_SPAN = 0x40;
+//   <pool>,Dn` (E125 0x500021de: 0x5000247b, 0x5000260b, 0x5000255c; E129, E132 and the E118 family, D);
+// - an id word, `mov 0x10001,d0`, 0x10002 and 0x10004 (the high half 2 names the uncached pools). The callee takes the
+//   heap's lock and hands the word to the get, `mov a2,d0; call` (E134 0x500021ae: 0x500023de, 0x50002463; E130
+//   0x500022d9: 0x500024fb, 0x50002580; E133 0x50002353: 0x50002575, 0x500025fa). The get loads the limit of the id's
+//   low half, `mov <limit>,Dn` once each in the pools' order, and the block's address is the index times that and 64:
+//   `add 64,Dn; udf00 Dm,Dn` (E134 0x500025cf, E130 0x500026c9, E133 0x50002743, D).
+// A block is 64 bytes longer than its pool's limit on each of the 19 (X, test/test_scpok.mjs)
+const HEAP_POOLS = 3, HEAP_GET_SPAN = 0xa0, HEAP_INDEX_SPAN = 0x40, HEAP_ID_SPAN = 0x180, HEAP_IDS = [0x10001, 0x10002, 0x10004];
+// malloc's three compares: [{limit, name: the bytes that load the pool's name}], and the call they run into
+function heapMalloc(img, malloc, no) {
+  const pools = [];
+  let o = malloc - 0x50000000, end = 0;
+  for (let k = 0; k < HEAP_POOLS; k++) {
+    if (!bytesAt(img, o, [0xfa, 0xc8, null, null, 0xc5, null])) no(`no 'cmp <limit>,d0; bhi' for pool ${k}`);
+    const p = o + 6, form = bytesAt(img, p, [0xfc, 0xdc]) ? 'get' : bytesAt(img, p, [0xfc, 0xcc]) ? 'id' : 'index';
+    if (form === 'index' ? !bytesAt(img, p, k ? [0x80, k] : [0x00]) : form === 'id' && loadAt(img, p) !== HEAP_IDS[k]) no(`pool ${k} is neither an index, a get nor an id`);
+    if (k && form !== pools[0].form) no(`pool ${k} is named by its ${form}, pool 0 by its ${pools[0].form}`);
+    end = p + (form !== 'index' ? 6 : k ? 2 : 1);
+    pools.push({ limit: img[o + 2] | img[o + 3] << 8, form, name: img.slice(p, end) });
+    o += 4 + (img[o + 5] << 24 >> 24);
+  }
+  return { pools, call: callAt(img, end) ?? no('no call after the pools') };
+}
 export function heapBlocks(img, malloc) {
   const no = (why) => { throw new Error(`heapBlocks: malloc ${h8(malloc)}: ${why}`); };
   const { base } = imageBase(img), at = (v) => (v >= base && v - base < img.length ? v - base : no(`${h8(v)} is not in the image`));
-  const limits = [], blocks = [];
-  let o = malloc - 0x50000000, last = 0;
-  for (let k = 0; k < HEAP_POOLS; k++) {
-    if (!bytesAt(img, o, [0xfa, 0xc8, null, null, 0xc5, null])) no(`no 'cmp <limit>,d0; bhi' for pool ${k}`);
-    limits.push(img[o + 2] | img[o + 3] << 8);
-    last = o + 6;
-    if (bytesAt(img, last, [0xfc, 0xdc])) {
-      const get = at(loadAt(img, last)), found = [];
+  const { pools, call } = heapMalloc(img, malloc, no), limits = pools.map((p) => p.limit), form = pools[0].form;
+  let blocks = [];
+  if (form === 'get') {
+    blocks = pools.map(({ name }, k) => {
+      const get = at(loadAt(name, 0)), found = [];
       for (let p = get; p < get + HEAP_GET_SPAN && !(p > get && isRet(img, p - 3)); p++) {
         if (img[p] === 0xfb && img[p + 1] < 4 && bytesAt(img, p + 4, [0xfc, 0xc0 | img[p + 1]])) found.push(img[p + 2] | img[p + 3] << 8);
       }
       if (found.length !== 1) no(`pool ${k}'s get ${h8(0x50000000 + get)} scales its index ${found.length} times, want one`);
-      blocks.push(found[0]);
-    } else if (!bytesAt(img, last, k ? [0x80, k] : [0x00])) no(`pool ${k} is neither an index nor a get`);
-    o += 4 + (img[o + 5] << 24 >> 24);
-  }
-  if (!blocks.length) {
-    const c = callAt(img, last + 2) ?? no('no call after the pool index');
+      return found[0];
+    });
+  } else if (form === 'index') {
     let t = null;
-    for (let p = c.to; t === null && p < c.to + HEAP_INDEX_SPAN; p++) if (bytesAt(img, p, [0xfc, 0xdd])) t = at(loadAt(img, p));
-    if (t === null) no(`${h8(0x50000000 + c.to)} loads no table of block sizes`);
+    for (let p = call.to; t === null && p < call.to + HEAP_INDEX_SPAN; p++) if (bytesAt(img, p, [0xfc, 0xdd])) t = at(loadAt(img, p));
+    if (t === null) no(`${h8(0x50000000 + call.to)} loads no table of block sizes`);
     for (let k = 0; k < HEAP_POOLS; k++) blocks.push(u32(img, t + 4 * k));
+  } else {
+    let get = null;
+    for (let p = call.to; get === null && p < call.to + HEAP_INDEX_SPAN; p++) if (bytesAt(img, p, [0xf1, 0xd8])) get = callAt(img, p + 2)?.to ?? null;
+    if (get === null) no(`${h8(0x50000000 + call.to)} hands the id to no get`);
+    const scales = [], loads = [];
+    for (let p = get; p < get + HEAP_ID_SPAN && !(p > get && isRet(img, p - 3)); p++) {
+      const n = img[p] - 0x28;                              // add <imm8>,Dn; udf00 Dm,Dn
+      if (n >= 0 && n < 4 && img[p + 2] === 0xf6 && (img[p + 3] & 0xf3) === n) scales.push([p, n, img[p + 1]]);
+      if (img[p] >= 0x2c && img[p] < 0x30 && limits.includes(img[p + 1] | img[p + 2] << 8)) loads.push(img[p + 1] | img[p + 2] << 8);
+    }
+    if (scales.length !== 1) no(`the get ${h8(0x50000000 + get)} scales its index ${scales.length} times, want one`);
+    if (`${loads}` !== `${limits}`) no(`the get ${h8(0x50000000 + get)} loads the sizes ${loads}, want ${limits}`);
+    blocks = limits.map((l) => l + scales[0][2]);
   }
-  if (blocks.length !== HEAP_POOLS || blocks.some((b, k) => b < limits[k] || (k && limits[k] <= limits[k - 1]))) no(`limits ${limits}, blocks ${blocks}`);
+  if (blocks.some((b, k) => b < limits[k] || (k && limits[k] <= limits[k - 1]))) no(`limits ${limits}, blocks ${blocks}`);
   return limits.map((l, k) => [l, blocks[k]]);
+}
+
+// The pools' own memory and their get and release: [{limit, block, lo, hi, get, put}], from malloc and free (their
+// places). free finds a block's pool by its address, `cmp <lo>,d0; bcs <next>; cmp <hi>,d0; bcc <next>` (bhi on E118
+// and E120) three times in malloc's order, then loads the pool's name as malloc does (its release in a1 in the get
+// form) and runs into one call. lo and hi are run-time addresses; hi - lo is a whole number of the pool's blocks on
+// each of the 19 (X: E143 3973, 526 and 153; the count is the firmware's for all its cores). Code that wants a block of
+// one pool calls that pool's own pair and not malloc and free: `<the pool's name>; call <malloc's or free's callee>; ret
+// [],4` (E143 pool 2 0x5000314c / 0x50003156, E125 0x5000239e / 0x500023ac), once each in the functions after malloc
+const HEAP_PAIR_SPAN = 0x300;
+export function heapMemory(img, malloc, free) {
+  const no = (why) => { throw new Error(`heapMemory: malloc ${h8(malloc)}, free ${h8(free)}: ${why}`); };
+  const blocks = heapBlocks(img, malloc), get = heapMalloc(img, malloc, no), mems = [];
+  let o = free - 0x50000000, end = 0;
+  if (!bytesAt(img, o, [0xf1, 0xd0])) no("free does not start with 'mov a0,d0'");
+  o += 2;
+  for (let k = 0; k < HEAP_POOLS; k++) {
+    if (!bytesAt(img, o, [0xfc, 0xc8, null, null, null, null, 0xc4, null, 0xfc, 0xc8]) || ![0xc5, 0xc6].includes(img[o + 14])) no(`no range for pool ${k}`);
+    const lo = u32(img, o + 2), hi = u32(img, o + 10), p = o + 16, { form, name } = get.pools[k];
+    if (form === 'get' ? !bytesAt(img, p, [0xfc, 0xdd]) : !bytesAt(img, p, [...name])) no(`pool ${k}'s range ${h8(lo)} names another pool`);
+    if (hi <= lo || (hi - lo) % blocks[k][1]) no(`pool ${k}'s ${h8(lo)}..${h8(hi)} is no whole number of ${blocks[k][1]}-byte blocks`);
+    end = p + name.length;
+    mems.push({ lo, hi, name: img.slice(p, end) });
+    o += 6 + (img[o + 7] << 24 >> 24);
+  }
+  const put = callAt(img, end) ?? no('no call after the pools'), from = malloc - 0x50000000;
+  const pair = (name, to, what) => {
+    const found = [];
+    for (let p = from; p < from + HEAP_PAIR_SPAN; p++) {
+      if (bytesAt(img, p, [...name]) && img[p + name.length] === 0xcd && callAt(img, p + name.length).to === to && bytesAt(img, p + name.length + 5, [0xdf, 0x00, 0x04])) found.push(0x50000000 + p);
+    }
+    return found.length === 1 ? found[0] : no(`${what}: ${found.length} functions, want one`);
+  };
+  return blocks.map(([limit, block], k) => ({ limit, block, lo: mems[k].lo, hi: mems[k].hi,
+    get: pair(get.pools[k].name, get.call.to, `pool ${k}'s get`), put: pair(mems[k].name, put.to, `pool ${k}'s release`) }));
 }
 
 // The play module's start (fact 'play.tasks', src/lab/playmod.mjs H-PLAYSTART; docs/hle-gaps/4.8.md 4.8.11, 4.8.18):

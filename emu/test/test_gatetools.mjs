@@ -65,8 +65,8 @@ export function gateToolsUnits() {
     ok(cmp([], ['osd']) === 'check/nav check/nav#2 osd play-perf play-perf#2 run/kernel', 'golden check: a recorded session that did not run is not compared');
     ok(cmp(['play-perf', 'check/nav'], ['play-perf', 'check/nav', 'check/nav#2', 'check/nav#3']) === 'check/nav check/nav#2 check/nav#3 play-perf play-perf#2', 'golden check NAME: a lab lost or gained is not compared, or another name\'s session is');
 
-    // ---- bin/modelcheck.mjs: a copy of src and bin beside made-up blocks
-    for (const d of ['src', 'bin']) fs.cpSync(path.join(EMU, d), path.join(tmp, 'emu', d), { recursive: true });
+    // ---- bin/modelcheck.mjs: a copy of src, bin and checks/lib beside made-up blocks
+    for (const d of ['src', 'bin', 'checks/lib']) fs.cpSync(path.join(EMU, d), path.join(tmp, 'emu', d), { recursive: true });
     const mc = (...a) => node([path.join(tmp, 'emu/bin/modelcheck.mjs'), '--no-port', ...a]);
     const none = mc();
     const left = Object.keys(MODELS).filter((k) => MODELS[k].checked);

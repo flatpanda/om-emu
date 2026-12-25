@@ -39,6 +39,7 @@ export const TOOLS = [
     device: str('The display in use at the start.', { enum: ['tft', 'evf'] }),
     rotate: str('Whether the camera follows its orientation (the token tilt:). auto: where the body can.', { enum: ['auto', 'off', 'on'] }),
     sleep: str('"on" lets the camera switch itself off after its sleep time without a key (E143, E146, E147). Default: off, it stays awake.', { enum: ['off', 'on'] }),
+    loader: str('"native": the camera\'s second processor loads the boot\'s code sections from the flash itself, as on the camera (E143, E146, E147); the start takes longer. Default: stand-in, the lab puts them in place.', { enum: ['stand-in', 'native'] }),
     held: list('Keys held down at power-on, by their ids, such as ["menu"].'),
     creative_dial: int('The creative dial\'s position at the start.'),
     lang: str('The camera\'s language code. Default: en.'),

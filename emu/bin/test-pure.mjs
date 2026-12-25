@@ -247,6 +247,7 @@ import { playFileUnits } from '../test/test_playfile.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
 import { coreInspectUnits } from '../test/test_coreinspect.mjs';
+import { budgetUnits } from '../test/test_runcontrol.mjs';
 import { webArgsUnits } from '../test/test_web_args.mjs';
 import { irqRouteUnits } from '../test/test_irqroute.mjs';
 
@@ -437,6 +438,7 @@ report('resource-block (0101) patch extraction, diff and summary (src/fw/respatc
 report('live debug API cpu2 inspection op (src/debug/live.mjs)', debugCpu2Units());
 report('the native cores in the debug API: the core op, probes that name a core (src/debug/, src/core/cores.mjs)', await coreInspectUnits());
 report('the USB mode\'s choice read by its form, --usb host\'s refusal (test_usbselect.mjs)', await usbModeUnits());
+report('budgeted continues: a pause in a loop that visits at every pass, slices as one continue (src/machine.mjs)', budgetUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
 report('interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits());
 if (runFacts) {

@@ -1430,6 +1430,13 @@ if (take("the native cores in the debug API (core:N, trace:PC@N)")) {
   console.log(`the native cores in the debug API (core:N, trace:PC@N): ${ci.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}`);
   for (const r of ci) { r.bad.forEach((x) => console.log('  ', x)); bad += r.bad.length; }
 }
+// the machine's run control on blank images: budgeted continues over a loop that visits at every pass
+if (take("the machine's run control")) {
+  const { budgetUnits } = await import('../test/test_runcontrol.mjs');
+  const rc = [budgetUnits()];
+  console.log(`the machine's run control (budgets): ${rc.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}`);
+  for (const r of rc) { r.bad.forEach((x) => console.log('  ', x)); bad += r.bad.length; }
+}
 // the firmware's start tasks (bin/ustart.mjs, docs/hle-gaps/4.6.md 4.6.3): the start conditions' call sites in the image,
 // and the start probe's record of each start task run natively in a bare lab of its own (no session runs it)
 if (take("the start tasks")) {

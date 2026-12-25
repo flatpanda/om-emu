@@ -405,9 +405,10 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     // at or past it, never inside a one-instruction-TB run's visit) and returns 'paused'; resume({budget}) goes on with
     // it and abort() ends it and the machine at once (only a paused continue can be aborted; every later call throws
     // Aborted). budget: a positive integer or Infinity. The run loop is the same: a pause is run()'s budget return,
-    // where no main-loop visit is pending (run() returns RUN_VISIT before it tests the budget), so a chain of slices
-    // takes exactly the interrupt looks and stops of one unsliced continue. Returns 'stop' when the continue has ended (breakpoint, fault,
-    // insn-limit). A chain counts as one continue in stats. While paused only getRegs, dbgRead, resume, halt and abort
+    // where no main-loop visit is pending (run() returns RUN_VISIT before it tests the budget; the instructions before a
+    // visit count, so a loop that visits at every pass, over a PSW write with a masked request pending, pauses too), so
+    // a chain of slices takes exactly the interrupt looks and stops of one unsliced continue. Returns 'stop' when the
+    // continue has ended (breakpoint, fault, insn-limit). A chain counts as one continue in stats. While paused only getRegs, dbgRead, resume, halt and abort
     // are allowed: a debugger write could raise a request that would only be seen at the next real 'c' visit.
     cont({ budget = Infinity } = {}) {
       live(); runnable('cont'); notPaused('cont');
@@ -443,7 +444,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     // itself (src/lab/sim.mjs's live debugger), so the next step or continue runs.
     dropPendingStop() { live(); pendingDebug = false; },
     _run(budget, visit) {
-      const t0 = clock();
+      const t0 = clock(), end = S.insns + budget, left = () => Math.max(0, end - S.insns);   // (the visits' runs count)
       let result = 'stop';
       if (mtime !== null) mtime.begin();
       lastWatch = null; mem.clearWatchHit();
@@ -457,7 +458,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
           let resumed = !visit;                   // resume(): the paused continue goes on, no visit between
           visit = false;
           let r;
-          if (mtime === null) r = cores === null ? run(budget, resumed) : cores.run0(budget, resumed);
+          if (mtime === null) r = cores === null ? run(left(), resumed) : cores.run0(left(), resumed);
           else {
             // machine time: slices that end where the next event falls due (MachineTime.budget), the time committed
             // after each; a request an event raised is handed to the next slice as a kick (run()'s, Cores.run0's),
@@ -479,10 +480,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
               // would be looked at only after core 0's next instruction, and not at all when core 0 stands at a
               // breakpoint (run() stops there first: the lab's idle point would see it presented, not taken)
               if (timeKick) { timeKick = false; r = RUN_VISIT; break; }
-              const i0 = S.insns, b = mtime.budget(budget), k = timeKick;
+              const b = mtime.budget(left()), k = timeKick;
               timeKick = false;
               r = cores === null ? run(b, resumed, k) : cores.run0(b, resumed, k);
-              const n = S.insns - i0;
               S.kick = false;
               mtime.sync();
               mtime.slices++;
@@ -490,8 +490,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
               // a slice that stopped at a breakpoint arrival whose commit raised a request looks before the stop, as
               // an instruction's own raise is looked at before the next pc's breakpoint (above)
               if (r === RUN_BP && timeKick) { timeKick = false; r = RUN_VISIT; }
-              if (r !== RUN_LIMIT || (S.limit && S.insns >= S.limit) || n >= budget) break;
-              budget -= n; resumed = true;
+              if (r !== RUN_LIMIT || (S.limit && S.insns >= S.limit) || S.insns >= end) break;
+              resumed = true;
             }
           }
           if (r === RUN_VISIT) { if (mem.WHIT !== null) continue; visit = true; continue; }

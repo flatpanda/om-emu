@@ -222,7 +222,7 @@ export const FAMILIES = {
     // the dial encoder block (src/dev/encoder.mjs; docs/hle-gaps/4.7.md 4.7.41): its two banks' words (the encoder
     // driver 0x50059eee..0x5005a089: +0x00..+0x3c, +0x80..+0xbc) and IRQ 318, which the driver's init 0x50059ec1
     // attaches at level 5 with the handler 0x5005a021. E143's (D); E146's and E147's drivers are the same instructions
-    // with the same block and IRQ (0x5005b943, 0x50056b2d; src/lab/play.mjs encoderInit reads them on each body);
+    // with the same block and IRQ (0x5005b943, 0x50056b2d; src/fw/facts.mjs encoderInit reads the same on all three, X);
     // passive until the firmware writes it
     encoder: { base: 0x9BA80000, irq: 318 },
     core_byte: 0x97F00254,
@@ -336,6 +336,11 @@ export const FAMILIES = {
     // 77 / 76 / 57 in the family's GIO block, src/fw/models.mjs). tp_int, the touch INT's pin: read per body by
     // src/fw/facts.mjs touchIntPin (src/fw/ports.mjs FACTS; docs/hle-gaps/4.4.md 4.4.7), unknown on E145, E129, E132
     scpu_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN,
+    // the dial encoder block: per body, read by src/fw/facts.mjs encoderInit: 0x9bd00000 and IRQ 165 on E144, E148, E137,
+    // E142, E140, E145, E133, E130, E129 and E132 (X; docs/model-survey.md finding 182), where the device takes the
+    // block's first 0x100 bytes before the stub's page below; unknown on E125 and E139, whose encoder init the rule
+    // refuses, and on E134, which has no such driver
+    encoder: UNKNOWN,
     // the HDMI port and the lens mount: not read on this family; the deferred-call triggers per body, read by
     // src/fw/facts.mjs (deferredCalls: the six words 0x9b800030..0x9b800044 and IRQs 29..34 on every body of the family)
     hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
@@ -359,8 +364,9 @@ export const FAMILIES = {
     // 0x50059732 stores 0x9ba00000, D), which E142's camera application start reaches (X) and E144's does not; and
     // the encoder block 0x9bd00000, whose counter registers +0x00/+0x04 and +0x80/+0x84 E125's dial init clears for
     // each dial it sets up (0x500fedd1 -> 0x5010329c, the stores at 0x501032d8..0x501032f2; E139's encoder init
-    // stores 0x9bd00000 at 0x50113c2b and E144's encoder position read reads +0x38/+0xb8, D), which E125's bring-up
-    // reaches (X) and the others' do not; and two serial channels' blocks, 0x98200000 and 0x98600000, which the
+    // stores 0x9bd00000 at 0x50113c2b and E144's encoder position read reads +0x38/+0xb8, D), which the
+    // start reaches where the dial init is the encoder init: E125 (X), and E133, E130, E129 and E132, where the device
+    // above takes the words (X); and two serial channels' blocks, 0x98200000 and 0x98600000, which the
     // channels reach once PER_SIO's channel map is set at the play bring-up (H-SIOMAP, src/lab/play.mjs
     // sio_map_bring_up): E144's camera application start reads 0x98200014 and E145's writes 0x98600028, each a denied
     // access first (X, 2026-11-22); a body that needs more gives its board.stub_pages with its evidence
@@ -468,7 +474,8 @@ export const FAMILIES = {
     // the deferred-call triggers per body, read by src/fw/facts.mjs (deferredCalls: four words 0x9b8000f4..0x9b800100
     // and IRQs 30..33 on all three, in the stub page 0x9b800000 before 2026-10-30)
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
-    scpu_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
+    // (encoder: their driver is the E144 family's on IRQ 116, but their encoder init is of another form: finding 182)
+    scpu_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, cic: UNKNOWN, dspeng: UNKNOWN, imgpipe: UNKNOWN,
     core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN, lv_bank: UNKNOWN,
     // E143's scratch DRAM holds E122's icons record (the loader's destination 0xa1fa6c00, 0x730a00 bytes decoded: X,

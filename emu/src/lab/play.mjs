@@ -67,7 +67,7 @@ import { DisplayQueue } from './dispq.mjs';
 import { DisplayTask, displayTaskMode } from './disptask.mjs';
 import { BODY_ALIASES } from './playui.mjs';
 import { ZOOM_DIRS, ZOOM_KEYS, zoomDriveAt, zoomDriveRefusal } from './zoomdrv.mjs';
-import { EncoderPath, EncoderError, encoderInit, encoderBoard } from './encoder.mjs';
+import { EncoderPath, encoderFact, encoderBoard } from './encoder.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
 // the E143 family: the bodies whose CPUs 1, 2 and 3 (src/lab/cpu1.mjs, cpu2.mjs, cpu3.mjs, A()) and TAKE's tasks
@@ -2246,10 +2246,12 @@ export class PlaySession extends N.NavSession {
     if (lab.scpu_link && JS_INIT && o.mutant !== 'no-jsinit') this.joystick_bring_up(JS_INIT);   // H-JSINIT
     // H-UIINSTART: UI_IN's start stage's A/D call after the module init, before the task starts, as the boot runs it
     if (native && this.ad_init && uiinInit().start && o.mutant !== 'no-uiinstart') this.uiin_start_bring_up(uiinInit().start);
-    // H-ENCINIT: the encoder init after the start stage, as the boot's step calls them (src/lab/encoder.mjs); the
-    // Player's dial_writer keeps H-DIALSTEP's writer for the dials (the control)
+    // H-ENCINIT: the encoder init after the start stage, as the boot's step calls them (src/lab/encoder.mjs), or after
+    // UI_IN's ring init on a body whose start stage the lab does not run; the Player's dial_writer keeps H-DIALSTEP's
+    // writer for the dials (the control), and a body whose encoder init is of another form has it, with the reason
     this.encoder = null;
-    if (native && this.uiin_start && encoderBoard() && !o.dial_writer) this.encoder_bring_up();
+    this.encoder_refused = encoderBoard() ? null : encoderFact().refused;
+    if (encoderBoard() && !o.dial_writer && (uiinInit() === null || this.uiin_start)) this.encoder_bring_up();
     lab.lt.allow.add(UI_IN);
     const [rc] = lab.nk.svc('act_tsk', { d0: this.uiin_tid });
     if (rc !== K.E_OK) throw new PlayError(`H-UIIN: act_tsk(${this.uiin_tid}) = ${rc}`);
@@ -2658,10 +2660,11 @@ export class PlaySession extends N.NavSession {
     this.ad_polled = new Set(polled);
     this.uiin_start = { stage: h8(stage), call: h8(ad), left: calls.filter((c) => c !== ad).map(h8), groups: polled, before, old: after };
   }
-  // H-ENCINIT (src/lab/encoder.mjs): the encoder init by the rule read from the image, from UI_IN's start stage
+  // H-ENCINIT (src/lab/encoder.mjs): the encoder init by the rule's addresses (src/fw/facts.mjs encoderInit), whose
+  // step calls the UI_IN start stage H-UIINSTART ran part of
   encoder_bring_up() {
-    let f;
-    try { f = encoderInit(this.lab.image, uiinInit().start[0]); } catch (e) { if (e instanceof EncoderError) throw new PlayError(e.message); throw e; }
+    const f = encoderFact(), start = uiinInit()?.start?.[0];
+    if (start !== undefined && f.start !== start) throw new PlayError(`H-ENCINIT: the boot's step ${h8(f.step)} calls ${h8(f.start)} before the encoder init, not UI_IN's start stage ${h8(start)}`);
     this.encoder = new EncoderPath(this, f);
     this.encoder.bring_up(PlayError);
   }
@@ -4022,7 +4025,7 @@ export class PlaySession extends N.NavSession {
     return switch_level(c, (this.images[g][b] >> bit) & 1);          // (its own inverse)
   }
   // A dial's detents: with H-ENCINIT (this.encoder, src/lab/encoder.mjs) each a turn of the dial's encoder channel
-  // (A-ENC-1), IRQ 318's handler and the encoder reader natively; else (H-DIALSTEP, the control) per detent the
+  // (A-ENC-1), the block's IRQ's handler and the encoder reader natively; else (H-DIALSTEP) per detent the
   // firmware's counter writer 0x5014bae6(dial id, +1 / -1). UI_IN's dial step posts the dial id natively, and the camera
   // application turns it into the GUI's input. A detent whose counter word the GUI does not read ends the input (dial_unread).
   dial_input(which, detents) {

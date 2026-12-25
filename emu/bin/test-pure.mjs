@@ -46,8 +46,9 @@
 // H-DEFERHOLD's rule (test_firstshot.mjs firstshotUnits),
 // the camera front end's control plane as cam.c's second init programs it, with the clock enables of the sensor's
 // power-on (test_camfe.mjs camFeUnits, S-CAMFE),
-// the lens serial controller, the deferred-call triggers and S-LENSMCU's replies (test_lens.mjs), its focus
+// the lens serial controller, the deferred-call triggers and S-LENSMCU's replies (test_lens.mjs, test_lenssnap.mjs), its focus
 // group (test_focusbkt.mjs focusLensUnit),
+// the scene: tokens' check before the boot (test_scenetokens.mjs) and a touch's pixel (test_touchpixel.mjs),
 // the lens models on the mount, S-SCENE's mount and S-LENSMCU's apertures per zoom step (test_lensmodel.mjs),
 // the page's lens part: the focal length slider, the lens line, the aperture menu and a lens change
 // (test_lenspage.mjs), the zoom motor of a power zoom (test_zoom.mjs), a session saved as a file (test_sessionlog.mjs),
@@ -167,6 +168,7 @@ import { firstshotUnits } from '../test/test_firstshot.mjs';
 import { camFeUnits } from '../test/test_camfe.mjs';
 import { lensUnits } from '../test/test_lens.mjs';
 import { focusLensUnit } from '../test/test_focusbkt.mjs';
+import { lenssnapUnits } from '../test/test_lenssnap.mjs';
 import { lensmodelUnits } from '../test/test_lensmodel.mjs';
 import { lenspageUnits } from '../test/test_lenspage.mjs';
 import { zoomUnits } from '../test/test_zoom.mjs';
@@ -375,6 +377,7 @@ report('H-DEFERHOLD: an event the application defers into itself, held and given
 report('the camera front end\'s control plane: the second init\'s program, A-CAMFE-1 / 2, SSG1\'s command unit (A-CAMFE-3 / 4), refusals (S-CAMFE)', camFeUnits());
 report('the lens serial controller, deferred-call triggers and the lens (S-LENSMCU)', lensUnits());
 report('the lens\'s focus group (S-LENSMCU, A-LENSMCU-4)', focusLensUnit());
+report('S-LENSMCU\'s answer to a capture\'s state frame (test_lenssnap.mjs)', lenssnapUnits());
 report('the lens models: the catalogue, S-SCENE\'s mount, S-LENSMCU\'s apertures per step (src/lab/lenses.mjs)', await lensmodelUnits());
 report('the page\'s lens part: the focal length slider, the lens line, the aperture menu, the scene carried across a lens change (web/ui.mjs)', lenspageUnits());
 report('the zoom motor of a power zoom, S-ZOOMDRV (src/lab/zoomdrv.mjs)', await zoomUnits());

@@ -1263,6 +1263,7 @@ export class RecFile {
     }, 'S-AFMKNT');
     try { run('takepic', P.fn, { d0: 0, a0: F.context, a1: pk }); } finally { lab.hooks.delete(runtime(P.af)); }
     if (afs !== 1) throw new RecError(`S-AFMKNT: takepic ${h8(P.fn)} called the AF maker-note fill ${afs} times, want once`);
+    this.s.camapp?.lens_snapshot();                          // the lens at the capture, which this fill reads (camapp.mjs)
     run("StlTake's lens fill", P.lens, { d0: 0, a0: F.context, a1: pk });
     run("TAKE's third fill and its EXIF set", P.third, { d0: 0, a0: F.context, a1: pk });
     this.exif_sets += 1;

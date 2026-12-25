@@ -3288,6 +3288,18 @@ if (take("EXIF FNumber and ISO")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^EXIF FNumber and ISO/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
   }
 }
+// the lens at a capture (test_lenssnap.mjs): FocalLength in the files of the native lens, of S-LENS and of the default
+// lens, against pictures without the driver's snapshot; E143, E146 and E147, each in a process of its own
+if (take("the lens at a capture")) {
+  const { lenssnapUnits } = await import('../test/test_lenssnap.mjs');
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_lenssnap.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const u = lenssnapUnits(), done = [];
+  for (const [m, run] of runs) done.push([m, await run]);
+  const failed = done.filter(([, r]) => r.status !== 0);
+  console.log(`the lens at a capture: units ${u.checks - u.bad.length}/${u.checks}; ${done.map(([m, r]) => `${m} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...u.bad, ...failed.flatMap(([m, r]) => (r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + failed.length;
+}
 // the still's stage builders on stock firmware (test_stages.mjs, A-STAGEJOB): the units, then each builder called
 // standalone on a job the test writes, its outputs and read set against the pins, on E122, E143 and E147, each in a
 // process of its own; no downstream checkout

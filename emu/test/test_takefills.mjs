@@ -14,10 +14,11 @@
 //                     stepped to 1 from Standby's 0. Since 2026-11-17 takepic, the lens fill and the third fill run
 //                     too (each once, the third fill's EXIF set the picture's one), takepic's AF maker-note fill
 //                     answered by S-AFMKNT once with the crop areas the full frame; on E143 the lens fill sets the
-//                     lens flag's bit 12 (+37982) and the focal length +38792 (120: 12 mm, S-LENSMCU's lens at its
-//                     wide end), and takepic the white-balance mode +37992 and +37988 from settings 33057 and 33073
-//                     (the frame count 1). Last (E143), the control for S-AFMKNT: takepic run natively without it on
-//                     the third picture's shot reaches its AF maker-note fill's `calls (a1)` (0x508c9cdd) with a1 0,
+//                     lens flag's bit 12 (+37982) and the focal length +38792 (250: 25 mm, S-LENSMCU's lens at
+//                     S-SCENE's focal length, by the capture's snapshot, camapp.mjs lens_snapshot), and takepic the
+//                     white-balance mode +37992 and +37988 from settings 33057 and 33073 (the frame count 1). Last
+//                     (E143), the control for S-AFMKNT: takepic run natively without it on the third picture's shot
+//                     reaches its AF maker-note fill's `calls (a1)` (0x508c9cdd) with a1 0,
 //                     the word 0xa33b262c TAKE_FOCUS's release-take start sets (0x509a847a -> 0x508ca329), which the
 //                     default session does not run. Since 2026-11-22 StlRdy1's request to the strobe sequence runs
 //                     too (once, after H-STBPROP's fill of the strobe module's property table, which leaves no row
@@ -36,13 +37,14 @@ const tester = () => {
 const h8 = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
 // the halfwords of the record the fills change against S-EXIFPRM's copies (X); E143's fields (D, docs/hle-gaps/4.3.md 4.3.13)
 // (40 on each before takepic, the lens fill and the third fill ran, 2026-11-16; 110 before the strobe request ran,
-// 2026-11-17)
-const DIFFS = { E143: 119, E146: 119, E147: 119 }, KEY = 38532, AE_SETTING = 41082, AE_AT = 38190, COUNTER = 25380, CTX_TIMER = 3128, COUNT = 3088;
+// 2026-11-17; since 2026-12-24 one more, +14622, on E146 and E147 +14274: with the lens's state at the capture, 25 mm for
+// the wide end, camapp.mjs lens_snapshot, the lens fill has another value there, the zoom step I)
+const DIFFS = { E143: 120, E146: 120, E147: 120 }, KEY = 38532, AE_SETTING = 41082, AE_AT = 38190, COUNTER = 25380, CTX_TIMER = 3128, COUNT = 3088;
 const AF_CALLS = 0x508C9CDD, AF_WORD = 0xA33B262C, TAKEPIC = 0x503BCD51;
 // Sv in the record (takepic's copy of TAKE's context's Sv, D) and the setting the strobe decision answers it from
 // without a flash mode (docs/hle-gaps/4.3.md 4.3.13)
 const SV = { E143: 38174, E146: 37826, E147: 37826 }, SV_SETTING = 50522;
-const LENS_FLAG = 37982, LENS_BIT = 0x1000, FOCAL = 38792, FOCAL_12MM = 120, WB = [[37992, 33057], [37988, 33073]];
+const LENS_FLAG = 37982, LENS_BIT = 0x1000, FOCAL = 38792, FOCAL_25MM = 250, WB = [[37992, 33057], [37988, 33073]];
 
 export async function takeFillsSession() {
   const t = tester(), { ok } = t;
@@ -102,7 +104,7 @@ export async function takeFillsSession() {
     const X = rec.R.exif, clock = (r) => Array.from(r.slice(X.time, X.time + 10)).join(','), date = (r) => String.fromCharCode(...r.slice(X.date.original, X.date.original + 19));
     t.note = `${diffs.length} halfwords of the record differ: ${diffs.map((o) => `+${o}`).join(' ')}`;
     ok(diffs.length > 0 && diffs.every((o) => o < X.time || o >= X.time + 10), `the fills change the record beyond the clock (${t.note})`);
-    ok(diffs.length === DIFFS[MODEL], `${DIFFS[MODEL]} halfwords differ (X, 2026-11-17, on E143, E146 and E147; E146's and E147's TAKE fields 348 bytes lower): ${diffs.length}`);
+    ok(diffs.length === DIFFS[MODEL], `${DIFFS[MODEL]} halfwords differ (X, 2026-12-24, on E143, E146 and E147; E146's and E147's TAKE fields 348 bytes lower): ${diffs.length}`);
     // StlRdy1's strobe request: once, after H-STBPROP's fill; Sv the decision's answer, setting 50522
     const h16r = (r, at) => r[at] | r[at + 1] << 8, S = F.strobe;
     const empty = Array.from({ length: S.props.count }, (_, k) => k).filter((k) => !sim.u32(S.props.table + 8 * k + 4));
@@ -125,7 +127,7 @@ export async function takeFillsSession() {
       ok((b.rec[AE_AT] | b.rec[AE_AT + 1] << 8) === setting(AE_SETTING), `+${AE_AT} is setting ${AE_SETTING} (${setting(AE_SETTING)}): ${b.rec[AE_AT] | b.rec[AE_AT + 1] << 8}`);
       ok(a.count === 0 && b.count === 1, `the frame count +${COUNT}: ${a.count} without the fills, ${b.count} with them (Standby's clear, StlTake's step)`);
       const h16 = (r, at) => r[at] | r[at + 1] << 8;
-      ok((h16(b.rec, LENS_FLAG) & LENS_BIT) && !(h16(a.rec, LENS_FLAG) & LENS_BIT) && h16(b.rec, FOCAL) === FOCAL_12MM,
+      ok((h16(b.rec, LENS_FLAG) & LENS_BIT) && !(h16(a.rec, LENS_FLAG) & LENS_BIT) && h16(b.rec, FOCAL) === FOCAL_25MM,
         `the lens fill's lens step: the lens flag +${LENS_FLAG} 0x${h16(b.rec, LENS_FLAG).toString(16)} (0x${h16(a.rec, LENS_FLAG).toString(16)} without it), the focal length +${FOCAL} ${h16(b.rec, FOCAL)}`);
       ok(WB.every(([at, id]) => h16(b.rec, at) === setting(id)), `takepic's white-balance mode: ${WB.map(([at, id]) => `+${at} ${h16(b.rec, at)} (setting ${id} ${setting(id)})`).join(', ')}`);
       // the control for S-AFMKNT: takepic natively without it on a third shot, to its AF maker-note fill's call through

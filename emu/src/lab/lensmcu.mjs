@@ -37,7 +37,8 @@
 //   c1 01      id 77: 32 u16 (record +117810; 0x502b120a)
 //   c1 2f      id 89: 2 bytes (record +117808; 0x502b10a9)
 //   60 f0      type 3, command 101 with 5 data bytes: no reply
-//   c1 80      id 69 (and 75): the lens's state (0x502b263d, below), polled from then on
+//   c1 80      id 69 (and 75): the lens's state (0x502b263d, below), polled from then on; at a capture id 75 asks for it
+//              with the second parameter 2 (0x506eedb6), the reply that also fills the driver's capture snapshot
 // and, sent later (docs/hle-gaps/4.1.md 4.1.8):
 //   a0 b0      type 1 (0x502b7e8a; a0 b1 [00 00] for command id 0): the AF library's mode set (0x50974553 -> the lens
 //              job 0x502c2635 -> 0x502c29ca: id 1, sub-code 0xfe, a value byte) at TAKE_FOCUS's MODE_UPDATE; data
@@ -255,9 +256,13 @@ export class LensMcu {
   // for the parameter's bit 1 (+22, LAF_DIS_M), and a list of (first parameter, 0 here, + 1) u16 (+40, L_PULSE_M;
   // 0x8000 ends it). The values S-LENS wrote (status 0x8000, the zoom step, the aperture wide open at that step), the
   // focus group's distance, range and position (A-LENSMCU-4) and 0 elsewhere (A-LENSMCU-1); another parameter is not
-  // decoded
+  // decoded.
+  // id 75 with the sub-code 0x0200 (the second parameter 2), a capture's (camapp.mjs lens_snapshot): bit 1 is set, so
+  // the same fields at the same places, and with bit 0x400 clear the actual aperture's copy at +18 is taken from +16
+  // (0x502b263d, D). The dispatcher 0x502bacaf parses its reply twice, into the capture snapshot 0x6296c8dc and into
+  // the current state (0x502badc4, D)
   state(f) {
-    if (f.p1 !== 0 || f.p2 !== 6) throw new LensError(`S-LENSMCU: the state frame ${frameName(f)} is not decoded (only [00 06])`);
+    if (f.p1 !== 0 || (f.p2 !== 6 && f.p2 !== 2)) throw new LensError(`S-LENSMCU: the state frame ${frameName(f)} is not decoded (only [00 06] and [00 02])`);
     const o = new Out().u32(0x8000).u8(this.zoom).u8(0).u16(this.distance()).u16(apertures(this.lens, this.zoom)[0]).u8(0).u8(0);
     for (let i = 0; i < 8; i++) o.u16(Math.round(this.near() * i / 7));   // the parameter's bit 1: 8 u16
     o.u16(this.position);                                 // the list: one entry

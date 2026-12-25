@@ -1222,6 +1222,18 @@ const LENS_FOCUS = fact('lens.focus', LENS_FOCUS_E143) ?? null;
 // sequence of control camapp 3 refuses S1 on any state but 0 (0x50cabba9, in phase 101's guard; docs/hle-gaps/4.4.md
 // 4.4.14)
 const LENS_LOCK = (ON_LAB_MODEL ? LENS_DRIVER_E143 : valueAt(FACTS[MODEL] ?? {}, 'lens_driver'))?.flags.lock ?? null;
+// The lens as a capture finds it (lens_snapshot). TAKE's lens fill takes the picture's focal length, and the maker
+// note's zoom fields, from the lens driver's capture snapshot 0x6296c8dc (its getter 0x502afee4, called at 0x5011fcf4's
+// kinds 0 and 4; the EXIF set stores FocalLength from the record it fills), not from the current state. The snapshot is
+// written by the state's parser for the command ids 75, 88 and 90 alone (0x502bacaf; the lens module's init copies the
+// empty state there once, 0x502ac376), and only the driver's aperture module 0x506ee09e asks for them (0x506eedb6):
+// after an aperture drive of its kinds 3, 4 and 5, and for a block whose halfword +4 is 2 (0x506ee738), which cam.c's
+// lens sub-module sends as its request 131 (0x501501fa, the block made at 0x5014fde3) from the step 0x5085c5b0 of the
+// still sequences (12 of the tables at 0x509d0988..0x509e4280; D all). That sequence is the capture request 7, which
+// S-TAKEPIC takes whole. aperture: that module, its block's bytes, the kind's place and value, and its busy byte
+// (cleared when the lens has answered); copy: the driver's own copy of the state source block into the snapshot
+// (0x502afecb, the one the init runs), for S-LENS, whose driver asks no lens
+const LENS_SNAPSHOT = { aperture: A(0x506EE09E), block: 32, kind: [4, 2], busy: A(0x6296E242), copy: A(0x502AFECB) };
 // S-EXPOSE: the AE result objects of the three metering modes and the setter (the mutant no-aewriter, and a body whose
 // facts have no writer), the plan and its output
 const BV_OBJECTS = [0xC12A, 0xC0BA, 0xC0CA], PROP_SET = A(0x5004188B), EXPOSE_CALC = A(0x50597E82);
@@ -1868,6 +1880,23 @@ export class CamApp {
     if (this.slens()) return this.lens_spec().zoom[this.zoom];
     if (!LENS_FOCAL) return null;
     return (this.s.lab.call(LENS_FOCAL.getter, null, null, null, 2000000).d0 >>> 0) / 100;
+  }
+  // The lens's state at a capture, into the driver's capture snapshot (LENS_SNAPSHOT), which TAKE's fills of the shot
+  // read: the native lens is asked for it by the driver's aperture module, as cam.c's still sequence asks (cam_lens's
+  // request 131, with no completion, +0, as the lab waits for the answer itself); S-LENS has the driver copy the
+  // state S-LENS wrote (I: the lens's answer would be that state). Called where S-TAKEPIC starts the capture of
+  // TAKE_MAIN's still states and, on the older routes, before H-TAKEFILLS' lens fill (rec.mjs). The mutant
+  // no-lenssnap: never, the snapshot as the lens module's init and the lens's start left it (test/test_lenssnap.mjs's
+  // control)
+  lens_snapshot() {
+    const s = this.s, lab = s.lab, P = LENS_SNAPSHOT;
+    if (s.opts.mutant === 'no-lenssnap') return;
+    if (!s.lens) { if (this.slens()) lab.call(P.copy, null, null, null, 200000); return; }
+    const block = new Uint8Array(P.block);
+    block.set(pack('<H', P.kind[1]), P.kind[0]);
+    lab.call(P.aperture, { a0: lab.alloc(block, 4) }, null, null, 2000000);
+    s.settle('S-TAKEPIC: the lens\'s state at the capture');
+    if (lab.sim.read(P.busy, 1)[0]) throw new FirmwareError(`S-TAKEPIC: the aperture module ${h8(P.aperture)} is still busy (${h8(P.busy)}) after the lens's state for the capture`);
   }
   // S-CARD: the camera's clock now (a capture's) as its own read gives it (CLOCK_READ, run natively): {date: [year,
   // month, day, hour, minute, second], status}, or null on a build where the read is not placed
@@ -4038,6 +4067,7 @@ export class CamApp {
   // keyed to the sequence's, the mechanism's count, the shutter's sound); it ends after the exposure time, as
   // S-RELSEQ's END_SHOOTING_PICTURE did (I: TAKE's capture is not modelled)
   takepic_start(why, shot = this.takepic_held) {
+    if (shot?.native) this.lens_snapshot();                                        // (else before H-TAKEFILLS' lens fill)
     const sc = this.s.scene, live = sc !== null && sc.liveview, now = this.s.lab.lab_time();
     // (each frame of a series has its own exposure, in its own record: the plan is the first's)
     const rq = shot?.native ? this.take.still_capture_open() : null;

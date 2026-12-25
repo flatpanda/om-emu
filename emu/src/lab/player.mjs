@@ -874,6 +874,7 @@ export class Player {
     if (this.session?.camapp?.take?.cam_inited) used.push('H-CAMINIT');                      // --take probe (take.mjs)
     if (this.session?.camapp?.take?.stbseq_tid != null) used.push('H-STBSEQ');               // take_still (take.mjs, 4.1.33)
     if (this.session?.camapp?.take?.proxy_tid) used.push('H-TAKEPROXY');                     // TAKE_PROXY natively (take.mjs)
+    if (this.session?.camapp?.take?.iseq) used.push('H-ISEQ');                               // the ISEQ tasks natively (take.mjs)
     if (this.session?.camapp?.take?.still_caps?.length) used.push('S-STLCAP');
     if (this.session?.camapp?.take?.pixmaps) used.push('S-PIXMAP');                          // Setup's Pixel Mapping, refused
     if (this.session?.camapp?.take?.uhs_frames) used.push('S-UHSCAP');                       // a SH1 burst's frames

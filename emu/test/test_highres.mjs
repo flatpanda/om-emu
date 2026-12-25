@@ -1,24 +1,33 @@
 #!/usr/bin/env node
-// High Res Shot from the REC key (docs/hle-gaps/4.3.md 4.3.75; src/lab/camapp.mjs takepic_highres, src/lab/take.mjs
-// PIXSHIFT): REC at the dial's P runs HIGHRES (4.3.50) where MODE_CUSTOM_SW_2 names it, and the next S1 + S2 sends
+// High Res Shot from the REC key (docs/hle-gaps/4.3.md 4.3.75, 4.3.85; src/lab/camapp.mjs takepic_highres,
+// src/lab/take.mjs H-ISEQ): REC at the dial's P runs HIGHRES (4.3.50) where MODE_CUSTOM_SW_2 names it, and the next S1 + S2 sends
 // TAKE_EXEC command 18, not 11.
 //   highResUnits    (no firmware) take_ready_rule's 'highres' on TAKE_EXEC alone; the request noted with the shot of the
 //                   packet's +18; refused by name without TAKE_MAIN's still states and at S-TAKERDY's route; a reply to
 //                   it refused by name with no picture recorded, command 11's recorded as before
 //   highResSession  (E143, E146, E147; --take native) TAKE_MAIN takes 18 in RdyTrig2Wait and goes through StlRdy2 to
 //                   HsContTake and HsContRdy: the frame's capture, the next frame's request 7, REC_EXEC_MAIN 19 of Mode
-//                   8200, and the session ends by name at the frame's hand-over to the pixel-shift merge (ISEQ_MAIN)
-//                   with no picture on the card. The controls: the mutant takepic-no-highres (command 18 not noted)
-//                   ends at StlTake's capture request as before 4.3.75; with High Res Shot turned off again by a second
-//                   REC the same S1 + S2 is command 11 and one ordinary picture
+//                   8200, and the frame's hand-over to the pixel-shift merge: ISEQ_MAIN, then ISEQ_PROC take the frame
+//                   1 (H-ISEQ), and the session ends by name at the pipeline job of ISEQ_PROC's image library request,
+//                   with its kind, masks and addresses and no picture on the card. The controls: the mutant no-iseq (the
+//                   four tasks not started) ends at the hand-over as before 4.3.85; the mutant takepic-no-highres
+//                   (command 18 not noted) ends at StlTake's capture request as before 4.3.75; with High Res Shot turned
+//                   off again by a second REC the same S1 + S2 is command 11 and one ordinary picture
 //   highResTripod   (E143, E146, E147) MODE_PIXSHIFT_SR_MENU 1: S1 + S2 sends command 11 and seven 12s, and the session ends
 //                   by the same name at the first capture request, no picture on the card
-//   node emu/test/test_highres.mjs [units|session|tripod]
+//   highResRules    (the blocks of E143, E146 and E147) src/fw/facts.mjs iseqTasks, iseqFrames and imageLibrary: the
+//                   init, the four tasks' id words, a frame's two functions and the library's dispatch and go, the same
+//                   code on each body, with controls on a changed copy
+//   node emu/test/test_highres.mjs [units|rules|session|tripod]
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { FACTS } from '../src/fw/ports.mjs';
 import { settingNames } from '../host/setnames.mjs';
 
 const MERGE = /^High Res Shot: TAKE_MAIN hands a frame to the pixel-shift merge \(ISEQ_MAIN, queue 0x[0-9a-f]+, .*no picture is written/;
+// the first pipeline job of the merge: the captured Bayer frame, whole, to a quarter of its picture's width and height
+// (the tasks run while a reply of S-TAKEREQ settles, whose name then stands before the text)
+const JOB = /(?:^|: )High Res Shot: ISEQ_PROC's image library request of kind 0 for the frame 1 of the pixel-shift merge is a development on the pipeline block \(masks A 0x000803d1, B 0x01101001, C 0x00000000; from 0x08000000, 5208 x 3912, to (0x[0-9a-f]{8}), 1296 x 972, format word 0x01000001\): .*no picture is written/;
+const ISEQ = ['ISEQ_MAIN', 'ISEQ_PROC', 'ISEQ_COMP', 'ISEQ_COMP2'];
 const UNNOTED = /StlTake's capture request with no take-picture request noted/, REFUSED = /High Res Shot: .*an ordinary frame is not written for it/;
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };
 const RDY_TRIG2_WAIT = 5, STL_RDY2 = 13, HSCONT_TAKE = 25, HSCONT_RDY = 27;   // TAKE_MAIN's states (its table's rows)
@@ -58,6 +67,44 @@ export async function highResUnits() {
   return { checks, bad };
 }
 
+export async function highResRules() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const fs = await import('node:fs'), path = await import('node:path');
+  const { taskStarts, iseqTasks, iseqFrames, imageLibrary } = await import('../src/fw/facts.mjs');
+  const { MODELS, romPath } = await import('../src/fw/models.mjs');
+  const { PORTS } = await import('../src/fw/ports.mjs');
+  const h = (v) => (v >>> 0).toString(16), hs = (o) => JSON.stringify(o, (k, v) => (typeof v === 'number' ? h(v) : v));
+  const thrown = (f) => { try { f(); return ''; } catch (e) { return e.message; } };
+  // [init, the id words, ISEQ_MAIN's and ISEQ_PROC's entries, their frame functions, the library's dispatch and go]
+  const WANT = {
+    E143: [0x50863cb5, [0x60042dae, 0x60042e20, 0x60042e1e, 0x60042e26], [0x5086516f, 0x50864ea3], [0x50867d4f, 0x50867ddf], [0x5046d814, 0x504814d2]],
+    E146: [0x50877744, [0x60042dd8, 0x60042e48, 0x60042e46, 0x60042e4e], [0x5087ee22, 0x5087eaf1], [0x50881853, 0x508818e3], [0x5045f1b8, 0x5047343d]],
+    E147: [0x5087e4d3, [0x60042d58, 0x60042dc8, 0x60042dc6, 0x60042dce], [0x50885bb1, 0x50885880], [0x508885e2, 0x50888672], [0x5046da24, 0x50481cc0]] };
+  for (const [m, [init, words, entries, frames, lib]] of Object.entries(WANT)) {
+    const file = path.join(new URL('../../', import.meta.url).pathname, romPath(MODELS[m]));
+    if (!fs.existsSync(file)) { console.log(`NOT RUN: High Res Shot's rules on ${m}: its main block is not unpacked`); continue; }
+    const img = new Uint8Array(fs.readFileSync(file)), taSt = m === 'E143' ? 0x5002C546 : PORTS[m][0x5002C546] ?? 0x5002C546, starts = taskStarts(img, taSt);
+    const t = iseqTasks(img, starts), f = iseqFrames(img, ...entries), l = imageLibrary(img);
+    ok(t.init === init && t.tasks.map((x) => x.name).join() === ISEQ.join() && t.tasks.map((x) => x.word).join() === words.join(), `${m}: the ISEQ tasks' init and starts ${hs(t)}`);
+    ok(f.main_frame === frames[0] && f.proc_frame === frames[1], `${m}: a frame's functions ${hs(f)}`);
+    ok(l.dispatch === lib[0] && l.go === lib[1] && l.kind_at === 16, `${m}: the image library's dispatch and go ${hs(l)}`);
+    if (m !== 'E143') continue;
+    // the controls: the starts in another order, no call before them, a queue read and a kind changed, no dispatch
+    const k = starts.findIndex((x) => x.name === 'ISEQ_PROC'), swapped = starts.slice();
+    [swapped[k], swapped[k + 1]] = [swapped[k + 1], swapped[k]];
+    const off = (a) => a - 0x50000000, with_ = (a, v) => { const c = img.slice(); c[off(a)] = v; return c; };
+    ok(/in a row/.test(thrown(() => iseqTasks(img, swapped))), 'control: the starts in another order are refused');
+    ok(iseqTasks(img, starts.filter((x) => x.name !== 'ISEQ_PROC')) === undefined, 'control: a block without ISEQ_PROC has no such stage');
+    ok(/is not call INIT/.test(thrown(() => iseqTasks(with_(0x501e9ad3, 0xcb), starts))), 'control: no call before the first start');
+    ok(/0 places of ISEQ_MAIN's queue read/.test(thrown(() => iseqFrames(with_(0x508651ba, 2), ...entries))), 'control: a read under another flag bit');
+    ok(/0 places of kind 2/.test(thrown(() => iseqFrames(with_(0x50864fac, 3), ...entries))), 'control: ISEQ_PROC\'s kind changed');
+    ok(/0 dispatches/.test(thrown(() => imageLibrary(with_(0x5046d814, 0xcb)))), 'control: the dispatch\'s form changed');
+  }
+  return { checks, bad };
+}
+
 async function open(extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
@@ -76,13 +123,16 @@ export async function highResSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const ids = settingNames(MODEL), SW2 = ids.id('MODE_CUSTOM_SW_2'), HIGHRES = ids.id('MODE_PIXSHIFT_SR'), MENU = ids.id('MODE_PIXSHIFT_SR_MENU');
-  for (const [mutant, recs] of [[null, 1], ['takepic-no-highres', 1], [null, 2]]) {
+  for (const [mutant, recs] of [[null, 1], ['no-iseq', 1], ['takepic-no-highres', 1], [null, 2]]) {
     const tag = `${MODEL}, High Res Shot ${recs === 1 ? 'on' : 'on and off again'}${mutant ? `, the mutant ${mutant}` : ''}`;
     let x = null;
     try {
       x = await open(mutant ? { x_mutant: mutant } : {});
       const { s, lab, ca, take, idle, key } = x;
       idle(1000);
+      const states = Object.values(take.iseq?.tids ?? {}).map((t) => lab.nk.state(t) & 0xF), used = x.pl.stand_ins_in_use().includes('H-ISEQ');
+      if (mutant === 'no-iseq') ok(take.iseq === null && !used, `${tag}: the ISEQ tasks are not started`);
+      else ok(Object.keys(take.iseq?.tids ?? {}).join() === ISEQ.join() && states.every((k) => k === 4) && used, `${tag}: the four ISEQ tasks wait: ${JSON.stringify(take.iseq?.tids)}, states ${states}, H-ISEQ listed ${used}`);
       if (lab.get(SW2) !== HIGHRES) {   // E147's default is REC (4.3.50): the key's function follows the mode's next change
         const { API_SET } = await import('../src/lab/menu.mjs');
         lab.call(API_SET, { d0: SW2, d1: HIGHRES }, null, null, 50000000);
@@ -93,7 +143,7 @@ export async function highResSession() {
       for (let k = 0; k < recs; k++) { key('rec', 'down', 100); key('rec', 'up', 1500); }
       ok((lab.get(MENU) !== 0) === (recs === 1), `${tag}: MODE_PIXSHIFT_SR_MENU ${lab.get(MENU)}`);
       key('s1', 'down', 600);
-      const r0 = take.requests.length, n0 = ca.card_images();
+      const r0 = take.requests.length, n0 = ca.card_images(), runs0 = lab.sim.m.devices.imgpipe.runs;
       let stop = null;
       try { key('s2', 'down', 700); key('s2', 'up', 0); key('s1', 'up', 3000); } catch (e) { stop = e.message; }
       const rq = take.requests.slice(r0), pics = ca.card_images() - n0;
@@ -105,13 +155,20 @@ export async function highResSession() {
         continue;
       }
       ok(pics === 0, `${tag}: no picture on the card (${pics})`);
-      if (mutant) { ok(UNNOTED.test(stop ?? ''), `${tag}: ends at the capture request with no request noted: ${stop}`); continue; }
-      ok(MERGE.test(stop ?? ''), `${tag}: ends at the merge's own request: ${stop}`);
+      if (mutant === 'takepic-no-highres') { ok(UNNOTED.test(stop ?? ''), `${tag}: ends at the capture request with no request noted: ${stop}`); continue; }
+      const iseq = rq.filter((q) => ISEQ.includes(q.task)).map((q) => `${q.dir} ${q.task} ${q.command}${q.dir === 'in' ? ` frame ${q.parameter}` : ''}`);
+      if (mutant) ok(MERGE.test(stop ?? '') && iseq.length === 0, `${tag}: ends at the merge's own request: ${stop}`);
+      else {
+        const job = JOB.exec(stop ?? '');
+        ok(job, `${tag}: ends at the merge's first pipeline job: ${stop}`);
+        ok(iseq.join() === 'in ISEQ_MAIN 2 frame 1,in ISEQ_PROC 2 frame 1,out ISEQ_PROC 0', `${tag}: ISEQ_MAIN and ISEQ_PROC take the frame 1, then the request of kind 0: ${iseq}`);
+        ok(lab.sim.m.devices.imgpipe.runs === runs0, `${tag}: the pipeline block ran nothing for it`);
+      }
       ok(ca.takepic_held?.highres && ca.takepic_held.id === 1 && !ca.takepic_held.used, `${tag}: the request's shot 1 is open and unused: ${JSON.stringify(ca.takepic_held)}`);
-      const find = (re) => rq.findIndex((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && re.test(q.name)), states = new Set(rq.filter((q) => q.dir === 'in' && q.task === 'TAKE_MAIN').map((q) => q.state));
+      const find = (re) => rq.findIndex((q) => q.dir === 'out' && q.task === 'TAKE_MAIN' && re.test(q.name)), walked = new Set(rq.filter((q) => q.dir === 'in' && q.task === 'TAKE_MAIN').map((q) => q.state));
       const order = [find(/StlTake, the capture, type 1/), find(/HsContRdy, High Res Shot's next frame, type 4/), rq.findIndex((q) => q.task === 'TAKE_MAIN' && q.name === 'REC_EXEC_MAIN' && q.command === 19 && q.token === 71)];
       ok(order.every((k, i) => k >= 0 && (i === 0 || k > order[i - 1])), `${tag}: the frame's capture, the next frame's request, REC's Mode 8200, in this order: ${order}`);
-      ok([STL_RDY2, HSCONT_TAKE, HSCONT_RDY].every((k) => states.has(k)), `${tag}: TAKE_MAIN through StlRdy2, HsContTake and HsContRdy: states ${[...states]}`);
+      ok([STL_RDY2, HSCONT_TAKE, HSCONT_RDY].every((k) => walked.has(k)), `${tag}: TAKE_MAIN through StlRdy2, HsContTake and HsContRdy: states ${[...walked]}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; } finally { x?.pl.close_session(); }
   }
   return { checks, bad };
@@ -141,10 +198,10 @@ export async function highResTripod() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const parts = { units: highResUnits, session: highResSession, tripod: highResTripod };
+  const parts = { units: highResUnits, rules: highResRules, session: highResSession, tripod: highResTripod };
   let bad = 0;
   for (const k of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)) {
-    if (!parts[k]) { console.error(`test_highres.mjs: ${k}: not units, session or tripod`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_highres.mjs: ${k}: not units, rules, session or tripod`); process.exit(2); }
     const r = await parts[k]();
     console.log(`High Res Shot ${k} (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

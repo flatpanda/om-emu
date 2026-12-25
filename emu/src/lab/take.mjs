@@ -77,6 +77,13 @@
 //               0xc5 and TAKE_PROXY_POST 0xc6 are native; TAKE_MAIN's start of a burst (0x503b32af, command 0x80000000)
 //               is synchronous and its reply is the task's (0x503a9c60). The mutant no-takeproxy: not started, a
 //               burst drive's S2 stops at that request (the lab until 4.3.72)
+//   H-ISEQ      (docs/hle-gaps/4.3.md 4.3.85) the four tasks of the still sequences that merge frames, ISEQ_MAIN, ISEQ_PROC,
+//               ISEQ_COMP and ISEQ_COMP2 (E143's tasks 68, 125, 124 and 128): their module's init 0x50863cb5 natively and
+//               act_tsk of each, between TAKE_MAIN's init and its start as the boot stage 0x501e94a5 has them
+//               (0x501e9ad3..0x501e9b32); each then waits on its flag or queue. ISEQ_MAIN's three queues are native, so
+//               TAKE_MAIN's hand-over of a High Res Shot's frame goes to it. The addresses are read from the image
+//               (src/fw/facts.mjs iseqTasks, iseqFrames, imageLibrary). The mutant no-iseq: not started, the hand-over
+//               ends the session (the lab until 4.3.85)
 //   S-UHSCAP    (with take_still; 4.3.72) the camera driver's request 7 of StlUhs, TAKE_MAIN's state of the SH1 and SH2
 //               drives and of Pro Capture's two (0x503ae440, its call's return 0x503ae4ea): accepted (0), then the frames
 //               the driver would take, one per UHS_FRAME_NS: the frame's number in its result, bit 1 (start) of each
@@ -235,13 +242,14 @@
 // bodies' idle lever since 4.1.38; API_LEVER_SW_2, MF, until then)
 import { FirmwareError, where, disasm, runtime } from './hle.mjs';
 import { A, ON_LAB_MODEL, fact } from '../fw/model.mjs';
-import { queueIds } from '../fw/facts.mjs';
+import { queueIds, iseqTasks, iseqFrames, imageLibrary } from '../fw/facts.mjs';
 import { pack } from '../util/bytes.mjs';
 import { OLYQEWR, EXPECTED_ERRLOG } from './display.mjs';
 import { HotShoe } from './shoe.mjs';
 import { apexExposure } from './scene.mjs';
 import { CPU2_TASKS } from './cpu2.mjs';
 import { STATE_READ } from './mec.mjs';
+import { startsFor } from './cpu1.mjs';
 import { CamFe } from '../dev/camfe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { TAKE_FILLS_E143, PIXEL_MAP_E143 } from '../fw/facts-const.mjs';
@@ -559,8 +567,10 @@ function slot_reader(image) {
 // - REC_EXEC_MAIN 19 (SERIES.rec) with the readout word 2: REC's white-balance values of the frame for the merge
 //   (0x50538536), not computed. TAKE_MAIN then calls REC's image library itself (0x503c0d61 -> 0x5053a473), which fails
 //   without REC's tasks and logs 0x1e040001 and 0x1e00000c (X); S-RECPREPRO leaves the call alone (series_prepro)
-// Then the frame's hand-over to the merge (0x503b737e -> 0x50863e9c -> 0x50867bc4, ISEQ_MAIN from 0x5086ff0f) is
-// refused by name (pixshift_merge): ISEQ_MAIN's tasks and the image engine's 8-frame compose do not run in the lab
+// Then the frame's hand-over to the merge (0x503b737e -> 0x50863e9c -> 0x50867bc4, the message {2, 1, 1, 0} to ISEQ_MAIN
+// from 0x5086ff0f) goes to ISEQ_MAIN's task (H-ISEQ), which passes frame 1 on to ISEQ_PROC (0x50867d4f, {2, 2, 1}); that
+// has the image library develop the captured Bayer frame into a small luma picture (0x50867ddf, 0x50868e0e). The
+// pipeline's program for it is not modelled, so the session ends there by name (iseq_go; docs/hle-gaps/4.3.md 4.3.85)
 const CAM_REQUESTS = { 148: 'TAKE_FUNC_CP command 0, 0x502cd948', 6: 'TAKE_FUNC_CP command 0, 0x502cda61', 5: 'TAKE_FUNC_CP command 25, 0x506d99db' };
 const LIMIT = 2000000;
 // The answers due after the step, S-TAKEREQ's (TakeProbe.pending) and S-MODACK's (CamApp.acks): each entry is stamped
@@ -638,6 +648,9 @@ const UHS_MASKS = { 0x200: [1], 0x300: [3], 0x400: [3], 0x500: [3], 0x600: [3], 
 const UHS_BLOCKS = { at: 4, bits: 0xC0 };
 const UHS_AE_NS = 1800e6;                    // (a frame of the lab takes up to about 140 ms, X)
 const ISEQ_HALF_ND = 4;            // ISEQ_MAIN's message for Live GND's composition (pixshift_merge)
+// H-ISEQ: ISEQ_MAIN's queues by their names in the queue run (the flag's bits 1, 2 and 4), and the first byte of its
+// message for the pixel-shift merge (0x5086554d; E146's and E147's task takes others too)
+const ISEQ_QUEUES = ['ISEQ_MAIN', 'ISEQ_MAIN_POST', 'ISEQ_MAIN_SYNC'], ISEQ_PIXSHIFT = 2;
 // the 0xb00 slot's start case: mov (PACKET,a0),d1; exthu d0; add RESULT,d1; mov d1,a1 (PACKET at byte 2, RESULT at 6..7)
 const UHS_SLOT_AT = 21, UHS_SLOT = [0xf8, 0x04, null, 0x1c, 0xfa, 0xc1, null, null, 0xf1, 0xe5];
 // the frames' spacing in the lab (I): not the packet's rate, since a picture takes the lab about 36 ms of its own time
@@ -710,6 +723,9 @@ export class TakeProbe {
     this.uhs = null;                                      // S-UHSCAP's open request {q, cb, slots, number, frames, next}
     this.pixmaps = 0;                                     // S-PIXMAP's refusals
     this.uhs_frames = 0;                                  // its frames started, all bursts
+    this.iseq = null;                                     // H-ISEQ's tasks {tids, entries: by name, watched: iseq_watch ran}
+    this.iseq_frame = null;                               // the merge's newest frame number
+    this.iseq_job = null;                                 // an ISEQ task's newest image library request {task, kind, frame}
     this.next_caps = [];                                  // a series' further ones (SERIES.next), {q, t_ns}
     this.prepros = 0;                                     // S-RECPREPRO's answers so far
     this.bc_answers = [];                                 // S-TAKEBC's answers {command, record, t_ns}
@@ -857,13 +873,16 @@ export class TakeProbe {
     }
     if (this.posts_held.get(q) && this.s.opts.mutant !== 'posts-overtake') return this.post_behind(h, r, task, q, m, n, w, via, from);
     if (this.focus_tid && this.focus_post(h, r, prev, task, q, via, w, from)) return;   // round 3
+    if (task === 'TAKE_MAIN' && this.name(q) === 'ISEQ_MAIN') {
+      if (this.iseq && (w[0] & 0xFF) === ISEQ_PIXSHIFT) this.iseq_watch();
+      else this.pixshift_merge(q, w, from);                                      // (throws)
+    }
     if (this.face_asked.get(task) === q) { this.face_asked.delete(task); return prev(h, r); }   // face_sync's own post
     if (this.native.has(q) || this.face_queue(q) || via === T_REPLY || FOCUS_REPLIES.has(via)) {       // natively, recorded (round 3 too)
       const reply = via === T_REPLY || NB.replies.has(via);              // (round 2: TAKE_EXPOSE's own reply too)
       this.record({ task, queue: q, name: this.name(q), command: reply ? null : w[2], parameter: w[3], token: w[1], status: reply ? w[0] & 0xFFFF : null, sync: via === NB.imd_send_return, from, via, answer: reply ? 'native: TAKE\'s reply to the requester' : 'native' });
       return prev(h, r);
     }
-    if (task === 'TAKE_MAIN' && this.camapp.takepic_held?.highres) this.pixshift_merge(q, w, from);   // (throws; Live GND too, whose High Res Shot byte is 0)
     if (q === QID.LENS_EXEC && this.camapp.slens() && this.s.opts.mutant !== 'no-lensexec') return this.lens_exec(h, r, task, w, via, from);   // S-LENS
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} sends to ${this.name(q)} (queue 0x${q.toString(16)}) [${w.map(h8).join(' ')}] from ${h8(from)} (via ${h8(via)}): not a queue the probe knows`);
     let answer = 'none: word 0 is 0, nothing waits';
@@ -1541,12 +1560,14 @@ export class TakeProbe {
     } });
     this.log.push(['series', `REC's pre-process request (mode 0x2001) made; REC_PREPRO_STLNML's answer after the step (S-RECPREPRO)`]);
   }
-  // High Res Shot: TAKE_MAIN's send to queue q (w its words): the merge's own request ends the session by name. A Live
-  // GND shot (E146, E147) is asked with the same command 18 and hands its frame to ISEQ_MAIN too, with word 0 = 4, the
+  // TAKE_MAIN's message to ISEQ_MAIN (queue q, w its words) that no task of the lab takes: the pixel-shift merge's
+  // without H-ISEQ's tasks (the mutant no-iseq), or another kind's; it ends the session by name. A Live GND shot (E146,
+  // E147) is asked with High Res Shot's command 18 and hands its frame to ISEQ_MAIN too, with word 0 = 4, the
   // firmware's "half ND" (iseq_main_half_nd_send_msg, D; X), where the pixel-shift merge's is 2 (docs/hle-gaps/4.2.md 4.2.14)
   pixshift_merge(q, w, from) {
-    if (this.name(q) !== 'ISEQ_MAIN') return;
-    const [what, job, where] = w[0] === ISEQ_HALF_ND ? ['Live GND', 'the composition of its exposures', '4.2.md 4.2.14'] : ['High Res Shot', 'the pixel-shift merge', '4.3.md 4.3.75'];
+    const kind = w[0] & 0xFF;
+    if (kind !== ISEQ_PIXSHIFT && kind !== ISEQ_HALF_ND) throw new TakeError(`TAKE_MAIN sends ISEQ_MAIN (queue 0x${q.toString(16)}) the message ${kind} [${w.map(h8).join(' ')}] from ${h8(from)}: not the pixel-shift merge's ${ISEQ_PIXSHIFT} or Live GND's ${ISEQ_HALF_ND}, not read: no picture is written`);
+    const [what, job, where] = kind === ISEQ_HALF_ND ? ['Live GND', 'the composition of its exposures', '4.2.md 4.2.14'] : ['High Res Shot', 'the pixel-shift merge', '4.3.md 4.3.75'];
     throw new TakeError(`${what}: TAKE_MAIN hands a frame to ${job} (ISEQ_MAIN, queue 0x${q.toString(16)}, [${w.map(h8).join(' ')}] from ${h8(from)}), which the lab does not run: no picture is written (docs/hle-gaps/${where})`);
   }
   // S-TAKEBC: BC's API (a0 the record) from STILL.bc_from's call (StlRdy2's 7, the capture slot's 23): not run; after
@@ -1711,6 +1732,7 @@ export class TakeProbe {
   bring_up_main() {
     const lab = this.lab, M = TAKE_MAIN_E143;
     lab.call(M.init, null, null, null, LIMIT);
+    this.iseq_bring_up();
     const tid = (a) => { const b = lab.sim.read(a, 2); return b[0] | b[1] << 8; };
     const tids = { main: tid(M.main.tid), cp: tid(M.cp.tid) };
     for (const [k, t] of Object.entries(tids)) {
@@ -1725,6 +1747,64 @@ export class TakeProbe {
     for (const t of Object.values(tids)) if ((lab.nk.state(t) & 0xF) !== 4) throw new TakeError(`H-TAKEMAIN: task ${t} is not waiting after its start (state ${lab.nk.state(t)})`);
     this.log.push(['init', `TAKE_MAIN task ${tids.main}, TAKE_MAIN_CP task ${tids.cp} waiting`]);
     this.proxy_bring_up();
+  }
+
+  // H-ISEQ (from bring_up_main; the header): the module's init and the four tasks' starts natively, in the boot stage's
+  // order
+  iseq_bring_up() {
+    const lab = this.lab;
+    if (this.s.opts.mutant === 'no-iseq') return;                  // the control
+    const T = iseqTasks(lab.image, startsFor(lab.image)), tids = {}, entries = {};
+    if (!T) throw new TakeError('H-ISEQ: the block starts no task named ISEQ_PROC');
+    lab.call(T.init, null, null, null, LIMIT);
+    for (const { name, word } of T.tasks) {
+      const b = lab.sim.read(word, 2), t = b[0] | b[1] << 8, e = lab.nk.entry(t);
+      if (lab.nk.state(t) !== 0x10) throw new TakeError(`H-ISEQ: ${name} (task ${t}, entry ${h8(e)}) has the state ${lab.nk.state(t)}, not dormant`);
+      lab.lt.allow.add(e);
+      const [rc] = lab.nk.svc('act_tsk', { d0: t });
+      if (rc !== 0) throw new TakeError(`H-ISEQ: act_tsk(${t}) = ${rc}`);
+      tids[name] = t; entries[name] = e;
+    }
+    this.s.settle('H-ISEQ');
+    for (const [name, t] of Object.entries(tids)) if ((lab.nk.state(t) & 0xF) !== 4) throw new TakeError(`H-ISEQ: ${name} (task ${t}) is not waiting after its start (state ${lab.nk.state(t)})`);
+    for (const q of Object.values(queueIds(lab.image, TAKE_E143.names, ISEQ_QUEUES))) this.native.add(q);
+    this.iseq = { tids, entries, watched: false };
+    this.log.push(['init', `${Object.entries(tids).map(([name, t]) => `${name} task ${t}`).join(', ')} waiting`]);
+  }
+  // Observers from TAKE_MAIN's first message of a pixel-shift merge on (a session without one makes no stop at them): a
+  // frame as ISEQ_MAIN and ISEQ_PROC take it; the four tasks' image library requests, at the library's dispatch by kind;
+  // and the pipeline job of each at its go, when the set-up has written all its words
+  iseq_watch() {
+    if (this.iseq.watched) return;
+    this.iseq.watched = true;
+    const lab = this.lab, E = this.iseq.entries, F = iseqFrames(lab.image, E.ISEQ_MAIN, E.ISEQ_PROC), L = imageLibrary(lab.image);
+    if (!L) throw new TakeError('H-ISEQ: the image library\'s dispatch and go are not in the block');
+    const frame = (task) => (l, r) => {
+      this.iseq_frame = r.d0 >>> 0;
+      this.requests.push({ dir: 'in', task, queue: task, command: ISEQ_PIXSHIFT, reply: null, token: null, parameter: this.iseq_frame });
+      this.log.push(['command', `${task} takes the pixel-shift merge's frame ${this.iseq_frame}`]);
+    };
+    lab.observe(F.main_frame, frame('ISEQ_MAIN'), 'H-ISEQ (ISEQ_MAIN, a frame)');
+    lab.observe(F.proc_frame, frame('ISEQ_PROC'), 'H-ISEQ (ISEQ_PROC, a frame)');
+    lab.observe(L.dispatch, (l, r) => {
+      const task = this.iseq_task();
+      if (!task) return;
+      this.iseq_job = { task, kind: l.sim.read((r.a0 >>> 0) + L.kind_at, 1)[0], frame: this.iseq_frame };
+      this.requests.push({ dir: 'out', task, queue: null, name: 'image library request', command: this.iseq_job.kind, parameter: r.a0 >>> 0, token: null, sync: true, from: disasm(r.mdr), via: `the image library ${h8(L.dispatch)}`, answer: 'native' });
+      this.log.push(['request', `${task}: an image library request of kind ${this.iseq_job.kind} (${h8(r.a0)}) for the frame ${this.iseq_frame}: native`]);
+    }, 'H-ISEQ (the image library\'s request)');
+    lab.observe(L.go, () => { if (this.iseq_task()) this.iseq_go(); }, 'H-ISEQ (the pipeline\'s go)');
+  }
+  // the ISEQ task that runs, or null
+  iseq_task() {
+    const cur = this.lab.lt.current();
+    return Object.keys(this.iseq.tids).find((name) => cur === this.lab.nk.tcb(this.iseq.tids[name])) ?? null;
+  }
+  // an ISEQ task's pipeline job as its set-up left it: a development, which src/dev/imgpipe.mjs refuses at the go, ends
+  // the session here with what was asked; a program the device models goes on
+  iseq_go() {
+    const J = this.iseq_job, job = this.lab.sim.m.devices.imgpipe?.development() ?? null;
+    if (job !== null) throw new TakeError(`High Res Shot: ${J.task}'s image library request of kind ${J.kind} for the frame ${J.frame} of the pixel-shift merge is ${job}: the lab does not model it, no picture is written (docs/hle-gaps/4.3.md 4.3.85)`);
   }
 
   // H-TAKEPROXY (from bring_up_main; the header): act_tsk alone, its init having run in TAKE_MAIN's; it waits on its flag

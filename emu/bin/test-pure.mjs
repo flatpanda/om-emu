@@ -107,6 +107,7 @@
 // (test_irqroute.mjs irqRouteUnits).
 // The CPU's strictness faults as named assumptions in both modes, and modelcheck's rule for a run's hits
 // (test_cpufaults.mjs cpuFaultUnits, heldFaultUnits).
+// The pictures C3D has the GPU draw, by the lab's painter on made sprites (test_c3d.mjs c3dDrawUnits, S-C3DDRAW).
 // The gate of src/fw/ports.mjs: an E143 address of src/ the port has not seen on a body, by name (test_portgate.mjs
 // portGateUnits).
 //   node emu/bin/test-pure.mjs [--facts | --no-facts]
@@ -132,6 +133,7 @@ import { gioGroupUnits, gioTouchIntUnits } from '../test/test_giokeys.mjs';
 import { identifyUnits } from '../test/test_identify.mjs';
 import { modsUnits } from '../test/test_mods.mjs';
 import { standinsUnits } from '../test/test_standins.mjs';
+import { c3dDrawUnits } from '../test/test_c3d.mjs';
 import { sourcesUnits } from '../test/test_sources.mjs';
 import { movfileUnits } from '../test/test_movfile.mjs';
 import { sliceUnits } from '../test/test_slice.mjs';
@@ -331,6 +333,7 @@ report('the touch INT\'s pin 110 in pin 108\'s group: high at reset, low raises 
 report('what a firmware file is: stock, another version, modified, unknown; --main on a .BIN container; the gate\'s reasons (src/fw/identify.mjs)', await identifyUnits());
 report('E-M1-Miii mods.json packs on the run-time image, --main\'s resource block, a container whose only change is its version field (test_mods.mjs)', modsUnits());
 report('the Stand-ins tab: a row for every label a session can report in use (src/lab/playapi.mjs standInRows)', await standinsUnits());
+report('the pictures C3D has the GPU draw: the places, a line and a sprite on a surface, no picture without the sprite (src/lab/c3ddraw.mjs)', await c3dDrawUnits());
 report('what a picture is, said at the picture: the frame\'s and a taken picture\'s sentences, the pages\' use (src/lab/sources.mjs)', await sourcesUnits());
 report('a movie recording\'s file against an independent reader (src/lab/movfile.mjs, refs/mov.mjs; S-MOVFILE)', await movfileUnits());
 report('the lab\'s call on a synthetic block: derived frames, arguments, nested calls, the saved registers, typed faults (src/lab/hle.mjs HLE.call)', await sliceUnits());

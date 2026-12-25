@@ -1,6 +1,6 @@
 // The plane the GUI has the graphics processor draw into, in the kind-1 compositor (IMG2 in format 3 at PLANC 0x1100,
-// A-IMGARGB-1, src/dev/vsccompose.mjs), and the drawing itself, which the lab does not make (S-C3DREQ,
-// src/lab/c3d.mjs): Live GND on E146 and E147 (docs/hle-gaps/4.2.md 4.2.14)
+// A-IMGARGB-1, src/dev/vsccompose.mjs), and the drawing itself (src/lab/c3dtask.mjs, src/lab/c3ddraw.mjs): Live GND on
+// E146 and E147 (docs/hle-gaps/4.2.md 4.2.14, 4.2.19)
 //   lvgndUnits     channel 2 programmed as the TFT's open leaves it, IMG1 with IMG2 over a part of it, IMG2's pixels of
 //                  every alpha class and colour: word for word refs/display.mjs's reference, and at the EVF's
 //                  scaling while all of it is transparent. Controls: the bytes in the three other
@@ -9,13 +9,16 @@
 //                  alpha 1 is refused
 //   lvgndSession   (the process's model, E146 or E147) a play session over the moving scene, the function key assigned
 //                  to Live GND: with it on the player keeps publishing new frames, a dial changes the GND's mark at
-//                  the top left and nothing refuses, S-C3DREQ and A-IMGARGB-1 are in the session's list and not before;
+//                  the top left and nothing refuses, S-C3DDRAW and A-IMGARGB-1 are in the session's list and not before; the
+//                  plane shows START's two buffers in turn, and its line goes through the middle, turned as asked;
 //                  the key again takes the plane off (the GND stays set); S2 with the screen open stops at a message
 //                  that names Live GND. Control: without the opt-in the composite is refused and the published frame
-//                  stays. The same key and dial on the EVF, whose plane is scaled
-//   lvgndAfterShot (the same) Live GND after a still, whose pipe used the plane's memory: the plane is transparent and
-//                  every frame is published, on the TFT and the EVF. Control: the mutant c3d-uncleared leaves the
-//                  picture's bytes in it: other pixels on the TFT, the composite refused on the EVF
+//                  stays. The same key and dial on the EVF, whose plane is scaled and
+//                  stays empty, S-C3DREQ
+//   lvgndAfterShot (the same) Live GND after a still, whose pipe used the plane's memory: the plane is transparent but
+//                  for the line and its marker (on the EVF throughout) and every frame is published, on the TFT and the
+//                  EVF. Control: the mutant c3d-uncleared leaves the picture's bytes in it: other pixels on the TFT, the
+//                  composite refused on the EVF
 //   node emu/test/test_lvgnd.mjs [--units] [--session] [--evf] [--shot]       (OM_EMU_MODEL=E146, E147 for the sessions)
 import { reference, PLANES } from '../refs/display.mjs';
 import { vscTables } from '../src/dev/vscregs.mjs';
@@ -111,7 +114,7 @@ export async function lvgndSession(device = 'tft') {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device }, env);
-  const CH = evf ? 1 : 2, at = (n) => vscTables(env.rom).chan.find(([, x]) => x === n)[0] / 4, LABELS = ['S-C3DREQ', 'A-IMGARGB-1'];
+  const CH = evf ? 1 : 2, at = (n) => vscTables(env.rom).chan.find(([, x]) => x === n)[0] / 4, LABELS = [evf ? 'S-C3DREQ' : 'S-C3DDRAW', 'A-IMGARGB-1'];
   try {
     pl.open_session();
     const s = pl.session, lab = s.lab, [id, value, button] = KEYS[MODEL];
@@ -127,6 +130,15 @@ export async function lvgndSession(device = 'tft') {
     // the OSD planes alone at the screen's top left, where the GND's mark and name are
     const mark = () => { lab.vsc.set_view(CH, 0x38); try { const c = lab.compose(device, false, false), { width, height } = c.header; return Array.from({ length: Math.floor(height / 5) }, (_, y) => Array.from(c.words.slice(y * width, y * width + (width >> 2)))).flat(); } finally { lab.vsc.set_view(CH, 0x3F); } };
     const used = () => LABELS.filter((x) => pl.stand_ins_in_use().includes(x));
+    // the last picture: its buffer, whether IMG2 reads it, the angle asked for and the line's fall from column 100 to 700
+    const c3d = s.camapp.c3d, W = 800, H = 600;
+    const picture = () => {
+      const { param, buffer } = c3d.last, p = lab.sim.read(param, 6), px = lab.sim.read(buffer, 4 * W * H);
+      const row = (x) => { let sum = 0, n = 0; for (let y = 0; y < H; y++) { const a = px[4 * (W * y + x)]; sum += a * (y + 0.5); n += a; } return n ? sum / n : null; };
+      return { buffer, shown: lab.sim.m.devices.vsc.ch[CH].m[at('IMG2DMASADR')] * 16 >>> 0 === buffer, angle: p[2] | p[3] << 8, middle: (row(100) + row(700)) / 2, fall: row(700) - row(100) };
+    };
+    // the point (400, 300) from below, so its row from above; a pixel of coverage's rounding
+    const right = (p) => p.shown && Math.abs(p.middle - 300) < 1 && Math.abs(p.fall - 600 * Math.tan(p.angle * Math.PI / 180)) < 1.5;
     idle(500);
     send({ type: 'scene', change: { preset: 'moving', liveview: true } });
     key('s1');
@@ -136,7 +148,15 @@ export async function lvgndSession(device = 'tft') {
     key(button);
     const on = publish(), onMark = mark();
     ok(on.fresh === 3 && !on.error && !same(onMark, offMark), `on: ${JSON.stringify(on)}, the mark ${same(onMark, offMark) ? 'missing' : 'shows'}`);
-    ok(same(used(), LABELS) && s.camapp.c3d.undrawn.join() === 'LIVE_GND', `on: in use ${used()}, the drawings asked for ${s.camapp.c3d.undrawn}`);
+    // (E146's GUI sends the same UPDATE again about every 200 ms on the EVF, X)
+    ok(same(used(), LABELS) && c3d.undrawn.join() === (evf ? 'LIVE_GND' : '') && (evf ? c3d.pictures > 0 : c3d.pictures === 1), `on: in use ${used()}, not drawn ${c3d.undrawn}, ${c3d.pictures} pictures`);
+    if (!evf) {
+      const seen = [picture()];
+      for (const [id, k] of [['main', 3], ['sub', 2]]) for (let i = 0; i < k; i++) { send({ type: 'dial', id, detents: 1 }); idle(100); seen.push(picture()); }
+      ok(seen.every((p, i) => right(p) && (i === 0 || (p.buffer !== seen[i - 1].buffer && p.angle !== seen[i - 1].angle))) && new Set(seen.map((p) => p.buffer)).size === 2, `the line at each step: ${JSON.stringify(seen)}`);
+      // the control: another angle's line, and the buffer not shown
+      ok(!right({ ...seen[4], angle: seen[5].angle }) && !right({ ...seen[4], shown: false }), `control: ${JSON.stringify(seen[4])} as another angle`);
+    }
     send({ type: 'dial', id: 'main', detents: 3 });
     const turned = publish(), turnedMark = mark();
     send({ type: 'dial', id: 'sub', detents: 2 });
@@ -188,8 +208,11 @@ export async function lvgndAfterShot() {
       idle(300);
       pl.publish_frame();
       const base = (m[at('IMG2DMASADR')] << 4) >>> 0, stride = (m[at('IMG2DMALD')] >>> 3) * 128, plane = lab.sim.read(base, stride * 600);
-      const got = { files: s.camapp.images.length, on: (m[at('DMAEN')] & 0x10) !== 0, bytes: plane.reduce((n, x) => n + (x ? 1 : 0), 0), fresh: pl.frame_seq > seq, error: pl.frame_error?.slice(0, 160) ?? null };
-      ok(got.files === 1 && got.on && (mutant ? got.bytes > 0 && got.fresh === (device === 'tft') : got.bytes === 0 && got.fresh && !got.error), `${name}: ${JSON.stringify(got)}`);
+      // the plane's bytes outside the drawing, whose line goes through (400, 300) turned as asked and whose marker is there
+      const a = (([l, h]) => l | h << 8)(lab.sim.read(s.camapp.c3d.last.param + 2, 2)) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+      const drawing = (x, y) => device === 'tft' && (Math.abs((y + 0.5 - 300) * cos - (x + 0.5 - 400) * sin) < 2 || (Math.abs(x - 400) < 24 && Math.abs(y - 300) < 24));
+      const got = { files: s.camapp.images.length, on: (m[at('DMAEN')] & 0x10) !== 0, drawn: s.camapp.c3d.drawn, bytes: plane.reduce((n, x, i) => n + (x && !drawing((i % stride) >> 2, Math.floor(i / stride)) ? 1 : 0), 0), fresh: pl.frame_seq > seq, error: pl.frame_error?.slice(0, 160) ?? null };
+      ok(got.files === 1 && got.on && got.drawn > 0 === (device === 'tft') && (mutant ? got.bytes > 0 && got.fresh === (device === 'tft') : got.bytes === 0 && got.fresh && !got.error), `${name}: ${JSON.stringify(got)}`);
     } catch (e) { t.bad.push(`${MODEL} ${name}: ${e.stack.slice(0, 600)}`); }
     finally { try { pl.close_session(); } catch { /* the session stopped */ } }
   }

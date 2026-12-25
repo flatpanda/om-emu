@@ -57,6 +57,8 @@ export const SUB_TABLES = [0xA32DB1C4, 0xA32DB1F4], SUB_COUNT = 12;
 // its error path (0x501a942a) (D; E146's at the same addresses, E147's 0xa32da434 and 0xa32da430, D: its 0x501b6164,
 // 0x501b6107)
 export const SOUND_DESCRIPTOR = A(0xA32DB188), SOUND_LAST = A(0xA32DB184), SOUND_ERASED_LOG = 0x1F000003;
+// the sub-table of group 0x8006 by the firmware's byte map (E143 0x602a49e3)
+export const SPRITE_SUB = 5;
 // the tables of a resTables layout as TABLES and SUB_TABLES give E143's: {tables: {[type]: [buffer, table]}, sub:
 // [buffers, tables], count}
 export function layoutTables(t) {
@@ -139,6 +141,16 @@ export class ResNand {
     for (const [t, [buffer]] of Object.entries(this.tableAt)) out.push([`type ${Number(t) >= 0x8000 ? '0x' + Number(t).toString(16) : t}`, sim.u32(buffer)]);
     for (let i = 0; i < this.subCount; i++) out.push([`sub ${i}`, sim.u32(this.subAt[0] + 4 * i)]);
     return out;
+  }
+  // the bytes of item id of resource group 0x8006, the atlases C3D's drawings take their sprites from
+  // (src/lab/c3dtask.mjs), as res_read would read them: the entry of sub-table SPRITE_SUB, {address, size}; null where
+  // there is no such item or the host's NAND extract has not kept it
+  sprites(id) {
+    const sim = this.s.lab.sim, at = sim.u32(this.subAt[1] + 4 * SPRITE_SUB), e = at + 16 * id;
+    if (this.tables === null || at === 0) return null;
+    const address = sim.u32(e), size = sim.u32(e + 4);
+    if (address === 0 || address === 0xFFFFFFFF) return null;
+    try { return this.nand.read(address, size); } catch (x) { if (x instanceof NandError) return null; throw x; }
   }
   // the table pointers by name: [type]: the table (buffer + 32), sub<i>: sub-table i
   pointers() {

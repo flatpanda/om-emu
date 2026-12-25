@@ -5255,6 +5255,33 @@ export function c3dModule(img) {
   return { drawn, status, device, width: u32(img, q + 8), height: u32(img, q + 2), layer: layers[0], buffers: copies[0] };
 }
 
+// The C3D module's sprite tables (src/lab/c3ddraw.mjs; docs/hle-gaps/4.2.md 4.2.19), by the two functions that index them
+// (D: E143 0x5101ce87 and 0x5101cd04, E146 0x51027141 and 0x51026fbe, E147 0x5103070e and 0x5103050c). The look-up of a
+// sprite is found by the three places it takes a number from, one before the other: `cmp COUNT,d2; bge` (E143
+// 0x5101ce8f); within 0x20 bytes `asl 3,d0; mov d0,a0; add SETS,a0` (0x5101cea3); within 0x40 more `lsr 16,d0; asl 3,d0;
+// mov RECTS,a0; mov (d0,a0),a1` (0x5101ced5). The load of a drawing's atlases, `cmp LISTS,d1; blt; ret; .. add
+// LISTS,d0`. SETS holds {u32 entries, u16 count} of 8 bytes a set, an entry {u32 id, u32 atlas << 16 | rectangle}; RECTS
+// {u32 rectangles} of 8 bytes an atlas, a rectangle {x, y, w, h} u16; the lists {u32 rows, u16 count} of 8 bytes, a row
+// {atlas, width, height} u16. Returns {sets, count, rects, lists, listCount} (run-time addresses); undefined where the
+// block has neither function; throws for one alone or two of one.
+const C3D_COUNT = [0xaa, null, 0xc2], C3D_SETS = [0xf8, 0xc0, 0x03, 0xf1, 0xe0, 0xfc, 0xd0], C3D_RECTS = [0xf8, 0xc4, 0x10, 0xf8, 0xc0, 0x03, 0xfc, 0xdc, null, null, null, null, 0xf3, 0x90];
+const C3D_SETS_SPAN = 0x40, C3D_COUNT_SPAN = 0x20;
+const C3D_ATLASES = [0x04, 0x46, 0x28, 0x46, 0x2c, 0x46, 0x30, 0x81, 0x1d, 0xa5, null, 0xc0, 0x05, 0xdf, 0xf0, 0x44, 0x1c, 0xf8, 0xc0, 0x03, 0xfc, 0xc0];
+export function c3dSprites(img) {
+  const rule = 'c3dSprites', places = (form) => {
+    const at = [];
+    for (let o = img.indexOf(form[0]); o >= 0; o = img.indexOf(form[0], o + 1)) if (bytesAt(img, o, form)) at.push(o);
+    return at;
+  };
+  const within = (form, from, to) => { const at = []; for (let o = Math.max(from, 0); o < to; o++) if (bytesAt(img, o, form)) at.push(o); return at; };
+  const look = places(C3D_RECTS).flatMap((rects) => within(C3D_SETS, rects - C3D_SETS_SPAN, rects).flatMap((sets) => within(C3D_COUNT, sets - C3D_COUNT_SPAN, sets).map((count) => ({ rects, sets, count }))));
+  const load = places(C3D_ATLASES);
+  if (!look.length && !load.length) return undefined;
+  if (look.length !== 1 || load.length !== 1) throw new Error(`${rule}: ${look.length} sprite look-ups and ${load.length} atlas loads, want one of each`);
+  const { rects, sets, count } = look[0];
+  return { sets: u32(img, sets + C3D_SETS.length), count: img[count + 1], rects: u32(img, rects + 8), lists: u32(img, load[0] + C3D_ATLASES.length), listCount: img[load[0] + 10] };
+}
+
 // The A/D driver's init (fact 'adc', src/lab/play.mjs H-ADINIT; docs/hle-gaps/4.7.md 4.7.20), which the boot calls at
 // stage 0_3..0_l (E143 0x5004d3c3 from 0x50023f55, D) and which alone fills the channel table the driver's requests
 // look their channel up in (0x5004d62d). Its form (E143 0x5004d3c3..0x5004d42b, D): `clr d0` and three stores of the

@@ -4928,8 +4928,8 @@ export function liveMagnify(img) {
 // address of a string of its own ("0_3", "0_5", "0_7", "0_9", "0_c", "0_j", "0_k", "QIS", "QIE", "0_l"), each followed
 // by its step's calls up to the next mark's load, `clr d0` the only other instruction (0_j's argument) (E143
 // 0x50023ede..0x50023fb7, E146 0x50023fbd..0x50024090, E147 0x50023f53..0x50024026, D). The rule reads three of the
-// calls' forms (D, the same on E143, E146 and E147); the lab runs the empty functions and the pool, and not dbg_init,
-// whose operation setting opens the system error report's full path (docs/hle-gaps/4.6.md 4.6.22):
+// calls' forms (D, the same on E143, E146 and E147); the lab runs the empty functions, the pool and dbg_init, whose
+// operation setting opens the system error report's full path (docs/hle-gaps/4.6.md 4.6.22, 4.6.33):
 // - dbg_init, 0_7's one call (E143 0x50047287, its first string "dbg_init() start\n" at 0x60116d60 for the compiled-out
 //   print 0x50047b3b): `clr d0; mov d0,(W0); mov d0,(W1); mov d0,(W2); mov 1,d2; mov d2,(SET); movbu d0,(GUARD)` (E143
 //   W0..W2 0xa31936b8, 0xa31936c0, 0xa31936c4, SET 0xa31936c8 "gdbg_put_operation_setting", GUARD 0xa32bfb5c, the

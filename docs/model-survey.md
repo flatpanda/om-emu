@@ -4813,7 +4813,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    endZoomFrame (ids 16433, 16457, 16435, 16436 and 16434 [966, 989, 968, 969, 967]). Under control camapp 1, the
    default on every body but E143, E146 and E147, the component does not run and S-TRAACK answers each request with 0
    (X). So the application's CtrLVZoomController was never made, and neither magnify's words nor its settings changed.
-   control camapp 3 does not start on E118 nor on E144 (X).
+   Control camapp 3 did not start on E118 nor on E144 when this was read (X); it opens on E144 since (finding 188).
 
    **What the component does with them.** It calls one method of the controller for each: start `0x507e2985`
    [`0x50c64076`] dispFrame, type 1 the same, type 0 dispZoom(6) `0x507e2a52` [`0x50c64143`] (6: the rate last kept,

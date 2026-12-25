@@ -240,7 +240,7 @@ routine, so the byte is the lab's zeroed SRAM: board 0, which board the OM-1 is 
 compares ids only, so the slot a dial reads does not depend on the board. The second word of each entry does: main
 dial 0x102 (board 0) vs 0x2, sub dial 0x3 vs 0x103 (the byte at +5 swaps between the dials), and the encoder init
 `0x5014b7fd..0x5014b86b` (`0x50059f57`) gets channel configs 0x00133004/0x300 vs 0x00033004/0x310. Both are leads for
-the dial direction (ROADMAP). The flash controller is not connected by default (hle-gaps/4.6.md 4.6.35): any other path
+the dial direction. The flash controller is not connected by default (hle-gaps/4.6.md 4.6.35): any other path
 to it (the flush `0x500421cd`, the language post-set path) stops the run.
 
 Not needed in this order (X): the store investigation saw DB-init step `0x503c7469` write `0x9b880cc0` at

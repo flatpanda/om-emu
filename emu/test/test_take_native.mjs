@@ -1,8 +1,8 @@
 // TAKE natively on E143 (--take native; src/lab/take.mjs, src/lab/camapp.mjs take_native_post; docs/hle-gaps/4.1.md
 // 4.1.28, 4.1.29): under control camapp 3 with S-TAKEPIC and CPU 2 native, the probe's tasks natively (TAKE_FUNC,
 // TAKE_FUNC_CP, TAKE_MAIN, TAKE_MAIN_CP, TAKE_FOCUS, TAKE_EXPOSE, TAKE_POWER_MANAGER, the strobe's, TAKE_MOV), S-TAKEAE
-// for TAKE_EXPOSE's frame-bound work, S-FCSREQ for the AF library's requests to FCS_MOVIE and FCS_IP, S-FCSRESULT for
-// the AF's end at a half press, S-TAKECAM's end of the through request and S-TAKEPIC's capture taken off before
+// for TAKE_EXPOSE's frame-bound work, S-FCSREQ for the AF library's requests to FCS_MOVIE and FCS_IP and the result and
+// end of the AF at a half press (4.4.19), S-TAKECAM's end of the through request and S-TAKEPIC's capture taken off before
 // TAKE_MAIN, at the default lever (API_LEVER_SW_1, S-AF); the boot take-over's kind 0 gives the power-on TAKE's through
 // start (TAKE_FUNC 25, LV_START; 4.1.30) and S-THRREADY answers TAKE_FUNC_CP 85's through-frame wait at a mode change
 // (4.1.31); the start's S-EXPOSE runs where the GUI reaches the shooting screen (4.1.32). Since 2026-12-04 the route is
@@ -11,8 +11,9 @@
 //   nativeSession   S-MODACK answers neither TAKE queue; the power-on's through start (module 9 state 1, TAKE_FUNC 25,
 //                   LV_START, no S-THRTAKEOVER); two full
 //                   shots: S1 is TAKE_MAIN's own take-ready with the AF (TAKE_FOCUS's RELEASE_READY_START leaves its
-//                   relays armed, S-FCSRESULT publishes the AF result, 781, and runs both relays, TAKE_MAIN's tokens 2
-//                   and 3; on the first S1 TAKE_EXPOSE's 0x400 asks EXP_MOVIE 0x502, which S-TAKEAE answers; 0x04080032,
+//                   relays armed, S-FCSREQ gives the AF library the result and the end, whose callbacks publish 781 and
+//                   run both relays, TAKE_MAIN's tokens 2 and 3; on the first S1 TAKE_EXPOSE's 0x400 asks EXP_MOVIE
+//                   0x502, which S-TAKEAE answers; 0x04080032,
 //                   794), S2's take-picture request goes to TAKE_MAIN's still states (the default since 4.1.33 round 3:
 //                   TAKE_EXPOSE's 0x600 natively, the 0x601's AE open until TAKE_MAIN's still end, StlTake's TAKE_FOCUS
 //                   0x501, not RELEASE_END), the releases' stop is TAKE_MAIN's command 7 in RdyTrig2Wait, a picture a
@@ -147,7 +148,7 @@ async function open(extra = {}, still = false, frames = false) {
 const has = (rq, f) => rq.findIndex(f);
 // The sessions start at the lever's API_LEVER_SW_1 (S-AF), E146 and E147 too since 2026-12-05 (src/lab/play.mjs
 // idle_images, E143_FAMILY; docs/hle-gaps/4.1.md 4.1.38). Until then the bodies kept the lever's bit 0, SW_2, MF under
-// control camapp 3: RELEASE_READY_START called TAKE_MAIN's relays at once (4.1.8), so S-FCSRESULT found none armed and
+// control camapp 3: RELEASE_READY_START called TAKE_MAIN's relays at once (4.1.8), so no AF was asked for and
 // no 781 came, and TAKE_EXPOSE's 0x500 was a post that it answered itself on TAKE_POST, asking EXP nothing (X, 4.1.34);
 // SW1 false keeps those checks for a body that starts there
 const SW1 = true;
@@ -176,9 +177,9 @@ function shotChecks(ok, tag, o, first = false, held = false) {
   const rrs = has(rq, (q, k) => k > ready && q.dir === 'in' && q.task === 'TAKE_FOCUS' && q.command === 0x300);
   const tok2 = has(rq, (q, k) => k > rrs && q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'mailbox' && q.token === 2);
   const tok3 = has(rq, (q, k) => k > tok2 && q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'mailbox' && q.token === 3);
-  const armed = SW1 ? o.fcs.length === 1 && o.fcs[0].result && o.fcs[0].end && o.fcs[0].published : o.fcs.length === 1 && !o.fcs[0].result && !o.fcs[0].end && !o.fcs[0].published;
+  const armed = SW1 ? o.fcs.length === 1 && o.fcs[0].armed?.result > 0 && o.fcs[0].armed.end > 0 && o.fcs[0].left?.result === 0 && o.fcs[0].left.end === 0 : o.fcs.length === 0;
   ok(ready >= 0 && rrs > ready && tok2 > rrs && tok3 > tok2 && armed,
-    `${tag}: TAKE_MAIN takes command 0, TAKE_FOCUS RELEASE_READY_START ${SW1 ? 'with its relays armed; S-FCSRESULT publishes the result' : 'calling the relays itself (MF; S-FCSRESULT finds none armed)'} and TAKE_MAIN takes its tokens 2 and 3: ${ready} ${rrs} ${tok2} ${tok3} ${JSON.stringify(o.fcs)}`);
+    `${tag}: TAKE_MAIN takes command 0, TAKE_FOCUS RELEASE_READY_START ${SW1 ? 'with its relays armed, which the AF\'s result and end take' : 'calling the relays itself (MF: no AF asked for)'} and TAKE_MAIN takes its tokens 2 and 3: ${ready} ${rrs} ${tok2} ${tok3} ${JSON.stringify(o.fcs)}`);
   // (the first S1 after power-on: TAKE_EXPOSE's 0x400 starts the AE, EXP_MOVIE 0x502, which S-TAKEAE answers; later
   // ones find it started, X)
   const ae = has(rq, (q) => q.dir === 'out' && q.task === 'TAKE_EXPOSE' && q.name === 'EXP_MOVIE' && q.command === 0x502 && /^S-TAKEAE/.test(q.answer ?? ''));
@@ -243,7 +244,7 @@ export async function nativeSession() {
     const used = pl.stand_ins_in_use();
     // (the still states, the default since 4.1.33 round 3; on E146 and E147 too since 4.1.35)
     const route = take.still ? ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'] : ['S-TAKECMPL'];
-    ok(take.still && [...(SW1 ? ['S-FCSRESULT', 'S-AFRESULT'] : []), 'S-TAKEAE', 'S-TAKEPIC', 'H-TAKEMAIN', 'H-TAKEFOCUS', 'H-TAKEINIT', 'S-TAKEREQ', ...route].every((n) => used.includes(n)) && !['S-RELSEQ', 'S-TAKERDY', ...(take.still ? ['S-TAKECMPL'] : ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'])].some((n) => used.includes(n)),
+    ok(take.still && ['S-FCSREQ', 'S-TAKEAE', 'S-TAKEPIC', 'H-TAKEMAIN', 'H-TAKEFOCUS', 'H-TAKEINIT', 'S-TAKEREQ', ...route].every((n) => used.includes(n)) && !['S-AFRESULT', 'S-RELSEQ', 'S-TAKERDY', ...(take.still ? ['S-TAKECMPL'] : ['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC'])].some((n) => used.includes(n)),
       `${tag}: the stand-ins (the still states ${take.still ? 'on' : 'off'}): ${used.filter((n) => /TAKE|RELSEQ|AFRES|FCS|STB|STL/.test(n)).join(' ')}`);
     ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
@@ -718,7 +719,7 @@ export async function nativeControl() {
   let tag = 'the mutant no-fcsresult';
   if (SW1) try {
     const o = await s1('no-fcsresult');
-    ok(o.state === 'RdyFcsRdy1' && o.pending === 0x42 && !o.seq.includes('102:781') && !o.seq.includes('102:794') && !o.used.includes('S-FCSRESULT'),
+    ok(o.state === 'RdyFcsRdy1' && o.pending === 0x42 && !o.seq.includes('102:781') && !o.seq.includes('102:794'),
       `${tag}: TAKE_MAIN waits in RdyFcsRdy1 for TAKE_FOCUS's result and end (pending 0x42), no 781 or 794: ${o.state} ${h8(o.pending)} ${o.seq}`);
   } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
   tag = 'the mutant no-takeae';
@@ -851,7 +852,7 @@ export async function nativeControl() {
       seq.length = 0; s.key('s1', 'down'); ca.pump(); idle(600);
       s.key('s2', 'down'); ca.pump(); idle(700); s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(3000);
       const used = pl.stand_ins_in_use();
-      ok(used.includes('S-TAKERDY') && used.includes('S-THRTAKEOVER') && !used.some((n) => ['S-FCSRESULT', 'S-FCSREQ', 'S-TAKEAE', 'H-TAKEMAIN', 'H-TAKEMOV', 'S-THRREADY'].includes(n)) && ca.card_images() - n0 === 1 && seq.includes('102:794'),
+      ok(used.includes('S-TAKERDY') && used.includes('S-THRTAKEOVER') && !used.some((n) => ['S-FCSREQ', 'S-TAKEAE', 'H-TAKEMAIN', 'H-TAKEMOV', 'S-THRREADY'].includes(n)) && ca.card_images() - n0 === 1 && seq.includes('102:794'),
         `${tag}: a full shot on S-TAKERDY's route (794, a picture), none of the native route's stand-ins: ${used.filter((n) => /TAKE|FCS|THR/.test(n)).join(' ')}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();

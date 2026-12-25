@@ -332,8 +332,8 @@ if (take("the OSD planes' composite")) {
 // the lab's audio output and S-SHUTTERSND: the channel and the clicks, then one open and one close click per S2 in
 // play at the default drive and none at silent single (TAKE's shutter mode 2); the AF beep end to end: each half press in focus one beep on the host's audio output, S-SOUNDRES's samples
 // (H-UIOUTSTART, S-AFLOCK under --camapp 1, the audio hardware), none with the beep Off or without S-AFLOCK; and on the
-// default path (S-AFRESULT's AF state), none without it or with the beep Off; not in focus there, the GUI's focus icon
-// state without the confirmation and no beep; the units and S-SHUTTERSND's sessions again on E146 and E147
+// default path (the AF library's own AF state), none without the AF's result or with the beep Off; not in focus there,
+// the GUI's focus icon state without the confirmation and no beep; the units and S-SHUTTERSND's sessions again on E146 and E147
 // (--shutter), each in a process of its own, the shutter mode word placed there by the port
 if (take("audio output and the shutter sound")) {
   const { audioUnits, audioSession, afBeepSession, afBeepNativeSession, afNotInFocusSession } = await import('../test/test_audio.mjs');
@@ -850,8 +850,8 @@ if (take("the release route, rounds 2 and 4")) {
   bad += fs.bad.length;
 }
 // the TAKE probe's native route (test_take_native.mjs, --take native, docs/hle-gaps/4.1.md 4.1.28 to 4.1.32), at the
-// default lever: two full shots with TAKE_MAIN's own take-ready (the AF's end by S-FCSRESULT) and stop, S-TAKEAE for
-// TAKE_EXPOSE's frame-bound work and S-TAKEPIC's capture before TAKE_MAIN; the through start at the menu's close and the
+// default lever: two full shots with TAKE_MAIN's own take-ready (the AF's result and end by S-FCSREQ) and stop,
+// S-TAKEAE for TAKE_EXPOSE's frame-bound work and S-TAKEPIC's capture before TAKE_MAIN; the through start at the menu's close and the
 // return from playback (S-FCSREQ, S-TAKECAM's through end, H-TAKEMOV) and a shot after each; REC at Movie started and
 // stopped by TAKE natively, after the power-on and after the menu's close (S-THRREADY at the dial's change); a power-on
 // in movie mode (S-THRREADY at TAKE_FUNC's through start, the mutant no-thrready; on E146 and E147 too, 4.1.41); the
@@ -873,6 +873,18 @@ if (take("the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC befo
   console.log(`the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play: ${ns.checks - ns.bad.length}/${ns.checks}; the through start ${nt.checks - nt.bad.length}/${nt.checks}; REC at Movie ${nr.checks - nr.bad.length}/${nr.checks}; REC at P ${nq.checks - nq.bad.length}/${nq.checks}; power off and on ${np.checks - np.bad.length}/${np.checks}; the controls ${nc.checks - nc.bad.length}/${nc.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...ns.bad, ...nt.bad, ...nr.bad, ...nq.bad, ...np.bad, ...nc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ns.bad.length + nt.bad.length + nr.bad.length + nq.bad.length + np.bad.length + nc.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
+// the AF's result at a half press through the AF library's own report entry and end (test_afnative.mjs, S-FCSREQ,
+// docs/hle-gaps/4.4.md 4.4.19): in focus and not, TAKE_FOCUS's own event, relays and AF state, the lens's reported
+// distance; the mutants fcs-reply-first, fcs-untold and no-fcsresult; E146 and E147 each in a process of its own
+if (take("the AF's result through the AF library")) {
+  const { afNativeSession } = await import('../test/test_afnative.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_afnative.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const af = await afNativeSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)]; }));
+  console.log(`the AF's result through the AF library: ${af.checks - af.bad.length}/${af.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...af.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += af.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // Silent Single, the electronic shutter, on TAKE_MAIN's still states (test_silentshot.mjs, docs/hle-gaps/4.3.md 4.3.71):
 // two shots at drive 30 give two pictures, the capture's event 0x100 bit 0x400 ending StlTake, and a mechanical shot

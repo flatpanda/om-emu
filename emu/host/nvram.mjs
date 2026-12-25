@@ -7,10 +7,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { writeFileAtomic } from './atomic.mjs';
+import { writeFileAtomic, TMP_NAME } from './atomic.mjs';
 import { nvramDecode, nvramSave, nvramSaveScpu, nvramSaveScpuMemory, hostNow } from '../src/lab/nvramdoc.mjs';
-
-const TMP_NAME = /\.\d+\.\d+\.tmp/g;                    // atomic.mjs's temporary name, another at each write
 
 // A save that fails (no space left, a directory that cannot be written, a file that no longer parses) is reported to
 // note(text), once per reason, and the session runs on, as web/nvram.mjs's does: the saves come out of the firmware's

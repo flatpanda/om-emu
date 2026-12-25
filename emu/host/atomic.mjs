@@ -27,6 +27,8 @@ export function writeFileParts(file, parts) {
   } finally { fs.closeSync(fd); }
 }
 
+// a temporary name's end, another at each write: a message without it is the same for the same failure
+export const TMP_NAME = /\.\d+\.\d+\.tmp/g;
 let seq = 0;
 // data: a string, bytes, or an iterable of byte arrays (writeFileParts)
 export function writeFileAtomic(file, data) {

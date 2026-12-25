@@ -86,10 +86,14 @@ try {
     const tick = pl.tick.bind(pl);
     pl.tick = () => { tick(); memSample(); };
   }
-  // what the file did not take is tried once more at the end; what is lost then is said (host/nvram.mjs)
+  // what a file did not take is tried once more at the end; what is lost then is said (host/nvram.mjs, host/card.mjs)
   try { pl.run(); } finally {
     const why = nvram?.flush() ?? null;
     if (why !== null) note(`${why}: what they were changed to since the last save is lost`);
+    for (const card of [env.card, env.card2]) {
+      const no = card?.flush?.() ?? null;
+      if (no !== null) note(`${no}: what the camera wrote since the last save is lost`);
+    }
   }
   // card_put: --card-put's files are in the kept card's file, so a restart does not put them again (host/playcli.mjs)
   post({ type: 'done', rc: 0, card_put: !!cardFiles && kept.saved && kept.file === cardFile });

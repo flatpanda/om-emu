@@ -675,6 +675,8 @@ export function withCardFiles(provider, files, { stamp = FIXED_STAMP, results = 
   return {
     ...provider,
     get file() { return provider.file; },           // (it can move: host/card.mjs cardPlace)
+    get torn() { return provider.torn; },           // (these two change: src/lab/cardkeep.mjs)
+    get saved() { return provider.saved; },
     open() {
       const card = provider.open();
       if (!done && files.length) {

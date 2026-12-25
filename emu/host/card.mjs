@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { writeFileAtomic, linkTarget } from './atomic.mjs';
+import { writeFileAtomic, linkTarget, TMP_NAME } from './atomic.mjs';
 import { readCardFile, fileStamp } from './cardfile.mjs';
 import { keptCard } from '../src/lab/cardkeep.mjs';
 import { keptCardOf } from '../web/cardfiles.mjs';
@@ -33,8 +33,10 @@ function cardPlace(file, who, note) {
         note(`${place.file} was changed by something else while this ${who} ran, and is left as it is: this ${who}'s card is kept in ${other} from here on`);
         place.file = other;
       }
-      fs.mkdirSync(path.dirname(place.file), { recursive: true });
-      writeFileAtomic(place.file, image);
+      try {
+        fs.mkdirSync(path.dirname(place.file), { recursive: true });
+        writeFileAtomic(place.file, image);
+      } catch (e) { if (e.syscall) e.message = e.message.replace(TMP_NAME, ''); throw e; }
       mine = fileStamp(place.file);
     },
   };
@@ -45,10 +47,16 @@ function cardPlace(file, who, note) {
 // a size option never silently stands for a different card
 // The card object lives as long as this holder: the next session of a run goes on with the card in the slot, as a
 // player's does (src/lab/cardkeep.mjs). It is saved at a session's end, at rest only: one that ends in the middle of a
-// write leaves the file as it was, and note says so; file is where the card is kept now (cardPlace)
+// write leaves the file as it was, and note says so; file is where the card is kept now (cardPlace). A save that fails
+// (no space, a directory that cannot be written) leaves the card as it is in the slot: the next session's end saves it,
+// or flush() at the run's end. It is a session's error; in the player, which goes on, note says it
 export function fileCard(file, { sectors = null, who = 'session', note = () => {} } = {}) {
   const place = cardPlace(file, who, note);
-  let card = null;
+  let card = null, failed = null;                  // failed: the card's writes when the file did not take it, at rest
+  const put = (c) => {
+    try { place.put(cardParts(c)); } catch (e) { c.dirty = true; failed = c.writes; throw e; }
+    failed = null;
+  };
   return {
     get file() { return place.file; },
     open() {
@@ -60,7 +68,18 @@ export function fileCard(file, { sectors = null, who = 'session', note = () => {
       return (card = c);
     },
     save(c) {
-      try { place.put(cardParts(c)); } catch (e) { c.dirty = true; throw e; }      // (not saved: the next session's end tries again)
+      try { put(c); } catch (e) {
+        if (who !== 'player' || e instanceof TypeError || e instanceof ReferenceError) throw e;     // (a bug, not the disk)
+        note(`the card was not kept in ${place.file}: ${e.message} (it stays in the slot; written at the next session's end, or at the player's)`);
+      }
+    },
+    // the run's end: a card the file did not take is tried once more; why it is still not kept, or null
+    flush() {
+      if (card === null || failed !== card.writes) return null;      // (none, or written to since: not known to be at rest)
+      card.take_dirty();
+      try { put(card); } catch (e) { return `the card was not kept in ${place.file}: ${e.message}`; }
+      note(`the card is kept in ${place.file} now`);
+      return null;
     },
     unsettled() { note(`the session ended while the card was being written: ${place.file} keeps the card as it was before that`); },
   };

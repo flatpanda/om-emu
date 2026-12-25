@@ -1353,7 +1353,11 @@ export async function openSession(o = {}) {
       offMask?.();
       let s = summary();
       try {
-        try { closePlayer(); } finally { cardHold?.release(); }
+        try {
+          closePlayer();
+          const no = card.flush?.() ?? null;       // a card a session's end before this one could not save
+          if (no !== null) throw new LabError(no);
+        } finally { cardHold?.release(); }
       } catch (e) {
         if (BUG(e) && !(e instanceof LabError)) { hold?.release(); throw e; }
         errors.push(`close: ${e.message}`);

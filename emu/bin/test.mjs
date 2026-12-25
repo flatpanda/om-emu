@@ -3091,7 +3091,7 @@ if (take("the image engine's AF job at S2 of a sequential (E143, E146, E147)")) 
 }
 // the frames of a mechanical sequential and of an AE bracket after the first (test_seqframes.mjs; docs/hle-gaps/4.6.md
 // 4.6.29): a file a frame, TAKE_MAIN back in Idle, PLAY and a single picture after; the controls: the single drive, each
-// of S-THRFRAME's answers left out, and the lab's old order of the capture's events
+// of S-THRFRAME's answers left out, and the lab's old orders of the capture's events and of the last frame's posts
 if (take("the frames of a sequential and of an AE bracket (E143, E146, E147)")) {
   const { casesOf } = await import('../test/test_seqframes.mjs');
   const cases = ['E143', 'E146', 'E147'].flatMap((m) => casesOf(m).map((c) => [m, c]));

@@ -648,6 +648,7 @@ export class TakeProbe {
     // request it makes
     this.requests = [];
     this.pending = answerQueue();   // the answers due after the step: {what, run, seq}
+    this.posts_held = new Map();    // queue -> the posts to it held for the lab's picture (hold_post)
     this.log = [];             // [kind, detail]
     this.tids = null;
     this.callers = new Map();  // helper entry -> its caller's return address (the last call)
@@ -814,10 +815,11 @@ export class TakeProbe {
     else if (open) {
       const words = [w[0] & 0xFFFF, w[1], w[2]];
       this.record({ task, queue: q, name: this.name(q), command: null, parameter: w[2], token: w[1], status: words[0], sync: false, from, via, answer: 'S-TAKEPIC: TAKE_MAIN\'s reply to the take-picture request, posted after the lab\'s picture' });
-      this.pending.push({ what: `S-TAKEPIC: the lab's picture, then TAKE_MAIN's reply {${words[0]}, ${h8(words[1])}, ${h8(words[2])}} to queue ${q}`, run: () => this.camapp.takepic_still_reply(q, words) });
+      this.hold_post(q, `S-TAKEPIC: the lab's picture, then TAKE_MAIN's reply {${words[0]}, ${h8(words[1])}, ${h8(words[2])}} to queue ${q}`, () => this.camapp.takepic_still_reply(q, words));
       h.finish(r, { d0: 0 });
       return;
     }
+    if (this.posts_held.get(q) && this.s.opts.mutant !== 'posts-overtake') return this.post_behind(h, r, task, q, m, n, w, via, from);
     if (this.focus_tid && this.focus_post(h, r, prev, task, q, via, w, from)) return;   // round 3
     if (this.face_asked.get(task) === q) { this.face_asked.delete(task); return prev(h, r); }   // face_sync's own post
     if (this.native.has(q) || this.face_queue(q) || via === T_REPLY || FOCUS_REPLIES.has(via)) {       // natively, recorded (round 3 too)
@@ -1012,7 +1014,26 @@ export class TakeProbe {
   proxy_shot(h, r, q, w, via, from) {
     const shot = w[2] >>> 0;
     this.record({ task: 'TAKE_PROXY', queue: q, name: this.name(q), command: null, event: w[1], parameter: shot, token: null, status: w[0] & 0xFFFF, sync: false, from, via, answer: `S-UHSCAP: TAKE_PROXY's event ${h8(w[1])} for the shot ${shot} after the lab's picture` });
-    this.pending.push({ what: `S-UHSCAP: the lab's picture of the shot ${shot}, then TAKE_PROXY's event ${h8(w[1])}`, run: () => { this.camapp.takepic_burst_picture(shot); this.reply(q, [w[0] & 0xFFFF, w[1], shot]); } });
+    this.hold_post(q, `S-UHSCAP: the lab's picture of the shot ${shot}, then TAKE_PROXY's event ${h8(w[1])}`, () => { this.camapp.takepic_burst_picture(shot); this.reply(q, [w[0] & 0xFFFF, w[1], shot]); });
+    h.finish(r, { d0: 0 });
+  }
+  // a post to queue q held for the lab's picture (S-TAKEPIC, S-UHSCAP), made by run after the step
+  hold_post(q, what, run) {
+    this.posts_held.set(q, (this.posts_held.get(q) ?? 0) + 1);
+    this.pending.push({ what, run: () => { try { run(); } finally { this.posts_held.set(q, this.posts_held.get(q) - 1); } } });
+  }
+  // The posts that TAKE's tasks make to a queue after one held for the lab's picture stay behind it, as they are behind
+  // it in the queue on the camera. StlEnd2 posts the take-complete event 0x04080033 (0x503b41f6) in the same run as the
+  // last frame's reply where S2 went up in StlTake: ahead of that reply, the event had the application end the series
+  // without its record request (REC_EXEC_MAIN 16) for the frame (X; docs/hle-gaps/4.6.md 4.6.29; the mutant posts-overtake)
+  post_behind(h, r, task, q, m, n, w, via, from) {
+    const lab = this.lab, bytes = lab.sim.read(m, n), reply = via === T_REPLY;
+    if (n > 16) throw new TakeError(`${task} posts ${n} bytes to ${this.name(q)} from ${h8(from)} behind a reply held for the lab's picture: not a message of a form read`);
+    this.record({ task, queue: q, name: this.name(q), command: null, event: reply ? null : w[1], parameter: w[2], token: reply ? w[1] : null, status: reply ? w[0] & 0xFFFF : null, sync: false, from, via, answer: 'as posted, behind a post held for the lab\'s picture' });
+    this.hold_post(q, `${task}'s post [${w.map(h8).join(' ')}] to queue ${q}, behind the one held for the lab's picture`, () => {
+      const desc = lab.alloc(pack('<II', lab.alloc(bytes, 4), n), 4), rc = lab.call(OLYQEWR, { d0: q, d1: 0xFFFFFFFF, a0: desc }, null, null, LIMIT).d0;
+      if (rc !== 0) throw new TakeError(`S-TAKEREQ: ${task}'s post to queue ${q} = ${rc}`);
+    });
     h.finish(r, { d0: 0 });
   }
   // S-UHSCAP: whether TAKE_MAIN's still kind is the SH drives' (StlUhs and the states after it)

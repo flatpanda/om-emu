@@ -90,6 +90,11 @@ export async function sourcesUnits() {
     n += 1;
   }
   ok(same && n === 48, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
+  // whoever shows a frame of an output tells Shadow Adj's sentence too (frameSource's third argument)
+  for (const f of ['web/ui.mjs', 'host/session.mjs']) {
+    const calls = fs.readFileSync(path.join(EMU, f), 'utf8').split('\n').filter((l) => l.includes('frameSource('));
+    ok(calls.length >= 2 && calls.every((l) => /frameSource\(.*(?:'S-SATMAP'\)|shadowRan\(\))\)/.test(l)), `${f}: ${calls.length} frames' sentences, each with Shadow Adj's: ${calls.filter((l) => !/S-SATMAP|shadowRan/.test(l)).join(' ').trim()}`);
+  }
   const { ASSETS } = await import('../host/playcli.mjs');
   // (every module reached from ui.mjs, at the path the browser asks for: web/ is the server's root)
   const imports = [], walk = (url, file) => {

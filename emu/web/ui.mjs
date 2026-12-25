@@ -1291,7 +1291,8 @@ export function createPlayerUI(host) {
         const view = $('hdmi-view'), cv = $('hdmi-canvas'), lab = r.headers.get('X-Lab-Ns');
         view.hidden = false;
         view.dataset.sha = HDMI.sha; view.dataset.labNs = lab;
-        $('hdmi-caption').textContent = `${cv.width} x ${cv.height} at ${(lab / 1e9).toFixed(2)} s · ` + frameSource('hdmi', (STATUS.stand_ins || []).includes('S-SCENE'));
+        const used = STATUS.stand_ins || [];
+        $('hdmi-caption').textContent = `${cv.width} x ${cv.height} at ${(lab / 1e9).toFixed(2)} s · ` + frameSource('hdmi', used.includes('S-SCENE'), used.includes('S-SATMAP'));
       }
     } catch (e) { why = e.message; }
     HDMI.busy = false;

@@ -76,7 +76,7 @@ function screenshot({ file, output = 'display', card } = {}) {
     if (im.error) throw new Error(`${rec.path}: ${im.error}`);
     const png = pngRgba(im.w, im.h, im.rgba);
     if (file) { try { fs.writeFileSync(target, png); } catch (e) { throw new Error(`${target}: cannot write it (${e.code ?? e.message})`); } }
-    return { ...kept, card: rec.path, bytes: rec.size, picture: [im.width, im.height], size: [im.w, im.h], source: 'the JPEG on the card, decoded by refs/jpeg.mjs', png: Buffer.from(png).toString('base64') };
+    return { ...kept, card: rec.path, bytes: rec.size, picture: [im.width, im.height], size: [im.w, im.h], source: `the JPEG on the card, decoded by refs/jpeg.mjs${rec.source ? `. ${rec.source}` : ''}`, png: Buffer.from(png).toString('base64') };
   }
   const rec = token(`shot:${output === 'hdmi' ? 'hdmi:' : ''}${target}`);
   // stale: an older frame, the display's composite was refused (openSession's frameErrors)

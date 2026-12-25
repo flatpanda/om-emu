@@ -1755,6 +1755,20 @@ if (take("the adjust and Bluetooth rows in a play session")) {
   ma.bad.forEach((x) => console.log('  ', x));
   bad += ma.bad.length;
 }
+// the display an adjust screen takes for itself: EVF Adjust on the EVF, Monitor Adjust on the monitor, and the way back
+// (test_evfadjust.mjs, docs/hle-gaps/4.9.md 4.9.11); E143 here, also under control camapp 1, E146, E147 and E148 each
+// in a process of its own
+if (take("the adjust screens' own display")) {
+  const { evfAdjust, ADJUST_BODIES } = await import('../test/test_evfadjust.mjs');
+  const othersRun = Promise.all(ADJUST_BODIES.map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_evfadjust.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  const ea = await evfAdjust(), others = await othersRun, failed = others.filter(([, rc]) => rc !== 0);
+  console.log(`the adjust screens' own display: E143 ${ea.checks - ea.bad.length}/${ea.checks}, ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines.at(-1).split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...ea.bad, ...failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += ea.bad.length + failed.length;
+}
 // Setup page 6's clock and Firmware Version rows (test_menupage6.mjs, docs/om1-menu-spec.md section 18): the
 // reference's format and counter rules, then E143 play sessions with the firmware's counter and after CLOCK: the drawn
 // clock cell and version text == refs/menuref.mjs, with its controls

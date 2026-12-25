@@ -1583,6 +1583,11 @@ if (take("CPU 1 natively on E146 and E147")) {
 // its own: the cores' entry marks, a CPU 1 print out of CPU 0's DBG_OUT and the system error report of cores 1 to 3
 // after dbg_init; the control: with no room the print does not come out
 if (take("the debug UART (the cores' marks, DBG_OUT, the error report)")) {
+  const { uartUnits } = await import('../test/test_uart.mjs');
+  const uu = uartUnits();
+  console.log(`the debug UART's registers: ${uu.checks - uu.bad.length}/${uu.checks}`);
+  uu.bad.forEach((x) => console.log('  ', x));
+  bad += uu.bad.length;
   const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_uart.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [m, run] of runs) {
     const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
@@ -2096,12 +2101,13 @@ if (take("USB device start (E143, E146, E147)")) {
     const r = await spawnPool(process.execPath, [new URL('../test/test_usbdev.mjs', import.meta.url).pathname, 'start', 'nohost'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r];
   }));
-  for (const run of [usbDevUnits, usbStartSession, usbNoHostSession, usbCableSession]) {
-    const r = await run();
-    console.log(`USB device start (E143) ${run.name}: ${r.checks - r.bad.length}/${r.checks}`);
+  const said = (name, r) => {
+    console.log(`USB device start (E143) ${name}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;
-  }
+  };
+  said('usbDevUnits', await usbDevUnits());
+  for (const run of [usbStartSession, usbNoHostSession, usbCableSession]) said(run.name, await run());
   for (const [m, r] of await othersRun) {
     console.log(`USB device start (${m}): ${r.status === 0 ? 'ok' : 'FAILED'}`);
     if (r.status !== 0) { console.log(r.stdout ?? '', r.stderr ?? ''); bad += 1; }
@@ -3839,11 +3845,15 @@ if (take("menu stops of the lab")) {
 // failure path (S-WIFIMNGR), and with the mutant no-wifimngr stay in the black-screen state; E143 here, the others each
 // in a process of its own (test_wifistuck.mjs, docs/hle-gaps/4.10.md 4.10.7)
 if (take("wireless rows without a radio")) {
-  const { wifiStuck, WIFI_BODIES } = await import('../test/test_wifistuck.mjs');
+  const { wifiUnits, wifiStuck, WIFI_BODIES } = await import('../test/test_wifistuck.mjs');
   const othersRun = Promise.all(WIFI_BODIES.map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_wifistuck.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
   }));
+  const wu = await wifiUnits();
+  console.log(`wireless rows without a radio, the stand-in's answers: ${wu.checks - wu.bad.length}/${wu.checks}`);
+  wu.bad.forEach((x) => console.log('  ', x));
+  bad += wu.bad.length;
   const ws = await wifiStuck(), others = await othersRun, failed = others.filter(([, rc]) => rc !== 0);
   console.log(`wireless rows without a radio: E143 ${ws.checks - ws.bad.length}/${ws.checks}, ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines.at(-1).split(': ').pop() : 'FAILED'}`).join(', ')}`);
   [...ws.bad, ...failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));

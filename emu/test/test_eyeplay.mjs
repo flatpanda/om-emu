@@ -8,6 +8,8 @@
 //                   application itself ends playback at the eye (its monitor position's rule): the shooting screen on
 //                   the EVF, and PLAY again there. Controls: sequence-reader-2 on E143, play-rpc-refused and play-unfinished on
 //                   the other bodies, app-return-unheld on those five
+//     touch off     MODE_TOUCH_PANEL_ONOFF 0: no gestures on the TFT after the eye and LV, those of the screen again at 1.
+//                   Control: touch-off-unread
 //     recording     REC (E143 and E146: at the dial's Movie), the eye twice, LV twice, REC, PLAY: the recording runs on,
 //                   and the GUI's recording screen and its gesture mask are those of REC with no switch. Control: a mask
 //                   that is not the screen's stops the switch
@@ -30,16 +32,19 @@ export async function eyeplayUnits() {
   const le = (v) => [v & 0xff, v >>> 8 & 0xff, v >>> 16 & 0xff, v >>> 24 & 0xff];
   const call = (at, to) => [0xdd, ...le(to - B - at), 0xff, 0x00, 0x00];
   const image = (...parts) => { const b = new Uint8Array(0x600).fill(0xcb); for (const [at, bytes] of parts) b.set(bytes, at); return b; };
+  // the set's opening: its test of the setting 425
+  const opening = [0x100, [0x3c, 0x20, 0x08, 0x00, 0x42, 0x08, 0x2c, 0xa9, 0x01, 0xdd, ...le(0x3f7), 0xb0, 0x14, 0x58, 0x08, 0xa0, 0x01, 0xc8, 0x05, 0xdf]];
   const getter = [0x400, [0xf8, 0x60, 0x0c, 0xfc, 0xdc, ...le(TABLE), 0x54, 0xf3, 0x80, 0xde, 0x00, 0x00]];
-  const early = [0x110, [0xfc, 0xa0, ...le(WORD), 0xb0, 0x00, 0xc9, 0x05, 0xdf, 0xf0, 0x20, ...call(0x11d, GET)]];
-  const skip = [0x110, [0xfc, 0xa0, ...le(WORD), 0xb0, 0x00, 0xc8, 0x25, ...call(0x11a, GET)]];
-  const want = J({ screen: WORD, table: TABLE });
-  ok(J(guiTouch(image(getter, early), SET, GET)) === want, 'the set that returns with no screen object');
-  ok(J(guiTouch(image(getter, skip), SET, GET)) === want, 'and the one that skips to its end (E118)');
-  ok(/0 calls of/.test(thrown(() => guiTouch(image(getter), SET, GET)) ?? ''), 'a set with no call of the getter is refused');
-  ok(/2 calls of/.test(thrown(() => guiTouch(image(getter, early, [0x140, [...early[1].slice(0, 13), ...call(0x14d, GET)]]), SET, GET)) ?? ''), 'and one with two');
+  const early = [0x120, [0xfc, 0xa0, ...le(WORD), 0xb0, 0x00, 0xc9, 0x05, 0xdf, 0xf0, 0x20, ...call(0x12d, GET)]];
+  const skip = [0x120, [0xfc, 0xa0, ...le(WORD), 0xb0, 0x00, 0xc8, 0x25, ...call(0x12a, GET)]];
+  const want = J({ screen: WORD, table: TABLE, setting: 425 });
+  ok(J(guiTouch(image(getter, opening, early), SET, GET)) === want, 'the set that returns with no screen object');
+  ok(J(guiTouch(image(getter, opening, skip), SET, GET)) === want, 'and the one that skips to its end (E118)');
+  ok(/0 calls of/.test(thrown(() => guiTouch(image(getter, opening), SET, GET)) ?? ''), 'a set with no call of the getter is refused');
+  ok(/2 calls of/.test(thrown(() => guiTouch(image(getter, opening, early, [0x140, [...early[1].slice(0, 13), ...call(0x14d, GET)]]), SET, GET)) ?? ''), 'and one with two');
   ok(/not the getter/.test(thrown(() => guiTouch(image(early), SET, GET)) ?? ''), 'and a getter of another form');
-  for (const m of EYEPLAY_BODIES.filter((x) => FACTS[x])) ok(Number.isInteger(FACTS[m].gui_touch?.screen) && Number.isInteger(FACTS[m].gui_touch?.table), `${m}: the fact gui_touch: ${J(FACTS[m].gui_touch)}`);
+  ok(/0 tests of a setting/.test(thrown(() => guiTouch(image(getter, early), SET, GET)) ?? ''), 'a set that tests no setting first is refused');
+  for (const m of EYEPLAY_BODIES.filter((x) => FACTS[x])) ok(Number.isInteger(FACTS[m].gui_touch?.screen) && Number.isInteger(FACTS[m].gui_touch?.table) && [425, 426].includes(FACTS[m].gui_touch.setting), `${m}: the fact gui_touch: ${J(FACTS[m].gui_touch)}`);
   return { checks, bad };
 }
 
@@ -155,6 +160,29 @@ async function recording(ok, MODEL, panels) {
   close(c);
 }
 
+// The touch panel off (MODE_TOUCH_PANEL_ONOFF 0): the GUI sets no gestures any more, so the mask stays through the menu and
+// is 0 after a switch to the EVF and back; and on again. Control: touch-off-unread, the check without the setting, stops at the first switch back
+async function touchOff(ok, MODEL) {
+  const { TP_MASK_WORD } = await import('../src/lab/play.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs'), { GUI_TOUCH_E143 } = await import('../src/fw/facts-const.mjs');
+  const id = (FACTS[MODEL]?.gui_touch ?? GUI_TOUCH_E143).setting;
+  for (const mutant of [undefined, 'touch-off-unread']) {
+    const o = await open({ debug_api: true, ...(mutant && { x_mutant: mutant }) }), at = [], mask = () => o.lab.sim.u32(TP_MASK_WORD) >>> 0;
+    const err = message(() => {
+      o.idle(1000); o.press('s1'); at.push(mask());
+      o.pl.run_input({ type: 'token', token: `SET:${id}=0` });
+      o.press('menu'); o.press('menu'); at.push(mask());
+      o.eye(1); o.eye(0); at.push(mask());
+      o.lv(); o.lv(); at.push(mask());
+      o.pl.run_input({ type: 'token', token: `SET:${id}=1` });
+      o.eye(1); o.eye(0); at.push(mask());
+    });
+    if (mutant) ok(/rebuilt with gesture mask 0x0, not the 0x/.test(err ?? ''), `${MODEL}, the mutant ${mutant} stops: ${err}`);
+    else ok(err === null && at[0] !== 0 && J(at.slice(1)) === J([at[0], 0, 0, at[0]]), `${MODEL}: the touch panel off, two switches each way, and on: masks ${J(at)} ${err ?? ''}`);
+    close(o);
+  }
+}
+
 export async function eyeplaySession() {
   const bad = [];
   let checks = 0;
@@ -168,6 +196,7 @@ export async function eyeplaySession() {
     ok(stop.test(m ?? ''), `${MODEL}, the mutant ${mutant}: the switch in playback stops: ${m}`);
     close(o);
   }
+  await touchOff(ok, MODEL);
   await recording(ok, MODEL, MODEL_INFO.panels);
   return { checks, bad };
 }

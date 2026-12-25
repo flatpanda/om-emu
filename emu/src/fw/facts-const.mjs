@@ -17,7 +17,7 @@ export const PALETTE_RESEND_E143 = 0x503E52C7, DISPLAY_SYNC_SEND_E143 = 0x503EC0
 export const RESEND_RETURN_E143 = 0x503EC117;
 // the GUI's gesture set for a screen and its getter of the screen's record (facts.mjs guiTouch)
 export const GUI_TOUCH_SET_E143 = 0x5126DCEC, GUI_SCREEN_RECORD_E143 = 0x5125F139;
-export const GUI_TOUCH_E143 = { screen: 0x60375B3C, table: 0x615AB914 };
+export const GUI_TOUCH_E143 = { screen: 0x60375B3C, table: 0x615AB914, setting: 425 };
 export const STATE_TABLE_E143 = 0x61596FB8, STATE_PARENTS_E143 = 12;
 export const MENU_STATE_NAMES = ['SS_MENU', 'ID_ST_MENU'];
 export const ICON_RETURN_E143 = 0x51257D3D, ICON_TABLE_E143 = 0x62B3E364, ICON_AUX_E143 = 0x60370AF8;

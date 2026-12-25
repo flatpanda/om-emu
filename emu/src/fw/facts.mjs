@@ -8742,11 +8742,13 @@ export function switchReaders(img, readers) {
 // The gestures of the GUI's screen up (fact 'gui_touch', src/lab/play.mjs tp_mask_check): the word that holds the GUI's
 // screen object and the table of the screens' records, read at the port's places of E143's gesture set for a screen
 // (GUI_TOUCH_SET_E143 0x5126dcec; docs/model-survey.md finding 115) and of the getter it calls (GUI_SCREEN_RECORD_E143
-// 0x5125f139). With the touch setting at 1 the set takes, on the TFT, the eight flags at the record's +12 of the screen
+// 0x5125f139). The set asks its touch setting first (`mov ID,d0; call; ...; cmp 1,d0; beq; ret`, E143 0x5126dcf2: 425;
+// 425 or 426, MODE_TOUCH_PANEL_ONOFF, D on 19) and returns unless it is 1. With it at 1 the set takes, on the TFT, the eight flags at the record's +12 of the screen
 // object's record, table[halfword at the object's +12], and gives them to HFW's mask builder (E143 0x50b76b93: flags 0
 // to 5 are the mask's 0x10, 0x80, 1, 0x20, 0x100 and 0x40, flag 7 0x1000, flag 6 none; the same on all 19 images). It
 // tests the object just before the getter's call: `mov (word),a0; cmp 0,a0; bne; ret` or, on E118, `beq` (D). Returns
-// {screen, table}; throws where the getter or the set is not of that form.
+// {screen, table, setting}; throws where the getter or the set is not of that form.
+const TOUCH_SETTING_FORM = [0x2c, null, null, 0xdd, null, null, null, null, null, null, 0x58, null, 0xa0, 0x01, 0xc8, 0x05, 0xdf];
 const SCREEN_GETTER_HEAD = [0xf8, 0x60, 0x0c, 0xfc, 0xdc], SCREEN_GETTER_TAIL = [0x54, 0xf3, 0x80, 0xde, 0x00, 0x00];
 const TOUCH_SET_SPAN = 0xC0;
 export function guiTouch(img, set, getter) {
@@ -8760,7 +8762,10 @@ export function guiTouch(img, set, getter) {
     }
   }
   if (words.length !== 1) throw new Error(`guiTouch: ${words.length} calls of ${h8(getter)} with the screen object in ${h8(set)}, want one`);
-  return { screen: words[0], table: u32(img, g + 5) };
+  const at = [];
+  for (let p = from; p < from + 0x10; p += insnLength(img[p], img[p + 1])) if (bytesAt(img, p, TOUCH_SETTING_FORM)) at.push(p);
+  if (at.length !== 1) throw new Error(`guiTouch: ${at.length} tests of a setting at the start of ${h8(set)}, want one`);
+  return { screen: words[0], table: u32(img, g + 5), setting: img[at[0] + 1] | img[at[0] + 2] << 8 };
 }
 
 // The application's two tests that read module 9 a second time after `cmp 2,d0; beq` (`mov 9,d0; call MODULE_STATE_GET;
@@ -9929,7 +9934,7 @@ export function shootHistogram(img) {
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's
 // placement; null: not placed). Returns {app: {module9_readers, module9_switch, module9_outline, module9_pair}},
-// {connect_state: {at}}, {gui_touch: {screen, table}} (guiTouch, none where a place is missing), {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop, start, replies, resend}},
+// {connect_state: {at}}, {gui_touch: {screen, table, setting}} (guiTouch, none where a place is missing), {state_log: {regs}}, {gui_states: {parents}}, {dispq: {sends, loop, start, replies, resend}},
 // {play: {wrappers, still, index}}, {text: {lang_setting}}, {ae: {init, regions, table, rows (the row form's only)}}, {frame_period: {tft,
 // evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {nvram: {write_op,
 // post, cflush_return, mirrors, b, replace_info, restore_saves, damage_check}}, {hw_timer: {ptr} or {table}}, {crt:

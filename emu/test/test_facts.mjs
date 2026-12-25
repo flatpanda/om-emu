@@ -1640,8 +1640,10 @@ const STATE_LOG_FOUND = { E143: ['a0', 'a1'], E139: ['d1', 'a0'], E122: ['d1', '
 const CONNECT_AT_FOUND = { E143: 16, E118: 12, E122: 12, E120: 12, E142: 16, E129: 20 };
 // the GUI's screen object and its table of screen records (gui_touch; src/fw/facts.mjs guiTouch; D: E143's gesture set
 // 0x5126dcec loads the object at 0x5126dd4a and its getter 0x5125f139 holds the table; E144 0x50f32385 and 0x50f25476;
-// E118, whose set has the other form, 0x50ce58a8 and 0x50cdacc2)
-const GUI_TOUCH_FOUND = { E143: { screen: 0x60375B3C, table: 0x615AB914 }, E144: { screen: 0x61E5FB28, table: 0x61324048 }, E118: { screen: 0x615F7D68, table: 0x60FB4280 } };
+// E118, whose set has the other form, 0x50ce58a8 and 0x50cdacc2); setting: the touch setting the set asks first, E143
+// `mov 425,d0` at 0x5126dcf2, E144 425 at 0x50f3232d, E118 426 at 0x50ce5853
+const GUI_TOUCH_FOUND = { E143: { screen: 0x60375B3C, table: 0x615AB914, setting: 425 }, E144: { screen: 0x61E5FB28, table: 0x61324048, setting: 425 },
+  E118: { screen: 0x615F7D68, table: 0x60FB4280, setting: 426 } };
 const SWITCH_READERS_FOUND = { E143: [], E146: [], E148: [], E144: [0x5083CB8F, 0x5083CF7C], E139: [0x507F849C, 0x507F8876],
   E134: [0x5081CC06, 0x5081CFFF], E125: [0x5079509A, 0x50795461], E137: [0x507AB606, 0x507AB9AC], E140: [0x507516BD, 0x50751A63],
   E130: [0x506F39BD, 0x506F3D63], E118: [0x506AD8ED, 0x506ADC1B], E122: [0x5069C251, 0x5069C57F], E120: [0x5065A751, 0x5065AA7F] };

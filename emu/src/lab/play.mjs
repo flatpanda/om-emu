@@ -4398,6 +4398,9 @@ export class PlaySession extends N.NavSession {
     if (off) return null;                                          // no display: no screen is built
     const mask = this.lab.sim.u32(TP_MASK_WORD) >>> 0, log = watch.log, up = this.screen_mask();
     const writes = log.map(([v, t]) => [h8(v), h8(t)]);
+    // the touch panel switched off (MODE_TOUCH_PANEL_ONOFF not 1): the GUI's set returns at once and nothing writes the mask,
+    // which the driver's start left 0 (D: E143 0x5126dcf2; X)
+    if (mask === 0 && log.length === 0 && this.get(GUI_TOUCH.setting) !== 1 && this.opts.mutant !== 'touch-off-unread') return { screen: up?.screen ?? null, mask: h8(mask), writes, touch_setting: 0 };
     if (up !== null && mask === up.mask) return up.screen === SCREEN_LIVE_VIEW ? null : { screen: up.screen, mask: h8(mask), writes };
     const g = up === null ? -1 : log.map(([v]) => v).lastIndexOf(up.mask), after = g < 0 ? [] : log.slice(g + 1);
     if (mask === TP_MASK_START && after.length && after.every(([v, t]) => v === TP_MASK_START && t !== log[g][1])) return { mask: h8(mask), writes };
@@ -4549,7 +4552,7 @@ export class PlaySession extends N.NavSession {
     // H-CHAINREST out here as in the lab's own;
     // monpins-selfie, lvstate-default and lvstate-prop-only are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's,
     // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry; hist-unfollowed hist_message's)
-    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed', 'sequence-reader-2', 'output-unfollowed'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed', 'sequence-reader-2', 'output-unfollowed', 'touch-off-unread'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;

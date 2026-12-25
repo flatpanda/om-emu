@@ -9,9 +9,8 @@
 //   owner   the task of the round of 2026-12-24, or the document's section, that owns it
 //   text    a part of the message's signature that names the stop (its addresses are the body's). An event storm's names no
 //           place: such a row holds for a finding whose tokens end in its script alone (host/walk.mjs knownRow)
-const row = (model, kind, script, owner, text) => ({ model, kind, owner, text,
+//   none at present; a row is
+//   row('E145', 'stop', 'play down', 'who owns it', 'S-PLAYSEQ: a part of the message')
+export const row = (model, kind, script, owner, text) => ({ model, kind, owner, text,
   script: script.split(' ').flatMap((x) => { const [t, n = 1] = x.split('*'); return Array(Number(n)).fill(t); }) });
-export const STOPS = [
-  // the TG-7
-  row('E145', 'stop', 'play down', 'nobody yet: DOWN in playback with no picture', 'S-PLAYSEQ: getSelectPicNumber before the response block exists'),
-];
+export const STOPS = [];

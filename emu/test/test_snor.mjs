@@ -172,6 +172,9 @@ export async function loaderSession() {
     ok(ran.join() === tables.slice(0, 3).flat().join() && after && new Set(ran).size === ran.length, `${MODEL}: CPU 0 ran ${ran.length} constructors of ${tables.slice(0, 3).flat().length}, each after its section's load ${after}`);
     ok(ses.cpu1.seg8.map(Number).join() === tables[3].join(), `${MODEL}: CPU 1 ran ${ses.cpu1.seg8}`);
     ok(L.tail !== null && L.tail > loads.at(-1).t1_ns && L.t[0] < loads[0].t0_ns, `${MODEL}: the task's end at ${L.tail}`);
+    // after it the task prints on the debug UART itself: core 2's mark at its entry, then its one line
+    const said = lab.sim.m.devices.uart.lines.filter(([core]) => core === 2).map(([, text]) => text);
+    ok(said.length === 2 && said[0] === '2' && /^\w+\n$/.test(said[1]), `${MODEL}: core 2's prints ${JSON.stringify(said)}`);
     const used = s.player.stand_ins_in_use();
     ok(LOADER_STAND_INS.every((x) => used.includes(x)) && !REPLACED.some((x) => used.includes(x)), `${MODEL}: the stand-ins ${used.filter((x) => REPLACED.includes(x) || LOADER_STAND_INS.includes(x))}`);
     native = menu(s);

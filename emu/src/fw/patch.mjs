@@ -52,8 +52,7 @@
 // src/fw/resprefix.mjs, MODEL_INFO.res_len), no two patches of a block overlap (across files too), and every old
 // matches the stock block's bytes there. The caller verifies the stock blocks first (their MODELS digests); the result
 // carries a summary for the player's status and the logs: the files, the count, the bytes changed, and per patched
-// block its sha256 after the patches; and the main block's changed bytes as ranges (the lab's patch rules, src/lab/
-// patchaudit.mjs). mainPatches makes the patches of a whole patched main code block (--main FILE): its runs of bytes
+// block its sha256 after the patches; and the main block's changed bytes as ranges. mainPatches makes the patches of a whole patched main code block (--main FILE): its runs of bytes
 // that differ from the stock block's; mainFilePatches takes that block from a .BIN container too, with the runs of its
 // resource block's prefix that differ from the stock one's.
 // Worker-safe: no node API; the hash comes in as an argument.
@@ -281,9 +280,9 @@ const name = (p) => `${p.source} ${p.unit ?? 'patch'} ${p.n}${p.label ? ` (${p.l
 // the main block then left stock), summary: {files, applied, bytes, blocks: [{block, name, patches, ranges (its count
 // of changed runs), sha256, stock_sha256}], mods? ([{file, id, edits}]), not_applied? (a digest-anchored file's
 // content the lab does not apply, and a patch's own not_applied list, which every patch of a source shares: [{file,
-// field, why}])}, changed: the main block's (or its image's: the offsets are the same, decoding in place) changed
-// bytes as sorted [offset, length] ranges, ranges: {main, resource, image} each block's so}, or throws PatchRefused for
-// the first patch that fails a rule (a block absent from blocks takes no patch); nothing the caller gave is changed.
+// field, why}])}, changed: the main block's (or its image's) changed bytes as sorted [offset, length] ranges, in the
+// block as stored (the lab's env.patchRanges are run-time offsets: src/fw/expand.mjs overlayImage), ranges: {main,
+// resource, image} each block's so}, or throws PatchRefused for the first patch that fails a rule (a block absent from blocks takes no patch); nothing the caller gave is changed.
 // Patches to the main block as stored and to its image do not mix (a change to a container's packed bytes and one to
 // the bytes it decodes to are not comparable).
 export function applyPatches(blocks, patches, { layout, createHash, expand = null, files = [...new Set(patches.map((p) => p.source))] }) {

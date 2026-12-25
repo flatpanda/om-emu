@@ -1,7 +1,7 @@
 // The node side of a check: repository paths, the firmware image and resource block, sha256, the lab env the
 // harness modules take (as bin/run.mjs builds it, without tracing: no session, so no Stats or harness digest), and the
 // process conventions of a check (an exit with a message, a usage error, an uncaught error).
-import { expandImage, expandBlobs } from '../../src/fw/expand.mjs';
+import { expandImage, expandBlobs, overlayImage } from '../../src/fw/expand.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -67,15 +67,14 @@ export function readMainFile(file, { resource = true } = {}) {
 // MODELS digest, then the patches applied to copies (src/fw/patch.mjs applyPatches, which refuses a patch whose old
 // bytes are not the stock block's, or that overlaps another). {raw (the patched main code block as unpacked; null when
 // the patches were to its run-time image, a mods.json pack's: there is no such block without packing its containers
-// again), rom (its run-time image, src/fw/expand.mjs), resBlock, summary, changed (the main block's changed bytes, the
-// lab's env.patchRanges)}. Nothing is cached: loadImage and loadBlock stay the stock blocks'. resource: false for a tool that
+// again), rom (its run-time image, src/fw/expand.mjs), resBlock, summary, changed (the bytes in which rom differs from
+// the stock run-time image, the lab's env.patchRanges: overlayImage)}. Nothing is cached: loadImage and loadBlock stay the stock blocks'. resource: false for a tool that
 // loads the main code block alone (bin/debug.mjs): the resource block is not read and a patch to it is refused ('the
 // resource block is not loaded here'), not counted as applied.
 export function patchedFirmware(patches, { resource = true } = {}) {
   const blocks = { main: checkImage(readBytes(ORIGINAL)), ...(resource ? { resource: loadBlock() } : {}) };
   const r = applyPatches(blocks, patches, { layout: patchLayout(MODEL_INFO), createHash, expand: expandBlobs });
-  const image = r.blocks.image ?? null;
-  return { raw: image ? null : r.blocks.main, rom: expandImage(image ?? r.blocks.main, { expanded: !!image }), resBlock: r.blocks.resource, summary: r.summary, changed: r.changed };
+  return { raw: r.blocks.image ? null : r.blocks.main, ...overlayImage(loadImage(), r.blocks), resBlock: r.blocks.resource, summary: r.summary };
 }
 // The overlay a tool's --patch FILE... or --main FILE gives (the two exclude each other: the caller refuses both), as
 // patches, or null for neither. resource: as readMainFile's.

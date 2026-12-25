@@ -410,8 +410,9 @@ export async function strictUnits() {
       `pageItem: the form that only clears: its two stores into item 4 allowed, another item and another instruction reported: ${JSON.stringify(G0.doc())}`);
     // the span's end: a preload row's destination inside the file, and a patch's bytes past it
     const cut = (changed) => strictRanges({ base: B, end: B + SIZE, preload: [[0x8000, 0x100, B + 0x30000], [0x9000, 0x100, 0x61000000]], changed }).stores.map((x) => [x.lo - B, x.hi - B]);
-    ok(JSON.stringify(cut(null)) === JSON.stringify([[0, 0x30000]]) && JSON.stringify(cut([[0x100, 4], [0x2fffe, 4], [0x38000, 8]])) === JSON.stringify([[0, 0x30000], [0x30000, 0x30002], [0x38000, 0x38008]]),
-      `strictRanges: the image ends at a preload row's destination inside it, a patch's bytes past it kept: ${JSON.stringify(cut([[0x100, 4], [0x2fffe, 4], [0x38000, 8]]))}`);
+    ok(JSON.stringify(cut(null)) === JSON.stringify([[0, 0x30000]]) && JSON.stringify(cut([[0x100, 4], [0x2fffe, 4], [0x38000, 8]])) === JSON.stringify([[0, 0x30000], [0x38000, 0x38008]]) &&
+      JSON.stringify(cut([[0x300f0, 0x20]])) === JSON.stringify([[0, 0x30000], [0x30100, 0x30110]]),
+      `strictRanges: the image ends at a preload row's destination inside it, a patch's bytes past it kept but for the row's copy (its .data: the firmware writes it): ${JSON.stringify(cut([[0x100, 4], [0x2fffe, 4], [0x38000, 8]]))}`);
   } finally { mem.ctx.pc = pc0; mem.ctx.insns = ins0; mem.ctx.mdr = mdr0; }
   // strictOn
   ok(strictOn('on', {}) && !strictOn('off', { OM_STRICT: '1' }) && strictOn(undefined, { OM_STRICT: '1' }) && strictOn(undefined, { OM_STRICT: 'on' }) && !strictOn(undefined, {}) && !strictOn(undefined, { OM_STRICT: '0' }),

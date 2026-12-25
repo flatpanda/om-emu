@@ -85,7 +85,8 @@ export function strictCache(opt, environ = {}) {
 // `.data`, goes to 0x61150fe0 on E118 and E120 and to 0x61170fe0 on E122 (the word loop at 0x50000126, 0x5000010b, D),
 // inside the 0xFF padding that fills the file from its last loaded byte (0x6113f800, 0x6115f200) to 0x61480fe0 (X, a
 // scan of the three blocks), and .bss follows it, written from the boot's first instructions on (E118 0x6120a540.., X).
-// A patch's bytes past that point (changed, the overlay's [offset, length]) stay in the span
+// A patch's bytes past that point (changed, the overlay's [offset, length]) stay in the span, but for the copies of the
+// preload rows: a patched .data byte is a variable there, which the firmware writes
 export function strictRanges({ base, end, preload = [], loads = null, changed = null }) {
   const reads = preload.map(([file, len, dst]) => ({ lo: base + file, hi: base + file + len, cls: 'init-read', dst }));
   for (const g of [...(loads?.gaps ?? []), ...(loads?.unshown ?? [])]) {
@@ -94,7 +95,9 @@ export function strictRanges({ base, end, preload = [], loads = null, changed = 
   reads.sort((a, b) => (a.cls === b.cls ? a.lo - b.lo : a.cls === 'init-read' ? -1 : 1));   // a copy's source lies in a gap (E142's in section 1's): init-read names it
   const ram = Math.min(end, ...preload.map(([, , dst]) => dst).filter((dst) => dst > base));
   const stores = [{ lo: base >>> 0, hi: ram >>> 0 }];
-  for (const [off, len] of changed ?? []) if (base + off + len > ram && base + off < end) stores.push({ lo: Math.max(ram, base + off), hi: Math.min(end, base + off + len) });
+  let past = (changed ?? []).map(([off, len]) => [Math.max(ram, base + off), Math.min(end, base + off + len)]);
+  for (const [, len, dst] of preload) past = past.flatMap(([lo, hi]) => [[lo, Math.min(hi, dst)], [Math.max(lo, dst + len), hi]]);
+  for (const [lo, hi] of past) if (lo < hi) stores.push({ lo, hi });
   return { stores, reads, gaps: loads ? [...loads.gaps, ...(loads.unshown ?? [])] : [] };
 }
 

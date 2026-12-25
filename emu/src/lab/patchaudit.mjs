@@ -1,5 +1,5 @@
-// A patch overlay in the lab (env.patchRanges: the bytes of the main code block a patch overlay changed, sorted
-// [offset, length] ranges, src/fw/patch.mjs applyPatches' changed). Ports, facts and the lab's hooks were written
+// A patch overlay in the lab (env.patchRanges: the bytes of the run-time image a patch overlay changed, sorted
+// [offset, length] ranges, src/fw/expand.mjs overlayImage's changed). Ports, facts and the lab's hooks were written
 // against the stock block, so the lab checks where they meet the patched bytes. "On patched bytes" is said of an
 // address whose instruction (its length from the opcode, src/core/cpu.mjs insnLength; an opcode a patch changed is
 // itself a changed byte) overlaps a changed byte, for a code address (a hook's pc, a task's entry, an address in the
@@ -182,19 +182,21 @@ export function startSecReady(fw, stock) {
   return { static: secOrder(fw.rom, stock, w.layout, fw.changed) };
 }
 
-// The pieces of the changed ranges (changed: sorted [offset, length] of the main block) that lie in the gaps of loads
+// The pieces of the changed ranges (changed: sorted [offset, length] of the run-time image) that lie in the gaps of loads
 // or in its unshown ranges (src/lab/sim.mjs loadedRanges' result; null, the loaded-ranges mode off: null, nothing
 // checked), base the block's run-time address: [{at, len, n, end, word}] for a gap's piece, its run-time address and
 // length, its section, that section's loaded end and the end word that holds it; [{at, len, unshown, lo, hi, copy}]
 // for a piece not shown loaded, unshown the range's kind (bootLoads: 'head', 'stored'), lo and hi the range, copy the
 // site of the head copy whose end bounds it (or null). Gaps' pieces first, each class in address order. A changed byte
-// the reset head copies to RAM elsewhere (loads.out: the flash-copy family's .data) is loaded, at the copy's address,
-// and is left out.
+// the reset head copies to RAM elsewhere (loads.out: the flash-copy family's .data) is loaded, at the copy's address:
+// both the source and the copy are left out.
 export function unloadedRuns(changed, loads, base = IMAGE_BASE) {
   if (!loads) return null;
   const out = [], not = [];
   let pieces = changed.map(([off, len]) => [(base >>> 0) + off, (base >>> 0) + off + len]);
-  for (const c of loads.out ?? []) pieces = pieces.flatMap(([lo, hi]) => [[lo, Math.min(hi, c.lo)], [Math.max(lo, c.hi), hi]].filter(([a, b]) => a < b));
+  for (const c of loads.out ?? []) {
+    for (const [from, to] of [[c.lo, c.hi], [c.dst, c.dst + c.hi - c.lo]]) pieces = pieces.flatMap(([lo, hi]) => [[lo, Math.min(hi, from)], [Math.max(lo, to), hi]].filter(([a, b]) => a < b));
+  }
   for (const [lo, hi] of pieces) {
     for (const g of loads.gaps) {
       const a = Math.max(lo, g.lo), b = Math.min(hi, g.hi);

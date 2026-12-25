@@ -59,7 +59,7 @@
 // frames while a long input runs (the page answers the status, frame and audio long polls from what was pushed).
 import { labFirmware, labNand } from '../src/fw/labfw.mjs';
 import { extractSource, decodeExtract } from '../src/fw/nand.mjs';
-import { expandImage, expandBlobs } from '../src/fw/expand.mjs';
+import { expandImage, expandBlobs, overlayImage } from '../src/fw/expand.mjs';
 import { MODEL, MODEL_INFO, IMAGE_BASE, A } from '../src/fw/model.mjs';
 import { createHash } from '../src/util/sha256.mjs';
 import { PatchRefused, readPatchText, applyPatches, patchLayout } from '../src/fw/patch.mjs';
@@ -173,11 +173,8 @@ async function boot(msg) {
       const p = msg.args.patch;      // a file the page could not read is refused, as checks/lib/env.mjs readPatchFiles does
       if (typeof p.text !== 'string') throw new PatchRefused(`${p.name}: cannot read it (${p.error ?? 'no text'})`);
       const r = applyPatches({ main: fw.rom, resource: fw.res }, readPatchText(p.text, p.name), { layout: patchLayout(MODEL_INFO), createHash, expand: expandBlobs });
-      fw.rom = r.blocks.image ?? r.blocks.main; fw.res = r.blocks.resource; patch = r.summary; patchRanges = r.changed;
-    }
-    // The cache holds the verified original block; the player and its tables need the runtime image (a patch to the
-    // run-time image, a mods.json pack's, gave it already: only the preload rows are left).
-    fw.rom = expandImage(fw.rom, { expanded: !!patch?.blocks.some((b) => b.block === 'image') });
+      ({ rom: fw.rom, changed: patchRanges } = overlayImage(expandImage(fw.rom), r.blocks)); fw.res = r.blocks.resource; patch = r.summary;
+    } else fw.rom = expandImage(fw.rom);     // the cache holds the verified original block; the player and its tables need the runtime image
     a = playerArgs(msg.args);
     // the options the lab takes in its env (the page's lens=stand-in, lens_model=, kept settings unless nvram=0, and
     // card_size=GiB): the lens stood in by S-LENS in place of the native lens, the default (src/lab/play.mjs

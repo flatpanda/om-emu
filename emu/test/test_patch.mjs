@@ -39,8 +39,11 @@
 //                 pass-through observer (obs-setting-value at a settings read's return) on patched bytes does not
 //                 stop it: the instruction there moved to the tail behind a jmp, nav.mjs runs the stock run's steps
 //                 (the controls: the jmp alone stops at the tail, a byte of SETTINGS_READ's hooked entry stops it)
+//   overlayUnits  (firmware-free, part of patchUnits) the changed bytes as run-time offsets (src/fw/expand.mjs
+//                 overlayImage) on a made-up block with an olycompress container and a preload row
+//   overlayFiles  (OM_EMU_MODEL=E139 or E142; bin/test.mjs runs both) the same on the body's blocks: see its head below
 //   patchModelSession  (another body, OM_EMU_MODEL; bin/test.mjs runs E147) see its head below
-//   node emu/test/test_patch.mjs [--session] [--session-model]
+//   node emu/test/test_patch.mjs [--session] [--session-model] [--overlay]
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -55,6 +58,7 @@ import { IMAGE_BASE, MODEL, placeOf, seenAddresses } from '../src/fw/model.mjs';
 import { SECTIONS_E143 } from '../src/fw/facts-const.mjs';
 import { KEPT } from '../src/fw/ports.mjs';
 import { nvramChoice } from '../host/nvram.mjs';
+import { expandImage, expandBlobs, overlayImage } from '../src/fw/expand.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const REPO = path.dirname(EMU);
@@ -83,6 +87,7 @@ export function patchUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  overlayUnits(ok);
   const refuses = (fn, re, what) => { const m = refusal(fn); ok(m !== null && re.test(m), `${what}: ${m ?? 'taken'}`); };
   // a synthetic body: a main block of 256 bytes, the resource block right after it (offset 256 + 64 = 0x140), 128
   // bytes of which the lab reads (res_len) out of 192
@@ -354,6 +359,79 @@ export function patchUnits() {
     `the default file keyed by the build: ${nb.file} | ${nb.line}`);
   const ne = nvramChoice({ arg: '/tmp/x.json', env: null, model: 'E147', build: 'ab'.repeat(32) });
   ok(ne.file === '/tmp/x.json' && !/patched/.test(ne.line), 'an explicit --nvram FILE is used as given');
+  return { checks, bad };
+}
+
+// The changed bytes the lab's patch rules read are offsets in the run-time image, not in the block as stored: a block of
+// 0x800 bytes with an olycompress container at 0x100 (256 bytes decoded) and a preload row (0x400 to 0x900, 64 bytes)
+function overlayUnits(ok) {
+  const base = 0x60000000, SPAN = 0x100, FROM = 0x400, TO = 0x900, o = { base, preload: [[FROM, 0x40, base + TO]] };
+  // an LZ4 sequence: literals, then a match of len bytes at offset back (none: the last one)
+  const seq = (lits, back = 0, len = 0) => {
+    const ext = (n) => (n < 15 ? [] : [...new Array(Math.floor((n - 15) / 255)).fill(255), (n - 15) % 255]), m = back ? len - 4 : 0;
+    return [Math.min(15, lits.length) << 4 | Math.min(15, m), ...ext(lits.length), ...lits, ...(back ? [back, 0, ...ext(m)] : [])];
+  };
+  const head = Array.from({ length: 16 }, (_, i) => 0x40 + i), end = Array.from({ length: 40 }, (_, i) => 0x80 + i);
+  const one = (h) => [...seq(h, 1, 200), ...seq(end)], two = (h) => [...seq(h, 1, 80), ...seq([], 1, 120), ...seq(end)];     // one text packed in two ways
+  const block = (packed) => {
+    const b = Uint8Array.from({ length: 0x800 }, (_, i) => (i * 7) & 0xff);
+    b.fill(0xff, SPAN, SPAN + 0x100);
+    b.set(Buffer.from('olycompress     '), SPAN); b.set([packed.length, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], SPAN + 16);
+    b.set(packed, SPAN + 32);
+    return b;
+  };
+  const stock = block(one(head)), stockImage = expandImage(stock, o), layout = { main: { key: 'main', name: 'made up', off: 0, len: 0x800, base }, resource: { key: 'resource', name: 'none', off: 0x840, len: 0 } };
+  const over = (patches) => { const r = applyPatches({ main: stock }, patches, { layout, createHash, expand: expandBlobs }); return { ...overlayImage(stockImage, r.blocks, o), stored: r.changed }; };
+  const at = (offset, b) => ({ source: 't', n: 0, label: null, block: 'main', offset, old: stock.slice(offset, offset + b.length), new: Uint8Array.from(b) });
+  const s = JSON.stringify;
+  // one literal of the container: the byte it decodes to, not the packed one (the control: the stored offset)
+  const LIT = SPAN + 32 + 1 + 1 + 3, lit = over([at(LIT, [0xcb])]);
+  ok(stock[LIT] === head[3] && s(lit.changed) === s([[SPAN + 3, 1]]) && s(lit.stored) === s([[LIT, 1]]) && lit.rom[SPAN + 3] === 0xcb && lit.rom[LIT] === stockImage[LIT],
+    `a stored byte inside a container: changed ${s(lit.changed)}, stored ${s(lit.stored)}`);
+  const pr = new PatchRanges(lit.changed, lit.rom, base), stops = (pc) => { try { pr.refuseHook(pc, 'h'); return false; } catch (e) { if (e instanceof PatchHooked) return true; throw e; } };
+  ok(stops(base + SPAN + 3) && !stops(base + LIT), 'the hook rule stops at the decoded byte and not at the stock one that lies at the stored offset');
+  // the container packed anew: many stored bytes differ, the image in none, or in the one the change decodes to
+  const whole = (b) => mainPatches(stock, b, 'repacked'), same = over(whole(block(two(head)))), new1 = over(whole(block(two(head.with(5, 0xcb)))));
+  ok(same.changed.length === 0 && same.stored.length > 1 && s(new1.changed) === s([[SPAN + 5, 1]]), `a container packed in another way: changed ${s(same.changed)} and ${s(new1.changed)}, stored ${same.stored.length} ranges`);
+  // initial data the reset head copies out: at the source and at the copy, where the ported addresses name it
+  const data = over([at(FROM + 4, [1, 2])]), ports = { [base + TO + 5]: [0x60360c64], [base + TO + 6]: [0x60360c65] };
+  const audit = (ranges) => auditTables(new PatchRanges(ranges, data.rom, base), { hooks: [], ports, facts: [], len: data.rom.length }).ported.map((p) => p.at);
+  ok(s(data.changed) === s([[FROM + 4, 2], [TO + 4, 2]]) && s(audit(data.changed)) === s([hx8(base + TO + 5)]) && audit(data.stored).length === 0,
+    `a preload row's source: changed ${s(data.changed)}, the audit lists its copy ${audit(data.changed)} (by the stored ranges: ${audit(data.stored)})`);
+  // the copy lies in a gap: loaded there, as its source is
+  const gap = { gaps: [{ lo: base + FROM, hi: base + 0x1000, n: 1, end: base + FROM, word: base }], out: [{ at: 0, lo: base + FROM, hi: base + FROM + 0x40, dst: base + TO }] };
+  ok(s(unloadedRuns(data.changed, gap, base)) === '[]' && unloadedRuns([[TO + 0x3f, 2]], gap, base)[0]?.at === hx8(base + TO + 0x40), 'unloadedRuns: a copy out of the block is loaded, the byte after it not');
+  // a patch to the run-time image (a mods.json pack's) in the same data; and a block with neither: the patches' ranges
+  const img = over([{ source: 't', n: 0, label: null, block: 0, image: true, address: base + FROM + 4, offset: null, old: null, new: Uint8Array.of(1, 2) }]);
+  ok(s(img.changed) === s(data.changed) && s(img.stored) === s([[FROM + 4, 2]]), `an edit of the run-time image: changed ${s(img.changed)}`);
+  const plain = stock.slice(); plain[SPAN] = 0;
+  const pl = applyPatches({ main: plain }, [{ ...at(0x10, [0, 0, 1]) }, { ...at(0x700, [9]) }], { layout, createHash });
+  ok(s(overlayImage(plain, pl.blocks, { base, preload: [] }).changed) === s(pl.changed), 'a block without a container or a preload row: the patches\' own ranges');
+}
+
+// The same on the body's own blocks, through checks/lib/env.mjs patchedFirmware (no session): one bit of a stored byte,
+// the bytes of the run-time image that differ, and on E142 the audit's row. E139: 0x816172 is a literal of its first
+// container, run time 0x60853488 (the lab hook S-TRAACK's first instruction); 0xeb06c5 lies in the second, 0x6125ec52. E142:
+// 0x22130c is .data the reset head copies to 0x61fa906c, E143's 0x60360c64
+const OVERLAY = { E139: [[0x816172, [0x60853488]], [0xeb06c5, [0x6125ec52]]], E142: [[0x22130c, [0x6024132c, 0x61fa906c]]] };
+export async function overlayFiles() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { patchedFirmware, loadImage, ORIGINAL, readBytes } = await import('../checks/lib/env.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { PORTS } = await import('../src/fw/ports.mjs');
+  const main = readBytes(ORIGINAL), image = loadImage();
+  ok(OVERLAY[MODEL], `${MODEL}: no stored bytes to patch here (${Object.keys(OVERLAY)})`);
+  for (const [offset, want] of OVERLAY[MODEL] ?? []) {
+    const fw = patchedFirmware([{ source: 't', n: 0, label: null, block: 'main', offset, old: main.slice(offset, offset + 1), new: Uint8Array.of(main[offset] ^ 1) }], { resource: false });
+    const got = fw.changed.map(([off, len]) => [IMAGE_BASE + off, len]);
+    ok(JSON.stringify(got) === JSON.stringify(want.map((a) => [a, 1])) && want.every((a) => fw.rom[a - IMAGE_BASE] !== image[a - IMAGE_BASE]),
+      `${MODEL}: stored byte ${hx8(offset)} changed: the image's ${got.map(([a, n]) => `${hx8(a)}+${n}`)}, want ${want.map(hx8)}`);
+    if (MODEL !== 'E142') continue;
+    const to = PORTS.E142[0x60360c64], a = auditTables(new PatchRanges(fw.changed, fw.rom), { hooks: [], ports: { [to]: [0x60360c64] }, facts: [], len: fw.rom.length });
+    ok(to === 0x61fa906c && a.ported.length === 1, `E142: the audit lists the port of 0x60360c64 (${to}): ${JSON.stringify(a.ported)}`);
+  }
   return { checks, bad };
 }
 
@@ -669,6 +747,12 @@ else if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--session')) {
     const s = await patchSession();
     console.log(`patch overlay on E143 (debug.mjs, play.mjs, nav.mjs): ${s.checks - s.bad.length}/${s.checks}`);
+    s.bad.forEach((x) => console.log('  ', x));
+    fail += s.bad.length;
+  }
+  if (process.argv.includes('--overlay')) {
+    const s = await overlayFiles();
+    console.log(`the run-time bytes a patch changes on ${process.env.OM_EMU_MODEL ?? 'E143'}: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     fail += s.bad.length;
   }

@@ -1636,11 +1636,11 @@ if (take("Interval Shooting (the SCPU's alarm channels)")) {
 // patch overlays (src/fw/patch.mjs, src/lab/patchaudit.mjs): the rules on synthetic blocks, then --patch and --main on
 // E143 through bin/debug.mjs, bin/play.mjs and bin/nav.mjs with a tiny patch file the test writes, and an om3-patch-2
 // file the test writes and its block as --main on E147, in a process of its own (the model is fixed when the lab is
-// imported)
+// imported); on E139 and E142 the run-time bytes a change of a stored byte makes
 if (take("patch overlays")) {
   const { patchUnits, patchSession } = await import('../test/test_patch.mjs');
-  const othersRun = Promise.all(['E147'].map(async (m) => {
-    const r = await spawnPool(process.execPath, [new URL('../test/test_patch.mjs', import.meta.url).pathname, '--session-model'], { env: { ...process.env, OM_EMU_MODEL: m } });
+  const othersRun = Promise.all([['E147', '--session-model'], ['E139', '--overlay'], ['E142', '--overlay']].map(async ([m, part]) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_patch.mjs', import.meta.url).pathname, part], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
   const pu = patchUnits(), ps = await patchSession();

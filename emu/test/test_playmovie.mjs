@@ -224,9 +224,9 @@ export async function playMovieSession() {
     let stop = '';
     try { press('ok', ''); idle(1000); } catch (e) { stop = e.message; }
     const used = pl.stand_ins_in_use(), q = dev.vdec.refused;
-    ok(menu === MENU && flushes === 0 && dev.bus.nach_flushes > 0 && /core 1 fault 2 at 0x[0-9a-f]{8} address 0x99408004 \(the movie decoder is not modelled: unit 0, stage B's operation.*0x994000e4 with IRQ 305\)/.test(stop)
+    ok(menu === MENU && flushes === 0 && dev.bus.nach_flushes > 0 && /core 1 fault 2 at 0x[0-9a-f]{8} address 0x99408004 \(MEM, task 0x10[0-9a-f]{2}, .*\(the movie decoder is not modelled: unit 0, stage B's operation.*0x994000e4 with IRQ 305\)/s.test(stop)
       && q?.unit === 0 && q.value === 0x100 && used.includes('A-NACH-1') && used.includes('A-VDEC-1'),
-    `${MODEL}: OK, then OK on the menu: ${menu}, ${dev.bus.nach_flushes} flushes, ${JSON.stringify(q)}, the stop: ${stop.slice(0, 300) || s.status().gui_name}`);
+    `${MODEL}: OK, then OK on the menu: ${menu}, ${dev.bus.nach_flushes} flushes, ${JSON.stringify(q)}, the stop: ${stop.slice(0, 900) || s.status().gui_name}`);
   } catch (e) { t.bad.push(`${MODEL}: ${e.message.slice(-800)}`); }
   finally { try { x?.pl.close_session(); } catch { /* stopped */ } }
   return { checks: t.checks, bad: t.bad };

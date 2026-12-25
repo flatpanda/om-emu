@@ -38,6 +38,7 @@
 import { SdCard, SECTOR, cardImage, cardFromImage, cardSectors } from '../src/lab/sdcard.mjs';
 import { openCardFs, cardDevice, cardPut, cardFile, withCardFiles, fatStamp, shortName, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
 import { Storage } from '../src/lab/storage.mjs';
+import { FirmwareError } from '../src/lab/hle.mjs';
 import { FatVolume } from '../refs/fat.mjs';
 import { ExfatVolume } from '../refs/exfat.mjs';
 import { openVolume } from '../refs/volume.mjs';
@@ -47,6 +48,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+const ascii = (b, text) => Buffer.from(b.buffer, b.byteOffset, b.length).indexOf(text);
 const throwsLike = (fn, re) => { try { fn(); return false; } catch (e) { return re.test(e.message); } };
 const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => v === b[i]);
 const bytes = (n, k = 1) => Uint8Array.from({ length: n }, (_, i) => (i * 7 + k * 13 + (i >> 9)) & 255);
@@ -255,7 +257,14 @@ function headUnits(ok) {
   cardPut(card, [{ path: 'ALBM/ALBUM.BIN', bytes: Uint8Array.of(0x30, 0x30, 0x30, 0x31, 0, 0, 0) }]);
   ok(albums(card) === 0, 'an album file of no album');
   cardPut(card, [{ path: 'ALBM/ALBUM.BIN', bytes: Uint8Array.of(0x30, 0x30, 0x30, 0x31, 0, 3, 9) }]);
-  ok(albums(card) === 3 && albums(new SdCard(), card) === 3, `an album file of three albums, in either slot: ${albums(card)}`);
+  const three = `${albums(card)}, ${albums(new SdCard(), card)}`;
+  // the file's directory at a cluster outside the volume: an error of the session's by the card's name, no bug's
+  const part = [...card.data.keys()].find((lba) => ascii(card.data.get(lba), 'ALBM       ') >= 0), s = card.data.get(part), o = ascii(s, 'ALBM       '), keep = s.slice();
+  s[o + 21] = 0x0f;
+  const says = [[card], [new SdCard(), card]].map((c) => { try { return albums(...c); } catch (e) { return `${e instanceof FirmwareError} ${e.message}`; } });
+  s.set(keep);
+  ok(says.every((m, k) => new RegExp(`^true S-PLAYSEQ: the short-movie albums' file ALBM/ALBUM\\.BIN of the card in slot ${k + 1} cannot be read: FAT: `).test(m)), `a damaged ALBM directory: ${JSON.stringify(says)}`);
+  ok(three === '3, 3' && albums(card) === 3 && albums(new SdCard(), card) === 3, `an album file of three albums, in either slot: ${albums(card)}`);
 }
 
 export function cardfsUnits() {

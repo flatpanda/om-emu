@@ -114,7 +114,7 @@ import { FACTS } from '../fw/ports.mjs';
 import { RecFile, REC_NATIVE } from './rec.mjs';
 import { SlaveFile } from './sasicfile.mjs';
 import { pieces } from './movfile.mjs';
-import { openCardFs, cardDevice } from './cardfs.mjs';
+import { openCardFs, cardDevice, CardFsError } from './cardfs.mjs';
 import { ALBUM_FILE, ALBUM_COUNT_AT } from './playindex.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { valueAt, STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, CARD_PROTECT_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
@@ -622,12 +622,18 @@ export class Storage {
   }
   // The short-movie albums on the cards, which the album manager would answer (it does not run, S-ALBM): the count byte
   // of its file, read from each card's own sectors, 0 where a card has none (playindex.mjs ALBUM_FILE). Both slots'
-  // together: the manager answers for the slot played, and the one use of a count above 0 is to refuse the view
+  // together: the manager answers for the slot played, and the one use of a count above 0 is to refuse the view. A
+  // volume or a path to the file that does not hold together is an error by the card's name: what the manager answers
+  // there is not read
   albums() {
     let n = 0;
-    for (const card of [this.card, this.second?.card]) {
+    for (const [slot, card] of [this.card, this.second?.card].entries()) {
       if (!card?.present || !card.data.size) continue;
-      const f = openCardFs(cardDevice(card), { read: true }).head(ALBUM_FILE);
+      let f;
+      try { f = openCardFs(cardDevice(card), { read: true }).head(ALBUM_FILE); } catch (e) {
+        if (!(e instanceof CardFsError)) throw e;
+        throw new StorageError(`S-PLAYSEQ: the short-movie albums' file ${ALBUM_FILE} of the card in slot ${slot + 1} cannot be read: ${e.message}`);
+      }
       if (f && f.bytes.length > ALBUM_COUNT_AT) n += f.bytes[ALBUM_COUNT_AT];
     }
     return n;

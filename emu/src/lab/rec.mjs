@@ -338,9 +338,9 @@ import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './ra
 import { hex8 as h8 } from '../util/hex.mjs';
 import { insnLength } from '../core/cpu.mjs';
 import { decodeJpeg, jpegOfFrame } from './jpeg.mjs';
-import { gainFields, sumFields } from './multiexp.mjs';
+import { gainFields, sumFields, SATURATION_STEPS } from './multiexp.mjs';
 import { sceneRaw, rawPicture } from './rawscene.mjs';
-import { WB_ONE } from '../dev/imgraw.mjs';
+import { WB_ONE, RAW_MAX } from '../dev/imgraw.mjs';
 import { ART_MODE, artList, artModes } from './artbkt.mjs';
 
 class RecError extends FirmwareError {}
@@ -1012,8 +1012,9 @@ export class RecFile {
   // picture: REC_PREPRO does not run), the scene's frame [w, h, rows] in its Bayer buffer by them (rawscene.mjs,
   // A-RAWSCENE-1), and the fields the combine step reads which TAKE's fills left 0 (X): the sensor's black, the common one
   // (the four at +37912 on E143), the clip level by REC's own function (0x5054ee7a, which REC_PREPRO runs on
-  // each source of a Mode 4098 request, 0x5054f7fc..0x5054f838), and the corrected flag, as the frame
-  // has nothing for unit 11 to correct. Returns {id, wb: the sites' gains, black, white: in the frame's 12-bit pixels, address}
+  // each source of a Mode 4098 request, 0x5054f7fc..0x5054f838) over the sensor driver's saturation table (multiexp.mjs
+  // SUM_E143), which holds the full scale of 12 bits for the call where the driver has none, and the corrected flag, as the
+  // frame has nothing for unit 11 to correct. Returns {id, wb: the sites' gains, black, white: in the frame's 12-bit pixels, address}
   multi_raw(id, frame) {
     const lab = this.lab, sim = lab.sim, no = (why) => { throw new RecError(`S-RAWSCENE: the shot ${id}, a frame of a multiple exposure: ${why}: its Bayer frame is not made, and REC has nothing to add (docs/hle-gaps/4.3.md 4.3.89)`); };
     if (!this.started) this.bring_up();
@@ -1027,7 +1028,10 @@ export class RecFile {
     for (const n of ['S-RAWTHUMB', 'A-RAWTHUMB-1']) this.ran.add(n);
     const wb = this.wb_step(shot).gains.slice(0, 4), black = COMMON_BLACK / 4;
     sim.write(record + F.black, pack('<HHHH', COMMON_BLACK, COMMON_BLACK, COMMON_BLACK, COMMON_BLACK));
+    const none = sim.u32(F.saturation) === 0;                                          // A-RAWSCENE-1: no calibration, full scale
+    if (none) sim.write(F.saturation, pack('<I', lab.alloc(new Uint8Array(new Uint16Array(SATURATION_STEPS).fill(RAW_MAX).buffer), 4)));
     lab.call(F.level, { a0: record }, null, null, 2000000);
+    if (none) sim.write(F.saturation, new Uint8Array(4));
     const c = sim.read(record + F.clip, 2), white = c[0] | c[1] << 8;
     if (lab.kernel.errors.length !== e0 || white <= black || white > 4095) no(`its clip level by ${h8(F.level)} is ${white} (error logs: ${lab.kernel.errors.slice(e0).map(([x]) => h8(x)).join(' ') || 'none'})`);
     sim.write(record + F.corrected, Uint8Array.of(1));

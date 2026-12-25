@@ -182,6 +182,7 @@ export async function pairSession() {
       ok(flags().slice(1).every((f) => f === 0), `${tag}: the two frames' shots free after the combination: ${flags().map((f) => f.toString(16))}`);
       const [l] = lumas(x);
       ok(auto ? Math.abs(l - single) < 4 : l > single + 20, `${tag}: the file's mean luma ${l.toFixed(1)}, a single picture's ${single?.toFixed(1)}`);
+      ok(x.sums.length === 1 && x.sums[0].raws.every((r) => r.white === 4095), `${tag}: the frames' clip level by REC's function, the saturation table at full scale: ${x.sums[0]?.raws.map((r) => r.white)}`);
       ok(NAMES.every((n) => x.pl.stand_ins_in_use().includes(n)), `${tag}: ${NAMES.join(', ')} in use`);
       const gain = auto ? GAIN_ONE / 2 : GAIN_ONE, S = x.sums[0], { runs, wb, stats } = S.run;
       ok(x.sums.length === 1 && runs.map((r) => r.kind).join() === '1,1,11' && runs[2].gain.join() === `${gain * 8},${gain * 8}` && runs[2].black.join() === '1024,1024' && runs[2].add === 1024 && stats >= 1,

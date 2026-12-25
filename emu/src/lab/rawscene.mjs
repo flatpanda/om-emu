@@ -6,7 +6,9 @@
 // steps turned round. In a frame of S-RAWFRAME's geometry and packing (rawframe.mjs, A-RAWFRAME-1):
 //   A-RAWSCENE-1 (I)
 //     the light   the renderer's R, G and B through its transfer curve (a gamma of 1/2.2) to linear light; a pixel's
-//                 value is the black level + light x (white - black), the white REC's clip level of the shot's record
+//                 value is the black level + light x (white - black), the white REC's clip level of the shot's record,
+//                 4095 here: the full scale of 12 bits at every sensitivity stands for the camera's calibrated
+//                 saturation levels, which the lab does not have (rec.mjs multi_raw)
 //     the colour  the site's value divided by the record's gain for it over 128, which REC's own white-balance step
 //                 computed for the shot (H-RECWB; X: 264, 128, 128 and 225 on E143): light that this white balance makes
 //                 the renderer's neutral. RGGB, the record's gains in the sites' order (+0 R, +2 and +4 the greens, +6 B)
@@ -14,9 +16,8 @@
 //                 the middle of the frame's 5208 x 3912; each quad of four sites takes the picture's pixel its middle lies
 //                 in, and each pixel comes back from the quad its own middle lies in (no filter, no interpolation of the
 //                 colours: those are the development's). The rest of the frame is black
-// So one frame through both is the renderer's picture but for the 12 bits: with the clip level the lab's records get
-// (1298, X) a luma below 16 is up to 8 off, one below 32 up to 4, and at most 1 from there to 247; with 4000 up to 5
-// below 16 (X, a ramp of all levels at 1600 x 1200).
+// So one frame through both is the renderer's picture but for the 12 bits: with a clip level of 4000 a luma below 16 is
+// up to 5 off (X, a ramp of all levels at 1600 x 1200).
 import { packRow, unpackRow, RAW_MAX, WB_ONE } from '../dev/imgraw.mjs';
 
 const GAMMA = 2.2, FINE = 16;

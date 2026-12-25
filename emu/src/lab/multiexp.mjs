@@ -53,8 +53,14 @@ export const sourceGain = ({ frames, auto }) => (auto === 1 ? Math.trunc(256 / f
 // first black level's load `movhu (d32,a0),d0`, the first gain's, the clip level's `movhu (d16,a0),d0` and the store
 // `movbu d0,(d16,a0)` of the corrected flag; the function that makes the clip level from the record (0x5054ee7a, which REC's
 // preparation of a Mode 4098 request calls for the sources, 0x5054f80d, a0 the record); and the two steps after the sum. Returns {black, gain, clip,
-// corrected: the offsets, level, thumb, stats: the functions} or {skip}
-const SUM_E143 = { black: 0x5054CD7A, gain: 0x5054CDAD, clip: 0x5054CE21, corrected: 0x5054CF6D, level: 0x5054EE7A, thumb: 0x5053C999, stats: 0x5053CED5 };
+// corrected: the offsets, level, thumb, stats: the functions, saturation: a pointer} or {skip}
+// saturation: where the sensor driver keeps its table of saturation levels, SATURATION_STEPS halfwords by sensitivity,
+// which level reads for the still read-out (0x5016eaf2: mode 29 alone, another gives 0; D). The driver's init 0x5016b584
+// takes it from the property object 0x7192 (0x5016b5b5..0x5016b5bf, D), one of the table at 0x500f4074 (its row at
+// 0x500f40b4: 29 elements, D), a camera's own calibration (I). The lab's store has no such object (0x500417b0 gives 0 and
+// logs 0x1c005002, X) and the driver's init does not run, so the pointer is 0 and level would read from address 0
+export const SATURATION_STEPS = 29;
+const SUM_E143 = { black: 0x5054CD7A, gain: 0x5054CDAD, clip: 0x5054CE21, corrected: 0x5054CF6D, level: 0x5054EE7A, thumb: 0x5053C999, stats: 0x5053CED5, saturation: 0xA32DB178 };
 const LOADS = { black: [0xfc, 0x60], gain: [0xfc, 0x60], clip: [0xfa, 0x60], corrected: [0xfa, 0x50] };
 export function sumFields(sim) {
   const F = {};

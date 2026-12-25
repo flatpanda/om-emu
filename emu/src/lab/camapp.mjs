@@ -4321,11 +4321,13 @@ export class CamApp {
   // keyed to the sequence's, the mechanism's count, the shutter's sound); it ends after the exposure time, as
   // S-RELSEQ's END_SHOOTING_PICTURE did (I: TAKE's capture is not modelled)
   takepic_start(why, shot = this.takepic_held) {
-    if (shot?.native) this.lens_snapshot();                                        // (else before H-TAKEFILLS' lens fill)
     const sc = this.s.scene, live = sc !== null && sc.liveview, now = this.s.lab.lab_time();
     // (each frame of a series has its own exposure, in its own record: the plan is the first's)
     const rq = shot?.native ? this.take.still_capture_open() : null;
     if (rq) this.take.series_lens(rq, shot);                                       // Focus BKT, Focus Stacking: the lens first
+    // (after that drive, as cam.c's sequence asks for the state after the lens's request: a series' frame gets its own
+    // focus; without a native still request it is taken before H-TAKEFILLS' lens fill, rec.mjs)
+    if (shot?.native) this.lens_snapshot();
     this.expose_release(rq?.exposure);
     this.log.push(['cbs', why]);
     if (shot) shot.captured = true;

@@ -159,7 +159,7 @@ export function vdecUnits() {
 // back from the files here): width, height, fps, the length in 1/600 s, the time code in seconds and frames
 export const RETURNS = { E143: [0x518b8c5f, 0x518b8c76, 0x518b8c7f], E146: [0x518c772f, 0x518c7746, 0x518c774f], E147: [0x518cf614, 0x518cf62b, 0x518cf634] };
 export const RECORD = { width: 2, height: 4, fps: 10, length: 16, timecode: 292 };
-const MENU = 'SS_MENU_MAIN/ID_ST_WIZARD_MENU_ENTRY', WARNING = 'SS_PLAY_MOVIE_SLIDE/ID_ST_MOVIE_WARNING';
+export const MENU = 'SS_MENU_MAIN/ID_ST_WIZARD_MENU_ENTRY', WARNING = 'SS_PLAY_MOVIE_SLIDE/ID_ST_MOVIE_WARNING';
 const NONE = 'SS_PLAY_SINGLE/ID_ST_NO_PICTURE';
 export const MOVIE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE_MOVIE';
 

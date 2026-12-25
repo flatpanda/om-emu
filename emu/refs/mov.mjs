@@ -38,7 +38,7 @@ function readTrack(b, trak, mdats) {
   if (type === 'vide') Object.assign(entry, { width: W16(b, e + 32), height: W16(b, e + 34), avcC: only(atoms(b, e + 86, e + entry.size), 'avcC', format) });
   if (type === 'soun') {
     const v = W16(b, e + 16);
-    if (v === 0) Object.assign(entry, { channels: W16(b, e + 24), bits: W16(b, e + 26), rate: W32(b, e + 32) / 65536 });
+    if (v === 0 || v === 1) Object.assign(entry, { channels: W16(b, e + 24), bits: W16(b, e + 26), rate: W32(b, e + 32) / 65536 });
     else if (v === 2) Object.assign(entry, { channels: W32(b, e + 48), bits: W32(b, e + 56), rate: new DataView(b.buffer, b.byteOffset).getFloat64(e + 40), flags: W32(b, e + 60) });
     else throw new Error(`readMov: a sound description of version ${v}`);
   }

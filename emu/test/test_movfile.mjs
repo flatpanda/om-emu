@@ -1,8 +1,10 @@
 // A movie recording's .MOV file (S-MOVFILE, A-MOVPIC; src/lab/movfile.mjs, src/lab/storage.mjs write_movie,
 // src/lab/camapp.mjs movfile_run; docs/hle-gaps/4.3.md 4.3.81), read back with emu/refs/mov.mjs, a reader written from
 // the public specifications:
-//   movfileUnits   (firmware-free) a file at each rate code and each size: moov before mdat, the time code's sample in
-//                  a second mdat, only atoms inside moov that the firmware's parser knows; the picture track one I_PCM
+//   movfileUnits   (firmware-free) a file at each rate code and each size: moov before an empty mdat, the time code's
+//                  sample first in a second, then the pictures and the sound, and what Play Movie's check on CPU 1 asks
+//                  for (docs/hle-gaps/4.8.md 4.8.54: ftyp's length, an edit list in each track, TAGS's first bytes);
+//                  only atoms inside moov that the firmware's parser knows; the picture track one I_PCM
 //                  picture of the frame given and a skipped picture for each later frame, the times the rate's; the
 //                  sound the bytes given, a silence given as its length zeros, at 48 kHz 16 bits and 96 kHz 24 bits;
 //                  the start's time code in the library's count, drop frame or not; the pieces the file's bytes.
@@ -23,12 +25,13 @@
 //                  gave its first frame (not 0: Rec Run goes on), and a file put on the card while it is recorded is
 //                  refused (player.mjs card_put); and PLAY on it: the firmware's movie player
 //                  (H-MOVPSTART) opens the lab's file and shows the movie view, its record the file's size in pixels,
-//                  rate, length and time code
+//                  rate, length and time code. Last, OK and its menu's Play Movie: the camera's checks take the lab's
+//                  file, and CPU 1 stops by name at the movie decoder (as in test_playmovie.mjs)
 //   movfileSoundSession (the same bodies) REC at P: the sound at the picture's time (its comment)
 //   node emu/test/test_movfile.mjs [units|session|sound]        (OM_EMU_MODEL=E146 or E147 for those)
 import { fileURLToPath } from 'node:url';
 import { readMov, readAvc, atoms } from '../refs/mov.mjs';
-import { RETURNS, RECORD, MOVIE } from './test_playmovie.mjs';
+import { RETURNS, RECORD, MOVIE, MENU } from './test_playmovie.mjs';
 
 const tester = () => {
   const bad = [];
@@ -88,6 +91,12 @@ export async function movfileUnits() {
     // drop frame: 2 numbers left out in each of the hour's minutes but six, and in the two past it
     ok(c.entry.frames === nominal && (c.entry.flags & 1) === (drop ? 1 : 0) && first === 3723 * nominal + 5 - (drop ? 2 * (62 - 6) : 0) && at === atoms(b).findLast((x) => x.type === 'mdat').data,
       `${tag}: the time code ${first} at ${at}, ${JSON.stringify(c.entry)}`);
+    // the form CPU 1's check asks for
+    const top = atoms(b), traks = atoms(b, moov.data, moov.end).filter((x) => x.type === 'trak'), tags = Buffer.from(b.buffer, b.byteOffset, b.length).indexOf('TAGS', 0, 'latin1') + 4;
+    const lists = traks.map((x) => atoms(b, x.data, x.end).map((y) => y.type).join()), udta = [...b.subarray(tags + 4, tags + 12)];
+    const head = [0x32, { 23: 1, 24: 2, 25: 3, 30: 4, 50: 6, 60: 7 }[code] << 4 | (code === '23' ? 1 : 2), w >> 8, w & 255, h >> 8, h & 255, ...(hi ? [0x23, 0x54] : [0x22, 0x52])];
+    ok(top[0].end === 24 && top[2].end - top[2].at === 8 && v.samples.at(0)[0] === at + 4 && lists.every((l) => l === 'tkhd,edts,mdia') && udta.join() === head.join(),
+      `${tag}: ftyp ${top[0].end} bytes, the first mdat ${top[2].end - top[2].at}, the first picture at ${v.samples.at(0)[0]}, the tracks ${lists.join(' ')}, TAGS ${udta} for ${head}`);
     ok(MOV_RATES[code][2] === nominal, `${tag}: ${MOV_RATES[code]}`);
   }
   ok(tcFrames(600, 0, 30, true) === 17982 && tcFrames(60, 2, 30, true) === 1800, `drop frame: 10 minutes ${tcFrames(600, 0, 30, true)}, 1 minute 2 frames ${tcFrames(60, 2, 30, true)}`);
@@ -303,8 +312,14 @@ export async function movfileSession() {
           `${tag}: the player's record ${JSON.stringify(record)}, the file ${v2.width} x ${v2.height}, ${secondsOf(v2).toFixed(4)} s of picture, ${secondsOf(a2).toFixed(4)} s of sound, from ${first}`);
       }
       ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
+      if (!mutant) {
+        const press = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(1500); return s.status().gui_name; }, menu = press('ok');
+        let stop = '';
+        try { stop = press('ok'); } catch (e) { stop = e.message; }
+        ok(menu === MENU && /the movie decoder is not modelled: unit 0, stage B's operation/.test(stop), `${tag}: OK, then Play Movie on the lab's own file: ${menu}, ${stop.slice(0, 300)}`);
+      }
     } catch (e) { ok(false, `${tag}: ${e.message.slice(0, 800)}`); }
-    pl?.close_session();
+    try { pl?.close_session(); } catch { /* stopped at the decoder */ }
   }
   return { checks: t.checks, bad: t.bad };
 }

@@ -171,6 +171,8 @@ export async function webkeysBrowser() {
       const open = el.matches(':open'); el.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', bubbles: true })); return [document.activeElement === el, open]; })()` })).result.value;
     ok(J(opened) === J([true, true]), `the Scene menu clicked and opened, [focused, :open]: ${J(opened)}`);
     is(await sent(), [], 'M with the Scene menu open');
+    // on Linux headless Chrome leaves it open (X): Escape shuts it there, and is the menu's own key too
+    if (await p.ev(`document.getElementById('sc-preset').matches(':open')`)) { await tap('Escape'); is(await sent(), [], 'Escape with the Scene menu open'); }
     const shut = await p.ev(`[document.activeElement.id, document.getElementById('sc-preset').matches(':open')]`);
     ok(J(shut) === J(['sc-preset', false]), `and shut, the focus still on it: ${J(shut)}`);
     await sent(); await tap('KeyM'); await tap('Space');

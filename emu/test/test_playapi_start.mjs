@@ -153,7 +153,10 @@ export async function startBrowser() {
     const kept = ['card', 'nvram'].map((n) => path.join(home, `.om-emu/${n}-${MODEL}.${n === 'card' ? 'omsd' : 'json'}`));
     const digests = () => kept.map((f) => (fs.existsSync(f) ? crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 16) : null));
 
+    const held = () => kept.map((f) => fs.existsSync(`${f}.lock`));
+
     const s0 = await running(), f0 = await form();
+    ok(J(held()) === '[true,true]', `both kept files held: ${J(held())}`);
     ok(J(f0.v) === J({ hdmi: false, usb: false, rotate: true, sleep: false, nvram: true, card: true, card_size: '' }) && !f0.go && f0.off === 0, `the form at the start: ${J(f0)}`);
     ok(s0.stand_ins.includes('S-NVRAM'), 'the settings kept (S-NVRAM)');
     await input({ type: 'scene', change: { liveview: true, ev: 3, focal_mm: 40 } });
@@ -191,6 +194,7 @@ export async function startBrowser() {
     ok(blank.stand_ins.includes('S-SETSAVE') && !blank.stand_ins.includes('S-NVRAM') && blank.hdmi && (await form()).v.nvram === false, `the camera is blank, the port still there: ${J((await form()).v)}`);
     ok(blank.panel === 324 && s0.panel !== 324, `it starts at the date prompt, panel 324, as the kept one does not: ${blank.panel}, ${s0.panel}`);
     ok((await pictures()).length === 0, 'and so is the card');
+    ok(J(held()) === '[false,false]', `the kept files are free for another player: ${J(held())}`);
     await shoot();
     ok((await pictures()).length === 1, 'a picture on the blank card');
 
@@ -219,6 +223,7 @@ export async function startBrowser() {
     await set({ patch: false, nvram: true, card: true, hdmi: false });
     const back = await restarted('back');
     ok(!back.patch && !back.hdmi && back.stand_ins.includes('S-NVRAM') && J(await pictures()) === J(mine), `the kept camera and its picture: ${J([back.patch, back.hdmi, await pictures()])}`);
+    ok(J(held()) === '[true,true]', `and both files held again: ${J(held())}`);
     const args = execFileSync('ps', ['-ww', '-o', 'args=', '-p', String(main.p.pid)], { encoding: 'utf8' }).split(/\s+/).filter((x) => x.startsWith('--'));
     ok(new Set(args).size === args.length && args.includes('--port'), `one of each argument after 4 restarts: ${args.join(' ')}`);
     await shoot();

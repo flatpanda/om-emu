@@ -287,7 +287,7 @@ export async function main(argv) {
   const { nv, cd } = kept;
   let keptNow = kept.card;
   const cardNow = kept.card?.sectors ?? null;          // the kept card's capacity (startopts.mjs card_size)
-  process.on('exit', kept.release);
+  process.on('exit', () => kept.release());
   // --card-put: the local files read here, and put on a copy of the kept card in memory, so a refusal (no
   // kept card, a blank or missing card, a name the volume does not take, a full card) stops the start; the lab worker
   // puts the same files on the card it opens
@@ -346,6 +346,7 @@ export async function main(argv) {
   if (cardPutDone) say(`play: --card-put: not again: the files were put on ${cd.file} at the first start`);
   const rom = overlay?.rom ?? loadImage();
   let switchTo = null, trying = null, lensTo = null, startTo = null;
+  let stays = [nv.file, cd.file];                      // the kept files a restart on this model goes on with
   const pending = () => switchTo ?? trying ?? (lensTo !== null ? lensText(lensTo) : startTo !== null ? 'with other start options' : null);
   // POST /api/model: a reason to refuse, or null (the switch is taken: playapi queues the quit). A switch never
   // downloads or unpacks (the page has no view of the terminal's progress), and starts a new session in the chosen
@@ -362,7 +363,8 @@ export async function main(argv) {
     if (nv.custom) return `a session whose state is kept in ${nv.file} (${nv.source}) cannot switch (the file is ${MODEL}'s): start ${PROG} --model ${code}`;
     if (!blocksPresent(MODELS[code])) return `no firmware for ${code} (${MODELS[code].name}): run node emu/bin/fetch-fw.mjs --model ${code}`;
     trying = code;
-    const why = await labLoads(code, a);
+    // (with what the page put over the command line, as far as the new body takes it: restart below)
+    const why = await labLoads(code, parsePlayArgs(startArgv(ownArgv, overFor(over, MODELS[code]))));
     trying = null;
     if (why) return why;
     switchTo = code;
@@ -400,27 +402,32 @@ export async function main(argv) {
     if (refused !== null) return { reason: refused };
     if (ch.reason) return ch;
     if (!ch.changed.length) return { same: true };
-    let file = null, sum = ch.over['--patch'] || own.base.patch.length || own.base.main !== null ? build : null;
+    let file = null, sum = null;
     const no = (reason) => { if (file) fs.rmSync(file, { force: true }); return { reason }; };
     if (ch.text !== null) {
-      try {
-        file = patchFile(out, ch.text);
-        const { summary } = patchedFirmware(overlayPatches({ patch: [file] }));
-        sum = buildOf(summary);
-      } catch (e) {
-        if (e.syscall) return no(`the patch cannot be kept in ${out} (${e.code})`);
-        if (!(e instanceof PatchRefused)) throw e;
-        return no(`the patch is refused: ${e.message.replaceAll(file, 'the file')}`);
+      try { file = patchFile(out, ch.text); } catch (e) {
+        if (!e.syscall) throw e;
+        return no(`the patch cannot be kept in ${out} (${e.code})`);
       }
       ch.over['--patch'] = file;
     }
     const next = parsePlayArgs(startArgv(ownArgv, ch.over)), size = startEnv(ch.over).OM_EMU_CARD_SIZE ?? process.env.OM_EMU_CARD_SIZE ?? '';
+    // the patch, the new one or the session's own files, which the restart reads again as after a lens change; the build
+    // it makes names the kept files
+    if (next.patch.length || next.main !== null) {
+      try { sum = buildOf(patchedFirmware(overlayPatches(next)).summary); } catch (e) {
+        if (!(e instanceof PatchRefused)) throw e;
+        return no(file ? `the patch is refused: ${e.message.replaceAll(file, 'the file')}` : `a restart would refuse ${next.main !== null ? '--main' : '--patch'} now: ${e.message}`);
+      }
+    }
     const k = keptStart(next, { build: sum, own: process.pid, size });
     if (k.refuse) return no(k.refuse);
     if (body.nvram && !k.nv.file) return no(k.nv.line.replace(/^play: /, ''));
     if (body.card && !k.cd.file) return no(k.cd.line.replace(/^play: /, ''));
     if (size && k.cd.file && k.cd.file === cd.file && cardSectors(size) !== cardNow) return no(`the kept card ${cd.file} is a card of ${cardNow / cardSectors(1)} GiB, and the size asked for is ${cardGiB(size)} GiB (keep no card, for a blank one of that size)`);
+    if (a.card_put.length && k.cd.file !== cd.file) return no(`the session was started with --card-put, whose files are on ${cd.file}, and with that patch the card is ${k.cd.file}`);
     startTo = ch.over;
+    stays = [k.nv.file, k.cd.file];
     return {};
   };
   // the options the lab worker's environment gives it (labworker.mjs, src/lab/play.mjs lens_option), for the page's
@@ -507,6 +514,7 @@ export async function main(argv) {
   finish(bug ? 1 : 0);
   if ((switchTo || lensTo !== null || startTo !== null) && !bug) {
     const code = switchTo ?? MODEL, to = switchTo ? overFor(over, MODELS[code]) : startTo ?? { ...over, ...(lensTo !== null ? { '--lens': lensTo || 'none' } : {}) };
+    kept.release(switchTo ? [] : stays);                // (execve is no exit: another player may have the others now)
     await restart(srv, ownArgv, code, { ...to, '--port': String(holder.port), '--no-browser': true }, token,
       switchTo ? `switching to ${code} (${MODELS[code].name})` : `restarting ${code} (${MODELS[code].name}) ${lensTo !== null ? lensText(lensTo) : 'with other start options'}`,
       cardPutDone || ended.card_put ? cd.file : null);
@@ -518,20 +526,19 @@ export async function main(argv) {
 const buildOf = (summary) => summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256;
 
 // What a start of this process's model with play's options a keeps between runs: {nv, cd (nvramChoice's and
-// cardChoice's), card (the kept card, read whole, or null), release (lets go of the holds on the two files), or
-// {refuse: why the start stops before its server}. The settings' file and the card are kept by default in the model's own files;
-// --nvram / OM_EMU_NVRAM and --card / OM_EMU_CARD choose. Another player that runs with the same file has it (two would
-// each save its own over the other's): the default then is a blank camera, or a blank card, for this one, and a file
-// asked for is refused. own: null, or the process id of a player
-// that asks before it restarts on this model (labLoads): nothing is held then
-// size: OM_EMU_CARD_SIZE's value ('': none)
+// cardChoice's), card (the kept card, read whole, or null), release(keep) (lets go of the holds on the two files, but
+// on those of the list keep)}, or {refuse: why the start stops before its server}. The settings' file and the card are
+// kept by default in the model's own files; --nvram / OM_EMU_NVRAM and --card / OM_EMU_CARD choose. Another player that
+// runs with the same file has it (two would each save its own over the other's): the default then is a blank camera, or
+// a blank card, for this one, and a file asked for is refused. own: null, or the process id of a player that asks
+// before it restarts on this model (labLoads, onStart): nothing is held then. size: OM_EMU_CARD_SIZE's value ('': none)
 export function keptStart(a, { build = null, own = null, size = process.env.OM_EMU_CARD_SIZE ?? '' } = {}) {
   const replay = (a.replay ?? null) !== null;
   const nv = nvramChoice({ arg: a.nvram, env: process.env.OM_EMU_NVRAM || null, model: MODEL, unsupported: nvramUnsupported(),
     scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle, replay, build });
   if (nv.refuse) return { refuse: nv.refuse };
-  const holds = [], release = () => { for (const h of holds.splice(0)) h.release?.(); };
-  const hold = (file) => { const h = own === null ? holdCard(file) : cardHolder(file, own); if (h) holds.push(h); return h?.pid ? `${file} is in use by another player (process ${h.pid}, ${h.lock})` : null; };
+  const holds = [], release = (keep = []) => { for (const h of holds.splice(0)) if (!keep.includes(h.file)) h.release?.(); };
+  const hold = (file) => { const h = own === null ? holdCard(file) : cardHolder(file, own); if (h) holds.push({ ...h, file }); return h?.pid ? `${file} is in use by another player (process ${h.pid}, ${h.lock})` : null; };
   if (nv.file) {
     try {
       const by = hold(nv.file);

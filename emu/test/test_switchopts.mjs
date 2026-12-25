@@ -4,7 +4,8 @@
 //                   options startRefusal names on it, and none of them without; the control: a start without them
 //   switchHost      (firmware, E143) a server started with --device evf: a switch to E145 refused, the session running
 //                   on, then one to E147, which has a viewfinder, taken; one started with --patch: a lens change refused
-//                   with the patch file gone, and taken with it back
+//                   with the patch file gone, and taken with it back; the HDMI port turned on from the page, then a
+//                   switch to E145 without it
 //   node emu/test/test_switchopts.mjs [--refusals]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -60,6 +61,12 @@ export async function switchHost() {
       const n0 = pl.lines.length, [taken, doc] = await post(pl, '/api/model', { model: 'E147' }), phase = await again(pl, n0);
       ok(taken === 200 && phase === 'running' && (await pl.get('/api/model')).model === 'E147', `control: a switch to a body with one: ${taken} ${doc.slice(0, 200)}, ${phase}`);
     });
+    // what the page put over the command line and the new body does not take is left out of the switch
+    await withPlay('page', [], async (pl) => {
+      const n0 = pl.lines.length, [set] = await post(pl, '/api/start', { hdmi: true }), on = await again(pl, n0), hdmi = !!(await pl.status()).hdmi;
+      const n1 = pl.lines.length, [taken, doc] = await post(pl, '/api/model', { model: 'E145' }), phase = await again(pl, n1);
+      ok(set === 200 && on === 'running' && hdmi && taken === 200 && phase === 'running' && (await pl.get('/api/model')).model === 'E145', `the HDMI port from the page, then a switch to a body without one: ${set} ${on} ${hdmi}, ${taken} ${doc.slice(0, 200)}, ${phase}`);
+    });
     const { loadImage } = await import('../checks/lib/env.mjs');
     const at = 0x100, was = loadImage().subarray(at, at + 1), b64 = (b) => Buffer.from(b).toString('base64');
     const patch = path.join(scratch, 'one.json'), text = J([{ block: 0, offset: at, old: b64(was), new: b64([was[0] ^ 1]) }]);
@@ -72,6 +79,9 @@ export async function switchHost() {
       fs.writeFileSync(patch, text);
       const n0 = pl.lines.length, [taken, doc] = await post(pl, '/api/lens', lens), phase = await again(pl, n0);
       ok(taken === 200 && phase === 'running', `control: with it back: ${taken} ${doc.slice(0, 200)}, ${phase}`);
+      fs.rmSync(patch);
+      const [no, reason] = await post(pl, '/api/start', { hdmi: true });
+      ok(no === 409 && /would refuse --patch now: .*ENOENT/.test(reason) && (await pl.status()).phase === 'running', `other start options with it gone again: ${no} ${reason.slice(0, 300)}`);
     });
   } finally {
     for (const l of logs) { const m = /^play: stopped; session log (.*)\/session\.json$/.exec(l); if (m) fs.rmSync(m[1], { recursive: true, force: true }); }

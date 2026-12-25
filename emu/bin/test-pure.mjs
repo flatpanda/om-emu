@@ -60,7 +60,7 @@
 // trace filters and live-route units (test_live.mjs liveUnits: a machine on a blank image), the call op's argument
 // checks and the exec trace's registers (test_call.mjs callUnits) and the session tool's call token's mid-function
 // forms (callTokenUnits), the machine's second core
-// on a blank image (test_cpu2.mjs coresUnits), the third (test_cpu3.mjs cores3Units), core 1 beside them (test_cpu1.mjs cores1Units), machine-owned time (test_mtime.mjs), its trace rules and edge
+// on a blank image (test_cpu2.mjs coresUnits; its stopping watchpoints: coresWatchUnits), the third (test_cpu3.mjs cores3Units), core 1 beside them (test_cpu1.mjs cores1Units), machine-owned time (test_mtime.mjs), its trace rules and edge
 // cases (test_debug.mjs traceRuleUnits: halfword device accesses, code on the lab stub, the bus window, code-fetch
 // faults, a watch hit in an interrupt entry), the watch of the stretches with interrupts masked (test_maskwin.mjs
 // maskUnits) and the publication
@@ -181,7 +181,7 @@ import { sessionlogUnits } from '../test/test_sessionlog.mjs';
 import { sioUnits } from '../test/test_sio.mjs';
 import { liveUnits } from '../test/test_live.mjs';
 import { callUnits, callTokenUnits } from '../test/test_call.mjs';
-import { coresUnits } from '../test/test_cpu2.mjs';
+import { coresUnits, coresWatchUnits } from '../test/test_cpu2.mjs';
 import { mtimeUnits } from '../test/test_mtime.mjs';
 import { cores3Units } from '../test/test_cpu3.mjs';
 import { cores1Units } from '../test/test_cpu1.mjs';
@@ -398,6 +398,7 @@ report('debug API: argument checks, halt, trace filters, live route', await live
 report('debug API: the call op\'s argument checks, the exec trace\'s registers (src/debug/call.mjs)', callUnits());
 report('the session tool\'s call token: entry=, stop=, frame=, mdr= and call:@FILE (host/session.mjs)', callTokenUnits());
 report('the machine\'s second core: core numbers, local RAM, interleave, bank 2\'s request (src/core/cores.mjs)', await coresUnits());
+report('a stopping watchpoint hit by any core: the order of the stops, the owed turns, idle and woken turns (src/core/cores.mjs)', await coresWatchUnits());
 report('machine-owned time: the device event scheduler, the timer units on it, instructions moving the lab clock (src/dev/sched.mjs)', await mtimeUnits());
 report('the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units());
 report('the machine\'s core 1: core numbers, a turn each, bank 1\'s request (src/core/cores.mjs, src/dev/intc.mjs)', await cores1Units());

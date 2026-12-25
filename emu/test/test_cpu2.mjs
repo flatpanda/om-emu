@@ -31,6 +31,7 @@
 //                refuses a snapshot; an IPI core 2 raises for core 0 in its turn is taken after core 0's next
 //                instruction (insns 1001) with the TB mode, the one-instruction mode and budget pauses alike, and
 //                one core 0 raises for core 2 between core 2's turns after core 2's next instruction in both modes
+//   coresWatchUnits  (no firmware) a stopping watchpoint hit by any core (its comment below)
 //   node emu/test/test_cpu2.mjs
 import { fileURLToPath } from 'node:url';
 import { cpuFaultCounts, resetCpuFaultHits } from '../src/core/cpufaults.mjs';
@@ -38,6 +39,89 @@ import { cpuFaultCounts, resetCpuFaultHits } from '../src/core/cpufaults.mjs';
 // MN10300 code: mov (0x8050),d0; mov d0,(abs32); mov imm32,d0; inc d1 / d2; bra to the inc
 const MOV_ID = [0x30, 0x50, 0x80], ST = (a) => [0xFC, 0x81, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];
 const IMM = (v) => [0xFC, 0xCC, v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24];
+// A stopping watchpoint hit by any core ends core 0's continue after the access (machine.mjs watchHooks, Cores._turns), on
+// a blank image, with the lab clock's two forms, cores 2 and 3 and a quantum of 200. Each core stores its number + 1 to one
+// watched word once: core 2 at its instruction 101, core 3 at its 51st, core 0 at its 601st:
+//   - the stops come in the order of the accesses, each naming its core, with the other cores held where they were;
+//   - after the last one, core 0 at a breakpoint, every core has run what it runs without a watchpoint (the control, and
+//     with a logging one); a snapshot at the first stop brings back the turns still owed;
+//   - a hit in a turn the lab runs outside a continue (Cores.idleTurn) ends the next continue before its first
+//     instruction, and is reported by the next step; the woken turn's (A-COREWAKE) ends the continue at once
+export async function coresWatchUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { createMachine } = await import('../src/machine.mjs');
+  const P0 = 0xA3000000, P2 = 0xA3010000, P3 = 0xA3020000, W = 0xA3100000, NOP = 0xCB, LOOP = [0x44, 0xCA, 0xFF];
+  const nops = (n) => Array(n).fill(NOP);
+  // core 0: 600 nops (its value set with its registers), the store, 1000 more, then the breakpoint
+  const END = P0 + 600 + 6 + 1000;
+  const mk = ({ time, oneInsn = false, stop = null }) => {
+    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, oneInsn, cores: { second: 2, more: [3], quantum: 200 }, ...(time ? { time: { nsPerInsn: 1 } } : {}) });
+    m.dbgWrite(P0, Uint8Array.from([...nops(600), ...ST(W), ...nops(1010)]));
+    m.dbgWrite(P2, Uint8Array.from([...nops(100), ...ST(W), ...LOOP]));
+    m.dbgWrite(P3, Uint8Array.from([...nops(50), ...ST(W), ...LOOP]));
+    const r = m.getRegs(); r[0] = 1; r[9] = P0; r[10] = 0; r[15] = 0; m.setRegs(r);
+    m.cores.start(P2, 0); m.cores.start(P3, 0, {}, 3);
+    m.cores.regs(2)[0] = 3; m.cores.regs(3)[0] = 4;
+    m.cores.interleave = true;
+    m.setBreakpoints([END]);
+    if (stop !== null) m.setWatchpoints([{ id: 'w', lo: W, hi: W + 4, kind: 2, stop }]);
+    return m;
+  };
+  const insns = (m) => [m.getRegs()[15], m.cores.state(2).insns, m.cores.state(3).insns];
+  const at = (m) => { const h = m.watchHit(); return `${m.lastStop().kind} ${h === null ? null : `core ${h.core} value ${h.value} pc ${(h.pc >>> 0).toString(16)}`} at ${insns(m)}`; };
+  const WANT = [`watch core 2 value 3 pc ${(P2 + 100).toString(16)} at 200,101,0`, `watch core 3 value 4 pc ${(P3 + 50).toString(16)} at 200,200,51`,
+    `watch core 0 value 1 pc ${(P0 + 600).toString(16)} at 601,600,600`];
+  const FINAL = 'break null at 1601,1600,1600';
+  for (const time of [false, true]) {
+    for (const oneInsn of [false, true]) {
+      const what = `${time ? 'machine time' : 'no time option'}${oneInsn ? ', one-instruction mode' : ''}`;
+      const m = mk({ time, oneInsn, stop: true }), got = [];
+      let snap = null;
+      for (let k = 0; k < 4; k++) { m.cont(); got.push(at(m)); if (k === 0) snap = m.snapshot(); }
+      ok(JSON.stringify(got) === JSON.stringify([...WANT, FINAL]), `${what}: the stops ${JSON.stringify(got)}, want ${JSON.stringify([...WANT, FINAL])}`);
+      const t = m.devices.clock.t;
+      m.restore(snap);
+      m.cont();
+      ok(at(m) === WANT[1], `${what}: after a restore of the first stop: ${at(m)}, want ${WANT[1]}`);
+      for (const stop of [null, false]) {
+        const c = mk({ time, oneInsn, stop });
+        c.cont();
+        const log = c.drainWatchLog().map((h) => h.value);
+        ok(at(c) === FINAL && c.devices.clock.t === t && JSON.stringify(log) === (stop === null ? '[]' : '[3,4,1]'),
+          `${what}: control, ${stop === null ? 'no watchpoint' : 'a logging one'}: ${at(c)}, log ${JSON.stringify(log)}, clock ${c.devices.clock.t} (with the stops ${t})`);
+      }
+    }
+    // a turn outside a continue
+    const m = mk({ time, stop: true });
+    m.cores.idleTurn(200, 2);
+    m.cont();
+    const first = at(m), want = `watch core 2 value 3 pc ${(P2 + 100).toString(16)} at 0,200,200`;
+    m.cont();
+    ok(first === want && at(m) === `watch core 0 value 1 pc ${(P0 + 600).toString(16)} at 601,800,800`, `an idle turn's hit, then the next continue's: ${first} (want ${want}), then ${at(m)}`);
+    const s = mk({ time, stop: true });
+    s.cores.idleTurn(200, 2);
+    s.step();
+    ok(at(s) === `watch core 2 value 3 pc ${(P2 + 100).toString(16)} at 1,200,200`, `an idle turn's hit, reported by the next step: ${at(s)}`);
+  }
+  // A-COREWAKE: core 2 halts; core 0 raises its IPI (IRQ 324 at level 2 on bank 2); its handler's first instruction stores
+  const H = 0x60030400, m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, quantum: 1000 }, time: { nsPerInsn: 1 } });
+  m.dbgWrite(P0, Uint8Array.from([...nops(20), ...IMM(4), ...ST(0x99B00510), ...IMM(8), ...ST(0x99B00808), ...LOOP]));
+  m.dbgWrite(P2, Uint8Array.from([...IMM(0x400), ...ST(0x8008), NOP, 0xCA, 0x00]));
+  m.dbgWrite(H, Uint8Array.from([...ST(W), ...LOOP]));
+  const r = m.getRegs(); r[9] = P0; r[10] = 0; r[15] = 0; m.setRegs(r);
+  m.cores.start(P2, 0xF00, { halts: [P2 + 12] });
+  m.cores.regs()[8] = 0x50002800;
+  m.cores.interleave = true;
+  m.cores.turn(1000);
+  m.setWatchpoints([{ id: 'w', lo: W, hi: W + 4, kind: 2, stop: true }]);
+  m.cont({ budget: 900 }); if (m.paused()) m.halt();
+  const h = m.watchHit(), n0 = m.getRegs()[15];
+  ok(m.lastStop().kind === 'watch' && h?.core === 2 && h.pc === H && m.cores.evWakes[2] === 1 && n0 >= 24 && n0 <= 26, `a woken core's store: ${JSON.stringify(m.lastStop())}, ${JSON.stringify(h)}, core 0 at ${n0} instructions, woken turns ${m.cores.evWakes[2]}`);
+  return { checks, bad };
+}
+
 export function coresUnits() {
   const bad = [];
   let checks = 0;
@@ -402,11 +486,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const u = await coresUnits();
   console.log(`the machine's second core: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
+  const w = await coresWatchUnits();
+  console.log(`a stopping watchpoint hit by any core: ${w.checks - w.bad.length}/${w.checks}`);
+  w.bad.forEach((x) => console.log('  ', x));
   const r = await cpu2Session();
   console.log(`CPU 2 natively: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   const h = await cpu2Histogram();
   console.log(`CPU 2's queues, the histogram on OSD_DRAW_CPU2: ${h.checks - h.bad.length}/${h.checks}`);
   h.bad.forEach((x) => console.log('  ', x));
-  process.exit(r.bad.length || u.bad.length || h.bad.length ? 1 : 0);
+  process.exit(r.bad.length || u.bad.length || w.bad.length || h.bad.length ? 1 : 0);
 }

@@ -550,8 +550,10 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
         lastStop = { kind: 'fault', code: e.code };
         trap(e);
       }
-      // a watchpoint hit by the stepped instruction is reported (watchHit), with no other effect (no S.kick)
-      if (mem.WHIT !== null) { if (lastStop.kind === 'break') { lastWatch = mem.WHIT; lastStop = { kind: 'watch', code: 0 }; pendingDebug = true; } mem.clearWatchHit(); }
+      // a watchpoint hit by the stepped instruction, or one waiting since another core's turn outside a continue
+      // (Cores.late), is reported (watchHit), with no other effect (no S.kick)
+      const hit = cores !== null && cores.late !== null ? cores.late : mem.WHIT;
+      if (hit !== null) { if (lastStop.kind === 'break') { lastWatch = hit; lastStop = { kind: 'watch', code: 0 }; pendingDebug = true; if (cores !== null) cores.late = null; } mem.clearWatchHit(); }
       if (mtime !== null) { mtime.sync(); mtime.publish(); }
       account();
     },

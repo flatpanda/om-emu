@@ -4182,6 +4182,14 @@ if (take("walks: every function of a button, a menu page")) {
     bad += r.bad.length;
   }
 }
+// a stopping watchpoint hit by any core, on a blank image (test_cpu2.mjs coresWatchUnits)
+if (take("a watchpoint hit by another core")) {
+  const { coresWatchUnits } = await import('../test/test_cpu2.mjs');
+  const wu = await coresWatchUnits();
+  console.log(`a stopping watchpoint hit by any core (src/core/cores.mjs): ${wu.checks - wu.bad.length}/${wu.checks}`);
+  wu.bad.forEach((x) => console.log('  ', x));
+  bad += wu.bad.length;
+}
 // bin/test-pure.mjs's units whose firmware sessions run above but whose firmware-free halves ran only there: the
 // session tool's call token, S-CAMFE's control plane, the second core on a blank image, HALF_AF's rule, and the
 // session CLI's --cpu2 / --camapp / --play-native, the resource-block patch, the live cpu2 op, the browser's URL args,

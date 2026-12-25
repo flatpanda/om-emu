@@ -794,13 +794,13 @@ export async function storageSession() {
         // IFD1's thumbnail length: where REC_IMAGE runs natively Jpeg_Result's own write of the thumbnail record's
         // length, S-JPEGENC's thumbnail's (docs/hle-gaps/4.3.md 4.3.58; test_exifsrc.mjs pins the tags against the
         // records), else the one S-JPEGENC writes in its place (docs/model-survey.md finding 178; test_exif_old.mjs)
-        const whole = !!rec.image && !rec.image.encode;       // (E144, E148 and E139: src/lab/rec.mjs image_queue)
+        const whole = !!rec.image && !rec.image.encode;       // (E144, E148, E139, E145, E129 and E132: src/lab/rec.mjs image_queue)
         const thumbLen = (rec.result ?? rec.images[0]?.results?.[0])?.thumb?.len ?? null;
         ok(version === body?.version && x.makernote?.header === body.notes && x.ifd1?.has(0x201) && thumbLen > 0 && x.ifd1.get(0x202) === thumbLen,
           `ExifVersion ${version} (${MODEL}'s ${body?.version}), the maker notes '${x?.makernote?.header}' (${MODEL}'s '${body?.notes}', ${x?.makernote?.length} bytes), IFD1's thumbnail slot of length ${thumbLen} (S-JPEGENC's thumbnail): ${x?.ifd1?.get(0x202)}`);
         // REC_IMAGE's own task made the picture where REC is recFile's version, E143, E146 and E147 (src/lab/rec.mjs
-        // H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3, 4.3.5), and on E144, E148 and E139 (test_recimage_old.mjs has
-        // their brackets); elsewhere REC_IMAGE's part is S-RECIMAGE's
+        // H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3, 4.3.5), and on E144, E148, E139, E145, E129 and E132
+        // (test_recimage_old.mjs has their brackets); elsewhere REC_IMAGE's part is S-RECIMAGE's
         if (whole) {
           const used = pl.stand_ins_in_use(), run = rec.images[0], y = run?.reply;
           ok(['H-RECFILE', 'H-RECIMAGE', 'S-RECREQ', 'S-JPEGENC'].every((n) => used.includes(n)) && !used.includes('S-RECIMAGE'), `REC_IMAGE natively, S-RECIMAGE not in use: ${used.filter((n) => /REC|JPEG/.test(n)).join(' ')}`);
@@ -949,11 +949,13 @@ export async function storageSession() {
         }
         // the REC version before the family's (src/fw/facts.mjs recFileInline: E130, E133, E129, E132): REC_FILE's reply to
         // the requester taken with status 0, and the file's context, on rec_make_file's stack, read at the
-        // registration: its stamp the FAT stamp of the clock's date, as the directory entry's
+        // registration: its stamp the FAT stamp of the clock's date, as the directory entry's. Where REC_IMAGE runs
+        // natively too (E129, E132) the reply is S-RECREQ's (checked above) and the stamp the registration's block's
         if (rec.R.reply && !rec.frame) {
           const fat = ((DATE[0] - 1980) << 25 | DATE[1] << 21 | DATE[2] << 16 | DATE[3] << 11 | DATE[4] << 5 | DATE[5] >> 1) >>> 0;
-          ok(rec.R.contexts === null && rec.reply?.status === 0 && rec.context?.stamp === fat && img?.file?.stamp === fat && e?.date === fat >>> 16 && e?.time === (fat & 0xFFFF),
-            `REC_FILE's reply taken (S-RECIMAGE) with status ${rec.reply?.status}, its context's stamp at the registration ${rec.context?.stamp} (the clock's ${fat}, the directory entry's ${e && (e.date << 16 | e.time) >>> 0})`);
+          const reply = whole ? rec.images[0]?.reply : rec.reply, held = whole ? rec.images[0]?.files[0] : rec.context;
+          ok(rec.R.contexts === null && reply?.status === 0 && held?.stamp === fat && img?.file?.stamp === fat && e?.date === fat >>> 16 && e?.time === (fat & 0xFFFF),
+            `REC_FILE's reply taken (${whole ? 'S-RECREQ' : 'S-RECIMAGE'}) with status ${reply?.status}, its stamp at the registration ${held?.stamp} (the clock's ${fat}, the directory entry's ${e && (e.date << 16 | e.time) >>> 0})`);
         }
         // the E118 family's REC version (src/lab/rec.mjs frame; docs/model-survey.md findings 143 to 146): REC_FILE's
         // own steps seen where they reach the file module and the file system, and the file's whole stream

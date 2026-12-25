@@ -98,7 +98,7 @@ export async function bulbSession() {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant && { x_mutant: mutant }), ...(ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' }) }, env);
     pl.open_session();
     const s = pl.session, lab = s.lab, ca = s.camapp;
-    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const idle = (ms) => { const to = lab.lab_time() + Math.round(ms * 1e6); while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const names = s.status().mode_dial_positions.map((p) => p.name);
     const dial = (n) => { s.switch_input('mode_dial', names.indexOf(n)); ca.pump(); idle(1000); };
     const turn = (n) => { s.dial_input('main', n); ca.pump(); idle(1000); };

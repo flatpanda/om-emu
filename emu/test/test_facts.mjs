@@ -51,8 +51,8 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { accelerometer, lensLock, reactive, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143 } from '../src/fw/facts.mjs';
-import { LENS_STATE_E143, REACTIVE_VT_E143, ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143 } from '../src/fw/facts-const.mjs';
+import { accelerometer, lensLock, reactive, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143, wifiManager } from '../src/fw/facts.mjs';
+import { LENS_STATE_E143, REACTIVE_VT_E143, ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143, WIFI_MANAGER_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, aePlanCommit, aeResult, aeMeter, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
@@ -1627,6 +1627,17 @@ const TOUCH_WAKE_FOUND = { E143: { wake: 0x501E4459, sleeps: [] }, E146: { wake:
 // src/lab/menu.mjs event_slot): 28 bytes above its sp on E143 (D), 32 on E148, whose frame is a word larger (D:
 // 0x50d311eb, 0x50d31291), 28 on the 17 others (X)
 const SET_EVENT_E143 = 0x510BA2C2, EVENT_SLOT = 28, EVENT_SLOT_E148 = 32;
+// The wireless manager's request path (wifi_manager; src/fw/facts.mjs wifiManager): E143's as read by hand (D,
+// docs/hle-gaps/4.10.md 4.10.7), the others' as the rule reads them (X); a body not named here has no wait for the
+// manager, so no rule
+const WIFI_MANAGER_FOUND = {
+  E143: WIFI_MANAGER_E143,
+  E146: { wait: 0x50A64692, ready: 0xA341F7F4, queue: 0x600435BC, free: 0x50003091, ble_off: 0xA32170A4 },
+  E147: { wait: 0x50A6BF6A, ready: 0xA3406624, queue: 0x6004352E, free: 0x5000307A, ble_off: 0xA32166F8 },
+  E144: { wait: 0x50808132, ready: 0xA27295F0, queue: 0x60041B02, free: 0x5000282A, ble_off: 0xA25FC3D4 },
+  E145: { wait: 0x5060F5BF, ready: 0xA2220738, queue: 0x6004192E, free: 0x5000271F, ble_off: 0xA214151C },
+  E148: { wait: 0x508066EE, ready: 0xA2778EB0, queue: 0x60041B1C, free: 0x5000282A, ble_off: 0xA264A9D8 },
+};
 // The ListMenu viewers' records (src/fw/facts.mjs menuRecords at the place of E143's variable setter 0x51090ea1;
 // src/lab/nav.mjs menuRecord, docs/model-survey.md finding 163): [id, size, label id, label size] in address order.
 // E143's two viewers (D: 0x511bc4b3, 0x511be1bc), E146's, E147's and E148's (D: 0x511cd0dd, 0x511dec71, 0x50e57c5d for
@@ -1801,7 +1812,7 @@ const E143_FACTS = {
   func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143, touch_shoot: TOUCH_SHOOT_E143,
   sound_level: { request: 671, end: 0x50B8398E },
   broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143 },
-  boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, encoder: ENCODER_E143, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, picture_edit: PICTURE_EDIT_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
+  boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, wifi_manager: WIFI_MANAGER_E143, dpc: { init: 0x50050279 }, encoder: ENCODER_E143, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, picture_edit: PICTURE_EDIT_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
   cbs: CBS_FOUND.E143, mode_dial: MODE_DIAL_FOUND.E143, prop_store: PROP_STORE_FOUND.E143, ctors: CTORS_E143,
   hdmi: { calib: null }, strobe_charge: STROBE_CHARGE_FOUND.E143, pic_sizes: PIC_SIZES_FOUND.E143,
   shoot_hist: SHOOT_HIST_E143,
@@ -2189,6 +2200,18 @@ export function factsTests() {
         const [one, all] = [put(1), put(4)];
         ok(reads.every((o) => img[o] === 0x20 && img[o + 1] === EVENT_SLOT_E148) && /at \(28,sp\), \(32,sp\), .*frame 28: want one place/.test(one) && /at \(28,sp\), .*frame 28: want one place/.test(all),
           `E148 controls: one read at E143's slot ${one}; all four ${all}`);
+      }
+    }
+    // the wireless manager's request path; on E143 the controls: another sleep than 100 ms reads as a body without the
+    // wait (0x50a6bf23), a post of another form (0x50a6beaf, `mov sp,a0`) and one of the four callback words changed
+    // (0x518f54af) are refused
+    {
+      const wm = (b) => { try { return wifiManager(b); } catch (e) { return e.message; } }, got = wm(img);
+      ok(same(got, WIFI_MANAGER_FOUND[code]), `${code}: wifi_manager ${hx(got ?? 'none')}, found ${hx(WIFI_MANAGER_FOUND[code] ?? 'none')}`);
+      if (code === 'E143') {
+        const put = (a, v) => { const x = img.slice(); x[a - 0x50000000] = v; return wm(x); };
+        const [sleep, post, word] = [put(0x50A6BF23, 101), put(0x50A6BEAF, 0x3D), put(0x518F54AF, 0x74)];
+        ok(sleep === undefined && /^wifiManager: 0 posts to the manager's queue/.test(post) && /in 2 words/.test(word), `E143 controls: ${hx(sleep ?? 'none')}; ${post}; ${word}`);
       }
     }
     // the ListMenu viewers' records at the port's place of E143's variable setter; on E143 the control: the second

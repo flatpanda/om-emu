@@ -7501,6 +7501,47 @@ export function afResult(img, at) {
   return { ok: ok.code, ng: ng.code };
 }
 
+// The wireless manager's request path as S-WIFIMNGR answers it (fact 'wifi_manager', src/lab/camapp.mjs;
+// docs/hle-gaps/4.10.md 4.10.7): {wait, ready, queue, free, ble_off}. D on E143, each form once on E143 to E148 (X);
+// undefined on a body without the wait (E118 to E142; E133 to E142 have a wifi_mngr_start without it), throws where
+// the wait is there and another form is not:
+// - wait: wifi_mngr_start (0x50a6bf00) sleeps `mov 100,d0; call OlyTaSS` (0x50a6bf22) and asks the manager-ready getter
+//   (0x50a6c216) again while it answers 0: `call G; extbu d0; cmp 0,d0; beq WAIT`
+// - ready: the byte the getter reads, `movbu (READY),d0; retf`. WIFI_MNGR's start alone sets it (0x517eb20d, the
+//   setter 0x50a6c20d)
+// - queue: the halfword with WIFI_MNGR_API_EXEC's id in the manager API's post (0x50a6be7d, the WIFI_POST_SPAN bytes
+//   before the wait): `movhu (QUEUE),d0; mov sp,a0; exth d0; add 8,a0; call OlyQeWr`, then `mov d0,d3; mov a2,a0; call
+//   FREE`
+// - free: that FREE, the kernel memory's release, which the manager calls on a start's parameter block too (0x517eb2b8)
+// - ble_off: the word with the application's callback for a Bluetooth that is off, `mov (BLE_OFF),a0; cmp 0,a0; beq;
+//   mov S,a0` before each use of the text S of BLE_HDLR's handler_received (0x518f54ad and three more), all of one word
+const WIFI_POST_SPAN = 0x200, WIFI_BLE_OFF_TEXT = '[BLE_HDLR] ble_disable_notify';
+export function wifiManager(img) {
+  const rule = 'wifiManager', D = (o) => h8(0x50000000 + o), waits = [];
+  for (let o = img.indexOf(0x80); o >= 0; o = img.indexOf(0x80, o + 1)) {
+    if (img[o + 1] !== 100) continue;
+    const sleep = callAt(img, o + 2), get = sleep && callAt(img, o + 2 + sleep.len), q = get && o + 2 + sleep.len + get.len;
+    if (!get || !bytesAt(img, q, [0x14, 0xa0, 0x00, 0xc8]) || q + 3 + (img[q + 4] << 24 >> 24) !== o) continue;
+    if (bytesAt(img, get.to, [0xfc, 0xa8, null, null, null, null, 0xde])) waits.push({ o, ready: u32(img, get.to + 2) });
+  }
+  if (!waits.length) return undefined;
+  if (waits.length > 1) throw new Error(`${rule}: ${waits.length} waits for a ready byte (${waits.map((w) => D(w.o)).join(', ')})`);
+  const [{ o: wait, ready }] = waits, posts = [], words = new Set();
+  for (let o = Math.max(0, wait - WIFI_POST_SPAN); o < wait; o++) {
+    if (!bytesAt(img, o, [0xfc, 0xac, null, null, null, null, 0x3c, 0x18, 0x20, 0x08])) continue;
+    const send = callAt(img, o + 10), p = send && o + 10 + send.len, free = send && bytesAt(img, p, [0x83, 0x98]) ? callAt(img, p + 2) : null;
+    if (free) posts.push({ queue: u32(img, o + 2), free: 0x50000000 + free.to });
+  }
+  if (posts.length !== 1) throw new Error(`${rule}: ${posts.length} posts to the manager's queue before the wait ${D(wait)}`);
+  const base = imageBase(img).base;
+  for (const s of findString(img, WIFI_BLE_OFF_TEXT, { nul: true })) for (const p of loadsOf(img, base + s)) {
+    if (!bytesAt(img, p - 10, [0xfc, 0xa0, null, null, null, null, 0xb0, 0x00, 0xc8, null])) throw new Error(`${rule}: the text's use at ${D(p)} does not follow a callback's test`);
+    words.add(u32(img, p - 8));
+  }
+  if (words.size !== 1) throw new Error(`${rule}: the callback for a Bluetooth that is off in ${words.size} words (${[...words].map(h8).join(', ')})`);
+  return { wait: 0x50000000 + wait, ready, ...posts[0], ble_off: [...words][0] };
+}
+
 // Whether S1 runs an AF as HALF_AF asks it (fact 'half_af', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.24), read at
 // the E143 places where recFile reads REC_FILE (E143, E146, E147). D on E143; the sites are E143's instructions with
 // the ids read left open (X: E146 and E147 hold both forms, E147 with other setting ids):
@@ -10978,6 +11019,8 @@ export function readFacts({ img, family, resLoad }) {
   facts.boot = bootState(img);
   facts.sections = sectionLoader(img);
   facts.mm_init = mmInit(img);
+  const wifi = wifiManager(img);                             // S-WIFIMNGR's reads
+  if (wifi !== undefined) facts.wifi_manager = wifi;
   const dpc = deferredCalls(img);
   if (dpc !== undefined) { facts.board.dpc = { triggers: dpc.triggers, irqs: dpc.irqs }; facts.dpc = { init: dpc.init }; }
   facts.encoder = encoderInit(img);

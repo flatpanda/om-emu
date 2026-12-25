@@ -233,6 +233,9 @@ export const MODULE_EVENT_POST_E143 = 0x50025095;
 // REC_MAIN's receive of a request (fact 'rec_request', src/fw/facts.mjs recRequest; S-RECREQ for an HDR merge): E143's
 // function that builds REC's packet from the requester's message, and its call of the queue receive with its return
 export const REC_REQUEST_E143 = { build: 0x50539B9C, receive: 0x5054DD40, back: 0x50539BC1 };
+// The wireless manager's request path as S-WIFIMNGR answers it (fact 'wifi_manager', src/fw/facts.mjs wifiManager,
+// which has the evidence): E143's values
+export const WIFI_MANAGER_E143 = { wait: 0x50A6BF22, ready: 0xA33EBF34, queue: 0x60043580, free: 0x50003090, ble_off: 0xA3212170 };
 // The movie module's copy as S-MOVFRAMES writes it (fact 'movie_frames', src/fw/facts.mjs movieFrames; MOVFRAMES_E143
 // in src/lab/camapp.mjs; docs/hle-gaps/4.3.md 4.3.47, 4.3.53): E143's values (the copy and its size, its one reader, the
 // rate code's and the frame count's offsets in it, the movie module's mode byte's pointer, the rate getter's and the

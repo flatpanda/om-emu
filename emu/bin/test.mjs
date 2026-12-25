@@ -1142,6 +1142,17 @@ if (take("H-IOEXPTASK")) {
   [...tu.bad, ...ts.bad, ...(t6.status === 0 ? [] : (t6.stdout + t6.stderr).trim().split('\n').map((l) => `E146: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += tu.bad.length + ts.bad.length + (t6.status === 0 ? 0 : 1);
 }
+// the body IS controller on its link, with BC's module init and BC_MAIN natively (test_ismcu.mjs; S-ISMCU, H-ISINIT and
+// H-ISTASK, opt-in; docs/hle-gaps/4.7.md 4.7.61): the pins' and the controller's units, the rule on E143, E146 and E147,
+// BC_MAIN's start on E143; the negative control ismcu-ready-low
+if (take("the IS controller's link")) {
+  const { isPinsUnits, isMcuUnits, isMcuShapes, isMcuSession } = await import('../test/test_ismcu.mjs');
+  const shapes = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_ismcu.mjs', import.meta.url).pathname, 'shapes'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const own = [isPinsUnits(), isMcuUnits(), await isMcuShapes(), await isMcuSession()], others = await Promise.all(shapes.map(async ([m, p]) => [m, await p]));
+  console.log(`the IS controller's link: ${own.map((x) => `${x.checks - x.bad.length}/${x.checks}`).join(', ')}; the rule on ${others.map(([m, p]) => `${m} ${p.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...own.flatMap((x) => x.bad), ...others.flatMap(([m, p]) => (p.status === 0 ? [] : (p.stdout + p.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += own.reduce((n, x) => n + x.bad.length, 0) + others.filter(([, p]) => p.status !== 0).length;
+}
 // group 1's keys on the IO expanders with H-IOEXPTASK (test_ioexp.mjs; docs/hle-gaps/4.7.md 4.7.51), E143 and E146: the
 // body expander's pins, its GPIO event and the pins' callback in S-KEYBITS' place (A-IOEXP-3), the PBH expander's task
 // with no holder (H-IOEXPPBH); the negative controls no-ioexpline and no-giopress

@@ -27,6 +27,7 @@ import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { SioBus } from './sio.mjs';
 import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
+import { isMcuBringUp } from './ismcu.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
 import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, lvStateSetting, evfRefused, heapBlocks, caTouchEvent, callAt, loggerFlag, heapMemory } from '../fw/facts.mjs';
@@ -137,6 +138,15 @@ export function envVar(env, key, name, fallback = undefined) {
   const fromEnv = env?.[key];
   if (fromEnv !== undefined) return fromEnv;
   return globalThis.process?.env?.[name] ?? fallback;
+}
+// S-ISMCU's opt-in (src/lab/ismcu.mjs; docs/hle-gaps/4.7.md 4.7.61): opts.is_mcu, env.is_mcu or OM_IS_MCU 'native', on a
+// board with the IS controller's pins; 'off', the default: no pins, no BC driver, S-TAKEREQ and S-TAKEBC as before
+export function isMcuWanted(opts, env) {
+  const v = opts.is_mcu ?? envVar(env, 'is_mcu', 'OM_IS_MCU');
+  if (v === undefined || v === 'off') return false;
+  if (v !== 'native') throw new ValueError(`is_mcu ${show(v)}: only 'native' or 'off'`);
+  if (!boardKnows('is_link')) throw new ValueError(`is_mcu native: ${MODEL}'s IS controller pins are not read (src/fw/board.mjs is_link)`);
+  return true;
 }
 // USB_IDLE (docs/hle-gaps/4.10.md 4.10.2, 4.10.3; docs/hle-gaps/4.3.md 4.3.28): the USB cable at a session's start, as
 // the sub-CPU's PC13 (active low, D): 'out' (PC13 high, no cable) or 'in' (PC13 low), opts.usb_idle, env.usb_idle or
@@ -1961,6 +1971,8 @@ export class PlaySession extends N.NavSession {
     // high would then take IRQ 132 into a null handler (X: E146's start, fault 3 at 0x8940): there the pin is not
     // modelled, as before
     if ((opts.touch ?? 'gui') !== 'off' && MODEL_INFO.touch !== false && D.HAS_TOUCH && tpIntModelled()) env = { ...env, machine: { ...(env.machine ?? {}), touchInt: true } };
+    const isMcu = isMcuWanted(opts, env);
+    if (isMcu) env = { ...env, machine: { ...(env.machine ?? {}), isPins: true } };   // S-ISMCU's lines (src/dev/ispins.mjs)
     // defaults for the keys kw does not give (a key given as null keeps it)
     const setdefault = (key, v) => { if (!Object.hasOwn(k, key)) k[key] = v; };
     setdefault('time', true);
@@ -1970,6 +1982,7 @@ export class PlaySession extends N.NavSession {
     super(env, k);
     this.opts = opts;
     this.loader = loader === 'native' ? new BootLoader(this, env) : null;
+    this.is_mcu_native = isMcu;
     this.native_boot_through = nativeBootThrough;
     this.cpu2_note = cpu2 === 'auto' && E143_FAMILY.includes(MODEL) && strictCacheOn ? 'cpu2: stand-in (--cpu2 auto under --strict cache: the data-cache model is CPU 0\'s)' : null;
     // S-CAMAPP: the application's own work in a step (a mode change reloads its settings) is ten times the GUI's budget
@@ -2349,6 +2362,7 @@ export class PlaySession extends N.NavSession {
     // H-TTIMER (the option sleep on, src/lab/sleep.mjs): SC_TTIMER, boot stage 1_o, after UI_IN's start
     this.sleep?.bring_up();
     if (this.touch_on) this.touch_bring_up();
+    if (this.is_mcu_native) isMcuBringUp(this);          // H-ISINIT, H-ISTASK, S-ISMCU (boot marks 1_o, 1_k)
     if (o.take) this.stb_props_bring_up();               // H-STBPROP where TAKE's strobe runs (boot mark 1_H, after 1_G)
     if (!E143_FAMILY.includes(MODEL) && o.mutant !== 'no-stbcharge') this.stb_charge_bring_up();   // H-STBCHARGE (1_H, 2_g)
     this.takeover_bring_up();

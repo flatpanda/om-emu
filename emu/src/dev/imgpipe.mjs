@@ -334,18 +334,26 @@
 //   come, I). The two ends come together RUN_NS after the go (I, from the driver: IRQ 302's handler gives the length,
 //   phase 8, and phase 12, the resizer's end on IRQ 288, ends the wait that reads it; in mode 2 the first handler's
 //   +0x108 = 4 raises IRQ 288 too, whose handler clears the resizer's enable, so that end must be there by then)
-// JPEG Edit's Shadow Adj (docs/hle-gaps/4.8.md 4.8.45) is refused by its name at its first program. 0x5048f96d, called by
-// the play module alone (0x518b3660), is a local tone correction of five requests (D):
-//   1  kind 3, stage 0xf019: the picture's means over blocks of 8, 16 or 32 pixels (by its longer side, 0x5048faa5..b3)
-//      as the image format 4101, four bytes a pixel (X: masks A 0x80201, B 0x101001, C 0, the reduction unit's codes 15
-//      and 15 at +0xf00, +0x8b8 0x1000004; 1600 x 1200 to 100 x 75)
-//   2  kind 3, stage 0xf001: those scaled to 40 x 30 (X, past the refusal in a probe: A 0x80301, the input code 2)
-//   3  the first again with blocks of 4, 8, 16 or 32 (0x5048fc6d..87; X: codes 7 and 7, 200 x 150)
-//   4  kind 5, stage 0xf001: from the two, two maps of the image format 14336 (0x5048fe66..0x5048ff17), by a unit of its
-//      own at 0x9c500000 (its start 0x5050c1cc, IRQ 298), which the lab has no model of: its tables and a table of 1024
-//      words go in (0x5050c319) and what it computes from them is not in the firmware's code
+// JPEG Edit's Shadow Adj (docs/hle-gaps/4.8.md 4.8.45, 4.8.55). 0x5048f96d, called by the play module alone
+// (0x518b3660), is a local tone correction of five requests (D; the words X, a probe of a 1616 x 1080 picture on E143,
+// E146 and E147, 2026-12-24):
+//   1  kind 3, stage 0xf019: the picture's means over blocks of 8, 16 or 32 pixels (a longer side up to 480, up to 1920,
+//      above: 0x5048faa5..b3) as the image format 4101, four bytes a cell (masks A 0x80201, B 0x101001, C 0; +0x8b8
+//      0x1000004; +0x8ac bits 16..3 the pitch in 128 bytes). The input unit reads the 3074 picture, the resizer passes a
+//      rectangle of whole blocks 1:1 (+0xb5a0 its size, +0xb518 its start: 1072 of 1080 rows, from row 4, so the cut is
+//      CENTRED: the request sets the source's used size and leaves its centre), and the reduction unit, here BEHIND the
+//      resizer (+0xce8's input 15, the chain's tail after the resizer, D 0x50474e34; +0xcd8 0xe010000; the output's
+//      input +0xcf0 26), makes the cells, +0xb5b8 of them, by the codes +0xf00 (each size / cells - 1, 0x50475a93..)
+//   2  kind 3, stage 0xf001: those scaled to 40 x 30, in 4101 again (A 0x80301, B 0x100001; the input unit's code 2,
+//      +0x470 0 and +0xb554 0, +0x46c's pitch in 32 cells; the prefilter and the map as the memory program's, the centre
+//      of an odd size the even one's, A-IMGPIPE-21)
+//   3  the first again with blocks of 4, 8, 16 or 32 (a longer side below 1024, 2048, 9601, above: 0x5048fc6d..87)
+//   4  kind 5: from the two, two maps, by a unit of its own at 0x9c500000 (src/dev/imgsat.mjs, S-IMGSAT)
 //   5  kind 3, stage 0xf001: the picture into the destination with the two maps (0x5048ff43..0x5048ffe8)
-// The first three are scales the model could do but for 4101's component order (?), and nothing would show them.
+// The means are A-IMGPIPE-23 (I): a cell is the mean, rounded to nearest, of its block's luma and of the chroma samples
+// that lie in the block, each plane as the reduction unit's other runs take it (A-IMGPIPE-8). The order of a cell's
+// bytes is A-IMGPIPE-24 (?): Y, Cb, Cr, 0; no code of the CPU's that reads a 4101 picture was found, so nothing in the
+// firmware says it, and in the lab only request 2 and S-IMGSAT, which computes nothing, take such a picture.
 // A development outside still mode (docs/hle-gaps/4.3.md 4.3.85; X, E143, E146 and E147: the first job of High Res Shot's
 // merge, ISEQ_PROC's request of kind 0): masks A 0x803d1, B 0x1101001, C 0, the pages of the still's set-up besides the
 // memory program's, its go, and as source (+0xb550, +0xb548) the captured Bayer frame, 5208 x 3912 at 0x08000000. The
@@ -511,8 +519,14 @@ const FORMAT_3079 = 7, DST2 = 0xb574, PITCH_BYTES = 128;
 // the image format 3076 (docs/hle-gaps/4.8.md 4.8.45): the low nibble 1 (class 3 subtype 4, 0x5047ed5a -> 0x5047ee70), the
 // luma plane alone, its pitch unit by the page's subtype word +0x8c0 (0x5047ef6d, the table 0x6065b000), 0 for 128
 const FORMAT_LUMA = 1, LUMA_KIND = 0x8c0;
-// the image format 4101's low nibble (class 4 subtype 5, 0x5047ee58), which only Shadow Adj's programs ask for (above)
-const FORMAT_4101 = 4;
+// the image format 4101's low nibble (class 4 subtype 5, 0x5047ee58), which only Shadow Adj's programs ask for (above):
+// four bytes a cell, the pitch in 128 bytes; the block means' chain (X), the cells' number and the blocks' codes; the
+// input unit's words for a 4101 source (X; the code 2, 0x50479d0c)
+const FORMAT_4101 = 4, CELL_BYTES = 4, CELLS = 0xb5b8, MEAN_CODES = [3, 7, 15, 31];
+const MEANS_CHAIN = [[PRE.input, 0xf], [PRE.next, 0xe010000], [0xcf0, 0x1a], [PRE.on, 1], [PRE.flag, 0], [PRE.rsz, 0x207], [0xb4e0, 0x81], [0xb4b8, 0x1001], [0xb70c, 0x10], [0xb768, 1]];
+// request 5's mask C, the stages' unit's part for the two maps (X)
+const SAT_C = 0x80000;
+const CELL_INPUT = [[0x470, 0], [0x474, 0x76543210], [0x47c, 2], [0x480, 1], [0x484, 0x10000]];
 // the output's direction and its mirror bit (above; 4.8.41): the source's quarter turn clockwise, counterclockwise and
 // its half turn. Not in P: the set-up writes the whole page, and a bare 0 is the straight output
 export const TURN = { dir: 0x8c4, mirror: 0x8b4 };
@@ -559,13 +573,13 @@ function firstOf(c, w, h) {
 // A-IMGPIPE-2: the planes (Y of w a row, Cb and Cr of cw) sampled at the map's positions by linear interpolation between
 // the four neighbours, the chroma at the even pixel of each destination pair at half its x; the 3074 rows out. A start
 // before the first sample (A-IMGPIPE-21) takes that sample
+const lerp = (s, x, fx, row0, row1, fy) => {
+  const xb = fx ? x + 1 : x;
+  const top = s[row0 + x] * (4096 - fx) + s[row0 + xb] * fx, bottom = s[row1 + x] * (4096 - fx) + s[row1 + xb] * fx;
+  return (top * (4096 - fy) + bottom * fy + (1 << 23)) / (1 << 24) | 0;
+};
 function resample(ys, cbs, crs, w, cw, { dw, dh, ax, ay, x0, y0, bytes }) {
   const out = new Uint8Array(bytes * dh);
-  const lerp = (s, x, fx, row0, row1, fy) => {
-    const xb = fx ? x + 1 : x;
-    const top = s[row0 + x] * (4096 - fx) + s[row0 + xb] * fx, bottom = s[row1 + x] * (4096 - fx) + s[row1 + xb] * fx;
-    return (top * (4096 - fy) + bottom * fy + (1 << 23)) / (1 << 24) | 0;
-  };
   for (let y = 0; y < dh; y++) {
     const sy = Math.max(0, y0 + y * ay), yi = sy >>> 12, fy = sy & 4095, yb = fy ? yi + 1 : yi;
     for (let x = 0; x < dw; x++) {
@@ -575,6 +589,19 @@ function resample(ys, cbs, crs, w, cw, { dw, dh, ax, ay, x0, y0, bytes }) {
       const sc = sx >>> 1, ci = sc >>> 12, fc = ci + 1 < cw ? sc & 4095 : 0;
       out[o + 1] = lerp(cbs, ci, fc, yi * cw, yb * cw, fy);
       out[o + 3] = lerp(crs, ci, fc, yi * cw, yb * cw, fy);
+    }
+  }
+  return out;
+}
+
+// the same for a 4101 picture's three planes of w cells a row, each at its own full resolution; the 4101 rows out
+function resampleCells(planes, w, { dw, dh, ax, ay, x0, y0 }) {
+  const out = new Uint8Array(CELL_BYTES * dw * dh);
+  for (let y = 0; y < dh; y++) {
+    const sy = Math.max(0, y0 + y * ay), yi = sy >>> 12, fy = sy & 4095, yb = fy ? yi + 1 : yi;
+    for (let x = 0; x < dw; x++) {
+      const sx = Math.max(0, x0 + x * ax), o = CELL_BYTES * (y * dw + x);
+      for (let k = 0; k < 3; k++) out[o + k] = lerp(planes[k], sx >>> 12, sx & 4095, yi * w, yb * w, fy);
     }
   }
   return out;
@@ -642,7 +669,9 @@ export class ImgPipe {
     this.matrix_runs = 0;              // those with a matrix that is not the identity (A-IMGPIPE-19)
     this.raw_runs = 0;                 // the raw programs' runs, kinds 1 and 11 (A-IMGRAW-1, imgraw.mjs)
     this.v420_runs = 0;                // the decodes of a 4:2:0 stream (A-IMGPIPE-20)
-    this.odd_runs = 0;                 // the decodes of a picture of an odd width or height (A-IMGPIPE-21)
+    this.odd_runs = 0;                 // the decodes of a picture of an odd width or height, and the scales of such block means (A-IMGPIPE-21)
+    this.means_runs = 0;               // Shadow Adj's block means into the image format 4101 (A-IMGPIPE-23, A-IMGPIPE-24)
+    this.cells_runs = 0;               // and the runs that scale such a picture
     this.encodes = 0;                  // the encode program's runs, measures included (A-IMGPIPE-11 to -13)
     this.scaled_encodes = 0;           // those whose picture the memory program scales in the same go
     this.zero_quants = 0;              // those with a quantization table entry of 0 (A-IMGPIPE-13)
@@ -699,6 +728,14 @@ export class ImgPipe {
     return this.written.has(0x004) && MEM_A.includes(this.r(0x004)) && this.written.has(0x014) && MEM_B.includes(this.r(0x014)) && is(0x01c, ENC_MASKS[2][1])
       && is(D.out_mode, 1) && is(MEM_INPUT[0][0], MEM_INPUT[0][1]) && is(MEM_INPUT[2][0], MEM_INPUT[2][1]);
   }
+  // which of JPEG Edit's Shadow Adj's programs the words written since the last go set up, by the masks and the image
+  // format 4101 on the output's side: the block means, a 4101 picture scaled, or null for neither
+  shadow() {
+    const is = (o, v) => this.written.has(o) && this.r(o) === v, a = this.r(0x004);
+    if (!this.written.has(0x004) || !is(0x01c, 0) || !this.written.has(P.format) || (this.r(P.format) & 0x10f) !== FORMAT_4101) return null;
+    if (a === MEM_A[0] && is(0x014, MEM_B[1])) return 'means';
+    return (MEM_A.includes(a) || a === MEM_A_FULL) && is(0x014, MEM_B[0]) && is(...CELL_INPUT[2]) ? 'cells' : null;
+  }
   // S-PIPESTILL: the resizers' programs' sizes in words as the body's copy writes them ({1: n1, 2: n2}; E143 5026 and
   // 32, E146 and E147 5029 and 32: src/lab/rec.mjs resizerCopy)
   still_programs(words) {
@@ -725,6 +762,7 @@ export class ImgPipe {
       this.pending = null;
       this.regs[DIRECT_STATUS >> 2] = (this.regs[DIRECT_STATUS >> 2] | value) >>> 0; this.update(); return;
     }
+    if (!dbg && this.texture() && this.r(0x01c) === SAT_C && !this.known(off)) return no('JPEG Edit\'s Shadow Adj, its last request: the picture through the two maps of the unit at 0x9c500000 is not modelled');
     if (dbg || size !== 4 || (off & 3) || !this.known(off)) return no('');
     this.touched = true;
     if (off === ENC_FULL && !this.still && value !== ENC_FULL_BIT) return no('+0x1a4 other than its bit 5');
@@ -753,6 +791,15 @@ export class ImgPipe {
     if (off === GO.at(-1)[0] && value === 0 && this.rawKind()) {
       if (this.busy()) return no('a start while a run is in progress');
       const why = this.startRaw(this.rawKind());
+      this.written.clear(); this.jwritten.clear(); this.started = false;
+      if (why) return no(why);
+      this.regs[off >> 2] = value;
+      return;
+    }
+    if (off === GO.at(-1)[0] && value === 0 && this.shadow() !== null) {
+      // a go of JPEG Edit's Shadow Adj
+      if (this.busy()) return no('a start while a run is in progress');
+      const why = this.shadow() === 'means' ? this.startMeans() : this.startCells();
       this.written.clear(); this.jwritten.clear(); this.started = false;
       if (why) return no(why);
       this.regs[off >> 2] = value;
@@ -895,10 +942,6 @@ export class ImgPipe {
     if (this.encoding && this.encodeMasks()) return this.startEncode(value);
     if (this.encoding && this.scaledMasks()) return this.startEncode(value, true);
     const r = (o) => this.r(o), bad = [];
-    if (value === 0 && r(0x004) === MEM_A[0] && r(0x014) === MEM_B[1] && r(0x01c) === 0 && (r(P.format) & 0x10f) === FORMAT_4101) {
-      const size = (v) => `${v & 0xffff} x ${v >>> 16}`;
-      return `JPEG Edit's Shadow Adj, the local tone correction 0x5048f96d: its block means of the ${size(r(P.src_size))} picture (the stage 0xf019, codes ${hex8(r(PRE.codes))}) into the image format 4101, +0x8b8 ${hex8(r(P.format))}, at ${hex8(r(P.dst) << 4)}: the unit at 0x9c500000 that makes its gain maps from them is not modelled`;
-    }
     for (const [off, want] of GO.slice(0, -1)) if (!this.written.has(off) || r(off) !== want) bad.push(`+0x${off.toString(16)} ${hex8(r(off))}`);
     if (value !== GO.at(-1)[1] || bad.length) return `the go's words ${bad.join(', ')} and ${hex8(value)}: only the decode's go is modelled`;
     if (!this.started) return 'a go without the codec\'s start: only the decode is modelled';
@@ -1040,8 +1083,9 @@ export class ImgPipe {
   // The resizer's map and the output unit's words for a source of w x h (the decode's and the memory program's): the
   // map's steps and start, the destination's address, size, format and pitch, or the reason they are refused
   // (part: the memory program's, whose request may name a part of the source: its centre anywhere, the map inside;
-  // odd: 1 for an axis whose centre is the even size's, its map from half a pixel before the source: A-IMGPIPE-21)
-  map(w, h, part = false, odd = [0, 0]) {
+  // odd: 1 for an axis whose centre is the even size's, its map from half a pixel before the source: A-IMGPIPE-21;
+  // output: the output unit's reader, cells() for a 4101 picture)
+  map(w, h, part = false, odd = [0, 0], output = (dw, dh) => this.output(dw, dh)) {
     const r = (o) => this.r(o);
     const dw = r(P.dst_size) & 0xffff, dh = r(P.dst_size) >>> 16, ax = r(P.ax), ay = r(P.ay);
     if (!dw || !dh || (dw & 1) || r(P.dst_last) !== (((dh - 1) << 16) | (dw - 1)) >>> 0) return `the destination's size ${hex8(r(P.dst_size))} and last pixel ${hex8(r(P.dst_last))}`;
@@ -1055,7 +1099,7 @@ export class ImgPipe {
     const x0 = (r(P.cx) << 8) + s32(r(P.x0)), y0 = (r(P.cy) << 8) + s32(r(P.y0));
     const x1 = x0 + (dw - 1) * ax, y1 = y0 + (dh - 1) * ay;
     if (!ax || !ay || ax > 0xfffff || ay > 0xfffff || x0 < -2048 * odd[0] || y0 < -2048 * odd[1] || x1 > (w - 1) << 12 || y1 > (h - 1) << 12) return `the map ${x0 / 4096}..${x1 / 4096} x ${y0 / 4096}..${y1 / 4096} leaves the source's ${w} x ${h}`;
-    const out = this.output(dw, dh);
+    const out = output(dw, dh);
     return typeof out === 'string' ? out : { ...out, ax, ay, x0, y0, x1, y1, whole };
   }
   // The output unit's words for a destination of dw x dh: its address, pitch and row bytes, or the reason they are refused
@@ -1127,17 +1171,17 @@ export class ImgPipe {
   }
   // The map of a program without the map unit (A-IMGPIPE-6: the source 1:1 from its first pixel) and the output unit's
   // words for a destination of dw x dh, or the reason they are refused
-  unmapped(dw, dh, what) {
+  unmapped(dw, dh, what, output = (w, h) => this.output(w, h)) {
     const r = (o) => this.r(o);
     if (s32(r(P.dcx)) !== -((dw - 1) << 11) || s32(r(P.dcy)) !== -((dh - 1) << 11)) return `the ${what}'s centres ${hex8(r(P.dcx))}, ${hex8(r(P.dcy))} are not the destination's`;
-    const out = this.output(dw, dh);
+    const out = output(dw, dh);
     return typeof out === 'string' ? out : { ...out, ax: 4096, ay: 4096, x0: 0, y0: 0, x1: (dw - 1) << 12, y1: (dh - 1) << 12 };
   }
   // the memory program's without the map, from a source buffer of w x h
-  copyMap(w, h) {
+  copyMap(w, h, output) {
     const r = (o) => this.r(o), dw = r(P.dst_size) & 0xffff, dh = r(P.dst_size) >>> 16;
     if (!dw || !dh || (dw & 1) || dw > w || dh > h || r(P.dst_last) !== (((dh - 1) << 16) | (dw - 1)) >>> 0) return `the copy's destination ${hex8(r(P.dst_size))} / ${hex8(r(P.dst_last))} against the source's ${w} x ${h}`;
-    const map = this.unmapped(dw, dh, 'copy');
+    const map = this.unmapped(dw, dh, 'copy', output);
     return typeof map === 'string' ? map : { ...map, whole: dw === w && dh === h };
   }
   // The full-size decode (docs/hle-gaps/4.3.md 4.3.38; the unit masks A 0x80001, B 0x100001, C 0x107: neither the
@@ -1195,15 +1239,7 @@ export class ImgPipe {
     const c0 = pre ? 0 : 2 * Math.max(0, (map.x0 >>> 13) - m), r0 = pre ? 0 : Math.max(0, (map.y0 >>> 12) - m);
     const pw = pre ? w : Math.min(w, 2 * ((map.x1 >>> 13) + 2 + m)) - c0, ph = pre ? h : Math.min(h, (map.y1 >>> 12) + 2 + m) - r0;
     // the 3074 pairs Y Cb Y Cr into planes at their own resolution
-    const row = new Uint8Array(pw * 2);
-    let cw = pw >> 1, sy = new Uint8Array(pw * ph), sb = new Uint8Array(cw * ph), sr = new Uint8Array(cw * ph);
-    for (let y = 0; y < ph; y++) {
-      this.bus.read(src + (r0 + y) * spitch + 2 * c0, row);
-      for (let x = 0; x < pw; x += 2) {
-        const o = 2 * x, c = y * cw + (x >> 1);
-        sy[y * pw + x] = row[o]; sb[c] = row[o + 1]; sy[y * pw + x + 1] = row[o + 2]; sr[c] = row[o + 3];
-      }
-    }
+    let cw = pw >> 1, [sy, sb, sr] = this.pairs(src + r0 * spitch + 2 * c0, spitch, pw, ph);
     // the reduction unit (A-IMGPIPE-8), the map's source the reduced picture, as in the decode
     const pic = { components: [[pw, sy], [cw, sb], [cw, sr]].map(([width, samples]) => ({ width, height: ph, samples })) };
     const red = pre ? this.reduce(pic) : null;
@@ -1242,6 +1278,103 @@ export class ImgPipe {
     this.runs += 1;
     this.raw_runs += 1;
     this.pending = { ...run, rec: { n: this.runs, t_ns: this.clock.t, ...run.rec } };
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
+  // a 3074 picture's pairs Y Cb Y Cr in memory as its planes [Y, Cb, Cr], the chroma's of half the width
+  pairs(at, pitch, w, h) {
+    const cw = w >> 1, row = new Uint8Array(w * 2), sy = new Uint8Array(w * h), sb = new Uint8Array(cw * h), sr = new Uint8Array(cw * h);
+    for (let y = 0; y < h; y++) {
+      this.bus.read(at + y * pitch, row);
+      for (let x = 0; x < w; x += 2) {
+        const o = 2 * x, c = y * cw + (x >> 1);
+        sy[y * w + x] = row[o]; sb[c] = row[o + 1]; sy[y * w + x + 1] = row[o + 2]; sr[c] = row[o + 3];
+      }
+    }
+    return [sy, sb, sr];
+  }
+  // what every program of Shadow Adj needs of its go and its set-up: the go's words (go), the words `need` written, the
+  // resizer's end enabled and the words `fixed` with the values the driver gives them; the reason it is refused, or null
+  shadowWords(what, go, need, fixed) {
+    const r = (o) => this.r(o), at = (o) => `+0x${o.toString(16)} ${hex8(r(o))}`, named = `Shadow Adj's ${what}`;
+    const bad = go.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
+    if (bad.length || this.written.has(0x0c8)) return `${named}: the go's ${bad.map(([o]) => at(o)).join(', ')}${this.written.has(0x0c8) ? ', +0xc8 written' : ''}: only 0x5048198b's go without the codec is modelled`;
+    if (this.started) return `${named}: the codec's start in a program without the codec`;
+    const miss = [...need, RSZ_ENABLE, ...fixed.map(([o]) => o)].filter((o) => !this.written.has(o));
+    if (miss.length) return `${named}: ${miss.slice(0, 8).map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
+    if (!(r(RSZ_ENABLE) & RSZ_END)) return `${named}: the resizer's end is not enabled (+0xb478 bit 0)`;
+    const other = fixed.filter(([o, v]) => r(o) !== v);
+    return other.length ? `${named}: ${other.slice(0, 8).map(([o]) => at(o)).join(', ')}: not the words the driver writes for it` : null;
+  }
+  // the 3074 source of Shadow Adj's requests 1, 3 and 5: {src, pitch, w, h}, or the reason it is refused
+  shadowSource(what) {
+    const r = (o) => this.r(o), w = r(P.src_size) & 0xffff, h = r(P.src_size) >>> 16, ppx = ((r(MEM_PITCH) >>> 3) & 0x3fff) * PITCH_UNIT, src = (r(P.src) << 4) >>> 0, pitch = 2 * ppx;
+    if (!w || !h || (w & 1) || ppx < w || r(MEM_HALF) !== (ppx * h) >>> 4) return `Shadow Adj's ${what}: the source ${w} x ${h} at a pitch of ${ppx} pixels, +0xb554 ${hex8(r(MEM_HALF))}`;
+    if (!this.bus.span(src, (h - 1) * pitch + 2 * w)) return `Shadow Adj's ${what}: the source's ${h} rows of ${2 * w} bytes from ${hex8(src)} (pitch ${pitch}) are not on the bus's memory`;
+    return { src, pitch, w, h };
+  }
+  // the output unit's words for a 4101 picture of cw x ch cells: its address and pitch, or the reason they are refused
+  cells(cw, ch) {
+    const r = (o) => this.r(o), dst = (r(P.dst) << 4) >>> 0, pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES, row = CELL_BYTES * cw;
+    if (r(P.dst_x) || r(TURN.dir) || r(TURN.mirror)) return `the destination's x ${hex8(r(P.dst_x))}, direction ${hex8(r(TURN.dir))} and mirror ${hex8(r(TURN.mirror))} in the image format 4101: not modelled`;
+    if (!cw || !ch || pitch < row) return `${ch} rows of ${cw} cells at a pitch of ${pitch} bytes in the image format 4101`;
+    if (!this.bus.span(dst, (ch - 1) * pitch + row)) return `the 4101 destination's ${ch} rows of ${row} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
+    return { dw: cw, dh: ch, dst, pitch, bytes: row };
+  }
+  // Shadow Adj's requests 1 and 3 (above): the means over square blocks of a centred rectangle of whole blocks, one
+  // 4101 cell a block (A-IMGPIPE-23, A-IMGPIPE-24)
+  startMeans() {
+    const r = (o) => this.r(o), what = 'block means';
+    const why = this.shadowWords(what, MEM_GO, [...MEM_NEED, PRE.codes, CELLS], [...MEM_INPUT, ...MEANS_CHAIN]);
+    if (why) return why;
+    const s = this.shadowSource(what), code = r(PRE.codes) & 0xff, n = code + 1, cw = r(CELLS) & 0xffff, ch = r(CELLS) >>> 16;
+    if (typeof s === 'string') return s;
+    if (!MEAN_CODES.includes(code) || r(PRE.codes) !== (code << 8 | code)) return `Shadow Adj's block means: the codes ${hex8(r(PRE.codes))}: only the square blocks of 4, 8, 16 and 32 the driver picks are modelled`;
+    if (r(P.dst_size) !== ((ch * n) << 16 | (cw * n)) >>> 0) return `Shadow Adj's block means: ${cw} x ${ch} cells of ${n} x ${n} against the resizer's ${hex8(r(P.dst_size))}`;
+    const map = this.map(s.w, s.h, true, [0, 0], () => this.cells(cw, ch));
+    if (typeof map === 'string') return map;
+    // (the driver's rectangle lies centred in the source, so its start is half the even remainder: whole; an odd x would
+    // put a block's edge between the two pixels of a pair)
+    if (map.ax !== 4096 || map.ay !== 4096 || (map.x0 & 0x1fff) || (map.y0 & 0xfff)) return `Shadow Adj's block means: the steps ${hex8(map.ax)}, ${hex8(map.ay)} from ${map.x0 / 4096}, ${map.y0 / 4096}: only whole rows from an even pixel, 1:1, are modelled`;
+    const x0 = map.x0 >>> 12, y0 = map.y0 >>> 12, w = cw * n, planes = this.pairs(s.src + y0 * s.pitch + 2 * x0, s.pitch, w, ch * n), out = new Uint8Array(map.bytes * ch);
+    for (const [k, plane] of planes.entries()) {
+      const pw = k ? w >> 1 : w, bw = k ? n >> 1 : n, all = bw * n;
+      for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+        let sum = 0;
+        for (let j = 0; j < n; j++) for (let i = 0, o = (y * n + j) * pw + x * bw; i < bw; i++) sum += plane[o + i];
+        out[y * map.bytes + CELL_BYTES * x + k] = Math.floor((sum + (all >> 1)) / all);
+      }
+    }
+    this.means_runs += 1;
+    return this.shadowRun({ means: n, src: s.src, src_pitch: s.pitch, width: s.w, height: s.h, from: [map.x0, map.y0] }, map, out);
+  }
+  // Shadow Adj's request 2 (above): a 4101 picture scaled into another, each of its planes as the memory program does a
+  // luma plane (A-IMGPIPE-2)
+  startCells() {
+    const r = (o) => this.r(o), what = 'scaled block means', a = r(0x004), copy = a === MEM_A_FULL, pf = (a & MEM_PF) !== 0;
+    const why = this.shadowWords(what, MEM_GO, [...MEM_NEED.filter((o) => !(copy && MAP_PF.has(o))), ...(pf ? MEM_PF_NEED : [])], [...CELL_INPUT, [MEM_HALF, 0]]);
+    if (why) return why;
+    const w = r(P.src_size) & 0xffff, h = r(P.src_size) >>> 16, pitch = ((r(MEM_PITCH) >>> 3) & 0x3fff) * PITCH_BYTES, src = (r(P.src) << 4) >>> 0, row = CELL_BYTES * w;
+    if (!w || !h || pitch < row) return `Shadow Adj's scaled block means: the source ${w} x ${h} at a pitch of ${pitch} bytes`;
+    if (!this.bus.span(src, (h - 1) * pitch + row)) return `Shadow Adj's scaled block means: the source's ${h} rows of ${row} bytes from ${hex8(src)} (pitch ${pitch}) are not on the bus's memory`;
+    const cells = (dw, dh) => this.cells(dw, dh), map = copy ? this.copyMap(w, h, cells) : this.map(w, h, false, [w & 1, h & 1], cells);
+    if (typeof map === 'string') return map;
+    const f = pf ? this.filters() : [null, null];
+    if (typeof f === 'string') return f;
+    const bytes = new Uint8Array(row), planes = [0, 1, 2].map(() => new Uint8Array(w * h));
+    for (let y = 0; y < h; y++) {
+      this.bus.read(src + y * pitch, bytes);
+      for (let x = 0; x < w; x++) for (let k = 0; k < 3; k++) planes[k][y * w + x] = bytes[CELL_BYTES * x + k];
+    }
+    const filtered = planes.map((p) => [[f[0], true], [f[1], false]].reduce((q, [taps, along]) => (taps ? prefilter(q, w, h, taps, along) : q), p));
+    this.cells_runs += 1;
+    if ((w | h) & 1) this.odd_runs += 1;
+    return this.shadowRun({ cells: true, src, src_pitch: pitch, width: w, height: h, step: [map.ax, map.ay], from: [map.x0, map.y0], taps: f }, map, resampleCells(filtered, w, map));
+  }
+  // a run of Shadow Adj's: its rows (map.bytes each) written and the resizer's end raised RUN_NS on (A-IMGPIPE-1)
+  shadowRun(rec, map, out) {
+    this.runs += 1;
+    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, shadow: true, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh, ...rec }, out, row: map.bytes };
     this.due = this.clock.t + RUN_NS;
     return null;
   }

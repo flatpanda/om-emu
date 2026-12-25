@@ -743,6 +743,7 @@ export class Player {
     if (pipe?.full_runs) used.push('A-IMGPIPE-5', 'A-IMGPIPE-6');                           // the full-size decode (OK in playback)
     if (pipe?.planar_runs) used.push('A-IMGPIPE-7');                                        // a run into the format 3079 (E146, E147)
     if (pipe?.luma_runs) used.push('A-IMGPIPE-22');                                         // a run into the format 3076 (E143's face picture)
+    if (pipe?.means_runs) used.push('A-IMGPIPE-23', 'A-IMGPIPE-24');                        // Shadow Adj's block means into the format 4101
     if (pipe?.reduced_runs) used.push('A-IMGPIPE-8');                                       // a decode through the reduction unit (INFO's detail view)
     if (pipe?.offset_runs) used.push('A-IMGPIPE-9');                                        // a run into a row's middle (INFO's detail view, the index view)
     if (pipe?.limited_runs) used.push('A-IMGPIPE-10');                                      // a decode of a stream given in parts (a file above 0x40000 bytes)

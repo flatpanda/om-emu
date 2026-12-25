@@ -11,7 +11,7 @@
 //                 from 128 (the control: the source's own chroma); the source's file and the files before it unchanged.
 //                 The file's second picture, 1600 x 1064 (the scaled encode), has the edited picture's means.
 //                 On E143 the requests as the GUI sends them: start 133, canColor 136, the preview 263, the save 142
-//                 Last, Shadow Adj: it stops at S-IMGPIPE's refusal that names it (4.8.45)
+//                 Last, Shadow Adj (4.8.55): its block means and S-IMGSAT's run, then S-IMGPIPE's refusal of its last request
 //   node emu/test/test_coloredit.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -107,15 +107,15 @@ export async function colourEditSession() {
       before = after;
     }
     ok(!said.some((x) => /UNKNOWN/.test(x)), `${T}: ${said.filter((x) => /UNKNOWN/.test(x)).join(' ').slice(0, 300) || 'no bus error'}`);
-    // Shadow Adj, the list's first item (4.8.45), last as it ends the session: on E143 the face search's luma plane
-    // first, then the refusal of the local tone correction's first program by its name; no file is written
-    const lumas = pipe.luma_runs;
+    // Shadow Adj, the list's first item (4.8.55), last as it ends the session: on E143 the face search's luma plane
+    // first, then the block means and the two maps' run, then the refusal of the last request by its name; no file
+    const lumas = pipe.luma_runs, n0 = pipe.runs, sat = m.devices.imgsat;
     let stopped = null;
     said.length = 0;
     try { for (const k of ['ok', 'ok', 'ok']) press(k); } catch (e) { stopped = String(e?.message ?? e); }
-    const why = said.filter((x) => /UNKNOWN/.test(x)).join(' ');
-    ok(stopped !== null && /JPEG Edit's Shadow Adj.*1616 x 1080 picture.*0x00000f0f.*0x9c500000/.test(why) && pipe.luma_runs === lumas + (MODEL === 'E143' ? 1 : 0) && files().size === before.size,
-      `${T}: Shadow Adj stops at its named refusal (${pipe.luma_runs - lumas} luma planes before it): ${why.slice(0, 500) || stopped?.slice(0, 200) || 'no stop'}`);
+    const why = said.filter((x) => /UNKNOWN/.test(x)).join(' '), sizes = pipe.log.filter((r) => r.n > n0 && r.shadow).map((r) => `${r.dst_width} x ${r.dst_height}`).join(', ');
+    ok(stopped !== null && /JPEG Edit's Shadow Adj, its last request/.test(why) && sizes === '101 x 67, 40 x 30, 202 x 135' && sat.runs === 1 && pipe.luma_runs === lumas + (MODEL === 'E143' ? 1 : 0) && files().size === before.size,
+      `${T}: Shadow Adj stops at its named refusal (${sizes}, ${sat.runs} run of the unit, ${pipe.luma_runs - lumas} luma planes before it): ${why.slice(0, 500) || stopped?.slice(0, 200) || 'no stop'}`);
   } catch (e) { bad.push(`${T}: ${said.filter((x) => /UNKNOWN/.test(x)).join(' ').slice(0, 600) || String(e?.message ?? e).slice(0, 300)} (${name()})`); }
   finally { m.stderr = stderr; }
   return { checks, bad };

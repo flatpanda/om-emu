@@ -47,8 +47,9 @@
 //   also into the image format 3079's two planes (E146's and E147's face detection, docs/hle-gaps/4.3.md 4.3.42: the
 //   luma a byte a pixel, the chroma plane's rows the even rows' Cb Cr pairs, nothing beside either) and its refusals
 //   (the chroma plane's address not written, the planes overlapping), into the image format 3076's one plane (E143's
-//   picture for its face search, docs/hle-gaps/4.8.md 4.8.45: the luma, nothing beside it) and its refusals, Shadow
-//   Adj's first program refused by its name, and with its output turned (docs/hle-gaps/4.8.md
+//   picture for its face search, docs/hle-gaps/4.8.md 4.8.45: the luma, nothing beside it) and its refusals; Shadow
+//   Adj's block means into the image format 4101 and their scale to 40 x 30 (docs/hle-gaps/4.8.md 4.8.55, A-IMGPIPE-23,
+//   A-IMGPIPE-24) against the test's own means, and their refusals; and with its output turned (docs/hle-gaps/4.8.md
 //   4.8.41: +0x8c4 1 to 3, scaled and without the map, against the test's own turns, and the refusals); S-PIPETEX's texture program (E147's Grainy Film
 //   texture build, docs/hle-gaps/4.3.md 4.3.49): a run with no pixel written and the memory program's end, and its
 //   refusals (the stages' page under another mask A, the memory program's input code, another destination size, a
@@ -1249,12 +1250,103 @@ export function imgpipeUnits() {
     ok(refused(re, mgo), `the image format 3076: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
   }
   wr(TURN.dir, 0);
-  // Shadow Adj's first program (4.8.45; X: the memory program without the prefilter, the reduction unit by 16 and 16,
-  // the image format 4101): refused by its name; the same masks into 3074 are not taken for it
-  for (const [name, re, format] of [['into the image format 4101 is refused as Shadow Adj', /JPEG Edit's Shadow Adj.*codes 0x00000f0f.*0x01000004.*0x9c500000/, 0x1000004], ['into 3074 is refused as an unknown go', /only the decode's go is modelled/, 0x1000002]]) {
-    pmem({ 0xf00: 0xf0f, [P.format]: format });
-    wr(0x004, 0x80201); wr(0x014, 0x101001);
-    ok(refused(re, mgo), `the reduction by 16 and 16 without the prefilter ${name}: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+  // JPEG Edit's Shadow Adj, its requests 1 to 3 (4.8.55) with the driver's own words for a 1616 x 1080 picture (X, a
+  // probe on E143): the block means of 16 and of 8 as the image format 4101 (A-IMGPIPE-23, A-IMGPIPE-24), and the first
+  // scaled to 40 x 30 from 4101. The expected cells are the test's own: the means of its frame's samples, then its
+  // own filter and interpolation. Controls: the cut taken from the first row, and each block's first sample, differ
+  {
+    const [SW, SH, SP] = [1616, 1080, 3328], SSRC = 0xD0BD5400, luma = (x, y) => (x * 5 + y * 3 + (x >> 4) * (y >> 4) * 7) & 0xff, chr = (x, y, k) => (k ? 40 + ((x >> 1) + 3 * y) % 170 : 220 - ((x >> 1) * 3 + y) % 180);
+    const src = new Uint8Array(SP * SH).fill(0x33);
+    for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) { src[y * SP + 2 * x] = luma(x, y); src[y * SP + 2 * x + 1] = chr(x, y, x & 1); }
+    bus.write(SSRC, src);
+    const head = (a, b) => { wr(0x004, a); wr(0x014, b); wr(0x01c, 0); };
+    const tail = () => { for (const [o, v] of [[0x034, 0x100001], [0x03c, 0], [0x0cc, 0], [0x024, 0x80000], [0x220, 1], [0x13c, 0x100000], [0x140, 0], [0x0e8, 0x100000]]) wr(o, v); };
+    const put = (words, skip) => { for (const [o, v] of Object.entries(words)) if (!skip.includes(+o)) wr(+o, v >>> 0); };
+    const OUTW = { [P.dst_x]: 0, 0xb470: 0x47f, 0xb478: 0x1a40003, [P.format]: 0x1000004, [P.axy]: 0, [P.ayx]: 0, 0x474: 0x76543210, 0x480: 1, 0x484: 0x10000 };
+    const means = ({ code, cells, rows, dst, pitch }, over = {}, skip = []) => {
+      head(0x80201, 0x101001);
+      put({ ...OUTW, 0x46c: 0xd0, 0x470: 0x10000, 0x47c: 4, 0xce8: 0xf, 0xcd8: 0xe010000, 0xcf0: 0x1a, 0xd00: 1, 0xd04: 0, 0xf00: code, 0xb4dc: 0x207, 0xb4e0: 0x81, 0xb4b8: 0x1001, 0xb70c: 0x10, 0xb768: 1,
+        [P.cx]: 0x3278, [P.cy]: 0x21b8, [P.ccx]: 0x3278, [P.ccy]: 0x21b8, [P.ax]: 0x1000, [P.ay]: 0x1000, [P.cax]: 0x1000, [P.cay]: 0x1000, [P.x0]: 0xffcd8800, [P.y0]: -((rows - 1) << 11),
+        [P.src_size]: 0x4380650, [P.src]: SSRC >>> 4, 0xb554: 0x1b6c0, [P.dst]: dst >>> 4, [P.dcx]: 0xffcd8800, [P.dcy]: -((rows - 1) << 11), [P.dst_size]: rows << 16 | SW, [P.dst_last]: (rows - 1) << 16 | (SW - 1),
+        0xb5b8: cells, [P.pitch]: pitch, ...over }, skip);
+      tail();
+    };
+    const R1 = { code: 0xf0f, cells: 0x430065, rows: 1072, dst: 0x08000000, pitch: 0x20 }, R3 = { code: 0x707, cells: 0x8700ca, rows: 1080, dst: 0x0800a400, pitch: 0x38 };
+    const cellsOf = (n, cw, ch, top, first) => {
+      const out = new Uint8Array(4 * cw * ch);
+      for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+        const sum = [0, 0, 0], at = [x * n, top + y * n];
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { sum[0] += luma(at[0] + i, at[1] + j); if (!(i & 1)) for (const k of [0, 1]) sum[1 + k] += chr(at[0] + i + k, at[1] + j, k); }
+        for (let k = 0; k < 3; k++) out[4 * (y * cw + x) + k] = first ? (k ? chr(at[0] + k - 1, at[1], k - 1) : luma(...at)) : Math.round(sum[k] / (k ? n * n / 2 : n * n));
+      }
+      return out;
+    };
+    // a 4101 picture in memory against the wanted cells: [cells that differ, bytes beside the rows that changed]
+    const against = (dst, pitch, cw, ch, want) => {
+      const got = mem(dst, pitch * ch); let wrong = 0, spilled = 0;
+      for (let y = 0; y < ch; y++) for (let i = 0; i < pitch; i++) { const v = got[y * pitch + i]; if (i >= 4 * cw) { if (v !== 0x5a) spilled++; } else if (v !== want[y * 4 * cw + i]) wrong++; }
+      return [wrong, spilled];
+    };
+    const differ = (a, b) => a.reduce((t, v, i) => t + (v !== b[i]), 0), n0 = u.means_runs, c0 = u.cells_runs;
+    const run1 = () => { const t = clock.t; mgo(); const early = u.busy() && !intc.high(irq); clock.advance(t + RUN_NS); const done = early && !u.busy() && rd(0x120) === 0x100000 && intc.high(irq); ack(); end(); return done; };
+    let coarse = null;
+    for (const [name, q, n, cw, ch, bytes, top] of [['request 1', R1, 16, 101, 67, 512, 4], ['request 3', R3, 8, 202, 135, 896, 0]]) {
+      bus.write(q.dst, new Uint8Array(bytes * ch).fill(0x5a));
+      means(q);
+      const done = run1(), want = cellsOf(n, cw, ch, top), [wrong, spilled] = against(q.dst, bytes, cw, ch, want), last = u.last();
+      if (n === 16) coarse = want;
+      ok(done && wrong === 0 && spilled === 0 && last.means === n && last.dst_width === cw && last.dst_height === ch && last.pitch === bytes && last.from[1] === top * 4096,
+        `Shadow Adj, ${name}: ${SW} x ${SH} to ${cw} x ${ch} cells of the image format 4101, the test's own block means of ${n} (${wrong} bytes differ, ${spilled} beside them), from row ${last.from?.[1] / 4096}`);
+      ok(differ(want, cellsOf(n, cw, ch, top, true)) > want.length / 2 && (top === 0 || differ(want, cellsOf(n, cw, ch, 0)) > want.length / 2), `control: the first samples${top ? ' and a cut from the first row' : ''} are other cells`);
+    }
+    // request 2: the 101 x 67 picture, which lies at the first request's place, to 40 x 30
+    const CELLW = { ...OUTW, 0x46c: 0x20, 0x470: 0, 0x47c: 2, 0xb554: 0, [P.cx]: 0x318, [P.cy]: 0x208, [P.ccx]: 0x318, [P.ccy]: 0x208, [P.ax]: 0x2906, [P.ay]: 0x2469, [P.cax]: 0x2906, [P.cay]: 0x2469, [P.x0]: 0xfffce00b, [P.y0]: 0xfffdf00e,
+      [P.pf]: 0x503, [P.pfx]: 0x210032, [P.pfx2]: 6, [P.pfy]: 0x210038, [P.pfy2]: 3, [P.pf_b]: 0x503, [P.pfx_b]: 0x210032, [P.pfx2_b]: 6, [P.pfy_b]: 0x210038, [P.pfy2_b]: 3,
+      [P.src_size]: 0x430065, [P.src]: 0x800000, [P.dst]: 0x800860, [P.dcx]: 0xfffec800, [P.dcy]: 0xffff1800, [P.dst_size]: 0x1e0028, [P.dst_last]: 0x1d0027, [P.pitch]: 0x10 };
+    const scaled = (over = {}, skip = [], a = 0x80301) => { head(a, 0x100001); put({ ...CELLW, ...over }, skip); tail(); };
+    const own = (() => {
+      const [cw, ch] = [101, 67], sat = (v, n) => Math.min(n - 1, Math.max(0, v)), out = new Uint8Array(4 * 40 * 30);
+      for (let k = 0; k < 3; k++) {
+        const s = (x, y) => coarse[4 * (sat(y, ch) * cw + sat(x, cw)) + k];
+        const fx = Array.from({ length: ch }, (_, y) => Array.from({ length: cw }, (_, x) => Math.round((50 * s(x, y) + 33 * (s(x - 1, y) + s(x + 1, y)) + 6 * (s(x - 2, y) + s(x + 2, y))) / 128)));
+        const g = (x, y) => fx[sat(y, ch)][sat(x, cw)], f = (x, y) => Math.round((56 * g(x, y) + 33 * (g(x, y - 1) + g(x, y + 1)) + 3 * (g(x, y - 2) + g(x, y + 2))) / 128);
+        for (let y = 0; y < 30; y++) for (let x = 0; x < 40; x++) {
+          const px = Math.max(0, 99 / 2 + (0x2906 * x - 204789) / 4096), py = Math.max(0, 65 / 2 + (0x2469 * y - 135154) / 4096), [ix, iy] = [Math.floor(px), Math.floor(py)], [u1, v1] = [px - ix, py - iy];
+          out[4 * (y * 40 + x) + k] = Math.floor((f(ix, iy) * (1 - u1) + f(ix + 1, iy) * u1) * (1 - v1) + (f(ix, iy + 1) * (1 - u1) + f(ix + 1, iy + 1) * u1) * v1 + 0.5);
+        }
+      }
+      return out;
+    })();
+    bus.write(0x08008600, new Uint8Array(256 * 30).fill(0x5a));
+    scaled();
+    {
+      const done = run1(), [wrong, spilled] = against(0x08008600, 256, 40, 30, own), last = u.last();
+      ok(done && wrong === 0 && spilled === 0 && last.cells && last.width === 101 && last.height === 67 && last.dst_width === 40 && last.dst_height === 30,
+        `Shadow Adj, request 2: the 101 x 67 cells to 40 x 30, the test's own filter and interpolation (${wrong} bytes differ, ${spilled} beside them)`);
+    }
+    // the same cells 1:1 without the map
+    bus.write(0x08008600, new Uint8Array(256 * 30).fill(0x5a));
+    scaled({ [P.src_size]: 0x1e0028 }, [], 0x80001);
+    { const done = run1(), want = new Uint8Array(4 * 40 * 30); for (let y = 0; y < 30; y++) want.set(coarse.subarray(4 * 101 * y, 4 * (101 * y + 40)), 160 * y);
+      ok(done && against(0x08008600, 256, 40, 30, want)[0] === 0, 'a 4101 picture without the map: its cells as they are'); }
+    ok(u.means_runs === n0 + 2 && u.cells_runs === c0 + 2, `the runs are counted: ${u.means_runs - n0} of block means, ${u.cells_runs - c0} of cells`);
+    for (const [name, re, over, skip] of [['blocks that are not square', /codes 0x0000070f/, { 0xf00: 0x70f }], ['blocks of 2', /codes 0x00000101/, { 0xf00: 0x101 }], ['a cell count that is not the rectangle\'s', /101 x 66 cells of 16 x 16/, { 0xb5b8: 0x420065 }],
+      ['a step other than 1', /only whole rows from an even pixel, 1:1/, { [P.ax]: 0xfff, [P.cax]: 0xfff }], ['a start between two rows', /only whole rows/, { [P.y0]: -(1071 << 11) + 2048 }], ['a start at an odd pixel', /only whole rows/, { [P.src_size]: 0x4380652, [P.cx]: 0x3288, [P.ccx]: 0x3288, 0xb5b8: 0x430065 }],
+      ['the reduction unit before the resizer', /\+0xce8 0x00000001/, { 0xce8: 1 }], ['another input of the output unit', /\+0xcf0 0x0000000e/, { 0xcf0: 0xe }], ['a 4101 source', /\+0x47c 0x00000002/, { 0x47c: 2 }], ['a pitch narrower than the cells', /at a pitch of 128 bytes/, { [P.pitch]: 8 }],
+      ['a destination\'s x', /destination's x 0x00000008/, { [P.dst_x]: 8 }], ['the cells\' word unwritten', /\+0xb5b8 not written/, {}, [0xb5b8]]]) {
+      means(R1, over, skip);
+      ok(refused(re, mgo), `Shadow Adj's block means: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    }
+    for (const [name, re, over, skip] of [['a pitch narrower than the source', /101 x 67 at a pitch of 256 bytes/, { 0x46c: 0x10 }], ['+0xb554 not 0', /\+0xb554 0x0001b6c0/, { 0xb554: 0x1b6c0 }], ['an even size\'s centre', /centres/, { [P.cx]: 0x320, [P.ccx]: 0x320 }], ['a map word unwritten', /\+0x24ac not written/, {}, [P.ax]]]) {
+      scaled(over, skip);
+      ok(refused(re, mgo), `Shadow Adj's scaled means: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    }
+    // the same masks into 3074 are not taken for it, nor a 3074 source without the reduction unit into 4101
+    means(R1, { [P.format]: 0x1000002 });
+    ok(refused(/only the decode's go is modelled/, mgo), `the block means' masks into 3074 are refused as an unknown go: ${said.slice(said.indexOf('('))}`);
+    pmem({ [P.format]: 0x1000004 });
+    ok(refused(/format word 0x01000004/, mgo), `a 3074 picture scaled into 4101 is refused: ${said.slice(said.indexOf('('))}`);
+    ok(u.means_runs === n0 + 2 && u.cells_runs === c0 + 2, 'none of the refused programs ran');
   }
   // the memory program through the reduction unit (mask B 0x101001; docs/hle-gaps/4.3.md 4.3.62), as an edit's save
   // makes its thumbnail: the 160 x 96 picture reduced by 2 and 2, then scaled to 36 x 20. Control: a computation

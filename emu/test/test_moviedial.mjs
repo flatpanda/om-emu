@@ -4,8 +4,8 @@
 //                  MODE_EXPOSE reads 76 and AUD_MAIN's RX runs on the port: one start, 48 kHz 16-bit stereo, about one
 //                  768-byte slot per 4 ms of lab time recorded as silence, no overrun and no late interrupt; the audio
 //                  watchdog logs nothing (0x06106002, 0x06106005); the status lists A-AUDIO-2; the movie screen (two
-//                  frames over 600 ms: its ISO item blinks) is camapp 1's but for the pixels the two already differ in
-//                  at P (the histogram's, A-VSCHIST-3); back at P MODE_EXPOSE reads 3, RX has stopped (RX run cleared
+//                  frames over 600 ms: its ISO item blinks) is camapp 1's, as P's is (both draw the live view's
+//                  histogram); back at P MODE_EXPOSE reads 3, RX has stopped (RX run cleared
 //                  once, nothing recording) and records nothing more. The control (control camapp 1): the same dial
 //                  positions with no RX start
 //   movieDialControl  (E143) the default with the port's RX interrupt withheld (as the 4.1.25 probe that kept the RX
@@ -219,9 +219,9 @@ export async function movieDialSession() {
   const d = seen['the default'], c = seen['control camapp 1'];
   if (d && c) {
     const atP = differing(d.p0, c.p0);
-    const matched = d.movie.map((f) => c.movie.findIndex((g) => same(differing(f, g), atP)));
-    ok(atP.length > 0 && matched.length === 2 && matched.every((k) => k >= 0) && matched[0] !== matched[1],
-      `each of the default's movie frames is one of camapp 1's but for the ${atP.length} pixels the two differ in at P: ${matched}`);
+    const matched = d.movie.map((f) => c.movie.findIndex((g) => differing(f, g).length === 0));
+    ok(atP.length === 0 && matched.length === 2 && matched.every((k) => k >= 0) && matched[0] !== matched[1],
+      `each of the default's movie frames is one of camapp 1's: ${matched}; at P the two differ in ${atP.length} pixels`);
   }
   return { checks, bad };
 }

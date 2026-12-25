@@ -125,7 +125,8 @@ export const BLINK_TOKENS = [
   ...ARM, ...Array(10).fill('wait:100'), 'read:0x603759e8:4',        // the bar's segments blink through 533
   'trace:off', 'trace:0x5014c8c3,0x5014c640,0x506eac7a,0x5005361d',
   's1:down', 'wait:100', 's2:down', 'wait:100', 's2:up', 'wait:100', 's1:up', 'wait:100',
-  'read:0xa32dac10:64',                                              // UI_IN's group-1 callback list
+  'read:0xa32dac10:124',                                             // UI_IN's group-1 callback list (six since the
+                                                                     // power manager's later inits add 0x2402's)
 ];
 
 export function genifaBlinkSession() {

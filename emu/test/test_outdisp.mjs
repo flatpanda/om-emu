@@ -5,7 +5,8 @@
 //                   TFT and 1), every getOutputDisplay (0x5104fd44) on the way to the EVF answered 6 by the function
 //                   itself, S-OUTDISP answering none and not listed. Controls: monpins-selfie (the selfie position 4)
 //                   makes the same switch with S-OUTDISP answering and listed; there with S-OUTDISP passed through the
-//                   function answers 2 and the application makes no output change (shutter spec section 7 item 53);
+//                   function answers 2 and the application makes no output change (shutter spec section 7 item 53),
+//                   which the step records as not made (play.mjs native_switch, output_choice);
 //                   an EVF start at the normal position (the eye state not yet set) still has S-OUTDISP answer and
 //                   listed
 //   node emu/test/test_outdisp.mjs
@@ -47,7 +48,8 @@ async function eyeRound({ mutant = null, device = null, passOff = false } = {}) 
     let rec = null, err = null;
     try { rec = pl.run_input({ type: 'key', id: 'eye', action: 'down' }); } catch (e) { err = e.message; }
     r.steps.push({ want, err, device: s.device, changed: rec?.switch?.changed ?? null, opened: rec?.switch?.opened ?? null,
-      property: rec?.switch?.property ?? null, answers: answers.map((x) => [...x]) });
+      property: rec?.switch?.property ?? null, unmade: rec?.switch_unmade ?? null,
+      answers: answers.filter(([, , v]) => v !== null).map((x) => [...x]) });       // (the lab's own question, output_choice, returns to no caller)
     if (err) break;
   }
   r.outdisp = s.camapp.outdisp_answers;
@@ -81,7 +83,7 @@ export async function outdispSession() {
   // control: the selfie position with S-OUTDISP passed through: the function answers the TFT and nothing changes
   const so = await eyeRound({ mutant: 'monpins-selfie', passOff: true });
   const s0 = so.steps[0];
-  ok(s0 && /made no output change on the eye sensor's event/.test(s0.err ?? '') && s0.answers.length > 0 && s0.answers.every(([who, , v]) => who === 'own' && v === TFT),
+  ok(s0 && s0.err === null && s0.changed === false && s0.device === 'tft' && /keeps its output on the tft/.test(s0.unmade ?? '') && s0.answers.length > 0 && s0.answers.every(([who, , v]) => who === 'own' && v === TFT),
     `${MODEL}: control monpins-selfie, S-OUTDISP passed through: getOutputDisplay answers ${TFT} and no change: ${show(so.steps)}`);
   // control: an EVF start at the normal position, the eye state not yet set: S-OUTDISP answers there
   const e = await eyeRound({ device: 'evf' });

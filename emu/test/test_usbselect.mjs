@@ -25,7 +25,10 @@
 //               gives its mode and the status names it and where the connection stops; the lever's off and the unplug
 //               power the camera off. Control (host false, --usb cable): the plug keeps the shooting screen, no
 //               S-USBHOST, no usb in the status
-//   node emu/test/test_usbselect.mjs [control|host|dps|exit|units|screen]
+//               evf true: the same plug with the eye at the finder: the firmware moves its output to the TFT, the lab's
+//               shown display follows (play.mjs follow_output) and the TFT's picture is the select screen; the eye
+//               input there changes no output. Control: the mutant output-unfollowed stays on the EVF
+//   node emu/test/test_usbselect.mjs [control|host|dps|exit|units|screen|evf]
 //   (E146 and E147: OM_EMU_MODEL=E146 node emu/test/test_usbselect.mjs screen)
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // CA_MAIN's event name lookup (d0 the code), OLY_USB_CONNECTED; the shooting state's handler for it; the case of
@@ -75,7 +78,7 @@ export async function usbModeUnits() {
   return { checks, bad };
 }
 
-export async function usbScreenSession(host) {
+export async function usbScreenSession(host, evf = false, mutant = undefined) {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
@@ -83,10 +86,10 @@ export async function usbScreenSession(host) {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
-  const want = SCREEN[MODEL], tag = `${MODEL} --usb ${host ? 'host' : 'cable'}`;
+  const want = SCREEN[MODEL], tag = `${MODEL} --usb ${host ? 'host' : 'cable'}${evf ? ' from the EVF' : ''}`;
   if (!want) return { checks, bad: [`${MODEL} takes no USB host`] };
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, usb: host ? 'host' : 'cable' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, usb: host ? 'host' : 'cable', ...(mutant && { x_mutant: mutant }) }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, gui = () => lab.state_names.get(lab.state());
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
@@ -108,8 +111,22 @@ export async function usbScreenSession(host) {
   idle(500);
   const gui0 = gui();
   ok(!s.usb_cable_in() && (host ? status().usb?.cable === 'out' : !('usb' in status())), `${tag}: the start with the cable out: ${JSON.stringify(status().usb)}`);
+  const eye = () => { const r = pl.run_input({ type: 'switch', id: 'eye' }); idle(300); return r.error ?? r.switch_unmade ?? null; };
+  if (evf) ok(eye() === null && s.device === 'evf', `${tag}: the eye at the finder: ${s.device}`);
   const plug = pl.run_input({ type: 'usb', action: 'plug' });
   idle(300);
+  if (evf) {
+    const { OPENED_WORD, DEVICE } = await import('../src/lab/display.mjs'), opened = () => lab.sim.u32(OPENED_WORD) >>> 0;
+    ok(opened() === DEVICE.tft.mask && !plug.error && lab.state() === GUI_USB_MENU, `${tag}: the firmware shows the select screen on the TFT: opened ${opened()}, ${h8(lab.state())} ${plug.error ?? ''}`);
+    if (mutant) { ok(s.device === 'evf', `${tag}, ${mutant}: the lab stays on the ${s.device}`); pl.close_session(); return { checks, bad }; }
+    const at = screen();
+    ok(s.device === 'tft' && at.size === '900x600' && at.cursor === 0 && at.rows.every((r) => r.text > 300), `${tag}: the ${s.device}'s picture is the select screen: ${JSON.stringify(at)}`);
+    for (const k of [1, 2]) { const said = eye(); ok(pl.session === s && s.device === 'tft' && opened() === DEVICE.tft.mask && (k === 1) === (said === null), `${tag}: the eye input ${k} there: ${s.device}, ${said}`); }
+    press('down');
+    ok(screen().cursor === 1, `${tag}: DOWN moves the cursor: ${screen().cursor}`);
+    pl.close_session();
+    return { checks, bad };
+  }
   const used = pl.stand_ins_in_use().filter((x) => ['S-USBHOST', 'A-SHIPDPS', 'S-USBCABLE'].includes(x)), shown = screen();
   if (!host) {
     ok(!plug.error && gui() === gui0 && lab.state() === GUI_SHOOTING, `${tag}: the plug keeps the shooting screen: ${gui()} ${plug.error ?? ''}`);
@@ -244,6 +261,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const host of [false, true]) {
     if (which && which !== 'screen') continue;
     const r = await usbScreenSession(host);
+    checks += r.checks; bad = bad.concat(r.bad);
+  }
+  for (const mutant of [undefined, 'output-unfollowed']) {
+    if (which && which !== 'screen' && which !== 'evf') continue;
+    const r = await usbScreenSession(true, true, mutant);
     checks += r.checks; bad = bad.concat(r.bad);
   }
   for (const host of [false, true]) {

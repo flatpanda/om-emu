@@ -1769,14 +1769,16 @@ if (take("USB select control (E143)")) {
   }
 }
 // the play option --usb host: the composed select screen on E143, E146 and E147, a row's OK, the unplug's power-off;
-// control: --usb cable keeps the shooting screen (docs/hle-gaps/4.10.md 4.10.6)
+// control: --usb cable keeps the shooting screen (docs/hle-gaps/4.10.md 4.10.6); the plug with the eye at the finder,
+// whose select screen the firmware puts on the TFT (control: the mutant output-unfollowed)
 if (take("USB select, --usb host (E143, E146, E147)")) {
   const { usbModeUnits, usbScreenSession } = await import('../test/test_usbselect.mjs');
   const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_usbselect.mjs', import.meta.url).pathname, 'screen'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r];
   }));
-  for (const r of [await usbModeUnits(), await usbScreenSession(false), await usbScreenSession(true)]) {
+  for (const r of [await usbModeUnits(), await usbScreenSession(false), await usbScreenSession(true),
+    await usbScreenSession(true, true), await usbScreenSession(true, true, 'output-unfollowed')]) {
     console.log(`USB select, --usb host (E143): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;
@@ -3477,12 +3479,14 @@ if (take("the monitor's position on the other bodies")) {
 // The monitor's switches as inputs under control camapp 1 (test_monitorrotate.mjs, docs/model-survey.md finding 180):
 // the output device's request id on all 19 bodies; in sessions of six rotate, lift and the monitor turned to the body on
 // the shooting screen, in the menu and in playback with at most two output changes a step, against the storm without
-// S-TAKEOVEREND and without the output's value. Each body in a process of its own
+// S-TAKEOVEREND and without the output's value; on the 11 bodies whose monitor turns to the body MENU, PLAY and the eye
+// with it closed, under the body's own control camapp. Each body in a process of its own
 if (take("the monitor's switches as inputs")) {
   const { REQUEST } = await import('../test/test_monitorrotate.mjs');
   const inPlay = ['E118', 'E122', 'E125', 'E140', 'E143', 'E144'];
+  const closed = ['E134', 'E137', 'E139', 'E146', 'E147', 'E148'];                   // (and those in play)
   const file = new URL('../test/test_monitorrotate.mjs', import.meta.url).pathname;
-  const got = await Promise.all(Object.keys(REQUEST).map(async (m) => [m, await spawnPool(process.execPath, inPlay.includes(m) ? [file] : [file, 'units'], { env: { ...process.env, OM_EMU_MODEL: m } })]));
+  const got = await Promise.all(Object.keys(REQUEST).map(async (m) => [m, await spawnPool(process.execPath, [file, ...(inPlay.includes(m) ? [] : closed.includes(m) ? ['units', 'closed'] : ['units'])], { env: { ...process.env, OM_EMU_MODEL: m } })]));
   const failed = got.filter(([, r]) => r.status !== 0);
   console.log(`the monitor's switches as inputs: ${got.length - failed.length}/${got.length} bodies (${inPlay.join(', ')} in play too)`);
   for (const [m, r] of failed) console.log(`   ${m}: ${(r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 1).join(' | ').slice(0, 1500)}`);

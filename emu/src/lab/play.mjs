@@ -52,7 +52,7 @@ import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
 import * as LV from './lvarea.mjs';
 import { combineFrames } from './multiexp.mjs';
-import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY } from './camapp.mjs';
+import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_NONE, OUTPUT_OF } from './camapp.mjs';
 import { CameraSleep, sleepRefusal } from './sleep.mjs';
 import { MecCount, STATE_WRITE } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
@@ -1981,6 +1981,8 @@ export class PlaySession extends N.NavSession {
     if (!['auto', 'off', 'on'].includes(this.a15_mode)) throw new ValueError(`a15 ${show(this.a15_mode)}: auto, off or on`);
     this.a15_frames = 0;
     this.a15_last = null;
+    this.asked = this.device;      // the display the eye and LV inputs ask for; device: the one the firmware shows (follow_output)
+    this.outputs_followed = 0;     // the firmware's own changes of it the lab followed
     this.switches = 0;
     this.chain_rests = 0;          // the steps H-CHAINREST ran lab time in (chain_rest)
     this.ad_polls = [];            // H-UIINSTART: [group, lab ns until UI_IN's old state took the image] per A/D-polled input
@@ -2117,11 +2119,14 @@ export class PlaySession extends N.NavSession {
   }
   end(token, kind, indices, hooks, extra = null) {
     this.zoom_tick();                                                       // S-ZOOMDRV
+    const out0 = this.outputs_followed;
     if (this.camapp !== null && this.camapp.started) this.camapp.tick();   // S-MODACK replies, a due END_RECVIEW
     const vrest = this.rest_off ? null : this.vsync_rest(`step ${token}`);                                 // K-DISPVSYNC
     const rest = this.rest_off ? { ns: 0, slices: 0, tasks: [] } : this.yield_rest(`step ${token}`, kind === 'key');   // H-YIELDREST
     this.audio_hw?.drain();                                                 // the audio port's PCM to the host
+    this.follow_output();
     const rec = super.end(token, kind, indices, hooks, extra);
+    if (this.outputs_followed !== out0) rec.output_followed = this.output_off() ? 'none' : this.device;
     if (rest.slices) rec.yield_rest = rest;
     if (vrest) rec.vsync_rest = vrest;
     if (this.camapp !== null) rec.camapp = this.camapp.take_log();
@@ -3407,8 +3412,12 @@ export class PlaySession extends N.NavSession {
       const rpcs = lab.rpc_log.slice(r0).map((x) => `${x.entry} from ${x.caller}` + (x.origin ? ` (${x.origin})` : ''));
       problems.push(`${info.rpc} RPC request(s) during the 131 (vt+20 returned ${show(vt20)}): ${show(rpcs.slice(0, 6))}`);
     }
-    if (!states.length || states[states.length - 1] !== lookup(CONNECT_STATE, device)) problems.push(`SetConnectState ${show(states)}, expected ${lookup(CONNECT_STATE, device)}`);
-    if (info.after.connect !== lookup(CONNECT_STATE, device)) problems.push(`connect state ${show(info.after.connect)}, expected ${lookup(CONNECT_STATE, device)}`);
+    // told of the TFT with the monitor turned to the body the application asks for no output within the 131 (its own
+    // 131, S-PROP 0 by S-TRAACK; finding 180)
+    const off = device === 'tft' && lab.props.get(lab.prop_device) === 0 && this.output_choice() === 'none', connect = off ? 0 : lookup(CONNECT_STATE, device);
+    if (off) info.output = 'none';
+    if (!states.length || states[states.length - 1] !== connect) problems.push(`SetConnectState ${show(states)}, expected ${connect}`);
+    if (info.after.connect !== connect) problems.push(`connect state ${show(info.after.connect)}, expected ${connect}`);
     if (problems.length && mut !== 'no-connect') throw new PlayError(`H-CONNECT ${index}:${lout} on ${device}: ` + problems.join('; ') + `; trace ${show(info.trace)}`);   // :1811
     info.problems = problems;
     return info;
@@ -3453,7 +3462,8 @@ export class PlaySession extends N.NavSession {
     if (this.camapp !== null && this.camapp.started) {
       const ca = this.camapp, t0 = lab.lab_time(), n0 = ca.delivered, l0 = ca.log.length, p0 = ca.plans_followed;
       ca.tick();
-      if (!zoomed && this.on_idle_tick !== null && (lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0 || ca.plans_followed !== p0)) this.on_idle_tick(target);
+      const followed = this.follow_output();
+      if (!zoomed && this.on_idle_tick !== null && (followed || lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0 || ca.plans_followed !== p0)) this.on_idle_tick(target);
     }
     this.audio_hw?.drain();
     this.check_sends(`an idle slice to ${target} ns`);
@@ -3479,6 +3489,7 @@ export class PlaySession extends N.NavSession {
   // boundary, 'here' as it stands (--replay, whose slice ran to the boundary), else the next frame.
   frame(policy = 'boundary', raw = false) {
     let dev = this.device;
+    if (this.output_off()) return this.dark_frame(policy, raw);
     if (this.opts.mutant === 'wrong-channel') dev = dev === 'tft' ? 'evf' : 'tft';   // composes the other channel
     let a15, comp;
     if (policy === 'boundary' || policy === 'here') {
@@ -3495,6 +3506,16 @@ export class PlaySession extends N.NavSession {
     this.a15_last = { ...a15, assumed, status: comp.status };
     this.last_planes = { device: dev, planes: comp.planes };
     return this.composed(comp, raw);
+  }
+  // no output open: the application asked for device 0 (the monitor turned to the body with no eye at the finder,
+  // docs/model-survey.md finding 180), so no display shows anything: the shown device's panel, black
+  output_off() { return this.lab.props.get(this.lab.prop_device) === 0 && this.opts.mutant !== 'output-unfollowed'; }
+  dark_frame(policy, raw) {
+    if (policy === 'boundary') this.to_boundary();
+    const [w, h] = MODEL_INFO.panels[this.device], words = new Uint32Array(w * h).fill(0x808000);   // (Y 0, Cb and Cr 128)
+    this.a15_last = { assumed: false, status: 'NONE', verdict: null, why: 'no output is open' };
+    this.last_planes = { device: this.device, planes: {} };
+    return [w, h, raw ? new Uint8Array(words.buffer) : words];
   }
   // A composite as frame() gives it, or raises; one that rests on A15 counted
   composed(comp, raw) {
@@ -4053,17 +4074,98 @@ export class PlaySession extends N.NavSession {
     if (cid === 'eye') {
       const v = typeof value === 'boolean' ? +value : value;       // a boolean counts as 0 or 1
       if (v !== null && v !== 0 && v !== 1) throw new ValueError(`eye: value ${show(value).slice(0, 40)} (0 or 1)`);
-      const near = v === null ? this.device !== 'evf' : v === 1;
+      const near = v === null ? this.asked !== 'evf' : v === 1;
       want = near ? 'evf' : 'tft';
     } else {
       if (value !== null) throw new ValueError('lv: a button, it takes no value');
       want = this.device === 'tft' ? 'evf' : 'tft';
     }
-    if (want === this.device) {
+    if (want === this.device && want === this.asked) {
       this.begin(`${String(this.steps.length).padStart(2, '0')}-${cid} (no change)`);
       return this.end(`${cid}: already ${want}`, 'display', [], [], { device: want });
     }
+    if (this.device !== this.asked || this.keeps_evf(want)) return this.eye_input(want, cid);
     return this.live_switch(want, cid);
+  }
+  // whether the application would stay on the EVF with the eye off the finder: with the monitor turned to the body
+  // the menu and playback are the EVF's whatever the eye sensor says. Asked of getOutputDisplay with that eye state;
+  // under control camapp 3 the switch itself ends so (native_switch)
+  keeps_evf(want) {
+    if (want !== 'tft' || this.camapp === null || this.camapp.native_tra || this.monitor_position() === null || this.monitor_takes_evf()) return false;
+    const lab = this.lab, eye = lab.sim.read(EYE_WORD, 1), asked = this.asked;
+    lab.sim.write(EYE_WORD, Uint8Array.of(lookup(EYE_STATE, want)));
+    this.asked = want;
+    try { return this.output_choice() === 'evf'; } finally { this.asked = asked; lab.sim.write(EYE_WORD, eye); }
+  }
+  // The eye or LV input while the application shows the display it has chosen itself (follow_output: the monitor closed
+  // and the menu up, the USB cable in): only the eye sensor's state is the input (H-EYESTATE), and what the application
+  // makes of it is followed at the step's end
+  eye_input(want, cid) {
+    const busy = this.gui_busy();
+    if (busy) throw new ValueError(`display switch refused: ${busy}`);
+    this.begin(`${String(this.steps.length).padStart(2, '0')}-${cid} (the eye sensor alone)`);
+    this.asked = want;
+    const eye = this.set_eye(lookup(EYE_STATE, want));
+    this.settle(`${cid} ${want}`);
+    this.camapp?.pump();
+    this.chain_rest(`${cid} ${want}`);
+    this.follow_output();
+    const kept = this.device !== want ? { switch_unmade: `${cid}: the application keeps its own output, ${this.output_off() ? 'none' : `the ${this.device}`}` } : {};
+    return this.end(`${cid} -> ${want} asked`, 'display', [], [], { device: this.device, eye, ...kept });
+  }
+  // what getOutputDisplay answers now: 'tft', 'evf' or 'none' (camapp.mjs S-OUTDISP's hook on the way), else its number
+  output_choice() {
+    const d0 = this.lab.call(OUTPUT_DISPLAY, {}, null, null, 20000).d0 >>> 0;
+    return d0 === OUTPUT_NONE ? 'none' : OUTPUT_OF.get(d0) ?? d0;
+  }
+  // The display the firmware shows, where it is not the one the lab shows: the application changes its output without
+  // an eye or LV input too. X: with the monitor closed (turned to the body, no output) MENU and PLAY open the EVF and
+  // the way back to the shooting screen closes it (E143, E147: the opened word 2, the property 8, then 0 and 0); the USB
+  // cable's plug with the eye at the finder opens the TFT. Under control camapp 3 the firmware has opened the device
+  // itself; else the request is S-TRAACK's, which writes the property and has the asking task open the device (camapp.mjs
+  // open_output), and H-RESEND follows here, as after live_switch's OPEN. With no output the display of the last input stands (dark_frame). Called at a step's end
+  // and after an idle slice; returns whether it changed something. The mutant output-unfollowed leaves it out
+  follow_output() {
+    const lab = this.lab, prop = lab.props.get(lab.prop_device);
+    if (!this.camapp?.started || this.opts.mutant === 'output-unfollowed') return false;
+    const want = prop === 0 ? this.asked : Object.keys(D.DEVICE).find((d) => D.DEVICE[d].prop === prop);
+    if (want === undefined) return false;                                    // (the HDMI output's)
+    const open = prop !== 0 && lab.device !== want;
+    if (this.camapp.native_tra) {
+      if (prop !== 0 && (lab.sim.u32(D.OPENED_WORD) >>> 0) !== D.DEVICE[want].mask) return false;      // (not yet open)
+      if (open) lab.device = want;
+    } else if (prop !== 0) {
+      const opened = this.camapp.opened_output === want;                     // within the request (camapp.mjs open_output)
+      this.camapp.opened_output = null;
+      if (open) lab.open(want); else if (opened) lab.drain_display_change();
+      if ((open || opened) && !D.K3) lab.resend_palettes(want);
+    }
+    const changed = want !== this.device || open;
+    this.device = want;
+    if (changed) this.outputs_followed += 1;
+    if (prop !== 0 && this.scene?.liveview && this.lv !== null && this.lv.device !== want) this.scene_attach();
+    return changed;
+  }
+  // H-EYESTATE or S-EYEWORD: the eye sensor's state (EYE_STATE's), as the switch sets it
+  set_eye(state) {
+    const lab = this.lab;
+    if (isUnmapped(EYE_SET)) {
+      // S-EYEWORD (kind 3, and E140 and E130): the eye-state setter is not placed on these bodies, so the lab writes
+      // the state word the setter writes on E143 (EYE_WORD, placed); nothing native to check it against
+      // (docs/hle-gaps/4.9.md 4.9.4). A change is published as their eye driver's update publishes it and E143's setter
+      // does, the module event EYE_EVENT with the state as its argument (D; 4.9.5, and for E140 and E130
+      // docs/model-survey.md finding 170): the application's EV_EYESENSOR_STATUS, whose dispatch ends the start's
+      // clock prompt within the step on kind 3. The mutant k3-no-eye-event leaves the event out
+      const changed = lab.sim.read(EYE_WORD, 1)[0] !== state;
+      lab.sim.write(EYE_WORD, Uint8Array.of(state));
+      if (changed && this.opts.mutant !== 'k3-no-eye-event') lab.call(MODULE_EVENT_PUBLISH, { d0: EYE_EVENT, d1: state, a0: 0 }, null, null, 20000);
+      this.eye_word_writes = (this.eye_word_writes ?? 0) + 1;
+      return state;
+    }
+    lab.call(EYE_SET, { d0: state }, null, null, 20000);
+    const eye = lab.sim.read(EYE_WORD, 1)[0];
+    if (eye !== state) throw new PlayError(`H-EYESTATE: ${h8(EYE_SET)}(${state}) left ${h8(EYE_WORD)} = ${eye}`);
+    return eye;
   }
   // ---- M10B: live display switches
   // null when the GUI task waits at its message receive, else why it does not.
@@ -4290,9 +4392,10 @@ export class PlaySession extends N.NavSession {
     const screen = u32(object + 12) & 0xFFFF, flags = u32(u32(GUI_TOUCH.table + 4 * screen) + 12);
     return { screen, mask: SCREEN_FLAG_BITS.reduce((m, bit, k) => (u32(flags + 4 * k) === 1 ? m | bit : m), 0) };
   }
-  tp_mask_check(watch, problems) {
+  tp_mask_check(watch, problems, off = false) {
     if (watch === null) return null;
     watch.stop();
+    if (off) return null;                                          // no display: no screen is built
     const mask = this.lab.sim.u32(TP_MASK_WORD) >>> 0, log = watch.log, up = this.screen_mask();
     const writes = log.map(([v, t]) => [h8(v), h8(t)]);
     if (up !== null && mask === up.mask) return up.screen === SCREEN_LIVE_VIEW ? null : { screen: up.screen, mask: h8(mask), writes };
@@ -4326,26 +4429,9 @@ export class PlaySession extends N.NavSession {
     // H-EYESTATE on every switch (fix3; LV too): the eye state follows the shown device (lv-no-eyestate
     // skips it for LV; eye-inverted swaps the states)
     if (cause === 'eye' || this.opts.mutant !== 'lv-no-eyestate') {
-      const state = this.opts.mutant !== 'eye-inverted' ? lookup(EYE_STATE, want) : 3 - lookup(EYE_STATE, want);
-      if (isUnmapped(EYE_SET)) {
-        // S-EYEWORD (kind 3, and E140 and E130): the eye-state setter is not placed on these bodies, so the lab writes
-        // the state word the setter writes on E143 (EYE_WORD, placed); nothing native to check it against
-        // (docs/hle-gaps/4.9.md 4.9.4). A change is published as their eye driver's update publishes it and E143's setter
-        // does, the module event EYE_EVENT with the state as its argument (D; 4.9.5, and for E140 and E130
-        // docs/model-survey.md finding 170): the application's EV_EYESENSOR_STATUS, whose dispatch ends the start's
-        // clock prompt within the step on kind 3. The mutant k3-no-eye-event leaves the event out
-        const changed = lab.sim.read(EYE_WORD, 1)[0] !== state;
-        lab.sim.write(EYE_WORD, Uint8Array.of(state));
-        if (changed && this.opts.mutant !== 'k3-no-eye-event') lab.call(MODULE_EVENT_PUBLISH, { d0: EYE_EVENT, d1: state, a0: 0 }, null, null, 20000);
-        eye = state;
-        this.eye_word_writes = (this.eye_word_writes ?? 0) + 1;
-      } else {
-        lab.call(EYE_SET, { d0: state }, null, null, 20000);
-        eye = lab.sim.read(EYE_WORD, 1)[0];
-        if (eye !== state) throw new PlayError(`H-EYESTATE: ${h8(EYE_SET)}(${state}) left ${h8(EYE_WORD)} = ${eye}`);
-      }
+      eye = this.set_eye(this.opts.mutant !== 'eye-inverted' ? lookup(EYE_STATE, want) : 3 - lookup(EYE_STATE, want));
     }
-    this.device = want;
+    this.device = this.asked = want;
     const np0 = lab.panels.length;
     const info = this.connect(want);
     // S-PLAYSEQ's answer to the redraw the 131 asked for: until the single frame's callback posts its end the GUI is in
@@ -4418,7 +4504,7 @@ export class PlaySession extends N.NavSession {
       ...(this.opts.mutant === 'no-switch-readers' ? [] : MODULE9_BODY_READERS),   // the mutant: test/test_eyeswitch.mjs's control
       ...(this.camapp?.native_tra || this.takeover_ended ? MODULE9_SECOND_READS : [])]);   // (state 0: also after S-TAKEOVEREND)
     if (reads.some((x) => !may.has(x))) problems.push(`module 9 read from ${show(reads.map(hex))}`);
-    const tp_mask = this.tp_mask_check(tp_watch, problems);
+    const tp_mask = this.tp_mask_check(tp_watch, problems, info.output === 'none');
     if (problems.length && !['no-connect', 'tft-loutput-1'].includes(this.opts.mutant)) throw new PlayError(`SWITCH:${want}: ` + problems.join('; '));
     this.switches += 1;
     if (this.scene !== null && this.scene.liveview) this.scene_attach();
@@ -4463,7 +4549,7 @@ export class PlaySession extends N.NavSession {
     // H-CHAINREST out here as in the lab's own;
     // monpins-selfie, lvstate-default and lvstate-prop-only are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's,
     // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry; hist-unfollowed hist_message's)
-    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed', 'sequence-reader-2'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed', 'sequence-reader-2', 'output-unfollowed'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -4475,11 +4561,9 @@ export class PlaySession extends N.NavSession {
     const layout0 = lab.b2_snapshot(), opened0 = lab.sim.u32(D.OPENED_WORD) >>> 0, prop0 = lab.props.get(lab.prop_device);
     const seq9 = this.sequence_reader_watch();
     lab.native_open_begin(want);
-    this.device = want;                                            // S-OUTDISP's answer from here on (off the normal position)
+    this.device = this.asked = want;                               // S-OUTDISP's answer from here on (off the normal position)
     const state = lookup(EYE_STATE, want), eye0 = lab.sim.read(EYE_WORD, 1)[0];
-    lab.call(EYE_SET, { d0: state }, null, null, 20000);           // H-EYESTATE
-    const eye = lab.sim.read(EYE_WORD, 1)[0];
-    if (eye !== state) throw new PlayError(`H-EYESTATE: ${h8(EYE_SET)}(${state}) left ${h8(EYE_WORD)} = ${eye}`);
+    const eye = this.set_eye(state);                               // H-EYESTATE
     this.settle(`SWITCH:${want}`);                                 // S-PROP follows CapIod's write (camapp.mjs prop_follow)
     this.camapp.pump();
     const chain = this.chain_rest(`SWITCH:${want}`);              // H-CHAINREST: the output change's sleeps
@@ -4507,29 +4591,39 @@ export class PlaySession extends N.NavSession {
       // the application made no output change on the eye sensor's event
       if (problems.length) throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): ` + problems.join('; '));
       const auto = this.get(EYE_SWITCH_PROPERTY);
+      // the application's own choice stands (X: the USB screen on the TFT, whatever the eye sensor says)
+      if (auto !== 0 && opened === lookup(D.DEVICE, from).mask && this.output_choice() === from) {
+        this.device = from;
+        const kept = `${cause}: the application keeps its output on the ${from} at the eye sensor's event (state ${state}): getOutputDisplay answers it`;
+        return this.end(`${cause} -> SWITCH:${want} (not made)`, 'display', [], [], { device: from, switch: { ...base, changed: false, problems }, switch_unmade: kept, state_from: h4(state0) });
+      }
       if (auto !== 0) {
         throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): the application made no output change on the eye sensor's event (state ${eye0} -> ${state}) with property ${EYE_SWITCH_PROPERTY} at ${auto}` +
           (chain.asleep.length ? `; task(s) ${show(chain.asleep)} still sleep after ${Math.round(chain.ns / 1e6)} ms of lab time (H-CHAINREST's bound)` : '') +
           (!this.touch_on && D.HAS_TOUCH ? '; the touch task does not run (touch off): where the touch driver\'s close waits for it (E146, E147), the application\'s event task stays in that close; run with the touch on'
             : this.opts.mutant === 'no-chain-rest' && this.chain_sleeps() ? '; H-CHAINREST left out (the mutant no-chain-rest): the application\'s event task sleeps in the touch driver\'s wake' : ': no reason read'));
       }
-      this.device = from;
+      this.device = this.asked = from;
       const unmade = `${cause}: the application made no output change to the ${want} on the eye sensor's event (state ${state}); ` +
         `property ${EYE_SWITCH_PROPERTY} reads 0, and its eye handler asks for the output only while that is not 0`;
       return this.end(`${cause} -> SWITCH:${want} (not made)`, 'display', [], [], { device: from, switch: { ...base, changed: false, problems }, switch_unmade: unmade, state_from: h4(state0) });
     }
-    if (opened !== d.mask) problems.push(`the firmware's output change left the opened word ${h8(opened)} (${h8(opened0)} before), not the ${want}'s ${h8(d.mask)}`);
-    if (prop !== d.prop) problems.push(`the output-device property is ${show(prop)}, not the ${want}'s ${d.prop}`);
+    // the eye off the finder with the monitor turned to the body: no output, the application's own answer (D, its
+    // no-output branch at position 5)
+    const off = want === 'tft' && prop === 0 && opened === 0 && this.output_choice() === 'none', connect = off ? 0 : lookup(CONNECT_STATE, want);
+    if (off) base.output = 'none';
+    if (!off && opened !== d.mask) problems.push(`the firmware's output change left the opened word ${h8(opened)} (${h8(opened0)} before), not the ${want}'s ${h8(d.mask)}`);
+    if (!off && prop !== d.prop) problems.push(`the output-device property is ${show(prop)}, not the ${want}'s ${d.prop}`);
     if (!names.includes('ConnectChangePlay')) problems.push('ConnectChangePlay did not run (the application sent the GUI no 131)');
     if (vt20.length && vt20[vt20.length - 1] !== 0) problems.push(`ChangeOutline vt+20 returned ${show(vt20)}`);
-    if (!states.length || states[states.length - 1] !== lookup(CONNECT_STATE, want)) problems.push(`SetConnectState ${show(states)}, expected ${lookup(CONNECT_STATE, want)}`);
-    if (layout.connect !== lookup(CONNECT_STATE, want)) problems.push(`connect state ${show(layout.connect)}, expected ${lookup(CONNECT_STATE, want)}`);
-    const tp_mask = this.tp_mask_check(tp_watch, problems);
+    if (!states.length || states[states.length - 1] !== connect) problems.push(`SetConnectState ${show(states)}, expected ${connect}`);
+    if (layout.connect !== connect) problems.push(`connect state ${show(layout.connect)}, expected ${connect}`);
+    const tp_mask = this.tp_mask_check(tp_watch, problems, off);
     if (tp_mask) base[tp_mask.screen ? 'tp_mask_screen' : 'tp_mask_race'] = tp_mask;
     if (problems.length) throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): ` + problems.join('; ') + `; trace ${show(shown)}`);
-    lab.device = want;
+    if (!off) lab.device = want;
     this.switches += 1;
-    if (this.scene !== null && this.scene.liveview) this.scene_attach();
+    if (this.scene !== null && this.scene.liveview && !off) this.scene_attach();
     const ctrl3 = {};
     for (const dev of Object.keys(D.DEVICE)) ctrl3[dev] = lab.vsc.bank(D.DEVICE[dev].channel, true).get('CTRL3') ?? null;
     return this.end(`${cause} -> SWITCH:${want}`, 'display', [], [], { device: want, switch: { ...base, changed: true, problems, ctrl3 }, state_from: h4(state0) });

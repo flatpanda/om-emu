@@ -470,7 +470,8 @@ function composite(scene, w, h, t_s, window = null) {
   return exp;
 }
 // A-HDRMERGE-1 (docs/hle-gaps/4.3.md 4.3.79; the lab's own arithmetic, no firmware evidence): one picture of a merge's
-// captures views ({scene, t}: the scene at the capture's exposure, its lab time), as renderFrame's result. Each capture
+// captures views ({scene, t, window}: the scene at the capture's exposure, its lab time, the part of the frame taken, the
+// Digital Tele-converter's, null: all of it), as renderFrame's result. Each capture
 // is composited and held to the sensor's range, 0 to 1; a pixel is the sum of the captures that do not clip it over the
 // sum of their exposures (a clipped capture has a channel at 1 or more; the shortest always counts, held at 1), times
 // the captures' mean exposure in EV. That reaches past 1 by mean / shortest at most, M, and the brightest channel v
@@ -483,7 +484,7 @@ export function mergeFrame(views, width, height, frame, scale = 2) {
   const mean = 2 ** (exps.reduce((a, e) => a + Math.log2(e.exposure), 0) / exps.length), M = mean / low;
   const order = views.map((_, k) => k).sort((a, b) => exps[a].exposure - exps[b].exposure);
   for (const [j, k] of order.entries()) {
-    const g = composite(views[k].scene, w, h, views[k].t).exposure, { R, G, B } = buf;
+    const g = composite(views[k].scene, w, h, views[k].t, views[k].window).exposure, { R, G, B } = buf;
     for (let i = 0; i < n; i++) {
       const r = R[i] * g, v = G[i] * g, b = B[i] * g;
       if (j && (r >= 1 || v >= 1 || b >= 1)) continue;

@@ -4892,8 +4892,12 @@ export class PlaySession extends N.NavSession {
     return magnify ?? this.tele_window();
   }
   tele_window() { return this.lv_tele === null || this.opts.mutant === 'tele-unzoomed' ? null : LV.teleWindow(this.lv_tele.on, this.lv_tele.ratio); }
-  // a picture's view with the converter's ratio (percent) TAKE left in the shot's record, null where none is read
-  view_tele(view, ratio) { if (ratio !== null && this.opts.mutant !== 'tele-unzoomed') view.window = LV.teleWindow(1, ratio); }
+  // a picture's view (an HDR merge's: its captures' views) with the converter's ratio (percent) TAKE left in the shot's
+  // record, null where none is read
+  view_tele(view, ratio) {
+    if (ratio === null || this.opts.mutant === 'tele-unzoomed') return;
+    for (const v of [view, ...(view.merge ?? [])]) v.window = LV.teleWindow(1, ratio);
+  }
   // The converter's two settings: read with the application's getter at each attach, then followed at every write of the
   // camera states that keep them (STATE_WRITE: d0 kind, d1 index, a1 the value), since a histogram run asks for the frame
   // where the lab may not call the firmware. The reads move no lab time

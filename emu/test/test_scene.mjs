@@ -70,6 +70,9 @@ export function sceneUnits() {
   ok(white.length > 1000 && kept.size > 10 && Math.max(...merged) < 254, `mergeFrame: ${white.length} pixels white at 1.5 EV have ${kept.size} shades in the merge, its brightest ${Math.max(...merged)}`);
   ok(sha(SC.mergeFrame(views, 162, 108, 3, 1)) === sha(SC.mergeFrame(views, 162, 108, 3, 1)) && sha(SC.mergeFrame(views.toReversed(), 162, 108, 3, 1)) === sha(SC.mergeFrame(views, 162, 108, 3, 1)), 'mergeFrame: the same captures, in any order, give the same frame');
   ok(sha(SC.mergeFrame([at(-1), at(-1)], 162, 108, 3, 1)) === sha(SC.renderFrame(at(-1).scene, 162, 108, 1, 3, 1)), 'mergeFrame: captures of one exposure: the frame itself');
+  const window = { at: [0.5, 0.5], part: 0.5 }, part = (ev) => ({ ...at(ev), window });
+  ok(sha(SC.mergeFrame([part(-1), part(-1)], 162, 108, 3, 1)) === sha(SC.renderFrame(at(-1).scene, 162, 108, 1, 3, 1, window))
+    && sha(SC.mergeFrame([part(-1), part(-1)], 162, 108, 3, 1)) !== sha(SC.mergeFrame([at(-1), at(-1)], 162, 108, 3, 1)), 'mergeFrame: captures of a part of the frame (the Digital Tele-converter): that part');
   // the scene's key: by value, recomputed after touchScene, the version kept off the object
   const ks = SC.applySceneChange(base, {}), k0 = SC.sceneKey(ks);
   ok(k0 === JSON.stringify([ks.preset, ks.layers, ks.ev, ks.lens, ks.exposure]) && SC.sceneKey(ks, 'subject') === JSON.stringify([ks.preset, ks.layers, ks.lens]), 'sceneKey is the JSON of the fields a frame depends on');

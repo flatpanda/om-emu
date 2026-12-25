@@ -3481,7 +3481,7 @@ if (take("H-SHOTALLOC over 20 pictures (E143)")) {
   }
 }
 // RAW and RAW + JPEG on the card (test_raw.mjs; docs/hle-gaps/4.8.md 4.8.36, 4.8.39): the .ORF with the firmware's
-// header and S-RAWFRAME's frame as its uncompressed strip (S-CIC), read back from the card, rec_ImgPro_Orf_Result's
+// header and S-RAWFRAME's frame in its strip, coded by S-CIC (4.3.91), read back from the card, rec_ImgPro_Orf_Result's
 // records as the body's code reads them, and PLAY of a RAW picture from its preview, on E143, E146 and E147
 const rawBody = async (m) => {
   const r = await spawnPool(process.execPath, [new URL('../test/test_raw.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
@@ -4580,6 +4580,7 @@ if (take("test-pure's firmware-free halves")) {
   const { cores1Units } = await import('../test/test_cpu1.mjs');
   const { cicUnits } = await import('../test/test_raw.mjs');
   const { cicOldUnits } = await import('../test/test_cic_old.mjs');
+  const { ciccodecUnits } = await import('../test/test_ciccodec.mjs');
   const { snorUnits, snorForm } = await import('../test/test_snor.mjs');
   const { dspengUnits } = await import('../test/test_dspeng.mjs');
   for (const [label, r] of [
@@ -4597,6 +4598,7 @@ if (take("test-pure's firmware-free halves")) {
     ['browser player cpu2 / camapp / play_native URL args', webArgsUnits()],
     ['interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits()],
     ['interrupt routes against E143\'s bytes (src/fw/irqroute.mjs)', irqRouteFirmware()],
+    ['the RAW codec\'s stream (src/dev/ciccodec.mjs)', ciccodecUnits()],
     ['the RAW codec\'s register file (S-CIC)', cicUnits()],
     ['the RAW codec\'s register file on the older boards (S-CIC)', cicOldUnits()],
     ['the serial NOR flash\'s read DMA (S-SNOR)', snorUnits()],

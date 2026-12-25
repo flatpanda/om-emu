@@ -29,6 +29,7 @@
 // the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO) and the older boards' layout of it
 // (imgproOldUnits),
 // the RAW codec's register file (test_raw.mjs cicUnits, S-CIC; the older boards', test_cic_old.mjs cicOldUnits),
+// its stream (test_ciccodec.mjs),
 // the serial NOR flash's read DMA (test_snor.mjs snorUnits, S-SNOR),
 // the image engine's register file (test_dspeng.mjs dspengUnits, S-DSPENG), the debug UART's
 // (test_uart.mjs uartUnits), the face detector's engines' refusals (test_face.mjs faceUnits),
@@ -165,6 +166,7 @@ import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits, imgproOldUnits } from '../test/test_imgpro.mjs';
 import { cicUnits } from '../test/test_raw.mjs';
 import { cicOldUnits } from '../test/test_cic_old.mjs';
+import { ciccodecUnits } from '../test/test_ciccodec.mjs';
 import { snorUnits } from '../test/test_snor.mjs';
 import { dspengUnits } from '../test/test_dspeng.mjs';
 import { uartUnits } from '../test/test_uart.mjs';
@@ -398,7 +400,8 @@ report('the dial encoder block: the driver\'s words, the counters\' turns, the p
 report('the OSD engine\'s picture runs across a row end: drawn as one stream, counted, the refusals kept (A-BMPWRAP)', osdWrapUnits());
 report('the imgpro unit\'s register file: the fills, their bytes and ends, refusals (S-IMGPRO)', imgproUnits());
 report('the older boards\' imgpro unit: the fills and the linear copy by E144\'s words, refusals (S-IMGPRO)', imgproOldUnits());
-report('the RAW codec\'s register file: a run\'s end at the output limit, refusals (S-CIC)', cicUnits());
+report('the RAW codec\'s stream: strips by hand, round trips, refusals (S-CIC)', ciccodecUnits());
+report('the RAW codec\'s register file: a frame coded and decoded, the output limit, refusals (S-CIC)', cicUnits());
 report('the RAW codec\'s register file on the older boards: E142\'s start, handler and end, refusals (S-CIC)', cicOldUnits());
 report('the serial NOR flash\'s read DMA: the driver\'s ten registers, the time, the bytes, IRQ 238, refusals (S-SNOR)', snorUnits());
 report('the image engine\'s register file: an allowed run\'s end, an abort, refusals (S-DSPENG)', dspengUnits());

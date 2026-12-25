@@ -109,6 +109,7 @@ export const LENS_DRIVER_E143 = {
   tasks: [0x502A5E37, 0x50115A08, 0x502A8193], exec_queue: 0x60043220,
   flags: { valid: 0xA32D4B98, attach: 0xA32D4B9A, ready: 0xA32D4B94, lock: 0xA32CAAC0 }, cache_area: [0x416E0000, 0x1C0000],
 };
+export const LENS_STATE_E143 = 0x50127BA2;
 export const LENS_FOCAL_NOW_E143 = 0x50129980, LENS_ZOOM_TABLE_E143 = 1164;
 export const LENS_RECORD_E143 = 0xA32CAA8C;
 export const LENS_APERTURE_E143 = 0x502A63C2, LENS_FOCUS_E143 = 8;
@@ -351,6 +352,7 @@ export const PLAY_DECODE_E143 = {
   request: { src: 0, format: 8, width: 12, height: 14, area_width: 16, area_height: 18, work: 28, bytes: 36 },
   dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14, x: 16, y: 18 },
 };
+export const REACTIVE_VT_E143 = { camera: 0x60EF0B88, still: 0x60EF81D0 };
 export const PLAY_ISSUE_E143 = PLAY_DECODE_E143.issue;
 export const SHOOT_HIST_E143 = { event: 944, off: 64,
   osd: { queue_word: 0x60043698, check: 0x51015E30, draw: 0x51015F9A, done: 0x5101608A, series: 68, masks: 60 } };

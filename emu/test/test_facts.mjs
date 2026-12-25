@@ -50,8 +50,8 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143 } from '../src/fw/facts.mjs';
-import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143 } from '../src/fw/facts-const.mjs';
+import { accelerometer, lensLock, reactive, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143 } from '../src/fw/facts.mjs';
+import { LENS_STATE_E143, REACTIVE_VT_E143, ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, aePlanCommit, aeResult, aeMeter, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
@@ -523,6 +523,22 @@ const LENS_DRIVER_FOUND = {
     exec_queue: 0x6004325E, flags: { valid: 0xA32D4B98, attach: 0xA32D4B9A, ready: 0xA32D4B94, lock: 0xA32CAAC0 }, cache_area: [0x416E0000, 0x1C0000] },
   E147: { module_init: 0x502CE868, cache_init: 0x502CEEC9, task_vars: 0x502CE957, tasks: [0x502CE98F, 0x5011F82D, 0x502D0CEB],
     exec_queue: 0x600431D0, flags: { valid: 0xA32D3D30, attach: 0xA32D3D32, ready: 0xA32D3D2C, lock: 0xA32C9C58 }, cache_area: [0x416E0000, 0x1C0000] },
+};
+// The lens lock halfword (lens_lock; src/fw/facts.mjs lensLock) and the two reactives S-BOOTDONE watches (reactives;
+// reactive), as [lock, camera, still]; a reactive as [its container, its offset there], the container's address where it
+// is static and [the word that holds it] where it is allocated (docs/model-survey.md finding 188; D, read before the
+// rules by another script: the lens state's first getter, the containers' constructors and getters). The three TGs have
+// no lens state
+const REACTIVES_FOUND = {
+  E143: [0xA32CAAC0, [0x62B21AA0, 1936], [0x62B24B40, 508]], E146: [0xA32CAAC0, null, null], E147: [0xA32C9C58, null, null],
+  E144: [0x62061366, [0x621AE6D0, 1884], [0x621B174C, 508]], E148: [0x62063766, [0x621B1C2C, 1940], [0x621B4CB4, 508]],
+  E139: [0x620A1366, [0x621EAA6C, 1884], [0x621EDB04, 508]], E142: [0x621D04C6, [0x622F2EE0, 1884], [0x622F5D04, 508]],
+  E140: [0x621D04EA, [0x622F188C, 1884], [0x622F46B0, 508]], E134: [0x622BE06E, [[0x620C17B0], 1880], [[0x620C19FC], 508]],
+  E137: [0x620A779A, [[0x61E9EEB4], 1880], [[0x61E9F000], 508]], E125: [0x621E3102, [[0x61FA1B8C], 1880], [[0x61FA1CD8], 508]],
+  E130: [0x625DC50E, [[0x6239D740], 1872], [[0x6239D87C], 508]], E133: [0x625A4D3E, [[0x6239CDB0], 1872], [[0x6239CEEC], 508]],
+  E129: [null, [[0x62398A9C], 1900], [[0x62398BE4], 508]], E132: [null, [[0x62398E90], 1900], [[0x62398FD8], 508]],
+  E145: [null, [[0x61A394DC], 1912], [[0x61A39624], 508]], E118: [0x6182DCD6, [[0x615E4258], 1872], [[0x615E434C], 508]],
+  E120: [0x6182E336, [[0x615E5D40], 1872], [[0x615E5E34], 508]], E122: [0x6184E33A, [[0x61606084], 1872], [[0x61606178], 508]],
 };
 // REC_FILE's task natively (rec_file; src/fw/facts.mjs recFile) at the port's place of CPU 0's kcb: E143's as
 // src/lab/rec.mjs gave them by hand before the rule (REC_FILE_E143, D), E146's as read by hand before the rule (D,
@@ -2234,6 +2250,21 @@ export function factsTests() {
     // the lens driver, and the port's places of E143's lens flags and LENS_EXEC's queue word (the map's, which S-LENS and
     // the camera application's module queues use) at the rule's
     if (code === 'E143' || PORTS[code]) ok(same(placed?.lens_driver, LENS_DRIVER_FOUND[code]), `${code}: lens_driver ${hx(placed?.lens_driver ?? placed)}, found ${hx(LENS_DRIVER_FOUND[code] ?? 'none')}`);
+    // the lens lock and the reactives, the three bodies lensDriver reads against its own; the changed images refused: the
+    // second question asked of another getter, a second construction of the member, the getter's accessor gone
+    if (code === 'E143' || PORTS[code]) {
+      const [lock, ...boxes] = REACTIVES_FOUND[code], want = boxes.map((b) => b && (Array.isArray(b[0]) ? { ptr: b[0][0], offset: b[1] } : { at: b[0] + b[1] }));
+      const seen = [placed?.reactives?.camera, placed?.reactives?.still];
+      ok(placed?.lens_lock === lock && (!LENS_DRIVER_FOUND[code] || LENS_DRIVER_FOUND[code].flags.lock === lock), `${code}: lens_lock ${hx(placed?.lens_lock ?? placed)}, found ${hx(lock)}`);
+      ok(want.every((w, k) => (w ? same(seen[k], w) : typeof seen[k]?.at === 'number')), `${code}: reactives ${hx(seen)}, found ${hx(want)}`);
+    }
+    if (code === 'E144') {
+      const vt = at(REACTIVE_VT_E143.still), state = at(LENS_STATE_E143), why = (fn, change) => { const m = run.slice(); change(m); try { return JSON.stringify(fn(m)); } catch (e) { return e.message; } };
+      const o = (a) => a - 0x50000000, got3 = [why((m) => lensLock(m, state), (m) => { m[o(0x500EC854)] += 1; }), why((m) => lensLock(m, state), (m) => { m[o(0x500EC835)] = 2; }),
+        why((m) => reactive(m, vt, 'still'), (m) => { m.copyWithin(0x100, o(0x50B19F6D), o(0x50B19F75)); m[0x108] = 0xdd; new DataView(m.buffer, m.byteOffset).setInt32(0x109, o(0x50B1A0FD) - 0x108, true); }),
+        why((m) => reactive(m, vt, 'still'), (m) => { m[o(0x50B1A049)] = 0xcb; }), why((m) => reactive(m, vt + 4, 'still'), () => {})];
+      ok(/does not ask it again for 0/.test(got3[0]) && got3[1] === 'null' && /2 constructions of still/.test(got3[2]) && /0 getters of still/.test(got3[3]) && /0 constructions of still/.test(got3[4]), `E144's changed lens state and singletons: ${hx(got3)}`);
+    }
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_file, REC_FILE_FOUND[code]), `${code}: rec_file ${hx(placed?.rec_file ?? placed)}, found ${hx(REC_FILE_FOUND[code] ?? 'none')}`);
     const es = placed?.exif_shot, xf = EXIF_SHOT_FOUND[code];
     if (code === 'E143' || PORTS[code]) ok(xf ? !!es && same([es.tv.fn, es.av.fn, es.iso.fn, es.range, es.focal.getter], xf) && same(es, FACTS[code].exif_shot) : es === undefined, `${code}: exif_shot ${hx(es ?? placed)}, found ${hx(xf ?? 'none')}`);

@@ -17,7 +17,7 @@ import {
   TOUCH_INIT_E143, TOUCH_TASK_E143, TOUCH_TASK_ID_E143, OLYTAST_E143, OLYEVWT_E143, TP_FLAG_E143,
   WUP_TSK_E143, OLYTAWU_E143, TSND_DTQ_E143, DB_INIT_E143, FLASH_SAVE_E143, DB_SAVE_RETURN_E143,
   SETTING_GET_E143, SETTING_SET_E143, DIAL_INIT_E143, DIAL_TABLE_PTR_E143, TOUCH_E143, TOUCH_WALK, TP_OPEN_E143, TP_MASK_E143, TP_MASK_WORD_E143,
-  LENS_COMMAND_QUEUE_E143, LENS_DRIVER_E143, LENS_APERTURE_E143, LENS_FOCAL_NOW_E143, LENS_RECORD_E143,
+  LENS_COMMAND_QUEUE_E143, LENS_DRIVER_E143, LENS_APERTURE_E143, LENS_STATE_E143, LENS_FOCAL_NOW_E143, LENS_RECORD_E143,
   FACE_COLOUR_SET_E143, SHOOTING_E143,
   SHOTS_QUERY_E143, AD_E143, SECTION_SWITCH, STORAGE_LIB, MEDIA_STATUS_E143, MOUNT_STATE_E143, REC_FILE_E143,
   REC_IMAGE_E143, IMGPRO_UNIT_E143, DUAL_SLOT_E143, TAKE_API_POST_E143, TAKE_SEND_E143, TAKE_CONTROL_40_E143,
@@ -32,7 +32,7 @@ import {
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, ENLARGE_CONVERT_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143, AE_RESULT_IDS,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
-  MDET_E143, API_SEND_RETURN_E143, API_TARGETS_E143, API_TARGETS_MORE, API_DUMMY_TARGET, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
+  MDET_E143, API_SEND_RETURN_E143, API_TARGETS_E143, API_TARGETS_MORE, API_DUMMY_TARGET, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143, REACTIVE_VT_E143,
 } from './facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
@@ -3850,6 +3850,31 @@ export function lensDriver(img, { kcb, taSt, qerd, commandQueue }) {
     module_init: 0x50000000 + init.to, cache_init: 0x50000000 + callAt(img, vars[0].at - 20).to, task_vars: 0x50000000 + vars[0].to,
     tasks: [main.entry, command[0].entry, ask.entry], exec_queue: exec, flags: { valid, attach, ready: ready[0], lock: locks[0] }, cache_area: area,
   };
+}
+
+// The lens lock halfword (fact 'lens_lock', src/lab/camapp.mjs LENS_LOCK; docs/hle-gaps/4.4.md 4.4.14, docs/model-survey.md
+// finding 188), read at the port's place of E143's driver lens state (LENS_STATE_E143 0x50127ba2) on every body with a
+// lens mount: lensDriver's flags.lock, for the bodies that rule does not read. The state asks the halfword's getter
+// `movhu (L),d0; retf` within LENS_STATE_CALLS calls of its entry, `call G; exthu d0; cmp 1,d0; bne N`, and N asks it
+// again, `call G; exthu d0; cmp d2,d0; beq` (d2 0): at 0 the state is not 0 (E143 0x50127bac and 0x50127bd3, L 0xa32caac0;
+// E144 0x500ec82c and 0x500ec853, L 0x62061366; E118 0x5012c793 and 0x5012c7ba, L 0x6182dcd6; D). The getter is the
+// state's first call on the E118 family, E130 and E133 and its second on the others, after the record getter's. Returns L
+// (run-time), or null where the state has no such pair; throws where its first test has no second of the same getter.
+const LENS_LOCK_GET = [0xfc, 0xac, null, null, null, null, 0xde, 0x00, 0x00], LENS_LOCK_TEST = [0x1c, 0xa0, 0x01, 0xc9];
+const LENS_LOCK_AGAIN = [0x1c, 0xa8, 0xc8], LENS_STATE_CALLS = 2;
+export function lensLock(img, state) {
+  let p = state - 0x50000000;
+  for (let n = 0; n < LENS_STATE_CALLS;) {
+    if (isRet(img, p)) return null;
+    const c = callAt(img, p);
+    if (!c) { p += insnLength(img[p], img[p + 1]); continue; }
+    n += 1; p += c.len;
+    if (!bytesAt(img, c.to, LENS_LOCK_GET) || !bytesAt(img, p, LENS_LOCK_TEST)) continue;
+    const again = p + 3 + (img[p + 4] << 24 >> 24), d = callAt(img, again);
+    if (d?.to !== c.to || !bytesAt(img, again + d.len, LENS_LOCK_AGAIN)) throw new Error(`lensLock: the lens state ${h8(state)} asks ${h8(0x50000000 + c.to)} for 1 and does not ask it again for 0`);
+    return u32(img, c.to + 2);
+  }
+  return null;
 }
 
 // Where the lens record keeps its zoom table (fact 'lens_record.zoom_table', src/lab/camapp.mjs S-LENS, which writes
@@ -10337,6 +10362,37 @@ export function shootHistogram(img) {
     series: img[slots + 3], masks: img[slots + 5] } };
 }
 
+// The two HLS reactives S-BOOTDONE watches (fact 'reactives', src/lab/camapp.mjs boot_objects; docs/model-survey.md
+// finding 188): each is a member of a singleton, so its address follows from the code and no search is needed. vt: the
+// reactive's vtable (the port's place of REACTIVE_VT_E143). D, E144's CtgStl_StillImageShooting:
+// - its constructor (0x50b1a0fd) stores vt, `mov vt,d0; mov d0,(a3)` within REACTIVE_NEW bytes of its entry, and one
+//   site calls it, for the member at N of the container in a2: `mov N,a3; add a2,a3; mov a3,a0; mov 0,a1; call`
+//   (0x50b19f6d, N 508), in the container's constructor H (0x50b19f35)
+// - the singleton's getter makes the container behind a guard and returns the member through its accessor, `add N,a0;
+//   retf` (0x50b1a045), within REACTIVE_GET bytes after its call of H: `mov C,a0; call` where the container is static
+//   (0x50b19f27, C 0x621b174c), `mov (P),a0; call` where it is allocated, P the word that holds it (E130 0x509b44ab, P
+//   0x6239d87c)
+// Returns {at: C + N} or {ptr: P, offset: N}; throws for none or two of any part.
+const REACTIVE_NEW = 0x20, REACTIVE_GET = 0x40, REACTIVE_HOLD = 0x200;
+const REACTIVE_MEMBER = [null, null, null, 0xf1, null, null, 0x95, 0x00];
+export function reactive(img, vt, what) {
+  const one = (list, part) => {
+    if (list.length !== 1) throw new Error(`reactive: ${list.length} ${part} of ${what} (vtable ${h8(vt)})${list.length ? `: ${list.map((x) => h8(0x50000000 + x.at)).join(', ')}` : ''}, want one`);
+    return list[0];
+  };
+  const stores = [], pat = [0xfc, 0xcc, ...le32(vt)];
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) if (bytesAt(img, p, pat)) stores.push(p);
+  const site = one(callsWhere(img, (t) => stores.some((s) => t < s && s - t <= REACTIVE_NEW && runsTo(img, t, s)))
+    .filter((c) => (img[c.at - 8] & 0xfc) === 0x24 && bytesAt(img, c.at - 8, REACTIVE_MEMBER)), 'constructions');
+  const lo = img[site.at - 7], hi = img[site.at - 6], N = lo | hi << 8, accessor = [0xfa, 0xd0, lo, hi, 0xde, 0x00, 0x00];
+  const holder = (t) => t < site.at && site.at - t <= REACTIVE_HOLD && runsTo(img, t, site.at);
+  const made = callsWhere(img, holder);
+  const get = one(callsWhere(img, (t) => bytesAt(img, t, accessor)).filter((c) => bytesAt(img, c.at - 6, [0xfc]) && [0xdc, 0xa0].includes(img[c.at - 5])
+    && made.some((m) => m.at < c.at && c.at - m.at <= REACTIVE_GET)), 'getters');
+  const word = u32(img, get.at - 4);
+  return img[get.at - 5] === 0xdc ? { at: word + N } : { ptr: word, offset: N };
+}
+
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's
 // placement; null: not placed). Returns {app: {module9_readers, module9_switch, module9_outline, module9_pair}},
@@ -10347,7 +10403,8 @@ export function shootHistogram(img) {
 // {clock_read}}, {touch_args: {write_len, read_len, read_addr}}, {dial: {select, select_end, table_ptr, table0, init}}, {ui_in: {task,
 // forward}}, {touch_start: {init, id_word}}, {ui_out_start: {init, task}}, {touch_mask: {word}},
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
-// {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}} and {rec_file: {exif, init,
+// {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}}, {lens_lock} (null where the
+// lens state is not placed or has no lock), {reactives: {camera, still}} (none where a vtable is not placed) and {rec_file: {exif, init,
 // task, packet, jpeg, contexts, clock_set}}, {movie_frames, movie_left, movie_timecode} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
 // return is not placed; no connect_state part where SetConnectState is not placed; no state_log part where
 // the GUI state log is not placed or has not one call; no gui_states part where the state table is not placed or
@@ -10476,6 +10533,10 @@ export function readPlacedFacts({ img, at }) {
   const lensQueue = at(LENS_COMMAND_QUEUE_E143);
   const lens = kcb !== null && taSt !== null && qerd !== null && lensQueue !== null ? lensDriver(img, { kcb, taSt, qerd, commandQueue: lensQueue }) : undefined;
   if (lens !== undefined) facts.lens_driver = lens;
+  const lensState = at(LENS_STATE_E143);
+  facts.lens_lock = lensState !== null ? lensLock(img, lensState) : null;
+  const reactiveVts = Object.entries(REACTIVE_VT_E143).map(([k, v]) => [k, at(v)]);
+  if (reactiveVts.every(([, v]) => v !== null)) facts.reactives = Object.fromEntries(reactiveVts.map(([k, v]) => [k, reactive(img, v, k)]));
   const recF = kcb !== null ? recFile(img, kcb) : undefined, rec = recF ?? (kcb !== null ? recFileQueue(img, kcb) ?? recFileInline(img, kcb) : undefined);
   if (rec !== undefined) facts.rec_file = rec;
   // the E118 family's REC version (recFileFrame: REC_FILE on its queue alone, the file context in the record's frame)

@@ -72,20 +72,47 @@ export function turnFrame(frame, q) {
   })];
 }
 
+// A frame at another size, its samples the nearest, a pair's Cb and Cr its even pixel's
+export function scaleFrame([w, h, rows], fw, fh) {
+  const from = Array.from({ length: fw }, (_, x) => Math.min(w - 1, Math.floor((x + 0.5) * w / fw)));
+  return [fw, fh, Array.from({ length: fh }, (_, y) => {
+    const r = rows[Math.min(h - 1, Math.floor((y + 0.5) * h / fh))], out = new Uint8Array(2 * fw);
+    for (let x = 0; x < fw; x++) { out[2 * x] = r[2 * from[x]]; out[2 * x + 1] = r[2 * (from[x & ~1] & ~1) + 1 + 2 * (x & 1)]; }
+    return out;
+  })];
+}
+// the size of a w x h picture in a cell of the display (its width even), pixel: a display pixel's width by its height
+export function cellSize([w, h], [cw, ch], pixel = 1) {
+  const k = Math.min(cw * pixel / w, ch / h);
+  return [Math.max(2, 2 * Math.round(w * k / pixel / 2)), Math.max(1, Math.round(h * k))];
+}
+// a file's bytes as a number, with their length (FNV-1a): what tells the cells' files apart without keeping them
+function print(b) {
+  let n = 0x811c9dc5;
+  for (let i = 0; i < b.length; i++) n = Math.imul(n ^ b[i], 0x01000193);
+  return `${b.length} ${n >>> 0}`;
+}
+
 const same = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 
 export class PlayPictures {
-  // decodes: the files decoded so far; kept: the last one, decoded once while its bytes on the card stay the same
-  constructor(session) { this.s = session; this.kept = null; this.decodes = 0; }
+  // decodes: the files decoded so far; kept: the last one, decoded once while its bytes on the card stay the same;
+  // cells: the index view's and the calendar's small frames by path (cell), until the play service ends
+  constructor(session) { this.s = session; this.kept = null; this.decodes = 0; this.cells = new Map(); }
   // a file's bytes, or null without a card's file system
   read(path) { const card = this.s.storage?.card; return card ? cardFile(card, path) : null; }
-  // the picture img (camapp.mjs shown()) from its file: { path, size: [w, h] of the JPEG, orientation, frame } or
-  // { path, why } where there is none to show
-  file(img) {
+  // the file of img: { path, bytes } or { path, why }
+  bytes(img) {
     const path = (img.path ?? img.file?.path)?.replace(/^[A-Z]:/i, '').replaceAll('\\', '/').replace(/^\//, '') ?? null;
     let bytes;
     try { bytes = path && this.read(path); } catch (e) { if (!(e instanceof CardFsError)) throw e; return { path, why: e.message }; }
-    if (!bytes) return { path, why: 'no file on a card the lab reads' };
+    return bytes ? { path, bytes } : { path, why: 'no file on a card the lab reads' };
+  }
+  // the picture img (camapp.mjs shown()) from its file: { path, size: [w, h] of the JPEG, orientation, frame } or
+  // { path, why } where there is none to show
+  file(img) {
+    const { path, bytes, why } = this.bytes(img);
+    if (why) return { path, why };
     if (this.kept?.path === path && same(this.kept.bytes, bytes)) return this.kept.picture;
     let picture;
     try {
@@ -98,16 +125,31 @@ export class PlayPictures {
     return picture;
   }
   // what is shown for img, turned for a camera whose own shots would have the Orientation `pose` (null: no turning):
-  // { path, size, frame } from its file; for a picture of the session without one the lab decodes (a RAW file, a card
-  // with no file system) the frame the lab made for it (view: its S-SCENE capture, false for none), why with it; else
-  // { path, why }
+  // { path, size, frame, quarters } from its file (quarters: the turns made); for a picture of the session without one
+  // the lab decodes (a RAW file, a card with no file system) the frame the lab made for it (view: its S-SCENE capture,
+  // false for none), why with it; else { path, why }
   shown(img, view, pose = null) {
     const p = this.file(img);
     if (p.frame) {
       const q = pose === null ? 0 : (QUARTERS.get(p.orientation) - (QUARTERS.get(pose) ?? 0) + 4) & 3;
       if (p.turned?.q !== q) p.turned = { q, frame: turnFrame(p.frame, q) };
-      return { path: p.path, size: p.size, frame: p.turned.frame };
+      return { path: p.path, size: p.size, frame: p.turned.frame, quarters: q };
     }
     return img.release === undefined ? p : { ...p, size: img.size, frame: this.s.picture_frame(view, img.size) };
+  }
+  // shown's picture in a cell of the display, [cw, ch], as { path, size, frame } or { path, why }: each file decoded once
+  // for its cell while the card has the same bytes, however often the page is drawn
+  cell(img, view, pose, box, pixel) {
+    const { path, bytes } = this.bytes(img), key = bytes && [print(bytes), pose, box, pixel].join();
+    if (key && this.cells.get(path)?.key === key) return this.cells.get(path).cell;
+    let cell;
+    if (!bytes && view && img.size) {             // no file: the scene's frame, made at the cell's size
+      cell = { path, size: img.size, frame: this.s.picture_frame(view, cellSize(img.size, box, pixel)) };
+    } else {
+      const { size = img.size, frame, why } = this.shown(img, view, pose);
+      cell = frame && (view || !why) ? { path, size, frame: scaleFrame(frame, ...cellSize(frame, box, pixel)) } : { path, size, why };
+    }
+    if (key) this.cells.set(path, { key, cell });
+    return cell;
   }
 }

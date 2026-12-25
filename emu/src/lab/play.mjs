@@ -55,6 +55,7 @@ import { resized } from './rawscene.mjs';
 import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_NONE, OUTPUT_OF } from './camapp.mjs';
 import { CameraSleep, sleepRefusal } from './sleep.mjs';
 import { fit } from './playhist.mjs';
+import { squareView } from './playzoom.mjs';
 import { MecCount, STATE_WRITE } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -5216,22 +5217,27 @@ export class PlaySession extends N.NavSession {
       if (this.lv) this.lv.key = null;
       return;
     }
-    const attach = this.lv === null || (this.lv.play && this.lv.device !== this.device);
-    if (attach) {
-      if (!view || this.a15_mode === 'off') return;
-      this.lab.through_permit(this.device, 1);
-      this.playview_attached = true;
-      this.lv = { device: this.device, address: null, start: null, geometry: this.lv_geometry(), area: null, key: null, step: null, play: true };
-    }
+    const attach = this.playview_attach(!!view);
+    if (attach === null) return;
     const lv = this.lv, whole = part !== null || place === null || deepEqual(place.box.slice(2), place.screen);
-    const picture = view ? view.frame : this.black_frame(undefined, PLAY_GREY), g = this.playview_geometry(part?.view ?? (whole ? picture : this.canvas_size(place.screen))), same = !attach && deepEqual(g, lv.geometry);
+    const picture = view ? view.frame : this.black_frame(undefined, PLAY_GREY), g = this.playview_geometry(part?.view ?? (whole ? picture : squareView(place.screen, this.panel_pixel()))), same = !attach && deepEqual(g, lv.geometry);
     const address = this.lv_load(!view ? picture : part ? this.part_frame(picture, g, part) : whole ? this.fit_frame(picture, g) : this.box_frame(picture, g, place), null, same ? null : g);
     if (attach) lv.address = address;
     if (!same) this.lv_request(g);
     this.playview_hold = true;
   }
-  // the picture held, again: the plane was attached for another display or for the live view meanwhile
-  playview_again() { if (this.playview_hold) this.camapp?.play_show(); }
+  // the plane for a picture or a page (scene_playview): whether it is attached for it now, null where it cannot be, or
+  // where nothing is to be shown (some) and it is not attached
+  playview_attach(some) {
+    if (this.lv !== null && !(this.lv.play && this.lv.device !== this.device)) return false;
+    if (!some || this.a15_mode === 'off') return null;
+    this.lab.through_permit(this.device, 1);
+    this.playview_attached = true;
+    this.lv = { device: this.device, address: null, start: null, geometry: this.lv_geometry(), area: null, key: null, step: null, play: true };
+    return true;
+  }
+  // the picture or the page held, again: the plane was attached for another display or for the live view meanwhile
+  playview_again() { if (this.playview_hold) this.camapp?.play_redraw(); }
   // ... and where the firmware took it off or opened the other display meanwhile (img[0] no longer the request's frame):
   // attached and drawn again, at a step's end (through_resend). Kind 3's attach is scene_frame's
   playview_kept() {
@@ -5240,13 +5246,11 @@ export class PlaySession extends N.NavSession {
     if (lv.play) this.lv = null; else this.scene_attach();
     this.playview_again();
   }
-  // a display's size in square pixels, by its OSD planes' steps (the TGs' panels, display.mjs panel_fit)
-  canvas_size([w, h]) { const [sx, sy] = this.osd_steps() ?? [1, 1]; return [w * sx, h * sy]; }
   // a frame in a box of the display (scene_playview), in the live-view bank's frame: as large as fits in the box, its
   // size in the display's pixels as playhist.mjs fit gives it (X, E143: 450 x 338 and 252 x 338 of 474 x 338), its
   // samples the nearest, and around it the grey E143's native module has there (Y 0x0b, X)
   box_frame([w, h, rows], { crop: [cx, cy], src: [sw, sh], size, at }, { box: [mx, my, bw, bh], screen }) {
-    const [sx, sy] = this.osd_steps() ?? [1, 1], [fw, fh] = fit(w * sy, h * sx, [bw, bh]);
+    const [fw, fh] = fit(w, h * this.panel_pixel(), [bw, bh]);
     const [W, H, grey] = this.black_frame(undefined, PLAY_GREY), out = grey.map((r) => r.slice());
     // (kind 3: S-K3IMG has the plane's whole frame on the whole view, whatever the geometry says)
     const [vw, vh] = D.K3 ? screen : size, [vx, vy] = D.K3 ? [0, 0] : at;
@@ -5262,28 +5266,29 @@ export class PlaySession extends N.NavSession {
     }
     return [W, H, out];
   }
-  // S-PLAYVIEW's index view (S-PLAYSEQ's requests 26, 29 and 31): the page's pictures, each as scene_playview's frame,
-  // fitted into its cell of the GUI's request (cells: [{x, y, w, h, picture: {size, view}}], in the display's pixels, X:
-  // the GUI draws its cursor's frame on the same rectangles), over the grey E143's native module fills the plane with
-  // (Y 0x0b, X). Where the plane shows a part of the display only (playview_geometry without the TH API), the pictures'
-  // parts in it
+  // S-PLAYVIEW's index view (S-PLAYSEQ's requests 26, 29 and 31): the page's pictures, each fitted into its cell of the
+  // GUI's request (cells: [{x, y, w, h, frame}], in the display's pixels, X: the GUI draws its cursor's frame on the same
+  // rectangles; frame: playpic.mjs cell's, none for a picture that cannot be shown), over the grey E143's native module
+  // fills the plane with (Y 0x0b, X). Where the plane shows a part of the display only (playview_geometry without the TH
+  // API), the pictures' parts in it
   scene_playindex(cells) {
-    const sc = this.scene, lv = this.lv;
-    if (sc === null || !sc.liveview || lv === null) return;
+    const attach = this.playview_attach(cells.length > 0);
+    if (attach === null) return;
+    const lv = this.lv;
     const { size: [pw, ph] } = this.lab.panel_view(lv.device), pixel = this.panel_pixel();
-    const g = this.playview_geometry([pw * pixel, ph]), same = deepEqual(g, lv.geometry);
+    const g = this.playview_geometry([pw * pixel, ph]), same = !attach && deepEqual(g, lv.geometry);
     const [, , rows] = this.black_frame([pw, ph]), page = rows.map((r) => r.map((v, k) => (k & 1 ? v : INDEX_GREY)));
-    for (const { x, y, w, h, picture: { size: [iw, ih], view } } of cells) {
-      const k = iw && ih ? Math.min(w * pixel / iw, h / ih) : 0;                      // in square pixels
-      const fw = k ? 2 * Math.round(iw * k / pixel / 2) : w & ~1, fh = k ? Math.round(ih * k) : h;
-      const [, , cell] = this.picture_frame(view, [fw, fh]), x0 = (x + ((w - fw) >> 1)) & ~1, y0 = y + ((h - fh) >> 1);
+    for (const { x, y, w, h, frame } of cells) {
+      if (!frame) continue;
+      const [fw, fh, cell] = frame, x0 = (x + ((w - fw) >> 1)) & ~1, y0 = y + ((h - fh) >> 1);
       if (x0 < 0 || y0 < 0 || x0 + fw > pw || y0 + fh > ph) throw new FirmwareError(`S-PLAYVIEW: the index view's cell ${w} x ${h} at (${x}, ${y}) is not on the ${pw} x ${ph} display`);
       cell.forEach((r, n) => page[y0 + n].set(r, 2 * x0));
     }
     const { size: [w, h], at: [x, y] } = g;
     // (kind 3: the request is always the page's own, for the whole view)
     const part = D.K3 || g !== lv.geometry ? [pw, ph, page] : [w, h, page.slice(y, y + h).map((r) => r.subarray(2 * x, 2 * (x + w)))];
-    this.lv_load(this.fit_frame(part, g, true), null, same ? null : g);
+    const address = this.lv_load(this.fit_frame(part, g, true), null, same ? null : g);
+    if (attach) lv.address = address;
     if (!same) this.lv_request(g);
     this.playview_hold = true;
   }
@@ -5321,9 +5326,9 @@ export class PlaySession extends N.NavSession {
   }
   // the window at (px, py), pw x ph, of a picture (YC422 rows) in the live-view bank's frame, over the largest place of
   // the window's shape in the part a request shows of it, and over that the whole picture in the navigator's place (nav,
-  // on a screen of the size `screen`); the samples the nearest, black outside the picture
+  // on a screen of the size `screen`); the samples the nearest, outside the picture the display's grey (I: as at 1x)
   part_frame([w, h, rows], { crop: [cx, cy], src: [sw, sh] }, { at, size: [pw, ph], screen, nav }) {
-    const [W, H, black] = this.black_frame(), k = Math.min(sw / pw, sh / ph), out = black.map((b) => b.slice());
+    const [W, H, grey] = this.black_frame(undefined, PLAY_GREY), k = Math.min(sw / pw, sh / ph), out = grey.map((b) => b.slice());
     const draw = (x0, y0, fw, fh, [px, py], [dx, dy]) => {
       const from = Array.from({ length: fw }, (_, x) => Math.floor(px + (x + 0.5) * dx / fw));
       for (let y = Math.max(0, y0); y < Math.min(H, y0 + fh); y++) {

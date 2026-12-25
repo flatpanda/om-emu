@@ -1202,8 +1202,8 @@ const PLAY_ZOOM = 297, PLAY_SCROLL = 16, PLAY_ZOOM_FAST = 367, ZOOM_REQUESTS = n
 const NO_ZOOM = { mag: 1, pos: [0, 0] }, SCROLLS = { 1: 'up', 2: 'down', 3: 'left', 4: 'right' };
 // The asynchronous requests whose work S-PLAYSEQ stands in; 238 is OlyHfwOpePlySnd::start (0x50b7175b), whose callback
 // takes neither kind (0x50b7183b..0x50b718c6, D). Any other one is finished with nothing done (play_unanswered)
-const PLAY_ASYNC = new Set([PLAY_START, PLAY_SINGLE_FRAME, PLAY_MOVE, PLAY_ERASE_CURRENT, PI.INDEX_START, PI.INDEX_NUMBER, PI.INDEX_MOVE, 238, PI.CAL_START,
-  PI.CLIPS_START, PLAY_JUMP, PLAY_ZOOM, PLAY_SCROLL, PLAY_ZOOM_FAST]);
+const PLAY_ASYNC = new Set([PLAY_START, PLAY_SINGLE_FRAME, PLAY_MOVE, PLAY_UPDATE, PLAY_ERASE_CURRENT, PI.INDEX_START, PI.INDEX_NUMBER,
+  PI.INDEX_MOVE, 238, PI.CAL_START, PI.CLIPS_START, PLAY_JUMP, PLAY_ZOOM, PLAY_SCROLL, PLAY_ZOOM_FAST]);
 // The requests that end by the notify's kind 3 with CBS_FINISH_DRAW, and the control's mutant that ends each by kind 2
 const PLAY_POSTS = new Map([[PI.INDEX_START, 'index-kind2'], [PI.CLIPS_START, 'clips-kind2']]);
 // S-CARD: the camera's clock read (CLOCK_READ: E143's 0x5005a59e, behind the wrapper 0x5012b7cd its 61 callers call)
@@ -1488,7 +1488,7 @@ export const CAMAPP_STAND_INS = {
   "H-OBJDEL": "(S-PLAYSEQ's eraseCurrent, on a body whose calls the rule reads, src/fw/facts.mjs pictureErase: all 19 bodies) the erase the play component makes, by the firmware's own calls in its order (E143's CmpPls_PlaySingleComponent::erase_current_start_enter 0x50c2c35f and the select execute's delete step 0x50c3492b, D), each made from the lab's task: the media API's attribute of the picture shown (0x503fdcb1: the fnode's byte +89, bit 0 the DCF edit's lock), for which the component answers 0xf000003a and erases nothing (the lab refuses it: how that answer reaches the GUI is not read), then the picture file API's object delete (0x503fd974: drive, the picture's index, the whole object), which posts FILECLBK the DCF edit's object delete (code 0x21, DCFED_OBJ_DEL) with the API's reply queue. FILECLBK runs it natively (0x50872887): dosfile's FILE_DELETE_FILE marks the directory entry deleted and frees the cluster chain in the FAT and FSInfo, the folder is removed where it is left empty, and the DCF database's delete mount takes the picture out of its lists, its counts and its numbering; the application's event task takes the reply. A reply status other than 0 stops the session (the component's error path is not read). The lab then follows the component's update after the reply (0x50bc09e6): the pictures are the database's again and the image shown keeps its index or takes the count. Not run: the component's progress notifications, its album test (Get_Album_Num, the short-movie albums 100 to 165), a RAW + JPEG object's part by the setting 139 (the lab's pictures are JPEG alone), and the delete step's other calls before the object delete (its gate, whose answer other than 0 takes another path, the access slot's set and the media access lamp's start; docs/model-survey.md finding 137, D, not read further)",
   "H-PLAYEDIT": "(S-PLAYSEQ's answers to the playback wizard's Protect, Share Order and Rotate) the synchronous play requests a key on them sends, answered as E143's own components answer them under control camapp 3 (X): canProtect (299), canReserveWiFiTransfer (460) and canRotate (385) 1 for the picture shown, changeProtect (298) the new state, the share order's change (458) 1, the wizard's canMoveCurrent (290) whether there is another picture. The change itself is made after the step, not inside the request as the component makes it, by the picture file API's own calls (src/fw/facts.mjs pictureEdit), each from the lab's task: Lock_Object (E143 0x503fdd97), whose DCF edit FILECLBK runs natively (the directory entry read-only, or not), and Change_ShareObject (0x50400a78), which writes IMGSHARE/RESERVE on the card itself; the DCF database is read back after each, and an answer that is not the state asked stops the session. With no DCF database in the session the three answer 0. The component's other tests are not run (its media state, the file types other than the lab's stills). The share order's mark is not drawn: the GUI takes it from the component's own picture index or from a field of the still information, neither of which the lab gives. Rotate's change (383) is refused by name: the file is written through the native play module's handle of the decoded picture, which only that module has (docs/hle-gaps/4.8.md 4.8.49)",
   "S-PLAYCOMP": "the play component's answers (Cmp_PlayComponentBase, which only the HLS components create; OlyHfwOpePlyCom's wrappers 0x50acf156..0x50acf356 are answered in its place) for the image S-PLAYSEQ shows, the newest: getNumber its index, file number and folder 100, getStillInfo the picture's own record as S-PLAYSEQ's answer holds it (the date the camera's clock gave at the capture, its JPEG's size, its exposure time, f-number, bias and ISO from S-SCENE at the capture, 1/125 s alone without it, and the lens's focal length at the capture), getEnlargeInfo the enlarged view S-PLAYSEQ keeps (4.8.48; 0 with its record unwritten before, so that the GUI enlarged nothing), get_img_type a still's type, 1 (as S-PLAYSEQ's getImageType, docs/model-survey.md finding 108; 0 before 2026-11-10), isProtect the picture's attribute bit 0, the DCF edit's lock, as the play start read it (finding 139; 0 before 2026-11-11), no recording; a move's completion clears the single-move state (0x60362a7c), as the component's start_single_move_current does. The other wrappers answer 0, each logged (I)",
-  "S-PLAYVIEW": "while the GUI shows a card image, from startSingleFrame's finish to endPlayService (sync request 1) or the erase of the last picture (H-OBJDEL; then as at a play start with none, I), the live-view plane holds the picture of its file, read back from the card and decoded by the lab (src/lab/playpic.mjs), whoever put it there: a picture of this session, one of an earlier session on a kept card, one copied onto it. It is fitted to the whole display by H-REQ's request, whatever area the live view has there, between bars where its aspect ratio is not the display's; with INFO's detail view, whose box the GUI's updateImage (13) gives, it is drawn in that box, around it the grey E143's native module has (X: Y 0x0b). It is turned by the file's Orientation less the camera's own at that time (PER_ROTATE's getter; 1 on a body without it in the lab), and not at all with setting 89, MODE_ORIENTATION_ROTATE_ONOFF, at 0, as E143's native play module turns it (X). In the enlarged view (4.8.48) the plane holds the part S-PLAYSEQ's magnification and place name, over the whole display, with the whole file small in the navigator's place; its samples are the nearest, where the camera's scaler filters. A picture that is not shown leaves the plane at that grey, with the reason in the step's log and the status (play_unshown): a file the lab's decoder does not take, and one whose Orientation is not 1, 3, 6 or 8, for which E143's module has No Picture (X). A picture of the session with no file the lab decodes (RAW alone, no file system) shows the frame S-SCENE renders again from the scene kept with it. From the service's end the live view's own request again. In the index view and the calendar the same frames stand small in the cells of the GUI's request, over the grey of E143's native page (which of a day's pictures the calendar's cell shows is an inference, the first; on a display whose plane shows a part of it, the cells' parts in it). Where S-SCENE's live view is off the plane is attached for the picture alone and at that grey afterwards, and with --a15 off nothing is attached: the camera would decode the file onto its image plane, which the lab does not have (I: same plane, same scaling as S-RECVIEW)",
+  "S-PLAYVIEW": "while the GUI shows a card image, from startSingleFrame's finish to endPlayService (sync request 1) or the erase of the last picture (H-OBJDEL; then as at a play start with none, I), the live-view plane holds the picture of its file, read back from the card and decoded by the lab (src/lab/playpic.mjs), whoever put it there: a picture of this session, one of an earlier session on a kept card, one copied onto it. It is fitted to the whole display by H-REQ's request, whatever area the live view has there, between bars where its aspect ratio is not the display's; with INFO's detail view, whose box the GUI's updateImage (13) gives, it is drawn in that box, around it the grey E143's native module has (X: Y 0x0b). It is turned by the file's Orientation less the camera's own at that time (PER_ROTATE's getter; 1 on a body without it in the lab), and not at all with setting 89, MODE_ORIENTATION_ROTATE_ONOFF, at 0, as E143's native play module turns it (X). In the enlarged view (4.8.48) the plane holds the part S-PLAYSEQ's magnification and place name, over the whole display, with the whole file small in the navigator's place; its samples are the nearest, where the camera's scaler filters. A picture that is not shown leaves the plane at that grey, with the reason in the step's log and the status (play_unshown): a file the lab's decoder does not take, and one whose Orientation is not 1, 3, 6 or 8, for which E143's module has No Picture (X). A picture of the session with no file the lab decodes (RAW alone, no file system) shows the frame S-SCENE renders again from the scene kept with it. From the service's end the live view's own request again. In the index view and the calendar the files of a page's pictures, each turned as in the single view (I), stand small in the cells of the GUI's request, over the grey of E143's native page (which of a day's pictures the calendar's cell shows is an inference, the first; on a display whose plane shows a part of it, the cells' parts in it). Where S-SCENE's live view is off the plane is attached for the picture alone and at that grey afterwards, and with --a15 off nothing is attached: the camera would decode the file onto its image plane, which the lab does not have (I: same plane, same scaling as S-RECVIEW)",
   "S-DISPFRAME": "CPU 3's task DISP_FRAME on the lab CPU: its start (the frame colour table 0x51016eb1, the data pointers of the three settings objects its draws read), the TFT and EVF channels' eight face-plane colours converted from that table as the channel setup does (0x501db1b4), the TFT frame-state byte 0xa32ddaf6 at 0 (the value of a display setup with the configuration word 0xFACE, I), and one turn of its loop, natively, for each post to its flag (ring [3][0], function 0x5002587a); its 1 ms sleeps while it waits for the frame plane's buffer swap (0x5100d398..) run on the display clock (A10), so the VSC latches the new address at a frame boundary. It draws the AF frames, the focus indicator and S-SUBJECT's subject frames into its 8-bit plane (VSC IMG3, format 2); the composite shows the plane under the A19 opt-in",
   "H-DFTASK": "(the clamp-form bodies whose frame plane has an AF upload: E144, E139, E134, E137, E142, E140, E133, E125, E130) DISP_FRAME, there a task of CPU 0's own table (E144 0x31, entry 0x50ca0879), started at the camera application's start as the boot starts it: its module init and OlyTaSt of its id word, both read at the boot's own call sites (E144 0x5019007b, 0x50190082). It then runs natively in the kernel, woken by each S-AFOSD upload. It draws nothing yet: its draw asks the TAKE module's through permit (E144 0x50172776) and the display's through-image state (0x506060ef), and the frame plane's enable (0x50187a8a) asks the live view's plane, IMG1, to be on; the lab has no live view on these bodies' VSC, and on E142, E140, E133 and E130 its lens state also says no lens (docs/model-survey.md finding 166)",
   "S-RECVIEW": "(with S-SCENE's live view) from START_RECVIEW to END_RECVIEW (S-RELSEQ's; on S-TAKEPIC's native route, E143, E146 and E147, from the sequence's own REQUEST_DISPLAY_RECVIEW, CBS id 294, to its own END_RECVIEW, docs/hle-gaps/4.1.md 4.1.19) the live-view plane holds the frame S-SCENE rendered at the capture (S2 down; on S-TAKEPIC's native route the capture's start; the exposure in use) instead of the live scene. On S-TAKEPIC's native route the rec view has a plane of its own over that one, IMG2 (docs/hle-gaps/4.1.md 4.1.53): the application fills its buffer and asks REC for the image in it (REC_EXEC_MAIN command 19 of Mode 0x2001, or 0x2002 for a multiple exposure's first frame), and the lab, which does not run REC_VIEW, puts the picture as it was recorded there, reduced to the size and at the place the request gives, before S-MODACK's reply (black for a picture taken without the live view); an ART bracket's images (Mode 0x2006) and an HDR merge's (in its own request, command 16) are not drawn, and the view stays as the application filled it, black; the camera develops that image from the sensor's data (D: the request and its destination; I: that it is the picture at that size, which the lab takes from its own drawn picture)",
@@ -1748,6 +1748,7 @@ export class CamApp {
     this.playhist = new PlayHist(session, this.pictures);   // S-PLAYSEQ's histogram of the picture shown
     this.play_box = null;      // S-PLAYVIEW: where the last request 8 or 13 has the picture, { box, screen }
     this.play_pose = null;     // S-PLAYVIEW: the camera's Orientation as the picture was drawn last (null: no turning)
+    this.play_quarters = 0;    // S-PLAYVIEW: the quarter turns of the picture drawn last
     this.play_unshown = null;  // S-PLAYVIEW: { path, why } of the picture on the screen that it cannot show, or null
     this.tra_native = [];
     this.tra_returns = new Map();
@@ -3459,6 +3460,7 @@ export class CamApp {
       this.log.push(['play', 'endPlayService']);
       this.play_cur = this.play_index = this.play_calendar = null; this.play_zoom = NO_ZOOM; this.play_unshown = null;
       s.scene_playview?.(null);                                                     // S-PLAYVIEW
+      this.pictures.cells.clear();
       return;
     }
     if (p.calendar) { this.calendar_view(); return; }
@@ -3485,22 +3487,31 @@ export class CamApp {
     s.settle(`S-PLAYSEQ ${p.id}`);
     if (p.grid || p.page) this.index_view();                                        // S-PLAYVIEW's cells
     if (p.days) this.calendar_view();
-    if (p.box) this.play_box = { box: p.box, screen: p.id === PLAY_SINGLE_FRAME ? p.box.slice(2) : this.play_box?.screen ?? p.box.slice(2) };
+    if (p.box) this.play_box = { box: p.box, screen: this.play_view ?? p.box.slice(2) };   // (request 8's box is not always the display's: play_view)
     if (p.id === PLAY_SINGLE_FRAME || p.id === PLAY_MOVE || p.id === PLAY_JUMP || p.id === PLAY_UPDATE || p.zoomed) this.play_show();
+  }
+  // S-PLAYVIEW again (play.mjs playview_again): the calendar, the index view or the picture, whichever the GUI shows
+  play_redraw() { if (this.play_calendar) this.calendar_view(); else if (this.play_index) this.index_view(); else this.play_show(); }
+  // the camera's own Orientation, which turns the pictures (null: no turning). Not inside a run of the firmware's: it is
+  // the attitude getter's answer
+  play_turn() {
+    const s = this.s;
+    this.play_pose = s.lab.get(ROTATE_SETTING) === ROTATE_OFF ? null : s.acc?.rotate ? s.acc.rotation().exif : 1;
   }
   // S-PLAYVIEW: the picture shown, from its file (playpic.mjs), in the box of the last request, or the part of it the
   // enlarged view has; one it cannot show is the display's grey and named, in the step's log and the status
-  // (play_unshown). Not inside a run of the firmware's: the camera's attitude is its own getter's answer
+  // (play_unshown)
   play_show() {
     if (this.play_cur === null) return;
-    const s = this.s, im = this.shown(), z = this.play_zoom, turns = s.lab.get(ROTATE_SETTING) !== ROTATE_OFF;
-    this.play_pose = !turns ? null : s.acc?.rotate ? s.acc.rotation().exif : 1;
+    const s = this.s, im = this.shown(), z = this.play_zoom;
+    this.play_turn();
     const view = this.views.get(im.release) ?? false, p = this.pictures.shown(im, view, this.play_pose);
     const frame = !p.why || view ? p.frame : undefined;   // (a picture without a file and without a scene: nothing)
     im.size ??= p.size;                            // (a picture of another session: getStillInfo's size, its JPEG's)
     this.play_unshown = frame ? null : { path: p.path, why: p.why };
     if (p.why) this.log.push(['playview', `${p.path ?? 'the picture'}: ${p.why}: ${frame ? 'the lab\'s own frame of the capture' : 'nothing'} shown`]);
-    const part = z.mag > 1 ? zoomWindow(this.zoom_view(), im.size, z, this.zoom_limit(z.mag), this.play_nav, this.play_view) : null;
+    this.play_quarters = p.quarters ?? 0;
+    const img = this.zoom_image(), part = img && z.mag > 1 ? zoomWindow(this.zoom_view(), img.size, z, this.zoom_limit(z.mag), this.play_nav, this.play_view) : null;
     s.scene_playview?.(frame ? { frame } : false, this.play_box, part);
   }
   // S-PLAYSEQ's enlarged view: the steps a magnification has on each side of the centre, from the module's own table
@@ -3519,8 +3530,13 @@ export class CamApp {
   // the display in square pixels: the TGs' are not (I: that their modules reckon with it, as the picture at 1x does)
   zoom_view() { return squareView(this.play_view, this.play_pixel); }
   // the image the enlarged view is of: the one shown, with its size and the display's known, else null (the record
-  // then stays as it was, and the GUI enlarges nothing)
-  zoom_image() { const img = this.shown(); return img?.size && this.play_view !== null ? img : null; }
+  // then stays as it was, and the GUI enlarges nothing). The size is the picture's as shown: a quarter turn changes its
+  // sides (I: E143's module turns the picture before it enlarges it)
+  zoom_image() {
+    const img = this.shown();
+    if (!img?.size || this.play_view === null) return null;
+    return this.play_quarters & 1 ? { ...img, size: [img.size[1], img.size[0]] } : img;
+  }
   // a request that changes the enlarged view (req: its parameters, u16 by offset); true where it did
   zoom_request(id, u16) {
     const z = this.play_zoom, img = this.zoom_image();
@@ -3814,7 +3830,7 @@ export class CamApp {
     if (p.sync !== undefined && !res) throw new FirmwareError(`S-PLAYSEQ: the index view's request ${id} before the response block exists`);
     const param = p.sync === undefined ? p.param : u32(u32(p.rsb + SYNC_REQUEST_AT) + 16) & 0xFFFF;   // u16
     if (id === PI.SYNC_CURRENT) sim.write(res + 8, pack('<IIHH', 1, 1, at, at));
-    else if (id === PI.SYNC_INFO) sim.write(res, PI.indexInfo(ix, ix.images(n).map((i) => this.index_cell(i)), indexRecord()));
+    else if (id === PI.SYNC_INFO) sim.write(res, PI.indexInfo(ix, ix.images(n).map((i, k) => this.index_cell(i, ix.cells[k])), indexRecord()));
     else if (id === PI.SYNC_DIRECT) {
       const to = ix.at(n, param);
       if (to === null) throw new FirmwareError(`S-PLAYSEQ: moveCurrentDirect to the index view's position ${param}, which holds no picture (${n} pictures, the page from ${ix.first + 1})`);
@@ -3868,18 +3884,25 @@ export class CamApp {
   // S-PLAYVIEW's calendar: in each day's cell its first picture (I: which of a day's pictures the module draws)
   calendar_view() {
     const cal = this.play_calendar;
-    if (cal) this.s.scene_playindex?.(cal.cells.map((c, k) => ({ ...c, picture: this.index_cell(cal.image(k)) })).filter((c) => c.picture));
+    if (!cal) return;
+    this.play_turn();
+    this.s.scene_playindex?.(cal.cells.map((c, k) => ({ ...c, ...this.index_cell(cal.image(k), c) })).filter((c) => c.size));
   }
-  // a cell's picture (its index in play_list; null: none) as getIndexInfo gives it: its type, attribute and size
-  index_cell(i) {
+  // the picture of a cell (its index in play_list; null: none) as getIndexInfo gives it, its type, attribute and size, and
+  // its frame for the cell, from its file as play_show's
+  index_cell(i, { w, h }) {
     if (i === null) return null;
     const p = this.play_list[i], im = this.images.find((x) => x.folder === p.folder && x.number === p.number) ?? p;
-    return { type: IMAGE_TYPE_STILL, protect: (p.attr ?? 0) & ATTR_PROTECT, size: im.size ?? [0, 0], view: this.views.get(im.release) ?? false };
+    const cell = this.pictures.cell(im, this.views.get(im.release) ?? false, this.play_pose, [w, h], this.play_pixel);
+    im.size ??= cell.size;
+    return { type: IMAGE_TYPE_STILL, protect: (p.attr ?? 0) & ATTR_PROTECT, size: im.size ?? [0, 0], frame: cell.frame, why: cell.why };
   }
   // S-PLAYVIEW's index view: the page's pictures in the cells of the GUI's own request (play.mjs scene_playindex)
   index_view() {
     const ix = this.play_index;
-    if (ix) this.s.scene_playindex?.(ix.images(this.play_list.length).map((i, k) => ({ ...ix.cells[k], picture: this.index_cell(i) })).filter((c) => c.picture));
+    if (!ix) return;
+    this.play_turn();
+    this.s.scene_playindex?.(ix.images(this.play_list.length).map((i, k) => ({ ...ix.cells[k], ...this.index_cell(i, ix.cells[k]) })).filter((c) => c.size));
   }
   // S-PLAYSEQ: canMoveNFrameJump and moveNFrameJump (PLAY_JUMP's comment), as the component works them out
   play_can_jump(p) {

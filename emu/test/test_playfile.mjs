@@ -7,14 +7,15 @@
 //                    earlier session on the same card and six copied onto it, each on the display in PLAY and in INFO's
 //                    detail view. The picture expected there is this file's: refs/jpeg.mjs's decode, turned by
 //                    refs/exif.mjs's Orientation, in the display's 3:2 (or INFO's box), between bars. The controls are
-//                    the same comparison with the picture turned otherwise and with another file.
+//                    the same comparison with the picture turned otherwise and with another file. Then the same files in
+//                    the index view's cells, INFO's box again behind it, and the turned one at two times
 //   node emu/test/test_playfile.mjs --units | [--out DIR]   (the session; DIR: every frame compared, as a PNG)
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { cameraPhoto } from '../web/photo.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { readExif, jpegSegments } from '../refs/exif.mjs';
-import { exifOrientation, jpegFrame, turnFrame, PlayPictures } from '../src/lab/playpic.mjs';
+import { exifOrientation, jpegFrame, turnFrame, cellSize, PlayPictures } from '../src/lab/playpic.mjs';
 import { encodeJpeg } from './test_playphoto.mjs';
 
 // a picture no turn or mirror maps on itself: Y a ramp in x and y with a bright corner upper left and a dark one upper
@@ -85,6 +86,17 @@ export function playFileUnits() {
   const img = { path: 'A:\\DCIM\\100OMSYS\\P1010001.JPG' }, size = (pose) => pictures.shown(img, false, pose).frame?.slice(0, 2);
   const sizes = [size(1), size(6), size(3), size(null)];
   ok(J(sizes) === '[[64,96],[96,64],[64,96],[96,64]]' && pictures.decodes === 1, `Orientation 6 with the camera at 1, 6, 3 and no turning: ${J(sizes)}, ${pictures.decodes} decode`);
+  // a page's cells: each file decoded once for its cell, the picture turned and in its shape; a file changed; no scene
+  const files = { A: withOrientation(base, 6), B: base }, page = new PlayPictures({ storage: null, picture_frame: (v, size) => [...size, v] });
+  page.read = (path) => files[path] ?? null;
+  const cell = (path, more = {}, view = false) => page.cell({ path, ...more }, view, 1, [60, 40], 1), draw = () => [cell('A'), cell('B')].map((c) => [c.size, c.frame.slice(0, 2)]);
+  const drawn = [draw(), draw()].map(J), upright = turnFrame(jpegFrame(decodeJpeg(files.A)), 1)[2], [cw, ch, small] = cell('A').frame;
+  ok(drawn[0] === '[[[96,64],[26,40]],[[96,64],[60,40]]]' && drawn[1] === drawn[0] && page.decodes === 2, `two cells drawn twice: ${drawn}, ${page.decodes} decodes`);
+  ok(small.every((r, y) => Array.from({ length: cw }, (_, x) => r[2 * x] === upright[Math.floor((y + 0.5) * 96 / ch)][2 * Math.floor((x + 0.5) * 64 / cw)]).every(Boolean)), 'a cell\'s samples are the turned picture\'s nearest');
+  files.B = photo(64, 96, [2, 2]);
+  const changed = cell('B'), scene = cell('C', { release: 1, size: [96, 64] }, 'own'), dark = cell('C', { release: 1, size: [96, 64] });
+  ok(J(changed.frame.slice(0, 2)) === '[26,40]' && page.decodes === 3 && J(scene.frame) === '[60,40,"own"]' && !dark.frame && !!dark.why, `another file, a scene, none: ${J([changed.frame.slice(0, 2), scene, dark])}`);
+  ok(J([cellSize([1600, 1200], [172, 129], 1), cellSize([1600, 1200], [344, 129], 0.5), cellSize([1200, 1600], [172, 129], 0.75)]) === '[[172,129],[344,129],[130,129]]', `cells on square, half and three quarter pixels: ${J([cellSize([1600, 1200], [172, 129], 1), cellSize([1600, 1200], [344, 129], 0.5), cellSize([1200, 1600], [172, 129], 0.75)])}`);
   const why = [];
   for (const b of [progressive(base), withOrientation(base, 2), base.subarray(0, 900), Uint8Array.of(1, 2, 3)]) { card.bytes = b; why.push(pictures.shown(img, false, 1)); }
   ok(why.every((p) => !p.frame && p.why) && /Orientation is 2/.test(why[1].why) && new Set(why.map((p) => p.why)).size === 4, `progressive, mirrored, cut short, no JPEG: ${J(why.map((p) => p.why))}`);
@@ -94,8 +106,8 @@ export function playFileUnits() {
 // INFO's detail box on the TFT, [middle x, y, width, height] (X: the GUI's updateImage request, 4.8.53)
 const TG5 = [271, 176, 459, 258], BOX_720 = [180, 176, 344, 258];
 const BOX = { E143: [262, 220, 474, 338], E145: [359, 176, 688, 258], E129: TG5, E132: TG5 };
-// the TFT's own shape where it is not 3:2 (the TG-5s' is 4:3, the vendor's specification)
-const ASPECT = { E129: 4 / 3, E132: 4 / 3 };
+// the key that enlarges the picture (test_playzoom1.mjs)
+const ZOOM_KEYS = { E145: 'zoom_up', E129: 'zoom_up', E132: 'zoom_up', E133: 'custom_key' };
 // the display where no picture is (X, E143's native module)
 const GREY = 0x0B, NEAR = 4, FAR = 12;
 export async function playFileSession(out = null) {
@@ -110,6 +122,7 @@ export async function playFileSession(out = null) {
   const { cardPut } = await import('../src/lab/cardfs.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { START_KEYS } = await import('./test_playinfo.mjs');
+  const { indexKeys } = await import('./test_playold.mjs');
   const dir = `DCIM/100${['E143', 'E146', 'E147', 'E144', 'E145', 'E148'].includes(MODEL) ? 'OMSYS' : 'OLYMP'}`;
   const { card } = await formatCard();
   const open = () => {
@@ -117,7 +130,11 @@ export async function playFileSession(out = null) {
       { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
     pl.open_session();
     const s = pl.session, lab = s.lab, name = () => lab.state_names.get(lab.state());
-    const press = (id, wait = 1200) => { for (const [action, ms] of [['down', 150], ['up', wait]]) { pl.run_input({ type: 'key', id, action }); s.idle_slice(lab.lab_time() + ms * 1e6); } };
+    const press = (id, wait = 1200) => {
+      const dial = /^(\w+)_dial:([+-]\d)$/.exec(id);
+      if (dial) { pl.run_input({ type: 'dial', id: dial[1], detents: Number(dial[2]) }); s.idle_slice(lab.lab_time() + wait * 1e6); return; }
+      for (const [action, ms] of [['down', 150], ['up', wait]]) { pl.run_input({ type: 'key', id, action }); s.idle_slice(lab.lab_time() + ms * 1e6); }
+    };
     s.idle_slice(lab.lab_time() + 1500e6);
     for (const k of START_KEYS[MODEL] ?? []) press(k);
     return { pl, s, lab, name, press };
@@ -126,7 +143,7 @@ export async function playFileSession(out = null) {
   // the part more than FAR from the file's in Y, Cb or Cr, and the mean of the rest; over the box around it (the
   // whole display in PLAY) the part that is the display's grey
   const compare = ([W, H, words], d, q, box) => {
-    const [mx, my, bw, bh] = box ?? [W / 2, H / 2, W, H], ar = (q & 1 ? d.height / d.width : d.width / d.height) * W / ((ASPECT[MODEL] ?? 1.5) * H);
+    const [mx, my, bw, bh] = box ?? [W / 2, H / 2, W, H], ar = (q & 1 ? d.height / d.width : d.width / d.height) * W / (1.5 * H);   // (every body's display is 3:2 as its GUI reckons: src/lab/lvarea.mjs pixelShape)
     const w = Math.min(bw, bh * ar), h = Math.min(bh, bw / ar), x0 = mx - w / 2, y0 = my - h / 2;
     let sum = 0, n = 0, far = 0, bars = 0, level = 0;
     for (let y = Math.ceil(my - bh / 2) + 2; y < my + bh / 2 - 2; y += 3) for (let x = Math.ceil(mx - bw / 2) + 2; x < mx + bw / 2 - 2; x += 3) {
@@ -159,6 +176,7 @@ export async function playFileSession(out = null) {
   one = open();
   try {
     const { pl, s, lab, name, press } = one, cam = s.camapp;
+    const card_file = (n) => { const vol = openVolume((lba, k) => card.read(lba, k)); return vol.data(vol.find(`${dir}/P101${String(n).padStart(4, '0')}.JPG`)); };
     const show = async (label) => {
       if (out) { const { pngRaw } = await import('../host/server.mjs'); fs.writeFileSync(`${out}/${MODEL}-${label}.png`, pngRaw(...s.frame('boundary', true))); }
       return s.frame();
@@ -191,10 +209,45 @@ export async function playFileSession(out = null) {
         press('left', 900);
       }
     }
+    // the index view from INFO's detail view (4.8.47): the same files in the cells of its page, each decoded once however
+    // often the page is drawn; then the detail view again, whose place the GUI's request 8 names there; then the picture
+    // of Orientation 6 at two times (4.8.48): the middle of it as turned, which fills the display (900 x 1200 of E143's
+    // 900 x 600). Six files are decoded: the progressive one is not, and Orientation 2 is refused after its decode
+    const [into, back] = indexKeys(MODEL), plus = ZOOM_KEYS[MODEL] ?? 'main_dial:+1', at0 = cam.pictures.decodes;
+    press(into);
+    const ix = cam.play_index, page = await show('index'), images = ix.images(cam.play_list.length), at1 = cam.pictures.decodes;
+    images.forEach((i, k) => {
+      if (i === null) return;
+      const { x, y, w, h } = ix.cells[k], n = cam.play_list[i].number, cell = [x + w / 2, y + h / 2, w, h];
+      if (n >= 6) { const r = compare(page, decodeJpeg(files[1]), 0, cell); ok(wrong(r), `${MODEL}, the index view: file ${n} shows a picture: ${say(r)}`); return; }
+      const bytes = files[n - 1] ?? card_file(n), d = decodeJpeg(bytes), q = UPRIGHT[readExif(bytes)?.ifd0.get(0x112) ?? 1], r = compare(page, d, q, cell), turned = compare(page, d, (q + 2) & 3, cell);
+      console.log(`${MODEL} index view, file ${n}: ${say(r)}; turned over: ${say(turned)}`);
+      ok(r.mean < 2 * NEAR && r.far < 0.2 && (n === 1 || wrong(turned)), `${MODEL}, the index view: file ${n}, ${q} quarter turns: ${say(r)}; turned over: ${say(turned)}`);
+    });
+    s.playview_again();
+    ok(images.filter((i) => i !== null).length === 7 && at1 - at0 <= 6 && cam.pictures.decodes === at1, `${MODEL}, the index view: ${images} drawn with ${at1 - at0} decodes, again with ${cam.pictures.decodes - at1}`);
+    press(back);
+    while (cam.shown().number !== 3) press('left', 900);
+    const six = decodeJpeg(files[2]), box = BOX[MODEL] ?? BOX_720, again = compare(await show('INFO-again'), six, 1, box);
+    ok(/DISP_DETAIL/.test(name()) && good(again), `${MODEL}: ${name()} after the index view: file 3 in INFO's box: ${say(again)}`);
+    press(plus);
+    const f2 = await show('zoom'), [ZW, ZH] = f2, nav = cam.play_nav ?? [0, 0, 0, 0], [vw, vh] = cam.play_view;
+    let zn = 0, zfar = 0;
+    for (let y = 1; y < ZH; y += 3) for (let x = 1; x < ZW; x += 3) {
+      if (Math.abs((x + 0.5) * vw / ZW - nav[0]) <= nav[2] / 2 + 3 && Math.abs((y + 0.5) * vh / ZH - nav[1]) <= nav[3] / 2 + 3) continue;
+      // two display heights are the turned picture's 960 lines
+      const u = 0.5 + (x + 0.5 - ZW / 2) * (1.5 * ZH / ZW) * (960 / (2 * ZH)) / 720, v = 0.5 + (y + 0.5 - ZH / 2) / (2 * ZH), c = f2[2][y * ZW + x], px = [c & 255, c >> 8 & 255, c >> 16 & 255];
+      if (u > 0.01 && u < 0.99) { zn++; if (pixelAt(six, 1, u, v).some((e, k) => Math.abs(e - px[k]) > 2 * FAR)) zfar++; }
+    }
+    console.log(`${MODEL} ${name()}, file 3 at ${cam.play_zoom.mag} times: ${(100 * zfar / zn).toFixed(1)}% far`);
+    ok(/ZOOM_MODE/.test(name()) && cam.play_zoom.mag === 2 && zfar / zn < 0.15, `${MODEL}: ${name()}, file 3 at ${cam.play_zoom.mag} times: ${(100 * zfar / zn).toFixed(1)}% far from the turned picture's middle`);
+    press('play', 1500);
+    if (!/PLAY/.test(name())) press('play', 1500);
+    for (let k = 0; k < 6 && !/DISP_SIMPLE/.test(name()); k++) press('info');
+    ok(/DISP_SIMPLE/.test(name()), `${MODEL}: PLAY behind the enlarged view: ${name()}`);
     // PER_ROTATE's getter: the camera on its side (what a shot taken so would have, 8 or 6) turns the picture with it,
     // and setting 89, MODE_ORIENTATION_ROTATE_ONOFF, at 0 turns none
     if (s.acc?.rotate) {
-      press('info'); press('info');
       while (cam.shown().number !== 3) press('left', 900);
       const d = decodeJpeg(files[2]);
       for (const [roll, pose, on, q] of [[52, 8, 1, 2], [-52, 6, 1, 0], [180, 3, 1, 3], [0, 1, 0, 0], [0, 1, 1, 1]]) {

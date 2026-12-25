@@ -23,12 +23,12 @@ export const LISTED = [SHOOTING, /^SS_PLAY_SINGLE\/ID_ST_(DISP_(SIMPLE|DETAIL|OF
 // Known failures, exact (2026-12-24, X on the 19 bodies): body -> {the judge's words: why}. A request that a stand-in
 // answers later leaves its body's list below
 const WHY = {
-  13: 'a request of INFO\'s two last views; its name was not read', 286: 'OlyHfwOpePlySel::singleMode, at OK and Delete', 334: 'getFocusPosition, INFO\'s detailed view', 391: 'updateImage, at LEFT and RIGHT',
+  286: 'OlyHfwOpePlySel::singleMode, at OK and Delete', 334: 'getFocusPosition, INFO\'s detailed view', 391: 'updateImage, at LEFT and RIGHT',
   getSelectPicNumber: 'the marked pictures\' count: S-PLAYCOMP gives 0',
   getSelectPicNumberSpecifyMedia: 'the marked pictures\' count: S-PLAYCOMP gives 0', isMovementAllowed: 'S-PLAYCOMP gives 0',
   'wrapper 0x507a4405': 'E125\'s, not named: S-PLAYCOMP gives 0', 'wrapper 0x5068cdb1': 'E132\'s, not named: S-PLAYCOMP gives 0',
 };
-const EVERY = [13, 286, 334, 391], MARKED = 'getSelectPicNumber', MEDIA = 'getSelectPicNumberSpecifyMedia';
+const EVERY = [286, 334, 391], MARKED = 'getSelectPicNumber', MEDIA = 'getSelectPicNumberSpecifyMedia';
 // (E129's, E132's and E145's magnified view asks for the marked pictures' count, X; the others ask at OK, or not)
 const UNANSWERED = {
   E118: [...EVERY], E120: [...EVERY], E122: [...EVERY], E125: [...EVERY, MARKED, 'wrapper 0x507a4405'],

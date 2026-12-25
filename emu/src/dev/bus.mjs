@@ -188,11 +188,18 @@ export class Bus {
   }
   // The bus as one device sees it under the strict mode's data-cache model (src/core/dcache.mjs, --strict cache): its
   // reads of the bus DRAM are shown to seen(offset in the machine's memory, length) before they are done. A device
-  // takes it in this bus's place (src/machine.mjs), so without the model a read is what it was
+  // takes it in this bus's place (src/machine.mjs), so without the model a read is what it was. A device model that
+  // reads more than its unit takes (a stream whose length only its decoding finds) reads ahead() of it, which is not
+  // shown, and then names the bytes the unit took with took(); shown: whether a view is there to show them to
+  get shown() { return false; }
+  ahead(addr, out, at = 0, len = out.length - at) { Bus.prototype.read.call(this, addr, out, at, len); }
+  took() {}
   seenBy(seen) {
     const bus = this, v = Object.create(this);
+    Object.defineProperty(v, 'shown', { value: true });
+    v.took = (addr, len) => { if (len > 0 && bus.dram(addr)) seen(DRAM_OFF + ((addr >>> 0) - BUS_DRAM), len); };
     v.read = (addr, out, at = 0, len = out.length - at) => {
-      if (bus.dram(addr)) seen(DRAM_OFF + ((addr >>> 0) - BUS_DRAM), len);
+      v.took(addr, len);
       bus.read(addr, out, at, len);
     };
     return v;

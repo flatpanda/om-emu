@@ -918,12 +918,18 @@ export class ImgPipe {
     }
   }
   // the stream's next len bytes given to the decoder: the picture, null where they end before its last block, or the
-  // reason they are refused
+  // reason they are refused. The pieces are longer than the stream: the codec took the bytes up to its EOI (took()); of
+  // a refused one, whose run the lab stops at, the segments before the refusal
   part(jpeg, addr, len) {
-    const bytes = new Uint8Array(len);
-    this.bus.read(addr + jpeg.length, bytes);
-    try { return jpeg.push(bytes); } catch (e) {
+    const bytes = new Uint8Array(len), from = jpeg.length;
+    this.bus.ahead(addr + from, bytes);
+    try {
+      const pic = jpeg.push(bytes);
+      this.bus.took(addr + from, (pic === null ? jpeg.length : pic.bytes) - from);
+      return pic;
+    } catch (e) {
       if (!(e instanceof RangeError)) throw e;
+      this.bus.took(addr + from, jpeg.at - from);
       return `the stream at ${hex8(addr)}: ${e.message}`;
     }
   }

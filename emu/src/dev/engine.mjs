@@ -202,7 +202,7 @@ export class Engine {
     const avail = Math.min(need, this.bus.left(src + 4));
     const data = new Uint8Array(avail + 8), px = new Uint8Array(total);
     let code = 0;
-    this.bus.read(src + 4, data, 0, avail);
+    this.bus.ahead(src + 4, data, 0, avail);     // up to the stream's longest; the bytes its tokens fill go to took()
     const dv = new DataView(data.buffer);
     let count = 0, pos = 0, wraps = 0;
     const mask = 2 ** bits - 1, runmask = (1 << runbits) - 1;
@@ -230,6 +230,7 @@ export class Engine {
       if (!code && perWord && used === tokens && bits * perWord < 64 && (hi >>> (bits * perWord - 32))) code = this.fail(E.BMP_TOKEN, src + 4 + pos, hi);
       pos += perWord ? 8 : 1;
     }
+    this.bus.took(src + 4, Math.min(pos, avail));
     const keyMode = this.dget(D.KEY_MODE), skipKeys = keyMode === 1, refuse = keyMode !== 1 && keyMode !== 2;
     let hit = false;
     const row = new Uint8Array(width);
@@ -237,17 +238,23 @@ export class Engine {
       // keys skipped: each row is read once, checked and merged in one pass (a key keeps the destination's
       // byte). The guard holds width <= stride, so rows never overlap and a row's write cannot reach the next
       for (let y = 0; y < lines && !code; y++) {
-        this.bus.read(dst + y * stride, row);
+        this.bus.ahead(dst + y * stride, row);
         for (let x = 0; x < width; x++) {
           const idx = px[y * width + x], v = map[idx];
           if (idx === 0 || v === 0) { if (row[x] !== v) hit = true; } else row[x] = v;
         }
-        this.bus.write(dst + y * stride, row);
+        if (!this.bus.shown) { this.bus.write(dst + y * stride, row); continue; }
+        // under --strict cache the runs apart: a key's bytes are the destination's own, the others are written over
+        for (let x = 0, e; x < width; x = e) {
+          const key = (k) => { const idx = px[y * width + k]; return idx === 0 || map[idx] === 0; }, kept = key(x);
+          for (e = x + 1; e < width && key(e) === kept; e++);
+          if (kept) this.bus.took(dst + y * stride + x, e - x); else this.bus.write(dst + y * stride + x, row, x, e - x);
+        }
       }
       if (hit) this.dinc(D.KEY_HITS);
     } else {
       for (let y = 0; y < lines && !hit && !code; y++) {
-        this.bus.read(dst + y * stride, row);
+        this.bus.ahead(dst + y * stride, row);   // the model's look at a key's old byte: every byte is written over
         for (let x = 0; x < width; x++) {
           const idx = px[y * width + x], v = map[idx];
           if ((idx === 0 || v === 0) && row[x] !== v) {

@@ -15,7 +15,9 @@
 //                  eviction (cache-lost-write); a cached store, then a device's read of its bytes, by the bus and by the
 //                  OSD engine's list (cache-dma-stale); controls: a flush between, a cached store in place of the
 //                  uncached one, a store through the uncached view before the device's read, an eviction or a device's or
-//                  the lab's write between (of the cached store's own bytes too), the lab's own reads, strict without the model; the log's cache range and doc;
+//                  the lab's write between (of the cached store's own bytes too), a cached store just past the end of a
+//                  run-length bitmap or of a JPEG that the unit's model reads beyond, or under the pixels a bitmap
+//                  writes over (one inside the stream, or under a key's pixels, reported), the lab's own reads, strict without the model; the log's cache range and doc;
 //                  strictCache
 //                  The rules (paletteSetter, stockRules, strictRanges' end): on a synthetic block with the palette
 //                  setter and a table of two palettes, the setter read, none and two and a table without a palette
@@ -159,6 +161,7 @@ export async function strictUnits() {
   const { BOARD } = await import('../src/fw/board.mjs');
   const { StrictLog, strictRanges, strictOn, strictCache, strictLine, allowed, STRICT_CLASSES, STRICT_CACHE_CLASSES } = await import('../src/lab/strict.mjs');
   const { STRICT_ALLOW, stockRules } = await import('../src/fw/strict-allow.mjs');
+  const { JpegStream, jpegOfFrame } = await import('../src/lab/jpeg.mjs');
   const { paletteSetter, pageItem, dcacheFlush } = await import('../src/fw/facts.mjs');
 
   // the machine: a synthetic block at the lab's image base; `mov d0,(a0)` at +0x100, `mov (a0),d0` at +0x110,
@@ -272,6 +275,41 @@ export async function strictUnits() {
   m.dbgWrite(U(OUT + 0x104), Uint8Array.of(9, 9, 9, 9));
   run(m, ST, OUT + 0x104, 0); m.devices.engine.bus.write(U(OUT + 0x105), new Uint8Array(64)); devRead(m, 'vsc', U(OUT + 0x100), 64); run(m, LD, U(OUT + 0x104));
   ok(kinds() === 'cache-dma-stale,cache-uncached-stale' && reports[0].a === U(OUT + 0x104), `a device wrote all but the store's first byte: that byte reported: ${JSON.stringify(reports)}`);
+  // what a unit takes of a stream it finds the end of, not what its model reads: a run-length bitmap of 64 x 64 in 256
+  // tokens (the model reads up to 4096), and the codec's JPEG (it reads 256 KiB). at: a cached store there first
+  const SRC = OUT + 0x10000, DST = OUT + 0x20000, bitmap = (at, token = 0x1f, keys = 2) => {
+    m = fresh(cfgc());
+    const words = (a, l) => m.dbgWrite(a, new Uint8Array(Uint32Array.from(l).buffer)), e = m.devices.engine;
+    m.dbgWrite(U(SRC), Uint8Array.of(63, 0xf0, 3, 0x0a, ...new Array(256).fill(token)));
+    m.dbgWrite(U(DST), new Uint8Array(64).fill(7));
+    words(0x8E000040, [U(DST), 128, 64, 1]); words(0x8E000030, [keys]);
+    run(m, ST, at);
+    e.write(0x2c, 1, 4, false);
+    for (const v of [(0x30 | 3 << 8 | 0x1800 | 5 << 28 | 1 << 26) >>> 0, U(SRC), (U(DST) << 3) >>> 0, 1 << 1, 0x01010101, 0, 0, 0, 0xff]) e.write(0x28, v, 4, false);
+    e.write(0x24, 2, 4, false);
+    return { failures: JSON.stringify(e.failures), px: [...m.dbgRead(U(DST), 4)].join() };
+  };
+  let b = bitmap(SRC + 4 + 256);
+  ok(b.failures === '{}' && b.px === '1,1,1,1' && reports.length === 0, `control: a cached store just past a run-length bitmap's stream, nothing reported: ${JSON.stringify(b)} ${JSON.stringify(reports)}`);
+  b = bitmap(SRC + 256);
+  ok(kinds() === 'cache-dma-stale' && reports[0].a === U(SRC + 256) && reports[0].from.device === 'engine', `a cached store into its last word: cache-dma-stale: ${JSON.stringify(b)} ${JSON.stringify(reports)}`);
+  b = bitmap(DST);
+  ok(b.px === '1,1,1,1' && reports.length === 0 && (devRead(m, 'vsc', U(DST), 4), reports.length === 0), `control: a cached store under pixels the bitmap writes over, nothing reported: ${JSON.stringify(b)} ${JSON.stringify(reports)}`);
+  b = bitmap(DST, 0x1f, 1);
+  ok(b.px === '1,1,1,1' && reports.length === 0 && (devRead(m, 'vsc', U(DST), 4), reports.length === 0), `control: the same with the keys left out: ${JSON.stringify(b)} ${JSON.stringify(reports)}`);
+  b = bitmap(DST, 0x0f, 1);
+  ok(b.px === '68,51,34,17' && kinds() === 'cache-dma-stale' && reports[0].a === U(DST) && (devRead(m, 'vsc', U(DST), 4), kinds() === 'cache-dma-stale,cache-dma-stale'), `a cached store under a key's pixels, which stay: cache-dma-stale, and at the display's read again: ${JSON.stringify(b)} ${JSON.stringify(reports)}`);
+  const jpg = jpegOfFrame([32, 16, Array.from({ length: 16 }, () => new Uint8Array(64).fill(128))]), codec = (at) => {
+    m = fresh(cfgc());
+    const whole = new Uint8Array(jpg.length + 8), k = at - SRC;
+    whole.set(jpg); m.dbgWrite(U(SRC), whole); m.dbgWrite(U(at), new Uint8Array(4));
+    run(m, ST, at, k < jpg.length ? new DataView(whole.buffer).getUint32(k, true) : 0x11223344);
+    return m.devices.imgpipe.decode(new JpegStream(), U(SRC));
+  };
+  let pic = codec((SRC + jpg.length + 3) & ~3);
+  ok(pic.width === 32 && pic.bytes === jpg.length && reports.length === 0, `control: a cached store just past a JPEG's EOI, nothing reported: ${pic.width ?? pic} ${JSON.stringify(reports)}`);
+  pic = codec((SRC + jpg.length - 1) & ~3);
+  ok(pic.width === 32 && kinds() === 'cache-dma-stale' && reports[0].from.device === 'imgpipe' && reports[0].a >= U((SRC + jpg.length - 1) & ~3) && reports[0].a < U(SRC + jpg.length), `the word with its EOI stored through the cache: cache-dma-stale: ${pic.width ?? pic} ${JSON.stringify(reports)}`);
   // a list {0x40 (the colour table from an address), end} built through a view and run by the engine
   const LUT = OUT + 0x4000, LIST = OUT + 0x8000, listRun = (view, flush) => {
     m = fresh(cfgc());

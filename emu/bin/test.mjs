@@ -3158,6 +3158,20 @@ if (take("the through image's frames (E143, E146, E147)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${c}: ${l.trim()}`)); bad += 1; }
   }
 }
+// playback's touch swipe and PLAY after a Pro Capture series (test_playswipe.mjs; docs/hle-gaps/4.8.md 4.8.51): the
+// frame during a swipe is the scroll plane's and the view after it the right file's, the last files after the series;
+// the controls: the slots' copies unknown to the display guard, MM's bank 0 unknown to the pipeline block, and the open
+// request displaced while a picture is recorded
+if (take("playback's swipe and PLAY after Pro Capture (E143, E146, E147)")) {
+  const { casesOf } = await import('../test/test_playswipe.mjs');
+  const cases = ['E143', 'E146', 'E147'].flatMap((m) => casesOf(m).map((c) => [m, c]));
+  const runs = cases.map(([m, c]) => [`${m} ${c}`, spawnPool(process.execPath, [new URL('../test/test_playswipe.mjs', import.meta.url).pathname, '--case', c], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [c, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines.find((l) => /^playback's swipe and Pro Capture, /.test(l)) ?? `playback's swipe and Pro Capture, ${c}: FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${c}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // silent Sequential (test_silentseq.mjs; docs/hle-gaps/4.6.md 4.6.29): one request for the series, a file a frame at
 // TAKE_PROXY's events, TAKE_MAIN back in Idle, PLAY and a single picture after; Pro Capture (39) held past the shots it
 // keeps, each picture its shot's own capture, then SH1; the control: no through frame shown

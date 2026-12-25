@@ -2616,7 +2616,7 @@ if (take("INFO's histogram in playback")) {
 // 4.8.53): its units here, each body in a process of its own
 if (take("playback's picture from its file")) {
   const { playFileUnits } = await import('../test/test_playfile.mjs');
-  const runs = ['E118', 'E130', 'E139', 'E144', 'E145', 'E132', 'E143'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_playfile.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const runs = ['E118', 'E130', 'E139', 'E144', 'E148', 'E145', 'E132', 'E143'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_playfile.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const pu = playFileUnits(), out = [], fails = [...pu.bad];
   for (const [m, run] of runs) {
     const r = await run;

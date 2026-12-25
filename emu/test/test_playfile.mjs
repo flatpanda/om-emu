@@ -120,7 +120,7 @@ export function playFileUnits() {
 
 // INFO's detail box on the TFT, [middle x, y, width, height] (X: the GUI's updateImage request, 4.8.53)
 const TG5 = [271, 176, 459, 258], BOX_720 = [180, 176, 344, 258];
-const BOX = { E143: [262, 220, 474, 338], E145: [359, 176, 688, 258], E129: TG5, E132: TG5 };
+const BOX = { E143: [262, 220, 474, 338], E148: [210, 174, 380, 272], E145: [359, 176, 688, 258], E129: TG5, E132: TG5 };
 // the key that enlarges the picture (test_playzoom1.mjs)
 const ZOOM_KEYS = { E145: 'zoom_up', E129: 'zoom_up', E132: 'zoom_up', E133: 'custom_key' };
 // the width and height in the still information (camapp.mjs STILL)

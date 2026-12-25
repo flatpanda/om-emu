@@ -4153,6 +4153,8 @@ export class CamApp {
   // whole. kind: the log's key. (The ISO was E143's u32 +100 on every body before 2026-10-31, a field the E144
   // family's converters read as another, X: finding 58.)
   still_record(info, img, kind) {
+    // (the size where nothing has shown the picture yet: INFO's detail view asks before the request that shows it)
+    if (img && !img.size) img.size = this.pictures.file(img).size;
     const lab = this.s.lab, layout = fact('play.still', STILL_E143) ?? null;
     const put = (at, fmt, ...v) => lab.sim.write(at >>> 0, pack(fmt, ...v));
     const cap = img ? this.views.get(img.release)?.capture ?? null : null, t = cap ? cap.shutter_s : DEFAULT_SHUTTER_S;

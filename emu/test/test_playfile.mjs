@@ -112,6 +112,8 @@ const TG5 = [271, 176, 459, 258], BOX_720 = [180, 176, 344, 258];
 const BOX = { E143: [262, 220, 474, 338], E145: [359, 176, 688, 258], E129: TG5, E132: TG5 };
 // the key that enlarges the picture (test_playzoom1.mjs)
 const ZOOM_KEYS = { E145: 'zoom_up', E129: 'zoom_up', E132: 'zoom_up', E133: 'custom_key' };
+// the width and height in the still information (camapp.mjs STILL)
+const SIZE_AT = 16;
 // the display where no picture is (X, E143's native module)
 const GREY = 0x0B, NEAR = 4, FAR = 12;
 export async function playFileSession(out = null) {
@@ -198,6 +200,17 @@ export async function playFileSession(out = null) {
     press('s1');
     press('play', 1500);
     ok(cam.card_images() === 7 && s.scene === null, `${MODEL}: ${cam.card_images()} pictures in the second session, the scene ${s.scene}`);
+    // INFO's detail view before PLAY has shown the pictures: the size its still information has for each, as LEFT
+    // reaches it for the first time (0 x 0 for the two not shown)
+    const sizes = [], still = cam.still_record;
+    cam.still_record = function (info, img, kind) { still.call(this, info, img, kind); if (img) sizes.push([img.number, lab.sim.read(info + SIZE_AT, 4)]); };
+    press('info');
+    for (let k = 0; k < 7; k++) press('left', 600);
+    delete cam.still_record;
+    const first = new Map(sizes.map(([n, b]) => [n, `${b[0] | b[1] << 8}x${b[2] | b[3] << 8}`]).reverse()), size_of = (n) => { if (n >= 6) return '0x0'; const d = decodeJpeg(files[n - 1] ?? card_file(n)); return `${d.width}x${d.height}`; };
+    ok(first.size === 7 && [...first].every(([n, v]) => v === size_of(n)), `${MODEL}, INFO before PLAY's walk: ${JSON.stringify([...first])}`);
+    for (let k = 0; k < 6 && !/DISP_SIMPLE/.test(name()); k++) press('info');
+    while (cam.shown().number !== 7) press('left', 600);
     for (const info of [false, true]) {
       if (info) { press('info'); ok(/DISP_DETAIL/.test(name()), `${MODEL}: INFO: ${name()}`); }
       const box = info ? BOX[MODEL] ?? BOX_720 : null, where = info ? 'INFO' : 'PLAY';

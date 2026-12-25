@@ -1422,6 +1422,18 @@ if (take("CPU 1 natively on E146 and E147")) {
   others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
   bad += others.filter(([, rc]) => rc !== 0).length;
 }
+// the debug UART (src/dev/uart.mjs, A-UARTFREE; docs/hle-gaps/4.6.md 4.6.33) on E143, E146 and E147, each in a process of
+// its own: the cores' entry marks, a CPU 1 print out of CPU 0's DBG_OUT and the system error report of cores 1 to 3
+// after dbg_init; the control: with no room the print does not come out
+if (take("the debug UART (the cores' marks, DBG_OUT, the error report)")) {
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_uart.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [m, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    const said = lines.filter((l) => /: \d+\/\d+/.test(l) && !l.startsWith('   ')).map((l) => /(\d+\/\d+)/.exec(l)[1]);
+    console.log(`the debug UART, ${m}: ${r.status === 0 ? said.join(', ') : 'FAILED'}`);
+    if (r.status !== 0) { (said.length ? lines.filter((l) => l.startsWith('   ')) : lines.slice(-6)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // the native cores in the debug API on E143: core:N and trace:PC@N through bin/session.mjs, the run with them the run
 // without (docs/hle-gaps/4.6.md 4.6.25)
 if (take("the native cores in the debug API (core:N, trace:PC@N)")) {

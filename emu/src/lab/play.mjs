@@ -1088,6 +1088,9 @@ function mode_image(k) {
 // does not place the site or its bytes differ. read is the camera state read 0x500417da(kind, index)
 export const START_KEY_SITE = A(0x501EA096);
 const STATE_READ = A(0x500417DA);
+// The peaking in H-REQ's request (egpk_now): the through command's number and flag, and the camera-state kinds of the
+// three settings, each the same on E143, E146 and E147 (D)
+const THROUGH_UPDATE = 29, THROUGH_PEAKING = 0x4000, PEAKING_KINDS = { colour: 0xE341, level: 0xF0A1, highlight: 0xF0B1 };
 export function startKeySite(v) {
   if (isUnmapped(START_KEY_SITE)) return { why: 'the port does not place USTART5\'s MENU state step (E143 0x501ea096)' };
   if (isUnmapped(STATE_READ)) return { why: 'the port does not place the camera state read (E143 0x500417da)' };
@@ -2103,6 +2106,9 @@ export class PlaySession extends N.NavSession {
     this.lv_area_due = false;      // the aspect ratio or the EVF's style written: IMG1's area to be looked at (through_resend)
     this.lv_watched = false;       // the aspect ratio's and the EVF style's writes observed (scene_attach)
     this.through_resends = 0;      // the H-REQ requests sent again after a restart (through_resend)
+    this.peak_flag = false;        // the application's last through command had the peaking's flag (through_command)
+    this.peak = null;              // the peaking of H-REQ's next request (egpk_now), null for none
+    this.peak_levels = new Map();  // device -> the level its last request with the peaking had (lv_request)
     this.capture_frame = null; this.recview_hold = false;   // S-RECVIEW: the last capture's frame, held during the rec view
     this.playview_hold = false;    // S-PLAYVIEW: a card image's frame shown; attached: once without S-SCENE's live view
     this.playview_attached = false;
@@ -5601,6 +5607,37 @@ export class PlaySession extends N.NavSession {
     this.scene_attach();
     return true;
   }
+  // The peaking's part of H-REQ (docs/hle-gaps/4.2.md 4.2.16). The application's through command, TAKE_FUNC's command 29
+  // (E143 0x5042404f's send at 0x50424544, its one sender 0x50bcc339), has the flag 0x4000 in its parameter's halfword +2
+  // while the peaking is on (0x5042419e, from CapThr's colour +388 at 0x50bcc39a; D, X). On the camera the flag goes
+  // through EXP to MVR_IMG, whose builder of the peaking's request fields (0x50453e43, D) then writes egpk_exec 1, the
+  // frame's Sv and the parts of display.mjs egpkParts. Neither runs here, so H-REQ takes the flag from the command
+  through_command(command, param) {
+    if (command === THROUGH_UPDATE && param) this.peak_flag = !!(this.lab.sim.u32(param) >>> 16 & THROUGH_PEAKING);
+  }
+  // { sv, level, colour, highlight } of the live view's request now, or null: the three settings as MVR reads them, by
+  // their camera-state kinds (its property table, E143 0x60652d70, D: the same three on all 19 bodies; the settings
+  // MODE_PEAKING_COLOR, _LEVEL and _HIGHLIGHT), and the exposure's Sv (S-EXPOSE's plan, APEX x 256 as the rows of the TH
+  // API's threshold table 0x602c16e4: 1280 for ISO 100). A held picture and a stopped through image have none (D:
+  // rec_misc's request leaves the field 0). The mutant peaking-unsent leaves the request as it was before (the control)
+  egpk_now() {
+    const lab = this.lab;
+    if (!this.peak_flag || BOARD.vsc.kind !== 1 || this.opts.mutant === 'peaking-unsent' || !this.scene?.liveview || this.through_off || this.recview_hold || this.playview_hold) return null;
+    const read = (kind) => lab.call(STATE_READ, { d0: kind, d1: 0, a0: 0 }, null, null, 200000).d0 & 0xFF;
+    const sv = this.camapp?.plan?.sv ?? Math.round(256 * Math.log2(SC.exposureOf(this.scene).iso / 3.125));
+    return { sv, level: read(PEAKING_KINDS.level), colour: read(PEAKING_KINDS.colour), highlight: read(PEAKING_KINDS.highlight) };
+  }
+  // H-REQ's request again where the peaking changed (the key, a setting, the ISO): on the camera the next frame's
+  // request has it. Called at a step's end (CamApp.pump); true when it sent
+  peak_resend() {
+    const { lab, lv } = this;
+    if (lv === null || lv.start === null || lv.device !== this.device || (!this.peak_flag && !lv.egpk)) return false;
+    if (BOARD.vsc.kind !== 1 || !lab.through_permitted(lv.device) || !this.lv_held()) return false;
+    this.peak = this.egpk_now();
+    if (deepEqual(this.peak, lv.egpk)) return false;
+    this.lv_request(lv.geometry);
+    return true;
+  }
   // S-RECFILE (storage.mjs): the frame of a picture's file, S-SCENE's frame rendered again from the scene kept with the
   // capture (camapp.mjs S-CARD's view), or black for a capture without the live view, at the size the camera records
   // (rec.mjs H-PICSIZE; 3:2 where REC_FILE is not native, S-RECFILE). Its field is the part of the live view's frame
@@ -5627,7 +5664,8 @@ export class PlaySession extends N.NavSession {
     this.tele_read();
     const frame = this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.scene_render(), g = this.lv_geometry();
     const address = this.lv_load(frame, null, g);
-    this.lv = { device: dev, address, start: null, geometry: null, area: null, key: this.through_off ? 'through off' : null, step: null, window: null };
+    this.lv = { device: dev, address, start: null, geometry: null, area: null, egpk: null, key: this.through_off ? 'through off' : null, step: null, window: null };
+    this.peak = this.egpk_now();
     this.lv_request(g);
     // a write of the aspect ratio or of the EVF's style (the super control panel's too, which stops no through image):
     // H-REQ's request due again, sent where the area changed (through_resend); I: the camera's next frame has the new area
@@ -5649,14 +5687,20 @@ export class PlaySession extends N.NavSession {
     if (g !== null) this.lv_origin = [D.LV_SCALED_CROP[0] - (BOARD.vsc.kind !== 1 ? g.crop[0] % 32 : 0), D.LV_SCALED_CROP[1]];
     return this.lab.load_lv_frame(frame, SCENE_BANK, 1, this.lv_origin, direct);
   }
-  // H-REQ: the TH API's request for the frame in the bank, with this geometry (nested: display.mjs live_view)
+  // H-REQ: the TH API's request for the frame in the bank, with this geometry (nested: display.mjs live_view), and with
+  // the peaking where it is on. The API looks its threshold up by the level of the request before (0x501daec5 reads it
+  // before 0x501dcfb9 stores this one's, D), so on the camera the next frame's request brings a new level into force: the
+  // lab, which sends one per change, sends that second one too
   lv_request(g, nested = false) {
-    const { lab, lv } = this, { device: dev, address } = lv, [x, y] = this.lv_origin;
+    const { lab, lv } = this, { device: dev, address } = lv, [x, y] = this.lv_origin, peak = this.peak;
+    const send = () => lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, [x + g.crop[0], y + g.crop[1]], g.src, g.size, g.at).with_egpk(peak), [], [], nested);
+    if (peak && this.peak_levels.get(dev) !== peak.level) { send(); this.peak_levels.set(dev, peak.level); }
+    lv.egpk = peak;
     // S-K3IMG: no TH API on kind 3 (docs/hle-gaps/4.9.md 4.9.4); the mutant k3-no-img1 leaves IMG1 as the firmware has
     // it, and th-no-request does where the TH API is (test/test_k2lv.mjs's control)
     const th = D.K3 ? (this.opts.mutant === 'k3-no-img1' ? { img0: address, start: address } : this.k3_attach(g))
       : this.opts.mutant === 'th-no-request' ? { img0: address, start: address }
-        : lab.live_view(dev, D.ThRequest.scaled(D.deviceMask(dev), address, [x + g.crop[0], y + g.crop[1]], g.src, g.size, g.at), [], [], nested);
+        : send();
     if (th.img0 !== th.start) throw new PlayError(`S-SCENE: the TH API left img[0] = ${h8(th.img0)}, not the request's start ${h8(th.start)}`);
     lv.start = th.start;
     lv.geometry = g;

@@ -789,7 +789,10 @@ export class TakeProbe {
     const sync = lab._sync_send.bind(lab);
     lab._sync_send = (h, r) => {
       const q = r.d0 & 0xFFFF;
-      if (q === QID.TAKE_FUNC) return lab.passthrough(r);                       // the application's to TAKE_FUNC: natively
+      if (q === QID.TAKE_FUNC) {                       // the application's to TAKE_FUNC: natively
+        this.s.through_command?.(r.d1 >>> 0, r.a0 >>> 0);
+        return lab.passthrough(r);
+      }
       if (q === TAKE_EXEC && this.main_tids && !this.task()) {          // H-TAKEMAIN: the application's to TAKE_EXEC
         this.log.push(['sync', `the application's synchronous TAKE_EXEC command ${r.d1 >>> 0} (parameter ${h8(r.a0)}) from ${h8(disasm(r.mdr))}: to TAKE_MAIN natively`]);
         return lab.passthrough(r);

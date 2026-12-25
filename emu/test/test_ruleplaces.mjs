@@ -1,13 +1,14 @@
 // Functions and words the cross-build map placed wrongly on some body, now placed by a rule of src/fw/facts.mjs:
 //   - the kernel's mutex lock and unlock (E148's were another function's and the flag wait's);
-//   - the font attribute table's word (E148's was the word before it).
+//   - the font attribute table's word (E148's was the word before it);
+//   - the menu's setting write and the GUI's paint question (E148's and E145's were other methods of the class).
 // Each rule on every body whose main block is unpacked, and the committed table (src/fw/ports.mjs), against the places
 // read without the rules: a byte scan of the expanded images for E143's instructions (X), those of the bodies named
 // above in the disassembly (D). The controls change E143's image in memory.
 //   node emu/test/test_ruleplaces.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { kernelMutex, fontAttrs } from '../src/fw/facts.mjs';
+import { kernelMutex, fontAttrs, apiMethods } from '../src/fw/facts.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { PORTS } from '../src/fw/ports.mjs';
@@ -36,12 +37,28 @@ const PLACES = {
     E133: 0x628288B8, E130: 0x6285FDD8, E129: 0x62829BE8, E132: 0x62832374, E118: 0x6198A564, E122: 0x61A8E6C0,
     E120: 0x618C883C,
   },
+  // the menu's setting write
+  write: {
+    E143: 0x50B4F28B, E146: 0x50B5B5DA, E147: 0x50B667FF, E144: 0x508CEBD8, E148: 0x508CEC33, E139: 0x508886AD,
+    E134: 0x508A07E1, E137: 0x5082C9A5, E142: 0x507DA109, E140: 0x507D37C0, E125: 0x50816150, E145: 0x50731534,
+    E133: 0x50765197, E130: 0x50773EEF, E129: 0x506FEC5B, E132: 0x506FFCFB, E118: 0x50724D81, E122: 0x50715393,
+    E120: 0x506D1196,
+  },
+  // the GUI's paint question
+  draw: {
+    E143: 0x50B3DCCA, E146: 0x50B49C2C, E147: 0x50B54ED7, E144: 0x508BD560, E148: 0x508BD678, E139: 0x508772C6,
+    E134: 0x5088F62B, E137: 0x5081D227, E142: 0x507C8E9F, E140: 0x507C2782, E125: 0x508050E6, E145: 0x5071F836,
+    E133: 0x50754CA7, E130: 0x50763D90, E129: 0x506EE533, E132: 0x506EF1ED, E118: 0x50715AFF, E122: 0x50705FBE,
+    E120: 0x506C1F14,
+  },
 };
 // [the key of PLACES, E143's address, what it is, the rule: (image, at) -> address]
 const RULES = [
   ['loc', 0x500112F2, "the mutex lock", (img) => kernelMutex(img).loc],
   ['unl', 0x500168FB, "the mutex unlock", (img) => kernelMutex(img).unl],
   ['attrs', 0x62B3E3BC, "the font attribute table's word", fontAttrs],
+  ['write', 0x50B4F28B, "the menu's setting write", (img) => apiMethods(img).write],
+  ['draw', 0x50B3DCCA, "the GUI's paint question", (img) => apiMethods(img).draw],
 ];
 
 export function rulePlaceTests() {
@@ -82,6 +99,9 @@ function controls(ok, img) {
   ok(/2 mutex unlocks/.test(changed(copy(unl.E143, 0x20), kernelMutex)), 'two unlocks are refused');
   const ALLOC = 0x510BE93C;
   ok(changed([[ALLOC + 5, 12]], fontAttrs) === undefined && /2 allocations/.test(changed(copy(ALLOC, 0x20), fontAttrs)), 'an allocation of 12 bytes a font is not the table, two of 24 are refused');
+  const { write, draw } = PLACES, WRITE_ID = write.E143 + 0x1C + 2, DRAW_ID = draw.E143 + 0x11 + 2;
+  ok(changed([[WRITE_ID, 0x35]], (m) => apiMethods(m).write) === undefined, 'a method that sends the id 0x10235 (E148 0x508cf4b8) is not the write');
+  ok(/2 methods send/.test(changed([[DRAW_ID, 0x02], [DRAW_ID + 1, 0x02]], apiMethods)), 'two methods that send 0x10202 are refused');
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

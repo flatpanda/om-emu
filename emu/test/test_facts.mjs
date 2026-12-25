@@ -1739,7 +1739,7 @@ const E143_FACTS = {
   res: { font_limit: E143_LOADER.font[1], string_limit: E143_LOADER.string[1] },
   menu: { list_menu: true, tab_memory: 1881, page_memory: 1882, take: 0x510C2A2E, caller: CALLER_FOUND.E143, task: GUI_TASK_FOUND.E143 },
   kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143, ipi: ipiFound('E143') }, mutex: { loc: 0x500112F2, unl: 0x500168FB }, errlog: { entry: ERRLOG_FOUND.E143 },
-  font_attrs: 0x62B3E3BC, scpu: { backup: true, watchdog: WATCHDOG_E143 },
+  api_methods: { write: 0x50B4F28B, draw: 0x50B3DCCA }, font_attrs: 0x62B3E3BC, scpu: { backup: true, watchdog: WATCHDOG_E143 },
   display: { change_task: true, change_entry: null, queue_word: 0x600432D4, queue_id: 0x88, task_init: 0x501C2F13, init_2nd: null, frame_wait: 0x60043088, timer_sleep: 0x501C2E94,
     sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] }, through: null },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },

@@ -9,7 +9,7 @@ import {
   INDEX_READ, LOADER_SPAN, GUI_TAKE_E143, GUICALLER_E143, GUI_TASK_E143, STATE_LOG_E143, STATE_TABLE_E143,
   SET_CONNECT_E143, GUI_TOUCH_SET_E143, GUI_SCREEN_RECORD_E143,
   MODULE9_OUTLINE_E143, MODULE9_PAIR_E143, PALETTE_RESEND_E143, DISPLAY_SYNC_SEND_E143, SYNC_SEND_E143, RESEND_RETURN_E143,
-  MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, FONT_ATTRS_E143, API_OBJECT_E143, GUI_DEVICES_E143,
+  MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, FONT_ATTRS_E143, API_METHODS_E143, API_OBJECT_E143, GUI_DEVICES_E143,
   GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, THROUGH_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
   HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143, MUTEX_E143,
   LEVEL_POST_RETURN_E143, LEVEL_FUNC_E143, KCB0_E143, INIT_TASK_E143, OLYQERD_E143, DISPLAY_LOOP_E143, DISPLAY_REPLIES_E143,
@@ -737,6 +737,29 @@ export function apiObject(img, ret) {
     return { getter: 0x50000000 + g, word: u32(img, g + 2) };
   }
   return undefined;
+}
+
+// Two methods of the application's API objects, each by the id it sends its request under (fact 'api_methods', and through
+// bin/port.mjs the places of E143's): write, the menu's setting write (E143 0x50b4f28b, src/lab/menu.mjs API_WRITE; id
+// 0x10202), and draw, the question the GUI asks before it paints (E143 0x50b3dcca, src/lab/play.mjs BGDRAW; id 0x10301).
+// A method here is a function that opens with `movm [..],(sp); add -n,sp`, runs straight to the load of its id within
+// API_METHOD_HEAD bytes, and is held as a pointer in a class's table (D: E143 0x50b4f2a7 and 0x50b3dcdb). E145's ids of
+// the write's class are one less, with no method of id 0x10202: its write sends 0x10201, an id no other body loads (D:
+// 0x5073154f). One method each on each of the 19 bodies (X, a scan of the expanded images). The map answers by the
+// table's slot or by a walk, and the methods of a class differ in little but the id, which it masks: it took E148's
+// write to the method of id 0x10235, 0x508cf4b8 for 0x508cec33, so the observer of the menu's writes never ran there,
+// and E145's draw to that of id 0x1030c, 0x5071fd75 for 0x5071f836, so S-BGDRAW never did (X, traced sessions of both).
+// Returns {write, draw} (disassembly notation; one not found left out); throws for two of one.
+const API_METHOD_HEAD = 0x20, API_METHOD_IDS = { write: [0x10202, 0x10201], draw: [0x10301] };
+export function apiMethods(img) {
+  const { base } = imageBase(img), out = {};
+  for (const [k, ids] of Object.entries(API_METHOD_IDS)) {
+    const at = [...new Set(ids.flatMap((id) => apiEntries(img, id, API_METHOD_HEAD)))]
+      .filter((e) => bytesAt(img, e, [0xcf, null, 0xf8, 0xfe]) && wordsOf(img, (base + e) >>> 0).length > 0);
+    if (at.length > 1) throw new Error(`apiMethods: ${at.length} methods send ${ids.map(h8).join(' or ')} (${at.map((e) => h8(0x50000000 + e)).join(', ')}), want one`);
+    if (at.length) out[k] = 0x50000000 + at[0];
+  }
+  return out;
 }
 
 // The GUI's device records (fact 'gui_devices', src/lab/text.mjs check_init; through bin/port.mjs the place of E143's
@@ -10460,6 +10483,7 @@ export function readFacts({ img, family, resLoad }) {
   facts.kernel = { cpus, ...(handlers !== undefined && { handlers }), ...(ipi !== undefined && { ipi }) };
   facts.mutex = kernelMutex(img);
   facts.errlog = { entry: errlogEntry(img) };
+  facts.api_methods = apiMethods(img);
   const attrs = fontAttrs(img);
   if (attrs !== undefined) facts.font_attrs = attrs;
   facts.scpu = { backup: scpuBackup(img), watchdog: scpuWatchdog(img) };
@@ -10562,7 +10586,9 @@ export function readFacts({ img, family, resLoad }) {
 // error log by its test of the id's module (errlogEntry, 'module-test'); the interrupt handler tables at the attach's
 // stores (handlerTables, 'attach-stores'); the inter-CPU post's descriptors and doorbell registers where the post
 // indexes them (ipiTables, 'post-index'); the kernel's mutex lock and unlock by their openings (kernelMutex,
-// 'mutex-opening'); the font attribute table's word at its allocation's store (fontAttrs, 'attr-store'); the remaining-shots query at the callee whose
+// 'mutex-opening'); the font attribute table's word at its allocation's store (fontAttrs, 'attr-store'); the
+// menu's setting write and the GUI's paint question by the ids they send (apiMethods, 'api-id'); the
+// remaining-shots query at the callee whose
 // result the application's getAvailableShootCount stores (shotsQuery, 'shots-method'); the SD card's HLS media status
 // word at the one its setter's medium 4 stores (mediaStatus, 'status-setter'), its mount state word at the one the
 // mount state's setter stores for medium 4 (mountState, 'mount-setter'); the touch panel's open by its
@@ -10586,6 +10612,7 @@ export function rulePlaces(facts) {
     ...(facts.kernel.ipi !== undefined ? [[IPI_DESC_E143, { to: facts.kernel.ipi.desc, how: 'post-index' }], [IPI_REGS_E143, { to: facts.kernel.ipi.regs, how: 'post-index' }]] : []),
     ...['loc', 'unl'].filter((k) => facts.mutex?.[k] != null).map((k) => [MUTEX_E143[k], { to: facts.mutex[k], how: 'mutex-opening' }]),
     ...(facts.font_attrs !== undefined ? [[FONT_ATTRS_E143, { to: facts.font_attrs, how: 'attr-store' }]] : []),
+    ...Object.entries(facts.api_methods ?? {}).map(([k, to]) => [API_METHODS_E143[k], { to, how: 'api-id' }]),
     [SHOTS_QUERY_E143, { to: facts.card.shots_query, how: 'shots-method' }],
     [MEDIA_STATUS_E143, { to: facts.media_status, how: 'status-setter' }],
     [MOUNT_STATE_E143, { to: facts.mount_state, how: 'mount-setter' }],

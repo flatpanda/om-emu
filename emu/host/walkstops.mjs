@@ -11,11 +11,7 @@
 //           place: such a row holds for a finding whose tokens end in its script alone (host/walk.mjs knownRow)
 const row = (model, kind, script, owner, text) => ({ model, kind, owner, text,
   script: script.split(' ').flatMap((x) => { const [t, n = 1] = x.split('*'); return Array(Number(n)).fill(t); }) });
-const each = (rows, ...rest) => rows.map(([model, kind, script, text]) => row(model, kind, script, rest[0], text ?? rest[1]));
 export const STOPS = [
-  // the Super Control Panel: AF Mode turned back from S-AF, to its last choice
-  ...each(['E143', 'E146', 'E147'].map((m) => [m, 'stop', 'ok down main_dial:-1 wait:1000']), 'nobody yet: AF Mode\'s last choice',
-    'S-FSNAND: NAND access 0x10200 of 131072 bytes at flash 0x418a0000'),
   // the TG-7
   row('E145', 'stop', 'play down', 'nobody yet: DOWN in playback with no picture', 'S-PLAYSEQ: getSelectPicNumber before the response block exists'),
 ];

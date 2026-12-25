@@ -61,7 +61,9 @@
 //               family's flash, the E118 family's two file-layer records in flash) behind its access
 //               (storage.nand.access): it reads erased (0xff) on a camera that
 //               never saved it (the lab's NAND and flash are not modelled), and the firmware's writes are kept for the
-//               session
+//               session. On a body whose AF library keeps an area for the starry sky AF (starNand: E143, E146, E147,
+//               128 KiB) that one as well: erased, its byte sum does not hold, and the library starts from a cleared
+//               table, as on a camera that never saved one
 //   S-ALBM      the album manager's per-drive init (where the rule finds one) returns at once: ALBM_MAIN, which it
 //               would start, sends its first request to the image engine (0x5048ee61 on E143, a kind 14 fill on the
 //               imgpro unit 0x9c600000, whose model S-IMGPRO the IRQ attach of camapp 3's H-IMGPROINIT serves only
@@ -229,6 +231,30 @@ const fatStamp = ([y, mo, d, h, mi, s]) => ((y - 1980) << 25 | mo << 21 | d << 1
 const fatDay = (v) => [1980 + (v >>> 25), v >>> 21 & 15, v >>> 16 & 31];
 const CLOCK_RECORD = 10, CLOCK_STATUS = 8;
 
+// The NAND area of the starry sky AF, by the AF library's own load of it (D; E143, E146 and E147 have the one place, the
+// other 16 none): `movbu (loaded),d0; cmp 0,d0; bne`, two calls for the area's address and size, each `mov imm32,d0;
+// retf`, and the read (the NAND access's operation 0x10200) into the library's buffer. A byte sum the firmware checks
+// and clears the table on follows. {at, size}, or null where the image has no such place; throws for more than one
+export function starNand(image) {
+  const found = [], u32 = (o) => (image[o] | image[o + 1] << 8 | image[o + 2] << 16 | image[o + 3] << 24) >>> 0;
+  const LOAD = [0xFC, 0xA8, null, null, null, null, 0xA0, 0x00, 0xC9, null], READ = [0x99, 0xFC, 0xA0, null, null, null, null, 0xFC, 0xCD, 0x00, 0x02, 0x01, 0x00];
+  const is = (o, form) => form.every((v, k) => v === null || image[o + k] === v);
+  // a call at o that saves nothing (dd rel32 00 00, cd rel16 00 00) of a `mov imm32,d0; retf`: {value, end}
+  const getter = (o) => {
+    const n = image[o] === 0xDD ? 7 : image[o] === 0xCD ? 5 : 0;
+    if (!n || image[o + n - 2] || image[o + n - 1]) return null;
+    const f = o + (n === 7 ? u32(o + 1) | 0 : (image[o + 1] | image[o + 2] << 8) << 16 >> 16);
+    return image[f] === 0xFC && image[f + 1] === 0xCC && image[f + 6] === 0xDE ? { value: u32(f + 2), end: o + n } : null;
+  };
+  for (let o = image.indexOf(0xFC); o >= 0; o = image.indexOf(0xFC, o + 1)) {
+    if (!is(o, LOAD)) continue;
+    const at = getter(o + LOAD.length), size = at && image[at.end] === 0xF1 && image[at.end + 1] === 0xE2 ? getter(at.end + 2) : null;
+    if (size && is(size.end, READ)) found.push({ at: at.value, size: size.value });
+  }
+  if (found.length > 1) throw new StorageError(`S-FSNAND: ${found.length} loads of the starry sky AF's NAND area, want one`);
+  return found[0] ?? null;
+}
+
 export class Storage {
   // session: the PlaySession; f: STORAGE. The card: the host's (env.card: {open() -> SdCard, save(card), out}; the
   // players' kept one, src/lab/cardkeep.mjs), else a blank one for the session. The holder's out (true: the first
@@ -255,6 +281,7 @@ export class Storage {
     this.lock_preset = null;       // the stub's preset of an SoC write-protect pin's word, once a card was locked
     this.nand = new Uint8Array(f.nand.area[1]).fill(ERASED);
     this.nand_writes = 0;
+    this.star_nand = undefined;    // the starry sky AF's area {at, bytes} (starNand), or null: from the first access outside
     this.log = [];                 // [kind, detail] of every stand-in action at the bring-up and the insertion
     this.commands = 0;             // SD commands answered
     this.flushes = 0;              // K-CFLUSH calls from the file system answered
@@ -851,8 +878,16 @@ export class Storage {
     const sim = this.lab.sim, { area: [base, size], read, write } = this.f.nand;
     const mem = r.a0 >>> 0, flash = r.a1 >>> 0, n = r.d0 >>> 0, op = r.d1 >>> 0, off = flash - base;
     if (off < 0 || off + n > size || (op !== read && op !== write)) {
+      if (this.star_nand === undefined) { const w = starNand(this.lab.image); this.star_nand = w && { at: w.at, bytes: new Uint8Array(w.size).fill(ERASED) }; }
+      const star = this.star_nand, to = star ? flash - star.at : -1;
+      if (star && to >= 0 && to + n <= star.bytes.length && (op === read || op === write)) {
+        if (op === read) sim.write(mem, star.bytes.subarray(to, to + n));
+        else { star.bytes.set(sim.read(mem, n), to); this.nand_writes += 1; }
+        this.log.push(['nand', `${op === read ? 'read' : 'write'} ${n} bytes of the starry sky AF's area at ${h8(flash)} from ${where(r.mdr)}`]);
+        return h.finish(r, { d0: 0 });
+      }
       if (prev) return prev(h, r);
-      throw new StorageError(`S-FSNAND: NAND access 0x${op.toString(16)} of ${n} bytes at flash ${h8(flash)} from ${where(r.mdr)}: only the file system's area (${h8(base)}, ${size} bytes) is modelled`);
+      throw new StorageError(`S-FSNAND: NAND access 0x${op.toString(16)} of ${n} bytes at flash ${h8(flash)} from ${where(r.mdr)}: only the file system's area (${h8(base)}, ${size} bytes)${star ? ` and the starry sky AF's (${h8(star.at)}, ${star.bytes.length} bytes)` : ''} is modelled`);
     }
     if (op === read) sim.write(mem, this.nand.subarray(off, off + n));
     else { this.nand.set(sim.read(mem, n), off); this.nand_writes += 1; }

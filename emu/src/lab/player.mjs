@@ -725,6 +725,7 @@ export class Player {
     if (this.session?.sio) used.push('H-SIOMAP', 'S-SIOIIC', 'A-SIOIIC-1', ...this.session.sio.labels);   // PER_SIO's devices (sio.mjs)
     else if (this.session?.sio_map) used.push('H-SIOMAP');                                   // PER_SIO's channel map alone (play.mjs)
     if (this.session?.ui_out_tid) used.push('H-UIOUTSTART');                                // UI_OUT started (MODELS ui_out)
+    if (this.session?.logger_flag) used.push('H-LOGGERINIT');                               // the logger's flag set (E129, E132, E134, E145)
     if (this.session?.serv_tid) used.push('H-SERVSTART');                                   // SERV_MAIN started (E143, E146, E147)
     if (this.session?.lab?.sasic_sends?.length) used.push('S-SASIC');                      // a send to the slave ASIC's queue answered (E134, menu.mjs)
     if (this.session?.storage?.slave?.requests?.length) used.push('S-SASICFILE');           // a file request to the slave ASIC answered (E134, sasicfile.mjs)

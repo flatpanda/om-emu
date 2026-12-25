@@ -27,7 +27,7 @@ import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, lvStateSetting, evfRefused, heapBlocks, caTouchEvent, callAt } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, lvStateSetting, evfRefused, heapBlocks, caTouchEvent, callAt, loggerFlag } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { GUI_TOUCH_E143, TAKE_FILLS_E143, UI_OUT_START_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
@@ -2280,6 +2280,7 @@ export class PlaySession extends N.NavSession {
     if (o.mutant !== 'no-aeinit') this.aeinit_bring_up();   // without it the interpolation's div fault comes back
     if (accOf()) this.acc_bring_up();
     if (MODEL_INFO.ui_out) this.ui_out_bring_up();         // before the file layer (E134) and the application (E143)
+    if (o.mutant !== 'no-loggerinit') this.logger_bring_up();
     // H-SERVSTART, as USTART3 before FILECLBK (3_e, 3_o); the mutant no-servstart leaves it out (camapp 3's fifth shot stops)
     if (MODEL_INFO.serv_main && o.mutant !== 'no-servstart') this.serv_bring_up();
     if (this.storage_runs()) this.storage_bring_up();
@@ -2516,6 +2517,20 @@ export class PlaySession extends N.NavSession {
     this.settle('H-UIOUTSTART');
     if (lab.nk.state(ids[0]) !== 4) throw new PlayError(`H-UIOUTSTART: UI_OUT's task ${ids[0]} is ${show(lab.task_states())} after its start, not waiting`);
     this.ui_out_tid = ids[0];
+  }
+  // H-LOGGERINIT: the field sensors' log module, on a body whose API target table names its queue LOGGER_MAIN
+  // (menu.mjs more_module_queues: E129, E132, E134, E145). The boot starts its task and sets its started flag; the lab
+  // does neither, so each function of its interface gave 1, "yet init". E134's startShutDown takes such a function's
+  // result as the number of an event to wait for, without a timeout (0: none), right before its settings' flash save
+  // (X). The flag is set as the module's init sets it (src/fw/facts.mjs loggerFlag, which has the addresses) and
+  // S-MODACK answers for the task, which does not run
+  logger_bring_up() {
+    const lab = this.lab;
+    if (!MM.more_module_queues(lab.image).some(([, name]) => name === 'LOGGER_MAIN')) return;
+    const flag = loggerFlag(lab.image, IMAGE_BASE);
+    if (flag === null) throw new PlayError('H-LOGGERINIT: the API target table names LOGGER_MAIN, and the image has no logger_if.c');
+    lab.sim.write(flag, Uint8Array.of(1));
+    this.logger_flag = flag;
   }
   // H-SERVSTART: SERV_MAIN, the AF module's event service (MODELS serv_main: E143, E146, E147; docs/hle-gaps/4.3.md
   // 4.3.31, 4.3.42), which the boot starts after its init (USTART3, "3_e") and the lab, ending the init task, did not:
@@ -3706,9 +3721,9 @@ export class PlaySession extends N.NavSession {
   // return 0x503f01a4 has no place: E137, E142, E140, E125, E145, E133, E130, E129, E132, E118, E122 and E120) a
   // changed setting is saved here and not at the menu's close (X). The call comes in the lever's step on most, 60 ms
   // after it on E137 (its TRA 974 answered first), about 3.4 s after it on E145, E129 and E132 when their warning screen
-  // 0x105 comes first. It does not come on E134 (6 s watched; its last transaction is TRA 12974 from 0x50843b6d), which
-  // keeps what its menu close saved, nor on any of them while a movie is recorded (X): the settings changed since the
-  // last save are then lost, and not_saved says so. power_save_arm, before the lever's step, watches the call;
+  // 0x105 comes first. E134's comes in the step too, once its logger has answered (S-MODACK, H-LOGGERINIT). The call
+  // does not come on any of them while a movie is recorded (X): the settings changed since the last save are then lost,
+  // and not_saved says so. power_save_arm, before the lever's step, watches the call;
   // power_save_wait returns {called: its return address or null, saved: whether M was written, lab_ns: the wait,
   // not_saved: the statement, only without the call}, or null (no S-NVRAM, or the power-off runs natively)
   power_save_arm() {

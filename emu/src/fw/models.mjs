@@ -116,9 +116,6 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // H-SIOMAP; a device name of its DEVICES, 'charger': src/lab/charger.mjs S-CHARGER). A body without it runs PER_SIO's
 // channels natively against lab-stub pages, its channel map unset
 //
-// `modack_queues`: the module queues of the body's API target table that E143's has no counterpart of, [queue id,
-// its name in the object-name table], which S-MODACK answers too (src/lab/camapp.mjs module_queues)
-//
 // `heap_blocks`: 'pool' where S-HEAP hands out blocks of the firmware heap's own sizes (src/fw/facts.mjs heapBlocks) in
 // place of the request rounded up to 16 bytes: a body whose code stores past the end of a block it asked for, which the
 // camera's block has room for (E125, docs/model-survey.md finding 176; E143, E146 and E147, docs/hle-gaps/4.4.md 4.4.16)
@@ -1577,20 +1574,6 @@ export const MODELS = {
     // 0 (the polled path 0x50050821), and the interrupt's ends 0x50051719..0x50051770 and 0x500519f2..0x50051a84
     // dispatch through 0x50051814 (D)
     sio_devices: [{ channel: 9, device: 'charger' }],
-    // module queues of its API target table (0x608542fc, by target) that E143's has no counterpart of, which S-MODACK
-    // answers as it answers E143's (src/lab/camapp.mjs module_queues): target 38 -> 0xe6 and 43 -> 0xdf, named
-    // CATEGORY_MAIN and LOGGER_MAIN in the object-name table (name[24] + u16 id, their records at 0x512ef790 and
-    // 0x512ef6da, D). Their tasks do not run in the lab. CATEGORY_MAIN: the start's error factor check (0x50be0796,
-    // setErrorFactor) asks isCategoryUpdate first (0x50be13b8), which on this body (an industrial TG-5,
-    // OlyHfwOpeIndustrial, the CALS quality) is a real check: the synchronous DISPLAY cmd 43 (0x5029c9e9 ->
-    // 0x50299470), whose status 0 reads as "update" (the DISPLAY loop's reply word (36,sp), cleared at 0x501ecf4f, is
-    // not set by cmd 43's handler 0x501ed607, D; that the send returns it, I); so the start shows "Update folder
-    // Allocation"'s progress screen (factor 22 -> request 267 -> GUI 0x10c, "Busy") and updateCategoryInfo
-    // (0x50710d83) posts its request to CATEGORY_MAIN (D; E145 has the same check as a stub that returns 0,
-    // 0x50743489, D). Without the answer the screen stayed (X). LOGGER_MAIN: its request is posted at the start;
-    // without the answer the session stopped after the clock was set, the application's queue 6 full (X; why is ?);
-    // it no longer stops without it (X, 2026-11-10: three of its queue's four messages held; docs/hle-gaps/4.3.md 4.3.2)
-    modack_queues: [[0xE6, 'CATEGORY_MAIN'], [0xDF, 'LOGGER_MAIN']],
   },
   E118: {
     name: 'E-M5 II', bin: 'OLY_E_118_4100_0000_0000.BIN', version: '4.1', res_block: 'blk01460000.OE.0101.bin', checked: true,

@@ -50,7 +50,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143 } from '../src/fw/facts.mjs';
+import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143 } from '../src/fw/facts.mjs';
 import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, aePlanCommit, aeResult, aeMeter, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
@@ -249,6 +249,27 @@ const API_FOUND = {
   E118: { table: 0x603C5558, count: 43, queues: { XTC_APP_EXEC: 0x80, TFT_EXEC: 0x6E, LENS_COMMAND: 0x34, FCS_EXEC: 0x1E, PWR_EXEC: 0x86, C3D: 0xA2 } },
   E120: { table: 0x603A985C, count: 42, queues: { XTC_APP_EXEC: 0x80, TFT_EXEC: 0x6E, LENS_COMMAND: 0x34, FCS_EXEC: 0x1E, PWR_EXEC: 0x86, C3D: null } },
 };
+// The module queues of the API target table that E143's has no counterpart of (src/fw/facts.mjs moreModuleQueues), each
+// the id the queues' run of the object-name table gives its name, and the logger's started flag (loggerFlag), D: the
+// tests and the store of each; none on the 15 other bodies (X)
+const MORE_QUEUES_FOUND = { E129: [[0xDF, 'LOGGER_MAIN']], E132: [[0xE6, 'CATEGORY_MAIN'], [0xDF, 'LOGGER_MAIN']],
+  E134: [[0xD5, 'LOGGER_MAIN']], E145: [[0xE3, 'CATEGORY_MAIN'], [0xDD, 'LOGGER_MAIN']] };
+const LOGGER_FLAG_FOUND = { E129: 0xA2B7B1F4, E132: 0xA2B7B770, E134: 0xA293E3EC, E145: 0xA2226004 };
+// whether the object-name table has a record {name[24], u16 id}
+function objectRecord(img, name, id) {
+  const want = [...new TextEncoder().encode(name.padEnd(24, '\0')), id & 0xFF, id >> 8];
+  for (let o = img.indexOf(want[0]); o >= 0; o = img.indexOf(want[0], o + 1)) if (want.every((x, k) => img[o + k] === x)) return true;
+  return false;
+}
+// The controls on E134's image: its table with target 43 at API_DUMMY names no queue; without the flag's one store the
+// rule refuses
+function loggerControl(img, api, base) {
+  const x = Uint8Array.from(img), word = api.table + 4 * 43 - base;
+  x.set(x.subarray(api.table + 4 - base, api.table + 8 - base), word);
+  if (moreModuleQueues(x, api, base).length) return false;
+  x[0x14ed75e] = 0;                                                    // `mov 1,d0` at 0x514ed75d -> `mov 0,d0`
+  try { loggerFlag(x, base); return false; } catch (e) { return /loggerFlag: 0 stores of 1 to 0xa293e3ec/.test(e.message); }
+}
 // TAKE's CPU 0 queues by name in the body's queue run (src/fw/facts.mjs queueIds at the place of E143's 0x51a220b2;
 // src/lab/take.mjs bind_queues; docs/hle-gaps/4.1.md 4.1.34): from TAKE_FUNC on one id higher on E146 and E147 (X)
 const QUEUE_RUN_E143 = 0x51A220B2;
@@ -2056,6 +2077,12 @@ export function factsTests() {
     if (code === 'E143') ok(Array.isArray(m9) && E143_MODULE9_LISTED.every((x) => m9.includes(x)), `E143: app.module9_readers ${hx(m9 ?? placed)} lacks one of its lab lists' ${hx(E143_MODULE9_LISTED)}`);
     const apiFound = API_FOUND[code], api = placed?.api;
     if (apiFound && (code === 'E143' || PORTS[code])) ok(api?.table === apiFound.table && api.count === apiFound.count && Object.entries(apiFound.queues).every(([k, v]) => api.queues[k] === v), `${code}: api ${hx(api ?? placed)}, found ${hx(apiFound)}`);
+    if (api?.table) {
+      const base = MODELS[code].image_base, more = moreModuleQueues(img, api, base), flag = loggerFlag(img, base);
+      ok(same(more, MORE_QUEUES_FOUND[code] ?? []) && more.every(([q, name]) => objectRecord(img, name, q)), `${code}: moreModuleQueues ${hx(more)}, found ${hx(MORE_QUEUES_FOUND[code] ?? [])}, each in the object-name table`);
+      ok(flag === (LOGGER_FLAG_FOUND[code] ?? null), `${code}: loggerFlag ${hx(flag)}, found ${hx(LOGGER_FLAG_FOUND[code] ?? null)}`);
+      if (code === 'E134') ok(loggerControl(img, api, base), 'E134: no queue at target 43 set to API_DUMMY, and loggerFlag refuses an image without the store (controls)');
+    }
     if (code in PC_PD_FOUND && (code === 'E143' || PORTS[code])) ok(api?.pc_pd === PC_PD_FOUND[code], `${code}: api.pc_pd ${hx(api?.pc_pd ?? placed)}, found ${hx(PC_PD_FOUND[code])}`);
     // the touch controller's wake and its sleeps at the port's places of E143's touch I2C write and OlyTaSS; on E147
     // the controls: its OlyTaSS call made nops reads no sleep, a second copy of the wake's write is refused, and a

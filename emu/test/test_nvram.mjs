@@ -18,9 +18,10 @@
 //                  the bootstrap builds every store; a setting changed (32, on every body's list) is back in the next
 //                  session on the same file, whose bootstrap restores M and E ('MlR.', 'ElR.'): saved as the menu
 //                  closes where the build has E143's menu-close save, at the power lever's off on the others (B too);
-//                  the lever's off with nothing changed saves nothing and closes; at the lever's off while a movie is
-//                  recorded the application saves nothing (X), and the step's record, the session's stderr and the
-//                  player's status say that the change is lost;
+//                  the lever's off with nothing changed saves nothing and closes, and on the bodies that save as
+//                  the menu closes it saves a setting changed since (control: E134 without H-LOGGERINIT); at the
+//                  lever's off while a movie is recorded the application saves nothing (X), and the step's record, the
+//                  session's stderr and the player's status say that the change is lost;
 //                  controls: the file as it was before that save (nothing written since) restores M and E without the
 //                  setting, and a document that names no model is refused
 //   nvramHost     bin/play.mjs (HOME a fresh directory): by default the state is kept in ~/.om-emu/nvram-E143.json
@@ -245,8 +246,8 @@ export async function nvramBodySession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { fileNvram } = await import('../host/nvram.mjs');
   const base = await labBase();
-  const open = (f) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: path.join(out, 'o'), no_wait_on_error: true }, { ...base, nvram: fileNvram(f) });
+  const open = (f, mutant = null) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: path.join(out, 'o'), no_wait_on_error: true, x_mutant: mutant }, { ...base, nvram: fileNvram(f) });
     pl.open_session();
     pl.session.idle_slice(pl.session.lab.lab_time() + 1500e6);
     return pl;
@@ -279,9 +280,27 @@ export async function nvramBodySession() {
   ok(s.get(BODY_SID) === value, `setting ${BODY_SID} kept: ${s.get(BODY_SID)}, want ${value} (${was} before)`);
   ok(s.lab.state() === gui, `the restored camera reaches the first start's screen: GUI 0x${s.lab.state().toString(16)}, want 0x${gui.toString(16)}`);
   // the lever's off with nothing changed: the application's save writes nothing, and the session closes at its call
-  // (E134's application makes none here, src/lab/play.mjs power_save_arm)
   const clean = pl.power('off')?.power_save;
-  ok(!!clean && clean.saved === false && (clean.called !== null) === (MODEL !== 'E134') && pl.session === null, `the lever's off with nothing changed: ${JSON.stringify(clean)}`);
+  ok(!!clean && clean.saved === false && clean.called !== null && pl.session === null, `the lever's off with nothing changed: ${JSON.stringify(clean)}`);
+  // a setting changed without the menu, on the bodies that save at its close too: the application saves it at the
+  // lever's off. E134's waits for its logger first (H-LOGGERINIT); without the logger's flag (the mutant) it waits for
+  // good, nothing is saved, and the file keeps the value it had
+  if (atClose) {
+    if (MODEL === 'E134') {
+      pl = open(file, 'no-loggerinit');
+      pl.session.set(BODY_SID, was);
+      const stuck = pl.power('off')?.power_save;
+      ok(!!stuck && stuck.called === null && stuck.saved === false && /did not save its settings/.test(stuck.not_saved), `the mutant no-loggerinit saves nothing at the lever's off: ${JSON.stringify(stuck)}`);
+      pl = open(file);
+      ok(pl.session.get(BODY_SID) === value, `after it setting ${BODY_SID} is as the menu's close saved it: ${pl.session.get(BODY_SID)}, want ${value}`);
+    } else pl = open(file);
+    pl.session.set(BODY_SID, was);
+    const off = pl.power('off')?.power_save;
+    ok(!!off && off.called !== null && off.saved === true && pl.session === null, `the lever's off saves a setting changed since the menu's close: ${JSON.stringify(off)}`);
+    pl = open(file);
+    ok(pl.session.get(BODY_SID) === was, `setting ${BODY_SID} changed before the lever's off kept: ${pl.session.get(BODY_SID)}, want ${was}`);
+    pl.close_session();
+  }
   // the lever's off while a movie is recorded: no save, said so (host/session.mjs); the next session has the old value
   const lines = [], { openSession } = await import('../host/session.mjs');
   const rs = await openSession({ settle: 1500, nvram: path.join(out, 'rec.json'), out: path.join(out, 'rec'), say: (l) => lines.push(l) });

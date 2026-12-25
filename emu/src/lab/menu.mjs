@@ -22,7 +22,7 @@ import { show } from '../util/show.mjs';
 import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { Tally } from '../util/tally.mjs';
-import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, versionStore, VERSION_STORE_E143, VERSION_KIND, objectNameId, NVRAM_E143, eventSlot } from '../fw/facts.mjs';
+import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, versionStore, VERSION_STORE_E143, VERSION_KIND, objectNameId, NVRAM_E143, eventSlot, moreModuleQueues } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { parseHead } from '../fw/olyfw.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
@@ -182,6 +182,13 @@ export function backupImageValid(words, format) {
   let sum = 0;
   for (const w of words) sum += (w & 0xFFFF) + (w >>> 16);
   return (words[0] & 0xFFFF) === (format & 0xFF) && (sum & 0xFFFF) === 0;
+}
+// The module queues of this body's API target table that E143's has no counterpart of, [[queue id, name]] (none on
+// E143), whose tasks do not run in the lab: S-MODACK answers their requests (camapp.mjs module_queues) and their
+// synchronous sends (_sync_send); what each asks and what goes unanswered without it: src/fw/facts.mjs moreModuleQueues
+let more_queues = null;
+export function more_module_queues(image) {
+  return more_queues ??= ON_LAB_MODEL ? [] : moreModuleQueues(image, fact('api'), IMAGE_BASE);
 }
 // Why S-NVRAM cannot run on this model, or null: one of the functions the stores' facts are read at has no place in the
 // build (src/fw/model.mjs A). The hosts keep no state there and say why (host/nvram.mjs, web/worker.mjs). Every ported
@@ -351,7 +358,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.native_calls = [];
     this.ctor_results = [];
     this.dropped_sends = [];
-    this.modack_sends = [];             // S-MODACK's synchronous sends to a body's modack_queues (_sync_send)
+    this.modack_sends = [];             // S-MODACK's synchronous sends to more_module_queues' (_sync_send)
     this.sasic_sends = [];              // S-SASIC's synchronous sends to the slave ASIC's queue (_sync_send)
     this.power_started = null;          // power_start
     this.gui_sleep_ms = 0;              // H-GUISLEEP (gui_sleep)
@@ -1377,11 +1384,11 @@ export class MenuLab extends T.TextDisplayLab {
         return;
       }
     }
-    // S-MODACK's synchronous sends (src/lab/camapp.mjs, the play session's), for the module queues a body's
-    // src/fw/models.mjs modack_queues names, whose tasks do not run in the lab: E_OK, nothing written back (I). E132's
+    // S-MODACK's synchronous sends (src/lab/camapp.mjs, the play session's), for the module queues E143's API target
+    // table has no counterpart of (more_module_queues): E_OK, nothing written back (I). E132's
     // menu open asks CATEGORY_MAIN (0xe6) through 0x50299470 (from 0x5029ca1c, the queue word 0x60421552, D), which
     // a play session's S-MODACK answers so (X: its menu opens)
-    if ((MODEL_INFO.modack_queues ?? []).some(([id]) => id === q)) {
+    if (more_module_queues(this.image).some(([id]) => id === q)) {
       this.kernel.events.push(['send', `queue ${q} cmd ${cmd}`, `param 0x${r.a0.toString(16)}`, where(r.mdr)]);
       this.modack_sends.push([q, cmd, h8(site)]);
       hle.finish(r, { d0: 0 });

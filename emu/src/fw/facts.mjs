@@ -32,7 +32,7 @@ import {
   dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, ENLARGE_CONVERT_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143, AE_RESULT_IDS,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
-  MDET_E143, API_SEND_RETURN_E143, API_TARGETS_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
+  MDET_E143, API_SEND_RETURN_E143, API_TARGETS_E143, API_TARGETS_MORE, API_DUMMY_TARGET, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
 } from './facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
@@ -9540,6 +9540,58 @@ export function apiTargets(img, ret) {
   const count = (next - table) / 4, queues = {};
   for (const [name, t] of Object.entries(API_TARGETS_E143)) queues[name] = t < count ? u32(img, table + 4 * t - base) : null;
   return { table, count, queues };
+}
+// The module queues of a body's API target table (apiTargets' {table, count}) that E143's has no counterpart of, as
+// [[queue id, name]] in target order; S-MODACK answers them too (src/lab/camapp.mjs module_queues, src/lab/menu.mjs
+// _sync_send). Of E143's 15 targets of API_DUMMY two hold a queue of another body's: 38 CATEGORY_MAIN on E132 (0xe6)
+// and E145 (0xe3), 43 LOGGER_MAIN, the field sensors' log, on E129 and E132 (0xdf), E145 (0xdd) and E134 (0xd5); the
+// 13 others, and the two on the 15 other bodies, hold API_DUMMY (X, the 19 images, each entry by its name in the
+// queues' run of the object-name table; E120's table ends before 43). base: the image's run-time base.
+// What asks them (D unless tagged). E132's CATEGORY_MAIN: its start's error factor check (0x50be0796, setErrorFactor)
+// asks isCategoryUpdate first (0x50be13b8), which on this body (an industrial TG-5, OlyHfwOpeIndustrial, the CALS
+// quality) is a real check: the synchronous DISPLAY cmd 43 (0x5029c9e9 -> 0x50299470), whose status 0 reads as "update"
+// (the DISPLAY loop's reply word (36,sp), cleared at 0x501ecf4f, is not set by cmd 43's handler 0x501ed607; that the
+// send returns it, I); so the start shows "Update folder Allocation"'s progress screen (factor 22 -> request 267 -> GUI
+// 0x10c, "Busy") and updateCategoryInfo (0x50710d83) posts its request to CATEGORY_MAIN; unanswered, the screen stayed
+// (X). E145 has the same check as a stub that returns 0 (0x50743489). E132's LOGGER_MAIN: a request at the start;
+// unanswered, the session stopped after the clock was set, the application's queue 6 full (X; why is ?); it no longer
+// does (X, 2026-11-10: docs/hle-gaps/4.3.md 4.3.2). E134's LOGGER_MAIN: the power-off's OlyHfwOpeLogOperation asks API
+// 0x190032 (0x502e8ed3), the module's command 5, logger_main_prepare_pwoff, and waits without a timeout for its answer
+// (0x508d3f5d); LOGGER_MAIN (its loop 0x514edf87, the commands 0 to 30 through the table 0x615f085c) answers commands
+// below 29 with {status, the request's word 1, its word 3} to the queue of word 0 (0x514eefc8, 0x514efef5),
+// S-MODACK's layout. Unanswered, the lever's off stopped there and the settings were not saved (X, finding 183)
+export function moreModuleQueues(img, { table, count }, base) {
+  const entry = (t) => u32(img, table + 4 * t - base), dummy = entry(API_DUMMY_TARGET);
+  return Object.entries(API_TARGETS_MORE).filter(([, t]) => t < count && entry(t) !== dummy).map(([name, t]) => [entry(t), name]);
+}
+// The logger module's started flag (src/lab/play.mjs H-LOGGERINIT), the byte its init sets to 1 after the task's start
+// and each function of its interface (logger_if.c) tests first, giving 1, "yet init", where it is 0 (E134: the init
+// 0x514ed70f, its act_tsk of LOGGER_MAIN at 0x514ed749 and the store 0x514ed75f; the test 0x514edc83, D). The rule:
+// the interface names its file, `logger_if.c`, in each of its error lines; the byte `movbu (abs32),Dn; cmp imm8,Dn`
+// tests at most LOGGER_IF_SPAN bytes before a load of that name is the flag, one for all of them, and one place alone
+// stores 1 there, `mov 1,Dn; movbu Dn,(abs32)`. Returns the flag's run-time address, null where the image has no such
+// name: E134 0xa293e3ec (19 tests), E145 0xa2226004 (16), E129 0xa2b7b1f4 and E132 0xa2b7b770 (17 each); null on the
+// 15 others (X). Throws for two flags, or none or two stores.
+// E134's boot calls the init at 0x50182109. With the flag 0 its startShutDown (0x50854d15) got 1 from API 0x19002a
+// (0x502e87ce; the interface's 0x514edc83, the synchronous command 21), took it as an event's number and waited for it
+// without a timeout (0x508551bb -> 0x508cf87b, which 0 passes), just before its settings' flash save 0x508551d8 (X).
+// Its LOGGER_MAIN (task 136, 0x514edf4c) does not start in the lab: its init (0x514eefd0) asks the sub-CPU for the
+// log's state through 0x514ea75a, command 0xb1, which S-SCPUDEV does not model (X)
+const LOGGER_IF = 'logger_if.c', LOGGER_IF_SPAN = 0x40;
+export function loggerFlag(img, base) {
+  const names = findString(img, LOGGER_IF, { nul: true, after: true });
+  if (!names.length) return null;
+  const flags = new Set();
+  for (const name of names) for (const at of loadsOf(img, (base + name) >>> 0)) {
+    for (let p = Math.max(0, at - LOGGER_IF_SPAN); p < at; p++) {
+      if (img[p] === 0xfc && (img[p + 1] & 0xfc) === 0xa8 && img[p + 6] === 0xa0 + 5 * (img[p + 1] & 3)) flags.add(u32(img, p + 2));
+    }
+  }
+  if (flags.size !== 1) throw new Error(`loggerFlag: the functions that name ${LOGGER_IF} test ${flags.size} bytes (${[...flags].map(h8).join(', ')}), want 1`);
+  const [flag] = flags, sets = wordsOf(img, flag).filter((o) => img[o - 2] === 0xfc && (img[o - 1] & 0xf3) === 0x82
+    && img[o - 4] === 0x80 + 5 * ((img[o - 1] >> 2) & 3) && img[o - 3] === 1);
+  if (sets.length !== 1) throw new Error(`loggerFlag: ${sets.length} stores of 1 to ${h8(flag)}, want 1`);
+  return flag;
 }
 
 // The kernel objects' names: a run of {char name[24], u16 id} records (E143's 257 from 0x61a42f4c, those by id from 1

@@ -27,8 +27,9 @@
 // field in it; REC_FILE (task 31 on E144) waits on its queue alone, with no event flag, and REC_IMAGE's
 // rec_make_image_finish posts a still's packet to that queue (S-RECIMAGE's post is that route there); the EXIF init
 // flushes no cache and rec_jpeg_exec clears no header area through the image engine (no K-CFLUSH answer, no fill stood
-// in); the clock read is the rule's. REC_IMAGE's task runs natively on E144, E148 and E139 (fact 'rec_image' by its
-// second form, recImageQueue; image_queue; docs/model-survey.md finding 177); on the others it is not read (S-RECIMAGE).
+// in); the clock read is the rule's. REC_IMAGE's task runs natively on E144, E148, E139 and E145 (fact 'rec_image' by its
+// second form, recImageQueue; image_queue; docs/model-survey.md findings 177 and 186); on the others it is not read
+// (S-RECIMAGE).
 // The REC version before the family's (E130, E133, E129 and E132; D on E130, docs/model-survey.md findings 131 to
 // 136 and 156, the addresses at src/fw/facts.mjs recFileInline): the packet is 284 bytes with other offsets
 // (REC_MAIN fills it from the request it dumps field by field; the names here are E143's for the same uses, I);
@@ -41,7 +42,8 @@
 // REC_FILE then answers the requester's ObjResponse queue with the status (also where Dst is 0): S-RECIMAGE sets
 // Free and takes the reply (fact rec_file.reply), as S-RECREQ does on E143; the EXIF init flushes no cache,
 // rec_jpeg_exec clears no header area, and the header maker divides by no crop area (it makes the area from
-// ImgAspect and the image size's code: crop [])
+// ImgAspect and the image size's code: crop []). On E129 and E132 REC_IMAGE's task runs natively, as on E144
+// (image_queue; docs/model-survey.md finding 186)
 // The E118 family's REC version (E122, E118, E120; D on E122, docs/model-survey.md findings 143 to 146; every address
 // and offset the rule's, src/fw/facts.mjs recFileFrame, with E122's as its evidence: this file names none of them,
 // src/lab's literals being E143's, bin/port.mjs): the packet is 216 bytes (280 on E118 and E120) with no dump, its
@@ -251,8 +253,9 @@
 //               An HDR merge's packet (HDR1, HDR2; docs/hle-gaps/4.3.md 4.3.79) is REC_MAIN's own, built natively from
 //               the application's request (request_packet)
 //   A-HDRMERGE-1  the merged picture's pixels: the lab's arithmetic on its four captures (scene.mjs mergeFrame)
-//   S-RECIMAGE  (the E144 family but E144, E148 and E139, where H-RECIMAGE and S-RECREQ run its task since 2026-12-24,
-//               image_queue) REC_IMAGE's part (its task does not run there: its addresses are not read by a rule):
+//   S-RECIMAGE  (the E144 family, E130 and E133, but not E144, E148, E139 and E145, where H-RECIMAGE and S-RECREQ run
+//               its task since 2026-12-24, as on E129 and E132: image_queue)
+//               REC_IMAGE's part (its task does not run there: its addresses are not read by a rule):
 //               the packet as REC_IMAGE hands a single-slot JPEG to REC_FILE (the fields below), REC_IMAGE's
 //               rec_jpeg_exec run natively on it, which allocates the file's buffer from REC's pool 3 (0x5054bb12),
 //               clears the header area, has the image made (S-JPEGENC), builds the header with rec_jpeg_make_header
@@ -311,7 +314,7 @@
 //               its own (D), so the primary is made in the development's pass from the shot's Bayer source (I); the
 //               lab has neither the unit nor the source, so the run stays stood in, with the lab's stream. On the
 //               E144 family and the other bodies S-RECIMAGE serves rec_jpeg_make_image as a whole, in its call, on
-//               E144, E148 and E139 in REC_IMAGE's own task: the stream and Size, and what Jpeg_Result would leave in
+//               E144, E148, E139, E145, E129 and E132 in REC_IMAGE's own task: the stream and Size, and what Jpeg_Result would leave in
 //               the shot's record (jpegResultFields reads it on each body): the thumbnail at its record's place in the
 //               header area, its length, and the width and height, there the picture's own (docs/model-survey.md
 //               finding 178). (Until 2026-11-10 on E146 and
@@ -388,11 +391,13 @@ export const REC_NATIVE = MODEL_INFO.rec_native === true;
 //   iso       REC_IMAGE's ISO converter (d0 an Sv, answering the nominal ISO the file carries), which
 //             rec_bracket_after_trig calls before it writes the record's ISO (docs/hle-gaps/4.3.md 4.3.56; the lab
 //             does not call it, test_exifsrc.mjs and test_storage.mjs check the file's ISO against it)
-// On the E144 family's version (recFileQueue; E144, E148 and E139, by the rule's second form, recImageQueue;
-// docs/model-survey.md finding 177) shared, imgpro and encode are null: REC_FILE waits on its queue alone, the header
-// clear asks no image engine, and S-JPEGENC stands in for rec_jpeg_make_image as a whole; reply is REC_FILE's task's
-// own call, and sv the shot record's Sv, from which REC_IMAGE makes the file's ISO. Null where neither form reads the
-// task: E134, E137, E142, E140, E125, E145, E130, E133, E129, E132 and the E118 family (S-RECIMAGE)
+// On the E144 family's version and the one before it (recFileQueue, recFileInline; E144, E148, E139, E145, E129 and
+// E132, by the rule's second form, recImageQueue; docs/model-survey.md findings 177 and 186) shared, imgpro and encode
+// are null: REC_FILE waits on its queue alone, the header clear asks no image engine, and S-JPEGENC stands in for
+// rec_jpeg_make_image as a whole; reply is REC_FILE's task's own call (with dst, the packet's Dst, on E129 and E132:
+// with Dst 0 REC_FILE answers every frame's packet), and sv the shot record's Sv, from which REC_IMAGE makes the file's
+// ISO. Null where neither form reads the task: E134, E137, E142, E140, E125, E130, E133 and the E118 family
+// (S-RECIMAGE)
 const recImageFacts = () => fact('rec_image', REC_IMAGE_E143) ?? null;
 // the shot's EXIF parameter block (S-EXIFPRM): the fields the lab writes are the rule's (exif: E143's the EXIF module's
 // tag table at body 0x6058e0, {u16 tag, u16 type, u32 bytes, u32 offset}, gives DateTime 0x0132 +1364, DateTimeOriginal
@@ -1481,7 +1486,8 @@ export class RecFile {
     const pk = lab.alloc(new Uint8Array(R.packet.size), 4);
     const put = (field, fmt, v) => sim.write(pk + P[field], pack(fmt, v));
     put('pExifParam', '<I', x); put('HandleTarget', '<I', shot ? shot.id : SHOT); put('Mode', '<H', this.picture_mode ?? STILL); put('Media', '<H', media);
-    if (this.image) put('Command', '<I', STILL_COMMAND);
+    // (image_queue's bodies: the rules read no Command in the packet, and it stays 0)
+    if (this.image && P.Command !== undefined) put('Command', '<I', STILL_COMMAND);
     // (RecordMediaMode: the fact's where the version's dump names it; a mode other than 0 on a version without it, or
     // a second Media there, is refused)
     if (P.RecordMediaMode !== undefined) put('RecordMediaMode', '<B', mode);
@@ -1534,18 +1540,20 @@ export class RecFile {
     // registration (image_lab); on the E118 family from the registration's block as FILECLBK replied to it
     // (frame_watch). Those two forms record on the first slot alone in the lab
     if ((this.frame || R.contexts === null) && media !== 0) throw new RecError(`REC_FILE: Media ${media} on a body whose REC version the lab records on the first slot alone`);
-    const kept = !this.frame && R.contexts === null ? this.context : null;
-    if (!this.frame && R.contexts === null && !kept) throw new RecError('REC_FILE: its record step did not reach the registration');
+    // (REC_IMAGE natively there, E129 and E132: the file as FILECLBK answered its registration, image_queue)
+    const queued = this.whole && R.contexts === null ? this.images.at(-1).files[0] : null;
+    const kept = !this.frame && !queued && R.contexts === null ? this.context : null;
+    if (!this.frame && !queued && R.contexts === null && !kept) throw new RecError('REC_FILE: its record step did not reach the registration');
     // the double-slot record fills the context of each drive (rec_file_record_DoubleSlot 0x5053f97d: Media's context
     // and the other, 0x5053fa3b..0x5053fa55, D) and records the same buffer on both where the second slot's own
     // (BuffAddrDoubleSlot) is 0, as a single encode leaves it (0x5053e40f..0x5053e421, D); after a second image the
     // second drive's file is that image's (BuffSizeDoubleSlot)
     const drives = media2 === NO_MEDIA ? [media] : [media, media2];
     const files = drives.map((d, k) => {
-      const ctx = this.frame || kept ? null : R.contexts[d];
-      if (!this.frame && !kept && ctx === undefined) throw new RecError(`REC_FILE: no file context of Media ${d} is read on this body (fact rec_file contexts)`);
+      const ctx = this.frame || queued || kept ? null : R.contexts[d];
+      if (!this.frame && !queued && !kept && ctx === undefined) throw new RecError(`REC_FILE: no file context of Media ${d} is read on this body (fact rec_file contexts)`);
       const file = {
-        ...(this.frame ? this.records.at(-1).file
+        ...(this.frame ? this.records.at(-1).file : queued ? queued
           : kept ? { ...this.dcf_file(kept.fnode, kept.dcf, 'its context at the registration'), stamp: kept.stamp }
             : this.dcf_file(sim.u32(ctx + CTX.fnode) >>> 0, sim.u32(ctx + CTX.dcf) >>> 0, `its context ${h8(ctx)}`, d)),
         clock, header, date,
@@ -1884,12 +1892,13 @@ export class RecFile {
     }
     return { header: y.header, size: y.size };
   }
-  // S-RECREQ's post to REC_IMAGE's queue on the E144 family's version (E144, E148 and E139; docs/model-survey.md finding
-  // 177; the addresses at src/fw/facts.mjs recImageQueue): REC_IMAGE's task natively for each frame, rec_bracket_entry
-  // and _update (the frame's ISO and white-balance step in the shot's record, FileType, ImgAspect, Free),
-  // rec_make_image_pre, rec_make_image to rec_jpeg_exec with S-JPEGENC in rec_jpeg_make_image's place, as image_lab has
-  // it, and rec_make_image_finish's post to REC_FILE's queue; REC_FILE natively, whose reply for the last frame (Free
-  // set) is taken. One card: record() refuses a second Media there (the packet has no RecordMediaMode). Returns
+  // S-RECREQ's post to REC_IMAGE's queue on the E144 family's version (E144, E148, E139 and E145) and the one before it
+  // (E129 and E132; docs/model-survey.md findings 177 and 186; the addresses at src/fw/facts.mjs recImageQueue):
+  // REC_IMAGE's task natively for each frame, rec_bracket_entry and _update (the frame's ISO and white-balance step in
+  // the shot's record, FileType, ImgAspect, Free), rec_make_image_pre, rec_make_image to rec_jpeg_exec with S-JPEGENC
+  // in rec_jpeg_make_image's place, as image_lab has it, and rec_make_image_finish's post to REC_FILE's queue; REC_FILE
+  // natively, whose reply for the last frame (Free set) is taken; on E129 and E132 it replies for each frame, as the
+  // lab's Dst is 0. One card: record() refuses a second Media there (the packet has no RecordMediaMode). Returns
   // {header, size} as REC_FILE's packet has them at its reply
   image_queue(pk, stream, take, frames) {
     const lab = this.lab, sim = lab.sim, R = this.R, J = R.jpeg, M = J.image, P = R.packet.fields, I = this.image, who = 'S-RECREQ';
@@ -1929,14 +1938,16 @@ export class RecFile {
         lab.elapse(SLICE_MS, `${who} REC_IMAGE`);
       }
     } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); }
-    const y = run.replies[0], last = run.encodes.at(-1), record = { task: last?.task ?? null, encoded: run.encodes.length, encodes: run.encodes, reply: y, alive: sim.u32(alive) >>> 0, take, frames, files };
+    // (E129's and E132's loop answers a packet whose Dst is 0 whatever its Free: one reply a frame)
+    const answers = I.reply.dst !== undefined && u16(pk + I.reply.dst) === 0 ? frames : 1;
+    const y = run.replies.at(-1), last = run.encodes.at(-1), record = { task: last?.task ?? null, encoded: run.encodes.length, encodes: run.encodes, reply: y, replies: run.replies.length, alive: sim.u32(alive) >>> 0, take, frames, files };
     this.images.push(record);
-    if (run.encodes.length !== frames || run.encodes.some((e) => e.task !== I.task.id) || files.length !== frames || run.replies.length !== 1 || y.status !== 0 || y.header !== J.header || y.addr !== last.addr || y.size !== image || record.alive !== 0) {
+    if (run.encodes.length !== frames || run.encodes.some((e) => e.task !== I.task.id) || files.length !== frames || run.replies.length !== answers || run.replies.some((v, i) => v.status !== 0 || v.free !== (i === answers - 1 ? 1 : 0)) || y.header !== J.header || y.addr !== last.addr || y.size !== image || record.alive !== 0) {
       throw new RecError(`${who}: REC_IMAGE made the images ${JSON.stringify(run.encodes)} (want ${frames} in its task ${I.task.id}), REC_FILE registered ${files.length} files and replied ${JSON.stringify(run.replies)} (the stream ${stream.length} bytes, HeaderSize ${J.header}), pAlive ${record.alive}`);
     }
     return { header: y.header, size: y.size };
   }
-  // The other bodies of the E144 family, and E130, E133, E129 and E132 (no REC_IMAGE task natively): S-RECIMAGE
+  // The other bodies of the E144 family, and E130 and E133 (no REC_IMAGE task natively): S-RECIMAGE
   // (rec_jpeg_exec in the lab's call on the packet pk, S-JPEGENC's encode and the fill where the body has one),
   // REC_IMAGE's post to REC_FILE's queue, then lab time until REC_FILE's handler returns. Returns {header, size} from
   // the packet

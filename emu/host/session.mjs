@@ -520,6 +520,7 @@ export async function openSession(o = {}) {
   const { cameraPhoto } = await import('../web/photo.mjs');
   const { bytesBase64 } = await import('../src/util/bytes.mjs');
   const { nvramChoice, fileNvram } = await import('./nvram.mjs');
+  const { clearLog } = await import('./logfiles.mjs');
   const { pngRaw } = await import('./server.mjs');
   const { callSpec } = await import('../src/debug/call.mjs');
   const { frameSource, SOURCES } = await import('../src/lab/sources.mjs');
@@ -858,10 +859,8 @@ export async function openSession(o = {}) {
   const open = (positions = null) => {
     sessionNo += 1;
     frame = null;
-    if (out) {                                     // a companion an earlier run left would start this session's replay there
-      for (const c of ['carried', 'card']) {
-        try { fs.unlinkSync(path.join(out, `session-${sessionNo}.${c}.json`)); } catch (e) { if (e.code !== 'ENOENT') throw new SessionRefused(`--out ${out}: cannot clear session-${sessionNo}.${c}.json (${e.code ?? e.message})`); }
-      }
+    if (out) {                                     // an earlier run's log would go on in this session's (host/logfiles.mjs)
+      try { clearLog(out, `session-${sessionNo}`); } catch (e) { throw new SessionRefused(`--out ${out}: ${e.message}`); }
     }
     pl = new Player(a, envFor(sessionNo));
     pl.off_positions = positions;

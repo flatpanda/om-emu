@@ -31,7 +31,8 @@
 //                  record it does not (negative control); --nvram off and OM_EMU_NVRAM=off give a blank camera and
 //                  leave the file; OM_EMU_NVRAM=FILE keeps it there; E146 keeps its own file, refuses E143's, and
 //                  E143's stays as it was; so does E144; a second player on a file in use gets a blank camera, or is
-//                  refused when it names the file; a file that cannot be written while the player runs does not stop it
+//                  refused when it names the file; a file that cannot be written while the player runs does not stop it;
+//                  bin/session.mjs twice into one --out directory leaves the second run's log alone
 //   node emu/test/test_nvram.mjs [units|lab|power|body|host]    (power: OM_EMU_MODEL=E146, E147 or E118 for those
 //                  bodies; body: OM_EMU_MODEL=any other body)
 import fs from 'node:fs';
@@ -507,6 +508,15 @@ export async function nvramHost() {
   } finally { fs.chmodSync(path.dirname(hard), 0o700); ok(await pl.close() === 0, 'the session with a failed save exits 0'); }
   pl = await open('unwritable-next', ['--nvram', hard]);
   try { ok(await store(pl) === d1, 'the settings of the failed save are kept at the end'); } finally { await pl.close(); }
+
+  // 7. an --out directory used again: the second run's log alone, and nothing of what the first one started from
+  const again = path.join(out, 'again'), names = () => fs.readdirSync(again).sort().join();
+  const session = (...args) => spawnSync(process.execPath, [path.join(J, 'bin/session.mjs'), '--model', 'E143', '--out', again, ...args], { cwd: REPO, env, encoding: 'utf8', timeout: 300000 });
+  const logged = () => fs.readFileSync(path.join(again, 'session-1.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).input);
+  const r1 = session('--nvram', file, 'GET:571'), n1 = names(), l1 = logged(), r2 = session('GET:571', 'SET:571=3348'), l2 = logged();
+  ok(r1.status === 0 && n1 === 'session-1.json,session-1.jsonl,session-1.nvram.json' && l1.length > 0, `the first run in ${again}: rc ${r1.status} ${n1}`);
+  ok(r2.status === 0 && names() === 'session-1.json,session-1.jsonl' && JSON.stringify(l2) === JSON.stringify(JSON.parse(fs.readFileSync(path.join(again, 'session-1.json'), 'utf8')).inputs.map((e) => e.input)),
+    `the second: rc ${r2.status} ${names()} ${JSON.stringify(l2)}`);
   return { checks, bad };
 }
 

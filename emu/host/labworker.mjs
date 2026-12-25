@@ -14,6 +14,7 @@ import { PortQueue, F_KILL } from './portqueue.mjs';
 import { stackOf } from '../checks/lib/errors.mjs';
 import { installChildTrace, tracedPlay } from '../checks/lib/childtrace.mjs';
 import { fileNvram } from './nvram.mjs';
+import { logSink } from './logfiles.mjs';
 import { openKeptCard, secondCard } from './card.mjs';
 import { memoryCard, cardSectors } from '../src/lab/sdcard.mjs';
 import { withCardFiles } from '../src/lab/cardfs.mjs';
@@ -31,12 +32,6 @@ const wallClock = () => Number(process.hrtime.bigint()) / 1e9;    // monotonic s
 const decode = (m) => ({ ...JSON.parse(m.text), seq: m.seq, t_wall: m.t_wall });
 const queue = new PortQueue(port, flags, decode);
 
-function sink(name, text) {
-  try {
-    if (name === 'session.jsonl') fs.appendFileSync(path.join(out, name), text);
-    else fs.writeFileSync(path.join(out, name), text);
-  } catch { /* a failed write is dropped, as flush_log / write_log */ }
-}
 // OM_CHILD_TRACE (golden traces of child labs, checks/lib/childtrace.mjs): every lab of an --idle off or --replay session traced in this
 // thread, written when the loop ends (argv: the server's own command line, from the main thread)
 const trace = tracedPlay(argv) ? installChildTrace({ argv, install: false }) : null;
@@ -57,7 +52,7 @@ const env = {
   deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })),
   wallClock, queue, flags,
   readReplay: (p) => fs.readFileSync(p, 'utf8'),
-  logSink: sink,
+  logSink: logSink(out),             // (an earlier run's log in the same --out replaced: host/logfiles.mjs)
   labKills: () => Atomics.load(flags, F_KILL),
   debugHost,                         // the live debug route's trace files and disassembler (src/debug/live.mjs)
   ...labPosts(post),                 // status, frame (transferred), audio, result, stop, log (host/labposts.mjs)

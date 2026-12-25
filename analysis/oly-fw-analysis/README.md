@@ -625,8 +625,9 @@ in two rows: it does not know kind `0x10`, and a type not starting with `O` is `
 
 **What was run.** `emu/test/test_fwcheck.mjs`: units 36/36; E143 with whole files 111/111; `--quick` on E146, E147,
 E142, E144 and E148 95/95, on E122 91/95 (the two rows above). E146 and E147 with their whole stock file: 100/100 each.
-`node emu/test/test_fwcheck.mjs --bin FILE` (with `OM_EMU_MODEL`) prints the validator's answer to a file of the user's.
-Harness, the test's own: the kernel's prints recorded, its cache flush returning at once; no session and no stand-in.
+`node emu/test/test_fwcheck.mjs --bin FILE` (with `OM_EMU_MODEL`) prints the validator's answer to a file of the user's
+and warns where the file's load addresses, blocks or version differ from the release's. Harness, the test's own: the
+kernel's prints recorded, its cache flush returning at once; no session and no stand-in.
 
 **Open.**
 - Everything after the validation: the sub-CPU's update, the NAND writes, the reboot, and whether a camera installs a

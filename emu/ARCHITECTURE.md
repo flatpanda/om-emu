@@ -11,8 +11,10 @@ At the bottom, the CPU (`src/core/cpu.mjs`), the decode-cache interpreter (`src/
 re-initialises the realm and returns a closure-based facade guarded by a generation counter. It builds the address map
 of the model's board (`src/fw/board.mjs`) and constructs the lab devices: the interrupt controller, the timer and the
 shared lab clock, the VSC display compositor, the OSD engine, the bus window, the lab stub, the SCPU interface and,
-with the machine's hdmi option, the HDMI port, and with its audio option the audio port and the SCA page
-(`src/dev/`). The devices' debug windows and doorbells sit in guest-addressable memory.
+where the board gives them, the image units, the debug UART, the movie decoder's register file and the NAND flash
+controller, which is mapped only once the lab connects it (`OM_NAND_CTL=native`). The machine's options add the HDMI
+port, the USB device controller, the audio port and the SCA page, the body IS controller's link pins, and the serial
+NOR flash's read DMA (all in `src/dev/`). The devices' debug windows and doorbells sit in guest-addressable memory.
 
 `Simulator` (`src/lab/sim.mjs`) sits on top of the machine. It still speaks gdbstub-shaped text packets for registers
 and run control, and its Stats and harness digests hash that traffic. The HLE labs form an eight-class inheritance chain
@@ -52,7 +54,8 @@ harness  Simulator  (in-process gdbstub text: 'g'/'G'/'c'/'s'; Stats + HarnessDi
 machine  createMachine(): board address map, device wiring, cont/resume/step, snapshot/restore, generation guard
            |
 core     cpu.mjs (R, S, step)   interp.mjs (decode cache, run, TB-look irq timing)   mem.mjs (page tables, buffer, DIRTY)
-dev      intc  timer(+Clock)  vsc/vsccompose  engine  bus  stub  scpu  hdmi, audio (options)   (debug windows + doorbell MMIO in guest space)
+dev      intc  timer(+Clock)  vsc/vsccompose  engine  bus  stub  scpu   (debug windows + doorbell MMIO in guest space)
+           by board: img*, cic, uart, vdec, nand   by option: hdmi, dwc3 (usb), audio, ispins, snor
 sub-CPU  core/m4/ (Cortex-M4; reference and decode-cache tiers)  core/m4/periph/ (STM32L4 peripherals, board, Stm32l4 machine)   apart from the lab: bin/m4smoke, bin/scpu
 support  fw/ (olyfw, labfw, models, ports, xmap, facts, board)   util/ (bytes, hex, show, equal, parse, tally, tracejson)   trace/   debug/
 verify   test/ (bin/test.mjs, bin/test-pure.mjs, fixtures/)   checks/ (runs.json, fixtures/)   scenarios/   golden.json   bin/*gate
@@ -90,8 +93,8 @@ A child process then takes `A()` through its cases on E147 and imports every mod
 outside `A()`: `src/lab/cpu1.mjs` `AVMDL` translates the first of the 21 AVMDL id words and adds the slot's index, as
 `0x51669f7c` does (D), the 21 halfwords holding consecutive ids on all 19 bodies (X, their images).
 
-**Kept variables.** `REVIEWED` lists 76 addresses. 38 are right as they are: patterns and register values, the A53's
-windows, the lab's own IMG region, and on E146 and E147 the lab's scratch and HLS heap. The other 38 are E143 variables
+**Kept variables.** `REVIEWED` lists 77 addresses. 38 are right as they are: patterns and register values, the A53's
+windows, the lab's own IMG region, and on E146 and E147 the lab's scratch and HLS heap. The other 39 are E143 variables
 without a place on some body, with the constant that names each and the bodies. Seven of them do not go through `A()`
 (`resnand.mjs` `TABLES`); code that uses one of the rest there uses E143's address, for example `LENS_STATE`
 `0xa32ca5f4` and the lens record's words (written, E129, E132, E145) or `EYE_WORD` `0xa32c1f44` (E129,
@@ -104,6 +107,40 @@ E132, E133, E142, E145).
 - `src/lab/take.mjs` `thr_takeover` (`--take probe`, control camapp 3, where S-TAKEPIC's route has not set it) calls
   `THR_TAKEOVER.set` `0x50bcecb8` and reads its word without `A()`; `camapp.mjs`'s own `thr_takeover` translates both. A
   literal used without `A()` is outside what the gate can see. Not run.
+
+## The facts rules' searches
+
+The rules of `src/fw/facts.mjs` find their code by searching a body's whole image, 20 to 32 MB. `bin/port.mjs` runs them
+all, and every session start runs some of them again (`stageZeroCalls`, `queueBindInit`, `exposureParams`,
+`objectNameId`, the calls' scan), as do a model switch and each test that opens a session.
+
+- **What it cost.** An E143 start made 26 searches for a string, a load or an object's name, each a pass of its own, and
+  spent 1.4 to 1.6 s of its 6.1 to 6.7 s in the rules (X, a profile with the sampler at 0.5 ms). `Uint8Array`'s
+  `indexOf` takes 36 ms for 32 MB even where the byte is rare, and 145 ms for `0x00`, which stands 4,870,985 times in
+  E143's image (X, node 26 on an M4 Max).
+- **One search.** `findBytes(img, pattern)` looks for the pattern's rarest byte, four bytes at a time, and compares the
+  rest where that byte stands: 7 ms, 27 ms for `0x00`. The rarest byte is chosen by a count of every 61st byte, made
+  once per image. `findString`, `loadsOf`, `wordsOf`, `halfLoads` (of a given word), `exposureParams` and `objectNameId`
+  use it. A new rule should too, instead of a loop over `indexOf` of its form's first byte.
+- **Marks of one kind are searched together.** `stageZeroCalls` finds its ten marks and their loads with three searches
+  (the strings beginning `0_` and `QI`, the loads into a0) instead of twenty: a start now makes 9.
+- **No index.** An index of the loads would make each later search a lookup, but would answer for the bytes it was built
+  from, and the tests' controls change an image in place and run a rule on it again. The count only chooses a byte, so a
+  stale one costs time and not a result. `callScan`, the older index of the calls, does keep its answer: a control that
+  changes a call needs a copy of the image.
+- **Result (X).** The same profile, old and new helpers in turn on a loaded machine: E143 1,573 and 1,373 ms in the
+  rules before, 363 and 358 ms after; the searches and the calls' scan went from about 19% of the start to 4%. E118:
+  382 ms before, 182 after. An image under 1 MiB (a test's, a `subarray`) is searched for its pattern's first byte,
+  without the count.
+- **Checked (X).** On all 19 images `readFacts`, `readPlacedFacts` and the other rules that take only an image, 89
+  results a body in all, are the same with the old helpers and the new, thrown messages included. `test/test_facts.mjs`
+  compares every search `readFacts` and `readPlacedFacts` make through `findBytes`, on each body, with a plain loop over
+  the image (`onSearch` hands them over). Its controls: an answer one offset short is refused, an image changed in place
+  is read as it is, and without firmware, patterns at both ends of an image at each alignment and length.
+
+**Open.** Many rules still have loops of their own over `indexOf`, and `readFacts` still takes 6 to 10 s a body on the
+loaded machine. They could go to `findBytes` one by one; the port and `test_facts.mjs` pay for most of them, a session
+start for few.
 
 ## Design rules
 
@@ -240,6 +277,6 @@ planned in `docs/ROADMAP.md` "Emulator architecture".
 | C01 the CPU stops on every exceptional event and has no architectural exception path | partly fixed (2026-12-01): the strictness faults (undefined flags, the PSW write window, reserved PSW bits, DIV/DIVU by 0 and overflow, the UDF float specials) are named assumptions in `src/core/cpufaults.mjs` behind `--cpu-faults strict\|lenient\|report` (strict stops as before; lenient, the default since 2026-12-02, completes them and counts the hits in the play status and session.json's `cpu_faults`; `emu/FIDELITY-NOTES.md` 3.2, `test/test_cpufaults.mjs`); since 2026-12-02 the memory-model artefacts of `emu/FIDELITY-NOTES.md` 3.6 too: lenient makes CPU 0's page 0x5000 its local RAM (A-FLASHRAM, D: the firmware stores there on every core), stores the interrupt entry's pushes as `step()`'s stores (strict keeps QEMU's silent drop) and fetches through the bus window from a live-view range (A-LVFETCH, I); a session's step records carry the hits it met (`cpu_faults`), and E143 from boot through S1, S2, the menu and playback gives the same records under both modes with no hit (X, `test/test_cpufaults.mjs` lenientSession). Lenient is the default since 2026-12-02 (`createMachine`, the Simulator, `bin/play.mjs`, `bin/session.mjs`, the web player; no stock session hits an assumption, E144 with an exFAT card hits A-CPU-DIV0, X), strict pinned where the faults are the point (check_isa's vectors, check_irq, check_perf's stepped runs, `bin/debug.mjs`, the start probe; `emu/FIDELITY-NOTES.md` 3.6, `docs/ROADMAP.md` phase 3). Exception entry for the faults that remain (undefined encodings, misalignment, bus faults, TRAP) stays phase 3; since 2026-12-23 `--cpu-faults report` runs the firmware's own NMI handler for the text of a trap (`src/lab/nmi.mjs`, `emu/FIDELITY-NOTES.md` 8.4), and no exception is delivered |
 | C02 the SoC has four CPUs; emu structurally has one | partly fixed (2026-11-26): CPU 2 runs natively by default on E143 (`--cpu2 auto`, `src/core/cores.mjs`, `src/lab/cpu2.mjs`) with multi-core `snapshot()`/`restore()`, retiring `S-CPU2` and `S-AUDCPU2` (opt-in via `--cpu2 stand-in`); CPUs 3 and 1 followed on E143 (2026-12-02), and all three run by default on E146 and E147 (CPUs 2 and 3 2026-12-05, CPU 1 2026-12-23, `docs/hle-gaps/4.6.md` 4.6.27); other bodies' secondary cores remain open |
 | C03 no hardware anchor below the ISA level | open, phase 5 (camera evidence) |
-| C04 K-native runs firmware task bodies on harness stacks, outside kernel scheduling | partly fixed (2026-12-02), the default on every body since 2026-12-23 (`docs/hle-gaps/4.1.md` 4.1.52; `OM_EMU_DISPLAY=auto`; `lab` keeps the runs): the DISPLAY task runs as a kernel task scheduled by the firmware's kernel, its queue posted and drained natively (K-DISPTASK, `src/lab/disptask.mjs`); the lab's one remaining command, the start's OPEN, is the firmware's synchronous send on the lab task (H-DISPSEND), and S-DISPQ keeps only the replies to queue 6; the start, S1, S2, playback and the menu (E143, E146, E147), 4.1.9's race, `--cpu3 native` (no S-DISPQ3) and the `--hdmi on` plug (the line time at cmd 45's end on the task) give the lab runs' frames (X, `test/test_disptask.mjs`; `docs/hle-gaps/4.1.md` 4.1.9). Control camapp 3 with `--hdmi on` runs on the task since 2026-12-03 (A-HDMIDDCW, `docs/hle-gaps/4.1.md` 4.1.22). Open: the touch task's loop in a display run (S-TPSEND), DISPLAY_CHANGE's synchronous stand-in, then the other stand-ins (phase 4) |
+| C04 K-native runs firmware task bodies on harness stacks, outside kernel scheduling | partly fixed (2026-12-02), the default on every body since 2026-12-23 (`docs/hle-gaps/4.1.md` 4.1.52; `OM_EMU_DISPLAY=auto`; `lab` keeps the runs): the DISPLAY task runs as a kernel task scheduled by the firmware's kernel, its queue posted and drained natively (K-DISPTASK, `src/lab/disptask.mjs`); the lab's one remaining command, the start's OPEN, is the firmware's synchronous send on the lab task (H-DISPSEND), and S-DISPQ keeps only the replies to queue 6; the start, S1, S2, playback and the menu (E143, E146, E147), 4.1.9's race, `--cpu3 native` (no S-DISPQ3) and the `--hdmi on` plug (the line time at cmd 45's end on the task) give the lab runs' frames (X, `test/test_disptask.mjs`; `docs/hle-gaps/4.1.md` 4.1.9). Control camapp 3 with `--hdmi on` runs on the task since 2026-12-03 (A-HDMIDDCW, `docs/hle-gaps/4.1.md` 4.1.22). DISPLAY_CHANGE runs as a kernel task on E143, E146 and E147 since 2026-12-24 (K-CHGTASK, 4.1.54). Open: the touch task's loop in a display run (S-TPSEND), then the other stand-ins (phase 4) |
 | C05 no standard reverse-engineering endpoint | open: an RSP endpoint only if someone needs gdb |
 | N1 `PlaySession.trim` cut the interrupt controller's log while the kernel still indexed it | fixed |

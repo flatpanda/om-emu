@@ -36,7 +36,7 @@ function mutant(root, name, edits) {
   const d = path.join(root, name);
   fs.mkdirSync(path.join(d, 'emu/out/checks'), { recursive: true });
   for (const x of ['bin', 'src', 'scenarios', 'test', 'refs', 'checks', 'host', 'web', 'package.json', 'golden.json']) fs.cpSync(path.join(J, x), path.join(d, 'emu', x), { recursive: true });
-  for (const x of ['unpacked', 'artifacts']) fs.symlinkSync(path.join(REPO, x), path.join(d, x));
+  for (const x of ['unpacked', 'artifacts', 'BLOBS.sha256']) fs.symlinkSync(path.join(REPO, x), path.join(d, x));
   for (const [file, oldText, newText] of edits) {
     const f = path.join(d, 'emu', file), t = fs.readFileSync(f, 'utf8');
     if (t.split(oldText).length !== 2) throw new Error(`mutant ${name}: ${file} does not hold the text once`);

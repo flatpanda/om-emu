@@ -16,7 +16,7 @@ import * as F from '../src/fw/olyfw.mjs';
 import { resExtent, resPrefix } from '../src/fw/resprefix.mjs';
 import { labFirmware, checkFirmware, WrongFirmware } from '../src/fw/labfw.mjs';
 import { MODEL_INFO as FW } from '../src/fw/model.mjs';
-import { MODELS } from '../src/fw/models.mjs';
+import { MODELS, tailPath } from '../src/fw/models.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const E143 = path.join(REPO, 'unpacked/E143');
@@ -123,6 +123,13 @@ export async function unpackTests({ all = false } = {}) {
         const want = fs.readFileSync(path.join(E143, name));
         if (want.length !== got.data.length || sha(want) !== sha(got.data)) bad.push(`${name}: ${got.data.length} bytes, sha ${sha(got.data).slice(0, 12)} != unpacked ${want.length} bytes ${sha(want).slice(0, 12)}`);
         if (b.flags === 0x0101) resBody = got.data;
+      }
+      // the main code block's tail, which provisioning keeps beside it (src/fw/models.mjs tailPath): the .BIN's 32 bytes after the block's body
+      const tail = path.basename(tailPath(FW)), main = blocks.find((b) => b.flags === 0x0100);
+      if (names.delete(tail)) {
+        checks++;
+        const kept = fs.readFileSync(path.join(E143, tail)), want = Buffer.from(await r.read(main.off + 32 + main.len, 32));
+        if (!kept.equals(want)) bad.push(`${tail}: ${kept.toString('hex')}, the .BIN's ${want.toString('hex')}`);
       }
       for (const n of names) bad.push(`${n}: in unpacked/E143 but not walked from ${bin}`);
     } finally { r.close(); }

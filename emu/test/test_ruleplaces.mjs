@@ -1,14 +1,15 @@
 // Functions and words the cross-build map placed wrongly on some body, now placed by a rule of src/fw/facts.mjs:
 //   - the kernel's mutex lock and unlock (E148's were another function's and the flag wait's);
 //   - the font attribute table's word (E148's was the word before it);
-//   - the menu's setting write and the GUI's paint question (E148's and E145's were other methods of the class).
+//   - the menu's setting write and the GUI's paint question (E148's and E145's were other methods of the class);
+//   - the setting write (E144's, E139's and E134's was the step to the next value).
 // Each rule on every body whose main block is unpacked, and the committed table (src/fw/ports.mjs), against the places
 // read without the rules: a byte scan of the expanded images for E143's instructions (X), those of the bodies named
 // above in the disassembly (D). The controls change E143's image in memory.
 //   node emu/test/test_ruleplaces.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { kernelMutex, fontAttrs, apiMethods } from '../src/fw/facts.mjs';
+import { kernelMutex, fontAttrs, apiMethods, settingSet } from '../src/fw/facts.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { PORTS } from '../src/fw/ports.mjs';
@@ -51,6 +52,13 @@ const PLACES = {
     E133: 0x50754CA7, E130: 0x50763D90, E129: 0x506EE533, E132: 0x506EF1ED, E118: 0x50715AFF, E122: 0x50705FBE,
     E120: 0x506C1F14,
   },
+  // the setting write
+  setting: {
+    E143: 0x503C49B4, E146: 0x503C51E7, E147: 0x503CF0FA, E144: 0x502AEE19, E148: 0x502AED56, E139: 0x502A968E,
+    E134: 0x502C4428, E137: 0x502A3F28, E142: 0x5028F870, E140: 0x5029F859, E125: 0x502B95EB, E145: 0x5028E27C,
+    E133: 0x5029BA56, E130: 0x502AC1E1, E129: 0x5027CE42, E132: 0x5027D20C, E118: 0x5028190A, E122: 0x50298D8C,
+    E120: 0x50277EB0,
+  },
 };
 // [the key of PLACES, E143's address, what it is, the rule: (image, at) -> address]
 const RULES = [
@@ -59,6 +67,7 @@ const RULES = [
   ['attrs', 0x62B3E3BC, "the font attribute table's word", fontAttrs],
   ['write', 0x50B4F28B, "the menu's setting write", (img) => apiMethods(img).write],
   ['draw', 0x50B3DCCA, "the GUI's paint question", (img) => apiMethods(img).draw],
+  ['setting', 0x503C49B4, "the setting write", (img, at) => settingSet(img, at(0x503C49AB))],
 ];
 
 export function rulePlaceTests() {
@@ -102,6 +111,7 @@ function controls(ok, img) {
   const { write, draw } = PLACES, WRITE_ID = write.E143 + 0x1C + 2, DRAW_ID = draw.E143 + 0x11 + 2;
   ok(changed([[WRITE_ID, 0x35]], (m) => apiMethods(m).write) === undefined, 'a method that sends the id 0x10235 (E148 0x508cf4b8) is not the write');
   ok(/2 methods send/.test(changed([[DRAW_ID, 0x02], [DRAW_ID + 1, 0x02]], apiMethods)), 'two methods that send 0x10202 are refused');
+  ok(settingSet(img, 0x503C49B4) === undefined && settingSet(img, 0x503C49AB - 9) === undefined, 'a wrapper before or after the getter is not taken for it');
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

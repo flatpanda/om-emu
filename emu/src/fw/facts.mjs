@@ -16,7 +16,7 @@ import {
   UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, POWER_OFF_E143, POWER_LATER_E143, POWER_SLEEP_E143,
   TOUCH_INIT_E143, TOUCH_TASK_E143, TOUCH_TASK_ID_E143, OLYTAST_E143, OLYEVWT_E143, TP_FLAG_E143,
   WUP_TSK_E143, OLYTAWU_E143, TSND_DTQ_E143, DB_INIT_E143, FLASH_SAVE_E143, DB_SAVE_RETURN_E143,
-  DIAL_INIT_E143, DIAL_TABLE_PTR_E143, TOUCH_E143, TOUCH_WALK, TP_OPEN_E143, TP_MASK_E143, TP_MASK_WORD_E143,
+  SETTING_GET_E143, SETTING_SET_E143, DIAL_INIT_E143, DIAL_TABLE_PTR_E143, TOUCH_E143, TOUCH_WALK, TP_OPEN_E143, TP_MASK_E143, TP_MASK_WORD_E143,
   LENS_COMMAND_QUEUE_E143, LENS_DRIVER_E143, LENS_APERTURE_E143, LENS_FOCAL_NOW_E143, LENS_RECORD_E143,
   FACE_COLOUR_SET_E143, SHOOTING_E143,
   SHOTS_QUERY_E143, AD_E143, SECTION_SWITCH, STORAGE_LIB, MEDIA_STATUS_E143, MOUNT_STATE_E143, REC_FILE_E143,
@@ -1928,6 +1928,18 @@ function taskRunningTo(img, kcb, sites, span, rule, what) {
 const UI_IN_SPAN = 0x80;
 function uiInTask(img, kcb, flag) {
   return taskRunningTo(img, kcb, halfLoads(img, flag, true), UI_IN_SPAN, 'uiInTask', `a load of the flag word ${h8(flag)}`);
+}
+
+// The setting write (fact 'setting_set', and through bin/port.mjs the place of E143's 0x503c49b4, src/lab/menu.mjs
+// SETTING_SET), read at the port's place of the getter 0x503c49ab: the settings API is a row of wrappers, `exthu d0; call;
+// ret [],4` of 9 bytes each, and the write is the one after the getter. The two differ in what they save: the getter's
+// call names [d2,d3,a2,a3] and 20 bytes, the write's [d2,d3,a2] and 16 (E143 0x503c49ac, 0x503c49b5), on all 19 bodies (D).
+// On E144, E139 and E134 the map placed the write 18 bytes before the getter, on the wrapper that steps a setting to its
+// next value whatever d1 holds (X: E144 0x502aedfe with 32 and 60 makes setting 32 180, then 300; 0x502aee19 makes it 60).
+// Returns the write (disassembly notation), or undefined where the getter's place does not hold the two.
+const SETTING_WRAPPERS = [0x1c, 0xcd, null, null, 0xf0, 0x14, 0xdf, 0x00, 0x04, 0x1c, 0xcd, null, null, 0xe0, 0x10, 0xdf, 0x00, 0x04];
+export function settingSet(img, getter) {
+  return bytesAt(img, getter - 0x50000000, SETTING_WRAPPERS) ? getter + 9 : undefined;
 }
 
 // UI_IN's forward sites (fact 'ui_in.forward', src/lab/play.mjs obs-uiin-fwd), read at the port's places of E143's
@@ -10309,6 +10321,8 @@ export function readPlacedFacts({ img, at }) {
     facts.app = { module9_readers: readers, module9_switch: switchReaders(img, readers), ...(outline !== undefined && { module9_outline: outline }),
       ...(pair !== undefined && { module9_pair: pair }) };
   }
+  const settingGet = at(SETTING_GET_E143), write = settingGet !== null ? settingSet(img, settingGet) : undefined;
+  if (write !== undefined) facts.setting_set = write;
   const setConnect = at(SET_CONNECT_E143);
   if (setConnect !== null) facts.connect_state = { at: connectStateAt(img, setConnect) };
   const touchSet = [GUI_TOUCH_SET_E143, GUI_SCREEN_RECORD_E143].map(at);
@@ -10644,10 +10658,12 @@ export function rulePlaces(facts) {
 // (crtClockRead, 'call-target'); the frame display mode set at the one the TAKE request's clamp calls (frameModeSet,
 // 'take-clamp'); the AF upload at the frame plane's mode-3 upload, unplaced where the plane has none (framePlane,
 // 'plane-mode'); the function the audio level's request posts to CPU 2 at that post's load (levelFunc, 'post-load');
-// the dial init at the dial-table store's select where dialStore reads it (dialStore, 'dial-store').
+// the dial init at the dial-table store's select where dialStore reads it (dialStore, 'dial-store'); the setting write
+// at the wrapper after the getter's (settingSet, 'after-getter').
 export function placedRulePlaces(facts, e143, place) {
   const out = new Map();
   if (facts.store?.db_save !== undefined) out.set(DB_SAVE_RETURN_E143, { to: facts.store.db_save, how: 'db-save' });
+  if (facts.setting_set !== undefined) out.set(SETTING_SET_E143, { to: facts.setting_set, how: 'after-getter' });
   if (facts.rtos?.init_task !== undefined) out.set(INIT_TASK_E143, { to: facts.rtos.init_task, how: 'task-table' });
   if (facts.rtos?.ta_wu !== undefined) out.set(OLYTAWU_E143, { to: facts.rtos.ta_wu, how: 'wup-opening' });
   if (facts.dispq?.loop !== undefined) out.set(DISPLAY_LOOP_E143, { to: facts.dispq.loop, how: 'queue-receive' });

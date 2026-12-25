@@ -1738,7 +1738,7 @@ export class RecFile {
   // type: the shot's file type; RAW: one frame, the .ORF (rec_raw_exec); RAW + JPEG: two, the JPEG's, then the .ORF's,
   // each its own packet to REC_FILE (docs/hle-gaps/4.8.md 4.8.36). For the .ORF S-JPEGENC writes the lab's stream as
   // the preview and its reduction as the thumbnail at rec_ImgPro_Orf_Result's entry, which then runs natively; the
-  // strip is the firmware's uncompressed copy of the frame, as S-CIC reaches the output limit
+  // strip is S-CIC's coded frame, or the firmware's uncompressed copy of it where that is longer than the limit
   // frames: a bracketed shot's count (frames()): the loop makes each frame from the one exposure, with its own file
   // (each RAW + JPEG frame a JPEG, then an .ORF; each Dual Independent frame both slots' images, SlotNo 0 then 1:
   // 0x5053dfd2 puts the first slot's settings back at each frame's start), and REC_FILE replies once, for the last
@@ -1905,7 +1905,7 @@ export class RecFile {
     if (unit12 && unit12.runs > u12runs0) this.ran.add('S-IMGPRO12');
     if (this.ran.has('S-IMGPRO11') || this.ran.has('S-IMGPRO12')) this.ran.add('A-IMGPRO11-1');
     if (native && pipe.still_n > still0) this.ran.add('S-PIPESTILL');
-    if (cic && cic.runs > cic0) for (const n of ['S-CIC', 'A-CIC-1']) this.ran.add(n);
+    if (cic && cic.runs > cic0) for (const n of ['S-CIC', 'A-CIC-1', 'A-CIC-2']) this.ran.add(n);
     const y = run.reply, fills = (imgpro?.log ?? []).filter((f) => f.n > runs0);
     // S-JPEGENC's steps
     const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0, still: pipe.still_n - still0, unit12: unit12.runs - u12runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
@@ -1925,14 +1925,15 @@ export class RecFile {
     return { header: y.header, size: y.size, ...(two && { size2: y.size2 }) };
   }
   // image_native's end for RAW and RAW + JPEG: each frame encoded in its order in REC_IMAGE's task, one codec run an
-  // .ORF on the shot's Bayer buffer into its strip, answered with the limit, and REC_FILE's one reply (Free, the last
-  // frame's) for the .ORF: its header area up to the strip and the strip's bytes. Returns {header, size} of the .ORF
+  // .ORF on the shot's Bayer buffer into its strip, and REC_FILE's one reply (Free, the last frame's) for the .ORF: its
+  // header area up to the strip and the strip's bytes, the coded length, or the limit where the codec reached it (the
+  // uncompressed frame). Returns {header, size} of the .ORF
   image_orf(record, run, kinds, stream, set, codec) {
     const n = kinds.length, y = run.reply, J = this.R.jpeg, I = this.image, last = run.encodes.at(-1), who = 'S-RECREQ';
     const orfs = run.encodes.filter((e) => e.kind === 'orf');
     record.codec = codec;
     for (const e of run.encodes) if (e.kind !== 'orf') { e.kind = 'jpeg'; e.header = J.header; }
-    orfs.forEach((e, i) => { const c = codec[i]; if (c) { e.header = c.dst - e.addr; e.size = e.header + c.limit; } });
+    orfs.forEach((e, i) => { const c = codec[i]; if (c) { e.header = c.dst - e.addr; e.size = e.header + (c.length ?? c.limit); } });
     if (run.encodes.map((e) => e.kind).join() !== kinds.join() || run.encodes.some((e) => e.task !== I.task.id) || run.results.length !== n || run.set !== n || (set && (run.set_status.length !== n || run.set_status.some((v) => v !== 0)))
       || run.run !== n || run.released !== n || codec.length !== orfs.length || y.status !== 0 || y.addr !== last.addr || y.header !== last.header || y.size !== last.size || record.alive !== 0) {
       throw new RecError(`${who}: REC_IMAGE made the images ${JSON.stringify(run.encodes)} (want ${kinds.join(', ')}; S-JPEGENC's steps ${JSON.stringify(record.steps)}), the RAW codec's runs ${JSON.stringify(codec)}, REC_FILE's reply ${JSON.stringify(y)}, pAlive ${record.alive}`);
@@ -2088,7 +2089,7 @@ export class RecFile {
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
 export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-RECSOUND', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
   'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC',
-  'H-CICINIT', 'S-CIC', 'A-CIC-1', 'S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT'];
+  'H-CICINIT', 'S-CIC', 'A-CIC-1', 'A-CIC-2', 'S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the
 // card still holds (a power cycle)
 export function recStandIns(rec, before = new Set()) {

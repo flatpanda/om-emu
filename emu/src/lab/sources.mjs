@@ -20,7 +20,7 @@
 //   Once the session has taken a RAW picture (S-CIC listed) an .ORF is said beside a .JPG, each by its file type: the
 //   list holds what ran, not which picture is meant, and an .ORF's own embedded JPEGs list S-JPEGENC too. An .ORF is
 //   the firmware's header, the lab's JPEG only as its preview and thumbnail, and S-RAWFRAME's pattern as the image
-//   data, uncompressed (src/lab/rec.mjs image_native; docs/hle-gaps/4.8.md 4.8.36).
+//   data, coded as the camera's RAW codec does (src/lab/rec.mjs image_native; docs/hle-gaps/4.8.md 4.8.36, 4.3.md 4.3.91).
 //   Where the body makes no .ORF a RAW + JPEG picture's JPEG is recorded alone (S-NOORF), which a sentence after
 //   the picture's says from then on.
 //   Before the session's first picture there is nothing to say.
@@ -35,7 +35,7 @@ const SCENE_OFF = 'S-SCENE\'s live view has not been on in this session: it hold
 const PIXELS = 'S-SCENE\'s frame at the capture with each 8 x 8 block its mean (black without the live view), not the camera\'s development';
 const ELSEWHERE = 'A file put on the card from elsewhere is what it was.';
 const header = (exif) => `A picture taken in this session is the firmware's own file header (${exif}) followed by the lab's JPEG (S-JPEGENC): ${PIXELS}. ${ELSEWHERE}`;
-const rawHeader = (exif) => `An .ORF taken in this session is the firmware's own file header (${exif}) followed by S-RAWFRAME's pattern, not a sensor image, uncompressed (S-CIC); the lab's JPEG (S-JPEGENC) is only its preview and thumbnail. A .JPG taken in this session is the firmware's own file header (its Exif filled the same way) followed by the lab's JPEG: ${PIXELS}. ${ELSEWHERE}`;
+const rawHeader = (exif) => `An .ORF taken in this session is the firmware's own file header (${exif}) followed by S-RAWFRAME's pattern, not a sensor image, compressed by the lab's coder (S-CIC); the lab's JPEG (S-JPEGENC) is only its preview and thumbnail. A .JPG taken in this session is the firmware's own file header (its Exif filled the same way) followed by the lab's JPEG: ${PIXELS}. ${ELSEWHERE}`;
 const EXIF = {
   take: 'its Exif from the shot\'s record as the firmware\'s own TAKE_MAIN filled it',
   fills: 'its Exif from the shot\'s record, filled by TAKE\'s own code run by the lab: H-TAKEFILLS',

@@ -260,7 +260,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // (its maps' consumer is the pipeline block, which checks what it is given against the unit's last run: S-SATMAP)
   if (imgpipe && imgsat) imgpipe.sat = imgsat;
   // the RAW codec at 0x9be80000, on a board that gives it (src/dev/cic.mjs; passive until the firmware writes it)
-  const cic = boardKnows('cic') ? new Cic(m, lclock, intc, BOARD.cic) : null;
+  const cic = boardKnows('cic') ? new Cic(m, lclock, intc, bus, BOARD.cic) : null;
   // the NAND flash controller at 0x98d01000, on a board that gives it (src/dev/nand.mjs; mapped once the lab connects
   // the chip's content); its commands end at the scheduler's events, so it is no source of the lab clock
   const nand = boardKnows('nand') ? new NandController(m, lclock, intc, bus, sched, BOARD.nand) : null;

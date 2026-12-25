@@ -1,9 +1,11 @@
 // RAW and RAW + JPEG on the card (src/lab/rec.mjs image_native's type, src/dev/cic.mjs S-CIC, src/dev/imgpro.mjs's
 // linear copy; docs/hle-gaps/4.8.md 4.8.36):
-//   cicUnits    (firmware-free) S-CIC's register file: an encoder's start as the driver writes it ends after RUN_NS
-//               with status bit 3 alone, no byte written, IRQ 280 high under the enable; the status is write 1 to
-//               clear; refused: a second start in a run, a start with a parameter missing, the decoder, an unknown
-//               offset, a halfword and a debugger write
+//   cicUnits    (firmware-free) S-CIC's register file on a small frame: an encoder's start as the driver writes it ends
+//               after RUN_NS with status bit 2, the length and the strip in memory, IRQ 280 high under the enable; the
+//               status is write 1 to clear; with a limit below the length bit 3 alone and no byte written; the decoder
+//               gives the frame back and leaves the columns behind it. Refused: a second start in a run, a start with a
+//               parameter missing or changed, 14 bits, sizes that disagree, memory that is not there, a strip cut
+//               short, an unknown offset, a halfword and a debugger write
 //   orfForm     (E143, E146, E147, the image alone) rec_ImgPro_Orf_Result's destination records as orfResult
 //               (src/lab/rec.mjs) reads them, against this file's values for each body, and that they are Jpeg_Result's
 //               (jpegResultTail). Controls: the base's add made another instruction, and a second one before the
@@ -11,18 +13,19 @@
 //   rawSession  (the same bodies) MODE_QUALITY and MODE_RAW set as a group to RAW, then to HQ + RAW, a picture each. The
 //               files read back from the card (refs/volume.mjs) by this file's own TIFF reader: P1010001.ORF alone, then
 //               P1010002.JPG and P1010002.ORF. An .ORF has the firmware's header (IIRO, Make, the body's Model), its
-//               strip where StripOffsets and StripByteCounts say, up to the file's end, holding S-RAWFRAME's frame byte
-//               for byte (the border the firmware fills, rec_raw_fill_garbage_area, is 0 in the frame too), and the
-//               uncompressed form's tags (rec_raw_cic_error's); the embedded preview decodes. The JPEGs decode. After
-//               the RAW picture alone S-JPEGENC (the .ORF's preview) is listed and the picture's sentence says the .ORF
-//               Controls: a frame shifted by one byte does not compare equal; the setting back to HQ alone gives one
-//               .JPG and no codec run
+//               strip where StripOffsets and StripByteCounts say, up to the file's end, 5220 x 3912, decoding to
+//               S-RAWFRAME's frame, and the compressed form's tags (0x0620 = 3, the 14 parameters); the embedded
+//               preview decodes. The JPEGs decode. After the RAW picture alone S-JPEGENC (the .ORF's preview) is listed
+//               and the picture's sentence says the .ORF. Then a RAW picture with the codec's limit made too small: the
+//               firmware's own uncompressed file, 5360 x 3912, 0x0620 = 2, the frame byte for byte. Controls: the strip
+//               read one byte early does not decode; the setting back to HQ alone gives one .JPG and no codec run
 //   rawPlay     (the same bodies, control camapp 3) a RAW picture, then PLAY: the play module's one decode takes the
 //               .ORF's preview, the bytes the maker note names, and the GUI shows the picture (ID_ST_DISP_SIMPLE).
 //               Control: the file's bytes from its start are not what it decodes
 //   node emu/test/test_raw.mjs [--units] [--form] [--session] [--play]
 import { createMachine } from '../src/machine.mjs';
 import { RUN_NS } from '../src/dev/cic.mjs';
+import { PARAMS, decode, encode, packRow } from '../src/dev/ciccodec.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
@@ -36,26 +39,43 @@ const tester = () => { const bad = []; let checks = 0; return { bad, ok: (c, wha
 export function cicUnits() {
   const t = tester(), { ok } = t;
   const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }), { cic: u, intc, clock } = m.devices, irq = () => intc.line[280] === 1;
-  m.stderr = () => {};
+  const lines = [], eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  m.stderr = (l) => { lines.push(l); };
   ok(u !== undefined && u.cfg.base === 0x9BE80000 && u.cfg.irq === 280 && !u.touched, 'the machine builds the unit on the E143 board with IRQ 280, untouched');
   const wr = (o, v, w = 4) => u.write(o, v, w, false), rd = (o) => u.read(o, 4, false);
   const refused = (f) => { try { f(); return false; } catch (e) { return e === BUS; } };
-  const params = () => { for (const o of [0x84, 0x88, 0x8c, 0x90, 0x94, 0xc0, 0xc4, 0xc8, 0xcc, 0xd0, 0xd4, 0xd8, 0xdc, 0xe0, 0x100, 0x104, 0x108]) wr(o, 0); wr(0x84, 0xb800000); wr(0x8c, 0xabcb9e0); wr(0x94, 0xfff60); };
-  const go = () => { wr(0x48, 16); wr(0x48, 1); };
+  // a frame of 40 x 6 in a buffer of 60 columns, as the driver writes it (+0x090 0, 20 columns a unit of 32 bytes)
+  const W = 40, H = 6, PITCH = 96, SRC = 0xb8000000, DST = 0xb8100000, BACK = 0xb8200000, bus = m.devices.bus;
+  const px = Uint16Array.from({ length: W * H }, (_, i) => (i * 37 + (i % 7) * 300) & 0xFFF), raw = new Uint8Array(PITCH * H).fill(0xEE);
+  for (let y = 0; y < H; y++) packRow(px, y * W, raw, y * PITCH, W);
+  bus.write(SRC, raw);
+  const strip = encode(px, { width: W, height: H, depth: 12 }, PARAMS), LIM = Math.ceil(strip.length / 32) * 32, mem = (a, n) => { const b = new Uint8Array(n); bus.read(a, b); return b; };
+  const WORDS = { 0x84: SRC / 16, 0x88: 2 << 16 | 3, 0x8c: DST / 16, 0x90: 0, 0x94: LIM / 32, 0xc0: 0, 0xc4: 7, 0xc8: 0, 0xcc: 5, 0xd0: 0x502, 0xd4: 0x304, 0xd8: 0x40302, 0xdc: 0xf07, 0xe0: 12, 0x100: 5, 0x104: H << 16 | W, 0x108: H };
+  const params = (w = {}) => { for (const [o, v] of Object.entries({ ...WORDS, ...w })) wr(+o, v); };
+  const go = () => { wr(0x48, 16); wr(0x48, 1); }, end = () => clock.advance(u.pending.t_ns + RUN_NS, false);
   wr(0x8, 508);
   ok(refused(go) && u.runs === 0, 'a start with no parameter written is refused');
   params(); go();
   ok(u.runs === 1 && rd(4) === 0 && !irq() && refused(go), 'a start runs, no status yet; a second in the run is refused');
-  const t0 = u.pending.t_ns;
-  clock.advance(t0 + RUN_NS - 1, false);
-  ok(rd(4) === 0, 'still running 1 ns before RUN_NS');
-  clock.advance(t0 + RUN_NS, false);
-  ok(rd(4) === 8 && irq() && u.log[0].src === 0xb8000000 && u.log[0].limit === 33549312, `the end: the limit's bit alone and IRQ 280 (${rd(4)}, ${JSON.stringify(u.log)})`);
-  ok(rd(0x140) === 0, 'no length: nothing was coded');
+  clock.advance(u.pending.t_ns + RUN_NS - 1, false);
+  ok(rd(4) === 0 && eq(mem(DST, 64), new Uint8Array(64)), 'still running 1 ns before RUN_NS, no byte written');
+  end();
+  ok(rd(4) === 4 && irq() && rd(0x140) === strip.length && u.log[0].src === SRC && u.log[0].length === strip.length, `the end: its bit alone, IRQ 280 and the length (${rd(4)}, ${rd(0x140)}, ${JSON.stringify(u.log)})`);
+  ok(eq(mem(DST, strip.length + 1), Uint8Array.from([...strip, 0])) && rd(0x16c) === 0, 'the strip is in memory, no byte behind it; +0x16c reads 0');
   wr(4, 2047);
   ok(rd(4) === 0 && !irq(), 'the status written back clears it');
-  params(); wr(0xc0, 1);
-  ok(refused(go) && u.runs === 1, 'the decoder is refused');
+  params({ 0x8c: BACK / 16, 0x94: LIM / 32 - 1 }); go(); end();
+  ok(rd(4) === 8 && irq() && u.log[1].length === null && eq(mem(BACK, LIM), new Uint8Array(LIM)), `a limit below the length: bit 3 alone, no byte written (${rd(4)})`);
+  wr(4, 2047);
+  const dec = { 0xc0: 1, 0xe4: strip.length, 0x84: BACK / 16 };
+  bus.write(BACK, new Uint8Array(PITCH * H).fill(0xEE));
+  params({ ...dec }); go(); end();
+  ok(rd(4) === 4 && u.log[2].op === 'decode' && eq(mem(BACK, PITCH * H), raw), 'the decoder: the end, the frame, and the columns behind it as they were');
+  wr(4, 2047);
+  const no = { 'a parameter changed': { 0xd0: 0x501 }, '14 bits': { 0xc4: 10, 0x100: 6 }, 'another row count': { 0x108: H + 1 }, 'another width': { 0x104: H << 16 | W - 20 }, 'no memory': { 0x84: 0 },
+    'a strip cut short': { ...dec, 0xe4: strip.length - 1 }, 'a strip that is none': { ...dec, 0x8c: SRC / 16 }, 'a mode of 2': { 0xc0: 2 } };
+  for (const [what, w] of Object.entries(no)) { params(w); ok(refused(go) && u.runs === 3 && u.pending === null, `${what} is refused`); }
+  ok(lines.some((l) => /Equation 1 \(known is 2\)/.test(l)) && lines.some((l) => /it runs out after/.test(l)) && lines.some((l) => /its header's byte/.test(l)), `the refusals say why: ${lines.join(' | ')}`);
   ok(refused(() => wr(0x20, 0)) && refused(() => rd(0x144)) && refused(() => wr(0x84, 0, 2)) && refused(() => u.write(0x84, 0, 4, true)), 'an unknown offset, a halfword and a debugger write are refused');
   return t;
 }
@@ -125,7 +145,7 @@ export async function rawSession() {
     idle(1500);
     const Q = 10, frame = pattern(geometry(lab.sim));
     // an .ORF's checks; its bytes
-    const orf = (name) => {
+    const orf = (name, coded = true) => {
       const b = file(name);
       if (!b) { ok(false, `${name} is not on the card`); return null; }
       const i0 = ifd(b, new DataView(b.buffer, b.byteOffset).getUint32(4, true)), ex = i0[0x8769] ? ifd(b, i0[0x8769].v) : {}, mn = ex[0x927c];
@@ -133,10 +153,17 @@ export async function rawSession() {
       ok(String.fromCharCode(...b.subarray(0, 4)) === 'IIRO' && str(b, i0[0x10f]) === 'OM Digital Solutions' && str(b, i0[0x110]) === MODELS[MODEL] && mn && str(b, { at: mn.at, n: 10 }) === 'OM SYSTEM',
         `${name}: the firmware's header (${String.fromCharCode(...b.subarray(0, 4))}, ${str(b, i0[0x10f])}, ${str(b, i0[0x110])}, the maker note ${mn && str(b, { at: mn.at, n: 10 })})`);
       const at = i0[0x111]?.v, n = i0[0x117]?.v, strip = b.subarray(at, at + n), same = (x) => Buffer.compare(Buffer.from(x.buffer, x.byteOffset, x.length), Buffer.from(frame.buffer, frame.byteOffset, frame.length)) === 0;
-      ok(n === 33549312 && n === frame.length && at + n === b.length, `${name}: one strip of ${n} bytes at ${at} to the file's end ${b.length} (the frame's ${frame.length})`);
-      ok(i0[0x100]?.v === 5360 && i0[0x101]?.v === 3912 && i0[0x103]?.v === 1, `${name}: the uncompressed form's tags: ${i0[0x100]?.v} x ${i0[0x101]?.v}, Compression ${i0[0x103]?.v}`);
-      ok(same(strip), `${name}: the strip is S-RAWFRAME's frame byte for byte`);
-      ok(!same(b.subarray(at - 1, at - 1 + n)), `${name}: (control) the file's bytes one before the strip are not the frame`);
+      const run = cic.log.at(-1), ip0 = ifd(b, mn.at + 16, mn.at)[0x2040], ip = ip0 ? ifd(b, mn.at + ip0.v, mn.at) : {}, coding = [0x640, 0x641, 0x642, 0x643, 0x644, 0x645, 0x646, 0x647, 0x648, 0x649, 0x650, 0x651, 0x652, 0x653].map((k) => ip[k]?.v);
+      ok(at + n === b.length && n === (coded ? run.length : frame.length), `${name}: one strip of ${n} bytes at ${at} to the file's end ${b.length} (the codec's ${JSON.stringify(run)})`);
+      ok(i0[0x100]?.v === (coded ? 5220 : 5360) && i0[0x101]?.v === 3912 && i0[0x103]?.v === 1 && ip[0x620]?.v === (coded ? 3 : 2), `${name}: the ${coded ? '' : 'un'}compressed form's tags: ${i0[0x100]?.v} x ${i0[0x101]?.v}, Compression ${i0[0x103]?.v}, 0x0620 ${ip[0x620]?.v}`);
+      if (coded) {
+        const F = { width: 5220, height: 3912, depth: 12 }, back = new Uint8Array(frame.length), G = geometry(lab.sim);
+        const px = (x) => { try { return decode(x, F, PARAMS); } catch (e) { return e.message; } }, got = px(strip);
+        if (typeof got !== 'string') for (let y = 0; y < F.height; y++) packRow(got, y * F.width, back, y * (G.stride / 10 * 16), F.width);
+        ok(typeof got !== 'string' && same(back), `${name}: the strip decodes to S-RAWFRAME's frame: ${typeof got === 'string' ? got : ''}`);
+        ok(typeof px(b.subarray(at - 1, at - 1 + n)) === 'string', `${name}: (control) the file's bytes one before the strip are no stream`);
+        ok(coding.join() === Object.values(PARAMS).join() && ip[0x654]?.v === 0, `${name}: the coding's tags ${coding}, 0x0654 ${ip[0x654]?.v} (A-CIC-2)`);
+      } else ok(same(strip), `${name}: the strip is S-RAWFRAME's frame byte for byte`);
       // the embedded pictures: the maker note's CameraSettings (0x2020) preview, its offsets from the maker note's
       // start
       const m = ifd(b, mn.at + 16, mn.at), cs = m[0x2020] ? ifd(b, mn.at + m[0x2020].v, mn.at) : {}, pv = cs[0x101]?.v, pl2 = cs[0x102]?.v;
@@ -145,7 +172,7 @@ export async function rawSession() {
       ok(cs[0x100]?.v === 1 && px?.width > 0 && mn.at + pv + pl2 <= at, `${name}: the preview the maker note names (${pl2} bytes at ${mn.at + pv}) decodes: ${px?.width ? `${px.width} x ${px.height}` : px}`);
       return b;
     };
-    const used = () => pl.stand_ins_in_use(), RAWS = ['S-CIC', 'A-CIC-1', 'H-CICINIT', 'S-JPEGENC'];
+    const used = () => pl.stand_ins_in_use(), RAWS = ['S-CIC', 'A-CIC-1', 'A-CIC-2', 'H-CICINIT', 'S-JPEGENC'];
     ok(RAWS.every((n) => !used().includes(n)), 'no RAW stand-in is in use before a RAW picture');
     s.set_group(Q, [4, 1]); idle(300); shoot();
     ok(names() === 'P1010001.ORF', `RAW: the card holds ${names()}`);
@@ -164,6 +191,12 @@ export async function rawSession() {
       try { px = decodeJpeg(file(n)); } catch (e) { px = String(e?.message ?? e); }
       ok(px?.width > 0, `${n} decodes: ${px?.width ? `${px.width} x ${px.height}` : px}`);
     }
+    // the codec's limit made too small: the firmware's uncompressed way (rec_raw_cic_error)
+    const code = cic.code;
+    cic.code = function (run) { return code.call(this, { ...run, limit: 1 << 20 }); };
+    s.set_group(Q, [4, 1]); idle(300); shoot();
+    ok(cic.runs === 3 && cic.log.at(-1).length === null, `the third codec run reached its limit: ${JSON.stringify(cic.log.at(-1))}`);
+    orf('P1010004.ORF', false);
     const v = vol().check?.();
     ok(!v || v.length === 0 || v.ok !== false, `the volume checks: ${JSON.stringify(v)?.slice(0, 200)}`);
     if (process.env.RAW_DUMP) console.log('volume', JSON.stringify(v)?.slice(0, 300));

@@ -959,7 +959,7 @@ if (take("Focus BKT's series to its second frame")) {
 }
 // Focus Stacking (test_focusbkt.mjs focusStackSession, docs/hle-gaps/4.4.md 4.4.15): eight pictures at the plan's eight
 // focus positions, then the stop by name at the merge's record request; and S-LENSMCU's focus group, no firmware
-if (take('Focus Stacking to its merge')) {
+if (take("Focus Stacking to its merge")) {
   const { focusStackSession, focusLensUnit } = await import('../test/test_focusbkt.mjs');
   const u = focusLensUnit(), fs = await focusStackSession();
   console.log(`Focus Stacking to its merge: ${fs.checks - fs.bad.length}/${fs.checks}; the lens's focus group ${u.checks - u.bad.length}/${u.checks}`);

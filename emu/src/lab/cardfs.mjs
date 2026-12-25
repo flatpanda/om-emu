@@ -175,6 +175,7 @@ class Writer {
       }
       const e = this._find(dir, parts.at(-1));
       if (!e || e.dir) return null;
+      if (e.size && (e.cluster < 2 || e.cluster > this.clusters + 1)) throw new CardFsError(`${path}: its first cluster ${e.cluster} is outside 2..${this.clusters + 1}`);
       return { size: e.size, bytes: e.size ? this.sec.get(this.sectorOf(e.cluster)).slice(0, Math.min(e.size, SECTOR)) : new Uint8Array(0) };
     } finally { this.sec.drop(); }
   }
@@ -292,8 +293,9 @@ class FatWriter extends Writer {
     });
   }
   _data(e) {
-    const out = new Uint8Array(e.size), clusters = e.size ? this.chain(e.cluster) : [];
+    const clusters = e.size ? this.chain(e.cluster) : [];
     if (clusters.length * this.per < e.size) throw new CardFsError(`FAT: ${clusters.length} clusters do not hold ${e.size} bytes`);
+    const out = new Uint8Array(e.size);
     for (let o = 0; o < e.size; o += SECTOR) {
       const s = this.sec.get(this.sectorOf(clusters[Math.floor(o / this.per)]) + (o / SECTOR) % this.spc);
       out.set(s.subarray(0, Math.min(SECTOR, e.size - o)), o);
@@ -475,6 +477,7 @@ class ExfatWriter extends Writer {
     return out;
   }
   _read(clusters, size) {
+    if (clusters.length * this.per < size) throw new CardFsError(`exFAT: ${clusters.length} clusters do not hold ${size} bytes`);
     const out = new Uint8Array(size);
     for (let i = 0; i * SECTOR < size; i++) {
       const s = this.sec.get(this.sectorOf(clusters[Math.floor(i / this.spc)]) + i % this.spc);
@@ -514,7 +517,8 @@ class ExfatWriter extends Writer {
   _data(e) { return this._read(this._open(e).clusters, e.size); }
   _root() { return { clusters: this.chain(this.rootCluster), contiguous: false, set: null }; }
   _open(e) {
-    const n = Math.ceil(e.size / this.per);
+    const n = Math.ceil(e.size / this.per);       // (e.size is the entry's 64 bits: no list as long as a damaged one)
+    if (n > this.clusters) throw new CardFsError(`exFAT: ${e.name} has ${e.size} bytes, more than the volume's ${this.clusters} clusters`);
     const clusters = e.contiguous ? Array.from({ length: n }, (_, i) => e.cluster + i) : this.chain(e.cluster).slice(0, n);
     if (clusters.length < n || clusters.some((c) => c < 2 || c > this.clusters + 1)) throw new CardFsError(`exFAT: ${e.name}'s clusters do not hold its ${e.size} bytes`);
     return { clusters, contiguous: e.contiguous, set: e.set };

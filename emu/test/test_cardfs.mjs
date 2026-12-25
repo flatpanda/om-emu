@@ -10,7 +10,7 @@
 //                   empty file; refused: a name FAT32's 8.3 or exFAT's rules do not take (on FAT32 one that only Unicode's
 //                   upper-casing makes 8.3, by put and rm, and not found by the reader), a path through a file, a
 //                   missing file, a directory, a blank card, a FAT16 volume and a full card (the volume unchanged:
-//                   each operation is all or nothing); a card's sector store written directly (zero sectors not
+//                   each operation is all or nothing), a damaged size or first cluster of an entry; a card's sector store written directly (zero sectors not
 //                   kept, the card marked dirty so a closing session saves it) and the session hook (withCardFiles:
 //                   once, at the first open; a blank card refused). Negative controls: on the written volume a cleared
 //                   FAT entry, a cross-linked chain, a lost cluster, FSInfo's free count off by one, a FAT copy
@@ -199,6 +199,39 @@ function exfatUnits(ok) {
   ok(throwsLike(() => new ExfatVolume(z.read, z.start).list(), /set checksum/), 'a changed byte in a written set: its set checksum refused by the reader');
 }
 
+// A damaged entry: a size no volume holds (64 bits on exFAT, contiguous or chained; 4 GiB - 1 on FAT32) and a first
+// cluster outside the volume are refused by name in get and head, before any memory is asked for by them
+function damageUnits(ok) {
+  const put64 = (d, o, v) => { for (let k = 0; k < 8; k++) d[o + k] = Math.floor(v / 2 ** (8 * k)) % 256; };
+  const refused = (fn) => { try { fn(); return 'nothing'; } catch (e) { return `${e.constructor.name}: ${e.message}`; } }, named = (l) => l.every((m) => /^CardFsError: /.test(m));
+  const x = buildExfat(), w = openCardFs(diskDevice(x));
+  w.put('LOOKS.BIN', bytes(700));
+  let at = -1;
+  for (let o = x.cl(4); o < x.cl(5) && at < 0; o += 32) if (x.disk[o] === 0x85 && x.disk[o + 64] === 0xc1 && x.disk[o + 66] === 0x4c) at = o + 32;
+  const kept = x.disk.slice(), got = [];
+  for (const contiguous of [true, false]) {
+    x.disk.set(kept);
+    if (contiguous) x.disk[at + 1] |= 2;
+    put64(x.disk, at + 24, 2 ** 60);
+    got.push(refused(() => openCardFs(diskDevice(x)).get('LOOKS.BIN')));
+  }
+  x.disk.set(kept); x.disk[at + 23] = 0x7f;
+  got.push(refused(() => openCardFs(diskDevice(x)).get('LOOKS.BIN')), refused(() => openCardFs(diskDevice(x)).head('LOOKS.BIN')));
+  // the up-case table's own size
+  x.disk.set(kept);
+  for (let o = x.cl(4); o < x.cl(5); o += 32) if (x.disk[o] === 0x82) put64(x.disk, o + 24, 2 ** 60);
+  got.push(refused(() => openCardFs(diskDevice(x))));
+  ok(at > 0 && named(got), `exFAT, a size of 2^60 contiguous and chained, a first cluster outside, the up-case table's size: ${JSON.stringify(got)}`);
+  const f = buildFat32(), fw = openCardFs(diskDevice(f)), fat = [];
+  fw.put('LOOKS.BIN', bytes(700));
+  const e = Buffer.from(f.disk.buffer, f.disk.byteOffset, f.disk.length).indexOf('LOOKS   BIN'), was = f.disk.slice(e, e + 32);
+  f.disk.fill(255, e + 28, e + 32);
+  fat.push(refused(() => openCardFs(diskDevice(f)).get('LOOKS.BIN')));
+  f.disk.set(was, e); f.disk[e + 21] = 0x0f;
+  fat.push(refused(() => openCardFs(diskDevice(f)).get('LOOKS.BIN')), refused(() => openCardFs(diskDevice(f)).head('LOOKS.BIN')));
+  ok(e > 0 && named(fat), `FAT32, a size of 4 GiB - 1 and a first cluster outside: ${JSON.stringify(fat)}`);
+}
+
 // head: a file's first sector, read without a write, on FAT32 and on an exFAT volume a session has mounted (VolumeDirty
 // set, which every writing open refuses); and what the lab reads by it, the count in the album manager's file
 // (src/lab/storage.mjs albums, docs/hle-gaps/4.8.md 4.8.52)
@@ -229,7 +262,7 @@ export function cardfsUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  for (const [name, fn] of [['FAT32', fatUnits], ['exFAT', exfatUnits], ['head', headUnits]]) {
+  for (const [name, fn] of [['FAT32', fatUnits], ['exFAT', exfatUnits], ['damage', damageUnits], ['head', headUnits]]) {
     try { fn(ok); } catch (e) { bad.push(`${name}: ${e.stack.split('\n').slice(0, 3).join(' ')}`); }
   }
   // the stamp

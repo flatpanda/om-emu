@@ -11,6 +11,10 @@
 //     first, third  drive 11, S2 up while TAKE_MAIN is in StlTake for that frame: its last reply and the take-complete event
 //                  leave in one run, the event behind the reply (take.mjs post_behind)
 //     single       (control) the single drive, S2 held: one file, no state between two pictures, S-THRFRAME not in use
+//     thrsrc       sequential with the through image's own frames (the Player's through_frames, take.mjs S-THRSRC, 4.2.18):
+//                  they answer shown and idle, S-THRFRAME seen alone; the two states may pass inside one step then. On E147
+//                  without PLAY after it: its play module then takes the buffers of its kind 0xd01, a work buffer in MM's
+//                  bank 0, which the image pipe's model refuses (what chooses the kind is not read, 4.2.18's Open)
 //     no-shown, no-seen, no-idle  (controls, E143) one of S-THRFRAME's three answers left out: the wait it is for keeps
 //                  the series at its first or second picture, with no stop
 //     next-late    (control, E143) the capture's event 0x100 bit 0x10000 after its event 0xb00, the lab's order until
@@ -33,7 +37,7 @@ const IDLE = 0, STL_TAKE = 14, CONT_WAIT = 23, CONT_END = 24;
 export const CASES = {
   sequential: { set: [DRIVE, 11], hold: 600 }, bracket: { set: [AEBKT, 4], hold: 1500, frames: 3 }, short: { set: [DRIVE, 11], hold: 20, frames: 1 },
   first: { set: [DRIVE, 11], taking: 1, frames: 1 }, third: { set: [DRIVE, 11], taking: 3, frames: 3 },
-  single: { set: [DRIVE, 0], hold: 600, frames: 1 },
+  single: { set: [DRIVE, 0], hold: 600, frames: 1 }, thrsrc: { set: [DRIVE, 11], hold: 600, through: true },
   'no-shown': { set: [DRIVE, 11], hold: 600, mutant: 'no-thrframe-shown' }, 'no-seen': { set: [DRIVE, 11], hold: 600, mutant: 'no-thrframe-seen' },
   'no-idle': { set: [DRIVE, 11], hold: 600, mutant: 'no-thrframe-idle' }, 'next-late': { set: [DRIVE, 11], hold: 600, mutant: 'seqnext-late' },
   overtake: { set: [DRIVE, 11], taking: 3, frames: 3, mutant: 'posts-overtake' },
@@ -51,7 +55,7 @@ export function setGroup(s, g, v) {
 }
 // a session of its own with an empty card in memory, the group set to value; group(id, value) sets another; slice: the
 // lab time of an idle turn, ms (the Player's own is 50)
-export async function open([id, value], mutant = null, slice = 10) {
+export async function open([id, value], mutant = null, slice = 10, through = false) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -59,6 +63,7 @@ export async function open([id, value], mutant = null, slice = 10) {
   const card = new SdCard();
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'native', ...BODY_OPTS, x_mutant: mutant },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
+  pl.through_frames = through;
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp, take = ca.take, sim = lab.sim, seen = [];
   const state = () => { const b = sim.read(MAIN_STATE, 2); return b[0] | b[1] << 8; };
@@ -102,11 +107,13 @@ export function allTaken(x, ok, tag, n) {
 }
 export const consecutive = (files) => files.every((f, k) => f.number === files[0].number + k);
 // after a series: PLAY opens on its last picture and leaves, and a single picture is taken
-export function afterwards(x, ok, tag, id) {
+export function afterwards(x, ok, tag, id, play = true) {
   const n = x.files().length;
+  if (play) {
   for (const d of ['down', 'up']) { x.key('play', d); x.idle(d === 'down' ? 150 : 1500); }
   ok(/^SS_PLAY_/.test(x.gui()), `${tag}: PLAY opens: ${x.gui()}`);
   for (const d of ['down', 'up']) { x.key('play', d); x.idle(d === 'down' ? 150 : 1500); }
+  }
   x.group(id, 0);
   x.shoot(60);
   ok(x.files().length === n + 1 && x.state() === IDLE, `${tag}: a single picture after it: ${n} files, then ${x.files().length}, TAKE_MAIN in ${x.state()}`);
@@ -117,7 +124,7 @@ export async function seqSession(name) {
   let checks = 0, x = null;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   try {
-    x = await open(c.set, c.mutant ?? null);
+    x = await open(c.set, c.mutant ?? null, 10, !!c.through);
     const { take, ca, seen } = x, sets = () => ['shown', 'seen', 'idle'].map((k) => take.thr_frame_sets.filter((q) => q.k === k).length);
     seen.length = 0;
     x.shoot(c.taking ? { taking: c.taking } : c.hold);
@@ -134,13 +141,13 @@ export async function seqSession(name) {
     allTaken(x, ok, tag, shots.length);
     if (name === 'single') ok(!seen.includes(CONT_WAIT) && !seen.includes(CONT_END) && take.thr_frame_sets.length === 0 && !x.pl.stand_ins_in_use().includes('S-THRFRAME'), `${tag} (control): no state between two pictures and no answer for one: ${seen.join(' ')}; ${sets()}`);
     if (shots.length > 1 && !c.taking) {
-      ok(seen.filter((v) => v === CONT_WAIT).length >= shots.length - 1 && seen.includes(CONT_END), `${tag}: through ContWait before each further frame, and ContEnd at the end: ${seen.join(' ')}`);
-      ok(shown >= shots.length - 1 && begun >= shots.length - 1 && idles === 1, `${tag}: S-THRFRAME's answers: shown ${shown}, seen ${begun}, idle ${idles}`);
+      ok((c.through || seen.filter((v) => v === CONT_WAIT).length >= shots.length - 1) && (c.through || seen.includes(CONT_END)), `${tag}: through ContWait before each further frame, and ContEnd at the end: ${seen.join(' ')}`);
+      ok(begun >= shots.length - 1 && (c.through ? shown === 0 && idles === 0 && take.thr_run.frames > 100 : shown >= shots.length - 1 && idles === 1), `${tag}: S-THRFRAME's answers: shown ${shown}, seen ${begun}, idle ${idles}${c.through ? `; ${take.thr_run.frames} frames of the through image` : ''}`);
       ok(x.pl.stand_ins_in_use().includes('S-THRFRAME'), `${tag}: S-THRFRAME listed`);
       const of = (f) => f.t / (f.N * f.N), all = new Set(shots.map((f) => of(f).toPrecision(3)));
       ok(shots.every((f) => f.t > 0 && f.N > 0) && all.size === (name === 'bracket' ? shots.length : 1), `${tag}: ${name === 'bracket' ? 'each frame its own exposure' : 'one exposure for all'}: ${e}`);
     }
-    if (name !== 'single') afterwards(x, ok, tag, c.set[0]);
+    if (name !== 'single') afterwards(x, ok, tag, c.set[0], !(c.through && MODEL === 'E147'));
   } catch (e) { bad.push(`${tag}: ${String(e?.stack ?? e).slice(0, 900)}`); checks++; }
   try { x?.pl.close_session(); } catch { /* closed */ }
   return { checks, bad };

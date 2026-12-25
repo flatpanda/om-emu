@@ -3472,6 +3472,16 @@ if (take("the firmware's NMI report")) {
     bad += r.status === 0 ? 0 : 1;
   }
 }
+// the same two ends on cores 1 to 3 (test_verdicts.mjs core): a reset request and three traps on each native second core,
+// in a process per body that has them
+if (take("a reset request or a trap on cores 1 to 3")) {
+  for (const [m, run] of ['E143', 'E146', 'E147'].map((x) => [x, spawnPool(process.execPath, [new URL('../test/test_verdicts.mjs', import.meta.url).pathname, 'core'], { env: { ...process.env, OM_EMU_MODEL: x } })])) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`a reset request or a trap on cores 1 to 3 (${m}): ${lines[0].replace(/^verdicts /, '')}${r.status === 0 ? '' : ' FAILED'}`);
+    if (r.status !== 0) lines.slice(1).forEach((x) => console.log('  ', x.trim()));
+    bad += r.status === 0 ? 0 : 1;
+  }
+}
 // the camera application blocked for good (test_verdicts.mjs blocked, src/lab/appwait.mjs): the watch's units, then a
 // session per body on E143, E140 and E144 with an answer withheld, named and failed, and the same steps without that
 if (take("the camera application blocked")) {

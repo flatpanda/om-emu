@@ -27,7 +27,7 @@ import { bootLoads } from '../fw/sections.mjs';
 import { parseHead } from '../fw/olyfw.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { resetWatch } from './verdicts.mjs';
-import { nmiReport } from './nmi.mjs';
+import { nmiReport, coreFaultText } from './nmi.mjs';
 // an om1.scpu command line on stderr (src/dev/scpu.mjs): its value, pc and count
 const SCPU_COMMAND = /^om-emu: scpu command 0x([0-9a-f]+) pc 0x([0-9a-f]+) #([0-9]+)(?: |$)/;
 
@@ -391,6 +391,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.state_names = state_names(this.image);
     resetWatch(this);
     if (this.sim.env.cpuFaults === 'report') this.fault_report = (r) => nmiReport(this, r);
+    if (this.sim.m.cores) this.sim.m.cores.faultText = (...x) => coreFaultText(this, ...x);
     this.nk = new K.NativeKernel(this);
     this.nk.boot();
     this.kernel.go_native(this.nk.intc);

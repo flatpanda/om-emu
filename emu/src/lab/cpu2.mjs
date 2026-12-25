@@ -46,6 +46,7 @@ import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
 import { MvRec } from './mvrec.mjs';
+import { coreResetWatch } from './verdicts.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16 } from '../util/bytes.mjs';
 
@@ -215,6 +216,7 @@ export class Cpu2 {
       self.note('stand-in', `K-STARTBITS: (u16)0x97f00000 0x${(v[0] | v[1] << 8).toString(16)} -> 0x${w.toString(16)}`);
       return 'step';
     }]);
+    coreResetWatch(this.lab, 2, t);
     t.set(D(0x50017B86), ['kbreak', (api) => api.park(`core 2: kernel break(${api.R[0]}) from ${h8(disasm(api.R[11]))}`)]);
     t.set(D(0x5001258B), ['xcpu_wait', (api) => api.park(`core 2: inter-CPU handshake with CPU ${api.R[0]} from ${h8(disasm(api.R[11]))}`)]);
     // the cross-core paths core 2 takes (cores spec 5.1), recorded with their arguments and the caller, run natively
@@ -429,8 +431,8 @@ export class Cpu2 {
     throw new FirmwareError(`--cpu2 native: core 2 ran ${IDLE_TURNS} turns at one idle point without sleeping (at ${h8(disasm(cores.state().pc))})`);
   }
   problem() {
-    const p = this.cores.problem();
-    return p ? `--cpu2 native: ${p.message}` : null;
+    const st = this.cores.state();
+    return st.parked ? `--cpu2 native: ${st.parked}` : null;
   }
   status() {
     const st = this.cores.state(), intc = this.lab.sim.m.devices.intc;

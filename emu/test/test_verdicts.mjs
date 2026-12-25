@@ -13,6 +13,13 @@
 //                  pc of the faulting instruction, a register; the S1 press after them goes on. A body whose
 //                  reporter has no class names (NO_CLASS) prints the rest. The controls: another class bit given
 //                  prints that class; without the mode's function the error is the lab's own alone
+//   coreSession    (the process's body; E143, E146 and E147, the bodies with native second cores) the same two ends on
+//                  cores 1 to 3, each run there by the kernel's cross-core call 0x50036120 and the machine put back: a
+//                  caller of the firmware's own that gives the watchdog 1, the set's wrapper with 1, and a function poked
+//                  with an unknown opcode, a misaligned and an unmapped load: each named with the core's number, the
+//                  call it came by and the text or the class CPU 0's has. The stock flow parks no core and keeps no set.
+//                  The controls: the wrapper with 10 is no reset request (kept with the core's number); a function that
+//                  returns says nothing
 //   waitUnits      (firmware-free) the camera application's watch (src/lab/appwait.mjs) on made-up control blocks: a
 //                  task's own wait learned and replaced by a shallower one, another endless wait reported at the bound
 //                  with its object and since when, and not before it; the controls: a timed wait, a wait that ended
@@ -26,7 +33,7 @@
 //   0x50016875, 8 flag 0x50016add, 0x100 and 0x200 data queue send and receive 0x50016713, 0x500163c1) to +0x0e, its +0
 //   (the id) to +0x12 and WAI to +0x0c; a timed wait keeps its ticks at +0x24 (0x50016831), which the wake-up clears
 //   (0x50013785); the kinds 0x40 and 0x80 are ITRON's message box and mutex (X, D 0x50011407)
-//   node emu/test/test_verdicts.mjs [units|reset|nmi|wait|blocked]
+//   node emu/test/test_verdicts.mjs [units|reset|nmi|core|wait|blocked]
 import { fileURLToPath } from 'node:url';
 
 const tester = () => {
@@ -204,6 +211,64 @@ export async function nmiSession() {
   return t;
 }
 
+// the faults a core meets in a poked function: [the trap's reason, the offset of the instruction, the code]
+const CORE_FAULTS = { UNIMP: [1, 0, [0xf2, 0x34, 0xff, 0xff]], MEM: [2, 6, [0xfc, 0xdc, ...le(0xe0000000), 0x70]], MISSA: [3, 6, [0xfc, 0xdc, ...le(0x60000001), 0x70]] };
+export async function coreSession() {
+  const t = tester(), { ok } = t;
+  const { openSession } = await import('../host/session.mjs');
+  const { A, MODEL, IMAGE_BASE, fact } = await import('../src/fw/model.mjs');
+  const { WATCHDOG_E143, callAt } = await import('../src/fw/facts.mjs');
+  const w = fact('scpu.watchdog', WATCHDOG_E143), CREQ = A(0x50036120), D = 0x50000000;
+  const s = await openSession({ model: MODEL, goOn: true }), lab = s.player.session.lab, img = lab.image, m = lab.sim.m, cores = m.cores;
+  if (!cores || [1, 2, 3].some((n) => !cores.state(n).started)) { ok(false, `${MODEL}: cores 1 to 3 are not native`); s.close(); return t; }
+  for (const tok of ['wait:1000', 's1', 's2', 'wait:1500', 'menu', 'menu', 'play', 'play']) {
+    const r = s.step(tok);
+    ok(r.ok && !lab.watchdog_sets.length && [1, 2, 3].every((n) => cores.state(n).parked === null), `${MODEL} stock ${tok}: ${r.error ?? 'ok'}, sets ${JSON.stringify(lab.watchdog_sets)}`);
+  }
+  const calls = [];
+  for (let o = 2; o + 9 < img.length; o++) { const c = callAt(img, o); if (c) calls.push({ o, ...c }); }
+  const wrap = calls.find((c) => c.to === w.set - D && img[c.o - 1] === 0x1c && [0x00, 0xdf, 0x00, 0x04].every((x, k) => img[c.o + c.len + k] === x));
+  const own = calls.find((c) => [w.set - D, wrap?.o - 1].includes(c.to) && img[c.o - 2] === 0x80 && img[c.o - 1] === 1 && img[c.o + c.len] === 0xca && img[c.o + c.len + 1] === 0);
+  const free = calls.find((c) => c.to > 0x8000 && c.to < img.length && ![...Array(8).keys()].some((k) => lab.hooks.has(IMAGE_BASE + c.to + k)))?.to;
+  if (!wrap || !own || !free) { ok(false, `${MODEL}: the wrapper ${wrap?.o}, a caller that gives 1 ${own?.o}, a function to poke ${free}`); s.close(); return t; }
+  const dis = (o) => `\\(disasm ${hx(D + o)}\\)`, snap = m.snapshot();
+  // mov n,d0; jmp the wrapper
+  const give = (n) => [0x80, n, 0xdc, ...le(wrap.o - 1 - (free + 2))];
+  // core runs fn, poked with code if given, through CREQ, from CPU 0 (the kernel's cross-core call: CPUCALL_CPUn calls it), alone until it
+  // sleeps or parks; then what it says, and the machine is put back
+  const on = (core, fn, code = null) => {
+    lab.watchdog_sets.length = 0;
+    if (code) lab.sim.write(IMAGE_BASE + fn, Uint8Array.from(code));
+    lab.call(CREQ, { d0: core, a0: IMAGE_BASE + fn, a1: 0 }, null, [0xf0, 0x38], 200000);
+    let r = null;
+    for (let k = 0; k < 200 && (r === null || r.kind === 'limit'); k++) r = cores.turn(2000, core);
+    const out = { said: cores.state(core).parked ?? '', sets: lab.watchdog_sets.slice() };
+    m.restore(snap);
+    return out;
+  };
+  for (const core of [1, 2, 3]) {
+    const a = on(core, own.o - 2);
+    ok(new RegExp(`^core ${core}: the firmware asked for a reset of the camera: it set the sub-CPU's watchdog to 1 s from .*${dis(own.o)}, and waits for it at \\S+ ${dis(own.o + own.len)}`).test(a.said) && !a.sets.length, `${MODEL} core ${core}, a caller that gives 1: ${a.said || 'nothing said'}`);
+    const b = on(core, free, give(1));
+    ok(new RegExp(`^core ${core}: the firmware asked for a reset of the camera: it set the sub-CPU's watchdog to 1 s from \\S+ ${dis(wrap.o)} `).test(b.said), `${MODEL} core ${core}, the wrapper with 1: ${b.said || 'nothing said'}`);
+    const c = on(core, free, give(10));
+    ok(c.sets.length === 1 && c.sets[0].n === 10 && c.sets[0].core === core && c.sets[0].calls.join() === String(IMAGE_BASE + wrap.o) && !/asked for a reset/.test(c.said), `${MODEL} core ${core}, control: the wrapper with 10: ${JSON.stringify(c.sets)}, ${c.said}`);
+    for (const [name, [reason, at, code]] of Object.entries(CORE_FAULTS)) {
+      const f = on(core, free, code), pc = hx(IMAGE_BASE + free + at);
+      ok(new RegExp(`^core ${core} fault ${reason} at ${pc} address 0x[0-9a-f]{8} \\(${name}, task 0x${core}[0-9a-f]{3}, its last call at 0x[0-9a-f]{8} \\(disasm 0x5003[0-9a-f]{4}\\)\\): stopped at ${pc} ${dis(free + at)} fault=${reason}: om-emu: cpu${core} MN10300 trap reason=${reason} pc=${pc} `).test(f.said), `${MODEL} core ${core} ${name}: ${f.said || 'nothing said'}`);
+    }
+    const idle = on(core, free, [0xdf, 0x00, 0x00]);
+    ok(idle.said === '' && !idle.sets.length, `${MODEL} core ${core}, control: a function that returns: ${idle.said}`);
+  }
+  // and the step that meets it fails with that text, under the core's own option
+  s.step(`call:${hx(CREQ)}:frame=0xf0/0x38,d0=3,a0=${hx(IMAGE_BASE + own.o - 2)},a1=0`);
+  const r = s.step('wait:200');
+  ok(!r.ok && /--cpu3 native: core 3: the firmware asked for a reset of the camera: /.test(r.error), `${MODEL}: the step's error: ${r.error?.slice(0, 300) ?? 'ok'}`);
+  s.close();
+  t.said = r.error?.split('\n')[0];
+  return t;
+}
+
 // the answers one of the application's tasks waits for withheld: set_flg on the event flag such a task is in an endless
 // wait on, not its own, returns E_OK and sets nothing
 async function withholdAnswers(player) {
@@ -249,7 +314,7 @@ export async function blockedSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const which = process.argv[2] ?? 'all', parts = { units: verdictUnits, reset: resetSession, nmi: nmiSession, wait: waitUnits, blocked: blockedSession };
+  const which = process.argv[2] ?? 'all', parts = { units: verdictUnits, reset: resetSession, nmi: nmiSession, core: coreSession, wait: waitUnits, blocked: blockedSession };
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     if (!parts[k]) { console.error(`test_verdicts.mjs: ${k}: not ${Object.keys(parts).join(' or ')}`); process.exit(2); }

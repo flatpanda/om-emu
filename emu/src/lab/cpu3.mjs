@@ -42,6 +42,7 @@ import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
 import { Cpu2, CPU2_QUANTUM, cpu0_serve } from './cpu2.mjs';
 import { FaceLab } from './face.mjs';
+import { coreResetWatch } from './verdicts.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16, unpack } from '../util/bytes.mjs';
 
@@ -148,6 +149,7 @@ export class Cpu3 {
     for (const [site, len, what] of JOBS) {
       t.set(runtime(site), ['H-CPU3JOBS', (api) => { self.note('skip', `H-CPU3JOBS: ${what}`); api.R[9] += len; return 'go'; }]);
     }
+    coreResetWatch(this.lab, CORE, t);
     t.set(D(0x50017B86), ['kbreak', (api) => api.park(`core 3: kernel break(${api.R[0]}) from ${h8(disasm(api.R[11]))}`)]);
     // the error logger (CPU 0's is the lab kernel's hook, rtos.mjs ERRLOG): core 3's logs recorded, run natively
     t.set(D(0x50047313), ['errlog', (api) => { if (self.errlogs.length < 256) self.errlogs.push([api.R[0] >>> 0, h8(disasm(api.R[11] >>> 0)), self.current_task(api)]); return 'step'; }]);

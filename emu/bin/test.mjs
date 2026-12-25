@@ -817,7 +817,7 @@ if (take("the EVF's mode selections")) {
 // a process of its own (test_peaking.mjs, docs/hle-gaps/4.2.md 4.2.16)
 if (take("peaking (the VSC's unit and the key)")) {
   const file = new URL('../test/test_peaking.mjs', import.meta.url).pathname;
-  const runs = [['E143', '--units', '--session'], ['E143', '--evf'], ['E143', '--control'], ['E146', '--session'], ['E147', '--session']]
+  const runs = [['E143', '--units', '--session'], ['E143', '--evf'], ['E143', '--fields'], ['E143', '--control'], ['E146', '--session'], ['E147', '--session']]
     .map(([m, ...args]) => [`${m} ${args.join(' ')}`, spawnPool(process.execPath, [file, ...args], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [name, run] of runs) {
     const r = await run;

@@ -133,7 +133,10 @@ const A_HILIGHT_ON_BIT = 128, HI_LAYER_PLANE = 0, HI_DELAY = 0x580, HI_LEAD = 46
 // I: the plane is shown at the request's place, as without the unit; its Y goes through the curve and then the filter;
 // a pixel of PEAKAREA whose sum is above T or below -T - 1 is replaced by its colour, one per sign; the offset is in the
 // colours' 10-bit scale (so +-40) and moves the Y of the plane's other pixels; and with PEAK1 0 the registers the unit
-// was left with change nothing. ?: the chip's rounding, and whether it widens the line
+// was left with change nothing. In a two-field scan (A-EVFFIELDS-1) the setter halves the request's y and height and holds
+// back the same two lines and the same 2 pixels in each field (0x501e265a..0x501e266d, 0x501e269e..0x501e26b6, D), so
+// the filter is taken to see one field's lines, those two rows apart in the picture (I). ?: the chip's rounding, and
+// whether it widens the line
 const A_PEAK_BIT = 0x800, PEAKAREA1 = 0x480, PEAK_LINES = 2, PEAK_EDGE = 2;
 const PEAK_ORDER = [[0, 0], [0, 1], [1, 0], [0, 2], [1, 1], [2, 0], [1, 2], [2, 1], [2, 2]];
 const PEAK_OFFS = new Set([0, 4, 8].map((o) => PEAKAREA1 + o));
@@ -480,11 +483,11 @@ class Compose {
   // A-PEAK-1: IMG1 with the unit on, from out as drawn: luma its Y of before (and before the highlight unit)
   peakPlane(u, pl, luma) {
     const { w, h } = pl, out = this.out, lum = new Int32Array(w * h);
-    const at = new Int32Array(u.taps.length), k = new Int32Array(u.taps.length);
+    const at = new Int32Array(u.taps.length), k = new Int32Array(u.taps.length), edge = PEAK_EDGE * this.lines;
     for (let i = 0; i < lum.length; i++) lum[i] = u.curve[luma[i]];
-    u.taps.forEach(([c, r, weight], n) => { at[n] = r * w + c; k[n] = weight; });
+    u.taps.forEach(([c, r, weight], n) => { at[n] = r * this.lines * w + c; k[n] = weight; });
     for (let j = 0; j < h; j++) {
-      const inside = j >= PEAK_EDGE && j < h - PEAK_EDGE, d0 = (pl.y0 + j) * this.vw + pl.x0;
+      const inside = j >= edge && j < h - edge, d0 = (pl.y0 + j) * this.vw + pl.x0;
       for (let i = 0; i < w; i++) {
         const p = j * w + i;
         if (inside && i >= PEAK_EDGE && i < w - PEAK_EDGE) {

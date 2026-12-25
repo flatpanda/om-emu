@@ -1575,8 +1575,9 @@ export class DisplayLab extends OsdLab {
   // and its height, both doubled in a two-field scan, whose registers hold half of each (A-EVFFIELDS-1,
   // src/dev/vsccompose.mjs). So a picture has one word in either scan, whose windows start at different lines on E147, and
   // a change of EVF Frame Rate leaves an attach valid
+  scan_fields(reg) { return !(reg('SYNC1') & 1 << 24) && (reg('SYNC4') & 0x7FFF) ? 2 : 1; }
   frame_area2(x, reg) {
-    const rows = !(reg('SYNC1') & 1 << 24) && (reg('SYNC4') & 0x7FFF) ? 2 : 1;
+    const rows = this.scan_fields(reg);
     return (rows * ((x >>> 16) - (reg('VIDEOAREA2') >>> 16)) << 16 | rows * (x & 0xFFFF)) >>> 0;
   }
   img_steps(c, mirror = false) {
@@ -1696,8 +1697,9 @@ export class DisplayLab extends OsdLab {
         const row0 = Math.floor(offset / stride), col0 = Math.floor((offset % stride) / 2);
         const unit = c === 2 ? 8192 : 4096;                            // A12, as the model
         const sh = rsz1 & 1 ? rsz2 : 4096, sv = rsz1 & 0x10 ? rsz4 : unit;
-        // (the lines the peaking's filter holds back show no row of their own: A-PEAK-1)
-        const held = p === 0 && BOARD.vsc.kind === 1 && header.assumed & A_PEAK_BIT && this.peaking_on(c) ? 2 : 0;
+        // (the lines the peaking's filter holds back, two in each field, show no row of their own: A-PEAK-1)
+        const latched = (n) => this.sim.u32(VSC_CHANNEL[c] + 0x2000 + this.vsc.offsets.get(n));
+        const held = p === 0 && BOARD.vsc.kind === 1 && header.assumed & A_PEAK_BIT && this.peaking_on(c) ? 2 * this.scan_fields(latched) : 0;
         const hp = ((area1 & 0xFFFF) - 1) * sh, vp = ((area2 & 0xFFFF) - held - 1) * sv;
         const s_ = Math.floor(hp / 4096), f = hp % 4096, r = Math.floor(vp / unit), g = vp % unit;
         const lastCol = col0 + s_ + (f ? 1 : 0), lastRow = row0 + r + (g ? 1 : 0);

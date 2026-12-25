@@ -5,7 +5,8 @@
 //                    area starts two lines earlier; both signs of the filter, each with its own colour; the
 //                    threshold's edge; the 2-pixel border; the brightness offset both ways; off, the registers it was
 //                    left with. Controls: without the opt-in both are refused, and so is each register outside its
-//                    writers' form
+//                    writers' form. The same picture on the EVF's channel in the two-field scan (A-EVFFIELDS-1), each
+//                    field with its own outline
 //   peakingSession   the body's own: a button set to Peaking, pressed in the live view. CapThr's colour (+388, at its
 //                    setter's entry) and PEAK1-14, PEAKAREA1-3 and IMG1AREA2 pinned for each colour, the threshold
 //                    for each level, the offset with 'Image Brightness Adj.' on; the live view composes with the
@@ -13,7 +14,9 @@
 //                    Controls: the mutant peaking-unsent (H-REQ without the peaking, the lab before 4.2.16) leaves
 //                    PEAK1 unwritten while the application has its colour set, and without A-PEAK-1 the frame is
 //                    refused by the unit's registers
-//   node emu/test/test_peaking.mjs [--units] [--session] [--evf] [--control]       (OM_EMU_MODEL=E146, E147)
+//   peakingFields    the EVF at Frame Rate High, its two-field scan: the unit's registers as the firmware writes them there
+//                    (y and height halved, the 2 lines and 2 pixels not), and IMG1 with each field's own outline
+//   node emu/test/test_peaking.mjs [--units] [--session] [--evf] [--fields] [--control]       (OM_EMU_MODEL=E146, E147)
 const PEAKAREA1 = 0x480, PEAK1 = 0x5E0, IMG1AREA2 = 0x430, A_PEAK = 0x800;
 const peak = (n) => PEAK1 + 4 * (n - 1);
 const ALL = [0, 4, 8].map((o) => PEAKAREA1 + o).concat(Array.from({ length: 14 }, (_, i) => peak(i + 1)));
@@ -36,7 +39,18 @@ const tester = (tag) => {
 // The outline by hand, for the firmware's one filter written out: the centre 36, the four beside it -6, the four two away
 // -2, the four diagonal ones -1, of the Y through the curve; true where |sum| is past the threshold, with its sign
 const curved = (y) => (y < 209 ? y * 77 >> 7 : y < 255 ? 126 + ((y - 209) * 22 >> 7) : 134);
-function outline(ys, w, H, threshold) {
+// (fields 2: each field's lines by themselves, put back together)
+function outline(ys, w, H, threshold, fields = 1) {
+  if (fields === 2) {
+    const out = new Int8Array(w * H);
+    for (const f of [0, 1]) {
+      const own = new Uint8Array(w * H / 2);
+      for (let y = 0; y < H / 2; y++) own.set(ys.subarray((2 * y + f) * w, (2 * y + f + 1) * w), y * w);
+      const marks = outline(own, w, H / 2, threshold);
+      for (let y = 0; y < H / 2; y++) out.set(marks.subarray(y * w, (y + 1) * w), (2 * y + f) * w);
+    }
+    return out;
+  }
   const at = (x, y) => curved(ys[y * w + x]), out = new Int8Array(w * H);
   for (let y = 2; y < H - 2; y++) for (let x = 2; x < w - 2; x++) {
     const sum = 36 * at(x, y) - 6 * (at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1))
@@ -51,7 +65,7 @@ export async function peakingUnits() {
   const t = tester('peaking unit'), { ok } = t;
   const { createMachine } = await import('../src/machine.mjs');
   const V = await import('../src/dev/vsc.mjs');
-  const IMG = 0xA0100000, BG = 0x00808010, CB = 0x40, CR = 0xC0, C = 2, W = 24, H = 16, X0 = 4, Y0 = 6, VW = 64, VH = 32;
+  const IMG = 0xA0100000, BG = 0x00808010, CB = 0x40, CR = 0xC0, W = 24, H = 16, X0 = 4, Y0 = 6, VW = 64, VH = 32;
   const rom = (await import('../checks/lib/env.mjs')).loadImage();
   // the picture: grey 60 with a bright and a dark pixel, a bright block at a border and a step
   const ys = new Uint8Array(W * H).fill(60);
@@ -61,7 +75,7 @@ export async function peakingUnits() {
   const ON = { [IMG1AREA2]: 4 + Y0 - 2 << 16 | H + 2, [PEAKAREA1]: 40 + X0 + 2 << 16 | W - 4, [PEAKAREA1 + 4]: 4 + Y0 + 2 << 16 | H - 4, [PEAKAREA1 + 8]: 4 + Y0 + 2,
     [PEAK1]: 1, [peak(2)]: 389, [peak(3)]: 389 ^ 0x1FFFFF, [peak(4)]: COLOURS[3][1], [peak(5)]: COLOURS[4][1], [peak(9)]: 0,
     ...Object.fromEntries(Object.entries({ ...FILTER, ...CURVE }).map(([n, x]) => [peak(+n), x])) };
-  const compose = (regs, assume) => {
+  const compose = (regs, assume, C = 2) => {
     const v = createMachine({ rom }).devices.vsc, reg = (off, x) => v.write(C * V.CHAN_STRIDE + off, x, 4, false);
     v.dset(V.chanDbg(C, V.CH.LINE_NS), 1000);
     // the TFT open's A13 values and the registers the model reads (test_hilight.mjs has the same)
@@ -117,6 +131,20 @@ export async function peakingUnits() {
   // off: PEAK1 and the areas 0, IMG1's area the request's, the others as they were
   const off = { ...ON, [IMG1AREA2]: 4 + Y0 << 16 | H, [PEAK1]: 0, [PEAKAREA1]: 0, [PEAKAREA1 + 4]: 0, [PEAKAREA1 + 8]: 0 }, o = compose(off, A_PEAK);
   ok(o.status === 0 && !o.errs.length && same(o.words, base.words) && o.assumed === A_PEAK, `off is the composite without the unit: ${o.status}`);
+  // two fields on the EVF's channel: SYNC1, 2 and 4 as test_evffields.mjs has them, each y and height halved, AREA3 the y
+  const FIELDS = 0x100, two = { 0x720: 1, 0x428: 4, 0x728: 57, 0x730: 58, 0x424: 4 << 16 | VH / 2, [IMG1AREA2]: 4 + Y0 / 2 << 16 | H / 2, 0x434: 4 + Y0 / 2 };
+  const twoOn = { ...ON, ...two, [IMG1AREA2]: 4 + Y0 / 2 - 2 << 16 | H / 2 + 2, 0x434: 4 + Y0 / 2 - 2, [PEAKAREA1 + 4]: 4 + Y0 / 2 + 2 << 16 | H / 2 - 4, [PEAKAREA1 + 8]: 4 + Y0 / 2 + 2 };
+  {
+    const plain = compose(two, FIELDS, 1), c = compose(twoOn, FIELDS | A_PEAK, 1), marks = outline(ys, W, H, 389, 2), one = outline(ys, W, H, 389);
+    const words = plain.words.slice();
+    marks.forEach((s, k) => { if (s) words[(Y0 + Math.floor(k / W)) * VW + X0 + k % W] = word(COLOURS[s > 0 ? 3 : 4][1]); });
+    ok(plain.status === 0 && plain.words[(Y0 + 5) * VW + X0 + 5] === (CR << 16 | CB << 8 | 200), `two fields without the unit: ${plain.status}, ${JSON.stringify(plain.errs)}`);
+    ok(c.status === 0 && !c.errs.length && c.assumed === (FIELDS | A_PEAK) && same(c.words, words),
+      `two fields: status ${c.status}, ${JSON.stringify(c.errs)}, ${c.words.filter((x, k) => x !== words[k]).length} pixels wrong, ASSUMED ${h(c.assumed)}`);
+    ok(marks.some((s) => s) && !same(marks, one), 'the outline of the fields is not the progressive one');
+    const bad = compose({ ...twoOn, 0x434: 4 + Y0 / 2 }, FIELDS | A_PEAK, 1);
+    ok(bad.errs.length === 1 && bad.errs[0][0] === V.E.FIELD_MODE && bad.errs[0][1] === 0x434, `the second field at the request's own line is refused: ${JSON.stringify(bad.errs)}`);
+  }
   // controls
   for (const [what, regs] of [['on', ON], ['off', off]]) {
     const c = compose(regs, 0);
@@ -232,6 +260,36 @@ export async function peakingSession(device = 'tft') {
   return { checks: t.checks, bad: t.bad };
 }
 
+export async function peakingFields() {
+  const { MODEL, pl, s, lab, C, button, idle, key, set, frame, reg } = await open('evf');
+  const t = tester(`${MODEL} peaking in two fields`), { ok } = t;
+  set('MODE_FRAME_RATE_LIVEVIEW', 1);
+  idle(800);
+  const img1 = () => {
+    frame();
+    lab.vsc.set_view(C, 1);
+    try { return lab.compose('evf', false, false).words; } finally { lab.vsc.set_view(C, 0x3F); }
+  };
+  const before = frame(), chart = img1(), area = reg(IMG1AREA2), x1 = reg(0x42C), ox = reg(0x420) >>> 16, oy = reg(0x424) >>> 16, vw = reg(0x420) & 0xFFFF;
+  const W = x1 & 0xFFFF, H = area & 0xFFFF, X = x1 >>> 16, Y = area >>> 16, at = (k) => (2 * (Y - oy) + Math.floor(k / W)) * vw + X - ox + k % W;
+  ok(typeof before !== 'string' && !(reg(0x720) & 1 << 24), `the live view in two fields: SYNC1 ${h(reg(0x720))}, ${typeof before === 'string' ? before.slice(0, 200) : 'composes'}`);
+  const ys = Uint8Array.from({ length: 2 * W * H }, (_, k) => chart[at(k)]);
+  key(button);
+  const f = frame(), colour = COLOURS[3][1];
+  const wrong = [[PEAKAREA1, X + 2 << 16 | W - 4], [PEAKAREA1 + 4, Y + 2 << 16 | H - 4], [PEAKAREA1 + 8, Y + 2], [IMG1AREA2, Y - 2 << 16 | H + 2], [0x434, Y - 2], [PEAK1, 1], [peak(4), colour]]
+    .filter(([o, x]) => reg(o) !== x).map(([o, x]) => `${h(o)} ${reg(o) === null ? 'unwritten' : h(reg(o))} not ${h(x)}`);
+  ok(!wrong.length, `the unit's registers: ${wrong.join(', ')}`);
+  ok(typeof f !== 'string', `the live view composes: ${typeof f === 'string' ? f.slice(0, 300) : 'yes'}`);
+  const marks = outline(ys, W, 2 * H, reg(peak(2)), 2), words = Array.from(chart), now = img1();
+  let n = 0;
+  marks.forEach((m, k) => { if (m) { n++; words[at(k)] = word(colour); } });
+  ok(n > 1000 && same(now, words), `IMG1 with each field's outline as by hand: ${n} pixels marked, ${now.filter((x, k) => x !== words[k]).length} wrong`);
+  ok(['A-PEAK-1', 'A-EVFFIELDS-1'].every((x) => pl.stand_ins_in_use().includes(x)), 'both opt-ins are in the list');
+  key(button);
+  ok(reg(PEAK1) === 0 && reg(IMG1AREA2) === area && same(img1(), chart), `the second press ends it: PEAK1 ${h(reg(PEAK1))}`);
+  return { checks: t.checks, bad: t.bad };
+}
+
 // H-REQ as it was: the application's half alone
 export async function peakingControl() {
   const { MODEL, s, colours, button, key, frame, reg } = await open('tft', 'peaking-unsent');
@@ -249,6 +307,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (all || args.includes('--units')) add(await peakingUnits());
   if (all || args.includes('--session')) add(await peakingSession('tft'));
   if (all || args.includes('--evf')) add(await peakingSession('evf'));
+  if (all || args.includes('--fields')) add(await peakingFields());
   if (all || args.includes('--control')) add(await peakingControl());
   console.log(`peaking: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));

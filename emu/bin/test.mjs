@@ -256,7 +256,7 @@ if (take("the updater's own validation of a .BIN")) {
   [...fu.bad, ...rs.flatMap((r, i) => (r.stdout + r.stderr).trim().split('\n').filter((l) => r.status !== 0 && !isNotRun(l)).map((l) => `${bodies[i][0]}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += fu.bad.length + rs.filter((r) => r.status !== 0).length;
 }
-// tools/olyfw.py on made-up files (test_fwtools.mjs)
+// tools/olyfw.py and tools/omfw_download.sh on made-up files and replies (test_fwtools.mjs)
 if (take("firmware tools outside the lab")) {
   const { fwtoolsUnits } = await import('../test/test_fwtools.mjs');
   const ft = fwtoolsUnits();

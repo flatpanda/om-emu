@@ -10,7 +10,8 @@
 //               ported yet: the rules run), the kernel, SCPU, change-task and timer-reload rules against TRAITS_FOUND,
 //               the dial select against A() and DIAL_FOUND, the dial lookup and its rows against DIAL_ROWS_FOUND, the DISPLAY queue against A() and DISPLAY_QUEUE_FOUND, the
 //               display task init against TASK_INIT_FOUND and A(), the face colour setter against FACE_COLOUR_FOUND and
-//               A(), readPlacedFacts (at the places of src/fw/ports.mjs PORTS) with readFacts against FACTS, its
+//               A(), readPlacedFacts (at the places of src/fw/ports.mjs PORTS) with readFacts against FACTS, their byte
+//               searches against a plain loop over the image, its
 //               DISPLAY sends against DISPQ_FOUND, the DISPLAY task loop against LOOP_FOUND and A(), its start-up
 //               against START_FOUND, its replies against REPLIES_FOUND and A(), the UI_IN task against UI_IN_FOUND
 //               and A(), its forward sites against UI_IN_FWD_FOUND and A(), the touch task's start against
@@ -56,7 +57,7 @@ import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTab
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, aePlanCommit, aeResult, aeMeter, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, MOVIE_TIMECODE_E143, movieTimecode, MOVIE_FILE_E143, movieFile, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
-  TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
+  TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake, onSearch, exposureParams, EXPOSURE_PARAMS_E143, objectNameId } from '../src/fw/facts.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
 import { af_getter } from '../src/lab/camapp.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
@@ -82,6 +83,36 @@ const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >
 // whether a 7-byte call to `to` is at `at` (disassembly notation) of a run-time image
 const is7call = (img, at, to) => { const c = callAt(img, at - 0x50000000); return c?.len === 7 && 0x50000000 + c.to === to; };
 const hx = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? '0x' + x.toString(16) : x));
+// The byte searches of the rules (src/fw/facts.mjs findBytes) while f runs: [{img, pat, at}], each search once
+const searchesOf = (f) => {
+  const seen = new Map();
+  onSearch((img, pat, at) => {
+    if (!seen.has(img)) seen.set(img, new Map());
+    seen.get(img).set([...pat].join(), { img, pat: [...pat], at: [...at] });
+  });
+  try { f(); } finally { onSearch(null); }
+  return [...seen.values()].flatMap((m) => [...m.values()]);
+};
+// the searches' answers again by a plain loop, without the choice of a byte: every offset of the image, compared from
+// the pattern's first byte on. Returns the searches whose answer differs
+const searchesOff = (list) => {
+  const off = [];
+  for (const img of new Set(list.map((s) => s.img))) {
+    const mine = list.filter((s) => s.img === img), first = Array.from({ length: 256 }, () => []), want = new Map(mine.map((s) => [s, []]));
+    for (const s of mine) first[s.pat[0]].push(s);
+    for (let o = 0; o < img.length; o++) {
+      const c = first[img[o]];
+      for (let i = 0; i < c.length; i++) {
+        const pat = c[i].pat;
+        let k = 1;
+        while (k < pat.length && o + k < img.length && (pat[k] === null || img[o + k] === pat[k])) k++;
+        if (k === pat.length) want.get(c[i]).push(o);
+      }
+    }
+    off.push(...mine.filter((s) => !same(s.at, want.get(s))));
+  }
+  return off;
+};
 // Values found without the rules of src/fw/facts.mjs, which the rules must give back. bin/port.mjs writes FACTS and
 // the loader's PORTS entries with these same rules, so comparing a rule with them only shows the tables are current.
 // The boards: E144's core byte, library and preload as src/fw/models.mjs gave them by hand before its port (D: the
@@ -1821,6 +1852,16 @@ export function factsTests() {
   ok(r.base === 0x60400020 && r.at === 0xb6 && r.target === 0x604000f9, `imageBase: jump at 0xb6 to 0x604000f9 gives ${JSON.stringify(r)}`);
   jump(b, 0x200, 0x600210c5);
   ok(throws(() => imageBase(b)), 'imageBase: two jumps are refused');
+  // the byte search under the rules (findBytes), through objectNameId's for a name: "AB\0" at the first byte, twice in
+  // a row, across the words of its four-byte steps and at the last byte, at each alignment and length of an image
+  // small and large (above 1 MiB it chooses the byte to look for by a count). "AB" cut off at the end is none
+  for (const size of [0x40, 0x100040]) for (let lead = 0; lead < 4; lead++) for (let more = 0; more < 4; more++) {
+    const n = size + more, g = new Uint8Array(lead + n + 4).fill(0x41).subarray(lead, lead + n), want = [0, 3, 0x11, 0x16, n - 3];
+    for (const o of want) g.set([0x41, 0x42, 0], o);
+    const got = searchesOf(() => objectNameId(g, 'AB')), cut = searchesOf(() => objectNameId(g.subarray(0, n - 1), 'AB'));
+    ok(got.length === 1 && same(got[0].at, want) && !searchesOff(got).length, `findBytes: ${n} bytes at offset ${lead}: ${hx(got.map((s) => s.at))}`);
+    ok(cut.length === 1 && same(cut[0].at, want.slice(0, -1)) && !searchesOff(cut).length, `findBytes: ${n - 1} bytes at offset ${lead}, the last pattern cut off: ${hx(cut.map((s) => s.at))}`);
+  }
   // ipiTables on a synthetic block (base 0x60021020) of 3 CPUs: the post's index run at 0x1000 with its load of the
   // doorbell registers after it, the descriptors at 0x2000 (run-time 0x60023020). Controls: no run, a second one, the
   // map's kind of place (off alignment), a wrong bit, rows of another CPU count, no load of the registers.
@@ -1975,14 +2016,26 @@ export function factsTests() {
     // the block's load address, from its index area (src/lab/resources.mjs)
     const resLoad = loadAddress(head(resFile, INDEX_READ));
     let got;
-    try { got = readFacts({ img, family: FAMILIES[m.board.family], resLoad }); } catch (e) { got = e.message; }
+    const searches = searchesOf(() => { try { got = readFacts({ img, family: FAMILIES[m.board.family], resLoad }); } catch (e) { got = e.message; } });
     // the placed rules at the port's places (E143: its own; a model not ported yet: none), on the run-time image with
     // the preload rows read, as bin/port.mjs runs them (dialStore reads E125's word table there)
     const at = (v) => (code === 'E143' ? v : !PORTS[code] ? null : PORTS[code][v] === undefined ? v : PORTS[code][v]);
     const preload = typeof got === 'object' ? got.board?.preload ?? [] : [];
     const run = preload.length ? expandImage(raw, { base: m.image_base, preload }) : img;
     let placed;
-    try { placed = readPlacedFacts({ img: run, at }); } catch (e) { placed = e.message; }
+    searches.push(...searchesOf(() => { try { placed = readPlacedFacts({ img: run, at }); } catch (e) { placed = e.message; } }));
+    // every byte search the rules made gives what a plain loop over the image gives; the controls, on E143: an answer
+    // without its last offset is told apart, and an image changed in place after its bytes were counted is read as it
+    // is now (exposureParams' init taken out, and put back)
+    const off = searchesOff(searches);
+    ok(searches.length > 50 && !off.length, `${code}: ${searches.length} byte searches of the rules, not as a plain loop's: ${off.map((s) => `${hx(s.pat)} at ${s.at.length} offsets`).join('; ')}`);
+    if (code === 'E143') {
+      const s = searches.find((x) => x.at.length), x = img.slice(), o = EXPOSURE_PARAMS_E143.init - 0x50000000;
+      ok(searchesOff([{ ...s, at: s.at.slice(0, -1) }]).length === 1, 'byte searches control: an answer one offset short is refused');
+      const read = [exposureParams(x)];
+      x[o] = 0xcb; read.push(exposureParams(x)); x[o] = 0x00; read.push(exposureParams(x));
+      ok(same(read, [EXPOSURE_PARAMS_E143, undefined, EXPOSURE_PARAMS_E143]), `exposureParams on an image changed in place: ${hx(read)}`);
+    }
     const facts = code === 'E143' ? E143_FACTS : FACTS[code];
     if (code === 'E143') ok(same(got, facts), `${code}: readFacts ${hx(got)}, its facts ${hx(facts)}`);
     else if (facts) ok(typeof got === 'object' && same({ ...got, ...placed }, facts), `${code}: readFacts and readPlacedFacts ${hx(typeof got === 'object' ? { ...got, ...placed } : got)}, its facts ${hx(facts)}`);

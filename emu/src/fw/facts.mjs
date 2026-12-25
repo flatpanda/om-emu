@@ -76,34 +76,73 @@ const bytesAt = (b, o, pat) => o >= 0 && o + pat.length <= b.length && pat.every
 // a ret or a retf (df / de, three bytes: a rule's "after a return" looks three bytes back); rets (f0 fc), which no
 // rule has met at a function's end, is not counted
 const isRet = (img, o) => img[o] === 0xdf || img[o] === 0xde;
+// How often each byte value stands in an image, counted at every COUNT_STEP-th byte (odd, so that a table's words do
+// not alias) and once per image. It only chooses which byte of a pattern findBytes looks for: a wrong count costs time,
+// not a result, so an image changed in place (the tests' controls) is searched as it is now
+const COUNT_STEP = 61, COUNT_MIN = 0x100000, byteCounts = new WeakMap();
+const countsOf = (img) => {
+  let n = byteCounts.get(img);
+  if (!n) {
+    n = new Uint32Array(256);
+    for (let o = 0; o < img.length; o += COUNT_STEP) n[img[o]]++;
+    byteCounts.set(img, n);
+  }
+  return n;
+};
+// onSearch(f): from now on f(img, pat, at) is called with each of findBytes' searches and its answer; onSearch(null)
+// ends it (test/test_facts.mjs checks the rules' searches against a plain loop)
+let searched = null;
+export const onSearch = (f) => { searched = f; };
+// the offsets, ascending, where a pattern (bytes; null: any) stands in an image. It looks for the pattern's rarest byte
+// in the image (its first in an image under COUNT_MIN bytes), four bytes at a time (a word of x = bytes ^ that byte has
+// a zero byte exactly when x - 0x01010101 & ~x & 0x80808080 is not 0), and compares the rest at each. On E143's 32 MB a
+// byte's search takes some 7 ms so and 36 ms with Uint8Array's indexOf, which reads byte by byte; 0x00, 4,870,985 times
+// in the image, takes 27 and 145 ms (X, node 26 on an M4 Max)
+const findBytes = (img, pat) => {
+  const at = [], n = img.length >= COUNT_MIN ? countsOf(img) : null, last = img.length - pat.length;
+  let k = -1;
+  for (let i = 0; i < pat.length; i++) if (pat[i] !== null && (k < 0 || (n && n[pat[i]] < n[pat[k]]))) k = i;
+  if (k < 0) throw new Error('findBytes: a pattern without a byte');
+  const b = pat[k], mask = Math.imul(b, 0x01010101);
+  const scan = (from, to) => {
+    for (let p = from; p < to; p++) {
+      if (img[p] !== b || p < k || p - k > last) continue;
+      let i = 0;
+      while (i < pat.length && (pat[i] === null || img[p - k + i] === pat[i])) i++;
+      if (i === pat.length) at.push(p - k);
+    }
+  };
+  const lead = Math.min(-img.byteOffset & 3, img.length);
+  const words = new Uint32Array(img.buffer, img.byteOffset + lead, img.length - lead >>> 2);
+  scan(0, lead);
+  for (let i = 0; i < words.length; i++) {
+    const x = words[i] ^ mask;
+    if ((x - 0x01010101 & ~x & 0x80808080) !== 0) scan(lead + 4 * i, lead + 4 * i + 4);
+  }
+  scan(lead + 4 * words.length, img.length);
+  searched?.(img, pat, at);
+  return at;
+};
+const wordBytes = (v) => [v & 0xff, v >>> 8 & 0xff, v >>> 16 & 0xff, v >>> 24];
 // the offsets of a string's bytes in an image: nul, also its terminating NUL; after, also a NUL before it (a string of
 // its own, not the tail of another)
 const findString = (img, str, { nul = false, after = false } = {}) => {
-  const s = UTF8_ENC.encode(nul ? str + '\0' : str), at = [];
-  for (let o = img.indexOf(s[0]); o >= 0; o = img.indexOf(s[0], o + 1)) if (bytesAt(img, o, s) && (!after || img[o - 1] === 0)) at.push(o);
-  return at;
+  const at = findBytes(img, UTF8_ENC.encode(nul ? str + '\0' : str));
+  return after ? at.filter((o) => img[o - 1] === 0) : at;
 };
 const hasString = (img, str) => findString(img, str).length > 0;
 // the value a `mov imm32,Rn` (fc cc..cf: Dn, fc dc..df: An) at p loads, or null; the offsets of the loads of v
 const loadAt = (img, p) => (p >= 0 && p + 6 <= img.length && img[p] === 0xfc && (img[p + 1] & 0xec) === 0xcc ? u32(img, p + 2) : null);
-const loadsOf = (img, v) => {
-  const at = [];
-  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) if (loadAt(img, p) === v) at.push(p);
-  return at;
-};
+const loadsOf = (img, v) => findBytes(img, [0xfc, null, ...wordBytes(v)]).filter((p) => loadAt(img, p) === v);
 // the offsets of the words (u32, any alignment) that hold v
-const wordsOf = (img, v) => {
-  const at = [], b0 = v & 0xff;
-  for (let p = img.indexOf(b0); p >= 0 && p + 4 <= img.length; p = img.indexOf(b0, p + 1)) if (u32(img, p) === v) at.push(p);
-  return at;
-};
+const wordsOf = (img, v) => findBytes(img, wordBytes(v)).filter((p) => u32(img, p) === v);
 // the offsets of the `movhu (abs32),Dn` loads (fc ac..af) of word (null: of any word): of d0 only, or with anyReg,
 // of any Dn
 const halfLoads = (img, word, anyReg = false) => {
+  const isLoad = (p) => (anyReg ? img[p + 1] & 0xfc : img[p + 1]) === 0xac;
+  if (word !== null) return findBytes(img, [0xfc, null, ...wordBytes(word)]).filter((p) => isLoad(p) && u32(img, p + 2) === word);
   const at = [];
-  for (let p = img.indexOf(0xfc); p >= 0 && p + 6 <= img.length; p = img.indexOf(0xfc, p + 1)) {
-    if ((anyReg ? img[p + 1] & 0xfc : img[p + 1]) === 0xac && (word === null || u32(img, p + 2) === word)) at.push(p);
-  }
+  for (let p = img.indexOf(0xfc); p >= 0 && p + 6 <= img.length; p = img.indexOf(0xfc, p + 1)) if (isLoad(p)) at.push(p);
   return at;
 };
 // the calls (callAt) whose callee's offset want(to) accepts, as {at, len, to}, in the order of at; callsTo: the
@@ -112,7 +151,12 @@ const callScans = new WeakMap();
 function callScan(img) {
   if (callScans.has(img)) return callScans.get(img);
   const at = [], len = [], to = [];
-  for (let p = 0; p + 7 <= img.length; p++) { const c = callAt(img, p); if (c) { at.push(p); len.push(c.len); to.push(c.to); } }
+  for (let p = 0; p + 7 <= img.length; p++) {
+    const op = img[p];
+    if (op !== 0xdd && op !== 0xcd && op !== 0xfc && op !== 0xfa) continue;               // callAt's first bytes
+    const c = callAt(img, p);
+    if (c) { at.push(p); len.push(c.len); to.push(c.to); }
+  }
   const scan = { at: Int32Array.from(at), len: Uint8Array.from(len), to: Float64Array.from(to) };
   callScans.set(img, scan);
   return scan;
@@ -1461,8 +1505,7 @@ export function settingsChain(img, init) {
 export function exposureParams(img) {
   const call = (o) => { const c = callAt(img, o); return c && (c.len === 7 || c.len === 5) ? c : null; }, found = [];
   const keeper = (o) => (o >= 0 && bytesAt(img, o, [0x00, 0xfc, 0x81]) && bytesAt(img, o + 7, [0xfc, 0x80]) && bytesAt(img, o + 13, [0xde, 0x00, 0x00]) ? u32(img, o + 9) : null);
-  for (let o = img.indexOf(0x00); o >= 0; o = img.indexOf(0x00, o + 1)) {
-    if (img[o + 1] !== 0xfc || img[o + 2] !== 0x82) continue;
+  for (const o of findBytes(img, [0x00, 0xfc, 0x82])) {
     const c1 = call(o + 7), g = c1 && o + 7 + c1.len;
     if (!c1 || !bytesAt(img, g, [0xfc, 0xdc])) continue;
     const c2 = call(g + 6);
@@ -4876,13 +4919,15 @@ export function liveMagnify(img) {
 const STAGE0_MARKS = ['0_3', '0_5', '0_7', '0_9', '0_c', '0_j', '0_k', 'QIS', 'QIE', '0_l'];
 export function stageZeroCalls(img) {
   const rule = 'stageZeroCalls', D = (o) => h8(0x50000000 + o);
-  const found = STAGE0_MARKS.map((m) => findString(img, m, { nul: true, after: true }));
+  // three searches, not twenty: the strings that begin as the marks do ("0_", "QI"), and the loads of a0
+  const heads = new Map([...new Set(STAGE0_MARKS.map((m) => m.slice(0, 2)))].map((h) => [h, findString(img, h, { after: true })]));
+  const found = STAGE0_MARKS.map((m) => { const s = UTF8_ENC.encode(m + '\0'); return heads.get(m.slice(0, 2)).filter((o) => bytesAt(img, o, s)); });
   if (found.some((at) => !at.length)) return undefined;
-  const { base } = imageBase(img), sites = [];
+  const { base } = imageBase(img), sites = [], a0Loads = findBytes(img, [0xfc, 0xdc]);
   for (const [i, m] of STAGE0_MARKS.entries()) {
     const at = found[i];
     if (at.length !== 1) throw new Error(`${rule}: ${at.length} "${m}" marks, want one`);
-    const loads = loadsOf(img, base + at[0]).filter((p) => img[p + 1] === 0xdc);
+    const loads = a0Loads.filter((p) => loadAt(img, p) === base + at[0]);
     if (loads.length !== 1) throw new Error(`${rule}: ${loads.length} loads of the mark "${m}" into a0, want one`);
     sites.push(loads[0]);
   }
@@ -9875,10 +9920,8 @@ export function objectNameId(img, name) {
   };
   const want = [...name].map((c) => c.charCodeAt(0)), hits = [];
   if (want.length) {
-    for (let o = img.indexOf(want[0]); o >= 0 && o + OBJECT_RECORD <= img.length; o = img.indexOf(want[0], o + 1)) {
-      let k = 1;
-      while (k < want.length && img[o + k] === want[k]) k++;
-      if (k < want.length || img[o + k] !== 0 || !looks(o)) continue;
+    for (const o of findBytes(img, [...want, 0])) {
+      if (!looks(o)) continue;
       let run = 1;
       for (let p = o - OBJECT_RECORD; looks(p) && run < OBJECT_RUN_MIN; p -= OBJECT_RECORD) run++;
       for (let p = o + OBJECT_RECORD; looks(p) && run < OBJECT_RUN_MIN; p += OBJECT_RECORD) run++;

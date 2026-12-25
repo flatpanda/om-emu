@@ -7,13 +7,12 @@
 //   script  bin/session.mjs's tokens that show it on a blank camera (--nvram off --settle 400); word*n is n times word:
 //           node emu/bin/walk.mjs MODEL --walk known replays them
 //   owner   the task of the round of 2026-12-24, or the document's section, that owns it
-//   text    a part of the message's signature that names the stop (its addresses are the body's)
+//   text    a part of the message's signature that names the stop (its addresses are the body's). An event storm's names no
+//           place: such a row holds for a finding whose tokens end in its script alone (host/walk.mjs knownRow)
 const row = (model, kind, script, owner, text) => ({ model, kind, owner, text,
   script: script.split(' ').flatMap((x) => { const [t, n = 1] = x.split('*'); return Array(Number(n)).fill(t); }) });
 const each = (rows, ...rest) => rows.map(([model, kind, script, text]) => row(model, kind, script, rest[0], text ?? rest[1]));
 export const STOPS = [
-  // the menu
-  row('E148', 'stop', 'menu right*2 down*2 ok ok', 'nobody yet: EVF Adjust', 'event storm: more than 810 GESetEvent calls'),
   // the Super Control Panel: AF Mode turned back from S-AF, to its last choice
   ...each(['E143', 'E146', 'E147'].map((m) => [m, 'stop', 'ok down main_dial:-1 wait:1000']), 'nobody yet: AF Mode\'s last choice',
     'S-FSNAND: NAND access 0x10200 of 131072 bytes at flash 0x418a0000'),

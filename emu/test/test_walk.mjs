@@ -17,7 +17,7 @@
 //                  the table's (all pages: node emu/bin/walk.mjs E143 --walk menu --parts 8 --jobs 4)
 //   node emu/test/test_walk.mjs [--units | --gate | --controls | --functions | --menu]
 import { spawnPool } from './testrun.mjs';
-import { FINDINGS, SETTLE, command, frozen, joinParts, knownRow, legStart, pickToken, shrink, signature, sortRecord, verdictOf } from '../host/walk.mjs';
+import { FINDINGS, SETTLE, Walk, command, frozen, joinParts, knownRow, legStart, pickToken, shrink, signature, sortRecord, verdictOf } from '../host/walk.mjs';
 import { STOPS } from '../host/walkstops.mjs';
 import { parseToken } from '../host/session.mjs';
 import { MODELS } from '../src/fw/models.mjs';
@@ -100,6 +100,15 @@ export async function walkUnits() {
   t.ok(knownRow(rows, 'E146', f('NavError: stopped at 0x1')) === null && knownRow(rows, 'E143', f('stopped at 0x3')) === null
     && knownRow(rows, 'E143', { ...f('stopped at 0x1'), kind: 'frame' }) === null, 'control: another body, message or kind passes as known');
   const part = (more) => ({ model: 'E143', walk: 'keys', counts: { steps: 2, sessions: 1, input: 0 }, cpu_s: 1, findings: [], ...more });
+  // an event storm's message names no place: known only at the end of the row's script
+  const storm = [{ model: 'E148', kind: 'stop', text: 'event storm: more than 810 GESetEvent calls', owner: 'o', script: ['ok', 'ok'] }], S = 'NavError: UI_IN group 1: event storm: more than 810 GESetEvent calls in step 84-key ok up';
+  t.ok(knownRow(storm, 'E148', f(S, { tokens: ['menu', 'ok', 'ok'] })) === storm[0] && knownRow(storm, 'E148', f(S, { tokens: ['menu', 'play'], script: ['menu', 'ok', 'ok'] })) === storm[0], 'a listed storm is not known');
+  t.ok([{ tokens: ['menu', 'ok', 'play'] }, { tokens: ['ok'] }, { tokens: ['ok', 'ok'], script: ['play'] }].every((x) => knownRow(storm, 'E148', f(S, x)) === null), 'control: a storm in another place passes as the listed one');
+  const w = new Walk({ model: 'E148', known: storm });
+  for (const x of [['menu', 'ok', 'ok'], ['menu', 'play'], ['a', 'ok', 'ok']]) { w.tokens = x; w.find({ kind: 'stop', text: S }, 'here'); }
+  t.ok(w.findings.length === 2 && w.findings[0].known === storm[0] && w.findings[0].times === 2 && w.findings[1].known === null, `two storms in one walk: ${JSON.stringify(w.findings)}`);
+  const two = (x) => part({ findings: [f(S, x)] });
+  t.ok(verdictOf(joinParts([two({ known: storm[0], script: ['ok', 'ok'] }), two({ known: null, script: ['menu', 'play'] })])) === 1, 'an unknown storm of another part is joined with a known one');
   const doc = joinParts([part({ findings: [f('stopped at 0x1', { known: rows[0], script: ['a', 'b', 'c'] })] }), part({ findings: [f('NavError: stopped at 0x1', { known: rows[0], script: ['b'] })] })]);
   t.ok(doc.findings.length === 1 && doc.findings[0].times === 2 && doc.findings[0].script.join() === 'b' && doc.counts.steps === 4 && verdictOf(doc) === 0, `the parts joined: ${JSON.stringify(doc)}`);
   t.ok(verdictOf(joinParts([part({ findings: [f('new', { known: null })] })])) === 1, 'a finding with no row passes');

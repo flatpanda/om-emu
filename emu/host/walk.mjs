@@ -103,8 +103,13 @@ export async function shrink(tokens, fails, limit = 40) {
   }
 }
 
-// The table's row of a finding on a body: its kind and its text a part of the signature; null: unknown
-export const knownRow = (rows, model, f) => rows.find((k) => k.model === model && k.kind === f.kind && signature(f.text).includes(k.text)) ?? null;
+// The table's row of a finding on a body: its kind and its text a part of the signature; null: unknown. A message that is
+// the same wherever it happens (an event storm's) says nothing of the place: the finding's script, or its tokens, then
+// end in the row's script too
+const PLACELESS = /^event storm: /;
+export const knownRow = (rows, model, f) => rows.find((k) => k.model === model && k.kind === f.kind && signature(f.text).includes(k.text)
+  && (!PLACELESS.test(k.text) || (f.script ?? f.tokens ?? []).slice(-k.script.length).join(' ') === k.script.join(' '))) ?? null;
+const rowName = (k) => (k ? k.script.join(' ') : null);
 
 export const command = (model, tokens, more = []) => ['node emu/bin/session.mjs', '--model', model, '--nvram off', '--settle', SETTLE, ...more, ...tokens].join(' ');
 
@@ -120,7 +125,7 @@ export function joinParts(parts) {
     if (p.functions && p !== parts[0]) { (doc.functions ??= { ...p.functions, tried: [], other: p.functions.other && [] }).tried.push(...p.functions.tried); doc.functions.other?.push(...p.functions.other ?? []); }
     if (p.menu && p !== parts[0]) (doc.menu ??= { pages: p.menu.pages, rows: [] }).rows.push(...p.menu.rows);
     for (const f of p.findings ?? []) {
-      const old = doc.findings.find((x) => x.kind === f.kind && signature(x.text) === signature(f.text));
+      const old = doc.findings.find((x) => x.kind === f.kind && signature(x.text) === signature(f.text) && rowName(x.known) === rowName(f.known));
       if (!old) { doc.findings.push({ ...f }); continue; }
       old.times += f.times;
       old.at = [...new Set([...old.at, ...f.at])];
@@ -178,7 +183,8 @@ export class Walk {
   }
   find(sorted, at) {
     const f = { ...sorted, at: [at], tokens: [...this.tokens], hint: this.hint }, sig = signature(f.text);
-    const old = this.findings.find((x) => x.kind === f.kind && signature(x.text) === sig);
+    f.known = knownRow(this.known, this.model, f);
+    const old = this.findings.find((x) => x.kind === f.kind && signature(x.text) === sig && x.known === f.known);
     if (old) { old.times++; if (!old.at.includes(at)) old.at.push(at); if (f.tokens.length < old.tokens.length) old.tokens = f.tokens; return; }
     this.findings.push({ ...f, times: 1 });
   }
@@ -202,7 +208,7 @@ export class Walk {
   // a row of the table: its script on a session of its own ends in its finding still: {row, held, got}
   async held(row) {
     const got = await this.replay(row.script);
-    return { row, held: got !== null && knownRow([row], row.model, got) !== null, got };
+    return { row, held: got !== null && knownRow([row], row.model, { ...got, tokens: row.script }) !== null, got };
   }
   // the findings against the table: each gets its row (known) or its shortest script (script; null: the tokens without
   // the inputs that were not taken do not end in it again on a session of their own)
@@ -215,6 +221,7 @@ export class Walk {
       const from = f.hint && await fails(f.hint) ? f.hint : f.tokens;       // hint: the script a directed walk would have written
       const r = from.length ? await shrink(from, fails, this.limit) : { tokens: null, done: true };
       Object.assign(f, { script: r.tokens, shrunk: r.done });
+      if (!row && r.tokens) f.known = knownRow(this.known, this.model, f);        // (a placeless message: the shortest script is a row's)
     }
     return this.findings;
   }

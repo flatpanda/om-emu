@@ -767,11 +767,10 @@ if (take("the kind-2 and kind-3 OSD level")) {
 }
 // the imgpro unit's model (S-IMGPRO) on a bare machine; the firmware's driver on it runs in camapp 3 above
 if (take("the imgpro unit (S-IMGPRO)")) {
-  const { imgproUnits } = await import('../test/test_imgpro.mjs');
-  const iu = imgproUnits();
-  console.log(`the imgpro unit (S-IMGPRO), its units: ${iu.checks - iu.bad.length}/${iu.checks}`);
-  iu.bad.forEach((x) => console.log('  ', x));
-  bad += iu.bad.length;
+  const { imgproUnits, imgproOldUnits, imgproImages } = await import('../test/test_imgpro.mjs');
+  const iu = imgproUnits(), ou = imgproOldUnits(), im = await imgproImages();
+  console.log(`the imgpro unit (S-IMGPRO), its units: ${iu.checks - iu.bad.length}/${iu.checks}; the older boards' layout: ${ou.checks - ou.bad.length}/${ou.checks}; both in the images: ${im.checks - im.bad.length}/${im.checks}`);
+  for (const r of [iu, ou, im]) { r.bad.forEach((x) => console.log('  ', x)); bad += r.bad.length; }
 }
 // unit 11's model (S-IMGPRO11) on a bare machine; its window code (H-WINDOW) on E143, E146 and E147, the firmware's
 // driver natively on it and the run's probe under OM_EMU_REC_WB=run (E143) in a process of its own; the run's probe
@@ -3170,6 +3169,16 @@ if (take("REC_IMAGE's task on the E144 family (E144, E148, E139, E145, E129, E13
     const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
     console.log(`${m}: ${lines.find((l) => /^REC_IMAGE's task on the E144 family/.test(l)) ?? "REC_IMAGE's task on the E144 family: FAILED"}`);
     if (r.status !== 0) { lines.filter((l) => !/^REC_IMAGE's task/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+  }
+}
+// control camapp 3 and the two gates of S1 on the E144 family (test_oldgates.mjs; docs/model-survey.md finding 188): the
+// open on the older imgpro unit, S1 to phase 102 and the take API's 0x20 and 0x40; controls: each gate shut, camapp 1
+if (take("the S1 gates of the older bodies (E144, E148, E139)")) {
+  const runs = ['E144', 'E148', 'E139'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_oldgates.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [m, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`${m}: ${lines.find((l) => /^the S1 gates of the older bodies/.test(l)) ?? 'the S1 gates of the older bodies: FAILED'}`);
+    if (r.status !== 0) { lines.filter((l) => !/^the S1 gates/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
   }
 }
 // the image engine's job at S2 of a sequential and of an AE bracket (test_dspeng.mjs; docs/hle-gaps/4.6.md 4.6.26): the

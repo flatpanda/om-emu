@@ -1282,19 +1282,19 @@ natively is refused. Every hit there has `core`, the core it happened on, and it
 names a `{pc, core}` entry's hits `PC@CORE`. A pc where the lab stops that core (`hooked`: `{pc, core, hook}`) is
 recorded as kind `pc` when the lab lets the instruction run and as kind `hook` when it answers in its place. A `mem`
 range names no core. `break` and `cont`'s `stops` hold CPU 0 alone and refuse another core. A stopping watchpoint stops
-at any core's access: `watch.core` names the core, `watch.pc` is its pc, the stop's `regs` are CPU 0's, and the op
-`core` reads that core right after the access. `during` is `turn` where the lab ran the core at CPU 0's idle point;
-`step` runs nothing there (`harness: true`). `hits {limit?}` takes the hits since the last take: `hits` (the first
-`limit`, default 10,000: `kind` pc, hook or mem, `pc` in the disassembly notation, `hook`, `range`, `addr`, `size`,
-`dir`, `value`, the 16 registers before the instruction or as the access happens, `lab_ns`, the lab clock at the hit,
-which hits close together can share, and `stack` for a pc the probe's `stack: [[pc, n], ...]` names: the n words, at
-most 256, read from `sp` up at the hit by the debugger, which the run does not see; a word that cannot be read ends
-them, and a hit the log drops reads none), `dropped` (the rest, counted: the log keeps the first 10,000 since the last
-take) and `counts` (each pc and range, every hit counted). The log outlives a session's close, so a power-off's hits are
-taken after it. `detach` turns the probes off with the rest. A host may hold a debug stop by a callback instead of a
-blocking queue (`holdStop`, `src/debug/live.mjs`): the scripted session does (Scripted sessions), so `break` and
-stopping watchpoints are accepted there; it runs its own tokens at the stop and lets it go at `resume` (it does not
-script `cont`, whose answer is deferred).
+at any core's access (`docs/hle-gaps/4.6.md` 4.6.36): `watch.core` names the core, `watch.pc` is its pc, the stop's
+`regs` are CPU 0's, and the op `core` reads that core right after the access. `during` is `turn` where the lab ran the
+core at CPU 0's idle point; `step` runs nothing there (`harness: true`). `hits {limit?}` takes the hits since the last
+take: `hits` (the first `limit`, default 10,000: `kind` pc, hook or mem, `pc` in the disassembly notation, `hook`,
+`range`, `addr`, `size`, `dir`, `value`, the 16 registers before the instruction or as the access happens, `lab_ns`, the
+lab clock at the hit, which hits close together can share, and `stack` for a pc the probe's `stack: [[pc, n], ...]`
+names: the n words, at most 256, read from `sp` up at the hit by the debugger, which the run does not see; a word that
+cannot be read ends them, and a hit the log drops reads none), `dropped` (the rest, counted: the log keeps the first
+10,000 since the last take) and `counts` (each pc and range, every hit counted). The log outlives a session's close, so
+a power-off's hits are taken after it. `detach` turns the probes off with the rest. A host may hold a debug stop by a
+callback instead of a blocking queue (`holdStop`, `src/debug/live.mjs`): the scripted session does (Scripted sessions),
+so `break` and stopping watchpoints are accepted there; it runs its own tokens at the stop and lets it go at `resume`
+(it does not script `cont`, whose answer is deferred).
 
 **Calling a firmware function (`call`).** On the live route, `call` runs one firmware function natively between ticks
 (the session running or halted) or at a breakpoint's or a watchpoint's debug stop (below; refused while a stopping

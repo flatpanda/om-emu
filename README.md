@@ -10,9 +10,10 @@ that translate the lab's E143 addresses into their own builds.
 
 It is not a full-system emulator. The firmware does not boot from reset: the lab runs the kernel's own initialisation
 with a few boot steps stood in, then drives the start of the display, the GUI and the camera application from a harness
-task of its own. The image sensor, the autofocus's scan and the arithmetic of the image pipeline are not modelled; on the OM-1, OM-1 Mark II and OM-3 the firmware's own shooting tasks run over stand-ins for them, and on the other
-bodies a stand-in produces what those tasks would. No firmware is included in this repository: you download it from the
-vendor yourself (see "Quick start").
+task of its own. The image sensor, the autofocus's scan and the arithmetic of the image pipeline are not modelled; on
+the OM-1, OM-1 Mark II and OM-3 the firmware's own shooting tasks run over stand-ins for them, and on the other bodies a
+stand-in produces what those tasks would. No firmware is included in this repository: you download it from the vendor
+yourself (see "Quick start").
 
 **Try it in your browser: [flatpanda.github.io/om-emu](https://flatpanda.github.io/om-emu/).** The player runs there
 in a Web Worker, from static files. You give it the camera's `.BIN` (the page shows a one-line command that downloads

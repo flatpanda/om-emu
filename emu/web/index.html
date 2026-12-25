@@ -408,12 +408,15 @@ async function saveKept(dir = null) {
   if (bad) throw new Error(bad.error);
   return cards.map((c) => { const name = saveName(c.dir, '', 'omsd').replace('--', '-'); ui.download(new Blob([c.bytes]), name); return name; });
 }
+// The page cannot see whether the browser wrote a download (denied, or its Save dialog cancelled): so before the only copy
+// goes, whoever saved it says that the file is there. Anything but yes, Escape too, keeps the card
+const savedForSure = async (names, yes) => (await ask(`Is ${names.join(' and ')} in your downloads? This browser's copy is gone after this.`, [['saved', yes], ['no', 'Keep it']])) === 'saved';
 $('cardclear').onclick = async () => {
   if (!PP.worker) return;
   const a = await ask('Forget the kept card? The pictures on it are gone from this browser.', [['save', 'Save it to a file, then forget it'], ['forget', 'Forget it'], ['no', 'Keep it']]);
   if (a !== 'save' && a !== 'forget') return;
   if (a === 'save') {
-    try { const names = await saveKept(); if (!names.length) { $('optnote').textContent = 'this browser keeps no card'; return; } } catch (e) { $('optnote').textContent = `the card was not saved, and is still kept: ${e.message}`; return; }
+    try { const names = await saveKept(); if (!names.length) { $('optnote').textContent = 'this browser keeps no card'; return; } if (!(await savedForSure(names, 'Yes, forget it'))) { $('optnote').textContent = 'the card is still kept'; return; } } catch (e) { $('optnote').textContent = `the card was not saved, and is still kept: ${e.message}`; return; }
   }
   PP.worker.postMessage({ type: 'clear-card' });
 };
@@ -422,8 +425,9 @@ $('opt-cardfile').onchange = (e) => { delete ARGS.card_replace; if (e.target.fil
 async function replaceCard(m) {
   const name = ARGS.card_file.name;
   const a = await ask(`${m.message}. Start with ${name} in its place? The pictures on the kept card are then gone from this browser.`, [['save', 'Save the kept card to a file, then replace it'], ['replace', 'Replace it'], ['no', 'Keep the kept card']]);
-  if (a === 'save') { try { await saveKept(m.card_kept); } catch (e) { fwStatus(`not started, and the kept card is as it was: ${e.message}`); return; } }
-  if (a === 'save' || a === 'replace') { ARGS.card_replace = true; go(firmwareFile); return; }
+  let sure = a === 'replace';
+  if (a === 'save') { try { sure = await savedForSure(await saveKept(m.card_kept), 'Yes, replace it'); } catch (e) { fwStatus(`not started, and the kept card is as it was: ${e.message}`); return; } }
+  if (sure) { ARGS.card_replace = true; go(firmwareFile); return; }
   delete ARGS.card_file; $('opt-cardfile').value = '';
   fwStatus(`${name} is not used, and the kept card is as it was: start again to go on with it`);
 }

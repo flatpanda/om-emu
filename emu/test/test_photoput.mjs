@@ -459,6 +459,8 @@ export async function cardmoveBrowser() {
     const reload = async () => { await page.S('Page.navigate', { url }); await sleep(500); await ready(); await page.until(`!document.getElementById('fwcache').disabled`, 20000); };
     const start = () => page.ev(`document.getElementById('fwcache').click(), true`), settledStart = () => page.until(`window.__playPage?.status?.phase === 'running' || document.getElementById('ask').open || /could not start/.test(document.getElementById('fwstatus').textContent)`);
     const answer = async (a) => { const q = await page.until(`document.getElementById('ask').open && document.getElementById('ask-text').textContent`, 60000); await page.ev(`document.querySelector('#ask [data-answer="${a}"]').click(), true`); return q; };
+    // the second question, after a save: the file's name in it
+    const sure = async (a) => { const q = await page.until(`document.getElementById('ask').open && /in your downloads/.test(document.getElementById('ask-text').textContent) && document.getElementById('ask-text').textContent`, 60000); await page.ev(`document.querySelector('#ask [data-answer="${a}"]').click(), true`); return q || ''; };
     const listed = async () => (await get('/api/card')).files?.filter((f) => !f.dir).map((f) => f.path);
     await ready(); await page.choose('#fwfile', [H.bin]); await settledStart(); await addTwo(page);
     const read = async (p) => new Uint8Array(Buffer.from(await page.ev(`(async () => { const b = await (await window.__player.api('/api/card/file?path=${p}')).bytes(); let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); })()`), 'base64'));
@@ -485,8 +487,8 @@ export async function cardmoveBrowser() {
     await page.until(`!document.getElementById('fwcache').disabled`, 20000); await start(); await settledStart();
     ok(J(await listed()) === J(two), `refused and not replaced, the kept card is as it was: ${J(await listed())}`);
     await reload(); await page.choose('#opt-cardfile', [made]); await start(); await settledStart(); await answer('save');
-    const old = await dl.next(new RegExp(`^card-${MODEL}-\\d{8}-\\d{6}\\.omsd$`)), oldLs = tool('card.mjs', ['ls', old ?? '', 'DCIM/100OMSYS']);
-    ok(oldLs.status === 0 && two.every((f) => oldLs.text.includes(path.basename(f))), `the kept card saved before it is replaced: ${oldLs.status} ${oldLs.text.slice(0, 300)}`);
+    const old = await dl.next(new RegExp(`^card-${MODEL}-\\d{8}-\\d{6}\\.omsd$`)), oldLs = tool('card.mjs', ['ls', old ?? '', 'DCIM/100OMSYS']), oldQ = await sure('saved');
+    ok(oldLs.status === 0 && oldQ.includes(path.basename(old ?? '?')) && two.every((f) => oldLs.text.includes(path.basename(f))), `the kept card saved before it is replaced: ${oldLs.status} ${oldLs.text.slice(0, 300)}`);
     await page.until(`window.__playPage?.status?.phase === 'running'`);
     ok(J(await listed()) === J([mine]) && /started with the card made\.omsd, which this browser now keeps/.test(await text('optnote')), `the card file in the slot: ${J(await listed())}; ${await text('optnote')}`);
     await input({ type: 'token', token: 'WAIT:1500' }); await input({ type: 'key', id: 'play', action: 'down' }); await input({ type: 'key', id: 'play', action: 'up' }); await input({ type: 'token', token: 'WAIT:2500' }); await sleep(1500);
@@ -497,8 +499,20 @@ export async function cardmoveBrowser() {
     // forget it, saved first
     await reload(); await page.ev(`document.getElementById('cardclear').click(), true`); await answer('no'); await sleep(500);
     ok(!(await page.ev(`window.__stages.includes('card-cleared')`)), 'Forget the kept card, answered Keep it: kept');
+    // the browser refuses the download: the page asks for the file, and without a yes the card stays (No, and Escape)
+    await page.S('Page.setDownloadBehavior', { behavior: 'deny' });
+    for (const how of ['no', 'Escape']) {
+      await page.ev(`document.getElementById('cardclear').click(), true`); await answer('save');
+      let q;
+      if (how === 'no') q = await sure('no');
+      else { q = await page.until(`document.getElementById('ask').open && /in your downloads/.test(document.getElementById('ask-text').textContent) && document.getElementById('ask-text').textContent`, 60000); await page.ev(`document.getElementById('ask').close(), true`); }
+      await sleep(500);
+      ok(new RegExp(`card-${MODEL}-\\d{8}-\\d{6}\\.omsd`).test(q) && !(await page.ev(`window.__stages.includes('card-cleared')`)) && /still kept/.test(await text('optnote')), `a download that is refused, ${how}: ${q}; ${await text('optnote')}`);
+    }
+    await dl.start();
     await page.ev(`document.getElementById('cardclear').click(), true`); await answer('save');
     const last = await dl.next(new RegExp(`^card-${MODEL}-\\d{8}-\\d{6}\\.omsd$`)), lastLs = tool('card.mjs', ['ls', last ?? '', path.dirname(mine)]);
+    ok(!(await page.ev(`window.__stages.includes('card-cleared')`)), 'saved, and still kept until the second answer'); await sure('saved');
     ok(lastLs.status === 0 && lastLs.text.includes(path.basename(mine)) && await page.until(`window.__stages.includes('card-cleared')`, 20000), `and saved first: ${lastLs.status} ${lastLs.text.slice(0, 200)}`);
     await start(); await settledStart();
     ok(J(await listed()) === '[]', `then the card is blank: ${J(await listed())}`);

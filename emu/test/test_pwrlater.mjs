@@ -13,6 +13,10 @@
 //                  by the voltage; an empty battery 0, then 1; and without the later inits 0. Then two shots, each with
 //                  MENU after it: the MN writes the pack's count of shots (0x11 kind 3), 1 and then 2 (docs/hle-gaps/
 //                  4.7.md 4.7.62); the control, a pack that does not answer: none
+//   sleepRuleUnits   (no firmware) whose sleeps are the lab clock's (src/lab/menu.mjs sleeps_on_lab_clock): in a step's
+//                  call the lab task's own, DISPLAY's and CHANGE's, not those of a kernel task that woke inside it, which
+//                  would never block and starve PER_SCPU under the later init; in a settle, in a display run on a harness
+//                  stack and without K-DISPTASK as before; the control, the step's count alone, keeps it on the lab clock
 //   node emu/test/test_pwrlater.mjs [battery]   (exit 1 on a failure)
 import { createHash } from 'node:crypto';
 
@@ -23,6 +27,22 @@ const BAT_ANSWER = '3b11' + '000000013301' + '00'.repeat(51), RECOMMEND_14 = '00
 // each body's battery level getter and the power manager's event function (E143 0x5041fe53, 0x50043f55; notation), and the
 // event of the voltage check
 const BATTERY_AT = { E143: [0x5041FE53, 0x50043F55], E146: [0x5041B680, 0x50044B5C], E147: [0x504297D5, 0x50044ADB] }, VOLTAGE_CHECK = 7;
+
+export async function sleepRuleUnits() {
+  const { MenuLab } = await import('../src/lab/menu.mjs');
+  const bad = [], P = MenuLab.prototype, LAB = 1, DISP = 2, CHANGE = 3, OTHER = 59;
+  // a lab with the task `cur` running in a step (display_runs 1) of the kind given
+  const lab = (cur, more = {}) => ({ __proto__: P, call_depth: 1, depth: 0, run_task: null, display_runs: 1,
+    lt: { tid: LAB, tcb: (t) => 0x1000 + t, current: () => 0x1000 + cur, settling: false, time_mode: true },
+    display_task: { running: () => cur === DISP, sleeping: () => false }, change_task: { running: () => cur === CHANGE }, ...more });
+  const settle = { lt: { ...lab(OTHER).lt, settling: true } }, start = { lt: { ...lab(OTHER).lt, time_mode: false } };
+  const rows = [['the lab task in its call', lab(LAB), true], ['DISPLAY in it', lab(DISP), true], ['CHANGE in it', lab(CHANGE), true],
+    ['another task in it', lab(OTHER), false], ['another task in a settle', lab(OTHER, settle), true], ['before the time mode', lab(OTHER, start), true],
+    ['a run on a harness stack', lab(OTHER, { depth: 1 }), true], ['without K-DISPTASK', lab(OTHER, { display_task: null }), true], ['no step, no call', lab(OTHER, { display_runs: 0, call_depth: 0 }), false]];
+  for (const [what, l, want] of rows) if (l.sleeps_on_lab_clock() !== want) bad.push(`${what}: ${want ? 'natively' : 'on the lab clock'}`);
+  if (lab(OTHER, { preempts_lab_call: () => false }).sleeps_on_lab_clock() !== true) bad.push('control, the step\'s count alone: natively');
+  return { checks: rows.length + 1, bad, skipped: [] };
+}
 
 export async function pwrLaterSession() {
   const bad = [], skipped = [];
@@ -169,7 +189,7 @@ export async function batterySession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   let failed = 0;
-  for (const [name, f] of [['the power manager\'s later inits', pwrLaterSession], ['the battery', batterySession]].slice(process.argv[2] === 'battery' ? 1 : 0)) {
+  for (const [name, f] of [['the sleeps in a lab call', sleepRuleUnits], ['the power manager\'s later inits', pwrLaterSession], ['the battery', batterySession]].slice(process.argv[2] === 'battery' ? 2 : 0)) {
     const { checks, bad, skipped } = await f();
     for (const b of bad) console.log(`   FAIL ${b}`);
     for (const x of skipped) console.log(`SKIPPED ${x}`);

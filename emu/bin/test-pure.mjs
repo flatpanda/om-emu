@@ -254,6 +254,7 @@ import { sceneTokenUnits } from '../test/test_scenetokens.mjs';
 import { touchPixelUnits } from '../test/test_touchpixel.mjs';
 import { playFileUnits } from '../test/test_playfile.mjs';
 import { usbDevUnits } from '../test/test_usbdev.mjs';
+import { sleepRuleUnits } from '../test/test_pwrlater.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
 import { coreInspectUnits } from '../test/test_coreinspect.mjs';
@@ -460,6 +461,7 @@ report('the USB mode\'s choice read by its form, --usb host\'s refusal (test_usb
 report('budgeted continues: a pause in a loop that visits at every pass, slices as one continue (src/machine.mjs)', budgetUnits());
 report('stopping watchpoints that another core hits: the stop, the core named, the run after it (src/core/cores.mjs)', coreWatchUnits());
 report('the USB device controller\'s model on the start\'s register order, the USB tasks\' start rows (test_usbdev.mjs)', await usbDevUnits());
+report('whose sleeps are the lab clock\'s in a lab call (src/lab/menu.mjs, test_pwrlater.mjs)', await sleepRuleUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
 report('interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits());
 if (runFacts) {

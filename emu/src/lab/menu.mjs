@@ -425,8 +425,18 @@ export class MenuLab extends T.TextDisplayLab {
   // entries); its full path (0x50053600) returns with ssc lock 0x15 still taken, and the next post spun on it (fault 7)
   // While the DISPLAY task sleeps in the kernel (K-CHGTASK, src/lab/disptask.mjs) whatever runs is another task, also in
   // the lab's own OPEN, a display run: PER_SLOPE's loop, on the lab clock there, kept the CHANGE task from running (X)
+  // So too in a call of the lab task's own outside a display run, although step() counts every step as one: a task whose
+  // sleep ends inside the call sleeps natively again. On the lab clock it never blocked, and the tasks below it waited
+  // for good: E143's 59 and 121 (OlyTaSS(100) and (80) in a loop), awake in the 2 ms of the power manager's later init
+  // (H-PWRLATER), kept PER_SCPU from its transfer until its timer ran out and it asked for a reset (X, with nand_ctl
+  // native and the audio off; whether a sleep ends there is the start's timing alone). DISPLAY's and CHANGE's own sleeps
+  // stay as K-CHGTASK has them. Without K-DISPTASK a step may itself be the display's run (the lab's OPEN), as before
+  preempts_lab_call() {
+    return !!this.display_task && (this.call_depth ?? 0) > 0 && !this.lt.settling && this.lt.time_mode && (this.depth ?? 0) === 0
+      && !this.display_task.running() && !this.change_task?.running() && this.lt.current() !== this.lt.tcb(this.lt.tid);
+  }
   sleeps_on_lab_clock() {
-    if (this.display_task?.sleeping()) return false;
+    if (this.display_task?.sleeping() || this.preempts_lab_call()) return false;
     if (this.lab_task_call() || this.display_runs > 0 || this.display_task?.running()) return true;
     return (this.depth ?? 0) > 0 && (this.run_task == null || this.lt.current() === this.run_task);
   }

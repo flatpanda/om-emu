@@ -261,8 +261,8 @@ export async function edgeSession() {
 // The bodies whose shooting component does not run: a button's setting with Magnify's value (E122's EXP button has it
 // from the start), the button, the live view's width on the 720 pixels of the screen, and the rate one click of the
 // dial gives from 10x (E133's goes the other way)
-const STAND_IN = { E118: ['set:571=2268', 'shortcut', 720], E120: ['set:571=2268', 'shortcut', 720], E122: ['wait:1', 'exp', 720], E125: ['set:571=2274', 'ael', 720],
-  E130: ['set:47=2274', 'custom_key', 720], E133: ['set:47=2274', 'custom_key', 720, 7], E134: ['set:570=3352', 'ael', 720], E137: ['set:570=3352', 'ael', 720], E139: ['set:570=3352', 'ael', 640],
+const STAND_IN = { E118: ['set:571=2268', 'shortcut', 640], E120: ['set:571=2268', 'shortcut', 640], E122: ['wait:1', 'exp', 640], E125: ['set:571=2274', 'ael', 640],
+  E130: ['set:47=2274', 'custom_key', 640], E133: ['set:47=2274', 'custom_key', 640, 7], E134: ['set:570=3352', 'ael', 640], E137: ['set:570=3352', 'ael', 640], E139: ['set:570=3352', 'ael', 640],
   E140: ['set:47=3474', 'custom_key', 640], E142: ['set:47=3474', 'custom_key', 640], E144: ['set:570=3352', 'ael', 640], E148: ['set:1964=3352', 'ael', 640] };
 export async function standInSession() {
   const bad = [], notes = [];

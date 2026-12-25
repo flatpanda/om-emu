@@ -14,7 +14,8 @@
 //                 Last, Shadow Adj (4.8.55): its five requests in order (the block means, the unit's run, the copy with the
 //                 maps), a new file whose pixels are the SOURCE'S within the encoder's step (S-SATMAP applies no tone
 //                 correction; the control: the source upside down), and the session saying so: the stand-ins listed, the
-//                 frame's and the Card panel's sentences, still after the camera is powered off
+//                 frame's and the Card panel's sentences, still after the camera is powered off;
+//                 and in the session after, Shadow Adj as its first edit saves a file
 //   node emu/test/test_coloredit.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -136,6 +137,17 @@ export async function colourEditSession() {
       // the next session of the same player: the card keeps the file, and the sentence stays
       pl.close_session(); pl.open_session();
       ok(pl.session !== s && pl.stand_ins_in_use().includes('S-SATMAP') && SAID.test(pictureSource(pl.stand_ins_in_use())), `${tag}: said in the next session too`);
+      // and there Shadow Adj is the first edit: the play module stores 112 bytes in a block of 14 it asked for (E143
+      // 0x518afaae), which stopped the session on E143 while S-HEAP packed its blocks to 16 bytes (heap_blocks, 'pool' now)
+      const s2 = pl.session, lab2 = s2.lab, run2 = () => lab2.sim.m.devices.imgsat.runs, had = files().size;
+      const wait = (ns) => { const to = lab2.lab_time() + ns; while (lab2.lab_time() < to) s2.idle_slice(Math.min(to, lab2.lab_time() + 50e6)); };
+      const tap = (k) => { s2.key(k, 'down'); s2.camapp.pump(); wait(150e6); s2.key(k, 'up'); s2.camapp.pump(); wait(1200e6); };
+      wait(1500e6);
+      const none = run2();
+      for (const k of ['play', 'ok', 'ok', 'ok', 'ok']) tap(k);
+      wait(1500e6);
+      const v2 = openVolume((lba, n) => s2.storage.card.read(lba, n)), d2 = v2.list(v2.find('DCIM')).find((e) => e.dir && /^1\d\d/.test(e.name)), now = v2.list(d2).filter((e) => /\.JPG$/i.test(e.name)).length;
+      ok(none === 0 && run2() === 1 && now === had + 1 && lab2.state_names.get(lab2.state()) === SINGLE, `${tag} as a session's first edit: ${run2()} run of the unit, ${had} files, then ${now}, ${lab2.state_names.get(lab2.state())}`);
     }
   } catch (e) { bad.push(`${T}: ${said.filter((x) => /UNKNOWN/.test(x)).join(' ').slice(0, 600) || String(e?.message ?? e).slice(0, 300)} (${name()})`); }
   finally { m.stderr = stderr; }

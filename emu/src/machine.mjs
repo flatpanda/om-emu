@@ -42,7 +42,10 @@ import { hex8 } from './util/hex.mjs';
 
 export { Unported };
 export class HostStopped extends Error {       // a run or write call after a host error stopped the machine mid-instruction
-  constructor(what, cause) { super(`${what}: the machine stopped on a host error (${cause.name}: ${cause.message.split('\n')[0]})`); this.name = 'HostStopped'; this.cause = cause; }
+  constructor(what, cause) {                   // cause: what was thrown, an Error or not (BUS is a plain object)
+    const why = cause instanceof Error ? `${cause.name}: ${cause.message.split('\n')[0]}` : cause === BUS ? 'a bus error outside a CPU access' : String(cause);
+    super(`${what}: the machine stopped on a host error (${why})`); this.name = 'HostStopped'; this.cause = cause;
+  }
 }
 export class Aborted extends Error {           // any call on a machine after abort() ended its paused continue
   constructor() { super('machine aborted (abort() ended its paused continue)'); this.name = 'Aborted'; }

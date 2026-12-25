@@ -11,7 +11,7 @@
 //                       turns with a mirrored AF target (E134, E139, E144, E148) three lefts move the target left
 //                       Controls: monpins-selfie gives the word 4 where the switches allow it, S-OUTDISP answers, and
 //                       the lefts mirrored; on a monitor that tilts, lifted, getOutputDisplay refuses the EVF and
-//                       S-OUTDISP answers; no-fixedoutput: MENU on the EVF ends in an event storm on FIXES_TFT
+//                       S-OUTDISP answers; no-fixedoutput: MENU on the EVF takes the display to the TFT on FIXES_TFT
 //   node emu/test/test_monitorbodies.mjs [units|session]
 import fs from 'node:fs';
 
@@ -128,15 +128,20 @@ export async function monitorBodySession() {
   const { MODEL } = await import('../src/fw/model.mjs');
   const want = BODIES[MODEL];
   if (!want.states.some((x) => x !== null)) return t;
-  const screens = (x) => ['menu', 'menu', 'play', 'play'].map((k) => { x.step(k); return x.s().lab.state(); });
-  // the last session (one at a time): MENU on the EVF without fixedOutput
+  // the GUI's state and the display after each key
+  const screens = (x) => ['menu', 'menu', 'play', 'play'].map((k) => { x.step(k); return [x.s().lab.state(), x.s().device]; });
+  // the last session (one at a time): MENU on the EVF without fixedOutput. getOutputDisplay then answers the TFT the
+  // application has fixed, and the lab follows its output to the TFT and, at the menu's close, back (X, all ten)
   const fixedControl = async () => {
     if (!FIXES_TFT.includes(MODEL)) return;
     const m = await open('no-fixedoutput');
     shooting(m); m.step('eye');
-    let err = null;
-    try { screens(m); } catch (e) { err = e.message; }
-    ok(err !== null, `${MODEL}: control no-fixedoutput: MENU on the EVF runs on`);
+    const before = m.s().device;
+    let devices = [], err = '';
+    try { devices = screens(m).map(([, d]) => d); } catch (e) { err = `: ${e.message}`; }
+    const answers = m.s().camapp.outdisp_answers;
+    ok(!err && before === 'evf' && devices[0] === 'tft' && devices[1] === 'evf' && answers === 0,
+      `${MODEL}: control no-fixedoutput: MENU and PLAY from the ${before}: ${devices}; S-OUTDISP answered ${answers}${err}`);
     try { m.close(); } catch { /* the session stopped in the step */ }
   };
   const n = await open(null);
@@ -158,12 +163,12 @@ export async function monitorBodySession() {
     ok(dev === 'evf' && o === INTERNAL_EVF && n.s().device === 'tft' && n.output() === TFT && n.s().camapp.outdisp_answers === 0 && !n.used().includes('S-OUTDISP'),
       `${MODEL}: the eye sensor: ${dev}, getOutputDisplay ${o}, then ${n.s().device} ${n.output()}; S-OUTDISP answered ${n.s().camapp.outdisp_answers}`);
     // MENU with the eye at the finder: the application of FIXES_TFT fixes the output to the TFT for it, and S-OUTDISP
-    // keeps the EVF; elsewhere the function takes the EVF itself. The control: without fixedOutput the two alternate
+    // keeps the EVF; elsewhere the function takes the EVF itself. The control: fixedControl
     const fixes = FIXES_TFT.includes(MODEL);
     n.step('eye');
-    const seen = screens(n), kept = n.s().camapp.outdisp_answers, on = n.s().device;
+    const got = screens(n), seen = got.map(([x]) => x), on = got.map(([, d]) => d), kept = n.s().camapp.outdisp_answers;
     n.step('eye');
-    ok(seen[0] !== 0x0108 && seen[1] === 0x0108 && seen[2] !== 0x0108 && seen[3] === 0x0108 && on === 'evf' && n.s().device === 'tft' && (kept > 0) === fixes,
+    ok(seen[0] !== 0x0108 && seen[1] === 0x0108 && seen[2] !== 0x0108 && seen[3] === 0x0108 && on.every((d) => d === 'evf') && n.s().device === 'tft' && (kept > 0) === fixes,
       `${MODEL}: MENU and PLAY on the EVF: ${seen.map((x) => x.toString(16))}, ${on}, then ${n.s().device}; S-OUTDISP answered ${kept}`);
     if (want.states[1] === 1) {                      // a monitor that tilts: lifted
       const { BY_ID } = await import('../src/lab/play.mjs');

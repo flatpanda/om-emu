@@ -2856,8 +2856,9 @@ export class CamApp {
     lab.bgdraw_native = this.native_tra && this.takepic_on && this.take_native && this.s.opts.mutant !== 'bgdraw-stand-in';
     lab.observe(AUTO_THROUGH, (l, r) => this.s.scene_through?.((r.d0 >>> 0) !== 0), 'S-THROUGH');
     // the output the application has fixed itself (fixedOutput): the bodies but the E143 family and E148 fix the TFT
-    // for the menu, whatever the eye sensor says. The lab's switch does not take a session on the EVF there (it moves
-    // the display at the eye and LV inputs only), so S-OUTDISP keeps answering the EVF then
+    // for the menu, whatever the eye sensor says. S-OUTDISP keeps answering the EVF then, so the menu stays on it.
+    // Without that (the mutant no-fixedoutput) the lab follows the output to the TFT for the menu and back at its
+    // close (play.mjs follow_output; X, all ten)
     const fixed = this.native_tra || this.s.opts.mutant === 'no-fixedoutput' ? null : fixedOutput(lab.image, OUTPUT_DISPLAY);
     const free = () => fixed === null || [0, OUTPUT_INTERNAL_EVF].includes(lab.sim.u32(fixed));
     lab.hook(OUTPUT_DISPLAY, (h, r) => {

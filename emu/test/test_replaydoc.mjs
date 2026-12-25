@@ -120,7 +120,7 @@ export async function pictureReplay() {
   const a = live(steps), b = replay(a.doc);
   ok(a.end.files.length === 2 && a.end.error === null && same(a.end, b.end), `two pictures and the last frame again in the replay: ${shown(b.end)}, the session ${shown(a.end)}`);
   const { scene_render, scene_capture } = PlaySession.prototype;
-  PlaySession.prototype.scene_render = function (t, sc) { return scene_render.call(this, t, sc, this.scene.frame_no + 1); };
+  PlaySession.prototype.scene_render = function (t, sc, window, into) { return scene_render.call(this, t, sc, window, into, this.scene.frame_no + 1); };
   PlaySession.prototype.scene_capture = function (noise = null, camera = null) { return scene_capture.call(this, noise ?? (this.scene?.frame_no ?? 0) + 1, camera); };
   try {
     const c = live(steps), d = replay(c.doc);

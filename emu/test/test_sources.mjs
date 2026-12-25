@@ -121,7 +121,7 @@ export async function sourcesSession() {
     const r = s.input({ type: 'scene', change: { liveview: true } });
     const w2 = s.step('wait:500'), b = s.step('shot:after.png');
     ok(!r.error && w2.ok && b.ok && b.source === frameSource('tft', true) && s.summary().stand_ins.includes('S-SCENE'), `${MODEL} a shot after a scene input: ${JSON.stringify({ ok: b.ok, source: b.source, error: b.error ?? r.error })}`);
-    ok(a.source !== b.source && /no live-view image$/.test(a.source) && /not a sensor image/.test(b.source) && w.frame !== w2.frame && !fs.readFileSync(a.file).equals(fs.readFileSync(b.file)),
+    ok(a.source !== b.source && /no live-view image, in playback the picture shown, decoded from its file on the card$/.test(a.source) && /not a sensor image/.test(b.source) && w.frame !== w2.frame && !fs.readFileSync(a.file).equals(fs.readFileSync(b.file)),
       `${MODEL} control: the two shots' sentences and pictures differ (frames ${w.frame} ${w2.frame})`);
     // the live view turned off again: the session still reports S-SCENE and the sentence stays, and the plane is no
     // longer the drawn scene (the sentence's 'or black'): the picture differs from the live view's

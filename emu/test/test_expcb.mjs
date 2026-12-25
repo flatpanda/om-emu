@@ -440,11 +440,13 @@ export async function camFrontEndSession() {
 // change P -> A and playback. The objects are read only by the plan's reader 0x50598688 (its gets at 0x505986c4,
 // 0x505986f2, 0x50598721) and by the index get (its get at 0x503ef275); the plan runs from S-EXPOSE's call and
 // natively through the API 0x20009 (0x50597dc0's call at 0x50597df5) at the mode change, where the index get runs too
-// (called at 0x503eec39); only S-EXPOSE sets them, and the AE result writer 0x50596187 never runs. Under camapp 3 the
+// (called at 0x503eec39); only S-EXPOSE sets them, through one call of the AE result writer 0x50596187, which nothing
+// else runs. Under camapp 3 the
 // application calls the API natively at the idle after S-EXPOSE and in playback as well (X: once at the idle, five
 // times each at the mode change and in playback), still from 0x50597dfa, and with TAKE native (--take native, the
 // default docs/hle-gaps/4.1.md 4.1.32 measures) TAKE_EXPOSE runs it once at S1 through 0x50597e29 (return 0x50597e63;
 // its ten callers are TAKE_EXPOSE's code, 0x50592311..0x50593c27, D). The records name each call by its return address (mdr), as below
+const WRITER_SETS = [0x505961A3, 0x505961BD, 0x505961F2].map(h8);   // the writer's sets of the three objects
 const READERS = new Set([0x505986CB, 0x505986F9, 0x50598728, 0x503EF27C].map(h8));
 export async function aeReadersSession(camapp = '1') {
   const bad = [];
@@ -488,8 +490,9 @@ export async function aeReadersSession(camapp = '1') {
   const gets = rec.filter((x) => x.what === 'get'), sets = rec.filter((x) => x.what === 'set');
   const plans = rec.filter((x) => x.what === 'plan'), index = rec.filter((x) => x.what === 'index get');
   ok(gets.length > 0 && gets.every((x) => READERS.has(x.from)), `${tag}: the AE result objects are read only by the plan and the index get: ${JSON.stringify([...new Set(gets.map((x) => `${x.phase} ${x.from}`))])}`);
-  ok(sets.length === 3 && sets.every((x) => x.from === 'lab') && !rec.some((x) => x.what === 'writer'),
-    `${tag}: only S-EXPOSE sets them (${sets.length} sets: ${JSON.stringify([...new Set(sets.map((x) => x.from))])}) and the writer 0x50596187 never runs`);
+  const writers = rec.filter((x) => x.what === 'writer').map((x) => x.from);
+  ok(JSON.stringify(sets.map((x) => x.from)) === JSON.stringify(WRITER_SETS) && JSON.stringify(writers) === '["lab"]',
+    `${tag}: only S-EXPOSE sets them, by one call of the writer 0x50596187: the sets from ${JSON.stringify(sets.map((x) => x.from))}, the writer called from ${JSON.stringify(writers)}`);
   // (with TAKE native, docs/hle-gaps/4.1.md 4.1.32, TAKE_EXPOSE's own S1 work runs the plan once more, through
   // 0x50597e29, which only TAKE_EXPOSE's code calls, D: its return 0x50597e63)
   // (with TAKE_MAIN's still states natively, take_still, the default since docs/hle-gaps/4.1.md 4.1.33 round 3,

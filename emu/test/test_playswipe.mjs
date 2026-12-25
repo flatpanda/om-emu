@@ -17,7 +17,8 @@
 //     no-copy      (control, E143) swipe with the imgpro unit's copies left out of the display guard's frames: no frame
 //     no-bank0     (control, E143) procap-set with MM's bank 0 unknown to the pipeline block: the decode is refused
 //     displaced    (control, E143) procap with the open request displaced while a picture is recorded, as until 4.8.51:
-//                  the session stops
+//                  the session stops. With S-IOEXP: under the expanders' own tasks, the default since, TAKE_MAIN answers
+//                  after the recording at every hold tried (500 to 900 ms, X)
 //   node emu/test/test_playswipe.mjs [--case NAME]
 import { fileURLToPath } from 'node:url';
 import { MODEL } from '../src/fw/model.mjs';
@@ -35,7 +36,7 @@ const VIEW_IMG = 1, VIEW_ALL = 0x3f;
 export const CASES = {
   swipe: { drag: [200, 300, 700, 300], shows: 0 }, vert: { drag: [450, 150, 450, 450], shows: 1 },
   procap: { menu: true }, 'procap-set': { menu: false, mutant: 'procap-setting' },
-  'no-copy': { drag: [200, 300, 700, 300], control: true }, 'no-bank0': { menu: false, control: true, mutant: 'procap-setting' }, displaced: { menu: true, control: true },
+  'no-copy': { drag: [200, 300, 700, 300], control: true }, 'no-bank0': { menu: false, control: true, mutant: 'procap-setting' }, displaced: { menu: true, control: true, env: { OM_IOEXP_TASK: 'off' } },
 };
 export const casesOf = (model) => Object.keys(CASES).filter((c) => model === 'E143' || !CASES[c].control);
 
@@ -57,7 +58,9 @@ export async function swipeSession(name) {
   let checks = 0, x = null;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   try {
+    Object.assign(process.env, c.env);
     x = await open([DRIVE, c.drag ? 0 : PRO_CAPTURE], c.mutant ?? null);
+    for (const k of Object.keys(c.env ?? {})) delete process.env[k];
     const { pl, s, lab, ca, sim } = x, { imgpipe, imgpro, bus } = sim.m.devices;
     let shots = 0;
     s.picture_frame = () => testFrame(shots++ % 7);                                   // H-TESTFRAME

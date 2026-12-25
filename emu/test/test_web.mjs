@@ -18,7 +18,7 @@
 //   no .BIN and a container that is not E143 refused with the boot offered again, and with $OM_BIN / $OM_FW_DIR a patch
 //   file whose old bytes are not the stock block's and one the page could not read refused (the boot offered again),
 //   a patched boot's kept settings read from the build's own OPFS directory, not the stock one (a Worker with an OPFS
-//   in memory, test/fakeopfs.mjs), the E143 .BIN booted, an unported token refused, the card the firmware formatted read through GET /api/card and
+//   in memory, test/fakeopfs.mjs), a boot whose OPFS does not open run from the .BIN with nothing kept, the E143 .BIN booted, an unported token refused, the card the firmware formatted read through GET /api/card and
 //   the session's options through GET /api/session, S2's two S-SHUTTERSND clicks posted as 'audio' messages 1/125 s
 //   apart beside the half press's AF beep (6144 frames of source native), a ?sync=1 request answered when the session
 //   quits; with $OM_FW_DIR every other model whose .BIN is there booted in its own Worker to running with a frame;
@@ -692,6 +692,18 @@ export async function cardTests() {
     ok(JSON.stringify(gone) === JSON.stringify([OPFS.NVRAM_DIR, pdir]) && JSON.stringify(Object.keys(fake.dump())) === JSON.stringify([`firmware-${MODEL}/manifest.json`, 'nvram-E999/nvram.json']),
       `clearNvram: removed ${JSON.stringify(gone)}, left ${JSON.stringify(Object.keys(fake.dump()))}`);
   } finally { restore(); }
+  // an OPFS that does not open (a private window of Firefox) keeps nothing, with the reason, and the card's lock is not
+  // taken; the control: one that opens has no reason
+  {
+    const back = installFakeOpfs(null);
+    try {
+      const why = await OPFS.refused(), h = await OPFS.holdCard(OPFS.CARD_DIR, 50);
+      ok(OPFS.unsupported() === null && /refuses its Origin Private File System \(SecurityError: Security error/.test(why ?? '') && h.why === why && await OPFS.info() === null,
+        `an OPFS that does not open: ${why}; the card: ${JSON.stringify(h)}`);
+    } finally { back(); }
+    const open = installFakeOpfs();
+    try { ok(await OPFS.refused() === null, 'control: one that opens'); } finally { open(); }
+  }
   // the firmware cache (web/opfs.mjs current): a cache whose NAND extract is not the one the model's digest names (made
   // before the extract kept Grainy Film's grain) counts as none, with no error, and store() replaces it; the control:
   // the same manifest with the digest of now is the cache
@@ -799,6 +811,9 @@ export async function workerTests() {
       const nv = await kept(bin);
       if (nv) bad.push(`worker: a patched build's kept settings: ${nv}`);
       checks++;
+      const no = await refusedOpfs(bin);
+      if (no) bad.push(`worker: an OPFS that does not open: ${no}`);
+      checks++;
       // with the cache asked for (the page's boot): without OPFS the blocks are not cached, the reason is in the
       // firmware progress, and the session runs from the .BIN
       w.postMessage({ type: 'boot', binPath: bin, args: { idle: 'off', debug_api: true } });
@@ -901,6 +916,27 @@ export async function workerTests() {
   return { checks: checks + others.checks, bad: [...bad, ...others.bad], skipped, not_run: others.not_run };
 }
 
+// workerTests' OPFS that does not open (a private window of Firefox), in a Worker of its own: the page's boot, with the
+// settings and the card kept by default, runs from the .BIN with each of the three named as not kept. null, or what
+// went wrong
+async function refusedOpfs(bin) {
+  const w = new NodeWorker(new URL('./workershim.mjs', import.meta.url), { env: { ...process.env, OM_EMU_MODEL: 'E143', OM_TEST_FAKE_OPFS: 'null' } });
+  const seen = [];
+  const end = new Promise((r) => {
+    const t = setTimeout(r, 120000);
+    w.on('error', (e) => { seen.push({ type: 'thread-error', message: String(e?.stack ?? e) }); clearTimeout(t); r(); });
+    w.on('message', (m) => { seen.push(m); if (m.type === 'boot-failed' || (m.type === 'status' && m.doc.phase === 'running')) { clearTimeout(t); r(); } });
+  });
+  try {
+    w.postMessage({ type: 'cache-info' });
+    w.postMessage({ type: 'boot', binPath: bin, args: { idle: 'off', nvram: true, card: true } });
+    await end;
+    const last = seen.at(-1), of = (stage) => seen.find((m) => m.type === 'progress' && m.stage === stage), re = /SecurityError: Security error when calling GetDirectory/;
+    if (last?.type !== 'status') return `the boot: ${JSON.stringify(last)?.slice(0, 300)}`;
+    const said = { cache: of('cache')?.opfs, firmware: of('firmware')?.cache_error, settings: of('nvram-error')?.message, card: of('card-error')?.message };
+    return Object.values(said).every((t) => re.test(t ?? '')) ? null : `running, and what it said: ${JSON.stringify(said)}`;
+  } finally { await w.terminate(); }
+}
 // workerTests' kept settings of patched firmware (above): null, or what went wrong
 async function kept(bin) {
   const { ORIGINAL, readBytes } = await import('../checks/lib/env.mjs');

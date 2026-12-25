@@ -11,10 +11,12 @@
 // and so does the kept card (loadCard, storeCard).
 // A browser without OPFS (no navigator.storage.getDirectory: WebKitGTK as it ships, node's worker threads) keeps
 // nothing: unsupported() names why, info() and loadNvram() find nothing, clear() and clearNvram() have nothing to
-// remove, and store() and storeNvram() throw that reason, as they throw any failure of a browser whose OPFS is there but
-// refuses (WebKitGTK 2.54 with its Storage API switched on: getDirectory rejects with UnknownError in an automation
-// session, createSyncAccessHandle with NotSupportedError outside one; docs/model-survey.md finding 78). The Worker then
-// runs from the .BIN alone.
+// remove, and store() and storeNvram() throw that reason. A browser whose OPFS is there but does not open (a private
+// window of Firefox: getDirectory rejects with SecurityError; WebKitGTK 2.54 with its Storage API switched on, in an
+// automation session: UnknownError) keeps nothing either: refused() names why, which the Worker asks before it reads
+// the kept settings and card. One that opens and gives no access handle (that WebKitGTK outside an automation session:
+// NotSupportedError; docs/model-survey.md finding 78) finds nothing kept, and each store throws. The Worker then runs
+// from the .BIN alone.
 import { checkFirmware } from '../src/fw/labfw.mjs';
 import { isTailOf } from '../src/fw/olyfw.mjs';
 import { bytesHex, hexBytes } from '../src/util/bytes.mjs';
@@ -39,6 +41,12 @@ export function unsupported() {
   if (typeof navigator === 'undefined' || typeof navigator.storage?.getDirectory !== 'function') return 'this browser has no Origin Private File System (navigator.storage.getDirectory)';
   if (typeof FileSystemFileHandle === 'undefined' || typeof FileSystemFileHandle.prototype.createSyncAccessHandle !== 'function') return 'this browser\'s Origin Private File System has no sync access handles (createSyncAccessHandle)';
   return null;
+}
+// The same, or why the one it has does not open: getDirectory's rejection, asked each time
+export async function refused() {
+  const why = unsupported();
+  if (why) return why;
+  try { await navigator.storage.getDirectory(); return null; } catch (e) { return `this browser refuses its Origin Private File System (${e?.name ?? 'Error'}: ${e?.message ?? e})`; }
 }
 async function root() {
   const why = unsupported();
@@ -227,9 +235,12 @@ export async function clearCard(only = null) {
   return names;
 }
 // One tab to a kept card, and to kept settings (dir: nvramDir's): two that start from the same one would each save its
-// own pictures, or its own whole settings document, over the other's. The Worker holds a Web Lock while its player runs, which the browser drops with the Worker; ms: how long to wait for one
-// (a reload's old Worker may still be going). Returns {release()}, or {why} it is not held.
+// own pictures, or its own whole settings document, over the other's. The Worker holds a Web Lock while its player runs,
+// which the browser drops with the Worker; ms: how long to wait for one (a reload's old Worker may still be going).
+// Returns {release()}, or {why} it is not held (an OPFS that does not open too).
 export async function holdCard(dir = CARD_DIR, ms = 3000) {
+  const no = await refused();
+  if (no) return { why: no };
   if (typeof navigator.locks?.request !== 'function') return { why: 'this browser has no Web Locks, which keep two tabs from writing the same files' };
   return new Promise((resolve) => {
     navigator.locks.request(`om-emu ${dir}`, { signal: AbortSignal.timeout(ms) }, () => new Promise((release) => { resolve({ release }); }))

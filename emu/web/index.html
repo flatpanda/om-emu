@@ -434,7 +434,7 @@ async function replaceCard(m) {
 const fwStatus = (t) => { $('fwstatus').textContent = t; };
 const MiB = (n) => (n / 2 ** 20).toFixed(1) + ' MiB';
 let bootError = null;                // the message of a boot that failed (the file input is offered again)
-let noOpfs = null;                   // why this browser keeps nothing (no OPFS), from the Worker's cache answer
+let noOpfs = null;                   // why this browser keeps nothing (no OPFS, or one that does not open), from the Worker's cache answer
 // The firmware's setting names (src/fw/setnames.mjs SettingNames), from the Worker's block 2 read (web/setnames.mjs),
 // or null: the Setting row resolves an id or a name with them (refusing a name the body lacks, as the debug route
 // does) and, with the debug API on, reads the value through the live route's setting op
@@ -469,7 +469,7 @@ PP.onEvent = (m) => {
   else if (m.type === 'progress' && m.stage === 'cache') {
     $('fwcache').disabled = !m.manifest || started; if (m.manifest) $('fwhelp').open = false;
     if (m.manifest && bootError === null) fwStatus(`cached firmware: ${m.manifest.bin.name} (${MiB(m.manifest.bin.size)}); choose or drop a .BIN to replace it`);
-    // a browser without OPFS (web/opfs.mjs unsupported): the player runs from the .BIN alone, nothing is kept
+    // a browser without OPFS it can use (web/opfs.mjs refused): the player runs from the .BIN alone, nothing is kept
     noOpfs = m.opfs ?? null;
     if (noOpfs) {
       $('fwclear').disabled = $('nvclear').disabled = $('cardclear').disabled = $('opt-nvram').disabled = true;

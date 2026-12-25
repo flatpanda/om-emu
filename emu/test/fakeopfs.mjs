@@ -3,8 +3,11 @@
 // getFileHandle, removeEntry, keys, createSyncAccessHandle, getFile), a missing entry a NotFoundError as a browser's.
 // installFakeOpfs(root) puts navigator.storage.getDirectory, navigator.locks (request, exclusive, with a signal: a
 // FakeLocks, so two installs share one when it is passed) and FileSystemFileHandle on globalThis and returns a
-// function that puts back what was there.
+// function that puts back what was there; root null: an OPFS that does not open, getDirectory rejecting as in a private
+// window of Firefox (X, Firefox 158).
 class NotFound extends Error { get name() { return 'NotFoundError'; } }
+
+class Refused extends Error { get name() { return 'SecurityError'; } }
 
 export class FakeFile {
   constructor(bytes = new Uint8Array(0)) { this.bytes = bytes; }
@@ -63,7 +66,7 @@ export class FakeLocks {
 
 export function installFakeOpfs(root = new FakeDir(), locks = new FakeLocks()) {
   const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), fh = Object.getOwnPropertyDescriptor(globalThis, 'FileSystemFileHandle');
-  Object.defineProperty(globalThis, 'navigator', { value: { storage: { getDirectory: async () => root }, locks }, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'navigator', { value: { storage: { getDirectory: async () => { if (root === null) throw new Refused('Security error when calling GetDirectory'); return root; } }, locks }, configurable: true, writable: true });
   Object.defineProperty(globalThis, 'FileSystemFileHandle', { value: FakeFile, configurable: true, writable: true });
   return () => {
     for (const [k, d] of [['navigator', nav], ['FileSystemFileHandle', fh]]) {

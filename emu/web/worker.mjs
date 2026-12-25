@@ -34,7 +34,7 @@
 //                                                            settings write failed, or this browser keeps none, the
 //                                                            session runs on; stage card-error: the same of the kept
 //                                                            card; stage card-kept: a save of it done; stage cache: manifest, and opfs, why
-//                                                            this browser has no OPFS or null; stage firmware:
+//                                                            this browser has no OPFS it can use or null; stage firmware:
 //                                                            cache_error, why the blocks were not cached, or null)
 //                   {type: 'status', doc}                    every published status (status_doc)
 //                   {type: 'frame', seq, device, lab_ns, sha16, w, h, rgba, rgba_sha16}   the newest frame, its RGBA
@@ -188,10 +188,10 @@ async function boot(msg) {
     const lens = msg.args?.lens === 'stand-in' ? 'stand-in' : 'native', lensModel = msg.args?.lens_model || null;
     const lensName = LENSES[lensModel]?.name ?? null;
     const cardSize = msg.args?.card_size ? cardGiB(msg.args.card_size) : null, sectors = cardSize !== null ? cardSectors(cardSize) : null;
-    // (a browser without OPFS, or a body whose S-NVRAM sites the lab does not place, keeps no settings: the session
-    // runs without S-NVRAM and the page says why). Patched firmware keeps its own document, keyed by its main block's
+    // (a browser without OPFS or whose OPFS does not open, or a body whose S-NVRAM sites the lab does not place, keeps
+    // no settings: the session runs without S-NVRAM and the page says why). Patched firmware keeps its own document, keyed by its main block's
     // sha256 (the stock one for a patch to the resource block alone), as bin/play.mjs keys its default file
-    const noKeep = msg.args?.nvram ? nvramUnsupported() ?? OPFS.unsupported() : null;
+    const noKeep = msg.args?.nvram ? nvramUnsupported() ?? await OPFS.refused() : null;
     if (noKeep) post({ type: 'progress', stage: 'nvram-error', message: `the settings are not kept: ${noKeep}` });
     const build = patch ? patch.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null, nvDir = OPFS.nvramDir(build);
     // (held against other tabs, as the card below: a second tab runs a blank camera and says why)
@@ -319,7 +319,7 @@ onmessage = (e) => {
     else if (msg.type === 'frame-ack') { if (msg.seq !== undefined) framePending = false; sendFrame(); }
     else if (msg.type === 'gate') gate(msg).catch(fail);
     else if (msg.type === 'clear-cache') OPFS.clear().then(() => post({ type: 'progress', stage: 'cache-cleared' }), fail);
-    else if (msg.type === 'cache-info') OPFS.info().then((m) => post({ type: 'progress', stage: 'cache', manifest: m, opfs: OPFS.unsupported() }), fail);
+    else if (msg.type === 'cache-info') Promise.all([OPFS.info(), OPFS.refused()]).then(([m, opfs]) => post({ type: 'progress', stage: 'cache', manifest: m, opfs }), fail);
     else if (msg.type === 'clear-nvram') OPFS.clearNvram().then((dirs) => post({ type: 'progress', stage: 'nvram-cleared', dirs }), fail);
     else if (msg.type === 'kept-cards') keptCards(msg.dir ?? null).catch(fail);
     else if (msg.type === 'clear-card') OPFS.clearCard().then((dirs) => post({ type: 'progress', stage: 'card-cleared', dirs }), fail);

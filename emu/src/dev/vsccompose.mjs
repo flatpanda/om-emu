@@ -120,7 +120,9 @@ const A_HILIGHT_ON_BIT = 128, HI_LAYER_PLANE = 0, HI_DELAY = 0x580, HI_LEAD = 46
 // unit, which outlines the sharp edges of IMG1. D, E143's addresses, all of them the unit's only writers:
 //   PEAK1       bit 0 on, bit 4 the plane, 0 for IMG1 (0x501e27ae)
 //   IMG1AREA2   two lines earlier and two more than the request's (0x501e2656, 0x501e2662), the lines the filter's
-//               window holds back; PEAKAREA1-3 the request's area less 2 pixels on each side (0x501e2671..0x501e26b8)
+//               window holds back; PEAKAREA1-3 the request's area less 2 pixels on each side (0x501e2671..0x501e26b8),
+//               its x less the channel's lead as the highlight's window has it (E147 0x501f0460..0x501f0478: 46 on its
+//               EVF, where register 0x580 is 0)
 //   PEAK2, 3    the threshold T in 20 bits and T ^ 0x1fffff, so -T - 1 in 21 (0x501e2967)
 //   PEAK4, 5    the colour, twice: Cr, Cb and Y of 10 bits each (0x501e27c8; red 1020, 336, 304)
 //   PEAK6-8     nine signed bytes (0x501e2832), a 5 x 5 filter's quadrant in zigzag order (I): with the mirrored places
@@ -456,12 +458,14 @@ class Compose {
   // (Cr << 16 | Cb << 8 | Y), taps ([column, row, weight]), curve (256 values), offset }, else null: PEAKAREA is IMG1's
   // area as shown less 2 pixels on each side
   peakForm() {
-    for (const off of PEAK_OFFS) if (!this.mw(off / 4)) return null;
+    for (const off of [...PEAK_OFFS, HI_DELAY]) if (!this.mw(off / 4)) return null;
     const m = (off) => this.m[off / 4], P = (n) => m(R.PEAK1 + 4 * (n - 1));
     const a1 = m(R.IMG_AREA1), a2 = m(R.IMG_AREA1 + 4);
     if (P(1) !== 1) return null;
-    const x = a1 >>> 16, y = (a2 >>> 16) + PEAK_LINES, w = a1 & 0xFFFF, h = (a2 & 0xFFFF) - PEAK_LINES;
-    if (w <= 4 || h <= 4 || m(PEAKAREA1) !== (x + 2 << 16 | w - 4) || m(PEAKAREA1 + 4) !== (y + 2 << 16 | h - 4)) return null;
+    const delay = m(HI_DELAY);
+    if (delay !== 0 && delay !== HI_LEAD) return null;
+    const x = (a1 >>> 16) + 2 - HI_LEAD + delay & HI_X_MASK, y = (a2 >>> 16) + PEAK_LINES, w = a1 & 0xFFFF, h = (a2 & 0xFFFF) - PEAK_LINES;
+    if (w <= 4 || h <= 4 || m(PEAKAREA1) !== (x << 16 | w - 4) || m(PEAKAREA1 + 4) !== (y + 2 << 16 | h - 4)) return null;
     if (m(PEAKAREA1 + 8) !== y + 2) return null;
     if (P(3) !== ((P(2) ^ 0x1FFFFF) >>> 0) || P(2) >>> 20 || P(4) >>> 30 || P(5) >>> 30) return null;
     if (P(7) >>> 24 || P(8) >>> 16 || P(9) >>> 11) return null;

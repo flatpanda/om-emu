@@ -30,6 +30,8 @@ const BUTTONS = { E147: ['exp', 'MODE_CUSTOM_SW_1'] }, FRONT = ['front1', 'MODE_
 const THRESHOLDS = { 1: 518, 2: 389, 3: 259 };            // by the level's value, at ISO 100 to 800
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const h = (x) => '0x' + (x >>> 0).toString(16);
+// PEAKAREA1's x for a plane at x: 2 pixels in, less the channel's lead (46 where IMG1HDLY, 0x580, is 0: E147's EVF)
+const peakX = (x, delay) => x + 2 - 46 + delay & 0x1FFF;
 const word = (c) => (c >>> 22 & 0xFF) << 16 | (c >>> 12 & 0xFF) << 8 | c >>> 2 & 0xFF;
 const tester = (tag) => {
   const bad = [];
@@ -65,6 +67,7 @@ export async function peakingUnits() {
   const t = tester('peaking unit'), { ok } = t;
   const { createMachine } = await import('../src/machine.mjs');
   const V = await import('../src/dev/vsc.mjs');
+  const { MODEL_INFO } = await import('../src/fw/model.mjs');
   const IMG = 0xA0100000, BG = 0x00808010, CB = 0x40, CR = 0xC0, W = 24, H = 16, X0 = 4, Y0 = 6, VW = 64, VH = 32;
   const rom = (await import('../checks/lib/env.mjs')).loadImage();
   // the picture: grey 60 with a bright and a dark pixel, a bright block at a border and a step
@@ -131,9 +134,18 @@ export async function peakingUnits() {
   // off: PEAK1 and the areas 0, IMG1's area the request's, the others as they were
   const off = { ...ON, [IMG1AREA2]: 4 + Y0 << 16 | H, [PEAK1]: 0, [PEAKAREA1]: 0, [PEAKAREA1 + 4]: 0, [PEAKAREA1 + 8]: 0 }, o = compose(off, A_PEAK);
   ok(o.status === 0 && !o.errs.length && same(o.words, base.words) && o.assumed === A_PEAK, `off is the composite without the unit: ${o.status}`);
+  // the EVF's channel, its open the model's: E147's has 0x580..0x58c = 0 and a lead of 46 taken off PEAKAREA1's x
+  const lead = MODEL_INFO.vsc_features?.[0x580]?.[0] === 0 ? 46 : 0, evf = (l) => ({ [PEAKAREA1]: peakX(40 + X0, 46 - l) << 16 | W - 4 });
+  const open = lead ? { 0x428: 0x22, ...Object.fromEntries([0x580, 0x584, 0x588, 0x58C, 0x598].map((o) => [o, 0])) } : { 0x428: 0x29 };
+  {
+    const c = compose({ ...ON, ...open, ...evf(lead) }, A_PEAK, 1), w = want(389, word(COLOURS[3][1]), word(COLOURS[4][1]), 0);
+    ok(c.status === 0 && c.count === 1 && same(c.words, w.words), `on the EVF's channel, lead ${lead}: status ${c.status}, ${c.words.filter((x, k) => x !== w.words[k]).length} pixels wrong, refused ${c.refused.map(h)}`);
+    const r = compose({ ...ON, ...open, ...evf(46 - lead) }, A_PEAK, 1);
+    ok(r.status === V.E.FEATURE_UNOBSERVED && r.count === 0, `the area with the other open's lead is refused: ${r.status}, ${r.refused.length} registers`);
+  }
   // two fields on the EVF's channel: SYNC1, 2 and 4 as test_evffields.mjs has them, each y and height halved, AREA3 the y
-  const FIELDS = 0x100, two = { 0x720: 1, 0x428: 4, 0x728: 57, 0x730: 58, 0x424: 4 << 16 | VH / 2, [IMG1AREA2]: 4 + Y0 / 2 << 16 | H / 2, 0x434: 4 + Y0 / 2 };
-  const twoOn = { ...ON, ...two, [IMG1AREA2]: 4 + Y0 / 2 - 2 << 16 | H / 2 + 2, 0x434: 4 + Y0 / 2 - 2, [PEAKAREA1 + 4]: 4 + Y0 / 2 + 2 << 16 | H / 2 - 4, [PEAKAREA1 + 8]: 4 + Y0 / 2 + 2 };
+  const FIELDS = 0x100, two = { ...open, 0x720: 1, 0x428: 4, 0x728: 57, 0x730: 58, 0x424: 4 << 16 | VH / 2, [IMG1AREA2]: 4 + Y0 / 2 << 16 | H / 2, 0x434: 4 + Y0 / 2 };
+  const twoOn = { ...ON, ...two, ...evf(lead), [IMG1AREA2]: 4 + Y0 / 2 - 2 << 16 | H / 2 + 2, 0x434: 4 + Y0 / 2 - 2, [PEAKAREA1 + 4]: 4 + Y0 / 2 + 2 << 16 | H / 2 - 4, [PEAKAREA1 + 8]: 4 + Y0 / 2 + 2 };
   {
     const plain = compose(two, FIELDS, 1), c = compose(twoOn, FIELDS | A_PEAK, 1), marks = outline(ys, W, H, 389, 2), one = outline(ys, W, H, 389);
     const words = plain.words.slice();
@@ -218,7 +230,7 @@ export async function peakingSession(device = 'tft') {
   };
   ok(typeof before !== 'string' && ALL.every((o) => reg(o) === null), `the live view before the key composes, the unit never written: ${typeof before === 'string' ? before.slice(0, 200) : 'composes'}`);
   // the registers the TH API leaves for a colour, a level and the brightness adjustment
-  const want = (colour, level, adjust) => new Map([[PEAKAREA1, X + 2 << 16 | W - 4], [PEAKAREA1 + 4, Y + 2 << 16 | H - 4], [PEAKAREA1 + 8, Y + 2], [IMG1AREA2, Y - 2 << 16 | H + 2],
+  const want = (colour, level, adjust) => new Map([[PEAKAREA1, peakX(X, reg(0x580)) << 16 | W - 4], [PEAKAREA1 + 4, Y + 2 << 16 | H - 4], [PEAKAREA1 + 8, Y + 2], [IMG1AREA2, Y - 2 << 16 | H + 2],
     [PEAK1, 1], [peak(2), THRESHOLDS[level]], [peak(3), THRESHOLDS[level] ^ 0x1FFFFF], [peak(4), COLOURS[colour][1]], [peak(5), COLOURS[colour][1]],
     [peak(9), adjust ? COLOURS[colour][2] : 0], ...Object.entries({ ...FILTER, ...CURVE }).map(([n, x]) => [peak(+n), x])]);
   const wrong = (w) => [...w].filter(([o, x]) => reg(o) !== x).map(([o, x]) => `${h(o)} ${reg(o) === null ? 'unwritten' : h(reg(o))} not ${h(x)}`);
@@ -253,8 +265,8 @@ export async function peakingSession(device = 'tft') {
     colours.length = 0;
     key(button);
     const back = frame();
-    ok(colours.at(-1) === 0 && reg(PEAK1) === 0 && reg(IMG1AREA2) === area && reg(PEAKAREA1) === 0 && typeof back !== 'string' && same(img1(), chart),
-      `colour ${colour}: the second press ends it: CapThr ${JSON.stringify(colours)}, PEAK1 ${h(reg(PEAK1))}, IMG1AREA2 ${h(reg(IMG1AREA2))}, ${typeof back === 'string' ? back.slice(0, 200) : 'composes'}`);
+    ok(colours.at(-1) === 0 && reg(PEAK1) === 0 && reg(IMG1AREA2) === area && reg(PEAKAREA1) === (reg(0x580) === 0 ? 0 - 46 & 0x1FFF : 0) << 16 && typeof back !== 'string' && same(img1(), chart),
+      `colour ${colour}: the second press ends it: CapThr ${JSON.stringify(colours)}, PEAK1 ${h(reg(PEAK1))}, IMG1AREA2 ${h(reg(IMG1AREA2))}, PEAKAREA1 ${h(reg(PEAKAREA1))}, ${typeof back === 'string' ? back.slice(0, 200) : 'composes'}`);
   }
   ok(s.peak === null && s.lv.egpk === null, 'H-REQ has no peaking after the end');
   return { checks: t.checks, bad: t.bad };
@@ -276,7 +288,7 @@ export async function peakingFields() {
   const ys = Uint8Array.from({ length: 2 * W * H }, (_, k) => chart[at(k)]);
   key(button);
   const f = frame(), colour = COLOURS[3][1];
-  const wrong = [[PEAKAREA1, X + 2 << 16 | W - 4], [PEAKAREA1 + 4, Y + 2 << 16 | H - 4], [PEAKAREA1 + 8, Y + 2], [IMG1AREA2, Y - 2 << 16 | H + 2], [0x434, Y - 2], [PEAK1, 1], [peak(4), colour]]
+  const wrong = [[PEAKAREA1, peakX(X, reg(0x580)) << 16 | W - 4], [PEAKAREA1 + 4, Y + 2 << 16 | H - 4], [PEAKAREA1 + 8, Y + 2], [IMG1AREA2, Y - 2 << 16 | H + 2], [0x434, Y - 2], [PEAK1, 1], [peak(4), colour]]
     .filter(([o, x]) => reg(o) !== x).map(([o, x]) => `${h(o)} ${reg(o) === null ? 'unwritten' : h(reg(o))} not ${h(x)}`);
   ok(!wrong.length, `the unit's registers: ${wrong.join(', ')}`);
   ok(typeof f !== 'string', `the live view composes: ${typeof f === 'string' ? f.slice(0, 300) : 'yes'}`);

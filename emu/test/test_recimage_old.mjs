@@ -97,9 +97,12 @@ export async function recImageOldSession() {
     group(WB, [0, 1, 0]);
     rec.whole = false; rec.image = null;
     group(ISO, [3, 85]);
-    const one = shoot();
-    ok(one.length === 1 && pl.stand_ins_in_use().includes('S-RECIMAGE'), `${MODEL}: (control) S-RECIMAGE in the task's place: ${one.length} file(s) of the ISO bracket`);
+    let refused = null;
+    try { cam.release_refused(); } catch (e) { refused = e.message; }
+    ok(/MODE_BRACKET_ISO \(setting \d+\) at 1: its pictures are not modelled/.test(refused ?? ''), `${MODEL}: (control) the ISO bracket without the task: ${refused ?? 'not refused'}`);
     group(ISO, [1, 0]);
+    const one = shoot();
+    ok(one.length === 1 && pl.stand_ins_in_use().includes('S-RECIMAGE'), `${MODEL}: (control) S-RECIMAGE in the task's place: ${one.length} file(s)`);
     // (the Sv written to the ISO step's field, which a shot without the bracket does not read)
     rec.whole = whole; rec.image = { ...image, sv: image.take.find(([k]) => k === 40426)[1] };
     const iso = tags(read(shoot()[0]))?.iso;

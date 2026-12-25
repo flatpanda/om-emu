@@ -4071,6 +4071,18 @@ if (take("the menu's reset")) {
   [...ru.bad, ...rs.bad, ...rc.bad, ...others.flatMap(([m, st, lines]) => (st === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ru.bad.length + rs.bad.length + rc.bad.length + others.filter(([, st]) => st !== 0).length + (ru.checks && rs.checks && rc.checks ? 0 : 1);
 }
+// The custom modes' banks (test_custommode.mjs): the rule for the bank read on every body; in sessions the dial's saves
+// and recalls with Save Settings at Reset (the control: the change is lost) and Hold, a bank read by a token with the dial
+// at P; on E143 what M, S, A and B keep, the menu's Recall, Assign, Reset and Save Settings by keys, and C1 over the
+// lever's off. Each body in a process of its own (docs/hle-gaps/4.7.md 4.7.63)
+if (take("the custom modes")) {
+  const runs = await Promise.all(['E143', 'E146', 'E139', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_custommode.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  console.log(`the custom modes: ${runs.map(([m, st]) => `${m} ${st === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  for (const [m, st, lines] of runs) if (st !== 0) { bad += 1; lines.filter((l) => !/: (\d+)\/\1\b/.test(l)).forEach((l) => console.log(`   ${m}: ${l.trim()}`)); }
+}
 // E147's multi-selector (test_multisel.mjs): the key log (E147's dispatcher site 0x500261d4) and the camera
 // application's direction query compare 0x1234 on every body and ask UI_IN's state query, which branches on it on E143
 // and E146 and not on E147 (0xffff in a session), and the adjustment key check's table names MltSlct on E143 and E146

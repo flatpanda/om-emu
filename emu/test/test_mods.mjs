@@ -80,7 +80,7 @@ export function modsUnits() {
   const t = tester(), { ok } = t;
   const N = 4096, BASE = 0x60021020, A = random(N, 1), RES = random(512, 4), SPAN = [0x400, 0x800];
   // the made-up body: its resource block follows the main block, the lab reads its first 256 bytes
-  const M = { E901: { name: 'Made-up A', bin: 'OLY_E_901_1200_0000_0000.BIN', version: '1.2', rom_len: N, rom_sha256: sha(A), res_block: `blk${(N + 64).toString(16).padStart(8, '0')}.OE.0101.bin`, res_len: 256, image_base: BASE } };
+  const M = { E901: { name: 'Made-up A', bin: 'OLY_E_901_1200_0000_0000.BIN', version: '1.2', rom_len: N, rom_sha256: sha(A), res_block: `blk${(N + 64).toString(16).padStart(8, '0')}.OE.0101.bin`, res_len: 256, image_base: BASE, bin_blocks: [[0x0100, 0x1000], [0x0101, 0x2000]] } };
   const layout = patchLayout(M.E901);
   // an expand that decodes the span to other bytes, as an olycompress container does (a function of the block alone)
   const expand = (rom) => { const out = rom.slice(); for (let i = SPAN[0]; i < SPAN[1]; i++) out[i] = rom[i] ^ 0x5a; return out; };

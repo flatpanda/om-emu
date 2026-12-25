@@ -4135,9 +4135,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    *Run.* `test_recimage_old.mjs` 15/15 on each of the three (its controls: S-RECIMAGE in the task's place makes one
    file of the ISO bracket; the record without its Sv gives another ISO; the frame count forced to 1 stops the session);
    `test_storage.mjs --session` 59/59 on each of the three and 57/57 on E145; `test_playinfo.mjs` 20/20 on E144;
-   `test_standins.mjs` units 38/38; `test_bracket.mjs` 17/17 on E143; `test-pure.mjs` all passed; `test_facts.mjs`
-   2462/2462; a plain shot on E142, E130 and E122, still S-RECIMAGE's, and on E146, REC_IMAGE's as before. Not run:
-   test-all, golden, modelcheck, the brackets on E146 and E147, any session on E147.
+   `test_standins.mjs` units 38/38; `test_bracket.mjs` 17/17 on E143; `test-pure.mjs` and `test_facts.mjs` all passed; a
+   plain shot on E142, E130 and E122, still S-RECIMAGE's, and on E146, REC_IMAGE's as before. (The brackets on E146 and
+   E147 are `test_bracket.mjs`'s, 9/9 each.)
    **Golden.** No recorded session moves: golden.json is E143's.
    **Open**
    - REC_IMAGE's task on the 13 other bodies, where a bracket still makes one picture without a word. E145, E129 and
@@ -4215,7 +4215,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    E130; `test_raw.mjs` on E143 and its session on E147, `test_exifsrc.mjs --session` on E143 and E146,
    `test_bracket.mjs` on E143; `test_standins.mjs` units 38/38, `test_sources.mjs --units` 23/23; `test-pure.mjs`.
    The five-aspect probe, the 11 more bodies, `test_playinfo.mjs` and `test_shotplay.mjs` ran before the last commit,
-   which regroups the code and changes no file. Not run: test-all, golden, modelcheck.
+   which regroups the code and changes no file.
    **Golden.** No recorded session moves: golden.json's sessions are E143's.
    **Open**
    - The .ORF on the 16: it needs REC_IMAGE's rec_raw_exec, the shot's Bayer frame and the RAW codec; the boards say

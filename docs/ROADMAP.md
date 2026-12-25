@@ -619,8 +619,9 @@ the survey table.
   2026-11-12, E145 and E132 finding 156, E118 and E120 finding 174), so on all 19; the other erase requests (23, 301,
   510, 395, 396, 497 and 265) are refused since finding 110, and the edits' saves, which S-PLAYSEQ finished with no file
   written, since finding 141. Without the native play module the index view and the calendar (4.8.47), the enlarged view
-  (4.8.48), and the wizard's Protect and Share Order (H-PLAYEDIT, 4.8.49) run since 2026-12-24; its Rotate and My Clips
-  are refused by name there, and the share mark is not drawn. A second picture, RIGHT, LEFT and INFO's three views run
+  (4.8.48), and the wizard's Protect and Share Order (H-PLAYEDIT, 4.8.49) run since 2026-12-24; its Rotate
+  is refused by name there, its Rating is not answered, the share mark is not drawn, and My Clips opens a screen that
+  takes no key. A second picture, RIGHT, LEFT and INFO's three views run
   on the family as on the other bodies, its EVFs too (finding 94; `test/test_playinfo.mjs` takes them on the 19 since
   2026-11-10): E118's never waited for the line compare (finding 95); the MN103's DIVU by 0 in E118's record time, which
   divides by a frame rate that is 0 before a movie take on the camera too (A-CPU-DIV0 since 2026-12-14, S-MOVRATE

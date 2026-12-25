@@ -126,7 +126,8 @@ the camera's playback shows goes as it is, behind the header of `web/photo.mjs` 
 restart interval, with Huffman tables of its own, of an odd size or with a header longer than the camera reads) is
 converted in the page (`web/addphotos.mjs`): drawn on white at its own size, or with 4096 pixels as its larger side,
 rounded to whole blocks of 16 x 8, and encoded 4:2:2 with `src/lab/jpeg.mjs` encodeJpeg and the four Huffman tables of
-T.81 Annex K. The line then says so and why. The picture's date is its Exif date, else the file's.
+T.81 Annex K. The line then says so and why. The picture's date is its Exif date, else the file's. Of a very small JPEG
+(64 x 64, 640 x 32) PLAY shows the thumbnail alone (`docs/hle-gaps/4.8.md` 4.8.43, Open).
 
 It is the Player input `{"type": "cardput", "files": [{path, base64, date}]}` (`src/lab/player.mjs` card_put; `POST
 /api/card/file` with `{files}` queues it and answers `{files: [{path, size, sha256, replaced}], inserted, playback}`).
@@ -257,13 +258,13 @@ inverse of the lab's own transfer curve, so at the metered exposure it comes out
 and in S2's file, whose 8 x 8 blocks are their means). It has no subjects for subject detection, and the panel says so.
 The menu's "your picture" goes back to it after another preset.
 
-The pixels stay in the lab's memory (`src/lab/scenephoto.mjs`, the last 8 pictures): the Player takes them out of the
-input before anything is logged. `session.jsonl`, the status and a saved session hold the picture's size and its two
-digests (the pixels' and the file's), no pixels and no file name, and a saved session's `pictures` says that a replay
-needs the file. A replay without it, and a new player after a lens change, shows a grey card with a dark border and a
-cross in its place and says so. `play.mjs --replay LOG --scene-photo FILE` (repeatable) gives the file; one that is not
-in the log is refused. A log from a page replays with the lab's own decoder, whose pixels can differ a little from the
-browser's; the startup line says so then.
+The pixels stay in the lab's memory (`src/lab/scenephoto.mjs`, the last 8 pictures, those of `--scene-photo` too): the
+Player takes them out of the input before anything is logged. `session.jsonl`, the status and a saved session hold the
+picture's size and its two digests (the pixels' and the file's), no pixels and no file name, and a saved session's
+`pictures` says that a replay needs the file. A replay without it, and a new player after a lens change, shows a grey
+card with a dark border and a cross in its place and says so. `play.mjs --replay LOG --scene-photo FILE` (repeatable)
+gives the file; one that is not in the log is refused. A log from a page replays with the lab's own decoder, whose
+pixels can differ a little from the browser's; the startup line says so then.
 
 In a scripted session the token is `scene:photo=FILE.jpg` (a baseline JPEG, read by the lab's decoder before the boot; a
 bad file is a usage error), and `photo_mm=N` fits the picture to another focal length than the lens's.

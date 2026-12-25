@@ -286,6 +286,13 @@ export class Cpu2 {
     this.boot_tasks();
   }
   boot_tasks() {
+    // K-CFLUSH2's part on CPU 0 (over K-CFLUSH, which the settings bring-up hooks after --loader native's boot_core)
+    this.lab.wrap(K_CFLUSH, (prev) => (h, r) => {
+      if (disasm(r.mdr) !== XCPU_CFLUSH_RETURN) return prev(h, r);
+      if (this.flushes.length < 64) this.flushes.push([h8(XCPU_CFLUSH_RETURN), 'CPU 0']);
+      strictCacheFlush();                               // (the data-cache model's, as every caller menu.mjs answers)
+      return h.finish(r);
+    }, 'K-CFLUSH');
     this.start_tasks();
     this.take_route();
     if (this.s.opts.mvr === 'native') this.mvrec = new MvRec(this);
@@ -293,12 +300,6 @@ export class Cpu2 {
   }
   boot_core() {
     this.cpu0_link();
-    this.lab.wrap(K_CFLUSH, (prev) => (h, r) => {
-      if (disasm(r.mdr) !== XCPU_CFLUSH_RETURN) return prev(h, r);
-      if (this.flushes.length < 64) this.flushes.push([h8(XCPU_CFLUSH_RETURN), 'CPU 0']);
-      strictCacheFlush();                               // (the data-cache model's, as every caller menu.mjs answers)
-      return h.finish(r);
-    }, 'K-CFLUSH');
     const lab = this.lab, cores = this.cores, table = this.table = this.stops();
     // the debug UART's lines (src/dev/uart.mjs), with the kernel's prints: the other cores' own, and on CPU 0 those of
     // DBG_OUT alone (cpu1.mjs), as the prints of CPU 0's other code are taken before the UART (rtos.mjs PRINTS)

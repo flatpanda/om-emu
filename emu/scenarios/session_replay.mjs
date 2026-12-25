@@ -161,8 +161,10 @@ export const CALLS2_FORMAT = 'om-emu-player-inputs/1';
 // (2026-12-14; emu/FIDELITY-NOTES.md, "The play workload"), three of 2026-12-23 to this value: the exposure module's
 // parameter init in the bring-up (11 us more lab time, the same frames; 4ae93c4c59b68c8e), the live view back after the
 // menu (the frames after it; 86e232ba5cdf0199) and a key's step that ends after the job the GUI waits for (four frames
-// of the keys' steps and 143 ms more lab time)
-export const WORKLOAD_DIGEST = 'd7b22016e0db678a';
+// of the keys' steps and 143 ms more lab time; d7b22016e0db678a). 2026-12-24: the power manager's later inits by default
+// (H-PWRLATER, S-BATTERY; docs/hle-gaps/4.7.md 4.7.62), more hook stops, the same frames and lab times; with
+// OM_POWER_LATER=off it is the value before
+export const WORKLOAD_DIGEST = 'e8b21559c1a00344';
 // The play parser's defaults and the keys the recording adds: the ctor's kwargs must have exactly
 // these keys.
 export const PLAYER_PARSER = { lang: 'en', device: 'tft', evf_layout: false, a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall',

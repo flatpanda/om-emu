@@ -739,6 +739,8 @@ export class TakeProbe {
     this.thr_code = 0;                                    // its frames' drive code (a test sets another)
     this.ae_answers = 0;                                  // S-TAKEAE's replies so far
     this.fcs_req_answers = 0;                             // S-FCSREQ's replies so far
+    this.fcs_loop = null;                                 // S-FCSREQ's C-AF that follows: {q, what, answers: its end and reply}
+    this.fcs_follows = [];                                // those that have ended: {reader, command, flags, ended}
     this.ae_frames = 0;                                   // S-TAKEAE's EXP frame evaluations not run
     // the still states (4.1.33): the session's take_still on the native route (the Player's default since round 3; the
     // mutant takepic-hold is S-TAKEPIC's hold before TAKE_MAIN, round 2's default, the control)
@@ -977,7 +979,8 @@ export class TakeProbe {
   }
   // S-FCSREQ (the native route; FCS_REQ's comment): a post to FCS_MOVIE_EXEC or FCS_IP_EXEC from TAKE's tasks, w its
   // words, not posted; after the step, in its reader's order (FCS_AF's comment): a single AF's result and end, then the
-  // reply {u16 0, token, parameter} to word 0
+  // reply {u16 0, token, parameter} to word 0. The C-AF's following, the command after its first AF, gives its end and
+  // reply when the library stops it (fcs_running)
   fcs_req(h, r, task, q, w, via, from) {
     const Q = FCS_REQ.queues[q], what = `${Q.reader} 0x${w[2].toString(16)}`, mutant = this.s.opts.mutant;
     if (w[0] !== Q.post) throw new TakeError(`S-FCSREQ: ${task} sends ${Q.name} 0x${w[2].toString(16)} with the reply queue ${w[0]}, not ${Q.post_name}, from ${h8(from)}: no reading of what waits there`);
@@ -991,9 +994,31 @@ export class TakeProbe {
       ];
       if (mutant === 'fcs-reply-first') answers.push(...items); else answers.unshift(...items);
     }
-    this.pending.push(...answers);
-    this.record({ task, queue: q, name: Q.name, command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer: `S-FCSREQ: ${af ? 'the AF\'s result and end, then ' : ''}${Q.reader}'s reply {0, token, parameter} to ${Q.post_name}` });
+    const follow = w[2] === FCS_AF.follow && Q.system === 0 && mutant !== 'no-fcsresult' && mutant !== 'caf-noend';
+    if (follow) {
+      if (this.fcs_loop) throw new TakeError(`S-FCSREQ: ${what} while the one before still runs`);
+      const rec = { reader: Q.reader, command: w[2], flags: null, ended: false };
+      answers.unshift({ what: `the AF's end through ${h8(FCS_AF.end)} (${what}, S-FCSREQ)`, run: () => { this.fcs_call(FCS_AF.end, { a0: this.lab.sim.u32(w[3] + FCS_AF.end_at) >>> 0 }); rec.ended = true; } });
+      this.fcs_loop = { q, what, rec, answers: answers.splice(0) };
+    }
+    // (the task reads its next request when the C-AF's loop has left)
+    const behind = this.fcs_loop?.q === q;
+    if (behind) this.fcs_loop.answers.push(...answers); else this.pending.push(...answers);
+    this.record({ task, queue: q, name: Q.name, command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer: `S-FCSREQ: ${af ? 'the AF\'s result and end, then ' : follow ? 'the AF\'s end, then ' : ''}${Q.reader}'s reply {0, token, parameter} to ${Q.post_name}${behind ? ', when the library stops the C-AF' : ''}` });
     h.finish(r, { d0: 0 });
+  }
+  // the C-AF's loop in FCS_IP: it follows the subject until one of the library's stop flags stands (FCS_AF.stops: S2's
+  // stop before the picture, S1's release), then gives the end and the reply; asked before each of the pump's items
+  fcs_running() {
+    const loop = this.fcs_loop;
+    if (!loop) return;
+    const set = FCS_AF.stops.filter((w) => this.lab.sim.read(w, 1)[0] !== 0);
+    if (!set.length) return;
+    this.fcs_loop = null;
+    loop.rec.flags = set;
+    this.fcs_follows.push(loop.rec);
+    this.log.push(['fcsresult', `${loop.what}'s loop leaves: the library's stop flag ${set.map(h8).join(', ')}`]);
+    this.pending.push(...loop.answers);
   }
   // the AF library's system for the running command: 1 FCS_MOVIE's (contrast), 0 FCS_IP's (phase detection), whose
   // result callback 0x50988ab0 has set before the posts (0x508c306d); of a command posted to both that one reports (D)
@@ -2358,11 +2383,19 @@ const FCS_REQ = {
 // (0x5090be81); told 3 fills the block 0xa33d8bf0 and calls the request's result callback with it at once, 0 tells
 // nobody (0x50989640..0x5098977c). The words +4 and +8 are 0 as in FCS_MOVIE's own hand-made records
 // (0x5090bbe7..0x5090bbff); the entry reads +0, +2 and +12 alone (0x50988ce1).
+// The C-AF is two commands (D, FCS_IP's handlers; X): 0x1200, one AF with its result and end like the others, and, once
+// TAKE_MAIN has that end and sends TAKE_FOCUS 0x403 and 0x400, 0x1202, which follows the subject until one of the
+// library's stop flags stands, then gives its end and its reply. The flags (stops) are four bytes, each read by a getter
+// of one form, the abort's first: S1's release sets the first, the stop S2 makes the last (X). At S2 TAKE_FOCUS's 0x500
+// makes that stop and waits with no time limit for the end callback, which counts only an end that comes after it: with
+// 0x1202 replied to at once and no end S2 took no picture (X; the mutant caf-noend, test/test_afmodes.mjs). What it
+// would report while it follows is not given
 // What the stand-in gives is the status alone, by S-SCENE's live view (I), and its time, S1's step (I): the scan, the
 // drive and the task's own set-up are not done
 const FCS_AF = {
   commands: new Set([0x1100, 0x1200, 0x1800, 0x1B00]), preset: 0x1800, not_in_focus: 9984, told: 3, end_at: 12, wait_ms: 1000,
   report: A(0x50988B36), end: A(0x509889E1), area: A(0x508C5133), system: A(0x508C2B5B), system_load: 0x1F, aborted: A(0x508C01A4),
+  follow: 0x1202, stops: null,                                  // (stops: stop_flags, at the first session)
 };
 // S-THRREADY (4.1.31): TAKE_FUNC_CP's command 85 (a live-view mode update, from TAKE_FUNC 29) waits on its flag
 // (0x600431a0) for bit 0x400000 (0x5039c812..0x5039c828, where the request's +1 and +4 are 1); the bit's one setter
@@ -2563,6 +2596,16 @@ function system_word(image) {
   if (b[0] !== 0xFC || b[1] !== 0xAC || b[6] !== 0x10) throw new TakeError(`S-FCSREQ: ${h8(FCS_AF.system + FCS_AF.system_load)} is not the AF library's movhu (W),d0; extb d0`);
   return (b[2] | b[3] << 8 | b[4] << 16 | b[5] << 24) >>> 0;
 }
+// S-FCSREQ: the AF library's stop flags, by the code of the abort flag's getter and the three behind it (FCS_AF.aborted:
+// `movbu (W),d0; cmp 0,d0; beq; mov 1,d0; bra; clr d0; retf`, 18 bytes each, D)
+function stop_flags(image) {
+  const form = [0xFC, 0xA8, null, null, null, null, 0xA0, 0x00, 0xC8, 0x06, 0x80, 0x01, 0xCA, 0x03, 0x00, 0xDE, 0x00, 0x00];
+  return [0, 1, 2, 3].map((k) => {
+    const o = FCS_AF.aborted - 0x50000000 + form.length * k, b = image.subarray(o, o + form.length);
+    if (form.some((v, i) => v !== null && b[i] !== v)) throw new TakeError(`S-FCSREQ: ${h8(FCS_AF.aborted + form.length * k)} is not a getter of the AF library's stop flags`);
+    return (b[2] | b[3] << 8 | b[4] << 16 | b[5] << 24) >>> 0;
+  });
+}
 // the queue-name run's address on this body (src/fw/facts.mjs queueIds)
 export const takeQueueNames = () => TAKE_E143.names;
 let bound = false;
@@ -2575,6 +2618,7 @@ function ca53_queue(lab) {
 function bind_queues(lab) {
   if (bound) return;
   FCS_AF.system_word = system_word(lab.image);
+  FCS_AF.stops = stop_flags(lab.image);
   const image = lab.image, read = queueIds(image, TAKE_E143.names, Object.keys(QID)), off = relay_offsets(image), ca53 = ca53_queue(lab);
   if (ON_LAB_MODEL) {
     const bad = Object.keys(QID).filter((n) => read[n] !== QID[n]);

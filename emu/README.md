@@ -90,15 +90,16 @@ second player then runs a blank camera that keeps nothing, and its startup line 
 directory that cannot be written) is reported and the camera runs on; its next save, or a last try as the player ends,
 writes everything since (X, `test/test_nvram.mjs`). If that try fails too, the last line says that the changes since the
 last save are lost; the exit code stays 0. The state is kept on every ported body (X: `test_nvram.mjs power` on E143,
-E146, E147 and E118, `body` on the 16 outside the E143 family). A changed setting is saved as the menu closes on E143,
-E146, E147, E144, E148, E139 and E134, and at the power lever's off on E137, E142, E140, E125, E145, E133, E130, E129,
-E132, E118, E122 and E120, as their firmware does: on those, end a session with the lever, or its changes are lost.
-E144, E148, E139 and E134 save at the lever's off too, for a change made without the menu (X, `test_nvram.mjs body`).
-While a movie is being recorded they make no save at the lever's off either (X, five bodies watched): the step record,
-`bin/session.mjs`'s stderr and the page say so. A file that names no model (written before 2026-11-08) is taken on E143,
-E146 and E147 only. `OM_EMU_SCPU=native` runs blank by default as well (the sub-CPU's own backup domain is not kept),
-and refuses a kept state asked for. The browser player keeps the same document in OPFS by default (`nvram=0` for a blank
-camera; "Forget the kept settings" removes it; "The browser player").
+E146, E147 and E118, `body` on the 16 outside the E143 family; `shot`, a setting saved after a picture, on E143, E146
+and E147). A changed setting is saved as the menu closes on E143, E146, E147, E144, E148, E139 and E134, and at the
+power lever's off on E137, E142, E140, E125, E145, E133, E130, E129, E132, E118, E122 and E120, as their firmware does:
+on those, end a session with the lever, or its changes are lost. E144, E148, E139 and E134 save at the lever's off too,
+for a change made without the menu (X, `test_nvram.mjs body`). While a movie is being recorded they make no save at the
+lever's off either (X, five bodies watched): the step record, `bin/session.mjs`'s stderr and the page say so. A file
+that names no model (written before 2026-11-08) is taken on E143, E146 and E147 only. `OM_EMU_SCPU=native` runs blank by
+default as well (the sub-CPU's own backup domain is not kept), and refuses a kept state asked for. The browser player
+keeps the same document in OPFS by default (`nvram=0` for a blank camera; "Forget the kept settings" removes it; "The
+browser player").
 
 The camera's clock in a session with the kept state is the host's local time, read once as the session starts, plus the
 offset the camera's own clock setting left, and then advances with lab time (src/lab/menu.mjs store_init), so a session

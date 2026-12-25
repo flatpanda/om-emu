@@ -3097,12 +3097,13 @@ if (take("the A53's ISC node-4 service (S-A53ISC)")) {
 // the camera's non-volatile state kept between sessions (S-NVRAM): no date prompt, a setting kept across sessions;
 // bin/play.mjs keeping it by default per model, its opt-out, and --replay from the log's record; the power lever's off
 // and the next start on the same file (the B store in the SCPU words): E143 here, E146, E147 and E118 each in a
-// process of its own (the model is fixed when the lab is imported)
+// process of its own (the model is fixed when the lab is imported); a setting saved after a picture, in a camera's
+// first session too: E143, E146 and E147, each in a process of its own
 if (take("non-volatile state (S-NVRAM)")) {
   const { nvramUnits, nvramSessions, nvramPowerSession, nvramHost } = await import('../test/test_nvram.mjs');
-  const othersRun = Promise.all(['E146', 'E147', 'E118'].map(async (m) => {
-    const r = await spawnPool(process.execPath, [new URL('../test/test_nvram.mjs', import.meta.url).pathname, 'power'], { env: { ...process.env, OM_EMU_MODEL: m } });
-    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  const othersRun = Promise.all([['E146', 'power'], ['E147', 'power'], ['E118', 'power'], ['E143', 'shot'], ['E146', 'shot'], ['E147', 'shot']].map(async ([m, part]) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_nvram.mjs', import.meta.url).pathname, part], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [part === 'power' ? m : `${m} after a picture`, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
   const nu = await nvramUnits(), nv = await nvramSessions(), np = await nvramPowerSession(), nh = await nvramHost();
   const others = await othersRun;

@@ -101,13 +101,14 @@
 // The lab's call on a synthetic block of hand-written functions (test_slice.mjs sliceUnits).
 // The interrupt routes of the IRQs several cores attach, their lookup and the INTC-call rule on hand-written bytes
 // (test_irqroute.mjs irqRouteUnits).
-// The CPU's strictness faults as named assumptions in both modes (test_cpufaults.mjs cpuFaultUnits).
+// The CPU's strictness faults as named assumptions in both modes, and modelcheck's rule for a run's hits
+// (test_cpufaults.mjs cpuFaultUnits, heldFaultUnits).
 // The gate of src/fw/ports.mjs: an E143 address of src/ the port has not seen on a body, by name (test_portgate.mjs
 // portGateUnits).
 //   node emu/bin/test-pure.mjs [--facts | --no-facts]
 import { vectors } from '../test/test_vectors.mjs';
 import { coreTests } from '../test/test_core.mjs';
-import { cpuFaultUnits } from '../test/test_cpufaults.mjs';
+import { cpuFaultUnits, heldFaultUnits } from '../test/test_cpufaults.mjs';
 import { purity } from '../test/test_pure.mjs';
 import { cache } from '../test/test_regress.mjs';
 import { shaTests, bodyTests, driverTests, resultBoxTests, pageTests, cardTests, setnamesBinTests } from '../test/test_web.mjs';
@@ -280,6 +281,7 @@ console.log(`core: lockstep step() vs run(1) ${co.lockstep.cases - co.lockstep.b
 co.bad.forEach((x) => console.log('  ', x));
 bad += co.bad.length;
 report('CPU strictness faults as named assumptions, strict and lenient (src/core/cpufaults.mjs)', cpuFaultUnits());
+report('modelcheck\'s rule for a run\'s assumption hits (checks/lib/heldfaults.mjs)', heldFaultUnits());
 const ca = cache();
 report('decode-cache checks', { checks: ca.checks, bad: ca.bad });
 report('sha256', shaTests());

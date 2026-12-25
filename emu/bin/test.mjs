@@ -1552,6 +1552,14 @@ if (take("--cpu-faults lenient, E143 boot to playback")) {
   [...r.bad, ...eBad].forEach((x) => console.log('  ', x));
   bad += r.bad.length + eBad.length;
 }
+// E147's variables in CPU 0's page 0x5000 (test_cpufaults.mjs pageSession, in a process of its own): the stores
+// modelcheck holds (checks/lib/heldfaults.mjs), no read before a store, and the controls
+if (take("E147's variables in CPU 0's page 0x5000")) {
+  const c = await spawnPool(process.execPath, [new URL('../test/test_cpufaults.mjs', import.meta.url).pathname, '--page'], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
+  const lines = (c.stdout + c.stderr).trim().split('\n');
+  console.log(`${lines.find((l) => l.startsWith("E147's variables")) ?? "E147's variables in CPU 0's page 0x5000: no result"}${c.status === 0 ? '' : ' FAILED'}`);
+  if (c.status !== 0) { const b = lines.filter((l) => l.startsWith('   ')); (b.length ? b : lines.slice(-5)).forEach((x) => console.log('  ', x)); bad += Math.max(1, b.length); }
+}
 // K-DISPTASK (src/lab/disptask.mjs, OM_EMU_DISPLAY auto, the default): the DISPLAY task as a kernel task, the frames of
 // the lab's runs (the start, S1, S2, playback, the menu; 4.1.9's race; --cpu3 native; the HDMI plug), then the default
 // session and the HDMI plug on E146 and E147, and the default session from the TFT and the EVF with the shifted-message
@@ -4115,10 +4123,11 @@ if (take("checks portable time (F40), slot 2 status, inspect ops")) {
 if (take("static ES dependency cycle gate, CPU faults, magnify")) {
   const { cycleUnits } = await import('../test/test_cycles.mjs');
   const { magnifyUnits } = await import('../test/test_magnify.mjs');
-  const { cpuFaultUnits } = await import('../test/test_cpufaults.mjs');
+  const { cpuFaultUnits, heldFaultUnits } = await import('../test/test_cpufaults.mjs');
   for (const [label, r] of [
     ['static ES dependency cycle gate (emu/src)', cycleUnits()],
     ['CPU strictness faults as named assumptions, strict and lenient (src/core/cpufaults.mjs)', cpuFaultUnits()],
+    ['modelcheck\'s rule for a run\'s assumption hits (checks/lib/heldfaults.mjs)', heldFaultUnits()],
     ['E147 AEL/AFL control & H-ADINIT E146 units', magnifyUnits()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);

@@ -24,24 +24,20 @@ export const LISTED = [SHOOTING, /^SS_PLAY_SINGLE\/ID_ST_(DISP_(SIMPLE|DETAIL|OF
 // answers later leaves its body's list below
 const WHY = {
   13: 'a request of INFO\'s two last views; its name was not read', 286: 'OlyHfwOpePlySel::singleMode, at OK and Delete', 334: 'getFocusPosition, INFO\'s detailed view', 391: 'updateImage, at LEFT and RIGHT',
-  483: 'startShortMovieView: My Clips, whose callback takes kind 3 alone; the CBS it hands on was not read', getSelectPicNumber: 'the marked pictures\' count: S-PLAYCOMP gives 0',
+  getSelectPicNumber: 'the marked pictures\' count: S-PLAYCOMP gives 0',
   getSelectPicNumberSpecifyMedia: 'the marked pictures\' count: S-PLAYCOMP gives 0', isMovementAllowed: 'S-PLAYCOMP gives 0',
   'wrapper 0x507a4405': 'E125\'s, not named: S-PLAYCOMP gives 0', 'wrapper 0x5068cdb1': 'E132\'s, not named: S-PLAYCOMP gives 0',
 };
 const EVERY = [13, 286, 334, 391], MARKED = 'getSelectPicNumber', MEDIA = 'getSelectPicNumberSpecifyMedia';
 // (E129's, E132's and E145's magnified view asks for the marked pictures' count, X; the others ask at OK, or not)
 const UNANSWERED = {
-  E118: [...EVERY, 483], E120: [...EVERY, 483], E122: [...EVERY, 483], E125: [...EVERY, MARKED, 'wrapper 0x507a4405', 483],
-  E129: [...EVERY, MARKED], E130: [...EVERY, 483], E132: [...EVERY, MARKED, 'wrapper 0x5068cdb1'], E133: [...EVERY, 483], E134: [...EVERY, MARKED, MEDIA],
-  E137: [...EVERY, 'isMovementAllowed', 483], E139: [...EVERY, MARKED, MEDIA], E140: [...EVERY, 'isMovementAllowed'],
+  E118: [...EVERY], E120: [...EVERY], E122: [...EVERY], E125: [...EVERY, MARKED, 'wrapper 0x507a4405'],
+  E129: [...EVERY, MARKED], E130: [...EVERY, 'isMovementAllowed'], E132: [...EVERY, MARKED, 'wrapper 0x5068cdb1'], E133: [...EVERY, 'isMovementAllowed'], E134: [...EVERY, MARKED, MEDIA],
+  E137: [...EVERY, 'isMovementAllowed'], E139: [...EVERY, MARKED, MEDIA], E140: [...EVERY, 'isMovementAllowed'],
   E142: [...EVERY, 'isMovementAllowed'], E144: [...EVERY, MARKED, MEDIA], E145: [...EVERY, MARKED], E148: [...EVERY, MARKED, MEDIA],
 };
-// My Clips stands behind the index view on the bodies that send 483 and takes no key there, PLAY and MENU included
-const CLIPS = 'SS_SHORT_MOVIE/ID_ST_SM_VIEW_INDEX_DISPLAY';
-export const KNOWN = Object.fromEntries(Object.entries(UNANSWERED).map(([body, ids]) => [body, Object.fromEntries([
-  ...ids.map((id) => [`request ${id} is not answered`, WHY[id]]),
-  ...(ids.includes(483) ? [indexKeys(body)[0], 'right', 'left', 'play'].map((k) => `${CLIPS} after ${k}`).concat(`${CLIPS} takes no key`, `play leaves the path at ${CLIPS}`).map((x) => [x, WHY[483]]) : []),
-])]));
+export const KNOWN = Object.fromEntries(Object.entries(UNANSWERED).map(([body, ids]) => [body,
+  Object.fromEntries(ids.map((id) => [`request ${id} is not answered`, WHY[id]]))]));
 
 // More paths of a body. E144's: Protect in OK's menu, its UP (request 299)
 const EXTRA = { E144: [['play', 'ok', 'down', 'down', 'ok', 'up', 'ok', 'play']] };
@@ -49,7 +45,7 @@ const PATHS = (model) => {
   const [into, back] = indexKeys(model);
   return [['play', 'left', 'right', 'info', 'info', 'info', 'play'], ['play', into, 'left', 'right', back, 'play'],
     ['play', back, into, 'play'], ['play', 'ok', 'down', 'play'], ['play', 'menu', 'down', 'menu'],
-    ...(NO_DELETE_KEY.has(model) ? [] : [['play', 'delete', 'up', 'menu', 'play']]), ...(EXTRA[model] ?? []), ['play', into, into, 'right', 'left', 'play']].map((p) => p.filter((k) => k !== null));
+    ...(NO_DELETE_KEY.has(model) ? [] : [['play', 'delete', 'up', 'menu', 'play']]), ...(EXTRA[model] ?? []), ['play', into, into, 'right', 'left', 'play']];
 };
 
 // steps: [{path, token, ok, error, gui, frame}]; what fails, each once

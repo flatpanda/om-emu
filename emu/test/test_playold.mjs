@@ -5,13 +5,16 @@
 //                    for the same keys, with 30 and 63 pictures and with pictures of six days in four months
 //   playOldSession   (firmware) on the body of OM_EMU_MODEL (E143 by default, there camapp 1) three pictures of three
 //                    scenes, PLAY, the key that opens the index view (KEYS: the main dial's -1 detent, the zoom lever's
-//                    W on the TGs, Fn2 on E133), LEFT and RIGHT, the key back to the picture chosen, the index view
+//                    W on the TGs, Exposure on E133), LEFT and RIGHT, the key back to the picture chosen, the index view
 //                    again, the calendar behind it, a day chosen, the index view, MENU and PLAY: each step's GUI state,
 //                    the picture S-PLAYSEQ shows, the frame changed where the cursor moved, the pictures in the cells of
 //                    the GUI's request and nothing in the empty ones, no A-CPU-DIV0. On E143 the same keys under camapp 3
 //                    too: the same states, and the same footer pixels (the picture's date, time and number, which the
 //                    GUI draws from the answers) after every key. Control: with request 26 ended by kind 2 as before
-//                    (the mutant index-kind2) the GUI stays in ID_ST_INDEX_PREPARE and PLAY does not leave it
+//                    (the mutant index-kind2) the GUI stays in ID_ST_INDEX_PREPARE and PLAY does not leave it. On the
+//                    bodies with My Clips between the index view and the calendar (CLIPS; 4.8.52) the same keys and
+//                    states: the card has no album, so the GUI goes on to the calendar. Their control ends 483 by kind 2
+//                    (the mutant clips-kind2): My Clips stays, and PLAY and MENU do not leave it
 //   leftoverSession  (firmware) on the bodies whose application asks the play module for the still information
 //                    (ASKS_MODULE), 16 pictures: INFO four times and the index view and back give the same screens
 //                    again (with the answers of the requests between, getHistogram's and getIndexInfo's, left in the
@@ -28,8 +31,9 @@ const SINGLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', INDEX = 'SS_PLAY_INDEX/ID_ST_
 // tick, a second apart in the two, X)
 const CLOCK = 1762605296;
 const PREPARE = 'SS_PLAY_INDEX/ID_ST_INDEX_PREPARE';
-// [toward the index view and the calendar, back; null: E133, none of whose keys the lab has leads back (X)]
-export const INDEX_KEYS = { E129: ['afon', 'zoom_up'], E132: ['afon', 'zoom_up'], E145: ['afon', 'zoom_up'], E133: ['exp', null] };
+// [toward the index view and the calendar, back]: E133 has one dial, which moves the cursor there; its key 0x1208
+// leads back (X, each of its wired keys pressed in the index view)
+export const INDEX_KEYS = { E129: ['afon', 'zoom_up'], E132: ['afon', 'zoom_up'], E145: ['afon', 'zoom_up'], E133: ['exp', 'custom_key'] };
 export const indexKeys = (model) => INDEX_KEYS[model] ?? ['main_dial:-1', 'main_dial:+1'];
 // a start that waits at a prompt: S1 leaves it (E145's and E129's), but E132's date and time setting has no Cancel
 // (test/test_erase.mjs START_KEYS)
@@ -89,9 +93,9 @@ export function playIndexUnits() {
   return { checks, bad };
 }
 
-// The bodies whose next key past the index view opens My Clips (startShortMovieView, 483: SS_SHORT_MOVIE), which S-PLAYSEQ
-// does not answer (test_playsweep.mjs names it), and not the calendar (X)
-const CLIPS = new Set(['E118', 'E120', 'E122', 'E130']);
+// The bodies whose next key past the index view asks for My Clips (startShortMovieView, 483: SS_SHORT_MOVIE) before the
+// calendar (X)
+const CLIPS = new Set(['E118', 'E120', 'E122', 'E125', 'E130', 'E133', 'E137']), CLIPS_VIEW = 'SS_SHORT_MOVIE/ID_ST_SM_VIEW_INDEX_DISPLAY';
 // the range of the luma in a cell, 8 pixels inside its edges (a raw composite's words hold Y in their low byte)
 const lumaRange = ([w, , raw], { x, y, w: cw, h: ch }) => {
   let lo = 255, hi = 0;
@@ -115,7 +119,7 @@ async function run(camapp, mutant = undefined) {
     for (const t of ['wait:2500', ...(START_KEYS[MODEL] ?? ['s1']), 'scene:on']) await step(t, false);
     if (mutant) s.player.session.opts.mutant = mutant;
     for (const [k, preset] of ['static', 'chart', 'race'].entries()) for (const t of [`scene:preset=${preset}`, 'wait:300', ...(MODEL === 'E143' ? [`CLOCK:${CLOCK + 60 * k}`] : []), 's1:down', 's2', 's1:up', 'wait:2000']) await step(t, false);
-    const keys = CLIPS.has(MODEL) && !mutant ? ['play', into, 'left', 'left', 'right', back, into, 'menu', 'menu'] : mutant ? ['play', into, 'left', 'play'] : ['play', into, 'left', 'left', 'right', back, into, into, 'right', 'left', 'ok', into, 'menu', 'menu'];
+    const keys = mutant === 'clips-kind2' ? ['play', into, into, 'left', 'menu', 'play'] : mutant ? ['play', into, 'left', 'play'] : ['play', into, 'left', 'left', 'right', back, into, into, 'right', 'left', 'ok', into, 'menu', 'menu'];
     for (const k of keys) { await step(k); await step('wait:300', false); }
   } finally { await s.close(); }
   return { MODEL, steps };
@@ -127,13 +131,13 @@ export async function playOldSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL, steps } = await run('1');
   const at = (k) => steps[k] ?? { gui: null, f: null }, say = (k) => `${MODEL}: step ${k + 1} ${at(k).token}: ${at(k).error ?? `${at(k).gui}, image ${at(k).image === null ? '-' : at(k).image + 1}`}`;
-  const clips = CLIPS.has(MODEL), menu = clips ? 7 : 12;
-  const want = [[SINGLE, 2], [INDEX, 2], [INDEX, 1], [INDEX, 0], [INDEX, 1], [SINGLE, 1], [INDEX, 1]];
-  if (!clips) want.push([CALENDAR, 1], [CALENDAR, 1], [CALENDAR, 1], [SINGLE, 0], [INDEX, 0]);
+  const menu = 12;
+  const want = [[SINGLE, 2], [INDEX, 2], [INDEX, 1], [INDEX, 0], [INDEX, 1], [SINGLE, 1], [INDEX, 1],
+    [CALENDAR, 1], [CALENDAR, 1], [CALENDAR, 1], [SINGLE, 0], [INDEX, 0]];
   want.forEach(([gui, image], k) => ok(at(k).ok && at(k).gui === gui && at(k).image === image, `${say(k)}; want ${gui}, image ${image + 1}`));
   ok(at(menu).ok && /^SS_MENU\//.test(at(menu).gui) && at(menu + 1).gui !== at(menu).gui && !/PLAY/.test(at(menu + 1).gui), `${say(menu)} and ${at(menu + 1).gui}: MENU opens and closes`);
   ok(new Set([1, 2, 3].map((k) => at(k).frame)).size === 3 && at(4).frame === at(2).frame, `${MODEL}: the frame follows the index view's cursor`);
-  if (!clips) ok(at(8).frame !== at(7).frame && at(9).frame === at(7).frame, `${MODEL}: the frame follows the calendar's cursor`);
+  ok(at(8).frame !== at(7).frame && at(9).frame === at(7).frame, `${MODEL}: the frame follows the calendar's cursor`);
   // (in playback: E118's live view divides by 0 at 0x60556c60 about every 200 ms, before the first key too, X)
   const faults = steps.slice(0, menu + 1).filter((x) => x.faults);
   ok(!faults.length, `${MODEL}: no CPU assumption in playback: ${faults.map((x) => `${x.token} ${JSON.stringify(x.faults)}`)}`);
@@ -156,7 +160,13 @@ export async function playOldSession() {
 export async function playOldControl() {
   const { MODEL, steps } = await run('1', 'index-kind2');
   const bad = steps.slice(1).filter((x) => x.gui !== PREPARE).map((x) => `${MODEL}, the control: ${x.token}: ${x.gui}, want ${PREPARE}`);
-  return { checks: 3, bad: steps.length === 4 ? bad : [`${MODEL}, the control: ${steps.length} steps`] };
+  const r = { checks: 3, bad: steps.length === 4 ? bad : [`${MODEL}, the control: ${steps.length} steps`] };
+  if (!CLIPS.has(MODEL)) return r;
+  const { steps: c } = await run('1', 'clips-kind2');
+  r.checks += 4;
+  if (c.length !== 6) r.bad.push(`${MODEL}, My Clips' control: ${c.length} steps`);
+  else r.bad.push(...c.slice(2).filter((x) => x.gui !== CLIPS_VIEW).map((x) => `${MODEL}, My Clips' control: ${x.token}: ${x.gui}, want ${CLIPS_VIEW}`));
+  return r;
 }
 
 // the bodies whose PlyCom::getStillInfo asks the play module and no component (S-PLAYSEQ's sync 3, X)

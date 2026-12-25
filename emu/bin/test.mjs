@@ -511,11 +511,12 @@ if (take("playback's index view (E143)")) {
 // the index view and the calendar where the play module does not run natively (test_playold.mjs, docs/hle-gaps/4.8.md
 // 4.8.47; S-PLAYSEQ): the pages' units, then three pictures, the index view, its cursor, the calendar and back on E143
 // under camapp 1 (its states and footers against camapp 3's) and on the bodies of OLD_BODIES, each in a process of its
-// own, with the control that ends request 26 as before; on E118, E120 and E122 also 16 pictures through INFO and the
-// index view, whose still information holds nothing of the answers between
+// own, with the control that ends request 26 as before, and on the bodies with My Clips the one of request 483 (4.8.52);
+// on E118, E120 and E122 also 16 pictures through INFO and the index view, whose still information holds nothing of the
+// answers between
 if (take("the index view without the native play module")) {
   const { playIndexUnits, playOldSession, playOldControl } = await import('../test/test_playold.mjs');
-  const OLD_BODIES = ['E144', 'E139', 'E118', 'E120', 'E122', 'E130', 'E145'];
+  const OLD_BODIES = ['E144', 'E139', 'E118', 'E120', 'E122', 'E130', 'E133', 'E145'];
   const othersRun = Promise.all(OLD_BODIES.map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_playold.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];

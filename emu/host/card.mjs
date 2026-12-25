@@ -9,37 +9,60 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic, linkTarget } from './atomic.mjs';
-import { readCardFile, writeCardFile, fileStamp } from './cardfile.mjs';
+import { readCardFile, fileStamp } from './cardfile.mjs';
 import { keptCard } from '../src/lab/cardkeep.mjs';
 import { keptCardOf } from '../web/cardfiles.mjs';
-import { SdCard, cardSectors, memoryCard } from '../src/lab/sdcard.mjs';
+import { SdCard, cardParts, cardSectors, memoryCard } from '../src/lab/sdcard.mjs';
+
+// Where a card is kept: file, replaced whole at each save (atomic.mjs), but only the file this process read or wrote
+// last: one that something else changed meanwhile (another player or session, bin/card.mjs put, a copy put back) is not
+// overwritten, and the card goes on in a file beside it, which note says. who: the 'player' or the 'session' in it
+function cardPlace(file, who, note) {
+  let mine = fileStamp(file);
+  const place = {
+    file,
+    parts: true,                                   // (src/lab/cardkeep.mjs)
+    // the card in the file, made by readCardFile's make; null where there is no file yet
+    load(make) { mine = fileStamp(file); return mine === null ? null : readCardFile(file, make); },
+    put(image) {
+      const there = fileStamp(place.file);
+      if (there !== null && there !== mine) {
+        const { dir, name, ext } = path.parse(place.file);
+        let n = 2, other;
+        do other = path.join(dir, `${name}-${n++}${ext}`); while (fs.existsSync(other));
+        note(`${place.file} was changed by something else while this ${who} ran, and is left as it is: this ${who}'s card is kept in ${other} from here on`);
+        place.file = other;
+      }
+      fs.mkdirSync(path.dirname(place.file), { recursive: true });
+      writeFileAtomic(place.file, image);
+      mine = fileStamp(place.file);
+    },
+  };
+  return place;
+}
 
 // sectors: the capacity a new card gets (null: the default card's); a saved card of another capacity is refused, so
 // a size option never silently stands for a different card
 // The card object lives as long as this holder: the next session of a run goes on with the card in the slot, as a
 // player's does (src/lab/cardkeep.mjs). It is saved at a session's end, at rest only: one that ends in the middle of a
-// write leaves the file as it was, and note says so
-export function fileCard(file, { sectors = null, note = () => {} } = {}) {
+// write leaves the file as it was, and note says so; file is where the card is kept now (cardPlace)
+export function fileCard(file, { sectors = null, who = 'session', note = () => {} } = {}) {
+  const place = cardPlace(file, who, note);
   let card = null;
   return {
-    file,
+    get file() { return place.file; },
     open() {
       if (card) return card;
-      try { card = readCardFile(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      if (card && sectors !== null && card.sectors !== sectors) {
-        const has = card.sectors;
-        card = null;
-        throw new Error(`fileCard: ${file} holds a card of ${has} sectors, the size asked for is ${sectors} (another file, or no size, for that card)`);
+      const c = place.load() ?? new SdCard(sectors === null ? {} : { sectors });
+      if (sectors !== null && c.sectors !== sectors) {
+        throw new Error(`fileCard: ${file} holds a card of ${c.sectors} sectors, the size asked for is ${sectors} (another file, or no size, for that card)`);
       }
-      return (card ??= new SdCard(sectors === null ? {} : { sectors }));
+      return (card = c);
     },
     save(c) {
-      try {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        writeCardFile(file, c);
-      } catch (e) { c.dirty = true; throw e; }      // (not saved: the next session's end tries again)
+      try { place.put(cardParts(c)); } catch (e) { c.dirty = true; throw e; }      // (not saved: the next session's end tries again)
     },
-    unsettled() { note(`the session ended while the card was being written: ${file} keeps the card as it was before that`); },
+    unsettled() { note(`the session ended while the card was being written: ${place.file} keeps the card as it was before that`); },
   };
 }
 
@@ -71,36 +94,18 @@ export function cardChoice({ arg, env, model, native = true, replay = false, bui
 }
 
 // The kept card in file as env.card (src/lab/cardkeep.mjs), or a new one of `sectors` where there is no file yet; a
-// damaged file or a card of another size is refused (web/cardfiles.mjs keptCardOf), the file left alone. Each save
-// replaces the file whole (atomic.mjs), but only the file this process read or wrote last: one that something else
-// changed meanwhile (bin/card.mjs put, a copy put back) is not overwritten, and the card goes on in a file beside it.
+// damaged file or a card of another size is refused (web/cardfiles.mjs keptCardOf), the file left alone; saved as
+// cardPlace says
 export function openKeptCard(file, { sectors = null, note = () => {} } = {}) {
-  let mine = fileStamp(file);
-  const card = mine === null ? new SdCard(sectors === null ? {} : { sectors }) : readCardFile(file, (image) => keptCardOf(image, file, sectors));
-  const place = {
-    file,
-    parts: true,
-    put(image) {
-      const there = fileStamp(place.file);
-      if (there !== null && there !== mine) {
-        const { dir, name, ext } = path.parse(place.file);
-        let n = 2, other;
-        do other = path.join(dir, `${name}-${n++}${ext}`); while (fs.existsSync(other));
-        note(`${place.file} was changed by something else while this player ran, and is left as it is: this player's card is kept in ${other} from here on`);
-        place.file = other;
-      }
-      fs.mkdirSync(path.dirname(place.file), { recursive: true });
-      writeFileAtomic(place.file, image);
-      mine = fileStamp(place.file);
-    },
-  };
+  const place = cardPlace(file, 'player', note);
+  const card = place.load((image) => keptCardOf(image, file, sectors)) ?? new SdCard(sectors === null ? {} : { sectors });
   return keptCard({ card, place, note });
 }
 
 // A kept file's lock is beside the file itself, whatever symbolic link names it: two names of one card share it
 const lockOf = (file) => `${linkTarget(file)}.lock`;
-// Who holds a kept file's lock (the card's or the settings'): null (free, or left by a process that is gone), {own: true} (the process own), or
-// {pid, lock} of another player that runs
+// Who holds a kept file's lock (the card's or the settings'): null (free, or left by a process that is gone), {own:
+// true} (the process own), or {pid, lock} of another player that runs
 export function cardHolder(file, own = process.pid) {
   const lock = lockOf(file);
   let pid = 0, old = false;
@@ -112,15 +117,17 @@ export function cardHolder(file, own = process.pid) {
 }
 
 // One player to a kept card, and to a kept settings file (host/nvram.mjs): two that start from the same file would each
-// save its own pictures, or settings, over the other's. The holder's process id is in <file>.lock while it runs (a restart by process.execve keeps the id, so it finds its own);
-// a lock whose process is gone, or from before the machine's last start, is taken over. Returns {release()}, or {pid, lock} of the player that holds it.
+// save its own pictures, or settings, over the other's. The holder's process id is in <file>.lock while it runs (a
+// restart by process.execve keeps the id, so it finds its own); a lock whose process is gone, or from before the
+// machine's last start, is taken over. Returns {release(), lock}, or {pid, lock} of the player that holds it. A scripted
+// session holds the files it is given as well (host/session.mjs).
 export function holdCard(file) {
   const lock = lockOf(file), release = () => { try { if (fs.readFileSync(lock, 'utf8') === String(process.pid)) fs.rmSync(lock); } catch { /* gone */ } };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (;;) {
-    try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); return { release }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); return { release, lock }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
     const by = cardHolder(file);
-    if (by?.own) return { release };
+    if (by?.own) return { release, lock };
     if (by) return by;
     fs.rmSync(lock, { force: true });
   }
@@ -162,5 +169,5 @@ export function secondCard(file, size, first, note = () => {}) {
   if (!file) return { card2: memoryCard(sectors) };
   const place = (f) => { const t = linkTarget(path.resolve(f)); try { return path.join(fs.realpathSync(path.dirname(t)), path.basename(t)); } catch { return t; } };
   if (first && place(file) === place(first)) throw new Error(`secondCard: ${file} is the first slot's card file (OM_EMU_CARD): the second slot takes a card of its own`);
-  return { card2: fileCard(file, { ...sectors, note }) };
+  return { card2: fileCard(file, { ...sectors, who: 'player', note }) };
 }

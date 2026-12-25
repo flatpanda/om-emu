@@ -670,6 +670,7 @@ export function withCardFiles(provider, files, { stamp = FIXED_STAMP, results = 
   let done = false;
   return {
     ...provider,
+    get file() { return provider.file; },           // (it can move: host/card.mjs cardPlace)
     open() {
       const card = provider.open();
       if (!done && files.length) {

@@ -736,7 +736,8 @@ export async function openSession(o = {}) {
   }
   say(nv.line.replace(/^play: /, ''));
   // the card: a file (written back in place), else one in memory for the whole run; --card-put on a copy first
-  // (a session that ends in the middle of a write leaves the file as it was: said, and in the summary's card_notes)
+  // (a session that ends in the middle of a write leaves the file as it was, and a file something else changed
+  // meanwhile is not replaced: said, and in the summary's card_notes)
   const cardNotes = [], cardNote = (text) => { cardNotes.push(text); say(text); };
   const cardOf = (file, files = []) => {
     if (!file) return memoryCard();
@@ -786,6 +787,17 @@ export async function openSession(o = {}) {
   }
   // one for the run: a save the file did not take goes on into the next session, and is tried again (host/nvram.mjs)
   const nvram = nv.file ? fileNvram(nv.file, { note: say }) : null;
+  // the card's file is this run's alone from its first session to close(), as a player's (host/playcli.mjs keptStart):
+  // each would save its own pictures over the other's. In a directory that cannot be written there is no lock to make,
+  // and nothing to save over
+  let cardHold = null;
+  const takeCard = (file) => {
+    let h = null;
+    try { h = holdCard(file); } catch (e) { if (!['EACCES', 'EPERM', 'EROFS'].includes(e.code)) throw new SessionRefused(`--card ${file}: ${e.message}`); }
+    if (h?.pid) throw new SessionRefused(`--card ${file} is in use by another player or session (process ${h.pid}, ${h.lock}): copy the file and name the copy`);
+    if (cardHold && cardHold.lock !== h?.lock) cardHold.release();
+    cardHold = h;
+  };
   const envFor = (k) => ({ ...baseEnv, card, ...(nvram ? { nvram } : {}),
     ...(out ? { logSink: (name, text) => { const f = path.join(out, `session-${k}${name.slice('session'.length)}`); if (name.endsWith('.jsonl')) fs.appendFileSync(f, text); else fs.writeFileSync(f, text); } } : {}) });
 
@@ -990,6 +1002,7 @@ export async function openSession(o = {}) {
       }
       if (st.kind === 'restart') {
         const positions = pl?.phase === 'off' ? pl.off_positions : null;    // after power:off; else a battery pull, a fresh start
+        if (st.card) takeCard(path.resolve(local(st.card)));      // (refused: the session runs on)
         drain(rec);                                // the old session's last hits, before its Player goes
         closePlayer();
         if (st.card) { cardFile = path.resolve(local(st.card)); card = cardOf(cardFile); rec.card = cardFile; }
@@ -1244,6 +1257,7 @@ export async function openSession(o = {}) {
     } finally { held = null; }
   };
 
+  if (cardFile) { try { takeCard(cardFile); } catch (e) { hold?.release(); throw e; } }
   // the first session; a lab error during its boot is step 'open''s failure
   {
     const rec = { step: 0, token: 'open', ok: true };
@@ -1252,7 +1266,7 @@ export async function openSession(o = {}) {
       open();
       if (pl.phase === 'error') fail(rec, labMessage());
     } catch (e) {
-      if (BUG(e) && !(e instanceof LabError)) { hold?.release(); throw e; }
+      if (BUG(e) && !(e instanceof LabError)) { hold?.release(); cardHold?.release(); throw e; }
       fail(rec, `${e.name}: ${e.message}`);
     }
     if (pl?.session) pl.publish_status();
@@ -1271,7 +1285,7 @@ export async function openSession(o = {}) {
     let cardRows = null;
     if (STORAGE) { try { cardRows = listing(); } catch (e) { if (BUG(e)) throw e; cardRows = { error: e.message }; } }
     return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, frame_errors: { ...frameRefused, stale_shots: [...frameRefused.stale_shots] }, ...(o.maskReport ? { masked_longest: maskLongest } : {}), patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
-      card: cardRows, card_file: cardFile, ...(cardNotes.length ? { card_notes: [...cardNotes] } : {}), nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
+      card: cardRows, card_file: cardFile && card.file, ...(cardNotes.length ? { card_notes: [...cardNotes] } : {}), nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
       ...(cpuFaultsArg !== 'strict' ? { cpu_faults: cpuFaultsDoc() } : {}),
       ...(Object.keys(playTotals).length ? { play_unanswered: { ...playTotals } } : {}),
       traces: armedLog.length ? { armed: armedLog, now: describe(), counts: Object.fromEntries(hitTotals), hits_dropped: hitsDropped, stops: stopCount } : null, ended_at_stop: ended,
@@ -1328,7 +1342,14 @@ export async function openSession(o = {}) {
       note();
       offMask?.();
       let s = summary();
-      try { closePlayer(); } catch (e) { if (BUG(e) && !(e instanceof LabError)) throw e; errors.push(`close: ${e.message}`); failed ??= { step: null, token: 'close', message: e.message }; s = summary(); }
+      try {
+        try { closePlayer(); } finally { cardHold?.release(); }
+      } catch (e) {
+        if (BUG(e) && !(e instanceof LabError)) { hold?.release(); throw e; }
+        errors.push(`close: ${e.message}`);
+        failed ??= { step: null, token: 'close', message: e.message };
+        s = summary();
+      }
       const lost = nvram?.flush() ?? null;             // --nvram's file did not take the settings
       hold?.release();
       if (lost !== null) {
@@ -1336,7 +1357,7 @@ export async function openSession(o = {}) {
         failed ??= { step: null, token: '--nvram', message: lost };
         Object.assign(s, { ok: false, errors: [...errors], failed });
       }
-      if (cardNotes.length) s.card_notes = [...cardNotes];      // (what the end itself said)
+      if (cardNotes.length) Object.assign(s, { card_file: cardFile && card.file, card_notes: [...cardNotes] });      // (what the end itself said)
       return s;
     },
   };

@@ -22,8 +22,12 @@ export function readCardFile(file, make = cardFromImage) {
   const fd = fs.openSync(file, 'r');
   try { return make({ length: fs.fstatSync(fd).size, read: (at, n) => readAt(fd, at, n, file) }); } finally { fs.closeSync(fd); }
 }
-// The card saved to file, whole or not at all (atomic.mjs)
-export const writeCardFile = (file, card) => writeFileAtomic(file, cardParts(card));
+// The card saved to file, whole or not at all (atomic.mjs); was: the file's stamp when the card was read (undefined: any
+// file is replaced), and one that something else changed since is refused and left
+export function writeCardFile(file, card, was = undefined) {
+  if (was !== undefined && fileStamp(file) !== was) throw new Error('something else changed it meanwhile (a player that runs with it saves it); it is left as it is: run this again');
+  writeFileAtomic(file, cardParts(card));
+}
 
 // A file of the user's whole, to put on a card (one on FAT32 may have just under 4 GiB); in one read below node's limit,
 // which also takes what has no size, such as a pipe

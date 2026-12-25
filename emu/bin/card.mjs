@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { takeModel } from '../host/modelarg.mjs';
 import { writeFileParts } from '../host/atomic.mjs';
-import { readCardFile, writeCardFile, readLocal } from '../host/cardfile.mjs';
+import { readCardFile, writeCardFile, readLocal, fileStamp } from '../host/cardfile.mjs';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 import { cardSectors, SECTOR } from '../src/lab/sdcard.mjs';
 import { openCardFs, cardDevice, fatStamp, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
@@ -50,9 +50,10 @@ class Refused extends Error {}
 const readCard = (file) => {
   try { return readCardFile(file); } catch (e) { throw new Refused(e.code ? `${file}: cannot read it (${e.code})` : `${file}: ${e.message}`); }
 };
-// CARD saved through a temporary file and a rename (host/atomic.mjs), so a failed save leaves the card as it was (and no .tmp behind)
-const saveCard = (file, card) => {
-  try { writeCardFile(file, card); } catch (e) {
+// CARD saved through a temporary file and a rename (host/atomic.mjs), so a failed save leaves the card as it was (and no .tmp behind);
+// was: its stamp when it was read (writeCardFile)
+const saveCard = (file, card, was) => {
+  try { writeCardFile(file, card, was); } catch (e) {
     throw new Refused(`${file}: cannot save it (${e.code ?? e.message})`);
   }
 };
@@ -142,13 +143,13 @@ function cmdWrite(cmd, a) {
     }
     bytes = photo.bytes;
   }
-  const card = readCard(a.card);
+  const was = fileStamp(a.card), card = readCard(a.card);
   let r;
   try {
     const w = openCardFs(cardDevice(card));
     r = cmd === 'put' ? w.put(a.path, bytes, { stamp }) : cmd === 'mkdir' ? w.mkdir(a.path, { stamp }) : w.rm(a.path);
   } catch (e) { if (e instanceof CardFsError) throw new Refused(`${a.card}: ${e.message}`); throw e; }
-  saveCard(a.card, card);
+  saveCard(a.card, card, was);
   const made = r.made?.length ? ` (made ${r.made.join(', ')})` : '';
   process.stdout.write(cmd === 'put' ? `${a.card}: ${r.replaced ? 'replaced' : 'wrote'} ${a.path}, ${r.size} bytes in ${r.clusters} cluster(s)${made}${photo ? `; a ${photo.width} x ${photo.height} picture, ${photo.sampling}, ${photo.had_exif ? 'its own Exif header kept' : 'an Exif header and a thumbnail put before it'}` : ''}\n`
     : cmd === 'mkdir' ? `${a.card}: ${r.made.length ? `made ${r.made.join(', ')}` : `${a.path} was there`}\n`

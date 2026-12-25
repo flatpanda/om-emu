@@ -13,7 +13,8 @@
 //   cardkeepBrowser (firmware and Chrome) web/index.html: a picture is on the card after a reload that gave no notice;
 //                   controls: card=0 is blank, another card_size is refused, 'Forget the kept card' leaves none
 //   cardkeepSession (firmware, E143) bin/session.mjs --card: a session that ends in the middle of a write leaves the
-//                   file as it was; controls: a power off and a later stop keep the picture
+//                   file as it was; controls: a power off and the same stops all resumed keep the picture; a card another process
+//                   holds is refused, at the start and by restart:card=
 //   node emu/test/test_cardkeep.mjs [--session] [--host] [--browser]      (OM_EMU_MODEL: the body, E143 by default)
 // Every file is under a scratch directory of the test's: the user's own ~/.om-emu is never read or written.
 import fs from 'node:fs';
@@ -26,7 +27,8 @@ import { SdCard, SECTOR, cardImage, cardFromImage, memoryCard } from '../src/lab
 import { keptCard, QUIET_NS, RETRY_MS, STILL_MS } from '../src/lab/cardkeep.mjs';
 import { cardChoice, cardDefault, openKeptCard, holdCard, cardHolder, fileCard, secondCard } from '../host/card.mjs';
 import { writeFileAtomic } from '../host/atomic.mjs';
-import { readLocal } from '../host/cardfile.mjs';
+import { readLocal, readCardFile, writeCardFile, fileStamp } from '../host/cardfile.mjs';
+import { withCardFiles } from '../src/lab/cardfs.mjs';
 import { fileNvram } from '../host/nvram.mjs';
 import { replayCardKept, Player } from '../src/lab/player.mjs';
 import { Storage } from '../src/lab/storage.mjs';
@@ -184,6 +186,28 @@ export async function cardkeepUnits() {
       c.writeSector(fat.sectors - 2, sector(9)); end(false, { open: () => c, save: (x) => { mem = x; } });
       ok(mem === c, `slot ${slot}, control: a card in memory is handed on as it stands`);
     }
+    // a session on a player's card: each saves its own, and the later save does not take the other's place
+    {
+      const f = path.join(tmp, 'both.omsd'), said = [];
+      fs.writeFileSync(f, image);
+      const p2 = openKeptCard(f), s2 = withCardFiles(fileCard(f, { note: (x) => said.push(x) }), []), pc = p2.open(), sc = s2.open();
+      sc.writeSector(fat.sectors - 9, sector(8)); s2.save(sc);
+      ok(said.length === 0 && s2.file === f, 'control: a session\'s own file is replaced');
+      const p3 = openKeptCard(f);
+      p3.open().writeSector(fat.sectors - 1, sector(9)); p3.save();
+      const player = fs.readFileSync(f);
+      sc.writeSector(fat.sectors - 2, sector(9)); s2.save(sc);
+      const own = path.join(tmp, 'both-2.omsd');
+      ok(fs.readFileSync(f).equals(player) && s2.file === own && cardFromImage(new Uint8Array(fs.readFileSync(own))).data.has(fat.sectors - 2) && /while this session ran, and is left as it is/.test(said[0] ?? ''), `the player's save stays, the session's goes beside it: ${J(said)}`);
+      pc.writeSector(fat.sectors - 3, sector(9)); p2.save();
+      ok(fs.readFileSync(f).equals(player) && p2.file === path.join(tmp, 'both-3.omsd'), 'and a player\'s likewise');
+      // bin/card.mjs: read, changed, and the file replaced by a player's save meanwhile
+      const was = fileStamp(f), edit = readCardFile(f);
+      writeCardFile(f, edit, was); const again = fileStamp(f);
+      p3.open().writeSector(fat.sectors - 4, sector(9)); fs.writeFileSync(f, cardImage(p3.open()));
+      const now = fs.readFileSync(f), why = thrown(() => writeCardFile(f, edit, again));
+      ok(/something else changed it meanwhile/.test(why ?? '') && fs.readFileSync(f).equals(now), `card.mjs leaves a card changed since it read it; control: one that is as it was is replaced: ${why}`);
+    }
     // a session that ends in a write runs on until the card is at rest (Player.card_settle): a card in a file, in
     // either slot; not one in memory, nor after an error or a debug stop's end inside a call
     const ran = (o = {}) => {
@@ -317,7 +341,7 @@ async function guard({ ok }) {
 
 // A scripted session's card file (bin/session.mjs --card) on E143: a picture is on it after a power off; a session that
 // ends at a debug stop in the middle of the picture's write (0x508ad03c, the fifth stop) leaves the file as it was and
-// says so; control: ended at a later stop, the picture written, the file has it
+// says so; control: resumed past the last stop there, the picture written, the file has it
 export async function cardkeepSession() {
   const R = checker(), { ok } = R;
   if (MODEL !== 'E143') { R.not_run = 'the stop inside the write is E143\'s'; return R; }
@@ -332,11 +356,20 @@ export async function cardkeepSession() {
     const card = at('card.omsd'), made = run(path.join(EMU, 'bin/card.mjs'), 'new', card, '--model', MODEL);
     const one = session(card, 'wait:1500', 's2', 'power:off'), a = holds(card), good = fs.readFileSync(card);
     ok(made.status === 0 && one.status === 0 && a.pictures === 1 && !a.bad.length && !one.sum.card_notes, `a picture, then power off: ${made.status} ${one.status} ${J(a)} ${one.stderr.slice(-300)}`);
+    ok(!fs.existsSync(`${card}.lock`), 'no lock left');
+    // a card a running player holds (its lock, here this process's): refused before the boot, and by a restart onto it
+    fs.writeFileSync(`${card}.lock`, String(process.pid));
+    const taken = session(card, 'wait:1'), other = at('other.omsd');
+    ok(taken.status === 1 && /is in use by another player or session \(process \d+/.test(taken.stderr) && taken.sum.ok === false, `a card in use refused: ${taken.status} ${taken.stderr.slice(-300)}`);
+    fs.copyFileSync(card, other);
+    const onto = session(other, 'wait:1', `restart:card=${card}`);
+    ok(onto.status === 1 && /in use by another player or session/.test(onto.sum.failed?.message ?? '') && fs.readFileSync(card).equals(good) && !fs.existsSync(`${other}.lock`), `and by a restart: ${onto.status} ${J(onto.sum.failed)}`);
+    fs.rmSync(`${card}.lock`);
     for (const [name, stops] of [['cut', 5], ['whole', 14]]) {
       const f = at(`${name}.omsd`);
       fs.copyFileSync(card, f);
       const r = session(f, 'wait:1500', 'break:0x508AD03C', 's2', ...Array(stops).fill('resume')), h = holds(f);
-      ok(r.status === 0 && r.sum.ended_at_stop && !h.bad.length, `${name}: ended at a stop: ${r.status} ${J(h)} ${r.stderr.slice(-300)}`);
+      ok(r.status === 0 && !!r.sum.ended_at_stop === (name === 'cut') && !h.bad.length, `${name}, after ${stops} stops: ${r.status} ${J(h)} ${r.stderr.slice(-300)}`);
       if (name === 'cut') ok(fs.readFileSync(f).equals(good) && /ended while the card was being written/.test(r.stderr) && r.sum.card_notes?.length === 1, `a session ended in the middle of a write leaves the file: ${J(h)} ${J(r.sum.card_notes)}`);
       else ok(h.pictures === 2 && !r.sum.card_notes, `control: once written it is kept: ${J(h)} ${J(r.sum.card_notes)}`);
     }

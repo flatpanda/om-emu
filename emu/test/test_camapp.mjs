@@ -140,8 +140,9 @@ export async function camappSession() {
       ok(sha(f1) !== sha(f0), 'S1: the date prompt goes, the shooting information comes');
       await pl.input({ type: 'token', token: 'WAIT:600' });
       const [f1b] = await pl.frame();
+      // (outside the histogram's columns, 128 of two pixels from (4, 110) to row 172, whose second area is green)
       const green = (png) => { const f = path.join(out, 'f.png'); fs.writeFileSync(f, png); const [, , rows] = read_png(f); let n = 0;
-        for (const row of rows) for (let i = 0; i + 2 < row.length; i += 3) if (row[i] < 40 && row[i + 1] > 200 && row[i + 2] < 40) n++; return n; };
+        rows.forEach((row, y) => { for (let i = 0; i + 2 < row.length; i += 3) if (row[i] < 40 && row[i + 1] > 200 && row[i + 2] < 40 && !(i / 3 >= 4 && i / 3 < 260 && y >= 110 && y <= 172)) n++; }); return n; };
       ok(green(f1b) > 200 && green(f0) === 0, `S1: CPU 3's DISP_FRAME draws the green AF frame and focus indicator (S-DISPFRAME, S-AFOSD): ${green(f1b)} green pixels`);
       await pl.input({ type: 'token', token: 'SET:19=5' });   // MODE_RECVIEW 0.5 s (E143's blank store: 0, no rec view)
       await pl.key('s2', 'down');
@@ -724,15 +725,16 @@ export async function camapp3FramesSession() {
     ok(diff.length === FRAMES_HIST_COLUMN.pixels && JSON.stringify(box) === JSON.stringify(FRAMES_HIST_COLUMN.box),
       `--cpu2 native: OSD_DRAW_CPU2's histogram changes ${diff.length} pixels in ${JSON.stringify(box)}, want ${FRAMES_HIST_COLUMN.pixels} in ${JSON.stringify(FRAMES_HIST_COLUMN.box)}`);
   } else ok(false, 'the two shooting frames for the histogram comparison');
-  // the pinned differences against camapp 1 (FRAMES_AF_MODE, FRAMES_SLOT_ROW; docs/hle-gaps/4.3.md 4.3.7)
+  // the pinned differences against camapp 1, whose histogram is drawn (livehist.mjs) where camapp 3's is not without CPU 2
+  // native: FRAMES_HIST_COLUMN, and none against the frame with it (FRAMES_AF_MODE, FRAMES_SLOT_ROW; docs/hle-gaps/4.3.md 4.3.7)
   const [c3, c1] = [pinned['camapp 3'], pinned['camapp 1']], same = (d, want) => d.pixels === want.pixels && JSON.stringify(d.box) === JSON.stringify(want.box);
   const keys = ['start', 'menu', 'before', 'lever', 'back'];
   const frames = keys.every((k) => Array.isArray(c3?.[k]) && Array.isArray(c1?.[k])) && Array.isArray(c1?.flagged);
   ok(frames, `the frames of camapp 3 and camapp 1 for the comparison: ${JSON.stringify(keys.map((k) => [Array.isArray(c3?.[k]), Array.isArray(c1?.[k])]))}, camapp 1's flagged menu ${Array.isArray(c1?.flagged)}`);
   if (frames) {
-    const af = framesDiff(c1.start, c3.start);
-    ok(af.pixels === 0 && c3.af === 0 && c1.af === 0 && c3.phase === PHASE[3] && c1.phase === PHASE[1],
-      `the shooting screen with the lever at its idle API_LEVER_SW_1: camapp 3 (535 = ${c3.af}, shooting phase ${c3.phase}) and camapp 1 (535 = ${c1.af}, the lab's query ${c1.phase}) show the same frame but for ${af.pixels} pixels`);
+    const af = framesDiff(c1.start, c3.start), drawn = framesDiff(c1.start, b);
+    ok(same(af, FRAMES_HIST_COLUMN) && drawn.pixels === 0 && c3.af === 0 && c1.af === 0 && c3.phase === PHASE[3] && c1.phase === PHASE[1],
+      `the shooting screen with the lever at its idle API_LEVER_SW_1: camapp 3 (535 = ${c3.af}, shooting phase ${c3.phase}) and camapp 1 (535 = ${c1.af}, the lab's query ${c1.phase}) show the same frame but for ${af.pixels} pixels in ${JSON.stringify(af.box)}, the histogram's column, and for ${drawn.pixels} with CPU 2's histogram in camapp 3`);
     const row = framesDiff(c1.menu, c3.menu);
     ok(c3.gui === GUI_MENU && c1.gui === GUI_MENU && row.pixels === 0 && c3.flags.join() === '1,0' && c1.flags.join() === '1,0'
       && c3.slot2 === SLOT2_STATUS[3] && c1.slot2 === SLOT2_STATUS[1],
@@ -742,9 +744,9 @@ export async function camapp3FramesSession() {
       `control: camapp 1 with both media flags set (${hx(MEDIA_FLAG_SET)}) has the row enabled (${c1.gui_flagged}): ${flagged.pixels} pixels differ in ${JSON.stringify(flagged.box)} (want ${FRAMES_SLOT_ROW.pixels} in ${JSON.stringify(FRAMES_SLOT_ROW.box)})`);
     // to API_LEVER_SW_2: both write 1 behind the gate's 1 and show MF, the same frame; S-SEQSTANDBY in camapp 1 alone
     const lever = framesDiff(c1.lever, c3.lever), mf3 = framesDiff(c3.before, c3.lever), mf1 = framesDiff(c1.before, c1.lever);
-    ok(c3.af_lever === 1 && c1.af_lever === 1 && lever.pixels === 0 && same(mf3, FRAMES_AF_MODE) && same(mf1, FRAMES_AF_MODE)
+    ok(c3.af_lever === 1 && c1.af_lever === 1 && same(lever, FRAMES_HIST_COLUMN) && same(mf3, FRAMES_AF_MODE) && same(mf1, FRAMES_AF_MODE)
       && c3.gates.join() === '1,1' && c1.gates.join() === '1,1' && c1.used.includes('S-SEQSTANDBY') && !c3.used.includes('S-SEQSTANDBY'),
-      `the Fn lever to API_LEVER_SW_2: camapp 3 writes 535 = ${c3.af_lever}, camapp 1 ${c1.af_lever}; MF and no AF target, ${mf3.pixels} and ${mf1.pixels} pixels in ${JSON.stringify(mf3.box)} and ${JSON.stringify(mf1.box)} (want ${FRAMES_AF_MODE.pixels} in ${JSON.stringify(FRAMES_AF_MODE.box)}), the two frames differing in ${lever.pixels}; the gate at the two changes camapp 3 ${c3.gates}, camapp 1 ${c1.gates}; S-SEQSTANDBY listed in camapp 1 ${c1.used.includes('S-SEQSTANDBY')}, camapp 3 ${c3.used.includes('S-SEQSTANDBY')}`);
+      `the Fn lever to API_LEVER_SW_2: camapp 3 writes 535 = ${c3.af_lever}, camapp 1 ${c1.af_lever}; MF and no AF target, ${mf3.pixels} and ${mf1.pixels} pixels in ${JSON.stringify(mf3.box)} and ${JSON.stringify(mf1.box)} (want ${FRAMES_AF_MODE.pixels} in ${JSON.stringify(FRAMES_AF_MODE.box)}), the two frames differing in ${lever.pixels}, the histogram's column; the gate at the two changes camapp 3 ${c3.gates}, camapp 1 ${c1.gates}; S-SEQSTANDBY listed in camapp 1 ${c1.used.includes('S-SEQSTANDBY')}, camapp 3 ${c3.used.includes('S-SEQSTANDBY')}`);
     // back to API_LEVER_SW_1: both write 0 and show the frame before
     const back3 = framesDiff(c3.before, c3.back), back1 = framesDiff(c1.before, c1.back);
     ok(c3.af_back === 0 && c1.af_back === 0 && back3.pixels === 0 && back1.pixels === 0,

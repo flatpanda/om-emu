@@ -84,13 +84,18 @@ export class SystemBlock {
   }
   activeCount() { let k = 0; for (let n = 1; n < this.n; n++) k += this.active[n]; return k; }
   setPending(n) { this.pending[n] = 1; this.cpu.irqDirty = true; }
-  clearPending(n) { this.pending[n] = 0; if (n >= 16 && this.level[n]) this.pending[n] = 1; this.cpu.irqDirty = true; }
-  // an external interrupt line (irq 0 = exception 16): level-sensitive, held pending while high
+  // a line still high keeps an interrupt pending that is not active; an active one is sampled at its return (deactivate)
+  clearPending(n) { if (n < 16 || !this.level[n] || this.active[n]) this.pending[n] = 0; this.cpu.irqDirty = true; }
+  // an external interrupt line (irq 0 = exception 16), level-sensitive: pending is latched when the line rises and,
+  // with the line still high, at the handler's return (deactivate). A peripheral gives its level again at each register
+  // access: a level that has not changed latches nothing, or a handler that clears one of two flags and then the other
+  // would be entered a second time with the line low (QEMU's armv7m_nvic.c set_irq_level has the same rule)
   irqLine(irq, high) {
     const n = 16 + irq;
     if (n >= this.n) throw new RangeError(`IRQ ${irq} beyond ${this.irqs}`);
+    const was = this.level[n];
     this.level[n] = high ? 1 : 0;
-    if (high) this.setPending(n);
+    if (high && !was) this.setPending(n);
   }
   // a pulse: pending once (STIR, an edge from a peripheral)
   irqPulse(irq) { this.setPending(16 + irq); }

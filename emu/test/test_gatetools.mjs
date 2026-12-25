@@ -4,14 +4,16 @@
 //                   for its verdict, and a list of patterns wants a line for each (control: nav-badmutant takes the
 //                   refusal of its own name).
 //                   bin/golden.mjs: a name that is no session's is refused before anything runs, by check and by
-//                   record, alone and beside a good one.
+//                   record, alone and beside a good one; the sessions check compares are those of both sides, so one
+//                   that golden.json lacks and one that did not run are listed, under names too (control: a session of
+//                   another name is not).
 //   node emu/test/test_gatetools.mjs
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRuns, select, verdict, Refusal } from '../bin/checks.mjs';
-import { unknownNames } from '../bin/golden.mjs';
+import { unknownNames, comparedSessions } from '../bin/golden.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const node = (args, env = {}) => spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60000 });
@@ -49,6 +51,11 @@ export function gateToolsUnits() {
       const r = node([path.join(EMU, 'bin/golden.mjs'), ...args]), odd = args.slice(1).filter((n) => n !== 'run/kernel');
       ok(r.status === 2 && r.stdout === '' && odd.every((n) => r.stderr.includes(n)), `golden ${args.join(' ')}: exit ${r.status}, want 2 and the names: ${r.stdout.slice(-200)}${r.stderr.slice(-200)}`);
     }
+    const rec = { osd: 1, 'play-perf': 1, 'play-perf#2': 1, 'run/kernel': 1, 'check/nav': 1, 'check/nav#2': 1 };
+    const cmp = (names, now) => comparedSessions(names, Object.fromEntries(now.map((n) => [n, 1])), rec).join(' ');
+    ok(cmp([], [...Object.keys(rec), 'run/new']) === 'check/nav check/nav#2 osd play-perf play-perf#2 run/kernel run/new', `golden check: a session golden.json lacks is not compared: ${cmp([], [...Object.keys(rec), 'run/new'])}`);
+    ok(cmp([], ['osd']) === 'check/nav check/nav#2 osd play-perf play-perf#2 run/kernel', 'golden check: a recorded session that did not run is not compared');
+    ok(cmp(['play-perf', 'check/nav'], ['play-perf', 'check/nav', 'check/nav#2', 'check/nav#3']) === 'check/nav check/nav#2 check/nav#3 play-perf play-perf#2', 'golden check NAME: a lab lost or gained is not compared, or another name\'s session is');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   return { checks, bad };
 }

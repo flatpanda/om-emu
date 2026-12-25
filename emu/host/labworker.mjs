@@ -41,6 +41,8 @@ function sink(name, text) {
 // thread, written when the loop ends (argv: the server's own command line, from the main thread)
 const trace = tracedPlay(argv) ? installChildTrace({ argv, install: false }) : null;
 const cardSize = process.env.OM_EMU_CARD_SIZE ? { sectors: cardSectors(process.env.OM_EMU_CARD_SIZE) } : {};
+// a save of the settings that fails is said, and the session runs on (host/nvram.mjs)
+const nvram = nvramFile ? fileNvram(nvramFile, { note: (text) => post({ type: 'say', text: `play: ${text}` }) }) : null;
 const kept = cardFile ? openKeptCard(cardFile, { ...cardSize, note: (text) => post({ type: 'say', text: `play: ${text}` }) }) : null;
 // --patch or --main: the main thread's patches (host/playcli.mjs, verified there), applied to this thread's stock
 // blocks; the overlay's summary goes into the status and session.json (env.patch, src/lab/player.mjs), the bytes it
@@ -61,7 +63,7 @@ const env = {
   ...labPosts(post),                 // status, frame (transferred), audio, result, stop, log (host/labposts.mjs)
   // the camera keeps its settings and clock between sessions in this file (menu.mjs S-NVRAM): the main thread's choice
   // (host/nvram.mjs nvramChoice: by default the model's file, --nvram / OM_EMU_NVRAM), null for a blank camera
-  ...(nvramFile ? { nvram: fileNvram(nvramFile) } : {}),
+  ...(nvram ? { nvram } : {}),
   // the card in the first slot is kept between runs in this file (src/lab/cardkeep.mjs, host/card.mjs): the main
   // thread's choice, which holds it (cardChoice, holdCard: by default the model's file, --card / OM_EMU_CARD), null
   // for a blank card in memory for the player's life; OM_EMU_CARD_SIZE=GiB: a new card's capacity (8 by default;
@@ -88,7 +90,7 @@ try {
     const tick = pl.tick.bind(pl);
     pl.tick = () => { tick(); memSample(); };
   }
-  pl.run();
+  try { pl.run(); } finally { nvram?.flush(); }
   post({ type: 'done', rc: 0 });
 } catch (e) {
   // a failure nothing catches (a bug, an Unported path, a malformed --replay file) ends the loop; the host prints it

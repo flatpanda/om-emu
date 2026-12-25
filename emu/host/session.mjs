@@ -772,7 +772,9 @@ export async function openSession(o = {}) {
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
     wallClock: () => Number(process.hrtime.bigint()) / 1e9, debugHost: { ...debugHost, holdStop: (r) => holdStop(r) },
     onFrame: (w, h, raw, meta) => { frame = { w, h, raw, sha16: meta.sha16, device: meta.device }; }, onAudio: () => {} };
-  const envFor = (k) => ({ ...baseEnv, card, ...(nv.file ? { nvram: fileNvram(nv.file) } : {}),
+  // one for the run: a save the file did not take goes on into the next session, and is tried again (host/nvram.mjs)
+  const nvram = nv.file ? fileNvram(nv.file, { note: say }) : null;
+  const envFor = (k) => ({ ...baseEnv, card, ...(nvram ? { nvram } : {}),
     ...(out ? { logSink: (name, text) => { const f = path.join(out, `session-${k}${name.slice('session'.length)}`); if (name.endsWith('.jsonl')) fs.appendFileSync(f, text); else fs.writeFileSync(f, text); } } : {}) });
 
   const records = [], pokes = [], harness = [], calls = [], errors = [], standins = new Set();
@@ -1314,8 +1316,14 @@ export async function openSession(o = {}) {
       }
       note();
       offMask?.();
-      const s = summary();
-      try { closePlayer(); } catch (e) { if (BUG(e) && !(e instanceof LabError)) throw e; errors.push(`close: ${e.message}`); failed ??= { step: null, token: 'close', message: e.message }; return summary(); }
+      let s = summary();
+      try { closePlayer(); } catch (e) { if (BUG(e) && !(e instanceof LabError)) throw e; errors.push(`close: ${e.message}`); failed ??= { step: null, token: 'close', message: e.message }; s = summary(); }
+      const lost = nvram?.flush() ?? null;             // --nvram's file did not take the settings
+      if (lost !== null) {
+        errors.push(lost);
+        failed ??= { step: null, token: '--nvram', message: lost };
+        Object.assign(s, { ok: false, errors: [...errors], failed });
+      }
       return s;
     },
   };

@@ -83,7 +83,7 @@
 // section loader on a synthetic block (the rules, the reader of what the boot loads, the machine's unloaded ranges:
 // test_sections.mjs sectionsUnits), the NAND the resource tables are read from
 // (test_resnand.mjs resnandUnits: the container's blocks at their load addresses, the browser's extract, the sound
-// area's builder, S-RESNAND's layer), S-NVRAM's choice, document, record and replay (test_nvram.mjs nvramUnits), and
+// area's builder, S-RESNAND's layer), S-NVRAM's choice, document, file, record and replay (test_nvram.mjs nvramUnits), and
 // the scripted session's token grammar, its Player inputs, the expects on fakes and bin/session.mjs's usage errors
 // (test_session.mjs sessionUnits), the firmware's setting names' rule and lookups (test_setnames.mjs setnamesUnits), its traces and stops: the tokens, the machine's exec probes on a blank image,
 // the live route's hit log and bin/session.mjs's usage errors for them (test_trace.mjs traceUnits), its stack captures,

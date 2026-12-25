@@ -10,7 +10,15 @@ import path from 'node:path';
 import { writeFileAtomic } from './atomic.mjs';
 import { nvramDecode, nvramSave, nvramSaveScpu, nvramSaveScpuMemory, hostNow } from '../src/lab/nvramdoc.mjs';
 
-export function fileNvram(file) {
+const TMP_NAME = /\.\d+\.\d+\.tmp/g;                    // atomic.mjs's temporary name, another at each write
+
+// A save that fails (no space left, a directory that cannot be written, a file that no longer parses) is reported to
+// note(text), once per reason, and the session runs on, as web/nvram.mjs's does: the saves come out of the firmware's
+// own flash write (src/lab/menu.mjs _s_nand_write) and the sub-CPU's memory (src/lab/scpudev.mjs), where a host error
+// would stop the player. The document then stays here whole: load() and doc() answer it, and the next save, or flush()
+// at the player's end, writes it. A file that cannot be read is never written over.
+export function fileNvram(file, { note = () => {} } = {}) {
+  let last = null, unsaved = null, told = null;        // the document as last read or saved, the one the file lacks, the reason told
   const read = () => {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   };
@@ -18,17 +26,38 @@ export function fileNvram(file) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     writeFileAtomic(file, JSON.stringify(j));
   };
+  const current = () => (last = unsaved ?? read());
+  // the write of j, or why it failed (null: done)
+  const put = (j) => {
+    try { read(); write(j); } catch (e) {
+      if (e instanceof TypeError || e instanceof ReferenceError) throw e;     // a bug, not the disk
+      unsaved = last = j;
+      const why = `the settings were not kept in ${file}: ${e.message}`;
+      if (why.replace(TMP_NAME, '') !== told) { told = why.replace(TMP_NAME, ''); note(`${why} (the camera runs on; written with its next save, or at the end)`); }
+      return why;
+    }
+    unsaved = told = null;
+    last = j;
+    return null;
+  };
+  const save = (edit) => {
+    let j;
+    try { j = current(); } catch { j = last; }         // (put meets the same error and reports it)
+    put(edit(j));
+  };
   return {
     file,
-    // the document as the file holds it, or null (none yet)
-    doc: read,
+    // the document as the file holds it, or the one it did not take; null (none yet)
+    doc: current,
     // {M, E: Uint8Array or null, scpu: {offset: word} or null, clock_offset, clock_status, scpu_words: {index: word}},
     // or null for a camera that never saved; a file of another model is refused
-    load() { return nvramDecode(read(), file); },
+    load() { return nvramDecode(current(), file); },
     // the sub-CPU's memory {clock_offset: its RTC's date less the host's local time in seconds, clock_status, words: the backup registers}
-    saveScpuMemory(m) { write(nvramSaveScpuMemory(read(), m)); },
-    save(name, data) { write(nvramSave(read(), name, data)); },
-    saveScpu(words) { write(nvramSaveScpu(read(), words)); },
+    saveScpuMemory(m) { save((j) => nvramSaveScpuMemory(j, m)); },
+    save(name, data) { save((j) => nvramSave(j, name, data)); },
+    saveScpu(words) { save((j) => nvramSaveScpu(j, words)); },
+    // the player's end: a document the file did not take is tried once more; why it is still not kept, or null
+    flush() { return unsaved === null ? null : put(unsaved); },
     now: hostNow,
   };
 }

@@ -1365,8 +1365,9 @@ export class PlayLab extends N.NavLab {
     this.hook(HLE.MALLOC, (h, r) => this._s_malloc(h, r), 'S-HEAP malloc');
     this.hook(HLE.FREE, (h, r) => this._s_free(h, r), 'S-HEAP free');
     // the block get and release of one pool, which code calls without malloc (Level Adjust's sampling loop on E143): from
-    // S-HEAP as well where the pool's memory is S-HEAP's, pool 2's always (X: natively the get hands out the pool's first
-    // block, which S-HEAP has already given out), the other two's in 'own'
+    // S-HEAP as well where the pool's memory is S-HEAP's, pool 2's always, the other two's in 'own'. Natively the get
+    // knows nothing of S-HEAP's blocks: on E143 it hands out the pool's first, already given out (X), on E130, whose
+    // search starts after the last block found (0x500028c6, D), one further on that S-HEAP would give out later (X)
     for (const [k, { limit, block, get, put }] of memory.entries()) {
       if (k !== HEAP_BASE_POOL && !this.heap_own) continue;
       this.hook(get, (h, r) => this._s_malloc(h, { ...r, d0: this.heap_pools.length ? limit : block }, r), 'S-HEAP pool get');

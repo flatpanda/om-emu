@@ -12,8 +12,8 @@
 //                      every block handed out lies in its pool's memory on a block's bound, live blocks never overlap,
 //                      and each pool's own get gives a block nobody holds, which its release takes back; the frames of
 //                      the start, the menu, S1, S2 and playback are those of OM_HEAP_BLOCKS=16. Controls: 'pool', whose
-//                      small blocks are not in their pools' memory; and pool 2's get run natively, which gives the
-//                      pool's first block, already held
+//                      small blocks are not in their pools' memory; and pool 2's get run natively, which gives a
+//                      block of the memory S-HEAP hands out from, unknown to S-HEAP
 //   scpOkSession       (E125, bin/test.mjs runs it in a child with OM_EMU_MODEL) the panel opened with OK, then on each
 //                      of its 28 cells OK, an arrow and OK: OK opens the cell's own screen (but on the two the panel
 //                      shows as "--", where OK does nothing), the arrow (right, or up where right moves nothing: the
@@ -252,7 +252,7 @@ export async function heapOwnSession() {
     lab.hooks.delete(key);
     const native = pairCall(mem[2].get, {}).a0 >>> 0;
     lab.hooks.set(key, hook);
-    ok(hook && native === mem[2].lo && lab.heap > native, `${code}: pool 2's get natively: 0x${native.toString(16)}, the pool's first block, S-HEAP's own up to 0x${lab.heap.toString(16)}`);
+    ok(hook && native >= HLE.HEAP && native < HLE.HEAP_END && !lab.heap_sizes.has(native), `${code}: pool 2's get natively: 0x${native.toString(16)}, in S-HEAP's memory and not S-HEAP's own (up to 0x${lab.heap.toString(16)})`);
     s.close();
     const [p, packed] = await run('16');
     ok(JSON.stringify(steps) === JSON.stringify(packed), `${code}: the frames with 16-byte packing: ${steps.filter((x, k) => x !== packed[k]).join('; ')}`);

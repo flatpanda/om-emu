@@ -2544,12 +2544,13 @@ function touchStart(img, kcb, task, taSt) {
 // and 0x5015a74a (39, X). Returns {init, task} (disassembly notation), undefined where no such start is; throws for
 // two, and for a word that names no one static task.
 const UI_OUT_NAME = 'UI_OUT';
-function uiOutStart(img, kcb, taSt) {
-  const rule = 'uiOutStart', { base } = imageBase(img);
-  const found = findString(img, UI_OUT_NAME, { nul: true }).flatMap((o) => loadsOf(img, base + o)).map((p) => p - PLAY_START_NAME)
+const uiOutStart = (img, kcb, taSt) => moduleStart(img, kcb, taSt, 'uiOutStart', UI_OUT_NAME);
+function moduleStart(img, kcb, taSt, rule, name) {
+  const { base } = imageBase(img);
+  const found = findString(img, name, { nul: true }).flatMap((o) => loadsOf(img, base + o)).map((p) => p - PLAY_START_NAME)
     .filter((p) => img[p + PLAY_START_NAME + 1] === 0xdc && bytesAt(img, p, PLAY_START) && 0x50000000 + callAt(img, p + 7).to === taSt);
   if (!found.length) return undefined;
-  if (found.length > 1) throw new Error(`${rule}: ${found.length} starts named ${UI_OUT_NAME} (${found.map((p) => h8(0x50000000 + p)).join(', ')}), want one`);
+  if (found.length > 1) throw new Error(`${rule}: ${found.length} starts named ${name} (${found.map((p) => h8(0x50000000 + p)).join(', ')}), want one`);
   const p = found[0], word = u32(img, p + 2), at = word - base, D = h8(0x50000000 + p);
   const init = [callAt(img, p - 7), callAt(img, p - 5)].find((c, k) => c?.len === 7 - 2 * k);
   if (!init) throw new Error(`${rule}: no call before the start ${D}`);
@@ -2557,6 +2558,47 @@ function uiOutStart(img, kcb, taSt) {
   const id = img[at] | img[at + 1] << 8, rows = taskRows(img, kcb, rule).filter((r) => r.id === id);
   if (rows.length !== 1) throw new Error(`${rule}: ${rows.length} static tasks of the id ${id} at ${h8(word)}, want one`);
   return { init: 0x50000000 + init.to, task: rows[0].entry };
+}
+
+// The TG bodies' pressure sensor (fact 'pressure', src/lab/tgsensors.mjs H-PRESSINIT; E129, E132, E145), read at the
+// port's places of E143's CPU 0 kcb (KCB0_E143), OlyTaSt (OLYTAST_E143) and the kernel's synchronous send
+// (SYNC_SEND_E143):
+// - queue: the word that holds the id of the queue PER_PRESSURE (objectNameId) and that the module's start sends
+//   command 1 to, `movhu (count),d0; cmp 0,d0; bne; ... movhu (queue),d0; mov 1,d1; exth d0; mov 0,a0; call` the send
+//   `; ret` (E145 0x5004ead9..0x5004eb04, E129 0x5004dc8c..0x5004dca8, D). E134, E139 and the E143 and E144 families
+//   have a queue of the name and no such send (X, a byte scan of the 19 images): undefined there;
+// - start: the function that holds the send, whose first run (the count at 0) sends it (E145 0x5004eabe, E129
+//   0x5004dc73, E132 0x5004dc4f, D);
+// - get: the record's getter, `cmp 0,a0; bne; mov 1,d0; bra; movhu (R),d0; movhu d0,(a0); movhu (R + 2),d0; movhu
+//   d0,(2,a0)`, the last such one within PRESSURE_SPAN bytes before the start (E145 0x5004ea50, E129 0x5004dc0e, D);
+//   record: R, whose first halfword is 1 above water;
+// - interval: the word of the measurement's interval in ms, which the record's reset sets, `mov 250,d0; movhu
+//   d0,(interval)`, one in the same span (E145 0x5004ea38, E129 0x5004dbf7, D);
+// - init, task: PER_IN's, the module that runs the sensor's handler, from its start in the boot (moduleStart: E145's
+//   init 0x5004b8ba and task 0x5004b9e5, E129's 0x5004bbcc and 0x5004bcdf, D). The init runs the pressure module's.
+// Returns {init, task, start, get, queue, record, interval}; throws where the send is found and another part is not.
+const PRESSURE_SEND = [0xfc, 0xac, null, null, null, null, 0x85, 0x01, 0x18, 0x90, 0x00], PRESSURE_COUNT = [0xa0, 0x00, 0xc9];
+const PRESSURE_GET = [0xb0, 0x00, 0xc9, 0x06, 0x80, 0x01, 0xca, null, 0xfc, 0xac, null, null, null, null, 0xf0, 0x70,
+  0xfc, 0xac, null, null, null, null, 0xf8, 0x70, 0x02];
+const PRESSURE_INTERVAL = [0x2c, 0xfa, 0x00, 0xfc, 0x83], PRESSURE_SPAN = 0x100;
+export function pressureSensor(img, kcb, taSt, send) {
+  const rule = 'pressureSensor', { base } = imageBase(img), id = objectNameId(img, 'PER_PRESSURE');
+  if (id === null) return undefined;
+  const holds = (word) => { const at = word - base; return at >= 0 && at + 2 <= img.length && (img[at] | img[at + 1] << 8) === id; };
+  const sends = findBytes(img, PRESSURE_SEND).filter((p) => holds(u32(img, p + 2)) && callAt(img, p + PRESSURE_SEND.length)?.to === send - 0x50000000);
+  const counted = sends.filter((p) => Array.from({ length: 0x20 }, (_, k) => p - k).some((q) => bytesAt(img, q, PRESSURE_COUNT)
+    && img[q - 6] === 0xfc && img[q - 5] === 0xac && q + 2 + img[q + 3] === p + PRESSURE_SEND.length + callAt(img, p + PRESSURE_SEND.length).len));
+  if (!counted.length) return undefined;
+  if (counted.length > 1) throw new Error(`${rule}: ${counted.length} starts that send command 1 to PER_PRESSURE (${counted.map((p) => h8(0x50000000 + p)).join(', ')}), want one`);
+  const [p] = counted, start = entryOf(img, p, PRESSURE_SPAN);
+  if (start === undefined) throw new Error(`${rule}: the send at ${h8(0x50000000 + p)} is in no called function`);
+  const near = (pat) => findBytes(img.subarray(start - PRESSURE_SPAN, start), pat).map((q) => start - PRESSURE_SPAN + q);
+  const get = near(PRESSURE_GET).at(-1), interval = near(PRESSURE_INTERVAL);
+  if (get === undefined || u32(img, get + 18) !== u32(img, get + 10) + 2) throw new Error(`${rule}: no getter of a record before the start ${h8(0x50000000 + start)}`);
+  if (interval.length !== 1) throw new Error(`${rule}: ${interval.length} stores of 250 before the start ${h8(0x50000000 + start)}, want one`);
+  const perIn = moduleStart(img, kcb, taSt, rule, 'PER_IN');
+  if (!perIn) throw new Error(`${rule}: the pressure module and no start named PER_IN in the boot`);
+  return { ...perIn, start: 0x50000000 + start, get: 0x50000000 + get, queue: u32(img, p + 2), record: u32(img, get + 10), interval: u32(img, interval[0] + 5) };
 }
 
 // The touch task's command queue (fact 'touch_task', src/lab/play.mjs S-TPSEND, and through bin/port.mjs the place of
@@ -11259,7 +11301,7 @@ export function reactive(img, vt, what) {
 // evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {nvram: {write_op,
 // post, cflush_return, mirrors, b, replace_info, restore_saves, damage_check}}, {hw_timer: {ptr} or {table}}, {crt:
 // {clock_read}}, {touch_args: {write_len, read_len, read_addr}}, {dial: {select, select_end, table_ptr, table0, init}}, {ui_in: {task,
-// forward}}, {touch_start: {init, id_word}}, {ui_out_start: {init, task}}, {touch_mask: {word}},
+// forward}}, {touch_start: {init, id_word}}, {ui_out_start: {init, task}}, {pressure}, {touch_mask: {word}},
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
 // {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}}, {lens_lock} (null where the
 // lens state is not placed or has no lock), {reactives: {camera, still}} (none where a vtable is not placed) and {rec_file: {exif, init,
@@ -11371,6 +11413,8 @@ export function readPlacedFacts({ img, at }) {
   if (tpStart !== undefined) facts.touch_start = tpStart;
   const uiOut = kcb !== null && taSt !== null ? uiOutStart(img, kcb, taSt) : undefined;
   if (uiOut !== undefined) facts.ui_out_start = uiOut;
+  const syncSend = at(SYNC_SEND_E143), pressure = kcb !== null && taSt !== null && syncSend !== null ? pressureSensor(img, kcb, taSt, syncSend) : undefined;
+  if (pressure !== undefined) facts.pressure = pressure;
   const hasTouch = touchDriver(img);
   const tpMask = hasTouch ? at(TP_MASK_E143) : null;
   if (tpMask !== null) facts.touch_mask = { word: touchMask(img, tpMask) };

@@ -4346,6 +4346,18 @@ if (take("PER_SIO IIC and the TG-5's charger")) {
   [...su.bad, ...two.bad].forEach((x) => console.log('  ', x));
   bad += su.bad.length + two.bad.length;
 }
+// the TG bodies' field sensors (test_tgsensors.mjs): the chips' units, and the pressure measured every 250 ms on E145,
+// E129 and E132, each in a process of its own
+if (take("the TG bodies' field sensors")) {
+  const { sensorUnits } = await import('../test/test_tgsensors.mjs');
+  const TG_BODIES = ['E145', 'E129', 'E132'], su = sensorUnits();
+  const runs = await Promise.all(TG_BODIES.map((m) => spawnPool(process.execPath, [new URL('../test/test_tgsensors.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })));
+  const failed = runs.map((r, i) => [TG_BODIES[i], r]).filter(([, r]) => r.status !== 0);
+  console.log(`the TG bodies' field sensors: units ${su.checks - su.bad.length}/${su.checks}; ${TG_BODIES.join(', ')} ${failed.length ? 'FAILED' : 'ok'}`);
+  su.bad.forEach((x) => console.log('  ', x));
+  for (const [m, r] of failed) console.log(`   ${m} exit ${r.status}: ${(r.stdout + r.stderr).trim().slice(-1200)}`);
+  bad += su.bad.length + failed.length;
+}
 // PER_SIO's channel map set at the play bring-up (H-SIOMAP, test_siomap.mjs)
 if (take("PER_SIO's channel map at the bring-up")) {
   const { sioMapSession } = await import('../test/test_siomap.mjs');

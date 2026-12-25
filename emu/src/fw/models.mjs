@@ -116,6 +116,9 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // H-SIOMAP; a device name of its DEVICES, 'charger': src/lab/charger.mjs S-CHARGER). A body without it runs PER_SIO's
 // channels natively against lab-stub pages, its channel map unset
 //
+// `field_sensors`: the chips on the TG bodies' sensor bus, [{channel, device}] (src/lab/tgsensors.mjs CHIPS), with the
+// pressure sensor's module started (H-PRESSINIT, fact 'pressure')
+//
 // `card_fs`: whether the card's file system runs natively (src/lab/storage.mjs; docs/hle-gaps/4.8.md 4.8.4): native, at
 // the seams src/fw/facts.mjs fileSystem reads (fact storage); errlog, the error logs its card's queries make in the lab
 // (src/lab/display.mjs EXPECTED_ERRLOG); hls, the HLS media side's addresses (src/lab/media.mjs: Card Formatting from
@@ -1441,6 +1444,11 @@ export const MODELS = {
     // recFileQueue; X: test_storage's session, 2026-11-16)
     rec_native: true,
     board: { family: 'E144' },
+    // the field sensors' chips on their one IIC bus, index 3 (src/lab/tgsensors.mjs). The pressure chip's calibration read
+    // 0x50050f1d, set-up writes 0x500510ac, measurement 0x5004eff8, data read 0x5004f094 and formula 0x5005131e (the one
+    // of a board byte below 2, 0x50002662); the compass's init 0x500477e3, WHOAMI 0x500487a1, start 0x500478be and mode
+    // write 0x500487c1 (D)
+    field_sensors: [{ channel: 4, device: 'ms5849' }, { channel: 5, device: 'compass0d' }],
     // the map from E142 pairs 2.01M instructions with 121 conflicts, the one from E140 2.17M (116), from E144 1.83M
     // (117); through E142 120 of the overrides carry (60 nulls) and 14 fail, 77 lab addresses stay unplaced, through
     // E140 120 (60), 15 and 79, through E144 106 (53), 20 and 80 (X: port.json port_via.map, carried, carry_failed,
@@ -1533,6 +1541,13 @@ export const MODELS = {
     // PER_SIO's devices the lab has (src/lab/sio.mjs S-SIOIIC): the internal charger on channel 9 (S-CHARGER,
     // src/lab/charger.mjs), as E132's: its start writes register 1 and reads it back over the same transfers (X)
     sio_devices: [{ channel: 9, device: 'charger' }],
+    // the field sensors' chips on their one IIC bus, index 3 (src/lab/tgsensors.mjs; the compass answers on channel 3
+    // too). The pressure's measurement 0x5004e0b0: the open at 0x28 0x5004e3db, the command 0xac 0x5004e402, the 10 ms
+    // timer 0x5004e41a, the 5 bytes' read 0x5004e46c, their first tested at 0x5004e3a8, the formula 0x5004e361. The
+    // compass's init 0x5004720e and start 0x500472dd ask WHOAMI at 0x50047fba and set the mode at 0x50047fda. The
+    // accelerometer's start 0x50041fce asks WHO_AM_I and closes channel 5 at 0x50041fff; its failure path closes channel
+    // 3 at 0x50042019, which left the controller held for good (D)
+    field_sensors: [{ channel: 3, device: 'abs5' }, { channel: 4, device: 'compass04' }, { channel: 5, device: 'lis331' }],
   },
   E132: {
     name: 'TG-5 (KOUICHIRO)', bin: 'OLY_E_132_1300_0000_0000.BIN', version: '1.3', res_block: 'blk01900000.OE.0101.bin', checked: true,
@@ -1574,6 +1589,9 @@ export const MODELS = {
     // 0 (the polled path 0x50050821), and the interrupt's ends 0x50051719..0x50051770 and 0x500519f2..0x50051a84
     // dispatch through 0x50051814 (D)
     sio_devices: [{ channel: 9, device: 'charger' }],
+    // the field sensors' chips on their one IIC bus, index 3 (src/lab/tgsensors.mjs), as E129's, each function 0x24
+    // lower (the pressure's measurement 0x5004e08c, D)
+    field_sensors: [{ channel: 3, device: 'abs5' }, { channel: 4, device: 'compass04' }, { channel: 5, device: 'lis331' }],
   },
   E118: {
     name: 'E-M5 II', bin: 'OLY_E_118_4100_0000_0000.BIN', version: '4.1', res_block: 'blk01460000.OE.0101.bin', checked: true,

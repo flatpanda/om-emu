@@ -64,7 +64,7 @@
 // the page's lens part: the focal length slider, the lens line, the aperture menu and a lens change
 // (test_lenspage.mjs), the zoom motor of a power zoom (test_zoom.mjs), a session saved as a file (test_sessionlog.mjs),
 // a picture of the user's own as the scene (test_scenephoto.mjs),
-// PER_SIO's served IIC transfers and the TG-5's charger (test_sio.mjs),
+// PER_SIO's served IIC transfers and the TG-5's charger (test_sio.mjs), the TG bodies' sensor chips (test_tgsensors.mjs),
 // the debug API's argument checks, halt,
 // trace filters and live-route units (test_live.mjs liveUnits: a machine on a blank image), the call op's argument
 // checks and the exec trace's registers (test_call.mjs callUnits) and the session tool's call token's mid-function
@@ -202,6 +202,7 @@ import { lenspageUnits } from '../test/test_lenspage.mjs';
 import { zoomUnits } from '../test/test_zoom.mjs';
 import { sessionlogUnits } from '../test/test_sessionlog.mjs';
 import { busUnits, sioUnits } from '../test/test_sio.mjs';
+import { sensorUnits } from '../test/test_tgsensors.mjs';
 import { liveUnits } from '../test/test_live.mjs';
 import { callUnits, callTokenUnits } from '../test/test_call.mjs';
 import { coresUnits, coresWatchUnits } from '../test/test_cpu2.mjs';
@@ -446,6 +447,7 @@ report('the page\'s lens part: the focal length slider, the lens line, the apert
 report('the zoom motor of a power zoom, S-ZOOMDRV (src/lab/zoomdrv.mjs)', await zoomUnits());
 report('the session as a file: options, what it discloses, refusals, the route, the pages (src/lab/sessionfile.mjs)', await sessionlogUnits());
 report('PER_SIO\'s served IIC transfers and the TG-5\'s charger (S-SIOIIC, S-CHARGER)', sioUnits());
+report('the TG bodies\' sensor chips (S-PRESSCHIP, S-COMPASSCHIP, S-ACCCHIP)', sensorUnits());
 report('two devices on one serial controller, by their addresses (S-SIOIIC)', busUnits());
 report('debug API: argument checks, halt, trace filters, live route', await liveUnits());
 report('debug API: the call op\'s argument checks, the exec trace\'s registers (src/debug/call.mjs)', callUnits());

@@ -345,6 +345,13 @@ const TOUCH_START_FOUND = {
   E143: { init: 0x501E3DCA, id_word: 0x60042DCC }, E134: { init: 0x50217D43, id_word: 0x6004145E },
   E125: { init: 0x5022D065, id_word: 0x60040CAA },
 };
+// the TG bodies' pressure sensor (pressure; src/fw/facts.mjs pressureSensor), as read in the disassembly (D): the three
+// bodies with the module's start, none on another (E134, E139 and the E143 and E144 families name the queue alone)
+const PRESSURE_FOUND = {
+  E145: { init: 0x5004B8BA, task: 0x5004B9E5, start: 0x5004EABE, get: 0x5004EA50, queue: 0x60041790, record: 0x61ABF8A4, interval: 0x61ABF9F4 },
+  E129: { init: 0x5004BBCC, task: 0x5004BCDF, start: 0x5004DC73, get: 0x5004DC0E, queue: 0x60421474, record: 0x6242C9B8, interval: 0x6242CA1C },
+  E132: { init: 0x5004BBA8, task: 0x5004BCBB, start: 0x5004DC4F, get: 0x5004DBEA, queue: 0x60421524, record: 0x6242C9AC, interval: 0x6242CA10 },
+};
 // UI_OUT's init and static task (ui_out_start; src/fw/facts.mjs uiOutStart): E143's and E134's as src/fw/models.mjs gave
 // them by hand before the rule (D), E146's and E147's as read (D: the same start in the boot; docs/hle-gaps/4.5.md 4.5.6)
 const UI_OUT_FOUND = {
@@ -2375,6 +2382,7 @@ export function factsTests() {
     const tps = placed?.touch_start;
     if (TOUCH_START_FOUND[code] && (code === 'E143' || PORTS[code])) ok(same(tps, TOUCH_START_FOUND[code]), `${code}: touch_start ${hx(tps ?? placed)}, found ${hx(TOUCH_START_FOUND[code])}`);
     if (UI_OUT_FOUND[code] && (code === 'E143' || PORTS[code])) ok(same(placed?.ui_out_start, UI_OUT_FOUND[code]), `${code}: ui_out_start ${hx(placed?.ui_out_start ?? placed)}, found ${hx(UI_OUT_FOUND[code])}`);
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.pressure, PRESSURE_FOUND[code]) && !!MODELS[code].field_sensors === !!PRESSURE_FOUND[code], `${code}: pressure ${hx(placed?.pressure ?? placed)}, found ${hx(PRESSURE_FOUND[code])}`);
     if (MODELS[code].ui_out) ok(placed?.ui_out_start !== undefined, `${code}: MODELS ui_out without the rule's ui_out_start`);
     if (AF_GETTER_FOUND[code] !== undefined) {
       const g = code === 'E143' ? AF_GETTER : PORTS[code][AF_GETTER], o = g - 0x50000000, byte = (d) => af_getter(g + d, (a, n) => img.subarray(o + d, o + d + n));

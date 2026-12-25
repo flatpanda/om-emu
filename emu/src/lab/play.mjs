@@ -24,6 +24,7 @@ import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterI
 import { SCAN_IDLE } from './scpudev.mjs';
 import { SysWatchdog } from './syswdt.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
+import { FieldSensors } from './tgsensors.mjs';
 import { SioBus } from './sio.mjs';
 import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
@@ -1458,11 +1459,16 @@ export class PlayLab extends N.NavLab {
     // once, as on a bus with no device. The lab has no IIC controller (on the E144 family its block is a stub page,
     // src/fw/board.mjs stub_pages), so the completion callback never runs and the wait, which has no timeout, would
     // hold its task for good: E145's compass init in the camera application's start, whose GUI was then never
-    // created (H-GUIBYAPP, X). Nothing is received, so a read's buffer keeps what it held: E145's WHOAMI check fails,
-    // the init prints "COMPASS: I2C Error, Failed WHOAMI" and goes on (X). A stand-in for the controller, whose
-    // registers and interrupt are not read
+    // created (H-GUIBYAPP, X). Nothing is received, so a read's buffer keeps what it held. A transfer to a chip the lab
+    // has (S-SIOIIC, src/lab/sio.mjs served) waits natively: its end runs the callback; so all of E129's, E132's and
+    // E145's since their sensors' chips (src/lab/tgsensors.mjs). A stand-in for the controller, whose registers and
+    // interrupt are not read
     this.iic_answered = 0;
-    for (const w of fact('iic.waits', IIC_WAITS_E143)) this.hook(w, (h, r) => { this.iic_answered += 1; h.finish(r, { d0: 0 }); }, 'S-IICWAIT');
+    for (const w of fact('iic.waits', IIC_WAITS_E143)) this.hook(w, (h, r) => {
+      if (this.sio_bus?.served) return this.passthrough(r);   // the transfer has a chip (S-SIOIIC): its end sets the flag
+      this.iic_answered += 1;
+      h.finish(r, { d0: 0 });
+    }, 'S-IICWAIT');
     this.dispq = [];
     this.dispq_replies = [];
     this.display_queue = this._queue(D.DISPLAY_QUEUE);
@@ -2413,6 +2419,7 @@ export class PlaySession extends N.NavSession {
     if (this.storage_runs()) this.storage_bring_up();
     if (MODEL_INFO.sio_devices) this.sio_bring_up();
     if (fact('power.task', null) != null) this.power_task_bring_up();     // (null or undefined: no power task)
+    if (MODEL_INFO.field_sensors && o.mutant !== 'no-pressinit') this.sensors_bring_up();   // H-PRESSINIT (E129, E132, E145)
     if (this.resnand_runs()) this.resnand_bring_up();      // USTART_L's loader, before its lens data cache load
     const resnandSkipped = MODEL_INFO.res_nand && !this.resnand ? 'H-RESINIT not run: the host gives no env.nand, the resource tables stay 0' : null;
     // H-AUDSTART before the lens's start (lens.mjs: its inits, then H-LENSON and lab time until the lens is ready):
@@ -2628,6 +2635,11 @@ export class PlaySession extends N.NavSession {
     if (!map) throw new PlayError(`H-SIOMAP: the setter ${h8(f.map_init)} left the channel map word ${where(f.channels)} at 0`);
     this.sio_map = { word: f.channels, map };
     return map;
+  }
+  // H-PRESSINIT (src/lab/tgsensors.mjs): the TG bodies' pressure sensor and the chips on its bus
+  sensors_bring_up() {
+    this.sensors = new FieldSensors(this, this.opts.mutant);
+    this.sensors.bring_up();
   }
   // H-PWRTASK (src/lab/bodystart.mjs powerTaskStart), at the bring-up on a body with the power task
   power_task_bring_up() {

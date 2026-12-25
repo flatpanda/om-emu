@@ -101,6 +101,7 @@ export class SioBus {
     this.rx = new Map();                  // controller index -> the kept receive {buf, count}
     this.ends = [];                       // transfers ended, not delivered yet: {index, rx: {buf, bytes} | null}
     this.transfers = [];                  // every transfer served: {channel, segments}
+    this.served = false;                  // whether the last transfer started has a device (S-IICWAIT, src/lab/play.mjs)
   }
   sim() { return this.lab.sim; }
   // the IIC devices' labels (a raw one has its own rows in the used list, src/lab/player.mjs)
@@ -121,6 +122,7 @@ export class SioBus {
     lab.hook(this.f.rx_start, (h, r) => this._rx_start(h, r), 'S-SIOIIC receive start');
     lab.hook(this.f.tx_start, (h, r) => this._tx_start(h, r), 'S-SIOIIC transfer start');
     lab.lt.idle_steps.push(() => this.idle_step());
+    lab.sio_bus = this;
   }
   // a device added to a bus that runs (S-ISMCU beside H-IOEXPTASK's chip; the USB start's part, src/lab/usbdev.mjs):
   // its channel's index from the map
@@ -159,6 +161,7 @@ export class SioBus {
   }
   _tx_start(h, r) {
     const index = r.d0 & 0xFF, ch = this.channel(index);
+    this.served = ch !== null;
     if (ch === null) return this.lab.passthrough(r);
     const sim = this.sim(), n = r.d1 & 0xFFFF, dev = this.devices.get(ch);
     if ((r.a1 & 0xFF) !== 0) this.fail(r, `a polled transfer (a1 ${r.a1 & 0xFF}) on channel ${ch}: only the start the controller's interrupt ends is modelled`);

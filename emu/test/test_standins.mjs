@@ -41,6 +41,7 @@ export async function standinsUnits() {
   const { SCPUDEV_LABELS } = await import('../src/lab/scpudev.mjs');
   const { SCPUM4_LABELS } = await import('../src/lab/scpum4.mjs');
   const { sioDeviceLabels } = await import('../src/lab/sio.mjs');
+  const { sensorLabels } = await import('../src/lab/tgsensors.mjs');
   const { recStandIns, REC_STAND_INS } = await import('../src/lab/rec.mjs');
   const { MODELS } = await import('../src/fw/models.mjs');
 
@@ -61,7 +62,7 @@ export async function standinsUnits() {
   ok(JSON.stringify(other) === JSON.stringify(KNOWN), `stand_ins_in_use takes labels from the sources this test reads: ${JSON.stringify(other)}, read ${JSON.stringify(KNOWN)}`);
   ok((without.match(/MODEL_INFO\.(return_stubs|call_skips)/g) ?? []).join() === 'MODEL_INFO.return_stubs,MODEL_INFO.call_skips', 'the two loops over the model\'s own stand-ins');
   // those sources, each from its own table
-  const elsewhere = { 'CPU 1': CPU1_STAND_INS, 'CPU 2': CPU2_STAND_INS, 'CPU 3': CPU3_STAND_INS, 'the section loads': LOADER_STAND_INS, 'the play module': PLAY_NATIVE_STAND_INS, 'the sub-CPU\'s model': SCPUDEV_LABELS, 'the SCPU\'s firmware': SCPUM4_LABELS, 'PER_SIO\'s devices': sioDeviceLabels(),
+  const elsewhere = { 'CPU 1': CPU1_STAND_INS, 'CPU 2': CPU2_STAND_INS, 'CPU 3': CPU3_STAND_INS, 'the section loads': LOADER_STAND_INS, 'the play module': PLAY_NATIVE_STAND_INS, 'the sub-CPU\'s model': SCPUDEV_LABELS, 'the SCPU\'s firmware': SCPUM4_LABELS, 'PER_SIO\'s devices': sioDeviceLabels(), 'the TG bodies\' sensors': sensorLabels(),
     'the recorder': REC_STAND_INS };
   for (const [what, list] of Object.entries(elsewhere)) {
     ok(list.length > 0 && list.every((x) => LABEL.test(x)), `${what}: ${list.join(' ')}`);

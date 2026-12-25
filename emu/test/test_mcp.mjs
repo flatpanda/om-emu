@@ -8,7 +8,8 @@
 //               one, one with no place and one the lab does not name); a breakpoint held over several calls (registers, single
 //               steps, a refused key), let go with the same picture as a run without it, om_stop at one; a start with a
 //               lens and the HDMI port, the HDMI output's picture, a picture taken and looked at on the card, an empty
-//               slot; the control: openSession without goOn refuses the step after a failure
+//               slot; nvram "default" on a patched build and on the stock one, each its own file; the control: openSession
+//               without goOn refuses the step after a failure
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,8 +26,8 @@ const SERVER = fileURLToPath(new URL('../bin/mcp.mjs', import.meta.url)), J = JS
 const idat = (png) => zlib.inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
 
 // the server as a child: request() sends one and waits for its answer, tool() a tools/call, end() closes stdin
-function server() {
-  const p = spawn(process.execPath, [SERVER], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, OM_EMU_MODEL: 'E143' } });
+function server(env = {}) {
+  const p = spawn(process.execPath, [SERVER], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, OM_EMU_MODEL: 'E143', ...env } });
   const waiting = new Map(), unasked = [];
   let err = '', n = 0;
   p.stderr.on('data', (d) => { err += d; });
@@ -144,8 +145,8 @@ export async function mcpSession() {
   fs.writeFileSync(patch, J([pt(SITE, [0xdd, ...le(FN - SITE), 0, 0]), pt(FN, [0xfc, 0xdc, ...le(gap), 0xf0, 0xf4])]));
 
   // f on a server of its own, which then ends cleanly
-  const withServer = async (f) => {
-    const s = server();
+  const withServer = async (f, env) => {
+    const s = server(env);
     try { await f(s); } catch (e) { bad.push(`${e.stack} ${s.stderr()}`); }
     const code = await s.end();
     ok(code === 0 && s.unasked.length === 0, `the server's end: exit ${code}, stdout ${J(s.unasked).slice(0, 300)}`);
@@ -250,7 +251,15 @@ export async function mcpSession() {
     const fixed = await s.tool('om_start', { model: 'E145', lens: '12-100' }), after = await s.tool('om_status');
     ok(fixed.bad && /E145 has a built-in lens: no lens to change/.test(fixed.text) && after.doc?.running === false, `a lens on a body with a built-in one: ${fixed.text.slice(0, 300)}`);
   });
-  await Promise.all([flow, stopped, ported, debug, options]);
+  // nvram "default" is the player's own choice of file: the patched build's own, never the stock one's
+  const home = path.join(tmp, 'home'), kept = () => { try { return fs.readdirSync(path.join(home, '.om-emu')).filter((f) => !f.endsWith('.lock')).sort(); } catch { return []; } };
+  const defaults = withServer(async (s) => {
+    const a = await s.tool('om_start', { patch: [patch], nvram: 'default', wait_ms: 0 }), z = await s.tool('om_stop');
+    ok(!a.bad && kept().length === 1 && /^nvram-E143-[0-9a-f]{8}\.json$/.test(kept()[0]) && z.doc?.nvram === path.join(home, '.om-emu', kept()[0]), `nvram default, patched: ${J(kept())} ${a.text.slice(0, 400)} ${z.text.slice(0, 200)}`);
+    const b = await s.tool('om_start', { nvram: 'default', wait_ms: 0 });
+    ok(!b.bad && J(b.doc?.status.nvram?.loaded) === '[]' && kept().includes('nvram-E143.json') && kept().length === 2, `control: nvram default, stock, starts blank in its own: ${J(kept())} ${b.text.slice(0, 400)}`);
+  }, { HOME: home });
+  await Promise.all([flow, stopped, ported, debug, options, defaults]);
   ok(menuFrame !== null && menuFrame === heldFrame, `the menu's picture after the stops is the unstopped run's: ${heldFrame}, ${menuFrame}`);
 
   // the control: without goOn the session takes no step after a failure (the scripting contract)

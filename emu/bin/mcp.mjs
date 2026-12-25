@@ -28,7 +28,7 @@ export const TOOLS = [
     model: str('The body\'s code, such as E143 (OM-1) or E118 (E-M5 Mark II). Default: OM_EMU_MODEL, else E143.'),
     patch: list('Patch overlay files to boot with. Not with main.'),
     main: str('A modified main block, or a .BIN with one, to boot instead of the stock one. Not with patch.'),
-    nvram: str('Settings kept between runs: "off" (the default: a blank camera), "default" (the player\'s file for the model) or a file.'),
+    nvram: str('Settings kept between runs: "off" (the default: a blank camera), "default" (the player\'s file for the model; with patch or main, the patched build\'s own) or a file.'),
     card: str('An SD card image, written back in place. Default: a blank card in memory.'),
     card_put: list('Files to put on the card image before the boot, each DOS/PATH=LOCAL_FILE.'),
     no_card: bool('Start with the first slot empty; the token card:in puts the card in.'),

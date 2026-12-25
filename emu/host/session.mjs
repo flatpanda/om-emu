@@ -18,6 +18,7 @@
 //   until a card:in token; a restart keeps the slot as the last session left it, card:out included, and restart:card=
 //   FILE puts that card in), cardGet ['DOS/PATH=LOCAL'...] (copied off at close), nvram
 //   'off' (the default: a blank camera at each start) | FILE (kept there between sessions and runs, S-NVRAM),
+//   nvramDefault true (in its place: the file bin/play.mjs keeps by default, a patched build's own; host/mcpworker.mjs),
 //   loaded 'auto'|'on'|'off' (S-STALERAM), secReady true (--sec-ready, src/lab/secready.mjs: the static section-order
 //   pass at the start, said and in the audit, and the run-time watch; needs patch or main), strict 'on'|'cache'|'off'
 //   (src/lab/strict.mjs; absent: OM_STRICT), cpuFaults 'lenient'|'strict'|'report' (src/core/cpufaults.mjs; lenient,
@@ -722,10 +723,11 @@ export async function openSession(o = {}) {
     say(`patch audit: ${secReadyLine(secReadyReport(secReady.static, null))}`);
   }
   // the kept state: off (a blank camera at each start) unless a file is named
-  const nvArg = o.nvram ?? 'off';
-  if (nvArg === 'on') throw new SessionRefused('--nvram on: name the file (--nvram FILE), or off');
-  const nv = nvramChoice({ arg: nvArg, env: null, model: MODEL, unsupported: nvramUnsupported(), scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle,
-    build: fw ? fw.summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? null : null });
+  if (o.nvram === 'on') throw new SessionRefused('--nvram on: name the file (--nvram FILE), or off');
+  // (nvramDefault: the player's own choice of file, the patched build's own with --patch or --main, keyed as
+  // host/playcli.mjs keys it)
+  const nv = nvramChoice({ arg: o.nvramDefault ? 'on' : o.nvram ?? 'off', env: null, model: MODEL, unsupported: nvramUnsupported(), scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle,
+    build: fw ? fw.summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null });
   if (nv.refuse) throw new SessionRefused(nv.refuse);
   if (nv.file) {
     try { fileNvram(nv.file).load(); } catch (e) { throw new SessionRefused(`${/^S-NVRAM /.test(e.message) ? e.message : `S-NVRAM ${nv.file}: ${e.message}`} (--nvram off for a blank camera)`); }

@@ -10,7 +10,6 @@ import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { openSession, parseToken } from './session.mjs';
 import { provision } from './firmware.mjs';
-import { nvramDefault } from './nvram.mjs';
 import { PortQueue } from './portqueue.mjs';
 import { settingNames } from './setnames.mjs';
 import { pngRgba } from './server.mjs';
@@ -95,7 +94,7 @@ async function start(a) {
   // every other argument is openSession's option of the name (card_put: cardPut); an empty text is an argument not given
   const options = Object.fromEntries(Object.entries(a).filter(([k, v]) => !OWN_ARGS.has(k) && v !== '').map(([k, v]) => [optionKey(k), v]));
   sess = await openSession({ model: MODEL, goOn: true, atStop, say: (line) => notes.push(line),
-    nvram: a.nvram === 'default' ? nvramDefault(MODEL) : a.nvram ?? 'off', ...(a.settle_ms !== undefined ? { settle: a.settle_ms } : {}), ...options });
+    ...(a.nvram === 'default' ? { nvramDefault: true } : { nvram: a.nvram ?? 'off' }), ...(a.settle_ms !== undefined ? { settle: a.settle_ms } : {}), ...options });
   watchText();
   let ok = sess.first.ok;
   const wait = a.wait_ms ?? BOOT_WAIT_MS;

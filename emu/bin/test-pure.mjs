@@ -453,7 +453,7 @@ report('scripted session --lang option units (bin/session.mjs, host/session.mjs)
 report('Player pacing and timing paths (BEHIND_NS re-anchor, 20 ms queue wait, --idle wall)', pacingUnits());
 report('node host HTTP input-to-status latency, with injected-delay negative controls (host/server.mjs, host/proxy.mjs, host/portqueue.mjs)', await httpLatencyUnits());
 report('checks.mjs portable /usr/bin/time RSS parsing and command selection (F40)', checksTimeUnits());
-report('the gates\' own verdicts: a crash is no pass (bin/checks.mjs)', gateToolsUnits());
+report('the gates\' own verdicts: a crash or a mistyped name is no pass (bin/checks.mjs, golden.mjs)', gateToolsUnits());
 report('memSnapshot skipping unmutated read-only ROM pages (F25)', memSnapshotUnits());
 report('web pages ?selftest=1 Card panel coverage (web/play.html, web/index.html)', await webSelftestUnits());
 report('the pages\' keys: the focused control\'s or the camera\'s, where the focus came from, the buttons\' names (web/ui.mjs)', webkeysUnits());

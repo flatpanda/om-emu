@@ -4429,7 +4429,7 @@ if (take("host message latency (HTTP, Worker)")) {
     bad += r.bad.length;
   }
 }
-// what checks.mjs counts as a pass (test_gatetools.mjs)
+// what checks.mjs and golden.mjs count as a pass (test_gatetools.mjs)
 if (take("the gates' own verdicts")) {
   const { gateToolsUnits } = await import('../test/test_gatetools.mjs');
   const gt = gateToolsUnits();

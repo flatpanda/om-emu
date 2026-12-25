@@ -3,11 +3,18 @@
 //                   each of runs.json's rc 1 runs takes neither a missing block's crash nor a renamed mutant's refusal
 //                   for its verdict, and a list of patterns wants a line for each (control: nav-badmutant takes the
 //                   refusal of its own name).
+//                   bin/golden.mjs: a name that is no session's is refused before anything runs, by check and by
+//                   record, alone and beside a good one.
 //   node emu/test/test_gatetools.mjs
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { loadRuns, select, verdict, Refusal } from '../bin/checks.mjs';
+import { unknownNames } from '../bin/golden.mjs';
+
+const EMU = path.resolve(new URL('..', import.meta.url).pathname);
+const node = (args, env = {}) => spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60000 });
 
 export function gateToolsUnits() {
   const bad = [];
@@ -34,6 +41,14 @@ export function gateToolsUnits() {
     ok(verdict(ones.find((run) => run.id === 'nav-badmutant') ?? {}, ran(1, '', 'unknown mutant "zzz"\n')) === null, 'control: nav-badmutant does not take its own refusal');
     const two = { id: 'x', args: [], rc: 1, stderr_re: ['^AssertionError$', '^    at elsewhere '] };
     ok(verdict(two, bare) === null && /no stderr line matches "\^    at elsewhere "/.test(verdict(two, ran(1, '', 'AssertionError\n')) ?? ''), 'a list of patterns does not want a line for each');
+
+    // ---- bin/golden.mjs
+    ok(JSON.stringify(unknownNames(['run/kernel', 'check/menu', 'run/kernl', 'runs/kernel', 'check/zzz', 'foo/bar', 'osd'], ['kernel', 'menu'])) === JSON.stringify(['run/kernl', 'runs/kernel', 'check/zzz', 'foo/bar']),
+      'golden: the names that are no session\'s');
+    for (const args of [['check', 'run/navv', 'run/kernl'], ['check', 'run/kernel', 'runs/kernel'], ['check', 'zzz', 'run/kernel'], ['record', 'run/navv']]) {
+      const r = node([path.join(EMU, 'bin/golden.mjs'), ...args]), odd = args.slice(1).filter((n) => n !== 'run/kernel');
+      ok(r.status === 2 && r.stdout === '' && odd.every((n) => r.stderr.includes(n)), `golden ${args.join(' ')}: exit ${r.status}, want 2 and the names: ${r.stdout.slice(-200)}${r.stderr.slice(-200)}`);
+    }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   return { checks, bad };
 }

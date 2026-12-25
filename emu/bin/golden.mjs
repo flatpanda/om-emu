@@ -31,6 +31,7 @@
 //                                                          the same with evidence 'tooling', refused (exit 2, nothing
 //                                                          written) when a session's screen or devices layer differs
 //                                                          from emu/golden.json or a session is not recorded there
+// A name that is no session's is refused before anything runs (exit 2).
 // A recording that changes sessions needs a reason and its evidence level (EVIDENCE): what the new behaviour rests on
 // (the firmware's code, the MN103 manual, a camera) or 'tooling' when only what golden records changed, not the lab.
 // A --tooling-only recording logs which layers of which sessions changed.
@@ -140,6 +141,11 @@ function firstDiff(a, b) {
   return null;
 }
 
+// The names that are no session's: check/RUN and run/ID take a run id of runs.json, any other name with a '/' none
+export function unknownNames(names, ids) {
+  return names.filter((n) => n.includes('/') && !ids.includes(/^(?:check|run)\/(.+)$/.exec(n)?.[1]));
+}
+
 const SPEC = [{ opt: '--reason', type: 'str', default: null, metavar: 'TEXT' }, { opt: '--evidence', type: 'str', choices: EVIDENCE, default: null },
   { opt: '--tooling-only', type: 'flag' }, { opt: '--jobs', type: 'int', default: 6, metavar: 'N' },
   { name: 'mode', positional: true, metavar: 'check|record' }, { name: 'names', positional: true, rest: true, metavar: 'SCENARIO|GROUP|check/RUN|run/ID' }];
@@ -159,6 +165,17 @@ async function main(argv) {
   let { evidence } = a;
   if (toolingOnly && (mode !== 'record' || !reason || (evidence ?? 'tooling') !== 'tooling')) { process.stderr.write('golden: --tooling-only is a record with --reason TEXT (its evidence is tooling)\n'); return 2; }
   if (toolingOnly) evidence = 'tooling';
+  // every name is a session's: a mistyped one would run nothing and leave nothing to compare
+  const asked = names.filter((n) => n.includes('/'));
+  try {
+    const C = await import('./checks.mjs'), R = await import('./run.mjs');
+    const odd = unknownNames(asked, C.select(C.loadRuns(), []).map((s) => s.run.id));
+    if (odd.length) throw new UsageError(`no session named ${odd.join(', ')} (check/RUN and run/ID take a run id of emu/checks/runs.json)`);
+    if (asked.length < names.length) R.parseArgs(names.filter((n) => !n.includes('/')));
+  } catch (e) {
+    process.stderr.write(`golden.mjs: ${e.message}\n`);
+    return 2;
+  }
   const image = createHash('sha256').update(fs.readFileSync(IMAGE)).digest('hex');
   if (toolingOnly && (!fs.existsSync(FILE) || JSON.parse(fs.readFileSync(FILE, 'utf8')).image_sha256 !== image)) { process.stderr.write(`golden: --tooling-only: no ${path.relative(REPO, FILE)} recorded on this firmware image to compare with\n`); return 2; }
   // a --tooling-only recording runs where check does and replaces recorded/ only once the guard has passed

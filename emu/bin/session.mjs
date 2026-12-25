@@ -5,7 +5,7 @@
 // (emu/README.md "Scripted sessions").
 //   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card]
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
-//                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--a15 auto|off|on] [--device tft|evf]
+//                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--lens KEY|none|list] [--nand extract|bin] [--a15 auto|off|on] [--device tft|evf]
 //                            [--hdmi off|on] [--usb cable|host] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
 //                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE] [--sleep off|on]
 //                            [--osd-errors fail|report] [--frame-errors fail|report] [--mask-report]
@@ -18,6 +18,8 @@
 // after power:off (restart, or a key, wakes it). Off, the default, keeps it awake (H-AWAKE).
 // --loader native (E143, E146, E147; off by default): CPU 2 reads the boot's sections from the serial NOR flash itself and
 // their constructors run natively (src/lab/loader.mjs).
+// --lens KEY puts a lens on the mount (play's --lens: a key of --lens list, or a part only one has); --nand bin reads the
+// whole NAND from the model's .BIN, for a record the unpacked extract does not keep (src/fw/nand.mjs).
 // --irq any, the default and the only choice, accepts interrupts at every instruction boundary where PSW IE and IM
 // allow it (emu/ARCHITECTURE.md F03; the TB-layout look model, tb, was removed on 2026-12-14).
 // --osd-errors fail, the default, fails a step in which the OSD engine refused a picture (no body's stock screens
@@ -69,12 +71,16 @@
 // or an --out it cannot make ('FILE: cannot write it (CODE)'), or a failed expect (the step named on stderr); 2 a usage
 // error.
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { takeModel, importLab } from '../host/modelarg.mjs';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 import { openSession, splitScript, parseToken, SessionRefused } from '../host/session.mjs';      // the lab only inside openSession
+import { lensLines } from '../src/lab/lenses.mjs';
 
 const PROG = 'session.mjs';
-const SPEC = [
+// An option added here has its argument in the MCP server's om_start, or a line in SESSION_ONLY with the reason
+// (bin/mcp.mjs; test/test_mcp.mjs startGate).
+export const SPEC = [
   { name: 'tokens', positional: true, rest: true, metavar: 'TOKEN' },
   { opt: '--patch', type: 'path', repeat: true, metavar: 'FILE' },
   { opt: '--main', type: 'path', metavar: 'FILE' },
@@ -91,6 +97,8 @@ const SPEC = [
   { opt: '--held', type: 'str', repeat: true, metavar: 'KEY' },
   { opt: '--a15', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--device', type: 'str', choices: ['tft', 'evf'], default: 'tft' },
+  { opt: '--lens', type: 'str', metavar: 'KEY|none|list' },
+  { opt: '--nand', type: 'str', choices: ['extract', 'bin'], default: 'extract' },
   { opt: '--hdmi', type: 'str', choices: ['off', 'on'], default: 'off' },
   { opt: '--usb', type: 'str', choices: ['cable', 'host'], default: 'cable' },   // host: a USB host behind the cable, the select screen at usb:plug
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
@@ -117,6 +125,7 @@ async function main(argv) {
   const a = parseArgs(PROG, argv, SPEC);
   if (a.settle !== undefined && a.settle < 0) a.error(`--settle ${a.settle}: not a lab time in ms`);
   if (!a.lang) a.error('--lang: language code must not be empty');
+  if (a.lens === 'list') { process.stdout.write(`${lensLines().join('\n')}\n`); return 0; }
   const tokens = [];
   for (const f of a.script) {
     let text;
@@ -133,7 +142,7 @@ async function main(argv) {
   let s;
   try {
     s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
-      creativeDial: a.creative_dial, held: a.held, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, frameErrors: a.frame_errors, maskReport: a.mask_report, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
+      creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, frameErrors: a.frame_errors, maskReport: a.mask_report, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
     err(e.message);
@@ -167,9 +176,11 @@ async function main(argv) {
   return f ? 1 : 0;
 }
 
-const argv = takeModel(PROG, process.argv.slice(2));
-main(argv).then((rc) => { process.exitCode = rc; }, async (e) => {
-  if (e instanceof UsageError) { process.stderr.write(`${PROG}: ${e.message}\n${e.usage ? `${e.usage}\n` : ''}`); process.exitCode = 2; return; }
-  const { exitFor } = await import('../checks/lib/env.mjs');    // a bug: its stack, exit 1
-  process.exitCode = exitFor(PROG, e);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {      // not when a test imports SPEC
+  const argv = takeModel(PROG, process.argv.slice(2));
+  main(argv).then((rc) => { process.exitCode = rc; }, async (e) => {
+    if (e instanceof UsageError) { process.stderr.write(`${PROG}: ${e.message}\n${e.usage ? `${e.usage}\n` : ''}`); process.exitCode = 2; return; }
+    const { exitFor } = await import('../checks/lib/env.mjs');    // a bug: its stack, exit 1
+    process.exitCode = exitFor(PROG, e);
+  });
+}

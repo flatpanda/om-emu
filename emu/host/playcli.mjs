@@ -26,7 +26,7 @@ import { photoDoc } from '../src/lab/scenephoto.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
-import { lensOf, lensKeyOf, LENSES, BRANDS } from '../src/lab/lenses.mjs';
+import { lensOf, lensKeyOf, lensLines } from '../src/lab/lenses.mjs';
 import { newFlags } from './portqueue.mjs';
 import { PlayerProxy, wallClock } from './proxy.mjs';
 import { createPlayServer, pngCache, pngRgba } from './server.mjs';
@@ -188,7 +188,7 @@ export async function main(argv) {
   let a;
   try { a = parsePlayArgs(argv); } catch (e) { return exitFor(PROG, e); }
   if (a.lens === 'list') {
-    for (const b of BRANDS) say([b, ...Object.values(LENSES).filter((L) => L.brand === b).map((L) => `  ${L.key.padEnd(28)} ${L.name}`)].join('\n'));
+    say(lensLines().join('\n'));
     return 0;
   }
   if (a.lens !== null) process.env.OM_EMU_LENS_MODEL = a.lens;

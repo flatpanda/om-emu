@@ -23,7 +23,8 @@
 //   (src/lab/strict.mjs; absent: OM_STRICT), cpuFaults 'lenient'|'strict'|'report' (src/core/cpufaults.mjs; lenient,
 //   the default, gives the summary's cpu_faults), creativeDial K, held [KEY...] (keys held down at power-on, released once
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
-//   and --device), hdmi 'off'|'on' (play's --hdmi: the HDMI port, off by default; the hdmi: and shot:hdmi: tokens need it), usb 'cable'|'host' (play's --usb: host, a USB host behind the cable, S-USBHOST and A-SHIPDPS; each record then has usb), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
+//   and --device), lens KEY (play's --lens: the lens on the mount, a key of src/lab/lenses.mjs or a part only one has;
+//   'none': no lens asked for; absent: OM_EMU_LENS_MODEL; refused on a body with a built-in lens), hdmi 'off'|'on' (play's --hdmi: the HDMI port, off by default; the hdmi: and shot:hdmi: tokens need it), usb 'cable'|'host' (play's --usb: host, a USB host behind the cable, S-USBHOST and A-SHIPDPS; each record then has usb), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
 //   has it: E143, E146, E147), sleep 'off'|'on' (play's --sleep: the camera's own sleep, off by default; src/lab/sleep.mjs), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
 //   (play's --cpu2, --camapp and --play-native), loader 'stand-in'|'native' (play's --loader, src/lab/loader.mjs), irq 'any' (play's --irq, interrupt acceptance at every instruction
 //   boundary PSW allows; the TB-layout look model, tb, was removed on 2026-12-14),
@@ -503,7 +504,7 @@ export async function openSession(o = {}) {
   const { LENS_MOUNT, camappOf } = await import('../src/lab/camapp.mjs');
   const { applySceneChange, startScene } = await import('../src/lab/scene.mjs');
   const { readScenePhoto } = await import('./scenephoto.mjs');
-  const { lensOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE } = await import('../src/lab/lenses.mjs');
+  const { lensOf, lensKeyOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE } = await import('../src/lab/lenses.mjs');
   const { ZOOM_DIRS, zoomDriveRefusal } = await import('../src/lab/zoomdrv.mjs');
   const { HAS_TOUCH } = await import('../src/lab/display.mjs');
   const { BODY_ALIASES } = await import('../src/lab/playui.mjs');
@@ -537,6 +538,13 @@ export async function openSession(o = {}) {
   const usbArg = o.usb ?? 'cable';
   if (!['cable', 'host'].includes(usbArg)) throw new TokenError(`--usb ${usbArg}: cable or host`);
   if (hdmiArg === 'on' && !MODEL_INFO.hdmi) throw new TokenError(`--hdmi on: ${MODEL} has no HDMI port in the lab (src/fw/models.mjs hdmi)`);
+
+  // --lens: the lab's env (play.mjs lens_model_option), which wins over OM_EMU_LENS_MODEL; undefined: not given
+  let lensArg;
+  if (o.lens !== undefined && o.lens !== null) {
+    try { lensArg = lensKeyOf(String(o.lens)); } catch (e) { throw e instanceof RangeError ? new TokenError(`--lens ${e.message}`) : e; }
+    if (lensArg && !LENS_MOUNT) throw new TokenError(`--lens ${o.lens}: ${MODEL} has a built-in lens: no lens to change`);
+  }
 
   // the tokens given up front, checked before the boot: the grammar, then the controls this model has
   const checkStep = (st) => {
@@ -613,7 +621,7 @@ export async function openSession(o = {}) {
   // with its ends for steps, which refuse what its own do, as the firmware is not read yet
   const newScene = () => {
     if (!LENS_MOUNT && BUILTIN_LENSES[MODEL]) return startScene(builtinLens(MODEL, BUILTIN_RANGE));
-    const lens = LENS_MOUNT ? process.env.OM_EMU_LENS_MODEL || null : null;
+    const lens = LENS_MOUNT ? (lensArg ?? process.env.OM_EMU_LENS_MODEL) || null : null;
     if (lens === null) return startScene(null);
     try { return startScene(lensOf(lens)); } catch { return startScene(null); }     // (a lens it does not know: the session says so)
   };
@@ -756,10 +764,11 @@ export async function openSession(o = {}) {
     take: 'auto', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: (o.held ?? []).map(controlId), a15: a15Arg, device: deviceArg, lang: langArg,
     ...(loaderArg !== 'stand-in' ? { loader: loaderArg } : {}), ...(irqArg !== 'any' ? { irq: irqArg } : {}), time: timeArg, ...(insnNs !== null ? { insn_ns: insnNs } : {}) };
   let frame = null, sessionNo = 0, cpu2Said = false;
+  if (lensArg) say(`lens: the ${lensOf(lensArg).name} (--lens ${lensArg})`);
   if (!timeOpt) say('time: lab (the lab clock moves only by the lab\'s doorbells; machine-owned time, src/dev/sched.mjs, is the default)');
   else if (insnNs !== null) say(`time: machine at ${timeOpt.nsPerInsn} ns per instruction of every core (--insn-ns; A-INSNTIME, A-CORETIME; src/dev/sched.mjs)`);
   const baseEnv = { rom, resBlock, nand: nandArg === 'bin' ? await E.loadNandBin() : E.loadNand(), romTail: E.loadRomTail(), createHash: E.createHash, ...E.scpuEnv(),
-    ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', cpuFaults: cpuFaultsArg, ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
+    ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', cpuFaults: cpuFaultsArg, ...(lensArg !== undefined ? { lens_model: lensArg } : {}), ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
     wallClock: () => Number(process.hrtime.bigint()) / 1e9, debugHost: { ...debugHost, holdStop: (r) => holdStop(r) },
     onFrame: (w, h, raw, meta) => { frame = { w, h, raw, sha16: meta.sha16, device: meta.device }; }, onAudio: () => {} };

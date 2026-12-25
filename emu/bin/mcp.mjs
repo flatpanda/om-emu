@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { newFlags, postInput } from '../host/portqueue.mjs';
 import { MODELS } from '../src/fw/models.mjs';
+import { lensKeyOf, lensLines } from '../src/lab/lenses.mjs';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];      // the protocol versions this server's subset is the same in
 const WORKER_URL = new URL('../host/mcpworker.mjs', import.meta.url);
@@ -19,6 +20,9 @@ const EXIT_MS = 10000;                 // how long a closing server waits for a 
 const str = (description, more = {}) => ({ type: 'string', description, ...more }), int = (description) => ({ type: 'integer', minimum: 0, description });
 const bool = (description) => ({ type: 'boolean', description }), list = (description) => ({ type: 'array', items: { type: 'string' }, minItems: 1, description });
 const tool = (name, description, properties = {}, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
+// om_start's arguments are bin/session.mjs's options by the same names (- as _), handed to openSession as they are
+// (host/mcpworker.mjs). An option of bin/session.mjs has its argument here or its reason in SESSION_ONLY below
+// (test/test_mcp.mjs startGate)
 export const TOOLS = [
   tool('om_start', 'Boot a camera and keep it running for the next calls. A camera already running is closed first.', {
     model: str('The body\'s code, such as E143 (OM-1) or E118 (E-M5 Mark II). Default: OM_EMU_MODEL, else E143.'),
@@ -27,11 +31,22 @@ export const TOOLS = [
     nvram: str('Settings kept between runs: "off" (the default: a blank camera), "default" (the player\'s file for the model) or a file.'),
     card: str('An SD card image, written back in place. Default: a blank card in memory.'),
     card_put: list('Files to put on the card image before the boot, each DOS/PATH=LOCAL_FILE.'),
+    no_card: bool('Start with the first slot empty; the token card:in puts the card in.'),
+    lens: str('The lens on the mount: a key such as "olympus-12-100-4", or a part only one has. "none": the default 12-40mm, its focal length and aperture free. Not on a body with a built-in lens.'),
+    hdmi: str('"on" gives the camera its HDMI port (E143, E146, E147), which hdmi:plug, shot:hdmi: and om_screenshot\'s output "hdmi" need.', { enum: ['off', 'on'] }),
+    usb: str('What the token usb:plug plugs in: "cable" (the default), or "host", a USB host behind the cable: the camera shows its USB select screen (E143, E146, E147).', { enum: ['cable', 'host'] }),
     device: str('The display in use at the start.', { enum: ['tft', 'evf'] }),
+    rotate: str('Whether the camera follows its orientation (the token tilt:). auto: where the body can.', { enum: ['auto', 'off', 'on'] }),
+    sleep: str('"on" lets the camera switch itself off after its sleep time without a key (E143, E146, E147). Default: off, it stays awake.', { enum: ['off', 'on'] }),
+    held: list('Keys held down at power-on, by their ids, such as ["menu"].'),
+    creative_dial: int('The creative dial\'s position at the start.'),
     lang: str('The camera\'s language code. Default: en.'),
     loaded: str('The loaded-ranges mode (S-STALERAM).', { enum: ['auto', 'on', 'off'] }),
     strict: str('The strict mode.', { enum: ['off', 'on', 'cache'] }),
     sec_ready: bool('Check a patched build\'s section order.'),
+    cpu_faults: str('What a CPU strictness fault does: lenient (the default) goes on and counts it, strict stops, report also adds the firmware\'s own report.', { enum: ['strict', 'lenient', 'report'] }),
+    nand: str('"bin" reads the whole NAND from the model\'s .BIN, for a resource the unpacked extract leaves out.', { enum: ['extract', 'bin'] }),
+    mask_report: bool('Add to each step the longest stretches the firmware ran with interrupts masked.'),
     settle_ms: int('Lab time after each press, dial or switch, in ms. Default 600.'),
     wait_ms: int('Lab time to run after the boot, in ms. Default 1500.'),
     out: str('A directory for the session logs; relative FILE paths in tokens are under it.'),
@@ -43,7 +58,11 @@ export const TOOLS = [
     tokens: list('The tokens, such as ["info", "main_dial:+1", "wait:500"].'),
     screenshot: bool('Also return the display as a picture after the last token.'),
   }, ['tokens']),
-  tool('om_screenshot', 'The camera\'s display as a PNG picture.', { file: str('Also keep the picture in this .png file.') }),
+  tool('om_screenshot', 'The camera\'s display as a PNG picture, or the HDMI output\'s, or a picture file on the card.', {
+    output: str('Which picture: the camera\'s display (the default) or the HDMI output, once hdmi:plug has run in a camera started with hdmi "on".', { enum: ['display', 'hdmi'] }),
+    card: str('A JPEG on the card to look at instead, by its path, such as "DCIM/100OMSYS/P1010001.JPG" (* and ? in the name: the last match). Scaled down to at most 1600 pixels a side.'),
+    file: str('Also keep the picture in this .png file.'),
+  }),
   tool('om_status', 'The running camera: model, GUI state, panels, the texts drawn since the GUI state last changed, errors, stand-ins in use.'),
   tool('om_keys', 'The keys, dials and switches of the running model, by the ids that tokens use.'),
   tool('om_setting', 'Read a setting of the camera, change it, or find settings by name.', {
@@ -63,6 +82,20 @@ export const TOOLS = [
   tool('om_port', 'Translate OM-1 (E143) firmware addresses that om-emu uses to the running model.', { addresses: list('E143 addresses, such as ["0x502d00f1"].') }, ['addresses']),
   tool('om_stop', 'Close the camera and write its card and settings files.'),
 ];
+// bin/session.mjs's options that om_start does not have, and why
+export const SESSION_ONLY = {
+  '--card-get': 'om_step\'s token card-get: copies a file off the card at any time',
+  '--script': 'om_step takes the tokens',
+  '--osd-errors': 'a refused picture fails its step and names it, and the camera goes on with the next call',
+  '--frame-errors': 'a refused composite is named in its step and marks the older picture stale, and the camera goes on with the next call',
+  '--a15': 'chooses between the firmware\'s own code and a stand-in of the lab: a start has the body\'s default',
+  '--cpu2': 'as --a15',
+  '--camapp': 'as --a15',
+  '--play-native': 'as --a15',
+  '--irq': 'one choice only',
+  '--time': 'the lab\'s clock, which only a comparison of the lab with itself changes',
+  '--insn-ns': 'as --time',
+};
 const INSTRUCTIONS = 'An emulator of Olympus / OM System cameras. Call om_start once, then om_step to press buttons and om_screenshot to look; the camera stays up between '
   + 'calls. Look before pressing direction keys: a press acts on the screen that is up. om_keys lists the controls. End with om_stop, which writes the card and settings files.';
 
@@ -126,6 +159,9 @@ async function run(name, args) {
   if (name === 'om_start') {
     const model = args.model ?? (process.env.OM_EMU_MODEL || 'E143');
     if (!Object.hasOwn(MODELS, model)) throw new Error(`unknown model ${JSON.stringify(model)} (choose from ${Object.keys(MODELS).join(', ')})`);
+    if (args.lens !== undefined) {               // before the running camera is closed
+      try { lensKeyOf(args.lens); } catch (e) { throw new Error(`om_start: lens ${e.message.replace(' (--lens list shows them)', '')}. The lenses:\n${lensLines().join('\n')}`); }
+    }
     await stop();
     camera = await spawn(model);
     try { return await camera.call('start', args); } catch (e) { await camera?.end(); camera = null; throw e; }

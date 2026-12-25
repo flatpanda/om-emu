@@ -1,20 +1,28 @@
 // The MCP server (bin/mcp.mjs, its camera host/mcpworker.mjs; docs/mcp.md):
 //   mcpUnits    (firmware-free) the server as a child, no camera started: the handshake, the tool list, what it refuses
-//               and how, the end of stdin; the arguments' check; every tool named in docs/mcp.md and no other
+//               and how, the end of stdin; the arguments' check; every tool named in docs/mcp.md and no other; startGate:
+//               bin/session.mjs's options against om_start's arguments, with its controls
 //   mcpSession  (firmware, E143) a camera through the server: the boot's picture, a menu and its texts, a failed expect
 //               and a refused control with the next call going on, a lab error with nothing but restart after it, a
 //               second om_start, om_stop; settings, memory and om_port (on E147 too: an address left in place, a moved
 //               one, one with no place and one the lab does not name); a breakpoint held over several calls (registers, single
-//               steps, a refused key), let go with the same picture as a run without it, om_stop at one; the control: openSession without goOn refuses the step after a failure
+//               steps, a refused key), let go with the same picture as a run without it, om_stop at one; a start with a
+//               lens and the HDMI port, the HDMI output's picture, a picture taken and looked at on the card, an empty
+//               slot; the control: openSession without goOn refuses the step after a failure
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { TOOLS, argError } from '../bin/mcp.mjs';
+import { TOOLS, SESSION_ONLY, argError } from '../bin/mcp.mjs';
+import { SPEC } from '../bin/session.mjs';
 
 const SERVER = fileURLToPath(new URL('../bin/mcp.mjs', import.meta.url)), J = JSON.stringify;
+
+// the bytes of a PNG the hosts write (host/server.mjs pngRgba: one IDAT after the IHDR, rows of filter 0, RGB)
+const idat = (png) => zlib.inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
 
 // the server as a child: request() sends one and waits for its answer, tool() a tools/call, end() closes stdin
 function server() {
@@ -37,6 +45,25 @@ function server() {
     return { bad: m.result?.isError === true, text: c[0]?.text ?? J(m), doc, png: c[1]?.type === 'image' ? Buffer.from(c[1].data, 'base64') : null };
   };
   return { raw, request, tool, unasked, exit, write: (t) => p.stdin.write(t), end: () => { p.stdin.end(); return exit; }, stderr: () => err };
+}
+
+// What is wrong between bin/session.mjs's options (spec), om_start's arguments (props) and the options om_start leaves
+// out (only: SESSION_ONLY), as text: an option in neither, or in both; choices that differ; a row of only, or an
+// argument, that no option has; an option openSession does not read (src: host/session.mjs's text). An option added to
+// bin/session.mjs needs one line in bin/mcp.mjs: om_start's argument, or its reason in SESSION_ONLY.
+const OWN_ARGS = ['model', 'wait_ms', 'screenshot'], ARG_OF = { settle: 'settle_ms' };      // om_start's own; settle's unit in its name
+export function startGate(spec, props, only, src) {
+  const bad = [], opts = spec.filter((x) => !x.positional), args = new Set(OWN_ARGS);
+  for (const { opt, choices } of opts) {
+    const name = opt.slice(2).replaceAll('-', '_'), arg = ARG_OF[name] ?? name, there = Object.hasOwn(props, arg), left = Object.hasOwn(only, opt);
+    args.add(arg);
+    if (there === left) bad.push(there ? `${opt} is om_start's ${arg} and in SESSION_ONLY` : `${opt} is not in om_start (bin/mcp.mjs): give it an argument ${arg}, or its reason in SESSION_ONLY`);
+    if (there && J([...(choices ?? [])].sort()) !== J([...(props[arg].enum ?? [])].sort())) bad.push(`${opt}: ${J(choices)}, om_start's ${arg}: ${J(props[arg].enum)}`);
+    if (there && !new RegExp(`\\bo\\.${name.replace(/_(.)/g, (_, c) => c.toUpperCase())}\\b`).test(src)) bad.push(`${opt}: openSession has no such option`);
+  }
+  for (const opt of Object.keys(only)) if (!opts.some((x) => x.opt === opt)) bad.push(`SESSION_ONLY's ${opt} is no option of bin/session.mjs`);
+  for (const arg of Object.keys(props)) if (!args.has(arg)) bad.push(`om_start's ${arg} is no option of bin/session.mjs`);
+  return bad;
 }
 
 export async function mcpUnits() {
@@ -66,6 +93,8 @@ export async function mcpUnits() {
   ok(!stop.bad && stop.doc?.stopped === true, `om_stop with no camera: ${stop.text}`);
   const model = await s.tool('om_start', { model: 'E999' });
   ok(model.bad && /unknown model "E999"/.test(model.text), `an unknown model: ${model.text}`);
+  const lens = await s.tool('om_start', { lens: 'no-such-lens' });
+  ok(lens.bad && /^om_start: lens no-such-lens: no such lens\. The lenses:\n[^]*olympus-12-100-4 /.test(lens.text), `an unknown lens, refused with the list and no camera started: ${lens.text.slice(0, 200)}`);
   const wrong = await s.tool('om_step', { token: 'menu' });
   ok(wrong.bad && /tokens is missing/.test(wrong.text), `a refused argument: ${wrong.text}`);
   ok(await s.end() === 0 && s.unasked.length === 0, `the end of stdin: exit 0, nothing unasked for on stdout: ${J(s.unasked)} ${s.stderr()}`);
@@ -76,11 +105,22 @@ export async function mcpUnits() {
     ['om_step', [], /not an object/], ['om_step', null, /not an object/], ['om_step', { tokens: [] }, /tokens is not a list/], ['om_step', { tokens: 'menu' }, /tokens is not a list/],
     ['om_step', { tokens: ['menu', 1] }, /tokens is not a list/], ['om_start', { modle: 'E143' }, /no argument "modle"/], ['om_start', { settle_ms: -1 }, /whole number/],
     ['om_start', { wait_ms: '5' }, /whole number/], ['om_setting', { setting: '44', value: -1 }, null], ['om_setting', { setting: '44', value: 1.5 }, /not a whole number: /], ['om_mem', {}, /address is missing/],
-    ['om_debug', { op: 'step', args: { n: 2 } }, null], ['om_debug', { op: 'step', args: [2] }, /args is not an object/], ['om_start', { device: 'lcd' }, /one of tft, evf/], ['om_start', { screenshot: 'yes' }, /not a boolean/], ['om_status', { a: 1 }, /takes none/],
+    ['om_debug', { op: 'step', args: { n: 2 } }, null], ['om_debug', { op: 'step', args: [2] }, /args is not an object/], ['om_start', { device: 'lcd' }, /one of tft, evf/], ['om_start', { hdmi: 'on', lens: 'none', no_card: true, held: ['menu'], creative_dial: 0, nand: 'extract' }, null],
+    ['om_start', { hdmi: 'yes' }, /one of off, on/], ['om_screenshot', { output: 'evf' }, /one of display, hdmi/], ['om_start', { screenshot: 'yes' }, /not a boolean/], ['om_status', { a: 1 }, /takes none/],
   ]) {
     const e = argError(of(name), args);
     ok(want ? want.test(e ?? '') : e === null, `argError ${name} ${J(args)}: ${e}`);
   }
+  const props = of('om_start').properties, src = fs.readFileSync(fileURLToPath(new URL('../host/session.mjs', import.meta.url)), 'utf8'), gate = (spec, p = props, only = SESSION_ONLY) => startGate(spec, p, only, src);
+  ok(gate(SPEC).length === 0, `om_start has bin/session.mjs's options: ${gate(SPEC).join('; ')}`);
+  for (const [what, found, want] of [
+    ['an option added to bin/session.mjs alone', gate([...SPEC, { opt: '--new-one', type: 'str' }]), /^--new-one is not in om_start/],
+    ['an argument taken out of om_start', gate(SPEC, (({ hdmi: _, ...rest }) => rest)(props)), /^--hdmi is not in om_start/],
+    ['a choice added to an option alone', gate(SPEC.map((x) => (x.opt === '--rotate' ? { ...x, choices: [...x.choices, 'half'] } : x))), /^--rotate: /],
+    ['an argument no option has', gate(SPEC, { ...props, zoom: {} }), /^om_start's zoom is no option/],
+    ['a reason left for an option that is gone', gate(SPEC.filter((x) => x.opt !== '--irq')), /^SESSION_ONLY's --irq is no option/],
+    ['an option openSession does not read', gate([...SPEC, { opt: '--new-one' }], { ...props, new_one: {} }), /^--new-one: openSession has no such option/],
+  ]) ok(found.length === 1 && want.test(found[0]), `control: ${what}: ${J(found)}`);
   const doc = fs.readFileSync(fileURLToPath(new URL('../../docs/mcp.md', import.meta.url)), 'utf8');
   const named = [...new Set(doc.match(/\bom_[a-z]+\b/g))].sort(), have = TOOLS.map((t) => t.name).sort();
   ok(J(named) === J(have), `docs/mcp.md names the server's tools: ${J(named)}, the server ${J(have)}`);
@@ -190,7 +230,27 @@ export async function mcpSession() {
     const h = await s.tool('om_step', { tokens: [`break:${PC}`, 'menu', 'menu'] }), z = await s.tool('om_stop'), o = await s.tool('om_status');
     ok(h.doc?.status.paused && !z.bad && z.doc?.stopped && o.doc?.running === false, `om_stop with the firmware held: ${h.text.slice(0, 300)} ${z.text.slice(0, 300)}`);
   });
-  await Promise.all([flow, stopped, ported, debug]);
+  // the start options: a lens and the HDMI port, its picture; a picture taken and looked at by its path on the card
+  const options = withServer(async (s) => {
+    const a = await s.tool('om_start', { lens: '12-100', hdmi: 'on', rotate: 'off', cpu_faults: 'strict', no_card: true });
+    ok(!a.bad && a.doc?.notes.some((x) => /^lens: the .*12-100mm.* \(--lens olympus-12-100-4\)$/.test(x)) && a.doc.notes.some((x) => /the slot empty at the start/.test(x)), `om_start with a lens, HDMI and no card: ${a.text.slice(0, 900)}`);
+    const early = await s.tool('om_screenshot', { output: 'hdmi' });
+    ok(early.bad && !early.png, `control: the HDMI output's picture before the cable is in: ${early.text.slice(0, 200)}`);
+    const h = await s.tool('om_step', { tokens: ['restart', 'wait:1500', 'card:in', 'wait:2000', 'hdmi:plug', 'wait:2000'] }), p = await s.tool('om_screenshot', { output: 'hdmi' });
+    ok(!h.bad && !p.bad && isPng(p.png) && J([p.png.readUInt32BE(16), p.png.readUInt32BE(20)]) === '[1920,1080]' && p.doc?.device === 'hdmi', `the HDMI output's picture: ${h.text.slice(0, 400)} ${p.text.slice(0, 300)}`);
+    const u = await s.tool('om_step', { tokens: ['hdmi:unplug', 'wait:1000', 'scene:on', 'wait:500', 's2', 'wait:1500', 'card-ls'] }), ls = u.doc?.steps.at(-1)?.card ?? [], jpg = ls.filter((f) => /\.JPG$/.test(f.path)).at(-1)?.path;
+    const file = path.join(tmp, 'card.png'), c = await s.tool('om_screenshot', { card: jpg ?? 'none', file });
+    ok(!c.bad && isPng(c.png) && c.png.equals(fs.readFileSync(file)) && c.doc?.card === jpg && Math.max(...c.doc.size) === Math.min(1600, Math.max(...c.doc.picture)), `a picture on the card: ${u.text.slice(0, 600)} ${c.text.slice(0, 300)}`);
+    const px = c.png ? idat(c.png) : [], mean = px.length ? px.reduce((x, y) => x + y, 0) / px.length : 0;
+    ok(mean > 40 && new Set(px).size > 64, `the scene is in it, not a black frame: mean ${mean.toFixed(1)}, ${new Set(px).size} values`);
+    const both = await s.tool('om_screenshot', { card: jpg ?? 'none', output: 'hdmi' });
+    ok(both.bad && /one of them/.test(both.text), `output and card together: ${both.text}`);
+    const none = await s.tool('om_screenshot', { card: 'DCIM/NOPE.JPG' });
+    ok(none.bad && /no DCIM\/NOPE\.JPG on the card/.test(none.text), `a file the card lacks: ${none.text}`);
+    const fixed = await s.tool('om_start', { model: 'E145', lens: '12-100' }), after = await s.tool('om_status');
+    ok(fixed.bad && /E145 has a built-in lens: no lens to change/.test(fixed.text) && after.doc?.running === false, `a lens on a body with a built-in one: ${fixed.text.slice(0, 300)}`);
+  });
+  await Promise.all([flow, stopped, ported, debug, options]);
   ok(menuFrame !== null && menuFrame === heldFrame, `the menu's picture after the stops is the unstopped run's: ${heldFrame}, ${menuFrame}`);
 
   // the control: without goOn the session takes no step after a failure (the scripting contract)

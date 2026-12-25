@@ -507,7 +507,7 @@ export class PowerOff {
       if (!follow) { lt.on_idle = previous; lt.settling = settling; }
     }
     const who = follow ? 'H-POWER (the application\'s shutdown)' : 'S-SHUTDOWN';
-    const errlog = lab.kernel.errors.slice(e0), unexpected = errlog.filter((e) => !EXPECTED_ERRLOG.has(e[0]) && !isTrace(e));
+    const errlog = lab.kernel.errors.slice(e0), unexpected = errlog.filter((e) => !EXPECTED_ERRLOG.has(e[0]) && !isTrace(e) && !this.s.usb_dev?.trace_line(e[0], e[1]));
     const logged = unexpected.map(([c, , , caller]) => `${h8(c)} from ${caller}`).join('; ');
     // (the follow's wait ends at the deadline itself: that comes first, with what the firmware logged on the way)
     if (follow && !ended) throw new PowerError(`${who}: the power-off had not reached its last write (${h8(at.end)}) ${POWER_OFF_MS} ms after the application's shutDown; errlog ${logged || 'none'}; tasks ${JSON.stringify([...lab.task_states()])}`);

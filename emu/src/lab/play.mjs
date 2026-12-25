@@ -28,6 +28,8 @@ import { SioBus } from './sio.mjs';
 import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { isMcuBringUp } from './ismcu.mjs';
+import { UsbDevice } from './usbdev.mjs';
+import { takeQueueNames } from './take.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
 import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, lvStateSetting, evfRefused, heapBlocks, caTouchEvent, callAt, loggerFlag, heapMemory } from '../fw/facts.mjs';
@@ -1854,6 +1856,7 @@ export class PlaySession extends N.NavSession {
       if (why !== null) throw new ValueError(`--usb host: ${why}`);
       opts.usb_host = opts.usb_dps = true;
     }
+    if (opts.usb_host) env = { ...env, machine: { ...(env.machine ?? {}), usb: true } };   // S-DWC3 (src/dev/dwc3.mjs)
     // PER_ROTATE natively (a body with acc_native; src/lab/acc.mjs H-ROTINIT). auto, the
     // default since 2026-11-23, is on for those bodies and off for the others; off keeps the orientation at 0
     // (A-ACC-2's range)
@@ -2420,6 +2423,7 @@ export class PlaySession extends N.NavSession {
     if (chain.slices) this.camapp.expose();            // S-EXPOSE: the plan on the screen the start reached
     this.end('S-CAMAPP start', 'camapp', [], [], { camapp: this.camapp.status(), ...(chain.slices ? { chain_rest: chain } : {}) });
     this.start_key_bring_up();
+    if (o.usb_host) this.usb_dev_bring_up();           // H-USBSTART, USTART5's 5_m and 5_n
     this.mec = new MecCount(this);                     // H-MECCOUNT: the mechanism driver's count read (mec.mjs)
     this.mec.bring_up();
     for (const id of this.held) this.key(id, 'up');    // released once the start is done (opts.held)
@@ -3964,10 +3968,19 @@ export class PlaySession extends N.NavSession {
       return prev(h, r);
     };
   }
+  // H-USBSTART (src/lab/usbdev.mjs): the USB device side's tasks, after the application's start as USTART5 starts them
+  usb_dev_bring_up() {
+    const why = usbHostRefusal();
+    if (why !== null) throw new ValueError(`usb_host: ${why}`);
+    const usb = new UsbDevice(this, { names: takeQueueNames(), pd: pcPdQueue() });
+    usb.bring_up();
+    this.usb_dev = usb;
+  }
   // What the host's end of the cable shows ({cable, host: 'on', choice, end}; null without S-USBHOST): the PC
   // application's row (null before one is chosen) and, in words, where the camera waits. After a row's OK the firmware
-  // starts the connection (startPc) and stays at "One Moment": its other end, PC_USB's tasks and the DWC3 device
-  // behind them, is not modelled (docs/hle-gaps/4.10.md 4.10.6)
+  // starts the connection (startPc), its USB tasks start the controller (S-DWC3) and the GUI stays at "One Moment":
+  // no host resets the bus, and after three waits of 5 s the firmware asks for a reboot, which the lab refuses
+  // (docs/hle-gaps/4.10.md 4.10.8)
   usb_host_doc() {
     if (!this.opts.usb_host) return null;
     const lab = this.lab, gui = lab.state_names.get(lab.state()), cable = this.usb_cable_in() ? 'in' : 'out', h = this.usb_host;
@@ -3978,7 +3991,7 @@ export class PlaySession extends N.NavSession {
       if (gui === USB_MENU_STATE) end = `the select screen; ${off}`;
       else if (mode) {
         choice = USB_PC_MODES.get(mode) ?? `mode ${mode}`;
-        end = `${mode === USB_MODE_EXIT ? 'the firmware waits for the cable to be removed' : 'the connection stops here: PC_USB and the USB device controller (DWC3) are not modelled'}; ${off}`;
+        end = `${mode === USB_MODE_EXIT ? 'the firmware waits for the cable to be removed' : `the connection stops here: ${this.usb_dev.dev.running ? 'the USB device controller runs (S-DWC3) and the firmware waits for a host\'s reset, which the lab does not have; after three waits of 5 s it asks for a reboot, where the session stops' : 'the USB device controller (S-DWC3) is not started'}`}; ${off}`;
       }
     }
     return { cable, host: 'on', choice, end };

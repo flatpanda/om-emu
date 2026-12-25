@@ -119,7 +119,8 @@ export class SioBus {
     lab.hook(this.f.tx_start, (h, r) => this._tx_start(h, r), 'S-SIOIIC transfer start');
     lab.lt.idle_steps.push(() => this.idle_step());
   }
-  // a device added to a bus that runs (S-ISMCU beside H-IOEXPTASK's chip): its channel's index from the map
+  // a device added to a bus that runs (S-ISMCU beside H-IOEXPTASK's chip; the USB start's part, src/lab/usbdev.mjs):
+  // its channel's index from the map
   attach(channel, device) {
     if (this.devices.has(channel)) throw new SioError(`S-SIOIIC: two devices on channel ${channel}`);
     this.devices.set(channel, device);

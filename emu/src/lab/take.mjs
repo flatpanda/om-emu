@@ -2560,6 +2560,8 @@ function system_word(image) {
   if (b[0] !== 0xFC || b[1] !== 0xAC || b[6] !== 0x10) throw new TakeError(`S-FCSREQ: ${h8(FCS_AF.system + FCS_AF.system_load)} is not the AF library's movhu (W),d0; extb d0`);
   return (b[2] | b[3] << 8 | b[4] << 16 | b[5] << 24) >>> 0;
 }
+// the queue-name run's address on this body (src/fw/facts.mjs queueIds)
+export const takeQueueNames = () => TAKE_E143.names;
 let bound = false;
 function ca53_queue(lab) {
   const o = CA53_PWR.post_site + CA53_PWR.load_at - 0x50000000, b = lab.image.subarray(o, o + 6);

@@ -251,6 +251,7 @@ import { usbModeUnits } from '../test/test_usbselect.mjs';
 import { sceneTokenUnits } from '../test/test_scenetokens.mjs';
 import { touchPixelUnits } from '../test/test_touchpixel.mjs';
 import { playFileUnits } from '../test/test_playfile.mjs';
+import { usbDevUnits } from '../test/test_usbdev.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
 import { coreInspectUnits } from '../test/test_coreinspect.mjs';
@@ -453,6 +454,7 @@ report('the native cores in the debug API: the core op, probes that name a core 
 report('the USB mode\'s choice read by its form, --usb host\'s refusal (test_usbselect.mjs)', await usbModeUnits());
 report('budgeted continues: a pause in a loop that visits at every pass, slices as one continue (src/machine.mjs)', budgetUnits());
 report('stopping watchpoints that another core hits: the stop, the core named, the run after it (src/core/cores.mjs)', coreWatchUnits());
+report('the USB device controller\'s model on the start\'s register order, the USB tasks\' start rows (test_usbdev.mjs)', await usbDevUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
 report('interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits());
 if (runFacts) {

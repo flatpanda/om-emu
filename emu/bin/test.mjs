@@ -1949,6 +1949,26 @@ if (take("USB select, --usb host (E143, E146, E147)")) {
     if (r.status !== 0) { console.log(r.stdout ?? '', r.stderr ?? ''); bad += 1; }
   }
 }
+// the USB device side behind --usb host: the controller's model without firmware, the USB tasks' start, Storage's
+// connection up to the wait for a host, the unplug, and the reboot request with no host refused by name; control: --usb
+// cable starts none of it (docs/hle-gaps/4.10.md 4.10.8)
+if (take("USB device start (E143, E146, E147)")) {
+  const { usbDevUnits, usbStartSession, usbNoHostSession, usbCableSession } = await import('../test/test_usbdev.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_usbdev.mjs', import.meta.url).pathname, 'start', 'nohost'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r];
+  }));
+  for (const run of [usbDevUnits, usbStartSession, usbNoHostSession, usbCableSession]) {
+    const r = await run();
+    console.log(`USB device start (E143) ${run.name}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
+  for (const [m, r] of await othersRun) {
+    console.log(`USB device start (${m}): ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { console.log(r.stdout ?? '', r.stderr ?? ''); bad += 1; }
+  }
+}
 // the USB select screen with the factory's shipping info DPS taken as 1 (A-SHIPDPS): drawn after a plug; the unplug's
 // power-off with the lever off; Exit and the lever-on refusal
 if (take("USB select screen (E143)")) {

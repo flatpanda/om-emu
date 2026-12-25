@@ -961,7 +961,7 @@ if (take("the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC befo
 }
 // the AF's result at a half press through the AF library's own report entry and end (test_afnative.mjs, S-FCSREQ,
 // docs/hle-gaps/4.4.md 4.4.19): in focus and not, TAKE_FOCUS's own event, relays and AF state, the lens's reported
-// distance; the mutants fcs-reply-first, fcs-untold and no-fcsresult; E146 and E147 each in a process of its own
+// distance, the AF frame the library draws itself (S-AFOSD off); the mutants afosd-native, fcs-reply-first, fcs-untold and no-fcsresult; E146 and E147 each in a process of its own
 if (take("the AF's result through the AF library")) {
   const { afNativeSession } = await import('../test/test_afnative.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_afnative.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);

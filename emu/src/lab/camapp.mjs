@@ -1530,7 +1530,7 @@ export const CAMAPP_STAND_INS = {
   "H-DFTASK": "(the clamp-form bodies whose frame plane has an AF upload: E144, E139, E134, E137, E142, E140, E133, E125, E130) DISP_FRAME, there a task of CPU 0's own table (E144 0x31, entry 0x50ca0879), started at the camera application's start as the boot starts it: its module init and OlyTaSt of its id word, both read at the boot's own call sites (E144 0x5019007b, 0x50190082). It then runs natively in the kernel, woken by each S-AFOSD upload. It draws nothing yet: its draw asks the TAKE module's through permit (E144 0x50172776) and the display's through-image state (0x506060ef), and the frame plane's enable (0x50187a8a) asks the live view's plane, IMG1, to be on; the lab has no live view on these bodies' VSC, and on E142, E140, E133 and E130 its lens state also says no lens (docs/model-survey.md finding 166)",
   "S-RECVIEW": "(with S-SCENE's live view) from START_RECVIEW to END_RECVIEW (S-RELSEQ's; on S-TAKEPIC's native route, E143, E146 and E147, from the sequence's own REQUEST_DISPLAY_RECVIEW, CBS id 294, to its own END_RECVIEW, docs/hle-gaps/4.1.md 4.1.19) the live-view plane holds the frame S-SCENE rendered at the capture (S2 down; on S-TAKEPIC's native route the capture's start; the exposure in use) instead of the live scene. On S-TAKEPIC's native route the rec view has a plane of its own over that one, IMG2 (docs/hle-gaps/4.1.md 4.1.53): the application fills its buffer and asks REC for the image in it (REC_EXEC_MAIN command 19 of Mode 0x2001, or 0x2002 for a multiple exposure's first frame), and the lab, which does not run REC_VIEW, puts the picture as it was recorded there, reduced to the size and at the place the request gives, before S-MODACK's reply (black for a picture taken without the live view); an ART bracket's images (Mode 0x2006) and an HDR merge's (in its own request, command 16) are not drawn, and the view stays as the application filled it, black; the camera develops that image from the sensor's data (D: the request and its destination; I: that it is the picture at that size, which the lab takes from its own drawn picture)",
   "S-TAKEFRAME": "the frame display mode the TAKE module sets for the live view (0x5039f583 -> 0x500256d9): 4, the AF frames and the indicator (the mask TAKE requests in S-AF is I); on E143, where MDET_DL runs natively, with 1 added (TAKE's request 1, the subject frames DISP_FRAME draws from MDET's frame table) while S-TAKEMDET has subject detection started and the live scene is shown, and taken away otherwise (I: TAKE's live-view request sets that bit unless one of its conditions clears it, which are not read in a running camera, docs/om1-subject-spec.md 5.1 and U10). On the clamp form of the frame plane (the E144 family, fact frame_plane) 3, the one number its AF upload acts in and its own TAKE module asks for (E144 0x5028a982, D); E143's 4 is no number that set keeps (stored as 0, docs/model-survey.md finding 165)",
-  "S-AFOSD": "the AF module's OSD upload (upload_af_info 0x508c8554 -> 0x500257ce) at S-RELSEQ's END_FOCUS (on S-AFRESULT's native route, at its AF result, by the same in-focus decision): in focus, indicator 1 and one frame at the AF target (centre 400, 300, 60 x 60 in DISP_FRAME's coordinates, I); not in focus, indicator 9 and no frame (I); at the S1 release, none; where S1 runs no AF (E143: MF or the half-press AF off, S-RELSEQ) no upload at all (I). A build whose frame plane has no AF upload (E145, the TG-7: modes 1 and 2 only, src/fw/facts.mjs framePlane) is given none: no code of its image stores the plane's mode-3 frames (X, a byte scan), so the camera's AF draws none there either (I)",
+  "S-AFOSD": "the AF module's OSD upload (upload_af_info 0x508c8554 -> 0x500257ce) at S-RELSEQ's END_FOCUS (on S-AFRESULT's native route, at its AF result, by the same in-focus decision): in focus, indicator 1 and one frame at the AF target (centre 400, 300, 60 x 60 in DISP_FRAME's coordinates, I); not in focus, indicator 9 and no frame (I); at the S1 release, none; where S1 runs no AF (E143: MF or the half-press AF off, S-RELSEQ) no upload at all (I). A build whose frame plane has no AF upload (E145, the TG-7: modes 1 and 2 only, src/fw/facts.mjs framePlane) is given none: no code of its image stores the plane's mode-3 frames (X, a byte scan), so the camera's AF draws none there either (I). Not with --take native (E143, E146, E147): there the AF library has the result from S-FCSREQ and uploads its own frame and indicator, takes the frame away after 500 ms and the indicator at the S1 release (docs/hle-gaps/4.4.md 4.4.19)",
   "S-AFLOCK": "(E143, E146 and E147, while UI_OUT runs: H-UIOUTSTART; the addresses E143's, the others the port's) the AF lock as the shooting sequence, the take capability and the AF module would hold it, fed from S-RELSEQ's focus callbacks: S1 down sets the still sequence's READY bit (2) of the shared take status's word 0 and END_FOCUS(OK) its READY_FINISH bit (4), both through the status's own setter 0x50ab61ee (which bit is which state: D, the sequence parts' READY and READY_FINISH entries call the setters of 2 and 4), and the take information's isFocus (0x62af6e28) as CapTre_TakeReady::notifyAFOK stores it; while the lock holds the AF module's state getter 0x509b06f6 answers indicator 1, S-AFOSD's in-focus code (natively it answers 0: the module is not initialised in the lab); S1 up clears the two bits through the status's clear 0x50ab52ad and isFocus. The application's getCondition then sees the lock, and its changedFocus plays the AF beep natively through playAfSound, the sound control's playTarget and api_sound to UI_OUT's sound request (X: sound 0, volume 60, the settings id 18 the Setup item 1037 sets too; with the audio hardware it sounds, S-SOUNDRES's lab-made beep). The GUI plays it once per lock until its own afSound flag is cleared again: S-AFLOCK posts the AF lock's callback CBS_AF_LOCK (155) through S-RELSEQ's post, 1 after END_FOCUS(OK) and 0 at S1 up, and the application turns 0 into GUI event 0x0300002d, whose handlers clear the flag (D), so each half press in focus beeps once (X); that the camera's sequence posts it so is I (the shooting reactive's AF lock case posts CBS_AF_LOCK with 1 or 0, D; when the AF module raises it is not traced). Where S1 runs no AF (MF or the half-press AF off, S-RELSEQ) S1 down sets READY's and READY_FINISH's bits at once and nothing else: no isFocus, the getter native, no CBS_AF_LOCK, so no beep (X: control camapp 3's own sequence with TAKE native reaches READY_FINISH in S1's step in MF, the word 0x00100007, isFocus 0; docs/hle-gaps/4.3.md 4.3.8). Not installed under control camapp 2 (the HLS components run there)",
   "H-DEFERHOLD": "(control camapp 1) an event the application's state table defers by posting it to itself again (E143's 0x5108b904, called after each pass of its main loop with the pass's next event) is held after 100 passes in a row with nothing between, and given back after the next pass that took another message, so that lab time and S-RELSEQ's callbacks, which wait for every task to rest, go on; on the camera the modules' notifications arrive while the application spins (I). Without it the first S2 of the TG-7 (E145) ran to the settle's limit; docs/model-survey.md findings 22, 179",
   "S-SNDLEVEL": "(control camapp 1) the sound component's end of a microphone level readout: after the step in which the application sent the component's level request (E143's TRA 671; src/fw/facts.mjs soundLevel) the component's own notification (E143 0x50b8398e: category 96, CBS_END_SOUND_LEVEL) is called natively, with which the menu's Recording Volume page draws and takes keys. The component does not run there, and the page deferred every key without it. On E143 with the components native it comes 73 to 104 ms after the request (X). The level bars show the sound driver's rest value: no sound is measured; docs/model-survey.md finding 179",
@@ -1696,6 +1696,7 @@ export class CamApp {
     // S-AFRESULT (with S-TAKEPIC, E143): TAKE_FOCUS's AF result events published so far, and the result of the one
     // in the current key step ({ok}; null: none), on which S-RELSEQ leaves S1 to the native sequence
     this.afresult_events = 0;
+    this.osd_native = false;                       // the firmware uploads this half press's AF frame itself (af_native)
     this.af_results = 0;                           // the AF's results in all, S-AFRESULT's and the native route's (af_native)
     this.afresult_step = null;
     // S-AFRESULT's AF state (AF_STATE_GET's comment, with UI_OUT running): installed; whether an in-focus result
@@ -2328,7 +2329,11 @@ export class CamApp {
     const want = FRAME_MODE_AF | (on ? FRAME_MODE_SUBJECT : 0);
     if (want !== this.take_mode) this.frame_mode(want);
   }
-  // S-AFOSD: the AF module's OSD upload of the indicator and frames (cx, cy, w, h each). A build whose frame plane has
+  // S-AFOSD: the AF module's OSD upload of the indicator and frames (cx, cy, w, h each). Not on the native TAKE route:
+  // there the AF library has the result (S-FCSREQ), and its upload_af_info 0x508c8554 makes the upload itself (D; X on
+  // E143, E146 and E147): at the result indicator 1 and the frames of the area that is in focus, or 9 and none, again
+  // every 100 ms while S1 is held (a cyclic timer), no frame from 500 ms after the result (a one-shot timer; the
+  // settings' AF frame display at 1, ON), and 0 at S1 up. The mutant afosd-native: S-AFOSD's upload there as well (test/test_afnative.mjs's control). A build whose frame plane has
   // no AF upload (fact frame_plane, its mode-3 upload null: E145, src/fw/facts.mjs framePlane), or that has no frame
   // plane of this form (frame_plane null), is given none
   af_upload(indicator, frames) {
@@ -2716,10 +2721,11 @@ export class CamApp {
     this.s.settle('S-AFRESULT event');
   }
   // The AF's result on the native TAKE route (take.mjs S-FCSREQ, FCS_AF; docs/hle-gaps/4.4.md 4.4.19): the AF library and
-  // TAKE_FOCUS publish it themselves; here only that the key's step had one, for key()'s S-AFOSD
+  // TAKE_FOCUS publish it themselves, and the library's AF OSD module draws from it (S-AFOSD's comment); here only that
+  // the key's step had one, for key()
   af_native(ok) {
     this.af_results += 1;
-    if (this.native_cbs_step.has(CBS.START_FOCUS)) this.afresult_step = { ok };
+    if (this.native_cbs_step.has(CBS.START_FOCUS)) this.afresult_step = { ok, osd: this.s.opts.mutant !== 'afosd-native' };
     this.log.push(['afresult', `the AF's result from S-FCSREQ (${ok ? 'in focus' : 'not in focus'}): published natively`]);
   }
   // S-MODPOST: a post to one of S-MODACK's queues that does not come through the API sender (MODPOST_E143's comment;
@@ -4806,7 +4812,8 @@ export class CamApp {
       this.af_lock('ready');                                                         // S-AFLOCK (not under camapp 3)
       if (afr.ok) this.af_lock('focus');
       this.log.push(['cbs', 'S1 on S-AFRESULT\'s native route: no S-RELSEQ focus callbacks (the sequence posts its own)']);
-      if (afr.ok) this.af_upload(INDICATOR_FOCUS, [AF_FRAME]); else this.af_upload(INDICATOR_NO_FOCUS, []);   // S-AFOSD
+      this.osd_native = afr.osd === true;                                            // the firmware's own frame, to S1 up
+      if (!this.osd_native) { if (afr.ok) this.af_upload(INDICATOR_FOCUS, [AF_FRAME]); else this.af_upload(INDICATOR_NO_FOCUS, []); }   // S-AFOSD
     } else if (downs.includes('s1') && this.relseq_retired()) {
       // S-TAKEPIC's native route with no AF result in the key's step (docs/hle-gaps/4.1.md 4.1.21): the sequence asked
       // no AF (its focus-mode test, no START_FOCUS) or made no take request (its S1 guard refused, or its through
@@ -4828,8 +4835,8 @@ export class CamApp {
       if (ok && this.af_stage === 'focus') this.af_lock_post(1);                      // S-AFLOCK: the AF lock's callback
       if (ok) this.af_upload(INDICATOR_FOCUS, [AF_FRAME]); else this.af_upload(INDICATOR_NO_FOCUS, []);   // S-AFOSD
     }
-    if (ups.includes('s1') && this.s1_af !== false) this.af_upload(0, []);            // none after an S1 with no AF
-    if (s1_up) this.s1_af = null;
+    if (ups.includes('s1') && this.s1_af !== false && !this.osd_native) this.af_upload(0, []);   // none after an S1 with no AF
+    if (s1_up) { this.s1_af = null; this.osd_native = false; }
     if (downs.includes('s2') && this.takepic_held?.native) {
       // the still states (take.mjs, 4.1.33): TAKE_MAIN took the request; the capture starts at StlTake's request
       this.log.push(['cbs', 'S2 on the native route\'s still states: no S-RELSEQ callbacks; S-TAKEPIC\'s capture starts at StlTake\'s capture request']);

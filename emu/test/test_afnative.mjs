@@ -6,6 +6,11 @@
 //                    callback 0x509af065, which takes the end relay, and only then comes FCS_MOVIE's reply; TAKE_MAIN
 //                    takes its tokens 2 and 3; the callback's block (0xa33d8bf0) and TAKE_FOCUS's AF state (its context's
 //                    +47, on E146 and E147 +46) hold the result; no error log that the live view does not give by itself.
+//                    The AF library's OSD module draws from the result itself (S-AFOSD off this route): the frame plane's
+//                    AF upload gets indicator 1 and one frame about the target at the result, the same every 100 ms,
+//                    no frame from 500 ms on while S1 stays down, indicator 0 at S1 up; without a focus indicator 9
+//                    and no frame; every upload is the firmware's. Its control: the mutant afosd-native, S-AFOSD's
+//                    60 x 60 frame over the firmware's
 //                    The lens then reports the distance it is focused at: the driver's getter 0x502bc49f gives it to 5 mm
 //                    Then S2 with no half press before it: the AF result's wait for the AE (S-TAKEAE) does not run into
 //                    its 1 s limit (no error 0x0e001f05), one picture in focus and none with nothing to focus on
@@ -22,7 +27,7 @@ export async function afNativeSession() {
   const { A, MODEL } = await import('../src/fw/model.mjs');
   const { disasm } = await import('../src/lab/hle.mjs');
   const { touchScene } = await import('../src/lab/scene.mjs');
-  const START = A(0x509AE67B), RESULT = A(0x509AD97D), END = A(0x509AF065), PUBLISH = A(0x50025088), CTX = A(0xA33D9560), BLOCK = A(0xA33D8BF0), DISTANCE = A(0x502BC49F);
+  const START = A(0x509AE67B), RESULT = A(0x509AD97D), END = A(0x509AF065), PUBLISH = A(0x50025088), CTX = A(0xA33D9560), BLOCK = A(0xA33D8BF0), UPLOAD = A(0x500257CE), DISTANCE = A(0x502BC49F);
   // the AF state's place in TAKE_FOCUS's context (D: the callback's own store)
   const STATE_AT = MODEL === 'E143' ? 47 : 46;
   const bad = [];
@@ -39,10 +44,30 @@ export async function afNativeSession() {
     lab.observe(RESULT, () => at('result'), 'test: the AF result callback');
     lab.observe(END, () => at('end'), 'test: the AF end callback');
     lab.observe(PUBLISH, (l, r) => { const e = r.d0 >>> 0, by = disasm(r.mdr >>> 0) - RESULT; if (e === IN_FOCUS || e === NOT_IN_FOCUS) at('event', { event: e, native: by > 0 && by < 0x600 }); }, 'test: the AF event');
+    // the AF uploads to the frame plane: {t ms, indicator, frames: [[cx, cy, w, h]], lab: called by the lab, not the image}
+    let ups = [];
+    lab.observe(UPLOAD, (l, r) => { const n = r.d1 & 0xFFFF, at = disasm(r.mdr >>> 0), f = n ? u16s(r.a0, 4 * n) : []; ups.push({ t: lab.lab_time() / 1e6, indicator: r.d0 & 0xFF, frames: Array.from({ length: n }, (_, k) => f.slice(4 * k, 4 * k + 4)), lab: at < 0x50000000 || at - 0x50000000 >= lab.image.length }); }, 'test: the AF frame upload');
+    // S1 held for 900 ms from before the press, then up; what the uploads were
+    const osd = (focus) => {
+      const held = ups, n = held.length;
+      step('s1:up'); step('wait:100');
+      // (the 100 ms timer may still give one of the held state's in the release's step)
+      const z = held.findIndex((u, k) => k >= n && u.indicator === 0), up = z < 0 ? held.length : z;
+      const t0 = held[0]?.t ?? 0, on = held.slice(0, up).filter((u) => u.frames.length), off = held.slice(0, up).filter((u) => !u.frames.length), after = held.slice(up);
+      const [cx, cy, w, h] = on[0]?.frames[0] ?? [];
+      const got = {
+        firmware: held.length > 0 && held.every((u) => !u.lab),
+        indicator: held.slice(0, up).every((u) => u.indicator === (focus ? 1 : 9)) && after.length > 0 && after.every((u) => u.indicator === 0 && !u.frames.length),
+        frame: focus ? on.length >= 5 && on.every((u) => u.frames.length === 1 && u.frames[0].join() === on[0].frames[0].join()) && Math.abs(cx - 400) < 10 && Math.abs(cy - 300) < 10 && w < 60 && h < 60 : !on.length && off.length >= 5,
+        removal: !focus || (on.at(-1).t - t0 <= 502 && off.length >= 3 && Math.abs(off[0].t - t0 - 501) < 3 && off.every((u) => u.t > on.at(-1).t)),
+      };
+      return { got, text: JSON.stringify(held.map((u) => [Math.round(u.t - t0), u.indicator, u.frames, u.lab ? 'lab' : 'firmware'])) };
+    };
     // one half press; {check: holds} and what was seen
     const press = (code, block, state) => {
       const replies = take.fcs_req_answers, from = take.requests.length, results = take.fcs_results.length, errors = lab.kernel.errors.length, known = new Set([SECOND_PRESS, ...lab.kernel.errors.map(([c]) => c >>> 0)]);
       seen = [];
+      ups = [];
       step('s1:down');
       const rq = take.requests.slice(from), ctx = lab.sim.u32(CTX) >>> 0, rec = take.fcs_results.slice(results);
       const tokens = rq.filter((q) => q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'mailbox' && [2, 3].includes(q.token)).map((q) => q.token);
@@ -74,7 +99,10 @@ export async function afNativeSession() {
         for (let k = 0; k < 10 && Math.abs(mm - lens) > 2.5; k++) { step('wait:10'); mm = read(); }
         ok(Math.abs(mm - lens) <= 2.5 && Math.abs(lens - SUBJECT_M * 1000) < 30, `${name}: the lens driver's distance ${mm} mm, the lens at ${lens.toFixed(1)} mm`);
       }
-      step('s1:up'); step('wait:500');
+      for (let k = 0; k < 8; k++) step('wait:100');
+      const d = osd(want === FOCUS), drew = Object.keys(d.got).filter((k) => !d.got[k]);
+      ok(!drew.length, `${name}: the AF frame's ${drew.join(', ')}: ${d.text}`);
+      step('wait:400');
     }
     for (const [name, m, want] of [['in focus', SUBJECT_M, 1], ['nothing to focus on', NEAR_M, 0]]) {
       subject(m);
@@ -85,8 +113,13 @@ export async function afNativeSession() {
     }
     subject(SUBJECT_M);
     const used = s.player.stand_ins_in_use();
-    ok(used.includes('S-FCSREQ') && !used.includes('S-AFRESULT') && !used.includes('S-FCSRESULT'), `S-FCSREQ alone gives the AF's result: ${used.filter((x) => /AF|FCS/.test(x)).join(' ')}`);
+    ok(used.includes('S-FCSREQ') && !used.includes('S-AFOSD') && !used.includes('S-AFRESULT') && !used.includes('S-FCSRESULT'), `S-FCSREQ alone gives the AF's result: ${used.filter((x) => /AF|FCS/.test(x)).join(' ')}`);
     // the controls: the checks that must fail (no-fcsresult last: TAKE_MAIN is left waiting)
+    p.opts.mutant = 'afosd-native';
+    press(...FOCUS); step('wait:800');
+    const over = osd(true);
+    ok(!over.got.firmware && !over.got.frame, `the mutant afosd-native passes: ${over.text}`);
+    step('wait:400');
     for (const [mutant, must] of [['fcs-reply-first', ['reply']], ['fcs-untold', ['order', 'event']], ['no-fcsresult', ['order', 'event', 'relays']]]) {
       p.opts.mutant = mutant;
       const o = press(...FOCUS), missed = must.filter((k) => o.got[k]);

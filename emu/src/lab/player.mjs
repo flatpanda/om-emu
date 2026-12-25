@@ -1917,9 +1917,10 @@ export class Player {
   // reached (none: no session was open, or a log from before 2026-12-24, whose controls run right after the entry before).
   // A log holds only inputs the session took, so one that is refused here is where the replay leaves it: said (env.note).
   // A touch off the panel, in a page's log from before 2026-12-24 on a body whose monitor is smaller than 900 x 600, is
-  // held to the edge, where the lab put it then (play.mjs touch), and that is said too.
+  // held to the edge, where the lab put it then (play.mjs touch), and that is said too (E129 and E132, whose panel's size
+  // is not known, have no touch).
   run_replay(entries) {
-    const say = (text) => this.env.note?.(`--replay: ${text}`), [pw, ph] = MODEL_INFO.panels.tft;
+    const say = (text) => this.env.note?.(`--replay: ${text}`), [pw, ph] = MODEL_INFO.panels.tft ?? [Infinity, Infinity];
     let edge = 0;
     const onPanel = (inp, e) => {
       if (inp.type !== 'touch' || !isNum(inp.x) || !isNum(inp.y)) return inp;

@@ -116,7 +116,9 @@ const POWER_OFF_MS = 10000;
 // of SHUTDOWN_SLICE_MS. A step settles the firmware at one lab time, and the application's power-off can wait on a
 // device first: at the dial's Movie the movie standby's TRA 692 asks UI_OUT to close the audio input (op 5), whose
 // AUD_EXEC 0x84 ends at the port's next RX slot interrupt, up to 4 ms on (docs/hle-gaps/4.1.md 4.1.32, D). The limit
-// is the lab's bound (I), far above that wait
+// is the lab's bound (I), far above that wait. With a Bluetooth start under way (camapp.mjs S-WIFIMNGR: the pairing page,
+// the failed start's answer 5 s on) the application's shutDown comes after that answer only (X, E143, E146 and E147), so
+// the limit counts from the last answer due
 const SHUTDOWN_WAIT_MS = 1000, SHUTDOWN_SLICE_MS = 1;
 // the sub-CPU's steps per poll of pin 102 (H-SCPUPOLL), and the polls before the lab gives up on the pin
 const POLL_STEPS = 64, POLL_LIMIT = 1000;
@@ -466,11 +468,18 @@ export class PowerOff {
       // step it was armed for or in lab time run on after it, as an idle slice runs it (SHUTDOWN_WAIT_MS: the
       // application's power-off waiting on a device first); the power-off may reach its last write in that time
       if (count('shutDown') === 0 && this.s.opts?.mutant !== 'no-shutdown-wait') {   // (the mutant: the step alone)
-        const t1 = lab.lab_time(), wait_end = t1 + SHUTDOWN_WAIT_MS * 1e6;
-        lab.step_storm = STORM + Math.ceil(SHUTDOWN_WAIT_MS * WAIT_STORM_PER_MS);
+        const t1 = lab.lab_time();
+        let wait_end = 0;
+        const until = (t) => {
+          if (t <= wait_end) return;
+          wait_end = t;
+          lab.step_storm = STORM + Math.ceil(((t - t1) / 1e6) * WAIT_STORM_PER_MS);
+        };
+        until(t1 + SHUTDOWN_WAIT_MS * 1e6);
         this.running = true;
         try {
           while (count('shutDown') === 0 && lab.lab_time() < wait_end) {
+            for (const x of this.s.camapp?.wifi_due ?? []) until(x.due + SHUTDOWN_WAIT_MS * 1e6);
             lab.lt.elapse_until(Math.min(wait_end, lab.lab_time() + SHUTDOWN_SLICE_MS * 1e6), () => lab.lab_time(), (t) => lab.run_to_event(t), STEP_HOOKS * 4 + SHUTDOWN_SLICE_MS * WAIT_HOOKS_PER_MS);
             if (this.s.camapp?.started) this.s.camapp.tick();   // the stand-ins' replies after each slice, as after an idle slice
           }
@@ -480,7 +489,7 @@ export class PowerOff {
         } finally { this.running = false; }
         this.waited_ns = lab.lab_time() - t1;
       }
-      if (count('shutDown') !== 1 || count('startShutDown') > 1) throw new PowerError(`H-POWER: the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the step it was armed for (the lever's off with no USB cable, or an unplug with the lever off) and the ${SHUTDOWN_WAIT_MS} ms of lab time after it (${JSON.stringify(this.calls)}), not once each`);
+      if (count('shutDown') !== 1 || count('startShutDown') > 1) throw new PowerError(`H-POWER: the application called shutDown ${count('shutDown')} and startShutDown ${count('startShutDown')} times in the step it was armed for (the lever's off with no USB cable, or an unplug with the lever off) and the ${Math.round(this.waited_ns / 1e6)} ms of lab time after it (${JSON.stringify(this.calls)}), not once each`);
     } else {
       obj = lab.call(at.object, null, null, null, 200000).a0 >>> 0;
       fn = disasm(lab.sim.u32(lab.sim.u32(obj) + 4 * sd.slot));

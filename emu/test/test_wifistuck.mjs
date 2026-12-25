@@ -8,6 +8,8 @@
 //   pairSession  Start Pairing shows its page; the start's failure ends it and the shooting screen comes back; a second
 //                pairing does the same; MENU opens the menu
 //   setupSession the setup's last OK shows its page, and the failure ends it the same way
+//   offSession   the power lever's off while the page is up: the application's shutDown comes after the failed start's
+//                answer, 5 s on, and the power-off runs to its end
 //   control      with the mutant no-wifimngr (the ready byte left alone) the GUI stays in ID_ST_BLACK_SCREEN after both
 //                rows' last OK, and MENU does nothing
 //   node emu/test/test_wifistuck.mjs   (OM_EMU_MODEL=E146 or E147 for those; exit 1 on a failure)
@@ -57,7 +59,7 @@ async function open(name, mutant = null) {
     const seen = steps.slice(n);
     return { rec, texts: seen.flatMap((x) => x.texts ?? []), wifi: seen.flatMap((x) => x.camapp ?? []).filter(([k]) => k === 'wifi').map(([, d]) => d) };
   };
-  return { s, run };
+  return { s, run, steps };
 }
 // the log of one failed start: the start, its answer after 5 s, the application's stop and its answer
 const FAILED = [/^WIFI_MNGR command 2 \(Bluetooth start\): result -102 in 5000 ms$/, /^Bluetooth off, result -102 \(command 2\)/, /^WIFI_MNGR command 3 \(Bluetooth stop\): result 0 in 0 ms$/, /^Bluetooth off, result 0 \(command 3\)/];
@@ -92,9 +94,19 @@ async function rowSession(name, tokens, page, again) {
 export const pairSession = () => rowSession('Start Pairing', PAIR, ['Pairing in progress.'], true);
 export const setupSession = () => rowSession('Device Connection', SETUP, ['Initiating...'], false);
 
+export async function offSession() {
+  const { MODEL, ok, r } = await tester(), S = await open(`${MODEL}-off`);
+  try {
+    const x = S.run(...PAIR, 'wait:1000'), off = S.run('power:off'), ns = S.steps.at(-1).power_off?.shutdown_wait_ns;
+    ok(x.rec.ok && x.wifi.length === 2 && off.rec.ok && S.s.player.session === null && ns > 2e9 && ns < 5e9,
+      `Start Pairing, the lever's off in its 5 s: off after the start's answer (${short(x.rec)}; ${short(off.rec)}; shutDown ${ns / 1e6} ms on; ${JSON.stringify(x.wifi)})`);
+  } finally { S.s.close(); }
+  return r;
+}
+
 export async function wifiStuck() {
   const out = { checks: 0, bad: [] };
-  for (const f of [wifiUnits, pairSession, setupSession]) { const r = await f(); out.checks += r.checks; out.bad.push(...r.bad); }
+  for (const f of [wifiUnits, pairSession, setupSession, offSession]) { const r = await f(); out.checks += r.checks; out.bad.push(...r.bad); }
   return out;
 }
 

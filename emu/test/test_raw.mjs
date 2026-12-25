@@ -22,10 +22,15 @@
 //   rawPlay     (the same bodies, control camapp 3) a RAW picture, then PLAY: the play module's one decode takes the
 //               .ORF's preview, the bytes the maker note names, and the GUI shows the picture (ID_ST_DISP_SIMPLE).
 //               Control: the file's bytes from its start are not what it decodes
-//   node emu/test/test_raw.mjs [--units] [--form] [--session] [--play]
+//   rawEdit     (the same bodies, control camapp 3) a RAW picture in one session, its RAW edit in a second one on the
+//               same card: PLAY, OK, OK, OK. The codec's init runs before its first run (H-CICINIT), the decoder expands
+//               the file's strip into the shot's Bayer buffer, where S-RAWFRAME's frame then is, and the module's
+//               request to REC for the developed picture stops the session by name. Control: the buffer did not hold
+//               the frame before
+//   node emu/test/test_raw.mjs [--units] [--form] [--session] [--play] [--edit]
 import { createMachine } from '../src/machine.mjs';
 import { RUN_NS } from '../src/dev/cic.mjs';
-import { PARAMS, decode, encode, packRow } from '../src/dev/ciccodec.mjs';
+import { PARAMS, decode, encode, packRow, unpackRow } from '../src/dev/ciccodec.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
@@ -106,11 +111,13 @@ const FORMS = {
   E146: [0x5052015B, { prev: 42, thumb: 43, record: 180, base: 7444, size: 68, len: 48, ...REST }],
   E147: [0x5052F24A, { prev: 42, thumb: 43, record: 180, base: 7444, size: 68, len: 48, ...REST }],
 };
+// the codec driver's run of a caller's record (D), which cicRun reads behind the init
+const CIC_RUN = { E143: 0x5101713B, E146: 0x51020EFA, E147: 0x5102AEFF };
 export async function orfForm() {
   const t = tester(), { ok } = t;
   const { loadImage } = await import('../checks/lib/env.mjs');
   const { A, fact } = await import('../src/fw/model.mjs');
-  const { orfResult, jpegResultTail } = await import('../src/lab/rec.mjs');
+  const { orfResult, jpegResultTail, cicRun } = await import('../src/lab/rec.mjs');
   const { REC_IMAGE_E143 } = await import('../src/fw/facts-const.mjs');
   const img = loadImage(), [at, want] = FORMS[MODEL], got = orfResult(img, at), T = jpegResultTail(img, fact('rec_image', REC_IMAGE_E143).encode.result);
   ok(A(FORMS.E143[0]) === at && JSON.stringify(got) === JSON.stringify(want), `${MODEL}: rec_ImgPro_Orf_Result ${at.toString(16)} (the port's ${A(FORMS.E143[0])?.toString(16)}) reads ${JSON.stringify(got)}`);
@@ -121,6 +128,9 @@ export async function orfForm() {
   const two = img.slice(); two.set(add, q);                                            // a second add B,a2 (over add 511,d0)
   const r0 = orfResult(none, at), r2 = orfResult(two, at);
   ok(p > 0 && q > p && /0 adds/.test(r0.skip) && /2 adds/.test(r2.skip), `(control) no add to a2: ${JSON.stringify(r0)}; two: ${JSON.stringify(r2)}`);
+  const init = A(0x51017051), run = cicRun(img, init), cut = img.slice();
+  cut[CIC_RUN[MODEL] - 0x50000000] = 0;
+  ok(run === CIC_RUN[MODEL] && /^0 runs/.test(cicRun(cut, init).skip), `${MODEL}: the codec's run of a record ${run.toString(16)}; (control) with its first byte changed ${JSON.stringify(cicRun(cut, init))}`);
   return t;
 }
 
@@ -234,8 +244,50 @@ export async function rawPlay() {
   return t;
 }
 
+export async function rawEdit() {
+  const t = tester(), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const { geometry, pattern } = await import('../src/lab/rawframe.mjs');
+  const card = new SdCard(), W = 5220, H = 3912;
+  let pl = null, s = null;
+  const open = () => {
+    pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3' },
+      { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
+    pl.open_session(); s = pl.session;
+  };
+  const idle = (ms) => { const lab = s.lab, to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const key = (k, d) => { s.key(k, d); s.camapp.pump(); }, press = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(900); };
+  try {
+    open(); idle(2000);
+    s.set_group(10, [4, 1]); idle(300);
+    key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2000);
+    const n = s.lab.sim.m.devices.cic.log.at(-1)?.length;
+    pl.close_session();
+    open(); idle(2000);
+    const sim = s.lab.sim, cic = sim.m.devices.cic, G = geometry(sim), frame = pattern(G), pitch = G.stride / 10 * 16;
+    // the coded pixels of a packed frame: the buffer's at the shot's Bayer address, the pattern's
+    const pixels = (row) => { const px = new Uint16Array(W * H); for (let y = 0; y < H; y++) unpackRow(row(y), 0, px, y * W, W); return px; };
+    const buffer = (at) => pixels((y) => { const b = new Uint8Array(W / 10 * 16); sim.m.devices.bus.read(at + y * pitch, b); return b; });
+    const want = pixels((y) => frame.subarray(y * pitch)), eq = (x) => x.every((v, i) => v === want[i]), used = () => pl.stand_ins_in_use().filter((x) => /CIC/.test(x)).join();
+    const RAW = 0xb8000000;                                                  // MM's first Bayer block (4.3.14), the shot's
+    press('play'); press('ok'); press('ok');
+    ok(cic.runs === 0 && used() === '' && !eq(buffer(RAW)), `${MODEL}: (control) before the edit no codec run (${cic.runs}), no codec stand-in (${used()}), and the buffer is not the frame`);
+    let why = '';
+    try { press('ok'); } catch (e) { why = String(e?.message ?? e); }
+    const run = cic.log.at(-1);
+    ok(cic.runs === 1 && run?.op === 'decode' && run.length === n && run.dst === RAW, `${MODEL}: the edit expands the file's strip of ${n} bytes: ${JSON.stringify(run)}`);
+    ok(eq(buffer(RAW)), `${MODEL}: the raw buffer holds the shot's frame`);
+    ok(used() === 'H-CICINIT,S-CIC,A-CIC-1', `${MODEL}: the stand-ins ${used()}`);
+    ok(/S-MODACK: RAW edit, Mode 4099: /.test(why), `${MODEL}: the request to REC stops by name: ${why.slice(0, 300)}`);
+  } catch (e) { ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); } finally { try { pl.close_session(); } catch { /* closed */ } }
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const PARTS = [['--units', 'the RAW codec\'s units', cicUnits], ['--form', 'rec_ImgPro_Orf_Result\'s records', orfForm], ['--session', 'RAW and RAW + JPEG on the card', rawSession], ['--play', 'PLAY of a RAW picture', rawPlay]];
+  const PARTS = [['--units', 'the RAW codec\'s units', cicUnits], ['--form', 'rec_ImgPro_Orf_Result\'s records', orfForm], ['--session', 'RAW and RAW + JPEG on the card', rawSession], ['--play', 'PLAY of a RAW picture', rawPlay], ['--edit', 'the RAW edit of a RAW picture', rawEdit]];
   const all = !PARTS.some(([o]) => process.argv.includes(o)), rs = [];
   for (const [o, n, f] of PARTS) if (all || process.argv.includes(o)) rs.push([n, await f()]);
   for (const [n, r] of rs) { console.log(`${n}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); }

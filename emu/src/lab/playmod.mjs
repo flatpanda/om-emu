@@ -72,6 +72,8 @@ import { A, fact, ON_LAB_MODEL, MODEL } from '../fw/model.mjs';
 import { PLAY_TASKS_E143, PLAY_DECODE_E143, valueAt } from '../fw/facts-const.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { bank0 } from './rawframe.mjs';
+import { cicRun } from './rec.mjs';
+import { packRegs } from './sim.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 class PlayModError extends FirmwareError {}
@@ -99,6 +101,7 @@ const playModule = (tasks, d) => ({
   wait: { fn: d.wait, from: d.wait_from },
   request: d.request, dest: d.dest,
 });
+const CIC_INIT = 0x51017051;     // the RAW codec's module init (src/lab/rec.mjs RECRAW_E143)
 const WAI = 4;
 // the play module runs natively where the rules read its start and its decode: E143, E146 and E147 (src/fw/facts.mjs
 // readPlacedFacts, on the bodies whose REC is recFile's version)
@@ -181,6 +184,16 @@ export class PlayModule {
       this.waits += 1;
       lab.passthrough(r);
     }, 'obs-playdec');
+    // a RAW file's strip expanded for the RAW edit (docs/hle-gaps/4.3.md 4.3.91): the RAW codec's init before the
+    // session's first run of it (H-CICINIT), which a RAW picture taken in the session has done already
+    const rec = this.s.storage?.rec ?? null, run = rec ? cicRun(lab.image, A(CIC_INIT)) : null;
+    if (typeof run === 'number') lab.hook(run, (h, r) => {
+      const saved = { ...r };
+      rec.cic_decode();
+      if (sim.packet('G' + packRegs(saved)) !== 'OK') throw new PlayModError('H-CICINIT: the registers could not be put back');
+      this.ca.log.push(['playraw', `the RAW codec's decoder asked from ${h8(disasm(r.mdr))}`]);
+      lab.passthrough(r);
+    }, 'H-CICINIT');
     lab.img_decoded = () => this.unit.log;
     this.unit.mm_bank0 = () => bank0(sim);               // (a decode's work buffer in MM's bank 0, 4.8.51)
     // the frames the imgpro unit filled (its rectangle fills clear the view's frame before the decode, X: E147's EVF),

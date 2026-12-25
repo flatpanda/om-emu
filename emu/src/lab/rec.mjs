@@ -346,6 +346,7 @@
 import { FirmwareError, MEMCPY, runtime, disasm, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { K_CFLUSH } from './menu.mjs';
+import { TASK_CALLERS, TASK_STACKS } from './display.mjs';
 import { strictCacheFlush } from '../core/mem.mjs';
 import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
 import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143, REC_REQUEST_E143,
@@ -795,6 +796,16 @@ export function orfResult(img, fn) {
   if (sizes.size !== 1) return no(`the records' index scaled by ${sizes.size} sizes, want one`);
   return { prev, thumb: rec ? img[ins[ti] + 2] : u16(ins[ti] + 2), record, base, size: [...sizes][0], len: img[ln + 2], preview: u32(starts[0] + 2), room: u32(ins[ri] + 2), room_ctx: img[d1 + 1] };
 }
+// The RAW codec driver's run of a caller's record, which playback's decoder starts (docs/hle-gaps/4.3.md 4.3.91), by its
+// form behind the module's init (D, E143, E146 and E147): `mov a0,a2; mov MSG,d0; call MUTEX,[d2],8; cmp 0,d0; bne`
+// opens it and the encoder's start, which goes on with `mov 0,d0` words, the run with `mov a2,a0; call START`. Returns
+// the address, or {skip: why}
+const CICRUN_SPAN = 0x180, CICRUN = [0x92, 0xfc, 0xcc, null, null, null, null, 0xcd, null, null, 0x80, 0x08, 0xa0, 0x00, 0xc9, null, 0x98, 0xcd];
+export function cicRun(img, init) {
+  const o = (init - 0x50000000) >>> 0, at = [];
+  for (let p = o; p < o + CICRUN_SPAN; p++) if (CICRUN.every((v, k) => v === null || img[p + k] === v)) at.push(p);
+  return at.length === 1 ? (at[0] + 0x50000000) >>> 0 : { skip: `${at.length} runs of a caller's record behind the RAW codec's init ${h8(init)}, want one` };
+}
 // S-JPEGENC's thumbnail (docs/hle-gaps/4.3.md 4.3.58): the lab's stream reduced to w x h (each sample the stream's
 // nearest, its chroma column's; I: the camera's reduction is the pipeline's, not read) and encoded as the stream is
 // (src/lab/jpeg.mjs, the stream's one DHT segment where it has one, A-JPEGDHT-1), without its JFIF APP0
@@ -898,7 +909,8 @@ export class RecFile {
     // rule's record steps; recFileInline's version has no file context either, but its registration's, context)
     this.frame = this.R.record !== undefined;
     this.raw_keep = null;          // the shot whose Bayer buffer holds a frame of its own (camapp.mjs multi_record)
-    this.raw_pictures = 0;         // the pictures with an .ORF (S-CIC, H-CICINIT)
+    this.raw_pictures = 0;         // the pictures with an .ORF (S-CIC)
+    this.cic_ready = false;        // the RAW codec's init has run (H-CICINIT)
     this.records = [];             // (the family) each picture's REC_FILE run {requests, allocs, reply, file}
     this.sound_tids = [];          // H-RECSOUND: REC_MAIN's and REC_SOUND's task ids once started
   }
@@ -1143,6 +1155,23 @@ export class RecFile {
     const num = this.lab.sim.u32(record + at) >>> 0, den = this.lab.sim.u32(record + at + 4) >>> 0;
     if (!den) throw new RecError(`the shot ${id}'s DigitalZoomRatio is ${num} / 0`);
     return 100 * num / den;
+  }
+  // H-CICINIT, before the session's first run of the RAW codec: true where it ran now. nested: from a hook in a task's
+  // run (the caller restores the registers)
+  cic_start(nested = false) {
+    if (this.cic_ready) return false;
+    if (this.raw_facts().skip) throw new RecError(`H-CICINIT: the RAW codec's init is not read on this body: ${this.recraw.skip}`);
+    const lab = this.lab;
+    if (nested && lab.depth >= TASK_STACKS.length) throw new RecError('H-CICINIT: no free nested-run slot');
+    lab.call(this.recraw.cic_init, null, null, null, 2000000, null, nested ? [TASK_CALLERS[lab.depth], TASK_STACKS[lab.depth]] : null);
+    this.cic_ready = true;
+    this.ran.add('H-CICINIT');
+    return true;
+  }
+  // The decoder's run of a RAW file's strip, which the play module asks the driver for (playmod.mjs)
+  cic_decode() {
+    this.cic_start(true);
+    for (const n of ['S-CIC', 'A-CIC-1']) this.ran.add(n);
   }
   // RAW and RAW + JPEG on this body (RECRAW_E143): {cic_init, orf_result, orf: orfResult's reading}, or {skip: the
   // reason}
@@ -1517,11 +1546,7 @@ export class RecFile {
       if (this.raw_facts().skip) no(`not read on this body: ${this.recraw.skip}`);
       if (!raw) no(`S-RAWFRAME is not in use (${this.raw_skip}): no frame to record`);
       if (raw.outside) no(`the shot's Bayer buffer ${h8(raw.address)} lies outside the CPU's view of the DRAM: no frame written`);
-      if (this.raw_pictures === 0) {
-        lab.call(this.recraw.cic_init, null, null, null, 2000000);             // H-CICINIT
-        this.s.settle('H-CICINIT');
-        this.ran.add('H-CICINIT');
-      }
+      if (this.cic_start()) this.s.settle('H-CICINIT');
       this.raw_pictures += 1;
     }
     // (the record's own type stays the template's 0, the JPEG frame's: the header maker reads it and knows 0, 1 and 2

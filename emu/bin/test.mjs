@@ -3482,7 +3482,8 @@ if (take("H-SHOTALLOC over 20 pictures (E143)")) {
 }
 // RAW and RAW + JPEG on the card (test_raw.mjs; docs/hle-gaps/4.8.md 4.8.36, 4.8.39): the .ORF with the firmware's
 // header and S-RAWFRAME's frame in its strip, coded by S-CIC (4.3.91), read back from the card, rec_ImgPro_Orf_Result's
-// records as the body's code reads them, and PLAY of a RAW picture from its preview, on E143, E146 and E147
+// records as the body's code reads them, PLAY of a RAW picture from its preview, and its RAW edit up to the request
+// for the developed picture, on E143, E146 and E147
 const rawBody = async (m) => {
   const r = await spawnPool(process.execPath, [new URL('../test/test_raw.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
   const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));

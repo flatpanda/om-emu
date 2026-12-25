@@ -162,7 +162,7 @@ export const FAMILIES = {
     // the RAW codec CIC at 0x9be80000 (src/dev/cic.mjs, S-CIC; docs/hle-gaps/4.8.md 4.8.36): its registers (every
     // operand of its driver 0x5101722a..0x510175d4: +0x000..+0x3c8) and IRQ 280, which its init 0x51017051 attaches
     // with the handler 0x51017197 at level 5 on CPUs 0..3 and each start enables. E143's (D); E146 and E147 sit on the
-    // same board, their drivers not read; passive until a start
+    // same board, their drivers read for the values of +0x000 alone (E143's, D); passive until a start
     cic: { base: 0x9BE80000, irq: 280, layout: 'OM1' },
     // the image engine's three channels at 0x9d000000 + (ch << 23) (src/dev/dspeng.mjs, S-DSPENG; docs/hle-gaps/4.6.md
     // 4.6.26): the driver 0x504273f4..0x504275fb and the setters of the table 0x60625e48, and IRQs 307..309, which the

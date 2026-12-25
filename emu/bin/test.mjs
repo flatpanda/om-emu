@@ -3148,6 +3148,14 @@ if (take("the RAW codec of the older boards (16 bodies)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
   }
 }
+// E142's RAW picture by REC's own rec_raw_make_image (test_cic_old.mjs rawPath; docs/model-survey.md finding 189): the
+// codec run on the shot's frame, the named stop at the image library's copy, and the uncompressed way behind it
+if (take("the RAW codec in REC's picture (E142)")) {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_cic_old.mjs', import.meta.url).pathname, '--path'], { env: { ...process.env, OM_EMU_MODEL: 'E142' } });
+  const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));
+  console.log(sums.length ? sums.join('; ') : "the RAW codec in REC's picture (E142): FAILED");
+  if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `E142: ${l.trim()}`)); bad += 1; }
+}
 // The Exif size and IFD1's thumbnail where S-RECIMAGE stands in for REC_IMAGE (test_exif_old.mjs; docs/model-survey.md
 // finding 178): rec_ImgPro_Jpeg_Result's fields and the thumbnail's place read on the body, two pictures read back
 // from the card; the mutant writes the fields where the firmware does not read them

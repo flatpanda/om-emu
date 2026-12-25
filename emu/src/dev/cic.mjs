@@ -23,8 +23,8 @@
 //   +0x140  the length (read and dropped once at a start), 0 here: no run writes one
 //   +0x180, +0x184  busy bits the handler's error stop waits on: 0 here
 //   +0x340..+0x348, +0x380..+0x388, +0x3c0..+0x3c8  written at the start and the end: storage
-// The boards before the OM-1 (layout OLD; docs/model-survey.md finding 189) have the unit at 0x9b700000 with 28 of these
-// 39 registers and IRQ 145, 96 on the E118 family. Their driver writes one sequence on the 16 bodies (E142's start
+// The boards before the OM-1 (layout OLD; docs/model-survey.md finding 189) have the unit at 0x9b700000 with 28 of the
+// 39 registers above and IRQ 145, 96 on the E118 family. Their driver writes one sequence on the 16 bodies (E142's start
 // 0x50b93526, end 0x50b93694, handler 0x50b936ac; E118's 0x50a92d6a, 0x50a92efb, 0x50a92f13; D). It differs from
 // E143's in five things: no +0x00c and +0x010, no +0x340.., +0x380.., +0x3c0..; the end writes 14, then 15 to +0x000;
 // +0x048 gets the 1 with no 16 before it; +0x084 and +0x08c take the whole address (0x50b93593, 0x50b935a6); +0x088

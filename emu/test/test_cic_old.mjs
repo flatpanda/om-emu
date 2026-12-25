@@ -12,7 +12,15 @@
 //                handler and its end: the frame's status word 0x8a10, the accesses those of cicOldUnits. Controls: a
 //                run whose status is the end (bit 2) gives the length and the status 0, and with E143's layout in the
 //                unit's place the end's 14 stops the machine
-//   node emu/test/test_cic_old.mjs [--units] [--form] [--run]      (OM_EMU_MODEL=E142 | another of the 16)
+//   rawPath      (E142's session) a RAW + JPEG picture records its .JPG with S-NOORF; then REC's own rec_raw_make_image
+//                (0x503d0d62) on a shot of TAKE's, the image library's encode skipped (as S-JPEGENC does): it starts the
+//                codec on the shot's Bayer buffer and stops at the library's unit 7 (0x9cb00004, not on this board),
+//                which copies the shot's thumbnail and later the frame. With that copy answered by the test (no byte
+//                moved: the Bayer buffer, 0xb0000000, is past the lab's DRAM on E142) it goes on: the codec's interrupt
+//                through the kernel, the status 0x8a10, the record's uncompressed kind 2 and length, and the copy of
+//                the whole frame to where the codec was to write. Control: a status of 0 gives the compressed kind 3
+//   node emu/test/test_cic_old.mjs [--units] [--form] [--run] [--path]   (OM_EMU_MODEL=E142 | another of the 16;
+//                                                                         --path E142 alone)
 import { createMachine } from '../src/machine.mjs';
 import { Cic, LAYOUTS, RUN_NS } from '../src/dev/cic.mjs';
 import { BUS } from '../src/core/mem.mjs';
@@ -190,12 +198,89 @@ export async function driverRun() {
   return t;
 }
 
+// E142's functions on the way (disassembly notation): the codec's init, TAKE's allocation (api_rec 0x20019), record and
+// Bayer handle by the shot's id, REC's address of a handle, its buffer allocation, rec_raw_make_image, the image
+// library's five calls in it, the library's copy, the codec's wait and its read of the status, the header maker, the first store to unit 7
+const E142 = { init: 0x50b93384, alloc: 0x502c9279, record: 0x5027b9b1, bayer: 0x5027b83a, address: 0x503bba67, area: 0x503cd61d, make: 0x503d0d62,
+  library: [0x503337cb, 0x503c62b1, 0x503c6198, 0x503c69df, 0x503c6c6d], copy: 0x5033173e, wait: 0x50b9344a, came: 0x50b934ee, header: 0x503d1087, unit7: 0x50325772 };
+// the packet's fields rec_raw_make_image reads, the record's (0x503d0f59..0x503d0ff1), the strip behind the header area
+const PACKET = { record: 28, id: 116, size: 140, area: 180, status: 192, mode: 194 }, RECORD = { rows: 660, length: 664, kind: 4200 }, STILL = 4096, AREA = 34028032;
+
+export async function rawPath() {
+  const t = tester(), { ok } = t;
+  if (MODEL !== 'E142') { ok(false, `rawPath reads E142 alone, not ${MODEL}`); return t; }
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const card = new SdCard();
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true },
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, sim = lab.sim, u = sim.m.devices.cic;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { s.key(k, d); s.camapp.pump(); };
+    const call = (fn, r = null) => lab.call(fn, r, null, null, 2000000);
+    const w32 = (a, v) => sim.write(a, Uint8Array.of(v, v >>> 8, v >>> 16, v >>> 24)), u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
+    idle(1500);
+    s.set_group(10, [1, 1]); idle(300);
+    key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(1200);
+    ok(s.storage.files.length === 1 && pl.stand_ins_in_use().includes('S-NOORF') && !u.touched, `the RAW + JPEG picture: ${s.storage.files.length} file, the codec ${u.touched ? '' : 'not '}touched`);
+    // what the lab's boot leaves out: the codec's init (its interrupt); then a shot and the buffer of REC's picture
+    call(E142.init); s.settle('test: the codec\'s init');
+    const id = call(E142.alloc).d0 & 0xFFFF, x = call(E142.record, { d0: id }).a0 >>> 0, src = call(E142.address, { d0: call(E142.bayer, { d0: id }).d0 & 0xFFFF }).d0 >>> 0;
+    const packet = () => {
+      const p = lab.alloc(new Uint8Array(s.storage.rec.R.packet.size), 4);
+      w32(p + PACKET.record, x); w32(p + PACKET.id, id); w32(p + PACKET.mode, STILL); w32(p + PACKET.size, AREA);
+      return p;
+    };
+    const area = call(E142.area, { a0: packet(), d0: AREA }).d0 >>> 0;
+    ok(id === 1 && x !== 0 && src !== 0 && area !== 0, `TAKE's shot ${id}: the record ${hx(x)}, the Bayer buffer ${hx(src)}; REC's area ${hx(area)}`);
+    for (const f of E142.library) lab.hook(f, (h, r) => h.finish(r, { d0: 0 }), 'test: the library\'s encode');
+    const copies = [];
+    let status = null;
+    lab.observe(E142.wait, (l, r) => {
+      // the wait would block this harness call: the lab clock goes to the run's end, and the kernel takes the interrupt
+      sim.m.devices.clock.advance(u.due, false);
+      lab.kernel.deliver();
+      sim.set_registers(r);
+    }, 'obs-test-wait');
+    // the wait has its flag, set by the codec's handler, and is about to read the status from the block (a2)
+    lab.observe(E142.came, (l, r) => {
+      const at = (r.a2 + 48) >>> 0;
+      copies.push(`status ${hx(u16(at))}`);
+      if (status !== null) sim.write(at, Uint8Array.of(status & 0xFF, status >> 8));
+    }, 'obs-test-came');
+    lab.hook(E142.copy, (h, r) => { copies.push([r.a0, r.a1, r.d0].map(hx).join(' ')); h.finish(r, { d0: 0 }); }, 'test: unit 7\'s copy');
+    let headers = 0;
+    lab.hook(E142.header, (h, r) => { headers += 1; h.finish(r, { d0: 0 }); }, 'test: the header');
+    const make = () => { const p = packet(); w32(p + PACKET.area, area); copies.length = 0; call(E142.make, { a0: p }); return p; };
+    const p = make(), g = u.log.at(-1);
+    ok(u.runs === 1 && g?.src === src && g.limit === FRAME.limit && g.depth === 7 && g.blocks.join() === '260,260' && u.regs[0] === 15, `REC's start of the codec: ${JSON.stringify(g)}, its end ${u.regs[0]}`);
+    ok(copies.length === 3 && / 0xc000$/.test(copies[0]) && copies[1] === `status ${hx(FULL)}` && copies[2] === [g?.dst, src, FRAME.limit].map(hx).join(' ') && headers === 1 && u16(p + PACKET.status) === 0, `the thumbnail, the codec's wait, the frame, the header maker: ${copies.join()}, ${headers}, the packet's status ${hx(u16(p + PACKET.status))}`);
+    ok(u16(x + RECORD.kind) === 2 && sim.u32(x + RECORD.length) === FRAME.limit && sim.u32(x + RECORD.rows) === FRAME.h, `the record: kind ${u16(x + RECORD.kind)}, ${sim.u32(x + RECORD.length)} bytes, ${sim.u32(x + RECORD.rows)} rows`);
+    status = 0;
+    make();
+    ok(copies.length === 2 && copies[1] === `status ${hx(FULL)}` && u16(x + RECORD.kind) === 3, `(control) the status made 0: ${copies.join()}, kind ${u16(x + RECORD.kind)}, no frame copied`);
+    // the lab as it is: no copy of the test's
+    lab.hooks.delete(IMAGE_BASE + E142.copy - 0x50000000);
+    let why = '';
+    try { make(); } catch (e) { why = String(e?.message ?? e); }
+    ok(why.includes(hx(E142.unit7)) && /DENIED write 0x9cb00004/.test(why) && u.runs === 3 && copies.length === 0, `the lab's stop: ${u.runs} codec runs started, ${why.slice(0, 300)}`);
+  } catch (e) {
+    ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`);
+  } finally { try { pl.close_session(); } catch { /* closed */ } }
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const pick = ['--units', '--form', '--run'].filter((a) => process.argv.includes(a)), on = (a) => !pick.length || pick.includes(a);
+  const pick = ['--units', '--form', '--run', '--path'].filter((a) => process.argv.includes(a)), on = (a) => !pick.length || pick.includes(a);
   let fail = 0;
   const say = (name, r) => { console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); fail += r.bad.length; };
   if (on('--units')) say('the RAW codec\'s register file on the older boards (S-CIC)', cicOldUnits());
   if (on('--form')) say(`the RAW codec's driver in the image (${MODEL})`, await driverForm());
   if (on('--run')) say(`the RAW codec's driver run on the unit (${MODEL})`, await driverRun());
+  if (process.argv.includes('--path')) say(`REC's RAW picture up to the image library's copy (${MODEL})`, await rawPath());
   process.exit(fail ? 1 : 0);
 }

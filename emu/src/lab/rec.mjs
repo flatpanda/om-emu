@@ -1089,6 +1089,8 @@ export class RecFile {
   // as the units they start are not modelled for a Bayer frame. Returns the sum's picture [w, h, rows] at the size the lab
   // records (rawscene.mjs rawPicture), its white the least of the frames' clip levels, as the step's end keeps it (0x5054d3d0)
   multi_sum(w, id, raws) {
+    const bare = raws.findIndex((raw) => !raw);
+    if (bare >= 0) throw new RecError(`REC's combination of ${raws.length} frames in the shot ${id}: its frame ${bare + 1} has no Bayer frame in the lab, as a shot with an ART bracket in its record has none (multiple exposure with the ART bracket is not modelled): no picture is written`);
     const lab = this.lab, sim = lab.sim, R = this.R, I = this.image, P = R.packet.fields, F = this.sum_at, G = this.raw_geometry(), Q = fact('rec_request', REC_REQUEST_E143), who = `REC's combination of ${raws.length} frames in the shot ${id}`;
     const pk = lab.alloc(new Uint8Array(R.packet.size), 4), alive = lab.alloc(pack('<I', 1), 4), pipe = sim.m.devices.imgpipe, n0 = pipe.raw_runs, e0 = lab.kernel.errors.length;
     const u32 = (a) => sim.u32(a >>> 0) >>> 0, hooked = [];

@@ -3,7 +3,7 @@
 //   multiUnits      (firmware-free) the gain function's form, a source's gain, the scene's frame as a Bayer frame and
 //                   back (the sites' values by hand, the picture's place, its levels and colours), and the pipeline
 //                   block's sum of two (imgraw.mjs, test_imgraw.mjs) as the picture shows it: twice the light, two
-//                   halves the frame, white clips
+//                   halves the frame, white clips; a sum over a frame with no Bayer frame (an ART bracket's shot) refused
 //   pairSession     two frames, the menu opened and closed after the setting: the first S2 leaves no file, the second one
 //                   file, recorded at the application's Mode 4097 request, behind its Mode 4098 for the two shots;
 //                   the shots are free again, and the picture is brighter than the control's; a second pair makes the
@@ -26,6 +26,7 @@
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { gainFields, sourceGain, COMBINE, GAIN_ONE } from '../src/lab/multiexp.mjs';
+import { RecFile } from '../src/lab/rec.mjs';
 import { sceneRaw, rawPicture, resized, placeOf } from '../src/lab/rawscene.mjs';
 import { levelTables, sumTables, unpackRow, packRow } from '../src/dev/imgraw.mjs';
 import { levelBlend } from '../src/dev/vsccompose.mjs';
@@ -86,6 +87,10 @@ export function multiUnits() {
   let threw = false;
   try { placeOf(G, 30, 20); } catch { threw = true; }
   ok(threw, 'a picture of more pixels than quads: refused');
+  // a frame kept without its Bayer frame (camapp.mjs takepic_file: a shot with an ART bracket) stops by name
+  let bare = null;
+  try { RecFile.prototype.multi_sum.call({}, [], 7, [{ id: 5 }, undefined]); } catch (e) { bare = e; }
+  ok(/combination of 2 frames in the shot 7: its frame 2 has no Bayer frame/.test(bare?.message ?? ''), `a frame of an ART bracket's shot: ${bare}`);
   return { checks: t.checks, bad: t.bad };
 }
 

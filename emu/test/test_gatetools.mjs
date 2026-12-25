@@ -1,0 +1,50 @@
+// What the gates count as a pass, firmware-free: a gate that ran nothing, or ran something else, must say so.
+//   gateToolsUnits  bin/checks.mjs: runs.json with a run of rc 1 that names no line is refused (a crash exits 1 too);
+//                   each of runs.json's rc 1 runs takes neither a missing block's crash nor a renamed mutant's refusal
+//                   for its verdict, and a list of patterns wants a line for each (control: nav-badmutant takes the
+//                   refusal of its own name).
+//   node emu/test/test_gatetools.mjs
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { loadRuns, select, verdict, Refusal } from '../bin/checks.mjs';
+
+export function gateToolsUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-gatetools-'));
+  try {
+    // ---- bin/checks.mjs
+    const refusal = (run) => {
+      const f = path.join(tmp, 'runs.json');
+      fs.writeFileSync(f, JSON.stringify({ format: 'om1-checks/2', checks: { check_x: { runs: [run] } } }));
+      try { loadRuns(f); return null; } catch (e) { if (!(e instanceof Refusal)) throw e; return e.message; }
+    };
+    ok(/ x: rc 1 without a stdout_re or stderr_re/.test(refusal({ id: 'x', args: [], rc: 1 }) ?? ''), 'runs.json: a run of rc 1 that names no line is not refused');
+    ok(/ x: rc 1 without/.test(refusal({ id: 'x', args: [], rc: 1, stdout_re: [] }) ?? ''), 'runs.json: a run of rc 1 with an empty list is not refused');
+    ok([{ rc: 1, stdout_re: '^a$' }, { rc: 1, stderr_re: ['^a$'] }, { rc: 0 }, { rc: 2 }].every((r) => refusal({ id: 'x', args: [], ...r }) === null), 'runs.json: a run that names its line, or of another rc, is refused');
+    const ran = (rc, stdout, stderr) => ({ rc, stdout, stderr, dir: tmp });
+    const noBlock = ran(1, '', "node:fs:440\n    return binding.readFileUtf8(\n                   ^\n\nError: ENOENT: no such file or directory, open '/x/unpacked/E143/x.bin'\n    at Object.readFileSync (node:fs:440:20)\n  errno: -2,\n  code: 'ENOENT'\n}\n");
+    const renamed = ran(1, '', 'unknown mutant "renamed"\n'), bare = ran(1, '', 'AssertionError\n    at check (file:///x.mjs:1:1)\n    at elsewhere (file:///x.mjs:2:1)\n');
+    const ones = select(loadRuns(), []).map((s) => s.run).filter((run) => run.rc === 1);
+    const passes = (js) => ones.filter((run) => verdict(run, js) === null).map((run) => run.id);
+    ok(ones.length >= 25, `runs.json holds ${ones.length} runs of rc 1`);
+    for (const [what, js] of [['a missing block', noBlock], ['a renamed mutant', renamed], ['an AssertionError elsewhere', bare]]) ok(!passes(js).length, `${what} passes as ${passes(js).join(', ')}`);
+    ok(verdict(ones.find((run) => run.id === 'nav-badmutant') ?? {}, ran(1, '', 'unknown mutant "zzz"\n')) === null, 'control: nav-badmutant does not take its own refusal');
+    const two = { id: 'x', args: [], rc: 1, stderr_re: ['^AssertionError$', '^    at elsewhere '] };
+    ok(verdict(two, bare) === null && /no stderr line matches "\^    at elsewhere "/.test(verdict(two, ran(1, '', 'AssertionError\n')) ?? ''), 'a list of patterns does not want a line for each');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  return { checks, bad };
+}
+
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  let fail = 0;
+  for (const [name, r] of [['the gates\' own verdicts', gateToolsUnits()]]) {
+    console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    fail += r.bad.length;
+  }
+  process.exit(fail ? 1 : 0);
+}

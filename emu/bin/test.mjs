@@ -4429,6 +4429,14 @@ if (take("host message latency (HTTP, Worker)")) {
     bad += r.bad.length;
   }
 }
+// what checks.mjs counts as a pass (test_gatetools.mjs)
+if (take("the gates' own verdicts")) {
+  const { gateToolsUnits } = await import('../test/test_gatetools.mjs');
+  const gt = gateToolsUnits();
+  console.log(`the gates' own verdicts: ${gt.checks - gt.bad.length}/${gt.checks}`);
+  gt.bad.forEach((x) => console.log('  ', x));
+  bad += gt.bad.length;
+}
 // checks portable time (F40), memSnapshot ROM skip (F25), web selftest Card panel, slot 2 media status, S-PANELDONE gate, debug inspect ops
 if (take("checks portable time (F40), slot 2 status, inspect ops")) {
   const { checksTimeUnits } = await import('../test/test_checks_time.mjs');

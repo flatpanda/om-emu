@@ -76,9 +76,9 @@ export async function checksTests() {
     fs.writeFileSync(path.join(dd, 'emu/checks/runs.json'), JSON.stringify(doc));
     return dd;
   };
-  d = withRuns('rc', (doc) => { doc.checks.check_kernel.runs.find((x) => x.id === 'kernel').rc = 1; });
+  d = withRuns('rc', (doc) => { doc.checks.check_kernel.runs.find((x) => x.id === 'kernel').rc = 2; });   // (rc 1 would need a stdout_re: loadRuns)
   r = runner(d, 'kernel');
-  if (r.status !== 1 || !/^FAIL kernel \(check_kernel, [\d.]+ s\): rc 0, want 1$/m.test(r.stdout)) bad.push(`NC-RC: exit ${r.status}\n${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
+  if (r.status !== 1 || !/^FAIL kernel \(check_kernel, [\d.]+ s\): rc 0, want 2$/m.test(r.stdout)) bad.push(`NC-RC: exit ${r.status}\n${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
   // NC-VSC
   const header = path.join(root, 'om1-vsc-regs.h');
   fs.writeFileSync(header, fs.readFileSync(path.join(J, 'checks/fixtures/om1-vsc-regs.h'), 'utf8').replace('{ 0x004,', '{ 0x008,'));

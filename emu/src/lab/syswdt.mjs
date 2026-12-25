@@ -1,12 +1,12 @@
 // The system's watchdog tasks (H-SYSWDT, opt-in: env.watchdog or OM_WATCHDOG=on; docs/hle-gaps/4.7.md 4.7.62), on a body
 // whose four cores run natively (E143, E146, E147). Addresses are E143's.
 //
-// D: the SCPU init starts the sub-CPU's watchdog at 10 s (0x5004dd8f writes 0x12800 to the window's +0xdc). Boot stage 0
-// then enables the kicks (0x50023fc7 -> 0x5003ccdd: the flag 1, the time 10 s again, a kick) and starts SYS_WDT on CPUs 0
-// to 3 (0x50023fce, 0x50023fef, 0x5002400a, 0x50024025). CPU 0's (0x5003cceb) kicks, clears four halfwords, waits 3 s on
-// its queue, sets its own halfword and then looks every 100 ms until all four are 1, and starts again; the other cores'
-// (0x5003cdbc) set theirs each second. So a core whose tasks no longer run stops the kick, and 10 s after the last one
-// the camera is reset.
+// D: the SCPU init starts the sub-CPU's watchdog at 10 s (0x5004dd8f writes 0x12800 to the window's +0xdc). Boot
+// stage 0 then enables the kicks (0x5003ccdd: the flag 1, the time 10 s again, a kick), by the call right before its
+// starts of SYS_WDT on CPUs 0 to 3, which lie one after the other, CPU 1's at 0x50023fef. CPU 0's (0x5003cceb)
+// kicks, clears four halfwords, waits 3 s on its queue, sets its own halfword and then looks every 100 ms until all
+// four are 1, and starts again; the other cores' (0x5003cdbc) set theirs each second. So a core whose tasks no
+// longer run stops the kick, and 10 s after the last one the camera is reset.
 //
 // The lab runs that: the init's store by its own instructions, the enable, CPU 0's, CPU 2's and CPU 3's task as the boot
 // starts them (CPU 1's runs already, H-CPU1TASKS). K-WDTKICK: the kick is called in the boot library's window

@@ -319,6 +319,7 @@ $('lens').onchange = async (e) => {
   }
   switching = true; ui.stop();
   try { sessionStorage.setItem(CARRY, JSON.stringify(ui.carryScene())); } catch (_) { /* no storage: the scene is not carried */ }
+  await ui.carryPhoto();
   $('model').disabled = true; $('lens').disabled = true;
   $('ovl').textContent = `changing to ${label}: the play server restarts with it (see its terminal)`; $('screen').classList.add('show-ovl');
   for (const t0 = performance.now(); performance.now() - t0 < 60000;) {
@@ -369,6 +370,7 @@ $('start-go').onclick = async () => {
   if (!d.switching) { say(r?.status === 200 ? '' : `not restarted: ${d.reason || d.error}`); $('start-go').disabled = !startChanged().length; return; }
   switching = true; ui.stop();
   try { sessionStorage.setItem(CARRY, JSON.stringify({ ...ui.carryScene(), keep: true })); } catch (_) { /* no storage: the scene is not carried */ }
+  await ui.carryPhoto();
   $('model').disabled = true; $('lens').disabled = true;
   say('restarting…');
   $('ovl').textContent = 'the play server restarts with the other start options (see its terminal)'; $('screen').classList.add('show-ovl');

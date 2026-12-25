@@ -414,8 +414,8 @@ if (BUILTIN) {
 // A lens change in a running session, as the node player's (web/play.html): the session stops as a signal stops it, its
 // last saves done, and the page loads again with the lens in its query and starts from the cached firmware. What the
 // query does not hold is kept in sessionStorage under CARRY: the scene ({scene}, null without one; ui.mjs sceneCarry
-// gives the new session its inputs) and the patch file. Refused where that start could not be the same camera: no
-// firmware in the cache, or a carry the storage does not take
+// gives the new session its inputs) and the patch file; the pixels of a picture of the user's own go by ui.carryPhoto.
+// Refused where that start could not be the same camera: no firmware in the cache, or a carry the storage does not take
 const CARRY = 'om-emu-lens-carry';
 let fwCached = false;                // the firmware is in this browser's cache (the Worker's firmware and cache answers)
 async function changeLens(sel) {
@@ -430,6 +430,7 @@ async function changeLens(sel) {
   ui.stop();
   ui.previewLens(LENSES[sel.value] ?? null);
   $('ovl').textContent = `changing to ${label}: the camera restarts with it`; $('screen').classList.add('show-ovl');
+  await ui.carryPhoto();
   PP.worker.postMessage({ type: 'quit' });
   await PP.waitFor(() => PP.stopped, 30000);     // the last saves of the settings and the card are done
   location.replace('?' + next.toString());

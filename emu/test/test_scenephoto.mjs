@@ -16,7 +16,9 @@
 //         ends on the same frame, without it says what is missing and ends on another
 //   scenePhotoBrowser HOST (E143 and Chrome), HOST play (bin/play.mjs and play.html) or web (index.html): the file input
 //         and a drop on the scene panel, the page's canvas with the patches, the menu's entry, another file's drop left to
-//         the page; the saved session without pixels, the event log and the page's own list of its inputs too
+//         the page; the saved session without pixels, the event log and the page's own list of its inputs too; another lens:
+//         the page loads again and the new session has the picture, nothing of it left in the browser's Cache (control:
+//         without a Cache the grey card, and the page asks for the file)
 //   node emu/test/test_scenephoto.mjs [--units] [--session] [--browser play|web]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -333,7 +335,7 @@ export async function scenePhotoBrowser(host) {
   try {
     let url;
     if (host === 'play') {
-      play = await run([path.join(EMU, 'bin/play.mjs'), '--model', 'E143', '--no-browser', '--nvram', 'off', '--card', 'off', '--out', path.join(tmp, 'live')], 900000);
+      play = await run([path.join(EMU, 'bin/play.mjs'), '--model', 'E143', '--no-browser', '--nvram', 'off', '--card', 'off'], 900000);     // (with --out it takes no lens change)
       for (let i = 0; i < 1200 && !(url = /http:\/\/127\.0\.0\.1:\d+\/\?t=\S+/.exec(play.log)?.[0]); i++) { if (play.code !== undefined) throw new Error(`play.mjs ended: ${play.log.slice(-600)}`); await sleep(100); }
     } else {
       const { serveSite } = await import('../bin/site.mjs');
@@ -402,9 +404,28 @@ export async function scenePhotoBrowser(host) {
     ok(doc.pictures?.photos.length === 2 && doc.pictures.photos[0].file_sha256 === sum && !text.includes('"rgb"') && !text.includes('my-holiday') && text.length < 200000, `the saved session names 2 pictures and holds neither: ${text.length} characters, ${J(doc.pictures)?.slice(0, 500)}`);
     ok(await p.ev(`document.getElementById('eventlog').textContent.length`) < 40000 && /\(the picture\)/.test(await p.ev(`document.getElementById('eventlog').textContent`)), 'the event log shows the input without them');
     if (host === 'web') ok(await p.ev(`JSON.stringify(__player.sent).length`) < 100000, 'the page\'s list of its inputs too');
+    // another lens: the page loads again on a new session
+    const lens = async (key, what) => {
+      await p.ev(`(() => { window.__old = true; const e = document.getElementById(${J(host === 'web' ? 'opt-lensmodel' : 'lens')}); e.value = ${J(key)}; e.dispatchEvent(new Event('change')); return true; })()`);
+      await until(`!window.__old && document.getElementById('phase').textContent === 'running' && document.getElementById('sc-preset').value === 'photo'`, `${what}: the new session with the picture's scene`, 120000);
+    };
+    await choose('#sc-photofile', photo);
+    await until(`document.getElementById('sc-photonote').textContent === 'my-holiday.jpg: 640 x 480'`, 'the file taken again');
+    await focus(3);
+    await drawn(`${host}: before the lens change`);
+    for (const key of ['olympus-12-50-3.5-6.3', 'olympus-12-40-2.8']) {
+      await lens(key, key);
+      await drawn(`${host}: after the change to ${key}`);
+      ok(await note() === '' && J(await p.ev(`caches.keys()`)) === '[]', `${key}: no word of a missing picture, and nothing left in the Cache: ${await note()} ${J(await p.ev(`caches.keys()`))}`);
+    }
+    await p.ev(`(() => { caches.open = () => Promise.reject(new Error('a test')); return true; })()`);
+    await lens('olympus-12-50-3.5-6.3', 'without a Cache');
+    await until(`document.getElementById('sc-photonote').textContent.includes('choose the file again')`, 'control: without a Cache the page asks for the file');
+    ok((await seen()).filter((x) => x <= TOL).length < 6, 'control: and the grey card has no patches');
   } catch (e) { ok(false, `${host}: ${e.stack?.slice(0, 900) ?? e}`); } finally {
     c?.cleanup(); server?.close(); server?.closeAllConnections?.();
-    play?.child.kill('SIGKILL');
+    if (play && play.code === undefined) { play.child.kill('SIGTERM'); await Promise.race([play.exited, sleep(20000)]); play.child.kill('SIGKILL'); }
+    for (const [, dir] of play?.log.matchAll(/^play: stopped; session log (.*)\/session\.json$/gm) ?? []) fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
   return t;

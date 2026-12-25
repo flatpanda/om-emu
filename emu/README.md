@@ -281,8 +281,10 @@ The menu's "your picture" goes back to it after another preset.
 The pixels stay in the lab's memory (`src/lab/scenephoto.mjs`, the last 8 pictures, those of `--scene-photo` too): the
 Player takes them out of the input before anything is logged. `session.jsonl`, the status and a saved session hold the
 picture's size and its two digests (the pixels' and the file's), no pixels and no file name, and a saved session's
-`pictures` says that a replay needs the file. A replay without it, and a new player after a lens change, shows a grey
-card with a dark border and a cross in its place and says so. `play.mjs --replay LOG --scene-photo FILE` (repeatable)
+`pictures` says that a replay needs the file. A lens change or other start options load the page again for a new player:
+the page leaves the picture it sent in the browser's Cache for that load, which takes it out, deletes it and gives it to
+the new session. A replay without the file, and a new player whose page does not have it (another tab's picture), show a
+grey card with a dark border and a cross in its place and say so. `play.mjs --replay LOG --scene-photo FILE` (repeatable)
 gives the file; one that is not in the log is refused. A log from a page replays with the lab's own decoder, whose
 pixels can differ a little from the browser's; the startup line says so then.
 

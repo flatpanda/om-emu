@@ -950,6 +950,24 @@ export function createPlayerUI(host) {
   sceneWire('sc-preset', null, (v) => v, () => '');
   // The user's own picture: PHOTO is the last one the lab reported, by which the menu's entry asks for it again
   let PHOTO = null;
+  // Its pixels over a load of the page (a lens change, the start options): the new session does not have them
+  // (src/lab/scenephoto.mjs) and sessionStorage does not take their size, so carryPhoto leaves them in this browser's
+  // Cache under PHOTO_CARRY. Every load takes them out and deletes them; restoreScene gives them to the session
+  const PHOTO_CARRY = 'om-emu-photo-carry';
+  let photoSent = null;                                 // the last picture this page gave the lab, as it was sent
+  const photoCarried = (async () => {
+    try {
+      const r = await (await caches.open(PHOTO_CARRY)).match('/photo'), photo = r ? await r.json() : null;
+      await caches.delete(PHOTO_CARRY);
+      return photo;
+    } catch (_) { return null; }                        // (no Cache: the grey card, and sceneSync's note)
+  })();
+  const samePhoto = (doc, photo) => !!photo?.file_sha256 && doc?.file_sha256 === photo.file_sha256 && doc.w === photo.w && doc.h === photo.h;
+  async function carryPhoto() {
+    await photoCarried;
+    if (!samePhoto(STATUS.scene?.photo, photoSent)) return;
+    try { await (await caches.open(PHOTO_CARRY)).put('/photo', new Response(JSON.stringify(photoSent))); } catch (_) { /* as above */ }
+  }
   const photoNote = (t) => { $('sc-photonote').textContent = t; };
   $('sc-preset').addEventListener('change', () => {
     const v = $('sc-preset').value;
@@ -973,6 +991,7 @@ export function createPlayerUI(host) {
     const photo = { w, h, rgb: rgbBase64(x.getImageData(0, 0, w, h).data) };
     if (globalThis.crypto?.subtle) photo.file_sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
     const r = await sendWait({ type: 'scene', change: { photo, liveview: true } });
+    if (r && !r.error) photoSent = photo;
     photoNote(!r ? `${file.name}: no session took it` : r.error ? `${file.name}: ${r.error}` : `${file.name}: ${from}${from === `${w} x ${h}` ? '' : `, scaled to ${w} x ${h}`}`);
   }
   $('sc-photo').onclick = () => $('sc-photofile').click();
@@ -1774,7 +1793,12 @@ export function createPlayerUI(host) {
     if (carry.keep && !carry.scene) return false;                  // (the start options changed, the lens did not)
     const changes = sceneCarry(carry.scene, STATUS.lens_mount?.zoom[0]);
     if (carry.keep) for (const c of changes) for (const k of ['focal_mm', 'photo_mm']) if (k in c) c[k] = carry.scene.lens.focal_mm;
-    for (const change of changes) send({ type: 'scene', change });
+    const photo = await photoCarried;
+    for (const change of changes) {
+      if (!samePhoto(change.photo, photo)) { send({ type: 'scene', change }); continue; }
+      photoSent = photo;
+      await sendWait({ type: 'scene', change: { ...change, photo } });      // (taken before the next change, which needs it)
+    }
     return changes.length > 0;
   }
 
@@ -1790,5 +1814,5 @@ export function createPlayerUI(host) {
     return true;
   }
 
-  return { previewLens, sendEarlyFocal, cv, g, api, note, download, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS, carryScene, restoreScene };
+  return { previewLens, sendEarlyFocal, cv, g, api, note, download, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS, carryScene, carryPhoto, restoreScene };
 }

@@ -1571,8 +1571,8 @@ export function createPlayerUI(host) {
     $('tab-keys').innerHTML = `<p class="note">Keys go through the firmware's own key decoder UI_IN (task 84) natively, and the firmware's camera application turns the decoded EV into the GUI's input itself. Dials: [ ] (main), , . (sub), mouse wheel; each detent goes through the firmware's counter writer and UI_IN's dial step. To hold a button while turning a dial (e.g. Fn2 + dial on the E-M5 II): hold its keyboard key, or Shift+click / right-click the button (or click "Hold button") to latch it down, turn the Main or Sub dial, then click it again or press Esc to release. A slider or a menu of the page that has the focus keeps the keys that move it (the arrows, Home, End, PageUp, PageDown) and leaves the rest to the camera; a press on the monitor or on a camera button gives those back too, and so does Esc. Tab goes through the page's buttons: on one reached that way Enter and Space press it (after a mouse click they stay OK and the shutter). Multi-selector: Shift + arrows, Shift + Home / PageUp / End / PageDown for the diagonals, Shift + Enter to press (the press and the directions go through UI_IN's joystick decoder; the camera application's own query names the direction). Mode dial: PageUp / PageDown (or the arrows under it) turn it one position, wrapping (whether the body's dial stops at its ends is not known); a click on a position turns it there. Each position's name is the firmware's (UI_IN's dial table and the build's names of its codes: S, M, B, C1..C4, Movie, P, A in entry order on the OM-1). The dial starts at P, the mode the camera starts in; turned, the camera application changes its mode (its settings and the shooting screen's mode: P, A, S, M, B, P with C1..C4, the movie screen).</p>
       <table><tr><th>Key</th><th>Control</th><th>Status</th><th>UI_IN (group.byte.bit, code, EV)</th><th>GUI (sendEvent index, message)</th><th>Note</th></tr>${rows}</table>`;
     const fw = fwKeyControls(controls);
-    $('tab-fw').innerHTML = `<p class="note">Every other entry of UI_IN groups 0-4. Pressing one pushes its bit natively (group 4 through the firmware's own group-4 producer 0x5014d537); the decoded code shows in the status line. The CEC keys have a GUI index by name; the monitor joint 0x2403 and headphone 0x1711 switches go to 208 / 209 by explicit rows; LLPSW 0x121c and HDMI 0x0501 go through the switch table's pick (0x50424f9a, native) to 66 / 67 and 121. The others (grey) are decoded only: no EV name, or no GUI message for it.</p><div class="fw">` +
-      fw.map((c) => `<button class="b ${c.status === 'wired' ? 'wired' : 'decoded'}" data-fw="${c.id}" title="${esc((c.ev || []).join(' / '))}">${c.uiin.group}.${c.uiin.byte}.${c.uiin.bit} ${c.uiin.code}<br><small>${esc((c.ev || []).filter(Boolean)[0] || '')}</small></button>`).join('') + '</div>';
+    $('tab-fw').innerHTML = `<p class="note">Every other entry of UI_IN groups 0-4. Pressing one pushes its bit natively (group 4 through the firmware's own group-4 producer 0x5014d537); the decoded code shows in the status line. The CEC keys have a GUI index by name; the monitor joint 0x2403 and headphone 0x1711 switches go to 208 / 209 by explicit rows; LLPSW 0x121c and HDMI 0x0501 go through the switch table's pick (0x50424f9a, native) to 66 / 67 and 121. The others (grey) are decoded only: no EV name, or no GUI message for it. A key of the battery grip is not wired: the camera here has none.</p><div class="fw">` +
+      fw.map((c) => `<button class="b ${c.status === 'wired' ? 'wired' : c.status === 'decoded' ? 'decoded' : 'none'}" data-fw="${c.id}" title="${esc((c.ev || []).join(' / '))}${c.status === 'not-wired' ? esc(' - not wired: ' + c.reason) : ''}">${c.uiin.group}.${c.uiin.byte}.${c.uiin.bit} ${c.uiin.code}<br><small>${esc((c.ev || []).filter(Boolean)[0] || '')}</small></button>`).join('') + '</div>';
     document.querySelectorAll('[data-fw]').forEach((b) => {
       b.style.height = 'auto'; b.style.padding = '4px 10px'; b.style.borderRadius = '8px';
       holdButton(b, b.dataset.fw);
@@ -1664,14 +1664,16 @@ export function createPlayerUI(host) {
     step('PageUp twice quickly: mode dial two positions', nd > 0 && await until(() => STATUS.mode_dial === (m0 + 2) % nd && STATUS.phase === 'running', 20000), { m0, mode: STATUS.mode_dial });
     const md = await modeDialSteps(step, nd);
     // a firmware key pressed on its button and released off it (synthetic pointers cannot be captured): the up still goes
-    const fwb = document.querySelector('[data-fw="fw_2005"]');
-    const pressed = () => (STATUS.pressed || []).includes('fw_2005');
+    // (0x2005 is a key of the battery grip, not wired on E143 and E146: there 0x200d)
+    const fwid = ['fw_2005', 'fw_200d'].find((id) => BYID[id]?.uiin && BYID[id].status !== 'not-wired');
+    const fwb = document.querySelector(`[data-fw="${fwid}"]`);
+    const pressed = () => (STATUS.pressed || []).includes(fwid);
     const rep0 = (STATUS.dropped || {})['key repeat'] || 0;
     for (const pid of [11, 12]) {
       fwb.dispatchEvent(new PointerEvent('pointerdown', { pointerId: pid, bubbles: true, isPrimary: true }));
       const down = await until(() => pressed() && STATUS.phase === 'running', 20000);
       document.body.dispatchEvent(new PointerEvent('pointerup', { pointerId: pid, bubbles: true, isPrimary: true }));
-      step(`firmware key 0x2005 pressed, released off the button (#${pid - 10})`, down && await until(() => !pressed() && STATUS.phase === 'running', 20000) &&
+      step(`firmware key ${fwid} pressed, released off the button (#${pid - 10})`, down && await until(() => !pressed() && STATUS.phase === 'running', 20000) &&
            ((STATUS.dropped || {})['key repeat'] || 0) === rep0, { pressed: STATUS.pressed, dropped: STATUS.dropped });
     }
     key('PageDown', 'keydown', true); await sleep(150); key('PageDown', 'keyup', true);

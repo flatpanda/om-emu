@@ -36,7 +36,8 @@
 //           (D, the set-up 0x5050bc6f): +0x400 the mode, +0x418 image 1's width | height << 16, +0x41c its address >>
 //           4, +0x42c its pitch in 16 bytes, +0x430 bits 2..0 the source class's 4, bit 8 RAW, bit 12 no halfword
 //           tables, +0x5b4 bit 0 class 4 and bit 4 the format's bit 8, +0x694 / +0x6a4 / +0x6bc image 2's address,
-//           pitch and size, +0x6a8 / +0x6ac map 1's address and pitch and +0x6b0 / +0x6b4 map 2's, in 16 bytes
+//           pitch and size, +0x6a8 / +0x6ac map 1's address and pitch and +0x6b0 / +0x6b4 map 2's, in 16 bytes, +0x6d8
+//           and +0x6dc the curve's three numbers, which the pipeline block gets too
 //   +0x770  the last run's result word, a read inside the window after a run
 //   +0x3000..+0x3ffc  the 1024 words: storage; a go in mode 1 needs them too
 // A-IMGSAT-1: a run's end is raised RUN_NS of lab time after its start (I: the unit's time is not known; the request's
@@ -76,7 +77,7 @@ export class ImgSat {
     this.recip = new Set();            // the 1024 words' written since the last start
     this.due = Infinity; this.pending = null;
     this.runs = 0;
-    this.log = [];                     // the newest runs: {n, t_ns, end_ns, image1, image2, map1, map2, result}
+    this.log = [];                     // the newest runs: {n, t_ns, end_ns, image1, image2, map1, map2, curve, result}
     this.dropped = 0;
     intc.drive(this.cfg.irq);
     addRegion({ base: cfg.base, size: SIZE, kind: K_MMIO, name: 'om1.imgsat',
@@ -158,7 +159,7 @@ export class ImgSat {
       if (!p.width || !p.height || p.pitch < bytes) return no(`${name} is ${p.width} x ${p.height} at a pitch of ${p.pitch} bytes`);
     }
     this.runs += 1;
-    this.pending = { n: this.runs, t_ns: this.clock.t, ...rec, result: RESULT_WORD, written: false };
+    this.pending = { n: this.runs, t_ns: this.clock.t, ...rec, curve: [this.r(0x6d8), this.r(0x6dc)], result: RESULT_WORD, written: false };
     this.params.clear(); this.recip.clear();
     this.due = this.clock.t + RUN_NS;
   }

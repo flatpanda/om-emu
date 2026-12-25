@@ -49,7 +49,8 @@
 //   (the chroma plane's address not written, the planes overlapping), into the image format 3076's one plane (E143's
 //   picture for its face search, docs/hle-gaps/4.8.md 4.8.45: the luma, nothing beside it) and its refusals; Shadow
 //   Adj's block means into the image format 4101 and their scale to 40 x 30 (docs/hle-gaps/4.8.md 4.8.55, A-IMGPIPE-23,
-//   A-IMGPIPE-24) against the test's own means, and their refusals; and with its output turned (docs/hle-gaps/4.8.md
+//   A-IMGPIPE-24) against the test's own means, and their refusals; its last request (S-SATMAP) copied unchanged after
+//   the unit's run (test_imgsat.mjs satDriver), said so, and refused for any word off what was read; and with its output turned (docs/hle-gaps/4.8.md
 //   4.8.41: +0x8c4 1 to 3, scaled and without the map, against the test's own turns, and the refusals); S-PIPETEX's texture program (E147's Grainy Film
 //   texture build, docs/hle-gaps/4.3.md 4.3.49): a run with no pixel written and the memory program's end, and its
 //   refusals (the stages' page under another mask A, the memory program's input code, another destination size, a
@@ -68,6 +69,8 @@ import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
 import { RUN_NS, P, J, TURN } from '../src/dev/imgpipe.mjs';
+import { RUN_NS as SAT_NS } from '../src/dev/imgsat.mjs';
+import { satDriver } from './test_imgsat.mjs';
 import { jpegOfFrame, decodeJpeg, JpegStream } from '../src/lab/jpeg.mjs';
 import { decodeJpeg as refDecode } from '../refs/jpeg.mjs';
 import { jpegSegments } from '../refs/exif.mjs';
@@ -1341,6 +1344,51 @@ export function imgpipeUnits() {
       scaled(over, skip);
       ok(refused(re, mgo), `Shadow Adj's scaled means: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
     }
+    // request 5, S-SATMAP: the picture with the unit's two maps, copied unchanged and said so. The unit's run first, by
+    // its driver (test_imgsat.mjs), on the pictures and maps of the same probe; the words the driver writes (X)
+    const SDST = 0xBC849400, sat = m.devices.imgsat, unit = satDriver(sat), ones = { 0x1080: 0x1111104, 0x1084: 0x1000, 0x1100: 4, 0x1120: 0x1000100, 0x1524: 0x7f0000, 0x10d8: 0x80, 0x10e0: 0x80, 0x10e8: 0x80, 0x10ec: 0x2000, 0x10f4: 0x2000, 0x10fc: 0x2000, 0x111c: 0x404040, 0x113c: 0x8000800 };
+    const SATW = { 0x1258: 0xdc00c5, 0x1310: 7, 0x1348: 3, 0x134c: 0x1e0028, 0x1350: 0x8700ca, 0x1354: 0x800000, 0x1358: 1, 0x135c: 0x8027c8, 0x1360: 4, 0x1368: 0x96001c, 0x136c: 0x1e0065, 0x1370: 0x2c770c27, 0x1374: 0xd1a, 0x1378: 0xfff0100, 0x137c: 0x4014, 0x1380: 0x6a, 0x1384: 0x29000a, 0x13c0: 0 };
+    const satgo = (over = {}, skip = [], c = 0x80000, extra = {}) => {
+      wr(0x004, 0x80041); wr(0x014, 0x100001); wr(0x01c, c);
+      const page = { 0x1014: 0, 0x1018: 0, 0x1244: 0, 0x1248: 0, 0x124c: 0, 0x1250: 0, 0x14e4: 0, 0x1254: 0, 0x1364: 0 };
+      for (let o = 0x1080; o <= 0x1140; o += 4) page[o] = 0;
+      for (let o = 0x1388; o < 0x13c0; o += 4) page[o] = 0;
+      for (let i = 0; i < 12; i++) page[0x152c + 4 * i] = i % 2 ? 0 : 0x400;
+      put({ ...page, ...ones, ...SATW, 0x46c: 0xd0, 0x470: 0x10000, 0x474: 0x76543210, 0x47c: 4, 0x480: 1, 0x484: 0x10000, 0xcd4: 0x1000000, 0xcf0: 0xb, 0xb508: 0x29b, 0xb50c: 0x5e, 0xb71c: -14, 0xb720: -14, [P.format]: 0x1000002, [P.pitch]: 0xd0, 0xb470: 0x47f, 0xb478: 0x1a40003,
+        [P.src_size]: 0x4380650, [P.src]: SSRC >>> 4, 0xb554: 0x1b6c0, [P.dst]: SDST >>> 4, [P.dst_x]: 0, [P.dcx]: 0xffcd8800, [P.dcy]: 0xffde4800, [P.dst_size]: 0x4380650, [P.dst_last]: 0x437064f, ...over }, skip);
+      for (const [lo, n] of [[0x60000, 4096], [0x68000, 256], [0x68800, 32]]) for (let i = 0; i < n; i++) if (!skip.includes(lo + 4 * i)) wr(lo + 4 * i, i);
+      put(extra, []);
+      for (const [o, v] of [[0x034, 0x100001], [0x03c, c], [0x0cc, 0], [0x024, 0x80000], [0x220, 1], [0x13c, 0x100000], [0x140, 0], [0x0e8, 0x100000]]) wr(o, v);
+    };
+    satgo();
+    ok(refused(/no finished run of the unit/, mgo), `Shadow Adj's last request without the unit's run is refused: ${said.slice(said.indexOf('('))}`);
+    unit.start(); unit.go(); clock.advance(clock.t + SAT_NS); unit.handler(); unit.end();
+    const dsize = SP * SH, blank = new Uint8Array(dsize).fill(0x5a);
+    for (const word of [0, 1]) {
+      bus.write(SDST, blank);
+      said = '';
+      satgo(word ? { 0x137c: 0x40ff, 0x1380: 1, 0x1384: 2, 0x10cc: 0x23401d4, 0x10d0: 0x23401d4, 0x10d4: 0x23401d4 } : {});
+      const done = run1(), got = mem(SDST, dsize), last = u.last();
+      let wrong = 0, spilled = 0;
+      for (let i = 0; i < dsize; i++) { if (i % SP < 2 * SW) { if (got[i] !== src[i]) wrong++; } else if (got[i] !== 0x5a) spilled++; }
+      ok(done && wrong === 0 && spilled === 0 && last.sat && last.unit_run === 1 && last.strength === (word ? 255 : 20) && /S-SATMAP: Shadow Adj's 1616 x 1080 picture at 0xbc849400 is its source unchanged: the tone correction \(strength \d+\) is not applied/.test(said),
+        `S-SATMAP: the ${SW} x ${SH} source as it is (${wrong} bytes differ, ${spilled} beside the rows)${word ? ', the same for another strength and with an earlier Sepia\'s pair left in the control that is off' : ''}, and it is said: ${said}`);
+    }
+    ok(u.sat_runs === 2, `S-SATMAP's runs are counted (${u.sat_runs})`);
+    for (const [name, re, over, skip, extra] of [['map 1\'s address', /\+0x1354 0x00800001 against 0x00800000 of the unit's last run/, { 0x1354: 0x800001 }], ['map 2\'s pitch', /\+0x1360/, { 0x1360: 8 }], ['another curve', /\+0x136c/, { 0x136c: 0x1e0066 }], ['another result word', /\+0x13c0 0x00012344 against 0x00000000/, { 0x13c0: 0x12344 }],
+      ['map 1\'s step', /\+0x1258 0x00dc00c6 against 0x00dc00c5/, { 0x1258: 0xdc00c6 }], ['map 1\'s start', /\+0xb508/, { 0xb508: 0x29c }], ['map 2\'s start', /\+0xb720/, { 0xb720: 0 }], ['another block size', /\+0x1350.*\+0xb71c/, { 0x1348: 4 }], ['no block size', /\+0x1348/, { 0x1348: 0 }],
+      ['form 1 of the maps', /\+0x1080 0x01110104/, { 0x1080: 0x1110104 }], ['the chroma control on', /\+0x10c8/, { 0x10c8: 1 }], ['a colour matrix', /\+0x10d8/, { 0x10d8: 0x81 }], ['a stage word the driver does not write', /\+0x1260 0x00000000/, {}, [], { 0x1260: 0 }],
+      ['a table word unwritten', /\+0x63ffc not written/, {}, [0x63ffc]], ['a page word unwritten', /\+0x137c not written/, {}, [0x137c]], ['the image format 3076', /3074|0x01000001/, { [P.format]: 0x1000001, 0x8c0: 0, 0xb574: 0 }], ['a 4101 source', /\+0x47c/, { 0x47c: 2 }], ['a scale', /not its source's/, { [P.dst_size]: 0x4380640, [P.dst_last]: 0x437063f }]]) {
+      satgo(over, skip, 0x80000, extra);
+      ok(refused(re, mgo), `S-SATMAP: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    }
+    // the tables' place is storage under these masks alone
+    wr(0x004, 0x80041); wr(0x014, 0x100001); wr(0x01c, 0);
+    ok(refused(/write 0x9c260000/, () => wr(0x60000, 0)), `the maps' stage's tables without the mask C are refused: ${said}`);
+    // a later run of the unit with its maps elsewhere: the words of the first no longer pass
+    unit.start({ over: { 0x6b0: 0x8027d0 } }); unit.go(); clock.advance(clock.t + SAT_NS); unit.handler(); unit.end();
+    satgo();
+    ok(refused(/\+0x135c 0x008027c8 against 0x008027d0/, mgo) && u.sat_runs === 2, `S-SATMAP: the maps of an earlier run are refused: ${said.slice(said.indexOf('('))}`);
     // the same masks into 3074 are not taken for it, nor a 3074 source without the reduction unit into 4101
     means(R1, { [P.format]: 0x1000002 });
     ok(refused(/only the decode's go is modelled/, mgo), `the block means' masks into 3074 are refused as an unknown go: ${said.slice(said.indexOf('('))}`);

@@ -2659,8 +2659,9 @@ if (take("the camera's own sleep")) {
   bad += rs.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
 }
 // JPEG Edit's Black & White, Sepia and Saturation under camapp 3 (the pipeline block's colour program, docs/hle-gaps/4.8.md
-// 4.8.42): each from a 1616 x 1080 picture to a new file, read back from the card by the independent readers: E143
-// here, E146 and E147 each in a process of its own
+// 4.8.42): each from a 1616 x 1080 picture to a new file, read back from the card by the independent readers; then
+// Shadow Adj (4.8.55), whose file has its source's pixels, said by the session (S-SATMAP): E143 here, E146 and E147
+// each in a process of its own
 if (take("playback's colour edits")) {
   const { colourEditSession, COLOUR_EDIT_BODIES } = await import('../test/test_coloredit.mjs');
   const { spawn } = await import('node:child_process');

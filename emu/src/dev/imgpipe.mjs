@@ -350,6 +350,18 @@
 //   3  the first again with blocks of 4, 8, 16 or 32 (a longer side below 1024, 2048, 9601, above: 0x5048fc6d..87)
 //   4  kind 5: from the two, two maps, by a unit of its own at 0x9c500000 (src/dev/imgsat.mjs, S-IMGSAT)
 //   5  kind 3, stage 0xf001: the picture into the destination with the two maps (0x5048ff43..0x5048ffe8)
+// Request 5 is S-SATMAP: THE TONE CORRECTION IS NOT APPLIED, the destination gets the source's pixels unchanged. Its
+// masks are the colour program's with C 0x80000 (+0x03c the same), and the stages' page has the maps' stage on (O+0
+// 0x1111104, whose bits 13..12 are 1 for mode 1's two maps, 0x50509978) and every other one off, with (D, 0x504f1c93
+// and 0x5047f7e0..0x5047fb8b; X): +0x1258 map 1's step over the picture, ((w - 1) << 13) / (W - 1), x | y << 16;
+// +0x1348 log2 of request 3's block; +0x134c, +0x1354, +0x1358 map 1's size, address >> 4 and pitch in 64 cells and
+// +0x1350, +0x135c, +0x1360 map 2's; +0xb508, +0xb50c map 1's start, ((w - 1) << 12) less half of (W - 1) steps;
+// +0xb71c, +0xb720 map 2's in 1/32 of a cell, ((w - 1) << 4) less half of (W - 1) << (5 - log2), so that its cells lie
+// on request 3's blocks' centres; +0x136c, +0x1370 the unit's curve; +0x137c bits 7..0 the strength, +0x1380 and
+// +0x1384 the local contrast; +0x13c0 the unit's result word; and three tables of the firmware's, 4096 words at
+// +0x60000, 256 at +0x68000 and 32 at +0x68800. How the stage makes a pixel of these is not known, and S-IMGSAT has
+// written no map; the model checks that the geometry is the one read and that the maps are the unit's last run's, so
+// that nothing but Shadow Adj's own last request is let through, and copies.
 // The means are A-IMGPIPE-23 (I): a cell is the mean, rounded to nearest, of its block's luma and of the chroma samples
 // that lie in the block, each plane as the reduction unit's other runs take it (A-IMGPIPE-8). The order of a cell's
 // bytes is A-IMGPIPE-24 (?): Y, Cb, Cr, 0; no code of the CPU's that reads a 4101 picture was found, so nothing in the
@@ -524,8 +536,13 @@ const FORMAT_LUMA = 1, LUMA_KIND = 0x8c0;
 // input unit's words for a 4101 source (X; the code 2, 0x50479d0c)
 const FORMAT_4101 = 4, CELL_BYTES = 4, CELLS = 0xb5b8, MEAN_CODES = [3, 7, 15, 31];
 const MEANS_CHAIN = [[PRE.input, 0xf], [PRE.next, 0xe010000], [0xcf0, 0x1a], [PRE.on, 1], [PRE.flag, 0], [PRE.rsz, 0x207], [0xb4e0, 0x81], [0xb4b8, 0x1001], [0xb70c, 0x10], [0xb768, 1]];
-// request 5's mask C, the stages' unit's part for the two maps (X)
-const SAT_C = 0x80000;
+// S-SATMAP (above): request 5's mask C and go, the stage's words with one value, those that say what it is asked for,
+// the curve's constant, the starts of its maps, and the firmware's three tables
+const SAT_C = 0x80000, SAT_GO = MEM_GO.map(([o, v]) => [o, o === 0x03c ? SAT_C : v]), SAT_FORM = 0x01111104;
+const SAT_FIXED = [[0x1254, 0], [0x1310, 7], [0x1364, 0], [0x1374, 0xd1a], [0x1378, 0x0fff0100], ...words(0x1388, 14).map((o) => [o, 0]), ...words(0x152c, 12).map((o, i) => [o, i % 2 ? 0 : 0x400])];
+const SAT = { step1: 0x1258, log2: 0x1348, size1: 0x134c, size2: 0x1350, at1: 0x1354, pitch1: 0x1358, at2: 0x135c, pitch2: 0x1360, sv: 0x1368, ab: 0x136c, c: 0x1370, strength: 0x137c, contrast: 0x1380, contrast2: 0x1384, word: 0x13c0,
+  x1: 0xb508, y1: 0xb50c, x2: 0xb71c, y2: 0xb720 };
+const SAT_CURVE = 0x2c77, SAT_TABLES = [[0x60000, 0x64000], [0x68000, 0x68400], [0x68800, 0x68880]], MAP_PITCH = 128;
 const CELL_INPUT = [[0x470, 0], [0x474, 0x76543210], [0x47c, 2], [0x480, 1], [0x484, 0x10000]];
 // the output's direction and its mirror bit (above; 4.8.41): the source's quarter turn clockwise, counterclockwise and
 // its half turn. Not in P: the set-up writes the whole page, and a bare 0 is the straight output
@@ -672,6 +689,8 @@ export class ImgPipe {
     this.odd_runs = 0;                 // the decodes of a picture of an odd width or height, and the scales of such block means (A-IMGPIPE-21)
     this.means_runs = 0;               // Shadow Adj's block means into the image format 4101 (A-IMGPIPE-23, A-IMGPIPE-24)
     this.cells_runs = 0;               // and the runs that scale such a picture
+    this.sat_runs = 0;                 // S-SATMAP: the runs that should apply the unit's two maps, and copy
+    this.sat = null;                   // the unit that makes them (src/dev/imgsat.mjs), set by the machine
     this.encodes = 0;                  // the encode program's runs, measures included (A-IMGPIPE-11 to -13)
     this.scaled_encodes = 0;           // those whose picture the memory program scales in the same go
     this.zero_quants = 0;              // those with a quantization table entry of 0 (A-IMGPIPE-13)
@@ -701,7 +720,8 @@ export class ImgPipe {
     return RANGES.some(([lo, hi]) => off >= lo && off < hi) || (this.still && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi))
       || (this.texture() && off >= TEX_PAGE[0] && off < TEX_PAGE[1])
       || (this.develops() && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi))
-      || (off >= SUM_PAGE[0] && off < SUM_PAGE[1] && this.written.has(0x004) && this.r(0x004) === SUM_A);
+      || (off >= SUM_PAGE[0] && off < SUM_PAGE[1] && this.written.has(0x004) && this.r(0x004) === SUM_A)
+      || (this.satMasks() && SAT_TABLES.some(([lo, hi]) => off >= lo && off < hi));
   }
   // the set-up of a development in progress, outside still mode (its mask A written since the last go)
   develops() { return !this.still && this.written.has(0x004) && (this.r(0x004) & DEVELOP_BIT) !== 0; }
@@ -711,6 +731,8 @@ export class ImgPipe {
     const r = (o) => this.r(o), at = (o) => hex8((r(o) << 4) >>> 0), size = (o) => `${r(o) & 0xffff} x ${r(o) >>> 16}`;
     return `a development on the pipeline block (masks A ${hex8(r(0x004))}, B ${hex8(r(0x014))}, C ${hex8(r(0x01c))}; from ${at(P.src)}, ${size(P.src_size)}, to ${at(P.dst)}, ${size(P.dst_size)}, format word ${hex8(r(P.format))})`;
   }
+  // S-SATMAP: the set-up of Shadow Adj's last request in progress (its masks written since the last go)
+  satMasks() { return this.texture() && this.written.has(0x01c) && this.r(0x01c) === SAT_C; }
   // S-PIPETEX: the set-up of the texture program in progress (its mask A written since the last go)
   texture() { return this.written.has(0x004) && this.r(0x004) === TEX_A; }
   // the raw program whose go is due (imgraw.mjs): its request kind, 11 by the mask A's bit 1, 1 by the raw input alone
@@ -729,9 +751,11 @@ export class ImgPipe {
       && is(D.out_mode, 1) && is(MEM_INPUT[0][0], MEM_INPUT[0][1]) && is(MEM_INPUT[2][0], MEM_INPUT[2][1]);
   }
   // which of JPEG Edit's Shadow Adj's programs the words written since the last go set up, by the masks and the image
-  // format 4101 on the output's side: the block means, a 4101 picture scaled, or null for neither
+  // format 4101 on the output's side: the block means, a 4101 picture scaled, the picture with
+  // the two maps, or null for none
   shadow() {
     const is = (o, v) => this.written.has(o) && this.r(o) === v, a = this.r(0x004);
+    if (this.satMasks() && is(0x014, MEM_B[0])) return 'sat';
     if (!this.written.has(0x004) || !is(0x01c, 0) || !this.written.has(P.format) || (this.r(P.format) & 0x10f) !== FORMAT_4101) return null;
     if (a === MEM_A[0] && is(0x014, MEM_B[1])) return 'means';
     return (MEM_A.includes(a) || a === MEM_A_FULL) && is(0x014, MEM_B[0]) && is(...CELL_INPUT[2]) ? 'cells' : null;
@@ -762,7 +786,6 @@ export class ImgPipe {
       this.pending = null;
       this.regs[DIRECT_STATUS >> 2] = (this.regs[DIRECT_STATUS >> 2] | value) >>> 0; this.update(); return;
     }
-    if (!dbg && this.texture() && this.r(0x01c) === SAT_C && !this.known(off)) return no('JPEG Edit\'s Shadow Adj, its last request: the picture through the two maps of the unit at 0x9c500000 is not modelled');
     if (dbg || size !== 4 || (off & 3) || !this.known(off)) return no('');
     this.touched = true;
     if (off === ENC_FULL && !this.still && value !== ENC_FULL_BIT) return no('+0x1a4 other than its bit 5');
@@ -799,7 +822,7 @@ export class ImgPipe {
     if (off === GO.at(-1)[0] && value === 0 && this.shadow() !== null) {
       // a go of JPEG Edit's Shadow Adj
       if (this.busy()) return no('a start while a run is in progress');
-      const why = this.shadow() === 'means' ? this.startMeans() : this.startCells();
+      const why = { means: () => this.startMeans(), cells: () => this.startCells(), sat: () => this.startSat() }[this.shadow()]();
       this.written.clear(); this.jwritten.clear(); this.started = false;
       if (why) return no(why);
       this.regs[off >> 2] = value;
@@ -1370,6 +1393,47 @@ export class ImgPipe {
     this.cells_runs += 1;
     if ((w | h) & 1) this.odd_runs += 1;
     return this.shadowRun({ cells: true, src, src_pitch: pitch, width: w, height: h, step: [map.ax, map.ay], from: [map.x0, map.y0], taps: f }, map, resampleCells(filtered, w, map));
+  }
+  // S-SATMAP, Shadow Adj's request 5 (above): its words checked against what was read of them and against the unit's
+  // last run, then the source copied unchanged: the tone correction is not applied, and it is said
+  startSat() {
+    const r = (o) => this.r(o), at = (o) => `+0x${o.toString(16)} ${hex8(r(o))}`, what = 'last request (S-SATMAP)', name = `Shadow Adj's ${what}`;
+    const page = [...this.written].filter((o) => o >= TEX_PAGE[0] && o < TEX_PAGE[1]), own = new Set([...STAGE_WORDS, ...SAT_FIXED.map(([o]) => o), ...Object.values(SAT)]);
+    // (the chroma control off keeps an earlier Sepia's pair in its other words, X: they are written, and any)
+    const stages = STAGE_WORDS.filter((o) => !CHROMA.slice(1).includes(o)).map((o) => [o, o === O_AT ? SAT_FORM : MATRIX.includes(o) ? (o === MATRIX[1] || o === MATRIX[3] ? 0 : MATRIX_ONE) : STAGE_OFF.get(o) ?? 0]);
+    const need = [P.src, P.src_size, P.dcx, P.dcy, P.dst_size, P.dst_last, P.dst, P.dst_x, P.format, P.pitch, MEM_PITCH, MEM_HALF, ...CHROMA.slice(1), ...Object.values(SAT), ...SAT_TABLES.flatMap(([lo, hi]) => words(lo, (hi - lo) / 4))];
+    const why = this.shadowWords(what, SAT_GO, need, [...MEM_INPUT, ...COLOUR_CHAIN, ...stages, ...SAT_FIXED]);
+    if (why) return why;
+    const more = page.filter((o) => !own.has(o));
+    if (more.length) return `${name}: the stage words ${more.slice(0, 8).map(at).join(', ')}: not among those the driver writes for it`;
+    const s = this.shadowSource(what);
+    if (typeof s === 'string') return s;
+    const { w, h } = s;
+    if (r(P.dst_size) !== r(P.src_size) || r(P.dst_last) !== (((h - 1) << 16) | (w - 1)) >>> 0 || s32(r(P.dcx)) !== -((w - 1) << 11) || s32(r(P.dcy)) !== -((h - 1) << 11)) {
+      return `${name}: the destination ${hex8(r(P.dst_size))} / ${hex8(r(P.dst_last))}, ${hex8(r(P.dcx))}, ${hex8(r(P.dcy))} is not its source's ${w} x ${h}`;
+    }
+    // the maps: the unit's last run's, in place, size, pitch, curve and result word
+    const run = this.sat?.last() ?? null;
+    if (run === null || this.sat.busy()) return `${name}: no finished run of the unit at 0x9c500000 made its maps`;
+    const size = (m) => (m.height << 16 | m.width) >>> 0, { map1, map2 } = run;
+    const given = [[SAT.at1, map1.at >>> 4], [SAT.pitch1, map1.pitch / MAP_PITCH], [SAT.size1, size(map1)], [SAT.at2, map2.at >>> 4], [SAT.pitch2, map2.pitch / MAP_PITCH], [SAT.size2, size(map2)],
+      [SAT.ab, run.curve[0]], [SAT.c, (SAT_CURVE << 16 | run.curve[1]) >>> 0], [SAT.word, run.result]].filter(([o, v]) => r(o) !== v);
+    if (given.length) return `${name}: ${given.map(([o, v]) => `${at(o)} against ${hex8(v)}`).join(', ')} of the unit's last run`;
+    // their geometry over the picture
+    const lg = r(SAT.log2);
+    if (lg < 2 || lg > 5) return `${name}: ${at(SAT.log2)}: blocks of 4 to 32 are the driver's`;
+    const step = (mw, n) => Math.trunc(((mw - 1) << 13) / (n - 1)), sx = step(map1.width, w), sy = step(map1.height, h);
+    const first1 = (mw, n, st) => (((mw - 1) << 12) - ((n - 1) * st >>> 1)) >>> 0, first2 = (mw, n) => (((mw - 1) << 4) - (((n - 1) << (5 - lg)) >> 1)) >>> 0;
+    const placed = [[SAT.size2, ((h >> lg) << 16 | w >> lg) >>> 0], [SAT.step1, (sy << 16 | sx) >>> 0], [SAT.x1, first1(map1.width, w, sx)], [SAT.y1, first1(map1.height, h, sy)], [SAT.x2, first2(map2.width, w)], [SAT.y2, first2(map2.height, h)]].filter(([o, v]) => r(o) !== v);
+    if (placed.length) return `${name}: ${placed.map(([o, v]) => `${at(o)} against ${hex8(v)}`).join(', ')} for maps of ${map1.width} x ${map1.height} and ${map2.width} x ${map2.height} over ${w} x ${h}`;
+    const map = this.output(w, h);
+    if (typeof map === 'string') return map;
+    if (map.c || map.luma || map.dir) return `${name}: only a straight 3074 destination is modelled`;
+    const out = new Uint8Array(map.bytes * h), row = new Uint8Array(map.bytes);
+    for (let y = 0; y < h; y++) { this.bus.read(s.src + y * s.pitch, row); out.set(row, y * map.bytes); }
+    this.sat_runs += 1;
+    this.m.stderr(`om-emu: om1.imgpipe S-SATMAP: Shadow Adj's ${w} x ${h} picture at ${hex8(map.dst)} is its source unchanged: the tone correction (strength ${r(SAT.strength) & 0xff}) is not applied`);
+    return this.shadowRun({ sat: true, src: s.src, src_pitch: s.pitch, width: w, height: h, unit_run: run.n, strength: r(SAT.strength) & 0xff }, map, out);
   }
   // a run of Shadow Adj's: its rows (map.bytes each) written and the resizer's end raised RUN_NS on (A-IMGPIPE-1)
   shadowRun(rec, map, out) {

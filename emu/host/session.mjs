@@ -520,7 +520,7 @@ export async function openSession(o = {}) {
   const { nvramChoice, fileNvram } = await import('./nvram.mjs');
   const { pngRaw } = await import('./server.mjs');
   const { callSpec } = await import('../src/debug/call.mjs');
-  const { frameSource } = await import('../src/lab/sources.mjs');
+  const { frameSource, SOURCES } = await import('../src/lab/sources.mjs');
   const { onMachine } = await import('../src/machine.mjs');
   const { maskDoc } = await import('../src/lab/maskreport.mjs');
   const { languages } = await import('../src/lab/resources.mjs');
@@ -832,6 +832,8 @@ export async function openSession(o = {}) {
     for (const x of pl.stand_ins_in_use()) standins.add(x);
     if (pl.patch_audit) { const d = pl.patch_audit_doc(); for (const t of d.tasks) tasks.add(t); audit = { ...d, tasks: [...tasks] }; }
   };
+  // Shadow Adj ran in this script, in this session or one before a restart (S-SATMAP: its files have no tone correction)
+  const shadowRan = () => standins.has('S-SATMAP') || !!pl?.stand_ins_in_use().includes('S-SATMAP');
   // positions: the physical controls' positions a power:off left (src/lab/player.mjs power), which the next session's
   // start reads: a restart after power:off is the same camera powered on
   const open = (positions = null) => {
@@ -984,7 +986,7 @@ export async function openSession(o = {}) {
         if (!pl?.session) throw new SessionRefused(`no session (${pl?.phase ?? 'none'})`);
         const [w, h, raw] = pl.session.hdmi_frame(), file = local(st.file);
         writeLocal(file, pngRaw(w, h, raw));
-        Object.assign(rec, { file, size: [w, h], device: 'hdmi', source: frameSource('hdmi', !!pl.scene_used), sha16: createHash('sha256').update(raw).digest('hex').slice(0, 16) });
+        Object.assign(rec, { file, size: [w, h], device: 'hdmi', source: frameSource('hdmi', !!pl.scene_used, shadowRan()), sha16: createHash('sha256').update(raw).digest('hex').slice(0, 16) });
       } else if (st.kind === 'shot') {
         if (!frame) throw new SessionRefused('no frame published yet in this session');
         const file = local(st.file);
@@ -992,7 +994,7 @@ export async function openSession(o = {}) {
         rec.file = file;
         rec.size = [frame.w, frame.h];
         rec.device = frame.device;
-        rec.source = frameSource(frame.device, !!pl.scene_used);     // what the picture is, in words (src/lab/sources.mjs)
+        rec.source = frameSource(frame.device, !!pl.scene_used, shadowRan());     // what the picture is, in words (src/lab/sources.mjs)
         if (pl.frame_error) {                      // the display's composite is refused: this is the last one drawn before
           rec.stale = pl.frame_error;
           frameRefused.stale_shots.push({ step: rec.step, file });
@@ -1005,7 +1007,7 @@ export async function openSession(o = {}) {
         if (!f) throw new SessionRefused(`no ${st.path} on the card`);
         const file = local(st.local);
         writeLocal(file, f.bytes);
-        Object.assign(rec, { path: f.path, size: f.bytes.length, file });
+        Object.assign(rec, { path: f.path, size: f.bytes.length, file, ...(shadowRan() ? { source: SOURCES.shadow } : {}) });
       } else if (st.kind === 'exif') {
         const x = exifOf(st.path);
         if (!x) throw new SessionRefused(`no ${st.path} on the card`);
@@ -1289,7 +1291,7 @@ export async function openSession(o = {}) {
           if (!f) throw new SessionRefused(`--card-get: no ${g.path} on the card`);
           const file = path.resolve(g.local);
           writeLocal(file, f.bytes);
-          say(`--card-get: ${f.path} (${f.bytes.length} bytes) -> ${file}`);
+          say(`--card-get: ${f.path} (${f.bytes.length} bytes) -> ${file}${shadowRan() ? `. ${SOURCES.shadow}` : ''}`);
         } catch (e) {
           if (BUG(e)) throw e;
           errors.push(e.message);

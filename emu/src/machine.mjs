@@ -257,6 +257,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // the local tone correction unit at 0x9c500000, on a board that gives it (src/dev/imgsat.mjs; passive until the
   // firmware writes it), after unit 12
   const imgsat = boardKnows('imgsat') ? new ImgSat(m, lclock, intc, BOARD.imgsat) : null;
+  // (its maps' consumer is the pipeline block, which checks what it is given against the unit's last run: S-SATMAP)
+  if (imgpipe && imgsat) imgpipe.sat = imgsat;
   // the RAW codec at 0x9be80000, on a board that gives it (src/dev/cic.mjs; passive until the firmware writes it)
   const cic = boardKnows('cic') ? new Cic(m, lclock, intc, BOARD.cic) : null;
   // the NAND flash controller at 0x98d01000, on a board that gives it (src/dev/nand.mjs; mapped once the lab connects

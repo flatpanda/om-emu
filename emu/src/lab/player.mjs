@@ -494,6 +494,7 @@ export class Player {
     this.opened = false;             // a session was opened (the first one's start is the log's)
     this.patch_tasks = new Set();
     this.rec_ran = new Set();        // the recorder's stand-ins that ran in the closed sessions (rec.mjs): the card keeps their pictures
+    this.shadow_ran = false;         // Shadow Adj ran in a closed session (S-SATMAP): the card keeps its files
     this.closed_stand_ins = null;    // the last closed session's stand_ins_in_use()
     this.scene_used = false;         // a scene input turned S-SCENE's live view on in any session (stays: S-SCENE in use)
     this.scene_published = null;     // the session's S-SCENE state at its last published frame (scene_moved)
@@ -596,6 +597,7 @@ export class Player {
       this.publish_audio();
       this.a15_frames_closed += this.session.a15_frames;
       for (const n of this.session.storage?.rec?.ran ?? []) this.rec_ran.add(n);
+      if (this.session.lab?.sim?.m?.devices?.imgpipe?.sat_runs) this.shadow_ran = true;
       this.closed_stand_ins = this.stand_ins_in_use();
       try { this.session.close(); } finally { this.session = null; this.app_wait = null; }
     }
@@ -744,6 +746,7 @@ export class Player {
     if (pipe?.planar_runs) used.push('A-IMGPIPE-7');                                        // a run into the format 3079 (E146, E147)
     if (pipe?.luma_runs) used.push('A-IMGPIPE-22');                                         // a run into the format 3076 (E143's face picture)
     if (pipe?.means_runs) used.push('A-IMGPIPE-23', 'A-IMGPIPE-24');                        // Shadow Adj's block means into the format 4101
+    if (pipe?.sat_runs || this.shadow_ran) used.push('S-SATMAP');                           // Shadow Adj's last request: a copy, no tone correction
     if (pipe?.reduced_runs) used.push('A-IMGPIPE-8');                                       // a decode through the reduction unit (INFO's detail view)
     if (pipe?.offset_runs) used.push('A-IMGPIPE-9');                                        // a run into a row's middle (INFO's detail view, the index view)
     if (pipe?.limited_runs) used.push('A-IMGPIPE-10');                                      // a decode of a stream given in parts (a file above 0x40000 bytes)

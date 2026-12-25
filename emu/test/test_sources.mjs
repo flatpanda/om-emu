@@ -5,7 +5,7 @@
 //                   image before, never a sensor image; a picture taken in the session by the stand-ins in use (the
 //                   firmware's header and the lab's JPEG under S-JPEGENC, the Exif by the route that ran: TAKE_MAIN's
 //                   fills, H-TAKEFILLS or S-EXIFPRM's inputs; with S-CIC the .ORF's S-RAWFRAME pattern beside the
-//                   .JPG's; S-RECFILE's whole file without S-JPEGENC, nothing where no
+//                   .JPG's; with S-SATMAP that Shadow Adj's tone correction is not applied, in both; S-RECFILE's whole file without S-JPEGENC, nothing where no
 //                   picture was taken); every stand-in a sentence names has a row in the Stand-ins
 //                   tab; both pages take the sentences from the module through web/ui.mjs showSources (run on a made-up
 //                   status for every device, scene and recorder), carry none of their own, and the play server
@@ -64,8 +64,14 @@ export async function sourcesUnits() {
   // a RAW + JPEG picture where the body makes no .ORF: said after the JPEG's sentence, and only there
   const noOrf = pictureSource([...INPUTS, 'S-NOORF']);
   ok(noOrf === `${pictureSource(INPUTS)} ${SOURCES.no_orf}` && /makes no \.ORF on this body/.test(noOrf) && !/\.ORF/.test(pictureSource(INPUTS)) && pictureSource(['S-NOORF']) === '', `a RAW + JPEG picture without its .ORF: ${noOrf.slice(-90)}`);
+  // Shadow Adj ran (S-SATMAP): both sentences say that its tone correction is not applied, after what they say without it
+  // and alone where no picture was taken; without it neither does
+  ok(/THE LAB DOES NOT APPLY ITS TONE CORRECTION \(S-SATMAP\)/.test(SOURCES.shadow) && /preview and the file it saves have their source's tones unchanged, not the camera's$/.test(SOURCES.shadow), `Shadow Adj's sentence: ${SOURCES.shadow}`);
+  for (const list of [NATIVE, FILLS, INPUTS, RAW, ['S-RECFILE'], [...INPUTS, 'S-NOORF']]) ok(pictureSource([...list, 'S-SATMAP']) === `${pictureSource(list)} ${SOURCES.shadow}.` && !pictureSource(list).includes('S-SATMAP'), `a picture with Shadow Adj run: ${pictureSource([...list, 'S-SATMAP'])}`);
+  ok(pictureSource(['S-CARD', 'S-SATMAP']) === `${SOURCES.shadow}.`, 'Shadow Adj on a picture from elsewhere: its sentence alone');
+  for (const dev of ['tft', 'evf', 'hdmi']) for (const scene of [false, true]) ok(frameSource(dev, scene, true) === `${frameSource(dev, scene)}. ${SOURCES.shadow}` && !frameSource(dev, scene).includes('S-SATMAP'), `${dev} with Shadow Adj run: ${frameSource(dev, scene, true)}`);
   // every stand-in a sentence names has a row
-  const texts = [...Object.values(SOURCES.frame).flatMap((x) => Object.values(x)), ...Object.values(SOURCES.picture), ...Object.values(SOURCES.raw), SOURCES.no_orf];
+  const texts = [SOURCES.shadow, ...Object.values(SOURCES.frame).flatMap((x) => Object.values(x)), ...Object.values(SOURCES.picture), ...Object.values(SOURCES.raw), SOURCES.no_orf];
   const named = new Set(texts.flatMap((x) => x.match(/\b[SH]-[A-Z0-9]+\b/g) ?? [])), rows = standInRows();
   ok(named.size >= 4 && [...named].every((l) => typeof rows[l] === 'string'), `the stand-ins the sentences name have rows: ${[...named].filter((l) => !(l in rows)).join(' ') || [...named].join(' ')}`);
   // the pages: no sentence of their own, showSources from ui.mjs, which picks what the module's functions pick; the
@@ -77,13 +83,13 @@ export async function sourcesUnits() {
       `${page}: the line under the status bar, the Card panel's note, the call from showStatus`);
   }
   let same = true, n = 0;
-  for (const device of ['tft', 'evf', undefined]) for (const scene of [false, true]) for (const list of [NATIVE, FILLS, INPUTS, RAW, ['S-RECFILE'], []]) {
+  for (const device of ['tft', 'evf', undefined]) for (const scene of [false, true]) for (const list of [NATIVE, FILLS, INPUTS, RAW, ['S-RECFILE'], [], [...NATIVE, 'S-SATMAP'], ['S-SATMAP']]) {
     const els = { 's-source': { textContent: null }, 'card-source': { textContent: null } }, stand_ins = [...list, ...(scene ? ['S-SCENE', 'H-REQ'] : [])];
     showSources({ device, stand_ins }, (id) => els[id]);
-    same &&= els['s-source'].textContent === (device ? 'What this picture is: ' + frameSource(device, scene) : '') && els['card-source'].textContent === pictureSource(stand_ins);
+    same &&= els['s-source'].textContent === (device ? 'What this picture is: ' + frameSource(device, scene, list.includes('S-SATMAP')) : '') && els['card-source'].textContent === pictureSource(stand_ins);
     n += 1;
   }
-  ok(same && n === 36, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
+  ok(same && n === 48, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
   const { ASSETS } = await import('../host/playcli.mjs');
   // (every module reached from ui.mjs, at the path the browser asks for: web/ is the server's root)
   const imports = [], walk = (url, file) => {

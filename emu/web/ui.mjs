@@ -20,7 +20,7 @@ export function pcm16(b64) {
 // the line under the status bar and the Card panel's note
 export function showSources(s, get = $) {
   const used = s.stand_ins || [];
-  get('s-source').textContent = s.device ? 'What this picture is: ' + frameSource(s.device === 'evf' ? 'evf' : 'tft', used.includes('S-SCENE')) : '';
+  get('s-source').textContent = s.device ? 'What this picture is: ' + frameSource(s.device === 'evf' ? 'evf' : 'tft', used.includes('S-SCENE'), used.includes('S-SATMAP')) : '';
   get('card-source').textContent = pictureSource(used);
 }
 

@@ -3957,6 +3957,15 @@ if (take("port placement (place.mjs)")) {
   pl.bad.forEach((x) => console.log('  ', x));
   bad += pl.bad.length;
 }
+// functions and words the map placed wrongly on some body: the rules that place them and the committed table
+if (take("the placing rules (test_ruleplaces.mjs)")) {
+  const { rulePlaceTests } = await import('../test/test_ruleplaces.mjs');
+  const rp = rulePlaceTests();
+  console.log(`the placing rules (test_ruleplaces.mjs): ${rp.checks - rp.bad.length}/${rp.checks}`);
+  rp.bad.forEach((x) => console.log('  ', x));
+  parts(rp);
+  bad += rp.bad.length;
+}
 // the port's map cache without firmware (test_portcache.mjs): buildMap's search memo against builds from scratch, and
 // the cache's file names and eviction (src/fw/portcache.mjs)
 if (take("port map cache (portcache.mjs, the xmap memo)")) {

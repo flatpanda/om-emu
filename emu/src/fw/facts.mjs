@@ -11,7 +11,7 @@ import {
   MODULE9_OUTLINE_E143, MODULE9_PAIR_E143, PALETTE_RESEND_E143, DISPLAY_SYNC_SEND_E143, SYNC_SEND_E143, RESEND_RETURN_E143,
   MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, API_OBJECT_E143, GUI_DEVICES_E143,
   GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, THROUGH_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
-  HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143,
+  HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143, MUTEX_E143,
   LEVEL_POST_RETURN_E143, LEVEL_FUNC_E143, KCB0_E143, INIT_TASK_E143, OLYQERD_E143, DISPLAY_LOOP_E143, DISPLAY_REPLIES_E143,
   UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, POWER_OFF_E143, POWER_LATER_E143, POWER_SLEEP_E143,
   TOUCH_INIT_E143, TOUCH_TASK_E143, TOUCH_TASK_ID_E143, OLYTAST_E143, OLYEVWT_E143, TP_FLAG_E143,
@@ -1700,6 +1700,22 @@ export function ipiTables(img, cpus) {
   }
   if (!loadsOf(img.subarray(at, at + IPI_POST_SPAN), regs).length) throw new Error(`ipiTables: the post at ${h8(0x50000000 + at)} does not load ${h8(regs)}, the word after its descriptors`);
   return { desc, regs };
+}
+
+// The kernel's mutex lock and unlock (fact 'mutex', and through bin/port.mjs the places of E143's loc_mtx 0x500112f2 and
+// unl_mtx 0x500168fb, src/lab/kernel.mjs SVC). Each opens with its argument and the test of its own context check, the
+// byte its CPU's kcb points to at +16 for the lock and at +28 for the unlock: `exth d0; mov 0,a3; mov (0x8050),d1;
+// asl2 d1; mov <kcbs>,a0; mov (d1,a0),a0; mov (16,a0),a0; movbu (a0),d2; mov 1,d1; cmp 0,d2; bne`, and `exth d0; clr d1;
+// mov d1,(4,sp); mov (0x8050),d1; mov <kcbs>,a3; asl2 d1; mov (d1,a3),a0; mov (28,a0),a0; ..` (D). Each form once on each
+// of the 19 bodies (X, a byte scan of the expanded images). The map places them so on every body but
+// E148, where it put the unlock on the wait on a flag 0x5001648e (E143's wai_flg 0x500169d6) and the lock in another
+// function, 0x50011228 (D): its own are 0x50016ec3 and 0x500174af, E144's addresses. Returns {loc, unl} (disassembly
+// notation; null where the form is not met); throws for two.
+const LOC_MTX = [0x18, 0x9f, 0x00, 0x31, 0x50, 0x80, 0x55, 0xfc, 0xdc, null, null, null, null, 0xf3, 0x84, 0xf8, 0x20, 0x10, 0xf0, 0x48, 0x85, 0x01, 0xaa, 0x00, 0xc9];
+const UNL_MTX = [0x18, 0x04, 0x46, 0x04, 0x31, 0x50, 0x80, 0xfc, 0xdf, null, null, null, null, 0x55, 0xf3, 0x87, 0xf8, 0x20, 0x1c, 0xf0, 0x48, 0x85, 0x01, 0xaa, 0x00, 0xc9];
+export function kernelMutex(img) {
+  const [loc, unl] = [[LOC_MTX, 'mutex locks'], [UNL_MTX, 'mutex unlocks']].map(([form, what]) => oneAt(img, form, 'kernelMutex', what));
+  return { loc: loc === null ? null : 0x50000000 + loc, unl: unl === null ? null : 0x50000000 + unl };
 }
 
 // The function the audio level's request posts to CPU 2 (fact 'xcpu.level_func', and through bin/port.mjs the place of
@@ -10429,6 +10445,7 @@ export function readFacts({ img, family, resLoad }) {
   facts.menu = { list_menu: listMenu(img), ...menuMemory(img), ...(take !== undefined && { take, caller }), ...(task !== undefined && { task }) };
   const cpus = kernelCpus(img), handlers = handlerTables(img, cpus), ipi = ipiTables(img, cpus);
   facts.kernel = { cpus, ...(handlers !== undefined && { handlers }), ...(ipi !== undefined && { ipi }) };
+  facts.mutex = kernelMutex(img);
   facts.errlog = { entry: errlogEntry(img) };
   facts.scpu = { backup: scpuBackup(img), watchdog: scpuWatchdog(img) };
   const frame = frameWait(img), sleep = timerSleep(img), sync = displaySync(img);
@@ -10529,7 +10546,8 @@ export function readFacts({ img, family, resLoad }) {
 // 'take-caller'); the GUI task's entry at its start trace's load (guiTask, 'task-trace'); the function direct start after its checks (funcDirect, 'direct-checks'); the event broker init by its opening and slot loop (brokerInit, 'broker-slots'); the
 // error log by its test of the id's module (errlogEntry, 'module-test'); the interrupt handler tables at the attach's
 // stores (handlerTables, 'attach-stores'); the inter-CPU post's descriptors and doorbell registers where the post
-// indexes them (ipiTables, 'post-index'); the remaining-shots query at the callee whose
+// indexes them (ipiTables, 'post-index'); the kernel's mutex lock and unlock by their openings (kernelMutex,
+// 'mutex-opening'); the remaining-shots query at the callee whose
 // result the application's getAvailableShootCount stores (shotsQuery, 'shots-method'); the SD card's HLS media status
 // word at the one its setter's medium 4 stores (mediaStatus, 'status-setter'), its mount state word at the one the
 // mount state's setter stores for medium 4 (mountState, 'mount-setter'); the touch panel's open by its
@@ -10551,6 +10569,7 @@ export function rulePlaces(facts) {
     [ERRLOG_E143, { to: facts.errlog.entry, how: 'module-test' }],
     ...(facts.kernel.handlers !== undefined ? [[HANDLER_TABLE_E143, { to: facts.kernel.handlers, how: 'attach-stores' }]] : []),
     ...(facts.kernel.ipi !== undefined ? [[IPI_DESC_E143, { to: facts.kernel.ipi.desc, how: 'post-index' }], [IPI_REGS_E143, { to: facts.kernel.ipi.regs, how: 'post-index' }]] : []),
+    ...['loc', 'unl'].filter((k) => facts.mutex?.[k] != null).map((k) => [MUTEX_E143[k], { to: facts.mutex[k], how: 'mutex-opening' }]),
     [SHOTS_QUERY_E143, { to: facts.card.shots_query, how: 'shots-method' }],
     [MEDIA_STATUS_E143, { to: facts.media_status, how: 'status-setter' }],
     [MOUNT_STATE_E143, { to: facts.mount_state, how: 'mount-setter' }],

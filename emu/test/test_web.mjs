@@ -60,7 +60,7 @@ import { jpegSegments } from '../refs/exif.mjs';
 import { browserNvram } from '../web/nvram.mjs';
 import * as OPFS from '../web/opfs.mjs';
 import { playerArgs } from '../web/args.mjs';
-import { FakeDir, installFakeOpfs } from './fakeopfs.mjs';
+import { FakeDir, FakeFile, installFakeOpfs } from './fakeopfs.mjs';
 import { MODEL } from '../src/fw/model.mjs';
 import { pngRgba } from '../host/server.mjs';
 import { buildExfat } from './test_storage.mjs';
@@ -692,6 +692,41 @@ export async function cardTests() {
     ok(JSON.stringify(gone) === JSON.stringify([OPFS.NVRAM_DIR, pdir]) && JSON.stringify(Object.keys(fake.dump())) === JSON.stringify([`firmware-${MODEL}/manifest.json`, 'nvram-E999/nvram.json']),
       `clearNvram: removed ${JSON.stringify(gone)}, left ${JSON.stringify(Object.keys(fake.dump()))}`);
   } finally { restore(); }
+  // a save of the settings that fails or is cut leaves the document before it: the write runs out of space half way
+  // (X, Chrome: QuotaExceededError), and the save is cut after each of its OPFS calls (the tab closed), the write itself
+  // half done. A document from before the numbers (nvram.json) is read, and goes with the next save; files of which
+  // none is whole are refused by the newest one's name, and stay
+  {
+    const root = new FakeDir().seed({ [`${OPFS.NVRAM_DIR}/nvram.json`]: '{"v":1}' }), back = installFakeOpfs(root), D = OPFS.NVRAM_DIR, open = FakeFile.prototype.createSyncAccessHandle;
+    const v = async () => (await OPFS.loadNvram().catch((e) => ({ v: e.message })))?.v ?? null, files = () => Object.keys(root.dump()).join();
+    const half = (then) => { FakeFile.prototype.createSyncAccessHandle = async function () { const h = await open.call(this); return { ...h, write: (b, o) => { h.write(b.subarray(0, b.length >> 1), o); then(); } }; }; };
+    try {
+      ok(await v() === 1, 'the kept settings: a document from before the numbers');
+      half(() => { throw Object.assign(new Error('No space available for this operation'), { name: 'QuotaExceededError' }); });
+      const full = await OPFS.storeNvram('{"v":2}').then(() => null, (e) => e.message);
+      ok(/No space/.test(full ?? '') && await v() === 1 && files() === `${D}/nvram.json`, `the kept settings, no space for a save: ${full}; kept ${await v()}, ${files()}`);
+      FakeFile.prototype.createSyncAccessHandle = open;
+      const seen = [], d = root.entries.get(D), names = ['getFileHandle', 'removeEntry'];
+      for (let cut = 0; cut < 20; cut++) {
+        let left = cut, ended = true;
+        const gone = () => { throw new Error('the tab is gone'); }, step = () => { if (left-- <= 0) gone(); };
+        for (const n of names) d[n] = async function (...x) { step(); return FakeDir.prototype[n].apply(this, x); };
+        if (left === 1) half(() => { left = 0; gone(); });
+        await OPFS.storeNvram('{"v":2}').catch(() => { ended = false; });
+        for (const n of names) delete d[n];
+        FakeFile.prototype.createSyncAccessHandle = open;
+        seen.push(await v());
+        if (ended && d.entries.size === 1) break;
+        d.entries.clear();
+        d.entries.set('nvram.json', new FakeFile(new TextEncoder().encode('{"v":1}')));
+      }
+      ok(/^1+2+$/.test(seen.join('')) && files() === `${D}/nvram-1.json`, `the kept settings, a save cut at each step: ${seen.join('')}; then ${files()}`);
+      await OPFS.storeNvram('{"v":3}');
+      ok(await v() === 3 && files() === `${D}/nvram-2.json`, `the kept settings, the next save: ${await v()}, ${files()}`);
+      root.seed({ [`${D}/nvram-2.json`]: '{"v":', [`${D}/nvram-1.json`]: '' });
+      ok(String(await v()).startsWith(`OPFS ${D}/nvram-2.json: `) && files().split(',').length === 2, `control: no whole one: ${await v()}, ${files()}`);
+    } finally { FakeFile.prototype.createSyncAccessHandle = open; back(); }
+  }
   // an OPFS that does not open (a private window of Firefox) keeps nothing, with the reason, and the card's lock is not
   // taken; the control: one that opens has no reason
   {
@@ -716,6 +751,12 @@ export async function cardTests() {
       const b = new Uint8Array([1, 2, 3]);
       await OPFS.store(b, b, { bin: { name: M.bin, size: 3 } }, nodeHash, { rom: M.rom_sha256, res: M.res_sha256, nand: M.res_nand?.extract_sha256 }, b);
       const now = await OPFS.info();
+      // a store that fails leaves no cache behind, not the old manifest over new blocks (the boot would stop at it)
+      const res = root.entries.get(`firmware-${MODEL}`);
+      res.getFileHandle = async function (n, o) { if (n === 'res.bin' && o?.create) throw new Error('No space available'); return FakeDir.prototype.getFileHandle.call(this, n, o); };
+      const failed = await OPFS.store(b, b, { bin: { name: M.bin, size: 3 } }, nodeHash, { rom: M.rom_sha256, res: M.res_sha256, nand: M.res_nand?.extract_sha256 }, b).then(() => null, (e) => e.message);
+      delete res.getFileHandle;
+      ok(failed === 'No space available' && await OPFS.info() === null, `a store of the cache that fails: ${failed}, ${JSON.stringify(await OPFS.info())}`);
       ok(now?.nand?.sha256 === M.res_nand?.extract_sha256 && root.dump()[`firmware-${MODEL}/nand.bin`] === '\x01\x02\x03', `store() puts the new extract in its place: ${JSON.stringify(now)}`);
     } finally { back(); }
   }

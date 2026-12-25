@@ -101,7 +101,7 @@ export class SioBus {
   }
   sim() { return this.lab.sim; }
   // the IIC devices' labels (a raw one has its own rows in the used list, src/lab/player.mjs)
-  get labels() { return [...new Set([...this.devices.values()].filter((d) => !d.raw).map((d) => d.label))]; }
+  get labels() { return [...new Set([...this.devices.values()].filter((d) => !d.rawLink).map((d) => d.label))]; }
   // H-SIOMAP: PER_SIO's channel map set by the firmware's own setter (fact 'sio.map_init'), the end of PER_SIO's
   // channel init, which the boot runs and the lab does not: without it the map word is 0 and a channel's index is read
   // from low memory (X: E132's charger transfer went to index 0). Then S-SIOIIC's hooks and its idle step. mapped: the
@@ -134,7 +134,7 @@ export class SioBus {
   _rx_start(h, r) {
     const index = r.d0 & 0xFF, ch = this.channel(index);
     if (ch === null) return this.lab.passthrough(r);
-    const raw = !!this.devices.get(ch).raw, count = (raw ? r.d1 : r.a1) & 0xFFFF;
+    const raw = !!this.devices.get(ch).rawLink, count = (raw ? r.d1 : r.a1) & 0xFFFF;
     if (raw && (r.a1 & 0xFFFF)) this.fail(r, `a receive with a1 ${r.a1 & 0xFFFF} on channel ${ch}: not a raw one`);
     if (this.rx.has(index)) this.fail(r, `a second receive on channel ${ch} before its transfer`);
     if (!count || !r.a0) this.fail(r, `a receive of ${count} bytes into ${where(r.a0)} on channel ${ch}`);
@@ -147,7 +147,7 @@ export class SioBus {
     const sim = this.sim(), n = r.d1 & 0xFFFF, dev = this.devices.get(ch);
     if ((r.a1 & 0xFF) !== 0) this.fail(r, `a polled transfer (a1 ${r.a1 & 0xFF}) on channel ${ch}: only the start the controller's interrupt ends is modelled`);
     if (!n || !r.a0) this.fail(r, `a transfer of ${n} bytes from ${where(r.a0)} on channel ${ch}`);
-    if (dev.raw) {
+    if (dev.rawLink) {
       const kept = this.rx.get(index);
       this.rx.delete(index);
       if (kept?.count !== n) this.fail(r, `a raw transfer of ${n} bytes with a receive of ${kept?.count ?? 'none'} on channel ${ch}`);
@@ -178,7 +178,7 @@ export class SioBus {
   // interrupt delivers it
   idle_step() {
     if (!this.ends.length) {
-      for (const d of this.devices.values()) if (d.raw && d.step()) return 'again';
+      for (const d of this.devices.values()) if (d.rawLink && d.step()) return 'again';
       return false;
     }
     const e = this.ends.shift(), lab = this.lab, sim = this.sim(), [txDone, rxDone] = this.f.done;

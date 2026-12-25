@@ -79,7 +79,7 @@ export class IsMcu {
   // that never raises RDY
   constructor(pins, { statusRx = 3, readyLow = false } = {}) {
     this.label = 'S-ISMCU';
-    this.raw = true;                     // src/lab/sio.mjs: transfers of plain bytes, not IIC segments
+    this.rawLink = true;                 // src/lab/sio.mjs: transfers of plain bytes, not IIC segments
     this.pins = pins;
     this.statusRx = statusRx;
     this.readyLow = readyLow;

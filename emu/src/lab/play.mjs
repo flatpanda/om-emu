@@ -2004,7 +2004,7 @@ export class PlaySession extends N.NavSession {
     this.zoom_driven = false;      // S-ZOOMDRV ran in this session
     this.lv_zoomed = false;        // A-LVZOOM: the live view showed a part of the sensor's frame (lvarea.mjs)
     this.lv_tele = null;           // the Digital Tele-converter's settings, {on, ratio in percent} (tele_read)
-    this.zoom_replan = null;       // the lab time a native lens has told the camera its new zoom step by (zoom_tick)
+    this.zoom_replan = null;       // the lab time a native lens has told the camera its new zoom step by (lens_moved)
     this.lv = null;                // the live view's attach: { device, address, start, geometry, area (its registers), key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
     this.through_restart = false;  // S-THROUGH: the application restarted it, H-REQ's request due again (through_resend)
@@ -4906,7 +4906,6 @@ export class PlaySession extends N.NavSession {
     if (next.meter === 'frame' && !this.camapp?.can_meter()) throw new ValueError(`scene: meter frame: ${this.camapp ? `the metering job of ${MODEL} is not read (S-METER: E143, E146 and E147)` : 'the camera application does not run'}`);
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SCENE`);
     this.scene = next;
-    if (this.lens && next.lens.focal_mm !== base.lens.focal_mm) this.zoom_replan = lab.lab_time() + LENS_REPORT_NS;
     if (drive !== null) this.zoom_run(drive);
     else if (c !== null && Object.hasOwn(c, 'focal_mm')) this.zoom_drive = null;   // (moved by hand: the motor stops)
     if (next.liveview && !on0) this.scene_attach();
@@ -4941,23 +4940,29 @@ export class PlaySession extends N.NavSession {
     const { focal_mm } = zoomDriveAt(sc.lens.mount, d, this.lab.lab_time());
     return focal_mm === sc.lens.focal_mm ? null : SC.zoomTo(sc, focal_mm);
   }
+  // The native lens (lens.mjs) moved to another zoom step, which it tells the camera in its next state reply, up to 100 ms
+  // after: the exposure is planned again then (zoom_tick), as the plan made at the move is the step before's (X, E143
+  // with the 12-50). Called where the lens moves (camapp.mjs lens_zoom, in the plan's run), and not where the scene
+  // changes: a zoom made in playback or in the menu moves the lens at the return to the shooting screen, and the start's
+  // plan moves it from its wide end to the scene's 25 mm. The mutant no-zoomreplan: no second plan
+  // (test/test_zoom.mjs's control)
+  lens_moved() { if (this.opts.mutant !== 'no-zoomreplan') this.zoom_replan = this.lab.lab_time() + LENS_REPORT_NS; }
   // The motor's run up to now, after an idle slice, a wait's slice and a step: the scene's focal length, and at a new zoom
   // step the camera's (S-EXPOSE's plan with its lens_zoom; between two steps the firmware sees nothing). At the end of
   // the range it stops. True where the focal length moved or the camera planned again: the slice is then one a --replay runs (on_idle_tick)
   zoom_tick() {
-    // a native lens (lens.mjs) tells the camera its step in its next state reply, up to 100 ms after: planned at the
-    // change alone, the exposure stayed the step before's until the next input (X, E143 with the 12-50)
     const due = !!this.zoom_replan && this.lab.lab_time() >= this.zoom_replan;
-    if (due) { this.zoom_replan = null; this.camapp?.expose(); }
+    if (due) {
+      this.zoom_replan = null;
+      if (this.camapp) this.camapp.planned_for = null;       // (on a setting screen too, where the scene is the last plan's)
+      this.camapp?.expose();
+    }
     if (!this.zoom_drive) return due;
     const next = this.zoom_now();
     if (next !== null) {
       const step = this.scene.lens.mount.step_mm;
       this.scene = next;
-      if (next.lens.mount.step_mm !== step) {
-        this.camapp?.expose();
-        if (this.lens) this.zoom_replan = this.lab.lab_time() + LENS_REPORT_NS;
-      }
+      if (next.lens.mount.step_mm !== step) this.camapp?.expose();
     }
     if (zoomDriveAt(this.scene.lens.mount, this.zoom_drive, this.lab.lab_time()).end) this.zoom_drive = null;
     return due || next !== null;

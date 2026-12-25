@@ -182,10 +182,12 @@ export class NativeLens {
     const t = (this.tids ?? []).find((id) => lab.nk.tcb(id) === cur);
     return t === undefined ? null : `task ${t} ${h8(lab.nk.entry(t))}`;
   }
-  // the zoom ring to the step nearest focal_mm (S-SCENE's focal length): the lens reports it at the driver's next
-  // state poll (X: every 100 ms)
+  // the zoom ring to the step nearest focal_mm (S-SCENE's focal length), true where it moved: the lens reports it at the
+  // driver's next state poll (X: every 100 ms)
   zoom(focal_mm) {
-    if (this.mcu.setFocal(focal_mm)) this.log.push(['zoom', `${this.mcu.focal()} mm`]);
+    const moved = this.mcu.setFocal(focal_mm);
+    if (moved) this.log.push(['zoom', `${this.mcu.focal()} mm`]);
+    return moved;
   }
   // the focus group to the scene's focus distance (S1's focus, or the scene's own setting), as an AF the lab does not
   // run would leave it: the lens reports the position at the next state poll

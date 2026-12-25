@@ -1883,7 +1883,13 @@ export class CamApp {
   // and the driver's apertures and focal lengths are all derived again (LENS_DERIVE), so its widest aperture follows
   lens_zoom(focal_mm) {
     const lab = this.s.lab;
-    if (this.s.lens) { this.s.lens.zoom(focal_mm); return; }        // the native lens: its zoom ring (lens.mjs)
+    if (this.s.lens) {                                              // the native lens: its zoom ring (lens.mjs)
+      // (the start's move plans once more only for a lens whose widest aperture follows the zoom: with the default
+      // 12-40 the start's plan is the later ones', X, E143, Av 1276; with the 12-50 it was the wide end's, Av 1358 for
+      // 1497)
+      if (this.s.lens.zoom(focal_mm) && (this.plan || varies(this.lens_spec()))) this.s.lens_moved();
+      return;
+    }
     if (!LENS_MOUNT) { this.builtin_zoom(focal_mm); return; }
     const z = stepOf(this.lens_spec(), focal_mm);
     if (z === this.zoom) return;

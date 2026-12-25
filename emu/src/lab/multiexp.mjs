@@ -1,6 +1,7 @@
-// Multiple Exposure (settings 266 the frames, 267 Auto Gain; docs/hle-gaps/4.3.md 4.3.80): which shots are its frames
-// and what each weighs, read from the shot's record and the firmware's own combine step; and the lab's picture of the
-// combination. The recording of it is camapp.mjs's (S-TAKEPIC, S-MULTIEXP).
+// Multiple Exposure (settings 266 the frames, 267 Auto Gain; docs/hle-gaps/4.3.md 4.3.80, 4.3.89): which shots are its
+// frames and what each weighs, read from the shot's record and the firmware's own combine step, and the record's fields
+// that step reads. The step itself runs natively in REC_IMAGE (rec.mjs multi_sum) on the frames' Bayer buffers
+// (rawscene.mjs S-RAWSCENE); the requests are camapp.mjs's (S-TAKEPIC).
 //
 // The application's requests to REC (REC_EXEC_MAIN), two frames (X, E143):
 //   a frame's shot      command 19, Mode 8194 (its display image); no command 16, so no file
@@ -13,7 +14,17 @@
 //                       with setting 266 written without the menu the first shot of the pair is one)
 // REC's combine step (0x5054ccb5, D) adds the sources in the RAW frame one by one: the running sum with the gain 2048
 // (0x5054ce3a), each source with the gain function's 0x5054d2bd: 256 / the record's frame count where the record's Auto
-// Gain byte is 1, else 256, in both cases times 8 (2048: 1.0, I from the running sum's own).
+// Gain byte is 1, else 256, in both cases times 8 (2048: 1.0, D: src/dev/imgraw.mjs).
+// For each source (0x5054cd44..0x5054cf66, D) it asks unit 11 for the correction of the frame first (0x5054d997, the library's
+// kind 18) unless the record's +7477 is 1, then the library's composite 0x5049001b, which brings each source to the black
+// 1024 and the white balance 1.0 (kind 1, from the record's four black levels at +37912 and four gains at +37810, its
+// clip level +6724 x 4) and adds the two (kind 11). At its end it takes the record of a source for the packet's (the
+// first, or the second where +37982 has bit 4: 0x5054d302), makes its +7477 1 and its clip level the least of the
+// sources' (0x5054cf6d, 0x5054d32a). The mode's step 0x5054cab9 then has the thumbnail (0x5053c999, not where the
+// record's +38204 is set) and the statistics for the display (0x5053ced5) made from the sum.
+import { runtime } from './hle.mjs';
+import { A, isUnmapped } from '../fw/model.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
 
 export const COMBINE = { mode: 4098, still: 4097, mode_at: 72, count_at: 124, max: 4 };
 export const GAIN_ONE = 2048;
@@ -38,38 +49,23 @@ export function gainFields(img) {
 // A frame's gain as the gain function gives it (2048: 1.0)
 export const sourceGain = ({ frames, auto }) => (auto === 1 ? Math.trunc(256 / frames) : 256) << 3;
 
-// A-MULTIEXP-1: the frames [w, h, rows of YCbCr 4:2:2 bytes] (scene.mjs renderFrame's form) added in linear light with
-// their gains: each back through BT.601 and the renderer's transfer curve (gamma 1/2.2), the sum clipped at white, and
-// through both again. The chroma of a pixel pair is the mean of the two pixels', as the renderer makes it
-const clip = (v) => (v < 0 ? 0 : v > 255 ? 255 : v), byte = (v) => clip(Math.round(v));
-export function combineFrames(frames, gains) {
-  const [w, h] = frames[0], lin = Float64Array.from({ length: 256 * 16 + 1 }, (_, i) => (i / 4080) ** 2.2);
-  if (frames.some(([a, b]) => a !== w || b !== h)) throw new Error(`the frames of a multiple exposure of different sizes: ${frames.map(([a, b]) => `${a} x ${b}`).join(', ')}`);
-  const enc = Float64Array.from({ length: 4098 }, (_, i) => 255 * (Math.min(i, 4096) / 4096) ** (2 / 2.2));    // over the square root
-  const curve = (v) => { const s = v >= 1 ? 4096 : Math.sqrt(v) * 4096, i = s | 0; return enc[i] + (enc[i + 1] - enc[i]) * (s - i); };
-  const g = gains.map((v) => v / GAIN_ONE), sum = new Float64Array(6);
-  const rows = Array.from({ length: h }, (_, y) => {
-    const out = new Uint8Array(2 * w);
-    for (let x = 0; x < 2 * w; x += 4) {
-      sum.fill(0);
-      for (let k = 0; k < frames.length; k++) {
-        const r = frames[k][2][y], cb = r[x + 1] - 128, cr = r[x + 3] - 128;
-        for (let p = 0; p < 2; p++) {
-          const l = r[x + 2 * p];
-          sum[3 * p] += g[k] * lin[(clip(l + 1.402 * cr) * 16 + 0.5) | 0];
-          sum[3 * p + 1] += g[k] * lin[(clip(l - 0.344136 * cb - 0.714136 * cr) * 16 + 0.5) | 0];
-          sum[3 * p + 2] += g[k] * lin[(clip(l + 1.772 * cb) * 16 + 0.5) | 0];
-        }
-      }
-      let cb = 0, cr = 0;
-      for (let p = 0; p < 2; p++) {
-        const R = curve(sum[3 * p]), G = curve(sum[3 * p + 1]), B = curve(sum[3 * p + 2]);
-        out[x + 2 * p] = byte(0.299 * R + 0.587 * G + 0.114 * B);
-        cb += -0.168736 * R - 0.331264 * G + 0.5 * B; cr += 0.5 * R - 0.418688 * G - 0.081312 * B;
-      }
-      out[x + 1] = byte(128 + cb / 2); out[x + 3] = byte(128 + cr / 2);
-    }
-    return out;
-  });
-  return [w, h, rows];
+// The record's fields the combine step reads and writes, from its own instructions on this body (E143's addresses): the
+// first black level's load `movhu (d32,a0),d0`, the first gain's, the clip level's `movhu (d16,a0),d0` and the store
+// `movbu d0,(d16,a0)` of the corrected flag; the function that makes the clip level from the record (0x5054ee7a, which REC's
+// preparation of a Mode 4098 request calls for the sources, 0x5054f80d, a0 the record); and the two steps after the sum. Returns {black, gain, clip,
+// corrected: the offsets, level, thumb, stats: the functions} or {skip}
+const SUM_E143 = { black: 0x5054CD7A, gain: 0x5054CDAD, clip: 0x5054CE21, corrected: 0x5054CF6D, level: 0x5054EE7A, thumb: 0x5053C999, stats: 0x5053CED5 };
+const LOADS = { black: [0xfc, 0x60], gain: [0xfc, 0x60], clip: [0xfa, 0x60], corrected: [0xfa, 0x50] };
+export function sumFields(sim) {
+  const F = {};
+  for (const [k, a] of Object.entries(SUM_E143)) {
+    const at = A(a);
+    if (isUnmapped(at)) return { skip: `the port places no ${k} (E143 ${h8(a)})` };
+    F[k] = at;
+    if (!LOADS[k]) continue;
+    const b = sim.read(runtime(at), 6), wide = LOADS[k][0] === 0xfc;
+    if (b[0] !== LOADS[k][0] || b[1] !== LOADS[k][1] || (wide && (b[4] || b[5]))) return { skip: `the combine step's ${k} ${h8(at)} has another form on this body` };
+    F[k] = b[2] | b[3] << 8;
+  }
+  return F;
 }

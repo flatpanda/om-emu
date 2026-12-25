@@ -338,7 +338,9 @@ import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './ra
 import { hex8 as h8 } from '../util/hex.mjs';
 import { insnLength } from '../core/cpu.mjs';
 import { decodeJpeg, jpegOfFrame } from './jpeg.mjs';
-import { gainFields } from './multiexp.mjs';
+import { gainFields, sumFields } from './multiexp.mjs';
+import { sceneRaw, rawPicture } from './rawscene.mjs';
+import { WB_ONE } from '../dev/imgraw.mjs';
 import { ART_MODE, artList, artModes } from './artbkt.mjs';
 
 class RecError extends FirmwareError {}
@@ -815,6 +817,9 @@ const recFacts = () => fact('rec_file', REC_FILE_E143);
 // 17:9) is refused
 const ASPECT_FILL = 5, SIZES_END = 128;
 
+// the black level the image library brings a multiple exposure's sources to (0x504843c1, D), on its 14-bit scale
+const COMMON_BLACK = 1024;
+
 export class RecFile {
   // storage: src/lab/storage.mjs Storage (its session, its fnode and name layouts, the recorder's clock read)
   constructor(storage) {
@@ -871,6 +876,7 @@ export class RecFile {
     // picture's file is read from the registration's block at FILECLBK's reply, and REC_FILE's reply is taken (the
     // rule's record steps; recFileInline's version has no file context either, but its registration's, context)
     this.frame = this.R.record !== undefined;
+    this.raw_keep = null;          // the shot whose Bayer buffer holds a frame of its own (camapp.mjs multi_record)
     this.raw_pictures = 0;         // the pictures with an .ORF (S-CIC, H-CICINIT)
     this.records = [];             // (the family) each picture's REC_FILE run {requests, allocs, reply, file}
   }
@@ -1001,8 +1007,84 @@ export class RecFile {
     const record = lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
     return record ? artModes((a, n) => lab.sim.read(a, n), record + F.list, F) : [];
   }
-  // a combination of frames recorded (camapp.mjs multi_record)
-  multi_combined() { for (const n of ['S-MULTIEXP', 'A-MULTIEXP-1']) this.ran.add(n); }
+  // S-RAWSCENE: the shot id as a multiple exposure's frame (docs/hle-gaps/4.3.md 4.3.89), at TAKE_MAIN's reply for it: its
+  // record's gains from REC_PREPRO's white-balance step natively (H-RECWB over S-RAWTHUMB, as record() runs them for a
+  // picture: REC_PREPRO does not run), the scene's frame [w, h, rows] in its Bayer buffer by them (rawscene.mjs,
+  // A-RAWSCENE-1), and the fields the combine step reads which TAKE's fills left 0 (X): the sensor's black, the common one
+  // (the four at +37912 on E143), the clip level by REC's own function (0x5054ee7a, which REC_PREPRO runs on
+  // each source of a Mode 4098 request, 0x5054f7fc..0x5054f838), and the corrected flag, as the frame
+  // has nothing for unit 11 to correct. Returns {id, wb: the sites' gains, black, white: in the frame's 12-bit pixels, address}
+  multi_raw(id, frame) {
+    const lab = this.lab, sim = lab.sim, no = (why) => { throw new RecError(`S-RAWSCENE: the shot ${id}, a frame of a multiple exposure: ${why}: its Bayer frame is not made, and REC has nothing to add (docs/hle-gaps/4.3.md 4.3.89)`); };
+    if (!this.started) this.bring_up();
+    const G = this.raw_geometry(), F = (this.sum_at ??= sumFields(sim)), W = this.wb_geometry();
+    if (!G) no(this.raw_skip);
+    if (F.skip) no(F.skip);
+    if (!W) no(this.wb_skip ?? 'its white balance is off (OM_EMU_REC_WB=off)');
+    if (F.gain !== W.gains) no(`the combine step reads the gains at +${F.gain}, the white-balance step writes them at +${W.gains}`);
+    const record = lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0, shot = { id, record }, e0 = lab.kernel.errors.length;
+    rawThumb(lab, shot, G, W.thumb);
+    for (const n of ['S-RAWTHUMB', 'A-RAWTHUMB-1']) this.ran.add(n);
+    const wb = this.wb_step(shot).gains.slice(0, 4), black = COMMON_BLACK / 4;
+    sim.write(record + F.black, pack('<HHHH', COMMON_BLACK, COMMON_BLACK, COMMON_BLACK, COMMON_BLACK));
+    lab.call(F.level, { a0: record }, null, null, 2000000);
+    const c = sim.read(record + F.clip, 2), white = c[0] | c[1] << 8;
+    if (lab.kernel.errors.length !== e0 || white <= black || white > 4095) no(`its clip level by ${h8(F.level)} is ${white} (error logs: ${lab.kernel.errors.slice(e0).map(([x]) => h8(x)).join(' ') || 'none'})`);
+    sim.write(record + F.corrected, Uint8Array.of(1));
+    const raw = rawFrame(lab, shot, G, sceneRaw(frame, G, { black, white, wb }));
+    if (raw.outside) no(`its Bayer buffer ${h8(raw.address)} lies outside the CPU's view of the DRAM`);
+    for (const n of ['S-RAWSCENE', 'A-RAWSCENE-1', 'A-RAWFRAME-1']) this.ran.add(n);
+    return { id, wb, black, white, address: raw.address };
+  }
+  // REC's combination of a multiple exposure's frames natively (docs/hle-gaps/4.3.md 4.3.89): the request w (REC_EXEC_MAIN 16,
+  // Mode 4098) to the target shot id, over the frames multi_raw filled (raws its results). REC_MAIN's own function builds
+  // REC's packet from it with the message handed over at its receive (S-RECREQ; fact 'rec_request'), the packet goes to
+  // REC_IMAGE's queue as REC_PREPRO posts one, and REC_IMAGE's task runs the combine step 0x5054ccb5 to its reply, which is
+  // taken: the levelled frames and their sum are the pipeline block's (src/dev/imgraw.mjs, A-IMGRAW-1). S-SUMSTAT: the
+  // two steps after the sum (0x5053c999, 0x5053ced5: the thumbnail and the display's statistics of the sum) return at once,
+  // as the units they start are not modelled for a Bayer frame. Returns the sum's picture [w, h, rows] at the size the lab
+  // records (rawscene.mjs rawPicture), its white the least of the frames' clip levels, as the step's end keeps it (0x5054d3d0)
+  multi_sum(w, id, raws) {
+    const lab = this.lab, sim = lab.sim, R = this.R, I = this.image, P = R.packet.fields, F = this.sum_at, G = this.raw_geometry(), Q = fact('rec_request', REC_REQUEST_E143), who = `REC's combination of ${raws.length} frames in the shot ${id}`;
+    const pk = lab.alloc(new Uint8Array(R.packet.size), 4), alive = lab.alloc(pack('<I', 1), 4), pipe = sim.m.devices.imgpipe, n0 = pipe.raw_runs, e0 = lab.kernel.errors.length;
+    const u32 = (a) => sim.u32(a >>> 0) >>> 0, hooked = [];
+    const hook = (a, fn, name) => { lab.hook(a, fn, name); hooked.push(a); };
+    const run = { given: 0, reply: null, task: null, stats: 0 };
+    try {
+      hook(Q.receive, (h, q) => {
+        if (disasm(q.mdr) !== Q.back) { lab.passthrough(q); return; }
+        run.given += 1;
+        sim.write(q.a0 >>> 0, pack('<IIII', ...w.map((v) => v >>> 0)));
+        h.finish(q, { d0: 0 });
+      }, 'S-RECREQ');
+      const built = lab.call(Q.build, { d0: 0, a0: pk }, null, null, 2000000).d0 | 0;
+      if (built !== 1 || run.given !== 1 || u32(pk + P.HandleTarget) !== raws[0].id || lab.kernel.errors.length !== e0) throw new RecError(`S-RECREQ: REC_MAIN's ${h8(Q.build)} for ${who}: the result ${built}, ${run.given} receives, HandleTarget ${u32(pk + P.HandleTarget)}, want the first frame's shot ${raws[0].id}`);
+      sim.write(pk + I.alive, pack('<I', alive));
+      for (const a of [F.thumb, F.stats]) hook(a, (h, r) => { run.stats += 1; this.ran.add('S-SUMSTAT'); h.finish(r, { d0: 0 }); }, 'S-SUMSTAT');
+      hook(I.reply.fn, (h, r) => {
+        if (run.reply !== null) throw new RecError(`S-RECREQ: a second reply for ${who}, from ${where(r.mdr)}`);
+        run.reply = r.d0 & 0xFFFF; run.task = lab.lt.current() === lab.nk.tcb(I.task.id);
+        h.finish(r, { d0: 1 });
+      }, 'S-RECREQ');
+      const q = sim.read(I.task.queue, 2), posted = lab.call(R.packet.post, { a0: pk, d0: q[0] | q[1] << 8 }, null, null, 2000000).d0;
+      this.ran.add('S-RECREQ');
+      if (posted !== 1) throw new RecError(`S-RECREQ: the post ${h8(R.packet.post)} of ${who} returned ${posted | 0}`);
+      for (const t0 = lab.lab_time(); ;) {
+        this.s.settle(who);
+        if (run.reply !== null && this.waiting(I.task.id)) break;
+        if (lab.lab_time() - t0 > LIMIT_MS * 1e6) throw new RecError(`${who}: no reply from REC_IMAGE after ${LIMIT_MS} ms of lab time (its state 0x${lab.nk.state(I.task.id).toString(16)}, ${pipe.raw_runs - n0} raw programs run)`);
+        lab.elapse(SLICE_MS, who);
+      }
+    } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); }
+    const runs = pipe.raw_runs - n0, sums = pipe.log.filter((x) => x.raw).slice(-runs).filter((x) => x.kind === 11), logs = lab.kernel.errors.slice(e0).map(([c]) => h8(c));
+    if (run.reply !== 0 || !run.task || logs.length) throw new RecError(`${who}: REC_IMAGE replied 0x${run.reply.toString(16)} (error logs: ${logs.join(' ') || 'none'})`);
+    // the target's buffer, which the last sum wrote (one frame alone is a copy of it, not levelled)
+    const at = rawFrame(lab, { id }, G, null).address, one = raws.length === 1;
+    if (runs < 0 || (!one && (sums.length !== raws.length - 1 || sums.at(-1).dst !== at))) throw new RecError(`${who}: ${sums.length} sums, the last at ${h8(sums.at(-1)?.dst ?? 0)}, want ${raws.length - 1} into its Bayer buffer ${h8(at)}`);
+    this.sums = (this.sums ?? 0) + 1;
+    this.last_sum = { id, address: at, runs: pipe.log.filter((x) => x.raw).slice(-runs), wb: raws.map((x) => x.wb), stats: run.stats };
+    return rawPicture(sim.read(at, G.stride / 10 * 16 * G.height), G, this.picture_size(), { black: COMMON_BLACK / 4, white: Math.min(...raws.map((x) => x.white)), wb: one ? raws[0].wb : [WB_ONE, WB_ONE, WB_ONE, WB_ONE] });
+  }
   // the Digital Tele-converter's ratio the shot id was taken with, as TAKE's EXIF set left it in the shot's record
   // (DigitalZoomRatio, numerator and denominator), in percent; null where no rule reads the record or the tag
   zoom_ratio(id) {
@@ -1338,9 +1420,11 @@ export class RecFile {
     if (this.image && !this.waiting(this.image.task.id)) throw new RecError(`${who}: REC_IMAGE (task ${this.image.task.id}) is not waiting on its queue`);
     const stream = encoderStream(jpeg);
     const shot = this.shot_alloc();
-    // S-RAWFRAME: the shot's Bayer buffer filled with the lab's pattern, before S-EXIFPRM and REC_PREPRO's place
-    const raw = shot && this.raw_geometry() ? rawFrame(lab, shot, this.raw) : null;
-    if (raw && !raw.outside) for (const n of ['S-RAWFRAME', 'A-RAWFRAME-1']) this.ran.add(n);
+    // S-RAWFRAME: the shot's Bayer buffer filled with the lab's pattern, before S-EXIFPRM and REC_PREPRO's place (a
+    // multiple exposure's keeps its own: the sum, or a frame alone, docs/hle-gaps/4.3.md 4.3.89)
+    const own_raw = !!shot && this.raw_keep === shot.id;
+    const raw = shot && this.raw_geometry() ? rawFrame(lab, shot, this.raw, own_raw ? null : undefined) : null;
+    if (raw && !raw.outside && !own_raw) for (const n of ['S-RAWFRAME', 'A-RAWFRAME-1']) this.ran.add(n);
     // S-RAWTHUMB: the shot's thumbnail, a reduction of S-RAWFRAME's pattern, for REC_PREPRO's white-balance step
     const wb = raw && this.wb_geometry() ? { thumb: rawThumb(lab, shot, this.raw, this.wb.thumb) } : null;
     if (wb) for (const n of ['S-RAWTHUMB', 'A-RAWTHUMB-1']) this.ran.add(n);
@@ -1941,7 +2025,7 @@ export class RecFile {
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
 export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
   'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC',
-  'H-CICINIT', 'S-CIC', 'A-CIC-1', 'S-MULTIEXP', 'A-MULTIEXP-1'];
+  'H-CICINIT', 'S-CIC', 'A-CIC-1', 'S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the
 // card still holds (a power cycle)
 export function recStandIns(rec, before = new Set()) {

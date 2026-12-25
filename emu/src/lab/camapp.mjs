@@ -1537,7 +1537,7 @@ export class CamApp {
     this.takepic_series = [];        // command 12's shots, {q, w, id, ..., captured, release}, till their replies
     this.takepic_merge = new Map();  // the shots answered as an HDR merge's frames, without a picture, with their releases
     this.takepic_merges = 0;         // the merges recorded
-    this.multi_shots = new Map();    // S-MULTIEXP: a multiple exposure's frames without a picture yet, shot -> {release, gain}
+    this.multi_shots = new Map();    // a multiple exposure's frames without a picture yet, shot -> {release, gain, raw: rec.mjs multi_raw's}
     this.multi_target = null;        // and the combination asked for, {id, sources: its frames' entries}
     this.takepic_due_shot = null;    // the shot of the capture that is due; the one whose picture is being recorded
     this.takepic_picture = null;
@@ -2371,12 +2371,12 @@ export class CamApp {
   }
   // the application's record request whose picture is being recorded (rec.mjs record), null for a still's
   takepic_request() { return this.takepic_picture?.request ?? null; }
-  // S-MULTIEXP: Multiple Exposure's still record requests (multiexp.mjs; docs/hle-gaps/4.3.md 4.3.80), of take_free's
-  // form (q the queue, w the four words). Mode 4098 names the combination's target and its sources, noted; its view is
-  // from then on the frames' with their gains (play.mjs picture_frame, A-MULTIEXP-1), in the last frame's place in the
-  // kept views, as the application asks for its rec view before its file (X). Mode 4097 of the target, or of a frame on
-  // its own, asks for the file: {shot, multi: {id, frames}} for multi_record, which pump runs before S-TAKEFREE's event
-  // and the reply. Else null, and take_free's rule holds
+  // Multiple Exposure's still record requests (multiexp.mjs; docs/hle-gaps/4.3.md 4.3.80), of take_free's form (q the
+  // queue, w the four words). Mode 4098 names the combination's target and its sources, which multi_record has REC add
+  // ({shot, multi: {id, frames, sum: the request}}; docs/hle-gaps/4.3.md 4.3.89) before the reply, so that the picture
+  // is there when the application asks for its rec view, which it does before the file (X). Mode 4097 of the target, or
+  // of a frame on its own, asks for the file: {shot, multi: {id, frames}} for multi_record, which pump runs before
+  // S-TAKEFREE's event and the reply. Else null, and take_free's rule holds
   multi_request(q, w, queues = apiQueues()) {
     const F = takeFree();
     if (!this.takepic_on || !F || queues[F.queue] !== q || (w[2] >>> 0) !== F.command) return null;
@@ -2386,16 +2386,13 @@ export class CamApp {
       const n = sim.u32(p + COMBINE.count_at) >>> 0, ids = Array.from({ length: Math.min(n, COMBINE.max) }, (_, k) => sim.u32(p + F.handle_at + 4 * (k + 1)) >>> 0);
       const from = `the combination of the ${n} shots ${ids.join(', ')} into the shot ${shot} (${what}, Mode ${mode})`;
       const unknown = ids.filter((id) => !this.multi_shots.has(id));
-      if (n < 1 || n > COMBINE.max || unknown.length) throw new FirmwareError(`S-MULTIEXP: ${from}: ${unknown.length ? `the shot ${unknown.join(', ')} is no frame of a multiple exposure the lab captured (Overlay takes one from a RAW file, setting 268)` : `1 to ${COMBINE.max} sources are read`}: not modelled, no picture is written`);
+      if (n < 1 || n > COMBINE.max || unknown.length) throw new FirmwareError(`S-TAKEPIC: ${from}: ${unknown.length ? `the shot ${unknown.join(', ')} is no frame of a multiple exposure the lab captured (Overlay takes one from a RAW file, setting 268)` : `1 to ${COMBINE.max} sources are read`}: not modelled, no picture is written`);
       const frames = ids.map((id) => this.multi_shots.get(id)), release = frames.at(-1).release;
-      const views = frames.map((f) => ({ view: this.views.get(f.release) ?? null, gain: f.gain }));
-      const last = views.findLast((v) => v.view);
       this.multi_target = { id: shot, frames };
       for (const id of ids) this.multi_shots.delete(id);
-      if (last && n > 1) this.views.set(release, { ...last.view, combine: views });
       this.takepic_releases.set(shot, release);                                    // S-RECVIEW's
-      this.log.push(['takerdy', `S-MULTIEXP: ${from}: noted, its file at the request for it`]);
-      return null;
+      this.log.push(['takerdy', `S-TAKEPIC: ${from}: REC adds them, the file at the request for it`]);
+      return { shot, multi: { ...this.multi_target, sum: [...w] } };
     }
     if (mode !== COMBINE.still && mode !== ART_MODE) return null;
     const m = this.multi_target?.id === shot ? this.multi_target : this.multi_shots.has(shot) ? { id: shot, frames: [this.multi_shots.get(shot)] } : null;
@@ -2404,16 +2401,23 @@ export class CamApp {
     if (m === this.multi_target) this.multi_target = null; else this.multi_shots.delete(shot);
     return { shot, multi: m };
   }
-  // S-MULTIEXP: the picture multi_request asked for: a frame's own, or the combination's. Whether it was recorded (not
-  // without a card)
+  // What multi_request asked for. sum: the frames' combination, made by REC_IMAGE in the target's Bayer buffer (rec.mjs
+  // multi_sum); its picture takes the last frame's place in the kept views, and the request gets no take-free event.
+  // Else the picture: a frame's own, or the combination's, over the Bayer frame its shot has (rec.mjs raw_keep).
+  // Whether it was recorded (not without a card)
   // mode: the ART bracket's request, whose Mode REC_IMAGE counts the files by
-  multi_record({ id, frames, mode = null }) {
-    const release = frames.at(-1).release;
-    if (frames.length > 1) this.s.storage.rec.multi_combined();
+  multi_record({ id, frames, mode = null, sum = null }) {
+    const release = frames.at(-1).release, rec = this.s.storage.rec;
+    if (sum) {
+      const picture = rec.multi_sum(sum, id, frames.map((f) => f.raw)), last = frames.map((f) => this.views.get(f.release)).findLast((v) => v);
+      if (last) this.views.set(release, { ...last, picture });
+      return false;
+    }
     const shot = this.takepic_picture = { id };
-    this.log.push(['takerdy', `${mode === ART_MODE ? 'S-TAKEPIC: the files' : 'S-MULTIEXP: the file'} of the shot ${id}, ${frames.length > 1 ? `the releases ${frames.map((f) => f.release).join(', ')} added with the gains ${frames.map((f) => f.gain).join(', ')} (2048: 1.0)` : mode === ART_MODE ? 'an ART bracket' : 'a multiple exposure\'s frame on its own'}`]);
-    if (mode !== null) this.s.storage.rec.picture_mode = mode;
-    try { this.record_picture(release); } finally { this.takepic_picture = null; if (mode !== null) this.s.storage.rec.picture_mode = null; }
+    this.log.push(['takerdy', `${mode === ART_MODE ? 'S-TAKEPIC: the files' : 'S-TAKEPIC: the file'} of the shot ${id}, ${frames.length > 1 ? `the releases ${frames.map((f) => f.release).join(', ')} added with the gains ${frames.map((f) => f.gain).join(', ')} (2048: 1.0)` : mode === ART_MODE ? 'an ART bracket' : 'a multiple exposure\'s frame on its own'}`]);
+    if (mode !== null) rec.picture_mode = mode;
+    if (frames.every((f) => f.raw)) rec.raw_keep = id;
+    try { this.record_picture(release); } finally { this.takepic_picture = null; rec.raw_keep = null; if (mode !== null) rec.picture_mode = null; }
     return !!shot.used;
   }
   // S-RECVIEW (RECVIEW_REQUEST's comment): the request for the rec view's image among those the API sender posts to
@@ -2653,7 +2657,7 @@ export class CamApp {
       const q = r.d0 & 0xFFFF;
       if (disasm(r.mdr) === API_SEND_RETURN && this.module_queues.has(q)) {
         const p = lab.sim.u32(r.a0 >>> 0), w = [0, 1, 2, 3].map((k) => lab.sim.u32(p + 4 * k));
-        const then = this.take_ready(q, w), before = this.multi_request(q, w) ?? this.take_free(q, w);   // S-TAKERDY, S-MULTIEXP, S-TAKEFREE
+        const then = this.take_ready(q, w), before = this.multi_request(q, w) ?? this.take_free(q, w);   // S-TAKERDY, S-TAKEPIC, S-TAKEFREE
         const view = this.recview_request(q, w);                                   // S-RECVIEW
         if (then !== 'take') this.acks.push({ q, w, ...(then ? { then } : {}), ...(before ? { before } : {}), ...(view ? { view } : {}) });
         h.finish(r, { d0: 0 });                                                    // taken: not left in the queue
@@ -4051,9 +4055,11 @@ export class CamApp {
     } else if (art) {                                                              // the ART bracket: its files when asked for
       this.log.push(['takerdy', `the shot ${held.id} has an ART bracket of ${art} modes in its record: its files at the application's request`]);
       this.multi_shots.set(held.id, { release, gain: null });
-    } else if (multi) {                                                            // S-MULTIEXP: a file when asked for
-      this.log.push(['takerdy', `the shot ${held.id} is a frame of a multiple exposure of ${multi.frames} (its record): no picture at the reply (S-MULTIEXP)`]);
-      this.multi_shots.set(held.id, { release, gain: sourceGain(multi) });
+    } else if (multi) {                                                            // a file when asked for; its Bayer frame now
+      this.log.push(['takerdy', `the shot ${held.id} is a frame of a multiple exposure of ${multi.frames} (its record): no picture at the reply (S-TAKEPIC)`]);
+      const view = this.views.get(release) ?? null;
+      if (view) this.s.view_tele(view, rec.zoom_ratio(held.id));                   // (record_picture's, before the frame is made)
+      this.multi_shots.set(held.id, { release, gain: sourceGain(multi), raw: rec.multi_raw(held.id, this.s.picture_frame(view)) });
     } else {
       this.takepic_picture = held;
       try { this.record_picture(release); } finally { this.takepic_picture = null; }

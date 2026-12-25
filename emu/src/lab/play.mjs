@@ -51,7 +51,7 @@ import { displayed_windows } from './windows.mjs';
 import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
 import * as LV from './lvarea.mjs';
-import { combineFrames } from './multiexp.mjs';
+import { resized } from './rawscene.mjs';
 import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_NONE, OUTPUT_OF } from './camapp.mjs';
 import { CameraSleep, sleepRefusal } from './sleep.mjs';
 import { MecCount, STATE_WRITE } from './mec.mjs';
@@ -5380,7 +5380,7 @@ export class PlaySession extends N.NavSession {
   // 600 at x 50, docs/hle-gaps/4.2.md 4.2.7), else the whole width (the renderer keeps the middle rows)
   picture_frame(view, [w, h] = this.storage?.rec?.picture_size() ?? D.LV_SCALED[this.device][0]) {
     if (!view) return this.black_frame([w, h]);
-    if (view.combine) return combineFrames(view.combine.map((c) => this.picture_frame(c.view, [w, h])), view.combine.map((c) => c.gain));   // S-MULTIEXP
+    if (view.picture) return view.picture[0] === w && view.picture[1] === h ? view.picture : resized(view.picture, [w, h]);   // a multiple exposure's sum (rec.mjs multi_sum)
     const src = this.lv_frame(), full = Math.max(w, 2 * Math.round(h * src[0] / src[1] / 2));
     const x = (full - w) >> 2 << 1;
     // (an HDR merge's: the lab's picture of its captures, A-HDRMERGE-1)

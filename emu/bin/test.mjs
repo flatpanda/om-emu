@@ -947,7 +947,8 @@ if (take("the pipeline block's raw programs")) {
   bad += r.bad.length;
 }
 // Multiple Exposure (test_multiexp.mjs, docs/hle-gaps/4.3.md 4.3.80): two shots of two frames make one file, recorded at
-// the application's Mode 4097 request (S-MULTIEXP), with Auto Gain on E143 too; the setting written without the menu
+// the application's Mode 4097 request from the sum REC_IMAGE makes of their Bayer frames (S-RAWSCENE, 4.3.89), with
+// Auto Gain on E143 too; the setting written without the menu
 // (the first shot's own file) and the mode off (a file a shot) the controls; the rec view shows the first frame, then the
 // combination; the live view under the frame's overlay after the first shot (A-IMGLEVEL-1); E146 and E147 each in a process of its own
 if (take("Multiple Exposure in play")) {

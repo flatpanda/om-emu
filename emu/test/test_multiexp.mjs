@@ -1,11 +1,16 @@
 // Multiple Exposure (settings 266 the frames, 267 Auto Gain; src/lab/multiexp.mjs, src/lab/camapp.mjs multi_request
-// and multi_record: S-MULTIEXP, A-MULTIEXP-1; docs/hle-gaps/4.3.md 4.3.80):
-//   multiUnits      (firmware-free) the gain function's form, a source's gain, and the frames added: black adds
-//                   nothing, two halves of a frame are the frame, white clips, a sum in linear light
+// and multi_record, src/lab/rec.mjs multi_raw and multi_sum: S-RAWSCENE, A-RAWSCENE-1; docs/hle-gaps/4.3.md 4.3.80, 4.3.89):
+//   multiUnits      (firmware-free) the gain function's form, a source's gain, the scene's frame as a Bayer frame and
+//                   back (the sites' values by hand, the picture's place, its levels and colours), and the pipeline
+//                   block's sum of two (imgraw.mjs, test_imgraw.mjs) as the picture shows it: twice the light, two
+//                   halves the frame, white clips
 //   pairSession     two frames, the menu opened and closed after the setting: the first S2 leaves no file, the second one
 //                   file, recorded at the application's Mode 4097 request, behind its Mode 4098 for the two shots;
 //                   the shots are free again, and the picture is brighter than the control's; a second pair makes the
-//                   second file. With Auto Gain the frames weigh a half each: a single picture's brightness
+//                   second file. With Auto Gain the frames weigh a half each: a single picture's brightness.
+//                   REC_IMAGE ran the levelling of each frame and one sum with the frames' own gains; the target's
+//                   Bayer buffer holds that sum pixel for pixel, worked out here from the two frames' buffers as they
+//                   were at the request, which the same sum with 4096 for 1.0 is not, and the file is its picture
 //   viewSession     the rec view on the composites the page gets (S-RECVIEW): the first frame's own picture (Mode 8194),
 //                   then the combination, brighter than it. Control: the mutant recview-unfilled leaves both black
 //   burstSession    the same in a burst (SH1, drive 40) and in silent Sequential (32), whose frames come by TAKE_PROXY's events:
@@ -16,11 +21,13 @@
 //                   sets for the frame (IMG2PLANC 0x4e, level 39): each pixel the two planes' at 39 / 128
 //                   (A-IMGLEVEL-1). Control: without the assumption the composite is refused (PLANC_UNOBSERVED), as
 //                   it was when the display stayed on the black rec view
-//   controlSession  the mode off: two shots, two files, neither stand-in in use
+//   controlSession  the mode off: two shots, two files, none of the stand-ins in use
 //   node emu/test/test_multiexp.mjs [units|pair|view|alone|burst|overlay|control]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
-import { gainFields, sourceGain, combineFrames, COMBINE, GAIN_ONE } from '../src/lab/multiexp.mjs';
+import { gainFields, sourceGain, COMBINE, GAIN_ONE } from '../src/lab/multiexp.mjs';
+import { sceneRaw, rawPicture, resized, placeOf } from '../src/lab/rawscene.mjs';
+import { levelTables, sumTables, unpackRow, packRow } from '../src/dev/imgraw.mjs';
 import { levelBlend } from '../src/dev/vsccompose.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
@@ -28,7 +35,7 @@ import { DRIVE, setGroup } from './test_seqframes.mjs';
 
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };       // (test_take_native.mjs's)
 const FRAMES = 266, AUTO_GAIN = 267, REC_STILL = 16;
-const NAMES = ['S-MULTIEXP', 'A-MULTIEXP-1'];
+const NAMES = ['S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT', 'A-IMGRAW-1'];
 const tester = () => { const t = { checks: 0, bad: [], ok: (cond, what) => { t.checks++; if (!cond) t.bad.push(what); } }; return t; };
 
 export function multiUnits() {
@@ -44,18 +51,41 @@ export function multiUnits() {
   ok(/0 places/.test(gainFields(image()).skip) && /2 places/.test(gainFields(image(form(3, 2, true), form(3, 2, true))).skip), 'no place, or two: refused');
   ok(sourceGain({ frames: 2, auto: 0 }) === GAIN_ONE && sourceGain({ frames: 2, auto: 1 }) === GAIN_ONE / 2 && sourceGain({ frames: 3, auto: 1 }) === 680, 'the gains: 1.0 without Auto Gain, 256 / frames (whole) x 8 with it');
   ok(levelBlend(0xC04020, 0x8080C8, 64) === 0xA06074 && levelBlend(0xFFFFFF, 0, 39) === 0x4E4E4E && levelBlend(0, 0x123456, 1) === 0x123455, `A-IMGLEVEL-1's blend: ${[levelBlend(0xC04020, 0x8080C8, 64), levelBlend(0xFFFFFF, 0, 39), levelBlend(0, 0x123456, 1)].map((v) => v.toString(16))}`);
-  // 4 x 1 frames: grey levels, then colours
-  const row = (...v) => [4, 1, [Uint8Array.from(v)]], grey = (y) => row(y, 128, y, 128, y, 128, y, 128), px = (f) => [...f[2][0]];
-  const near = (a, b, d = 1) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= d);
-  const colour = row(90, 100, 120, 150, 60, 140, 200, 120), black = grey(0), one = GAIN_ONE;
-  ok(near(px(combineFrames([colour, black], [one, one])), px(colour)), `a frame and black: the frame: ${px(combineFrames([colour, black], [one, one]))}`);
-  ok(near(px(combineFrames([colour, colour], [one / 2, one / 2])), px(colour)), `two halves of a frame: the frame: ${px(combineFrames([colour, colour], [one / 2, one / 2]))}`);
+  // a frame of 60 x 44 pixels, its developed part 48 x 36, for a picture of 8 x 6: 24 x 18 quads from the quad (3, 2), three
+  // a pixel. The gains 256, 128, 128 and 192 (2.0 for red, 1.5 for blue), black 256, white 4000
+  const G = { stride: 60, width: 60, height: 44, crop: [48, 36] }, P = { black: 256, white: 4000, wb: [256, 128, 128, 192] }, one = GAIN_ONE, BYTES = 96;
+  const frame = (f) => [8, 6, Array.from({ length: 6 }, (_, y) => Uint8Array.from(Array.from({ length: 4 }, (_, p) => { const [a, b, u, v] = f(2 * p, y); return [a, u, b, v]; }).flat()))], grey = (l) => frame(() => [l, l, 128, 128]);
+  const near = (a, b, d) => a[2].every((r, y) => r.every((v, i) => Math.abs(v - b[2][y][i]) <= d)), at = (d, x, y) => { const r = new Uint16Array(60); unpackRow(d.subarray(y * BYTES, (y + 1) * BYTES), r); return r[x]; };
+  ok(JSON.stringify(placeOf(G, 8, 6)) === '{"qx":3,"qy":2,"qw":24,"qh":18}' && JSON.stringify(placeOf(G, 12, 8)) === '{"qx":3,"qy":3,"qw":24,"qh":16}', `the picture's place, 4:3 and 3:2: ${JSON.stringify([placeOf(G, 8, 6), placeOf(G, 12, 8)])}`);
+  // (white, 1.0 of 3744 over the black: 1872 + 256 at red, 4000 at green, 2496 + 256 at blue; grey 128 is (128 / 255) ** 2.2
+  // = 0.21952: 667, 1078 and 804)
+  const sites = (d, x, y) => [at(d, x, y), at(d, x + 1, y), at(d, x, y + 1), at(d, x + 1, y + 1)].join();
+  const white = sceneRaw(grey(255), G, P), mid = sceneRaw(grey(128), G, P);
+  ok(sites(white, 6, 4) === '2128,4000,4000,2752' && sites(mid, 52, 38) === '667,1078,1078,804' && sites(white, 4, 4) === '256,256,256,256' && sites(white, 6, 2) === '256,256,256,256', `the sites of a white and a grey pixel, and the black around them: ${[sites(white, 6, 4), sites(mid, 52, 38), sites(white, 4, 4), sites(white, 6, 2)].join(' ')}`);
+  // (the left and the right half red and blue: which pixel a quad takes)
+  const half = sceneRaw(frame((x) => (x < 4 ? [76, 76, 85, 255] : [29, 29, 255, 107])), G, P);
+  ok(at(half, 6 + 22, 4) > 2000 && at(half, 6 + 24, 4) < 300 && at(half, 6 + 23, 5) < 300 && at(half, 6 + 25, 5) > 2600, `red to the quad 11, blue from the quad 12: ${sites(half, 28, 4)} ${sites(half, 30, 4)}`);
+  const colours = frame((x, y) => [90 + 12 * x, 100 + 12 * x, 128 - 6 * y, 128 + 5 * y]);
+  const back = rawPicture(sceneRaw(colours, G, P), G, [8, 6], P);
+  ok(near(back, colours, 1), `a frame there and back: ${back[2][5]} for ${colours[2][5]}`);
+  ok(!near(rawPicture(sceneRaw(colours, G, P), G, [8, 6], { ...P, wb: [128, 128, 128, 128] }), colours, 5), 'control: without the gains the colours differ');
+  // two frames through the block's tables as REC adds them: each levelled, then summed; the picture has the gains 1.0
+  const rows = (d, f) => { const out = new Uint8Array(d.length), r = new Uint16Array(60); for (let y = 0; y < 44; y++) { unpackRow(d.subarray(y * BYTES, (y + 1) * BYTES), r); packRow(r.map((v, x) => f(v, x, y)), out, y * BYTES); } return out; };
+  const add = (a, b, gains) => {
+    const L = levelTables({ ob: [1024, 1024, 1024, 1024], w: P.wb, add: 1024, limit: 16383 }), S = sumTables({ gain: gains.map((g) => g << 3), black: [1024, 1024], add: 1024 });
+    const [la, lb] = [a, b].map((f) => rows(sceneRaw(f, G, P), (v, x, y) => L[2 * (y & 1) + (x & 1)][v]));
+    return rawPicture(rows(la, (v, x, y) => Math.max(0, Math.min(4095, Math.floor(S[0][v] + S[1][at(lb, x, y)])))), G, [8, 6], { ...P, wb: [128, 128, 128, 128] });
+  };
   const twice = Math.round(255 * (2 * (100 / 255) ** 2.2) ** (1 / 2.2));
-  ok(near(px(combineFrames([grey(100), grey(100)], [one, one])), px(grey(twice))), `grey 100 twice: ${twice} (twice the light): ${px(combineFrames([grey(100), grey(100)], [one, one]))}`);
-  ok(near(px(combineFrames([grey(220), grey(220)], [one, one])), px(grey(255)), 0), 'the sum clips at white');
+  ok(near(add(colours, grey(0), [one, one]), colours, 2), `a frame and black: the frame: ${add(colours, grey(0), [one, one])[2][5]}`);
+  ok(near(add(colours, colours, [one / 2, one / 2]), colours, 2), 'two halves of a frame: the frame');
+  ok(near(add(grey(100), grey(100), [one, one]), grey(twice), 1) && !near(add(grey(100), grey(100), [one / 2, one / 2]), grey(twice), 20), `grey 100 twice: ${twice} (twice the light): ${add(grey(100), grey(100), [one, one])[2][0]}`);
+  ok(near(add(grey(220), grey(220), [one, one]), grey(255), 0), 'the sum clips at white');
+  const small = resized(colours, [4, 2]);
+  ok(small[0] === 4 && small[2].length === 2 && small[2][0][0] === colours[2][1][2] && small[2][1][1] === colours[2][4][1], `a picture at another size: ${small[2].map((r) => r.join())}`);
   let threw = false;
-  try { combineFrames([grey(1), [2, 1, [new Uint8Array(4)]]], [one, one]); } catch { threw = true; }
-  ok(threw, 'frames of different sizes: refused');
+  try { placeOf(G, 30, 20); } catch { threw = true; }
+  ok(threw, 'a picture of more pixels than quads: refused');
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -85,7 +115,29 @@ async function open(settings, menu = true, opts = {}, onFrame = undefined, drive
   pl.run_input({ type: 'scene', change: { liveview: true } });
   idle(400);
   const shot = () => { const n = asked.length; key('s1', 'down'); idle(700); key('s2', 'down'); idle(300); key('s2', 'up'); key('s1', 'up'); idle(2500); return { files: ca.images.length, asked: asked.slice(n) }; };
-  return { pl, s, lab, ca, shot, idle };
+  // REC's sums: the frames' buffers as they are at the request, and the target's after it
+  const sums = [], rec = s.storage.rec, multi_sum = rec.multi_sum.bind(rec);
+  rec.multi_sum = (w, id, raws) => {
+    const G = rec.raw_geometry(), frames = raws.map((r) => lab.sim.read(r.address, G.stride / 10 * 16 * G.height)), picture = multi_sum(w, id, raws);
+    sums.push({ G, raws, frames, picture, sum: lab.sim.read(rec.last_sum.address, frames[0].length), run: rec.last_sum });
+    return picture;
+  };
+  return { pl, s, lab, ca, shot, idle, sums };
+}
+// how many of the sum's pixels are not the two frames' own: each at the gains the run had, by the formula of
+// A-IMGRAW-1 written out (the levelling, then the sum), every 7th row; one: the gain that is 1.0
+function sumDiffers({ G, raws, frames, sum, run }, gain, one = GAIN_ONE) {
+  const levels = run.runs.filter((r) => r.kind === 1), rows = [0, 1, 2].map(() => new Uint16Array(G.stride)), bytes = G.stride / 10 * 16;
+  const px = (v) => Math.min(4095, Math.floor(v / 4 + 0.5)), cut = (v, hi) => Math.max(0, Math.min(hi, v));
+  let n = 0;
+  for (let y = 0; y < G.height; y += 7) {
+    [...frames, sum].forEach((d, k) => unpackRow(d.subarray(y * bytes, (y + 1) * bytes), rows[k]));
+    for (let x = 0; x < G.stride; x++) {
+      const s = 2 * (y & 1) + (x & 1), [a, b] = [0, 1].map((k) => 4 * px(cut((4 * rows[k][x] - 1024) * raws[k].wb[s] / 128 + 1024, levels[k].limit)));
+      if (rows[2][x] !== px(cut((a - 1024) * gain / one + (b - 1024) * gain / one + 1024, 16383))) n++;
+    }
+  }
+  return n;
 }
 // the mean luma of each picture's file on the card
 function lumas(x) {
@@ -105,7 +157,7 @@ export async function controlSession() {
     const a = x.shot(), b = x.shot();
     ok(a.files === 1 && b.files === 2 && card_files(x) === 2, `${tag}: a file a shot: ${a.files} ${b.files} ${card_files(x)}`);
     ok(modes(a) === '4097' && modes(b) === '4097', `${tag}: one record request a shot, Mode 4097: ${modes(a)}; ${modes(b)}`);
-    ok(!NAMES.some((n) => x.pl.stand_ins_in_use().includes(n)), `${tag}: neither ${NAMES.join(' nor ')}`);
+    ok(!NAMES.some((n) => x.pl.stand_ins_in_use().includes(n)), `${tag}: none of ${NAMES.join(', ')}`);
     single = lumas(x)[1];
     if (process.env.DBG) console.log('flags', a.asked[0].shots, b.asked[0].shots, [1,2,3].map((i) => shot_flags(x, i).toString(16)));
   } catch (e) { t.bad.push(`${tag}: ${e.message.slice(0, 600)}`); t.checks++; }
@@ -131,6 +183,19 @@ export async function pairSession() {
       const [l] = lumas(x);
       ok(auto ? Math.abs(l - single) < 4 : l > single + 20, `${tag}: the file's mean luma ${l.toFixed(1)}, a single picture's ${single?.toFixed(1)}`);
       ok(NAMES.every((n) => x.pl.stand_ins_in_use().includes(n)), `${tag}: ${NAMES.join(', ')} in use`);
+      const gain = auto ? GAIN_ONE / 2 : GAIN_ONE, S = x.sums[0], { runs, wb, stats } = S.run;
+      ok(x.sums.length === 1 && runs.map((r) => r.kind).join() === '1,1,11' && runs[2].gain.join() === `${gain * 8},${gain * 8}` && runs[2].black.join() === '1024,1024' && runs[2].add === 1024 && stats >= 1,
+        `${tag}: REC_IMAGE levels each frame and adds them once, with the gain ${gain} each: ${JSON.stringify(runs)} (${stats} steps after it)`);
+      ok(runs[0].src === S.raws[0].address && runs[1].src === S.raws[1].address && runs[2].src === runs[0].dst && runs[2].src2 === runs[1].dst && runs[2].dst === S.run.address, `${tag}: from the two frames' buffers into the target's`);
+      ok([0, 1].every((k) => runs[k].w.join() === wb[k].join() && runs[k].ob.join() === '1024,1024,1024,1024' && wb[k][0] > 128 && wb[k][3] > 128), `${tag}: the levelling's words are the records': ${JSON.stringify(wb)}`);
+      const off = sumDiffers(S, gain), mutant = sumDiffers(S, gain, 2 * GAIN_ONE);
+      ok(off === 0, `${tag}: the target's Bayer buffer is the frames' sum: ${off} pixels are not`);
+      ok(mutant > 100000, `${tag}: control: with 4096 for 1.0 it is not: ${mutant} pixels differ`);
+      const card = x.s.storage.card, vol = openVolume((lba, n) => card.read(lba, n)), Y = decodeJpeg(vol.data(vol.find(x.ca.images[0].file.path.replace(/^C:\\/, '').replaceAll('\\', '/')))).components[0].samples;
+      let far = 0;
+      const [w, h, rows] = S.picture;
+      for (let y = 0; y < h; y += 8) for (let c = 0; c < w; c += 8) { let p = 0, q = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { p += Y[(y + j) * w + c + i]; q += rows[y + j][2 * (c + i)]; } if (Math.abs(p - q) > 64 * 2) far++; }
+      ok(far === 0, `${tag}: the file is the sum's picture, ${w} x ${h}: ${far} blocks are not`);
       if (!auto) {
         const c = x.shot(), target = flags()[0], d = x.shot();
         ok(target === 0, `${tag}: the combination's shot free after the next one: ${target.toString(16)}`);

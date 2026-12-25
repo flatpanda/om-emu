@@ -282,7 +282,7 @@ report('Card panel and session options (web/cardfiles.mjs, the card routes, web/
 report('the browser player\'s setting names from block 2 (web/setnames.mjs) on synthetic containers', await setnamesBinTests());
 report('the published site\'s files and the player\'s download command (bin/site.mjs, src/fw/updater.mjs)', siteTests());
 report('scene stand-in (S-SCENE)', sceneUnits());
-report('Multiple Exposure\'s gains and combination (S-MULTIEXP, A-MULTIEXP-1)', multiUnits());
+report('Multiple Exposure\'s gains and its frames as Bayer frames (S-RAWSCENE)', multiUnits());
 report('the pipeline block\'s raw programs: a Bayer frame levelled and two added (test_imgraw.mjs, A-IMGRAW-1)', imgrawUnits());
 report('the ART bracket\'s list of modes (src/lab/artbkt.mjs)', artUnits());
 report('scene stand-in: renderFrame\'s bytes against its plain form (test/scene_ref.mjs)', renderUnits());

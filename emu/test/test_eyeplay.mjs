@@ -20,6 +20,11 @@ const NATIVE = ['E143', 'E146', 'E147'];
 // the bodies whose application ends playback at the eye sensor's event (docs/hle-gaps/4.9.md 4.9.10), four of them only at
 // the monitor's normal position (docs/model-survey.md finding 180)
 const ENDS_PLAYBACK = ['E118', 'E120', 'E122', 'E139', 'E144'];
+// the bodies whose application closes the touch driver at MENU while the touch panel is off (X, the trace of the
+// close): E134's endTouchPanel 0x50cdaf8c reaches 0x5017c0be, which clears the opened flag 0x6231c904 and writes 0 to
+// the mask 0x6231c908 (0x5017c0da, 0x5017c0f0). With the panel on, and on E139 and E144 with it off, MENU does not
+// reach the close. Why E134 alone does is ?
+const MENU_CLOSES_TOUCH = ['E134'];
 
 export async function eyeplayUnits() {
   const bad = [];
@@ -160,8 +165,9 @@ async function recording(ok, MODEL, panels) {
   close(c);
 }
 
-// The touch panel off (MODE_TOUCH_PANEL_ONOFF 0): the GUI sets no gestures any more, so the mask stays through the menu and
-// is 0 after a switch to the EVF and back; and on again. Control: touch-off-unread, the check without the setting, stops at the first switch back
+// The touch panel off (MODE_TOUCH_PANEL_ONOFF 0): the GUI sets no gestures any more, so the mask stays through the menu
+// (0 where MENU closes the touch driver, MENU_CLOSES_TOUCH) and is 0 after a switch to the EVF and back; and on again.
+// Control: touch-off-unread, the check without the setting, stops at the first switch back
 async function touchOff(ok, MODEL) {
   const { TP_MASK_WORD } = await import('../src/lab/play.mjs');
   const { FACTS } = await import('../src/fw/ports.mjs'), { GUI_TOUCH_E143 } = await import('../src/fw/facts-const.mjs');
@@ -178,7 +184,7 @@ async function touchOff(ok, MODEL) {
       o.eye(1); o.eye(0); at.push(mask());
     });
     if (mutant) ok(/rebuilt with gesture mask 0x0, not the 0x/.test(err ?? ''), `${MODEL}, the mutant ${mutant} stops: ${err}`);
-    else ok(err === null && at[0] !== 0 && J(at.slice(1)) === J([at[0], 0, 0, at[0]]), `${MODEL}: the touch panel off, two switches each way, and on: masks ${J(at)} ${err ?? ''}`);
+    else ok(err === null && at[0] !== 0 && J(at.slice(1)) === J([MENU_CLOSES_TOUCH.includes(MODEL) ? 0 : at[0], 0, 0, at[0]]), `${MODEL}: the touch panel off, two switches each way, and on: masks ${J(at)} ${err ?? ''}`);
     close(o);
   }
 }

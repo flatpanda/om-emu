@@ -1,0 +1,101 @@
+// A wall-paced session, its document (the pages' Save session, src/lab/player.mjs session_log) and the --replay of it:
+// what the user let pass and what was on the card and on the screen come again. The wall clock is the test's own, in
+// steps of 20 ms, so a run is the same each time:
+//   controlReplay  (E143; E146 and E147 by OM_EMU_MODEL) a self-timer's picture, 6 s, then the page's Restart, or its
+//                  power lever off and on, then PLAY: the control stands in the document at the session's lab time, and
+//                  the replay has the picture on the card, PLAY's screen and the last frame. The control: the document
+//                  without the controls' lab times (as it was until 2026-12-24) has no picture after Restart, and stops
+//                  at the lever's off
+//   node emu/test/test_replaydoc.mjs [CASE ...]    (cases: control)
+import { fileURLToPath } from 'node:url';
+
+const J = JSON.stringify;
+const key = (id, ms = 120) => [{ type: 'key', id, action: 'down' }, ms, { type: 'key', id, action: 'up' }];
+const SHOT = [{ type: 'key', id: 's1', action: 'down' }, 260, { type: 'key', id: 's2', action: 'down' }, 160, { type: 'key', id: 's2', action: 'up' }, 60, { type: 'key', id: 's1', action: 'up' }];
+const control = (op, value) => ({ type: 'control', op, ...(value === undefined ? {} : { value }) });
+
+// {MODEL, live(steps): {doc, end, stops}, replay(doc): {end, ran}}: steps are inputs, waits in ms and 'state' (kept in
+// stops); a state is the phase, the GUI's, the last frame, the card's files by size and digest, the lab time
+async function lab() {
+  const E = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const env = (o) => ({ rom: E.loadImage(), resBlock: E.loadBlock(), nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(), ...o });
+  const args = { ...PLAYER_PARSER, no_browser: true, out: '<out>', no_wait_on_error: true };
+  const state = (p) => {
+    const s = p.session, card = s?.storage?.card ?? null, files = [];
+    if (card) {
+      const v = openVolume((lba, n) => card.read(lba, n));
+      for (const dir of v.list(v.find('DCIM')).filter((d) => d.dir && !d.name.startsWith('.'))) for (const f of v.list(dir).filter((x) => /\.JPG$/i.test(x.name))) {
+        const b = v.data(f);
+        files.push([f.name, b.length, E.createHash('sha256').update(b).digest('hex').slice(0, 16)]);
+      }
+    }
+    return { phase: p.phase, error: p.error?.message?.split('\n')[0] ?? null, gui: s?.status().gui_name ?? null, frame: p.frame?.[3] ?? null, files, lab_ns: s?.lab.lab_time() ?? null };
+  };
+  const live = (steps) => {
+    let wall = 100, doc = null;
+    const p = new Player({ ...args, idle: 'wall' }, env({ wallClock: () => wall })), stops = [];
+    p.open_session();
+    for (const x of steps) {
+      if (x === 'state') { stops.push(state(p)); continue; }
+      if (typeof x !== 'number') { p.submit(x); p.tick(); if (p.input_error) throw new Error(`${J(x)}: ${p.input_error}`); continue; }
+      for (const end = wall + x / 1000 - 1e-6; wall < end;) {
+        wall += 0.02;
+        for (let i = 0; i < 20; i++) { const t = p.session?.lab.lab_time(); p.tick(); if (!p.session || p.session.lab.lab_time() === t) break; }
+      }
+    }
+    const end = state(p), finish = p.finish;
+    p.finish = (_i, _r, _e, x) => { doc = x.log; };
+    p.session_log({ type: 'sessionlog' });
+    p.finish = finish;
+    p.close_session();
+    return { doc: J(doc), end, stops };
+  };
+  const replay = (text) => {
+    const p = new Player({ ...args, idle: 'off', replay: 'log/s.json' }, env({ wallClock: () => performance.now() / 1000, readReplay: () => text }));
+    const run = p.run_replay;
+    let end = null;
+    p.run_replay = (entries) => { run.call(p, entries); end = state(p); };
+    p.submit({ type: 'control', op: 'quit' });
+    p.run();
+    return { end, ran: p.log };
+  };
+  return { MODEL, live, replay };
+}
+const shown = (x) => J([x.phase, x.error, x.gui, x.frame, x.files]);
+const same = (a, b) => a.gui === b.gui && a.frame === b.frame && J(a.files) === J(b.files) && b.error === null;
+
+export async function controlReplay() {
+  const bad = [];
+  let checks = 0;
+  const { MODEL, live, replay } = await lab(), ok = (c, m) => { checks += 1; if (!c) bad.push(`${MODEL}: ${m}`); };
+  const main = { type: 'dial', id: 'main', detents: -1 };
+  // the drive screen's 2 s self-timer, as test_livepic.mjs
+  const timed = [1000, ...key('drive'), 600, main, 400, main, 400, ...key('ok'), 800, ...SHOT, 6000, 'state'], play = [1200, ...key('play'), 2500];
+  for (const [name, controls] of [['Restart', [control('restart')]], ['the lever off and on', [control('power', 0), 400, control('power', 1)]]]) {
+    const a = live([...timed, ...controls, ...play]), doc = JSON.parse(a.doc), at = doc.inputs.filter((e) => e.input.type === 'control');
+    ok(a.stops[0].files.length === 1 && J(a.end.files) === J(a.stops[0].files) && /SS_PLAY_SINGLE\/ID_ST_DISP_SIMPLE/.test(a.end.gui) && a.end.error === null, `${name}: the session's picture is on the card, and PLAY after it shows it: ${shown(a.stops[0])} ${shown(a.end)}`);
+    ok(at.length === controls.filter((x) => typeof x !== 'number').length && at[0].lab_ns === a.stops[0].lab_ns && at.slice(1).every((e) => e.lab_ns === null), `${name}: logged at the lab time the session had reached ${a.stops[0].lab_ns}, the power-on at none: ${J(at.map((e) => e.lab_ns))}`);
+    const b = replay(a.doc);
+    ok(same(a.end, b.end), `${name}: the replay ends as the session did: ${shown(b.end)}, the session ${shown(a.end)}`);
+    const c = replay(J({ ...doc, inputs: doc.inputs.map((e) => (e.input.type === 'control' ? { input: e.input } : e)) }));
+    ok(!same(a.end, c.end) && (name === 'Restart' ? /ID_ST_NO_PICTURE/.test(c.end.gui) : /PowerError/.test(c.end.error ?? '')), `${name}, the control, the document without the controls' lab times: ${shown(c.end)}`);
+  }
+  return { checks, bad };
+}
+
+const CASES = { control: controlReplay };
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(CASES);
+  let n = 0;
+  for (const name of names) {
+    const r = await CASES[name]();
+    console.log(`a session's document replayed, ${name}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  process.exit(n ? 1 : 0);
+}

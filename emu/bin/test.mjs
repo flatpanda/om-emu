@@ -4142,6 +4142,15 @@ if (take("play's WAIT slices")) {
   [...wu.bad, ...ws.bad, ...wi.bad, ...wr.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += wu.bad.length + ws.bad.length + wi.bad.length + wr.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// a session's document replayed (test_replaydoc.mjs): a self-timer's picture before Restart and before the power lever
+// on E143
+if (take("a session's document replayed")) {
+  const { controlReplay } = await import('../test/test_replaydoc.mjs');
+  const r = await controlReplay();
+  console.log(`a session's document replayed: E143 ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // the resource tables from the NAND (H-RESINIT, S-RESNAND): the NAND view, the extract and the sound area's builder,
 // then the tables and the resource API's answers in play on E143 (the .BIN, the browser's extract, a lab-made sound
 // area), and on E146 and E147 in their own processes

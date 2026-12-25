@@ -489,6 +489,7 @@ export class Player {
     this.replay_m = null;
     this.replay_limit = null;
     this.idle_slices = [];           // the idle slices since the last log entry whose tick acted (log_input)
+    this.log_ns = 0;                 // the lab time of the session's last log entry (session_log)
     this.a15_frames_closed = 0;
     this.replaying = false;
     this.live = null;                // the live debug route (debug_input), made at the first debug input
@@ -601,6 +602,7 @@ export class Player {
     this.off_positions = null;                 // taken by this session (its status: carried)
     this.settings_not_saved = null;
     this.frame_from = 0;
+    this.log_ns = 0;
     this.idle_slices = [];
     s.on_idle_tick = (t) => { this.idle_slices.push(t); };
     this.session = s;
@@ -1263,7 +1265,7 @@ export class Player {
     const s = this.session;
     let entry = null;
     if (s !== null) {
-      const lab_ns = Math.max(this.frame_from, this.log.at(-1)?.lab_ns ?? 0);
+      const lab_ns = Math.max(this.frame_from, this.log_ns);
       const slices = this.idle_slices.filter((t) => t <= lab_ns);      // as log_input, taking nothing
       entry = { seq: null, idx: this.log_count + 1, lab_ns, ...(slices.length ? { idle_slices: slices } : {}),
         input: { type: 'internal', what: 'saved' }, record: null, frame: this.frame ? this.frame[3] : null };
@@ -1808,6 +1810,9 @@ export class Player {
   // the answer.
   control(inp) {
     const op = get(inp, 'op');
+    // the session's lab time and pending idle slices as the control finds them, for the log: what the session did until
+    // then (a self-timer's picture still being taken) is the replay's to do too
+    const s = this.session, lab_ns = s?.lab.lab_time() ?? null, slices = this.idle_slices;
     let res = { kind: 'control', token: op, state: {} }, err = null;
     try {
       const value = has(inp, 'value') ? inp.value : 1;
@@ -1842,20 +1847,22 @@ export class Player {
       err = cut(e.message, 2000);
     }
     if (err === null && (op === 'restart' || op === 'power' || op === 'camapp')) {   // in the session log: --replay restarts and powers off there too
-      this.log_input(inp, null);
+      this.log_input(inp, null, lab_ns, slices);
+      if (this.session !== s) this.log_ns = 0;               // (a new session's lab time starts again)
       this.flush_log();
     }
     this.publish_status();
     this.finish(inp, res, err);
   }
   // Append to the session log (in memory, the last 20,000; every entry also goes to session.jsonl).
-  log_input(inp, rec, lab_ns = null) {
+  log_input(inp, rec, lab_ns = null, pending = this.idle_slices) {
     this.log_count += 1;
     // the idle slices since the last entry whose tick acted (a stand-in's reply or timed callback delivered there), by
     // their targets: --replay runs a slice to each (run_replay). The other slices' ticks found nothing due, so one wait
     // over them runs the same (X, 2026-12-22, E143: every slice's target logged gave the same replay)
-    const slices = lab_ns === null ? [] : this.idle_slices.filter((t) => t <= lab_ns);
+    const slices = lab_ns === null ? [] : pending.filter((t) => t <= lab_ns);
     this.idle_slices = [];
+    this.log_ns = lab_ns ?? 0;
     const entry = { seq: has(inp, 'seq') ? inp.seq : null, idx: this.log_count, lab_ns, ...(slices.length ? { idle_slices: slices } : {}),
       input: without(inp, ['t_wall', 'seq']), record: light(rec), frame: this.frame ? this.frame[3] : null };
     this.log.push(entry);
@@ -1901,20 +1908,39 @@ export class Player {
   }
   // --replay: the logged inputs at their lab times (idle off between them); internal entries post the touch gestures at
   // the lab time the session did; a frame waits for a later entry when its boundary lies past the
-  // next entry's lab time; restart, power and camapp run where they were logged.
+  // next entry's lab time; restart, power and camapp run where they were logged, at the lab time the session had
+  // reached (none: no session was open, or a log from before 2026-12-24, whose controls run right after the entry before).
   run_replay(entries) {
     this.idle = 'off';
     const slicesOf = (e) => (this.a.x_mutant === 'replay-one-wait' ? [] : get(e, 'idle_slices') ?? []);
+    const waitFor = (e) => {                         // the session's lab time to the entry's
+      const s = this.session, lab_ns = get(e, 'lab_ns');
+      this.replay_limit = lab_ns || s.lab.lab_time();
+      if (!lab_ns || lab_ns <= s.lab.lab_time()) return;
+      const m = this.marks();
+      // the session's idle slices that delivered, to the same targets (one already past: no slice); a log without
+      // them, or the mutant replay-one-wait, waits once and delivers at the input
+      for (const t of slicesOf(e)) s.idle_slice(t);
+      // the input came right after such a slice, one that ran to a frame's boundary: the time between is that frame's
+      // composite, by the lab's own calls (X: 618 ns), less than a wait can run (its settle alone 1.6 us, X)
+      if (slicesOf(e).length && lab_ns > s.lab.lab_time() && lab_ns - s.lab.lab_time() < SHORTEST_WAIT_NS) this.publish_frame('here');
+      if (lab_ns > s.lab.lab_time()) s.replay_wait(lab_ns, this.a.x_mutant);    // ends there, no step rest after it (play.mjs)
+      if (this.a.x_mutant === 'replay-frame-wait') this.publish_frame();     // a frame after each wait
+      else if (this.replay_m === null) this.replay_m = m;
+    };
     try {
       for (let i = 0; i < entries.length; i++) {
-        const e = entries[i], lab_ns = get(e, 'lab_ns');
+        const e = entries[i];
         let inp = e.input;
         const nxt = i + 1 < entries.length ? get(entries[i + 1], 'lab_ns') : null;
         if (inp.type === 'control') {
           if (['restart', 'power', 'camapp'].includes(inp.op)) {
-            this.replay_m = this.replay_limit = null;
+            const s = this.session;
+            if (s !== null && get(e, 'lab_ns')) waitFor(e);
+            this.replay_limit = null;
             this.control({ ...inp, seq: -1, t_wall: this.wall() });
             if (this.phase === 'error') return;
+            if (this.session !== s) this.replay_m = null;    // (a session kept on, power: its frame is still due)
           }
           continue;
         }
@@ -1924,19 +1950,7 @@ export class Player {
           this.fail(new PlayError(`--replay: log entry ${label(get(e, 'idx'))} (${typeOf(inp)} ${what}) needs a session, and there is none (${this.phase}): no restart or power on is logged before it`));
           return;
         }
-        this.replay_limit = lab_ns || s.lab.lab_time();
-        if (lab_ns && lab_ns > s.lab.lab_time()) {
-          const m = this.marks();
-          // the session's idle slices that delivered, to the same targets (one already past: no slice); a log without
-          // them, or the mutant replay-one-wait, waits once and delivers at the input
-          for (const t of slicesOf(e)) s.idle_slice(t);
-          // the input came right after such a slice, one that ran to a frame's boundary: the time between is that frame's
-          // composite, by the lab's own calls (X: 618 ns), less than a wait can run (its settle alone 1.6 us, X)
-          if (slicesOf(e).length && lab_ns > s.lab.lab_time() && lab_ns - s.lab.lab_time() < SHORTEST_WAIT_NS) this.publish_frame('here');
-          if (lab_ns > s.lab.lab_time()) s.replay_wait(lab_ns, this.a.x_mutant);    // ends there, no step rest after it (play.mjs)
-          if (this.a.x_mutant === 'replay-frame-wait') this.publish_frame();     // a frame after each wait
-          else if (this.replay_m === null) this.replay_m = m;
-        }
+        waitFor(e);
         // a frame does not run past the next entry's lab time, nor past an idle slice's delivery before it
         const due = i + 1 < entries.length ? slicesOf(entries[i + 1]).find((t) => t > s.lab.lab_time()) : undefined;
         this.replay_limit = due ?? (nxt || null);

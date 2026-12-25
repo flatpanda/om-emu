@@ -48,6 +48,7 @@ import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
 import { MvRec } from './mvrec.mjs';
 import { coreResetWatch } from './verdicts.mjs';
+import { strictCacheFlush } from '../core/mem.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16 } from '../util/bytes.mjs';
 
@@ -295,6 +296,7 @@ export class Cpu2 {
     this.lab.wrap(K_CFLUSH, (prev) => (h, r) => {
       if (disasm(r.mdr) !== XCPU_CFLUSH_RETURN) return prev(h, r);
       if (this.flushes.length < 64) this.flushes.push([h8(XCPU_CFLUSH_RETURN), 'CPU 0']);
+      strictCacheFlush();                               // (the data-cache model's, as every caller menu.mjs answers)
       return h.finish(r);
     }, 'K-CFLUSH');
     const lab = this.lab, cores = this.cores, table = this.table = this.stops();

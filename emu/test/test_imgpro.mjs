@@ -113,8 +113,9 @@ export function imgproUnits() {
   rect(D, 64, 0, 128, 2, 0);
   refused('rows longer than their pitch are refused', 'rows of 128 bytes at a pitch of 64');
   ok(u.runs === 4 && !u.busy(), `none of the refused starts ran (${u.runs} runs)`);
-  // S-PROCOPY: kind 13's linear copy (mode 0, 0x5050af26) between two ranges off the bus's memory, as E147's texture
-  // build copies a band (X: 0x4dfd4400 to 0x4ef04400, 0xf30000 bytes): no byte moved, the end raised after RUN_NS
+  // S-PROCOPY: kind 13's linear copy (mode 0, 0x5050af26) between two ranges off the bus's memory: no byte moved, the
+  // end raised after RUN_NS. The words are E147's texture build's (X: 0x4dfd4400 to 0x4ef04400, 0xf30000 bytes), whose
+  // own bus has REC's work pool there; this one has not
   const copy = (src, dst, bytes) => { wr(0x108, 3); wr(0x080, src >>> 4); wr(0x084, dst >>> 4); wr(0x380, 0); wr(0x390, src & 127); wr(0x384, bytes); };
   const TEX = 0x4DFD4400, BAND = 0xF30000;
   copy(TEX, TEX + BAND, BAND); go();

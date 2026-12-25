@@ -3431,7 +3431,7 @@ if (take("Caduceus look code by calls")) {
   bad += lu.bad.length + (r === null || r.status === 0 ? 0 : 1);
 }
 // E147's still set-up (test_stillsetup.mjs): a shot at each creative-dial position, the constructor the picture mode
-// selects; stock Grainy Film's texture build at S2 on E147 and E143 (S-PIPETEX, S-PROCOPY; the whole NAND from the
+// selects; stock Grainy Film's texture build at S2 on E147 and E143 (S-PIPETEX; the whole NAND from the
 // .BIN, and the extract); on E143 Grainy Film after a normal shot, chosen by keys on the Super Control Panel, and the
 // control, the raw settings write, which ends in MM's named stall (docs/hle-gaps/4.3.md 4.3.54, 4.3.66); with
 // OM_CADUCEUS, Caduceus' .hook_su run by S2 at COLOR and its Grain route's texture; each in a process of its own

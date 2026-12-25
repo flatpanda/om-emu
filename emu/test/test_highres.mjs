@@ -13,13 +13,18 @@
 //                   four tasks not started) ends at the hand-over as before 4.3.85; the mutant takepic-no-highres
 //                   (command 18 not noted) ends at StlTake's capture request as before 4.3.75; with High Res Shot turned
 //                   off again by a second REC the same S1 + S2 is command 11 and one ordinary picture
-//   highResTripod   (E143, E146, E147) MODE_PIXSHIFT_SR_MENU 1: S1 + S2 sends command 11 and seven 12s, and the session ends
-//                   by the same name at the first capture request, no picture on the card
-//   highResRules    (the blocks of E143, E146 and E147) src/fw/facts.mjs iseqTasks, iseqFrames and imageLibrary: the
-//                   init, the four tasks' id words, a frame's two functions and the library's dispatch and go, the same
-//                   code on each body, with controls on a changed copy
+//   highResTripod   (E143, E146, E147; docs/hle-gaps/4.3.md 4.3.93) MODE_PIXSHIFT_SR_MENU 1: S1 + S2 sends command 11 and
+//                   seven 12s, eight frames are captured and answered, their records of kind 20, and REC_IMAGE composes
+//                   them natively for the application's one request of Mode 4108 (rec.mjs highres_compose): the session
+//                   ends by name at DSP job 8 with the eight frames, the composed frame and the work buffer, no picture
+//                   on the card. The control: TAKE_MAIN's handheld byte (0x62a4b16d) set after its store ends at ISEQ's
+//                   first pipeline job, as command 18's
+//   highResRules    (the blocks of E143, E146 and E147) src/fw/facts.mjs iseqTasks, iseqFrames, imageLibrary and dspJob8:
+//                   the init, the four tasks' id words, a frame's two functions, the library's dispatch and go and the DSP
+//                   driver's function of job 8, the same code on each body, with controls on a changed copy; the board's
+//                   hires_pool by the pool's construction
 //   node emu/test/test_highres.mjs [units|rules|session|tripod]
-import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
+import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { FACTS } from '../src/fw/ports.mjs';
 import { settingNames } from '../host/setnames.mjs';
 
@@ -27,6 +32,9 @@ const MERGE = /^High Res Shot: TAKE_MAIN hands a frame to the pixel-shift merge 
 // the first pipeline job of the merge: the captured Bayer frame, whole, to a quarter of its picture's width and height
 // (the tasks run while a reply of S-TAKEREQ settles, whose name then stands before the text)
 const JOB = /(?:^|: )High Res Shot: ISEQ_PROC's image library request of kind 0 for the frame 1 of the pixel-shift merge is a development on the pipeline block \(masks A 0x000803d1, B 0x01101001, C 0x00000000; from 0x08000000, 5208 x 3912, to (0x[0-9a-f]{8}), 1296 x 972, format word 0x01000001\): .*no picture is written/;
+// the composition's job (rec.mjs highres_compose): the DSP driver's function, the frames, where to and the work buffer
+const JOB8 = /High Res Shot: REC's composition of the 8 frames 1, 2, 3, 4, 5, 6, 7, 8 \(Mode 4108, the image library's kind 6\) is DSP job 8 \((0x[0-9a-f]{8})\): the frames at ((?:0x[0-9a-f]{8}(?:, )?){8}) into (0x[0-9a-f]{8}), 5208 x 3912, the work buffer (0x[0-9a-f]{8}); .*an ordinary frame is not written for it/;
+const JOB8_AT = { E143: ['0x504264ad', '0x17cefc00'], E146: ['0x50421eaa', '0x17d84000'], E147: ['0x5043017f', '0x26d2d000'] };
 const ISEQ = ['ISEQ_MAIN', 'ISEQ_PROC', 'ISEQ_COMP', 'ISEQ_COMP2'];
 const UNNOTED = /StlTake's capture request with no take-picture request noted/, REFUSED = /High Res Shot: .*an ordinary frame is not written for it/;
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };
@@ -72,9 +80,12 @@ export async function highResRules() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const fs = await import('node:fs'), path = await import('node:path');
-  const { taskStarts, iseqTasks, iseqFrames, imageLibrary } = await import('../src/fw/facts.mjs');
+  const { taskStarts, iseqTasks, iseqFrames, imageLibrary, dspJob8 } = await import('../src/fw/facts.mjs');
   const { MODELS, romPath } = await import('../src/fw/models.mjs');
   const { PORTS } = await import('../src/fw/ports.mjs');
+  const { BOARD } = await import('../src/fw/board.mjs');
+  // (the pool's construction: `mov BASE,d0; mov SIZE,d1` at this address)
+  const POOL = { E143: 0x50535f97, E146: 0x50513138, E147: 0x505222bc };
   const h = (v) => (v >>> 0).toString(16), hs = (o) => JSON.stringify(o, (k, v) => (typeof v === 'number' ? h(v) : v));
   const thrown = (f) => { try { f(); return ''; } catch (e) { return e.message; } };
   // [init, the id words, ISEQ_MAIN's and ISEQ_PROC's entries, their frame functions, the library's dispatch and go]
@@ -90,6 +101,10 @@ export async function highResRules() {
     ok(t.init === init && t.tasks.map((x) => x.name).join() === ISEQ.join() && t.tasks.map((x) => x.word).join() === words.join(), `${m}: the ISEQ tasks' init and starts ${hs(t)}`);
     ok(f.main_frame === frames[0] && f.proc_frame === frames[1], `${m}: a frame's functions ${hs(f)}`);
     ok(l.dispatch === lib[0] && l.go === lib[1] && l.kind_at === 16, `${m}: the image library's dispatch and go ${hs(l)}`);
+    ok(h(dspJob8(img)) === JOB8_AT[m][0].slice(2), `${m}: the DSP driver's job 8 ${h(dspJob8(img))}`);
+    const pool = (m === MODEL ? BOARD : MODELS[m].board)?.hires_pool, at = POOL[m] - 0x50000000, dv = new DataView(img.buffer, img.byteOffset + at, 12);
+    if (pool) ok(dv.getUint16(0) === 0xfccc && dv.getUint16(6) === 0xfccd && dv.getUint32(2, true) === pool[0] && dv.getUint32(8, true) === pool[1] - pool[0], `${m}: the board's hires_pool ${hs(pool)}, the construction's ${h(dv.getUint32(2, true))} + ${h(dv.getUint32(8, true))}`);
+    else ok(m === 'E143', `${m}: the board gives no hires_pool`);
     if (m !== 'E143') continue;
     // the controls: the starts in another order, no call before them, a queue read and a kind changed, no dispatch
     const k = starts.findIndex((x) => x.name === 'ISEQ_PROC'), swapped = starts.slice();
@@ -101,6 +116,9 @@ export async function highResRules() {
     ok(/0 places of ISEQ_MAIN's queue read/.test(thrown(() => iseqFrames(with_(0x508651ba, 2), ...entries))), 'control: a read under another flag bit');
     ok(/0 places of kind 2/.test(thrown(() => iseqFrames(with_(0x50864fac, 3), ...entries))), 'control: ISEQ_PROC\'s kind changed');
     ok(/0 dispatches/.test(thrown(() => imageLibrary(with_(0x5046d814, 0xcb)))), 'control: the dispatch\'s form changed');
+    ok(dspJob8(with_(0x504264e7, 7)) === undefined, 'control: no function of job 8 where its number is another');
+    const twice = img.slice(); twice.set(img.subarray(off(0x504264ad), off(0x504264f4)), off(0x50426400));
+    ok(/dspJob8: 2 places/.test(thrown(() => dspJob8(twice))), 'control: two functions of job 8 are refused');
   }
   return { checks, bad };
 }
@@ -176,24 +194,50 @@ export async function highResSession() {
 
 export async function highResTripod() {
   const bad = [], MENU = settingNames(MODEL).id('MODE_PIXSHIFT_SR_MENU');
-  let checks = 0, x = null, stop = null;
-  const ok = (cond, what) => { checks++; if (!cond) bad.push(`${MODEL}, tripod mode: ${what}`); };
-  try {
-    x = await open();
-    const { s, lab, ca, take, idle, key } = x;
-    idle(1200);
-    // the setting by its descriptor's own value row, as test_hdrshot.mjs sets MODE_BRACKET_HDR
-    const u32 = (a) => lab.sim.u32(a) >>> 0, d = lab.descriptor(MENU).address, size = u32(d + 12), row = size >>> 16, n = (size & 0xFFFF) / row;
-    const k = Array.from({ length: n }, (_, j) => u32(u32(d + 8) + 4 * j)).indexOf(1), S = s.constructor, budget = S.SET_HOOKS;
-    S.SET_HOOKS = 1000000;
-    try { s.set_group(MENU, Array.from({ length: row / 4 }, (_, j) => u32(u32(d + 4) + row * k + 4 * j))); } finally { S.SET_HOOKS = budget; }
-    ca.pump(); idle(500);
-    ok(lab.get(MENU) === 1, `MODE_PIXSHIFT_SR_MENU ${lab.get(MENU)}`);
-    try { key('s1', 'down', 700); key('s2', 'down', 400); key('s2', 'up', 0); key('s1', 'up', 2000); } catch (e) { stop = e.message; }
-    const c = take.requests.filter((r) => r.dir === 'in' && r.task === 'TAKE_MAIN' && r.queue === 'TAKE_EXEC').map((r) => r.command);
-    ok(c.filter((v) => v === 11).length === 1 && c.filter((v) => v === 12).length === 7 && !c.includes(18), `TAKE_MAIN takes command 11 and seven 12s: ${c}`);
-    ok(REFUSED.test(stop ?? '') && /tripod mode/.test(stop) && ca.release === 0 && ca.card_images() === 0, `ends by name before the first capture: ${ca.release} releases, ${ca.card_images()} pictures: ${stop}`);
-  } catch (e) { checks++; bad.push(`${MODEL}, tripod mode: ${e.message.slice(0, 800)}`); } finally { x?.pl.close_session(); }
+  let checks = 0;
+  for (const handheld of [false, true]) {
+    const tag = `${MODEL}, tripod mode${handheld ? ', the handheld byte set' : ''}`;
+    const ok = (cond, what) => { checks++; if (!cond) bad.push(`${tag}: ${what}`); };
+    let x = null, stop = null;
+    try {
+      x = await open();
+      const { s, lab, ca, take, idle, key } = x, rec = s.storage.rec;
+      idle(1200);
+      // the setting by its descriptor's own value row, as test_hdrshot.mjs sets MODE_BRACKET_HDR
+      const u32 = (a) => lab.sim.u32(a) >>> 0, d = lab.descriptor(MENU).address, size = u32(d + 12), row = size >>> 16, n = (size & 0xFFFF) / row;
+      const k = Array.from({ length: n }, (_, j) => u32(u32(d + 8) + 4 * j)).indexOf(1), S = s.constructor, budget = S.SET_HOOKS;
+      S.SET_HOOKS = 1000000;
+      try { s.set_group(MENU, Array.from({ length: row / 4 }, (_, j) => u32(u32(d + 4) + row * k + 4 * j))); } finally { S.SET_HOOKS = budget; }
+      ca.pump(); idle(500);
+      ok(lab.get(MENU) === 1, `MODE_PIXSHIFT_SR_MENU ${lab.get(MENU)}`);
+      const BYTE = A(0x62A4B16C) + 1, kinds = [], bytes = [], file = ca.takepic_file.bind(ca), capture = ca.takepic_still_capture.bind(ca);
+      if (handheld) {
+        // TAKE_MAIN's one store of the byte from the shot's settings (`movbu d0,(BYTE)`, E143 0x503b0a22): 1 after it,
+        // where it goes on to choose the frame count by both bytes
+        const store = [0xfc, 0x82, BYTE & 0xff, (BYTE >>> 8) & 0xff, (BYTE >>> 16) & 0xff, BYTE >>> 24], img = lab.image, at = [];
+        for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) if (store.every((v, i) => img[p + i] === v)) at.push(0x50000000 + p + 6);
+        ok(at.length === 1, `one store of the handheld byte: ${at.length}`);
+        lab.observe(at[0], () => lab.sim.write(BYTE, Uint8Array.of(1)), 'test handheld byte');
+      }
+      ca.takepic_still_capture = () => { bytes.push(lab.sim.read(BYTE - 1, 2).join()); capture(); };
+      ca.takepic_file = (held) => { kinds.push(`${held.id}:${rec.merge_frame(held.id)}`); return file(held); };
+      try { key('s1', 'down', 700); key('s2', 'down', 1500); key('s2', 'up', 0); key('s1', 'up', 3000); } catch (e) { stop = e.message; }
+      const rq = take.requests, c = rq.filter((r) => r.dir === 'in' && r.task === 'TAKE_MAIN' && r.queue === 'TAKE_EXEC').map((r) => r.command);
+      const iseq = rq.filter((q) => ISEQ.includes(q.task)).map((q) => `${q.dir} ${q.task} ${q.command}`);
+      ok(c.filter((v) => v === 11).length === 1 && c.filter((v) => v === 12).length === 7 && !c.includes(18), `TAKE_MAIN takes command 11 and seven 12s: ${c}`);
+      ok(ca.card_images() === 0, `no picture on the card: ${ca.card_images()}`);
+      if (handheld) {
+        ok(JOB.test(stop ?? '') && iseq.includes('in ISEQ_MAIN 2') && !rec.composition, `ends at ISEQ's first pipeline job, not in REC: ${stop}, ${iseq}`);
+        continue;
+      }
+      ok(ca.release === 8 && ca.takepic_replies === 8 && bytes.length === 8 && bytes.every((b) => b === '1,0'), `eight frames captured and answered, High Res Shot's byte 1 and the handheld one 0 at each: ${ca.release} releases, ${ca.takepic_replies} replies, ${bytes.join(' ')}`);
+      ok(kinds.join() === '1:20,2:20,3:20,4:20,5:20,6:20,7:20,8:20' && iseq.length === 0, `the eight records are of kind 20, nothing for ISEQ: ${kinds}, ${iseq}`);
+      const j = JOB8.exec(stop ?? ''), src = j?.[2].split(', '), want = Array.from({ length: 8 }, (_, i) => `0x${(0xB8000000 + 0x1FFEC00 * i).toString(16)}`);
+      ok(j, `ends at DSP job 8: ${stop}`);
+      ok(j?.[1] === JOB8_AT[MODEL][0] && src.join() === want.join() && j[3] === '0x081bbc00' && j[4] === JOB8_AT[MODEL][1], `the function, the frames, where to and the work buffer: ${j?.slice(1).join(' ')}`);
+      ok(rec.composition?.mode === 4108 && rec.composition.in_task && ['S-RECREQ', 'S-RAWTHUMB', 'H-RECWB'].every((v) => x.pl.stand_ins_in_use().includes(v)), `Mode 4108 in REC_IMAGE's own task, its stand-ins listed: ${rec.composition?.mode}, ${rec.composition?.in_task}`);
+    } catch (e) { checks++; bad.push(`${tag}: ${e.message.slice(0, 800)}`); } finally { x?.pl.close_session(); }
+  }
   return { checks, bad };
 }
 

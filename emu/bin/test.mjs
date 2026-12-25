@@ -1112,7 +1112,7 @@ if (take("Focus Stacking to its merge")) {
 // session ends by name at the pixel-shift merge's first pipeline job (H-ISEQ, 4.3.85) with no picture; controls: the
 // ISEQ tasks not started (the mutant no-iseq), the request not noted (the mutant takepic-no-highres), and High Res Shot
 // off again, one ordinary picture; the rules that find the tasks on E143, E146 and E147; tripod mode
-// (TAKE_EXEC 11 and seven 12s) refused by the same name; E146 and E147 each in a process of its own
+// (TAKE_EXEC 11 and seven 12s, 4.3.93) to REC's composition of its eight frames, DSP job 8; E146 and E147 each in a process of its own
 if (take("High Res Shot (TAKE_EXEC 18)")) {
   const { highResUnits, highResRules, highResSession, highResTripod } = await import('../test/test_highres.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_highres.mjs', import.meta.url).pathname, 'session', 'tripod'], { env: { ...process.env, OM_EMU_MODEL: m } })]);

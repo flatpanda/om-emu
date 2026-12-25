@@ -1929,12 +1929,15 @@ export class TakeProbe {
     return `reply {0, token 0x${w[1].toString(16)}, 0} to TAKE_POST`;
   }
   // S-TAKEREQ / S-TAKEBC: StlTake's BC_EXEC command (w its words): BC's reply {0, token, parameter} on TAKE_POST after
-  // the step; for command 2 then BC's driver completion, the parameter's word 0 (calls)
+  // the step; for command 2 with a parameter then BC's driver completion, the parameter's word 0 (calls)
   still_bc_exec(q, w, bc) {
     const lab = this.lab;
     this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> TAKE_POST (BC_EXEC ${w[2]}'s reply)`, run: () => this.reply(TAKE_POST, [0, w[1], w[3]]) });
     if (!bc.callback) return `S-TAKEREQ: BC's reply {0, token 0x${w[1].toString(16)}, parameter} to TAKE_POST`;
-    const cb = w[3] ? lab.sim.u32(w[3]) >>> 0 : 0;
+    // (HsContTake's in a High Res Shot on a tripod has no parameter: TAKE_MAIN's 0x503b2c9b clears it where its d0 is not
+    // 1, and BC's handler takes none as no completion, `cmp 0,a1; beq` at 0x501400c7, D; docs/hle-gaps/4.3.md 4.3.93)
+    if (w[3] >>> 0 === 0) return `S-TAKEREQ: BC's reply {0, token 0x${w[1].toString(16)}, 0} to TAKE_POST; no parameter, so no driver completion`;
+    const cb = lab.sim.u32(w[3]) >>> 0;
     if (!cb) throw new TakeError(`S-TAKEBC: TAKE_MAIN's BC_EXEC command ${w[2]} has the parameter ${h8(w[3])} with no completion in its word 0`);
     this.pending.push({ what: `S-TAKEBC: BC_EXEC ${w[2]}'s driver completion ${h8(disasm(cb))}`, run: () => lab.calls(disasm(cb), { d0: 0 }, undefined, undefined, LIMIT) });
     this.bc_answers.push({ command: `exec ${w[2]}`, record: w[3], t_ns: lab.lab_time() });

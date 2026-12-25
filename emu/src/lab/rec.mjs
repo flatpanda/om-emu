@@ -263,7 +263,7 @@
 //               REC_IMAGE and REC_FILE wait on their inputs again. (S-RECIMAGE on E146 and E147 retired 2026-11-10:
 //               REC_IMAGE runs natively there, its rec_jpeg_exec in its own task; docs/hle-gaps/4.3.md 4.3.5)
 //               An HDR merge's packet (HDR1, HDR2; docs/hle-gaps/4.3.md 4.3.79) is REC_MAIN's own, built natively from
-//               the application's request (request_packet)
+//               the application's request (request_packet); so is a High Res Shot's on a tripod (highres_compose; 4.3.93)
 //   A-HDRMERGE-1  the merged picture's pixels: the lab's arithmetic on its four captures (scene.mjs mergeFrame)
 //   S-RECIMAGE  (the E144 family, E130 and E133, but not E144, E148, E139 and E145, where H-RECIMAGE and S-RECREQ run
 //               its task since 2026-12-24, as on E129 and E132: image_queue)
@@ -351,6 +351,7 @@ import { strictCacheFlush } from '../core/mem.mjs';
 import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
 import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143, REC_REQUEST_E143,
   PIC_SIZES_E143 } from '../fw/facts-const.mjs';
+import { dspJob8 } from '../fw/facts.mjs';
 import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { insnLength } from '../core/cpu.mjs';
@@ -473,6 +474,10 @@ const TAKE_PACKET = 64, TAKE_PACKET_RECORD = 60;
 // a shot table entry's flag for the shot's record (TAKE's allocation 0x503afff1, docs/hle-gaps/4.3.md 4.3.13; D)
 const SHOT_RECORD_FLAG = 4;
 const KIND_MERGE = 11;                 // the shot record's kind byte of an HDR merge's frame (merge_frame)
+export const KIND_TRIPOD = 20;         // and of a High Res Shot's on a tripod (docs/hle-gaps/4.3.md 4.3.93)
+// the words of the record DSP job 8 is asked with (dspJob8's a0; X, the same on E143, E146 and E147): the completion, its
+// argument, the eight frames, the composed frame, the work buffer, the two pitches, the size and the parameter block
+const JOB8 = { frames: 8, sources: 8, to: 40, work: 44, width: 52, height: 54 };
 
 // the crop areas' {x, y, xden, yden} as the full frame (I, by REC's arithmetic (x + 1) * width / xden - 1): S-EXIFPRM's,
 // and S-AFMKNT's in the AF maker-note fill's place, which writes them on the camera (docs/hle-gaps/4.3.md 4.3.13)
@@ -1037,13 +1042,15 @@ export class RecFile {
   // whether TAKE filled the shot id's record as a frame of an HDR merge (HDR1, HDR2; docs/hle-gaps/4.3.md 4.3.73): its
   // kind byte (+38764 on E143, the offset the white-balance step reads it at) is 11, which the shot-record fill writes
   // where the record's +38118 is neither 0 nor 3 (0x503bc713..0x503bc723); a bracketing series' frames have a still's 0
-  // (X). False where no rule reads the record or the byte
+  // (X). Or of a High Res Shot on a tripod: 20 (X, 4.3.93). Returns the kind, 0 for another shot and where no rule reads
+  // the record or the byte
   merge_frame(id) {
-    if (!this.shot) return false;
+    if (!this.shot) return 0;
     const lab = this.lab, T = (this.kind_at ??= thumbGeometry(lab.sim));
-    if (T.skip) return false;
+    if (T.skip) return 0;
     const record = lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
-    return !!record && lab.sim.read(record + T.mode, 1)[0] === KIND_MERGE;
+    const kind = record ? lab.sim.read(record + T.mode, 1)[0] : 0;
+    return [KIND_MERGE, KIND_TRIPOD].includes(kind) ? kind : 0;
   }
   // the shot id's part in a multiple exposure as TAKE's fill left it in its record: {frames: the frames set (2 and more
   // with the mode on), auto: 1 with Auto Gain}, at the offsets REC's combine step reads (multiexp.mjs gainFields,
@@ -1148,6 +1155,55 @@ export class RecFile {
     this.sums = (this.sums ?? 0) + 1;
     this.last_sum = { id, address: at, runs: pipe.log.filter((x) => x.raw).slice(-runs), wb: raws.map((x) => x.wb), stats: run.stats };
     return rawPicture(sim.read(at, G.stride / 10 * 16 * G.height), G, this.picture_size(), { black: COMMON_BLACK / 4, white: Math.min(...raws.map((x) => x.white)), wb: one ? raws[0].wb : [WB_ONE, WB_ONE, WB_ONE, WB_ONE] });
+  }
+  // REC's composition of a High Res Shot on a tripod (docs/hle-gaps/4.3.md 4.3.93) natively up to the DSP: the application's
+  // request w (REC_EXEC_MAIN 16, Mode 4108) over the eight frames ids. Each frame's white-balance gains first, as REC_PREPRO's
+  // rec_precon_exec makes them for every shot of a Mode 4108 packet (0x5054f743..0x5054f775, D): S-RAWTHUMB and H-RECWB as
+  // for a picture, with that Mode; the composition reads the thumbnails for the frames' brightness and divides by the
+  // gains (0x504a63cd, D). Then REC_MAIN's packet and REC_IMAGE's task as in multi_sum, to the image library's kind 6,
+  // whose stage asks the DSP driver for job 8. The DSP's program of that job is not run (src/lab/dspeng.mjs), so the
+  // session ends there by name, before the driver starts the DSP; the frames' Bayer buffers are not filled either
+  highres_compose(w, ids, refused) {
+    const who = `REC's composition of the ${ids.length} frames ${ids.join(', ')}`;
+    if (!this.started) this.bring_up();
+    const lab = this.lab, sim = lab.sim, R = this.R, I = this.image, P = R.packet.fields, Q = fact('rec_request', REC_REQUEST_E143), e0 = lab.kernel.errors.length;
+    const job = dspJob8(lab.image), G = this.raw_geometry(), W = this.wb_geometry(), u32 = (a) => sim.u32(a >>> 0) >>> 0;
+    if (ids.length !== JOB8.frames || !I || !job || !G || !W) throw refused(`${who} is not run: ${!I ? 'REC_IMAGE does not run natively' : !job ? 'no rule finds DSP job 8' : !G ? this.raw_skip : !W ? this.wb_skip ?? 'its white balance is off (OM_EMU_REC_WB=off)' : `not ${JOB8.frames} frames`}`);
+    for (const id of ids) {
+      const shot = { id, record: lab.call(this.shot.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0 };
+      rawThumb(lab, shot, G, W.thumb);
+      this.wb_step(shot, u32(w[3] + 72) & 0xFFFF);
+    }
+    for (const n of ['S-RAWTHUMB', 'A-RAWTHUMB-1', 'S-RECREQ']) this.ran.add(n);
+    const pk = lab.alloc(new Uint8Array(R.packet.size), 4), alive = lab.alloc(pack('<I', 1), 4), hooked = [];
+    const hook = (a, fn, name) => { lab.hook(a, fn, name); hooked.push(a); };
+    let given = 0, reply = null;
+    try {
+      hook(Q.receive, (h, q) => {
+        if (disasm(q.mdr) !== Q.back) { lab.passthrough(q); return; }
+        given += 1;
+        sim.write(q.a0 >>> 0, pack('<IIII', ...w.map((v) => v >>> 0)));
+        h.finish(q, { d0: 0 });
+      }, 'S-RECREQ');
+      const built = lab.call(Q.build, { d0: 0, a0: pk }, null, null, 2000000).d0 | 0;
+      if (built !== 1 || given !== 1 || u32(pk + P.HandleTarget) !== ids[0] || this.logged(e0).length) throw new RecError(`S-RECREQ: REC_MAIN's ${h8(Q.build)} for ${who}: the result ${built}, ${given} receives, HandleTarget ${u32(pk + P.HandleTarget)}, want the first frame's shot ${ids[0]}`);
+      sim.write(pk + I.alive, pack('<I', alive));
+      hook(I.reply.fn, (h, r) => { reply = r.d0 & 0xFFFF; h.finish(r, { d0: 1 }); }, 'S-RECREQ');
+      hook(job, (h, r) => {
+        const a = r.a0 >>> 0, src = Array.from({ length: JOB8.frames }, (_, k) => u32(a + JOB8.sources + 4 * k)), size = u32(a + JOB8.width);
+        this.composition = { ids: [...ids], mode: u32(w[3] + 72) & 0xFFFF, sources: src, to: u32(a + JOB8.to), work: u32(a + JOB8.work), width: size & 0xFFFF, height: size >>> 16, in_task: lab.lt.current() === lab.nk.tcb(I.task.id) };
+        const c = this.composition;
+        throw refused(`${who} (Mode ${c.mode}, the image library's kind 6) is DSP job 8 (${h8(job)}): the frames at ${src.map(h8).join(', ')} into ${h8(c.to)}, ${c.width} x ${c.height}, the work buffer ${h8(c.work)}; the DSP's program for it is not modelled (docs/hle-gaps/4.3.md 4.3.93)`);
+      }, 'S-RECREQ');
+      const q = sim.read(I.task.queue, 2), posted = lab.call(R.packet.post, { a0: pk, d0: q[0] | q[1] << 8 }, null, null, 2000000).d0;
+      if (posted !== 1) throw new RecError(`S-RECREQ: the post ${h8(R.packet.post)} of ${who} returned ${posted | 0}`);
+      for (const t0 = lab.lab_time(); ;) {
+        this.s.settle(who);
+        if (reply !== null || lab.lab_time() - t0 > LIMIT_MS * 1e6) break;
+        lab.elapse(SLICE_MS, who);
+      }
+    } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); }
+    throw new RecError(`${who}: ${reply === null ? `no reply from REC_IMAGE after ${LIMIT_MS} ms of lab time` : `REC_IMAGE replied 0x${reply.toString(16)}`} without DSP job 8 (error logs: ${this.logged(e0).map(([c]) => h8(c)).join(' ') || 'none'})`);
   }
   // the Digital Tele-converter's ratio the shot id was taken with, as TAKE's EXIF set left it in the shot's record
   // (DigitalZoomRatio, numerator and denominator), in percent; null where no rule reads the record or the tag
@@ -1258,9 +1314,9 @@ export class RecFile {
   // EXIF set, before REC_IMAGE's post), as rec_precon_exec calls it for a still: rec_precon_wb_exec(record, HandleTarget,
   // Mode). Requires no error log and the four gains ImageParam hands the parameter set not 0 (the set divides by the
   // smaller G gain). Returns {gains: the record's 18 halfwords at GAINS}
-  wb_step(shot) {
+  wb_step(shot, mode = STILL) {
     const W = this.wb, lab = this.lab, sim = lab.sim, e0 = lab.kernel.errors.length;
-    lab.call(W.exec, { a0: shot.record, d0: shot.id, d1: STILL }, null, null, 50000000);
+    lab.call(W.exec, { a0: shot.record, d0: shot.id, d1: mode }, null, null, 50000000);
     const b = sim.read(shot.record + W.gains, 2 * RECWB_BLOCK), gains = Array.from({ length: RECWB_BLOCK }, (_, i) => b[2 * i] | b[2 * i + 1] << 8);
     const logs = this.logged(e0).map(([c]) => h8(c));
     if (logs.length || gains.slice(0, 4).some((v) => v === 0)) throw new RecError(`H-RECWB: rec_precon_wb_exec ${h8(W.exec)} left the record's +${W.gains}.. ${gains.slice(0, 4).join(' ')} (error logs: ${logs.join(' ') || 'none'})`);

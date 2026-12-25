@@ -5287,6 +5287,22 @@ export function imageLibrary(img) {
   return { dispatch: 0x50000000 + d[0], kind_at: img[d[0] + 2], go: 0x50000000 + g[0] };
 }
 
+// The DSP driver's function of job 8, a High Res Shot's composition on a tripod (src/lab/rec.mjs highres_compose;
+// docs/hle-gaps/4.3.md 4.3.93; D, the same bytes on E143, 0x504264ad, E146 and E147): `mov (CONTROL),d0; mov a0,a2; btst
+// 256,d0; beq` over the start of the DSP's program to `mov 8,d0; mov 32,d1; mov a2,a0; call SUBMIT`, a0 the job's
+// record. Returns its address; undefined where there is none; throws on two
+const DSP_JOB8 = [0xfc, 0xa4, null, null, null, null, 0x92, 0xfa, 0xec, 0x00, 0x01, 0xc8], DSP_JOB8_SUBMIT = [0x80, 0x08, 0x85, 0x20, 0x98];
+export function dspJob8(img) {
+  const r = [];
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) {
+    if (img[p + 1] !== 0xa4 || !bytesAt(img, p, DSP_JOB8)) continue;
+    const q = p + 11 + img[p + 12];                                                // (the beq's target)
+    if (bytesAt(img, q, DSP_JOB8_SUBMIT) && callAt(img, q + 5)) r.push(p);
+  }
+  if (r.length > 1) throw new Error(`dspJob8: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  return r.length ? 0x50000000 + r[0] : undefined;
+}
+
 // The C3D module's words (src/lab/c3d.mjs S-C3DEXE; docs/hle-gaps/4.2.md 4.2.19), by the play API's drawn-buffer
 // function, the one place that loads its log id 0x30063 into d0. The function it asks lies in the module and has one
 // form: `movhu (H),d0; movhu (W),d1; mov d0,a0; mov (DRAWN),d0; call HOOK; mov (DRAWN),d0; ret [],4`. DISPLAY's

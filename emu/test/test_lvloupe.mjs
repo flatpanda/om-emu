@@ -148,7 +148,7 @@ async function run(mutant, steps, options = {}) {
     const words = () => { const b = lab.sim.read(at.x, 6); return [0, 2, 4].map((k) => (b[k] | b[k + 1] << 8) << 16 >> 16); };      // the area's middle and its rate
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(60); pl.run_input({ type: 'key', id, action: 'up' }); idle(400); };
-    const act = { wait: (ms) => idle(+ms), scene: (preset) => { pl.run_input({ type: 'scene', change: { preset, liveview: true } }); idle(300); },
+    const act = { wait: (ms) => idle(+ms), scene: (preset) => { pl.run_input({ type: 'scene', change: preset === 'off' ? { liveview: false } : { preset, liveview: true } }); idle(300); },
       set: (v) => { pl.run_input({ type: 'token', token: `SET:${v}` }); idle(300); }, dial: (n) => { pl.run_input({ type: 'dial', id: 'main', detents: +n }); idle(400); },
       shot: () => { for (const [id, action, ms] of [['s1', 'down', 600], ['s2', 'down', 700], ['s2', 'up', 0], ['s1', 'up', 2500]]) { pl.run_input({ type: 'key', id, action }); idle(ms); }
         const vol = new FatVolume((lba, n) => card.read(lba, n), mbrPartition(card.read(0, 1)).start), name = s.camapp.images.at(-1)?.file?.path.split('\\').slice(1).join('/'), e = name ? vol.find(name) : null;
@@ -294,6 +294,10 @@ export async function standInSession() {
   ok([3, 10, 13].every((i) => states[i] === STOPPED) && [4, 5, 9, 12].every((i) => [0x01010102, 0x01030202].includes(states[i])), `${MODEL}: the capability's state is lent for magnify alone: ${J(states.map((x) => x.toString(16)))}`);
   ok(r.used.includes('A-LVZOOM') && r.used.includes('S-LVMAGNIFY'), `${MODEL}: A-LVZOOM and S-LVMAGNIFY listed in use`);
   notes.push(`${MODEL}: ${J(r.steps.map((t) => [t.name, t.window]))}; the rows' edge ${y0} -> ${y1}`);
+  // the live view switched off and on in the middle of magnify: what ends magnify is answered all the same, and the
+  // picture comes back as it was
+  const c = await run(undefined, [...steps.slice(0, 6), 'scene:off', 'ok', 'scene:chart']), end = c.steps.at(-1);
+  ok(!c.error && c.steps[5].window !== null && end.window === null && end.state === STOPPED && every(seen(end, 280), square, 0, -280, 280), `${MODEL}: OK with the live view off ends magnify: ${c.error ?? J([c.steps[5].window, end.window, end.state.toString(16), say(seen(end, 280))])}`);
   // the control: the same screen without the stand-in
   const m = await run('no-lvmagnify', steps.slice(0, 7)), corner = ([w, h, px]) => { let n = 0; for (let y = h - 50; y < h - 10; y++) for (let x = 20; x < 90; x++) { const o = 4 * (y * w + x); if (px[o + 1] > 180 && px[o] < 90) n++; } return n; };
   ok(!m.error && [5, 6].every((i) => every(seen(m.steps[i], 280), square, 0, -280, 280) && m.steps[i].window === null), `${MODEL}, the mutant no-lvmagnify keeps the squares' size: ${m.error ?? say(seen(m.steps[5], 280))}`);

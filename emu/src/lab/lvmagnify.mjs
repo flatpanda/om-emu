@@ -27,7 +27,8 @@
 // In these sessions the capability is never started and the word stays 0x02010202 (X, E118), though the lab shows a
 // live view. So the stand-in writes the running state before the first request and the stopped one after normal(), and
 // at no other time: outside magnify nothing changes. Only with S-SCENE's live view on: without it the lab has no
-// picture to enlarge, and a session stays as it was.
+// picture to enlarge, and a session stays as it was. Switched off while the state is lent, the requests are answered
+// on until normal(), or the picture would stay enlarged with the live view's return (X, E118 and E144).
 import { FirmwareError, runtime, cat } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -60,7 +61,7 @@ export class LvMagnify {
   // CALLS
   answer(r, req, id, del, calls) {
     const { s } = this, { lab } = s, { sim } = lab;
-    if (!s.scene?.liveview || s.opts.mutant === 'no-lvmagnify') return false;
+    if ((!s.scene?.liveview && !this.lent) || s.opts.mutant === 'no-lvmagnify') return false;
     const F = magnifyFns(lab.image), name = F && Object.keys(F.ids).find((k) => F.ids[k] === id);
     if (!name) return false;
     const step = magnifyStep(name, [sim.u32(req + 32), sim.u32(req + 36)], LV.magnifyShown(sim, LV.zoomFns(lab.image).magnify, s.lv_tele?.magnify));

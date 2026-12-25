@@ -2373,6 +2373,12 @@ export function factsTests() {
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_file, REC_FILE_FOUND[code]), `${code}: rec_file ${hx(placed?.rec_file ?? placed)}, found ${hx(REC_FILE_FOUND[code] ?? 'none')}`);
     const es = placed?.exif_shot, xf = EXIF_SHOT_FOUND[code];
     if (code === 'E143' || PORTS[code]) ok(xf ? !!es && same([es.tv.fn, es.av.fn, es.iso.fn, es.range, es.focal.getter], xf) && same(es, FACTS[code].exif_shot) : es === undefined, `${code}: exif_shot ${hx(es ?? placed)}, found ${hx(xf ?? 'none')}`);
+    // the record's orientation, by PER_ROTATE's getter where the body has the accelerometer, at the tag's place on 13
+    // bodies
+    if (xf && PORTS[code]) {
+      const turn = es?.orientation, acc = placed.acc?.rotate?.get;
+      ok(['E118', 'E120', 'E122'].includes(code) ? turn === undefined : turn?.at === 18 && (acc === undefined || turn.getter === acc), `${code}: the Orientation's field and getter ${hx(turn ?? 'none')}, PER_ROTATE's ${hx(acc ?? 'none')}`);
+    }
     // the rule refuses what it does not know: E144's image without the bulb store (none: undefined), with a second one,
     // with the set's lower Tv limit read from another halfword than TAKE's fill writes, and without the ISO's store
     if (code === 'E144') {
@@ -2381,6 +2387,9 @@ export function factsTests() {
         change(m);
         try { return exifShot(m) === undefined ? 'none' : 'read'; } catch (e) { return e.message; }
       };
+      // and of the Orientation: written elsewhere than at its tag, stored from a second function, its choice twice
+      const TURN = 0x5030DF0E - 0x50000000, STORE = 0x502A871B - 0x50000000, turns = [read((m) => { m[TURN + 23] = 20; }), read((m) => { m.copyWithin(STORE + 0x100000, STORE, STORE + 11); }), read((m) => m.copyWithin(0x100, TURN, TURN + 34))];
+      ok(/writes at \+20 and \+18, not the tag's \+18/.test(turns[0]) && /is stored from 2 functions/.test(turns[1]) && /2 choices of the Orientation/.test(turns[2]), `E144's changed Orientation refused: ${JSON.stringify(turns)}`);
       const got4 = [read((m) => { m[BULB + 3] = 0x0b; }), read((m) => m.copyWithin(0x100, BULB, BULB + 25)), read((m) => { m[LIMIT + 2] += 8; }), read((m) => m.fill(0xcb, ISO, ISO + 2)), read(() => {})];
       ok(got4[0] === 'none' && /2 bulb stores/.test(got4[1]) && /does not read Tv's limits/.test(got4[2]) && /0 stores of an Sv's ISO/.test(got4[3]) && got4[4] === 'read', `E144's changed Exif exposure refused: ${JSON.stringify(got4)}`);
     }

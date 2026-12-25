@@ -3796,9 +3796,17 @@ export function builtinFocal(img) {
 //   lens), G (0x500ee2b5) the focal length in mm of the lens status record in a0, whose twin behind it (0x500ee2bd)
 //   takes the first mount's record itself: focal.getter. On a built-in lens it is the EXIF set's, hundredths of a mm
 //   (builtinFocal)
-// Returns {settings, step, tv: {at, fn}, range, av: {at, fn, limits}, iso: {at, fn}, focal: {at, getter, den}}, limits
-// the two settings' ids [d1's, a1's] or the two functions {open, shown}; undefined where the image holds no bulb store
-// of the form.
+// - Orientation, 0x0112, on all but the E118 family's three (no such code; they have no accelerometer the lab knows):
+//   the set keeps 6, 3 and 8 of the record's halfword F and writes 1 for anything else, `add F,a0; movhu (a0),d0; cmp
+//   6,d0; beq; cmp 3,d0; beq; cmp 8,d0; bne` into the block at the tag's offset (0x5030df0e..0x5030df2e; E143's own at
+//   0x5042c428), as takepic stored it: `call G; movhu d0,(F,a3)` (0x502a871b, or `mov d2,a0` between them, E139
+//   0x502a3610), G PER_ROTATE's getter (0x50050843, fact 'acc' rotate.get): every store of F right after a call is
+//   after one of G.
+//   (A halfword of 115 in another of the record's fields, a setting's, makes it 1 after that; E143 0x5042c44c: its
+//   meaning is not read)
+// Returns {settings, step, tv: {at, fn}, range, av: {at, fn, limits}, iso: {at, fn}, focal: {at, getter, den},
+// orientation: {at, field, getter} or none}, limits the two settings' ids [d1's, a1's] or the two functions {open,
+// shown}; undefined where the image holds no bulb store of the form.
 // Throws where a form is missing or found twice, or where the set's limits are not at the fill's offsets.
 const SHOT_TAGS = { tv: 0x829a, av: 0x829d, iso: 0x8827, focal: 0x920a }, SHOT_LIMITS = [0xc10a, 0xc36a], SHOT_STEP = 0x8bea;
 const SHOT_BULB = [0x5c, 0x08, 0x85, 0x0a, 0xfa, 0x00, null, null, 0xfa, 0xd0, null, null, 0x08, 0xf2, 0xfa, 0xf2, 0x74, 0x60, 0x80, 0x64,
@@ -3806,7 +3814,23 @@ const SHOT_BULB = [0x5c, 0x08, 0x85, 0x0a, 0xfa, 0x00, null, null, 0xfa, 0xd0, n
 const SHOT_FILL = [0xfc, 0xcc, SHOT_LIMITS[0] & 0xff, SHOT_LIMITS[0] >> 8, 0, 0, 0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf1, null, 0xfa, 0x70, null, null,
   0xfc, 0xcc, SHOT_LIMITS[1] & 0xff, SHOT_LIMITS[1] >> 8, 0, 0, 0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf1, null, 0xfa, 0x70, null, null,
   0x24, null, null, 0xf1, null, 0x25, null, null, 0xf1, null, 0xdd];
-const SHOT_AV_SPAN = 0x180;
+const SHOT_AV_SPAN = 0x180, SHOT_TURN_TAG = 0x112;
+const SHOT_TURN = [0xfa, 0xd0, null, null, 0xf0, 0x60, 0xa0, 0x06, 0xc8, 0x0a, 0xa0, 0x03, 0xc8, 0x06, 0xa0, 0x08, 0xc9, 0x0a, 0xf0, 0x60, 0x5c, null, 0x20, null,
+  0xca, 0x08, 0x5c, null, 0x80, 0x01, 0x20, null, 0xf0, 0x70];
+function shotTurn(img, at, rule) {
+  const D = (o) => h8(0x50000000 + o), o = oneAt(img, SHOT_TURN, rule, 'choices of the Orientation');
+  if (o === null) return undefined;
+  if (img[o + 23] !== at || img[o + 31] !== at) throw new Error(`${rule}: the Orientation's choice ${D(o)} writes at +${img[o + 23]} and +${img[o + 31]}, not the tag's +${at}`);
+  const field = img[o + 2] | img[o + 3] << 8, getters = new Set();
+  for (let p = img.indexOf(0xfa); p >= 0; p = img.indexOf(0xfa, p + 1)) {
+    if ((img[p + 1] & 0xfc) !== 0x70 || img[p + 2] !== img[o + 2] || img[p + 3] !== img[o + 3]) continue;
+    for (const end of [p, ...(img[p - 2] === 0xf1 && img[p - 1] === 0xe8 ? [p - 2] : [])]) {
+      for (const n of [7, 5]) { const c = callAt(img, end - n); if (c?.len === n && c.to > 0 && c.to < img.length) getters.add(c.to); }
+    }
+  }
+  if (getters.size !== 1) throw new Error(`${rule}: the record's orientation +${field} is stored from ${getters.size} functions (${[...getters].map(D).join(', ')}), want one`);
+  return { at, field, getter: 0x50000000 + [...getters][0] };
+}
 export function exifShot(img) {
   const rule = 'exifShot', D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8, half = (v) => [v & 0xff, v >> 8];
   const dt = oneAt(img, [0x32, 0x01, 0x02, 0x00, 20, 0, 0, 0], rule, 'EXIF DateTime tag entries');
@@ -3814,7 +3838,7 @@ export function exifShot(img) {
   let lo = dt;
   while (EXIF_TAG_TYPES.has(u16(lo - 10)) && dt - lo < REC_TAG_SPAN * 12) lo -= 12;
   const tag = {};
-  for (let o = lo; EXIF_TAG_TYPES.has(u16(o + 2)) && o - lo < REC_TAG_SPAN * 12; o += 12) for (const [k, id] of Object.entries(SHOT_TAGS)) if (tag[k] === undefined && u16(o) === id) tag[k] = u32(img, o + 8);
+  for (let o = lo; EXIF_TAG_TYPES.has(u16(o + 2)) && o - lo < REC_TAG_SPAN * 12; o += 12) for (const [k, id] of [...Object.entries(SHOT_TAGS), ['turn', SHOT_TURN_TAG]]) if (tag[k] === undefined && u16(o) === id) tag[k] = u32(img, o + 8);
   if (Object.keys(SHOT_TAGS).some((k) => !(tag[k] <= 0xffff))) return undefined;
   const bulb = oneAt(img, SHOT_BULB.with(10, tag.tv & 0xff).with(11, tag.tv >> 8), rule, 'bulb stores of ExposureTime');
   if (bulb === null) return undefined;
@@ -3850,7 +3874,7 @@ export function exifShot(img) {
     if (inImage(c) && (img[p] & 0xfc) === 0x80 && img[p + 1] === 0xfa && (img[p + 2] & 0xf0) === 0x70 && u16(p + 3) === tag.iso) isos.push({ at: o, fn: c.to });
   }
   if (isos.length !== 1) throw new Error(`${rule}: ${isos.length} stores of an Sv's ISO (${isos.map((x) => D(x.at)).join(', ')}), want one`);
-  const own = builtinFocal(img);
+  const turn = shotTurn(img, tag.turn, rule), own = builtinFocal(img);
   if (!own) {
     // (one store for each kind of lens: every one of them after a call of the one function)
     const F = half(tag.focal), forms = [[0x24, ...F, 0xf1, null, 0x60, 0xf8, 0x18, 0x04], [0x5c, null, 0xfa, 0xd0, ...F, 0x60, 0x80, 0x01, 0xf8, 0x10, 0x04]];
@@ -3869,6 +3893,7 @@ export function exifShot(img) {
     tv: { at: tag.tv, fn: 0x50000000 + tvFn }, range: 0x50000000 + callAt(img, fill + 54).to,
     av: { at: tag.av, fn: 0x50000000 + avFn, limits }, iso: { at: tag.iso, fn: 0x50000000 + isos[0].fn },
     focal: own ? { at: tag.focal, getter: own.getter, den: 100 } : { at: tag.focal, getter: 0x50000000 + focals[0] + 8, den: 1 },
+    ...(turn && { orientation: turn }),
   };
 }
 

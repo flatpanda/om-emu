@@ -8,7 +8,10 @@
 //                    detail view. The picture expected there is this file's: refs/jpeg.mjs's decode, turned by
 //                    refs/exif.mjs's Orientation, in the display's 3:2 (or INFO's box), between bars. The controls are
 //                    the same comparison with the picture turned otherwise and with another file. Then the same files in
-//                    the index view's cells, INFO's box again behind it, and the turned one at two times
+//                    the index view's cells, INFO's box again behind it, and the turned one at two times. Before it the
+//                    arrows with no picture on the card, and the sizes INFO reads for pictures nothing has shown yet;
+//                    after it, where PER_ROTATE runs, shots with the camera on its side: the file's Orientation says
+//                    so, and PLAY shows them as taken, and upright with the camera level
 //   node emu/test/test_playfile.mjs --units | [--out DIR]   (the session; DIR: every frame compared, as a PNG)
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -298,6 +301,32 @@ export async function playFileSession(out = null) {
     const after = (await show('after'))[2], grey = after.filter((c) => (c & 255) === GREY).length / after.length;
     ok(!s.playview_hold && s.lv === null && grey > 0.8, `${MODEL}: after playback (${name()}) the plane is ${s.playview_hold ? 'held' : 'free'}, ${(100 * grey).toFixed(0)}% of the display its grey`);
   } catch (e) { ok(false, `${MODEL}, the second session: ${e.stack.slice(0, 900)}`); }
+  const turns = !!one.s.acc?.rotate;
+  try { one.pl.close_session(); } catch { /* closed */ }
+  if (!turns) return { checks, bad };
+  // shots of the camera on its side (PER_ROTATE's getter): the file's Orientation says it, so PLAY with the camera as
+  // it was shows the picture as taken, and level upright
+  one = open();
+  try {
+    const { pl, s, lab, press } = one, cam = s.camapp, tilt = (roll) => { s.tilt_input(roll, 0); s.idle_slice(lab.lab_time() + 1200e6); };
+    press('s1');
+    pl.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } });
+    s.idle_slice(lab.lab_time() + 500e6);
+    for (const [roll, pose, level] of [[52, 8, 3], [-52, 6, 1], [0, 1, 0]]) {
+      tilt(roll);
+      press('s1'); press('s2');
+      const im = cam.images.at(-1), vol = openVolume((lba, k) => card.read(lba, k)), bytes = vol.data(vol.find(im.file.path.split('\\').slice(1).join('/')));
+      const tag = readExif(bytes).ifd0.get(0x112);
+      press('play', 1500);
+      const there = [s.acc.rotation().exif, cam.play_quarters, cam.shown().number === im.number], as = compare(s.frame(), decodeJpeg(bytes), 0, null);
+      tilt(0);
+      press('left', 900); press('right', 900);
+      const flat = [cam.play_quarters, cam.shown().number === im.number], upright = compare(s.frame(), decodeJpeg(bytes), level, null);
+      press('play', 1500);
+      ok(tag === pose && JSON.stringify([there, flat]) === JSON.stringify([[pose, 0, true], [level, true]]) && good(as) && good(upright),
+        `${MODEL}, a shot with the camera rolled ${roll}: Orientation ${tag}, want ${pose}; shown so ${there}: ${say(as)}; level ${flat}: ${say(upright)}`);
+    }
+  } catch (e) { ok(false, `${MODEL}, the shots on its side: ${e.stack.slice(0, 900)}`); }
   try { one.pl.close_session(); } catch { /* closed */ }
   return { checks, bad };
 }

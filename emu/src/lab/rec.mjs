@@ -202,9 +202,11 @@
 //               shot-record fill takes (TAKE_EXPOSE's shutter range; settings 49418 and 50026, or on a built-in lens
 //               the set's two getters) at the step of setting 35818; ISO by the converter of rec_bracket_after_trig
 //               (S-RECIMAGE runs in its place) on the plan's Sv, setting 50522 (I: on the camera TAKE's state gives the
-//               Sv); FocalLength by the getter TAKE's lens step or, on a built-in lens, the set stores it from. The
-//               file says what the shooting screen shows (X: the 16 bodies, each at two brightnesses). The rest of the
-//               set's values (the lens, the maker notes' exposure and white balance) stay the template's. Also the
+//               Sv); FocalLength by the getter TAKE's lens step or, on a built-in lens, the set stores it from; where
+//               PER_ROTATE runs (E144, E148, E139, E137, E142 and E140) Orientation from its getter's code, which
+//               takepic stores and of which the set keeps 6, 3 and 8, else 1 (D; X, the shot of a camera on its side).
+//               The file says what the shooting screen shows (X: the 16 bodies, each at two brightnesses). The rest of
+//               the set's values (the lens, the maker notes' exposure and white balance) stay the template's. Also the
 //               record's fields REC_IMAGE reads (below) that TAKE's fill takes from the settings store, each
 //               read natively with the settings read 0x500417da as TAKE's fill reads it (D): the bracket's +38074,
 //               +38076, +38078, +38080 (ids 35217, 38737, 38769, 38785, halfwords) and +38086 (id 40401, a byte), from
@@ -1346,7 +1348,15 @@ export class RecFile {
     if (this.whole) sim.write(x + this.image.sv, pack('<h', sv));
     const focal = [call(E.focal.getter).d0 >>> 0, E.focal.den];
     sim.write(x + E.focal.at, pack('<II', ...focal));
-    this.exif_shot = { tv, av, sv, step, range, limits, time, fnumber, iso, focal };
+    // the camera's attitude: PER_ROTATE's getter's code into the record, as takepic stores it, and of it what the EXIF
+    // set keeps; without PER_ROTATE the template's 1
+    const T = E.orientation, acc = this.s.acc, turned = T && acc?.rotate ? acc.rotation().exif : null;
+    if (turned !== null) {
+      if (acc.f.rotate.get !== T.getter) throw new RecError(`S-EXIFPRM: the record's orientation is ${h8(T.getter)}'s, PER_ROTATE's getter is ${h8(acc.f.rotate.get)}`);
+      sim.write(x + T.field, pack('<H', turned));
+      sim.write(x + T.at, pack('<H', [6, 3, 8].includes(turned) ? turned : 1));
+    }
+    this.exif_shot = { tv, av, sv, step, range, limits, time, fnumber, iso, focal, turned };
   }
   // S-EXIFPRM: the shot's EXIF parameter block (the shot's record where H-SHOTALLOC allocated one, else a block of the
   // lab's); returns its address and the capture's clock record

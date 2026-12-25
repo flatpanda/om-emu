@@ -226,11 +226,11 @@ export async function clearCard(only = null) {
   for (const name of names) try { await r.removeEntry(name, { recursive: true }); } catch (e) { absent(e); }
   return names;
 }
-// One tab to a kept card: two that start from the same one would each save its own pictures over the other's. The
-// Worker holds a Web Lock while its player runs, which the browser drops with the Worker; ms: how long to wait for one
+// One tab to a kept card, and to kept settings (dir: nvramDir's): two that start from the same one would each save its
+// own pictures, or its own whole settings document, over the other's. The Worker holds a Web Lock while its player runs, which the browser drops with the Worker; ms: how long to wait for one
 // (a reload's old Worker may still be going). Returns {release()}, or {why} it is not held.
 export async function holdCard(dir = CARD_DIR, ms = 3000) {
-  if (typeof navigator.locks?.request !== 'function') return { why: 'this browser has no Web Locks, which keep two tabs from writing the same card' };
+  if (typeof navigator.locks?.request !== 'function') return { why: 'this browser has no Web Locks, which keep two tabs from writing the same files' };
   return new Promise((resolve) => {
     navigator.locks.request(`om-emu ${dir}`, { signal: AbortSignal.timeout(ms) }, () => new Promise((release) => { resolve({ release }); }))
       .catch((e) => resolve({ why: ['TimeoutError', 'AbortError'].includes(e?.name) ? `another tab runs with it (OPFS ${dir})` : String(e?.message ?? e) }));

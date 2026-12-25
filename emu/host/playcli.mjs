@@ -286,7 +286,7 @@ export async function main(argv) {
   const { nv, cd } = kept;
   let keptNow = kept.card;
   const cardNow = kept.card?.sectors ?? null;          // the kept card's capacity (startopts.mjs card_size)
-  if (kept.release) process.on('exit', kept.release);
+  process.on('exit', kept.release);
   // --card-put: the local files read here, and put on a copy of the kept card in memory, so a refusal (no
   // kept card, a blank or missing card, a name the volume does not take, a full card) stops the start; the lab worker
   // puts the same files on the card it opens
@@ -449,7 +449,7 @@ export async function main(argv) {
   const probe = installMemProbe(process.env.OM_HOST_MEM, wallClock, { isolate: 'main' });   // OM_HOST_MEM: main isolate (worker sampled in host/labworker.mjs)
   const finish = (rc, { log = true } = {}) => {
     clearInterval(probe);                     // null (no OM_HOST_MEM): a no-op
-    kept.release?.();                         // before a restart, which may go on with another model's card
+    kept.release();                           // before a restart, which may go on with another model's files
     proxy.stopped();
     srv.close();
     srv.closeIdleConnections();
@@ -502,10 +502,11 @@ export async function main(argv) {
 const buildOf = (summary) => summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256;
 
 // What a start of this process's model with play's options a keeps between runs: {nv, cd (nvramChoice's and
-// cardChoice's), card (the kept card, read whole, or null), release (the hold on the card's file), or {refuse: why the
-// start stops before its server}. The settings' file and the card are kept by default in the model's own files;
-// --nvram / OM_EMU_NVRAM and --card / OM_EMU_CARD choose. Another player that runs with the same card file has it: the
-// default then is a blank card for this one, a file asked for is refused. own: null, or the process id of a player
+// cardChoice's), card (the kept card, read whole, or null), release (lets go of the holds on the two files), or
+// {refuse: why the start stops before its server}. The settings' file and the card are kept by default in the model's own files;
+// --nvram / OM_EMU_NVRAM and --card / OM_EMU_CARD choose. Another player that runs with the same file has it (two would
+// each save its own over the other's): the default then is a blank camera, or a blank card, for this one, and a file
+// asked for is refused. own: null, or the process id of a player
 // that asks before it restarts on this model (labLoads): nothing is held then
 // size: OM_EMU_CARD_SIZE's value ('': none)
 export function keptStart(a, { build = null, own = null, size = process.env.OM_EMU_CARD_SIZE ?? '' } = {}) {
@@ -513,27 +514,35 @@ export function keptStart(a, { build = null, own = null, size = process.env.OM_E
   const nv = nvramChoice({ arg: a.nvram, env: process.env.OM_EMU_NVRAM || null, model: MODEL, unsupported: nvramUnsupported(),
     scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle, replay, build });
   if (nv.refuse) return { refuse: nv.refuse };
+  const holds = [], release = () => { for (const h of holds.splice(0)) h.release?.(); };
+  const hold = (file) => { const h = own === null ? holdCard(file) : cardHolder(file, own); if (h) holds.push(h); return h?.pid ? `${file} is in use by another player (process ${h.pid}, ${h.lock})` : null; };
   if (nv.file) {
-    try { fileNvram(nv.file).load(); } catch (e) {
+    try {
+      const by = hold(nv.file);
+      if (by !== null) {
+        if (nv.explicit) throw new Error(`S-NVRAM ${by}`);
+        nv.line = `play: settings not kept: ${by}: a blank camera for this one (--nvram FILE for kept settings of its own)`;
+        nv.file = null;
+      } else fileNvram(nv.file).load();
+    } catch (e) {
+      release();
       return { refuse: `${/^S-NVRAM /.test(e.message) ? e.message : `S-NVRAM ${nv.file}: ${e.message}`} (--nvram off for a blank camera)` };
     }
   }
   const cd = cardChoice({ arg: a.card, env: process.env.OM_EMU_CARD || null, model: MODEL, native: !!STORAGE, replay, build });
-  if (cd.refuse) return { refuse: cd.refuse };
-  if (!cd.file) return { nv, cd, card: null, release: null };
-  let held = null;
+  if (cd.refuse) { release(); return { refuse: cd.refuse }; }
+  if (!cd.file) return { nv, cd, card: null, release };
   try {
-    held = own === null ? holdCard(cd.file) : cardHolder(cd.file, own);
-    if (held?.pid) {
-      const by = `${cd.file} is in use by another player (process ${held.pid}, ${held.lock})`;
+    const by = hold(cd.file);
+    if (by !== null) {
       if (cd.explicit) throw new Error(`the kept card ${by}`);
       cd.line = `play: card not kept: ${by}: a blank card for this one (--card FILE for a kept card of its own)`;
       cd.file = null;
     }
     const card = cd.file ? openKeptCard(cd.file, size ? { sectors: cardSectors(size) } : {}).open() : null;
-    return { nv, cd, card, release: held?.release ?? null };
+    return { nv, cd, card, release };
   } catch (e) {
-    held?.release?.();
+    release();
     if (e instanceof TypeError || e instanceof ReferenceError) throw e;     // a bug, not a refusal
     return { refuse: `${e.message} (--card off for a blank card, --card FILE for another)` };
   }

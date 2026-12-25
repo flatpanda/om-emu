@@ -516,7 +516,7 @@ export async function openSession(o = {}) {
   const { cardPut, withCardFiles, CardFsError } = await import('../src/lab/cardfs.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { readExif } = await import('../refs/exif.mjs');
-  const { fileCard } = await import('./card.mjs');
+  const { fileCard, holdCard } = await import('./card.mjs');
   const { cameraPhoto } = await import('../web/photo.mjs');
   const { bytesBase64 } = await import('../src/util/bytes.mjs');
   const { nvramChoice, fileNvram } = await import('./nvram.mjs');
@@ -774,6 +774,12 @@ export async function openSession(o = {}) {
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
     wallClock: () => Number(process.hrtime.bigint()) / 1e9, debugHost: { ...debugHost, holdStop: (r) => holdStop(r) },
     onFrame: (w, h, raw, meta) => { frame = { w, h, raw, sha16: meta.sha16, device: meta.device }; }, onAudio: () => {} };
+  // the settings' file is this run's alone from here to close(), as a player's (host/playcli.mjs keptStart)
+  let hold = null;
+  if (nv.file) {
+    try { hold = holdCard(nv.file); } catch (e) { throw new SessionRefused(`S-NVRAM ${nv.file}: ${e.message} (--nvram off for a blank camera)`); }
+    if (hold.pid) throw new SessionRefused(`S-NVRAM ${nv.file} is in use by another player (process ${hold.pid}, ${hold.lock}); name another file, or --nvram off for a blank camera`);
+  }
   // one for the run: a save the file did not take goes on into the next session, and is tried again (host/nvram.mjs)
   const nvram = nv.file ? fileNvram(nv.file, { note: say }) : null;
   const envFor = (k) => ({ ...baseEnv, card, ...(nvram ? { nvram } : {}),
@@ -1243,7 +1249,7 @@ export async function openSession(o = {}) {
       open();
       if (pl.phase === 'error') fail(rec, labMessage());
     } catch (e) {
-      if (BUG(e) && !(e instanceof LabError)) throw e;
+      if (BUG(e) && !(e instanceof LabError)) { hold?.release(); throw e; }
       fail(rec, `${e.name}: ${e.message}`);
     }
     if (pl?.session) pl.publish_status();
@@ -1321,6 +1327,7 @@ export async function openSession(o = {}) {
       let s = summary();
       try { closePlayer(); } catch (e) { if (BUG(e) && !(e instanceof LabError)) throw e; errors.push(`close: ${e.message}`); failed ??= { step: null, token: 'close', message: e.message }; s = summary(); }
       const lost = nvram?.flush() ?? null;             // --nvram's file did not take the settings
+      hold?.release();
       if (lost !== null) {
         errors.push(lost);
         failed ??= { step: null, token: '--nvram', message: lost };

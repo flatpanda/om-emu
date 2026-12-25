@@ -91,7 +91,7 @@ export function openKeptCard(file, { sectors = null, note = () => {} } = {}) {
   return keptCard({ card, place, note });
 }
 
-// Who holds a kept card's lock: null (free, or left by a process that is gone), {own: true} (the process own), or
+// Who holds a kept file's lock (the card's or the settings'): null (free, or left by a process that is gone), {own: true} (the process own), or
 // {pid, lock} of another player that runs
 export function cardHolder(file, own = process.pid) {
   const lock = `${file}.lock`;
@@ -103,8 +103,8 @@ export function cardHolder(file, own = process.pid) {
   return { pid, lock };
 }
 
-// One player to a kept card: two that start from the same file would each save its own pictures over the other's. The
-// holder's process id is in <file>.lock while it runs (a restart by process.execve keeps the id, so it finds its own);
+// One player to a kept card, and to a kept settings file (host/nvram.mjs): two that start from the same file would each
+// save its own pictures, or settings, over the other's. The holder's process id is in <file>.lock while it runs (a restart by process.execve keeps the id, so it finds its own);
 // a lock whose process is gone, or from before the machine's last start, is taken over. Returns {release()}, or {pid, lock} of the player that holds it.
 export function holdCard(file) {
   const lock = `${file}.lock`, release = () => { try { if (fs.readFileSync(lock, 'utf8') === String(process.pid)) fs.rmSync(lock); } catch { /* gone */ } };

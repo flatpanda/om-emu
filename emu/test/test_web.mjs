@@ -941,7 +941,29 @@ async function kept(bin) {
     w.postMessage({ type: 'clear-nvram' });
     const c = await until((m, i) => i >= k && m.type === 'progress' && m.stage === 'nvram-cleared', 5000);
     if (JSON.stringify(c?.dirs) !== JSON.stringify(['nvram-E143', `nvram-E143-${sha8}`])) return `clear-nvram: ${JSON.stringify(c)}`;
-    return null;
+  } finally { await w.terminate(); }
+  return keptElsewhere(bin);
+}
+// settings another tab holds: this tab starts a blank camera, says why, and leaves the document alone (it is not even
+// read: the junk above stops a boot that reads it); null, or what went wrong
+async function keptElsewhere(bin) {
+  const files = { 'nvram-E143/nvram.json': 'the other tab\'s' };
+  const w = new NodeWorker(new URL('./workershim.mjs', import.meta.url), { env: { ...process.env, OM_EMU_MODEL: 'E143', OM_TEST_FAKE_OPFS: JSON.stringify(files), OM_TEST_HELD_LOCKS: '["om-emu nvram-E143"]' } });
+  try {
+    const seen = [], next = (pred, ms) => new Promise((resolve) => {
+      const timer = setTimeout(() => { w.off('message', on); resolve(null); }, ms);
+      const on = (m) => { seen.push(m); if (pred(m)) { clearTimeout(timer); w.off('message', on); resolve(m); } };
+      w.on('message', on);
+    });
+    w.on('error', () => {});
+    w.postMessage({ type: 'boot', binPath: bin, cache: false, args: { idle: 'off', nvram: true } });
+    const m = await next((x) => x.type === 'boot-failed' || (x.type === 'status' && ['running', 'error'].includes(x.doc.phase)), 120000);
+    const why = seen.find((x) => x.type === 'progress' && x.stage === 'nvram-error')?.message ?? '';
+    if (m?.doc?.phase !== 'running' || !/^the settings are not kept: another tab runs with it \(OPFS nvram-E143\)$/.test(why)) return `settings another tab holds: ${JSON.stringify(m)?.slice(0, 300)}, "${why}"`;
+    const dump = next((x) => x.type === 'fake-opfs', 60000);
+    w.postMessage({ type: 'fake-opfs-dump' });
+    const d = await dump;
+    return JSON.stringify(d?.files) === JSON.stringify(files) ? null : `settings another tab holds, written: ${JSON.stringify(d?.files)?.slice(0, 200)}`;
   } finally { await w.terminate(); }
 }
 

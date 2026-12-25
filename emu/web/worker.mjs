@@ -161,7 +161,7 @@ async function keptCards(only) {
 async function boot(msg) {
   if (booting || player) throw new Error(`boot: the Player is already ${player ? 'running (a restart is a new Worker)' : 'starting'}`);
   booting = true;
-  let a, card = null, held = null;     // held: the kept card's lock, while this Worker's player may write it
+  let a, nvram = null, card = null, held = null, nvHeld = null;     // held, nvHeld: the kept card's and settings' locks, while this Worker's player may write them
   try {
     const fw = await firmware(msg.file ?? null, { cache: msg.cache !== false });
     post({ type: 'progress', stage: 'firmware', from: fw.from, rom: fw.rom.length, res: fw.res.length, nand: fw.nand?.length ?? 0, manifest: fw.manifest, cache_error: fw.cacheError ?? null, T: fw.T });
@@ -194,7 +194,10 @@ async function boot(msg) {
     const noKeep = msg.args?.nvram ? nvramUnsupported() ?? OPFS.unsupported() : null;
     if (noKeep) post({ type: 'progress', stage: 'nvram-error', message: `the settings are not kept: ${noKeep}` });
     const build = patch ? patch.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null, nvDir = OPFS.nvramDir(build);
-    const nvram = msg.args?.nvram && !noKeep ? browserNvram(await OPFS.loadNvram(nvDir), (text) => OPFS.storeNvram(text, nvDir),
+    // (held against other tabs, as the card below: a second tab runs a blank camera and says why)
+    if (msg.args?.nvram && !noKeep) nvHeld = await OPFS.holdCard(nvDir);
+    if (nvHeld?.why) post({ type: 'progress', stage: 'nvram-error', message: `the settings are not kept: ${nvHeld.why}` });
+    nvram = nvHeld?.release ? browserNvram(await OPFS.loadNvram(nvDir), (text) => OPFS.storeNvram(text, nvDir),
       (e) => post({ type: 'progress', stage: 'nvram-error', message: String(e?.message ?? e) }), `this browser (OPFS ${nvDir}${build ? ', the patched build\'s own' : ''})`) : null;
     // the card in the slot: the one kept in this browser, the stock build's or the patched build's own, held against
     // other tabs; a damaged one, or one of another size than card_size, fails the boot and stays as it is. Where it
@@ -253,6 +256,7 @@ async function boot(msg) {
   } catch (err) {                       // nothing started: the page may boot again (another file, the cache)
     player = api = driver = null;
     held?.release?.();
+    nvHeld?.release?.();
     post({ type: 'boot-failed', message: String(err?.message ?? err), ...(err?.card_kept ? { card_kept: err.card_kept } : {}) });
     throw err;
   } finally { booting = false; }
@@ -270,7 +274,9 @@ async function boot(msg) {
     post({ type: 'status', doc: player.status_doc });
     api.notify();
     while (card?.pending?.()) await card.pending();      // the session's last save of the kept card
+    while (nvram?.pending()) await nvram.pending();      // and of its settings
     held?.release?.();
+    nvHeld?.release?.();
     post({ type: 'stopped' });
   }
 }

@@ -30,7 +30,8 @@
 //                  repeats it frame for frame from the recorded state without touching the file, and without the
 //                  record it does not (negative control); --nvram off and OM_EMU_NVRAM=off give a blank camera and
 //                  leave the file; OM_EMU_NVRAM=FILE keeps it there; E146 keeps its own file, refuses E143's, and
-//                  E143's stays as it was; so does E144
+//                  E143's stays as it was; so does E144; a second player on a file in use gets a blank camera, or is
+//                  refused when it names the file; a file that cannot be written while the player runs does not stop it
 //   node emu/test/test_nvram.mjs [units|lab|power|body|host]    (power: OM_EMU_MODEL=E146, E147 or E118 for those
 //                  bodies; body: OM_EMU_MODEL=any other body)
 import fs from 'node:fs';
@@ -416,7 +417,20 @@ export async function nvramHost() {
     const st = await pl.status();
     ok(JSON.stringify(st.nvram?.loaded) === '["M","E"]' && st.gui === '0x0108', `the second session restores M and E: ${JSON.stringify(st.nvram)} ${st.gui}`);
     ok(await store(pl) === d1, 'the second session starts with the first one\'s settings (STORE digest)');
+    // another player meanwhile: a blank camera that keeps nothing, the file asked for by name refused, by the scripted
+    // session too
+    const before = bytes(file), other = await open('second-other', []);
+    try {
+      ok(/settings not kept: .* is in use by another player \(process \d+, /.test(lineOf(other)) && used(await other.status()) === 'S-SETSAVE', `a second player on the same file: ${lineOf(other)}`);
+      await visit(other);
+    } finally { await other.close(); }
+    ok(bytes(file) === before, 'the second player saves nothing over the first one\'s settings');
+    for (const [tool, args] of [['play.mjs', ['--no-browser', '--card', 'off', '--out', path.join(out, 'refused')]], ['session.mjs', ['--model', 'E143']]]) {
+      const r = spawnSync(process.execPath, [path.join(J, 'bin', tool), ...args, '--nvram', file, ...(tool === 'session.mjs' ? ['wait:1'] : [])], { cwd: REPO, env, encoding: 'utf8', timeout: 120000 });
+      ok(r.status !== 0 && /S-NVRAM .* is in use by another player/.test(r.stderr) && !/play: http/.test(r.stdout), `${tool} --nvram on a held file: rc ${r.status} ${r.stderr.slice(-300)}`);
+    }
   } finally { await pl.close(); }
+  ok(!fs.existsSync(`${file}.lock`), 'a clean stop lets go of the file');
   const afterSecond = bytes(file);
 
   // 3. --replay of the first session: its record, in memory; the file untouched. From session.json, from session.jsonl

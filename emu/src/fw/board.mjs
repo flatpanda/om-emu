@@ -101,6 +101,24 @@ export const FAMILIES = {
       reset: { pin: 107, word: 0x9B881CC0 },
       wake: { pin: 100, word: 0x9B881B00 },
     },
+    // The MN's GIO pins of the body IS controller's link (src/dev/ispins.mjs, built only with the machine's isPins
+    // option; docs/hle-gaps/4.7.md 4.7.61): the BC driver's pins (RDY 168 and RQ 170 stored by 0x50141849, RST 171 at
+    // 0x501419a6, CS 169 at 0x501448e0, mosi 167 and miso 166 at 0x50141bed and 0x50141cae) with their pin words, from
+    // the driver's tables as scpu_link's (slots 294..299 of 0x60026788: +4 = 0, one group's status and enable words,
+    // IRQ 131, the type-0 and type-1 bits), and the words the boot's GIO init writes from its default table 0x60029194
+    // + 8 x pin (config +0, level +4); D. E146 and E147: the same words, slots, bits, IRQ and defaults in their tables
+    // (0x60026790 / 0x6002919c and 0x60026794 / 0x600291a0), D
+    is_link: {
+      pins: {
+        miso: { pin: 166, word: 0x9B882B00, bits: [0x4, 0x8], config: 0x1A00001, level: 0 },
+        mosi: { pin: 167, word: 0x9B882B40, bits: [0x10, 0x20], config: 0x1A00001, level: 0 },
+        ready: { pin: 168, word: 0x9B882B80, bits: [0x40, 0x80], config: 0xA00100, level: 0 },
+        select: { pin: 169, word: 0x9B882BC0, bits: [0x100, 0x200], config: 0x1A01101, level: 1 },
+        request: { pin: 170, word: 0x9B882C00, bits: [0x400, 0x800], config: 0x1A00101, level: 0 },
+        reset: { pin: 171, word: 0x9B882C40, bits: [0x1000, 0x2000], config: 0xA01100, level: 0 },
+      },
+      status: 0x9B883090, enable: 0x9B8831D0, irq: 131,
+    },
     // the HDMI port (src/dev/hdmi.mjs, built only with the machine's hdmi option; docs/hle-gaps/4.9.md 4.9): the
     // transmitter's byte registers (the driver's register reader 0x501d55d8 and writer 0x501d5645), the writer's lane
     // word, IRQ 239 (the HDMI init 0x501d15e8 attaches 0x501d508a at level 5); the hot-plug pin 77's level word and
@@ -356,7 +374,7 @@ export const FAMILIES = {
     // the sub-CPU link's pins: not read for the family; E139 and E134, the bodies that run PER_SCPU, give theirs (pins
     // 77 / 76 / 57 in the family's GIO block, src/fw/models.mjs). tp_int, the touch INT's pin: read per body by
     // src/fw/facts.mjs touchIntPin (src/fw/ports.mjs FACTS; docs/hle-gaps/4.4.md 4.4.7), unknown on E145, E129, E132
-    scpu_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN,
+    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN,
     // the dial encoder block: per body, read by src/fw/facts.mjs encoderInit: 0x9bd00000 and IRQ 165 on E144, E148, E137,
     // E142, E140, E145, E133, E130, E129 and E132 (X; docs/model-survey.md finding 182), where the device takes the
     // block's first 0x100 bytes before the stub's page below; unknown on E125 and E139, whose encoder init the rule
@@ -512,7 +530,7 @@ export const FAMILIES = {
     // and IRQs 30..33 on all three, in the stub page 0x9b800000 before 2026-10-30)
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
     // (encoder: their driver is the E144 family's on IRQ 116, but their encoder init is of another form: finding 182)
-    scpu_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
+    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, imgpipe: UNKNOWN,
     // the RAW codec CIC: the E144 family's unit, but IRQ 96 (E118's init 0x50a92bed attaches it at level 5; its start
     // 0x50a92d6a makes the same writes from a caller's block of its own; D, the three images: test/test_cic_old.mjs driverForm; docs/model-survey.md finding 189); passive until a start

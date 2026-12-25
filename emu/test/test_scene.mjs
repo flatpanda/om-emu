@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as SC from '../src/lab/scene.mjs';
+import { keepPhoto } from '../src/lab/scenephoto.mjs';
 import { renderFrame as plainFrame } from './scene_ref.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
@@ -71,6 +72,11 @@ export function sceneUnits() {
   const off = [...whole].filter((v, k) => (v > 3.99 || v < 0.26) && (pic[Math.floor((Math.floor(k / 18) + 0.5) * 136 / 18)][2 * (k % 18 * 10 + 5)] > 140) !== (v > 3.99));
   ok(off.length === 0 && whole.filter((v) => v > 3.99).length > 20, `the light lies where the picture shows it: ${off.length} cells differ`);
   ok(new Set(win.cells).size > 2, 'a cell on the window\'s edge lies between its two levels');
+  // the user's picture (scenephoto.mjs) is metered as it is drawn: its left half black, its right half white
+  // (the two columns of cells at the edge between them take the drawing's interpolation)
+  const photo = keepPhoto({ w: 64, h: 48, rgb: Uint8Array.from({ length: 64 * 48 * 3 }, (_, i) => (Math.floor(i / 3) % 64 < 32 ? 0 : 255)) });
+  const shot = light(SC.applySceneChange(base, { photo }));
+  ok(shot.cells.every((v, k) => k % 18 === 8 || k % 18 === 9 || near(v, k % 18 < 9 ? 0 : 1 / 0.18, 1e-9)) && near(shot.spot, 0.5 / 0.18, 0.1), `the user's picture, half black and half white: ${shot.cells[0]}, ${shot.cells[17]}, the spot ${shot.spot}`);
   const run = SC.applySceneChange(base, { preset: 'race' });
   ok(String(light(run, 1).cells) === String(light(run, 1).cells) && String(light(run, 1).cells) !== String(light(run, 1.2).cells), 'moving layers: the same light at the same time, another at another');
   ok(String(light(base).cells) === String(light(SC.applySceneChange(base, { ev: 5, aperture: 8, iso: 3200 })).cells), 'the light is relative to the scene\'s level: neither its EV nor the exposure changes it');

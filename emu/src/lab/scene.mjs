@@ -568,18 +568,28 @@ function develop(exp, frame, width, height, scale, bytes) {
 }
 const exactMean = (i0, i1, gain, n0, n1, of) => clamp(Math.round((Math.fround(exact(i0, gain, n0, of)) + Math.fround(exact(i1, gain, n1, of))) / 2), 0, 255);
 
+// a picture's layer as a pattern: its light where drawPhoto puts it in a frame `width` m wide
+function photoLight(layer, width, aspect) {
+  const w = PHOTO_COLS, h = Math.round(w * aspect), m = width / w, planes = Array.from({ length: 4 }, () => new Float64Array(w * h));
+  drawPhoto(layer, w, h, m, Float64Array.from({ length: w }, (_, x) => (x - w / 2) * m), planes);
+  return (X, Y, o) => {
+    const i = clamp(Math.floor(h / 2 - Y / m), 0, h - 1) * w + clamp(Math.floor(X / m + w / 2), 0, w - 1);
+    for (let c = 0; c < 4; c++) o[c] = planes[c][i];
+  };
+}
+
 // The light a meter sees at lab time t_s (camapp.mjs S-METER): {cells, spot}, the mean linear light of rows x cols cells
 // over the middle `field` ([width, height], fractions of the frame), row by row from the top left, and of the middle
 // area `spot` (the same), each relative to the scene's level (1: mid-grey under the scene's EV). aspect: the rendered
 // frame's height over its width. The layers' patterns are sampled METER_TAPS x METER_TAPS times a cell and SPOT_TAPS x
 // SPOT_TAPS times the spot, without the blur, which moves no light at this scale, and without exposure or noise. The
 // three colours count as in the AE unit's Y: its gains for R, Gr, Gb and B, 119, 117, 117 and 41 (E143
-// 0x50554f20..0x50554f37, D).
-const METER_TAPS = 6, SPOT_TAPS = 24, Y_GAIN = [119, 234, 41].map((g) => g / 394);
+// 0x50554f20..0x50554f37, D). The user's picture is drawn once, PHOTO_COLS columns over the frame, and read there.
+const METER_TAPS = 6, SPOT_TAPS = 24, PHOTO_COLS = 640, Y_GAIN = [119, 234, 41].map((g) => g / 394);
 export function sceneLight(scene, t_s, aspect, { cols, rows, field, spot }) {
   const px = new Float64Array(4), layers = [...scene.layers].reverse().map((l) => {
     const width = sensorOf(scene)[0] * l.depth_m / scene.lens.focal_mm;          // the frame's width on this layer, m
-    return { pat: PATTERNS[l.pattern], moves: !!l.speed, width, span: width * 1.25, shift: l.x_m ? l.speed * t_s + l.x_m : l.speed * t_s };
+    return { pat: l.photo ? photoLight(l, width, aspect) : PATTERNS[l.pattern], moves: !!l.speed, width, span: width * 1.25, shift: l.x_m ? l.speed * t_s + l.x_m : l.speed * t_s };
   });
   const at = (u, v) => {                                                          // u to the right, v down, from the frame's middle
     let sum = 0, through = 1;

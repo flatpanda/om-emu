@@ -2042,6 +2042,20 @@ if (take("the live view's magnified part")) {
   fails.forEach((x) => console.log('  ', x));
   bad += lu.bad.length;
 }
+// magnify where the shooting component does not run (test_lvloupe.mjs --stand-in, S-LVMAGNIFY; docs/model-survey.md
+// finding 187): its rules on the bodies in unpacked/ and the six bodies' sessions, each in a process of its own
+if (take("magnify without the shooting component")) {
+  const file = new URL('../test/test_lvloupe.mjs', import.meta.url).pathname, runs = [['the rules', spawnPool(process.execPath, [file, '--rules'], { env: process.env })],
+    ...['E118', 'E120', 'E122', 'E139', 'E144', 'E148'].map((m) => [m, spawnPool(process.execPath, [file, '--stand-in'], { env: { ...process.env, OM_EMU_MODEL: m } })])];
+  const out = [], fails = [];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`magnify without the shooting component: ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+}
 // the eye sensor / LV switch on the E144 family's bodies (test_eyeswitch.mjs; docs/model-survey.md finding 170): its
 // units here, each body with an EVF and each that refuses it (no EVF) in a process of its own
 if (take("the eye switch on the E144 family")) {

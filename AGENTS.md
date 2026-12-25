@@ -54,7 +54,7 @@ The full suite and `modelcheck.mjs` use all 19 bodies (2.3 GB of `.BIN` files an
     export OM_FW_DIR="$PWD/fw"                    # the unpacker, browser and site checks read the .BIN files from here
 
 `fetch-fw.mjs` writes only the two blocks the lab reads and, for E143, E146 and E147, an extract of the NAND blocks
-(`.nand3.bin`), and keeps the main block's 32-byte tail (`.blk00000000.tail.bin`), which holds the version the camera
+(`.nand4.bin`), and keeps the main block's 32-byte tail (`.blk00000000.tail.bin`), which holds the version the camera
 shows. The full suite also needs E143's SCPU block and block 2 of E143 and E146, and counts them as failures when they
 are missing. This writes all the blocks of both:
 

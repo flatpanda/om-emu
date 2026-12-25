@@ -3987,9 +3987,14 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    - ISO: rec_bracket_after_trig's converter `0x5043acb0` (`0x505b6264`).
    - FocalLength: the getter TAKE's lens step stores it from, `0x500ee2bd` (`0x501662ec`), in mm over 1; on the TGs
      builtinFocal's, in hundredths over 100.
-   All 16 images hold each form as the rule wants it. S-EXIFPRM (exif_values) calls them natively on settings 41002 and
-   41018, which TAKE's exposure record takes and the plan's publish sets, and on the plan's Sv, setting 50522 (I: on the
-   camera the record's Sv is TAKE's state's, `0x502a845a`).
+   - Orientation: takepic stores the code of PER_ROTATE's getter in the record (E144 `0x50050843`, called at
+     `0x502a871b`, the halfword +28848), and the set keeps 6, 3 and 8 of it, else 1, at the tag's offset +18
+     (`0x5030df0e..0x5030df2e`; E143's own at `0x5042c428`). exifShot reads the field, the getter and the offset on 13
+     of the 16 bodies; E118, E120 and E122 have no such code. S-EXIFPRM writes both where PER_ROTATE runs: E144, E148,
+     E139, E137, E142 and E140 (X: roll 52 gives 8, roll -52 gives 6). Elsewhere the file keeps the template's 1. All 16
+     images hold the forms of the four values as the rule wants them. S-EXIFPRM (exif_values) calls them natively on
+     settings 41002 and 41018, which TAKE's exposure record takes and the plan's publish sets, and on the plan's Sv,
+     setting 50522 (I: on the camera the record's Sv is TAKE's state's, `0x502a845a`).
    *Result (X).* The file equals the shooting screen's shutter, f-number and ISO on all 16 bodies at EV 12 and at EV 8,
    and the lens's focal length. At EV 12: E144, E148, E139, E134, E137, E142, E140, E125, E130, E133 and E122 (its
    compensation dial at 0 EV, finding 174) 1/250 F5.6 ISO 200 25 mm; E118 and E120 1/250 F5.0 (their conversion rounds
@@ -4018,12 +4023,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    and 16384 bytes get 192, 2112 and 16448 on E125 (malloc `0x500021de`, the gets `0x5000247b`, `0x5000260b`,
    `0x5000255c`, D), so the 8 bytes land in the block's slack. S-HEAP packed blocks at 16 bytes; the next one was the
    panel's child object, whose vtable word the loop overwrote with 1, and the panel's destructor `0x50e366fa` called
-   through it (X). `src/fw/facts.mjs` heapBlocks reads the three pools at malloc, and with `heap_blocks: 'pool'`
-   (`src/fw/models.mjs`, on E125, and since 2026-12-24 on E143, E146 and E147, `docs/hle-gaps/4.4.md` 4.4.16; the 16
-   ported bodies have `own` since, finding 184) S-HEAP hands out the pool's block. `OM_HEAP_BLOCKS=own`, `pool` or `16`
-   sets it for any body. OK, a value change and OK again now work on the panel's 28 cells (two of them, shown as "--" in
-   P, do nothing at OK), X. The blocks cost 490 KB against 263 KB packed at the start, 555 KB after the 28 cells, of
-   S-HEAP's 2.1 MB (X).
+   through it (X). `src/fw/facts.mjs` heapBlocks reads the three pools at malloc, and S-HEAP hands out the pool's block,
+   on every body from the pool's own memory (finding 184). `OM_HEAP_BLOCKS=pool` or `16` is for a control. OK, a value
+   change and OK again now work on the panel's 28 cells (two of them, shown as "--" in P, do nothing at OK), X. The
+   blocks cost 490 KB against 263 KB packed at the start, 555 KB after the 28 cells, of S-HEAP's 2.1 MB (X).
 
    With whole blocks the reply block of an asynchronous play request can take the place of the request's own. The
    transaction frees the request's RSB before S-PLAYSEQ finishes the request; on E125 the RSB (7088 bytes) and the play
@@ -4589,7 +4592,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 
    The counts are the whole pools'. The firmware shares them among its cores: core 0 has 3013, 430 and 57 blocks on E143
    (`0x500031f3`, `0x50003205`, `0x50003217`), 3072, 480 and 64 on E125 (`0x50002495`, `0x50002629`, `0x5000257a`).
-   S-HEAP does not keep to a core's share (Open).
+   heapMemory reads core 0's share too: E143's numbers on E146, E147, E144, E148 and E139, 3040, 448 and 64 on E142 and
+   E140, E125's on the others (X). S-HEAP keeps to it and stops by name at its end; past it lie the blocks of CPUs 1 to
+   3, whose malloc runs natively.
 
    **The pools' own get and release.** Code that wants a block of one pool calls that pool's pair and not malloc and
    free (E143 pool 2 `0x5000314c` / `0x50003156`, E125 `0x5000239e` / `0x500023ac`, E130 `0x50002499` / `0x500024a7`).
@@ -4601,10 +4606,13 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 
    **The change.** `OM_HEAP_BLOCKS` has a third value, `own`: a block of the pool's size from the pool's own memory,
    with the three pairs answered too. A request over 16384 bytes, which the firmware refuses, goes to the firmware's
-   malloc; none was made (X). `own` is the default on the 16 ported bodies. E143, E146 and E147 keep `pool` (every
-   block from pool 2's memory), so nothing of theirs moves. `16` is the lab's old packing, for a control. S-RELSEQ's
-   search for the shooting reactive (`src/lab/camapp.mjs` find_reactive) reads the other pools' blocks as well: on E125
-   the object is not in pool 2 (X).
+   malloc; none was made (X). `own` is the default on all 19 bodies. `pool` (every block from pool 2's memory) and `16`
+   (the lab's old packing) are for a control. With `pool` the blocks of the other cores and S-HEAP's met: in a session
+   of E143 with subject detection CPU 2 got a block that lay on seven live ones of S-HEAP's (X). With `own` theirs lie
+   past CPU 0's share (X, `test_scpok.mjs` heapShareSession, control `pool`). S-TAKEMDET's YC buffer of 614,400 bytes,
+   which nothing reads, is not on the heap. Three rounds of subject detection, shots, playback, menu and display
+   switches use 26.4 of the 57 blocks of pool 2 on E143 and E147 (X). S-RELSEQ's search for the shooting reactive
+   (`src/lab/camapp.mjs` find_reactive) reads the other pools' blocks as well: on E125 the object is not in pool 2 (X).
 
    **What S-HEAP uses (X).** One session per body: the start, S1, S2, Card Formatting from the menu, two pictures,
    playback with INFO, the menu, the live control or panel. Bytes ever handed out of pools 0 / 1 / 2, and the most
@@ -4628,12 +4636,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    | E118 | 71,616 / 154,176 / 232,832 | 84,864 / 185,856 / 315,072 | 442 / 88 / 17 |
    | E120 | 71,424 / 154,176 / 232,736 | 84,480 / 185,856 / 314,976 | 440 / 88 / 17 |
    | E122 | 70,848 / 145,728 / 234,016 | 86,400 / 177,408 / 316,256 | 450 / 84 / 16 |
-   | E143, with `own` | 327,424 / 237,184 / 386,816 | 357,888 / 267,648 / 436,352 | 1398 / 123 / 24 |
-   | E146, with `own` | 330,752 / 235,008 / 403,424 | 361,216 / 267,648 / 452,960 | 1411 / 123 / 25 |
-   | E147, with `own` | 331,776 / 239,360 / 386,832 | 362,240 / 272,000 / 436,368 | 1415 / 125 / 24 |
+   | E143 | 327,424 / 237,184 / 386,816 | 357,888 / 267,648 / 436,352 | 1398 / 123 / 24 |
+   | E146 | 330,752 / 235,008 / 403,424 | 361,216 / 267,648 / 452,960 | 1411 / 123 / 25 |
+   | E147 | 331,776 / 239,360 / 386,832 | 362,240 / 272,000 / 436,368 | 1415 / 125 / 24 |
 
-   Pool 2's figure has the bring-up's packed blocks in it (31 to 59 KB). With `pool` the three use 1,061,888 (E143),
-   1,081,824 (E146) and 1,070,608 (E147) bytes of pool 2 alone at the end of the same session.
+   Pool 2's figure has the bring-up's packed blocks in it (31 to 59 KB). With `pool` the last three use 1,061,888
+   (E143), 1,081,824 (E146) and 1,070,608 (E147) bytes of pool 2 alone at the end of the same session.
 
    **The frames (X).** The same session with `16` on the 16 bodies: every step's GUI state and lab time is the same,
    and every frame but one, playback's INFO screen, on E140, E142, E130, E133 and E132. On E140 the difference is one
@@ -4645,27 +4653,22 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    A canary behind every request (0xa5 to the end of the block) showed one overrun on the 19 bodies in this session:
    E125's 8 bytes past 240 (finding 176).
 
-   **Run (X).** `test/test_scpok.mjs`: units 130/130 (the rules on 19 images, with the id form cut four ways as
+   **Run (X).** `test/test_scpok.mjs`: units 133/133 (the rules on 19 images, with the id form cut four ways as
    controls); the new heapOwnSession on E130 7/7 (every block in its pool, no overlap, the pairs, the frames of `16`;
    controls: `pool`, and the get natively), a block of its own in `bin/test.mjs`; E125's panel 138/138 on `own`; E143's
-   AF target screen 5/5. `test-pure.mjs`, `test_facts.mjs` 2461/2461, `test_standins.mjs`, `test_heapfill.mjs`: passed.
+   session part 8/8 (the AF target screen 5, heapShareSession 3). `test-pure.mjs`, `test_facts.mjs` 2461/2461,
+   `test_standins.mjs`, `test_heapfill.mjs`: passed.
 
-   **Golden.** `bin/golden.mjs` was not run, and nothing of this finding moves E143's default. What `own` would move
-   there was measured on nine scenarios traced with `bin/run.mjs` and reduced to golden's layers: against `pool`, the
-   stops, harness and output layers of the seven Player and shooting scenarios (`shoot-tft`, `play-perf`, `playback`,
-   `inputs`, `keys`, `switch-scp`, `scp-replay`); not their screen or devices layers, and nothing of `nav-a` and
-   `nav-evf`, which have no S-HEAP. The first difference is a memset's address (stop 2815). Against `golden.json`,
-   `pool` itself (4.4.16) already moves the same three layers of the seven, and the devices layer of `scp-replay`:
-   from item 14,582 of 33,346 on, 5,281 interrupt rows differ, the first by 3 in its count (6773 -> 6770). With `16`
-   `shoot-tft` and `scp-replay`, the two run, equal `golden.json` in all layers. The output and devices layers gate.
+   **Golden.** `own` is E143's default, and golden.json is recorded with it. What it moves there was measured on nine
+   scenarios traced with `bin/run.mjs` and reduced to golden's layers: against `pool`, the stops, harness and output
+   layers of the seven Player and shooting scenarios (`shoot-tft`, `play-perf`, `playback`, `inputs`, `keys`,
+   `switch-scp`, `scp-replay`); not their screen or devices layers, and nothing of `nav-a` and `nav-evf`, which have no
+   S-HEAP. The first difference is a memset's address (stop 2815). Against the `golden.json` of before, `pool` itself
+   (4.4.16) already moved the same three layers of the seven, and the devices layer of `scp-replay`: from item 14,582 of
+   33,346 on, 5,281 interrupt rows differ, the first by 3 in its count (6773 -> 6770). With `16` `shoot-tft` and
+   `scp-replay`, the two run, equalled it in all layers.
 
    **Open.**
-   - `own` on E143, E146 and E147. It is the camera's layout, the 39 steps' frames, GUI states and lab times are those
-     of `pool` (X), and it moves no layer that `pool` has not moved. It is a default to set when golden is recorded
-     again: drop `heap_blocks` from the three entries, and refresh the pins 4.4.16 lists.
-      - With `pool` the other cores' blocks and S-HEAP's can meet on E143, E146 and E147: CPUs 1 to 3 run the firmware's
-        malloc natively, which takes from the same pool 2. In a session of E143 with subject detection CPU 2 got a block
-        over live ones of S-HEAP's and wrote into one of them (X); no damage was seen.
    - S-HEAP reuses the block freed last. The firmware searches its bitmap, on E130 from the last block found on
      (`0x500028c6`), so the block a request gets is still not the camera's. Running malloc and free natively was not
      tried.
@@ -4706,39 +4709,44 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      frame its Tv and Av (`0x5059801f`, the EV `0x50590e73`, D). The count and step are MODE_BRACKET_AE's own members
      there; the place is the property 25841. After each frame it is written 1, 2, 0. S2 held stops when it is back at 0,
      and three short presses take the three frames, one each.
-   - *The bracket, the other bodies.* The 15 with MODE_AUTOBKT read its group: MODE_AUTOBKT the count,
-     MODE_AUTOBKT_REV the step, MODE_AUTO_BRACKET the kind; the place is the property 33425 (E144's builders from
-     `0x50440b33`, D). E144's next-frame function `0x504415d5` counts the place up modulo the count (D). The
-     application of E144 and E118 sets that group from the menu's switch and MODE_BRACKET_AE; E130's and E129's did not
-     when the two were set by the firmware's setters. E148 has E143's form. The plan gives frame 0 its own exposure,
-     then the under frames from the farthest, then the over ones: 0, -, + with three, 0, -2, -1, +1, +2 with five.
+   - *The bracket, the other bodies.* The 15 with MODE_AUTOBKT read its group: MODE_AUTOBKT the count, MODE_AUTOBKT_REV
+     the step, MODE_AUTO_BRACKET the kind; the place is the property 33425 (E144's builders from `0x50440b33`, D).
+     E144's next-frame function `0x504415d5` counts the place up modulo the count (D). The application of E144 and E118
+     sets that group from the menu's switch and MODE_BRACKET_AE; E130's and E129's did not when the two were set by the
+     firmware's setters. By the camera's own keys (the mode dial at AP, AE Bracketing, OK) E130's, E133's, E140's and
+     E142's leave the bracket in MODE_AUTOBKT with the switch on and MODE_BRACKET_AE at 0, and with the dial off AP the
+     switch and MODE_AUTOBKT at 0. The values of MODE_AUTOBKT below HDR's are the records of MODE_BRACKET_AE (D). E148
+     has E143's form. The plan gives frame 0 its own exposure, then the under frames from the farthest, then the over
+     ones: 0, -, + with three, 0, -2, -1, +1, +2 with five.
    - *The change, bracket (S-AEBKT).* At a release with the bracket on, the lab writes that group and the place with the
      firmware's setter `0x5004188b`, runs the plan, and after each picture counts the place up and plans again. In a
      sequential drive S2 held takes the frames left and stops; in a single drive each S2 takes one. MODE_BRACKET_AE's
      setter puts the drive at 11 on E148, as on E143, and leaves it on E144, E118 and E130. A bracket set but switched
-     off in the menu takes ordinary pictures.
+     off in the menu takes ordinary pictures. With MODE_BRACKET_AE at 0 and the switch on, the bracket is the one in
+     MODE_AUTOBKT, unless the lab wrote it there itself. An AE value left there with the switch off (the lab's own write
+     of an earlier session, kept by S-NVRAM) is put back to 0 at S2.
    - *What stops by name.* MODE_BRACKET_WB, _WB_G, _ISO, _FL, _PICT_ONOFF, _HDR, _MF_ONOFF and focus stacking, each with
      its setting id and value, before any callback: on in their own setting, or with the menu's switch on and their row
-     in the menu not 0 (I: what moves a row into the setting is not read). MODE_AUTOBKT at another bracket's value stops
-     too, and so does BULB in a sequential drive or a bracket. WB, WB_G and ISO do not stop where REC_IMAGE makes them
-     (`storage.rec.image`, hle-gaps/4.3.md 4.3.70 and finding 186): on E144, E148, E139, E145, E129 and E132.
-   - *Run.* `emu/test/test_seq_old.mjs`: units 20/20. Sessions: 17/17 on E144, E130, E118, E145, E129, E132 and E139,
-     16/16 on E148; `bin/test.mjs` runs E144, E130, E118, E148 and E145. Each has a short press (one file), S2 held 1 s
-     (as many consecutive files as the speed says, one exposure, the GUI back in SS_COMMON), S2 twice with S1 kept, the
-     rec view, a bracket set but switched off, a bracket of 3 frames and 1 EV held and in three presses (0, -1 and +1 EV
-     by each file's Exif and by the scene's capture), a single picture after it, PLAY, and the WB and ISO refusals where
+     in the menu not 0 (I: what moves a row into the setting is not read). MODE_AUTOBKT at a value that is no AE
+     bracket's (HDR's) stops too, and so does BULB in a sequential drive or a bracket. WB, WB_G and ISO do not stop
+     where REC_IMAGE makes them (`storage.rec.image`, hle-gaps/4.3.md 4.3.70 and finding 186): on E144, E148, E139,
+     E145, E129 and E132.
+   - *Run.* `emu/test/test_seq_old.mjs`: units 25/25. The bracket by the dial and keys, 20/20 each on E130, E133, E140
+     and E142: three files at 0, -1 and +1 EV. Sessions: 17/17 on E144, E130, E118, E145, E129, E132 and E139, 16/16 on
+     E148; `bin/test.mjs` runs E144, E130, E118, E148 and E145. Each has a short press (one file), S2 held 1 s (as many
+     consecutive files as the speed says, one exposure, the GUI back in SS_COMMON), S2 twice with S1 kept, the rec view,
+     a bracket set but switched off, a bracket of 3 frames and 1 EV held and in three presses (0, -1 and +1 EV by each
+     file's Exif and by the scene's capture), a single picture after it, PLAY, and the WB and ISO refusals where
      REC_IMAGE's task does not run. A shorter probe on E120, E125, E133, E134, E137, E139, E140 and E142 held S2 1 s and
      then a bracket: 5 to 11 files by the body's speed, then 3 files at three exposures. E122 passed an earlier form of
      the session (a bracket of 1/3 EV, no live view). So all 16 bodies ran. Controls: the mutant no-aebkt takes more
      than 3 files at one exposure, series-single one file.
    - **Golden.** Not run. Eight to ten more settings are read at each S2 under camapp 1 (about 2.7 us of lab time each),
      so a camapp-1 session with an S2 may shift by some tens of microseconds. No single picture's callbacks change.
-   - **Open.** (1) The rate a camera reaches: the frame's own time, the buffer and the card. (2) What moves the bracket
-     menu's rows into MODE_AUTOBKT on E130 and E129, whose application did not in the lab. (3) What puts the place back
-     when a bracket is changed; the lab starts it at 0 (I). (4) High Res Shot, Pro Capture and the other brackets. (5)
-     On E130, E133, E140 and E142 AE Bracketing chosen by the camera's own keys, with the mode dial at AP, still stops
-     at S2: the application puts MODE_AUTOBKT at 6 there with MODE_BRACKET_AE at 0, and S-AEBKT reads the second alone
-     (X). (6) DEFERS_TO_END is a list of two bodies from their sessions, not a rule read from the state tables.
+   - **Open.** (1) The rate a camera reaches: the frame's own time, the buffer and the card. (2) E129: what moves the
+     bracket menu's rows into MODE_AUTOBKT (on E130 the application does, at the dial's AP). (3) What puts the place
+     back when a bracket is changed; the lab starts it at 0 (I). (4) High Res Shot, Pro Capture and the other brackets.
+     (5) DEFERS_TO_END is a list of two bodies from their sessions, not a rule read from the state tables.
 
 186. **REC_IMAGE's own task on E145, E129 and E132** (2026-12-24, `src/fw/facts.mjs` recImageQueue, fact `rec_image`;
    `src/lab/rec.mjs` image_queue; D unless tagged). Finding 177 left the three with S-RECIMAGE, and so with one picture
@@ -4819,11 +4827,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    E144).
 
    **The change.** S-LVMAGNIFY (`src/lab/lvmagnify.mjs`), a stand-in, answers the five requests with S-SCENE's live view
-   on: it runs that method natively in the requesting task, makes the controller at the first request, and lets the
-   request be deleted as S-TRAACK does. While magnify is on the state word holds 0x01010202 and what the firmware makes
-   of it; after dispNormal it is 0x02010202 again. Left out (I): the component's refusals (a movie's tele-converter, a
-   capture in progress) and the events it answers with. `src/fw/facts.mjs` liveMagnify reads the ids, the functions with
-   their CALL masks and the state word by form: one answer on each of the 19 bodies. No address was added to `src/lab`.
+   on, and with it switched off as long as magnify's state is lent, so that OK still ends magnify: it runs that method
+   natively in the requesting task, makes the controller at the first request, and lets the request be deleted as
+   S-TRAACK does. While magnify is on the state word holds 0x01010202 and what the firmware makes of it; after
+   dispNormal it is 0x02010202 again. Left out (I): the component's refusals (a movie's tele-converter, a capture in
+   progress) and the events it answers with. `src/fw/facts.mjs` liveMagnify reads the ids, the functions with their CALL
+   masks and the state word by form: one answer on each of the 19 bodies. No address was added to `src/lab`.
 
    **Where the area is.** Ten of the bodies without the component keep it as E143 does (4.2.12). E118, E120 and E122 do
    not tell the capture driver when the area moves or the rate changes: its words stay those of the first press (X,
@@ -4837,8 +4846,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    3352 `ael`; E140, E142 47 = 3474 `custom_key`; E148 1964 = 3352 `ael`. The first press draws the area's frame, the
    second enlarges.
 
-   **Run (X).** `test/test_lvloupe.mjs --stand-in`, 17/17 on each of these 13 bodies, on the chart, whose squares are
-   30.7 pixels wide on the 640 of the 4:3 view (`bin/test.mjs` runs E118, E120, E122, E139, E144 and E148):
+   **Run (X).** `test/test_lvloupe.mjs --stand-in`, 17/17 on each of these 13 bodies (18/18 on E118 and E144 with the
+   step that ends magnify with the live view off), on the chart, whose squares are 30.7 pixels wide on the 640 of the
+   4:3 view (`bin/test.mjs` runs E118, E120, E122, E139, E144 and E148):
    - 10x: edges 306.5 pixels apart; one click of the dial gives 14x (429.1), on E133 7x (214.5);
    - right moves the area by 3 / 200 of the frame's width, down by 6 / 200 of its height (E143: 4 and 8);
    - OK and PLAY give the whole picture back, and magnified again the area is where it was;
@@ -4860,8 +4870,6 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    - The TGs E129, E132 and E145: the rules read them; no key was tried.
    - On E118 a movie, and a word of the capability's object (+312), have the area's middle kept elsewhere (`0x5079666f`,
      `0x5079669d`): not read.
-      - The live view (S-SCENE) switched off while magnify is on: the request that ends magnify is then not answered,
-        and the picture is still enlarged when the live view is on again, also after PLAY (X).
    - With a 3:2 view y is taken as a part of the view's height, while the driver counts it in the sensor's 4:3 frame
      (I): the picture's place after down may be off by an eighth of the move. This is 4.2.12's own reading of an area at
      an Image Aspect other than 4:3 as well.

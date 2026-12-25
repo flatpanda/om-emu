@@ -624,8 +624,8 @@ notation) was found to share and not share with kind 2 (2026-10-30, `docs/model-
   GUI layer 0 at the bottom (codes 3 and 2 only, kind 3 code 3 only), which differs only where layer 0 has content: it
   had none in every frame looked at (X: E122 TFT and EVF, E139, E144). What would settle the direction directly: a
   screen of the camera with layer 0 drawn over layer 2, captured from the panel.
-- **Level:** OSD7..OSD9 (`0x2e0..0x2e8`) = `2 floor(p 128 / 100)` for p percent (`0x502f9408..0x502f9427`): E143's
-  PLANC form, `0x100` at 100 %; the built-in EVF's 70 % gives `0xb2`, E144's EVF has `0xcc` (X). The opens write `0x100`
+- **Level:** OSD7..OSD9 (`0x2e0..0x2e8`) = `2 floor(p 128 / 100)` for p percent (`0x502f9408..0x502f9427`): E143's PLANC
+  form, `0x100` at 100 %; the built-in EVF's 70 % gives `0xb2`, E144's EVF has `0xcc` (X). The opens write `0x100`
   (`0x503097b7..0x503097c6`); the writer of a percentage, `0x502f93f9` (a second, `0x50309f62`, puts 100 % or the kept
   level), is called three times by the EVF panel's command scheduler `0x502f946a` with a byte of its command record
   (`0x502f968b`, `0x502f986e`, `0x502f99f9`), once with 70 (`0x502f9b11`) and once more (`0x502f9ba6`). Its second
@@ -639,7 +639,8 @@ notation) was found to share and not share with kind 2 (2026-10-30, `docs/model-
   `0x502e1b48` stores none and no word of its image holds the three addresses, X; E120's sets them as E122's,
   `0x502d6c9c`): the rule `vscLevels` reads this per body (`board.vsc.levels`), and on a body whose code names none the
   compositor draws each plane at the full level with the plane's bit in the header's ASSUMED word and a note (what the
-  chip does with its unwritten level word is ?; finding 48, 2026-10-30). Bit 0 is IMG1's there, not A15.
+  chip does with its unwritten level word is ?; finding 48, 2026-10-30). Bit 0 is IMG1's there, not A15 (model-survey
+  finding 191).
 - **Pixel index:** OSD3's low 7 bits (I, as kind 2: layer 2's fill 255 takes entry 127, transparent, X); OSD1 and
   OSD2 index 32 entries, and a pixel of 32 or more is refused (PAL_FIELD, not drawn): no code read says what the chip
   does with it (?). The firmware gives those planes no such pixel's colour: the palette set uploads 32 entries for GUI

@@ -970,25 +970,26 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    the lens state (`0x502a9b68`, `0x50127ba2`) lacks bit 0x20, i.e. the lens-ready byte `0xa32d4b94` is 1. The frames
    come from shared memory: per frame centre x, centre y, width, height (`0x5100d8aa`, converted by `0x50025c79`), drawn
    in colour 6; the indicator kind is a setting (`0x5100d469`), its value the upload's. It draws with its own routines
-   (`0x51016a41`, `0x51016d11`, ...) into its 8-bit plane, which it shows as the TFT's IMG3: format 2, PLANC 0x1000,
-   900 x 600 at 98, 8, stride 1024, DMAEN bit 3 (the face-frame plane of om1-vsc-spec). Its colours are the eight words
-   at +0xD00 (Cr Cb Y), which the display setup converts from DISP_FRAME's colour table (`0x501db1b4`, `0x51016e3e`;
-   black, black, grey 102, grey 170, 254, 255, green 0,255,0, orange 255,105,0); the lab's TFT bring-up wrote them while
-   the table was still zero (all 0x808000). The CPU 1 side: the frame display mode (`0x500256d9`, 4 = frames and
-   indicator, from the TAKE module's `0x5039f583`, which maps its request bits 1, 2, 4, 8|16, 32, 128 to the mode) and the
-   AF module's upload (`0x500257ce`, upload_af_info `0x508c8554`; the indicator byte is 1 or 9 by the AF status,
+   (`0x51016a41`, `0x51016d11`, ...) into its 8-bit plane, which it shows as the TFT's IMG3: format 2, PLANC 0x1000, 900
+   x 600 at 98, 8, stride 1024, DMAEN bit 3 (the face-frame plane of om1-vsc-spec). Its colours are the eight words at
+   +0xD00 (Cr Cb Y), which the display setup converts from DISP_FRAME's colour table (`0x501db1b4`, `0x51016e3e`; black,
+   black, grey 102, grey 170, 254, 255, green 0,255,0, orange 255,105,0); the lab's TFT bring-up wrote them while the
+   table was still zero (all 0x808000). The CPU 1 side: the frame display mode (`0x500256d9`, 4 = frames and indicator,
+   from the TAKE module's `0x5039f583`, which maps its request bits 1, 2, 4, 8|16, 32, 128 to the mode) and the AF
+   module's upload (`0x500257ce`, upload_af_info `0x508c8554`; the indicator byte is 1 or 9 by the AF status,
    `0x508c9238`). Each post reaches CPU 3 as a remote call of `0x5002587a` on ring [3][0] with the flag bits as argument
    (S-CPU3's posts, item 39, were these). The stand-ins: S-DISPFRAME (DISP_FRAME's start: colour table `0x51016eb1`,
-   settings objects 12417, 61473, 35185; the TFT face colours from the table; the TFT frame-state byte 0; a turn of
-   the loop per drained post; the cache-flush stand-in K-CFLUSH lets its flush at `0x5100d2a7` through), S-TAKEFRAME (mode 4 after
-   CA_MAIN starts), S-AFOSD (at END_FOCUS in focus: indicator 1 and one frame at 400, 300, 60 x 60, the AF target;
-   not in focus: indicator 9, no frame; at the S1 release: none), S-LENS's lens-ready byte, and the VSC model's opt-in
-   A19 (IMG3 format 2: 8-bit indices, 0 transparent, 1..7 the words at +0xD00), on for the TFT in camapp mode. A half
-   press now shows a green frame on the AF target and the green focus mark at the lower left; the release clears them.
-   What the TAKE module asks for in S-AF, the AF module's frame coordinates (chosen so the drawn frame lies on the GUI's AF
-   target corners, 417..483 x 265..335), the indicator value for no focus and the display setup with 0xFACE are
-   inferences (I). The pixels are the firmware's: the stand-ins give DISP_FRAME the inputs the TAKE and AF modules and the
-   display setup would (the lab runs no module), and DISP_FRAME's own code draws them.
+   settings objects 12417, 61473, 35185; the TFT face colours from the table; the TFT frame-state byte 0; a turn of the
+   loop per drained post; the cache-flush stand-in K-CFLUSH lets its flush at `0x5100d2a7` through), S-TAKEFRAME (mode 4
+   after CA_MAIN starts), S-AFOSD (at END_FOCUS in focus: indicator 1 and one frame at 400, 300, 60 x 60, the AF target;
+   not in focus: indicator 9, no frame; at the S1 release: none; not with `--take native`, where the AF library uploads
+   its own, hle-gaps/4.4.md 4.4.19), S-LENS's lens-ready byte, and the VSC model's opt-in A19 (IMG3 format 2: 8-bit
+   indices, 0 transparent, 1..7 the words at +0xD00), on for the TFT in camapp mode. A half press now shows a green
+   frame on the AF target and the green focus mark at the lower left; the release clears them. What the TAKE module asks
+   for in S-AF, the AF module's frame coordinates (chosen so the drawn frame lies on the GUI's AF target corners,
+   417..483 x 265..335), the indicator value for no focus and the display setup with 0xFACE are inferences (I). The
+   pixels are the firmware's: the stand-ins give DISP_FRAME the inputs the TAKE and AF modules and the display setup
+   would (the lab runs no module), and DISP_FRAME's own code draws them.
 
 51. **The full press shows the capture (X, S-RECVIEW).** At S2 down the application's release runs on S-RELSEQ's
    callbacks; the GUI clears its information for the capture and the rec view (START_RECVIEW .. END_RECVIEW, 500 ms)
@@ -1145,7 +1146,7 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    `0x11`, steps `0x800`): A19 is on for both channels, with nearest-neighbour scaling (vsc spec), and S-DISPFRAME
    sets the face-plane colours of both.
 
-Next steps, in order: why startShootingService's TRA 990 went unanswered in the native run (item 43; the shooting component answers it, hle-gaps/4.1.md 4.1.2); whether a camera's GUI holds a root for output 0 (item 47); the AF module's frames and the TAKE module's frame mode in place of S-AFOSD and S-TAKEFRAME (item 50); what the GUI's recording display waits for (item 42); why the GUI keeps the power-on panel (item 41); the module notifications at their own boundary (the HLS event manager, task 166 `0x50abbf0c`,
+Next steps, in order: why startShootingService's TRA 990 went unanswered in the native run (item 43; the shooting component answers it, hle-gaps/4.1.md 4.1.2); whether a camera's GUI holds a root for output 0 (item 47); the TAKE module's frame mode in place of S-TAKEFRAME (item 50; the AF module's frames come from the AF library with `--take native`, hle-gaps/4.4.md 4.4.19); what the GUI's recording display waits for (item 42); why the GUI keeps the power-on panel (item 41); the module notifications at their own boundary (the HLS event manager, task 166 `0x50abbf0c`,
 receives module event codes through `0x50abc393`, and the TRA notifications reach the components) in place of
 S-RELSEQ's callbacks, now that the components that take them run; the module-ready bits (`0x62a3f148`) the modules
 would set; the REC mark (item 35) and the lens record's layout (item 37).

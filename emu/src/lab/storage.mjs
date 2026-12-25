@@ -38,8 +38,9 @@
 //               is empty unless the host gives a second card (env.card2, node's OM_EMU_CARD2 / OM_EMU_CARD2_SIZE) or
 //               the Player's card input puts one in; it is never the first slot's card (refused). Each slot's
 //               card-detect pin follows its card: the SD driver's detect (storage.slots.detect) reads the body IO
-//               expander's input shadow, which the expander's task would fill from the chip and S-IOEXP's does not
-//               (src/lab/power.mjs), so the lab writes the pin's bit there, 0 with a card in the slot and 1 without
+//               expander's input shadow, which the expander's task fills from the chip, whose pin the card switch's
+//               level is (H-IOEXPTASK, src/lab/ioexpchip.mjs); with ioexp_task off no task fills it (S-IOEXP,
+//               src/lab/power.mjs) and the lab writes the pin's bit there, 0 with a card in the slot and 1 without
 //               (D: the detect answers "no card" for a pin that does not read 0); and its card switch, the same pin
 //               as UI_IN names it (I), is at the no-card level in S-KEYBITS' image (src/lab/play.mjs). On E139, E134
 //               and E125 (since 2026-11-22, docs/hle-gaps/4.8.md 4.8.17) the detect reads that UI_IN level alone (D), so
@@ -331,11 +332,12 @@ export class Storage {
     return this.second;
   }
   // S-SDCARD's card-detect pins: each slot's bit of the body IO expander's input shadow (f.slots.detect.pins), 0 with a
-  // card in the slot. The words are the expander driver's, which does not run in the lab (S-IOEXP): a bit that no
-  // longer holds what the lab wrote was written by the firmware, and the session stops. A body whose detect reads
-  // UI_IN's level alone (pins null: E139, E134, E125) has no pin: its detect follows the card switches' levels in
-  // S-KEYBITS' image, which the session sets (play.mjs card_switch). With H-IOEXPTASK the pins are the chip's, which the
-  // card switches' levels move (play.mjs gio_push), and the driver fills the shadow: checked here, nothing written
+  // card in the slot. With ioexp_task off the expander's driver does not run (S-IOEXP) and its words are the lab's: a
+  // bit that no longer holds what the lab wrote was written by the firmware, and the session stops. A body whose detect
+  // reads UI_IN's level alone (pins null: E139, E134, E125) has no pin: its detect follows the card switches' levels in
+  // S-KEYBITS' image, which the session sets (play.mjs card_switch). With H-IOEXPTASK (the default) the pins are the
+  // chip's, which the card switches' levels move (play.mjs gio_push), and the driver fills the shadow: checked here,
+  // nothing written
   detect_pins() {
     const sim = this.lab.sim, pins = this.f.slots.detect.pins;
     if (pins === null) return;

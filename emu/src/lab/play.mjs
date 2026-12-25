@@ -163,15 +163,15 @@ export function usbIdle(o, env = null) {
 }
 // H-UIININIT (src/fw/models.mjs uiin_init; docs/hle-gaps/4.7.md 4.7.17): on a body that gives it, UI_IN's module init
 // runs natively at the bring-up in place of H-UIINRING, S-BOOTKEY and H-UIINSCAN: its calls, read from its bytes, in its
-// order, but for the ones the body's entry leaves out (E143's and E146's key read, ioexp_keys, where S-IOEXP does not
-// run, 4.7.27; E147 none, 4.7.26). Its key
+// order, but for the ones the body's entry leaves out (E143's and E146's key read, ioexp_keys, where no IO expander
+// answers, 4.7.27; E147 none, 4.7.26). Its key
 // step (E143 0x5014e3ab) stores the boot key from the key table at the wake factor, configures the SCPU's ports from
 // its bit table (0x5004e3fc, A-SCPU-4), clears the SCPU interface's word 0x04 and registers UI_IN's IRQ 320 callback
 // (H-UIINPORT's registration); 0x5014d49e sets the producer group's image and old state (PRODUCER_GROUP: E143's group
 // 4, E147's group 6); the port scan is H-UIINSCAN's request;
 // the key init (E143 0x5014d62e, E146 0x5015138f, E147 0x50159114) reads and arms group 1's GIO key pins (H-GIOKEYS,
 // below uiinKeyPins); the key read (E143 0x5014d97a, ioexpKeysRead below) asks the body IO expander for group 3's
-// keys held (S-IOEXP's answer).
+// keys held (its task's answer, H-IOEXPTASK; S-IOEXP's with ioexp_task off).
 // S-WAKEFACTOR: the SCPU init, which stores the wake factor, does not run (the halfword stays 0, the factor of a start
 // with the interface's bit 1 of word 0x00 clear, E143 0x5004ddbe..ca, D), so the lab sets it to the power button's,
 // 1: the factor the init stores for bit 0 of the interface's word 0x90 (0x5004ddda..e2, D), whose key table entry is
@@ -371,6 +371,33 @@ export function uiinKeyPins(image, keys, groups) {
 const HDMI_PLUG_MS = 100, HDMI_SWITCH = 0x0501;
 // the pin classes (a pin's bits 24..27) of the IO expanders in UI_IN's key init's table: the body's and the PBH's
 const BODY_CLASS = 2, PBH_CLASS = 3;
+// H-IOEXPTASK's option (opts.ioexp_task, env.ioexp_task or OM_IOEXP_TASK; docs/hle-gaps/4.7.md 4.7.60) as whether the
+// IO expanders' tasks run: 'auto' (the default) on a body whose src/fw/models.mjs ioexp_irq gives the driver's init and
+// task (E143, E146); 'off' the path before 2026-12-24, S-IOEXP, H-IOEXPIRQ and S-KEYBITS' pushes of group 1's expander
+// bits (the control); 'native' as auto, but refused where the body or the mutant cannot run them. The mutants of
+// IOEXP_TASK_WITHOUT take away what the tasks need, so auto is off with them: no-uiininit UI_IN's init, whose key read
+// and key init the chip answers, no-adinit the deferred calls' handlers at the bring-up (H-DPCINIT), no-siomap
+// PER_SIO's channel map; no-ioexpirq is a mutant of H-IOEXPIRQ, the path before
+const IOEXP_TASK_WITHOUT = ['no-uiininit', 'no-adinit', 'no-siomap', 'no-ioexpirq'];
+export function ioexpTaskOn(opts, env) {
+  const v = opts?.ioexp_task ?? envVar(env, 'ioexp_task', 'OM_IOEXP_TASK', 'auto');
+  if (!['auto', 'native', 'off'].includes(v)) throw new ValueError(`ioexp_task ${show(v)}: auto, native or off`);
+  if (v === 'off') return false;
+  const f = MODEL_INFO.ioexp_irq, given = !!(f?.init && f.task && scpuPort()), without = IOEXP_TASK_WITHOUT.includes(opts?.mutant);
+  if (v === 'native' && !given) throw new ValueError(`ioexp_task native: ${MODEL} has no body IO expander key path on the SCPU's port (src/fw/models.mjs ioexp_irq, H-SCPUPORT)`);
+  if (v === 'native' && without) throw new ValueError(`ioexp_task native: the mutant ${opts.mutant} takes away what the expanders' tasks need`);
+  return given && !without;
+}
+// The control rows on the PBH expander's pins (UI_IN's key init's table, class 3: E143's and E146's 0x2004, 0x2006 and
+// 0x2005) where the expanders' tasks run: {id: reason}, for /api/controls (playapi.mjs liveRows). The firmware finds no
+// holder (H-IOEXPPBH), so the rows are not wired, and the session refuses their inputs with the same words
+const noHolder = (pin) => `no battery grip: its pin ${h8(pin)} is on the grip's IO expander, and the firmware finds no grip (H-IOEXPPBH)`;
+export function noHolderRows(image, opts, env) {
+  if (!MODEL_INFO.uiin_init?.keys || !ioexpTaskOn(opts, env)) return {};
+  const k = uiinKeyPins(image, MODEL_INFO.uiin_init.keys, uiin_layout(image).groups), pins = new Map(k.keys.map(({ bit, pin }) => [bit, pin]));
+  const pinOf = (c) => (c.uiin?.[0] === k.group ? pins.get(8 * c.uiin[1] + c.uiin[2]) : undefined);
+  return Object.fromEntries(CONTROLS.filter((c) => pinOf(c) >>> 24 === PBH_CLASS).map((c) => [c.id, noHolder(pinOf(c))]));
+}
 // a tilt input's wait (src/lab/acc.mjs): ACC_MAIN's next 80 ms cycle and PER_SLOPE's 20 ms (X: the gauge's getter
 // reads the new tilt at the end of it; the GUI's redraw of the gauge follows up to about 50 ms later)
 export const TILT_MS = 250;
@@ -2064,8 +2091,8 @@ export class PlaySession extends N.NavSession {
     this.nand_ctl = null;          // S-NANDCTL (nandctl.mjs, opt-in): the NAND access natively down to the controller
     this.ioexp = null;             // S-IOEXP and the power manager (power.mjs) on a body that gives power_native (IO
                                    // expanders: on a body whose power-off has them)
-    this.ioexp_irq = null;         // H-IOEXPIRQ: the body expander's IRQ 320 callback registered (E143, E146)
-    this.ioexp_task = null;        // H-IOEXPTASK (opt-in): the body expander's init and task natively, its chip on
+    this.ioexp_irq = null;         // H-IOEXPIRQ (ioexp_task off): the body expander's IRQ 320 callback registered (E143, E146)
+    this.ioexp_task = null;        // H-IOEXPTASK (E143, E146): the body expander's init and task natively, its chip on
                                    // PER_SIO's channel 10 (ioexpchip.mjs, S-IOEXPCHIP behind S-SIOIIC)
     this.ioexp_pbh = null;         // H-IOEXPPBH (with H-IOEXPTASK): the PBH expander's init and task natively, no holder
     this.ioexp_keys_group = null;  // the UI_IN group the body expander's FIFO carries (S-IOEXP's body keys), and
@@ -2268,7 +2295,8 @@ export class PlaySession extends N.NavSession {
       this.usb_plugged = false;                     // the cable's state (usb_cable_in) follows PC13, as USB_IDLE 'out'
     }
     if (o.usb_dps) this.usb_dps_install();             // A-SHIPDPS, before the camera application exists
-    // S-IOEXP from here on where the power manager will start (below): UI_IN's module init's key read (ioexp_keys) asks
+    // the IO expanders from here on where the power manager will start (below; H-IOEXPTASK, or S-IOEXP with ioexp_task
+    // off): UI_IN's module init's key read (ioexp_keys) asks
     // the body IO expander, whose init the boot runs at stage 1_b, before UI_IN's module init at 1_l (4.6.5's table)
     if (lab.scpu_link && POWER_OFF?.ioexp) this.ioexp_bring_up();
     if (native) this.uiin_init_bring_up(uiinInit());   // H-UIININIT, S-WAKEFACTOR
@@ -2613,7 +2641,8 @@ export class PlaySession extends N.NavSession {
   uiin_init_bring_up(f) {
     const lab = this.lab, sim = lab.sim, { stores, calls } = uiinInitCalls(lab.image, f.init), [wp, rp, start] = UI_IN_RING;
     const [code, adCall, adOpens = 1] = f.ad_errlog, scan = lab.scpu_link && uiinScan();
-    // the key read (ioexp_keys) runs where S-IOEXP answers it, else it is left out as before (no expander stand-in)
+    // the key read (ioexp_keys) runs where the body expander answers it (its task or S-IOEXP), else it is left out as
+    // before
     const ik = f.ioexp_keys && this.ioexp ? ioexpKeysRead(lab.image, f.ioexp_keys) : null;
     const left = [...f.left, ...(f.ioexp_keys && !ik ? [f.ioexp_keys] : [])];
     if (calls[0] !== UI_IN_RING_INIT || !left.every((c) => calls.includes(c)) || (f.ioexp_keys && !calls.includes(f.ioexp_keys)) || !calls.includes(adCall) || calls.includes(UIIN_PORT_SCAN) !== !!scan) {
@@ -2749,7 +2778,8 @@ export class PlaySession extends N.NavSession {
   // lab task's core, as the init's read and arm calls map it). The init then reads them, writes them to the group's
   // old state and arms each pin for the level it is not at. The IO expanders' pins (classes 2 and 3) are read from
   // their drivers' RAM (E143 0x5005605b, 0x50054262, D), which the lab does not set: their bits are what that RAM
-  // holds. Every class-0 pin must be one the board models
+  // holds (H-IOEXPTASK: what the chip's read and the PBH driver's state gave). Every class-0 pin must be one the board
+  // models
   gio_keys_levels(f, calls) {
     const lab = this.lab, gio = lab.sim.m.devices.gio_keys, [read, , map] = f;
     if (!calls.includes(read)) throw new PlayError(`H-GIOKEYS: UI_IN's module init does not call its key init ${h8(read)}`);
@@ -2761,7 +2791,7 @@ export class PlaySession extends N.NavSession {
         // (H-IOEXPPBH: a pin of the PBH expander reads 1 with no holder, whatever the lab's idle image has: its image's bit)
         if (this.ioexp_pbh && (pin >>> 24) === PBH_CLASS) {
           const id = [...this.held].find((x) => { const u = BY_ID.get(x)?.uiin; return u?.[0] === k.group && 8 * u[1] + u[2] === bit; });
-          if (id) throw new ValueError(`${BY_ID.get(id).name} held at the start: a pin of the battery holder's IO expander (${h8(pin)}), and the firmware found no holder (H-IOEXPPBH)`);
+          if (id) throw new ValueError(`${BY_ID.get(id).name} held at the start: ${noHolder(pin)}`);
           set_bit(img, bit >> 3, bit & 7, 1);
         }
         expanders.push([bit, h8(pin)]);
@@ -2776,7 +2806,7 @@ export class PlaySession extends N.NavSession {
     return { ...k, pins, expanders, gio };
   }
   // H-GIOKEYS' inputs: group g's image to UI_IN after the key init (gio_route). The bits of the group that are no GIO
-  // pin (E143's and E146's bits 8..15, the IO expanders' pins, whose drivers do not run) are S-KEYBITS': where one
+  // pin (E143's and E146's bits 8..15, the IO expanders' pins, with ioexp_task off) are S-KEYBITS': where one
   // differs from UI_IN's working image the lab writes the image's bits there and pushes the working image with the
   // firmware's push 0x5014cb74 and UI_IN's flag, as the pins' callback pushes it for its own bit (uiinKeyPins), so
   // the two never disagree. Then each GIO bit whose level in the image differs from its pin's is set on the pin
@@ -2836,7 +2866,7 @@ export class PlaySession extends N.NavSession {
   // H-IOEXPPBH: an input on a pin of the PBH expander (E143's 0x2004, 0x2005, 0x2006) is refused, as no holder is there
   no_holder_check(c) {
     const e = this.ioexp_pbh && c.uiin && c.uiin[0] === this.uiin_init?.keys?.group ? this.uiin_init.keys.expanders.find(([bit]) => bit === 8 * c.uiin[1] + c.uiin[2]) : null;
-    if (e && Number(e[1]) >>> 24 === PBH_CLASS) throw new ValueError(`${c.name}: a pin of the battery holder's IO expander (${e[1]}), and the firmware found no holder (H-IOEXPPBH)`);
+    if (e && Number(e[1]) >>> 24 === PBH_CLASS) throw new ValueError(`${c.name}: not wired (${noHolder(Number(e[1]))})`);
   }
   // H-GIOKEYS' check after the init: the group's old state holds each modelled pin's level at its bit, and each pin is
   // armed (one of its bits set in its GIO group's enable word) with no interrupt pending (its status & enable bits 0:
@@ -2947,32 +2977,23 @@ export class PlaySession extends N.NavSession {
     this.power_manager = startPowerManager(this, POWER_OFF.pwr);
   }
   // S-IOEXP; its answer to the body expander's key read: the keys held in the group UI_IN's key read fills, while that
-  // read runs (uiin_init_bring_up's ioexp_group), else none (the read refused). With H-IOEXPTASK (opt-in) both
+  // read runs (uiin_init_bring_up's ioexp_group), else none (the read refused). With H-IOEXPTASK (the default) both
   // expanders' tasks run and S-IOEXP takes no request
   ioexp_bring_up() {
     const held = () => (this.ioexp_group === undefined ? null : ioexpHeldEvents(this.lab.image, this.ioexp_group, this.images[this.ioexp_group]));
-    const task = this.ioexp_task_wanted();
+    const task = ioexpTaskOn(this.opts, this.env);
     this.ioexp = new IoExpanders(this.lab, POWER_OFF.ioexp, task ? null : held, task ? [] : ['body', 'pbh']);
     this.ioexp.install();
     if (task) this.ioexp_task_bring_up(held);
     else if (this.scpu_port && MODEL_INFO.ioexp_irq) this.ioexp_irq_bring_up();
   }
-  // H-IOEXPTASK's opt-in: opts.ioexp_task, env.ioexp_task or OM_IOEXP_TASK 'native' (the default: off, S-IOEXP and
-  // H-IOEXPIRQ as before)
-  ioexp_task_wanted() {
-    const v = this.opts.ioexp_task ?? envVar(this.env, 'ioexp_task', 'OM_IOEXP_TASK');
-    if (v === undefined || v === 'off') return false;
-    if (v !== 'native') throw new ValueError(`ioexp_task ${show(v)}: only 'native' or 'off'`);
-    if (!MODEL_INFO.ioexp_irq || !this.scpu_port) throw new ValueError(`ioexp_task native: ${MODEL} has no body IO expander key path on the SCPU's port (src/fw/models.mjs ioexp_irq, H-SCPUPORT)`);
-    return true;
-  }
-  // H-IOEXPTASK (opt-in; docs/hle-gaps/4.7.md 4.7.44): the body expander's driver init (E143 0x50055e10, boot stage
-  // 1_b) natively on the lab task in the boot's place, before UI_IN's module init as in the boot (4.7.31): it creates
-  // its flags, sets up its transfer ring (0x50057cad), reads the chip's latches (0x50055eed), configures the chip
-  // (0x50055f44), registers its IRQ 320 callback through the SCPU port's registration and writes the pins' mask
-  // (0x50057bb4), reads the input ports into its shadow (0x50056e2e), starts PER_IOEXP (task 136 on E143, act_tsk
-  // through 0x5002c546) and sends it its start message {8, the task, 0xfe}. Each register access is an IIC transfer
-  // on PER_SIO's channel 10 (S-SIOIIC, src/lab/sio.mjs), whose far end is the chip's model (S-IOEXPCHIP,
+  // H-IOEXPTASK (ioexpTaskOn above; docs/hle-gaps/4.7.md 4.7.44, 4.7.60): the body expander's driver init (E143
+  // 0x50055e10, boot stage 1_b) natively on the lab task in the boot's place, before UI_IN's module init as in the boot
+  // (4.7.31): it creates its flags, sets up its transfer ring (0x50057cad), reads the chip's latches (0x50055eed),
+  // configures the chip (0x50055f44), registers its IRQ 320 callback through the SCPU port's registration and writes
+  // the pins' mask (0x50057bb4), reads the input ports into its shadow (0x50056e2e), starts PER_IOEXP (task 136 on
+  // E143, act_tsk through 0x5002c546) and sends it its start message {8, the task, 0xfe}. Each register access is an
+  // IIC transfer on PER_SIO's channel 10 (S-SIOIIC, src/lab/sio.mjs), whose far end is the chip's model (S-IOEXPCHIP,
   // src/lab/ioexpchip.mjs); its end is delivered at the next idle point (A-SIOIIC-1) through PER_SIO's completion,
   // the IIC layer's callbacks and the driver's deferred calls (H-DPCINIT's). Checked: the task waiting on its queue
   // after the settle, the callback registered (the SCPU port's callback list) and no errlog. Then a change of group
@@ -3043,13 +3064,13 @@ export class PlaySession extends N.NavSession {
     }
     this.ioexp_pbh = { tid, init: h8(p.init), entry: h8(entry) };
   }
-  // H-IOEXPIRQ and S-IOEXP's body keys (power.mjs ioexpKeyPath, keys_install; docs/hle-gaps/4.7.md 4.7.31): the body
-  // expander's driver init (E143 0x50055e10, boot stage 1_b, not run) registers its IRQ 320 callback (E143 0x50057c07)
-  // through the SCPU port's registration (0x50057bec..f2); the lab registers it so, before UI_IN's module init
-  // registers UI_IN's (stage 1_l), after PER_SCPU's (its task's start), the firmware's order. The expander's
-  // interrupt line is the SCPU port the callback tests (its mask: E143's port 4), active low, idle high (the idle
-  // image's request lines). Then UI_IN's key read (H-UIININIT) arms the group path: a change of the group's keys goes
-  // to the chip's FIFO, the line falls, IRQ 320's handler runs the callback natively, which posts the task's event
+  // H-IOEXPIRQ and S-IOEXP's body keys (ioexp_task off; power.mjs ioexpKeyPath, keys_install; docs/hle-gaps/4.7.md
+  // 4.7.31): the body expander's driver init (E143 0x50055e10, boot stage 1_b, not run) registers its IRQ 320 callback
+  // (E143 0x50057c07) through the SCPU port's registration (0x50057bec..f2); the lab registers it so, before UI_IN's
+  // module init registers UI_IN's (stage 1_l), after PER_SCPU's (its task's start), the firmware's order. The
+  // expander's interrupt line is the SCPU port the callback tests (its mask: E143's port 4), active low, idle high (the
+  // idle image's request lines). Then UI_IN's key read (H-UIININIT) arms the group path: a change of the group's keys
+  // goes to the chip's FIFO, the line falls, IRQ 320's handler runs the callback natively, which posts the task's event
   // (S-IOEXP takes it), and the task's handler runs on the lab task (S-IOEXP's run_event): its register reads (the
   // chip's model, A-IOEXP-1) and the FIFO read, which calls UI_IN's callback with the events. The mutant no-ioexpirq
   // registers no callback but keeps the path (the group's change then stops the session: no event posted)

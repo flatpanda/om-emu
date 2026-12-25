@@ -199,7 +199,11 @@ export function genifaBlinkSession() {
 // genifaBlinkSession), presses S1 first: UI_IN decodes both edges, nothing is posted and the word reads 1 after the
 // press's step and after the release's (X; what the callback does to it with S1 held is not read). Control (the
 // mutant no-giopress, S-KEYBITS' pushes of group 1): the key s2 pushed leaves the word 1, and the pin there behaves as
-// above. In-process Players as test_giokeys.mjs's session.
+// above. The word is read as the callback returns (0x506eacb9): the pin's S2 is a full press to the application too,
+// whose take has TAKE_FOCUS (task 104, 0x509a8445) set the word to 1 again about 100 ms on, as for the key s2 (X).
+// Until H-IOEXPTASK was the default that did not follow, since the mutant's pin push also carried the expanders' bits
+// as changed (0x1518, 0x121c, 0x2004, 0x2005, 0x1519 pressed with S2); now S2's code comes alone (docs/hle-gaps/4.7.md
+// 4.7.60). In-process Players as test_giokeys.mjs's session.
 export async function genifaS2PinSession() {
   const bad = [];
   let checks = 0;
@@ -236,9 +240,14 @@ export async function genifaS2PinSession() {
     const ku = run(() => { pl.submit({ type: 'key', id: 's2', action: 'up' }); pl.tick(); });
     ok(kd.codes.includes(0x02000101) && ku.codes.includes(0x02010101) && JSON.stringify([kd.st, ku.st]) === '[[1,0,0],[1,0,0]]',
       `control, the key s2 pushed: codes ${kd.codes.map((c) => c.toString(16))} / ${ku.codes.map((c) => c.toString(16))}, state ${JSON.stringify([kd.st, ku.st])} (the S2 word stays 1)`);
-    const pd = run(() => gio.setLevel(s2[2], 0)), pu = run(() => gio.setLevel(s2[2], 1));
-    ok(pd.codes.includes(0x02000101) && JSON.stringify(pd.st) === '[0,0,0]', `pin ${s2[2]} low: codes ${pd.codes.map((c) => c.toString(16))}, state ${JSON.stringify(pd.st)} ([0,0,0]: the callback ran, no post)`);
-    ok(pu.codes.includes(0x02010101) && JSON.stringify(pu.st) === '[1,0,0]', `pin ${s2[2]} high: codes ${pu.codes.map((c) => c.toString(16))}, state ${JSON.stringify(pu.st)} ([1,0,0])`);
+    const at = [];
+    lab.observe(0x506eacb9, () => at.push(state()), 'test-s2-callback');
+    const pd = run(() => gio.setLevel(s2[2], 0)), down = at.splice(0);
+    run(() => {});   // the take's frames, before the release
+    const pu = run(() => gio.setLevel(s2[2], 1)), up = at.splice(0);
+    ok(JSON.stringify(pd.codes) === JSON.stringify([0x02000101]) && JSON.stringify(down) === '[[0,0,0]]' && pd.st[2] === 0,
+      `pin ${s2[2]} low: codes ${pd.codes.map((c) => c.toString(16))}, state at the callback's return ${JSON.stringify(down)} ([[0,0,0]]: it ran once, no post), after the step ${JSON.stringify(pd.st)}`);
+    ok(pu.codes.includes(0x02010101) && JSON.stringify([up, pu.st]) === '[[[1,0,0]],[1,0,0]]', `pin ${s2[2]} high: codes ${pu.codes.map((c) => c.toString(16))}, state ${JSON.stringify(up)}, after the step ${JSON.stringify(pu.st)} ([1,0,0])`);
   } finally { pl.close_session(); }
   return { checks, bad };
 }

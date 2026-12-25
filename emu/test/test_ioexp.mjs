@@ -32,12 +32,12 @@
 //                  registration of the callback 0x50057c07 through the SCPU port's 0x5004ded1, its port mask 0x10
 //                  (port 4), event 4, the send 0x50057336, the state machine's state 1 handler for event 4 0x500565cc
 //                  and its access 0x50056c3b (E146: the port's addresses, 0x1a82 on)
-//   keysSession    (a play session on the process's model: E143, E146) H-IOEXPIRQ: the callback registered, no event
-//                  at the bring-up; MENU down and up reach UI_IN through the chip's FIFO, IRQ 320, the callback's
-//                  event 4 and the task's handler (its reads 91 91 07 10 10 91 91, the FIFO's 0x01 / 0x81), UI_IN's
-//                  callback pushing group 3: the codes EV_PRESS_MENU_KEY / EV_RELEASE_MENU_KEY, the firmware's
-//                  group-3 image's bit 1 of byte 0 at 0 then 1; RIGHT down then DOWN down: DOWN's press is the
-//                  firmware's to drop (UI_IN's 0x5014da91 while RIGHT is held: no code, its bit kept 1), RIGHT up
+//   keysSession    (a play session with ioexp_task off on the process's model: E143, E146) H-IOEXPIRQ: the callback
+//                  registered, no event at the bring-up; MENU down and up reach UI_IN through the chip's FIFO, IRQ 320,
+//                  the callback's event 4 and the task's handler (its reads 91 91 07 10 10 91 91, the FIFO's 0x01 /
+//                  0x81), UI_IN's callback pushing group 3: the codes EV_PRESS_MENU_KEY / EV_RELEASE_MENU_KEY, the
+//                  firmware's group-3 image's bit 1 of byte 0 at 0 then 1; RIGHT down then DOWN down: DOWN's press is
+//                  the firmware's to drop (UI_IN's 0x5014da91 while RIGHT is held: no code, its bit kept 1), RIGHT up
 //                  decoded. Negative control: the mutant no-ioexpirq (no callback registered) stops MENU's press
 //                  with the event not posted; control: no-uiininit (no key read, the callback word 0) keeps
 //                  S-KEYBITS' push, MENU decoded with no handler run
@@ -70,7 +70,14 @@
 //                  0x2006 (the holder's pins) refused with nothing changed. Negative controls: no-ioexpline (the line
 //                  kept from the port) stops 0x1711's step with its bit not in UI_IN's working image; no-giopress
 //                  makes it an S-KEYBITS push with no pin moved
-//   node emu/test/test_ioexp.mjs [units|shapes|session|keys-units|keys-shapes|keys-session|task-units|pbh-shapes|task-session|gpio-session]
+//   defaultSession (E143, E146; docs/hle-gaps/4.7.md 4.7.60) a session with no option beside one with ioexp_task off
+//                  (the control): H-IOEXPTASK, S-IOEXPCHIP and H-IOEXPPBH listed, S-IOEXP and H-IOEXPIRQ not, both
+//                  tasks waiting, at the start, after the lever's off and on and after a restart, on the control's
+//                  screens; each key and switch of groups 1 and 3 down and up, the dials and both card slots' cards
+//                  out and in decode and pass on the control's codes and reach its screens, with no S-KEYBITS push of
+//                  the two groups; the battery grip's three rows are not wired in GET /api/controls and refused with
+//                  that reason, where the control decodes them; the power-off as the control's
+//   node emu/test/test_ioexp.mjs [units|shapes|session|keys-units|keys-shapes|keys-session|task-units|pbh-shapes|task-session|gpio-session|default-session]
 import { fileURLToPath } from 'node:url';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -214,9 +221,10 @@ export async function ioexpSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1' };
-  for (const route of [true, false]) {
-    const tag = route ? 'camapp 3 (S-TAKEPIC)' : 'control camapp 1';
-    const pl = new Player(args, env);
+  // (ioexp_task off: S-IOEXP takes the writes; the default: PER_IOEXP writes the chip)
+  for (const [route, task] of [[true, 'off'], [true, 'auto'], [false, 'off']]) {
+    const tag = `${route ? 'camapp 3 (S-TAKEPIC)' : 'control camapp 1'}, ioexp_task ${task}`;
+    const pl = new Player(args, { ...env, ioexp_task: task });
     if (route) { pl.camapp_components = true; pl.camapp_native_tra = true; pl.take_reply = true; }
     try {
       pl.open_session();
@@ -226,16 +234,23 @@ export async function ioexpSession() {
       const movie = s.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE');
       const n0 = s.ioexp.taken.length;
       s.ioexp.take_log();                            // (the bring-up's: UI_IN's key read, 4.7.27, and the PBH's writes)
+      const chip = s.ioexp_task?.chip ?? null;
+      if (chip) chip.log = [];
       let stop = null;
       try { s.switch_input('mode_dial', movie); s.camapp.pump(); idle(2000); } catch (e) { stop = e.message; }
       const body = s.ioexp.taken.slice(n0).filter((x) => x.expander === 'body');
       const log = s.ioexp.take_log().map(([, t]) => t).filter((t) => t.startsWith('body'));
-      if (route) {
+      const running = () => { const rx = lab.sim.m.devices.audio.status().rx; return [stop === null && s.status().mode_dial === movie && rx?.starts === 1 && rx.running, JSON.stringify(rx)]; };
+      if (chip) {
+        // pin 18: port 2's data register and its mask beside it, {the level 0, bit 2}, twice (4.7.44)
+        const writes = chip.log.filter(([o]) => o === 'write').map(([, g, v]) => `${g.toString(16)}=${v}`).join(' '), [on, rx] = running();
+        ok(writes === 'c4=0 c5=4 c4=0 c5=4' && s.ioexp.taken.length === n0 && on, `${tag}: the dial's Movie writes pin 18 twice through PER_IOEXP (${writes}), no stand-in taking a request (${s.ioexp.taken.length - n0}), the RX recording (${rx}): ${stop?.slice(0, 300)}`);
+      } else if (route) {
         ok(body.length === 2 && body.every((x) => x.cmd === 1 && /disasm 0x50056058/.test(x.from)) && log.length === 2 && log.every((t) => /pins 0x00040000, word \d+\) .*: no callback$/.test(t)) && s.ioexp.pending.length === 0,
           `${tag}: the dial's Movie writes the body expander's pin 18 twice with no callback (${JSON.stringify(body)}, ${JSON.stringify(log)}), nothing due (${s.ioexp.pending.length})`);
-        const rx = lab.sim.m.devices.audio.status().rx;
-        ok(stop === null && s.status().mode_dial === movie && rx?.starts === 1 && rx.running,
-          `${tag}: the session then goes on through AUD_MAIN's RX open, the port's RX recording (${JSON.stringify(rx)}): ${stop?.split('\n').filter((l) => /stopped|audio-port|S-IOEXP/.test(l)).join(' | ').slice(0, 400)}`);
+        const [on, rx] = running();
+        ok(on,
+          `${tag}: the session then goes on through AUD_MAIN's RX open, the port's RX recording (${rx}): ${stop?.split('\n').filter((l) => /stopped|audio-port|S-IOEXP/.test(l)).join(' | ').slice(0, 400)}`);
       } else {
         ok(body.length === 0 && stop === null && s.status().mode_dial === movie, `${tag}: the dial's Movie makes no body request (${JSON.stringify(body)}) and the session goes on (${stop?.slice(0, 200)}), dial ${s.status().mode_dial}`);
       }
@@ -344,7 +359,7 @@ export async function ioexpKeysSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { ioexpKeysRead } = await import('../src/lab/play.mjs');
-  const image = loadImage(), env = { rom: image, resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const image = loadImage(), env = { rom: image, resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ioexp_task: 'off' };
   const ik = ioexpKeysRead(image, MODEL_INFO.uiin_init.ioexp_keys);
   const open = (mutant) => {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
@@ -352,7 +367,7 @@ export async function ioexpKeysSession() {
     return pl;
   };
   const codes = (r) => (r?.uiin ?? []).map((c) => c.ev);
-  // the default
+  // the path before the default of 2026-12-24
   {
     const pl = open(null), s = pl.session, lab = s.lab, keys = s.ioexp?.keys;
     try {
@@ -372,7 +387,7 @@ export async function ioexpKeysSession() {
       const rd = s.key('right', 'down'), dd = s.key('down', 'down'), b1 = img()[1], du = s.key('down', 'up'), ru = s.key('right', 'up');
       ok(codes(rd).join() === 'EV_PRESS_RIGHT_KEY' && codes(dd).length === 0 && (b1 & 4) === 4 && codes(du).length === 0 && codes(ru).join() === 'EV_RELEASE_RIGHT_KEY' && keys.runs === 6,
         `${MODEL}: RIGHT then DOWN: ${codes(rd)} / ${codes(dd)} (DOWN's bit ${(b1 >> 2) & 1}) / ${codes(du)} / ${codes(ru)}, runs ${keys.runs}`);
-    } catch (e) { bad.push(`${MODEL} default: ${e.message.slice(0, 600)}`); checks++; }
+    } catch (e) { bad.push(`${MODEL} ioexp_task off: ${e.message.slice(0, 600)}`); checks++; }
     pl.close_session();
   }
   // negative control: no callback registered, so the line's fall posts nothing
@@ -583,7 +598,7 @@ export async function ioexpGpioSession() {
       const o = step(s, lab, chip, () => s.card_input('remove')), s1 = shadow(), i = step(s, lab, chip, () => s.card_input('insert'));
       ok(through(o, 15, 1, 0x02021506) && through(i, 15, 0, 0x02021506) && [was0, s1, shadow()].join() === '0,1,0', `${MODEL}: the card out ${show(o)}; in ${show(i)}; the detect's shadow ${[was0, s1, shadow()]}`);
       const w0 = bytesHex(lab.sim.read(work, 2)), n = s.steps.length, k = step(s, lab, chip, () => s.key('fw_2005', 'down')), sw = step(s, lab, chip, () => s.switch_input('fw_2006', 0));
-      ok([k, sw].every((r) => /found no holder/.test(r.stop ?? '') && !r.ops.length && !r.codes.length && !r.pushes.length) && s.steps.length === n && bytesHex(lab.sim.read(work, 2)) === w0, `${MODEL}: the holder's pins: ${show(k)}; ${show(sw)}`);
+      ok([k, sw].every((r) => /no battery grip/.test(r.stop ?? '') && !r.ops.length && !r.codes.length && !r.pushes.length) && s.steps.length === n && bytesHex(lab.sim.read(work, 2)) === w0, `${MODEL}: the holder's pins: ${show(k)}; ${show(sw)}`);
     });
     // negative controls: the chip's line kept from the SCPU's port; group 1 left to S-KEYBITS
     await run('no-ioexpline', (pl, s, lab, chip) => {
@@ -598,9 +613,84 @@ export async function ioexpGpioSession() {
   return { checks, bad };
 }
 
+// the expanders' tasks as the default (docs/hle-gaps/4.7.md 4.7.60), on the process's model (E143, E146), each session
+// beside the path before (ioexp_task off, the control)
+export async function ioexpDefaultSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PlayApi } = await import('../src/lab/playapi.mjs');
+  const { CONTROLS, Tables } = await import('../src/lab/play.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const image = loadImage(), HOLDER = ['fw_2004', 'fw_2006', 'fw_2005'], NO_GRIP = /not wired \(no battery grip: its pin 0x030000[0-9a-f]{2} /;
+  const run = async (task) => {
+    const env = { rom: image, resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ioexp_task: task };
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    const out = { steps: [], stop: null, pushes: 0 };
+    try {
+      pl.open_session();
+      let s = pl.session, lab = s.lab;
+      const pushed = () => s.keybits_pushes.filter(([g]) => g === 1 || g === 3).length;
+      const start = () => ({ used: pl.stand_ins_in_use().filter((x) => /IOEXP/.test(x)), pushes: pushed(), screen: s.screen(), tasks: s.ioexp_task ? [s.ioexp_task.tid, s.ioexp_pbh.tid].map((t) => lab.nk.state(t)) : null });
+      out.start = start();
+      const res = await new PlayApi(pl, { tables: Tables.of(image), frameRgba: () => null }).handle({ method: 'GET', path: '/api/controls', headers: {} });
+      const rows = JSON.parse(new TextDecoder().decode(res.body));
+      out.rows = HOLDER.map((id) => rows.find((c) => c.id === id)).map((c) => [c.status, c.reason]);
+      const step = (what, inp) => {
+        const d0 = lab.uiin_decoded.length, f0 = lab.uiin_codes.length;
+        let err = null;
+        try { pl.run_input(inp); s.camapp.pump(); s.idle_slice(lab.lab_time() + 200e6); } catch (e) { err = e; }
+        out.steps.push({ what, codes: lab.uiin_decoded.slice(d0).map(([, c]) => h8(c)), passed: lab.uiin_codes.slice(f0).map(([, c]) => h8(c)), err: err && `${err.name}: ${err.message.split('\n')[0]}`, screen: s.screen() });
+        if (err && err.name !== 'ValueError') throw err;
+      };
+      const wait = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+      wait(1000);
+      out.rested = s.screen();
+      const keys = (list) => { for (const c of list) for (const action of c.kind.endsWith('switch') ? ['down', 'down'] : ['down', 'up']) step(`${c.id} ${action}`, { type: 'key', id: c.id, action }); };
+      const own = CONTROLS.filter((x) => x.uiin && [1, 3].includes(x.uiin[0]) && x.status !== 'not-wired');
+      keys(own.filter((c) => !HOLDER.includes(c.id)));
+      for (const id of ['main', 'sub', 'grip2_main', 'grip2_sub']) for (const detents of [1, -1]) step(`${id} dial ${detents}`, { type: 'dial', id, detents });
+      for (const [slot, action] of [[1, 'remove'], [1, 'insert'], [2, 'insert'], [2, 'remove'], [2, 'insert'], [1, 'remove'], [1, 'insert']]) step(`card ${action} ${slot}`, { type: 'card', action, slot });
+      keys(own.filter((c) => HOLDER.includes(c.id)));       // (last: the control's 0x2004 opens another screen)
+      out.group1 = lab.sim.read(Number(s.uiin_init.keys.work), 2).slice();
+      out.pushes = pushed();
+      const rec = pl.power('off');
+      out.off = { phase: pl.phase, session: pl.session === null, end: rec.power_off?.ready ?? null, frames: rec.power_off?.frames?.map((f) => f.cmd) ?? null };
+      for (const op of ['power', 'restart']) {
+        pl.control({ op, value: 1 });
+        s = pl.session; lab = s.lab;
+        out[op] = start();
+        step(`menu down after ${op}`, { type: 'key', id: 'menu', action: 'down' });
+        step(`menu up after ${op}`, { type: 'key', id: 'menu', action: 'up' });
+      }
+    } catch (e) { out.stop = e.message.slice(0, 700); }
+    pl.close_session();
+    return out;
+  };
+  const n = await run(undefined), o = await run('off');
+  if (process.env.IOEXP_SHOW) console.log(JSON.stringify({ n, o }, null, 1));
+  const native = (x) => x && ['H-IOEXPTASK', 'S-IOEXPCHIP', 'H-IOEXPPBH'].every((l) => x.used.includes(l)) && !x.used.includes('S-IOEXP') && !x.used.includes('H-IOEXPIRQ') && x.pushes === 0 && x.tasks.join() === '4,4';
+  const before = (x) => x && ['S-IOEXP', 'H-IOEXPIRQ'].every((l) => x.used.includes(l)) && !x.used.some((l) => /H-IOEXPTASK|S-IOEXPCHIP|H-IOEXPPBH/.test(l)) && x.pushes === 1 && x.tasks === null;
+  ok(n.stop === null && o.stop === null, `${MODEL}: the sessions run to their end: ${n.stop ?? 'ran'}; control ${o.stop ?? 'ran'}`);
+  for (const k of ['start', 'power', 'restart']) ok(native(n[k]) && before(o[k]) && n[k].screen === o[k].screen, `${MODEL} ${k}: ${JSON.stringify(n[k])}; control ${JSON.stringify(o[k])}`);
+  ok(n.rows?.every(([st, why]) => st === 'not-wired' && /^no battery grip: /.test(why)) && o.rows?.every(([st]) => st === 'decoded'), `${MODEL}: the grip's rows ${JSON.stringify(n.rows)}; control ${JSON.stringify(o.rows)}`);
+  // every key and switch of groups 1 and 3, the dials and both card slots: the control's codes, but the grip's keys
+  const grip = (x) => HOLDER.some((id) => x.what.startsWith(id)), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const differ = n.steps.filter((x, i) => !grip(x) && (x.err !== null || !same(x, o.steps[i]))).map((x) => [x, o.steps.find((y) => y.what === x.what)]);
+  ok(n.steps.length > 60 && n.steps.length === o.steps.length && differ.length === 0, `${MODEL}: ${n.steps.length} steps (control ${o.steps.length}), different: ${JSON.stringify(differ).slice(0, 900)}`);
+  const g = n.steps.filter(grip), go = o.steps.filter(grip);
+  ok(g.length === 6 && g.every((x) => NO_GRIP.test(x.err ?? '') && !x.codes.length) && go.every((x) => x.err === null && x.codes.length === 1), `${MODEL}: the grip's keys: ${JSON.stringify(g)}; control ${JSON.stringify(go)}`);
+  ok(n.pushes === 0 && o.pushes > 1, `${MODEL}: S-KEYBITS' pushes of groups 1 and 3: ${n.pushes}; control ${o.pushes}`);
+  ok(n.off?.session && n.off.phase === 'off' && n.off.end === 0 && same(n.off, o.off), `${MODEL}: the lever's off: ${JSON.stringify(n.off)}; control ${JSON.stringify(o.off)}`);
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { units: ioexpUnits, shapes: ioexpShapes, session: ioexpSession, 'keys-units': ioexpKeysUnits, 'keys-shapes': ioexpKeysShapes, 'keys-session': ioexpKeysSession, 'task-units': ioexpTaskUnits, 'pbh-shapes': ioexpPbhShapes, 'task-session': ioexpTaskSession, 'gpio-session': ioexpGpioSession };
+  const parts = { units: ioexpUnits, shapes: ioexpShapes, session: ioexpSession, 'keys-units': ioexpKeysUnits, 'keys-shapes': ioexpKeysShapes, 'keys-session': ioexpKeysSession, 'task-units': ioexpTaskUnits, 'pbh-shapes': ioexpPbhShapes, 'task-session': ioexpTaskSession, 'gpio-session': ioexpGpioSession, 'default-session': ioexpDefaultSession };
   const run = which === 'all' ? Object.keys(parts) : [which];
   let failed = 0;
   for (const k of run) {

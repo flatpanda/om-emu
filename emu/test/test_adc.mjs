@@ -147,7 +147,9 @@ async function start(mutant, later, extra = {}) {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000,
-    ...(later ? { scpu: 'native', scpuImage: loadScpuImage(), ScpuM4 } : {}) };
+    // (the start with H-ADINIT against no-adinit's, the same lab time: without the IO expanders' tasks, which no-adinit
+    // cannot run and whose init holds the start 17 ms, play.mjs ioexpTaskOn)
+    ...(later ? { scpu: 'native', scpuImage: loadScpuImage(), ScpuM4 } : { ioexp_task: 'off' }) };
   const was = process.env.OM_POWER_LATER;
   if (later) process.env.OM_POWER_LATER = 'on'; else delete process.env.OM_POWER_LATER;
   try {

@@ -89,7 +89,7 @@ import { LENSES } from './lenses.mjs';
 import { controlsDoc, screensDoc, STAND_INS, BODY_CONTROLS } from './playui.mjs';
 import { CAMAPP_STAND_INS, LENS_MOUNT } from './camapp.mjs';
 import { jsonType } from './player.mjs';
-import { CONTROLS, apply_uiin_layout, rotateOn } from './play.mjs';
+import { CONTROLS, apply_uiin_layout, noHolderRows, rotateOn } from './play.mjs';
 import { decimalInt, decimalNumber } from '../util/parse.mjs';
 import { base64Bytes } from '../util/bytes.mjs';
 import { MODEL, MODEL_INFO, ON_LAB_MODEL } from '../fw/model.mjs';
@@ -274,13 +274,14 @@ export class PlayApi {
   }
   // /api/controls' live rows as the model's UI_IN tables wire them (plus per-body control labels/names from BODY_CONTROLS):
   // E143's rows are CONTROL_ROWS (playui.mjs); ported models update uiin, status and reason for every UI_IN control.
+  // The battery grip's keys are not wired where the IO expanders' tasks run (play.mjs noHolderRows).
   liveRows() {
     const image = this.tables?.image, body = BODY_CONTROLS[MODEL] ?? {};
     if (!image) return body;
     apply_uiin_layout(image);
-    const rows = [];
+    const rows = [], unheld = noHolderRows(image, { mutant: this.player.a.x_mutant }, this.player.env);
     for (const c of CONTROLS) {
-      const over = body[c.id];
+      const over = Object.hasOwn(unheld, c.id) ? { ...body[c.id], status: 'not-wired', reason: unheld[c.id] } : body[c.id];
       if (c.posswitch) {
         rows.push([c.id, { uiin: c.uiin, positions: c.positions, labels: c.labels, status: c.status, reason: c.reason, ...over }]);
       } else if (c.bodykey || (!ON_LAB_MODEL && c.uiin !== undefined) || over) {

@@ -71,10 +71,10 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // register` of its IRQ 320 callback (through scpu_port's register); callback, that callback; state_desc and
 // state_map, the expander task's state machine set-up's `mov desc,d0` and `mov map,d0`, whose state 1 row for the
 // callback's event is the handler. Each is checked against its bytes at the bring-up. A body without it keeps group 3
-// on S-KEYBITS. init and task, for H-IOEXPTASK (opt-in, src/lab/play.mjs ioexp_task_bring_up; docs/hle-gaps/4.7.md
-// 4.7.44): the driver init (boot stage 1_b), whose first call is the state machine's set-up (the one state_desc sits
-// in, at +0xb5) and whose call at +0x5a the function register_at sits in (at +0x38), and PER_IOEXP's task entry, the
-// static task's; checked so at the bring-up
+// on S-KEYBITS. init and task, for H-IOEXPTASK (src/lab/play.mjs ioexp_task_bring_up; docs/hle-gaps/4.7.md
+// 4.7.44; the default where both are given, 4.7.60): the driver init (boot stage 1_b), whose first call is the state
+// machine's set-up (the one state_desc sits in, at +0xb5) and whose call at +0x5a the function register_at sits in (at
+// +0x38), and PER_IOEXP's task entry, the static task's; checked so at the bring-up
 //
 // `uiin_init`: UI_IN's module init run natively at the play bring-up (src/lab/play.mjs H-UIININIT, S-WAKEFACTOR;
 // docs/hle-gaps/4.7.md 4.7.17), in the model's disassembly notation: init, the module init, whose calls the lab reads

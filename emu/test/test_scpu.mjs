@@ -636,17 +636,17 @@ function keptOnSession(ok, pl, MODEL) {
 // (the bodies' start) the application's own shutDown(1, 1), which H-POWER follows, the sub-CPU in standby (PC13 high);
 // with the cable in (usb_idle in) S-SHUTDOWN's call, the sub-CPU in bkground (PC13 low); the sub-CPU's
 // 0x85 {1, 0, 0} answered, its link stopped (pin 102 low, polled by the MN);
-// the IO expanders' power-off commands on a body with them (E143's and E146's: the GIO extension's two writes from the
-// power manager's start, the body's 6 and the PBH's 5; none on E147); then the lever's on brings up a new session at
-// the first one's screen. The error log may hold only the codes the lab expects (src/lab/display.mjs EXPECTED_ERRLOG):
-// with the native lens the power-off makes two movie time queries, which log the card's 0x39000903 (models.mjs card_fs
-// errlog; X, what asks for them is not read)
+// the IO expanders' power-off commands on a body with them (E143's and E146's, taken by their own tasks, H-IOEXPTASK:
+// the body's 6 the chip's last writes; none on E147; S-IOEXP's requests: test_ioexp.mjs default-session's control);
+// then the lever's on brings up a new session at the first one's screen. The error log may hold only the codes the lab
+// expects (src/lab/display.mjs EXPECTED_ERRLOG): with the native lens the power-off makes two movie time queries, which
+// log the card's 0x39000903 (models.mjs card_fs errlog; X, what asks for them is not read)
 function powerSession(ok, pl, MODEL, EXPECTED_ERRLOG, POWER_OFF) {
   pl.open_session();
   const s = pl.session, lab = s.lab, dev = lab.scpu_dev, used = pl.stand_ins_in_use(), screen = s.screen();
   const cable = s.usb_cable_in(), power = cable ? 'bkground' : 'standby';
-  const stand = ['H-PWRSTART', 'S-PWRLOG', 'H-SCPUPOLL', ...(cable ? ['S-SHUTDOWN'] : []), ...(POWER_OFF.ioexp ? ['S-IOEXP'] : [])];
-  ok(s.power_manager && lab.nk.state(s.power_manager.tid) === 4 && stand.every((x) => used.includes(x)) && used.includes('S-IOEXP') === !!POWER_OFF.ioexp && used.includes('S-SHUTDOWN') === cable,
+  const stand = ['H-PWRSTART', 'S-PWRLOG', 'H-SCPUPOLL', ...(cable ? ['S-SHUTDOWN'] : []), ...(POWER_OFF.ioexp ? ['H-IOEXPTASK', 'H-IOEXPPBH'] : [])], chip = s.ioexp_task?.chip ?? null;
+  ok(s.power_manager && lab.nk.state(s.power_manager.tid) === 4 && stand.every((x) => used.includes(x)) && !used.includes('S-IOEXP') && (chip !== null) === !!POWER_OFF.ioexp && used.includes('S-SHUTDOWN') === cable,
     `${MODEL}: the power manager waits for its messages, the power-off's stand-ins listed (the cable ${cable ? 'in' : 'out'}): ${used.filter((x) => /PWR|IOEXP|SHUTDOWN|POLL/.test(x))}`);
   const rec = pl.power('off'), off = rec.power_off, step = s.steps.at(-1).power_off;
   ok(off && JSON.stringify(off.frames) === JSON.stringify([{ cmd: '0x85', data: '010000', reply: '0585010001' }]) && off.ready === 0 && off.request_word === 127 && off.scpu.power === power
@@ -655,9 +655,11 @@ function powerSession(ok, pl, MODEL, EXPECTED_ERRLOG, POWER_OFF) {
   const unexpected = step.errlog.filter((c) => !EXPECTED_ERRLOG.has(Number(c)));
   ok(JSON.stringify(off.pins.slice(-1)) === '["ready 0"]' && step.polls >= 1 && unexpected.length === 0 && pl.session === null && pl.phase === 'off',
     `${MODEL}: the MN polled pin 102 low (${step.polls}), no unexpected errlog (${step.errlog}), the session closed (phase ${pl.phase}): pins ${off.pins.join(' ')}`);
-  const requests = POWER_OFF.ioexp ? ['pbh 1', 'pbh 1', 'body 6', 'pbh 5'] : [];
-  ok(JSON.stringify(step.ioexp.map((x) => `${x.expander} ${x.cmd}`)) === JSON.stringify(requests) && step.log.some(([k]) => k === 'pwrlog') && step.log.some(([k]) => k === 'end'),
-    `${MODEL}: the IO expanders' power-off requests (${requests.length ? 'the GIO extension\'s two writes, the body\'s 6, the PBH\'s 5' : 'none: no IO expanders'}), the RAM log's save, the end: ${JSON.stringify(step.log)}`);
+  // (the body's 6: PER_IOEXP's writes at the log's end, 4.7.44; the PBH's own requests end in its task with no
+  // transfer)
+  const writes = chip ? chip.log.filter(([o]) => o === 'write').map(([, g, v]) => `${g.toString(16)}=${v.toString(16)}`).join(' ') : null, want = '9=f d2=0 d3=80 d4=1 8=3 f2=1 dc=ff dd=ff de=ff 84=1';
+  ok(step.ioexp.length === 0 && (chip === null || writes.endsWith(want)) && step.log.some(([k]) => k === 'pwrlog') && step.log.some(([k]) => k === 'end'),
+    `${MODEL}: the IO expanders' power-off (${chip ? `PER_IOEXP's writes ${writes.slice(-120)}` : 'none: no IO expanders'}; requests a stand-in took ${step.ioexp.length}), the RAM log's save, the end: ${JSON.stringify(step.log)}`);
   pl.control({ op: 'power', value: 1 });
   ok(pl.session !== null && pl.phase !== 'error' && pl.session.screen() === screen, `${MODEL}: the lever's on brings up a new session at the first one's screen ${screen} (${pl.phase}, ${pl.session?.screen()})`);
   pl.close_session();

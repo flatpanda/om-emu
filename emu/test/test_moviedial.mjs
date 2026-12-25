@@ -58,9 +58,9 @@
 //   moviePowerSession (E143, --take native and --take stand-in) the power lever's off at the dial's Movie, in the movie
 //                  standby (before REC, and after a recording's start and stop) and during a recording: the application's
 //                  shutDown and startShutDown followed to the power-off's last write, TRA 692 (the movie standby's end)
-//                  answered 0, no error log 0x0e001f04; after a recording (and in the standby on --take stand-in) the
-//                  shutDown comes in lab time after the lever's step (692's UI_OUT close of the audio input waits for
-//                  AUD_MAIN's RX stop at the port's next slot, H-POWER's wait);
+//                  answered 0, no error log 0x0e001f04; after a recording the shutDown comes in lab time after the
+//                  lever's step (692's UI_OUT close of the audio input waits for AUD_MAIN's RX stop at the port's next
+//                  slot, H-POWER's wait);
 //                  on the native route TAKE_EXPOSE's state byte is 1 in the standby and 7 while recording, and the
 //                  power-off's 0xc01, 0x501 and off reach it natively (docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note).
 //                  The controls: the mutant takeae-500 (TAKE_EXPOSE's 0x500 and 0x501 answered at its queue, 4.1.28's
@@ -830,9 +830,12 @@ export async function moviePowerSession() {
           `${tag}: the application's shutDown (from ${APP_SHUTDOWN_FROM}) and startShutDown, followed to the last write: ${pl.phase} ${JSON.stringify(follow)}`);
         ok(errs().length === 0, `${tag}: no error log 0x0e001f04 in the session (lines ${errs()})`);
         ok(tra.length === 1 && tra[0][2] === 0, `${tag}: the application's TRA 692 answered 0: ${JSON.stringify(tra)}`);
-        // (after a recording the lever's step ends with TRA 692 waiting, X; in the standby before any REC that holds on
-        // --take stand-in, while the native route's step runs on to the shutDown)
-        if (when === 'after a recording' || (when === 'standby' && route === 'stand-in')) {
+        // (after a recording the lever's step ends with TRA 692 waiting, X. In the standby before any REC the native
+        // route's step runs on to the shutDown; on --take stand-in that depends on the start's phase: with the IO
+        // expanders' tasks, whose init holds the start 17 ms, the shutDown comes in the step, and 192 ms after it with
+        // the first idle 17 to 40 ms longer; with ioexp_task off 192 ms after it at each, X, docs/hle-gaps/4.7.md
+        // 4.7.60. So nothing is asked of it there)
+        if (when === 'after a recording') {
           ok(out.power_off.shutdown_wait_ns > 0, `${tag}: the shutDown comes in lab time after the lever's step, ${(out.power_off.shutdown_wait_ns ?? 0) / 1e6} ms on (TRA 692's wait for the RX stop)`);
         }
         if (route === 'native' && when === 'recording') {

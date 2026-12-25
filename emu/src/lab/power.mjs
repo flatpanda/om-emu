@@ -15,7 +15,9 @@
 //               extension (X);
 //               PWR_MAIN then waits on its flag for its queue's messages. Checked: the task waiting, every frame of the
 //               start answered, no errlog. The task is the static task whose id the starter's id word holds
-//   S-IOEXP     the IO expanders' tasks, PER_IOEXP and PER_IOEXP_PBH, do not run (their PER_SIO channels, their chips
+//   S-IOEXP     (since 2026-12-24 with ioexp_task off, or a mutant that takes away what the tasks need: play.mjs
+//               ioexpTaskOn; else the tasks run natively, H-IOEXPTASK and H-IOEXPPBH)
+//               the IO expanders' tasks, PER_IOEXP and PER_IOEXP_PBH, do not run (their PER_SIO channels, their chips
 //               and their interrupt lines are not modelled; the boot's inits that start them do not run): each request
 //               their APIs post is taken off at the post and completed at the next idle point as the task completes it,
 //               in interrupt context: a request without data by its completion flag's bit 1, which its caller waits

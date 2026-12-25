@@ -23,7 +23,8 @@
 //                  frames and takes no picture; S2 held 400 ms posts the shots kept before it and further ones, each a
 //                  file; every request has its reply, TAKE_MAIN is back in state 0, PLAY opens
 //   burstProCaptureControl  the drive's setting written alone: the application keeps its base sequence and asks with command
-//                  11 and 12s, and S2 stops by name at StlUhs's request, no frame started and no picture taken
+//                  11 and 12s, and S2 stops by name at StlUhs's request, no frame started and no picture taken (in the
+//                  slice after the key: TAKE waits for WB_MOV's reply from CPU 2 before it)
 //   liveNd         (E143, E146) Live ND in mode S at step 3: S2 stops under Live ND's own name in the state DigitalNd,
 //                  which asks for 8 frames; with the
 //                  setting off, one picture
@@ -218,7 +219,7 @@ export async function burstProCaptureControl() {
     x = await open();
     ok(x.drive(PRO_CAPTURE_SH1) === PRO_CAPTURE_SH1, `the drive reads ${x.lab.get(DRIVE)}, Pro Capture SH1's ${PRO_CAPTURE_SH1}`);
     try { x.release(400); } catch (e) { stop = e.message; }
-    ok(/^S-UHSCAP: .*commands 12: the application still runs its base sequence, not Pro Capture's/.test(stop ?? ''), `the drive's setting alone: S2 stops by name: ${(stop ?? 'no stop').slice(0, 300)}`);
+    ok(/^(?:idle slice to \d+ ns: )?S-UHSCAP: .*commands 12: the application still runs its base sequence, not Pro Capture's/.test(stop ?? ''), `the drive's setting alone: S2 stops by name: ${(stop ?? 'no stop').slice(0, 300)}`);
     ok(x.take.uhs_frames === 0 && x.ca.card_images() === 0, `the drive's setting alone: no frame and no picture: ${x.take.uhs_frames} ${x.ca.card_images()}`);
   } catch (e) { ok(false, `the drive's setting alone: ${e.message.slice(0, 800)}`); }
   try { x?.pl.close_session(); } catch { /* the session has stopped */ }
@@ -244,7 +245,7 @@ export async function liveNd() {
       ok(lab.get(LIVE_ND) === on, `Live ND reads ${lab.get(LIVE_ND)}, ${on}`);
       try { x.release(400); } catch (e) { stop = e.message; }
       if (on) {
-        ok(/^S-UHSCAP: Live ND: TAKE_MAIN's state DigitalNd \(31\) asks for 8 frames .*0x00000100: 0x[0-9a-f]+ mask 0x00002000.*0x100 with the bit 0x2000/.test(stop ?? ''), `Live ND: S2 stops by its own name: ${(stop ?? 'no stop').slice(0, 400)}`);
+        ok(/^(?:idle slice to \d+ ns: )?S-UHSCAP: Live ND: TAKE_MAIN's state DigitalNd \(31\) asks for 8 frames .*0x00000100: 0x[0-9a-f]+ mask 0x00002000.*0x100 with the bit 0x2000/.test(stop ?? ''), `Live ND: S2 stops by its own name: ${(stop ?? 'no stop').slice(0, 400)}`);
         ok(x.main()[0] === 31 && take.uhs_frames === 0 && ca.card_images() === 0, `Live ND: TAKE_MAIN in state 31, no frame, no picture: ${x.main()[0]} ${take.uhs_frames} ${ca.card_images()}`);
       } else ok(stop === null && ca.card_images() === 1 && x.main().every((v) => v === 0), `Live ND off: one picture: ${stop?.slice(0, 300) ?? ca.card_images()}`);
     } catch (e) { ok(false, `Live ND ${on}: ${e.message.slice(0, 800)}`); }

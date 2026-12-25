@@ -38,8 +38,11 @@ const h8 = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
 // the halfwords of the record the fills change against S-EXIFPRM's copies (X); E143's fields (D, docs/hle-gaps/4.3.md 4.3.13)
 // (40 on each before takepic, the lens fill and the third fill ran, 2026-11-16; 110 before the strobe request ran,
 // 2026-11-17; since 2026-12-24 one more, +14622, on E146 and E147 +14274: with the lens's state at the capture, 25 mm for
-// the wide end, camapp.mjs lens_snapshot, the lens fill has another value there, the zoom step I)
-const DIFFS = { E143: 120, E146: 120, E147: 120 }, KEY = 38532, AE_SETTING = 41082, AE_AT = 38190, COUNTER = 25380, CTX_TIMER = 3128, COUNT = 3088;
+// the wide end, camapp.mjs lens_snapshot, the lens fill has another value there, the zoom step I). Eleven more from the
+// same day (X, E143): the AE result's writer (S-EXPOSE) sets objects that the lab left 0, the scene's BV 1792 at +10558,
+// +10560, +13572, +38192 and +38194; and the state at the capture has the focus group's values (A-LENSMCU-4: with those
+// 0 the six are gone), +10390, +10392, +14624, +14628, +14630 and +14632
+const DIFFS = { E143: 131, E146: 131, E147: 131 }, KEY = 38532, AE_SETTING = 41082, AE_AT = 38190, COUNTER = 25380, CTX_TIMER = 3128, COUNT = 3088;
 const AF_CALLS = 0x508C9CDD, AF_WORD = 0xA33B262C, TAKEPIC = 0x503BCD51;
 // Sv in the record (takepic's copy of TAKE's context's Sv, D) and the setting the strobe decision answers it from
 // without a flash mode (docs/hle-gaps/4.3.md 4.3.13)

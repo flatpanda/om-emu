@@ -13,7 +13,10 @@
 //                  the key again takes the plane off (the GND stays set); S2 with the screen open stops at a message
 //                  that names Live GND. Control: without the opt-in the composite is refused and the published frame
 //                  stays. The same key and dial on the EVF, whose plane is scaled
-//   node emu/test/test_lvgnd.mjs [--units] [--session] [--evf]       (OM_EMU_MODEL=E146, E147 for the sessions)
+//   lvgndAfterShot (the same) Live GND after a still, whose pipe used the plane's memory: the plane is transparent and
+//                  every frame is published, on the TFT and the EVF. Control: the mutant c3d-uncleared leaves the
+//                  picture's bytes in it: other pixels on the TFT, the composite refused on the EVF
+//   node emu/test/test_lvgnd.mjs [--units] [--session] [--evf] [--shot]       (OM_EMU_MODEL=E146, E147 for the sessions)
 import { reference, PLANES } from '../refs/display.mjs';
 import { vscTables } from '../src/dev/vscregs.mjs';
 
@@ -158,9 +161,44 @@ export async function lvgndSession(device = 'tft') {
   return { checks: t.checks, bad: t.bad };
 }
 
+export async function lvgndAfterShot() {
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const t = tester(`${MODEL} Live GND after a still`), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const at = (n) => vscTables(loadImage()).chan.find(([, x]) => x === n)[0] / 4, [id, value, button] = KEYS[MODEL];
+  for (const [device, mutant] of [['tft'], ['evf'], ['tft', 'c3d-uncleared'], ['evf', 'c3d-uncleared']]) {
+    const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device, x_mutant: mutant }, env);
+    const name = `${device}${mutant ? `, the mutant ${mutant}` : ''}`;
+    try {
+      pl.open_session();
+      const s = pl.session, lab = s.lab, m = lab.sim.m.devices.vsc.ch[device === 'evf' ? 1 : 2].m;
+      const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+      const input = (type, k, action, ms) => { pl.run_input({ type, id: k, action }); if (pl.error) throw pl.error; idle(ms); };
+      const key = (k) => { input('key', k, 'down', 150); input('key', k, 'up', 1000); };
+      idle(500);
+      pl.run_input({ type: 'scene', change: { preset: 'chart', liveview: true } });
+      key('s1');
+      for (const [k, action, ms] of [['s1', 'down', 500], ['s2', 'down', 500], ['s2', 'up', 0], ['s1', 'up', 2500]]) input('key', k, action, ms);
+      pl.run_input({ type: 'token', token: `SET:${id}=${value}` });
+      key(button);
+      const seq = pl.frame_seq;
+      idle(300);
+      pl.publish_frame();
+      const base = (m[at('IMG2DMASADR')] << 4) >>> 0, stride = (m[at('IMG2DMALD')] >>> 3) * 128, plane = lab.sim.read(base, stride * 600);
+      const got = { files: s.camapp.images.length, on: (m[at('DMAEN')] & 0x10) !== 0, bytes: plane.reduce((n, x) => n + (x ? 1 : 0), 0), fresh: pl.frame_seq > seq, error: pl.frame_error?.slice(0, 160) ?? null };
+      ok(got.files === 1 && got.on && (mutant ? got.bytes > 0 && got.fresh === (device === 'tft') : got.bytes === 0 && got.fresh && !got.error), `${name}: ${JSON.stringify(got)}`);
+    } catch (e) { t.bad.push(`${MODEL} ${name}: ${e.stack.slice(0, 600)}`); }
+    finally { try { pl.close_session(); } catch { /* the session stopped */ } }
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv.slice(2), runs = [['--units', 'the plane the GPU draws', lvgndUnits], ['--session', 'Live GND in play', lvgndSession],
-    ['--evf', 'Live GND on the EVF', () => lvgndSession('evf')]];
+    ['--evf', 'Live GND on the EVF', () => lvgndSession('evf')], ['--shot', 'Live GND after a still', lvgndAfterShot]];
   let bad = 0;
   for (const [flag, what, run] of runs) {
     if (only.length && !only.includes(flag)) continue;

@@ -2442,6 +2442,16 @@ if (take("the page's start options")) {
   [...pu.bad, ...(r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `E143: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the browser player's page with its files, the wheel and its sliders (test_pagectl.mjs): the wheel's units here, and the
+// page in Chrome on a Worker that stands in for the lab, in a process of its own
+if (take("the page's files, wheel and sliders")) {
+  const { pagectlUnits } = await import('../test/test_pagectl.mjs');
+  const r = await spawnPool(process.execPath, [new URL('../test/test_pagectl.mjs', import.meta.url).pathname, '--browser'], { env: { ...process.env } });
+  const u = pagectlUnits();
+  console.log(`the page's files, wheel and sliders: units ${u.checks - u.bad.length}/${u.checks}; in Chrome ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'NOT RUN' : 'ok'}`);
+  [...u.bad, ...(r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => l.trim()))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + (r.status === 0 ? 0 : 1);
+}
 // the session as a file (test_sessionlog.mjs): its units here, and on E143 in Chrome the node player's page and the
 // browser player's, each one's Save session given to play.mjs --replay, one after the other in a process of its own
 if (take("the session as a file")) {

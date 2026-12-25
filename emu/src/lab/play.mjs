@@ -1008,7 +1008,7 @@ export function mode_start() {
 // polarity (group 0, byte 0, bit 1, X), and at bit 0 their starts under control camapp 3 wrote 535 = 1 and the AF
 // library's "focus" field 1, so S1 ran no AF and TAKE_EXPOSE's 0x400 asked EXP nothing (X). Another ported model's
 // lever keeps bit 0: what its start makes of the lever is not read.
-// The TAKE probe's sessions (--take probe; --take native's too until 4.1.29, where S-FCSRESULT answers the AF at SW_1
+// The TAKE probe's sessions (--take probe; --take native's too until 4.1.29, where S-FCSREQ ends the AF at SW_1
 // and they keep the default lever) start at API_LEVER_SW_2 instead, the lever every result of the probe was
 // measured at before its position was known to matter (docs/hle-gaps/4.1.md 4.1.10, docs/hle-gaps/4.2.md 4.2.3, docs/hle-gaps/4.2.md 4.2.5): MF under control
 // camapp 3, where TAKE_MAIN's take-ready runs with no request to TAKE_FOCUS and ends (RdyFcsRdy3, event 794), while
@@ -1837,7 +1837,7 @@ export class PlaySession extends N.NavSession {
     const cpu1Native = cpu1 === 'native' || (cpu1 === 'auto' && E143_FAMILY.includes(MODEL) && cpu2Native);
     // the TAKE probe (--take probe; src/lab/take.mjs): TAKE_FUNC and TAKE_FUNC_CP natively with S-TAKEREQ;
     // --take native (take.mjs's native route, docs/hle-gaps/4.1.md 4.1.28 to 4.1.32): the probe's tasks with
-    // S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-THRREADY, H-TAKEMOV and S-TAKEPIC's capture before TAKE_MAIN, the boot
+    // S-TAKEAE, S-FCSREQ, S-THRREADY, H-TAKEMOV and S-TAKEPIC's capture before TAKE_MAIN, the boot
     // take-over's kind 0, at the default lever. auto, the default since 2026-12-04 (4.1.32), is native on E143 under
     // control camapp 3 with S-TAKEPIC (the components, their transactions native, the take-picture reply) and CPUs 2,
     // 3 and 1 native (X: the route's TAKE_FUNC sends to FACE_FD on CPU 3, queue 0x3002 from 0x50524a63, and with

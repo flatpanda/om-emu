@@ -140,11 +140,11 @@
 //   S-TAKEAE    also EXP's side of TAKE_EXPOSE's other commands (TAKE_AE.exp_*): a request EXP's API posts to EXP_MOVIE is
 //               not posted and EXP_MOVIE's answer {u16 0, 0, 0} goes to EXP_MOVIE_POST after the step (take_ae_exp); EXP's
 //               frame-synchronous evaluation 0x5058bf17 is not run and returns 0 (take_ae_frame), and the frame loop's
-//               answer TAKE_EXPOSE then waits for on EXP_MOVIE_POST comes after the step (take_ae_wait)
-//   S-FCSREQ    the AF library's posts to FCS_MOVIE_EXEC and FCS_IP_EXEC (FCS_REQ): not posted; the reader's reply
-//               {u16 0, token, parameter} to word 0 after the step (fcs_req)
-//   S-FCSRESULT RELEASE_READY_START's armed result and end relays: S-AFRESULT's publish, then both relays natively after
-//               the step (FCS_RESULT, fcs_result)
+//               answer TAKE_EXPOSE then waits for on EXP_MOVIE_POST comes after the step (take_ae_wait); the AF result's
+//               wait for the AE with the shutter down (0x50592077) is not waited either (ae_lock_wait)
+//   S-FCSREQ    the AF library's posts to FCS_MOVIE_EXEC and FCS_IP_EXEC (FCS_REQ): not posted; after the step what the
+//               reader does with a single AF (FCS_AF): its result through the library's report entry and its end, both
+//               natively, then for every command its reply {u16 0, token, parameter} to word 0 (fcs_req)
 //   H-TAKEMOV   TAKE_MOV's init and task (TAKE_MOV_E143, mov_bring_up)
 //   S-TAKECAM   no completion call for request 8 (CAM_NO_COMPLETION; every route), and the through request's end at
 //               TAKE_FUNC's through stop (CAM_THROUGH, through_end)
@@ -369,7 +369,7 @@ const CAM_THROUGH = { from: A(0x506DEFA9), stop: A(0x506DEFAD) };
 // S-TAKEAE (the native route): TAKE_EXPOSE's queue and the commands answered in its reply form (0x500 and 0x501 native
 // since 4.1.32: their EXP side is take_ae_exp's; commands_4128 is the mutant takeae-500's, 4.1.28's form; with the
 // still states none, commands_still: 0x600 natively, 4.1.33 round 3); exp_still, the EXP_MOVIE kind the 0x601's AE posts
-const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), commands_still: new Set(), commands_4128: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: A(0x5058BF17), exp_frame_wait: A(0x50553A97), exp_still: 0x509 };
+const TAKE_AE = { queue: 0x5B, commands: new Set([0x600]), commands_still: new Set(), commands_4128: new Set([0x500, 0x501, 0x600]), exp_queue: 0x17, exp_post: 0x18, exp_frame: A(0x5058BF17), lock_wait: A(0x50592077), exp_frame_wait: A(0x50553A97), exp_still: 0x509 };
 // the still states (take_still; the header's last paragraph): StlRdy2's still request 7 (its call's return), its
 // event-0x100 bits in S-STLCAP's order; STB_SEQ's init, tid word, entry and queue (H-STBSEQ); BC's API and the
 // command S-TAKEBC answers. On E146 and E147 by the port's map (src/fw/ports.mjs places every one of them since the
@@ -811,6 +811,7 @@ export class TakeProbe {
     lab.observe(CAM_THROUGH.stop, () => this.through_end(), 'S-TAKECAM (the through stop)');
     lab.observe(TAKE_AE.exp_frame_wait, (l, r) => this.take_ae_wait(r), 'S-TAKEAE (EXP frame wait)');
     lab.hook(CAM_E143.exp.frame_wait, (h, r) => this.exp_flag_wait(h, r), 'S-TAKEAE (EXP flag wait)');
+    lab.hook(TAKE_AE.lock_wait, (h, r) => this.ae_lock_wait(h, r), 'S-TAKEAE (the AF result\'s wait for the AE)');
     lab.observe(THR_READY.wait, () => this.thr_ready(this.task() === 'TAKE_FUNC' ? 'TAKE_FUNC' : 'TAKE_FUNC_CP', THR_READY.wait),
       'S-THRREADY (the live-view mode update\'s wait)');
     lab.observe(THR_READY.wait_func, () => this.thr_ready('TAKE_FUNC', THR_READY.wait_func), 'S-THRREADY (TAKE_FUNC 25\'s wait)');
@@ -968,13 +969,67 @@ export class TakeProbe {
     h.finish(r, { d0: 0 });
   }
   // S-FCSREQ (the native route; FCS_REQ's comment): a post to FCS_MOVIE_EXEC or FCS_IP_EXEC from TAKE's tasks, w its
-  // words, not posted; its reader's reply {u16 0, token, parameter} to word 0 after the step
+  // words, not posted; after the step, in its reader's order (FCS_AF's comment): a single AF's result and end, then the
+  // reply {u16 0, token, parameter} to word 0
   fcs_req(h, r, task, q, w, via, from) {
-    const Q = FCS_REQ.queues[q];
+    const Q = FCS_REQ.queues[q], what = `${Q.reader} 0x${w[2].toString(16)}`, mutant = this.s.opts.mutant;
     if (w[0] !== Q.post) throw new TakeError(`S-FCSREQ: ${task} sends ${Q.name} 0x${w[2].toString(16)} with the reply queue ${w[0]}, not ${Q.post_name}, from ${h8(from)}: no reading of what waits there`);
-    this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> ${Q.post_name} (${Q.reader} 0x${w[2].toString(16)}'s reply, S-FCSREQ)`, run: () => { this.reply(w[0], [0, w[1], w[3]]); this.fcs_req_answers += 1; } });
-    this.record({ task, queue: q, name: Q.name, command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer: `S-FCSREQ: ${Q.reader}'s reply {0, token, parameter} to ${Q.post_name}` });
+    const answers = [{ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> ${Q.post_name} (${what}'s reply, S-FCSREQ)`, run: () => { this.reply(w[0], [0, w[1], w[3]]); this.fcs_req_answers += 1; } }];
+    const af = FCS_AF.commands.has(w[2]) && mutant !== 'no-fcsresult' && this.fcs_system() === Q.system;
+    if (af) {
+      const rec = { reader: Q.reader, command: w[2], status: null, armed: null, left: null, ended: false };
+      const items = [
+        { what: `the AF's result to the AF library's report entry ${h8(FCS_AF.report)} (${what}, S-FCSREQ)`, run: () => this.fcs_report(rec) },
+        { what: `the AF's end through ${h8(FCS_AF.end)} (${what}, S-FCSREQ)`, run: () => this.fcs_end(rec, w[3]) },
+      ];
+      if (mutant === 'fcs-reply-first') answers.push(...items); else answers.unshift(...items);
+    }
+    this.pending.push(...answers);
+    this.record({ task, queue: q, name: Q.name, command: w[2], parameter: w[3], token: w[1], sync: false, from, via, answer: `S-FCSREQ: ${af ? 'the AF\'s result and end, then ' : ''}${Q.reader}'s reply {0, token, parameter} to ${Q.post_name}` });
     h.finish(r, { d0: 0 });
+  }
+  // the AF library's system for the running command: 1 FCS_MOVIE's (contrast), 0 FCS_IP's (phase detection), whose
+  // result callback 0x50988ab0 has set before the posts (0x508c306d); of a command posted to both that one reports (D)
+  fcs_system() { return this.lab.sim.read(FCS_AF.system_word, 1)[0]; }
+  // TAKE_FOCUS's armed result and end relays (TAKE_MAIN's tokens 2 and 3), for the record
+  fcs_armed() {
+    const sim = this.lab.sim, ctx = sim.u32(FCS_RESULT.ctx) >>> 0;
+    return { result: sim.u32(ctx + FCS_RESULT.result_at) >>> 0, end: sim.u32(ctx + FCS_RESULT.end_at) >>> 0 };
+  }
+  // a call of the AF library as FCS_MOVIE's task makes it, on the lab task. The result callback may wait up to 30 ms on
+  // TAKE_FOCUS's flag (0x509adeb3, bit 2: with the shutter down and release priority, whether the release goes ahead),
+  // while the other tasks run: at an idle point with a task in a timed wait, lab time runs to the next event
+  fcs_call(fn, regs) {
+    const lab = this.lab, lt = lab.lt, idlePrev = lt.on_idle, deadline = lab.lab_time() + FCS_AF.wait_ms * 1e6;
+    lt.on_idle = (x) => {
+      const p = idlePrev ? idlePrev(x) : false;
+      if (p !== false || !lab.nk.timed_waiters().length) return p;
+      if (lab.lab_time() >= deadline) throw new TakeError(`S-FCSREQ: ${h8(fn)} had not returned after ${FCS_AF.wait_ms} ms of lab time; tasks ${JSON.stringify([...lab.task_states()])}`);
+      lab.run_to_event(deadline);
+      return 'again';
+    };
+    try { return lab.call(fn, regs, null, null, LIMIT); } finally { lt.on_idle = idlePrev; }
+  }
+  // the result: the record {u16 status, u8 3 (told at once), u16 0, u32 0, the library's area} to the report entry
+  fcs_report(rec) {
+    const lab = this.lab, area = lab.call(FCS_AF.area, null, null, null, LIMIT).a0 >>> 0;
+    rec.status = rec.command === FCS_AF.preset || this.camapp.focus_ok() ? 0 : FCS_AF.not_in_focus;
+    rec.t_ns = lab.lab_time();
+    rec.armed = this.fcs_armed();
+    this.fcs_results.push(rec);
+    this.camapp.af_native(rec.status === 0);
+    this.fcs_call(FCS_AF.report, { a0: lab.alloc(pack('<HBBHHII', rec.status, this.s.opts.mutant === 'fcs-untold' ? 0 : FCS_AF.told, 0, 0, 0, 0, area), 4) });
+    this.log.push(['fcsresult', `${rec.reader} 0x${rec.command.toString(16)}'s result ${rec.status} to ${h8(FCS_AF.report)}`]);
+  }
+  // the end: the context's end callback, unless the library's abort flag stands (0x5090c1d9..0x5090c245)
+  fcs_end(rec, ctx) {
+    const lab = this.lab;
+    if ((lab.call(FCS_AF.aborted, null, null, null, LIMIT).d0 & 0xFFFF) !== 1) {
+      this.fcs_call(FCS_AF.end, { a0: lab.sim.u32(ctx + FCS_AF.end_at) >>> 0 });
+      rec.ended = true;
+    }
+    rec.left = this.fcs_armed();
+    this.log.push(['fcsresult', `${rec.reader} 0x${rec.command.toString(16)}'s end${rec.ended ? '' : ': aborted, not given'}; relays left ${h8(rec.left.result)} ${h8(rec.left.end)}`]);
   }
   // S-TAKEAE (EXP's frame-synchronous evaluation, TAKE_AE.exp_frame): from TAKE_EXPOSE's task on the native route not
   // run; it returns 0, and EXP's API posts the request to EXP_MOVIE instead (0x50553805..0x5055380e), which take_ae_exp
@@ -1012,6 +1067,16 @@ export class TakeProbe {
     }
     this.ae_frames += 1;
     this.record({ task, queue: null, name: 'EXP frame-loop wait', command: w.bits, parameter: w.flag, token: null, sync: true, from: w.from, via: `EXP ${h8(CAM_E143.exp.frame_wait)}`, answer: 'S-TAKEAE: not waited' });
+    h.finish(r, { d0: 0 });
+  }
+  // the AF result callback's wait for the AE (0x50592077, its one call 0x509adf36: with S2 down before the AF ended):
+  // up to 1 s on (0x60042fa4) bit 1, which the callback 0x5059799a of EXP's request 0x50d sets with the AE's result (D;
+  // a timeout logs 0x0e001f05 and returns 1). The lab does not run EXP's per-frame AE. S-TAKEAE: not waited, 0, as the
+  // settled AE its other answers stand for (I)
+  ae_lock_wait(h, r) {
+    if (!this.native_route || this.s.opts.mutant === 'no-takeae') return this.lab.passthrough(r);
+    this.ae_frames += 1;
+    this.log.push(['takeae', 'the AF result callback\'s wait for the AE: not waited, 0']);
     h.finish(r, { d0: 0 });
   }
   // S-THRREADY (the native route; THR_READY's comment): TAKE_FUNC_CP (command 85) or TAKE_FUNC (command 25's through
@@ -2030,9 +2095,8 @@ export class TakeProbe {
       const m = (r.sp >>> 0) + 4, w = [0, 1, 2, 3].map((k) => l.sim.u32(m + 4 * k) >>> 0);
       this.requests.push({ dir: 'in', task: F.name, command: w[2], reply: w[0], token: w[1], parameter: w[3] });
       this.log.push(['command', `${F.name} takes command 0x${w[2].toString(16)} (reply queue ${w[0]}, token ${h8(w[1])}, parameter ${h8(w[3])})`]);
-      if (w[2] === FCS_RESULT.command && this.native_route && this.s.opts.mutant !== 'no-fcsresult') this.pending.push({ what: 'S-FCSRESULT: the AF\'s result and end for RELEASE_READY_START', run: () => this.fcs_result() });
     }, 'H-TAKEFOCUS (command)');
-    this.fcs_results = [];
+    this.fcs_results = [];             // S-FCSREQ's single AFs {reader, command, status, armed, left, ended, t_ns}
   }
   // H-TAKEFOCUS (from bring_up, after H-TAKEMAIN): the two inits natively, then act_tsk; TAKE_FOCUS waits on its queue
   focus_bring_up() {
@@ -2064,25 +2128,6 @@ export class TakeProbe {
     if (logs.length) throw new TakeError(`H-TAKEFOCUS: the AF library's init ${h8(init)} logged ${logs.join(', ')}`);
     this.af_init_ran = h8(init);
     this.log.push(['init', `the AF library's init ${h8(init)} (the call at ${h8(FOCUS_E143.af_init)}) on CPU 0`]);
-  }
-  // S-FCSRESULT (the native route; FCS_RESULT's comment): after the step in which TAKE_FOCUS took RELEASE_READY_START,
-  // where it left its result and end relays armed (the context's +108 / +116), the AF result's publish (S-AFRESULT's)
-  // and then both relays natively, result first, as the AF library's completion calls the two callbacks
-  fcs_result() {
-    const lab = this.lab, ctx = lab.sim.u32(FCS_RESULT.ctx) >>> 0;
-    const armed = { result: lab.sim.u32(ctx + FCS_RESULT.result_at) >>> 0, end: lab.sim.u32(ctx + FCS_RESULT.end_at) >>> 0 };
-    const rec = { t_ns: lab.lab_time(), result: armed.result, end: armed.end, published: false };
-    this.fcs_results.push(rec);
-    if (!armed.result && !armed.end) { this.log.push(['fcsresult', 'RELEASE_READY_START left no relay armed: nothing to answer']); return; }
-    const n0 = this.camapp.afresult_events;
-    this.camapp.af_result();
-    rec.published = this.camapp.afresult_events > n0;
-    for (const [k, at] of [['result', FCS_RESULT.result_relay], ['end', FCS_RESULT.end_relay]]) {
-      if (!armed[k]) continue;
-      lab.call(at, null, null, null, LIMIT);                              // (call-form: `call ...,[],4` / `[a2],8`)
-      this.log.push(['fcsresult', `TAKE_FOCUS's ${k} relay ${h8(at)} (TAKE_MAIN's ${h8(disasm(armed[k]))})`]);
-      this.s.settle(`S-FCSRESULT ${k}`);
-    }
   }
   // the kernel's synchronous send (0x5002e39d; TAKE_FOCUS's request API 0x506eab1f sends through it at 0x506ea9cc, with
   // the ready byte 1 every command but 0x601) from a probe task to TAKE_FOCUS's queue: natively, recorded once (its own
@@ -2276,12 +2321,29 @@ const FOCUS_E143 = {
   ready: A(0xA33D955C),          // the ready byte (0x506ea9d7 clears it, 0x509a0e37 sets it, 0x509a0eb5)
   ksync_post: A(0x5002E411),     // the kernel's synchronous send's own OlyQeWr return (its post of the message)
 };
-// S-FCSREQ: the AF library's two request queues, by id: their reader, the reply queue the poster names
+// S-FCSREQ: the AF library's two request queues, by id: their reader, the library's system that reader is, the reply
+// queue the poster names
 const FCS_REQ = {
   queues: {
-    0x1C: { name: 'FCS_MOVIE_EXEC', reader: 'FCS_MOVIE', post: 0x1D, post_name: 'FCS_MOVIE_POST' },
-    0xA3: { name: 'FCS_IP_EXEC', reader: 'FCS_IP', post: 0xA4, post_name: 'FCS_IP_POST' },
+    0x1C: { name: 'FCS_MOVIE_EXEC', reader: 'FCS_MOVIE', system: 1, post: 0x1D, post_name: 'FCS_MOVIE_POST' },
+    0xA3: { name: 'FCS_IP_EXEC', reader: 'FCS_IP', system: 0, post: 0xA4, post_name: 'FCS_IP_POST' },
   },
+};
+// S-FCSREQ's single AFs (docs/hle-gaps/4.4.md 4.4.19; D unless tagged): the commands RELEASE_READY_START starts by the
+// focus mode (0x509a5b24..0x509a5f5a, 0x509a6130): 0x1100 S-AF, 0x1200 C-AF, 0x1b00 the starry sky AF, 0x1800 the preset
+// focus. FCS_MOVIE runs the whole AF in its handler (0x5090bb80 for the first two, 0x5090c003, 0x5090be2c), then calls
+// the library's report entry 0x50988b36 with a 16-byte record {u16 status, u8 how it is told, u16, u32, the area}, then
+// its end 0x509889e1 with the request's end callback (the context's +12, 0x5090c4c5), and only then sends its reply
+// (0x5090b3d7), for which the library's stop waits (0x508c314d). FCS_IP reports by the same entry and end (0x5091783f,
+// 0x5091760d). The status is 0 in focus, 9984 not (0x508f6d86, 0x508f6f33, 0x509177c9), and 0 always for the preset
+// (0x5090be81); told 3 fills the block 0xa33d8bf0 and calls the request's result callback with it at once, 0 tells
+// nobody (0x50989640..0x5098977c). The words +4 and +8 are 0 as in FCS_MOVIE's own hand-made records
+// (0x5090bbe7..0x5090bbff); the entry reads +0, +2 and +12 alone (0x50988ce1).
+// What the stand-in gives is the status alone, by S-SCENE's live view (I), and its time, S1's step (I): the scan, the
+// drive and the task's own set-up are not done
+const FCS_AF = {
+  commands: new Set([0x1100, 0x1200, 0x1800, 0x1B00]), preset: 0x1800, not_in_focus: 9984, told: 3, end_at: 12, wait_ms: 1000,
+  report: A(0x50988B36), end: A(0x509889E1), area: A(0x508C5133), system: A(0x508C2B5B), system_load: 0x1F, aborted: A(0x508C01A4),
 };
 // S-THRREADY (4.1.31): TAKE_FUNC_CP's command 85 (a live-view mode update, from TAKE_FUNC 29) waits on its flag
 // (0x600431a0) for bit 0x400000 (0x5039c812..0x5039c828, where the request's +1 and +4 are 1); the bit's one setter
@@ -2356,9 +2418,9 @@ const THR_SRC = {
     d00: { ev: 0xD00, mask: 3, block: 56, at: 74, code: [0xf8, 0x24, 0x2c, 0xfa, 0x01, null, null], imm: 5 },
   },
 };
-// S-FCSRESULT: TAKE_FOCUS's context pointer, its result and end relays and the words they call (TAKE_MAIN's tokens 2
-// and 3), and RELEASE_READY_START's command
-const FCS_RESULT = { command: 0x300, ctx: A(0xA33D9560), result_at: 108, end_at: 116, result_relay: A(0x509AD948), end_relay: A(0x509AF010) };
+// TAKE_FOCUS's context pointer, its result and end relays and the words they call (TAKE_MAIN's tokens 2 and 3), which
+// the native callbacks take (0x509aded9, 0x509af118): fcs_armed's record
+const FCS_RESULT = { ctx: A(0xA33D9560), result_at: 108, end_at: 116, result_relay: A(0x509AD948), end_relay: A(0x509AF010) };
 // the replies that go natively to whatever queue the request named: TAKE_FOCUS's, and TAKE_MAIN's to the take
 // request's requester (0x50399c4f: {u16 status, token, parameter} through TAKE's send helper, whose call returns to
 // 0x50399ca6; RdyFcsRdy1's token 5 sends it, 0x503c2c47)
@@ -2466,15 +2528,21 @@ export const QID = {
   TAKE_MAIN_CP: 0xB8, TAKE_PROXY_EXEC: 0xC5, TAKE_PROXY_POST: 0xC6, EXP_MOVIE: 0x17, EXP_MOVIE_POST: 0x18, FCS_MOVIE_EXEC: 0x1C, FCS_MOVIE_POST: 0x1D,
   FCS_IP_EXEC: 0xA3, FCS_IP_POST: 0xA4, API_EVENT: 0x06, LENS_EXEC: 0x2E, REC_EXEC_MAIN: 0x47,
 };
-// S-FCSRESULT's context offsets by the relays' own code (D): the result relay opens `mov (CTX),a0; mov (R,a0),a0`
+// FCS_RESULT's context offsets by the relays' own code (D): the result relay opens `mov (CTX),a0; mov (R,a0),a0`
 // (fc a0 CTX; f8 20 R), the end relay `mov (CTX),d0; mov E,a0` (fc a4 CTX; 90 E): E143 108 and 116 (0x509ad948,
 // 0x509af010), E146 96 and 104 (0x509c6a08, 0x509c7de7), E147's at its relays; CTX is FCS_RESULT.ctx on each
 function relay_offsets(image) {
   const at = (a, n) => image.subarray(a - 0x50000000, a - 0x50000000 + n), u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
   const r = at(FCS_RESULT.result_relay, 9), e = at(FCS_RESULT.end_relay, 8);
-  if (r[0] !== 0xFC || r[1] !== 0xA0 || u32(r, 2) !== FCS_RESULT.ctx || r[6] !== 0xF8 || r[7] !== 0x20) throw new TakeError(`S-FCSRESULT: the result relay ${h8(FCS_RESULT.result_relay)} does not open with mov (${h8(FCS_RESULT.ctx)}),a0; mov (R,a0),a0`);
-  if (e[0] !== 0xFC || e[1] !== 0xA4 || u32(e, 2) !== FCS_RESULT.ctx || e[6] !== 0x90) throw new TakeError(`S-FCSRESULT: the end relay ${h8(FCS_RESULT.end_relay)} does not open with mov (${h8(FCS_RESULT.ctx)}),d0; mov E,a0`);
+  if (r[0] !== 0xFC || r[1] !== 0xA0 || u32(r, 2) !== FCS_RESULT.ctx || r[6] !== 0xF8 || r[7] !== 0x20) throw new TakeError(`S-FCSREQ: the result relay ${h8(FCS_RESULT.result_relay)} does not open with mov (${h8(FCS_RESULT.ctx)}),a0; mov (R,a0),a0`);
+  if (e[0] !== 0xFC || e[1] !== 0xA4 || u32(e, 2) !== FCS_RESULT.ctx || e[6] !== 0x90) throw new TakeError(`S-FCSREQ: the end relay ${h8(FCS_RESULT.end_relay)} does not open with mov (${h8(FCS_RESULT.ctx)}),d0; mov E,a0`);
   return { result_at: r[8], end_at: e[7] };
+}
+// S-FCSREQ: the word of the AF library's system, by its getter's own code (FCS_AF.system: `movhu (W),d0; extb d0`, D)
+function system_word(image) {
+  const o = FCS_AF.system + FCS_AF.system_load - 0x50000000, b = image.subarray(o, o + 7);
+  if (b[0] !== 0xFC || b[1] !== 0xAC || b[6] !== 0x10) throw new TakeError(`S-FCSREQ: ${h8(FCS_AF.system + FCS_AF.system_load)} is not the AF library's movhu (W),d0; extb d0`);
+  return (b[2] | b[3] << 8 | b[4] << 16 | b[5] << 24) >>> 0;
 }
 let bound = false;
 function ca53_queue(lab) {
@@ -2485,11 +2553,12 @@ function ca53_queue(lab) {
 }
 function bind_queues(lab) {
   if (bound) return;
+  FCS_AF.system_word = system_word(lab.image);
   const image = lab.image, read = queueIds(image, TAKE_E143.names, Object.keys(QID)), off = relay_offsets(image), ca53 = ca53_queue(lab);
   if (ON_LAB_MODEL) {
     const bad = Object.keys(QID).filter((n) => read[n] !== QID[n]);
     if (bad.length) throw new TakeError(`the queue run at ${h8(TAKE_E143.names)} gives ${bad.map((n) => `${n} 0x${read[n].toString(16)}`).join(', ')}, not take.mjs's E143 ids`);
-    if (off.result_at !== FCS_RESULT.result_at || off.end_at !== FCS_RESULT.end_at) throw new TakeError(`S-FCSRESULT: the relays read +${off.result_at} / +${off.end_at}, not FCS_RESULT's`);
+    if (off.result_at !== FCS_RESULT.result_at || off.end_at !== FCS_RESULT.end_at) throw new TakeError(`S-FCSREQ: the relays read +${off.result_at} / +${off.end_at}, not FCS_RESULT's`);
     if (ca53 !== CA53_PWR.queue) throw new TakeError(`CA53_POWER_MNG_REQ: TAKE_POWER_MANAGER's post loads 0x${ca53.toString(16)}, not 0x${CA53_PWR.queue.toString(16)}`);
     bound = true;
     return;

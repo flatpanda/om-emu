@@ -2086,18 +2086,19 @@ if (take("USB select screen (E143)")) {
   }
 }
 // the accelerometer: its sample without firmware, then checks/check_level.mjs on E146 and E147 and its PER_ROTATE
-// groups R1 and R2 (PER_ROTATE by default, with their mutant on E143) on E143, E146 and E147, each in a process of
-// its own
+// groups R1 and R2 (PER_ROTATE by default, with their mutant on E143) on E143, E146 and E147, and the tilt in the
+// status on E143 (test_tiltstatus.mjs), each in a process of its own
 // (E143's default runs are checks/runs.json's; the model is fixed when the lab is imported)
 if (take("accelerometer")) {
   const { accUnits } = await import('../test/test_acc.mjs');
+  const statusRun = spawnPool(process.execPath, [new URL('../test/test_tiltstatus.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E143' } });
   const runsRun = Promise.all([['E146', []], ['E143', ['--only', 'R1,R2']], ['E143', ['--only', 'R1,R2', '--mutants']], ['E146', ['--only', 'R1,R2']],
     ['E147', []], ['E147', ['--only', 'R1,R2']]].map(async ([m, args]) => {
     const r = await spawnPool(process.execPath, [new URL('../checks/check_level.mjs', import.meta.url).pathname, ...args], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [`${m}${args.length ? ' ' + args.join(' ') : ''}`, r];
   }));
   const au = accUnits();
-  const runs = await runsRun;
+  const runs = [...await runsRun, ['the tilt in the status', await statusRun]];
   console.log(`accelerometer: sample units ${au.checks - au.bad.length}/${au.checks}; check_level ${runs.map(([n, r]) => `${n} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...au.bad, ...runs.flatMap(([n, r]) => (r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${n}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += au.bad.length + runs.filter(([, r]) => r.status !== 0).length;

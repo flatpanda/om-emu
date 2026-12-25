@@ -5779,6 +5779,7 @@ export class PlaySession extends N.NavSession {
       eye: lab.sim.read(EYE_WORD, 1)[0], xcpu: lab.xcpu_log ? lab.xcpu_log.length : 0, xcpu_waiting: lab.xcpu_waiting ?? 0,
       ...(this.camapp !== null ? { camapp: this.camapp.status() } : {}),
       ...(this.lens_mount !== null ? { lens_mount: this.lens_mount } : {}),
+      ...(this.acc?.tilt.some((deg) => deg !== 0) ? { tilt: this.acc.tilt.slice() } : {}),       // [roll, pitch], while the camera is not level
       ...(this.scene !== null ? { scene: { ...SC.sceneReport(this.scene), liveview: this.scene.liveview, captures: this.scene.captures.slice(-5), clips: this.scene.clips.slice(-5) } } : {}) };
   }
   // The page's A15 line: the text while the shown frame rests on A15, else the guard's verdict.

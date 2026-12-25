@@ -1225,6 +1225,7 @@ export function createPlayerUI(host) {
     const rot = SESSION.rotate === 'on';
     $('tilt-roll').min = rot ? -180 : -45; $('tilt-roll').max = rot ? 180 : 45;
     $('tilt-pitch').min = rot ? -90 : -45; $('tilt-pitch').max = rot ? 90 : 45;
+    showTilt(s);
     showPortRows(s);
     showCardButtons(s);
     // a new picture on the card (S-RECFILE): read it again while the panel is open
@@ -1568,10 +1569,25 @@ export function createPlayerUI(host) {
   onPress('card-remove', () => cardInput('remove'));
   onPress('card-insert', () => cardInput('insert'));
   $('card-read').onclick = () => cardRefresh();
-  for (const id of ['tilt-roll', 'tilt-pitch']) {
-    $(id).addEventListener('input', () => { $(id + '-v').textContent = $(id).value + '°'; });
-    $(id).addEventListener('change', () => send({ type: 'tilt', roll: Number($('tilt-roll').value), pitch: Number($('tilt-pitch').value) }));
+  // The tilt sliders show the camera's tilt, which the status gives while it is not level (a new session starts level),
+  // but not under the pointer, nor before the answer to a tilt sent: a status from before it would pull them back
+  const TILTS = ['tilt-roll', 'tilt-pitch'];
+  let tilt = [0, 0], tiltsSent = 0;
+  function showTilt(s) {
+    if (tiltsSent || TILTS.some((id) => $(id) === dragged)) return;
+    tilt = s.tilt ?? [0, 0];
+    TILTS.forEach((id, i) => { $(id).value = String(tilt[i]); $(id + '-v').textContent = tilt[i] + '°'; });
   }
+  TILTS.forEach((id, i) => {
+    $(id).addEventListener('input', () => { $(id + '-v').textContent = $(id).value + '°'; });
+    $(id).addEventListener('change', async () => {
+      tilt = tilt.with(i, Number($(id).value));
+      tiltsSent += 1;
+      const res = await sendWait({ type: 'tilt', roll: tilt[0], pitch: tilt[1] });
+      tiltsSent -= 1;
+      if (!res || res.error) showTilt(STATUS);             // not taken: back to the camera's
+    });
+  });
   $('cardpanel').addEventListener('toggle', () => { if ($('cardpanel').open) { loadSession(); cardRefresh(); portsRefresh(); } });
 
   function logEvent(t) { const el = $('eventlog'); el.textContent = (t + '\n' + el.textContent).slice(0, 40000); }

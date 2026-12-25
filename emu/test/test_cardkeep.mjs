@@ -450,7 +450,18 @@ export async function cardkeepHost() {
     });
     fs.writeFileSync(local, 'x');
     const put = await NoOut.open('switch-put', ['--card-put', `X.BIN=${local}`], { env, cardFromEnv: true });
-    await withPlay(put, async (p) => { const [status, text] = await ask(p); ok(status === 409 && /--card-put cannot switch/.test(text), `a switch with --card-put: ${status} ${text.slice(0, 200)}`); });
+    await withPlay(put, async (p) => { const [status, text] = await ask(p); ok(status === 409 && /--card-put cannot switch/.test(text), `a switch with --card-put: ${status} ${text.slice(0, 200)}`);
+      // a lens change restarts the server with the same options: the file stays as the card has it (the camera may have
+      // written to it; here the local one is changed, which only a second put would show), and a switch is still refused
+      if ((await p.get('/api/lens')).mount === false) return;
+      const has = async () => Buffer.from((await p.req('GET', '/api/card/file?path=X.BIN'))[2]).toString(), before = await has(), n0 = p.lines.length;
+      fs.writeFileSync(local, 'again');
+      const lens = JSON.parse(Buffer.from((await p.req('POST', '/api/lens', { lens: 'olympus-12-50-3.5-6.3' }))[2]).toString()), end = Date.now() + 90000;
+      while (Date.now() < end && !p.lines.slice(n0).some((l) => l === 'Ctrl+C to quit')) await sleep(100);
+      await p.wait_phase((s) => s.phase === 'running', 120);
+      const after = await has(), [again] = await ask(p);
+      ok(lens.switching === true && before === 'x' && after === 'x' && p.lines.slice(n0).some((l) => /^play: --card-put: not again/.test(l)) && again === 409, `--card-put after a lens change: ${before}, then ${after}; a switch ${again}`);
+    });
     for (const l of [...sw.lines, ...put.lines]) { const m = /^play: stopped; session log (.*)\/session\.json$/.exec(l); if (m) fs.rmSync(m[1], { recursive: true, force: true }); }
     // 3. after a clean stop, and with no lock left
     ok(!fs.existsSync(`${file}.lock`), 'a clean stop leaves no lock');

@@ -87,7 +87,8 @@ try {
     pl.tick = () => { tick(); memSample(); };
   }
   try { pl.run(); } finally { nvram?.flush(); }
-  post({ type: 'done', rc: 0 });
+  // card_put: --card-put's files are in the kept card's file, so a restart does not put them again (host/playcli.mjs)
+  post({ type: 'done', rc: 0, card_put: !!cardFiles && kept.saved && kept.file === cardFile });
 } catch (e) {
   // a failure nothing catches (a bug, an Unported path, a malformed --replay file) ends the loop; the host prints it
   // and exits 1

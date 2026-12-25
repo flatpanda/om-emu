@@ -291,8 +291,12 @@ export async function main(argv) {
   // --card-put: the local files read here, and put on a copy of the kept card in memory, so a refusal (no
   // kept card, a blank or missing card, a name the volume does not take, a full card) stops the start; the lab worker
   // puts the same files on the card it opens
+  // (after a restart on the same model they are on the card since the first start, and what the camera wrote to them since stays:
+  // restart below; they are read and put again only where that start did not save the card)
   let cardFiles = null;
-  if (a.card_put.length) {
+  const cardPutDone = !!cd.file && process.env.OM_EMU_CARD_PUT_DONE === cd.file;
+  delete process.env.OM_EMU_CARD_PUT_DONE;             // before the lab worker copies process.env
+  if (a.card_put.length && !cardPutDone) {
     const file = cd.file;
     if (!file) {
       report(`${PROG}: --card-put needs the card kept in a file, OM_EMU_CARD=FILE or --card FILE (a card the firmware formatted: node emu/bin/card.mjs new FILE)`);
@@ -339,6 +343,7 @@ export async function main(argv) {
   if (a.time === 'lab') say('play: time: lab (the lab clock moves only by the lab\'s doorbells; machine-owned time, src/dev/sched.mjs, is the default)');
   else if (a.insn_ns !== null) say(`play: time: machine at ${a.insn_ns} ns per instruction of every core (--insn-ns; A-INSNTIME, A-CORETIME; src/dev/sched.mjs)`);
   if (cardFiles) say(`play: --card-put: ${cardFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')} onto ${cd.file} before the first session`);
+  if (cardPutDone) say(`play: --card-put: not again: the files were put on ${cd.file} at the first start`);
   const rom = overlay?.rom ?? loadImage();
   let switchTo = null, trying = null, lensTo = null, startTo = null;
   const pending = () => switchTo ?? trying ?? (lensTo !== null ? lensText(lensTo) : startTo !== null ? 'with other start options' : null);
@@ -352,7 +357,7 @@ export async function main(argv) {
     if (over['--patch']) return `a session with a patch cannot switch (it is for ${MODEL}'s blocks): take the patch out in the start options first`;
     if (patches) return `a session with ${a.main !== null ? '--main' : '--patch'} cannot switch (its patches are for ${MODEL}'s blocks): start ${PROG} --model ${code}`;
     if (a.out !== null || a.replay !== null) return `a session with ${a.out !== null ? '--out' : '--replay'} cannot switch: start ${PROG} --model ${code}`;
-    if (cardFiles) return `a session with --card-put cannot switch (its files are for ${MODEL}'s card): start ${PROG} --model ${code}`;
+    if (a.card_put.length) return `a session with --card-put cannot switch (its files are for ${MODEL}'s card): start ${PROG} --model ${code}`;
     if (nv.custom) return `a session whose state is kept in ${nv.file} (${nv.source}) cannot switch (the file is ${MODEL}'s): start ${PROG} --model ${code}`;
     if (!blocksPresent(MODELS[code])) return `no firmware for ${code} (${MODELS[code].name}): run node emu/bin/fetch-fw.mjs --model ${code}`;
     trying = code;
@@ -494,7 +499,8 @@ export async function main(argv) {
   if ((switchTo || lensTo !== null || startTo !== null) && !bug) {
     const code = switchTo ?? MODEL, to = switchTo ? overFor(over, MODELS[code]) : startTo ?? { ...over, ...(lensTo !== null ? { '--lens': lensTo || 'none' } : {}) };
     await restart(srv, ownArgv, code, { ...to, '--port': String(holder.port), '--no-browser': true }, token,
-      switchTo ? `switching to ${code} (${MODELS[code].name})` : `restarting ${code} (${MODELS[code].name}) ${lensTo !== null ? lensText(lensTo) : 'with other start options'}`);
+      switchTo ? `switching to ${code} (${MODELS[code].name})` : `restarting ${code} (${MODELS[code].name}) ${lensTo !== null ? lensText(lensTo) : 'with other start options'}`,
+      cardPutDone || ended.card_put ? cd.file : null);
   }
   return process.exitCode;
 }
@@ -573,12 +579,13 @@ const lensText = (key) => (key ? `with the ${lensOf(key).name}` : 'with no lens 
 // The switch: once the server is closed and stdout flushed, this process becomes the same tool on the chosen model, with
 // the user's own command line (argv) and what the page's changes put over it (over: startopts.mjs startArgv and
 // startEnv; the last --model wins), on the same port. what: the line that says so.
-async function restart(srv, argv, code, over, token, what) {
+// cardPut: the kept card's file, which has --card-put's files already (OM_EMU_CARD_PUT_DONE), or null.
+async function restart(srv, argv, code, over, token, what, cardPut = null) {
   const closed = new Promise((resolve) => srv.once('close', resolve));     // finish() closed the listener just now
   srv.closeAllConnections();
   await closed;
   say(`play: ${what}`);
   await new Promise((resolve) => process.stdout.write('', resolve));
   process.execve(process.execPath, [process.execPath, ...process.execArgv, process.argv[1], ...startArgv(argv, over), '--model', code],
-    { ...process.env, ...startEnv(over), OM_EMU_PLAY_TOKEN: token, OM_EMU_PLAY_OVER: JSON.stringify({ argv, over }) });
+    { ...process.env, ...startEnv(over), OM_EMU_PLAY_TOKEN: token, OM_EMU_PLAY_OVER: JSON.stringify({ argv, over }), ...(cardPut ? { OM_EMU_CARD_PUT_DONE: cardPut } : {}) });
 }

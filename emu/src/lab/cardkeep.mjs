@@ -21,10 +21,10 @@ export const REST = 20, RETRY_MS = 10000;
 // not at all: undefined once done, or a promise (parts true: put takes the image in parts, sdcard.mjs cardParts, and is
 // done when it returns); note(text): a line for the user; now(): ms.
 export function keptCard({ card, place, note = () => {}, now = () => performance.now() }) {
-  let seen = -1, since = 0, last = 0, still = 0, next = 0, writing = null, queued = null, torn = false, asked = false, told = null;
+  let seen = -1, since = 0, last = 0, still = 0, next = 0, writing = null, queued = null, saved = false, torn = false, asked = false, told = null;
   const tell = (text) => { if (text !== told) note(told = text); };
   const ended = (t0, error) => {
-    if (error === null) { told = null; next = now() + REST * (now() - t0); return; }
+    if (error === null) { told = null; saved = true; next = now() + REST * (now() - t0); return; }
     card.dirty = true;                               // tried again: at a later tick, or at the session's end
     next = now() + RETRY_MS;
     tell(`the card was not kept in ${place.file}: ${error?.message ?? error}`);
@@ -51,6 +51,7 @@ export function keptCard({ card, place, note = () => {}, now = () => performance
     kept: true,                                      // Storage.close and insert ask for it
     get file() { return place.file; },
     get torn() { return torn; },                     // the last session ended in the middle of a write
+    get saved() { return saved; },                   // a save of this run is in place
     open() { seen = -1; return card; },
     // the session's end (Storage.close), the card at rest
     save,

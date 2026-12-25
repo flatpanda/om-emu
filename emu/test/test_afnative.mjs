@@ -68,7 +68,10 @@ export async function afNativeSession() {
       const o = press(...want), fails = Object.keys(o.got).filter((k) => !o.got[k]);
       ok(!fails.length, `${name}: ${fails.join(', ')}: ${o.text}`);
       if (m === SUBJECT_M) {
-        const mm = lab.call(DISTANCE, null, null, null, 20000).d0 >>> 0, lens = p.lens.mcu.focus_m() * 1000;
+        // (the driver has it from the lens's next state frame: on E147 up to 20 ms after the step, X)
+        const read = () => lab.call(DISTANCE, null, null, null, 20000).d0 >>> 0, lens = p.lens.mcu.focus_m() * 1000;
+        let mm = read();
+        for (let k = 0; k < 10 && Math.abs(mm - lens) > 2.5; k++) { step('wait:10'); mm = read(); }
         ok(Math.abs(mm - lens) <= 2.5 && Math.abs(lens - SUBJECT_M * 1000) < 30, `${name}: the lens driver's distance ${mm} mm, the lens at ${lens.toFixed(1)} mm`);
       }
       step('s1:up'); step('wait:500');

@@ -4049,11 +4049,11 @@ if (take("the NAND controller")) {
 }
 // PER_SIO's served IIC transfers and the TG-5's charger, without firmware (the TG-5s' sessions are bin/modelcheck.mjs's)
 if (take("PER_SIO IIC and the TG-5's charger")) {
-  const { sioUnits } = await import('../test/test_sio.mjs');
-  const su = sioUnits();
-  console.log(`PER_SIO IIC and the TG-5's charger: units ${su.checks - su.bad.length}/${su.checks}`);
-  su.bad.forEach((x) => console.log('  ', x));
-  bad += su.bad.length;
+  const { busUnits, sioUnits } = await import('../test/test_sio.mjs');
+  const su = sioUnits(), two = busUnits();
+  console.log(`PER_SIO IIC and the TG-5's charger: units ${su.checks - su.bad.length}/${su.checks}; two devices on a controller ${two.checks - two.bad.length}/${two.checks}`);
+  [...su.bad, ...two.bad].forEach((x) => console.log('  ', x));
+  bad += su.bad.length + two.bad.length;
 }
 // PER_SIO's channel map set at the play bring-up (H-SIOMAP, test_siomap.mjs)
 if (take("PER_SIO's channel map at the bring-up")) {

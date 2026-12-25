@@ -80,7 +80,7 @@ export function rebootRequest(image) {
 }
 
 class UsbPart {
-  constructor() { this.label = 'S-USBI2C'; this.writes = []; }
+  constructor() { this.label = 'S-USBI2C'; this.address = USB_I2C.addr; this.writes = []; }
   write(addr, data) {
     if (addr !== USB_I2C.addr) throw new UsbDevError(`S-USBI2C: a write to the address 0x${addr.toString(16)} on PER_SIO's channel ${USB_I2C.channel}`);
     this.writes.push(bytesHex(data));

@@ -19,6 +19,9 @@
 //   interrupts deliver it (the transfer's end, then the receive's, D): the index's restart list cleared, the
 //   transfer's completion dispatched with status 0 (fact 'sio.dispatch', d0 the index, d1 the status, a0 the transfer
 //   table), then the received bytes written and the receive's completion dispatched so.
+// Several channels can be one controller (E143's map gives index 5 for the channels 5..10, X): one IIC bus, on which a
+// segment goes to the device with its address (H-IOEXPTASK's chip at 0x45 on channel 10 and the USB start's part at 0x6a
+// on channel 9). A raw device shares its controller with none.
 // A device that is raw (the body IS controller's on channel 15, S-ISMCU, src/lab/ismcu.mjs; docs/hle-gaps/4.7.md 4.7.61)
 // takes plain full-duplex transfers instead, as PER_SIO's channel API starts them for a channel with no IIC layer
 // (E143 0x5005f619, D): the receive start with the count in d1 and a1 0 (0x5005f6f5), then the transfer start with the
@@ -123,14 +126,26 @@ export class SioBus {
   // its channel's index from the map
   attach(channel, device) {
     if (this.devices.has(channel)) throw new SioError(`S-SIOIIC: two devices on channel ${channel}`);
+    const index = this.sim().read(this.sim().u32(this.f.channels) + 2 * channel, 1)[0];
+    for (const ch of this.channels(index)) {
+      const other = this.devices.get(ch);
+      if (other.rawLink || device.rawLink || other.address === undefined || device.address === undefined || other.address === device.address) {
+        throw new SioError(`S-SIOIIC: ${device.label} on channel ${channel} and ${other.label} on channel ${ch} are both on the controller ${index}, and no address tells them apart`);
+      }
+    }
     this.devices.set(channel, device);
-    this.indices[channel] = this.sim().read(this.sim().u32(this.f.channels) + 2 * channel, 1)[0];
+    this.indices[channel] = index;
   }
   fail(r, what) { throw new SioError(`S-SIOIIC: ${what} from ${where(r.mdr)}`); }
-  // the PER_SIO channel served at a controller index, or null (the channel map H-SIOMAP set)
-  channel(index) {
-    for (const [ch, i] of Object.entries(this.indices)) if (i === index) return Number(ch);
-    return null;
+  // the PER_SIO channels served at a controller index (the channel map H-SIOMAP set), and the first of them or null
+  channels(index) { return Object.entries(this.indices).filter(([, i]) => i === index).map(([ch]) => Number(ch)); }
+  channel(index) { return this.channels(index)[0] ?? null; }
+  // the channel of the device an IIC segment addresses: a controller's only one takes every address (and refuses what
+  // it does not know itself)
+  addressed(r, index, addr) {
+    const list = this.channels(index);
+    if (list.length === 1) return list[0];
+    return list.find((ch) => this.devices.get(ch).address === addr) ?? this.fail(r, `a transfer to the address 0x${addr.toString(16)} on the controller ${index}, whose devices are ${list.map((ch) => `${this.devices.get(ch).label} at 0x${this.devices.get(ch).address.toString(16)}`).join(' and ')},`);
   }
   _rx_start(h, r) {
     const index = r.d0 & 0xFF, ch = this.channel(index);
@@ -165,13 +180,16 @@ export class SioBus {
     this.rx.delete(index);
     let parts, got = null;
     try { parts = iicSegments(tx, cuts, rx !== null); } catch (e) { if (e instanceof SioError) this.fail(r, `${e.message} on channel ${ch}`); throw e; }
+    let at = ch;
     for (const { addr, read, data } of parts) {
+      at = this.addressed(r, index, addr);
+      const dev = this.devices.get(at);
       if (!read) { dev.write(addr, data); segments.push({ addr, write: bytesHex(data) }); continue; }
       got = Uint8Array.from(dev.read(addr, rx.count));
-      if (got.length !== rx.count) throw new SioError(`S-SIOIIC: the device on channel ${ch} answered ${got.length} bytes for a read of ${rx.count}`);
+      if (got.length !== rx.count) throw new SioError(`S-SIOIIC: the device on channel ${at} answered ${got.length} bytes for a read of ${rx.count}`);
       segments.push({ addr, read: bytesHex(got) });
     }
-    this.transfers.push({ channel: ch, segments });
+    this.transfers.push({ channel: at, segments });
     this.ends.push({ index, rx: got && { buf: rx.buf, bytes: got } });
     h.finish(r, { d0: 0 });               // the IIC layer does not read it (D)
   }

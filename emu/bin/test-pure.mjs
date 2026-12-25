@@ -186,7 +186,7 @@ import { lensmodelUnits } from '../test/test_lensmodel.mjs';
 import { lenspageUnits } from '../test/test_lenspage.mjs';
 import { zoomUnits } from '../test/test_zoom.mjs';
 import { sessionlogUnits } from '../test/test_sessionlog.mjs';
-import { sioUnits } from '../test/test_sio.mjs';
+import { busUnits, sioUnits } from '../test/test_sio.mjs';
 import { liveUnits } from '../test/test_live.mjs';
 import { callUnits, callTokenUnits } from '../test/test_call.mjs';
 import { coresUnits, coresWatchUnits } from '../test/test_cpu2.mjs';
@@ -411,6 +411,7 @@ report('the page\'s lens part: the focal length slider, the lens line, the apert
 report('the zoom motor of a power zoom, S-ZOOMDRV (src/lab/zoomdrv.mjs)', await zoomUnits());
 report('the session as a file: options, what it discloses, refusals, the route, the pages (src/lab/sessionfile.mjs)', await sessionlogUnits());
 report('PER_SIO\'s served IIC transfers and the TG-5\'s charger (S-SIOIIC, S-CHARGER)', sioUnits());
+report('two devices on one serial controller, by their addresses (S-SIOIIC)', busUnits());
 report('debug API: argument checks, halt, trace filters, live route', await liveUnits());
 report('debug API: the call op\'s argument checks, the exec trace\'s registers (src/debug/call.mjs)', callUnits());
 report('the session tool\'s call token: entry=, stop=, frame=, mdr= and call:@FILE (host/session.mjs)', callTokenUnits());

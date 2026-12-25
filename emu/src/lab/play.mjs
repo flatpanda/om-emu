@@ -4264,8 +4264,8 @@ export class PlaySession extends N.NavSession {
     try { return this.output_choice() === 'evf'; } finally { this.asked = asked; lab.sim.write(EYE_WORD, eye); }
   }
   // The eye or LV input while the application shows the display it has chosen itself (follow_output: the monitor closed
-  // and the menu up, the USB cable in, an adjust screen): only the eye sensor's state is the input (H-EYESTATE), and what the application
-  // makes of it is followed at the step's end
+  // and the menu up, the USB cable in, an adjust screen): only the eye sensor's state is the input (H-EYESTATE), and
+  // what the application makes of it is followed at the step's end
   eye_input(want, cid) {
     const busy = this.gui_busy();
     if (busy) throw new ValueError(`display switch refused: ${busy}`);

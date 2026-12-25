@@ -212,7 +212,7 @@ import { photoUnits } from '../test/test_playphoto.mjs';
 import { playIndexUnits } from '../test/test_playold.mjs';
 import { playSweepUnits } from '../test/test_playsweep.mjs';
 import { photoputUnits, addphotoUnits, cardmoveUnits } from '../test/test_photoput.mjs';
-import { movieUnits } from '../test/test_playmovie.mjs';
+import { movieUnits, vdecUnits } from '../test/test_playmovie.mjs';
 import { sessionUnits } from '../test/test_session.mjs';
 import { setnamesUnits } from '../test/test_setnames.mjs';
 import { mcpUnits } from '../test/test_mcp.mjs';
@@ -364,6 +364,7 @@ report('the sweep of playback\'s keys: the judge of its steps and its known fail
 report('pictures put on the running card: what the pages convert, and how (web/addphotos.mjs)', await addphotoUnits());
 report('the card as a file: the zip of its files, the copy read in parts (web/zip.mjs, src/lab/player.mjs)', await cardmoveUnits());
 report('a movie file for the camera\'s playback, built by the test: its atoms and samples (test_playmovie.mjs)', movieUnits());
+report('the movie decoder\'s register file up to its first operation (A-VDEC-1) and the NACH flush (A-NACH-1)', vdecUnits());
 report('subject frames: the scene\'s subject boxes, DISP_FRAME\'s transform taken back (S-SUBJECT)', subjectUnits());
 report('the DML engine\'s register file: images, output area, completion, refusals (S-DML)', dmlUnits());
 report('the PDT / TRC unit\'s register file: resets, images, results, completions, refusals (S-PDT)', pdtUnits());

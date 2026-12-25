@@ -1683,6 +1683,41 @@ export function storeReset(img, dbInit) {
   return 0x50000000 + callAt(img, at[0]).to;
 }
 
+// The custom modes' banks (docs/om1-settings-spec.md 2.2, docs/hle-gaps/4.7.md 4.7.63): object 0x85d4, for each bank two
+// rows of a u32 per setting id. The bank read (id d0, bank d1, row a0; E143 0x503ee82b) refuses an id past the row's last,
+// takes the object's data pointer from the mode store's word and reads element bank * 2 * ids + row * ids + id through
+// a wrapper of the element read; the bank write has the same head on E147 (0x503f8761), but calls the element write with
+// a saved-register mask. It does not check the bank, and the object is larger than its banks (X: 38700 words on E143,
+// 9 x 4258 and 378 more), so the number of them is the store's reset's: its loop `clr d0; clr d2; extbu d0; call fill;
+// inc d2; mov d2,d0; exthu d2; cmp N,d2; blt` copies the rows into the banks 0..N-1 (E143 0x503d9ce2, N 9, the fill
+// 0x503ee7ef: `mov d0,d3; clr d2; extbu d3; mul 2 * ids,d3; mov 0x8b64,d0`). One read and one such loop on each of the 19
+// bodies, N 9, 11 on E147 (X, a byte scan); E118 has a second loop, to 2 (0x5028e555), so N is the largest. Returns
+// {read (disassembly notation), ids, banks}; throws on no read or two, or without a loop.
+const BANK_KIND = 0x85d4, ROWS_KIND = 0x8b64;
+const BANK_READ = [0xf1, 0xd2, 0x1c, 0xa0, 0x00, 0xc0, 0x28, 0xfa, 0xc8, null, null, 0xc1, 0x22, 0xfc, 0xa0, null, null, null, null,
+  0x15, 0xfb, 0x01, null, null, 0x16, 0xfb, 0x02, null, null, 0xe9, 0xe1, 0x1d, 0xfc, 0xcc, BANK_KIND & 0xff, BANK_KIND >>> 8, 0, 0,
+  0xcd, null, null, 0x00, 0x04, 0xca, 0x03, 0x00, 0xdf];
+const BANK_LOOP = [0x00, 0x08, 0x14], BANK_LOOP_TAIL = [0x48, 0x88, 0x1e, 0xaa, null, 0xc0];
+const BANK_FILL = [0x83, 0x08, 0x17, 0xfb, 0x03, null, null, 0xfc, 0xcc, ROWS_KIND & 0xff, ROWS_KIND >>> 8, 0, 0];
+export function settingBanks(img) {
+  const at = [], u16 = (o) => img[o] | img[o + 1] << 8;
+  for (let o = img.indexOf(0xf1); o >= 0; o = img.indexOf(0xf1, o + 1)) {
+    if (bytesAt(img, o, BANK_READ) && u16(o + 9) + 1 === u16(o + 27) && u16(o + 22) === 2 * u16(o + 27)) at.push(o);
+  }
+  if (at.length !== 1) throw new Error(`settingBanks: ${at.length} reads of the banks' object ${h8(BANK_KIND)}${at.length ? ` (${at.map((o) => h8(0x50000000 + o)).join(', ')})` : ''}, want one`);
+  const ids = u16(at[0] + 27);
+  let banks = 0;
+  for (let o = img.indexOf(0xaa); o >= 0; o = img.indexOf(0xaa, o + 1)) {
+    if (!bytesAt(img, o - 3, BANK_LOOP_TAIL)) continue;
+    for (const len of [5, 7]) {
+      const c = o - 3 - len, call = bytesAt(img, c - 3, BANK_LOOP) ? callAt(img, c) : null;
+      if (call?.len === len && bytesAt(img, call.to, BANK_FILL) && u16(call.to + 5) === 2 * ids) banks = Math.max(banks, img[o + 1]);
+    }
+  }
+  if (!banks) throw new Error(`settingBanks: no loop fills the banks of 2 x ${ids} ids, so their number is not read`);
+  return { read: 0x50000000 + at[0], ids, banks };
+}
+
 // The modules' static constructor tables (fact 'ctors', src/lab/osd.mjs MM_CTOR_TABLE and src/lab/menu.mjs
 // CTOR_TABLES), as the module loader's constructor runner reads them: for a module, `mov N,d2; cmp 0,d2; beq; mov
 // T,a2` and on to the loop `mov (a2),a0; add -32,sp; calls (a0); add 32,sp; inc4 a2; add -4,d2; bgt` (directly or by a

@@ -82,6 +82,7 @@ export function sessionUnits() {
     ['call:0x603f0111:d0=901,a0=0x10,limit=5000', `{"kind":"call","fn":${0x603f0111},"regs":{"d0":901,"a0":16},"limit":5000,"space":null}`],
     ['call:0x10:space=notation', '{"kind":"call","fn":16,"regs":{},"limit":null,"space":"notation"}'],
     ['setting:MODE_MOVIE', '{"kind":"setting","setting":"MODE_MOVIE"}'], ['setting:44', '{"kind":"setting","setting":44}'], ['setting:0x2c', '{"kind":"setting","setting":44}'],
+    ['setting:269:bank=5', '{"kind":"setting","setting":269,"bank":5,"row":0}'], ['setting:MODE_MOVIE:bank=0,row=1', '{"kind":"setting","setting":"MODE_MOVIE","bank":0,"row":1}'],
     ['expect:setting:MODE_MOVIE=1', '{"kind":"expect","expect":{"what":"setting","setting":"MODE_MOVIE","op":"=","value":1}}'],
     ['expect:setting:2!=-256', '{"kind":"expect","expect":{"what":"setting","setting":2,"op":"!=","value":-256}}'],
     ['card-ls', '{"kind":"card-ls"}'], ['card-get:\\DCIM\\X.JPG=x.jpg', '{"kind":"card-get","path":"DCIM/X.JPG","local":"x.jpg"}'], ['exif:DCIM/100OMSYS/*.JPG', '{"kind":"exif","path":"DCIM/100OMSYS/*.JPG"}'],
@@ -97,7 +98,7 @@ export function sessionUnits() {
   for (const [x, want] of forms) { const got = thrown(() => p(x)) ?? p(x); ok(got === want, `${x}: ${got}`); }
   const refusals = ['', 'OK', 'ok:sideways', 'main_dial:+9', 'main_dial:+0', 'wait:-1', 'wait:1.5', 'read:0x10:0', 'read:0x10:70000', 'read:zz:4', 'write:0x10=abc',
     'write:0x1ffffffff=00', 'call:0x10:sp=1', 'call:0x10:d0', 'call:0x10:d0=0x100000000', 'call:0x10:space=flash', 'shot:a.jpg', 'card-get:A.JPG', 'card-put:A.JPG', 'card-put:DCIM/*.JPG=a.jpg', 'card-photo', 'card-photo:', 'exif:DCIM/*/A.JPG',
-    'expect:gui', 'expect:mem:0x10=a', 'setting', 'setting:', 'setting:mode_movie', 'setting:-1', 'setting:MODE MOVIE', 'expect:setting:MODE_MOVIE', 'expect:setting:MODE_MOVIE=x', 'expect:exif:A.JPG:Nope=1', 'expect:standin:lower', 'expect:nothing', 'switch:creative_dial', 'hold:ok:x', 'restart:x', 'a-b'];
+    'expect:gui', 'expect:mem:0x10=a', 'setting', 'setting:', 'setting:mode_movie', 'setting:-1', 'setting:MODE MOVIE', 'setting:44:bank=', 'setting:44:bank=-1', 'setting:44:row=1', 'setting:44:bank=1,row=2', 'expect:setting:44:bank=1=0', 'expect:setting:MODE_MOVIE', 'expect:setting:MODE_MOVIE=x', 'expect:exif:A.JPG:Nope=1', 'expect:standin:lower', 'expect:nothing', 'switch:creative_dial', 'hold:ok:x', 'restart:x', 'a-b'];
   for (const x of refusals) ok(thrown(() => parseToken(x)) instanceof TokenError, `refused: ${JSON.stringify(x)} -> ${thrown(() => parseToken(x))?.message ?? 'taken'}`);
   // the Player inputs
   const inp = (x, settle) => JSON.stringify(stepInputs(parseToken(x), settle));
@@ -119,6 +120,7 @@ export function sessionUnits() {
   // a setting by id or by name: the live route's setting op (openSession resolves a name to its id first)
   ok(inp('setting:44') === '[{"type":"debug","op":"setting","setting":44}]' && JSON.stringify(stepInputs({ ...parseToken('setting:MODE_MOVIE'), id: 44 })) === '[{"type":"debug","op":"setting","setting":44}]',
     `a setting: ${inp('setting:44')}`);
+  ok(inp('setting:269:bank=5,row=1') === '[{"type":"debug","op":"setting","setting":269,"bank":5,"row":1}]', `a setting in a bank: ${inp('setting:269:bank=5,row=1')}`);
   // the expects on fakes: each passes on its match and fails (with what it found) on a mismatch
   const card = new Set(['OM3MOD/LOOKS.BIN']);
   const got = { gui: 'SS_MENU_LV/ID_ST_DIRECT_PICTUREMODE_ART', mem: (a, n) => (a === 0x20 ? 'ff030000' : '00'.repeat(n)).slice(0, 2 * n), card: (x) => (card.has(x) ? {} : null),
@@ -164,7 +166,7 @@ export function sessionUnits() {
     ['shot:FILE.png', 'shot:a.png', 'shot'], ['read:ADDR:LEN', 'read:0x10:4', 'read'], ['dump:ADDR:LEN:FILE', 'dump:0x10:4:d.bin', 'dump'], ['write:ADDR=HEX', 'write:0x10=00ff', 'write'],
     ['call:FN[:d0=..,a0=..,limit=N]', 'call:0x10:d0=1,a0=2,limit=5', 'call'], ['entry=PC', 'call:0x10:entry=0x12', 'call'], ['stop=PC...', 'call:0x10:stop=0x12,stop=0x14', 'call'],
     ['frame=MASK/SIZE', 'call:0x10:frame=0xf0/20', 'call'], ['mdr=V', 'call:0x10:mdr=0x12', 'call'], ['space=notation|runtime', 'call:0x10:space=runtime', 'call'], ['call:@FILE', 'call:@q.json', 'call'],
-    ['setting:ID or setting:NAME', 'setting:44', 'setting'], ['setting:ID or setting:NAME', 'setting:MODE_MOVIE', 'setting'], ['setting:44, setting:MODE_MOVIE', 'setting:MODE_MOVIE', 'setting'],
+    ['setting:ID or setting:NAME', 'setting:44', 'setting'], ['setting:ID or setting:NAME', 'setting:MODE_MOVIE', 'setting'], ['setting:44, setting:MODE_MOVIE', 'setting:MODE_MOVIE', 'setting'], ['setting:ID:bank=N[,row=0|1]', 'setting:269:bank=5,row=1', 'setting'],
     ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:44=1', 'expect'], ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:MODE_MOVIE!=1', 'expect'],
     ['card-ls', 'card-ls', 'card-ls'], ['card-get:DOS/PATH=LOCAL', 'card-get:DCIM/X.JPG=x.jpg', 'card-get'],
     ['card-put:DOS/PATH=LOCAL', 'card-put:DCIM/X.JPG=x.jpg', 'card-put'], ['card-photo:LOCAL', 'card-photo:x.jpg', 'card-put'], ['exif:DOS/PATH', 'exif:DCIM/X.JPG', 'exif'],

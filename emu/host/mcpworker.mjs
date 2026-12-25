@@ -190,15 +190,20 @@ function token(t) {
   return rec;
 }
 
-// a setting by its id or the firmware's name, written with value; or the settings whose name holds query
+// a setting by its id or the firmware's name, written with value, or read in a custom mode's bank; or the settings whose name holds query
 function setting(a) {
   need();
   if ((a.setting === undefined) === (a.query === undefined)) throw new Error('om_setting takes setting or query, one of them');
   if (a.query !== undefined) {
     if (a.value !== undefined) throw new Error('value goes with setting, not with query');
+    if (a.bank !== undefined || a.row !== undefined) throw new Error('bank and row go with setting, not with query');
     const q = a.query.toUpperCase(), ids = [];
     settingNames(MODEL).names.forEach((n, id) => { if (n?.toUpperCase().includes(q)) ids.push(id); });
     return { model: MODEL, found: ids.length, settings: ids.slice(0, SETTINGS_MAX).map((id) => debugOp('setting', { setting: id }).setting) };
+  }
+  if (a.bank !== undefined || a.row !== undefined) {
+    if (a.value !== undefined) throw new Error('om_setting writes the camera\'s own setting, not a bank: value goes without bank and row');
+    return debugOp('setting', { setting: a.setting, bank: a.bank, row: a.row }).setting;
   }
   const before = debugOp('setting', { setting: a.setting }).setting;
   if (a.value === undefined) return before;

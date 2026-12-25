@@ -289,8 +289,10 @@ export function parseToken(t) {
     return step('read', { addr: addrOf(t, m[1], 'the address'), len });
   }
   if ((m = /^write:([^=]+)=(.*)$/.exec(t))) return step('write', { addr: addrOf(t, m[1], 'the address'), hex: hexOf(t, m[2]) });
-  if ((m = new RegExp(`^setting:(${SETTING})$`).exec(t))) return step('setting', { setting: settingOf(m[1]) });
-  if (/^setting(?::|$)/.test(t)) throw new TokenError(`${t}: setting:ID or setting:NAME (setting:44, setting:MODE_MOVIE)`);
+  if ((m = new RegExp(`^setting:(${SETTING})(?::bank=(\\d+)(?:,row=([01]))?)?$`).exec(t))) {
+    return step('setting', { setting: settingOf(m[1]), ...(m[2] !== undefined ? { bank: Number(m[2]), row: Number(m[3] ?? 0) } : {}) });
+  }
+  if (/^setting(?::|$)/.test(t)) throw new TokenError(`${t}: setting:ID or setting:NAME (setting:44, setting:MODE_MOVIE), and :bank=N[,row=0|1] for a custom mode's bank`);
   if ((m = /^call:@(.+)$/.exec(t))) return step('call', { file: m[1] });      // the request's JSON (read once the lab is in)
   if ((m = /^call:([^:]+)(?::(.*))?$/.exec(t))) {
     const regs = {}, stops = [];
@@ -429,7 +431,7 @@ export function stepInputs(st, settle = SETTLE_MS) {
     case 'sound': return [{ type: 'sound', source: st.source }];
     case 'cable': return [{ type: st.port, action: st.action, ...(st.sink ? { sink: st.sink } : {}) }];       // the player's step waits its own lab time
     case 'read': return [{ type: 'debug', op: 'read', addr: st.addr, size: st.len }];
-    case 'setting': return [{ type: 'debug', op: 'setting', setting: st.id ?? st.setting }];
+    case 'setting': return [{ type: 'debug', op: 'setting', setting: st.id ?? st.setting, ...(st.bank !== undefined ? { bank: st.bank, row: st.row } : {}) }];
     case 'write': return [{ type: 'debug', op: 'write', addr: st.addr, hex: st.hex }];
     case 'call':
       if (st.file !== undefined && !st.request) throw new TokenError(`${st.text}: the request is read from the file by openSession (callFile)`);

@@ -59,7 +59,9 @@
 // an address outside the image's two ranges), call:@FILE (the call op's whole request as JSON, sp in its scratch among it;
 // one with mem is a poke), setting:ID or setting:NAME (a setting's value by the getter, with its id and the firmware's
 // own name for it and for the value (value_name): setting:44, setting:MODE_MOVIE; a name is this body's, read from its .BIN, and one it lacks is a
-// usage error), card-ls, card-get:DOS/PATH=LOCAL, card-put:DOS/PATH=LOCAL (the file as it is on the first slot's card
+// usage error), setting:ID:bank=N[,row=0|1] (the word a custom mode's bank keeps for it, whatever the mode dial's position;
+// on E143 banks 5 to 8 are what the dial's C1 to C4 recall, 1 to 4 what the menu's Recall reads, 0 the dial's other
+// positions'; the stored word, not the getter's value), card-ls, card-get:DOS/PATH=LOCAL, card-put:DOS/PATH=LOCAL (the file as it is on the first slot's card
 // while the camera runs, by taking the card out, writing it and putting it in again), card-photo:LOCAL (a JPEG put there
 // for playback, as bin/card.mjs put --photo makes it, under the next DCF name, which the record's put field gives),
 // exif:DOS/PATH, and the checks expect:gui=NAME (or ~TEXT),

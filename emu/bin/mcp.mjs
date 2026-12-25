@@ -70,6 +70,8 @@ export const TOOLS = [
   tool('om_setting', 'Read a setting of the camera, change it, or find settings by name.', {
     setting: str('A setting\'s id or the firmware\'s name for it, such as "44" or "MODE_MOVIE".'),
     value: { type: 'integer', description: 'The value to write. Written through the firmware\'s own setter, without the checks of its menus.' },
+    bank: int('Read what this bank of the custom modes keeps for the setting instead, whatever the mode dial\'s position; the stored word, not the getter\'s value. E143, E146, E139: 5 to 8 are what C1 to C4 on the dial recall, 1 to 4 what the menu\'s Recall reads, 0 the settings of P, A, S and M while C1 to C4 is up. E147: 1 to 5 are C1 to C5, 6 to 10 the movie ones.'),
+    row: int('With bank: its row, 0 (the default) or 1, where A, S and M keep their own aperture and shutter speed.'),
     query: str('Part of a name, instead of setting: lists the settings that match, with their values.'),
   }),
   tool('om_mem', 'Read or write the camera\'s memory by run-time address.', {

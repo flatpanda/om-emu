@@ -224,7 +224,7 @@ import { HlsMedia, MEDIA_NO_MOUNT, MEDIA_NOT_PRESENT, MEDIA_OK } from './media.m
 import { SubjectFrames } from './subject.mjs';
 import { MdetDl } from './mdet.mjs';
 import { ShutterSound, shutterModeSite } from './shuttersnd.mjs';
-import { TakeProbe, THR_TAKEOVER, STILL_STEP_MS, answerQueue } from './take.mjs';
+import { TakeProbe, THR_TAKEOVER, STILL_STEP_MS, BASE_SEQUENCE, answerQueue } from './take.mjs';
 import { dispsyncFacts, observeDispsync, releaseDispsync } from './dispsync.mjs';
 import { PlayModule } from './playmod.mjs';
 import * as PI from './playindex.mjs';
@@ -698,6 +698,9 @@ export function take_ready_rule(q, command, kind, queues = apiQueues(), tr = tak
 // id at +0, on the list 0x62a4b390, and HsContTake takes one for each further capture. The application sends one for
 // each frame after the first right behind command 11 (X: two for a 3-frame HDR bracketing, three for HDR1)
 const TAKE_NEXT = 12;
+// Pro Capture's value in the drive's group whose frames go through StlTake (docs/om1-shutter-spec.md; 42 and 43 go
+// through StlUhs)
+const PRO_CAPTURE = 39;
 // The status of TAKE_MAIN's reply to a command 11 or 12 it did not take: StlEnd2 (0x503b407d, docs/hle-gaps/4.6.md
 // 4.6.29) and its token 69 handler 0x503b6e00 where (0x62a4b5ac) has bit 2 (`mov 6784,d2` at 0x503b6e1d, D;
 // docs/hle-gaps/4.4.md 4.4.15)
@@ -2210,6 +2213,11 @@ export class CamApp {
     // (a series: command 11's shot is captured, and perhaps replied to, when the next capture's request comes)
     if (this.takepic_series.length && (!held || held.captured)) return this.takepic_series_capture();
     if (!held?.native || held.captured || this.takepic_due !== null) throw new FirmwareError(`S-TAKEPIC: StlTake's capture request with ${held ? `the shot ${held.id} ${held.captured ? 'captured' : 'held'}${held.native ? '' : ' (not the still states\')'}` : 'no take-picture request noted'}${this.takepic_due !== null ? ', a capture still due' : ''}`);
+    // Pro Capture (39) asked for with command 11 is the application's base sequence, as at S-UHSCAP's request for 42 and
+    // 43 (take.mjs uhs_request): it asks REC for a frame's file before the lab has its picture, frees no shot, and PLAY
+    // then stops at the image pipe for want of a buffer (X)
+    const drive = held.captured || held.highres ? null : (this.drive_ids ??= driveIds(this.s.lab.image)).drive;
+    if (drive !== null && this.s.lab.get(drive) === PRO_CAPTURE) throw new FirmwareError(`S-TAKEPIC: Pro Capture (the drive's setting ${drive} at ${PRO_CAPTURE}) with TAKE_EXEC ${held.w[2]}: ${BASE_SEQUENCE} (docs/hle-gaps/4.6.md 4.6.29)`);
     // a series: TAKE_MAIN calls REC's pre-process request itself after the first frame (take.mjs S-RECPREPRO),
     // before the lab's first picture, so REC's inits (H-RECINIT, H-RECSHARED: the packet ring it takes a slot of) come
     // first

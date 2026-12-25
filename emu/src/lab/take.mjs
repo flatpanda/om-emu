@@ -451,6 +451,8 @@ const STILL = {
 // TAKE_MAIN's state ContEnd: the end of a sequential or an AE bracket, from the states between two pictures (its
 // continuation 0x503b4a74 goes on to StlEnd1; docs/hle-gaps/4.6.md 4.6.29)
 const CONT_END = 24;
+// why a Pro Capture drive whose setting alone was written takes no picture (4.3.78, 4.6.29)
+export const BASE_SEQUENCE = 'the application still runs its base sequence, not Pro Capture\'s, since the drive was written past it; choose the drive with the Drive button, or open and close the menu after the write';
 const STILL_LIVE_TAKE = 16;   // TAKE_MAIN's state StlLiveTake (0x605bfbc8's names, D)
 const STILL_DIGITAL_ND = 31;  // and DigitalNd, Live ND's frames (4.3.78)
 // the running time's steps the token 25 and 26 handlers post (0x503b28ed.., 0x503b2958..)
@@ -1053,7 +1055,7 @@ export class TakeProbe {
     // setting alone leaves the sequence object as it was; the application changes it (0x50c75f7a) when the Drive button's
     // panel or a menu closes the live view, and Pro Capture's asks with command 18
     const held = this.camapp.takepic_held, more = this.camapp.takepic_series.length;
-    if (held && !held.highres) throw new TakeError(`S-UHSCAP: StlUhs's request 7 for TAKE_EXEC ${held.w[2]} and ${more} commands 12: the application still runs its base sequence, not Pro Capture's, since the drive was written past it; choose the drive with the Drive button, or open and close the menu after the write (docs/hle-gaps/4.3.md 4.3.78)`);
+    if (held && !held.highres) throw new TakeError(`S-UHSCAP: StlUhs's request 7 for TAKE_EXEC ${held.w[2]} and ${more} commands 12: ${BASE_SEQUENCE} (docs/hle-gaps/4.3.md 4.3.78)`);
     const code = sim.read(runtime(slots.find((s) => s.ev === 0xB00).at) + UHS_SLOT_AT, UHS_SLOT.length);
     if (!UHS_SLOT.every((v, i) => v === null || code[i] === v)) throw new TakeError(`S-UHSCAP: StlUhs's 0xb00 slot has another form on this body: ${Array.from(code, (b) => b.toString(16).padStart(2, '0')).join(' ')}`);
     const number = ((sim.u32(q + code[2]) >>> 0) + (code[6] | code[7] << 8) + UHS_E143.number) >>> 0;

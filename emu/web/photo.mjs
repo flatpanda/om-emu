@@ -83,6 +83,9 @@ export function cameraPhoto(bytes, { date = null } = {}) {
   let from = 2, exif = false, at = 2;
   const codes = new Map();
   for (let lead = true; bytes[at + 1] !== 0xda; at += 2 + (bytes[at + 2] << 8 | bytes[at + 3])) {
+    // T.81 B.1.1.2 allows fill bytes before a marker; the camera's parse takes the second 0xff for the marker's code and
+    // refuses the file (E143 0x5042918a, 0x504297ce, D)
+    if (bytes[at + 1] === 0xff) throw new RangeError(`cameraPhoto: a fill byte before the segment at ${at}, which the camera's parse refuses ${TRAN}`);
     if (bytes[at + 1] === 0xc4) for (const [id, [, vals]] of dhtTables(bytes.subarray(at, at + 2 + (bytes[at + 2] << 8 | bytes[at + 3])))) codes.set(id, vals.length);
     if (bytes[at + 1] === 0xe1 && text('Exif\0').every((v, i) => bytes[at + 4 + i] === v)) exif = true;
     lead = lead && bytes[at + 1] === 0xe0;

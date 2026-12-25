@@ -69,18 +69,22 @@ import { BOARD } from '../src/fw/board.mjs';
 import { RUN_NS, P, J, TURN } from '../src/dev/imgpipe.mjs';
 import { jpegOfFrame, decodeJpeg } from '../src/lab/jpeg.mjs';
 import { decodeJpeg as refDecode } from '../refs/jpeg.mjs';
+import { jpegSegments } from '../refs/exif.mjs';
+import { ValueError } from '../refs/errors.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
 
 // ---- a baseline encoder of the test's own (T.81): 8-bit YCbCr planes at full resolution in, one interleaved scan of
 // sampling [h, v] for Y (1 x 1 for the chroma), one quantization table q for all, Huffman tables of one code length
-// (every DC category a 4-bit code, every AC symbol an 8-bit code: legal, since neither uses its all-ones code)
+// (every DC category a 4-bit code, every AC symbol an 8-bit code: legal, since neither uses its all-ones code).
+// planes of Y alone: a grey file whose one component has the factors [h, v]. separate: a scan for each component. A
+// scan of one component is one block after another over the component's own size (T.81 A.2.2)
 const ZZ = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42,
   49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63];
 const AC_SYMBOLS = (() => { const v = [0x00, 0xf0]; for (let r = 0; r < 16; r++) for (let s = 1; s <= 10; s++) v.push(r << 4 | s); return v; })();
-export function encodeJpeg(w, h, planes, [hs, vs], q) {
-  const out = [];
+export function encodeJpeg(w, h, planes, [hs, vs], q, { separate = false } = {}) {
+  let out = [];
   let acc = 0, n = 0;
   const put = (code, len) => { for (let i = len - 1; i >= 0; i--) { acc = acc << 1 | ((code >> i) & 1); if (++n === 8) { out.push(acc); if (acc === 0xff) out.push(0); acc = 0; n = 0; } } };
   const bits = (v) => { const m = Math.abs(v), s = m ? 32 - Math.clz32(m) : 0; return [s, v < 0 ? v + (1 << s) - 1 : v]; };
@@ -103,10 +107,14 @@ export function encodeJpeg(w, h, planes, [hs, vs], q) {
     }
     return [o, cw, ch];
   };
-  const comps = [[...sub(planes[0], 1, 1), hs, vs], [...sub(planes[1], hs, vs), 1, 1], [...sub(planes[2], hs, vs), 1, 1]];
+  const comps = planes.map((p, i) => (i ? [...sub(p, hs, vs), 1, 1] : [...sub(p, 1, 1), hs, vs]));
   const pred = [0, 0, 0];
-  for (let my = 0; my < Math.ceil(h / (8 * vs)); my++) for (let mx = 0; mx < Math.ceil(w / (8 * hs)); mx++) {
-    comps.forEach(([p, cw, ch, ch_, cv], ci) => {
+  const scan = (ids) => {
+    const one = ids.length === 1, [, w0, h0] = comps[ids[0]];
+    const rows = one ? Math.ceil(h0 / 8) : Math.ceil(h / (8 * vs)), cols = one ? Math.ceil(w0 / 8) : Math.ceil(w / (8 * hs));
+    out = [];
+    for (let my = 0; my < rows; my++) for (let mx = 0; mx < cols; mx++) for (const ci of ids) {
+      const [p, cw, ch, fh, fv] = comps[ci], ch_ = one ? 1 : fh, cv = one ? 1 : fv;
       for (let by = 0; by < cv; by++) for (let bx = 0; bx < ch_; bx++) {
         const blk = new Array(64);
         for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) blk[8 * y + x] = p[Math.min(ch - 1, (my * cv + by) * 8 + y) * cw + Math.min(cw - 1, (mx * ch_ + bx) * 8 + x)] - 128;
@@ -124,15 +132,16 @@ export function encodeJpeg(w, h, planes, [hs, vs], q) {
         }
         if (run) put(0, 8);                      // EOB, the first symbol
       }
-    });
-  }
-  while (n) put(1, 1);
+    }
+    while (n) put(1, 1);
+    return [...seg(0xda, [ids.length, ...ids.flatMap((i) => [i + 1, 0x00]), 0, 63, 0]), ...out];
+  };
   const seg = (m, b) => [0xff, m, (b.length + 2) >> 8, (b.length + 2) & 255, ...b];
   const dc = [0x00, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...Array.from({ length: 12 }, (_, i) => i)];
   const ac = [0x10, 0, 0, 0, 0, 0, 0, 0, AC_SYMBOLS.length, 0, 0, 0, 0, 0, 0, 0, 0, ...AC_SYMBOLS];
   return Uint8Array.from([0xff, 0xd8, ...seg(0xdb, [0, ...new Array(64).fill(q)]),
-    ...seg(0xc0, [8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, hs << 4 | vs, 0, 2, 0x11, 0, 3, 0x11, 0]), ...seg(0xc4, dc), ...seg(0xc4, ac),
-    ...seg(0xda, [3, 1, 0x00, 2, 0x00, 3, 0x00, 0, 63, 0]), ...out, 0xff, 0xd9]);
+    ...seg(0xc0, [8, h >> 8, h & 255, w >> 8, w & 255, comps.length, ...comps.flatMap(([, , , fh, fv], i) => [i + 1, fh << 4 | fv, 0])]), ...seg(0xc4, dc), ...seg(0xc4, ac),
+    ...(separate ? comps.flatMap((_, i) => scan([i])) : scan(comps.map((_, i) => i))), 0xff, 0xd9]);
 }
 // a picture with edges, ramps and texture: Y, Cb, Cr planes of w x h
 export function picture(w, h) {
@@ -170,6 +179,53 @@ export function jpegUnits() {
   const dri = Uint8Array.from([...s.subarray(0, 2), 0xff, 0xdd, 0, 4, 0, 8, ...s.subarray(2)]);
   ok(refused(prog, /SOF2/) && refused(dri, /restart interval/) && refused(s.subarray(0, s.length - 9), /the data ends before/) && refused(s.subarray(1), /no SOI/),
     'a progressive frame, a restart interval, a cut stream and a missing SOI are refused');
+  // what the independent decoder answers: its samples, or its own ValueError (what the Card panel shows as the file's
+  // error, web/cardfiles.mjs); anything else is a bug in it
+  const ref = (bytes) => { try { return refDecode(bytes); } catch (e) { if (e instanceof ValueError) return e.message; throw e; } };
+  const says = (bytes, re) => { const r = ref(bytes); return typeof r === 'string' && re.test(r); };
+  const at = (m, b = s) => jpegSegments(b).find((x) => x.marker === m).at, change = (o, v, b = s) => { const c = Uint8Array.from(b); c[o] = v; return c; };
+  const without = (m) => { let c = s; for (const x of jpegSegments(s).filter((y) => y.marker === m).reverse()) c = Uint8Array.from([...c.subarray(0, x.at), ...c.subarray(x.at + 2 + x.length)]); return c; };
+  // one scan for each component: the samples of the interleaved stream; the lab's decoder, like the camera's codec as
+  // far as it is known, has the one scan alone
+  for (const k of [[1, 1], [2, 2]]) {
+    const whole = encodeJpeg(w, h, pic, k, 5), parts = encodeJpeg(w, h, pic, k, 5, { separate: true }), x = ref(parts);
+    ok(x.components && same(x, ref(whole)) && refused(parts, /a scan of 1 of the frame's 3 components/), `sampling ${k.join('x')} in three scans: the independent decoder gives the one scan's samples (${x.components ? 'decoded' : x}), the lab's refuses it`);
+    // (the control: the first two scans alone)
+    const last = parts.lastIndexOf(0xda) - 1, two = Uint8Array.from([...parts.subarray(0, last), 0xff, 0xd9]);
+    ok(says(two, /EOI before the scan of component 3/), `${k.join('x')} without its third scan is refused: ${ref(two)}`);
+  }
+  // a grey file is one block after another whatever its one component's factors are: a size of part MCUs and one of
+  // whole ones (of 2 x 2 blocks)
+  for (const [gw, gh] of [[75, 35], [64, 32]]) {
+    const p = picture(gw, gh)[0], plain = ref(encodeJpeg(gw, gh, [p], [1, 1], 3)).components[0].samples;
+    for (const k of [[2, 2], [2, 1], [1, 2], [4, 3]]) {
+      const g = encodeJpeg(gw, gh, [p], k, 3), y = ref(g), x = decodeJpeg(g);
+      ok(y.components?.[0].samples.every((v, i) => v === plain[i]) && x.components[0].samples.every((v, i) => Math.abs(v - plain[i]) <= 1),
+        `a grey file of ${gw} x ${gh} with the factors ${k.join('x')} is the 1x1 file's picture in both decoders (${y.components ? 'decoded' : y})`);
+    }
+  }
+  // sampling factors of 0 (T.81 B.2.2: 1 to 4) are refused by both, not decoded without end
+  const sof = at(0xc0);
+  for (const [name, c] of [['all 0', change(sof + 11, 0, change(sof + 14, 0, change(sof + 17, 0)))], ['0x1', change(sof + 11, 0x01)], ['2x5', change(sof + 11, 0x25)],
+    ['0 in a grey file', (() => { const g = encodeJpeg(w, h, [pic[0]], [1, 1], 3); return change(at(0xc0, g) + 11, 0, g); })()]]) {
+    ok(refused(c, /sampling factors/) && says(c, /sampling factors/), `sampling factors ${name} are refused: ${ref(c)}`);
+  }
+  // fill bytes before a marker (B.1.1.2) are passed over
+  for (const o of [2, at(0xda), s.length - 2]) {
+    const f = Uint8Array.from([...s.subarray(0, o), 0xff, 0xff, ...s.subarray(o)]), x = ref(f);
+    ok(x.components && same(x, ref(s)) && same(decodeJpeg(f), decodeJpeg(s)), `two fill bytes before the marker at ${o}: ${x.components ? 'decoded' : x}`);
+  }
+  // what the headers do not give is named; a file that is cut, or holds more than its scan, is refused
+  const sos = at(0xda);
+  for (const [name, c, re] of [['no DHT', without(0xc4), /names a table the headers do not give \(DC 0\)/], ['no DQT', without(0xdb), /do not give \(quantization 0\)/], ['another quantization table', change(sof + 12, 7), /quantization 7/],
+    ['another AC table', change(sos + 6, 0x03), /AC 3/], ['a component the frame has not', change(sos + 5, 9), /component 9 is not in the frame/], ['Ah 1', change(sos + 13, 0x10), /sequential/], ['a height of 0', change(sof + 6, 0, change(sof + 5, 0)), /150 x 0/],
+    ['a byte before EOI', Uint8Array.from([...s.subarray(0, s.length - 2), 0x12, 0xff, 0xd9]), /no marker/], ['the largest size', [5, 6, 7, 8].reduce((c, o) => change(sof + o, 0xff, c), s), /ends early/]]) ok(says(c, re), `the independent decoder on a file with ${name}: ${typeof ref(c) === 'string' ? ref(c) : 'decoded'}`);
+  const tiny = encodeJpeg(16, 16, picture(16, 16), [2, 1], 9), bugs = [], kept = [];
+  for (let n = 0; n < tiny.length; n++) if (typeof ref(tiny.subarray(0, n)) !== 'string') kept.push(n);
+  ok(!kept.length && ref(tiny).components, `the independent decoder refuses the file cut anywhere: ${kept.slice(0, 8).join(' ') || 'every cut'}`);
+  // any one byte of the headers changed: a picture or a refusal of the decoder's own
+  for (let o = 0; o < at(0xda, tiny) + 14; o++) for (const v of [0, 0xff, tiny[o] ^ 1, tiny[o] ^ 0x80]) { try { ref(change(o, v, tiny)); } catch (e) { bugs.push(`${o}=${v}: ${e}`); } }
+  ok(!bugs.length, `a changed header byte gives a picture or a ValueError: ${bugs.length} others, ${bugs.slice(0, 3).join('; ')}`);
   // a stream cut anywhere ends before its end, also right after an entropy-coded 0xff, whose stuffed 0 is cut off (the
   // limited stream takes that message alone as its stop); the control: a marker there is refused as one
   let after = 0;

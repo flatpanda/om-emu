@@ -104,8 +104,9 @@ export function jpegOfFrame([w, h, rows], { dht: given = null } = {}) {
 //   decodeJpeg(bytes) -> { width, height, bytes (SOI to EOI), components: [{ id, h, v, width, height, samples }] }
 // Each component's samples are at its own resolution (no upsampling, no colour conversion). What it does not decode
 // is refused with a RangeError: no SOI, another frame type than SOF0, a sample precision other than 8, 16-bit
-// quantization tables, restart intervals, a scan that is not the frame's one interleaved scan, a missing table, a code
-// the tables do not hold, data that ends before EOI (the message then says "the data ends before").
+// quantization tables, restart intervals, sampling factors outside 1..4 (T.81 B.2.2), a scan that is not of all the
+// frame's components, a missing table, a code the tables do not hold, data that ends before EOI (the message then says
+// "the data ends before"). Fill bytes before a marker (B.1.1.2) are passed over.
 const NATURAL = (() => {                         // zigzag index -> natural (row-major) index, T.81 Figure A.6
   const out = new Uint8Array(64);
   let k = 0;
@@ -147,6 +148,7 @@ export function decodeJpeg(bytes) {
   const quant = [], huff = [[], []];
   let frame = null, at = 2;
   for (;;) {
+    while (bytes[at] === 0xff && bytes[at + 1] === 0xff) at += 1;
     if (at + 4 > bytes.length) no('the data ends before a scan');
     if (bytes[at] !== 0xff) no(`no marker at ${at}`);
     const marker = bytes[at + 1], len = be16(at + 2), body = at + 4, end = at + 2 + len;
@@ -178,6 +180,8 @@ export function decodeJpeg(bytes) {
         frame.components.push({ id: bytes[p], h: bytes[p + 1] >> 4, v: bytes[p + 1] & 15, tq: bytes[p + 2] });
       }
       if (!frame.width || !frame.height || !frame.components.length) no('an empty frame');
+      const odd = frame.components.find((c) => !(c.h >= 1 && c.h <= 4 && c.v >= 1 && c.v <= 4));
+      if (odd) no(`component ${odd.id} has the sampling factors ${odd.h}x${odd.v}, not 1 to 4`);
     } else if (marker >= 0xc1 && marker <= 0xcf && marker !== 0xc8 && marker !== 0xcc) {
       no(`frame type SOF${marker - 0xc0}: only the baseline SOF0 is decoded`);
     } else if (marker === 0xdd) {
@@ -298,14 +302,18 @@ function scanOf(bytes, start, frame, no) {
     return v < (1 << (size - 1)) ? v - (1 << size) + 1 : v;
   };
   const hmax = Math.max(...frame.components.map((c) => c.h)), vmax = Math.max(...frame.components.map((c) => c.v));
-  const cols = Math.ceil(frame.width / (8 * hmax)), rows = Math.ceil(frame.height / (8 * vmax));
+  // the MCU: each component's h x v blocks, or one block where the scan has one component, whatever its factors are
+  // (A.2.2: such a scan is not interleaved)
+  const alone = frame.components.length === 1, mh = alone ? 1 : hmax, mv = alone ? 1 : vmax;
+  const cols = Math.ceil(frame.width / (8 * mh)), rows = Math.ceil(frame.height / (8 * mv));
   for (const c of frame.components) {
     c.width = Math.ceil((frame.width * c.h) / hmax); c.height = Math.ceil((frame.height * c.v) / vmax);
-    c.pitch = cols * c.h * 8; c.plane = new Uint8Array(c.pitch * rows * c.v * 8); c.pred = 0;
+    c.bh = alone ? 1 : c.h; c.bv = alone ? 1 : c.v;
+    c.pitch = cols * c.bh * 8; c.plane = new Uint8Array(c.pitch * rows * c.bv * 8); c.pred = 0;
   }
   const block = new Float64Array(64), t = new Float64Array(8);
   for (let my = 0; my < rows; my++) for (let mx = 0; mx < cols; mx++) {
-    for (const c of frame.components) for (let by = 0; by < c.v; by++) for (let bx = 0; bx < c.h; bx++) {
+    for (const c of frame.components) for (let by = 0; by < c.bv; by++) for (let bx = 0; bx < c.bh; bx++) {
       c.pred += value(symbol(c.dc));
       let last = 0;                              // the highest zigzag index that holds a coefficient
       for (let k = 1; k < 64; k++) {
@@ -317,7 +325,7 @@ function scanOf(bytes, start, frame, no) {
         block[NATURAL[k]] = value(size) * c.q[k];
         last = k;
       }
-      const o = (my * c.v + by) * 8 * c.pitch + (mx * c.h + bx) * 8, dc = c.pred * c.q[0];
+      const o = (my * c.bv + by) * 8 * c.pitch + (mx * c.bh + bx) * 8, dc = c.pred * c.q[0];
       if (!last) {                               // the DC coefficient alone: every sample its level
         const s = u8(Math.round(dc / 8 + 128));
         for (let y = 0; y < 8; y++) c.plane.fill(s, o + y * c.pitch, o + y * c.pitch + 8);

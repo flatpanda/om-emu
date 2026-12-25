@@ -173,6 +173,17 @@ export class Bus {
     for (let i = 0; i < this.base.length; i++) if (addr >= this.base[i] && addr - this.base[i] < this.size[i]) n = Math.max(n, this.size[i] - (addr - this.base[i]));
     return n;
   }
+  // The bus as one device sees it under the strict mode's data-cache model (src/core/dcache.mjs, --strict cache): its
+  // reads of the bus DRAM are shown to seen(offset in the machine's memory, length) before they are done. A device
+  // takes it in this bus's place (src/machine.mjs), so without the model a read is what it was
+  seenBy(seen) {
+    const bus = this, v = Object.create(this);
+    v.read = (addr, out, at = 0, len = out.length - at) => {
+      if (bus.dram(addr)) seen(DRAM_OFF + ((addr >>> 0) - BUS_DRAM), len);
+      bus.read(addr, out, at, len);
+    };
+    return v;
+  }
   // address_space_read / write on om1.bus of a range the caller checked with span() (or left()).
   read(addr, out, at = 0, len = out.length - at) {
     addr >>>= 0;

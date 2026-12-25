@@ -96,6 +96,7 @@ import { LabError } from './errors.mjs';
 import { pack } from '../util/bytes.mjs';
 import { RTOS } from './rtos.mjs';
 import { K_CFLUSH } from './menu.mjs';
+import { strictCacheFlush } from '../core/mem.mjs';
 import { STUB } from './display.mjs';
 import { SdCard, SECTOR, NO_RESPONSE } from './sdcard.mjs';
 import { A, MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
@@ -281,6 +282,7 @@ export class Storage {
     lab.wrap(K_CFLUSH, (prev) => (h, r) => {
       if (disasm(r.mdr) !== f.cflush) return prev(h, r);
       this.flushes += 1;
+      strictCacheFlush();                               // (the data-cache model's, as every caller menu.mjs answers)
       return h.finish(r);
     }, 'K-CFLUSH');
     // the tasks the bring-up starts, by their static ids (the words of the image the starts read)

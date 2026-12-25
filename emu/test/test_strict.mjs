@@ -12,8 +12,11 @@
 //                  shape (kinds, ordered ranges, a reason). The data-cache model (--strict cache): a cached store
 //                  then an uncached load (cache-uncached-stale), a cached load, an uncached store and a cached load
 //                  (cache-stale-read, once), a cached and an uncached store over it written back by K-CFLUSH and by an
-//                  eviction (cache-lost-write); controls: a flush between, a cached store in place of the uncached
-//                  one, strict without the model; the log's cache range and doc; strictCache
+//                  eviction (cache-lost-write); a cached store, then a device's read of its bytes, by the bus and by the
+//                  OSD engine's list (cache-dma-stale); controls: a flush between, a cached store in place of the
+//                  uncached one, a store through the uncached view before the device's read, an eviction or a device's
+//                  write between, the lab's own reads, strict without the model; the log's cache range and doc;
+//                  strictCache
 //                  The rules (paletteSetter, stockRules, strictRanges' end): on a synthetic block with the palette
 //                  setter and a table of two palettes, the setter read, none and two and a table without a palette
 //                  handled; its store into a palette allowed, and reported past the palettes, for another instruction,
@@ -33,9 +36,12 @@
 //                  (image-store) and a misaligned word load (misaligned, the call faulting), each on patched bytes;
 //                  the controls, the live copy's read and a .bss byte store, report nothing; on E143 a routine in
 //                  section 6's tail loading a word past its loaded end (unloaded-read), its control a word inside;
+//                  under --strict cache one there storing into a shown buffer through the cached view before the OSD
+//                  engine copies from it (cache-dma-stale, the engine named), its controls the same with the kernel's
+//                  flush or through the uncached view;
 //                  --strict cache on E143 under --cpu2 auto (CPU 2 stood in and said, no new site), its control
 //                  --cpu2 native (refused)
-//   node emu/test/test_strict.mjs [--session]
+//   node emu/test/test_strict.mjs [--session | --cache]        (--cache: strictSession's part on --strict cache alone)
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -127,6 +133,7 @@ export async function strictUnits() {
   const { createMachine } = await import('../src/machine.mjs');
   const mem = await import('../src/core/mem.mjs');
   const { IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { BOARD } = await import('../src/fw/board.mjs');
   const { StrictLog, strictRanges, strictOn, strictCache, strictLine, allowed, STRICT_CLASSES, STRICT_CACHE_CLASSES } = await import('../src/lab/strict.mjs');
   const { STRICT_ALLOW, stockRules } = await import('../src/fw/strict-allow.mjs');
   const { paletteSetter, pageItem } = await import('../src/fw/facts.mjs');
@@ -178,7 +185,7 @@ export async function strictUnits() {
   // set) on the same machine, its reports beside the ranges' ones
   const { DataCache } = await import('../src/core/dcache.mjs');
   const U = (a) => (a + 0x40000000) >>> 0;
-  const cfgc = () => ({ ...cfg(), cache: { model: new DataCache({ report: (kind, a, w, dir, v, where) => reports.push({ kind, a, w, dir, v, where, pc: mem.ctx.pc() }) }), lo: 0x60000000, hi: 0x70000000 } });
+  const cfgc = () => ({ ...cfg(), cache: { model: new DataCache({ report: (kind, a, w, dir, v, where, from) => reports.push({ kind, a, w, dir, v, where, ...(from ? { from } : {}), pc: mem.ctx.pc() }) }), lo: 0x60000000, hi: 0x70000000 } });
   const kinds = () => reports.map((x) => x.kind).join();
   m = fresh(cfgc());
   run(m, ST, OUT); run(m, LD, U(OUT));
@@ -200,6 +207,53 @@ export async function strictUnits() {
   m = fresh(cfgc());
   run(m, ST, OUT + 0x300); run(m, ST, U(OUT + 0x300), 0x99aabbcc); run(m, LD, OUT + 0x300 + 0x1000); run(m, LD, OUT + 0x300 + 0x2000);
   ok(kinds() === 'cache-lost-write' && reports[0].a === OUT + 0x300 && /at an eviction/.test(reports[0].where), `the same written back by an eviction (two more lines of its set): ${JSON.stringify(reports)}`);
+  // memory's newest byte is another writer's than the cached store's: an uncached store's, a device's or the lab's
+  m = fresh(cfgc());
+  run(m, ST, OUT); run(m, ST, U(OUT), 0x55667788); run(m, LD, U(OUT));
+  ok(reports.length === 0, `control: a cached store, an uncached store over it, an uncached load: the load reads the uncached store's bytes on the camera too, nothing reported: ${JSON.stringify(reports)}`);
+  m = fresh(cfgc());
+  run(m, LD, OUT); run(m, ST, U(OUT), 0x55667788); run(m, ST, OUT, 0x55667788); run(m, LD, U(OUT));
+  ok(reports.length === 0, `control: a cached store of the bytes an uncached store left in memory, nothing reported: ${JSON.stringify(reports)}`);
+
+  // cache-dma-stale: a device's read of the bus (src/dev/bus.mjs seenBy), through the devices' own bus and by the OSD
+  // engine running a list
+  const devRead = (mm, dev, a, n) => { const out = new Uint8Array(n); mm.devices[dev].bus.read(a, out); return out; };
+  m = fresh(cfgc());
+  run(m, ST, OUT + 0x104);
+  const got = devRead(m, 'vsc', U(OUT + 0x100), 64);
+  ok(kinds() === 'cache-dma-stale' && reports[0].a === U(OUT + 0x104) && reports[0].v === 0x44 && reports[0].from.device === 'vsc' && reports[0].from.pc === ST && /not written back \(memory still 0x00\)/.test(reports[0].where) && got[4] === 0x44,
+    `a cached store, then a device's read over its bytes: cache-dma-stale by the store's pc, the lab still reading memory: ${JSON.stringify(reports)}`);
+  reports.length = 0; devRead(m, 'vsc', U(OUT + 0x108), 64); devRead(m, 'vsc', U(OUT + 0xc0), 0x44);
+  ok(reports.length === 0, `control: a device's reads beside the stored bytes (after them, up to them), nothing reported: ${JSON.stringify(reports)}`);
+  m.devices.bus.read(U(OUT + 0x100), new Uint8Array(64)); m.dbgRead(U(OUT + 0x100), 64);
+  ok(reports.length === 0, `control: the lab's own read of the bus and the debugger's, nothing reported: ${JSON.stringify(reports)}`);
+  mem.strictCacheFlush(); devRead(m, 'vsc', U(OUT + 0x100), 64);
+  ok(reports.length === 0, `control: K-CFLUSH before the device's read, nothing reported: ${JSON.stringify(reports)}`);
+  run(m, ST, U(OUT + 0x104), 0x99aabbcc); devRead(m, 'vsc', U(OUT + 0x100), 64);
+  ok(reports.length === 0, `control: the store through the uncached view, nothing reported: ${JSON.stringify(reports)}`);
+  m = fresh(cfgc());
+  run(m, ST, OUT + 0x104); run(m, LD, OUT + 0x1104); run(m, LD, OUT + 0x2104); devRead(m, 'vsc', U(OUT + 0x100), 64);
+  ok(reports.length === 0, `control: the line evicted before the device's read, nothing reported: ${JSON.stringify(reports)}`);
+  m = fresh(cfgc());
+  run(m, ST, OUT + 0x104); m.devices.bus.write(U(OUT + 0x104), Uint8Array.of(1, 2, 3, 4)); devRead(m, 'vsc', U(OUT + 0x100), 64);
+  ok(reports.length === 0, `control: a device wrote the bytes after the cached store, nothing reported: ${JSON.stringify(reports)}`);
+  // a list {0x40 (the colour table from an address), end} built through a view and run by the engine
+  const LUT = OUT + 0x4000, LIST = OUT + 0x8000, listRun = (view, flush) => {
+    m = fresh(cfgc());
+    [0x40, (U(LUT) >>> 6), 0xff].forEach((v, k) => run(m, ST, view(LIST + 4 * k), v));
+    if (flush) mem.strictCacheFlush();
+    const e = m.devices.engine;
+    e.write(0x18, U(LIST) >>> BOARD.engine.list_shift, 4, false); e.write(0x24, 1, 4, false);
+    return e.lutValid && Object.keys(e.failures).length === 0;
+  };
+  const ran = listRun((a) => a, false);
+  ok(ran && reports.length > 0 && reports.every((x) => x.kind === 'cache-dma-stale' && x.from.device === 'engine' && x.from.pc === ST) && reports[0].a === U(LIST), `a list built through the cached view and run by the OSD engine: cache-dma-stale: ${ran} ${JSON.stringify(reports)}`);
+  const ranU = listRun(U, false), nU = reports.length, ranF = listRun((a) => a, true);
+  ok(ranU && ranF && nU === 0 && reports.length === 0, `control: the list built through the uncached view, or flushed before the start, nothing reported: ${ranU} ${nU} ${ranF} ${JSON.stringify(reports)}`);
+  const snap = m.snapshot(); m.restore(snap); listRun((a) => a, false);
+  ok(reports.length > 0, 'the devices keep their views of the bus over a snapshot and a restore');
+  m = fresh(cfg());
+  ok(Object.values(m.devices).every((d) => d.bus === undefined || d.bus === m.devices.bus), 'control: strict without the cache model leaves the devices on the bus itself');
   m = fresh(cfg());
   run(m, ST, OUT); run(m, LD, U(OUT)); run(m, ST, U(OUT + 0x200)); mem.strictCacheFlush();
   ok(reports.length === 0, `control: strict without the cache model, nothing reported: ${JSON.stringify(reports)}`);
@@ -242,6 +296,12 @@ export async function strictUnits() {
     const lc = LC.doc();
     ok(armed.cache?.model === LC.cache && armed.cache.lo === 0x60000000 && armed.cache.hi === 0x64000000 && lc.findings[0]?.class === 'cache-lost-write' && /at the flush/.test(lc.findings[0].where) && lc.cache?.kib === 8 && lc.cache.ways === 2,
       `the log with the cache model: its range, a cache class with its where, the model in the doc: ${JSON.stringify(lc)}`);
+    pc = B + 0x124; LC.report('cache-dma-stale', 0xac000010, 1, 'r', 0x55, 'w', { device: 'engine', pc: B + 0x128, ret: B + 0x130 });
+    LC.report('cache-dma-stale', 0xac000010, 1, 'r', 0x55, 'w', { device: 'vsc', pc: B + 0x128, ret: B + 0x130 });
+    pc = B + 0x200; LC.report('cache-dma-stale', 0xac000020, 1, 'r', 0x55, 'w', { device: 'engine', pc: B + 0x128, ret: B + 0x130 });
+    const ld = LC.doc().findings.slice(1);
+    ok(ld.length === 2 && ld[0].disasm === h8(code(0x128)) && ld[0].device === 'engine' && ld[0].at === h8(code(0x124)) && ld[0].ret === h8(B + 0x130) && ld[0].n === 2 && ld[1].device === 'vsc' && / read by engine at 0xac000010 x2/.test(strictLine(LC.doc())),
+      `cache-dma-stale in the log: the cached store's site, one per device, with the pc at the device's read: ${JSON.stringify(ld)} ${strictLine(LC.doc())}`);
     ok(throws(() => new StrictLog({ model: 'T', cache: true }).arm({ rom, base: B, end: B + SIZE }), /no DRAM size/) && !('cache' in log([]).doc()), 'the cache model needs the DRAM size; without it no cache in the doc');
     const line = strictLine(d);
     ok(line.startsWith('strict: 5 new site(s): image-store at 0x50000100 to ') && line.includes('x2') && line.includes('init-read at 0x50000108 from'), `strictLine: ${line}`);
@@ -347,24 +407,28 @@ function session(model, args, tokens) {
   return { rc: r.status, sum, err: r.stderr };
 }
 
-export async function strictSession() {
+// the stock main block (checks/lib/env.mjs ORIGINAL's), and an overlay of routines [[run-time address, bytes, label]]
+// written over its 0xFF bytes
+async function patcher() {
+  const { MODELS, romPath } = await import('../src/fw/models.mjs');
+  const block = (model) => new Uint8Array(fs.readFileSync(path.join(EMU, '..', romPath(MODELS[model]))));   // the stock main block (checks/lib/env.mjs ORIGINAL's)
+  const patchOf = (model, file, routines) => {
+    const main = block(model), base = MODELS[model].image_base;
+    const list = routines.map(([at, bytes, label]) => {
+      const old = main.subarray(at - base, at - base + bytes.length);
+      if (!old.every((x) => x === 0xff)) throw new Error(`${model} ${h8(at)}: not 0xFF in the stock block`);
+      return { block: 0, offset: at - base, old: Buffer.from(old).toString('base64'), new: Buffer.from(bytes).toString('base64'), label };
+    });
+    fs.writeFileSync(file, JSON.stringify(list));
+  };
+  return { MODELS, block, patchOf };
+}
+
+// --strict cache on E143 (strictSession's part of the data-cache model; alone: --cache)
+export async function strictCacheSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODELS, romPath } = await import('../src/fw/models.mjs');
-  // the stock sessions: no new site, some accesses allowed (OM_STRICT_JOBS at once, default 4)
-  const runs = [...SESSION_MODELS.flatMap((model) => scriptsOf(model).map((tokens, i) => ({ model, i, tokens }))), ...RULE_MODELS.map((model) => ({ model, i: 0, tokens: scriptsOf(model)[0] }))];
-  const queue = [...runs], jobs = Math.max(1, Number(process.env.OM_STRICT_JOBS) || 4);
-  await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', 'on', ...(r.model === 'E143' ? ['--camapp', '1'] : [])], r.tokens); } }));
-  for (const model of [...SESSION_MODELS, ...RULE_MODELS]) {
-    let allowedN = 0;
-    for (const { i, s } of runs.filter((r) => r.model === model)) {
-      const st = s.sum?.strict;
-      allowedN += st?.allowed?.reduce((x, e) => x + e.n, 0) ?? 0;
-      ok(s.rc === 0 && st && st.findings.length === 0, `${model} stock session ${i + 1} with --strict on: rc ${s.rc}, ${st ? `${st.findings.length} new site(s) ${JSON.stringify(st.findings.slice(0, 4))}` : 'no strict in the summary'} ${s.rc ? s.err.slice(-300) : ''}`);
-    }
-    ok(allowedN > 0 === model in PALETTES, `${model}: the stock sessions' accesses at allowed sites: ${allowedN} (the allowlist keeps them quiet)`);
-  }
   // --strict cache under the default --cpu2 auto on E143: CPU 2 stood in, said so, the cache model in the doc, no new
   // site; its control, --cpu2 native asked for, is refused (src/lab/sim.mjs; bin/session.mjs has no --cpu2, so openSession)
   {
@@ -378,20 +442,64 @@ export async function strictSession() {
     try { n = (await openSession({ strict: 'cache', cpu2: 'native' })).failed; } catch (e) { n = { message: e.message }; } finally { if (was === undefined) delete process.env.OM_EMU_MODEL; else process.env.OM_EMU_MODEL = was; }
     ok(/strict cache: the data-cache model is CPU 0's/.test(n?.message ?? ''), `E143 --strict cache with --cpu2 native asked for: refused (${JSON.stringify(n)?.slice(0, 200)})`);
   }
+  const { MODELS, patchOf } = await patcher();
+  const tmp = path.join(process.env.HOME, '.cache/om-emu-tmp/test-strict-cache-' + process.pid), T = 0x60f28f00;   // section 6's 0xFF tail
+  fs.mkdirSync(tmp, { recursive: true });
+  try {
+    // E143 --strict cache: a patched routine in the same tail stores 56 words, one a line, into a shown GUI buffer (row
+    // 100 of 0xb7493000, pitch 1664, which the TFT's composite reads after S1, X) and has the OSD engine copy that row
+    // to row 200, by a list built through the uncached view: through the cached view (reported, once, by its store),
+    // with a call of the kernel's flush before the start (H-PATCHFLUSH), and through the uncached view (neither is)
+    const row = (r) => 0x77493000 + 1664 * r, UN = 0x40000000, SRC = row(100), LISTAT = SRC + 1024 + UN, DE = MODELS.E143.image_base - 0x50000000;
+    const fill = (a, v) => [0xfc, 0xcd, ...le(56), 0xfc, 0xdc, ...le(a), 0xfc, 0xcc, ...le(v), 0x60, 0x20, 0x10, 0x29, 0xff, 0xc9, 0xfb];   // mov 56,d1; mov a,a0; mov v,d0; mov d0,(a0); add 16,a0; add -1,d1; bne
+    const word = (a, v) => [0xfc, 0xcc, ...le(v), 0xfc, 0x81, ...le(a)];                                                                // mov v,d0; mov d0,(a)
+    const copy = [0x55000320, SRC << 3, 13 << 23 | 895 << 11, row(200) << 3, 13 << 23, 0xff].flatMap((v, k) => word(LISTAT + 4 * k, v));
+    const start = [...copy, ...word(0x9bc00018, LISTAT >>> 4), ...word(0x9bc00024, 1), ...word(0x9bc00004, 1), 0xdf, 0x00, 0x04];       // the list, the start, its status cleared; ret [],4
+    const D0 = T + 0x100 - start.length, routines = [[D0, start, 'copy']], dma = {};
+    let p = T;
+    for (const [name, view, flushed, v] of [['cached', 0, false, 0x5a5a5a5a], ['flushed', 0, true, 0x5b5b5b5b], ['uncached', UN, false, 0x5c5c5c5c]]) {
+      const x = fill(SRC + view, v);
+      if (flushed) x.push(0xdd, ...le(0x5004e68a + DE - (p + x.length)), 0xc0, 16);                                                   // call 0x5004e68a,[d2,d3],16 as its stock callers
+      x.push(0xdc, ...le(D0 - (p + x.length)));
+      routines.push([p, x, name]); dma[name] = p; p += x.length;
+    }
+    if (p > D0) throw new Error('the routines do not fit section 6\'s tail');
+    const e143c = path.join(tmp, 'e143c.json');
+    patchOf('E143', e143c, routines);
+    const c = session('E143', ['--strict', 'cache', '--camapp', '1', '--patch', e143c], ['wait:1500', 's1', ...['uncached', 'flushed', 'cached'].flatMap((n) => [`call:${h8(dma[n])}:frame=0/4`, 'wait:17'])]);
+    const cs = c.sum?.strict?.findings ?? [];
+    ok(c.rc === 0 && cs.length === 1 && cs[0].class === 'cache-dma-stale' && cs[0].device === 'engine' && cs[0].addr === h8(SRC + UN) && cs[0].site === h8(dma.cached + 18) && cs[0].patched === true && c.sum.strict.cache.device_reads > 1000,
+      `E143 a cached store into a shown buffer, not flushed before the OSD engine reads it (cache-dma-stale), and its controls, flushed and through the uncached view, reporting nothing: rc ${c.rc} ${JSON.stringify(cs)} ${c.rc ? c.err.slice(-300) : ''}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return { checks, bad };
+}
+
+export async function strictSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODELS, block, patchOf } = await patcher();
+  // the stock sessions: no new site, some accesses allowed (OM_STRICT_JOBS at once, default 4)
+  const runs = [...SESSION_MODELS.flatMap((model) => scriptsOf(model).map((tokens, i) => ({ model, i, tokens }))), ...RULE_MODELS.map((model) => ({ model, i: 0, tokens: scriptsOf(model)[0] }))];
+  const queue = [...runs], jobs = Math.max(1, Number(process.env.OM_STRICT_JOBS) || 4);
+  await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', 'on', ...(r.model === 'E143' ? ['--camapp', '1'] : [])], r.tokens); } }));
+  for (const model of [...SESSION_MODELS, ...RULE_MODELS]) {
+    let allowedN = 0;
+    for (const { i, s } of runs.filter((r) => r.model === model)) {
+      const st = s.sum?.strict;
+      allowedN += st?.allowed?.reduce((x, e) => x + e.n, 0) ?? 0;
+      ok(s.rc === 0 && st && st.findings.length === 0, `${model} stock session ${i + 1} with --strict on: rc ${s.rc}, ${st ? `${st.findings.length} new site(s) ${JSON.stringify(st.findings.slice(0, 4))}` : 'no strict in the summary'} ${s.rc ? s.err.slice(-300) : ''}`);
+    }
+    ok(allowedN > 0 === model in PALETTES, `${model}: the stock sessions' accesses at allowed sites: ${allowedN} (the allowlist keeps them quiet)`);
+  }
+  const cache = await strictCacheSession();
+  checks += cache.checks; bad.push(...cache.bad);
   // a patch on E142: routines in section 1's 0xFF tail (0x602108ec..0x60211000, caduceus-ep7's section table; X here)
   const tmp = path.join(process.env.HOME, '.cache/om-emu-tmp/test-strict-' + process.pid);
   fs.mkdirSync(tmp, { recursive: true });
   try {
-    const block = (model) => new Uint8Array(fs.readFileSync(path.join(EMU, '..', romPath(MODELS[model]))));   // the stock main block (checks/lib/env.mjs ORIGINAL's)
-    const patchOf = (model, file, routines) => {
-      const main = block(model), base = MODELS[model].image_base;
-      const list = routines.map(([at, bytes, label]) => {
-        const old = main.subarray(at - base, at - base + bytes.length);
-        if (!old.every((x) => x === 0xff)) throw new Error(`${model} ${h8(at)}: not 0xFF in the stock block`);
-        return { block: 0, offset: at - base, old: Buffer.from(old).toString('base64'), new: Buffer.from(bytes).toString('base64'), label };
-      });
-      fs.writeFileSync(file, JSON.stringify(list));
-    };
     const LD = (a) => [0xfc, 0xa4, ...le(a), 0xdf, 0x00, 0x00];           // mov (abs32),d0; ret
     const SB = (a) => [0xfc, 0x82, ...le(a), 0xdf, 0x00, 0x00];           // movbu d0,(abs32); ret
     const R = 0x60210900;
@@ -451,8 +559,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`strict mode rules on ${rules.bodies} bodies: ${rules.checks - rules.bad.length}/${rules.checks}`);
   rules.bad.forEach((x) => console.log('  ', x));
   fail += rules.bad.length;
-  if (process.argv.includes('--session')) {
-    const s = await strictSession();
+  const part = process.argv.includes('--session') ? strictSession : process.argv.includes('--cache') ? strictCacheSession : null;
+  if (part) {
+    const s = await part();
     console.log(`strict mode sessions: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     fail += s.bad.length;

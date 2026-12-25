@@ -241,6 +241,7 @@ import { FACTS } from '../fw/ports.mjs';
 import { C3dStandIn } from './c3d.mjs';
 import { DISP_FRAME_START } from './cpu3.mjs';
 import { driveIds, REC_BRACKETS, REFUSED_AS, ART_BRACKET, CONTINUE_LOW, CONTINUE_HIGH, DRIVE_NORMAL, DRIVE_SELF, DRIVE_CUSTOM, MODE_RECVIEW, MODE_SHUTTER, SHUTTER_BULB, SHUTTER_TIME, SHUTTER_COMP, RECVIEW_AUTO, RECVIEW_UNIT_MS } from './drive.mjs';
+import { strictCacheFlush } from '../core/mem.mjs';
 //   H-DFTASK   (the clamp-form bodies with an AF upload) DISP_FRAME as CPU 0's own task, started as the boot starts it;
 //              each upload wakes it natively, and it draws nothing without a live view (dispframe_task)
 //   S-CARD     a card in the SD slot. On a body whose file system runs natively (storage.mjs; MODELS card_fs)
@@ -2159,7 +2160,7 @@ export class CamApp {
   dispframe_start() {
     const s = this.s, lab = s.lab;
     lab.assume('A19', true, this.gui_channels());
-    lab.wrap(K_CFLUSH, (prev) => (h, r) => (disasm(r.mdr) === DF_FLUSH_RETURN ? h.finish(r) : prev(h, r)), 'K-CFLUSH');
+    lab.wrap(K_CFLUSH, (prev) => (h, r) => (disasm(r.mdr) === DF_FLUSH_RETURN ? (strictCacheFlush(), h.finish(r)) : prev(h, r)), 'K-CFLUSH');
     lab.wrap(OLYTASS, (prev) => (h, r) => (DF_SWAP_SLEEPS.has(disasm(r.mdr)) ? lab._sleep(h, r) : prev(h, r)), 'S-DISPFRAME (swap wait)');
     lab.call(DF_COLOUR_INIT, null, null, null, 2000000);
     for (const [id, at] of DF_SETTINGS) lab.sim.write(at, pack('<I', lab.call(PROP_DATA, { d0: id }, null, null, 5000000).a0 >>> 0));

@@ -11,18 +11,22 @@
 //                         store through the uncached view changed since the fill: the camera's write-back undoes them
 //   cache-uncached-stale  a load through the uncached view of bytes a cached store changed that are still only in
 //                         the cache: the camera reads the bytes from before that store
+//   cache-dma-stale       a device's read of memory (its DMA: src/dev/bus.mjs seenBy) covers bytes a cached store changed
+//                         that are still only in the cache: the device takes the bytes from before that store. The
+//                         report names the store, not the device's start: the code whose bytes were not written back
 // Only CPU stores through the uncached view mark bytes as changed behind the cache: the lab's own writes (stand-ins,
 // DMA, the debugger) stand for hardware and firmware the lab does not run, whose maintenance it cannot see, so a line
 // they changed is taken up again quietly at its next cached load. K-CFLUSH (the kernel's whole-cache flush, src/lab/
 // menu.mjs) writes back and invalidates every line; maintenance of a range through the cache's control registers is
 // not modelled (none is read yet), so such a sequence shows as a finding.
+import { ctx } from './mem.mjs';
 export const DCACHE_LINE = 16;
 export const DCACHE_DEFAULT = { kib: 8, ways: 2 };    // A-DCACHE
 
 const CACHED_LO = 0x60000000, CACHED_HI = 0x80000000, UNCACHED_LO = 0xA0000000, UNCACHED_HI = 0xC0000000;
 
 export class DataCache {
-  // report(kind, a, w, dir, v, where): one finding (strict.mjs StrictLog.report's shape)
+  // report(kind, a, w, dir, v, where, from): one finding (strict.mjs StrictLog.report's shape)
   constructor({ kib = DCACHE_DEFAULT.kib, ways = DCACHE_DEFAULT.ways, report = () => {} } = {}) {
     const lines = (kib * 1024) / DCACHE_LINE, sets = lines / ways;
     if (!Number.isInteger(ways) || ways < 1 || !Number.isInteger(sets) || sets < 1) throw new Error(`strict cache: ${kib} KiB in ${ways} ways is not a whole number of sets`);
@@ -31,16 +35,26 @@ export class DataCache {
     this.dirty = new Uint16Array(lines);                // byte mask: cached stores not written back
     this.behind = new Uint16Array(lines);               // byte mask: CPU uncached stores since the fill
     this.data = new Uint8Array(lines * DCACHE_LINE);    // what the cache holds
-    this.base = new Uint8Array(lines * DCACHE_LINE);    // memory's bytes at the fill
+    this.base = new Uint8Array(lines * DCACHE_LINE);    // what the camera's memory holds: its bytes at the fill, then a CPU uncached store's
+    this.by = new Uint32Array(lines * DCACHE_LINE);     // the pc of the cached store that made a byte dirty
+    this.ret = new Uint32Array(lines * DCACHE_LINE);    // and MDR there (its caller, where a copy routine stored it)
     this.age = new Float64Array(lines);
     this.clock = 0;
-    this.counts = { fills: 0, evictions: 0, flushes: 0 };
+    this.counts = { fills: 0, evictions: 0, flushes: 0, device_reads: 0 };
     this.U8 = null; this.dramOff = 0;
   }
   // the lab's memory (src/core/mem.mjs setStrict): U8 and the offset of the cached view's first byte
   attach(U8, dramOff) { this.U8 = U8; this.dramOff = dramOff; this.tag.fill(-1); this.dirty.fill(0); this.behind.fill(0); }
   static cached(a) { return a >= CACHED_LO && a < CACHED_HI; }
   static uncached(a) { return a >= UNCACHED_LO && a < UNCACHED_HI; }
+  // byte b of a slot's line (m the line's memory offset): a cached store's byte that only the cache holds yet, so the
+  // lab's memory (U8, which has the store's byte) shows another than the camera's (base). They differ only where the
+  // store changed the byte, and only while the store's byte is memory's newest: once an uncached store, a device or the
+  // lab wrote over it, both memories hold that write
+  _ahead(slot, m, b) {
+    const s = slot * DCACHE_LINE + b, v = this.U8[m + b];
+    return (this.dirty[slot] & (1 << b)) !== 0 && this.data[s] === v && this.base[s] !== v;
+  }
   _find(l) {
     const s0 = (l % this.sets) * this.ways;
     for (let i = s0; i < s0 + this.ways; i++) if (this.tag[i] === l) return i;
@@ -89,11 +103,9 @@ export class DataCache {
     } else if (DataCache.uncached(a)) {
       const slot = this._find(l);
       if (slot >= 0 && this.dirty[slot] !== 0) {
-        const s = slot * DCACHE_LINE;
-        // the lab has no cache, so U8 already holds the cached store's byte; the camera's memory still holds base, the
-        // byte at the fill. They differ only when the store changed the byte (a store of the same value reads the same)
+        const m = l * DCACHE_LINE;
         for (let b = k; b < k + w; b++) {
-          if ((this.dirty[slot] & (1 << b)) && this.base[s + b] !== this.U8[l * DCACHE_LINE + b]) { this.report('cache-uncached-stale', a, w, 'r', this.U8[l * DCACHE_LINE + b], `a cached store's byte not written back (memory still 0x${this.base[s + b].toString(16).padStart(2, '0')})`); break; }
+          if (this._ahead(slot, m, b)) { this.report('cache-uncached-stale', a, w, 'r', this.U8[m + b], `a cached store's byte not written back (memory still 0x${this.base[slot * DCACHE_LINE + b].toString(16).padStart(2, '0')})`); break; }
         }
       }
     }
@@ -105,11 +117,30 @@ export class DataCache {
       let slot = this._find(l);
       if (slot < 0) slot = this._fill(l);                  // write-allocate: the line comes in with memory's bytes
       const s = slot * DCACHE_LINE;
-      for (let b = 0; b < w; b++) { this.data[s + k + b] = (v >>> (8 * b)) & 0xff; this.dirty[slot] |= 1 << (k + b); }
+      const pc = ctx.pc(), ret = ctx.mdr();
+      for (let b = 0; b < w; b++) { this.data[s + k + b] = (v >>> (8 * b)) & 0xff; this.dirty[slot] |= 1 << (k + b); this.by[s + k + b] = pc; this.ret[s + k + b] = ret; }
       this.age[slot] = ++this.clock;
     } else if (DataCache.uncached(a)) {
       const slot = this._find(l);
-      if (slot >= 0) for (let b = 0; b < w; b++) this.behind[slot] |= 1 << (k + b);
+      if (slot >= 0) for (let b = 0; b < w; b++) { this.behind[slot] |= 1 << (k + b); this.base[slot * DCACHE_LINE + k + b] = (v >>> (8 * b)) & 0xff; }
+    }
+  }
+  // before a device reads len bytes of memory at offset o: the first byte that only the cache holds, once per read, by
+  // the store that left it there. device: its name (src/machine.mjs devices)
+  dma(device, o, len) {
+    this.counts.device_reads++;
+    const end = o + len;
+    for (let l = o >>> 4; l * DCACHE_LINE < end; l++) {
+      const slot = this._find(l);
+      if (slot < 0 || this.dirty[slot] === 0) continue;
+      const m = l * DCACHE_LINE;
+      for (let b = Math.max(0, o - m); b < Math.min(DCACHE_LINE, end - m); b++) {
+        if (!this._ahead(slot, m, b)) continue;
+        const s = slot * DCACHE_LINE + b;
+        this.report('cache-dma-stale', (UNCACHED_LO + m + b - this.dramOff) >>> 0, 1, 'r', this.U8[m + b],
+          `a cached store's byte not written back (memory still 0x${this.base[s].toString(16).padStart(2, '0')})`, { device, pc: this.by[s], ret: this.ret[s] });
+        return;
+      }
     }
   }
   // K-CFLUSH: every line written back and invalidated

@@ -330,6 +330,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     addRegion({ base, size, kind: K_RAM, off: allocWindow(size), name: 'om1.lab-scratch' });
   }
 
+  const busViews = [];                         // the devices' views of the bus under --strict cache (Bus.seenBy)
   let gen = myGen;
   const live = () => { if (gen !== generation) throw gen === -1 ? new Aborted() : new Error('machine replaced by a newer createMachine()'); };
   let chain = null;                            // a paused continue (cont with a budget)
@@ -644,7 +645,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       const cpuS = {};
       for (const k of Object.keys(S)) if (k !== 'intc') cpuS[k] = S[k];
       return { gen: myGen, mem: mem.memSnapshot(), R: R.slice(), S: cpuS, interp: interpState(),
-        devices: snapshotDevices(this.devices, [m, ...Object.values(this.devices), rom], mem.buf),
+        devices: snapshotDevices(this.devices, [m, ...Object.values(this.devices), ...busViews, rom], mem.buf),
         cores: cores !== null ? cores.snapshot() : null,
         isc: isc.slice(), stderrLines: stderrLines.slice(), stderrBase, stats: { ...stats }, pendingDebug };
     },
@@ -688,6 +689,14 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       pendingDebug = c.pendingDebug; lastStop = c.lastStop; lastWatch = c.lastWatch;
     },
   });
+  // the data-cache model (--strict cache): every device that has the bus reads through a view of it that shows the model
+  // the read, with the device's name
+  if (strict?.cache) {
+    for (const [name, dev] of Object.entries(m.devices)) {
+      if (dev.bus !== bus) continue;
+      busViews.push(dev.bus = bus.seenBy((o, len) => strict.cache.model.dma(name, o, len)));
+    }
+  }
   stats.createMs = clock() - tCreate;
   for (const fn of ON_MACHINE.slice()) fn(m);
   return m;

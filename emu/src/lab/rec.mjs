@@ -334,6 +334,7 @@
 import { FirmwareError, MEMCPY, runtime, disasm, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { K_CFLUSH } from './menu.mjs';
+import { strictCacheFlush } from '../core/mem.mjs';
 import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
 import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143, REC_REQUEST_E143,
   PIC_SIZES_E143 } from '../fw/facts-const.mjs';
@@ -900,7 +901,7 @@ export class RecFile {
   exif_init() {
     if (this.exif_make !== null) return this.exif_make;
     const lab = this.lab, X = this.R.exif;
-    if (X.cflush !== null) lab.wrap(K_CFLUSH, (prev) => (h, r) => disasm(r.mdr) === X.cflush ? h.finish(r) : prev(h, r), 'K-CFLUSH');
+    if (X.cflush !== null) lab.wrap(K_CFLUSH, (prev) => (h, r) => disasm(r.mdr) === X.cflush ? (strictCacheFlush(), h.finish(r)) : prev(h, r), 'K-CFLUSH');
     lab.call(X.init, null, null, null, 2000000);
     const make = this.text(X.template + X.tags.make, 24);
     if (!make) throw new RecError(`H-EXIFINIT: the EXIF template ${h8(X.template)} has no Make after the init`);

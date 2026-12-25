@@ -1257,10 +1257,11 @@ if (take("the movie's time code (E143, E146, E147 default)")) {
 // a movie recording's .MOV file (test_movfile.mjs; docs/hle-gaps/4.3.md 4.3.81): the lab's QuickTime file read by an
 // independent reader (emu/refs/mov.mjs); then REC, 3 s, REC at Movie leaves P1010001.MOV with the recording's frames,
 // sound and time code, which the firmware's own parser takes, the next still is 0002 (S-MOVFILE; the control the mutant
-// no-movfile), and the same on E146 and E147 by the fact movie_file, each in a process of its own
+// no-movfile), and REC at P, whose sound starts later (the control movsound-unplaced); the same on E146 and E147 by the fact movie_file, each in a process of its own
 if (take("a movie recording's file (S-MOVFILE)")) {
   const { movfileUnits, movfileSession } = await import('../test/test_movfile.mjs');
-  const fileRuns = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_movfile.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const fileRuns = [['E146', 'session'], ['E147', 'session'], ['E143', 'sound'], ['E146', 'sound'], ['E147', 'sound']]
+    .map(([m, part]) => [part === 'sound' ? `${m} REC at P,` : m, spawnPool(process.execPath, [new URL('../test/test_movfile.mjs', import.meta.url).pathname, part], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [what, run] of [['the file', () => movfileUnits()], ['E143 default', () => movfileSession()]]) {
     const r = await run();
     console.log(`a movie recording's file (${what}): ${r.checks - r.bad.length}/${r.checks}`);

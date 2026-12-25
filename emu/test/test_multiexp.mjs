@@ -194,7 +194,7 @@ export async function overlaySession() {
     bank[IMG2PLANC / 4] = 0x100;                                                  // (IMG2's own pixels)
     const above = compose(IMG1 | IMG2);
     bank[IMG2PLANC / 4] = PLANC;
-    ok(all.status === 'NONE' && !errs(all).length && (all.header.drawn & 3) === 3 && all.header.assumed & 0x100, `${tag}: composed, both image planes drawn: ${all.status} ${errs(all)} ${all.header.drawn} ${all.header.assumed}`);
+    ok(all.status === 'NONE' && !errs(all).length && (all.header.drawn & 3) === 3 && all.header.assumed & 0x200, `${tag}: composed, both image planes drawn: ${all.status} ${errs(all)} ${all.header.drawn} ${all.header.assumed}`);
     const want = below.words.map((b, i) => (above.words[i] === b ? null : levelBlend(above.words[i], b, PLANC / 2)));
     const differ = both.words.filter((w, i) => want[i] !== null && w !== want[i]).length, mixed = want.filter((w) => w !== null).length;
     ok(mixed > 100000 && differ === 0, `${tag}: ${mixed} pixels are the planes' at ${PLANC / 2} / 128: ${differ} are not`);

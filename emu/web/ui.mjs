@@ -322,6 +322,23 @@ export function createFocusOrigin() {
     byKey: () => keyed,
   };
 }
+// A mouse wheel as a dial: turn(event, id) gives the detents of dial id for a wheel event, -1, 0 or 1. The events' ways
+// add up, WHEEL_PX a detent, since a trackpad sends one swipe as dozens of small ones; a wheel's notch, 100 or more in
+// one event, is one detent. The way is the vertical one, or with Shift, where that is 0, the horizontal one: macOS turns
+// Shift + wheel into a sideways scroll (X: NSEvent of a line scroll, 0 and 3 without Shift, 3 and 0 with it). A swipe
+// sideways turns nothing. Another dial starts from 0
+export const WHEEL_PX = 40;
+export function createWheel() {
+  let way = 0, dial = null;
+  return (e, id) => {
+    if (id !== dial) { way = 0; dial = id; }
+    way += e.deltaY || (e.shiftKey ? e.deltaX : 0);
+    if (Math.abs(way) < WHEEL_PX) return 0;
+    const detents = Math.sign(way);
+    way = 0;
+    return detents;
+  };
+}
 // A camera button's accessible name: the control's name, after the word on the button where the name lacks it (voice
 // control asks for what it reads: "Hinge"). A glyph (●, ▲, ½) is no word.
 export const buttonLabel = (name, text) => (/[a-z]{2}/i.test(text) && !name.toLowerCase().includes(text.toLowerCase()) ? `${text}: ${name}` : name);
@@ -651,6 +668,16 @@ export function createPlayerUI(host) {
     dial.querySelectorAll('.pos').forEach((b) => { const on = +b.dataset.pos === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   }
 
+  // the mouse wheel over el turns the dial which(event) names (createWheel)
+  function wheelDial(el, which) {
+    const turn = createWheel();
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const id = which(e), detents = turn(e, id);
+      if (detents) send({ type: 'dial', id, detents });
+    }, { passive: false });
+  }
+
   // ---- buttons ----------------------------------------------------------------------------------------------------------
   function wireButtons() {
     if (BYID.exp?.label && $('lbl-isoexp')) $('lbl-isoexp').textContent = `${BYID.iso?.label || 'ISO'} / ${BYID.exp.label}`;
@@ -672,7 +699,7 @@ export function createPlayerUI(host) {
         b.setAttribute('aria-label', `${d.dataset.dial} dial ${+b.dataset.d > 0 ? 'next' : 'previous'}`);
         b.addEventListener('click', () => send({ type: 'dial', id: d.dataset.dial, detents: +b.dataset.d }));
       });
-      d.addEventListener('wheel', (e) => { e.preventDefault(); send({ type: 'dial', id: d.dataset.dial, detents: e.deltaY > 0 ? 1 : -1 }); }, { passive: false });
+      wheelDial(d, () => d.dataset.dial);
     });
     document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => modeStep(+b.dataset.mode)));
   }
@@ -715,7 +742,7 @@ export function createPlayerUI(host) {
   addEventListener('pointercancel', releasePointer, true);
 
   // ---- touch on the monitor --------------------------------------------------------------------------------------------
-  let touching = false, lastMove = 0, wheelAcc = 0;
+  let touching = false, lastMove = 0;
   const pos = (e) => panelPixel(cv.getBoundingClientRect(), e, host.getModel?.()?.panel ?? undefined);
   cv.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.ctrlKey) return;             // a finger or the left button; Ctrl+click is macOS's right click
@@ -729,11 +756,7 @@ export function createPlayerUI(host) {
   });
   const tup = (e) => { if (!touching) return; touching = false; send({ type: 'touch', action: 'up', ...pos(e) }); };
   cv.addEventListener('pointerup', tup); cv.addEventListener('pointercancel', tup);
-  $('screen').addEventListener('wheel', (e) => {
-    e.preventDefault(); wheelAcc += e.deltaY;
-    if (Math.abs(wheelAcc) < 40) return;
-    send({ type: 'dial', id: e.shiftKey ? 'sub' : 'main', detents: wheelAcc > 0 ? 1 : -1 }); wheelAcc = 0;
-  }, { passive: false });
+  wheelDial($('screen'), (e) => (e.shiftKey ? 'sub' : 'main'));
 
   // ---- frames and status (long polls) ---------------------------------------------------------------------------------
   async function frames() {

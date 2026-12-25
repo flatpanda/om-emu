@@ -642,12 +642,13 @@ if (take("pictures put on the running card")) {
 }
 // a movie file in playback (test_playmovie.mjs, H-MOVPSTART, docs/hle-gaps/4.8.md 4.8.46): the movie player's own
 // parser reads a file built by the test, PLAY shows its thumbnail and length, and Play Movie goes to the decoder's first
-// operation (4.8.54); E146 and E147 in a child process each
+// operation (4.8.54), of the lab's own movie past the headers to the main half's (S-VDEC, 4.8.56); E146 and E147 in a
+// child process each
 if (take("a movie file in playback (E143, E146, E147)")) {
-  const { movieUnits, vdecUnits, playMovieSession, playMovieForm, playMovieControl } = await import('../test/test_playmovie.mjs');
+  const { movieUnits, vdecUnits, vdecJobUnits, playMovieSession, playMovieDecode, playMovieForm, playMovieControl } = await import('../test/test_playmovie.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_playmovie.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  const rows = [movieUnits(), vdecUnits(), await playMovieSession(), await playMovieForm(), await playMovieControl()];
-  console.log(`a movie file in playback (E143): the built file, the decoder's registers, in play, a file of another form, the control ${rows.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}`);
+  const rows = [movieUnits(), vdecUnits(), vdecJobUnits(), await playMovieSession(), await playMovieDecode(), await playMovieForm(), await playMovieControl()];
+  console.log(`a movie file in playback (E143): the built file, the decoder's registers, its header job, in play, the lab's own movie, a file of another form, the control ${rows.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}`);
   rows.flatMap((r) => r.bad).forEach((x) => { console.log('  ', x); bad += 1; });
   for (const [m, run] of runs) {
     const r = await run;

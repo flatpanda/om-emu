@@ -213,10 +213,11 @@ export const FAMILIES = {
     // character write 0x500003e4 uses; the extent is the firmware's own register list (0x500faa34..0x500faa78: +0x00 to
     // +0x50). E146's and E147's character writes are the same bytes with the same two words (0x500003e4, 0x500003d3, D)
     uart: { base: 0x98700000, size: 0x54, free: 0x1c, send: 0x18 },
-    // the movie decoder's three units at 0x99400000 + (n << 16) (src/dev/vdec.mjs; docs/hle-gaps/4.8.md 4.8.54): the driver
-    // in segment 8's codec code, 0x51744900..0x5175a900. E143's (D); E146 and E147 load the same three bases as often
-    // (X: a count of the constants in the three main blocks)
-    vdec: { base: 0x99400000 },
+    // the movie decoder's three units at 0x99400000 + (n << 16) (src/dev/vdec.mjs; docs/hle-gaps/4.8.md 4.8.54, 4.8.56): the
+    // driver in segment 8's codec code, 0x51744900..0x5175a900. E143's (D); E146 and E147 load the same three bases as often
+    // (X: a count of the constants in the three main blocks). irq_bacd: the BACD half's end, which the AV init attaches
+    // with the handler 0x51741cb4 at level 5 on CPU 1 (0x50527c0b; E146 0x50504a9c, E147 0x50513b6e the same, D)
+    vdec: { base: 0x99400000, irq_bacd: 305 },
     // the image library's pipeline block and the JPEG codec (src/dev/imgpipe.mjs, S-IMGPIPE; docs/hle-gaps/4.8.md 4.8.13):
     // the words the play module's view decode writes (the units' set-up 0x5048134d, the go 0x504814d2, the end
     // 0x504814ef, the codec's start 0x5050a2ba) and IRQ 288, which the library's init attaches with the handler

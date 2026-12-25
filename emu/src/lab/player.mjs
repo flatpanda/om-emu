@@ -899,6 +899,7 @@ export class Player {
     if (this.session?.prompt_rests) used.push('H-PROMPTREST');                             // lab time run on until the clock prompt is back (play.mjs prompt_rest)
     if (this.session?.lab?.sim?.m?.devices.bus?.nach_flushes) used.push('A-NACH-1');          // a NACH unit's flush (bus.mjs)
     if (this.session?.lab?.sim?.m?.devices.vdec?.touched) used.push('A-VDEC-1');              // the movie decoder's set-up (vdec.mjs)
+    if (this.session?.lab?.sim?.m?.devices.vdec?.jobs) used.push('S-VDEC', 'A-VDECIE', 'A-VDECDONE', 'A-VDECTIME', 'A-VDECCODE', 'A-VDECPATH');   // a stream's headers read by the decoder's BACD half (vdec.mjs)
     if (this.session?.camapp?.play_native?.movie) used.push('H-MOVPSTART');               // the movie player's tasks (playmod.mjs MoviePlayer)
     if (this.session?.lab?.cpu0_serves) used.push('H-CPU0SERVE');                         // another core's idle step ended for CPU 0's kick (cpu2.mjs cpu0_serve)
     if (this.session?.yield_rests) used.push('H-YIELDREST');                               // lab time run on through the application's one-tick yields (play.mjs yield_rest)

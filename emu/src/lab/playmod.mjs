@@ -29,8 +29,9 @@
 //                AV_ON_DEMAND), which AVM_CPUSW starts for the open, is allowed on CPU 1. The view needs no picture
 //                of the stream: the file's own thumbnail is shown. Play Movie (movp_run, command 5) flushes a
 //                cache at 0x50528cf8 (called at 0x5175164e; src/dev/bus.mjs, A-NACH-1), checks the file's form (a
-//                file it does not take ends in ID_ST_MOVIE_WARNING; docs/hle-gaps/4.8.md 4.8.54), sets the decoder up
-//                and stops by name on CPU 1 at its first operation (src/dev/vdec.mjs), which nothing answers (X)
+//                file it does not take ends in ID_ST_MOVIE_WARNING; docs/hle-gaps/4.8.md 4.8.54), has the
+//                decoder read the first picture's headers (src/dev/vdec.mjs S-VDEC) and stops by name on CPU 1 at the
+//                operation that makes the picture, which nothing answers (X; 4.8.56)
 //   S-IMGPIPE    the view's decode, the image library's request the play module makes: the library's issue
 //                0x5048f331 and its wait 0x5048f6e4, called only by the play module, from
 //                play_img_make_view_division (0x518b44fc: 0x518b478b, 0x518b4799) and the decode before it

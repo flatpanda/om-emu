@@ -26,7 +26,8 @@
 //                  refused (player.mjs card_put); and PLAY on it: the firmware's movie player
 //                  (H-MOVPSTART) opens the lab's file and shows the movie view, its record the file's size in pixels,
 //                  rate, length and time code. Last, OK and its menu's Play Movie: the camera's checks take the lab's
-//                  file, and CPU 1 stops by name at the movie decoder (as in test_playmovie.mjs)
+//                  file, the decoder reads its headers (S-VDEC), and CPU 1 stops by name at the main half (as in
+//                  test_playmovie.mjs)
 //   movfileSoundSession (the same bodies) REC at P: the sound at the picture's time (its comment)
 //   node emu/test/test_movfile.mjs [units|session|sound]        (OM_EMU_MODEL=E146 or E147 for those)
 import { fileURLToPath } from 'node:url';
@@ -316,7 +317,7 @@ export async function movfileSession() {
         const press = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(1500); return s.status().gui_name; }, menu = press('ok');
         let stop = '';
         try { stop = press('ok'); } catch (e) { stop = e.message; }
-        ok(menu === MENU && /the movie decoder is not modelled: unit 0, stage B's operation/.test(stop), `${tag}: OK, then Play Movie on the lab's own file: ${menu}, ${stop.slice(0, 300)}`);
+        ok(menu === MENU && /the movie decoder's main half is not modelled: unit 0/.test(stop) && s.lab.sim.m.devices.vdec.jobs === 1, `${tag}: OK, then Play Movie on the lab's own file: ${menu}, ${stop.slice(0, 300)}`);
       }
     } catch (e) { ok(false, `${tag}: ${e.message.slice(0, 800)}`); }
     try { pl?.close_session(); } catch { /* stopped at the decoder */ }

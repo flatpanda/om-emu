@@ -13,7 +13,11 @@
 //                  picture of a moving scene, then a still one again: the files have the same bytes and the last frame
 //                  is the same. The control: with the noise drawn from the count of the rendered frames (as it was
 //                  until 2026-12-24) the replay's differ
-//   node emu/test/test_replaydoc.mjs [CASE ...]    (cases: control, lever, pictures)
+//   touchReplay    (E144 by OM_EMU_MODEL, any body with a monitor under 900 x 600) a tap and a drag at the panel's right
+//                  edge, in the document as the page sent them until 2026-12-24, past the edge: the replay holds them there,
+//                  has the session's gestures and says so once. An input the session cannot have taken is said too, and the
+//                  session's own document says nothing
+//   node emu/test/test_replaydoc.mjs [CASE ...]    (cases: control, lever, pictures, touch)
 import { fileURLToPath } from 'node:url';
 
 const J = JSON.stringify;
@@ -63,13 +67,13 @@ async function lab() {
     return { doc: J(doc), end, stops };
   };
   const replay = (text) => {
-    const p = new Player({ ...args, idle: 'off', replay: 'log/s.json' }, env({ wallClock: () => performance.now() / 1000, readReplay: () => text }));
+    const said = [], p = new Player({ ...args, idle: 'off', replay: 'log/s.json' }, env({ wallClock: () => performance.now() / 1000, readReplay: () => text, note: (x) => said.push(x) }));
     const run = p.run_replay;
     let end = null;
     p.run_replay = (entries) => { run.call(p, entries); end = state(p); };
     p.submit({ type: 'control', op: 'quit' });
     p.run();
-    return { end, ran: p.log };
+    return { end, ran: p.log, said };
   };
   return { MODEL, live, replay };
 }
@@ -129,7 +133,25 @@ export async function pictureReplay() {
   return { checks, bad };
 }
 
-const CASES = { control: controlReplay, lever: leverReplay, pictures: pictureReplay };
+export async function touchReplay() {
+  const bad = [];
+  let checks = 0;
+  const { MODEL, live, replay } = await lab(), ok = (c, m) => { checks += 1; if (!c) bad.push(`${MODEL}: ${m}`); };
+  const { MODEL_INFO } = await import('../src/fw/model.mjs');
+  const [w] = MODEL_INFO.panels.tft, touch = (action, x) => ({ type: 'touch', action, x, y: 300 });
+  const a = live([1000, touch('down', w - 1), 80, touch('up', w - 1), 1500, touch('down', w - 20), 200, touch('move', w - 1), 200, touch('up', w - 1), 1000]), doc = JSON.parse(a.doc);
+  const gestures = (l) => J(l.filter((e) => e.record?.gestures?.length).map((e) => e.record.gestures.map((g) => [g.name, g.x, g.y])));
+  // the page's pixels then: the same places, some past the edge
+  const past = { ...doc, inputs: doc.inputs.map((e) => (e.input.x === w - 1 ? { ...e, input: { ...e.input, x: 880 } } : e)) };
+  const own = replay(a.doc), b = replay(J(past));
+  ok(w < 881 && /"PRESS"/.test(gestures(doc.inputs)) && !own.said.length && gestures(own.ran) === gestures(doc.inputs), `the session's own document: ${gestures(own.ran)}, the session ${gestures(doc.inputs)}; ${J(own.said)}`);
+  ok(same(a.end, b.end) && gestures(b.ran) === gestures(doc.inputs) && b.said.length === 1 && b.said[0].includes(`a touch at 880,300, is off the ${w} x `), `with the touches past the edge: ${gestures(b.ran)}; ${J(b.said)}`);
+  const at = doc.inputs.at(-1), c = replay(J({ ...doc, inputs: [...doc.inputs, { ...at, idx: 99, input: { type: 'dial', id: 'main', detents: 'x' } }] }));
+  ok(c.said.length === 1 && /^--replay: log entry 99 \(dial\), which the session took, is refused here, .*is not an integer/.test(c.said[0]) && gestures(c.ran) === gestures(doc.inputs), `an entry that is refused: ${J(c.said)}`);
+  return { checks, bad };
+}
+
+const CASES = { control: controlReplay, lever: leverReplay, pictures: pictureReplay, touch: touchReplay };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const names = process.argv.slice(2).length ? process.argv.slice(2) : (process.env.OM_EMU_MODEL ?? 'E143') === 'E143' ? ['control', 'lever'] : ['pictures'];
   let n = 0;

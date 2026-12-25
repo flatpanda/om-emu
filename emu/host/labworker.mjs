@@ -53,6 +53,7 @@ const env = {
   deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })),
   wallClock, queue, flags,
   readReplay: (p) => fs.readFileSync(p, 'utf8'),
+  note,                              // a line for the user: where a --replay leaves its log (src/lab/player.mjs run_replay)
   logSink: logSink(out),             // (an earlier run's log in the same --out replaced: host/logfiles.mjs)
   labKills: () => Atomics.load(flags, F_KILL),
   debugHost,                         // the live debug route's trace files and disassembler (src/debug/live.mjs)

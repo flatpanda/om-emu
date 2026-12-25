@@ -4176,14 +4176,15 @@ if (take("play's WAIT slices")) {
   bad += wu.bad.length + ws.bad.length + wi.bad.length + wr.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // a session's document replayed (test_replaydoc.mjs): a self-timer's picture before Restart and before the power lever,
-// and the lever with the USB cable in, on E143 here; the pictures' files and the last frame on E118 in its own process
+// and the lever with the USB cable in, on E143 here; the pictures' files and the last frame on E118 and an old log's
+// touches past the panel's edge on E144, each in its own process
 if (take("a session's document replayed")) {
   const T = await import('../test/test_replaydoc.mjs');
-  const e118 = spawnPool(process.execPath, [new URL('../test/test_replaydoc.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E118' } });
-  const rs = [await T.controlReplay(), await T.leverReplay()], o = await e118;
-  console.log(`a session's document replayed: E143 ${rs.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}; E118 ${o.status === 0 ? 'ok' : 'FAILED'}`);
-  [...rs.flatMap((r) => r.bad), ...(o.status === 0 ? [] : (o.stdout + o.stderr).trim().split('\n'))].forEach((x) => console.log('  ', x));
-  bad += rs.reduce((n, r) => n + r.bad.length, 0) + (o.status === 0 ? 0 : 1);
+  const othersRun = Promise.all([['E118', 'pictures'], ['E144', 'touch']].map(async ([m, name]) => [m, await spawnPool(process.execPath, [new URL('../test/test_replaydoc.mjs', import.meta.url).pathname, name], { env: { ...process.env, OM_EMU_MODEL: m } })]));
+  const rs = [await T.controlReplay(), await T.leverReplay()], others = await othersRun;
+  console.log(`a session's document replayed: E143 ${rs.map((r) => `${r.checks - r.bad.length}/${r.checks}`).join(', ')}; ${others.map(([m, o]) => `${m} ${o.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...rs.flatMap((r) => r.bad), ...others.flatMap(([, o]) => (o.status === 0 ? [] : (o.stdout + o.stderr).trim().split('\n')))].forEach((x) => console.log('  ', x));
+  bad += rs.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, o]) => o.status !== 0).length;
 }
 // the resource tables from the NAND (H-RESINIT, S-RESNAND): the NAND view, the extract and the sound area's builder,
 // then the tables and the resource API's answers in play on E143 (the .BIN, the browser's extract, a lab-made sound

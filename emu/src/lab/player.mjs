@@ -27,6 +27,7 @@
 // resolvePath}: the live debug route's trace files and disassembler, host/debughost.mjs). Either host may add patch:
 // the summary of the patch overlay rom and resBlock were made with (src/fw/patch.mjs applyPatches), which the status
 // and session.json then carry as their patch field (absent without one), so a patched run is never taken for stock.
+// note(text): a line for the user, where a --replay leaves its log (run_replay; optional).
 // Debug inputs ({type: 'debug', op, ...}, --debug-api only) go to the live debug route (src/debug/live.mjs), made at the
 // first one: they run between ticks, outside the session log and the B7 gate, and answer with the result's debug field;
 // a halted session ticks only debug inputs and controls (the others wait held, in their order).
@@ -1914,7 +1915,19 @@ export class Player {
   // the lab time the session did; a frame waits for a later entry when its boundary lies past the
   // next entry's lab time; restart, power and camapp run where they were logged, at the lab time the session had
   // reached (none: no session was open, or a log from before 2026-12-24, whose controls run right after the entry before).
+  // A log holds only inputs the session took, so one that is refused here is where the replay leaves it: said (env.note).
+  // A touch off the panel, in a page's log from before 2026-12-24 on a body whose monitor is smaller than 900 x 600, is
+  // held to the edge, where the lab put it then (play.mjs touch), and that is said too.
   run_replay(entries) {
+    const say = (text) => this.env.note?.(`--replay: ${text}`), [pw, ph] = MODEL_INFO.panels.tft;
+    let edge = 0;
+    const onPanel = (inp, e) => {
+      if (inp.type !== 'touch' || !isNum(inp.x) || !isNum(inp.y)) return inp;
+      const at = (v, n) => Math.max(0, Math.min(n - 1, Math.trunc(v))), x = at(inp.x, pw), y = at(inp.y, ph);
+      if (x === inp.x && y === inp.y) return inp;
+      if (!edge++) say(`log entry ${label(get(e, 'idx'))}, a touch at ${inp.x},${inp.y}, is off the ${pw} x ${ph} panel: it and others like it are held to the edge, as the lab did when it was recorded`);
+      return { ...inp, x, y };
+    };
     this.idle = 'off';
     const slicesOf = (e) => (this.a.x_mutant === 'replay-one-wait' ? [] : get(e, 'idle_slices') ?? []);
     const waitFor = (e) => {                         // the session's lab time to the entry's
@@ -1972,9 +1985,15 @@ export class Player {
           this.after_lab_time(m);                    // the gestures pending at this lab time go to the GUI
           continue;
         }
-        inp = { ...inp, seq: -1, t_wall: this.wall() };
+        inp = { ...onPanel(inp, e), seq: -1, t_wall: this.wall() };
+        const before = this.input_error, logged = this.log_count;
+        this.input_error = null;
         this.apply(inp);                             // a failure closes the session (the loop then ends)
         if (this.session === null && this.phase === 'error') return;
+        if (this.log_count === logged) {             // (nothing ran: refused, or a release that does nothing)
+          if (this.input_error === null) this.input_error = before;
+          else say(`log entry ${label(get(e, 'idx'))} (${typeOf(inp)}), which the session took, is refused here, and the replay goes on without it: ${cut(this.input_error, 300)}`);
+        }
       }
     } finally {
       this.replay_limit = null;

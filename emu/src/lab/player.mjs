@@ -549,13 +549,23 @@ export class Player {
       ...(this.camapp_native_tra && this.take_reply ? { camapp_take_reply: true } : {}),
       ...(this.usb_start !== null ? { usb_start: this.usb_start } : {}), ...(this.usb_host ? { usb_host: true } : {}), ...(this.usb_dps ? { usb_dps: true } : {}), ...(this.dial_writer ? { dial_writer: true } : {}) };
   }
-  open_session() {
+  start_tab() {
+    const a = this.a, tab = a.tab.split(',').map(decimalInt);
+    if (tab.length !== 3 || tab.includes(null)) throw new ValueError(`--tab ${show(a.tab)}: three integers T,P,C`);
+    return tab;
+  }
+  // the session open_session enters, no lab made yet: an option this body does not take is refused here (a ValueError),
+  // which a host can ask before it starts one (host/playcli.mjs startRefusal)
+  new_session(tab = this.start_tab()) {
     const a = this.a;
+    return new PlaySession(this.env, { opts: this.opts(), lang: a.lang, device: a.device, start: tab, out: `${a.out}/shots`, tag: 'play',
+      a15: (a.a15 ?? 'auto') === 'on' });
+  }
+  open_session() {
     this.lever_off_kept = false;                      // power(): the lever's off a session kept on (the USB cable in)
     this.slept = this.woke_by = null;                 // sleep_end, wake
     this.set_phase('starting');
-    const tab = a.tab.split(',').map(decimalInt);
-    if (tab.length !== 3 || tab.includes(null)) throw new ValueError(`--tab ${show(a.tab)}: three integers T,P,C`);
+    const tab = this.start_tab();
     const first = !this.opened;
     if (first) {                               // the log's start: a replay starts its first session there (replayCarried)
       this.opened = true;
@@ -568,8 +578,7 @@ export class Player {
       if (kept?.data.size) this.card_kept_record = { sectors: kept.sectors, stored: kept.data.size };
       if (this.card_out_record || this.card_kept_record) this.env.logSink?.('session.card.json', JSON.stringify({ out: this.card_out_record, ...(this.card_kept_record ? { kept: this.card_kept_record } : {}) }));
     }
-    const s = new PlaySession(this.env, { opts: this.opts(), lang: a.lang, device: a.device, start: tab, out: `${a.out}/shots`, tag: 'play',
-      a15: (a.a15 ?? 'auto') === 'on' });
+    const s = this.new_session(tab);
     // env.onPlaySession (the session replayer's recorder): the session and its lab as they stand right
     // after enter returned or raised (a failed enter closes and nulls the lab).
     try { s.enter(); } finally {

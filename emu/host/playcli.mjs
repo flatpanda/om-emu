@@ -11,7 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Worker, MessageChannel } from 'node:worker_threads';
-import { REPO, loadImage, exitFor, overlayPatches, patchedFirmware } from '../checks/lib/env.mjs';
+import { REPO, loadImage, createHash, scpuEnv, exitFor, overlayPatches, patchedFirmware } from '../checks/lib/env.mjs';
 import { PatchRefused, patchLine } from '../src/fw/patch.mjs';
 import { startUnloaded, unloadedLine, startSecReady } from '../src/lab/patchaudit.mjs';
 import { secReadyLine, secReadyReport } from '../src/lab/secready.mjs';
@@ -20,7 +20,7 @@ import { RuntimeError, ValueError } from '../src/lab/errors.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
-import { replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayLensRefusal, lensAsked, lensOption, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
+import { Player, replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayLensRefusal, lensAsked, lensOption, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
 import { replayModelRefusal, replayFileRefusal, replayCards, replayPhotos } from '../src/lab/sessionfile.mjs';
 import { readScenePhoto } from './scenephoto.mjs';
 import { photoDoc } from '../src/lab/scenephoto.mjs';
@@ -34,7 +34,7 @@ import { createPlayServer, pngCache, pngRgba } from './server.mjs';
 import { jpegRgba } from '../web/cardfiles.mjs';
 import { cardGiB, cardSectors } from '../src/lab/sdcard.mjs';
 import { cardPut, CardFsError } from '../src/lab/cardfs.mjs';
-import { cardChoice, openKeptCard, holdCard, cardHolder } from './card.mjs';
+import { cardChoice, openKeptCard, holdCard, cardHolder, secondCard } from './card.mjs';
 import { readLocal } from './cardfile.mjs';
 import { STORAGE } from '../src/lab/storage.mjs';
 import { installSignals, installLabKill } from './signals.mjs';
@@ -351,7 +351,8 @@ export async function main(argv) {
   // downloads or unpacks (the page has no view of the terminal's progress), and starts a new session in the chosen
   // model's default out directory, so --out (its session.json would be overwritten) and --replay (the log is the old
   // model's) refuse it, and so does --card-put (it would put the same files on the other model's card). A model the lab
-  // does not load on, or whose kept settings or card a start refuses, is refused before this session stops (labLoads).
+  // does not load on, whose kept settings or card a start refuses, or whose body does not take the options this server was
+  // started with, is refused before this session stops (labLoads).
   const onSwitch = async (code) => {
     if (pending() !== null) return `already switching to ${pending()}`;
     if (over['--patch']) return `a session with a patch cannot switch (it is for ${MODEL}'s blocks): take the patch out in the start options first`;
@@ -555,15 +556,33 @@ export function keptStart(a, { build = null, own = null, size = process.env.OM_E
   }
 }
 
+// Why a start of this process's model with play's options a would not come up, or null; own: the process id of the player
+// that asks before it restarts on this model. What it keeps (keptStart), then what the lab worker would meet before a
+// lab is made: the second slot's card, the Player's and the session's own refusals of an option this body does not take
+// (--device evf, --hdmi on, OM_EMU_CARD2 and the others), which there end the worker or leave the page without a session
+export function startRefusal(a, own) {
+  const { refuse, cd } = keptStart(a, { own });
+  if (refuse) return refuse;
+  try {
+    const second = secondCard(process.env.OM_EMU_CARD2, process.env.OM_EMU_CARD2_SIZE, cd.file);
+    second.card2?.open();
+    new Player(a, { rom: loadImage(), createHash, ...second, ...scpuEnv() }).new_session();
+  } catch (e) {
+    if (e instanceof TypeError || e instanceof ReferenceError) throw e;     // a bug, not a refusal
+    return e.message;
+  }
+  return null;
+}
+
 // Whether a start on a model would come up: a child node imports this module and the worker's Player there as
 // bin/play.mjs does (host/modelarg.mjs importLab), so a model that throws at import (src/fw/board.mjs: a board fact its family
-// lacks) is refused while this session runs instead of killing the re-executed server; so is one whose kept settings or
-// card the start would refuse (keptStart). null, or the child's refusal.
+// lacks) is refused while this session runs instead of killing the re-executed server; so is one that a start with
+// these options would refuse (startRefusal). null, or the child's refusal.
 function labLoads(code, a) {
   const lab = (u) => `await importLab(${JSON.stringify(PROG)}, ${JSON.stringify(new URL(u, import.meta.url).href)})`;
   const src = `import { importLab } from ${JSON.stringify(new URL('./modelarg.mjs', import.meta.url).href)};` +
-    `const { keptStart } = ${lab('./playcli.mjs')}; ${lab('../src/lab/player.mjs')};` +
-    `const { refuse } = keptStart(${JSON.stringify({ nvram: a.nvram, card: a.card })}, { own: ${process.pid} }); if (refuse) { process.stderr.write(refuse); process.exitCode = 1; }`;
+    `const { startRefusal } = ${lab('./playcli.mjs')};` +
+    `const refuse = startRefusal(${JSON.stringify({ ...a, nvram: a.nvram, card: a.card })}, ${process.pid}); if (refuse) { process.stderr.write(refuse.replaceAll('\\n', ' ')); process.exitCode = 1; }`;
   return new Promise((resolve) => {
     const c = spawn(process.execPath, ['--input-type=module', '-e', src], { env: { ...process.env, OM_EMU_MODEL: code }, stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';

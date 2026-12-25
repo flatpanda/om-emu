@@ -3066,6 +3066,13 @@ if (take("a checkout with a space in its path")) {
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
 }
+// a switch of model or lens the restarted server would refuse, refused while the session runs (host/playcli.mjs
+// startRefusal; test_switchopts.mjs): E145's refusals in a process of its own, a play server on E143
+if (take("start options a restart carries over")) {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_switchopts.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: 'E143' } });
+  console.log((r.stdout + r.stderr).trim());
+  bad += r.status === 0 ? 0 : 1;
+}
 // the kept card (src/lab/cardkeep.mjs): bin/play.mjs keeps it by default per model, across a lens change and a killed
 // server; the browser player in OPFS across a reload without notice (Chrome and the .BIN, else named as not run)
 if (take("the kept card")) {

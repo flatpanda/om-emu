@@ -2883,8 +2883,8 @@ if (take("settings init chain")) {
 }
 // the mode dial's B (test_bulb.mjs; docs/hle-gaps/4.3.md 4.3.76, 4.3.86): the rule of the exposure module's parameter
 // init on synthetic and unpacked bodies, then on E143 here and on E146 and E147 in processes of their own BULB, LIVE
-// TIME and LIVE COMP selected, BULB's shot held to S2's release, LIVE TIME's from press to press, and as the controls
-// M's and P's held shots at their own times and LIVE TIME without its readout events
+// TIME and LIVE COMP selected, BULB's shot held to S2's release, LIVE TIME's from press to press, LIVE COMP's to its
+// first merge, and as the controls M's and P's held shots at their own times and LIVE TIME without its readout events
 if (take("the mode dial's B (E143, E146, E147)")) {
   const { bulbUnits, bulbSession } = await import('../test/test_bulb.mjs');
   const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
@@ -2892,7 +2892,7 @@ if (take("the mode dial's B (E143, E146, E147)")) {
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
   const bu = bulbUnits(), bs = await bulbSession(), others = await othersRun;
-  console.log(`the mode dial's B: the parameter init's rule ${bu.checks - bu.bad.length}/${bu.checks}; BULB held, LIVE TIME, LIVE COMP selected, controls: E143 ${bs.checks - bs.bad.length}/${bs.checks}, ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  console.log(`the mode dial's B: the parameter init's rule ${bu.checks - bu.bad.length}/${bu.checks}; BULB held, LIVE TIME, LIVE COMP to its merge, controls: E143 ${bs.checks - bs.bad.length}/${bs.checks}, ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...bu.bad, ...bs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += bu.bad.length + bs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }

@@ -177,7 +177,11 @@ export async function playFileSession(out = null) {
   try {
     const { pl, s, lab, name, press } = one, cam = s.camapp;
     const card_file = (n) => { const vol = openVolume((lba, k) => card.read(lba, k)); return vol.data(vol.find(`${dir}/P101${String(n).padStart(4, '0')}.JPG`)); };
+    // INFO's detail view blinks the highlight and shadow warning over the picture (A-HILIGHT-2, A-HILIGHT-3): the frame is
+    // taken in the half of the blink that shows the picture
     const show = async (label) => {
+      for (let k = 0; k < 60 && s.hilight_blink?.(); k++) { s.idle_slice(lab.lab_time() + 50e6); s.frame(); }
+      ok(!s.hilight_blink?.(), `${MODEL}, ${label}: the highlight warning's blink never ends`);
       if (out) { const { pngRaw } = await import('../host/server.mjs'); fs.writeFileSync(`${out}/${MODEL}-${label}.png`, pngRaw(...s.frame('boundary', true))); }
       return s.frame();
     };

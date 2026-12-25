@@ -145,7 +145,7 @@ function portTests(ok) {
   ok(rd(0x20) === 0x01000000, 'the ISR\'s write-back of it keeps it');
   // refusals
   for (const [what, fn] of [['an RX start without RX enabled', () => wr(CTRL, 0x51)], ['an RX arm of an empty slot', () => wr(0x20, 0x300)], ['another +0x44 bit', () => wr(TX_STATUS, 0x1000)], ['a halfword read', () => rd(TX_CTRL, 2)], ['an unaligned write', () => wr(0x31, 0)],
-    ['a debugger write', () => p.write(TX_CTRL, 0, 4, true)], ['an arm outside memory', () => { wr(TX_ADDR[0], 0x01000000); wr(TX_STATUS, ARM[0]); }],
+    ['a debugger write', () => p.write(TX_CTRL, 0, 4, true)], ['an arm outside memory', () => { wr(TX_ADDR[0], 0x09000000); wr(TX_STATUS, ARM[0]); }],
     ['an SCA run that is not configured', () => { p.scaWrite(SCA_START, 1, 4, false); p.scaWrite(SCA_GO, 1, 4, false); }],
     ['the SCA\'s slot 1', () => p.scaWrite(SCA_START, 0x10, 4, false)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
   wr(0x20, 0);
@@ -359,7 +359,7 @@ function rxTests(ok) {
   ok(p.rxFormat?.rate === 96000 && p.rxFormat.bytes === 3 && early === 0 && rd(RX_STATUS) === R_DONE[0] && m.dbgRead(A, SLOT24).every((v) => v === 0) && m.dbgRead(A + SLOT24, SLOT24).every((v) => v === 0x5a),
     `the 24-bit RX template records 2304 bytes in 4 ms (${p.rxFormat?.name}, status 0x${early.toString(16)} then 0x${rd(RX_STATUS).toString(16)})`);
   wr(CTRL, 0x11); wr(RX_STATUS, 0xf); wr(RX_FMT_A, RFMT04); wr(RX_CTRL, RFMT0C | 4); wr(RX_ADDR[1], B >>> 4); wr(RX_LEN[0], SLOT); wr(RX_LEN[1], SLOT);
-  for (const [what, fn] of [['an RX arm outside memory', () => { wr(RX_ADDR[0], 0x01000000); wr(RX_STATUS, RX_ARM[0]); }], ['another +0x20 bit', () => wr(RX_STATUS, 0x10)],
+  for (const [what, fn] of [['an RX arm outside memory', () => { wr(RX_ADDR[0], 0x09000000); wr(RX_STATUS, RX_ARM[0]); }], ['another +0x20 bit', () => wr(RX_STATUS, 0x10)],
     ['a halfword +0x20 write', () => wr(RX_STATUS, 0, 2)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
 }
 

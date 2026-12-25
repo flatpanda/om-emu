@@ -1,6 +1,6 @@
 // OM-Emu's DMA bus "om1.bus" as the OSD engine sees it, and its backed ranges:
 // 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges, the play module's banks (the board's
-// play_banks and edit_pool, where it gives them) and REC's work pool (work_pool), RAM
+// play_banks and edit_pool, where it gives them) and REC's work pools (work_pool, hires_pool), RAM
 // allocated lazily (zero until written; the ranges may overlap and share pages).
 // The CPU window 0xB8000000..0xBFFFFFFF and its register 0x98100058 (A17): the window aliases om1.bus at (byte 3 of the
 // register) << 27, re-pointed by every valid CPU store to the register (a debugger store is refused). Its reads, bad
@@ -40,8 +40,10 @@ export class Bus {
   // hold it (the E144 family's at 0xdec39800 or 0xfaaf7400, src/fw/facts.mjs lvBank; the others' lies in E143's ranges
   // or the DRAM), or null; work: its work_pool [first, end), MM's pool of REC's work buffers (docs/hle-gaps/4.3.md
   // 4.3.89), rounded out to 4 KiB, below the live-view banks, or null; still: its still_pool [first, end), MM's pool of
-  // the image library's pictures between a still's requests (4.3.92), rounded out alike, or null
-  constructor(machine = null, play = null, pool = null, bank = null, work = null, still = null) {
+  // the image library's pictures between a still's requests (4.3.92), rounded out alike, or null; hires: its hires_pool [first, end),
+  // MM's pool for a High Res Shot on a tripod (4.3.93), as work: it lies over edit_pool and work_pool, as MM lays its
+  // pools over one another for one mode at a time, and shares their pages
+  constructor(machine = null, play = null, pool = null, bank = null, work = null, still = null, hires = null) {
     this.m = machine;
     this.winreg = WINREG_RESET;
     this.nach_flushes = 0;                    // A-NACH-1
@@ -69,6 +71,11 @@ export class Bus {
     if (still) {
       const lo = Math.floor(still[0] / PAGE4K) * PAGE4K, hi = Math.ceil(still[1] / PAGE4K) * PAGE4K;
       if (!(lo < hi && hi <= LV[0][0] && (!work || lo >= work[1]))) throw new Error(`om1.bus: the still pool ${still.map((x) => '0x' + hex8Digits(x)).join('..')} is not between the work pool and the live-view banks`);
+      this.base.push(lo); this.size.push(hi - lo);
+    }
+    if (hires) {
+      const lo = Math.floor(hires[0] / PAGE4K) * PAGE4K, hi = Math.ceil(hires[1] / PAGE4K) * PAGE4K;
+      if (!(lo < hi && hi <= LV[0][0])) throw new Error(`om1.bus: the High Res pool ${hires.map((x) => '0x' + hex8Digits(x)).join('..')} is not below the live-view banks`);
       this.base.push(lo); this.size.push(hi - lo);
     }
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array

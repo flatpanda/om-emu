@@ -567,9 +567,11 @@ export const MODELS = {
     // 0x60026000 (the class-0 pin read 0x50002a36), slot table 0x60026790 and records 0x600268fc (the port's places of
     // E143's; each record's +0 is the pin's word) hold E143's values for them (D, emu/test/test_giokeys.mjs units)
     // work_pool: the pool of REC's work buffers (its construction's words, 0x50512f29 and 0x50512f2f, D);
-    // still_pool: the image library's pictures between a still's requests (0x505132ad, D)
+    // still_pool: the image library's pictures between a still's requests (0x505132ad, D);
+    // hires_pool: that of a High Res Shot's composition (0x50513138 and 0x5051313e, D)
     board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000],
-      work_pool: [0x47FD8000, 0x47FD8000 + 0x2DFE3400], still_pool: [0x832F1080, 0x832F1080 + 0x19C2000], gio_keys: GIO_KEYS_E143 },
+      work_pool: [0x47FD8000, 0x47FD8000 + 0x2DFE3400], still_pool: [0x832F1080, 0x832F1080 + 0x19C2000], gio_keys: GIO_KEYS_E143,
+      hires_pool: [0x08000000, 0x08000000 + 0x6E000000] },
     vsc_extra: [0x6800, 0x1400],
     // the touch panel runs (no touch: false) since 2026-11-14, as E147's: E143's driver and controller with a close
     // that waits for the touch task before its release (0x501ea754: OlyEvSt of pattern 4 on its flag at 0x501ea77d,
@@ -925,10 +927,12 @@ export const MODELS = {
     // pin's word): all dedicated but 49 and 108, which are each the only modelled pin of their groups, thirteen IRQs
     // (D, the tables' bytes; emu/test/test_giokeys.mjs units)
     // work_pool: the pool of REC's work buffers (its construction's words, 0x505220ad and 0x505220b3, D);
-    // still_pool: the image library's pictures between a still's requests (0x505223d4, D)
+    // still_pool: the image library's pictures between a still's requests (0x505223d4, D);
+    // hires_pool: that of a High Res Shot's composition (0x505222bc and 0x505222c2, D)
     board: {
       family: 'E143', library: { base: 0x3FFD0000, size: 0x30000, image: [0, 0x30000 - 0xEFE0, 0xEFE0] },
       vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000], work_pool: [0x4DFD4400, 0x4DFD4400 + 0x31FE0C00], still_pool: [0x8C7D1800, 0x8C7D1800 + 0x19C2000],
+      hires_pool: [0x08000000, 0x08000000 + 0x7D800000],
       gio_keys: { pins: [
         { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },
         { pin: 20, word: 0x9B880700, status: 0x9B882F94, enable: 0x9B8830D4, bits: [0x1, 0x2], irq: 68, shared: false },

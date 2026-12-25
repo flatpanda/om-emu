@@ -304,6 +304,12 @@ const WANT = {
   E130: { stage: 0xa2b40e48, copied: 0xa2b40e4c, test: 0x50022846, wait: 0x5002285f },
   E125: { stage: 0xa2767af8, copied: 0xa2767afc, test: 0x50021ae2, wait: 0x50021afb },
   E139: { stage: 0xa26d69d4, copied: 0xa26d69d8, test: 0x5002551b, wait: 0x50025534 },
+  E144: { stage: 0xa2693f9c, copied: 0xa2693fa0, test: 0x500252a0, wait: 0x500252b9 },
+  E148: { stage: 0xa26e2694, copied: 0xa26e2698, test: 0x5002535c, wait: 0x50025375 },
+  E134: { stage: 0xa28bd8f4, copied: 0xa28bd8f8, test: 0x50022569, wait: 0x50022582 },
+  E145: { stage: 0xa21ee14c, copied: 0xa21ee150, test: 0x5002211d, wait: 0x50022136 },
+  E129: { stage: 0xa2b4d2cc, copied: 0xa2b4d2d0, test: 0x50022e30, wait: 0x50022e49 },
+  E132: { stage: 0xa2b4d2d0, copied: 0xa2b4d2d4, test: 0x50022eec, wait: 0x50022f05 },
 };
 export async function secreadyFirmware() {
   const T = tester(), { ok, bad } = T;

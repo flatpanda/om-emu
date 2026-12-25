@@ -55,6 +55,7 @@ export const REVIEWED = [
   ['E145', [0xa32d4b98, 0xa32d4b9a], 'camapp.mjs LENS_VALID, LENS_ATTACHED, written'],
   ['E118 E120', [0xa32daab0], 'menu.mjs DIAL_TABLE_PTR, checked against the dial select\'s'],
   ['E122 E147', [0xa32daba8], 'play.mjs MODE_DIAL_INDEX, read for a report'],
+  ['E118 E144', [0xa32db178], 'multiexp.mjs SUM_E143\'s saturation, read for a multiple exposure\'s sum by a native TAKE (E143, E146, E147) only'],
   // resnand.mjs TABLES, E143's; another body's are the fact's
   [K3, [0xa32db17c, 0xa32db198], 'resnand.mjs TABLES'],
   [`${K3} E125 E129 E132 E137 E139 E140 E142 E144 E148`, [0xa32db180], 'resnand.mjs TABLES'],

@@ -163,8 +163,10 @@ export const CALLS2_FORMAT = 'om-emu-player-inputs/1';
 // menu (the frames after it; 86e232ba5cdf0199) and a key's step that ends after the job the GUI waits for (four frames
 // of the keys' steps and 143 ms more lab time; d7b22016e0db678a). 2026-12-24: the power manager's later inits by default
 // (H-PWRLATER, S-BATTERY; docs/hle-gaps/4.7.md 4.7.62), more hook stops, the same frames and lab times; with
-// OM_POWER_LATER=off it is the value before
-export const WORKLOAD_DIGEST = 'e8b21559c1a00344';
+// OM_POWER_LATER=off it is the value before (e8b21559c1a00344); and the IO expanders' own tasks by default (H-IOEXPTASK;
+// 4.7.60): 16.7 ms more lab time at the start, up to 0.1 ms a phase and about 280 more hook stops for a MENU press, the
+// same frames; with OM_IOEXP_TASK=off it is e8b21559c1a00344
+export const WORKLOAD_DIGEST = '2c0f5f49ea05676c';
 // The play parser's defaults and the keys the recording adds: the ctor's kwargs must have exactly
 // these keys.
 export const PLAYER_PARSER = { lang: 'en', device: 'tft', evf_layout: false, a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall',

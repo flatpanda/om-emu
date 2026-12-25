@@ -27,16 +27,25 @@ const CUSTOM = [Array.from({ length: 10 }, (_, k) => k + 1), [5, 10, 20, 30], Ar
 // with the switch on; on E143, E146, E147 and E148, which have no 5, the AE group alone is the bracket (X: the BKT
 // sign on the shooting screen of E118, E130, E133, E142, E144 and E148, docs/hle-gaps/4.3.md 4.3.83)
 const AE_5F_13EV = [5, 85, 0, 0, 0], BRACKET_MENU = { 475: 603, 476: 605 }, MODE_AUTOBKT = 5;
+// The other functions of several frames, at one distance from the AE group's id on all nineteen bodies (D, with the
+// names of the bodies that have them: MODE_MULTI_EXPOSURE_FRAME 266, MODE_BRACKET_PICT_ONOFF 404 and MODE_BRACKET_HDR
+// 471 beside 475, or each one more), checked by their allowed lists. The ART bracket counts with the bracket's switch
+// on, where the body has one (X: the BKT sign on E130 and E144 with it on, no change of the screen with it off); the
+// HDR bracket (X: E130, the BKT sign and a quarter of the shots left with the switch off; HDR1 on E148) and Multiple
+// Exposure (X: its sign on E118, E144 and E148; none on E130 and E133, where what the setting does is not read) count
+// without it
+const SEVERAL = { multi: [-209, '0,2'], art: [-71, '0,1'], hdr: [-4, null] };
 
 // {drive, records, custom, bracket: {ae, menu, auto}}: the drive group's id (the lowest of those with a 12 s self
 // timer's record: the others are the button's and the menu's subsets of it), its records by the value its getter
 // answers, {take, drive, seconds}, and the custom self timer's count id (interval and timer follow it), and the
-// bracket's ids, menu and auto null where the AE group alone decides. image: the body's main block, base its address.
-// Throws for no drive group, a value of two different records, no or two custom timers, or an AE bracket elsewhere
+// bracket's ids, menu and auto null where the AE group alone decides, and SEVERAL's by name. image: the body's main
+// block, base its address. Throws for no drive group, a value of two different records, no or two custom timers, an AE
+// bracket or one of SEVERAL's settings elsewhere
 export function driveIds(image, base = IMAGE_BASE, at = DESCRIPTORS) {
   const inImage = (a) => a >= base && a - base < image.length;
   const u16 = (a) => image[a - base] | image[a - base + 1] << 8, u32 = (a) => (u16(a) | u16(a + 2) << 16) >>> 0;
-  const lists = new Map(), groups = new Map(), brackets = [];
+  const lists = new Map(), groups = new Map(), brackets = [], recorded = new Set();
   let auto = false;
   for (let a = at; inImage(a + RECORD - 1); a += RECORD) {
     const id = u16(a), allowed = u32(a + 4), values = u32(a + 8), bytes = u16(a + 12), size = u16(a + 14), type = image[a - base + 17];
@@ -46,6 +55,7 @@ export function driveIds(image, base = IMAGE_BASE, at = DESCRIPTORS) {
       continue;
     }
     if (size !== DRIVE_RECORD || !values) continue;
+    recorded.add(id);
     const recs = Array.from({ length: bytes / size }, (_, k) => [u32(values + 4 * k), Array.from({ length: 5 }, (_x, m) => u32(allowed + size * k + 4 * m))]);
     if (id === MODE_AUTOBKT) auto = true;
     if (recs.some(([, r]) => String(r) === String(AE_5F_13EV))) brackets.push(id);
@@ -62,5 +72,9 @@ export function driveIds(image, base = IMAGE_BASE, at = DESCRIPTORS) {
   if (custom.length !== 1) throw new FirmwareError(`S-RELSEQ: ${custom.length} places for the custom self timer's three settings in the descriptor DB, want one`);
   const ae = Math.min(...brackets), menu = BRACKET_MENU[ae];
   if (menu === undefined) throw new FirmwareError(`S-RELSEQ: the AE bracket's group is ${brackets.length ? ae : 'none'} in the descriptor DB, want ${Object.keys(BRACKET_MENU).join(' or ')}`);
-  return { drive, records, custom: custom[0], bracket: { ae, menu: auto ? menu : null, auto: auto ? MODE_AUTOBKT : null } };
+  const several = Object.fromEntries(Object.entries(SEVERAL).map(([k, [d, list]]) => {
+    if (list === null ? !recorded.has(ae + d) : lists.get(ae + d) !== list) throw new FirmwareError(`S-RELSEQ: the setting ${ae + d} is not ${k}'s in the descriptor DB (its list ${lists.get(ae + d) ?? 'none'})`);
+    return [k, ae + d];
+  }));
+  return { drive, records, custom: custom[0], bracket: { ae, menu: auto ? menu : null, auto: auto ? MODE_AUTOBKT : null, ...several } };
 }

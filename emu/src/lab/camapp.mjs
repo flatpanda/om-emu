@@ -4048,13 +4048,16 @@ export class CamApp {
     this.release_recview(0);
     try { this.tick(); } finally { this.held_ms = null; }
   }
-  // A release of S-RELSEQ's is one picture (or a custom self timer's): a sequential drive's and a bracket's, whose
-  // frames nothing makes here, stop the session by name in place of a single picture
+  // A release of S-RELSEQ's is one picture (or a custom self timer's): a sequential drive's, a bracket's and a multiple
+  // exposure's, whose frames nothing makes here, stop the session by name in place of a single picture (drive.mjs)
   release_single() {
     if (this.s.opts.mutant === 'series-single') return;
-    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), { ae, menu, auto } = ids.bracket, drive = lab.get(ids.drive);
-    const frames = lab.get(ae);
-    if (frames !== 0 && (menu === null || lab.get(menu) === 1)) throw new FirmwareError(`S-RELSEQ: an AE bracket (MODE_BRACKET_AE, setting ${ae}, at ${frames}) is not modelled`);
+    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), { ae, menu, auto, art, hdr, multi } = ids.bracket, drive = lab.get(ids.drive);
+    const frames = lab.get(ae), on = menu === null || lab.get(menu) === 1;
+    if (frames !== 0 && on) throw new FirmwareError(`S-RELSEQ: an AE bracket (MODE_BRACKET_AE, setting ${ae}, at ${frames}) is not modelled`);
+    if (lab.get(art) !== 0 && on) throw new FirmwareError(`S-RELSEQ: an ART bracket (MODE_BRACKET_PICT_ONOFF, setting ${art}) is not modelled`);
+    if (lab.get(hdr) !== 0) throw new FirmwareError(`S-RELSEQ: an HDR bracket (MODE_BRACKET_HDR, setting ${hdr}, at ${lab.get(hdr)}) is not modelled`);
+    if (lab.get(multi) !== 0) throw new FirmwareError(`S-RELSEQ: a multiple exposure (MODE_MULTI_EXPOSURE_FRAME, setting ${multi}, at ${lab.get(multi)}) is not modelled`);
     if (auto !== null && lab.get(auto) !== 0) throw new FirmwareError(`S-RELSEQ: a bracket (MODE_AUTOBKT, setting ${auto}, at ${lab.get(auto)}) is not modelled`);
     // (after the bracket's, which on E148 sets a sequential drive itself, X)
     if (ids.records.get(drive)?.take) throw new FirmwareError(`S-RELSEQ: a sequential drive (setting ${ids.drive} at ${drive}) is not modelled`);

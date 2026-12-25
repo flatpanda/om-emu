@@ -14,8 +14,9 @@
 //   bulbSession    (firmware) E144 at the dial's B and E130 in M past 60 s, MODE_SHUTTER -32768: no file while S2 is
 //                  held, one after it goes up whose ExposureTime is the time held, for two times; LIVE TIME's and LIVE
 //                  COMP's shots stop with their names. Control: the mutant bulb-default ends it at a shutter time
-//   seriesSession  (firmware) a sequential drive's and an AE bracket's release stop by name with no picture, and a
-//                  bracket set but switched off takes one. Control: the mutant series-single takes one single picture
+//   seriesSession  (firmware) a sequential drive's, an AE, ART or HDR bracket's and a multiple exposure's release stop by
+//                  name with no picture, and an AE or ART bracket set but switched off takes one. Control: the mutant
+//                  series-single takes one single picture
 //   touchSession   (firmware) the same settings with the touch shutter's release (docs/hle-gaps/4.3.md 4.3.84), E144 and
 //                  E130: a tap at the 2 s self timer has its picture after it; the rec view lasts MODE_RECVIEW from the
 //                  finger's lift on, as E143's own does, and at its AUTO the playback opens after the lift; at BULB the
@@ -102,14 +103,16 @@ export async function relseqUnits() {
   };
   ok(bulb(2048) === false && bulb(-32768) === true && [bulb(32767), bulb(-32767), bulb(-32768, { left: 1 }), bulb(-32768, null, [])].every((e) => /^S-RELSEQ: a (LIVE TIME|LIVE COMP|BULB) shot .* not modelled/.test(e)),
     `BULB by MODE_SHUTTER, LIVE TIME, LIVE COMP, a BULB after a timer and one with no S2 refused: ${J([bulb(2048), bulb(-32768), bulb(32767), bulb(-32767), bulb(-32768, { left: 1 }), bulb(-32768, null, [])])}`);
-  const single = (drive, ae, menu, auto, bracket = { ae: 30, menu: 31, auto: 5 }) => {
-    const c = stub(0, { drive_ids: { drive: 7, records: new Map([[0, { take: 0 }], [11, { take: 1 }]]), bracket } });
-    c.s.lab.get = (id) => ({ 7: drive, 30: ae, 31: menu, 5: auto })[id];
+  const single = (drive, ae, menu, auto, bracket = { ae: 30, menu: 31, auto: 5 }, [art, hdr, multi] = [0, 0, 0]) => {
+    const c = stub(0, { drive_ids: { drive: 7, records: new Map([[0, { take: 0 }], [11, { take: 1 }]]), bracket: { art: 40, hdr: 41, multi: 42, ...bracket } } });
+    c.s.lab.get = (id) => ({ 7: drive, 30: ae, 31: menu, 5: auto, 40: art, 41: hdr, 42: multi })[id];
     try { c.release_single(); return null; } catch (e) { return e.message; }
   };
   const alone = { ae: 30, menu: null, auto: null }, refused = [single(11, 0, 0, 0), single(0, 6, 1, 0), single(0, 6, 1, 6), single(0, 0, 1, 30), single(0, 4, undefined, undefined, alone)];
   ok(single(0, 6, 0, 0) === null && single(0, 0, 1, 0) === null && single(0, 0, undefined, undefined, alone) === null, 'a single drive with the bracket off is taken');
   ok(refused.map((e) => /^S-RELSEQ: (a sequential drive|an AE bracket|a bracket) .* is not modelled$/.exec(e ?? '')?.[1]).join() === 'a sequential drive,an AE bracket,an AE bracket,a bracket,an AE bracket', `a series is refused: ${J(refused)}`);
+  const other = (menu, v) => single(0, 0, menu, 0, undefined, v), names = [[1, [1, 0, 0]], [0, [0, 30, 0]], [0, [0, 0, 2]]].map(([m, v]) => /^S-RELSEQ: (an ART bracket|an HDR bracket|a multiple exposure) .* is not modelled$/.exec(other(m, v) ?? '')?.[1]);
+  ok(names.join() === 'an ART bracket,an HDR bracket,a multiple exposure' && other(0, [1, 0, 0]) === null, `the other series are refused, the ART bracket with the switch on alone: ${J([names, other(0, [1, 0, 0])])}`);
   const run = (t, now) => {
     const wrote = [], c = stub(0, { timer: { left: 1, ms: 2000, interval: 0, t0: 0, due: 2e9, ...t }, log: [], timed: [[1, 'START_EXPOSE', 0], [1, 'END_SELF_TIMER', 0], [1, 'START_SELF_TIMER', 0]] });
     Object.assign(c.s.lab, { lab_time: () => now, sim: { write: (a, b) => wrote.push(b[0] | b[1] << 8) } });
@@ -244,6 +247,8 @@ function withRules(x, f) {
 const setDrive = (x, value) => setGroup(x, x.ids.drive, value);
 // an AE bracket of 5 frames, its switch on or off
 const bracket = (x, on) => { setGroup(x, x.ids.bracket.ae, 4); if (x.ids.bracket.menu !== null) withRules(x, () => x.s.set(x.ids.bracket.menu, on)); };
+// an ART bracket, the AE one off, the switch on or off
+const art = (x, on) => { setGroup(x, x.ids.bracket.ae, 0); if (x.ids.bracket.menu !== null) withRules(x, () => x.s.set(x.ids.bracket.menu, on)); withRules(x, () => x.s.set(x.ids.bracket.art, 1)); };
 const DRIVE_FOUND = { E144: [3265, 468], E130: [2081, 469], E118: [2075, 469] };   // the ids as probes found them (X)
 const SELF_2S = 4, SELF_12S = 5, SELF_CUSTOM = 24, SINGLE = 0;
 
@@ -399,7 +404,8 @@ export async function seriesSession() {
   const { driveIds } = await import('../src/lab/drive.mjs');
   const open = async (mutant) => { const x = await openRelease(mutant); x.ids = driveIds(x.s.lab.image); return x; };
   const release = (x) => { try { x.shoot(400); return null; } catch (e) { return e.message; } };
-  for (const [what, set] of [['a sequential drive', (x) => setDrive(x, 11)], ['an AE bracket', (x) => bracket(x, 1)]]) {
+  for (const [what, set] of [['a sequential drive', (x) => setDrive(x, 11)], ['an AE bracket', (x) => bracket(x, 1)], ['an ART bracket', (x) => art(x, 1)],
+    ['an HDR bracket', (x) => { setGroup(x, x.ids.bracket.hdr, 30); x.idle(300); }], ['a multiple exposure', (x) => { x.s.set(x.ids.bracket.multi, 2); x.idle(300); }]]) {
     const x = await open(undefined);
     let e = null;
     try { set(x); e = release(x); } catch (err) { e = `not set: ${err.message}`; }
@@ -412,6 +418,8 @@ export async function seriesSession() {
       if (x.ids.bracket.menu !== null) {                       // (E148 has no switch: its AE group alone is the bracket)
         bracket(x, 0);
         ok(release(x) === null && x.files().length === 1, `${MODEL}: the bracket switched off: ${x.files().length} file(s)`);
+        art(x, 0);
+        ok(release(x) === null && x.files().length === 2, `${MODEL}: the ART bracket switched off: ${x.files().length} file(s) in all`);
       }
     } catch (e) { ok(false, `${MODEL}: ${e.message.slice(0, 400)}`); }
     x.close();
@@ -493,7 +501,7 @@ export async function touchSession() {
 
 // [flag, name, part, the bodies it runs on (RELSEQ_BODIES)]
 export const RELSEQ_PARTS = [['--units', 'S-RELSEQ, units', relseqUnits], ['--recview', 'the rec view\'s length', recviewSession],
-  ['--selftimer', 'the self timer', selftimerSession], ['--bulb', 'BULB', bulbSession, BULB_BODIES], ['--series', 'a sequential drive and an AE bracket', seriesSession, [...RELSEQ_BODIES, 'E148']],
+  ['--selftimer', 'the self timer', selftimerSession], ['--bulb', 'BULB', bulbSession, BULB_BODIES], ['--series', 'a sequential drive, the brackets and a multiple exposure', seriesSession, [...RELSEQ_BODIES, 'E148']],
   ['--touch', 'the touch shutter\'s release', touchSession, BULB_BODIES]];
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2);

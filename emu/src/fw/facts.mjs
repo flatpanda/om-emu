@@ -5365,6 +5365,30 @@ export function sectionLoader(img) {
   const head = headCopies(img).copies.map((c) => c.at);
   return { loader: 0x50000000 + at, switch: 0x50000000 + sw, table, copied: mask, ends, head, ...(packed ? { packed } : {}) };
 }
+// The wait for the end of a serial NOR read in the flash driver's poll routine (src/dev/snor.mjs S-SNOR, src/lab/loader.mjs
+// H-SNORPOLL; docs/hle-gaps/4.6.md 4.6.34): `mov START,a0; mov (a0),d0; btst 1,d0; beq END; L: nop; mov (a0),d0; btst 1,d0;
+// bne L; END: mov 1,d0; mov d0,(DONE); clr d0; mov d0,(UNIT)` (E143 0x50001e7e, L 0x50001e8a; E146 one byte on, E147
+// 0x50001e6d; D). Returns {loop: L (disassembly notation), start, done, unit: the registers}, or null where the build has no
+// such wait (the bodies whose main block lies in NAND); throws for two.
+const SNOR_POLL = [0xfc, 0xdc, null, null, 0xd0, 0x98, 0x70, 0xf8, 0xec, 0x01, 0xc8, 0x09, 0xcb, 0x70, 0xf8, 0xec, 0x01, 0xc9, 0xfb,
+  0x80, 0x01, 0xfc, 0x81, null, null, 0xd0, 0x98, 0x00, 0xfc, 0x81, null, null, 0xd0, 0x98];
+export function snorPoll(img) {
+  const at = oneAt(img, SNOR_POLL, 'snorPoll', 'waits for the end of a serial NOR read');
+  return at === null ? null : { loop: 0x50000000 + at + 12, start: u32(img, at + 2), done: u32(img, at + 23), unit: u32(img, at + 30) };
+}
+// What the section loader's task (E143's USTART_L2 0x50024572, entry) does after its tenth post: `call CREQ; call TAIL,[],8;
+// mov imm,a0; call PRINT; mov imm,a0; call MARK; ret` (E143 0x50024889..0x500248b1, TAIL 0x504262b5, PRINT 0x50002dd8; D).
+// entry, creq (the post, E143 0x50036120) and the answer {tail, print} in disassembly notation; throws on another form.
+const LOADER_POSTS = 10, LOADER_TASK_SPAN = 0x600;
+export function loaderTail(img, entry, creq) {
+  const callee = (o) => (0x50000000 + o + u32(img, o + 1)) >>> 0, from = entry - 0x50000000, posts = [];
+  for (let o = from; o < from + LOADER_TASK_SPAN && posts.length < LOADER_POSTS; o++) if (img[o] === 0xdd && callee(o) === creq) posts.push(o);
+  const o = posts.at(-1) + 7;
+  if (posts.length !== LOADER_POSTS || !bytesAt(img, o, [0xdd, null, null, null, null, 0, 8, 0xfc, 0xdc, null, null, null, null, 0xdd]) || !bytesAt(img, o + 20, [0xfc, 0xdc, null, null, null, null, 0xdd, null, null, null, null, 0, 4, 0xdf])) {
+    throw new Error(`loaderTail: the task ${h8(entry)} posts ${posts.length} times to ${h8(creq)} and does not end as read`);
+  }
+  return { tail: callee(o), print: callee(o + 13) };
+}
 // The run-time addresses of the end switch's case immediates (sectionLoader) at sw (disassembly notation), read from img
 // (run-time base `base`); also src/fw/sections.mjs's check of an image in use. Throws for another form.
 export function sectionEnds(img, base, sw, rule) {

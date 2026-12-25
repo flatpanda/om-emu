@@ -275,6 +275,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   };
   if (all || process.argv.includes('--units')) say('mods.json and version-only containers, units', modsUnits());
   if (all || process.argv.includes('--files')) say('mods.json on E139\'s blocks', await modsFiles());
-  if (process.argv.includes('--session')) say(`mods.json and --main on E139 (bin/session.mjs)`, await modsSession());
+  // a skip fails here: the suite's block (bin/test.mjs) reads this child's exit status alone
+  if (process.argv.includes('--session')) { const r = await modsSession(); say(`mods.json and --main on E139 (bin/session.mjs)`, r); fail += r.skipped.length; }
   process.exit(fail ? 1 : 0);
 }

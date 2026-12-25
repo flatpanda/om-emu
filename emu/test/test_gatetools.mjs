@@ -9,6 +9,7 @@
 //                   another name is not).
 //                   bin/modelcheck.mjs, in a copy without firmware: a named body without its blocks refuses the run,
 //                   also beside one that has them; the default set names the bodies it leaves out.
+//                   test_mods.mjs --session: a skip is a failure of the process, which is all bin/test.mjs reads.
 //   node emu/test/test_gatetools.mjs
 import fs from 'node:fs';
 import os from 'node:os';
@@ -71,6 +72,10 @@ export function gateToolsUnits() {
     fs.writeFileSync(block, '');
     const mixed = mc('E118', 'E147');
     ok(mixed.status === 1 && mixed.stdout === 'modelcheck: no unpacked firmware for E147: nothing run\n', `modelcheck E118 E147 without E147's blocks: exit ${mixed.status} ${mixed.stdout.slice(0, 300)}${mixed.stderr.slice(-200)}`);
+
+    // ---- test_mods.mjs --session, its pack missing
+    const m = node([path.join(EMU, 'test/test_mods.mjs'), '--session'], { OM_EMU_MODEL: 'E139', OM_THIRDPARTY: path.join(tmp, 'none') });
+    ok(m.status === 1 && /^ {3}SKIPPED no .*mods\.json/m.test(m.stdout), `test_mods.mjs --session with its checks skipped: exit ${m.status}, want 1 ${m.stdout.slice(0, 200)}${m.stderr.slice(-200)}`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   return { checks, bad };
 }

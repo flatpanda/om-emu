@@ -343,6 +343,11 @@
 //      words go in (0x5050c319) and what it computes from them is not in the firmware's code
 //   5  kind 3, stage 0xf001: the picture into the destination with the two maps (0x5048ff43..0x5048ffe8)
 // The first three are scales the model could do but for 4101's component order (?), and nothing would show them.
+// A development outside still mode (docs/hle-gaps/4.3.md 4.3.85; X, E143, E146 and E147: the first job of High Res Shot's
+// merge, ISEQ_PROC's request of kind 0): masks A 0x803d1, B 0x1101001, C 0, the pages of the still's set-up besides the
+// memory program's, its go, and as source (+0xb550, +0xb548) the captured Bayer frame, 5208 x 3912 at 0x08000000. The
+// set-up's words are storage, as in still mode, so that the go can be refused with what was asked (development()): what
+// its units compute (I: from Bayer to a luma picture) is not modelled
 // A width other than 4, an unaligned access, an address outside the map, a read of a word the driver does not read,
 // a write of a block word the decode does not write, a debugger write and a start while a run is in progress are
 // UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpipe
@@ -468,6 +473,9 @@ const MEM_PF_NEED = [P.pf, P.pfx, P.pfx2, P.pfy, P.pfy2, P.pf_b, P.pfx_b, P.pfx2
 const MEM_GO = [[0x034, 0x100001], [0x03c, 0], [0x0cc, 0], [0x024, 0x80000], [0x220, 1], [0x13c, END_BIT], [0x0e8, 0x100000]];
 const MEM_INPUT = [[0x470, 0x10000], [0x474, 0x76543210], [0x47c, 4], [0x480, 1], [0x484, 0x10000]];
 const MEM_PITCH = 0x46c, MEM_HALF = 0xb554;
+// the development programs (docs/hle-gaps/4.3.md 4.3.85): the mask A's bit for the page +0x3400 (0x50481d6a ->
+// 0x504825de), which only the programs of a Bayer source have (the still's 0x80051, High Res Shot's 0x803d1; X)
+const DEVELOP_BIT = 0x10;
 // S-PIPETEX: the texture program's mask A (the input unit, the stages' block, bit 19), its input unit's words, the
 // stages' block's page (STILL_RANGES' first) and the words it needs written since the last run (X, E147's build)
 const TEX_A = 0x80041, TEX_PAGE = [0x1000, 0x1600], TEX_PITCH_BYTES = 128;
@@ -654,7 +662,16 @@ export class ImgPipe {
   known(off) {
     if (off < 0x300) return OWN.has(off) || (this.still && STILL_OWN.has(off)) || (off === ENC_FULL && (this.encodeMasks() || this.scaledMasks()));
     return RANGES.some(([lo, hi]) => off >= lo && off < hi) || (this.still && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi))
-      || (this.texture() && off >= TEX_PAGE[0] && off < TEX_PAGE[1]);
+      || (this.texture() && off >= TEX_PAGE[0] && off < TEX_PAGE[1])
+      || (this.develops() && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi));
+  }
+  // the set-up of a development in progress, outside still mode (its mask A written since the last go)
+  develops() { return !this.still && this.written.has(0x004) && (this.r(0x004) & DEVELOP_BIT) !== 0; }
+  // that development as its words name it, for a refusal, or null
+  development() {
+    if (!this.develops()) return null;
+    const r = (o) => this.r(o), at = (o) => hex8((r(o) << 4) >>> 0), size = (o) => `${r(o) & 0xffff} x ${r(o) >>> 16}`;
+    return `a development on the pipeline block (masks A ${hex8(r(0x004))}, B ${hex8(r(0x014))}, C ${hex8(r(0x01c))}; from ${at(P.src)}, ${size(P.src_size)}, to ${at(P.dst)}, ${size(P.dst_size)}, format word ${hex8(r(P.format))})`;
   }
   // S-PIPETEX: the set-up of the texture program in progress (its mask A written since the last go)
   texture() { return this.written.has(0x004) && this.r(0x004) === TEX_A; }
@@ -712,6 +729,11 @@ export class ImgPipe {
         return;
       }
       if (off >= 0x300 && off !== P.limit0) return no('a unit\'s word written while the codec waits for the rest of its stream');
+    }
+    if (off === GO.at(-1)[0] && this.develops()) {
+      const job = this.development();
+      this.written.clear(); this.jwritten.clear(); this.started = false;
+      return no(`${job}: not modelled`);
     }
     if (off === GO.at(-1)[0] && value === 0 && this.written.has(0x004) && (MEM_A.includes(this.r(0x004)) || this.r(0x004) === MEM_A_FULL || this.texture()) && this.written.has(0x014) && this.written.has(0x01c)
       && this.r(0x01c) === 0 && (this.r(0x014) === MEM_B[0] || (this.r(0x014) === MEM_B[1] && this.r(0x004) === MEM_A[1]))) {

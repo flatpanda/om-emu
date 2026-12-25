@@ -58,6 +58,9 @@
 //   program (an edit's save in playback, docs/hle-gaps/4.3.md 4.3.62): the measure (its length, IRQ 302, no byte
 //   written), the encode (the same length, the block's end after the codec's, the independent decoder's samples near
 //   the source's and not a row off it), a quantization table of 0, and the refusals.
+//   a development outside still mode (High Res Shot's merge, docs/hle-gaps/4.3.md 4.3.85): its pages' words are storage
+//   from its mask A on, the go is refused with its masks, addresses and sizes, and with that the pages are closed again;
+//   the control: the same words under the memory program's mask A are bus errors.
 // The firmware's own driver on the model runs in test_camapp.mjs (playDecodeSession, control camapp 3).
 //   node emu/test/test_imgpipe.mjs
 import { createMachine } from '../src/machine.mjs';
@@ -260,6 +263,19 @@ export function imgpipeUnits() {
     'a word the driver does not read, a block word the decode does not write (the handler\'s +0x1b4 among them), an address outside the decode\'s units and another width are bus errors');
   ok([0x1014, 0x1058, 0x1200, 0x1c00].every((o) => throwsAs(() => jwr(o, 0), BUS)) && throwsAs(() => jwr(J.encode, 1), BUS) && throwsAs(() => jrd(J.mode2), BUS) && throwsAs(() => jwr(J.mode, 0x8008), BUS),
     'the codec\'s encode words and modes are bus errors');
+  // a development outside still mode (4.3.85): the values are High Res Shot's first job's
+  {
+    const pages = [[0x3440, 3], [0x3400, 1], [0x1000, 1]], closed = () => pages.every(([o, v]) => throwsAs(() => wr(o, v), BUS));
+    wr(0x004, 0x80201);
+    const control = closed() && u.development() === null;
+    wr(0x004, 0x803d1); wr(0x014, 0x1101001); wr(0x01c, 0);
+    for (const [o, v] of [...pages, [P.src, 0x800000], [P.src_size, 0xf481458], [P.dst, 0xab0bd80], [P.dst_size, 0x3cc0510], [P.format, 0x1000001]]) wr(o, v);
+    const kept = pages.every(([o, v]) => u.r(o) === v), runs = u.runs;
+    said = '';
+    const go = throwsAs(() => wr(0x0f4, 0), BUS), WANT = /a development on the pipeline block \(masks A 0x000803d1, B 0x01101001, C 0x00000000; from 0x08000000, 5208 x 3912, to 0xab0bd800, 1296 x 972, format word 0x01000001\): not modelled/;
+    ok(control && kept, `a development's pages are storage under its own mask A alone: control ${control}, kept ${kept}`);
+    ok(go && WANT.test(said) && u.runs === runs && u.development() === null && closed(), `its go is refused by name, nothing ran and the pages are closed again: ${said}`);
+  }
   wr(0x2f8, 0x2611);
   ok(rd(0x2f8) === 0x2600, `the commit word's low byte reads 0 at once: 0x${rd(0x2f8).toString(16)}`);
   // one request as the driver writes it. q: {stream, w, h, dw, dh, dst, pitch (pixels), work, taps}; over: words

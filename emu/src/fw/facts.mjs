@@ -4628,6 +4628,60 @@ export function faceTasks(img, starts) {
   return { fd, main, init: D(init), call, loads: FACE_LOADS.map((o) => D(init + o)), queues: { exec, fd: queue, flag: u32(img, bind + 8) } };
 }
 
+// The boot stage of the OM-1 generation's four ISEQ tasks (src/lab/take.mjs H-ISEQ; docs/hle-gaps/4.3.md 4.3.85): the
+// module's init, `call INIT,[],4`, right before the first of four starts in a row, ISEQ_MAIN, ISEQ_PROC, ISEQ_COMP and
+// ISEQ_COMP2 (E143 0x501e9ad3: INIT 0x50863cb5; D, the same form on E146 and E147). starts: taskStarts' list. Returns
+// {init, tasks: [{name, word}]}; undefined on a body without an ISEQ_PROC (the older ones name other tasks, ISEQ_MAI and
+// its like); throws where the four are not in a row or no call stands before them.
+const ISEQ_TASKS = ['ISEQ_MAIN', 'ISEQ_PROC', 'ISEQ_COMP', 'ISEQ_COMP2'];
+export function iseqTasks(img, starts) {
+  const rule = 'iseqTasks', D = (o) => h8(0x50000000 + o);
+  if (!starts.some((x) => x.name === ISEQ_TASKS[1])) return undefined;
+  const k = starts.findIndex((x) => x.name === ISEQ_TASKS[0]), four = k < 0 ? [] : starts.slice(k, k + ISEQ_TASKS.length);
+  if (four.map((x) => x.name).join() !== ISEQ_TASKS.join() || four.some((x, i) => x.word === null || (i > 0 && x.site !== four[i - 1].next))) {
+    throw new Error(`${rule}: the starts ${four.map((x) => `${x.name} ${h8(x.site)}`).join(', ')} are not ${ISEQ_TASKS.join(', ')} in a row by id words`);
+  }
+  const at = four[0].site - 0x50000000 - 7, c = callAt(img, at);
+  if (!c || c.len !== 7 || img[at + 5] !== 0 || img[at + 6] !== 4) throw new Error(`${rule}: ${D(at)}, before ISEQ_MAIN's start, is not call INIT,[],4`);
+  return { init: 0x50000000 + c.to, tasks: four.map(({ name, word }) => ({ name, word })) };
+}
+// The two functions a frame of the pixel-shift merge goes through, from the tasks' entries (disassembly notation):
+// main_frame, ISEQ_MAIN's for its message 2 with the kind 1 (E143 0x50867d4f), and proc_frame, ISEQ_PROC's for its own
+// with the kind 2 (0x50867ddf), both with the frame's number in d0. ISEQ_MAIN reads its queue with the function it calls
+// for its flag's bit 1, `btst 1,d0; beq; movhu (WORD),d0; exth d0; call` (0x508651b8 -> 0x5086554d); there, and in
+// ISEQ_PROC's own loop, stands `mov (a2),d0; cmp KIND,d0; bne` and, within 0x28 bytes, `mov (4,a2),d0; call` (0x508655bc,
+// 0x50864faa; D, the same forms on E146 and E147). One place each, or it throws.
+export function iseqFrames(img, main, proc) {
+  const rule = 'iseqFrames', D = (o) => h8(0x50000000 + o);
+  const one = (what, list) => { if (list.length !== 1) throw new Error(`${rule}: ${list.length} places of ${what} (${list.map((o) => D(o)).join(', ')}), want one`); return list[0]; };
+  const within = (from, len, f) => Array.from({ length: len }, (_, k) => from + k).map(f).filter((x) => x !== null);
+  const read = one(`ISEQ_MAIN's queue read after ${h8(main)}`, within(main - 0x50000000, 0x80, (p) => {
+    const c = bytesAt(img, p, [0xf8, 0xec, 0x01, 0xc8]) && bytesAt(img, p + 5, [0xfc, 0xac]) && img[p + 11] === 0x18 ? callAt(img, p + 12) : null;
+    return c && c.to;
+  }));
+  const frame = (from, len, kind) => one(`kind ${kind} after ${D(from)}`, within(from, len, (p) => {
+    if (!bytesAt(img, p, [0x72, 0xa0, kind, 0xc9])) return null;
+    for (let q = p + 5; q < p + 0x28; q++) if (bytesAt(img, q, [0xf8, 0x02, 0x04])) return callAt(img, q + 3)?.to ?? null;
+    return null;
+  }));
+  return { main_frame: 0x50000000 + frame(read, 0x100, 1), proc_frame: 0x50000000 + frame(proc - 0x50000000, 0x180, 2) };
+}
+// The image library's two steps that name a pipeline job (src/lab/take.mjs H-ISEQ; 4.3.85; D, the same bytes on E143, E146
+// and E147): dispatch, `movbu (KIND,a0),d0; mov TABLE,a1; asl2 d0; mov (d0,a1),a1; calls (a1); exthu d0; ret [],4`, which
+// calls the handler of the request's kind (a0 the request, KIND 16; E143 0x5046d814), and go, `mov (8,a0),a1; mov
+// (4,a1),d0; btst 0xb00000,d0; beq`, which starts the program the set-up wrote (0x504814d2). Returns {dispatch, kind_at,
+// go}; undefined where neither is there; throws on one alone, or on two places of either.
+const LIB_DISPATCH = [0xf8, 0x40, null, 0xfc, 0xdd, null, null, null, null, 0x54, 0xf3, 0x91, 0xf0, 0xf1, 0x1c, 0xdf, 0x00, 0x04];
+const LIB_GO = [0xf8, 0x24, 0x08, 0xf8, 0x01, 0x04, 0xfc, 0xec, 0x00, 0x00, 0xb0, 0x00, 0xc8];
+export function imageLibrary(img) {
+  const rule = 'imageLibrary', D = (o) => h8(0x50000000 + o);
+  const find = (form) => { const r = []; for (let p = img.indexOf(form[0]); p >= 0; p = img.indexOf(form[0], p + 1)) if (img[p + 1] === form[1] && bytesAt(img, p, form)) r.push(p); return r; };
+  const d = find(LIB_DISPATCH), g = find(LIB_GO);
+  if (!g.length && d.length <= 1) return undefined;
+  if (d.length !== 1 || g.length !== 1) throw new Error(`${rule}: ${d.length} dispatches (${d.map(D).join(', ')}) and ${g.length} goes (${g.map(D).join(', ')}), want one of each`);
+  return { dispatch: 0x50000000 + d[0], kind_at: img[d[0] + 2], go: 0x50000000 + g[0] };
+}
+
 // The A/D driver's init (fact 'adc', src/lab/play.mjs H-ADINIT; docs/hle-gaps/4.7.md 4.7.20), which the boot calls at
 // stage 0_3..0_l (E143 0x5004d3c3 from 0x50023f55, D) and which alone fills the channel table the driver's requests
 // look their channel up in (0x5004d62d). Its form (E143 0x5004d3c3..0x5004d42b, D): `clr d0` and three stores of the

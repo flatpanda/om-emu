@@ -621,8 +621,9 @@ export async function scpuSession() {
   const { G4_SET, G4_IMAGE } = await import('../src/lab/play.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
   // the cable in at the start (usb_idle 'in', PC13 low), the level inboundSession's 0x08 {0} repeats and its PC13 high
-  // changes; E143's default has no cable since docs/hle-gaps/4.3.md 4.3.28 (test_usbcable.mjs usbIdleSessions)
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, usb_idle: 'in' };
+  // changes; E143's default has no cable since docs/hle-gaps/4.3.md 4.3.28 (test_usbcable.mjs usbIdleSessions).
+  // power_later off: the later inits' own frames, by default since 2026-12-24, are test_pwrlater.mjs's
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, usb_idle: 'in', power_later: 'off' };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
   if (!boardKnows('scpu_link')) {
     let e = null;

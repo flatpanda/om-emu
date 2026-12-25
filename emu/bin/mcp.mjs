@@ -212,6 +212,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
     setTimeout(() => process.exit(1), EXIT_MS).unref();
     tools.then(stop).catch(() => {}).then(() => process.exit(0));
   };
+  // a client that is gone: an answer to it fails (EPIPE), which must not end the process before the camera is closed
+  process.stdout.on('error', leave);
+  process.stderr.on('error', () => {});
   readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (l) => { if (l.trim()) handle(l); }).on('close', leave);
   process.on('SIGINT', leave);
   process.on('SIGTERM', leave);

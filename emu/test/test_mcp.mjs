@@ -1,6 +1,7 @@
 // The MCP server (bin/mcp.mjs, its camera host/mcpworker.mjs; docs/mcp.md):
 //   mcpUnits    (firmware-free) the server as a child, no camera started: the handshake, the tool list, what it refuses
-//               and how, the end of stdin; the arguments' check; every tool named in docs/mcp.md and no other; startGate:
+//               and how, the end of stdin, a client that no longer reads; the arguments' check; every tool named in
+//               docs/mcp.md and no other; startGate:
 //               bin/session.mjs's options against om_start's arguments, with its controls
 //   mcpSession  (firmware, E143) a camera through the server: the boot's picture, a menu and its texts, a failed expect
 //               and a refused control with the next call going on, a lab error with nothing but restart after it, a
@@ -8,7 +9,8 @@
 //               one, one with no place and one the lab does not name); a breakpoint held over several calls (registers, single
 //               steps, a refused key), let go with the same picture as a run without it, om_stop at one; a start with a
 //               lens and the HDMI port, the HDMI output's picture, a picture taken and looked at on the card, an empty
-//               slot; nvram "default" on a patched build and on the stock one, each its own file; the control: openSession
+//               slot; nvram "default" on a patched build and on the stock one, each its own file; a client that
+//               ends during a step, whose card is written; the control: openSession
 //               without goOn refuses the step after a failure
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,7 +47,9 @@ function server(env = {}) {
     try { doc = JSON.parse(c[0].text); } catch { /* a refusal is plain text */ }
     return { bad: m.result?.isError === true, text: c[0]?.text ?? J(m), doc, png: c[1]?.type === 'image' ? Buffer.from(c[1].data, 'base64') : null };
   };
-  return { raw, request, tool, unasked, exit, write: (t) => p.stdin.write(t), end: () => { p.stdin.end(); return exit; }, stderr: () => err };
+  return { raw, request, tool, unasked, exit, write: (t) => p.stdin.write(t), end: () => { p.stdin.end(); return exit; },
+    // the client gone: it reads nothing more, and with all, its end of stdin closes too, as a process that ends does
+    gone: (all = true) => { p.stdout.destroy(); if (all) { p.stderr.destroy(); p.stdin.end(); } }, stderr: () => err };
 }
 
 // What is wrong between bin/session.mjs's options (spec), om_start's arguments (props) and the options om_start leaves
@@ -99,6 +103,14 @@ export async function mcpUnits() {
   const wrong = await s.tool('om_step', { token: 'menu' });
   ok(wrong.bad && /tokens is missing/.test(wrong.text), `a refused argument: ${wrong.text}`);
   ok(await s.end() === 0 && s.unasked.length === 0, `the end of stdin: exit 0, nothing unasked for on stdout: ${J(s.unasked)} ${s.stderr()}`);
+
+  // stdout closed at the client's end alone: the next answer fails, and the server ends as at the end of stdin
+  const g = server();
+  await g.request('ping');
+  g.gone(false);
+  g.request('ping');
+  const code = await g.exit;
+  ok(code === 0 && !/EPIPE/.test(g.stderr()), `a client that no longer reads: exit ${code} ${g.stderr().slice(0, 300)}`);
 
   const of = (name) => TOOLS.find((t) => t.name === name).inputSchema;
   for (const [name, args, want] of [
@@ -259,7 +271,17 @@ export async function mcpSession() {
     const b = await s.tool('om_start', { nvram: 'default', wait_ms: 0 });
     ok(!b.bad && J(b.doc?.status.nvram?.loaded) === '[]' && kept().includes('nvram-E143.json') && kept().length === 2, `control: nvram default, stock, starts blank in its own: ${J(kept())} ${b.text.slice(0, 400)}`);
   }, { HOME: home });
-  await Promise.all([flow, stopped, ported, debug, options, defaults]);
+  // the client's process ends during a step: that call's answer has no reader, and the card file is still written
+  const left = (async () => {
+    const card = path.join(tmp, 'left.omsd'), s = server(), b = await s.tool('om_start', { card, wait_ms: 0 });
+    ok(!b.bad && !fs.existsSync(card), `om_start with a card file, not written yet: ${b.text.slice(0, 300)}`);
+    s.tool('om_step', { tokens: ['wait:2000'] });
+    await new Promise((r) => setTimeout(r, 200));
+    s.gone();
+    const code = await s.exit;
+    ok(code === 0 && fs.existsSync(card), `the client gone during a step: exit ${code}, the card file ${fs.existsSync(card) ? 'written' : 'missing'}`);
+  })();
+  await Promise.all([flow, stopped, ported, debug, options, defaults, left]);
   ok(menuFrame !== null && menuFrame === heldFrame, `the menu's picture after the stops is the unstopped run's: ${heldFrame}, ${menuFrame}`);
 
   // the control: without goOn the session takes no step after a failure (the scripting contract)

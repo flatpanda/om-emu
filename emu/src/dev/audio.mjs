@@ -100,9 +100,19 @@
 //
 // The SCA (0x9bb00000) is the driver's memory-to-memory sample converter and mixer (aud_seq_sca_open / exec strings;
 // its IRQ 45 handler 0x50aab51d). Its page is storage for the init's writes (+0x08 = 0x3e0, +0x3b0 = 1, +0x3b4 = 1,
-// 0x50aaee3c); a start (+0xa0 bit 0 or 4) is UNKNOWN: the firmware uses it to convert a source and destination that are
-// both 128-byte aligned (the converter table 0x6035e59c, 0x50aa8278) and to mix two players (0x50aa7b73), neither
-// modelled. Its interrupt stays low.
+// 0x50aaee3c). One use is modelled (A-SCA-1), the driver's plain copy: its converter picks a row by the two formats
+// from one of two tables, 0x6035e50c or, where the source and the destination are both 128-byte aligned, 0x6035e59c
+// (0x50aa8278..0x50aa82c2, D), and the rows for the same format on both sides are a memcpy (0x50aa7439) or a byte loop
+// (0x50aa744f) in the first and an SCA run (0x50aa7659, 0x50aa74bd; 0x50aa76e0, 0x50aa7544) in the second: the same
+// job, so such a run copies the source's bytes. Its configuration (the templates 0x60dbf368, 0x60dbf5f0 through
+// 0x50aab688, D): +0x40 the source's and +0x78 the destination's format (0x111 beside the 16-bit rows, 0x121 the
+// 24-bit ones), one source (+0x5c = 0x100, +0x68 = 0), +0x14 = 0, +0x170 and +0x184 = 0x02000200, +0x180 = 0. The run
+// (0x50aabd6a, 0x50aabcfe, D): slot 0's addresses / 16 in +0x44 and +0x7c, the bytes in +0x4c, +0x84 and +0x94, +0xa0
+// bit 0, then +0x0c = 1, taken as the start (I: the last write). Its end sets status bit 5, whose callback of the
+// interrupt's ten is the driver's done handler (0x50aab33c -> 0x50aab45c, D), and the interrupt, enabled by +0x08. The
+// run's time is not known: SCA_NS_BYTE a byte; the driver waits for the end without a timeout. Any other run (another
+// format pair, as the mono source's 0x110 of 0x60dbf878; two sources, the players' mix 0x50aa7b73; slot 1, +0xa0 bit
+// 4; other gains) is UNKNOWN.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
@@ -127,8 +137,11 @@ const TX_FORMATS = [{ name: 's16 stereo 48 kHz', fmt04: 0x01, fmt30: 0x8, rate: 
 const RX_FORMATS = [{ name: 's16 stereo 48 kHz', fmt04: 0x01, fmt0c: 0x8, rate: 48000, channels: 2, bytes: 2 },
   { name: 's24 stereo 96 kHz', fmt04: 0x09, fmt0c: 0xa, rate: 96000, channels: 2, bytes: 3 }];
 const BLOCKS_KEPT = 4096;
-export const SCA_START = 0xa0;
-const SCA_STATUS = 0x04;
+export const SCA_START = 0xa0, SCA_STATUS = 0x04, SCA_IE = 0x08, SCA_GO = 0x0c, SCA_DONE = 0x20;
+export const SCA_SRC = 0x44, SCA_DST = 0x7c, SCA_LENS = [0x4c, 0x84, 0x94];
+// A-SCA-1: the copies' formats (+0x40 and +0x78 alike) and the rest of their configuration
+export const SCA_COPIES = [0x111, 0x121], SCA_PLAIN = [[0x14, 0], [0x5c, 0x100], [0x68, 0], [0x170, 0x02000200], [0x180, 0], [0x184, 0x02000200]];
+const SCA_NS_BYTE = 10;
 
 export class AudioPort {
   constructor(machine, clock, intc, bus, cfg) {
@@ -152,6 +165,9 @@ export class AudioPort {
     this.blocks = [];                // played slots not taken yet
     this.stats = { starts: 0, slots: 0, bytes: 0, underruns: 0, overruns: 0, dropped: 0, irqs: 0, readies: 0, stops: 0, cut: 0, empty: 0 };
     this.sca = new Uint32Array(SCA_SIZE / 4);
+    this.scaStatus = 0;
+    this.scaRun = null;              // the SCA's copy in progress: {end, src, dst, len}
+    this.scaStats = { runs: 0, bytes: 0 };
     addRegion({ base: cfg.port, size: PORT_SIZE, kind: K_MMIO, name: 'om1.audio-port',
       dev: { read: (a, w, dbg) => this.read(a - cfg.port, w, dbg), write: (a, v, w, dbg) => this.write(a - cfg.port, v, w, dbg) } });
     addRegion({ base: cfg.sca, size: SCA_SIZE, kind: K_MMIO, name: 'om1.audio-sca',
@@ -160,6 +176,7 @@ export class AudioPort {
     intc.drive(cfg.sca_irq);
     clock.add({ next: () => (this.playing ? this.playing.end : Infinity), fire: (at) => this.slotEnd(at) });
     clock.add({ next: () => (this.recording ? this.recording.end : Infinity), fire: (at) => this.rxSlotEnd(at) });
+    clock.add({ next: () => (this.scaRun ? this.scaRun.end : Infinity), fire: () => this.scaEnd() });
   }
   unknown(name, kind, a, size, value, dbg, why = '') {
     if (!dbg) this.m.stderr(`om-emu: ${name} UNKNOWN ${kind} ${hex8(a)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why}`);
@@ -168,8 +185,11 @@ export class AudioPort {
   portUnknown(kind, off, size, value, dbg, why) { return this.unknown('om1.audio-port', kind, this.cfg.port + off, size, value, dbg, why); }
   // IRQ audio.irq's level
   pending() { return ((this.txStatus & this.reg[TX_IE >> 2]) | (this.rxStatus & this.reg[RX_IE >> 2])) !== 0; }
-  // the port moves data on its own clock: TX plays or RX records (H-AUDTIME steps the lab's time jumps then)
-  busy() { return this.playing !== null || this.recording !== null; }
+  // the port or the SCA moves data on its own clock: TX plays, RX records or a copy runs (H-AUDTIME steps the lab's
+  // time jumps then)
+  busy() { return this.playing !== null || this.recording !== null || this.scaRun !== null; }
+  // IRQ audio.sca_irq's level
+  scaPending() { return (this.scaStatus & this.sca[SCA_IE >> 2]) !== 0; }
   update() { this.intc.setLine(this.cfg.irq, this.pending()); }
   read(off, size, dbg) {
     if (size !== 4 || (off & 3)) return this.portUnknown('read', off, size, 0, dbg);
@@ -364,17 +384,48 @@ export class AudioPort {
       armed: this.armed.map((a) => a && { addr: hex8(a.addr), len: a.len }), tx_status: hex8(this.txStatus), ...this.stats,
       // RX's once it has started (a session that never records keeps the status it had before RX was modelled)
       ...(this.rxStats.starts > 0 && { rx: { running: (this.reg[CTRL >> 2] & C_RX_RUN) !== 0, recording: this.recording ? 'AB'[this.recording.slot] : null, format: this.rxFormat?.name ?? null,
-        armed: this.rxArmed.map((a) => a && { addr: hex8(a.addr), len: a.len }), status: hex8(this.rxStatus), ...this.rxStats } }) };
+        armed: this.rxArmed.map((a) => a && { addr: hex8(a.addr), len: a.len }), status: hex8(this.rxStatus), ...this.rxStats } }),
+      ...(this.scaStats.runs > 0 && { sca: { ...this.scaStats } }) };
   }
   // ---- the SCA page
   scaRead(off, size, dbg) {
     if (size !== 4 || (off & 3)) return this.unknown('om1.audio-sca', 'read', this.cfg.sca + off, size, 0, dbg);
+    if (off === SCA_STATUS) return this.scaStatus;
     return this.sca[off >> 2];
   }
   scaWrite(off, value, size, dbg) {
     if (dbg || size !== 4 || (off & 3)) return this.unknown('om1.audio-sca', 'write', this.cfg.sca + off, size, value, dbg);
-    if (off === SCA_START && (value & 0x11)) return this.unknown('om1.audio-sca', 'write', this.cfg.sca + off, size, value, dbg, ' (an SCA start: the SCA is not modelled)');
-    if (off === SCA_STATUS) return;                         // write 1 to clear (the handler 0x50aab51d); the model sets none
-    this.sca[off >> 2] = value >>> 0;
+    value >>>= 0;
+    if (off === SCA_START && (value & 0x10)) return this.unknown('om1.audio-sca', 'write', this.cfg.sca + off, size, value, dbg, ' (the SCA\'s slot 1: not modelled)');
+    if (off === SCA_STATUS) {                               // write 1 to clear (the handler 0x50aab51d)
+      this.scaStatus = (this.scaStatus & ~value) >>> 0;
+      this.intc.setLine(this.cfg.sca_irq, this.scaPending());
+      return;
+    }
+    if (off === SCA_GO && (value & 1) && (this.sca[SCA_START >> 2] & 1)) this.scaStart(value);
+    this.sca[off >> 2] = value;
+    if (off === SCA_IE) this.intc.setLine(this.cfg.sca_irq, this.scaPending());
+  }
+  // a run of slot 0: a copy (A-SCA-1), or UNKNOWN
+  scaStart(value) {
+    const r = (o) => this.sca[o >> 2], src = r(SCA_SRC) << 4 >>> 0, dst = r(SCA_DST) << 4 >>> 0, len = r(SCA_LENS[0]), from = r(0x40), to = r(0x78);
+    const odd = SCA_PLAIN.find(([o, v]) => r(o) !== v);
+    const why = this.scaRun ? 'a run is in progress'
+      : from !== to || !SCA_COPIES.includes(from) ? `from format 0x${from.toString(16)} to 0x${to.toString(16)}`
+        : odd ? `+0x${odd[0].toString(16)} = ${hex8(r(odd[0]))}`
+          : len === 0 || SCA_LENS.some((o) => r(o) !== len) ? `lengths ${SCA_LENS.map(r).join(', ')}`
+            : !this.bus.span(src, len) || !this.bus.span(dst, len) ? `${hex8(src)} -> ${hex8(dst)}, ${len} bytes: not in memory` : null;
+    if (why) this.unknown('om1.audio-sca', 'write', this.cfg.sca + SCA_GO, 4, value, false, ` (an SCA run that is not a plain copy: ${why})`);
+    this.scaRun = { end: this.clock.t + len * SCA_NS_BYTE, src, dst, len };
+    this.sca[SCA_START >> 2] = (this.sca[SCA_START >> 2] & ~1) >>> 0;
+  }
+  scaEnd() {
+    const { src, dst, len } = this.scaRun, bytes = new Uint8Array(len);
+    this.scaRun = null;
+    this.bus.read(src, bytes);
+    this.bus.write(dst, bytes);
+    this.scaStats.runs += 1; this.scaStats.bytes += len;
+    this.scaStatus = (this.scaStatus | SCA_DONE) >>> 0;
+    this.intc.setLine(this.cfg.sca_irq, this.scaPending());
   }
 }

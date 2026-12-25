@@ -159,11 +159,12 @@ export class AudioHw {
   time_steps() {
     const lab = this.lab, port = this.port, irq = lab.sim.m.devices.audio.cfg.irq;
     lab.kernel.add_source(irq, () => port.pending());
+    lab.kernel.add_source(port.cfg.sca_irq, () => port.scaPending());
     const step = (target) => {
       for (let n = 0; lab.lab_time() < target; n++) {
         if (n > TIME_STEPS_MAX) throw new AudioHwError(`H-AUDTIME: more than ${TIME_STEPS_MAX} clock events before ${target} ns`);
         lab.run_to_event(target);
-        if (port.pending()) lab.kernel.deliver();
+        if (port.pending() || port.scaPending()) lab.kernel.deliver();
       }
     };
     const advance = lab.advance.bind(lab), runToFrame = lab.run_to_frame.bind(lab);

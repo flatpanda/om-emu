@@ -9,9 +9,11 @@
 //                   so far handed over; the played slots come out of take() in order with their start times; +0x20
 //                   bit 24 (the port enable's) kept as storage; refused: an RX start without RX enabled, an RX arm
 //                   of an empty slot, a start without the port and TX enabled or with another format, an arm of a slot
-//                   outside memory, another +0x44 bit, a halfword, a debugger write, an SCA start; the direct play's template
+//                   outside memory, another +0x44 bit, a halfword, a debugger write, an SCA run that is not a copy; the direct play's template
 //                   with the whole sound in slot A and slot B armed empty: one interrupt at A's end with TX enable
-//                   cleared by the port, then none; the SCA page's storage;
+//                   cleared by the port, then none; the SCA page's storage; its copy (A-SCA-1, docs/hle-gaps/4.5.md
+//                   4.5.7) in the driver's register order: the bytes at the run's end and not before, status bit 5 and
+//                   IRQ 45 by +0x08 until the handler's write, both formats, and each other word refused by name;
 //                   the sound IC's register file (a write kept, a read answering it, a read of an unwritten register
 //                   and another frame refused) and its volume registers; the sink: consecutive slots merged into one
 //                   event of source 'native', a gap starting another, nothing emitted (but counted) without an audio
@@ -55,7 +57,7 @@
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { CTRL, TX_CTRL, TX_ADDR, TX_LEN, TX_STATUS, TX_IE, RX_IE, TX_FMT_A, ARM, S_READY, S_SLOT, S_DONE, SCA_START, RX_CTRL, RX_STATUS, RX_ADDR, RX_LEN, RX_ARM, R_DONE, RX_FMT_A } from '../src/dev/audio.mjs';
+import { CTRL, TX_CTRL, TX_ADDR, TX_LEN, TX_STATUS, TX_IE, RX_IE, TX_FMT_A, ARM, S_READY, S_SLOT, S_DONE, SCA_START, SCA_STATUS, SCA_IE, SCA_GO, SCA_SRC, SCA_DST, SCA_LENS, SCA_DONE, RX_CTRL, RX_STATUS, RX_ADDR, RX_LEN, RX_ARM, R_DONE, RX_FMT_A } from '../src/dev/audio.mjs';
 import { Wm8946, Wm8946Error, VOLUME_REGS } from '../src/lab/wm8946.mjs';
 import { AudioHw, NATIVE_SOURCE } from '../src/lab/audiohw.mjs';
 import { AudioOut } from '../src/lab/audio.mjs';
@@ -144,7 +146,8 @@ function portTests(ok) {
   // refusals
   for (const [what, fn] of [['an RX start without RX enabled', () => wr(CTRL, 0x51)], ['an RX arm of an empty slot', () => wr(0x20, 0x300)], ['another +0x44 bit', () => wr(TX_STATUS, 0x1000)], ['a halfword read', () => rd(TX_CTRL, 2)], ['an unaligned write', () => wr(0x31, 0)],
     ['a debugger write', () => p.write(TX_CTRL, 0, 4, true)], ['an arm outside memory', () => { wr(TX_ADDR[0], 0x01000000); wr(TX_STATUS, ARM[0]); }],
-    ['an SCA start', () => p.scaWrite(SCA_START, 1, 4, false)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
+    ['an SCA run that is not configured', () => { p.scaWrite(SCA_START, 1, 4, false); p.scaWrite(SCA_GO, 1, 4, false); }],
+    ['the SCA\'s slot 1', () => p.scaWrite(SCA_START, 0x10, 4, false)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
   wr(0x20, 0);
   ok(rd(0x20) === 0, 'the ISR\'s write-back of an RX status of 0 is taken');
   wr(TX_ADDR[0], A0 >>> 4); wr(TX_STATUS, ARM[0]);
@@ -189,6 +192,44 @@ function portTests(ok) {
   wr(CTRL, 0x11);
   p.scaWrite(0x08, 0x3e0, 4, false); p.scaWrite(0x3b0, 1, 4, false);
   ok(p.scaRead(0x08, 4, false) === 0x3e0 && p.scaRead(0x3b0, 4, false) === 1 && !intc.line[BOARD.audio.sca_irq], 'the SCA page keeps its init\'s writes; its IRQ stays low');
+}
+
+// the SCA's copy (A-SCA-1): the words of the driver's template 0x60dbf368 / 0x60dbf5f0 that decide it, as 0x50aab688
+// writes them, then the run's in the driver's order (0x50aabd6a, 0x50aabcfe)
+function scaTests(ok) {
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0, audio: true });
+  const { audio: p, intc, clock } = m.devices, line = () => intc.line[BOARD.audio.sca_irq] === 1;
+  const wr = (o, v) => p.scaWrite(o, v, 4, false), rd = (o) => p.scaRead(o, 4, false);
+  const FROM = 0xA4100000, TO = 0xA4200000, LEN = 768, src = Uint8Array.from({ length: LEN }, (_, i) => (i * 13 + 5) & 255), blank = new Uint8Array(LEN).fill(0xee);
+  const at = (a) => { const b = new Uint8Array(LEN); p.bus.read(a, b); return b; };
+  const same = (x, y) => x.every((v, i) => v === y[i]);
+  const setup = (fmt, more = []) => {
+    m.dbgWrite(FROM, src); m.dbgWrite(TO, blank);
+    for (const [o, v] of [[0x14, 0], [0x40, fmt], [0x5c, 0x100], [0x68, 0], [0x78, fmt], [0x170, 0x02000200], [0x180, 0], [0x184, 0x02000200], [SCA_SRC, FROM >>> 4], [SCA_DST, TO >>> 4],
+      ...SCA_LENS.map((l) => [l, LEN]), ...more]) wr(o, v);
+    wr(SCA_START, rd(SCA_START) | 1); wr(0x00, 0); wr(0x3b0, 0); wr(0x3b4, 0); wr(SCA_START, 1); wr(0x344, 1);
+  };
+  wr(SCA_IE, 0x3e0);
+  for (const fmt of [0x111, 0x121]) {
+    setup(fmt);
+    ok(p.scaRun === null && !p.busy(), `SCA 0x${fmt.toString(16)}: +0xa0 alone starts nothing`);
+    wr(SCA_GO, 1);
+    const end = p.scaRun?.end;
+    ok(end > clock.t && p.busy() && rd(SCA_STATUS) === 0 && same(at(TO), blank), `SCA 0x${fmt.toString(16)}: +0x0c = 1 starts the run, nothing written yet`);
+    clock.advance(end, false);
+    ok(same(at(TO), src) && rd(SCA_STATUS) === SCA_DONE && line() && !p.busy(), `SCA 0x${fmt.toString(16)}: at its end the source's bytes are at the destination, status bit 5 and IRQ 45 (0x${rd(SCA_STATUS).toString(16)})`);
+    wr(SCA_STATUS, rd(SCA_STATUS));
+    ok(rd(SCA_STATUS) === 0 && !line(), `SCA 0x${fmt.toString(16)}: the handler's write clears both`);
+  }
+  for (const [what, more, want] of [['a mono source', [[0x40, 0x110]], /from format 0x110 to 0x111/], ['a second source', [[0x68, LEN]], /\+0x68 = 0x00000300/], ['another gain', [[0x170, 0x01000200]], /\+0x170 = 0x01000200/],
+    ['two lengths', [[SCA_LENS[1], 64]], /lengths 768, 64, 768/], ['a source outside memory', [[SCA_SRC, 0x100000]], /not in memory/]]) {
+    setup(0x111, more);
+    const said = [], stderr = m.stderr;
+    m.stderr = (x) => said.push(x);
+    const threw = throwsAs(() => wr(SCA_GO, 1), BUS);
+    m.stderr = stderr;
+    ok(threw && want.test(said.join()) && p.scaRun === null, `SCA, ${what}: refused by name: ${said}`);
+  }
 }
 
 function chipTests(ok) {
@@ -421,7 +462,7 @@ function timeTests(ok) {
       wr(TX_ADDR[slot], (RING + (idx++ % PERIODS) * SLOT) >>> 4); wr(TX_LEN[slot], SLOT); wr(TX_STATUS, ARM[slot]);
       isr.runs += 1;
     };
-    const kernel = { add_source: (irq, level) => { kernel.level = level; }, deliver: () => { if (kernel.level?.() ?? p.pending()) handler(); } };
+    const kernel = { levels: new Map(), add_source: (irq, level) => { kernel.levels.set(irq, level); }, deliver: () => { if (kernel.levels.get(BOARD.audio.irq)?.() ?? p.pending()) handler(); } };
     const ch = { running: true, line_ns: 16700, length: 1000, frame_start: 0 };
     const lab = { sim: { m }, kernel, time_log: [], vsync_frames: new Map(), lab_time: () => clock.t, run_to_event: (limit) => clock.advance(limit, true),
       advance: (ns) => { clock.advance(clock.t + ns, false); kernel.deliver(); }, run_to_frame: () => clock.advance(ch.frame_start + ch.length * ch.line_ns, false),
@@ -492,7 +533,7 @@ export function audioHwUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  for (const t of [portTests, rxTests, frameTests, soundTests, chipTests, sinkTests, timeTests]) {
+  for (const t of [portTests, scaTests, rxTests, frameTests, soundTests, chipTests, sinkTests, timeTests]) {
     try { t(ok); } catch (e) { bad.push(`${t.name} threw: ${e.stack}`); }
   }
   return { checks, bad };

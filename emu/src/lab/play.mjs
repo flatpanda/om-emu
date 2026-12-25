@@ -1861,6 +1861,9 @@ export class PlaySession extends N.NavSession {
     const mvr = opts.mvr ?? 'stand-in';
     if (!['stand-in', 'native'].includes(mvr)) throw new ValueError(`mvr ${show(mvr)}: stand-in or native`);
     if (mvr === 'native' && !(take === 'native' && cpu2Native)) throw new ValueError('--mvr native: needs TAKE and CPU 2 native (E143, E146 and E147, their default)');
+    // (H-MVRFRAME makes the through image's frames for MVR_MAIN; S-THRSRC's come from the through request itself, and what
+    // MVR_MAIN does with both is not read)
+    if (mvr === 'native' && opts.through_frames) throw new ValueError('--mvr native with through_frames: H-MVRFRAME and S-THRSRC would each bring the through image\'s frames to MVR_MAIN; use one of them');
     // the native route's boot take-over (takeover_bring_up, 4.1.30, 4.1.31): kind 0's state and no S-THRTAKEOVER, so
     // the power-on's through start reaches TAKE natively
     const nativeBootThrough = take === 'native' && opts.mutant !== 'takeover-2';

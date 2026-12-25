@@ -18,6 +18,7 @@
 //                The control: with no frame of the new kind (mode_update off) the dial's Movie leaves state 2.
 //                The control: a default session's MVR_MAIN and MVR_MOVIE stay in state 0 at the same place, S-TAKEREQ
 //                answering, and neither stand-in is in use
+//                Refused by name: without TAKE and CPU 2 native, and with the through image's own frames (S-THRSRC)
 //   node emu/test/test_movrec.mjs [--tasks] [--native]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL } from '../src/fw/model.mjs';
@@ -39,6 +40,7 @@ export async function open(extra = {}) {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...extra }, env);
+  pl.through_frames = !!extra.through_frames;
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp;
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
@@ -104,7 +106,8 @@ export async function movrecNative() {
     ca.pump(); idle(1500);
   };
   const press = ({ key, idle }, k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(1600); };
-  for (const [extra, want] of [[{ take: 'stand-in' }, /--mvr native: needs/], [{ cpu2: 'stand-in' }, /--mvr native: needs/], [{ mvr: 'on' }, /stand-in or native/]]) {
+  for (const [extra, want] of [[{ take: 'stand-in' }, /--mvr native: needs/], [{ cpu2: 'stand-in' }, /--mvr native: needs/], [{ mvr: 'on' }, /stand-in or native/],
+    [{ through_frames: true }, /H-MVRFRAME and S-THRSRC would each/]]) {
     let err = null;
     try { (await open({ mvr: 'native', ...extra })).pl.close_session(); } catch (e) { err = e.message; }
     ok(want.test(err ?? ''), `the control, ${JSON.stringify(extra)}: ${err?.slice(0, 200) ?? 'opened'}`);

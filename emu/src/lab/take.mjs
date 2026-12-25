@@ -463,7 +463,8 @@ const STILL = {
     prepare: [[0xB00, 1], [0x100, 0x20], [0x100, 0x2000], [0x100, 0x40000], [0x100, 0x400, [2, 0x8]],
       [0xB00, 2], [0x500, 2], [0xC00, 2], 'completion'] },
   // the image library's sum of a later readout and those before it (0x503bdf0d; the first is only copied, 0x503be1e2):
-  // a job of the pipeline block, which stops at its register +0x292c (X)
+  // a job of the pipeline block's sum unit (its registers from +0x292c), which src/dev/imgraw.mjs models for a multiple
+  // exposure's sum in REC. This one was not tried on it, so live_add stops it by name
   live_add: A(0x5049041C),
   sync: { [A(0x503B9314)]: 'request 7 of type 2, 3, 9 or 10 (0x503b92c5)', [A(0x503B92B3)]: 'request 137 (0x503b928e)',
     [A(0x503BF285)]: 'request 7 of type 2, 3 or 8 (0x503bf253, a live exposure\'s)',

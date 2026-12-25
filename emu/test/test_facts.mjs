@@ -51,7 +51,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { accelerometer, lensLock, reactive, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143, wifiManager } from '../src/fw/facts.mjs';
+import { accelerometer, lensLock, reactive, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143, wifiManager, outputHolds } from '../src/fw/facts.mjs';
 import { LENS_STATE_E143, REACTIVE_VT_E143, ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143, WIFI_MANAGER_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, aePlanCommit, aeResult, aeMeter, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
@@ -1638,6 +1638,18 @@ const WIFI_MANAGER_FOUND = {
   E145: { wait: 0x5060F5BF, ready: 0xA2220738, queue: 0x6004192E, free: 0x5000271F, ble_off: 0xA214151C },
   E148: { wait: 0x508066EE, ready: 0xA2778EB0, queue: 0x60041B1C, free: 0x5000282A, ble_off: 0xA264A9D8 },
 };
+// The flags of getOutputDisplay by which an adjust screen holds the display (src/fw/facts.mjs outputHolds at the places of
+// E143's 0x5104fd44; docs/hle-gaps/4.9.md 4.9.11): [external EVF, internal EVF, monitor], run-time (E143 D, the others
+// X); the monitor's only on six bodies
+const OUTPUT_DISPLAY_E143 = 0x5104FD44, OUTPUT_HOLDS_FOUND = {
+  E143: [0x60366650, 0x6036664C, 0x60366654], E146: [0x6036544C, 0x60365448, 0x60365450],
+  E147: [0x6036EDD4, 0x6036EDD0, 0x6036EDD8], E144: [0x61E48D28, 0x61E48D24, null],
+  E148: [0x61E49760, 0x61E4975C, 0x61E49764], E139: [0x61E8A620, 0x61E8A61C, null],
+  E134: [0x620C2F60, 0x620C2F5C, null], E137: [0x61EA045C, 0x61EA0458, null],
+  E142: [0x61FB0DBC, 0x61FB0DB8, 0x61FB0DC0], E140: [0x61FB0698, 0x61FB0694, 0x61FB069C],
+  E125: [0x61FA5EC0, 0x61FA5EBC, null], E145: [0x61A3D468, 0x61A3D464, null], E133: [0x623A3D90, 0x623A3D8C, null],
+  E130: [0x623A2AF4, 0x623A2AF0, null], E129: [0x6239D4C0, 0x6239D4BC, null], E132: [0x6239D7D0, 0x6239D7CC, null],
+  E118: [0x615E78B0, 0x615E78A8, null], E122: [0x6160AB78, 0x6160AB70, null], E120: [0x615E60EC, 0x615E60E8, null] };
 // The ListMenu viewers' records (src/fw/facts.mjs menuRecords at the place of E143's variable setter 0x51090ea1;
 // src/lab/nav.mjs menuRecord, docs/model-survey.md finding 163): [id, size, label id, label size] in address order.
 // E143's two viewers (D: 0x511bc4b3, 0x511be1bc), E146's, E147's and E148's (D: 0x511cd0dd, 0x511dec71, 0x50e57c5d for
@@ -2212,6 +2224,16 @@ export function factsTests() {
         const put = (a, v) => { const x = img.slice(); x[a - 0x50000000] = v; return wm(x); };
         const [sleep, post, word] = [put(0x50A6BF23, 101), put(0x50A6BEAF, 0x3D), put(0x518F54AF, 0x74)];
         ok(sleep === undefined && /^wifiManager: 0 posts to the manager's queue/.test(post) && /in 2 words/.test(word), `E143 controls: ${hx(sleep ?? 'none')}; ${post}; ${word}`);
+      }
+    }
+    // getOutputDisplay's flags; on E143 the control: the internal EVF's answer (`mov 6,d3`, 0x5104fdba) made another
+    if (code === 'E143' || PORTS[code]) {
+      const oh = (b) => { try { const h = outputHolds(b, at(OUTPUT_DISPLAY_E143)); return [h.external, h.internal, h.monitor]; } catch (e) { return e.message; } };
+      const got = oh(img);
+      ok(same(got, OUTPUT_HOLDS_FOUND[code]), `${code}: outputHolds ${JSON.stringify(got)}, found ${JSON.stringify(OUTPUT_HOLDS_FOUND[code])}`);
+      if (code === 'E143') {
+        const x = img.slice(); x[0x104FDBB] = 7;
+        ok(img[0x104FDBB] === 6 && /tests flags for the answers 5, 7, 2: want 5, 6 and at most 2/.test(oh(x)), `E143 control: the internal EVF's answer made 7 gives ${oh(x)}`);
       }
     }
     // the ListMenu viewers' records at the port's place of E143's variable setter; on E143 the control: the second

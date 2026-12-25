@@ -695,6 +695,33 @@ export function eventSlot(img, fn) {
   }
   return slot;
 }
+// The adjust screens' holds on the display (docs/hle-gaps/4.9.md 4.9.11): getOutputDisplay (E143 0x5104fd44, given as
+// `fn`) answers a fixed display while one of three flags is 1, before it looks at the monitor position and the eye
+// sensor. Each test is a call of the flag's getter (`mov (abs32),d0; retf`), then `cmp 1,d0; bne; mov N,dM` or, in
+// other builds, `mov N,dM; cmp 1,d0; bne|beq` (D: E143 0x5104fd93, 0x5104fdaf, 0x5104fdcb). E143's debug texts beside
+// them name the three: ExternalEvfAdjust (N 5), InternalEvfAdjust (6) and MonitorAdjust (2: E143, E146, E147, E148,
+// E142 and E140; no such test on the other bodies). Returns {external, internal, monitor (null for none)}, the flags'
+// run-time addresses; throws where the function does not test 5, then 6, then at most 2
+const HOLDS_SPAN = 0x140, HOLD_ANSWERS = [5, 6, 2];
+export function outputHolds(img, fn) {
+  const at = fn - 0x50000000, found = [];
+  for (let p = at; p < at + HOLDS_SPAN; p += insnLength(img[p], img[p + 1])) {
+    const c = callAt(img, p);
+    if (!c) continue;
+    const t = c.to, q = p + c.len;
+    if (!bytesAt(img, t, [0xfc, 0xa4, null, null, null, null, 0xde, 0, 0])) continue;
+    // `mov imm8,dM` is 0x80 | M << 2 | M
+    const mov = (o) => [0x80, 0x85, 0x8a, 0x8f].includes(img[o]);
+    const answer = bytesAt(img, q, [0xa0, 1, 0xc9]) && mov(q + 4) ? img[q + 5]
+      : mov(q) && (bytesAt(img, q + 2, [0xa0, 1, 0xc9]) || bytesAt(img, q + 2, [0xa0, 1, 0xc8])) ? img[q + 1] : null;
+    if (answer !== null) found.push([answer, u32(img, t + 2)]);
+    else if (found.length) break;                      // the tests stand together: the next getter is another test's
+  }
+  if (found.length < 2 || found.length > 3 || found.some(([n], k) => n !== HOLD_ANSWERS[k])) {
+    throw new Error(`outputHolds: getOutputDisplay ${h8(fn)} tests flags for the answers ${found.map(([n]) => n).join(', ') || 'none'}: want 5, 6 and at most 2`);
+  }
+  return { external: found[0][1], internal: found[1][1], monitor: found[2]?.[1] ?? null };
+}
 // The GUI caller's word (fact 'menu.caller', and through bin/port.mjs the place of E143's GUICALLER_E143 0x60368b88,
 // src/lab/menu.mjs GUICALLER, whose object's first two bytes are the GUI state): the GUI task, after its take, hands
 // the message to the caller object, `mov (396,sp),d0; mov (408,sp),a1; mov (412,sp),d1; mov (abs32),a0; call` (E143

@@ -3,7 +3,8 @@
 // stop: the 'stopped' status, every waiter answered, the server closed, the stopped line. A switch of the model (POST
 // /api/model, src/lab/playapi.mjs) stops the session the same way and then re-executes this process on the chosen
 // model (process.execve: the main thread's tables and the worker's lab are bound to the model fixed at import,
-// src/fw/model.mjs), on the same port and with the same token (OM_EMU_PLAY_TOKEN), so the page reloads at its URL.
+// src/fw/model.mjs), on the same port and with the same token (OM_EMU_PLAY_TOKEN), so the page reloads at its URL. So
+// do a change of the lens (POST /api/lens) and of the start options (POST /api/start, startopts.mjs), on the same model.
 // Node-only (host/).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,8 +41,10 @@ import { installMemProbe } from './memprobe.mjs';
 import { stackOf } from '../checks/lib/errors.mjs';
 import { provision } from './firmware.mjs';
 import { blocksPresent } from './blobs.mjs';
+import { startOptions, startChange, patchFile, overFor, startArgv, startEnv } from './startopts.mjs';
 
 export const PROG = 'play.mjs';
+const STARTED = Date.now();                // this start of the server: a restart by execve keeps the process id
 export const PAGE = path.join(REPO, 'emu/web/play.html');
 export const ASSETS = {
   '/ui.css': [path.join(REPO, 'emu/web/ui.css'), 'text/css; charset=utf-8'],
@@ -273,7 +276,7 @@ export async function main(argv) {
   // checked here (a file of another model, or one that does not parse, is refused before the server starts); a
   // --replay's is its log's (the Player's: replayNvramRecord, in memory), never a file's
   // (patched firmware: the default file is the patched build's own, keyed by its main block's sha256)
-  const build = overlay ? overlay.summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null;
+  const build = overlay ? buildOf(overlay.summary) : null;
   // the card in the first slot likewise: a damaged one, or one of another size than OM_EMU_CARD_SIZE's, is refused here
   const kept = keptStart(a, { build });
   if (kept.refuse) {
@@ -282,6 +285,7 @@ export async function main(argv) {
   }
   const { nv, cd } = kept;
   let keptNow = kept.card;
+  const cardNow = kept.card?.sectors ?? null;          // the kept card's capacity (startopts.mjs card_size)
   if (kept.release) process.on('exit', kept.release);
   // --card-put: the local files read here, and put on a copy of the kept card in memory, so a refusal (no
   // kept card, a blank or missing card, a name the volume does not take, a full card) stops the start; the lab worker
@@ -316,6 +320,9 @@ export async function main(argv) {
   fs.mkdirSync(out, { recursive: true });
   const token = process.env.OM_EMU_PLAY_TOKEN || crypto.randomBytes(16).toString('base64url');    // a switch's: the page's
   delete process.env.OM_EMU_PLAY_TOKEN;                // before the lab worker copies process.env
+  // the user's own command line, and what restarts have put over it (startopts.mjs startArgv; OM_EMU_PLAY_OVER: restart's)
+  const { argv: ownArgv, over } = process.env.OM_EMU_PLAY_OVER ? JSON.parse(process.env.OM_EMU_PLAY_OVER) : { argv, over: {} };
+  delete process.env.OM_EMU_PLAY_OVER;
   const flags = newFlags();
   const { port1, port2 } = new MessageChannel();
   const proxy = new PlayerProxy(a, flags, port1, { wall: wallClock });
@@ -332,14 +339,16 @@ export async function main(argv) {
   else if (a.insn_ns !== null) say(`play: time: machine at ${a.insn_ns} ns per instruction of every core (--insn-ns; A-INSNTIME, A-CORETIME; src/dev/sched.mjs)`);
   if (cardFiles) say(`play: --card-put: ${cardFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')} onto ${cd.file} before the first session`);
   const rom = overlay?.rom ?? loadImage();
-  let switchTo = null, trying = null, lensTo = null;
+  let switchTo = null, trying = null, lensTo = null, startTo = null;
+  const pending = () => switchTo ?? trying ?? (lensTo !== null ? lensText(lensTo) : startTo !== null ? 'with other start options' : null);
   // POST /api/model: a reason to refuse, or null (the switch is taken: playapi queues the quit). A switch never
   // downloads or unpacks (the page has no view of the terminal's progress), and starts a new session in the chosen
   // model's default out directory, so --out (its session.json would be overwritten) and --replay (the log is the old
   // model's) refuse it, and so does --card-put (it would put the same files on the other model's card). A model the lab
   // does not load on, or whose kept settings or card a start refuses, is refused before this session stops (labLoads).
   const onSwitch = async (code) => {
-    if (switchTo || trying || lensTo !== null) return `already switching to ${switchTo ?? trying ?? lensText(lensTo)}`;
+    if (pending() !== null) return `already switching to ${pending()}`;
+    if (over['--patch']) return `a session with a patch cannot switch (it is for ${MODEL}'s blocks): take the patch out in the start options first`;
     if (patches) return `a session with ${a.main !== null ? '--main' : '--patch'} cannot switch (its patches are for ${MODEL}'s blocks): start ${PROG} --model ${code}`;
     if (a.out !== null || a.replay !== null) return `a session with ${a.out !== null ? '--out' : '--replay'} cannot switch: start ${PROG} --model ${code}`;
     if (cardFiles) return `a session with --card-put cannot switch (its files are for ${MODEL}'s card): start ${PROG} --model ${code}`;
@@ -357,10 +366,47 @@ export async function main(argv) {
   // on the same model with it, as a switch of model does ('': without it); --out and --replay refuse it (session.json
   // would be overwritten; the log's sessions ran with the lens they had)
   const onLens = (key) => {
-    if (switchTo || trying || lensTo !== null) return `already switching to ${switchTo ?? trying ?? lensText(lensTo)}`;
+    if (pending() !== null) return `already switching to ${pending()}`;
     if (a.out !== null || a.replay !== null) return `a session with ${a.out !== null ? '--out' : '--replay'} cannot change the lens: start ${PROG} --lens ${key || 'none'}`;
     lensTo = key;
     return null;
+  };
+  // GET and POST /api/start: the start options a restart on the same model changes (startopts.mjs), checked as a start
+  // checks them before this session stops: the patch against the stock blocks, the kept settings and card with
+  // keptStart, the card's size against the card in use too (its file may not have been written yet). --out and --replay
+  // refuse them as they refuse a lens. {bad}, {reason}, {same: true} for the session's own, or {} (taken)
+  const own = { a, base: parsePlayArgs(ownArgv), nv, cd, patched: over['--patch'] ? path.basename(over['--patch']) : null };
+  const startDoc = () => ({ started: STARTED, options: startOptions(own), refused: typeof process.execve !== 'function' ? 'this node cannot restart the play server (process.execve: not on Windows): stop it and start it with other options'
+    : a.out !== null || a.replay !== null ? `a session with ${a.out !== null ? '--out' : '--replay'} keeps its start options: start ${PROG} again` : null });
+  const onStart = (body) => {
+    if (pending() !== null) return { reason: `already switching to ${pending()}` };
+    const { refused } = startDoc(), ch = startChange(body, own, over);
+    if (ch.bad) return ch;
+    if (refused !== null) return { reason: refused };
+    if (ch.reason) return ch;
+    if (!ch.changed.length) return { same: true };
+    let file = null, sum = ch.over['--patch'] || own.base.patch.length || own.base.main !== null ? build : null;
+    const no = (reason) => { if (file) fs.rmSync(file, { force: true }); return { reason }; };
+    if (ch.text !== null) {
+      try {
+        file = patchFile(out, ch.text);
+        const { summary } = patchedFirmware(overlayPatches({ patch: [file] }));
+        sum = buildOf(summary);
+      } catch (e) {
+        if (e.syscall) return no(`the patch cannot be kept in ${out} (${e.code})`);
+        if (!(e instanceof PatchRefused)) throw e;
+        return no(`the patch is refused: ${e.message.replaceAll(file, 'the file')}`);
+      }
+      ch.over['--patch'] = file;
+    }
+    const next = parsePlayArgs(startArgv(ownArgv, ch.over)), size = startEnv(ch.over).OM_EMU_CARD_SIZE ?? process.env.OM_EMU_CARD_SIZE ?? '';
+    const k = keptStart(next, { build: sum, own: process.pid, size });
+    if (k.refuse) return no(k.refuse);
+    if (body.nvram && !k.nv.file) return no(k.nv.line.replace(/^play: /, ''));
+    if (body.card && !k.cd.file) return no(k.cd.line.replace(/^play: /, ''));
+    if (size && k.cd.file && k.cd.file === cd.file && cardSectors(size) !== cardNow) return no(`the kept card ${cd.file} is a card of ${cardNow / cardSectors(1)} GiB, and the size asked for is ${cardGiB(size)} GiB (keep no card, for a blank one of that size)`);
+    startTo = ch.over;
+    return {};
   };
   // the options the lab worker's environment gives it (labworker.mjs, src/lab/play.mjs lens_option), for the page's
   // session line (GET /api/session): fixed for the process, set in the environment before the start
@@ -375,7 +421,7 @@ export async function main(argv) {
     onPagetest: (body) => {            // <out>/pagetest.json: a write that fails is the request's error (host/server.mjs)
       try { fs.writeFileSync(path.join(out, 'pagetest.json'), JSON.stringify(body)); } catch (e) { throw new RuntimeError(e.message); }
     },
-    ...(typeof process.execve === 'function' ? { onSwitch, onLens } : {}) });       // execve: POSIX only
+    startDoc, ...(typeof process.execve === 'function' ? { onSwitch, onLens, onStart } : {}) });       // execve: POSIX only
   proxy.api = api;
   let bug = null;
   const srv = createPlayServer(api, { onBug: (e) => { bug ??= e; } });
@@ -444,9 +490,16 @@ export async function main(argv) {
     return 1;
   }
   finish(bug ? 1 : 0);
-  if ((switchTo || lensTo !== null) && !bug) await restart(srv, argv, switchTo ?? MODEL, holder.port, token, lensTo);
+  if ((switchTo || lensTo !== null || startTo !== null) && !bug) {
+    const code = switchTo ?? MODEL, to = switchTo ? overFor(over, MODELS[code]) : startTo ?? { ...over, ...(lensTo !== null ? { '--lens': lensTo || 'none' } : {}) };
+    await restart(srv, ownArgv, code, { ...to, '--port': String(holder.port), '--no-browser': true }, token,
+      switchTo ? `switching to ${code} (${MODELS[code].name})` : `restarting ${code} (${MODELS[code].name}) ${lensTo !== null ? lensText(lensTo) : 'with other start options'}`);
+  }
   return process.exitCode;
 }
+
+// a patch overlay's build, which names its own kept settings and card: its main code block's sha256
+const buildOf = (summary) => summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256;
 
 // What a start of this process's model with play's options a keeps between runs: {nv, cd (nvramChoice's and
 // cardChoice's), card (the kept card, read whole, or null), release (the hold on the card's file), or {refuse: why the
@@ -454,7 +507,8 @@ export async function main(argv) {
 // --nvram / OM_EMU_NVRAM and --card / OM_EMU_CARD choose. Another player that runs with the same card file has it: the
 // default then is a blank card for this one, a file asked for is refused. own: null, or the process id of a player
 // that asks before it restarts on this model (labLoads): nothing is held then
-export function keptStart(a, { build = null, own = null } = {}) {
+// size: OM_EMU_CARD_SIZE's value ('': none)
+export function keptStart(a, { build = null, own = null, size = process.env.OM_EMU_CARD_SIZE ?? '' } = {}) {
   const replay = (a.replay ?? null) !== null;
   const nv = nvramChoice({ arg: a.nvram, env: process.env.OM_EMU_NVRAM || null, model: MODEL, unsupported: nvramUnsupported(),
     scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle, replay, build });
@@ -476,7 +530,7 @@ export function keptStart(a, { build = null, own = null } = {}) {
       cd.line = `play: card not kept: ${by}: a blank card for this one (--card FILE for a kept card of its own)`;
       cd.file = null;
     }
-    const card = cd.file ? openKeptCard(cd.file, process.env.OM_EMU_CARD_SIZE ? { sectors: cardSectors(process.env.OM_EMU_CARD_SIZE) } : {}).open() : null;
+    const card = cd.file ? openKeptCard(cd.file, size ? { sectors: cardSectors(size) } : {}).open() : null;
     return { nv, cd, card, release: held?.release ?? null };
   } catch (e) {
     held?.release?.();
@@ -506,15 +560,15 @@ function labLoads(code, a) {
 // a lens change's lens as the messages name it
 const lensText = (key) => (key ? `with the ${lensOf(key).name}` : 'with no lens asked for');
 
-// The switch: once the server is closed and stdout flushed, this process becomes the same tool on the chosen model,
-// with the user's options (argv without --model: the last --model, --port and --lens win) on the same port; a lens
-// change (lens, a key of src/lab/lenses.mjs, or '' for none asked) gives the new process its --lens, on the same model.
-async function restart(srv, argv, code, port, token, lens = null) {
+// The switch: once the server is closed and stdout flushed, this process becomes the same tool on the chosen model, with
+// the user's own command line (argv) and what the page's changes put over it (over: startopts.mjs startArgv and
+// startEnv; the last --model wins), on the same port. what: the line that says so.
+async function restart(srv, argv, code, over, token, what) {
   const closed = new Promise((resolve) => srv.once('close', resolve));     // finish() closed the listener just now
   srv.closeAllConnections();
   await closed;
-  say(lens !== null ? `play: restarting ${code} (${MODELS[code].name}) ${lensText(lens)}` : `play: switching to ${code} (${MODELS[code].name})`);
+  say(`play: ${what}`);
   await new Promise((resolve) => process.stdout.write('', resolve));
-  process.execve(process.execPath, [process.execPath, ...process.execArgv, process.argv[1], ...argv, '--model', code, '--port', String(port), '--no-browser', ...(lens !== null ? ['--lens', lens || 'none'] : [])],
-    { ...process.env, OM_EMU_PLAY_TOKEN: token });
+  process.execve(process.execPath, [process.execPath, ...process.execArgv, process.argv[1], ...startArgv(argv, over), '--model', code],
+    { ...process.env, ...startEnv(over), OM_EMU_PLAY_TOKEN: token, OM_EMU_PLAY_OVER: JSON.stringify({ argv, over }) });
 }

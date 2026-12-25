@@ -244,6 +244,7 @@ import { memSnapshotUnits } from '../test/test_mem_snapshot.mjs';
 import { webSelftestUnits } from '../test/test_web_selftest.mjs';
 import { webkeysUnits } from '../test/test_webkeys.mjs';
 import { hdmipageUnits } from '../test/test_hdmipage.mjs';
+import { startUnits } from '../test/test_playapi_start.mjs';
 import { slot2StatusUnits } from '../test/test_slot2_status.mjs';
 import { panelDoneUnits } from '../test/test_paneldone.mjs';
 import { maskUnits } from '../test/test_maskwin.mjs';
@@ -449,6 +450,7 @@ report('web pages ?selftest=1 Card panel coverage (web/play.html, web/index.html
 report('the pages\' keys: the focused control\'s or the camera\'s, where the focus came from, the buttons\' names (web/ui.mjs)', webkeysUnits());
 report('playback\'s enlarged view: the stand-ins\' arithmetic against the native module\'s records (src/lab/playzoom.mjs)', zoomArithmetic());
 report('the HDMI output\'s picture on the pages: its route, the node host\'s messages, when the page asks (test_hdmipage.mjs)', await hdmipageUnits());
+report('the start options the node page changes: requests, refusals, restarts\' arguments (host/startopts.mjs)', await startUnits());
 report('second card slot HLS media status word under camapp 1 (units)', slot2StatusUnits());
 report('S-PANELDONE gate flag-satisfaction checks (src/lab/menu.mjs)', panelDoneUnits());
 report('masked stretches: the PSW hook on a blank image and the watch (src/core/maskwin.mjs)', maskUnits());

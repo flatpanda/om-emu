@@ -25,6 +25,12 @@
 //   does not have, the document again for the lens on the mount, 409 on a body with a built-in lens or with the host's
 //   reason, 501 when the host cannot restart (no opts.onLens: the browser's Worker, whose start options pick the lens),
 //   else {lens, switching: true}, the session stopping as for /api/quit.
+// - /api/start: the start options a restart changes (node: host/startopts.mjs). GET answers opts.startDoc(): {started (this
+//   start of the server: another one after a restart), options, refused (why none can be changed now, or null)};
+//   POST {KEY: value, ...} through opts.onStart(body): 400 {error, reason} for a value no option takes, 409 with the host's
+//   reason, 501 without the hook (the browser's Worker, whose page has its start options; a node without
+//   process.execve), GET's document again when nothing changes, else {started, switching: true}, the session stopping as
+//   for /api/quit.
 // - /api/model: GET answers the run's model and the models
 //   (src/fw/modeldoc.mjs modelDoc); POST {model} switches the host to another model: 400 for a code MODELS does not
 //   have, the document again for the run's own, 501 when the host cannot switch (no opts.onSwitch: the browser's
@@ -259,6 +265,7 @@ export class PlayApi {
     if (path === '/api/log') return this.send(200, { inputs: [...pl.log] });
     if (path === '/api/model') return this.send(200, modelDoc(MODEL));
     if (path === '/api/lens') return this.send(200, this.lensDoc());
+    if (path === '/api/start') return this.opts.startDoc ? this.send(200, this.opts.startDoc()) : this.send(501, { error: 'start' });
     if (path === '/api/session') return this.send(200, this.sessionDoc());
     if (path === '/api/session-log') return this.sessionLog(args);
     if (path === '/api/ports') return this.ports(args);
@@ -473,6 +480,15 @@ export class PlayApi {
         if (why) return this.send(409, { error: 'lens', reason: why });
         this.quit();
         return this.send(200, { lens: key, switching: true });
+      });
+    }
+    if (path === '/api/start') {
+      if (!this.opts.onStart) return this.send(501, { error: 'start' });
+      return Promise.resolve(this.opts.onStart(body)).then(({ bad, reason, same }) => {
+        if (bad || reason) return this.send(bad ? 400 : 409, { error: 'start', reason: bad ?? reason });
+        if (same) return this.send(200, this.opts.startDoc());
+        this.quit();
+        return this.send(200, { started: this.opts.startDoc().started, switching: true });
       });
     }
     return this.send(404, { error: 'not found' });

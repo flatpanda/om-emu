@@ -172,6 +172,9 @@
 <details class="scene ports" id="cardpanel">
   <summary>Card, HDMI, USB, tilt and the session's options</summary>
   <p class="note" id="sess-line">reading the session…</p>
+  <div class="row" id="start-row"><span class="lbl">Start options</span><span id="start-opts" style="display:contents"></span>
+    <button class="tb" id="start-go" title="Ends this session and restarts the play server with these options, at the same address" disabled>Restart with these</button>
+    <span class="note" id="start-state" role="status"></span></div>
   <div class="row"><span class="lbl">HDMI</span>
     <button class="tb" id="hdmi-plug" disabled>Plug in</button><button class="tb" id="hdmi-unplug" disabled>Unplug</button>
     <span class="note" id="hdmi-state"></span></div>
@@ -243,8 +246,8 @@ const ui = createPlayerUI({
   showSources(s);
   },
   getModel: () => MODEL,
-  hdmiHow: 'start the play server with --hdmi on (E143, E146, E147)',
-  usbHow: 'start the play server with --usb host for the USB select screen (E143, E146, E147)',
+  hdmiHow: 'turn it on in the start options above, or start the play server with --hdmi on (E143, E146, E147)',
+  usbHow: 'turn the USB host on in the start options above, or start the play server with --usb host, for the USB select screen (E143, E146, E147)',
   sessionHow: 'These are fixed when the play server starts: --hdmi on, --usb host, --rotate off, --sleep on, --nvram off|FILE, --card off|FILE, and OM_EMU_LENS=stand-in, OM_EMU_NVRAM=off|FILE and OM_EMU_CARD=FILE in its environment (emu/README.md "Run"; by default the settings are kept in ~/.om-emu/nvram-<model>.json and the card in ~/.om-emu/card-<model>.omsd).',
   cardApi: (p) => fetch(p, { headers: H }),
   async drawCardImage(r, canvas) {
@@ -325,10 +328,60 @@ $('lens').onchange = async (e) => {
   $('ovl').textContent = `the play server did not come back with ${label} within 60 s (see its terminal)`;
 };
 
+// ---- the start options (GET /api/start, host/startopts.mjs): a form of what a restart on the same model changes. Its
+// button is POST /api/start with what differs from the session: the server checks it, stops the session and restarts
+// with it (or answers why not); the page reloads once another start of the server answers, and carries the scene
+let START = null;
+function showStart(d) {
+  START = d;
+  const off = (o) => (d.refused ?? o.refused) !== null, tip = (o) => esc(d.refused ?? o.refused ?? o.help), dis = (o) => (off(o) ? ' disabled' : '');
+  const box = (o, text) => `<label class="tb" title="${tip(o)}"><input type="checkbox" data-start="${o.key}"${o.value ? ' checked' : ''}${dis(o)}> ${esc(text)}</label>`;
+  $('start-opts').innerHTML = d.options.map((o) => (o.kind === 'switch' ? box(o, o.label)
+    : o.kind === 'size' ? `<label class="tb" title="${tip(o)}">${esc(o.label)} <select data-start="${o.key}"${dis(o)}>${o.choices.map((n) => `<option value="${n ?? ''}"${n === o.value ? ' selected' : ''}>${n === null ? 'as kept (new: 8 GiB)' : `${n} GiB`}</option>`).join('')}</select></label>`
+      : `${o.value ? box(o, `Patched (${o.value})`) : ''}<label class="tb" title="${tip(o)}">${esc(o.label)} <input type="file" accept=".json,application/json" data-start-file="${o.key}"${dis(o)}></label>`)).join('');
+  $('start-opts').onchange = () => { $('start-go').disabled = !startChanged().length; };
+  $('start-go').disabled = true;
+  $('start-state').textContent = d.refused ?? '';
+}
+// what the form has other than the session: [key, value], a chosen file's value its File
+function startChanged() {
+  const at = (sel) => $('start-opts').querySelector(sel);
+  return START.options.flatMap((o) => {
+    const el = at(`[data-start="${o.key}"]`), file = at(`[data-start-file="${o.key}"]`)?.files[0];
+    if (file) return [[o.key, file]];
+    if (!el) return [];
+    const v = o.kind === 'switch' ? el.checked : o.kind === 'size' ? (el.value === '' ? null : Number(el.value)) : el.checked ? o.value : null;
+    return v === o.value ? [] : [[o.key, v]];
+  });
+}
+$('start-go').onclick = async () => {
+  const say = (t) => { $('start-state').textContent = t; };
+  let r, d;
+  $('start-go').disabled = true;
+  say('checking…');
+  try {
+    const body = {};
+    for (const [k, v] of startChanged()) body[k] = v instanceof File ? await v.text() : v;
+    r = await fetch('/api/start', { method: 'POST', headers: H, body: JSON.stringify(body) }); d = await r.json();
+  } catch (err) { d = { reason: err.message }; }
+  if (!d.switching) { say(r?.status === 200 ? '' : `not restarted: ${d.reason || d.error}`); $('start-go').disabled = !startChanged().length; return; }
+  switching = true; ui.stop();
+  try { sessionStorage.setItem(CARRY, JSON.stringify({ ...ui.carryScene(), keep: true })); } catch (_) { /* no storage: the scene is not carried */ }
+  $('model').disabled = true; $('lens').disabled = true;
+  say('restarting…');
+  $('ovl').textContent = 'the play server restarts with the other start options (see its terminal)'; $('screen').classList.add('show-ovl');
+  for (const t0 = performance.now(); performance.now() - t0 < 60000;) {
+    await sleep(500);
+    try { if ((await (await ui.api('/api/start')).json()).started !== d.started) { location.reload(); return; } } catch (_) { /* restarting */ }
+  }
+  $('ovl').textContent = 'the play server did not come back within 60 s (see its terminal)';
+};
+
 (async function init() {
   try {
     showModel(await (await ui.api('/api/model')).json());
     showLens(await (await ui.api('/api/lens')).json());
+    showStart(await (await ui.api('/api/start')).json());
     await ui.start();
     let carry = null;                           // after a lens change: {scene} the page had (live view, brightness, ...)
     try { carry = JSON.parse(sessionStorage.getItem(CARRY) || 'null'); sessionStorage.removeItem(CARRY); } catch (_) { /* none */ }

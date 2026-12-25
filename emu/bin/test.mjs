@@ -2431,6 +2431,16 @@ if (take("the pages' windows")) {
   if (r.status !== 0) lines.filter((l) => !l.startsWith('   the screen:')).forEach((x) => console.log('  ', x.trim()));
   bad += r.status === 0 ? 0 : 1;
 }
+// the start options the node page changes (test_playapi_start.mjs): its units here, and the node player on E143 with its
+// page in Chrome, restarted with the HDMI port, a blank camera and a patch, in a process of its own
+if (take("the page's start options")) {
+  const { startUnits } = await import('../test/test_playapi_start.mjs');
+  const rRun = spawnPool(process.execPath, [new URL('../test/test_playapi_start.mjs', import.meta.url).pathname, '--browser'], { env: { ...process.env, OM_EMU_MODEL: 'E143' } });
+  const pu = await startUnits(), r = await rRun;
+  console.log(`the page's start options: units ${pu.checks - pu.bad.length}/${pu.checks}; E143 in Chrome ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'NOT RUN' : 'ok'}`);
+  [...pu.bad, ...(r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `E143: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += pu.bad.length + (r.status === 0 ? 0 : 1);
+}
 // the session as a file (test_sessionlog.mjs): its units here, and on E143 in Chrome the node player's page and the
 // browser player's, each one's Save session given to play.mjs --replay, one after the other in a process of its own
 if (take("the session as a file")) {

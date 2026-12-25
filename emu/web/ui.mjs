@@ -1705,11 +1705,14 @@ export function createPlayerUI(host) {
   }
 
   // a lens change: the scene to carry into the next session ({scene}, null without one), and once that session runs
-  // its inputs (sceneCarry) with the zoom at the new lens's shortest focal length (its status's lens_mount)
+  // its inputs (sceneCarry) with the zoom at the new lens's shortest focal length (its status's lens_mount); keep: the
+  // lens is the same, and so is the zoom (a change of the start options)
   const carryScene = () => ({ scene: STATUS.scene ?? null });
   async function restoreScene(carry) {
     if (!await until(() => STATUS.phase === 'running' && frameSeq >= 1, 60000)) return false;
+    if (carry.keep && !carry.scene) return false;                  // (the start options changed, the lens did not)
     const changes = sceneCarry(carry.scene, STATUS.lens_mount?.zoom[0]);
+    if (carry.keep) for (const c of changes) for (const k of ['focal_mm', 'photo_mm']) if (k in c) c[k] = carry.scene.lens.focal_mm;
     for (const change of changes) send({ type: 'scene', change });
     return changes.length > 0;
   }

@@ -157,6 +157,7 @@ function exfatUnits(ok) {
   w.put(`OM3MOD/Sub Dir/${name}`, b);
   v = vol();
   const e2 = v.find(`om3mod/SUB DIR/${name.toUpperCase()}`);
+  ok(v.find(`OM3MOD\\Sub Dir\\${name}`)?.cluster === e2?.cluster && e2, 'found by a path with \'\\\' on exFAT too');
   ok(e2 && e2.name === name && same(v.data(e2), b) && v.find('OM3MOD').dir && v.find('OM3MOD').size === SECTOR && v.check().length === 0 && v.chain(4).length === 2,
     `a new path's directories (the root grown to ${v.chain(4).length} clusters), the name as given, found up-cased: ${e2?.name}; consistent: ${v.check()}`);
   // a contiguous directory grown: DCIM (NoFatChain, one cluster) chained, its lengths and set checksum updated
@@ -299,6 +300,11 @@ export function cardCliTests() {
     ok(r.status === 0 && /F +5000 {2}1980-01-01 00:00 {2}OM3MOD\/LOOKS\.BIN\n/.test(text(ls)) && /F +5000 {2}2026-11-13 12:34 {2}OM3MOD\/DEBUG\.TXT\n/.test(text(ls)), `ls PATH with the stamps: ${text(ls)}`);
     r = cardTool('mkdir', file, 'A/B');
     ok(r.status === 0 && /made A, A\/B/.test(text(r)) && cardTool('ls', file, '--recursive').stdout.toString().includes('A/B\n'), `mkdir and ls --recursive: ${text(r)}`);
+    // DOS/PATH with '\\' and with a separator at its end, and the root by '/', in ls and get as in put
+    const byBack = cardTool('get', file, 'OM3MOD\\LOOKS.BIN', '-'), dirs = ['OM3MOD', 'OM3MOD\\', '/om3mod/'].map((p) => text(cardTool('ls', file, p)).toUpperCase());
+    ok(byBack.status === 0 && same(new Uint8Array(byBack.stdout), bytes(5000)) && dirs[0].includes('  OM3MOD/LOOKS.BIN\n') && dirs.every((x) => x === dirs[0]), `get and ls by a path with '\\': ${byBack.status} ${byBack.stderr} ${JSON.stringify(dirs)}`);
+    const roots = [[], ['/'], ['\\']].map((p) => cardTool('ls', file, ...p));
+    ok(roots.every((x) => x.status === 0 && text(x) === text(roots[0])), `ls of the root by '/': ${roots.map(text).join(' | ').slice(0, 300)}`);
     r = cardTool('rm', file, 'OM3MOD/LOOKS.BIN');
     const gone = cardTool('get', file, 'OM3MOD/LOOKS.BIN', back);
     ok(r.status === 0 && /deleted OM3MOD\/LOOKS\.BIN \(5000 bytes, 10 cluster\(s\) free again\)/.test(text(r)) && gone.status === 1 && /^card\.mjs: .*OM3MOD\/LOOKS\.BIN: no such file\n$/.test(text(gone)), `rm, then get refused: ${text(r)} ${text(gone)}`);

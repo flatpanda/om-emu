@@ -103,14 +103,14 @@ function cmdLs(a) {
       if (e.dir && a.recursive) walk(vol.type === 'exFAT' ? e : e.cluster, p);
     }
   };
-  if (!a.path) {
+  const p = (a.path ?? '').split(/[/\\]/).filter(Boolean).join('/');
+  if (!p) {                                          // the root, by '/' too
     process.stdout.write(`# ${describe(card, vol)}\n`);
     walk(vol.type === 'exFAT' ? null : vol.rootCluster, '');
     return 0;
   }
   const e = vol.find(a.path);
   if (!e) throw new Refused(`${a.card}: ${a.path}: no such file or directory`);
-  const p = a.path.replace(/^[/\\]+/, '').replaceAll('\\', '/');
   if (!e.dir) process.stdout.write(line(e, p));
   else walk(vol.type === 'exFAT' ? e : e.cluster, p);
   return 0;

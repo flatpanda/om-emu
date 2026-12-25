@@ -3532,13 +3532,6 @@ export class CamApp {
       if (this.zoom_request(PLAY_ZOOM_FAST, magAt)) this.play_pending.push({ show: true });
       return true;
     }
-    // setEnlargeViewArea's sender frees the response block after its wait (its object's destructor, D): the next answer
-    // makes it again, as the module and every reader do. The transaction's thread waits here: a call on a stack of its own
-    if (!sim.u32(SYNC_RESPONSE)) {
-      const { depth } = this.s.lab;
-      if (depth >= TASK_STACKS.length) throw new FirmwareError(`S-PLAYSEQ: the enlarged view's request ${id}: no free stack to make the response block on`);
-      this.s.lab.call(SYNC_RESPONSE_GET, null, null, null, 2000000, null, [TASK_CALLERS[depth], TASK_STACKS[depth]]);
-    }
     const res = sim.u32(SYNC_RESPONSE) >>> 0;
     if (id === SYNC_IS_ENLARGE) sim.write(res, pack('<I', 0));
     else if (!img) return false;

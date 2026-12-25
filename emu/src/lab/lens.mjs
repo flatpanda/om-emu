@@ -80,7 +80,8 @@ export class NativeLens {
     this.started = false;
   }
   lock(images) { lockLens(images, this.llpsw); }
-  bring_up() {
+  // after_init: a start the boot makes right after the lens module init (BC's, src/lab/ismcu.mjs)
+  bring_up(after_init = null) {
     const s = this.s, lab = s.lab, f = this.f, devs = lab.sim.m.devices;
     if (!devs.lens || !devs.dpc) throw new NativeLensError('H-LENSINIT: the board gives no lens controller or deferred-call triggers (src/fw/board.mjs lens, dpc)');
     this.ssc = devs.lens;
@@ -94,6 +95,7 @@ export class NativeLens {
     // (where H-ADINIT runs, the play bring-up ran H-DPCINIT before it: src/lab/play.mjs)
     if (!s.dpc_init) lab.step('H-DPCINIT the deferred-call init 0x50050279 (pre-kernel)', () => lab.call(this.dpc_init, null, null, null, 200000));
     lab.step('H-LENSINIT the lens module init 0x502a5d10 (boot call 0x50024ab6)', () => lab.call(f.module_init, null, null, null, 2000000));
+    after_init?.();
     lab.step('H-LENSINIT the lens data cache load 0x502a6371 (USTART_L)', () => lab.call(f.cache_init, null, null, null, 2000000));
     lab.step('H-LENSINIT the lens task variables 0x502a5dff (USTART_L)', () => lab.call(f.task_vars, null, null, null, 200000));
     this.tids = [];

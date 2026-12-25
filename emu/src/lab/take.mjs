@@ -247,6 +247,7 @@ import { A, ON_LAB_MODEL, fact } from '../fw/model.mjs';
 import { queueIds, iseqTasks, iseqFrames, imageLibrary } from '../fw/facts.mjs';
 import { pack } from '../util/bytes.mjs';
 import { OLYQEWR, EXPECTED_ERRLOG } from './display.mjs';
+import { lensEvent } from './ismcu.mjs';
 import { HotShoe } from './shoe.mjs';
 import { apexExposure } from './scene.mjs';
 import { CPU2_TASKS } from './cpu2.mjs';
@@ -760,6 +761,7 @@ export class TakeProbe {
     this.next_caps = [];                                  // a series' further ones (SERIES.next), {q, t_ns}
     this.prepros = 0;                                     // S-RECPREPRO's answers so far
     this.bc_answers = [];                                 // S-TAKEBC's answers {command, record, t_ns}
+    this.bc_native = [];                                  // BC's API calls with the IS controller's model {command, from, t_ns}
     this.bc_due = null;                                   // its completions due as the pending item's call returns (deliver)
   }
   queue_word(n) { const b = this.lab.sim.read(TAKE_E143.queue_words + 2 * (n - 1), 2); return b[0] | b[1] << 8; }
@@ -782,6 +784,7 @@ export class TakeProbe {
     const lab = this.lab, T = TAKE_E143, ca = this.camapp;
     const lens = this.s.lens ? this.queue_word(QID.LENS_EXEC) : null;   // LENS_EXEC: LENS_MAIN's with the native lens
     if (lens !== null) this.native.add(lens);
+    if (this.s.is_mcu) this.native.add(BC_EXEC);                        // BC_MAIN's with the IS controller's model (ismcu.mjs)
     ca.module_queues.delete(QID.TAKE_FUNC);
     const sync = lab._sync_send.bind(lab);
     lab._sync_send = (h, r) => {
@@ -1131,6 +1134,10 @@ export class TakeProbe {
     if (q === QID.LENS_EXEC && this.native.has(q) && task === 'TAKE_FUNC') return this.neighbour_sync(h, r);
     if (this.cpu2_queue(q, r.d1 >>> 0)) return this.cpu2_sync(h, r, task, path, q);                           // H-CPU2TASKS
     if (this.focus_tid && q === FOCUS_E143.queue) return this.focus_sync(h, r, task, path);       // round 3
+    if (q === BC_EXEC && this.native.has(q)) {                                                    // BC_MAIN replies
+      this.record({ task, queue: q, name: this.name(q), command: r.d1 >>> 0, parameter: r.a0 >>> 0, token: null, sync: true, from: this.sender(r.mdr), via: path, answer: 'native' });
+      return this.neighbour_sync(h, r);
+    }
     if (this.native.has(q)) throw new TakeError(`${task}'s synchronous request to its own or a native queue ${q} from ${where(r.mdr)}: not read`);
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} asks ${this.name(q)} (queue 0x${q.toString(16)}) command ${r.d1 >>> 0} synchronously from ${h8(this.sender(r.mdr))} (${path}): not a queue the probe knows`);
     this.record({ task, queue: q, name: this.name(q), command: r.d1 >>> 0, parameter: r.a0 >>> 0, token: null, sync: true, from: this.sender(r.mdr), via: path, answer: 'status 0' });
@@ -1682,6 +1689,9 @@ export class TakeProbe {
   still_cap(h, r, q, cb) {
     const lab = this.lab, slot = lab.sim.u32(q + 76) >>> 0, mask = lab.sim.u32(q + 128) >>> 0;
     if (!cb || !slot || STILL.bits.some((b) => !(mask & b))) throw new TakeError(`S-STLCAP: the still request 7 at ${h8(q)} has the completion ${h8(cb)}, the event-0x100 slot ${h8(slot)} with the mask ${h8(mask)}: not the request whose slots were read`);
+    // with S-ISMCU BC's own command 7 waits for the lens driver's event 32 (ismcu.mjs lensEvent), which the camera
+    // driver's still sequence raises with the aperture drive it orders, before the exposure
+    if (this.s.is_mcu && this.s.opts.mutant !== 'no-lensevent') this.pending.push({ what: 'S-STLCAP: the still sequence\'s lens event 32', run: () => lensEvent(this.s) });
     for (const b of STILL.bits) this.pending.push({ what: `S-STLCAP: the still request 7's event 0x100 bit ${h8(b)}: ${h8(disasm(slot))}`, run: () => lab.calls(disasm(slot), { d0: 0, d1: b, a0: q }, undefined, undefined, LIMIT) });
     this.pending.push({ what: `S-STLCAP: the still request 7's completion ${h8(disasm(cb))}(0, request)`, run: () => lab.calls(disasm(cb), { d0: 0, a0: q }, undefined, undefined, LIMIT) });
     this.still_caps.push({ q, t_ns: lab.lab_time() });
@@ -1746,6 +1756,11 @@ export class TakeProbe {
     // (by the call's return: commands 10 and 23 come from the capture request's slots, which cam.c's notifier calls
     // outside TAKE_MAIN; the mutants no-takebc: test_take_native.mjs still's control; bc23-native: test_isfault.mjs's)
     const mutant = this.s.opts.mutant;
+    // with the IS controller's model (S-ISMCU, ismcu.mjs) 7 and 23 go to BC too; 50 (0x506ddf02) is still answered here
+    if (this.s.is_mcu && (command === 7 || command === 23 || STILL.bc_from[disasm(r.mdr)] !== command)) {
+      this.bc_native.push({ command, from: disasm(r.mdr), t_ns: lab.lab_time() });
+      return lab.passthrough(r);
+    }
     if (STILL.bc_from[disasm(r.mdr)] !== command || mutant === 'no-takebc' || (mutant === 'bc23-native' && command === 23)) return lab.passthrough(r);
     const cb = lab.sim.u32(rec + 4) >>> 0;
     if (!cb) throw new TakeError(`S-TAKEBC: TAKE's BC command ${command} at ${h8(rec)} from ${where(r.mdr)} has no completion`);

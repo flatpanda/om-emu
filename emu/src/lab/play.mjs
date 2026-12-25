@@ -2362,7 +2362,6 @@ export class PlaySession extends N.NavSession {
     // H-TTIMER (the option sleep on, src/lab/sleep.mjs): SC_TTIMER, boot stage 1_o, after UI_IN's start
     this.sleep?.bring_up();
     if (this.touch_on) this.touch_bring_up();
-    if (this.is_mcu_native) isMcuBringUp(this);          // H-ISINIT, H-ISTASK, S-ISMCU (boot marks 1_o, 1_k)
     if (o.take) this.stb_props_bring_up();               // H-STBPROP where TAKE's strobe runs (boot mark 1_H, after 1_G)
     if (!E143_FAMILY.includes(MODEL) && o.mutant !== 'no-stbcharge') this.stb_charge_bring_up();   // H-STBCHARGE (1_H, 2_g)
     this.takeover_bring_up();
@@ -2394,7 +2393,12 @@ export class PlaySession extends N.NavSession {
     // application, and on E146 and E147 the lens's zoom event 0x04060051 (S-EXPOSE's zoom, read at the next poll) fell
     // inside the start's step, which then ended past the date prompt (docs/hle-gaps/4.1.md 4.1.37)
     if (this.audio_on) { this.audio_hw = new AudioHw(this); this.audio_hw.bring_up(); }
-    if (this.lens) this.lens.bring_up();
+    // H-ISINIT, H-ISTASK, S-ISMCU (opt-in; src/lab/ismcu.mjs): BC's start after the lens module init, which clears the
+    // lens event callback BC's init registers (E143 0x502a5dc8, 0x5012e447), and before the lens's start, whose events
+    // it takes: the boot's order (0x50024ab6, 0x50024b37)
+    const isMcu = this.is_mcu_native ? () => isMcuBringUp(this) : null;
+    if (this.lens) this.lens.bring_up(isMcu);
+    else isMcu?.();
     // H-PWRLATER: the power manager's later inits once the deferred calls' handlers are attached (H-DPCINIT,
     // with the native lens in its bring-up just above), as the boot runs them after the lens init (power.mjs)
     const later = o.power_later ?? envVar(this.env, 'power_later', 'OM_POWER_LATER');

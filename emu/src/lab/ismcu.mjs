@@ -43,9 +43,9 @@ const op2 = (n) => n.toString(16).padStart(2, '0');
 // The commands (the driver's table 0x602221dc, 16 bytes an index: opcode, kind, builder; the lengths are what each
 // builder asks for, 0x5014370a the command's and 0x5014371e the reply's, D; 31's builder asks for 6 and sends 3,
 // 0x501424d9, D): tx the command bytes with the opcode, rx the reply's payload (a number, or a function of the
-// command's length; for kind 3 the two bytes come with a0; 0a's length is the body's, isMcuCode status_rx); kinds: 1 a write, 2 a
-// write and a read, 3 a write answered through RQ, 4 a write and a read, then the answer through RQ. The names are the
-// driver's printer's (0x50143b50 on) or, in brackets, by use (I)
+// command's length; for kind 3 the two bytes come with a0; 0a's length is the body's, isMcuCode status_rx); kinds: 1 a
+// write, 2 a write and a read, 3 a write answered through RQ, 4 a write and a read, then the answer through RQ. The
+// names are the driver's printer's (0x50143b50 on) or, in brackets, by use (I)
 const words = (n) => (n > 1 && (n - 1) % 3 === 0 ? 0 : null), addrs = (n) => (n > 1 ? 2 * (n - 1) : null);
 export const COMMANDS = new Map([
   [0x02, { name: 'version', kind: 2, tx: 2, rx: 8 }],
@@ -64,6 +64,7 @@ export const COMMANDS = new Map([
   [0x27, { name: '(StopCorr in a sequence)', kind: 2, tx: 3, rx: 40 }],
   [0x30, { name: '(correction state)', kind: 2, tx: 1, rx: 47 }],
   [0x31, { name: '(panning state)', kind: 2, tx: 3, rx: 27 }],
+  [0x40, { name: '(movie correction)', kind: 1, tx: 37, rx: 0 }],
   [0x80, { name: '(write words)', kind: 1, tx: words, rx: 0, write: 'adjust' }],
   [0x81, { name: '(read words)', kind: 2, tx: addrs, read: 'adjust' }],
   [0x82, { name: '(write words)', kind: 1, tx: words, rx: 0, write: 'state' }],
@@ -246,16 +247,31 @@ export function isMcuCode(img, pins) {
   const table = one('the command table', find([0x01, 0, 2, 0, ...E, 0x02, 0, 2, 0, ...E, 0x08, 0, 1, 0, ...E, null, null, null, null, ...E, 0x0a, 0, 2, 0]));
   const asks = u32(table + 4 * 16 + 4) - IMAGE_BASE;
   if (find([0xcf, 0x20, 0xf8, 0xfe, 0xfc, 0x96, 0x98, 0x80, 0x01, 0xcd, null, null, null, null, 0x80, null, 0x98, 0xcd], undefined, asks, asks + 18).length !== 1) throw new IsMcuError(`isMcuCode: opcode 0a's builder ${at(asks)} has another form`);
+  // the lens driver's event 32 (E143 0x502a9fc1): kind 32 with its u16 d0 at +10 of a 60-byte record on the stack
+  const event = one('the lens driver\'s event 32', find([0x85, 32, 0xf8, 0x96, 0x04, 0xf8, 0x93, 0x0e, 0x3c, 0x50, 0xdd]));
   const code = (o) => 0x50000000 + o;
   return {
     pin_vars: [u32(set + 5), u32(set + 14)], off: u32(init + 3), damage: u32(init + 9), init: code(init), main: code(main),
-    handshake: code(c1.to), link_up: code(c2.to), channel: img[rec + 8], state: st, ready: st - 6, disable: st - 4, status_rx: img[asks + 15],
+    handshake: code(c1.to), link_up: code(c2.to), channel: img[rec + 8], state: st, ready: st - 6, disable: st - 4, status_rx: img[asks + 15], event: code(event),
   };
+}
+
+// BC's API command 7, a still's start, ends after four joins (0x62987d60, 0x50146621, D); of these the lens-sync
+// module's command 9 (0x50146340) waits for the lens driver's event 32 (0x50131663). The driver raises it at the drive
+// to the still's f-number (0x502a93ac, 0x502b7fbf; allowed by 0x6296e240, which 0x506ee92d sets in the aperture
+// sequence 0x506ee09e), and a plain still's sequence is ordered by the camera driver (0x501502a1), which the lab does
+// not run (S-STLCAP, take.mjs). So S-STLCAP raises it through the driver's own sender: the event is D; its place, first
+// of the still's events, and its u16, 0 (the drive request's +58, not read further), are I
+export function lensEvent(session) {
+  session.lab.call(session.is_mcu.code.event, { d0: 0 }, null, [0, 64], LIMIT);
+  session.is_mcu.lens_events = (session.is_mcu.lens_events ?? 0) + 1;
 }
 
 // The BC driver's start natively, as the boot's stages 1_o and 1_k run it (E143 0x50024b37 calls the init, docs/
 // hle-gaps/4.6.md 4.6.5), in the play bring-up after H-SIOMAP, H-DPCINIT and the GIO slots (the driver's timers and
-// its CS check end through deferred calls, D):
+// its CS check end through deferred calls, D) and, with the native lens, right after the lens module init (H-LENSINIT):
+// that init clears the lens events' callback (0x502a5dc8) and BC's registers its own (0x5012e447, D), so the other way
+// round the lens-sync module would hear no event of the lens.
 // - H-ISINIT: the module init on the lab task (it sleeps some ms in the reset: RST low 1 ms, mosi high, RST high);
 //   checked: the pin variables, the reset released and no errlog;
 // - H-ISTASK: BC_MAIN's static task started; its handshake finds RDY high and its state machine enters state 1 over
@@ -311,7 +327,8 @@ export function isMcuBringUp(session) {
 // SetMode, StartCorr and index 25 logs 0x2d000001 with the severity 3 and the command's index, whatever its status
 // (0x50141e99..0x50141edd, no test of d0, D); a failure's severity is 1 (0x5013e631, 0x50144bba, D)
 const TRACE = [0x2D000001, 3];
-export const isErrors = (errors) => errors.filter(([c, severity]) => c >>> 0 !== TRACE[0] || severity !== TRACE[1]).map(([c, , , at]) => `${h8(c)} from ${at}`);
+export const isTrace = ([c, severity]) => c >>> 0 === TRACE[0] && severity === TRACE[1];
+export const isErrors = (errors) => errors.filter((e) => !isTrace(e)).map(([c, , , at]) => `${h8(c)} from ${at}`);
 // lab time, ms of it, inside a step (as src/lab/lens.mjs run)
 function run(lab, ms) {
   lab.step_storm += Math.ceil(ms * N.WAIT_STORM_PER_MS);

@@ -16,7 +16,12 @@
 //                  no error byte and no errlog, the link's six commands on the wire byte by byte, the pins' order.
 //                  Control: a controller that never raises RDY (the mutant ismcu-ready-low): the handshake's 0x8284
 //                  logged, the error byte and the disable word set, no transfer
-//   node emu/test/test_ismcu.mjs [pins|units|shapes|session]
+//   isMcuShots     (the same session, OM_EMU_MODEL's E143, E146 or E147) BC_EXEC native: the start's command 0 takes
+//                  BC_MAIN to state 3 (the detection on, the stage set-up answered through a0, SetMode {5, 0xfe}), S1's
+//                  21 to state 6 (30, 40, StartCorr), the lever's off ends in state 0 with RST low. Three shots: BC's 7, 8, 10
+//                  and 23 natively, the still correction (12, 24, 0a, 25 through a0, the words by 83) on the wire. The
+//                  control: the mutant no-lensevent, without the lens event BC's command 7 waits for: no picture
+//   node emu/test/test_ismcu.mjs [pins|units|shapes|session|shots]
 import { fileURLToPath } from 'node:url';
 import { BUS } from '../src/core/mem.mjs';
 import { createMachine } from '../src/machine.mjs';
@@ -207,26 +212,73 @@ export async function isMcuSession() {
     const s = pl.session, m = s.is_mcu, w = m?.words(), used = pl.stand_ins_in_use(), pins = s.lab.sim.m.devices.ispins;
     ok(w && w.state >= 1 && w.ready === 1 && w.damage === 0 && w.disable === 0 && !isErrors(errors(s)).length, `${MODEL}: BC_MAIN's start: ${JSON.stringify(w)}, errlog ${isErrors(errors(s))}`);
     const start = m.mcu.log.slice(0, 4).map((x) => `${x.command}>${x.reply ?? ''}`), adjust = m.mcu.log[2]?.command ?? '';
-    ok(start[0] === `0203>${'00'.repeat(8)}` && start[1] === 'f6>00' && /^80(92....93....94....)$/.test(adjust) && start[3] === '0807>', `${MODEL}: the link set-up on the wire: ${start}`);
-    const wire = s.sio.transfers.slice(0, 7).map((t) => `${t.tx}|${t.rx}`);
-    ok(wire[0] === '020203|000000' && wire[1] === `${'00'.repeat(9)}|08${'00'.repeat(8)}`, `${MODEL}: command 2's two transfers: ${wire.slice(0, 2)}`);
+    ok(start[0] === `0200>${'00'.repeat(8)}` && start[1] === 'f6>00' && (MODEL === 'E147' ? /^8092....93....$/ : /^8092....93....94....$/).test(adjust) && start[3] === '0807>', `${MODEL}: the link set-up on the wire: ${start}`);
+    const wire = s.sio.transfers.filter((t) => t.channel === m.code.channel).slice(0, 7).map((t) => `${t.tx}|${t.rx}`);
+    ok(wire[0] === '020200|000000' && wire[1] === `${'00'.repeat(9)}|08${'00'.repeat(8)}`, `${MODEL}: command 2's two transfers: ${wire.slice(0, 2)}`);
     const log = pins.log.map(([n, v]) => n + v), at = (x) => log.indexOf(x);
     ok(at('mosi1') >= 0 && at('mosi1') < at('reset1') && at('reset1') < at('ready1') && at('ready1') < at('select0') && at('select0') < at('ready0') && at('ready0') < at('select1'),
       `${MODEL}: the lines' order: ${log.slice(0, 10).join(' ')}`);
-    ok(['S-ISMCU', 'H-ISINIT', 'H-ISTASK', 'A-ISMCU-1'].every((x) => used.includes(x)) && !used.includes('S-SIOIIC'), `${MODEL}: in use ${used.filter((x) => /IS|SIO/.test(x))}`);
+    ok(['S-ISMCU', 'H-ISINIT', 'H-ISTASK', 'A-ISMCU-1'].every((x) => used.includes(x)) && used.includes('S-SIOIIC') === (s.sio.devices.size > 1), `${MODEL}: in use ${used.filter((x) => /IS|SIO/.test(x))}`);
   } finally { pl.close_session(); }
   pl = await open('ismcu-ready-low');
   try {
-    const s = pl.session, m = s.is_mcu, w = m.words(), first = errors(s)[0];
-    ok(w.damage === 1 && w.disable === 1 && w.ready === 0 && s.sio.transfers.length === 0 && first?.[0] === 0x2D000001 && first[1] === 1 && first[2][2] === 0x8284,
-      `${MODEL} control, RDY held low: ${JSON.stringify(w)}, errlog ${errors(s).map(([c, k, a]) => `${c.toString(16)} ${k} ${a.map((x) => x.toString(16))}`)}, ${s.sio.transfers.length} transfers`);
+    const s = pl.session, m = s.is_mcu, w = m.words(), first = errors(s)[0], sent = s.sio.transfers.filter((t) => t.channel === m.code.channel);
+    ok(w.damage === 1 && w.disable === 1 && w.ready === 0 && !sent.length && first?.[0] === 0x2D000001 && first[1] === 1 && first[2][2] === 0x8284,
+      `${MODEL} control, RDY held low: ${JSON.stringify(w)}, errlog ${errors(s).map(([c, k, a]) => `${c.toString(16)} ${k} ${a.map((x) => x.toString(16))}`)}, ${sent.length} transfers`);
     ok(m.mcu.resets >= 4 && s.lab.sim.m.devices.ispins.log.some(([n, v]) => n === 'mosi' && v === 0), `${MODEL} control: ${m.mcu.resets} resets, mosi's strap 0 tried`);
   } finally { pl.close_session(); }
   return r;
 }
 
+// a session's inputs, as test_isfault.mjs makes them
+function hands(pl) {
+  const s = pl.session, lab = s.lab, ca = s.camapp;
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const key = (k, action, ms) => { s.key(k, action); ca.pump(); idle(ms); };
+  return { idle, s1: () => key('s1', 'down', 600), shot: () => { key('s2', 'down', 700); key('s2', 'up', 0); key('s1', 'up', 3000); return ca.images.length; } };
+}
+export async function isMcuShots() {
+  const { r, ok } = checker();
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { isErrors } = await import('../src/lab/ismcu.mjs');
+  const say = JSON.stringify;
+  let pl = await open();
+  try {
+    const s = pl.session, m = s.is_mcu, take = s.camapp.take, hand = hands(pl);
+    let n = 0;
+    const wire = () => { const w = m.mcu.log.slice(n).map((x) => x.command); n = m.mcu.log.length; return w.join(' '); };
+    const start = wire(), asked = take.requests.filter((q) => q.name === 'BC_EXEC').map((q) => `${q.command}:${q.answer}`);
+    ok(m.words().state === 3 && start.endsWith('10 20 a0 1205fe') && asked[0] === '0:native', `${MODEL}: the start's command 0: ${say(m.words())}, ${start}, ${asked}`);
+    hand.idle(1500);
+    hand.s1();
+    const s1 = wire();
+    ok(m.words().state === 6 && /^30 40[0-9a-f]{72} 24[0-9a-f]{20}$/.test(s1), `${MODEL}: S1: ${say(m.words())}, ${s1}`);
+    const e0 = errors(s).length;
+    for (let i = 1; i <= 3; i++) {
+      if (i > 1) { hand.s1(); wire(); }
+      const from = take.bc_native.length, pictures = hand.shot(), shot = wire(), api = take.bc_native.slice(from).map((c) => c.command).join(), w = m.words();
+      ok(pictures === i && api === '7,8,10,23' && !take.bc_answers.length, `${MODEL}: shot ${i}: ${pictures} pictures, BC's own ${api}, S-TAKEBC's ${take.bc_answers.map((a) => a.command)}`);
+      ok(/^1201fe 2401[0-9a-f]{18} 0a 25 83.* a0 .*20 a0 1205fe/.test(shot), `${MODEL}: shot ${i} on the wire: ${shot}`);
+      ok(w.state === 3 && w.damage === 0 && w.disable === 0 && !isErrors(errors(s).slice(e0)).length, `${MODEL}: after shot ${i} ${say(w)}, errlog ${isErrors(errors(s).slice(e0))}`);
+    }
+    pl.power('off');
+    const off = wire(), end = m.words();
+    ok(end.state === 0 && m.mcu.pins.level.reset === 0 && end.damage === 0 && off.endsWith('0800'), `${MODEL}: the lever's off: ${say(end)}, RST ${m.mcu.pins.level.reset}, ${off}`);
+  } finally { if (pl.session) pl.close_session(); }
+  if (MODEL !== 'E143') return r;
+  pl = await open('no-lensevent');
+  try {
+    const hand = hands(pl);
+    hand.idle(1500);
+    hand.s1();
+    const n = pl.session.is_mcu.mcu.log.length, pictures = hand.shot(), after = pl.session.is_mcu.mcu.log.slice(n).map((x) => x.command);
+    ok(pictures === 0 && !after.length && pl.session.camapp.take.bc_native[0]?.command === 7, `${MODEL} control, no lens event for BC's command 7: ${pictures} pictures, ${after}`);
+  } finally { if (pl.session) pl.close_session(); }
+  return r;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const what = process.argv[2] ?? 'all', runs = { pins: isPinsUnits, units: isMcuUnits, shapes: isMcuShapes, session: isMcuSession };
+  const what = process.argv[2] ?? 'all', runs = { pins: isPinsUnits, units: isMcuUnits, shapes: isMcuShapes, session: isMcuSession, shots: isMcuShots };
   let bad = 0;
   for (const [name, fn] of Object.entries(runs)) {
     if (what !== 'all' && what !== name) continue;

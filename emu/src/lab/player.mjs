@@ -843,6 +843,7 @@ export class Player {
     if (vsc?.hilightOn()) used.push(LATER ? 'A-HILIGHT-3' : 'A-HILIGHT-2');                // and on, drawn (vsccompose2.mjs on kinds 2 and 3)
     if (vsc?.fieldsAssumed()) used.push('A-EVFFIELDS-1');                                 // the EVF's two-field scan (vsccompose.mjs)
     if (vsc?.argbAssumed()) used.push('A-IMGARGB-1');                                     // the plane C3D draws into, shown (vsccompose.mjs)
+    if (vsc?.peakingAssumed()) used.push('A-PEAK-1');                                     // the peaking unit set up (vsccompose.mjs)
     if (this.session?.camapp?.imgpro_inited) used.push('H-IMGPROINIT');                     // camapp 3 (camapp.mjs)
     if (this.session?.camapp?.stage9_set) used.push('S-STAGE9');                             // camapp 3 without H-SEG910 (camapp.mjs)
     const imgpro = this.session?.lab?.sim?.m?.devices?.imgpro;                              // the imgpro unit (imgpro.mjs)

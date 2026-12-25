@@ -8,10 +8,9 @@
 // with the A-IMGARGB-1 opt-in IMG2 in format 3, 32 bits a pixel with its own alpha (argbRow, drawArgb);
 // with the A-VSCHIST-3 opt-in the histogram unit's registers in their writers' form (histForm); with the A-EVFLEVEL-1
 // opt-in the EVF's OSD planes at a level of its level table (evfLevelWord); with A-EVFFIELDS-1 the EVF's two-field scan
-// (scanForm, Compose.lines); with A-HILIGHT-1 and A-HILIGHT-2 the
-// highlight and shadow unit, off and on (hilightForm, hilightRow). histMeasure: the
-// histogram unit's bins of a frame, counted from the IMG plane the unit's source field names, sampled as drawImg
-// samples it (imgRows).
+// (scanForm, Compose.lines); with A-PEAK-1 the peaking unit (peakForm, peakPlane); with A-HILIGHT-1 and A-HILIGHT-2
+// the highlight and shadow unit, off and on (hilightForm, hilightRow). histMeasure: the histogram unit's bins of a
+// frame, counted from the IMG plane the unit's source field names, sampled as drawImg samples it (imgRows).
 import { MODEL_INFO } from '../fw/model.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, chanDbg, udiv } from './vscdefs.mjs';
@@ -117,6 +116,29 @@ const A_HILIGHT_OFF_BIT = 64;
 // output 2, 0x501ed351..0x501ed38f, taken off by the setter 0x501ef8fc..0x501ef902 in 13 bits; X: 0x1fe60400 on its EVF,
 // whose window starts at 20). So the screen's x is the register's + 46 - [0x580] (I: that the chip's two are one delay)
 const A_HILIGHT_ON_BIT = 128, HI_LAYER_PLANE = 0, HI_DELAY = 0x580, HI_LEAD = 46, HI_X_MASK = 0x1FFF;
+// A-PEAK-1 (opt-in, bit 3 of CH_ASSUME2, bit 11 of the header's ASSUMED; docs/hle-gaps/4.2.md 4.2.16): the peaking
+// unit, which outlines the sharp edges of IMG1. D, E143's addresses, all of them the unit's only writers:
+//   PEAK1       bit 0 on, bit 4 the plane, 0 for IMG1 (0x501e27ae)
+//   IMG1AREA2   two lines earlier and two more than the request's (0x501e2656, 0x501e2662), the lines the filter's
+//               window holds back; PEAKAREA1-3 the request's area less 2 pixels on each side (0x501e2671..0x501e26b8)
+//   PEAK2, 3    the threshold T in 20 bits and T ^ 0x1fffff, so -T - 1 in 21 (0x501e2967)
+//   PEAK4, 5    the colour, twice: Cr, Cb and Y of 10 bits each (0x501e27c8; red 1020, 336, 304)
+//   PEAK6-8     nine signed bytes (0x501e2832), a 5 x 5 filter's quadrant in zigzag order (I): with the mirrored places
+//               counted both sets the firmware has, {36, -6, -6, -2, -1, -2, 0, 0, 0} and {24, 12, 12, -8, 4, -8,
+//               -6, -6, -2} (0x501dd7ca, 0x501dd7f6), sum to 0, as an edge filter's do; in row order neither does
+//   PEAK9       a signed offset of 11 bits, 0 with 'Image Brightness Adj.' off: -160 for white and yellow, +160 for
+//               black and red (0x501e27f2, 0x501e27fd, 0x501e2818)
+//   PEAK10-14   a curve of five straight pieces over 0..255: a slope in 1/128, then {y, x, slope} at each knee; the
+//               firmware's one curve is continuous so: 209 x 77 / 128 = 126, 126 + 46 x 22 / 128 = 134 (0x501dd820)
+// I: the plane is shown at the request's place, as without the unit; its Y goes through the curve and then the filter;
+// a pixel of PEAKAREA whose sum is above T or below -T - 1 is replaced by its colour, one per sign; the offset is in the
+// colours' 10-bit scale (so +-40) and moves the Y of the plane's other pixels; and with PEAK1 0 the registers the unit
+// was left with change nothing. ?: the chip's rounding, and whether it widens the line
+const A_PEAK_BIT = 0x800, PEAKAREA1 = 0x480, PEAK_LINES = 2, PEAK_EDGE = 2;
+const PEAK_ORDER = [[0, 0], [0, 1], [1, 0], [0, 2], [1, 1], [2, 0], [1, 2], [2, 1], [2, 2]];
+const PEAK_OFFS = new Set([0, 4, 8].map((o) => PEAKAREA1 + o));
+for (let i = 0; i < 14; i++) PEAK_OFFS.add(R.PEAK1 + 4 * i);
+const signed = (x, bits) => x << 32 - bits >> 32 - bits;
 export const blinkOn = (frames, half) => Math.floor(frames / half) % 2 === 0;
 // Whether channel c's latched bank blinks and, if so, whether its frame shows the colours (true, false), else null: a
 // frame of the same planes differs from the last at each turn, which the player publishes (src/lab/player.mjs)
@@ -351,6 +373,7 @@ class Compose {
     this.quiet = false;
     this.imgLevel = false; this.imgLevelDrawn = false;   // A-IMGLEVEL-1
     this.hilight = null;                            // A-HILIGHT-2: the unit's state for this frame (hilightForm)
+    this.peak = optIns(v, c) & A_PEAK_BIT ? this.peakForm() : null;   // A-PEAK-1: the unit's state, null for off
   }
   mw(i) { return this.v.dbg[this.mf + i]; }
   cerror(code, off, value, a0, a1, a2) { this.errors++; if (!this.quiet) this.v.recordError(code, this.c, off, value, a0, a1, a2); }
@@ -426,6 +449,55 @@ class Compose {
       if (level >= high) row[i] = u.highColour; else if (level <= low) row[i] = u.lowColour;
     }
   }
+  // A-PEAK-1: the latched peaking unit on for IMG1 and in its writers' forms, as { above, below, upColour, downColour
+  // (Cr << 16 | Cb << 8 | Y), taps ([column, row, weight]), curve (256 values), offset }, else null: PEAKAREA is IMG1's
+  // area as shown less 2 pixels on each side
+  peakForm() {
+    for (const off of PEAK_OFFS) if (!this.mw(off / 4)) return null;
+    const m = (off) => this.m[off / 4], P = (n) => m(R.PEAK1 + 4 * (n - 1));
+    const a1 = m(R.IMG_AREA1), a2 = m(R.IMG_AREA1 + 4);
+    if (P(1) !== 1) return null;
+    const x = a1 >>> 16, y = (a2 >>> 16) + PEAK_LINES, w = a1 & 0xFFFF, h = (a2 & 0xFFFF) - PEAK_LINES;
+    if (w <= 4 || h <= 4 || m(PEAKAREA1) !== (x + 2 << 16 | w - 4) || m(PEAKAREA1 + 4) !== (y + 2 << 16 | h - 4)) return null;
+    if (m(PEAKAREA1 + 8) !== y + 2) return null;
+    if (P(3) !== ((P(2) ^ 0x1FFFFF) >>> 0) || P(2) >>> 20 || P(4) >>> 30 || P(5) >>> 30) return null;
+    if (P(7) >>> 24 || P(8) >>> 16 || P(9) >>> 11) return null;
+    const word = (c) => (c >>> 22 & 0xFF) << 16 | (c >>> 12 & 0xFF) << 8 | c >>> 2 & 0xFF, taps = [];
+    PEAK_ORDER.forEach(([dy, dx], i) => {
+      const k = signed(P(6 + (i >> 2)) >>> 8 * (i & 3) & 0xFF, 8);
+      if (k) for (const r of dy ? [-dy, dy] : [0]) for (const c of dx ? [-dx, dx] : [0]) taps.push([c, r, k]);
+    });
+    const knees = [11, 12, 13, 14].map((n) => ({ y: P(n) >>> 24, x: P(n) >>> 16 & 0xFF, slope: P(n) >>> 1 & 0x3FF }));
+    const curve = new Int32Array(256);
+    for (let v = 0; v < 256; v++) {
+      let at = { x: 0, y: 0, slope: P(10) >>> 1 & 0x3FF };
+      for (const n of knees) if (v >= n.x) at = n;
+      curve[v] = at.y + ((v - at.x) * at.slope >> 7);
+    }
+    return { above: P(2), below: signed(P(3), 21), upColour: word(P(4)), downColour: word(P(5)), taps, curve,
+      offset: signed(P(9), 11) >> 2 };
+  }
+  // A-PEAK-1: IMG1 with the unit on, from out as drawn: luma its Y of before (and before the highlight unit)
+  peakPlane(u, pl, luma) {
+    const { w, h } = pl, out = this.out, lum = new Int32Array(w * h);
+    const at = new Int32Array(u.taps.length), k = new Int32Array(u.taps.length);
+    for (let i = 0; i < lum.length; i++) lum[i] = u.curve[luma[i]];
+    u.taps.forEach(([c, r, weight], n) => { at[n] = r * w + c; k[n] = weight; });
+    for (let j = 0; j < h; j++) {
+      const inside = j >= PEAK_EDGE && j < h - PEAK_EDGE, d0 = (pl.y0 + j) * this.vw + pl.x0;
+      for (let i = 0; i < w; i++) {
+        const p = j * w + i;
+        if (inside && i >= PEAK_EDGE && i < w - PEAK_EDGE) {
+          let sum = 0;
+          for (let n = 0; n < at.length; n++) sum += k[n] * lum[p + at[n]];
+          if (sum > u.above) { out[d0 + i] = u.upColour; continue; }
+          if (sum < u.below) { out[d0 + i] = u.downColour; continue; }
+        }
+        const word = out[d0 + i], y = word & 0xFF;
+        if (u.offset && y === luma[p]) out[d0 + i] = word - y + Math.max(0, Math.min(255, y + u.offset));
+      }
+    }
+  }
   // Returns 0, PLANE_NOT_DRAWN or an error code; fills pl.
   planeGeometry(pl) {
     const p = pl.p, q = p >= P_OSD1 ? p - P_OSD1 : p, osd = p >= P_OSD1;
@@ -437,10 +509,11 @@ class Compose {
     if ((area1 = this.need(a1off)) === null || (area2 = this.need(a1off + 4)) === null || (sadr = this.need(sadrOff)) === null ||
         (ld = this.need(ldOff)) === null || (bn = this.need(bnOff)) === null || (planc = this.need(plancOff)) === null ||
         (rsz1 = this.need(rsz)) === null) return E.UNWRITTEN;
-    const xs = area1 >>> 16, ys = area2 >>> 16;
-    pl.w = area1 & 0xFFFF; pl.h = (area2 & 0xFFFF) * this.lines; pl.y0 = (ys - this.oy) * this.lines;
-    if (this.lines === 2 && this.need(a1off + 8) !== ys) {    // the second field's first line: the setters write one y
-      this.cerror(E.FIELD_MODE, a1off + 8, this.m[a1off / 4 + 2], ys, p, 0);
+    const held = p === P_IMG1 && this.peak ? PEAK_LINES : 0;         // A-PEAK-1: the lines the filter holds back
+    const xs = area1 >>> 16, ys = (area2 >>> 16) + held;
+    pl.w = area1 & 0xFFFF; pl.h = ((area2 & 0xFFFF) - held) * this.lines; pl.y0 = (ys - this.oy) * this.lines;
+    if (this.lines === 2 && this.need(a1off + 8) !== area2 >>> 16) {    // the second field's first line: the setters write one y
+      this.cerror(E.FIELD_MODE, a1off + 8, this.m[a1off / 4 + 2], area2 >>> 16, p, 0);
       return E.FIELD_MODE;
     }
     if (xs < this.ox || ys < this.oy || !pl.w || !pl.h || xs - this.ox + pl.w > this.vw || pl.y0 + pl.h > this.vh) {
@@ -500,7 +573,7 @@ class Compose {
     if (rsz1 & 0x10) { const x = this.need(rsz + 12); if (x === null) return E.UNWRITTEN; pl.sv = x; }
     if (!pl.sh || !pl.sv || ((pl.sh | pl.sv) >>> 16)) { this.cerror(E.RSZ_UNMODELLED, rsz, pl.sh, pl.sv, p, 0); return E.RSZ_UNMODELLED; }
     const peak = this.zeroReg(R.PEAK1);
-    if ((p === P_IMG1 || p === P_IMG2) && (peak & 0x11)) { this.cerror(E.PEAK_BC, R.PEAK1, peak, p, 0, 0); return E.PEAK_BC; }
+    if ((p === P_IMG1 || p === P_IMG2) && (peak & 0x11) && !this.peak) { this.cerror(E.PEAK_BC, R.PEAK1, peak, p, 0, 0); return E.PEAK_BC; }
     if (p !== P_IMG1) {
       const bcoff = osd ? R.O1BC + 4 * q : R.IMG2BC + 4 * (p - P_IMG2), bc = this.need(bcoff);
       if (bc === null) return E.UNWRITTEN;
@@ -530,13 +603,16 @@ class Compose {
   imgRows(pl, j0, j1, put) { imgRows(this.v.bus, pl, j0, j1, put); }
   drawImg(pl) {
     const out = this.out, vw = this.vw;
-    const u = pl.p === HI_LAYER_PLANE ? this.hilight : null;
+    const u = pl.p === HI_LAYER_PLANE ? this.hilight : null, peak = pl.p === P_IMG1 ? this.peak : null;
+    const luma = peak ? new Uint8Array(pl.w * pl.h) : null;
     this.imgRows(pl, 0, pl.h, (j, row) => {
       const at = (pl.y0 + j) * vw + pl.x0;
       if (pl.level) { for (let i = 0; i < pl.w; i++) out[at + i] = levelBlend(row[i], out[at + i], pl.level); return; }   // A-IMGLEVEL-1
       out.set(row, at);
+      if (luma) luma.set(row, j * pl.w);                             // (each word's low byte, Y)
       if (u) this.hilightRow(u, pl, j, out.subarray(at, at + pl.w));   // (in the output: imgRows takes its row again)
     });
+    if (peak) this.peakPlane(peak, pl, luma);
   }
   // A-IMGARGB-1: the plane at 1:1 through argbRow (true); a scaled one is not drawn while it is transparent throughout
   // (false), else refused (null)
@@ -642,6 +718,7 @@ export function compose(v, c) {
     if (c !== 1 && c !== 2 && !hdmi) { k.cerror(E.FEATURE_UNOBSERVED, 0, c, 0, 0, 0); status = E.FEATURE_UNOBSERVED; break run; }
     const hiOff = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_OFF_BIT) && !!k.mw(HILIGHT1 / 4) && k.m[HILIGHT1 / 4] === 0;
     k.hilight = v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_ON_BIT ? k.hilightForm(ch.frames) : null;
+    const peakOff = !!(optIns(v, c) & A_PEAK_BIT) && !!k.mw(R.PEAK1 / 4) && k.m[R.PEAK1 / 4] === 0;
     let f = 0;
     for (const off of v.chanRegs) {                  // ascending offsets
       let want = UNW;
@@ -672,6 +749,11 @@ export function compose(v, c) {
         if (k.mw(w)) { hdr[HDR.ASSUMED] |= hiOff ? A_HILIGHT_OFF_BIT : A_HILIGHT_ON_BIT; v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]); }
         continue;
       }
+      // A-PEAK-1 (opt-in): the peaking unit's registers, on for IMG1 in their writers' forms, or left by it and off
+      if ((k.peak || peakOff) && PEAK_OFFS.has(off)) {
+        if (k.mw(w)) { hdr[HDR.ASSUMED] |= A_PEAK_BIT; v.noteRecord(NOTE.ASSUMED, c, off, k.m[w]); }
+        continue;
+      }
       // A21: a register block the board's compositor does not apply (BOARD.vsc.unapplied; E146's and E147's NV
       // block, src/fw/models.mjs VSC_UNAPPLIED): the composite shows the planes without it
       if (UNAPPLIED.some(([lo, hi]) => off >= lo && off <= hi)) {
@@ -698,6 +780,7 @@ export function compose(v, c) {
     if (hdr[HDR.ASSUMED] & A_VSCHIST3_BIT) v.dset(D.HIST_ASSUMED, v.dget(D.HIST_ASSUMED) + 1);
     if (hdr[HDR.ASSUMED] & A_HILIGHT_OFF_BIT) v.dset(D.HILIGHT_OFF, v.dget(D.HILIGHT_OFF) + 1);
     if (hdr[HDR.ASSUMED] & A_HILIGHT_ON_BIT) v.dset(D.HILIGHT_ON, v.dget(D.HILIGHT_ON) + 1);
+    if (hdr[HDR.ASSUMED] & A_PEAK_BIT) v.dset(D.PEAKING, v.dget(D.PEAKING) + 1);
     k.face = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A19_BIT);
     k.evfLevel = c === EVF_CHANNEL && !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_EVFLEVEL_BIT);
     k.imgLevel = !!(optIns(v, c) & A_IMGLEVEL_BIT);

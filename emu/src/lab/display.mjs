@@ -193,7 +193,7 @@ const LV_FROM_AREA_K3 = [1920, 1080], LV_STRIDE_K3 = 2 * LV_FROM_AREA_K3[0];
 export const TH_REQUEST_SIZE = 224;
 export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)'],
   [0x08010005, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)']]);
-export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 512, A_IMGARGB_BIT = 2, A_FIELDS_BIT = 256;
+export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 512, A_IMGARGB_BIT = 2, A_FIELDS_BIT = 256, A_PEAK_BIT = 0x800;
 export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x501e04b7(ch, 0) ORs 0x40 into the v1.9 value 1 in progressive scan), does not change the composite of the latched bank',
   A19: 'IMG3 with format 2 and PLANC 0x1000, 0x1100 or 0x1074 (bit 12, the format setter\'s per-pixel alpha bit, with the level field at 0, at A7\'s full 128 or at 58, the EVF face layer\'s transmittance 70 that api_disp 0x503e69b8 sets under camapp 3; the face/AF frame plane CPU 3\'s DISP_FRAME draws, A(0x501dcb1a) setup) is rows of 8-bit indices, nearest-neighbour scaled by its resize steps (output pixel i of row j takes source column floor(i * sh / 4096) of source row floor(j * sv / uv): one per pixel on the TFT, each twice on the EVF, sh = sv = 2048); index 0 leaves the pixel below, 1..7 replace it with the YCbCr word at +0xD00 + 4 * index (Cr << 16 | Cb << 8 | Y, as the channel setup A(0x501db1b4) converts the frame colours of A(0x51016e3e)); +0xD00..+0xD1C then do not change the composite otherwise',
   A20: 'HILIGHT1 (+0x5D0) written 0 shows what HILIGHT1 unwritten shows (A13): highlight and shadow off; its setters only read-modify-write bit 0 (the layer) and bits 0x330 (the two modes) (D)',
@@ -203,6 +203,7 @@ export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x50
   'A-IMGARGB-1': 'IMG2 with format 3 (R8G8B8a8) and PLANC 0x1100 (the per-pixel alpha bit at the full level) is rows of 4-byte pixels alpha, B, G, R, each colour through the full-range BT.601 of the palettes and blended by alpha / 255 over the planes below, at 1:1; a scaled plane shows nothing while every pixel of it has alpha 0, and is refused otherwise (I: the byte order, kind 2\'s, and the blend)',
   'A-HILIGHT-3': 'the highlight unit of the kind-2 and kind-3 VSC on (HILIGHT1 +0x250, its modes where A-HILIGHT-2 has them), its registers in the forms of their writers: the IMG1 pixels whose Y is at or above HILIGHT2 [15:8] show HILIGHT3\'s colour and those at or below [7:0] HILIGHT4\'s, under the planes above, as A-HILIGHT-2 reads the unit; on kind 2 inside AREA28-30 and a blinking mode for BC3 [7:0] frames of the channel\'s count and not for the next (D: the modes, the levels, the colours, the window, the period; I: what A-HILIGHT-2 infers); on kind 3, whose code writes no window and no period, over the whole video area (I) and a blinking mode held in its shown half (the period is ?)',
   'A-IMGLEVEL-1': 'IMG2 at a PLANC of 2 x a level 1..127 is blended over the planes below it by level / 128 (D: the level is 128 - the image request\'s img_trans; I: the curve); any other PLANC but 0x100 stays PLANC_UNOBSERVED',
+  'A-PEAK-1': 'the peaking unit (PEAK1 bit 0) on for IMG1, its registers in the forms of their writers (0x501e25cd, 0x501e27c8, 0x501e2832, 0x501e2967): IMG1 is shown at the request\'s place (its area register starts two lines earlier, D); inside PEAKAREA a pixel whose Y, through the curve PEAK10-14 and the zero-sum 5 x 5 filter PEAK6-8, is above PEAK2 or below PEAK3 shows PEAK4\'s or PEAK5\'s colour, and PEAK9 moves the Y of the plane\'s other pixels (D: the values and their fields; I: the order of the steps, the 8-bit Y, the comparison, the offset\'s use); with PEAK1 written 0 the registers it was left with change nothing (I)',
   'A-VSCHIST-3': 'the histogram unit\'s registers (HIST1, HISTAREA1-3, HIST2, HIST3) written in the forms of their only writers (the set-up A(0x501e127f), A(0x501e1488), the start A(0x501e14a4)) leave the mixer output unchanged: the unit is a measurement the CPU reads back (bins at +0x4000) and the histogram shown is drawn by CPU 2 into a GUI layer from them (D, X); that the unit adds nothing to the output is I',
   'A-EVFLEVEL-1': 'on the EVF (channel 1) an OSD plane whose PLANC is 2 x a level below 128 of the EVF level table A(0x602ae4b4) (126 .. 38: the brightness steps\' OSD levels, 101 at +-0 and 89 the menu\'s dim among them) shows its palette colours scaled toward black by level / 128, each pixel still blended by its own tra: the level is the OSD\'s own brightness, not its opacity (I: only the EVF\'s brightness path writes it, trading it against the panel\'s byte; the TFT\'s brightness writes none; DISPLAY cmd 5 / 6 name the IMG field a transmittance); any other level, plane or channel stays PLANC_UNOBSERVED',
   'A-EVFLEVEL-2': 'on the kind-2 and kind-3 VSC an OSD plane whose level word (OSD7-9 +0x2e0) is below 0x100 shows its palette colours scaled toward black by level / 0x100, each pixel still blended by its own tra, as A-EVFLEVEL-1 has it: the words\' percentages are written on the EVF alone, by its brightness path (D; X: no TFT session has one below 0x100), and fall as the panel\'s light rises (D, E144); that the level is the OSD\'s own brightness, not its opacity, is I; a level above 0x100 is drawn as full (I)' };
@@ -248,8 +249,8 @@ export const LV_SCALED_CROP = [64 * Math.round((LV_FROM_AREA[0] - LV_SCALED.tft[
 
 // A request's bytes in a build's layout {cut, area}: `cut` bytes less than E143's before the coordinates, and from_area not
 // among them where `area` is false (the bytes before the coordinates and the two fields after are 0 in every request
-// the lab makes there)
-export function packThRequest(q, { cut, area }) {
+// the lab makes there). blocks: the addresses of the peaking's three parts (egpkParts), in E143's layout alone
+export function packThRequest(q, { cut, area }, blocks = null) {
   const r = new Uint8Array(TH_REQUEST_SIZE), at = 40 - cut, after = area ? at : at - 4;
   r.set(pack('<IIIII', q.device_type >>> 0, q.address, q.c_address, q.layer_format, q.resize), 0);
   r.set([q.lut_onoff, q.prm_pic_mode, q.input_color_space, q.output_color_space, q.output_bit_width], 21);
@@ -257,9 +258,14 @@ export function packThRequest(q, { cut, area }) {
   r.set(pack('<6H', ...q.from_target, ...q.to_target, ...q.to_coordinate), after + 8);
   r.set(pack('<5H', ...q.fit_coordinate, ...q.fit_size), after + 20);
   r.set(pack('<Ih', q.egpk_exec, q.egpk_sv), after + 32);
+  if (blocks) r.set(pack('<4I', q.device_type >>> 0, ...blocks), after + 40);
   r.set(pack('<IB', q.zebra_prm, q.drange_ptn), 216);
   return r;
 }
+// What the peaking's part of a request points at (D: MVR's builder 0x50453e43 stores them at +84, +88 and +92, the TH
+// API copies them at 0x501dcfb9): the target's size, its place, and the bytes {plane 0, level, colour, highlight}
+export const egpkParts = (q) => [pack('<2H', ...q.to_target), pack('<2H', ...q.to_coordinate),
+  new Uint8Array([0, q.egpk.level, q.egpk.colour, q.egpk.highlight])];
 
 // The 224-byte request of the through-image API 0x501c3f4d (ThRequest: fields in this order,
 // pack, rec_view, scaled, replace(); shown as its fields in this order).
@@ -272,6 +278,7 @@ export class ThRequest {
       input_color_space: 0, output_color_space: 0, output_bit_width: 0, from_coordinate: [0, 0], from_area: [...LV_FROM_AREA],
       from_target: [0, 0], to_target: [0, 0], to_coordinate: [0, 0], fit_coordinate: [0, 0],
       fit_size: [0, 0, 0], egpk_exec: 0, egpk_sv: 0, zebra_prm: 0, drange_ptn: 0 });
+    this.egpk = null;
     for (const [k, v] of Object.entries(f)) {
       if (!TH_FIELDS.includes(k)) throw new TypeError(`ThRequest: unknown field ${k}`);
       this[k] = Array.isArray(v) ? [...v] : v;
@@ -280,7 +287,15 @@ export class ThRequest {
   // a copy with the fields of f replaced: the constructor validates f's keys and copies every array field
   replace(f) { return new ThRequest(this.device_type, this.address, { ...this.toJSON(), ...f }); }
   toJSON() { return Object.fromEntries(TH_FIELDS.map((k) => [k, this[k]])); }
-  pack() { return packThRequest(this, THROUGH); }
+  pack(blocks = null) { return packThRequest(this, THROUGH, blocks); }
+  // the request with the peaking on: egpk { sv, level, colour, highlight } (play.mjs egpk_now), null for off
+  with_egpk(egpk) {
+    if (egpk === null) return this;
+    if (THROUGH.cut || !THROUGH.area) throw new FirmwareError('a TH request with the peaking on: its place in this body\'s request layout is not read');
+    const q = this.replace({ egpk_exec: 1, egpk_sv: egpk.sv });
+    q.egpk = { ...egpk };
+    return q;
+  }
   // rec_misc 0x5054c1ad's request (centre, size, aspect code; E = 0xFFFE)
   static rec_view(mask, address, centre, size, aspect, area = LV_FROM_AREA) {
     const E = 0xFFFE, [cx, cy] = centre, [w, h] = size;
@@ -1436,7 +1451,7 @@ export class DisplayLab extends OsdLab {
     if (nested && this.call_depth && this.depth >= TASK_STACKS.length) throw new IndexError('live_view: no free nested-run slot');
     const slot = nested && this.call_depth ? [TASK_CALLERS[this.depth], TASK_STACKS[this.depth]] : null;
     const before = [this.vsc.bank(c), this.vsc.bank(c, true)];
-    const address = this.alloc(request.pack(), 16);
+    const address = this.alloc(request.pack(request.egpk && egpkParts(request).map((b) => this.alloc(b, 4))), 16);
     const send = () => this.call(TH_API, { a0: address }, null, null, 20000, null, slot);
     if (nested) send(); else this.step(`live-view API 0x501c3f4d (TH) on ${device}`, send, allow_errors, allow_errlog);
     const after = [this.vsc.bank(c), this.vsc.bank(c, true)];
@@ -1629,12 +1644,12 @@ export class DisplayLab extends OsdLab {
     return sends;
   }
   // Opt-in assumptions in the VSC model's debug window: A15, A19, A20, A-VSCHIST-3, A-EVFLEVEL-1 (which acts on
-  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2, A-IMGLEVEL-1, A-IMGARGB-1 and A-EVFFIELDS-1 (channel 1 alone); on kinds 2 and 3
-  // A-EVFLEVEL-2 and A-HILIGHT-3 in the bits of A-EVFLEVEL-1 and A-HILIGHT-2.
+  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2, A-IMGLEVEL-1, A-IMGARGB-1, A-PEAK-1 and A-EVFFIELDS-1 (channel 1
+  // alone); on kinds 2 and 3 A-EVFLEVEL-2 and A-HILIGHT-3 in the bits of A-EVFLEVEL-1 and A-HILIGHT-2.
   assume(name, on, channels = [1, 2]) {
     const bit = { A15: 1, A19: A19_BIT, A20: A20_BIT, 'A-VSCHIST-3': A_VSCHIST3_BIT, 'A-EVFLEVEL-1': A_EVFLEVEL_BIT, 'A-EVFLEVEL-2': A_EVFLEVEL_BIT,
       'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT, 'A-IMGLEVEL-1': A_IMGLEVEL_BIT, 'A-HILIGHT-3': A_HILIGHT_ON_BIT,
-      'A-IMGARGB-1': A_IMGARGB_BIT, 'A-EVFFIELDS-1': A_FIELDS_BIT }[name];
+      'A-IMGARGB-1': A_IMGARGB_BIT, 'A-EVFFIELDS-1': A_FIELDS_BIT, 'A-PEAK-1': A_PEAK_BIT }[name];
     if (bit === undefined) throw new ValueError(`unknown opt-in assumption ${name}`);
     for (const c of channels) {
       if (bit > 0xFF) this.vsc.set_assume2(c, (this.vsc.assumed2(c) & ~(bit >>> 8)) | (on ? bit >>> 8 : 0));
@@ -1643,6 +1658,8 @@ export class DisplayLab extends OsdLab {
     if (on) this.assumptions_in_use.add(name);
     else this.assumptions_in_use.delete(name);
   }
+  // whether channel c's latched PEAK1 has the unit on (kind 1)
+  peaking_on(c) { return !!(this.sim.u32(VSC_CHANNEL[c] + 0x2000 + this.vsc.offsets.get('PEAK1')) & 1); }
   // A6 harness guard: every drawn IMG plane must carry exactly the IMG_STEP_REGS the attach left, and the span the model
   // fetches, measured from the latched address and stride, must lie inside the attached source.
   img_edge(c, header) {
@@ -1679,7 +1696,9 @@ export class DisplayLab extends OsdLab {
         const row0 = Math.floor(offset / stride), col0 = Math.floor((offset % stride) / 2);
         const unit = c === 2 ? 8192 : 4096;                            // A12, as the model
         const sh = rsz1 & 1 ? rsz2 : 4096, sv = rsz1 & 0x10 ? rsz4 : unit;
-        const hp = ((area1 & 0xFFFF) - 1) * sh, vp = ((area2 & 0xFFFF) - 1) * sv;
+        // (the lines the peaking's filter holds back show no row of their own: A-PEAK-1)
+        const held = p === 0 && BOARD.vsc.kind === 1 && header.assumed & A_PEAK_BIT && this.peaking_on(c) ? 2 : 0;
+        const hp = ((area1 & 0xFFFF) - 1) * sh, vp = ((area2 & 0xFFFF) - held - 1) * sv;
         const s_ = Math.floor(hp / 4096), f = hp % 4096, r = Math.floor(vp / unit), g = vp % unit;
         const lastCol = col0 + s_ + (f ? 1 : 0), lastRow = row0 + r + (g ? 1 : 0);
         if ((lastCol | 1) >= fit.src[0] || lastRow >= fit.src[1]) reason = 3;   // format 0 reads the pixel pair

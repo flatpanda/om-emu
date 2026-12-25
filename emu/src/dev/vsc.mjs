@@ -255,6 +255,8 @@ export class Vsc {
   hilightOff() { return this.dget(D.HILIGHT_OFF); }
   // the composites with the unit on, drawn (A-HILIGHT-2, vsccompose.mjs; A-HILIGHT-3, vsccompose2.mjs)
   hilightOn() { return this.dget(D.HILIGHT_ON); }
+  // the composites with the peaking unit set up, on or off (A-PEAK-1, vsccompose.mjs)
+  peakingAssumed() { return this.dget(D.PEAKING); }
   // the composites that drew IMG2 at a level below 128 (A-IMGLEVEL-1)
   imgLevelAssumed() { return this.dget(D.IMG_LEVEL); }
   // the composites with IMG2 as the plane C3D draws into (A-IMGARGB-1, vsccompose.mjs)

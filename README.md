@@ -28,9 +28,10 @@ Setup menu's first page, drawn by the firmware's own GUI on the emulated TFT.*
 On the OM-1 (E143), in the interactive player in your browser: the power-on start to the shooting screen, the menus
 and the Super Control Panel, S1 / S2 and REC with a synthetic scene on the live view, playback of the pictures taken,
 the TFT and the EVF, and the AF beep at a half press, played by the firmware's own sound driver (the sound itself is a
-lab-made one: the camera's own sounds are not in any update). Since 2026-12-04 S1, S2 and REC there run through the
-firmware's own shooting tasks (TAKE), with the AF result, the exposure's per-frame work and the capture itself still
-stood in. Scripted menu sessions (`emu/bin/nav.mjs`) and a debug API
+lab-made one: the camera's own sounds are not in any update). REC leaves a .MOV on the card, with one held picture. The
+player can also put your own pictures on the card or in front of the lens. Since 2026-12-04 S1, S2 and REC there run
+through the firmware's own shooting tasks (TAKE), with the AF result, the exposure's per-frame work and the capture
+itself still stood in. Scripted menu sessions (`emu/bin/nav.mjs`) and a debug API
 (`emu/bin/debug.mjs`: registers, memory, breakpoints, traces, calls of firmware functions) drive the same machine
 without the page. The player and both tools can run the firmware with a patch overlay (`--patch FILE`: byte patches
 checked against the stock blocks and applied in memory, never written; the player's status then shows a patched line),
@@ -64,11 +65,11 @@ to that job, not a camera's. Caduceus' Grain route is checked by calls down to t
 on frames the test draws (`emu/test/test_lookcode.mjs`); a Caduceus film with Grain finishes S2 with the whole NAND read
 from the `.BIN`, its texture stood in (S-PIPETEX, no pixel computed).
 
-Other bodies, through ports (as of 2026-11-19; `emu/bin/modelcheck.mjs` passes on all 18):
+Other bodies, through ports (as of 2026-12-24; `emu/bin/modelcheck.mjs` passes on all 18):
 
 | Body | Code | Status |
 |---|---|---|
-| OM-1 Mark II, OM-3 | E146, E147 | start, S1, S2, playback and the menu on the TFT and the EVF; the touch panel and the switch between the TFT and the EVF as on the OM-1 |
+| OM-1 Mark II, OM-3 | E146, E147 | start, S1, S2, playback and the menu on the TFT and the EVF; the touch panel, the switch between the TFT and the EVF and the AF beep as on the OM-1 |
 | OM-5 II, OM-5, E-M1 III, E-M1X, E-M5 III, E-M10 IV, E-M1 II, E-M10 III | E148, E144, E139, E134, E137, E140, E125, E130 | start, S1, S2, playback and the menu on the TFT and the EVF |
 | E-P7, E-PL9, TG-7, TG-5, TG-5 industrial | E142, E133, E145, E129, E132 | start, S1, S2, playback and the menu on the TFT, their only panel (the TG-7 and the TG-5s past the date and time setting they open on an unset clock) |
 | PEN-F, E-M5 II, E-M10 II | E122, E118, E120 | start, S1, S2, playback and the menu on the TFT and the EVF, the frames in the GUI's own palette, touch native; the remaining-shots count follows the card once INFO redraws the shooting screen, as the application asks for it only then |

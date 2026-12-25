@@ -496,7 +496,7 @@ export async function playHistUnits() {
     ok(J(got) === J(countedSeries(decodeJpeg(file), ask.box)) && new Set(got.map(J)).size === 4, `sampling ${s}: ${J(got)}`);
   }
   // turned as the file's Orientation asks; a value the play module shows no picture for
-  const { cameraPhoto } = await import('../host/photo.mjs'), photo = cameraPhoto((await import('./test_playphoto.mjs')).encodeJpeg(480, 320, picture(480, 320), [2, 1], 4)).bytes;
+  const { cameraPhoto } = await import('../web/photo.mjs'), photo = cameraPhoto((await import('./test_playphoto.mjs')).encodeJpeg(480, 320, picture(480, 320), [2, 1], 4)).bytes;
   const byCode = [1, 3, 6, 8].map((code) => [code, jpeg_picture(withOrientation(photo, code)), J(picture_series(jpeg_picture(withOrientation(photo, code)), ask))]);
   ok(byCode.every(([code, p, got]) => got === J(countedSeries(turnedJpeg(decodeJpeg(photo), code), ask.box)) && J([p.w, p.h]) === (code < 6 ? '[480,320]' : '[320,480]')) && new Set(byCode.map((x) => x[2])).size > 1,
     `Orientation 1, 3, 6 and 8: ${J(byCode.map(([code, p, got]) => [code, p.w, p.h, got.slice(0, 40)]))}`);
@@ -536,7 +536,7 @@ export async function playHistSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { A, MODEL } = await import('../src/fw/model.mjs');
   const { formatCard } = await import('../host/card.mjs');
-  const { cameraPhoto } = await import('../host/photo.mjs');
+  const { cameraPhoto } = await import('../web/photo.mjs');
   const { cardPut } = await import('../src/lab/cardfs.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');

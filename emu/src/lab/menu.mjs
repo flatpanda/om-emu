@@ -423,7 +423,10 @@ export class MenuLab extends T.TextDisplayLab {
   // clock such a task never blocks: E143's PER_SLOPE (task 78, OlyTaSS(20) in a loop), dispatched inside the HDMI
   // open's run, looped 40,000 times while the interrupts' handlers filled the handler-proc queue (0x50053505, 32
   // entries); its full path (0x50053600) returns with ssc lock 0x15 still taken, and the next post spun on it (fault 7)
+  // While the DISPLAY task sleeps in the kernel (K-CHGTASK, src/lab/disptask.mjs) whatever runs is another task, also in
+  // the lab's own OPEN, a display run: PER_SLOPE's loop, on the lab clock there, kept the CHANGE task from running (X)
   sleeps_on_lab_clock() {
+    if (this.display_task?.sleeping()) return false;
     if (this.lab_task_call() || this.display_runs > 0 || this.display_task?.running()) return true;
     return (this.depth ?? 0) > 0 && (this.run_task == null || this.lt.current() === this.run_task);
   }
@@ -466,8 +469,8 @@ export class MenuLab extends T.TextDisplayLab {
         // are in docs/model-survey.md). Their wait for the channel's grant, on the same flag, which the request's own
         // callback sets before the request returns (D), is answered too
         return (hle, r) => {
-          // K-DISPVSYNC (src/lab/disptask.mjs): the DISPLAY task's own vsync wait blocks in the kernel
-          if (vsync.has(r.d0 & 0xFFFF) && this.display_task?.vsync_wait(r)) { this.route_log.add([name, 'K-DISPVSYNC']); return; }
+          // K-DISPVSYNC (src/lab/disptask.mjs): the DISPLAY and the CHANGE task's own vsync waits block in the kernel
+          if (vsync.has(r.d0 & 0xFFFF) && (this.display_task?.vsync_wait(r) || this.change_task?.vsync_wait(r))) { this.route_log.add([name, 'K-DISPVSYNC']); return; }
           // S-FRAMEWAIT (a later model): the display code's wait for frames through a flag its VSC frame callback sets
           // (E144: the callback 0x5018220c, registered by 0x50185044, sets 0x600416ac; the open waits at 0x50181d17):
           // the lab clock runs to the channel's next frame boundary and the wait runs natively, so the frame IRQ's
@@ -512,12 +515,14 @@ export class MenuLab extends T.TextDisplayLab {
       }, name + '(scoped)');
       else if (name === 'OlyEvSt' || name === 'iOlyEvSt') this.wrap(address, (stub) => {
         const inner = scoped(name, stub, (r) => vsync.has(r.d0 & 0xFFFF));
-        // K-DISPVSYNC: a set of the flag the DISPLAY task waits on in the kernel is the host flags' and the kernel's
-        return (hle, r) => { if (!(vsync.has(r.d0 & 0xFFFF) && this.display_task?.vsync_set(name, r))) inner(hle, r); };
+        // K-DISPVSYNC: a set of the flag either task waits on in the kernel is the host flags' and the kernel's
+        return (hle, r) => { if (!(vsync.has(r.d0 & 0xFFFF) && (this.display_task?.vsync_set(name, r) || this.change_task?.vsync_set(name, r)))) inner(hle, r); };
       }, name + '(scoped)');
       else if (EV_WRAPPERS.has(name)) this.wrap(address, (stub) => scoped(name, stub, (r) => vsync.has(r.d0 & 0xFFFF)), name + '(scoped)');
       else if (name === 'OlyQeWr') this.wrap(address, (stub) => scoped(name, stub, (r) => (r.d0 & 0xFFFF) === change), name + '(scoped)');
-      else if (name === 'OlyTaSS') this.wrap(address, (stub) => scoped(name, stub, () => this.sleeps_on_lab_clock()), name + '(scoped)');
+      else if (name === 'OlyTaSS') this.wrap(address, (stub) => scoped(name, stub, (r) => !this.display_task?.sleeps_natively(r) && this.sleeps_on_lab_clock()), name + '(scoped)');
+      // K-CHGTASK (src/lab/disptask.mjs): the CHANGE task's receive
+      else if (name === 'OlyQeRd' && this.change_task) this.observe(address, (lab, r) => { lab.change_task.receive(r); lab._native_call(name, r); }, name + '(native)', true);
       else this.observe(address, (lab, r) => lab._native_call(name, r), name + '(native)', true);
     }
     // S-TPINTWAIT (the touch driver of the E118 and E144 families, src/fw/facts.mjs touchIntWait): the touch panel
@@ -596,10 +601,12 @@ export class MenuLab extends T.TextDisplayLab {
       for (const [t, [e]] of this.nk.tasks()) if (e === CHANGE_TASK) ids.push(t);
       if (ids.length !== 1) throw new MenuError(`CHANGE task: static tasks with entry ${h8(CHANGE_TASK)}: ${show(ids)}`);
       this.change_tid = ids[0];
+      this.change_task?.begin(this.change_tid);
       const [rc] = this.nk.svc('act_tsk', { d0: this.change_tid });
       if (rc !== K.E_OK || this.nk.state(this.change_tid) !== 4 || this.nk.timed_waiters().length) {
         throw new MenuError(`act_tsk(CHANGE task ${this.change_tid}) = ${rc}, state ${show(this.task_states())}`);
       }
+      this.change_task?.check_started();
     }
     this.start();
     if (before_open) before_open();

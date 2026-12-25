@@ -68,7 +68,7 @@ import { BootLoader } from './loader.mjs';
 import { INSN_NS_DEFAULT } from '../dev/sched.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
-import { DisplayTask, displayTaskMode } from './disptask.mjs';
+import { DisplayTask, ChangeTask, displayTaskMode } from './disptask.mjs';
 import { BODY_ALIASES } from './playui.mjs';
 import { ZOOM_DIRS, ZOOM_KEYS, zoomDriveAt, zoomDriveRefusal } from './zoomdrv.mjs';
 import { EncoderPath, encoderFact, encoderBoard } from './encoder.mjs';
@@ -1311,6 +1311,8 @@ export class PlayLab extends N.NavLab {
     // K-DISPTASK (OM_EMU_DISPLAY auto, the default, or task; src/lab/disptask.mjs): the DISPLAY task started before the
     // start's OPEN; lab keeps S-DISPQ's runs
     this.display_task = displayTaskMode(envVar(this.env, 'display_task', 'OM_EMU_DISPLAY', 'auto'), !!(this.lt && this.nk)) === 'task' ? new DisplayTask(this) : null;
+    // K-CHGTASK, with the DISPLAY task; the mutant change-standin keeps the stand-in for its messages (display.mjs _olyqewr)
+    this.change_task = this.display_task && D.HAS_CHANGE && this.mutant !== 'change-standin' ? new ChangeTask(this) : null;
     // the boot starts it (OlyTaSt of its id word) after the display task init and, on the 16 bodies with one, the touch
     // init (D, docs/hle-gaps/4.1.md 4.1.52), and its start-up may open the TFT, whose open posts to the touch task
     // (E122, E120): started before the init, that message stayed unseen and the next sender waited for good (X, their
@@ -4376,7 +4378,7 @@ export class PlaySession extends N.NavSession {
   // its waits, as the stand-in's wait ended it. Returns {ns} or null (no such wait)
   vsync_rest(label) {
     const lab = this.lab, t0 = lab.lab_time();
-    if (!lab.display_task?.vsync_waiting) return null;
+    if (!lab.display_task?.resting()) return null;
     this.settle(`${label}: K-DISPVSYNC`);
     return { ns: lab.lab_time() - t0 };
   }
@@ -4620,8 +4622,9 @@ export class PlaySession extends N.NavSession {
     // (through-no-resend is S-THROUGH's and bgdraw-stand-in S-BGDRAW's, not a switch's; no-chain-rest leaves
     // H-CHAINREST out here as in the lab's own;
     // monpins-selfie, lvstate-default and lvstate-prop-only are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's,
-    // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry; hist-unfollowed hist_message's)
-    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed', 'sequence-reader-2', 'output-unfollowed', 'touch-off-unread'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry; hist-unfollowed hist_message's;
+    // change-standin K-CHGTASK's, kernel_display)
+    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed', 'sequence-reader-2', 'output-unfollowed', 'touch-off-unread', 'change-standin'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -4792,6 +4795,7 @@ export class PlaySession extends N.NavSession {
     if (lab.nk.intc !== null) lists.push([lab.nk.intc, 'log']);
     // the records of the lab's models that grow with lab time (their counts, *_n, are kept whole for the summaries)
     if (lab.display_task) lists.push([lab.display_task, 'taken']);
+    if (lab.change_task) lists.push([lab.change_task, 'taken']);
     if (this.lens) lists.push([this.lens.mcu, 'frames']);
     if (this.cpu2) lists.push([this.cpu2, 'started'], [this.cpu2, 'posts'], [this.cpu2, 'flushes']);
     if (this.cpu2?.mvrec) lists.push([this.cpu2.mvrec, 'log']);

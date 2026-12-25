@@ -761,6 +761,7 @@ export class DisplayLab extends OsdLab {
   }
   _olyqewr(hle, r) {
     if (HAS_CHANGE && (r.d0 & 0xFFFF) === this._queue(CHANGE_QUEUE)) {
+      if (this.change_task) { this.change_task.post(); this.passthrough(r); return; }       // K-CHGTASK (src/lab/disptask.mjs)
       const [ptr, size] = unpack('<II', this.sim.read(r.a0, 8));
       this.change_msgs.push(this.sim.read(ptr, size));
       hle.finish(r, { d0: 0 });

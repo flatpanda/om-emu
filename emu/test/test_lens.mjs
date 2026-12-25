@@ -100,6 +100,7 @@ function deviceTests(ok) {
 }
 
 function mcuTests(ok) {
+  const J5 = (b) => b?.length === 5 && b.every((x) => x === 0);
   const mcu = new LensMcu(LENS_1240);
   const f = (cls, code, p1 = 0, p2 = 0, tx = new Uint8Array(0), mode = 1057, dma = true) => mcu.frame({ cls, code, p1, p2, tx, mode, count: 0, dma });
   ok(f(0, 0, 0, 0, undefined, 7) === null, 'the wake-up: no reply');
@@ -115,6 +116,7 @@ function mcuTests(ok) {
   // the size the driver's check wants (0x502b0a2c): 66 + 16n + 72 + 4n + 4 + 720 + 44 (k = 0) + 72, plus the +1840 column's n bytes as u16, the check byte
   ok(ch.length === 66 + 16 * n + 72 + 5 * n + 4 + 720 + 44 + 72 + 1, `id 64: the block's length ${ch.length}`);
   ok(f(0xc1, 0xfe).length === n + 1 && f(0x81, 0xe4).length === 2 * n + 1 && f(0xc2, 0xf3).length === 34 * n + 1, 'ids 71, 76, 7: per zoom step');
+  ok(J5(f(0x81, 0x10)) && throwsAs(() => f(0x81, 0x10, 1), LensError), 'id 83 (a Panasonic or Leica lens): two bytes, a u16 of flags, 0, and the check byte; another parameter is refused');
   ok(f(0x60, 0xf0, 0, 0, new Uint8Array(5), 9761, false) === null, 'type 3 command 101: no reply');
   // (docs/hle-gaps/4.1.md 4.1.8: the type-1 request 0x502b7e8a, data count 0)
   ok(f(0xa0, 0xb0, 0xfe, 0, undefined, 33, false) === null && f(0xa0, 0xb1, 0, 0, undefined, 33, false) === null

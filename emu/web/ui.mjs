@@ -906,7 +906,7 @@ export function createPlayerUI(host) {
     else if (s.frame_error) eb.innerHTML = `<div class="note">frame not updated: ${esc(s.frame_error)}</div>`;
     else eb.innerHTML = '';
     if (s.dropped && Object.keys(s.dropped).length) $('s-last').title = 'dropped: ' + JSON.stringify(s.dropped);
-    showScene(s.scene, s.lens_mount ?? null);
+    showScene(s.scene, s.lens_mount ?? picked);
     soundSync(s);
     showSubject(s);
     showPorts(s);
@@ -935,6 +935,7 @@ export function createPlayerUI(host) {
     clearTimeout(sceneTimer);
     sceneTimer = setTimeout(() => { const c = scenePending; scenePending = {}; sceneTimer = null; send({ type: 'scene', change: c }); }, now ? 0 : 150);
   }
+  let picked = null;                   // (previewLens)
   let MOUNT = null, mountKey = null;   // (the lens on the mount: focalShow below)
   // before a scene: where the aperture was asked (apAt) and whether the menu was used (apPicked; apBeforeScene)
   let apAt = null, apPicked = false;
@@ -995,7 +996,7 @@ export function createPlayerUI(host) {
   // both at once. While one is dragged, and until the server reports the focal length asked for (or FOCAL_WAIT ms went
   // by: a request it did not take), the status does not move them: a status sent before the change would pull them back
   const FOCALS = ['sc-focal', 'lens-zoom'], FOCAL_WAIT = 2000;
-  let focalDrag = false, focalWant = null;
+  let focalDrag = false, focalWant = null, focalEarly = null;     // focalEarly: the focal length set before there was a session (sendEarlyFocal)
   function focalBusy(sc) {
     if (focalDrag) return true;
     if (focalWant && (sc?.lens.focal_mm === focalWant.mm || performance.now() - focalWant.t > FOCAL_WAIT)) focalWant = null;
@@ -1003,7 +1004,7 @@ export function createPlayerUI(host) {
   }
   for (const id of FOCALS) {
     sceneWire(id, 'focal_mm', (v) => focalOf(MOUNT, Number(v)), (v) => `${v} mm`);         // (the mounted lens's range and step: focalShow)
-    const moved = () => { const mm = focalOf(MOUNT, Number($(id).value)); focalWant = { mm, t: performance.now() }; focalShow(MOUNT, mm); };
+    const moved = () => { const mm = focalOf(MOUNT, Number($(id).value)); focalWant = { mm, t: performance.now() }; if (STATUS.phase === undefined || STATUS.phase === 'starting') focalEarly = mm; focalShow(MOUNT, mm); };
     $(id).addEventListener('input', moved); $(id).addEventListener('change', moved);
     $(id).addEventListener('pointerdown', () => { focalDrag = true; });
   }
@@ -1777,5 +1778,17 @@ export function createPlayerUI(host) {
     return changes.length > 0;
   }
 
-  return { cv, g, api, note, download, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS, carryScene, restoreScene };
+  // the lens on the controls without a session (web/index.html's Lens start option): m, a lens of src/lab/lenses.mjs, or
+  // null for none asked for. A session's status names its own once it runs; one that starts, or whose start failed, names
+  // none, and the lens picked stays
+  function previewLens(m) { picked = m; focalWant = null; focalDrag = false; showScene(null, m); }
+  // a focal length set before the session: sent once it runs, as the controls show it (nothing took it until then)
+  async function sendEarlyFocal() {
+    if (focalEarly === null || !await until(() => STATUS.phase === 'running' && frameSeq >= 1, 60000)) return false;
+    send({ type: 'scene', change: { focal_mm: focalOf(MOUNT, focalEarly) } });
+    focalEarly = null;
+    return true;
+  }
+
+  return { previewLens, sendEarlyFocal, cv, g, api, note, download, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS, carryScene, restoreScene };
 }

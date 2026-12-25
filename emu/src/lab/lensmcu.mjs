@@ -36,6 +36,9 @@
 //   81 e4      id 76: n u16 (record +11494; 0x502b114c), unless the ID is in 0x60216758 (6 lenses)
 //   c1 01      id 77: 32 u16 (record +117810; 0x502b120a)
 //   c1 2f      id 89: 2 bytes (record +117808; 0x502b10a9)
+//   81 10      id 83, to a lens whose ID begins with 2 (the Panasonic and Leica lenses of lenses.mjs): two bytes not
+//              read and a u16 whose bits 0 and 1 the driver keeps in the record (docs/hle-gaps/4.4.md 4.4.2 has the
+//              addresses); what they mean is ?, 0 here (A-LENSMCU-1)
 //   60 f0      type 3, command 101 with 5 data bytes: no reply
 //   c1 80      id 69 (and 75): the lens's state (0x502b263d, below), polled from then on; at a capture id 75 asks for it
 //              with the second parameter 2 (0x506eedb6), the reply that also fills the driver's capture snapshot
@@ -185,6 +188,7 @@ export class LensMcu {
     if (cls === 0x81 && code === 0xe4) return this.zoomWords;                              // id 76
     if (cls === 0xc1 && code === 0x01) return () => new Out().zeros(64).done();            // id 77: 32 u16
     if (cls === 0xc1 && code === 0x2f) return () => new Out().zeros(2).done();            // id 89: 2 bytes
+    if (cls === 0x81 && code === 0x10 && !p1 && !p2) return () => new Out().zeros(4).done();   // id 83: 2 bytes, a u16
     if (cls === 0x60 && code === 0xf0 && f.tx.length === 5) return () => null;             // type 3, command 101
     if (cls === 0xc1 && code === 0x80) return this.state;                                  // id 69, 75
     if (cls === 0xa0 && ((code === 0xb0 && p1 === 0xfe) || (code === 0xb1 && !p1 && !p2))) return () => null;   // type 1

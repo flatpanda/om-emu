@@ -2440,6 +2440,15 @@ if (take("the page's lens part")) {
   [...pu.bad, ...(r.status === 0 ? [] : lines.map((l) => `E118: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += pu.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the browser player's lens (test_weblens.mjs): the Lens menu, the zoom control and the restart on another lens, in Chrome
+// on E143, E145 and E146, in a process of its own
+if (take("the browser page's lens")) {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_weblens.mjs', import.meta.url).pathname], { env: { ...process.env } });
+  const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') && !l.startsWith('   note:') || r.status !== 0);
+  console.log(`the browser page's lens: ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'NOT RUN' : 'ok'}`);
+  if (r.status !== 0) lines.forEach((l) => console.log('  ', l.trim()));
+  bad += r.status === 0 ? 0 : 1;
+}
 // the zoom motor (test_zoom.mjs): its units here; E118 with the 12-50 and with the 12-40, and the TG-7 and TG-5 with
 // their built-in lens and zoom keys, E143 with the 12-50 on the native lens (zoomed on the shooting screen, and in
 // playback and the menu), a process each

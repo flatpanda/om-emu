@@ -4,8 +4,9 @@
 //                  controls: a caller that returns or jumps on names no branch to itself; the watchdog set's rule on a
 //                  made-up image (one read, none and two refused, another mask not taken)
 //   resetSession   (the process's body; run on E143, E144 and E118) the stock flow (S1, S2, MENU, PLAY, the power off
-//                  and on again) asks for no reset; the firmware's set called with 0 and 10 runs on on the compact map
-//                  and is kept in lab.watchdog_sets (E143's still ends at its unknown word); with 1 it ends with the
+//                  and on again) asks for no reset; the firmware's set called with 0 and 10 runs on where the board
+//                  gives the watchdog's word (the compact map, and E143, E146 and E147, board scpu.watchdog) and is kept
+//                  in lab.watchdog_sets (elsewhere it ends at the unknown word); with 1 it ends with the
 //                  verdict, and so does a caller of the firmware's own that gives 1 (the fact's callers, read here)
 //   nmiSession     (the process's body; E143, E146 and E147, and any other) --cpu-faults report (src/lab/nmi.mjs): a
 //                  function of the image poked with a word load, called with an odd address and with an unmapped one,
@@ -134,7 +135,8 @@ export async function resetSession() {
   const { openSession } = await import('../host/session.mjs');
   const { MODEL, IMAGE_BASE, fact } = await import('../src/fw/model.mjs');
   const { WATCHDOG_E143, callAt } = await import('../src/fw/facts.mjs');
-  const w = fact('scpu.watchdog', WATCHDOG_E143), compact = (w.word & 0xff) === 0x8c;
+  const { BOARD } = await import('../src/fw/board.mjs');
+  const w = fact('scpu.watchdog', WATCHDOG_E143), known = (w.word & 0xff) === 0x8c || !!BOARD.scpu.watchdog;
   const VERDICT = /the firmware asked for a reset of the camera: it set the sub-CPU's watchdog to 1 s/;
   const s = await openSession({ model: MODEL, goOn: true });
   const sets = () => s.player.session.lab.watchdog_sets;
@@ -145,7 +147,7 @@ export async function resetSession() {
   }
   for (const n of [0, 10]) {
     const r = s.step(`call:${hx(w.set)}:d0=${n}`);
-    if (compact) ok(r.ok && sets().at(-1)?.n === n, `${MODEL}: the set with ${n} runs on: ${r.error ?? JSON.stringify(sets().at(-1))}`);
+    if (known) ok(r.ok && sets().at(-1)?.n === n, `${MODEL}: the set with ${n} runs on: ${r.error ?? JSON.stringify(sets().at(-1))}`);
     else ok(!r.ok && !/asked for a reset/.test(r.error), `${MODEL}: the set with ${n} is no reset request (its word is unknown): ${r.error}`);
   }
   const r = s.step(`call:${hx(w.set)}:d0=1`);

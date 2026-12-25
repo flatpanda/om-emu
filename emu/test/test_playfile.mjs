@@ -101,6 +101,14 @@ export function playFileUnits() {
   const changed = cell('B'), scene = cell('C', { release: 1, size: [96, 64] }, 'own'), dark = cell('C', { release: 1, size: [96, 64] });
   ok(J(changed.frame.slice(0, 2)) === '[26,40]' && page.decodes === 3 && J(scene.frame) === '[60,40,"own"]' && !dark.frame && !!dark.why, `another file, a scene, none: ${J([changed.frame.slice(0, 2), scene, dark])}`);
   ok(J([cellSize([1600, 1200], [172, 129], 1), cellSize([1600, 1200], [344, 129], 0.5), cellSize([1200, 1600], [172, 129], 0.75)]) === '[[172,129],[344,129],[130,129]]', `cells on square, half and three quarter pixels: ${J([cellSize([1600, 1200], [172, 129], 1), cellSize([1600, 1200], [344, 129], 0.5), cellSize([1200, 1600], [172, 129], 0.75)])}`);
+  // one pixel high: a frame as it lies, none on its side (no pair of pixels is left of its width)
+  const line = cameraPhoto(encodeJpeg(16, 8, cornerPicture(16, 8), [2, 2], 4)).bytes, low = [1, 3, 6, 8].map((n) => {
+    const b = withOrientation(line, n), sof = jpegSegments(b).find((s) => s.marker === 0xC0).at;
+    b[sof + 6] = 1; card.bytes = b;
+    const p = pictures.shown(img, false, 1);
+    return p.frame ? p.frame.slice(0, 2).join('x') : p.why;
+  });
+  ok(J(low) === J(['16x1', '16x1', '1 pixel high, on its side', '1 pixel high, on its side']), `16 x 1 at Orientation 1, 3, 6, 8: ${J(low)}`);
   const why = [];
   for (const b of [progressive(base), withOrientation(base, 2), base.subarray(0, 900), Uint8Array.of(1, 2, 3)]) { card.bytes = b; why.push(pictures.shown(img, false, 1)); }
   ok(why.every((p) => !p.frame && p.why) && /Orientation is 2/.test(why[1].why) && new Set(why.map((p) => p.why)).size === 4, `progressive, mirrored, cut short, no JPEG: ${J(why.map((p) => p.why))}`);

@@ -122,6 +122,8 @@ export class PlayPictures {
       this.decodes += 1;
       picture = QUARTERS.has(orientation) ? { path, size: [d.width, d.height], orientation, frame: jpegFrame(d) }
         : { path, why: `its Orientation is ${orientation}, and E143's play module shows no picture for one but 1, 3, 6 and 8` };
+      // (jpegFrame's 1 pixel wide, on its side: no whole pair of pixels is left of it)
+      if (picture.frame && picture.orientation > 3 && d.height < 2) throw new RangeError('1 pixel high, on its side');
     } catch (e) { if (!(e instanceof RangeError)) throw e; picture = { path, why: e.message }; }
     this.kept = { path, bytes, picture };
     return picture;

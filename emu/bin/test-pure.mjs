@@ -144,6 +144,7 @@ import { vsc2ImgUnits } from '../test/test_vsc2img.mjs';
 import { osdPlaneUnits } from '../test/test_osdplane.mjs';
 import { hilight2Units } from '../test/test_hilight2.mjs';
 import { evfLevel2Units } from '../test/test_evflevel2.mjs';
+import { evfSelectUnits } from '../test/test_evfselect.mjs';
 import { accUnits } from '../test/test_acc.mjs';
 import { storageUnits } from '../test/test_storage.mjs';
 import { subjectUnits } from '../test/test_subject.mjs';
@@ -463,6 +464,7 @@ report('stopping watchpoints that another core hits: the stop, the core named, t
 report('the USB device controller\'s model on the start\'s register order, the USB tasks\' start rows (test_usbdev.mjs)', await usbDevUnits());
 report('whose sleeps are the lab clock\'s in a lab call (src/lab/menu.mjs, test_pwrlater.mjs)', await sleepRuleUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
+report('the C3D task\'s jump table of five commands a kind (src/lab/c3d.mjs c3dTableEnd)', evfSelectUnits());
 report('interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits());
 if (runFacts) {
   const fa = factsTests();

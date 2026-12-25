@@ -767,6 +767,21 @@ if (take("the kind-2 and kind-3 OSD level")) {
     if (r.status !== 0) bad += 1;
   }
 }
+// the mode dial's ART and SCN selections in the EVF of the E144 family (an IMG plane in format 3 under the scaler), and
+// the C3D task's command forms, each body in a process of its own (test_evfselect.mjs, docs/hle-gaps/4.2.md 4.2.17)
+if (take("the EVF's mode selections")) {
+  const { evfSelectUnits } = await import('../test/test_evfselect.mjs');
+  const runs = ['E125', 'E130', 'E140', 'E144'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_evfselect.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const su = evfSelectUnits();
+  console.log(`the EVF's mode selections, C3D's commands: ${su.checks - su.bad.length}/${su.checks}`);
+  su.bad.forEach((x) => console.log('  ', x));
+  bad += su.bad.length;
+  for (const [m, run] of runs) {
+    const r = await run;
+    console.log(`${m}: ${r.stdout.trim() || r.stderr.trim().slice(0, 400)}`);
+    if (r.status !== 0) bad += 1;
+  }
+}
 // the imgpro unit's model (S-IMGPRO) on a bare machine; the firmware's driver on it runs in camapp 3 above
 if (take("the imgpro unit (S-IMGPRO)")) {
   const { imgproUnits, imgproOldUnits, imgproImages } = await import('../test/test_imgpro.mjs');

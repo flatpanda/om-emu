@@ -24,12 +24,41 @@
 // (I). The stand-in clears both at a START, so that the plane is transparent and the live view shows: the same memory
 // serves the still pipe, and after a picture it held that picture's bytes (X). What the GPU makes of the buffer before
 // it draws is not observed.
+//   The older boards ask in one of two forms, by the build's C3D task (docs/hle-gaps/4.2.md 4.2.17). Five commands a
+// kind, 5 kind + 0 START, + 1 UPDATE, + 2 END, + 3 UPDATE_POST, + 4 none: the task's jump table (E125 0x50c8d211, to
+// command 28; E130 0x50ba12cd, to 48) or its compares (E118 0x50ae7990, to 8), D; X: E125's ART selection sends 25, 26
+// and 27, E118's Color Creator 5, 6 and 7. Where the table goes to 48 the commands from 45 are START .. for any kind,
+// the kind in the request as on the OM-1 (E130 0x50ba1781, D; X: 5 ART, 7 SCN, 8 the ADV and Movie selections). A
+// kind-2 board without the table has the OM-1's commands, by the task's compares (E134 0x50ca0e9b, E140 0x50c312bf,
+// E142 0x50c33153, E145 0x50b6c97b, D) and by what the GUI sends (E140, E144, X; E139's, E144's and E148's task was not
+// found by either form). The kinds are the same list (E140, E142, E145, E133, E134 and E137 hold its names, D), but for
+// E142's ninth, PROFILE_SELECT.
 import { BOARD } from '../fw/board.mjs';
 import { FirmwareError } from './hle.mjs';
 
 export const C3D_KINDS = ['PART_COLOR', 'COLOR_CREATOR', 'COLOR_CREATOR2', 'MONOCHROME_CREATOR', 'SHADING_CONTROL',
   'ART_FILTER', 'TOUGH_GEAR', 'SCN_TOP', 'SELECT_SHOOTING', 'LIVE_GND', 'PROFILE_SELECT'];
-const START = 0, BUFFER_MOST = 4 << 20;    // (the largest plane seen is 900 x 600 of 4 bytes)
+const START = 0, BUFFER_MOST = 4 << 20, PER_KIND = 5, BY_REQUEST = 45, COLOR_CREATOR = 1;
+
+// The last command of the C3D task's jump table in a run-time image at base (28 or 48, see the head), or null where the
+// task has none: `cmp N,d0; bls; jmp; asl2 d0; mov TABLE,a0; mov (d0,a0),a0; jmp (a0)` with every fifth entry, the
+// command no kind has, the same target. Refuses on two places
+export function c3dTableEnd(image, base) {
+  const dv = new DataView(image.buffer, image.byteOffset, image.byteLength), found = [];
+  const is = (o, ...b) => b.every((x, k) => x === null || image[o + k] === x);
+  for (let i = image.indexOf(0xDC); i >= 0 && i + 10 <= image.length; i = image.indexOf(0xDC, i + 1)) {
+    if (i < 9 || !is(i - 9, 0xA0, null, 0xC7, 0x05, 0xCC, null, null, 0x54, 0xFC)) continue;
+    if (!is(i + 5, 0xF3, 0x80, 0xF0, 0xF4)) continue;
+    const n = image[i - 8], t = dv.getUint32(i + 1, true) - base;
+    if (n < 2 * PER_KIND || n % PER_KIND !== 3 || t < 0 || t + 4 * (n + 1) > image.length) continue;
+    const entry = (k) => dv.getUint32(t + 4 * k, true), none = entry(4);
+    let same = true;
+    for (let k = 0; k <= n; k++) if ((entry(k) === none) !== (k % PER_KIND === 4)) same = false;
+    if (same) found.push(n);
+  }
+  if (found.length > 1) throw new Error(`C3D: ${found.length} jump tables of five commands a kind in the image`);
+  return found[0] ?? null;    // (the largest plane seen is 900 x 600 of 4 bytes)
+}
 
 const W = 256, H = 256, CX = 128, CY = 128;
 const R_IN = 60, R_OUT = 112;
@@ -113,9 +142,12 @@ export function renderColorCreatorWheel(hue, sat) {
 }
 
 export class C3dStandIn {
-  constructor(sim, mutant = null) {
+  // image, base: the run-time image and its address, read at the first request on a kind-2 VSC's board
+  constructor(sim, mutant = null, image = null, base = 0) {
     this.sim = sim;
     this.mutant = mutant;
+    this.image = image; this.base = base;
+    this.tableEnd = undefined;
     this.buf = 0;
     this.backBuf = 0;
     this.draws = 0;
@@ -123,13 +155,26 @@ export class C3dStandIn {
     this.undrawn = [];               // S-C3DREQ: the kinds started, by name, each once
   }
 
-  // S-C3DREQ: a request's draw kind by name where it is a START on the OM-1's board, its buffers cleared; else null
+  // S-C3DREQ: a request's draw kind by name where it is a START the lab does not draw, else null; on the
+  // OM-1's board its buffers are cleared
   started(cmd, a0) {
-    if (BOARD.vsc.kind !== 1 || cmd !== START || !a0) return null;
-    const request = this.sim.u32(a0 >>> 0) >>> 0, kind = this.sim.read(request, 1)[0], name = C3D_KINDS[kind] ?? `kind ${kind}`;
-    const param = this.sim.u32(request + 4) >>> 0, [front, back] = param ? [0, 4].map((o) => this.sim.u32(param + o) >>> 0) : [0, 0];
-    if (!front || back <= front || back - front > BUFFER_MOST) throw new FirmwareError(`S-C3DREQ: C3D_CMD_START of ${name} with the buffers 0x${front.toString(16)} and 0x${back.toString(16)}: not two in a row as the kinds observed have them`);
-    if (this.mutant !== 'c3d-uncleared') this.sim.write(front, new Uint8Array(2 * (back - front)));
+    if (!a0) return null;
+    let kind = null, request = 0;
+    if (BOARD.vsc.kind === 2 && this.tableEnd === undefined) this.tableEnd = this.image ? c3dTableEnd(this.image, this.base) : null;
+    const perKind = BOARD.vsc.kind === 3 || (BOARD.vsc.kind === 2 && this.tableEnd !== null);
+    if (perKind && cmd < BY_REQUEST) {
+      if (cmd % PER_KIND !== START || cmd === PER_KIND * COLOR_CREATOR) return null;   // (S-C3D draws that one)
+      kind = cmd / PER_KIND;
+    } else if (cmd === (perKind ? BY_REQUEST : START)) {
+      request = this.sim.u32(a0 >>> 0) >>> 0;
+      kind = this.sim.read(request, 1)[0];
+    } else return null;
+    const name = (BOARD.vsc.kind !== 1 && kind === 9 ? 'PROFILE_SELECT' : C3D_KINDS[kind]) ?? `kind ${kind}`;
+    if (BOARD.vsc.kind === 1) {      // (the older boards' parameters are not read)
+      const param = this.sim.u32(request + 4) >>> 0, [front, back] = param ? [0, 4].map((o) => this.sim.u32(param + o) >>> 0) : [0, 0];
+      if (!front || back <= front || back - front > BUFFER_MOST) throw new FirmwareError(`S-C3DREQ: C3D_CMD_START of ${name} with the buffers 0x${front.toString(16)} and 0x${back.toString(16)}: not two in a row as the kinds observed have them`);
+      if (this.mutant !== 'c3d-uncleared') this.sim.write(front, new Uint8Array(2 * (back - front)));
+    }
     if (!this.undrawn.includes(name)) this.undrawn.push(name);
     return name;
   }

@@ -861,11 +861,13 @@ const FW_SWITCH_GUI = new Map([[0x2403, 208], [0x1711, 209]]);
 export const LLPSW = 0x121C;
 const SWITCH_PICK = new Map([[0x121C, { EV_PRESS_LLPSW: 66, EV_RELEASE_LLPSW: 67 }], [0x0501, { EV_HDMI_CONNECTED: 121, EV_HDMI_DISCONNECTED: 121 }]]);
 const SWITCH_PICK_GUI = new Map([[0x121C, [66, null, 67]], [0x0501, [121, null, null]]]);
+// the two jacks (JACK_CODES), by what the firmware does at each: a plug is the bit at the entry's polarity (0 on E143)
+const JACK_NAMES = new Map([[0x1711, 'Headphone jack (0x1711)'], [0x1712, 'Microphone jack (0x1712)']]);
 const NO_EV = new Set([0x1229, 0x2007, 0x1506, 0x1518, 0x1712, 0x2006, 0x0400]);
 for (const [g, b, bit, code, t, p] of FW_KEYS) {
   if (CONTROLS.some((c) => c.uiin?.[3] === code)) continue;          // a named button above
   const gui = SWITCH_PICK_GUI.get(code) ?? [FW_GUI.get(code) ?? FW_SWITCH_GUI.get(code) ?? null, null, null];
-  CONTROLS.push(row(`fw_${fx(code, 4)}`, `raw key 0x${fx(code, 4)}`, t === 2 ? 'fwkey' : 'fwswitch', [g, b, bit, code, t, p], gui, {
+  CONTROLS.push(row(`fw_${fx(code, 4)}`, JACK_NAMES.get(code) ?? `raw key 0x${fx(code, 4)}`, t === 2 ? 'fwkey' : 'fwswitch', [g, b, bit, code, t, p], gui, {
     status: gui[0] ? 'wired' : 'decoded',
     reason: gui[0] ? null : NO_EV.has(code) ? 'UI_IN decodes it natively; the code has no EV name (no row in 0x60e48e60 or the switch table), so nothing pairs with it'
       : 'UI_IN decodes it natively; its EV name has no GUI message by the pairing rule and no explicit row is chosen (which GUI input the camera application makes of it is ?)' }));
@@ -1030,14 +1032,24 @@ export const POSITION_SWITCHES = [];
 // VIDEO where the GUI had the TFT, and it asked the GUI for an output change after every panel refresh, for good (X)
 // The pop-up strobe 0x1215 (STROBE_CODE) closed, as a camera at rest has it (I): bit 0 was a raised one on E140, E130
 // and E120, whose turns of the mode dial then asked for the charge (docs/model-survey.md findings 172 and 180)
-export const IDLE_SWITCH_STATES = [[0x000C, 0], [0x0400, 1], [0x0500, 1], [STROBE_CODE, 1]];
+// The headphone and the microphone jack 0x1711 and 0x1712 (JACK_CODES) empty, state 1. State 0 is a plug in the jack:
+// setSoundDevice sends the sound to the headphone (device 8, or 12 with HDMI) where the query answers 0 (E143
+// 0x50be94b0..0x50be94c5, 0x50be9435, 0x50be9460), and the application sets MODE_LINE_CONNECTION to 1 and takes the
+// external input (0x5041f6c8(1)) at 0 (0x50abe1d2..0x50abe20d, 0x50ce5851..0x50ce588c); the readers have the same
+// instructions on every body whose tables hold the codes (D, read by byte on E118, E125, E134, E137, E139, E143,
+// E144, E146, E147 and E148). E118's and E125's entries have polarity 1, so bit 0 was an empty jack there already; the
+// others' have 0, and until 2026-12-25 they started with both plugged in (docs/hle-gaps/4.5.md 4.5.8). E143's own
+// tables take these two from FW_KEYS (STATE_SWITCHES)
+export const JACK_CODES = [0x1711, 0x1712];
+export const IDLE_SWITCH_STATES = [[0x000C, 0], [0x0400, 1], [0x0500, 1], [STROBE_CODE, 1], ...JACK_CODES.map((c) => [c, 1])];
 const PRODUCER_CODE = 0x0501;
 // The group of the firmware's group-4 producer (G4_SET, image G4_IMAGE): the UI_IN group that holds the HDMI report
 // 0x0501 and the USB switch 0x0400, whose image and old state UI_IN's module init sets (E143 0x5014d49e) and its port
 // scan writes through the producer. E143's and E146's group 4 of 2 bytes; E147's group 6 of 1 byte (its init
 // 0x50158f84 stores the image 0x629b1dfc and group 6's old state 0xa32da080, D), apply_uiin_layout
 export const PRODUCER_GROUP = { group: 4 };
-const STATE_SWITCHES = [];             // [[group, byte, bit, level]] of IDLE_SWITCH_STATES, apply_uiin_layout
+// [[group, byte, bit, level]] of IDLE_SWITCH_STATES, apply_uiin_layout; on E143 the jacks' alone
+const STATE_SWITCHES = FW_KEYS.filter((k) => JACK_CODES.includes(k[3])).map(([g, b, bit, , , pol]) => [g, b, bit, 1 - pol]);
 // The dial's position at the session's start: P's (position 0 where the build names no P). The start takes its mode
 // from the store, P on the blank store (setting 24 MODE_EXPOSE 3, the P screen; X), and no changeMode runs before the
 // first input although the application polls the dial from the start (X); the GUI's dial handler calls the changeMode

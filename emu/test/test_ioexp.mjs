@@ -588,7 +588,7 @@ export async function ioexpGpioSession() {
   try {
     await run(null, (pl, s, lab, chip) => {
       const used = pl.stand_ins_in_use(), work = Number(s.uiin_init.keys.work);
-      ok(!s.keybits_pushes.some(([g]) => g === 1) && s.uiin_init.keys.old === '5ff2' && lab.nk.state(s.ioexp_pbh.tid) === 0x4 && ['H-IOEXPPBH', 'A-IOEXP-3'].every((x) => used.includes(x)) && !used.includes('S-IOEXP'),
+      ok(!s.keybits_pushes.some(([g]) => g === 1) && s.uiin_init.keys.old === '5ffe' && lab.nk.state(s.ioexp_pbh.tid) === 0x4 && ['H-IOEXPPBH', 'A-IOEXP-3'].every((x) => used.includes(x)) && !used.includes('S-IOEXP'),
         `${MODEL}: the start: S-KEYBITS ${JSON.stringify(s.keybits_pushes)}, group 1 ${s.uiin_init.keys.old}, the PBH's task ${JSON.stringify(s.ioexp_pbh)} state ${lab.nk.state(s.ioexp_pbh.tid)}`);
       for (const [id, pin, code] of [['fw_1711', 19, 0x02021711], ['fw_1712', 20, 0x02021712], ['fw_121c', 14, 0x0202121C]]) {
         const v0 = chip.pins.get(pin), a = step(s, lab, chip, () => s.switch_input(id, 1 - v0)), b = step(s, lab, chip, () => s.switch_input(id, v0));
@@ -602,11 +602,11 @@ export async function ioexpGpioSession() {
     });
     // negative controls: the chip's line kept from the SCPU's port; group 1 left to S-KEYBITS
     await run('no-ioexpline', (pl, s, lab, chip) => {
-      const r = step(s, lab, chip, () => s.switch_input('fw_1711', 1));
+      const r = step(s, lab, chip, () => s.switch_input('fw_1711', 0));
       ok(/does not hold pin expander 19/.test(r.stop ?? '') && !r.codes.length && !r.pushes.length && chip.low, `${MODEL} no-ioexpline: ${show(r)}`);
     });
     await run('no-giopress', (pl, s, lab, chip) => {
-      const r = step(s, lab, chip, () => s.switch_input('fw_1711', 1));
+      const r = step(s, lab, chip, () => s.switch_input('fw_1711', 0));
       ok(r.pushes.length === 1 && !r.ops.length && r.codes.includes(0x02021711), `${MODEL} no-giopress: ${show(r)}`);
     });
   } finally { if (was === undefined) delete process.env.OM_IOEXP_TASK; else process.env.OM_IOEXP_TASK = was; }

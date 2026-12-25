@@ -58,16 +58,16 @@ const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 // (the +4 of the class-0 entry the map's `add entries,a3` names: E143's at 0x500029cb, E147's at +0x20), and the
 // session's expectations: the pins [bit, table pin, pin, level] and group 1's old state after the init (X); pin 48
 // (UI_IN's 0x2403, a monitor switch) at 1 since the monitor's normal start (A-MONPINS-2, docs/hle-gaps/4.7.md 4.7.24);
-// the old state's byte 1 on E143 and E146 the IO expanders' pins as their drivers' RAM has them (H-IOEXPTASK: f2,
-// 4.7.51; 00 with ioexp_task off)
+// the old state's byte 1 on E143 and E146 the IO expanders' pins as their drivers' RAM has them (H-IOEXPTASK: fe,
+// 4.7.51, the two jacks' pins at 1, empty, 4.5.8; 00 with ioexp_task off)
 const PIN_WORDS = 0x60025FF8, SLOTS = 0x60026788, RECORDS = 0x600268F4;
 const BODIES = {
   E143: { init: 0x5014D62E, old: 0xA32DADAC, table: 0x602241D0, pins: [18, 47, 20, 48, 49, 108, 25, 131], expanders: 8, maps: 0x6034DEF4,
-    levels: [1, 1, 1, 1, 1, 0, 1, 0], state: '5ff2' },
+    levels: [1, 1, 1, 1, 1, 0, 1, 0], state: '5ffe' },
   E146: { init: 0x5015138F, old: 0xA32DADAC, table: 0x60238F0C, pins: [18, 47, 20, 48, 49, 108, 25, 131], expanders: 8, maps: 0x6034E048,
-    levels: [1, 1, 1, 1, 1, 0, 1, 0], state: '5ff2' },
+    levels: [1, 1, 1, 1, 1, 0, 1, 0], state: '5ffe' },
   E147: { init: 0x50159114, old: 0xA32DA084, table: 0x60240938, pins: [18, 20, 87, 25, 27, 28, 29, 47, 48, 49, 108, 31, 30], expanders: 0, maps: 0x60357DD0,
-    levels: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0], state: 'ff03' },
+    levels: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1], state: 'ff1b' },
 };
 const OK_PIN = 18, OK_PRESS = 0x02000004, OK_RELEASE = 0x02010004, TAP = [300, 200];
 

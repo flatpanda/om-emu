@@ -231,6 +231,7 @@ import { lookhooksUnits } from '../test/test_lookhooks.mjs';
 import { lookcodeUnits } from '../test/test_lookcode.mjs';
 import { caduceusUnits } from '../test/test_caduceus.mjs';
 import { nocardUnits } from '../test/test_nocard.mjs';
+import { wpcardUnits } from '../test/test_wpcard.mjs';
 import { waitSliceUnits } from '../test/test_waitslice.mjs';
 import { stagesUnits } from '../test/test_stages.mjs';
 import { fwcheckUnits } from '../test/test_fwcheck.mjs';
@@ -351,6 +352,7 @@ report('a Caduceus film\'s look hooks on their outputs: their source\'s tables, 
 report('Caduceus look code by calls: a LOOKS.BIN of the test\'s, their source\'s readers, the halation pass\'s definition on drawn frames (test_lookcode.mjs)', lookcodeUnits());
 report('caduceus-om3 release pins: a changed or missing file, an unpinned folder, an observation that differs (test_caduceus.mjs)', caduceusUnits());
 report('the session\'s card tokens: card:out, card:in and the second slot\'s, the Player input each sends (test_nocard.mjs)', nocardUnits());
+report('a card\'s lock switch: card:lock and card:unlock, the media status PROTECT, the holder\'s and the logs\' lock (test_wpcard.mjs)', await wpcardUnits());
 report('play\'s WAIT:ms in 50 ms slices with the camera application\'s tick between them, on a fake lab, and the controls (test_waitslice.mjs)', waitSliceUnits());
 report('the still\'s stage builders: read sets, pins, the three bodies\' tables and the pins that agree between them (test_stages.mjs, A-STAGEJOB)', stagesUnits());
 report('an update file packed and read back, a head and tail that differ refused, the updater\'s validator found (test_fwcheck.mjs)', await fwcheckUnits());

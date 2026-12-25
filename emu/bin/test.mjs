@@ -2507,6 +2507,19 @@ if (take("no card at the start, the media status")) {
   [...nu.bad, ...ns.bad, ...(r.status === 0 ? [] : lines.map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += nu.bad.length + ns.bad.length + (r.status === 0 ? 0 : 1);
 }
+// a card with its lock switch set (test_wpcard.mjs; docs/hle-gaps/4.8.md 4.8.50): its units; E143, E146 and E147 with
+// the card locked at the insertion and at the start, the second slot's and H-IOEXPTASK's; --card-locked on E143; the
+// refusal by name on E144, whose write-protect pin the rule does not read; each body in a process of its own
+if (take("a card with its lock switch set")) {
+  const { wpcardUnits } = await import('../test/test_wpcard.mjs');
+  const u = await wpcardUnits(), test = new URL('../test/test_wpcard.mjs', import.meta.url).pathname;
+  const runs = await Promise.all([['E143', '--session'], ['E146', '--session'], ['E147', '--session'], ['E143', '--script'], ['E144', '--refused']]
+    .map(async ([m, part]) => [`${m} ${part}`, await spawnPool(process.execPath, [test, part], { env: { ...process.env, OM_EMU_MODEL: m } })]));
+  console.log(`a card with its lock switch set: units ${u.checks - u.bad.length}/${u.checks}; ${runs.map(([what, r]) => `${what} ${r.status === 0 ? (r.stdout.match(/: (\d+\/\d+)/) ?? [])[1] : 'FAILED'}`).join('; ')}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  for (const [what, r] of runs) if (r.status !== 0) (r.stdout + r.stderr).trim().split('\n').slice(-12).forEach((l) => console.log('  ', what, l.trim()));
+  bad += u.bad.length + runs.filter(([, r]) => r.status !== 0).length;
+}
 // the second card slot (test_storage.mjs --slot2: E143's and E146's two card slots, one card and two, the save slot,
 // the cards out and in, the save settings from the menu, Dual Same on both cards, Auto Switch off a full card, on
 // E143 also under control camapp 3; docs/hle-gaps/4.8.md 4.8.12, 4.8.14), each body in a process of its own

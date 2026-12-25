@@ -5222,6 +5222,39 @@ export function imageLibrary(img) {
   return { dispatch: 0x50000000 + d[0], kind_at: img[d[0] + 2], go: 0x50000000 + g[0] };
 }
 
+// The C3D module's words (src/lab/c3d.mjs S-C3DEXE; docs/hle-gaps/4.2.md 4.2.19), by the play API's drawn-buffer
+// function, the one place that loads its log id 0x30063 into d0. The function it asks lies in the module and has one
+// form: `movhu (H),d0; movhu (W),d1; mov d0,a0; mov (DRAWN),d0; call HOOK; mov (DRAWN),d0; ret [],4`. DISPLAY's
+// question follows it at once: `mov (STATUS),d1; clr d0; cmp d0,d1; beq; mov (DEVICE),d1; mov 2,d0; cmp 9,d1; bne`.
+// The layer info function before it stores its argument in DEVICE and loads the 24-byte record it answers in:
+// `mov d1,(DEVICE); exth d1; cmp 9,d1; bne; mov LAYER,a2`. The copy of START's two buffers is a function of its own,
+// `mov BUFFERS,a1; mov (a0),d0; mov (4,a0),d1; mov d0,(a1); mov d1,(4,a1); retf`. All D: E143 0x504085a7, 0x5101d985,
+// 0x5101d9a9, 0x5101d902 and 0x510193de; E146 0x50403e4e, 0x51027c99; E147 0x50411e4d, 0x5103106e. Returns {drawn,
+// status, device, width, height, layer, buffers} (run-time addresses); undefined on a body whose drawn-buffer function
+// calls none of that form; throws where a part is met in part or twice.
+const C3D_DRAWN_ID = 0x30063, C3D_API_SPAN = 0x60, C3D_LAYER_SPAN = 0xa0;
+const C3D_DRAWN = [0xfc, 0xac, null, null, null, null, 0xfc, 0xad, null, null, null, null, 0xf1, 0xe0, 0xfc, 0xa4, null, null, null, null,
+  0xdd, null, null, null, null, null, null, 0xfc, 0xa4, null, null, null, null, 0xdf, 0x00, 0x04];
+const C3D_STATUS = [0xfc, 0xa5, null, null, null, null, 0x00, 0xa1, 0xc8, 0x11, 0xfc, 0xa5, null, null, null, null, 0x80, 0x02, 0xa5, 0x09, 0xc9];
+const C3D_LAYER = [0xfc, 0x81, null, null, null, null, 0x15, 0xa5, 0x09, 0xc8, null, 0xfc, 0xde];
+const C3D_BUFFERS = [0xfc, 0xdd, null, null, null, null, 0x70, 0xf8, 0x04, 0x04, 0x61, 0xf8, 0x15, 0x04, 0xde, 0x00, 0x00];
+export function c3dModule(img) {
+  const rule = 'c3dModule', D = (o) => h8(0x50000000 + o);
+  const apis = loadsOf(img, C3D_DRAWN_ID).filter((p) => img[p + 1] === 0xcc);
+  if (apis.length !== 1) { if (!apis.length) return undefined; throw new Error(`${rule}: ${apis.length} loads of the log id ${h8(C3D_DRAWN_ID)}, want one`); }
+  const asked = new Set();
+  for (let p = apis[0]; p < apis[0] + C3D_API_SPAN; p++) { const c = callAt(img, p); if (c && bytesAt(img, c.to, C3D_DRAWN)) asked.add(c.to); }
+  if (!asked.size) return undefined;
+  const [q] = asked, end = q + C3D_DRAWN.length, drawn = u32(img, q + 16);
+  if (asked.size !== 1 || u32(img, q + 29) !== drawn) throw new Error(`${rule}: the drawn-buffer function ${D(apis[0])} asks ${[...asked].map(D).join(', ')}, want one that answers one word`);
+  if (!bytesAt(img, end, C3D_STATUS)) throw new Error(`${rule}: no status question after ${D(q)}`);
+  const status = u32(img, end + 2), device = u32(img, end + 12), layers = [], copies = [];
+  for (let p = q - C3D_LAYER_SPAN; p < q; p++) if (bytesAt(img, p, C3D_LAYER) && u32(img, p + 2) === device) layers.push(u32(img, p + 13));
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) if (bytesAt(img, p, C3D_BUFFERS)) copies.push(u32(img, p + 2));
+  if (layers.length !== 1 || copies.length !== 1) throw new Error(`${rule}: ${layers.length} layer records before ${D(q)} and ${copies.length} copies of two buffers in the block, want one of each`);
+  return { drawn, status, device, width: u32(img, q + 8), height: u32(img, q + 2), layer: layers[0], buffers: copies[0] };
+}
+
 // The A/D driver's init (fact 'adc', src/lab/play.mjs H-ADINIT; docs/hle-gaps/4.7.md 4.7.20), which the boot calls at
 // stage 0_3..0_l (E143 0x5004d3c3 from 0x50023f55, D) and which alone fills the channel table the driver's requests
 // look their channel up in (0x5004d62d). Its form (E143 0x5004d3c3..0x5004d42b, D): `clr d0` and three stores of the

@@ -39,7 +39,8 @@ export class DataCache {
     this.dirty = new Uint16Array(lines);                // byte mask: cached stores not written back
     this.behind = new Uint16Array(lines);               // byte mask: CPU uncached stores since the fill
     this.data = new Uint8Array(lines * DCACHE_LINE);    // what the cache holds
-    this.base = new Uint8Array(lines * DCACHE_LINE);    // what the camera's memory holds: its bytes at the fill, then a CPU uncached store's
+    // what the camera's memory holds: its bytes at the fill, then those written behind the cache
+    this.base = new Uint8Array(lines * DCACHE_LINE);
     this.by = new Uint32Array(lines * DCACHE_LINE);     // the pc of the cached store that made a byte dirty
     this.ret = new Uint32Array(lines * DCACHE_LINE);    // and MDR there (its caller, where a copy routine stored it)
     this.age = new Float64Array(lines);
@@ -128,6 +129,16 @@ export class DataCache {
       const slot = this._find(l);
       if (slot >= 0) for (let b = 0; b < w; b++) { this.behind[slot] |= 1 << (k + b); this.base[slot * DCACHE_LINE + k + b] = (v >>> (8 * b)) & 0xff; }
     }
+  }
+  // after a device or the lab wrote len bytes of memory at offset o: the camera's memory holds them too, also where they
+  // are the bytes the cache has. The line itself stays as it was (behind marks the CPU's uncached stores alone)
+  wrote(o, len) {
+    const end = o + len, take = (slot) => {
+      const m = this.tag[slot] * DCACHE_LINE, from = Math.max(o, m), to = Math.min(end, m + DCACHE_LINE);
+      if (from < to) this.base.set(this.U8.subarray(from, to), slot * DCACHE_LINE + from - m);
+    };
+    if (len > this.tag.length * DCACHE_LINE) { for (let i = 0; i < this.tag.length; i++) if (this.tag[i] !== -1) take(i); return; }
+    for (let l = o >>> 4; l * DCACHE_LINE < end; l++) { const slot = this._find(l); if (slot >= 0) take(slot); }
   }
   // before a device reads len bytes of memory at offset o: the first byte that only the cache holds, once per read, by
   // the store that left it there. device: its name (src/machine.mjs devices)

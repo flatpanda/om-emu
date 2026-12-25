@@ -516,8 +516,11 @@ export function dbgWrite(a, bytes) {
     i += len; pos = (pos + len) >>> 0;
   }
 }
+// after a write of memory that is no CPU store (the debugger's and the lab's, a device's): the code there read again, and
+// the strict mode's data-cache model told that memory holds these bytes now
 export function invalidateRange(o, len) {
   if (len <= 0) return;
+  if (SDC !== null) SDC.wrote(o, len);
   for (let p = o >>> 12; p <= (o + len - 1) >>> 12; p++) {
     if (CODEPG[p] !== 0) {
       const lo = Math.max(o, p << 12), hi = Math.min(o + len, (p + 1) << 12);

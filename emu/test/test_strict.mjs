@@ -14,8 +14,8 @@
 //                  (cache-stale-read, once), a cached and an uncached store over it written back by K-CFLUSH and by an
 //                  eviction (cache-lost-write); a cached store, then a device's read of its bytes, by the bus and by the
 //                  OSD engine's list (cache-dma-stale); controls: a flush between, a cached store in place of the
-//                  uncached one, a store through the uncached view before the device's read, an eviction or a device's
-//                  write between, the lab's own reads, strict without the model; the log's cache range and doc;
+//                  uncached one, a store through the uncached view before the device's read, an eviction or a device's or
+//                  the lab's write between (of the cached store's own bytes too), the lab's own reads, strict without the model; the log's cache range and doc;
 //                  strictCache
 //                  The rules (paletteSetter, stockRules, strictRanges' end): on a synthetic block with the palette
 //                  setter and a table of two palettes, the setter read, none and two and a table without a palette
@@ -260,6 +260,18 @@ export async function strictUnits() {
   m = fresh(cfgc());
   run(m, ST, OUT + 0x104); m.devices.bus.write(U(OUT + 0x104), Uint8Array.of(1, 2, 3, 4)); devRead(m, 'vsc', U(OUT + 0x100), 64);
   ok(reports.length === 0, `control: a device wrote the bytes after the cached store, nothing reported: ${JSON.stringify(reports)}`);
+  // the same where the other writer's bytes are the cached store's own: both memories hold them all the same
+  for (const [who, write] of [['a device', () => m.devices.engine.bus.write(U(OUT + 0x100), new Uint8Array(64))], ['a device, more than the cache holds', () => m.devices.engine.bus.write(U(OUT), new Uint8Array(0x4000))],
+    ['the lab', () => m.dbgWrite(OUT + 0x104, new Uint8Array(4))]]) {
+    m = fresh(cfgc());
+    m.dbgWrite(U(OUT + 0x104), Uint8Array.of(9, 9, 9, 9));
+    run(m, ST, OUT + 0x104, 0); write(); devRead(m, 'vsc', U(OUT + 0x100), 64); run(m, LD, U(OUT + 0x104));
+    ok(reports.length === 0, `control: ${who} wrote the bytes the cached store had put there, nothing reported: ${JSON.stringify(reports)}`);
+  }
+  m = fresh(cfgc());
+  m.dbgWrite(U(OUT + 0x104), Uint8Array.of(9, 9, 9, 9));
+  run(m, ST, OUT + 0x104, 0); m.devices.engine.bus.write(U(OUT + 0x105), new Uint8Array(64)); devRead(m, 'vsc', U(OUT + 0x100), 64); run(m, LD, U(OUT + 0x104));
+  ok(kinds() === 'cache-dma-stale,cache-uncached-stale' && reports[0].a === U(OUT + 0x104), `a device wrote all but the store's first byte: that byte reported: ${JSON.stringify(reports)}`);
   // a list {0x40 (the colour table from an address), end} built through a view and run by the engine
   const LUT = OUT + 0x4000, LIST = OUT + 0x8000, listRun = (view, flush) => {
     m = fresh(cfgc());

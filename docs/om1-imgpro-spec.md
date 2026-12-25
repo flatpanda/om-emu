@@ -139,7 +139,8 @@ the handler (`docs/hle-gaps/4.8.md` 4.8.36). A copy partly on the bus's memory, 
 
 A-IMGPRO-2 (`docs/hle-gaps/4.8.md` 4.8.37): kind 13's rectangle copy (mode 1, exactly its words written) moves the rows'
 bytes as they are, taken at the start and written after A-IMGPRO-1's time (I: the unit's own reading of the words is not
-read). Both rectangles must lie on the bus's memory and not overlap.
+read). Both rectangles must lie on the bus's memory and share no byte; two side by side in the same rows, as the touch
+swipe's slots, share none (4.8.51).
 
 ## 6. Open
 

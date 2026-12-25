@@ -240,7 +240,7 @@ per slot at `0x502839d4`); `0x501a921f(group, item, dest, ...)` maps group `0x80
 
 | Group | Slot (E143 region) | Reader | Content |
 |---|---|---|---|
-| `0x8006` | 5 (`0xd00000`, 1 item of 2 MiB) | `0x5101cd90`, `0x518bca06` | ? |
+| `0x8006` | 5 (`0xd00000`, 1 item of 2 MiB) | `0x5101cd90`, `0x518bca06` | C3D's sprite atlases: raw 32-bit pixels, bytes alpha, B, G, R, rows bottom first (hle-gaps 4.2.19) |
 | `0x8007` | 6 (18 items) | DSP service `0x50426241..` | DSP code (I) |
 | `0x800b` | 7 (2 items) | FACE `0x505171d3`, `0x505171fa` | the face dictionary |
 | `0x800d` | 8 (1 item) | `0x503f8cdb`, `0x519ed2af` | ? |
@@ -797,6 +797,12 @@ the preset `race` has the sky and two layers of the new pattern `racer`, a motor
 14 m, 2.4 m to the left, 3 m/s, and `near` at 8 m, 1.2 m to the right, 4 m/s. `SUBJECTS.racer` is a motorsport subject
 (tyres to helmet top) with one part, `helmet`; `subjectsAt` reports each subject's parts, clipped like its box. The
 other presets render, focus and report as before (no offset, the rider has no part), and the defaults are unchanged.
+
+**A long lens (2026-12-24).** A moving layer wraps with a period of 1.25 frame widths, and the picture shows each copy
+from half a period before its middle to half a period after. `subjectsAt` now cuts each copy's extent and parts there.
+Before, once the frame was narrower on the layer than 0.8 of the extent (from about 97 mm for the rider at 8 m), it gave
+boxes of copies not drawn: `moving` at 150 mm at time 0 had three subjects for one rider (X). A box is still the whole
+extent, so where only an empty corner of it is in the frame it is still reported.
 
 **Which part is which (D, I, ?).** No string names a group or a part: the code says parts1 / parts2, `parts[0]` /
 `parts[1]`, `dl_target_part`, `dl_cp_part2_to_body_flg` (D). What the code orders (D): combination pairs part 1 into

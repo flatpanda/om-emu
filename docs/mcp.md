@@ -27,9 +27,9 @@ the server's rights: the card, settings and picture files a call names, and the 
 
 | Tool | What it does |
 |---|---|
-| `om_start` | boots a camera: `model`, `patch` or `main` for modified firmware, `card`, `nvram`, `device`, `lang`, `strict` and others, which mean what `bin/session.mjs`'s options of the same names do. One camera at a time: a running one is closed first |
+| `om_start` | boots a camera: `model`, `patch` or `main` for modified firmware, `card`, `no_card`, `card_locked`, `nvram`, `lens`, `hdmi`, `usb`, `rotate`, `sleep`, `device`, `held`, `creative_dial`, `lang`, `strict`, `loader`, `cpu_faults`, `nand` and others, which mean what `bin/session.mjs`'s options of the same names do (`nvram` also takes `default`, the player's own file, a patched build's own with `patch` or `main`). One camera at a time: a running one is closed first. An unknown `lens` is answered with the list, and the running camera stays |
 | `om_step` | runs `tokens` in order and returns each one's record and the camera's status; with `screenshot` also the picture after the last |
-| `om_screenshot` | the display as a PNG picture, kept in `file` if given; `stale` in the answer: the display's composite was refused and the picture is an older frame |
+| `om_screenshot` | the display as a PNG picture, kept in `file` if given. `output` `hdmi`: the HDMI output's, after the token `hdmi:plug` in a camera started with `hdmi` `on`. `card`: a JPEG on the card by its path, as `DCIM/100OMSYS/*.JPG` (the last match), at most 1600 pixels a side. `stale` in the answer: the display's composite was refused and the picture is an older frame |
 | `om_status` | the model, the GUI state, the panels, the texts drawn, the errors so far, the stand-ins in use |
 | `om_keys` | the keys, dials and switches of the running model, with the body's own names for them |
 | `om_setting` | reads a setting by id or name, writes it with `value`, or lists those whose name holds `query` |
@@ -44,7 +44,7 @@ the server's rights: the card, settings and picture files a call names, and the 
 2. `om_step` with a few tokens at a time, looking at the picture in between. A key acts on the screen that is up, so
    look before pressing the arrows.
 3. `om_stop` at the end. The card and settings files are written when the camera closes; the end of the client's
-   connection closes it too.
+   connection closes it too, during a step as well.
 
 The tokens are those of `bin/session.mjs` (`emu/README.md`, "Scripted sessions"). The common ones:
 
@@ -83,9 +83,10 @@ held between the calls, for as long as you like, until a `resume`:
 3. `om_step` with `["resume"]` runs to the next stop or to the end of the step that was held; `["break:off", "resume"]`
    runs on without stops.
 
-`break:mem:ADDR:LEN:w` stops at a write to memory, and `trace:PC` or `trace:mem:ADDR:LEN` records the hits in the later
-steps without stopping. What is armed stays armed over a `restart`. The ops of `om_debug` are the live debug route's
-(`emu/README.md`, "The debug API"), and their fields go in `args`. Its `disasm` needs `tools/mn10300-objdump`.
+`break:mem:ADDR:LEN:w` stops at a write to memory by any core (`watch.core`), and `trace:PC` or `trace:mem:ADDR:LEN`
+records the hits in the later steps without stopping. What is armed stays armed over a `restart`. The ops of `om_debug`
+are the live debug route's (`emu/README.md`, "The debug API"), and their fields go in `args`. Its `disasm` needs
+`tools/mn10300-objdump`.
 
 A code address is taken in the disassembly's notation (`0x5.......`) or as run, and comes back in the notation as `pc`; in
 `regs` it is as run. A single step does not run at an address that a hook of the lab holds (`harness` is true, `hook`

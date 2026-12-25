@@ -180,7 +180,7 @@ IBM Rhapsody OXF-generated classes (`./../../../../base_framework/include/rhapso
 | Exposure calc | EXP / TAKE_EXPOSE (software; TAKE_EXPOSE region 0x50570000..0x505a0000 has ~no MMIO), cam_expcal/cam_ev; flags EXP_APERT, EXP_EXPOSE, EXP_START, EXP_UPDATE, TAKE_EXPOSE_SYNC | D names | not run (H-AEINIT runs only the interpolation table init) |
 | Lens | LENS_MAIN/COMMAND/ASKDATA on CPU 0; lens record (L_ID, L_FT_VERSION, FuncFlag[], L_VERSION +0x488, MAG_CNG, L_PRIVATE_ID_DATA; cmd 0x50 page/item requests, analysis/lens-gates); the lens serial device 0x9b980000 (IRQ 14) and the IRQ-60 edge unit 0x9b883e40..0x9b883e6c in the pin block, both driven by the lens serial and sync layers, not LENS_COMMAND (2.5); flags LENS, LENS_APERTURE, LENS_FOCUS, FCS_IP_LENS, EXP_LENS sem | D | not run; no lens attached (lens record empty, ?) |
 | Mechanical shutter | `SHUTTER_MOTOR_ON/OFF/CLOSE_CHARGE_CONDITION_A`, `SHUTTER_MAGNET_*`, `INITIAL_SHUTTER_READY` (0x6020ddfd..0x6020e21a), debug tags `mec`, `sht`, `mot`; driver block 0x9b900000 (271 registers), IRQs 11-13 | D; the block, its driver and the `mec` shell in `docs/hle-gaps/7.md` section 7 | the words the lab's runs write, as storage (`src/dev/mec.mjs`, `docs/hle-gaps/4.1.md` 4.1.33); the driver not run |
-| Capture sequence | ISEQ_* (`iseq_*.c`), ISEQ_ASIC (flags ISEQ_ASIC_WAIT_PIXSHIFT, ISEQ_MAIN_WAIT), `cam_still_seq.c` (`0x5085fb13..`) | D | not run |
+| Capture sequence | ISEQ_* (`iseq_*.c`), ISEQ_ASIC (flags ISEQ_ASIC_WAIT_PIXSHIFT, ISEQ_MAIN_WAIT), `cam_still_seq.c` (`0x5085fb13..`) | D | the four tasks start and wait; a High Res Shot's first frame reaches ISEQ_PROC (hle-gaps/4.3.md 4.3.85) |
 | Record | REC_* CPU 0 + REC_*_CPU2 / STLNML on CPU 2; DCF/file (`dcffnode.c`), card (UHS-II strings, `SD Card Media 1st SLOT`), EV_MEDIA_MOUNT_REC | D | no card, no CPU 2 (S-CPU2 serves one GUI post only) |
 | Movie | TAKE_MOV, EXP_MOVIE (CPU 0); MVR_* on CPU 2; AV encode on CPU 1 (AVPI VEN BACD) | cores spec §4 | not modelled |
 | Display of the result | DISPLAY TH API for live view and rec view (rec_misc `0x5054c1ad` builds the 1:1 rec-view request) | vsc spec §10 | TH API runs natively in check_liveview, not in play |
@@ -1087,43 +1087,43 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    long press is the key held: the application decides it (the `long` action that posted the GUI's LONG_ON index is
    refused). The application's start needs A15: its live-view setup leaves CTRL3 at 0x41.
 
-58. **Pictures on the card played back (X, S-CARD, S-PLAYSEQ, S-PLAYCOMP, S-PLAYVIEW).** S-CARD keeps each picture
-   taken (END_SHOOTING_PICTURE) as an image of folder 100, numbered from 1, with S-SCENE's scene and exposure at the
-   capture; the media API's image count (`0x503feea4`, slot and type; getImageCount `0x503d2230` sums it over the types
-   1, 2, 3, 5, 9, 8, 14) answers their number for type 1, and the remaining shots go down. With a count, PLAY takes the
-   GUI to SS_PLAY_SINGLE/ID_ST_PREPARE (`0x0501`), whose FSM row (descriptor `0x6157bc1c`, handlers read through
-   `0x510bb960`) takes only EVT_GUI_END_PLAY_SINGLE_READY (`0x9a00`), EVT_GUI_PLAY_ERROR, EVT_GUI_END_GENIFA_DRAW and
+58. **Pictures on the card played back (X, S-CARD, S-PLAYSEQ, S-PLAYCOMP, S-PLAYVIEW).** S-CARD keeps each picture taken
+   (END_SHOOTING_PICTURE) as an image of folder 100, numbered from 1, with S-SCENE's scene and exposure at the capture;
+   the media API's image count (`0x503feea4`, slot and type; getImageCount `0x503d2230` sums it over the types 1, 2, 3,
+   5, 9, 8, 14) answers their number for type 1, and the remaining shots go down. With a count, PLAY takes the GUI to
+   SS_PLAY_SINGLE/ID_ST_PREPARE (`0x0501`), whose FSM row (descriptor `0x6157bc1c`, handlers read through `0x510bb960`)
+   takes only EVT_GUI_END_PLAY_SINGLE_READY (`0x9a00`), EVT_GUI_PLAY_ERROR, EVT_GUI_END_GENIFA_DRAW and
    EVT_START_SLOT_SWITCH. The GUI's callback handlers post `0x9a00` for CBC_PLAY_COMMON (23) / CBS_END (17)
-   (`0x5123bd97`) and EVT_GUI_END_PLAY_SINGLE_DISPLAY (`0x9a01`, what ID_ST_DRAWING waits for) for
-   CBC_PLAY_SINGLE_FRAME (27) / CBS_FINISH_DRAW (39) (`0x5123bdd2`). Those come from the play module: each HLS play
-   request is an RSB (OlyHfwOpePlyComAsyncRsb, execute `0x50ad26fb`) whose request block (+236) holds the request's id,
-   the notify function `0x50ad2bc2` and the RSB; the module calls the notify with (a0 data, a1 RSB, d0, d1 kind):
-   kind 1 is the synchronous answer (its result word to `*(RSB+244)`, the data copied to the waiting result's buffer
-   through `0x60360c64`), any other kind calls the RSB's callback (+228, this at +224) with d0 and d1. With kind 2,
-   d0 is the finished request's id: PlyCom's callback (`0x50aceb5f`) posts CBS_END for 0 (startPlayService; 301 is
-   erase), the single-frame one's (`0x50b7118d`) CBS_FINISH_DRAW for 8 (startSingleFrame) and 9 (moveCurrent). S-PLAYSEQ
-   finishes every asynchronous request that way after the step, and writes the module's synchronous answers while
-   the transaction runs (S-TRAACK): canMoveCurrent (PlyComSyncRsb id 344, set at `0x50ad4166`; the response block
-   `*0x60360c88`, +8 can move, +16 page change) and moveCurrent's move result (+4 of its data). The single move's
-   state `0x60362a7c` (set to 1 by moveCurrent through the hook `0x50ce4c65` registered at `0x50ce46f6`; while it is not 0 the next move is refused) is cleared
-   when the move completes, as the play single component's start_single_move_current does (`0x50c299f6`).
-   The GUI then asks the play component (Cmp_PlayComponentBase) for the image: OlyHfwOpePlyCom's wrappers
+   (`0x5123bd97`) and EVT_GUI_END_PLAY_SINGLE_DISPLAY (`0x9a01`, what ID_ST_DRAWING waits for) for CBC_PLAY_SINGLE_FRAME
+   (27) / CBS_FINISH_DRAW (39) (`0x5123bdd2`). Those come from the play module: each HLS play request is an RSB
+   (OlyHfwOpePlyComAsyncRsb, execute `0x50ad26fb`) whose request block (+236) holds the request's id, the notify
+   function `0x50ad2bc2` and the RSB; the module calls the notify with (a0 data, a1 RSB, d0, d1 kind): kind 1 is the
+   synchronous answer (its result word to `*(RSB+244)`, the data copied to the waiting result's buffer through
+   `0x60360c64`), any other kind calls the RSB's callback (+228, this at +224) with d0 and d1. With kind 2, d0 is the
+   finished request's id: PlyCom's callback (`0x50aceb5f`) posts CBS_END for 0 (startPlayService; 301 is erase), the
+   single-frame one's (`0x50b7118d`) CBS_FINISH_DRAW for 8 (startSingleFrame) and 9 (moveCurrent). S-PLAYSEQ finishes
+   every asynchronous request that way after the step, and writes the module's synchronous answers while the transaction
+   runs (S-TRAACK): canMoveCurrent (PlyComSyncRsb id 344, set at `0x50ad4166`; the response block `*0x60360c88`, +8 can
+   move, +16 page change) and moveCurrent's move result (+4 of its data). The single move's state `0x60362a7c` (set to 1
+   by moveCurrent through the hook `0x50ce4c65` registered at `0x50ce46f6`; while it is not 0 the next move is refused)
+   is cleared when the move completes, as the play single component's start_single_move_current does (`0x50c299f6`). The
+   GUI then asks the play component (Cmp_PlayComponentBase) for the image: OlyHfwOpePlyCom's wrappers
    (`0x50acf156`..`0x50acf356`) find it through the camera base's current mode (`0x50d7570b`), which only the HLS
    components create (without them the lookup reads a null pointer and the CPU traps at `0x8940`). S-PLAYCOMP answers
    them: getNumber (index, file number, folder: the screen's 100-0002), getStillInfo (the component's vt+240: the
-   struct's fields at the offsets OlyHfwOpePlyCom's dump at `0x50acd02d` prints, found by filling it with a pattern;
-   the exposure time, f-number and bias as rationals and the ISO show as 1/1045 F2.8 ISO200), the type, protect and
+   struct's fields at the offsets OlyHfwOpePlyCom's dump at `0x50acd02d` prints, found by filling it with a pattern; the
+   exposure time, f-number and bias as rationals and the ISO show as 1/1045 F2.8 ISO200), the type, protect and
    recording 0. The GUI shows ID_ST_DISP_SIMPLE (`0x0508`), INFO ID_ST_DISP_DETAIL (`0x050b`), left and right move with
-   the wrap-around (direction 3 left, 4 right; the hook `0x50ce4c7e` maps them to 2 and 1), and PLAY or S1
-   ends the play service (PlyComSyncRsb id 1) and returns to shooting. S-PLAYVIEW shows the image on the live-view
-   plane, rendered again from the scene the image kept (the camera decodes the file onto its image plane, I).
+   the wrap-around (direction 3 left, 4 right; the hook `0x50ce4c7e` maps them to 2 and 1), and PLAY or S1 ends the play
+   service (PlyComSyncRsb id 1) and returns to shooting. S-PLAYVIEW shows the image's file, decoded by the lab, on the
+   live-view plane (since 2026-12-24, `docs/hle-gaps/4.8.md` 4.8.53; before, the scene the image kept, rendered again).
    S-RELSEQ now runs only while the shooting service runs (startShootingService `0x50ae1124`, endShootingService
-   `0x50ad7e8a`): S1 in playback only takes the application back. After an image was shown, DISP_FRAME's next draw
-   waits for the frame plane's buffer swap (`0x5100d398`: the VSC write register `0x9bb80390 + 0x8000 * ch` against its
-   mirror `+0x2000`, `0x501e2062`) with OlyTaSS(1); on the lab task that sleep never woke, so S-DISPFRAME runs those
-   sleeps on the display clock and the VSC latches the address at a frame boundary. Not modelled: the file module's
-   picture database (getReserveWifiTransfer's lookups through `0x50874bc9` log 0x10009005, index 0 of 0 entries, for
-   each image shown), the image's date (no clock), the index, zoom and histogram views.
+   `0x50ad7e8a`): S1 in playback only takes the application back. After an image was shown, DISP_FRAME's next draw waits
+   for the frame plane's buffer swap (`0x5100d398`: the VSC write register `0x9bb80390 + 0x8000 * ch` against its mirror
+   `+0x2000`, `0x501e2062`) with OlyTaSS(1); on the lab task that sleep never woke, so S-DISPFRAME runs those sleeps on
+   the display clock and the VSC latches the address at a frame boundary. Not modelled: the file module's picture
+   database (getReserveWifiTransfer's lookups through `0x50874bc9` log 0x10009005, index 0 of 0 entries, for each image
+   shown), the image's date (no clock), the index, zoom and histogram views.
 
 59. **One GUI: the EVF's information and bottom bar (X, H-GUIBYAPP; items 47, 55 and 56 resolved).** The GUI
    creator (`0x5108bc37`) is called from CA_MAIN's code (`0x510609ce`, at the application's start), and the lab's
@@ -1149,29 +1149,29 @@ Next steps, in order: why startShootingService's TRA 990 went unanswered in the 
 receives module event codes through `0x50abc393`, and the TRA notifications reach the components) in place of
 S-RELSEQ's callbacks, now that the components that take them run; the module-ready bits (`0x62a3f148`) the modules
 would set; the REC mark (item 35) and the lens record's layout (item 37).
-60. **A real lens and the camera's own exposure plan (X, S-LENS, S-EXPOSE; item 37 superseded).** The lens driver's
-   init (`0x502ac2ce`) points `0xa32caa8c` at the static record `0xa3193780` and keeps three current copies
-   (`0x502ac60b`: 0 STATE `0xa32ca5f4` = record +4, 1 CHARACTER `0xa32caa38` = +1096, 2 the zoom entry `0xa32caa7c`
-   = +1164), committed by `0x502ac838` (STATE) and `0x502acb96`. The record dump (`0x50118662`, `0x50118ab7`,
-   `0x50118d20`) names the fields: STATE +0 L_STATUS_M, +4 L_ZMENC (the zoom step), +12 L_APACTnow; CHARACTER +0
-   L_REF_M, +4 L_ID[6], +10 L_NAME[32], +42 L_ZMENCdiv (the number of zoom entries), +48 L_FLwide, +50 L_FLtele, +64
-   L_VERSION; zoom entries of 16 bytes: L_FLenc, L_APmin, L_APmax, L_APACTmin, L_APACTmax, L_AFjdg, L_LDmaxmin.
-   Apertures are APEX x 256 (F = 2^(Av / 512), `0x5057379f`); focal lengths are mm, and the driver's derived values
-   (`0x50129a3e`, `0x50129980`, `0x501299a2`) store twice them, the 35 mm equivalents (`0xa32d4bb0` wide, `0xa32d4bb4`
-   tele, `0xa32d4bb8` now). The record accessor `0x502ac5ce` also needs the data-valid byte `0xa32d4b98`. S-LENS
-   fills a 12-40mm F2.8 PRO this way (values I: eight zoom steps 12..40 mm, F2.8 to F22); the derived apertures and
-   focal lengths come out as the driver computes them (24 / 80 mm equivalents). The exposure plan,
-   take_expose_calculate (`0x50597e82`), reads the scene's brightness from the AE result data objects `0xc12a`,
-   `0xc0ba`, `0xc0ca` (its work struct, `0x50598688`; `0x505613ea` picks one by the metering mode, `0xc0ba` in the
-   default ESP), which TAKE_EXPOSE's AE result writer `0x50596187` writes; the BV pair `0x62abd8a8/aa` is only carried
-   through. BV is APEX x 256 and the plan keeps Tv + Av - Sv = BV, Sv = log2(ISO / 3.125) x 256, so BV = (EV100 - 5)
-   x 256. The plan lands at `0x62a919dc` (+6 Tv, +10 Sv, +14 Av) and in the display properties: with no BV set (0)
-   it showed 1/60 F2.8 ISO 1600, shutter and aperture blinking (I: the ISO-auto ceiling's warning); for EV 12 it shows 1/250 F5.6 ISO 200. S-EXPOSE
-   sets the three objects through the setter `0x5004188b` and runs the plan natively once the application has started
-   and after each input on the shooting screen; S-SCENE's auto exposure is the plan. On the camera EXP calls
-   `0x50596187` back through TAKE_EXPOSE's callbacks (EXP_MOVIE for the through start's request, D; `docs/hle-gaps/4.2.md`
-   4.2.2). Open: what fixes
-   the ISO-auto range (base 200, ceiling 1600 in the lab); whether `0xc12a` and `0xc0ca` are the other metering modes'.
+60. **A real lens and the camera's own exposure plan (X, S-LENS, S-EXPOSE; item 37 superseded).** The lens driver's init
+   (`0x502ac2ce`) points `0xa32caa8c` at the static record `0xa3193780` and keeps three current copies (`0x502ac60b`: 0
+   STATE `0xa32ca5f4` = record +4, 1 CHARACTER `0xa32caa38` = +1096, 2 the zoom entry `0xa32caa7c` = +1164), committed
+   by `0x502ac838` (STATE) and `0x502acb96`. The record dump (`0x50118662`, `0x50118ab7`, `0x50118d20`) names the
+   fields: STATE +0 L_STATUS_M, +4 L_ZMENC (the zoom step), +12 L_APACTnow; CHARACTER +0 L_REF_M, +4 L_ID[6], +10
+   L_NAME[32], +42 L_ZMENCdiv (the number of zoom entries), +48 L_FLwide, +50 L_FLtele, +64 L_VERSION; zoom entries of
+   16 bytes: L_FLenc, L_APmin, L_APmax, L_APACTmin, L_APACTmax, L_AFjdg, L_LDmaxmin. Apertures are APEX x 256 (F = 2^(Av
+   / 512), `0x5057379f`); focal lengths are mm, and the driver's derived values (`0x50129a3e`, `0x50129980`,
+   `0x501299a2`) store twice them, the 35 mm equivalents (`0xa32d4bb0` wide, `0xa32d4bb4` tele, `0xa32d4bb8` now). The
+   record accessor `0x502ac5ce` also needs the data-valid byte `0xa32d4b98`. S-LENS fills a 12-40mm F2.8 PRO this way
+   (values I: eight zoom steps 12..40 mm, F2.8 to F22); the derived apertures and focal lengths come out as the driver
+   computes them (24 / 80 mm equivalents). The exposure plan, take_expose_calculate (`0x50597e82`), reads the scene's
+   brightness from the AE result data objects `0xc12a`, `0xc0ba`, `0xc0ca` (its work struct, `0x50598688`; `0x505613ea`
+   picks one by the metering mode, `0xc0ba` in the default ESP), which TAKE_EXPOSE's AE result writer `0x50596187`
+   writes; the BV pair `0x62abd8a8/aa` is only carried through. BV is APEX x 256 and the plan keeps Tv + Av - Sv = BV,
+   Sv = log2(ISO / 3.125) x 256, so BV = (EV100 - 5) x 256. The plan lands at `0x62a919dc` (+6 Tv, +10 Sv, +14 Av) and
+   in the display properties: with no BV set (0) it showed 1/60 F2.8 ISO 1600, shutter and aperture blinking (I: the
+   ISO-auto ceiling's warning); for EV 12 it shows 1/250 F5.6 ISO 200. S-EXPOSE gives the writer a record with the
+   scene's BV in each place (until 2026-12-24 it set the three objects itself; `docs/hle-gaps/4.3.md` 4.3.88) and runs
+   the plan natively once the application has started and after each input on the shooting screen; S-SCENE's auto
+   exposure is the plan. On the camera EXP calls `0x50596187` back through TAKE_EXPOSE's callbacks (EXP_MOVIE for the
+   through start's request, D; `docs/hle-gaps/4.2.md` 4.2.2). `0xc12a` is spot metering's and `0xc0ca` centre-weighted's
+   (X, 4.3.88). Open: what fixes the ISO-auto range (base 200, ceiling 1600 in the lab).
 61. **The shutter's sound (I, X, D, S-SHUTTERSND; 2026-11-02).** The stock firmware plays no sound at a release (I). The
    evidence is the third-party patch tool azqeurio/om-c-firmware (no licence; read, not run), whose OM-1 1.9 base images
    are byte-identical to the lab's: to get an "electronic shutter sound" it has to add both the sound and the call. It

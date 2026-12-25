@@ -947,7 +947,7 @@ if (take("the release route, rounds 2 and 4")) {
 // against the start's events, and --take stand-in's S-TAKERDY route); E146 and E147 each in a process of
 // its own under control camapp 3 with CPUs 2 and 3 native, at their lever's SW_2 (docs/hle-gaps/4.1.md 4.1.34), S2 on
 // TAKE_MAIN's still states as on E143 (4.1.35)
-if (take("the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play")) {
+if (take("the TAKE native route (S-TAKEAE, S-FCSREQ, S-TAKEPIC before TAKE_MAIN) in play")) {
   const { nativeSession, throughSession, recSession, recAtPSession, powerSession, nativeControl } = await import('../test/test_take_native.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_take_native.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const ns = await nativeSession(), nt = await throughSession(), nr = await recSession(), nq = await recAtPSession(), np = await powerSession(), nc = await nativeControl();
@@ -955,7 +955,7 @@ if (take("the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC befo
     const r = await p;
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  console.log(`the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play: ${ns.checks - ns.bad.length}/${ns.checks}; the through start ${nt.checks - nt.bad.length}/${nt.checks}; REC at Movie ${nr.checks - nr.bad.length}/${nr.checks}; REC at P ${nq.checks - nq.bad.length}/${nq.checks}; power off and on ${np.checks - np.bad.length}/${np.checks}; the controls ${nc.checks - nc.bad.length}/${nc.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  console.log(`the TAKE native route (S-TAKEAE, S-FCSREQ, S-TAKEPIC before TAKE_MAIN) in play: ${ns.checks - ns.bad.length}/${ns.checks}; the through start ${nt.checks - nt.bad.length}/${nt.checks}; REC at Movie ${nr.checks - nr.bad.length}/${nr.checks}; REC at P ${nq.checks - nq.bad.length}/${nq.checks}; power off and on ${np.checks - np.bad.length}/${np.checks}; the controls ${nc.checks - nc.bad.length}/${nc.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
   [...ns.bad, ...nt.bad, ...nr.bad, ...nq.bad, ...np.bad, ...nc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ns.bad.length + nt.bad.length + nr.bad.length + nq.bad.length + np.bad.length + nc.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }

@@ -62,7 +62,7 @@
  "the TAKE probe (S-TAKEREQ, S-TAKECAM, S-TAKEUSF) in play": 47.2,
  "the release route to TAKE_EXEC (H-TAKEMAIN, S-THRTAKEOVER) in play": 24.5,
  "the release route, rounds 2 and 4": 10.1,
- "the TAKE native route (S-TAKEAE, S-FCSREQ, S-FCSRESULT, S-TAKEPIC before TAKE_MAIN) in play": 417.4,
+ "the TAKE native route (S-TAKEAE, S-FCSREQ, S-TAKEPIC before TAKE_MAIN) in play": 417.4,
  "Silent Single": 59.3,
  "no body IS fault after a shot": 58.4,
  "TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP)": 177.4,

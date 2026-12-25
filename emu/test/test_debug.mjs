@@ -365,10 +365,9 @@ export function attachUnits() {
 }
 
 // ---- the trace rules and edge cases no firmware session reaches (firmware-free: a machine on a blank image) -------
-// ROADMAP "Debug API follow-ups" items 1-3. No session of the golden workload, the native lens, the HDMI plug or the
-// E144 bring-up makes a halfword device access (X, 2026-10-29: every sub-word CPU access there is the ISC lock bytes
-// and the HDMI EDID bytes), so the halfword gate is a JSON-lines session of its own on the lab stub's registers, which
-// take every width:
+// No session of the golden workload, the native lens, the HDMI plug or the E144 bring-up makes a halfword device access
+// (X, 2026-10-29: every sub-word CPU access there is the ISC lock bytes and the HDMI EDID bytes), so the halfword gate
+// is a JSON-lines session of its own on the lab stub's registers, which take every width:
 //   halfwordSession  movhu and movbu stores and loads on stub registers through the Protocol (the interpreter's inline
 //                    forms in a continue, the helper's in single steps) and debugger reads of 2 bytes: the qemu-format
 //                    lines with the stored halfword and byte (sub-word values of a register with high bits), the

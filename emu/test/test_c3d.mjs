@@ -143,10 +143,13 @@ export async function c3dSession() {
     const marked = () => { for (const b of BUFFERS) sim.write(b, new Uint8Array(4 * SIDE * SIDE + 4).fill(0x5A)); };
     const MARK = 0x5A5A5A5A, first = state();
     marked();
+    const said = () => s.camapp.log.map((x) => x.join(' ')).filter((x) => /C3D refuses/.test(x));
     const refused = [send(START, 5, BUFFERS), send(UPDATE, 5, [0, 0])];
-    ok(same(refused, [0, 0]) && same(state(), first) && first.status === 0 && first.pictures === 0 && c3d.tid > 0 && c3d.refused === 'ART_FILTER' && pl.stand_ins_in_use().includes('S-C3DREQ')
+    ok(same(refused, [0, 0]) && same(state(), first) && first.status === 0 && first.pictures === 0 && c3d.tid > 0 && same(c3d.refused, ['ART_FILTER']) && pl.stand_ins_in_use().includes('S-C3DREQ')
       && same(BUFFERS.map((b) => words(b)[0]), [0, 0]), `kind 5: ${refused}, ${JSON.stringify(state())}, before ${JSON.stringify(first)}, task ${c3d.tid}`);
     ok(same(used(), ['H-C3DSTART']), `after it: in use ${used()}`);
+    const cleared = Number(/^c3d C3D refuses ART_FILTER: .*\(S-C3DREQ\), cleared of (\d+) bytes the memory held$/.exec(said()[0])?.[1] ?? NaN);
+    ok(said().length === 1 && cleared >= 2 * (4 * SIDE * SIDE + 4), `the log's line of the refusal: ${said()}`);
     // its buffers are cleared, as the GUI shows them; control: the mutant c3d-uncleared leaves them
     marked();
     c3d.mutant = 'c3d-uncleared'; send(START, 5, BUFFERS); c3d.mutant = null;
@@ -155,6 +158,8 @@ export async function c3dSession() {
     const started = send(START, 1, BUFFERS), on = state();
     marked();
     ok(started === 0 && on.status === 2 && on.pictures === 0, `START of kind 1: ${started}, ${JSON.stringify(on)}`);
+    // the refusal before it stays in use, and the accepted kind is none
+    ok(same(c3d.refused, ['ART_FILTER']) && !c3d.undrawn.length && pl.stand_ins_in_use().includes('S-C3DREQ') && said().length === 1, `after it: refused ${c3d.refused}, not drawn ${c3d.undrawn}, ${said().length} lines in the log`);
     const turns = (n) => Array.from({ length: n }, (_, k) => [send(UPDATE, 1, [(4 + (k & 1)) << 16, 0]), state().drawn]);
     const three = turns(3), [A, B] = BUFFERS.map(h);
     ok(same(three, [[0, A], [0, B], [0, A]]) && state().pictures === 3, `three UPDATEs: ${JSON.stringify(three)}`);
@@ -182,7 +187,7 @@ export async function c3dSession() {
     const held = turns(2);
     ok(same(held, [[0, A], [0, A]]), `control, the turn held: ${JSON.stringify(held)}`);
     send(END, 1, [0, 0]);
-    ok(same(used(), LABELS) && pl.stand_ins_in_use().includes('S-C3DREQ') === c3d.undrawn.length > 0, `at the end: in use ${used()}, not drawn ${c3d.undrawn}`);
+    ok(same(used(), LABELS) && pl.stand_ins_in_use().includes('S-C3DREQ') && same(c3d.refused, ['ART_FILTER']) && said().length === 1, `at the end: in use ${used()}, not drawn ${c3d.undrawn}, refused ${c3d.refused}`);
   } catch (e) { t.bad.push(`${MODEL}: ${e.stack.slice(0, 900)}`); }
   finally { try { pl.close_session(); } catch { /* the session stopped */ } }
   return { checks: t.checks, bad: t.bad };

@@ -47,7 +47,9 @@ export class C3dTask {
     this.last = null;                // the last picture: {kind, param (its parameter's address), buffer}
     this.drawn = 0;                  // S-C3DDRAW: the pictures drawn
     this.undrawn = [];               // S-C3DREQ: the kinds with a picture not drawn, by name, each once
-    this.refused = null;             // S-C3DREQ: the kind of a START whose buffers were cleared and that began nothing
+    this.refused = [];               // S-C3DREQ: the kinds of the STARTs whose buffers were cleared and that began
+                                     // nothing, by name, each once
+    this.asked = null;               // the last such START, until C3D_EXE is started for it or C3D gets its next message
     this.sprites = null;
     this.draws = 0;                  // (S-C3D's count: never here)
   }
@@ -67,6 +69,11 @@ export class C3dTask {
     if (rc !== 0) throw new FirmwareError(`H-C3DSTART: act_tsk(${tid}) = ${rc}`);
     this.note(`H-C3DSTART: C3D (task ${tid}, ${h8(entry)}) started at its first request`);
   }
+  // a message to C3D after a cleared START that C3D_EXE was not started for: the gate refused that one
+  settle() {
+    if (this.asked?.first) this.note(`C3D refuses ${this.asked.name}: nothing is drawn, its plane stays empty (S-C3DREQ), cleared of ${this.asked.held} bytes the memory held`);
+    this.asked = null;
+  }
   // C3D's own sends, by the running task and a queue of CPU 1's
   own(q) { return this.tid !== 0 && (q & 0x7000) === 0x1000 && this.lab.lt.current() === this.lab.nk.tcb(this.tid); }
   // a synchronous send (r at the entry of OlyMsgSndSync): one to C3D goes on natively, C3D's END to C3D_EXE is done at
@@ -75,9 +82,14 @@ export class C3dTask {
     const q = r.d0 & 0xFFFF;
     if (q === this.queue) {
       if (!this.tid) this.start(r);
+      this.settle();
       if (r.d1 >>> 0 === START && this.kind === null && this.mutant !== 'c3d-uncleared') {
-        const sim = this.lab.sim, request = sim.u32(r.a0 >>> 0) >>> 0, kind = sim.read(request, 1)[0];
-        if (clearStart(sim, sim.u32(request + 4) >>> 0) !== null) this.refused = C3D_KINDS[kind] ?? `kind ${kind}`;
+        const sim = this.lab.sim, request = sim.u32(r.a0 >>> 0) >>> 0, kind = sim.read(request, 1)[0], held = clearStart(sim, sim.u32(request + 4) >>> 0);
+        if (held !== null) {
+          const name = C3D_KINDS[kind] ?? `kind ${kind}`, first = !this.refused.includes(name);
+          this.asked = { name, held, first, sent: false };
+          if (first) this.refused.push(name);
+        }
       }
       this.lab.passthrough(r);
       return true;
@@ -92,6 +104,9 @@ export class C3dTask {
   // its way), C3D's own to C3D_EXE is done here. True where it was taken
   post(h, r) {
     const q = r.d0 & 0xFFFF, sim = this.lab.sim;
+    if (q === this.queue) {
+      if (this.asked && !this.asked.sent) this.asked.sent = true; else this.settle();     // (the synchronous send's own message)
+    }
     if (q === this.queue && !this.tid) { this.start(r); return false; }
     if (!this.own(q)) return false;
     const at = sim.u32(r.a0 >>> 0) >>> 0, cmd = sim.u32(at + 8) >>> 0, param = sim.u32(at + 12) >>> 0;
@@ -99,7 +114,9 @@ export class C3dTask {
       // {kind + 1, 0, 0, width and height u16, device kind, status}: the module's own words from the width on (D)
       const kind = sim.u32(param) - 1, wh = sim.u32(param + 12);
       if (param + 12 !== this.words.width) throw new FirmwareError(`S-C3DEXE: START's record ${h8(param)} is not the module's`);
-      this.kind = kind; this.size = [wh & 0xFFFF, wh >>> 16]; this.turn = 0; this.refused = null;
+      this.kind = kind; this.size = [wh & 0xFFFF, wh >>> 16]; this.turn = 0;
+      if (this.asked?.first) this.refused.pop();             // (that START was not refused)
+      this.asked = null;
       h.finish(r, { d0: 0 });
       return true;
     }

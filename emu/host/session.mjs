@@ -736,11 +736,13 @@ export async function openSession(o = {}) {
   }
   say(nv.line.replace(/^play: /, ''));
   // the card: a file (written back in place), else one in memory for the whole run; --card-put on a copy first
+  // (a session that ends in the middle of a write leaves the file as it was: said, and in the summary's card_notes)
+  const cardNotes = [], cardNote = (text) => { cardNotes.push(text); say(text); };
   const cardOf = (file, files = []) => {
     if (!file) return memoryCard();
-    const fc = fileCard(path.resolve(file));
+    const fc = fileCard(path.resolve(file), { note: cardNote });
     if (!files.length) return fc;
-    try { cardPut(fc.open(), files); } catch (e) {
+    try { cardPut(fileCard(path.resolve(file)).open(), files); } catch (e) {
       if (BUG(e)) throw e;
       throw new SessionRefused(`--card-put refused: ${file}: ${e.message}`);
     }
@@ -871,6 +873,7 @@ export async function openSession(o = {}) {
   const closePlayer = () => {
     if (!pl) return;
     note();
+    pl.unwound = ended !== null;
     try { pl.close_session(); } finally { pl.write_log(); }
   };
   // stepInputs' list as the Player's inputs: each {type: 'wait', ms} as WAIT tokens toward the wait's end (stepInputs),
@@ -989,7 +992,7 @@ export async function openSession(o = {}) {
         const positions = pl?.phase === 'off' ? pl.off_positions : null;    // after power:off; else a battery pull, a fresh start
         drain(rec);                                // the old session's last hits, before its Player goes
         closePlayer();
-        if (st.card) { cardFile = path.resolve(local(st.card)); card = fileCard(cardFile); rec.card = cardFile; }
+        if (st.card) { cardFile = path.resolve(local(st.card)); card = cardOf(cardFile); rec.card = cardFile; }
         open(positions);
         rec.session = sessionNo;
         if (pl.phase === 'error') fail(rec, labMessage());
@@ -1268,7 +1271,7 @@ export async function openSession(o = {}) {
     let cardRows = null;
     if (STORAGE) { try { cardRows = listing(); } catch (e) { if (BUG(e)) throw e; cardRows = { error: e.message }; } }
     return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, frame_errors: { ...frameRefused, stale_shots: [...frameRefused.stale_shots] }, ...(o.maskReport ? { masked_longest: maskLongest } : {}), patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
-      card: cardRows, card_file: cardFile, nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
+      card: cardRows, card_file: cardFile, ...(cardNotes.length ? { card_notes: [...cardNotes] } : {}), nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
       ...(cpuFaultsArg !== 'strict' ? { cpu_faults: cpuFaultsDoc() } : {}),
       ...(Object.keys(playTotals).length ? { play_unanswered: { ...playTotals } } : {}),
       traces: armedLog.length ? { armed: armedLog, now: describe(), counts: Object.fromEntries(hitTotals), hits_dropped: hitsDropped, stops: stopCount } : null, ended_at_stop: ended,
@@ -1333,6 +1336,7 @@ export async function openSession(o = {}) {
         failed ??= { step: null, token: '--nvram', message: lost };
         Object.assign(s, { ok: false, errors: [...errors], failed });
       }
+      if (cardNotes.length) s.card_notes = [...cardNotes];      // (what the end itself said)
       return s;
     },
   };

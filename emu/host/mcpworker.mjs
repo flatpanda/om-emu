@@ -234,7 +234,7 @@ function stop() {
   const sum = sess?.close() ?? null;
   sess = null;
   if (tmp) { fs.rmSync(tmp, { recursive: true, force: true }); tmp = null; }
-  return { stopped: true, ...(sum ? { ok: sum.ok, errors: sum.errors, steps: sum.steps, nvram: sum.nvram, card: sum.card_file } : {}) };
+  return { stopped: true, ...(sum ? { ok: sum.ok, errors: sum.errors, steps: sum.steps, nvram: sum.nvram, card: sum.card_file, ...(sum.card_notes ? { card_notes: sum.card_notes } : {}) } : {}) };
 }
 
 const COMMANDS = { start, keys, setting, mem, port, debug, stop, status: () => ({ ...status(), ...(sess ? { stand_ins: sess.summary().stand_ins } : {}) }), screenshot };

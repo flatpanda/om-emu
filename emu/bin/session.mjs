@@ -30,7 +30,8 @@
 // --mask-report adds the longest stretches the firmware ran with interrupts masked to each record (masked) and the
 // longest of the run to the summary (masked_longest) and to a line of its own; it never fails a step.
 // --nvram is off by default (a blank camera at each start), unlike play's: a scripted verification starts from a known
-// camera unless told otherwise. --card FILE is written back in place at each session's end, as play's OM_EMU_CARD.
+// camera unless told otherwise. --card FILE is written back in place at each session's end, as play's OM_EMU_CARD;
+// a session that ends in the middle of a write to it (at a debug stop, by an error) leaves it as it was and says so.
 // --no-card starts with the first slot empty (the card, --card's or a blank one, out of it until card:in); card:out
 // and card:in (card:out:2, card:in:2 the second slot's, empty at the start: card:in:2:size=GIB puts a new blank card of
 // that capacity in) take the card out and put it back while the camera runs, and

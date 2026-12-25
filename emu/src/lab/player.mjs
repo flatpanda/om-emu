@@ -491,6 +491,7 @@ export class Player {
     this.card_out_record = false;    // the first slot empty at the first session's start: session.json's card_out
     this.cards_start = { card: null, card2: null };   // the slots' cards then, {sectors, blank}: session.json's card, card2
     this.card_kept_record = null;    // the kept card at the first session's start, unless blank: session.json's card_kept
+    this.unwound = false;            // a scripted session ended at a debug stop: nothing of it runs on (card_settle)
     this.opened = false;             // a session was opened (the first one's start is the log's)
     this.patch_tasks = new Set();
     this.rec_ran = new Set();        // the recorder's stand-ins that ran in the closed sessions (rec.mjs): the card keeps their pictures
@@ -605,11 +606,14 @@ export class Player {
     this.scene_published_step = 0;
   }
   // A session that ends (a stop, a restart, a lens change) while its card is being written runs on until the card is at
-  // rest, CARD_SETTLE_NS of lab time at most, so that the kept card (src/lab/cardkeep.mjs) has the last picture. Not
-  // after an error, and not in a session without a kept card, whose lab time and log stay as they were
+  // rest, CARD_SETTLE_NS of lab time at most, so that the kept card (src/lab/cardkeep.mjs), or a card in a file in
+  // either slot (host/card.mjs fileCard), has the last picture. Not after an error, not where a debug stop's end left
+  // the machine inside a call (unwound, host/session.mjs), and not in a session whose cards are in memory, whose lab
+  // time and log stay as they were
   card_settle() {
     const s = this.session, st = s.storage;
-    if (!this.env.card?.kept || !st?.card.dirty || this.phase === 'error') return;
+    const writes = [[this.env.card, st?.card], [this.env.card2, st?.second?.card]].some(([host, card]) => host?.unsettled && card?.dirty);
+    if (!writes || this.phase === 'error' || this.unwound) return;
     try {
       const end = s.lab.lab_time() + CARD_SETTLE_NS;
       while (!st.settled() && s.lab.lab_time() < end) s.idle_slice(s.lab.lab_time() + SLICE_NS);

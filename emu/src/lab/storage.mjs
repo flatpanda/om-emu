@@ -805,14 +805,18 @@ export class Storage {
         && (!rec?.started || (rec.waiting() && (!rec.image || rec.waiting(rec.image.task.id)) && rec.sound_tids.every((t) => rec.waiting(t)))));
     } catch (e) { if (!(e instanceof LabError)) throw e; return false; }
   }
-  // the host keeps the card when the session ends, if the firmware wrote to it, and the first slot's state (out); the
-  // players' kept card (src/lab/cardkeep.mjs) only at rest
+  // the host keeps the card when the session ends, if the firmware wrote to it, and the first slot's state (out); a
+  // host that keeps it in a file or a store (its unsettled(): src/lab/cardkeep.mjs, host/card.mjs fileCard) only at
+  // rest, either slot's: a FAT cut in the middle of a write would take the place of the user's card
+  _keep(host, card) {
+    if (host.unsettled && card.dirty && !this.settled()) host.unsettled();
+    else if (card.take_dirty()) host.save(card);
+  }
   close() {
-    if (this.host?.kept && this.card.dirty && !this.settled()) this.host.unsettled();
-    else if (this.host && this.card.take_dirty()) this.host.save(this.card);
+    if (this.host) this._keep(this.host, this.card);
     if (this.host) this.host.out = !this.card.present;
     const c2 = this.second?.card ?? null;
-    if (c2 && this.second.host && c2.take_dirty()) this.second.host.save(c2);
+    if (c2 && this.second.host) this._keep(this.second.host, c2);
   }
   take_log() { return this.log.splice(0); }
   // the slot at run time (a card input's record, src/lab/play.mjs)

@@ -36,9 +36,10 @@ const queue = new PortQueue(port, flags, decode);
 // thread, written when the loop ends (argv: the server's own command line, from the main thread)
 const trace = tracedPlay(argv) ? installChildTrace({ argv, install: false }) : null;
 const cardSize = process.env.OM_EMU_CARD_SIZE ? { sectors: cardSectors(process.env.OM_EMU_CARD_SIZE) } : {};
+const note = (text) => post({ type: 'say', text: `play: ${text}` });
 // a save of the settings that fails is said, and the session runs on (host/nvram.mjs)
-const nvram = nvramFile ? fileNvram(nvramFile, { note: (text) => post({ type: 'say', text: `play: ${text}` }) }) : null;
-const kept = cardFile ? openKeptCard(cardFile, { ...cardSize, note: (text) => post({ type: 'say', text: `play: ${text}` }) }) : null;
+const nvram = nvramFile ? fileNvram(nvramFile, { note }) : null;
+const kept = cardFile ? openKeptCard(cardFile, { ...cardSize, note }) : null;
 // --patch or --main: the main thread's patches (host/playcli.mjs, verified there), applied to this thread's stock
 // blocks; the overlay's summary goes into the status and session.json (env.patch, src/lab/player.mjs), the bytes it
 // changed to the lab's patch rules (env.patchRanges, src/lab/patchaudit.mjs)
@@ -71,7 +72,7 @@ const env = {
   // models, src/fw/models.mjs card_fs.second_slot; never the first slot's file: host/card.mjs secondCard);
   // OM_EMU_CARD2_SIZE=GiB: its capacity when new, and without OM_EMU_CARD2 a blank card in memory for the player's
   // life. Without either the second slot is empty until a card input puts a card in (src/lab/play.mjs card_input)
-  ...secondCard(process.env.OM_EMU_CARD2, process.env.OM_EMU_CARD2_SIZE, cardFile),
+  ...secondCard(process.env.OM_EMU_CARD2, process.env.OM_EMU_CARD2_SIZE, cardFile, note),
   // OM_EMU_SCPU=native: the sub-CPU's own firmware in S-SCPUDEV's place, on E143, E146 and E147 (menu.mjs scpu_native)
   ...scpuEnv(),
   cardView: CARD_VIEW,               // the Card panel's reads of the card's files (web/cardfiles.mjs, refs/fat.mjs)

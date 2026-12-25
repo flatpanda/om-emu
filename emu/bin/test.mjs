@@ -3062,7 +3062,7 @@ if (take("non-volatile state, later bodies (S-NVRAM)")) {
 // server; the browser player in OPFS across a reload without notice (Chrome and the .BIN, else named as not run)
 if (take("the kept card")) {
   const { cardkeepUnits } = await import('../test/test_cardkeep.mjs');
-  const run = spawnPool(process.execPath, [new URL('../test/test_cardkeep.mjs', import.meta.url).pathname, '--host', '--browser'], { env: { ...process.env } });
+  const run = spawnPool(process.execPath, [new URL('../test/test_cardkeep.mjs', import.meta.url).pathname, '--session', '--host', '--browser'], { env: { ...process.env } });
   const u = await cardkeepUnits(), r = await run;
   const lines = (r.stdout + r.stderr).trim().split('\n').filter((l) => !isNotRun(l) && ((l.startsWith('   ') && !l.startsWith('   note:')) || r.status !== 0));
   console.log(`the kept card: units ${u.checks - u.bad.length}/${u.checks}; the players ${r.status !== 0 ? 'FAILED' : r.stdout.split('\n').some(isNotRun) ? 'ok (in Chrome NOT RUN)' : 'ok'}`);

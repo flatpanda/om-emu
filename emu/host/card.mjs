@@ -16,22 +16,30 @@ import { SdCard, cardSectors, memoryCard } from '../src/lab/sdcard.mjs';
 
 // sectors: the capacity a new card gets (null: the default card's); a saved card of another capacity is refused, so
 // a size option never silently stands for a different card
-export function fileCard(file, { sectors = null } = {}) {
+// The card object lives as long as this holder: the next session of a run goes on with the card in the slot, as a
+// player's does (src/lab/cardkeep.mjs). It is saved at a session's end, at rest only: one that ends in the middle of a
+// write leaves the file as it was, and note says so
+export function fileCard(file, { sectors = null, note = () => {} } = {}) {
+  let card = null;
   return {
     file,
     open() {
-      let card = null;
+      if (card) return card;
       try { card = readCardFile(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      if (!card) return new SdCard(sectors === null ? {} : { sectors });
-      if (sectors !== null && card.sectors !== sectors) {
-        throw new Error(`fileCard: ${file} holds a card of ${card.sectors} sectors, the size asked for is ${sectors} (another file, or no size, for that card)`);
+      if (card && sectors !== null && card.sectors !== sectors) {
+        const has = card.sectors;
+        card = null;
+        throw new Error(`fileCard: ${file} holds a card of ${has} sectors, the size asked for is ${sectors} (another file, or no size, for that card)`);
       }
-      return card;
+      return (card ??= new SdCard(sectors === null ? {} : { sectors }));
     },
-    save(card) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeCardFile(file, card);
+    save(c) {
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        writeCardFile(file, c);
+      } catch (e) { c.dirty = true; throw e; }      // (not saved: the next session's end tries again)
     },
+    unsettled() { note(`the session ended while the card was being written: ${file} keeps the card as it was before that`); },
   };
 }
 
@@ -147,12 +155,12 @@ export async function formatCard({ sectors = null } = {}) {
 
 // The second slot's card for a node-hosted lab (env.card2, src/lab/storage.mjs S-SDCARD): {card2} from a file (kept
 // between sessions as the first slot's is) and / or a new card's size in GiB, or {} for an empty second slot. The
-// file is never the first slot's (first): each slot takes a card of its own
-export function secondCard(file, size, first) {
+// file is never the first slot's (first): each slot takes a card of its own; note(text): a line for the user
+export function secondCard(file, size, first, note = () => {}) {
   if (!file && !size) return {};
   const sectors = size ? { sectors: cardSectors(size) } : {};
   if (!file) return { card2: memoryCard(sectors) };
   const place = (f) => { const t = linkTarget(path.resolve(f)); try { return path.join(fs.realpathSync(path.dirname(t)), path.basename(t)); } catch { return t; } };
   if (first && place(file) === place(first)) throw new Error(`secondCard: ${file} is the first slot's card file (OM_EMU_CARD): the second slot takes a card of its own`);
-  return { card2: fileCard(file, sectors) };
+  return { card2: fileCard(file, { ...sectors, note }) };
 }

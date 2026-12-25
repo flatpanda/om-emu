@@ -24,13 +24,16 @@
 //                  it kept
 //   strictRules    (the stock blocks unpacked) the rules on each body: PALETTES palettes, PAGE_ITEM's page and lists,
 //                  the in-place `.data` pieces of IN_PLACE, the image's end of IMAGE_ENDS with nothing but 0xFF from
-//                  the head's library copy on
-//   strictSession  (the stock blocks; each model in a child bin/session.mjs, four at once) STOCK_SESSIONS on E143,
-//                  E146, E147, E142 and E139 and MORE_SESSIONS (movie mode and a recording; a walk over the menu's
-//                  pages) on E143, E146, E147 and E139, and the first of them on the 14 other bodies, with --strict on:
-//                  no new site, and accesses allowed (the allowlist is what keeps them quiet; none on the E118 family,
-//                  which needs none); on E144, E118 and E134 a patched store into the image reported, and on E134 a
-//                  patched store in the palette setter and a call of the stock setter past its palettes; a patch the
+//                  the head's library copy on; the data-cache model's size against the loops of the kernel's flush, and
+//                  MOVIE's token against the body's dial table
+//   strictSession  (the stock blocks; each model in a child bin/session.mjs, four at once) stockRuns: STOCK_SESSIONS on
+//                  E143, E146, E147, E142 and E139, the first of them on the 14 other bodies, and MORE_SESSIONS (movie
+//                  mode and a recording; a walk over the menu's pages) on all 19, under --strict cache but for the
+//                  E143 family's first three scripts (--strict on, which leaves CPUs 1 and 2 native): no new site, and
+//                  accesses allowed (the allowlist is what keeps them quiet; none on the E118 family, which needs
+//                  none); on E144, E118 and E134 a patched store into the image reported, on E118 also a cached store
+//                  read back through the uncached view (cache-uncached-stale), and on E134 a patched store in the
+//                  palette setter and a call of the stock setter past its palettes; a patch the
 //                  test writes on E142 (routines in section 1's 0xFF tail called by the call op): issue #48's read of
 //                  the init word 0x6025aa98 (init-read, copied to 0x61fc27d8), a byte store into section 3's range
 //                  (image-store) and a misaligned word load (misaligned, the call faulting), each on patched bytes;
@@ -61,11 +64,13 @@ export const STOCK_SESSIONS = [
 // E139: the display switch to the EVF stops the session with or without strict (H-RESEND: the EVF's DISPLAY send
 // differs from the one it expects, X 2026-11-23), so its scripts leave the EVF's tokens out too
 const NO_EVF = new Set(['E142', 'E139']);
-// E132 starts at its date and time setting, which has no Cancel: UP and OK five times set the clock (as
-// test/test_playinfo.mjs START_KEYS); left there, the script never leaves the page and draws no palette (X)
-const START_KEYS = { E132: Array(5).fill('up ok').join(' ') };
-// Two more scripts (2026-11-23): movie mode by the body's own control (E143 and E146 the mode dial's position 7, E139
-// its position 2, where setting 44 MODE_MOVIE reads 1, X; E147 the still / movie switch at 1), REC twice (a recording
+// The TGs start at their date and time setting (test/test_storage.mjs START_PROMPT): E132's has no Cancel, so UP and OK
+// five times set the clock; E145's and E129's MENU leaves it; S1 then clears the clock warning. Left there, a script
+// never leaves the page and draws no palette (X, E132)
+const START_KEYS = { E132: `${Array(5).fill('up ok').join(' ')} wait:1500 s1`, E145: 'menu wait:1500 s1', E129: 'menu wait:1500 s1' };
+// Two more scripts (2026-11-23): movie mode by the body's own control (the mode dial's position whose code the build
+// names MOVIE, which strictRules reads from each image: 7 on E143 and E146, 2 on E139, where setting 44 MODE_MOVIE
+// reads 1, X; E147, whose dial has none, the still / movie switch at 1), REC twice (a recording
 // of 3 s: the application starts RECORDING_MOVIE, X by S-RELSEQ's status), INFO, the menu's movie tab, playback; and
 // a walk over the menu's pages, three pages right then OK on the item there and MENU back, twelve times, which
 // crosses every tab (X, the frames). MOVIE: the movie control's token per model
@@ -75,15 +80,21 @@ export const MORE_SESSIONS = [
   'wait:1500 MOVIE wait:1500 rec wait:3000 rec wait:1500 info wait:600 menu wait:1500 right right right right wait:500 menu wait:1000 play wait:1500 play wait:1000',
   ['wait:1500 menu wait:1500', ...Array(12).fill('right wait:300 right wait:300 right wait:300 ok wait:600 menu wait:600'), 'menu wait:1500'].join(' '),
 ];
-// the models and the scripts each runs: all four, but E142 the first two (its movie control is not read)
 export const SESSION_MODELS = ['E143', 'E146', 'E147', 'E142', 'E139'];
 export function scriptsOf(model) {
-  const all = model === 'E142' ? STOCK_SESSIONS : [...STOCK_SESSIONS, ...MORE_SESSIONS.map((x) => x.replace('MOVIE', MOVIE[model]))];
+  const all = [...STOCK_SESSIONS, ...MORE_SESSIONS.map((x) => x.replace('MOVIE', MOVIE[model]))];
   return all.map((x) => (START_KEYS[model] ? x.replace('wait:1500', `wait:1500 ${START_KEYS[model]} wait:1500`) : x).split(' ').filter((t) => !(NO_EVF.has(model) && t === 'eye')));
 }
 
-// The other bodies, each on the first stock script
+// The other bodies: not the second stock script, whose dials, eye sensor and Delete not all of them have
 export const RULE_MODELS = ['E144', 'E148', 'E134', 'E137', 'E140', 'E125', 'E145', 'E133', 'E130', 'E129', 'E132', 'E118', 'E122', 'E120'];
+// The stock runs, [{model, i (the script), strict, tokens}]: the bodies of SESSION_MODELS the four scripts, the others
+// three. --strict cache reports all that --strict on does, so it takes the place of on where that loses nothing: in
+// every run of the bodies whose CPU 2 is stood in anyway, and on the E143 family, whose CPUs 1 and 2 it stands in too,
+// in the walk over the menu alone
+const CPU2_NATIVE = new Set(['E143', 'E146', 'E147']);
+export const stockRuns = () => [...SESSION_MODELS, ...RULE_MODELS].flatMap((model) => scriptsOf(model).map((tokens, i) => ({ model, i, tokens, strict: CPU2_NATIVE.has(model) && i !== 3 ? 'on' : 'cache' })))
+  .filter(({ model, i }) => i !== 1 || SESSION_MODELS.includes(model));
 
 // What the rules read per body (X): palettes named by the setter's table; the in-place .data; the image's end
 const PALETTES = { E143: 130, E146: 130, E147: 130, E144: 61, E148: 136, E139: 60, E134: 59, E137: 59, E142: 59, E140: 59, E125: 59, E145: 59, E133: 59, E130: 59, E129: 59, E132: 59 };
@@ -407,7 +418,10 @@ export async function strictUnits() {
   const KINDS = new Set([...STRICT_CLASSES, ...STRICT_CACHE_CLASSES]);
   const shape = Object.entries(STRICT_ALLOW).flatMap(([model, list]) => list.filter((e) => !KINDS.has(e.kind) || (!e.at && !e.addr) || (e.at && !(e.at[0] < e.at[1])) || (e.addr && !(e.addr[0] < e.addr[1])) || !(e.why?.length > 8)).map((e) => `${model} ${JSON.stringify(e)}`));
   ok(shape.length === 0, `the allowlist's entries: ${shape.join('; ')}`);
-  ok(SESSION_MODELS.every((m) => scriptsOf(m).length === (m === 'E142' ? 2 : 4) && scriptsOf(m).every((t) => !t.includes('MOVIE') && !(NO_EVF.has(m) && t.includes('eye'))))
+  const plan = stockRuns();
+  ok([...SESSION_MODELS, ...RULE_MODELS].every((m) => [0, 2, 3].every((i) => plan.some((r) => r.model === m && r.i === i)) && plan.some((r) => r.model === m && r.i === 3 && r.strict === 'cache')) && plan.length === 62,
+    `the stock runs: every body the first script, movie mode and the menu walk, the walk under --strict cache (${plan.length} runs)`);
+  ok([...SESSION_MODELS, ...RULE_MODELS].every((m) => scriptsOf(m).length === 4 && scriptsOf(m).every((t) => !t.includes('MOVIE') && !(NO_EVF.has(m) && t.includes('eye'))))
     && scriptsOf('E147')[2].includes('switch:still_movie=1') && scriptsOf('E139')[2].includes('switch:mode_dial=2'), 'the stock scripts per model');
   return { checks, bad };
 }
@@ -509,15 +523,15 @@ export async function strictSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODELS, block, patchOf } = await patcher();
   // the stock sessions: no new site, some accesses allowed (OM_STRICT_JOBS at once, default 4)
-  const runs = [...SESSION_MODELS.flatMap((model) => scriptsOf(model).map((tokens, i) => ({ model, i, tokens }))), ...RULE_MODELS.map((model) => ({ model, i: 0, tokens: scriptsOf(model)[0] }))];
+  const runs = stockRuns();
   const queue = [...runs], jobs = Math.max(1, Number(process.env.OM_STRICT_JOBS) || 4);
-  await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', 'on', ...(r.model === 'E143' ? ['--camapp', '1'] : [])], r.tokens); } }));
+  await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', r.strict, ...(r.model === 'E143' ? ['--camapp', '1'] : [])], r.tokens); } }));
   for (const model of [...SESSION_MODELS, ...RULE_MODELS]) {
     let allowedN = 0;
-    for (const { i, s } of runs.filter((r) => r.model === model)) {
+    for (const { i, strict, s } of runs.filter((r) => r.model === model)) {
       const st = s.sum?.strict;
       allowedN += st?.allowed?.reduce((x, e) => x + e.n, 0) ?? 0;
-      ok(s.rc === 0 && st && st.findings.length === 0, `${model} stock session ${i + 1} with --strict on: rc ${s.rc}, ${st ? `${st.findings.length} new site(s) ${JSON.stringify(st.findings.slice(0, 4))}` : 'no strict in the summary'} ${s.rc ? s.err.slice(-300) : ''}`);
+      ok(s.rc === 0 && st && st.findings.length === 0 && (strict === 'on' || st.cache?.device_reads > 0), `${model} stock session ${i + 1} with --strict ${strict}: rc ${s.rc}, ${st ? `${st.findings.length} new site(s) ${JSON.stringify(st.findings.slice(0, 4))}` : 'no strict in the summary'} ${s.rc ? s.err.slice(-300) : ''}`);
     }
     ok(allowedN > 0 === model in PALETTES, `${model}: the stock sessions' accesses at allowed sites: ${allowedN} (the allowlist keeps them quiet)`);
   }
@@ -533,23 +547,25 @@ export async function strictSession() {
     const e142 = path.join(tmp, 'e142.json');
     patchOf('E142', e142, [[R, LD(0x6025aa98), 'init word'], [R + 0x10, LD(0x61fc27d8), 'live copy'], [R + 0x20, SB(0x605b7400), 'section 3'], [R + 0x30, SB(0x6203c8ba), 'bss'], [R + 0x40, LD(0x601e356e), 'misaligned']]);
     // E144, E118 and E134: a patched routine in 0xFF bytes of the image storing into the image, with E118's control, a
-    // store into the .bss in its file's padding; on E134 (its code is not compressed in the file, as E144's is) also the
-    // palette setter patched to store through its table pointer (`mov d0,(a1)` in place of its store, at the same
-    // address), and in a run of its own the stock setter called with entry 0x4000, past every palette
+    // store into the .bss in its file's padding, and, under --strict cache as its stock runs, a cached store there read
+    // back through the uncached view (cache-uncached-stale); on E134 (its code is not compressed in the file, as
+    // E144's is) also the palette setter patched to store through its table pointer (`mov d0,(a1)` in place of its
+    // store, at the same address), and in a run of its own the stock setter called with entry 0x4000, past every palette
     const INTO = 0x60a00000, BSS = 0x61210000, SETTER = 0x50d17f60;
     for (const [model, at0] of [['E144', 0x6002fa00], ['E118', 0x60028100], ['E134', 0x60028100]]) {
       const main = block(model), base = MODELS[model].image_base, file = path.join(tmp, `${model}.json`), setter = SETTER + 15 - 0x50000000 + base;
-      const routines = [[at0, SB(INTO)], ...(model === 'E118' ? [[at0 + 0x10, SB(BSS)]] : []), ...(model === 'E134' ? [[setter, [0x61, 0xcb]]] : [])];
+      const routines = [[at0, SB(INTO)], ...(model === 'E118' ? [[at0 + 0x10, SB(BSS)], [at0 + 0x20, [0x2c, 0x5a, 0x5a, ...SB(BSS + 0x40).slice(0, 6), ...LD(BSS + 0x40 + 0x40000000)]]] : []), ...(model === 'E134' ? [[setter, [0x61, 0xcb]]] : [])];
       const old = (a, n) => main.subarray(a - base, a - base + n);
       ok(routines.every(([a, b]) => a === setter ? h8(old(a, 2)[0] << 8 | old(a, 2)[1]) === '0x0000f3c5' : old(a, b.length).every((x) => x === 0xff)), `${model}: the control's bytes in the stock block are padding, or the setter's store`);
       fs.writeFileSync(file, JSON.stringify(routines.map(([a, b], k) => ({ block: 0, offset: a - base, old: Buffer.from(old(a, b.length)).toString('base64'), new: Buffer.from(b).toString('base64'), label: `r${k}` }))));
-      const calls = [`call:${h8(at0)}:frame=0/0`, ...(model === 'E118' ? [`call:${h8(at0 + 0x10)}:frame=0/0`] : []), ...(model === 'E134' ? [`call:${h8(SETTER)}:d0=1,d1=0,a0=0`] : [])];
-      const s = session(model, ['--strict', 'on', '--patch', file], ['wait:500', ...calls]), f = s.sum?.strict?.findings ?? [];
+      const calls = [`call:${h8(at0)}:frame=0/0`, ...(model === 'E118' ? [0x10, 0x20].map((o) => `call:${h8(at0 + o)}:frame=0/0`) : []), ...(model === 'E134' ? [`call:${h8(SETTER)}:d0=1,d1=0,a0=0`] : [])];
+      const s = session(model, ['--strict', model === 'E118' ? 'cache' : 'on', '--patch', file], ['wait:500', ...calls]), f = s.sum?.strict?.findings ?? [];
       const one = f.find((x) => x.site === h8(at0));
       ok(s.rc === 0 && one?.class === 'image-store' && one.addr === h8(INTO) && one.patched === true, `${model}: a patched store into the image reported: rc ${s.rc} ${JSON.stringify(f).slice(0, 600)} ${s.rc ? s.err.slice(-300) : ''}`);
       const set = f.find((x) => x.disasm === h8(SETTER + 15));
       if (model === 'E134') ok(set?.patched === true && f.length === 2, `E134: a patched store in the palette setter reported: ${JSON.stringify(set)} of ${f.length}`);
-      else ok(f.length === 1, `${model}: nothing else reported${model === 'E118' ? `, its store into the .bss at ${h8(BSS)} in the file's padding among it` : ''} (${f.length} findings)`);
+      else if (model === 'E118') ok(f.length === 2 && f[1].class === 'cache-uncached-stale' && f[1].site === h8(at0 + 0x29) && f[1].addr === h8(BSS + 0x40 + 0x40000000) && f[1].patched === true, `E118: a cached store read back through the uncached view reported: ${JSON.stringify(f[1])}`);
+      if (model !== 'E134') ok(f.length === (model === 'E118' ? 2 : 1), `${model}: nothing else reported${model === 'E118' ? `, its store into the .bss at ${h8(BSS)} in the file's padding among it` : ''} (${f.length} findings)`);
     }
     {
       const s = session('E134', ['--strict', 'on'], ['wait:500', `call:${h8(SETTER)}:d0=1,d1=0x4000,a0=0`]), f = s.sum?.strict?.findings ?? [];

@@ -33,8 +33,8 @@
 // past section 6's end through debug.mjs on E143 and E147, and S-SECLOADED with its negative control on E143), the
 // boot's stage bits S-BOOTSTAGE sets and the boot job they follow on E143, E146 and E147 (test_bootstage.mjs), staged
 // section availability for patched code, --sec-ready's static pass and run-time watch (test_secready.mjs), the
-// strict mode (test_strict.mjs: the machine's strict ranges and the log on a synthetic block, stock sessions on E143,
-// E147 and E142 with no new site, and patched routines of each class with their controls on E142 and E143), the hidden
+// strict mode (test_strict.mjs: the machine's strict ranges and the log on a synthetic block, stock sessions on the
+// 19 bodies with no new site, and patched routines of each class with their controls on E142 and E143), the hidden
 // service screens with MENU held at power-on on E143 and the MS count (H-MECCOUNT) on E143, E146 and E147
 // (test_hidemode.mjs), the Setup tab's adjust and Bluetooth rows in an E143 play session (test_menuadjust.mjs), page 6's
 // clock and Firmware Version rows in E143 play sessions (test_menupage6.mjs), the HDMI

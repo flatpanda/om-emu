@@ -3138,6 +3138,16 @@ if (take("RAW without REC_IMAGE (E144, E130, E118)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
   }
 }
+// The RAW codec's driver before the OM-1 (test_cic_old.mjs; docs/model-survey.md finding 189): its form, registers and
+// IRQ in each of the 16 images, and its own start, handler and end run on the unit
+if (take("the RAW codec of the older boards (16 bodies)")) {
+  for (const model of ['E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E145', 'E130', 'E133', 'E129', 'E132', 'E122', 'E118', 'E120']) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_cic_old.mjs', import.meta.url).pathname, '--form', '--run'], { env: { ...process.env, OM_EMU_MODEL: model } });
+    const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));
+    console.log(sums.length ? sums.join('; ') : `the RAW codec of the older boards (${model}): FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // The Exif size and IFD1's thumbnail where S-RECIMAGE stands in for REC_IMAGE (test_exif_old.mjs; docs/model-survey.md
 // finding 178): rec_ImgPro_Jpeg_Result's fields and the thumbnail's place read on the body, two pictures read back
 // from the card; the mutant writes the fields where the firmware does not read them
@@ -4106,6 +4116,7 @@ if (take("test-pure's firmware-free halves")) {
   const { disptaskUnits } = await import('../test/test_disptask.mjs');
   const { cores1Units } = await import('../test/test_cpu1.mjs');
   const { cicUnits } = await import('../test/test_raw.mjs');
+  const { cicOldUnits } = await import('../test/test_cic_old.mjs');
   const { dspengUnits } = await import('../test/test_dspeng.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
@@ -4123,6 +4134,7 @@ if (take("test-pure's firmware-free halves")) {
     ['interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits()],
     ['interrupt routes against E143\'s bytes (src/fw/irqroute.mjs)', irqRouteFirmware()],
     ['the RAW codec\'s register file (S-CIC)', cicUnits()],
+    ['the RAW codec\'s register file on the older boards (S-CIC)', cicOldUnits()],
     ['the image engine\'s register file (S-DSPENG)', dspengUnits()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);

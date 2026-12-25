@@ -26,7 +26,7 @@
 // the OSD engine's picture runs across a row end (test_osdwrap.mjs osdWrapUnits, A-BMPWRAP),
 // the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO) and the older boards' layout of it
 // (imgproOldUnits),
-// the RAW codec's register file (test_raw.mjs cicUnits, S-CIC),
+// the RAW codec's register file (test_raw.mjs cicUnits, S-CIC; the older boards', test_cic_old.mjs cicOldUnits),
 // the image engine's register file (test_dspeng.mjs dspengUnits, S-DSPENG), the face detector's engines' refusals
 // (test_face.mjs faceUnits),
 // unit 11's register file (test_imgpro11.mjs imgpro11Units, S-IMGPRO11),
@@ -149,6 +149,7 @@ import { encoderUnits } from '../test/test_encoder.mjs';
 import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits, imgproOldUnits } from '../test/test_imgpro.mjs';
 import { cicUnits } from '../test/test_raw.mjs';
+import { cicOldUnits } from '../test/test_cic_old.mjs';
 import { dspengUnits } from '../test/test_dspeng.mjs';
 import { faceUnits } from '../test/test_face.mjs';
 import { imgpro11Units, stillUnits } from '../test/test_imgpro11.mjs';
@@ -356,6 +357,7 @@ report('the OSD engine\'s picture runs across a row end: drawn as one stream, co
 report('the imgpro unit\'s register file: the fills, their bytes and ends, refusals (S-IMGPRO)', imgproUnits());
 report('the older boards\' imgpro unit: the fills and the linear copy by E144\'s words, refusals (S-IMGPRO)', imgproOldUnits());
 report('the RAW codec\'s register file: a run\'s end at the output limit, refusals (S-CIC)', cicUnits());
+report('the RAW codec\'s register file on the older boards: E142\'s start, handler and end, refusals (S-CIC)', cicOldUnits());
 report('the image engine\'s register file: an allowed run\'s end, an abort, refusals (S-DSPENG)', dspengUnits());
 report('the face detector\'s engines: refused by name', faceUnits());
 report('unit 11\'s register file: the start pair, the end and its IRQ, refusals (S-IMGPRO11)', imgpro11Units());

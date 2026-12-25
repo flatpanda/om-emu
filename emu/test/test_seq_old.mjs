@@ -58,6 +58,22 @@ export async function seqOldUnits() {
   ok(J(lim.shots) === '[10,110,210]' && lim.posts[0][0] === 900, `the frame limiter at 3, S2 held on: ${lim.shots}, the end at ${lim.posts[0]?.[0]} ms`);
   const long = run({ ms: 100, left: Infinity }, 450, 450, 10, { frame_open: () => 0.25 });
   ok(J(long.shots) === '[250,500]' && long.posts[0][0] === 500, `an exposure of 250 ms: the next frame at its end, the last one whole: ${long.shots}, ${J(long.posts[0])}`);
+  // a touch release: no key is down, the finger holds both stages till its lift (camapp.mjs touch_release)
+  const tap = (opts) => {
+    const c = stub({ touch_held: true });
+    c.s.opts = opts;
+    c.s.pressed.clear();
+    c.series_start({ ms: 100, left: Infinity });
+    for (let ms = 10; ms <= 600; ms += 10) {
+      c.t.now = ms * 1e6;
+      if (ms === 350) { c.touch_held = false; if (c.series?.up === null) c.series.up = c.t.now; }
+      c.series_run();
+    }
+    return c;
+  };
+  const touch = tap({}), alone = tap({ mutant: 'no-touch-hold' });
+  ok(J(touch.shots) === '[10,110,210,310]' && J(touch.posts) === J([[350, 'START_THROUGH_IMAGE_PROCESS', 'END_EXPOSE', END, false]]) && touch.series === null && alone.shots.length === 1,
+    `the finger on the panel holds a series: pictures at ${touch.shots} ms, ${J(touch.posts)}; the mutant no-touch-hold ${alone.shots.length}`);
   const held = stub();
   held.series_start({ ms: 100, left: Infinity });
   ok(!held.standby() && !held.end_rest(), 'a series is a release under way (standby, end_rest)');

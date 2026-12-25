@@ -4404,7 +4404,7 @@ export class CamApp {
   // ended, START_THROUGH_IMAGE_PROCESS and END_EXPOSE; END_SHOOTING_PICTURE and the rec view when S1 is up as well
   series_start({ ms, left }) {
     const now = this.s.lab.lab_time();
-    this.series = { ms, left, due: now, end: null, up: this.s.pressed.has('s2') ? null : now, shut: false };
+    this.series = { ms, left, due: now, end: null, up: this.s.pressed.has('s2') || this.finger_down() ? null : now, shut: false };
     this.series_frame();
   }
   // a frame's exposure starts at its due time: the next one is due an interval later, or at its end
@@ -4414,8 +4414,9 @@ export class CamApp {
     q.due = Math.max(q.due + q.ms * 1e6, q.end);
     q.left -= 1;
   }
+  // (a touch release's finger holds S1 and S2 as the keys do: finger_down)
   series_run() {
-    const s = this.s, lab = s.lab;
+    const s = this.s, lab = s.lab, s1 = () => s.pressed.has('s1') || this.finger_down();
     for (let q = this.series ?? null; q !== null; q = this.series) {
       if (q.end !== null) {                                                        // the frame exposed ends, its picture
         if (q.end > lab.lab_time()) return;
@@ -4428,14 +4429,14 @@ export class CamApp {
         this.expose_release();
         this.series_frame();
       } else if (!q.shut) {                                                        // S2 up, or held on after the last one
-        if (q.up === null || (this.defers_to_end() && s.pressed.has('s1'))) return;
+        if (q.up === null || (this.defers_to_end() && s1())) return;
         q.shut = true;
         this.delivered += 1;
-        this.post_all(s.pressed.has('s1') ? [['START_THROUGH_IMAGE_PROCESS', 0], ['END_EXPOSE', 0]]
+        this.post_all(s1() ? [['START_THROUGH_IMAGE_PROCESS', 0], ['END_EXPOSE', 0]]
           : [['START_THROUGH_IMAGE_PROCESS', 0], ['END_EXPOSE', 0], ['END_SHOOTING_PICTURE', 0]], false);
-        if (!s.pressed.has('s1')) this.series_end();
+        if (!s1()) this.series_end();
       } else {
-        if (s.pressed.has('s1')) return;
+        if (s1()) return;
         this.delivered += 1;
         this.post_all([['END_SHOOTING_PICTURE', 0]], false);
         this.series_end();

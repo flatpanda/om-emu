@@ -12,6 +12,11 @@
 //                    too: the same states, and the same footer pixels (the picture's date, time and number, which the
 //                    GUI draws from the answers) after every key. Control: with request 26 ended by kind 2 as before
 //                    (the mutant index-kind2) the GUI stays in ID_ST_INDEX_PREPARE and PLAY does not leave it
+//   leftoverSession  (firmware) on the bodies whose application asks the play module for the still information
+//                    (ASKS_MODULE), 16 pictures: INFO four times and the index view and back give the same screens
+//                    again (with the answers of the requests between, getHistogram's and getIndexInfo's, left in the
+//                    response block they do not: shooting data of its own, a share mark), and OK opens the wizard
+//                    after them. Control: the mutant still-leftover
 //   node emu/test/test_playold.mjs [--units]    (OM_EMU_MODEL=E144 etc.; exit 1 on a failure)
 import { fileURLToPath } from 'node:url';
 import { IndexPage, CalendarPage, readGrid, indexInfo, RECORDS_AT, NO_PICTURE } from '../src/lab/playindex.mjs';
@@ -86,7 +91,7 @@ export function playIndexUnits() {
 
 // The bodies whose next key past the index view opens My Clips (startShortMovieView, 483: SS_SHORT_MOVIE), which S-PLAYSEQ
 // does not answer (test_playsweep.mjs names it), and not the calendar (X)
-const CLIPS = new Set(['E118', 'E122', 'E130']);
+const CLIPS = new Set(['E118', 'E120', 'E122', 'E130']);
 // the range of the luma in a cell, 8 pixels inside its edges (a raw composite's words hold Y in their low byte)
 const lumaRange = ([w, , raw], { x, y, w: cw, h: ch }) => {
   let lo = 255, hi = 0;
@@ -154,10 +159,42 @@ export async function playOldControl() {
   return { checks: 3, bad: steps.length === 4 ? bad : [`${MODEL}, the control: ${steps.length} steps`] };
 }
 
+// the bodies whose PlyCom::getStillInfo asks the play module and no component (S-PLAYSEQ's sync 3, X)
+const ASKS_MODULE = new Set(['E118', 'E120', 'E122']);
+export async function leftoverSession() {
+  process.env.OM_EMU_CARD = 'off';
+  const { openSession } = await import('../host/session.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const bad = [];
+  let checks = 0;
+  if (!ASKS_MODULE.has(MODEL)) return { checks, bad };
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const [into, back] = indexKeys(MODEL);
+  for (const mutant of [undefined, 'still-leftover']) {
+    const name = mutant ? `${MODEL}, the mutant ${mutant}` : MODEL, seen = [];
+    const s = await openSession({ model: MODEL, nvram: 'off', camapp: '1', goOn: true, tokens: [], say() {}, onRecord() {} });
+    const step = async (token) => { const r = await s.step(token); if (!r.ok) throw new Error(`${token}: ${r.error}`); return r; };
+    try {
+      for (const t of ['wait:2500', 's1', 'scene:on']) await step(t);
+      if (mutant) s.player.session.opts.mutant = mutant;
+      for (let k = 0; k < 16; k++) for (const t of ['s1:down', 's2', 's1:up', 'wait:1200']) await step(t);
+      for (const k of ['play', 'info', 'info', 'info', 'info', 'info', 'info', into, back, 'ok']) {
+        const r = await step(k);
+        seen.push([r.gui.trim().split('/').pop(), r.frame]);
+        await step('wait:300');
+      }
+      const [play, detail, , again, detail2, , third, , after, wizard] = seen, all = seen.map(([g, f]) => `${g} ${f.slice(0, 8)}`).join(', ');
+      const same = [play[1] === again[1] && again[1] === third[1], detail[1] === detail2[1] && detail[1] !== play[1], after[1] === play[1], wizard[0] === 'ID_ST_WIZARD_MENU_ENTRY'];
+      ok(JSON.stringify(same) === JSON.stringify(mutant ? [false, false, false, false] : [true, true, true, true]), `${name}: the picture's screen, its details, the picture after the index view, the wizard: ${same} (${all})`);
+    } catch (e) { ok(false, `${name}: ${e.message.slice(0, 400)}`); } finally { await s.close(); }
+  }
+  return { checks, bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const u = playIndexUnits(), units = process.argv.includes('--units');
-  const r = units ? { checks: 0, bad: [] } : await playOldSession(), c = units ? { checks: 0, bad: [] } : await playOldControl();
-  const n = u.checks + r.checks + c.checks, bad = [...u.bad, ...r.bad, ...c.bad];
+  const r = units ? { checks: 0, bad: [] } : await playOldSession(), c = units ? { checks: 0, bad: [] } : await playOldControl(), l = units ? { checks: 0, bad: [] } : await leftoverSession();
+  const n = u.checks + r.checks + c.checks + l.checks, bad = [...u.bad, ...r.bad, ...c.bad, ...l.bad];
   console.log(`the index view without the native play module: ${n - bad.length}/${n}`);
   bad.forEach((x) => console.log('  ', x));
   process.exit(bad.length ? 1 : 0);

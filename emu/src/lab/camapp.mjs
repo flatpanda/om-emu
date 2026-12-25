@@ -1039,8 +1039,12 @@ const PLAY_COMPONENT = {
 // and the bias at 72 (I: EXIF's); the focal length (in tenths of a mm, X) and the ISO where the build's converter
 // reads them (fact play.still, src/fw/facts.mjs stillFields: E143's u32 +148 and u32 +100, the E118 family's u32
 // +136 and u16 +90). The component's struct (S-PLAYCOMP) and the play module's answer (S-PLAYSEQ) go to the same
-// converter (D), so both are written alike (still_record).
-const STILL = { date: 8, size: 16, exp_time: 48, f_number: 56, exp_bias: 72 };
+// converter (D), so both are written alike (still_record). In the play module's response block, which all synchronous
+// answers share, the struct is cleared first: the fields not made here are read too (D: the converter's highest is +1008
+// on E122, +988 on E118 and E120; the wizard's +152 and the share mark's +972 among them), and held the bytes of the
+// answer before (X: after getIndexInfo OK opened no wizard and a picture had a share mark, after getHistogram the detail
+// view had shooting data of its own).
+const STILL = { date: 8, size: 16, exp_time: 48, f_number: 56, exp_bias: 72 }, STILL_BYTES = 1012;
 // S-PLAYSEQ's synchronous getStillInfo and getHistogram (PlyCom's request ids, from its name table: 0
 // startPlayService, 1 endPlayService, 2 getImageType, 3 getStillInfo, ..., 5 getNumber; E143's getStillInfo sends 3
 // with its mode word at 3, its getHistogram 7, the E118 family's always, D: docs/model-survey.md finding 57).
@@ -3468,6 +3472,7 @@ export class CamApp {
     } else if (p.sync === SYNC_STILL_INFO) {
       const res = lab.sim.u32(SYNC_RESPONSE) >>> 0, img = this.shown();
       if (!res) throw new FirmwareError('S-PLAYSEQ: getStillInfo before the response block exists');
+      if (this.s.opts.mutant !== 'still-leftover') lab.sim.write(res, new Uint8Array(STILL_BYTES));
       this.still_record(res, img, 'play');
     } else if (p.sync === SYNC_HISTOGRAM) {
       this.play_histogram(p.rsb);

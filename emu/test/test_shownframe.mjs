@@ -5,6 +5,9 @@
 //        session's next boundary is the time RUN_TO_FRAME stops at. The control reads the SYNC2 bank's line time for
 //        the EVF, as channel() did until 2026-12-24: 11.1 ms late
 //   E143 and E118 (one bank): the same, and a value in the EVF bank's word is not read
+// and what the session reads from a composite's ASSUMED word (display.mjs restsOnA15): bit 0 is A15 on E143, counted
+// and shown; on E118 it is IMG1 at an assumed level (57: IMG1 and the three OSD planes, X, its live view) and on
+// neither E118 nor E144 is a frame counted, listed or shown as resting on A15
 // The model is fixed when src/ is imported, so the cases run in a child per board.
 //   node emu/test/test_shownframe.mjs          (a child: OM_EMU_MODEL=E144 node emu/test/test_shownframe.mjs --child)
 import { spawnSync } from 'node:child_process';
@@ -64,6 +67,17 @@ async function child() {
   ok(boundary('tft') === null, `a channel that does not run has a boundary: ${boundary('tft')}`);
   shown('tft', V.R.SYNC2, 495, 33703);
   if (GEN2) { shown('evf', V.R.SYNC8, 825, 20221); shown('tft', V.R.SYNC2, 495, 33703); }
+  const a15 = (assumed) => {
+    const s = Object.assign(Object.create(PlaySession.prototype), { device: 'tft', opts: {}, a15_mode: 'auto', a15_frames: 0, a15_last: null, to_boundary() {}, output_off: () => false, scene_frame() {},
+      a15_apply: () => ({ verdict: 'closed', pairs: 1 }), lab: { assumptions_in_use: new Set(), compose: () => ({ header: { width: 1, height: 1, assumed }, planes: {}, errors: [], status: 'NONE', words: [0] }) } });
+    s.frame('boundary');
+    const st = s.a15_status();
+    return JSON.stringify([s.a15_frames, [...s.lab.assumptions_in_use], st.assumed, st.text !== null]);
+  };
+  const none = JSON.stringify([0, [], false, false]), counted = JSON.stringify([1, ['A15'], true, true]);
+  for (const [word, want] of [[57, BOARD.vsc.kind === 1 ? counted : none], [1, BOARD.vsc.kind === 1 ? counted : none], [56, none], [undefined, none]]) {
+    ok(a15(word) === want, `a composite's ASSUMED word ${word}: A15 ${a15(word)}, not ${want}`);
+  }
   return { checks, bad, model: MODEL };
 }
 

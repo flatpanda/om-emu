@@ -359,7 +359,7 @@ report('kind-3 VSC COMPOSE on E122\'s and E118\'s boards (planes, palette groups
 report('kind-2 IMG planes on E137\'s board (format 3 decode and blend, alpha off, the refusals: format 0, scaled, level, window, unwritten)', vsc2ImgUnits());
 report('the kind-2 and kind-3 highlight unit on E144\'s and E122\'s boards (A-HILIGHT-3: off, on by hand, the blink, the refusals)', hilight2Units());
 report('the kind-2 and kind-3 OSD level on E144\'s and E122\'s boards (A-EVFLEVEL-2: by hand, full, the refusals)', evfLevel2Units());
-report('the shown frame\'s boundary on E144\'s, E143\'s and E118\'s boards: the running bank\'s line time (test_shownframe.mjs)', shownFrameUnits());
+report('the shown frame\'s boundary on E144\'s, E143\'s and E118\'s boards: the running bank\'s line time, and A15 read from the composite on kind 1 alone (test_shownframe.mjs)', shownFrameUnits());
 report('accelerometer sample (S-ACCSAMPLE)', accUnits());
 report('SD card and FAT / exFAT readers (S-SDCARD, refs/fat.mjs, refs/exfat.mjs)', storageUnits());
 report('the host\'s card writer on FAT32 and exFAT, read back by refs/ (src/lab/cardfs.mjs)', cardfsUnits());

@@ -193,7 +193,7 @@ if (take("infrastructure and VSC tables")) {
   [...inf.bad, ...hd.bad, ...bl.bad, ...vc.bad, ...v3.bad, ...v2i.bad, ...c3.bad, ...vh.bad, ...el.bad].forEach((x) => console.log('  ', x));
   bad += inf.bad.length + hd.bad.length + bl.bad.length + vc.bad.length + v3.bad.length + v2i.bad.length + c3.bad.length + vh.bad.length + el.bad.length;
 }
-// the shown frame's boundary as the player reads it from the VSC, without firmware (test_shownframe.mjs)
+// the shown frame's boundary and A15 as the player reads them from the VSC, without firmware (test_shownframe.mjs)
 if (take("the shown frame")) {
   const { shownFrameUnits } = await import('../test/test_shownframe.mjs');
   const u = shownFrameUnits();

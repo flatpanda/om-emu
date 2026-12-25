@@ -3656,7 +3656,7 @@ export class PlaySession extends N.NavSession {
       a15 = this.a15_apply(dev);
       comp = this.lab.compose(dev, true, raw);
     }
-    const assumed = !!((comp.header.assumed ?? 0) & 1);
+    const assumed = D.restsOnA15(comp.header);
     this.a15_last = { ...a15, assumed, status: comp.status };
     this.last_planes = { device: dev, planes: comp.planes };
     return this.composed(comp, raw);
@@ -3673,7 +3673,7 @@ export class PlaySession extends N.NavSession {
   }
   // A composite as frame() gives it, or raises; one that rests on A15 counted
   composed(comp, raw) {
-    if ((comp.header.assumed ?? 0) & 1) { this.a15_frames += 1; this.lab.assumptions_in_use.add('A15'); }
+    if (D.restsOnA15(comp.header)) { this.a15_frames += 1; this.lab.assumptions_in_use.add('A15'); }
     const bad = comp.errors.filter((e) => e.name !== 'PAL_UNWRITTEN').map(D.format_vsc_error);
     if (comp.status !== 'NONE' || bad.length) throw new PlayError(`composite ${comp.status}: ${show(bad.slice(0, 3))}`);
     const h = comp.header;

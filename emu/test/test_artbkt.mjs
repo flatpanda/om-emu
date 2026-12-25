@@ -4,14 +4,16 @@
 //   artUnits        (firmware-free) the form of REC's count of the modes and the list read by it
 //   bracketSession  three modes on: no file before the request, four files after it, whose headers differ (each its own
 //                   mode's, as REC_IMAGE's update writes the record for it); the shot free again
+//   silentSession   the bracket in silent Sequential (drive 32): a request of Mode 4106 and the four files for each frame
 //   controlSession  the bracket off with the same modes on: one file, Mode 4097
 // The settings are written, not chosen in the camera's menu
-//   node emu/test/test_artbkt.mjs [units|bracket|control]       (OM_EMU_MODEL=E146 or E147)
+//   node emu/test/test_artbkt.mjs [units|bracket|silent|control]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { ART_MODE, artList, artModes } from '../src/lab/artbkt.mjs';
 import { settingNames } from '../host/setnames.mjs';
 import { openVolume } from '../refs/volume.mjs';
+import { DRIVE, setGroup } from './test_seqframes.mjs';
 
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };       // (test_take_native.mjs's)
 const ONOFF = 'MODE_BRACKET_PICT_ONOFF', ON = ['MODE_BRACKET_PICT_VIVID', 'MODE_BRACKET_PICT_MONOCHROME', 'MODE_BRACKET_PICT_TOY_PHOTO'];
@@ -33,7 +35,7 @@ export function artUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
-async function open(on) {
+async function open(on, drive = null, hold = 1000) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -64,10 +66,11 @@ async function open(on) {
     }
   } finally { S.SET_HOOKS = budget; }
   idle(300);
+  if (drive !== null) { setGroup(s, DRIVE, drive); ca.pump(); idle(500); }
   for (let k = 0; k < 2; k++) { key('menu', 'down'); key('menu', 'up'); idle(500); }
   pl.run_input({ type: 'scene', change: { liveview: true } });
   idle(400);
-  key('s1', 'down'); idle(700); key('s2', 'down'); idle(1000); key('s2', 'up'); key('s1', 'up'); idle(3500);
+  key('s1', 'down'); idle(700); key('s2', 'down'); idle(hold); key('s2', 'up'); key('s1', 'up'); idle(3500);
   const card = s.storage.card, v = openVolume((lba, n) => card.read(lba, n));
   const files = v.list(v.find('DCIM/100OMSYS')).filter((e) => !e.dir).map((e) => v.data(e));
   return { pl, s, lab, ca, asked, files };
@@ -93,6 +96,18 @@ export async function bracketSession() {
   return { checks: t.checks, bad: t.bad };
 }
 
+export async function silentSession() {
+  const t = tester(), { ok } = t, tag = `${ON.length} modes on in silent Sequential`, each = LIST.length + 1;
+  let x = null;
+  try {
+    x = await open(true, 32, 150);
+    ok(x.lab.get(DRIVE) === 32 && x.asked.length > 1 && x.asked.every((a, k) => a.mode === ART_MODE && a.modes.length === each && a.files === k * each), `${tag}: a request of Mode ${ART_MODE} a frame, its files after it: ${JSON.stringify(x.asked)}`);
+    ok(x.files.length === x.asked.length * each && new Set(x.ca.images.map((im) => im.release)).size === x.asked.length, `${tag}: ${each} files a frame, of its own release: ${x.files.length}, ${x.ca.images.map((im) => im.release).join(' ')}`);
+  } catch (e) { t.bad.push(`${tag}: ${e.message.slice(0, 600)}`); t.checks++; }
+  x?.pl.close_session();
+  return { checks: t.checks, bad: t.bad };
+}
+
 export async function controlSession() {
   const t = tester(), { ok } = t, tag = 'the bracket off';
   let x = null;
@@ -106,8 +121,8 @@ export async function controlSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const parts = { units: artUnits, bracket: bracketSession, control: controlSession }, which = process.argv[2] ?? 'all';
-  if (which !== 'all' && !parts[which]) { console.error(`test_artbkt.mjs: ${which}: not units, bracket or control`); process.exit(2); }
+  const parts = { units: artUnits, bracket: bracketSession, silent: silentSession, control: controlSession }, which = process.argv[2] ?? 'all';
+  if (which !== 'all' && !parts[which]) { console.error(`test_artbkt.mjs: ${which}: not units, bracket, silent or control`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();

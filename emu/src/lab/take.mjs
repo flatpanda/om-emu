@@ -563,6 +563,7 @@ let TAKE_MAIN_QUEUES = { 0x5A: 'TAKE_EXEC', 0x63: 'TAKE_POST', 0xA8: 'TAKE_IMDFU
 // H-TAKEPROXY: TAKE_PROXY's queues, and its event to the application for one picture of a burst, the shot's id its
 // parameter (0x503aa057, 0x503aa14a)
 const PROXY_SHOT_EVENT = 0x0408003B;
+const PROXY_TAKES = new Set([11, 12]);   // its take requests to TAKE_MAIN, one a frame (the first, each further)
 let TAKE_PROXY_QUEUES = { 0xC5: 'TAKE_PROXY_EXEC', 0xC6: 'TAKE_PROXY_POST' };
 // S-UHSCAP (docs/hle-gaps/4.3.md 4.3.72; E143, D unless tagged). StlUhs (TAKE_MAIN's state 15, entry 0x503acb17) hands
 // the driver one request 7 for the whole burst (packet type 1, its +28 the frame rate, 120 for SH1, X): a slot per
@@ -808,6 +809,8 @@ export class TakeProbe {
     if (this.native_route && FCS_REQ.queues[q] && this.s.opts.mutant !== 'no-fcsreq') return this.fcs_req(h, r, task, q, w, via, from);   // S-FCSREQ
     // S-UHSCAP: TAKE_PROXY's event for a burst's picture, posted after the lab's picture
     if (this.still && task === 'TAKE_PROXY' && q === TAKE_EVENT.queue && w[1] === PROXY_SHOT_EVENT) return this.proxy_shot(h, r, q, w, via, from);
+    // (silent Sequential's and Pro Capture's frames: TAKE_PROXY's own requests to TAKE_MAIN, natively, their shots noted)
+    if (this.still && task === 'TAKE_PROXY' && q === TAKE_EXEC && PROXY_TAKES.has(w[2])) this.camapp.takepic_frame_note(lab.sim.u32(w[3]) & 0xFFFF);
     // S-TAKEPIC at StlTake (the header's StlTake paragraph): TAKE_MAIN's reply to the take-picture request it took
     // (the request's reply queue and token), taken off; after the step the lab's picture, then this reply
     // (a burst's: command 18's request without High Res Shot: its pictures are recorded at TAKE_PROXY's events, so the

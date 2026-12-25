@@ -1520,7 +1520,7 @@ export class CamApp {
     this.takepic_on = (this.takerdy_on || this.take_native) && !!session.opts.camapp_take_reply;
     this.thr_takeover_set = false;   // S-THRTAKEOVER on S-TAKEPIC's route (install)
     this.takepic_held = null;
-    this.takepic_silent = [];        // silent Sequential's captured releases whose TAKE_PROXY event is still to come
+    this.takepic_frames = [];        // TAKE_PROXY's own take requests of the open series, {shot, release} (takepic_frame_note)
     this.takepic_series = [];        // command 12's shots, {q, w, id, ..., captured, release}, till their replies
     this.takepic_merge = new Map();  // the shots answered as an HDR merge's frames, without a picture, with their releases
     this.takepic_merges = 0;         // the merges recorded
@@ -2176,18 +2176,27 @@ export class CamApp {
     return true;
   }
   // S-UHSCAP (take.mjs proxy_shot): the lab's picture of a burst's shot, which TAKE_MAIN allocated and the application
-  // frees after its record request as a single's (S-TAKEFREE)
+  // frees after its record request as a single's (S-TAKEFREE). A shot of silent Sequential or Pro Capture has its own
+  // capture, by its number (takepic_frame_note); one of an SH burst is exposed here
   takepic_burst_picture(shot) {
-    const held = this.takepic_held;
-    this.takepic_held = { id: shot, used: false, native: true };
     this.log.push(['cbs', `TAKE_PROXY's event for the shot ${shot} of a burst: the lab's picture first (S-UHSCAP)`]);
-    const silent = this.takepic_silent.length > 0;                                 // (silent Sequential: its capture's)
-    if (!silent) this.expose_release();                                            // (each frame its own scene)
-    const release = silent ? this.takepic_silent.shift() : this.release;
-    this.record_picture(release);
-    this.takepic_held = held;
-    this.takepic_shots?.add(shot);
+    const k = this.takepic_frames.findIndex((f) => f.shot === shot && f.release !== null);
+    if (k < 0) this.expose_release();                                              // (each frame its own scene)
+    const release = k < 0 ? this.release : this.takepic_frames.splice(k, 1)[0].release;
+    // (handed over as a still states' reply does: command 18's request stays open, and TAKE_MAIN may answer it while
+    // the picture is recorded, which runs lab time)
+    if (this.takepic_file({ id: shot, used: false, native: true, release })) this.takepic_shots?.add(shot);
     this.takepic_releases?.set(shot, release);
+  }
+  // S-TAKEPIC, silent Sequential and Pro Capture: TAKE_PROXY's own take request to TAKE_MAIN (take.mjs send: TAKE_EXEC 11
+  // or 12, its packet's first word the shot, X), one a frame and before its capture. Pro Capture drops the oldest shots
+  // it keeps and takes their numbers again: the release that had the number has no picture then
+  takepic_frame_note(shot) {
+    const k = this.takepic_frames.findIndex((f) => f.shot === shot && f.release !== null);
+    if (k >= 0) this.views.delete(this.takepic_frames.splice(k, 1)[0].release);
+    this.takepic_merge.delete(shot);
+    this.multi_shots.delete(shot);
+    this.takepic_frames.push({ shot, release: null });
   }
   // S-TAKEPIC, High Res Shot (TAKERDY_E143's command 18; docs/hle-gaps/4.3.md 4.3.75): the request goes to TAKE_MAIN
   // natively and its shot is noted, as command 11's; its frames' captures are the lab's exposures. The picture is the
@@ -2198,6 +2207,8 @@ export class CamApp {
     if (this.takepic_held) throw new FirmwareError(`S-TAKEPIC: ${what} while the take-picture request of token ${h8(this.takepic_held.w[1])} is still open`);
     const id = this.s.lab.sim.u32(((w[3] >>> 0) + TAKERDY_E143.highres_shot_at - 2) >>> 0) >>> 16;
     this.takepic_held = { q, w: [...w], id, used: false, native: true, highres: true };
+    for (const f of this.takepic_frames) if (f.release !== null) this.views.delete(f.release);
+    this.takepic_frames = [];                                                      // (a new series: the last one's are given up)
     this.log.push(['takerdy', `${what} (take picture, High Res Shot): to TAKE_MAIN natively; the application's shot ${id} noted for its frames' captures (S-TAKEPIC)`]);
   }
   takepic_highres_refused(what) {
@@ -2228,12 +2239,14 @@ export class CamApp {
   }
   // S-TAKEPIC, silent Sequential (command 18 with High Res Shot off; docs/hle-gaps/4.6.md 4.6.29): one request for the
   // whole series, whose frames' shots are TAKE's own: TAKE_PROXY asks TAKE_MAIN for each, and its event names the shot
-  // (S-UHSCAP's proxy_shot, takepic_burst_picture). Each capture is an ordinary still's; its release is kept for that
-  // event, which comes in the captures' order
+  // (S-UHSCAP's proxy_shot, takepic_burst_picture). Each capture is an ordinary still's, of the first shot asked for and
+  // not yet captured; its release is kept for that event. Pro Capture (drive 39) captures from S1 on and posts only the
+  // shots it still keeps at S2
   takepic_silent_capture(held) {
-    if (this.takepic_due !== null) throw new FirmwareError(`S-TAKEPIC: silent Sequential: StlTake's capture request with a capture still due`);
+    const next = this.takepic_frames.find((f) => f.release === null);
+    if (this.takepic_due !== null || !next) throw new FirmwareError(`S-TAKEPIC: silent Sequential: StlTake's capture request with ${next ? 'a capture still due' : 'no shot TAKE_PROXY asked for'}`);
     this.takepic_start('StlTake\'s capture request 7: S-TAKEPIC\'s capture of silent Sequential\'s next frame starts', held);
-    this.takepic_silent.push(this.release);
+    next.release = this.release;
   }
   // S-TAKEPIC on a series (TAKE_NEXT's comment): the further frame's shot noted for its own capture and picture
   takepic_series_note(q, w) {
@@ -3946,35 +3959,41 @@ export class CamApp {
     if (held.highres) throw this.takepic_highres_refused(`TAKE_MAIN's reply to the take-picture request of token ${h8(words[1])}`);
     held.replied = true;
     this.log.push(['cbs', `TAKE_MAIN's reply to the take-picture request of token ${h8(words[1])}: the lab's picture first (S-TAKEPIC)`]);
-    // HDR1's and HDR2's frames are the merge's sources, not pictures (rec.mjs merge_frame): the application asks REC
-    // for no file of one (X: no REC_EXEC_MAIN 16 a frame, as a bracketing series' frames each have), so none is
-    // recorded here but one for all at the merge's request (takepic_merge_picture)
-    const multi = this.s.storage?.rec?.multi_frame(held.id) ?? null, art = this.s.storage?.rec?.art_modes(held.id).length ?? 0;
-    if (held.series && this.s.storage?.rec?.merge_frame(held.id)) {
-      this.log.push(['takerdy', `the shot ${held.id} is a frame of an HDR merge (the record's kind 11): no picture of its own (S-TAKEPIC)`]);
-      this.takepic_merge.set(held.id, held.release);
-      held.used = true;
-    } else if (art) {                                                              // the ART bracket: its files when asked for
-      this.log.push(['takerdy', `the shot ${held.id} has an ART bracket of ${art} modes in its record: its files at the application's request`]);
-      this.multi_shots.set(held.id, { release: held.release ?? this.release, gain: null });
-      held.used = true;
-    } else if (multi) {                                                            // S-MULTIEXP: a file when asked for
-      this.log.push(['takerdy', `the shot ${held.id} is a frame of a multiple exposure of ${multi.frames} (its record): no picture at the reply (S-MULTIEXP)`]);
-      this.multi_shots.set(held.id, { release: held.release ?? this.release, gain: sourceGain(multi) });
-      held.used = true;
-    } else {
-      this.takepic_picture = held;
-      try { this.record_picture(held.release); } finally { this.takepic_picture = null; }
-    }
+    const own = this.takepic_file(held);
     if (!held.used) { this.log.push(['takerdy', `the shot ${held.id} has no picture: TAKE_MAIN's reply stays held`]); return; }
     if (held === this.takepic_held) this.takepic_held = null;
     else this.takepic_series.splice(this.takepic_series.indexOf(held), 1);
     this.takepic_replies += 1;
     if (!this.takepic_merge.has(held.id)) {
-      if (!multi && !art) this.takepic_shots?.add(held.id);                        // S-TAKEFREE's shot
+      if (own) this.takepic_shots?.add(held.id);                                   // S-TAKEFREE's shot
       this.takepic_releases?.set(held.id, held.release ?? this.release);            // S-RECVIEW's
     }
     this.take.reply(q, words);
+  }
+  // the shot held (its release captured) taken: true with its own picture recorded now, false where the application asks
+  // REC for its files later: an HDR merge's frame, an ART bracket's shot, a multiple exposure's frame
+  takepic_file(held) {
+    const rec = this.s.storage?.rec, release = held.release ?? this.release;
+    // HDR1's and HDR2's frames are the merge's sources, not pictures (rec.mjs merge_frame): the application asks REC
+    // for no file of one (X: no REC_EXEC_MAIN 16 a frame, as a bracketing series' frames each have), so none is
+    // recorded here but one for all at the merge's request (takepic_merge_picture)
+    const multi = rec?.multi_frame(held.id) ?? null, art = rec?.art_modes(held.id).length ?? 0;
+    if (held.series && rec?.merge_frame(held.id)) {
+      this.log.push(['takerdy', `the shot ${held.id} is a frame of an HDR merge (the record's kind 11): no picture of its own (S-TAKEPIC)`]);
+      this.takepic_merge.set(held.id, held.release);
+    } else if (art) {                                                              // the ART bracket: its files when asked for
+      this.log.push(['takerdy', `the shot ${held.id} has an ART bracket of ${art} modes in its record: its files at the application's request`]);
+      this.multi_shots.set(held.id, { release, gain: null });
+    } else if (multi) {                                                            // S-MULTIEXP: a file when asked for
+      this.log.push(['takerdy', `the shot ${held.id} is a frame of a multiple exposure of ${multi.frames} (its record): no picture at the reply (S-MULTIEXP)`]);
+      this.multi_shots.set(held.id, { release, gain: sourceGain(multi) });
+    } else {
+      this.takepic_picture = held;
+      try { this.record_picture(release); } finally { this.takepic_picture = null; }
+      return true;
+    }
+    held.used = true;
+    return false;
   }
   at(delay_ns, name, param = 0) { this.timed.push([this.s.lab.lab_time() + delay_ns, name, param]); this.timed.sort((a, b) => a[0] - b[0]); }
   // S-RELSEQ's release: START_SHOOTING_PICTURE, the drive's self timer and the exposure. Every release under control

@@ -8,6 +8,8 @@
 //                   second file. With Auto Gain the frames weigh a half each: a single picture's brightness
 //   viewSession     the rec view on the composites the page gets (S-RECVIEW): the first frame's own picture (Mode 8194),
 //                   then the combination, brighter than it. Control: the mutant recview-unfilled leaves both black
+//   burstSession    the same in a burst (SH1, drive 40) and in silent Sequential (32), whose frames come by TAKE_PROXY's events:
+//                   no file of a frame's own, one at the Mode 4097 request
 //   aloneSession    the setting written without the menu: the application asks for the first shot's own file, and the
 //                   next two shots make one
 //   overlaySession  after the first shot's rec view the live view is shown again under the overlay plane the application
@@ -15,13 +17,14 @@
 //                   (A-IMGLEVEL-1). Control: without the assumption the composite is refused (PLANC_UNOBSERVED), as
 //                   it was when the display stayed on the black rec view
 //   controlSession  the mode off: two shots, two files, neither stand-in in use
-//   node emu/test/test_multiexp.mjs [units|pair|view|alone|overlay|control]       (OM_EMU_MODEL=E146 or E147)
+//   node emu/test/test_multiexp.mjs [units|pair|view|alone|burst|overlay|control]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { gainFields, sourceGain, combineFrames, COMBINE, GAIN_ONE } from '../src/lab/multiexp.mjs';
 import { levelBlend } from '../src/dev/vsccompose.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
+import { DRIVE, setGroup } from './test_seqframes.mjs';
 
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };       // (test_take_native.mjs's)
 const FRAMES = 266, AUTO_GAIN = 267, REC_STILL = 16;
@@ -56,7 +59,7 @@ export function multiUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
-async function open(settings, menu = true, opts = {}, onFrame = undefined) {
+async function open(settings, menu = true, opts = {}, onFrame = undefined, drive = null) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -77,6 +80,7 @@ async function open(settings, menu = true, opts = {}, onFrame = undefined) {
   };
   idle(1500);
   for (const [id, v] of settings) { const r = s.step(`SET:${id}=${v}`); if (r && r.ok === false) throw new Error(`SET:${id}=${v}: ${r.error}`); idle(300); }
+  if (drive !== null) { setGroup(s, DRIVE, drive); ca.pump(); idle(500); }
   if (menu) for (let k = 0; k < 2; k++) { key('menu', 'down'); key('menu', 'up'); idle(500); }
   pl.run_input({ type: 'scene', change: { liveview: true } });
   idle(400);
@@ -222,9 +226,25 @@ export async function aloneSession() {
   return { checks: t.checks, bad: t.bad };
 }
 
+export async function burstSession() {
+  const t = tester(), { ok } = t;
+  for (const drive of [40, 32]) {
+    const tag = `2 frames in the drive ${drive}`;
+    let x = null;
+    try {
+      x = await open([[FRAMES, 2]], true, {}, undefined, drive);
+      const a = x.shot(), [combine, file] = a.asked;
+      ok(x.lab.get(DRIVE) === drive && modes(a) === `${COMBINE.mode}, ${COMBINE.still}` && combine.shots[0] === file.shots[0], `${tag}: the two frames combined, then the file asked for: ${x.lab.get(DRIVE)} ${JSON.stringify(a.asked)}`);
+      ok(a.asked.every((q) => q.files === 0) && a.files === 1 && card_files(x) === 1, `${tag}: no file of a frame's own, one of the two: ${a.asked.map((q) => q.files)}, ${a.files} ${card_files(x)}`);
+    } catch (e) { t.bad.push(`${tag}: ${e.message.slice(0, 600)}`); t.checks++; }
+    x?.pl.close_session();
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const parts = { units: multiUnits, control: controlSession, pair: pairSession, view: viewSession, alone: aloneSession, overlay: overlaySession }, which = process.argv[2] ?? 'all';
-  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, view, alone, overlay or control`); process.exit(2); }
+  const parts = { units: multiUnits, control: controlSession, pair: pairSession, view: viewSession, alone: aloneSession, burst: burstSession, overlay: overlaySession }, which = process.argv[2] ?? 'all';
+  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, view, alone, burst, overlay or control`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();

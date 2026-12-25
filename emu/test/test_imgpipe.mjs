@@ -1605,6 +1605,19 @@ export async function decodedFitUnits() {
   none('a copy that ends before IMG1\'s address', { filled: [copy(100, { dst: PAGE - 1130 * 3200 })], decoded: other }, index);
   none('a linear copy at IMG1\'s address', { filled: [copy(100, { mode: 0 })], decoded: other }, index);
   none('a copy under a newer fill', { filled: [copy(100), fill(200, { dst: PAGE, bytes: 3200, rows: 1130, pitch: 3200 })], decoded: other }, index);
+  // playback's touch swipe (X, E143: docs/hle-gaps/4.8.md 4.8.51): five slots of 970 pixels side by side, each filled,
+  // then the pictures copied into them; the window of 900 pixels starts in one slot and ends in the next. The frame is the
+  // row of slots, though the newest write at IMG1's address is one slot's copy; so it is where the slot was filled again
+  const SLOT = 1940, ROW = 9856, slot = (k) => PAGE + k * SLOT, win = (x) => [...tft.slice(0, 5), (PAGE + 2 * x) >>> 4, ROW / 16, ...tft.slice(7)];
+  const slots = [0, 1, 2, 3, 4].map((k) => fill(100 + k, { dst: slot(k), bytes: SLOT, rows: 600, pitch: ROW })), slotCopy = (t_ns, k) => copy(t_ns, { dst: slot(k), bytes: SLOT, rows: 600, pitch: ROW });
+  const row = (f) => f?.path === 'fill' && f.base === PAGE && f.src[0] === 5 * 970 && f.src[1] === 600 && f.stride === ROW;
+  const swipe = { filled: [...slots, slotCopy(200, 1), slotCopy(201, 2), slotCopy(202, 4)], decoded: other };
+  ok([1000, 1200, 1936].every((x) => row(fit(swipe, win(x), 2))), `a swipe's window that starts in a copied slot fits the row of slots (${JSON.stringify([1000, 1200].map((x) => fit(swipe, win(x), 2)?.src))})`);
+  const again = { filled: [...swipe.filled, fill(300, { dst: slot(1), bytes: SLOT, rows: 600, pitch: ROW }), slotCopy(301, 1)], decoded: other };
+  ok(row(fit(again, win(1200), 2)) && row(fit({ ...again, filled: again.filled.slice(0, -1).concat(slotCopy(302, 2)) }, win(1200), 2)), 'and where its slot was filled and copied anew, or filled anew beside a newer copy');
+  ok(at(fit({ filled: [...slots, copy(300, { dst: PAGE, bytes: 9700, rows: 700, pitch: ROW })], decoded: other }, win(1200), 2), PAGE, 4850, 700), 'control: a newer copy over more than the slots is the frame itself');
+  ok(at(fit({ filled: [slots[1], slotCopy(200, 1)], decoded: other }, win(1000), 2), slot(1), 970, 600), 'control: one slot alone, its copy is the frame');
+  none('a swipe\'s slots without a copy', { filled: slots, decoded: other }, win(1200));
   return { checks: t.checks, bad: t.bad };
 }
 

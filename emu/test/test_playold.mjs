@@ -102,6 +102,9 @@ const lumaRange = ([w, , raw], { x, y, w: cw, h: ch }) => {
   for (let j = y + 8; j < y + ch - 8; j += 3) for (let i = x + 8; i < x + cw - 8; i += 3) { const v = raw[4 * (j * w + i)]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
   return hi - lo;
 };
+// the ms to 200 ms past a second of the sub-CPU's clock, whose tick a CLOCK keeps: the two controls take their pictures at
+// other times after it, and a tick between them gave the footers two seconds
+const secondWait = (s) => 1200 - Math.floor(s.player.session.lab.sim.m.devices.scpu.elapsed()[1] / 1e6);
 async function run(camapp, mutant = undefined) {
   process.env.OM_EMU_CARD = 'off';
   const { openSession } = await import('../host/session.mjs');
@@ -118,7 +121,7 @@ async function run(camapp, mutant = undefined) {
   try {
     for (const t of ['wait:2500', ...(START_KEYS[MODEL] ?? ['s1']), 'scene:on']) await step(t, false);
     if (mutant) s.player.session.opts.mutant = mutant;
-    for (const [k, preset] of ['static', 'chart', 'race'].entries()) for (const t of [`scene:preset=${preset}`, 'wait:300', ...(MODEL === 'E143' ? [`CLOCK:${CLOCK + 60 * k}`] : []), 's1:down', 's2', 's1:up', 'wait:2000']) await step(t, false);
+    for (const [k, preset] of ['static', 'chart', 'race'].entries()) for (const t of [`scene:preset=${preset}`, 'wait:300', ...(MODEL === 'E143' ? ['', `CLOCK:${CLOCK + 60 * k}`] : []), 's1:down', 's2', 's1:up', 'wait:2000']) await step(t || `wait:${secondWait(s)}`, false);
     const keys = mutant === 'clips-kind2' ? ['play', into, into, 'left', 'menu', 'play'] : mutant ? ['play', into, 'left', 'play'] : ['play', into, 'left', 'left', 'right', back, into, into, 'right', 'left', 'ok', into, 'menu', 'menu'];
     for (const k of keys) { await step(k); await step('wait:300', false); }
   } finally { await s.close(); }

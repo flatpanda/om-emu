@@ -50,7 +50,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
+import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143 } from '../src/fw/facts.mjs';
 import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, aePlanCommit, aeResult, aeMeter, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
@@ -201,6 +201,19 @@ const DIAL_SLOTS_FOUND = {
   E129: [0x500F55A3, 0xA2B21C48, 16, 8, 10, 0x500F56C2], E132: [0x500F5546, 0xA2B21C48, 16, 8, 10, 0x500F5665],
   E118: [0x501660FF, 0xA1C184A8, 28, 20, 22, 0x50166294], E122: [0x50177583, 0xA1C57F3C, 28, 20, 22, 0x50177718],
   E120: [0x5015D98A, 0xA1C17B80, 28, 20, 22, 0x5015DB1F],
+};
+// The dial encoder's init (encoderInit; docs/model-survey.md finding 182): [driver init, encoder init, IRQ, slots, whether
+// the init is the dial-table select], D from each image's disassembly, the driver inits by a scan of their bytes and
+// the encoder init by its call (X); or what the refusal says of a body of another form. The slots and the table are
+// the counter writer's and the dial select's (DIAL_SLOTS_FOUND, dial.table_ptr)
+const ENCODER_FOUND = {
+  E143: [0x50059EC1, 0x5014B7FD, 318, 4, false], E146: [0x5005B943, 0x5014F573, 318, 4, false], E147: [0x50056B2D, 0x501568CC, 318, 2, false],
+  E144: [0x501126CA, 0x5010F10D, 165, 3, false], E148: [0x50112F57, 0x5010F849, 165, 2, false], E137: [0x5010205C, 0x500FEA7F, 165, 3, false],
+  E142: [0x500F96B4, 0x500F614B, 165, 2, false], E140: [0x500F96E8, 0x500F618B, 165, 2, false], E145: [0x5010BCDD, 0x50108627, 165, 1, false],
+  E133: [0x500F6FC1, 0x500F3B11, 165, 1, true], E130: [0x500FDF17, 0x500FAA9E, 165, 2, true], E129: [0x500F894C, 0x500F52BD, 165, 1, true],
+  E132: [0x500F8908, 0x500F5260, 165, 1, true],
+  E134: 'has no encoder driver init', E139: '0x50113bcb at 0x5010f9c5 is of another form', E125: '0x5010326d at 0x500fece7 is of another form',
+  E118: '0x5016b9f7 at 0x5016558b is of another form', E122: '0x5017c1c5 at 0x50176fa8 is of another form', E120: '0x50161f9d at 0x5015d3a6 is of another form',
 };
 // The display task init (display.task_init; src/fw/facts.mjs displayTaskInit): E143's (D: its boot calls it at
 // 0x50024a6c), E144's and E134's as src/fw/models.mjs gave them by hand before the rule (D: E144 called at 0x50024ef2;
@@ -1701,7 +1714,7 @@ const MOUNT_STATE_FOUND = { E143: MOUNT_STATE_E143, E130: 0x62399B24, E122: 0x61
 // E143's own facts: its loader's limits, its menus are ListMenu (src/lab/menu.mjs LIST_MENU) with their memories, its
 // traits and its dial select (src/lab/menu.mjs dialSelect)
 const E143_FACTS = {
-  board: { vector_page: 0x60030000, dpc: { triggers: 0x9B880044, irqs: [53, 54, 55, 56, 57, 58] }, dram_size: 512 << 20, lv_bank: LV_BANK_FOUND.E143 },
+  board: { vector_page: 0x60030000, dpc: { triggers: 0x9B880044, irqs: [53, 54, 55, 56, 57, 58] }, encoder: { base: 0x9BA80000, irq: 318 }, dram_size: 512 << 20, lv_bank: LV_BANK_FOUND.E143 },
   res: { font_limit: E143_LOADER.font[1], string_limit: E143_LOADER.string[1] },
   menu: { list_menu: true, tab_memory: 1881, page_memory: 1882, take: 0x510C2A2E, caller: CALLER_FOUND.E143, task: GUI_TASK_FOUND.E143 },
   kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143, ipi: ipiFound('E143') }, errlog: { entry: ERRLOG_FOUND.E143 }, scpu: { backup: true, watchdog: WATCHDOG_E143 },
@@ -1713,7 +1726,7 @@ const E143_FACTS = {
   func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143, touch_shoot: TOUCH_SHOOT_E143,
   sound_level: { request: 671, end: 0x50B8398E },
   broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143 },
-  boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, picture_edit: PICTURE_EDIT_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
+  boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, dpc: { init: 0x50050279 }, encoder: ENCODER_E143, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, picture_edit: PICTURE_EDIT_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
   cbs: CBS_FOUND.E143, mode_dial: MODE_DIAL_FOUND.E143, prop_store: PROP_STORE_FOUND.E143, ctors: CTORS_E143,
   hdmi: { calib: null }, strobe_charge: STROBE_CHARGE_FOUND.E143, pic_sizes: PIC_SIZES_FOUND.E143,
   shoot_hist: SHOOT_HIST_E143,
@@ -1944,6 +1957,21 @@ export function factsTests() {
     if (d && (code === 'E143' || PORTS[code])) {
       const a = (v) => (PORTS[code]?.[v] === undefined ? v : PORTS[code][v]);
       ok(d.select === (df?.select ?? a(0x5014B7C7)) && (a(0xA32DAAB0) === null || d.table_ptr === a(0xA32DAAB0)), `${code}: dialSelect ${hx(d)}, A() init ${hx(a(0x5014B7C7))} pointer ${hx(a(0xA32DAAB0))}`);
+    }
+    // the encoder init as found or refused, its slots and table the other rules', and the block it gives the board; on
+    // E143 and E133 (one of each form) a changed byte of the init's loop, of the position read or of the step's `ret`
+    // refuses it, and a second driver init throws
+    const ef = ENCODER_FOUND[code], e = got.encoder;
+    if (typeof ef === 'string') ok(e?.refused?.includes(ef) && got.board.encoder === undefined, `${code}: encoderInit ${hx(e)}, found '${ef}'`);
+    else if (ef) {
+      ok(same([e?.driver, e?.init, e?.irq, e?.count, e?.selects], ef) && e.slots === DIAL_SLOTS_FOUND[code][1] && e.table === d?.table_ptr && same(got.board.encoder, { base: ef[2] === 318 ? 0x9BA80000 : 0x9BD00000, irq: ef[2] }),
+        `${code}: encoderInit ${hx(e)}, board.encoder ${hx(got.board?.encoder)}, found ${hx(ef)}`);
+    }
+    if (ef && ['E143', 'E133'].includes(code)) {
+      const o = (v) => v - 0x50000000, step = o(e.step), wrong = (edit) => { const c = img.slice(); edit(c); try { return encoderInit(c).refused ?? 'read'; } catch (x) { return `throws: ${x.message}`; } };
+      const loop = o(e.init) + (e.selects ? 0x33 : 0x2e), len = step + 10;
+      const no = [wrong((c) => { c[loop] ^= 1; }), wrong((c) => { c[len] = 0; }), wrong((c) => { c.set(c.subarray(o(e.driver), o(e.driver) + 0x30), 0); })];
+      ok(/of another form/.test(no[0]) && /not called once/.test(no[1]) && /^throws: .*want one/.test(no[2]), `${code}: encoderInit with a byte changed: ${hx(no)}`);
     }
     // the dial lookup and its rows (dialRows), the slots' words (dialCounters) and the dial step's post (dialPost) as
     // found; on E143 a pointer no lookup reads gives none, and a writer whose second arm's word or slot is changed is

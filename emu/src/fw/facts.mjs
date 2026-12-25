@@ -2778,6 +2778,86 @@ export function outputDeviceRequest(img, outline) {
   return [...ids.values()][0];
 }
 
+// The dial encoder's init (fact 'encoder' and board encoder: src/lab/encoder.mjs H-ENCINIT, src/dev/encoder.mjs;
+// docs/hle-gaps/4.7.md 4.7.41, docs/model-survey.md finding 182). The rule (D, each image):
+// - the driver's init, ENC_DRIVER: clears its in-use byte and its four callback words and attaches the block's IRQ, `mov
+//   irq,d0; mov level,d1; mov isr,a0; call ATTACH` (E143 0x50059ec1: 318; E144 0x501126ca: 165; E122 0x5017c1c5: 116).
+//   Once on every image but E134's, which has none and names no word of the block (X, a scan of the 19 images): its
+//   dials hang on the sub-CPU (I);
+// - its one caller is the encoder init. Two forms (D): E143's (0x5014b7fd; E146, E147, E144 0x5010f10d, E148 0x5010f849,
+//   E137 0x500fea7f, E142 0x500f614b, E140 0x500f618b, E145 0x50108627) takes the channels' configuration records of the
+//   core byte, ENC_RECORDS; the other (E133 0x500f3b11, E130 0x500faa9e, E129 0x500f52bd, E132 0x500f5260) also stores
+//   the dial table's pointer, ENC_SELECT: there it is the dial-table select itself (dialSelect above), which the lab's
+//   start runs as the dial init (src/lab/menu.mjs dial_init). Both call the driver's init and the ring's clear, then for
+//   each of `count` slots, ENC_SLOTS: clear it, take the channel from the slot's row of the dial table (byte +4), attach
+//   the encoder reader as its callback, write its configuration, enable it and keep the position at the slot's +6. A call
+//   is `call d16` or `call d32` (E143's driver is far from its init, the others' are near);
+// - the position read the init calls, ENC_READ: the counters at the block's +0x38 and, for channels 2 and 3, +0xb8;
+// - the init's one caller is the boot's step, `call START; call INIT; ret [],4`, START UI_IN's start stage.
+// Returns {step, start, init, selects (whether the init is the dial-table select), count, slots, table, callback, driver,
+// in_use, callbacks, base, irq, level, isr, register}: code in disassembly notation, but callback and isr, the pointers
+// the image holds (run-time). Or {refused: why} on a body of another form (D; docs/model-survey.md finding 182): E134 (no
+// driver); E139, whose init 0x5010f9a1 sets up row 0 alone (`cmp 1,a2` at 0x5010fa4c) and asks the sub-CPU (command
+// 0x21) for the other dials' counts; E125, E118, E122 and E120, whose 28-byte slots keep a copy of a symbolic record the
+// driver translates (E125 0x500fec8d, 0x5010330e). Throws for two driver inits
+export const ENCODER_E143 = { step: 0x5014B729, start: 0x5014BFC6, init: 0x5014B7FD, selects: false, count: 4, slots: 0xA32DAAB4,
+  table: 0xA32DAAB0, callback: 0x6016CD80, driver: 0x50059EC1, in_use: 0xA32C64EC, callbacks: 0x62965114, base: 0x9BA80000,
+  irq: 318, level: 5, isr: 0x6007B041, register: 0x50053F76 };
+const W = (name) => ({ w: name }), B = (name) => ({ b: name }), CALL = (name) => ({ call: name });
+// the instructions of `form` at p: bytes (null: any), W a u32, B a byte, CALL a call's target (as an offset); {end, at:
+// the values by name}, or null. A name met twice must hold one value
+function formAt(img, p, form) {
+  const at = {};
+  for (const x of form) {
+    if (x === null || typeof x === 'number') { if (x !== null && img[p] !== x) return null; p += 1; continue; }
+    const c = x.call !== undefined ? callAt(img, p) : null, name = x.w ?? x.b ?? x.call;
+    if (x.call !== undefined && c === null) return null;
+    const v = c !== null ? c.to : x.w !== undefined ? u32(img, p) : img[p];
+    if (Object.hasOwn(at, name) && at[name] !== v) return null;
+    at[name] = v;
+    p += c !== null ? c.len : x.w !== undefined ? 4 : 1;
+  }
+  return p <= img.length ? { end: p, at } : null;
+}
+const ENC_DRIVER = [0x00, 0xfc, 0x82, W('in_use'), 0x04, 0xfc, 0xdc, W('callbacks'), 0xdb, 0x14, 0x54, 0x08, 0xf3, 0x60, 0x44, 0x84, 0x15, 0xa5, 0x04, 0xd0];
+const ENC_ATTACH = [0x85, B('level'), 0xfc, 0xdc, W('isr'), CALL('register'), 0xdf, 0x80, 0x08];
+const ENC_RECORDS = [CALL('core'), 0x14, 0xf8, 0xc0, 0x03, 0xfc, 0xc0, W('tables'), 0xf1, 0xe0, 0xf8, 0x04, 0x04, 0x0c, 0x46, 0x04, CALL('driver'), CALL('ring'), 0x9f, 0x00];
+const ENC_SELECT = [CALL('core'), 0x14, 0xf8, 0xc0, 0x03, 0xf1, 0xe0, 0xfc, 0xd0, W('tables'), 0x70, 0x0c, 0xfc, 0x81, W('table'), 0xf8, 0x00, 0x04, 0x9f, 0x00, 0x42, 0x04,
+  CALL('driver'), CALL('ring')];
+const ENC_SLOTS = [0x17, 0x8c, 0xf8, 0xc0, 0x04, 0xf1, 0xe2, 0xfc, 0xd2, W('slots'), 0x90, 0x08, 0xf1, 0x78, 0x00, 0xf8, 0x70, 0x02, 0xf0, 0x70, 0xf8, 0x12, 0x0c, 0x62, 0xf8, 0x52, 0x04,
+  0xfc, 0xa0, W('table'), 0x8c, 0xf8, 0xc0, 0x03, 0xf1, 0x60, 0xf8, 0x48, 0x04, 0xfc, 0xdc, W('callback'), 0x88, CALL('attach'), 0x5c, 0x04, 0x88, 0xf9, 0x17, 0x0c, 0xf1, 0x6c,
+  CALL('configure'), 0x88, CALL('enable'), 0x88, CALL('read'), 0xf8, 0x72, 0x06, 0xf1, 0xdf, 0x4c, 0x17, 0xf1, 0xef, 0xbf, B('count'), 0xc0, null];
+const ENC_READ = [0x81, 0x1c, 0xa0, 0x02, 0xc2, null, 0x1d, 0x55, 0xfc, 0xdc, W('low'), 0xf3, 0x04, 0xca, null, 0x28, 0xfe, 0x1c, 0x54, 0xfc, 0xdc, W('high'), 0xf3, 0x00];
+const ENC_HEADS = [[ENC_RECORDS, false], [ENC_SELECT, true]], ENC_HEAD_SPAN = 0x28;
+export function encoderInit(img) {
+  const rule = 'encoderInit', D = (o) => h8(0x50000000 + o), drivers = [];
+  for (let o = img.indexOf(0x82); o >= 0; o = img.indexOf(0x82, o + 1)) {            // the store of the in-use byte, `movbu d0,(abs32)`
+    const open = img[o - 1] === 0xfc ? formAt(img, o - 2, ENC_DRIVER) : null;
+    if (!open) continue;
+    const p = open.end, wide = img[p] === 0x2c, tail = wide || img[p] === 0x80 ? formAt(img, p + (wide ? 3 : 2), ENC_ATTACH) : null;
+    if (tail) drivers.push({ at: o - 2, ...open.at, ...tail.at, irq: wide ? img[p + 1] | img[p + 2] << 8 : img[p + 1] });
+  }
+  if (!drivers.length) return { refused: 'the image has no encoder driver init' };
+  if (drivers.length > 1) throw new Error(`${rule}: encoder driver inits at ${drivers.map((d) => D(d.at)).join(', ')}, want one`);
+  const [d] = drivers, callers = callsTo(img, d.at);
+  if (callers.length !== 1) return { refused: `the encoder driver init ${D(d.at)} has ${callers.length} callers, not one` };
+  const heads = [];
+  for (const [head, selects] of ENC_HEADS) {
+    for (let p = callers[0] - ENC_HEAD_SPAN; p < callers[0]; p++) {
+      const h = formAt(img, p, head);
+      if (h && h.at.driver === d.at) heads.push({ p, selects, ...h });
+    }
+  }
+  const h = heads.length === 1 ? heads[0] : null, loop = h && formAt(img, h.end, ENC_SLOTS);
+  if (!loop || (h.selects && h.at.table !== loop.at.table)) return { refused: `the encoder init that calls the driver init ${D(d.at)} at ${D(callers[0])} is of another form` };
+  const steps = callsTo(img, h.p), start = steps.length === 1 ? callAt(img, steps[0] - 5) : null;
+  if (start?.len !== 5 || !isRet(img, steps[0] + 5)) return { refused: `the encoder init ${D(h.p)} is not called once, by the boot's step after UI_IN's start stage (${steps.map(D).join(', ')})` };
+  const read = formAt(img, loop.at.read, ENC_READ), base = read && read.at.low - 0x38;
+  if (!read || read.at.high !== base + 0xb8) return { refused: `the encoder's position read ${D(loop.at.read)} is of another form` };
+  return { step: 0x50000000 + steps[0] - 5, start: 0x50000000 + start.to, init: 0x50000000 + h.p, selects: h.selects, count: loop.at.count, slots: loop.at.slots, table: loop.at.table,
+    callback: loop.at.callback, driver: 0x50000000 + d.at, in_use: d.in_use, callbacks: d.callbacks, base, irq: d.irq, level: d.level, isr: d.isr, register: 0x50000000 + d.register };
+}
+
 // The joystick init of a build whose multi-selectors hang on the sub-CPU (src/lab/play.mjs H-JSINIT; docs/hle-gaps/4.7.md
 // 4.7.49), from UI_IN's code entry (E143's 0x5014c12e by the port). The entry's first `call d16` after its last `cmp
 // imm16,d1; beq / bne` is the joystick decoder (E134 0x5010968f, E139 0x50110473), the decoder's first the code
@@ -10347,6 +10427,8 @@ export function readFacts({ img, family, resLoad }) {
   facts.mm_init = mmInit(img);
   const dpc = deferredCalls(img);
   if (dpc !== undefined) { facts.board.dpc = { triggers: dpc.triggers, irqs: dpc.irqs }; facts.dpc = { init: dpc.init }; }
+  facts.encoder = encoderInit(img);
+  if (facts.encoder.refused === undefined) facts.board.encoder = { base: facts.encoder.base, irq: facts.encoder.irq };
   const adc = adDriver(img);
   if (adc !== undefined) facts.adc = adc;
   const sio = sioDriver(img);

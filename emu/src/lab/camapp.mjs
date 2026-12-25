@@ -4001,7 +4001,8 @@ export class CamApp {
   release_start() {
     this.release_single();
     const timer = this.release_timer(), bulb = this.release_bulb(timer);
-    if (timer === null) {
+    if (timer === null && this.touch_held && this.s.opts.mutant !== 'touch-no-view') this.expose_release();   // no S2 press gives a tap its scene
+    else if (timer === null) {
       this.release += 1;
       this.view_release = this.release;
     }

@@ -2381,13 +2381,13 @@ if (take("S-RELSEQ's release by the settings")) {
   bad += units.bad.length + got.filter(([, , rc]) => rc !== 0).length;
 }
 // the touch shutter under camapp 1: a tap in the live view takes a picture, one outside the area and one in playback
-// none, OK works after it (S-MOVAREA and S-RELSEQ, docs/hle-gaps/4.3.md 4.3.84), and S-TRAACK's old answer as the
-// control: one body of each form of the request, each in a process of its own
+// none, OK works after it (S-MOVAREA and S-RELSEQ, docs/hle-gaps/4.3.md 4.3.84), its picture is of the scene, and
+// S-TRAACK's old answer and a tap with no view of the scene as the controls: one body of each form of the request, each in a process of its own
 if (take("the touch shutter under camapp 1")) {
   const { touchshotUnits, TOUCHSHOT_BODIES } = await import('../test/test_touchshot.mjs');
   const { spawn } = await import('node:child_process');
   const one = (m) => new Promise((done) => {
-    const c = spawn(process.execPath, [new URL('../test/test_touchshot.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    const c = spawn(process.execPath, [new URL('../test/test_touchshot.mjs', import.meta.url).pathname, '--session', '--scene'], { env: { ...process.env, OM_EMU_MODEL: m } });
     let out = '';
     c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
     c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
@@ -2395,7 +2395,7 @@ if (take("the touch shutter under camapp 1")) {
   const got = [], queue = [...TOUCHSHOT_BODIES], units = await touchshotUnits();
   await Promise.all(Array.from({ length: JOBS }, async () => { while (queue.length) got.push(await one(queue.shift())); }));
   got.sort((x, y) => TOUCHSHOT_BODIES.indexOf(x[0]) - TOUCHSHOT_BODIES.indexOf(y[0]));
-  console.log(`the touch shutter under camapp 1: units ${units.checks - units.bad.length}/${units.checks}; ${got.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  console.log(`the touch shutter under camapp 1: units ${units.checks - units.bad.length}/${units.checks}; ${got.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines.map((l) => l.split(': ').pop()).join(' and ') : 'FAILED'}`).join(', ')}`);
   [...units.bad, ...got.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += units.bad.length + got.filter(([, rc]) => rc !== 0).length;
 }

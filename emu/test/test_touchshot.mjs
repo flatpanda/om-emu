@@ -6,9 +6,12 @@
 //   touchshotSession  (firmware) on the body of OM_EMU_MODEL (E144 by default): a tap in the corner of the live view
 //                     takes nothing, a tap inside the area the firmware's own function gives takes one picture, the next
 //                     one a second (the files read by refs/volume.mjs), with the touch mode's icon tapped once (touch
-//                     off) none, a tap in playback asks for no area and takes nothing, and OK opens the panel after it. Negative control (the mutant no-movarea, S-TRAACK's
-//                     old answer): the same taps take no picture
-//   node emu/test/test_touchshot.mjs [--units] [--session]          (exit 1 on a failure)
+//                     off) none, a tap in playback asks for no area and takes nothing, and OK opens the panel after it. Negative
+//                     control (the mutant no-movarea, S-TRAACK's old answer): the same taps take no picture
+//   tapsceneSession   (firmware) with the scene's live view on, a tap's picture is the scene's as S2's is: its file
+//                     decoded is as light as an S2's before it, its view is kept under its release and none is left
+//                     for the next S2. Control: the mutant touch-no-view leaves the tap's picture black
+//   node emu/test/test_touchshot.mjs [--units] [--session] [--scene]          (exit 1 on a failure)
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E144';
 
 // one body of each form of the request: 994 with the kind, 16456 with it and without it
@@ -115,10 +118,50 @@ export async function touchshotSession() {
   return { checks, bad };
 }
 
+export async function tapsceneSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { openRelease } = await import('./test_relseq.mjs');
+  const { decodeJpeg } = await import('../src/lab/jpeg.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  for (const mutant of [undefined, 'touch-no-view']) {
+    const name = mutant ? `${MODEL}, the mutant ${mutant}` : MODEL, x = await openRelease(mutant, { touch: 'gui' });
+    try {
+      x.press('s1');                                              // closes the start's date prompt
+      x.pl.run_input({ type: 'scene', change: { liveview: true } });
+      x.idle(800);
+      const light = () => {                                       // each JPEG's mean Y
+        const v = openVolume((lba, n) => x.s.storage.card.read(lba, n)), dcim = v.find('DCIM');
+        return v.list(dcim).filter((d) => d.dir && /^1/.test(d.name)).flatMap((d) => v.list(d)).filter((f) => /\.JPG$/.test(f.name)).map((f) => {
+          const y = decodeJpeg(v.data(f).subarray(0, f.size)).components[0].samples;
+          let sum = 0;
+          for (const s of y) sum += s;
+          return Math.round(sum / y.length);
+        });
+      };
+      // (S2 as the player's input, which gives S-SCENE the press)
+      const snap = () => { for (const [id, action, ms] of [['s1', 'down', 200], ['s2', 'down', 60], ['s2', 'up', 0], ['s1', 'up', 1200]]) { x.pl.run_input({ type: 'key', id, action }); x.idle(ms); } };
+      const tap = () => { for (const [action, ms] of [['down', 60], ['up', 1500]]) { x.pl.run_input({ type: 'touch', action, x: INSIDE[0][0], y: INSIDE[0][1] }); x.idle(ms); } };
+      snap();
+      tap();
+      const left = x.cam.view_release, kept = x.cam.views.has(x.cam.release);
+      snap();
+      const y = light();
+      if (mutant) ok(y.length === 3 && y[0] > 20 && y[1] < 3 && left !== null, `${name}: mean Y ${J(y)} (want the second black), left for the next S2 ${left}`);
+      else ok(y.length === 3 && y[0] > 20 && y.every((v) => Math.abs(v - y[0]) <= 3) && kept && left === null, `${name}: mean Y of S2's, the tap's and S2's picture ${J(y)}, the tap's view kept ${kept}, left for the next S2 ${left}`);
+    } catch (e) { ok(false, `${name}: ${e.message.slice(0, 400)}`); }
+    x.close();
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const argv = process.argv.slice(2), all = !argv.includes('--units') && !argv.includes('--session');
+  const argv = process.argv.slice(2), all = !['--units', '--session', '--scene'].some((f) => argv.includes(f));
   let n = 0;
-  for (const [flag, name, fn] of [['--units', 'the touch shutter, units', touchshotUnits], ['--session', 'the touch shutter', touchshotSession]]) {
+  for (const [flag, name, fn] of [['--units', 'the touch shutter, units', touchshotUnits], ['--session', 'the touch shutter', touchshotSession],
+    ['--scene', 'a tap\'s picture of the scene', tapsceneSession]]) {
     if (!all && !argv.includes(flag)) continue;
     const u = await fn();
     console.log(`${name}: ${u.checks - u.bad.length}/${u.checks}`);

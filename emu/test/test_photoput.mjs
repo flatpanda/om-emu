@@ -155,10 +155,11 @@ export async function addphotoUnits() {
   ok(cameraPhoto(cut).width === w - 1 && odd.converted === `an odd size, ${w - 1} x ${h}` && odd.width === w, `a JPEG of an odd size is converted: ${odd.converted}`);
   const no = await cardPicture('x.bin', new Uint8Array(50), { draw: async () => { throw new Error('The source image could not be decoded.'); } }).then(() => 'no error', (e) => e.message);
   ok(no === 'x.bin: this browser does not read it as a picture (The source image could not be decoded.)', `a file that is no picture: ${no}`);
-  // a body with no card on its HLS media side
+  // a body with no card on its HLS media side; a locked card
   const { PlaySession } = await import('../src/lab/play.mjs');
   const refusal = (self) => said(() => PlaySession.prototype.card_put_check.call(self));
-  ok(/has no card in the lab with its file system/.test(refusal({ storage: null, camapp: null })) && /has no card switch here/.test(refusal({ storage: {}, camapp: { media: { f: { slots: [null] } } } })) && refusal({ storage: {}, camapp: { media: { f: { slots: [{}] } } } }) === 'no error', `without a card switch: ${refusal({ storage: null, camapp: null })}`);
+  const slot = (card) => ({ storage: { card }, camapp: { media: { f: { slots: [{}] } } } });
+  ok(/has no card in the lab with its file system/.test(refusal({ storage: null, camapp: null })) && /has no card switch here/.test(refusal({ storage: {}, camapp: { media: { f: { slots: [null] } } } })) && refusal(slot({})) === 'no error' && /lock switch is set/.test(refusal(slot({ locked: true }))), `without a card switch: ${refusal({ storage: null, camapp: null })}`);
   return t;
 }
 

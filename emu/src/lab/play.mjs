@@ -4138,6 +4138,8 @@ export class PlaySession extends N.NavSession {
     const st = this.storage, media = this.camapp?.media ?? null;
     if (!st || !media) throw new ValueError(`cardput: ${MODEL} has no card in the lab with its file system and its HLS media side (src/fw/models.mjs card_fs)`);
     if (!media.f.slots[0]) throw new ValueError(`cardput: ${MODEL}'s HLS media side has no card switch here: the camera cannot be told of new files`);
+    // (a card reader's slot has the contact too, and a computer writes nothing on such a card)
+    if (st.card.locked) throw new ValueError('cardput: the card\'s lock switch is set, so no file is put on it: unlock it while it is out of the slot (card remove, card unlock)');
   }
   // Files put on the first slot's card while the camera runs (src/lab/cardfs.mjs cardPut's list, checked and the card at
   // rest: Player.card_put), as a user does it with a card reader: the card out of the slot, the files written, the card

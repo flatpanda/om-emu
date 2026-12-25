@@ -8,7 +8,7 @@
 //                  - the card out, locked and in: the drive status has bit 1, the media status is PROTECT and the
 //                    shooting screen draws the firmware's "Write Protect"; S2, Delete in playback (the GUI's protect
 //                    state, no erase dialog) and Card Formatting (its row refused as "Protected") leave every sector as
-//                    it was, no write reaching the card
+//                    it was, no write reaching the card; a cardput is refused
 //                  - out, unlocked and in: OK again, and S2 writes the second file
 //                  - locked at the start (the lock kept over a power cycle by the card's holder): the same screen, S2
 //                    writes nothing
@@ -119,6 +119,11 @@ export async function wpcardSession() {
     const at = mark(s), before = sha(card), writes = card.writes;
     input(pl, 'insert');
     ok(card.locked && status(s) === PROTECT && bit(s) !== 0 && s.storage.mounted, `${MODEL}: locked and put in: mounted, the media status ${hx(status(s))} (want ${hx(PROTECT)}), the drive status ${hx(s.storage.status_word())} (want bit 1)`);
+    const put = () => thrown(() => pl.run_input({ type: 'cardput', files: [{ path: 'DCIM/NOTE.TXT', base64: 'aGk=' }] }))?.message ?? 'not refused', inSlot = put();
+    input(pl, 'remove');
+    const out = put();
+    ok(/lock switch is set/.test(inSlot) && /lock switch is set/.test(out) && sha(card) === before, `${MODEL}: no file of the host's is put on a locked card, in the slot or out of it: ${inSlot}; ${out}`);
+    input(pl, 'insert');
     press(s, 's1');
     ok(drawn(s, at).some((t) => WRITE_PROTECT.test(t)), `${MODEL}: the shooting screen draws Write Protect: ${J(drawn(s, at).slice(-6))}`);
     press(s, 's2');

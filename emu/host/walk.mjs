@@ -238,7 +238,7 @@ export async function keyBag() {
     if (c.id === 'main_dial' || c.id === 'sub_dial') { bag.push([`${c.id}:+1`, 3], [`${c.id}:-1`, 2]); continue; }
     const w = WEIGHT[c.id] ?? KIND_WEIGHT[c.kind];
     if (w === undefined) continue;
-    bag.push([['modedial', 'posswitch'].includes(c.kind) ? `switch:${c.id}+1` : c.id, w]);       // (a two-level switch's press moves it to its other level)
+    bag.push([['modedial', 'posswitch'].includes(c.kind) ? `switch:${c.id}+1` : c.kind === 'switch' ? `${c.id}:down` : c.id, w]);   // (a two-level switch's press alone moves it to its other level: the release is no input of it, and as one refused it would leave the token out of the script)
   }
   if (MODEL_INFO.touch !== false && HAS_TOUCH) {
     const [w, h] = MODEL_INFO.panels.tft, n = TOUCH.across * TOUCH.down;

@@ -190,6 +190,25 @@ export async function walkControls() {
     const gone = await w.held(row);
     t.ok(!gone.held && verdictOf({ errors: [], findings: [], rows: [gone] }) === 1, `a listed stop that no longer happens passes: ${JSON.stringify(gone)}`);
   }
+  // a stop that needs a switch moved: the walk's own token of it is taken, stays in the tokens and in the script
+  const { keyBag } = await import('../host/walk.mjs'), bag = (await keyBag()).map(([x]) => x);
+  for (const id of ['monitor', 'rotate']) t.ok(bag.includes(`${id}:down`) && !bag.includes(id), `the walk's tokens of ${id}: ${bag.filter((x) => x.split(':')[0] === id)}`);
+  let seen = null;
+  const plantTurned = (s) => {
+    const step = s.step.bind(s);
+    let was = false;
+    s.step = (x) => {
+      if (x === 'info' && was) throw new LabError(PLANT);
+      const r = step(x);
+      if (x.startsWith('rotate')) { was = true; seen = r.error ?? null; }
+      return r;
+    };
+  };
+  const turned = new Walk({ model: 'E122', known: STOPS, limit: 12, plant: plantTurned });
+  await turned.open();
+  for (const x of ['wait:500', bag.find((y) => y.startsWith('rotate')), 'wait:500', 'info']) turned.step(x);
+  await turned.settle();
+  t.ok(turned.counts.input === 0 && turned.findings.length === 1 && turned.findings[0].script?.join(' ') === 'rotate:down info', `a stop past a turned monitor: ${turned.counts.input} inputs not taken (${seen}), ${JSON.stringify(turned.findings)}`);
   return t;
 }
 export async function walkControlsChild() {

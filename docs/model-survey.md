@@ -1066,7 +1066,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    them (X), not read (finding 70 reads it). `test/test_playinfo.mjs` reads the GUI's record at the
    converter's return on E122, E118 and E120 against the card's JPEG (decoded by `refs/jpeg.mjs`), the clock and the
    lens (9 checks each), and on E143 that S-PLAYCOMP's answer is unchanged (5184 x 3888, no date, no focal length;
-   the picture's record since finding 80).
+   the picture's record since finding 80). The struct is cleared before each answer, so nothing of the answer before
+   stays in it (hle-gaps/4.8.md 4.8.47).
 58. **The playback histogram and S-PLAYCOMP's ISO** (2026-10-31). INFO's histogram drew a bar on the family (X, before
    finding 57): getHistogram sends request 7 (E122 `0x506aaaa0`, E143's always) and copies the response's flag byte
    at +4 and the bins from +8 (and three more pairs at +1032/+1036, +2060/+2064, +3088/+3092; E143
@@ -4137,7 +4138,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    `test_standins.mjs` units 38/38; `test_bracket.mjs` 17/17 on E143; `test-pure.mjs` all passed; `test_facts.mjs`
    2462/2462; a plain shot on E142, E130 and E122, still S-RECIMAGE's, and on E146, REC_IMAGE's as before. Not run:
    test-all, golden, modelcheck, the brackets on E146 and E147, any session on E147.
-   **Golden.** Not run. No move is expected: golden.json is E143's, whose fact and route are as before.
+   **Golden.** No recorded session moves: golden.json is E143's.
    **Open**
    - REC_IMAGE's task on the 13 other bodies, where a bracket still makes one picture without a word. E145, E129 and
      E132 look nearest: their task opens as E144's, and REC_FILE's inlined reply is what the rule lacks (I).
@@ -4215,7 +4216,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    `test_bracket.mjs` on E143; `test_standins.mjs` units 38/38, `test_sources.mjs --units` 23/23; `test-pure.mjs`.
    The five-aspect probe, the 11 more bodies, `test_playinfo.mjs` and `test_shotplay.mjs` ran before the last commit,
    which regroups the code and changes no file. Not run: test-all, golden, modelcheck.
-   **Golden.** Not run. No move is expected: golden.json's sessions are E143's, whose route is as before.
+   **Golden.** No recorded session moves: golden.json's sessions are E143's.
    **Open**
    - The .ORF on the 16: it needs REC_IMAGE's rec_raw_exec, the shot's Bayer frame and the RAW codec; the boards say
      nothing of the codec there (`src/fw/board.mjs` cic: UNKNOWN). TIFF's own route was not read.
@@ -4281,8 +4282,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    **Run.** `test_firstshot.mjs`: units 11 of 11 (also in `bin/test-pure.mjs`), E145 13 of 13, E129 7 of 7, with the
    mutant no-deferhold as the control. `test_recvolume.mjs`: 10 of 10 on E142, E140, E130, E133, E145 and E139, with
    no-sndlevel. `test_movieid.mjs mark`: E139 3 of 3, E145 and E129 2 of 2, and 2 of 2 on each with no-moviestart.
-   **Golden.** None expected to move: golden's sessions are E143's under control camapp 3, where none of the three is
-   installed. Not run.
+   **Golden.** No recorded session moves: golden's sessions are E143's under control camapp 3, where none of the three
+   is installed.
    **Open.**
    - The holds' limit of 100 passes is the lab's; how long the camera spins is not measured.
    - S-SNDLEVEL answers after the step, not after the component's 73 to 104 ms, so that a key released sooner is not
@@ -4325,8 +4326,9 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      is left under control camapp 1 and 2: at MENU the application of E118, E120, E122, E125, E130, E134, E137, E139,
      E140 and E144 fixes its output to the TFT (E144 `0x50d06896` writes 2 to `0x621b93c4`, D), and getOutputDisplay
      returns that word before it looks at the eye sensor (rule fixedOutput, D on 19). On the camera the menu then goes
-     to the monitor (I). The lab moves the display at the eye and LV inputs only, so S-OUTDISP keeps the EVF while an
-     output is fixed; without that MENU on the EVF is an event storm (mutant no-fixedoutput). E143, E146, E147 and
+     to the monitor (I). S-OUTDISP keeps the EVF while an output is fixed, so the lab shows the menu there. Without that
+     (mutant no-fixedoutput) the lab follows the application's output: MENU on the EVF takes the display to the TFT and
+     the menu's close brings the EVF back (X, all ten bodies). E143, E146, E147 and
      E148 fix nothing at MENU.
    - *The rotate storm, first cause.* S-TAKEOVER writes module 9's state 2, the boot take-over's, and nothing ended it.
      At 2 ChangeOutline (E143 `0x50abcf49`) returns at once for the output it has (`0x50abcff2..0x50abd032`) and skips
@@ -4337,11 +4339,17 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    - *The second cause.* Turned to the body the output is device 0 (DISPLAY_OFF; `0x51050046`), asked for by the request
      588, on E118, E120, E122, E125, E129, E130, E132, E133 and E134 12963 (rule outputDeviceRequest: E143
      `0x50abf14d`, E122 `0x5069d053`, D). S-TRAACK answered it and S-PROP stayed 1. The property now follows the device
-     asked for while the TFT is shown; mutant no-outputoff.
+     asked for, 0 (no output, a black display) and 16, the EVF (property 8), too; mutants no-outputoff and
+     output-unfollowed.
    - *What the input does.* `switch:rotate`, `switch:monitor` and both together run in the shooting screen, the menu and
      playback on E118, E122, E125, E134, E137, E139, E140, E144, E148 and on E143 under control camapp 1; on E133 and
      E142 rotate alone. With no output the application leaves the menu and playback for the shooting screen, as under
      control camapp 3 on E143.
+   - *The monitor turned to the body.* The display follows the application's own output (`src/lab/play.mjs`
+     follow_output). There MENU and PLAY show their screen on the EVF, which S-TRAACK opens within the request under
+     control camapp 1 and the firmware itself under camapp 3, and go back to no output; the eye away from the finder
+     leaves no output, a black display. On E134 and E139 PLAY first wakes the finder and a second PLAY opens playback
+     (X). On E148 the menu's EVF Adjust shows on the EVF, and OK returns to the TFT.
    - *The strobe.* The build's switch table names `0x1215`'s state 0 EV_FLASH_POPUP and state 1 EV_FLASH_POPDOWN on
      every image (D; finding 172 had it as I). It is in the tables of E140, E130 and E120 (polarity 0) and E142 and E133
      (polarity 1). The control `strobe` is wired there: 1 raises it, 0 closes it, on each. IDLE_SWITCH_STATES closes it
@@ -4355,10 +4363,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      (12 bodies in play), `test/test_modedial.mjs` (switch on five; sweep and control on E140, E130 and E120),
      `test/test_dials.mjs` on the five, `test/test_keyidle.mjs` (19 bodies), `test/test_eyeswitch.mjs` on eight,
      `test/test_joystick.mjs` on E134 and E139.
-   **Golden.** Not run. None expected: `golden.json` has E143's sessions, whose first frames did not change.
+   **Golden.** No recorded session moves: golden's sessions are E143's.
    **Open.** (1) That a camera held normally reports these states, and that a camera at rest reports the strobe closed,
-   is I: no capture of the pins. (2) The menu on the monitor with the eye at the finder on the ten bodies above needs an
-   output change that the application starts, which the lab has under control camapp 3 only. (3) Exif Flash with the
+   is I: no capture of the pins. (2) Whether S-OUTDISP should still answer at MENU on the ten bodies above, since the
+   lab follows the application's own output and can show the menu on the monitor. (3) Exif Flash with the
    strobe raised: its source in the record's header is not read. The latch that lifts the strobe, its lamp and the
    charge's converter are not modelled.
 
@@ -4423,7 +4431,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    sessions' stand-ins, both TFTs the same with and without the opt-in. `modelcheck --no-port` passes on the 16 bodies
    of kinds 2 and 3, on the TFT and, on the 11 that have one, the EVF, INFO's detail view among its steps.
 
-   **Golden.** Its scenarios are E143's: none is expected to move.
+   **Golden.** No recorded session moves: its scenarios are E143's.
 
    **Open.** A photo or film of a panel settles the I points of both. Kind 3's window and blink period (?). What the lab
    itself puts on the plane is marked like a picture: a picture taken without the live view is black there, so INFO's

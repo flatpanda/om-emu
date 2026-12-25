@@ -701,7 +701,11 @@ Multiple Exposure (E143, E146, E147; `docs/hle-gaps/4.3.md` 4.3.80, since 2026-1
 
 A sequential, an AE bracket and silent Sequential (E143, E146, E147; `docs/hle-gaps/4.6.md` 4.6.29, since 2026-12-24): a file a frame. The AF's second stage on CPU 1 gets an empty result (S-DSPENG, 4.6.26). The rate is the lab's, not the camera's; the through image between two frames is not run (S-THRFRAME), and every picture is the lab's own (S-JPEGENC).
 
-A burst (SH1, SH2, Pro Capture SH1 and SH2; E143, E146, E147; S-UHSCAP, `docs/hle-gaps/4.3.md` 4.3.72 and 4.3.78, since 2026-12-23): a frame comes each 50 ms of lab time, not at the camera's rate, and every frame is the lab's own picture, of the scene at its own release. So the number of pictures a second at SH1 says nothing about the camera. A Pro Capture shot kept before S2 has the scene of the moment after S2 at which TAKE posts it, not of its own frame.
+A burst (SH1, SH2, Pro Capture SH1 and SH2; E143, E146, E147; S-UHSCAP, `docs/hle-gaps/4.3.md` 4.3.72 and 4.3.78, since
+2026-12-23): a frame comes each 50 ms of lab time, not at the camera's rate, and every frame is the lab's own picture,
+of the scene at its own release. So the number of pictures a second at SH1 says nothing about the camera. At Pro Capture
+SH1 and SH2 a shot kept before S2 has the scene of the moment after S2 at which TAKE posts it, not of its own frame; at
+Pro Capture (39) each picture is of its own shot's capture (4.6.29).
 
 A shot with a dark frame (long-exposure noise reduction: B by default, a long time of M or S; E143, E146, E147; S-DARKSUB, `docs/hle-gaps/4.3.md` 4.3.76, since 2026-12-23): the dark frame takes as long as the exposure, but the image library's job that takes it off the picture is not run, S-SCENE's picture having no dark noise (I).
 

@@ -1228,7 +1228,6 @@ would set; the REC mark (item 35) and the lens record's layout (item 37).
    record; which setting gives it (the electronic first curtain, I) and how TAKE's modes map to the mec layer's curtain
    types (`docs/hle-gaps/7.md` 7.3) are not traced. The lab's SH1 takes a burst since 2026-12-23 (`docs/hle-gaps/4.3.md`
    4.3.72), and since 2026-12-24 SH2 and Pro Capture SH1 and SH2 take theirs (4.3.78), a mechanical sequential (drive
-   11), silent Sequential (32) and Pro Capture (39) too (`docs/hle-gaps/4.6.md` 4.6.29; PLAY after drive 39 stops the
-   session on E143, its Open). Drive 34 records a picture within 14 s of S2's release (4.3.71; drives 5, 4 and 24 were
-   not run there). Only the single drives' silence is pinned; whether the mechanism's count (H-MECCOUNT) steps at an
-   electronic release is ?.
+   11), silent Sequential (32) and Pro Capture (39) too (`docs/hle-gaps/4.6.md` 4.6.29). Drive 34 records a picture
+   within 14 s of S2's release (4.3.71; drives 5, 4 and 24 were not run there). Only the single drives' silence is
+   pinned; whether the mechanism's count (H-MECCOUNT) steps at an electronic release is ?.

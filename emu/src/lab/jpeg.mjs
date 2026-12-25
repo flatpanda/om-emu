@@ -344,7 +344,7 @@ function scanOf(start, frame) {
   for (const c of frame.components) {
     c.width = Math.ceil((frame.width * c.h) / hmax); c.height = Math.ceil((frame.height * c.v) / vmax);
     c.bh = alone ? 1 : c.h; c.bv = alone ? 1 : c.v;
-    c.pitch = cols * c.bh * 8; c.plane = new Uint8Array(c.pitch * rows * c.bv * 8); c.pred = 0;
+    c.pitch = cols * c.bh * 8; c.plane = null; c.pred = 0;
   }
   // the MCU's blocks in order: [component, column, row]
   const mcu = frame.components.flatMap((c) => Array.from({ length: c.bh * c.bv }, (_, i) => [c, i % c.bh, Math.floor(i / c.bh)]));
@@ -373,8 +373,13 @@ function scanOf(start, frame) {
     for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) c.plane[o + y * c.pitch + x] = u8(Math.round(block[8 * y + x] + 128));
   };
   let my = 0, mx = 0, n = 0;                     // the next block: its MCU and its place there
+  // a block takes two codes, so two bits at least: until the data could hold them all, nothing is read, and a damaged
+  // size asks for no memory
+  const least = start + Math.ceil((rows * cols * mcu.length) / 4);
   return (data) => {
     bytes = data;
+    if (bytes.length < least) return 'the last block';
+    for (const c of frame.components) c.plane ??= new Uint8Array(c.pitch * rows * c.bv * 8);
     for (; my < rows; my++, mx = 0) for (; mx < cols; mx++, n = 0) for (; n < mcu.length; n++) {
       const [c, bx, by] = mcu[n], from = p, bits = acc, some = left, pred = c.pred;
       try { decode(c, mx * c.bh + bx, my * c.bv + by); } catch (e) {

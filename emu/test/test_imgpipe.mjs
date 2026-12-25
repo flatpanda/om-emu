@@ -183,6 +183,10 @@ export function jpegUnits() {
   const dri = Uint8Array.from([...s.subarray(0, 2), 0xff, 0xdd, 0, 4, 0, 8, ...s.subarray(2)]);
   ok(refused(prog, /SOF2/) && refused(dri, /restart interval/) && refused(s.subarray(0, s.length - 9), /the data ends before/) && refused(s.subarray(1), /no SOI/),
     'a progressive frame, a restart interval, a cut stream and a missing SOI are refused');
+  // a damaged size, 65520 x 65520 for 150 x 70: refused before its samples, some 8 GB, are asked for
+  const huge = Uint8Array.from(s), size = jpegSegments(s).find((x) => x.marker === 0xc0).at + 5, before = process.memoryUsage().arrayBuffers;
+  huge.set([0xff, 0xf0, 0xff, 0xf0], size);
+  ok(refused(huge, /the data ends before the last block/) && process.memoryUsage().arrayBuffers - before < 1 << 24, `a size the data cannot hold is refused without the memory for it: ${(process.memoryUsage().arrayBuffers - before) >> 20} MB more`);
   // the stream in pieces: null at each piece but the last, then the picture of the whole, whatever the pieces are.
   // Each block is read once, but the one a piece cuts: symbols counts the Huffman symbols of the AC tables
   const whole = decodeJpeg(s), symbols = (size) => {

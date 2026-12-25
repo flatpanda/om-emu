@@ -73,6 +73,9 @@ export const FAMILIES = {
     // timers: the two alarm channels, their status word and the IRQ they drive, which the SCPU init attaches after 320
     // (0x5004de9e..a9, handler 0x5004e243; the words of the set, start, stop, count and handler functions
     // 0x5004e03e..0x5004e334, D; E146 and E147 name the same words as often, D; docs/hle-gaps/4.7.md 4.7.56)
+    // watchdog: the word of its time and on bit (the SCPU init writes 0x12800, 0x5004dd8f; the set 0x5000275e bits
+    // 13..0), the two kick words, each with its key (0x51a70285: +0xe0 from core 0, +0xe4 from another core), and the
+    // command that commits a store (D; E146 0x51a82285, E147 0x51a8c27b: the same words and keys, D; 4.7.62)
     scpu: {
       command: 0xf4, clock: [0xe8, 0xec], ticks: true, storage: [[0x00, 0x04], [0x08, 0x3c], [0x90, 0x90], [0x9c, 0x9c]],
       events: { pending: 0x98, ports: 0xa0, count: 7, irq: 320, message: 3 },
@@ -80,6 +83,7 @@ export const FAMILIES = {
         irq: 321, status: 0x94,
         channels: [{ compare: 0xbc, count: 0xc0, ctl: 0xc4, done: 0xc8 }, { compare: 0xcc, count: 0xd0, ctl: 0xd4, done: 0xd8 }],
       },
+      watchdog: { time: 0xdc, on: 0x10000, mask: 0x3fff, kicks: [[0xe0, 0x19191012], [0xe4, 0x19450815]], commit: 0x20041001 },
     },
     // The MN's GIO pins of the sub-CPU link (src/dev/linkpins.mjs, src/lab/scpulink.mjs; docs/om1-scpu-spec.md 3.1):
     // PER_SCPU's pin numbers (ready 102: its edge callbacks 0x5005c989 / 0x5005c9dc; request 103: 0x5005b72d(103, 0);

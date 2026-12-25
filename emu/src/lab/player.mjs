@@ -722,6 +722,7 @@ export class Player {
     if (this.session?.ad_init) used.push('H-ADINIT', 'A-ADC-1', 'A-ADC-2', 'A-ADC-3', 'A-ADC-4', 'A-ADC-5');   // the A/D driver's init and the converter (play.mjs)
     if (this.session?.uiin_start) used.push('H-UIINSTART');                                // UI_IN's start stage's A/D call and its polls (play.mjs)
     if (this.session?.ad_init && this.session.ad_reference_samples()) used.push('A-ADC-6');   // the reference channel, once sampled (play.mjs)
+    if (this.session?.sys_wdt) used.push('H-SYSWDT', 'K-WDTKICK');                         // the system's watchdog tasks (syswdt.mjs, opt-in)
     if (this.session?.power_tid) used.push('H-PWRTASK');                                    // the power task started
     if (this.session?.stb_charge_tid) used.push('H-STBCHARGE');                             // the strobe's charge task started (outside the E143 family)
     if (MODEL_INFO.boot_drivers) used.push('H-DRVINIT');                                    // the reset path's early driver inits (display.mjs)

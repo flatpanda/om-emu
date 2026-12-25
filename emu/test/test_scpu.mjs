@@ -8,7 +8,8 @@
 //              message port low and an event bit past the ports are bus errors, a port write keeps its configuration
 //              word without an effect (A-SCPU-4); the alarm channels: set, start, the count down in whole seconds, the
 //              alarm on IRQ 321 and its acknowledge as the firmware's handler makes it, a second alarm, a stop before
-//              one, the two channels apart, the refused values (4.7.56); the link's pins: the
+//              one, the two channels apart, the refused values (4.7.56), a start without the interrupt; the watchdog:
+//              its time, on bit, kicks and command, its end, the refused values (4.7.62); the link's pins: the
 //              ready pin's level in bit 4, the outputs' stores reach the far end once per change, the status holds the
 //              bit of the level the pin has (A-LINKPINS-1), a write clears only a bit whose level has gone, IRQ 119
 //              follows status & enable, a store to the input, an output store other than 0 or 1 and a status bit
@@ -115,6 +116,31 @@ function portTests(ok) {
   ok(scpu.read(ev.pending, 4, true) === 0 && throwsAs(() => scpu.write(ev.pending, 4, 4, true), BUS), 'a debugger reads the events and cannot clear them');
 }
 
+// The watchdog as the firmware's functions drive it (E143 0x5000275e, 0x51a70285; docs/hle-gaps/4.7.md 4.7.62)
+function watchdogTests(ok) {
+  const w = BOARD.scpu.watchdog;
+  if (!w) return;
+  const { scpu, clock } = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }).devices, SEC = 1e9, wd = scpu.watchdog;
+  const wr = (o, v) => scpu.write(o, v, 4, false), commit = () => wr(BOARD.scpu.command, w.commit), [[K0, KEY0], [K1, KEY1]] = w.kicks;
+  const time = (v) => { wr(w.time, v); commit(); }, kick = (o, v) => { wr(o, v); commit(); };
+  kick(K0, KEY0);
+  clock.advance(100 * SEC);
+  ok(wd.kicks[0] === 1 && wd.last === 0 && wd.out === null, 'the watchdog off: a kick is taken, no end');
+  time(0x2800);
+  clock.advance(200 * SEC);
+  ok(scpu.read(w.time, 4, false) === 0x2800 && wd.out === null, 'a time without the on bit does not run');
+  time(0x12800);
+  clock.advance(209 * SEC); kick(K1, KEY1);
+  clock.advance(218 * SEC); wr(K0, KEY0);
+  ok(wd.kicks.join() === '1,1' && wd.last === 209 * SEC, `10 s, kicked by another core's word at 9 s; a kick without the command does not count: ${wd.kicks}`);
+  clock.advance(219 * SEC - 1);
+  ok(wd.out === null, 'not out 1 ns before its time');
+  clock.advance(219 * SEC);
+  ok(wd.out?.at === 219 * SEC && wd.out.last === 209 * SEC, `out 10 s after the last kick: ${JSON.stringify(wd.out)}`);
+  ok(throwsAs(() => wr(K0, KEY1), BUS) && throwsAs(() => wr(K1, KEY0), BUS) && throwsAs(() => scpu.read(K0, 4, false), BUS) && throwsAs(() => wr(w.time, 0x4000), BUS) && throwsAs(() => scpu.write(w.time, 0, 4, true), BUS),
+    'another key, a kick word\'s read, an unknown bit of the time word and a debugger\'s write are bus errors');
+}
+
 // The alarm channels as the firmware's functions drive them (E143 0x5004e03e..0x5004e334; docs/hle-gaps/4.7.md 4.7.56)
 function alarmTests(ok) {
   const tm = BOARD.scpu.timers;
@@ -161,7 +187,7 @@ function alarmTests(ok) {
     ok(words(c) === '0 0 0 3 0' && scpu.alarms[n].fired === 2, `alarm ${name}: stopped, no alarm, its count stands: ${words(c)}`);
     set(c, 0);
     ok(throwsAs(() => wr(c.ctl, 3), BUS), `alarm ${name}: a start at compare 0 is a bus error`);
-    ok([1, 2, 4, 7].every((v) => throwsAs(() => wr(c.ctl, v), BUS)) && throwsAs(() => wr(c.count, 1), BUS) && throwsAs(() => wr(c.done, 0), BUS), `alarm ${name}: the other control values, a count write and a 0 to the done word are bus errors`);
+    ok([2, 4, 5, 7].every((v) => throwsAs(() => wr(c.ctl, v), BUS)) && throwsAs(() => wr(c.count, 1), BUS) && throwsAs(() => wr(c.done, 0), BUS), `alarm ${name}: the other control values, a count write and a 0 to the done word are bus errors`);
     set(c, 2); start(c, n);
     ok(throwsAs(() => wr(c.compare, 1), BUS), `alarm ${name}: a new compare while it runs is a bus error`);
     ok(scpu.read(c.count, 4, true) === 2 && throwsAs(() => scpu.write(c.compare, 1, 4, true), BUS), `alarm ${name}: a debugger reads the words and cannot write them`);
@@ -170,6 +196,13 @@ function alarmTests(ok) {
     while (rd(c.count)) { set(c, 1); start(c, n); clock.advance(clock.t + SEC); ack(c, n); }
   }
   const [A] = tm.channels;
+  // control 1, the start with argument 0 (docs/hle-gaps/4.7.md 4.7.62): it counts and ends without IRQ 321
+  wr(A.compare, 2); wr(A.ctl, 1);
+  ok(rd(A.count) === 2 && throwsAs(() => wr(A.ctl, 3), BUS), 'alarm A started with control 1 counts; its interrupt bit set while it runs is a bus error');
+  clock.advance(clock.t + 2 * SEC);
+  ok(words(A) === '1 1 1 0 0', `alarm A with control 1: done and its status bit, the line low: ${words(A)}`);
+  ack(A, 0);
+  ok(words(A) === '0 0 0 0 0', `alarm A with control 1: acknowledged: ${words(A)}`);
   set(A, 1); start(A, 0); set(B, 2); start(B, 1);
   clock.advance(clock.t + SEC);
   ok(rd(tm.status) === 1 && rd(A.done) === 1 && rd(B.done) === 0 && rd(B.count) === 1, 'the two channels run apart');
@@ -520,6 +553,7 @@ export function scpuUnits() {
   clockTests(ok);
   portTests(ok);
   alarmTests(ok);
+  watchdogTests(ok);
   pinTests(ok);
   memoryTests(ok);
   devTests(ok);

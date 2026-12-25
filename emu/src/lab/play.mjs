@@ -22,6 +22,7 @@ import { ResNand } from './resnand.mjs';
 import { NandCtl } from './nandctl.mjs';
 import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, laterReady, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
+import { SysWatchdog } from './syswdt.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { SioBus } from './sio.mjs';
 import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
@@ -2355,6 +2356,9 @@ export class PlaySession extends N.NavSession {
     if (this.cpu2_native) this.cpu2_bring_up();          // --cpu2 native: core 2 from its entry to its idle loop
     if (this.cpu3_native) this.cpu3_bring_up();          // --cpu3 native: core 3 the same, after core 2
     if (this.cpu1_native) this.cpu1_bring_up();          // --cpu1 native: core 1 the same, after cores 2 and 3
+    const watchdog = envVar(this.env, 'watchdog', 'OM_WATCHDOG', 'off');          // H-SYSWDT (opt-in, syswdt.mjs)
+    if (!['on', 'off'].includes(watchdog)) throw new ValueError(`watchdog ${show(watchdog)}: on or off`);
+    if (watchdog === 'on') { this.sys_wdt = new SysWatchdog(this); this.sys_wdt.bring_up(); }
     if (o.mutant !== 'no-aeinit') this.aeinit_bring_up();   // without it the interpolation's div fault comes back
     if (accOf()) this.acc_bring_up();
     if (MODEL_INFO.ui_out) this.ui_out_bring_up();         // before the file layer (E134) and the application (E143)

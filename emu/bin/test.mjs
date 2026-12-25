@@ -1495,6 +1495,16 @@ if (take("SCPU clock, ports, link pins and the sub-CPU (S-SCPUDEV)")) {
   [...sc.bad, ...ss.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += sc.bad.length + ss.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the system's watchdog tasks and the sub-CPU's watchdog they kick (H-SYSWDT, opt-in; docs/hle-gaps/4.7.md 4.7.62): E143
+// here, E146 and E147 in their own processes
+if (take("the system's watchdog (H-SYSWDT)")) {
+  const { sysWdtSession } = await import('../test/test_syswdt.mjs');
+  const runs = ['E146', 'E147'].map(async (m) => [m, await spawnPool(process.execPath, [new URL('../test/test_syswdt.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const sw = await sysWdtSession(), failed = (await Promise.all(runs)).filter(([, r]) => r.status !== 0);
+  console.log(`the system's watchdog (H-SYSWDT): E143 ${sw.checks - sw.bad.length}/${sw.checks}, E146 and E147 ${failed.length ? `${failed.length} FAILED` : 'ok'}`);
+  [...sw.bad, ...failed.flatMap(([m, r]) => (r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += sw.bad.length + failed.length;
+}
 // Interval Shooting in play, its pictures taken by the SCPU interface's alarm (docs/hle-gaps/4.7.md 4.7.56): E143
 // here, E146 and E147 in their own processes
 if (take("Interval Shooting (the SCPU's alarm channels)")) {

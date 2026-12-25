@@ -4,7 +4,7 @@
 //                   the instructions counted by the machine itself, by each way the firmware has (and / or imm16,PSW,
 //                   mov Dm,PSW, rti; IE clear or IM 0); controls: the routine without the mask, one entered masked,
 //                   one in the lab's stub or wait code, and the watch off. The watch itself: an interrupt's entry, a lab
-//                   call inside a stretch, a hook's answer, a stretch still open
+//                   call inside a stretch, a hook's answer, a stretch still open; and an interrupt that the machine takes
 //   maskSession     E143 through the session API, with a patch the test writes: a call the firmware makes for an INFO
 //                   press goes through a routine that masks, spins and unmasks, and the step reports it with its place
 //                   and caller; controls: the same routine without the mask, and the stock camera with the option on
@@ -16,6 +16,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Debugger } from '../src/debug/debugger.mjs';
 import { MaskWatch } from '../src/core/maskwin.mjs';
+import { S as CPU } from '../src/core/cpu.mjs';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const le = (v) => [v & 0xff, v >>> 8 & 0xff, v >>> 16 & 0xff, v >>> 24 & 0xff];
@@ -59,6 +60,29 @@ export function maskUnits() {
   // a stretch still open: its length so far
   const open = run([...and(0xf7ff), ...spin(100)], {});
   ok(open.stretches === 0 && open.open?.from === at && open.open.insns === 201, `a stretch still open: ${JSON.stringify(open)}`);
+
+  // an interrupt the machine takes: masked from its entry, at the handler and with its level, to the handler's `or`; the
+  // same with the watch off (IRQ 100 at level 3 by its test line, as test_debug.mjs entryWatch)
+  for (const on of [true, false]) {
+    const d = Debugger.create({ rom: blank, createHash }), handler = (CPU.vectorPage | 0x100) >>> 0, code = [...spin(500), ...or(0x800)];
+    try {
+      d.write(at, Uint8Array.from([0xcb, 0xca, 0xff]));                              // nop; bra back to it
+      d.write(handler, Uint8Array.from([...code, 0xcb]));
+      d.write(0x8000 + 4 * 3, Uint8Array.of(0x00, 0x01));                            // IVAR3
+      d.reset({ pc: at });
+      d.cpuStore(0x99200000 + 4 * 100, 1 << 3);
+      d.write(0x89A00008, Uint8Array.of(2));
+      d.write(0x89A03000 + 100, Uint8Array.of(1));
+      d.cpuStore(0x89A20000, 1);
+      d.m.setMaskWatch(on);
+      d.reset({ pc: at, sp: 0xa3010000, psw: IE_IM7, mdr: 0xa3000123 });
+      d.m.setBreakpoints([handler + code.length]);
+      d.m.cont();
+      const m = d.m.takeMasked(), x = m?.longest[0], pc = d.m.getRegs()[9];
+      ok(pc === handler + code.length && (on ? m.stretches === 1 && x.level === 3 && x.caller === null && x.from === handler && x.to === handler + code.length - 4 && x.insns === 2 * 500 + 2 : m === null),
+        `an interrupt taken, the watch ${on ? 'on' : 'off'}: at ${h8(pc)}, ${JSON.stringify(m)}`);
+    } finally { d.close(); }
+  }
 
   // the watch: an interrupt's entry opens one without a caller, its handler's or closes it
   const w = new MaskWatch({ lab: (pc) => pc === 9 });

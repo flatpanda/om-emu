@@ -66,7 +66,7 @@ import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
 import { DisplayTask, displayTaskMode } from './disptask.mjs';
 import { BODY_ALIASES } from './playui.mjs';
-import { ZOOM_DIRS, ZOOM_KEYS, zoomDriveAt } from './zoomdrv.mjs';
+import { ZOOM_DIRS, ZOOM_KEYS, zoomDriveAt, zoomDriveRefusal } from './zoomdrv.mjs';
 import { EncoderPath, EncoderError, encoderInit, encoderBoard } from './encoder.mjs';
 
 export const UIIN_VARIANT = A(0xA32DAB38), XLAT = A(0x60E48E60), XLAT_SWITCH = A(0x60E49560), SWITCH_STATE = A(0x50424F9A);
@@ -4900,8 +4900,8 @@ export class PlaySession extends N.NavSession {
       c = { ...c }; delete c.zoom_drive;
     }
     const base = this.scene ?? this.new_scene();
-    if (drive && base.lens.mount?.builtin) throw new ValueError('scene: zoom_drive: a built-in lens zooms by the camera\'s own keys, zoom_up and afon');
-    if (drive && !base.lens.mount?.power) throw new ValueError(`scene: zoom_drive: ${base.lens.mount ? `the ${base.lens.mount.name} is no power zoom` : 'no lens asked for'}`);
+    const no = drive ? zoomDriveRefusal(base.lens.mount) : null;
+    if (no !== null) throw new ValueError(no);
     const next = { ...SC.applySceneChange(this.zoom_now(base) ?? base, c), liveview: base.liveview, captures: base.captures, clips: base.clips, frame_no: base.frame_no };
     if (want !== null) next.liveview = want;
     if (next.meter === 'frame' && !this.camapp?.can_meter()) throw new ValueError(`scene: meter frame: ${this.camapp ? `the metering job of ${MODEL} is not read (S-METER: E143, E146 and E147)` : 'the camera application does not run'}`);

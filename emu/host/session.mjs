@@ -499,10 +499,10 @@ export async function openSession(o = {}) {
   const { BY_ID, controlId, usbRefusal, usbHostRefusal, slot2Refusal } = await import('../src/lab/play.mjs');
   const { sleepRefusal } = await import('../src/lab/sleep.mjs');
   const { LENS_MOUNT, camappOf } = await import('../src/lab/camapp.mjs');
-  const { applySceneChange, defaultScene, mountLens } = await import('../src/lab/scene.mjs');
+  const { applySceneChange, startScene } = await import('../src/lab/scene.mjs');
   const { readScenePhoto } = await import('./scenephoto.mjs');
-  const { lensOf } = await import('../src/lab/lenses.mjs');
-  const { ZOOM_DIRS } = await import('../src/lab/zoomdrv.mjs');
+  const { lensOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE } = await import('../src/lab/lenses.mjs');
+  const { ZOOM_DIRS, zoomDriveRefusal } = await import('../src/lab/zoomdrv.mjs');
   const { HAS_TOUCH } = await import('../src/lab/display.mjs');
   const { BODY_ALIASES } = await import('../src/lab/playui.mjs');
   const { STORAGE } = await import('../src/lab/storage.mjs');
@@ -607,11 +607,13 @@ export async function openSession(o = {}) {
   const planned = (o.tokens ?? []).map(parse);
   // the scene: tokens given up front, each applied to a scene of the session's kind as its Player will (scene_input),
   // from the default again after a restart or a power-off: a key, a value or a layer the scene does not have is a usage
-  // error before the boot
+  // error before the boot. A body with a built-in lens has it on the scene from the start (play.mjs new_scene): here
+  // with its ends for steps, which refuse what its own do, as the firmware is not read yet
   const newScene = () => {
+    if (!LENS_MOUNT && BUILTIN_LENSES[MODEL]) return startScene(builtinLens(MODEL, BUILTIN_RANGE));
     const lens = LENS_MOUNT ? process.env.OM_EMU_LENS_MODEL || null : null;
-    if (lens === null) return defaultScene();
-    try { return mountLens(defaultScene(), lensOf(lens)); } catch { return defaultScene(); }     // (a lens it does not know: the session says so)
+    if (lens === null) return startScene(null);
+    try { return startScene(lensOf(lens)); } catch { return startScene(null); }     // (a lens it does not know: the session says so)
   };
   let sc = null;
   for (const st of planned) {
@@ -619,7 +621,10 @@ export async function openSession(o = {}) {
     if (st.kind !== 'scene') continue;
     const { liveview: _, zoom_drive = 0, ...change } = st.change;
     if (!ZOOM_DIRS.includes(zoom_drive)) throw new TokenError(`${st.text}: scene: zoom_drive ${JSON.stringify(zoom_drive)}: 1 (tele), -1 (wide) or 0 (stop)`);
-    try { sc = applySceneChange(sc ?? newScene(), change); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
+    sc ??= newScene();
+    const no = zoom_drive ? zoomDriveRefusal(sc.lens.mount) : null;
+    if (no !== null) throw new TokenError(`${st.text}: ${no}`);
+    try { sc = applySceneChange(sc, change); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
   }
   const pairs = (list, what) => (list ?? []).map((item) => {
     const at = item.indexOf('=');

@@ -2852,6 +2852,15 @@ if (take("the session's touch, scene and cable tokens")) {
   [...u.bad, ...s.bad, ...(r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `E147: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += u.bad.length + s.bad.length + (r.status === 0 ? 0 : 1);
 }
+// the scene: tokens' check before the boot against the scene the body starts with (test_scenetokens.mjs): a built-in
+// lens, the lens asked for, none, a process each and no firmware read
+if (take("the scene tokens before the boot")) {
+  const { sceneTokenUnits } = await import('../test/test_scenetokens.mjs');
+  const u = await sceneTokenUnits();
+  console.log(`the scene tokens before the boot: ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  bad += u.bad.length;
+}
 // the play workload's digest (bin/playperf.mjs against scenarios/session_replay.mjs WORKLOAD_DIGEST, which bin/webgate.mjs
 // holds node's and Chrome's workloads to), whole and in 1 M instruction slices, a process each: a change of a default
 // that moves it re-pins it with its reason

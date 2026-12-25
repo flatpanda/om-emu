@@ -39,6 +39,8 @@
 // models is refused), the overlay made and checked as bin/play.mjs makes it (checks/lib/env.mjs; a refusal fails the
 // run before any step), its line printed first, its audit after each device's line (src/lab/patchaudit.mjs); implies
 // --no-port (src/fw/ports.mjs stays the stock blocks' tables). The tables above are the stock firmware's.
+// A MODEL named without its unpacked firmware is refused before anything runs (exit 1); of the default set such bodies
+// are left out and named on the last line.
 //   node emu/bin/modelcheck.mjs [MODEL ...] [--no-port] [--card-size GiB] [--patch FILE... | --main FILE]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,8 +89,9 @@ const noPort = args.includes('--no-port') || OVERLAY !== null;
 // body, its port step skipped, with its known refusals held strictly (FRAME_XFAIL; docs/hle-gaps/4.2.md 4.2.9; its
 // MENU_EVF_XFAIL entry is gone since its default is camapp 3, docs/hle-gaps/4.1.md 4.1.43)
 const REFERENCE = 'E143';
-const models = (want.length ? want : Object.keys(MODELS).filter((k) => k !== REFERENCE && MODELS[k].checked))
-  .filter((k) => fs.existsSync(path.join(REPO, romPath(MODELS[k]))));
+const chosen = want.length ? want : Object.keys(MODELS).filter((k) => k !== REFERENCE && MODELS[k].checked);
+const absent = chosen.filter((k) => !fs.existsSync(path.join(REPO, romPath(MODELS[k])))), models = chosen.filter((k) => !absent.includes(k));
+if (want.length && absent.length) { console.log(`modelcheck: no unpacked firmware for ${absent.join(', ')}${models.length ? ': nothing run' : ''}`); process.exit(1); }
 
 // [key, GUI state name after it, card images after it]
 const PATH = [['start', null, 0], ['s1', null, 0], ['s2', null, 1], ['play', 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', 1],
@@ -432,8 +435,6 @@ for (const m of models) {
   if (problems.length) bad++;
   }
 }
-if (!models.length) {
-  console.log(want.length ? `modelcheck: no unpacked firmware for ${want.join(', ')}` : 'modelcheck: no ported model with its firmware unpacked');
-  if (want.length) process.exit(1);
-}
+if (!models.length) console.log('modelcheck: no ported model with its firmware unpacked');
+if (absent.length) console.log(`modelcheck: NOT RUN, no unpacked firmware: ${absent.join(', ')}`);
 process.exit(bad ? 1 : 0);

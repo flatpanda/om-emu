@@ -7,6 +7,8 @@
 //                   record, alone and beside a good one; the sessions check compares are those of both sides, so one
 //                   that golden.json lacks and one that did not run are listed, under names too (control: a session of
 //                   another name is not).
+//                   bin/modelcheck.mjs, in a copy without firmware: a named body without its blocks refuses the run,
+//                   also beside one that has them; the default set names the bodies it leaves out.
 //   node emu/test/test_gatetools.mjs
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,6 +16,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRuns, select, verdict, Refusal } from '../bin/checks.mjs';
 import { unknownNames, comparedSessions } from '../bin/golden.mjs';
+import { MODELS, romPath } from '../src/fw/models.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const node = (args, env = {}) => spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60000 });
@@ -56,6 +59,18 @@ export function gateToolsUnits() {
     ok(cmp([], [...Object.keys(rec), 'run/new']) === 'check/nav check/nav#2 osd play-perf play-perf#2 run/kernel run/new', `golden check: a session golden.json lacks is not compared: ${cmp([], [...Object.keys(rec), 'run/new'])}`);
     ok(cmp([], ['osd']) === 'check/nav check/nav#2 osd play-perf play-perf#2 run/kernel', 'golden check: a recorded session that did not run is not compared');
     ok(cmp(['play-perf', 'check/nav'], ['play-perf', 'check/nav', 'check/nav#2', 'check/nav#3']) === 'check/nav check/nav#2 check/nav#3 play-perf play-perf#2', 'golden check NAME: a lab lost or gained is not compared, or another name\'s session is');
+
+    // ---- bin/modelcheck.mjs: a copy of src and bin beside made-up blocks
+    for (const d of ['src', 'bin']) fs.cpSync(path.join(EMU, d), path.join(tmp, 'emu', d), { recursive: true });
+    const mc = (...a) => node([path.join(tmp, 'emu/bin/modelcheck.mjs'), '--no-port', ...a]);
+    const none = mc();
+    const left = Object.keys(MODELS).filter((k) => MODELS[k].checked);
+    ok(none.status === 0 && none.stdout.trim().split('\n').at(-1) === `modelcheck: NOT RUN, no unpacked firmware: ${left.join(', ')}`, `modelcheck without firmware: exit ${none.status} ${none.stdout.slice(-300)}${none.stderr.slice(-200)}`);
+    const block = path.join(tmp, romPath(MODELS.E118));
+    fs.mkdirSync(path.dirname(block), { recursive: true });
+    fs.writeFileSync(block, '');
+    const mixed = mc('E118', 'E147');
+    ok(mixed.status === 1 && mixed.stdout === 'modelcheck: no unpacked firmware for E147: nothing run\n', `modelcheck E118 E147 without E147's blocks: exit ${mixed.status} ${mixed.stdout.slice(0, 300)}${mixed.stderr.slice(-200)}`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   return { checks, bad };
 }

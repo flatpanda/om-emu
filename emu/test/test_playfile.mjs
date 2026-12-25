@@ -58,6 +58,10 @@ export function playFileUnits() {
   const MM = [0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0], II = [0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0];
   const got = [app1(MM), app1(II), plain, app1(MM.with(11, 0x13)), app1(MM).subarray(0, 24), Uint8Array.of(0xFF, 0xD8), withOrientation(base, 3)].map(exifOrientation);
   ok(J(got) === '[6,8,1,1,1,1,3]', `the Orientations read: ${J(got)}`);
+  // behind fill bytes and behind segments that are no APPn, as refs/exif.mjs reads it
+  const lead = (bytes, ...more) => Uint8Array.of(0xFF, 0xD8, ...more, ...bytes.subarray(2)), COM = [0xFF, 0xFE, 0, 5, 0x61, 0x62, 0x63], DQT = [0xFF, 0xDB, 0, 67, ...new Array(65).fill(1)];
+  const behind = [[0xFF], [0xFF, 0xFF, 0xFF], COM, DQT, [0xFF, ...COM, 0xFF]].map((more) => lead(withOrientation(base, 6), ...more));
+  ok(behind.every((b) => exifOrientation(b) === 6 && readExif(b).ifd0.get(0x112) === 6 && decodeJpeg(b).width === 96), `behind fill bytes, COM and DQT: ${J(behind.map(exifOrientation))}`);
   // the frame: every pixel's Y, and the pair's Cb and Cr of its even pixel; an odd width
   for (const [w, h, s] of [[96, 64, [1, 1]], [96, 64, [2, 1]], [96, 64, [2, 2]], [97, 65, [2, 2]]]) {
     const d = decodeJpeg(encodeJpeg(w, h, cornerPicture(w, h), s, 4)), [fw, fh, rows] = jpegFrame(d), [Y, Cb, Cr] = d.components;

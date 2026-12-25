@@ -17,9 +17,11 @@ import { cardFile, CardFsError } from './cardfs.mjs';
 export const QUARTERS = new Map([[1, 0], [6, 1], [3, 2], [8, 3]]);
 const ORIENTATION = 0x112, SHORT = 3;
 
-// The Orientation of a JPEG's Exif header (its first APP1, IFD0), or 1 for a file without the header or the tag
+// The Orientation of a JPEG's Exif header (its first Exif APP1, wherever it is before the scan; IFD0), or 1 for a file
+// without the header or the tag
 export function exifOrientation(b) {
-  for (let at = 2; at + 4 <= b.length && b[at] === 0xff && b[at + 1] >= 0xe0 && b[at + 1] <= 0xef;) {
+  for (let at = 2; at + 4 <= b.length && b[at] === 0xff && b[at + 1] !== 0xda;) {
+    if (b[at + 1] === 0xff) { at += 1; continue; }                                 // T.81 B.1.1.2: a fill byte before the marker
     const end = Math.min(b.length, at + 2 + (b[at + 2] << 8 | b[at + 3])), t = at + 10;
     if (end < at + 4) return 1;
     if (b[at + 1] === 0xe1 && String.fromCharCode(...b.subarray(at + 4, t)) === 'Exif\0\0') {

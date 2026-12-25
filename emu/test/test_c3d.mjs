@@ -2,8 +2,9 @@
 // wheels, dials and lines, its task native and CPU 1's part in the lab
 //   c3dDrawUnits  (no firmware) src/lab/c3ddraw.mjs: Live GND's place by the firmware's formulas, its line and marker on
 //                 a surface with a made sprite table (the line through the marker, turned by the angle, mirrored; the
-//                 sprite's first row the lowest), a pixel over nothing and over another; without the sprite, and for a
-//                 kind it has no drawing of, no picture
+//                 sprite's first row the lowest), a pixel over nothing and over another; the corners of Color Creator's
+//                 and Partial Color's markers; without the sprite, and for a kind it has no drawing of, no picture.
+//                 Control: the hue turned the other way puts the marker elsewhere
 //   c3dRuleUnits  (the blocks of E143, E146 and E147, and E118's where it is unpacked) src/fw/facts.mjs c3dModule and
 //                 c3dSprites against the addresses read in the disassembly; undefined on E118. Controls: a second copy
 //                 of a look-up and a changed form are refused
@@ -13,7 +14,11 @@
 //                 each cleared whole, and the drawn buffer's word follows; one of another kind draws nothing; END makes
 //                 the module idle, and a START after it begins with the first buffer again; a START while a drawing
 //                 is on waits for its END. Control: with the lab's turn held the word does not change
-//   node emu/test/test_c3d.mjs [--draw] [--rules] [--session]       (OM_EMU_MODEL=E146, E147 for the other bodies)
+//   wheelSession  (the process's model: E143 or E147) Color Creator by the camera's own controls, E143's on the Super
+//                 Control Panel's Picture Mode, E147's the creative dial at CRT: the GUI asks for {hue, vivid} {0, 4},
+//                 the main dial's step for {0, 5} and the sub dial's for {29, 5}; each picture has the firmware's
+//                 marker at the formula's corner and not at the two others', and the screen shows the plane
+//   node emu/test/test_c3d.mjs [--draw] [--rules] [--session] [--wheel]       (OM_EMU_MODEL=E146, E147 for the other bodies)
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -32,22 +37,26 @@ const WORDS = {
   E147: { drawn: 0x62b7a2ac, status: 0xa320e838, device: 0xa320e834, width: 0xa320e830, height: 0xa320e832, layer: 0xa3405af4, buffers: 0xa320e778 },
 };
 const SPRITES = {
-  E143: { sets: 0x612b2a18, count: 9, rects: 0x612b2910, lists: 0x612b2b10, listCount: 9 },
-  E146: { sets: 0x612cb0ec, count: 10, rects: 0x612cafd4, lists: 0x612cb1f4, listCount: 10 },
-  E147: { sets: 0x612e07c4, count: 11, rects: 0x612e055c, lists: 0x612e090c, listCount: 21 },
+  E143: { sets: 0x612b2a18, count: 9, rects: 0x612b2910, lists: 0x612b2b10, listCount: 9, hues: 0x612b2a60 },
+  E146: { sets: 0x612cb0ec, count: 10, rects: 0x612cafd4, lists: 0x612cb1f4, listCount: 10, hues: 0x612cb13c },
+  E147: { sets: 0x612e07c4, count: 11, rects: 0x612e055c, lists: 0x612e090c, listCount: 21, hues: 0x612e081c },
 };
 const LOOKUPS = { E143: 0x101ce87, E146: 0x1027141, E147: 0x103070e };
 const FORMS = { E143: 0x101d985, E146: 0x1027c99, E147: 0x103106e };   // the drawn-buffer function in the block
 
 export async function c3dDrawUnits() {
   const t = tester('C3D pictures'), { ok } = t;
-  const { Surface, Sprites, drawPicture, liveGndPlace } = await import('../src/lab/c3ddraw.mjs');
+  const { Surface, Sprites, drawPicture, liveGndPlace, creatorPlace, partPlace } = await import('../src/lab/c3ddraw.mjs');
   const param = (x, y, angle, mirror) => new Uint8Array([x & 0xFF, y & 0xFF, angle & 0xFF, angle >> 8, mirror, 0]);
   // the places by hand: W (X + 60) / 120, (600 - H + 1) + (H - 1) (60 - Y) / 120, each quotient cut
   for (const [p, w, hh, want] of [[param(0, 0, 0, 0), 800, 600, { x: 400, y: 300, turn: 90, sprite: [380, 280] }], [param(30, -20, 45, 0), 800, 600, { x: 600, y: 400, turn: 45, sprite: [580, 380] }],
     [param(30, -20, 45, 1), 800, 600, { x: 200, y: 400, turn: -225, sprite: [180, 380] }], [param(-7, 11, 359, 0), 640, 480, { x: 282, y: 316, turn: -269, sprite: [262, 296] }]]) {
     ok(same(liveGndPlace(p, w, hh, 600), want), `the place of ${p} on ${w} x ${hh}: ${JSON.stringify(liveGndPlace(p, w, hh, 600))}, want ${JSON.stringify(want)}`);
   }
+  // the hue wheels' markers: {hue, vivid} as the GUI sends them (X), 160 + R(-12 hue) of 20 vivid, less 20
+  const corners = (sign) => [[0, 4], [0, 5], [29, 5]].map(([hue, vivid]) => creatorPlace(sign * hue, vivid));
+  ok(same(corners(1), [[140, 220], [140, 240], [119, 238]]) && same(corners(-1), [[140, 220], [140, 240], [161, 238]]), `Color Creator's marker: ${JSON.stringify(corners(1))}, turned the other way ${JSON.stringify(corners(-1))}`);
+  ok(same([0, 1, 9].map(partPlace), [[112, 207], [144, 201], [112, 17]]), `Partial Color's marker: ${JSON.stringify([0, 1, 9].map(partPlace))}`);
   // pixels: alpha, B, G, R
   const s = new Surface(2, 2);
   s.blend(0, 0, 200, 100, 50, 0.5); s.blend(1, 1, 0, 0, 0, 1); s.blend(1, 1, 255, 255, 255, 0.25); s.blend(2, 0, 9, 9, 9, 1);
@@ -173,8 +182,58 @@ export async function c3dSession() {
   return { checks: t.checks, bad: t.bad };
 }
 
+export async function wheelSession() {
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const t = tester(`${MODEL} Color Creator`), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device: 'tft' }, env);
+  const SIDE = 320, PLACES = [[[0, 4], [140, 220]], [[0, 5], [140, 240]], [[29, 5], [119, 238]]];
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, c3d = s.camapp.c3d;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const send = (input) => { pl.run_input(input); if (pl.error) throw pl.error; };
+    const key = (k, rest) => { s.key(k, 'down'); s.camapp.pump(); idle(150); s.key(k, 'up'); s.camapp.pump(); idle(rest); };
+    const dial = (id) => { send({ type: 'dial', id, detents: 1 }); idle(400); };
+    // the marker's opaque pixels in the last picture with its lower left corner at (x, y): how many are not there
+    const missing = ([x, y]) => {
+      const m = c3d.tables().get(1, 328, 1), px = lab.sim.read(c3d.last.buffer, 4 * SIDE * SIDE);
+      let n = 0;
+      for (let j = 0; j < m.h; j++) for (let i = 0; i < m.w; i++) {
+        const o = m.at(i, j), q = 4 * ((SIDE - 1 - y - j) * SIDE + x + i);
+        if (m.bytes[o] === 255 && !same([...m.bytes.subarray(o, o + 4)], [...px.subarray(q, q + 4)])) n += 1;
+      }
+      return n;
+    };
+    const screen = () => Array.from(lab.compose('tft', false, false).words);
+    idle(500);
+    if (MODEL === 'E147') send({ type: 'switch', id: 'creative_dial', value: 4 });
+    else { key('ok', 600); for (let i = 0; i < 6; i++) dial('main'); key('ok', 800); key('down', 500); }
+    idle(500);
+    const shown = [];
+    for (const [k, [want]] of PLACES.entries()) {
+      if (k) dial(k === 1 ? 'main' : 'sub');
+      const p = lab.sim.read(c3d.last?.param ?? 0, 4), asked = [p[0] | p[1] << 8, p[2] | p[3] << 8], off = PLACES.map(([, at]) => missing(at));
+      ok(c3d.last?.kind === 1 && same(asked, want), `picture ${k}: kind ${c3d.last?.kind}, {hue, vivid} ${asked}, want ${want}`);
+      ok(off.every((n, i) => (i === k ? n === 0 : n > 50)), `picture ${k}: the marker's pixels missing at the places of ${JSON.stringify(PLACES.map(([a]) => a))}: ${off}`);
+      pl.publish_frame();
+      ok(!pl.frame_error, `picture ${k}: ${pl.frame_error?.slice(0, 200)}`);
+      shown.push(screen());
+    }
+    const moved = (a, b) => a.filter((x, i) => x !== b[i]).length;
+    ok(moved(shown[0], shown[1]) > 1000 && moved(shown[1], shown[2]) > 1000, `the screen: ${moved(shown[0], shown[1])} and ${moved(shown[1], shown[2])} pixels change`);
+    const used = pl.stand_ins_in_use();
+    ok(['H-C3DSTART', 'S-C3DEXE', 'S-C3DDRAW', 'A-IMGARGB-1'].every((x) => used.includes(x)) && !used.includes('S-C3DREQ') && !used.includes('S-C3D'), `in use: ${used.filter((x) => /C3D|IMGARGB/.test(x))}, not drawn ${c3d.undrawn}`);
+  } catch (e) { t.bad.push(`${MODEL}: ${e.stack.slice(0, 900)}`); }
+  finally { try { pl.close_session(); } catch { /* the session stopped */ } }
+  return { checks: t.checks, bad: t.bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const only = process.argv.slice(2), runs = [['--draw', 'C3D\'s pictures', c3dDrawUnits], ['--rules', 'the C3D module\'s rules', c3dRuleUnits], ['--session', 'C3D\'s requests', c3dSession]];
+  const only = process.argv.slice(2), runs = [['--draw', 'C3D\'s pictures', c3dDrawUnits], ['--rules', 'the C3D module\'s rules', c3dRuleUnits], ['--session', 'C3D\'s requests', c3dSession], ['--wheel', 'Color Creator in play', wheelSession]];
   let bad = 0;
   for (const [flag, what, run] of runs) {
     if (only.length && !only.includes(flag)) continue;

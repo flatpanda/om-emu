@@ -733,10 +733,12 @@ if (take("the plane the GPU draws")) {
   }
 }
 // C3D, the module that has the GPU draw the GUI's wheels, dials and lines, on the OM-1's board: its words by rule, the
-// lab's painter, and its requests on E143, E146 and E147, each in a process of its own (test_c3d.mjs, docs/hle-gaps/4.2.md 4.2.19)
+// lab's painter, and its requests on E143, E146 and E147 and Color Creator on E143 and E147, each in a process of its
+// own (test_c3d.mjs, docs/hle-gaps/4.2.md 4.2.19)
 if (take("C3D's requests")) {
   const { c3dRuleUnits, c3dDrawUnits } = await import('../test/test_c3d.mjs');
-  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_c3d.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const runs = [['E143', '--session'], ['E146', '--session'], ['E147', '--session'], ['E143', '--wheel'], ['E147', '--wheel']].map(([m, part]) =>
+    [m, spawnPool(process.execPath, [new URL('../test/test_c3d.mjs', import.meta.url).pathname, part], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const du = await c3dDrawUnits();
   console.log(`C3D's pictures: ${du.checks - du.bad.length}/${du.checks}`);
   du.bad.forEach((x) => console.log('  ', x));

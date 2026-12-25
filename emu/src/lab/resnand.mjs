@@ -57,7 +57,7 @@ export const SUB_TABLES = [0xA32DB1C4, 0xA32DB1F4], SUB_COUNT = 12;
 // its error path (0x501a942a) (D; E146's at the same addresses, E147's 0xa32da434 and 0xa32da430, D: its 0x501b6164,
 // 0x501b6107)
 export const SOUND_DESCRIPTOR = A(0xA32DB188), SOUND_LAST = A(0xA32DB184), SOUND_ERASED_LOG = 0x1F000003;
-// the sub-table of group 0x8006 by the firmware's byte map (E143 0x602a49e3)
+// the sub-table of group 0x8006 by the firmware's byte map (test/test_resnand.mjs checks it against that map)
 export const SPRITE_SUB = 5;
 // the tables of a resTables layout as TABLES and SUB_TABLES give E143's: {tables: {[type]: [buffer, table]}, sub:
 // [buffers, tables], count}

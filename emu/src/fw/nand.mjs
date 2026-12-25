@@ -172,7 +172,10 @@ const INDEX_MAX = 0x10000, LARGE_DATA_FLAGS = 0x0106;
 // entry in it.
 //   0x8001, 0  Grainy Film's grain, 1536 x 1536 bytes: the cached texture builder's build asks its size and reads it
 //              (E143 0x504ac425 and 0x504ac464, E147 0x504ae099, D; docs/hle-gaps/4.3.md 4.3.49, 4.8.md 4.8.43)
-export const KEPT_RESOURCES = [{ type: 0x8001, id: 0, sub: 0 }];
+//   0x8006     the sprites of the screens the GPU draws (src/lab/c3dtask.mjs; docs/hle-gaps/4.2.md 4.2.19), 32 bits a
+//              pixel, by the atlas load (E143 0x5101cd04, E147 0x5103050c, D): item 0 Color Creator's and Partial Color's
+//              on the three, 1 and 3..13 E147's Profile Select (E146's 1, E147's 2 and 14 are under RECORD_MAX)
+export const KEPT_RESOURCES = [{ type: 0x8001, id: 0, sub: 0 }, ...[0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((id) => ({ type: 0x8006, id, sub: 5 }))];
 export async function nandExtract(areas, read, { skip = [], keep = KEPT_RESOURCES } = {}) {
   const ranges = [];
   const add = (a, n) => { if (n > 0) ranges.push([a, a + n]); };

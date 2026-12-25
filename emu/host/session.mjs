@@ -37,7 +37,7 @@
 //   maskReport true (each record's masked and the summary's masked_longest: the longest stretches with interrupts
 //   masked, src/core/maskwin.mjs), nand 'extract'
 //   (the default: unpacked/<code>'s NAND extract, whose records stop
-//   at 64 KiB but for the images and Grainy Film's grain, src/fw/nand.mjs) | 'bin' (the whole NAND read from the model's
+//   at 64 KiB but for the images and the few src/fw/nand.mjs names) | 'bin' (the whole NAND read from the model's
 //   .BIN, checks/lib/env.mjs loadNandBin: a record the extract does not keep),
 //   out DIR (session-N.json logs; relative paths of the tokens resolve
 //   against it), settle MS (the lab time after a press, a dial or a switch; default 600), tokens [TEXT...]

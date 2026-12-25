@@ -5262,11 +5262,14 @@ export function c3dModule(img) {
 // mov RECTS,a0; mov (d0,a0),a1` (0x5101ced5). The load of a drawing's atlases, `cmp LISTS,d1; blt; ret; .. add
 // LISTS,d0`. SETS holds {u32 entries, u16 count} of 8 bytes a set, an entry {u32 id, u32 atlas << 16 | rectangle}; RECTS
 // {u32 rectangles} of 8 bytes an atlas, a rectangle {x, y, w, h} u16; the lists {u32 rows, u16 count} of 8 bytes, a row
-// {atlas, width, height} u16. Returns {sets, count, rects, lists, listCount} (run-time addresses); undefined where the
-// block has neither function; throws for one alone or two of one.
+// {atlas, width, height} u16. Partial Color's drawing takes its marker's id from a table of u16 by the hue, `movhu
+// (a2),d1; mov HUES,a0; add d1,d1; movhu (d1,a0),d0; mov -16.0,d1` (D: E143 0x5101b86a, E146 0x510259da, E147
+// 0x5102f75b). Returns {sets, count, rects, lists, listCount, hues} (run-time addresses); undefined where the block has
+// neither function; throws for one alone, two of one, or without that one load of HUES.
 const C3D_COUNT = [0xaa, null, 0xc2], C3D_SETS = [0xf8, 0xc0, 0x03, 0xf1, 0xe0, 0xfc, 0xd0], C3D_RECTS = [0xf8, 0xc4, 0x10, 0xf8, 0xc0, 0x03, 0xfc, 0xdc, null, null, null, null, 0xf3, 0x90];
 const C3D_SETS_SPAN = 0x40, C3D_COUNT_SPAN = 0x20;
 const C3D_ATLASES = [0x04, 0x46, 0x28, 0x46, 0x2c, 0x46, 0x30, 0x81, 0x1d, 0xa5, null, 0xc0, 0x05, 0xdf, 0xf0, 0x44, 0x1c, 0xf8, 0xc0, 0x03, 0xfc, 0xc0];
+const C3D_HUES = [0xf0, 0x66, 0xfc, 0xdc, null, null, null, null, 0xe5, 0xf4, 0x84, 0xfc, 0xcd, 0x00, 0x00, 0x80, 0xc1];
 export function c3dSprites(img) {
   const rule = 'c3dSprites', places = (form) => {
     const at = [];
@@ -5278,8 +5281,11 @@ export function c3dSprites(img) {
   const load = places(C3D_ATLASES);
   if (!look.length && !load.length) return undefined;
   if (look.length !== 1 || load.length !== 1) throw new Error(`${rule}: ${look.length} sprite look-ups and ${load.length} atlas loads, want one of each`);
+  const hues = places(C3D_HUES);
+  if (hues.length !== 1) throw new Error(`${rule}: ${hues.length} loads of a marker's id by the hue, want one`);
   const { rects, sets, count } = look[0];
-  return { sets: u32(img, sets + C3D_SETS.length), count: img[count + 1], rects: u32(img, rects + 8), lists: u32(img, load[0] + C3D_ATLASES.length), listCount: img[load[0] + 10] };
+  return { sets: u32(img, sets + C3D_SETS.length), count: img[count + 1], rects: u32(img, rects + 8), lists: u32(img, load[0] + C3D_ATLASES.length), listCount: img[load[0] + 10],
+    hues: u32(img, hues[0] + 4) };
 }
 
 // The A/D driver's init (fact 'adc', src/lab/play.mjs H-ADINIT; docs/hle-gaps/4.7.md 4.7.20), which the boot calls at

@@ -68,6 +68,8 @@ export class Sprites {
     this.kept.set(key, out);
     return out;
   }
+  // Partial Color's marker by the hue
+  hue(k) { return u16(this.read(this.t.hues + 2 * k, 2), 0); }
   // the sprite for Surface.sprite, or null
   get(set, id, list) {
     const r = this.rect(set, id), a = r && this.atlas(list, r.atlas);
@@ -76,7 +78,7 @@ export class Sprites {
   }
 }
 
-const WHITE = [255, 255, 255], RAD = Math.PI / 180;
+const WHITE = [255, 255, 255], GREY = [128, 128, 128], RAD = Math.PI / 180;
 
 // LIVE_GND's place (D: E146 and E147, kind 9's drawing): the parameter {centre X s8, centre Y s8, angle u16 in degrees,
 // mirror u8} on a layer of W x H pixels at the top of a surface `height` high. {x, y: the point the line goes through,
@@ -98,9 +100,41 @@ function liveGnd(surface, p, layer, sprites) {
   return true;
 }
 
+// A point at radius r on the spoke turned counter-clockwise by `degrees` from the top, about a centre (c, c), rounded as
+// the firmware rounds (a half up; no point here is negative)
+const spoke = (c, r, degrees) => [c - r * Math.sin(degrees * RAD), c + r * Math.cos(degrees * RAD)].map((v) => Math.floor(v + 0.5));
+
+// COLOR_CREATOR (D: kind 1's drawing): the parameter {hue u16 0..29, vivid u16 0..7, 4 the GUI's 0} on
+// 320 x 320: the wheel, the circle of the vivid (white at 4, else grey; none at 7), eight dots up the hue's spoke and the
+// marker on it. creatorPlace: the marker's lower left corner
+const CREATOR = { set: 1, list: 1, wheel: [326, 327], at: [4, 3], centre: 160, step: 20, dot: 329, marker: 328, hues: 30, vivids: 8 };
+export function creatorPlace(hue, vivid) { return spoke(CREATOR.centre, CREATOR.step * vivid, -12 * hue).map((v) => v - 20); }
+function colorCreator(surface, p, layer, sprites) {
+  const C = CREATOR, hue = u16(p, 0), vivid = u16(p, 2), get = (id) => sprites.get(C.set, id, C.list);
+  const wheel = get(C.wheel[hue ? 1 : 0]), dot = get(C.dot), marker = get(C.marker);
+  if (!wheel || !dot || !marker || hue >= C.hues || vivid >= C.vivids) return false;
+  surface.sprite(wheel, ...C.at);
+  if (vivid < 7) surface.stroke((x, y) => Math.hypot(x - C.centre, y - C.centre) - (C.step * vivid + 1), 1, vivid === 4 ? WHITE : GREY);
+  for (let k = 0; k < C.vivids; k++) { const [x, y] = spoke(C.centre, C.step * k, -12 * hue); surface.sprite(dot, x - 5, y - 11); }
+  surface.sprite(marker, ...creatorPlace(hue, vivid));
+  return true;
+}
+// PART_COLOR (D: kind 0's drawing): the parameter {hue u16 0..17} on 256 x 256: the wheel and the hue's
+// own marker
+const PART = { set: 0, list: 0, wheel: 330, at: [13, 11], centre: 128, radius: 95, hues: 18 };
+export function partPlace(hue) { return spoke(PART.centre, PART.radius, -20 * hue).map((v) => v - 16); }
+function partColor(surface, p, layer, sprites) {
+  const hue = u16(p, 0), wheel = sprites.get(PART.set, PART.wheel, PART.list);
+  const marker = hue < PART.hues ? sprites.get(PART.set, sprites.hue(hue), PART.list) : null;
+  if (!wheel || !marker) return false;
+  surface.sprite(wheel, ...PART.at);
+  surface.sprite(marker, ...partPlace(hue));
+  return true;
+}
+
 // the kinds drawn, by kind: the parameter's bytes read and the drawing (surface, parameter, layer, sprites), which
 // answers false where the host has not the kind's sprites
-const DRAWINGS = { 9: [6, liveGnd] };
+const DRAWINGS = { 0: [4, partColor], 1: [4, colorCreator], 9: [6, liveGnd] };
 export const parameterBytes = (kind) => DRAWINGS[kind]?.[0] ?? 0;
 // One picture of w x h pixels for a layer that shows layer.w x layer.h of it: the surface's bytes, or null where the lab
 // has no drawing of the kind or not its sprites

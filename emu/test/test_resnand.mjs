@@ -30,7 +30,7 @@
 //   node emu/test/test_resnand.mjs [--session]
 import { walk, sum32, PERM } from '../src/fw/olyfw.mjs';
 import * as N from '../src/fw/nand.mjs';
-import { ResNand, ResNandError } from '../src/lab/resnand.mjs';
+import { ResNand, ResNandError, SPRITE_SUB } from '../src/lab/resnand.mjs';
 import { MODELS, nandPath } from '../src/fw/models.mjs';
 import { checkNand } from '../src/fw/labfw.mjs';
 
@@ -137,7 +137,7 @@ export async function resnandUnits() {
     // an extract made before it kept the images: the file has another name (nandPath), so it counts as missing and is made
     // again, and its digest is refused by name (E143's of 2026-12-23, .nand2.bin)
     const paths = Object.values(MODELS).filter((m) => m.res_nand).map(nandPath);
-    ok(paths.length === 3 && paths.every((p) => p.endsWith('.BIN.nand3.bin')), `the extracts' names: ${paths}`);
+    ok(paths.length === 3 && paths.every((p) => p.endsWith('.BIN.nand4.bin')), `the extracts' names: ${paths}`);
     ok(throwsAs(() => checkNand('d1bb5199e8621fc3dcbfd8393519393f75c4f7cbd723e7a493c9858d5cda6fa5'), Error, /the NAND extract is not/), 'an older extract\'s digest is refused');
     soundUnits(ok);
     resnandLayer(ok);
@@ -285,6 +285,12 @@ export async function resnandSession() {
     `the kept resource (0x${kr.type.toString(16)}, ${kr.id}): the firmware's map at ${h8(map)} gives sub-index ${lab.sim.read(map + (kr.type & 0xff) - 1, 1)[0]}, res_size ${A.size(kr.type, kr.id)}`);
   ok(xsrc.read(e0k.address, e0k.size).length === e0k.size && e1k.size > N.RECORD_MAX && throwsAs(() => xsrc.read(e1k.address, 16), N.NandError, /not in this host's extract/),
     `the extract holds it (${h8(e0k.address)}, ${e0k.size} bytes) and not the index's next record (${h8(e1k.address)}, ${e1k.size})`);
+  // and C3D's sprites (type 0x8006; docs/hle-gaps/4.2.md 4.2.19): the map gives resnand.mjs's sub-index, and each kept
+  // one the body has is the size res_size answers and in the extract; an item past the last is none
+  const spr = N.KEPT_RESOURCES.filter((k) => k.type === 0x8006), items = N.nandIndex(lab.sim.read(lab.sim.u32(L.sub[1] + 4 * SPRITE_SUB) - 32, 1024)).entries;
+  const wrong = spr.filter(({ id }) => id < items.length && !(items[id].size === A.size(0x8006, id) && s.resnand.sprites(id)?.length === items[id].size && same(s.resnand.sprites(id).subarray(0, 64), xsrc.read(items[id].address, 64))));
+  ok(lab.sim.read(map + 5, 1)[0] === SPRITE_SUB && spr.every((k) => k.sub === SPRITE_SUB) && items.length === { E143: 1, E146: 2, E147: 15 }[MODEL] && !wrong.length && s.resnand.sprites(items.length) === null,
+    `C3D's sprites: the map gives sub-index ${lab.sim.read(map + 5, 1)[0]}, ${items.length} items of ${items.map((x) => x.size)} bytes, not as asked: ${wrong.map((k) => k.id)}`);
   const soundStep = lab.steps.find((x) => /H-RESINIT sound 0/.test(x.name ?? ''));
   ok(JSON.stringify(bring?.sound0) === JSON.stringify([h8(0), h8(0)]) && lab.kernel.errors.filter(([c]) => c === 0x1F000003).length === 1 && JSON.stringify(soundStep?.errlog?.map(([c]) => c)) === JSON.stringify([h8(0x1F000003)]),
     `the erased area: USTART_L's sound 0 load takes its error path, descriptor ${JSON.stringify(bring?.sound0)}, its step's log ${JSON.stringify(soundStep?.errlog ?? null)}`);

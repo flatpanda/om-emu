@@ -1334,6 +1334,13 @@ const SLOTS_E143_FAMILY = (fn) => ({ port: 12, detect: { fn, switches: [0x1506, 
 const SLOTS_LEVEL = (fn, mode, slot) => ({ port: 12, detect: { fn, switches: [0x1506, 0x1518], pins: null }, record: { mode, slot } });
 const SLOTS_FOUND = { E143: SLOTS_E143_FAMILY(0x508B0221), E146: SLOTS_E143_FAMILY(0x508CA01D), E139: SLOTS_LEVEL(0x5066466D, 1129, 1130),
   E134: SLOTS_LEVEL(0x50678449, 1130, 1131), E125: SLOTS_LEVEL(0x50622561, 1137, 1138) };
+// The card's lock switch (card.protect; src/fw/facts.mjs cardProtect; docs/hle-gaps/4.8.md 4.8.50) as read by hand (D):
+// E143's write-protect read 0x508b01f7 with its helper 0x508b0824 over the GIO codes 0x02000015 and 0x02000016, whose
+// pins 21 and 22 the expander driver keeps in bits 5 and 6 of the shadow word 0xa32c5318; E146's 0x508c9ff3 with
+// 0x508ca620, the same; E147's 0x508ce817, whose helper 0x508cec83 answers 0 and whose fallback 0x508cec25 tests bit 8
+// of 0x9b880a00 for its one slot. None on the 16 others
+const PROTECT_EXPANDER = (fn) => ({ fn, pins: [[0xA32C5318, 5], [0xA32C5318, 6]], expander: [21, 22] });
+const PROTECT_FOUND = { E143: PROTECT_EXPANDER(0x508B01F7), E146: PROTECT_EXPANDER(0x508C9FF3), E147: { fn: 0x508CE817, pins: [[0x9B880A00, 8]], expander: null } };
 // The card's file system seams (storage; src/fw/facts.mjs fileSystem): E143's as src/fw/models.mjs gave them by hand
 // before the rule (D, its storage entry; the tasks then by their entries 0x50894e37 and 0x5087cda8, whose starts read
 // the id words), and of a body of each lineage the bring-up, FILECLBK's entry and busy word, the NAND access and the
@@ -1823,7 +1830,7 @@ const E143_FACTS = {
   release: RELEASE_FOUND.E143,
   func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143, touch_shoot: TOUCH_SHOOT_E143,
   sound_level: { request: 671, end: 0x50B8398E },
-  broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143 },
+  broker: { init: 0x502A48B6 }, card: { shots_query: SHOTS_FOUND.E143, detect: { table: DETECT_FOUND.E143[0], drives: DETECT_FOUND.E143[1] }, movie_rate: null, slots: SLOTS_FOUND.E143, protect: PROTECT_FOUND.E143 },
   boot: { key: 0xA32DAB30, stage: 0xA32DF1F4 }, sections: SECTIONS_E143, mm_init: null, wifi_manager: WIFI_MANAGER_E143, dpc: { init: 0x50050279 }, encoder: ENCODER_E143, adc: AD_E143, sio: SIO_E143, storage: STORAGE_E143, recorder: RECORDER_E143, dcf: { counts: DCF_COUNTS_E143 }, erase: ERASE_E143, picture_edit: PICTURE_EDIT_E143, media_status: MEDIA_STATUS_E143, mount_state: MOUNT_STATE_E143, power_off: { usb_disconnect: 0x510617BD }, gui: E143_GUI, recview: RECVIEW_FOUND.E143, touch_int: null,
   cbs: CBS_FOUND.E143, mode_dial: MODE_DIAL_FOUND.E143, prop_store: PROP_STORE_FOUND.E143, ctors: CTORS_E143,
   hdmi: { calib: null }, strobe_charge: STROBE_CHARGE_FOUND.E143, pic_sizes: PIC_SIZES_FOUND.E143,
@@ -2803,6 +2810,8 @@ export function factsTests() {
     ok(got.card?.shots_query === SHOTS_FOUND[code], `${code}: card ${hx(got.card ?? got)}, found ${hx(SHOTS_FOUND[code])}`);
     // the card slots' detect states (cardDetect)
     ok(same([got.card?.detect?.table, got.card?.detect?.drives], DETECT_FOUND[code]), `${code}: card detect ${hx(got.card?.detect)}, found ${hx(DETECT_FOUND[code])}`);
+    // the card's lock switch (cardProtect): the pins of E143, E146 and E147, none elsewhere
+    ok(same(got.card?.protect ?? null, PROTECT_FOUND[code] ?? null), `${code}: the write-protect pins ${hx(got.card?.protect)}, found ${hx(PROTECT_FOUND[code] ?? null)}`);
     // the second card slot (cardSlots): E143's, E146's, E139's, E134's and E125's, none elsewhere
     ok(same(got.card?.slots ?? null, SLOTS_FOUND[code] ?? null), `${code}: the second card slot ${hx(got.card?.slots ?? null)}, found ${hx(SLOTS_FOUND[code] ?? null)}`);
     // the card's file system seams (fileSystem): the fields found by reading each body's code

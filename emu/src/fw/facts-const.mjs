@@ -129,6 +129,7 @@ export const SHOTS_QUERY_E143 = 0x50419164;
 export const CARD_DETECT_E143 = { table: 0xA33AF3D4, drives: 2 };
 export const CARD_SLOTS_E143 = { port: 12, detect: { fn: 0x508B0221, switches: [0x1506, 0x1518], pins: [[0xA32C5314, 7], [0xA32C5318, 0]] },
   record: { mode: 1129, slot: 1130 } };
+export const CARD_PROTECT_E143 = { fn: 0x508B01F7, pins: [[0xA32C5318, 5], [0xA32C5318, 6]], expander: [21, 22] };
 export const DPC_E143 = { init: 0x50050279 };
 export const AD_E143 = { init: 0x5004D3C3, configs: 0x60118724, table: 0xA32BFF10, count: 0xA32BFF14, irq: 319 };
 export const SIO_E143 = { tx_start: 0x5005DC03, rx_start: 0x5005DEF6, done: [0xA32C96B0, 0xA32C96DC], dispatch: 0x5005ED65, restart: 0xA32C9760, channels: 0xA32C9E48, map_init: 0x5005F0B2 };

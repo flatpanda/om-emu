@@ -4619,24 +4619,37 @@ const SLOT_LEVEL = [0x1c, 0xa0, 0x02, 0xc8, null, 0xa0, 0x00, 0xc8, 0x08, 0xa0, 
   null, 0x2c, 0x01, 0x13];
 const SLOT_SHOTS_SPAN = 0x100, SLOT_SHOTS_IDS = 3;
 export function cardSlots(img, command, { drives = 2, shots = null } = {}) {
-  const rule = 'cardSlots', { base } = imageBase(img), D = (o) => h8(0x50000000 + o), word = (a) => u32(img, a - base);
+  const rule = 'cardSlots', D = (o) => h8(0x50000000 + o);
   const scan = (form) => { const at = []; for (let o = img.indexOf(form[0]); o >= 0; o = img.indexOf(form[0], o + 1)) if (bytesAt(img, o, form)) at.push(o); return at; };
   if (drives < 2) return undefined;
-  // the helpers of H's form (E143 has two: the write-protect read 0x508b01f7's, 0x508b0824, reads pins 21 and 22 so)
+  // the helpers of H's form (E143 has two: the write-protect read's, cardProtect below, reads pins 21 and 22 so)
   const helpers = new Set(scan(SLOT_HELPER));
   if (!helpers.size) return levelSlots(img, command, shots);
   const fns = scan(SLOT_DETECT).filter((o) => helpers.has(callAt(img, o + SLOT_DETECT.length)?.to));
   if (fns.length !== 1) throw new Error(`${rule}: ${fns.length} functions of the detect's form call a helper (${[...helpers].map(D).join(', ')}), want one`);
-  const F = fns[0], H = callAt(img, F + SLOT_DETECT.length).to, gio = [u32(img, H + 14), u32(img, H + 22)], R = callAt(img, H + 26).to;
+  const F = fns[0], H = callAt(img, F + SLOT_DETECT.length).to;
   const switches = [0x1f, 0x2f].map((k) => (img[F + k] === 0x2c ? img[F + k + 1] | img[F + k + 2] << 8 : null));
   if (switches.includes(null)) throw new Error(`${rule}: the detect ${D(F)} does not load its two switch codes at +0x1f and +0x2f`);
+  const pins = slotPins(img, H, rule).map(({ word, bit }) => [word, bit]);
+  const C = command - 0x50000000;
+  if (!bytesAt(img, C, SLOT_PORT)) throw new Error(`${rule}: the SD command layer ${h8(command)} does not index its ports by a field of the command`);
+  const rec = scan(SLOT_RECORD).filter((o) => callAt(img, o + 5).to === callAt(img, o + 16).to);
+  if (rec.length !== 1) throw new Error(`${rule}: ${rec.length} functions of the record controller's card choice's form, want one`);
+  const id = (o) => img[o] | img[o + 1] << 8;
+  return { port: img[C + 9], detect: { fn: 0x50000000 + F, switches, pins }, record: { mode: id(rec[0] + 3), slot: id(rec[0] + 14) } };
+}
+// The pins of a helper of H's form (SLOT_HELPER at H, an offset): for port 0 and port 1 {word (its word of the body IO
+// expander's input shadow), bit, pin (the expander's)}
+function slotPins(img, H, rule) {
+  const { base } = imageBase(img), D = (o) => h8(0x50000000 + o), word = (a) => u32(img, a - base);
+  const gio = [u32(img, H + 14), u32(img, H + 22)], R = callAt(img, H + 26).to;
   if (!bytesAt(img, R, SLOT_GIO_READ)) throw new Error(`${rule}: ${D(R)} is not the GIO read`);
   const readers = u32(img, R + 30), M = callAt(img, R).to;
   let mapAt = -1;
   for (let o = M; o < M + SLOT_GIO_MAP_SPAN; o++) if (bytesAt(img, o, SLOT_GIO_MAP)) { mapAt = o; break; }
   if (mapAt < 0) throw new Error(`${rule}: the GIO code map ${D(M)} has no class table`);
   const map = u32(img, mapAt + SLOT_GIO_MAP.length);
-  const pins = gio.map((code, port) => {
+  return gio.map((code, port) => {
     const cls = code >>> 24, pin = code & 0xffff;
     if (word(map + 12 * cls + 4) !== 0 || code >= word(map + 12 * cls + 8)) throw new Error(`${rule}: port ${port}'s GIO code ${h8(code)} is not a pin of a class without a board table (${h8(map)})`);
     const rd = word(readers + 4 * cls) - base;
@@ -4647,14 +4660,41 @@ export function cardSlots(img, command, { drives = 2, shots = null } = {}) {
     if (sh < 0) throw new Error(`${rule}: ${D(P)} reads no input shadow`);
     const index = mask & 0xff ? 0 : mask & 0xff00 ? 1 : mask & 0xff0000 ? 2 : -1, bits = index < 0 ? 0 : (mask >>> (8 * index)) & 0xff;
     if (index < 0 || (bits & (bits - 1)) !== 0) throw new Error(`${rule}: port ${port}'s pin ${pin} has the mask ${h8(mask)}, not one bit of the shadow's three bytes`);
-    return [(u32(img, sh + 4) + 4 * index) >>> 0, Math.log2(bits)];
+    return { word: (u32(img, sh + 4) + 4 * index) >>> 0, bit: Math.log2(bits), pin };
   });
-  const C = command - 0x50000000;
-  if (!bytesAt(img, C, SLOT_PORT)) throw new Error(`${rule}: the SD command layer ${h8(command)} does not index its ports by a field of the command`);
-  const rec = scan(SLOT_RECORD).filter((o) => callAt(img, o + 5).to === callAt(img, o + 16).to);
-  if (rec.length !== 1) throw new Error(`${rule}: ${rec.length} functions of the record controller's card choice's form, want one`);
-  const id = (o) => img[o] | img[o + 1] << 8;
-  return { port: img[C + 9], detect: { fn: 0x50000000 + F, switches, pins }, record: { mode: id(rec[0] + 3), slot: id(rec[0] + 14) } };
+}
+// The card's lock switch (fact 'card.protect', absent where the rule reads none; src/lab/storage.mjs S-SDCARD's
+// write-protect pins; docs/hle-gaps/4.8.md 4.8.50): the SD driver's write-protect read of a port, beside its detect
+// (E143 0x508b01f7, E146 0x508c9ff3, E147 0x508ce817: `mov d0,d2; mov 2,d0; movhu d0,(4,sp); exthu d2; mov d2,d0; mov
+// sp,a0; inc4 a0; call H`, then where H returns 0 `mov d2,d0; call B`, and 1 for an answer that is not 0). Its one
+// caller (E143 0x508b360f, from sdmem's card init 0x508b2af7) puts the answer in bit 0 of the port's card info +8
+// beside the card's own marks (the SD Status's card type, the CSD's PERM_ and TMP_WRITE_PROTECT), and sdmem's write
+// commands end with 0x1410 where that bit is set (0x508b2323, 0x508b2189, D). Two forms (D):
+// - E143, E146: H is a helper of the card detect's form (E143 0x508b0824) over the body IO expander's pins 21 and 22,
+//   so B (`mov 1,d0`) is never asked: pins, each port's shadow word and bit, and expander, their numbers on the chip
+// - E147: H is `clr d0; retf` and B (0x508cec25) reads a pin of the SoC for port 0 and answers 1 for any other:
+//   `mov C,d0; mov d0,(A+4); mov (A),d0; mov 0x100,d1; and d0,d1`: pins [[A, 8]], expander null
+// In both a pin that reads 1 is a protected card. E139, E140, E142, E144 and E148 have the same opening and H `clr d0`,
+// then ask the GIO driver for a pin by its number (`mov N,d0` at +0x14: 9 and 94 on E139, 142 on E140 and E142, 99 on
+// E144 and E148, D); the other eleven images have no such opening (X, a byte scan). Undefined for both.
+const PROTECT_READ = [0x82, 0x80, 0x02, 0xf8, 0x93, 0x04, 0x1e, 0x88, 0x3c, 0x50], PROTECT_ELSE = [0x1c, 0xa0, 0x00, 0xc9, null, 0x88];
+const PROTECT_PIN = [0x85, 0x01, 0x1c, 0xa0, 0x00, 0xc9, 0x19, 0xfc, 0xcc, ...N4, 0xfc, 0x81, ...N4, 0xfc, 0xa4, ...N4, 0x2d, 0x00, 0x01, 0xf2, 0x01, 0x84, 0x1c];
+export function cardProtect(img) {
+  const rule = 'cardProtect', D = (o) => h8(0x50000000 + o), fns = [];
+  for (let o = img.indexOf(PROTECT_READ[0]); o >= 0; o = img.indexOf(PROTECT_READ[0], o + 1)) if (bytesAt(img, o, PROTECT_READ) && callAt(img, o + PROTECT_READ.length)) fns.push(o);
+  if (!fns.length) return undefined;
+  if (fns.length > 1) throw new Error(`${rule}: ${fns.length} functions of the write-protect read's form (${fns.map(D).join(', ')}), want one`);
+  const F = fns[0], at = F + PROTECT_READ.length, H = callAt(img, at), fn = 0x50000000 + F;
+  if (bytesAt(img, H.to, SLOT_HELPER)) {
+    const pins = slotPins(img, H.to, rule);
+    return { fn, pins: pins.map(({ word, bit }) => [word, bit]), expander: pins.map(({ pin }) => pin) };
+  }
+  if (!bytesAt(img, H.to, SLOT_HELPER_NONE)) throw new Error(`${rule}: the write-protect read ${D(F)} calls ${D(H.to)}, neither a pin helper nor one that answers 0`);
+  const other = at + H.len, B = bytesAt(img, other, PROTECT_ELSE) ? callAt(img, other + PROTECT_ELSE.length) : null;
+  if (!B) return undefined;                                                 // (E144's and its siblings': a GIO pin by number)
+  const word = u32(img, B.to + 21);
+  if (!bytesAt(img, B.to, PROTECT_PIN) || u32(img, B.to + 15) !== word + 4) throw new Error(`${rule}: the write-protect read ${D(F)} asks ${D(B.to)}, which is not the read of a pin's word`);
+  return { fn, pins: [[word, 8]], expander: null };
 }
 // cardSlots' UI_IN forms (E139, E134, E125): the detect, the port index, and record by the remaining-shots query's
 // settings (shots: fact card.shots_query, disassembly notation). Returns undefined where neither form is held
@@ -11035,7 +11075,7 @@ export function readPlacedFacts({ img, at }) {
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
-// {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
+// {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate, protect}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
 // dial, touch, touch_api, shooting, func_direct, boot, dpc, sio, power_off, cbs or prop_store part where its rule reads
@@ -11127,6 +11167,8 @@ export function readFacts({ img, family, resLoad }) {
   // the second card slot (cardSlots), on a body whose card driver has two drives (E143's detect form, or UI_IN's)
   const slots = storage !== undefined ? cardSlots(img, storage.command, { drives: facts.card.detect.drives, shots: facts.card.shots_query }) : undefined;
   if (slots !== undefined) facts.card.slots = slots;
+  const protect = cardProtect(img);                                  // the card's lock switch, where the rule reads its pin
+  if (protect !== undefined) facts.card.protect = protect;
   const media = mediaHls(img, storage);
   if (media !== undefined) facts.media = media;
   facts.recorder = recorder(img);

@@ -56,6 +56,7 @@ import { SdCard, SECTOR } from '../src/lab/sdcard.mjs';
 import { jpegOfFrame } from '../src/lab/jpeg.mjs';
 import { bytesBase64, base64Bytes } from '../src/util/bytes.mjs';
 import { CARD_VIEW, cardList, cardFile, jpegRgba } from '../web/cardfiles.mjs';
+import { jpegSegments } from '../refs/exif.mjs';
 import { browserNvram } from '../web/nvram.mjs';
 import * as OPFS from '../web/opfs.mjs';
 import { playerArgs } from '../web/args.mjs';
@@ -560,6 +561,11 @@ export async function cardTests() {
     ok(img.w === w && img.h === h && img.width === 32 && img.height === 16 && img.rgba?.length === 4 * w * h && worst === 0, `jpegRgba max ${max}: ${img.w} x ${img.h} of ${img.width} x ${img.height}, worst difference ${worst}`);
   }
   ok(/SOI/.test(jpegRgba(new Uint8Array(16)).error ?? ''), 'jpegRgba refuses bytes that are no JPEG');
+  // a damaged file is the file's error, not the host's (a TypeError ends the request and the player's run with 1): one
+  // without its Huffman tables, one cut short
+  const segs = jpegSegments(jpeg), noDht = Uint8Array.from([0xff, 0xd8, ...segs.slice(1).filter((s) => s.marker !== 0xc4).flatMap((s) => [...jpeg.subarray(s.at, s.marker === 0xda ? jpeg.length : s.at + 2 + s.length)])]);
+  const why = [noDht, jpeg.subarray(0, jpeg.length - 4)].map((b) => jpegRgba(b).error ?? 'no error');
+  ok(/names a table the headers do not give/.test(why[0]) && /ends/.test(why[1]), `jpegRgba refuses a file without Huffman tables and a cut one: ${why.join('; ')}`);
   // the router on a headless Player: no session, the card readable; nothing logged
   const mkPlayer = (env) => new Player({ ...PLAYER_PARSER, no_browser: true, debug_api: false, idle: 'off', a15: 'off', out: '<out>', no_wait_on_error: false },
     { rom: null, resBlock: null, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {}, file: 'kept.omsd' }, ...env });

@@ -76,6 +76,7 @@ export const ACTIONS = [
   { opt: '--cpu3', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--cpu1', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--mvr', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // MOV_COMMAND 1, 2 and 16 (src/lab/mvrec.mjs)
+  { opt: '--loader', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the section loads by the firmware (src/lab/loader.mjs)
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine-owned time (src/dev/sched.mjs; the default since 2026-12-03)
   { opt: '--insn-ns', type: 'int', default: null, metavar: 'NS' },                 // --time machine's rate (A-INSNTIME)
   { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)

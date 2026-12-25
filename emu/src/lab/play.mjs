@@ -63,6 +63,7 @@ import { SoundIn } from './soundin.mjs';
 import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
 import { Cpu3 } from './cpu3.mjs';
 import { Cpu1 } from './cpu1.mjs';
+import { BootLoader } from './loader.mjs';
 import { INSN_NS_DEFAULT } from '../dev/sched.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
@@ -1885,6 +1886,15 @@ export class PlaySession extends N.NavSession {
     if (!['lab', 'machine'].includes(time)) throw new ValueError(`time ${show(time)}: lab or machine`);
     const insnNs = opts.insn_ns ?? null;
     if (insnNs !== null && (time !== 'machine' || !Number.isInteger(insnNs) || insnNs < 1)) throw new ValueError(`insn_ns ${show(insnNs)}: a positive integer of ns, with time machine`);
+    // the section loads run by the firmware (--loader native; src/lab/loader.mjs): stand-in, the lab's image in RAM from
+    // the start, unless asked for
+    const loader = opts.loader ?? 'stand-in';
+    if (!['stand-in', 'native'].includes(loader)) throw new ValueError(`loader ${show(loader)}: stand-in or native`);
+    if (loader === 'native') {
+      if (!cpu2Native || !cpu1Native) throw new ValueError('--loader native: needs CPUs 2 and 1 native (E143, E146 and E147; --cpu2 and --cpu1 auto or native)');
+      if (env.secReady) throw new ValueError('--loader native: not with --sec-ready, whose watch is on the lab\'s own stages (S-BOOTSTAGE)');
+      env = { ...env, nativeLoader: true, machine: { ...(env.machine ?? {}), ...(opts.mutant === 'loader-nosnor' ? {} : { snor: { tail: env.romTail ?? null } }) } };
+    }
     if (time === 'machine') env = { ...env, machine: { ...(env.machine ?? {}), time: { ...(env.machine?.time ?? {}), nsPerInsn: insnNs ?? env.machine?.time?.nsPerInsn ?? INSN_NS_DEFAULT } } };
     else env = { ...env, machine: { ...(env.machine ?? {}), time: null } };   // null: createMachine's lab time
     // A-TPINT: the touch panel controller's INT on its GIO pin (board tp_int), with the touch on (as touch_on below).
@@ -1901,6 +1911,7 @@ export class PlaySession extends N.NavSession {
     if (k.device === 'evf' && opts.mutant !== 'evf-store-after-open') setdefault('store_first', true);
     super(env, k);
     this.opts = opts;
+    this.loader = loader === 'native' ? new BootLoader(this, env) : null;
     this.native_boot_through = nativeBootThrough;
     this.cpu2_note = cpu2 === 'auto' && E143_FAMILY.includes(MODEL) && strictCacheOn ? 'cpu2: stand-in (--cpu2 auto under --strict cache: the data-cache model is CPU 0\'s)' : null;
     // S-CAMAPP: the application's own work in a step (a mode change reloads its settings) is ten times the GUI's budget
@@ -2188,6 +2199,7 @@ export class PlaySession extends N.NavSession {
   // The us clock from the reset: on lab time (A-USLAB, the timer's default), or with --us-clock reads one count per CPU
   // read (H-USCOUNT, a comparison choice)
   lab_created(lab) {
+    if (this.loader) lab.native_loader = () => this.loader.run();
     const us = this.opts.us_clock ?? 'lab';
     if (!['lab', 'reads'].includes(us)) throw new ValueError(`us_clock ${show(us)}: lab or reads`);
     if (us === 'reads') lab.sim.write(IRQ.TIMER_DEBUG + IRQ.T_USMODE, pack('<I', 0));
@@ -2278,7 +2290,7 @@ export class PlaySession extends N.NavSession {
     if (o.take) this.stb_props_bring_up();               // H-STBPROP where TAKE's strobe runs (boot mark 1_H, after 1_G)
     if (!E143_FAMILY.includes(MODEL) && o.mutant !== 'no-stbcharge') this.stb_charge_bring_up();   // H-STBCHARGE (1_H, 2_g)
     this.takeover_bring_up();
-    this.ipi_bring_up();
+    if (!this.loader) this.ipi_bring_up();               // (--loader native: before the loads)
     if (this.cpu2_native) this.cpu2_bring_up();          // --cpu2 native: core 2 from its entry to its idle loop
     if (this.cpu3_native) this.cpu3_bring_up();          // --cpu3 native: core 3 the same, after core 2
     if (this.cpu1_native) this.cpu1_bring_up();          // --cpu1 native: core 1 the same, after cores 2 and 3
@@ -3131,12 +3143,16 @@ export class PlaySession extends N.NavSession {
   }
   // --cpu2 native (cpu2.mjs): H-CPU2RELEASE and core 2 from its entry to its idle loop, then beside CPU 0
   cpu2_bring_up() {
+    if (this.loader) { this.cpu2.boot_tasks(); return; }
+    this.cpu2_core((c) => c.boot());
+  }
+  cpu2_core(boot = (c) => c.boot_core()) {
     const lab = this.lab;
     // CPU 2's binds and sends index the tables by the queue id's CPU bits (the records of CPU 0's queues and CPU 2's
     // apart): with the pointers 0 its queue 0x200a's record is CPU 0's PWR_MAIN queue 0x000a's in low RAM (4.6.12)
     if (!lab.queue_bind) throw new PlayError('--cpu2 native: the queue bind tables are not set (H-QUEUEBIND, the mutant no-queuebind)');
     this.cpu2 = new Cpu2(this);
-    this.cpu2.boot();
+    boot(this.cpu2);
     lab.xcpu_native = true;                          // S-CPU2 lifted: the GUI's post goes to core 2
     lab.xcpu_served.add(2);
   }
@@ -3150,8 +3166,12 @@ export class PlaySession extends N.NavSession {
   // --cpu1 native (cpu1.mjs): core 1 from its entry to its idle loop, then beside the other cores; the CPU 1 tasks of
   // its boot stages' starts it can run (H-CPU1TASKS)
   cpu1_bring_up() {
+    if (this.loader) { this.cpu1.boot_tasks(); return; }
+    this.cpu1_core((c) => c.boot());
+  }
+  cpu1_core(boot = (c) => c.boot_core()) {
     this.cpu1 = new Cpu1(this);
-    this.cpu1.boot();
+    boot(this.cpu1);
     this.lab.xcpu_served.add(1);                     // S-CPU2 leaves bank 1 to core 1
   }
   ipi_bring_up() {

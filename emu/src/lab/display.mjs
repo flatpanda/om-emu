@@ -1088,7 +1088,7 @@ export class DisplayLab extends OsdLab {
   // Software-timer init (or, in time mode, H-BOOTTIME), display task init + disp_sync init, then the lab clock of
   // channels 1 and 2.
   start() {
-    if (this.time_mode) this.boot_time();
+    if (this.time_mode) { if (this.time_log_boot === null) this.boot_time(); }   // (--loader native: run before the loads)
     else if (this.timer_init) this.software_timer_init();
     if (this.hdmi) this.gio_slots();
     this.step('display task init 0x501c2f13', () => this.call(DISPLAY_TASK_INIT));

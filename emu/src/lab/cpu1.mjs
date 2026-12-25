@@ -62,7 +62,7 @@
 //                  (the id word 0x60042d0a, which only DBG_MESSAGE_CPU1 writes) on the debug UART (src/dev/uart.mjs)
 // Core 1's task starts are guarded (CPU1_TASKS; any other entry parks it), its cross-core calls recorded and run
 // natively, its device accesses recorded by context, as core 2's and core 3's.
-import { A, MODEL, isUnmapped } from '../fw/model.mjs';
+import { A, IMAGE_BASE, MODEL, isUnmapped } from '../fw/model.mjs';
 import { taskStarts } from '../fw/facts.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
@@ -275,7 +275,7 @@ export class Cpu1 {
     }]);
     // H-CPU1SEG8: segment 8's constructors, recorded as the step's hook enters each (run-time addresses, D)
     for (let i = 0; i < SEG8_COUNT; i++) {
-      const fn = this.lab.sim.u32(SEG8_CTORS + 4 * i) >>> 0;
+      const fn = i32(this.lab.image, SEG8_CTORS - IMAGE_BASE + 4 * i) >>> 0;   // (the image: --loader native has not loaded it yet)
       t.set(fn, ['seg8_ctor', () => { self.seg8.push(h8(disasm(fn))); return 'step'; }]);
     }
     t.set(D(0x50011825), ['task_start', (api) => {
@@ -302,6 +302,17 @@ export class Cpu1 {
   }
   // core 1 from its entry until it sleeps (BOOT_TURNS turns at most); core 2 is up (H-CPU2RELEASE wrote the words)
   boot() {
+    this.boot_core();
+    this.segment8();
+    this.segments_after8();
+    this.boot_tasks();
+  }
+  boot_tasks() {
+    this.start_tasks();
+    this.av_init();
+    this.dsp = new DspLab(this);                                        // H-DSPINIT, S-DSPLOAD (src/lab/dspeng.mjs)
+  }
+  boot_core() {
     const lab = this.lab, cores = this.cores, table = this.table = this.stops(), cpu2 = this.s.cpu2;
     lab.lt.allow.add(CPU0_PROXY1);
     if (lab.sim.u32(WDT_MAGIC) !== 0) throw new FirmwareError(`H-CPU1RELEASE: (${h8(WDT_MAGIC)}) = ${h8(lab.sim.u32(WDT_MAGIC))} before the release`);
@@ -339,12 +350,9 @@ export class Cpu1 {
     const run = (...x) => { if (prev) prev(...x); this.trace_run(...x); };
     cpu2.run_trace = run;
     m.setMmioTrace(run);
-    this.segment8();
-    this.segments_after8();
-    this.start_tasks();
-    this.av_init();
-    this.dsp = new DspLab(this);                                        // H-DSPINIT, S-DSPLOAD (src/lab/dspeng.mjs)
   }
+  // --loader native: fn with A-DBGSUP's window open, the ten segments' steps in it (src/lab/loader.mjs)
+  with_dbgsup(fn) { this.dbgsup = this.with_window('A-DBGSUP', DBGSUP, DBGSUP_SIZE, fn); }
   // H-CPU1SEG8: the segment step posted from CPU 0 with CREQ(1, step, 8) as USTART_L2 posts it, run by CPUCALL_CPU1
   // in its task context, with A-DBGSUP's window open while it runs
   segment8() {

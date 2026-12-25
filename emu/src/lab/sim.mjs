@@ -50,7 +50,7 @@ export class Simulator {
   // insnLimit: None keeps 1,000,000, 0 disables. keepStderr: every stderr line is kept (stderrLines()).
   constructor(env, insnLimit = null, keepStderr = false) {
     this.env = env;
-    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, audio = false, touchInt = false, cores = null, time } = env.machine ?? {};   // time undefined: createMachine's default
+    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, audio = false, touchInt = false, cores = null, snor = null, time } = env.machine ?? {};   // time undefined: createMachine's default
     // S-STALERAM (loadedRanges): the unloaded ranges and those not shown loaded filled, an instruction there refused
     // with its range named; unloaded: that option (src/debug/call.mjs checks a call's target against it), or null
     this.loads = loadedRanges(env);
@@ -67,7 +67,7 @@ export class Simulator {
     this.strict = env.strict instanceof StrictLog ? env.strict : strictOn(env.strict) ? new StrictLog({ model: MODEL, cache: strictCache(env.strict) }) : null;
     if (this.strict?.cacheOpts && cores) throw new Error('strict cache: the data-cache model is CPU 0\'s; a second core (--cpu2 native) is not modelled with it');
     const strict = this.strict?.arm({ rom: env.rom, base: IMAGE_BASE, end: IMAGE_END, preload: BOARD.preload ?? [], loads: this.loads, patchRanges: env.patchRanges ?? null, stock: env.stockRom ?? null, dram: BOARD.dram_size }) ?? null;
-    this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, audio, touchInt, cores, unloaded,
+    this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, audio, touchInt, cores, ...(snor ? { snor } : {}), unloaded,
       fetchAudit: this.secReady?.guard ?? null, strict, time, cpuFaults: env.cpuFaults ?? 'lenient' });   // --cpu-faults (src/core/cpufaults.mjs)
     this.breakpoints = new Set();
     this._bpRef = null;

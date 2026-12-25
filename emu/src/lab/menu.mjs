@@ -588,7 +588,7 @@ export class MenuLab extends T.TextDisplayLab {
   // ---- bring-up, step 2
   kernel_display(device = 'tft', ctors = true, before_open = null) {
     this.route_rtos();
-    if (ctors) this.run_static_ctors();
+    if (ctors) { if (this.native_loader) this.native_loader(); else this.run_static_ctors(); }   // (src/lab/loader.mjs)
     if (D.HAS_CHANGE) {
       this.hooks.delete(runtime(D.CHANGE_WAIT_POLL));
       refuseUnmapped(CHANGE_TASK, 'CHANGE task');
@@ -1003,8 +1003,9 @@ export class MenuLab extends T.TextDisplayLab {
   // settings flash read waits for bit 0 (2 ms sleeps, no timeout, D), and without it the store's registry bootstrap
   // blocked (X); the other bodies' starts test the bits at most. The addresses are in docs/model-survey.md (E129) and
   // docs/hle-gaps/4.6.md 4.6.4 (E143, E146, E147)
+  stage_word() { return bootFacts().stage; }
   boot_stage() {
-    if (bootFacts().stage === null) return;          // a build without the stage test (the E118 family's)
+    if (bootFacts().stage === null || this.native_loader) return;   // a build without the stage test (the E118 family's); --loader native
     const word = bootFacts().stage, bits = this.stage_bits(), v = this.sim.u32(word);
     if (v & bits) throw new MenuError(`S-BOOTSTAGE: the stage word ${h8(word)} holds ${h8(v)} before the store's start`);
     this.sim.write(word, pack('<I', (v | bits) >>> 0));
@@ -1056,7 +1057,7 @@ export class MenuLab extends T.TextDisplayLab {
   // in lab_created): the stand-in left out, a negative control
   sections_loaded() {
     const f = sectionsFact();
-    if (f === null || this.no_secloaded) return;     // a build without the loader the rule reads (the E118 family)
+    if (f === null || this.no_secloaded || this.native_loader) return;     // a build without the loader the rule reads (the E118 family)
     const count = sectionEnds(this.env.rom, IMAGE_BASE, f.switch, 'S-SECLOADED').length, word = this.sim.u32(f.copied);
     if (word !== 0) throw new MenuError(`S-SECLOADED: the copied mask ${h8(f.copied)} holds ${h8(word)} before the store's start`);
     this.sim.write(f.copied, pack('<I', (2 ** count - 1) >>> 0));

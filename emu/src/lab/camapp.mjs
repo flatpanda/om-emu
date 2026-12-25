@@ -1875,10 +1875,10 @@ export class CamApp {
     const at = bootFacts().stage + ((STAGE_PLAY - 1) >> 3), bit = 1 << ((STAGE_PLAY - 1) & 7), b = lab.sim.read(at, 1)[0];
     this.imgpro_inited = true;
     // H-SEG910 (CPU 1 native): segment 9's step set the bit at the bring-up; any other setter is an error
-    const native = this.s.cpu1?.segs_after8?.some((x) => x.n === STAGE_PLAY);
+    const native = !!this.s.loader || this.s.cpu1?.segs_after8?.some((x) => x.n === STAGE_PLAY);   // (--loader native: src/lab/loader.mjs)
     if (b & bit) {
       if (!native) throw new FirmwareError(`S-STAGE9: the stage word ${h8(bootFacts().stage)} has stage ${STAGE_PLAY}'s bit before the start`);
-      this.log.push(['imgpro', `the library's IRQs attached${inits.length === 3 ? ', the unit\'s init run' : ''}; stage ${STAGE_PLAY} ready (H-SEG910)`]);
+      this.log.push(['imgpro', `the library's IRQs attached${inits.length === 3 ? ', the unit\'s init run' : ''}; stage ${STAGE_PLAY} ready (${this.s.loader ? 'the loader' : 'H-SEG910'})`]);
       return;
     }
     if (native) throw new FirmwareError(`S-STAGE9: segment ${STAGE_PLAY}'s step ran (H-SEG910) and the stage word ${h8(bootFacts().stage)} lacks its bit`);

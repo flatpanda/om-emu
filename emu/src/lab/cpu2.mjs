@@ -111,7 +111,7 @@ export function cpu0_serve(lab) {
 const CPU0_LINK = [[A(0x60042E50), A(0x5002CED4), 'CPUCONN_CPU0'], [A(0x60042E52), A(0x50036353), 'CPUCALL_CPU0']];
 const CPU0_PROXY2 = A(0x5002CF6E);
 // USTART_L2, the overlay loader BOOT_CPU2 starts (H-CPU2LOADER)
-export const USTART_L2 = A(0x50024572);
+export const USTART_L2 = A(0x50024572), CREQ = A(0x50036120);
 // OlyTaSt, which sends a start of another core's task to that core (cpu_conn kind 9, cores spec 3.7)
 const OLY_TA_ST = A(0x5002C546);
 // H-CPU2TASKS: the CPU 2 tasks CPU 0's boot stages start (0x501e8f09..0x501ea7a9, USTART2..5, cores spec 3.7), in the
@@ -237,7 +237,9 @@ export class Cpu2 {
     }]);
     // H-CPU2LOADER: USTART_L2 returns from its entry at once (to the return address the kernel's task start left at
     // its sp); the control cpu2-loader runs it natively
-    if (this.s.opts.mutant !== 'cpu2-loader') t.set(runtime(USTART_L2), ['H-CPU2LOADER', (api) => {
+    // --loader native: the task runs, but for its end (src/lab/loader.mjs H-LOADTAIL)
+    if (this.s.loader) for (const [pc, e] of this.s.loader.stops(this)) t.set(pc, e);
+    else if (this.s.opts.mutant !== 'cpu2-loader') t.set(runtime(USTART_L2), ['H-CPU2LOADER', (api) => {
       const ra = api.u32(api.R[8] >>> 0);
       self.note('skip', `H-CPU2LOADER: USTART_L2 returns to ${h8(disasm(ra))}`);
       api.R[9] = ra | 0;
@@ -279,6 +281,16 @@ export class Cpu2 {
   }
   // H-CPU2RELEASE, then core 2 from its entry until it sleeps (BOOT_TURNS turns of the quantum at most)
   boot() {
+    this.boot_core();
+    this.boot_tasks();
+  }
+  boot_tasks() {
+    this.start_tasks();
+    this.take_route();
+    if (this.s.opts.mvr === 'native') this.mvrec = new MvRec(this);
+    this.osd_route();
+  }
+  boot_core() {
     this.cpu0_link();
     this.lab.wrap(K_CFLUSH, (prev) => (h, r) => {
       if (disasm(r.mdr) !== XCPU_CFLUSH_RETURN) return prev(h, r);
@@ -293,7 +305,7 @@ export class Cpu2 {
     lab.sim.word(TICK_MAGIC, MAGIC);
     const hw = HALT_WORD2 - CMD_BLOCK, halted = (b) => (b[hw] | b[hw + 1] | b[hw + 2] | b[hw + 3]) !== 0;
     cores.start(runtime(CPU2_ENTRY), 0, { stops: [...table.keys()], halts: Cpu2.halts(),
-      polls: [[runtime(IDLE_LOOP), CMD_BLOCK, CMD_BLOCK_SIZE, (b) => !halted(b) && (this.polled += 1, true)]] });
+      polls: [[runtime(IDLE_LOOP), CMD_BLOCK, CMD_BLOCK_SIZE, (b) => !halted(b) && (this.polled += 1, true)], ...(this.s.loader ? [this.s.loader.poll] : [])] });
     cores.onStop = (pc, api) => {
       const e = table.get(pc);
       if (!e) return api.park(`core 2 stopped at ${h8(disasm(pc))} with no handler`);
@@ -335,10 +347,6 @@ export class Cpu2 {
       e.n += 1;
       if (e.first.length < TASK_DEVICES) e.first.push([dir ? 'W' : 'R', h8(a), h8(v), w, name, h8(disasm(cores.regs()[9])), err]);
     });
-    this.start_tasks();
-    this.take_route();
-    if (this.s.opts.mvr === 'native') this.mvrec = new MvRec(this);
-    this.osd_route();
   }
   // H-CPU2TASKS: each CPU 2 task of CPU2_STARTS started as its CPU 0 boot stage starts it, OlyTaSt(id) from CPU 0 (the
   // lab task, which waits while the start goes to core 2 natively: cpu_conn kind 9, CPUCONN2's proxy, act_tsk there)

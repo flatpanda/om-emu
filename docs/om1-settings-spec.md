@@ -240,8 +240,8 @@ routine, so the byte is the lab's zeroed SRAM: board 0, which board the OM-1 is 
 compares ids only, so the slot a dial reads does not depend on the board. The second word of each entry does: main
 dial 0x102 (board 0) vs 0x2, sub dial 0x3 vs 0x103 (the byte at +5 swaps between the dials), and the encoder init
 `0x5014b7fd..0x5014b86b` (`0x50059f57`) gets channel configs 0x00133004/0x300 vs 0x00033004/0x310. Both are leads for
-the dial direction (ROADMAP). The flash controller stays unmapped: any other path to it (the flush `0x500421cd`, the language post-set
-path) stops the run.
+the dial direction (ROADMAP). The flash controller is not connected by default (hle-gaps/4.6.md 4.6.35): any other path
+to it (the flush `0x500421cd`, the language post-set path) stops the run.
 
 Not needed in this order (X): the store investigation saw DB-init step `0x503c7469` write `0x9b880cc0` at
 `0x5005221d`; with the store init before the GUI and `om1.scpu` that write is not reached, so no lab-stub page is
@@ -479,7 +479,7 @@ decodes the groups (`emu/refs/settings.mjs` members, group, group_get, group_set
 |---|---|---|---|
 | P, the start | 330 = 2 | `0x0403` | 467 |
 | 3398 = 22 (iAuto) | 333 = 6 | `0x0406`, then `0x040b` (the live guide, a frame of its own) | 119 |
-| 3398 = 28 (109 1, 277 1) | 331 = 7 (455 with the flag 0) | `0x0410` (its frame composes since hle-gaps 4.2.14, without C3D's drawing) | 82 |
+| 3398 = 28 (109 1, 277 1) | 331 = 7 (455 with the flag 0) | `0x0410` (its frame composes since hle-gaps 4.2.14; the list asks C3D for nothing) | 82 |
 | 3398 = 84 (iAuto, 666 1) | no picker call | `0x0108` | |
 | Movie (44 1, 3398 64) | 1202 = 2 | `0x0403` | 467 |
 | Movie, `SET:1202=5` | 1202 = 5 | `0x0402` (Live Control, a frame of its own) | 186 |

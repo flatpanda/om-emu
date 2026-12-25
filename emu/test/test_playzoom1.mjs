@@ -12,6 +12,8 @@
 //                    and the composite of IMG1 alone is the part of the card's file they name, at that scale; the
 //                    last one is PLAY's own. On the bodies with a touch bar (TOUCH_BAR) a touch at its middle goes to
 //                    six times, record and picture alike.
+//                    From INFO's detail view, entered again from the index view, the first step is the same (E133 has
+//                    no key back), and on E143 on the EVF it is the native module's there.
 //                    Controls: with the part left out of S-PLAYVIEW the picture is PLAY's, and not the part; with
 //                    getEnlargeInfo not answered, as before 4.8.48 (the result 0, the record as it was), the GUI stays
 //                    in ID_ST_DISP_SIMPLE
@@ -168,6 +170,25 @@ export async function playZoomStandInSession() {
     ca.zoom_image = () => null;
     const g0 = await step(plus);
     ok(g0 === SINGLE, `${MODEL}: control, getEnlargeInfo not answered: ${g0}`);
+    delete ca.zoom_image;
+    if (minus !== 'ok') {
+      delete ses.picture_frame;                                                       // (the index view asks frames of its cells' sizes)
+      const detail = await step('info'), index = await step(minus), again = await step(plus);
+      ses.picture_frame = () => frame;
+      ok(/_DETAIL$/.test(detail) && /_INDEX_DISPLAY$/.test(index) && again === detail, `${MODEL}: INFO, the index view and back: ${detail}, ${index}, ${again}`);
+      await check(plus, WANT[2], 'two times from the detail view');
+      ses.opts.mutant = 'zoom-picture-place';                                        // the request's rectangle for the display
+      records.length = 0;
+      await step(plus);
+      ok(records.length > 0 && !same(records.at(-1), WANT[3]), `${MODEL}, the mutant zoom-picture-place: the record ${records.at(-1)}, not ${WANT[3]}`);
+      ses.opts.mutant = undefined;
+    }
+    if (MODEL === 'E143') {
+      await step(minus, minus, 'eye', 'wait:500');
+      records.length = 0;
+      const gui = await step(plus);
+      ok(gui === ZOOM && same(records.at(-1), NATIVE43[2]), `${MODEL}: two times on the EVF: ${gui}, the record ${records.at(-1)}, wanted ${NATIVE43[2]}`);
+    }
   } catch (e) { bad.push(`${MODEL}: ${e.message.slice(0, 800)}`); }
   finally { await s?.close(); }
   return { checks, bad };

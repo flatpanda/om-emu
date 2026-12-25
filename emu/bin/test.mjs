@@ -564,7 +564,8 @@ if (take("playback's enlarged view (E143)")) {
 }
 // the same view without the play module, on E143 with control camapp 1 (test_playzoom1.mjs, docs/hle-gaps/4.8.md
 // 4.8.48): the stand-ins' arithmetic against the native module's records, then MAIN+1 to two and three times, RIGHT,
-// DOWN and back, the record and the picture; the controls without the part and with getEnlargeInfo unanswered (the other bodies
+// DOWN and back, the record and the picture, from the detail view after the index view and on the EVF; the controls
+// without the part, with getEnlargeInfo unanswered and with the picture's place for the display (the other bodies
 // by OM_EMU_MODEL, by hand)
 if (take("playback's enlarged view without the play module (E143)")) {
   const { zoomArithmetic, playZoomStandInSession } = await import('../test/test_playzoom1.mjs');

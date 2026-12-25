@@ -1158,13 +1158,14 @@ export function playRequestKind(id, unnative) {
 const HISTOGRAM = { flags: [4, 1032, 2060, 3088], bins: [8, 1036, 2064, 3092], bin_bytes: 1024 };
 // S-PLAYSEQ's enlarged view (playzoom.mjs; docs/hle-gaps/4.8.md 4.8.48): the requests PlaySingleFrameOperation sends,
 // their ids by its traces (D on E143, E144 and E122; X on the 19 for those test/test_playzoom1.mjs sends).
-// Asynchronous, offsets in the request: startSingleFrame (8) names the display's size (+20 u16 x 2) and ends the
-// enlargement, zoomImage (297) asks a magnification (+20 u16; +30 u16 1: around the point at +22), scrollImage (16) a
-// direction (u16 +18, the E118 family +16 alone), startFastZoom (367, the touch bar's press) a magnification (+46 u16).
-// Synchronous, offsets in the parameters 16 bytes into the block the RSB's word +188 points to: getEnlargeInfo (18; the
-// E118 family, where the others ask the component), 19 (u32 +0, the native module's answer 0 in the enlarged view too,
-// X), getZoomFrame (342, a magnification at +30), zoomImageFast (369, the touch bar's drag, a magnification at +30);
-// setEnlargeViewArea (452: the navigator's place on the display at +16, u16 centre x, y, width, height) has no answer
+// Asynchronous, offsets in the request: startSingleFrame (8) names the picture's place on the display (+16 u16 centre
+// x, y, width, height: the whole display, or a part in INFO's detail view, X) and ends the enlargement, zoomImage (297)
+// asks a magnification (+20 u16; +30 u16 1: around the point at +22), scrollImage (16) a direction (u16 +18, the E118
+// family +16 alone), startFastZoom (367, the touch bar's press) a magnification (+46 u16). Synchronous, offsets in the
+// parameters 16 bytes into the block the RSB's word +188 points to: getEnlargeInfo (18; the E118 family, where the
+// others ask the component), 19 (u32 +0, the native module's answer 0 in the enlarged view too, X), getZoomFrame (342,
+// a magnification at +30), zoomImageFast (369, the touch bar's drag, a magnification at +30); setEnlargeViewArea (452:
+// the navigator's place on the display at +16, u16 centre x, y, width, height) has no answer
 const SYNC_ENLARGE_INFO = 18, SYNC_IS_ENLARGE = 19, SYNC_ZOOM_FRAME = 342, SYNC_ZOOM_FAST = 369;
 const SYNC_VIEW_AREA = 452, ZOOM_SYNC = new Set([SYNC_ENLARGE_INFO, SYNC_IS_ENLARGE, SYNC_ZOOM_FRAME, SYNC_ZOOM_FAST, SYNC_VIEW_AREA]);
 const PLAY_ZOOM = 297, PLAY_SCROLL = 16, PLAY_ZOOM_FAST = 367, ZOOM_REQUESTS = new Set([PLAY_SINGLE_FRAME, PLAY_ZOOM, PLAY_SCROLL, PLAY_ZOOM_FAST]);
@@ -1607,7 +1608,7 @@ export class CamApp {
     //                            finished with nothing done, a wrapper's 0 (the player's status, bin/session.mjs)
     this.play_index = null;    // S-PLAYSEQ: the index view's page (playindex.mjs IndexPage) while the view is open
     this.play_calendar = null; // S-PLAYSEQ: the calendar's page (CalendarPage; cells: the GUI's) while it is open
-    this.play_view = null;     // S-PLAYSEQ: the display's size as startSingleFrame named it
+    this.play_place = null;    // S-PLAYSEQ: the size of the picture's place as startSingleFrame named it
     this.play_nav = null;      // S-PLAYSEQ: the navigator's place on it, as setEnlargeViewArea named it
     this.play_zoom = NO_ZOOM;  // S-PLAYSEQ: the enlarged view: magnification, and place in steps (playzoom.mjs)
     this.rsb_head = null;      // S-PLAYSEQ: the copy of a freed RSB's head the notify gets (play_execute)
@@ -3248,6 +3249,13 @@ export class CamApp {
     if (limit === null) throw new FirmwareError(`S-PLAYSEQ: the enlarged view at ${mag} times: no row of the module's step table holds it`);
     return limit;
   }
+  // the display the enlarged view fills, once a picture is shown: the one in use now (X on E143's native module: 900 x 600,
+  // and 800 x 600 of the picture at two times after the switch to the EVF, which sends no startSingleFrame), not the
+  // picture's place in the request, which after the index view is INFO's detail view's 474 x 338
+  get play_view() {
+    if (this.play_place === null || this.s.opts.mutant === 'zoom-picture-place') return this.play_place;
+    return this.s.lab.panel_view(this.s.lv?.device ?? this.s.device).size;
+  }
   // the display in square pixels: the TGs' are not (I: that their modules reckon with it, as the picture at 1x does)
   zoom_view() { return squareView(this.play_view, this.s.osd_steps()); }
   // the image the enlarged view is of: the one shown, with its size and the display's known, else null (the record
@@ -3257,7 +3265,7 @@ export class CamApp {
   zoom_request(id, u16) {
     const z = this.play_zoom, img = this.zoom_image();
     const to = (mag) => { this.play_zoom = mag > 1 ? zoomTo(z, this.zoom_limit(z.mag), mag, this.zoom_limit(mag)) : NO_ZOOM; };
-    if (id === PLAY_SINGLE_FRAME) { this.play_view = [u16(20), u16(22)]; this.play_zoom = NO_ZOOM; return false; }
+    if (id === PLAY_SINGLE_FRAME) { this.play_place = [u16(20), u16(22)]; this.play_zoom = NO_ZOOM; return false; }
     if (!img) return false;
     if (id === PLAY_ZOOM) {
       // the module's first notification (kind 1) copies its result, 0 (X), into the waiting sender's buffer, which the

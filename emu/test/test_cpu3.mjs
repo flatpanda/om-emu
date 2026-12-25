@@ -88,9 +88,9 @@ export async function cores3Units() {
 }
 
 // the boot's record on core 3 (cpu3.mjs note), in order
-const BOOT_LOG = ['skip H-CPU3CACHE: (0x98101008) = 16', 'skip H-CPU3UART: "3"', 'skip K-BOOTSYNC3: 0x50015a61', 'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0x7',
+const BOOT_LOG = ['skip H-CPU3CACHE: (0x98101008) = 16', 'skip K-BOOTSYNC3: 0x50015a61', 'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0x7',
   'start BOOT_CPU3', 'skip H-CPU3JOBS: AJ flash read 0x400a0000 -> 0xa34fd280 (0x500022c2)', 'skip H-CPU3JOBS: MLS 0x5003e0a1', 'skip H-CPU3JOBS: pis 0x50040aeb',
-  'start CPUCONN3', 'start CPUCALL3', 'start CONTEST_CPU3', 'start USTART_L3', 'skip H-CPU3LOADER: USTART_L3 returns to 0x5001182d', 'boot idle at 0x50038b09 after 27332 instructions',
+  'start CPUCONN3', 'start CPUCALL3', 'start CONTEST_CPU3', 'start USTART_L3', 'skip H-CPU3LOADER: USTART_L3 returns to 0x5001182d', 'uart "3"', 'boot idle at 0x50038b09 after 27360 instructions',
   // H-CPU3FACE (test_face.mjs)
   'init H-CPU3FACE: the face detector\'s step 0x505171ae (the call at 0x5002427b) on CPU 0, S-FACEDICT: items 1 and 0 not read',
   'start CPUCONN proxy (CPU 0)', 'start FACE_FD', 'start H-CPU3FACE: FACE_FD 0x3008 through OlyTaSt from CPU 0',

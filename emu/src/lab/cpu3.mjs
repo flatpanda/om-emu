@@ -7,7 +7,6 @@
 //                  0x98d00148), PSW 0, every register 0 (A-CPU2RESET's rule), after H-CPU2RELEASE has written the two
 //                  words it waits for too (the release flag 0xa3258360 and the tick magic 0x97f00088)
 //   H-CPU3CACHE    the entry's write of 16 to its cache-control word 0x98101008 (0x500092a6), skipped: no caches
-//   H-CPU3UART     the entry's UART mark "3" (0x50000426, called at 0x500092c3), skipped: no UART
 //   K-BOOTSYNC3    (core 3) the boot ring 0x50015a61 returns at once (CPU 3 kicks 2, then waits on 2: CPU 2 has
 //                  passed its own part, K-BOOTSYNC2)
 //   K-STARTBITS    (core 3) the kernel-start barrier 0x50012367 natively, with the bits of CPUs 0, 1 and 2 set before
@@ -87,7 +86,7 @@ export const MDET_STARTS = [
   [A(0x600436B0), A(0x501E97A1), A(0x50800FE2), 'MDET_E_SEND_CPU3'],
   [A(0x600436B6), A(0x501E97BC), A(0x50842033), 'MDET_PDT_CPU3'],
   [A(0x600436B8), A(0x501E97D7), A(0x50848822), 'MDET_TRC_CPU3']];
-export const CPU3_STAND_INS = ['H-CPU3RELEASE', 'H-CPU3CACHE', 'H-CPU3UART', 'K-BOOTSYNC3', 'K-STARTBITS', 'H-CPU3JOBS', 'H-CPU3LOADER',
+export const CPU3_STAND_INS = ['H-CPU3RELEASE', 'H-CPU3CACHE', 'K-BOOTSYNC3', 'K-STARTBITS', 'H-CPU3JOBS', 'H-CPU3LOADER',
   'K-CFLUSH3', 'H-CPU3POLL', 'H-CPU3TASKS', 'H-DFCOLOURS', 'S-DISPQ3', 'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE'];
 // IDLE_TURNS: DISP_FRAME's erase of its plane runs some million instructions at one idle point (X)
 const BOOT_TURNS = 200, IDLE_TURNS = 20000, DEVICE_LOG = 64, TASK_DEVICES = 8;
@@ -138,7 +137,6 @@ export class Cpu3 {
   stops() {
     const self = this, t = new Map();
     t.set(D(0x500092A6), ['H-CPU3CACHE', (api) => { self.note('skip', 'H-CPU3CACHE: (0x98101008) = 16'); api.R[9] += 4; return 'go'; }]);
-    t.set(D(0x500092C3), ['H-CPU3UART', (api) => { self.note('skip', `H-CPU3UART: "${String.fromCharCode(api.read(api.R[4] >>> 0, 1)[0])}"`); api.R[9] += 7; return 'go'; }]);
     t.set(D(0x50015A61), ['K-BOOTSYNC3', (api) => { self.note('skip', 'K-BOOTSYNC3: 0x50015a61'); return self.finish(api); }]);
     t.set(D(0x50012367), ['K-STARTBITS', (api) => {
       const v = api.read(STARTBITS, 2), w = (v[0] | v[1] << 8) | 0x7;
@@ -228,6 +226,7 @@ export class Cpu3 {
     this.boot_result = { kind: r.kind, pc: h8(disasm(r.pc)), turns: turns + 1, insns: st.insns, polling: st.polling };
     if (st.parked) throw new FirmwareError(`--cpu3 native: core 3's boot stopped: ${st.parked}`);
     if (r.kind !== 'halt') throw new FirmwareError(`--cpu3 native: core 3 did not reach its idle loop in ${BOOT_TURNS} turns (at ${h8(disasm(r.pc))})`);
+    this.note('uart', JSON.stringify(m.devices.uart.flush(CORE)));
     this.note('boot', `idle at ${h8(disasm(r.pc))} after ${st.insns} instructions`);
     this.lab.lt.idle_steps.push(() => this.idle_step());
     this.display_route();

@@ -22,7 +22,7 @@
 //                id word, the codec IRQs' callback words 0, every core's ISC node record empty (FILEISCAM's blocker,
 //                its init's call site as read);
 //                4.6.19: DBG_MESSAGE_CPU1 started in CPU1_STARTS' order (USTART3's 3_r) and DBG_OUT on CPU 0
-//                (H-DBGOUT), both waiting; no line through the shoot; in a fresh session 2 s after the open, a print
+//                (H-CPU1TASKS), both waiting; no line through the shoot; in a fresh session 2 s after the open, a print
 //                in CPU 1's task context (the firmware's 0x50002d55 run by CPUCALL_CPU1 through CREQ from the test)
 //                reaches the lab's prints once, as printed, through CPU 1's buffer, DBG_MESSAGE_CPU1, CPU 0's buffer
 //                and DBG_OUT
@@ -79,16 +79,16 @@ export async function cores1Units() {
 // and in step 10, the AV init, the static tasks, the tasks not started, DBG_MESSAGE_CPU1's and DBG_OUT's ids, the first
 // AVMDL_THREAD's and MASTER_0's
 const BODY = {
-  E143: { idle: '0x50038b09', insns: 61807, ctors: ['0x516798e9', '0x5167cae9', '0x5167d517', '0x516c11fb', '0x517114ce', '0x51760ef1'], step: [48, 56], step10: [22, 74],
+  E143: { idle: '0x50038b09', insns: 61863, ctors: ['0x516798e9', '0x5167cae9', '0x5167d517', '0x516c11fb', '0x517114ce', '0x51760ef1'], step: [48, 56], step10: [22, 74],
     av: '0x50527bcf', tasks: 97, absent: [], dbgMsg: 0x9023, dbgOut: 0x8095, avmdl: 0x102a, master: 0x1051 },
-  E146: { idle: '0x50038f3a', insns: 61485, ctors: ['0x516838e9', '0x51686ae9', '0x51687517', '0x516cb1fb', '0x5171b4ce', '0x5176aef1'], step: [160, 168], step10: [46, 98],
+  E146: { idle: '0x50038f3a', insns: 61541, ctors: ['0x516838e9', '0x51686ae9', '0x51687517', '0x516cb1fb', '0x5171b4ce', '0x5176aef1'], step: [160, 168], step10: [46, 98],
     av: '0x50504a5e', tasks: 96, absent: ['FACE_BEAUTY'], dbgMsg: 0x9022, dbgOut: 0x8098, avmdl: 0x1029, master: 0x1050 },
-  E147: { idle: '0x50038eb8', insns: 61485, ctors: ['0x5168d8e9', '0x51690ae9', '0x51691517', '0x516d532c', '0x517256c8', '0x51775161'], step: [160, 168], step10: [46, 98],
+  E147: { idle: '0x50038eb8', insns: 61541, ctors: ['0x5168d8e9', '0x51690ae9', '0x51691517', '0x516d532c', '0x517256c8', '0x51775161'], step: [160, 168], step10: [46, 98],
     av: '0x50513b30', tasks: 96, absent: ['FACE_BEAUTY'], dbgMsg: 0x9022, dbgOut: 0x8095, avmdl: 0x1029, master: 0x1050 },
 };
 // the boot's record on core 1 (cpu1.mjs note), in order, through H-CPU1SEG8 and A-DBGSUP, then H-SEG910's two steps on CPU 0
-const bootLog = ({ idle, insns, ctors, step: [r, w], step10: [r10, w10] }) => ['stand-in H-CPU1RELEASE: (0x97f006fc) = 0x77777777', 'skip H-CPU1CACHE: (0x98100408) = 16', 'skip H-CPU1UART: "1"', 'skip K-BOOTSYNC1: 0x50015a61',
-  'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0xd', 'start BOOT_CPU1', 'skip H-CPU1UART: "!"', 'start CPUCONN1', 'start CPUCALL1', 'start CONTEST_CPU1',
+const bootLog = ({ idle, insns, ctors, step: [r, w], step10: [r10, w10] }) => ['stand-in H-CPU1RELEASE: (0x97f006fc) = 0x77777777', 'skip H-CPU1CACHE: (0x98100408) = 16', 'skip K-BOOTSYNC1: 0x50015a61',
+  'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0xd', 'start BOOT_CPU1', 'start CPUCONN1', 'start CPUCALL1', 'start CONTEST_CPU1', 'uart "1!"',
   `boot idle at ${idle} after ${insns} instructions`,
   `stand-in H-CPU1SEG8: segment 8's step on CPU 1: its 6 constructors (${ctors.join(', ')}), the stage word 0x0000007f -> 0x000000ff`,
   `stand-in A-DBGSUP: ${r} reads and ${w} writes of the block 0x99700000 by core 1`,
@@ -271,10 +271,10 @@ export async function cpu1Session() {
       // each waiting; no line reached DBG_OUT in the session so far (no default session prints on CPUs 1..3, X)
       const k0 = new NativeKernel(lab, 0), dbgMsg = c1.tasks_started.find(([, n]) => n === 'DBG_MESSAGE_CPU1');
       const outId = (() => { const b = sim.read(DBG_OUT_START[0], 2); return b[0] | b[1] << 8; })();
-      const dbgPrints = () => lab.kernel.events.filter((e) => e[0] === 'print' && e[1] === 'dbg_out').map((e) => e[2]);
+      const dbgPrints = () => lab.kernel.events.filter((e) => e[0] === 'print' && e[1] === 'uart' && e[3] === 'CPU 0').map((e) => e[2]);
       ok(Number(dbgMsg?.[0]) === B.dbgMsg && (k1.state(B.dbgMsg) & 0xF) === 4 && c1.dbg_out === B.dbgOut && outId === B.dbgOut && (k0.state(B.dbgOut) & 0xF) === 4
-        && used.includes('H-DBGOUT') && boot.includes(`start H-DBGOUT: DBG_OUT 0x${B.dbgOut.toString(16)} through OlyTaSt on CPU 0`) && c1.dbg_lines.length === 0 && dbgPrints().length === 0,
-        `native: DBG_MESSAGE_CPU1 and DBG_OUT started, waiting, no line yet (${JSON.stringify(dbgMsg)}, states ${k1.state(B.dbgMsg)} / ${k0.state(B.dbgOut)}, lines ${JSON.stringify(c1.dbg_lines)})`);
+        && used.includes('A-UARTFREE') && boot.includes(`start H-CPU1TASKS: DBG_OUT 0x${B.dbgOut.toString(16)} through OlyTaSt on CPU 0`) && dbgPrints().length === 0,
+        `native: DBG_MESSAGE_CPU1 and DBG_OUT started, waiting, no line yet (${JSON.stringify(dbgMsg)}, states ${k1.state(B.dbgMsg)} / ${k0.state(B.dbgOut)}, lines ${JSON.stringify(dbgPrints())})`);
     } catch (e) { bad.push(`native: ${e.message.slice(0, 800)}`); }
     pl.close_session();
   }
@@ -284,14 +284,14 @@ export async function cpu1Session() {
     // through `calls`; fn is a trampoline in the lab's scratch (add -4,sp; call 0x50002d55,[a2,a3],28, as the firmware's
     // callers call it, 0x50002ee7; add 4,sp; rets), so the firmware's print runs natively on core 1: its task-context path
     // puts the line in CPU 1's buffer (0x50002dbf), DBG_MESSAGE_CPU1 forwards it to CPU 0's, DBG_OUT takes it and
-    // H-DBGOUT records it. The line lies in RAM (>= 0xa0000000), which the print sends as it is (0x50002d7d). The print
-    // comes 2 s after the open, with no input
+    // prints it on the debug UART (src/dev/uart.mjs, 4.6.33). The line lies in RAM (>= 0xa0000000), which the print
+    // sends as it is (0x50002d7d). The print comes 2 s after the open, with no input
     const pl = new Player(args, env);
     try {
       pl.open_session();
       const s = pl.session, c1 = s.cpu1, lab = s.lab, sim = lab.sim, k0 = new NativeKernel(lab, 0), k1 = new NativeKernel(lab, 1);
       for (let i = 0; i < 40; i++) { s.idle_slice(lab.lab_time() + 50e6); s.frame(); }
-      const dbgPrints = () => lab.kernel.events.filter((e) => e[0] === 'print' && e[1] === 'dbg_out').map((e) => e[2]);
+      const dbgPrints = () => lab.kernel.events.filter((e) => e[0] === 'print' && e[1] === 'uart' && e[3] === 'CPU 0').map((e) => e[2]);
       const before = dbgPrints().length;
       const line = 'om-emu: a print on CPU 1\n', lb = new Uint8Array(128);
       for (let i = 0; i < line.length; i++) lb[i] = line.charCodeAt(i);
@@ -300,7 +300,7 @@ export async function cpu1Session() {
       const creq = lab.call(A(0x50036120), { d0: 1, a0: tramp, a1: at }, null, [0xF0, 0x38], 200000);
       s.settle('test: a print on CPU 1');
       for (let i = 0; i < 3; i++) { s.idle_slice(lab.lab_time() + 10e6); s.frame(); }
-      ok(before === 0 && (creq.d0 | 0) === 0 && JSON.stringify(dbgPrints()) === JSON.stringify([line]) && JSON.stringify(c1.dbg_lines.map(([t]) => t)) === JSON.stringify([line])
+      ok(before === 0 && (creq.d0 | 0) === 0 && JSON.stringify(dbgPrints()) === JSON.stringify([line])
         && !c1.status().parked && (k1.state(B.dbgMsg) & 0xF) === 4 && (k0.state(B.dbgOut) & 0xF) === 4,
         `a print on CPU 1 reaches the lab's prints through DBG_MESSAGE_CPU1 and DBG_OUT (before ${before}, CREQ ${creq.d0 | 0}, prints ${JSON.stringify(dbgPrints())}, states ${k1.state(B.dbgMsg)} / ${k0.state(B.dbgOut)})`);
       // the same on CPU 2 (4.8.46, H-CPU0SERVE): DBG_MESSAGE_CPU1, woken from CPU 2, meets a TCB in CPU 0's pending list

@@ -6,7 +6,8 @@
 //                  0x5002ccdc, whose tick init H-BOOTTIME runs); then core 2 out of reset at its entry 0x50008f01 (the
 //                  run-time address CPU 0's reset head writes to 0x98d00144), PSW 0, every register 0 (A-CPU2RESET)
 //   H-CPU2CACHE    the entry's write of 16 to its cache-control word 0x98100808 (0x50008f1a), skipped: no caches
-//   H-CPU2UART     the entry's UART mark "2" (0x50000426, called at 0x50008f37), skipped: no UART
+//   A-UARTFREE     the debug UART (src/dev/uart.mjs) takes each character at once: the entries' marks "2", "3", "1" and
+//                  "!" (0x50000426, called at 0x50008f37, 0x500092c3, 0x50008bb2 and 0x50008c41) go there
 //   K-BOOTSYNC2    (core 2) the boot ring 0x50015a61 returns at once: CPUs 1 and 3 are absent, CPU 0's lab skips it
 //   K-STARTBITS    the kernel-start barrier 0x50012367 natively, with the bits of CPUs 0, 1 and 3 set before core 2
 //                  sets its own (0xb into (u16)0x97f00000): CPU 0's lab does not run its start, 1 and 3 are absent
@@ -76,7 +77,7 @@ export const CPU2_TASKS = new Map([[A(0x50008FBB), 'BOOT_CPU2'], [A(0x5002CED4),
   // the tasks CPU 0's boot stages start on CPU 2 through OlyTaSt (H-CPU2TASKS, cores spec 4)
   [A(0x5046AAB2), 'WB_MOV'], [A(0x5045FCDD), 'MVR_MAIN'], [A(0x5050CC2A), 'SDET'], [A(0x51015F1D), 'OSD_DRAW_CPU2'],
   [A(0x5045A26E), 'MVR_ENC'], [A(0x50466406), 'MVR_MOVIE']]);
-export const CPU2_STAND_INS = ['H-CPU2RELEASE', 'H-CPU2CACHE', 'H-CPU2UART', 'K-BOOTSYNC2', 'K-STARTBITS', 'H-CPU2POLL',
+export const CPU2_STAND_INS = ['H-CPU2RELEASE', 'H-CPU2CACHE', 'A-UARTFREE', 'K-BOOTSYNC2', 'K-STARTBITS', 'H-CPU2POLL',
   'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE', 'H-CPUCONN0', 'H-CPU2LOADER', 'H-CPU2TASKS',
   'K-CFLUSH2'];
 const K_CFLUSH = A(0x5004E68A), XCPU_CFLUSH_RETURN = A(0x500486D9);   // K-CFLUSH2
@@ -208,7 +209,6 @@ export class Cpu2 {
     const self = this;
     const t = new Map();
     t.set(D(0x50008F1A), ['H-CPU2CACHE', (api) => { self.note('skip', 'H-CPU2CACHE: (0x98100808) = 16'); api.R[9] += 4; return 'go'; }]);
-    t.set(D(0x50008F37), ['H-CPU2UART', (api) => { self.note('skip', `H-CPU2UART: "${String.fromCharCode(api.read(api.R[4] >>> 0, 1)[0])}"`); api.R[9] += 7; return 'go'; }]);
     t.set(D(0x50015A61), ['K-BOOTSYNC2', (api) => { self.note('skip', 'K-BOOTSYNC2: 0x50015a61'); return self.finish(api); }]);
     t.set(D(0x50012367), ['K-STARTBITS', (api) => {
       const v = api.read(STARTBITS, 2), w = (v[0] | v[1] << 8) | 0xb;
@@ -286,6 +286,9 @@ export class Cpu2 {
       return h.finish(r);
     }, 'K-CFLUSH');
     const lab = this.lab, cores = this.cores, table = this.table = this.stops();
+    // the debug UART's lines (src/dev/uart.mjs), with the kernel's prints: the other cores' own, and on CPU 0 those of
+    // DBG_OUT alone (cpu1.mjs), as the prints of CPU 0's other code are taken before the UART (rtos.mjs PRINTS)
+    this.m.devices.uart.onLine = (core, text) => lab.kernel.events.push(['print', 'uart', text, `CPU ${core}`]);
     lab.sim.word(RELEASE, 1);
     lab.sim.word(TICK_MAGIC, MAGIC);
     const hw = HALT_WORD2 - CMD_BLOCK, halted = (b) => (b[hw] | b[hw + 1] | b[hw + 2] | b[hw + 3]) !== 0;
@@ -311,6 +314,7 @@ export class Cpu2 {
     this.boot_result = { kind: r.kind, pc: h8(disasm(r.pc)), turns: turns + 1, insns: st.insns, polling: st.polling };
     if (st.parked) throw new FirmwareError(`--cpu2 native: core 2's boot stopped: ${st.parked}`);
     if (r.kind !== 'halt') throw new FirmwareError(`--cpu2 native: core 2 did not reach its idle loop in ${BOOT_TURNS} turns (at ${h8(disasm(r.pc))})`);
+    this.note('uart', JSON.stringify(m.devices.uart.flush(2)));
     this.note('boot', `idle at ${h8(disasm(r.pc))} after ${st.insns} instructions`);
     cores.interleave = true;
     this.lab.lt.idle_steps.push(() => this.idle_step());

@@ -223,11 +223,12 @@ export function coresUnits() {
   });
 }
 
-const DEVICES = [['R', '0x98900284', 'om1.timer', '0x50002bfa'], ['W', '0x99b00514', 'om1.intc', '0x50008f72'],
+const DEVICES = [['R', '0x9870001c', 'om1.debug-uart', '0x500003ea'], ['W', '0x98700018', 'om1.debug-uart', '0x500003f8'],
+  ['R', '0x98900284', 'om1.timer', '0x50002bfa'], ['W', '0x99b00514', 'om1.intc', '0x50008f72'],
   ['R', '0x97000000', 'om1.isc-locks', '0x50017bd8']];
-const BOOT_LOG = ['start CPU 0: CPUCONN_CPU0 153, CPUCALL_CPU0 154', 'skip H-CPU2CACHE: (0x98100808) = 16', 'skip H-CPU2UART: "2"',
+const BOOT_LOG = ['start CPU 0: CPUCONN_CPU0 153, CPUCALL_CPU0 154', 'skip H-CPU2CACHE: (0x98100808) = 16',
   'skip K-BOOTSYNC2: 0x50015a61', 'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0xb', 'start BOOT_CPU2', 'start CPUCONN2', 'start CPUCALL2',
-  'start CONTEST_CPU2', 'start USTART_L2', 'skip H-CPU2LOADER: USTART_L2 returns to 0x5001182d', 'boot idle at 0x50038b09 after 35135 instructions'];
+  'start CONTEST_CPU2', 'start USTART_L2', 'skip H-CPU2LOADER: USTART_L2 returns to 0x5001182d', 'uart "2"', 'boot idle at 0x50038b09 after 35163 instructions'];
 // H-CPU2TASKS, each through CPUCONN2's proxy for CPU 0: [name, id, the return address in its code its wait leaves on
 // its stack]: WB_MOV in OlyQeRd on its queue 0x2006 (0x5046aadb), MVR_MAIN in OlyEvWt on its flag 0x2003
 // (0x5045fd45 -> 0x5044ec9c), SDET in OlyEvWt on its flag 0x2005 (0x5050cd1d -> 0x50510aad), OSD_DRAW_CPU2 in OlyQeRd

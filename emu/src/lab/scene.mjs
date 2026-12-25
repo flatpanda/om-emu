@@ -56,6 +56,14 @@ const PRESETS = {
     { name: 'far', depth_m: 14, speed: 3, x_m: -2.4, pattern: 'racer' },
     { name: 'near', depth_m: 8, speed: 4, x_m: 1.2, pattern: 'racer' },
   ],
+  // a grey card over the whole frame, every part at the scene's level: each metering mode reads the same
+  grey: [
+    { name: 'background', depth_m: 3, speed: 0, pattern: 'grey' },
+  ],
+  // a bright window in a dark wall, for the metering modes: at 25 mm the middle third of the frame
+  window: [
+    { name: 'background', depth_m: 3, speed: 0, pattern: 'window' },
+  ],
 };
 
 export function defaultScene() {
@@ -63,6 +71,7 @@ export function defaultScene() {
     preset: 'static',
     layers: PRESETS.static.map((l) => ({ ...l })),
     ev: 12,                                   // scene brightness, EV100 (12: overcast daylight)
+    // (meter: 'frame': the camera meters the frame itself, S-METER; without it, 'ev', it reads the scene's EV)
     lens: { focal_mm: 25, aperture: 2.8, focus_m: 8, max_aperture: 1.2, min_aperture: 22 },
     exposure: { mode: 'auto', shutter_s: 1 / 125, iso: 200, comp_ev: 0 },
     af_point: [0.5, 0.5],                     // where S1's focus stand-in measures, as a fraction of the frame
@@ -137,6 +146,7 @@ export function applySceneChange(scene, change) {
     else if (k === 'focal_mm') s.lens.focal_mm = s.lens.mount ? num(v, 1, 2000, 'focal_mm') : num(v, 7, 400, 'focal_mm');   // (a mounted lens: held to its range below)
     else if (k === 'aperture') s.lens.aperture = s.lens.mount ? num(v, 0.7, 64, 'aperture') : num(v, s.lens.max_aperture, s.lens.min_aperture, 'aperture');
     else if (k === 'focus_m') { s.lens.focus_m = num(v, MIN_FOCUS_M, 10000, 'focus_m'); s.af = 'idle'; }
+    else if (k === 'meter') { if (v !== 'ev' && v !== 'frame') throw new RangeError(`scene: meter ${JSON.stringify(v)}: ev or frame`); if (v === 'ev') delete s.meter; else s.meter = v; }
     else if (k === 'mode') { if (v !== 'auto' && v !== 'manual') throw new RangeError(`scene: mode ${JSON.stringify(v)}: auto or manual`); s.exposure.mode = v; }
     else if (k === 'shutter_s') s.exposure.shutter_s = num(v, 1 / 32000, 60, 'shutter_s');
     else if (k === 'iso') s.exposure.iso = num(v, 64, 102400, 'iso');
@@ -213,6 +223,7 @@ export function cocMm(lens, z) {
 // ---- patterns: reflectance [r, g, b] in 0..1 and opacity, at world coordinates (m) on the layer's plane, written
 // into o[0..3] (r, g, b, opacity; a transparent point writes 0, 0, 0, 0). They write into a caller's buffer rather
 // than return arrays: renderFrame calls them once per pixel per layer.
+const MID_GREY = 0.18;                           // the reflectance of the scene's level: what EV100 is measured on
 const hash = (x) => { let h = Math.imul(x | 0, 0x9E3779B1) ^ 0x85EBCA6B; h = Math.imul(h ^ (h >>> 15), 0x2C1B3C6D); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; };
 const put = (o, r, g, b, a) => { o[0] = r; o[1] = g; o[2] = b; o[3] = a; };
 // (Math.hypot, slow, only inside the circle's square: a hypotenuse is no shorter than a side)
@@ -276,6 +287,8 @@ export const PATTERNS = {
   },
   // the user's picture: the wall it is on, opaque, for focusAt; the picture itself is drawPhoto's (scenephoto.mjs)
   photo(X, Y, o) { put(o, SURROUND, SURROUND, SURROUND, 1); },
+  grey(X, Y, o) { put(o, MID_GREY, MID_GREY, MID_GREY, 1); },
+  window(X, Y, o) { const v = Math.abs(X) < 0.35 && Math.abs(Y) < 0.26 ? 0.72 : 0.045; put(o, v, v, v, 1); },
 };
 
 // Where a pattern can be opaque: rectangles [X0, Y0, X1, Y1] (m, the pattern's coordinates, a centimetre wider than the
@@ -555,6 +568,41 @@ function develop(exp, frame, width, height, scale, bytes) {
 }
 const exactMean = (i0, i1, gain, n0, n1, of) => clamp(Math.round((Math.fround(exact(i0, gain, n0, of)) + Math.fround(exact(i1, gain, n1, of))) / 2), 0, 255);
 
+// The light a meter sees at lab time t_s (camapp.mjs S-METER): {cells, spot}, the mean linear light of rows x cols cells
+// over the middle `field` ([width, height], fractions of the frame), row by row from the top left, and of the middle
+// area `spot` (the same), each relative to the scene's level (1: mid-grey under the scene's EV). aspect: the rendered
+// frame's height over its width. The layers' patterns are sampled METER_TAPS x METER_TAPS times a cell and SPOT_TAPS x
+// SPOT_TAPS times the spot, without the blur, which moves no light at this scale, and without exposure or noise. The
+// three colours count as in the AE unit's Y: its gains for R, Gr, Gb and B, 119, 117, 117 and 41 (E143
+// 0x50554f20..0x50554f37, D).
+const METER_TAPS = 6, SPOT_TAPS = 24, Y_GAIN = [119, 234, 41].map((g) => g / 394);
+export function sceneLight(scene, t_s, aspect, { cols, rows, field, spot }) {
+  const px = new Float64Array(4), layers = [...scene.layers].reverse().map((l) => {
+    const width = sensorOf(scene)[0] * l.depth_m / scene.lens.focal_mm;          // the frame's width on this layer, m
+    return { pat: PATTERNS[l.pattern], moves: !!l.speed, width, span: width * 1.25, shift: l.x_m ? l.speed * t_s + l.x_m : l.speed * t_s };
+  });
+  const at = (u, v) => {                                                          // u to the right, v down, from the frame's middle
+    let sum = 0, through = 1;
+    for (const { pat, moves, width, span, shift } of layers) {
+      let X = u * width - shift;
+      if (moves) X = ((X % span) + span * 1.5) % span - span / 2;
+      pat(X, -v * width * aspect, px);
+      sum += through * px[3] * (Y_GAIN[0] * px[0] + Y_GAIN[1] * px[1] + Y_GAIN[2] * px[2]);
+      through *= 1 - px[3];
+      if (through <= 0) break;
+    }
+    return sum;
+  };
+  const mean = (u0, v0, w, h, n) => {
+    let sum = 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) sum += at(u0 + w * (i + 0.5) / n, v0 + h * (j + 0.5) / n);
+    return sum / (n * n) / MID_GREY;
+  };
+  const [w, h] = [field[0] / cols, field[1] / rows];
+  const cells = Float64Array.from({ length: rows * cols }, (_, k) => mean(-field[0] / 2 + w * (k % cols), -field[1] / 2 + h * Math.floor(k / cols), w, h, METER_TAPS));
+  return { cells, spot: mean(-spot[0] / 2, -spot[1] / 2, spot[0], spot[1], SPOT_TAPS) };
+}
+
 // The S1 stand-in's focus at lab time t_s: the nearest opaque layer under the AF point (its distance), or null when
 // nothing is there closer than infinity that the lens can focus on (nearer than the minimum focus distance). aspect:
 // the rendered frame's height over its width. window: renderFrame's; the AF point is a fraction of what it shows.
@@ -622,7 +670,7 @@ export function subjectsAt(scene, t_s = 0, aspect = 2 / 3) {
 export function sceneReport(scene) {
   const e = exposureOf(scene), lens = { ...scene.lens, aperture: e.aperture };
   return {
-    preset: scene.preset, ev: scene.ev, af: scene.af, af_point: scene.af_point,
+    preset: scene.preset, ev: scene.ev, ...(scene.meter ? { meter: scene.meter } : {}), af: scene.af, af_point: scene.af_point,
     ...(scene.layers[0]?.photo ? { photo: { ...scene.layers[0].photo } } : {}),       // the user's picture: its digest and size
     lens: { ...scene.lens },
     exposure: { mode: scene.exposure.mode, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, comp_ev: scene.exposure.comp_ev, ev_offset: +e.ev_offset.toFixed(2), clipped: e.clipped },

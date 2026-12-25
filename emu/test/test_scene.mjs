@@ -2,7 +2,8 @@
 //   sceneUnits (pure)  the exposure triangle (auto puts mid-grey at mid-grey, a stop of aperture is a stop of exposure,
 //                      manual over- and underexposes), the circle of confusion (zero at the focus distance, growing
 //                      away from it, smaller stopped down), the S1 focus on the layer under the AF point, every change
-//                      checked (a refused change names its field), a frame the same for the same lab time and frame
+//                      checked (a refused change names its field), the light a meter sees (sceneLight) of a
+//                      flat, a half-and-half and a window scene, a frame the same for the same lab time and frame
 //                      number and another for another time when a layer moves, the scene key (sceneKey) by value and
 //                      recomputed after touchScene
 //   renderUnits (pure) renderFrame's bytes: the digests of nine frames of the renderer it had until 2026-12-23, and the
@@ -49,11 +50,32 @@ export function sceneUnits() {
   ok(SC.focusAt(SC.applySceneChange(base, { af_point: [0.1, 0.05] })) === 200, 'the AF point on the sky focuses at the background');
   // refused changes
   for (const [c, want] of [[{ aperture: 0.9 }, /aperture 0\.9/], [{ preset: 'x' }, /preset "x"/], [{ bogus: 1 }, /unknown field "bogus"/],
-    [{ layer: { index: 9, speed: 1 } }, /layer index 9/], [{ af_point: [2, 0] }, /af_point x 2/], [[1], /a change is an object/]]) {
+    [{ layer: { index: 9, speed: 1 } }, /layer index 9/], [{ af_point: [2, 0] }, /af_point x 2/], [{ meter: 'spot' }, /meter "spot"/], [[1], /a change is an object/]]) {
     let got = 'accepted';
     try { SC.applySceneChange(base, c); } catch (e) { got = e.message; }
     ok(want.test(got), `refused ${JSON.stringify(c)}: ${got}`);
   }
+  // the light a meter sees (S-METER): a flat scene, one half bright and half dark, the bright window, a layer that moves
+  const G = { cols: 18, rows: 18, field: [0.94, 0.94], spot: [0.14, 0.18] }, light = (sc, t = 0, g = G) => SC.sceneLight(sc, t, 0.75, g);
+  const flat = light(SC.applySceneChange(base, { preset: 'grey' }));
+  ok(flat.cells.length === 324 && [...flat.cells, flat.spot].every((v) => near(v, 1, 1e-12)), `a grey card is at the scene's level in each cell and the spot: ${flat.cells[0]}, ${flat.spot}`);
+  SC.PATTERNS.halves = (X, Y, o) => { o[0] = o[1] = o[2] = X < 0 ? 0.09 : 0.72; o[3] = 1; };
+  const two = light({ ...SC.applySceneChange(base, { preset: 'grey' }), layers: [{ name: 'background', depth_m: 3, speed: 0, x_m: 0, pattern: 'halves' }] });
+  delete SC.PATTERNS.halves;
+  ok(two.cells.every((v, k) => near(v, k % 18 < 9 ? 0.5 : 4, 1e-12)) && near(two.spot, 2.25, 1e-12), `half dark, half bright: the left cells at 0.5, the right at 4, the spot between: ${two.cells[0]}, ${two.cells[17]}, ${two.spot}`);
+  const win = light(SC.applySceneChange(base, { preset: 'window' })), corners = [0, 17, 306, 323].map((k) => win.cells[k]);
+  ok(near(win.spot, 4, 1e-12) && near(win.cells[9 * 18 + 9], 4, 1e-12) && corners.every((v) => near(v, 0.25, 1e-12)), `the window: the spot and the middle at 4, the corners at 0.25: ${win.spot}, ${corners}`);
+  // the same places as in the picture: a pixel is bright where its cell of the whole frame's grid is
+  const pic = SC.renderFrame(SC.applySceneChange(base, { preset: 'window' }), 180, 136, 0, 1, 1)[2];
+  const whole = light(SC.applySceneChange(base, { preset: 'window' }), 0, { ...G, field: [1, 136 / 180 / 0.75] }).cells;
+  const off = [...whole].filter((v, k) => (v > 3.99 || v < 0.26) && (pic[Math.floor((Math.floor(k / 18) + 0.5) * 136 / 18)][2 * (k % 18 * 10 + 5)] > 140) !== (v > 3.99));
+  ok(off.length === 0 && whole.filter((v) => v > 3.99).length > 20, `the light lies where the picture shows it: ${off.length} cells differ`);
+  ok(new Set(win.cells).size > 2, 'a cell on the window\'s edge lies between its two levels');
+  const run = SC.applySceneChange(base, { preset: 'race' });
+  ok(String(light(run, 1).cells) === String(light(run, 1).cells) && String(light(run, 1).cells) !== String(light(run, 1.2).cells), 'moving layers: the same light at the same time, another at another');
+  ok(String(light(base).cells) === String(light(SC.applySceneChange(base, { ev: 5, aperture: 8, iso: 3200 })).cells), 'the light is relative to the scene\'s level: neither its EV nor the exposure changes it');
+  ok(!('meter' in base) && SC.applySceneChange(base, { meter: 'frame' }).meter === 'frame' && !('meter' in SC.applySceneChange(SC.applySceneChange(base, { meter: 'frame' }), { meter: 'ev' })),
+    'meter: absent by default, frame, and ev takes it away');
   // frames
   const sha = (f) => f[2].reduce((h, r) => { for (let i = 0; i < r.length; i += 97) h = (Math.imul(h, 31) + r[i]) >>> 0; return h; }, 7);
   const a = SC.renderFrame(base, 162, 108, 1, 3, 1), b = SC.renderFrame(base, 162, 108, 1, 3, 1);

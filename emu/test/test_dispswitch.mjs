@@ -42,8 +42,8 @@ export async function dispswitchSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const open = (more = {}) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...more }, env);
+  const open = (more = {}, extra = {}) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...more }, { ...env, ...extra });
     pl.open_session();
     return pl;
   };
@@ -190,10 +190,12 @@ export async function dispswitchSession() {
   // control camapp 3 the application's own switch to the EVF before its output change (its event task in the touch
   // driver's wake, X: E146's 0x501eaad4, the 1 ms sleep's return)
   {
-    const pl = open({ x_mutant: 'no-chain-rest' }), s = pl.session, native = !!s.camapp?.native_tra;
+    const pl = open({ x_mutant: 'no-chain-rest' }, { power_later: 'off' }), s = pl.session, native = !!s.camapp?.native_tra;
     const at = s.lab.state_names.get(s.lab.state()), f0 = frameOf(pl);
     // (the frame there: none to compose with the vsync stand-in's wait; on E147 since K-DISPVSYNC the start's settles
-    // run the DISPLAY task past its frame waits and a power-on frame composes, X, so only the state is checked)
+    // run the DISPLAY task past its frame waits and a power-on frame composes, X, so only the state is checked. Without
+    // the power manager's later inits, H-PWRLATER: with them and the IO expanders' tasks E146's start gives the GUI the
+    // lab time H-CHAINREST gives and ends at the shooting screen, X)
     ok(at === POWER_ON, `${MODEL} control, no chain rest: the open ends at ${at} with ${f0.slice(0, 120)}`);
     idle(pl, 1500);
     const up = thrown(() => s.display_input('eye', 1));

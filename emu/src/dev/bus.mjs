@@ -12,6 +12,13 @@
 // in bulk (a read that meets an unbacked range fails, E14; a write skips it), and refuses a
 // code fetch from a live-view range (Unported; read as RAM under --cpu-faults lenient, A-LVFETCH). At every remap the machine drops the decode-cache slots of window pcs
 // (onRemap) and the next instruction boundary looks at a pending interrupt (S.kick, interp.mjs).
+// The same register page holds the command words of the four NACH units (n = 0..3 at 0x98100c00 + 4n; the name is the
+// firmware's: "NACH(n) is already enabled!!", its driver 0x500027e2, D; I: a cache of the uncached DRAM view
+// 0xa0000000..0xbfffffff), with each unit's range at 0x98100c10 + 4n and 0x98100c20 + 4n. Bit 4 is a flush, polled
+// until it is clear: the cache maintenance 0x50aa4866 writes it to all four, enabled or not, and the AV middleware's
+// 0x50528cf0 to unit 3 (D). The lab has no such cache, so a flush is over at once: a write of 16 is taken and the word
+// reads 0 (A-NACH-1). Any other value and the range words are UNKNOWN: the firmware's enable (unit 0, the reset head
+// 0x500000d5) is not run here.
 import { Unported, BUS, K_MMIO, K_RAM, addRegion, remapPages, ioMark, U8, DRAM_OFF, DRAM_SIZE, invalidateRange, markDirty, ctx } from '../core/mem.mjs';
 import { hex8Digits } from '../util/hex.mjs';
 import { cpuFaults } from '../core/cpufaults.mjs';
@@ -22,6 +29,7 @@ const PAGE4K = 0x1000;
 
 const WINREG = 0x98100000, WINREG_OFF = 0x58, WINREG_RESET = 0x17161514, WINDOW = 0xB8000000, WINDOW_SIZE = 0x08000000;
 const SEGMENT = 2 ** 27, PAGE = 0x10000;
+const NACH_OFF = 0xC00, NACH_UNITS = 4, NACH_FLUSH = 0x10;
 const WIN_BUF = new Uint8Array(4);
 let watches = 0;                              // (not the bus's: a machine restored from a snapshot gives no id twice)
 export class Bus {
@@ -35,6 +43,7 @@ export class Bus {
   constructor(machine = null, play = null, pool = null, bank = null, work = null) {
     this.m = machine;
     this.winreg = WINREG_RESET;
+    this.nach_flushes = 0;                    // A-NACH-1
     this.base = [BUS_DRAM, LV[0][0], LV[1][0]];
     this.size = [DRAM_SIZE, LV[0][1] - LV[0][0], LV[1][1] - LV[1][0]];
     if (play) {
@@ -76,12 +85,16 @@ export class Bus {
     if (!dbg && this.m) this.m.stderr(`om-emu: buswin UNKNOWN ${kind} 0x${hex8Digits(WINREG + off)} size ${size} value 0x${hex8Digits(value)} pc 0x${hex8Digits(ctx.pc())}${why}`);
     throw BUS;
   }
+  // the command word of one of the four NACH units (the file's head)
+  nach(off, size) { return size === 4 && off >= NACH_OFF && off < NACH_OFF + 4 * NACH_UNITS && off % 4 === 0; }
   winregRead(off, size, dbg) {
+    if (this.nach(off, size)) return 0;
     if (size !== 4 || off !== WINREG_OFF) this.unknown('read', off, size, 0, dbg);
     return this.winreg;
   }
   winregWrite(off, value, size, dbg) {
     if (dbg) throw BUS;
+    if (this.nach(off, size) && value === NACH_FLUSH) { this.nach_flushes += 1; return; }
     if (size !== 4 || off !== WINREG_OFF) this.unknown('write', off, size, value, dbg);
     if ((value & 0xFFFFFF) !== (WINREG_RESET & 0xFFFFFF)) this.unknown('write', off, size, value, dbg, ' (bytes 0..2 other than 14 15 16)');
     const seg = this.winreg >>> 24;

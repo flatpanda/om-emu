@@ -4,7 +4,7 @@
 //                (H-CPUCONN0), then the second core runs CPU 2 from its entry 0x50008f01 through its kernel
 //                (K-BOOTSYNC2, K-STARTBITS) to its idle loop's halt 0x50038b09 with its 37 static tasks (and CPUCONN's
 //                proxy) created and its init task's starts made, USTART_L2 returning at its entry (H-CPU2LOADER) with
-//                no cross-core call, its first device accesses as recorded; WB_MOV, MVR_MAIN, SDET and OSD_DRAW_CPU2
+//                no cross-core call, its first device accesses as recorded; WB_MOV, MVR_MAIN, SDET, OSD_DRAW_CPU2, MVR_ENC and MVR_MOVIE
 //                started through OlyTaSt from CPU 0 (H-CPU2TASKS) and waiting at their own waits with no device
 //                access but the kernel's ISC lock byte (and, under control camapp 3, E143's default, OSD_DRAW_CPU2's
 //                replies to the GUI's histogram sends, each taken, and WB_MOV's to TAKE's requests, test_wbmov.mjs);
@@ -147,8 +147,10 @@ const BOOT_LOG = ['start CPU 0: CPUCONN_CPU0 153, CPUCALL_CPU0 154', 'skip H-CPU
 // H-CPU2TASKS, each through CPUCONN2's proxy for CPU 0: [name, id, the return address in its code its wait leaves on
 // its stack]: WB_MOV in OlyQeRd on its queue 0x2006 (0x5046aadb), MVR_MAIN in OlyEvWt on its flag 0x2003
 // (0x5045fd45 -> 0x5044ec9c), SDET in OlyEvWt on its flag 0x2005 (0x5050cd1d -> 0x50510aad), OSD_DRAW_CPU2 in OlyQeRd
-// on 0x2013 (0x51015f4f)
-const TASKS = [['WB_MOV', 0x200F, 0x5046AAE2], ['MVR_MAIN', 0x2002, 0x5045FD4C], ['SDET', 0x2010, 0x5050CD22], ['OSD_DRAW_CPU2', 0x2015, 0x51015F56]];
+// on 0x2013 (0x51015f4f), MVR_ENC in OlyQeRd on 0x200d (0x5045a292 -> 0x50459960), MVR_MOVIE in OlyEvWt on its flag
+// 0x2004 (0x50466436 -> 0x5044ec8e)
+const TASKS = [['WB_MOV', 0x200F, 0x5046AAE2], ['MVR_MAIN', 0x2002, 0x5045FD4C], ['SDET', 0x2010, 0x5050CD22], ['OSD_DRAW_CPU2', 0x2015, 0x51015F56],
+  ['MVR_ENC', 0x2008, 0x5045A297], ['MVR_MOVIE', 0x2003, 0x5046643D]];
 const PROXY = 'CPUCONN proxy (CPU 0)';
 // where CPU 1 is native (E143's default since 2026-12-02) the AV init's AVM2 follows (H-CPU1AVM, docs/hle-gaps/4.6.md 4.6.17);
 // on TAKE's probe and native routes (--take probe or native, or auto where it resolves to native, 4.1.32) H-EXPINIT
@@ -166,10 +168,11 @@ const STARTS = (cpu1, exp, movie, wb) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', '
 // goes on in the lab's 1 ms wait slice that ends past 257.6 ms (A-INSNTIME, A-CORETIME: 257,596,364 ns, X,
 // 2026-12-03), so the check takes the lab-time floor and at most 20 ms more
 const WAKEUP_CALLS = { open: 7, configure: 1356, transfer: 1356, close: 7, transfers: 1356 }, WAKEUP_MS = 248, WAKEUP_SLACK_MS = 20;
-// a CPU 2 task waits with the return address ret on its stack (the first 64 words above its TCB's saved sp)
+// a CPU 2 task waits with the return address ret on its stack (the first 128 words above its TCB's saved sp: MVR_ENC's
+// receive has a frame of 124 bytes)
 function waitsAt(lab, k2, id, ret) {
   const sp = lab.sim.u32(k2.tcb(id) + 24) >>> 0, at = (ret + 0x10021020) >>> 0;
-  for (let k = 0; k < 64; k++) if ((lab.sim.u32(sp + 4 * k) >>> 0) === at) return (k2.state(id) & 0xF) === 4;
+  for (let k = 0; k < 128; k++) if ((lab.sim.u32(sp + 4 * k) >>> 0) === at) return (k2.state(id) & 0xF) === 4;
   return false;
 }
 
@@ -228,7 +231,7 @@ export async function cpu2Session() {
       const dev = c2.devices.slice(0, DEVICES.length).map(([d, a, , , r, pc]) => [d, a, r, pc]);
       ok(JSON.stringify(dev) === JSON.stringify(DEVICES), `native: core 2's first device accesses ${JSON.stringify(c2.devices.slice(0, 6))}`);
       // H-CPUCONN0: CPU 0's CPUCONN_CPU0 and CPUCALL_CPU0 wait; H-CPU2LOADER: USTART_L2 made no cross-core call and
-      // is dormant again; H-CPU2TASKS: the four tasks wait where their code waits, with no device access of their own
+      // is dormant again; H-CPU2TASKS: the tasks wait where their code waits, with no device access of their own
       // AUD_WAKEUP natively on core 2: no S-AUDCPU2, its list's writes to the sound IC, its own reply
       const au = s.audio_hw.status(), wk = au.cpu2_native?.['0x2017'], used = pl.stand_ins_in_use();
       const wkReply = c2.posts.filter((p) => p.path === 'sys_callrequest' && p.task === '0x2017').map((p) => [p.target, p.fn]);
@@ -258,8 +261,8 @@ export async function cpu2Session() {
       const after = c2.status();
       ok(after.turns > st.turns && after.wakes > 0 && !after.parked && after.accepted === after.presented,
         `native: core 2 takes its interrupts and sleeps between them (${JSON.stringify({ turns: after.turns, wakes: after.wakes, presented: after.presented, accepted: after.accepted })})`);
-      // the halt word set, the loop halts itself every pass (H-CPU2POLL not used); no device access in the four tasks'
-      // contexts but the kernel's ISC lock byte, which their service calls take (run_locks: each of the four has some,
+      // the halt word set, the loop halts itself every pass (H-CPU2POLL not used); no device access in the tasks'
+      // contexts but the kernel's ISC lock byte, which their service calls take (run_locks: each has some,
       // so the accesses are put down to the running task); the GUI's histogram sends stay S-MODACK's under camapp 1
       // (nothing writes their bins there). Under control camapp 3 (E143's default since 2026-12-03) the sends go to
       // OSD_DRAW_CPU2, each taken and answered, and its accesses are its replies' cross-core sends alone

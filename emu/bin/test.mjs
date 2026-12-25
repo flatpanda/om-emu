@@ -1339,6 +1339,17 @@ if (take("WB_MOV natively on CPU 2")) {
   [...wb.bad, ...mv.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += wb.bad.length + mv.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// The movie recorder's tasks MVR_ENC and MVR_MOVIE started on CPU 2 and waiting, and the cross-core cache flush
+// (test_movrec.mjs, docs/hle-gaps/4.3.md 4.3.90); E146 and E147 each in a process of its own
+if (take("The movie recorder's tasks on CPU 2")) {
+  const { movrecStart } = await import('../test/test_movrec.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_movrec.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const mr = await movrecStart();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
+  console.log(`The movie recorder's tasks on CPU 2: ${mr.checks - mr.bad.length}/${mr.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...mr.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += mr.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // CPU 3 natively (--cpu3 auto, the default on E143): its boot to the idle loop beside CPU 2, DISP_FRAME on it drawing the
 // AF frame as S-DISPFRAME drew it, MDET's tasks on it (docs/hle-gaps/4.6.md 4.6.13, 4.6.15)
 if (take("CPU 3 natively (--cpu3 auto) in play, DISP_FRAME and MDET on it")) {

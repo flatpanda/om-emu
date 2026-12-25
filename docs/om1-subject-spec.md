@@ -193,9 +193,9 @@ with the AF library's unit `0x9bf00000` (`0x5095769d`), not with detection.
 - Two engines with one register shape (D): `0x99600000` (`0x505201bc..0x505202ed`: inputs at `+0x010..+0x040`,
   parameters at `+0x4004..+0x40c8`, start `+0x004` / `+0x00c`, a result address read at `+0x02c`) and `0x99a00000`
   (`0x50524fcf..0x505250d2`, the FACE OS layer with the FACE_PT queue: `+0x010..+0x040`, `+0x4004..+0x4020`, start
-  `+0x004`). IRQ 287 is attached at `0x50524c61`, 286 at `0x50524d02`, both on CPU 3 (D); which IRQ belongs to which
-  engine is ?. The first engine is the detector and the second the FACE_PT stage (I from the queue names FACE_FD /
-  FACE_PT, `0x506b5fca..`).
+  `+0x004`). IRQ 287 is attached at `0x50524c61`, 286 at `0x50524d02`, both on CPU 3 (D); 287 is the first engine's and
+  286 the second's (their handlers' acknowledges `0x50520e7b`, `0x5052548f`; hle-gaps 4.6.30). The first engine is the
+  detector and the second the FACE_PT stage (I from the queue names FACE_FD / FACE_PT, `0x506b5fca..`).
 - The dictionary is resource `0x800b` (section 3.4). The results MDET reads per face (D, the print at
   `0x50807b01..0x50807bcb`): validity, centre x / y, size, angle, confidence, pose; both eyes' centre and size, the
   gaze direction and the main eye.
@@ -290,6 +290,9 @@ Region 7: two items, 107,008 bytes at flash `0x48140400` and 57,856 bytes at `0x
 
 The OM-1's subject networks did not change from E143 v1.9 to E146 v1.3 and E147 v1.1 (X); the face dictionary is the
 same file from the E-M1X to the OM-5 (X).
+
+MDET's code around them did change: six kinds, subject records with three parts, 24-byte frame-table records and a
+112-byte offer (`hle-gaps/4.6.md` 4.6.31, with the addresses). The addresses and layouts of sections 4 and 5 are E143's.
 
 ## 4. The interface to the rest of the camera
 
@@ -604,9 +607,9 @@ subject; 5.4 adds the scene's boxes as its records (5.2.1). Code: `emu/src/lab/m
 firmware's side with its evidence in `emu/src/fw/models.mjs` `mdet` and the board's `dml`; test
 `emu/test/test_mdet.mjs`.
 
-Since 2026-12-02 the default on E143 runs these tasks on CPU 3's own core instead (`--cpu3 auto`,
-`docs/hle-gaps/4.6.md` 4.6.15): the requests, flags, queue, engine IRQs and LAF's events below are then core 3's,
-natively, and S-MDETDL is the `--cpu3 stand-in` path, which `test_mdet.mjs` pins.
+Since 2026-12-02 the default on E143, and since 2026-12-24 on E146 and E147, runs these tasks on CPU 3's own core
+instead (`--cpu3 auto`, `docs/hle-gaps/4.6.md` 4.6.15): the requests, flags, queue, engine IRQs and LAF's events below
+are then core 3's, natively, and S-MDETDL is the `--cpu3 stand-in` path, which `test_mdet.mjs` pins.
 
 **The request path (D).** Each of TAKE's calls goes through the poster `0x5080ad65`: it copies the request into MDET's
 slot `0xa3375b98` (its kind byte the slot's busy mark) and posts `0x5080b987` with the slot to CPU 3 (sys_callrequest at

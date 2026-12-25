@@ -20,8 +20,8 @@ Other clients take the same command in their configuration:
 ```
 
 `OM_EMU_MODEL` is the model a start without one uses (E143 when it is not set). The client can read and write files with
-the server's rights: the card, settings and picture files a call names, and the files of the `dump:`, `shot:` and
-`card-get:` tokens.
+the server's rights: the card, settings and picture files a call names, and the files of the `dump:`, `shot:`,
+`card-get:`, `card-put:` and `card-photo:` tokens.
 
 ## Tools
 
@@ -29,13 +29,13 @@ the server's rights: the card, settings and picture files a call names, and the 
 |---|---|
 | `om_start` | boots a camera: `model`, `patch` or `main` for modified firmware, `card`, `nvram`, `device`, `lang`, `strict` and others, which mean what `bin/session.mjs`'s options of the same names do. One camera at a time: a running one is closed first |
 | `om_step` | runs `tokens` in order and returns each one's record and the camera's status; with `screenshot` also the picture after the last |
-| `om_screenshot` | the display as a PNG picture, kept in `file` if given |
+| `om_screenshot` | the display as a PNG picture, kept in `file` if given; `stale` in the answer: the display's composite was refused and the picture is an older frame |
 | `om_status` | the model, the GUI state, the panels, the texts drawn, the errors so far, the stand-ins in use |
 | `om_keys` | the keys, dials and switches of the running model, with the body's own names for them |
 | `om_setting` | reads a setting by id or name, writes it with `value`, or lists those whose name holds `query` |
 | `om_mem` | reads `length` bytes at `address`, or writes `hex` there |
 | `om_debug` | registers, single steps, stack, tasks and the live debug route's other ops |
-| `om_port` | the running model's address for each E143 address the lab uses |
+| `om_port` | the running model's address for each E143 address the lab uses, those that did not move included |
 | `om_stop` | closes the camera and writes its card and settings files |
 
 ## Using it

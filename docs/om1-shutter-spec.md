@@ -648,8 +648,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    (the REC mark and the time) comes from is ?. Two further observations: in movie mode
    CBS_START_SHOOTING_MOVIE (92) moves the application to `0x5302` and the screen to the movie layout (the time left,
    the movie mode icon), and START_RECORDING_MOVIE after it is not taken (`command ShootingCommon`); posted the other
-   way round, the application loops on `OLY_LENS_MF_SW_ON` until the lab's instruction limit. S-RELSEQ keeps the
-   order of item 24.
+   way round, the application loops on `OLY_LENS_MF_SW_ON` until the lab's instruction limit. S-RELSEQ keeps the order
+   of item 24. (Since 2026-12-24 S-RELSEQ posts 216 first with the dial at Movie, the native order,
+   `docs/model-survey.md` finding 179; E143 with `--camapp 1` draws the recording screen there and does not loop, X.)
 29. **The scene in a browser (X).** Checked in Chrome on the node host with the camera application running and the
    card in: aperture f/16 against f/2.8 sharpens the signpost at 1.5 m (depth of field); f/1.2 focused at 1.55 m keeps
    the signpost sharp and blurs the trees at 8 m and the background; manual f/8 1/500 s ISO 200 is dark and ISO 6400
@@ -773,15 +774,16 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    3000 ms through the HLS timer service, callback `0x510860bb`, which posts 0x03000057 and clears it). Timer 3 never
    ran out: the HLS timer service (`0x50ab8d1b`) runs timers under 1000 ms itself, and hands longer ones (its timers
    1..16 as 0x03010030..0x0301003f) to the system timer module through api_system.c (`0x5041fd71`: number, ms; 0 ms
-   stops), which publishes event 0x03010000 | number when one runs out. That module does not run in the lab, so no
-   application timer of a second or more (timers 1, 3, 4: 3000, 3000, 1000 ms) ever ran out, in camapp 1 as well.
-   Publishing 0x03010032 through `0x50025095` clears disp_shooting; S-LONGTIMER does it when the lab time is due.
-   With the components running, the shooting screen then comes back after the next mode update (a mode-dial move),
-   not by itself after the power-on one (the GUI evaluates the new rec info, disp_type 1, and does not redraw the
-   image area: why is ?). With the AF stand-ins of item 40 the GUI gets focus icon state 1 and draws nothing, also
-   with a focus position filled in the AF block (count `0x62af6d18` = 1, a rectangle at `0x62af6d20`); the recording
-   draws nothing either. That the AF frame and the recording mark are drawn by OSD_DRAW_CPU2 (item 35) would fit
-   both, but no post to its queue was seen (I).
+   stops), which publishes event 0x03010000 | number when one runs out (0x03000000 | number for those set through
+   `0x5041fd0d`, the camera's sleep among them: hle-gaps 4.7.59). That module does not run in the lab unless a session
+   is started with `--sleep on`, so no application timer of a second or more (timers 1, 3, 4: 3000, 3000, 1000 ms) ran
+   out by itself, in camapp 1 as well. Publishing 0x03010032 through `0x50025095` clears disp_shooting; S-LONGTIMER does
+   it when the lab time is due. With the components running, the shooting screen then comes back after the next mode
+   update (a mode-dial move), not by itself after the power-on one (the GUI evaluates the new rec info, disp_type 1, and
+   does not redraw the image area: why is ?). With the AF stand-ins of item 40 the GUI gets focus icon state 1 and draws
+   nothing, also with a focus position filled in the AF block (count `0x62af6d18` = 1, a rectangle at `0x62af6d20`); the
+   recording draws nothing either. That the AF frame and the recording mark are drawn by OSD_DRAW_CPU2 (item 35) would
+   fit both, but no post to its queue was seen (I).
 
 42. **Not OSD_DRAW_CPU2 (X).** OSD_DRAW_CPU2's queue (`0x2013`, the halfword at `0x60043698`) is written only by
    `0x51014a5d` (a synchronous send, `0x5002e39d`), reached from the HLS OSD control (API 0x11117,
@@ -865,32 +867,32 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    the card, the time left, the movie P mode, shutter and aperture, and the ISO and its value blinking (drawn and
    cleared about twice a second; with the lab's zero exposure data, a warning, I). S-RELSEQ now posts START_READY_MOVIE,
    END_READY_MOVIE, START_SHOOTING_MOVIE, START_RECORDING_MOVIE, UPDATE_SHOOTING_TIME(seconds) every second, and at the
-   end STOP_SHOOTING_MOVIE, END_RECORDING_MOVIE; the order is a guess from the names (I). The application handles
-   UPDATE_SHOOTING_TIME (its rec info handler `0x51084c7e` runs) and sends the GUI nothing for it. During the
-   recording the GUI's time part (`0x511f161f`) reads getMovieCountdownTime 17 times and stores the time left at +480
-   of its object as it falls (1:00:00, 0:59:59, 0:59:58), but every redraw, also a full one forced with 0xa401, still
-   draws `[1:00:00]`; after the recording it shows `[59:58]`. The value is overwritten right after: `0x511f172e`
-   (when the display pattern at +6244 is in its table or +6264 is set) asks Shooting::getMovieState (API 0x201a3,
-   HLS vtable slot 145) and, at 1, stores the two times of getMovieCountdownTime at +480 (time left) and +484 (the
-   recording's time); at 0 (the lab: the phase is not 113..116) it copies back the GUI database's item 28
-   (`0x51090e89`), so the shown time stays as it was. The live-view app then compares the 28 bytes at +480 with its
-   copy (`0x511eac6b`) and, when they differ, sets database item 28 (`0x51090ea1` -> `0x51091013`, the database at
-   `*0x60366f28`, 16-byte entries: +4 setter, +8 data), which marks the item dirty in each listener's bitmap (+16;
-   two listeners, `0x62b81ce4` and `0x62b832e4`, vtable `0x6132318c`, `0x51091629`) and posts GUI event 0x1900.
-   Reporting the phase as 114 while recording makes item 28 follow the recording (0:59:55 with 0:00:06, 0:59:54 with
-   0:00:07, ...), and still nothing is redrawn: no draw in the top row in 5 s of recording, and a forced full redraw
-   draws `[1:00:00]` again. The database's dirty test (`0x5109168c`) and clear (`0x510916c2`, `0x510916fa`) never run
-   in the session. GUI event 0x1900 is handled at `0x510a271b`: it commits the listener's pending bits to its current
-   bitmap (`0x51091551`, +16 to +12), sends 0x1902 to the screen root `0x62b80e24` (vtable `0x613392fc`, slot 102,
+   end STOP_SHOOTING_MOVIE, END_RECORDING_MOVIE; the order is a guess from the names (I). At the dial's Movie the native
+   sequence posts START_RECORDING_MOVIE first (X), and since 2026-12-24 S-RELSEQ too (`docs/model-survey.md` finding
+   179). The application handles UPDATE_SHOOTING_TIME (its rec info handler `0x51084c7e` runs) and sends the GUI nothing
+   for it. During the recording the GUI's time part (`0x511f161f`) reads getMovieCountdownTime 17 times and stores the
+   time left at +480 of its object as it falls (1:00:00, 0:59:59, 0:59:58), but every redraw, also a full one forced
+   with 0xa401, still draws `[1:00:00]`; after the recording it shows `[59:58]`. The value is overwritten right after:
+   `0x511f172e` (when the display pattern at +6244 is in its table or +6264 is set) asks Shooting::getMovieState (API
+   0x201a3, HLS vtable slot 145) and, at 1, stores the two times of getMovieCountdownTime at +480 (time left) and +484
+   (the recording's time); at 0 (the lab: the phase is not 113..116) it copies back the GUI database's item 28
+   (`0x51090e89`), so the shown time stays as it was. The live-view app then compares the 28 bytes at +480 with its copy
+   (`0x511eac6b`) and, when they differ, sets database item 28 (`0x51090ea1` -> `0x51091013`, the database at
+   `*0x60366f28`, 16-byte entries: +4 setter, +8 data), which marks the item dirty in each listener's bitmap (+16; two
+   listeners, `0x62b81ce4` and `0x62b832e4`, vtable `0x6132318c`, `0x51091629`) and posts GUI event 0x1900. Reporting
+   the phase as 114 while recording makes item 28 follow the recording (0:59:55 with 0:00:06, 0:59:54 with 0:00:07,
+   ...), and still nothing is redrawn: no draw in the top row in 5 s of recording, and a forced full redraw draws
+   `[1:00:00]` again. The database's dirty test (`0x5109168c`) and clear (`0x510916c2`, `0x510916fa`) never run in the
+   session. GUI event 0x1900 is handled at `0x510a271b`: it commits the listener's pending bits to its current bitmap
+   (`0x51091551`, +16 to +12), sends 0x1902 to the screen root `0x62b80e24` (vtable `0x613392fc`, slot 102,
    `0x510e80cc`) and 0x1901 to each of the root's children, of which there are none, at power-on as well; the
-   current-bitmap test (`0x5109151b`) never runs either. Item 28 holds 0:59:56 and 0:00:04 after 4 s of recording
-   (read back with `0x51090e89`), so the part keeps the text it took when the screen was laid out, and the time left
-   changes only when the GUI goes back to screen 10. Posting the mode update 0x940d during the recording changes
-   nothing. Who updates a laid-out part from the database is ?. There is no REC mark and no recording time on the screen:
-   which part draws them, and what it waits for, is ?. Reporting the shooting phase as 107 or 114 while
-   recording (getShootingState then answers 1) changes nothing. The application's GUI notifications during the
-   recording are its timer (0xb0) only (GuiCallerImp::GESetEvent, `0x5115b96b` / `0x5115b9c1`, the CA state id at
-   (a2)).
+   current-bitmap test (`0x5109151b`) never runs either. Item 28 holds 0:59:56 and 0:00:04 after 4 s of recording (read
+   back with `0x51090e89`), so the part keeps the text it took when the screen was laid out, and the time left changes
+   only when the GUI goes back to screen 10. Posting the mode update 0x940d during the recording changes nothing. Who
+   updates a laid-out part from the database is ?. There is no REC mark and no recording time on the screen: which part
+   draws them, and what it waits for, is ?. Reporting the shooting phase as 107 or 114 while recording (getShootingState
+   then answers 1) changes nothing. The application's GUI notifications during the recording are its timer (0xb0) only
+   (GuiCallerImp::GESetEvent, `0x5115b96b` / `0x5115b9c1`, the CA state id at (a2)).
 
 47. **The REC mark and the recording time (X, S-RELSEQ, S-GUIOUT).** Two things kept them off the screen.
    The phase: getMovieState (item 44) is 1 only at shooting phases 113..115, and with no sequence controller in
@@ -994,14 +996,15 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    lab develops nothing, so S-RECVIEW (camapp mode, with S-SCENE's live view) holds S-SCENE's frame rendered at the
    capture (the exposure in use, the focus of the half press) on the live-view plane from START_RECVIEW to END_RECVIEW,
    then the live scene runs on (I: the camera's rec view shows the developed image, scaled to the screen, on the same
-   plane). With the moving preset the rec view stays on the captured frame while the scene moves, and the live view
-   after it shows the scene moved on; the AF frame and focus mark of item 50 stay on during the rec view (whether the AF
-   module clears them at the release is ?). Since 2026-11-02 S-RELSEQ posts START_THROUGH_IMAGE_PROCESS (258) with
-   END_RECVIEW: the reactive's handler for notification 1366 (`0x50af4a63`), built by CapThr_ThroughImage and the
-   sequence parts (`0x50af2daf`'s callers `0x50bd2488`, `0x50c87ef1`, `0x50cacf6b`, D), the through image's restart.
-   E143's GUI brings its information back at END_RECVIEW without it (X: its frames unchanged); the GUIs of the E118
-   family, E142, E140, E130, E133, E145, E129 and E132 leave the rec view's display only on it
-   (`docs/model-survey.md` finding 69).
+   plane). On E143, E146 and E147 at play's defaults the rec view has a plane of its own, IMG2, and S-RECVIEW draws the
+   picture there (`docs/hle-gaps/4.1.md` 4.1.53). With the moving preset the rec view stays on the captured frame while
+   the scene moves, and the live view after it shows the scene moved on; the AF frame and focus mark of item 50 stay on
+   during the rec view (whether the AF module clears them at the release is ?). Since 2026-11-02 S-RELSEQ posts
+   START_THROUGH_IMAGE_PROCESS (258) with END_RECVIEW: the reactive's handler for notification 1366 (`0x50af4a63`),
+   built by CapThr_ThroughImage and the sequence parts (`0x50af2daf`'s callers `0x50bd2488`, `0x50c87ef1`, `0x50cacf6b`,
+   D), the through image's restart. E143's GUI brings its information back at END_RECVIEW without it (X: its frames
+   unchanged); the GUIs of the E118 family, E142, E140, E130, E133, E145, E129 and E132 leave the rec view's display
+   only on it (`docs/model-survey.md` finding 69).
 52. **OK, MENU and PLAY with the application running (X, D).** Three refusals the lab raised, none a firmware fault.
    OK: the application's Super Control Panel request makes the GUI post to CPU 2 while bank 3 still lists a doorbell
    S-CPU3 had already served (DISP_FRAME's flag), and S-CPU2 accepted only a post with no other bank set since its last
@@ -1024,8 +1027,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    switch therefore keeps its DISPLAY OPEN, H-RESEND, H-EYESTATE and H-CONNECT but drops S-OUTSEQ's end and re-entry
    requests (the application, told of the change, ends and re-enters the screen itself: shooting, menu, Super Control
    Panel, direct WB and playback land where they were; S2's rec view lands on the shooting screen, menu spec section
-   14), and S-OUTDISP answers getOutputDisplay with 6 (INTERNAL_EVF) while the EVF is open (I). Which monitor
-   position the camera reports in normal use, and so whether its eye sensor switches on its own here, is open.
+   14), and S-OUTDISP answers getOutputDisplay with 6 (INTERNAL_EVF) while the EVF is open (I). Since 2026-12-24 every
+   body with a monitor switch starts at the normal position, where the function answers 6 itself; that a camera reports
+   it is I (`docs/model-survey.md` finding 180, `docs/hle-gaps/4.7.md` 4.7.32).
 54. **The menu stops the through image (D, S-THROUGH).** As the menu opens the application calls
    OlyHfwOpeShoot::ctrlAutoThrough (`0x50abd373`) with 0 and as it closes with 1 (its own log). S-SCENE's frames
    followed neither, so the menu stood over the live scene; S-THROUGH stops them and shows black meanwhile (I: what the
@@ -1223,8 +1227,8 @@ would set; the REC mark (item 35) and the lens record's layout (item 37).
    **Open.** Shutter mode 1, at which TAKE sets efs_flg by the lens (`0x503b16e6..0x503b1707`, D), comes from no drive
    record; which setting gives it (the electronic first curtain, I) and how TAKE's modes map to the mec layer's curtain
    types (`docs/hle-gaps/7.md` 7.3) are not traced. The lab's SH1 takes a burst since 2026-12-23 (`docs/hle-gaps/4.3.md`
-   4.3.72); a mechanical sequential (drive 11) records its first picture and stops by name at the series' end
-   (`docs/hle-gaps/4.6.md` 4.6.26); the SH2, Pro Capture and silent sequential drives take no series (4.3.72 names where
-   each stops). Drive 34 records a picture within 14 s of S2's release (4.3.71; drives 5, 4 and 24 were not run there).
-   Only the single drives' silence is pinned; whether the mechanism's count (H-MECCOUNT) steps at an electronic release
-   is ?.
+   4.3.72), and since 2026-12-24 SH2 and Pro Capture SH1 and SH2 take theirs (4.3.78), a mechanical sequential (drive
+   11), silent Sequential (32) and Pro Capture (39) too (`docs/hle-gaps/4.6.md` 4.6.29; PLAY after drive 39 stops the
+   session on E143, its Open). Drive 34 records a picture within 14 s of S2's release (4.3.71; drives 5, 4 and 24 were
+   not run there). Only the single drives' silence is pinned; whether the mechanism's count (H-MECCOUNT) steps at an
+   electronic release is ?.

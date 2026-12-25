@@ -245,9 +245,9 @@ What modelling each other core would take (I unless marked):
 
 1. Kernel spec 5.1, the K-IPI stand-in: `0x50012651` CALLs kcb[304], which is a `retf` stub on all four CPUs (`de 00 00` at `0x60085d99`/`db7`/`dd5`/`df3`). `0x5000f195` is kcb[316] (run-time `0x600301b5`), the kick used by the boot barrier and the cross-CPU ready request; it is not reached from K-IPI (D).
 2. Kernel spec 5.1 K-BOOTSYNC "through `0x8900+`": the kick is a write to the neighbour's INTC bank `+0x810`; the wait polls the own GxICR `0x8958` (D, 3.3).
-3. Task `0x200e` is named AUD_LEVEL_MONITOR in the name table (CPU 2 task 14); its reply sets CPU 0 flag 186 LEVEL_MONITOR_UPDATE, and CPU 0 semaphore 86 is AUD_LEVELMONITOR (D). "Audio sequencer" (intc spec, ROADMAP) describes its aud_seq code strings, not its name.
+3. Task `0x200e` is named AUD_LEVEL_MONITOR in the name table (CPU 2 task 14); its reply sets CPU 0 flag 186 LEVEL_MONITOR_UPDATE, and CPU 0 semaphore 86 is AUD_LEVELMONITOR (D). "Audio sequencer" (intc spec) describes its aud_seq code strings, not its name.
 4. K-CRT-134D (settings spec): `0x3ffe134d` is `mov (0x98e000e8),d0; retf` at window code `0x51a7034d` (D).
-5. ROADMAP "which core runs the GUI": CPU 0 (I, strong): the GUI creator is in CA_MAIN's code, CA_MAIN, the draw flag 0x79 OSD_CONTROL, DISPLAY, UI_IN and TOUCHPANEL are CPU 0 objects (D), and `scOsIsTaskContextCPU0` `0x50b020c2` exists in the GUI SDK (D, 2 callers). `OSDDRAW_CPU2` is a CPU 2 object fed by the GUI, not a sign the GUI runs on CPU 2.
+5. Which core runs the GUI: CPU 0 (I, strong): the GUI creator is in CA_MAIN's code, CA_MAIN, the draw flag 0x79 OSD_CONTROL, DISPLAY, UI_IN and TOUCHPANEL are CPU 0 objects (D), and `scOsIsTaskContextCPU0` `0x50b020c2` exists in the GUI SDK (D, 2 callers). `OSDDRAW_CPU2` is a CPU 2 object fed by the GUI, not a sign the GUI runs on CPU 2.
 
 ## 9. Open questions, ranked
 

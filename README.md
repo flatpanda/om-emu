@@ -8,11 +8,11 @@ takes its place (S-SCENE for the image sensor, S-CARD for the memory card, and s
 the ones in use. Its reference body is the OM-1 with firmware v1.9 (code E143); other bodies run through ports
 that translate the lab's E143 addresses into their own builds.
 
-It is not a full-system emulator. The firmware does not boot from reset: the lab runs the kernel's own
-initialisation with a few boot steps stood in, then drives the start of the display, the GUI and the camera
-application from a harness task of its own. The image sensor and the camera modules that run autofocus, the release
-and movie recording are not modelled; stand-ins produce what the screens show. No firmware is included in this
-repository: you download it from the vendor yourself (see "Quick start").
+It is not a full-system emulator. The firmware does not boot from reset: the lab runs the kernel's own initialisation
+with a few boot steps stood in, then drives the start of the display, the GUI and the camera application from a harness
+task of its own. The image sensor, the autofocus's scan and the arithmetic of the image pipeline are not modelled; on the OM-1, OM-1 Mark II and OM-3 the firmware's own shooting tasks run over stand-ins for them, and on the other
+bodies a stand-in produces what those tasks would. No firmware is included in this repository: you download it from the
+vendor yourself (see "Quick start").
 
 **Try it in your browser: [flatpanda.github.io/om-emu](https://flatpanda.github.io/om-emu/).** The player runs there
 in a Web Worker, from static files. You give it the camera's `.BIN` (the page shows a one-line command that downloads
@@ -25,13 +25,15 @@ Setup menu's first page, drawn by the firmware's own GUI on the emulated TFT.*
 
 ## What works today
 
-On the OM-1 (E143), in the interactive player in your browser: the power-on start to the shooting screen, the menus
-and the Super Control Panel, S1 / S2 and REC with a synthetic scene on the live view, playback of the pictures taken,
+On the OM-1 (E143), in the interactive player in your browser: the power-on start to the shooting screen, the menus and
+the Super Control Panel, S1 / S2 and REC with a synthetic scene on the live view, playback of the pictures on the card,
 the TFT and the EVF, and the AF beep at a half press, played by the firmware's own sound driver (the sound itself is a
 lab-made one: the camera's own sounds are not in any update). REC leaves a .MOV on the card, with one held picture. The
-player can also put your own pictures on the card or in front of the lens. Since 2026-12-04 S1, S2 and REC there run
-through the firmware's own shooting tasks (TAKE), with the AF result, the exposure's per-frame work and the capture
-itself still stood in. Scripted menu sessions (`emu/bin/nav.mjs`) and a debug API
+player can also put your own pictures on the card or in front of the lens. S1, S2 and REC run through the firmware's own
+shooting tasks (TAKE) and its AF library, with what the picture would decide (the AF's scan, the exposure's per-frame
+work) and the capture itself still stood in. The sequential drives, the brackets, HDR, Multiple Exposure, Pro Capture
+and Focus BKT take their pictures so; High Res Shot, Live ND and Focus Stacking stop at their merge
+([docs/ROADMAP.md](docs/ROADMAP.md), "Shooting modes"). Scripted menu sessions (`emu/bin/nav.mjs`) and a debug API
 (`emu/bin/debug.mjs`: registers, memory, breakpoints, traces, calls of firmware functions) drive the same machine
 without the page. The player and both tools can run the firmware with a patch overlay (`--patch FILE`: byte patches
 checked against the stock blocks and applied in memory, never written; the player's status then shows a patched line),
@@ -69,7 +71,7 @@ Other bodies, through ports (as of 2026-12-24; `emu/bin/modelcheck.mjs` passes o
 
 | Body | Code | Status |
 |---|---|---|
-| OM-1 Mark II, OM-3 | E146, E147 | start, S1, S2, playback and the menu on the TFT and the EVF; the touch panel, the switch between the TFT and the EVF and the AF beep as on the OM-1 |
+| OM-1 Mark II, OM-3 | E146, E147 | start, S1, S2, playback and the menu on the TFT and the EVF; the touch panel, the switch between the TFT and the EVF, the AF beep, the shooting tasks and the shooting modes as on the OM-1 |
 | OM-5 II, OM-5, E-M1 III, E-M1X, E-M5 III, E-M10 IV, E-M1 II, E-M10 III | E148, E144, E139, E134, E137, E140, E125, E130 | start, S1, S2, playback and the menu on the TFT and the EVF |
 | E-P7, E-PL9, TG-7, TG-5, TG-5 industrial | E142, E133, E145, E129, E132 | start, S1, S2, playback and the menu on the TFT, their only panel (the TG-7 and the TG-5s past the date and time setting they open on an unset clock) |
 | PEN-F, E-M5 II, E-M10 II | E122, E118, E120 | start, S1, S2, playback and the menu on the TFT and the EVF, the frames in the GUI's own palette, touch native; the remaining-shots count follows the card once INFO redraws the shooting screen, as the application asks for it only then |

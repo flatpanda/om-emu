@@ -5076,25 +5076,22 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 
 ## Per-body status
 
-The state as of 2026-10-23, of E148 since 2026-11-01 (finding 65), and of the menus since 2026-11-02 (findings 66 to
-68: MENU runs in a play session on every body of the E144 and E118 families, and modelcheck takes it); the last lines
-of the bodies below are the round of 2026-11-11 (findings 131 to 154, merged 2026-11-12).
-Each body's `MODELS` entry (`src/fw/models.mjs`)
-carries the numbers its `port_via` choice rests on and the evidence of every hand value. On that date
-`bin/modelcheck.mjs --no-port` passes E146, E147, E144,
-E139, E134, E137, E140, E125 and E130 on the TFT and the EVF and E142 (no EVF) on the TFT (their `MODELS` entries are
-`checked`; E134, E142, E140 and E130 since the second round of step 7, findings 11 to 14, X), and since 2026-10-29
-E133 on the TFT (finding 20, X). Since the third round
-modelcheck also checks the screen's remaining-shots count after S1 (the count probe, finding 16): E142, E140 and E130
-pass it, E142 and E140 since their shots query is placed where their application asks (finding 15; they had shown
-"Card Full"); E146, E147, E144, E139, E134, E137 and E125 pass it since S-CARD's card is in the first slot's detect
-state (finding 18), as E143 does: before, their screens did not follow S-CARD's count (the EVF an orange 0, the TFT no
-count, X). The
+The state as of 2026-10-23, of E148 since 2026-11-01 (finding 65), and of the menus since 2026-11-02 (findings 66 to 68:
+MENU runs in a play session on every body of the E144 and E118 families, and modelcheck takes it); the last lines of the
+bodies below are the round of 2026-11-11 (findings 131 to 154, merged 2026-11-12). Each body's `MODELS` entry
+(`src/fw/models.mjs`) carries the numbers its `port_via` choice rests on and the evidence of every hand value. On that
+date `bin/modelcheck.mjs --no-port` passes E146, E147, E144, E139, E134, E137, E140, E125 and E130 on the TFT and the
+EVF and E142 (no EVF) on the TFT (their `MODELS` entries are `checked`; E134, E142, E140 and E130 since the second round
+of step 7, findings 11 to 14, X), and since 2026-10-29 E133 on the TFT (finding 20, X). Since the third round modelcheck
+also checks the screen's remaining-shots count after S1 (the count probe, finding 16): E142, E140 and E130 pass it, E142
+and E140 since their shots query is placed where their application asks (finding 15; they had shown "Card Full"); E146,
+E147, E144, E139, E134, E137 and E125 pass it since S-CARD's card is in the first slot's detect state (finding 18), as
+E143 does: before, their screens did not follow S-CARD's count (the EVF an orange 0, the TFT no count, X). The
 S-PANELDONE stand-in answers three to five panel-flag waits in the starts of E139, E134, E125 and E130, which ran
-natively before with the same results (X), so on those bodies it replaces a native path that worked, without a visible
-effect (`ROADMAP.md` "Next stops"). Since 2026-10-31 the us clock runs on lab time from the reset (findings 63, 64):
-the nine E144-family bodies reach the play bring-up at 0.26 to 0.75 s of lab time, where their open-time wait of 150
-ms, counted in CPU reads, had made it 300 s on the TFT and 380 to 500 s on the EVF.
+natively before with the same results (X), so on those bodies it replaced a native path that worked, without a visible
+effect; since 2026-11-26 it answers only waits that would block. Since 2026-10-31 the us clock runs on lab time from the
+reset (findings 63, 64): the nine E144-family bodies reach the play bring-up at 0.26 to 0.75 s of lab time, where their
+open-time wait of 150 ms, counted in CPU reads, had made it 300 s on the TFT and 380 to 500 s on the EVF.
 
 **E146 (OM-1 II), E147 (OM-3).** `bin/modelcheck.mjs` passes on the TFT and the EVF: start, S1, S2 (a picture on the
 card), PLAY, INFO, PLAY. Their TFT start keeps the composite's UNWRITTEN error. E147 shoots and plays back. Since

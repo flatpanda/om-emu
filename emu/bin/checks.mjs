@@ -2,7 +2,9 @@
 // The checks' own verdicts: every run of emu/checks/runs.json (or the checks / run ids named) as
 // `node emu/checks/<check>.mjs ARGS` from the repository root, one child process each, N at a time (--jobs N, default
 // 4). A run passes when it exits with the status runs.json declares and, where the run names them, some stdout line
-// matches its stdout_re and some stderr line its stderr_re (a fault-point run names the predicate it must trip). What a
+// matches its stdout_re and some stderr line its stderr_re (for a list, each pattern some line). A run that must exit 1
+// has to name one, or runs.json is refused: 1 is also the exit status of any crash (no unpacked firmware, a mutant
+// renamed), so a mutant's and a fault point's run name the comparison that catches it, a refusal its message. What a
 // run prints and writes (stdout, stderr, its declared files) is recorded by bin/golden.mjs as run/<id>, so a change in
 // a check's output that keeps its verdict shows there.
 //
@@ -21,10 +23,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { childEnv } from '../checks/lib/refenv.mjs';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const J = path.join(REPO, 'emu');
 const RUNS = path.join(J, 'checks/runs.json');
 const JS = path.join(J, 'out/checks/js');
@@ -33,9 +36,13 @@ const lines = (t) => { const l = t.split('\n'); if (l.length && l[l.length - 1] 
 
 export class Refusal extends Error {}
 
+// a run's stdout_re or stderr_re: one pattern or a list
+const patterns = (re) => (typeof re === 'string' ? [re] : re ?? []);
 export function loadRuns(file = RUNS) {
   const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (doc.format !== 'om1-checks/2') throw new Refusal(`${file}: format ${doc.format}, want om1-checks/2`);
+  const bare = Object.values(doc.checks).flatMap((c) => c.runs).filter((run) => run.rc === 1 && !patterns(run.stdout_re).length && !patterns(run.stderr_re).length);
+  if (bare.length) throw new Refusal(`${file}: ${bare.map((run) => run.id).join(', ')}: rc 1 without a stdout_re or stderr_re: a crash exits 1 too`);
   return doc;
 }
 // The JS check files and runs.json must name the same checks.
@@ -145,8 +152,9 @@ export function runJsAsync(check, run, { extraEnv = {}, dirName = run.id } = {})
 export function verdict(run, js) {
   const why = [];
   if (js.rc !== run.rc) why.push(`rc ${js.rc}, want ${run.rc}${js.stderr.trim() ? ` (stderr, last line: ${lines(js.stderr).pop()})` : ''}`);
-  if (typeof run.stdout_re === 'string') { const re = new RegExp(run.stdout_re); if (!lines(js.stdout).some((l) => re.test(l))) why.push(`no stdout line matches ${JSON.stringify(run.stdout_re)}`); }
-  if (typeof run.stderr_re === 'string') { const re = new RegExp(run.stderr_re); if (!lines(js.stderr).some((l) => re.test(l))) why.push(`no stderr line matches ${JSON.stringify(run.stderr_re)}`); }
+  for (const out of ['stdout', 'stderr']) {
+    for (const p of patterns(run[`${out}_re`])) { const re = new RegExp(p); if (!lines(js[out]).some((l) => re.test(l))) why.push(`no ${out} line matches ${JSON.stringify(p)}`); }
+  }
   for (const f of filesOf(run, js.dir)) if (!fs.existsSync(f)) why.push(`declared file ${path.relative(REPO, f)} not written`);
   return why.length ? why.join('; ') : null;
 }
@@ -208,7 +216,7 @@ async function main(argv) {
   return bad ? 1 : 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   main(process.argv.slice(2)).then((rc) => { process.exitCode = rc; }, (e) => {
     if (!(e instanceof Refusal || e instanceof UsageError)) throw e;
     console.error(`checks.mjs: ${e.message}${e.usage ? `\n${e.usage}` : ''}`);

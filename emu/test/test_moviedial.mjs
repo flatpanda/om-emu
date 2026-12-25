@@ -4,8 +4,8 @@
 //                  MODE_EXPOSE reads 76 and AUD_MAIN's RX runs on the port: one start, 48 kHz 16-bit stereo, about one
 //                  768-byte slot per 4 ms of lab time recorded as silence, no overrun and no late interrupt; the audio
 //                  watchdog logs nothing (0x06106002, 0x06106005); the status lists A-AUDIO-2; the movie screen (two
-//                  frames over 600 ms: its ISO item blinks) is camapp 1's but for the pixels the two already differ in
-//                  at P (the histogram's, A-VSCHIST-3); back at P MODE_EXPOSE reads 3, RX has stopped (RX run cleared
+//                  frames over 600 ms: its ISO item blinks) is camapp 1's, as P's is (both draw the live view's
+//                  histogram); back at P MODE_EXPOSE reads 3, RX has stopped (RX run cleared
 //                  once, nothing recording) and records nothing more. The control (control camapp 1): the same dial
 //                  positions with no RX start
 //   movieDialControl  (E143) the default with the port's RX interrupt withheld (as the 4.1.25 probe that kept the RX
@@ -29,16 +29,16 @@
 //                  its box alone changes in 1 s); the movie standby's key handler runs RECORDING_MOVIE (function 27) natively,
 //                  no S-RELSEQ callbacks for it (docs/hle-gaps/4.1.md 4.1.27). A second REC stops it: 1097 in 115,
 //                  api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117, back to STANDBY (101) and the
-//                  take-ready's stop (TAKE_EXEC's synchronous command 7), the movie standby screen again. No file on
-//                  the card. Then eight recordings stopped at the eight 0.5 ms phases of AUD_MAIN's 4 ms RX slot, each
-//                  stop with no RX overrun and back in STANDBY (H-TASKPSW: the stop's tasks take their interrupts, 4.1.27).
-//                  Back at P a full shot takes its picture. The stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2,
-//                  S-MOVFRAMES, no S-RELSEQ. The controls: the mutant no-taskpsw (on the default; the lab task's calls and the idle point's dispatch
-//                  with PSW 0: a stop of the sweep overruns RX and the audio watchdog's reset request stops the
-//                  session), the mutant takerdy-no-prepare (--take stand-in; S-MODACK's E_OK alone, 4.3.44's state:
-//                  no 344, the sequence left in 113, no picture at P), and control camapp 1 (S-RELSEQ's recording,
-//                  RECORDING_MOVIE at the first press, its recording time off S-CARD's movie time, no file on the card
-//                  either, and a picture at P after it)
+//                  take-ready's stop (TAKE_EXEC's synchronous command 7), the movie standby screen again. S-MOVFILE's
+//                  file on the card (4.3.81; none in the controls). Then eight recordings stopped at the eight 0.5 ms
+//                  phases of AUD_MAIN's 4 ms RX slot, each stop with no RX overrun and back in STANDBY (H-TASKPSW: the
+//                  stop's tasks take their interrupts, 4.1.27). Back at P a full shot takes its picture. The stand-ins:
+//                  S-MODACK, S-TAKERDY, A-AUDIO-2, S-MOVFRAMES, no S-RELSEQ. The controls: the mutant no-taskpsw (on
+//                  the default; the lab task's calls and the idle point's dispatch with PSW 0: a stop of the sweep
+//                  overruns RX and the audio watchdog's reset request stops the session), the mutant takerdy-no-prepare
+//                  (--take stand-in; S-MODACK's E_OK alone, 4.3.44's state: no 344, the sequence left in 113, no
+//                  picture at P), and control camapp 1 (S-RELSEQ's recording, RECORDING_MOVIE at the first press, its
+//                  recording time off S-CARD's movie time, no file on the card either, and a picture at P after it)
 //   recAtPSession  (E143; docs/hle-gaps/4.3.md 4.3.50) REC at the dial's P: the REC key's still function is the setting
 //                  MODE_CUSTOM_SW_2 (48), whose blank-store default (754, the default table's; the movie mode's
 //                  MODE_MOVIE_CUSTOM_SW_2 1237 is 44, REC) maps to function 123, HIGHRES: on the default its press
@@ -58,9 +58,9 @@
 //   moviePowerSession (E143, --take native and --take stand-in) the power lever's off at the dial's Movie, in the movie
 //                  standby (before REC, and after a recording's start and stop) and during a recording: the application's
 //                  shutDown and startShutDown followed to the power-off's last write, TRA 692 (the movie standby's end)
-//                  answered 0, no error log 0x0e001f04; after a recording (and in the standby on --take stand-in) the
-//                  shutDown comes in lab time after the lever's step (692's UI_OUT close of the audio input waits for
-//                  AUD_MAIN's RX stop at the port's next slot, H-POWER's wait);
+//                  answered 0, no error log 0x0e001f04; after a recording the shutDown comes in lab time after the
+//                  lever's step (692's UI_OUT close of the audio input waits for AUD_MAIN's RX stop at the port's next
+//                  slot, H-POWER's wait);
 //                  on the native route TAKE_EXPOSE's state byte is 1 in the standby and 7 while recording, and the
 //                  power-off's 0xc01, 0x501 and off reach it natively (docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note).
 //                  The controls: the mutant takeae-500 (TAKE_EXPOSE's 0x500 and 0x501 answered at its queue, 4.1.28's
@@ -93,6 +93,16 @@
 //                  4.3.77) the time left while recording: down by one a second through the movie module's own store
 //                  (S-MOVLEFT), the setting 15209 1 from REC to the stop, back to the card's value after it, held at 0;
 //                  the control keeps the standby's value
+//   movieHighSpeedSession (E143, E146 by OM_EMU_MODEL; docs/hle-gaps/4.3.md 4.3.82) the FHD 120/60p set chosen by the
+//                  camera's keys, the movie module's mode 8: REC counts two clip seconds per lab second, the time left
+//                  the second remain word less them by the query's own variant, no second taken off the words, and the
+//                  second REC stops it. The controls: no-movframes counts nothing, and a kind word that is not the
+//                  mode's speed stops the session at REC
+//   movieTimeCodeSession (E143, E146 and E147 by OM_EMU_MODEL; docs/hle-gaps/4.3.md 4.3.82) the time code of a recording:
+//                  in Rec Run the count of the frames REC counts (at 60p of every other one) in drop frame, kept at the
+//                  stop, gone on from at the next REC, 00:59:29 followed by 01:00:02; Free Run, chosen in the menu with
+//                  the clock set, runs in the standby and through a recording (E143, E146). The control, the mutant
+//                  no-movtimecode: the counter counts, the time code stands
 //   movieFramePathSession (E143, the default and the mutant no-movframes) what S-MOVFRAMES stands for
 //                  (docs/hle-gaps/4.3.md 4.3.51): recording, the through request 7 is open with TAKE_MOV's record's
 //                  frame callbacks installed behind its event slots (slot +4 at 0x62a415dc, its wrapper at
@@ -109,8 +119,9 @@
 //                  TAKE_FUNC 30 natively, MOV_RECORDING (115); S-MOVFRAMES on the body's fact movie_frames counts at
 //                  the mode's rate code (E146 60, E147 30), so the REC counter's box and the time left's change in 1 s; the second
 //                  REC is 1097 in 115, TAKE_FUNC 31, 341 in 117, STANDBY (101), the counter's box the standby's again;
-//                  no file on the card; back at the stills position a full shot takes its picture. The control: the
-//                  mutant no-movframes (the copy left alone): the same start and stop, the counter not counting
+//                  S-MOVFILE's file on the card (none in the control); back at the stills position a full shot takes
+//                  its picture. The control: the mutant no-movframes (the copy left alone): the same start and stop,
+//                  the counter not counting
 //   movieSqSession (E147; docs/hle-gaps/4.3.md 4.3.64) REC at the still / movie switch's S&Q under the default: at the
 //                  creative dial's start position (COLOR) the application asks for the dial's centre and records
 //                  nothing; at the centre the S&Q sets 60 / 30, 15 / 30 and 120 / 60 (recorded / played) and then the
@@ -118,9 +129,13 @@
 //                  time query gives 2, 0.5, 2 and 1 seconds of clip per second of lab time, through its other variant
 //                  at 120. The control: the mutant no-movframes, 0 s recorded. Units: the pairs whose kind is no speed
 //                  of theirs, a rate and a code without a kind refused
-//   node emu/test/test_moviedial.mjs [session|control|hires|rec|recp|power|probe|time|left|calc|leftrec|frames|sq]
+//   movieSoundSession (docs/hle-gaps/4.5.md 4.5.6) S-SOUNDIN's tone at the mode dial's Movie under E143's default, at 16-bit
+//                  48 kHz and at 24-bit 96 kHz: -12 and -30 dB give two different meter pictures, a channel alone moves its
+//                  own meter alone, off gives the silent frame's again; the session's log replayed gives the same meters. The
+//                  controls: without a sound input the meters stand still, and so in the replay of the log without them
+//   node emu/test/test_moviedial.mjs [session|control|hires|rec|recp|power|probe|time|left|calc|leftrec|hs|tc|frames|sound|sq]
 import { fileURLToPath } from 'node:url';
-import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
+import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
 const MODE_EXPOSE = 24, WD_MISSED = 0x06106002, WD_RESET = 0x06106005;
 // the audio watchdog's reset request as src/lab/verdicts.mjs names it: its call chain and its branch to itself
@@ -138,11 +153,11 @@ const MOVIE_ON = 829, MOVIE_OFF = 900, REC_READY = 344, PHASE_STILL = 101, PHASE
 const TAKE_READY_FINISH = 794, REC_STARTED = 340, REC_STOPPED = 341, REC_STOP = 1097;
 const PHASE_MOV_FINISH = 114, PHASE_MOV_RECORDING = 115, PHASE_MOV_STOP = 117, IDLE_PREPARE = 0x503a1187, TAKE_READY_EVENT = 0x04080032;
 
-async function open(camapp, patch = null, extra = {}) {
+async function open(camapp, patch = null, extra = {}, host = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ...(extra.take === 'probe' ? { scpu: 'off' } : {}) };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ...(extra.take === 'probe' ? { scpu: 'off' } : {}), ...host };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(camapp ? { camapp } : {}), ...extra }, env);
   if (extra.take === 'probe') { pl.camapp_components = true; pl.camapp_native_tra = true; }
   pl.open_session();
@@ -204,9 +219,9 @@ export async function movieDialSession() {
   const d = seen['the default'], c = seen['control camapp 1'];
   if (d && c) {
     const atP = differing(d.p0, c.p0);
-    const matched = d.movie.map((f) => c.movie.findIndex((g) => same(differing(f, g), atP)));
-    ok(atP.length > 0 && matched.length === 2 && matched.every((k) => k >= 0) && matched[0] !== matched[1],
-      `each of the default's movie frames is one of camapp 1's but for the ${atP.length} pixels the two differ in at P: ${matched}`);
+    const matched = d.movie.map((f) => c.movie.findIndex((g) => differing(f, g).length === 0));
+    ok(atP.length === 0 && matched.length === 2 && matched.every((k) => k >= 0) && matched[0] !== matched[1],
+      `each of the default's movie frames is one of camapp 1's: ${matched}; at P the two differ in ${atP.length} pixels`);
   }
   return { checks, bad };
 }
@@ -283,6 +298,87 @@ export async function movieHiresSession() {
   return { checks, bad };
 }
 
+// S-SOUNDIN at the mode dial's Movie on E143's default (docs/hle-gaps/4.5.md 4.5.6): the sound input's tone reaches the
+// two level meters, which the firmware computes and draws itself. The left channel's bar is the upper one (X)
+const METER = { x: [100, 340], left: [378, 392], right: [402, 416] };
+const meterBox = ([y0, y1]) => (i) => { const x = i % 900, y = (i / 900) | 0; return x >= METER.x[0] && x < METER.x[1] && y >= y0 && y <= y1; };
+export async function movieSoundSession() {
+  const { settingNames } = await import('../host/setnames.mjs');
+  const { loadImage, loadBlock, loadNand, createHash, scpuEnv } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const args = (more) => ({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...more });
+  const env = (more) => ({ rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, ...scpuEnv(), wallClock: () => performance.now() / 1000, ...more });
+  const left = meterBox(METER.left), right = meterBox(METER.right);
+  let text = null;                                            // the 16-bit session's log
+  const shown = [];                                           // its meters after each tone, and the frame's digest
+  for (const hires of [false, true]) {
+    const tag = hires ? '24-bit 96 kHz' : '16-bit 48 kHz';
+    let pl = null;
+    try {
+      pl = new Player(args({}), env({ logSink: (name, body) => { if (name === 'session.json' && !hires) text = body; } }));
+      pl.open_session();
+      const s = pl.session, lab = s.lab, port = s.audio_hw.port;
+      const send = (inp) => { pl.submit(inp); pl.tick(); if (pl.input_error || pl.phase !== 'running') throw new Error(`${JSON.stringify(inp)}: ${pl.input_error ?? pl.error?.message}`); };
+      const wait = (ms) => send({ type: 'token', token: `WAIT:${ms}` });
+      const frame = () => Uint32Array.from(s.frame()[2]);
+      const meters = (src) => { if (src !== undefined) send({ type: 'sound', source: src }); wait(1000); const f = frame(), d = differing(silent, f); return { left: d.filter(left).length, right: d.filter(right).length, f }; };
+      wait(1000);
+      if (hires) send({ type: 'token', token: `SET:${settingNames(MODEL).id('MODE_AUDIO_QUALITY')}=1` });
+      send({ type: 'switch', id: 'mode_dial', value: s.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE') });
+      wait(2500);
+      const silent = frame();
+      const none = meters();                                  // the control: no source
+      ok(none.left === 0 && none.right === 0 && port.sound === null && !pl.stand_ins_in_use().includes('S-SOUNDIN') && !('sound_in' in s.audio_hw.status()),
+        `${tag}, control: without a sound input the meters stand still and S-SOUNDIN is not listed: ${none.left}, ${none.right} pixels`);
+      const list = [[{ tone: 1000, level: -12 }, 'both'], [{ tone: 1000, level: -30 }, 'both'], [{ tone: 1000, level: [-12, null] }, 'left'], [{ tone: 1000, level: [null, -12] }, 'right'], [null, 'none']];
+      const got = list.map(([src]) => meters(src));
+      list.forEach(([src, want], i) => {
+        const g = got[i], l = want === 'both' || want === 'left', r = want === 'both' || want === 'right';
+        ok((g.left > 0) === l && (g.right > 0) === r, `${tag}, ${JSON.stringify(src)}: ${want === 'none' ? 'no meter, the silent frame\'s again' : `the ${want} meter${want === 'both' ? 's' : ''} alone`}: ${g.left} and ${g.right} pixels`);
+        if (!hires) shown.push([g.left, g.right]);
+      });
+      ok(got[0].left > got[1].left && got[0].right > got[1].right && got[2].left === got[0].left && got[3].right === got[0].right,
+        `${tag}: -12 dB fills more of each bar than -30 dB, and a channel alone as much as with the other: ${got.map((g) => `${g.left}/${g.right}`)}`);
+      const rx = port.status().rx, used = pl.stand_ins_in_use();
+      ok(rx.format === (hires ? 's24 stereo 96 kHz' : 's16 stereo 48 kHz') && rx.running && rx.overruns === 0 && rx.late === 0 && used.includes('S-SOUNDIN') && used.includes('A-SOUNDIN-1'),
+        `${tag}: ${JSON.stringify(rx)}, S-SOUNDIN and A-SOUNDIN-1 listed (${used.filter((u) => /SOUND/.test(u))})`);
+      let refused = null;
+      try { pl.run_input({ type: 'sound', source: { tone: 5 } }); } catch (e) { refused = e.message; }
+      ok(/20\.\.20000 Hz/.test(refused ?? '') && port.sound === null, `${tag}: a tone of 5 Hz is refused and changes nothing: ${refused}`);
+      pl.write_log();
+      pl.close_session();
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; pl?.close_session(); }
+  }
+  // the log replayed: the same meters after each sound input's wait; the control, the log without them
+  const inputs = (doc) => doc.inputs.filter((e) => e.input.type === 'sound').map((e) => e.input.source);
+  const logged = text === null ? null : JSON.parse(text);
+  ok(logged !== null && inputs(logged).length === 5, `the session's log holds the sound inputs: ${logged && JSON.stringify(inputs(logged))}`);
+  for (const drop of logged === null ? [] : [false, true]) {
+    const tag = drop ? 'control, the replay of the log without its sound inputs' : 'the log\'s replay';
+    const log = drop ? JSON.stringify({ ...logged, inputs: logged.inputs.filter((e) => e.input.type !== 'sound') }) : text;
+    const p = new Player(args({ replay: 'log/session.json', debug_api: false }), env({ readReplay: () => log }));
+    const seen = [], own = p.run_input.bind(p);
+    let silent = null, waits = 0;
+    p.run_input = (inp) => {
+      const rec = own(inp);
+      if (inp.type === 'token' && inp.token === 'WAIT:2500') silent = Uint32Array.from(p.session.frame()[2]);
+      if (inp.type === 'token' && inp.token === 'WAIT:1000' && silent !== null && waits++ > 0) { const d = differing(silent, Uint32Array.from(p.session.frame()[2])); seen.push([d.filter(left).length, d.filter(right).length]); }
+      return rec;
+    };
+    p.submit({ type: 'control', op: 'quit' });
+    let err = null;
+    try { p.run(); } catch (e) { err = e.message; }
+    err ??= p.error?.message ?? null;
+    ok(err === null && seen.length === 5 && (drop ? seen.every(([l, r]) => l === 0 && r === 0) : JSON.stringify(seen) === JSON.stringify(shown)),
+      `${tag}: the meters ${JSON.stringify(seen)}, the session's ${JSON.stringify(shown)} ${err ?? ''}`);
+  }
+  return { checks, bad };
+}
+
 export async function movieRecSession() {
   if (!ON_LAB_MODEL) return movieRecBody();
   const bad = [];
@@ -341,9 +437,10 @@ export async function movieRecSession() {
       const show = (o) => `${o.k}: ${o.overruns} overruns, ${o.late} late, ${o.running ? 'running' : 'stopped'}, phase ${o.phase}, ${o.wd} watchdog codes${o.err ? `, ${o.err.split('\n').filter((l) => /stopped|scpu UNKNOWN|Error/.test(l)).join(' | ').slice(0, 200)}` : ''}`;
       const frame = () => Uint32Array.from(s.frame()[2]);
       // the pixels two frames differ in, all inside the box the lens's focal length shows in at the dial's step (gone
-      // by the stop: x 155..222, y 502..529 of the 900 x 600 frame)
+      // by the stop: x 155..222, y 502..529 of the 900 x 600 frame) or the time code's, which keeps its value at the
+      // stop (docs/hle-gaps/4.3.md 4.3.82; movieTimeCodeSession checks it)
       const focal = (i) => i % 900 >= 150 && i % 900 < 230 && Math.floor(i / 900) >= 498 && Math.floor(i / 900) < 534;
-      const like = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !focal(i)) return false; return true; };
+      const like = (a, b, but = () => false) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !focal(i) && !tcBox(i) && !but(i)) return false; return true; };
       const phase = () => last;
       const events = (list) => list.filter(([, e]) => e !== 944);
       const has = (list, p, e) => list.some(([pp, ee]) => pp === p && ee === e);
@@ -352,9 +449,10 @@ export async function movieRecSession() {
       if (nopsw) {
         // the control: the lab task's calls and the idle point's dispatch with PSW 0 (docs/hle-gaps/4.1.md 4.1.27's state before), the tasks
         // they wake running with interrupts off up to the next idle point: a phase of the sweep overruns RX at the stop
-        // and the audio watchdog asks for the camera's reset
+        // and the audio watchdog asks for the camera's reset (which phase depends on the calls the lab makes: the last of
+        // the eight since the time code's, 4.3.82)
         const out = sweep(), last = out[out.length - 1];
-        ok(out.length < 8 && last.overruns === 1 && last.wd === 2 && AUDIO_RESET.test(last.err ?? ''),
+        ok(last.overruns === 1 && last.wd === 2 && AUDIO_RESET.test(last.err ?? ''),
           `${tag}: a stop in the sweep overruns RX and the session stops at the watchdog's reset: ${out.map(show).join('; ')}`);
         x.pl.close_session(); x = null;
         continue;
@@ -371,7 +469,9 @@ export async function movieRecSession() {
       const funcs = [...l1, ...l2].filter(([k]) => k === 'func').map(([, d]) => Number(d.replace('function direct ', '')));
       const sync = (list, cmd) => list.filter(([k, d]) => k === 'sync' && new RegExp(`^queue 90 cmd ${cmd} from .*disasm 0x503ec117`).test(d));
       const acked = (list, cmd) => list.filter(([k, d]) => k === 'ack' && new RegExp(`^queue 94 \\[0x00000006 0x[0-9a-f]{8} 0x${cmd.toString(16).padStart(8, '0')} `).test(d));
-      ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      // (S-MOVFILE's file, 4.3.81: test_movfile.mjs reads it)
+      if (!camapp && !mutant) ok(before.length === 0 && after.length === 1 && /^DCIM\/100OMSYS\/P1010001\.MOV \d{8}$/.test(after[0]), `${tag}: the recording's file on the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      else ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
       if (!camapp) {
         const on = first.findIndex(([p, e]) => p === PHASE_STILL && e === MOVIE_ON);
         ok(on >= 0 && first[on + 1]?.[0] === PHASE_MOV_READY, `${tag}: REC is MovieOn in phase 101, then MOV_READY (113): ${JSON.stringify(events(first).slice(0, 8))}`);
@@ -391,12 +491,12 @@ export async function movieRecSession() {
           ok(hits.start === 1 && hits.mstart === 1 && acked(l1, 30).length === 1, `${tag}: the recorder starts once, api_movie's start once, TAKE_FUNC 30 answered by S-MODACK: ${JSON.stringify(hits)}, ${acked(l1, 30).length} reply`);
           ok(has(first, PHASE_MOV_FINISH, REC_STARTED) && p1 === PHASE_MOV_RECORDING, `${tag}: 340 in MOV_READY_FINISH (114), then MOV_RECORDING (115) to the second REC: ${JSON.stringify(events(first).slice(0, 10))}, phase ${p1}`);
           const d12 = differing(f1, f2);
-          ok(standby.every((f) => !like(f, f1)) && d12.some(recBox) && d12.every((i) => recBox(i) || leftBox(i)), `${tag}: the GUI's REC screen is up while recording and its counter counts (S-MOVFRAMES, 4.3.47): one frame 1 s apart differs in the counter's box and the time left's (S-MOVLEFT, 4.3.65) alone (${d12.filter(recBox).length} and ${d12.filter(leftBox).length} of ${d12.length} pixels)`);
+          ok(standby.every((f) => !like(f, f1)) && d12.some(recBox) && d12.every((i) => recBox(i) || leftBox(i) || tcBox(i)), `${tag}: the GUI's REC screen is up while recording and its counter counts (S-MOVFRAMES, 4.3.47): one frame 1 s apart differs in the counter's box, the time left's (S-MOVLEFT, 4.3.65) and the time code's (4.3.82) alone (${d12.filter(recBox).length} and ${d12.filter(leftBox).length} of ${d12.length} pixels)`);
           ok(has(second, PHASE_MOV_RECORDING, REC_STOP) && hits.mstop === 1 && acked(l2, 31).length === 1 && has(second, PHASE_MOV_STOP, REC_STOPPED),
             `${tag}: the second REC is 1097 in 115, api_movie's stop (TAKE_FUNC 31, S-MODACK's reply), 341 in 117: ${JSON.stringify(events(second).slice(0, 10))}, ${JSON.stringify(hits)}`);
           ok(p2 === PHASE_STILL && second.findIndex(([p]) => p === PHASE_STILL) > second.findIndex(([p, e]) => p === PHASE_MOV_STOP && e === REC_STOPPED) && sync(l2, 7).length === 1,
             `${tag}: back to STANDBY (101) and the take-ready's stop (TAKE_EXEC's synchronous command 7): phase ${p2}, ${JSON.stringify(l2.filter(([k]) => k === 'sync'))}`);
-          ok(stopped.every((f) => standby.some((g) => like(f, g))) && stopped.every((f) => !like(f, f1)), `${tag}: after the stop the movie standby screen again, but for the focal length shown at the dial's step (${stopped.length} frames)`);
+          ok(stopped.every((f) => standby.some((g) => like(f, g, leftBox))) && stopped.every((f) => !like(f, f1)), `${tag}: after the stop the movie standby screen again, but for the focal length shown at the dial's step and the time code and the time left (S-MOVFILE's file takes a second of it) (${stopped.length} frames)`);
           ok(rx.overruns === 0 && rx.running, `${tag}: AUD_MAIN's RX runs on through the recording with no overrun: ${JSON.stringify(rx)}`);
           ok(used.includes('S-MODACK') && used.includes('S-TAKERDY') && used.includes('A-AUDIO-2') && used.includes('S-MOVFRAMES') && !used.includes('S-RELSEQ'), `${tag}: the stand-ins: S-MODACK, S-TAKERDY, A-AUDIO-2, S-MOVFRAMES, no S-RELSEQ: ${used.join(' ')}`);
         } else {
@@ -526,6 +626,7 @@ export async function recAtPSession() {
 // E147's still / movie switch at movie (1), the stills position the dial's P and the switch's stills (2)
 const BODY_SEQ_PHASE_EVENT = { E146: 0x50C68E08, E147: 0x50C753C1 }[MODEL];
 const BODY_RATE = { E146: 60, E147: 30 }[MODEL];
+const UI_OUT_SOUND = 0x5014F7E0;   // E143's (the port's place on the body): UI_OUT's sound request, a0 the message, its first byte the op
 async function movieRecBody() {
   const bad = [];
   let checks = 0;
@@ -540,6 +641,8 @@ async function movieRecBody() {
       const seq = [];
       let last = null;
       lab.observe(BODY_SEQ_PHASE_EVENT, (l, r) => { last = r.d3 >>> 0; const e = l.sim.u32((r.sp >>> 0) + 16) & 0xFFFF; if (e !== 944) seq.push(`${last}:${e}`); }, 'test: the sequence\'s phase and event');
+      const ui = [];
+      lab.observe(A(UI_OUT_SOUND), (l, r) => ui.push(l.sim.read(r.a0 >>> 0, 1)[0]), 'test: UI_OUT\'s sound requests');
       const files = () => {
         const v = openVolume((lba, n) => s.storage.card.read(lba, n)), out = [];
         const walk = (dir, at) => { for (const e of v.list(dir)) if (e.name !== '.' && e.name !== '..') { if (e.dir) walk(e.cluster, `${at}${e.name}/`); else out.push(`${at}${e.name} ${e.size}`); } };
@@ -561,6 +664,7 @@ async function movieRecBody() {
       rec(); idle(1200);
       const f1 = frame(); idle(1000);
       const f2 = frame(); idle(800);
+      const rx = s.audio_hw?.port.status().rx;
       const first = seq.splice(0), p1 = last, rq1 = take.requests.slice(r0), m1 = ca.movframes && { ...ca.movframes };
       const r1 = take.requests.length;
       rec(); idle(2000);
@@ -572,20 +676,27 @@ async function movieRecBody() {
         `${tag}: TAKE_MAIN takes the prepare (TAKE_EXEC 2) and TAKE_FUNC command 30, natively`);
       ok(['115:1097', '117:341'].every((e) => second.includes(e)) && p2 === PHASE_STILL && rq2.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC' && q.command === 31),
         `${tag}: the second REC: 1097 in 115, TAKE_FUNC 31, 341 in 117, back in STANDBY (101): ${second.slice(0, 10)}, phase ${p2}`);
-      ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      if (mutant) ok(same(after, before), `${tag}: no file is written to the card: ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+      else ok(before.length === 0 && after.length === 1 && /^DCIM\/100OMSYS\/P1010001\.MOV \d{7,8}$/.test(after[0]), `${tag}: the recording's file on the card (S-MOVFILE, 4.3.81): ${JSON.stringify(before)} then ${JSON.stringify(after)}`);
       ok(standby.every((f) => !same(box(f), box(f1))) && stopped.every((f) => !same(box(f), box(f1)) && standby.some((g) => same(box(f), box(g)))),
         `${tag}: the REC counter's box is up while recording and the standby's again after the stop (${standby.length}, ${stopped.length} frames)`);
       const d12 = differing(f1, f2);
       if (!mutant) {
         ok(m1 && m1.code === BODY_RATE && m1.stopped === null && ca.movframes?.stopped !== null && ca.movframes_writes > 0,
           `${tag}: S-MOVFRAMES counts from api_movie's start at the mode's rate code ${BODY_RATE} to the stop: ${JSON.stringify(m1)} then ${JSON.stringify(ca.movframes)}, ${ca.movframes_writes} writes`);
-        ok(d12.some(recBox) && d12.some(leftBox) && d12.every((i) => recBox(i) || leftBox(i)), `${tag}: the REC counter counts and the time left goes down: two frames 1 s apart differ in their boxes alone (${d12.filter(recBox).length} and ${d12.filter(leftBox).length} of ${d12.length} pixels)`);
+        ok(d12.some(recBox) && d12.some(leftBox) && d12.some(tcBox) && d12.every((i) => recBox(i) || leftBox(i) || tcBox(i) || sqBlink(i)), `${tag}: the REC counter and the time code count and the time left goes down: two frames 1 s apart differ in their boxes and the blinking items alone (${d12.filter(recBox).length} and ${d12.filter(leftBox).length} of ${d12.length} pixels)`);
         ok(used.includes('S-MOVFRAMES') && !used.includes('S-TAKERDY') && !used.includes('S-RELSEQ'), `${tag}: the stand-ins: S-MOVFRAMES, no S-TAKERDY, no S-RELSEQ: ${used.filter((u) => /MOV|TAKERDY|RELSEQ|MODACK/.test(u)).join(' ')}`);
       } else {
         ok(ca.movframes === null && ca.movframes_writes === 0 && !used.includes('S-MOVFRAMES'), `${tag}: no S-MOVFRAMES: ${JSON.stringify(ca.movframes)}, ${ca.movframes_writes} writes`);
-        ok(same(f1, f2), `${tag}: the REC counter does not count (two frames 1 s apart the same; ${d12.length} pixels differ)`);
+        ok(d12.every(sqBlink), `${tag}: the REC counter does not count (two frames 1 s apart differ in no item but the two that blink, whose phase at REC is the session's: ${d12.length} pixels, ${d12.filter((i) => !sqBlink(i)).length} elsewhere)`);
       }
+      // the sound input (docs/hle-gaps/4.5.md 4.5.6): UI_OUT opens the audio port's RX at Movie, 750 slots of 768 bytes a
+      // second from then on and through the recording, each re-armed in time; closed at the stills position
+      ok(ui.some((o) => o === 4) && rx?.running && rx.starts === 1 && rx.overruns === 0 && rx.late === 0 && rx.slots > 750 * 3 / 4,
+        `${tag}: UI_OUT's op 4 opened the sound input, which runs on under REC with no overrun: ops ${ui}, ${JSON.stringify(rx)}`);
       position(false); idle(1500);
+      const rx0 = s.audio_hw.port.status().rx;
+      ok(ui.at(-1) === 5 && !rx0.running && rx0.overruns === 0, `${tag}: back at the stills position UI_OUT's op 5 closes it: ops ${ui}, ${JSON.stringify(rx0)}`);
       const n0 = ca.card_images();
       s.key('s1', 'down'); ca.pump(); idle(600); s.key('s2', 'down'); ca.pump(); idle(700);
       s.key('s2', 'up'); ca.pump(); s.key('s1', 'up'); ca.pump(); idle(2000);
@@ -671,11 +782,11 @@ export async function movieSqSession() {
           `${t}: the query's recorded time runs at ${100 / kind} of lab time: ${runs.at(-1)} (want ${want(runs.at(-1))} s) over ${runs.length} polls`);
         ok(v >= 100 ? n > 0 : n === 0, `${t}: the query's variant for 100 and more ran ${n} times`);
         const d = differing(f1, f2);
-        // (the time left: at 120 the query's variant counts it, at the standard movie S-MOVLEFT; not at another kind below 100)
-        const down = v >= 100 || set === null;
-        ok(d.some(recBox) && d.some(sqLeft) === down && d.every((i) => recBox(i) || sqBlink(i) || sqLeft(i)), `${t}: the REC counter counts: two frames 2.1 s apart differ in its box (${d.filter(recBox).length} of ${d.length} pixels) and in no item but the blinking ones${down ? ' and the time left' : ''} (${d.filter(sqLeft).length} of its pixels)`);
-        const secs = ca.movleft_seconds - secs0;
-        ok(set === null ? secs >= 3 : secs === 0, `${t}: S-MOVLEFT took ${secs} seconds: none at a kind other than 100`);
+        // (the time left: at 120 the query's variant counts it, at the others S-MOVLEFT, at 60 and 15 one off a clip second)
+        ok(d.some(recBox) && d.some(sqLeft) && d.every((i) => recBox(i) || sqBlink(i) || sqLeft(i) || tcBox(i)), `${t}: the REC counter counts: two frames 2.1 s apart differ in its box (${d.filter(recBox).length} of ${d.length} pixels) and in no item but the blinking ones, the time code and the time left (${d.filter(sqLeft).length} of its pixels)`);
+        // the seconds taken: the lab's at the standard movie, the clip's in the file step's place up to 60, none above
+        const secs = ca.movleft_seconds - secs0, ran = (end.stopped - end.t0) / 1e9, due = v >= 100 ? 0 : Math.floor(ran * 100 / kind + 1e-3);
+        ok(v >= 100 ? secs === 0 : secs >= 1 && Math.abs(secs - due) <= 1, `${t}: S-MOVLEFT took ${secs} seconds in ${ran.toFixed(2)} s (want ${due})`);
         ok(end.stopped !== null && kept === Math.floor((end.stopped - end.t0) / 1e9 * (v ? v * 1000 / 1001 : 30000 / 1001)), `${t}: the count kept at the stop's: ${kept}, ${JSON.stringify(end)}`);
       }
       ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
@@ -719,9 +830,12 @@ export async function moviePowerSession() {
           `${tag}: the application's shutDown (from ${APP_SHUTDOWN_FROM}) and startShutDown, followed to the last write: ${pl.phase} ${JSON.stringify(follow)}`);
         ok(errs().length === 0, `${tag}: no error log 0x0e001f04 in the session (lines ${errs()})`);
         ok(tra.length === 1 && tra[0][2] === 0, `${tag}: the application's TRA 692 answered 0: ${JSON.stringify(tra)}`);
-        // (after a recording the lever's step ends with TRA 692 waiting, X; in the standby before any REC that holds on
-        // --take stand-in, while the native route's step runs on to the shutDown)
-        if (when === 'after a recording' || (when === 'standby' && route === 'stand-in')) {
+        // (after a recording the lever's step ends with TRA 692 waiting, X. In the standby before any REC the native
+        // route's step runs on to the shutDown; on --take stand-in that depends on the start's phase: with the IO
+        // expanders' tasks, whose init holds the start 17 ms, the shutDown comes in the step, and 192 ms after it with
+        // the first idle 17 to 40 ms longer; with ioexp_task off 192 ms after it at each, X, docs/hle-gaps/4.7.md
+        // 4.7.60. So nothing is asked of it there)
+        if (when === 'after a recording') {
           ok(out.power_off.shutdown_wait_ns > 0, `${tag}: the shutDown comes in lab time after the lever's step, ${(out.power_off.shutdown_wait_ns ?? 0) / 1e6} ms on (TRA 692's wait for the RX stop)`);
         }
         if (route === 'native' && when === 'recording') {
@@ -873,13 +987,13 @@ export async function movieRecTimeSession() {
         const fnow = Math.floor((lab.lab_time() - t0) / 1e9 * (60000 / 1001));
         ok(code === 60 && Math.abs(frames - fnow) <= 12 && errs() === e0,
           `${tag}: the movie info holds the movie module's rate code ${code} (60, 59.94 fps) and ${frames} frames (${fnow} at lab now), and the query logs no 0x39000903 (${errs() - e0})`);
-        ok(d12.some(recBox) && d12.some(leftBox) && d12.every((i) => recBox(i) || leftBox(i)), `${tag}: the REC counter and the time left count: two frames 2 s apart differ in their boxes alone (${d12.filter(recBox).length} and ${d12.filter(leftBox).length} of ${d12.length} pixels)`);
+        ok(d12.some(recBox) && d12.some(leftBox) && d12.some(tcBox) && d12.every((i) => recBox(i) || leftBox(i) || tcBox(i)), `${tag}: the REC counter, the time left and the time code count: two frames 2 s apart differ in their boxes alone (${d12.filter(recBox).length} and ${d12.filter(leftBox).length} of ${d12.length} pixels)`);
         ok(x.pl.stand_ins_in_use().includes('S-MOVFRAMES'), `${tag}: the status lists S-MOVFRAMES: ${x.pl.stand_ins_in_use().filter((n) => /MOV/.test(n))}`);
         rec(); idle(1500);
         const kept = info()[1], tstop = ca.movframes?.stopped ?? null;
         polls.length = 0; idle(600);
         const after = polls.splice(0);
-        ok(tstop !== null && kept === Math.floor((tstop - t0) / 1e9 * (60000 / 1001)) && after.length > 0 && after.every((p) => p.path === 'media' && p.st === 0 && p.left === left),
+        ok(tstop !== null && kept === Math.floor((tstop - t0) / 1e9 * (60000 / 1001)) && after.length > 0 && after.every((p) => p.path === 'media' && p.st === 0 && p.left <= left && p.left >= left - 2),
           `${tag}: after the stop (STOP_SHOOTING_MOVIE) getMovieTimeInMedia again (${span(after)}), the movie info kept at the stop's count ${kept}`);
         // a second recording counts from 0 again (the movie module's request reset at a new take, 0x5042e03b)
         rec(); idle(800);
@@ -1135,9 +1249,169 @@ export async function movieTimeLeftRecSession() {
       }
       rec(); idle(1500);
       cd.length = 0; stores.length = 0; idle(600);
-      ok(cd.length > 0 && cd.every((p) => p.left === left) && stores.every(([,, r]) => r === POLL_RET) && lab.get(LEFT_FLAG) === 0,
+      // (less what S-MOVFILE's file takes of the card, 4.3.81: at most 2 s in these bodies' default modes)
+      ok(cd.length > 0 && cd.every((p) => p.left === cd[0].left && p.left <= left && p.left >= left - 2) && stores.every(([,, r]) => r === POLL_RET) && lab.get(LEFT_FLAG) === 0,
         `${tag}: after the stop the polls compute from the card again (${[...new Set(cd.map((p) => p.left))]}), the setting ${lab.get(LEFT_FLAG)}`);
       ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
+  return { checks, bad };
+}
+
+// REC in the high-speed set by the camera's keys (E143, and E146 by OM_EMU_MODEL; docs/hle-gaps/4.3.md 4.3.82): at Movie
+// OK opens the control panel, its quality item (one down, three right) the sets, whose fourth is FHD 120 / 60p, the movie
+// module's mode 8. The countdown's outputs as TIME_LEFT's: the time left at a3, the recorded seconds at a2
+const HIGH_SPEED = { mode: 8, code: 60, kind: 50, rec: 120 };
+export async function movieHighSpeedSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { movFrames, movieSpeedOf } = await import('../src/lab/camapp.mjs');
+  const M = movFrames(), H = HIGH_SPEED, T = TIME_LEFT;
+  if (!M?.speed?.words) return { checks: 1, bad: [`the high-speed set's session is E143's and E146's (${MODEL})`] };
+  const speed = (code, v, kind) => { try { const r = movieSpeedOf(M, code, v, kind); return `${r.kind} ${r.fps.toFixed(2)}`; } catch (e) { return e.message; } };
+  ok(speed(60, 0, 100) === '100 59.94' && speed(60, 120, 50) === '50 119.88' && speed(30, 120, 25) === '25 119.88', `the kinds and rates: ${[speed(60, 0, 100), speed(60, 120, 50), speed(30, 120, 25)]}`);
+  const no = [speed(60, 0, 50), speed(60, 120, 100), speed(31, 120, 50)];
+  ok(/\+14 0: the kind 50, not 100/.test(no[0]) && /the kind 100 is not the pair's speed \(50\.0%\)/.test(no[1]) && /a code the movie time query does not convert/.test(no[2]) && no.every((m) => m.startsWith('S-MOVFRAMES: ')),
+    `a kind with no recorded rate, one that is not its rates' speed and an unknown code are refused by name: ${no.join(' | ')}`);
+  for (const control of [false, true]) {
+    const tag = `${MODEL} FHD 120/60p${control ? ', the control' : ''}`;
+    let x = null;
+    try {
+      x = await open(null, null, control ? { x_mutant: 'no-movframes' } : {});
+      const { pl, s, lab, idle, dial, frame } = x, ca = s.camapp, cd = [];
+      const word = (t) => { const p = lab.sim.u32(t.find(([m]) => m === H.mode)[1]) >>> 0, b = lab.sim.read(p, 2); return { p, v: b[0] | b[1] << 8 }; };
+      const mode = () => lab.sim.read(lab.sim.u32(M.mode_ptr) >>> 0, 1)[0];
+      const press = (k, ms = 300) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); idle(ms); };
+      lab.observe(T.cd, (l, r) => { cd.push({ t: lab.lab_time(), left: l.sim.u32(r.a3 >>> 0) >>> 0, rec: l.sim.u32(r.a2 >>> 0) >>> 0 }); }, 'test: the countdown\'s outputs');
+      const words = () => [0, 4].map((o) => lab.sim.u32(T.words + o) >>> 0);
+      idle(1000); dial('MOVIE'); idle(1500);
+      const m0 = mode();
+      press('ok', 600); press('down'); for (let i = 0; i < 3; i++) press('right');
+      press('ok', 800); for (let i = 0; i < 3; i++) press('right');
+      press('ok', 1000); press('s1', 1000);
+      ok(m0 !== H.mode && mode() === H.mode && word(M.kinds).v === H.kind && word(M.speed.words).v === H.rec, `${tag}: the panel's fourth set is the movie module's mode ${mode()} (from ${m0}), kind ${word(M.kinds).v}, recorded at ${word(M.speed.words).v}`);
+      cd.length = 0; idle(500);
+      const w0 = words(), standby = cd.at(-1)?.left;
+      ok(standby === w0[0] && w0[1] > 0 && w0[1] < w0[0], `${tag}: the standby shows the first remain word (${standby} of ${w0})`);
+      press('rec', 400);
+      const m1 = ca.movframes && { ...ca.movframes };
+      cd.length = 0;
+      const a = frame(); idle(3000);
+      const b = frame(), d = differing(a, b), polls = cd.splice(0), wn = words();
+      ok(pl.phase === 'running' && polls.length >= 10, `${tag}: REC records on: ${pl.phase}, ${polls.length} polls`);
+      if (control) {
+        ok(m1 === null && polls.every((p) => p.rec === 0) && !d.some(recBox), `${tag}: with no-movframes nothing counts: ${[...new Set(polls.map((p) => p.rec))]}, ${d.filter(recBox).length} of the counter's pixels`);
+        press('rec', 1500);
+        x.pl.close_session(); x = null;
+        continue;
+      }
+      ok(m1?.code === H.code && m1.kind === H.kind && m1.rec === H.rec, `${tag}: counted at ${JSON.stringify(m1)}`);
+      const want = (p) => Math.floor((p.t - m1.t0) / 1e9 * 2 + 1e-3), off = polls.filter((p) => Math.abs(p.rec - want(p)) > 1 || p.left !== w0[1] - p.rec);
+      ok(off.length === 0 && polls.at(-1).rec === want(polls.at(-1)) && polls.at(-1).rec >= 6,
+        `${tag}: two clip seconds per lab second, the time left the second remain word less them: ${polls.map((p) => `${p.rec}/${p.left}@${((p.t - m1.t0) / 1e9).toFixed(2)}`).join(' ')}, ${off.length} off`);
+      ok(same(wn, w0) && ca.movleft_seconds === 0, `${tag}: no writer takes a second off the remain words: ${w0} then ${wn}, ${ca.movleft_seconds} callbacks`);
+      ok(d.some(recBox) && d.some(leftBox) && d.every((i) => recBox(i) || leftBox(i)), `${tag}: the REC counter and the time left alone redrawn (${d.filter(recBox).length} and ${d.filter(leftBox).length} of ${d.length} pixels)`);
+      ok(['S-MOVFRAMES', 'S-MOVLEFT'].every((n) => pl.stand_ins_in_use().includes(n)), `${tag}: the status lists both stand-ins`);
+      press('rec', 1500);
+      cd.length = 0; idle(500);
+      const end = ca.movframes;
+      ok(end.stopped !== null && cd.length > 0 && cd.every((p) => p.left === standby) && pl.phase === 'running', `${tag}: the second REC stops it, the standby's time left again: ${[...new Set(cd.map((p) => p.left))]}, ${pl.phase}`);
+      ok((lab.sim.u32(M.copy + M.frames_at) >>> 0) === Math.floor((end.stopped - end.t0) / 1e9 * 120000 / 1001), `${tag}: the count kept at the stop's: ${lab.sim.u32(M.copy + M.frames_at) >>> 0}`);
+      // the control of the kind: its word written as 40, no speed of 60 played over 120 recorded, stops the session at REC
+      lab.sim.write(word(M.kinds).p, Uint8Array.of(40, 0));
+      let stop = null;
+      try { press('rec', 1500); } catch (e) { stop = e.message; }
+      ok(/S-MOVFRAMES: .*the kind 40 is not the pair's speed/.test(stop ?? ''), `${tag}: the kind word written as 40 stops the session at REC: ${stop?.slice(0, 200)}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
+    x?.pl.close_session();
+  }
+  return { checks, bad };
+}
+
+// The recording's time code (docs/hle-gaps/4.3.md 4.3.82; E143, E146 and E147 by OM_EMU_MODEL): the display's words after
+// the raw count's (fact movie_timecode), +4 the seconds and +8 the frame, against the drop frame of the count worked out
+// here (29.97 fps: the numbers 0 and 1 left out at each minute but the tenth). Free Run is chosen in the menu, with a
+// kept state in memory so that the clock is set, as the menu asks
+const dropFrame = (n) => {
+  const ten = 17982, m = n % ten, k = n + 18 * Math.floor(n / ten) + 2 * Math.max(0, Math.floor((m - 2) / 1798));
+  return [Math.floor(k / 30), k % 30];
+};
+const TC_CLOCK = 1767268800;                                                     // 2026-01-01 12:00:00
+export async function movieTimeCodeSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { movTimecode } = await import('../src/lab/camapp.mjs');
+  const T = movTimecode();
+  ok(same(dropFrame(1799), [59, 29]) && same(dropFrame(1800), [60, 2]) && same(dropFrame(17982), [600, 0]), `the test's drop frame: ${[1799, 1800, 17982].map((n) => dropFrame(n))}`);
+  const { replayNvram } = await import('../src/lab/nvramdoc.mjs');
+  for (const kind of ['Rec Run', 'the control no-movtimecode', ...(MODEL === 'E147' ? [] : ['Free Run'])]) {
+    const tag = `${MODEL} time code, ${kind}`, free = kind === 'Free Run', control = kind.startsWith('the control');
+    let x = null;
+    try {
+      x = await open(null, null, control ? { x_mutant: 'no-movtimecode' } : {}, free ? { nvram: replayNvram({ start: null, sessions: [{ clock: TC_CLOCK }] }, 'the time code test') } : {});
+      const { pl, s, lab, idle, dial, frame } = x, ca = s.camapp;
+      const u32 = (a) => lab.sim.u32(a) >>> 0, shown = () => [u32(T.raw + 4), u32(T.raw + 8) & 0xff];
+      const press = (k, ms = 300) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); idle(ms); };
+      idle(1000);
+      if (MODEL === 'E147') { pl.run_input({ type: 'switch', id: 'still_movie', value: 1 }); ca.pump(); } else dial('MOVIE');
+      idle(1500);
+      if (free) {
+        // MENU, the video tab, its fifth page, Time Code Settings (third), Count Up (second), Free Run
+        press('menu', 1200); s.dial_input('sub', -3); ca.pump(); idle(600);
+        for (let i = 0; i < 4; i++) press('right', 400);
+        press('down'); press('down'); press('ok', 700); press('down'); press('ok', 600); press('right'); press('ok', 600);
+        press('menu', 500); press('menu', 1500);
+        const a = shown(), f1 = frame(), t = lab.lab_time();
+        idle(3000);
+        const b = shown(), d = differing(f1, frame()), secs = (lab.lab_time() - t) / 1e9;
+        ok(Math.abs(b[0] - a[0] - secs) <= 1 && b[0] > a[0] && d.some(tcBox), `${tag}: chosen in the menu it runs in the standby: ${a} then ${b} in ${secs.toFixed(2)} s, ${d.filter(tcBox).length} of its item's pixels redrawn`);
+        press('rec', 1500);
+        const r = shown(), m = ca.movframes?.tc;
+        ok(m?.base > 0 && same(r, dropFrame(m.at)) && r[0] >= b[0], `${tag}: REC counts on from the clock's time code: ${r}, ${JSON.stringify(m)}`);
+        press('rec', 1500);
+        ok(shown()[0] > r[0], `${tag}: after the stop it runs on: ${shown()}`);
+        ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
+        x.pl.close_session(); x = null;
+        continue;
+      }
+      ok(same(shown(), [0, 0]), `${tag}: 00:00:00:00 in the standby: ${shown()}`);
+      press('rec', 400);
+      const m = () => ca.movframes, half = m().code >= 50, want = (n) => (half ? n >> 1 : n);
+      const f1 = frame(), polls = [];
+      for (let i = 0; i < 8; i++) { idle(300); polls.push([ca.movie_frames(), u32(T.raw), shown()]); }
+      const d = differing(f1, frame());
+      if (control) {
+        ok(polls.every(([, , w]) => same(w, [0, 0])) && !d.some(tcBox) && d.some(recBox), `${tag}: the REC counter counts and the time code stands: ${JSON.stringify(polls.at(-1))}`);
+        x.pl.close_session(); x = null;
+        continue;
+      }
+      // one a frame, at 60p one per two; the item is run at the end of a slice of 50 ms
+      const lag = 2 + Math.ceil(m().fps * 0.05);
+      const off = polls.filter(([n, raw, w]) => !same(w, dropFrame(raw)) || raw > want(n) || raw < want(Math.max(0, n - lag)) - 1);
+      ok(off.length === 0 && polls.at(-1)[2][0] >= 2, `${tag}: in step with the frames of the REC counter (${m().fps.toFixed(2)} fps, code ${m().code}): ${JSON.stringify(polls)}, off ${JSON.stringify(off)}`);
+      ok(d.some(tcBox) && d.some(recBox), `${tag}: the item redrawn with the counter (${d.filter(tcBox).length} pixels)`);
+      ok(polls.every(([n, , w]) => Math.abs(w[0] - Math.floor(n / m().fps)) <= 1), `${tag}: its seconds are the counter's`);
+      press('rec', 1000);
+      const kept = shown(), last = want(Math.max(0, ca.movie_frames() - 1));
+      idle(1000);
+      ok(same(kept, dropFrame(last + 1)) && same(shown(), kept), `${tag}: the stop keeps the last frame's plus one (${last} + 1): ${kept}, a second later ${shown()}`);
+      press('rec', 600);
+      const again = m().tc;
+      ok(again.base === last + 1 && u32(T.raw) > last + 1 && same(shown(), dropFrame(u32(T.raw))), `${tag}: the next REC goes on from it: ${JSON.stringify(again)}, ${shown()}`);
+      press('rec', 1000);
+      // a minute's end: the kept time code put at 1785 frames by the firmware's own end of a recording (the harness's call)
+      lab.call(T.end, { d0: 1784 }, null, null, 5000000); s.settle('test: the time code kept'); idle(300);
+      ok(same(shown(), dropFrame(1785)), `${tag}: the kept time code put at ${shown()}`);
+      press('rec', 200);
+      const over = [];
+      for (let i = 0; i < 20; i++) { idle(50); over.push([u32(T.raw), ...shown()]); }
+      ok(over.some(([, sec]) => sec === 59) && over.some(([, sec]) => sec === 60) && over.every(([raw, ...w]) => same(w, dropFrame(raw))) && !over.some(([, sec, f]) => sec === 60 && f < 2),
+        `${tag}: over the minute the frames 0 and 1 are left out: ${JSON.stringify(over)}`);
+      press('rec', 1000);
+      ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
     x?.pl.close_session();
   }
@@ -1216,11 +1490,11 @@ export async function movieFramePathSession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
-  const parts = { session: movieDialSession, control: movieDialControl, hires: movieHiresSession, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, calc: movieRemainCalcSession, leftrec: movieTimeLeftRecSession, frames: movieFramePathSession, sq: movieSqSession };
-  const run = which === 'all' ? Object.keys(parts).filter((k) => k !== 'sq' || MODEL === 'E147') : [which];
+  const parts = { session: movieDialSession, control: movieDialControl, hires: movieHiresSession, rec: movieRecSession, recp: recAtPSession, power: moviePowerSession, probe: movieRecProbe, time: movieRecTimeSession, left: movieTimeLeftSession, calc: movieRemainCalcSession, leftrec: movieTimeLeftRecSession, hs: movieHighSpeedSession, tc: movieTimeCodeSession, frames: movieFramePathSession, sound: movieSoundSession, sq: movieSqSession };
+  const run = which === 'all' ? Object.keys(parts).filter((k) => (k === 'sq') === (MODEL === 'E147') || !['sq', 'hs'].includes(k)) : [which];
   let failed = 0;
   for (const k of run) {
-    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, hires, rec, recp, power, probe, time, left, calc, leftrec, frames or sq`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_moviedial.mjs: ${k}: not session, control, hires, rec, recp, power, probe, time, left, calc, leftrec, hs, tc, frames, sound or sq`); process.exit(2); }
     const r = await parts[k]();
     console.log(`the mode dial's Movie (${MODEL}) ${k}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

@@ -31,6 +31,9 @@
 //                                                          the same with evidence 'tooling', refused (exit 2, nothing
 //                                                          written) when a session's screen or devices layer differs
 //                                                          from emu/golden.json or a session is not recorded there
+// A name that is no session's is refused before anything runs (exit 2). check compares every session that ran and every
+// one golden.json holds (with names: of the ones named): a session on one side only is 'not recorded' or 'not run', a
+// difference.
 // A recording that changes sessions needs a reason and its evidence level (EVIDENCE): what the new behaviour rests on
 // (the firmware's code, the MN103 manual, a camera) or 'tooling' when only what golden records changed, not the lab.
 // A --tooling-only recording logs which layers of which sessions changed.
@@ -38,9 +41,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 
-const J = path.resolve(new URL('..', import.meta.url).pathname), REPO = path.dirname(J);
+const J = path.resolve(fileURLToPath(new URL('..', import.meta.url))), REPO = path.dirname(J);
 const FILE = path.join(J, 'golden.json'), OUT = path.join(J, 'out/golden');
 const IMAGE = path.join(REPO, 'unpacked/E143/OLY_E_143_1900_0000_0000.BIN.blk00000000.OE.0100.bin');
 export const EVIDENCE = ['firmware', 'manual', 'camera', 'tooling'];
@@ -139,6 +143,17 @@ function firstDiff(a, b) {
   return null;
 }
 
+// The names that are no session's: check/RUN and run/ID take a run id of runs.json, any other name with a '/' none
+export function unknownNames(names, ids) {
+  return names.filter((n) => n.includes('/') && !ids.includes(/^(?:check|run)\/(.+)$/.exec(n)?.[1]));
+}
+// The sessions check compares, sorted: the ones that ran (now) and the ones recorded, and with names (the scenarios of a
+// group in the group's place) only the recorded ones of the names, a session's further labs (NAME#2) included.
+export function comparedSessions(names, now, recorded) {
+  const base = (n) => n.replace(/#\d+$/, ''), asked = new Set(names);
+  return [...new Set([...Object.keys(now), ...Object.keys(recorded).filter((n) => !names.length || asked.has(base(n)))])].sort();
+}
+
 const SPEC = [{ opt: '--reason', type: 'str', default: null, metavar: 'TEXT' }, { opt: '--evidence', type: 'str', choices: EVIDENCE, default: null },
   { opt: '--tooling-only', type: 'flag' }, { opt: '--jobs', type: 'int', default: 6, metavar: 'N' },
   { name: 'mode', positional: true, metavar: 'check|record' }, { name: 'names', positional: true, rest: true, metavar: 'SCENARIO|GROUP|check/RUN|run/ID' }];
@@ -158,6 +173,17 @@ async function main(argv) {
   let { evidence } = a;
   if (toolingOnly && (mode !== 'record' || !reason || (evidence ?? 'tooling') !== 'tooling')) { process.stderr.write('golden: --tooling-only is a record with --reason TEXT (its evidence is tooling)\n'); return 2; }
   if (toolingOnly) evidence = 'tooling';
+  // every name is a session's: a mistyped one would run nothing and leave nothing to compare
+  const asked = names.filter((n) => n.includes('/'));
+  try {
+    const C = await import('./checks.mjs'), R = await import('./run.mjs');
+    const odd = unknownNames(asked, C.select(C.loadRuns(), []).map((s) => s.run.id));
+    if (odd.length) throw new UsageError(`no session named ${odd.join(', ')} (check/RUN and run/ID take a run id of emu/checks/runs.json)`);
+    if (asked.length < names.length) asked.push(...R.parseArgs(names.filter((n) => !n.includes('/'))).names);
+  } catch (e) {
+    process.stderr.write(`golden.mjs: ${e.message}\n`);
+    return 2;
+  }
   const image = createHash('sha256').update(fs.readFileSync(IMAGE)).digest('hex');
   if (toolingOnly && (!fs.existsSync(FILE) || JSON.parse(fs.readFileSync(FILE, 'utf8')).image_sha256 !== image)) { process.stderr.write(`golden: --tooling-only: no ${path.relative(REPO, FILE)} recorded on this firmware image to compare with\n`); return 2; }
   // a --tooling-only recording runs where check does and replaces recorded/ only once the guard has passed
@@ -193,7 +219,7 @@ async function main(argv) {
   const want = JSON.parse(fs.readFileSync(FILE, 'utf8'));
   if (want.image_sha256 !== image) { process.stderr.write('golden: recorded on another firmware image\n'); return 2; }
   let bad = 0, notes = 0;
-  for (const n of Object.keys(names.length ? now : want.sessions).sort()) {
+  for (const n of comparedSessions(asked, now, want.sessions)) {
     const w = want.sessions[n], g = now[n];
     if (!w || !g) { console.log(`${n}: ${!w ? 'not recorded' : 'not run'}`); bad++; continue; }
     const diff = LAYERS.filter((k) => w[k] !== g[k]);
@@ -214,4 +240,4 @@ async function main(argv) {
   return bad ? 1 : 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exitCode = await main(process.argv.slice(2));
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = await main(process.argv.slice(2));

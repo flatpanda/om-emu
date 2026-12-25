@@ -20,10 +20,14 @@
 //                    A release's head and stock main block are 'stock' only with the release's blocks uncut and in
 //                    place (cut inside the resource block, or the main block alone: 'unknown'), and the reason says
 //                    the other blocks' bodies are not read (a changed resource block is still 'stock'); --main
-//                    refuses a stock container saying so
+//                    refuses a stock container saying so. What the camera's updater does not check is said too
+//                    (releaseDiffs): a file that ends at or inside a later block's head, one with that block's type
+//                    damaged or bytes after its last block, and a head with another load address are 'unknown', stock
+//                    and modified, and --main refuses them
 //   identifyFiles    (the .BINs and unpacked blocks at hand; a body without either is a counted skip) each MODELS
 //                    body's .BIN is its 'stock' container with the checksum 0 and its unpacked block its 'stock' block:
-//                    the head rule (model field: the body's digits and 0; version field: the .BIN name's digits)
+//                    the head rule (model field: the body's digits and 0; version field: the .BIN name's digits); its
+//                    blocks are src/fw/binblocks.mjs's
 //   identifySession  (the process's model through bin/session.mjs; E147 in bin/test.mjs's child) --main with the
 //                    stock .BIN refused (nothing to patch in the main or the resource block); a .BIN the test makes from it
 //                    (16 bytes of the main block's 0xFF tail padding changed, the checksum not recomputed, written
@@ -41,6 +45,7 @@ import * as F from '../src/fw/olyfw.mjs';
 import { identifyBytes, identifyFirmware, releaseHead, bodyOfHead, bodyOfDigest } from '../src/fw/identify.mjs';
 import { PatchRefused, mainPatches, mainFilePatches, applyPatches, patchLayout, patchLine } from '../src/fw/patch.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
+import { BIN_BLOCKS } from '../src/fw/binblocks.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname), REPO = path.resolve(EMU, '..');
 const tester = () => {
@@ -77,13 +82,14 @@ export async function identifyUnits() {
   const t = tester(), { ok } = t;
   // three made-up bodies: A and B with main blocks of one length (as E118, E120 and E122 have), C with another
   const N = 4096, A = random(N, 1), B = random(N, 2), C = random(2 * N, 3), RES = random(256, 4);
-  const entry = (name, bin, version, rom) => ({ name, bin, version, rom_len: rom.length, rom_sha256: sha(rom), res_block: `blk${(rom.length + 64).toString(16).padStart(8, '0')}.OE.0101.bin`, res_len: 256, image_base: 0x60021020 });
+  const entry = (name, bin, version, rom) => ({ name, bin, version, rom_len: rom.length, rom_sha256: sha(rom), res_block: `blk${(rom.length + 64).toString(16).padStart(8, '0')}.OE.0101.bin`, res_len: 256, image_base: 0x60021020, bin_blocks: [[0x0100, 0x1000], [0x0101, 0x2000]] });
   const M = { E901: entry('Made-up A', 'OLY_E_901_1200_0000_0000.BIN', '1.2', A), E902: entry('Made-up B', 'OLY_E_902_1101_0000_0000.BIN', '1.1', B), E903: entry('Made-up C', 'OLY_E_903_2000_0000_0000.BIN', '2.0', C) };
   ok(JSON.stringify([releaseHead('E901', M), releaseHead('E902', M), bodyOfHead('9020', M), bodyOfHead('9021', M), bodyOfDigest(sha(B), M), bodyOfDigest(sha(RES), M)]) ===
     '[{"model":"9010","ver":4608},{"model":"9020","ver":4353},"E902",null,"E902",null]', 'a release\'s head from its .BIN name, a body by its head and by its digest');
   ok(thrown(() => releaseHead('X', { X: { bin: 'firmware.bin' } }))?.message.includes('does not name the body'), 'a .BIN name without the body and version is no release head');
   const res = (o = {}) => block(0x0101, RES, { load: 0x2000, ver: 0x0100, ...o });
   const container = (main, o = {}) => cat(block(0x0100, main, o), res({ model: o.model ?? '9010' }));
+  const M4 = { ...M, E901: { ...M.E901, bin_blocks: [...M.E901.bin_blocks, [0x0106, 0x3000]] } };
   const Amod = A.slice(); Amod.set([1, 2, 3, 4], 100); Amod[4000] ^= 0x80;
   const id = (u8) => identifyBytes(u8, createHash, M);
   const is = (r, status, kind, model, re) => r.status === status && r.kind === kind && r.model === model && re.test(r.reason);
@@ -115,14 +121,31 @@ export async function identifyUnits() {
     // a release's head and stock main block are not the release's container: a cut after the main block, no resource
     // block, and a resource block of other bytes, which is not read (the reason says so)
     ['a release\'s container cut inside its resource block', container(A).subarray(0, 64 + N + 100), (r) => is(r, 'unknown', 'container', 'E901', /^a container cut inside its block at 0x00001040 \(body overruns file: the head gives 256 bytes\); its head and main code block are E901 \(Made-up A\)'s v1\.2 release's$/) && r.version === null && r.blocks === 2],
-    ['a release\'s main block alone', block(0x0100, A), (r) => is(r, 'unknown', 'container', 'E901', /^a container whose blocks are not the release's \(the main code block at 0x00000000, 4096 bytes; the release's at 0, 4096 bytes, the resource block at 0x00001040\); its head and main code block are E901 \(Made-up A\)'s v1\.2 release's$/) && r.blocks === 1],
+    ['a release\'s main block alone', block(0x0100, A), (r) => is(r, 'unknown', 'container', 'E901', /^a container whose blocks are not the release's \(the main code block at 0x00000000, 4096 bytes; the release's at 0, 4096 bytes, the resource block at 0x00001040\); its head's model and version fields and its main code block are E901 \(Made-up A\)'s v1\.2 release's$/) && r.blocks === 1],
     ['a release\'s container with another resource block', cat(block(0x0100, A), block(0x0101, random(256, 7), { load: 0x2000, ver: 0x0100 })), (r) => is(r, 'stock', 'container', 'E901', /; the bodies of its 1 other block\(s\) are not read$/)],
     ['a modified container cut inside its resource block', container(Amod).subarray(0, 64 + N + 100), (r) => is(r, 'unknown', 'container', 'E901', /^a container cut inside its block at 0x00001040 \(body overruns file: the head gives 256 bytes\); its head names E901 \(Made-up A\) v1\.2$/)],
+    // what the camera's updater does not check: the blocks there, their load addresses, the file's end (releaseDiffs). M4
+    // is A's body with a third block, so that a file can end at a block's boundary
+    ...[['stock', A, /its head's model and version fields and its main code block are E901 \(Made-up A\)'s v1\.2 release's$/], ['modified', Amod, /^a container whose head names E901 \(Made-up A\) v1\.2 but whose blocks/]].flatMap(([status, m, re]) => {
+      const third = block(0x0106, random(128, 8), { load: 0x3000 }), whole = cat(container(m), third), at = whole.length - third.length;
+      const not = (what) => (r) => is(r, 'unknown', 'container', 'E901', re) && r.version === null && r.reason.includes(what);
+      const nothird = '2 block(s) are of flags 0x0100, 0x0101, the release\'s 3 of 0x0100, 0x0101, 0x0106';
+      return [
+        [`a ${status} container of three blocks`, whole, (r) => r.status === status && r.blocks === 3, M4],
+        [`the ${status} container cut at its third block`, whole.subarray(0, at), (r) => not(nothird)(r) && !r.reason.includes('are no block'), M4],
+        [`the ${status} container cut inside its third block's head`, whole.subarray(0, at + 20), (r) => not(nothird)(r) && r.reason.includes('20 byte(s) at 0x00001180, after its last block, are no block'), M4],
+        [`the ${status} container with its third block's type damaged`, whole.map((x, i) => (i === at ? 0 : x)), (r) => not(nothird)(r) && r.reason.includes('192 byte(s) at 0x00001180, after'), M4],
+        [`the ${status} container with bytes after its last block`, cat(whole, new Uint8Array(5)), (r) => not('5 byte(s) at 0x00001240, after its last block, are no block')(r) && !r.reason.includes('are of flags'), M4],
+        [`a ${status} container whose main block's head gives another load address`, container(m, { load: 0x2000 }), not('the head of its block of flags 0x0100 gives the load address 0x00002000, the release\'s 0x00001000: the camera\'s updater writes')],
+        [`a ${status} container whose resource block's head gives another load address`, cat(block(0x0100, m), res({ load: 0x1000 })), not('the head of its block of flags 0x0101 gives the load address 0x00001000, the release\'s 0x00002000')],
+        [`a ${status} container under another version field, cut at its third block`, cat(block(0x0100, m, { ver: 0x1300 }), res()), (r) => (status === 'stock' ? r.status === 'unknown' && r.reason.includes(nothird) : r.status === 'other-version'), M4],
+      ];
+    }),
     ['bytes of no known length', random(1000, 6), (r) => is(r, 'unknown', null, null, /^1000 bytes that start with no container head \(OE, OM, OA, OL\) and are not the length of a main code block MODELS holds$/)],
     ['an empty file', new Uint8Array(0), (r) => is(r, 'unknown', null, null, /^0 bytes that start with no container head/)],
   ];
-  for (const [what, u8, want] of cases) {
-    const r = id(u8), ra = await identifyFirmware(asyncReader(u8), u8.length, createHash, M);
+  for (const [what, u8, want, bodies = M] of cases) {
+    const r = identifyBytes(u8, createHash, bodies), ra = await identifyFirmware(asyncReader(u8), u8.length, createHash, bodies);
     ok(want(r), `${what}: ${show(r)}`);
     ok(show(ra) === show(r) && (r.main === null) === (ra.main === null) && (r.main === null || same(r.main, ra.main)), `${what}: the reader's answer is the whole file's: ${show(ra)}`);
     const w = await F.walk(asyncReader(u8), u8.length);
@@ -156,6 +179,8 @@ export async function identifyUnits() {
   refused(container(A), /^f\.BIN: a container with E901 \(Made-up A\)'s v1\.2 release head and stock main code block \(OLY_E_901_1200_0000_0000\.BIN\); the bodies of its 1 other block\(s\) are not read: nothing to patch in the main code block; a change in another block is not seen here \(give it as --patch on that block\)$/, 'the stock container');
   refused(cat(block(0x0100, A), block(0x0101, random(256, 7), { load: 0x2000, ver: 0x0100 })), /: nothing to patch in the main code block; a change in another block is not seen here/, 'a container with a changed resource block (not read: said)');
   refused(container(A).subarray(0, 64 + N + 100), /^f\.BIN: a container cut inside its block at 0x00001040 .*: not a \.BIN of E901's firmware as the lab runs it/, 'a stock container cut inside its resource block');
+  refused(container(Amod, { load: 0x2000 }), /^f\.BIN: a container whose head names E901 .* gives the load address 0x00002000, the release's 0x00001000: .*: not a \.BIN of E901's firmware as the lab runs it/, 'a modified container with another load address');
+  refused(cat(container(Amod), new Uint8Array(20)), /^f\.BIN: a container whose head names E901 .*20 byte\(s\) at 0x00001180, after its last block, are no block\): not a \.BIN of E901's firmware/, 'a modified container cut inside a later block\'s head');
   refused(A, /^f\.BIN: the stock main code block itself \(nothing to patch\)$/, 'the stock block');
   refused(container(B, { model: '9020', ver: 0x1101 }), /^f\.BIN: a container with E902 \(Made-up B\)'s v1\.1 release head and stock main code block \(OLY_E_902_1101_0000_0000\.BIN\); the bodies of its 1 other block\(s\) are not read: not a \.BIN of E901's firmware as the lab runs it, stock or modified$/, 'another body\'s container');
   refused(container(Amod, { model: '9020', ver: 0x1101 }), /^f\.BIN: a container of E902 \(Made-up B\) v1\.1 with another main code block .*: not a \.BIN of E901's firmware/, 'another body\'s modified container');
@@ -188,9 +213,11 @@ export async function identifyUnits() {
     ok(g === err && g.message === 'x' && !('id' in g), `the gate on a reader that fails with a ${err.name}: ${g?.name}: ${g?.message}`);
   }
   // a container with the run's model's own head, the release's layout and a main block of zeros (no firmware byte)
-  const rel = releaseHead(MODEL), zeros = new Uint8Array(MODEL_INFO.rom_len), own = { model: rel.model, ver: rel.ver };
+  // and the release's other blocks, made up
+  const others = BIN_BLOCKS[MODEL].slice(1).map(([flags, load], i) => block(flags, flags === 0x0101 ? RES : random(64, 20 + i), { model: releaseHead(MODEL).model, ver: 0x0100, load }));
+  const rel = releaseHead(MODEL), zeros = new Uint8Array(MODEL_INFO.rom_len), own = { model: rel.model, ver: rel.ver, load: BIN_BLOCKS[MODEL][0][1] };
   for (const cks of [true, false]) {
-    const u8 = cat(block(0x0100, zeros, { ...own, cks }), block(0x0101, RES, { model: rel.model, ver: 0x0100 }));
+    const u8 = cat(block(0x0100, zeros, { ...own, cks }), ...others);
     const r = identifyBytes(u8, createHash), g = await gate(u8);
     const hint = '(modified firmware runs as a patch overlay on the stock .BIN: the Patch option, node\'s --patch or --main)';
     ok(is(r, 'modified', 'container', MODEL, /with another main code block/) && r.checksum_ok === cks && r.version === MODEL_INFO.version, `a container with ${MODEL}'s head around other bytes: ${show(r)}`);
@@ -217,6 +244,8 @@ export async function identifyFiles() {
         const r = await identifyFirmware(f.read, f.size, createHash), rel = releaseHead(code);
         ok(r.status === 'stock' && r.kind === 'container' && r.model === code && r.checksum_ok === true && r.head.model === rel.model && r.head.ver === rel.ver && r.head.off === 0 && r.head.len === m.rom_len && r.rom_sha256 === m.rom_sha256,
           `${m.bin}: ${JSON.stringify({ ...r, main: null })}`);
+        const { blocks, end } = await F.walk(f.read, f.size), got = blocks.map((b) => [b.flags, b.load]);
+        ok(end === f.size && blocks.every((b) => b.typ === 'OE') && JSON.stringify(got) === JSON.stringify(BIN_BLOCKS[code]), `${m.bin}: the blocks of src/fw/binblocks.mjs: ${JSON.stringify(got)}`);
       } finally { f.close(); }
     } else skipped.push(`${code}: no ${m.bin}`);
     if (fs.existsSync(blk)) {

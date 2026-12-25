@@ -6,7 +6,8 @@
 //                  0x5002ccdc, whose tick init H-BOOTTIME runs); then core 2 out of reset at its entry 0x50008f01 (the
 //                  run-time address CPU 0's reset head writes to 0x98d00144), PSW 0, every register 0 (A-CPU2RESET)
 //   H-CPU2CACHE    the entry's write of 16 to its cache-control word 0x98100808 (0x50008f1a), skipped: no caches
-//   H-CPU2UART     the entry's UART mark "2" (0x50000426, called at 0x50008f37), skipped: no UART
+//   A-UARTFREE     the debug UART (src/dev/uart.mjs) takes each character at once: the entries' marks "2", "3", "1" and
+//                  "!" (0x50000426, called at 0x50008f37, 0x500092c3, 0x50008bb2 and 0x50008c41) go there
 //   K-BOOTSYNC2    (core 2) the boot ring 0x50015a61 returns at once: CPUs 1 and 3 are absent, CPU 0's lab skips it
 //   K-STARTBITS    the kernel-start barrier 0x50012367 natively, with the bits of CPUs 0, 1 and 3 set before core 2
 //                  sets its own (0xb into (u16)0x97f00000): CPU 0's lab does not run its start, 1 and 3 are absent
@@ -26,7 +27,15 @@
 //                  is ?; the control cpu2-loader runs it
 //   H-CPU2TASKS    the CPU 2 tasks of CPU2_STARTS started as CPU 0's boot stages start them (the module init the
 //                  stage calls before each start, natively on CPU 0, then OlyTaSt from the lab task, natively to core
-//                  2); the stages' other steps between are not run (for SDET, two starts on CPUs 3 and 1 among them)
+//                  2); the stages' other steps between are not run (for SDET, two starts on CPUs 3 and 1 among them).
+//                  WB_MOV answers TAKE's requests itself (take_route; docs/hle-gaps/4.6.md 4.6.32); MVR_MAIN's and SDET's
+//                  queues stay S-TAKEREQ's (take.mjs). MVR_ENC and MVR_MOVIE, the movie recorder's two tasks, wait at
+//                  their queue and flag (docs/hle-gaps/4.3.md 4.3.90): MVR_MAIN's commands wake them, and in a session
+//                  where S-TAKEREQ answers MOV_COMMAND none comes
+//   K-CFLUSH2      the kernel's cache flush 0x5004e68a returns at once on core 2, as K-CFLUSH3 on core 3; and on CPU 0
+//                  where the cross-core flush calls it (0x500486e8, D: its loop runs 0x500486c5 on the calling core and
+//                  posts it to the other three, 0x50048712..0x50048732; the call's return 0x500486d9). MVR_MOVIE's
+//                  record start (command 21) makes that flush (X)
 // Core 2's task starts are guarded (CPU2_TASKS; any other entry parks it), its cross-core calls recorded (the post
 // 0x50035afd, CREQ 0x50036120, the cpu_conn sender 0x5002d679) and run natively, its device accesses recorded (the
 // boot's first, then the first of each context). OSD_DRAW_CPU2's queue: osd_route.
@@ -37,6 +46,9 @@ import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
+import { MvRec } from './mvrec.mjs';
+import { coreResetWatch } from './verdicts.mjs';
+import { strictCacheFlush } from '../core/mem.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16 } from '../util/bytes.mjs';
 
@@ -64,29 +76,60 @@ export const CPU2_TASKS = new Map([[A(0x50008FBB), 'BOOT_CPU2'], [A(0x5002CED4),
   // AUD_MAIN starts on CPU 2 through it (AUD_LEVEL_MONITOR 0x200e, AUD_WAKEUP 0x2017 entry 0x50a62d5a; cores spec 4)
   [A(0x5002CF2D), 'CPUCONN proxy (CPU 0)'], [A(0x50AAA99E), 'AUD_LEVEL_MONITOR'], [A(0x50A62D5A), 'AUD_WAKEUP'],
   // the tasks CPU 0's boot stages start on CPU 2 through OlyTaSt (H-CPU2TASKS, cores spec 4)
-  [A(0x5046AAB2), 'WB_MOV'], [A(0x5045FCDD), 'MVR_MAIN'], [A(0x5050CC2A), 'SDET'], [A(0x51015F1D), 'OSD_DRAW_CPU2']]);
-export const CPU2_STAND_INS = ['H-CPU2RELEASE', 'H-CPU2CACHE', 'H-CPU2UART', 'K-BOOTSYNC2', 'K-STARTBITS', 'H-CPU2POLL',
-  'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE', 'H-CPUCONN0', 'H-CPU2LOADER', 'H-CPU2TASKS'];
+  [A(0x5046AAB2), 'WB_MOV'], [A(0x5045FCDD), 'MVR_MAIN'], [A(0x5050CC2A), 'SDET'], [A(0x51015F1D), 'OSD_DRAW_CPU2'],
+  [A(0x5045A26E), 'MVR_ENC'], [A(0x50466406), 'MVR_MOVIE']]);
+export const CPU2_STAND_INS = ['H-CPU2RELEASE', 'H-CPU2CACHE', 'A-UARTFREE', 'K-BOOTSYNC2', 'K-STARTBITS', 'H-CPU2POLL',
+  'A-CPU2RESET', 'A-COREPAGE', 'A-COREID', 'A-INTERLEAVE', 'A-KICK', 'H-CPU2GATE', 'H-CPUCONN0', 'H-CPU2LOADER', 'H-CPU2TASKS',
+  'K-CFLUSH2'];
+const K_CFLUSH = A(0x5004E68A), XCPU_CFLUSH_RETURN = A(0x500486D9);   // K-CFLUSH2
 const BOOT_TURNS = 200, IDLE_TURNS = 500, DEVICE_LOG = 64, TASK_DEVICES = 8;
+// H-CPU0SERVE: the kernel's cross-CPU wait 0x50017bdd (0x50017c26 -> 0x50010c71) goes on only when no other CPU's
+// pending-wake list holds a TCB (the list the word +332 of the per-CPU block points to, its first word -1 when empty,
+// 0x50010ca9..0x50010cb0, D). CPU 0 empties its own (0x50010be8) once it runs: at its idle point it takes the kick the
+// wake came with. While another core's idle step runs that core's turns CPU 0 does not run, and the core spins in the
+// wait up to the step's turn limit (X: AVM_CPUSW on CPU 1 at a movie's open, docs/hle-gaps/4.8.md 4.8.46; a print,
+// 4.6.md 4.6.19). So a step whose last SERVE_TURNS turns all ended with a TCB in CPU 0's list ends there, if an
+// interrupt is presented to CPU 0: the idle loop takes it and the core goes on beside CPU 0 (lab.cpu0_serves counts).
+// A step also ends when a device's interrupt waits for CPU 0 and its data is lost soon (lab.cpu0_due, which audiohw.mjs
+// sets for the audio port's RX): a long job on core 3 kept CPU 0 from that interrupt for a whole 4 ms slot, and the port
+// stopped with an overrun (X: E146, the second stop of a movie recorded at P; test_take_native.mjs recp)
+const PENDING_WAKES = 332, NO_WAKE = 0xFFFFFFFF, SERVE_TURNS = 32;
+export function cpu0_serve(lab) {
+  const nk = lab.nk;
+  let turns = 0;
+  return () => {
+    turns = nk.hle.sim.u32(nk.kcb(PENDING_WAKES)) >>> 0 === NO_WAKE ? 0 : turns + 1;
+    if ((turns < SERVE_TURNS && !lab.cpu0_due?.()) || nk.intc === null) return false;
+    nk.intc.sync();
+    if (nk.intc.level_mask() === 0) return false;
+    lab.cpu0_serves = (lab.cpu0_serves ?? 0) + 1;
+    return true;
+  };
+}
 // CPU 0's side of the link (H-CPUCONN0): CPUCONN_CPU0 and CPUCALL_CPU0, which CPU 0's init task starts with act_tsk
 // (0x5002cd0c..0x5002cd2d: the id words 0x60042e50, 0x60042e52), [id word, entry, name]; and the proxy CPU 0's CPUCONN
 // creates for a call from CPU 2 (cores spec 5.1: entries 0x5002cf2d/4d/6e/8f by source)
 const CPU0_LINK = [[A(0x60042E50), A(0x5002CED4), 'CPUCONN_CPU0'], [A(0x60042E52), A(0x50036353), 'CPUCALL_CPU0']];
 const CPU0_PROXY2 = A(0x5002CF6E);
 // USTART_L2, the overlay loader BOOT_CPU2 starts (H-CPU2LOADER)
-export const USTART_L2 = A(0x50024572);
+export const USTART_L2 = A(0x50024572), CREQ = A(0x50036120);
 // OlyTaSt, which sends a start of another core's task to that core (cpu_conn kind 9, cores spec 3.7)
 const OLY_TA_ST = A(0x5002C546);
 // H-CPU2TASKS: the CPU 2 tasks CPU 0's boot stages start (0x501e8f09..0x501ea7a9, USTART2..5, cores spec 3.7), in the
 // stages' order, [task id word, its start site, entry, name, the site of the module init the stage calls before it]:
 // TAKE's CPU 2 readers WB_MOV (queue 0x2006; init 0x5046aa2b), MVR_MAIN (MOV_COMMAND 0x2001; init 0x5045fed3, which
 // binds MVR's queues to its flag 0x2003) and SDET (SDET_EXEC 0x2005; the init 0x50510afd, among SDET's functions,
-// which the stage calls before FACE_MAIN's and FACE_BEAUTY's starts on CPUs 3 and 1, D), and OSD_DRAW_CPU2 (no init)
+// which the stage calls before FACE_MAIN's and FACE_BEAUTY's starts on CPUs 3 and 1, D), and OSD_DRAW_CPU2 (no init);
+// then the movie recorder's MVR_ENC (queue 0x200d) and MVR_MOVIE (flag 0x2004, whose queues 0x2003 and 0x2004 MVR_MAIN's
+// init has bound: 0x5045ff47 -> 0x504664bc), which USTART5 starts in this order after its step 5_g (0x501ea21c)
 const CPU2_STARTS = [
   [A(0x60043604), A(0x501E9157), A(0x5046AAB2), 'WB_MOV', A(0x501E9150)],
   [A(0x600435EA), A(0x501E9233), A(0x5045FCDD), 'MVR_MAIN', A(0x501E91EE)],
   [A(0x60043606), A(0x501E96F1), A(0x5050CC2A), 'SDET', A(0x501E96A0)],
-  [A(0x60043610), A(0x501EA04C), A(0x51015F1D), 'OSD_DRAW_CPU2', null]];
+  [A(0x60043610), A(0x501EA04C), A(0x51015F1D), 'OSD_DRAW_CPU2', null],
+  [A(0x600435F6), A(0x501EA22E), A(0x5045A26E), 'MVR_ENC', null],
+  [A(0x600435EC), A(0x501EA249), A(0x50466406), 'MVR_MOVIE', null]];
+const WB_RECEIVE = 0x29;                         // WB_MOV's code from its entry to its receive's call (take_route)
 // the halt word of core 2's idle loop (0x97f000fc[core - 1], in the command block): H-CPU2POLL sleeps while it is 0
 const HALT_WORD2 = A(0x97F00100);
 // OSD_DRAW_CPU2's queue (the id word 0x60043698, 0x2013), the GUI's synchronous send to it (OSDControl::drawHistogram
@@ -110,11 +153,14 @@ export class Cpu2 {
     this.run_locks = new Map();      // the kernel's ISC lock byte's accesses after its boot, by context: count
     this.cpu0_tids = null;           // H-CPUCONN0: CPU 0's [tid, name]
     this.tasks_started = [];         // H-CPU2TASKS: [id, name]
+    this.take_queues = new Map();    // TAKE's queues whose task answers here (take_route): id -> name
+    this.mvrec = null;               // --mvr native: MOV_COMMAND's commands at MVR_MAIN (mvrec.mjs)
     this.osd = null;                 // OSD_DRAW_CPU2's queue: {queue, routed, sent, taken, replies}
     this.table = null;               // core 2's stops: pc -> [name, handler]
     this.polled = 0;                 // H-CPU2POLL's sleeps (only while the halt word is clear)
     this.boot_result = null;
     this.idle_runs = 0;
+    this.flushes = [];               // K-CFLUSH2: [caller, the task, or 'CPU 0']
     this.run_trace = null;           // core 2's MMIO trace hook after its boot
   }
   note(kind, detail) { this.log.push([kind, detail]); }
@@ -164,7 +210,6 @@ export class Cpu2 {
     const self = this;
     const t = new Map();
     t.set(D(0x50008F1A), ['H-CPU2CACHE', (api) => { self.note('skip', 'H-CPU2CACHE: (0x98100808) = 16'); api.R[9] += 4; return 'go'; }]);
-    t.set(D(0x50008F37), ['H-CPU2UART', (api) => { self.note('skip', `H-CPU2UART: "${String.fromCharCode(api.read(api.R[4] >>> 0, 1)[0])}"`); api.R[9] += 7; return 'go'; }]);
     t.set(D(0x50015A61), ['K-BOOTSYNC2', (api) => { self.note('skip', 'K-BOOTSYNC2: 0x50015a61'); return self.finish(api); }]);
     t.set(D(0x50012367), ['K-STARTBITS', (api) => {
       const v = api.read(STARTBITS, 2), w = (v[0] | v[1] << 8) | 0xb;
@@ -172,6 +217,7 @@ export class Cpu2 {
       self.note('stand-in', `K-STARTBITS: (u16)0x97f00000 0x${(v[0] | v[1] << 8).toString(16)} -> 0x${w.toString(16)}`);
       return 'step';
     }]);
+    coreResetWatch(this.lab, 2, t);
     t.set(D(0x50017B86), ['kbreak', (api) => api.park(`core 2: kernel break(${api.R[0]}) from ${h8(disasm(api.R[11]))}`)]);
     t.set(D(0x5001258B), ['xcpu_wait', (api) => api.park(`core 2: inter-CPU handshake with CPU ${api.R[0]} from ${h8(disasm(api.R[11]))}`)]);
     // the cross-core paths core 2 takes (cores spec 5.1), recorded with their arguments and the caller, run natively
@@ -186,9 +232,15 @@ export class Cpu2 {
     t.set(D(0x50036120), ['xcpu_creq', post('CREQ', ({ R }) => ({ target: R[0], fn: h8(disasm(R[4] >>> 0)), arg: h8(R[5]) }))]);
     // the sender's d0: the object id; a0: the request, its kind the word at +0 (the callers store it there, D)
     t.set(D(0x5002D679), ['xcpu_conn', post('cpu_conn', (api) => ({ object: '0x' + (api.R[0] & 0xffff).toString(16), kind: api.u32(api.R[4] >>> 0) }))]);
+    t.set(runtime(K_CFLUSH), ['K-CFLUSH2', (api) => {
+      if (self.flushes.length < 64) self.flushes.push([h8(disasm(api.R[11] >>> 0)), self.current_task(api)]);
+      return self.finish(api);
+    }]);
     // H-CPU2LOADER: USTART_L2 returns from its entry at once (to the return address the kernel's task start left at
     // its sp); the control cpu2-loader runs it natively
-    if (this.s.opts.mutant !== 'cpu2-loader') t.set(runtime(USTART_L2), ['H-CPU2LOADER', (api) => {
+    // --loader native: the task runs, but for its end (src/lab/loader.mjs H-LOADTAIL)
+    if (this.s.loader) for (const [pc, e] of this.s.loader.stops(this)) t.set(pc, e);
+    else if (this.s.opts.mutant !== 'cpu2-loader') t.set(runtime(USTART_L2), ['H-CPU2LOADER', (api) => {
       const ra = api.u32(api.R[8] >>> 0);
       self.note('skip', `H-CPU2LOADER: USTART_L2 returns to ${h8(disasm(ra))}`);
       api.R[9] = ra | 0;
@@ -230,13 +282,33 @@ export class Cpu2 {
   }
   // H-CPU2RELEASE, then core 2 from its entry until it sleeps (BOOT_TURNS turns of the quantum at most)
   boot() {
+    this.boot_core();
+    this.boot_tasks();
+  }
+  boot_tasks() {
+    // K-CFLUSH2's part on CPU 0 (over K-CFLUSH, which the settings bring-up hooks after --loader native's boot_core)
+    this.lab.wrap(K_CFLUSH, (prev) => (h, r) => {
+      if (disasm(r.mdr) !== XCPU_CFLUSH_RETURN) return prev(h, r);
+      if (this.flushes.length < 64) this.flushes.push([h8(XCPU_CFLUSH_RETURN), 'CPU 0']);
+      strictCacheFlush();                               // (the data-cache model's, as every caller menu.mjs answers)
+      return h.finish(r);
+    }, 'K-CFLUSH');
+    this.start_tasks();
+    this.take_route();
+    if (this.s.opts.mvr === 'native') this.mvrec = new MvRec(this);
+    this.osd_route();
+  }
+  boot_core() {
     this.cpu0_link();
     const lab = this.lab, cores = this.cores, table = this.table = this.stops();
+    // the debug UART's lines (src/dev/uart.mjs), with the kernel's prints: the other cores' own, and on CPU 0 those of
+    // DBG_OUT alone (cpu1.mjs), as the prints of CPU 0's other code are taken before the UART (rtos.mjs PRINTS)
+    this.m.devices.uart.onLine = (core, text) => lab.kernel.events.push(['print', 'uart', text, `CPU ${core}`]);
     lab.sim.word(RELEASE, 1);
     lab.sim.word(TICK_MAGIC, MAGIC);
     const hw = HALT_WORD2 - CMD_BLOCK, halted = (b) => (b[hw] | b[hw + 1] | b[hw + 2] | b[hw + 3]) !== 0;
     cores.start(runtime(CPU2_ENTRY), 0, { stops: [...table.keys()], halts: Cpu2.halts(),
-      polls: [[runtime(IDLE_LOOP), CMD_BLOCK, CMD_BLOCK_SIZE, (b) => !halted(b) && (this.polled += 1, true)]] });
+      polls: [[runtime(IDLE_LOOP), CMD_BLOCK, CMD_BLOCK_SIZE, (b) => !halted(b) && (this.polled += 1, true)], ...(this.s.loader ? [this.s.loader.poll] : [])] });
     cores.onStop = (pc, api) => {
       const e = table.get(pc);
       if (!e) return api.park(`core 2 stopped at ${h8(disasm(pc))} with no handler`);
@@ -257,6 +329,7 @@ export class Cpu2 {
     this.boot_result = { kind: r.kind, pc: h8(disasm(r.pc)), turns: turns + 1, insns: st.insns, polling: st.polling };
     if (st.parked) throw new FirmwareError(`--cpu2 native: core 2's boot stopped: ${st.parked}`);
     if (r.kind !== 'halt') throw new FirmwareError(`--cpu2 native: core 2 did not reach its idle loop in ${BOOT_TURNS} turns (at ${h8(disasm(r.pc))})`);
+    this.note('uart', JSON.stringify(m.devices.uart.flush(2)));
     this.note('boot', `idle at ${h8(disasm(r.pc))} after ${st.insns} instructions`);
     cores.interleave = true;
     this.lab.lt.idle_steps.push(() => this.idle_step());
@@ -277,8 +350,6 @@ export class Cpu2 {
       e.n += 1;
       if (e.first.length < TASK_DEVICES) e.first.push([dir ? 'W' : 'R', h8(a), h8(v), w, name, h8(disasm(cores.regs()[9])), err]);
     });
-    this.start_tasks();
-    this.osd_route();
   }
   // H-CPU2TASKS: each CPU 2 task of CPU2_STARTS started as its CPU 0 boot stage starts it, OlyTaSt(id) from CPU 0 (the
   // lab task, which waits while the start goes to core 2 natively: cpu_conn kind 9, CPUCONN2's proxy, act_tsk there)
@@ -312,11 +383,23 @@ export class Cpu2 {
       return id;
     }
   }
+  // WB_MOV's queue, which TAKE's requests then go to natively (take.mjs cpu2_queue; docs/hle-gaps/4.6.md 4.6.32): the id
+  // from the word its own receive loads, the one `movhu (abs32),d0` (fc ac) in the task's first WB_RECEIVE bytes (D).
+  // The mutant no-wbmov: S-TAKEREQ answers them, as before
+  take_route() {
+    if (this.s.opts.mutant === 'no-wbmov') return;
+    const [, , entry, name] = CPU2_STARTS[0], b = this.lab.sim.read(runtime(entry), WB_RECEIVE + 4), at = [];
+    for (let k = 0; k < WB_RECEIVE - 1; k++) if (b[k] === 0xFC && b[k + 1] === 0xAC) at.push(k + 2);
+    if (at.length !== 1) throw new FirmwareError(`H-CPU2TASKS: ${name} at ${h8(entry)} loads ${at.length} queue ids before its receive, not one`);
+    const w = this.lab.sim.read(i32(b, at[0]) >>> 0, 2), q = w[0] | w[1] << 8;
+    if (q >> 12 !== 2) throw new FirmwareError(`H-CPU2TASKS: ${name}'s queue 0x${q.toString(16)} is not one of CPU 2's`);
+    this.take_queues.set(q, name);
+  }
   // OSD_DRAW_CPU2's queue: under control camapp 3 the GUI's drawHistogram send goes to it natively; under camapp 1
-  // and 2 it stays S-MODACK's (E_OK, nothing drawn): there nothing writes the bins the request points at
-  // (getHistogramData answered by S-TRAACK), which keep 0xdeadbeef, the fill the task creation 0x5002cbe7..0x5002cbf8
-  // writes into a new task's stack (X), and OSD_DRAW_CPU2 would draw columns of that height. Core 2's stops record each
-  // request it takes and its reply.
+  // and 2 it stays S-MODACK's, which draws it with this task's own code on the GUI's time (livehist.mjs): the bins the
+  // request points at are S-TRAACK's answer. Where nothing answers getHistogramData they keep 0xdeadbeef, the fill the
+  // task creation 0x5002cbe7..0x5002cbf8 writes into a new task's stack (X), and nothing is drawn. Core 2's stops
+  // record each request it takes and its reply.
   osd_route() {
     const lab = this.lab, b = lab.sim.read(OSD_QUEUE_WORD, 2), q = b[0] | b[1] << 8;
     this.osd = { queue: q, routed: !!this.s.opts.camapp_native_tra, sent: 0, taken: [], replies: [], taken_n: 0, replies_n: 0 };   // taken, replies: the last ones (PlaySession.trim)
@@ -352,17 +435,19 @@ export class Cpu2 {
   idle_step() {
     const cores = this.cores;
     if (!cores.runnable()) return false;
+    const serve = cpu0_serve(this.lab);
     for (let k = 0; k < IDLE_TURNS; k++) {
       const r = cores.idleTurn(CPU2_QUANTUM, cores.second);
       if (r.kind === 'parked') throw new FirmwareError(`--cpu2 native: ${cores.state().parked}`);
       if (r.kind === 'halted') return k ? 'again' : false;           // asleep with a request it does not admit
       if (!cores.runnable()) { this.idle_runs += 1; return 'again'; }
+      if (serve()) return 'again';                                    // H-CPU0SERVE
     }
     throw new FirmwareError(`--cpu2 native: core 2 ran ${IDLE_TURNS} turns at one idle point without sleeping (at ${h8(disasm(cores.state().pc))})`);
   }
   problem() {
-    const p = this.cores.problem();
-    return p ? `--cpu2 native: ${p.message}` : null;
+    const st = this.cores.state();
+    return st.parked ? `--cpu2 native: ${st.parked}` : null;
   }
   status() {
     const st = this.cores.state(), intc = this.lab.sim.m.devices.intc;

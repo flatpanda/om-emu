@@ -22,7 +22,9 @@
 //                   --out it cannot make and a shot it cannot write exit 1 with the reason on one line, a control the
 //                   model lacks is a usage error; main_dial:+1 and sub_dial:-1 each run and change the frame; the
 //                   module API's input(): a harness token (SET:) and a call sent through it are listed in the summary
-//                   (harness_inputs, calls, via 'input'), a read and a call that fails (over its budget) are not. E147
+//                   (harness_inputs, calls, via 'input'), a read and a call that fails (over its budget) are not;
+//                   switch:power=0 and power end the session as power:off does, a key after them fails; --frame-errors: a
+//                   refused composite is counted and the shot of the older frame marked; with fail both fail. E147
 //                   (bin/test.mjs runs it in a child with OM_EMU_MODEL=E147): a synthetic om3-patch-2 file the test
 //                   writes (16 bytes of the main block's 0xFF padding at 0x107f00, in the tail of the reset head's
 //                   first copy, loaded, never run) as --patch: the patched and audit start lines, S-SECLOADED and
@@ -83,6 +85,7 @@ export function sessionUnits() {
     ['expect:setting:MODE_MOVIE=1', '{"kind":"expect","expect":{"what":"setting","setting":"MODE_MOVIE","op":"=","value":1}}'],
     ['expect:setting:2!=-256', '{"kind":"expect","expect":{"what":"setting","setting":2,"op":"!=","value":-256}}'],
     ['card-ls', '{"kind":"card-ls"}'], ['card-get:\\DCIM\\X.JPG=x.jpg', '{"kind":"card-get","path":"DCIM/X.JPG","local":"x.jpg"}'], ['exif:DCIM/100OMSYS/*.JPG', '{"kind":"exif","path":"DCIM/100OMSYS/*.JPG"}'],
+    ['card-put:\\OM3MOD\\A.BIN=a.bin', '{"kind":"card-put","path":"OM3MOD/A.BIN","local":"a.bin"}'], ['card-photo:my=a.jpg', '{"kind":"card-put","photo":true,"local":"my=a.jpg"}'],
     ['expect:gui=SS_MENU/ID_ST_MENU', '{"kind":"expect","expect":{"what":"gui","op":"=","text":"SS_MENU/ID_ST_MENU"}}'],
     ['expect:gui~PICTUREMODE', '{"kind":"expect","expect":{"what":"gui","op":"~","text":"PICTUREMODE"}}'],
     ['expect:mem:0x20=FF03', '{"kind":"expect","expect":{"what":"mem","addr":32,"op":"=","hex":"ff03"}}'],
@@ -93,7 +96,7 @@ export function sessionUnits() {
   ];
   for (const [x, want] of forms) { const got = thrown(() => p(x)) ?? p(x); ok(got === want, `${x}: ${got}`); }
   const refusals = ['', 'OK', 'ok:sideways', 'main_dial:+9', 'main_dial:+0', 'wait:-1', 'wait:1.5', 'read:0x10:0', 'read:0x10:70000', 'read:zz:4', 'write:0x10=abc',
-    'write:0x1ffffffff=00', 'call:0x10:sp=1', 'call:0x10:d0', 'call:0x10:d0=0x100000000', 'call:0x10:space=flash', 'shot:a.jpg', 'card-get:A.JPG', 'exif:DCIM/*/A.JPG',
+    'write:0x1ffffffff=00', 'call:0x10:sp=1', 'call:0x10:d0', 'call:0x10:d0=0x100000000', 'call:0x10:space=flash', 'shot:a.jpg', 'card-get:A.JPG', 'card-put:A.JPG', 'card-put:DCIM/*.JPG=a.jpg', 'card-photo', 'card-photo:', 'exif:DCIM/*/A.JPG',
     'expect:gui', 'expect:mem:0x10=a', 'setting', 'setting:', 'setting:mode_movie', 'setting:-1', 'setting:MODE MOVIE', 'expect:setting:MODE_MOVIE', 'expect:setting:MODE_MOVIE=x', 'expect:exif:A.JPG:Nope=1', 'expect:standin:lower', 'expect:nothing', 'switch:creative_dial', 'hold:ok:x', 'restart:x', 'a-b'];
   for (const x of refusals) ok(thrown(() => parseToken(x)) instanceof TokenError, `refused: ${JSON.stringify(x)} -> ${thrown(() => parseToken(x))?.message ?? 'taken'}`);
   // the Player inputs
@@ -163,7 +166,8 @@ export function sessionUnits() {
     ['frame=MASK/SIZE', 'call:0x10:frame=0xf0/20', 'call'], ['mdr=V', 'call:0x10:mdr=0x12', 'call'], ['space=notation|runtime', 'call:0x10:space=runtime', 'call'], ['call:@FILE', 'call:@q.json', 'call'],
     ['setting:ID or setting:NAME', 'setting:44', 'setting'], ['setting:ID or setting:NAME', 'setting:MODE_MOVIE', 'setting'], ['setting:44, setting:MODE_MOVIE', 'setting:MODE_MOVIE', 'setting'],
     ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:44=1', 'expect'], ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:MODE_MOVIE!=1', 'expect'],
-    ['card-ls', 'card-ls', 'card-ls'], ['card-get:DOS/PATH=LOCAL', 'card-get:DCIM/X.JPG=x.jpg', 'card-get'], ['exif:DOS/PATH', 'exif:DCIM/X.JPG', 'exif'],
+    ['card-ls', 'card-ls', 'card-ls'], ['card-get:DOS/PATH=LOCAL', 'card-get:DCIM/X.JPG=x.jpg', 'card-get'],
+    ['card-put:DOS/PATH=LOCAL', 'card-put:DCIM/X.JPG=x.jpg', 'card-put'], ['card-photo:LOCAL', 'card-photo:x.jpg', 'card-put'], ['exif:DOS/PATH', 'exif:DCIM/X.JPG', 'exif'],
     ['expect:gui=NAME (or ~TEXT)', 'expect:gui=SS_MENU/ID_ST_MENU', 'expect'], ['expect:gui=NAME (or ~TEXT)', 'expect:gui~MENU', 'expect'],
     ['expect:mem:ADDR=HEX (or', 'expect:mem:0x20=ff03', 'expect'], ['!=HEX)', 'expect:mem:0x20!=ff03', 'expect'], ['expect:card:DOS/PATH', 'expect:card:DCIM/X.JPG', 'expect'],
     ['expect:standin:NAME', 'expect:standin:S-CARD', 'expect'], ['expect:exif:DOS/PATH:FIELD=TEXT (or ~TEXT)', 'expect:exif:DCIM/X.JPG:Model=OM-3', 'expect'],
@@ -174,7 +178,8 @@ export function sessionUnits() {
     ['tilt:roll=R[,pitch=P]', 'tilt:roll=52', 'tilt'],
     ['touch:X,Y[:MS]', 'touch:35,465', 'touch'], ['touch:X,Y-X2,Y2[:MS]', 'touch:1,2-3,4:500', 'touch'], ['touch:down:X,Y', 'touch:down:1,2', 'touch'], ['touch:move:X,Y', 'touch:move:1,2', 'touch'], ['touch:up:X,Y', 'touch:up:1,2', 'touch'],
     ['scene:on', 'scene:on', 'scene'], ['scene:off', 'scene:off', 'scene'], ['scene:KEY=VALUE[,KEY=VALUE]', 'scene:preset=moving,ev=3', 'scene'], ['preset=moving', 'scene:preset=moving', 'scene'], ['ev=3', 'scene:ev=3', 'scene'],
-    ['shutter_s=1/125', 'scene:shutter_s=1/125', 'scene'], ['af_point=X/Y', 'scene:af_point=0.5/0.5', 'scene'], ['layer.0.speed=2', 'scene:layer.0.speed=2', 'scene'],
+    ['shutter_s=1/125', 'scene:shutter_s=1/125', 'scene'], ['af_point=X/Y', 'scene:af_point=0.5/0.5', 'scene'], ['layer.0.speed=2', 'scene:layer.0.speed=2', 'scene'], ['photo=FILE.jpg', 'scene:photo=a.jpg', 'scene'],
+    ['sound:tone=HZ[,level=DB]', 'sound:tone=1000,level=-12', 'sound'], ['sound:off', 'sound:off', 'sound'], ['level=off', 'sound:tone=1000,level=-12/off', 'sound'],
     ['usb:plug', 'usb:plug', 'cable'], ['usb:unplug', 'usb:unplug', 'cable'], ['hdmi:plug', 'hdmi:plug', 'cable'], ['hdmi:unplug', 'hdmi:unplug', 'cable'],
     ['shot:hdmi:FILE.png', 'shot:hdmi:h.png', 'shot'], ['card:in:2:size=GIB', 'card:in:2:size=64', 'card'],
   ];
@@ -263,6 +268,12 @@ async function e143({ ok }, { T, newCard, step, sameFile, hello }) {
   const pr = cli(['--model', 'E143', 'wait:500', 'switch:lever=0', 'power:off', 'restart', 'wait:500', 'restart', 'wait:100']);
   const [r1, r2] = pr.steps.filter((x) => x.token === 'restart');
   ok(pr.rc === 0 && r1?.carried?.lever === 0 && Number.isInteger(r1.carried.mode_dial) && r2?.carried === null, `E143 restart after power:off carries the controls, a second restart does not: ${JSON.stringify(r1?.carried)} ${JSON.stringify(r2?.carried)} | ${pr.last}`);
+  // the lever's own tokens end the camera's session as power:off does (until 2026-12-24 they failed after it, at the
+  // settle or the lever's up: 'no session (off)'), a restart carries the controls after them too; control: a key at the
+  // camera that is off still fails, naming it
+  const lv = cli(['--model', 'E143', 'wait:300', 'switch:power=0', 'restart', 'power', 's1']);
+  ok(lv.rc === 1 && ['switch:power=0', 'power'].every((x) => step(lv, x).ok === true && step(lv, x).phase === 'off') && Number.isInteger(step(lv, 'restart').carried?.mode_dial) &&
+    /^session\.mjs: FAILED at step 5 \(s1\): no session \(off\); 6 step\(s\) on E143; no poke$/.test(lv.last), `E143 switch:power=0 and power: rc ${lv.rc} ${JSON.stringify(step(lv, 'switch:power=0'))} ${JSON.stringify(step(lv, 'power'))} | ${lv.last}`);
   // control: a call over its budget is the step's failure
   const c = cli(['--model', 'E143', 'call:0x503c49ab:d0=24,limit=5', 'wait:100']);
   ok(c.rc === 1 && /FAILED at step 1 \(call:0x503c49ab:d0=24,limit=5\): call: CallLimit/.test(c.last) && c.steps.length === 2, `E143 control: CallLimit: rc ${c.rc} | ${c.last}`);
@@ -314,6 +325,43 @@ async function e143({ ok }, { T, newCard, step, sameFile, hello }) {
     `E143 input(): a harness token listed: ${JSON.stringify(set.record ?? set).slice(0, 160)} | ${JSON.stringify(ms.harness_inputs)}`);
   ok(rd.debug?.ok === true && over.debug?.ok === false && JSON.stringify(ms.calls) === '[{"step":2,"fn":"0x503c49ab","via":"input"}]' && ms.pokes.length === 0,
     `E143 input(): the call listed, the read and the failed call not: ${JSON.stringify(ms.calls)} ${JSON.stringify(ms.pokes)} | ${JSON.stringify(over.debug).slice(0, 160)}`);
+  await refusedFrames({ ok }, T, openSession);
+}
+
+// --frame-errors: a composite of the display that is refused (here by the test, in the session's frame()) is counted in
+// its step's record with its error, and in the summary, and a shot of the older frame is marked (report, the default);
+// under fail both steps fail. Controls: the same steps without a refusal carry no field of it, and a shot after the next
+// drawn frame is not marked
+async function refusedFrames({ ok }, T, openSession) {
+  const { PlayError } = await import('../src/lab/play.mjs');
+  const WHY = 'composite FIELD_MODE: ["the test\'s"]';
+  const fields = (r) => ['frames_refused', 'frame_error', 'stale'].filter((k) => k in r);
+  for (const policy of ['fail', 'report']) {
+    const m = await openSession({ model: 'E143', out: T(`refused-${policy}`), ...(policy === 'fail' ? { frameErrors: 'fail' } : {}) });     // report: the default
+    const clean = m.run(['wait:1500', 'info', 'shot:a.png']);
+    ok(m.first.ok && clean.length === 3 && [m.first, ...clean].every((x) => x.ok && !fields(x).length) && JSON.stringify(m.summary().frame_errors) === `{"policy":"${policy}","refused":0,"first":null,"stale_shots":[]}`,
+      `E143 --frame-errors ${policy}, no refusal: ${JSON.stringify(clean).slice(0, 300)} ${JSON.stringify(m.summary().frame_errors)}`);
+    const s = m.player.session;
+    if (!s) { ok(false, `E143 --frame-errors ${policy}: no session`); m.close(); continue; }
+    s.frame = () => { throw new PlayError(WHY); };
+    const r = m.step('info'), shot = m.step('shot:b.png');
+    ok(r.frames_refused >= 1 && r.frame_error === WHY && r.frame === clean[2].frame, `E143 --frame-errors ${policy}, the refused step: ${JSON.stringify(r)}`);
+    if (policy === 'fail') {
+      const sum = m.close();
+      ok(!r.ok && r.error.includes(`refused, the frame is an older one: ${WHY}; --frame-errors report only reports them`) && !shot.ok && !sum.ok && sum.failed.step === r.step && sum.frame_errors.refused === r.frames_refused,
+        `E143 a refused composite fails its step: ${JSON.stringify(r).slice(0, 300)} ${JSON.stringify(sum.failed)}`);
+      continue;
+    }
+    ok(r.ok && shot.ok && shot.stale === WHY && shot.sha16 === undefined && fs.readFileSync(T('refused-report', 'b.png')).equals(fs.readFileSync(T('refused-report', 'a.png'))), `E143 --frame-errors report, a shot of the older frame: ${JSON.stringify(shot)}`);
+    // a refusal the same step's next composite makes good: counted, its error said, and the frame a new one
+    delete s.frame;
+    let once = 1;
+    s.frame = function (...a) { if (once-- > 0) throw new PlayError(WHY); delete this.frame; return this.frame(...a); };
+    const t = m.step('info'), good = m.step('shot:c.png'), sum = m.close();
+    ok(t.ok && t.frames_refused === 1 && t.frame_error === WHY && t.frame !== r.frame && good.ok && !fields(good).length, `E143 --frame-errors report, one refusal inside a step: ${JSON.stringify(t)} ${JSON.stringify(good)}`);
+    ok(sum.ok && sum.frame_errors.refused === r.frames_refused + 1 && sum.frame_errors.first?.step === r.step && sum.frame_errors.first.error === WHY && JSON.stringify(sum.frame_errors.stale_shots) === JSON.stringify([{ step: shot.step, file: T('refused-report', 'b.png') }]),
+      `E143 --frame-errors report, the summary: ${JSON.stringify(sum.frame_errors)}`);
+  }
 }
 
 async function e147({ ok }, { T, newCard, step, sameFile, hello }) {

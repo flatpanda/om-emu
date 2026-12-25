@@ -3,6 +3,7 @@
 // recorded format, the wall time as
 // '(N.N s)' (masked by the runner).
 //   node emu/checks/check_kernel.mjs
+import { pathToFileURL } from 'node:url';
 import { labEnv, runMain } from './lib/env.mjs';
 import { main as kernelMain } from '../scenarios/kernel.mjs';
 
@@ -18,4 +19,4 @@ function main(argv) {
   return kernelMain(env);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_kernel.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_kernel.mjs', main);

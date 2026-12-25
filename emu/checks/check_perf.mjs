@@ -34,7 +34,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { FIXTURES, ISA_VECTORS, labEnv, envMachine, formatMachine, loadImage, loadBlock, loadNand, createHash, runMain } from './lib/env.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { FIXTURES, ISA_VECTORS, labEnv, envMachine, formatMachine, loadImage, loadBlock, loadNand, loadRomTail, createHash, runMain } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { eq, fault } from './lib/eq.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -766,7 +767,7 @@ function p10aPin() {
 // earlier count and digest), as the tasks those calls wake now take interrupts; 124_062_243 until the exposure
 // module's parameter init ran before the DB init (src/lab/menu.mjs, 2026-12-23): 11,785 more (X)
 const FIXED_INSNS = 124_074_028;
-const CHECK_MENU = path.join(path.dirname(new URL(import.meta.url).pathname), 'check_menu.mjs');
+const CHECK_MENU = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check_menu.mjs');
 // check_menu --quick in a child with OM_STATS and OM_COMPOSITES, these machine options added to the run's:
 // [exit code, stdout without timings, stats, {session label: sha256 of its composite words}].
 function fixed_run(machine = {}) {
@@ -804,7 +805,7 @@ const P10B_SCRIPT = [['shoot 1 s lab', 'idle', 1000], ['MENU open', 'key', 'menu
 function playRun(stale = false) {
   const stats = new Stats(createHash);
   let lab = null;
-  const env = labEnv({ resBlock: loadBlock(), nand: loadNand(), ...(process.env.OM_SLICE ? { slice: Number(process.env.OM_SLICE) } : {}),
+  const env = labEnv({ resBlock: loadBlock(), nand: loadNand(), romTail: loadRomTail(), ...(process.env.OM_SLICE ? { slice: Number(process.env.OM_SLICE) } : {}),
     beginSession: () => ({ stats, attach(hle) { lab = hle; }, close(hle, closeSim) { closeSim(); } }) });
   const seen = new Set();
   let pngs = 0, last = null;
@@ -826,7 +827,7 @@ function playRun(stale = false) {
 function playChild(env) {
   const childEnv = { ...process.env, ...env };
   delete childEnv.OM_RNG_TAPE; delete childEnv.OM_CHECK_RESULTS;      // the parent's tape and results only
-  const p = spawnSync(process.execPath, [new URL(import.meta.url).pathname, '--play-run', '--detail'], { env: childEnv, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const p = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--play-run', '--detail'], { env: childEnv, encoding: 'utf8', maxBuffer: 1 << 28 });
   const lines = (p.stdout ?? '').split('\n').filter((l) => l.startsWith('{'));
   if (p.status || !lines.length) throw new Error(`play workload child exit ${p.status}: ${(p.stderr || p.stdout || '').slice(-1500)}`);
   return JSON.parse(lines.at(-1));
@@ -967,4 +968,4 @@ function main(argv) {
 // test_checks.mjs NC-P1 runs P1's guard on a patched copy
 export { p1, p1Cases, continuePlan, p10a, p10aPin, p5, p5Pin };
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_perf.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_perf.mjs', main);

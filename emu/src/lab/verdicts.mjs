@@ -10,12 +10,14 @@
 //   - any other n but 0 whose caller goes on to a branch to itself (E130 gives 2 in one place, E118 10, D: scpuWatchdog).
 // Every other set (0 stops the watchdog, 10 is the running system's, 15 an update's) is the firmware's housekeeping: it
 // is kept in lab.watchdog_sets and runs on as before. It stays a failure of the step: a lab defect that makes the
-// firmware give up must not pass as the camera's restart (docs/hle-gaps/4.1.md 4.1.26). CPU 0's only: a native second
-// core's code runs without the lab's hooks (?: no session has met one).
+// firmware give up must not pass as the camera's restart (docs/hle-gaps/4.1.md 4.1.26). CPU 0's code meets the watch
+// through the lab's observers. A native second core's runs without them: coreResetWatch puts the same addresses in the
+// core's stop table (src/lab/cpu1.mjs, cpu2.mjs, cpu3.mjs stops), and a reset there parks the core with the same text and
+// its number, which fails the step as any other end of a second core does.
 import { fact, IMAGE_BASE } from '../fw/model.mjs';
 import { callAt, WATCHDOG_E143 } from '../fw/facts.mjs';
 import { insnLength } from '../core/cpu.mjs';
-import { FirmwareError, where } from './hle.mjs';
+import { FirmwareError, runtime, where } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 export const RESET_REQUEST = 'the firmware asked for a reset of the camera';
@@ -33,6 +35,15 @@ export function afterCall(img, o) {
     o += callAt(img, o)?.len ?? insnLength(op, img[o + 1]);
   }
   return null;
+}
+// The call of the image that ends at a return address (run time): CALL d32 or d16, or CALLS d32, d16 or (An); null for a
+// call from outside the image and for a word that is no return address (MDR also holds a product's or a division's high
+// word)
+export function lastCall(img, base, ra) {
+  const o = ra - base, at = (n, ...b) => b.every((x, k) => img[o - n + k] === x);
+  if (!(o >= 7 && o < img.length)) return null;
+  const len = [7, 5].find((n) => callAt(img, o - n)?.len === n) ?? (at(6, 0xfc, 0xff) ? 6 : at(4, 0xfa, 0xff) ? 4 : at(2, 0xf0) && (img[o - 1] & 0xfc) === 0xf0 ? 2 : null);
+  return len === null ? null : (ra - len) >>> 0;
 }
 // The callers of the function the CPU has just entered by a CALL, nearest first, as far as each does nothing but return
 // (a wrapper): {calls: [run-time addresses of the CALL instructions], spin: the run-time address of the branch to itself
@@ -52,20 +63,33 @@ export function resetCallers(img, base, regs, word) {
   }
   return { calls, spin: null };
 }
+const resetText = (n, from, spin) => `${RESET_REQUEST}: it set the sub-CPU's watchdog to ${n} s ${from}${spin === null ? '' : `, and waits for it at ${where(spin)}`} `
+  + '(the lab does not restart the camera; the error logs and prints before it say why)';
+// The watchdog's set entered with regs {d0, mdr, sp} on the core whose memory word(address) reads: the reset request's
+// text, or null for a set that is housekeeping, kept in lab.watchdog_sets (with the core's number, where it is not CPU 0)
+function watchdogSet(lab, regs, word, core = 0) {
+  const n = regs.d0 & 0xff, { calls, spin } = n === 0 ? { calls: [], spin: null } : resetCallers(lab.image, IMAGE_BASE, regs, word);
+  if (n === 1 || spin !== null) return resetText(n, calls.length ? `from ${calls.map((c, k) => (k ? `called from ${where(c)}` : where(c))).join(', ')}` : `for a call of the lab's (return ${h8(regs.mdr)})`, spin);
+  lab.watchdog_sets.push({ n, calls, lab_ns: lab.lab_time(), ...(core && { core }) });
+  return null;
+}
 // Install the observers (src/lab/menu.mjs native_init, before the kernel's boot, so that a start is covered too)
 export function resetWatch(lab) {
   const w = fact('scpu.watchdog', WATCHDOG_E143), sim = lab.sim;
   lab.watchdog_sets = [];
-  const end = (n, from, spin) => {
-    throw new FirmwareError(`${RESET_REQUEST}: it set the sub-CPU's watchdog to ${n} s ${from}${spin === null ? '' : `, and waits for it at ${where(spin)}`} `
-      + '(the lab does not restart the camera; the error logs and prints before it say why)');
-  };
   lab.observe(w.set, (l, r) => {
-    const n = r.d0 & 0xff;
-    if (n === 0) { l.watchdog_sets.push({ n, calls: [], lab_ns: l.lab_time() }); return; }
-    const { calls, spin } = resetCallers(l.image, IMAGE_BASE, r, (a) => sim.u32(a));
-    if (n === 1 || spin !== null) end(n, calls.length ? `from ${calls.map((c, k) => (k ? `called from ${where(c)}` : where(c))).join(', ')}` : `for a call of the lab's (return ${h8(r.mdr)})`, spin);
-    l.watchdog_sets.push({ n, calls, lab_ns: l.lab_time() });
+    const text = watchdogSet(l, r, (a) => sim.u32(a));
+    if (text !== null) throw new FirmwareError(text);
   }, 'obs-watchdog');
-  for (const a of w.inline ?? []) lab.observe(a, (l, r) => end(sim.u32(w.word) & 63, `at ${where(r.pc)}`, null), 'obs-watchdog-inline');
+  for (const a of w.inline ?? []) lab.observe(a, (l, r) => { throw new FirmwareError(resetText(sim.u32(w.word) & 63, `at ${where(r.pc)}`, null)); }, 'obs-watchdog-inline');
+}
+// The same watch in a native second core's stop table (run-time pc -> [name, handler(api)], src/core/cores.mjs _api):
+// a set that is housekeeping runs on, as the core's other observing stops do
+export function coreResetWatch(lab, core, table) {
+  const w = fact('scpu.watchdog', WATCHDOG_E143);
+  table.set(runtime(w.set), ['obs-watchdog', (api) => {
+    const text = watchdogSet(lab, { d0: api.R[0], mdr: api.R[11], sp: api.R[8] }, (a) => api.u32(a), core);
+    return text === null ? 'step' : api.park(`core ${core}: ${text}`);
+  }]);
+  for (const a of w.inline ?? []) table.set(runtime(a), ['obs-watchdog-inline', (api) => api.park(`core ${core}: ${resetText(api.u32(w.word) & 63, `at ${where(api.R[9])}`, null)}`)]);
 }

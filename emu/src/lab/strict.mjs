@@ -26,18 +26,23 @@
 //   unloaded-read   in the loaded-ranges mode (S-STALERAM, --loaded), a load from a range the boot does not load or is
 //                   not shown to load (src/fw/sections.mjs bootLoads' gaps and unshown): it reads S-STALERAM's fill,
 //                   which the mode alone does not report (src/lab/patchaudit.mjs unloadedRuns)
-// With --strict cache (OM_STRICT=cache) also three classes of a data-cache model (src/core/dcache.mjs, A-DCACHE): the
+// With --strict cache (OM_STRICT=cache) also four classes of a data-cache model (src/core/dcache.mjs, A-DCACHE): the
 // accesses where CPU 0's data cache would show the camera other bytes than the lab, code mixing the cached and uncached
 // DRAM views without the maintenance the camera needs (emu/FIDELITY-NOTES.md 4.1). Every CPU RAM access then takes the
 // slow paths, so a run is slower:
 //   cache-stale-read      a cached load of bytes a CPU uncached store changed behind the line the cache holds
 //   cache-lost-write      a dirty line's write-back (an eviction, K-CFLUSH) over bytes a CPU uncached store changed
 //   cache-uncached-stale  an uncached load of bytes a cached store changed that only the cache holds yet
+//   cache-dma-stale       a device's read (its DMA: the OSD engine, the VSC, the audio port, the image units) of such
+//                         bytes: code that draws or builds a list through the cached view and starts the device without
+//                         a flush. The site is the cached store's (its pc and MDR then); device names the reader, at
+//                         the CPU's pc when it read: the store that started a device which reads at once (the OSD
+//                         engine), else where the CPU was (the VSC's composite, a slot of the audio port)
 // Stock firmware's own sites of these classes are an allowlist (src/fw/strict-allow.mjs: stockRules, read from the
 // stock image by rule, and STRICT_ALLOW, by hand from stock sessions): a site in it is counted as allowed, not
 // reported, unless its instruction lies on bytes a patch overlay changed (src/lab/patchaudit.mjs PatchRanges.code).
-// Everything is CPU accesses (src/core/mem.mjs setStrict): the lab's own reads and writes (stand-ins, the debugger,
-// DMA) never report.
+// Everything else is CPU accesses (src/core/mem.mjs setStrict): the lab's own reads and writes (stand-ins, the
+// debugger) and the devices' writes never report.
 import { ctx } from '../core/mem.mjs';
 import { SECTIONS_E143 } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
@@ -47,12 +52,16 @@ import { PatchRanges } from './patchaudit.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
 
-const sectionEndsFor = (model) => (model === 'E143' ? SECTIONS_E143 : FACTS[model]?.sections)?.ends ?? null;
+// (0, no address, for a section the loader expands: its end word bounds no load, src/fw/facts.mjs sectionLoader)
+const sectionEndsFor = (model) => {
+  const f = model === 'E143' ? SECTIONS_E143 : FACTS[model]?.sections;
+  return f?.ends.map((e, i) => (f.packed?.includes(i + 1) ? 0 : e)) ?? null;
+};
 
 const CODE = 0x50000000;
 // the classes a finding names (its `class`)
 export const STRICT_CLASSES = ['misaligned', 'image-store', 'cave-store', 'init-read', 'unloaded-read'];
-export const STRICT_CACHE_CLASSES = ['cache-stale-read', 'cache-lost-write', 'cache-uncached-stale'];
+export const STRICT_CACHE_CLASSES = ['cache-stale-read', 'cache-lost-write', 'cache-uncached-stale', 'cache-dma-stale'];
 export const STRICT_SITES_MAX = 256;           // distinct new sites kept per class; more are counted (dropped)
 
 // The mode from an option value ('on', 'cache', 'off', true, false, undefined) and the environment's OM_STRICT ('1',
@@ -76,7 +85,8 @@ export function strictCache(opt, environ = {}) {
 // `.data`, goes to 0x61150fe0 on E118 and E120 and to 0x61170fe0 on E122 (the word loop at 0x50000126, 0x5000010b, D),
 // inside the 0xFF padding that fills the file from its last loaded byte (0x6113f800, 0x6115f200) to 0x61480fe0 (X, a
 // scan of the three blocks), and .bss follows it, written from the boot's first instructions on (E118 0x6120a540.., X).
-// A patch's bytes past that point (changed, the overlay's [offset, length]) stay in the span
+// A patch's bytes past that point (changed, the overlay's [offset, length]) stay in the span, but for the copies of the
+// preload rows: a patched .data byte is a variable there, which the firmware writes
 export function strictRanges({ base, end, preload = [], loads = null, changed = null }) {
   const reads = preload.map(([file, len, dst]) => ({ lo: base + file, hi: base + file + len, cls: 'init-read', dst }));
   for (const g of [...(loads?.gaps ?? []), ...(loads?.unshown ?? [])]) {
@@ -85,7 +95,9 @@ export function strictRanges({ base, end, preload = [], loads = null, changed = 
   reads.sort((a, b) => (a.cls === b.cls ? a.lo - b.lo : a.cls === 'init-read' ? -1 : 1));   // a copy's source lies in a gap (E142's in section 1's): init-read names it
   const ram = Math.min(end, ...preload.map(([, , dst]) => dst).filter((dst) => dst > base));
   const stores = [{ lo: base >>> 0, hi: ram >>> 0 }];
-  for (const [off, len] of changed ?? []) if (base + off + len > ram && base + off < end) stores.push({ lo: Math.max(ram, base + off), hi: Math.min(end, base + off + len) });
+  let past = (changed ?? []).map(([off, len]) => [Math.max(ram, base + off), Math.min(end, base + off + len)]);
+  for (const [, len, dst] of preload) past = past.flatMap(([lo, hi]) => [[lo, Math.min(hi, dst)], [Math.max(lo, dst + len), hi]]);
+  for (const [lo, hi] of past) if (lo < hi) stores.push({ lo, hi });
   return { stores, reads, gaps: loads ? [...loads.gaps, ...(loads.unshown ?? [])] : [] };
 }
 
@@ -100,6 +112,7 @@ export function ownRanges(loads, stock, base, rom = null, ends = null) {
   const out = [];
   if (loads) {
     for (const s of loads.sections ?? []) {
+      if (s.packed) continue;                          // expanded, not loaded up to an end word
       const o = s.word - base;
       if (o < 0 || o + 4 > stock.length) continue;
       const was = u32(stock, o);
@@ -164,13 +177,14 @@ export class StrictLog {
     this.r = { ...r, base: b, end: end >>> 0, patch: patchRanges ? new PatchRanges(patchRanges, rom, base) : null,
       own: patchRanges ? ownRanges(loads, stock, b, rom, ends ?? sectionEndsFor(this.model)) : [] };
     if (this.cacheOpts && !(dram > 0)) throw new Error('strict cache: no DRAM size to model');
-    this.cache = this.cacheOpts ? new DataCache({ ...this.cacheOpts, report: (kind, a, w, dir, v, where) => this.report(kind, a, w, dir, v, where) }) : null;
+    this.cache = this.cacheOpts ? new DataCache({ ...this.cacheOpts, report: (...x) => this.report(...x) }) : null;
     return { stores: r.stores.map((x) => [x.lo, x.hi]), reads: r.reads.map((x) => [x.lo, x.hi]), report: (kind, a, w, dir, v) => this.report(kind, a, w, dir, v),
       ...(this.cache ? { cache: { model: this.cache, lo: 0x60000000, hi: (0x60000000 + dram) >>> 0 } } : {}) };
   }
   // src/core/mem.mjs's report: kind 'misaligned', 'store' or 'read'; a the access's address (either view). The data-
-  // cache model's: kind one of STRICT_CACHE_CLASSES, with its where
-  report(kind, a, w, dir, v, cacheWhere = null) {
+  // cache model's: kind one of STRICT_CACHE_CLASSES, with its where, and for cache-dma-stale from: {device, pc, ret} of
+  // the cached store, which is then the site
+  report(kind, a, w, dir, v, cacheWhere = null, from = null) {
     const c = a >= 0xA0000000 && a < 0xC0000000 ? (a - 0x40000000) >>> 0 : a >>> 0;
     let cls = kind === 'misaligned' ? 'misaligned' : kind === 'store' ? 'image-store' : STRICT_CACHE_CLASSES.includes(kind) ? kind : null, where = cacheWhere;
     if (kind === 'read') {
@@ -184,20 +198,20 @@ export class StrictLog {
       const own = g ? null : this.r.own.find((x) => c >= x.lo && c < x.hi);
       if (own) { this.cave(own, a, w, v, c); return; }
     }
-    const pc = ctx.pc() >>> 0;
+    const pc = (from ? from.pc : ctx.pc()) >>> 0;
     const { at, patched } = this.where(pc);
     if (!patched) {
       const e = allowed(this.allow, cls, at, c);
       if (e) { this.allowedCounts.set(e, (this.allowedCounts.get(e) ?? 0) + 1); return; }
     }
-    const key = `${cls}:${pc}`;
+    const key = `${cls}:${pc}${from ? `:${from.device}` : ''}`;
     const s = this.sites.get(key);
     if (s) { s.n += 1; if (!s.addrs.includes(h8(a)) && s.addrs.length < 8) s.addrs.push(h8(a)); return; }
     const kept = this.perClass.get(cls) ?? 0;
     if (kept >= this.max) { this.dropped += 1; return; }
     this.perClass.set(cls, kept + 1);
-    this.sites.set(key, { class: cls, site: h8(pc), disasm: h8(at), addr: h8(a), addrs: [h8(a)], size: w, dir, value: h8(v), ret: h8(ctx.mdr()),
-      insns: ctx.insns(), n: 1, ...(where ? { where } : {}), ...(patched ? { patched: true } : {}) });
+    this.sites.set(key, { class: cls, site: h8(pc), disasm: h8(at), addr: h8(a), addrs: [h8(a)], size: w, dir, value: h8(v), ret: h8(from ? from.ret : ctx.mdr()),
+      insns: ctx.insns(), n: 1, ...(from ? { device: from.device, at: h8(this.where(ctx.pc() >>> 0).at) } : {}), ...(where ? { where } : {}), ...(patched ? { patched: true } : {}) });
   }
   // the pc in the code notation (pcc the cached view's) and whether its instruction is on patched bytes
   where(pc) {
@@ -254,6 +268,6 @@ export function strictLine(d) {
   if (!f.length) return `strict: no new site${tail}`;
   const some = f.slice(0, 8).map((s) => s.class === 'cave-store'
     ? `cave-store into ${s.range} (${s.where}): ${s.sites} site(s) x${s.n}, first at ${s.disasm} to ${s.addr}, last at ${s.last.disasm} to ${s.last.addr}`
-    : `${s.class} at ${s.disasm}${s.patched ? ' (patched bytes)' : ''} ${s.dir === 'w' ? 'to' : 'from'} ${s.addr}${s.n > 1 ? ` x${s.n}` : ''}${s.where ? ` (${s.where})` : ''}, ret ${s.ret}`);
+    : `${s.class} at ${s.disasm}${s.patched ? ' (patched bytes)' : ''} ${s.device ? `read by ${s.device} at` : s.dir === 'w' ? 'to' : 'from'} ${s.addr}${s.n > 1 ? ` x${s.n}` : ''}${s.where ? ` (${s.where})` : ''}, ret ${s.ret}`);
   return `strict: ${f.length} new site(s): ${some.join('; ')}${f.length > 8 ? `; and ${f.length - 8} more` : ''}${tail}`;
 }

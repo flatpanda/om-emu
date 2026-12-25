@@ -105,38 +105,79 @@ function partsOf(path) {
 // The volume on a card (or any device of 512-byte sectors): the MBR's first partition, or sector 0 when that is the
 // boot sector; a FatWriter (FAT32) or an ExfatWriter. A blank card (no MBR, no boot sector) is refused: its format must
 // be the firmware's (bin/card.mjs new)
-export function openCardFs(dev) {
+// (read: for get(), head() and names() alone, also a volume a session has mounted, which exFAT marks dirty)
+export function openCardFs(dev, { read = false } = {}) {
   const s0 = dev.read(0, 1);
   if (s0.every((v) => v === 0)) throw new CardFsError('the card is blank (no partition table, no file system): the firmware formats a card, make one with node emu/bin/card.mjs new');
   let start = 0;
   if (ascii(s0, 3, 8) !== 'EXFAT   ' && s0[510] === 0x55 && s0[511] === 0xaa && s0[446 + 4] !== 0 && u16(s0, 11) !== SECTOR) start = u32(s0, 446 + 8);
   const b = start ? dev.read(start, 1) : s0;
-  if (ascii(b, 3, 8) === 'EXFAT   ') return new ExfatWriter(dev, start, b);
+  if (ascii(b, 3, 8) === 'EXFAT   ') return new ExfatWriter(dev, start, b, read);
   if (b[510] !== 0x55 || b[511] !== 0xaa) throw new CardFsError(`sector ${start} holds no boot sector (no 0x55aa): not a volume written here`);
   return new FatWriter(dev, start, b);
 }
 
+const DIRTY = 'exFAT: the volume is marked dirty (VolumeDirty): not written here';
 // The operations both writers share; each returns what it did, for a tool's line ({op, path, made: the directories
 // it made, ...})
 class Writer {
-  // an operation in a transaction: its changes written at the end, dropped on an error
-  _do(fn) {
+  // an operation in a transaction: its changes written at the end, dropped on an error; reads: it makes none
+  _do(fn, reads = false) {
+    if (this.dirty && !reads) throw new CardFsError(DIRTY);
     try { const r = fn(); this.sec.flush(); return r; } finally { this.sec.drop(); }
   }
   mkdir(path, { stamp = FIXED_STAMP } = {}) {
     return this._do(() => { const made = []; this._dir(partsOf(path), stamp, made); return { op: 'mkdir', path, made }; });
   }
-  put(path, bytes, { stamp = FIXED_STAMP } = {}) {
+  // replace: false refuses a path that is there already (a player's put never writes over a file of the user's)
+  put(path, bytes, { stamp = FIXED_STAMP, replace = true } = {}) {
     return this._do(() => {
       const parts = partsOf(path), made = [], dir = this._dir(parts.slice(0, -1), stamp, made);
+      if (!replace && this._find(dir, parts.at(-1))) throw new CardFsError(`${path} is on the card already`);
       return { op: 'put', path, made, ...this._put(dir, parts.at(-1), bytes, stamp) };
     });
+  }
+  // the names in a directory, [{name, dir}]; none where there is no such directory
+  names(path) {
+    return this._do(() => {
+      let dir = this._root();
+      for (const p of partsOf(path)) {
+        const e = this._find(dir, p);
+        if (!e?.dir) return [];
+        dir = this._open(e);
+      }
+      return this._names(dir);
+    }, true);
   }
   rm(path) {
     return this._do(() => {
       const parts = partsOf(path), dir = this._dir(parts.slice(0, -1), null, null);
       return { op: 'rm', path, ...this._rm(dir, parts.at(-1)) };
     });
+  }
+  // a file's bytes; nothing is changed
+  get(path) {
+    return this._do(() => {
+      const parts = partsOf(path), e = this._find(this._dir(parts.slice(0, -1), null, null), parts.at(-1));
+      if (!e || e.dir) throw new CardFsError(`${path}: ${e ? 'a directory' : 'no such file'}`);
+      return this._data(e);
+    }, true);
+  }
+  // a file's first sector: {size, bytes (at most 512)}, or null where the path names no file; nothing is written
+  head(path) {
+    try {
+      const parts = partsOf(path);
+      let dir = this._root();
+      for (const name of parts.slice(0, -1)) {
+        const d = this._find(dir, name);
+        if (!d?.dir) return null;
+        dir = this._open(d);
+      }
+      const e = this._find(dir, parts.at(-1));
+      if (!e || e.dir) return null;
+      if (e.size && (e.cluster < 2 || e.cluster > this.clusters + 1)) throw new CardFsError(`${path}: its first cluster ${e.cluster} is outside 2..${this.clusters + 1}`);
+      return { size: e.size, bytes: e.size ? this.sec.get(this.sectorOf(e.cluster)).slice(0, Math.min(e.size, SECTOR)) : new Uint8Array(0) };
+    } finally { this.sec.drop(); }
   }
   // the directory at parts, made where missing when made is an array (it gets each new directory's path)
   _dir(parts, stamp, made) {
@@ -251,6 +292,16 @@ class FatWriter extends Writer {
       }
     });
   }
+  _data(e) {
+    const clusters = e.size ? this.chain(e.cluster) : [];
+    if (clusters.length * this.per < e.size) throw new CardFsError(`FAT: ${clusters.length} clusters do not hold ${e.size} bytes`);
+    const out = new Uint8Array(e.size);
+    for (let o = 0; o < e.size; o += SECTOR) {
+      const s = this.sec.get(this.sectorOf(clusters[Math.floor(o / this.per)]) + (o / SECTOR) % this.spc);
+      out.set(s.subarray(0, Math.min(SECTOR, e.size - o)), o);
+    }
+    return out;
+  }
   _root() { return { cluster: this.rootCluster }; }
   _open(e) { return { cluster: e.cluster }; }
   // a directory's 32-byte slots: [lba, offset] of slot i, and their count
@@ -268,6 +319,17 @@ class FatWriter extends Writer {
       if (ascii(s, o, 11) === name11) return { i, slots: sl, cluster: (u16(s, o + 20) << 16 | u16(s, o + 26)) >>> 0, size: u32(s, o + 28), dir: (attr & ATTR_DIR) !== 0 };
     }
     return null;
+  }
+  _names(dir) {
+    const sl = this._slots(dir), out = [];
+    for (let i = 0; i < sl.count; i++) {
+      const [lba, o] = sl.at(i), s = this.sec.get(lba), attr = s[o + 11];
+      if (s[o] === 0) break;
+      if (s[o] === 0xe5 || s[o] === 0x2e || attr === ATTR_LFN || attr & ATTR_LABEL) continue;
+      const ext = ascii(s, o + 8, 3).trimEnd();
+      out.push({ name: ascii(s, o, 8).trimEnd() + (ext ? `.${ext}` : ''), dir: (attr & ATTR_DIR) !== 0 });
+    }
+    return out;
   }
   // a free slot (first byte 0 or 0xe5), the directory grown by a zeroed cluster when it has none
   _slot(dir) {
@@ -302,6 +364,7 @@ class FatWriter extends Writer {
   _put(dir, name, bytes, stamp) {
     const name11 = shortName(name), old = this._find(dir, name);
     if (old?.dir) throw new CardFsError(`${name} is a directory`);
+    if (bytes.length > U32_MAX) throw new CardFsError(`${name}: ${bytes.length} bytes: a file on FAT32 has at most ${U32_MAX}`);
     if (old) this._free(old.cluster ? this.chain(old.cluster) : []);
     const clusters = this._alloc(Math.ceil(bytes.length / this.per));
     this._write(clusters, bytes);
@@ -360,7 +423,7 @@ const rotate16 = (c, v) => ((c & 1 ? 0x8000 : 0) + (c >>> 1) + v) & 0xffff;
 const rotate32 = (c, v) => ((c & 1 ? 2 ** 31 : 0) + (c >>> 1) + v) >>> 0;
 
 class ExfatWriter extends Writer {
-  constructor(dev, start, b) {
+  constructor(dev, start, b, read) {
     super();
     this.dev = dev; this.start = start; this.sec = new Sectors(dev);
     if (b[108] !== 9) throw new CardFsError(`exFAT: 2^${b[108]} bytes per sector, only 512 written here`);
@@ -368,7 +431,8 @@ class ExfatWriter extends Writer {
     this.fatOffset = u32(b, 80); this.fatLength = u32(b, 84); this.heapOffset = u32(b, 88);
     this.clusters = u32(b, 92); this.rootCluster = u32(b, 96); this.spc = 1 << b[109]; this.nfats = b[110];
     this.activeFat = this.nfats === 2 ? u16(b, 106) & 1 : 0;
-    if (u16(b, 106) & 2) throw new CardFsError('exFAT: the volume is marked dirty (VolumeDirty): not written here');
+    this.dirty = (u16(b, 106) & 2) !== 0;
+    if (this.dirty && !read) throw new CardFsError(DIRTY);
     if (this.fatLength * SECTOR < 4 * (this.clusters + 2)) throw new CardFsError(`exFAT: a FAT of ${this.fatLength} sectors for ${this.clusters} clusters`);
     this.per = this.spc * SECTOR;
     this.type = 'exFAT';
@@ -413,6 +477,7 @@ class ExfatWriter extends Writer {
     return out;
   }
   _read(clusters, size) {
+    if (clusters.length * this.per < size) throw new CardFsError(`exFAT: ${clusters.length} clusters do not hold ${size} bytes`);
     const out = new Uint8Array(size);
     for (let i = 0; i * SECTOR < size; i++) {
       const s = this.sec.get(this.sectorOf(clusters[Math.floor(i / this.spc)]) + i % this.spc);
@@ -449,9 +514,11 @@ class ExfatWriter extends Writer {
     });
   }
   // a directory: its clusters, whether they are contiguous (NoFatChain), and where its own set is (null: the root)
+  _data(e) { return this._read(this._open(e).clusters, e.size); }
   _root() { return { clusters: this.chain(this.rootCluster), contiguous: false, set: null }; }
   _open(e) {
-    const n = Math.ceil(e.size / this.per);
+    const n = Math.ceil(e.size / this.per);       // (e.size is the entry's 64 bits: no list as long as a damaged one)
+    if (n > this.clusters) throw new CardFsError(`exFAT: ${e.name} has ${e.size} bytes, more than the volume's ${this.clusters} clusters`);
     const clusters = e.contiguous ? Array.from({ length: n }, (_, i) => e.cluster + i) : this.chain(e.cluster).slice(0, n);
     if (clusters.length < n || clusters.some((c) => c < 2 || c > this.clusters + 1)) throw new CardFsError(`exFAT: ${e.name}'s clusters do not hold its ${e.size} bytes`);
     return { clusters, contiguous: e.contiguous, set: e.set };
@@ -474,17 +541,24 @@ class ExfatWriter extends Writer {
     }
     return out;
   }
+  // an entry set's name, or null for a set that is no file's or directory's
+  _nameOf({ n, bytes: b }) {
+    if (b[0] !== FILE || n < 3 || b[32] !== STREAM) return null;
+    const len = b[32 + 3];
+    let text = '';
+    for (let k = 2; k < n && text.length < len; k++) if (b[32 * k] === NAME) for (let j = 0; j < 15 && text.length < len; j++) text += String.fromCharCode(u16(b, 32 * k + 2 + 2 * j));
+    return text;
+  }
+  _names(dir) {
+    return this._sets(dir).flatMap((s) => { const name = this._nameOf(s); return name === null ? [] : [{ name, dir: (u16(s.bytes, 4) & ATTR_DIR) !== 0 }]; });
+  }
   // the file or directory named name: {name, set: {dir, i, n}, attr, dir, cluster, size, contiguous}, or null
   _find(dir, name) {
     this._name(name);
     const want = this.up(name);
     for (const s of this._sets(dir)) {
-      const b = s.bytes;
-      if (b[0] !== FILE || s.n < 3 || b[32] !== STREAM) continue;
-      const len = b[32 + 3];
-      let text = '';
-      for (let k = 2; k < s.n && text.length < len; k++) if (b[32 * k] === NAME) for (let j = 0; j < 15 && text.length < len; j++) text += String.fromCharCode(u16(b, 32 * k + 2 + 2 * j));
-      if (this.up(text) !== want) continue;
+      const b = s.bytes, text = this._nameOf(s);
+      if (text === null || this.up(text) !== want) continue;
       return { name: text, set: { dir, i: s.i, n: s.n }, attr: u16(b, 4), dir: (u16(b, 4) & ATTR_DIR) !== 0, cluster: u32(b, 32 + 20), size: u64(b, 32 + 24), contiguous: (b[33] & NO_FAT_CHAIN) !== 0 };
     }
     return null;
@@ -570,12 +644,29 @@ class ExfatWriter extends Writer {
   }
 }
 
-// Files written to a card before the firmware mounts it ([{path, bytes}], each put as put() does, with the stamp),
-// on the card the firmware formatted (a blank card is refused: openCardFs). The writer's results, in order
-export function cardPut(card, files, { stamp = FIXED_STAMP } = {}) {
-  const fs = openCardFs(cardDevice(card));
-  return files.map((f) => fs.put(f.path, f.bytes, { stamp }));
+// The DCF name a picture put on the card gets (DCF: DCIM's directories of a number from 100 to 999 and five characters,
+// files of four characters and a number from 0001 to 9999): the number after the highest in the directory of the
+// highest number, whatever the characters and the extension beside it, so that no picture is written over and the new
+// one is the last in the camera's order; after 9999 the next directory. names: the body's own, {folder: 'OMSYS', file:
+// 'P101'} (src/lab/storage.mjs STORAGE names): its directory 100 where the card has none
+export function nextDcfPath(fs, names) {
+  const dirs = fs.names('DCIM').filter((e) => e.dir).map((e) => /^([1-9]\d\d)([A-Z0-9_]{5})$/i.exec(e.name)).filter(Boolean).sort((a, b) => a[1] - b[1]);
+  let [, folder, chars] = dirs.at(-1) ?? [null, 100, names.folder], n = 1;
+  for (const e of fs.names(`DCIM/${folder}${chars}`)) { const m = /^[A-Z0-9_]{4}(\d{4})(?:\.|$)/i.exec(e.name); if (m && !e.dir) n = Math.max(n, Number(m[1]) + 1); }
+  if (n > 9999) { folder = Number(folder) + 1; chars = names.folder; n = 1; }
+  if (folder > 999) throw new CardFsError('the card has no DCF number left: its directory 999 holds a picture 9999');
+  return `DCIM/${folder}${chars}/${names.file}${String(n).padStart(4, '0')}.JPG`;
 }
+
+// Files written to a card while the firmware does not have it ([{path, bytes, stamp?}], each put as put() does, with its
+// own stamp or the call's), on the card the firmware formatted (a blank card is refused: openCardFs). A file with no
+// path gets the next DCF name (names: nextDcfPath). The writer's results, in order
+export function cardPut(card, files, { stamp = FIXED_STAMP, replace = true, names = null } = {}) {
+  const fs = openCardFs(cardDevice(card));
+  return files.map((f) => fs.put(f.path ?? nextDcfPath(fs, names), f.bytes, { stamp: f.stamp ?? stamp, replace }));
+}
+// The bytes of a file on a card, as its sectors hold it now (an exFAT volume a session has mounted may be marked dirty)
+export const cardFile = (card, path) => openCardFs(cardDevice(card), { read: true }).get(path);
 // A session's card (env.card: {open(), save(card)}, src/lab/storage.mjs) with files put on it at its first open,
 // before the firmware's insertion mounts it (the next opens, a player's power cycle, give the card as the last
 // session left it); results(list) is called with cardPut's results
@@ -583,6 +674,9 @@ export function withCardFiles(provider, files, { stamp = FIXED_STAMP, results = 
   let done = false;
   return {
     ...provider,
+    get file() { return provider.file; },           // (it can move: host/card.mjs cardPlace)
+    get torn() { return provider.torn; },           // (these two change: src/lab/cardkeep.mjs)
+    get saved() { return provider.saved; },
     open() {
       const card = provider.open();
       if (!done && files.length) {

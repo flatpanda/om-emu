@@ -2,6 +2,8 @@
 // controls, keyboard/pointer/touch input, status/frame/audio loops, S-SCENE, Card/HDMI/tilt panel,
 // tabs, and ?selftest=1. Browser-only (no Node built-ins).
 import { frameSource, pictureSource } from '../src/lab/sources.mjs';
+import { cardPicture, drawFile } from './addphotos.mjs';
+import { ZipWriter } from './zip.mjs';
 
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -18,21 +20,30 @@ export function pcm16(b64) {
 // the line under the status bar and the Card panel's note
 export function showSources(s, get = $) {
   const used = s.stand_ins || [];
-  get('s-source').textContent = s.device ? 'What this picture is: ' + frameSource(s.device === 'evf' ? 'evf' : 'tft', used.includes('S-SCENE')) : '';
+  get('s-source').textContent = s.device ? 'What this picture is: ' + frameSource(s.device === 'evf' ? 'evf' : 'tft', used.includes('S-SCENE'), used.includes('S-SATMAP')) : '';
   get('card-source').textContent = pictureSource(used);
 }
 
+// Whether the power lever is off, from the status: no session runs, or one goes on with it off (power_lever: the USB cable
+// in; src/lab/player.mjs power). A press of the page's lever flips it: powerPress is the control input's value
+export const leverOff = (s) => s.phase === 'off' || s.power_lever === 'off';
+export const powerPress = (s) => (leverOff(s) || s.phase === 'error' ? 1 : 0);
+
 // The Card panel's USB and second-slot rows from GET /api/ports (src/lab/player.mjs ports; null: not read yet, {error}:
 // not readable): each row's text, and which of its controls can be used; live: the session takes inputs. A body
-// without the port or the slot gives the lab's reason. card2.size: Put in makes a new card, of the size chosen
-export function portRows(d, live) {
+// without the port or the slot gives the lab's reason. card2.size: Put in makes a new card, of the size chosen. usbHow:
+// how to start with a host behind the cable (--usb host), said while there is none; with one the row says where the
+// firmware is (src/lab/play.mjs usb_host_doc)
+export function portRows(d, live, usbHow = '') {
   const none = { plug: false, unplug: false, remove: false, insert: false, size: false };
   if (!d || d.error) { const text = d ? `not read: ${d.error}` : ''; return { usb: { ...none, text }, card2: { ...none, text } }; }
   const on = live && d.session, { usb, card2: c } = d;
   const had = !c.refused && c.kind !== null;
   return {
     usb: usb.refused ? { ...none, text: usb.refused } : { ...none, plug: on && usb.cable === 'out', unplug: on && usb.cable === 'in',
-      text: usb.cable === null ? 'no session' : `cable ${usb.cable} (S-USBCABLE: the level at the sub-CPU's pin; no host answers behind it)` },
+      text: usb.cable === null ? 'no session'
+        : usb.host === 'on' ? [`cable ${usb.cable}`, 'a USB host behind it (S-USBHOST, A-SHIPDPS)', usb.cable === 'out' ? 'Plug in brings up the camera\'s USB screen' : '', usb.choice ? `${usb.choice} chosen` : '', usb.end].filter(Boolean).join(' · ')
+        : `cable ${usb.cable} (S-USBCABLE: the level at the sub-CPU's pin; no host answers behind it${usbHow ? `, so the screen stays: ${usbHow}` : ''})` },
     card2: c.refused ? { ...none, text: c.refused } : { ...none, remove: on && c.present, insert: on && !c.present, size: on && !had,
       text: [had ? (c.present ? 'in the slot' : 'out of the slot') : 'the slot is empty; Put in puts a new blank card in', had ? `a ${+(c.sectors / 2097152).toFixed(2)} GiB ${c.kind} card` : '', had && c.file ? `kept in ${c.file}` : ''].filter(Boolean).join(' · ') },
   };
@@ -99,10 +110,27 @@ export async function cardPanelSteps(step, env) {
     { open: getEl('cardpanel').open, wasOpen, activeTab, prevTab, present: cEnd?.slot?.present ?? null });
 }
 
+// When the page asks for the HDMI output's picture again (createPlayerUI's hdmiPoll), h being its last request: at (when
+// its answer came) and took, both ms, and the frame shown and the lab time of the status when it was sent. Composing it
+// costs the lab's thread some 40 ms of CPU time, so: HDMI_POLL ms after the last answer once a new frame is shown,
+// and later where an answer takes long (twice the time it took, so the pictures never have the lab busy more than a third
+// of the time); every HDMI_SLOW ms while only lab time passes, since the output can change by itself (the highlight
+// warning blinks there and not on the frame shown); never where neither moved (time paused), as nothing ran. The wait
+// from now in ms, or null for never
+export const HDMI_POLL = 300, HDMI_SLOW = 1000;
+export function hdmiDue(h, now, frame, lab_ns) {
+  if (h.at === null) return 0;
+  const moved = frame !== h.frame;
+  if (!moved && lab_ns === h.lab_ns) return null;
+  return Math.max(0, h.at + Math.max(moved ? HDMI_POLL : HDMI_SLOW, 2 * h.took) - now);
+}
+// Whether the page has an HDMI picture to ask for, from the status's hdmi: the cable in and the output open
+export const hdmiShown = (port, live) => !!(live && port && port.cable === 'in' && port.open);
+
 // What a saved session holds (Save session; src/lab/sessionfile.mjs makes the file), the line under the buttons
 export const SAVE_NOTE = 'Save session writes a file for a report: every input to the camera with its time, the start options, the lens and the camera model and firmware version; '
   + 'the camera\'s kept settings as they were when the session began, with anything entered in its menus, and this computer\'s date and time then; '
-  + 'a patch\'s file name and digests, not the patch. It holds no pictures and no other card files, no firmware, and no paths or account names of this computer. Nothing is sent: the file goes to your downloads.';
+  + 'a patch\'s file name and digests, not the patch. It holds no pictures and no other card files (of pictures you added, their names on the card, sizes and digests; of a picture of yours used as the scene, only its size and digests), no firmware, and no paths or account names of this computer. Nothing is sent: the file goes to your downloads.';
 // The name of a saved file: kind-MODEL-YYYYMMDD-HHMMSS.ext, in local time
 export function saveName(kind, model, ext, d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
@@ -114,6 +142,7 @@ export function savedText(doc, name) {
   return `Saved ${name}: ${n} input${n === 1 ? '' : 's'}. To play it back: ${doc.replay.replace('FILE', name)}`
     + (doc.phase === 'error' ? '. The session stopped with an error: the input it stopped at is not in the log, so describe it in the report' : '')
     + (doc.card && !doc.card.blank ? '. The card was not blank when the session began and its files are not in the file' : '')
+    + (doc.pictures ? '. The scene was your own picture, which is not in the file: a replay shows a grey card with a cross in its place unless --scene-photo gives it the picture\'s file' : '')
     + (doc.inputs_dropped ? `. The first ${doc.inputs_dropped} inputs are no longer kept, so it cannot be played back` : '');
 }
 
@@ -171,6 +200,8 @@ export function formatSessionText(d, s = {}, sessionHow = '') {
     : `the settings and the clock kept in ${d.nvram} (S-NVRAM${used.has('S-NVRAM') ? '' : ', not in use yet'}: a camera whose clock was set starts without the date prompt)`;
   const card = (d.card ? `the card kept in ${d.card}` : 'the card kept in memory while this player runs') + (d.card_size != null ? ` (a new card of ${d.card_size} GiB)` : '');
   const extra = [];
+  if (d.usb === 'host') extra.push('a USB host behind the cable');
+  if (d.sleep === 'on') extra.push('the camera sleeps by itself (H-SLEEP)');
   if (d.cpu2 && d.cpu2 !== 'auto') extra.push(`cpu2 ${d.cpu2}`);
   if (d.time && d.time !== 'machine') extra.push(`time ${d.time}`);
   if (d.camapp && String(d.camapp) !== 'auto') extra.push(`camapp ${d.camapp}`);
@@ -296,9 +327,44 @@ export function createFocusOrigin() {
     byKey: () => keyed,
   };
 }
+// A mouse wheel as a dial: turn(event, id) gives the detents of dial id for a wheel event, -1, 0 or 1. The events' ways
+// add up, WHEEL_PX a detent, since a trackpad sends one swipe as dozens of small ones; a wheel's notch, 100 or more in
+// one event, is one detent. The way is the vertical one, or with Shift, where that is 0, the horizontal one: macOS turns
+// Shift + wheel into a sideways scroll (X: NSEvent of a line scroll, 0 and 3 without Shift, 3 and 0 with it). A swipe
+// sideways turns nothing. Another dial starts from 0
+export const WHEEL_PX = 40;
+export function createWheel() {
+  let way = 0, dial = null;
+  return (e, id) => {
+    if (id !== dial) { way = 0; dial = id; }
+    way += e.deltaY || (e.shiftKey ? e.deltaX : 0);
+    if (Math.abs(way) < WHEEL_PX) return 0;
+    const detents = Math.sign(way);
+    way = 0;
+    return detents;
+  };
+}
 // A camera button's accessible name: the control's name, after the word on the button where the name lacks it (voice
 // control asks for what it reads: "Hinge"). A glyph (●, ▲, ½) is no word.
 export const buttonLabel = (name, text) => (/[a-z]{2}/i.test(text) && !name.toLowerCase().includes(text.toLowerCase()) ? `${text}: ${name}` : name);
+
+// A picture of the user's own as the scene (src/lab/scenephoto.mjs): its longest side as the page sends it (the module's
+// PHOTO_MAX), the picture as a scene input names it once the lab has it, and an input as the page's event log shows it
+export const PHOTO_SIDE = 1600;
+export const photoRef = ({ sha256, w, h, file_sha256 }) => ({ sha256, w, h, ...(file_sha256 ? { file_sha256 } : {}) });
+export const withoutPixels = (inp) => (inp?.change?.photo?.rgb === undefined ? inp : { ...inp, change: { ...inp.change, photo: { ...inp.change.photo, rgb: '(the picture)' } } });
+// The size a w x h picture is sent at, and RGBA bytes as the base64 of their RGB
+export function photoSize(w, h) {
+  const k = Math.min(1, PHOTO_SIDE / Math.max(w, h));
+  return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+}
+export function rgbBase64(rgba) {
+  const rgb = new Uint8Array(rgba.length / 4 * 3);
+  for (let i = 0, o = 0; i < rgba.length; i += 4) { rgb[o++] = rgba[i]; rgb[o++] = rgba[i + 1]; rgb[o++] = rgba[i + 2]; }
+  let s = '';
+  for (let i = 0; i < rgb.length; i += 0x6000) s += btoa(String.fromCharCode(...rgb.subarray(i, i + 0x6000)));     // (whole triples: no padding inside)
+  return s;
+}
 
 // The scene inputs that rebuild a session's scene in a new session after a lens change (it restarts the play server,
 // and a new session has no scene). start_mm: the new lens's shortest focal length, where a lens change leaves the zoom.
@@ -307,16 +373,18 @@ export const buttonLabel = (name, text) => (/[a-z]{2}/i.test(text) && !name.toLo
 // widest at that focal length), then each layer's depth and speed. Without a scene, the focal length and the page's
 // default aperture asked there (the new session's scene, live view off, starts there: not the default asked at the
 // scene's own 25 mm, "f/4.5 at 25 mm" on the 12-60 at 12 mm). Without start_mm (no lens asked for, a free thin lens)
-// the focal length is kept, held to the page's own slider ([] without a scene).
+// the focal length is kept, held to the page's own slider ([] without a scene). A picture of the user's own goes by its
+// digest (the new server does not have it: the panel asks for the file again), and fills the frame at the focal length.
 const FREE_FOCAL = [8, 150];                            // (#sc-focal's range in the pages)
 export function sceneCarry(sc, start_mm) {
   if (!sc) return start_mm === undefined ? [] : [{ focal_mm: start_mm, aperture: AP_DEFAULT }];
   const aperture = sc.lens.mount?.set_aperture ?? sc.lens.aperture;
-  const e = sc.exposure;
+  const e = sc.exposure, focal_mm = start_mm ?? Math.min(FREE_FOCAL[1], Math.max(FREE_FOCAL[0], sc.lens.focal_mm));
   return [
-    { preset: sc.preset, ev: sc.ev, focal_mm: start_mm ?? Math.min(FREE_FOCAL[1], Math.max(FREE_FOCAL[0], sc.lens.focal_mm)), aperture, focus_m: sc.lens.focus_m, mode: e.mode, shutter_s: e.shutter_s,
+    { ...(sc.photo ? { photo: photoRef(sc.photo) } : { preset: sc.preset }), ev: sc.ev, focal_mm, aperture, focus_m: sc.lens.focus_m, mode: e.mode, shutter_s: e.shutter_s,
       iso: e.iso, comp_ev: e.comp_ev, af_point: [...sc.af_point], liveview: !!sc.liveview },
     ...sc.layers.map((l, index) => ({ layer: { index, depth_m: l.depth_m, speed: l.speed } })),
+    ...(sc.photo ? [{ photo_mm: focal_mm }] : []),
   ];
 }
 
@@ -429,6 +497,14 @@ export function apBeforeScene(m, focal_mm, value, picked, at, mode = 'manual') {
   return { value: cur, disabled: false, at: where, list: apMenu(widest, cur, !!m.est?.[z]), text: apLabel(m, cur, where) };
 }
 
+// The pixel of the camera's monitor, [w, h] pixels (the model document's panel; E143's without one), under a pointer event
+// on the canvas's box r, whatever size the page draws it at; outside the box, the nearest one at the edge (a drag goes on
+// there). The lab refuses a touch off the panel (src/lab/play.mjs touch)
+export function panelPixel(r, { clientX, clientY }, [w, h] = [900, 600]) {
+  const at = (v, size, n) => Math.max(0, Math.min(n - 1, Math.round(v / size * n)));
+  return { x: at(clientX - r.left, r.width, w), y: at(clientY - r.top, r.height, h) };
+}
+
 export function createPlayerUI(host) {
   let CONTROLS = [], BYID = {}, KEYMAP = {}, STATUS = {}, stopped = false, frameSeq = 0, statusSeq = 0;
   const cv = $('cv'), g = host.canvasOpts ? cv.getContext('2d', host.canvasOpts) : cv.getContext('2d');
@@ -448,13 +524,13 @@ export function createPlayerUI(host) {
     if (stopped) return;
     const body = Object.assign({}, inp, { client: CLIENT, cseq: ++cseq, t_client: performance.now() });
     api('/api/input', body).catch(() => {});
-    logEvent('→ ' + JSON.stringify(inp));
+    logEvent('→ ' + JSON.stringify(withoutPixels(inp)));
   }
   // send, then the input's result (?sync=1): {record, error, ...}, or null when no answer came (the session stopped)
   async function sendWait(inp) {
     if (stopped) return null;
     const body = Object.assign({}, inp, { client: CLIENT, cseq: ++cseq, t_client: performance.now() });
-    logEvent('→ ' + JSON.stringify(inp));
+    logEvent('→ ' + JSON.stringify(withoutPixels(inp)));
     try { return (await (await api('/api/input?sync=1', body)).json()).result; } catch (e) { return null; }
   }
 
@@ -478,8 +554,9 @@ export function createPlayerUI(host) {
     if (c.status === 'not-wired') { note(c.name + ': not wired — ' + c.reason); return; }
     if (c.kind === 'power') {
       if (action !== 'down') return;
-      if (STATUS.phase === 'off' || STATUS.phase === 'error') send({ type: 'control', op: 'power', value: 1 });
-      else { latch.resetLocal(); send({ type: 'control', op: 'power', value: 0 }); }
+      const value = powerPress(STATUS);
+      if (value === 0) latch.resetLocal();
+      send({ type: 'control', op: 'power', value });
       return;
     }
     if (c.kind === 'modedial') return;
@@ -597,13 +674,23 @@ export function createPlayerUI(host) {
     dial.querySelectorAll('.pos').forEach((b) => { const on = +b.dataset.pos === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   }
 
+  // the mouse wheel over el turns the dial which(event) names (createWheel)
+  function wheelDial(el, which) {
+    const turn = createWheel();
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const id = which(e), detents = turn(e, id);
+      if (detents) send({ type: 'dial', id, detents });
+    }, { passive: false });
+  }
+
   // ---- buttons ----------------------------------------------------------------------------------------------------------
   function wireButtons() {
     if (BYID.exp?.label && $('lbl-isoexp')) $('lbl-isoexp').textContent = `${BYID.iso?.label || 'ISO'} / ${BYID.exp.label}`;
     document.querySelectorAll('[data-ctl]').forEach((b) => {
       const c = BYID[b.dataset.ctl];
       if (!c) return;
-      b.hidden = !!c.zoom;                         // (a built-in lens's zoom keys: the zoom control's W and T)
+      b.hidden = !!c.zoom || (!!c.bodyswitch && c.status === 'not-wired');   // (a built-in lens's zoom keys: the zoom control's W and T; a strobe the body lacks)
       if (c.label) b.textContent = c.label;
       b.classList.add(c.status === 'wired' ? 'wired' : c.status === 'decoded' ? 'decoded' : 'none');
       const holdHint = isHoldableControl(c) ? ' — Shift+click or right-click to hold down' : '';
@@ -618,7 +705,7 @@ export function createPlayerUI(host) {
         b.setAttribute('aria-label', `${d.dataset.dial} dial ${+b.dataset.d > 0 ? 'next' : 'previous'}`);
         b.addEventListener('click', () => send({ type: 'dial', id: d.dataset.dial, detents: +b.dataset.d }));
       });
-      d.addEventListener('wheel', (e) => { e.preventDefault(); send({ type: 'dial', id: d.dataset.dial, detents: e.deltaY > 0 ? 1 : -1 }); }, { passive: false });
+      wheelDial(d, () => d.dataset.dial);
     });
     document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => modeStep(+b.dataset.mode)));
   }
@@ -661,12 +748,8 @@ export function createPlayerUI(host) {
   addEventListener('pointercancel', releasePointer, true);
 
   // ---- touch on the monitor --------------------------------------------------------------------------------------------
-  let touching = false, lastMove = 0, wheelAcc = 0;
-  function pos(e) {
-    const r = cv.getBoundingClientRect();
-    return { x: Math.max(0, Math.min(899, Math.round((e.clientX - r.left) / r.width * 900))),
-             y: Math.max(0, Math.min(599, Math.round((e.clientY - r.top) / r.height * 600))) };
-  }
+  let touching = false, lastMove = 0;
+  const pos = (e) => panelPixel(cv.getBoundingClientRect(), e, host.getModel?.()?.panel ?? undefined);
   cv.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.ctrlKey) return;             // a finger or the left button; Ctrl+click is macOS's right click
     dropFocus();
@@ -679,11 +762,7 @@ export function createPlayerUI(host) {
   });
   const tup = (e) => { if (!touching) return; touching = false; send({ type: 'touch', action: 'up', ...pos(e) }); };
   cv.addEventListener('pointerup', tup); cv.addEventListener('pointercancel', tup);
-  $('screen').addEventListener('wheel', (e) => {
-    e.preventDefault(); wheelAcc += e.deltaY;
-    if (Math.abs(wheelAcc) < 40) return;
-    send({ type: 'dial', id: e.shiftKey ? 'sub' : 'main', detents: wheelAcc > 0 ? 1 : -1 }); wheelAcc = 0;
-  }, { passive: false });
+  wheelDial($('screen'), (e) => (e.shiftKey ? 'sub' : 'main'));
 
   // ---- frames and status (long polls) ---------------------------------------------------------------------------------
   async function frames() {
@@ -696,6 +775,7 @@ export function createPlayerUI(host) {
         $('screen').classList.toggle('evf', dev === 'evf');
         await host.drawFrame(r, { cv, g, seq: frameSeq, dev });
         $('poster').style.display = 'none';
+        hdmiPoll();
       } catch (e) { await gone(); }
     }
   }
@@ -808,15 +888,16 @@ export function createPlayerUI(host) {
     if (s.bits) $('monstate').textContent = `monitor bit ${s.bits.monitor}, rotate ${s.bits.rotate}, lever ${s.bits.lever}` +
       (s.tp_mask != null ? ` · touch gestures the GUI enabled: ${(s.tp_gestures || []).join(' ') || 'none'} (0x${s.tp_mask.toString(16)})` +
         ((s.tp_mask & 16) ? '' : ' — set when the shooting screen was built on the EVF; it is rebuilt on the next switch back or MENU twice') : '');
-    $('powerbtn').textContent = s.phase === 'off' ? 'OFF' : 'ON';
-    $('powerbtn').setAttribute('aria-pressed', String(s.phase !== 'off'));
+    $('powerbtn').textContent = leverOff(s) ? 'OFF' : 'ON';
+    $('powerbtn').setAttribute('aria-pressed', String(!leverOff(s)));
     $('pause').textContent = s.idle === 'off' ? 'Resume time' : 'Pause time';
     $('eyecup').textContent = s.device === 'evf' ? 'EVF (shown)' : 'EVF';
     document.querySelectorAll('[data-ctl="eye"]').forEach((b) => b.classList.toggle('on', s.device === 'evf'));
+    document.querySelectorAll('[data-ctl="strobe"]').forEach((b) => { b.classList.toggle('on', s.bits?.strobe === 1); b.setAttribute('aria-pressed', String(s.bits?.strobe === 1)); });
     const ov = $('ovl'), mod = host.getModel ? host.getModel() : null;
     if (s.phase === 'starting' || s.phase === 'off' || s.phase === 'stopped' || s.phase === 'error') { latch.resetLocal(); sentDown.clear(); }
     if (s.phase === 'starting') { ov.textContent = 'starting the lab… (3-5 s)'; $('screen').classList.add('show-ovl'); }
-    else if (s.phase === 'off') { ov.textContent = `power off (H-POWER)\npress O or the power button to start a new session${s.settings_not_saved ? `\n${s.settings_not_saved}` : ''}`; $('screen').classList.add('show-ovl'); }
+    else if (s.phase === 'off') { ov.textContent = `${s.slept ? `the camera switched itself off (H-SLEEP)\nafter ${s.slept.after_s} s without a key, its Sleep setting\npress a key or the power button to wake it` : 'power off (H-POWER)\npress O or the power button to start a new session'}${s.settings_not_saved ? `\n${s.settings_not_saved}` : ''}`; $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'stopped') { $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'error') { ov.textContent = `lab error on ${mod ? mod.label : 'this model'}: its session stopped (see below)\nRestart starts a new session; the model menu above switches to another body`; $('screen').classList.add('show-ovl'); }
     else $('screen').classList.remove('show-ovl');
@@ -826,6 +907,7 @@ export function createPlayerUI(host) {
     else eb.innerHTML = '';
     if (s.dropped && Object.keys(s.dropped).length) $('s-last').title = 'dropped: ' + JSON.stringify(s.dropped);
     showScene(s.scene, s.lens_mount ?? null);
+    soundSync(s);
     showSubject(s);
     showPorts(s);
     showStandIns(s);
@@ -864,7 +946,50 @@ export function createPlayerUI(host) {
     if (out) out.textContent = show ? show(conv(el.value)) : conv(el.value);
   }
   sceneWire('sc-lv', 'liveview', (v) => v === '1', (v) => (v ? 'on' : 'off'));
-  sceneWire('sc-preset', 'preset', (v) => v, () => '');
+  sceneWire('sc-preset', null, (v) => v, () => '');
+  // The user's own picture: PHOTO is the last one the lab reported, by which the menu's entry asks for it again
+  let PHOTO = null;
+  const photoNote = (t) => { $('sc-photonote').textContent = t; };
+  $('sc-preset').addEventListener('change', () => {
+    const v = $('sc-preset').value;
+    delete scenePending.preset; delete scenePending.photo;
+    if (v !== 'photo' || PHOTO) sceneSend(v === 'photo' ? { photo: photoRef(PHOTO) } : { preset: v }, true);
+  });
+  // A file the browser decodes (its Exif orientation applied), on white where it is transparent, scaled to PHOTO_SIDE; the
+  // live view is turned on with it. The file's own digest lets a --replay be given the file (crypto.subtle: https and
+  // localhost)
+  async function scenePicture(file) {
+    photoNote(`${file.name}: reading it…`);
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch (e) { photoNote(`${file.name}: not a picture this browser decodes`); return; }
+    const [w, h] = photoSize(bmp.width, bmp.height), c = document.createElement('canvas'), from = `${bmp.width} x ${bmp.height}`;
+    c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(bmp, 0, 0, w, h);
+    bmp.close();
+    const photo = { w, h, rgb: rgbBase64(x.getImageData(0, 0, w, h).data) };
+    if (globalThis.crypto?.subtle) photo.file_sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const r = await sendWait({ type: 'scene', change: { photo, liveview: true } });
+    photoNote(!r ? `${file.name}: no session took it` : r.error ? `${file.name}: ${r.error}` : `${file.name}: ${from}${from === `${w} x ${h}` ? '' : `, scaled to ${w} x ${h}`}`);
+  }
+  $('sc-photo').onclick = () => $('sc-photofile').click();
+  $('sc-photofile').addEventListener('change', () => { const f = $('sc-photofile').files[0]; $('sc-photofile').value = ''; if (f) scenePicture(f); });
+  // a picture dropped on this panel is the scene's; any other file goes on to the page (index.html: the firmware's)
+  const dragsImage = (e) => [...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file' && i.type.startsWith('image/'));
+  $('scene').addEventListener('dragover', (e) => {
+    if (!dragsImage(e)) return;
+    e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy';
+    document.body.classList.remove('dropping');
+  });
+  $('scene').addEventListener('drop', (e) => {
+    const f = [...(e.dataTransfer?.files ?? [])].find((q) => q.type.startsWith('image/'));
+    if (!f) return;
+    e.preventDefault(); e.stopPropagation();
+    document.body.classList.remove('dropping');
+    scenePicture(f);
+  });
   sceneWire('sc-ev', 'ev', Number, (v) => `EV ${v}`);
   // The focal length has two controls, the scene panel's and the zoom control above the camera: a move of either shows on
   // both at once. While one is dragged, and until the server reports the focal length asked for (or FOCAL_WAIT ms went
@@ -917,10 +1042,46 @@ export function createPlayerUI(host) {
     el.addEventListener('input', () => upd(false)); el.addEventListener('change', () => upd(true));
     out.textContent = el.value;
   }
+  // the sound input (S-SOUNDIN): a tone and its level on each channel; the slider's lowest step is a silent channel. A
+  // level alone, with the tone off, sends nothing
+  const soundDb = (v) => (Number(v) < -60 ? null : Number(v)), soundText = (db) => (db === null ? 'off' : `${db} dB`);
+  const soundSend = () => send({ type: 'sound', source: $('sn-tone').value === '' ? null : { tone: Number($('sn-tone').value), level: [soundDb($('sn-left').value), soundDb($('sn-right').value)] } });
+  $('sn-tone').addEventListener('change', soundSend);
+  for (const id of ['sn-left', 'sn-right']) {
+    const el = $(id), out = el.parentElement.querySelector('output'), show = () => { out.textContent = soundText(soundDb(el.value)); };
+    el.addEventListener('input', show);
+    el.addEventListener('change', () => { show(); if ($('sn-tone').value !== '') soundSend(); });
+    show();
+  }
+  // the controls follow the source the server reports when that changes (another page, a new session: silent), and are off
+  // in a session without the audio hardware. A tone the menu does not have shows as none chosen
+  let soundKey = 'null';
+  function soundSync(s) {
+    for (const id of ['sn-tone', 'sn-left', 'sn-right']) $(id).disabled = !s.audio;
+    const src = s.audio?.sound_in?.source ?? null, key = JSON.stringify(src);
+    if (key === soundKey) return;
+    soundKey = key;
+    $('sn-tone').value = src ? String(src.tone[0]) : '';
+    if (src) [['sn-left', 0], ['sn-right', 1]].forEach(([id, ch]) => { $(id).value = String(src.level[ch] ?? -61); $(id).parentElement.querySelector('output').textContent = soundText(src.level[ch]); });
+  }
+  // The slider a pointer holds, until its change event, which comes with the pointer's up: a status does not move it
+  // (Safari gives a clicked slider no focus)
+  let dragged = null;
+  const letGo = () => setTimeout(() => { dragged = null; });
+  addEventListener('pointerdown', (e) => { dragged = e.target; }, true);
+  addEventListener('pointerup', letGo, true); addEventListener('pointercancel', letGo, true); addEventListener('blur', letGo);
+  // (the names say whether the sliders are these layers'; their values follow the scene as sceneSync's do)
   let sceneLayersKey = '';
   function sceneLayers(layers) {
     const key = layers.map((l) => l.name).join();
-    if (key === sceneLayersKey) return;
+    if (key === sceneLayersKey) {
+      for (const el of $('sc-layers').querySelectorAll('input')) if (el !== document.activeElement && el !== dragged) {
+        const v = layers[el.dataset.li][el.dataset.lf];
+        el.value = String(el.dataset.lf === 'depth_m' ? sliderOf(v) : v);
+        el.parentElement.querySelector('output').textContent = v;
+      }
+      return;
+    }
     sceneLayersKey = key;
     $('sc-layers').innerHTML = layers.map((l, i) => `<label><span>${esc(l.name)} m</span><input type="range" min="0" max="100" step="1" value="${sliderOf(l.depth_m)}" data-li="${i}" data-lf="depth_m"><output>${l.depth_m}</output></label>` +
       `<label><span>${esc(l.name)} m/s</span><input type="range" min="-10" max="10" step="0.1" value="${l.speed}" data-li="${i}" data-lf="speed"><output>${l.speed}</output></label>`).join('');
@@ -946,6 +1107,11 @@ export function createPlayerUI(host) {
     };
     put('sc-lv', sc?.liveview ? '1' : '0', sc?.liveview ? 'on' : 'off');   // a new session (restart) has no scene
     if (!sc) return;
+    if (sc.photo && sc.photo.sha256 !== PHOTO?.sha256) {
+      PHOTO = sc.photo;
+      $('sc-preset').querySelector('option[value="photo"]').disabled = false;
+    }
+    if (sc.photo?.missing) photoNote('this session does not have your picture (a new player started): choose the file again; a grey card with a cross stands in its place');
     put('sc-preset', sc.preset, '');
     put('sc-ev', sc.ev, `EV ${sc.ev}`);
     // the aperture as asked for and where (the camera keeps it; the aperture in use, the camera's display, is below)
@@ -1015,7 +1181,7 @@ export function createPlayerUI(host) {
   }
 
   // ---- subject detection's frames (MDET's table, or S-SUBJECT's), read from the status --------------------------------
-  const SUBJECT_KINDS = { 1: 'motorsports', 2: 'airplanes', 3: 'trains', 4: 'birds', 5: 'animals' };    // src/lab/subject.mjs KINDS
+  const SUBJECT_KINDS = { 1: 'motorsports', 2: 'airplanes', 3: 'trains', 4: 'birds', 5: 'animals', 6: 'humans' };    // src/lab/subject.mjs KINDS
   // a setting id's name where the host has the firmware's names (the browser player: host.settingName, web/setnames.mjs)
   const nm1682 = () => { const n = host.settingName ? host.settingName(1682) : null; return n ? ` (${n})` : ''; };
   function showSubject(s) {
@@ -1023,10 +1189,11 @@ export function createPlayerUI(host) {
     const src = sub && sub.source === 'mdet' ? "MDET's table" : 'S-SUBJECT';
     $('sc-subject').textContent = !sub ? 'subject frames: none in this session'
       : `subject frames (${src}): ${sub.frames}${sub.frames ? ` on the ${sub.device}, setting 1682${nm1682()} = ${sub.kind} (${SUBJECT_KINDS[sub.kind] || '?'})` : ' now'}`;
+    if (s.scene?.photo) $('sc-subject').textContent += ' · your picture has no subjects for the detection';
   }
 
   // ---- the card, the HDMI port and the session's options (GET /api/session, /api/card, /api/card/file, /api/card/image) --
-  const UNPLUG_WHY = 'the cable comes out: the transmitter flags the change (A-HDMI-1) and the firmware reports the disconnect to UI_IN natively; on E143 the HDMI output stays open (nothing in the lab switches back)';
+  const UNPLUG_WHY = 'the cable comes out: the transmitter flags the change (A-HDMI-1) and the firmware reports the disconnect to UI_IN natively and goes back to the monitor (under control camapp 1 the HDMI output stays open)';
   const CARD_THUMBS = 24;             // thumbnails drawn per read of the card, the newest files first
   let PORTS = null, portsLive = false, portBusy = false;
   let SESSION = null, CARD = null, cardImages = null, cardReading = null, cardAgain = false;
@@ -1052,22 +1219,98 @@ export function createPlayerUI(host) {
     let text;
     if (SESSION.hdmi !== 'on') text = `no HDMI port in this session: ${host.hdmiHow}`;
     else if (!port) text = LIVE.has(s.phase) ? `no HDMI port on ${mod && mod.model ? mod.model : 'this body'} in the lab (src/fw/models.mjs hdmi)` : `no session (${s.phase})`;
-    else text = `cable ${port.cable} · DDC reads ${port.ddc_reads} · the driver's EDID state ${port.edid_state}` + (port.open ? ` · the HDMI output open (format ${port.open.format}, ${port.open.vtotal} lines of ${port.open.line_ns} ns; S-OUTDEV)` : '') + (port.cable === 'in' ? ` · Unplug: ${UNPLUG_WHY}` : '');
+    else text = `cable ${port.cable} · DDC reads ${port.ddc_reads} · the driver's EDID state ${port.edid_state}` + (port.open && port.cable === 'in' ? ` · the HDMI output open (format ${port.open.format}, ${port.open.vtotal} lines of ${port.open.line_ns} ns; S-OUTDEV)` : '') + (port.cable === 'in' ? ` · Unplug: ${UNPLUG_WHY}` : '');
+    if (HDMI.why !== null) text += ` · no picture: ${HDMI.why}`;
     const cable = port && LIVE.has(s.phase) ? port.cable : null;
     offer([['hdmi-plug', cable !== null && cable !== 'in'], ['hdmi-unplug', cable === 'in']]);
     plug.title = port ? 'S-HDMISINK: a 1080p60 sink with the lab\'s EDID on the port; the firmware takes the hot-plug interrupt and reads the EDID over the DDC itself' : text;
     un.title = port ? UNPLUG_WHY : text;
     $('hdmi-state').textContent = text;
+    showHdmi(s);
     // the tilt's range: with PER_ROTATE (rotate on) any attitude, else within 45 degrees (A-ACC-2)
     const rot = SESSION.rotate === 'on';
     $('tilt-roll').min = rot ? -180 : -45; $('tilt-roll').max = rot ? 180 : 45;
     $('tilt-pitch').min = rot ? -90 : -45; $('tilt-pitch').max = rot ? 90 : 45;
+    showTilt(s);
     showPortRows(s);
     showCardButtons(s);
     // a new picture on the card (S-RECFILE): read it again while the panel is open
     const n = s.camapp ? s.camapp.card_images : null;
     if ($('cardpanel').open && n != null && n !== cardImages) { cardImages = n; cardRefresh(); }
   }
+  // ---- the HDMI output's picture (GET /api/hdmi-frame), an element of its own under the HDMI row while the cable is in
+  // and the output open. It is asked for one request at a time, only while it or the row is on the screen (seen; Chrome
+  // tells once they are, IntersectionObserver) in a page that is shown, when hdmiDue says: after a frame, a status,
+  // a scroll or a timer. A refusal takes the picture away and gives its reason in the row; the next poll asks again.
+  const HDMI = { on: false, busy: false, run: 0, timer: null, seen: new Set(), sha: null, why: null, last: { at: null } };
+  const hdmiWatch = new IntersectionObserver((es) => { for (const e of es) { if (e.isIntersecting) HDMI.seen.add(e.target); else HDMI.seen.delete(e.target); } hdmiPoll(); });
+  hdmiWatch.observe($('hdmi-state').parentElement); hdmiWatch.observe($('hdmi-view'));
+  document.addEventListener('visibilitychange', () => hdmiPoll());
+  function showHdmi(s) {
+    const on = hdmiShown(s.hdmi, LIVE.has(s.phase));
+    if (on !== HDMI.on) {                         // the plug, the unplug, a session's end: what is in flight is not for it
+      HDMI.on = on; HDMI.run += 1; HDMI.last = { at: null };
+      const why = HDMI.why;
+      HDMI.why = null;
+      hdmiClear();
+      if (why !== null) { showPorts(s); return; }  // (the row without the reason)
+    }
+    hdmiPoll();
+  }
+  // no picture: the element goes, and the focus with it to the panel's own line if the keyboard had it on a button there
+  // (left to the browser it goes to the body, where the next Space is the shutter)
+  function hdmiClear() {
+    const view = $('hdmi-view'), cv = $('hdmi-canvas');
+    HDMI.sha = null;
+    if (view.contains(document.activeElement) && focusOrigin.byKey()) $('cardpanel').querySelector('summary').focus();
+    view.hidden = true;
+    cv.width = cv.height = 1;
+    $('hdmi-caption').textContent = $('hdmi-saved').textContent = '';
+    delete view.dataset.sha; delete view.dataset.labNs;
+  }
+  function hdmiPoll() {
+    clearTimeout(HDMI.timer); HDMI.timer = null;
+    if (!HDMI.on || HDMI.busy || stopped || document.hidden || !HDMI.seen.size) return;
+    const wait = hdmiDue(HDMI.last, performance.now(), frameSeq, STATUS.lab_ns);
+    if (wait === null) return;
+    if (wait > 0) HDMI.timer = setTimeout(hdmiPoll, wait); else hdmiFrame();
+  }
+  async function hdmiFrame() {
+    const run = HDMI.run, t0 = performance.now(), asked = { frame: frameSeq, lab_ns: STATUS.lab_ns };
+    let why = null;
+    HDMI.busy = true;
+    try {
+      const r = await host.cardApi('/api/hdmi-frame' + (HDMI.sha ? `?after=${HDMI.sha}` : ''));
+      if (run === HDMI.run) {
+        if (r.status === 200) {
+          await host.drawCardImage(r, $('hdmi-canvas'));
+          if (run === HDMI.run) HDMI.sha = r.headers.get('X-Frame-Sha');
+        } else if (r.status !== 204) why = (await r.json()).error || `status ${r.status}`;
+      }
+      if (run === HDMI.run && why === null) {
+        const view = $('hdmi-view'), cv = $('hdmi-canvas'), lab = r.headers.get('X-Lab-Ns');
+        view.hidden = false;
+        view.dataset.sha = HDMI.sha; view.dataset.labNs = lab;
+        const used = STATUS.stand_ins || [];
+        $('hdmi-caption').textContent = `${cv.width} x ${cv.height} at ${(lab / 1e9).toFixed(2)} s · ` + frameSource('hdmi', used.includes('S-SCENE'), used.includes('S-SATMAP'));
+      }
+    } catch (e) { why = e.message; }
+    HDMI.busy = false;
+    if (run === HDMI.run) {
+      const now = performance.now(), had = HDMI.why;
+      HDMI.last = { ...asked, at: now, took: now - t0 };
+      HDMI.why = why;
+      if (why !== null) hdmiClear();
+      if (why !== had) { showPorts(STATUS); return; }
+    }
+    if (run !== HDMI.run) hdmiClear();             // (an answer drawn over the element emptied meanwhile)
+    hdmiPoll();
+  }
+  $('hdmi-save').onclick = () => {
+    const name = saveName('hdmi', host.getModel()?.model ?? 'camera', 'png'), cv = $('hdmi-canvas'), size = `${cv.width} x ${cv.height}`;
+    cv.toBlob((b) => { if (b) download(b, name); $('hdmi-saved').textContent = b ? `Saved ${name}: ${size}` : 'the picture was not saved'; }, 'image/png');
+  };
+  $('hdmi-full').onclick = () => { $('hdmi-full').setAttribute('aria-pressed', String($('hdmi-view').classList.toggle('full'))); };
   // One row's buttons, [id, whether it can be pressed now]. Chrome moves the focus off a button that is disabled, to the
   // body, where the next Space is the shutter: with the focus from the keyboard, it goes to the row's other button, or
   // where that is off too (an input under way, no session) the button stays focusable, its presses ignored (onPress)
@@ -1086,7 +1329,8 @@ export function createPlayerUI(host) {
   // the USB and second-slot rows; read when the panel opens, after their inputs, and again when a session starts to run
   // with the panel open (a restart starts with the cable out)
   function showPortRows(s) {
-    const live = LIVE.has(s.phase), rows = portRows(PORTS, live);
+    // (with a USB host the status has the row's USB document, newer than the last read's: a key moves it on)
+    const live = LIVE.has(s.phase), rows = portRows(PORTS && !PORTS.error && s.usb ? { ...PORTS, usb: s.usb } : PORTS, live, host.usbHow);
     if (live && !portsLive && $('cardpanel').open) portsRefresh();
     portsLive = live;
     offer([['usb-plug', rows.usb.plug && !portBusy], ['usb-unplug', rows.usb.unplug && !portBusy]]);
@@ -1111,6 +1355,7 @@ export function createPlayerUI(host) {
   function showCardButtons(s) {
     const slot = CARD && CARD.slot, live = LIVE.has(s.phase);
     offer([['card-remove', !!(slot && slot.session && slot.present && live)], ['card-insert', !!(slot && slot.session && !slot.present && live)]]);
+    offer([['card-add', live && !cardBusy], ['card-zip', live && !cardBusy], ['card-save', live && !cardBusy]]);
   }
   // GET /api/card: the card's document, then the list and the thumbnails; one read at a time (a call meanwhile reads
   // again after it)
@@ -1205,6 +1450,123 @@ export function createPlayerUI(host) {
     if (res && res.error) note('refused: ' + res.error);
     await cardRefresh();
   }
+  // The user's pictures on the running camera's card (web/addphotos.mjs, then POST /api/card/file: the lab takes the card
+  // out, writes them under the next DCF names and puts it in again). A picture that is not one the camera shows is
+  // converted first, and each file's line says what became of it. Parts of ADD_BYTES at most, each one card change
+  const ADD_BYTES = 48 << 20, READ_MAX = 256 << 20;
+  const NO_VIEW = 'In this session PLAY gives a picture\'s number and count, not the picture: this body\'s playback is not in the lab yet.';
+  let cardBusy = false;               // pictures on their way to the card, or the card on its way to a file
+  async function addPictures(files) {
+    if (cardBusy || !files.length) return;
+    const lines = [], show = (now) => { $('card-added').textContent = [...lines, now].filter(Boolean).join('\n'); };
+    if (!LIVE.has(STATUS.phase)) { show('pictures can be added once the camera runs'); return; }
+    cardBusy = true; showCardButtons(STATUS);
+    let part = [], size = 0;
+    const put = async () => {
+      if (!part.length) return;
+      const now = part; part = []; size = 0;
+      show(`putting ${now.length} picture(s) on the card…`);
+      let d;
+      try {
+        const r = await host.api('/api/card/file', { files: now.map(({ base64, date }) => ({ base64, ...(date ? { date } : {}) })) });
+        d = await r.json();
+      } catch (e) { d = { error: e.message }; }
+      now.forEach((p, i) => lines.push(d.files ? `${p.name}: added as ${d.files[i].path}${p.converted ? `, converted to a JPEG of ${p.width} x ${p.height} (${p.converted})` : ''}` : `${p.name}: not added: ${d.error}`));
+      if (d.files && !d.playback && !lines.includes(NO_VIEW)) lines.push(NO_VIEW);
+      if (d.files && !d.inserted) lines.push('The card is out of the slot: Put in shows them to the camera.');
+    };
+    try {
+      for (const file of files) {
+        show(`reading ${file.name}…`);
+        await sleep(20);                                  // the line drawn before the page is busy
+        try {
+          if (file.size > READ_MAX) throw new Error(`${file.name}: ${fmtBytes(file.size)}, more than a picture`);
+          const p = await cardPicture(file.name, new Uint8Array(await file.arrayBuffer()), { modified: file.lastModified, draw: drawFile(file) });
+          if (size + p.bytes.length > ADD_BYTES || part.length === 100) await put();
+          part.push({ ...p, bytes: null, name: file.name, base64: await base64Of(p.bytes) }); size += p.bytes.length;
+        } catch (e) { lines.push(`not added: ${e.message}`); }
+      }
+      await put();
+    } finally { cardBusy = false; showCardButtons(STATUS); }
+    show('');
+    await cardRefresh();
+  }
+  const base64Of = (bytes) => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => reject(r.error);
+    r.readAsDataURL(new Blob([bytes]));
+  });
+  // the card to a file: work(say) returns the line to show at its end
+  async function cardToFile(work) {
+    if (cardBusy) return;
+    const say = (t) => { $('card-added').textContent = t; };
+    cardBusy = true; showCardButtons(STATUS);
+    try { say(await work(say)); } catch (e) { say(`not saved: ${e.message}`); } finally { cardBusy = false; showCardButtons(STATUS); }
+  }
+  const modelCode = () => host.getModel()?.model ?? 'camera';
+  // every file of the card in one zip, each read as Download reads it (a file past what that reads is named, not left out
+  // without a word)
+  onPress('card-zip', () => cardToFile(async (say) => {
+    await cardRefresh();
+    if (!CARD.files) return `not saved: the card is not read: ${CARD.error}`;
+    const files = CARD.files.filter((f) => !f.dir), zip = new ZipWriter(), left = [];
+    if (!files.length) return 'no files on the card';
+    for (const [i, f] of files.entries()) {
+      say(`reading ${f.path} (${i + 1} of ${files.length})…`);
+      const r = await host.cardApi(`/api/card/file?path=${encodeURIComponent(f.path)}`);
+      if (r.status !== 200) { left.push((await r.json()).error); continue; }
+      zip.add(f.path, new Uint8Array(await (await r.blob()).arrayBuffer()), f.mtime);
+    }
+    if (CARD.truncated) left.push(`the card has more files than the ${CARD.files.length} the panel lists`);
+    if (!zip.files) return `not saved: ${left.join('; ')}`;
+    const name = saveName('card', modelCode(), 'zip'), n = zip.files, blob = new Blob(zip.end(), { type: 'application/zip' });
+    download(blob, name);
+    return [`Saved ${name}: ${n} file(s), ${fmtBytes(blob.size)}`, ...left.map((x) => `left out: ${x}`)].join('\n');
+  }));
+  // the whole card as a file the players and bin/card.mjs take (GET /api/card/save), asked for again while the camera
+  // writes to it
+  onPress('card-save', () => cardToFile(async (say) => {
+    let r, c;
+    for (let t0 = Date.now(); ;) {
+      say('saving the card…');
+      r = await host.cardApi('/api/card/save'); c = await r.json();
+      if (r.status === 200) break;
+      if (!c.busy || !LIVE.has(STATUS.phase) || Date.now() - t0 > 30000) return `not saved: ${c.error}`;
+      say(`${c.error}: waiting…`);
+      await sleep(500);
+    }
+    const parts = [];
+    for (let at = 0; at < c.size; at += c.part) {
+      say(`saving the card: ${fmtBytes(at)} of ${fmtBytes(c.size)}…`);
+      r = await host.cardApi(`/api/card/save?id=${c.id}&at=${at}`);
+      if (r.status !== 200) return `not saved: ${(await r.json()).error}`;
+      parts.push(await r.blob());
+    }
+    const name = saveName('card', modelCode(), 'omsd'), blob = new Blob(parts);
+    if (blob.size !== c.size) return `not saved: ${blob.size} of the card's ${c.size} bytes came`;
+    download(blob, name);
+    return `Saved ${name} (${fmtBytes(blob.size)}): the whole card. The browser player starts with it (Card file), and so does bin/play.mjs --card FILE.`;
+  }));
+  onPress('card-add', () => $('card-addfile').click());
+  $('card-addfile').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; addPictures(files); };
+  // files dropped anywhere on the page: never a navigation. A drop a part of the page has taken (preventDefault), and
+  // index.html's before the start (the firmware: host.ownDrop), is theirs
+  const dropped = (e) => !e.defaultPrevented && !host.ownDrop?.() && !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  addEventListener('dragover', (e) => {
+    if (!dropped(e)) return;
+    e.preventDefault();
+    const on = LIVE.has(STATUS.phase) && !cardBusy;
+    e.dataTransfer.dropEffect = on ? 'copy' : 'none';
+    document.body.classList.toggle('dropping', on);
+  });
+  addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+  addEventListener('drop', (e) => {
+    if (!dropped(e)) return;
+    e.preventDefault();
+    document.body.classList.remove('dropping');
+    $('cardpanel').open = true;
+    addPictures([...e.dataTransfer.files]);
+  });
   onPress('hdmi-plug', () => send({ type: 'hdmi', action: 'plug' }));
   onPress('hdmi-unplug', () => send({ type: 'hdmi', action: 'unplug' }));       // the transmitter's side A-HDMI-1
   onPress('usb-plug', () => portInput({ type: 'usb', action: 'plug' }));
@@ -1214,10 +1576,25 @@ export function createPlayerUI(host) {
   onPress('card-remove', () => cardInput('remove'));
   onPress('card-insert', () => cardInput('insert'));
   $('card-read').onclick = () => cardRefresh();
-  for (const id of ['tilt-roll', 'tilt-pitch']) {
-    $(id).addEventListener('input', () => { $(id + '-v').textContent = $(id).value + '°'; });
-    $(id).addEventListener('change', () => send({ type: 'tilt', roll: Number($('tilt-roll').value), pitch: Number($('tilt-pitch').value) }));
+  // The tilt sliders show the camera's tilt, which the status gives while it is not level (a new session starts level),
+  // but not under the pointer, nor before the answer to a tilt sent: a status from before it would pull them back
+  const TILTS = ['tilt-roll', 'tilt-pitch'];
+  let tilt = [0, 0], tiltsSent = 0;
+  function showTilt(s) {
+    if (tiltsSent || TILTS.some((id) => $(id) === dragged)) return;
+    tilt = s.tilt ?? [0, 0];
+    TILTS.forEach((id, i) => { $(id).value = String(tilt[i]); $(id + '-v').textContent = tilt[i] + '°'; });
   }
+  TILTS.forEach((id, i) => {
+    $(id).addEventListener('input', () => { $(id + '-v').textContent = $(id).value + '°'; });
+    $(id).addEventListener('change', async () => {
+      tilt = tilt.with(i, Number($(id).value));
+      tiltsSent += 1;
+      const res = await sendWait({ type: 'tilt', roll: tilt[0], pitch: tilt[1] });
+      tiltsSent -= 1;
+      if (!res || res.error) showTilt(STATUS);             // not taken: back to the camera's
+    });
+  });
   $('cardpanel').addEventListener('toggle', () => { if ($('cardpanel').open) { loadSession(); cardRefresh(); portsRefresh(); } });
 
   function logEvent(t) { const el = $('eventlog'); el.textContent = (t + '\n' + el.textContent).slice(0, 40000); }
@@ -1254,8 +1631,8 @@ export function createPlayerUI(host) {
     $('tab-keys').innerHTML = `<p class="note">Keys go through the firmware's own key decoder UI_IN (task 84) natively, and the firmware's camera application turns the decoded EV into the GUI's input itself. Dials: [ ] (main), , . (sub), mouse wheel; each detent goes through the firmware's counter writer and UI_IN's dial step. To hold a button while turning a dial (e.g. Fn2 + dial on the E-M5 II): hold its keyboard key, or Shift+click / right-click the button (or click "Hold button") to latch it down, turn the Main or Sub dial, then click it again or press Esc to release. A slider or a menu of the page that has the focus keeps the keys that move it (the arrows, Home, End, PageUp, PageDown) and leaves the rest to the camera; a press on the monitor or on a camera button gives those back too, and so does Esc. Tab goes through the page's buttons: on one reached that way Enter and Space press it (after a mouse click they stay OK and the shutter). Multi-selector: Shift + arrows, Shift + Home / PageUp / End / PageDown for the diagonals, Shift + Enter to press (the press and the directions go through UI_IN's joystick decoder; the camera application's own query names the direction). Mode dial: PageUp / PageDown (or the arrows under it) turn it one position, wrapping (whether the body's dial stops at its ends is not known); a click on a position turns it there. Each position's name is the firmware's (UI_IN's dial table and the build's names of its codes: S, M, B, C1..C4, Movie, P, A in entry order on the OM-1). The dial starts at P, the mode the camera starts in; turned, the camera application changes its mode (its settings and the shooting screen's mode: P, A, S, M, B, P with C1..C4, the movie screen).</p>
       <table><tr><th>Key</th><th>Control</th><th>Status</th><th>UI_IN (group.byte.bit, code, EV)</th><th>GUI (sendEvent index, message)</th><th>Note</th></tr>${rows}</table>`;
     const fw = fwKeyControls(controls);
-    $('tab-fw').innerHTML = `<p class="note">Every other entry of UI_IN groups 0-4. Pressing one pushes its bit natively (group 4 through the firmware's own group-4 producer 0x5014d537); the decoded code shows in the status line. The CEC keys have a GUI index by name; the monitor joint 0x2403 and headphone 0x1711 switches go to 208 / 209 by explicit rows; LLPSW 0x121c and HDMI 0x0501 go through the switch table's pick (0x50424f9a, native) to 66 / 67 and 121. The others (grey) are decoded only: no EV name, or no GUI message for it.</p><div class="fw">` +
-      fw.map((c) => `<button class="b ${c.status === 'wired' ? 'wired' : 'decoded'}" data-fw="${c.id}" title="${esc((c.ev || []).join(' / '))}">${c.uiin.group}.${c.uiin.byte}.${c.uiin.bit} ${c.uiin.code}<br><small>${esc((c.ev || []).filter(Boolean)[0] || '')}</small></button>`).join('') + '</div>';
+    $('tab-fw').innerHTML = `<p class="note">Every other entry of UI_IN groups 0-4. Pressing one pushes its bit natively (group 4 through the firmware's own group-4 producer 0x5014d537); the decoded code shows in the status line. The CEC keys have a GUI index by name; the monitor joint 0x2403 and headphone 0x1711 switches go to 208 / 209 by explicit rows; LLPSW 0x121c and HDMI 0x0501 go through the switch table's pick (0x50424f9a, native) to 66 / 67 and 121. The others (grey) are decoded only: no EV name, or no GUI message for it. A key of the battery grip is not wired: the camera here has none.</p><div class="fw">` +
+      fw.map((c) => `<button class="b ${c.status === 'wired' ? 'wired' : c.status === 'decoded' ? 'decoded' : 'none'}" data-fw="${c.id}" title="${esc((c.ev || []).join(' / '))}${c.status === 'not-wired' ? esc(' - not wired: ' + c.reason) : ''}">${c.uiin.group}.${c.uiin.byte}.${c.uiin.bit} ${c.uiin.code}<br><small>${esc((c.ev || []).filter(Boolean)[0] || '')}</small></button>`).join('') + '</div>';
     document.querySelectorAll('[data-fw]').forEach((b) => {
       b.style.height = 'auto'; b.style.padding = '4px 10px'; b.style.borderRadius = '8px';
       holdButton(b, b.dataset.fw);
@@ -1265,9 +1642,9 @@ export function createPlayerUI(host) {
       <tr><td>Setup Menu, all tabs and pages, help, popups, sub-screens</td><td>0x0b02 / 329 …</td><td>MENU, keys, dials</td><td>native; the live view stops behind it (S-THROUGH); closing it skips the settings' flash save (S-SETSAVE)</td></tr>
       <tr><td>Playback, no picture</td><td>0x0505 / 324</td><td>PLAY before any S2</td><td>native "No Picture"</td></tr>
       <tr><td>Super Control Panel and its cells' screens</td><td>0x0403 / 467 …</td><td>OK on the shooting screen, then arrows / dials / OK</td><td>native</td></tr>
-      <tr><td>Focus confirmation, recording screen, rec view</td><td>0x0108</td><td>S1, REC (mode dial at Movie, LLPSW released), S2</td><td>native (S-DISPFRAME runs CPU 3's DISP_FRAME; S-RECVIEW holds the capture's frame)</td></tr>
+      <tr><td>Focus confirmation, recording screen, rec view</td><td>0x0108</td><td>S1, REC (mode dial at Movie), S2</td><td>native (S-DISPFRAME runs CPU 3's DISP_FRAME; S-RECVIEW holds the capture's frame)</td></tr>
       <tr><td>Every screen above on the EVF</td><td>layout byte 2 (0 in menus)</td><td>LV (V), eye sensor (N), or --device evf</td><td>the GUI is told (H-CONNECT 131) and the application re-enters the screen (S-OUTDISP); the EVF's bottom bar and repaint are still wrong (docs/om1-shutter-spec.md section 7 item 56)</td></tr>
-      <tr><td>Playback of the pictures taken</td><td>0x0508 / 0x050b</td><td>S2, then PLAY; left / right, INFO; PLAY or S1 back</td><td>native GUI; S-CARD keeps the images, S-PLAYSEQ finishes the play module's requests, S-PLAYCOMP answers for the play component, S-PLAYVIEW shows the frame S-SCENE renders again from the scene kept with the image</td></tr></table>`;
+      <tr><td>Playback of the pictures taken</td><td>0x0508 / 0x050b</td><td>S2, then PLAY; left / right, INFO; PLAY or S1 back</td><td>native GUI; S-CARD keeps the images, S-PLAYSEQ finishes the play module's requests, S-PLAYCOMP answers for the play component, S-PLAYVIEW shows the image's file from the card, decoded by the lab</td></tr></table>`;
     $('tab-standins').innerHTML = '<table><tr><th>Label</th><th>In use</th><th>What and why</th></tr>' +
       Object.entries(screens.stand_ins).map(([k, v]) => `<tr><td><b>${k}</b></td><td class="inuse" data-si="${k}"></td><td>${esc(v)}</td></tr>`).join('') + '</table>';
     showStandIns(STATUS);
@@ -1347,14 +1724,16 @@ export function createPlayerUI(host) {
     step('PageUp twice quickly: mode dial two positions', nd > 0 && await until(() => STATUS.mode_dial === (m0 + 2) % nd && STATUS.phase === 'running', 20000), { m0, mode: STATUS.mode_dial });
     const md = await modeDialSteps(step, nd);
     // a firmware key pressed on its button and released off it (synthetic pointers cannot be captured): the up still goes
-    const fwb = document.querySelector('[data-fw="fw_2005"]');
-    const pressed = () => (STATUS.pressed || []).includes('fw_2005');
+    // (0x2005 is a key of the battery grip, not wired on E143 and E146: there 0x200d)
+    const fwid = ['fw_2005', 'fw_200d'].find((id) => BYID[id]?.uiin && BYID[id].status !== 'not-wired');
+    const fwb = document.querySelector(`[data-fw="${fwid}"]`);
+    const pressed = () => (STATUS.pressed || []).includes(fwid);
     const rep0 = (STATUS.dropped || {})['key repeat'] || 0;
     for (const pid of [11, 12]) {
       fwb.dispatchEvent(new PointerEvent('pointerdown', { pointerId: pid, bubbles: true, isPrimary: true }));
       const down = await until(() => pressed() && STATUS.phase === 'running', 20000);
       document.body.dispatchEvent(new PointerEvent('pointerup', { pointerId: pid, bubbles: true, isPrimary: true }));
-      step(`firmware key 0x2005 pressed, released off the button (#${pid - 10})`, down && await until(() => !pressed() && STATUS.phase === 'running', 20000) &&
+      step(`firmware key ${fwid} pressed, released off the button (#${pid - 10})`, down && await until(() => !pressed() && STATUS.phase === 'running', 20000) &&
            ((STATUS.dropped || {})['key repeat'] || 0) === rep0, { pressed: STATUS.pressed, dropped: STATUS.dropped });
     }
     key('PageDown', 'keydown', true); await sleep(150); key('PageDown', 'keyup', true);
@@ -1386,14 +1765,17 @@ export function createPlayerUI(host) {
   }
 
   // a lens change: the scene to carry into the next session ({scene}, null without one), and once that session runs
-  // its inputs (sceneCarry) with the zoom at the new lens's shortest focal length (its status's lens_mount)
+  // its inputs (sceneCarry) with the zoom at the new lens's shortest focal length (its status's lens_mount); keep: the
+  // lens is the same, and so is the zoom (a change of the start options)
   const carryScene = () => ({ scene: STATUS.scene ?? null });
   async function restoreScene(carry) {
     if (!await until(() => STATUS.phase === 'running' && frameSeq >= 1, 60000)) return false;
+    if (carry.keep && !carry.scene) return false;                  // (the start options changed, the lens did not)
     const changes = sceneCarry(carry.scene, STATUS.lens_mount?.zoom[0]);
+    if (carry.keep) for (const c of changes) for (const k of ['focal_mm', 'photo_mm']) if (k in c) c[k] = carry.scene.lens.focal_mm;
     for (const change of changes) send({ type: 'scene', change });
     return changes.length > 0;
   }
 
-  return { cv, g, api, note, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS, carryScene, restoreScene };
+  return { cv, g, api, note, download, loadSession, start, stop: () => { stopped = true; }, getStatus: () => STATUS, carryScene, restoreScene };
 }

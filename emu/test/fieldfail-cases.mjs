@@ -17,7 +17,9 @@
 // A case: {id, body, title, sources [url...], camera (what the camera did, with its source), cause (what is known
 // of why, and whether the camera or analysis showed it), detector, needs [capability...], scenario [token...]
 // (host/session.mjs tokens; each build runs them in a fresh session), session (openSession options beyond patch/main),
-// run_needs [capability...] (optional: needs without which the builds are not run, their run saying nothing), bad,
+// run_needs [capability...] (optional: needs without which the builds are not run, their run saying nothing), mark
+// (the detector marked-code's: {pc, with, what}, disassembly addresses both traced from the open on: pc, the
+// firmware's own branch for the failure, and with, the code that decides it, which must run on the fixed build too), bad,
 // fixed}; a build: {kind: 'release', project, tag, commit, files {name: sha256}, patch (the file given as
 // --patch)} | {kind: 'source', project, commit, path (under $OM_THIRDPARTY), sha256_prefix, sha256_suffix, build
 // (the command), main: true (given as --main)} | {kind: 'synthetic', make, ...its parameters}.
@@ -38,6 +40,7 @@ export const CAPABILITIES = {
   'firmware-reset': { kind: 'detector', now: true, what: "a step ended at the firmware's own reset request: it gave the sub-CPU's watchdog a time and waits for it to run out (src/lab/verdicts.mjs resetWatch)" },
   'gui-not-reached': { kind: 'detector', now: true, what: 'an expect:gui token of the scenario failed' },
   audit: { kind: 'detector', now: true, what: "the session's patch audit lists a lab hook on patched bytes or a patched byte the boot does not load (summary.patch_audit hooks / unloaded)" },
+  'marked-code': { kind: 'detector', now: true, what: "the firmware ran the branch the case marks as its failure's (case.mark.pc, traced): for a failure whose cause the firmware decides itself while the lab lacks the part that then hangs" },
   // ---- detectors of an opt-in report (src/lab/secready.mjs --sec-ready, src/lab/strict.mjs --strict)
   'section-ready': { kind: 'detector', what: "patched code entering a section before that section's ready bit (E147 0xa32de58c) is set: the boot-loop class of caduceus-om3's v0.20 test 1, crop round 7 and v0.40.3-beta2 (--sec-ready: an ungated branch into a later load tier, or a patched instruction run while its section's bit is clear)",
     module: '../src/lab/secready.mjs', export: 'SEC_READY_CLASSES', classes: ['ungated-branch', 'unready-run'], session: { secReady: true } },
@@ -54,8 +57,6 @@ export const CAPABILITIES = {
     sample: { format: 1, firmware: { name: 'x', sha256: '0'.repeat(64), size: 1 }, mods: [{ id: 'x', stock_sha256: '0'.repeat(64), edits: [[0, '0x60021020', '01']] }] } },
   // ---- lab features no branch is building
   'staged-load': { kind: 'lab', what: "the camera's staged section loading run in the lab (CPU 2's copies and per-section stage steps in the camera's order, stale RAM before a section's copy), so that patched code reaching a section before its load fails as on the camera. Without it --sec-ready's findings are a list to review, not a verdict: the camera-tested fixed builds have them too (X, 2026-11-23: 19 on v0.40-alpha, 20 on v0.40.3-beta3 against beta2's 22)",
-    probe: null },
-  'lv-magnify': { kind: 'lab', what: "the shooting screen's magnify (and MF assist) view: the camera application is a stand-in (S-CAMAPP), docs/hle-gaps/3.md 3.2's live-view row lists magnify among what the lab lacks, and no wired E147 control reaches it (front1 and AEL/AFL are not wired)",
     probe: null },
 };
 
@@ -103,11 +104,18 @@ export const CASES = [
     sources: [`${CAD3}/issues/97`, `${CAD3}/releases/tag/v0.40.2`, `${CAD3}/releases/tag/v0.40.3-beta3`],
     camera: "a user's OM-3 on v0.40.2 (issue #97, 2026-11-20): with the crop ratios, magnify gives a black screen, a click, focus lost, nothing further; the Image Aspect menu also shows wrong names (cosmetic, no detector)",
     cause: "theirs (owner, #97): the zoom view has no magnify area for Image Aspect 5 (5:4), 6 (XPan) and 7 (21:9) and gets stuck; v0.40.3-beta2 maps 5:4 to 4:3's area and XPan / 21:9 to 16:9's (MF assist uses the same code), and beta3 carries the same fix without beta2's boot loop",
-    detector: 'hang',
-    needs: ['lv-magnify'],
-    // XPan (MODE_ASPECT_RATIO 6) set by the setting op, the shooting screen after a half press; the magnify press the
-    // camera report needs has no token (lv-magnify), so the scenario stops short of it
-    scenario: ['wait:4500', 'SET:MODE_ASPECT_RATIO=6', 'expect:setting:MODE_ASPECT_RATIO=6', 's1', 'wait:1200', 'expect:gui~CA_REQ_DISP'],
+    // The black screen and the hang are not reproduced: the lab runs no live view picture. What it runs is the zoom
+    // code: getZoomArea (0x50bf4457) turns the ratio into a row of its area table for 1, 2, 3, 4, 9 and 10 (the
+    // compares from 0x50bf447e) and at 0x50bf44a0 gives any other no area (0), which adjustCoordinates (0x50bf3561)
+    // reads its limits through unchecked. X, 2026-12-24: v0.40.2 at 6 takes that branch on every call (105 of 105 in one run),
+    // beta3 at 6 never (111 calls), nor stock and v0.40.2 at 4 (111 each)
+    detector: 'marked-code',
+    needs: [],
+    mark: { pc: '0x50bf44a0', with: '0x50bf4457', what: 'getZoomArea has no zoom area for the ratio' },
+    // XPan (MODE_ASPECT_RATIO 6), the AEL/AFL button's function (MODE_CUSTOM_SW_3) set to magnify (3352), both by the
+    // setting op; at the shooting screen AEL/AFL draws the frame, a second press magnifies and right moves the area
+    scenario: ['wait:4500', 'SET:MODE_ASPECT_RATIO=6', 'expect:setting:MODE_ASPECT_RATIO=6', 'SET:MODE_CUSTOM_SW_3=3352', 'expect:setting:MODE_CUSTOM_SW_3=3352',
+      's1', 'wait:800', 'ael', 'wait:800', 'ael', 'wait:800', 'right', 'wait:500', 'expect:gui~CA_REQ_DISP'],
     session: {},
     bad: { kind: 'release', project: 'caduceus-om3', tag: 'v0.40.2', commit: '9fc2dc1411e15cca898654842b710dc00f3a0817', files: { 'patch.json': '7b27b9d7f2a3486210f175fa0449fd7079fe956463031ee538955869a99804b5' }, patch: 'patch.json' },
     fixed: { kind: 'release', project: 'caduceus-om3', tag: 'v0.40.3-beta3', commit: '5a74a6074a96488dbf2ce03e13a370586a93ff6d', files: { 'patch.json': '28fc07609605c9a7e9a77e9d775b824c1e8b902d42cdc20d93183953e5802922' }, patch: 'patch.json' },

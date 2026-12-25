@@ -5,7 +5,7 @@
 //                   image before, never a sensor image; a picture taken in the session by the stand-ins in use (the
 //                   firmware's header and the lab's JPEG under S-JPEGENC, the Exif by the route that ran: TAKE_MAIN's
 //                   fills, H-TAKEFILLS or S-EXIFPRM's inputs; with S-CIC the .ORF's S-RAWFRAME pattern beside the
-//                   .JPG's; S-RECFILE's whole file without S-JPEGENC, nothing where no
+//                   .JPG's; with S-SATMAP that Shadow Adj's tone correction is not applied, in both; S-RECFILE's whole file without S-JPEGENC, nothing where no
 //                   picture was taken); every stand-in a sentence names has a row in the Stand-ins
 //                   tab; both pages take the sentences from the module through web/ui.mjs showSources (run on a made-up
 //                   status for every device, scene and recorder), carry none of their own, and the play server
@@ -39,8 +39,8 @@ export async function sourcesUnits() {
   // the frame's sentences
   for (const [dev, name] of [['tft', 'TFT'], ['evf', 'EVF'], ['hdmi', 'HDMI output\'s']]) {
     const off = frameSource(dev, false), on = frameSource(dev, true);
-    ok(off === `the lab's ${name} frame: the VSC model's composite of the planes the firmware programmed, not a capture of a panel; S-SCENE's live view has not been on in this session: it holds no live-view image`, `${dev} without S-SCENE: ${off}`);
-    ok(on.startsWith(`the lab's ${name} frame: `) && on.includes('S-SCENE\'s live view has been on in this session') && on.endsWith('is S-SCENE\'s, its drawn scene or black (its live view off or stopped, a picture taken without it), not a sensor image and not the camera\'s development') && on !== off, `${dev} with S-SCENE: ${on}`);
+    ok(off === `the lab's ${name} frame: the VSC model's composite of the planes the firmware programmed, not a capture of a panel; S-SCENE's live view has not been on in this session: it holds no live-view image, in playback the picture shown, decoded from its file on the card`, `${dev} without S-SCENE: ${off}`);
+    ok(on.startsWith(`the lab's ${name} frame: `) && on.includes('S-SCENE\'s live view has been on in this session') && on.endsWith('is S-SCENE\'s, its drawn scene (the user\'s own picture where one was put before the lens) or black (its live view off or stopped), not a sensor image and not the camera\'s development; in playback it holds the picture shown, decoded from its file on the card') && on !== off, `${dev} with S-SCENE: ${on}`);
   }
   ok(thrown(() => frameSource('lcd', false)) instanceof RangeError && thrown(() => frameSource(undefined, true)) instanceof RangeError, 'a device that is none of the outputs is refused');
   // a taken picture's, by the stand-ins in use: the three ways its Exif is filled, the whole file, no picture yet
@@ -61,8 +61,17 @@ export async function sourcesUnits() {
     ok(pictureSource(['S-CARD', ...list]) === want, `a picture ${what}: ${pictureSource(['S-CARD', ...list])}`);
   }
   ok(pictureSource(undefined) === '', 'no sentence without a list');
+  // a RAW + JPEG picture where the body makes no .ORF: said after the JPEG's sentence, and only there
+  const noOrf = pictureSource([...INPUTS, 'S-NOORF']);
+  ok(noOrf === `${pictureSource(INPUTS)} ${SOURCES.no_orf}` && /makes no \.ORF on this body/.test(noOrf) && !/\.ORF/.test(pictureSource(INPUTS)) && pictureSource(['S-NOORF']) === '', `a RAW + JPEG picture without its .ORF: ${noOrf.slice(-90)}`);
+  // Shadow Adj ran (S-SATMAP): both sentences say that its tone correction is not applied, after what they say without it
+  // and alone where no picture was taken; without it neither does
+  ok(/THE LAB DOES NOT APPLY ITS TONE CORRECTION \(S-SATMAP\)/.test(SOURCES.shadow) && /preview and the file it saves have their source's tones unchanged, not the camera's$/.test(SOURCES.shadow), `Shadow Adj's sentence: ${SOURCES.shadow}`);
+  for (const list of [NATIVE, FILLS, INPUTS, RAW, ['S-RECFILE'], [...INPUTS, 'S-NOORF']]) ok(pictureSource([...list, 'S-SATMAP']) === `${pictureSource(list)} ${SOURCES.shadow}.` && !pictureSource(list).includes('S-SATMAP'), `a picture with Shadow Adj run: ${pictureSource([...list, 'S-SATMAP'])}`);
+  ok(pictureSource(['S-CARD', 'S-SATMAP']) === `${SOURCES.shadow}.`, 'Shadow Adj on a picture from elsewhere: its sentence alone');
+  for (const dev of ['tft', 'evf', 'hdmi']) for (const scene of [false, true]) ok(frameSource(dev, scene, true) === `${frameSource(dev, scene)}. ${SOURCES.shadow}` && !frameSource(dev, scene).includes('S-SATMAP'), `${dev} with Shadow Adj run: ${frameSource(dev, scene, true)}`);
   // every stand-in a sentence names has a row
-  const texts = [...Object.values(SOURCES.frame).flatMap((x) => Object.values(x)), ...Object.values(SOURCES.picture), ...Object.values(SOURCES.raw)];
+  const texts = [SOURCES.shadow, ...Object.values(SOURCES.frame).flatMap((x) => Object.values(x)), ...Object.values(SOURCES.picture), ...Object.values(SOURCES.raw), SOURCES.no_orf];
   const named = new Set(texts.flatMap((x) => x.match(/\b[SH]-[A-Z0-9]+\b/g) ?? [])), rows = standInRows();
   ok(named.size >= 4 && [...named].every((l) => typeof rows[l] === 'string'), `the stand-ins the sentences name have rows: ${[...named].filter((l) => !(l in rows)).join(' ') || [...named].join(' ')}`);
   // the pages: no sentence of their own, showSources from ui.mjs, which picks what the module's functions pick; the
@@ -74,16 +83,28 @@ export async function sourcesUnits() {
       `${page}: the line under the status bar, the Card panel's note, the call from showStatus`);
   }
   let same = true, n = 0;
-  for (const device of ['tft', 'evf', undefined]) for (const scene of [false, true]) for (const list of [NATIVE, FILLS, INPUTS, RAW, ['S-RECFILE'], []]) {
+  for (const device of ['tft', 'evf', undefined]) for (const scene of [false, true]) for (const list of [NATIVE, FILLS, INPUTS, RAW, ['S-RECFILE'], [], [...NATIVE, 'S-SATMAP'], ['S-SATMAP']]) {
     const els = { 's-source': { textContent: null }, 'card-source': { textContent: null } }, stand_ins = [...list, ...(scene ? ['S-SCENE', 'H-REQ'] : [])];
     showSources({ device, stand_ins }, (id) => els[id]);
-    same &&= els['s-source'].textContent === (device ? 'What this picture is: ' + frameSource(device, scene) : '') && els['card-source'].textContent === pictureSource(stand_ins);
+    same &&= els['s-source'].textContent === (device ? 'What this picture is: ' + frameSource(device, scene, list.includes('S-SATMAP')) : '') && els['card-source'].textContent === pictureSource(stand_ins);
     n += 1;
   }
-  ok(same && n === 36, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
+  ok(same && n === 48, `showSources picks what frameSource and pictureSource pick (${n} cases)`);
+  // whoever shows a frame of an output tells Shadow Adj's sentence too (frameSource's third argument)
+  for (const f of ['web/ui.mjs', 'host/session.mjs']) {
+    const calls = fs.readFileSync(path.join(EMU, f), 'utf8').split('\n').filter((l) => l.includes('frameSource('));
+    ok(calls.length >= 2 && calls.every((l) => /frameSource\(.*(?:'S-SATMAP'\)|shadowRan\(\))\)/.test(l)), `${f}: ${calls.length} frames' sentences, each with Shadow Adj's: ${calls.filter((l) => !/S-SATMAP|shadowRan/.test(l)).join(' ').trim()}`);
+  }
   const { ASSETS } = await import('../host/playcli.mjs');
-  const imports = [...fs.readFileSync(path.join(EMU, 'web/ui.mjs'), 'utf8').matchAll(/^import .* from '([^']+)';/gm)].map((m) => new URL(m[1], 'http://play/ui.mjs').pathname);
-  ok(imports.length > 0 && imports.every((p) => ASSETS[p]?.[0] === path.join(EMU, p) && fs.existsSync(ASSETS[p][0])), `the play server serves what ui.mjs imports: ${imports.join(' ')}`);
+  // (every module reached from ui.mjs, at the path the browser asks for: web/ is the server's root)
+  const imports = [], walk = (url, file) => {
+    for (const m of fs.readFileSync(file, 'utf8').matchAll(/^(?:import|export) .*from '([^']+)';/gm)) {
+      const p = new URL(m[1], `http://play${url}`).pathname, at = path.join(EMU, p.startsWith('/src/') ? p : `web${p}`);
+      if (!imports.some(([x]) => x === p)) { imports.push([p, at]); walk(p, at); }
+    }
+  };
+  walk('/ui.mjs', path.join(EMU, 'web/ui.mjs'));
+  ok(imports.length > 0 && imports.every(([p, at]) => ASSETS[p]?.[0] === at && fs.existsSync(at)), `the play server serves what ui.mjs imports: ${imports.map(([p]) => p).join(' ')}`);
   return t;
 }
 
@@ -100,7 +121,7 @@ export async function sourcesSession() {
     const r = s.input({ type: 'scene', change: { liveview: true } });
     const w2 = s.step('wait:500'), b = s.step('shot:after.png');
     ok(!r.error && w2.ok && b.ok && b.source === frameSource('tft', true) && s.summary().stand_ins.includes('S-SCENE'), `${MODEL} a shot after a scene input: ${JSON.stringify({ ok: b.ok, source: b.source, error: b.error ?? r.error })}`);
-    ok(a.source !== b.source && /no live-view image$/.test(a.source) && /not a sensor image/.test(b.source) && w.frame !== w2.frame && !fs.readFileSync(a.file).equals(fs.readFileSync(b.file)),
+    ok(a.source !== b.source && /no live-view image, in playback the picture shown, decoded from its file on the card$/.test(a.source) && /not a sensor image/.test(b.source) && w.frame !== w2.frame && !fs.readFileSync(a.file).equals(fs.readFileSync(b.file)),
       `${MODEL} control: the two shots' sentences and pictures differ (frames ${w.frame} ${w2.frame})`);
     // the live view turned off again: the session still reports S-SCENE and the sentence stays, and the plane is no
     // longer the drawn scene (the sentence's 'or black'): the picture differs from the live view's

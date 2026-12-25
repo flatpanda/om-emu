@@ -91,7 +91,8 @@ export function dispqUnits() {
 // {0, word 1, word 3}); SYNC_SEND's post (S-DISPQ keeps it); the display manager's request (0x503eba07)
 const REPLY_CALL = 0x501C490C, SYNC_POST = 0x5002E411, REQUEST = 0x503EBA07, APP_QUEUE = 6;
 const OXF_MAIN = 57, GUI_168 = 168, GUI_SHOOTING = '0x0108', GUI_NO_PICTURE = '0x0505';
-const CONTROL_STOP = /^UI_IN group 3: OlyQeWr to the DISPLAY queue from 0x[0-9a-f]{8} \(disasm 0x503eba07\) \(depth 1\)/;
+// the settle it stops in is the body expander's: PLAY is a key of group 3, whose task runs by default (H-IOEXPTASK)
+const CONTROL_STOP = /^H-IOEXPTASK group 3: the body expander's line \(IRQ 320\): OlyQeWr to the DISPLAY queue from 0x[0-9a-f]{8} \(disasm 0x503eba07\) \(depth 1\)/;
 
 export async function dispqSession() {
   const bad = [];

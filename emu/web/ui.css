@@ -19,6 +19,7 @@ h1 .refused { color: var(--err); }
 .head h1 { display: inline; line-height: 34px; word-spacing: 8px; }
 /* (inline-block: whole beside the control or whole under it) */
 .head small { display: inline-block; color: var(--dim); font-size: 13px; line-height: 26px; margin-right: 12px; }
+.head h1 small { word-spacing: normal; }
 .head .refused { color: var(--err); }
 .lensbar { display: grid; grid-template-columns: 52px auto 1fr auto 52px; align-items: center; width: 340px; max-width: 100%;
            float: right; margin: 4px 0 0 12px; padding: 5px 14px 6px; border: 2px solid var(--wired); border-radius: 18px;
@@ -96,7 +97,7 @@ h1 .refused { color: var(--err); }
           display: grid; place-items: center; color: var(--dim); font-size: 11px; }
 .screen { position: relative; background: #000; border-radius: 6px; border: 6px solid #0b0b0c; aspect-ratio: 3 / 2; width: 100%;
           overflow: hidden; }
-.screen.evf { aspect-ratio: 4 / 3; max-width: 820px; margin: 0 auto; border-radius: 50px; border-width: 14px; }
+.screen.evf { aspect-ratio: 4 / 3; max-width: 820px; border-radius: 50px; border-width: 14px; }
 .screen canvas { width: 100%; height: 100%; display: block; image-rendering: auto; cursor: crosshair; touch-action: none;
                  position: relative; }
 .screen #poster { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -125,6 +126,7 @@ h1 .refused { color: var(--err); }
 .busy .spin, .spin.on { display: inline-block; }
 @keyframes s { to { transform: rotate(360deg); } }
 .toolbar { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; align-items: center; }
+.toolbar .tb, .toolbar select { max-width: 100%; }
 .tb { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
 .tb:hover { background: var(--btn-hi); }
 .legend { display: flex; gap: 14px; color: var(--dim); font-size: 12px; margin-left: auto; flex-wrap: wrap; }
@@ -162,15 +164,121 @@ body.dropping .wrap { outline: 2px dashed var(--accent); outline-offset: 4px; bo
 .scene .read { font: 12px ui-monospace, monospace; color: var(--text); white-space: pre-wrap; margin-top: 8px; }
 .scene .lensinfo { grid-column: 1 / -1; font: 12px ui-monospace, monospace; color: var(--text); margin: -2px 0 2px 98px; white-space: pre-line; }
 .scene h4 { margin: 10px 0 2px; font-size: 12px; color: var(--dim); font-weight: 600; grid-column: 1 / -1; }
+/* a question of index.html's (the kept card) */
+.ask { max-width: 460px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.ask::backdrop { background: rgb(0 0 0 / .6); }
+.ask p { margin: 0 0 14px; }
+.ask .answers { display: flex; flex-wrap: wrap; gap: 8px; }
 /* the card, the HDMI port and the session's options */
 .ports .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .ports .row .lbl { min-width: 44px; }
 .ports .row .note { margin: 0; }
+/* the HDMI output's picture, whole in itself: as wide as fits, or (full) pixel for pixel in a box that scrolls */
+.hdmiview { max-width: 960px; margin: 8px 0; }
+.hdmiview .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 6px; }
+.hdmiview .bar .note { margin: 0; }
+.hdmiview .out { background: #000; border-radius: 6px; overflow: hidden; }
+.hdmiview canvas { display: block; width: 100%; height: auto; }
+.hdmiview.full { max-width: none; }
+.hdmiview.full .out { overflow: auto; max-height: 90vh; }
+.hdmiview.full canvas { width: auto; }
+.hdmiview .tb[aria-pressed="true"] { border-color: var(--accent); }
 .tb:disabled, .tb[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 .cardfiles td { vertical-align: middle; }
 canvas.thumb { width: 96px; height: auto; background: #000; border-radius: 3px; display: block; }
 .cardview canvas { max-width: 100%; height: auto; background: #000; border-radius: 6px; display: block; margin-top: 6px; }
-@media (max-width: 900px) {
-  .mid { grid-template-columns: 1fr; }
-  .col { flex-direction: row; flex-wrap: wrap; justify-content: center; }
+/* The window's size (test/test_webscreens.mjs: 390 x 844, 844 x 390, 768 x 1024, 1280 x 720, 1440 x 900). The camera's
+   screen, the pad with OK, MENU and the shutter are in the first screenful. --rest: the height of all that is above and
+   below the screen in each layout, which its height leaves free; svh: a phone's window with its browser's bars shown */
+:root { --win: 100vh; --rest: 392px; }
+@supports (height: 100svh) { :root { --win: 100svh; } }
+.screen, .screen.evf { margin: 0 auto; }
+.screen { width: min(100%, max(240px, (var(--win) - var(--rest)) * 1.5)); }
+.screen.evf { width: min(100%, max(240px, (var(--win) - var(--rest)) * 4 / 3)); }
+/* a finger has no keys and no Shift+click */
+.touchnote { display: none; }
+@media (pointer: coarse) {
+  .b kbd, .mousenote { display: none; }
+  .touchnote { display: block; }
+}
+/* wide and low, a laptop: the mode dial's steps beside it, the right column's controls two and three to a row */
+@media (min-width: 1000.02px) and (min-height: 560.02px) and (max-height: 860px) {
+  :root { --rest: 280px; }
+  body { padding: 8px 8px 40px; }
+  .head { display: grid; grid-template-columns: 1fr auto; margin-bottom: 4px; }
+  .head .lensbar { grid-area: 1 / 2 / 3 / 3; }
+  .head #lens { max-width: calc(100vw - 720px); }
+  .cam { padding: 8px 14px 10px; }
+  .top { gap: 8px; padding: 0 6px 8px; }
+  .top > .col:has(.mode) { display: grid; grid-template-columns: auto auto; gap: 6px 10px; }
+  .top .mode { grid-row: 1 / 3; }
+  .top .lbl:has(+ .mode) { grid-area: 1 / 2; align-self: end; }
+  .modestep { grid-area: 2 / 2; align-self: start; }
+  .mid { padding-top: 10px; }
+  .evf { margin-bottom: 6px; }
+  .eyecup { height: 34px; }
+  .mid > .col:has(.pad) { display: grid; grid-template-columns: repeat(6, auto); gap: 8px 4px; place-items: center; }
+  .mid > .col:has(.pad) > * { grid-column: 1 / -1; }
+  .mid > .col > .lbl:has(+ [data-dial]) { grid-area: 2 / 1 / 3 / 4; }
+  .mid > .col > [data-dial] { grid-area: 3 / 1 / 4 / 4; }
+  .mid > .col > .lbl:has(+ .joy) { grid-area: 2 / 4 / 3 / 7; }
+  .mid > .col > .joy { grid-area: 3 / 4 / 4 / 7; }
+  .mid > .col > [data-ctl="lvkey"] { grid-area: 4 / 1 / 5 / 3; }
+  .mid > .col > [data-ctl="info"] { grid-area: 4 / 3 / 5 / 5; }
+  .mid > .col > [data-ctl="lock"] { grid-area: 4 / 5 / 5 / 7; }
+}
+/* narrow (a tablet or a phone upright) or very low (a phone on its side): one grid of the body's parts, the screen
+   first and in view while the others scroll under it */
+@media (max-width: 1000px), (max-height: 560px) {
+  :root { --rest: 436px; }
+  body { padding: 8px 8px 40px; }
+  .cam { display: grid; grid-template-columns: 148px minmax(82px, 1fr) minmax(82px, 1fr); gap: 8px; place-items: center;
+         padding: 8px; border-radius: 14px;
+         grid-template-areas: "scr scr scr" "pad rel rel" "pad main subl" "pad main sub" "keys keys keys"
+           "lvk info lock" "evf evf evf" "mode joyl joyl" "mode joy joy" "mode af af" "iso pow rec"
+           "top top top" "front front front"; }
+  .top, .mid, .mid > div:has(> .screen), .mid > .col:has(.pad) { display: contents; }
+  .top > div:empty { display: none; }
+  .screen, .screen.evf { grid-area: scr; position: sticky; top: 4px; z-index: 2; }
+  .pad { grid-area: pad; }
+  .top > .col:has([data-ctl="s2"]) { grid-area: rel; flex-flow: row wrap; justify-content: center; }
+  .top > .col:has([data-dial]) { grid-area: main; gap: 8px; }
+  .mid > .col > .lbl:has(+ [data-dial]) { grid-area: subl; }
+  .mid > .col > [data-dial] { grid-area: sub; }
+  .mid > .col:has([data-ctl="menu"]) { grid-area: keys; flex-flow: row wrap; justify-content: center; gap: 8px; }
+  .mid > .col > .lbl { margin: 0 !important; }
+  #monstate { order: 1; }
+  .mid > .col > [data-ctl="lvkey"] { grid-area: lvk; }
+  .mid > .col > [data-ctl="info"] { grid-area: info; }
+  .mid > .col > [data-ctl="lock"] { grid-area: lock; }
+  .evf:not(.screen) { grid-area: evf; margin: 0; }
+  .top > .col:has(.mode) { grid-area: mode; }
+  .mid > .col > .lbl:has(+ .joy) { grid-area: joyl; align-self: end; }
+  .joy { grid-area: joy; }
+  .mid > .col > div:has([data-ctl="afon"]) { grid-area: af; }
+  .top > .col:has([data-ctl="iso"]) { grid-area: iso; }
+  .top > .col:has([data-ctl="power"]) { grid-area: pow; }
+  .top > .col:has([data-ctl="rec"]) { grid-area: rec; }
+  .top > .col:has([data-ctl="drive"]) { grid-area: top; }
+  .front { grid-area: front; justify-self: stretch; margin: 0; }
+  /* (the focus, moved back by Shift+Tab, not under the screen) */
+  .cam button { scroll-margin-top: min(75vw, max(180px, var(--win) - var(--rest)) + 12px); }
+}
+/* and on its side: beside it */
+@media (min-width: 600px) and (max-height: 560px),
+       (min-width: 600px) and (max-width: 1000px) and (min-aspect-ratio: 5 / 4) {
+  :root { --rest: 100px; }
+  body { padding-top: 4px; }
+  .head { display: flex; flex-wrap: wrap; gap: 0 10px; margin: 0 0 4px; align-items: center; }
+  .head h1 { display: contents; }
+  .head #lens { order: 0; flex: 1 1 0; min-width: 0; }
+  .head .lensbar { order: 0; margin: 0 0 0 auto; width: 300px; }
+  .head small { line-height: 18px; }
+  .head > div, .head h1 > small { order: 1; flex: 1 0 100%; }
+  .cam { grid-template-columns: minmax(0, 1fr) 148px 98px 98px;
+         grid-template-areas: "scr pad rel rel" "scr pad main subl" "scr pad main sub" "scr keys keys keys"
+           "scr lvk info lock" "scr evf evf evf" "scr mode joyl joyl" "scr mode joy joy" "scr mode af af"
+           "scr iso pow rec" "scr top top top" "scr front front front"; }
+  .screen, .screen.evf { align-self: start; }
+  .cam button { scroll-margin-top: 0; }
 }

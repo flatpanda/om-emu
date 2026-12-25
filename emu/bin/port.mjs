@@ -23,6 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildMap, CODE_BASE, memoToJSON, memoFromJSON } from '../src/fw/xmap.mjs';
 import { cacheFile, toEvict, cacheGroups } from '../src/fw/portcache.mjs';
 import { seedsFor, placer, pairedTwice, carryOverrides, fillUnplaced } from '../src/fw/place.mjs';
@@ -35,7 +36,7 @@ import { boardOf } from '../src/fw/board.mjs';
 import { imageBase, resLoader, readFacts, readPlacedFacts, rulePlaces, placedRulePlaces, alias } from '../src/fw/facts.mjs';
 import { LIT, isPortedFile, inBuild } from '../src/fw/portlits.mjs';
 
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const EMU = path.join(REPO, 'emu');
 const PORTS_FILE = path.join(EMU, 'src', 'fw', 'ports.mjs');
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -231,7 +232,7 @@ function effective(c) {
 // src/fw/ports.mjs as it is, each body's entries replaced as it is ported
 let ports = {}, allSame = {}, allKept = {}, allFacts = {}, allKnobs = {};
 if (fs.existsSync(PORTS_FILE)) {
-  const mod = await import(new URL(`file://${PORTS_FILE}?t=${Date.now()}`).href);
+  const mod = await import(`${pathToFileURL(PORTS_FILE).href}?t=${Date.now()}`);
   ports = { ...mod.PORTS };
   allSame = { ...mod.SAME };
   allKept = { ...mod.KEPT };

@@ -118,11 +118,21 @@ export function decodeBlock(all, b) {
   const scrambled = b.flags !== 0;
   const data = scrambled ? descramble(body) : body.slice();
   const total = (sum32(head) + sum32(data) + sum32(tail)) >>> 0;
-  return { data, scrambled, cksum_tot: total, cksum_ok: total === 0, tail_cks: parseHead(tail, 0).cks };
+  return { data, scrambled, cksum_tot: total, cksum_ok: total === 0, tail_cks: parseHead(tail, 0).cks, tail: tail.slice() };
 }
 export async function readBlock(read, b) {
   if (b.error) throw new ContainerRefused(`block at 0x${hex(b.off, 8)}: ${b.error}`);
   return decodeBlock(await read(b.off, 64 + b.len), b);
+}
+
+// Whether 32 bytes are the tail of the block with this descrambled body: they parse as one of its length, and the sum
+// over the head (the same bytes with a checksum word of 0), the body and the tail is 0. So a tail kept apart from its
+// block is checked against the block itself, with no digest of ours; a tail of another version does not sum to 0.
+export function isTailOf(tail, body) {
+  if (!(tail instanceof Uint8Array) || tail.length !== 32 || !isHead(tail) || parseHead(tail).len !== body.length) return false;
+  const head = tail.slice();
+  head.fill(0, 28);
+  return ((sum32(head) + sum32(body) + sum32(tail.slice())) >>> 0) === 0;
 }
 
 // The file name olyfw.py --dump writes a block's body to.
@@ -141,7 +151,7 @@ export async function labBlocks(read, size, { onBlock = null } = {}) {
     const r = await readBlock(read, b);
     if (!r.cksum_ok) throw new ContainerRefused(`OE block 0x${hex(flags, 4)} at 0x${hex(b.off, 8)}: checksum total 0x${hex(r.cksum_tot, 8)}, not 0 (a damaged or altered .BIN)`);
     if (onBlock) onBlock(flags, performance.now() - t0);
-    return { block: b, data: r.data };
+    return { block: b, data: r.data, tail: r.tail };
   };
   const rom = await get(0x0100), res = await get(0x0101);
   return { blocks, rom, res };

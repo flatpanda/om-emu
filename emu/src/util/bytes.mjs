@@ -19,6 +19,19 @@ export function cat(...parts) {
   for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
 }
+// whether two Uint32Arrays hold the same first n words, and whether two Uint8Arrays of one length hold the same bytes
+// (word by word where both start on a word)
+export function sameWords(a, b, n) {
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+export function sameBytes(a, b) {
+  const n = a.length, words = (a.byteOffset | b.byteOffset) & 3 ? 0 : n >>> 2;
+  if (b.length !== n) return false;
+  if (words && !sameWords(new Uint32Array(a.buffer, a.byteOffset, words), new Uint32Array(b.buffer, b.byteOffset, words), words)) return false;
+  for (let i = 4 * words; i < n; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
 export function bytesHex(b) { let s = ''; for (let i = 0; i < b.length; i++) s += HEX[b[i]]; return s; }
 export function hexBytes(s) {

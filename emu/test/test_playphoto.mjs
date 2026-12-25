@@ -1,10 +1,11 @@
-// The user's own photos in playback (docs/hle-gaps/4.8.md 4.8.43): host/photo.mjs, and the firmware's play module on
+// The user's own photos in playback (docs/hle-gaps/4.8.md 4.8.43): web/photo.mjs, and the firmware's play module on
 // files put on a card it formatted. Every picture is generated here.
 //   photoUnits        without firmware: cameraPhoto's file read by the independent readers (refs/exif.mjs,
 //                     refs/jpeg.mjs): the APP1 right after SOI, the picture's size and the date in it, the thumbnail of
 //                     160 x 120 near the picture's own means, the scan's bytes untouched; a file with an Exif header
 //                     returned as it is; a 4:4:4, a progressive and a cut file, one with other Huffman tables than the
-//                     camera's parse takes, one with no room for the header and a wrong date refused
+//                     camera's parse takes, one with a fill byte before a segment, one with no room for the header and
+//                     a wrong date refused
 //   playPhotoSession  (firmware; E143 by default, OM_EMU_MODEL E146 or E147) under control camapp 3, PLAY and the left
 //                     arrow over six files: a 4:2:0 one through the helper; a 4:2:2 one above 0x80000 bytes through
 //                     the helper, decoded in at least three parts, so that the go on with a part that is not the last
@@ -19,7 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { cameraPhoto } from '../host/photo.mjs';
+import { cameraPhoto } from '../web/photo.mjs';
 import { readExif, jpegSegments } from '../refs/exif.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { encodeJpeg as encodeOneTable, picture, expectedView, rows420 } from './test_imgpipe.mjs';
@@ -30,7 +31,7 @@ const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 // a helper's file cut behind its APP1: the segments of the picture itself
 const app1End = (file) => { const s = jpegSegments(file)[1]; return s.at + 2 + s.length; };
 // the encoder's stream with its two Huffman tables under the ids 1 too: the camera's parse asks for all four
-function encodeJpeg(...a) {
+export function encodeJpeg(...a) {
   const b = encodeOneTable(...a), segs = jpegSegments(b), sos = segs.at(-1).at;
   const more = segs.filter((s) => s.marker === 0xc4).flatMap((s) => { const c = [...b.subarray(s.at, s.at + 2 + s.length)]; c[4] |= 1; return c; }), out = new Uint8Array(b.length + more.length);
   out.set(b.subarray(0, sos)); out.set(more, sos); out.set(b.subarray(sos), sos + more.length);
@@ -70,8 +71,13 @@ export function photoUnits() {
   const refused = (bytes, re, o) => { try { cameraPhoto(bytes, o); return 'no error'; } catch (e) { return e instanceof RangeError && re.test(e.message) ? '' : e.message; } };
   const prog = Uint8Array.from(plain); prog[prog.indexOf(0xc0, 2)] = 0xc2;
   for (const [name, r] of [['a 4:4:4 file', refused(encodeJpeg(w, h, pic, [1, 1], 3), /sampling 1x1,1x1,1x1/)], ['a progressive file', refused(prog, /SOF2/)], ['a cut file', refused(plain.subarray(0, 5000), /the data ends before/)],
-    ['a file with two Huffman tables', refused(encodeOneTable(w, h, pic, [2, 2], 3), /DC 1: none; AC 1: none.*jpegtran/)], ['a header area without room', refused(Uint8Array.from([0xff, 0xd8, 0xff, 0xfe, 0xff, 0xff, ...new Array(65533).fill(0), ...plain.subarray(2)]), /bytes for the Exif header/)],
+    ['a file with two Huffman tables', refused(encodeOneTable(w, h, pic, [2, 2], 3), /DC 1: none; AC 1: none.*jpegtran/)], ['a file with a fill byte before its scan', refused(Uint8Array.from([...plain.subarray(0, jpegSegments(plain).at(-1).at), 0xff, ...plain.subarray(jpegSegments(plain).at(-1).at)]), /fill byte before the segment.*jpegtran/)],
+    ['a file with an Exif header and one', refused((() => { const b = cameraPhoto(plain).bytes; return Uint8Array.from([0xff, 0xd8, 0xff, ...b.subarray(2)]); })(), /fill byte before the segment at 2,/)], ['a header area without room', refused(Uint8Array.from([0xff, 0xd8, 0xff, 0xfe, 0xff, 0xff, ...new Array(65533).fill(0), ...plain.subarray(2)]), /bytes for the Exif header/)],
     ['a file that is no JPEG', refused(new Uint8Array(100), /no SOI/)], ['a date in another form', refused(plain, /the date/, { date: '2026-12-23' })]]) ok(r === '', `${name} is refused: ${r}`);
+  // a file with an Exif header of its own whose scan starts past the header area: the camera would show its thumbnail
+  const own = cameraPhoto(plain).bytes, e = app1End(own), app2 = new Uint8Array(40000).fill(0x20), put2 = (n) => Uint8Array.from([...own.subarray(0, e), ...new Array(n).fill(app2).flatMap((x) => [...x]), ...own.subarray(e)]);
+  app2.set([0xff, 0xe2, 0x9c, 0x3e]);
+  ok(cameraPhoto(put2(1)).had_exif && refused(put2(2), /scan starts at byte \d+, past the header area of 66560/) === '', `a long header of the file's own is refused: ${refused(put2(2), /past the header area/)}`);
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -157,7 +163,7 @@ export async function playPhotoSession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const u = photoUnits(), r = process.argv.includes('--session') ? await playPhotoSession() : null;
-  console.log(`a plain JPEG for playback (host/photo.mjs): ${u.checks - u.bad.length}/${u.checks}${r ? `; the user's photos in play: ${r.checks - r.bad.length}/${r.checks}` : ''}`);
+  console.log(`a plain JPEG for playback (web/photo.mjs): ${u.checks - u.bad.length}/${u.checks}${r ? `; the user's photos in play: ${r.checks - r.bad.length}/${r.checks}` : ''}`);
   [...u.bad, ...(r?.bad ?? [])].forEach((x) => console.log('  ', x));
   process.exit(u.bad.length || r?.bad.length ? 1 : 0);
 }

@@ -4,7 +4,7 @@
 //                  --nvram over OM_EMU_NVRAM, off, a file; refused where it cannot apply); the document's saves and
 //                  its model check; the Player's record (recordNvram: the start, each session's clock, a document
 //                  only where another writer changed it) and its replay in memory (replayNvram); the B store's
-//                  check (src/lab/menu.mjs backupImageValid)
+//                  check (src/lab/menu.mjs backupImageValid); the file, whose failed save is reported and not thrown
 //   nvramSessions  in the lab: on a fresh file the first session starts on the shooting screen where a session without
 //                  it shows the date prompt (at the start's frame); the blank store's saves of E and M reach the file;
 //                  a setting changed in the session and saved as the menu closes (the native menu-close save, posted
@@ -18,9 +18,10 @@
 //                  the bootstrap builds every store; a setting changed (32, on every body's list) is back in the next
 //                  session on the same file, whose bootstrap restores M and E ('MlR.', 'ElR.'): saved as the menu
 //                  closes where the build has E143's menu-close save, at the power lever's off on the others (B too);
-//                  the lever's off with nothing changed saves nothing and closes; at the lever's off while a movie is
-//                  recorded the application saves nothing (X), and the step's record, the session's stderr and the
-//                  player's status say that the change is lost;
+//                  the lever's off with nothing changed saves nothing and closes, and on the bodies that save as
+//                  the menu closes it saves a setting changed since (control: E134 without H-LOGGERINIT); at the
+//                  lever's off while a movie is recorded the application saves nothing (X), and the step's record, the
+//                  session's stderr and the player's status say that the change is lost;
 //                  controls: the file as it was before that save (nothing written since) restores M and E without the
 //                  setting, and a document that names no model is refused
 //   nvramShotSession  in the lab, on the process's model (bin/test.mjs: E143, E146 and E147 in children): a setting
@@ -32,7 +33,9 @@
 //                  repeats it frame for frame from the recorded state without touching the file, and without the
 //                  record it does not (negative control); --nvram off and OM_EMU_NVRAM=off give a blank camera and
 //                  leave the file; OM_EMU_NVRAM=FILE keeps it there; E146 keeps its own file, refuses E143's, and
-//                  E143's stays as it was; so does E144
+//                  E143's stays as it was; so does E144; a second player on a file in use gets a blank camera, or is
+//                  refused when it names the file; a file that cannot be written while the player runs does not stop it;
+//                  bin/session.mjs twice into one --out directory leaves the second run's log alone
 //   node emu/test/test_nvram.mjs [units|lab|power|shot|body|host]    (power: OM_EMU_MODEL=E146, E147 or E118 for those
 //                  bodies; shot: E146 or E147; body: OM_EMU_MODEL=any other body)
 import fs from 'node:fs';
@@ -108,8 +111,42 @@ export async function nvramUnits() {
   ok(JSON.stringify(b) === JSON.stringify([a1, a2, a3]), `the replay's loads and clocks: ${JSON.stringify(b).slice(0, 200)}`);
   ok(throwsLike(() => rp.load(), /records 3 session start/), 'a replay opening a session the log does not record refused');
   ok(throwsLike(() => D.nvramRecord({ start: null, sessions: [{}] }, 'r'), /session 1: no integer clock/), 'a record without a clock refused');
+  await fileUnits(ok);
   return { checks, bad };
 }
+
+// the file (host/nvram.mjs fileNvram): a save it does not take is reported once and never thrown, since the saves run
+// inside the firmware's flash write; the camera goes on with the document, which the next save, or flush(), writes
+async function fileUnits(ok) {
+  const { fileNvram } = await import('../host/nvram.mjs');
+  const tmp = path.join(J, `out/test-nvram-units-${process.pid}`), dir = path.join(tmp, 'd'), file = path.join(dir, 'n.json');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp, { recursive: true });
+  const thrown = (f) => { try { f(); return null; } catch (e) { return e.message; } };
+  const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8')), b = (...x) => Uint8Array.of(...x);
+  try {
+    const notes = [], nv = fileNvram(file, { note: (t) => notes.push(t) });
+    nv.save('M', b(1)); nv.save('E', b(2));
+    ok(nv.load().M[0] === 1 && notes.length === 0 && nv.flush() === null, `a file that takes its saves: ${notes}`);
+    // the place of the file taken by a directory with something in it: no rename puts a file there, for root either
+    const aside = path.join(tmp, 'aside.json'), block = () => { fs.renameSync(file, aside); fs.mkdirSync(path.join(file, 'x'), { recursive: true }); }, unblock = () => { fs.rmSync(file, { recursive: true }); fs.renameSync(aside, file); };
+    block();
+    const e = thrown(() => { nv.save('M', b(3)); nv.saveScpu({ 0: 168 }); nv.saveScpuMemory({ clock_offset: 7, clock_status: 0, words: {} }); });
+    ok(e === null && notes.length === 1 && notes[0].includes(`the settings were not kept in ${file}: `), `a file that takes none: thrown ${e}, notes ${JSON.stringify(notes)}`);
+    ok(nv.load().M[0] === 3 && nv.load().E[0] === 2 && /not kept/.test(nv.flush() ?? ''), 'the camera goes on with its own document');
+    unblock();
+    ok(onDisk().M === D64(1) && nv.flush() === null && onDisk().M === D64(3) && onDisk().E === D64(2) && onDisk().scpu[0] === 168 && onDisk().clock_offset === 7, `the next write has every save since: ${JSON.stringify(onDisk())}`);
+    // a file that no longer parses is left as it is
+    fs.writeFileSync(file, '{"M":');
+    ok(thrown(() => nv.save('M', b(4))) === null && notes.length === 2 && fs.readFileSync(file, 'utf8') === '{"M":', `a file that does not parse is not written over: ${notes.at(-1)}`);
+    fs.rmSync(file);
+    ok(nv.flush() === null && onDisk().M === D64(4) && onDisk().E === D64(2), 'and written once it is gone');
+    // the control: a new start on a file that does not parse is still refused
+    fs.writeFileSync(file, '{"M":');
+    ok(thrown(() => fileNvram(file).load()) !== null, 'control: a start on it throws');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+const D64 = (...x) => Buffer.from(x).toString('base64');
 
 const labBase = async () => {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -248,8 +285,8 @@ export async function nvramBodySession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { fileNvram } = await import('../host/nvram.mjs');
   const base = await labBase();
-  const open = (f) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: path.join(out, 'o'), no_wait_on_error: true }, { ...base, nvram: fileNvram(f) });
+  const open = (f, mutant = null) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: path.join(out, 'o'), no_wait_on_error: true, x_mutant: mutant }, { ...base, nvram: fileNvram(f) });
     pl.open_session();
     pl.session.idle_slice(pl.session.lab.lab_time() + 1500e6);
     return pl;
@@ -282,9 +319,27 @@ export async function nvramBodySession() {
   ok(s.get(BODY_SID) === value, `setting ${BODY_SID} kept: ${s.get(BODY_SID)}, want ${value} (${was} before)`);
   ok(s.lab.state() === gui, `the restored camera reaches the first start's screen: GUI 0x${s.lab.state().toString(16)}, want 0x${gui.toString(16)}`);
   // the lever's off with nothing changed: the application's save writes nothing, and the session closes at its call
-  // (E134's application makes none here, src/lab/play.mjs power_save_arm)
   const clean = pl.power('off')?.power_save;
-  ok(!!clean && clean.saved === false && (clean.called !== null) === (MODEL !== 'E134') && pl.session === null, `the lever's off with nothing changed: ${JSON.stringify(clean)}`);
+  ok(!!clean && clean.saved === false && clean.called !== null && pl.session === null, `the lever's off with nothing changed: ${JSON.stringify(clean)}`);
+  // a setting changed without the menu, on the bodies that save at its close too: the application saves it at the
+  // lever's off. E134's waits for its logger first (H-LOGGERINIT); without the logger's flag (the mutant) it waits for
+  // good, nothing is saved, and the file keeps the value it had
+  if (atClose) {
+    if (MODEL === 'E134') {
+      pl = open(file, 'no-loggerinit');
+      pl.session.set(BODY_SID, was);
+      const stuck = pl.power('off')?.power_save;
+      ok(!!stuck && stuck.called === null && stuck.saved === false && /did not save its settings/.test(stuck.not_saved), `the mutant no-loggerinit saves nothing at the lever's off: ${JSON.stringify(stuck)}`);
+      pl = open(file);
+      ok(pl.session.get(BODY_SID) === value, `after it setting ${BODY_SID} is as the menu's close saved it: ${pl.session.get(BODY_SID)}, want ${value}`);
+    } else pl = open(file);
+    pl.session.set(BODY_SID, was);
+    const off = pl.power('off')?.power_save;
+    ok(!!off && off.called !== null && off.saved === true && pl.session === null, `the lever's off saves a setting changed since the menu's close: ${JSON.stringify(off)}`);
+    pl = open(file);
+    ok(pl.session.get(BODY_SID) === was, `setting ${BODY_SID} changed before the lever's off kept: ${pl.session.get(BODY_SID)}, want ${was}`);
+    pl.close_session();
+  }
   // the lever's off while a movie is recorded: no save, said so (host/session.mjs); the next session has the old value
   const lines = [], { openSession } = await import('../host/session.mjs');
   const rs = await openSession({ settle: 1500, nvram: path.join(out, 'rec.json'), out: path.join(out, 'rec'), say: (l) => lines.push(l) });
@@ -401,7 +456,20 @@ export async function nvramHost() {
     const st = await pl.status();
     ok(JSON.stringify(st.nvram?.loaded) === '["M","E"]' && st.gui === '0x0108', `the second session restores M and E: ${JSON.stringify(st.nvram)} ${st.gui}`);
     ok(await store(pl) === d1, 'the second session starts with the first one\'s settings (STORE digest)');
+    // another player meanwhile: a blank camera that keeps nothing, the file asked for by name refused, by the scripted
+    // session too
+    const before = bytes(file), other = await open('second-other', []);
+    try {
+      ok(/settings not kept: .* is in use by another player \(process \d+, /.test(lineOf(other)) && used(await other.status()) === 'S-SETSAVE', `a second player on the same file: ${lineOf(other)}`);
+      await visit(other);
+    } finally { await other.close(); }
+    ok(bytes(file) === before, 'the second player saves nothing over the first one\'s settings');
+    for (const [tool, args] of [['play.mjs', ['--no-browser', '--card', 'off', '--out', path.join(out, 'refused')]], ['session.mjs', ['--model', 'E143']]]) {
+      const r = spawnSync(process.execPath, [path.join(J, 'bin', tool), ...args, '--nvram', file, ...(tool === 'session.mjs' ? ['wait:1'] : [])], { cwd: REPO, env, encoding: 'utf8', timeout: 120000 });
+      ok(r.status !== 0 && /S-NVRAM .* is in use by another player/.test(r.stderr) && !/play: http/.test(r.stdout), `${tool} --nvram on a held file: rc ${r.status} ${r.stderr.slice(-300)}`);
+    }
   } finally { await pl.close(); }
+  ok(!fs.existsSync(`${file}.lock`), 'a clean stop lets go of the file');
   const afterSecond = bytes(file);
 
   // 3. --replay of the first session: its record, in memory; the file untouched. From session.json, from session.jsonl
@@ -465,6 +533,39 @@ export async function nvramHost() {
     ok(lineOf(pl).includes(f144) && used(await pl.status()) === 'S-NVRAM', `E144's line: ${lineOf(pl)}`);
   } finally { await pl.close(); }
   ok(fs.existsSync(f144) && JSON.parse(fs.readFileSync(f144, 'utf8')).model === 'E144' && bytes(file) === afterSecond, 'E144 writes its own file, E143\'s stays as it was');
+
+  // 6. a settings file that cannot be written while the player runs: said once, the camera runs on, and the end's try
+  // keeps what it set
+  const hard = path.join(out, 'hard/n.json');
+  pl = await open('unwritable', ['--nvram', hard]);
+  try {
+    if (process.getuid?.() !== 0) fs.chmodSync(path.dirname(hard), 0o500);
+    await visit(pl);
+    const st = await pl.status(), said = pl.lines.filter((l) => l.startsWith(`play: the settings were not kept in ${hard}: `));
+    ok(st.phase === 'running' && (process.getuid?.() === 0 || said.length === 1), `a save that fails: ${st.phase}, ${JSON.stringify(said)}`);
+  } finally { fs.chmodSync(path.dirname(hard), 0o700); ok(await pl.close() === 0, 'the session with a failed save exits 0'); }
+  pl = await open('unwritable-next', ['--nvram', hard]);
+  try { ok(await store(pl) === d1, 'the settings of the failed save are kept at the end'); } finally { await pl.close(); }
+
+  // and one that still cannot be written at the end: that they are lost is said too, last (it said "at the end")
+  const kept2 = bytes(hard);
+  pl = await open('unwritable-end', ['--nvram', hard]);
+  try {
+    if (process.getuid?.() !== 0) fs.chmodSync(path.dirname(hard), 0o500);
+    await pl.token_(`SET:${SID}=84`);
+    await pl.key('menu'); await pl.token_('WAIT:1000'); await pl.key('menu'); await pl.token_('WAIT:1500');
+  } finally { await pl.close(); fs.chmodSync(path.dirname(hard), 0o700); }
+  const lost = pl.lines.filter((l) => /^play: the settings were not kept in .*: what they were changed to since the last save is lost$/.test(l));
+  ok(process.getuid?.() === 0 || (lost.length === 1 && bytes(hard) === kept2), `a write that fails at the end too: ${JSON.stringify(pl.lines.slice(-3))}`);
+
+  // 7. an --out directory used again: the second run's log alone, and nothing of what the first one started from
+  const again = path.join(out, 'again'), names = () => fs.readdirSync(again).sort().join();
+  const session = (...args) => spawnSync(process.execPath, [path.join(J, 'bin/session.mjs'), '--model', 'E143', '--out', again, ...args], { cwd: REPO, env, encoding: 'utf8', timeout: 300000 });
+  const logged = () => fs.readFileSync(path.join(again, 'session-1.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).input);
+  const r1 = session('--nvram', file, 'GET:571'), n1 = names(), l1 = logged(), r2 = session('GET:571', 'SET:571=3348'), l2 = logged();
+  ok(r1.status === 0 && n1 === 'session-1.json,session-1.jsonl,session-1.nvram.json' && l1.length > 0, `the first run in ${again}: rc ${r1.status} ${n1}`);
+  ok(r2.status === 0 && names() === 'session-1.json,session-1.jsonl' && JSON.stringify(l2) === JSON.stringify(JSON.parse(fs.readFileSync(path.join(again, 'session-1.json'), 'utf8')).inputs.map((e) => e.input)),
+    `the second: rc ${r2.status} ${names()} ${JSON.stringify(l2)}`);
   return { checks, bad };
 }
 

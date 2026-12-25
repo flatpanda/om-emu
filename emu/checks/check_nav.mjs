@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { REPO, FIXTURES, labEnv, loadImage, loadBlock, runMain, SystemExit, resultHook } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { flushCoverage } from './lib/coverage.mjs';
@@ -1185,7 +1186,7 @@ async function run_mutants() {
   for (const [name, what] of MUTANTS) {
     const envv = { ...process.env, OM_NAV_MUTANT: name };
     delete envv.OM_RNG_TAPE; delete envv.OM_CHECK_RESULTS;
-    const [rc, text] = await CM.run_child([process.execPath, new URL(import.meta.url).pathname, '--quick'], envv, 900);
+    const [rc, text] = await CM.run_child([process.execPath, fileURLToPath(import.meta.url), '--quick'], envv, 900);
     const out = splitlines(text.trim());
     const fails = out.filter((line) => line.startsWith('[FAIL]'));
     const ok = eq(!!(rc === 1 && !hasStack(out) && out.length && out.at(-1).startsWith('FAILED') && fails.length), true);
@@ -1216,4 +1217,4 @@ export async function main(argv) {
 }
 
 if (!isMainThread && workerData?.entry === 'check_nav') workerMain();
-else if (import.meta.url === `file://${process.argv[1]}`) runMain('check_nav.mjs', main);
+else if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_nav.mjs', main);

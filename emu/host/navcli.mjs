@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MODEL } from '../src/fw/model.mjs';
-import { REPO, loadImage, loadBlock, createHash, exitFor, overlayPatches, patchedFirmware, envMachine } from '../checks/lib/env.mjs';
+import { REPO, loadImage, loadBlock, loadRomTail, createHash, exitFor, overlayPatches, patchedFirmware, envMachine } from '../checks/lib/env.mjs';
 import { PatchRefused, patchLine } from '../src/fw/patch.mjs';
 import { patchAudit, auditLine, startUnloaded, unloadedLine, startSecReady } from '../src/lab/patchaudit.mjs';
 import { secReadyLine, secReadyReport } from '../src/lab/secready.mjs';
@@ -43,7 +43,7 @@ const M8_TEXTS = {
   "H-RESEND": "M8 (the SWITCH token): 0x503e52c7(kind 1 TFT / 32 EVF, {1, 1, 1}) natively, the request openDevice 0x50d83338 makes after its open (0x50d8350d..0x50d83535); openDevice's caller is not traced",
   "H-UPDATE": "M8 (the SWITCH token): the GUI's re-display wrapper 0x510bd84b (gpiUpdateDisplay(1)) from the lab task after the switch; which code updates the display after a switch on the camera is not traced",
   "S-DISPSYNC": "(nav, the lab's own creation of the GUI: a body whose GUI asks for the application's display sync at its start: E137, E142, E140, E125, E130, E133, E145, E129, E132 and the E118 family) the GUI's synced display requests (type 3; E120's record form type 5) leave the device's buffers pending until an image sync only the application's stopRecView sends, so nav's frames stayed the start's (X; docs/model-survey.md findings 160, 162). The session observes the request from before the GUI's creation and, at the bring-up's end and each step's end, releases each device with such a request as play's S-DISPSYNC does (src/lab/dispsync.mjs, src/lab/camapp.mjs): both panels' sync words cleared through the application's setter, then the image sync of the fact's kind (src/fw/facts.mjs displaySync). The camera releases it with the image's next update, which nav does not run (I)",
-  "S-MODACK": "(a body whose src/fw/models.mjs modack_queues names module queues: E132) a synchronous send to one of those queues, whose tasks do not run in the lab, returns E_OK with nothing written back, as a play session's S-MODACK answers it (src/lab/menu.mjs _sync_send; E132's menu open asks CATEGORY_MAIN)",
+  "S-MODACK": "(a body whose API target table names module queues E143's has no counterpart of, src/fw/facts.mjs moreModuleQueues: E129, E132, E134 and E145) a synchronous send to one of those queues, whose tasks do not run in the lab, returns E_OK with nothing written back, as a play session's S-MODACK answers it (src/lab/menu.mjs _sync_send; E132's menu open asks CATEGORY_MAIN)",
 };
 export const ACTIONS = [
   { name: 'script', positional: true },
@@ -140,7 +140,7 @@ function run(a) {
   const trace = installChildTrace({ argv: process.argv.slice(2), install: false });
   if (trace) process.on('exit', (code) => trace.finish(code));
   // machine: OM_MACHINE's options, as for the checks (time=lab: the lab clock alone; machine time is the default)
-  const env = { rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), createHash, machine: envMachine(), ...(trace?.fields ?? {}),
+  const env = { rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), romTail: loadRomTail(), createHash, machine: envMachine(), ...(trace?.fields ?? {}),
     ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}), loaded: a.loaded, ...(secReady ? { secReady } : {}),
     writeOutputs: (lab, name, device, comp, dump, dir) => write_outputs(lab, name, device, comp, dump, dir) };
   const nav = new N.NavSession(env, { lang: a.lang, device: a.device, u1: a.u1, start, seed, open_menu: false, out, tag: a.tag,

@@ -147,7 +147,7 @@ switches to it through the start stub (X: id 160, the first dynamic id). Lab reg
 
 | task | entry | started by | ends in |
 |---|---|---|---|
-| DISPLAY_CHANGE, static id 143 (table entry `0x50019048`, priority 54, stack 0x400) | `0x501c6d8c` | the harness, `act_tsk` (K-CHANGE; the camera's activator is not traced) | `trcv_dtq` on the CHANGE queue (OlyQeRd at `0x501c6dae`), forever (X) |
+| DISPLAY_CHANGE, static id 143 (table entry `0x50019048`, priority 54, stack 0x400) | `0x501c6d8c` | the harness, `act_tsk` (K-CHANGE; the camera's activator is not traced) | `trcv_dtq` on the CHANGE queue (OlyQeRd called at `0x501c6da7`), taking each device change's message since 2026-12-24 (K-CHGTASK, hle-gaps/4.1.md 4.1.54, X) |
 | static id 70 (table entry `0x5001884c`, priority 55) | `0x50023a0c` = `retf [],0` | display init `0x500239c9` (OlyTaSt `0x500239fb`), on every call | `ext_tsk` at once |
 | Genifa timer, 161 | `0x510c1d01` | GUI creator `0x5108bc37` (OSAL `0x50b01412` -> acre_Task `0x5002ca1f`) | a forever wait (X) |
 | GUI_TASK, 162 (priority 55, stack 0x4000) | `0x5115ba0c` | the same | GetEvent's flag wait (X) |

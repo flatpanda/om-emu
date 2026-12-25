@@ -1,0 +1,226 @@
+// The display switch in playback, while recording and at the clock prompt (docs/hle-gaps/4.9.md 4.9.10;
+// src/lab/play.mjs live_switch, native_switch, connect and tp_mask_check, src/fw/facts.mjs guiTouch).
+//   eyeplayUnits    guiTouch on small images (both forms of the set, one call wanted, the getter's form); the fact on
+//                   every body; the masks its table gives on the user's firmware are the session's part
+//   eyeplaySession  one body with an EVF (OM_EMU_MODEL), a card with two pictures taken in the session:
+//     playback      PLAY, the eye to the EVF, LEFT, RIGHT, the eye back, INFO, LV, LV, PLAY: the same playback screen on
+//                   the other display and, back on the TFT, the frame it had there. On five bodies (ENDS_PLAYBACK) the
+//                   application itself ends playback at the eye (its monitor position's rule): the shooting screen on
+//                   the EVF, and PLAY again there. Controls: sequence-reader-2 on E143, play-rpc-refused and play-unfinished on
+//                   the other bodies, app-return-unheld on those five
+//     touch off     MODE_TOUCH_PANEL_ONOFF 0: no gestures on the TFT after the eye and LV, those of the screen again at 1.
+//                   Control: touch-off-unread
+//     recording     REC (E143 and E146: at the dial's Movie), the eye twice, LV twice, REC, PLAY: the recording runs on,
+//                   and the GUI's recording screen and its gesture mask are those of REC with no switch. Control: a mask
+//                   that is not the screen's stops the switch
+//   node emu/test/test_eyeplay.mjs [--units|--session]      (OM_EMU_MODEL=E144 ... for another body's session)
+const J = JSON.stringify;
+export const EYEPLAY_BODIES = ['E143', 'E146', 'E147', 'E148', 'E144', 'E139', 'E134', 'E137', 'E125', 'E140', 'E130', 'E122', 'E120', 'E118'];
+const NATIVE = ['E143', 'E146', 'E147'];
+// the bodies whose application ends playback at the eye sensor's event (docs/hle-gaps/4.9.md 4.9.10), four of them only at
+// the monitor's normal position (docs/model-survey.md finding 180)
+const ENDS_PLAYBACK = ['E118', 'E120', 'E122', 'E139', 'E144'];
+// the bodies whose application closes the touch driver at MENU while the touch panel is off (X, the trace of the
+// close): E134's endTouchPanel 0x50cdaf8c reaches 0x5017c0be, which clears the opened flag 0x6231c904 and writes 0 to
+// the mask 0x6231c908 (0x5017c0da, 0x5017c0f0). With the panel on, and on E139 and E144 with it off, MENU does not
+// reach the close. Why E134 alone does is ?
+const MENU_CLOSES_TOUCH = ['E134'];
+
+export async function eyeplayUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const thrown = (f) => { try { f(); return null; } catch (e) { return e.message; } };
+  const { guiTouch } = await import('../src/fw/facts.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const B = 0x50000000, SET = B + 0x100, GET = B + 0x400, WORD = 0x61112220, TABLE = 0x61333440;
+  const le = (v) => [v & 0xff, v >>> 8 & 0xff, v >>> 16 & 0xff, v >>> 24 & 0xff];
+  const call = (at, to) => [0xdd, ...le(to - B - at), 0xff, 0x00, 0x00];
+  const image = (...parts) => { const b = new Uint8Array(0x600).fill(0xcb); for (const [at, bytes] of parts) b.set(bytes, at); return b; };
+  // the set's opening: its test of the setting 425
+  const opening = [0x100, [0x3c, 0x20, 0x08, 0x00, 0x42, 0x08, 0x2c, 0xa9, 0x01, 0xdd, ...le(0x3f7), 0xb0, 0x14, 0x58, 0x08, 0xa0, 0x01, 0xc8, 0x05, 0xdf]];
+  const getter = [0x400, [0xf8, 0x60, 0x0c, 0xfc, 0xdc, ...le(TABLE), 0x54, 0xf3, 0x80, 0xde, 0x00, 0x00]];
+  const early = [0x120, [0xfc, 0xa0, ...le(WORD), 0xb0, 0x00, 0xc9, 0x05, 0xdf, 0xf0, 0x20, ...call(0x12d, GET)]];
+  const skip = [0x120, [0xfc, 0xa0, ...le(WORD), 0xb0, 0x00, 0xc8, 0x25, ...call(0x12a, GET)]];
+  const want = J({ screen: WORD, table: TABLE, setting: 425 });
+  ok(J(guiTouch(image(getter, opening, early), SET, GET)) === want, 'the set that returns with no screen object');
+  ok(J(guiTouch(image(getter, opening, skip), SET, GET)) === want, 'and the one that skips to its end (E118)');
+  ok(/0 calls of/.test(thrown(() => guiTouch(image(getter, opening), SET, GET)) ?? ''), 'a set with no call of the getter is refused');
+  ok(/2 calls of/.test(thrown(() => guiTouch(image(getter, opening, early, [0x140, [...early[1].slice(0, 13), ...call(0x14d, GET)]]), SET, GET)) ?? ''), 'and one with two');
+  ok(/not the getter/.test(thrown(() => guiTouch(image(early), SET, GET)) ?? ''), 'and a getter of another form');
+  ok(/0 tests of a setting/.test(thrown(() => guiTouch(image(getter, early), SET, GET)) ?? ''), 'a set that tests no setting first is refused');
+  for (const m of EYEPLAY_BODIES.filter((x) => FACTS[x])) ok(Number.isInteger(FACTS[m].gui_touch?.screen) && Number.isInteger(FACTS[m].gui_touch?.table) && [425, 426].includes(FACTS[m].gui_touch.setting), `${m}: the fact gui_touch: ${J(FACTS[m].gui_touch)}`);
+  return { checks, bad };
+}
+
+async function open(more = {}) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const card = new SdCard();
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...more },
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
+  pl.open_session();
+  const s = pl.session, lab = s.lab;
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const press = (id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(100); pl.run_input({ type: 'key', id, action: 'up' }); idle(700); };
+  const eye = (value) => { const r = pl.run_input({ type: 'switch', id: 'eye', value }); idle(700); return r.switch; };
+  const lv = () => { const r = pl.run_input({ type: 'key', id: 'lv', action: 'down' }); idle(700); return r.switch; };
+  const look = () => { const f = s.frame('boundary'); return { device: s.device, size: [f[0], f[1]], state: lab.state(), panel: lab.panels.at(-1)?.[1], sha: createHash('sha256').update(Uint32Array.from(f[2])).digest('hex').slice(0, 16) }; };
+  // a screen's frames over 2 s: the detail screen's alternate (E143's two, with no switch)
+  const phases = () => { const all = new Set(); for (let i = 0; i < 20; i++) { idle(100); all.add(look().sha); } return [...all].sort().join(' '); };
+  // past the clock prompt, and two pictures on the card
+  const photos = () => { idle(1000); for (const k of ['s1', 's2', 's2']) press(k); idle(700); };
+  return { pl, s, lab, idle, press, eye, lv, look, phases, photos };
+}
+const close = (o) => { try { o.pl.close_session(); } catch { /* closed */ } };
+const message = (f) => { try { f(); return null; } catch (e) { return `${e.constructor.name}: ${e.message}`.slice(0, 400); } };
+
+async function playback(ok, MODEL, panels) {
+  const o = await open(), at = [], blink = [], ends = ENDS_PLAYBACK.includes(MODEL), rec = [];
+  const err = message(() => {
+    const step = (name, f) => { const r = f(); if (r !== undefined) rec.push(r); at.push([name, o.look()]); };
+    o.photos();
+    step('shooting', () => {});
+    step('play', () => o.press('play'));
+    step('evf', () => o.eye(1));
+    if (ends) step('evf play', () => o.press('play'));
+    step('evf left', () => o.press('left'));
+    step('evf right', () => o.press('right'));
+    step('tft', () => o.eye(0));
+    step('info', () => o.press('info'));
+    if (!ends) {
+      blink.push(o.phases());
+      step('info lv', o.lv);
+      step('info lv lv', o.lv);
+      blink.push(o.phases());
+    }
+    step('out', () => o.press('play'));
+  });
+  const s = Object.fromEntries(at), same = (a, b) => a && b && a.state === b.state && a.panel === b.panel;
+  const dev = (l, d) => l?.device === d && J(l.size) === J(panels[d]);
+  const evf = ends ? s['evf play'] : s.evf, all = err ?? J(at);
+  ok(err === null && dev(s.play, 'tft') && !same(s.play, s.shooting), `${MODEL}: PLAY on the TFT leaves the shooting screen: ${all}`);
+  if (ends) ok(dev(s.evf, 'evf') && s.evf.state === 0x0108 && s.evf.panel === 10 && rec[0]?.app_return === true, `${MODEL}: the application ends playback at the eye, the shooting screen on the EVF: ${all}`);
+  ok(dev(evf, 'evf') && same(evf, s.play) && evf.sha !== s.play.sha, `${MODEL}: the same playback screen on the EVF: ${all}`);
+  ok(dev(s['evf left'], 'evf') && same(s['evf left'], s.play) && s['evf left'].sha !== evf?.sha && s['evf right']?.sha === evf?.sha, `${MODEL}: LEFT shows the other picture there and RIGHT the first again: ${all}`);
+  ok(dev(s.tft, 'tft') && same(s.tft, s.play) && s.tft.sha === s.play?.sha, `${MODEL}: back on the TFT, playback with the frame it had: ${all}`);
+  ok(s.info !== undefined && s.info.sha !== s.tft?.sha && blink[0] === blink[1] && (ends || (dev(s['info lv'], 'evf') && same(s['info lv'], s.info) && dev(s['info lv lv'], 'tft') && same(s['info lv lv'], s.info))),
+    `${MODEL}: INFO's screen, over LV to the EVF and back, its frames the same: ${J(blink)} ${all}`);
+  ok(s.out !== undefined && dev(s.out, 'tft') && same(s.out, s.shooting), `${MODEL}: PLAY ends on the shooting screen: ${all}`);
+  close(o);
+}
+// E146 and E147 do not reach the reader at this switch (X), so the control has nothing to change there
+const PLAY_CONTROLS = (m) => (m === 'E143' ? [['sequence-reader-2', /module 9 read from/]] : NATIVE.includes(m) ? []
+  : ENDS_PLAYBACK.includes(m) ? [['app-return-unheld', /re-entry landed on GUI state 0x0108 panel 10, not the screen the switch left \(0x0608 panel 33\)/]]
+    : [['play-rpc-refused', /RPC/], ['play-unfinished', /re-entry landed on GUI state 0x0106 /]]);
+
+// REC at P is High Res Shot on E143 and E146 (their MODE_CUSTOM_SW_2's default): there the dial goes to Movie first
+const AT_MOVIE = ['E143', 'E146'];
+async function recording(ok, MODEL, panels) {
+  const movie = AT_MOVIE.includes(MODEL);
+  const ready = (o) => {
+    o.idle(1000); o.press('s1');
+    if (!movie) return;
+    o.pl.run_input({ type: 'switch', id: 'mode_dial', value: o.s.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE') });
+    o.idle(2500);
+  };
+  // a recording runs: S-RELSEQ's recording time, or S-MOVFRAMES counting (control camapp 3)
+  const rolling = (o) => { const ca = o.s.camapp; return ca.status().recording_s !== null || (ca.movframes != null && ca.movframes.stopped === null); };
+  // the gesture mask word and the screen's own, read as the switch's check reads them
+  const { TP_MASK_WORD } = await import('../src/lab/play.mjs');
+  const o = await open(), at = [];
+  const here = () => ({ ...o.look(), sha: undefined, mask: o.lab.sim.u32(TP_MASK_WORD) >>> 0, own: o.s.screen_mask(), rolling: rolling(o) });
+  const err = message(() => {
+    const step = (name, f) => { const r = f(); at.push([name, { ...here(), ...(r?.tp_mask_race && { race: r.tp_mask_race.writes.map(([v]) => parseInt(v, 16)) }) }]); };
+    ready(o);
+    step('shooting', () => {});
+    step('rec', () => o.press('rec'));
+    step('evf', () => o.eye(1));
+    step('tft', () => o.eye(0));
+    step('lv', o.lv);
+    step('lv lv', o.lv);
+    step('stop', () => o.press('rec'));
+    step('play', () => o.press('play'));
+  });
+  const s = Object.fromEntries(at), all = err ?? J(at), dev = (l, d) => l?.device === d && J(l.size) === J(panels[d]);
+  const on = (l) => l !== undefined && l.own?.screen === s.rec?.own?.screen && l.state === s.rec.state && l.panel === s.rec.panel && l.rolling;
+  ok(err === null && s.shooting.own.screen === (movie ? 3 : 1) && s.shooting.mask === s.shooting.own.mask && s.rec.mask === s.rec.own.mask, `${MODEL}: with no switch the mask is the screen's, live view and REC: ${all}`);
+  ok(!s.shooting?.rolling && s.rec?.rolling, `${MODEL}: REC starts a recording: ${all}`);
+  ok(dev(s.evf, 'evf') && on(s.evf) && dev(s.lv, 'evf') && on(s.lv), `${MODEL}: the recording runs on, its screen on the EVF, by the eye and by LV: ${all}`);
+  ok(['tft', 'lv lv'].every((k) => dev(s[k], 'tft') && on(s[k]) && (s[k].mask === s.rec.mask || (s[k].mask === 0x1f1 && s[k].race?.includes(s.rec.mask)))),
+    `${MODEL}: and on the TFT again, with the mask REC set, or the touch module's start after it (A-TPMASK-1's race: E118): ${all}`);
+  ok(s.stop !== undefined && J(s.stop) === J(s.shooting), `${MODEL}: REC ends the recording, on the screen before it: ${all}`);
+  ok(s.play !== undefined && s.play.state !== 0x0108, `${MODEL}: and PLAY is taken: ${all}`);
+  close(o);
+  const c = await open();
+  const m = message(() => {
+    ready(c); c.press('rec'); c.eye(1);
+    const check = c.s.tp_mask_check.bind(c.s);
+    c.s.tp_mask_check = (w, p) => { c.lab.sim.write(TP_MASK_WORD, Uint8Array.of(0x40, 0, 0, 0)); return check(w, p); };
+    c.eye(0);
+  });
+  ok(/rebuilt with gesture mask 0x40, not the 0x[0-9a-f]+ of the GUI's screen/.test(m ?? ''), `${MODEL}: another mask stops the switch: ${m}`);
+  close(c);
+}
+
+// The touch panel off (MODE_TOUCH_PANEL_ONOFF 0): the GUI sets no gestures any more, so the mask stays through the menu
+// (0 where MENU closes the touch driver, MENU_CLOSES_TOUCH) and is 0 after a switch to the EVF and back; and on again.
+// Control: touch-off-unread, the check without the setting, stops at the first switch back
+async function touchOff(ok, MODEL) {
+  const { TP_MASK_WORD } = await import('../src/lab/play.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs'), { GUI_TOUCH_E143 } = await import('../src/fw/facts-const.mjs');
+  const id = (FACTS[MODEL]?.gui_touch ?? GUI_TOUCH_E143).setting;
+  for (const mutant of [undefined, 'touch-off-unread']) {
+    const o = await open({ debug_api: true, ...(mutant && { x_mutant: mutant }) }), at = [], mask = () => o.lab.sim.u32(TP_MASK_WORD) >>> 0;
+    const err = message(() => {
+      o.idle(1000); o.press('s1'); at.push(mask());
+      o.pl.run_input({ type: 'token', token: `SET:${id}=0` });
+      o.press('menu'); o.press('menu'); at.push(mask());
+      o.eye(1); o.eye(0); at.push(mask());
+      o.lv(); o.lv(); at.push(mask());
+      o.pl.run_input({ type: 'token', token: `SET:${id}=1` });
+      o.eye(1); o.eye(0); at.push(mask());
+    });
+    if (mutant) ok(/rebuilt with gesture mask 0x0, not the 0x/.test(err ?? ''), `${MODEL}, the mutant ${mutant} stops: ${err}`);
+    else ok(err === null && at[0] !== 0 && J(at.slice(1)) === J([MENU_CLOSES_TOUCH.includes(MODEL) ? 0 : at[0], 0, 0, at[0]]), `${MODEL}: the touch panel off, two switches each way, and on: masks ${J(at)} ${err ?? ''}`);
+    close(o);
+  }
+}
+
+export async function eyeplaySession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  if (!EYEPLAY_BODIES.includes(MODEL)) return { checks: 1, bad: [`${MODEL}: not a body of this test (${EYEPLAY_BODIES.join(', ')})`] };
+  await playback(ok, MODEL, MODEL_INFO.panels);
+  for (const [mutant, stop] of PLAY_CONTROLS(MODEL)) {
+    const o = await open({ x_mutant: mutant });
+    const m = message(() => { o.photos(); o.press('play'); o.eye(1); });
+    ok(stop.test(m ?? ''), `${MODEL}, the mutant ${mutant}: the switch in playback stops: ${m}`);
+    close(o);
+  }
+  await touchOff(ok, MODEL);
+  await recording(ok, MODEL, MODEL_INFO.panels);
+  return { checks, bad };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const argv = process.argv.slice(2), all = !argv.includes('--units') && !argv.includes('--session');
+  let n = 0;
+  if (all || argv.includes('--units')) {
+    const u = await eyeplayUnits();
+    console.log(`the GUI's screen gestures: ${u.checks - u.bad.length}/${u.checks}`);
+    u.bad.forEach((x) => console.log('  ', x));
+    n += u.bad.length;
+  }
+  if (all || argv.includes('--session')) {
+    const s = await eyeplaySession();
+    console.log(`the display switch in playback and while recording: ${s.checks - s.bad.length}/${s.checks}`);
+    s.bad.forEach((x) => console.log('  ', x));
+    n += s.bad.length;
+  }
+  process.exitCode = n ? 1 : 0;
+}

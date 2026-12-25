@@ -163,7 +163,9 @@ export class HLE {
   }
   // finish() that first calls fn (disassembly notation) natively with the registers args ({d0: result} or {a0:
   // argument}) through `calls`, as a task calls a completion callback, then returns 0 in d0 from the hooked function
-  finish_after(regs, fn, args) {
+  // frame: null, or [register mask, frame size] of a function the firmware reaches by CALL, whose entry builds no frame
+  // of its own (frame(fn) reads it from the call sites): it is then called with a CALL of that frame
+  finish_after(regs, fn, args, frame = null) {
     const ra = regs.mdr, here = regs.pc;
     const longCall = this.sim.read(ra - 7, 7), shortCall = longCall.subarray(2);
     let mask, size;
@@ -171,7 +173,8 @@ export class HLE {
     else if (shortCall[0] === 0xCD && ((ra - 5 + le16s(shortCall, 1)) >>> 0) === here) { mask = shortCall[3]; size = shortCall[4]; }
     else throw new FirmwareError(`stub at ${where(here)} not reached by CALL (mdr ${where(ra)})`);
     refuseUnmapped(fn, 'finish_after');
-    this.sim.write(RETURN, cat(bytes(0xfc, 0xff), u32le(runtime(fn) - RETURN), bytes(0x00, 0xDF, mask, size)));
+    const call = frame ? cat(bytes(0xdd), u32le(runtime(fn) - RETURN), bytes(...frame)) : cat(bytes(0xfc, 0xff), u32le(runtime(fn) - RETURN));
+    this.sim.write(RETURN, cat(call, bytes(0x00, 0xDF, mask, size)));
     const r = { ...regs, pc: RETURN, fault: 0 };
     for (const [name, value] of Object.entries(args)) r[name] = value >>> 0;
     this.sim.set_registers(r);

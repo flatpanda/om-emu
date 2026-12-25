@@ -129,17 +129,19 @@ other than 0, inconsistent `+0x084` / `+0x390` of a linear fill, rows longer tha
 and a read of `+0x3b0`. A-IMGPRO-1: the bytes are written and the end raised 1 ms of lab time after the start (the
 unit's real time is ?; the wait allows 1000 ms).
 
-S-PROCOPY (`docs/hle-gaps/4.3.md` 4.3.49): kind 13's linear copy (mode 0, exactly its words written) runs only between
-two ranges neither of which touches the bus's memory, as E147's and E143's Grainy Film texture build copies its bands
-(X: `0x4dfd4400` to `0x4ef04400`, `0xf30000` bytes): the lab holds no byte there, so none moves, and the end is raised
-after A-IMGPRO-1's time. Between two ranges wholly on the bus's memory the copy moves the bytes (the request is a
+S-PROCOPY (`docs/hle-gaps/4.3.md` 4.3.49): kind 13's linear copy (mode 0, exactly its words written) is stood in only
+between two ranges neither of which touches the bus's memory: the lab holds no byte there, so none moves, and the end is
+raised after A-IMGPRO-1's time. Between two ranges wholly on the bus's memory the copy moves the bytes (the request is a
 memcpy, `0x5048ee39`; `+0x390` holds the source's low 7 bits and the destination's << 16), its split-off tail started by
-the handler (`docs/hle-gaps/4.8.md` 4.8.36). A copy partly on the bus's memory, or whose `+0x080` / `+0x084` and
-`+0x390` disagree, is refused.
+the handler (`docs/hle-gaps/4.8.md` 4.8.36). The Grainy Film texture build of E147, E146 and E143 copies its bands so
+(X: `0x4dfd4400` to `0x4ef04400`, `0xf30000` bytes), within REC's work pool (`docs/hle-gaps/4.3.md` 4.3.89); no run seen
+so far takes S-PROCOPY. A copy partly on the bus's memory, or whose `+0x080` / `+0x084` and `+0x390` disagree, is
+refused.
 
 A-IMGPRO-2 (`docs/hle-gaps/4.8.md` 4.8.37): kind 13's rectangle copy (mode 1, exactly its words written) moves the rows'
 bytes as they are, taken at the start and written after A-IMGPRO-1's time (I: the unit's own reading of the words is not
-read). Both rectangles must lie on the bus's memory and not overlap.
+read). Both rectangles must lie on the bus's memory and share no byte; two side by side in the same rows, as the touch
+swipe's slots, share none (4.8.51).
 
 ## 6. Open
 

@@ -88,9 +88,13 @@ export async function cores3Units() {
 }
 
 // the boot's record on core 3 (cpu3.mjs note), in order
-const BOOT_LOG = ['skip H-CPU3CACHE: (0x98101008) = 16', 'skip H-CPU3UART: "3"', 'skip K-BOOTSYNC3: 0x50015a61', 'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0x7',
+const BOOT_LOG = ['skip H-CPU3CACHE: (0x98101008) = 16', 'skip K-BOOTSYNC3: 0x50015a61', 'stand-in K-STARTBITS: (u16)0x97f00000 0x0 -> 0x7',
   'start BOOT_CPU3', 'skip H-CPU3JOBS: AJ flash read 0x400a0000 -> 0xa34fd280 (0x500022c2)', 'skip H-CPU3JOBS: MLS 0x5003e0a1', 'skip H-CPU3JOBS: pis 0x50040aeb',
-  'start CPUCONN3', 'start CPUCALL3', 'start CONTEST_CPU3', 'start USTART_L3', 'skip H-CPU3LOADER: USTART_L3 returns to 0x5001182d', 'boot idle at 0x50038b09 after 27332 instructions',
+  'start CPUCONN3', 'start CPUCALL3', 'start CONTEST_CPU3', 'start USTART_L3', 'skip H-CPU3LOADER: USTART_L3 returns to 0x5001182d', 'uart "3"', 'boot idle at 0x50038b09 after 27360 instructions',
+  // H-CPU3FACE (test_face.mjs)
+  'init H-CPU3FACE: the face detector\'s step 0x505171ae (the call at 0x5002427b) on CPU 0, S-FACEDICT: items 1 and 0 not read',
+  'start CPUCONN proxy (CPU 0)', 'start FACE_FD', 'start H-CPU3FACE: FACE_FD 0x3008 through OlyTaSt from CPU 0',
+  'start CPUCONN proxy (CPU 0)', 'start FACE_MAIN', 'start H-CPU3FACE: FACE_MAIN 0x3009 through OlyTaSt from CPU 0',
   'init H-CPU3TASKS: DISP_FRAME\'s init 0x5100d04a (the call at 0x501ea067) on CPU 0', 'start CPUCONN proxy (CPU 0)', 'start DISP_FRAME',
   'start H-CPU3TASKS: DISP_FRAME 0x300d through OlyTaSt from CPU 0'];
 // DISP_FRAME's device accesses: the log mark's us clock read and the VSC's channel registers its swap wait reads
@@ -110,6 +114,10 @@ export async function cpu3Session() {
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   // the frame's words (a plain array of RGB words) hashed
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
+  // S-AFOSD's AF frame, 60 x 60 about the target, left out of the frame at S1: the session with the stand-in TAKE keeps it
+  // to S1's end; with the native TAKE the firmware's AF module uploads its own, 14 x 16, and takes it off about 0.5 s
+  // after S1 (X; docs/hle-gaps/4.4.md 4.4.19)
+  const AF_BOX = [422, 272, 481, 331];
   // the live scene on the shooting screen, 300 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms: 300 ms is past
   // the histogram's first bins of the live scene under control camapp 3 (test_cpu1.mjs shoot)
   const shoot = (pl) => {
@@ -117,7 +125,7 @@ export async function cpu3Session() {
     let seq = 1;
     const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) { s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); s.frame(); } };
-    const frame = () => { const [, , w] = s.frame(); return sha(w); };
+    const frame = (box = null) => { const [width, , w] = s.frame(), p = Uint32Array.from(w); if (box) for (let y = box[1]; y <= box[3]; y++) p.fill(0, y * width + box[0], y * width + box[2] + 1); return sha(p); };
     const logs = [];
     input({ type: 'scene', change: { liveview: true } });
     idle(300);
@@ -125,7 +133,7 @@ export async function cpu3Session() {
     logs.push(...s.camapp.log.filter(([k]) => k === 'dispframe' || k === 'cpu3'));
     input({ type: 'key', id: 's1', action: 'down' });
     idle(600);
-    const f1 = frame();
+    const f1 = frame(AF_BOX);
     input({ type: 'key', id: 's1', action: 'up' });
     idle(600);
     const f2 = frame();

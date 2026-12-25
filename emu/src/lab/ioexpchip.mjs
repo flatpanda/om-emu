@@ -64,7 +64,7 @@ export class BodyExpanderChip {
   // byte the key read stores, bit 7 clear), for 0x0b..0x0e; pins: [[pin, level]] the input pins whose levels the
   // session gives, at their levels before the driver's init (set_pin changes them)
   constructor(line = () => {}, held_keys = () => [], pins = []) {
-    this.label = 'S-IOEXPCHIP';
+    this.label = 'S-IOEXPCHIP'; this.address = IOEXP_ADDRESS;
     this.line = line; this.held_keys = held_keys;
     this.regs = new Map();               // register -> the value last written
     this.fifo = [];                      // the key events not read yet

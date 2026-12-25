@@ -27,7 +27,7 @@
       <div class="modestep"><button class="b wired" data-mode="-1" title="Mode dial: the previous position (PageDown)" aria-label="mode dial previous">◀<kbd>PgDn</kbd></button><button class="b wired" data-mode="+1" title="Mode dial: the next position (PageUp)" aria-label="mode dial next">▶<kbd>PgUp</kbd></button></div></div>
     <div class="col"><div class="lbl">Power</div><button class="b" data-ctl="power" id="powerbtn">ON</button></div>
     <div class="col"><div class="lbl">Top</div><div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="b" data-ctl="afmeter">AF/⊡</button><button class="b" data-ctl="drive">Drive</button><button class="b" data-ctl="bkt">BKT</button><button class="b" data-ctl="shortcut">Shortcut</button></div></div>
+      <button class="b" data-ctl="afmeter">AF/⊡</button><button class="b" data-ctl="drive">Drive</button><button class="b" data-ctl="bkt">BKT</button><button class="b" data-ctl="shortcut">Shortcut</button><button class="b" data-ctl="strobe">Strobe</button></div></div>
     <div style="flex:1"></div>
     <div class="col"><div class="lbl">REC</div><button class="b" data-ctl="rec" style="color:#ff5d5d">●</button></div>
     <div class="col"><div class="lbl" id="lbl-isoexp">ISO / ±</div><div style="display:flex;gap:6px"><button class="b" data-ctl="iso">ISO</button><button class="b" data-ctl="exp">±</button></div></div>
@@ -83,7 +83,8 @@
   <div class="front"><div class="lbl">Front</div><button class="b" data-ctl="front1">Fn ▲</button><button class="b" data-ctl="front2">Fn ▼</button>
     <button class="tb hold-btn" id="holdmode" type="button" title="Latch a button down so you can turn a dial at the same time (or Shift+click / right-click any button; Esc releases)">Hold button</button>
     <span class="hold-status" id="holdstatus"></span>
-    <div class="note" style="margin-left:auto">Mouse on the monitor = touch (TFT only). Shift+click or right-click holds a button.</div></div>
+    <div class="note mousenote" style="margin-left:auto">Mouse on the monitor = touch (TFT only). Shift+click or right-click holds a button.</div>
+    <div class="note touchnote">A finger on the monitor = touch (TFT only). Hold button, then a button: it stays down.</div></div>
 </div>
 
 <div class="status" id="status">
@@ -123,11 +124,14 @@
   S2 records a capture with the exposure in use and REC starts and ends a clip: all three are the stand-in's, not the firmware's.
   The firmware's camera application answers S1 and S2 itself (the date prompt, the shooting information, the focus
   confirmation, the capture display for the shutter time in use, the rec view), with the modules' notifications of a release
-  stood in (S-RELSEQ). REC records with the mode dial at Movie (position 7) after the LLPSW firmware key (Firmware keys, 1.1.4 0x121c) is
-  released; with LLPSW pressed, as the lab's idle image has it, the application refuses the key's function.</p>
+  stood in (S-RELSEQ). On the OM-1 and OM-1 Mark II REC records with the mode dial at Movie: the lens is locked on the mount from the
+  start. Pressing the LLPSW firmware key (Firmware keys, 1.1.4 0x121c) detaches it, and REC then records nothing.</p>
   <div class="grid">
     <label><span>Live view</span><select id="sc-lv"><option value="0">off</option><option value="1">on</option></select><output></output></label>
-    <label><span>Scene</span><select id="sc-preset"><option value="static">static (park)</option><option value="moving">moving (rider, ball)</option><option value="chart">test chart</option><option value="race">race (two motorcycles)</option></select><output></output></label>
+    <label><span>Scene</span><select id="sc-preset"><option value="static">static (park)</option><option value="moving">moving (rider, ball)</option><option value="chart">test chart</option><option value="race">race (two motorcycles)</option><option value="photo" disabled>your picture</option></select><output></output></label>
+    <label><span>Your picture</span><button type="button" class="tb" id="sc-photo" title="A picture file of your own as the scene: any image this browser shows">Choose a file…</button><output></output></label>
+    <input type="file" id="sc-photofile" accept="image/*" hidden>
+    <div class="lensinfo" id="sc-photonote" role="status"></div>
     <label><span>Brightness</span><input id="sc-ev" type="range" min="-2" max="18" step="0.5" value="12"><output></output></label>
     <h4>Lens</h4>
     <label><span>Focal length</span><input id="sc-focal" type="range" min="8" max="150" step="1" value="25"><output></output></label>
@@ -142,10 +146,20 @@
     <label><span>Shutter</span><select id="sc-sh"></select><output></output></label>
     <label><span>ISO</span><select id="sc-iso"></select><output></output></label>
     <label><span>Compensation</span><input id="sc-comp" type="range" min="-3" max="3" step="0.3" value="0"><output></output></label>
+    <h4>Sound input</h4>
+    <label><span>Tone</span><select id="sn-tone"><option value="">off (silence)</option><option value="100">100 Hz</option><option value="440">440 Hz</option><option value="1000">1 kHz</option><option value="4000">4 kHz</option><option value="10000">10 kHz</option></select><output></output></label>
+    <label><span>Level left</span><input id="sn-left" type="range" min="-61" max="0" step="1" value="-20"><output></output></label>
+    <label><span>Level right</span><input id="sn-right" type="range" min="-61" max="0" step="1" value="-20"><output></output></label>
     <h4>Layers (back to front)</h4>
     <div id="sc-layers" style="display:contents"></div>
   </div>
   <div class="read" id="sc-read"></div>
+  <p class="note">Your picture: choose a file above or drop it on this panel. The page decodes it and hands the pixels to the player on this computer; a saved session has only
+  its size and digests. It stands 3 m away and fills the frame at the focal length the lens has when you choose it, so zoom, focus,
+  exposure and noise act on it. Pictures over 1600 pixels a side are scaled down. It has no subjects for subject detection.</p>
+  <p class="note">Sound input: a tone in place of the microphones (S-SOUNDIN), which the audio port records while the
+  camera has its sound input open (Movie); the camera's level meters show it. The level is that of the recorded samples: the
+  camera's own sound level setting does not change it here (A-SOUNDIN-1).</p>
   <p class="note">Subject detection: the scene's subjects are its patterns' (the moving scene's rider and the race
   scene's two motorcycles stand for motorsport subjects, the motorcycles' helmets for their parts); the scene takes no
   subjects of its own at run time. The camera's own setting chooses the kind (id 1682, 1
@@ -158,16 +172,30 @@
 <details class="scene ports" id="cardpanel">
   <summary>Card, HDMI, USB, tilt and the session's options</summary>
   <p class="note" id="sess-line">reading the session…</p>
+  <div class="row" id="start-row"><span class="lbl">Start options</span><span id="start-opts" style="display:contents"></span>
+    <button class="tb" id="start-go" title="Ends this session and restarts the play server with these options, at the same address" disabled>Restart with these</button>
+    <span class="note" id="start-state" role="status"></span></div>
   <div class="row"><span class="lbl">HDMI</span>
     <button class="tb" id="hdmi-plug" disabled>Plug in</button><button class="tb" id="hdmi-unplug" disabled>Unplug</button>
     <span class="note" id="hdmi-state"></span></div>
+  <div class="hdmiview" id="hdmi-view" hidden>
+    <div class="bar"><button class="tb" id="hdmi-save">Save HDMI picture</button><button class="tb" id="hdmi-full" aria-pressed="false" title="The picture pixel for pixel, to scroll, or fitted to the page">Full size</button>
+      <span class="note" id="hdmi-saved"></span></div>
+    <div class="out"><canvas id="hdmi-canvas" width="1" height="1"></canvas></div>
+    <p class="note" id="hdmi-caption"></p>
+  </div>
   <div class="row"><span class="lbl">USB</span>
     <button class="tb" id="usb-plug" disabled>Plug in</button><button class="tb" id="usb-unplug" disabled>Unplug</button>
     <span class="note" id="usb-state"></span></div>
   <div class="row"><span class="lbl">Card</span>
     <button class="tb" id="card-remove" disabled>Take out</button><button class="tb" id="card-insert" disabled>Put in</button>
     <button class="tb" id="card-read">Read the card</button>
+    <button class="tb" id="card-add" disabled title="Your own pictures on the card, for the camera's playback: a JPEG it shows as it is, any other picture this browser reads converted to one. The card goes out of the slot and in again. Pictures can be dropped on the page too">Add pictures…</button>
+    <button class="tb" id="card-zip" disabled title="Every file of the card in one .zip">Download all</button>
+    <button class="tb" id="card-save" disabled title="The whole card as one file (.omsd), for the browser player's Card file option, bin/play.mjs --card and bin/card.mjs">Save the card</button>
+    <input type="file" id="card-addfile" accept="image/*" multiple hidden>
     <span class="note" id="card-state"></span></div>
+  <p class="note" id="card-added" role="status" style="white-space:pre-line"></p>
   <div class="row"><span class="lbl">Card 2</span>
     <button class="tb" id="card2-remove" disabled>Take out</button><button class="tb" id="card2-insert" disabled>Put in</button>
     <select id="card2-size" style="width:auto" title="the capacity of the new blank card the first Put in puts into the empty second slot" disabled><option value="8">8 GiB</option><option value="64">64 GiB</option><option value="128">128 GiB</option></select>
@@ -175,7 +203,7 @@
   <div class="row"><span class="lbl">Tilt</span>
     <label class="note">roll <input type="range" id="tilt-roll" min="-45" max="45" step="1" value="0"> <output id="tilt-roll-v">0°</output></label>
     <label class="note">pitch <input type="range" id="tilt-pitch" min="-45" max="45" step="1" value="0"> <output id="tilt-pitch-v">0°</output></label>
-    <span class="note">the tilt input: the accelerometer's sample (S-ACCSAMPLE; E143, E146, E147), which the level gauge follows; which way each sign turns the camera is not known (A-ACC-3). All the way round with PER_ROTATE (the default, H-ROTINIT), which turns the gauge for portrait; within 45 degrees with rotate off</span></div>
+    <span class="note">the tilt input: the accelerometer's sample (S-ACCSAMPLE; E143, E146, E147, E148, E144, E139, E137, E142, E140), which the level gauge follows; which way each sign turns the camera is not known (A-ACC-3). All the way round with PER_ROTATE (the default, H-ROTINIT), which turns the gauge for portrait; within 45 degrees with rotate off</span></div>
   <p class="note">Take out and Put in are the card inputs (S-MEDIA: the card switch changes as a body's does, UI_IN decodes it
   and the firmware unmounts and mounts the card; E143). The list is the card's sectors read between the lab's steps with
   the independent FAT and exFAT readers (refs/fat.mjs, refs/exfat.mjs: refs/volume.mjs picks one by the card's boot
@@ -218,8 +246,9 @@ const ui = createPlayerUI({
   showSources(s);
   },
   getModel: () => MODEL,
-  hdmiHow: 'start the play server with --hdmi on (E143, E146, E147)',
-  sessionHow: 'These are fixed when the play server starts: --hdmi on, --rotate off, --nvram off|FILE, --card off|FILE, and OM_EMU_LENS=stand-in, OM_EMU_NVRAM=off|FILE and OM_EMU_CARD=FILE in its environment (emu/README.md "Run"; by default the settings are kept in ~/.om-emu/nvram-<model>.json and the card in ~/.om-emu/card-<model>.omsd).',
+  hdmiHow: 'turn it on in the start options above, or start the play server with --hdmi on (E143, E146, E147)',
+  usbHow: 'turn the USB host on in the start options above, or start the play server with --usb host, for the USB select screen (E143, E146, E147)',
+  sessionHow: 'These are fixed when the play server starts: --hdmi on, --usb host, --rotate off, --sleep on, --nvram off|FILE, --card off|FILE, and OM_EMU_LENS=stand-in, OM_EMU_NVRAM=off|FILE and OM_EMU_CARD=FILE in its environment (emu/README.md "Run"; by default the settings are kept in ~/.om-emu/nvram-<model>.json and the card in ~/.om-emu/card-<model>.omsd).',
   cardApi: (p) => fetch(p, { headers: H }),
   async drawCardImage(r, canvas) {
     const bm = await createImageBitmap(await r.blob());
@@ -299,10 +328,62 @@ $('lens').onchange = async (e) => {
   $('ovl').textContent = `the play server did not come back with ${label} within 60 s (see its terminal)`;
 };
 
+// ---- the start options (GET /api/start, host/startopts.mjs): a form of what a restart on the same model changes. Its
+// button is POST /api/start with what differs from the session: the server checks it, stops the session and restarts
+// with it (or answers why not); the page reloads once another start of the server answers, and carries the scene
+let START = null;
+function showStart(d) {
+  START = d;
+  const off = (o) => (d.refused ?? o.refused) !== null, tip = (o) => esc(d.refused ?? o.refused ?? o.help), dis = (o) => (off(o) ? ' disabled' : '');
+  const box = (o, text) => `<label class="tb" title="${tip(o)}"><input type="checkbox" data-start="${o.key}"${o.value ? ' checked' : ''}${dis(o)}> ${esc(text)}</label>`;
+  $('start-opts').innerHTML = d.options.map((o) => (o.kind === 'switch' ? box(o, o.label)
+    : o.kind === 'size' ? `<label class="tb" title="${tip(o)}">${esc(o.label)} <select data-start="${o.key}"${dis(o)}>${o.choices.map((n) => `<option value="${n ?? ''}"${n === o.value ? ' selected' : ''}>${n === null ? 'as kept (new: 8 GiB)' : `${n} GiB`}</option>`).join('')}</select></label>`
+      : `${o.value ? box(o, `Patched (${o.value})`) : ''}<label class="tb" title="${tip(o)}">${esc(o.label)} <input type="file" accept=".json,application/json" data-start-file="${o.key}"${dis(o)}></label>`)).join('');
+  $('start-opts').onchange = () => { $('start-go').disabled = !startChanged().length; };
+  // (the patch's input is cleared as its dialog opens: a file edited since and chosen again is read again)
+  $('start-opts').onclick = (e) => { if (e.target.dataset.startFile) { e.target.value = ''; $('start-opts').onchange(); } };
+  $('start-go').disabled = true;
+  $('start-state').textContent = d.refused ?? '';
+}
+// what the form has other than the session: [key, value], a chosen file's value its File
+function startChanged() {
+  const at = (sel) => $('start-opts').querySelector(sel);
+  return START.options.flatMap((o) => {
+    const el = at(`[data-start="${o.key}"]`), file = at(`[data-start-file="${o.key}"]`)?.files[0];
+    if (file) return [[o.key, file]];
+    if (!el) return [];
+    const v = o.kind === 'switch' ? el.checked : o.kind === 'size' ? (el.value === '' ? null : Number(el.value)) : el.checked ? o.value : null;
+    return v === o.value ? [] : [[o.key, v]];
+  });
+}
+$('start-go').onclick = async () => {
+  const say = (t) => { $('start-state').textContent = t; };
+  let r, d;
+  $('start-go').disabled = true;
+  say('checking…');
+  try {
+    const body = {};
+    for (const [k, v] of startChanged()) body[k] = v instanceof File ? await v.text() : v;
+    r = await fetch('/api/start', { method: 'POST', headers: H, body: JSON.stringify(body) }); d = await r.json();
+  } catch (err) { d = { reason: err.message }; }
+  if (!d.switching) { say(r?.status === 200 ? '' : `not restarted: ${d.reason || d.error}`); $('start-go').disabled = !startChanged().length; return; }
+  switching = true; ui.stop();
+  try { sessionStorage.setItem(CARRY, JSON.stringify({ ...ui.carryScene(), keep: true })); } catch (_) { /* no storage: the scene is not carried */ }
+  $('model').disabled = true; $('lens').disabled = true;
+  say('restarting…');
+  $('ovl').textContent = 'the play server restarts with the other start options (see its terminal)'; $('screen').classList.add('show-ovl');
+  for (const t0 = performance.now(); performance.now() - t0 < 60000;) {
+    await sleep(500);
+    try { if ((await (await ui.api('/api/start')).json()).started !== d.started) { location.reload(); return; } } catch (_) { /* restarting */ }
+  }
+  $('ovl').textContent = 'the play server did not come back within 60 s (see its terminal)';
+};
+
 (async function init() {
   try {
     showModel(await (await ui.api('/api/model')).json());
     showLens(await (await ui.api('/api/lens')).json());
+    showStart(await (await ui.api('/api/start')).json());
     await ui.start();
     let carry = null;                           // after a lens change: {scene} the page had (live view, brightness, ...)
     try { carry = JSON.parse(sessionStorage.getItem(CARRY) || 'null'); sessionStorage.removeItem(CARRY); } catch (_) { /* none */ }

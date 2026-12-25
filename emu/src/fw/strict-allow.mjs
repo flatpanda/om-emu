@@ -10,9 +10,10 @@
 //                       colour into an OSD palette, and the palettes lie in a section of the block. Allowed for its one
 //                       store instruction and only into the palettes' words its table names: called with an index past
 //                       them, or with its table changed by a patch, it reports
-//   a page's list       (pageItem: E139 0x50e997b7, nine E144-family bodies) opening one menu page sets or clears one
-//                       item of its static list, and on three bodies the list's word in the page's row. Allowed for
-//                       those three (two) store instructions, each into that item (that word) alone
+//   a page's list       (pageItem: E139 0x50e997b7, nine E144-family bodies; E145 0x50dd5860, E129 and E132, which only
+//                       clear) opening one menu page sets or clears one item of its static list, and on three bodies
+//                       the list's word in the page's row. Allowed for those three or two (two) store instructions,
+//                       each into that item (that word) alone
 //   in-place `.data`    (inPlaceData: the E143 family, whose reset head copies its three `.data` pieces in place)
 //                       allowed by address: 4,434 store sites on E143, 4,726 on E146 and 4,810 on E147 met by the stock
 //                       sessions (X, 2026-11-22/23), from the boot's first instructions on; the second piece is written

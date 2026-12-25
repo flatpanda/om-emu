@@ -1,9 +1,9 @@
 // The node host's main-thread view of the Player: what the HTTP handlers read and call on
 // the Player, for src/lab/playapi.mjs's router: a, status_seq and status_doc, frame_seq and frame (with the composite
-// for /api/frame), audio (the sound the Player published, src/lab/audio.mjs AudioRing, for /api/audio), log (the
-// in-memory session log), stop, submit, enqueue, wait_result (ResultBox: the 500 results
-// popped on read), wall. The worker posts each document as JSON text, parsed here. Inputs get their seq and t_wall
-// here on arrival, as Player.submit does, and go to the worker as JSON text. The stop
+// for /api/frame; the HDMI output's picture goes to the router for /api/hdmi-frame), audio (the sound the Player
+// published, src/lab/audio.mjs AudioRing, for /api/audio), log (the in-memory session log), stop, submit, enqueue,
+// wait_result (ResultBox: the 500 results popped on read), wall. The worker posts each document as JSON text, parsed
+// here. Inputs get their seq and t_wall here on arrival, as Player.submit does, and go to the worker as JSON text. The stop
 // the router and the waiters see is the loop's, in the order of the worker's messages, from the result of the input
 // that set it (3d, get stop). Node-only (host/).
 import { ResultBox, jsonType } from '../src/lab/player.mjs';
@@ -72,6 +72,9 @@ export class PlayerProxy {
         this.notifyAll();
         break;
       }
+      case 'hdmiframe':                                  // the HDMI output's picture, before its input's result
+        if (api) api.hdmi = { w: m.w, h: m.h, raw: new Uint8Array(m.raw), meta: m.meta };
+        break;
       case 'result':
         if (this.stopPending) this.stopSeen = true;      // the quit control's result: its stop takes effect with it
         this.box.put(m.seq, JSON.parse(m.text));         // wakes the ?sync=1 waiters

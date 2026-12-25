@@ -8,15 +8,14 @@
 //   CASES        (E143) one session each, --case NAME:
 //     sequential   drive 11 (group 3265), one press held: the job's request record as CPU 1 built it, its parameters in
 //                  the engine's window, one run, its completion through the firmware's interrupt handler and callback
-//                  on CPU 1 and the AF module's callback on CPU 0; TAKE_MAIN goes on through its own record request
-//                  (4.3.73) to the first frame's picture; the session stops by name at the sequential's end
-//                  (ContEnd), as the frames after it are not modelled
-//     bracket      the AE bracket (group 475 value 4), the same job and the same stop
+//                  on CPU 1 and the AF module's callback on CPU 0; that is the first frame's alone, the further ones ask
+//                  for none, and each has its picture (the frames themselves: test_seqframes.mjs, 4.6.29)
+//     bracket      the AE bracket (group 475 value 4), the same job, three pictures
 //     single       (control) a single picture asks for no job: no init, no run, no stand-in listed, one .JPG
 //     no-device    (control) sequential without the board's unit: CPU 1's fault at 0x9d800004
 //     no-second-end (control) sequential without the capture's second end: TAKE_MAIN waits, with no stop and no picture
 //   dspengBody   (E146 and E147, whose CPU 1 is native too, 4.6.27) drive 11: the init's checks pass on the body's own
-//                addresses, one run of job 1's program ends through the firmware's handler, one picture, the same stop
+//                addresses, one run of job 1's program ends through the firmware's handler, a picture a frame
 //   node emu/test/test_dspeng.mjs [--units] [--case NAME]      (OM_EMU_MODEL=E146 or E147: dspengBody)
 import { createMachine } from '../src/machine.mjs';
 import { RUN_NS } from '../src/dev/dspeng.mjs';
@@ -74,8 +73,6 @@ export function dspengUnits() {
 
 const DRIVE = 3265, AEBKT = 475;
 export const CASES = { sequential: { set: [DRIVE, 11] }, bracket: { set: [AEBKT, 4] }, single: {}, 'no-device': { set: [DRIVE, 11] }, 'no-second-end': { set: [DRIVE, 11], mutant: 'no-second-end' } };
-
-const SERIES_END = /^S-TAKEPIC: a sequential's end \(or an AE bracket's; TAKE_MAIN's ContEnd/;
 
 export async function dspengSession(name) {
   const t = tester(), { ok } = t, c = CASES[name], job = name === 'sequential' || name === 'bracket' || c.mutant;
@@ -135,7 +132,8 @@ export async function dspengSession(name) {
       return t;
     }
     const j = jobs[0];
-    ok(jobs.length === 1 && u.runs === 1, `one job (${JSON.stringify(jobs)})`);
+    const shots = jpgs().length;
+    ok(jobs.length === 1 && u.runs === 1, `one job, whatever the frames (${shots}): ${JSON.stringify(jobs)}`);
     ok(j?.core === 1 && j.ch === 1 && j.job === 1 && j.from === 1 && j.priority === 1 && j.pc === '0x5042751e', `job 1 from CPU 1 on channel 1, started by the driver on CPU 1: ${JSON.stringify(j)}`);
     ok(j && [0x609684AF, 0, 0xA33BADFC, 244, 0xA33BAEF0, 164].every((v, k) => j.w[k] === v), `the request record: the completion, 0, the two parameter blocks and their sizes: ${j?.w.map(hex)}`);
     ok(j?.window, 'the setter copied both blocks into the engine\'s window');
@@ -151,7 +149,7 @@ export async function dspengSession(name) {
       return t;
     }
     ok(still?.events?.some((e) => e[0] === 0x300), 'the capture request gave its second end');
-ok(SERIES_END.test(stop ?? '') && jpgs().length === 1, `one picture, then the stop at the sequential's end: ${jpgs()}, ${stop?.slice(0, 300)}`);
+    ok(stop === null && (name === 'bracket' ? shots === 3 : shots > 2), `a picture a frame, no stop: ${jpgs()}, ${stop?.slice(0, 300) ?? 'no stop'}`);
   } catch (e) {
     ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`);
   } finally { try { pl.close_session(); } catch { /* closed */ } }
@@ -173,10 +171,9 @@ export async function dspengBody() {
     ok(u.runs === 1 && u.log[0]?.ch === 1 && s.cpu1.dsp.ready && u.log[0]?.program === s.cpu1.dsp.program, `${MODEL}: one run of job 1's program ${hex(u.log[0]?.program ?? 0)} (its setter's ${hex(s.cpu1.dsp.program ?? 0)}): ${u.runs}`);
     ok(s.cpu1.dsp.loads.map((v) => v[0]).join() === '0,1,10', `${MODEL}: the init's loads ${JSON.stringify(s.cpu1.dsp.loads)}`);
     ok(u.ch[1].status === 0 && u.ch[1].enable === 0, `${MODEL}: the firmware's handler took the interrupt`);
-    ok(SERIES_END.test(stop?.replace(/^\w*Error: /, '') ?? '') && s.camapp.images.length === 1, `${MODEL}: one picture, then the stop at the sequential's end: ${s.camapp.images.length}, ${stop?.slice(0, 300)}`);
-    // the step that first used the engine is the one that failed, and its session is closed by now
+    ok(stop === null && s.camapp.images.length > 2, `${MODEL}: a picture a frame, no stop: ${s.camapp.images.length}, ${stop?.slice(0, 300)}`);
     const listed = x.summary().stand_ins;
-    ok(['S-DSPENG', 'A-DSPENG-1', 'H-DSPINIT', 'S-DSPLOAD'].every((n) => listed.includes(n)) && !listed.includes('S-CPU2'), `${MODEL}: the failed session's summary lists what it used, not a session's that never ran: ${listed.filter((n) => /DSP|CPU2/.test(n))}`);
+    ok(['S-DSPENG', 'A-DSPENG-1', 'H-DSPINIT', 'S-DSPLOAD'].every((n) => listed.includes(n)) && !listed.includes('S-CPU2'), `${MODEL}: the session's summary lists what it used: ${listed.filter((n) => /DSP|CPU2/.test(n))}`);
   } catch (e) { ok(false, `${MODEL}: the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); }
   finally { try { x?.close(); } catch { /* closed */ } }
   return t;

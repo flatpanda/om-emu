@@ -44,13 +44,14 @@ export { sectionsFact, loadedRanges };
 export class Simulator {
   // env: { rom, createHash, clock?, stats? (a Stats or null), slice? (instructions per continue slice), onSlice?,
   // machine? (the machine options passed to createMachine: mutant, a negative control's number, oneInsn, the
-  // one-instruction mode, coverage, an execution-coverage collector, hdmi, the HDMI port's devices, touchInt, the touch
-  // INT's pin (src/lab/play.mjs A-TPINT), and time, machine-owned time, src/dev/sched.mjs: absent, the machine's default (machine time since 2026-12-03);
-  // null, lab time) };
+  // one-instruction mode, coverage, an execution-coverage collector, hdmi, the HDMI port's devices, usb, the
+  // USB device controller, touchInt, the touch INT's pin (src/lab/play.mjs A-TPINT), isPins, the IS controller's link
+  // pins (src/dev/ispins.mjs), and time, machine-owned time, src/dev/sched.mjs: absent, the machine's default (machine
+  // time since 2026-12-03); null, lab time) };
   // insnLimit: None keeps 1,000,000, 0 disables. keepStderr: every stderr line is kept (stderrLines()).
   constructor(env, insnLimit = null, keepStderr = false) {
     this.env = env;
-    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, audio = false, touchInt = false, cores = null, time } = env.machine ?? {};   // time undefined: createMachine's default
+    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, isPins = false, cores = null, snor = null, time } = env.machine ?? {};   // time undefined: createMachine's default
     // S-STALERAM (loadedRanges): the unloaded ranges and those not shown loaded filled, an instruction there refused
     // with its range named; unloaded: that option (src/debug/call.mjs checks a call's target against it), or null
     this.loads = loadedRanges(env);
@@ -67,7 +68,7 @@ export class Simulator {
     this.strict = env.strict instanceof StrictLog ? env.strict : strictOn(env.strict) ? new StrictLog({ model: MODEL, cache: strictCache(env.strict) }) : null;
     if (this.strict?.cacheOpts && cores) throw new Error('strict cache: the data-cache model is CPU 0\'s; a second core (--cpu2 native) is not modelled with it');
     const strict = this.strict?.arm({ rom: env.rom, base: IMAGE_BASE, end: IMAGE_END, preload: BOARD.preload ?? [], loads: this.loads, patchRanges: env.patchRanges ?? null, stock: env.stockRom ?? null, dram: BOARD.dram_size }) ?? null;
-    this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, audio, touchInt, cores, unloaded,
+    this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, usb, audio, touchInt, isPins, cores, ...(snor ? { snor } : {}), unloaded,
       fetchAudit: this.secReady?.guard ?? null, strict, time, cpuFaults: env.cpuFaults ?? 'lenient' });   // --cpu-faults (src/core/cpufaults.mjs)
     this.breakpoints = new Set();
     this._bpRef = null;
@@ -82,8 +83,16 @@ export class Simulator {
     // {pcs (a Set), stopped(stop)}. Its breakpoints join the harness's at every continue, and a continue or step that
     // ends on one of its stops (a pc of pcs the harness did not ask for, a stopping watchpoint) is held in stopped()
     // until the debugger lets it go, then goes on (off a breakpoint by a single step), so the harness sees only its own
-    // stops.
+    // stops. A watchpoint another core hits in a turn the lab runs itself (its idle steps, src/core/cores.mjs turn) is
+    // held there, core 0 at the harness's stop (during 'turn'), and the turn then goes on.
     this.debug = null;
+    if (this.m.cores) {
+      this.m.cores.onWatch = (watch) => {
+        if (this.debug === null) return false;
+        this.debug.stopped({ kind: 'watch', pc: this.m.getRegs()[9] >>> 0, watch, during: 'turn' });
+        return true;
+      };
+    }
   }
   // env.labKills (the node host's --debug-api SIGUSR2 count, a simulated lab crash; test/test_host.mjs): a kill since this
   // lab was made fails every later packet, read and write (status() then raises, so the
@@ -92,6 +101,7 @@ export class Simulator {
     if (this.killed()) throw new RuntimeError('lab killed from outside (SIGUSR2)');
   }
   killed() { return this.env.labKills !== undefined && this.env.labKills() !== this.kills; }
+  gone() { return this.killed() || !this.m.current(); }   // no read answers any more: killed, or a newer lab's machine took its place
   close() {
     if (this.stats !== null && this.ran && !this.closed) this._probe();
     this.closed = true;
@@ -147,18 +157,20 @@ export class Simulator {
   // from where the debugger left the pc, unless that is one of the harness's breakpoints, which the harness takes as
   // its own stop. A continue from a breakpoint pc stops at once, so a debug breakpoint is left by a single step first
   // (no interrupt accepted; its own watch hit is a stop too), except where a watch stop ended right before it, whose
-  // breakpoint is then reported (as a standalone continue does). A debugger that let go (stopped() cleared this.debug)
-  // has cleared its stops, so a stop after that is the harness's.
+  // breakpoint is then reported (as a standalone continue does). A watch stop of another core's hit is inside the other
+  // cores' turns: the continue goes on with them, whatever core 0 stands at. A debugger that let go (stopped() cleared
+  // this.debug) has cleared its stops, so a stop after that is the harness's.
   _debugCont() {
     const m = this.m;
     let st = m.lastStop();
     for (;;) {
       const d = this.debug;
       if (d === null) return;
-      const pc = m.getRegs()[9] >>> 0;
+      const pc = m.getRegs()[9] >>> 0, other = st?.kind === 'watch' && (m.watchHit()?.core ?? 0) !== 0;
       if (st?.kind === 'watch') d.stopped({ kind: 'watch', pc, watch: m.watchHit(), during: 'continue' });
       else if (st?.kind === 'break' && d.pcs.has(pc) && !this.breakpoints.has(pc)) d.stopped({ kind: 'break', pc, during: 'continue' });
       else return;
+      if (other) { this._cont(); st = m.lastStop(); continue; }
       const at = m.getRegs()[9] >>> 0;
       if (this.breakpoints.has(at)) return;
       if (this.debug?.pcs.has(at)) {
@@ -290,18 +302,25 @@ export class Simulator {
   }
   _read_rsp(address, size) {
     this._alive();
+    if (size > 0 && size <= MAX_READ) return this._read_piece(address, size);
     const out = new Uint8Array(size);
     for (let offset = 0; offset < size; offset += MAX_READ) {
-      const n = Math.min(MAX_READ, size - offset), a = address + offset;
-      try { out.set(this.m.dbgRead(a >>> 0, n), offset); } catch (e) {
-        if (e instanceof RspError) throw new RuntimeError(`GDB m${signedHex(a)},${n.toString(16)}: ${e.code}`);
-        throw e;
-      }
+      out.set(this._read_piece(address + offset, Math.min(MAX_READ, size - offset)), offset);
     }
     return out;
   }
+  _read_piece(a, n) {
+    try { return this.m.dbgRead(a >>> 0, n); } catch (e) {
+      if (e instanceof RspError) throw new RuntimeError(`GDB m${signedHex(a)},${n.toString(16)}: ${e.code}`);
+      throw e;
+    }
+  }
   read(address, size) { return this._read_rsp(address, size); }
-  u32(address) { return u32le(this.read(address, 4), 0); }
+  u32(address) {
+    this._alive();
+    const word = this.m.dbgWord(address);
+    return word >= 0 ? word : u32le(this.read(address, 4), 0);
+  }
   word(address, value) { this.write(address, le4(value >>> 0)); }
   break_at(addresses) {
     this.breakpoints = new Set(addresses);

@@ -180,7 +180,7 @@ IBM Rhapsody OXF-generated classes (`./../../../../base_framework/include/rhapso
 | Exposure calc | EXP / TAKE_EXPOSE (software; TAKE_EXPOSE region 0x50570000..0x505a0000 has ~no MMIO), cam_expcal/cam_ev; flags EXP_APERT, EXP_EXPOSE, EXP_START, EXP_UPDATE, TAKE_EXPOSE_SYNC | D names | not run (H-AEINIT runs only the interpolation table init) |
 | Lens | LENS_MAIN/COMMAND/ASKDATA on CPU 0; lens record (L_ID, L_FT_VERSION, FuncFlag[], L_VERSION +0x488, MAG_CNG, L_PRIVATE_ID_DATA; cmd 0x50 page/item requests, analysis/lens-gates); the lens serial device 0x9b980000 (IRQ 14) and the IRQ-60 edge unit 0x9b883e40..0x9b883e6c in the pin block, both driven by the lens serial and sync layers, not LENS_COMMAND (2.5); flags LENS, LENS_APERTURE, LENS_FOCUS, FCS_IP_LENS, EXP_LENS sem | D | not run; no lens attached (lens record empty, ?) |
 | Mechanical shutter | `SHUTTER_MOTOR_ON/OFF/CLOSE_CHARGE_CONDITION_A`, `SHUTTER_MAGNET_*`, `INITIAL_SHUTTER_READY` (0x6020ddfd..0x6020e21a), debug tags `mec`, `sht`, `mot`; driver block 0x9b900000 (271 registers), IRQs 11-13 | D; the block, its driver and the `mec` shell in `docs/hle-gaps/7.md` section 7 | the words the lab's runs write, as storage (`src/dev/mec.mjs`, `docs/hle-gaps/4.1.md` 4.1.33); the driver not run |
-| Capture sequence | ISEQ_* (`iseq_*.c`), ISEQ_ASIC (flags ISEQ_ASIC_WAIT_PIXSHIFT, ISEQ_MAIN_WAIT), `cam_still_seq.c` (`0x5085fb13..`) | D | not run |
+| Capture sequence | ISEQ_* (`iseq_*.c`), ISEQ_ASIC (flags ISEQ_ASIC_WAIT_PIXSHIFT, ISEQ_MAIN_WAIT), `cam_still_seq.c` (`0x5085fb13..`) | D | the four tasks start and wait; a High Res Shot's first frame reaches ISEQ_PROC (hle-gaps/4.3.md 4.3.85) |
 | Record | REC_* CPU 0 + REC_*_CPU2 / STLNML on CPU 2; DCF/file (`dcffnode.c`), card (UHS-II strings, `SD Card Media 1st SLOT`), EV_MEDIA_MOUNT_REC | D | no card, no CPU 2 (S-CPU2 serves one GUI post only) |
 | Movie | TAKE_MOV, EXP_MOVIE (CPU 0); MVR_* on CPU 2; AV encode on CPU 1 (AVPI VEN BACD) | cores spec §4 | not modelled |
 | Display of the result | DISPLAY TH API for live view and rec view (rec_misc `0x5054c1ad` builds the 1:1 rec-view request) | vsc spec §10 | TH API runs natively in check_liveview, not in play |
@@ -648,8 +648,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    (the REC mark and the time) comes from is ?. Two further observations: in movie mode
    CBS_START_SHOOTING_MOVIE (92) moves the application to `0x5302` and the screen to the movie layout (the time left,
    the movie mode icon), and START_RECORDING_MOVIE after it is not taken (`command ShootingCommon`); posted the other
-   way round, the application loops on `OLY_LENS_MF_SW_ON` until the lab's instruction limit. S-RELSEQ keeps the
-   order of item 24.
+   way round, the application loops on `OLY_LENS_MF_SW_ON` until the lab's instruction limit. S-RELSEQ keeps the order
+   of item 24. (Since 2026-12-24 S-RELSEQ posts 216 first with the dial at Movie, the native order,
+   `docs/model-survey.md` finding 179; E143 with `--camapp 1` draws the recording screen there and does not loop, X.)
 29. **The scene in a browser (X).** Checked in Chrome on the node host with the camera application running and the
    card in: aperture f/16 against f/2.8 sharpens the signpost at 1.5 m (depth of field); f/1.2 focused at 1.55 m keeps
    the signpost sharp and blurs the trees at 8 m and the background; manual f/8 1/500 s ISO 200 is dark and ISO 6400
@@ -773,15 +774,16 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    3000 ms through the HLS timer service, callback `0x510860bb`, which posts 0x03000057 and clears it). Timer 3 never
    ran out: the HLS timer service (`0x50ab8d1b`) runs timers under 1000 ms itself, and hands longer ones (its timers
    1..16 as 0x03010030..0x0301003f) to the system timer module through api_system.c (`0x5041fd71`: number, ms; 0 ms
-   stops), which publishes event 0x03010000 | number when one runs out. That module does not run in the lab, so no
-   application timer of a second or more (timers 1, 3, 4: 3000, 3000, 1000 ms) ever ran out, in camapp 1 as well.
-   Publishing 0x03010032 through `0x50025095` clears disp_shooting; S-LONGTIMER does it when the lab time is due.
-   With the components running, the shooting screen then comes back after the next mode update (a mode-dial move),
-   not by itself after the power-on one (the GUI evaluates the new rec info, disp_type 1, and does not redraw the
-   image area: why is ?). With the AF stand-ins of item 40 the GUI gets focus icon state 1 and draws nothing, also
-   with a focus position filled in the AF block (count `0x62af6d18` = 1, a rectangle at `0x62af6d20`); the recording
-   draws nothing either. That the AF frame and the recording mark are drawn by OSD_DRAW_CPU2 (item 35) would fit
-   both, but no post to its queue was seen (I).
+   stops), which publishes event 0x03010000 | number when one runs out (0x03000000 | number for those set through
+   `0x5041fd0d`, the camera's sleep among them: hle-gaps 4.7.59). That module does not run in the lab unless a session
+   is started with `--sleep on`, so no application timer of a second or more (timers 1, 3, 4: 3000, 3000, 1000 ms) ran
+   out by itself, in camapp 1 as well. Publishing 0x03010032 through `0x50025095` clears disp_shooting; S-LONGTIMER does
+   it when the lab time is due. With the components running, the shooting screen then comes back after the next mode
+   update (a mode-dial move), not by itself after the power-on one (the GUI evaluates the new rec info, disp_type 1, and
+   does not redraw the image area: why is ?). With the AF stand-ins of item 40 the GUI gets focus icon state 1 and draws
+   nothing, also with a focus position filled in the AF block (count `0x62af6d18` = 1, a rectangle at `0x62af6d20`); the
+   recording draws nothing either. That the AF frame and the recording mark are drawn by OSD_DRAW_CPU2 (item 35) would
+   fit both, but no post to its queue was seen (I).
 
 42. **Not OSD_DRAW_CPU2 (X).** OSD_DRAW_CPU2's queue (`0x2013`, the halfword at `0x60043698`) is written only by
    `0x51014a5d` (a synchronous send, `0x5002e39d`), reached from the HLS OSD control (API 0x11117,
@@ -865,32 +867,32 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    the card, the time left, the movie P mode, shutter and aperture, and the ISO and its value blinking (drawn and
    cleared about twice a second; with the lab's zero exposure data, a warning, I). S-RELSEQ now posts START_READY_MOVIE,
    END_READY_MOVIE, START_SHOOTING_MOVIE, START_RECORDING_MOVIE, UPDATE_SHOOTING_TIME(seconds) every second, and at the
-   end STOP_SHOOTING_MOVIE, END_RECORDING_MOVIE; the order is a guess from the names (I). The application handles
-   UPDATE_SHOOTING_TIME (its rec info handler `0x51084c7e` runs) and sends the GUI nothing for it. During the
-   recording the GUI's time part (`0x511f161f`) reads getMovieCountdownTime 17 times and stores the time left at +480
-   of its object as it falls (1:00:00, 0:59:59, 0:59:58), but every redraw, also a full one forced with 0xa401, still
-   draws `[1:00:00]`; after the recording it shows `[59:58]`. The value is overwritten right after: `0x511f172e`
-   (when the display pattern at +6244 is in its table or +6264 is set) asks Shooting::getMovieState (API 0x201a3,
-   HLS vtable slot 145) and, at 1, stores the two times of getMovieCountdownTime at +480 (time left) and +484 (the
-   recording's time); at 0 (the lab: the phase is not 113..116) it copies back the GUI database's item 28
-   (`0x51090e89`), so the shown time stays as it was. The live-view app then compares the 28 bytes at +480 with its
-   copy (`0x511eac6b`) and, when they differ, sets database item 28 (`0x51090ea1` -> `0x51091013`, the database at
-   `*0x60366f28`, 16-byte entries: +4 setter, +8 data), which marks the item dirty in each listener's bitmap (+16;
-   two listeners, `0x62b81ce4` and `0x62b832e4`, vtable `0x6132318c`, `0x51091629`) and posts GUI event 0x1900.
-   Reporting the phase as 114 while recording makes item 28 follow the recording (0:59:55 with 0:00:06, 0:59:54 with
-   0:00:07, ...), and still nothing is redrawn: no draw in the top row in 5 s of recording, and a forced full redraw
-   draws `[1:00:00]` again. The database's dirty test (`0x5109168c`) and clear (`0x510916c2`, `0x510916fa`) never run
-   in the session. GUI event 0x1900 is handled at `0x510a271b`: it commits the listener's pending bits to its current
-   bitmap (`0x51091551`, +16 to +12), sends 0x1902 to the screen root `0x62b80e24` (vtable `0x613392fc`, slot 102,
+   end STOP_SHOOTING_MOVIE, END_RECORDING_MOVIE; the order is a guess from the names (I). At the dial's Movie the native
+   sequence posts START_RECORDING_MOVIE first (X), and since 2026-12-24 S-RELSEQ too (`docs/model-survey.md` finding
+   179). The application handles UPDATE_SHOOTING_TIME (its rec info handler `0x51084c7e` runs) and sends the GUI nothing
+   for it. During the recording the GUI's time part (`0x511f161f`) reads getMovieCountdownTime 17 times and stores the
+   time left at +480 of its object as it falls (1:00:00, 0:59:59, 0:59:58), but every redraw, also a full one forced
+   with 0xa401, still draws `[1:00:00]`; after the recording it shows `[59:58]`. The value is overwritten right after:
+   `0x511f172e` (when the display pattern at +6244 is in its table or +6264 is set) asks Shooting::getMovieState (API
+   0x201a3, HLS vtable slot 145) and, at 1, stores the two times of getMovieCountdownTime at +480 (time left) and +484
+   (the recording's time); at 0 (the lab: the phase is not 113..116) it copies back the GUI database's item 28
+   (`0x51090e89`), so the shown time stays as it was. The live-view app then compares the 28 bytes at +480 with its copy
+   (`0x511eac6b`) and, when they differ, sets database item 28 (`0x51090ea1` -> `0x51091013`, the database at
+   `*0x60366f28`, 16-byte entries: +4 setter, +8 data), which marks the item dirty in each listener's bitmap (+16; two
+   listeners, `0x62b81ce4` and `0x62b832e4`, vtable `0x6132318c`, `0x51091629`) and posts GUI event 0x1900. Reporting
+   the phase as 114 while recording makes item 28 follow the recording (0:59:55 with 0:00:06, 0:59:54 with 0:00:07,
+   ...), and still nothing is redrawn: no draw in the top row in 5 s of recording, and a forced full redraw draws
+   `[1:00:00]` again. The database's dirty test (`0x5109168c`) and clear (`0x510916c2`, `0x510916fa`) never run in the
+   session. GUI event 0x1900 is handled at `0x510a271b`: it commits the listener's pending bits to its current bitmap
+   (`0x51091551`, +16 to +12), sends 0x1902 to the screen root `0x62b80e24` (vtable `0x613392fc`, slot 102,
    `0x510e80cc`) and 0x1901 to each of the root's children, of which there are none, at power-on as well; the
-   current-bitmap test (`0x5109151b`) never runs either. Item 28 holds 0:59:56 and 0:00:04 after 4 s of recording
-   (read back with `0x51090e89`), so the part keeps the text it took when the screen was laid out, and the time left
-   changes only when the GUI goes back to screen 10. Posting the mode update 0x940d during the recording changes
-   nothing. Who updates a laid-out part from the database is ?. There is no REC mark and no recording time on the screen:
-   which part draws them, and what it waits for, is ?. Reporting the shooting phase as 107 or 114 while
-   recording (getShootingState then answers 1) changes nothing. The application's GUI notifications during the
-   recording are its timer (0xb0) only (GuiCallerImp::GESetEvent, `0x5115b96b` / `0x5115b9c1`, the CA state id at
-   (a2)).
+   current-bitmap test (`0x5109151b`) never runs either. Item 28 holds 0:59:56 and 0:00:04 after 4 s of recording (read
+   back with `0x51090e89`), so the part keeps the text it took when the screen was laid out, and the time left changes
+   only when the GUI goes back to screen 10. Posting the mode update 0x940d during the recording changes nothing. Who
+   updates a laid-out part from the database is ?. There is no REC mark and no recording time on the screen: which part
+   draws them, and what it waits for, is ?. Reporting the shooting phase as 107 or 114 while recording (getShootingState
+   then answers 1) changes nothing. The application's GUI notifications during the recording are its timer (0xb0) only
+   (GuiCallerImp::GESetEvent, `0x5115b96b` / `0x5115b9c1`, the CA state id at (a2)).
 
 47. **The REC mark and the recording time (X, S-RELSEQ, S-GUIOUT).** Two things kept them off the screen.
    The phase: getMovieState (item 44) is 1 only at shooting phases 113..115, and with no sequence controller in
@@ -968,25 +970,26 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    the lens state (`0x502a9b68`, `0x50127ba2`) lacks bit 0x20, i.e. the lens-ready byte `0xa32d4b94` is 1. The frames
    come from shared memory: per frame centre x, centre y, width, height (`0x5100d8aa`, converted by `0x50025c79`), drawn
    in colour 6; the indicator kind is a setting (`0x5100d469`), its value the upload's. It draws with its own routines
-   (`0x51016a41`, `0x51016d11`, ...) into its 8-bit plane, which it shows as the TFT's IMG3: format 2, PLANC 0x1000,
-   900 x 600 at 98, 8, stride 1024, DMAEN bit 3 (the face-frame plane of om1-vsc-spec). Its colours are the eight words
-   at +0xD00 (Cr Cb Y), which the display setup converts from DISP_FRAME's colour table (`0x501db1b4`, `0x51016e3e`;
-   black, black, grey 102, grey 170, 254, 255, green 0,255,0, orange 255,105,0); the lab's TFT bring-up wrote them while
-   the table was still zero (all 0x808000). The CPU 1 side: the frame display mode (`0x500256d9`, 4 = frames and
-   indicator, from the TAKE module's `0x5039f583`, which maps its request bits 1, 2, 4, 8|16, 32, 128 to the mode) and the
-   AF module's upload (`0x500257ce`, upload_af_info `0x508c8554`; the indicator byte is 1 or 9 by the AF status,
+   (`0x51016a41`, `0x51016d11`, ...) into its 8-bit plane, which it shows as the TFT's IMG3: format 2, PLANC 0x1000, 900
+   x 600 at 98, 8, stride 1024, DMAEN bit 3 (the face-frame plane of om1-vsc-spec). Its colours are the eight words at
+   +0xD00 (Cr Cb Y), which the display setup converts from DISP_FRAME's colour table (`0x501db1b4`, `0x51016e3e`; black,
+   black, grey 102, grey 170, 254, 255, green 0,255,0, orange 255,105,0); the lab's TFT bring-up wrote them while the
+   table was still zero (all 0x808000). The CPU 1 side: the frame display mode (`0x500256d9`, 4 = frames and indicator,
+   from the TAKE module's `0x5039f583`, which maps its request bits 1, 2, 4, 8|16, 32, 128 to the mode) and the AF
+   module's upload (`0x500257ce`, upload_af_info `0x508c8554`; the indicator byte is 1 or 9 by the AF status,
    `0x508c9238`). Each post reaches CPU 3 as a remote call of `0x5002587a` on ring [3][0] with the flag bits as argument
    (S-CPU3's posts, item 39, were these). The stand-ins: S-DISPFRAME (DISP_FRAME's start: colour table `0x51016eb1`,
-   settings objects 12417, 61473, 35185; the TFT face colours from the table; the TFT frame-state byte 0; a turn of
-   the loop per drained post; the cache-flush stand-in K-CFLUSH lets its flush at `0x5100d2a7` through), S-TAKEFRAME (mode 4 after
-   CA_MAIN starts), S-AFOSD (at END_FOCUS in focus: indicator 1 and one frame at 400, 300, 60 x 60, the AF target;
-   not in focus: indicator 9, no frame; at the S1 release: none), S-LENS's lens-ready byte, and the VSC model's opt-in
-   A19 (IMG3 format 2: 8-bit indices, 0 transparent, 1..7 the words at +0xD00), on for the TFT in camapp mode. A half
-   press now shows a green frame on the AF target and the green focus mark at the lower left; the release clears them.
-   What the TAKE module asks for in S-AF, the AF module's frame coordinates (chosen so the drawn frame lies on the GUI's AF
-   target corners, 417..483 x 265..335), the indicator value for no focus and the display setup with 0xFACE are
-   inferences (I). The pixels are the firmware's: the stand-ins give DISP_FRAME the inputs the TAKE and AF modules and the
-   display setup would (the lab runs no module), and DISP_FRAME's own code draws them.
+   settings objects 12417, 61473, 35185; the TFT face colours from the table; the TFT frame-state byte 0; a turn of the
+   loop per drained post; the cache-flush stand-in K-CFLUSH lets its flush at `0x5100d2a7` through), S-TAKEFRAME (mode 4
+   after CA_MAIN starts), S-AFOSD (at END_FOCUS in focus: indicator 1 and one frame at 400, 300, 60 x 60, the AF target;
+   not in focus: indicator 9, no frame; at the S1 release: none; not with `--take native`, where the AF library uploads
+   its own, hle-gaps/4.4.md 4.4.19), S-LENS's lens-ready byte, and the VSC model's opt-in A19 (IMG3 format 2: 8-bit
+   indices, 0 transparent, 1..7 the words at +0xD00), on for the TFT in camapp mode. A half press now shows a green
+   frame on the AF target and the green focus mark at the lower left; the release clears them. What the TAKE module asks
+   for in S-AF, the AF module's frame coordinates (chosen so the drawn frame lies on the GUI's AF target corners,
+   417..483 x 265..335), the indicator value for no focus and the display setup with 0xFACE are inferences (I). The
+   pixels are the firmware's: the stand-ins give DISP_FRAME the inputs the TAKE and AF modules and the display setup
+   would (the lab runs no module), and DISP_FRAME's own code draws them.
 
 51. **The full press shows the capture (X, S-RECVIEW).** At S2 down the application's release runs on S-RELSEQ's
    callbacks; the GUI clears its information for the capture and the rec view (START_RECVIEW .. END_RECVIEW, 500 ms)
@@ -994,14 +997,15 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    lab develops nothing, so S-RECVIEW (camapp mode, with S-SCENE's live view) holds S-SCENE's frame rendered at the
    capture (the exposure in use, the focus of the half press) on the live-view plane from START_RECVIEW to END_RECVIEW,
    then the live scene runs on (I: the camera's rec view shows the developed image, scaled to the screen, on the same
-   plane). With the moving preset the rec view stays on the captured frame while the scene moves, and the live view
-   after it shows the scene moved on; the AF frame and focus mark of item 50 stay on during the rec view (whether the AF
-   module clears them at the release is ?). Since 2026-11-02 S-RELSEQ posts START_THROUGH_IMAGE_PROCESS (258) with
-   END_RECVIEW: the reactive's handler for notification 1366 (`0x50af4a63`), built by CapThr_ThroughImage and the
-   sequence parts (`0x50af2daf`'s callers `0x50bd2488`, `0x50c87ef1`, `0x50cacf6b`, D), the through image's restart.
-   E143's GUI brings its information back at END_RECVIEW without it (X: its frames unchanged); the GUIs of the E118
-   family, E142, E140, E130, E133, E145, E129 and E132 leave the rec view's display only on it
-   (`docs/model-survey.md` finding 69).
+   plane). On E143, E146 and E147 at play's defaults the rec view has a plane of its own, IMG2, and S-RECVIEW draws the
+   picture there (`docs/hle-gaps/4.1.md` 4.1.53). With the moving preset the rec view stays on the captured frame while
+   the scene moves, and the live view after it shows the scene moved on; the AF frame and focus mark of item 50 stay on
+   during the rec view (whether the AF module clears them at the release is ?). Since 2026-11-02 S-RELSEQ posts
+   START_THROUGH_IMAGE_PROCESS (258) with END_RECVIEW: the reactive's handler for notification 1366 (`0x50af4a63`),
+   built by CapThr_ThroughImage and the sequence parts (`0x50af2daf`'s callers `0x50bd2488`, `0x50c87ef1`, `0x50cacf6b`,
+   D), the through image's restart. E143's GUI brings its information back at END_RECVIEW without it (X: its frames
+   unchanged); the GUIs of the E118 family, E142, E140, E130, E133, E145, E129 and E132 leave the rec view's display
+   only on it (`docs/model-survey.md` finding 69).
 52. **OK, MENU and PLAY with the application running (X, D).** Three refusals the lab raised, none a firmware fault.
    OK: the application's Super Control Panel request makes the GUI post to CPU 2 while bank 3 still lists a doorbell
    S-CPU3 had already served (DISP_FRAME's flag), and S-CPU2 accepted only a post with no other bank set since its last
@@ -1024,8 +1028,9 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    switch therefore keeps its DISPLAY OPEN, H-RESEND, H-EYESTATE and H-CONNECT but drops S-OUTSEQ's end and re-entry
    requests (the application, told of the change, ends and re-enters the screen itself: shooting, menu, Super Control
    Panel, direct WB and playback land where they were; S2's rec view lands on the shooting screen, menu spec section
-   14), and S-OUTDISP answers getOutputDisplay with 6 (INTERNAL_EVF) while the EVF is open (I). Which monitor
-   position the camera reports in normal use, and so whether its eye sensor switches on its own here, is open.
+   14), and S-OUTDISP answers getOutputDisplay with 6 (INTERNAL_EVF) while the EVF is open (I). Since 2026-12-24 every
+   body with a monitor switch starts at the normal position, where the function answers 6 itself; that a camera reports
+   it is I (`docs/model-survey.md` finding 180, `docs/hle-gaps/4.7.md` 4.7.32).
 54. **The menu stops the through image (D, S-THROUGH).** As the menu opens the application calls
    OlyHfwOpeShoot::ctrlAutoThrough (`0x50abd373`) with 0 and as it closes with 1 (its own log). S-SCENE's frames
    followed neither, so the menu stood over the live scene; S-THROUGH stops them and shows black meanwhile (I: what the
@@ -1083,43 +1088,43 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    long press is the key held: the application decides it (the `long` action that posted the GUI's LONG_ON index is
    refused). The application's start needs A15: its live-view setup leaves CTRL3 at 0x41.
 
-58. **Pictures on the card played back (X, S-CARD, S-PLAYSEQ, S-PLAYCOMP, S-PLAYVIEW).** S-CARD keeps each picture
-   taken (END_SHOOTING_PICTURE) as an image of folder 100, numbered from 1, with S-SCENE's scene and exposure at the
-   capture; the media API's image count (`0x503feea4`, slot and type; getImageCount `0x503d2230` sums it over the types
-   1, 2, 3, 5, 9, 8, 14) answers their number for type 1, and the remaining shots go down. With a count, PLAY takes the
-   GUI to SS_PLAY_SINGLE/ID_ST_PREPARE (`0x0501`), whose FSM row (descriptor `0x6157bc1c`, handlers read through
-   `0x510bb960`) takes only EVT_GUI_END_PLAY_SINGLE_READY (`0x9a00`), EVT_GUI_PLAY_ERROR, EVT_GUI_END_GENIFA_DRAW and
+58. **Pictures on the card played back (X, S-CARD, S-PLAYSEQ, S-PLAYCOMP, S-PLAYVIEW).** S-CARD keeps each picture taken
+   (END_SHOOTING_PICTURE) as an image of folder 100, numbered from 1, with S-SCENE's scene and exposure at the capture;
+   the media API's image count (`0x503feea4`, slot and type; getImageCount `0x503d2230` sums it over the types 1, 2, 3,
+   5, 9, 8, 14) answers their number for type 1, and the remaining shots go down. With a count, PLAY takes the GUI to
+   SS_PLAY_SINGLE/ID_ST_PREPARE (`0x0501`), whose FSM row (descriptor `0x6157bc1c`, handlers read through `0x510bb960`)
+   takes only EVT_GUI_END_PLAY_SINGLE_READY (`0x9a00`), EVT_GUI_PLAY_ERROR, EVT_GUI_END_GENIFA_DRAW and
    EVT_START_SLOT_SWITCH. The GUI's callback handlers post `0x9a00` for CBC_PLAY_COMMON (23) / CBS_END (17)
-   (`0x5123bd97`) and EVT_GUI_END_PLAY_SINGLE_DISPLAY (`0x9a01`, what ID_ST_DRAWING waits for) for
-   CBC_PLAY_SINGLE_FRAME (27) / CBS_FINISH_DRAW (39) (`0x5123bdd2`). Those come from the play module: each HLS play
-   request is an RSB (OlyHfwOpePlyComAsyncRsb, execute `0x50ad26fb`) whose request block (+236) holds the request's id,
-   the notify function `0x50ad2bc2` and the RSB; the module calls the notify with (a0 data, a1 RSB, d0, d1 kind):
-   kind 1 is the synchronous answer (its result word to `*(RSB+244)`, the data copied to the waiting result's buffer
-   through `0x60360c64`), any other kind calls the RSB's callback (+228, this at +224) with d0 and d1. With kind 2,
-   d0 is the finished request's id: PlyCom's callback (`0x50aceb5f`) posts CBS_END for 0 (startPlayService; 301 is
-   erase), the single-frame one's (`0x50b7118d`) CBS_FINISH_DRAW for 8 (startSingleFrame) and 9 (moveCurrent). S-PLAYSEQ
-   finishes every asynchronous request that way after the step, and writes the module's synchronous answers while
-   the transaction runs (S-TRAACK): canMoveCurrent (PlyComSyncRsb id 344, set at `0x50ad4166`; the response block
-   `*0x60360c88`, +8 can move, +16 page change) and moveCurrent's move result (+4 of its data). The single move's
-   state `0x60362a7c` (set to 1 by moveCurrent through the hook `0x50ce4c65` registered at `0x50ce46f6`; while it is not 0 the next move is refused) is cleared
-   when the move completes, as the play single component's start_single_move_current does (`0x50c299f6`).
-   The GUI then asks the play component (Cmp_PlayComponentBase) for the image: OlyHfwOpePlyCom's wrappers
+   (`0x5123bd97`) and EVT_GUI_END_PLAY_SINGLE_DISPLAY (`0x9a01`, what ID_ST_DRAWING waits for) for CBC_PLAY_SINGLE_FRAME
+   (27) / CBS_FINISH_DRAW (39) (`0x5123bdd2`). Those come from the play module: each HLS play request is an RSB
+   (OlyHfwOpePlyComAsyncRsb, execute `0x50ad26fb`) whose request block (+236) holds the request's id, the notify
+   function `0x50ad2bc2` and the RSB; the module calls the notify with (a0 data, a1 RSB, d0, d1 kind): kind 1 is the
+   synchronous answer (its result word to `*(RSB+244)`, the data copied to the waiting result's buffer through
+   `0x60360c64`), any other kind calls the RSB's callback (+228, this at +224) with d0 and d1. With kind 2, d0 is the
+   finished request's id: PlyCom's callback (`0x50aceb5f`) posts CBS_END for 0 (startPlayService; 301 is erase), the
+   single-frame one's (`0x50b7118d`) CBS_FINISH_DRAW for 8 (startSingleFrame) and 9 (moveCurrent). S-PLAYSEQ finishes
+   every asynchronous request that way after the step, and writes the module's synchronous answers while the transaction
+   runs (S-TRAACK): canMoveCurrent (PlyComSyncRsb id 344, set at `0x50ad4166`; the response block `*0x60360c88`, +8 can
+   move, +16 page change) and moveCurrent's move result (+4 of its data). The single move's state `0x60362a7c` (set to 1
+   by moveCurrent through the hook `0x50ce4c65` registered at `0x50ce46f6`; while it is not 0 the next move is refused)
+   is cleared when the move completes, as the play single component's start_single_move_current does (`0x50c299f6`). The
+   GUI then asks the play component (Cmp_PlayComponentBase) for the image: OlyHfwOpePlyCom's wrappers
    (`0x50acf156`..`0x50acf356`) find it through the camera base's current mode (`0x50d7570b`), which only the HLS
    components create (without them the lookup reads a null pointer and the CPU traps at `0x8940`). S-PLAYCOMP answers
    them: getNumber (index, file number, folder: the screen's 100-0002), getStillInfo (the component's vt+240: the
-   struct's fields at the offsets OlyHfwOpePlyCom's dump at `0x50acd02d` prints, found by filling it with a pattern;
-   the exposure time, f-number and bias as rationals and the ISO show as 1/1045 F2.8 ISO200), the type, protect and
+   struct's fields at the offsets OlyHfwOpePlyCom's dump at `0x50acd02d` prints, found by filling it with a pattern; the
+   exposure time, f-number and bias as rationals and the ISO show as 1/1045 F2.8 ISO200), the type, protect and
    recording 0. The GUI shows ID_ST_DISP_SIMPLE (`0x0508`), INFO ID_ST_DISP_DETAIL (`0x050b`), left and right move with
-   the wrap-around (direction 3 left, 4 right; the hook `0x50ce4c7e` maps them to 2 and 1), and PLAY or S1
-   ends the play service (PlyComSyncRsb id 1) and returns to shooting. S-PLAYVIEW shows the image on the live-view
-   plane, rendered again from the scene the image kept (the camera decodes the file onto its image plane, I).
+   the wrap-around (direction 3 left, 4 right; the hook `0x50ce4c7e` maps them to 2 and 1), and PLAY or S1 ends the play
+   service (PlyComSyncRsb id 1) and returns to shooting. S-PLAYVIEW shows the image's file, decoded by the lab, on the
+   live-view plane (since 2026-12-24, `docs/hle-gaps/4.8.md` 4.8.53; before, the scene the image kept, rendered again).
    S-RELSEQ now runs only while the shooting service runs (startShootingService `0x50ae1124`, endShootingService
-   `0x50ad7e8a`): S1 in playback only takes the application back. After an image was shown, DISP_FRAME's next draw
-   waits for the frame plane's buffer swap (`0x5100d398`: the VSC write register `0x9bb80390 + 0x8000 * ch` against its
-   mirror `+0x2000`, `0x501e2062`) with OlyTaSS(1); on the lab task that sleep never woke, so S-DISPFRAME runs those
-   sleeps on the display clock and the VSC latches the address at a frame boundary. Not modelled: the file module's
-   picture database (getReserveWifiTransfer's lookups through `0x50874bc9` log 0x10009005, index 0 of 0 entries, for
-   each image shown), the image's date (no clock), the index, zoom and histogram views.
+   `0x50ad7e8a`): S1 in playback only takes the application back. After an image was shown, DISP_FRAME's next draw waits
+   for the frame plane's buffer swap (`0x5100d398`: the VSC write register `0x9bb80390 + 0x8000 * ch` against its mirror
+   `+0x2000`, `0x501e2062`) with OlyTaSS(1); on the lab task that sleep never woke, so S-DISPFRAME runs those sleeps on
+   the display clock and the VSC latches the address at a frame boundary. Not modelled: the file module's picture
+   database (getReserveWifiTransfer's lookups through `0x50874bc9` log 0x10009005, index 0 of 0 entries, for each image
+   shown), the image's date (no clock), the index, zoom and histogram views.
 
 59. **One GUI: the EVF's information and bottom bar (X, H-GUIBYAPP; items 47, 55 and 56 resolved).** The GUI
    creator (`0x5108bc37`) is called from CA_MAIN's code (`0x510609ce`, at the application's start), and the lab's
@@ -1141,33 +1146,33 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    `0x11`, steps `0x800`): A19 is on for both channels, with nearest-neighbour scaling (vsc spec), and S-DISPFRAME
    sets the face-plane colours of both.
 
-Next steps, in order: why startShootingService's TRA 990 went unanswered in the native run (item 43; the shooting component answers it, hle-gaps/4.1.md 4.1.2); whether a camera's GUI holds a root for output 0 (item 47); the AF module's frames and the TAKE module's frame mode in place of S-AFOSD and S-TAKEFRAME (item 50); what the GUI's recording display waits for (item 42); why the GUI keeps the power-on panel (item 41); the module notifications at their own boundary (the HLS event manager, task 166 `0x50abbf0c`,
+Next steps, in order: why startShootingService's TRA 990 went unanswered in the native run (item 43; the shooting component answers it, hle-gaps/4.1.md 4.1.2); whether a camera's GUI holds a root for output 0 (item 47); the TAKE module's frame mode in place of S-TAKEFRAME (item 50; the AF module's frames come from the AF library with `--take native`, hle-gaps/4.4.md 4.4.19); what the GUI's recording display waits for (item 42); why the GUI keeps the power-on panel (item 41); the module notifications at their own boundary (the HLS event manager, task 166 `0x50abbf0c`,
 receives module event codes through `0x50abc393`, and the TRA notifications reach the components) in place of
 S-RELSEQ's callbacks, now that the components that take them run; the module-ready bits (`0x62a3f148`) the modules
 would set; the REC mark (item 35) and the lens record's layout (item 37).
-60. **A real lens and the camera's own exposure plan (X, S-LENS, S-EXPOSE; item 37 superseded).** The lens driver's
-   init (`0x502ac2ce`) points `0xa32caa8c` at the static record `0xa3193780` and keeps three current copies
-   (`0x502ac60b`: 0 STATE `0xa32ca5f4` = record +4, 1 CHARACTER `0xa32caa38` = +1096, 2 the zoom entry `0xa32caa7c`
-   = +1164), committed by `0x502ac838` (STATE) and `0x502acb96`. The record dump (`0x50118662`, `0x50118ab7`,
-   `0x50118d20`) names the fields: STATE +0 L_STATUS_M, +4 L_ZMENC (the zoom step), +12 L_APACTnow; CHARACTER +0
-   L_REF_M, +4 L_ID[6], +10 L_NAME[32], +42 L_ZMENCdiv (the number of zoom entries), +48 L_FLwide, +50 L_FLtele, +64
-   L_VERSION; zoom entries of 16 bytes: L_FLenc, L_APmin, L_APmax, L_APACTmin, L_APACTmax, L_AFjdg, L_LDmaxmin.
-   Apertures are APEX x 256 (F = 2^(Av / 512), `0x5057379f`); focal lengths are mm, and the driver's derived values
-   (`0x50129a3e`, `0x50129980`, `0x501299a2`) store twice them, the 35 mm equivalents (`0xa32d4bb0` wide, `0xa32d4bb4`
-   tele, `0xa32d4bb8` now). The record accessor `0x502ac5ce` also needs the data-valid byte `0xa32d4b98`. S-LENS
-   fills a 12-40mm F2.8 PRO this way (values I: eight zoom steps 12..40 mm, F2.8 to F22); the derived apertures and
-   focal lengths come out as the driver computes them (24 / 80 mm equivalents). The exposure plan,
-   take_expose_calculate (`0x50597e82`), reads the scene's brightness from the AE result data objects `0xc12a`,
-   `0xc0ba`, `0xc0ca` (its work struct, `0x50598688`; `0x505613ea` picks one by the metering mode, `0xc0ba` in the
-   default ESP), which TAKE_EXPOSE's AE result writer `0x50596187` writes; the BV pair `0x62abd8a8/aa` is only carried
-   through. BV is APEX x 256 and the plan keeps Tv + Av - Sv = BV, Sv = log2(ISO / 3.125) x 256, so BV = (EV100 - 5)
-   x 256. The plan lands at `0x62a919dc` (+6 Tv, +10 Sv, +14 Av) and in the display properties: with no BV set (0)
-   it showed 1/60 F2.8 ISO 1600, shutter and aperture blinking (I: the ISO-auto ceiling's warning); for EV 12 it shows 1/250 F5.6 ISO 200. S-EXPOSE
-   sets the three objects through the setter `0x5004188b` and runs the plan natively once the application has started
-   and after each input on the shooting screen; S-SCENE's auto exposure is the plan. On the camera EXP calls
-   `0x50596187` back through TAKE_EXPOSE's callbacks (EXP_MOVIE for the through start's request, D; `docs/hle-gaps/4.2.md`
-   4.2.2). Open: what fixes
-   the ISO-auto range (base 200, ceiling 1600 in the lab); whether `0xc12a` and `0xc0ca` are the other metering modes'.
+60. **A real lens and the camera's own exposure plan (X, S-LENS, S-EXPOSE; item 37 superseded).** The lens driver's init
+   (`0x502ac2ce`) points `0xa32caa8c` at the static record `0xa3193780` and keeps three current copies (`0x502ac60b`: 0
+   STATE `0xa32ca5f4` = record +4, 1 CHARACTER `0xa32caa38` = +1096, 2 the zoom entry `0xa32caa7c` = +1164), committed
+   by `0x502ac838` (STATE) and `0x502acb96`. The record dump (`0x50118662`, `0x50118ab7`, `0x50118d20`) names the
+   fields: STATE +0 L_STATUS_M, +4 L_ZMENC (the zoom step), +12 L_APACTnow; CHARACTER +0 L_REF_M, +4 L_ID[6], +10
+   L_NAME[32], +42 L_ZMENCdiv (the number of zoom entries), +48 L_FLwide, +50 L_FLtele, +64 L_VERSION; zoom entries of
+   16 bytes: L_FLenc, L_APmin, L_APmax, L_APACTmin, L_APACTmax, L_AFjdg, L_LDmaxmin. Apertures are APEX x 256 (F = 2^(Av
+   / 512), `0x5057379f`); focal lengths are mm, and the driver's derived values (`0x50129a3e`, `0x50129980`,
+   `0x501299a2`) store twice them, the 35 mm equivalents (`0xa32d4bb0` wide, `0xa32d4bb4` tele, `0xa32d4bb8` now). The
+   record accessor `0x502ac5ce` also needs the data-valid byte `0xa32d4b98`. S-LENS fills a 12-40mm F2.8 PRO this way
+   (values I: eight zoom steps 12..40 mm, F2.8 to F22); the derived apertures and focal lengths come out as the driver
+   computes them (24 / 80 mm equivalents). The exposure plan, take_expose_calculate (`0x50597e82`), reads the scene's
+   brightness from the AE result data objects `0xc12a`, `0xc0ba`, `0xc0ca` (its work struct, `0x50598688`; `0x505613ea`
+   picks one by the metering mode, `0xc0ba` in the default ESP), which TAKE_EXPOSE's AE result writer `0x50596187`
+   writes; the BV pair `0x62abd8a8/aa` is only carried through. BV is APEX x 256 and the plan keeps Tv + Av - Sv = BV,
+   Sv = log2(ISO / 3.125) x 256, so BV = (EV100 - 5) x 256. The plan lands at `0x62a919dc` (+6 Tv, +10 Sv, +14 Av) and
+   in the display properties: with no BV set (0) it showed 1/60 F2.8 ISO 1600, shutter and aperture blinking (I: the
+   ISO-auto ceiling's warning); for EV 12 it shows 1/250 F5.6 ISO 200. S-EXPOSE gives the writer a record with the
+   scene's BV in each place (until 2026-12-24 it set the three objects itself; `docs/hle-gaps/4.3.md` 4.3.88) and runs
+   the plan natively once the application has started and after each input on the shooting screen; S-SCENE's auto
+   exposure is the plan. On the camera EXP calls `0x50596187` back through TAKE_EXPOSE's callbacks (EXP_MOVIE for the
+   through start's request, D; `docs/hle-gaps/4.2.md` 4.2.2). `0xc12a` is spot metering's and `0xc0ca` centre-weighted's
+   (X, 4.3.88). Open: what fixes the ISO-auto range (base 200, ceiling 1600 in the lab).
 61. **The shutter's sound (I, X, D, S-SHUTTERSND; 2026-11-02).** The stock firmware plays no sound at a release (I). The
    evidence is the third-party patch tool azqeurio/om-c-firmware (no licence; read, not run), whose OM-1 1.9 base images
    are byte-identical to the lab's: to get an "electronic shutter sound" it has to add both the sound and the call. It
@@ -1223,8 +1228,7 @@ would set; the REC mark (item 35) and the lens record's layout (item 37).
    **Open.** Shutter mode 1, at which TAKE sets efs_flg by the lens (`0x503b16e6..0x503b1707`, D), comes from no drive
    record; which setting gives it (the electronic first curtain, I) and how TAKE's modes map to the mec layer's curtain
    types (`docs/hle-gaps/7.md` 7.3) are not traced. The lab's SH1 takes a burst since 2026-12-23 (`docs/hle-gaps/4.3.md`
-   4.3.72); a mechanical sequential (drive 11) records its first picture and stops by name at the series' end
-   (`docs/hle-gaps/4.6.md` 4.6.26); the SH2, Pro Capture and silent sequential drives take no series (4.3.72 names where
-   each stops). Drive 34 records a picture within 14 s of S2's release (4.3.71; drives 5, 4 and 24 were not run there).
-   Only the single drives' silence is pinned; whether the mechanism's count (H-MECCOUNT) steps at an electronic release
-   is ?.
+   4.3.72), and since 2026-12-24 SH2 and Pro Capture SH1 and SH2 take theirs (4.3.78), a mechanical sequential (drive
+   11), silent Sequential (32) and Pro Capture (39) too (`docs/hle-gaps/4.6.md` 4.6.29). Drive 34 records a picture
+   within 14 s of S2's release (4.3.71; drives 5, 4 and 24 were not run there). Only the single drives' silence is
+   pinned; whether the mechanism's count (H-MECCOUNT) steps at an electronic release is ?.

@@ -327,7 +327,12 @@ export async function histEvfSession() {
     ok(ends.length === 1 && e.open === 0 && e.opened === OPEN_EVF && same(posts, [OPEN_TFT]) && acked.length === 1 && !(acked[0] & 0x100)
       && err && new RegExp(`firmware error log: ${h8(HIST_ERRLOG)} from \\S+ \\(disasm 0x501deccc\\)`).test(err.message),
       `the ISR's end branch as its code says: the channel's device not open (a2 ${h8(e?.open ?? 1)}, the opened word ${h8(e?.opened ?? 0)}), errlog ${h8(HIST_ERRLOG)}, the done callback posted with the channel's device bit (${posts.map(h8)}), INTST1 bit 8 acknowledged (INTST1 ${acked.map(h8)} at its return): ${err?.message.slice(0, 160)}`);
-    // the open's close of the TFT's channel came after it (DMAEN 0, INTEN1 0), and no run was on then
+    // the open's close of the TFT's channel came after it (DMAEN 0, INTEN1 0), and no run was on then. The CHANGE task
+    // makes the close (K-CHGTASK, docs/hle-gaps/4.1.md 4.1.54), below the lab task's priority, so after the open's
+    // step, in the lab time that follows it (the stand-in ran it inside the step until 2026-12-24)
+    const queued = lab.change_task.busy(), t1 = lab.lab_time();
+    while (lab.change_task.busy() && lab.lab_time() < t1 + 1000e6) s.idle_slice(lab.lab_time() + 50e6);
+    ok(queued && !lab.change_task.busy() && lab.change_task.taken.at(-1)?.cmd === 1, `the CHANGE task closes the TFT after the open's step (its message open then: ${queued}), in ${((lab.lab_time() - t1) / 1e6).toFixed(0)} ms`);
     ok(ch.w[R.DMAEN / 4] === 0 && ch.w[R.INTEN1 / 4] === 0 && lab.vsc.hist(TFT).state === 0 && vsc.ch[TFT].histRuns === runs0 + 1,
       `the open then closed the channel (DMAEN ${h8(ch.w[R.DMAEN / 4])}, INTEN1 ${h8(ch.w[R.INTEN1 / 4])}) with the unit idle (${lab.vsc.hist(TFT).state}) and no further run (${vsc.ch[TFT].histRuns - runs0})`);
   } catch (e) { bad.push(`evf: ${e.message.slice(0, 700)}`); }

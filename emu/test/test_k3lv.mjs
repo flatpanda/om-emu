@@ -1,21 +1,25 @@
 // S-K3IMG and the display switch on the kind-3 VSC (the E118 family; src/lab/display.mjs live_view_k3, src/lab/play.mjs
-// live_switch and connect; src/fw/facts.mjs connectStateAt and switchReaders, src/fw/models.mjs tp_mask_shooting and
+// live_switch and connect; src/fw/facts.mjs connectStateAt and switchReaders, src/fw/models.mjs
 // date_prompt_panel; docs/hle-gaps/4.9.md 4.9.4, 4.9.5):
 //   k3lvUnits    (firmware-free) the facts the rules read: the connect state at +12 on the family alone, the switch's
-//                two module-9 reads on E118, E122 and E120, none on E146 and E147; the hand values: the gesture mask
-//                E118's alone, the clock prompt's panel 206 on the family and nine of the E144 family; the kind-3 flag
-//                is the family's alone
+//                two module-9 reads on E118, E122 and E120, none on E146 and E147; no hand value of
+//                the gesture mask on any body, the clock prompt's panel 206 on the family and nine of the E144 family;
+//                the kind-3 flag is the family's alone
 //   k3lvSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs E118, E122 and E120, each in a process of
 //                its own), from the shooting screen (panel 10): live view on puts the scene on the TFT (the frame
 //                differs from live view off) with the lab's IMG1 attach in the channel; the eye sensor switches to the
 //                EVF (1024 x 768, the attach follows) and back to the TFT with H-CONNECT, H-EYESTATE, A-TPMASK-1 and
 //                the module 9 check all on; live view off takes the scene away, and the switches pass without it;
-//                S-K3IMG and S-EYEWORD are listed in use (H-REQ not). A second session switches both ways from the
+//                S-K3IMG and S-EYEWORD are listed in use (H-REQ not). Image Aspect at 3:2, 16:9, 1:1, 3:4 and 4:3 on
+//                each display (docs/hle-gaps/4.2.md 4.2.13): the scene's pixels, told by the mutant k3-no-img1's
+//                frames, fill the rectangle of that ratio in the middle of the display and none lies outside it;
+//                control: the mutant lv-scaled, the whole view at each. A second session switches both ways from the
 //                start's clock prompt (panel 206), which ends in the switch's step. Negative controls: the mutant
-//                k3-no-eye-event (S-EYEWORD without the module event) leaves the switch from the prompt on panel 0; on
+//                k3-no-eye-event (S-EYEWORD without the module event) ends the switch from the prompt on the prompt again; on
 //                E118 the mutant k3-no-img1 (no attach) leaves the live-view frame as with live view off, and the
 //                mutant k3-connect-131 (E143's index, 0x9622 on E118) fails H-CONNECT
 //   node emu/test/test_k3lv.mjs [--units] [--session]          (OM_EMU_MODEL=E118, E122 or E120 for the session)
+import { ASPECTS, changedBox, fitted } from './test_k2lv.mjs';
 const J = JSON.stringify;
 
 export async function k3lvUnits() {
@@ -29,8 +33,7 @@ export async function k3lvUnits() {
   ok(J(at) === J([...K3].sort()), `the connect state is at +12 on the E118 family alone: ${J(at)}`);
   const m9 = ['E118', 'E122', 'E120', 'E146', 'E147'].map((k) => FACTS[k].app?.module9_switch);
   ok(J(m9) === J([[0x506AD8ED, 0x506ADC1B], [0x5069C251, 0x5069C57F], [0x5065A751, 0x5065AA7F], [], []]), `the switch's two module-9 reads on the family, none on E146 and E147: ${J(m9)}`);
-  const masks = giving(Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, m.tp_mask_shooting])));
-  ok(J(masks) === J({ E118: 0x1F1 }), `only E118 gives tp_mask_shooting, 0x1f1: ${J(masks)}`);
+  ok(Object.values(MODELS).every((m) => m.tp_mask_shooting === undefined), 'no hand value of the shooting screen\'s gesture mask is left (the fact gui_touch, test/test_eyeplay.mjs)');
   const prompts = giving(Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, m.date_prompt_panel])));
   const P206 = [...K3, 'E144', 'E139', 'E134', 'E137', 'E125', 'E140', 'E130', 'E142', 'E133'].sort();
   ok(J(Object.keys(prompts).filter((m) => prompts[m] === 206).sort()) === J(P206) && prompts.E148 === 324 && ['E145', 'E129', 'E132'].every((m) => prompts[m] === null) && Object.keys(prompts).length === P206.length + 4,
@@ -52,6 +55,15 @@ const mainSteps = (r, { s, pl, idle, step }) => {
   step('evf, lv off', () => { pl.run_input({ type: 'switch', id: 'eye', value: 1 }); idle(800); });
   step('tft, lv off', () => { pl.run_input({ type: 'switch', id: 'eye', value: 0 }); idle(800); });
 };
+// Image Aspect on each display with the live view on; the frames kept
+const aspectSteps = (r, { s, pl, idle, step, set, fns }) => {
+  idle(5000);
+  pl.run_input({ type: 'scene', change: { liveview: true } }); idle(500);
+  for (const device of ['tft', 'evf']) {
+    if (device === 'evf') { pl.run_input({ type: 'switch', id: 'eye', value: 1 }); idle(800); }
+    for (const [name, v] of ASPECTS) step(`${device} ${name}`, () => set(fns.aspect, v));
+  }
+};
 // from the start's clock prompt: both switches
 const promptSteps = (r, { s, pl, idle, step }) => {
   idle(500);
@@ -64,11 +76,11 @@ async function run(mutant, steps = mainSteps) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const { SdCard } = await import('../src/lab/sdcard.mjs'), { areaFns } = await import('../src/lab/lvarea.mjs');
   const card = new SdCard(), holder = { open: () => card, save() {} };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, debug_api: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder });
-  const r = { steps: [] };
+  const r = { steps: [], frames: {} };
   try {
     pl.open_session();
     const s = pl.session;
@@ -78,11 +90,13 @@ async function run(mutant, steps = mainSteps) {
       try {
         fn();
         const f = s.frame('boundary');
+        r.frames[name] = f;
         r.steps.push({ name, device: s.device, size: [f[0], f[1]], sha: hash(f),
           attached: s.lv ? s.lab.k3_attached(s.device, s.lv.start) : null });
       } catch (e) { r.steps.push({ name, error: e.message.slice(0, 300) }); }
     };
-    steps(r, { s, pl, idle, step });
+    const set = (id, v) => { pl.run_input({ type: 'token', token: `SET:${id}=${v}` }); idle(500); };
+    steps(r, { s, pl, idle, step, set, fns: areaFns(s.lab.image) });
     r.used = pl.stand_ins_in_use();
   } catch (e) { r.error = e.message.slice(0, 500); }
   try { pl.close_session(); } catch { /* closed */ }
@@ -114,8 +128,17 @@ export async function k3lvSession() {
   const perrs = p.steps.filter((t) => t.error);
   ok(!p.error && p.panel === 206 && !perrs.length && p.after === 10 && at(p, 'evf').device === 'evf' && at(p, 'tft').device === 'tft',
     `${MODEL}: from the start's clock prompt (panel 206) the switch ends on the shooting screen, and back: ${p.error ?? J([p.panel, p.after, p.steps])}`);
-  ok(e.panel === 206 && /re-entry landed on GUI state 0x0108 panel 0,/.test(at(e, 'evf').error ?? ''),
-    `${MODEL}, the mutant k3-no-eye-event: the switch from the prompt is left on panel 0: ${e.error ?? J(e.steps)}`);
+  ok(!e.error && e.panel === 206 && e.after === 206 && at(e, 'evf').device === 'evf',
+    `${MODEL}, the mutant k3-no-eye-event: the prompt is not ended, the application's timer builds it again (H-PROMPTREST): ${e.error ?? J([e.panel, e.after, e.steps])}`);
+  const a = await run(undefined, aspectSteps), g = await run('k3-no-img1', aspectSteps), l = await run('lv-scaled', aspectSteps);
+  const aerrs = [a, g, l].flatMap((x) => [x.error, ...x.steps.map((t) => t.error)]).filter(Boolean);
+  ok(!aerrs.length && a.steps.length === 2 * ASPECTS.length && a.steps.every((t) => t.attached === true && t.device === t.name.slice(0, 3)), `${MODEL}: Image Aspect on both displays, every step composes with the attach: ${J([aerrs, a.steps])}`);
+  for (const d of ['tft', 'evf']) {
+    const boxes = (x) => ASPECTS.map(([n]) => { const k = `${d} ${n}`; return x.frames[k] && g.frames[k] ? changedBox(x.frames[k], g.frames[k]) : null; });
+    const got = boxes(a), fixed = boxes(l), want = ASPECTS.map(([n]) => fitted(d, d === 'evf' ? [1024, 768] : [720, 480], n));
+    ok(J(got) === J(want), `${MODEL} ${d}: the scene fills the rectangle of each aspect ratio and nothing else: ${J(got)}, want ${J(want)}`);
+    ok(fixed.every((b) => J(b) === J(d === 'evf' ? [0, 0, 1024, 768] : [0, 0, 720, 480])), `${MODEL} ${d}, the mutant lv-scaled: the whole view at every ratio: ${J(fixed)}`);
+  }
   if (MODEL === 'E118') {
     const n = await run('k3-no-img1'), c = await run('k3-connect-131');
     ok(!n.error && !at(n, 'lv on').error && at(n, 'lv on').sha === at(n, 'tft').sha && at(n, 'lv on').attached === false,

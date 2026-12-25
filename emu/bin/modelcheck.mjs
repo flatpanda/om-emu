@@ -33,22 +33,26 @@
 // cycles it back to the view it had, as a user would. A body in PROBE_XFAIL is expected to fail the probe, strictly:
 // its failure is printed and does not count, its pass does, so a fix forces the table's update. Each run's CPU fault
 // assumption hits (the children run the default --cpu-faults lenient) are held against CPU_FAULTS: a body takes no
-// value assumption but the ones listed for it, each at its one instruction, and the line names each one taken (the
-// memory-model ones, MEMORY_MODEL, are named and not held).
+// assumption but the ones listed for it, each at its one instruction (a store into CPU 0's page at its sites, each its
+// number of times), and the line names each one taken (A-LVFETCH is named and not held).
 // --patch FILE (repeatable) or --main FILE runs the path on patched firmware: the one MODEL named (another number of
 // models is refused), the overlay made and checked as bin/play.mjs makes it (checks/lib/env.mjs; a refusal fails the
 // run before any step), its line printed first, its audit after each device's line (src/lab/patchaudit.mjs); implies
 // --no-port (src/fw/ports.mjs stays the stock blocks' tables). The tables above are the stock firmware's.
+// A MODEL named without its unpacked firmware is refused before anything runs (exit 1); of the default set such bodies
+// are left out and named on the last line.
 //   node emu/bin/modelcheck.mjs [MODEL ...] [--no-port] [--card-size GiB] [--patch FILE... | --main FILE]
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { SdCard, cardSectors } from '../src/lab/sdcard.mjs';
 import { patchLine } from '../src/fw/patch.mjs';
 import { auditLine } from '../src/lab/patchaudit.mjs';
+import { heldFaults, FLASHRAM_E147 } from '../checks/lib/heldfaults.mjs';
 
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const args = process.argv.slice(2);
 // the options with a value: --card-size GiB, --patch FILE (repeatable), --main FILE
 const valued = new Set(), values = { '--card-size': [], '--patch': [], '--main': [] };
@@ -85,8 +89,9 @@ const noPort = args.includes('--no-port') || OVERLAY !== null;
 // body, its port step skipped, with its known refusals held strictly (FRAME_XFAIL; docs/hle-gaps/4.2.md 4.2.9; its
 // MENU_EVF_XFAIL entry is gone since its default is camapp 3, docs/hle-gaps/4.1.md 4.1.43)
 const REFERENCE = 'E143';
-const models = (want.length ? want : Object.keys(MODELS).filter((k) => k !== REFERENCE && MODELS[k].checked))
-  .filter((k) => fs.existsSync(path.join(REPO, romPath(MODELS[k]))));
+const chosen = want.length ? want : Object.keys(MODELS).filter((k) => k !== REFERENCE && MODELS[k].checked);
+const absent = chosen.filter((k) => !fs.existsSync(path.join(REPO, romPath(MODELS[k])))), models = chosen.filter((k) => !absent.includes(k));
+if (want.length && absent.length) { console.log(`modelcheck: no unpacked firmware for ${absent.join(', ')}${models.length ? ': nothing run' : ''}`); process.exit(1); }
 
 // [key, GUI state name after it, card images after it]
 const PATH = [['start', null, 0], ['s1', null, 0], ['s2', null, 1], ['play', 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', 1],
@@ -167,14 +172,13 @@ const EVF_PLAY = new Set(['E118', 'E120', 'E122', 'E148', 'E144', 'E139', 'E134'
 // assumptions whose value is the lab's (emu/FIDELITY-NOTES.md 3.2: A-CPU-*, A-UDF-*): a run's hits must be its card's
 // entries, each at its instruction alone (first and last pc); a hit not listed, at another pc, or a listed one not hit
 // fails the run, so a path that comes to depend on another unverified value, or no longer on one, forces the table's
-// update. A hit's value is the assumption's, not the camera's: the line names it. The memory-model assumptions of
-// FIDELITY 3.6 (MEMORY_MODEL: A-FLASHRAM, whose store into CPU 0's page is D, A-LVFETCH) are printed, not held: E147's
-// path stores into that page (X, 2026-12-14: A-FLASHRAM 35 times from 0x6017e9b3 to 0x6017f175 on the TFT), which code
-// is not read here
+// update. A hit's value is the assumption's, not the camera's: the line names it. A-FLASHRAM (FIDELITY 3.6), a store into
+// CPU 0's page 0x5000, is held by place and count: sites [[instruction, stores], ...] (E147's, checks/lib/heldfaults.mjs);
+// a store of any other body, or another store of E147's, fails the run. The rule is heldFaults there; A-LVFETCH, which no
+// run has met, is printed and not held
 // E144 was SDXC_XFAIL's until 2026-12-14, its runs pinned to --cpu-faults strict to hold the stop (FIDELITY-NOTES 3.2);
 // E118's divide was S-MOVRATE's (src/lab/camapp.mjs, retired 2026-12-14: the same frames, X; docs/model-survey.md
 // finding 59)
-const MEMORY_MODEL = new Set(['A-FLASHRAM', 'A-LVFETCH']);
 const CPU_FAULTS = {
   E118: [{ card: 'any', id: 'A-CPU-DIV0', at: 'card.movie_rate',
     why: 'its movie record time divides by the movie recorder\'s frame rate, 0 before a movie take on the camera too (docs/model-survey.md finding 59); the quotient goes to the record time\'s +20, which no caller on the path reads' }],
@@ -184,6 +188,8 @@ const CPU_FAULTS = {
   // by that size (docs/hle-gaps/4.8.md 4.8.7, D)
   E144: [{ card: 'sdxc', id: 'A-CPU-DIV0', at: 0x5032574f,
     why: 'its movie parameters divide by the 4K 60p rate query\'s size 0 with an exFAT card (docs/hle-gaps/4.8.md 4.8.7); the quotient, the dividend kept, becomes the movie time' }],
+  E147: [{ card: 'any', id: 'A-FLASHRAM', sites: FLASHRAM_E147,
+    why: 'cam.c\'s first init (0x502cd4ef) sets up its trace log and its four pools, whose variables this build links into CPU 0\'s local RAM (FIDELITY 3.2)' }],
 };
 // the bodies whose start waits for the user at a prompt S1 does not take to the shooting screen: model -> {state, the
 // prompt's GUI state; key, the key that answers it, or keys, the keys in their order; after, the GUI state's name
@@ -203,14 +209,14 @@ const J = process.argv[1], DEVICE = process.argv[2], PROBE_NS = ${PROBE_NS}, PRO
   REDRAW_MAX = ${REDRAW_MAX};
 const { createHash } = await import('node:crypto');
 const zlib = await import('node:zlib');
-const { loadImage, loadBlock, loadNand } = await import(J + '/bin/run.mjs');
+const { loadImage, loadBlock, loadNand, loadRomTail } = await import(J + '/bin/run.mjs');
 const { Player } = await import(J + '/src/lab/player.mjs');
 const { PLAYER_PARSER } = await import(J + '/scenarios/session_replay.mjs');
 const { A } = await import(J + '/src/fw/model.mjs');
 const { runtime } = await import(J + '/src/lab/hle.mjs');
 const { openVolume } = await import(J + '/refs/volume.mjs');
 const { memoryCard } = await import(J + '/src/lab/sdcard.mjs');
-const { cpuFaultsDoc } = await import(J + '/src/core/cpufaults.mjs');
+const { cpuFaultsDoc, flashRamSites } = await import(J + '/src/core/cpufaults.mjs');
 const { fact } = await import(J + '/src/fw/model.mjs');
 const SHOTS_QUERY = ${SHOTS_QUERY}, card = {};
 // --patch / --main: the overlay on this model's stock blocks (a refusal is the run's line, no step taken)
@@ -224,7 +230,7 @@ if (OVERLAY) {
     process.exit(0);
   }
 }
-const env = { rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), nand: loadNand(), createHash, ...(SECTORS === null ? {} : { card: memoryCard({ sectors: SECTORS }) }), deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
+const env = { rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), nand: loadNand(), romTail: loadRomTail(), createHash, ...(SECTORS === null ? {} : { card: memoryCard({ sectors: SECTORS }) }), deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
   ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}) };
 const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: DEVICE }, { ...env, wallClock: () => performance.now() / 1000 });
 pl.open_session();
@@ -328,12 +334,13 @@ if (s.storage) {
   } catch (e) { card.error = e.message.slice(0, 120); }
 }
 // the assumption hits (CPU_FAULTS) and each expected entry's instruction at run time ('card.movie_rate': the fact's
-// divu, null where the image has none)
+// divu, null where the image has none), or its sites'
 const expect = JSON.parse(process.argv[6] || '[]').map((e) => {
+  if (e.sites) return { ...e, sites: e.sites.map(([at, n]) => [runtime(at) >>> 0, n]) };
   const at = e.at === 'card.movie_rate' ? fact('card.movie_rate', null)?.div ?? null : e.at;
   return { ...e, pc: at === null ? null : '0x' + (runtime(at) >>> 0).toString(16) };
 });
-console.log(JSON.stringify({ steps: out, probe, card: s.storage ? card : null, faults: { doc: cpuFaultsDoc(), expect }, ...(fw ? { patch: fw.summary, audit: pl.patch_audit_doc() } : {}) }));
+console.log(JSON.stringify({ steps: out, probe, card: s.storage ? card : null, faults: { doc: cpuFaultsDoc(), sites: flashRamSites(), expect }, ...(fw ? { patch: fw.summary, audit: pl.patch_audit_doc() } : {}) }));
 `;
 let bad = 0;
 for (const m of models) {
@@ -417,21 +424,10 @@ for (const m of models) {
   if (card && (!card.mounted || !(card.shots > 0) || card.files !== pictures || card.found !== card.files || card.error)) {
     problems.push(`card: ${JSON.stringify(card)}, want mounted, shots from the card and ${pictures} file(s) read back`);
   }
-  // the assumption hits against CPU_FAULTS: each listed one at its instruction alone, none other
-  const hits = faults?.doc?.hits ?? {}, faulted = [];
-  for (const e of faults?.expect ?? []) {
-    const h = hits[e.id];
-    if (e.pc === null) problems.push(`cpu faults: ${e.id} expected at ${e.at}, which the image does not have; update CPU_FAULTS`);
-    else if (!h) problems.push(`cpu faults: no ${e.id} at ${e.pc}, expected (${e.why}); update CPU_FAULTS`);
-    else if (h.first_pc !== e.pc || h.last_pc !== e.pc) problems.push(`cpu faults: ${e.id} from ${h.first_pc} to ${h.last_pc}, expected at ${e.pc} alone (${e.why})`);
-    else faulted.push(`${e.id} ${h.count} x at ${e.pc} (${typeof e.at === 'number' ? '0x' + e.at.toString(16) : e.at}), expected: ${e.why}`);
-  }
-  const unlisted = Object.entries(hits).filter(([id]) => !(faults?.expect ?? []).some((e) => e.id === id));
-  const memory = unlisted.filter(([id]) => MEMORY_MODEL.has(id)), valued = unlisted.filter(([id]) => !MEMORY_MODEL.has(id));
-  if (memory.length) notes.push(`memory model: ${memory.map(([id, h]) => `${id} ${h.count} x from ${h.first_pc} to ${h.last_pc}`).join(', ')} (FIDELITY 3.6, not held)`);
-  if (valued.length) problems.push(`cpu faults: ${valued.map(([id, h]) => `${id} ${h.count} x from ${h.first_pc} to ${h.last_pc}`).join(', ')}, not in CPU_FAULTS (an unverified value on the path)`);
-  if (faults?.doc?.mode !== 'lenient') problems.push(`cpu faults: mode ${faults?.doc?.mode}, want the default lenient`);
-  if (faulted.length) notes.push(`assumed ${faulted.join('; ')}`);
+  // the assumption hits against CPU_FAULTS: each listed one at its instruction (or its sites) alone, none other
+  const judged = heldFaults(faults);
+  problems.push(...judged.problems);
+  notes.push(...judged.notes);
   const shown = (probe?.count && !probe.back ? `, count at ${box(probe.count)}${probe.redraw ? ` (redrawn by ${probe.redraw} x ${PROBE_REDRAW[m].toUpperCase()})` : ''}` : '')
     + (card ? `; card ${card.gib} GiB ${card.kind}: ${card.type ?? '?'} '${card.label}'${card.cluster_kib ? ` at sector ${card.start} (${card.cluster_kib} KiB clusters)` : ''} ${card.formatted ? 'formatted, ' : ''}${card.shots} shots, ${card.found} file(s) read back` : '');
   console.log(`${m} (${MODELS[m].name}) ${device}: ${problems.length ? 'FAILED ' + problems.join('; ') : 'ok'} — ${steps.map(([k, st, , n, f]) => `${k} 0x${st.toString(16)} ${n} ${f}`).join(', ')}${shown}${notes.length ? '; ' + notes.join('; ') : ''}`);
@@ -439,8 +435,6 @@ for (const m of models) {
   if (problems.length) bad++;
   }
 }
-if (!models.length) {
-  console.log(want.length ? `modelcheck: no unpacked firmware for ${want.join(', ')}` : 'modelcheck: no ported model with its firmware unpacked');
-  if (want.length) process.exit(1);
-}
+if (!models.length) console.log('modelcheck: no ported model with its firmware unpacked');
+if (absent.length) console.log(`modelcheck: NOT RUN, no unpacked firmware: ${absent.join(', ')}`);
 process.exit(bad ? 1 : 0);

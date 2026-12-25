@@ -11,8 +11,9 @@
 //   node emu/bin/site.mjs --list     (the files, one per line, relative to emu/)
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const EMU = path.resolve(new URL('..', import.meta.url).pathname);
+export const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const SITE_ROOTS = ['index.html'];
 export const SITE_TYPES = ['.html', '.mjs', '.js', '.css', '.json', '.svg', '.png', '.ico'];
 
@@ -119,7 +120,7 @@ export async function serveSite(dir, prefix, host = '127.0.0.1') {
   return { server, origin, base: origin + prefix, served };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const a = process.argv.slice(2);
   try {
     if (a[0] === '--list' && a.length === 1) console.log(siteFiles().join('\n'));

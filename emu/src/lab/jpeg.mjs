@@ -104,8 +104,12 @@ export function jpegOfFrame([w, h, rows], { dht: given = null } = {}) {
 //   decodeJpeg(bytes) -> { width, height, bytes (SOI to EOI), components: [{ id, h, v, width, height, samples }] }
 // Each component's samples are at its own resolution (no upsampling, no colour conversion). What it does not decode
 // is refused with a RangeError: no SOI, another frame type than SOF0, a sample precision other than 8, 16-bit
-// quantization tables, restart intervals, a scan that is not the frame's one interleaved scan, a missing table, a code
-// the tables do not hold, data that ends before EOI (the message then says "the data ends before").
+// quantization tables, restart intervals, sampling factors outside 1..4 (T.81 B.2.2), a scan that is not of all the
+// frame's components, a missing table, a code the tables do not hold, data that ends before EOI (the message then says
+// "the data ends before"). Fill bytes before a marker (B.1.1.2) are passed over.
+//   new JpegStream().push(bytes) -> the picture, or null while the data ends before EOI (short: that message)
+// takes the same stream in pieces, each once: a segment or a block that a piece cuts is read again with the next one,
+// and nothing before it, so a file in many parts costs what it does in one. The first piece is kept, not copied.
 const NATURAL = (() => {                         // zigzag index -> natural (row-major) index, T.81 Figure A.6
   const out = new Uint8Array(64);
   let k = 0;
@@ -140,65 +144,98 @@ function idct8(v, o, step, t) {
 }
 const u8 = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);
 
+const no = (why) => { throw new RangeError(`decodeJpeg: ${why}`); };
+const SHORT = Symbol('the data ends');           // thrown inside a block that the bytes given so far cut
 export function decodeJpeg(bytes) {
-  const be16 = (o) => (bytes[o] << 8) | bytes[o + 1];
-  const no = (why) => { throw new RangeError(`decodeJpeg: ${why}`); };
-  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) no('no SOI');
-  const quant = [], huff = [[], []];
-  let frame = null, at = 2;
-  for (;;) {
-    if (at + 4 > bytes.length) no('the data ends before a scan');
-    if (bytes[at] !== 0xff) no(`no marker at ${at}`);
-    const marker = bytes[at + 1], len = be16(at + 2), body = at + 4, end = at + 2 + len;
-    if (len < 2) no(`segment 0x${marker.toString(16)} at ${at} has length ${len}`);
-    if (end > bytes.length) no(`the data ends before the end of segment 0x${marker.toString(16)} at ${at}`);
-    if (marker === 0xdb) {
-      for (let p = body; p < end; p += 65) {
-        if (p + 65 > end) no('a truncated quantization table');
-        if (bytes[p] >> 4) no('a 16-bit quantization table');
-        quant[bytes[p] & 15] = bytes.subarray(p + 1, p + 65);
+  const stream = new JpegStream(), pic = stream.push(bytes);
+  if (pic === null) throw new RangeError(stream.short);
+  return pic;
+}
+export class JpegStream {
+  constructor() {
+    this.buf = null; this.length = 0; this.own = false;    // the bytes given so far: the first length of buf
+    this.at = 2; this.quant = []; this.huff = [[], []]; this.frame = null;     // the headers up to at
+    this.scan = null; this.short = '';
+  }
+  push(bytes) {
+    const length = this.length + bytes.length;
+    if (!this.length) this.buf = bytes;
+    else if (bytes.length) {
+      if (length > this.buf.length || !this.own) {
+        const buf = new Uint8Array(2 * length);
+        buf.set(this.buf.subarray(0, this.length)); this.buf = buf; this.own = true;
       }
-    } else if (marker === 0xc4) {
-      for (let p = body; p < end;) {
-        if (p + 17 > end) no('a truncated Huffman table');
-        const bits = bytes.subarray(p + 1, p + 17);
-        let n = 0;
-        for (const b of bits) n += b;
-        if (p + 17 + n > end) no('a truncated Huffman table');
-        if ((bytes[p] >> 4) > 1) no(`Huffman table class ${bytes[p] >> 4}`);
-        huff[bytes[p] >> 4][bytes[p] & 15] = decodeTable(bits, bytes.subarray(p + 17, p + 17 + n));
-        p += 17 + n;
-      }
-    } else if (marker === 0xc0) {
-      if (frame) no('a second frame');
-      if (body + 6 > end || body + 6 + 3 * bytes[body + 5] > end) no('a truncated frame header');
-      if (bytes[body] !== 8) no(`${bytes[body]}-bit samples`);
-      frame = { height: be16(body + 1), width: be16(body + 3), components: [] };
-      for (let i = 0, p = body + 6; i < bytes[body + 5]; i++, p += 3) {
-        frame.components.push({ id: bytes[p], h: bytes[p + 1] >> 4, v: bytes[p + 1] & 15, tq: bytes[p + 2] });
-      }
-      if (!frame.width || !frame.height || !frame.components.length) no('an empty frame');
-    } else if (marker >= 0xc1 && marker <= 0xcf && marker !== 0xc8 && marker !== 0xcc) {
-      no(`frame type SOF${marker - 0xc0}: only the baseline SOF0 is decoded`);
-    } else if (marker === 0xdd) {
-      if (body + 2 > end) no('a truncated DRI segment');
-      if (be16(body)) no('a restart interval');
-    } else if (marker === 0xda) {
-      if (!frame) no('a scan before the frame');
-      if (body + 1 > end) no('a truncated scan header');
-      const n = bytes[body];
-      if (body + 4 + 2 * n > end) no('a truncated scan header');
-      if (n !== frame.components.length) no(`a scan of ${n} of the frame's ${frame.components.length} components`);
-      for (let i = 0; i < n; i++) {
-        const c = frame.components[i], p = body + 1 + 2 * i;
-        if (bytes[p] !== c.id) no('the scan\'s components are not in the frame\'s order');
-        c.dc = huff[0][bytes[p + 1] >> 4]; c.ac = huff[1][bytes[p + 1] & 15]; c.q = quant[c.tq];
-        if (!c.dc || !c.ac || !c.q) no(`component ${c.id} names a table the headers do not give`);
-      }
-      if (bytes[body + 1 + 2 * n] !== 0 || bytes[body + 2 + 2 * n] !== 63 || bytes[body + 3 + 2 * n] !== 0) no('not a sequential scan');
-      return scanOf(bytes, end, frame, no);
-    } else if (marker === 0xd9) no('EOI before a scan');
-    at = end;
+      this.buf.set(bytes, this.length);
+    }
+    this.length = length;
+    const data = this.buf.subarray(0, length), why = (this.scan === null ? this.headers(data) : '') || this.scan(data);
+    if (typeof why !== 'string') return why;
+    this.short = `decodeJpeg: the data ends before ${why}`;
+    return null;
+  }
+  // the segments up to the scan's: '' with the scan set, or what the data ends before
+  headers(bytes) {
+    const be16 = (o) => (bytes[o] << 8) | bytes[o + 1], { quant, huff } = this;
+    if ((bytes.length > 0 && bytes[0] !== 0xff) || (bytes.length > 1 && bytes[1] !== 0xd8)) no('no SOI');
+    for (;;) {
+      let { at, frame } = this;
+      while (bytes[at] === 0xff && bytes[at + 1] === 0xff) at += 1;
+      if (at + 4 > bytes.length) return 'a scan';
+      if (bytes[at] !== 0xff) no(`no marker at ${at}`);
+      const marker = bytes[at + 1], len = be16(at + 2), body = at + 4, end = at + 2 + len;
+      if (len < 2) no(`segment 0x${marker.toString(16)} at ${at} has length ${len}`);
+      if (end > bytes.length) return `the end of segment 0x${marker.toString(16)} at ${at}`;
+      if (marker === 0xdb) {
+        for (let p = body; p < end; p += 65) {
+          if (p + 65 > end) no('a truncated quantization table');
+          if (bytes[p] >> 4) no('a 16-bit quantization table');
+          quant[bytes[p] & 15] = bytes.subarray(p + 1, p + 65);
+        }
+      } else if (marker === 0xc4) {
+        for (let p = body; p < end;) {
+          if (p + 17 > end) no('a truncated Huffman table');
+          const bits = bytes.subarray(p + 1, p + 17);
+          let n = 0;
+          for (const b of bits) n += b;
+          if (p + 17 + n > end) no('a truncated Huffman table');
+          if ((bytes[p] >> 4) > 1) no(`Huffman table class ${bytes[p] >> 4}`);
+          huff[bytes[p] >> 4][bytes[p] & 15] = decodeTable(bits, bytes.subarray(p + 17, p + 17 + n));
+          p += 17 + n;
+        }
+      } else if (marker === 0xc0) {
+        if (frame) no('a second frame');
+        if (body + 6 > end || body + 6 + 3 * bytes[body + 5] > end) no('a truncated frame header');
+        if (bytes[body] !== 8) no(`${bytes[body]}-bit samples`);
+        this.frame = frame = { height: be16(body + 1), width: be16(body + 3), components: [] };
+        for (let i = 0, p = body + 6; i < bytes[body + 5]; i++, p += 3) {
+          frame.components.push({ id: bytes[p], h: bytes[p + 1] >> 4, v: bytes[p + 1] & 15, tq: bytes[p + 2] });
+        }
+        if (!frame.width || !frame.height || !frame.components.length) no('an empty frame');
+        const odd = frame.components.find((c) => !(c.h >= 1 && c.h <= 4 && c.v >= 1 && c.v <= 4));
+        if (odd) no(`component ${odd.id} has the sampling factors ${odd.h}x${odd.v}, not 1 to 4`);
+      } else if (marker >= 0xc1 && marker <= 0xcf && marker !== 0xc8 && marker !== 0xcc) {
+        no(`frame type SOF${marker - 0xc0}: only the baseline SOF0 is decoded`);
+      } else if (marker === 0xdd) {
+        if (body + 2 > end) no('a truncated DRI segment');
+        if (be16(body)) no('a restart interval');
+      } else if (marker === 0xda) {
+        if (!frame) no('a scan before the frame');
+        if (body + 1 > end) no('a truncated scan header');
+        const n = bytes[body];
+        if (body + 4 + 2 * n > end) no('a truncated scan header');
+        if (n !== frame.components.length) no(`a scan of ${n} of the frame's ${frame.components.length} components`);
+        for (let i = 0; i < n; i++) {
+          const c = frame.components[i], p = body + 1 + 2 * i;
+          if (bytes[p] !== c.id) no('the scan\'s components are not in the frame\'s order');
+          c.dc = huff[0][bytes[p + 1] >> 4]; c.ac = huff[1][bytes[p + 1] & 15]; c.q = quant[c.tq];
+          if (!c.dc || !c.ac || !c.q) no(`component ${c.id} names a table the headers do not give`);
+        }
+        if (bytes[body + 1 + 2 * n] !== 0 || bytes[body + 2 + 2 * n] !== 63 || bytes[body + 3 + 2 * n] !== 0) no('not a sequential scan');
+        this.scan = scanOf(end, frame);
+        return '';
+      } else if (marker === 0xd9) no('EOI before a scan');
+      this.at = end;
+    }
   }
 }
 
@@ -267,14 +304,16 @@ export function encodeJpeg(w, h, [ys, cbs, crs], { quant, huff }) {
   return out;
 }
 
-function scanOf(bytes, start, frame, no) {
-  let p = start, acc = 0, left = 0;
+// The scan's data from start on: a function of all the bytes given so far that decodes on from the block it stopped at,
+// and returns the picture, or what the data ends before
+function scanOf(start, frame) {
+  let bytes = null, p = start, acc = 0, left = 0;
   const bit = () => {
     if (left === 0) {
-      if (p >= bytes.length) no('the data ends before the last block');
+      if (p >= bytes.length) throw SHORT;
       acc = bytes[p++];
       if (acc === 0xff) {
-        if (p >= bytes.length) no('the data ends before the last block');   // a cut between 0xff and its stuffed 0
+        if (p >= bytes.length) throw SHORT;      // a cut between 0xff and its stuffed 0
         if (bytes[p] !== 0) no(`marker 0x${bytes[p].toString(16)} inside the entropy data at ${p - 1}`);
         p += 1;
       }
@@ -298,45 +337,69 @@ function scanOf(bytes, start, frame, no) {
     return v < (1 << (size - 1)) ? v - (1 << size) + 1 : v;
   };
   const hmax = Math.max(...frame.components.map((c) => c.h)), vmax = Math.max(...frame.components.map((c) => c.v));
-  const cols = Math.ceil(frame.width / (8 * hmax)), rows = Math.ceil(frame.height / (8 * vmax));
+  // the MCU: each component's h x v blocks, or one block where the scan has one component, whatever its factors are
+  // (A.2.2: such a scan is not interleaved)
+  const alone = frame.components.length === 1, mh = alone ? 1 : hmax, mv = alone ? 1 : vmax;
+  const cols = Math.ceil(frame.width / (8 * mh)), rows = Math.ceil(frame.height / (8 * mv));
   for (const c of frame.components) {
     c.width = Math.ceil((frame.width * c.h) / hmax); c.height = Math.ceil((frame.height * c.v) / vmax);
-    c.pitch = cols * c.h * 8; c.plane = new Uint8Array(c.pitch * rows * c.v * 8); c.pred = 0;
+    c.bh = alone ? 1 : c.h; c.bv = alone ? 1 : c.v;
+    c.pitch = cols * c.bh * 8; c.plane = null; c.pred = 0;
   }
+  // the MCU's blocks in order: [component, column, row]
+  const mcu = frame.components.flatMap((c) => Array.from({ length: c.bh * c.bv }, (_, i) => [c, i % c.bh, Math.floor(i / c.bh)]));
   const block = new Float64Array(64), t = new Float64Array(8);
-  for (let my = 0; my < rows; my++) for (let mx = 0; mx < cols; mx++) {
-    for (const c of frame.components) for (let by = 0; by < c.v; by++) for (let bx = 0; bx < c.h; bx++) {
-      c.pred += value(symbol(c.dc));
-      let last = 0;                              // the highest zigzag index that holds a coefficient
-      for (let k = 1; k < 64; k++) {
-        const rs = symbol(c.ac), run = rs >> 4, size = rs & 15;
-        if (!size) { if (run !== 15) break; k += 15; continue; }
-        k += run;
-        if (k > 63) no('a run past the block\'s end');
-        if (!last) block.fill(0);
-        block[NATURAL[k]] = value(size) * c.q[k];
-        last = k;
-      }
-      const o = (my * c.v + by) * 8 * c.pitch + (mx * c.h + bx) * 8, dc = c.pred * c.q[0];
-      if (!last) {                               // the DC coefficient alone: every sample its level
-        const s = u8(Math.round(dc / 8 + 128));
-        for (let y = 0; y < 8; y++) c.plane.fill(s, o + y * c.pitch, o + y * c.pitch + 8);
-        continue;
-      }
-      block[0] = dc;
-      for (let y = 0; y < 8; y++) idct8(block, 8 * y, 1, t);
-      for (let x = 0; x < 8; x++) idct8(block, x, 8, t);
-      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) c.plane[o + y * c.pitch + x] = u8(Math.round(block[8 * y + x] + 128));
+  const decode = (c, column, row) => {
+    c.pred += value(symbol(c.dc));
+    let last = 0;                                // the highest zigzag index that holds a coefficient
+    for (let k = 1; k < 64; k++) {
+      const rs = symbol(c.ac), run = rs >> 4, size = rs & 15;
+      if (!size) { if (run !== 15) break; k += 15; continue; }
+      k += run;
+      if (k > 63) no('a run past the block\'s end');
+      if (!last) block.fill(0);
+      block[NATURAL[k]] = value(size) * c.q[k];
+      last = k;
     }
+    const o = row * 8 * c.pitch + column * 8, dc = c.pred * c.q[0];
+    if (!last) {                                 // the DC coefficient alone: every sample its level
+      const s = u8(Math.round(dc / 8 + 128));
+      for (let y = 0; y < 8; y++) c.plane.fill(s, o + y * c.pitch, o + y * c.pitch + 8);
+      return;
+    }
+    block[0] = dc;
+    for (let y = 0; y < 8; y++) idct8(block, 8 * y, 1, t);
+    for (let x = 0; x < 8; x++) idct8(block, x, 8, t);
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) c.plane[o + y * c.pitch + x] = u8(Math.round(block[8 * y + x] + 128));
+  };
+  let my = 0, mx = 0, n = 0;                     // the next block: its MCU and its place there
+  // a block takes two codes, so two bits at least: until the data could hold them all, nothing is read, and a damaged
+  // size asks for no memory
+  const least = start + Math.ceil((rows * cols * mcu.length) / 4);
+  return (data) => {
+    bytes = data;
+    if (bytes.length < least) return 'the last block';
+    for (const c of frame.components) c.plane ??= new Uint8Array(c.pitch * rows * c.bv * 8);
+    for (; my < rows; my++, mx = 0) for (; mx < cols; mx++, n = 0) for (; n < mcu.length; n++) {
+      const [c, bx, by] = mcu[n], from = p, bits = acc, some = left, pred = c.pred;
+      try { decode(c, mx * c.bh + bx, my * c.bv + by); } catch (e) {
+        if (e !== SHORT) throw e;
+        p = from; acc = bits; left = some; c.pred = pred;
+        return 'the last block';
+      }
+    }
+    return ended();
+  };
+  function ended() {
+    // the bytes the scan's last bits came from, then EOI (a fill byte or two before it is passed over)
+    while (p < bytes.length && bytes[p] === 0xff && bytes[p + 1] === 0xff) p += 1;
+    if (p + 2 > bytes.length) return 'EOI';
+    if (bytes[p] !== 0xff || bytes[p + 1] !== 0xd9) no(`no EOI after the last block (at ${p})`);
+    return { width: frame.width, height: frame.height, bytes: p + 2,
+      components: frame.components.map((c) => {
+        const samples = new Uint8Array(c.width * c.height);
+        for (let y = 0; y < c.height; y++) samples.set(c.plane.subarray(y * c.pitch, y * c.pitch + c.width), y * c.width);
+        return { id: c.id, h: c.h, v: c.v, width: c.width, height: c.height, samples };
+      }) };
   }
-  // the bytes the scan's last bits came from, then EOI (a fill byte or two before it is passed over)
-  while (p < bytes.length && bytes[p] === 0xff && bytes[p + 1] === 0xff) p += 1;
-  if (p + 2 > bytes.length) no('the data ends before EOI');
-  if (bytes[p] !== 0xff || bytes[p + 1] !== 0xd9) no(`no EOI after the last block (at ${p})`);
-  return { width: frame.width, height: frame.height, bytes: p + 2,
-    components: frame.components.map((c) => {
-      const samples = new Uint8Array(c.width * c.height);
-      for (let y = 0; y < c.height; y++) samples.set(c.plane.subarray(y * c.pitch, y * c.pitch + c.width), y * c.width);
-      return { id: c.id, h: c.h, v: c.v, width: c.width, height: c.height, samples };
-    }) };
 }

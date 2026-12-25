@@ -106,16 +106,25 @@ const CASES = {
         if (id) ok(v1 === v0 + value && raw(id) === v0, `${name}, ${w}+1 -1: setting ${id} by ${value} and back: ${v0}, ${v1}, ${raw(id)}`);
       }
     }
-    // (the last dial below, at P: after a turn of the mode dial E120's main one shifts no program while the pop-up strobe
-    // is raised, as the lab starts it; with the strobe's switch 0x1215 closed it does, X)
+    // (each dial below, at P: after a turn of the mode dial E120's main one shifts no program while the pop-up strobe is
+    // raised; closed, as a session starts, it does, X; docs/model-survey.md finding 180)
     mode(ALL[0]);
     s.touch('down', 450, 250); idle(100); s.touch('up', 450, 250); idle(900);
     ok(key('ok') !== SHOOTING, `OK after a touch opens the control panel: 0x${lab.state().toString(16)}`);
     ok(key('menu') !== SHOOTING, `MENU: 0x${lab.state().toString(16)}`);
     for (let i = 0; i < 2 && lab.state() !== SHOOTING; i++) key('menu');
     ok(lab.state() === SHOOTING, `MENU again, back to shooting: 0x${lab.state().toString(16)}`);
-    const w = dials.at(-1), p0 = plan(), r = dial(w, 1), p1 = plan();
-    ok(r.unread === null && !same(p1, p0), `a dial still moves the plan after the touch: ${J([p0, p1])}`);
+    for (const w of dials) {
+      const p0 = plan(), r = dial(w, 1), p1 = plan();
+      ok(r.unread === null && !same(p1, p0), `${w}+1 still moves the plan after the touch: ${J([p0, p1])}`);
+      dial(w, -1);
+    }
+    if (MODEL === 'E120') {                          // the control: with the strobe raised the main dial shifts none
+      s.switch_input('strobe', 1); idle(1500); mode('A'); mode('P');
+      const p0 = plan(), r = dial('main', 1), p1 = plan();
+      ok(r.unread === null && same(p1, p0), `main+1 with the strobe raised, after a turn: ${J([p0, p1])}`);
+      dial('main', -1); s.switch_input('strobe', 0); idle(1500); mode('A'); mode('P');
+    }
     const shots = () => s.camapp.images.length, t0 = shots();
     for (const [k, d] of [['s1', 'down'], ['s2', 'down'], ['s2', 'up'], ['s1', 'up']]) { s.key(k, d); idle(800); }
     idle(1500);

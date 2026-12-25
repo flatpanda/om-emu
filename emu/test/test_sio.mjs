@@ -6,8 +6,11 @@
 //             receive, a receive without a read segment); S-CHARGER's write and read-back, and its refusals (another
 //             address or register, a read of a register not written, a read of two bytes, a read with no register
 //             named)
+//   busUnits  two devices on one controller (E143's channels 9 and 10, src/lab/sio.mjs SioBus): each transfer goes to
+//             the device with its address, a third address is refused; the refusals of attach: the same address, no
+//             address, a raw device, a channel taken; control: a device alone on its controller gets every address
 //   node emu/test/test_sio.mjs
-import { iicSegments, SioError } from '../src/lab/sio.mjs';
+import { iicSegments, SioBus, SioError } from '../src/lab/sio.mjs';
 import { IntCharger, ChargerError, CHARGER_ADDRESS } from '../src/lab/charger.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e instanceof cls) return true; throw e; } };
@@ -44,9 +47,36 @@ export function sioUnits() {
   return { checks, bad };
 }
 
+export function busUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const MAP = 0x1000, TX = 0x2000, RX = 0x3000, INDEX = { 9: 5, 10: 5, 11: 5, 15: 10 }, tx = new Map();
+  const device = (label, address, more = {}) => ({ label, address, got: [], write(a, d) { this.got.push([a, ...d]); }, read(a, n) { this.got.push([a, 'read']); return new Uint8Array(n).fill(address ?? 0); }, status: () => null, ...more });
+  // a lab of what the bus asks for: the channel map, the bytes of a transfer and no restart list
+  const open = (channel, dev) => {
+    const hooks = [], bus = new SioBus({ sim: { u32: (a) => (a === bus.f.channels ? MAP : a === bus.f.restart + 20 && tx.has('list') ? 0x4000 : a === 0x4000 ? 1 : a === 0x4004 ? 0x4008 : a === 0x4008 ? tx.get('list') : 0),
+      read: (a, n) => (a >= MAP && a < MAP + 40 ? Uint8Array.of(INDEX[(a - MAP) / 2]) : tx.get(TX).subarray(0, n)) }, hook: (a, f) => hooks.push(f), lt: { idle_steps: [] } }, [{ channel, device: dev }]);
+    bus.bring_up(true);
+    const h = { finish: () => {} };
+    return { bus, write: (...b) => { tx.set(TX, Uint8Array.from(b)); tx.delete('list'); hooks[1](h, { d0: 5, d1: b.length, a0: TX, a1: 0, mdr: 0 }); return bus.transfers.at(-1).channel; },
+      read: (n, ...b) => { tx.set(TX, Uint8Array.from(b)); tx.set('list', b.length - 1); hooks[0](h, { d0: 5, d1: b.length, a0: RX, a1: n, mdr: 0 }); hooks[1](h, { d0: 5, d1: b.length, a0: TX, a1: 0, mdr: 0 }); return [...bus.ends.at(-1).rx.bytes]; } };
+  };
+  const chip = device('chip', 0x45), part = device('part', 0x6a), t = open(10, chip);
+  t.bus.attach(9, part);
+  const at = [t.write(0x8a, 1, 2), t.write(0xd4, 3, 4)], back = t.read(2, 0x8a, 7, 0x8b);
+  ok(at.join() === '10,9' && JSON.stringify([chip.got, part.got]) === JSON.stringify([[[0x45, 1, 2], [0x45, 7], [0x45, 'read']], [[0x6a, 3, 4]]]) && back.join() === '69,69', `each device gets its address's transfers: channels ${at}, ${JSON.stringify([chip.got, part.got])}, read ${back}`);
+  ok(throwsAs(() => t.write(0x36, 1), SioError), 'an address of neither device is refused');
+  for (const [what, ch, d] of [['the same address', 11, device('twin', 0x6a)], ['no address', 11, device('other', undefined)], ['a raw device', 11, device('raw', 1, { rawLink: true })], ['a channel taken', 9, device('second', 2)]]) ok(throwsAs(() => t.bus.attach(ch, d), SioError), `attach: ${what} is refused`);
+  const alone = device('alone', undefined), c = open(10, alone);
+  c.bus.attach(15, device('raw', undefined, { rawLink: true }));
+  ok(c.write(0x36, 1) === 10 && alone.got.length === 1, 'the control, a device alone on its controller gets every address');
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const u = sioUnits();
-  console.log(`PER_SIO IIC and charger units: ${u.checks - u.bad.length}/${u.checks}`);
-  u.bad.forEach((x) => console.log('  ', x));
-  process.exit(u.bad.length ? 1 : 0);
+  const u = sioUnits(), b = busUnits();
+  console.log(`PER_SIO IIC and charger units: ${u.checks - u.bad.length}/${u.checks}; two devices on a controller: ${b.checks - b.bad.length}/${b.checks}`);
+  [...u.bad, ...b.bad].forEach((x) => console.log('  ', x));
+  process.exit(u.bad.length + b.bad.length ? 1 : 0);
 }

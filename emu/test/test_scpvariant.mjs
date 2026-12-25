@@ -169,10 +169,10 @@ export async function scpVariantSession() {
         const famP = after.log[0] === 'picker' ? SCP.PASM : FUNC_CURSOL.PASM;
         ok(after.log.length === 3 && after.log[1] === famP && after.log[2] === GUI.DTL && after.gui === GUI.DTL, `P after the live guide: ${brief(after)}; want ${famP} and 0x0403`);
         setMode(28, [0, 69, 1, 0]);
-        // the ART selection's frame does not composite (PLANC_UNOBSERVED, ch 2 off 0x624: section 11 Open), so no frame
-        const art = press('ART', false);
+        // the ART selection shows the plane C3D draws into (IMG2, A-IMGARGB-1, docs/hle-gaps/4.2.md 4.2.14), empty here
+        const art = press('ART');
         const famA = art.log[0] === 'picker' ? SCP.ART : FUNC_CURSOL.ART;
-        ok(art.log.length === 3 && art.log[1] === famA && art.log[2] === GUI.ART_SELECT && art.gui === GUI.ART_SELECT && art.panel === 82, `ART: ${brief(art)}; want ${famA} and 0x0410 panel 82`);
+        ok(art.log.length === 3 && art.log[1] === famA && art.log[2] === GUI.ART_SELECT && art.gui === GUI.ART_SELECT && art.panel === 82 && art.frame !== shooting, `ART: ${brief(art)}; want ${famA} and 0x0410 panel 82`);
         ok(after.log[0] === 'picker' && art.log[0] === 'picker' && lab.get(MODE_LV_STATE) === 1, `after the live guide MODE_LV_STATE ${lab.get(MODE_LV_STATE)} and the SCP's family: ${after.log[0]}, ${art.log[0]}`);
       } else {
         dial('MOVIE');

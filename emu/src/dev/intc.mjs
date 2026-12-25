@@ -164,8 +164,9 @@ export class Intc {
     this.recompute();
   }
   drive(irq) { this.driven[irq] = 1; this.dbg[D.LINES + irq] |= 0x80; }
-  // ---- inter-CPU pending bits (A-IPI): bank 0's bits drive IRQ 324's line; a set of banks 1..3 is logged in the
-  // xcpu ring {bank, value, pc, insns lo} (their CPUs are not modelled). A set whose bits are pending already counts.
+  // ---- inter-CPU pending bits (A-IPI): bank 0's bits drive IRQ 324's line, another core's (enableSecond) IRQ 324 in
+  // its own bank; those of a bank with no core drive nothing. Every set of banks 1..3 is logged in the xcpu ring {bank,
+  // value, pc, insns lo}. A set whose bits are pending already counts.
   ipiUpdate(b) {
     this.dset(D.PENDING + 4 * b, this.pending[b]);
     const e = this.secOf(b);

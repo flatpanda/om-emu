@@ -27,10 +27,11 @@
 // the workload fails (its coverage is still written), 2 on a usage error.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 
 const PROG = 'fwmap';
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const SPEC = [
   { name: 'command', positional: true, required: false },
   { opt: '--model', type: 'str', metavar: 'CODE' },

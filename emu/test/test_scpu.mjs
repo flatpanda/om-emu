@@ -8,7 +8,8 @@
 //              message port low and an event bit past the ports are bus errors, a port write keeps its configuration
 //              word without an effect (A-SCPU-4); the alarm channels: set, start, the count down in whole seconds, the
 //              alarm on IRQ 321 and its acknowledge as the firmware's handler makes it, a second alarm, a stop before
-//              one, the two channels apart, the refused values (4.7.56); the link's pins: the
+//              one, the two channels apart, the refused values (4.7.56), a start without the interrupt; the watchdog:
+//              its time, on bit, kicks and command, its end, the refused values (4.7.62); the link's pins: the
 //              ready pin's level in bit 4, the outputs' stores reach the far end once per change, the status holds the
 //              bit of the level the pin has (A-LINKPINS-1), a write clears only a bit whose level has gone, IRQ 119
 //              follows status & enable, a store to the input, an output store other than 0 or 1 and a status bit
@@ -27,15 +28,16 @@
 //              (docs/hle-gaps/4.7.md 4.7.53) and the bodies that take it (E143, E146, E147: the image's digest); the
 //              battery information 0x11: slot 0's request {0, 0, kind, 0} for kinds 0..2 answered by the message
 //              0x11 of 57 bytes {0, 0, kind, 1, 0x33, 1, 51 zeros} through the poll (no pack answering), byte 0
-//              not 0 and a kind above 4 taken with no message, the refusals (kinds 3 and 4, slot 1, a body with
+//              not 0 and a kind above 4 taken with no message, kinds 3 and 4 (the pack's count of shots) answered
+//              by 8 bytes and kept in the pack's record, the refusals (their size, slot 1, a body with
 //              another sub-CPU image, a quiet 0x11); E147's image (its digest, MODELS scpu_lle) answered alike
 //              (docs/hle-gaps/4.7.md 4.7.45), with no digest or another refused;
 //              the inbound direction: a message drops the message line while idle
 //              and the poll's reply carries it, a second waits in the queue, one during a transaction drops the line
 //              at once, one taken with the request line low waits for the release; 0x88 answers {result, busy} and
 //              enables the report, PC13's changes then come as 0x08; 0x85's releases drop the queue and set the
-//              power-off flag, the gate and the power state (bkground, pwr_save, standby, hibernation, steady); a
-//              reset loses the messages
+//              power-off flag, the gate and the power state (bkground, pwr_save, standby, hibernation, steady), and
+//              hibernation's wakes by PA0, PC13 and PC5; a reset loses the messages
 //   scpuSession  (firmware; the model of OM_EMU_MODEL) a play session's start through the link: the stand-ins, the
 //              frames of PER_SCPU's start and the store init with their replies, IRQ 119 attached, the pins in
 //              PER_SCPU's order, PER_SCPU waiting with no errlog of its own; S-SCPUDEV taking the power manager's
@@ -115,6 +117,31 @@ function portTests(ok) {
   ok(scpu.read(ev.pending, 4, true) === 0 && throwsAs(() => scpu.write(ev.pending, 4, 4, true), BUS), 'a debugger reads the events and cannot clear them');
 }
 
+// The watchdog as the firmware's functions drive it (E143 0x5000275e, 0x51a70285; docs/hle-gaps/4.7.md 4.7.62)
+function watchdogTests(ok) {
+  const w = BOARD.scpu.watchdog;
+  if (!w) return;
+  const { scpu, clock } = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }).devices, SEC = 1e9, wd = scpu.watchdog;
+  const wr = (o, v) => scpu.write(o, v, 4, false), commit = () => wr(BOARD.scpu.command, w.commit), [[K0, KEY0], [K1, KEY1]] = w.kicks;
+  const time = (v) => { wr(w.time, v); commit(); }, kick = (o, v) => { wr(o, v); commit(); };
+  kick(K0, KEY0);
+  clock.advance(100 * SEC);
+  ok(wd.kicks[0] === 1 && wd.last === 0 && wd.out === null, 'the watchdog off: a kick is taken, no end');
+  time(0x2800);
+  clock.advance(200 * SEC);
+  ok(scpu.read(w.time, 4, false) === 0x2800 && wd.out === null, 'a time without the on bit does not run');
+  time(0x12800);
+  clock.advance(209 * SEC); kick(K1, KEY1);
+  clock.advance(218 * SEC); wr(K0, KEY0);
+  ok(wd.kicks.join() === '1,1' && wd.last === 209 * SEC, `10 s, kicked by another core's word at 9 s; a kick without the command does not count: ${wd.kicks}`);
+  clock.advance(219 * SEC - 1);
+  ok(wd.out === null, 'not out 1 ns before its time');
+  clock.advance(219 * SEC);
+  ok(wd.out?.at === 219 * SEC && wd.out.last === 209 * SEC, `out 10 s after the last kick: ${JSON.stringify(wd.out)}`);
+  ok(throwsAs(() => wr(K0, KEY1), BUS) && throwsAs(() => wr(K1, KEY0), BUS) && throwsAs(() => scpu.read(K0, 4, false), BUS) && throwsAs(() => wr(w.time, 0x4000), BUS) && throwsAs(() => scpu.write(w.time, 0, 4, true), BUS),
+    'another key, a kick word\'s read, an unknown bit of the time word and a debugger\'s write are bus errors');
+}
+
 // The alarm channels as the firmware's functions drive them (E143 0x5004e03e..0x5004e334; docs/hle-gaps/4.7.md 4.7.56)
 function alarmTests(ok) {
   const tm = BOARD.scpu.timers;
@@ -161,7 +188,7 @@ function alarmTests(ok) {
     ok(words(c) === '0 0 0 3 0' && scpu.alarms[n].fired === 2, `alarm ${name}: stopped, no alarm, its count stands: ${words(c)}`);
     set(c, 0);
     ok(throwsAs(() => wr(c.ctl, 3), BUS), `alarm ${name}: a start at compare 0 is a bus error`);
-    ok([1, 2, 4, 7].every((v) => throwsAs(() => wr(c.ctl, v), BUS)) && throwsAs(() => wr(c.count, 1), BUS) && throwsAs(() => wr(c.done, 0), BUS), `alarm ${name}: the other control values, a count write and a 0 to the done word are bus errors`);
+    ok([2, 4, 5, 7].every((v) => throwsAs(() => wr(c.ctl, v), BUS)) && throwsAs(() => wr(c.count, 1), BUS) && throwsAs(() => wr(c.done, 0), BUS), `alarm ${name}: the other control values, a count write and a 0 to the done word are bus errors`);
     set(c, 2); start(c, n);
     ok(throwsAs(() => wr(c.compare, 1), BUS), `alarm ${name}: a new compare while it runs is a bus error`);
     ok(scpu.read(c.count, 4, true) === 2 && throwsAs(() => scpu.write(c.compare, 1, 4, true), BUS), `alarm ${name}: a debugger reads the words and cannot write them`);
@@ -170,6 +197,13 @@ function alarmTests(ok) {
     while (rd(c.count)) { set(c, 1); start(c, n); clock.advance(clock.t + SEC); ack(c, n); }
   }
   const [A] = tm.channels;
+  // control 1, the start with argument 0 (docs/hle-gaps/4.7.md 4.7.62): it counts and ends without IRQ 321
+  wr(A.compare, 2); wr(A.ctl, 1);
+  ok(rd(A.count) === 2 && throwsAs(() => wr(A.ctl, 3), BUS), 'alarm A started with control 1 counts; its interrupt bit set while it runs is a bus error');
+  clock.advance(clock.t + 2 * SEC);
+  ok(words(A) === '1 1 1 0 0', `alarm A with control 1: done and its status bit, the line low: ${words(A)}`);
+  ack(A, 0);
+  ok(words(A) === '0 0 0 0 0', `alarm A with control 1: acknowledged: ${words(A)}`);
   set(A, 1); start(A, 0); set(B, 2); start(B, 1);
   clock.advance(clock.t + SEC);
   ok(rd(tm.status) === 1 && rd(A.done) === 1 && rd(B.done) === 0 && rd(B.count) === 1, 'the two channels run apart');
@@ -205,6 +239,10 @@ function pinTests(ok) {
   pins.wordWrite('reset', 0, 1, 4, false);
   pins.wordWrite('reset', 0, 1, 4, false);
   ok(JSON.stringify(outs) === JSON.stringify([['request', 1], ['reset', 1]]) && word('reset') === 0x11, `the outputs reach the far end once per change: ${JSON.stringify(outs)}`);
+  if (L.wake) {
+    pins.wordWrite('wake', 0, 1, 4, false);
+    ok(JSON.stringify(outs.at(-1)) === JSON.stringify(['wake', 1]) && pins.level.wake === 1, `pin ${L.wake.pin}, the sub-CPU's wake: ${JSON.stringify(outs.at(-1))}`);
+  }
   pins.wordWrite('reset', 4, 0x123, 4, false);
   ok(word('reset', 4) === 0x123, 'the configuration word is storage');
   ok(throwsAs(() => pins.wordWrite('ready', 0, 1, 4, false), BUS), 'a store to the input pin is a bus error');
@@ -404,8 +442,24 @@ function batteryTests(ok, on) {
   ok(mn.st.message === 1 && /byte 0 not 0/.test(dev.log.at(-1)), `byte 0 not 0: taken with no message (0x80150a5): ${dev.log.at(-1)}`);
   mn.send(0x11, [0, 0, 5, 0]);
   ok(mn.st.message === 1 && /kind 5 logged/.test(dev.log.at(-1)), `a kind above 4: the battery task logs it and answers nothing: ${dev.log.at(-1)}`);
-  const [, m2] = on();
-  ok(throwsAs(() => m2.send(0x11, [0, 0, 3, 0, 0, 0]), ScpuError), 'kind 3 (the pack request of another form, 0x8019c44) is refused');
+  // S-BATTERY's pack (docs/hle-gaps/4.7.md 4.7.62): result 0 and the percent at the record's byte 6
+  const [pack, mp] = on();
+  pack.battery = 37;
+  mp.send(0x11, [0, 0, 0, 0]);
+  ok(mp.send(0x8f, [], true) === '3b11' + '000000013300' + '00'.repeat(6) + '25' + '00'.repeat(44), `a pack of 37 percent: result 0, the record's byte 6: ${pack.frames.at(-1).reply}`);
+  ok([-1, 101, 1.5].every((battery) => throwsAs(() => new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [], battery }), ScpuError)), 'a pack outside 0 to 100 percent is refused');
+  // the MN's count of shots to the pack (0x8019c44): 8 bytes with the same u16, the record's bytes 41 and 42 after it
+  mp.send(0x11, [0, 0, 3, 0, 0x34, 0x12]);
+  const count = mp.send(0x8f, [], true);
+  mp.send(0x11, [0, 0, 0, 0]);
+  const record = mp.send(0x8f, [], true);
+  ok(count === '0a11' + '0000030102003412' && record === '3b11' + '000000013300' + '00'.repeat(6) + '25' + '00'.repeat(34) + '3412' + '00'.repeat(8), `kind 3, 0x1234 shots: ${count}, then the record ${record}`);
+  mp.send(0x11, [0, 0, 4, 0, 1, 0]);
+  ok(mp.send(0x8f, [], true) === '0a11' + '0000040102000100', `kind 4 alike: ${pack.frames.at(-1).reply}`);
+  const [none, m2] = on();
+  m2.send(0x11, [0, 0, 3, 0, 1, 0]);
+  ok(m2.send(0x8f, [], true) === '0a11' + '0000030102010100', `kind 3 with no pack: result 1: ${none.frames.at(-1).reply}`);
+  ok(throwsAs(() => on()[1].send(0x11, [0, 0, 3, 0]), ScpuError), 'kind 3 without the count is refused');
   const [, m3] = on();
   ok(throwsAs(() => m3.send(0x11, [0, 1, 0, 0]), ScpuError), 'slot 1 (the PBH\'s pack, its own UART) is refused');
   const [, m4] = on(null);
@@ -421,6 +475,13 @@ function batteryTests(ok, on) {
     `E147's image: 0x11 {0, 0, 0, 0} answered by the poll's 57-byte message as E143's: ${d7.frames.at(-2)?.reply}`);
   const [, m8] = on('c0ffee'), [, m9] = on('c0ffee');
   ok(throwsAs(() => m8.send(0x11, [0, 0, 0, 0]), ScpuError) && throwsAs(() => m9.send(0x14, [0, 1, 0, 3, 0]), ScpuError), 'control: a digest that is not one of the images read has its 0x11 and its 0x14 refused');
+  // the GIO write 0x02 (docs/hle-gaps/4.5.md 4.5.6): E147's audio driver drives port 50, PH1, low; nothing is answered
+  const [d10, m10] = on(e147);
+  ok(m10.send(0x02, [50, 0]) === null && d10.gio.PH1 === 0 && d10.frames.at(-1).reply === null && m10.st.message === 1 && d10.log.at(-1) === 'GIO write: port 50 PH1 0',
+    `E147's 0x02 {50, 0}: a write, PH1 low, no answer and no message: ${JSON.stringify(d10.gio)}, ${d10.log.at(-1)}`);
+  ok(m10.send(0x02, [50, 1]) === null && d10.gio.PH1 === 1, `0x02 {50, 1}: PH1 high: ${JSON.stringify(d10.gio)}`);
+  const [, m11] = on(e147), [, m12] = on(e143);
+  ok(throwsAs(() => m11.send(0x02, [49, 0]), ScpuError) && throwsAs(() => m12.send(0x02, [50, 0]), ScpuError), 'control: another port, and E143\'s image (whose writes are not read), have the 0x02 refused');
 }
 
 // The inbound direction, as PER_SCPU drives it: a message drops the message line, the MN polls [2, 0x8f] while the
@@ -482,13 +543,37 @@ function inboundTests(ok) {
   ok(m6.st.ready === 0 && /the link stopped/.test(d6.log.at(-1)), `leaving steady, the system-control task stops the link: PC3 low (${m6.st.ready}, ${d6.log.at(-1)})`);
   const k3 = d6.post(0x08, [1]); m6.drain();
   ok(k3.fate === 'dropped', 'a message after a power-off is dropped with its completion');
-  ok(throwsAs(() => { d6.pin('request', 0); m6.drain(); }, ScpuError), 'a request after a power-off stops the session: the wake is not modelled');
+  ok(throwsAs(() => { d6.pin('request', 0); m6.drain(); }, ScpuError), 'a request after a power-off stops the session: the wake from there is not modelled');
   const offTo = (pc13, mode, x) => { const [d, m] = on(); d.port('PC13', pc13); m.send(0x85, [mode, x, 0]); return [d.power, d.powered, d.dropping, m.st.ready].join(' '); };
   ok(offTo(0, 1, 1) === 'bkground false true 0', `0x85 {1}, PC13 low: bkground, PC3 low: ${offTo(0, 1, 1)}`);
   ok(offTo(1, 1, 0) === 'standby false true 0', `0x85 {1, 0}, PC13 high: standby, PC3 low: ${offTo(1, 1, 0)}`);
   ok(offTo(1, 3, 0) === 'pwr_save false true 0', `0x85 {3}: pwr_save, the gate closed, PC3 low: ${offTo(1, 3, 0)}`);
   ok(offTo(1, 4, 0) === 'hibernation true true 0', `0x85 {4}: hibernation, the gate kept, PC3 low: ${offTo(1, 4, 0)}`);
   ok(offTo(1, 5, 0) === 'steady true false 1', `0x85 {5}: steady, the link kept: ${offTo(1, 5, 0)}`);
+  // the sleep's wake (docs/hle-gaps/4.7.md 4.7.62; X against the sub-CPU's firmware, test_scpusleep.mjs)
+  const E143 = MODELS.E143.scpu_lle.sha256, onImage = (sha) => { const [d, m] = booted(now, [], sha); m.send(0x85, [2, 0, 0]); return [d, m]; };
+  const asleep = (pc5 = 0, sha = E143) => {
+    const [d, m] = onImage(sha);
+    d.port('PC13', 1); d.port('PC5', pc5); m.drain();
+    m.send(0x88, []); m.send(0x85, [4, 0, 0]);
+    m.log.length = 0;
+    return [d, m];
+  };
+  const seen = ([d, m], act) => { act(d); m.drain(); return `${m.log.splice(0).map(([n, v]) => `${n} ${v}`).join(', ')}; ${d.power}`; };
+  const x1 = asleep();
+  ok(seen(x1, (d) => d.pin('wake', 1)) === 'ready 1; steady_wait' && x1[1].send(0x85, [5, 0, 0]) === '0585058501' && x1[0].power === 'steady', `PA0's rise wakes it, PC3 high alone, and 0x85 {5} is taken: ${x1[0].power}`);
+  ok(seen(asleep(), (d) => { d.pin('wake', 1); d.pin('wake', 0); }) === 'ready 1; steady_wait' && seen(asleep(), (d) => d.pin('wake', 0)) === '; hibernation', 'PA0\'s fall does not wake it');
+  for (const pc5 of [0, 1]) ok(seen(asleep(pc5), (d) => d.port('PC5', 1 - pc5)) === 'ready 1, message 0, message 1; steady_wait', `PC5 from ${pc5} to ${1 - pc5} wakes it with a pulse of PC2`);
+  ok(seen(asleep(0, MODELS.E147.scpu_lle.sha256), (d) => d.port('PC5', 1)) === '; hibernation' && throwsAs(() => asleep(0, null)[0].pin('wake', 1), ScpuError), 'E147\'s image does not wake by PC5; a body whose image is not read stops');
+  const x2 = asleep(), fall = seen(x2, (d) => d.port('PC13', 0));
+  x2[1].send(0x85, [5, 0, 0]);
+  ok(fall === 'ready 1, message 0, message 1; steady_wait' && x2[1].st.message === 0 && poll(x2[1]) === '04080000', `PC13's fall wakes it with a pulse of PC2, and its report waits for steady: ${fall}, message ${x2[1].st.message}`);
+  const [x3, y3] = onImage(E143);
+  x3.port('PC13', 1); y3.drain(); x3.pin('wake', 1);
+  ok(x3.power === 'steady' && y3.send(0x85, [4, 0, 0]) && x3.power === 'steady_wait' && y3.st.ready === 1, `PA0 already high: it wakes by itself: ${x3.power}`);
+  const [x4, y4] = on();
+  x4.port('PC13', 1); y4.drain(); y4.send(0x85, [1, 0, 0]);
+  ok(throwsAs(() => x4.pin('wake', 1), ScpuError), 'PA0\'s rise after a power-off stops the session');
   const [d7] = on();
   d7.power = 'pwr_save'; d7.sysctrl(5);
   ok(d7.power === 'pwr_save' && /illegal in state pwr_save/.test(d7.log.at(-1)), 'a message the state has no transition for is the task\'s illegal message: logged, the state kept');
@@ -507,6 +592,7 @@ export function scpuUnits() {
   clockTests(ok);
   portTests(ok);
   alarmTests(ok);
+  watchdogTests(ok);
   pinTests(ok);
   memoryTests(ok);
   devTests(ok);
@@ -535,8 +621,9 @@ export async function scpuSession() {
   const { G4_SET, G4_IMAGE } = await import('../src/lab/play.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
   // the cable in at the start (usb_idle 'in', PC13 low), the level inboundSession's 0x08 {0} repeats and its PC13 high
-  // changes; E143's default has no cable since docs/hle-gaps/4.3.md 4.3.28 (test_usbcable.mjs usbIdleSessions)
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, usb_idle: 'in' };
+  // changes; E143's default has no cable since docs/hle-gaps/4.3.md 4.3.28 (test_usbcable.mjs usbIdleSessions).
+  // power_later off: the later inits' own frames, by default since 2026-12-24, are test_pwrlater.mjs's
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, usb_idle: 'in', power_later: 'off' };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
   if (!boardKnows('scpu_link')) {
     let e = null;
@@ -629,17 +716,17 @@ function keptOnSession(ok, pl, MODEL) {
 // (the bodies' start) the application's own shutDown(1, 1), which H-POWER follows, the sub-CPU in standby (PC13 high);
 // with the cable in (usb_idle in) S-SHUTDOWN's call, the sub-CPU in bkground (PC13 low); the sub-CPU's
 // 0x85 {1, 0, 0} answered, its link stopped (pin 102 low, polled by the MN);
-// the IO expanders' power-off commands on a body with them (E143's and E146's: the GIO extension's two writes from the
-// power manager's start, the body's 6 and the PBH's 5; none on E147); then the lever's on brings up a new session at
-// the first one's screen. The error log may hold only the codes the lab expects (src/lab/display.mjs EXPECTED_ERRLOG):
-// with the native lens the power-off makes two movie time queries, which log the card's 0x39000903 (models.mjs card_fs
-// errlog; X, what asks for them is not read)
+// the IO expanders' power-off commands on a body with them (E143's and E146's, taken by their own tasks, H-IOEXPTASK:
+// the body's 6 the chip's last writes; none on E147; S-IOEXP's requests: test_ioexp.mjs default-session's control);
+// then the lever's on brings up a new session at the first one's screen. The error log may hold only the codes the lab
+// expects (src/lab/display.mjs EXPECTED_ERRLOG): with the native lens the power-off makes two movie time queries, which
+// log the card's 0x39000903 (models.mjs card_fs errlog; X, what asks for them is not read)
 function powerSession(ok, pl, MODEL, EXPECTED_ERRLOG, POWER_OFF) {
   pl.open_session();
   const s = pl.session, lab = s.lab, dev = lab.scpu_dev, used = pl.stand_ins_in_use(), screen = s.screen();
   const cable = s.usb_cable_in(), power = cable ? 'bkground' : 'standby';
-  const stand = ['H-PWRSTART', 'S-PWRLOG', 'H-SCPUPOLL', ...(cable ? ['S-SHUTDOWN'] : []), ...(POWER_OFF.ioexp ? ['S-IOEXP'] : [])];
-  ok(s.power_manager && lab.nk.state(s.power_manager.tid) === 4 && stand.every((x) => used.includes(x)) && used.includes('S-IOEXP') === !!POWER_OFF.ioexp && used.includes('S-SHUTDOWN') === cable,
+  const stand = ['H-PWRSTART', 'S-PWRLOG', 'H-SCPUPOLL', ...(cable ? ['S-SHUTDOWN'] : []), ...(POWER_OFF.ioexp ? ['H-IOEXPTASK', 'H-IOEXPPBH'] : [])], chip = s.ioexp_task?.chip ?? null;
+  ok(s.power_manager && lab.nk.state(s.power_manager.tid) === 4 && stand.every((x) => used.includes(x)) && !used.includes('S-IOEXP') && (chip !== null) === !!POWER_OFF.ioexp && used.includes('S-SHUTDOWN') === cable,
     `${MODEL}: the power manager waits for its messages, the power-off's stand-ins listed (the cable ${cable ? 'in' : 'out'}): ${used.filter((x) => /PWR|IOEXP|SHUTDOWN|POLL/.test(x))}`);
   const rec = pl.power('off'), off = rec.power_off, step = s.steps.at(-1).power_off;
   ok(off && JSON.stringify(off.frames) === JSON.stringify([{ cmd: '0x85', data: '010000', reply: '0585010001' }]) && off.ready === 0 && off.request_word === 127 && off.scpu.power === power
@@ -648,9 +735,11 @@ function powerSession(ok, pl, MODEL, EXPECTED_ERRLOG, POWER_OFF) {
   const unexpected = step.errlog.filter((c) => !EXPECTED_ERRLOG.has(Number(c)));
   ok(JSON.stringify(off.pins.slice(-1)) === '["ready 0"]' && step.polls >= 1 && unexpected.length === 0 && pl.session === null && pl.phase === 'off',
     `${MODEL}: the MN polled pin 102 low (${step.polls}), no unexpected errlog (${step.errlog}), the session closed (phase ${pl.phase}): pins ${off.pins.join(' ')}`);
-  const requests = POWER_OFF.ioexp ? ['pbh 1', 'pbh 1', 'body 6', 'pbh 5'] : [];
-  ok(JSON.stringify(step.ioexp.map((x) => `${x.expander} ${x.cmd}`)) === JSON.stringify(requests) && step.log.some(([k]) => k === 'pwrlog') && step.log.some(([k]) => k === 'end'),
-    `${MODEL}: the IO expanders' power-off requests (${requests.length ? 'the GIO extension\'s two writes, the body\'s 6, the PBH\'s 5' : 'none: no IO expanders'}), the RAM log's save, the end: ${JSON.stringify(step.log)}`);
+  // (the body's 6: PER_IOEXP's writes at the log's end, 4.7.44; the PBH's own requests end in its task with no
+  // transfer)
+  const writes = chip ? chip.log.filter(([o]) => o === 'write').map(([, g, v]) => `${g.toString(16)}=${v.toString(16)}`).join(' ') : null, want = '9=f d2=0 d3=80 d4=1 8=3 f2=1 dc=ff dd=ff de=ff 84=1';
+  ok(step.ioexp.length === 0 && (chip === null || writes.endsWith(want)) && step.log.some(([k]) => k === 'pwrlog') && step.log.some(([k]) => k === 'end'),
+    `${MODEL}: the IO expanders' power-off (${chip ? `PER_IOEXP's writes ${writes.slice(-120)}` : 'none: no IO expanders'}; requests a stand-in took ${step.ioexp.length}), the RAM log's save, the end: ${JSON.stringify(step.log)}`);
   pl.control({ op: 'power', value: 1 });
   ok(pl.session !== null && pl.phase !== 'error' && pl.session.screen() === screen, `${MODEL}: the lever's on brings up a new session at the first one's screen ${screen} (${pl.phase}, ${pl.session?.screen()})`);
   pl.close_session();

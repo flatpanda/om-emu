@@ -16,24 +16,31 @@
 //   play's OM_EMU_CARD; absent: a blank card in memory that the firmware formats), cardPut ['DOS/PATH=LOCAL'...] (on
 //   the card FILE before the first session mounts it), noCard (the first slot empty at the start, the card out of it
 //   until a card:in token; a restart keeps the slot as the last session left it, card:out included, and restart:card=
-//   FILE puts that card in), cardGet ['DOS/PATH=LOCAL'...] (copied off at close), nvram
-//   'off' (the default: a blank camera at each start) | FILE (kept there between sessions and runs, S-NVRAM),
+//   FILE puts that card in), cardLocked (that card's lock switch set at the start, on a body whose write-protect pin the
+//   rule reads: E143, E146, E147; card:lock and card:unlock move it while the card is out), cardGet
+//   ['DOS/PATH=LOCAL'...] (copied off at close), nvram 'off' (the default: a blank camera at each start) | FILE (kept there between sessions and runs, S-NVRAM),
+//   nvramDefault true (in its place: the file bin/play.mjs keeps by default, a patched build's own; host/mcpworker.mjs),
 //   loaded 'auto'|'on'|'off' (S-STALERAM), secReady true (--sec-ready, src/lab/secready.mjs: the static section-order
 //   pass at the start, said and in the audit, and the run-time watch; needs patch or main), strict 'on'|'cache'|'off'
 //   (src/lab/strict.mjs; absent: OM_STRICT), cpuFaults 'lenient'|'strict'|'report' (src/core/cpufaults.mjs; lenient,
 //   the default, gives the summary's cpu_faults), creativeDial K, held [KEY...] (keys held down at power-on, released once
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
-//   and --device), hdmi 'off'|'on' (play's --hdmi: the HDMI port, off by default; the hdmi: and shot:hdmi: tokens need it), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
-//   has it: E143, E146, E147), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
-//   (play's --cpu2, --camapp and --play-native), irq 'any' (play's --irq, interrupt acceptance at every instruction
+//   and --device), lens KEY (play's --lens: the lens on the mount, a key of src/lab/lenses.mjs or a part only one has;
+//   'none': no lens asked for; absent: OM_EMU_LENS_MODEL; refused on a body with a built-in lens), hdmi 'off'|'on' (play's --hdmi: the HDMI port, off by default; the hdmi: and shot:hdmi: tokens need it), usb 'cable'|'host' (play's --usb: host, a USB host behind the cable, S-USBHOST and A-SHIPDPS; each record then has usb), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
+//   has it: E143, E146, E147), sleep 'off'|'on' (play's --sleep: the camera's own sleep, off by default; src/lab/sleep.mjs), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
+//   (play's --cpu2, --camapp and --play-native), loader 'stand-in'|'native' (play's --loader, src/lab/loader.mjs), irq 'any' (play's --irq, interrupt acceptance at every instruction
 //   boundary PSW allows; the TB-layout look model, tb, was removed on 2026-12-14),
 //   time 'machine' (the default since 2026-12-03; machine-owned time: every core's
 //   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units and the cores' wakes run on
 //   the device event scheduler; src/dev/sched.mjs, A-INSNTIME, A-CORETIME, H-LABWAIT; the summary's time) | 'lab' (the
 //   lab clock moves only by the lab's doorbells), lang CODE (play's --lang; default 'en', validated against the model's supported
 //   languages and kept across restart), osdErrors 'fail' (the default: a step with an OSD engine refusal fails) | 'report'
-//   (the step's record only lists it), nand 'extract' (the default: unpacked/<code>'s NAND extract, whose records stop
-//   at 64 KiB but for Grainy Film's grain, src/fw/nand.mjs KEPT_RESOURCES) | 'bin' (the whole NAND read from the model's
+//   (the step's record only lists it), frameErrors 'report' (the default: a step with a refused composite, and
+//   a shot: of the older frame that is left, only say so, and the summary counts them) | 'fail' (they fail),
+//   maskReport true (each record's masked and the summary's masked_longest: the longest stretches with interrupts
+//   masked, src/core/maskwin.mjs), nand 'extract'
+//   (the default: unpacked/<code>'s NAND extract, whose records stop
+//   at 64 KiB but for the images and the few src/fw/nand.mjs names) | 'bin' (the whole NAND read from the model's
 //   .BIN, checks/lib/env.mjs loadNandBin: a record the extract does not keep),
 //   out DIR (session-N.json logs; relative paths of the tokens resolve
 //   against it), settle MS (the lab time after a press, a dial or a switch; default 600), tokens [TEXT...]
@@ -50,7 +57,8 @@
 // a lab error during the boot is the first step's failure, not a throw.
 // The session's methods (each step's record is the JSON line bin/session.mjs prints):
 //   step(text)   one token -> {step, token, ok, phase, lab_ns, gui, frame, ...its result, cpu_faults? (lenient: the
-//                assumptions the step hit, {id: count}), app_blocked? (the camera application blocked for good, which
+//                assumptions the step hit, {id: count}), play_unanswered? (the playback requests the step met that the
+//                stand-ins of the play module have no answer for, {id or name: count}), app_blocked? (the camera application blocked for good, which
 //                fails the step: src/lab/appwait.mjs), error?}; after a failed step
 //                (a firmware or lab error, a refused input, a failed expect) the session takes no more steps; a step
 //                that met a debug stop returns the record that ran last (resume's), the others went to onRecord
@@ -58,17 +66,18 @@
 // Traces and stops (the live debug route's probe, break and watch ops, src/debug/live.mjs; the armed sets are the
 // script's: sent whole at each trace: or break: token and again after each restart): trace:PC[,PC...] and
 // trace:mem:ADDR:LEN[:r|w|rw] record each hit while later steps run (a step's record: hits, the first HITS_PER_STEP,
-// hits_dropped, hit_counts), trace:off disarms; trace:PC@N records core N's arrivals alone (a stop holds CPU 0 only, so
-// break: takes none); core:N reads native CPU 1, 2 or 3 (the route's core op); break:PC[,PC...] and break:mem:ADDR:LEN[:r|w|rw] stop the firmware
-// inside the step that meets one (its record: stopped), where only the AT_STOP kinds run until resume, whose record
-// carries the rest of that step; break:off disarms. A run that ends at a stop (its tokens done) or fails there ends
+// hits_dropped, hit_counts), trace:off disarms; trace:PC@N records core N's arrivals alone (a stop at a pc holds CPU 0
+// only, so break:PC takes none); core:N reads native CPU 1, 2 or 3 (the route's core op); break:PC[,PC...] and
+// break:mem:ADDR:LEN[:r|w|rw] (any core's access: stopped.watch.core) stop the firmware inside
+// the step that meets one (its record: stopped), where only the AT_STOP kinds run until resume, whose record carries the
+// rest of that step; break:off disarms. A run that ends at a stop (its tokens done) or fails there ends
 // with the firmware held (StopEnd unwinds the tick: nothing runs after the stop) and the summary's ended_at_stop.
 //   input(inp)   one raw input as POST /api/input takes it, its result; listed in the summary as the tokens' are
 //                (a debug write, setReg(s) or call with mem among pokes, a harness token among harness_inputs, a
 //                call that ran among calls; a poke's token is 'input', the others' entries have via 'input')
 //   status()     the Player's status document (play's GET /api/status)
 //   summary()    {summary, ok, model, patch, patch_audit, stand_ins, pokes, harness_inputs, calls, card, nvram, errors,
-//                steps, failed, traces ({armed: the arming steps, now, counts, hits_dropped, stops} or null),
+//                steps, failed, play_unanswered? (their sum over the run), traces ({armed: the arming steps, now, counts, hits_dropped, stops} or null),
 //                ended_at_stop ({step, token, kind, pc, lab_ns} or null)}
 //   close()      the session closed, --card-get's files copied off, the logs written; the summary
 // Node-only (host/).
@@ -77,6 +86,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { UsageError, intValue } from '../checks/lib/args.mjs';
+import { soundSource } from '../src/lab/soundin.mjs';
 
 export const PRESS_MS = 150, HOLD_MS = 2000, SETTLE_MS = 600, DIAL_MAX = 8, READ_MAX = 0x10000;
 export const DRAG_MS = 300;             // touch:X,Y-X2,Y2's time on the panel, a move each WAIT_SLICE_MS of it
@@ -95,6 +105,7 @@ export function validateLang(lang, supported) {
   return code;
 }
 export const CPU2_CHOICES = ['auto', 'stand-in', 'native'];
+export const LOADER_CHOICES = ['stand-in', 'native'];
 export const CAMAPP_CHOICES = ['auto', '1', '2', '3'];
 export const PLAY_NATIVE_CHOICES = ['auto', 'on', 'off'];
 export function validateCpu2(cpu2) {
@@ -145,7 +156,7 @@ const PLAY_TOKEN = /^(?:(?:WAIT|WAIT_UNTIL|EV|SET|CLOCK|GET|XCALL|WINDOWS):\S+|O
 // play's tokens that are harness inputs, not the camera's (the summary lists them): a GUI event posted, a setting
 // set through its native setter, the clock set, a native call of the lab's
 const HARNESS_TOKEN = /^(?:EV:|SET:|CLOCK:|XCALL:|OPEN$|CLOSE$)/;
-const RESERVED = ['wait', 'hold', 'tilt', 'touch', 'scene', 'usb', 'hdmi', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'exif', 'expect', 'core', 'trace', 'break', 'resume'];
+const RESERVED = ['wait', 'hold', 'tilt', 'touch', 'scene', 'sound', 'usb', 'hdmi', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'exif', 'expect', 'core', 'trace', 'break', 'resume'];
 // a setting as a token gives it: an id (decimal or 0x) or a name of the firmware's own (MODE_MOVIE), resolved per body
 // by openSession (src/fw/setnames.mjs; the names read from the user's firmware, host/setnames.mjs)
 const SETTING = '(?:\\d+|0x[0-9a-fA-F]+|[A-Z][A-Z0-9_]*)';
@@ -187,8 +198,9 @@ const dosPath = (t, s) => {
 // A scene: token's fields as the change the page sends (src/lab/play.mjs scene_input). The keys and their ranges are the
 // scene's own (scene.mjs applySceneChange), checked by openSession's checkScenes, so a field it gains needs nothing
 // here; only the forms are the token's: liveview 1|0, on|off or true|false; a number, or A/B as the quotient
-// (shutter_s=1/125); af_point=X/Y; layer.N.FIELD=V, a field of the preset's layer N (one layer a token)
-const SCENE_FORMS = 'scene:on, scene:off or scene:KEY=VALUE[,KEY=VALUE] (preset, liveview, ev, focal_mm, aperture, focus_m, mode, shutter_s, iso, comp_ev, af_point=X/Y, layer.N.depth_m, layer.N.speed)';
+// (shutter_s=1/125); af_point=X/Y; layer.N.FIELD=V, a field of the preset's layer N (one layer a token); photo=FILE.jpg,
+// a picture of the user's own as the scene (openSession's checkStep reads the file: host/scenephoto.mjs)
+const SCENE_FORMS = 'scene:on, scene:off or scene:KEY=VALUE[,KEY=VALUE] (preset, liveview, ev, meter, focal_mm, aperture, focus_m, mode, shutter_s, iso, comp_ev, af_point=X/Y, layer.N.depth_m, layer.N.speed, photo=FILE.jpg, photo_mm)';
 const NUM = '-?\\d+(?:\\.\\d+)?';
 function sceneChange(t, text) {
   if (text === 'on' || text === 'off') return { liveview: text === 'on' };
@@ -212,6 +224,27 @@ function sceneChange(t, text) {
     put(change.layer, field, value);
   }
   return change;
+}
+
+// A sound: token's fields as the input's source (src/lab/soundin.mjs, which checks the ranges): V, or L/R for the
+// left and the right channel; a level 'off' is a silent channel
+const SOUND_FORMS = 'sound:off or sound:tone=HZ[/HZ][,level=DB[/DB]] (dB of full scale, off for a silent channel; L/R: left and right)';
+function soundOf(t, text) {
+  if (text === 'off') return null;
+  const source = {}, bad = (why) => new TokenError(`${t}: ${why}: ${SOUND_FORMS}`);
+  for (const kv of text.split(',')) {
+    const m = /^(tone|level)=([^=/]+)(?:\/([^=/]+))?$/.exec(kv);
+    if (!m) throw bad(`${JSON.stringify(kv)} is not tone= or level=`);
+    if (Object.hasOwn(source, m[1])) throw bad(`${m[1]}= given twice`);
+    const value = (v) => {
+      if (m[1] === 'level' && v === 'off') return null;
+      if (!new RegExp(`^${NUM}$`).test(v)) throw bad(`${m[1]} ${JSON.stringify(v)} is not a number`);
+      return Number(v);
+    };
+    source[m[1]] = m[3] === undefined ? value(m[2]) : [value(m[2]), value(m[3])];
+  }
+  try { soundSource(source); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${t}: ${e.message}`); throw e; }
+  return source;
 }
 
 // One token -> its step: {text, kind, ...}. TokenError for a token the grammar does not have.
@@ -239,6 +272,8 @@ export function parseToken(t) {
   if (/^touch(?::|$)/.test(t)) throw new TokenError(`${t}: touch:X,Y[:MS], touch:X,Y-X2,Y2[:MS] or touch:down|move|up:X,Y (pixels of the TFT panel)`);
   if ((m = /^scene:(.+)$/.exec(t))) return step('scene', { change: sceneChange(t, m[1]) });
   if (/^scene(?::|$)/.test(t)) throw new TokenError(`${t}: ${SCENE_FORMS}`);
+  if ((m = /^sound:(.+)$/.exec(t))) return step('sound', { source: soundOf(t, m[1]) });
+  if (/^sound(?::|$)/.test(t)) throw new TokenError(`${t}: ${SOUND_FORMS}`);
   if ((m = /^(usb|hdmi):(plug|unplug)$/.exec(t))) return step('cable', { port: m[1], action: m[2] });
   if ((m = /^(usb|hdmi)(?::|$)/.exec(t))) throw new TokenError(`${t}: ${m[1]}:plug or ${m[1]}:unplug`);
   if ((m = /^restart(?::card=(.+))?$/.exec(t))) return step('restart', { card: m[1] ?? null });
@@ -298,8 +333,17 @@ export function parseToken(t) {
   if (t === 'resume') return step('resume');
   if ((m = /^card:(out|in)(?::([12]))?$/.exec(t))) return step('card', { action: m[1] === 'out' ? 'remove' : 'insert', slot: Number(m[2] ?? 1) });
   if ((m = /^card:in:2:size=(\d+)$/.exec(t))) return step('card', { action: 'insert', slot: 2, size: Number(m[1]) });
-  if (/^card:/.test(t)) throw new TokenError(`${t}: card:out or card:in, :2 for the second slot (card:in:2:size=GIB: a new card's capacity)`);
+  if ((m = /^card:(lock|unlock)(?::([12]))?$/.exec(t))) return step('card', { action: m[1], slot: Number(m[2] ?? 1) });
+  if (/^card:/.test(t)) throw new TokenError(`${t}: card:out or card:in, card:lock or card:unlock (the lock switch of the card that is out), :2 for the second slot (card:in:2:size=GIB: a new card's capacity)`);
   if (t === 'card-ls') return step('card-ls');
+  // files put on the running camera's card (the Player's cardput): card-put:DOS/PATH=LOCAL as it is, replacing one of
+  // that name; card-photo:LOCAL a JPEG made ready for playback (web/photo.mjs), under the next DCF name (the record's put)
+  if ((m = /^card-put:([^=]+)=(.+)$/.exec(t))) {
+    if (/[*?]/.test(m[1])) throw new TokenError(`${t}: ${JSON.stringify(m[1])} is not one card path (DOS/PATH, no '*' or '?')`);
+    return step('card-put', { path: dosPath(t, m[1]), local: m[2] });
+  }
+  if ((m = /^card-photo:(.+)$/.exec(t))) return step('card-put', { photo: true, local: m[1] });
+  if (/^card-(?:put|photo)(?::|$)/.test(t)) throw new TokenError(`${t}: card-put:DOS/PATH=LOCAL (the file as it is) or card-photo:LOCAL (a JPEG for playback, under the next DCF name)`);
   if ((m = /^card-get:([^=]+)=(.+)$/.exec(t))) return step('card-get', { path: dosPath(t, m[1]), local: m[2] });
   if ((m = /^exif:(.+)$/.exec(t))) return step('exif', { path: dosPath(t, m[1]) });
   if (t.startsWith('expect:')) return step('expect', { expect: parseExpect(t) });
@@ -312,7 +356,7 @@ export function parseToken(t) {
     return step('dial', { id: m[1], detents: n });
   }
   if (new RegExp(`^${ID}$`).test(t)) return step('press', { id: t });
-  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], usb:plug|unplug, hdmi:plug|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
+  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], sound:off|tone=HZ[,level=DB], usb:plug|unplug, hdmi:plug|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, card-put:DOS=LOCAL, card-photo:LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
 }
 // A call:@FILE token's request: the file's text (name: the file, for the refusals) as a JSON object of the call op's
 // fields (CALL_FILE_KEYS; src/debug/call.mjs checks their values), else TokenError
@@ -376,6 +420,8 @@ export function stepInputs(st, settle = SETTLE_MS) {
       return [...out, at('up', st.to ?? st.at), ...wait(settle)];
     }
     case 'scene': return [{ type: 'scene', change: st.change }];
+    case 'card-put': return [{ type: 'cardput', files: st.files, ...(st.photo ? {} : { replace: true }) }];   // (files: openSession's putFile)
+    case 'sound': return [{ type: 'sound', source: st.source }];
     case 'cable': return [{ type: st.port, action: st.action }];       // the player's step waits its own lab time
     case 'read': return [{ type: 'debug', op: 'read', addr: st.addr, size: st.len }];
     case 'setting': return [{ type: 'debug', op: 'setting', setting: st.id ?? st.setting }];
@@ -456,25 +502,33 @@ export async function openSession(o = {}) {
   const { INSN_NS_DEFAULT } = await import('../src/dev/sched.mjs');
   const { codePc, notationOf, pcLabel } = await import('../src/debug/live.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { BY_ID, controlId, usbRefusal, slot2Refusal } = await import('../src/lab/play.mjs');
-  const { LENS_MOUNT } = await import('../src/lab/camapp.mjs');
-  const { applySceneChange, defaultScene, mountLens } = await import('../src/lab/scene.mjs');
-  const { lensOf } = await import('../src/lab/lenses.mjs');
-  const { ZOOM_DIRS } = await import('../src/lab/zoomdrv.mjs');
+  const { BY_ID, controlId, usbRefusal, usbHostRefusal, slot2Refusal } = await import('../src/lab/play.mjs');
+  const { sleepRefusal } = await import('../src/lab/sleep.mjs');
+  const { LENS_MOUNT, camappOf } = await import('../src/lab/camapp.mjs');
+  const { applySceneChange, startScene } = await import('../src/lab/scene.mjs');
+  const { readScenePhoto } = await import('./scenephoto.mjs');
+  const { lensOf, lensKeyOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE } = await import('../src/lab/lenses.mjs');
+  const { ZOOM_DIRS, zoomDriveRefusal } = await import('../src/lab/zoomdrv.mjs');
   const { HAS_TOUCH } = await import('../src/lab/display.mjs');
   const { BODY_ALIASES } = await import('../src/lab/playui.mjs');
-  const { STORAGE } = await import('../src/lab/storage.mjs');
+  const { STORAGE, lockRefusal } = await import('../src/lab/storage.mjs');
   const { nvramUnsupported } = await import('../src/lab/menu.mjs');
   const { LabError, ValueError } = await import('../src/lab/errors.mjs');
   const { memoryCard, SdCard, cardSectors } = await import('../src/lab/sdcard.mjs');
   const { cardPut, withCardFiles, CardFsError } = await import('../src/lab/cardfs.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const { readExif } = await import('../refs/exif.mjs');
-  const { fileCard } = await import('./card.mjs');
+  const { fileCard, holdCard } = await import('./card.mjs');
+  const { cameraPhoto } = await import('../web/photo.mjs');
+  const { bytesBase64 } = await import('../src/util/bytes.mjs');
+  const { readLocal } = await import('./cardfile.mjs');
   const { nvramChoice, fileNvram } = await import('./nvram.mjs');
+  const { clearLog } = await import('./logfiles.mjs');
   const { pngRaw } = await import('./server.mjs');
   const { callSpec } = await import('../src/debug/call.mjs');
-  const { frameSource } = await import('../src/lab/sources.mjs');
+  const { frameSource, SOURCES } = await import('../src/lab/sources.mjs');
+  const { onMachine } = await import('../src/machine.mjs');
+  const { maskDoc } = await import('../src/lab/maskreport.mjs');
   const { languages } = await import('../src/lab/resources.mjs');
   const { settingNames } = await import('./setnames.mjs');
   const { debugHost } = await import('./debughost.mjs');
@@ -486,7 +540,16 @@ export async function openSession(o = {}) {
 
   const hdmiArg = o.hdmi ?? 'off';
   if (!['off', 'on'].includes(hdmiArg)) throw new TokenError(`--hdmi ${hdmiArg}: off or on`);
+  const usbArg = o.usb ?? 'cable';
+  if (!['cable', 'host'].includes(usbArg)) throw new TokenError(`--usb ${usbArg}: cable or host`);
   if (hdmiArg === 'on' && !MODEL_INFO.hdmi) throw new TokenError(`--hdmi on: ${MODEL} has no HDMI port in the lab (src/fw/models.mjs hdmi)`);
+
+  // --lens: the lab's env (play.mjs lens_model_option), which wins over OM_EMU_LENS_MODEL; undefined: not given
+  let lensArg;
+  if (o.lens !== undefined && o.lens !== null) {
+    try { lensArg = lensKeyOf(String(o.lens)); } catch (e) { throw e instanceof RangeError ? new TokenError(`--lens ${e.message}`) : e; }
+    if (lensArg && !LENS_MOUNT) throw new TokenError(`--lens ${o.lens}: ${MODEL} has a built-in lens: no lens to change`);
+  }
 
   // the tokens given up front, checked before the boot: the grammar, then the controls this model has
   const checkStep = (st) => {
@@ -504,11 +567,12 @@ export async function openSession(o = {}) {
       if (st.kind !== 'press') throw new TokenError(`${st.text}: ${id} switches the display at its press (the token ${id}${id === 'eye' ? ', or switch:eye=1|0' : ''}); it has no down, up or hold of its own`);
       return { ...st, kind: 'display' };
     }
-    if (['card-ls', 'card-get', 'exif'].includes(st.kind) || st.expect?.what === 'card' || st.expect?.what === 'exif') {
+    if (['card-ls', 'card-get', 'card-put', 'exif'].includes(st.kind) || st.expect?.what === 'card' || st.expect?.what === 'exif') {
       if (!STORAGE) throw new TokenError(`${st.text}: ${MODEL} has no card with a file system in the lab (S-CARD)`);
     }
-    if (st.kind === 'card' && !STORAGE?.hls) throw new TokenError(`${st.text}: ${MODEL} has no card with its HLS media side in the lab (src/fw/models.mjs card_fs.hls)`);
+    if (['card', 'card-put'].includes(st.kind) && !STORAGE?.hls) throw new TokenError(`${st.text}: ${MODEL} has no card with its HLS media side in the lab (src/fw/models.mjs card_fs.hls)`);
     if (st.kind === 'card' && st.slot === 2 && slot2Refusal() !== null) throw new TokenError(`${st.text}: ${slot2Refusal()}`);
+    if (st.kind === 'card' && (st.action === 'lock' || st.action === 'unlock') && lockRefusal(st.slot - 1) !== null) throw new TokenError(`${st.text}: ${lockRefusal(st.slot - 1)}`);
     if (st.size !== undefined && st.kind === 'card') {
       try { new SdCard({ sectors: cardSectors(st.size) }); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
     }
@@ -537,6 +601,12 @@ export async function openSession(o = {}) {
       const s = named(st.text, /^[A-Z]/.test(gs[2]) ? gs[2] : intValue(gs[2]) ?? gs[2]);
       return { ...st, token: `${gs[1]}:${s.id ?? gs[2]}${gs[3] ?? ''}`, setting: s };
     }
+    if (st.kind === 'scene' && st.change.photo !== undefined) {  // scene:photo=FILE.jpg: the file read and decoded now
+      try { return { ...st, change: { ...st.change, photo: readScenePhoto(local(String(st.change.photo))) } }; } catch (e) {
+        if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`);
+        throw e;
+      }
+    }
     if (st.kind === 'call' && st.file !== undefined) {           // call:@FILE: the request read and checked now
       const file = local(st.file);
       let text;
@@ -553,11 +623,13 @@ export async function openSession(o = {}) {
   const planned = (o.tokens ?? []).map(parse);
   // the scene: tokens given up front, each applied to a scene of the session's kind as its Player will (scene_input),
   // from the default again after a restart or a power-off: a key, a value or a layer the scene does not have is a usage
-  // error before the boot
+  // error before the boot. A body with a built-in lens has it on the scene from the start (play.mjs new_scene): here
+  // with its ends for steps, which refuse what its own do, as the firmware is not read yet
   const newScene = () => {
-    const lens = LENS_MOUNT ? process.env.OM_EMU_LENS_MODEL || null : null;
-    if (lens === null) return defaultScene();
-    try { return mountLens(defaultScene(), lensOf(lens)); } catch { return defaultScene(); }     // (a lens it does not know: the session says so)
+    if (!LENS_MOUNT && BUILTIN_LENSES[MODEL]) return startScene(builtinLens(MODEL, BUILTIN_RANGE));
+    const lens = LENS_MOUNT ? (lensArg ?? process.env.OM_EMU_LENS_MODEL) || null : null;
+    if (lens === null) return startScene(null);
+    try { return startScene(lensOf(lens)); } catch { return startScene(null); }     // (a lens it does not know: the session says so)
   };
   let sc = null;
   for (const st of planned) {
@@ -565,7 +637,10 @@ export async function openSession(o = {}) {
     if (st.kind !== 'scene') continue;
     const { liveview: _, zoom_drive = 0, ...change } = st.change;
     if (!ZOOM_DIRS.includes(zoom_drive)) throw new TokenError(`${st.text}: scene: zoom_drive ${JSON.stringify(zoom_drive)}: 1 (tele), -1 (wide) or 0 (stop)`);
-    try { sc = applySceneChange(sc ?? newScene(), change); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
+    sc ??= newScene();
+    const no = zoom_drive ? zoomDriveRefusal(sc.lens.mount) : null;
+    if (no !== null) throw new TokenError(`${st.text}: ${no}`);
+    try { sc = applySceneChange(sc, change); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
   }
   const pairs = (list, what) => (list ?? []).map((item) => {
     const at = item.indexOf('=');
@@ -575,7 +650,7 @@ export async function openSession(o = {}) {
   const puts = pairs(o.cardPut, '--card-put'), gets = pairs(o.cardGet, '--card-get');
   // play's --a15 and --device: the A15 guard's mode (auto: under play's bracket guard) and the device shown at the start
   // (the eye sensor's or LV's switch tokens change it later; shot: takes the shown device's frame)
-  const a15Arg = o.a15 ?? 'auto', rotateArg = o.rotate ?? 'auto', deviceArg = o.device ?? 'tft', langArg = validateLang(o.lang), osdPolicy = o.osdErrors ?? 'fail';
+  const a15Arg = o.a15 ?? 'auto', rotateArg = o.rotate ?? 'auto', deviceArg = o.device ?? 'tft', langArg = validateLang(o.lang), osdPolicy = o.osdErrors ?? 'fail', framePolicy = o.frameErrors ?? 'report';
   let cpuFaultsArg;
   try { cpuFaultsArg = cpuFaultMode(o.cpuFaults); } catch (e) { throw new TokenError(`--${e.message}`); }
   resetCpuFaultHits();                          // the run's hits, over every session (cpu_faults in the summary)
@@ -588,16 +663,39 @@ export async function openSession(o = {}) {
     faultCounts = now;
     if (Object.keys(d).length) rec.cpu_faults = d;
   };
+  // a step's record carries play_unanswered, {id or name: count} of the playback requests it met that S-PLAYSEQ and
+  // S-PLAYCOMP have no answer for (src/lab/camapp.mjs play_unanswered); the summary their sum over the run
+  let playApp = null, playCounts = {};
+  const playTotals = {};
+  const stepPlay = (rec) => {
+    const app = pl?.session?.camapp ?? playApp;
+    if (app !== playApp) { playApp = app; playCounts = {}; }
+    if (!app) return;
+    const d = {};
+    for (const [id, n] of Object.entries(app.play_unanswered)) if (n !== (playCounts[id] ?? 0)) d[id] = n - (playCounts[id] ?? 0);
+    playCounts = { ...app.play_unanswered };
+    for (const [id, n] of Object.entries(d)) playTotals[id] = (playTotals[id] ?? 0) + n;
+    if (Object.keys(d).length) rec.play_unanswered = d;
+  };
   const nandArg = o.nand ?? 'extract';
   if (!['extract', 'bin'].includes(nandArg)) throw new TokenError(`--nand ${nandArg}: extract or bin`);
   const irqArg = o.irq ?? 'any';
   if (irqArg !== 'any') throw new TokenError(`--irq ${irqArg}: any (the TB-layout look model, tb, was removed on 2026-12-14)`);
+  const loaderArg = o.loader ?? 'stand-in';
+  if (!LOADER_CHOICES.includes(loaderArg)) throw new TokenError(`--loader ${loaderArg}: one of ${LOADER_CHOICES.join(', ')}`);
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);
+  if (usbArg === 'host') { const why = usbHostRefusal(camappOf(camappArg) === 3); if (why !== null) throw new TokenError(`--usb host: ${why}`); }
+  const sleepArg = o.sleep ?? 'off';
+  if (!['off', 'on'].includes(sleepArg)) throw new TokenError(`--sleep ${sleepArg}: off or on`);
+  const noSleep = sleepArg === 'on' ? sleepRefusal(camappOf(camappArg) === 3) : null;
+  if (noSleep !== null) throw new TokenError(`--${noSleep}`);
+
   const timeArg = o.time ?? 'machine', insnNs = o.insnNs ?? null;
   if (!['lab', 'machine'].includes(timeArg)) throw new TokenError(`--time ${timeArg}: lab or machine`);
   if (insnNs !== null && (timeArg !== 'machine' || !Number.isInteger(insnNs) || insnNs < 1)) throw new TokenError(`--insn-ns ${insnNs}: a positive integer of ns, with --time machine`);
   const timeOpt = timeArg === 'machine' ? { nsPerInsn: insnNs ?? INSN_NS_DEFAULT } : null;
   if (!['fail', 'report'].includes(osdPolicy)) throw new TokenError(`--osd-errors ${osdPolicy}: fail or report`);
+  if (!['fail', 'report'].includes(framePolicy)) throw new TokenError(`--frame-errors ${framePolicy}: fail or report`);
   if (!['auto', 'off', 'on'].includes(a15Arg)) throw new TokenError(`--a15 ${a15Arg}: auto, off or on`);
   if (!['auto', 'off', 'on'].includes(rotateArg)) throw new TokenError(`--rotate ${rotateArg}: auto, off or on`);
   if (!['tft', 'evf'].includes(deviceArg)) throw new TokenError(`--device ${deviceArg}: tft or evf`);
@@ -630,21 +728,25 @@ export async function openSession(o = {}) {
     say(`patch audit: ${secReadyLine(secReadyReport(secReady.static, null))}`);
   }
   // the kept state: off (a blank camera at each start) unless a file is named
-  const nvArg = o.nvram ?? 'off';
-  if (nvArg === 'on') throw new SessionRefused('--nvram on: name the file (--nvram FILE), or off');
-  const nv = nvramChoice({ arg: nvArg, env: null, model: MODEL, unsupported: nvramUnsupported(), scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle,
-    build: fw ? fw.summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? null : null });
+  if (o.nvram === 'on') throw new SessionRefused('--nvram on: name the file (--nvram FILE), or off');
+  // (nvramDefault: the player's own choice of file, the patched build's own with --patch or --main, keyed as
+  // host/playcli.mjs keys it)
+  const nv = nvramChoice({ arg: o.nvramDefault ? 'on' : o.nvram ?? 'off', env: null, model: MODEL, unsupported: nvramUnsupported(), scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle,
+    build: fw ? fw.summary.blocks.find((b) => b.block === 'main' || b.block === 'image')?.sha256 ?? MODEL_INFO.rom_sha256 : null });
   if (nv.refuse) throw new SessionRefused(nv.refuse);
   if (nv.file) {
     try { fileNvram(nv.file).load(); } catch (e) { throw new SessionRefused(`${/^S-NVRAM /.test(e.message) ? e.message : `S-NVRAM ${nv.file}: ${e.message}`} (--nvram off for a blank camera)`); }
   }
   say(nv.line.replace(/^play: /, ''));
   // the card: a file (written back in place), else one in memory for the whole run; --card-put on a copy first
+  // (a session that ends in the middle of a write leaves the file as it was, and a file something else changed
+  // meanwhile is not replaced: said, and in the summary's card_notes)
+  const cardNotes = [], cardNote = (text) => { cardNotes.push(text); say(text); };
   const cardOf = (file, files = []) => {
     if (!file) return memoryCard();
-    const fc = fileCard(path.resolve(file));
+    const fc = fileCard(path.resolve(file), { note: cardNote });
     if (!files.length) return fc;
-    try { cardPut(fc.open(), files); } catch (e) {
+    try { cardPut(fileCard(path.resolve(file)).open(), files); } catch (e) {
       if (BUG(e)) throw e;
       throw new SessionRefused(`--card-put refused: ${file}: ${e.message}`);
     }
@@ -652,7 +754,7 @@ export async function openSession(o = {}) {
   };
   if (puts.length && !o.card) throw new SessionRefused('--card-put needs --card FILE (a card the firmware formatted: node emu/bin/card.mjs new FILE)');
   const putFiles = puts.map(({ path: p, local: l }) => {
-    try { return { path: p, bytes: new Uint8Array(fs.readFileSync(l)) }; } catch (e) { throw new SessionRefused(`--card-put ${p}=${l}: cannot read it (${e.code ?? e.message})`); }
+    try { return { path: p, bytes: readLocal(l) }; } catch (e) { throw new SessionRefused(`--card-put ${p}=${l}: cannot read it (${e.code ?? e.message})`); }
   });
   let cardFile = o.card ? path.resolve(o.card) : null, card = cardOf(o.card, putFiles);
   // --no-card: the first slot empty at the start (src/lab/storage.mjs, the holder's out); the card is put in by card:in
@@ -660,26 +762,53 @@ export async function openSession(o = {}) {
     if (!STORAGE?.hls) throw new SessionRefused(`--no-card: ${MODEL} has no card with its HLS media side in the lab (src/fw/models.mjs card_fs.hls)`);
     card.out = true;
   }
-  if (STORAGE) say(`${cardFile ? `card ${cardFile} (written back in place)${putFiles.length ? `; --card-put ${putFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')}` : ''}` : 'card: a blank card in memory (the firmware formats it)'}${o.noCard ? '; the slot empty at the start (--no-card; card:in puts it in)' : ''}`);
+  // --card-locked: the card's lock switch set at the start (the holder's locked; docs/hle-gaps/4.8.md 4.8.50). A blank
+  // card in the slot is refused: the firmware formats no locked card
+  if (o.cardLocked) {
+    if (lockRefusal() !== null) throw new SessionRefused(`--card-locked: ${lockRefusal()}`);
+    if (!o.noCard && card.open().data.size === 0) throw new SessionRefused('--card-locked needs --card FILE with a card the firmware formatted (node emu/bin/card.mjs new FILE): it cannot format a locked one');
+    card.locked = true;
+  }
+  if (STORAGE) say(`${cardFile ? `card ${cardFile} (written back in place)${putFiles.length ? `; --card-put ${putFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')}` : ''}` : 'card: a blank card in memory (the firmware formats it)'}${o.noCard ? '; the slot empty at the start (--no-card; card:in puts it in)' : ''}${o.cardLocked ? '; its lock switch set (--card-locked)' : ''}`);
   if (out) { try { fs.mkdirSync(out, { recursive: true }); } catch (e) { throw new SessionRefused(`--out ${out}: cannot make it (${e.code ?? e.message})`); } }
 
   // the strict mode (src/lab/strict.mjs): o.strict 'on' / 'cache' / 'off', else OM_STRICT; one log for the whole run
   let strictLog;
   try { strictLog = o.strict instanceof StrictLog ? o.strict : strictOn(o.strict, process.env) ? new StrictLog({ model: MODEL, cache: strictCache(o.strict, process.env) }) : null; } catch (e) { throw new TokenError(`--${e.message}`); }
-  if (strictLog) say(`strict: on (misaligned accesses, stores into the code image, reads of boot-copied or unloaded image words${strictLog.cacheOpts ? '; the data-cache model: stale cached reads, lost write-backs, stale uncached reads' : ''}; src/lab/strict.mjs)`);
+  if (strictLog) say(`strict: on (misaligned accesses, stores into the code image, reads of boot-copied or unloaded image words${strictLog.cacheOpts ? '; the data-cache model: stale cached reads, lost write-backs, stale uncached reads, devices reading what only the cache holds' : ''}; src/lab/strict.mjs)`);
   // the Player's options and env, as play's lab worker makes them (host/labworker.mjs), idle off
-  const a = { ...PLAYER_PARSER, no_browser: true, idle: 'off', debug_api: true, out: out ?? '<out>', no_wait_on_error: true, hdmi: hdmiArg, audio: 'auto', rotate: rotateArg,
+  const a = { ...PLAYER_PARSER, no_browser: true, idle: 'off', debug_api: true, out: out ?? '<out>', no_wait_on_error: true, hdmi: hdmiArg, usb: usbArg, audio: 'auto', rotate: rotateArg, sleep: sleepArg,
     take: 'auto', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: (o.held ?? []).map(controlId), a15: a15Arg, device: deviceArg, lang: langArg,
-    ...(irqArg !== 'any' ? { irq: irqArg } : {}), time: timeArg, ...(insnNs !== null ? { insn_ns: insnNs } : {}) };
+    ...(loaderArg !== 'stand-in' ? { loader: loaderArg } : {}), ...(irqArg !== 'any' ? { irq: irqArg } : {}), time: timeArg, ...(insnNs !== null ? { insn_ns: insnNs } : {}) };
   let frame = null, sessionNo = 0, cpu2Said = false;
+  if (lensArg) say(`lens: the ${lensOf(lensArg).name} (--lens ${lensArg})`);
   if (!timeOpt) say('time: lab (the lab clock moves only by the lab\'s doorbells; machine-owned time, src/dev/sched.mjs, is the default)');
   else if (insnNs !== null) say(`time: machine at ${timeOpt.nsPerInsn} ns per instruction of every core (--insn-ns; A-INSNTIME, A-CORETIME; src/dev/sched.mjs)`);
-  const baseEnv = { rom, resBlock, nand: nandArg === 'bin' ? await E.loadNandBin() : E.loadNand(), createHash: E.createHash, ...E.scpuEnv(),
-    ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', cpuFaults: cpuFaultsArg, ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
+  const baseEnv = { rom, resBlock, nand: nandArg === 'bin' ? await E.loadNandBin() : E.loadNand(), romTail: E.loadRomTail(), createHash: E.createHash, ...E.scpuEnv(),
+    ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: E.loadImage() } : {}), loaded: o.loaded ?? 'auto', cpuFaults: cpuFaultsArg, ...(lensArg !== undefined ? { lens_model: lensArg } : {}), ...(secReady ? { secReady } : {}), ...(strictLog ? { strict: strictLog } : { strict: 'off' }),
     deflate: (b, level) => new Uint8Array(zlib.deflateSync(b, { level })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
     wallClock: () => Number(process.hrtime.bigint()) / 1e9, debugHost: { ...debugHost, holdStop: (r) => holdStop(r) },
-    onFrame: (w, h, raw, meta) => { frame = { w, h, raw: raw.slice(), sha16: meta.sha16, device: meta.device }; }, onAudio: () => {} };
-  const envFor = (k) => ({ ...baseEnv, card, ...(nv.file ? { nvram: fileNvram(nv.file) } : {}),
+    onFrame: (w, h, raw, meta) => { frame = { w, h, raw, sha16: meta.sha16, device: meta.device }; }, onAudio: () => {} };
+  // the settings' file is this run's alone from here to close(), as a player's (host/playcli.mjs keptStart)
+  let hold = null;
+  if (nv.file) {
+    try { hold = holdCard(nv.file); } catch (e) { throw new SessionRefused(`S-NVRAM ${nv.file}: ${e.message} (--nvram off for a blank camera)`); }
+    if (hold.pid) throw new SessionRefused(`S-NVRAM ${nv.file} is in use by another player (process ${hold.pid}, ${hold.lock}); name another file, or --nvram off for a blank camera`);
+  }
+  // one for the run: a save the file did not take goes on into the next session, and is tried again (host/nvram.mjs)
+  const nvram = nv.file ? fileNvram(nv.file, { note: say }) : null;
+  // the card's file is this run's alone from its first session to close(), as a player's (host/playcli.mjs keptStart):
+  // each would save its own pictures over the other's. In a directory that cannot be written there is no lock to make,
+  // and nothing to save over
+  let cardHold = null;
+  const takeCard = (file) => {
+    let h = null;
+    try { h = holdCard(file); } catch (e) { if (!['EACCES', 'EPERM', 'EROFS'].includes(e.code)) throw new SessionRefused(`--card ${file}: ${e.message}`); }
+    if (h?.pid) throw new SessionRefused(`--card ${file} is in use by another player or session (process ${h.pid}, ${h.lock}): copy the file and name the copy`);
+    if (cardHold && cardHold.lock !== h?.lock) cardHold.release();
+    cardHold = h;
+  };
+  const envFor = (k) => ({ ...baseEnv, card, ...(nvram ? { nvram } : {}),
     ...(out ? { logSink: (name, text) => { const f = path.join(out, `session-${k}${name.slice('session'.length)}`); if (name.endsWith('.jsonl')) fs.appendFileSync(f, text); else fs.writeFileSync(f, text); } } : {}) });
 
   const records = [], pokes = [], harness = [], calls = [], errors = [], standins = new Set();
@@ -715,20 +844,48 @@ export async function openSession(o = {}) {
     const n = Object.values(osd).reduce((x, y) => x + y, 0);
     if (osdPolicy === 'fail' && rec.ok) fail(rec, `the OSD engine refused ${n} picture(s) (${Object.entries(osd).map(([k, v]) => `${k} ${v}`).join(', ')}), not drawn; --osd-errors report only reports them`);
   };
+  // the display's composites refused since the last record (src/lab/player.mjs publish_frame: the frame stays the last
+  // one drawn, the other display's even after a switch). The record: frames_refused, how many, and frame_error, the
+  // error that stands after the step, once when it changes, or the first one of a step whose last composite was drawn.
+  // --frame-errors report (the default): the records, the summary and the last line say so; fail: the step fails, as with
+  // the OSD engine's refusals. Not the default, since stock screens have refused ones: SCN's and ART's selection in the
+  // viewfinder of E125, E130 and E140 (RSZ_UNMODELLED, X)
+  const frameRefused = { policy: framePolicy, refused: 0, first: null, stale_shots: [] };
+  const frameFail = (rec) => {
+    const { count = 0, first = null } = pl?.take_frames_refused() ?? {}, now = pl?.frame_error ?? null;
+    if (now !== null ? now !== lastFrameError : count) rec.frame_error = now ?? first;
+    lastFrameError = now;
+    if (!count) return;
+    rec.frames_refused = count;
+    frameRefused.refused += count;
+    frameRefused.first ??= { step: rec.step, token: rec.token, error: first };
+    if (framePolicy === 'fail' && rec.ok) fail(rec, `${count} composite(s) of the display refused${now !== null ? ', the frame is an older one' : ''}: ${first}; --frame-errors report only reports them`);
+  };
+  // --mask-report: the longest stretches with interrupts masked since the last record (src/core/maskwin.mjs), the boot's
+  // in open's. A report, never a failure
+  let maskSim = null, maskImage = null, maskLongest = null;
+  const offMask = o.maskReport ? onMachine((m) => { m.setMaskWatch(true); maskSim = m; }) : null;
+  const maskStep = (rec) => {
+    const t = maskSim?.takeMasked(), img = pl?.session?.lab?.image ?? maskImage;
+    if (!t || !img) return;
+    maskImage = img;
+    rec.masked = maskDoc(img, t);
+    for (const r of [rec.masked.longest[0], rec.masked.open]) if (r && (maskLongest === null || r.insns > maskLongest.insns)) maskLongest = { step: rec.step, token: rec.token, ...r };
+  };
   const note = () => {                             // what the run used, kept across sessions
     if (!pl) return;
     for (const x of pl.stand_ins_in_use()) standins.add(x);
     if (pl.patch_audit) { const d = pl.patch_audit_doc(); for (const t of d.tasks) tasks.add(t); audit = { ...d, tasks: [...tasks] }; }
   };
+  // Shadow Adj ran in this script, in this session or one before a restart (S-SATMAP: its files have no tone correction)
+  const shadowRan = () => standins.has('S-SATMAP') || !!pl?.stand_ins_in_use().includes('S-SATMAP');
   // positions: the physical controls' positions a power:off left (src/lab/player.mjs power), which the next session's
   // start reads: a restart after power:off is the same camera powered on
   const open = (positions = null) => {
     sessionNo += 1;
     frame = null;
-    if (out) {                                     // a companion an earlier run left would start this session's replay there
-      for (const c of ['carried', 'card']) {
-        try { fs.unlinkSync(path.join(out, `session-${sessionNo}.${c}.json`)); } catch (e) { if (e.code !== 'ENOENT') throw new SessionRefused(`--out ${out}: cannot clear session-${sessionNo}.${c}.json (${e.code ?? e.message})`); }
-      }
+    if (out) {                                     // an earlier run's log would go on in this session's (host/logfiles.mjs)
+      try { clearLog(out, `session-${sessionNo}`); } catch (e) { throw new SessionRefused(`--out ${out}: ${e.message}`); }
     }
     pl = new Player(a, envFor(sessionNo));
     pl.off_positions = positions;
@@ -738,6 +895,7 @@ export async function openSession(o = {}) {
   const closePlayer = () => {
     if (!pl) return;
     note();
+    pl.unwound = ended !== null;
     try { pl.close_session(); } finally { pl.write_log(); }
   };
   // stepInputs' list as the Player's inputs: each {type: 'wait', ms} as WAIT tokens toward the wait's end (stepInputs),
@@ -804,6 +962,14 @@ export async function openSession(o = {}) {
     if (f.e.dir) throw new SessionRefused(`${p} is a directory`);
     return { path: f.path, bytes: f.vol.data(f.e) };
   };
+  // card-put:'s and card-photo:'s local file, read when the step runs (an earlier step may have written it)
+  const putFile = (st) => {
+    const file = local(st.local);
+    let bytes;
+    try { bytes = new Uint8Array(fs.readFileSync(file)); } catch (e) { throw new SessionRefused(`${file}: cannot read it (${e.code ?? e.message})`); }
+    if (!st.photo) return { path: st.path, base64: bytesBase64(bytes) };
+    try { return { base64: bytesBase64(cameraPhoto(bytes).bytes) }; } catch (e) { if (e instanceof RangeError) throw new SessionRefused(`${file}: ${e.message}`); throw e; }
+  };
   const exifOf = (p) => {
     const f = fileBytes(p);
     if (!f) return null;
@@ -846,9 +1012,10 @@ export async function openSession(o = {}) {
       }
       if (st.kind === 'restart') {
         const positions = pl?.phase === 'off' ? pl.off_positions : null;    // after power:off; else a battery pull, a fresh start
+        if (st.card) takeCard(path.resolve(local(st.card)));      // (refused: the session runs on)
         drain(rec);                                // the old session's last hits, before its Player goes
         closePlayer();
-        if (st.card) { cardFile = path.resolve(local(st.card)); card = fileCard(cardFile); rec.card = cardFile; }
+        if (st.card) { cardFile = path.resolve(local(st.card)); card = cardOf(cardFile); rec.card = cardFile; }
         open(positions);
         rec.session = sessionNo;
         if (pl.phase === 'error') fail(rec, labMessage());
@@ -864,7 +1031,7 @@ export async function openSession(o = {}) {
         if (!pl?.session) throw new SessionRefused(`no session (${pl?.phase ?? 'none'})`);
         const [w, h, raw] = pl.session.hdmi_frame(), file = local(st.file);
         writeLocal(file, pngRaw(w, h, raw));
-        Object.assign(rec, { file, size: [w, h], device: 'hdmi', source: frameSource('hdmi', !!pl.scene_used), sha16: createHash('sha256').update(raw).digest('hex').slice(0, 16) });
+        Object.assign(rec, { file, size: [w, h], device: 'hdmi', source: frameSource('hdmi', !!pl.scene_used, shadowRan()), sha16: createHash('sha256').update(raw).digest('hex').slice(0, 16) });
       } else if (st.kind === 'shot') {
         if (!frame) throw new SessionRefused('no frame published yet in this session');
         const file = local(st.file);
@@ -872,7 +1039,12 @@ export async function openSession(o = {}) {
         rec.file = file;
         rec.size = [frame.w, frame.h];
         rec.device = frame.device;
-        rec.source = frameSource(frame.device, !!pl.scene_used);     // what the picture is, in words (src/lab/sources.mjs)
+        rec.source = frameSource(frame.device, !!pl.scene_used, shadowRan());     // what the picture is, in words (src/lab/sources.mjs)
+        if (pl.frame_error) {                      // the display's composite is refused: this is the last one drawn before
+          rec.stale = pl.frame_error;
+          frameRefused.stale_shots.push({ step: rec.step, file });
+          if (framePolicy === 'fail') fail(rec, `the picture is an older frame, the display's composite was refused: ${pl.frame_error}; --frame-errors report only reports it`);
+        }
       } else if (st.kind === 'dump') dump(st, rec);
       else if (st.kind === 'card-ls') rec.card = listing();
       else if (st.kind === 'card-get') {
@@ -880,7 +1052,7 @@ export async function openSession(o = {}) {
         if (!f) throw new SessionRefused(`no ${st.path} on the card`);
         const file = local(st.local);
         writeLocal(file, f.bytes);
-        Object.assign(rec, { path: f.path, size: f.bytes.length, file });
+        Object.assign(rec, { path: f.path, size: f.bytes.length, file, ...(shadowRan() ? { source: SOURCES.shadow } : {}) });
       } else if (st.kind === 'exif') {
         const x = exifOf(st.path);
         if (!x) throw new SessionRefused(`no ${st.path} on the card`);
@@ -896,7 +1068,8 @@ export async function openSession(o = {}) {
         if (why !== null) fail(rec, `expect failed: ${why}`);
       } else {
         let last = null;
-        const t0 = pl.session?.lab?.lab_time() ?? 0;
+        if (st.kind === 'card-put') st = { ...st, files: [putFile(st)] };
+        const t0 = pl.session?.lab?.lab_time() ?? 0, dropped0 = pl.session?.lab?.store_log?.dropped_saves?.length ?? 0;
         for (const inp of playerInputs(stepInputs(st, settle))) {
           const before = pl.dropped.toObject(), res = apply(inp);
           last = res;
@@ -905,6 +1078,10 @@ export async function openSession(o = {}) {
           if (res.error) { fail(r, res.error); break; }
           if (res.dropped) { fail(r, `the player dropped ${JSON.stringify(inp)} (${Object.keys(pl.dropped.toObject()).filter((k) => pl.dropped.toObject()[k] !== before[k]).join(', ') || 'no reason counted'})`); break; }
           if (pl.input_error && inp.type !== 'debug') { fail(r, `the input was not taken: ${pl.input_error}`); break; }
+          // the power lever's own token (switch:power=0, power, hold:power) powered the camera off, as power:off does:
+          // no camera is left for the settle or the lever's up. The input above took it: at a camera that was already
+          // off the Player refuses it ('no session (off)'), and with the USB cable in the session goes on
+          if (pl.phase === 'off' && BY_ID.get(st.id)?.kind === 'power') break;
           if (res.debug) {
             // a call:@FILE request with mem writes memory the firmware did not (a poke, as input()'s call with mem)
             if (st.kind === 'call' && st.request?.mem?.length) pokes.push({ step: rec.step, token: st.text, mem: st.request.mem });
@@ -927,7 +1104,18 @@ export async function openSession(o = {}) {
           rec.power_save = last.record.power_save;
           if (rec.power_save.not_saved) say(`${st.text}: ${rec.power_save.not_saved}`);
         }
+        if (last?.record?.sleep) {                 // the camera's own sleep (--sleep on): the session is over
+          rec.sleep = last.record.sleep;
+          say(`${st.text}: the camera switched itself off (${rec.sleep.how}); restart or a key wakes it as a new session`);
+        }
+        // a store the firmware saved at once with --nvram off (S-SETSAVE, src/lab/menu.mjs _s_nand_write): not kept
+        const lost = (pl.session?.lab?.store_log?.dropped_saves ?? []).slice(dropped0);
+        if (lost.length) {
+          rec.settings_dropped = lost.map((x) => x.store);
+          say(`${st.text}: the camera saved its settings (store ${rec.settings_dropped.join(', ')}), which this run does not keep (--nvram off, S-SETSAVE; --nvram FILE keeps them)`);
+        }
         if (st.kind === 'token' && HARNESS_TOKEN.test(st.token)) harness.push({ step: rec.step, token: st.token });
+        if (st.kind === 'card-put' && rec.ok) rec.put = last.record.cardput.files;
         if (rec.ok && pl.session) Object.assign(rec, inputState(st, t0));
         // play's GET: and SET: (by id or by name): the setting with its name, and what the Player's record read
         if (st.kind === 'token' && st.setting && rec.ok) {
@@ -962,14 +1150,16 @@ export async function openSession(o = {}) {
     }
     return pl.app_blocked();
   };
-  // what the lab holds after a touch:, scene:, usb:, hdmi: or card: step, read from the lab's own records (no lab time):
-  // the gestures HFW's touch callback took since the step began, the scene, the cable, the slot
+  // what the lab holds after a touch:, scene:, sound:, usb:, hdmi: or card: step, read from the lab's own records (no
+  // lab time): the gestures HFW's touch callback took since the step began, the scene, the sound, the cable, the slot
   const inputState = (st, t0) => {
     const s = pl.session;
     if (st.kind === 'touch') return { gestures: s.lab.gestures.filter((g) => g.lab_ns >= t0).map(({ name, x, y }) => ({ name, x, y })) };
-    if (st.kind === 'scene') return { scene: { liveview: !!s.scene?.liveview, preset: s.scene?.preset ?? null } };
-    if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? { cable: s.usb_cable_in() ? 'in' : 'out' } : s.hdmi_status() };
-    if (st.kind === 'card') return { slot: { slot: st.slot, present: !!s.storage?.card_of(st.slot - 1)?.present } };
+    if (st.kind === 'scene') return { scene: { liveview: !!s.scene?.liveview, preset: s.scene?.preset ?? null, ...(s.scene?.layers[0]?.photo ? { photo: s.scene.layers[0].photo } : {}) } };
+    if (st.kind === 'sound') return { sound: s.sound_in?.report().source ?? null };
+    if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out' } : s.hdmi_status() };
+    if (st.kind === 'card-put') return { slot: { slot: 1, present: !!s.storage?.card.present } };
+    if (st.kind === 'card') { const c = s.storage?.card_of(st.slot - 1); return { slot: { slot: st.slot, present: !!c?.present, ...(c?.locked && { locked: true }) } }; }
     return {};
   };
   // a step's record finished: the session's state after it, the probes' hits, and onRecord (once per record)
@@ -980,14 +1170,15 @@ export async function openSession(o = {}) {
       if (pl?.session) pl.publish_status();
     } catch (e) { if (BUG(e)) throw e; }
     const st2 = pl?.status_doc ?? {};
-    Object.assign(rec, { phase: pl?.phase ?? null, lab_ns: pl?.session?.lab?.lab_time() ?? null, gui: pl?.session ? st2.gui_name ?? null : null, frame: pl?.frame?.[3] ?? null });
+    Object.assign(rec, { phase: pl?.phase ?? null, lab_ns: pl?.session?.lab?.lab_time() ?? null, gui: pl?.session ? st2.gui_name ?? null : null, frame: pl?.frame?.[3] ?? null, ...(pl?.session && st2.usb ? { usb: st2.usb } : {}) });
     stepFaults(rec);
+    stepPlay(rec);
     if (kind === 'restart') {
       rec.nvram = st2.nvram ?? null;          // the stores the new session restored (S-NVRAM)
       rec.carried = st2.carried ?? null;      // the controls' positions carried from power:off (null: a fresh start)
     }
-    if (pl?.frame_error && pl.frame_error !== lastFrameError) rec.frame_error = pl.frame_error;     // once, when it changes
-    lastFrameError = pl?.frame_error ?? null;
+    frameFail(rec);
+    maskStep(rec);
     const osd = osdErrors();
     if (osd) osdFail(rec, osd);
     drain(rec);
@@ -1054,7 +1245,7 @@ export async function openSession(o = {}) {
   const holdStop = (srec) => {
     const rec = running, rt = Number(srec.regs.pc);
     rec.stopped = { kind: srec.stop, pc: h8(notationOf(rt)), lab_ns: srec.lab_ns, regs: srec.regs, ...(srec.hook ? { hook: srec.hook } : {}),
-      ...(srec.watch ? { watch: { range: stops.mem[srec.watch.id] ? label(stops.mem[srec.watch.id]) : srec.watch.id, addr: srec.watch.addr, size: srec.watch.size, dir: srec.watch.dir, value: srec.watch.value, pc: h8(notationOf(Number(srec.watch.pc))) } } : {}) };
+      ...(srec.watch ? { watch: { range: stops.mem[srec.watch.id] ? label(stops.mem[srec.watch.id]) : srec.watch.id, addr: srec.watch.addr, size: srec.watch.size, dir: srec.watch.dir, value: srec.watch.value, pc: h8(notationOf(Number(srec.watch.pc))), ...(srec.watch.core !== undefined ? { core: srec.watch.core } : {}) } } : {}) };
     stopCount += 1;
     held = { step: rec.step, token: rec.token, kind: srec.stop, pc: rec.stopped.pc, lab_ns: srec.lab_ns };
     try {
@@ -1076,6 +1267,7 @@ export async function openSession(o = {}) {
     } finally { held = null; }
   };
 
+  if (cardFile) { try { takeCard(cardFile); } catch (e) { hold?.release(); throw e; } }
   // the first session; a lab error during its boot is step 'open''s failure
   {
     const rec = { step: 0, token: 'open', ok: true };
@@ -1084,13 +1276,16 @@ export async function openSession(o = {}) {
       open();
       if (pl.phase === 'error') fail(rec, labMessage());
     } catch (e) {
-      if (BUG(e) && !(e instanceof LabError)) throw e;
+      if (BUG(e) && !(e instanceof LabError)) { hold?.release(); cardHold?.release(); throw e; }
       fail(rec, `${e.name}: ${e.message}`);
     }
     if (pl?.session) pl.publish_status();
     Object.assign(rec, { phase: pl?.phase ?? null, lab_ns: pl?.session?.lab?.lab_time() ?? null, gui: pl?.session ? pl.status_doc.gui_name ?? null : null, frame: pl?.frame?.[3] ?? null,
       session: sessionNo, ...(pl?.status_doc?.nvram ? { nvram: pl.status_doc.nvram } : {}) });
     stepFaults(rec);
+    stepPlay(rec);
+    frameFail(rec);
+    maskStep(rec);
     const osd = osdErrors();
     if (osd) osdFail(rec, osd);
     note();
@@ -1099,9 +1294,10 @@ export async function openSession(o = {}) {
   const summary = () => {
     let cardRows = null;
     if (STORAGE) { try { cardRows = listing(); } catch (e) { if (BUG(e)) throw e; cardRows = { error: e.message }; } }
-    return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
-      card: cardRows, card_file: cardFile, nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
+    return { summary: true, ok: failed === null, model: MODEL, osd_errors_policy: osdPolicy, frame_errors: { ...frameRefused, stale_shots: [...frameRefused.stale_shots] }, ...(o.maskReport ? { masked_longest: maskLongest } : {}), patch: fw ? patchLine(fw.summary) : null, patch_audit: audit ?? startAudit, stand_ins: [...standins], pokes, harness_inputs: harness, calls,
+      card: cardRows, card_file: cardFile && card.file, ...(cardNotes.length ? { card_notes: [...cardNotes] } : {}), nvram: nv.file, errors: [...errors], steps: records.length, failed, ...(strictLog ? { strict: strictLog.doc() } : {}),
       ...(cpuFaultsArg !== 'strict' ? { cpu_faults: cpuFaultsDoc() } : {}),
+      ...(Object.keys(playTotals).length ? { play_unanswered: { ...playTotals } } : {}),
       traces: armedLog.length ? { armed: armedLog, now: describe(), counts: Object.fromEntries(hitTotals), hits_dropped: hitsDropped, stops: stopCount } : null, ended_at_stop: ended,
       ...(timeOpt ? { time: pl?.session?.lab?.sim?.m?.timeState() ?? null } : {}) };
   };
@@ -1141,7 +1337,7 @@ export async function openSession(o = {}) {
           if (!f) throw new SessionRefused(`--card-get: no ${g.path} on the card`);
           const file = path.resolve(g.local);
           writeLocal(file, f.bytes);
-          say(`--card-get: ${f.path} (${f.bytes.length} bytes) -> ${file}`);
+          say(`--card-get: ${f.path} (${f.bytes.length} bytes) -> ${file}${shadowRan() ? `. ${SOURCES.shadow}` : ''}`);
         } catch (e) {
           if (BUG(e)) throw e;
           errors.push(e.message);
@@ -1151,10 +1347,31 @@ export async function openSession(o = {}) {
       if (failed === null) {
         const b = appBlocked(true), rec = records.at(-1);
         if (b !== null) { rec.app_blocked = b; fail(rec, blockedText(b)); }
+        frameFail(rec);                            // (what input() or the wait above ran since the last record)
       }
       note();
-      const s = summary();
-      try { closePlayer(); } catch (e) { if (BUG(e) && !(e instanceof LabError)) throw e; errors.push(`close: ${e.message}`); failed ??= { step: null, token: 'close', message: e.message }; return summary(); }
+      offMask?.();
+      let s = summary();
+      try {
+        try {
+          closePlayer();
+          const no = card.flush?.() ?? null;       // a card a session's end before this one could not save
+          if (no !== null) throw new LabError(no);
+        } finally { cardHold?.release(); }
+      } catch (e) {
+        if (BUG(e) && !(e instanceof LabError)) { hold?.release(); throw e; }
+        errors.push(`close: ${e.message}`);
+        failed ??= { step: null, token: 'close', message: e.message };
+        s = summary();
+      }
+      const lost = nvram?.flush() ?? null;             // --nvram's file did not take the settings
+      hold?.release();
+      if (lost !== null) {
+        errors.push(lost);
+        failed ??= { step: null, token: '--nvram', message: lost };
+        Object.assign(s, { ok: false, errors: [...errors], failed });
+      }
+      if (cardNotes.length) Object.assign(s, { card_file: cardFile && card.file, card_notes: [...cardNotes] });      // (what the end itself said)
       return s;
     },
   };

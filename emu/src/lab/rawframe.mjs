@@ -109,6 +109,13 @@ export function geometry(sim, R = RAWFRAME_E143) {
   if (!mapped(sim, base) || !mapped(sim, base + bytes - 1)) return { skip: `MM's Bayer block ${h8(base)}..${h8(base + bytes)} (bank 0, its block 0x${(sim.u32(pool + POOL_BLOCK) >>> 0).toString(16)} bytes) lies outside the lab's DRAM` };
   return G;
 }
+// MM's bank 0 as its pool holds it: {base, block, count} of its first region, or null where geometry() gives no pool
+export function bank0(sim) {
+  const G = geometry(sim);
+  if (G.skip) return null;
+  const pool = sim.u32(G.banks + 4) >>> 0, n = sim.read(pool + G.pool_count, 2);
+  return { base: sim.u32(pool + POOL_BASE) >>> 0, block: sim.u32(pool + POOL_BLOCK) >>> 0, count: n[0] | n[1] << 8 };
+}
 const rowBytes = (G) => G.stride / 10 * 16, frameBytes = (G) => rowBytes(G) * G.height;
 // the first byte of pixel x's pair in its row
 const pairAt = (x) => Math.floor(x / 10) * 16 + (x % 10 >> 1) * 3;
@@ -147,7 +154,9 @@ export function pixel(data, G, x, y) {
 // frame does not fit MM's block. A block past the bus's 0xc0000000 (bank 0's fifth on: a series' fifth frame, a burst's
 // fifth shot) is outside the CPU's view of the DRAM (docs/hle-gaps/4.3.md 4.3.17), where the lab has no memory: nothing
 // written, the record has outside true, and the caller refuses what reads the frame (a RAW file)
-export function rawFrame(lab, shot, G) {
+// data: another packed frame in place of the pattern (S-RAWSCENE), or null: the buffer keeps what it holds (a multiple
+// exposure's sum, docs/hle-gaps/4.3.md 4.3.89)
+export function rawFrame(lab, shot, G, data = pattern(G)) {
   const sim = lab.sim, e0 = lab.kernel.errors.length;
   const handle = lab.call(G.bayer, { d0: shot.id }, null, null, 2000000).d0 & 0xFFFF;
   const address = lab.call(G.mm_addr, { d0: handle }, null, null, 2000000).d0 >>> 0;
@@ -156,12 +165,13 @@ export function rawFrame(lab, shot, G) {
   if (!pool || method !== G.pool_addr) throw new RawFrameError(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)}'s pool ${h8(pool)} has the address method ${h8(method)}, not bank 0's class's ${h8(G.pool_addr)}`);
   const n = handle & 0xFF, count = sim.read(pool + G.pool_count, 2), block = sim.u32(pool + POOL_BLOCK) >>> 0, base = sim.u32(pool + POOL_BASE) >>> 0;
   if (n > u16(count, 0) || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${u16(count, 0)} blocks)`);
-  const data = pattern(G);
-  if (address + data.length > DRAM_VIEW_END) return { handle, address, size: data.length, block, base, outside: true };
-  if (!mapped(sim, address) || !mapped(sim, address + data.length - 1)) throw new RawFrameError(`S-RAWFRAME: MM's block ${h8(address)}..${h8(address + data.length)} of the handle 0x${handle.toString(16)} lies outside the lab's DRAM`);
-  if (data.length > block) throw new RawFrameError(`S-RAWFRAME: the frame's ${data.length} bytes do not fit MM's block of 0x${block.toString(16)}`);
-  sim.write(address, data);
-  return { handle, address, size: data.length, block, base, geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
+  const size = frameBytes(G);
+  if (data !== null && data.length !== size) throw new RangeError(`S-RAWFRAME: a frame of ${data.length} bytes, want ${size}`);
+  if (address + size > DRAM_VIEW_END) return { handle, address, size, block, base, outside: true };
+  if (!mapped(sim, address) || !mapped(sim, address + size - 1)) throw new RawFrameError(`S-RAWFRAME: MM's block ${h8(address)}..${h8(address + size)} of the handle 0x${handle.toString(16)} lies outside the lab's DRAM`);
+  if (size > block) throw new RawFrameError(`S-RAWFRAME: the frame's ${size} bytes do not fit MM's block of 0x${block.toString(16)}`);
+  if (data !== null) sim.write(address, data);
+  return { handle, address, size, block, base, geometry: { src: G.src, bits: G.bits, stride: G.stride, width: G.width, height: G.height, crop: G.crop } };
 }
 
 // S-RAWTHUMB (by default, OM_EMU_REC_WB=off the opt-out, src/lab/rec.mjs H-RECWB; docs/hle-gaps/4.3.md 4.3.18): the shot's thumbnail

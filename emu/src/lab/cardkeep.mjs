@@ -8,24 +8,27 @@
 //
 // The card object lives as long as the player, as memoryCard's does (src/lab/sdcard.mjs): a power cycle or a session
 // that failed goes on with the card in the slot, whatever was kept of it so far.
-import { cardImage } from './sdcard.mjs';
+import { cardImage, cardParts } from './sdcard.mjs';
 
 export const QUIET_NS = 1e9;          // H: lab time without a write before the card is saved
 export const STILL_MS = 1000;         // H: or, with lab time standing still (the player paused), the time it has stood
 // H: each save writes the whole card, on the lab's thread, so the next one waits REST times as long as the last took
-// (a large card costs at most about 5% of the time), and RETRY_MS after one that failed
+// (a large card costs at most about 5% of the time), and RETRY_MS after one that failed;
+// files the user put on the card are not left waiting (soon)
 export const REST = 20, RETRY_MS = 10000;
 
 // card: the SdCard, as loaded or new; place: {file (its name for the user), put(bytes)}, put a write that is whole or
-// not at all: undefined once done, or a promise; note(text): a line for the user; now(): ms.
+// not at all: undefined once done, or a promise (parts true: put takes the image in parts, sdcard.mjs cardParts, and is
+// done when it returns); note(text): a line for the user; now(): ms.
 export function keptCard({ card, place, note = () => {}, now = () => performance.now() }) {
-  let seen = -1, since = 0, last = 0, still = 0, next = 0, writing = null, queued = null, torn = false, told = null;
+  let seen = -1, since = 0, last = 0, still = 0, next = 0, writing = null, queued = null, saved = false, torn = false, asked = false, told = null, failed = null;
   const tell = (text) => { if (text !== told) note(told = text); };
   const ended = (t0, error) => {
-    if (error === null) { told = null; next = now() + REST * (now() - t0); return; }
+    if (error === null) { told = failed = null; saved = true; next = now() + REST * (now() - t0); return; }
     card.dirty = true;                               // tried again: at a later tick, or at the session's end
     next = now() + RETRY_MS;
-    tell(`the card was not kept in ${place.file}: ${error?.message ?? error}`);
+    failed = { why: `the card was not kept in ${place.file}: ${error?.message ?? error}`, writes: card.writes };
+    tell(failed.why);
   };
   // one write at a time, each of the bytes as they were at rest: a save during a write waits with its own copy
   const write = (bytes, t0) => {
@@ -40,14 +43,16 @@ export function keptCard({ card, place, note = () => {}, now = () => performance
   };
   const save = () => {
     const t0 = now();
-    torn = false;
+    torn = asked = false;
     card.take_dirty();
-    const bytes = cardImage(card);
+    const bytes = place.parts ? cardParts(card) : cardImage(card);
     if (writing !== null) queued = bytes; else write(bytes, t0);
   };
   return {
     kept: true,                                      // Storage.close and insert ask for it
     get file() { return place.file; },
+    get torn() { return torn; },                     // the last session ended in the middle of a write
+    get saved() { return saved; },                   // a save of this run is in place
     open() { seen = -1; return card; },
     // the session's end (Storage.close), the card at rest
     save,
@@ -63,7 +68,17 @@ export function keptCard({ card, place, note = () => {}, now = () => performance
       const t = st.lab.lab_time(), wall = now();
       if (t !== last) { last = t; still = wall; }
       if (card.writes !== seen || t < since) { seen = card.writes; since = t; still = wall; return; }
-      if ((t - since >= QUIET_NS || wall - still >= STILL_MS) && now() >= next && st.settled()) save();
+      if ((t - since >= QUIET_NS || wall - still >= STILL_MS) && (asked || now() >= next) && st.settled()) save();
+    },
+    // the user put files on the card (src/lab/player.mjs card_put): saved at its next rest, REST not waited for
+    soon() { asked = true; },
+    // the player's end (a place that is done when put returns): a card at rest that was not kept is tried once more; why
+    // it is still not kept, or null
+    flush() {
+      if (failed?.writes !== card.writes || torn) return null;      // (none, or written to since: not known to be at rest)
+      save();
+      if (failed === null) note(`the card is kept in ${place.file} now`);
+      return failed?.why ?? null;
     },
     // the write in flight and the one behind it (a promise), or null
     pending() { return writing; },

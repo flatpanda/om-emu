@@ -6,7 +6,7 @@
 // REC starts one, the recording runs (S-RELSEQ's recording_s) and the second REC ends it. The control against a pass
 // without the rule: on a body whose table says 26 the ids are not E143's 27, which S-RELSEQ took before the rule
 // (X: no recording then).
-//   OM_EMU_MODEL=E137 node emu/test/test_movieid.mjs [counter [MUTANT]]
+//   OM_EMU_MODEL=E137 node emu/test/test_movieid.mjs [counter|mark [MUTANT]]
 // counter: movieCounterSession, the recording's seconds on the bodies of the fact movie_second (S-MOVLEFT's callback;
 // docs/hle-gaps/4.3.md 4.3.77), every ported body but E143, E146 and E147: REC, a frame 0.8 s into each of its first
 // five seconds, REC. Checked: the movie module's recorded time goes up by 600 (1/600 s) and its time left down by one
@@ -16,6 +16,11 @@
 // again and the counter's box does not change. The control is the mutant no-movframes: no second counted, the box as
 // it was. The bodies whose blank store's movie mode has no rate (time left 0, docs/hle-gaps/4.8.md 4.8.5) get another
 // movie mode by the firmware's own property set first (COUNTER_MODE).
+// mark: movieMarkSession, the recording screen with the mode dial at Movie (S-RELSEQ's callbacks in the native order
+// there, src/lab/camapp.mjs MOVIE_START_DIAL; docs/model-survey.md finding 179): the dial to the position the build names
+// MOVIE, REC, REC. Checked: the red REC mark is on the display 1.5 s and 2.5 s into the recording, not before it and
+// not after the second REC, and on E139 the counter's box changes between the two. The control is the mutant
+// no-moviestart, S-RELSEQ's one order for every position: no mark.
 // The movie control a body's REC needs before it records (switch id and value: E139's mode dial at 2, as
 // test_strict.mjs MOVIE, E145's at 0); a body not named starts the function at REC from its default session. On the
 // E118 family, E125 and E130 S-RELSEQ's movie callbacks reach S-CPU2, whose ring descriptors and allow-listed function
@@ -37,7 +42,7 @@ export const COUNTER_BODIES = {
   E144: [650, 420, 714, 448], E148: [144, 3, 208, 28], E139: [650, 420, 714, 448], E134: [650, 420, 714, 448], E125: [650, 420, 714, 448],
   E137: null, E142: null, E140: null, E133: null, E130: null, E145: null, E129: null, E132: null, E118: null, E120: null, E122: null,
 };
-// (REC at the dial's Movie leaves E139's and E145's standby screen up, X: this session records at the default position)
+// (this session records at the default position; the dial's Movie is movieMarkSession's)
 // The movie mode set where the default has no rate: a mode of the body's rate table; E125's mode 0 records a clip, whose
 // screen draws its length in a ring and no counter (X)
 const COUNTER_MODE = { E144: 0, E139: 0, E137: 0, E134: 0, E125: 2 };
@@ -113,6 +118,52 @@ export async function movieCounterSession(mutant = null) {
   return { checks, bad };
 }
 
+// movieMarkSession's bodies, and the REC mark's red in the published frame's words
+export const MARK_BODIES = ['E139', 'E145', 'E129'];
+const MARK_RED = 0xD33289;
+
+export async function movieMarkSession(mutant = null) {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const tag = `${MODEL}${mutant ? ` (${mutant})` : ''}`, box = COUNTER_BODIES[MODEL] ?? null;
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}) }, env);
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const press = (k, ms = 600) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); idle(ms); };
+    const frame = () => { const [w, , px] = s.frame(); return { w, px: Uint32Array.from(px) }; };
+    const fresh = (f, g) => f.px.reduce((n, v, i) => n + (v === MARK_RED && g.px[i] !== MARK_RED), 0);   // red where g is not
+    idle(1500);
+    for (const k of START_PROMPT[MODEL] ?? []) press(k);
+    s.switch_input('mode_dial', s.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE')); ca.pump(); idle(1500);
+    press(GUIDE_KEY[MODEL] ?? 's1', 1000);
+    const before = frame();
+    press('rec', 1500);
+    const recording = ca.recording !== null, early = frame();
+    idle(1000);
+    const late = frame();
+    press('rec', 1500);
+    const after = frame(), marks = [early, late, after].map((f) => fresh(f, before));
+    ok(s.dial_at_movie() && recording && ca.recording === null, `${tag}: REC records at the dial's Movie and REC again ends it`);
+    if (mutant === null) {
+      ok(marks[0] > 300 && marks[1] > 300 && marks[2] === 0, `${tag}: pixels red that were not before REC, twice in and after the recording: ${marks}`);
+      if (box) ok(early.px.some((v, i) => v !== late.px[i] && i % early.w >= box[0] && i % early.w <= box[2] && i / early.w >= box[1] && i / early.w < box[3] + 1), `${tag}: the counter's box changes within a second`);
+    } else ok(marks.every((n) => n === 0), `${tag}: no REC mark: ${marks}`);
+  } catch (e) {
+    bad.push(`${tag} movie mark session: ${e.stack ?? e}`);
+  } finally {
+    try { pl.close_session(); } catch { /* closed */ }
+  }
+  return { checks, bad };
+}
+
 export async function movieIdSession() {
   const bad = [];
   let checks = 0;
@@ -166,9 +217,9 @@ export async function movieIdSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { MODEL } = await import('../src/fw/model.mjs');
-  const [part, mutant = null] = process.argv.slice(2), counter = part === 'counter';
-  const r = counter ? await movieCounterSession(mutant) : await movieIdSession();
-  console.log(`${counter ? `the recording's seconds${mutant ? ` (${mutant})` : ''}` : 'RECORDING_MOVIE\'s id'} on ${MODEL}: ${r.checks - r.bad.length}/${r.checks}`);
+  const [part, mutant = null] = process.argv.slice(2), counter = part === 'counter', mark = part === 'mark';
+  const r = counter ? await movieCounterSession(mutant) : mark ? await movieMarkSession(mutant) : await movieIdSession();
+  console.log(`${counter || mark ? `the recording's ${counter ? 'seconds' : 'mark at Movie'}${mutant ? ` (${mutant})` : ''}` : 'RECORDING_MOVIE\'s id'} on ${MODEL}: ${r.checks - r.bad.length}/${r.checks}`);
   if (process.env.OM_EMU_SAY) console.log('  ', r.say);
   r.bad.forEach((x) => console.log('  ', x));
   process.exitCode = r.bad.length ? 1 : 0;

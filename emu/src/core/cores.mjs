@@ -28,9 +28,14 @@
 // moved the pc), 'step' (run the instruction at the stop, then go on), or 'park' (with api.park(why): the core runs no
 // more; the lab reports it). A fault parks the core with its trap line. Any error the handler throws parks it too, with
 // the error kept (problem()), so that a firmware outcome on core 2 never stops core 0 mid-instruction.
+// A stopping watchpoint (mem.mjs) that another core hits ends its turn after the accessing instruction. In a continue of
+// core 0 the continue ends there too (machine.mjs _run: 'watch'), and what the hit left of the turns (rest) runs first
+// in the next one, so each turn keeps its place and length. In a turn the lab runs itself (its idle steps, a bring-up)
+// onWatch holds it (src/lab/sim.mjs) and the turn then goes on; with none, or one that does not take the hit, the turn
+// goes on at once and the next continue ends with the hit (late).
 import { R, S, PC, PSW, admits, execInterrupt, trapLines } from './cpu.mjs';
 import { run, cutRun, coreInterp, setCoreInterp, setLocalPage, stepAny, probeStep, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
-import { Fault, K_RAM, U8, addRegion, allocWindow, markDirty, pageState, setPageState, dbgRead, dbgWrite } from './mem.mjs';
+import { Fault, K_RAM, U8, WHIT, clearWatchHit, addRegion, allocWindow, markDirty, pageState, setPageState, dbgRead, dbgWrite } from './mem.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 const CORE_S = ['insns', 'irqReq', 'irqWait', 'kick', 'limit', 'fault'];
@@ -48,6 +53,7 @@ class Ctx {
     this.started = false; this.halted = false; this.parked = null; this.resumable = false;
     this.halts = new Set(); this.stops = []; this.polls = new Map(); this.poll = null; this.pollSeen = new Map();
     this.woken = new Set();          // halt pcs an interrupt woke the core at, which it has not gone on from yet
+    this.cut = null;                 // a turn a watchpoint's hit cut goes on: {visit, kick}, _turn's state there; or null
   }
 }
 
@@ -65,14 +71,20 @@ export class Cores {
     for (const n of others) this.ctx[n] = new Ctx(n);
     this.onStop = null;              // the stop handler of a core without its own (onStops)
     this.onStops = {};               // core -> its stop handler
+    // a stopping watchpoint's hit by another core: onWatch(record) -> whether it was reported (a turn outside a continue);
+    // late, the first hit nobody took; rest, the turns a hit cut in a continue: {turns: [[core, budget left]], woken (the
+    // wake events' turns, else the quantum's)} and core 0's state at that stop (hold)
+    this.onWatch = null; this.late = null; this.rest = null;
     // the debugger's exec probes at another core's stop (src/debug/debugger.mjs probes), or null: (pc, core) before the
     // handler runs -> null, or a function called when the handler answered in place of the instruction ('go', a park);
     // a 'step' meets the probes as an instruction (stepOff)
     this.probeHook = null;
+    this.faultText = null;           // the lab's words after a core's fault: (core, fault, registers, trap lines) -> text
     this.stats = { turns: 0, insns: 0, switches: 0, halts: 0, wakes: 0, skipped: 0 };   // the second core's
     this.statsOf = { [second]: this.stats };
     for (const n of more) this.statsOf[n] = { turns: 0, insns: 0, switches: 0, halts: 0, wakes: 0, skipped: 0 };
     this.problems = [];
+    this.faultNote = null;             // (address) -> what the lab knows of a faulting address, for the trap line, or null
     const c0 = this.ctx[0];
     for (const p of [CORE_PAGE, LOCAL_PAGE]) c0.pages.set(p, pageState(p));
     // each other core's own pages: RAM, zero but for its core number (the hardware's register, which no code writes,
@@ -109,15 +121,48 @@ export class Cores {
   }
   // the turns of the cores the wake events put on wakeDue (A-COREWAKE), from core 0 at one of its slice boundaries
   // (machine.mjs _run); true when they raised a request for core 0 (its kick, as _turn0's). A woken core's turn is a
-  // quantum at most; core 0's quantum count is unchanged.
+  // quantum at most; core 0's quantum count is unchanged. A watchpoint's hit cuts them short (WHIT, rest).
   runWoken() {
     if (this.cur !== 0) throw new Error('cores.runWoken: must be on core 0');
     const due = this.wakeDue.splice(0), k0 = S.kick;
     S.kick = false;
-    for (const n of due) if (this.interleave) { this.evWakes[n] = (this.evWakes[n] ?? 0) + 1; this.turn(this.quantum, n); }
+    if (this.interleave) {
+      for (const n of due) this.evWakes[n] = (this.evWakes[n] ?? 0) + 1;
+      this._turns(due.map((n) => [n, this.quantum]), true);
+    }
     const k = S.kick;
     S.kick = k0;
     return k;
+  }
+  // turns of the other cores inside a continue, in order; false when a stopping watchpoint's hit (WHIT) cut them, what is
+  // left of them in rest
+  _turns(turns, woken) {
+    while (turns.length) {
+      const [n, budget] = turns[0], r = this._piece(budget, n);
+      if (r.kind === 'watch') turns[0] = [n, r.left]; else turns.shift();
+      if (WHIT !== null) { this.rest = { turns, woken }; return false; }
+    }
+    return true;
+  }
+  // The continue ends at the hit that cut the turns: core 0's pending looks (kick0, the machine's timeKick; visit: the
+  // next continue owes one) and what a debugger may change of its looks before the next continue
+  hold(timeKick, visit) {
+    Object.assign(this.rest, { kick0: this.kick0, timeKick, visit, pc: R[PC], psw: R[PSW], irq: S.irqReq });
+  }
+  // At the next continue's start: does core 0 owe a main-loop visit? The stop was inside its run, where none was due, so
+  // only when a debugger moved its pc, wrote its PSW or raised a request since
+  restVisit() { const r = this.rest; return r.visit || r.pc !== R[PC] || r.psw !== R[PSW] || (S.irqReq && !r.irq); }
+  // ... and the cut turns go on, before core 0's next instruction; true for a request the woken cores' turns raised for
+  // core 0 (runWoken's result), one of the quantum's turns is kick0 (_turn0)
+  goOn() {
+    const { turns, woken, kick0 } = this.rest, k0 = S.kick;
+    this.rest = null; this.kick0 = kick0;
+    S.kick = false;
+    this._turns(turns, woken);
+    const k = S.kick;
+    S.kick = k0;
+    if (k && !woken) this.kick0 = true;
+    return k && woken;
   }
   select(n) {
     if (n === this.cur) return;
@@ -183,7 +228,8 @@ export class Cores {
   // after an instruction of its own that raised it, and as the one-instruction mode does; a continue's start (not
   // resumed) has just looked (machine.mjs _run), so a kick from before it is spent.
   // kick: a request raised between two slices of the same continue (the machine's time option), handed to core 0's
-  // next run() call as a turn's is
+  // next run() call as a turn's is. A turn cut by a stopping watchpoint's hit returns RUN_VISIT with WHIT set, as run()
+  // does at core 0's own hit
   run0(budget, resumed, kick = false) {
     if (!resumed) this.kick0 = false;
     if (kick) this.kick0 = true;
@@ -194,24 +240,25 @@ export class Cores {
       // a quantum that ended on a visit, breakpoint or fault return (below) takes its turn here, before core 0's next
       // instruction: the turn's place must not depend on how often run() returns to visit (the one-instruction mode
       // visits after every instruction while a masked request is pending; the TB mode does not)
-      if (this.q0 >= this.quantum) this._turn0();
+      if (this.q0 >= this.quantum && !this._turn0()) return RUN_VISIT;
       const slice = Math.min(budget, Math.max(1, this.quantum - this.q0)), i0 = S.insns, k = this.kick0;
       this.kick0 = false;
       const r = run(slice, resumed, k);
       const n = S.insns - i0;
       this.q0 += n;
       if (r !== RUN_LIMIT || (S.limit && S.insns >= S.limit)) return r;
-      if (this.q0 >= this.quantum) this._turn0();
+      if (this.q0 >= this.quantum && !this._turn0()) return RUN_VISIT;
       if (n >= budget || n < slice) return r;       // n < slice: cut (cutRun), for the machine's wake turns
       budget -= n; resumed = true;
     }
   }
   // the turn at core 0's quantum; core 0's S.kick, clear before it (run() consumed its own kicks; a visit's leftover
-  // is spent), says whether the turn raised a request for core 0
+  // is spent), says whether the turn raised a request for core 0. False when a watchpoint's hit cut the turns (_turns)
   _turn0() {
     this.q0 = 0; S.kick = false;
-    for (const n of this.others) this.turn(this.quantum, n);
+    const whole = this._turns(this.others.map((n) => [n, this.quantum]), false);
     if (S.kick) { this.kick0 = true; S.kick = false; }
+    return whole;
   }
   // A turn of core n at core 0's idle point (the lab's idle steps, src/lab/cpu1.mjs, cpu2.mjs, cpu3.mjs): when core n
   // is still awake after it, each other core takes a turn too, as at core 0's quantum (_turn0). Run alone, a core that
@@ -224,14 +271,29 @@ export class Cores {
     return r;
   }
   // One turn of the second core: up to budget instructions, ending at its stop, halt, fault or park. Returns
-  // {kind: 'limit' | 'halt' | 'halted' (asleep, skipped) | 'parked' | 'idle' (not started), pc}.
+  // {kind: 'limit' | 'halt' | 'halted' (asleep, skipped) | 'parked' | 'idle' (not started), pc}. For a caller outside a
+  // continue: a stopping watchpoint's hit is given to onWatch, else kept for the next continue (late), and the turn
+  // goes on.
   turn(budget, n = this.second) {
+    for (;;) {
+      const r = this._piece(budget, n), hit = WHIT;
+      if (hit !== null) {
+        clearWatchHit();
+        if (!(this.onWatch !== null && this.onWatch(hit)) && this.late === null) this.late = hit;
+      }
+      if (r.kind !== 'watch') return r;
+      budget = r.left;
+    }
+  }
+  // A turn, or its part up to a stopping watchpoint's hit: then {kind: 'watch', pc, left: the budget it has left}, unless
+  // the turn ended with that instruction (a fault); WHIT is the hit either way
+  _piece(budget, n) {
     const c = this._ctx(n), st = this.statsOf[n];
     if (!c.started) return { kind: 'idle' };
     if (c.parked) return { kind: 'parked', pc: c.R[PC] >>> 0 };
     if (c.halted && !c.S.irqReq && !this._polled(c)) { st.skipped += 1; return { kind: 'halted', pc: c.R[PC] >>> 0 }; }
     this.select(n);
-    st.turns += 1;
+    if (c.cut === null) st.turns += 1;
     const i0 = S.insns;
     let res;
     try { res = this._turn(c, budget, st); }
@@ -246,6 +308,8 @@ export class Cores {
     // (its saved S.kick, which run() would clear): it looks after its next instruction, as in the one-instruction mode
     let visit = !c.resumable, resumed = c.resumable, used = 0, kick = c.resumable && S.kick;
     c.resumable = false;
+    if (c.cut !== null) { visit = c.cut.visit; kick = c.cut.kick || S.kick; c.cut = null; }   // on from a watchpoint's hit
+    const cut = (v, k) => { S.kick = false; c.cut = { visit: v, kick: k }; return { kind: 'watch', pc: R[PC] >>> 0, left: Math.max(0, budget - used) }; };
     const api = this._api(c);
     if (c.halted) {
       const irq = admits(this.intc.irqLevel(R[PC])), changed = !irq && this._polled(c);
@@ -258,10 +322,12 @@ export class Cores {
       }
     }
     for (;;) {
+      if (WHIT !== null) return cut(S.irqReq, false);        // the last instruction hit a stopping watchpoint
       let r;
       try {
         if (visit && S.irqReq) execInterrupt();
         visit = false;
+        if (WHIT !== null) return cut(false, kick);          // the interrupt entry's stores did
         const i0 = S.insns, left = Math.max(0, budget - used);
         // with machine time a turn's run ends where the next event falls due, as core 0's slices do (the time
         // committed first: core 0's slice before the turn, or this turn's last slice, may not be)
@@ -286,7 +352,7 @@ export class Cores {
         if (!(e instanceof Fault)) throw e;
         return this._fault(c, e);
       }
-      if (r === RUN_VISIT) { visit = true; if (used >= budget) return { kind: 'limit', pc: R[PC] >>> 0 }; continue; }
+      if (r === RUN_VISIT) { visit = true; if (used >= budget && WHIT === null) return { kind: 'limit', pc: R[PC] >>> 0 }; continue; }
       if (r === RUN_LIMIT) { c.resumable = true; return { kind: 'limit', pc: R[PC] >>> 0 }; }
       if (r === RUN_FAULT) return this._fault(c, S.fault);
       // RUN_BP
@@ -334,7 +400,8 @@ export class Cores {
   _fault(c, f) {
     const lines = trapLines(f, R[PC]).map((l) => l.replace(/^om-emu: /, `om-emu: cpu${c.n} `));
     for (const l of lines) this.m.stderr(l);
-    c.parked = `core ${c.n} fault ${f.code} at ${h8(R[PC])} address ${h8(f.addr)}`;
+    const note = this.faultNote?.(f.addr >>> 0);
+    c.parked = `core ${c.n} fault ${f.code} at ${h8(R[PC])} address ${h8(f.addr)}${note ? ` (${note})` : ''}${this.faultText?.(c.n, f, R, lines) ?? ''}`;
     this.problems.push(new Error(c.parked));
     return { kind: 'parked', pc: R[PC] >>> 0, fault: f.code };
   }
@@ -351,10 +418,11 @@ export class Cores {
       halts: new Set(c.halts), stops: c.stops.slice(), polls: new Map(c.polls),
       poll: c.poll === null ? null : { addr: c.poll.addr, bytes: c.poll.bytes.slice() },
       pollSeen: new Map([...c.pollSeen].map(([k, b]) => [k, b.slice()])),
-      woken: new Set(c.woken),
+      woken: new Set(c.woken), cut: c.cut === null ? null : { ...c.cut },
     });
     return {
       q0: this.q0, kick0: this.kick0, interleave: this.interleave, evWakes: { ...this.evWakes }, stats: Object.fromEntries(this.others.map((n) => [n, { ...this.statsOf[n] }])),
+      late: this.late, rest: this.rest === null ? null : { ...this.rest, turns: this.rest.turns.map((t) => [...t]) },
       problems: this.problems.slice(), ctx: Object.fromEntries([0, ...this.others].map((n) => [n, copyCtx(this.ctx[n])])),
     };
   }
@@ -372,8 +440,9 @@ export class Cores {
       c.halts = new Set(s.halts); c.stops = s.stops.slice(); c.polls = new Map(s.polls);
       c.poll = s.poll === null ? null : { addr: s.poll.addr, bytes: s.poll.bytes.slice() };
       c.pollSeen = new Map([...s.pollSeen].map(([k, b]) => [k, b.slice()]));
-      c.woken = new Set(s.woken);
+      c.woken = new Set(s.woken); c.cut = s.cut === null ? null : { ...s.cut };
     }
+    this.late = snap.late; this.rest = snap.rest === null ? null : { ...snap.rest, turns: snap.rest.turns.map((t) => [...t]) };
     this.intc.cur = 0;
   }
   _api(c) {

@@ -16,7 +16,8 @@
 //                    file's JPEG (S-RECFILE, read back from the card by refs/volume.mjs and decoded by refs/jpeg.mjs),
 //                    the focal length of the lens at the capture (S-LENS's zoom step, the native lens's, or on a body
 //                    with a built-in lens the getter its EXIF set calls, in tenths of a mm: 4.5 mm, finding 158) and the
-//                    release's exposure time (1/125 s without S-SCENE); and the histogram request answered empty.
+//                    release's exposure time (1/125 s without S-SCENE); and the histogram request answered with the
+//                    file's own bins (black without S-SCENE; playHistSession has pictures with a scene).
 //                    Between LEFT and INFO, OK opens the playback wizard (SS_MENU_MAIN/ID_ST_WIZARD_MENU_ENTRY, its
 //                    screen drawn: the frame changes) where the body's OK opens one (not on OK_OPENS_NOTHING's),
 //                    PLAY from it returns to the shooting screen (it called a null screen before the image type
@@ -37,7 +38,14 @@
 //                    PLAY, RIGHT, LEFT, INFO three times, the record against the file's Exif and SOF and the
 //                    histogram request's answer against the VSC unit's runs (4.3.59), the first picture before the
 //                    clock is set and the second after it and at another compensation (4.3.68)
-//   node emu/test/test_playinfo.mjs   (with OM_EMU_MODEL=E122 etc.; exit 1 on a failure)
+//   playHistSession  (firmware) INFO's detail view on four pictures, control camapp 1 (docs/hle-gaps/4.2.md 4.2.15): one
+//                    put on the card before the session, turned (Orientation 6), one without a scene, two of the static scene at two
+//                    exposures. On each the response's four series are the ones counted here from the card's file (read
+//                    by refs/volume.mjs, decoded by refs/jpeg.mjs) at the size it has in the request's box, no two
+//                    pictures' the same; on HIST_PANELS' bodies each column of the four panels has the height of its
+//                    bin. Negative control: the mutant hist-unfilled, the empty answer as it was, has no column
+//   playHistUnits    (firmware-free) the size in the box, the count, the request's form (src/lab/playhist.mjs)
+//   node emu/test/test_playinfo.mjs [--hist | --units]   (with OM_EMU_MODEL=E122 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
 // the bodies whose Delete in playback opens the erase dialog (test/test_erase.mjs ERASE_DIALOG: X, 2026-11-10, and
@@ -57,12 +65,54 @@ const GUI = { year: 0, month: 2, day: 3, width: 8, height: 10, exp: 40, focal: 5
 const BUILTIN_FOCAL_MM = { E145: 4.5, E129: 4.5, E132: 4.5 };
 // a start that waits at a prompt S1 does not leave: the keys that answer it (bin/modelcheck.mjs START_PROMPT: E132's
 // date and time setting has no Cancel, UP and OK five times set the clock; E145's and E129's S1 leaves theirs)
-const START_KEYS = { E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
+export const START_KEYS = { E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
 // the bodies whose OK in playback opens nothing, held strictly: a body that opens the wizard fails here until it is
 // taken out. E147, E144, E139, E134 and E148 were (X, 2026-11-10) until the idle image released every type-2 UI_IN key
 // (play.mjs TYPE2_KEYS, 2026-11-22): each held one pressed from the start (E147's 0x120b), and with it held again OK
 // opens nothing (X, E147 and E144). None is left
 const OK_OPENS_NOTHING = new Set([]);
+// getHistogram's response (the flags and the series PlyCom's copy reads, E143 0x50acdeb0..0x50acdf8e, D)
+const HIST_RESPONSE = { flags: [4, 1032, 2060, 3088], series: [8, 1036, 2064, 3092], bins: 32 };
+function histogramResponse(lab, A) {
+  const res = lab.sim.u32(A(0x60360C88)) >>> 0, words = (a, n) => Array.from({ length: n }, (_, i) => lab.sim.u32(a + 4 * i) >>> 0);
+  return { flags: HIST_RESPONSE.flags.map((o) => lab.sim.read(res + o, 1)[0]), series: HIST_RESPONSE.series.map((o) => words(res + o, HIST_RESPONSE.bins)) };
+}
+// the box INFO's detail view asks the histogram of (X: the request's words at +4 and +6 of its parameters)
+const histBox = (MODEL) => (['E143', 'E146', 'E147'].includes(MODEL) ? [474, 338] : [344, 258]);
+// The four series of a decoded JPEG as the box shows it, in this file's own arithmetic: the largest size of its aspect
+// in the box (an even width), each pixel the nearest of the picture, whose Cb and Cr are its pair's even pixel's; Y and full-range BT.601's R, G and B in 32 bins,
+// scaled to a sum of 128 with the driver's rounding (the factor 2 * floor(2^23 / area)) and cut at 32
+function countedSeries(jpeg, [bw, bh]) {
+  const { width: W, height: H, components: [Y, Cb, Cr] } = jpeg;
+  const w = Math.min(bw, Math.floor(bh * W / H)) & ~1, h = Math.min(bh, Math.floor(bw * H / W)), n = [0, 1, 2, 3].map(() => new Array(32).fill(0));
+  const of = (c, x, y) => c.samples[Math.floor(y * c.height / H) * c.width + Math.floor(x * c.width / W)], cut = (v) => Math.max(0, Math.min(255, v));
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) {
+      const x = Math.floor((2 * i + 1) * W / (2 * w)), y = Math.floor((2 * j + 1) * H / (2 * h)), l = of(Y, x, y), b = of(Cb, x & ~1, y) - 128, r = of(Cr, x & ~1, y) - 128;
+      [l, l + 1.402 * r, l - 0.344136 * b - 0.714136 * r, l + 1.772 * b].forEach((v, k) => { n[k][cut(Math.round(v)) >> 3] += 1; });
+    }
+  }
+  const factor = 2 * Math.floor(8388608 / (w * h));
+  return n.map((bins) => bins.map((v) => Math.min(32, Math.floor(v * factor / 131072))));
+}
+// a decoded JPEG turned as an Orientation shows it, by quarter turns of its planes: 6 one clockwise, 3 two, 8 three
+function turnedJpeg(jpeg, code) {
+  const quarter = ({ width: w, height: h, samples }) => {
+    const out = new samples.constructor(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[x * h + h - 1 - y] = samples[y * w + x];
+    return { width: h, height: w, samples: out };
+  };
+  let p = jpeg;
+  for (let n = { 1: 0, 6: 1, 3: 2, 8: 3 }[code]; n > 0; n--) p = { width: p.height, height: p.width, components: p.components.map(quarter) };
+  return p;
+}
+// cameraPhoto's Exif with another Orientation: its IFD0's first entry, a SHORT of the value 1
+function withOrientation(bytes, code) {
+  const b = Uint8Array.from(bytes), at = 2 + 4 + 6 + 8 + 2;
+  if (b[at] !== 0x12 || b[at + 1] !== 1 || b[at + 8] !== 1) throw new Error('cameraPhoto\'s first entry is not the Orientation');
+  b[at + 8] = code;
+  return b;
+}
 const WIZARD = 'SS_MENU_MAIN/ID_ST_WIZARD_MENU_ENTRY', SINGLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE';
 export async function playInfoSession() {
   const bad = [];
@@ -142,11 +192,11 @@ export async function playInfoSession() {
   ok(got.focal === Math.round((img.focal_mm ?? 0) * 10) && img.focal_mm > 0 && (builtin === undefined) === lens && (builtin === undefined || img.focal_mm === builtin),
     `${MODEL}: the record's focal length ${got.focal / 10} mm, the lens's at the capture ${img.focal_mm} mm (${lens ? 'a mounted lens' : `a built-in lens, ${builtin} mm expected`})`);
   ok(got.exp.join('/') === '1/125', `${MODEL}: the record's exposure time ${got.exp.join('/')} s`);
-  // the histogram request answered empty where the play module answers: no bars from another answer's bytes
-  if (seq) {
-    const res = lab.sim.u32(A(0x60360C88)) >>> 0, hist = lab.sim.read(res + 4, 12);
-    ok(hist.every((x) => x === 0), `${MODEL}: the histogram's flag and first bins 0: ${[...hist].join(' ')}`);
-  }
+  // the histogram request answered by S-PLAYSEQ on every body: the series of the file's picture, here black (a capture
+  // without S-SCENE)
+  const hist = histogramResponse(lab, A), black = countedSeries(jpeg, histBox(MODEL));
+  ok(hist.flags.every((x) => x === 1) && JSON.stringify(hist.series) === JSON.stringify(black) && black.every((x) => x[0] === 32 && x.every((v, i) => !i || !v)),
+    `${MODEL}: the histogram's flags ${hist.flags}, its series ${JSON.stringify(hist.series)}, the black file's ${JSON.stringify(black)}`);
   // INFO's other views: the picture without information, then the simple view; PLAY back to the shooting screen
   press('info');
   ok(name() === 'SS_PLAY_SINGLE/ID_ST_DISP_OFF', `${MODEL}: INFO again ${name()}`);
@@ -306,6 +356,11 @@ async function infoSession3(Player, PLAYER_PARSER, env, MODEL) {
     const hst = hists.at(-1), sum = (b) => b.reduce((p, q) => p + q, 0);
     ok(hst && hst.flag === 1 && hst.runs.length === 4 && hst.series.every((b, k) => b.length === hst.runs[k].length && b.every((v, i) => v === hst.runs[k][i]) && sum(b) > 0),
       `${tag}: getHistogram's response ${hst ? `flag ${hst.flag}, ${hst.n} bins, sums ${hst.series.map(sum)}; the unit's last runs ${hst.runs.length}, sums ${hst.runs.map(sum)}` : 'not read'} (${hists.length} requests)`);
+    // and the picture's own bins as the lab counts them under camapp 1 (its file at the size it has in the box, 4.2.15),
+    // but for the display's filters: no bin more than 3 of 32 away
+    const own = pictures[1] ? countedSeries(pictures[1].jpeg, histBox(MODEL)) : null;
+    const far = own && hst ? Math.max(...own.flatMap((b, k) => b.map((v, i) => Math.abs(v - hst.series[k][i])))) : null;
+    ok(far !== null && far <= 3, `${tag}: getHistogram's series are the file's own bins, at most ${far} away: ${JSON.stringify(hst?.series)}, counted ${JSON.stringify(own)}`);
     press('info');
     ok(name() === 'SS_PLAY_SINGLE/ID_ST_DISP_OFF', `${tag}: INFO again ${name()}`);
     press('info');
@@ -424,9 +479,121 @@ async function wizardSession(Player, PLAYER_PARSER, env, MODEL) {
   return { checks, bad };
 }
 
+// (firmware-free) the picture's side of S-PLAYSEQ's getHistogram (src/lab/playhist.mjs)
+export async function playHistUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); }, J = JSON.stringify;
+  const { fit, frame_picture, picture_series, histogram_request, PlayHist } = await import('../src/lab/playhist.mjs');
+  const { jpegFrame, PlayPictures } = await import('../src/lab/playpic.mjs'), own = await import('../src/lab/jpeg.mjs');
+  const { decodeJpeg } = await import('../refs/jpeg.mjs');
+  const { encodeJpeg, picture } = await import('./test_imgpipe.mjs');
+  ok(J([fit(1600, 1200, [474, 338]), fit(1620, 1080, [474, 338]), fit(1080, 1620, [344, 258]), fit(9000, 10, [344, 258])]) === '[[450,338],[474,316],[172,258],[344,1]]',
+    `the sizes in the box: 450 x 338 and 474 x 316 are E143's own (X): ${J([fit(1600, 1200, [474, 338]), fit(1620, 1080, [474, 338]), fit(1080, 1620, [344, 258])])}`);
+  // three samplings, against this file's count
+  const ask = { box: [344, 258], bins: 32, luminance: false };
+  for (const s of [[2, 1], [2, 2], [1, 1]]) {
+    const file = encodeJpeg(480, 320, picture(480, 320), s, 4), got = picture_series(frame_picture(jpegFrame(own.decodeJpeg(file))), ask);
+    ok(J(got) === J(countedSeries(decodeJpeg(file), ask.box)) && new Set(got.map(J)).size === 4, `sampling ${s}: ${J(got)}`);
+  }
+  // turned as the file's Orientation asks; a value the play module shows no picture for
+  const { cameraPhoto } = await import('../web/photo.mjs'), photo = cameraPhoto((await import('./test_playphoto.mjs')).encodeJpeg(480, 320, picture(480, 320), [2, 1], 4)).bytes;
+  const shownBy = (code) => Object.assign(new PlayPictures({}), { read: () => withOrientation(photo, code) }).shown({ path: 'P' }, false, 1);
+  const byCode = [1, 3, 6, 8].map((code) => { const { frame } = shownBy(code); return [code, frame, picture_series(frame_picture(frame), ask)]; });
+  ok(byCode.every(([code, p, got]) => J(got) === J(countedSeries(turnedJpeg(decodeJpeg(photo), code), ask.box)) && J(p.slice(0, 2)) === (code < 6 ? '[480,320]' : '[320,480]')) && new Set(byCode.map((x) => J(x[2][0]))).size > 1,
+    `Orientation 1, 3, 6 and 8: ${J(byCode.map(([code, p, got]) => [code, p[0], p[1], got[0].slice(0, 12)]))}`);
+  ok([0, 2, 5, 9].every((code) => { const p = shownBy(code); return !p.frame && /Orientation/.test(p.why); }), 'Orientation 0, 2, 5 and 9: no picture');
+  // a picture of 20 million pixels keeps its scale (the factor of its own area would be 0)
+  const flat = (w, h, word) => ({ w, h, at: () => word });
+  ok(picture_series(flat(5184, 3888, 0x8080FF), ask).every((b) => b[31] === 32), 'a full-size white picture: the last bin at the clip');
+  const y = [64, 128].map((bins) => picture_series(flat(300, 200, 0x808000), { box: [344, 258], bins, luminance: true }));
+  ok(J(y.map((x) => [x.length, x[0].length, x[0][0]])) === '[[1,64,64],[1,128,128]]', `the luminance alone in 64 and 128 bins: ${J(y.map((x) => [x.length, x[0].length, x[0][0]]))}`);
+  // the request's form
+  const request = (id, w, h, bins, lum) => {
+    const at = new Map([[0x1000 + 188, 0x2000], [0x2000, id], [0x2000 + 36, lum]]), b = new Uint8Array(18);
+    [[4, w], [6, h], [16, bins]].forEach(([o, v]) => { b[o] = v & 0xFF; b[o + 1] = v >> 8; });
+    try { return J(histogram_request({ u32: (a) => at.get(a) ?? 0, read: () => b }, 0x1000, 7)); } catch (e) { return e.message; }
+  };
+  ok(request(7, 474, 338, 32, 0) === '{"box":[474,338],"bins":32,"luminance":false}' && request(7, 474, 338, 128, 1) === '{"box":[474,338],"bins":128,"luminance":true}', `the request: ${request(7, 474, 338, 32, 0)}`);
+  ok(/has the id 5, not 7/.test(request(5, 474, 338, 32, 0)) && [request(7, 0, 338, 32, 0), request(7, 474, 338, 33, 0), request(7, 474, 338, 32, 1), request(7, 474, 338, 64, 0)].every((m) => /not a form read/.test(m)),
+    `another request's id, no box, 33 bins and the wrong pairs are refused: ${request(7, 474, 338, 33, 0)}`);
+  // no image, a capture without a file, the mutant
+  const black = [1600, 1200, Array.from({ length: 1200 }, () => Uint8Array.from({ length: 3200 }, (_, i) => (i & 1) << 7))];
+  const h = (mutant) => new PlayHist({ opts: { mutant }, storage: null, picture_frame: () => black }), one = h().series({ number: 1, release: 1 }, false, ask);
+  ok(h().series(null, false, ask) === null && one.every((b) => b[0] === 32 && b.every((v, i) => !i || !v)) && h('hist-unfilled').series({ number: 1, release: 1 }, false, ask) === null
+    && h().series({ number: 1 }, false, ask) === null, `no image and a picture whose file is not read: no series; a capture without a view: the black picture's: ${J(one)}`);
+  return { checks, bad };
+}
+
+// The four panels of the detail view on the 720 x 480 screen (X, the bodies tried): the left column of each, its bottom
+// row, four columns a bin; a bin's column stands floor(HEIGHT * bin / 32) + 1 rows high, at most HEIGHT, none below a row (D, E122
+// 0x50cf0f2b..0x50cf0f59, 0x50cf105a)
+const HIST_PANELS = { bodies: new Set(['E118', 'E120', 'E122', 'E125', 'E139', 'E144']), at: [[47, 367], [185, 367], [47, 431], [185, 431]], height: 58 };
+export async function playHistSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand } = await import('../bin/run.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { A, MODEL } = await import('../src/fw/model.mjs');
+  const { formatCard } = await import('../host/card.mjs');
+  const { cameraPhoto } = await import('../web/photo.mjs');
+  const { cardPut } = await import('../src/lab/cardfs.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const { decodeJpeg } = await import('../refs/jpeg.mjs');
+  const { readExif } = await import('../refs/exif.mjs');
+  const fileShown = (b) => turnedJpeg(decodeJpeg(b), readExif(b)?.ifd0.get(0x112) ?? 1);
+  const { picture } = await import('./test_imgpipe.mjs'), { encodeJpeg } = await import('./test_playphoto.mjs');
+  // (the folder's name as the body makes it: src/fw/facts.mjs, the picture's first name)
+  const dir = `DCIM/100${['E143', 'E146', 'E147', 'E144', 'E145', 'E148'].includes(MODEL) ? 'OMSYS' : 'OLYMP'}`;
+  const DETAIL = 'SS_PLAY_SINGLE/ID_ST_DISP_DETAIL', seen = new Map();
+  for (const mutant of [undefined, 'hist-unfilled']) {
+    const who = `${MODEL}${mutant ? `, the mutant ${mutant}` : ''}`, { card } = await formatCard();
+    const photo = encodeJpeg(960, 640, picture(960, 640), [2, 1], 4);
+    cardPut(card, [{ path: `${dir}/P1010001.JPG`, bytes: withOrientation(cameraPhoto(photo, { date: '2026:12:23 10:20:30' }).bytes, 6) }]);
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '1', x_mutant: mutant },
+      { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
+    pl.open_session();
+    const s = pl.session, lab = s.lab, cam = s.camapp, name = () => lab.state_names.get(lab.state());
+    // (through the Player, which keeps the scene of a release for the picture)
+    const press = (id) => { for (const [action, ms] of [['down', 150], ['up', 1200]]) { pl.run_input({ type: 'key', id, action }); s.idle_slice(lab.lab_time() + ms * 1e6); } };
+    const scene = (change) => { pl.run_input({ type: 'scene', change }); s.idle_slice(lab.lab_time() + 500e6); };
+    try {
+      s.idle_slice(lab.lab_time() + 1500e6);
+      for (const k of [...(START_KEYS[MODEL] ?? []), 's1', 's2']) press(k);
+      for (const ev of [8, 10]) { scene({ preset: 'static', liveview: true, mode: 'manual', shutter_s: 1 / 125, ev }); press('s1'); press('s2'); }
+      press('play'); press('info');
+      const vol = openVolume((lba, n) => s.storage.card.read(lba, n)), n = cam.card_images();
+      ok(n === 4 && name() === DETAIL, `${who}: ${n} pictures on the card, ${name()}`);
+      for (let k = 0; k < 4; k++) {
+        if (k) press('left');
+        const img = cam.shown(), path = `${dir}/P101${String(img?.number).padStart(4, '0')}.JPG`;
+        const got = histogramResponse(lab, A), want = mutant ? got.series.map((b) => b.map(() => 0)) : countedSeries(fileShown(vol.data(vol.find(path))), histBox(MODEL));
+        ok(name() === DETAIL && got.flags.every((x) => x === (mutant ? 0 : 1)) && JSON.stringify(got.series) === JSON.stringify(want),
+          `${who}: ${path}, ${name()}: flags ${got.flags}, series ${JSON.stringify(got.series)}, counted ${JSON.stringify(want)}`);
+        if (!mutant) seen.set(JSON.stringify(got.series), path);
+        if (!HIST_PANELS.bodies.has(MODEL)) continue;
+        const [W, , px] = s.frame('boundary');
+        const off = HIST_PANELS.at.flatMap(([x0, y0], p) => want[p].flatMap((v, i) => {
+          const x = x0 + 4 * i + 2, back = px[(y0 - HIST_PANELS.height) * W + x0], rows = Math.floor(HIST_PANELS.height * v / 32);
+          let r = 0;
+          while (r <= HIST_PANELS.height && px[(y0 - r) * W + x] !== back) r++;
+          return r === (rows ? Math.min(HIST_PANELS.height, rows + 1) : 0) ? [] : [[p, i, v, r]];
+        }));
+        ok(!off.length, `${who}: ${path}: ${off.length} columns of the panels are not their bins' heights [panel, bin, its value, rows]: ${JSON.stringify(off.slice(0, 8))}`);
+      }
+    } catch (e) { ok(false, `${who}: ${e.stack.slice(0, 500)}`); }
+    try { pl.close_session(); } catch { /* closed */ }
+  }
+  ok(seen.size === 4, `${MODEL}: four pictures, ${seen.size} histograms of their own`);
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const r = await playInfoSession();
-  console.log(`INFO's still information: ${r.checks - r.bad.length}/${r.checks}`);
+  const [what, fn] = process.argv.includes('--hist') ? ['histogram', playHistSession] : process.argv.includes('--units') ? ['histogram, units', playHistUnits] : ['still information', playInfoSession];
+  const r = await fn();
+  console.log(`INFO's ${what}: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length ? 1 : 0);
 }

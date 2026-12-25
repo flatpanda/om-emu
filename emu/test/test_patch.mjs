@@ -33,36 +33,61 @@
 //                 tools (exit 1) before any lab; play.mjs --replay of the patched session.json without --patch is
 //                 refused before the server starts; the patched block as --main through debug.mjs (the loaded-ranges
 //                 mode on as with --patch: 0xA5 at the run-time address and the start line; --loaded off: the new
-//                 bytes, not checked) and nav.mjs (the audit's line, no port table on E143, the tail unloaded), --main
+//                 bytes, not checked) and nav.mjs (the audit's line, no address the lab names, the tail unloaded), --main
 //                 with --patch and a block of another length refused by all three; the hook rule: a byte of malloc's
 //                 hooked first instruction changed stops nav.mjs, the byte after it does not (and is loaded); a
 //                 pass-through observer (obs-setting-value at a settings read's return) on patched bytes does not
 //                 stop it: the instruction there moved to the tail behind a jmp, nav.mjs runs the stock run's steps
 //                 (the controls: the jmp alone stops at the tail, a byte of SETTINGS_READ's hooked entry stops it)
+//   overlayUnits  (firmware-free, part of patchUnits) the changed bytes as run-time offsets (src/fw/expand.mjs
+//                 overlayImage) on a made-up block with an olycompress container and a preload row
+//   overlayFiles  (OM_EMU_MODEL=E139 or E142; bin/test.mjs runs both) the same on the body's blocks: see its head below
 //   patchModelSession  (another body, OM_EMU_MODEL; bin/test.mjs runs E147) see its head below
-//   node emu/test/test_patch.mjs [--session] [--session-model]
+//   node emu/test/test_patch.mjs [--session] [--session-model] [--overlay]
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { PatchRefused, readPatchText, applyPatches, patchLayout, resolveBlock, patchLine, mainPatches } from '../src/fw/patch.mjs';
 import { createHash } from '../src/util/sha256.mjs';
 import { replayPatchRefusal } from '../src/lab/player.mjs';
-import { PatchRanges, PatchHooked, auditTables, auditLine, unloadedRuns, unloadedLine, factLeaves } from '../src/lab/patchaudit.mjs';
+import { PatchRanges, PatchHooked, auditTables, auditedAddresses, auditLine, unloadedRuns, unloadedLine, factLeaves } from '../src/lab/patchaudit.mjs';
 import { LabTask } from '../src/lab/kernel.mjs';
 import { MenuLab, K_CFLUSH_RETURN } from '../src/lab/menu.mjs';
-import { IMAGE_BASE } from '../src/fw/model.mjs';
+import { IMAGE_BASE, MODEL, placeOf, seenAddresses } from '../src/fw/model.mjs';
+import { SECTIONS_E143 } from '../src/fw/facts-const.mjs';
+import { KEPT } from '../src/fw/ports.mjs';
 import { nvramChoice } from '../host/nvram.mjs';
+import { expandImage, expandBlobs, overlayImage } from '../src/fw/expand.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const REPO = path.dirname(EMU);
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const b64 = (b) => Buffer.from(b).toString('base64');
+const hx8 = (v) => '0x' + v.toString(16).padStart(8, '0');
 const refusal = (fn) => { try { fn(); return null; } catch (e) { if (e instanceof PatchRefused) return e.message; throw e; } };
+
+// The addresses the audit checks on this body (auditedAddresses) against a patch of one byte at each code address of
+// AUDITED in turn and at the byte after it, on an image of one-byte instructions: a child process per body (--audit)
+const AUDITED = {
+  E143: [0x5000f879, 0x5002bd01, 0x503ee3bf],     // act_tsk, set_flg and a settings getter: E143's own, no table
+  E146: [0x5000f879], E147: [0x5000f879, 0x5002bd01, 0x5002c151],     // the same in both builds (SAME), no row in PORTS
+  E139: [],
+};
+function auditHere() {
+  const image = new Uint8Array(0x2000000), { ports, facts } = auditedAddresses(), end = SECTIONS_E143.ends[5];
+  const at = (off) => auditTables(new PatchRanges([[off, 1]], image), { hooks: [], ports, facts, len: image.length }).ported.map((p) => p.fact ?? p.e143.join());
+  return { hits: AUDITED[MODEL].map((a) => [at(a - 0x50000000), at(a - 0x50000000 + 1)]),
+    end: MODEL === 'E143' ? [at(end + 3 - IMAGE_BASE), at(end + 4 - IMAGE_BASE)] : null,
+    kept: seenAddresses().filter((v) => KEPT[MODEL]?.includes(v) && (ports[v]?.includes(v) || placeOf(v).to !== null)),
+    nKept: KEPT[MODEL]?.length ?? 0, unseen: placeOf(0x51234567), moved: placeOf(0x510bb079).to, keptWhy: placeOf(0xa3193780) };
+}
 
 export function patchUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  overlayUnits(ok);
   const refuses = (fn, re, what) => { const m = refusal(fn); ok(m !== null && re.test(m), `${what}: ${m ?? 'taken'}`); };
   // a synthetic body: a main block of 256 bytes, the resource block right after it (offset 256 + 64 = 0x140), 128
   // bytes of which the lab reads (res_len) out of 192
@@ -243,7 +268,20 @@ export function patchUnits() {
   ok(JSON.stringify(au.hooks) === '[{"at":"0x50000010","name":"h1"}]', `audit: the hooks on patched bytes: ${JSON.stringify(au.hooks)}`);
   ok(JSON.stringify(au.ported) === JSON.stringify([{ at: '0x50000042', e143: ['0x50002000', '0x50002002'] }, { at: '0x60000041', e143: ['0x60005000'] }, { at: '0x60000015', fact: 't.a' }, { at: '0x50000040', fact: 'c' }]),
     `audit: the ported addresses and facts on patched bytes (a hooked one is the hook's; data by its byte): ${JSON.stringify(au.ported)}`);
-  ok(auditTables(pr, { hooks: [], ports: null, facts: null, len: 0x100 }).ported === null, 'audit: no tables (E143), ported null');
+  ok(auditTables(pr, { hooks: [], ports: null, facts: null, len: 0x100 }).ported === null, 'audit: no tables, ported null');
+  // the audited addresses of a body: those the port left at E143's value and, on E143, the lab's own, each listed for a
+  // patch of its byte and not for one of the byte after it (the control); a kept address is never a ported one
+  for (const m of Object.keys(AUDITED)) {
+    const c = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--audit'], { encoding: 'utf8', timeout: 60000, env: { ...process.env, OM_EMU_MODEL: m } });
+    let r = null;
+    try { r = JSON.parse(c.stdout); } catch { /* reported below */ }
+    ok(r && r.hits.length === AUDITED[m].length && r.hits.every(([on, off], i) => on.includes(hx8(AUDITED[m][i])) && off.length === 0), `${m}: the audit lists a patch of an address in place, not of the byte after it: ${JSON.stringify(r?.hits)} ${c.stderr.slice(0, 300)}`);
+    if (m === 'E143') ok(r && r.end[0].includes('SECTIONS_E143.ends[5]') && r.end[1].length === 0, `E143: section 6's end word, over its 4 bytes: ${JSON.stringify(r?.end)}`);
+    else {
+      ok(r && r.nKept > 50 && r.kept.length === 0 && r.keptWhy.to === null && /no place found/.test(r.keptWhy.why), `${m}: no kept address (${r?.nKept}) is audited or given a place: ${JSON.stringify(r?.kept)} ${JSON.stringify(r?.keptWhy)}`);
+      ok(r && r.unseen.to === null && /not an address the lab ports/.test(r.unseen.why) && r.moved !== null && r.moved !== 0x510bb079, `${m}: an address the port has not seen, and a moved one: ${JSON.stringify(r?.unseen)} ${r?.moved}`);
+    }
+  }
   // a pass-through observer is no hook that stops the session: left out, and a port at its pc is reported as ported
   const aup = auditTables(pr, { hooks: [[0x60000010, 'obs', true]], ports: { 0x50000010: [0x50001000] }, facts: [], len: 0x100 });
   ok(JSON.stringify(aup.hooks) === '[]' && JSON.stringify(aup.ported) === '[{"at":"0x50000010","e143":["0x50001000"]}]', `audit: a pass-through observer left out: ${JSON.stringify(aup)}`);
@@ -324,6 +362,79 @@ export function patchUnits() {
   return { checks, bad };
 }
 
+// The changed bytes the lab's patch rules read are offsets in the run-time image, not in the block as stored: a block of
+// 0x800 bytes with an olycompress container at 0x100 (256 bytes decoded) and a preload row (0x400 to 0x900, 64 bytes)
+function overlayUnits(ok) {
+  const base = 0x60000000, SPAN = 0x100, FROM = 0x400, TO = 0x900, o = { base, preload: [[FROM, 0x40, base + TO]] };
+  // an LZ4 sequence: literals, then a match of len bytes at offset back (none: the last one)
+  const seq = (lits, back = 0, len = 0) => {
+    const ext = (n) => (n < 15 ? [] : [...new Array(Math.floor((n - 15) / 255)).fill(255), (n - 15) % 255]), m = back ? len - 4 : 0;
+    return [Math.min(15, lits.length) << 4 | Math.min(15, m), ...ext(lits.length), ...lits, ...(back ? [back, 0, ...ext(m)] : [])];
+  };
+  const head = Array.from({ length: 16 }, (_, i) => 0x40 + i), end = Array.from({ length: 40 }, (_, i) => 0x80 + i);
+  const one = (h) => [...seq(h, 1, 200), ...seq(end)], two = (h) => [...seq(h, 1, 80), ...seq([], 1, 120), ...seq(end)];     // one text packed in two ways
+  const block = (packed) => {
+    const b = Uint8Array.from({ length: 0x800 }, (_, i) => (i * 7) & 0xff);
+    b.fill(0xff, SPAN, SPAN + 0x100);
+    b.set(Buffer.from('olycompress     '), SPAN); b.set([packed.length, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], SPAN + 16);
+    b.set(packed, SPAN + 32);
+    return b;
+  };
+  const stock = block(one(head)), stockImage = expandImage(stock, o), layout = { main: { key: 'main', name: 'made up', off: 0, len: 0x800, base }, resource: { key: 'resource', name: 'none', off: 0x840, len: 0 } };
+  const over = (patches) => { const r = applyPatches({ main: stock }, patches, { layout, createHash, expand: expandBlobs }); return { ...overlayImage(stockImage, r.blocks, o), stored: r.changed }; };
+  const at = (offset, b) => ({ source: 't', n: 0, label: null, block: 'main', offset, old: stock.slice(offset, offset + b.length), new: Uint8Array.from(b) });
+  const s = JSON.stringify;
+  // one literal of the container: the byte it decodes to, not the packed one (the control: the stored offset)
+  const LIT = SPAN + 32 + 1 + 1 + 3, lit = over([at(LIT, [0xcb])]);
+  ok(stock[LIT] === head[3] && s(lit.changed) === s([[SPAN + 3, 1]]) && s(lit.stored) === s([[LIT, 1]]) && lit.rom[SPAN + 3] === 0xcb && lit.rom[LIT] === stockImage[LIT],
+    `a stored byte inside a container: changed ${s(lit.changed)}, stored ${s(lit.stored)}`);
+  const pr = new PatchRanges(lit.changed, lit.rom, base), stops = (pc) => { try { pr.refuseHook(pc, 'h'); return false; } catch (e) { if (e instanceof PatchHooked) return true; throw e; } };
+  ok(stops(base + SPAN + 3) && !stops(base + LIT), 'the hook rule stops at the decoded byte and not at the stock one that lies at the stored offset');
+  // the container packed anew: many stored bytes differ, the image in none, or in the one the change decodes to
+  const whole = (b) => mainPatches(stock, b, 'repacked'), same = over(whole(block(two(head)))), new1 = over(whole(block(two(head.with(5, 0xcb)))));
+  ok(same.changed.length === 0 && same.stored.length > 1 && s(new1.changed) === s([[SPAN + 5, 1]]), `a container packed in another way: changed ${s(same.changed)} and ${s(new1.changed)}, stored ${same.stored.length} ranges`);
+  // initial data the reset head copies out: at the source and at the copy, where the ported addresses name it
+  const data = over([at(FROM + 4, [1, 2])]), ports = { [base + TO + 5]: [0x60360c64], [base + TO + 6]: [0x60360c65] };
+  const audit = (ranges) => auditTables(new PatchRanges(ranges, data.rom, base), { hooks: [], ports, facts: [], len: data.rom.length }).ported.map((p) => p.at);
+  ok(s(data.changed) === s([[FROM + 4, 2], [TO + 4, 2]]) && s(audit(data.changed)) === s([hx8(base + TO + 5)]) && audit(data.stored).length === 0,
+    `a preload row's source: changed ${s(data.changed)}, the audit lists its copy ${audit(data.changed)} (by the stored ranges: ${audit(data.stored)})`);
+  // the copy lies in a gap: loaded there, as its source is
+  const gap = { gaps: [{ lo: base + FROM, hi: base + 0x1000, n: 1, end: base + FROM, word: base }], out: [{ at: 0, lo: base + FROM, hi: base + FROM + 0x40, dst: base + TO }] };
+  ok(s(unloadedRuns(data.changed, gap, base)) === '[]' && unloadedRuns([[TO + 0x3f, 2]], gap, base)[0]?.at === hx8(base + TO + 0x40), 'unloadedRuns: a copy out of the block is loaded, the byte after it not');
+  // a patch to the run-time image (a mods.json pack's) in the same data; and a block with neither: the patches' ranges
+  const img = over([{ source: 't', n: 0, label: null, block: 0, image: true, address: base + FROM + 4, offset: null, old: null, new: Uint8Array.of(1, 2) }]);
+  ok(s(img.changed) === s(data.changed) && s(img.stored) === s([[FROM + 4, 2]]), `an edit of the run-time image: changed ${s(img.changed)}`);
+  const plain = stock.slice(); plain[SPAN] = 0;
+  const pl = applyPatches({ main: plain }, [{ ...at(0x10, [0, 0, 1]) }, { ...at(0x700, [9]) }], { layout, createHash });
+  ok(s(overlayImage(plain, pl.blocks, { base, preload: [] }).changed) === s(pl.changed), 'a block without a container or a preload row: the patches\' own ranges');
+}
+
+// The same on the body's own blocks, through checks/lib/env.mjs patchedFirmware (no session): one bit of a stored byte,
+// the bytes of the run-time image that differ, and on E142 the audit's row. E139: 0x816172 is a literal of its first
+// container, run time 0x60853488 (the lab hook S-TRAACK's first instruction); 0xeb06c5 lies in the second, 0x6125ec52. E142:
+// 0x22130c is .data the reset head copies to 0x61fa906c, E143's 0x60360c64
+const OVERLAY = { E139: [[0x816172, [0x60853488]], [0xeb06c5, [0x6125ec52]]], E142: [[0x22130c, [0x6024132c, 0x61fa906c]]] };
+export async function overlayFiles() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { patchedFirmware, loadImage, ORIGINAL, readBytes } = await import('../checks/lib/env.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { PORTS } = await import('../src/fw/ports.mjs');
+  const main = readBytes(ORIGINAL), image = loadImage();
+  ok(OVERLAY[MODEL], `${MODEL}: no stored bytes to patch here (${Object.keys(OVERLAY)})`);
+  for (const [offset, want] of OVERLAY[MODEL] ?? []) {
+    const fw = patchedFirmware([{ source: 't', n: 0, label: null, block: 'main', offset, old: main.slice(offset, offset + 1), new: Uint8Array.of(main[offset] ^ 1) }], { resource: false });
+    const got = fw.changed.map(([off, len]) => [IMAGE_BASE + off, len]);
+    ok(JSON.stringify(got) === JSON.stringify(want.map((a) => [a, 1])) && want.every((a) => fw.rom[a - IMAGE_BASE] !== image[a - IMAGE_BASE]),
+      `${MODEL}: stored byte ${hx8(offset)} changed: the image's ${got.map(([a, n]) => `${hx8(a)}+${n}`)}, want ${want.map(hx8)}`);
+    if (MODEL !== 'E142') continue;
+    const to = PORTS.E142[0x60360c64], a = auditTables(new PatchRanges(fw.changed, fw.rom), { hooks: [], ports: { [to]: [0x60360c64] }, facts: [], len: fw.rom.length });
+    ok(to === 0x61fa906c && a.ported.length === 1, `E142: the audit lists the port of 0x60360c64 (${to}): ${JSON.stringify(a.ported)}`);
+  }
+  return { checks, bad };
+}
+
 // ---- E143's blocks ---------------------------------------------------------------------------------------------------
 const node = (args, opts = {}) => spawnSync(process.execPath, args, { cwd: REPO, encoding: 'utf8', maxBuffer: 1 << 26, timeout: 300000, ...opts });
 
@@ -391,9 +502,9 @@ export async function patchSession() {
       ok(rd.ok && rd.hex === stale && rf.ok && rf.hex === hexNew && st.stand_ins?.includes('S-STALERAM'),
         `the live route after the bring-up: the patched tail's DRAM ${rd.hex} (S-STALERAM), its flash view ${rf.hex}, the stand-ins ${st.stand_ins?.filter((x) => /STALE/.test(x))}`);
       const un = st.patch_audit?.unloaded ?? [];
-      ok(JSON.stringify(st.patch_audit?.hooks) === '[]' && st.patch_audit.ported === null && JSON.stringify(st.patch_audit.tasks) === '[]' &&
+      ok(JSON.stringify(st.patch_audit?.hooks) === '[]' && JSON.stringify(st.patch_audit.ported) === '[]' && JSON.stringify(st.patch_audit.tasks) === '[]' &&
         un.length === 1 && un[0].at === hx(run) && un[0].len === 16 && un[0].n === 10 && !st.stand_ins.includes('H-PATCHTASK'),
-        `the status's patch audit on E143: no hook on the patched bytes, no port table, the tail past section 10's end: ${JSON.stringify(st.patch_audit)}`);
+        `the status's patch audit on E143: no hook and no address the lab names on the patched bytes, the tail past section 10's end: ${JSON.stringify(st.patch_audit)}`);
       ok(pl.lines.some((l) => l.startsWith(`play: patch audit: 1 patched range(s) where the boot does not load`) && l.includes(`${hx(run)}+16 (past section 10's loaded end`)),
         `play's start line on the tail the boot does not load: ${pl.lines.join(' | ')}`);
       const sw = await pl.req('POST', '/api/model', { model: 'E146' });
@@ -457,9 +568,9 @@ export async function patchSession() {
     let nmj = null;
     try { nmj = JSON.parse(fs.readFileSync(path.join(navMain, 'session.json'), 'utf8')); } catch { /* reported below */ }
     ok(nm.status === 0 && nm.stdout.startsWith(`patched: 1 patch (16 bytes changed) from ${mainBin}; main block sha256 ${wantSha.slice(0, 16)}`) &&
-      nm.stdout.includes('patch audit: no lab hook on patched bytes; ports and facts not audited (E143: the lab\'s own build)') &&
+      nm.stdout.includes('patch audit: no lab hook on patched bytes; no ported address or fact on patched bytes') &&
       /\npatch audit: 1 patched range\(s\) where the boot does not load/.test(nm.stdout) &&
-      nmj?.patch?.blocks?.[0]?.sha256 === wantSha && JSON.stringify({ ...nmj.patch_audit, unloaded: nmj.patch_audit?.unloaded?.length }) === '{"hooks":[],"ported":null,"unloaded":1,"tasks":[]}',
+      nmj?.patch?.blocks?.[0]?.sha256 === wantSha && JSON.stringify({ ...nmj.patch_audit, unloaded: nmj.patch_audit?.unloaded?.length }) === '{"hooks":[],"ported":[],"unloaded":1,"tasks":[]}',
       `nav.mjs --main: rc ${nm.status} ${nm.stdout.slice(0, 400)} ${JSON.stringify(nmj?.patch_audit)} ${nm.stderr.slice(-300)}`);
     for (const [tool, args] of [['debug.mjs', ['--entry', '0x502d0336']], ['play.mjs', ['--no-browser', '--nvram', 'off', '--card', 'off']], ['nav.mjs', ['--png', 'none', 'DOWN']]]) {
       const x = node([path.join(EMU, 'bin', tool), ...args, '--main', mainBin, '--patch', file], { timeout: 60000 });
@@ -627,7 +738,8 @@ export async function patchModelSession() {
   return { checks, bad };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--audit')) console.log(JSON.stringify(auditHere()));
+else if (import.meta.url === `file://${process.argv[1]}`) {
   const u = patchUnits();
   console.log(`patch overlay units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
@@ -635,6 +747,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--session')) {
     const s = await patchSession();
     console.log(`patch overlay on E143 (debug.mjs, play.mjs, nav.mjs): ${s.checks - s.bad.length}/${s.checks}`);
+    s.bad.forEach((x) => console.log('  ', x));
+    fail += s.bad.length;
+  }
+  if (process.argv.includes('--overlay')) {
+    const s = await overlayFiles();
+    console.log(`the run-time bytes a patch changes on ${process.env.OM_EMU_MODEL ?? 'E143'}: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     fail += s.bad.length;
   }

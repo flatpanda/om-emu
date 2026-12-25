@@ -42,8 +42,8 @@ export async function dispswitchSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const open = (more = {}) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...more }, env);
+  const open = (more = {}, extra = {}) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...more }, { ...env, ...extra });
     pl.open_session();
     return pl;
   };
@@ -54,21 +54,23 @@ export async function dispswitchSession() {
   const frameOf = (pl) => { try { const [w, h] = pl.session.frame('boundary', true); return `${w}x${h}`; } catch (e) { return `error: ${e.message.split('\n')[0]}`; } };
   const size = (d) => MODEL_INFO.panels[d].join('x');
 
-  // ---- A-TPMASK-1 (play.mjs tp_mask_check): after a switch to the TFT from the shooting screen the gesture mask is the
-  // GUI's 0x11f1, or the touch module's start's 0x1f1 only where that start wrote after the GUI's 0x11f1 and from
-  // another task (E146 from the TFT under H-TASKPSW, through bin/session.mjs below); not 0x1f1 with no GUI write
-  // before it, not 0x1f1 after a 0x11f1 of the same task, not any other mask
+  // ---- A-TPMASK-1 (play.mjs tp_mask_check): after a switch to the TFT from the shooting state the gesture mask is the
+  // one of the GUI's screen up (its record's flags: here screen 1's 0x11f1 and screen 31's 0x1f1), or the touch
+  // module's start's 0x1f1 only where that start wrote after the GUI's 0x11f1 and from another task (E146 from the TFT
+  // under H-TASKPSW, through bin/session.mjs below); not 0x1f1 with no GUI write before it, not 0x1f1 after a 0x11f1
+  // of the same task, not any other mask, not the live view's while screen 31 is up, not any with no screen up
   {
     const { PlaySession } = await import('../src/lab/play.mjs');
-    const rule = (mask, log) => {
-      const problems = [], fake = { lab: { sim: { u32: () => mask } } };
+    const rule = (mask, log, screen = 1, own = 0x11F1) => {
+      const problems = [], fake = { lab: { sim: { u32: () => mask } }, screen_mask: () => (screen === null ? null : { screen, mask: own }) };
       const r = PlaySession.prototype.tp_mask_check.call(fake, { log, stop: () => {} }, problems);
-      return problems.length ? 'refused' : r ? 'race' : 'ok';
+      return problems.length ? 'refused' : r ? (r.screen ? `screen ${r.screen}` : 'race') : 'ok';
     };
     const GUI = 0x62f0f820, APP = 0x62f0f6b8;
     const got = [rule(0x11F1, [[0x1F1, APP], [0x11F1, GUI]]), rule(0x1F1, [[0x1F1, APP], [0x11F1, GUI], [0x1F1, APP]]),
-      rule(0x1F1, [[0x1F1, APP], [0x1F1, APP]]), rule(0x1F1, [[0x11F1, GUI], [0x1F1, GUI]]), rule(0x40, [[0x11F1, GUI], [0x40, APP]])];
-    ok(JSON.stringify(got) === JSON.stringify(['ok', 'race', 'refused', 'refused', 'refused']), `A-TPMASK-1's rule: ${JSON.stringify(got)}`);
+      rule(0x1F1, [[0x1F1, APP], [0x1F1, APP]]), rule(0x1F1, [[0x11F1, GUI], [0x1F1, GUI]]), rule(0x40, [[0x11F1, GUI], [0x40, APP]]),
+      rule(0x1F1, [[0x1F1, GUI], [0x1F1, APP]], 31, 0x1F1), rule(0x11F1, [[0x1F1, GUI], [0x11F1, GUI]], 31, 0x1F1), rule(0x1F1, [[0x1F1, GUI]], null)];
+    ok(JSON.stringify(got) === JSON.stringify(['ok', 'race', 'refused', 'refused', 'refused', 'screen 31', 'refused', 'refused']), `A-TPMASK-1's rule: ${JSON.stringify(got)}`);
   }
 
   // ---- LV in S2's rec view (every body): the GUI's rec view screen shows no panel (0) until END_RECVIEW; the
@@ -80,6 +82,7 @@ export async function dispswitchSession() {
   const recviewSwitch = (more = {}, camapp = '1') => {
     const pl = open({ ...(camapp ? { camapp } : {}), ...more }), s = pl.session;
     idle(pl, 1500);
+    if (camapp) s.set(19, 5);                       // MODE_RECVIEW 0.5 s: 0, no rec view, on some blank stores (E144's)
     s.key('s2', 'down'); s.camapp.pump(); idle(pl, 150); s.key('s2', 'up'); s.camapp.pump(); idle(pl, 100);
     const at = { inside: s.camapp.in_recview, panel: s.lab.panels.at(-1)?.[1] };
     let rec = null;
@@ -187,10 +190,12 @@ export async function dispswitchSession() {
   // control camapp 3 the application's own switch to the EVF before its output change (its event task in the touch
   // driver's wake, X: E146's 0x501eaad4, the 1 ms sleep's return)
   {
-    const pl = open({ x_mutant: 'no-chain-rest' }), s = pl.session, native = !!s.camapp?.native_tra;
+    const pl = open({ x_mutant: 'no-chain-rest' }, { power_later: 'off' }), s = pl.session, native = !!s.camapp?.native_tra;
     const at = s.lab.state_names.get(s.lab.state()), f0 = frameOf(pl);
     // (the frame there: none to compose with the vsync stand-in's wait; on E147 since K-DISPVSYNC the start's settles
-    // run the DISPLAY task past its frame waits and a power-on frame composes, X, so only the state is checked)
+    // run the DISPLAY task past its frame waits and a power-on frame composes, X, so only the state is checked. Without
+    // the power manager's later inits, H-PWRLATER: with them and the IO expanders' tasks E146's start gives the GUI the
+    // lab time H-CHAINREST gives and ends at the shooting screen, X)
     ok(at === POWER_ON, `${MODEL} control, no chain rest: the open ends at ${at} with ${f0.slice(0, 120)}`);
     idle(pl, 1500);
     const up = thrown(() => s.display_input('eye', 1));

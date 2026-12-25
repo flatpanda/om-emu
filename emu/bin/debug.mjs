@@ -12,7 +12,8 @@
 // The options parse as the checks' do (checks/lib/args.mjs: an unknown option or a malformed value, an item option's
 // too, exits 2 with the usage line); ADDR, VALUE, SIZE and LEN are integers (decimal or 0x...), HEX pairs of hex
 // digits; an ADDR outside 0..0xffffffff and a VALUE outside 32 bits (signed or unsigned) are usage errors. The run prints JSON on stdout (indent 2, registers as 0x%08x, memory and stack only when asked for); on a
-// nonzero fault it prints the whole device and trap stderr after it and exits 1, and a debugger read error is an
+// nonzero fault it prints the device and trap stderr after it (the lines the machine kept, at most 2,000, after a line
+// that counts the ones it dropped) and exits 1, and a debugger read error is an
 // uncaught 'RuntimeError: GDB m...: E14' (its stack, exit 1). --image defaults to
 // artifacts/nd128/OM1_v1.9_ND128.main-code.bin, built in memory from artifacts/nd128/manifest.json's patches (the file
 // itself is not read). --patch FILE (repeatable; not with --image) runs the stock main code block with FILE's patches
@@ -42,6 +43,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
 import { PATCHED, createHash, envMachine, runMain, readBytes, readPatched, overlayPatches, patchedFirmware, SystemExit } from '../checks/lib/env.mjs';
 import { PatchRefused, patchLine } from '../src/fw/patch.mjs';
 import { startUnloaded, unloadedLine } from '../src/lab/patchaudit.mjs';
@@ -189,7 +191,7 @@ function main(argv) {
       for (const [address, size] of reads) output.memory[`0x${address.toString(16).padStart(8, '0')}`] = Buffer.from(size > 0 ? sim.read(address, size) : []).toString('hex');
     }
     if (args.stack) output.stack = sim.stack(args.stack, initial.has('sp') ? initial.get('sp') : SP);
-    if (dbg.m.watchHit()) { const w = dbg.m.watchHit(); output.watch = { id: w.id, hit: `0x${w.hit.toString(16).padStart(8, '0')}`, dir: w.dir, size: w.size, pc: `0x${w.pc.toString(16).padStart(8, '0')}` }; }
+    if (dbg.m.watchHit()) { const w = dbg.m.watchHit(); output.watch = { id: w.id, hit: `0x${w.hit.toString(16).padStart(8, '0')}`, dir: w.dir, size: w.size, pc: `0x${w.pc.toString(16).padStart(8, '0')}`, ...(w.core !== undefined ? { core: w.core } : {}) }; }
     if (paused) output.paused = true;
     if (disasms.length) {
       output.disasm = {};
@@ -197,7 +199,8 @@ function main(argv) {
     }
     process.stdout.write(JSON.stringify(output, null, 2) + '\n');
     if (result.fault) {
-      const lines = sim.m.stderrSince(0);
+      const { first, lines } = sim.m.stderrFrom(0);        // the lines the machine kept, first: how many it dropped
+      if (first) process.stderr.write(`${PROG}: the first ${first} of ${first + lines.length} device lines were dropped, the rest:\n`);
       if (lines.length) process.stderr.write(lines.join('\n') + '\n');
       return 1;
     }
@@ -262,4 +265,4 @@ function startAttach(url) {
   rl.on('line', (line) => { if (line.trim() && process.exitCode !== 1) { lines.push(line); next(); } });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain(PROG, main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain(PROG, main);

@@ -59,12 +59,13 @@ import { PAGE_B6_INPUTS } from '../test/test_web.mjs';
 import { firstDivergence, runScenarios, osdDoc, loadImage, loadBlock, CALLS_DIR } from './run.mjs';
 import { dump as dumpTrace } from '../src/trace/tracer.mjs';
 import { createHash as nodeHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { asTracer } from '../checks/lib/tracecmp.mjs';
 import { defaultChrome, CHROME_PATHS, startChrome, openPage as openTarget } from '../host/chrome.mjs';
 import { parseArgs } from '../checks/lib/args.mjs';
 import { exitFor } from '../checks/lib/env.mjs';
 
-const EMU = path.resolve(new URL('..', import.meta.url).pathname);
+const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const STAGE0 = ['kernel-1', 'kernel-5b', 'kernel-5c', 'kernel-6', 'kernel-7', 'kernel-7b', 'osd'];
 const argv = process.argv.slice(2);
 let args;
@@ -130,7 +131,7 @@ const fw = await labFirmware(r.read, r.size, createHash);
 // in the Worker
 const extract = await labNand(r.read, fw.blocks, createHash, fw.res_load);
 r.close();
-const rom = fw.rom, prefix = fw.res, nand = extract ? { nand: extractSource(decodeExtract(extract.bytes)) } : {};
+const rom = fw.rom, prefix = fw.res, nand = { ...(extract ? { nand: extractSource(decodeExtract(extract.bytes)) } : {}), romTail: fw.rom_tail };
 log(`firmware ${BIN}: rom ${rom.length} bytes, resource prefix ${prefix.length} of ${fw.res_full}, both ${MODEL}'s; load ${load()}`);
 
 // ---- node (B2, and B5's other side)

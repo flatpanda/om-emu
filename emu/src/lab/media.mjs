@@ -108,6 +108,11 @@ const FLAG_MOUNTED = 0x1000, FLAG_ERRORS = 4 | 8, FLAG_KEEP = 0x4000;
 // so, X; the addresses are in docs/hle-gaps/4.8.md 4.8.3). Under control camapp 3 the second slot's word is left to
 // the firmware's own media manager (X)
 export const MEDIA_NO_MOUNT = 0, MEDIA_NOT_PRESENT = 0x1001, MEDIA_OK = 0xF000;
+// A mounted card whose lock switch is set (docs/hle-gaps/4.8.md 4.8.50): the drive status has bit 1, and the device's
+// state is then PROTECT, not OK (DevMed_MediaControl's, E143 0x50d8971e..0x50d89723: `btst 2,d2; mov 0x3000,d3`, before
+// the bit 0x80's 0xf000, D). mountedStatus is that choice for a mounted card's drive status
+export const MEDIA_PROTECT = 0x3000, STATUS_PROTECT = 2;
+export const mountedStatus = (drive_status) => (drive_status & STATUS_PROTECT ? MEDIA_PROTECT : MEDIA_OK);
 // S-MDACTRL's commands, by their key in f.ctrl (src/fw/models.mjs card_fs.hls.ctrl: the command each sends), and the
 // picture file API's call of each in the fact 'erase' (src/fw/facts.mjs pictureErase)
 const WHAT = { format: 'format', erase_all: 'erase all', unlock_all: 'unlock all', rating_erase: 'rating-exclusive erase all', copy_all: 'copy all' };
@@ -396,7 +401,7 @@ export class HlsMedia {
     this.storage.renumber('S-MDACTRL', second ? SECOND : SLOT);
     if (second) {
       const st2 = this.storage.refresh(SECOND);
-      if (!this.manager()) this._status(st2.mounted ? MEDIA_OK : MEDIA_NO_MOUNT, SECOND);
+      if (!this.manager()) this._status(st2.mounted ? mountedStatus(st2.drive_status) : MEDIA_NO_MOUNT, SECOND);
       this.flags();
     }
     this.ctrl = null;
@@ -438,7 +443,7 @@ export class HlsMedia {
     st.insert('S-MEDIA', i);
     one.insertions += 1;
     this._mount_state(kind, m.mounted);
-    this._status(one.mounted ? MEDIA_OK : MEDIA_NO_MOUNT, i);
+    this._status(one.mounted ? mountedStatus(one.drive_status) : MEDIA_NO_MOUNT, i);
     this._mount(kind, 1, m.rec_end);
     this._mount(kind, 1, m.end);
     this.flags();

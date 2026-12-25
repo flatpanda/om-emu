@@ -229,6 +229,8 @@ export function lensKeyOf(text) {
   if (has.length === 1) return has[0];
   throw new RangeError(has.length ? `${text}: one of ${has.join(', ')}` : `${text}: no such lens (--lens list shows them)`);
 }
+// the catalogue as --lens list prints it: a line per brand, then its lenses, key and name
+export const lensLines = () => BRANDS.flatMap((b) => [b, ...Object.values(LENSES).filter((L) => L.brand === b).map((L) => `  ${L.key.padEnd(28)} ${L.name}`)]);
 // the zoom step nearest focal_mm (the first of two at the same distance)
 export function stepOf(lens, focal_mm) {
   let z = 0;

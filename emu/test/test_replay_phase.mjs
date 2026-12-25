@@ -1,8 +1,10 @@
 // Firmware-free unit tests for Player phase transitions during --replay (including across a power cycle,
-// ending powered off, and failing with a LabError) and Play.init's startupReady wait predicate.
+// ending powered off, and failing with a LabError), the lab time a control input (power, restart, camapp) is logged and
+// replayed at, the lever of a session the USB cable keeps on, and Play.init's startupReady wait predicate.
 //   node emu/test/test_replay_phase.mjs
 import { Player } from '../src/lab/player.mjs';
 import { startupReady } from '../checks/lib/playhttp.mjs';
+import { powerPress, leverOff } from '../web/ui.mjs';
 
 function makeSession() {
   const lab = {
@@ -16,6 +18,7 @@ function makeSession() {
   };
   return {
     lab,
+    ran: [],                                          // the waits, by their targets, and the lever's steps
     device: 'tft',
     a15_frames: 0,
     status() { return {}; },
@@ -32,6 +35,8 @@ function makeSession() {
     key(id, act) { return { kind: 'key', token: `${id}:${act}`, state: {} }; },
     scene_key() { return null; },
     wait_until(t) { lab.t = t; },
+    idle_slice(t) { this.ran.push(['slice', t]); lab.t = t; },
+    replay_wait(t) { this.ran.push(['wait', t]); lab.t = t; },
   };
 }
 
@@ -44,7 +49,11 @@ class FakePlayer extends Player {
     this.set_phase('starting');
     this.opens += 1;
     this.off_positions = null;
+    this.log_ns = this.frame_from = 0;
+    this.lever_off_kept = false;
+    this.idle_slices = [];
     this.session = makeSession();
+    (this.sessions ??= []).push(this.session);
     this.down.clear();
     this.touch_last = null;
     this.anchor();
@@ -148,7 +157,64 @@ export function replayPhaseTests() {
       `final player state after failing replay: phase=${pl.phase} replaying=${pl.replaying}`);
   }
 
-  // 5. Direct unit checks on playhttp.mjs startupReady predicate:
+  // 5. A control input in the log: the lab time the session had reached and the idle slices that delivered until then,
+  //    and the replay runs them before it. Without them (a log from before 2026-12-24) it runs at once. With no session
+  //    open it has no lab time.
+  for (const inp of [{ op: 'restart' }, { op: 'power', value: 0 }, { op: 'camapp', value: 1 }]) {
+    const what = `control ${inp.op}`, pl = new FakePlayer({ idle: 'off', out: '/tmp', tab: '0,0,0', replay: null }, { wallClock: () => 0 });
+    let saved = null;
+    pl.open_session();
+    pl.session.lab.t = 900e6;
+    pl.idle_slices = [300e6, 700e6, 950e6];
+    pl.control({ type: 'control', ...inp, seq: 1, t_wall: 0 });
+    const e = pl.log.at(-1);
+    ok(e.lab_ns === 900e6 && JSON.stringify(e.idle_slices) === '[300000000,700000000]', `${what} is logged at the session's lab time with its slices: ${JSON.stringify([e.lab_ns, e.idle_slices])}`);
+    if (pl.session === null) {
+      pl.control({ type: 'control', op: 'power', value: 1, seq: 2, t_wall: 0 });
+      ok(pl.log.at(-1).lab_ns === null, `${what}: the power-on after it has no lab time: ${pl.log.at(-1).lab_ns}`);
+    }
+    // a save in the new session: its entry is at that session's lab time, not at the control's in the one before
+    pl.session.lab.t = 40e6;
+    pl.frame_from = 25e6;
+    pl.finish = (_i, _r, _e, x) => { saved = x.log.inputs.at(-1); };
+    pl.session_log({ type: 'sessionlog' });
+    ok(saved.input.what === 'saved' && saved.lab_ns === 25e6, `${what}: a save after it stands in the new session: ${JSON.stringify(saved)}`);
+    const log = pl.log.map(({ lab_ns, idle_slices, input }) => ({ lab_ns, ...(idle_slices ? { idle_slices } : {}), input }));
+    const timed = runReplayCase(log).pl.sessions[0].ran, bare = runReplayCase(log.map(({ input }) => ({ input }))).pl.sessions[0].ran;
+    ok(JSON.stringify(timed) === '[["slice",300000000],["slice",700000000],["wait",900000000]]', `${what}: the replay reaches its lab time first: ${JSON.stringify(timed)}`);
+    ok(bare.length === 0, `${what}, the control, a log without the lab time: no wait: ${JSON.stringify(bare)}`);
+  }
+
+  // 6. The USB cable in (power_kept_on): the page's lever off, on and off again by the status alone, each a step of the
+  //    same session (docs/hle-gaps/4.3.md 4.3.32), the control's value the lever's way, not a flip; a cable pulled with
+  //    the lever off leaves it off. The control: without the cable the off ends the session and the on starts another
+  {
+    const kept = new FakePlayer({ idle: 'off', out: '/tmp', tab: '0,0,0', replay: null }, { wallClock: () => 0 });
+    let cable = true;
+    kept.open_session();
+    const s = kept.session, lever = () => [kept.session === s, s.bit, leverOff(kept.status_doc)];
+    s.bit = 0;
+    s.bit_of = () => s.bit;
+    s.power_kept_on = () => cable;
+    s.switch_input = (id, val) => { s.bit = val; return { kind: 'switch', token: `${id} ${val}`, state: {} }; };
+    const send = (value) => kept.control({ type: 'control', op: 'power', value, seq: 1, t_wall: 0 }), press = () => { send(powerPress(kept.status_doc)); return JSON.stringify(lever()); };
+    const seen = [press(), press(), press()];
+    ok(JSON.stringify(seen) === JSON.stringify(['[true,1,true]', '[true,0,false]', '[true,1,true]']), `the cable in: the page's lever off, on, off in one session (same session, bit, off): ${seen}`);
+    send(0);
+    ok(JSON.stringify(lever()) === '[true,1,true]', `a second off leaves the lever off: ${JSON.stringify(lever())}`);
+    cable = false;
+    send(0);
+    ok(JSON.stringify(lever()) === '[true,1,true]', `the cable pulled since: an off leaves it off too: ${JSON.stringify(lever())}`);
+    const on = press();
+    ok(on === '[true,0,false]' && kept.opens === 1, `and the lever's on is a step still: ${on}, ${kept.opens} session`);
+    press();
+    ok(kept.session === null && leverOff(kept.status_doc) && powerPress(kept.status_doc) === 1, `the control, no cable: the off ends the session (${kept.phase})`);
+    press();
+    ok(kept.opens === 2 && !leverOff(kept.status_doc) && !('power_lever' in kept.status_doc), `and the on starts another (${kept.opens})`);
+    ok(powerPress({ phase: 'error' }) === 1 && powerPress({ phase: 'running' }) === 0, 'after an error the press starts a session');
+  }
+
+  // 7. Direct unit checks on playhttp.mjs startupReady predicate:
   {
     ok(!startupReady({ phase: 'starting' }), 'startupReady rejects starting');
     ok(!startupReady({ phase: 'replaying' }), 'startupReady rejects replaying');

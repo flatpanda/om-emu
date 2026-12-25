@@ -45,7 +45,7 @@ import { transformOf, toMdet, corners } from '../src/lab/subject.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 // the rider alone, held still at its preset's distance (8 m), in focus
-const riderScene = (speed = 0) => {
+export const riderScene = (speed = 0) => {
   const s = SC.applySceneChange(SC.defaultScene(), { preset: 'moving', layer: { index: 1, speed } });
   s.layers = s.layers.filter((l) => l.pattern === 'rider');
   return s;
@@ -70,7 +70,7 @@ const MONITOR_POSITION = 0x6035e87c, FRAME_MODE = 0xa3209010, FRAME_MIRROR = 0x8
 // S-SCENE's boxes (fractions of its 4:3 frame) on output dev's panel, where H-REQ's request shows the frame: the
 // application's own 4:3 area (src/lab/lvarea.mjs; X, test/test_lvarea.mjs)
 const AREA = { tft: [[800, 600], [50, 0]], evf: [[1440, 1080], [80, 4]] };
-const onPanel = (box, dev) => box.map((u, i) => AREA[dev][1][i % 2] + u * AREA[dev][0][i % 2]);
+export const onPanel = (box, dev) => box.map((u, i) => AREA[dev][1][i % 2] + u * AREA[dev][0][i % 2]);
 const mirrored = (b) => [PANEL_W - b[2], b[1], PANEL_W - b[0], b[3]];
 
 // The bounding box [x0, y0, x1, y1] (pixels, x1 / y1 exclusive) of the rider renderFrame draws: its pixels brighter
@@ -114,6 +114,21 @@ export function subjectUnits() {
   ok(both.length === 2 && both.every((x) => x.parts.helmet) && (both[0].box[2] <= both[1].box[0] || both[1].box[2] <= both[0].box[0]),
     `race: two motorsport subjects side by side, each with its helmet: ${JSON.stringify(both.map((x) => x.box.map((v) => +v.toFixed(3))))}`);
   ok(JSON.stringify(SC.subjectsAt(riderScene(0), 0, H / W)[0].parts) === '{}', 'the rider has no part');
+  // a long lens: the frame on the layer narrower than the pattern's extent, which the picture shows cut at half a wrap
+  // (drawLayer). Each column of it is one copy's, so a layer's boxes never overlap: at 150 mm one rider at time 0, with
+  // the box that is its extent cut so. The control: a wide lens sees two copies at a time, apart
+  const at = (preset, mm) => SC.applySceneChange(SC.applySceneChange(SC.defaultScene(), { preset }), { focal_mm: mm });
+  const one = SC.subjectsAt(at('moving', 150), 0, 3 / 4), over = [];
+  ok(one.length === 1 && one[0].box[0] === 0 && one[0].box[2] === 1, `moving, 150 mm, t 0: one rider: ${JSON.stringify(one.map((x) => x.box.map((v) => +v.toFixed(2))))}`);
+  let pairs = 0;
+  for (const [preset, mm] of [['moving', 150], ['moving', 300], ['race', 150], ['race', 25], ['moving', 12]]) for (let i = 0; i < 60; i++) {
+    const s = SC.subjectsAt(at(preset, mm), i / 20, 3 / 4);
+    s.forEach((a, j) => s.slice(j + 1).filter((b) => b.layer === a.layer).forEach((b) => {
+      pairs++;
+      if (Math.min(a.box[2], b.box[2]) - Math.max(a.box[0], b.box[0]) > 1e-9) over.push(`${preset} ${mm} mm, t ${i / 20}`);
+    }));
+  }
+  ok(pairs > 0 && !over.length, `the boxes of one layer's copies do not overlap (${pairs} pairs): ${over.slice(0, 4).join('; ') || 'none'}`);
   // DISP_FRAME's TFT transform for 4:3 (the table 0x60365754's first output, row 0: 900 x 600, x 10/8 + 50, y 10/8,
   // clip 50..850 x 0..600, D) as its 24 bytes
   const bytes = new Uint8Array(new Int16Array([900, 600, 10, 8, 10, 8, 50, 0, 50, 0, 850, 600]).buffer);
@@ -138,7 +153,7 @@ function edgeCover(png, box, rgb, tol = 4, clip = [50, 0, 850, 600]) {
   return edgeCoverBy(is, box, tol, clip);
 }
 // The same over a predicate is(x, y): the pixel is the frame's
-function edgeCoverBy(is, box, tol = 4, clip = [50, 0, 850, 600]) {
+export function edgeCoverBy(is, box, tol = 4, clip = [50, 0, 850, 600]) {
   const b = [Math.max(box[0], clip[0]), Math.max(box[1], clip[1]), Math.min(box[2], clip[2]), Math.min(box[3], clip[3])].map(Math.round);
   const band = (fixed, along, vertical) => {
     let hit = 0, n = 0;

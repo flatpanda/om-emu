@@ -1,24 +1,26 @@
 // The node side of a check: repository paths, the firmware image and resource block, sha256, the lab env the
 // harness modules take (as bin/run.mjs builds it, without tracing: no session, so no Stats or harness digest), and the
 // process conventions of a check (an exit with a message, a usage error, an uncaught error).
-import { expandImage, expandBlobs } from '../../src/fw/expand.mjs';
+import { expandImage, expandBlobs, overlayImage } from '../../src/fw/expand.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { UsageError } from './args.mjs';
 import { stackOf } from './errors.mjs';
 import { WrongFirmware, checkNand } from '../../src/fw/labfw.mjs';
 import { MODEL, MODEL_INFO } from '../../src/fw/model.mjs';
-import { romPath, resPath, scpuPath, nandPath } from '../../src/fw/models.mjs';
+import { romPath, resPath, scpuPath, nandPath, tailPath } from '../../src/fw/models.mjs';
 import { resPrefix } from '../../src/fw/resprefix.mjs';
 import { coverageOption } from './coverage.mjs';
 import { PatchRefused, readPatchText, applyPatches, patchLayout, mainFilePatches } from '../../src/fw/patch.mjs';
 import { extractSource, decodeExtract } from '../../src/fw/nand.mjs';
 import { identifyBytes } from '../../src/fw/identify.mjs';
-import { parseHead, decodeBlock } from '../../src/fw/olyfw.mjs';
+import { parseHead, decodeBlock, isTailOf } from '../../src/fw/olyfw.mjs';
 import { ScpuM4 } from '../../src/lab/scpum4.mjs';
+import { binPin } from '../../host/blobs.mjs';
 
-export const REPO = path.resolve(new URL('../../../', import.meta.url).pathname);
+export const REPO = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 // the checks' own fixtures: their pinned notes, the VSC register header and class tables, check_perf's P7 address list
 // and P10a cases
 export const FIXTURES = path.join(REPO, 'emu/checks/fixtures');
@@ -65,15 +67,14 @@ export function readMainFile(file, { resource = true } = {}) {
 // MODELS digest, then the patches applied to copies (src/fw/patch.mjs applyPatches, which refuses a patch whose old
 // bytes are not the stock block's, or that overlaps another). {raw (the patched main code block as unpacked; null when
 // the patches were to its run-time image, a mods.json pack's: there is no such block without packing its containers
-// again), rom (its run-time image, src/fw/expand.mjs), resBlock, summary, changed (the main block's changed bytes, the
-// lab's env.patchRanges)}. Nothing is cached: loadImage and loadBlock stay the stock blocks'. resource: false for a tool that
+// again), rom (its run-time image, src/fw/expand.mjs), resBlock, summary, changed (the bytes in which rom differs from
+// the stock run-time image, the lab's env.patchRanges: overlayImage)}. Nothing is cached: loadImage and loadBlock stay the stock blocks'. resource: false for a tool that
 // loads the main code block alone (bin/debug.mjs): the resource block is not read and a patch to it is refused ('the
 // resource block is not loaded here'), not counted as applied.
 export function patchedFirmware(patches, { resource = true } = {}) {
   const blocks = { main: checkImage(readBytes(ORIGINAL)), ...(resource ? { resource: loadBlock() } : {}) };
   const r = applyPatches(blocks, patches, { layout: patchLayout(MODEL_INFO), createHash, expand: expandBlobs });
-  const image = r.blocks.image ?? null;
-  return { raw: image ? null : r.blocks.main, rom: expandImage(image ?? r.blocks.main, { expanded: !!image }), resBlock: r.blocks.resource, summary: r.summary, changed: r.changed };
+  return { raw: r.blocks.image ? null : r.blocks.main, ...overlayImage(loadImage(), r.blocks), resBlock: r.blocks.resource, summary: r.summary };
 }
 // The overlay a tool's --patch FILE... or --main FILE gives (the two exclude each other: the caller refuses both), as
 // patches, or null for neither. resource: as readMainFile's.
@@ -103,8 +104,9 @@ export function loadBlock() { return block ??= checkBlock(readBytes(BLOCK)); }
 // The NAND the play bring-up loads the resource tables from (env.nand; src/lab/resnand.mjs H-RESINIT, S-RESNAND), on a
 // body whose MODELS entry gives res_nand (else null): the model's NAND extract in unpacked/<code> (src/fw/models.mjs
 // nandPath), which provisioning makes from the .BIN (host/firmware.mjs; the browser's, src/fw/labfw.mjs labNand: the
-// blocks' heads and tails, their indexes, the records of at most 64 KiB and Grainy Film's grain), checked against
-// MODELS res_nand.extract_sha256; a missing or different file throws. A read outside the extract stops the session.
+// blocks' heads and tails, their indexes, the images, the other records of at most 64 KiB and Grainy Film's grain),
+// checked against MODELS res_nand.extract_sha256; a missing or different file throws. A read outside the extract stops
+// the session.
 let nand;
 export const NAND = nandPath(MODEL_INFO) && path.join(REPO, nandPath(MODEL_INFO));
 export function loadNand() {
@@ -115,16 +117,37 @@ export function loadNand() {
   try { checkNand(sha256(b)); } catch (e) { throw new Error(`${NAND}: ${e.message}`); }
   return (nand = extractSource(decodeExtract(b)));
 }
+// The main code block's container tail (env.romTail; src/lab/menu.mjs S-FWVERSION: the version the camera shows), 32
+// bytes, or null where neither the tail provisioning keeps (src/fw/models.mjs tailPath) nor the model's .BIN (its path
+// in BLOBS.sha256, else $OM_FW_DIR) is on disk: the camera then says version 0.0, and the session's log says why. From
+// either it is taken only if it is the tail of the stock block in unpacked/<code> (src/fw/olyfw.mjs isTailOf: the
+// container's checksum over that block); another file there throws.
+let romTail;
+export const ROM_TAIL = path.join(REPO, tailPath(MODEL_INFO));
+export function loadRomTail() {
+  if (romTail !== undefined) return romTail;
+  const dir = process.env.OM_FW_DIR, rel = binPin(MODEL_INFO)?.rel;
+  const file = [ROM_TAIL, rel && path.join(REPO, rel), dir && path.resolve(REPO, dir, MODEL_INFO.bin), dir && path.resolve(dir, MODEL_INFO.bin)].find((f) => f && fs.existsSync(f));
+  if (!file) return (romTail = null);
+  const tail = file === ROM_TAIL ? readBytes(file) : binTail(file);
+  if (!isTailOf(tail, readBytes(ORIGINAL))) throw new Error(`${file}: its main code block's tail is not that of ${path.relative(REPO, ORIGINAL)} (the container's checksum over the block)`);
+  return (romTail = tail);
+}
+// the 32 bytes after the first block's body of a .BIN container
+function binTail(file) {
+  const fd = fs.openSync(file, 'r');
+  const read = (at) => { const u = new Uint8Array(32); fs.readSync(fd, u, 0, 32, at); return u; };
+  try { return read(32 + parseHead(read(0)).len); } finally { fs.closeSync(fd); }
+}
 // The whole NAND from the model's .BIN (its path in BLOBS.sha256, fw/ or fw/old/, else $OM_FW_DIR/<its name>; checked
 // against its BLOBS.sha256 pin), for a session that reads a record the extract does not keep (one above 64 KiB that
-// src/fw/nand.mjs KEPT_RESOURCES does not name), and for a test of the extract against it: the
+// is no image and src/fw/nand.mjs KEPT_RESOURCES does not name), and for a test of the extract against it: the
 // container's blocks in the NAND window as nandSource serves them (src/fw/nand.mjs; H-RESINIT still takes the resource
 // block's body from env.resBlock). Null on a body without res_nand; a missing or other .BIN throws.
 let nandBin;
 export async function loadNandBin() {
   if (nandBin !== undefined) return nandBin;
   if (!NAND) return (nandBin = null);
-  const { binPin } = await import('../../host/blobs.mjs');
   const { walk } = await import('../../src/fw/olyfw.mjs');
   const { nandSource } = await import('../../src/fw/nand.mjs');
   const pin = binPin(MODEL_INFO);

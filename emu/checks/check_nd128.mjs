@@ -6,6 +6,7 @@
 //   node emu/checks/check_nd128.mjs [--report PATH]
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { REPO, ORIGINAL, createHash, labEnv, readBytes, readPatched, runMain } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { Simulator, BASE, LAND, OUT, SP, STRUCT } from '../src/lab/sim.mjs';
@@ -190,4 +191,4 @@ function main(argv) {
   return checkMain(a.report !== undefined ? path.normalize(a.report) : path.join(REPO, 'emu/out/checks/nd128-report.json'));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_nd128.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_nd128.mjs', main);

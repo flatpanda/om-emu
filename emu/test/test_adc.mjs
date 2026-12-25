@@ -147,9 +147,11 @@ async function start(mutant, later, extra = {}) {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000,
-    ...(later ? { scpu: 'native', scpuImage: loadScpuImage(), ScpuM4 } : {}) };
+    // (the start with H-ADINIT against no-adinit's, the same lab time: without the IO expanders' tasks, which no-adinit
+    // cannot run and whose init holds the start 17 ms, play.mjs ioexpTaskOn)
+    ...(later ? { scpu: 'native', scpuImage: loadScpuImage(), ScpuM4 } : { ioexp_task: 'off' }) };
   const was = process.env.OM_POWER_LATER;
-  if (later) process.env.OM_POWER_LATER = 'on'; else delete process.env.OM_POWER_LATER;
+  process.env.OM_POWER_LATER = later ? 'on' : 'off';
   try {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant, ...extra }, env);
     pl.open_session();
@@ -245,11 +247,12 @@ async function laterE147(mutant, later = 'on') {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { PlaySession } = await import('../src/lab/play.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // (the pack silent, as E147's image answers on the lab board: test_pwrlater.mjs has S-BATTERY's)
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, battery: 'silent', wallClock: () => performance.now() / 1000 };
   const was = process.env.OM_POWER_LATER, play = PlaySession.prototype.play_bring_up;
   let adc = null;
   PlaySession.prototype.play_bring_up = function (...a) { adc = this.lab.sim.m.devices.adc; return play.apply(this, a); };
-  if (later) process.env.OM_POWER_LATER = later; else delete process.env.OM_POWER_LATER;
+  process.env.OM_POWER_LATER = later;
   try {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
     let error = null, later = null, end = null;
@@ -272,7 +275,7 @@ export async function adcPowerE147() {
   const t = tester(), { ok } = t;
   const { MODEL } = await import('../src/fw/model.mjs');
   if (MODEL !== 'E147') return t;
-  const n = await laterE147(null), o = await laterE147('no-adinit'), c = await laterE147(null, null);
+  const n = await laterE147(null), o = await laterE147('no-adinit'), c = await laterE147(null, 'off');
   ok(n.adc && n.error === null, `E147, OM_POWER_LATER=on: the start ${n.error ?? 'ran'}`);
   const s = n.adc?.samples ?? [];
   const reads = (k) => s[k] >= 2 * AD_READ_SAMPLES && s[k] % AD_READ_SAMPLES === 0;
@@ -285,7 +288,7 @@ export async function adcPowerE147() {
   ok(frames(n) === want && n.later.every((x) => x.state === 4 && !x.errlog.length),
     `both later inits, PWR_MAIN waiting, no errlog; the 0x11 answered as E147's image answers it: ${frames(n)}`);
   ok(n.end?.gui === '0x0108' && c.error === null && JSON.stringify(n.end) === JSON.stringify(c.end) && !c.later?.length,
-    `the start reaches the shooting screen as without the opt-in: ${JSON.stringify(n.end)}, without ${JSON.stringify(c.end)}`);
+    `the start reaches the shooting screen as without the later inits: ${JSON.stringify(n.end)}, without ${JSON.stringify(c.end)}`);
   ok(s[E147_CH1_CONV] === 0 && s[E147_REF_CONV] === 0,
     `channel 1 (id 1 of 0x500ff4c8's table, not sent at the start) and the reference channel 16 are not read: ${s[E147_CH1_CONV]}, ${s[E147_REF_CONV]} samples`);
   ok(o.adc && o.adc.samples.every((x) => x === 0) && o.error === n.error && frames(o) === frames(n) && JSON.stringify(o.end) === JSON.stringify(n.end),

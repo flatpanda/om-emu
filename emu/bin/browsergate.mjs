@@ -28,6 +28,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MODEL, MODEL_INFO, LAB_MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { buildSite, serveSite } from './site.mjs';
@@ -35,7 +36,7 @@ import { startBrowser, BROWSERS, KEYS } from '../host/webdriver.mjs';
 import { parseArgs } from '../checks/lib/args.mjs';
 import { exitFor } from '../checks/lib/env.mjs';
 
-const EMU = path.resolve(new URL('..', import.meta.url).pathname);
+const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 let args;
 try {
   args = parseArgs('browsergate.mjs', process.argv.slice(2), [{ opt: '--browser', type: 'str', metavar: 'firefox|webkit|webkit-storage|all' },

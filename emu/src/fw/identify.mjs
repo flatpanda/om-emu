@@ -9,15 +9,17 @@
 // (a last argument, models, replaces MODELS: the units' made-up bodies)
 //
 // status 'stock'          the main code block's sha256 is a MODELS body's rom_sha256; of a container, its head also
-//                         names that body and its release's version, its blocks lie where the release's do and none
-//                         is cut; the bodies of a container's other blocks (the resource block's) are not read, so a
+//                         names that body and its release's version, its blocks are the release's by kind and load
+//                         address, the main and the resource block lie where the release's do, none is cut and the
+//                         last ends the file; the bodies of a container's other blocks (the resource block's) are not
+//                         read, so a
 //                         change there is not seen (the reason says so)
 //        'other-version'  a container whose main block's head names a MODELS body with another version field, and
 //                         whose block is no MODELS body's (another release, or a modified one with the field rewritten:
 //                         the head does not tell them apart, so neither is taken)
 //        'modified'       a container whose head names a MODELS body and its release's version, the main block at the
-//                         release's place and length (and the resource block's head where the release has it, no block
-//                         cut), with another sha256; a container laid out so whose main block is that body's stock
+//                         release's place and length (and the other blocks as for 'stock'), with another sha256; a
+//                         container laid out so whose main block is that body's stock
 //                         block under another version field (the release rebuilt with the field rewritten, as
 //                         E-M1-Miii's builder writes its test builds' numbers); or a bare block of the length of one or
 //                         more bodies' main code block whose sha256 is none of theirs
@@ -43,6 +45,7 @@
 import { walk, walkBytes, decodeBlock, TYPES, isHead } from './olyfw.mjs';
 import { patchLayout } from './patch.mjs';
 import { MODELS } from './models.mjs';
+import { BIN_BLOCKS } from './binblocks.mjs';
 import { hexDigits as hex } from '../util/hex.mjs';
 
 const MAIN_FLAGS = 0x0100, RES_FLAGS = 0x0101;
@@ -61,6 +64,23 @@ export const bodyOfHead = (model, models = MODELS) => Object.keys(models).find((
 
 const answer = (status, kind, reason, more = {}) => ({ status, kind, model: null, version: null, head: null, blocks: 0, candidates: [], rom_sha256: null, checksum_ok: null, main: null, ...more, reason });
 
+// How a walked container ({blocks, end}, size the file's length) differs from a body's release in what the heads say
+// beside the main block's own model and version: phrases, none for the release's. The camera's updater checks neither the
+// kinds nor the load addresses (src/fw/binblocks.mjs). models[code].bin_blocks replaces BIN_BLOCKS (the units' made-up
+// bodies)
+export function releaseDiffs({ blocks, end }, size, code, models = MODELS) {
+  const rel = models[code].bin_blocks ?? BIN_BLOCKS[code], out = [];
+  if (!rel) throw new Error(`releaseDiffs: src/fw/binblocks.mjs has no list for ${code}`);
+  const kind = (b) => `${b.typ === 'OE' ? '' : `${b.typ} `}0x${hex(b.flags, 4)}`, kinds = blocks.map(kind).join(', '), want = rel.map(([f]) => `0x${hex(f, 4)}`).join(', ');
+  if (kinds !== want) out.push(`its ${blocks.length} block(s) are of flags ${kinds || 'none'}, the release's ${rel.length} of ${want}`);
+  for (const b of blocks) {
+    const r = b.typ === 'OE' && rel.find(([f]) => f === b.flags);
+    if (r && b.load !== r[1]) out.push(`the head of its block of flags ${kind(b)} gives the load address 0x${hex(b.load, 8)}, the release's 0x${hex(r[1], 8)}: the camera's updater writes the block where its head says`);
+  }
+  if (end !== size && !blocks.some((b) => b.error)) out.push(`${size - end} byte(s) at 0x${hex(end, 8)}, after its last block, are no block`);
+  return out;
+}
+
 // A container from its walked blocks: null when its main block is to be read (then classifyMain), else the answer
 function containerShape(blocks, MODELS) {
   const mains = blocks.filter((b) => b.typ === 'OE' && b.flags === MAIN_FLAGS);
@@ -69,7 +89,8 @@ function containerShape(blocks, MODELS) {
   if (b.error) return answer('unknown', 'container', `a container cut inside its main code block (${b.error}: the head gives ${b.len} bytes)`, { head, blocks: blocks.length, model: bodyOfHead(b.model, MODELS) });
   return null;
 }
-function classifyMain(blocks, b, r, sha256, MODELS) {
+function classifyMain(walked, size, b, r, sha256, MODELS) {
+  const { blocks } = walked;
   const label = (code) => `${code} (${MODELS[code].name})`;
   const head = { model: b.model, ver: b.ver, len: b.len, flags: b.flags, off: b.off };
   const named = bodyOfHead(b.model, MODELS), owner = bodyOfDigest(sha256, MODELS);
@@ -77,30 +98,33 @@ function classifyMain(blocks, b, r, sha256, MODELS) {
   const base = { head, blocks: blocks.length, rom_sha256: sha256, checksum_ok: r.cksum_ok, main: r.data };
   const headText = `model field ${b.model}, version field 0x${hex(b.ver, 4)}`;
   // the release's block placement (the main code block at 0 with the release's length, the resource block's head
-  // where the release has it) and a walk that reached the file's end: what a 'stock' or 'modified' container needs
-  // besides its head, or the reason it is 'unknown'
-  const notRelease = (M) => {
+  // where the release has it), its blocks by kind and load address, and a walk that reached the file's end
+  // (releaseDiffs): what a 'stock' or 'modified' container needs besides its head, or the reason it is 'unknown'
+  const notRelease = (code) => {
+    const M = MODELS[code];
     const cut = blocks.find((x) => x.error);
     if (cut) return { cut: `a container cut inside its block at 0x${hex(cut.off, 8)} (${cut.error}: the head gives ${cut.len} bytes)` };
     const resOff = patchLayout(M).resource.off;
-    if (b.off === 0 && b.len === M.rom_len && blocks.some((x) => x.typ === 'OE' && x.flags === RES_FLAGS && x.off === resOff)) return null;
+    if (b.off === 0 && b.len === M.rom_len && blocks.some((x) => x.typ === 'OE' && x.flags === RES_FLAGS && x.off === resOff)) {
+      const diffs = releaseDiffs(walked, size, code, MODELS);
+      return diffs.length ? { placed: diffs.join('; ') } : null;
+    }
     return { placed: `the main code block at 0x${hex(b.off, 8)}, ${b.len} bytes; the release's at 0, ${M.rom_len} bytes, the resource block at 0x${hex(resOff, 8)}` };
   };
   if (owner !== null) {
-    const rel = releaseHead(owner, MODELS);
+    const rel = releaseHead(owner, MODELS), not = named === owner ? notRelease(owner) : null;
     if (named === owner && b.ver === rel.ver) {
-      const not = notRelease(MODELS[owner]);
-      if (not) return answer('unknown', 'container', `${not.cut ?? `a container whose blocks are not the release's (${not.placed})`}; its head and main code block are ${label(owner)}'s v${MODELS[owner].version} release's${cks}`, { ...base, model: owner });
+      if (not) return answer('unknown', 'container', `${not.cut ? `${not.cut}; its head and main code block` : `a container whose blocks are not the release's (${not.placed}); its head's model and version fields and its main code block`} are ${label(owner)}'s v${MODELS[owner].version} release's${cks}`, { ...base, model: owner });
       return answer('stock', 'container', `a container with ${label(owner)}'s v${MODELS[owner].version} release head and stock main code block (${MODELS[owner].bin}); the bodies of its ${blocks.length - 1} other block(s) are not read${cks}`,
         { ...base, model: owner, version: MODELS[owner].version });
     }
     // the release's main code block, in its place, under another version field: the release's container rebuilt with
     // the field rewritten (E-M1-Miii's builder writes a test build's number there, head and tail), so 'modified'
-    if (named === owner && !notRelease(MODELS[owner])) {
+    if (named === owner && !not) {
       return answer('modified', 'container', `a container of ${label(owner)} v${MODELS[owner].version} whose only change to the main code block is its version field 0x${hex(b.ver, 4)} (the release's 0x${hex(rel.ver, 4)}; the stock main code block, in the release's place): modified firmware${cks}`,
         { ...base, model: owner, version: MODELS[owner].version });
     }
-    return answer('unknown', 'container', `a container whose head (${headText}) is not the release's around ${label(owner)}'s v${MODELS[owner].version} stock main code block${cks}`, { ...base, model: named });
+    return answer('unknown', 'container', `a container whose head (${headText}) is not the release's around ${label(owner)}'s v${MODELS[owner].version} stock main code block${not ? `, and ${not.cut ? `it is ${not.cut}` : `whose blocks are not the release's (${not.placed})`}` : ''}${cks}`, { ...base, model: named });
   }
   if (named === null) return answer('unknown', 'container', `a container of a body MODELS does not hold (${headText})${cks}`, base);
   const M = MODELS[named], rel = releaseHead(named, MODELS);
@@ -108,7 +132,7 @@ function classifyMain(blocks, b, r, sha256, MODELS) {
     return answer('other-version', 'container', `a container of ${label(named)} at version field 0x${hex(b.ver, 4)}, not the 0x${hex(rel.ver, 4)} of the v${M.version} release MODELS holds${cks}`,
       { ...base, model: named, version: M.version });
   }
-  const not = notRelease(M);
+  const not = notRelease(named);
   if (not) {
     return answer('unknown', 'container', `${not.cut ? `${not.cut}; its head names ${label(named)} v${M.version}` : `a container whose head names ${label(named)} v${M.version} but whose blocks are not the release's (${not.placed})`}${cks}`,
       { ...base, model: named });
@@ -131,10 +155,10 @@ export function identifyBytes(u8, createHash, models = MODELS) {
   try {
     const sha = (b) => createHash('sha256').update(b).digest('hex');
     if (isHead(u8)) {
-      const { blocks } = walkBytes(u8), shape = containerShape(blocks, models);
+      const walked = walkBytes(u8), { blocks } = walked, shape = containerShape(blocks, models);
       if (shape) return shape;
       const b = blocks.find((x) => x.typ === 'OE' && x.flags === MAIN_FLAGS), r = decodeBlock(u8.subarray(b.off, b.off + 64 + b.len), b);
-      return classifyMain(blocks, b, r, sha(r.data), models);
+      return classifyMain(walked, u8.length, b, r, sha(r.data), models);
     }
     const candidates = lengthBodies(u8.length, models);
     return candidates.length ? classifyBlock(u8.length, sha(u8), candidates, models) : noBlock(u8.length);
@@ -144,10 +168,10 @@ export async function identifyFirmware(read, size, createHash, models = MODELS) 
   try {
     const sha = (b) => createHash('sha256').update(b).digest('hex');
     if (size >= 2 && isHead(await read(0, 2))) {
-      const { blocks } = await walk(read, size), shape = containerShape(blocks, models);
+      const walked = await walk(read, size), { blocks } = walked, shape = containerShape(blocks, models);
       if (shape) return shape;
       const b = blocks.find((x) => x.typ === 'OE' && x.flags === MAIN_FLAGS), r = decodeBlock(await read(b.off, 64 + b.len), b);
-      return classifyMain(blocks, b, r, sha(r.data), models);
+      return classifyMain(walked, size, b, r, sha(r.data), models);
     }
     const candidates = lengthBodies(size, models);
     return candidates.length ? classifyBlock(size, sha(await read(0, size)), candidates, models) : noBlock(size);

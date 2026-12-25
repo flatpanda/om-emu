@@ -716,7 +716,7 @@ export async function storageSession() {
       if (MODEL === 'E132') familyStart(pl.session, MODEL);
       const rec = pl.session.storage.rec, DATE = [2026, 11, 8, 12, 34, 56], HEADER = rec?.header, body = EXIF_BODY[MODEL], setRuns = [], stamps = Object.assign([], { harness: [] });
       let clockSet = null;
-      const still = rec?.image && STILL_PATH[MODEL] ? { ...STILL_PATH[MODEL], runs: new Map(), requests: [] } : null;
+      const still = rec?.image?.encode && STILL_PATH[MODEL] ? { ...STILL_PATH[MODEL], runs: new Map(), requests: [] } : null;
       // the DCF name: the file letter, the month in hex and the day of the capture's stamp (docs/hle-gaps/4.8.md 4.8.9)
       const file1 = rec ? `${DIR}/P${DATE[1].toString(16).toUpperCase()}${String(DATE[2]).padStart(2, '0')}0001.${names.ext}` : FILE1;
       if (rec) {
@@ -793,13 +793,20 @@ export async function storageSession() {
         const version = x?.exif ? String.fromCharCode(...x.exif.get(0x9000)) : null;
         // IFD1's thumbnail length: where REC_IMAGE runs natively Jpeg_Result's own write of the thumbnail record's
         // length, S-JPEGENC's thumbnail's (docs/hle-gaps/4.3.md 4.3.58; test_exifsrc.mjs pins the tags against the
-        // records), else 0 (S-RECIMAGE makes no thumbnail)
-        const thumbLen = rec.image ? rec.images[0]?.results?.[0]?.thumb?.len ?? null : 0;
-        ok(version === body?.version && x.makernote?.header === body.notes && x.ifd1?.has(0x201) && thumbLen !== null && (!rec.image || thumbLen > 0) && x.ifd1.get(0x202) === thumbLen,
-          `ExifVersion ${version} (${MODEL}'s ${body?.version}), the maker notes '${x?.makernote?.header}' (${MODEL}'s '${body?.notes}', ${x?.makernote?.length} bytes), IFD1's thumbnail slot of length ${thumbLen} (${rec.image ? "S-JPEGENC's thumbnail" : 'none made'}): ${x?.ifd1?.get(0x202)}`);
+        // records), else the one S-JPEGENC writes in its place (docs/model-survey.md finding 178; test_exif_old.mjs)
+        const whole = !!rec.image && !rec.image.encode;       // (E144, E148, E139, E145, E129 and E132: src/lab/rec.mjs image_queue)
+        const thumbLen = (rec.result ?? rec.images[0]?.results?.[0])?.thumb?.len ?? null;
+        ok(version === body?.version && x.makernote?.header === body.notes && x.ifd1?.has(0x201) && thumbLen > 0 && x.ifd1.get(0x202) === thumbLen,
+          `ExifVersion ${version} (${MODEL}'s ${body?.version}), the maker notes '${x?.makernote?.header}' (${MODEL}'s '${body?.notes}', ${x?.makernote?.length} bytes), IFD1's thumbnail slot of length ${thumbLen} (S-JPEGENC's thumbnail): ${x?.ifd1?.get(0x202)}`);
         // REC_IMAGE's own task made the picture where REC is recFile's version, E143, E146 and E147 (src/lab/rec.mjs
-        // H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3, 4.3.5); the E144 family's REC_IMAGE part is S-RECIMAGE's
-        if (rec.image) {
+        // H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3, 4.3.5), and on E144, E148, E139, E145, E129 and E132
+        // (test_recimage_old.mjs has their brackets); elsewhere REC_IMAGE's part is S-RECIMAGE's
+        if (whole) {
+          const used = pl.stand_ins_in_use(), run = rec.images[0], y = run?.reply;
+          ok(['H-RECFILE', 'H-RECIMAGE', 'S-RECREQ', 'S-JPEGENC'].every((n) => used.includes(n)) && !used.includes('S-RECIMAGE'), `REC_IMAGE natively, S-RECIMAGE not in use: ${used.filter((n) => /REC|JPEG/.test(n)).join(' ')}`);
+          ok(rec.images.length === 1 && run.task === rec.image.task.id && run.encoded === 1 && rec.waiting(rec.image.task.id) && y?.status === 0 && y.free === 1 && y.header === HEADER && y.size === HEADER + stream.length && y.aspect === run.take[12417] && run.alive === 0,
+            `the encode ran once in REC_IMAGE's task (${rec.image.task.id}), which waits again; REC_FILE's reply ${JSON.stringify(y)}, pAlive ${run?.alive}`);
+        } else if (rec.image) {
           const used = pl.stand_ins_in_use(), run = rec.images[0], y = run?.reply, fill = run?.fills;
           const hx8 = (v) => (v == null ? String(v) : `0x${(v >>> 0).toString(16).padStart(8, '0')}`);
           // the imgpro unit's init H-RECIMGPRO's at the picture, or H-IMGPROINIT's at the start where control camapp 3
@@ -942,11 +949,13 @@ export async function storageSession() {
         }
         // the REC version before the family's (src/fw/facts.mjs recFileInline: E130, E133, E129, E132): REC_FILE's reply to
         // the requester taken with status 0, and the file's context, on rec_make_file's stack, read at the
-        // registration: its stamp the FAT stamp of the clock's date, as the directory entry's
+        // registration: its stamp the FAT stamp of the clock's date, as the directory entry's. Where REC_IMAGE runs
+        // natively too (E129, E132) the reply is S-RECREQ's (checked above) and the stamp the registration's block's
         if (rec.R.reply && !rec.frame) {
           const fat = ((DATE[0] - 1980) << 25 | DATE[1] << 21 | DATE[2] << 16 | DATE[3] << 11 | DATE[4] << 5 | DATE[5] >> 1) >>> 0;
-          ok(rec.R.contexts === null && rec.reply?.status === 0 && rec.context?.stamp === fat && img?.file?.stamp === fat && e?.date === fat >>> 16 && e?.time === (fat & 0xFFFF),
-            `REC_FILE's reply taken (S-RECIMAGE) with status ${rec.reply?.status}, its context's stamp at the registration ${rec.context?.stamp} (the clock's ${fat}, the directory entry's ${e && (e.date << 16 | e.time) >>> 0})`);
+          const reply = whole ? rec.images[0]?.reply : rec.reply, held = whole ? rec.images[0]?.files[0] : rec.context;
+          ok(rec.R.contexts === null && reply?.status === 0 && held?.stamp === fat && img?.file?.stamp === fat && e?.date === fat >>> 16 && e?.time === (fat & 0xFFFF),
+            `REC_FILE's reply taken (${whole ? 'S-RECREQ' : 'S-RECIMAGE'}) with status ${reply?.status}, its stamp at the registration ${held?.stamp} (the clock's ${fat}, the directory entry's ${e && (e.date << 16 | e.time) >>> 0})`);
         }
         // the E118 family's REC version (src/lab/rec.mjs frame; docs/model-survey.md findings 143 to 146): REC_FILE's
         // own steps seen where they reach the file module and the file system, and the file's whole stream

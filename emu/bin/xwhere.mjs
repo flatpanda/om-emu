@@ -4,8 +4,9 @@
 // it, with the distance). Reads emu/out/port/MODEL/rev.bin, written by bin/port.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MODELS } from '../src/fw/models.mjs';
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const usage = (why) => { process.stderr.write(`xwhere.mjs: ${why}\nusage: node emu/bin/xwhere.mjs MODEL ADDRESS...\n`); process.exit(2); };
 const [model, ...addrs] = process.argv.slice(2);
 // MODEL: a ported model (MODELS, not E143, the port's reference); ADDRESS: hex, 0x optional

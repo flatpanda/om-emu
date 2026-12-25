@@ -9,6 +9,7 @@
 // env.rec (the recorder of checks/lib/osdcalls.mjs, optional): ctor(make) around the OsdLab constructor, mark(label,
 // lab, result, end) at every group boundary (capture.Capture.install's group wrapper), logClear() before
 // hle.log.clear().
+import { pathToFileURL } from 'node:url';
 import { labEnv, readBytes, ORIGINAL, runMain, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -826,4 +827,4 @@ function main(argv) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_osd.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_osd.mjs', main);

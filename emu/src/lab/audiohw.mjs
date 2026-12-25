@@ -69,6 +69,9 @@ function samples16(b, width) {
 }
 
 export const NATIVE_SOURCE = 'native';
+// H-CPU0SERVE: CPU 0 gets the port's RX interrupt at the latest this long before the slot that would overrun ends (a
+// turn of another core moves lab time by up to 1 ms, X)
+const RX_DUE_NS = 2e6;
 // AUD_MAIN's entry 0x50a62a05 and its id word 0x60042dca (USTART3's OlyTaSt at 0x501e950b); the id words of the CPU 0
 // tasks it starts, AUD_COPY_DATA 0x60042dc8 (0x50a62a72) and AUD_WATCH_DOG 0x60042d34 (0x50a62aa0), and of its CPU 2
 // tasks, AUD_WAKEUP 0x60043614 (0x50a62a14) and AUD_LEVEL_MONITOR 0x60043602 (0x50a62a90); OlyTaStCpu 0x5002d325,
@@ -89,6 +92,7 @@ export class AudioHw {
     this.f = MODEL_INFO.audio ? AUDIO_E143 : null;
     this.port = this.lab.sim.m.devices.audio;
     if (!this.f || !this.port) throw new AudioHwError('--audio on: the model has no audio facts (src/fw/models.mjs audio) or the machine no audio port');
+    this.lab.cpu0_due = () => this.port.rxDue(RX_DUE_NS);                          // H-CPU0SERVE (cpu2.mjs)
     this.main_tid = null;
     this.cpu2 = new Map();         // CPU 2 id -> {name, lab_ns, reply}
     this.events = 0; this.frames = 0; this.unplayed = 0;   // the sink's: events emitted, frames, frames with no output
@@ -155,11 +159,12 @@ export class AudioHw {
   time_steps() {
     const lab = this.lab, port = this.port, irq = lab.sim.m.devices.audio.cfg.irq;
     lab.kernel.add_source(irq, () => port.pending());
+    lab.kernel.add_source(port.cfg.sca_irq, () => port.scaPending());
     const step = (target) => {
       for (let n = 0; lab.lab_time() < target; n++) {
         if (n > TIME_STEPS_MAX) throw new AudioHwError(`H-AUDTIME: more than ${TIME_STEPS_MAX} clock events before ${target} ns`);
         lab.run_to_event(target);
-        if (port.pending()) lab.kernel.deliver();
+        if (port.pending() || port.scaPending()) lab.kernel.deliver();
       }
     };
     const advance = lab.advance.bind(lab), runToFrame = lab.run_to_frame.bind(lab);
@@ -244,6 +249,7 @@ export class AudioHw {
   status() {
     return { main_tid: this.main_tid, codec: this.codec?.status() ?? null, cpu2: Object.fromEntries([...this.cpu2].map(([id, r]) => ['0x' + id.toString(16), r.name])),
       ...(this.s.cpu2 && { cpu2_native: Object.fromEntries([...this.cpu2].map(([id, r]) => ['0x' + id.toString(16), r.native ? (r.ended ?? true) : false])) }), port: this.port.status(),
+      ...(this.s.sound_in && { sound_in: this.s.sound_in.report() }),                // S-SOUNDIN, once a sound input came
       sink: { blocks: this.blocks, events: this.events, frames: this.frames, unplayed: this.unplayed }, time_steps: this.steps };
   }
 }

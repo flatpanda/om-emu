@@ -9,7 +9,7 @@
 //   webkeysBrowser (firmware E143 and Chrome): the node player with its page in headless Chrome, driven with real key and
 //     mouse events, what the page posts read at its fetch: a slider's keys and a click on the monitor and on INFO giving
 //     them back (control: without that click the arrow stays the slider's); a menu open, and shut again; Tab to MENU and Enter; Tab
-//     to Pause and Space; Tab to Save session and to the USB cable's buttons and Space, which keep the
+//     to Pause and Space; Tab to Save session (its file in the run's own directory) and to the USB cable's buttons and Space, which keep the
 //     focus; Pause clicked with the mouse, then M and Space (the shutter, where :focus-visible says button); Escape; a held Enter; element.click() and Shift+Space on MENU; the accessible names Chrome computes; the monitor's
 //     right, Ctrl and left click; then the page's own ?selftest=1
 //   node emu/test/test_webkeys.mjs [--units] [--browser]
@@ -102,7 +102,7 @@ export function webkeysUnits() {
 // ---- the node player and its page in Chrome ----------------------------------------------------------------------------
 export async function webkeysBrowser() {
   const t = tester(), { ok } = t, notes = [];
-  const { startChrome, openPage, defaultChrome, NO_CHROME } = await import('../host/chrome.mjs');
+  const { startChrome, openPage, defaultChrome, downloadsOutside, NO_CHROME } = await import('../host/chrome.mjs');
   const chrome = defaultChrome();
   if (!chrome) return { ...t, checks: t.checks, notes, not_run: NO_CHROME };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -171,6 +171,8 @@ export async function webkeysBrowser() {
       const open = el.matches(':open'); el.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', bubbles: true })); return [document.activeElement === el, open]; })()` })).result.value;
     ok(J(opened) === J([true, true]), `the Scene menu clicked and opened, [focused, :open]: ${J(opened)}`);
     is(await sent(), [], 'M with the Scene menu open');
+    // on Linux headless Chrome leaves it open (X): Escape shuts it there, and is the menu's own key too
+    if (await p.ev(`document.getElementById('sc-preset').matches(':open')`)) { await tap('Escape'); is(await sent(), [], 'Escape with the Scene menu open'); }
     const shut = await p.ev(`[document.activeElement.id, document.getElementById('sc-preset').matches(':open')]`);
     ok(J(shut) === J(['sc-preset', false]), `and shut, the focus still on it: ${J(shut)}`);
     await sent(); await tap('KeyM'); await tap('Space');
@@ -200,6 +202,18 @@ export async function webkeysBrowser() {
     await tap('Space');
     is(await sent(), ['control resume'], 'Space again');
     await until((s) => s.idle !== 'off');
+    // the sound input's controls (S-SOUNDIN; docs/hle-gaps/4.5.md 4.5.6): the tone, then a level, then off; with the tone
+    // off a level alone sends nothing
+    const soundSet = (id, v) => p.ev(`(() => { const el = document.getElementById('${id}'); el.value = '${v}'; el.dispatchEvent(new Event('change')); return 0; })()`);
+    const sources = async () => { await sleep(400); return p.ev('SENT.splice(0).map((x) => (x.type === \'sound\' ? x.source : x))'); };
+    await sources(); await soundSet('sn-left', -12);
+    is(await sources(), [], 'a sound level with the tone off');
+    await soundSet('sn-tone', 1000); await soundSet('sn-right', -61);
+    is(await sources(), [{ tone: 1000, level: [-12, -20] }, { tone: 1000, level: [-12, null] }], 'the tone, then the right channel silent');
+    const snd = await until((s) => s.audio?.sound_in?.source?.level[1] === null, 20000);
+    ok(J(snd.audio?.sound_in?.source) === J({ tone: [1000, 1000], level: [-12, null] }) && snd.stand_ins.includes('S-SOUNDIN'), `the session has it: ${J(snd.audio?.sound_in)}`);
+    await soundSet('sn-tone', '');
+    is(await sources(), [null], 'the tone off');
     await p.ev(`document.getElementById('scene').open = false; document.querySelector('#scene summary').focus(); 0`);
     await tap('Enter');
     ok(await p.ev(`document.getElementById('scene').open`) && !(await sent()).length, 'Enter on the Scene summary opens it and sends nothing');
@@ -215,6 +229,14 @@ export async function webkeysBrowser() {
     ok(await focused() === 'save-session', `Save session keeps the focus: ${await focused()}`);
     await tap('Space');
     is(await sent(), [], 'Space on Save session, while it works and after');
+    // its file is in Chrome's own directory of this run, not in the user's Downloads (host/chrome.mjs downloadDir)
+    for (const t0 = Date.now(); Date.now() - t0 < 30000 && !(c.downloads.length && c.downloads.every((d) => d.state !== 'inProgress'));) await sleep(100);
+    const isSession = (f) => /^session-E143-.*\.json$/.test(f);
+    ok(c.downloads.length > 0 && c.downloads.every((d) => isSession(d.name)) && J(downloadsOutside(c.downloads, c.downloadDir)) === '[]' && fs.readdirSync(c.downloadDir).some(isSession),
+      `Save session's file in the run's own directory: ${J(c.downloads)}`);
+    const other = path.join(prof, 'elsewhere.json');
+    fs.writeFileSync(other, '{}');
+    ok(downloadsOutside([{ name: 'elsewhere.json', state: 'completed', file: other }, { name: 'a.json', state: 'completed', file: null }], c.downloadDir).length === 2, 'control: a download elsewhere, and one whose place is not known, are found');
     await p.ev(`document.getElementById('cardpanel').open = true; 0`);
     const usb = (id) => p.ev(`new Promise((r) => { const e = document.getElementById('${id}'), t0 = Date.now(), t = setInterval(() => { if ((!e.disabled && e.getAttribute('aria-disabled') !== 'true') || Date.now() - t0 > 30000) { clearInterval(t); r(document.activeElement.id || document.activeElement.tagName); } }, 50); })`);
     await usb('usb-plug');
@@ -276,6 +298,7 @@ export async function webkeysBrowser() {
     await q.ev(`(() => { const f = window.fetch; window.fetch = (u, o) => { if (String(u) === '/api/pagetest') window.RESULT = JSON.parse(o.body); return f(u, o); }; return 0; })()`);
     let steps = null;
     for (const t0 = Date.now(); !steps && Date.now() - t0 < 240000;) { await sleep(500); steps = await q.ev('window.RESULT?.steps ?? null'); }
+    ok(downloadsOutside(c.downloads, c.downloadDir).length === 0, `no download outside the run's own directory: ${J(downloadsOutside(c.downloads, c.downloadDir))}`);
     ok(steps?.length > 15 && steps.every((s) => s.ok), `?selftest=1: ${steps?.filter((s) => s.ok).length} of ${steps?.length} steps: ${J(steps?.filter((s) => !s.ok) ?? null).slice(0, 600)}`);
   } catch (e) {
     ok(false, `${e.stack || e}`.slice(0, 600));

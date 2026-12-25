@@ -223,7 +223,7 @@ async function inputsRun(mutant) {
     ...(mutant ? { x_mutant: mutant } : {}) }, env);
   pl.open_session();
   try {
-    const s = pl.session, lab = s.lab, ca = s.camapp, tick = ca.tick.bind(ca), out = {};
+    const s = pl.session, lab = s.lab, ca = s.camapp, tick = ca.tick.bind(ca), out = { shown: lab.panels.at(-1)?.[1] === 10 };
     const inputs = [['tilt', { type: 'tilt', roll: 20, pitch: -10 }], ['usb plug', { type: 'usb', action: 'plug' }], ['card remove', { type: 'card', action: 'remove' }],
       ['card insert', { type: 'card', action: 'insert' }], ['hdmi plug', { type: 'hdmi', action: 'plug' }]];
     for (const [name, inp] of inputs) {
@@ -262,9 +262,12 @@ export async function waitSliceInputs() {
   }
   // the deliveries due inside the settle: at a tick inside it sliced, at the end under the control
   const reply = /^dispq DISPLAY reply/;
-  for (const [name, re, what, timer] of [['tilt', reply, 'a DISPLAY reply (S-DISPQ)', null], ['card insert', /long timer 0x03010032/, 'the long timer 0x03010032', 0x32],
-    ['usb plug', /long timer 0x03010033/, 'the long timer 0x03010033', 0x33]]) {
+  for (const [name, re, what, timer] of [['tilt', reply, 'a DISPLAY reply (S-DISPQ)', null], ['card insert', /long timer 0x03010032/, 'the long timer 0x03010032', 0x03010032],
+    ['usb plug', /long timer 0x03010033/, 'the long timer 0x03010033', 0x03010033]]) {
     const a = at(sl[name], re), b = at(one[name], re), due = sl[name].due.find(([n]) => n === timer)?.[1] ?? null;
+    // the tilt asks DISPLAY nothing: the reply is that of the start's change to the shooting screen (panel 10), which on
+    // E146 comes inside the start since its power manager has all its inits (3556 ms, 3474 before, X): nothing is due then
+    if (timer === null && sl.shown && one.shown) { ok(!a && !b, `${name}: ${what} with the shooting screen shown before it (${show(a)}, ${show(b)})`); continue; }
     // a timer is due inside the settle or came due before it, in the input's own step (the card insert's media change)
     ok(a?.inside && (timer === null || (due !== null && due < sl[name].target && a.at >= due && a.at < Math.max(due, 0) + 100)),
       `${name}: ${what}${timer === null ? '' : ` (due at ${due} ms)`} delivered at a tick inside the settle (${show(a)})`);

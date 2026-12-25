@@ -7,6 +7,7 @@
 //   node emu/checks/check_liveview.mjs [--seed N] [--write-notes | --only G3,G5] [--kernel native|none]
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { REPO, FIXTURES, labEnv, loadImage, runMain, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -128,7 +129,7 @@ function g2_dma_map(seed) {
   const [lab, record] = CD.flow('tft', seed, { gui: 'random', out: OUT });
   return withLab(lab, () => {
     const out = ['M3 TFT flow (check_display.flow, level-3 attach in bus DRAM): ' + record.compare];
-    for (const [bus, why] of [[0x90000000, 'unbacked bus'], [0x6D300000, 'cached alias of the IMG region']]) {
+    for (const [bus, why] of [[0x90000000, 'unbacked bus'], [0x8C000000, 'past the REC work pool']]) {
       lab.step(`IMG1DMASADR -> ${h8(bus)} (0x501e20c6)`, () => lab.call(D.IMG_ADDRESS, { d0: 2, d1: bus, a0: 0, a1: 0 }));
       const comp = lab.compose('tft');
       check(deepEqual(errnames(comp), ['DMA_RANGE']) && !CD.drawn_planes(comp).includes('IMG1'), () => [why, errnames(comp)]);
@@ -828,4 +829,4 @@ export function main(argv) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_liveview.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_liveview.mjs', main);

@@ -25,7 +25,9 @@
 //                    callback word set to the read's callback, the group's release codes no longer decoded at the
 //                    start; the control (no-uiininit) leaves the word 0 and decodes them; with --held menu the
 //                    read's answer holds MENU's event 0x01 and the old state its bit at 0 (fd ff ff ff ff), MENU's
-//                    start codes those of the control with MENU held (no-uiininit, --held menu)
+//                    start codes those of the control with MENU held (no-uiininit, --held menu); these runs with
+//                    ioexp_task off, and MENU held once more with the expander's own task (the default): the same
+//                    answer read from the chip
 //   node emu/test/test_uiininit.mjs [units|session]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
@@ -114,15 +116,17 @@ export async function uiinInitUnits() {
 }
 
 const POLL_TURN_NS = 48000;    // one turn of a task that polls with dly_tsk(0) (X, E143; uiinInitSession's comment)
-// a session's start and KEYS on the process's model; usb_idle 'in' or null (the default)
-async function startAndKeys(mutant, usb, B, held = null) {
+// a session's start and KEYS on the process's model; usb_idle 'in' or null (the default); ioexp_task 'off' but for the
+// key read's last check: on E143 and E146 the IO expanders' tasks (H-IOEXPTASK, the default) hold the start 17 ms of
+// lab time (the driver init's wait, X), which the control no-uiininit, without them, does not have
+async function startAndKeys(mutant, usb, B, held = null, ioexp_task = 'off') {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { parseToken, stepInputs } = await import('../host/session.mjs');
   const { uiin_layout, G4_IMAGE } = await import('../src/lab/play.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ...(usb && { usb_idle: usb }) };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ioexp_task, ...(usb && { usb_idle: usb }) };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, x_mutant: mutant, ...(held && { held }) }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab;
@@ -131,7 +135,7 @@ async function startAndKeys(mutant, usb, B, held = null) {
   const at = () => ({ gui: pl.status_doc?.gui_name ?? null, frame: pl.frame?.[3] ?? null, ns: lab.lab_time() });
   const r = { used: pl.stand_ins_in_use(), init: s.uiin_init ?? null, boot_key: s.boot_key ?? null, key: lab.sim.u32(B.bootKey),
     factor: lab.sim.read(MODEL_INFO.uiin_init.wake[0], 2)[0], callbacks: lab.sim.read(B.callbacks, 1)[0], word4: lab.sim.u32(SCPU_WORD4), states: [],
-    usb_idle: s.usb_idle, idle_codes: s.idle_codes ?? null, ioexp: s.ioexp?.taken.map((x) => `${x.expander} ${x.cmd}`) ?? null,
+    usb_idle: s.usb_idle, idle_codes: s.idle_codes ?? null, ioexp: s.ioexp?.taken.map((x) => `${x.expander} ${x.cmd}`) ?? null, key_reads: s.ioexp_task?.chip.key_reads ?? null,
     cbword: B.keyRead ? lab.sim.u32(B.keyRead.word) >>> 0 : null,
     usb_bit: usbAt ? [(img[usbAt[0]] >> usbAt[1]) & 1, usbAt[4]] : null,
     ad_codes: (MODEL_INFO.uiin_init.ad ?? []).flatMap(([, , g]) => uiin_layout(lab.image).groups[g].entries.map((e) => e[2])), uiin_start: s.uiin_start ?? null };
@@ -243,6 +247,11 @@ export async function uiinInitSession() {
     ok(mk?.old === 'fdffffffff' && JSON.stringify(mk.held) === '["0x0001"]' && !mo.init && mo.used.includes('S-BOOTKEY')
       && JSON.stringify(menu(m.idle_codes)) === JSON.stringify(menu(mo.idle_codes)),
       `${MODEL}: --held menu: the key read ${JSON.stringify(mk)}; MENU's codes at the start ${menu(m.idle_codes).map(h8)} with the init, ${menu(mo.idle_codes).map(h8)} without`);
+    // the same with the expander's own task (the default): the key read reads the chip, no stand-in takes a request
+    const a = await startAndKeys(null, null, B, ['menu'], 'auto'), ak = a.init?.ioexp_keys;
+    ok(JSON.stringify(ak) === JSON.stringify(mk) && a.cbword === K.record && a.callbacks === cbs && a.key_reads === 1 && a.ioexp.length === 0 && a.used.includes('H-IOEXPTASK') && !a.used.includes('S-IOEXP')
+      && JSON.stringify(menu(a.idle_codes)) === JSON.stringify(menu(m.idle_codes)),
+      `${MODEL}: --held menu through PER_IOEXP: the key read ${JSON.stringify(ak)}, the chip's key reads ${a.key_reads}, requests a stand-in took ${JSON.stringify(a.ioexp)}, callback word ${h8(a.cbword)}, IRQ 320 callbacks ${a.callbacks}`);
   }
   return t;
 }

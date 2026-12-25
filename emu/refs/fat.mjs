@@ -174,10 +174,11 @@ export class FatVolume {
     }
     return out;
   }
-  // the entry at a path ('DCIM/100OMSYS/P1010001.JPG', names compared without case), or null
+  // the entry at a path ('DCIM/100OMSYS/P1010001.JPG', '/' or '\' between the names, which holds neither; names compared
+  // without case), or null
   find(path) {
     let cluster = this.rootCluster, entry = null;
-    const parts = path.split('/').filter(Boolean);
+    const parts = path.split(/[/\\]/).filter(Boolean);
     for (let i = 0; i < parts.length; i++) {
       const want = fold(parts[i]);
       entry = this.list(cluster).find((e) => fold(e.name) === want || fold(e.short) === want) ?? null;

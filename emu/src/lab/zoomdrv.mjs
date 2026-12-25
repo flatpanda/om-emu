@@ -15,6 +15,10 @@ import { stepOf } from './lenses.mjs';
 
 export const ZOOM_SWEEP_NS = 2000000000;   // end to end (A)
 export const ZOOM_DIRS = [-1, 0, 1];
+// Why the lever cannot be held on the scene's lens m (its mount, or none), or null where it can: said at the input
+// (play.mjs scene_input) and before a session's boot (host/session.mjs)
+export const zoomDriveRefusal = (m) => (m?.power && !m.builtin ? null : `scene: zoom_drive: ${m?.builtin ? "a built-in lens zooms by the camera's own keys, zoom_up and afon"
+  : m ? `the ${m.name} is no power zoom` : 'no lens asked for'}`);
 export const ZOOM_KEYS = { zoom_up: 1, afon: -1 };   // UI_IN keys 0x000a and 0x000b: EV_PRESS_ZOOMUP_KEY, EV_PRESS_ZOOMDOWN_KEY on the three
 
 // { focal_mm, end }: where the motor is at now_ns on the lens m (a scene's mount: zoom, its steps), and whether it is

@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // Where an E143 code address is in a ported model: node emu/bin/xto.mjs MODEL ADDRESS... (disassembly notation or
 // run-time copy address at E143's image base, answered at the model's; through emu/out/port/MODEL/rev.bin, the
-// nearest paired instruction at or before it).
+// nearest paired instruction at or before it). An address the lab names has its place in src/fw/ports.mjs, which a rule
+// or a hand override may have put elsewhere than the map: that place is then the answer, the map's in parentheses.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MODELS } from '../src/fw/models.mjs';
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+import { PORTS } from '../src/fw/ports.mjs';
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const usage = (why) => { process.stderr.write(`xto.mjs: ${why}\nusage: node emu/bin/xto.mjs MODEL ADDRESS...\n`); process.exit(2); };
 const [model, ...addrs] = process.argv.slice(2);
 // MODEL: a ported model (MODELS, not E143, the port's reference); ADDRESS: hex, 0x optional
@@ -28,5 +31,8 @@ for (const s of addrs) {
   const v = parseInt(s, 16) >>> 0, rt = inImage(v);
   const base = rt ? from.image_base : 0x50000000, out = rt ? to.image_base : 0x50000000, o = v - base;
   let k = o; while (k >= 0 && o - k < 0x400 && fwd[k] < 0) k--;
-  console.log(s, k >= 0 && fwd[k] >= 0 ? `${model} ${(out + fwd[k] + (o - k)).toString(16)}${o === k ? '' : ` (paired at -0x${(o - k).toString(16)})`}` : 'unpaired');
+  const map = k >= 0 && fwd[k] >= 0 ? (out + fwd[k] + (o - k)).toString(16) : null, near = map === null || o === k ? '' : `paired at -0x${(o - k).toString(16)}`;
+  const row = PORTS[model]?.[0x50000000 + o], lab = typeof row === 'number' ? (out + row - 0x50000000).toString(16) : null;
+  if (lab !== null && lab !== map) console.log(s, `${model} ${lab} (src/fw/ports.mjs; the map: ${map === null ? 'unpaired' : `${map}${near && `, ${near}`}`})`);
+  else console.log(s, map === null ? 'unpaired' : `${model} ${map}${near && ` (${near})`}`);
 }

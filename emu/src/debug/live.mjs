@@ -14,13 +14,15 @@
 //                           state's record, nothing changes)
 //   cont {stops?, maxMs?}   run on (stops: the breakpoints first, as break); answered at the next debug stop or halt
 //                           with {stop: break|watch|halt, regs, watch?, during?, lab_ns, stops, at: run|tick, stderr,
-//                           stderrDropped?}; maxMs: halt at the first tick boundary after that much wall time (stop
-//                           'halt', reason 'maxMs'). A cont's ?sync=1 wait may time out first: the state op says where
-//                           the session is.
+//                           stderrDropped?} (regs CPU 0's; a watch of another core's access: watch.core, and the core
+//                           op gives that core's registers, after the instruction); maxMs: halt at the first tick
+//                           boundary after that much wall time (stop 'halt', reason 'maxMs'). A cont's ?sync=1 wait may
+//                           time out first: the state op says where the session is.
 //   resume                  run on, answered at once {state: 'running'}
 //   step {n?}               at a debug stop only: n single steps (no interrupt accepted), ending early at a fault, a
 //                           watchpoint hit or before an instruction at one of the harness's breakpoints (harness:
-//                           true; cont then lets the harness take that stop as its own)
+//                           true; cont then lets the harness take that stop as its own; at a stop during 'turn' CPU 0
+//                           stands at such a stop, so no step runs)
 //   break {pcs}             the debug breakpoints ([] clears); a pc in the image's notation range is taken as
 //                           notation and stops at run time, as probe's and call's (the answer lists run-time pcs); a
 //                           pc the lab hooks stops where the harness takes it, before the hook answers (src/lab/hle.mjs
@@ -216,7 +218,8 @@ export class LiveDebug {
     else pl.debug_input(inp);
   }
   // The Simulator's hook: a debug stop inside a tick (stop: {kind 'break' | 'watch', pc, watch?, during 'continue' |
-  // 'step'}). Held here, answering debug inputs, until a cont, resume or detach, a control or the host's stop.
+  // 'step' | 'turn' (another core's hit in a turn the lab runs at its idle point: core 0 is not running)}). Held here,
+  // answering debug inputs, until a cont, resume or detach, a control or the host's stop.
   stopped(stop) {
     const pl = this.player, phase = pl.phase;
     this.stops += 1;
@@ -467,7 +470,7 @@ export class LiveDebug {
     const n = absent(q.n) ? 1 : count(q.n, 'n', 1), m = this.sim.m, k0 = m.stderrCount();
     let harness = false, stepped = 0;
     for (let i = 0; i < n; i++) {
-      if (this.sim.breakpoints.has(m.getRegs()[9] >>> 0)) { harness = true; break; }
+      if (this.at.during === 'turn' || this.sim.breakpoints.has(m.getRegs()[9] >>> 0)) { harness = true; break; }
       m.step();
       stepped += 1;
       if (m.lastStop().kind !== 'break') break;

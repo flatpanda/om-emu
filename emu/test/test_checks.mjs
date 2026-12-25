@@ -36,7 +36,7 @@ function mutant(root, name, edits) {
   const d = path.join(root, name);
   fs.mkdirSync(path.join(d, 'emu/out/checks'), { recursive: true });
   for (const x of ['bin', 'src', 'scenarios', 'test', 'refs', 'checks', 'host', 'web', 'package.json', 'golden.json']) fs.cpSync(path.join(J, x), path.join(d, 'emu', x), { recursive: true });
-  for (const x of ['unpacked', 'artifacts']) fs.symlinkSync(path.join(REPO, x), path.join(d, x));
+  for (const x of ['unpacked', 'artifacts', 'BLOBS.sha256']) fs.symlinkSync(path.join(REPO, x), path.join(d, x));
   for (const [file, oldText, newText] of edits) {
     const f = path.join(d, 'emu', file), t = fs.readFileSync(f, 'utf8');
     if (t.split(oldText).length !== 2) throw new Error(`mutant ${name}: ${file} does not hold the text once`);
@@ -76,9 +76,9 @@ export async function checksTests() {
     fs.writeFileSync(path.join(dd, 'emu/checks/runs.json'), JSON.stringify(doc));
     return dd;
   };
-  d = withRuns('rc', (doc) => { doc.checks.check_kernel.runs.find((x) => x.id === 'kernel').rc = 1; });
+  d = withRuns('rc', (doc) => { doc.checks.check_kernel.runs.find((x) => x.id === 'kernel').rc = 2; });   // (rc 1 would need a stdout_re: loadRuns)
   r = runner(d, 'kernel');
-  if (r.status !== 1 || !/^FAIL kernel \(check_kernel, [\d.]+ s\): rc 0, want 1$/m.test(r.stdout)) bad.push(`NC-RC: exit ${r.status}\n${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
+  if (r.status !== 1 || !/^FAIL kernel \(check_kernel, [\d.]+ s\): rc 0, want 2$/m.test(r.stdout)) bad.push(`NC-RC: exit ${r.status}\n${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
   // NC-VSC
   const header = path.join(root, 'om1-vsc-regs.h');
   fs.writeFileSync(header, fs.readFileSync(path.join(J, 'checks/fixtures/om1-vsc-regs.h'), 'utf8').replace('{ 0x004,', '{ 0x008,'));

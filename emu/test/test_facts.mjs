@@ -764,7 +764,10 @@ const PLAY_FOUND = {
 // parameter's, at the offsets CreateParam's format helper adds), on the other bodies recFile reads no REC_FILE: E144's, E148's and E139's by the
 // second form, recImageQueue (D, 2026-12-24: E144's as read in its code, the task 32 at 0x503f89f8, its queue's read
 // 0x503f8a06, REC_FILE's reply 0x503f5e21, TAKE's fills 0x502a753d..0x502a7810; E148's and E139's the same forms at
-// their offsets, E139's fills calling the settings read themselves; docs/model-survey.md finding 177), null on the 13
+// their offsets, E139's fills calling the settings read themselves; docs/model-survey.md finding 177), and E145's,
+// E129's and E132's (D: the tasks 31, their loops' receives 0x503d0aa4, 0x503a99da and 0x503ad5fe, REC_FILE's replies
+// 0x503cf4fb, 0x503a9180 and 0x503acb59, the last two with Dst's test before them, TAKE's fills E145
+// 0x50285909..0x50285bf9, E129 0x50274792..0x50274a6c, E132 0x502748c3..0x50274bb3; finding 186), null on the 10
 // others. S-JPEGENC's points (encode,
 // 2026-11-11): E143's as src/lab/rec.mjs gave them by hand before the rule (D), E146's and E147's as read in their code
 // (D: rec_jpeg_make_image E146 0x50527c29 / E147 0x50536e37 calling CreateParam, the create, ImageParam 0x5051f7c2 /
@@ -792,9 +795,12 @@ const REC_IMAGE_FOUND = {
     ['E144', { id: 32, entry: 0x503F89F8, queue: 0x60041866 }, { fn: 0x503F1192, from: 0x503F5E26 }, 0x5003EA6D, 28764],
     ['E148', { id: 32, entry: 0x503FD2C0, queue: 0x60041880 }, { fn: 0x503F5A63, from: 0x503FA6EE }, 0x5003EA89, 28772],
     ['E139', { id: 31, entry: 0x503F74B1, queue: 0x6004165C }, { fn: 0x503EE246, from: 0x503F3CEE }, 0x5003EA7C, 26124],
-  ].map(([code, task, reply, settings, b]) => [code, { task, shared: null, imgpro: null, reply, alive: 0, settings,
+    ['E145', { id: 31, entry: 0x503D0A8E, queue: 0x60041684 }, { fn: 0x503CA242, from: 0x503CF500 }, 0x5003DDD3, 25100, 96],
+    ['E129', { id: 31, entry: 0x503A99C4, queue: 0x60421364 }, { fn: 0x503A4C41, from: 0x503A9185, dst: 84 }, 0x5003E656, 22372, 96],
+    ['E132', { id: 31, entry: 0x503AD5E8, queue: 0x60421414 }, { fn: 0x503A7C2E, from: 0x503ACB5E, dst: 84 }, 0x5003E623, 30592, 96],
+  ].map(([code, task, reply, settings, b, x = 100]) => [code, { task, shared: null, imgpro: null, reply, alive: 0, settings,
     take: [[35217, b, 2], [38737, b + 2, 2], [38769, b + 4, 2], [38785, b + 6, 2], [40401, b + 12, 1], [12417, b + 48, 1],
-      [35841, b - 3, 1], [38753, b - 2, 1], [40426, b + 14, 2], [41034, b + 100, 2]], sv: b + 102, encode: null }])),
+      [35841, b - 3, 1], [38753, b - 2, 1], [40426, b + 14, 2], [41034, b + x, 2]], sv: b + x + 2, encode: null }])),
 };
 // TAKE's request protocol (take_requests; src/fw/facts.mjs takeRequests) where recFile reads: E143's as S-MODPOST's
 // and S-TAKERDY's E143 lists use it (src/lab/camapp.mjs MODPOST_E143's API_POST and TAKE_SEND, TAKERDY_E143's event
@@ -2276,6 +2282,14 @@ export function factsTests() {
       const set = (a, v) => (m) => { m[a - 0x50000000] = v; };
       const got = [read(() => {}), read(set(0x503F8A0C, 0x9C)), read(set(0x503F5E0E, 0x23)), read(set(0x503F2AAA, 0x67)), read(set(0x503F35C8, 0xE1))];
       ok(got[0] === 'read' && got[1] === 'none' && /tests Free \(sp \+ 290\) 0 times/.test(got[2]) && /has no bracket test/.test(got[3]) && /has no ISO bracket's step/.test(got[4]), `recImageQueue: E144's changed forms refused: ${JSON.stringify(got)}`);
+    }
+    // the inlined loops' forms: E145's opening (0x503cf35d: the packet from a2) with the packet at sp + 8 and its ISO
+    // step's sub (0x503cc586), E129's Dst test (0x503a916f: cmp 1) and the exposed Sv's keep (0x503a6e03)
+    if (['E145', 'E129'].includes(code) && placed?.rec_file) {
+      const kcb = at(KCB0_E143), read = (a, v) => { const m = img.slice(); if (a) m[a - 0x50000000] = v; try { return recImageQueue(m, kcb, placed.rec_file) === undefined ? 'none' : 'read'; } catch (e) { return e.message; } };
+      const got = code === 'E145' ? [read(), read(0x503CF35D, 0x98), read(0x503CC587, 0x05)] : [read(), read(0x503A9170, 0x01), read(0x503A6E03, 0x79)];
+      const want = code === 'E145' ? /tests Free \(sp \+ 290\) 0 times/ : /ends 0 times in the tests of Free/;
+      ok(got[0] === 'read' && want.test(got[1]) && /has no ISO bracket's step/.test(got[2]), `recImageQueue: ${code}'s changed forms refused: ${JSON.stringify(got)}`);
     }
     // TAKE's request protocol (take_requests, src/fw/facts.mjs takeRequests) where recFile reads: E143's equals the
     // values S-MODPOST's and S-TAKERDY's E143 lists use; E146's and E147's as found (docs/hle-gaps/4.1.md 4.1.13)

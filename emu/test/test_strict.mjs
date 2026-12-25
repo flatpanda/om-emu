@@ -61,9 +61,9 @@ export const STOCK_SESSIONS = [
   'wait:1500 s1 wait:1200 s2:down wait:300 s2:up wait:5000 play wait:1500 right wait:800 play wait:1000 menu wait:1500 down wait:500 right wait:500 menu wait:1500',
   'wait:1500 info wait:600 info wait:600 main_dial:+2 sub_dial:-1 wait:800 ok wait:800 right wait:500 ok wait:800 menu wait:1500 down down down right wait:800 down wait:500 right wait:500 left left menu wait:1000 menu wait:800 eye wait:1500 s1 wait:1000 s2:down wait:300 s2:up wait:5000 power:off restart wait:1500 play wait:1500 delete wait:800 play wait:1000',
 ];
-// E139: the display switch to the EVF stops the session with or without strict (H-RESEND: the EVF's DISPLAY send
-// differs from the one it expects, X 2026-11-23), so its scripts leave the EVF's tokens out too
-const NO_EVF = new Set(['E142', 'E139']);
+// (E139's scripts left them out until 2026-12-24; its display switch had stopped with H-RESEND until finding 170 of
+// docs/model-survey.md)
+const NO_EVF = new Set(['E142']);
 // The TGs start at their date and time setting (test/test_storage.mjs START_PROMPT): E132's has no Cancel, so UP and OK
 // five times set the clock; E145's and E129's MENU leaves it; S1 then clears the clock warning. Left there, a script
 // never leaves the page and draws no palette (X, E132)

@@ -5207,9 +5207,9 @@ export class PlaySession extends N.NavSession {
     return null;
   }
   // S-SCENE's capture now, with the exposure in use: recorded, its frame held for the rec view (S-RECVIEW), and the view
-  // S-CARD keeps with the picture; null without the live view. noise: the seed of the picture's noise, else the count of
-  // the frames rendered so far. camera: the exposure the picture is taken with, else S-EXPOSE's plan (a scene whose
-  // exposure is set by hand keeps its own)
+  // S-CARD keeps with the picture; null without the live view. noise: the seed of the picture's noise, else the capture's
+  // number: not the count of the frames rendered so far, which a --replay has lower. camera: the exposure the picture is
+  // taken with, else S-EXPOSE's plan (a scene whose exposure is set by hand keeps its own)
   scene_capture(noise = null, camera = null) {
     if (this.scene === null || !this.scene.liveview) return null;
     const sc = camera ? { ...this.scene, exposure: { ...this.scene.exposure, camera } } : this.scene;
@@ -5218,16 +5218,18 @@ export class PlaySession extends N.NavSession {
     sc.captures.push(cap);
     // window: the Digital Tele-converter's (record_picture takes the shot record's ratio where TAKE filled one); magnify
     // is the live view's alone
-    const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: lab_ns / 1e9, frame_no: noise ?? this.scene.frame_no + 1, capture: cap, window: this.tele_window() };
-    this.capture_frame = this.scene_render(lab_ns / 1e9, sc, view.window);
+    const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: lab_ns / 1e9, frame_no: noise ?? cap.n, capture: cap, window: this.tele_window() };
+    this.capture_frame = this.scene_render(lab_ns / 1e9, sc, view.window, null, view.frame_no);
     return view;
   }
   // window: the part of the frame drawn (lvarea.mjs), by default the live view's now; into: a buffer for the rows
-  // (SC.frameBuffer), else the frame has one of its own
-  scene_render(t_s = this.lab.lab_time() / 1e9, sc = this.scene, window = this.lv_window(), into = null) {
+  // (SC.frameBuffer), else the frame has one of its own; noise: its seed (a capture's), else a still scene's own
+  // (SC.stillSeed), and for one that moves the count of the frames rendered, which a --replay may have lower
+  // (emu/README.md, "What a replay does not repeat")
+  scene_render(t_s = this.lab.lab_time() / 1e9, sc = this.scene, window = this.lv_window(), into = null, noise = null) {
     const src = this.lv_frame();
     this.scene.frame_no += 1;
-    return SC.renderFrame(sc, src[0], src[1], t_s, this.scene.frame_no, 2, window, into);
+    return SC.renderFrame(sc, src[0], src[1], t_s, noise ?? (SC.moves(sc) ? this.scene.frame_no : SC.stillSeed(sc)), 2, window, into);
   }
   // The part of the sensor the live view shows now (lvarea.mjs: magnify's area, else the Digital Tele-converter's), null
   // for all of it, without a call of the firmware. The mutant lv-unzoomed ignores magnify and tele-unzoomed the converter,

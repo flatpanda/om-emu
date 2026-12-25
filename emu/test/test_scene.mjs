@@ -5,7 +5,8 @@
 //                      checked (a refused change names its field), the light a meter sees (sceneLight) of a
 //                      flat, a half-and-half and a window scene, a frame the same for the same lab time and frame
 //                      number and another for another time when a layer moves, the scene key (sceneKey) by value and
-//                      recomputed after touchScene
+//                      recomputed after touchScene; the noise seed: a still scene's by its key alone, a capture's by its
+//                      number, neither by the frames rendered before (which a --replay has fewer of)
 //   renderUnits (pure) renderFrame's bytes: the digests of nine frames of the renderer it had until 2026-12-23, and the
 //                      bytes of that renderer's plain form (scene_ref.mjs) over every preset at many sizes, scales,
 //                      times, lenses and exposures, one of them full size; frames rendered one after another into one
@@ -21,6 +22,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as SC from '../src/lab/scene.mjs';
 import { keepPhoto } from '../src/lab/scenephoto.mjs';
+import { PlaySession } from '../src/lab/play.mjs';
 import { renderFrame as plainFrame } from './scene_ref.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
@@ -111,6 +113,19 @@ export function sceneUnits() {
   ok(k1 !== k0 && k1 === JSON.stringify([ks.preset, ks.layers, ks.ev, ks.lens, ks.exposure]), 'touchScene: the key follows the change');
   SC.touchScene(ks);
   ok(SC.sceneKey(ks) === k1, 'touchScene with the same values: an equal key');
+  // the noise seed (play.mjs scene_render, scene_capture on a session's fields): the same after more frames
+  const seeds = (preset, before) => {
+    const s = { scene: { ...SC.applySceneChange(base, { preset }), liveview: true, captures: [], clips: [], frame_no: 0 }, lab: { lab_time: () => 5e8 }, lv_frame: () => [162, 108], lv_window: () => null, tele_window: () => null,
+      scene_render: PlaySession.prototype.scene_render };
+    for (let i = 0; i < before; i++) s.scene_render();
+    const one = PlaySession.prototype.scene_capture.call(s), rec = s.capture_frame;
+    return { live: sha(s.scene_render()), one: one.frame_no, rec: sha(rec), two: PlaySession.prototype.scene_capture.call(s).frame_no, native: PlaySession.prototype.scene_capture.call(s, 9).frame_no, count: s.scene.frame_no };
+  };
+  const st1 = seeds('static', 1), st4 = seeds('static', 4), mv1 = seeds('moving', 1), mv4 = seeds('moving', 4);
+  ok(st1.live === st4.live && st1.count === st4.count - 3, `a still scene's frame does not follow the ${st1.count} or ${st4.count} frames rendered`);
+  ok([st1, st4, mv1, mv4].every((x) => x.one === 1 && x.two === 2 && x.native === 9) && st1.rec === st4.rec && mv1.rec === mv4.rec, `a capture's noise is its number, on the held frame too: ${JSON.stringify([st4, mv4])}`);
+  ok(mv1.live !== mv4.live, 'the control: a moving scene\'s frame follows the count');
+  ok(SC.stillSeed(ks) !== SC.stillSeed(base) && SC.stillSeed(base) === SC.stillSeed(SC.applySceneChange(base, {})) && SC.stillSeed(ks) >= 1 && SC.stillSeed(ks) <= 2 ** 20, 'the still seed is the key\'s own');
   ok(!JSON.stringify(ks).includes('"v"') && Object.keys(ks).join() === Object.keys(base).join(), 'the version is not on the scene object');
   return { checks, bad };
 }

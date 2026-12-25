@@ -193,6 +193,15 @@ export function sceneKey(scene, kind = 'frame') {
   return c[kind] ??= JSON.stringify(kind === 'subject' ? [scene.preset, scene.layers, scene.lens] : [scene.preset, scene.layers, scene.ev, scene.lens, scene.exposure]);
 }
 
+// The noise seed of a scene that stands still: its frame key's own (FNV-1a), in 20 bits, so that develop's product with it
+// is exact. Not a count of the frames rendered, which follows the composites taken, and a --replay takes fewer.
+export const moves = (scene) => scene.layers.some((l) => l.speed);
+export function stillSeed(scene) {
+  let h = 0x811C9DC5;
+  for (const c of sceneKey(scene)) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
+  return (h >>> 12) + 1;
+}
+
 // The exposure in use: { shutter_s, aperture, iso, exposure (relative to mid-grey), clipped: 'under' | 'over' | null }.
 // Auto: the shutter time that puts mid-grey at mid-grey (plus compensation) at the set aperture and ISO, held to the
 // live view's range; manual: the set shutter time.

@@ -167,7 +167,7 @@ export async function cpu1Session() {
   // lens's state event) falls inside the start's step or after it by the session's cores (X: the --cpu3 stand-in
   // session's start ended on panel 10 at 3374.88 ms, the --cpu1 stand-in session's on the prompt at 3372.56), and the
   // frames after a scene given on the prompt differ from those after one given on panel 10. It comes at one lab time in
-  // every session, SCENE_AT: the scene's noise is drawn from the count of its rendered frames (play.mjs scene_render),
+  // every session, SCENE_AT: a still scene's noise too was drawn from the count of its rendered frames until 2026-12-24,
   // and E146's start ends at 3474 ms with core 1 and at 3539 ms without, so a scene given at the start's end was
   // rendered 3 times by the first frame here in one and twice in the other, the same picture but for its noise (X)
   const SCENE_AT = 4000e6;

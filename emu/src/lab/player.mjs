@@ -1260,8 +1260,8 @@ export class Player {
   // ends with an entry at the lab time the frame shown was asked for at (or the last input's, when nothing was drawn
   // since), so a replay runs on past the last input and ends on that frame. Not the save's own lab time: the frame
   // before it can be a step of a moving scene behind it (X, 2026-12-23, E143 paused: the replay then ended one step on).
-  // A moving scene's noise can still differ on a replay: its seed counts the frames rendered (play.mjs scene_render),
-  // and a replay renders fewer (X: 7 for 8).
+  // The noise of a scene that is moving there can still differ on a replay: its seed counts the frames rendered (play.mjs
+  // scene_render), and a replay renders fewer (X: 7 for 8). A still scene's, and a picture's, does not.
   session_log(inp) {
     const s = this.session;
     let entry = null;

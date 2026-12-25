@@ -9,7 +9,11 @@
 //   leverReplay    (E143) the USB cable plugged in, the page's power lever pressed three times (web/ui.mjs powerPress):
 //                  off, on, off, each a step of the same session (docs/hle-gaps/4.3.md 4.3.32), then INFO: the replay
 //                  runs INFO at its lab time with the lever where it was
-//   node emu/test/test_replaydoc.mjs [CASE ...]    (cases: control, lever)
+//   pictureReplay  (E118, camapp 1, by OM_EMU_MODEL; any body) the live view on: a picture of the still scene, playback, a
+//                  picture of a moving scene, then a still one again: the files have the same bytes and the last frame
+//                  is the same. The control: with the noise drawn from the count of the rendered frames (as it was
+//                  until 2026-12-24) the replay's differ
+//   node emu/test/test_replaydoc.mjs [CASE ...]    (cases: control, lever, pictures)
 import { fileURLToPath } from 'node:url';
 
 const J = JSON.stringify;
@@ -105,9 +109,29 @@ export async function leverReplay() {
   return { checks, bad };
 }
 
-const CASES = { control: controlReplay, lever: leverReplay };
+export async function pictureReplay() {
+  const bad = [];
+  let checks = 0;
+  const { MODEL, live, replay } = await lab(), ok = (c, m) => { checks += 1; if (!c) bad.push(`${MODEL}: ${m}`); };
+  const { PlaySession } = await import('../src/lab/play.mjs');
+  const scene = (change) => ({ type: 'scene', change });
+  const steps = [1000, scene({ liveview: true }), 700, ...SHOT, 2500, ...key('play'), 1500, ...key('info'), 700, ...key('play'), 1500,
+    scene({ preset: 'race' }), 1000, ...SHOT, 3000, scene({ preset: 'chart' }), 1500];
+  const a = live(steps), b = replay(a.doc);
+  ok(a.end.files.length === 2 && a.end.error === null && same(a.end, b.end), `two pictures and the last frame again in the replay: ${shown(b.end)}, the session ${shown(a.end)}`);
+  const { scene_render, scene_capture } = PlaySession.prototype;
+  PlaySession.prototype.scene_render = function (t, sc) { return scene_render.call(this, t, sc, this.scene.frame_no + 1); };
+  PlaySession.prototype.scene_capture = function (noise = null, camera = null) { return scene_capture.call(this, noise ?? (this.scene?.frame_no ?? 0) + 1, camera); };
+  try {
+    const c = live(steps), d = replay(c.doc);
+    ok(c.end.files.length === 2 && d.end.files.length === 2 && J(c.end.files) !== J(d.end.files) && c.end.frame !== d.end.frame, `the control, the count of the rendered frames as the seed: ${shown(d.end)}, the session ${shown(c.end)}`);
+  } finally { Object.assign(PlaySession.prototype, { scene_render, scene_capture }); }
+  return { checks, bad };
+}
+
+const CASES = { control: controlReplay, lever: leverReplay, pictures: pictureReplay };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(CASES);
+  const names = process.argv.slice(2).length ? process.argv.slice(2) : (process.env.OM_EMU_MODEL ?? 'E143') === 'E143' ? ['control', 'lever'] : ['pictures'];
   let n = 0;
   for (const name of names) {
     const r = await CASES[name]();

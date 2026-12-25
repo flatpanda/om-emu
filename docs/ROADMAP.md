@@ -410,8 +410,8 @@ setting written alone leaves the application on its base sequence. Open, each bu
 - The merges: High Res Shot's, handheld (ISEQ_PROC's development of each frame on the pipeline block, 4.3.85; the four
   ISEQ tasks run) and tripod (its first capture request, 4.3.75); Live GND's (ISEQ_MAIN, 4.2.14); Focus Stacking's,
   whose frames are taken (REC's Mode 4108, 4.4.15).
-- RAW with HDR1, HDR2 and the ART bracket, Multiple Exposure's Overlay (setting 268; 4.3.79, 4.3.80), and Live ND in a
-  multiple exposure or an ART bracket (4.3.80).
+- RAW with HDR1, HDR2 and the ART bracket, Multiple Exposure's Overlay (setting 268), and a multiple exposure of ART
+  bracket shots (4.3.79, 4.3.80).
 - Live ND, at its first request (4.3.78, 4.3.87).
 - The image library's sum: LIVE TIME read out by a half press while it is open, and LIVE COMP's series from its second
   frame (4.3.86); and the dark subtraction (S-DARKSUB gives its status alone, 4.3.76).

@@ -3900,6 +3900,21 @@ if (take("the resource tables' NAND")) {
   [...ru.bad, ...rs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += ru.bad.length + rs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the NAND through its own driver (opt-in nand_ctl native: S-NANDCTL, H-NANDBBM; test_nandctl.mjs): the controller
+// without firmware, then the resource loader's tables, its reads and the driver's writes on E143, and on E146 and E147
+// in their own processes
+if (take("the NAND controller")) {
+  const { nandctlUnits, nandctlSession } = await import('../test/test_nandctl.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_nandctl.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  const nu = nandctlUnits(), ns = await nandctlSession();
+  const others = await othersRun;
+  console.log(`the NAND controller: units ${nu.checks - nu.bad.length}/${nu.checks}; in play (E143) ${ns.checks - ns.bad.length}/${ns.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...nu.bad, ...ns.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += nu.bad.length + ns.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // PER_SIO's served IIC transfers and the TG-5's charger, without firmware (the TG-5s' sessions are bin/modelcheck.mjs's)
 if (take("PER_SIO IIC and the TG-5's charger")) {
   const { sioUnits } = await import('../test/test_sio.mjs');

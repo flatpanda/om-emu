@@ -254,7 +254,8 @@ export class Storage {
     this.install_host();
     lab.hook(f.command, (h, r) => this._command(h, r), 'S-SDCARD');
     const nand = (prev) => (h, r) => this._nand(h, r, prev);
-    if (lab.hooks.has(runtime(f.nand.access))) lab.wrap(f.nand.access, nand, `${lab.hooks.get(runtime(f.nand.access))[1]}, S-FSNAND`);
+    if (this.s.nand_ctl) { /* S-NANDCTL (nandctl.mjs) runs the access itself */ }
+    else if (lab.hooks.has(runtime(f.nand.access))) lab.wrap(f.nand.access, nand, `${lab.hooks.get(runtime(f.nand.access))[1]}, S-FSNAND`);
     else lab.hook(f.nand.access, nand(null), 'S-FSNAND');
     if (f.card_power !== null) {
       const { send, ret } = f.card_power, power = (prev) => (h, r) => {

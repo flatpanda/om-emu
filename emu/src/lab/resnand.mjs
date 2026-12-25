@@ -72,9 +72,7 @@ export class ResNand {
     this.info = info;
     this.f = fact('storage', STORAGE_E143).nand;
     if (!nand || typeof nand.read !== 'function' || !Array.isArray(nand.areas)) throw new ResNandError('S-RESNAND: env.nand gives no NAND view ({areas, read(addr, n)}, src/fw/nand.mjs)');
-    // the resource block's body from the lab's own copy (env.resBlock: a patch overlay's, or the browser's prefix)
-    const res = session.env.resBlock;
-    this.nand = res ? withBody(nand, loadAddress(res), res) : nand;
+    this.nand = ResNand.source({ nand, resBlock: session.env.resBlock });
     const { load, guard, end } = info.sound;
     if (image !== null && !(image instanceof Uint8Array)) throw new ResNandError('S-RESNAND: env.soundArea is not a Uint8Array');
     if (image && image.length > end - load) throw new ResNandError(`S-RESNAND: a sound area of ${image.length} bytes, more than the ${end - load} up to the RAM log (${h8(end)})`);
@@ -96,6 +94,9 @@ export class ResNand {
     this.sound0 = null;
     this.layout = null;     // the loader's (src/fw/facts.mjs resTables), read at bring_up
   }
+  // the host's NAND with the resource block's body from the lab's own copy (env.resBlock: a patch overlay's, or the
+  // browser's prefix)
+  static source({ nand, resBlock: res }) { return res ? withBody(nand, loadAddress(res), res) : nand; }
   bring_up() {
     const s = this.s, lab = s.lab, { access } = this.f;
     // the loader's tables and reads, from its own bytes (src/fw/facts.mjs resTables; it throws where the loader's
@@ -107,7 +108,8 @@ export class ResNand {
     if (this.layout.sound.nand !== info.sound.load) throw new ResNandError(`H-RESINIT: the loader ${h8(info.loader)} reads the sound index at ${h8(this.layout.sound.nand)}, MODELS res_nand.sound.load is ${h8(info.sound.load)}`);
     if (this.layout.last !== SOUND_LAST) throw new ResNandError(`H-RESINIT: the loader ${h8(info.loader)} clears ${h8(this.layout.last)} first, res_read's last entry is ${h8(SOUND_LAST)}`);
     const layer = (prev) => (h, r) => this._nand(h, r, prev);
-    if (lab.hooks.has(runtime(access))) lab.wrap(access, layer, 'S-FSNAND, S-RESNAND');
+    if (s.nand_ctl) { /* S-NANDCTL (nandctl.mjs) runs the access itself */ }
+    else if (lab.hooks.has(runtime(access))) lab.wrap(access, layer, 'S-FSNAND, S-RESNAND');
     else lab.hook(access, layer((h, r) => { throw new ResNandError(`S-RESNAND: NAND access 0x${(r.d1 >>> 0).toString(16)} of ${r.d0 >>> 0} bytes at ${h8(r.a1)} from ${where(r.mdr)}: no layer below serves it`); }), 'S-RESNAND');
     const { loader, size, read, slot } = this.info;
     lab.step('H-RESINIT the resource loader 0x501a8ca0 (USTART_L 0x500241d8)', () => lab.call(loader, null, null, null, 2000000));

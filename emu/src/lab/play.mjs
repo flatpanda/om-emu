@@ -19,6 +19,7 @@ import { cardPut, CardFsError } from './cardfs.mjs';
 import { NativeLens, lockLens } from './lens.mjs';
 import { lensOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE, MAX_ZOOM_STEPS } from './lenses.mjs';
 import { ResNand } from './resnand.mjs';
+import { NandCtl } from './nandctl.mjs';
 import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
@@ -2045,6 +2046,7 @@ export class PlaySession extends N.NavSession {
     this.acc = null;               // the accelerometer (acc.mjs) on a body that runs it (models.mjs acc_native)
     this.storage = null;           // the card and the file system (storage.mjs) on a body that runs them (models.mjs card_fs)
     this.resnand = null;           // H-RESINIT, S-RESNAND (resnand.mjs) on a body that gives res_nand, with the host's NAND
+    this.nand_ctl = null;          // S-NANDCTL (nandctl.mjs, opt-in): the NAND access natively down to the controller
     this.ioexp = null;             // S-IOEXP and the power manager (power.mjs) on a body that gives power_native (IO
                                    // expanders: on a body whose power-off has them)
     this.ioexp_irq = null;         // H-IOEXPIRQ: the body expander's IRQ 320 callback registered (E143, E146)
@@ -2300,6 +2302,7 @@ export class PlaySession extends N.NavSession {
     if (o.mutant !== 'no-loggerinit') this.logger_bring_up();
     // H-SERVSTART, as USTART3 before FILECLBK (3_e, 3_o); the mutant no-servstart leaves it out (camapp 3's fifth shot stops)
     if (MODEL_INFO.serv_main && o.mutant !== 'no-servstart') this.serv_bring_up();
+    if (this.nand_ctl_wanted()) this.nand_ctl_bring_up();   // S-NANDCTL (opt-in), before the first NAND access
     if (this.storage_runs()) this.storage_bring_up();
     if (MODEL_INFO.sio_devices) this.sio_bring_up();
     if (fact('power.task', null) != null) this.power_task_bring_up();     // (null or undefined: no power task)
@@ -2319,6 +2322,7 @@ export class PlaySession extends N.NavSession {
     // with the native lens in its bring-up just above), as the boot runs them after the lens init (power.mjs)
     if (this.power_manager && (o.power_later ?? envVar(this.env, 'power_later', 'OM_POWER_LATER')) === 'on') this.power_manager.later = laterInits(this, this.power_manager.tid);
     this.end('play-bring-up', 'bring-up', [], [], { idle_codes: this.idle_codes.map(h8), ...(this.uiin_init && { uiin_init: this.uiin_init }), ...(this.uiin_start && { uiin_start: this.uiin_start }), ...(this.storage && { storage: { ...this.storage.status(), log: this.storage.take_log() } }),
+      ...(this.nand_ctl && { nand_ctl: { ...this.nand_ctl.status(), log: this.nand_ctl.take_log() } }),
       ...(this.resnand && { resnand: { ...this.resnand.status(), log: this.resnand.take_log() } }), ...(resnandSkipped && { resnand: { skipped: resnandSkipped } }),
       ...(lab.fw_version === undefined && { fw_version: { skipped: 'S-FWVERSION not run: the host gives no env.romTail, the firmware version stays 0' } }),
       ...(this.lens && { lens: { ...this.lens.status(), log: this.lens.take_log() } }),
@@ -3098,11 +3102,27 @@ export class PlaySession extends N.NavSession {
   // without env.nand keeps the tables at 0, as the lab did before (the lens data lookup then reads nothing,
   // src/lab/lens.mjs), and the bring-up's record says so (resnand.skipped)
   resnand_runs() { return !!MODEL_INFO.res_nand && !!this.env.nand; }
-  resnand_bring_up() {
+  sound_image() {
     this.sound_area = this.env.soundArea ? 'host' : this.audio_on ? SOUNDRES : null;
-    const image = this.env.soundArea ?? (this.audio_on ? labSoundArea({ load: MODEL_INFO.res_nand.sound.load }).image : null);
-    this.resnand = new ResNand(this, MODEL_INFO.res_nand, this.env.nand, image);
+    return this.env.soundArea ?? (this.audio_on ? labSoundArea({ load: MODEL_INFO.res_nand.sound.load }).image : null);
+  }
+  resnand_bring_up() {
+    this.resnand = new ResNand(this, MODEL_INFO.res_nand, this.env.nand, this.sound_image());
     this.resnand.bring_up();
+  }
+  // S-NANDCTL's opt-in (nandctl.mjs): opts.nand_ctl, env.nand_ctl or OM_NAND_CTL 'native' (the default: off, the NAND
+  // access answered by S-FSNAND, S-LENSNAND and S-RESNAND)
+  nand_ctl_wanted() {
+    const v = this.opts.nand_ctl ?? envVar(this.env, 'nand_ctl', 'OM_NAND_CTL');
+    if (v === undefined || v === 'off') return false;
+    if (v !== 'native') throw new ValueError(`nand_ctl ${show(v)}: only 'native' or 'off'`);
+    if (!this.resnand_runs() || !this.storage_runs()) throw new ValueError(`nand_ctl native: ${MODEL} needs MODELS res_nand (E143, E146, E147), the host's NAND (env.nand) and the card's file system`);
+    return true;
+  }
+  nand_ctl_bring_up() {
+    const image = this.sound_image();
+    this.nand_ctl = new NandCtl(this, ResNand.source(this.env), image && { load: MODEL_INFO.res_nand.sound.load, bytes: image }, this.opts.mutant);
+    this.nand_ctl.bring_up();
   }
   // H-FILEINIT, H-FILECLBK, S-SDHOST, S-SDCARD, S-FSNAND, S-ALBM and the card's insertion (storage.mjs): the file
   // system's bring-up natively in the boot's place and the card mounted by the firmware's own path, before the

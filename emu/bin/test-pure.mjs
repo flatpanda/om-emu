@@ -199,6 +199,7 @@ import { audioHwUnits } from '../test/test_audiohw.mjs';
 import { patchUnits } from '../test/test_patch.mjs';
 import { sectionsUnits } from '../test/test_sections.mjs';
 import { resnandUnits } from '../test/test_resnand.mjs';
+import { nandctlUnits } from '../test/test_nandctl.mjs';
 import { nvramUnits } from '../test/test_nvram.mjs';
 import { cardkeepUnits } from '../test/test_cardkeep.mjs';
 import { cardfsUnits, cardCliTests } from '../test/test_cardfs.mjs';
@@ -312,6 +313,7 @@ report('audio port, sound IC and sink (src/dev/audio.mjs, S-WM8946, src/lab/audi
 report('patch overlays: file shapes, digest-anchored runs, --main, block references, old bytes, overlaps, ranges, digests, the hook rule, the audit, H-PATCHTASK, H-PATCHFLUSH, a patched replay (src/fw/patch.mjs, src/lab/patchaudit.mjs)', patchUnits());
 report('the boot\'s section loader: the rules, what the boot loads, the unloaded ranges in the machine (src/fw/sections.mjs, S-STALERAM)', await sectionsUnits());
 report('the resource tables\' NAND: blocks at their load addresses, the extract, the sound area builder, S-RESNAND (src/fw/nand.mjs)', await resnandUnits());
+report('the NAND controller on its driver\'s sequences, the chip\'s content by page, the bad-block table (src/dev/nand.mjs, src/lab/nandctl.mjs)', nandctlUnits());
 report('S-NVRAM: bin/play.mjs\'s choice, the document, the record and its replay (host/nvram.mjs, src/lab/nvramdoc.mjs)', await nvramUnits());
 report('The kept card: when it is saved, bin/play.mjs\'s choice, the file and the OPFS store (src/lab/cardkeep.mjs, host/card.mjs, web/opfs.mjs)', await cardkeepUnits());
 report('command-line parser', argsTests());

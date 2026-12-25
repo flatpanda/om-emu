@@ -10,6 +10,10 @@
 //                   bin/modelcheck.mjs, in a copy without firmware: a named body without its blocks refuses the run,
 //                   also beside one that has them; the default set names the bodies it leaves out.
 //                   test_mods.mjs --session: a skip is a failure of the process, which is all bin/test.mjs reads.
+//   suiteCallsUnits every test a module exports (NAMESession, NAMEUnits, NAMETests) is called by something else than
+//                   the module's own command line: bin/test.mjs, bin/test-pure.mjs, another test, a function of its own
+//                   module, or that command line where bin/test.mjs starts it as a process (control: a made-up module
+//                   with one that is not)
 //   node emu/test/test_gatetools.mjs
 import fs from 'node:fs';
 import os from 'node:os';
@@ -80,10 +84,39 @@ export function gateToolsUnits() {
   return { checks, bad };
 }
 
+// The exported tests of the modules nothing calls. files: {name: source} of test/; suites: the sources of bin/test.mjs
+// and bin/test-pure.mjs. A comment is no call.
+export function uncalled(files, suites) {
+  const code = (s) => s.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  const own = Object.fromEntries(Object.entries(files).map(([f, s]) => [f, code(s)])), suite = suites.map(code).join('\n');
+  const count = (s, name) => (s.match(new RegExp(`\\b${name}\\b`, 'g')) ?? []).length;
+  const out = [];
+  for (const [f, s] of Object.entries(own)) {
+    if (!f.startsWith('test_')) continue;
+    const at = s.search(/^if \(import\.meta\.url === /m), body = at < 0 ? s : s.slice(0, at);
+    for (const [, name] of s.matchAll(/^export (?:async )?function (\w+(?:Session|Units|Tests))\b/gm)) {
+      if (count(suite, name) || count(body, name) > 1 || Object.entries(own).some(([g, t]) => g !== f && count(t, name))) continue;
+      if (at >= 0 && new RegExp(`test/${f.replace('.', '\\.')}', import\\.meta`).test(suite) && count(s.slice(at), name)) continue;
+      out.push(`${f} ${name}`);
+    }
+  }
+  return out;
+}
+export function suiteCallsUnits() {
+  const read = (d, fs_) => Object.fromEntries(fs_.map((f) => [f, fs.readFileSync(path.join(EMU, d, f), 'utf8')]));
+  const files = read('test', fs.readdirSync(path.join(EMU, 'test')).filter((f) => f.endsWith('.mjs')));
+  const lost = uncalled(files, Object.values(read('bin', ['test.mjs', 'test-pure.mjs'])));
+  const bad = lost.map((x) => `${x}: called by its own command line alone (register it in bin/test.mjs)`);
+  const main = 'if (import.meta.url === `file://${process.argv[1]}`) { aSession(); bSession(); }\n';
+  const made = { 'test_x.mjs': `// bSession\nexport async function aSession() {}\nexport function bSession() {}\n${main}` };
+  const got = [uncalled(made, ["const { aSession } = await import('../test/test_x.mjs');\n// bSession"]), uncalled(made, ["spawnPool(node, [new URL('../test/test_x.mjs', import.meta.url).pathname]);"])];
+  if (JSON.stringify(got) !== JSON.stringify([['test_x.mjs bSession'], []])) bad.push(`control: a made-up module's uncalled test: ${JSON.stringify(got)}`);
+  return { checks: Object.keys(files).length + 1, bad };
+}
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   let fail = 0;
-  for (const [name, r] of [['the gates\' own verdicts', gateToolsUnits()]]) {
+  for (const [name, r] of [['the gates\' own verdicts', gateToolsUnits()], ['the tests the suite calls', suiteCallsUnits()]]) {
     console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     fail += r.bad.length;

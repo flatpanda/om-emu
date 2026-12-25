@@ -666,13 +666,14 @@ if (take("the play module's stream in parts (E143)")) {
 }
 // control camapp 3 against the golden sessions (test_c3power.mjs, docs/hle-gaps/4.3.md 4.3.6, 4.3.10): where the power-off
 // stops and why, the lever's off in the components, the display switch as the firmware's own output change, the
-// sequence parts' module-9 read, tokens-3b's inputs with the EVF's level drawn (A-EVFLEVEL-1, 4.3.29)
+// sequence parts' module-9 read, tokens-3b's inputs with the EVF's level drawn (A-EVFLEVEL-1, 4.3.29), the lever's off
+// with no USB cable, the default (4.3.19)
 if (take("camapp 3's power-off (TRA 586, the flash's stop)")) {
-  const { powerOffSession, leverSession, evfSwitchSession, standbySession, tokens3bSession } = await import('../test/test_c3power.mjs');
-  const po = await powerOffSession(), lv = await leverSession(), ev = await evfSwitchSession(), sb = await standbySession(), t3 = await tokens3bSession();
-  console.log(`camapp 3's power-off (TRA 586, the flash's stop): ${po.checks - po.bad.length}/${po.checks}; the lever's off in the components: ${lv.checks - lv.bad.length}/${lv.checks}; camapp 3's display switch (the firmware's own): ${ev.checks - ev.bad.length}/${ev.checks}; the standby entry's module-9 read: ${sb.checks - sb.bad.length}/${sb.checks}; tokens-3b under camapp 3: ${t3.checks - t3.bad.length}/${t3.checks}`);
-  [...po.bad, ...lv.bad, ...ev.bad, ...sb.bad, ...t3.bad].forEach((x) => console.log('  ', x));
-  bad += po.bad.length + lv.bad.length + ev.bad.length + sb.bad.length + t3.bad.length;
+  const { powerOffSession, leverSession, evfSwitchSession, standbySession, tokens3bSession, noCableSession } = await import('../test/test_c3power.mjs');
+  const po = await powerOffSession(), lv = await leverSession(), ev = await evfSwitchSession(), sb = await standbySession(), t3 = await tokens3bSession(), nc = await noCableSession();
+  console.log(`camapp 3's power-off (TRA 586, the flash's stop): ${po.checks - po.bad.length}/${po.checks}; the lever's off in the components: ${lv.checks - lv.bad.length}/${lv.checks}; camapp 3's display switch (the firmware's own): ${ev.checks - ev.bad.length}/${ev.checks}; the standby entry's module-9 read: ${sb.checks - sb.bad.length}/${sb.checks}; tokens-3b under camapp 3: ${t3.checks - t3.bad.length}/${t3.checks}; the lever's off with no USB cable: ${nc.checks - nc.bad.length}/${nc.checks}`);
+  [...po.bad, ...lv.bad, ...ev.bad, ...sb.bad, ...t3.bad, ...nc.bad].forEach((x) => console.log('  ', x));
+  bad += po.bad.length + lv.bad.length + ev.bad.length + sb.bad.length + t3.bad.length + nc.bad.length;
 }
 // the GUI's wait for an awaited event (B7) against the event storm guard (test_b7defer.mjs, docs/hle-gaps/4.3.md 4.3.21)
 if (take("the GUI's wait for an awaited event against the storm guard")) {
@@ -4429,13 +4430,13 @@ if (take("host message latency (HTTP, Worker)")) {
     bad += r.bad.length;
   }
 }
-// what checks.mjs, golden.mjs and modelcheck.mjs count as a pass (test_gatetools.mjs)
+// what checks.mjs, golden.mjs and modelcheck.mjs count as a pass, and that every exported test is called (test_gatetools.mjs)
 if (take("the gates' own verdicts")) {
-  const { gateToolsUnits } = await import('../test/test_gatetools.mjs');
-  const gt = gateToolsUnits();
-  console.log(`the gates' own verdicts: ${gt.checks - gt.bad.length}/${gt.checks}`);
-  gt.bad.forEach((x) => console.log('  ', x));
-  bad += gt.bad.length;
+  const { gateToolsUnits, suiteCallsUnits } = await import('../test/test_gatetools.mjs');
+  const gt = gateToolsUnits(), sc = suiteCallsUnits();
+  console.log(`the gates' own verdicts: ${gt.checks - gt.bad.length}/${gt.checks}; the tests the suite calls: ${sc.checks - sc.bad.length}/${sc.checks}`);
+  [...gt.bad, ...sc.bad].forEach((x) => console.log('  ', x));
+  bad += gt.bad.length + sc.bad.length;
 }
 // checks portable time (F40), memSnapshot ROM skip (F25), web selftest Card panel, slot 2 media status, S-PANELDONE gate, debug inspect ops
 if (take("checks portable time (F40), slot 2 status, inspect ops")) {

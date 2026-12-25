@@ -177,8 +177,12 @@ export function lockRefusal(drive = DRIVE) {
   return null;
 }
 // a card's lock switch as its holder kept it (env.card's, env.card2's locked, set at a session's end below; undefined:
-// the card's own state)
-export function holderLock(host, card) { if (card && host?.locked !== undefined) card.locked = host.locked; return card; }
+// the card's own state); a locked card on a body with no pin for its slot is refused
+export function holderLock(host, card, drive = DRIVE) {
+  if (card && host?.locked !== undefined) card.locked = host.locked;
+  if (card?.locked && lockRefusal(drive) !== null) throw new StorageError(`S-SDCARD: a locked card in slot ${drive + 1}: ${lockRefusal(drive)}`);
+  return card;
+}
 
 const OLYQEWR = [...RTOS].find(([, n]) => n === 'OlyQeWr')[0];
 const ALLOW = 0x100, NALLOW = 32, PRESET = 0x400, NPRESET = 128;   // the lab stub's tables (src/dev/stub.mjs)
@@ -238,7 +242,6 @@ export class Storage {
     this.card_start = { sectors: this.card.sectors, blank: this.card.data.size === 0 };    // before the insertion's format (the session log)
     if (this.host?.out) this.card.remove(); else this.card.insert();
     holderLock(this.host, this.card);
-    if (this.card.locked && lockRefusal() !== null) throw new StorageError(`S-SDCARD: a locked card: ${lockRefusal()}`);
     // the second slot (f.slots: a body with its facts), empty unless the host gives its card (env.card2: {open() ->
     // SdCard or null, save(card)}) or the Player's card input puts one in (put_card); its own state, as the first
     // slot's below (inserted: held(), its mount request sent and no removal since)

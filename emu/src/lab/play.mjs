@@ -2164,7 +2164,7 @@ export class PlaySession extends N.NavSession {
     // pushed (S-KEYBITS: the level the camera's switch has without a card, docs/hle-gaps/4.8.md 4.8.12)
     this.card2 = null;
     if (STORAGE?.slots && this.storage_runs()) {
-      this.card2 = holderLock(env.card2, env.card2?.open() ?? null);
+      this.card2 = holderLock(env.card2, env.card2?.open() ?? null, SECOND);
       if (!this.card2?.present) this.card_switch(STORAGE.slots.detect.switches[SECOND], false);
     }
     // the first slot empty at the start (the card holder's out: storage.mjs): its card switch at the no-card level too,

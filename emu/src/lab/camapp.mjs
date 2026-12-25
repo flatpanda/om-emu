@@ -1850,8 +1850,8 @@ export class CamApp {
     // S-CARD: the slots' HLS mount states, 8 for both: the media manager's start leaves an empty second slot's at 8
     // too, its mount process ended (X under control camapp 3, docs/hle-gaps/4.8.md 4.8.12)
     for (const a of CARD_STATE) lab.sim.write(a, pack('<I', CARD_MOUNTED));       // S-CARD
-    // S-CARD: the media status (NOT_PRESENT where the first slot is empty at the start, PROTECT where its card is locked,
-    // storage.mjs; media.mjs)
+    // S-CARD: the media status (NOT_PRESENT where the first slot is empty at the start, PROTECT where its card is
+    // locked, storage.mjs; media.mjs)
     lab.sim.write(CARD_STATUS, pack('<I', !s.storage ? CARD_STATUS_OK : s.storage.card.present ? mountedStatus(s.storage.drive_status) : MEDIA_NOT_PRESENT));
     // S-CARD: the second slot's media status on dual-slot bodies where no media manager runs (camapp 1 / 2);
     // under control camapp 3 the firmware's own media manager writes it (docs/hle-gaps/4.8.md 4.8.3)
@@ -3521,7 +3521,8 @@ export class CamApp {
   // where its own test 0x50c73fd5 passes for both (3: Media 0, Media2 1), else the one slot that passes, else none;
   // the lab takes a mounted card's slot as passing (I: the test reads the slot's remaining count, which a card that
   // is not full has) but for a locked card's, whose drive status has the bit the controller tests (0x50c73f4a and
-  // 0x50c73f52: `btst 18` on each slot's media status, D). Returns {drives: [the drives, Media's first; none where no slot has a mounted card], mode}. Dual
+  // 0x50c73f52: `btst 18` on each slot's media status, D). Returns {drives: [the drives, Media's first; none where no
+  // slot has a mounted card], mode}. Dual
   // Independent (2, 3) names the cards as Dual Same does; whether REC_IMAGE then encodes once for both cards or once
   // for each follows the second slot's own image settings in the shot record, which TAKE's shot record fill writes
   // natively (H-TAKEFILLS, 0x503bbb6f) and rec.mjs record reads (docs/hle-gaps/4.8.md 4.8.20; the settings different,

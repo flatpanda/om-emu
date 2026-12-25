@@ -993,6 +993,9 @@ export class RecFile {
     const lab = this.lab;
     return (lab.nk.state(t) & 0xF) === WAI && !lab.nk.timed_waiters().includes(t);
   }
+  // the error logs since e0 without the card's own queries' (MODEL_INFO.card_fs.errlog): the movie time query is a poll of
+  // another task, which a call of the lab's here may let run (E147's ISO bracket, X)
+  logged(e0) { return this.lab.kernel.errors.slice(e0).filter(([c]) => !(MODEL_INFO.card_fs?.errlog ?? []).some(([own]) => own === c >>> 0)); }
   // H-SHOTALLOC: the picture's shot, allocated as the application's CapBuf_TakeBuff allocates it (api_rec's take-buffer
   // allocation natively: TAKE's own allocation by the settings' kind); its record by TAKE's own lookup. Returns {id,
   // record, flags, entry} (the entry's 32 bytes as the allocation left them), or null where no rule reads it
@@ -1005,12 +1008,12 @@ export class RecFile {
     const app = this.s.camapp?.takepic_shot?.() ?? null;
     if (app === null) this.ran.add('H-SHOTALLOC');
     const id = app ?? lab.call(T.alloc, null, null, null, 2000000).d0 & 0xFFFF;
-    const logs = () => lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(' ') || 'none';
+    const logs = () => this.logged(e0).map(([c]) => h8(c)).join(' ') || 'none';
     if (id < 1 || id >= T.record.ids) throw new RecError(`H-SHOTALLOC: ${app !== null ? 'the take-picture request names' : `api_rec's take-buffer allocation ${h8(T.alloc)} gave`} the id ${id}, no shot of TAKE's table (its error logs: ${logs()})`);
     const entry = sim.read(T.record.table + T.record.entry * id, T.record.entry), flags = entry[0] | entry[1] << 8;
     if (app !== null && !(flags & SHOT_RECORD_FLAG)) throw new RecError(`S-TAKEPIC: the application's shot ${id} has the flags 0x${flags.toString(16)}, no record (flag ${SHOT_RECORD_FLAG})`);
     const record = lab.call(T.record.fn, { d0: id }, null, null, 2000000).a0 >>> 0;
-    if (!record || lab.kernel.errors.length !== e0) throw new RecError(`H-SHOTALLOC: TAKE's lookup ${h8(T.record.fn)} gives the shot ${id} the record ${h8(record)} (error logs: ${logs()})`);
+    if (!record || this.logged(e0).length) throw new RecError(`H-SHOTALLOC: TAKE's lookup ${h8(T.record.fn)} gives the shot ${id} the record ${h8(record)} (error logs: ${logs()})`);
     return { id, record, flags, entry, ...(app !== null && { app: true }) };
   }
   // whether TAKE filled the shot id's record as a frame of an HDR merge (HDR1, HDR2; docs/hle-gaps/4.3.md 4.3.73): its
@@ -1070,7 +1073,7 @@ export class RecFile {
     lab.call(F.level, { a0: record }, null, null, 2000000);
     if (none) sim.write(F.saturation, new Uint8Array(4));
     const c = sim.read(record + F.clip, 2), white = c[0] | c[1] << 8;
-    if (lab.kernel.errors.length !== e0 || white <= black || white > 4095) no(`its clip level by ${h8(F.level)} is ${white} (error logs: ${lab.kernel.errors.slice(e0).map(([x]) => h8(x)).join(' ') || 'none'})`);
+    if (this.logged(e0).length || white <= black || white > 4095) no(`its clip level by ${h8(F.level)} is ${white} (error logs: ${this.logged(e0).map(([x]) => h8(x)).join(' ') || 'none'})`);
     sim.write(record + F.corrected, Uint8Array.of(1));
     const raw = rawFrame(lab, shot, G, sceneRaw(frame, G, { black, white, wb }));
     if (raw.outside) no(`its Bayer buffer ${h8(raw.address)} lies outside the CPU's view of the DRAM`);
@@ -1099,7 +1102,7 @@ export class RecFile {
         h.finish(q, { d0: 0 });
       }, 'S-RECREQ');
       const built = lab.call(Q.build, { d0: 0, a0: pk }, null, null, 2000000).d0 | 0;
-      if (built !== 1 || run.given !== 1 || u32(pk + P.HandleTarget) !== raws[0].id || lab.kernel.errors.length !== e0) throw new RecError(`S-RECREQ: REC_MAIN's ${h8(Q.build)} for ${who}: the result ${built}, ${run.given} receives, HandleTarget ${u32(pk + P.HandleTarget)}, want the first frame's shot ${raws[0].id}`);
+      if (built !== 1 || run.given !== 1 || u32(pk + P.HandleTarget) !== raws[0].id || this.logged(e0).length) throw new RecError(`S-RECREQ: REC_MAIN's ${h8(Q.build)} for ${who}: the result ${built}, ${run.given} receives, HandleTarget ${u32(pk + P.HandleTarget)}, want the first frame's shot ${raws[0].id}`);
       sim.write(pk + I.alive, pack('<I', alive));
       for (const a of [F.thumb, F.stats]) hook(a, (h, r) => { run.stats += 1; this.ran.add('S-SUMSTAT'); h.finish(r, { d0: 0 }); }, 'S-SUMSTAT');
       hook(I.reply.fn, (h, r) => {
@@ -1117,7 +1120,7 @@ export class RecFile {
         lab.elapse(SLICE_MS, who);
       }
     } finally { for (const a of hooked) lab.hooks.delete(runtime(a)); }
-    const runs = pipe.raw_runs - n0, sums = pipe.log.filter((x) => x.raw).slice(-runs).filter((x) => x.kind === 11), logs = lab.kernel.errors.slice(e0).map(([c]) => h8(c));
+    const runs = pipe.raw_runs - n0, sums = pipe.log.filter((x) => x.raw).slice(-runs).filter((x) => x.kind === 11), logs = this.logged(e0).map(([c]) => h8(c));
     if (run.reply !== 0 || !run.task || logs.length) throw new RecError(`${who}: REC_IMAGE replied 0x${run.reply.toString(16)} (error logs: ${logs.join(' ') || 'none'})`);
     // the target's buffer, which the last sum wrote (one frame alone is a copy of it, not levelled)
     const at = rawFrame(lab, { id }, G, null).address, one = raws.length === 1;
@@ -1222,7 +1225,7 @@ export class RecFile {
     const W = this.wb, lab = this.lab, sim = lab.sim, e0 = lab.kernel.errors.length;
     lab.call(W.exec, { a0: shot.record, d0: shot.id, d1: STILL }, null, null, 50000000);
     const b = sim.read(shot.record + W.gains, 2 * RECWB_BLOCK), gains = Array.from({ length: RECWB_BLOCK }, (_, i) => b[2 * i] | b[2 * i + 1] << 8);
-    const logs = lab.kernel.errors.slice(e0).map(([c]) => h8(c));
+    const logs = this.logged(e0).map(([c]) => h8(c));
     if (logs.length || gains.slice(0, 4).some((v) => v === 0)) throw new RecError(`H-RECWB: rec_precon_wb_exec ${h8(W.exec)} left the record's +${W.gains}.. ${gains.slice(0, 4).join(' ')} (error logs: ${logs.join(' ') || 'none'})`);
     this.wb_runs += 1;
     this.ran.add('H-RECWB');
@@ -1250,7 +1253,7 @@ export class RecFile {
     const lab = this.lab, sim = lab.sim, F = this.fills, T = this.exposure, e0 = lab.kernel.errors.length;
     const run = (what, fn, regs, calls = false) => {
       const r = calls ? lab.calls(fn, regs, undefined, undefined, 2000000) : lab.call(fn, regs, null, null, 2000000);
-      if (lab.kernel.errors.length !== e0) throw new RecError(`H-TAKEFILLS: ${what} ${h8(fn)} logged ${lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(' ')}`);
+      if (this.logged(e0).length) throw new RecError(`H-TAKEFILLS: ${what} ${h8(fn)} logged ${this.logged(e0).map(([c]) => h8(c)).join(' ')}`);
       return r;
     };
     const u8 = (a) => sim.read(a, 1)[0];
@@ -1615,7 +1618,7 @@ export class RecFile {
     try { r = lab.call(F.build, { d0: 0, a0: pk }, null, null, 2000000); } finally { lab.hooks.delete(runtime(F.receive)); }
     const u32 = (k) => sim.u32(pk + P[k]) >>> 0, u16 = (k) => { const b = sim.read(pk + P[k], 2); return b[0] | b[1] << 8; };
     const got = [r.d0 | 0, given, u32('HandleTarget'), u32('pExifParam'), u32('Command'), u16('Media'), u16('Media2'), sim.read(pk + P.RecordMediaMode, 1)[0]];
-    const want = [1, 1, shot.id, shot.record, STILL_COMMAND, media, media2, mode], logs = lab.kernel.errors.slice(e0).map(([c]) => h8(c));
+    const want = [1, 1, shot.id, shot.record, STILL_COMMAND, media, media2, mode], logs = this.logged(e0).map(([c]) => h8(c));
     if (got.some((v, i) => v !== want[i]) || logs.length) throw new RecError(`S-RECREQ: REC_MAIN's ${h8(F.build)} built a packet of [result, receives, HandleTarget, pExifParam, Command, Media, Media2, RecordMediaMode] ${got.map(h8).join(' ')}, want ${want.map(h8).join(' ')} (error logs: ${logs.join(' ') || 'none'})`);
     this.request_packets += 1;
   }

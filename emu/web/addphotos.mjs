@@ -73,7 +73,7 @@ const okDate = (d) => (d && DATE.test(d) && d >= '1980' && d < '2108' ? d : null
 // a header that does not hold together
 export function exifDate(b) {
   if (b[0] !== 0xff || b[1] !== 0xd8) return null;
-  for (let at = 2; at + 4 <= b.length && b[at] === 0xff && b[at + 1] !== 0xda; at += 2 + (b[at + 2] << 8 | b[at + 3])) {
+  for (let at = 2; at + 4 <= b.length && b[at] === 0xff && b[at + 1] !== 0xda; at += b[at + 1] === 0xff ? 1 : 2 + (b[at + 2] << 8 | b[at + 3])) {    // (a fill byte before a marker: T.81 B.1.1.2)
     if (b[at + 1] !== 0xe1 || String.fromCharCode(...b.subarray(at + 4, at + 8)) !== 'Exif') continue;
     try {
       const v = new DataView(b.buffer, b.byteOffset + at + 10, Math.max(0, Math.min((b[at + 2] << 8 | b[at + 3]) - 8, b.length - at - 10)));

@@ -141,6 +141,8 @@ export async function addphotoUnits() {
   const dated = cameraPhoto(plain, { date: '2025:06:07 08:09:10' }).bytes, be = [0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x32, 0, 2, 0, 0, 0, 20, 0, 0, 0, 26, 0, 0, 0, 0, ...Buffer.from('2024:02:03 04:05:06\0')];
   const big = Uint8Array.from([0xff, 0xd8, 0xff, 0xe1, 0, be.length + 8, ...Buffer.from('Exif\0\0'), ...be, ...plain.subarray(2)]);
   ok(exifDate(dated) === '2025:06:07 08:09:10' && exifDate(big) === '2024:02:03 04:05:06' && exifDate(plain) === null && exifDate(new Uint8Array(9)) === null, `the Exif dates: ${exifDate(dated)}, ${exifDate(big)}`);
+  const filled = (jpeg) => Uint8Array.from([0xff, 0xd8, 0xff, 0xff, 0xff, ...jpeg.subarray(2)]);      // three fill bytes before the first marker
+  ok(exifDate(filled(dated)) === '2025:06:07 08:09:10' && exifDate(filled(big)) === '2024:02:03 04:05:06', `the dates behind fill bytes: ${exifDate(filled(dated))}, ${exifDate(filled(big))}`);
   let thrown = 0;
   for (let n = 0; n < 400; n++) try { exifDate(dated.slice(0, n)); exifDate(big.slice(0, n)); } catch { thrown += 1; }
   ok(thrown === 0 && fileDate(new Date(2026, 0, 2, 3, 4, 5).getTime()) === '2026:01:02 03:04:05' && fileDate(0) === null, 'a header cut anywhere does not throw; a file\'s time');

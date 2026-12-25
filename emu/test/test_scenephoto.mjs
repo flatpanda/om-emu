@@ -169,6 +169,7 @@ export async function scenePhotoUnits() {
       fs.writeFileSync(turned, bytes);
       const p = readScenePhoto(turned), px = (x, y) => p.rgb.subarray(3 * (y * p.w + x), 3 * (y * p.w + x) + 3), m = 20;
       const seen = [px(m, m), px(p.w - m, m), px(p.w - m, p.h - m), px(m, p.h - m)];
+      ok(orientation(Uint8Array.from([0xff, 0xd8, 0xff, 0xff, ...bytes.subarray(2)])) === turn, `orientation ${turn} behind fill bytes`);
       ok(orientation(bytes) === turn && (p.w === W) === (turn < 5) && seen.every((v, k) => worst([...v], PATCHES[AT[TURNS[turn][k]]]) < 4), `Exif orientation ${turn}: ${p.w} x ${p.h}, corners ${J(seen.map((v) => [...v]))}`);
     }
     fs.writeFileSync(path.join(dir, 'x.jpg'), 'no picture');

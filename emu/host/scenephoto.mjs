@@ -8,6 +8,7 @@ import { photoOfJpeg } from '../src/lab/scenephoto.mjs';
 // The Orientation of a JPEG's Exif (tag 0x0112 of IFD0, a SHORT), 1 where it has none
 export function orientation(b) {
   for (let i = 2; i + 4 <= b.length && b[i] === 0xff && b[i + 1] !== 0xda;) {
+    if (b[i + 1] === 0xff) { i += 1; continue; }                        // T.81 B.1.1.2: a fill byte before the marker
     const len = b[i + 2] << 8 | b[i + 3], t = i + 10;
     if (len < 2) return 1;
     if (b[i + 1] === 0xe1 && String.fromCharCode(...b.subarray(i + 4, i + 10)) === 'Exif\0\0') {

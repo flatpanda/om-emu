@@ -65,7 +65,7 @@ const GUI = { year: 0, month: 2, day: 3, width: 8, height: 10, exp: 40, focal: 5
 const BUILTIN_FOCAL_MM = { E145: 4.5, E129: 4.5, E132: 4.5 };
 // a start that waits at a prompt S1 does not leave: the keys that answer it (bin/modelcheck.mjs START_PROMPT: E132's
 // date and time setting has no Cancel, UP and OK five times set the clock; E145's and E129's S1 leaves theirs)
-const START_KEYS = { E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
+export const START_KEYS = { E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
 // the bodies whose OK in playback opens nothing, held strictly: a body that opens the wizard fails here until it is
 // taken out. E147, E144, E139, E134 and E148 were (X, 2026-11-10) until the idle image released every type-2 UI_IN key
 // (play.mjs TYPE2_KEYS, 2026-11-22): each held one pressed from the start (E147's 0x120b), and with it held again OK
@@ -80,7 +80,7 @@ function histogramResponse(lab, A) {
 // the box INFO's detail view asks the histogram of (X: the request's words at +4 and +6 of its parameters)
 const histBox = (MODEL) => (['E143', 'E146', 'E147'].includes(MODEL) ? [474, 338] : [344, 258]);
 // The four series of a decoded JPEG as the box shows it, in this file's own arithmetic: the largest size of its aspect
-// in the box (an even width), each pixel the nearest of the picture; Y and full-range BT.601's R, G and B in 32 bins,
+// in the box (an even width), each pixel the nearest of the picture, whose Cb and Cr are its pair's even pixel's; Y and full-range BT.601's R, G and B in 32 bins,
 // scaled to a sum of 128 with the driver's rounding (the factor 2 * floor(2^23 / area)) and cut at 32
 function countedSeries(jpeg, [bw, bh]) {
   const { width: W, height: H, components: [Y, Cb, Cr] } = jpeg;
@@ -88,7 +88,7 @@ function countedSeries(jpeg, [bw, bh]) {
   const of = (c, x, y) => c.samples[Math.floor(y * c.height / H) * c.width + Math.floor(x * c.width / W)], cut = (v) => Math.max(0, Math.min(255, v));
   for (let j = 0; j < h; j++) {
     for (let i = 0; i < w; i++) {
-      const x = Math.floor((2 * i + 1) * W / (2 * w)), y = Math.floor((2 * j + 1) * H / (2 * h)), l = of(Y, x, y), b = of(Cb, x, y) - 128, r = of(Cr, x, y) - 128;
+      const x = Math.floor((2 * i + 1) * W / (2 * w)), y = Math.floor((2 * j + 1) * H / (2 * h)), l = of(Y, x, y), b = of(Cb, x & ~1, y) - 128, r = of(Cr, x & ~1, y) - 128;
       [l, l + 1.402 * r, l - 0.344136 * b - 0.714136 * r, l + 1.772 * b].forEach((v, k) => { n[k][cut(Math.round(v)) >> 3] += 1; });
     }
   }
@@ -484,23 +484,25 @@ export async function playHistUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); }, J = JSON.stringify;
-  const { fit, jpeg_picture, picture_series, histogram_request, PlayHist } = await import('../src/lab/playhist.mjs');
+  const { fit, frame_picture, picture_series, histogram_request, PlayHist } = await import('../src/lab/playhist.mjs');
+  const { jpegFrame, PlayPictures } = await import('../src/lab/playpic.mjs'), own = await import('../src/lab/jpeg.mjs');
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
   const { encodeJpeg, picture } = await import('./test_imgpipe.mjs');
   ok(J([fit(1600, 1200, [474, 338]), fit(1620, 1080, [474, 338]), fit(1080, 1620, [344, 258]), fit(9000, 10, [344, 258])]) === '[[450,338],[474,316],[172,258],[344,1]]',
     `the sizes in the box: 450 x 338 and 474 x 316 are E143's own (X): ${J([fit(1600, 1200, [474, 338]), fit(1620, 1080, [474, 338]), fit(1080, 1620, [344, 258])])}`);
-  // both samplings and a grey file, against this file's count
+  // three samplings, against this file's count
   const ask = { box: [344, 258], bins: 32, luminance: false };
   for (const s of [[2, 1], [2, 2], [1, 1]]) {
-    const file = encodeJpeg(480, 320, picture(480, 320), s, 4), got = picture_series(jpeg_picture(file), ask);
+    const file = encodeJpeg(480, 320, picture(480, 320), s, 4), got = picture_series(frame_picture(jpegFrame(own.decodeJpeg(file))), ask);
     ok(J(got) === J(countedSeries(decodeJpeg(file), ask.box)) && new Set(got.map(J)).size === 4, `sampling ${s}: ${J(got)}`);
   }
   // turned as the file's Orientation asks; a value the play module shows no picture for
   const { cameraPhoto } = await import('../web/photo.mjs'), photo = cameraPhoto((await import('./test_playphoto.mjs')).encodeJpeg(480, 320, picture(480, 320), [2, 1], 4)).bytes;
-  const byCode = [1, 3, 6, 8].map((code) => [code, jpeg_picture(withOrientation(photo, code)), J(picture_series(jpeg_picture(withOrientation(photo, code)), ask))]);
-  ok(byCode.every(([code, p, got]) => got === J(countedSeries(turnedJpeg(decodeJpeg(photo), code), ask.box)) && J([p.w, p.h]) === (code < 6 ? '[480,320]' : '[320,480]')) && new Set(byCode.map((x) => x[2])).size > 1,
-    `Orientation 1, 3, 6 and 8: ${J(byCode.map(([code, p, got]) => [code, p.w, p.h, got.slice(0, 40)]))}`);
-  ok([0, 2, 5, 9].every((code) => { try { jpeg_picture(withOrientation(photo, code)); return false; } catch (e) { return e instanceof RangeError; } }), 'Orientation 0, 2, 5 and 9: no picture');
+  const shownBy = (code) => Object.assign(new PlayPictures({}), { read: () => withOrientation(photo, code) }).shown({ path: 'P' }, false, 1);
+  const byCode = [1, 3, 6, 8].map((code) => { const { frame } = shownBy(code); return [code, frame, picture_series(frame_picture(frame), ask)]; });
+  ok(byCode.every(([code, p, got]) => J(got) === J(countedSeries(turnedJpeg(decodeJpeg(photo), code), ask.box)) && J(p.slice(0, 2)) === (code < 6 ? '[480,320]' : '[320,480]')) && new Set(byCode.map((x) => J(x[2][0]))).size > 1,
+    `Orientation 1, 3, 6 and 8: ${J(byCode.map(([code, p, got]) => [code, p[0], p[1], got[0].slice(0, 12)]))}`);
+  ok([0, 2, 5, 9].every((code) => { const p = shownBy(code); return !p.frame && /Orientation/.test(p.why); }), 'Orientation 0, 2, 5 and 9: no picture');
   // a picture of 20 million pixels keeps its scale (the factor of its own area would be 0)
   const flat = (w, h, word) => ({ w, h, at: () => word });
   ok(picture_series(flat(5184, 3888, 0x8080FF), ask).every((b) => b[31] === 32), 'a full-size white picture: the last bin at the clip');

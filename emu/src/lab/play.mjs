@@ -54,6 +54,7 @@ import * as LV from './lvarea.mjs';
 import { resized } from './rawscene.mjs';
 import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_NONE, OUTPUT_OF } from './camapp.mjs';
 import { CameraSleep, sleepRefusal } from './sleep.mjs';
+import { fit } from './playhist.mjs';
 import { MecCount, STATE_WRITE } from './mec.mjs';
 import { AudioOut } from './audio.mjs';
 import { AudioHw } from './audiohw.mjs';
@@ -381,6 +382,8 @@ export const rotateOn = (v) => { const r = v ?? 'auto'; return r === 'on' || (r 
 // X), then CARD_MS more for the application's redraw
 const CARD_MS = 300;
 const INDEX_GREY = 0x0B;   // S-PLAYVIEW's index view: the luma between the pictures (scene_playindex)
+const PLAY_GREY = 0x0B;    // S-PLAYVIEW: the luma of the display where no picture is (X: E143's native module, and the
+                           // display without the live-view plane)
 const JS_EV = [369, 370, 371, 372, 373, 374, 375, 376, 377];
 export const OLYQEWR = A(0x5002C151);
 const TSND_DTQ = A(0x50016578);
@@ -2015,7 +2018,8 @@ export class PlaySession extends N.NavSession {
     this.lv_watched = false;       // the aspect ratio's and the EVF style's writes observed (scene_attach)
     this.through_resends = 0;      // the H-REQ requests sent again after a restart (through_resend)
     this.capture_frame = null; this.recview_hold = false;   // S-RECVIEW: the last capture's frame, held during the rec view
-    this.playview_hold = false;    // S-PLAYVIEW: a card image's frame shown
+    this.playview_hold = false;    // S-PLAYVIEW: a card image's frame shown; attached: once without S-SCENE's live view
+    this.playview_attached = false;
     this.camapp = null;            // S-CAMAPP (camapp.mjs), from the bring-up on
     this.cpu2_native = cpu2Native;
     this.cpu2 = null;              // --cpu2 native (cpu2.mjs): CPU 2 on the machine's second core, from the bring-up on
@@ -4534,6 +4538,7 @@ export class PlaySession extends N.NavSession {
     if (problems.length && !['no-connect', 'tft-loutput-1'].includes(this.opts.mutant)) throw new PlayError(`SWITCH:${want}: ` + problems.join('; '));
     this.switches += 1;
     if (this.scene !== null && this.scene.liveview) this.scene_attach();
+    this.playview_again();
     const ctrl3 = {};
     for (const d of Object.keys(D.DEVICE)) ctrl3[d] = lab.vsc.bank(D.DEVICE[d].channel, true).get('CTRL3') ?? null;
     const rec = { cause, connect: info, layout_before: layout0, layout_after: layout, module9_reads: reads.map(h8), eye, engine, problems,
@@ -4650,6 +4655,7 @@ export class PlaySession extends N.NavSession {
     if (!off) lab.device = want;
     this.switches += 1;
     if (this.scene !== null && this.scene.liveview && !off) this.scene_attach();
+    this.playview_again();
     const ctrl3 = {};
     for (const dev of Object.keys(D.DEVICE)) ctrl3[dev] = lab.vsc.bank(D.DEVICE[dev].channel, true).get('CTRL3') ?? null;
     return this.end(`${cause} -> SWITCH:${want}`, 'display', [], [], { device: want, switch: { ...base, changed: true, problems, ctrl3 }, state_from: h4(state0) });
@@ -4928,6 +4934,7 @@ export class PlaySession extends N.NavSession {
     else if (c !== null && Object.hasOwn(c, 'focal_mm')) this.zoom_drive = null;   // (moved by hand: the motor stops)
     if (next.liveview && !on0) this.scene_attach();
     else if (!next.liveview && on0) this.scene_blank();
+    if (next.liveview !== on0) this.playview_again();
     lab.harvest();
     return this.end('S-SCENE', 'scene', [], [], { scene: SC.sceneReport(next), liveview: next.liveview });
   }
@@ -5104,7 +5111,7 @@ export class PlaySession extends N.NavSession {
   // are then the scene's of that lab time, whether or not a composite was taken since (a --replay takes fewer).
   scene_frame(in_event = false) {
     const sc = this.scene, lv = this.lv;
-    if (sc === null || !sc.liveview || lv === null) return;
+    if (lv === null || !(lv.play || sc?.liveview)) return;
     // S-K3IMG: a GUI redraw takes IMG1 off on kind 3 (DMA7 bit 0x20); the lab's attach again, outside a device event
     if (D.K3 && !in_event && lv.device === this.device && this.opts.mutant !== 'k3-no-img1' && !this.lab.k3_attached(this.device, lv.start)) {
       this.k3_attach(lv.geometry);
@@ -5188,28 +5195,64 @@ export class PlaySession extends N.NavSession {
       return out;
     });
   }
-  // S-PLAYVIEW (at S-PLAYSEQ's startSingleFrame finish and endPlayService): while the GUI shows a card image, the
-  // live-view plane holds the frame rendered again from the scene the image kept (view: S-CARD's, false for an image
-  // taken without the live view: black; null: the play service ended), the file's own frame (picture_frame; size: the
-  // file's) fitted to the whole display, whatever area the live view has there (Image Aspect, the EVF's style): H-REQ's
-  // request for the part of the plane's frame that has the file's aspect ratio (playview_geometry). The service's end
-  // makes the live view's own due again. The camera decodes the file onto its image plane (I: same plane; the fit as the
-  // play module's own view, X on E143: 1600 x 1200 to 800 x 600 at x 50 of 900).
+  // S-PLAYVIEW (at the finish of S-PLAYSEQ's startSingleFrame, moveCurrent and updateImage, and at endPlayService): while
+  // the GUI shows a card image, the live-view plane holds it: view { frame } (camapp.mjs play_show: the picture's file,
+  // decoded), false for one with nothing to show (the grey), null: the play service ended. place { box, screen }: the
+  // request's box on the display. The whole display: the frame fitted to it, whatever area the live view has there
+  // (Image Aspect, the EVF's style), by H-REQ's request for the part of the plane's frame that has the picture's aspect
+  // ratio (playview_geometry). A smaller box (INFO's detail view): boxed. The service's end makes the live view's own
+  // due again. The camera decodes the file onto its image plane (I: same plane; the fit as the play module's own view,
+  // X on E143: 1600 x 1200 to 800 x 600 at x 50 of 900, and to 450 x 338 in INFO's box).
+  // With S-SCENE's live view off the plane is attached for the picture (lv.play) and left at the display's grey at the
+  // service's end; not with --a15 off, under which no composite with the plane can be shown
   // part: the enlarged view's window in the file's pixels (playzoom.mjs zoomWindow), which fills the display instead
   // (nav: with the whole file small in the navigator's place, as the camera's module draws it in the same plane, X)
-  scene_playview(view, size = undefined, part = null) {
-    const sc = this.scene, lv = this.lv;
+  scene_playview(view, place = null, part = null) {
     if (view === null) {
       if (!this.playview_hold) return;
-      this.playview_hold = false; this.lv_area_due = true;
-      if (lv) lv.key = null;
+      this.playview_hold = false;
+      if (this.lv?.play) { this.scene_blank(PLAY_GREY); return; }
+      this.lv_area_due = true;
+      if (this.lv) this.lv.key = null;
       return;
     }
-    if (sc === null || !sc.liveview || lv === null) return;
-    const picture = view ? this.picture_frame(view, size) : this.black_frame(), g = this.playview_geometry(part?.view ?? picture), same = deepEqual(g, lv.geometry);
-    this.lv_load(!view ? picture : part ? this.part_frame(picture, g, part) : this.fit_frame(picture, g), null, same ? null : g);
+    const attach = this.lv === null || (this.lv.play && this.lv.device !== this.device);
+    if (attach) {
+      if (!view || this.a15_mode === 'off') return;
+      this.lab.through_permit(this.device, 1);
+      this.playview_attached = true;
+      this.lv = { device: this.device, address: null, start: null, geometry: this.lv_geometry(), area: null, key: null, step: null, play: true };
+    }
+    const lv = this.lv, whole = part !== null || place === null || deepEqual(place.box.slice(2), place.screen);
+    const picture = view ? view.frame : this.black_frame(undefined, PLAY_GREY), g = this.playview_geometry(part?.view ?? (whole ? picture : this.canvas_size(place.screen))), same = !attach && deepEqual(g, lv.geometry);
+    const address = this.lv_load(!view ? picture : part ? this.part_frame(picture, g, part) : whole ? this.fit_frame(picture, g) : this.box_frame(picture, g, place), null, same ? null : g);
+    if (attach) lv.address = address;
     if (!same) this.lv_request(g);
     this.playview_hold = true;
+  }
+  // the picture held, again: the plane was attached for another display or for the live view meanwhile
+  playview_again() { if (this.playview_hold) this.camapp?.play_show(); }
+  // a display's size in square pixels, by its OSD planes' steps (the TGs' panels, display.mjs panel_fit)
+  canvas_size([w, h]) { const [sx, sy] = this.osd_steps() ?? [1, 1]; return [w * sx, h * sy]; }
+  // a frame in a box of the display (scene_playview), in the live-view bank's frame: as large as fits in the box, its
+  // size in the display's pixels as playhist.mjs fit gives it (X, E143: 450 x 338 and 252 x 338 of 474 x 338), its
+  // samples the nearest, and around it the grey E143's native module has there (Y 0x0b, X)
+  box_frame([w, h, rows], { crop: [cx, cy], src: [sw, sh], size, at }, { box: [mx, my, bw, bh], screen }) {
+    const [sx, sy] = this.osd_steps() ?? [1, 1], [fw, fh] = fit(w * sy, h * sx, [bw, bh]);
+    const [W, H, grey] = this.black_frame(undefined, PLAY_GREY), out = grey.map((r) => r.slice());
+    // (kind 3: S-K3IMG has the plane's whole frame on the whole view, whatever the geometry says)
+    const [vw, vh] = D.K3 ? screen : size, [vx, vy] = D.K3 ? [0, 0] : at;
+    const px = (x) => cx + 2 * Math.round((x - vx) * sw / vw / 2), py = (y) => cy + Math.round((y - vy) * sh / vh);
+    const x0 = px(mx - (fw >> 1)), x1 = px(mx - (fw >> 1) + fw), y0 = py(my - (fh >> 1)), y1 = py(my - (fh >> 1) + fh);
+    const from = Array.from({ length: x1 - x0 }, (_, i) => Math.floor((i + 0.5) * w / (x1 - x0)));
+    for (let y = Math.max(0, y0); y < Math.min(H, y1); y++) {
+      const r = rows[Math.floor((y - y0 + 0.5) * h / (y1 - y0))];
+      for (let i = Math.max(0, -x0); i < from.length && x0 + i < W; i++) {
+        out[y][2 * (x0 + i)] = r[2 * from[i]];
+        out[y][2 * (x0 + i) + 1] = r[2 * (from[i] & ~1) + 1 + 2 * (i & 1)];
+      }
+    }
+    return [W, H, out];
   }
   // S-PLAYVIEW's index view (S-PLAYSEQ's requests 26, 29 and 31): the page's pictures, each as scene_playview's frame,
   // fitted into its cell of the GUI's request (cells: [{x, y, w, h, picture: {size, view}}], in the display's pixels, X:
@@ -5252,13 +5295,13 @@ export class PlaySession extends N.NavSession {
     return { frame, crop, src, size, at, ...(pixel !== 1 && { pixel }) };
   }
   // a frame of any size (YC422 rows) in the live-view bank's, as large as fits in the part a request shows of it (the
-  // geometry's crop), its samples the nearest, black around; stretch: over all of that part, whatever its shape
+  // geometry's crop), its samples the nearest, the display's grey around; stretch: over all of that part, whatever its shape
   fit_frame([w, h, rows], { crop: [cx, cy], src: [sw, sh] }, stretch = false) {
-    const [W, H, black] = this.black_frame(), k = Math.min(sw / w, sh / h), kx = stretch ? sw / w : k, ky = stretch ? sh / h : k;
+    const [W, H, grey] = this.black_frame(undefined, PLAY_GREY), k = Math.min(sw / w, sh / h), kx = stretch ? sw / w : k, ky = stretch ? sh / h : k;
     if (w === W && h === H && sw === W && sh === H) return [w, h, rows];
     const fw = 2 * Math.round(w * kx / 2), fh = Math.round(h * ky), x0 = cx + ((sw - fw) >> 2 << 1), y0 = cy + ((sh - fh) >> 1);
     const at = Array.from({ length: fw }, (_, x) => Math.min(w - 1, Math.floor((x + 0.5) / kx)));
-    return [W, H, black.map((b, y) => {
+    return [W, H, grey.map((b, y) => {
       if (y < y0 || y >= y0 + fh) return b;
       const from = rows[Math.min(h - 1, Math.floor((y - y0 + 0.5) / ky))], out = b.slice();
       for (let x = 0; x < fw; x++) {
@@ -5410,8 +5453,8 @@ export class PlaySession extends N.NavSession {
     const [, , rows] = view.merge ? SC.mergeFrame(view.merge, full, h, view.frame_no) : SC.renderFrame(view.scene, full, h, view.t, view.frame_no, 2, view.window);
     return [w, h, full === w ? rows : rows.map((r) => r.subarray(2 * x, 2 * (x + w)))];
   }
-  black_frame([w, h] = this.lv_frame()) {
-    const row = new Uint8Array(2 * w);
+  black_frame([w, h] = this.lv_frame(), luma = 0) {
+    const row = new Uint8Array(2 * w).fill(luma);
     for (let x = 0; x < row.length; x += 2) row[x + 1] = 128;
     return [w, h, Array.from({ length: h }, () => row)];
   }
@@ -5461,8 +5504,8 @@ export class PlaySession extends N.NavSession {
     const [x, y] = this.lv_origin;
     return this.lab.live_view_k3(this.lv.device, this.lv.address, [x + crop[0], y + crop[1]], src, size, at);
   }
-  scene_blank() {
-    this.lv_load(this.black_frame());
+  scene_blank(luma = 0) {
+    this.lv_load(this.black_frame(undefined, luma));
     this.lv = null;
   }
   // the mode dial at the position the build names MOVIE

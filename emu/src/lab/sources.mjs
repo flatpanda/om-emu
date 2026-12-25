@@ -8,8 +8,9 @@
 //   capture of a panel. Once a scene input has turned S-SCENE's live view on in the session (the player's scene_used,
 //   which stays: S-SCENE among the stand-ins in use), what its image plane holds is S-SCENE's: the drawn scene, a
 //   picture of the user's own where one was put before the lens (scenephoto.mjs) (the live view; the frame S-RECVIEW
-//   and S-PLAYVIEW hold for the rec view and playback), or black (the live view turned off again, the through image stopped under S-THROUGH, a played picture taken without the live view: src/lab/play.mjs
-//   scene_blank, scene_frame, scene_playview). Before that it holds no live-view image.
+//   holds for the rec view), or black (the live view turned off again, the through image stopped under S-THROUGH:
+//   src/lab/play.mjs scene_blank, scene_frame). Before that it holds no live-view image. In playback it holds the file
+//   of the picture shown, decoded (S-PLAYVIEW, or the native play module).
 // - a picture taken in the session has the lab's pixels (src/lab/jpeg.mjs: S-SCENE's frame at the capture, each 8 x 8
 //   block its mean; black without the live view), under the firmware's own file header where its recorder runs
 //   (S-JPEGENC) and as the lab's whole file elsewhere (S-RECFILE, no EXIF). The header's Exif is said by the route that
@@ -25,8 +26,8 @@
 //   Before the session's first picture there is nothing to say.
 // Worker-safe: no import.
 const FRAME = (dev) => `the lab's ${dev} frame: the VSC model's composite of the planes the firmware programmed, not a capture of a panel`;
-const SCENE_ON = 'S-SCENE\'s live view has been on in this session: what the image plane holds (the live view, and the frame held for the rec view and playback) is S-SCENE\'s, its drawn scene (the user\'s own picture where one was put before the lens) or black (its live view off or stopped, a picture taken without it), not a sensor image and not the camera\'s development';
-const SCENE_OFF = 'S-SCENE\'s live view has not been on in this session: it holds no live-view image';
+const SCENE_ON = 'S-SCENE\'s live view has been on in this session: what the image plane holds (the live view, and the frame held for the rec view) is S-SCENE\'s, its drawn scene (the user\'s own picture where one was put before the lens) or black (its live view off or stopped), not a sensor image and not the camera\'s development; in playback it holds the picture shown, decoded from its file on the card';
+const SCENE_OFF = 'S-SCENE\'s live view has not been on in this session: it holds no live-view image, in playback the picture shown, decoded from its file on the card';
 const PIXELS = 'S-SCENE\'s frame at the capture with each 8 x 8 block its mean (black without the live view), not the camera\'s development';
 const ELSEWHERE = 'A file put on the card from elsewhere is what it was.';
 const header = (exif) => `A picture taken in this session is the firmware's own file header (${exif}) followed by the lab's JPEG (S-JPEGENC): ${PIXELS}. ${ELSEWHERE}`;

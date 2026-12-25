@@ -8,19 +8,17 @@
 //                 bins) or with R, G and B (0: 32)
 //   the bins      CapPlh's divisions (D, E143): 32 bins with N 256 and at most 32 a bin, 64 with 1024 and 64, 128 with
 //                 3072 and 128; the driver scales a picture's bins to a sum of N / 2 (4.2.7)
-//   the picture   the file on the card, decoded, at the size it has in the box (X, E143 camapp 3: 1600 x 1200 counted
-//                 over 450 x 338), each pixel the file's nearest (I: the camera's decode and the display's resizer
-//                 filter, so a few of its bins differ by some counts); turned as its Exif Orientation asks (X, E143
-//                 camapp 3: 960 x 640 counted over 474 x 316 at 1 and 3, over 224 x 338 at 6 and 8; at 0, 2, 4, 5, 7
-//                 and 9 the module shows No Picture and counts none, so the answer is empty)
+//   the picture   the one S-PLAYVIEW shows (playpic.mjs: the file on the card, decoded and turned), at the size it has
+//                 in the box (X, E143 camapp 3: 1600 x 1200 counted over 450 x 338; turned: 960 x 640 counted over
+//                 474 x 316 at Orientation 1 and 3, over 224 x 338 at 6 and 8; at 0, 2, 4, 5, 7 and 9 the module shows
+//                 No Picture and counts none, so the answer is empty), each pixel the file's nearest (I: the camera's
+//                 decode and the display's resizer filter, so a few of its bins differ by some counts)
 import { histTally, histBins, histFactor } from '../dev/vsccompose.mjs';
-import { decodeJpeg } from './jpeg.mjs';
-import { cardFile, CardFsError } from './cardfs.mjs';
+import { PlayPictures } from './playpic.mjs';
 import { FirmwareError } from './errors.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 const RSB_SYNC_REQUEST = 188, PARAMS = 16, BOX = 4, COUNT = 16, LUMINANCE = 20;
-const SOS = 0xFFDA, APP1 = 0xFFE1, EXIF = [0x4578, 0x6966], LITTLE = 0x4949, ORIENTATION = 0x112;
 export const PLAY_BINS = new Map([
   [32, { n: 256, clip: 32 }], [64, { n: 1024, clip: 64 }], [128, { n: 3072, clip: 128 }]]);
 
@@ -45,38 +43,7 @@ export function fit(w, h, [bw, bh]) {
   return [Math.max(2, Math.min(bw, Math.floor(bh * w / h)) & ~1), Math.max(1, Math.min(bh, Math.floor(bw * h / w)))];
 }
 
-// A picture is { w, h, at(x, y): its pixel's YC word Cr << 16 | Cb << 8 | Y }. A JPEG's (each chroma the sample over
-// the pixel, not interpolated) and a frame's [w, h, rows of YC 4:2:2]
-export function jpeg_picture(bytes) {
-  const d = decodeJpeg(bytes), { width: w, height: h, components: [Y, Cb, Cr] } = d;
-  const of = (c, x, y) => c.samples[Math.floor(y * c.height / h) * c.width + Math.floor(x * c.width / w)];
-  const colour = (x, y) => of(Y, x, y) | of(Cb, x, y) << 8 | of(Cr, x, y) << 16;
-  return turned({ w, h, at: Cb && Cr ? colour : (x, y) => of(Y, x, y) | 0x808000 }, orientation(bytes));
-}
-// a picture as an Orientation shows it (CP-3451: 3 its first row at the bottom, 6 at the right, 8 at the left)
-export function turned({ w, h, at }, code) {
-  switch (code) {
-    case 1: return { w, h, at };
-    case 3: return { w, h, at: (x, y) => at(w - 1 - x, h - 1 - y) };
-    case 6: return { w: h, h: w, at: (x, y) => at(y, h - 1 - x) };
-    case 8: return { w: h, h: w, at: (x, y) => at(w - 1 - y, x) };
-    default: throw new RangeError(`Orientation ${code}: the play module shows no such picture`);
-  }
-}
-// the Orientation in a JPEG's Exif APP1 (its IFD0's tag 0x112, a SHORT), 1 without one; a RangeError past its end
-export function orientation(bytes) {
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  for (let at = 2; v.getUint16(at) !== SOS; at += 2 + v.getUint16(at + 2)) {
-    if (v.getUint16(at) !== APP1 || EXIF.some((x, k) => v.getUint16(at + 4 + 2 * k) !== x)) continue;
-    const tiff = at + 10, le = v.getUint16(tiff) === LITTLE, ifd = tiff + v.getUint32(tiff + 4, le);
-    for (let k = 0; k < v.getUint16(ifd, le); k++) {
-      const e = ifd + 2 + 12 * k;
-      if (v.getUint16(e, le) === ORIENTATION) return v.getUint16(e + 8, le);
-    }
-    return 1;
-  }
-  return 1;
-}
+// A picture is { w, h, at(x, y): its pixel's YC word Cr << 16 | Cb << 8 | Y }. A frame's, [w, h, rows of YC 4:2:2]
 export const frame_picture = ([w, h, rows]) =>
   ({ w, h, at: (x, y) => { const r = rows[y], p = 4 * (x >> 1); return r[2 * x] | r[p + 1] << 8 | r[p + 3] << 16; } });
 
@@ -93,32 +60,13 @@ export function picture_series(pic, { box, bins, luminance }) {
 }
 
 export class PlayHist {
-  constructor(session) { this.s = session; this.kept = null; this.last = null; this.answers = 0; this.refused = 0; }
-  // the picture img (camapp.mjs shown()): its file's where the lab reads it from the card, else, for a capture of the
-  // session, the one the lab made for it (view: its S-SCENE capture, false for none). Null for another picture without
-  // a file read, and for a file that is no JPEG the lab decodes
-  picture(img, view) {
-    const card = this.s.storage?.card, path = img.path ?? img.file?.path;
-    let bytes = null;
-    try {
-      if (card && path) bytes = cardFile(card, path.replace(/^[A-Z]:/i, ''));
-    } catch (e) { if (!(e instanceof CardFsError)) throw e; }
-    if (bytes === null) {
-      if (img.release !== undefined) return frame_picture(this.s.picture_frame(view, img.size));
-      this.refused += 1;
-      return null;
-    }
-    const k = this.kept;
-    if (k && k.bytes.length === bytes.length && k.bytes.every((v, i) => v === bytes[i])) return k.picture;
-    let picture = null;
-    try { picture = jpeg_picture(bytes); } catch (e) { if (!(e instanceof RangeError)) throw e; this.refused += 1; }
-    this.kept = { bytes, picture };
-    return picture;
-  }
-  // the answer to a request (histogram_request) for the picture img, null for none: its series, or null
-  series(img, view, ask) {
-    const picture = img && this.s.opts.mutant !== 'hist-unfilled' ? this.picture(img, view) : null;
-    this.last = picture && picture_series(picture, ask);
+  constructor(session, pictures = new PlayPictures(session)) { this.s = session; this.pictures = pictures; this.last = null; this.answers = 0; this.refused = 0; }
+  // the answer to a request (histogram_request) for the picture img (camapp.mjs shown()), null for none: the series of
+  // what S-PLAYVIEW shows for it (view, pose: PlayPictures.shown), or null where that is no picture
+  series(img, view, ask, pose = null) {
+    const p = img && this.s.opts.mutant !== 'hist-unfilled' ? this.pictures.shown(img, view, pose) : null;
+    if (p && !p.frame) this.refused += 1;
+    this.last = p?.frame ? picture_series(frame_picture(p.frame), ask) : null;
     if (this.last) this.answers += 1;
     return this.last;
   }

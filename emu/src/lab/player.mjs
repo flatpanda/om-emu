@@ -706,7 +706,8 @@ export class Player {
     if (mtime && this.session?.cpu2) used.push('A-CORETIME', 'A-COREWAKE');   // ... with the other cores
     if (this.session?.lab?.sim?.m?.devices?.timer2) used.push('A-TMR2');                    // the E118 family's second timer unit
     // the image sensor stand-in's live view: through the TH API (H-REQ), or on the kind-3 VSC the lab's IMG1 attach
-    if (this.scene_used) used.push('S-SCENE', ...(this.session?.lab?.img_path?.includes('S-K3IMG') ? ['S-K3IMG'] : ['H-REQ']));
+    if (this.scene_used) used.push('S-SCENE');
+    if (this.scene_used || this.session?.playview_attached) used.push(...(this.session?.lab?.img_path?.includes('S-K3IMG') ? ['S-K3IMG'] : ['H-REQ']));   // (attached: S-PLAYVIEW's picture without S-SCENE's live view)
     if (this.session?.lv_zoomed) used.push('A-LVZOOM');                                     // a part of the sensor shown enlarged (4.2.12)
     if (this.session?.camapp?.metered) used.push('S-METER');                                // a scene metered by its frame
     if (this.session?.zoom_driven) used.push('S-ZOOMDRV');                                  // the zoom lever of a power zoom held

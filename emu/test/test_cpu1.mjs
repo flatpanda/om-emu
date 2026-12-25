@@ -156,6 +156,10 @@ export async function cpu1Session() {
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
+  // S-AFOSD's AF frame, 60 x 60 about the target, left out of the frame at S1: the session with the stand-in TAKE keeps it
+  // to S1's end; with the native TAKE the firmware's AF module uploads its own, 14 x 16, and takes it off about 0.5 s
+  // after S1 (X; docs/hle-gaps/4.4.md 4.4.19)
+  const AF_BOX = [422, 272, 481, 331];
   // the live scene on the shooting screen, 600 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms. Under control
   // camapp 3 (E143's default since 2026-12-03) the GUI's histogram takes the live scene's bins 117 to 150 ms after it
   // (X, 2026-12-03: its first OSD_DRAW_CPU2 reply then), so a frame at 100 ms, which the idle slices' end puts anywhere
@@ -176,7 +180,7 @@ export async function cpu1Session() {
     let seq = 1;
     const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) { s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); s.frame(); } };
-    const frame = () => { const [, , w] = s.frame(); return sha(w); };
+    const frame = (box = null) => { const [width, , w] = s.frame(), p = Uint32Array.from(w); if (box) for (let y = box[1]; y <= box[3]; y++) p.fill(0, y * width + box[0], y * width + box[2] + 1); return sha(p); };
     const past = lab.lab_time() + 1000e6;
     while (lab.panels.at(-1)?.[1] !== 10 && lab.lab_time() < past) { s.idle_slice(Math.min(past, lab.lab_time() + 50e6)); s.frame(); }
     if (lab.panels.at(-1)?.[1] !== 10) throw new Error('the start\'s date prompt did not give way to the shooting screen within 1 s');
@@ -187,7 +191,7 @@ export async function cpu1Session() {
     const f0 = frame();
     input({ type: 'key', id: 's1', action: 'down' });
     idle(600);
-    const f1 = frame();
+    const f1 = frame(AF_BOX);
     input({ type: 'key', id: 's1', action: 'up' });
     idle(600);
     return [f0, f1, frame()];

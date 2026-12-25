@@ -114,6 +114,10 @@ export async function cpu3Session() {
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true };
   // the frame's words (a plain array of RGB words) hashed
   const sha = (words) => createHash('sha256').update(Uint32Array.from(words)).digest('hex').slice(0, 16);
+  // S-AFOSD's AF frame, 60 x 60 about the target, left out of the frame at S1: the session with the stand-in TAKE keeps it
+  // to S1's end; with the native TAKE the firmware's AF module uploads its own, 14 x 16, and takes it off about 0.5 s
+  // after S1 (X; docs/hle-gaps/4.4.md 4.4.19)
+  const AF_BOX = [422, 272, 481, 331];
   // the live scene on the shooting screen, 300 ms, S1 down and 600 ms (the AF frame), S1 up and 600 ms: 300 ms is past
   // the histogram's first bins of the live scene under control camapp 3 (test_cpu1.mjs shoot)
   const shoot = (pl) => {
@@ -121,7 +125,7 @@ export async function cpu3Session() {
     let seq = 1;
     const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) { s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); s.frame(); } };
-    const frame = () => { const [, , w] = s.frame(); return sha(w); };
+    const frame = (box = null) => { const [width, , w] = s.frame(), p = Uint32Array.from(w); if (box) for (let y = box[1]; y <= box[3]; y++) p.fill(0, y * width + box[0], y * width + box[2] + 1); return sha(p); };
     const logs = [];
     input({ type: 'scene', change: { liveview: true } });
     idle(300);
@@ -129,7 +133,7 @@ export async function cpu3Session() {
     logs.push(...s.camapp.log.filter(([k]) => k === 'dispframe' || k === 'cpu3'));
     input({ type: 'key', id: 's1', action: 'down' });
     idle(600);
-    const f1 = frame();
+    const f1 = frame(AF_BOX);
     input({ type: 'key', id: 's1', action: 'up' });
     idle(600);
     const f2 = frame();

@@ -28,8 +28,12 @@
 //               evf true: the same plug with the eye at the finder: the firmware moves its output to the TFT, the lab's
 //               shown display follows (play.mjs follow_output) and the TFT's picture is the select screen; the eye
 //               input there changes no output. Control: the mutant output-unfollowed stays on the EVF
-//   node emu/test/test_usbselect.mjs [control|host|dps|exit|units|screen|evf]
-//   (E146 and E147: OM_EMU_MODEL=E146 node emu/test/test_usbselect.mjs screen)
+//   usbPlayOffSession()  (firmware, E143, E146 or E147) --usb host with --play-native off on a card without a picture:
+//               the plug's play request has its response block made by a call inside S-TRAACK's hook, and the
+//               transaction then runs natively from the hook with its own registers (camapp.mjs tra). Control: the
+//               registers left as that call ends stop the plug at the call's end
+//   node emu/test/test_usbselect.mjs [control|host|dps|exit|units|screen|evf|playoff]
+//   (E146 and E147: OM_EMU_MODEL=E146 node emu/test/test_usbselect.mjs screen playoff)
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // CA_MAIN's event name lookup (d0 the code), OLY_USB_CONNECTED; the shooting state's handler for it; the case of
 // command 38 in CA's parameter trace 0x5105d291; SubAppStatePc's startPc (D; docs/hle-gaps/4.10.md 4.10.2, 4.10.4)
@@ -75,6 +79,38 @@ export async function usbModeUnits() {
     ok(e?.includes(`${n} places`), `${what}: refused: ${e}`);
   }
   if (MODEL === 'E143') ok(usbHostRefusal() === null && /camapp 3/.test(usbHostRefusal(false) ?? ''), `--usb host: taken on E143 with control camapp 3, refused without: ${usbHostRefusal()}, ${usbHostRefusal(false)}`);
+  return { checks, bad };
+}
+
+export async function usbPlayOffSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  for (const control of [false, true]) {
+    const tag = `${MODEL} --usb host --play-native off${control ? ', the control' : ''}`;
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, camapp: 3, play_native: 'off', usb: 'host' }, env);
+    pl.open_session();
+    const { lab, camapp } = pl.session, { sim } = lab, made = camapp.response_block, answer = camapp.play_answer, set = sim.set_registers;
+    let calls = 0, error = null;
+    camapp.response_block = function () { const n = lab.call; lab.call = function (...a) { calls++; return n.apply(this, a); }; try { return made.call(this); } finally { delete lab.call; } };
+    // the control: the first registers set after an answer that called the firmware are not
+    if (control) camapp.play_answer = function (p) {
+      const n = calls;
+      answer.call(this, p);
+      if (calls > n) sim.set_registers = () => { delete sim.set_registers; };
+    };
+    ok(camapp.play_native === null && !camapp.play_list.length, `${tag}: no play module, no picture: ${camapp.play_list.length}`);
+    try { const r = pl.run_input({ type: 'usb', action: 'plug' }); error = r.error ?? null; } catch (e) { error = e.message; }
+    if (control) ok(calls > 0 && /stopped at 0xa2100307/.test(String(error)), `${tag}: stopped at the call's end: ${calls}, ${String(error).slice(0, 200)}`);
+    else ok(calls > 0 && error === null && lab.state_names.get(lab.state()) === 'SS_USB/USB_MENU', `${tag}: the plug brings up USB_MENU, the response block made: ${calls}, ${h8(lab.state())} ${String(error).slice(0, 200)}`);
+    ok(sim.set_registers === set, `${tag}: the registers' setter as it was`);
+    try { pl.close_session(); } catch { /* the control's session stopped */ }
+  }
   return { checks, bad };
 }
 
@@ -255,26 +291,27 @@ export async function usbDpsSession(leverOff) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const which = process.argv[2];
+  const asked = process.argv.slice(2), one = (name) => !asked.length || asked.includes(name);
   let checks = 0, bad = [];
-  if (!which || which === 'units') { const r = await usbModeUnits(); checks += r.checks; bad = bad.concat(r.bad); }
+  if (one('units')) { const r = await usbModeUnits(); checks += r.checks; bad = bad.concat(r.bad); }
   for (const host of [false, true]) {
-    if (which && which !== 'screen') continue;
+    if (!one('screen')) continue;
     const r = await usbScreenSession(host);
     checks += r.checks; bad = bad.concat(r.bad);
   }
   for (const mutant of [undefined, 'output-unfollowed']) {
-    if (which && which !== 'screen' && which !== 'evf') continue;
+    if (!one('screen') && !one('evf')) continue;
     const r = await usbScreenSession(true, true, mutant);
     checks += r.checks; bad = bad.concat(r.bad);
   }
+  if (one('playoff')) { const r = await usbPlayOffSession(); checks += r.checks; bad = bad.concat(r.bad); }
   for (const host of [false, true]) {
-    if (which && which !== (host ? 'host' : 'control')) continue;
+    if (!one(host ? 'host' : 'control')) continue;
     const r = await usbSelectSession(host);
     checks += r.checks; bad = bad.concat(r.bad);
   }
   for (const leverOff of [true, false]) {
-    if (which && which !== (leverOff ? 'dps' : 'exit')) continue;
+    if (!one(leverOff ? 'dps' : 'exit')) continue;
     const r = await usbDpsSession(leverOff);
     checks += r.checks; bad = bad.concat(r.bad);
   }

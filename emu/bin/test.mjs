@@ -2074,15 +2074,16 @@ if (take("USB select control (E143)")) {
 }
 // the play option --usb host: the composed select screen on E143, E146 and E147, a row's OK, the unplug's power-off;
 // control: --usb cable keeps the shooting screen (docs/hle-gaps/4.10.md 4.10.6); the plug with the eye at the finder,
-// whose select screen the firmware puts on the TFT (control: the mutant output-unfollowed)
+// whose select screen the firmware puts on the TFT (control: the mutant output-unfollowed); the plug with the play module
+// off and no picture on the card
 if (take("USB select, --usb host (E143, E146, E147)")) {
-  const { usbModeUnits, usbScreenSession } = await import('../test/test_usbselect.mjs');
+  const { usbModeUnits, usbScreenSession, usbPlayOffSession } = await import('../test/test_usbselect.mjs');
   const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
-    const r = await spawnPool(process.execPath, [new URL('../test/test_usbselect.mjs', import.meta.url).pathname, 'screen'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    const r = await spawnPool(process.execPath, [new URL('../test/test_usbselect.mjs', import.meta.url).pathname, 'screen', 'playoff'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r];
   }));
   for (const r of [await usbModeUnits(), await usbScreenSession(false), await usbScreenSession(true),
-    await usbScreenSession(true, true), await usbScreenSession(true, true, 'output-unfollowed')]) {
+    await usbScreenSession(true, true), await usbScreenSession(true, true, 'output-unfollowed'), await usbPlayOffSession()]) {
     console.log(`USB select, --usb host (E143): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;

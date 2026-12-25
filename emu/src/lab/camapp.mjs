@@ -3066,7 +3066,12 @@ export class CamApp {
         }
       }
       if (b && SOUND_LEVEL && !this.native_tra && !this.components && (b[0] | (b[1] << 8)) === SOUND_LEVEL.request) this.sound_due += 1;   // S-SNDLEVEL
-      if (this.play_exec !== null) this.play_answer(this.play_exec);                // S-PLAYSEQ
+      if (this.play_exec !== null) {                                                // S-PLAYSEQ
+        this.play_answer(this.play_exec);
+        // the answer may call the firmware (response_block), which leaves the machine at that call's end; tra_through
+        // lets it run on from the hook, so it gets the transaction's registers back (the other ways out set them)
+        if (this.native_tra) lab.sim.set_registers(r);
+      }
       this.play_exec = null;
       if (b && !this.native_tra) this.livehist.answer(b[0] | (b[1] << 8), req);      // the live view's histogram
       if (this.native_tra && req && !TRAACK_KEPT.has(b[0] | (b[1] << 8))) { this.tra_through(b[0] | (b[1] << 8), r); return; }   // camapp 3

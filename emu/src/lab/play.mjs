@@ -5232,6 +5232,14 @@ export class PlaySession extends N.NavSession {
   }
   // the picture held, again: the plane was attached for another display or for the live view meanwhile
   playview_again() { if (this.playview_hold) this.camapp?.play_show(); }
+  // ... and where the firmware took it off or opened the other display meanwhile (img[0] no longer the request's frame):
+  // attached and drawn again, at a step's end (through_resend). Kind 3's attach is scene_frame's
+  playview_kept() {
+    const lv = this.lv;
+    if (lv === null || D.K3 || (lv.device === this.device && this.lv_held())) return;
+    if (lv.play) this.lv = null; else this.scene_attach();
+    this.playview_again();
+  }
   // a display's size in square pixels, by its OSD planes' steps (the TGs' panels, display.mjs panel_fit)
   canvas_size([w, h]) { const [sx, sy] = this.osd_steps() ?? [1, 1]; return [w * sx, h * sy]; }
   // a frame in a box of the display (scene_playview), in the live-view bank's frame: as large as fits in the box, its
@@ -5416,6 +5424,7 @@ export class PlaySession extends N.NavSession {
   // nothing (test/test_subject.mjs's control)
   through_resend() {
     const lab = this.lab, lv = this.lv, sc = this.scene, by_permit = lab.bgdraw_native && !D.K3;
+    if (this.playview_hold) this.playview_kept();
     if (!this.through_restart && !this.lv_area_due && !by_permit) return false;
     if (['through-no-resend', 'k3-no-img1'].includes(this.opts.mutant) || lv === null || sc === null || !sc.liveview) {
       this.through_restart = this.lv_area_due = false;

@@ -3495,12 +3495,13 @@ export class CamApp {
     if (this.play_cur === null) return;
     const s = this.s, im = this.shown(), z = this.play_zoom, turns = s.lab.get(ROTATE_SETTING) !== ROTATE_OFF;
     this.play_pose = !turns ? null : s.acc?.rotate ? s.acc.rotation().exif : 1;
-    const p = this.pictures.shown(im, this.views.get(im.release) ?? false, this.play_pose);
+    const view = this.views.get(im.release) ?? false, p = this.pictures.shown(im, view, this.play_pose);
+    const frame = !p.why || view ? p.frame : undefined;   // (a picture without a file and without a scene: nothing)
     im.size ??= p.size;                            // (a picture of another session: getStillInfo's size, its JPEG's)
-    this.play_unshown = p.why ? { path: p.path, why: p.why } : null;
-    if (p.why) this.log.push(['playview', `${p.path ?? 'the picture'}: ${p.why}: ${p.frame ? 'the lab\'s own frame of the capture shown' : 'nothing shown'}`]);
+    this.play_unshown = frame ? null : { path: p.path, why: p.why };
+    if (p.why) this.log.push(['playview', `${p.path ?? 'the picture'}: ${p.why}: ${frame ? 'the lab\'s own frame of the capture' : 'nothing'} shown`]);
     const part = z.mag > 1 ? zoomWindow(this.zoom_view(), im.size, z, this.zoom_limit(z.mag), this.play_nav, this.play_view) : null;
-    s.scene_playview?.(p.frame ? { frame: p.frame } : false, this.play_box, part);
+    s.scene_playview?.(frame ? { frame } : false, this.play_box, part);
   }
   // S-PLAYSEQ's enlarged view: the steps a magnification has on each side of the centre, from the module's own table
   zoom_limit(mag) {

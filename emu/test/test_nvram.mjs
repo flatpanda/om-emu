@@ -23,6 +23,9 @@
 //                  player's status say that the change is lost;
 //                  controls: the file as it was before that save (nothing written since) restores M and E without the
 //                  setting, and a document that names no model is refused
+//   nvramShotSession  in the lab, on the process's model (bin/test.mjs: E143, E146 and E147 in children): a setting
+//                  changed after a picture is saved as the menu closes, in a camera's first session, which restores
+//                  nothing, and in the next one; a picture is on the card each time
 //   nvramHost     bin/play.mjs (HOME a fresh directory): by default the state is kept in ~/.om-emu/nvram-E143.json
 //                  and the startup line names it; a setting changed and the menu visited, the second session restores
 //                  M and E and the first one's settings (the STORE digest); --replay of the first session's session.json, and of its session.jsonl,
@@ -30,8 +33,8 @@
 //                  record it does not (negative control); --nvram off and OM_EMU_NVRAM=off give a blank camera and
 //                  leave the file; OM_EMU_NVRAM=FILE keeps it there; E146 keeps its own file, refuses E143's, and
 //                  E143's stays as it was; so does E144
-//   node emu/test/test_nvram.mjs [units|lab|power|body|host]    (power: OM_EMU_MODEL=E146, E147 or E118 for those
-//                  bodies; body: OM_EMU_MODEL=any other body)
+//   node emu/test/test_nvram.mjs [units|lab|power|shot|body|host]    (power: OM_EMU_MODEL=E146, E147 or E118 for those
+//                  bodies; shot: E146 or E147; body: OM_EMU_MODEL=any other body)
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -306,6 +309,41 @@ export async function nvramBodySession() {
   return { checks, bad };
 }
 
+// A setting changed after a picture, and the menu's close: the save refuses while the replace-info page counts 27
+// replaced areas or more (E143 0x5003e85a), a count the firmware reads at address 0 without the boot's set-up of the
+// page (menu.mjs nvram_load), where a picture leaves other bytes
+export async function nvramShotSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { openSession } = await import('../host/session.mjs');
+  const out = path.join(J, `out/test-nvram-shot-${MODEL}`);
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.mkdirSync(out, { recursive: true });
+  const rs = await openSession({ nvram: path.join(out, 'nvram.json'), out, say: () => {} });
+  try {
+    const run = (...tokens) => tokens.map((t) => { const r = rs.step(t); ok(r.ok, `${t}: ${r.error}`); return r; }).at(-1);
+    const get = () => run(`GET:${BODY_SID}`).setting?.value;
+    const nv = () => rs.player.session.lab.store_log.nvram;
+    const pictures = () => run('card-ls').card.filter((f) => !f.dir && /^DCIM.*\.JPG$/i.test(f.path)).length;
+    run('wait:1500');
+    ok(nv().loaded.length === 0, `the first session restores nothing: ${nv().loaded}`);
+    for (const [k, value] of [[1, 300], [2, 180]]) {
+      ok(get() !== value, `session ${k}: setting ${BODY_SID} is not ${value} yet`);
+      run('s2', 'wait:1500');
+      ok(pictures() === k, `session ${k}: ${pictures()} pictures on the card, want ${k}`);
+      const n0 = nv().saves.length;
+      run(`SET:${BODY_SID}=${value}`, 'menu', 'wait:800', 'menu', 'wait:800');
+      const saves = nv().saves.slice(n0);
+      ok(saves.some((x) => x.store === 'M' && x.posted), `session ${k}: the menu's close after a picture saves M: ${JSON.stringify(saves)}`);
+      run('restart', 'wait:1500');
+      ok(nv().loaded.includes('M') && get() === value, `after session ${k}: setting ${BODY_SID} is ${get()}, want ${value}; loaded ${nv().loaded}`);
+    }
+  } finally { rs.close(); }
+  return { checks, bad };
+}
+
 // bin/play.mjs over HTTP (checks/lib/playhttp.mjs), HOME a fresh directory so that the default file is the test's own
 export async function nvramHost() {
   const bad = [];
@@ -433,7 +471,7 @@ export async function nvramHost() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
   let failed = 0;
-  for (const [name, f] of [['units', nvramUnits], ['lab', nvramSessions], ['power', nvramPowerSession], ['body', nvramBodySession], ['host', nvramHost]]) {
+  for (const [name, f] of [['units', nvramUnits], ['lab', nvramSessions], ['power', nvramPowerSession], ['shot', nvramShotSession], ['body', nvramBodySession], ['host', nvramHost]]) {
     if (which !== name && (which !== 'all' || name === 'body')) continue;
     const r = await f();
     console.log(`S-NVRAM ${name}: ${r.checks - r.bad.length}/${r.checks}`);

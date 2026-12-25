@@ -1043,6 +1043,9 @@ export class MenuLab extends T.TextDisplayLab {
   nvram_load(saved) {
     const out = new Set();
     this.store_log.nvram = { loaded: [], saves: [] };
+    // at every start, a camera that never saved too: the menu's close saves only while the page's first word counts
+    // fewer than 27 replaced areas, and without the words the firmware reads that count at address 0
+    for (const [a, v] of REPLACE_INFO) this.sim.word(a, v);
     if (!saved) return out;
     for (const [name, [mirror, size]] of Object.entries(STORE_MIRRORS)) {
       const img = saved[name];
@@ -1051,7 +1054,6 @@ export class MenuLab extends T.TextDisplayLab {
       this.sim.write(mirror, img);
       out.add(name);
     }
-    if (out.size) for (const [a, v] of REPLACE_INFO) this.sim.word(a, v);
     // (SCPU words through CPU stores: the debugger's writes do not reach a device)
     if (saved.scpu) for (const off of SCPU_BACKED) if (saved.scpu[off] !== undefined) this.cpu_store(SCPU + off, saved.scpu[off] >>> 0);
     if (backupImageValid(B_WORDS.map((off) => this.sim.u32(SCPU + off)), B_FORMAT) && this.mutant !== 'nvram-b-unread') out.add('B');

@@ -3852,6 +3852,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      (op `0x102` or `0x103`, X). S-NVRAM now writes the signature with the clock, and where the lab does not run the
      power manager it runs the keeper of the start's clock (E143 `0x5005a6cb`, E137 `0x5004d521`), so the count finds
      no time gone and leaves the NAND alone. The page itself is not modelled.
+   - *The save after a picture (2026-12-24, D, X).* The menu-close save (`0x500421cd`) writes nothing when `0x5003e85a`
+     finds 27 replaced areas or more in the page at `(0xa32a9788)`. S-NVRAM set that pointer only for a camera with a
+     kept state, so in a camera's first session the firmware read the count at address 0, where a picture leaves other
+     bytes (`0x00fe0512` on E143): on E143, E146 and E147 the settings changed after it were lost unless the power
+     lever was used. The boot's set-up is now written at every start (`test_nvram.mjs shot`; control: without it the
+     first session's checks fail on the three bodies). E144, E148, E139 and E134 saved there before as well (X).
    - *When the camera saves (X).* E144, E148, E139 and E134 save M as the menu closes, as the E143 family does. The
      twelve others save nothing there: the return of E143's call, `0x503f01a4`, has no place on them, and a changed
      setting is not written when the menu closes. Their application saves at the power lever's off, where the lab

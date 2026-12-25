@@ -80,7 +80,7 @@ record dropped as the control). Other switches (the monitor, `rotate`) start at 
 start and leaves the file alone; `--nvram FILE` (or `OM_EMU_NVRAM=FILE`) keeps the state in FILE instead; `--nvram` wins
 over `OM_EMU_NVRAM`. Delete the file to start from a blank camera again. A file names its model and another model's is
 refused at start (exit 1), and so is a file that does not parse. The state is kept on every ported body (X:
-`test_nvram.mjs power` on E143, E146, E147 and E118, `body` on the 16 outside the E143 family). A changed setting is
+`test_nvram.mjs power` on E143, E146, E147 and E118, `body` on the 16 outside the E143 family; `shot`, a setting saved after a picture, on E143, E146 and E147). A changed setting is
 saved as the menu closes on E143, E146, E147, E144, E148, E139 and E134, and at the power lever's off on E137, E142,
 E140, E125, E145, E133, E130, E129, E132, E118, E122 and E120, as their firmware does: on those, end a session with the
 lever, or its changes are lost. While a movie is being recorded they make no save at the lever's off either (X, five

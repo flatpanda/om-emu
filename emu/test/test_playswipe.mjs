@@ -10,8 +10,10 @@
 //     procap       Pro Capture (drive 39) with the menu opened and closed first, which gives the application the drive's
 //                  sequence: numbered files, TAKE_MAIN back in Idle, PLAY's view is the last file's and LEFT the one
 //                  before
-//     procap-set   the drive written by the setting alone, the application's sequence the single drive's: it goes on
-//                  counting pictures not yet recorded, and PLAY takes its buffer from MM's bank 0; the same views
+//     procap-set   the drive written by the setting alone, the application's sequence the single drive's: the lab refuses
+//                  its first capture by name (test_silentseq.mjs written), so here with the refusal off (the mutant
+//                  procap-setting): the application goes on counting pictures not yet recorded, and PLAY takes its buffer
+//                  from MM's bank 0; the same views
 //     no-copy      (control, E143) swipe with the imgpro unit's copies left out of the display guard's frames: no frame
 //     no-bank0     (control, E143) procap-set with MM's bank 0 unknown to the pipeline block: the decode is refused
 //     displaced    (control, E143) procap with the open request displaced while a picture is recorded, as until 4.8.51:
@@ -32,8 +34,8 @@ const VIEW_IMG = 1, VIEW_ALL = 0x3f;
 
 export const CASES = {
   swipe: { drag: [200, 300, 700, 300], shows: 0 }, vert: { drag: [450, 150, 450, 450], shows: 1 },
-  procap: { menu: true }, 'procap-set': { menu: false },
-  'no-copy': { drag: [200, 300, 700, 300], control: true }, 'no-bank0': { menu: false, control: true }, displaced: { menu: true, control: true },
+  procap: { menu: true }, 'procap-set': { menu: false, mutant: 'procap-setting' },
+  'no-copy': { drag: [200, 300, 700, 300], control: true }, 'no-bank0': { menu: false, control: true, mutant: 'procap-setting' }, displaced: { menu: true, control: true },
 };
 export const casesOf = (model) => Object.keys(CASES).filter((c) => model === 'E143' || !CASES[c].control);
 
@@ -55,7 +57,7 @@ export async function swipeSession(name) {
   let checks = 0, x = null;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   try {
-    x = await open([DRIVE, c.drag ? 0 : PRO_CAPTURE]);
+    x = await open([DRIVE, c.drag ? 0 : PRO_CAPTURE], c.mutant ?? null);
     const { pl, s, lab, ca, sim } = x, { imgpipe, imgpro, bus } = sim.m.devices;
     let shots = 0;
     s.picture_frame = () => testFrame(shots++ % 7);                                   // H-TESTFRAME

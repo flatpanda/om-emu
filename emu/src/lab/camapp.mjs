@@ -2239,8 +2239,9 @@ export class CamApp {
     if (!held?.native || held.captured || this.takepic_due !== null) throw new FirmwareError(`S-TAKEPIC: StlTake's capture request with ${held ? `the shot ${held.id} ${held.captured ? 'captured' : 'held'}${held.native ? '' : ' (not the still states\')'}` : 'no take-picture request noted'}${this.takepic_due !== null ? ', a capture still due' : ''}`);
     // Pro Capture (39) asked for with command 11 is the application's base sequence, as at S-UHSCAP's request for 42 and
     // 43 (take.mjs uhs_request): it asks REC for a frame's file before the lab has its picture, frees no shot, and PLAY
-    // then stops at the image pipe for want of a buffer (X)
-    const drive = held.captured || held.highres ? null : (this.drive_ids ??= driveIds(this.s.lab.image)).drive;
+    // takes its work buffer from MM's bank 0 (X; docs/hle-gaps/4.8.md 4.8.51; the mutant procap-setting: not refused, the
+    // test of that buffer, test_playswipe.mjs)
+    const drive = held.captured || held.highres || this.s.opts.mutant === 'procap-setting' ? null : (this.drive_ids ??= driveIds(this.s.lab.image)).drive;
     if (drive !== null && this.s.lab.get(drive) === PRO_CAPTURE) throw new FirmwareError(`S-TAKEPIC: Pro Capture (the drive's setting ${drive} at ${PRO_CAPTURE}) with TAKE_EXEC ${held.w[2]}: ${BASE_SEQUENCE} (docs/hle-gaps/4.6.md 4.6.29)`);
     // a series: TAKE_MAIN calls REC's pre-process request itself after the first frame (take.mjs S-RECPREPRO),
     // before the lab's first picture, so REC's inits (H-RECINIT, H-RECSHARED: the packet ring it takes a slot of) come

@@ -4099,15 +4099,17 @@ if (take("the queue bind tables (H-QUEUEBIND)")) {
   [...qu.bad, ...qs.bad, ...lines].forEach((x) => console.log('  ', x));
   bad += qu.bad.length + qs.bad.length + failed;
 }
-// the power manager's later inits at the bring-up (H-PWRLATER, opt-in; test_pwrlater.mjs), E143 with the SCPU's own
-// firmware and with S-SCPUDEV
+// the power manager's later inits at the bring-up (H-PWRLATER; test_pwrlater.mjs), E143 with the SCPU's own firmware and
+// with S-SCPUDEV, and the battery level they give (S-BATTERY, docs/hle-gaps/4.7.md 4.7.62): E143 here, E146 and E147 each
+// in a process of its own
 if (take("the power manager's later inits (H-PWRLATER)")) {
-  const { pwrLaterSession } = await import('../test/test_pwrlater.mjs');
-  const pw = await pwrLaterSession();
-  console.log(`the power manager's later inits (H-PWRLATER): ${pw.checks - pw.bad.length}/${pw.checks}`);
-  pw.bad.forEach((x) => console.log('  ', x));
+  const { pwrLaterSession, batterySession } = await import('../test/test_pwrlater.mjs');
+  const runs = ['E146', 'E147'].map(async (m) => [m, await spawnPool(process.execPath, [new URL('../test/test_pwrlater.mjs', import.meta.url).pathname, 'battery'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const pw = await pwrLaterSession(), pb = await batterySession(), failed = (await Promise.all(runs)).filter(([, r]) => r.status !== 0);
+  console.log(`the power manager's later inits (H-PWRLATER): ${pw.checks - pw.bad.length}/${pw.checks}; the battery E143 ${pb.checks - pb.bad.length}/${pb.checks}, E146 and E147 ${failed.length ? `${failed.length} FAILED` : 'ok'}`);
+  [...pw.bad, ...pb.bad, ...failed.flatMap(([m, r]) => (r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   pw.skipped.forEach((x) => notRun('the power manager with H-PWRLATER', x));
-  bad += pw.bad.length;
+  bad += pw.bad.length + pb.bad.length + failed.length;
 }
 // the burst-fps delta between E143 and E146 on their unpacked blocks (test_burstfps.mjs;
 // analysis/feature-gap/README.md step 2): TAKE's readout gate, the mode record's new byte, the fps writer and choice

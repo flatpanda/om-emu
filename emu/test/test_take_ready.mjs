@@ -108,7 +108,8 @@ export async function secondShotSession() {
   const { disasm, runtime } = await import('../src/lab/hle.mjs');
   const { S1_EXP, S1_KEY, canon2, PWR_14_FRAME } = await import('./test_take_release.mjs');
   const { SRAM } = await import('../src/core/m4/boot.mjs');
-  const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  // power_later off: with H-PWRLATER, the default, the first source check and its 0x14 come at the start
+  const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, power_later: 'off' };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'probe', cpu2: 'native' };
   for (const native of [false, true]) {
     const tag = native ? 'the sub-CPU\'s firmware' : 'S-SCPUDEV';

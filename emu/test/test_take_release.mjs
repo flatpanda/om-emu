@@ -166,7 +166,8 @@ export const S1_EXP = [...S1_FOCUS, 'TAKE_EXPOSE -> EXP_MOVIE 1289 (native)', 'T
 // post there (depth 1). The GUI's command 17 goes on about every 125 ms of the idle (S2_SENDS: the first three). Until
 // 2026-11-11 the idle after S2 stopped at the power manager's sub-CPU command 0x14 {0, 1, 0, 3, 0}, which S1 brings at
 // the manager's next cyclic tick (about 1.1 s after S1, with or without S2); S-SCPUDEV takes that write since
-// (PWR_14_FRAME, its one frame of the session after the start; docs/hle-gaps/4.7.md 4.7.6), keeping the two slots' bytes
+// (PWR_14_FRAME, its one frame of the session after the start without H-PWRLATER, which these sessions leave out; with
+// it, the default since 2026-12-24, the start sends it: docs/hle-gaps/4.7.md 4.7.6, 4.7.62), keeping the two slots' bytes
 // (S2_KEPT: the body's battery inserted, its recommend byte 3 kept as 0xff; the PBH's not inserted), and no stop
 // follows: the session rests with TAKE_MAIN in RdyFcsRdy3 and the sequence in phase 106 (S2_PHASE: from 103 within
 // 0.1 s of S2, X; phase 106's dispatcher is not read)
@@ -196,7 +197,7 @@ export async function focusSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { disasm } = await import('../src/lab/hle.mjs');
   // S-DISPQ's kept messages: the lab's display mode (OM_EMU_DISPLAY=lab; the default, K-DISPTASK, keeps nothing)
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, display_task: 'lab' };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, display_task: 'lab', power_later: 'off' };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'probe', cpu2: 'native' };
   const pl = new Player(args, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
@@ -305,7 +306,7 @@ export async function camFeSession() {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, power_later: 'off' };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', take: 'probe', cpu2: 'native' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true; pl.cam_fe = true;
   try {

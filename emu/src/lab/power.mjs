@@ -330,7 +330,8 @@ export function startPowerManager(session, f) {
   return { tid, frames, later: null };
 }
 
-// H-PWRLATER (opt-in, power_later 'on' or OM_POWER_LATER=on; docs/hle-gaps/4.7.md 4.7.6, 4.7.10 and 4.7.16): the
+// H-PWRLATER (by default where the deferred calls' handlers are attached, laterReady; power_later or OM_POWER_LATER off
+// leaves it out, on refuses a start without them; docs/hle-gaps/4.7.md 4.7.6, 4.7.10, 4.7.16 and 4.7.62): the
 // boot's two later inits of the power manager (fact 'power.later', src/fw/facts.mjs powerLater; E143's 0x50044ed7,
 // called from 0x50024d43: the source check {0x10, 2} through the task's handler, then UI_IN's and the timer API's
 // calls; and 0x50044f7d, from 0x501e9943: {0x10, 2} again, event 9 posted to queue 10, 0x5002cdb7(0x61125841), then
@@ -341,12 +342,15 @@ export function startPowerManager(session, f) {
 // driver's init (the mutant no-adinit), on its 'no channel' path, so without the deferred calls' handlers the lab task
 // waits for good (4.7.16, X). The second init's battery
 // check sends the sub-CPU 0x11, which S-SCPUDEV answers at once and the sub-CPU's own firmware (OM_EMU_SCPU=native)
-// about 0.5 s later (4.7.19; E147's image so too, 4.7.45).
+// about 0.5 s later (4.7.19; E147's image so too, 4.7.45). With S-BATTERY's pack its answer sets the battery level the
+// application reads (0x5041fe53: 111 at 100 percent), which without these inits stays 0, an empty battery (4.7.62).
 // Checked: each init returns, PWR_MAIN waits again, no errlog in the inits' window, and after the second A and C are 1.
 // tid: PWR_MAIN's task
+// laterReady: whether the deferred calls' handlers are attached
+export const laterReady = ({ sim }) => !!sim.m.devices.dpc?.cfg.irqs.every((n) => sim.u32(IRQ.HANDLER_TABLE + 4 * n));
 export function laterInits(session, tid) {
-  const lab = session.lab, dev = lab.scpu_dev, dpc = lab.sim.m.devices.dpc, f = fact('power.later', POWER_LATER_E143), out = [];
-  if (!dpc || !dpc.cfg.irqs.every((n) => lab.sim.u32(IRQ.HANDLER_TABLE + 4 * n))) {
+  const lab = session.lab, dev = lab.scpu_dev, f = fact('power.later', POWER_LATER_E143), out = [];
+  if (!laterReady(lab)) {
     throw new PowerError('H-PWRLATER: the deferred calls\' handlers are not attached (H-DPCINIT): the source check\'s A/D request would complete through a deferred call nothing runs');
   }
   for (const init of [f.early, f.late]) {

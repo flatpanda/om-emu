@@ -404,6 +404,12 @@ function batteryTests(ok, on) {
   ok(mn.st.message === 1 && /byte 0 not 0/.test(dev.log.at(-1)), `byte 0 not 0: taken with no message (0x80150a5): ${dev.log.at(-1)}`);
   mn.send(0x11, [0, 0, 5, 0]);
   ok(mn.st.message === 1 && /kind 5 logged/.test(dev.log.at(-1)), `a kind above 4: the battery task logs it and answers nothing: ${dev.log.at(-1)}`);
+  // S-BATTERY's pack (docs/hle-gaps/4.7.md 4.7.62): result 0 and the percent at the record's byte 6
+  const [pack, mp] = on();
+  pack.battery = 37;
+  mp.send(0x11, [0, 0, 0, 0]);
+  ok(mp.send(0x8f, [], true) === '3b11' + '000000013300' + '00'.repeat(6) + '25' + '00'.repeat(44), `a pack of 37 percent: result 0, the record's byte 6: ${pack.frames.at(-1).reply}`);
+  ok([-1, 101, 1.5].every((battery) => throwsAs(() => new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [], battery }), ScpuError)), 'a pack outside 0 to 100 percent is refused');
   const [, m2] = on();
   ok(throwsAs(() => m2.send(0x11, [0, 0, 3, 0, 0, 0]), ScpuError), 'kind 3 (the pack request of another form, 0x8019c44) is refused');
   const [, m3] = on();

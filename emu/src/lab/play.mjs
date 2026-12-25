@@ -20,7 +20,7 @@ import { NativeLens, lockLens } from './lens.mjs';
 import { lensOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE, MAX_ZOOM_STEPS } from './lenses.mjs';
 import { ResNand } from './resnand.mjs';
 import { NandCtl } from './nandctl.mjs';
-import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
+import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, laterReady, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { SioBus } from './sio.mjs';
@@ -161,6 +161,16 @@ export function usbIdle(o, env = null) {
   if (v === 'out' && (uiinInit() === null || o?.mutant === 'no-uiininit')) throw new ValueError(`usb_idle out: ${MODEL} does not run UI_IN's module init natively here (H-UIININIT, src/fw/models.mjs uiin_init${o?.mutant === 'no-uiininit' ? '; the mutant no-uiininit' : ''}), so its idle image holds the USB switch 0x0400 at a cable in`);
   return v;
 }
+// S-BATTERY (docs/hle-gaps/4.7.md 4.7.62): the body's battery, env.battery or OM_BATTERY: its pack's percent (0 to
+// 100; '100' by default), which S-SCPUDEV answers the battery check's 0x11 with, and the voltage the power manager's
+// A/D channel 1 reads (below, BATTERY_VOLTS); 'silent': the voltage, and a pack that does not answer; 'empty': neither,
+// the lab before 2026-12-24
+export function batteryStart(env = null) {
+  const v = String(envVar(env, 'battery', 'OM_BATTERY', '100'));
+  if (v === 'silent' || v === 'empty') return { percent: null, volts: v === 'silent' };
+  if (!/^\d{1,3}$/.test(v) || Number(v) > 100) throw new ValueError(`battery ${show(v)}: a percent 0 to 100, silent or empty`);
+  return { percent: Number(v), volts: true };
+}
 // H-UIININIT (src/fw/models.mjs uiin_init; docs/hle-gaps/4.7.md 4.7.17): on a body that gives it, UI_IN's module init
 // runs natively at the bring-up in place of H-UIINRING, S-BOOTKEY and H-UIINSCAN: its calls, read from its bytes, in its
 // order, but for the ones the body's entry leaves out (E143's and E146's key read, ioexp_keys, where no IO expander
@@ -206,11 +216,14 @@ export const WAKE_POWER_BUTTON = 1;
 //   one position has no value (no sample gives it)
 // - the power manager's channels (E143 1..5, E147's readers the same code with E147's table holding 1, 2 and 4; the
 //   readers of 0x50042366: 1 at 0x500427e0 and 0x50042ecd; 2 and 3, BODY and PBH vb_ad, at 0x50045b75 and 0x50045b89,
-//   and 0x5004317e; 4 and 5, BODY and PBH TEMP AD, at 0x50045a5e and 0x50045a72, D): 0 (A-ADC-4, I), the result every
-//   read gave through the 'no channel' path before (4.7.16: the deferred completion leaves the sum 0), so that the
+//   and 0x5004317e; 4 and 5, BODY and PBH TEMP AD, at 0x50045a5e and 0x50045a72, D): 2 to 5 0 (A-ADC-4, I), the result
+//   every read gave through the 'no channel' path before (4.7.16: the deferred completion leaves the sum 0), so that the
 //   power manager decides as the lab's did (X: the same start with OM_POWER_LATER=on). What a body reads there is ?
 //   (the temperature step's bands, 0x5004675c: above 3024, 2501..3024, 1663..2500, below; its 'inserted' test
-//   0x500467e8: below 3766, D)
+//   0x500467e8: below 3766, D). Channel 1 is the battery voltage check's (0x50042ea3 keeps the reading >> 4, 0x50046971
+//   gives level 100 from the higher of two bounds on, 5 from the lower, else 1, D): S-BATTERY's, the top of the scale,
+//   above every bound of the tables (the highest is 0xb8, D), so a charged battery; with 0 the check gives level 1, an
+//   empty one (docs/hle-gaps/4.7.md 4.7.62)
 // - the reference channel (src/fw/models.mjs ad_reference: E147's 16, converter channel 2, D): PER_CCD_TEMP_MAIN's
 //   reference read (E147 0x5005161b, after its thermistor reads of channels 7 and 4) takes the mean r of samples 2..5
 //   of the channel through the module's A/D read 0x50050ecb, stores it at 0xa32c0010 and moves the thermistor reading
@@ -220,6 +233,7 @@ export const WAKE_POWER_BUTTON = 1;
 //   4.7.36). E143's and E146's reference read asks for channel 13, which their tables do not hold
 // Any other channel has no value: its conversion's start is UNKNOWN (src/dev/adc.mjs)
 const AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0, AD_FULL_SCALE = 0x1000;
+const BATTERY_CHANNEL = 1, BATTERY_VOLTS = AD_FULL_SCALE - 1;   // S-BATTERY
 // ad_poll_group's slice and bound (H-UIINSTART): the polls' period is the record's 10 (X: below 4.7.30's measure)
 const AD_POLL_SLICE_NS = 5e6, AD_POLL_LIMIT_NS = 500e6;
 // gio_push's slice and bound (H-GIOKEYS' inputs): the pins' callback debounces on a timer of its record's period
@@ -2255,6 +2269,8 @@ export class PlaySession extends N.NavSession {
     if (lab.mutant === 'no-taskpsw') lab.lt.task_psw = 0;   // H-TASKPSW off from here (test_moviedial.mjs's control)
     this.usb_idle = usbIdle(this.opts, this.env);    // USB_IDLE: the sub-CPU's PC13 at the start (menu.mjs store_init)
     lab.scan_idle = { ...SCAN_IDLE, PC13: USB_IDLE[this.usb_idle] };
+    this.battery = batteryStart(this.env);          // S-BATTERY
+    lab.battery = this.battery.percent;
     // H-TPINIT before the start's display open (PlayLab.kernel_display) where the driver waits for the INT
     lab.touch_init_early = this.touch_on && (fact('touch_int', null) ?? null) !== null;
   }
@@ -2361,9 +2377,10 @@ export class PlaySession extends N.NavSession {
     // inside the start's step, which then ended past the date prompt (docs/hle-gaps/4.1.md 4.1.37)
     if (this.audio_on) { this.audio_hw = new AudioHw(this); this.audio_hw.bring_up(); }
     if (this.lens) this.lens.bring_up();
-    // H-PWRLATER (opt-in): the power manager's later inits once the deferred calls' handlers are attached (H-DPCINIT,
+    // H-PWRLATER: the power manager's later inits once the deferred calls' handlers are attached (H-DPCINIT,
     // with the native lens in its bring-up just above), as the boot runs them after the lens init (power.mjs)
-    if (this.power_manager && (o.power_later ?? envVar(this.env, 'power_later', 'OM_POWER_LATER')) === 'on') this.power_manager.later = laterInits(this, this.power_manager.tid);
+    const later = o.power_later ?? envVar(this.env, 'power_later', 'OM_POWER_LATER');
+    if (this.power_manager && (later === 'on' || (later !== 'off' && laterReady(lab)))) this.power_manager.later = laterInits(this, this.power_manager.tid);
     this.end('play-bring-up', 'bring-up', [], [], { idle_codes: this.idle_codes.map(h8), ...(this.uiin_init && { uiin_init: this.uiin_init }), ...(this.uiin_start && { uiin_start: this.uiin_start }), ...(this.storage && { storage: { ...this.storage.status(), log: this.storage.take_log() } }),
       ...(this.nand_ctl && { nand_ctl: { ...this.nand_ctl.status(), log: this.nand_ctl.take_log() } }),
       ...(this.resnand && { resnand: { ...this.resnand.status(), log: this.resnand.take_log() } }), ...(resnandSkipped && { resnand: { skipped: resnandSkipped } }),
@@ -2509,6 +2526,7 @@ export class PlaySession extends N.NavSession {
   // gives it; null where the lab has none
   ad_value(k) {
     const c = this.ad_channels?.get(k);
+    if (c === BATTERY_CHANNEL && this.battery.volts) return BATTERY_VOLTS;   // S-BATTERY
     if (AD_POWER_CHANNELS.includes(c)) return AD_POWER_VALUE;   // A-ADC-4
     if (c !== undefined && c === MODEL_INFO.ad_reference?.channel) return AD_REFERENCE_VALUE;   // A-ADC-6
     const u = (MODEL_INFO.uiin_init?.ad ?? []).find(([ch]) => ch === c);

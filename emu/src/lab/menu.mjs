@@ -908,7 +908,7 @@ export class MenuLab extends T.TextDisplayLab {
     // E134 and E139, 4.7.49)
     if (SCPU_BACKUP) {
       this.scpu_dev = this.scpu_native() ? this.scpu_m4(nvram)
-        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), image: MODEL_INFO.scpu_lle?.sha256 ?? MODEL_INFO.scpu_sha256 ?? null, scan: this.scan_idle ?? SCAN_IDLE });
+        : new ScpuDev(this.scpu_memory, { words: fact('scpu.words', [[2, 0]]), quiet: fact('scpu.quiet', []), image: MODEL_INFO.scpu_lle?.sha256 ?? MODEL_INFO.scpu_sha256 ?? null, scan: this.scan_idle ?? SCAN_IDLE, battery: this.battery ?? null });
       this.store_log.scpu_frames = this.scpu_dev.frames;
       this.scpu_link = new ScpuLink(this, this.scpu_dev);
       this.scpu_link.bring_up();

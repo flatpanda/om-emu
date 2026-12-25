@@ -3,13 +3,14 @@
 //   sleepSession  (firmware) on the body of OM_EMU_MODEL, through the Player. With sleep on: the firmware's own timer
 //                 task publishes the start's 3 s and 1 s timers (0x03010033, 0x03010032); a key sets the sleep's timer
 //                 (class 1, number 1) to MODE_SLEEP's 60 s, again at the next key, so a timer about to run out
-//                 does not; left alone the camera switches itself off, on the lab's empty battery by the
-//                 followed power-off to its last write (after an S1), and from a start without a key by the sleep's
-//                 command; the status says so, a WAIT is refused with the reason, a key wakes it as a new session and
+//                 does not; left alone the camera sleeps by the sleep's command, after an S1 and from a start without a
+//                 key; the status says so, a WAIT is refused with the reason, a key wakes it as a new session and
 //                 its release does nothing; MODE_SLEEP 0 stops the timer for good. The timer is brought near its end by the
 //                 firmware's own setter (0x5041fd0d with fewer ms), since a minute of lab time takes a minute and more.
 //                 Control: sleep off, the same timer: the event is withheld, the camera awake, H-AWAKE listed; and the
-//                 event S-LONGTIMER gave it before 2026-12-24, 0x03010001, published by hand with sleep on, does nothing
+//                 event S-LONGTIMER gave it before 2026-12-24, 0x03010001, published by hand with sleep on, does nothing;
+//                 and with an empty battery (S-BATTERY, OM_BATTERY=empty) the end after an S1 is the followed power-off
+//                 to its last write instead (docs/hle-gaps/4.7.md 4.7.62)
 //   sleepReplay   (firmware) the same in idle slices under a wall clock of the test's: the session log's internal
 //                 entry, whose --replay ends the session at the same lab time; its control: the log replayed with
 //                 sleep off fails there, awake
@@ -74,11 +75,11 @@ export async function sleepSession() {
     const again = seen.timer.at(-1);
     wait(pl, 1500);
     ok(again === 60000 && pl.session !== null && !seen.events.includes(0x03000001), `a key before the end sets it to 60 s again (${again}) and the camera stays awake (${pl.phase})`);
-    // the followed power-off: the lab's battery reads empty once the source is a battery
+    // the sleep's command: the battery level the later inits set is not 0 (S-BATTERY)
     soon(pl, 1000);
     const end = wait(pl, 3000), rec = pl.log.at(-1).record;
     ok(seen.events.at(-1) === 0x03000001 && end?.error === null && pl.phase === 'off' && pl.error === null, `left alone: the sleep's event ${seen.events.at(-1)?.toString(16)}, the camera off (${pl.phase} ${pl.error?.message ?? ''})`);
-    ok(pl.slept?.how === 'power off' && pl.slept.after_s === 60 && rec.sleep?.how === 'power off' && pl.status_doc.slept?.text.includes('switched itself off'), `reported as the camera's own: ${JSON.stringify([pl.slept, rec.sleep])}`);
+    ok(pl.slept?.how === 'sleep' && pl.slept.after_s === 60 && rec.sleep?.how === 'sleep' && pl.status_doc.slept?.text.includes('switched itself off'), `reported as the camera's own: ${JSON.stringify([pl.slept, rec.sleep])}`);
     const off = end?.record ?? {};
     ok(off.sleep?.setting === 60, `its result says so too: ${JSON.stringify(off.sleep)}`);
     const no = give(pl, TOKEN('WAIT:50'));
@@ -103,6 +104,16 @@ export async function sleepSession() {
     wait(pl, 1000);
     ok(seen.timer.length > 0 && seen.timer.every((ms) => ms === 0) && pl.phase === 'running', `MODE_SLEEP 0 stops the timer and no key sets it again: ${seen.timer} (${pl.phase})`);
   } finally { pl.close_session(); }
+  // the empty battery: the application's shutDown instead
+  const e = await player({ sleep: 'on' }, undefined, { battery: 'empty' });
+  try {
+    e.open_session();
+    press(e, 's1');
+    wait(e, 1000);
+    soon(e, 1000);
+    wait(e, 3000);
+    ok(e.phase === 'off' && e.error === null && e.slept?.how === 'power off', `control, an empty battery: the power-off (${e.phase}, ${JSON.stringify(e.slept)} ${e.error?.message ?? ''})`);
+  } finally { e.close_session(); }
   // the default: awake
   const c = await player({});
   try {

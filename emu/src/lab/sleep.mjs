@@ -13,8 +13,9 @@
 //                              function, D)
 //               a power-off    on a battery (bit 0x200 of the source bits 0x5041fdff reads) whose level is 1 % or less
 //                              (0x50b77a2a..0x50b77a54): shutDown(1, 6) from 0x5107effc, then startShutDown, the same
-//                              power-off as the lever's (src/lab/power.mjs, its follow). In the lab the source bits
-//                              read 0 at the start and 0x200 some 3 s after an S1, and the level always 0 (X): why ?
+//                              power-off as the lever's (src/lab/power.mjs, its follow). The level is the power
+//                              manager's battery check's: 0 until one runs, so with OM_BATTERY=empty or without
+//                              H-PWRLATER this way, with S-BATTERY's pack the sleep (docs/hle-gaps/4.7.md 4.7.62)
 //   H-SLEEP   the session ends there: at the sleep's command, taken off the queue and not answered (the low-power
 //             function and the resume from it are not run), or at the followed power-off's last write. The Player then
 //             closes the session as at the lever's off, says that the camera switched itself off, and a key's press or

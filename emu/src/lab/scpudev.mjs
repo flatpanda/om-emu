@@ -119,9 +119,11 @@
 // (0x8014340 -> 0x80143a8 -> 0x80143d8): 1 unless a frame with the header 0x3a (0xca for a command whose table byte
 // says so), the command, the length and the checksum came back. With no pack on the UART, nothing comes back: result
 // 1 and the buffer as cleared (X, slot 0, kind 0: the image on the lab board answers {0, 0, 0, 1, 0x33, 1, 51 zero
-// bytes} 0.48 s of lab time after the request). The model posts that answer at once (A-SCPUDEV-1) for slot 0 and
-// kinds 0..2: the body's battery pack is not modelled, so its slot reads as no pack answering, as the lab board's
-// (I: what a pack answers, the record's fields and what the MN makes of a result 0, are ?). Kinds 3 and 4 (a
+// bytes} 0.48 s of lab time after the request). The model posts its answer at once (A-SCPUDEV-1) for slot 0 and
+// kinds 0..2: with `battery` null that one; with a percent (S-BATTERY, src/lab/play.mjs; docs/hle-gaps/4.7.md 4.7.62)
+// the one of a pack that answers, result 0 and the record's byte 6 the percent, the one byte of it the MN's battery
+// check reads (0x500437aa copies the record whole, 0x50042c42 takes the byte as the percent, D); the record's other
+// bytes are 0 here (what a pack gives there is ?). Kinds 3 and 4 (a
 // request of another form to the pack, 0x8019c44, whose answer is {0, slot, kind, 1, 2, result, u16}), slot 1 (the
 // PBH's pack on its own UART, not run) and a body whose sub-CPU image has no battery entry in SCPU_IMAGES are refused;
 // any other kind is logged by the task and answered with nothing (0x8019ad6..0x8019ae6). E147's image (another build,
@@ -164,6 +166,9 @@ export const BAT_INFO = 0x11;
 // the battery information's answer for kinds 0..2 (0x8019d38..0x8019d4a): its form byte 0x33 (the record's 51 bytes
 // follow the result), the result of an exchange no pack answered (0x80143d8), and the message's size (0x8019cf0)
 const BAT_RECORD = 0x33, BAT_NO_ANSWER = 1, BAT_INFO_BYTES = 57;
+// S-BATTERY's record: result 0 (a valid frame of the pack's, 0x80143d8) and the pack's percent at the record's byte 6,
+// which the MN's 0x50042c42 takes as u8 (E143; docs/hle-gaps/4.7.md 4.7.62)
+const BAT_ANSWERED = 0, BAT_PERCENT = 6, BAT_INFO_RECORD = 6;
 // the power manager's handshake: the MN's 0x12 {5} becomes its message 12 (0x801570b -> 0x801534c), whose handler
 // answers with the message 0x12 {5} (0x801a53c -> 0x801526e), D (docs/om1-scpu-spec.md 3.3, 3.4)
 const PWR_SYNC = 5;
@@ -295,9 +300,12 @@ export class ScpuDev {
   // memory: an ScpuMemory; body: {words: the backup words the body uses, [index, byte]; quiet: its writes without
   // an effect (facts scpu.words, scpu.quiet); image: its sub-CPU image's sha256, without which, or with one whose entry
   // in SCPU_IMAGES does not give them, the power manager's 0x14, the battery check's 0x11 and the 0xa1 are refused}
-  constructor(memory, { words, quiet, image = null, scan = SCAN_IDLE }) {
+  // battery: the percent the body's battery pack answers the 0x11 with (S-BATTERY), or null for a pack that does not
+  constructor(memory, { words, quiet, image = null, scan = SCAN_IDLE, battery = null }) {
     this.memory = memory;
     this.words = words;
+    if (battery !== null && !(Number.isInteger(battery) && battery >= 0 && battery <= 100)) throw new ScpuError(`S-BATTERY: a pack of ${battery} percent: 0 to 100`);
+    this.battery = battery;
     this.image = SCPU_IMAGES.get(image) ?? null;          // what is read from its image: the 0x14, the 0x11, the 0xa1
     for (const c of quiet) if (c & 0x80 || c === CHUNK || [SET_DATE, WRITE_WORD, SYSCTRL, GIO_WRITE, PWR_WRITE, PWR_SOURCES, BAT_INFO].includes(c)) throw new ScpuError(`S-SCPUDEV: quiet command ${hx(c)}: not a write of its own`);
     this.quiet = new Set(quiet);
@@ -651,7 +659,7 @@ export class ScpuDev {
     this.log.push(`power sources: ${this.sources.map(text).join(', ')}`);
   }
   // the battery information request 0x11 (0x80150a5 -> the battery task's message 5, 0x8019aca; E147's 0x8014349,
-  // 0x801864e): the answer of a slot whose pack does not answer, posted as the task's message 0x11 (0x8019ce2)
+  // 0x801864e): the answer of slot 0's pack, or of one that does not answer, posted as the task's message 0x11 (0x8019ce2)
   batteryInfo(data) {
     const bad = (why) => this.fail(`command ${hx(BAT_INFO)} (data ${bytesHex(data)}): ${why}`);
     if (!this.image?.battery) bad(`the battery task's answer is read from ${imagesRead('battery')} only (docs/hle-gaps/4.7.md 4.7.19, 4.7.45), and this body's image is another`);
@@ -661,10 +669,12 @@ export class ScpuDev {
     if (kind > 4) { this.log.push(`battery information: kind ${kind} logged by the battery task, no answer (0x8019ae2)`); return; }
     if (kind >= 3) bad(`kind ${kind}: the battery task's request of that form to the pack (0x8019c44) and its 8-byte answer are not modelled (the MN's battery check sends kind 0)`);
     this.size(BAT_INFO, data, 4, 'battery information');
-    if (slot !== 0) bad(`slot ${slot}: the PBH's pack is asked on its own UART (0x8014108's table by slot), which was not run; only slot 0 (the body's, no pack answering, X) is modelled`);
+    if (slot !== 0) bad(`slot ${slot}: the PBH's pack is asked on its own UART (0x8014108's table by slot), which was not run; only slot 0 (the body's) is modelled`);
     const msg = new Uint8Array(BAT_INFO_BYTES);
-    msg.set([0, slot, kind, 1, BAT_RECORD, BAT_NO_ANSWER]);
-    this.log.push(`battery information: slot ${slot} kind ${kind}, no pack answering (result ${BAT_NO_ANSWER})`);
+    const pack = this.battery;
+    msg.set([0, slot, kind, 1, BAT_RECORD, pack === null ? BAT_NO_ANSWER : BAT_ANSWERED]);
+    if (pack !== null) msg[BAT_INFO_RECORD + BAT_PERCENT] = pack;
+    this.log.push(`battery information: slot ${slot} kind ${kind}, ${pack === null ? `no pack answering (result ${BAT_NO_ANSWER})` : `the pack at ${pack} percent (S-BATTERY)`}`);
     this.post(BAT_INFO, msg);
   }
   read(cmd, data) {

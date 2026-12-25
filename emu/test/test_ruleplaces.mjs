@@ -2,14 +2,15 @@
 //   - the kernel's mutex lock and unlock (E148's were another function's and the flag wait's);
 //   - the font attribute table's word (E148's was the word before it);
 //   - the menu's setting write and the GUI's paint question (E148's and E145's were other methods of the class);
-//   - the setting write (E144's, E139's and E134's was the step to the next value).
+//   - the setting write (E144's, E139's and E134's was the step to the next value);
+//   - UI_IN's code entry (six bodies' was the reader before it, E118's and E120's nowhere).
 // Each rule on every body whose main block is unpacked, and the committed table (src/fw/ports.mjs), against the places
 // read without the rules: a byte scan of the expanded images for E143's instructions (X), those of the bodies named
 // above in the disassembly (D). The controls change E143's image in memory.
 //   node emu/test/test_ruleplaces.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { kernelMutex, fontAttrs, apiMethods, settingSet } from '../src/fw/facts.mjs';
+import { kernelMutex, fontAttrs, apiMethods, settingSet, uiInject } from '../src/fw/facts.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { PORTS } from '../src/fw/ports.mjs';
@@ -59,6 +60,13 @@ const PLACES = {
     E133: 0x5029BA56, E130: 0x502AC1E1, E129: 0x5027CE42, E132: 0x5027D20C, E118: 0x5028190A, E122: 0x50298D8C,
     E120: 0x50277EB0,
   },
+  // UI_IN's code entry
+  inject: {
+    E143: 0x5014C12E, E146: 0x5014FE8F, E147: 0x50157246, E144: 0x5010F962, E148: 0x50110098, E139: 0x50110A4D,
+    E134: 0x50109CB4, E137: 0x500FF307, E142: 0x500F69CD, E140: 0x500F6A07, E125: 0x500FF829, E145: 0x50108E91,
+    E133: 0x500F43AD, E130: 0x500FB340, E129: 0x500F5B67, E132: 0x500F5B23, E118: 0x50167640, E122: 0x50178019,
+    E120: 0x5015E35B,
+  },
 };
 // [the key of PLACES, E143's address, what it is, the rule: (image, at) -> address]
 const RULES = [
@@ -68,6 +76,7 @@ const RULES = [
   ['write', 0x50B4F28B, "the menu's setting write", (img) => apiMethods(img).write],
   ['draw', 0x50B3DCCA, "the GUI's paint question", (img) => apiMethods(img).draw],
   ['setting', 0x503C49B4, "the setting write", (img, at) => settingSet(img, at(0x503C49AB))],
+  ['inject', 0x5014C12E, "UI_IN's code entry", uiInject],
 ];
 
 export function rulePlaceTests() {
@@ -112,6 +121,9 @@ function controls(ok, img) {
   ok(changed([[WRITE_ID, 0x35]], (m) => apiMethods(m).write) === undefined, 'a method that sends the id 0x10235 (E148 0x508cf4b8) is not the write');
   ok(/2 methods send/.test(changed([[DRAW_ID, 0x02], [DRAW_ID + 1, 0x02]], apiMethods)), 'two methods that send 0x10202 are refused');
   ok(settingSet(img, 0x503C49B4) === undefined && settingSet(img, 0x503C49AB - 9) === undefined, 'a wrapper before or after the getter is not taken for it');
+  const LOOP = 0x5014C109;
+  ok(changed([[LOOP + 4, 0x02]], uiInject) === undefined && /want one/.test(changed(copy(LOOP, 0x10), uiInject)), "a loop over another code is not the mode dial's, two are refused");
+  ok(/makes a call/.test(changed([...copy(0x5014C12B, 3, 0x5014C12E), ...copy(0x5014C12B, 3, 0x5014C131)], uiInject)), 'two functions after the loop that call nothing are refused');
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

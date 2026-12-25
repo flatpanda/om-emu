@@ -13,7 +13,7 @@ import {
   GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, THROUGH_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
   HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143, MUTEX_E143,
   LEVEL_POST_RETURN_E143, LEVEL_FUNC_E143, KCB0_E143, INIT_TASK_E143, OLYQERD_E143, DISPLAY_LOOP_E143, DISPLAY_REPLIES_E143,
-  UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, POWER_OFF_E143, POWER_LATER_E143, POWER_SLEEP_E143,
+  UI_IN_E143, UI_INJECT_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, POWER_OFF_E143, POWER_LATER_E143, POWER_SLEEP_E143,
   TOUCH_INIT_E143, TOUCH_TASK_E143, TOUCH_TASK_ID_E143, OLYTAST_E143, OLYEVWT_E143, TP_FLAG_E143,
   WUP_TSK_E143, OLYTAWU_E143, TSND_DTQ_E143, DB_INIT_E143, FLASH_SAVE_E143, DB_SAVE_RETURN_E143,
   SETTING_GET_E143, SETTING_SET_E143, DIAL_INIT_E143, DIAL_TABLE_PTR_E143, TOUCH_E143, TOUCH_WALK, TP_OPEN_E143, TP_MASK_E143, TP_MASK_WORD_E143,
@@ -1928,6 +1928,40 @@ function taskRunningTo(img, kcb, sites, span, rule, what) {
 const UI_IN_SPAN = 0x80;
 function uiInTask(img, kcb, flag) {
   return taskRunningTo(img, kcb, halfLoads(img, flag, true), UI_IN_SPAN, 'uiInTask', `a load of the flag word ${h8(flag)}`);
+}
+
+// UI_IN's code entry (fact 'ui_in.inject', and through bin/port.mjs the place of E143's 0x5014c12e, src/lab/play.mjs
+// UIIN_INJECT): the function that takes a code and a value from outside the key matrix. It follows the mode dial's
+// readers: the loop that looks for the dial's code in its group, `setlb; mov (a0),Dn; cmp 0x1901,Dn; bne` (E143
+// 0x5014c109, d2; E118 0x5016761d, d1; once on each of the 19 bodies, X, a byte scan of the expanded images), and, on
+// E147, E134, E125, E130, E129, E132, E133 and E122, the reader of the dials' value table, which calls nothing (E129
+// 0x500f5b31, D). So it is the first function after the loop's that makes a call before its return (D on the 19). On E125,
+// E129, E130, E132, E133 and E122 the map placed it on the value table's reader, which posts nothing (X: E129 0x500f5b31
+// returns after 16 instructions with no call), and on E118 and E120 nowhere (their own 0x50167640 and 0x5015e35b, D).
+// Returns the entry (disassembly notation), or undefined where there is no such loop; throws for two loops, or where no
+// function of INJECT_AFTER after the loop's calls.
+const INJECT_AFTER = 2, INJECT_SPAN = 0x400;
+export function uiInject(img) {
+  const loops = [];
+  for (let o = img.indexOf(0xdb); o >= 0; o = img.indexOf(0xdb, o + 1)) {
+    const n = img[o + 1] >> 2 & 3;
+    if ((img[o + 1] & 0xf3) === 0x70 && bytesAt(img, o + 2, [0xfa, 0xc8 | n, 0x01, 0x19, 0xc9])) loops.push(o);
+  }
+  if (!loops.length) return undefined;
+  if (loops.length > 1) throw new Error(`uiInject: loops over the mode dial's code at ${loops.map((o) => h8(0x50000000 + o)).join(', ')}, want one`);
+  // from p to the function's return: whether it calls, and the offset after the return
+  const body = (p) => {
+    let calls = false, q = p;
+    for (; q < p + INJECT_SPAN && !isRet(img, q); q += insnLength(img[q], img[q + 1])) if (callAt(img, q)) calls = true;
+    return { calls, end: q + 3 };
+  };
+  let e = body(loops[0] + 1).end;
+  for (let k = 0; k < INJECT_AFTER; k++) {
+    const { calls, end } = body(e);
+    if (calls) return 0x50000000 + e;
+    e = end;
+  }
+  throw new Error(`uiInject: none of the ${INJECT_AFTER} functions after the mode dial's loop ${h8(0x50000000 + loops[0])} makes a call`);
 }
 
 // The setting write (fact 'setting_set', and through bin/port.mjs the place of E143's 0x503c49b4, src/lab/menu.mjs
@@ -10375,7 +10409,8 @@ export function readPlacedFacts({ img, at }) {
   const dial = dialPtr !== null ? dialStore(img, dialPtr) : undefined;
   if (dial !== undefined) facts.dial = dial;
   const uiPost = at(UI_IN_POST_E143), uiSink = at(UI_IN_SINK_E143);
-  const uiIn = { ...(kcb !== null && uiFlag !== null && { task: uiInTask(img, kcb, uiFlag) }), ...(uiPost !== null && uiSink !== null && { forward: uiInForward(img, uiPost, uiSink) }) };
+  const inject = uiInject(img);
+  const uiIn = { ...(inject !== undefined && { inject }), ...(kcb !== null && uiFlag !== null && { task: uiInTask(img, kcb, uiFlag) }), ...(uiPost !== null && uiSink !== null && { forward: uiInForward(img, uiPost, uiSink) }) };
   if (Object.keys(uiIn).length) facts.ui_in = uiIn;
   if (kcb !== null) {
     const off = flashSave !== null ? powerOff(img, flashSave) : undefined;
@@ -10659,7 +10694,8 @@ export function rulePlaces(facts) {
 // 'take-clamp'); the AF upload at the frame plane's mode-3 upload, unplaced where the plane has none (framePlane,
 // 'plane-mode'); the function the audio level's request posts to CPU 2 at that post's load (levelFunc, 'post-load');
 // the dial init at the dial-table store's select where dialStore reads it (dialStore, 'dial-store'); the setting write
-// at the wrapper after the getter's (settingSet, 'after-getter').
+// at the wrapper after the getter's (settingSet, 'after-getter'); UI_IN's code entry at the first calling function after
+// the mode dial's loop (uiInject, 'after-dial').
 export function placedRulePlaces(facts, e143, place) {
   const out = new Map();
   if (facts.store?.db_save !== undefined) out.set(DB_SAVE_RETURN_E143, { to: facts.store.db_save, how: 'db-save' });
@@ -10672,6 +10708,7 @@ export function placedRulePlaces(facts, e143, place) {
   if (facts.app?.module9_outline !== undefined) out.set(MODULE9_OUTLINE_E143, { to: facts.app.module9_outline, how: 'module9-pair' });
   if (facts.app?.module9_pair !== undefined) out.set(MODULE9_PAIR_E143, { to: facts.app.module9_pair, how: 'module9-pair' });
   if (facts.ui_in?.task !== undefined) out.set(UI_IN_E143, { to: facts.ui_in.task, how: 'flag-wait' });
+  if (facts.ui_in?.inject !== undefined) out.set(UI_INJECT_E143, { to: facts.ui_in.inject, how: 'after-dial' });
   if (facts.touch_start) {
     out.set(TOUCH_INIT_E143, { to: facts.touch_start.init, how: 'task-start' });
     out.set(TOUCH_TASK_ID_E143, { to: facts.touch_start.id_word, how: 'task-start' });

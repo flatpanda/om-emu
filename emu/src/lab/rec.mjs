@@ -853,6 +853,7 @@ export class RecFile {
     // TAKE's own fills of the shot (H-TAKEFILLS, where the exposure and the shot are read: fact 'take_fills',
     // src/fw/facts.mjs takeFills)
     this.fills = this.exposure && this.shot ? fact('take_fills', TAKE_FILLS_E143) : null;
+    this.fill_types = !!this.fills;                   // the body's record can hold any file type (record's refusal), also where a test takes the fills out
     this.kind_at = null;           // merge_frame's rule (thumbGeometry's reading)
     this.request_packets = 0;      // the packets REC_MAIN's own function built (request_packet)
     this.aspect_at = undefined;    // aspectFill's reading (aspect(): at first use, where S-RECIMAGE stays)
@@ -1330,7 +1331,7 @@ export class RecFile {
     const lab = this.lab, sim = lab.sim, R = this.R, P = R.packet.fields, who = this.image ? 'S-RECREQ' : 'S-RECIMAGE';
     // where TAKE's own fill does not write the shot's record the lab makes no .ORF and no .TIF: a picture that is one
     // alone is refused, RAW + JPEG's JPEG is recorded without its .ORF (S-NOORF; docs/model-survey.md finding 178)
-    const lone = this.fills ? TYPE_JPEG : this.file_type();
+    const lone = this.fill_types ? TYPE_JPEG : this.file_type();
     if (lone === TYPE_RAW || lone === TYPE_TIFF) throw new RecError(`${who}: a picture of the file type ${lone} (${TYPE_NAMES[lone]}) is not made on this body; choose a JPEG quality, or RAW + JPEG for its JPEG alone (docs/model-survey.md finding 178)`);
     if (!this.started) this.bring_up();
     if (!this.waiting()) throw new RecError(`${who}: REC_FILE (task ${R.task.id}) is not waiting on its input`);

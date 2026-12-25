@@ -33,6 +33,7 @@
 // applied), with --only R1,R2 those groups under no-rotinit (PER_ROTATE's range with PER_ROTATE not started), and
 // passes when each is caught.
 //   node emu/checks/check_level.mjs [--only L1,L2,...] [--mutants]
+import { pathToFileURL } from 'node:url';
 import { labEnv, loadBlock, loadNand, loadRomTail, runMain } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { eq } from './lib/eq.mjs';
@@ -306,4 +307,4 @@ function main(argv) {
   console.log(`${!bad ? 'all groups passed' : 'FAILED'} (${bad} problem(s), ${secs()} s)`);
   return bad ? 1 : 0;
 }
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_level.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_level.mjs', main);

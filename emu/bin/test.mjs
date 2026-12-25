@@ -3058,6 +3058,14 @@ if (take("non-volatile state, later bodies (S-NVRAM)")) {
   failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`)).forEach((x) => console.log('  ', x));
   bad += failed.length;
 }
+// a checkout with a space in its path: the tools' own files found by fileURLToPath (test_pathspace.mjs)
+if (take("a checkout with a space in its path")) {
+  const { pathspaceUnits } = await import('../test/test_pathspace.mjs');
+  const r = pathspaceUnits();
+  console.log(`a checkout with a space in its path: ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // the kept card (src/lab/cardkeep.mjs): bin/play.mjs keeps it by default per model, across a lens change and a killed
 // server; the browser player in OPFS across a reload without notice (Chrome and the .BIN, else named as not run)
 if (take("the kept card")) {

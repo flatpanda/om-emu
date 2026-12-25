@@ -5,6 +5,7 @@ import { expandImage, expandBlobs } from '../../src/fw/expand.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { UsageError } from './args.mjs';
 import { stackOf } from './errors.mjs';
 import { WrongFirmware, checkNand } from '../../src/fw/labfw.mjs';
@@ -19,7 +20,7 @@ import { parseHead, decodeBlock, isTailOf } from '../../src/fw/olyfw.mjs';
 import { ScpuM4 } from '../../src/lab/scpum4.mjs';
 import { binPin } from '../../host/blobs.mjs';
 
-export const REPO = path.resolve(new URL('../../../', import.meta.url).pathname);
+export const REPO = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 // the checks' own fixtures: their pinned notes, the VSC register header and class tables, check_perf's P7 address list
 // and P10a cases
 export const FIXTURES = path.join(REPO, 'emu/checks/fixtures');

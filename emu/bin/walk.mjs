@@ -20,12 +20,13 @@
 // Exit 0: nothing but known findings; 1: a new one, a known row that passes, or a child that failed; 2: a usage error.
 // Every session has a blank camera and a card in memory: nothing of the user's is read or written.
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { STOPS } from '../host/walkstops.mjs';
 import { command, joinParts, signature, verdictOf } from '../host/walk.mjs';
 
-const PROG = 'walk.mjs', SELF = new URL(import.meta.url).pathname;
+const PROG = 'walk.mjs', SELF = fileURLToPath(import.meta.url);
 const SPEC = [
   { name: 'models', positional: true, rest: true, metavar: 'MODEL|all' },
   { opt: '--walk', type: 'str', choices: ['keys', 'menu', 'functions', 'known'], default: 'keys' },

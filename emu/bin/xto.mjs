@@ -5,9 +5,10 @@
 // or a hand override may have put elsewhere than the map: that place is then the answer, the map's in parentheses.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MODELS } from '../src/fw/models.mjs';
 import { PORTS } from '../src/fw/ports.mjs';
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const usage = (why) => { process.stderr.write(`xto.mjs: ${why}\nusage: node emu/bin/xto.mjs MODEL ADDRESS...\n`); process.exit(2); };
 const [model, ...addrs] = process.argv.slice(2);
 // MODEL: a ported model (MODELS, not E143, the port's reference); ADDRESS: hex, 0x optional

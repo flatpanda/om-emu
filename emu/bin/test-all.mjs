@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { assign, blockNames, notRunIn, readTimes, verdict, MARK, TIMES_FILE } from '../test/testrun.mjs';
 
 const argv = process.argv.slice(2);
@@ -31,7 +32,7 @@ if (!known || !Number.isInteger(N) || N < 1 || !Number.isInteger(POOL) || POOL <
   process.exit(2);
 }
 
-const TEST = argv.includes('--tests') ? path.resolve(argv[argv.indexOf('--tests') + 1]) : new URL('./test.mjs', import.meta.url).pathname;
+const TEST = argv.includes('--tests') ? path.resolve(argv[argv.indexOf('--tests') + 1]) : fileURLToPath(new URL('./test.mjs', import.meta.url));
 const names = blockNames(fs.readFileSync(TEST, 'utf8'));
 const { shards, load } = assign(names, N, readTimes());
 const owner = new Array(names.length);

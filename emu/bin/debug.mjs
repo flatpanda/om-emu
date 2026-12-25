@@ -43,6 +43,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
 import { PATCHED, createHash, envMachine, runMain, readBytes, readPatched, overlayPatches, patchedFirmware, SystemExit } from '../checks/lib/env.mjs';
 import { PatchRefused, patchLine } from '../src/fw/patch.mjs';
 import { startUnloaded, unloadedLine } from '../src/lab/patchaudit.mjs';
@@ -264,4 +265,4 @@ function startAttach(url) {
   rl.on('line', (line) => { if (line.trim() && process.exitCode !== 1) { lines.push(line); next(); } });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain(PROG, main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain(PROG, main);

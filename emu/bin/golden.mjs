@@ -38,9 +38,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 
-const J = path.resolve(new URL('..', import.meta.url).pathname), REPO = path.dirname(J);
+const J = path.resolve(fileURLToPath(new URL('..', import.meta.url))), REPO = path.dirname(J);
 const FILE = path.join(J, 'golden.json'), OUT = path.join(J, 'out/golden');
 const IMAGE = path.join(REPO, 'unpacked/E143/OLY_E_143_1900_0000_0000.BIN.blk00000000.OE.0100.bin');
 export const EVIDENCE = ['firmware', 'manual', 'camera', 'tooling'];
@@ -214,4 +215,4 @@ async function main(argv) {
   return bad ? 1 : 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exitCode = await main(process.argv.slice(2));
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = await main(process.argv.slice(2));

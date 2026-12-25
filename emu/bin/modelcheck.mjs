@@ -43,13 +43,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { SdCard, cardSectors } from '../src/lab/sdcard.mjs';
 import { patchLine } from '../src/fw/patch.mjs';
 import { auditLine } from '../src/lab/patchaudit.mjs';
 import { heldFaults, FLASHRAM_E147 } from '../checks/lib/heldfaults.mjs';
 
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const args = process.argv.slice(2);
 // the options with a value: --card-size GiB, --patch FILE (repeatable), --main FILE
 const valued = new Set(), values = { '--card-size': [], '--patch': [], '--main': [] };

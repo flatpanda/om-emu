@@ -30,6 +30,7 @@ import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkImage, checkBlock, loadNand, loadRomTail, envMachine } from '../checks/lib/env.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODEL_INFO } from '../src/fw/model.mjs';
@@ -38,7 +39,7 @@ import { Session, dump, logical, inventory, STAGE2_SCENARIOS, STAGE3_SCENARIOS }
 import * as K from '../scenarios/kernel.mjs';
 import { R, S, PC } from '../src/core/cpu.mjs';
 
-const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
+const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const IMAGE = path.join(REPO, romPath(MODEL_INFO));
 const KERNEL = K.SESSIONS;
 const STAGE0 = [...KERNEL, 'osd'];
@@ -332,4 +333,4 @@ export function firstDivergence(ref, tr, prefix = false) {
   return null;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) await main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();

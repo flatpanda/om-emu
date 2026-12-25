@@ -5,6 +5,7 @@
 // cross-page fetch and insn-limit checks. --vectors and --show are honoured; --seed and --golden parse and do nothing
 // (the vectors are fixed data).
 //   node emu/checks/check_isa.mjs [--vectors PATH] [--show N]
+import { pathToFileURL } from 'node:url';
 import { ISA_VECTORS, labEnv, runMain, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { Simulator } from '../src/lab/sim.mjs';
@@ -52,4 +53,4 @@ function main(argv) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_isa.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_isa.mjs', main);

@@ -6,6 +6,7 @@
 //   node emu/checks/gen_vsc_regs.mjs --check [--image PATH] [--header PATH]
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { FIXTURES, ORIGINAL, runMain, readBytes, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { readTable, TABLES } from '../src/dev/vscregs.mjs';
@@ -44,4 +45,4 @@ function main(argv) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain('gen_vsc_regs.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('gen_vsc_regs.mjs', main);

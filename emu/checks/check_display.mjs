@@ -13,6 +13,7 @@
 // check_palettes, note_set, stub_unwritten, OSD_BUFFER_W, drawn_planes, Dram, test_card, ASPECTS, cpu, STORE, LOAD.
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { REPO, FIXTURES, labEnv, loadImage, runMain, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -1159,4 +1160,4 @@ export function main(argv) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) runMain('check_display.mjs', main);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_display.mjs', main);

@@ -42,6 +42,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { walk, descramble, TYPES } from '../src/fw/olyfw.mjs';
 
 const PROG = 'pubaudit.mjs';
@@ -646,7 +647,7 @@ function report(r, all, explain) {
   return out.join('\n');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   let args;
   try {
     args = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: {

@@ -190,7 +190,7 @@ function main(argv) {
       for (const [address, size] of reads) output.memory[`0x${address.toString(16).padStart(8, '0')}`] = Buffer.from(size > 0 ? sim.read(address, size) : []).toString('hex');
     }
     if (args.stack) output.stack = sim.stack(args.stack, initial.has('sp') ? initial.get('sp') : SP);
-    if (dbg.m.watchHit()) { const w = dbg.m.watchHit(); output.watch = { id: w.id, hit: `0x${w.hit.toString(16).padStart(8, '0')}`, dir: w.dir, size: w.size, pc: `0x${w.pc.toString(16).padStart(8, '0')}` }; }
+    if (dbg.m.watchHit()) { const w = dbg.m.watchHit(); output.watch = { id: w.id, hit: `0x${w.hit.toString(16).padStart(8, '0')}`, dir: w.dir, size: w.size, pc: `0x${w.pc.toString(16).padStart(8, '0')}`, ...(w.core !== undefined ? { core: w.core } : {}) }; }
     if (paused) output.paused = true;
     if (disasms.length) {
       output.disasm = {};

@@ -36,7 +36,7 @@
 //     least the newest 100,000: at 200,000 it drops the oldest half); on a lab session each entry also has lab_ns (the
 //     lab clock at the hit) and n (its number since attach, the dropped hits counted)
 //     a watch stop's 'watch' and each watchLog entry: {id, kind (a number: 1 r, 2 w, 3 rw, mem.mjs's mask), addr, hit,
-//     size, dir, value, pc, insns}
+//     size, dir, value, pc, insns, core (on a machine with the cores option)}
 //   trace {exec?, mmio?, irq?, mode: native|one-insn, format: qemu|jsonl, from?, to?, filter?} or {off: true} -> {files}
 //     filter: {exec?: {from?, to?, pcs?}, mmio?: {from?, to?, dir?: r|w}, irq?: {kind?: presented|accepted, irqs?}}
 //     keeps the lines of those instructions (a pc range [from, to), a pc list), accesses (overlapping [from, to), one

@@ -167,7 +167,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // A single step that hits a watchpoint leaves a debug stop pending (the step itself reported the stop): the next step
   // or continue stops at once without executing anything.
   let pendingDebug = false;
-  const watchHooks = { stop() { if (inCont) S.kick = true; }, log: logHit };
+  const watchHooks = { stop() { if (inCont || (cores !== null && cores.cur !== 0)) S.kick = true; }, log: logHit };
   // memory
   addRegion({ base: 0x50000000, size: mem.ROM_SIZE, kind: K_ROM, off: mem.ROM_OFF, name: 'om1.code' });
   addRegion({ base: 0x60000000, size: dramBytes, kind: K_RAM, off: mem.DRAM_OFF, name: 'om1.dram' });
@@ -258,6 +258,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   intc.connect((requested) => { S.irqReq = requested; if (requested) S.kick = true; else S.irqWait = false; });
   // the second core (src/core/cores.mjs), which takes over the controller's request callbacks
   const cores = coresOpt === null ? null : new Cores(m, intc, coresOpt);
+  mem.ctx.core = cores === null ? null : () => cores.cur;
   // H-IRQSTUB (ISA spec 11.6): the pcs of the lab's own stub code ([lo, hi) ranges the lab gives with
   // setStubCode), where an admitted interrupt waits as for undefined flags (irq_wait) until the stub has left; null: none
   let stubCode = null;
@@ -415,6 +416,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       if (!budgetOk(budget)) throw new RangeError(`cont: budget ${budget}: a positive instruction count or Infinity`);
       stats.conts++;
       if (pendingDebug) { pendingDebug = false; lastWatch = null; lastStop = { kind: 'break', code: 0 }; return 'stop'; }
+      // a stopping watchpoint another core hit in a turn outside a continue, which nobody held (Cores.turn)
+      if (cores !== null && cores.late !== null) { lastWatch = cores.late; cores.late = null; lastStop = { kind: 'watch', code: 0 }; return 'watch'; }
       chain = { i0: S.insns, e0: stats.engineMs, ms: 0 };
       setWatch(intc.gateMode() === 1 ? intc.gatePc() : -1);    // gate mode 1: the gate pc's arrival looks
       return this._run(budget, true);
@@ -450,8 +453,15 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       lastWatch = null; mem.clearWatchHit();
       inCont = true;
       try {
+        // the last continue ended at a watchpoint another core hit, inside the other cores' turns: they go on first, and
+        // core 0 then as it would have, with no visit it did not owe (Cores.hold); not in the lab's own nested runs (a
+        // debugger's call with the interleave off, H-LABWAIT), which take no turns
+        if (cores !== null && cores.rest !== null && cores.interleave && !(mtime !== null && mtime.held)) {
+          visit = cores.restVisit(); timeKick = cores.rest.timeKick;
+          if (cores.goOn()) timeKick = true;
+        }
         for (;;) {
-          if (visit && S.irqReq) execInterrupt();
+          if (visit && S.irqReq && mem.WHIT === null) execInterrupt();
           // a stopping watchpoint hit (a debugger watch, mem.mjs): the continue ends after the accessing instruction,
           // without the main-loop visit, which the next continue makes (cont visits first), as after a breakpoint
           if (mem.WHIT !== null) { result = 'watch'; lastStop = { kind: 'watch', code: 0 }; break; }
@@ -473,6 +483,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
                 S.kick = false; mtime.sync();
                 if (S.kick) timeKick = true;
                 S.kick = k0;
+                if (mem.WHIT !== null) { r = RUN_VISIT; break; }       // a watchpoint one of them hit: the stop above
               }
               // ISA spec 11.6: a request a commit at this slice boundary raised (the last slice's events,
               // the woken cores' turns) is looked at here, at the boundary after the instruction that reached its
@@ -511,6 +522,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       inCont = false;
       if (mtime !== null) { mtime.sync(); mtime.publish(); }
       if (mem.WHIT !== null) { if (result === 'watch') lastWatch = mem.WHIT; mem.clearWatchHit(); }
+      if (cores !== null && cores.rest !== null && cores.rest.kick0 === undefined) cores.hold(timeKick, visit);
       chain.ms += clock() - t0;
       if (result === 'paused') return result;
       this._endChain();
@@ -596,13 +608,16 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     setIrqTrace(fn) { live(); setIrqTrace(fn); },
     // Watchpoints: [{id, lo, hi (exclusive), kind: 1 read, 2 write, 3 access, stop}] (per virtual address; [] clears).
     // A stopping hit inside a continue ends it with 'watch' after the accessing instruction (watchHit()); a logging hit
-    // is appended to the watch log (drainWatchLog(), or onLog(record) when given) and changes nothing else.
+    // is appended to the watch log (drainWatchLog(), or onLog(record) when given) and changes nothing else. With the
+    // cores option a hit is any core's, its record's core says which: another core's ends its turn after the accessing
+    // instruction and the continue with it, core 0 (getRegs) between two of its instructions (src/core/cores.mjs).
     setWatchpoints(list, { onLog = null } = {}) {
       live(); notPaused('setWatchpoints');
       for (const r of list) {
         if (!(r.lo >= 0 && r.hi <= 2 ** 32 && r.lo < r.hi) || ![1, 2, 3].includes(r.kind)) throw new RangeError(`setWatchpoints: ${JSON.stringify(r)}: lo < hi within 32 bits, kind 1, 2 or 3`);
       }
       watchHooks.log = onLog ?? logHit;
+      if (cores !== null) cores.late = null;
       mem.setWatchpoints(list, watchHooks);
     },
     watchHit() { return lastWatch; },

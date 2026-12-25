@@ -62,8 +62,9 @@ let winNext = 0;
 let stub = null;                                                         // the lab stub (src/dev/stub.mjs)
 let smcHook = (o) => {};
 export function setSmcHook(f) { smcHook = f; }
-export const ctx = { pc: () => 0, insns: () => 0, mdr: () => 0, io: null }; // current_cpu pc / insns / MDR for device logs, strict;
-// io: called at each CPU device access before the device sees it (the machine's time option, src/dev/sched.mjs sync)
+export const ctx = { pc: () => 0, insns: () => 0, mdr: () => 0, io: null, core: null }; // current_cpu pc / insns / MDR for device logs, strict;
+// io: called at each CPU device access before the device sees it (the machine's time option, src/dev/sched.mjs sync);
+// core: the running core's number for a watchpoint's record, null on a machine without the cores option
 // ---- debug hooks (src/debug/, machine.mjs): off unless a debugger installs them, and tested only on slow paths.
 // MT, the MMIO trace: MT(dir 0 read / 1 write, addr, value, size, region name, cpu 0 (the CPU) / -1 (the debugger), err).
 // The memory_region_ops_read/write lines: a read after the device returned (a bus error with value
@@ -74,9 +75,10 @@ export function setMmioTrace(f) { MT = f; }
 // Watchpoints, per CPU virtual address as GDB's (0x6xxxxxxx and its uncached alias 0xAxxxxxxx are separate
 // ranges): a 64 KiB page holding a watched byte loses its RP/WP fast entries (WPG), so only slowLd/slowSt see it and
 // check it (WON). Only CPU data accesses hit; debugger accesses, device-side accesses and code fetches never do. A
-// 'stop' entry records the first hit in WHIT and calls WHOOK.stop() (the machine sets S.kick inside a continue); a
-// 'log' entry calls WHOOK.log(record) and touches nothing else. Record: {id, kind, addr (the access), hit (the
-// reported address: the watchpoint's start), size, dir 'r'/'w', value, pc, insns}.
+// 'stop' entry records the first hit in WHIT and calls WHOOK.stop() (the machine sets S.kick inside a continue, and in
+// another core's turn, which ends there: src/core/cores.mjs); a 'log' entry calls WHOOK.log(record) and touches nothing
+// else. Record: {id, kind, addr (the access), hit (the reported address: the watchpoint's start), size, dir 'r'/'w',
+// value, pc, insns, core (with the cores option: the core that made the access, whose pc and insns these are)}.
 let WON = false, WL = [];
 const WPG = new Uint8Array(65536);
 export let WHIT = null;
@@ -105,7 +107,7 @@ function watchCheck(a, w, dir, v) {
   for (let i = WL.length - 1; i >= 0; i--) {
     const r = WL[i];
     if ((r.kind & (dir + 1)) !== 0 && a < r.hi && a + w > r.lo) {
-      const rec = { id: r.id, kind: r.kind, addr: a, hit: r.lo, size: w, dir: dir ? 'w' : 'r', value: v >>> 0, pc: ctx.pc() >>> 0, insns: ctx.insns() };
+      const rec = { id: r.id, kind: r.kind, addr: a, hit: r.lo, size: w, dir: dir ? 'w' : 'r', value: v >>> 0, pc: ctx.pc() >>> 0, insns: ctx.insns(), ...(ctx.core !== null ? { core: ctx.core() } : {}) };
       if (!r.stop) WHOOK.log(rec);
       else if (WHIT === null) { WHIT = rec; WHOOK.stop(); }
     }

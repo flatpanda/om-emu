@@ -63,10 +63,11 @@
 // Traces and stops (the live debug route's probe, break and watch ops, src/debug/live.mjs; the armed sets are the
 // script's: sent whole at each trace: or break: token and again after each restart): trace:PC[,PC...] and
 // trace:mem:ADDR:LEN[:r|w|rw] record each hit while later steps run (a step's record: hits, the first HITS_PER_STEP,
-// hits_dropped, hit_counts), trace:off disarms; trace:PC@N records core N's arrivals alone (a stop holds CPU 0 only, so
-// break: takes none); core:N reads native CPU 1, 2 or 3 (the route's core op); break:PC[,PC...] and break:mem:ADDR:LEN[:r|w|rw] stop the firmware
-// inside the step that meets one (its record: stopped), where only the AT_STOP kinds run until resume, whose record
-// carries the rest of that step; break:off disarms. A run that ends at a stop (its tokens done) or fails there ends
+// hits_dropped, hit_counts), trace:off disarms; trace:PC@N records core N's arrivals alone (a stop at a pc holds CPU 0
+// only, so break:PC takes none); core:N reads native CPU 1, 2 or 3 (the route's core op); break:PC[,PC...] and
+// break:mem:ADDR:LEN[:r|w|rw] (any core's access: stopped.watch.core) stop the firmware inside
+// the step that meets one (its record: stopped), where only the AT_STOP kinds run until resume, whose record carries the
+// rest of that step; break:off disarms. A run that ends at a stop (its tokens done) or fails there ends
 // with the firmware held (StopEnd unwinds the tick: nothing runs after the stop) and the summary's ended_at_stop.
 //   input(inp)   one raw input as POST /api/input takes it, its result; listed in the summary as the tokens' are
 //                (a debug write, setReg(s) or call with mem among pokes, a harness token among harness_inputs, a
@@ -1194,7 +1195,7 @@ export async function openSession(o = {}) {
   const holdStop = (srec) => {
     const rec = running, rt = Number(srec.regs.pc);
     rec.stopped = { kind: srec.stop, pc: h8(notationOf(rt)), lab_ns: srec.lab_ns, regs: srec.regs, ...(srec.hook ? { hook: srec.hook } : {}),
-      ...(srec.watch ? { watch: { range: stops.mem[srec.watch.id] ? label(stops.mem[srec.watch.id]) : srec.watch.id, addr: srec.watch.addr, size: srec.watch.size, dir: srec.watch.dir, value: srec.watch.value, pc: h8(notationOf(Number(srec.watch.pc))) } } : {}) };
+      ...(srec.watch ? { watch: { range: stops.mem[srec.watch.id] ? label(stops.mem[srec.watch.id]) : srec.watch.id, addr: srec.watch.addr, size: srec.watch.size, dir: srec.watch.dir, value: srec.watch.value, pc: h8(notationOf(Number(srec.watch.pc))), ...(srec.watch.core !== undefined ? { core: srec.watch.core } : {}) } } : {}) };
     stopCount += 1;
     held = { step: rec.step, token: rec.token, kind: srec.stop, pc: rec.stopped.pc, lab_ns: srec.lab_ns };
     try {

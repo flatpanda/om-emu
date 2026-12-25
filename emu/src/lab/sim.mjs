@@ -82,8 +82,16 @@ export class Simulator {
     // {pcs (a Set), stopped(stop)}. Its breakpoints join the harness's at every continue, and a continue or step that
     // ends on one of its stops (a pc of pcs the harness did not ask for, a stopping watchpoint) is held in stopped()
     // until the debugger lets it go, then goes on (off a breakpoint by a single step), so the harness sees only its own
-    // stops.
+    // stops. A watchpoint another core hits in a turn the lab runs itself (its idle steps, src/core/cores.mjs turn) is
+    // held there, core 0 at the harness's stop (during 'turn'), and the turn then goes on.
     this.debug = null;
+    if (this.m.cores) {
+      this.m.cores.onWatch = (watch) => {
+        if (this.debug === null) return false;
+        this.debug.stopped({ kind: 'watch', pc: this.m.getRegs()[9] >>> 0, watch, during: 'turn' });
+        return true;
+      };
+    }
   }
   // env.labKills (the node host's --debug-api SIGUSR2 count, a simulated lab crash; test/test_host.mjs): a kill since this
   // lab was made fails every later packet, read and write (status() then raises, so the
@@ -148,18 +156,20 @@ export class Simulator {
   // from where the debugger left the pc, unless that is one of the harness's breakpoints, which the harness takes as
   // its own stop. A continue from a breakpoint pc stops at once, so a debug breakpoint is left by a single step first
   // (no interrupt accepted; its own watch hit is a stop too), except where a watch stop ended right before it, whose
-  // breakpoint is then reported (as a standalone continue does). A debugger that let go (stopped() cleared this.debug)
-  // has cleared its stops, so a stop after that is the harness's.
+  // breakpoint is then reported (as a standalone continue does). A watch stop of another core's hit is inside the other
+  // cores' turns: the continue goes on with them, whatever core 0 stands at. A debugger that let go (stopped() cleared
+  // this.debug) has cleared its stops, so a stop after that is the harness's.
   _debugCont() {
     const m = this.m;
     let st = m.lastStop();
     for (;;) {
       const d = this.debug;
       if (d === null) return;
-      const pc = m.getRegs()[9] >>> 0;
+      const pc = m.getRegs()[9] >>> 0, other = st?.kind === 'watch' && (m.watchHit()?.core ?? 0) !== 0;
       if (st?.kind === 'watch') d.stopped({ kind: 'watch', pc, watch: m.watchHit(), during: 'continue' });
       else if (st?.kind === 'break' && d.pcs.has(pc) && !this.breakpoints.has(pc)) d.stopped({ kind: 'break', pc, during: 'continue' });
       else return;
+      if (other) { this._cont(); st = m.lastStop(); continue; }
       const at = m.getRegs()[9] >>> 0;
       if (this.breakpoints.has(at)) return;
       if (this.debug?.pcs.has(at)) {

@@ -58,10 +58,10 @@
 // pattern with * and ? (the last match by name). Relative LOCAL and FILE paths of the tokens resolve against --out.
 // Traces and stops: trace:PC[,PC...][:stack=N] and trace:mem:ADDR:LEN[:r|w|rw] record each hit in the later steps'
 // records, with N stack words per pc hit (trace:off disarms), a PC@N core N's arrivals alone (0 to 3; a plain PC any
-// core's); core:N reads native CPU 1, 2 or 3 (registers, tasks, idle or running); break:PC[,PC...] and break:mem:ADDR:LEN[:r|w|rw] end the
-// step that meets one at the stop (at a hooked pc before the hook answers), where the next tokens (reads, dumps, writes,
-// a call, after break:off at a watchpoint's stop, expects, the card, trace:, break:) run until resume (break:off
-// disarms). A run whose tokens end at a stop ends there, nothing run after it (the summary's ended_at_stop, the last
+// core's); core:N reads native CPU 1, 2 or 3 (registers, tasks, idle or running); break:PC[,PC...] (CPU 0's) and
+// break:mem:ADDR:LEN[:r|w|rw] (any core's access) end the step that meets one at the stop (at a hooked pc before the
+// hook answers), where the next tokens (reads, dumps, writes, a call, after break:off at a watchpoint's stop, expects,
+// the card, trace:, break:) run until resume (break:off disarms). A run whose tokens end at a stop ends there, nothing run after it (the summary's ended_at_stop, the last
 // line), exit 0 when every step passed.
 // Exit 0 when every step passed; 1 a firmware or lab error, a refused input or option, a local file a step cannot write
 // or an --out it cannot make ('FILE: cannot write it (CODE)'), or a failed expect (the step named on stderr); 2 a usage

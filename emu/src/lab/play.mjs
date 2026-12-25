@@ -4904,6 +4904,7 @@ export class PlaySession extends N.NavSession {
     if (drive && !base.lens.mount?.power) throw new ValueError(`scene: zoom_drive: ${base.lens.mount ? `the ${base.lens.mount.name} is no power zoom` : 'no lens asked for'}`);
     const next = { ...SC.applySceneChange(this.zoom_now(base) ?? base, c), liveview: base.liveview, captures: base.captures, clips: base.clips, frame_no: base.frame_no };
     if (want !== null) next.liveview = want;
+    if (next.meter === 'frame' && !this.camapp?.can_meter()) throw new ValueError(`scene: meter frame: ${this.camapp ? `the metering job of ${MODEL} is not read (S-METER: E143, E146 and E147)` : 'the camera application does not run'}`);
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SCENE`);
     this.scene = next;
     if (this.lens && next.lens.focal_mm !== base.lens.focal_mm) this.zoom_replan = lab.lab_time() + LENS_REPORT_NS;

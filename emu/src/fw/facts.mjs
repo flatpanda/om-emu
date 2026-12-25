@@ -3882,6 +3882,59 @@ export function aeResult(img) {
   return found[0];
 }
 
+// EXP's metering job and its request (fact 'ae_meter', src/lab/camapp.mjs S-METER; docs/hle-gaps/4.3.md 4.3.88): CPU 2's
+// function that makes the AE result's record from a frame's grid of brightness and its areas (E143 0x5058391c, E146
+// 0x505630cf, E147 0x505733a9). Its four places are read by their bytes, each once on these three bodies and on none of
+// the others (X, a byte scan), whose job has another form:
+//   the job       `mov (a0),d0; cmp 1,d0; beq; jmp; mov 2,d0; mov d0,(a0)`, its state word's test (E143 0x5058392b),
+//                 after the entry `movm; add -n,sp` and the load of the state's offset, before that of the record's;
+//                 then CPU 2's three buffers' offset in the record, `add n,d0` after the record's own at +116 to +124
+//   the request   the copy to the evaluation's arguments (E143 0x5058349b): the grid's cells and address, the areas,
+//                 std, the grid's offset, the counts of the areas in use (faces' block + the load after it)
+//   the zoom      `movhu (n,a2),d0; mov a3,a0; movhu d0,(12,sp)` (E143 0x505833d4)
+//   an area       the offsets of its sums, geometry rows (+20) and gains (E143 0x50583f06): 16 rows lie between the
+//                 rows' start and the gains, of 10 bytes on E143, 14 on E146 and E147, whose rows begin with the place
+// black: the selection of the optical black, 16 bytes after the grid's address (D: E143 0x5058434b, E146 0x505645e9).
+// Returns the offsets, or undefined where the body has no such job; throws where it has only a part of the four.
+const METER_STATE = [0x70, 0xa0, 0x01, 0xc8, 0x05, 0xcc, null, null, 0x80, 0x02, 0x60];
+const METER_FILL = [0x9a, null, 0xf1, 0x6a, 0xf8, 0x62, null, 0x97, 0xf0, 0x73, 0xf8, 0x62, null, 0x95, 0x12, 0xf8, 0x73, 0x02, 0xf8, 0x02, null, 0xf1, 0x7d,
+  0xf8, 0x13, 0x04, 0x00, 0xf8, 0x13, 0x08, 0x70, 0xfa, 0xd2, null, null, 0xf8, 0x13, 0x0c, 0xfa, 0x44, null, null, 0x90, 0x10, 0xf1, 0x7c, 0xcd, null, null, null, null,
+  0xf1, 0xe8, 0x95, 0x14, 0xf1, 0x7d, 0x2c, 0xb8, 0x00, 0xe8, 0x61, 0x70, 0x23, 0x28, 0xf8, 0x11, 0x04, 0xf8, 0x60, null, 0x85, null, 0xf8, 0x71, 0x0a, 0xf8, 0x60, null, 0xf8, 0x71, 0x0c,
+  0xfa, 0x00, null, null, 0xf8, 0x71, 0x08];
+// (after `mov FACES,a1`, the counts' place behind it an 8-bit or, on E147, a 16-bit immediate)
+const METER_SPOTS = [[0x90, null], [0x24, null, null]].map((n) => [0xf1, 0x69, 0xf0, 0x41, ...n, 0xfa, 0x53, null, null, 0xf1, 0x74, 0xf8, 0x40, 0x01]);
+const METER_ZOOM = [0xfa, 0x62, null, null, 0x9c, 0xf8, 0x93, 0x0c];
+const METER_AREA = [0xf1, null, 0xfa, 0xc0, null, 0x00, 0x42, null, 0xf1, null, 0x28, 0x14, 0x42, null, 0xf1, null, 0xfa, 0xc0, null, 0x00, 0x42, null, 0xfa];
+export function aeMeter(img) {
+  const u16 = (o) => img[o] | img[o + 1] << 8, one = (pat, what) => oneAt(img, pat, 'aeMeter', what);
+  const at = { state: one(METER_STATE, 'metering jobs'), fill: one(METER_FILL, 'copies of the metering request'), zoom: one(METER_ZOOM, 'reads of the metered zoom'), area: one(METER_AREA, 'readers of the metered areas') };
+  if (at.state === null && at.fill === null) return undefined;
+  const no = (what) => { throw new Error(`aeMeter: the metering job at ${h8(0x50000000 + (at.state ?? at.fill))} without ${what}`); };
+  for (const [k, v] of Object.entries(at)) if (v === null) no(`its ${k}`);
+  // the job: E143 loads an offset, `mov n,a0; add d3,a0`; E146 and E147 add it, `add n,d0`
+  const first = (from, to, pats) => { for (let p = from; p < to; p++) for (const [pat, k] of pats) if (bytesAt(img, p, pat)) return u16(p + k); return null; };
+  let entry = null;
+  for (let p = at.state - 0x20; p < at.state; p++) if (bytesAt(img, p, [0xcf, 0xf0, 0xfa, 0xfe])) entry = p;
+  if (entry === null) no('its entry');
+  const own = [[[0x24, null, null, 0xf1, 0x6c], 1], [[0xfa, 0xc0, null, null, 0x42], 2]], after = at.state + METER_STATE.length;
+  const state = first(entry, at.state, own), record = first(after, after + 0x10, own);
+  let buffers = null;
+  for (let p = after; p < after + 0x80 && buffers === null; p++) if (bytesAt(img, p, [0x28, 0x7c, 0x42])) buffers = first(p + 3, p + 0x18, [[[0xfa, 0xc0, null, null, 0x42], 2]]);
+  if (state === null || record === null || buffers === null) no('its offsets');
+  const f = at.fill, win = img[f + 1], cells = win + img[f + 6], grid = win + img[f + 20], std = METER_FILL.indexOf(0x60, 60) + 1;
+  let spots = null;
+  for (let p = f + METER_FILL.length; p < f + METER_FILL.length + 0x40 && spots === null; p++) {
+    if (img[p] !== 0x25) continue;
+    if (bytesAt(img, p + 3, METER_SPOTS[0])) spots = u16(p + 1) + img[p + 8];
+    else if (bytesAt(img, p + 3, METER_SPOTS[1])) spots = u16(p + 1) + u16(p + 8);
+  }
+  if (img[f + 12] !== img[f + 6] + 2 || spots === null) no('the request it copies');
+  const gains = img[at.area + 18], sums = img[at.area + 4], row = (gains - 20) / 16;
+  if (!Number.isInteger(row) || row < 10 || sums !== gains + 8) no('the areas it reads');
+  return { job: 0x50000000 + entry, state, record, buffers, std: img[f + std], cells, grid, black: grid + 16, areas: win + u16(f + 33), area: { row, gains, sums },
+    zoom: u16(at.zoom + 2), offset: u16(f + METER_FILL.length - 5), spots };
+}
+
 // The event that ends a GUI animation (fact 'gui_events.animation_end', src/lab/camapp.mjs S-ANIMATION; docs/hle-gaps/
 // 4.1.md 4.1.50, 4.4.md 4.4.11): the number the firmware's event-name table, {u32 number, u32 name} (src/lab/play.mjs
 // EV_NAMES), gives "EVT_END_ANIMATION" (E118: the entry 0x60fa79f0, D). One string and one entry on each of the 19
@@ -10216,7 +10269,7 @@ export function readPlacedFacts({ img, at }) {
 // routine (only vector_page and dram_size for reset_head null, the E143 family's; and vsc: {levels} on a kind-3 VSC's), {res: {font_limit, string_limit}},
 // {menu: {list_menu, tab_memory, page_memory, take, caller, task}}, {kernel: {cpus, handlers}}, {errlog: {entry}}, {scpu: {backup, watchdog}}, {display:
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
-// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {gui_events: {animation_end}}, {iic:
+// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
 // {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
@@ -10263,6 +10316,8 @@ export function readFacts({ img, family, resLoad }) {
   facts.lens = { mount: lensMount(img), focal: builtinFocal(img), flags: lensWords(img), aperture: lensAperture(img), focus: lensFocus(img) };
   facts.ae_plan = aePlan(img);
   facts.ae_result = aeResult(img);
+  const meter = aeMeter(img);
+  if (meter !== undefined) facts.ae_meter = meter;
   facts.gui_events = { animation_end: animationEnd(img) };
   facts.iic = { waits: iicWaits(img) };
   const touch = touchI2c(img);

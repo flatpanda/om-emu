@@ -16,7 +16,15 @@
 //                   the lab calls, reads back from its eleven objects as given; after a plan the seven BVs are the
 //                   scene's, the limit 0 and no face. Control: the mutant no-aewriter, the lab's three property writes
 //                   until 2026-12-24, leaves the other four BVs as the start did and makes the same plans at each EV
-//   node emu/test/test_expose.mjs [--session | --settings | --result]
+//                   E144 and E118, whose metering job is not read, refuse a scene with meter=frame
+//   exposeMeterSession  S-METER (the same section), on E143, E146 or E147 (OM_EMU_MODEL): the firmware's metering job on
+//                   a scene, the metering mode chosen in the camera's menu (Camera menu 1, page 5: ESP, centre-weighted,
+//                   spot), each checked by the object the plan reads. A window 2 EV above the scene's level in a wall
+//                   2 EV below it gives a plan of its own to each mode, the spot's 2 EV above; the plan follows the mode
+//                   as the menu closes. A grey card gives the plan S-EXPOSE's one BV gives, at EV 6, 12 and 16, but in
+//                   ESP at EV 16, where the firmware's ESP takes a quarter off what lies above BV 9 (E143 0x50558c0b,
+//                   D). Control: with the scene's meter back at ev the three modes plan the window alike
+//   node emu/test/test_expose.mjs [--session | --settings | --result | --meter]
 import zlib from 'node:zlib';
 
 const CALC = 0x50597E82;      // take_expose_calculate (E143's; A() on another body)
@@ -168,6 +176,10 @@ async function results(mutant) {
     for (const [k, v] of Object.entries(out.given)) if (k === 'faces') rec.setUint8(at[k], v); else rec.setInt16(at[k], v, true);
     cam.ae_write(lab.alloc(new Uint8Array(rec.buffer), 32));
     out.got = read();
+    if (!cam.can_meter()) {
+      pl.apply({ type: 'scene', change: { meter: 'frame' }, t_wall: pl.wall(), seq: ++seq });
+      out.refused = pl.input_error ?? 'accepted';
+    }
   }
   pl.close_session();
   return out;
@@ -186,14 +198,76 @@ export async function exposeResultSession() {
     ok(THREE.every((k) => m.objects[k] === bv) && BVS.filter((k) => !THREE.includes(k)).every((k) => m.objects[k] === 0), `${who}, EV ${ev}, the mutant no-aewriter: three BVs, the others as the start left them: ${J(m.objects)}`);
     ok(J(plan) === J(m.plan), `${who}, EV ${ev}: the plan is the one of the three writes: ${J(plan)}, ${J(m.plan)}`);
   }
+  const METERS = ['E143', 'E146', 'E147'].includes(who);
+  ok(METERS ? r.refused === null : /meter frame.*S-METER/.test(r.refused), `${who}: meter=frame ${METERS ? 'is taken' : 'refused'}: ${r.refused}`);
+  return { checks, bad };
+}
+
+const METERING = 0x80A1, MODES = [['esp', 2, null], ['centre', 0, 'down'], ['spot', 1, 'down']];   // [the object's value, the key from the one before]
+export async function exposeMeterSession() {
+  const bad = [];
+  let checks = 0;
+  const J = JSON.stringify, ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  const { MenuWalk, screenTexts } = await import('../src/lab/menuwalk.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })),
+    wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, cam = s.camapp;
+  let seq = 0;
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const input = (inp, ms) => { pl.apply({ ...inp, t_wall: pl.wall(), seq: ++seq }); idle(ms); };
+  const press = (id) => { input({ type: 'key', id, action: 'down' }, 150); input({ type: 'key', id, action: 'up' }, 700); };
+  const plan = () => [cam.plan.tv, cam.plan.av, cam.plan.sv, cam.plan.bv];
+  const scene = (change) => { input({ type: 'scene', change }, 50); return plan(); };
+  const mode = () => lab.call(A(OBJECT_GET), { d0: METERING, d1: 0, a0: 0 }, null, null, 2000000).d0;
+  // the menu to its row Metering, `key` on the list of modes, OK and out
+  const choose = (key) => {
+    const page = () => { try { return screenTexts(lab.draw_log, s.frame('boundary')).some((t) => t.text === 'Metering'); } catch { return false; } };
+    press('menu');
+    if (!page()) input({ type: 'dial', id: 'sub', detents: -1 }, 900);
+    for (let i = 0; i < 8 && !page(); i++) press('right');
+    new MenuWalk({ press, frame: () => s.frame('boundary'), draws: () => lab.draw_log, steps: () => s.osd_steps() }).to([{ row: ['Metering'] }]);
+    press(key); press('ok'); press('menu');
+  };
+  idle(2000);
+  const level = Object.fromEntries([6, 12, 16].map((ev) => [ev, scene({ preset: 'grey', ev })])), got = {};
+  ok(!pl.stand_ins_in_use().includes('S-METER'), `${MODEL}: no S-METER before a scene asks for it`);
+  for (const [name, value, key] of MODES) {
+    if (key) choose(key);
+    const g = got[name] = { closed: plan(), grey: {} };
+    ok(mode() === value, `${MODEL}, ${name}: the menu's choice is metering ${value}: ${mode()}`);
+    g.ev = scene({ preset: 'window', ev: 12, meter: 'ev' });
+    for (const ev of [6, 12, 16]) g.grey[ev] = scene({ preset: 'grey', ev, meter: 'frame' });
+    g.window = scene({ preset: 'window', ev: 12 });
+  }
+  ok(pl.stand_ins_in_use().includes('S-METER'), `${MODEL}: S-METER among the stand-ins in use`);
+  const bv = (p) => p[3], W = MODES.map(([n]) => got[n].window), all = J(MODES.map(([n]) => [n, got[n]]));
+  ok(new Set(W.map((p) => J(p.slice(0, 3)))).size === 3, `${MODEL}: the window planned three ways, ESP, centre-weighted and spot: ${J(W)}`);
+  ok(Math.abs(bv(got.spot.window) - 1792 - 512) <= 4, `${MODEL}: the spot, on the window, 2 EV above the scene's level: ${J(got.spot.window)}`);
+  ok(['esp', 'centre'].every((n) => bv(got[n].window) > 1792 - 512 && bv(got[n].window) < bv(got.spot.window)), `${MODEL}: ESP and centre-weighted between the wall and the window: ${J(W)}`);
+  ok(MODES.every(([n]) => J(got[n].ev) === J(level[12])), `${MODEL}, the control meter=ev: one plan of the window in each mode, the level's: ${J(MODES.map(([n]) => got[n].ev))}, ${J(level[12])}`);
+  for (const [n] of MODES) for (const ev of [6, 12, 16]) {
+    if (n === 'esp' && ev === 16) ok(bv(got.esp.grey[16]) === 2816 - (2816 - 2304) / 4, `${MODEL}: a grey card at EV 16 in ESP, a quarter off what is above 2304: ${J(got.esp.grey[16])}`);
+    else ok(J(got[n].grey[ev]) === J(level[ev]), `${MODEL}, ${n}: a grey card at EV ${ev} plans as its level does: ${J(got[n].grey[ev])}, ${J(level[ev])}`);
+  }
+  // (as the menu closes the scene is still the window, metered by its frame)
+  ok(J(got.centre.closed) === J(got.centre.window) && J(got.spot.closed) === J(got.spot.window), `${MODEL}: the plan follows the mode as the menu closes: ${all}`);
+  pl.close_session();
+  if (process.env.OM_EXPOSE_SHOW) console.log(`${MODEL}: ${all}`);
   return { checks, bad };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const argv = process.argv.slice(2), all = !argv.includes('--session') && !argv.includes('--settings') && !argv.includes('--result');
+  const argv = process.argv.slice(2), all = !argv.includes('--session') && !argv.includes('--settings') && !argv.includes('--result') && !argv.includes('--meter');
   let n = 0;
   for (const [flag, what, fn] of [['--session', 'the lens and S-EXPOSE', exposeSessions], ['--settings', 'the plan while a setting is made', exposeSetSession],
-    ['--result', 'the AE result by the firmware\'s writer', exposeResultSession]]) {
+    ['--result', 'the AE result by the firmware\'s writer', exposeResultSession],
+    ['--meter', 'the metering modes on a scene', exposeMeterSession]]) {
     if (!all && !argv.includes(flag)) continue;
     const r = await fn();
     console.log(`${what}: ${r.checks - r.bad.length}/${r.checks}`);

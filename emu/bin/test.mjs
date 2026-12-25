@@ -3655,6 +3655,14 @@ if (take("the AE result's writer")) {
   runs.filter(([, r]) => r.status !== 0).forEach(([m, r]) => console.log(`   ${m}: ${(r.stdout + r.stderr).trim()}`));
   bad += runs.filter(([, r]) => r.status !== 0).length;
 }
+// S-METER: the firmware's metering job on a scene, the mode chosen in the camera's menu (docs/hle-gaps/4.3.md 4.3.88)
+if (take("the metering modes on a scene (S-METER)")) {
+  const runs = await Promise.all(['E143', 'E146', 'E147'].map(async (m) => [m, await spawnPool(process.execPath,
+    [new URL('../test/test_expose.mjs', import.meta.url).pathname, '--meter'], { env: { ...process.env, OM_EMU_MODEL: m } })]));
+  console.log(`the metering modes on a scene (S-METER): ${runs.map(([m, r]) => `${m} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.filter(([, r]) => r.status !== 0).forEach(([m, r]) => console.log(`   ${m}: ${(r.stdout + r.stderr).trim()}`));
+  bad += runs.filter(([, r]) => r.status !== 0).length;
+}
 // S-EXPOSE's readers under camapp 1 and control camapp 3, and the EXP callback that would write the AE results run natively as far
 // as it goes (test_expcb.mjs, --take probe with --cpu2 native: EXP_MOVIE's AE request stops before the callback);
 // cam.c's inits and requests natively, step by step (camDriverSession); its second init against S-CAMFE, and its

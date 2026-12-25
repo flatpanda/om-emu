@@ -195,7 +195,7 @@ const dosPath = (t, s) => {
 // here; only the forms are the token's: liveview 1|0, on|off or true|false; a number, or A/B as the quotient
 // (shutter_s=1/125); af_point=X/Y; layer.N.FIELD=V, a field of the preset's layer N (one layer a token); photo=FILE.jpg,
 // a picture of the user's own as the scene (openSession's checkStep reads the file: host/scenephoto.mjs)
-const SCENE_FORMS = 'scene:on, scene:off or scene:KEY=VALUE[,KEY=VALUE] (preset, liveview, ev, focal_mm, aperture, focus_m, mode, shutter_s, iso, comp_ev, af_point=X/Y, layer.N.depth_m, layer.N.speed, photo=FILE.jpg, photo_mm)';
+const SCENE_FORMS = 'scene:on, scene:off or scene:KEY=VALUE[,KEY=VALUE] (preset, liveview, ev, meter, focal_mm, aperture, focus_m, mode, shutter_s, iso, comp_ev, af_point=X/Y, layer.N.depth_m, layer.N.speed, photo=FILE.jpg, photo_mm)';
 const NUM = '-?\\d+(?:\\.\\d+)?';
 function sceneChange(t, text) {
   if (text === 'on' || text === 'off') return { liveview: text === 'on' };

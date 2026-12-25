@@ -53,7 +53,7 @@ import path from 'node:path';
 import { accelerometer, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost } from '../src/fw/facts.mjs';
 import { ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
-  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, ANIMATION_END_E143, aePlanCommit, aeResult, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
+  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, aePlanCommit, aeResult, aeMeter, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, MOVIE_TIMECODE_E143, movieTimecode, MOVIE_FILE_E143, movieFile, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake } from '../src/fw/facts.mjs';
@@ -463,6 +463,11 @@ const LENS_PARTS_FOUND = {
 // The exposure plan's fields (ae_plan; src/fw/facts.mjs aePlan): E118's as src/fw/models.mjs gave them by hand (D:
 // 0x505bb826, 0x505bb85f, 0x505bb893), E145's as read at its publish (D: 0x50404435 on)
 const AE_PLAN_FOUND = { E143: AE_PLAN_FIELDS_E143, E118: { tv: 2, sv: 6, av: 10 }, E145: { tv: 4, sv: 8, av: 12 } };
+// EXP's metering job and its request (ae_meter; aeMeter), read in the disassembly of the three bodies that have it (D);
+// the other 16 have none
+const AE_METER_FOUND = { E143: AE_METER_E143,
+  E146: { job: 0x505630CF, state: 8152, record: 7256, buffers: 240, std: 52, cells: 200, grid: 204, black: 220, areas: 1300, area: { row: 14, gains: 244, sums: 252 }, zoom: 7062, offset: 7072, spots: 7152 },
+  E147: { job: 0x505733A9, state: 8760, record: 7448, buffers: 256, std: 52, cells: 200, grid: 204, black: 220, areas: 1300, area: { row: 14, gains: 244, sums: 252 }, zoom: 7062, offset: 7072, spots: 7344 } };
 // The AE result's writer and its record's fields (ae_result; aeResult), read in the disassembly of each body's writer (D)
 const aeRecord = (esp, esp_alone, centre, faces, writer) => ({ writer, spot: 0, esp, esp_alone, centre, mean: centre + 2, inner: centre + 4, outer: centre + 6, limit: centre + 8,
   face_max: faces - 12, face_min: faces - 10, faces });
@@ -1703,7 +1708,7 @@ const E143_FACTS = {
   display: { change_task: true, change_entry: null, queue_word: 0x600432D4, queue_id: 0x88, task_init: 0x501C2F13, init_2nd: null, frame_wait: 0x60043088, timer_sleep: 0x501C2E94,
     sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] }, through: null },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },
-  touch_panel: { driver: true }, lens: { mount: true, focal: null, ...LENS_PARTS_FOUND.E143 }, ae_plan: AE_PLAN_FIELDS_E143, ae_result: AE_RESULT_E143, gui_events: { animation_end: ANIMATION_END_E143 }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
+  touch_panel: { driver: true }, lens: { mount: true, focal: null, ...LENS_PARTS_FOUND.E143 }, ae_plan: AE_PLAN_FIELDS_E143, ae_result: AE_RESULT_E143, ae_meter: AE_METER_E143, gui_events: { animation_end: ANIMATION_END_E143 }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
   release: RELEASE_FOUND.E143,
   func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143, touch_shoot: TOUCH_SHOOT_E143,
   sound_level: { request: 671, end: 0x50B8398E },
@@ -2520,6 +2525,16 @@ export function factsTests() {
     if (lp) ok(same({ flags: got.lens?.flags, aperture: got.lens?.aperture, focus: got.lens?.focus }, lp), `${code}: lens ${hx(got.lens ?? got)}, found ${hx(lp)}`);
     if (ap) ok(same(got.ae_plan, ap), `${code}: ae_plan ${hx(got.ae_plan ?? got)}, found ${hx(ap)}`);
     ok(same(got.ae_result, AE_RESULT_FOUND[code]), `${code}: ae_result ${hx(got.ae_result ?? got)}, found ${hx(AE_RESULT_FOUND[code])}`);
+    ok(same(got.ae_meter, AE_METER_FOUND[code]), `${code}: ae_meter ${hx(got.ae_meter ?? 'none')}, found ${hx(AE_METER_FOUND[code] ?? 'none')}`);
+    // a changed job is refused: E147's with another state value, without the request's copy, its zoom read and its areas'
+    if (code === 'E147') {
+      const tried = [[0x505733CD, /without its state/], [0x50572F1B, /without its fill/], [0x50572E51, /without its zoom/], [0x50574416, /without its area/]].map(([at, re]) => {
+        const m = img.slice();
+        m[at - 0x50000000] ^= 0x01;
+        try { return JSON.stringify(aeMeter(m)); } catch (e) { return re.test(e.message) || e.message; }
+      });
+      ok(tried.every((x) => x === true), `E147's changed metering job refused: ${JSON.stringify(tried)}`);
+    }
     // the rules refuse a form they do not know: E118's image with the slot test's second load, the derive's `clr d0`,
     // the distance getter's compare, the publish's Tv field load, the AE result writer's first id
     // and its `mov a0,a3` and the event's name changed

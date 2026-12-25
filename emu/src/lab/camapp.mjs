@@ -231,7 +231,7 @@ import * as PI from './playindex.mjs';
 import { zoomLimit, zoomTo, zoomMove, zoomWindow, squareView, zoomFrame, enlargeRecord } from './playzoom.mjs';
 import { A, MODEL, ON_LAB_MODEL, MODEL_INFO, IMAGE_BASE, knob, fact, isUnmapped } from '../fw/model.mjs';
 import * as K from './kernel.mjs';
-import { RECVIEW_E143, ZOOM_STEPS_E143, ENLARGE_STATUS_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, INDEX_RECORD_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_TIMECODE_E143, MOVIE_FILE_E143, MOVIE_RATE_CODES, MOVIE_RATES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, outputDeviceRequest, fixedOutput, valueAt } from '../fw/facts.mjs';
+import { RECVIEW_E143, ZOOM_STEPS_E143, ENLARGE_STATUS_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, INDEX_RECORD_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_TIMECODE_E143, MOVIE_FILE_E143, MOVIE_RATE_CODES, MOVIE_RATES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, outputDeviceRequest, fixedOutput, valueAt } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { C3dStandIn } from './c3d.mjs';
 import { DISP_FRAME_START } from './cpu3.mjs';
@@ -330,6 +330,11 @@ import { driveIds, DRIVE_NORMAL, DRIVE_SELF, DRIVE_CUSTOM, MODE_RECVIEW, MODE_SH
 //              input on the shooting screen. On the setting screens over the live view (+/-, ISO, the direct menus)
 //              the application runs the calculation itself as the value changes, and the lab takes its plan over
 //              (plan_follow, 4.2.13)
+//   S-METER    (a scene with meter=frame; E143, E146 and E147, fact ae_meter) the record is the firmware's own: EXP's
+//              metering job (E143 0x5058391c) runs on the lab CPU, for CPU 2, on a request made by hand, and the
+//              metering mode chosen in the menu decides. What the lab gives it is the AE unit's part, from S-SCENE's
+//              linear light (scene.mjs sceneLight): the grid of 18 x 18 cells and the spot's sums, as a frame exposed
+//              for the BV the plan last took would give them (docs/hle-gaps/4.3.md 4.3.88; METER_FIELD below)
 
 // BROKER_INIT: the event broker's init, which the boot chain calls through its wrapper (the port places it by
 // src/fw/facts.mjs brokerInit)
@@ -1220,11 +1225,28 @@ const LENS_LOCK = (ON_LAB_MODEL ? LENS_DRIVER_E143 : valueAt(FACTS[MODEL] ?? {},
 // S-EXPOSE: the AE result objects of the three metering modes and the setter (the mutant no-aewriter, and a body whose
 // facts have no writer), the plan and its output
 const BV_OBJECTS = [0xC12A, 0xC0BA, 0xC0CA], PROP_SET = A(0x5004188B), EXPOSE_CALC = A(0x50597E82);
-// the AE result's writer with its record's fields (src/fw/facts.mjs aeResult); null where the body's facts have none
+// the AE result's writer with its record's fields, and EXP's metering job with its request's (src/fw/facts.mjs aeResult,
+// aeMeter); null where the body's facts have none
 const AE_RESULT = (ON_LAB_MODEL ? AE_RESULT_E143 : valueAt(FACTS[MODEL] ?? {}, 'ae_result')) ?? null;
+const AE_METER = (ON_LAB_MODEL ? AE_METER_E143 : valueAt(FACTS[MODEL] ?? {}, 'ae_meter')) ?? null;
 // the record S-EXPOSE makes: its fields that hold a BV, the two that hold no face's (2560 and -2560, as the start leaves
 // their objects, X), and more room than the writer reads (to +297, E147, D); the rest is 0
 const AE_BVS = ['spot', 'esp', 'esp_alone', 'centre', 'mean', 'inner', 'outer'], AE_NO_FACE = { face_max: 2560, face_min: -2560 }, AE_RECORD_BYTES = 1024;
+// S-METER: the grid is read as 18 rows of 18 cells and one of optical black, ten words a cell, a row padded to 128 bytes;
+// the word the job uses is 256 x log2 of the cell's light at +36, METER_WORD here for light at the firmware's own
+// target, 627 of 4095, which reads as the exposure's own BV (E143 0x50583c91, 0x505584e9, 0x5056e37a; D). A cell past
+// 4095 reads 4095. The spot is area 8 of the areas, 64 x 64 pixels of 12 bits here: a quarter of them a colour's sum
+const METER_CELLS = 18, METER_ROW_BYTES = 768, METER_CELL_BYTES = 40, METER_CELL_Y = 36, METER_WORD = 2048;
+const METER_TARGET = 627, METER_FULL = 4095, METER_DEPTH = 12, METER_SPOT_AREA = 8, METER_SPOT_SIDE = 64, METER_GAIN = 64;
+const METER_NO_BLACK = 2, METER_ZOOM = 100, METER_BVS = METER_CELLS * METER_CELLS * 2, METER_AREA_BVS = 32;
+// where in the frame they lie: the still read-out's row of EXP's table has 18 x 18 cells of 272 x 204 pixels (E143's
+// 0x62ab1fe8, X), and the frame its positions are scaled to is 5208 x 3906 (E143 0x5056e87e, the same numbers on E146
+// and E147, D); the spot's side is 64 sqrt(6 / pi (5208 / 640)(3906 / 480)) = 720 pixels, in fours (0x5056e89a, D). Both are taken in the frame's
+// middle (I: the rows' own places are some pixels beside it), the spot without its cut corners
+const METER_FIELD = [272 * 18 / 5208, 204 * 18 / 3906], METER_SPOT = [720 / 5208, 720 / 3906];
+// the frames metered at one plan: the job holds a BV to -3.6 .. +2.7 EV of the exposure's, so a larger step takes more
+// than one, each at the BV the plan took from the one before (the plan's +2, which 0x505613ea writes, D)
+const METER_FRAMES = 8, PLAN_BV = 2;
 // (the plan's Tv, Sv and Av at the fields its publish reads: fact ae_plan, src/fw/facts.mjs aePlan)
 const AE_PLAN = A(0x62A919DC), PLAN = fact('ae_plan', AE_PLAN_FIELDS_E143), STATE_SHOOTING = 0x0108;
 // the GUI's screens that pick the ART filter or the scene over the live view, where a body's mode dial at ART or SCN
@@ -1453,7 +1475,8 @@ export const CAMAPP_STAND_INS = {
   "S-LENS": "(unless the lens runs natively: the default on E143, E146 and E147, S-LENSMCU; OM_EMU_LENS=stand-in for S-LENS there) a lens locked on the mount (the lens lock pin switch LLPSW 0x121c released in the idle image), the session's lens model (src/lab/lenses.mjs, OM_EMU_LENS_MODEL or the page's lens_model: the M.Zuiko 12-40mm F2.8 PRO by default, or another of its Micro Four Thirds lenses): lens 0's attach and data-valid flags (0xa32d4b9a, 0xa32d4b98) are 1 and its record (0xa32caa8c -> the driver's static 0xa3193780) is filled through the driver's current copies and its own commits 0x502ac838 / 0x502acb96, the zoom entries at +1164; the field layout is the record dump's (0x50118662, 0x50118ab7, 0x50118d20), the values I (the 12-40's 12-40 mm, F2.8-F22 as APEX x 256 761 / 2283; a variable-aperture zoom's widest aperture per zoom step, measured or estimated between measured focal lengths); the driver's derived apertures and focal lengths run natively, the focal length again at each zoom step S-SCENE's focal length moves to, and for a variable-aperture zoom all of them with that step's aperture wide open and zoom entry, so the exposure plan opens no wider than the lens there; the lens-ready byte 0xa32d4b94 is 1 (0x50127ba2 answers 1, not 0x21, which DISP_FRAME requires, I); where it is asked for on E143, E146 and E147, the driver's lock halfword 0xa32caac0 is 1 too, as its power-on path 0x502c0934 leaves it (0x50127ba2 then answers 0, on which S1 focuses), and the native TAKE route's LENS_EXEC camera-on and camera-off (commands 1, 4 and 2, 3) get LENS_MAIN's reply {0, token, buffer} (0x502a5e8f), any other command an error; set before the application starts",
   "S-ZOOMNO": "(E129 and E132, the TG-5) the built-in lens's zoom number byte (fact lens.focal's zoom.word) is 1, the wide end, as the lens module's variable init (zoom.init, which the boot's lens init calls, D) stores it first; the init itself is not run, as it goes on to divide by a rate the lab leaves 0 (X). The focal length getter the EXIF set calls then runs natively at a capture and the picture's record carries its 4.5 mm (docs/model-survey.md finding 158); S-ZOOMDRV writes the zoom's later steps there. Set before the application starts",
   "S-ANIMATION": "(camapp 1) the end of a GUI animation: in SS_MENU_LV/ID_ST_ANIMATION, which a press of right on the shooting screen enters on E118, E120, E122 and the other bodies of docs/hle-gaps/4.4.md 4.4.11, the lab posts EVT_END_ANIMATION (0x9ac9, its number in the body's event-name table: src/fw/facts.mjs animationEnd) through GESetEvent, which no HLS display component's completion posts here (docs/hle-gaps/4.1.md 4.1.50)",
-  "S-EXPOSE": "the brightness the exposure plan follows: an AE result record with the scene's BV = (EV100 - 5) x 256 (S-SCENE's scene, else its default EV 12) as each of its BVs (spot, ESP with and without faces, centre-weighted, average, the inner and outer zones) and no face, in place of the one EXP's evaluation makes, given to the firmware's own writer (E143 0x50596187; src/fw/facts.mjs aeResult), which TAKE_EXPOSE's callback calls and which sets the eleven objects 0xc12a, 0xc0ba, 0xc57a, 0xc0ca, 0xc2ea, 0xc2da, 0xc2ca, 0xc4ba, 0xcdca, 0xcdda and 0xcdb1 (docs/hle-gaps/4.3.md 4.3.88; until 2026-12-24 the lab set the first, second and fourth itself, as it does still where a body's facts have no writer); the zoom step nearest its focal length; take_expose_calculate 0x50597e82 runs natively, once the application has started on the shooting screen (else, as on --take native, where the GUI reaches it only after TAKE's power-on through start, at the first pump that finds it there: docs/hle-gaps/4.1.md 4.1.32; the mutant no-exposeshoot keeps the start's call alone) and after each input on the shooting screen (on the screens over the live view where a setting is made the application runs it itself as the value changes, and the lab takes that plan over, running it only for a change of the scene or the lens: docs/hle-gaps/4.2.md 4.2.13; the mutant no-exposeset keeps the plan until the shooting screen); its plan (0x62a919dc +6 Tv, +10 Sv, +14 Av) is the shutter, aperture and ISO the screen shows and, in S-SCENE's auto, the live view's and the captures' exposure. The camera meters the live view continuously (EXP's AE requests, not run: the lab never reaches the through start's request, and posted by hand it stops before the callback, docs/hle-gaps/4.2.md 4.2.2). In BULB and LIVE TIME the plan gives no time (Tv 0x8000): the live view keeps the time that meters the scene (I), as does the lab's picture of the shot, whatever time it was held, and S-TAKEPIC holds the exposure open to TAKE_MAIN's own stop, the camera driver's request 7 of type 2 at S2's release, at most the bulb limit of the exposure record (docs/hle-gaps/4.3.md 4.3.76)",
+  "S-EXPOSE": "the brightness the exposure plan follows: an AE result record with the scene's BV = (EV100 - 5) x 256 (S-SCENE's scene, else its default EV 12) as each of its BVs (spot, ESP with and without faces, centre-weighted, average, the inner and outer zones) and no face, in place of the one EXP's evaluation makes (S-METER runs that one), given to the firmware's own writer (E143 0x50596187; src/fw/facts.mjs aeResult), which TAKE_EXPOSE's callback calls and which sets the eleven objects 0xc12a, 0xc0ba, 0xc57a, 0xc0ca, 0xc2ea, 0xc2da, 0xc2ca, 0xc4ba, 0xcdca, 0xcdda and 0xcdb1 (docs/hle-gaps/4.3.md 4.3.88; until 2026-12-24 the lab set the first, second and fourth itself, as it does still where a body's facts have no writer); the zoom step nearest its focal length; take_expose_calculate 0x50597e82 runs natively, once the application has started on the shooting screen (else, as on --take native, where the GUI reaches it only after TAKE's power-on through start, at the first pump that finds it there: docs/hle-gaps/4.1.md 4.1.32; the mutant no-exposeshoot keeps the start's call alone) and after each input on the shooting screen (on the screens over the live view where a setting is made the application runs it itself as the value changes, and the lab takes that plan over, running it only for a change of the scene or the lens: docs/hle-gaps/4.2.md 4.2.13; the mutant no-exposeset keeps the plan until the shooting screen); its plan (0x62a919dc +6 Tv, +10 Sv, +14 Av) is the shutter, aperture and ISO the screen shows and, in S-SCENE's auto, the live view's and the captures' exposure. The camera meters the live view continuously (EXP's AE requests, not run: the lab never reaches the through start's request, and posted by hand it stops before the callback, docs/hle-gaps/4.2.md 4.2.2). In BULB and LIVE TIME the plan gives no time (Tv 0x8000): the live view keeps the time that meters the scene (I), as does the lab's picture of the shot, whatever time it was held, and S-TAKEPIC holds the exposure open to TAKE_MAIN's own stop, the camera driver's request 7 of type 2 at S2's release, at most the bulb limit of the exposure record (docs/hle-gaps/4.3.md 4.3.76)",
+  "S-METER": "(a scene with meter=frame: scene:meter=frame in a script, the scene input's meter; E143, E146 and E147, where src/fw/facts.mjs aeMeter reads the job; another body refuses the input) the AE units' part of the metering (0x9b380000, not in the lab) and EXP's request: the firmware's own metering job (E143 0x5058391c, CPU 2's, run on the lab CPU) makes the AE result from a request the lab fills, and the camera's metering mode decides which of its values is planned. The lab gives it S-SCENE's linear light before exposure and noise (src/lab/scene.mjs sceneLight): 18 x 18 cells over the middle 94 % of the frame, each 256 x log2 of its mean against mid-grey, and the spot, the middle 720 x 720 of 5208 x 3906 pixels, as four equal colour sums, both as a frame exposed for the BV last planned would read them and cut at 4095; no optical black, no histogram, no faces, zoom 100 %. It is metered again at the BV the plan took until that stays, at most 8 times. Its assumptions (I): that light at the firmware's target level, 627 of 4095, is the scene's mid-grey, that grid and spot lie in the frame's middle at every Image Aspect, and that the spot stays there (the camera can move it with the AF target). It plans when S-EXPOSE does: after an input, not frame by frame, so a moving scene keeps its plan between inputs (docs/hle-gaps/4.3.md 4.3.88)",
   "S-OUTDISP": "while the lab's display switch (SWITCH: H-CONNECT 131 with lOutput 7) has the EVF open, the application's getOutputDisplay (0x5104fd44) answers 6 (INTERNAL_EVF), the device H-CONNECT's lOutput 7 stands for; on the TFT it runs natively. Without it the application, told of the GUI's change, answers the TFT (its EVF branch needs a monitor position the lab's switch bits do not give, docs/om1-shutter-spec.md section 7 item 53) and sends 131 with lOutput 2, and the two alternate. The camera decides from the eye sensor, the monitor position and the settings (I). Under control camapp 3 it answers 6 from the start of a SWITCH to the EVF (play.mjs native_switch), the input that with H-EYESTATE starts the firmware's own output change (docs/hle-gaps/4.3.md 4.3.10). At the monitor's normal position (A-MONPINS-2) with H-EYESTATE's eye state at the finder (2) the function's own internal EVF branch answers 6 and it runs natively, under every control (docs/hle-gaps/4.7.md 4.7.32, docs/model-survey.md finding 180): listed there only when it answered, i.e. an EVF start before its first switch, an EVF with the monitor rotated, or lifted where it tilts, which the function refuses, or under control camapp 1 and 2 the menu, playback or the control panel on the EVF of E118, E120, E122, E125, E130, E134, E137, E139, E140 and E144: their application fixes the output to the TFT at MENU whatever the eye sensor says, so the camera shows the menu on the monitor, and the lab keeps it on the EVF",
   "S-OUTDEV": "(--hdmi on, a body where CapIod's singleton, its event 224's constructor and the property setter are placed: E143, E146, E147) the application's change of output device, TRA 588, which S-TRAACK answers at the exec: the part its component would do (CmpCst_Function, CmpSqp_SequencePartsBase: the IO-device capability's event 224 with the request's device), done after the step, the event built by its own constructor and dispatched to CapIod_IODevice natively, as its OXF thread would; CapIod opens the device natively (the HDMI output 8 at the plug), and S-PROP's output-device property follows the value CapIod writes. The components' own steps around it (the through image's bank, their reply to the transaction, the change's notification 494) are not done. Not used under control camapp 3: there the component answers TRA 588 natively and the device opens through it (X)",
   "S-THROUGH": "(with S-SCENE's live view) the application's through-image control OlyHfwOpeShoot::ctrlAutoThrough (0x50abd373; ctrl 0 as the menu opens, 1 as it closes, D from its log) stops and restarts S-SCENE's frames: while stopped the live-view plane shows black (I: what the camera's plane shows while the through image is stopped). At the restart (under control camapp 3 whenever the firmware's through permit is on, docs/hle-gaps/4.2.md 4.2.11), where the channel's IMG1 no longer holds H-REQ's frame (img[0] taken by a request of the application's meanwhile: under control camapp 3 the menu's DISPLAY cmd 28 on the EVF carries an IMG1 entry of address 0, X), H-REQ's TH request is sent again after the step, as MVR_IMG's requests for the running through image would put IMG1 back (I; docs/hle-gaps/4.3.md 4.3.41)",
@@ -1687,6 +1710,7 @@ export class CamApp {
     this.started = false;
     this.expose_deferred = false;   // S-EXPOSE: the start's step ended before the shooting screen (pump)
     this.planned_for = null;        // S-EXPOSE: the scene's brightness, zoom and focus the last plan was made for
+    this.metered = 0;               // S-METER: the frames the firmware's job has metered
     this.plans_followed = 0;        // S-EXPOSE: the firmware's own plans taken on the setting screens (plan_follow)
     this.shooting = false;     // S-RELSEQ: the shooting service runs
     // S-SHUTTERSND (shuttersnd.mjs): the mechanical shutter's sound at each release, where the host plays sound
@@ -1919,15 +1943,18 @@ export class CamApp {
   expose() {
     const s = this.s, lab = s.lab;
     if (!this.started) return this.plan ?? null;
-    const sc = s.scene ?? SC.startScene(s.scene_lens), planned_for = [sc.ev, sc.lens.focal_mm, sc.lens.focus_m].join();
+    const sc = s.scene ?? SC.startScene(s.scene_lens), frame = this.meters(sc);
+    const planned_for = [sc.ev, sc.lens.focal_mm, sc.lens.focus_m, ...(frame ? [SC.sceneKey(sc, 'subject')] : [])].join();
     if (!this.exposes() && !(this.plan && this.setting_screen() && planned_for !== this.planned_for)) { this.plan_follow(); return this.plan ?? null; }
     this.planned_for = planned_for;
     this.lens_zoom(sc.lens.focal_mm);
     if (s.opts.mutant !== 'no-lens-focus') this.lens_focus(sc.lens.focus_m);
-    const bv = Math.round((sc.ev - 5) * 256);
-    if (AE_RESULT && s.opts.mutant !== 'no-aewriter') this.ae_write(this.ae_record(bv));
-    else for (const id of BV_OBJECTS) lab.call(PROP_SET, { d0: id, d1: 0, a0: 0, a1: bv & 0xFFFF }, null, null, 2000000);
-    lab.call(EXPOSE_CALC, { d0: 0 }, null, null, 20000000);
+    const level = Math.round((sc.ev - 5) * 256), bv = frame ? this.meter(sc, level) : level;
+    if (!frame) {
+      if (AE_RESULT && s.opts.mutant !== 'no-aewriter') this.ae_write(this.ae_record(level));
+      else for (const id of BV_OBJECTS) lab.call(PROP_SET, { d0: id, d1: 0, a0: 0, a1: level & 0xFFFF }, null, null, 2000000);
+      lab.call(EXPOSE_CALC, { d0: 0 }, null, null, 20000000);
+    }
     s.settle('S-EXPOSE');
     this.expose_deferred = false;
     return this.plan_take(bv, this.plan_read());
@@ -1944,6 +1971,59 @@ export class CamApp {
   ae_write(record) {
     const lab = this.s.lab;
     lab.call(AE_RESULT.writer, { a0: record, a1: lab.alloc(new Uint8Array(4), 4) }, null, null, 2000000);
+  }
+  // S-METER: whether the camera meters the scene's frame here (its meter 'frame'); can_meter: whether this body can
+  can_meter() { return AE_METER !== null && AE_RESULT !== null; }
+  meters(sc) { return sc.meter === 'frame' && this.can_meter(); }
+  // S-METER: the frame metered and planned until the plan takes the BV the frame was exposed for; the BV it took.
+  // level: the scene's EV as a BV, the exposure of the first frame (so a scene of that level alone needs no second)
+  meter(sc, level) {
+    const s = this.s, lab = s.lab, [w, h] = s.lv_frame();
+    const light = SC.sceneLight(sc, s.scene_step().t, h / w, { cols: METER_CELLS, rows: METER_CELLS, field: METER_FIELD, spot: METER_SPOT });
+    let std = level;
+    for (let n = 0; n < METER_FRAMES; n++) {
+      this.ae_write(this.meter_frame(light, level, std));
+      lab.call(EXPOSE_CALC, { d0: 0 }, null, null, 20000000);
+      this.metered += 1;
+      const b = lab.sim.read(AE_PLAN + PLAN_BV, 2), bv = (b[0] | b[1] << 8) << 16 >> 16;
+      if (bv === std) break;
+      std = bv;
+    }
+    return std;
+  }
+  // One frame's evaluation by the firmware's job: the request with the light's grid and spot as a frame exposed for the
+  // BV std gives them; the address of the AE result's record in it
+  meter_frame(light, level, std) {
+    const lab = this.s.lab, M = AE_METER, over = 256 * Math.log2(METER_FULL / METER_TARGET);
+    const seen = (l) => Math.min(over, 256 * Math.log2(l) + level - std);           // 256 log2 of the light over the target's
+    const raw = new Uint8Array(METER_ROW_BYTES * METER_CELLS), cell = new DataView(raw.buffer);
+    light.cells.forEach((l, k) => cell.setUint32(Math.floor(k / METER_CELLS) * METER_ROW_BYTES + k % METER_CELLS * METER_CELL_BYTES + METER_CELL_Y,
+      Math.max(0, Math.round(METER_WORD + seen(l))), true));
+    const size = M.state + 4, req = new Uint8Array(size), dv = new DataView(req.buffer), at = lab.alloc(req, 32);
+    const buffer = (n) => lab.alloc(new Uint8Array(n), 32);
+    dv.setInt16(M.std, std, true);
+    dv.setInt16(M.cells, METER_CELLS, true); dv.setInt16(M.cells + 2, METER_CELLS, true);
+    dv.setUint32(M.grid, lab.alloc(raw, 128), true);
+    req[M.black] = METER_NO_BLACK;
+    dv.setInt16(M.zoom, METER_ZOOM, true);
+    dv.setInt32(M.offset, METER_WORD, true);
+    req[M.spots] = req[M.spots + 1] = 1;                                              // one area, and valid
+    const row = M.areas + 20 + METER_SPOT_AREA * M.area.row + M.area.row - 10;
+    req[M.areas + 16] = METER_DEPTH;
+    dv.setInt16(row, METER_SPOT_SIDE, true); dv.setInt16(row + 2, METER_SPOT_SIDE, true);
+    const sum = Math.round(METER_SPOT_SIDE ** 2 / 4 * METER_TARGET * 2 ** (seen(light.spot) / 256));
+    for (let c = 0; c < 4; c++) {
+      dv.setInt16(M.areas + M.area.gains + 2 * c, METER_GAIN, true);
+      dv.setUint32(M.areas + M.area.sums + 16 * METER_SPOT_AREA + 4 * c, sum, true);
+    }
+    // the record's three tables and CPU 2's, which the job fills and copies: the BVs, the clamped ones, the areas'
+    for (const from of [116, M.buffers]) [METER_BVS, METER_BVS, METER_AREA_BVS].forEach((n, i) => dv.setUint32(M.record + from + 4 * i, buffer(n), true));
+    dv.setUint32(M.state, 1, true);
+    lab.sim.write(at, req);
+    lab.calls(M.job, { a0: at }, undefined, undefined, 20000000);
+    if (lab.sim.u32(at + M.state) !== 3) throw new FirmwareError(`S-METER: the metering job left its request in the state ${lab.sim.u32(at + M.state)}, not 3`);
+    lab.sim.write(at + M.record + 120, new Uint8Array(4));                            // the writer keeps this pointer: none
+    return at + M.record;
   }
   // the plan's [Tv, Av, Sv] as the firmware's last calculation left them
   plan_read() {

@@ -87,7 +87,9 @@ export const FAMILIES = {
     },
     // The MN's GIO pins of the sub-CPU link (src/dev/linkpins.mjs, src/lab/scpulink.mjs; docs/om1-scpu-spec.md 3.1):
     // PER_SCPU's pin numbers (ready 102: its edge callbacks 0x5005c989 / 0x5005c9dc; request 103: 0x5005b72d(103, 0);
-    // reset 107: the pulses at 0x5005cec5 and 0x5005b9ab, D) and each pin's GIO words from the driver's tables: the
+    // reset 107: the pulses at 0x5005cec5 and 0x5005b9ab; wake 100: low before the power-off's and the sleep's 0x85,
+    // 0x5005ce05 and 0x5005cf72, high before the wake's, 0x5005cf88, D) and each pin's GIO words from the driver's
+    // tables: the
     // pin word (0x60025ff8)[pin] (+0 the level in bit 4, the read 0x50002a35, and the output in bit 0, the write
     // 0x500521ff; +4 the configuration, 0x500520f4; +8 the word the handler registration 0x5005229f writes), and pin
     // 102's interrupt record (slot (0x60026788)[102] = 191, record 0x600268f4 + 32 x 191: a dedicated slot (+4 = 1)
@@ -97,6 +99,7 @@ export const FAMILIES = {
       ready: { pin: 102, word: 0x9B881B80, status: 0x9B883060, enable: 0x9B8831A0, bits: [1, 2], irq: 119 },
       request: { pin: 103, word: 0x9B881BC0 },
       reset: { pin: 107, word: 0x9B881CC0 },
+      wake: { pin: 100, word: 0x9B881B00 },
     },
     // the HDMI port (src/dev/hdmi.mjs, built only with the machine's hdmi option; docs/hle-gaps/4.9.md 4.9): the
     // transmitter's byte registers (the driver's register reader 0x501d55d8 and writer 0x501d5645), the writer's lane

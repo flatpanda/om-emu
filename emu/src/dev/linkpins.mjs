@@ -1,6 +1,8 @@
-// The MN's three GIO pins of the sub-CPU link (board scpu_link; docs/om1-scpu-spec.md 3.1, docs/hle-gaps/4.7.md 4.7.1):
+// The MN's GIO pins of the sub-CPU link (board scpu_link; docs/om1-scpu-spec.md 3.1, docs/hle-gaps/4.7.md 4.7.1):
 // ready (MN pin 102, an input driven by the sub-CPU's PC3, with its GIO interrupt), request (pin 103, an output to the
-// sub-CPU's PB12) and reset (pin 107, an output to its reset). The far end is the sub-CPU (src/lab/scpudev.mjs, or a
+// sub-CPU's PB12), reset (pin 107, an output to its reset) and, on a board that gives it, wake (pin 100, an output to the
+// sub-CPU's PA0, which wakes it from its sleep; docs/hle-gaps/4.7.md 4.7.62). An output is 0 until its first store (I:
+// the GIO init, which would set it, does not run). The far end is the sub-CPU (src/lab/scpudev.mjs, or a
 // later LLE), wired by the lab (src/lab/scpulink.mjs) with connect(): this device tells it the outputs' levels and it
 // sets the ready line's level here. Built by the machine on a board that gives scpu_link (src/machine.mjs); the pins'
 // words lie in pages the lab stub allows, and these regions take their place.
@@ -29,21 +31,23 @@ import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
 const PIN_WORDS = 12;            // +0 level, +4 configuration, +8 the handler registration's word
-const LINK_INPUTS = ['ready'], LINK_OUTPUTS = ['request', 'reset'];
+const LINK_INPUTS = ['ready'], LINK_OUTPUTS = ['request', 'reset', 'wake'];
 
 export class LinkPins {
-  // cfg: the board's scpu_link {ready: {pin, word, status, enable, bits, irq}, request: {pin, word}, reset: {pin, word}}
+  // cfg: the board's scpu_link {ready: {pin, word, status, enable, bits, irq}, request: {pin, word}, reset: {pin, word},
+  // wake: {pin, word} or none}
   constructor(machine, intc, cfg) {
     this.m = machine;
     this.intc = intc;
-    this.cfg = { ready: { ...cfg.ready, bits: [...cfg.ready.bits], shared: !!cfg.ready.shared }, request: { ...cfg.request }, reset: { ...cfg.reset } };
-    this.level = { ready: 0, request: 0, reset: 0 };
-    this.words = { ready: [0, 0], request: [0, 0], reset: [0, 0] };       // +4, +8
+    this.cfg = { ready: { ...cfg.ready, bits: [...cfg.ready.bits], shared: !!cfg.ready.shared }, request: { ...cfg.request }, reset: { ...cfg.reset }, ...(cfg.wake && { wake: { ...cfg.wake } }) };
+    this.level = { ready: 0, request: 0, reset: 0, wake: 0 };
+    this.words = { ready: [0, 0], request: [0, 0], reset: [0, 0], wake: [0, 0] };       // +4, +8
     this.status = 0;
     this.enable = 0;
     this.far = null;                     // the sub-CPU's side: {output(name, level)}, set by connect()
     this.log = [];                       // [name, level] of every level change, in order
     for (const name of [...LINK_INPUTS, ...LINK_OUTPUTS]) {
+      if (!this.cfg[name]) continue;
       const base = this.cfg[name].word;
       addRegion({ base, size: PIN_WORDS, kind: K_MMIO, name: `om1.link-pin-${name}`,
         dev: { read: (a, w, dbg) => this.wordRead(name, a - base, w, dbg), write: (a, v, w, dbg) => this.wordWrite(name, a - base, v, w, dbg) } });

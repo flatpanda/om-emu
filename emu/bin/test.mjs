@@ -1505,6 +1505,17 @@ if (take("the system's watchdog (H-SYSWDT)")) {
   [...sw.bad, ...failed.flatMap(([m, r]) => (r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += sw.bad.length + failed.length;
 }
+// the MN's sleep and wake of the sub-CPU, with its own firmware and with S-SCPUDEV (test_scpusleep.mjs; docs/hle-gaps/4.7.md
+// 4.7.62): E143 here, E146 and E147 in their own processes
+if (take("the sub-CPU's sleep and wake")) {
+  const { scpuSleepWire, scpuSleepSession } = await import('../test/test_scpusleep.mjs');
+  const runs = ['E146', 'E147'].map(async (m) => [m, await spawnPool(process.execPath, [new URL('../test/test_scpusleep.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const sw = await scpuSleepWire(), ss = await scpuSleepSession(), failed = (await Promise.all(runs)).filter(([, r]) => r.status !== 0);
+  console.log(`the sub-CPU's sleep and wake: on the link ${sw.checks - sw.bad.length}/${sw.checks}, E143 ${ss.checks - ss.bad.length}/${ss.checks}, E146 and E147 ${failed.length ? `${failed.length} FAILED` : 'ok'}`);
+  [...sw.bad, ...ss.bad, ...failed.flatMap(([m, r]) => (r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  [...sw.skipped, ...ss.skipped].forEach((x) => notRun('the sub-CPU\'s sleep and wake', x));
+  bad += sw.bad.length + ss.bad.length + failed.length;
+}
 // Interval Shooting in play, its pictures taken by the SCPU interface's alarm (docs/hle-gaps/4.7.md 4.7.56): E143
 // here, E146 and E147 in their own processes
 if (take("Interval Shooting (the SCPU's alarm channels)")) {

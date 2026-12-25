@@ -35,8 +35,8 @@
 //              and the poll's reply carries it, a second waits in the queue, one during a transaction drops the line
 //              at once, one taken with the request line low waits for the release; 0x88 answers {result, busy} and
 //              enables the report, PC13's changes then come as 0x08; 0x85's releases drop the queue and set the
-//              power-off flag, the gate and the power state (bkground, pwr_save, standby, hibernation, steady); a
-//              reset loses the messages
+//              power-off flag, the gate and the power state (bkground, pwr_save, standby, hibernation, steady), and
+//              hibernation's wakes by PA0, PC13 and PC5; a reset loses the messages
 //   scpuSession  (firmware; the model of OM_EMU_MODEL) a play session's start through the link: the stand-ins, the
 //              frames of PER_SCPU's start and the store init with their replies, IRQ 119 attached, the pins in
 //              PER_SCPU's order, PER_SCPU waiting with no errlog of its own; S-SCPUDEV taking the power manager's
@@ -238,6 +238,10 @@ function pinTests(ok) {
   pins.wordWrite('reset', 0, 1, 4, false);
   pins.wordWrite('reset', 0, 1, 4, false);
   ok(JSON.stringify(outs) === JSON.stringify([['request', 1], ['reset', 1]]) && word('reset') === 0x11, `the outputs reach the far end once per change: ${JSON.stringify(outs)}`);
+  if (L.wake) {
+    pins.wordWrite('wake', 0, 1, 4, false);
+    ok(JSON.stringify(outs.at(-1)) === JSON.stringify(['wake', 1]) && pins.level.wake === 1, `pin ${L.wake.pin}, the sub-CPU's wake: ${JSON.stringify(outs.at(-1))}`);
+  }
   pins.wordWrite('reset', 4, 0x123, 4, false);
   ok(word('reset', 4) === 0x123, 'the configuration word is storage');
   ok(throwsAs(() => pins.wordWrite('ready', 0, 1, 4, false), BUS), 'a store to the input pin is a bus error');
@@ -528,13 +532,37 @@ function inboundTests(ok) {
   ok(m6.st.ready === 0 && /the link stopped/.test(d6.log.at(-1)), `leaving steady, the system-control task stops the link: PC3 low (${m6.st.ready}, ${d6.log.at(-1)})`);
   const k3 = d6.post(0x08, [1]); m6.drain();
   ok(k3.fate === 'dropped', 'a message after a power-off is dropped with its completion');
-  ok(throwsAs(() => { d6.pin('request', 0); m6.drain(); }, ScpuError), 'a request after a power-off stops the session: the wake is not modelled');
+  ok(throwsAs(() => { d6.pin('request', 0); m6.drain(); }, ScpuError), 'a request after a power-off stops the session: the wake from there is not modelled');
   const offTo = (pc13, mode, x) => { const [d, m] = on(); d.port('PC13', pc13); m.send(0x85, [mode, x, 0]); return [d.power, d.powered, d.dropping, m.st.ready].join(' '); };
   ok(offTo(0, 1, 1) === 'bkground false true 0', `0x85 {1}, PC13 low: bkground, PC3 low: ${offTo(0, 1, 1)}`);
   ok(offTo(1, 1, 0) === 'standby false true 0', `0x85 {1, 0}, PC13 high: standby, PC3 low: ${offTo(1, 1, 0)}`);
   ok(offTo(1, 3, 0) === 'pwr_save false true 0', `0x85 {3}: pwr_save, the gate closed, PC3 low: ${offTo(1, 3, 0)}`);
   ok(offTo(1, 4, 0) === 'hibernation true true 0', `0x85 {4}: hibernation, the gate kept, PC3 low: ${offTo(1, 4, 0)}`);
   ok(offTo(1, 5, 0) === 'steady true false 1', `0x85 {5}: steady, the link kept: ${offTo(1, 5, 0)}`);
+  // the sleep's wake (docs/hle-gaps/4.7.md 4.7.62; X against the sub-CPU's firmware, test_scpusleep.mjs)
+  const E143 = MODELS.E143.scpu_lle.sha256, onImage = (sha) => { const [d, m] = booted(now, [], sha); m.send(0x85, [2, 0, 0]); return [d, m]; };
+  const asleep = (pc5 = 0, sha = E143) => {
+    const [d, m] = onImage(sha);
+    d.port('PC13', 1); d.port('PC5', pc5); m.drain();
+    m.send(0x88, []); m.send(0x85, [4, 0, 0]);
+    m.log.length = 0;
+    return [d, m];
+  };
+  const seen = ([d, m], act) => { act(d); m.drain(); return `${m.log.splice(0).map(([n, v]) => `${n} ${v}`).join(', ')}; ${d.power}`; };
+  const x1 = asleep();
+  ok(seen(x1, (d) => d.pin('wake', 1)) === 'ready 1; steady_wait' && x1[1].send(0x85, [5, 0, 0]) === '0585058501' && x1[0].power === 'steady', `PA0's rise wakes it, PC3 high alone, and 0x85 {5} is taken: ${x1[0].power}`);
+  ok(seen(asleep(), (d) => { d.pin('wake', 1); d.pin('wake', 0); }) === 'ready 1; steady_wait' && seen(asleep(), (d) => d.pin('wake', 0)) === '; hibernation', 'PA0\'s fall does not wake it');
+  for (const pc5 of [0, 1]) ok(seen(asleep(pc5), (d) => d.port('PC5', 1 - pc5)) === 'ready 1, message 0, message 1; steady_wait', `PC5 from ${pc5} to ${1 - pc5} wakes it with a pulse of PC2`);
+  ok(seen(asleep(0, MODELS.E147.scpu_lle.sha256), (d) => d.port('PC5', 1)) === '; hibernation' && throwsAs(() => asleep(0, null)[0].pin('wake', 1), ScpuError), 'E147\'s image does not wake by PC5; a body whose image is not read stops');
+  const x2 = asleep(), fall = seen(x2, (d) => d.port('PC13', 0));
+  x2[1].send(0x85, [5, 0, 0]);
+  ok(fall === 'ready 1, message 0, message 1; steady_wait' && x2[1].st.message === 0 && poll(x2[1]) === '04080000', `PC13's fall wakes it with a pulse of PC2, and its report waits for steady: ${fall}, message ${x2[1].st.message}`);
+  const [x3, y3] = onImage(E143);
+  x3.port('PC13', 1); y3.drain(); x3.pin('wake', 1);
+  ok(x3.power === 'steady' && y3.send(0x85, [4, 0, 0]) && x3.power === 'steady_wait' && y3.st.ready === 1, `PA0 already high: it wakes by itself: ${x3.power}`);
+  const [x4, y4] = on();
+  x4.port('PC13', 1); y4.drain(); y4.send(0x85, [1, 0, 0]);
+  ok(throwsAs(() => x4.pin('wake', 1), ScpuError), 'PA0\'s rise after a power-off stops the session');
   const [d7] = on();
   d7.power = 'pwr_save'; d7.sysctrl(5);
   ok(d7.power === 'pwr_save' && /illegal in state pwr_save/.test(d7.log.at(-1)), 'a message the state has no transition for is the task\'s illegal message: logged, the state kept');

@@ -206,7 +206,7 @@ export const MODELS = {
     // object through holds 0x20008390, whose byte +0 is the flag (D)
     scpu_lle: {
       block: 'blk0e560000.OE.0107.bin', sha256: '2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807',
-      pins: { request: 'PB12', ready: 'PC3', message: 'PC2' }, gate: 0x20008390,
+      pins: { request: 'PB12', ready: 'PC3', message: 'PC2', wake: 'PA0' }, gate: 0x20008390,
     },
     // the SCPU init 0x5004dc55 attaches 0x5004e1fd at level 5 (0x5004de8e..99); 0x5004ded1 adds a callback to its
     // table of 4; UI_IN's port init 0x5014e3ab registers 0x5014e534 (0x5014e50e..14); UI_IN's start stage 0x5014bfc6
@@ -615,7 +615,7 @@ export const MODELS = {
     // sha256), so E143's pins and gate
     scpu_lle: {
       block: 'blk0e520000.OE.0107.bin', sha256: '2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807',
-      pins: { request: 'PB12', ready: 'PC3', message: 'PC2' }, gate: 0x20008390,
+      pins: { request: 'PB12', ready: 'PC3', message: 'PC2', wake: 'PA0' }, gate: 0x20008390,
     },
     // the SCPU's backed-up words the firmware writes and reads, [index, byte], and its writes without data or an
     // answer (src/lab/scpudev.mjs S-SCPUDEV; E143's [2, 0] and none): the time-zone record's write and read wrappers
@@ -783,7 +783,7 @@ export const MODELS = {
     // and 0x8012710. gate: the literal 0x8012aa8 its power-on gate 0x8012256 and the release 0x8012540 load (D)
     scpu_lle: {
       block: 'blk0e520000.OE.0107.bin', sha256: '9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377',
-      pins: { request: 'PB12', ready: 'PC3', message: 'PC2' }, gate: 0x200083a0,
+      pins: { request: 'PB12', ready: 'PC3', message: 'PC2', wake: 'PA0' }, gate: 0x200083a0,
     },
     // as E143's (D): the SCPU init attaches 0x5004f9bc at level 5 (0x5004f64c..57), its registration 0x5004f690 keeps
     // its count at 0xa32bff60 (E143's 0xa32bff5c); UI_IN's port init registers 0x501595dc (0x501595b6..bc); its start

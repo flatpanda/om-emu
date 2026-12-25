@@ -76,10 +76,16 @@
 // 1) goes to bkground when PC13 reads low (0x80166d0), else to pwr_save when mode 1's second byte was 1, else to
 // standby (0x80163a3); 9 (mode 3) to pwr_save (0x801648d); 7 (mode 4) to hibernation (0x80163ed). From steady_wait and
 // bkground, 5 goes to steady; every other pair of these is the task's illegal message (0x8016373: logged, the state
-// kept). Leaving steady, the task stops the link: PC3 drops (below, sysctrl). Its other messages (the sub-CPU's own
-// wake and charge events) are not modelled, and nor is the wake from a power-off: with the flag set the manager
-// ignores PB12's request (0x8012922) until the system-control task clears it (0x8013572), so a request then stops the
-// session.
+// kept). Leaving steady, the task stops the link: PC3 drops (below, sysctrl).
+// The sleep's wake (docs/hle-gaps/4.7.md 4.7.62, D and X on both images): entering hibernation the task arms the
+// edges of PA0 (the MN's pin 100), PC13 and, not on E147, PC5 (0x801665a(1)) and wakes at once when PA0 is high
+// (event 11) or PC13 low (event 12). An edge wakes it (events 11, 12 and 13, 0x8016535, 0x8016539, 0x801653d): the
+// state steady_wait, the power-off flag cleared and the command manager started again (0x801675c -> 0x8013572), PC3
+// high; for PC13 and PC5 PC2 then goes low for one tick (0x80161c2), which tells the sleeping MN by its port. The
+// MN's 0x85 {5} then takes it to steady, where the port scan, off since the hibernation, reports a change of PC13.
+// Its other messages (the sub-CPU's own hibernation and charge events) are not modelled, and nor is the wake from a
+// power-off: with the flag set the manager ignores PB12's request (0x8012922), so a request then stops the session,
+// and so does a rise of PA0.
 // The port scan (per_port_scan.c, D): its task samples GIO ports 45 and 37, PC13 and PC5 (the table 0x80128e0), with
 // a debounce of 3 samples (0x8012828, thresholds set at 0x80127da) into a result byte, bit 0 PC13 and bit 1 PC5
 // (0x8012866..0x801289a). The 0x88 handler (0x80126d7) answers {result, busy}, the result only while the scan is not
@@ -181,13 +187,16 @@ const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
 // battery task; sources: the 0x14's handler, message 11's, the manager's object (its slots, 10 bytes each) and pbh,
 // what a changed inserted byte calls to bring the grip up, null where that function is empty. The multi-selectors'
 // 0xa1: E134's and E139's. joystick: its handler and how many selectors it answers for, a byte each. gio: the 0x02's
-// handler and the ports whose writes are known to end at the pin
+// handler and the ports whose writes are known to end at the pin. The hibernation's wakes: the function that arms the
+// edges (handler), and their ports (E143's PC5 from hardware phase 4 on, which the lab's board has, X; E147's image arms
+// no PC5)
 export const SCPU_IMAGES = new Map([
   ['2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807', { body: 'E143',
-    battery: { handler: 0x80150a5, task: 0x8019a2d }, sources: { handler: 0x8015345, message: 0x801a4d2, slots: 0x2000a7c8, pbh: 0x801acb0 } }],
+    battery: { handler: 0x80150a5, task: 0x8019a2d }, sources: { handler: 0x8015345, message: 0x801a4d2, slots: 0x2000a7c8, pbh: 0x801acb0 },
+    wakes: { handler: 0x801665a, ports: ['PA0', 'PC13', 'PC5'] } }],
   ['9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377', { body: 'E147',
     battery: { handler: 0x8014349, task: 0x80185b1 }, sources: { handler: 0x80145e9, message: 0x80256c4, slots: 0x2000a67c, pbh: null },
-    gio: { handler: 0x800c511, ports: { 50: 'PH1' } } }],
+    gio: { handler: 0x800c511, ports: { 50: 'PH1' } }, wakes: { handler: 0x801585e, ports: ['PA0', 'PC13'] } }],
   ['dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0', { body: 'E134', joystick: { handler: 0x801195a, selectors: 2 } }],
   ['0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09', { body: 'E139', joystick: { handler: 0x800d0fc, selectors: 1 } }],
 ]);
@@ -209,6 +218,9 @@ export const SCAN_PORTS = { PC13: { gio: 45, bit: 0 }, PC5: { gio: 37, bit: 1 } 
 // lever's off then makes the application call shutDown itself, which H-POWER follows, and the 0x85's message 6 takes
 // the model to standby (docs/hle-gaps/4.10.md 4.10.3, X)
 export const SCAN_IDLE = { PC13: 0, PC5: 0 };
+// the wake sources of hibernation, by the port that gives the edge: [the levels it wakes at, whether PC2 pulses]
+// (PC13 is never low in hibernation, so only its fall comes; PC5's rise and its fall wake, X)
+const WAKES = { PA0: [[1], false], PC13: [[0], true], PC5: [[0, 1], true] };
 // the power states (the system-control task's, by number) and the message each 0x85 mode posts it (0x80130c0..)
 const POWER_STATES = ['steady', 'steady_wait', 'bkground', 'pwr_save', 'hibernation', 'standby'];
 const SYSCTRL_MESSAGE = { 1: 6, 2: 5, 3: 9, 4: 7, 5: 5 };
@@ -313,13 +325,13 @@ export class ScpuDev {
     this.lines = null;
     this.state = S.IDLE;
     this.out = { ready: 1, message: 1 };     // the levels of PC3 and PC2: running, idle, no message
-    this.input = { request: 1, reset: 0 };   // the MN's lines as the sub-CPU last saw them
+    this.input = { request: 1, reset: 0, wake: 0 };   // the MN's lines as the sub-CPU last saw them
     this.powered = false;                    // the gate's flag (0x20008390 +0)
     this.ctx = new Uint8Array(CONTEXT_BYTES);
     this.rx = null;                          // the armed receive {buf, count, got}
     this.tx = null;                          // the armed transmit {bytes, pos}
     this.long = null;                        // a long write {cmd, size, buf, got} or a long read {left}
-    this.events = [];                        // the command manager's queue: request, release, rx, tx, boot, message
+    this.events = [];                        // the command manager's queue: request, release, rx, tx, boot, message; and wake PA0, PC13, PC5
     this.actions = [];                       // level changes not yet made: [line, level]
     this.frames = [];                        // every frame taken: {cmd, data, reply} (hex), the link's oracle
     // the inbound direction: messages posted and not yet taken by the manager, the current message (context +116),
@@ -332,6 +344,7 @@ export class ScpuDev {
     this.power = POWER_STATES[0];            // the system-control task's state
     this.offArg = 0;                         // mode 1's second byte, kept by the 0x85 handler (the task's +21)
     this.scan = { ...SCAN_IDLE, ...scan };   // the port scan's input levels (USB_IDLE's choice of PC13)
+    this.reported = this.scan.PC13;          // PC13 as the scan last took it
     this.scanReport = false;                 // the scan's report enabled (by a 0x88 read)
     this.selectors = Array(this.image?.joystick?.selectors ?? 0).fill(JOYSTICK_REST);   // the multi-selectors' bytes
     this.sources = blankSources();           // the power manager's two slots: the two bytes it keeps of each
@@ -358,14 +371,36 @@ export class ScpuDev {
     const v = level ? 1 : 0;
     if (this.scan[name] === v) return null;
     this.scan[name] = v;
-    return name === 'PC13' && this.scanReport ? this.post(SCAN_REPORT, [v]) : null;
+    this.edge(name, v);
+    return name === 'PC13' ? this.report() : null;
+  }
+  // the scan's report of a change of PC13; the scan is off from hibernation (0x8016810 -> 0x8012692: its flag 0) until
+  // steady (0x801670c -> 0x801289e: 1), and the change is reported then (X: right after the MN's 0x85 {5})
+  report() {
+    if (this.power === 'hibernation' || this.power === 'steady_wait') return null;
+    const v = this.scan.PC13, was = this.reported;
+    this.reported = v;
+    return this.scanReport && v !== was ? this.post(SCAN_REPORT, [v]) : null;
+  }
+  // a wake source's level changed: its edge is armed in hibernation alone
+  edge(source, v) {
+    if (this.power !== 'hibernation' || this.state === S.RESET) return;
+    if (!this.image?.wakes) this.fail(`${source} changes in hibernation: its wakes are read from ${imagesRead('wakes')} only, and this body's image is another`);
+    if (this.image.wakes.ports.includes(source) && WAKES[source][0].includes(v)) this.events.push(`wake ${source}`);
+  }
+  wake(source) {
+    if (this.power !== 'hibernation') { this.log.push(`system control: the wake by ${source} in state ${this.power}: nothing`); return; }
+    this.power = 'steady_wait'; this.dropping = false; this.state = S.IDLE;
+    this.log.push(`system control: the wake by ${source}, hibernation -> steady_wait`);
+    this.later('ready', 1);
+    if (WAKES[source][1]) { this.later('message', 0); this.later('message', 1); }
   }
   scanResult() { return Object.entries(SCAN_PORTS).reduce((r, [n, p]) => r | this.scan[n] << p.bit, 0); }
-  // lines: {ready(level), message(level)}; inputs: the MN's lines' levels now {request, reset}, taken without an event
+  // lines: {ready(level), message(level)}; inputs: the MN's lines' levels now {request, reset, wake}, taken without an event
   // (the sub-CPU has been running before the MN's code looks at it: idle, as the reset pulse would leave it)
   connect(lines, inputs) {
     this.lines = lines;
-    this.input = { request: inputs.request ? 1 : 0, reset: inputs.reset ? 1 : 0 };
+    this.input = { request: inputs.request ? 1 : 0, reset: inputs.reset ? 1 : 0, wake: inputs.wake ? 1 : 0 };
     if (this.input.reset) this.hold();
   }
   fail(what) { throw new ScpuError(`S-SCPUDEV: ${what}`); }
@@ -377,6 +412,13 @@ export class ScpuDev {
       this.input.reset = v;
       if (v) this.hold();
       else this.events.push('boot');
+      return;
+    }
+    if (name === 'wake') {
+      if (v === this.input.wake) return;
+      this.input.wake = v;
+      if (v && ['bkground', 'pwr_save', 'standby'].includes(this.power)) this.fail(`PA0 rises after a power-off (the sub-CPU ${this.power}): its wake from there is not modelled`);
+      this.edge('PA0', v);
       return;
     }
     if (name !== 'request') this.fail(`no input ${name}`);
@@ -424,7 +466,7 @@ export class ScpuDev {
     this.powered = false;
     for (const m of [...this.inbox, ...(this.slot ? [this.slot] : []), ...this.queue]) m.fate = 'lost';
     this.inbox = []; this.slot = null; this.queue = [];
-    this.dropping = false; this.power = POWER_STATES[0]; this.offArg = 0; this.scanReport = false;
+    this.dropping = false; this.power = POWER_STATES[0]; this.offArg = 0; this.scanReport = false; this.reported = this.scan.PC13;
     this.sources = blankSources();           // I: the manager's object is loaded again at the start (its values X)
     this.gio = {};
     this.drive('ready', 0);
@@ -449,9 +491,10 @@ export class ScpuDev {
   armTx(bytes) { this.tx = { bytes, pos: 0 }; }
   handle(ev) {
     const bad = () => this.fail(`event ${ev} in state ${this.state}: the command manager has no transition (its invalid handler 0x80132f1)`);
+    if (ev.startsWith('wake ')) return this.wake(ev.slice(5));
     if (this.state !== S.RESET) {
       if (ev === 'message') return this.message();
-      if (ev === 'request' && this.dropping) return this.fail(`a request after a power-off (0x85 mode ${this.ctx[2]}, the sub-CPU ${this.power}): the command manager ignores it while its power-off flag is set (0x8012922), and the system-control task's wake that clears the flag (0x8013572) is not modelled`);
+      if (ev === 'request' && this.dropping) return this.fail(`a request after a power-off (0x85 mode ${this.ctx[2]}, the sub-CPU ${this.power}): the command manager ignores it while its power-off flag is set (0x8012922), and nothing here woke it (from hibernation the MN's pin 100 does; from the other states the wake is not modelled)`);
     }
     switch (this.state) {
       case S.RESET:
@@ -580,6 +623,8 @@ export class ScpuDev {
     // hibernation's 0x8016810 (0x8013510), D; the MN polls pin 102 low after its power-off (docs/hle-gaps/4.7.md 4.7.4)
     if (from === 'steady' && to !== 'steady') { this.later('ready', 0); this.log.push('the link stopped: PC3 low'); }
     this.power = to;
+    if (from === 'steady_wait') this.report();
+    if (to === 'hibernation') { if (this.input.wake) this.edge('PA0', 1); else if (!this.scan.PC13) this.edge('PC13', 0); }
   }
   // a long write's header [7, 0x0f, u32 size, command] (0x8012f1a) and its chunks (0x8013181)
   longStart() {

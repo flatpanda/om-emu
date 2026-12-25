@@ -67,7 +67,7 @@ export class ScpuLink {
     const tids = [...lab.nk.tasks()].filter(([, [e]]) => e === PER_SCPU_TASK).map(([t]) => t);
     if (tids.length !== 1 || lab.nk.state(tids[0]) !== 0x10) throw new LinkError(`H-SCPUSTART: static tasks with PER_SCPU's entry ${h8(PER_SCPU_TASK)}: ${JSON.stringify(tids.map((t) => [t, lab.nk.state(t)]))}, not one dormant`);
     this.tid = tids[0];
-    this.dev.connect({ ready: (v) => this.pins.setReady(v), message: (v) => this.window.setMessage(v) }, { request: this.pins.level.request, reset: this.pins.level.reset });
+    this.dev.connect({ ready: (v) => this.pins.setReady(v), message: (v) => this.window.setMessage(v) }, { request: this.pins.level.request, reset: this.pins.level.reset, wake: this.pins.level.wake });
     this.pins.setReady(this.dev.out.ready);
     this.window.setMessage(this.dev.out.message);
     this.pins.connect({ output: (name, v) => this.dev.pin(name, v) });

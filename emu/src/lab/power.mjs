@@ -310,6 +310,32 @@ export function ioexpPbhInit(image, base, init) {
   return { init: disasm(pbh), task: dv.getUint32(o + 2, true) };
 }
 
+// The MN's sleep and wake of the sub-CPU (E143 0x5005cf4e(0) and (1); docs/hle-gaps/4.7.md 4.7.62), read from the image:
+// {fn, wake, sleep}, the two polls of the ready pin: the wake's, `mov pin,d0; call the pin's read; cmp 1,d0; beq; inc d2;
+// cmp d3,d2; bcs` back to it (0x5005cf98, at most 10,000,000 times), and after its 0x85 the sleep's, `...; cmp 0,d0; bne`
+// back to it, with no end (0x5005d033). Refuses on none or two
+export function scpuSleepOf(image, pin) {
+  const has = (o, bytes) => bytes.every((b, k) => image[o + k] === b), read = (o) => image[o] === 0x80 && image[o + 1] === pin && has(o + 2, [0xDD]) && has(o + 7, [0x00, 0x04, 0xA0]);
+  const wakes = [];
+  for (let o = image.indexOf(0x80); o >= 0 && o + 0x100 < image.length; o = image.indexOf(0x80, o + 1)) if (read(o) && has(o + 10, [0x01, 0xC8, 0x06, 0x48, 0xAE, 0xC4, 0xF1, 0xAB, 0xC5])) wakes.push(o);
+  if (wakes.length !== 1 || !has(wakes[0] - 0x4A, [0x3C, 0x20, 0x14, 0x43])) throw new PowerError(`H-SCPUPOLL: ${wakes.length} polls of pin ${pin} for the sub-CPU's wake, want one in its function`);
+  const sleeps = [];
+  for (let o = wakes[0] + 0x20; o < wakes[0] + 0xC0; o++) if (read(o) && has(o + 10, [0x00, 0xC9, 0xF5])) sleeps.push(o);
+  if (sleeps.length !== 1) throw new PowerError(`H-SCPUPOLL: ${sleeps.length} polls of pin ${pin} after the sleep's 0x85, want one`);
+  return { fn: 0x50000000 + wakes[0] - 0x4A, wake: 0x50000000 + wakes[0], sleep: 0x50000000 + sleeps[0] };
+}
+// H-SCPUPOLL at one of these polls: the sub-CPU's turn as at an idle point, until pin 102 has the level the MN waits for
+function pollTurn(lab, at, level) {
+  const pins = lab.sim.m.devices.linkpins, dev = lab.scpu_dev;
+  let polls = 0, since = -1;
+  lab.hook(at, (h, r) => {
+    if (since !== dev.frames.length) { since = dev.frames.length; polls = 0; }
+    for (let k = 0; k < POLL_STEPS && pins.level.ready !== level; k++) if (!dev.step()) break;
+    if (pins.level.ready !== level && ++polls >= POLL_LIMIT) throw new PowerError(`H-SCPUPOLL: the sub-CPU's ready pin still ${pins.level.ready} after ${polls} polls at ${h8(at)} for its ${level ? 'wake' : 'sleep'} (${dev.state}, ${dev.power ?? '?'})`);
+    lab.passthrough(r);
+  }, 'H-SCPUPOLL');
+}
+
 // H-PWRSTART (f: power.off pwr)
 export function startPowerManager(session, f) {
   const lab = session.lab, dev = lab.scpu_dev, { init } = f, w = lab.sim.read(f.id_word, 2), tid = w[0] | w[1] << 8;
@@ -326,6 +352,8 @@ export function startPowerManager(session, f) {
   if (lab.nk.state(tid) !== 0x4 || unanswered.length || errlog.length) {
     throw new PowerError(`H-PWRSTART: after the power manager's start: task ${tid} state 0x${lab.nk.state(tid).toString(16)}, frames ${JSON.stringify(frames)}, errlog ${JSON.stringify(errlog)}: not waiting with its requests answered`);
   }
+  const s = scpuSleepOf(lab.image, lab.sim.m.devices.linkpins.cfg.ready.pin);
+  pollTurn(lab, s.wake, 1); pollTurn(lab, s.sleep, 0);
   lab.pwr_main_tid = tid;                                                         // H-PWRSEND (menu.mjs): its queue's sends go to it
   return { tid, frames, later: null };
 }

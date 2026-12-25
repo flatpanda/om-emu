@@ -94,7 +94,8 @@
 //               refused by name, and so is Live ND's request (state DigitalNd). With Pro Capture the request starts at
 //               S1 and TAKE keeps the frames: the shots kept before S2 are posted after it, so their pictures are the
 //               lab's of that moment, not of their frames'. The mutant uhs-all-slots: events for a plane without a
-//               packet too, and SH2's first frame never ends
+//               packet too, and SH2's first frame never ends. The AE planes' result names the frame, with statistics of
+//               0 (4.3.87); the mutant no-uhsae writes none, and EXP gives up after 2 s (the lab until 4.3.87)
 //   S-PIXMAP    (4.4.18) Setup's Pixel Mapping: TAKE_FUNC's mapping (0x503a87b4) sends LENS_EXEC command 6 (natively
 //               with the native lens) and asks the camera driver for an exposure (request 7 from 0x503a8e5c), then has
 //               the image pipe look for defects in it. The lab has no sensor frame to look in: the exposure's completion
@@ -634,12 +635,8 @@ let TAKE_PROXY_QUEUES = { 0xC5: 'TAKE_PROXY_EXEC', 0xC6: 'TAKE_PROXY_POST' };
 //              0x50190be3..0x50190f61) and 0x40000 (once a frame, 0x50191016), which it enables only where the packet's
 //              +4 has the bit 0x40 or 0x80 (0x5018f137, 0x5018f147). TAKE clears both at each frame's start (0x503ae722)
 //              and they read 0 in every frame of SH2 (X), so neither comes; a packet with one of them stops by name
-//   0x300, 0x400  the planes of the AE: their starts and ends run EXP's callbacks (0x5056fff0, 0x50570024), but the
-//              driver's result in their packets, which names the evaluated frame (+264, read at 0x50570077) and holds its
-//              statistics, is the front end's and is not modelled. So EXP_MOVIE's loop of the burst (command 0xb00) gets
-//              no evaluation and gives up after 2000 ms (0x50585fe3, 0x5056ba5c: error 0x0e00210d; X at 2.0 s): a burst
-//              held that long stops by name before (UHS_AE_NS), instead of at the error record's write; with Pro
-//              Capture SH2 the time runs from S1
+//   0x300, 0x400  the planes of the AE: their starts and ends run EXP's callbacks (0x5056fff0, 0x50570024), which take
+//              the driver's result in the plane's packet (UHS_AE; uhs_ae, 4.3.87)
 // Pro Capture (drives 42 and 43): the application's own sequence for it (its factory 0x50c57439, the kind 10) asks with
 // command 18 at the half press, with SH1's or SH2's form of the request, and TAKE_PROXY posts the kept shots at S2
 // A frame's end also asks BC for the frame's exposure figures (command 50, 0x506ddefb), whose completion 0x506de11b
@@ -652,7 +649,29 @@ const HIGH_RES = A(0x62A4B16C);
 const UHS_PACKET = { 0x300: 16, 0x400: 20, 0x500: 24, 0x600: 28, 0x700: 32, 0xA00: 60, 0xB00: 48, 0xC00: 52 };
 const UHS_MASKS = { 0x200: [1], 0x300: [3], 0x400: [3], 0x500: [3], 0x600: [3], 0x700: [3], 0xA00: [3], 0xB00: [3, 0x63], 0xC00: [3, 0x13] };
 const UHS_BLOCKS = { at: 4, bits: 0xC0 };
-const UHS_AE_NS = 1800e6;                    // (a frame of the lab takes up to about 140 ms, X)
+// S-UHSCAP, the AE planes' result (docs/hle-gaps/4.3.md 4.3.87; E143, D unless tagged). EXP_MOVIE's loop of a burst
+// (TAKE_MAIN's command 0xb00) waits for each frame's evaluation, 2000 ms at most (0x5056ba5c; then the error 0x0e00210d,
+// 0x5056bac5, and 0x5056c661, a branch to itself). What ends the wait is 0x5056fb09, once both planes of one frame of
+// EXP's ring have had their end (bit 2). EXP finds that frame at 0x300's start by a pointer in the driver's result:
+//   exposure  EXP gives the driver a frame's exposure parameters at the event 0x200, one block for each plane (the
+//             request's +4 and +8, copied from the ring at 0x5056fd61); their +24 points to the frame's number
+//             (0x5056b5df)
+//   result    the driver's still sequence builds the frame record right after that event's call (0x50862d14, then
+//             0x50862d41 in the same lists 0x20004000 and 0x20010000): exposure +24 to record +8 (0x50862deb, the second
+//             plane 0x50862eb3), the rate to +16 and +18 (0x50862e02, 0x50862e0e). At a plane's start it copies the
+//             record's 60 bytes to the packet's result, with the sensor mode at +0 and the frames left out at +100
+//             (0x5015bd26, called at 0x5015bd7d and for the second plane from 0x5015be1d). Mode and rate are taken from
+//             the request's +12, EXP's own block for the frame (I: that they are the driver's)
+//   packet    EXP reads the pointer, the mode and the rate there (0x50570077..0x505700b4) and looks the number up
+//             (0x50571080); 0 for the pointer is no frame (0x5057009b). Where the result lies in the packet is read from
+//             that code (mov RESULT,a3: 264 on E143, 268 on E146 and E147)
+//   statistics  the unit's sums, at the result's +64, +80, +96, +104 (144 bytes) and +248 (1024). The driver clears them
+//             when it arms a plane (0x50158f35..0x50158fc6) and the unit fills them; the lab has no unit: they stay 0.
+//             In SH2's burst of 39 frames the parameters EXP asks for are the same with 0, 60000 or 3000000 in all (X)
+const UHS_AE = {
+  code: A(0x50570077), form: [0x27, null, null, 0xf1, 0x63],
+  exposure: { 0x300: 4, 0x400: 8 }, user: 24, mode: 12, rate: 20, bytes: 104, sums: [[104, 144], [248, 1024]],
+};
 const ISEQ_HALF_ND = 4;            // ISEQ_MAIN's message for Live GND's composition (pixshift_merge)
 // H-ISEQ: ISEQ_MAIN's queues by their names in the queue run (the flag's bits 1, 2 and 4), and the first byte of its
 // message for the pixel-shift merge (0x5086554d; E146's and E147's task takes others too)
@@ -1128,8 +1147,12 @@ export class TakeProbe {
       const at = sim.u32(q + 76 + 4 * (n - 1)) >>> 0, mask = sim.u32(q + 128 + 4 * (n - 1)) >>> 0, ev = n << 8;
       if (at && mask) slots.push({ ev, at: disasm(at), mask, packet: UHS_PACKET[ev] ? sim.u32(q + UHS_PACKET[ev]) >>> 0 : null });
     }
-    // Live ND: its state DigitalNd makes the same call, with a form of its own
-    if ((main[0] | main[1] << 8) === STILL_DIGITAL_ND) throw new TakeError(`S-UHSCAP: Live ND: TAKE_MAIN's state DigitalNd (${STILL_DIGITAL_ND}) asks for its frames with the request 7 at ${h8(q)}, whose slots are ${slots.map((s) => `${h8(s.ev)}: ${h8(s.at)} mask ${h8(s.mask)}`).join(', ')}: when the event 0x100 with the bit 0x2000 comes, what ends the series and the frames' sum are not modelled (docs/hle-gaps/4.3.md 4.3.78)`);
+    // Live ND: its state DigitalNd makes the same call, with a form of its own. The number of frames, 1 << step
+    // (0x502d033b), goes to the 0xb00 packet's first halfword (0x503aac33..0x503aac39)
+    if ((main[0] | main[1] << 8) === STILL_DIGITAL_ND) {
+      const b = slots.find((s) => s.ev === 0xB00)?.packet, n = b ? sim.read(b, 2) : null;
+      throw new TakeError(`S-UHSCAP: Live ND: TAKE_MAIN's state DigitalNd (${STILL_DIGITAL_ND}) asks for ${n ? n[0] | n[1] << 8 : 'an unread number of'} frames with the request 7 at ${h8(q)}, whose slots are ${slots.map((s) => `${h8(s.ev)}: ${h8(s.at)} mask ${h8(s.mask)}`).join(', ')}: the event 0x100 with the bit 0x2000, which a frame's end raises, and the frames' sum are not modelled (docs/hle-gaps/4.3.md 4.3.87)`);
+    }
     if (!cb || !slots.some((s) => s.ev === 0xB00 && s.packet) || slots.some((s) => !UHS_MASKS[s.ev]?.includes(s.mask)) || this.uhs) throw new TakeError(`S-UHSCAP: StlUhs's request 7 at ${h8(q)} has the completion ${h8(cb)} and the slots ${slots.map((s) => `${h8(s.ev)}: ${h8(s.at)} mask ${h8(s.mask)}`).join(', ') || 'none'}${this.uhs ? ', with the last burst still open' : ''}: neither SH1's request nor SH2's, the two read`);
     // Commands 11 and 12 here are the application's base sequence on a Pro Capture drive (X): a write of the drive's
     // setting alone leaves the sequence object as it was; the application changes it (0x50c75f7a) when the Drive button's
@@ -1140,9 +1163,22 @@ export class TakeProbe {
     if (!UHS_SLOT.every((v, i) => v === null || code[i] === v)) throw new TakeError(`S-UHSCAP: StlUhs's 0xb00 slot has another form on this body: ${Array.from(code, (b) => b.toString(16).padStart(2, '0')).join(' ')}`);
     const number = ((sim.u32(q + code[2]) >>> 0) + (code[6] | code[7] << 8) + UHS_E143.number) >>> 0;
     const rate = sim.u32((sim.u32(q + 64) >>> 0) + UHS_E143.rate) >>> 0;
-    this.uhs = { q, cb, slots: slots.filter((s) => s.packet !== 0 || this.s.opts.mutant === 'uhs-all-slots'), number, frames: 0, next: lab.lab_time(), ae_by: slots.some((s) => s.ev === 0x300) ? lab.lab_time() + UHS_AE_NS : Infinity };
+    this.uhs = { q, cb, slots: slots.filter((s) => s.packet !== 0 || this.s.opts.mutant === 'uhs-all-slots'), number, frames: 0, next: lab.lab_time() };
     this.record({ task: 'TAKE_MAIN', queue: null, name: 'camera driver request 7 (StlUhs, the burst)', command: 7, parameter: q, token: null, sync: false, from: disasm(r.mdr), via: 'camera driver 0x502a4a46', answer: `S-UHSCAP: accepted (0); a frame each ${UHS_FRAME_NS / 1e6} ms (the packet's rate ${rate} a second) until its stop, then its completion` });
     h.finish(r, { d0: 0 });
+  }
+  // S-UHSCAP (UHS_AE's comment): the driver's result in an AE plane's packet (s its slot) at the frame's start: the frame
+  // EXP's exposure parameters name, no frame left out before it, and the statistics as the driver clears them
+  uhs_ae(q, s) {
+    const sim = this.lab.sim, code = sim.read(runtime(UHS_AE.code), UHS_AE.form.length);
+    if (!UHS_AE.form.every((v, i) => v === null || code[i] === v)) throw new TakeError(`S-UHSCAP: EXP's read of the AE plane's result has another form on this body: ${Array.from(code, (b) => b.toString(16).padStart(2, '0')).join(' ')}`);
+    const at = s.packet + (code[1] | code[2] << 8), exposure = sim.u32(q + UHS_AE.exposure[s.ev]) >>> 0, mode = sim.u32(q + UHS_AE.mode) >>> 0;
+    const user = exposure && sim.u32(exposure + UHS_AE.user) >>> 0;
+    if (!user || !mode) throw new TakeError(`S-UHSCAP: the event ${h8(s.ev)} of the request ${h8(q)} has the exposure parameters ${h8(exposure)} with the pointer ${h8(user)} and the sensor mode at ${h8(mode)}: without them EXP finds no frame to evaluate (docs/hle-gaps/4.3.md 4.3.87)`);
+    const r = new Uint8Array(UHS_AE.bytes), rate = sim.read(mode + UHS_AE.rate, 2);
+    r.set(sim.read(mode, 4), 0); r.set(pack('<I', user), 8); r.set(rate, 16); r.set(rate, 18);
+    sim.write(at, r);
+    for (const [o, n] of UHS_AE.sums) sim.write(at + o, new Uint8Array(n));
   }
   // S-UHSCAP (from the application's tick): the burst's next frame where it is due: the open frame's end (bit 2 of each
   // plane's slot), SH2's event 0x200, then the next one's number and start (bit 1); after the start that took the stop, the
@@ -1154,12 +1190,12 @@ export class TakeProbe {
       this.uhs = null;
       this.pending.push({ what: `S-UHSCAP: the burst's completion ${h8(disasm(u.cb))}(0, request) after ${u.frames} frames`, run: () => lab.calls(disasm(u.cb), { d0: 0, a0: u.q }, undefined, undefined, LIMIT) });
     } else {
-      if (lab.lab_time() >= u.ae_by) throw new TakeError(`S-UHSCAP: a SH2 burst (or Pro Capture SH2's, from S1 on) of ${u.frames} frames: EXP_MOVIE waits 2000 ms at most for the evaluation of a frame's AE planes (events 0x300 and 0x400), whose statistics the lab does not compute; a shorter burst ends normally (docs/hle-gaps/4.3.md 4.3.78)`);
       const n = u.frames, before = u.slots.filter((s) => s.ev === 0x200), planes = u.slots.filter((s) => s.ev !== 0x200);
       const slots = (bit, of = planes) => { for (const s of of) this.pending.push({ what: `S-UHSCAP: frame ${bit === 1 ? n : n - 1}'s event ${h8(s.ev)} bit ${bit}: ${h8(s.at)}`, run: () => lab.calls(s.at, { d0: 0, d1: bit, a0: u.q }, undefined, undefined, LIMIT) }); };
       if (n) slots(2);
       slots(1, before);
       this.pending.push({ what: `S-UHSCAP: frame ${n}'s number`, run: () => lab.sim.write(u.number, pack('<I', n)) });
+      for (const s of planes) if (UHS_AE.exposure[s.ev] && this.s.opts.mutant !== 'no-uhsae') this.pending.push({ what: `S-UHSCAP: frame ${n}'s AE result for the event ${h8(s.ev)}`, run: () => this.uhs_ae(u.q, s) });
       slots(1);
       const b = planes.find((s) => s.ev === 0xB00);
       if (b.mask & 0x60) this.pending.push({ what: `S-UHSCAP: frame ${n}'s 0xb00 packet`, run: () => {

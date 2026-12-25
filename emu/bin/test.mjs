@@ -900,17 +900,17 @@ if (take("no body IS fault after a shot")) {
 }
 // a burst drive's S2 with TAKE_PROXY native (test_takeproxy.mjs, H-TAKEPROXY and S-UHSCAP, docs/hle-gaps/4.3.md 4.3.72):
 // SH1 set through the drive's group, S2 held: several pictures with their files, TAKE_PROXY's own reply to TAKE_MAIN's
-// command 0x80000000, TAKE_MAIN back in state 0, then a single shot; the same at SH2 with its two controls (4.3.78); the
-// control no-takeproxy stops at that request; Pro Capture SH1 with its control, Live ND's stop (4.3.78); E143
-// here, E146 and E147 each in a process of its own
+// command 0x80000000, TAKE_MAIN back in state 0, then a single shot; the same at SH2, also held 2.5 s (4.3.87), with
+// its two controls (4.3.78); the control no-takeproxy stops at that request; Pro Capture SH1 with its control, Live
+// ND's stop (4.3.78); E143 here, E146 and E147 each in a process of its own
 if (take("TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP)")) {
-  const { burstSession, burstControl, burstSh2, burstSh2Controls, burstProCapture, burstProCaptureControl, liveNd } = await import('../test/test_takeproxy.mjs');
+  const { burstSession, burstControl, burstSh2, burstSh2Long, burstSh2Controls, burstProCapture, burstProCaptureControl, liveNd } = await import('../test/test_takeproxy.mjs');
   const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_takeproxy.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  const bs = await burstSession(), bc = await burstControl(), b2 = await burstSh2(), c2 = await burstSh2Controls(), bp = await burstProCapture(), cp = await burstProCaptureControl(), nd = await liveNd();
+  const bs = await burstSession(), bc = await burstControl(), b2 = await burstSh2(), l2 = await burstSh2Long(), c2 = await burstSh2Controls(), bp = await burstProCapture(), cp = await burstProCaptureControl(), nd = await liveNd();
   const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
-  console.log(`TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP): SH1 ${bs.checks - bs.bad.length}/${bs.checks}, the control ${bc.checks - bc.bad.length}/${bc.checks}, SH2 ${b2.checks - b2.bad.length}/${b2.checks}, its controls ${c2.checks - c2.bad.length}/${c2.checks}, Pro Capture SH1 ${bp.checks - bp.bad.length}/${bp.checks}, its control ${cp.checks - cp.bad.length}/${cp.checks}, Live ND ${nd.checks - nd.bad.length}/${nd.checks}${others.map(([m, rc]) => `; ${m} ${rc === 0 ? 'passed' : 'FAILED'}`).join('')}`);
-  [...bs.bad, ...bc.bad, ...b2.bad, ...c2.bad, ...bp.bad, ...cp.bad, ...nd.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += bs.bad.length + bc.bad.length + b2.bad.length + c2.bad.length + bp.bad.length + cp.bad.length + nd.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`TAKE_PROXY and a burst (H-TAKEPROXY, S-UHSCAP): SH1 ${bs.checks - bs.bad.length}/${bs.checks}, the control ${bc.checks - bc.bad.length}/${bc.checks}, SH2 ${b2.checks - b2.bad.length}/${b2.checks}, held past EXP's 2 s ${l2.checks - l2.bad.length}/${l2.checks}, its controls ${c2.checks - c2.bad.length}/${c2.checks}, Pro Capture SH1 ${bp.checks - bp.bad.length}/${bp.checks}, its control ${cp.checks - cp.bad.length}/${cp.checks}, Live ND ${nd.checks - nd.bad.length}/${nd.checks}${others.map(([m, rc]) => `; ${m} ${rc === 0 ? 'passed' : 'FAILED'}`).join('')}`);
+  [...bs.bad, ...bc.bad, ...b2.bad, ...l2.bad, ...c2.bad, ...bp.bad, ...cp.bad, ...nd.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += bs.bad.length + bc.bad.length + b2.bad.length + l2.bad.length + c2.bad.length + bp.bad.length + cp.bad.length + nd.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // an HDR bracketing series, HDR1 and HDR2 (test_hdrshot.mjs, docs/hle-gaps/4.3.md 4.3.73, 4.3.79): MODE_BRACKET_HDR at 3
 // frames, 2.0 EV (E143 also 5 frames) gives a file a frame at the series' exposures; HDR1 and HDR2 one file of their four

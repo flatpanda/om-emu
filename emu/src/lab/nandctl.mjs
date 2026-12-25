@@ -29,6 +29,7 @@ import { nandDriver } from '../fw/facts.mjs';
 import { NandError } from '../fw/nand.mjs';
 import { PAGE, BLOCKS, BLOCK_PAGES } from '../dev/nand.mjs';
 import { K_CFLUSH } from './menu.mjs';
+import { strictCacheFlush } from '../core/mem.mjs';
 import { runtime, disasm, where, FirmwareError } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
@@ -103,7 +104,7 @@ export class NandCtl {
     if (isUnmapped(this.f.access) || lab.hooks.has(runtime(this.f.access))) throw new NandCtlError(`S-NANDCTL: the access ${h8(this.f.access)} is ${isUnmapped(this.f.access) ? 'not placed' : 'answered already'}`);
     lab.hook(this.f.access, (h, r) => { this._look(r); lab.passthrough(r); }, 'S-NANDCTL (observer)', true);
     if (flush.fn !== K_CFLUSH) throw new NandCtlError(`S-NANDCTL: the write function flushes the cache with ${h8(flush.fn)}, the lab's K-CFLUSH is ${h8(K_CFLUSH)}`);
-    lab.wrap(K_CFLUSH, (prev) => (h, r) => (disasm(r.mdr) === flush.ret ? h.finish(r) : prev(h, r)), 'K-CFLUSH');
+    lab.wrap(K_CFLUSH, (prev) => (h, r) => (disasm(r.mdr) === flush.ret ? (strictCacheFlush(), h.finish(r)) : prev(h, r)), 'K-CFLUSH');
     lab.lt.idle_steps.push(() => this.idle_step());
   }
   // the lab task's idle point (src/lab/kernel.mjs idle_steps): while a command runs with its interrupt on (the access's

@@ -326,6 +326,11 @@ export async function strictUnits() {
     ok(ld.length === 2 && ld[0].disasm === h8(code(0x128)) && ld[0].device === 'engine' && ld[0].at === h8(code(0x124)) && ld[0].ret === h8(B + 0x130) && ld[0].n === 2 && ld[1].device === 'vsc' && / read by engine at 0xac000010 x2/.test(strictLine(LC.doc())),
       `cache-dma-stale in the log: the cached store's site, one per device, with the pc at the device's read: ${JSON.stringify(ld)} ${strictLine(LC.doc())}`);
     ok(throws(() => new StrictLog({ model: 'T', cache: true }).arm({ rom, base: B, end: B + SIZE }), /no DRAM size/) && !('cache' in log([]).doc()), 'the cache model needs the DRAM size; without it no cache in the doc');
+    // each lab hook that answers CPU 0's cache flush itself writes the model's lines back: without that a device's next
+    // read (S-NANDCTL's program) would be reported although the firmware flushed
+    const lab = path.join(EMU, 'src/lab'), quiet = fs.readdirSync(lab).filter((x) => x.endsWith('.mjs')).flatMap((x) => fs.readFileSync(path.join(lab, x), 'utf8').split('lab.wrap(K_CFLUSH').slice(1)
+      .map((s) => [x, s.slice(0, s.indexOf("'K-CFLUSH')"))])), dumb = quiet.filter(([, s]) => s.includes('h.finish(') && !s.includes('strictCacheFlush()')).map(([x]) => x);
+    ok(quiet.length >= 4 && dumb.length === 0, `a K-CFLUSH answer that leaves the cache model as it is: ${dumb} (of ${quiet.map(([x]) => x)})`);
     const line = strictLine(d);
     ok(line.startsWith('strict: 5 new site(s): image-store at 0x50000100 to ') && line.includes('x2') && line.includes('init-read at 0x50000108 from'), `strictLine: ${line}`);
     // the allowlist: by pc, by address; its controls; patched bytes

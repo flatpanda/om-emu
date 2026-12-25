@@ -69,9 +69,12 @@
 // direct play's: +0x04 bits 20 and 23, +0x30 bit 4 beside the 16-bit one's bits, D) at 96 kHz, the only rate the play
 // path takes with 24 bits (0x50aac532..48, D), its samples packed in 3 bytes: the play ring's period is then 2304 bytes
 // (0x50aab293, for 24 bits and 96000 Hz, 0x50aaca8d..0x50aacaa3, D), 4 ms of 96000 x 6 bytes a second as the 16-bit
-// one's 768 are of 48000 x 4 (docs/hle-gaps/4.5.md 4.5.5). Another configuration at a start is UNKNOWN. A slot's bytes
-// go to the lab as a block {t_ns (its start), rate, channels, width (bytes a sample), bytes} that take() hands over
-// (the lab's sink: src/lab/audiohw.mjs); at most BLOCKS_KEPT wait (the oldest go first, counted).
+// one's 768 are of 48000 x 4 (docs/hle-gaps/4.5.md 4.5.5). Another configuration at a start is UNKNOWN, and so is a slot
+// whose length is not whole frames: at the start for each slot armed by then, at the arm while the port plays (the
+// format an arm before the start is for is not known yet). So no slot is refused at its turn, where no CPU access is
+// there to take the bus error. A slot's bytes go to the lab as a block {t_ns (its start), rate, channels, width (bytes
+// a sample), bytes} that take() hands over (the lab's sink: src/lab/audiohw.mjs); at most BLOCKS_KEPT wait (the oldest
+// go first, counted).
 //
 // RX (A-AUDIO-2; the timing I as TX's, the input the lab's): a start (+0x00 bit 6 rising) with the port and RX enabled
 // records into RX slot A, then slot B, and so on, each armed slot in turn, for len / (rate x frame bytes) seconds of
@@ -92,7 +95,8 @@
 // (0x50aae5f7..0x50aae613 -> 0x50aab2ed) and counts bytes at rate x (bits >> 3) x channels a second (0x50aae620..2f, its
 // milliseconds 0x50aae954..82), D: 2304 bytes are 4 ms (docs/hle-gaps/4.5.md 4.5.5). The port's words do not carry the
 // rate: 24 bits at another rate would read the same here (no such setting is known, ?). Another RX configuration at a
-// start, an RX slot armed empty or outside memory, or a start without the port and RX enabled is UNKNOWN.
+// start, an RX slot armed empty, outside memory or (as TX's) with a length that is not whole frames, or a start without
+// the port and RX enabled is UNKNOWN.
 //
 // The SCA (0x9bb00000) is the driver's memory-to-memory sample converter and mixer (aud_seq_sca_open / exec strings;
 // its IRQ 45 handler 0x50aab51d). Its page is storage for the init's writes (+0x08 = 0x3e0, +0x3b0 = 1, +0x3b4 = 1,
@@ -183,6 +187,7 @@ export class AudioPort {
         if (!(value & RX_ARM[s])) continue;
         const addr = this.reg[RX_ADDR[s] >> 2] << 4 >>> 0, len = this.reg[RX_LEN[s] >> 2];
         if (len === 0 || !this.bus.span(addr, len)) return this.portUnknown('write', off, size, value, dbg, ` (RX slot ${'AB'[s]} at ${hex8(addr)}, ${len} bytes: ${len ? 'not in memory' : 'empty'})`);
+        if (this.recording) this.wholeFrames('RX slot', s, len, this.rxFormat);
         nextArmed[s] = { addr, len };
       }
       this.rxStatus = (this.rxStatus & ~(value & R_BITS)) >>> 0;
@@ -199,6 +204,7 @@ export class AudioPort {
         const addr = this.reg[TX_ADDR[s] >> 2] << 4 >>> 0, len = this.reg[TX_LEN[s] >> 2];
         if (len === 0) { nextArmed[s] = { addr, len: 0 }; continue; }      // an empty slot (the direct play's B)
         if (!this.bus.span(addr, len)) return this.portUnknown('write', off, size, value, dbg, ` (slot ${'AB'[s]} at ${hex8(addr)}, ${len} bytes: not in memory)`);
+        if (this.playing && !this.playing.last) this.wholeFrames('slot', s, len, this.format);
         nextArmed[s] = { addr, len };
       }
       this.txStatus = (this.txStatus & ~(value & S_BITS)) >>> 0;
@@ -218,6 +224,14 @@ export class AudioPort {
     if (off === CTRL && !(value & C_TX_RUN) && (old & C_TX_RUN)) this.stop();
     this.update();
   }
+  // a slot's length against the format it is to be played or recorded in: whole frames, else UNKNOWN. At a CPU access
+  // only (a start, an arm while the port runs)
+  wholeFrames(name, s, len, f) {
+    const frame = f.channels * f.bytes;
+    if (len % frame === 0) return;
+    this.m.stderr(`om-emu: om1.audio-port UNKNOWN ${name} ${'AB'[s]} of ${len} bytes: not whole ${frame}-byte frames pc ${hex8(ctx.pc())}`);
+    throw BUS;
+  }
   // the TX configuration's format at a start
   txFormat() {
     const f04 = (this.reg[TX_FMT_A >> 2] >>> 20) & 0x1f, f30 = (this.reg[TX_CTRL >> 2] >>> 3) & 0xf;
@@ -233,11 +247,7 @@ export class AudioPort {
       this.m.stderr(`om-emu: om1.audio-port UNKNOWN TX start with configuration +0x04 ${hex8(this.reg[TX_FMT_A >> 2])} +0x30 ${hex8(this.reg[TX_CTRL >> 2])}: not a format the model has pc ${hex8(ctx.pc())}`);
       throw BUS;
     }
-    const a0 = this.armed[0], frame = f.channels * f.bytes;
-    if (a0 && a0.len > 0 && a0.len % frame) {
-      this.m.stderr(`om-emu: om1.audio-port UNKNOWN slot A of ${a0.len} bytes: not whole ${frame}-byte frames pc ${hex8(ctx.pc())}`);
-      throw BUS;
-    }
+    for (const s of [0, 1]) if (this.armed[s]) this.wholeFrames('slot', s, this.armed[s].len, f);
     if (this.playing) this.cut(this.clock.t);
     this.format = { ...f };
     this.stats.starts += 1;
@@ -272,10 +282,6 @@ export class AudioPort {
       return;
     }
     const frame = this.format.channels * this.format.bytes;
-    if (a.len % frame) {
-      this.m.stderr(`om-emu: om1.audio-port UNKNOWN slot ${'AB'[s]} of ${a.len} bytes: not whole ${frame}-byte frames pc ${hex8(ctx.pc())}`);
-      throw BUS;
-    }
     const bytes = new Uint8Array(a.len);
     this.bus.read(a.addr, bytes);
     this.armed[s] = null;
@@ -308,6 +314,7 @@ export class AudioPort {
       this.m.stderr(`om-emu: om1.audio-port UNKNOWN RX start with configuration +0x04 ${hex8(this.reg[RX_FMT_A >> 2])} +0x0c ${hex8(this.reg[RX_CTRL >> 2])}: not a format the model has pc ${hex8(ctx.pc())}`);
       throw BUS;
     }
+    for (const s of [0, 1]) if (this.rxArmed[s]) this.wholeFrames('RX slot', s, this.rxArmed[s].len, f);
     this.rxFormat = { ...f };
     this.rxStats.starts += 1;
     this.rxNext = 0;
@@ -323,10 +330,6 @@ export class AudioPort {
     const s = this.rxNext, a = this.rxArmed[s];
     if (!a) { this.rxStats.overruns += 1; this.recording = null; return; }
     const frame = this.rxFormat.channels * this.rxFormat.bytes;
-    if (a.len % frame) {
-      this.m.stderr(`om-emu: om1.audio-port UNKNOWN RX slot ${'AB'[s]} of ${a.len} bytes: not whole ${frame}-byte frames pc ${hex8(ctx.pc())}`);
-      throw BUS;
-    }
     this.rxArmed[s] = null;
     this.recording = { slot: s, t0: t, end: t + Math.round(a.len / frame * 1e9 / this.rxFormat.rate), addr: a.addr, len: a.len };
     this.rxNext = 1 - s;

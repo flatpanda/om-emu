@@ -28,7 +28,9 @@
 //                   cleared ends the slot being recorded at once with nothing written; TX and RX run together, each
 //                   with its own slots and status; refused: an RX start with another RX configuration or without the
 //                   port enabled, an RX arm outside memory, another +0x20 bit; H-AUDTIME steps a vsync jump while the
-//                   port only records (one interrupt per RX slot end, no overrun), and without it the jump overruns
+//                   port only records (one interrupt per RX slot end, no overrun), and without it the jump overruns;
+//                   a slot that is not whole frames refused at the start, slot A or B, or at an arm while the port
+//                   runs, TX and RX, never at its turn on the lab clock
 //   audioHwSession  (E143 firmware) a play session with --audio on: H-AUDSTART (AUD_MAIN and AUD_COPY_DATA waiting,
 //                   both CPU 2 starts answered by S-AUDCPU2, IRQ 43 and 45 attached), the status lists H-AUDSTART,
 //                   S-AUDCPU2, S-WM8946, A-AUDIO-1 and H-AUDTIME; then AUD_EXEC posted directly as UI_OUT's sound
@@ -365,6 +367,43 @@ function soundTests(ok) {
   ok(JSON.stringify(soundSource({})) === '{"tone":[1000,1000],"level":[-20,-20]}', `the defaults: ${JSON.stringify(soundSource({}))}`);
 }
 
+// A slot whose length is not whole frames, TX and RX: refused at a CPU access (the start, for either slot armed by then;
+// the arm, while the port runs), never at the slot's turn, which comes on the lab clock while the CPU runs other code.
+// A loop at 0xa3000000 runs under machine time while the port plays or records
+function frameTests(ok) {
+  const LOOP = 0xA3000000, MEM = 0xA4100000, BAD = SLOT + 2;
+  for (const tx of [true, false]) {
+    const k = tx ? 'TX' : 'RX', [ADDR, LEN, ARMS, STATUS, DONE, RUN] = tx ? [TX_ADDR, TX_LEN, ARM, TX_STATUS, S_DONE, 0x31] : [RX_ADDR, RX_LEN, RX_ARM, RX_STATUS, R_DONE, 0x51];
+    const setup = (lenA, lenB) => {
+      const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0, audio: true, time: { nsPerInsn: 2 } }), err = [];
+      m.stderr = (s) => err.push(s);
+      m.dbgWrite(LOOP, Uint8Array.of(0x40, 0xca, 0xff));           // inc d0; bra back
+      const r = m.getRegs(); r[9] = LOOP; r[15] = 0; m.setRegs(r);
+      const p = m.devices.audio, wr = (o, v) => p.write(o, v, 4, false);
+      wr(TX_FMT_A, tx ? FMT04 : RFMT04);
+      const arm = (s, len) => { wr(ADDR[s], (MEM + s * 0x1000) >>> 4); wr(LEN[s], len); wr(STATUS, ARMS[s]); };
+      arm(0, lenA); arm(1, lenB);
+      wr(CTRL, 0x11); wr(tx ? TX_CTRL : RX_CTRL, 0x44);
+      return { m, p, wr, arm, err, start: () => wr(CTRL, RUN), slot: () => (tx ? p.playing : p.recording)?.slot ?? null };
+    };
+    for (const [a, b, name] of [[BAD, SLOT, 'A'], [SLOT, BAD, 'B']]) {
+      const { p, err, start, slot } = setup(a, b);
+      ok(throwsAs(start, BUS) && slot() === null && (p.read(CTRL, 4, false) & 0x60) === 0 && (tx ? p.stats : p.rxStats).starts === 0 && err.some((l) => l.includes(`slot ${name} of ${BAD} bytes`)),
+        `${k}: a start with slot ${name} of ${BAD} bytes is a bus error and starts nothing: ${err.join(' | ')}`);
+    }
+    // the control: whole frames; both slots run out under the CPU's loop, then a re-arm while the port runs
+    const { m, p, arm, start, slot } = setup(SLOT, SLOT);
+    start();
+    let thrown = null;
+    try { m.cont({ budget: 2100000 }); } catch (e) { thrown = e; }   // 4.2 ms: slot B's turn
+    ok(thrown === null && slot() === 1, `${k}: with whole frames slot B's turn comes under the CPU's loop (${thrown ?? `slot ${slot()}`})`);
+    const st = p.read(STATUS, 4, false);
+    ok(throwsAs(() => arm(0, BAD), BUS) && (tx ? p.armed : p.rxArmed)[0] === null && p.read(STATUS, 4, false) === st && (st & DONE[0]) !== 0, `${k}: an arm of ${BAD} bytes while the port runs is a bus error and arms nothing`);
+    arm(0, SLOT);
+    ok((tx ? p.armed : p.rxArmed)[0]?.len === SLOT, `${k}: an arm of whole frames while the port runs is taken`);
+  }
+}
+
 // H-AUDTIME on a machine's port with a lab stand-in around it: the ISR the firmware attaches stands as one that clears
 // the status and re-arms the finished slot
 function timeTests(ok) {
@@ -453,7 +492,7 @@ export function audioHwUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  for (const t of [portTests, rxTests, soundTests, chipTests, sinkTests, timeTests]) {
+  for (const t of [portTests, rxTests, frameTests, soundTests, chipTests, sinkTests, timeTests]) {
     try { t(ok); } catch (e) { bad.push(`${t.name} threw: ${e.stack}`); }
   }
   return { checks, bad };

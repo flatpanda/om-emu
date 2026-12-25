@@ -147,7 +147,11 @@ export async function coreInspectSession() {
   const counts = tr.sum?.traces?.counts ?? {}, hits = tr.steps.flatMap((x) => x.hits ?? []);
   const wakes = (n) => at(tr, n)[1].state.wakes - at(tr, n)[0].state.wakes;
   const halts = (n) => (counts[`${HALT}@${n}`] ?? 0) + (counts[`${HALT1}@${n}`] ?? 0);
-  ok([1, 2, 3].every((n) => halts(n) === wakes(n) && wakes(n) > 0), `each core's halt pc run once a wake: ${js(counts)}, wakes ${[1, 2, 3].map(wakes)}`);
+  // A halt pc an interrupt woke a core at runs when the core comes back to it (cores.mjs woken), which may be after the
+  // core has slept at the other one: a core asleep at different halts at the two readings may have run one more or one
+  // less than it woke (X: core 1 here, at the idle loop's with the idle TCB's to go on from, then at the idle TCB's)
+  const apart = (n) => (at(tr, n)[0].regs.pc === at(tr, n)[1].regs.pc ? 0 : 1);
+  ok([1, 2, 3].every((n) => Math.abs(halts(n) - wakes(n)) <= apart(n) && wakes(n) > 0), `each core's halt pc run once a wake: ${js(counts)}, wakes ${[1, 2, 3].map(wakes)}`);
   ok(counts[`${DF}@3`] >= 1 && hits.length > 0 && hits.every((x) => x.kind === 'pc' && Object.hasOwn(counts, `${x.pc}@${x.core}`)), `DISP_FRAME's arrivals and every hit's core: ${js(counts)}`);
   return t;
 }

@@ -1814,19 +1814,19 @@ if (take("the stage 0_3..0_l's other calls (H-STAGE0)")) {
   bad += zi.bad.length + zs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // staged section availability for patched code (--sec-ready, src/lab/secready.mjs): the static section-order pass and
-// the run-time watch on synthetic inputs, then on each of E143, E146 and E147's blocks (E146 and E147 each in a process
-// of its own), and nav.mjs --sec-ready on E143
+// the run-time watch on synthetic inputs, the start tasks' section order on every body with a section loader, then on
+// each of E143, E146, E147 and E142's blocks (all but E143 each in a process of its own), and nav.mjs --sec-ready on E143
 if (take("sec-ready")) {
-  const { secreadyUnits, secreadyFirmware, secreadyCli } = await import('../test/test_secready.mjs');
-  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+  const { secreadyUnits, secreadyOrder, secreadyFirmware, secreadyCli } = await import('../test/test_secready.mjs');
+  const othersRun = Promise.all(['E146', 'E147', 'E142'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_secready.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));
-  const su = secreadyUnits(), sf = await secreadyFirmware(), sc = await secreadyCli();
+  const su = secreadyUnits(), so = await secreadyOrder(), sf = await secreadyFirmware(), sc = await secreadyCli();
   const others = await othersRun;
-  console.log(`sec-ready: units ${su.checks - su.bad.length}/${su.checks}; E143's block ${sf.checks - sf.bad.length}/${sf.checks}, nav.mjs ${sc.checks - sc.bad.length}/${sc.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...su.bad, ...sf.bad, ...sc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
-  bad += su.bad.length + sf.bad.length + sc.bad.length + others.filter(([, rc]) => rc !== 0).length;
+  console.log(`sec-ready: units ${su.checks - su.bad.length}/${su.checks}; the order on ${so.bodies} bodies ${so.checks - so.bad.length}/${so.checks}; E143's block ${sf.checks - sf.bad.length}/${sf.checks}, nav.mjs ${sc.checks - sc.bad.length}/${sc.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...su.bad, ...so.bad, ...sf.bad, ...sc.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += su.bad.length + so.bad.length + sf.bad.length + sc.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
 // the hidden service screens (H-STARTKEY, docs/hle-gaps/4.6.md 4.6.5): USTART5's MENU state step read by its instructions,
 // then E143 sessions with and without MENU held at power-on (Monitor Adjust's OK to ID_ST_HIDE_MODE or back to the menu)

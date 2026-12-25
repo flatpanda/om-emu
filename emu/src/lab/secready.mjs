@@ -4,20 +4,22 @@
 // boot.stage: E143 0xa32df1f4, E146 0xa32df2cc, E147 0xa32de58c; docs/hle-gaps/4.6.md 4.6.4, D). A patch hook in an
 // early section that reaches a later section before that section is in RAM boots in the lab and loops on the camera
 // (caduceus-om3's crop round 7: their section-2 hook at 0x6057fb1b ran into their code in section 6 before section
-// 6 was loaded, their report). Two checks, on the bodies whose section loader src/fw/facts.mjs sectionLoader reads
-// (E143, E146, E147: the stage word, the copied mask and the sections are read from the image in use, a patched end
-// word's value included):
+// 6 was loaded, their report). Two checks, on the bodies whose section loader and start task order src/fw/facts.mjs
+// reads (sectionLoader, sectionOrder: all but E118, E120 and E122; the stage word, the copied mask and the sections are
+// read from the image in use, a patched end word's value included, the load tiers from the build's fact section_tiers):
 //   secOrder         the static pass (patchAudit's sec_ready.static, which the hosts run at the start against the
 //                    stock image): from each hook (a changed run over stock code; a run over fill is a cave) it
 //                    follows the patched code it reaches, and reports a direct branch or call, or a `jmp (An)` /
 //                    `calls (An)` whose An the code loaded with an immediate, into a later load tier than the
-//                    hook's own section and the branch's (tier: sections 1 to 5 and the reset head's copies, 6 and
-//                    7, 8 to 10, by the start tasks' stage waits, D; see tier) that no gate precedes on the path: an
-//                    instruction naming the stage word or the copied mask (either DRAM view), a call of the
-//                    firmware's stage test or wait, or a call of patched code that does. caduceus-om3's
-//                    static:section-order rule is the model (their hooks in sections 1-5, their report). A
-//                    heuristic (I): a linear decode can misread data inside a run, a gate is taken to protect all
-//                    that follows it on the path, and code reached through a pointer the patch stores is not followed
+//                    hook's own section and the branch's (tier: the reset head's copies and the sections the start
+//                    tasks up to USTART3 need, then USTART4's, then USTART5's, D: E143 1 to 5, 6 and 7, 8 to 10; E142
+//                    1 to 4, 5 and 6, 7 to 9; see tier) that no gate precedes on the path: an instruction naming the
+//                    stage word or the copied mask (either DRAM view), a call of the firmware's stage test or wait, or
+//                    a call of patched code that does. caduceus-om3's static:section-order rule is the model (their
+//                    hooks in sections 1-5, their report). A heuristic (I): a linear decode can misread data inside a
+//                    run, a gate is taken to protect all that follows it on the path, and code reached through a
+//                    pointer the patch stores is not followed. A branch into a section no start task names (E143's and
+//                    E139's 5) from an earlier section is listed apart, `unread`: its order is not read
 //   SecReadyAudit    the run-time watch (the machine's fetch guard, src/core/cpu.mjs FG, which the interpreter calls
 //                    when it decodes a pc into its cache, so at the first run of each pc; the stage bits only grow,
 //                    so the first run is the earliest): an instruction on bytes the overlay changed, inside section n,
@@ -27,16 +29,18 @@
 //                    changed pieces (a changed range cut at the sections' bounds) so run and each piece's first pc
 //                    (up to 8); kind 'before-bootstage', 'never-readied' (a bit S-BOOTSTAGE does not set) or
 //                    'cleared'. The lab's stage word is S-BOOTSTAGE's (src/lab/menu.mjs): clear
-//                    until the settings store's start, then sections 1 to 7; bits 7 to 9 stay clear (4.6.4), but
-//                    where CPU 1 is native (E143_FAMILY's default) its segment 8 step sets bit 7 at the bring-up (4.6.17),
-//                    so a record in section 8 is one made before it. So a record before S-BOOTSTAGE is code the lab runs ahead of its stage steps
-//                    (its start's order is not the camera's), and a record in sections 8 to 10 after it is code in a
-//                    section whose step the lab never stands in for; neither is a camera failure by itself
+//                    until the settings store's start, then sections 1 to 7 on E143, E146 and E147 and section 1 alone
+//                    on the other bodies, where every other section is 'never-readied'; bits 7 to 9 stay clear
+//                    (4.6.4), but where CPU 1 is native (E143_FAMILY's default) its segment 8 step sets bit 7 at the
+//                    bring-up (4.6.17), so a record in section 8 is one made before it. So a record before S-BOOTSTAGE
+//                    is code the lab runs ahead of its stage steps (its start's order is not the camera's), and a
+//                    record in sections 8 to 10 after it is code in a section whose step the lab never stands in for;
+//                    neither is a camera failure by itself
 // Nothing is refused: the findings are the audit's. Without the flag no guard is installed (zero cost).
 import { R, MDR, insnLength } from '../core/cpu.mjs';
 import { dbgRead } from '../core/mem.mjs';
 import { cached } from '../fw/facts.mjs';
-import { bootLoads, stagedUnloadedRanges, StagedLoadSchedule } from '../fw/sections.mjs';
+import { bootLoads, sectionTier, stagedUnloadedRanges, StagedLoadSchedule } from '../fw/sections.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
 
@@ -61,11 +65,12 @@ function stageGates(img, stage) {
 }
 
 // What the checks read of an image (img: the run-time image in use, base its run-time address, f the build's fact
-// 'sections', stage the stage word's address): {base, stage, copied, sections: [{n, start, end}], head: [{start,
-// end}], gates: {test, wait} run-time or null}
-export function secLayout(img, base, f, stage) {
+// 'sections', stage the stage word's address, tiers its fact 'section_tiers'): {base, stage, copied, tiers, sections:
+// [{n, start, end}], head: [{start, end}], gates: {test, wait} run-time or null}
+export function secLayout(img, base, f, stage, tiers) {
   const L = bootLoads(img, base, f), g = stageGates(img, stage);
-  return { base: base >>> 0, stage: stage >>> 0, copied: f.copied >>> 0, sections: L.sections.map(({ n, start, end }) => ({ n, start, end })),
+  if (tiers?.length !== L.sections.length) throw new Error(`secLayout: load tiers for ${tiers?.length ?? 0} of ${L.sections.length} sections`);
+  return { base: base >>> 0, stage: stage >>> 0, copied: f.copied >>> 0, tiers, sections: L.sections.map(({ n, start, end }) => ({ n, start, end })),
     head: L.head.map(({ start, end }) => ({ start, end })), gates: g && { test: base + g.test >>> 0, wait: base + g.wait >>> 0 } };
 }
 
@@ -138,12 +143,12 @@ function runStart(img, stock, lo) {
 }
 const ENDS = new Set(['jmp', 'ijmp', 'ret']);
 const JOIN = 8;         // the longest instruction is 7 bytes
-// The load tiers the start tasks' waits give (docs/hle-gaps/4.6.md 4.6.4, D): USTART_L, USTART2 and USTART3 wait for
-// stages 2, 3 and 4 at most, USTART4 first for 6 and 7, USTART5 for 8, 9 and 10 (9 is copied after stage 7, 10 after
-// stage 8). So the reset head's copies and sections 1 to 5 are early (section 5, 14 KiB copied right after section 4,
-// has no reader: early by caduceus-om3's convention, their hooks in sections 1-5, I), 6 and 7 the middle, 8 to 10
-// late; a crossing is a branch into a later tier
-export const tier = (n) => (n <= 5 ? 0 : n <= 7 ? 1 : 2);
+// The load tier of section n (0: the reset head's copies) in a layout, src/fw/sections.mjs sectionTier of the build's
+// fact (src/fw/facts.mjs sectionOrder, D): 0 for the sections USTART to USTART3 wait for or step, 1 USTART4's, 2
+// USTART5's; a crossing is a branch into a later tier. A section no start task names (null in the fact) takes the
+// tier of the one before it: E143's section 5, 14 KiB copied right after section 4, is early by caduceus-om3's
+// convention (their hooks in sections 1-5, I)
+export const tier = (layout, n) => sectionTier(layout.tiers, n);
 const isRet = (b, o) => b[o] === 0xde || b[o] === 0xdf || (b[o] === 0xf0 && (b[o + 1] === 0xfc || b[o + 1] === 0xfd));
 
 // The static pass: img the patched run-time image, stock the stock one (the same length), layout secLayout's of img,
@@ -156,7 +161,8 @@ const isRet = (b, o) => b[o] === 0xde || b[o] === 0xdf || (b[o] === 0xf0 && (b[o
 // gated when the path to it passed an instruction that names the stage word or the copied mask (either DRAM view), a
 // call of the firmware's stage test or wait, or a call of patched code that does. Returns {hooks, crossings, gated,
 // ungated: [{at, disasm, from, kind, target, to, hook}]}: at the branch (run-time), hook the hook it was reached
-// from, from its section, to the target's; each branch once, from the first hook that reaches it ungated
+// from, from its section, to the target's; each branch once, from the first hook that reaches it ungated; unread: the
+// same records of the ungated branches into a section no start task names, from one before it (not crossings)
 export function secOrder(img, stock, layout, changed) {
   const base = layout.base, stageC = cached(layout.stage), copiedC = cached(layout.copied);
   // any byte of the 32-bit stage word or copied mask (either DRAM view): covers mov (W), movhu (W), movbu (W+k) and
@@ -201,8 +207,8 @@ export function secOrder(img, stock, layout, changed) {
     const s = stock.subarray(r.lo, r.hi);
     return !(s.every((v) => v === 0xff) || s.every((v) => v === 0));
   });
-  const out = { hooks: hooks.length, crossings: 0, gated: 0, ungated: [] };
-  const reported = new Set(), counted = new Set(), gatedSet = new Set();
+  const out = { hooks: hooks.length, crossings: 0, gated: 0, ungated: [], unread: [] };
+  const reported = new Set(), counted = new Set(), gatedSet = new Set(), unread = new Set();
   for (const h of hooks) {
     const start = runStart(img, stock, h.lo), from = sectionOf(layout, base + start);
     if (from === null) continue;
@@ -228,12 +234,14 @@ export function secOrder(img, stock, layout, changed) {
         if (t !== null) {
           const to = sectionOf(layout, t), at = base + o >>> 0;
           const here = sectionOf(layout, at);
-          if (to !== null && tier(to) > tier(from) && (here === null || tier(to) > tier(here))) {
+          const rec = () => ({ at: h8(at), disasm: h8(DIS + o), from, kind: f.kind, target: h8(t), to, hook: h8(base + start) });
+          if (to && layout.tiers[to - 1] === null && from < to && (here === null || here < to) && !gated && !unread.has(at)) { unread.add(at); out.unread.push(rec()); }
+          if (to !== null && tier(layout, to) > tier(layout, from) && (here === null || tier(layout, to) > tier(layout, here))) {
             if (!counted.has(at)) { counted.add(at); out.crossings++; if (gated) { gatedSet.add(at); out.gated++; } }
             if (!gated && !reported.has(at)) {
               if (gatedSet.delete(at)) out.gated--;
               reported.add(at);
-              out.ungated.push({ at: h8(at), disasm: h8(DIS + o), from, kind: f.kind, target: h8(t), to, hook: h8(base + start) });
+              out.ungated.push(rec());
             }
           }
           const off = (cached(t) - base) | 0;
@@ -245,7 +253,7 @@ export function secOrder(img, stock, layout, changed) {
       }
     }
   }
-  out.ungated.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  for (const l of [out.ungated, out.unread]) l.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   return out;
 }
 
@@ -280,9 +288,9 @@ export class SecReadyAudit {
       pc: h8(c),
       disasm: h8(c - this.layout.base + DIS),
       section: piece.n,
-      tier: tier(piece.n),
+      tier: tier(this.layout, piece.n),
       from,
-      fromTier: from == null ? null : tier(from),
+      fromTier: from == null ? null : tier(this.layout, from),
       stageMask: h8(mask),
       missingBit: ready ? null : piece.n - 1,
       unreadyTiers: missing,
@@ -333,10 +341,11 @@ export class SecReadyAudit {
 
 // The audit's sec_ready part (patchAudit's, the status's and session.json's) from the static pass's result (or null:
 // not run) and the watch's records (or null: not watching), in the report shape the strict mode's log shares
-// (src/lab/strict.mjs StrictLog.doc): {static: {hooks, crossings, gated} | null, watched, runtime: {records, insns,
-// pieces, sections, by_phase} | null, findings: [{class, site (run-time), disasm (code notation), ...}]}. class
-// 'ungated-branch' (a static heuristic entry: addr its target, branch its kind, from, to, hook) or 'unready-run' (a
-// run-time watch record: section, phase its kind, word, copied, caller, staged, insns, pieces, pcs)
+// (src/lab/strict.mjs StrictLog.doc): {static: {hooks, crossings, gated, unread: secOrder's, where there is
+// one} | null, watched, runtime: {records, insns, pieces, sections, by_phase} | null, findings: [{class, site
+// (run-time), disasm (code notation), ...}]}. class 'ungated-branch' (a static heuristic entry: addr its target,
+// branch its kind, from, to, hook) or 'unready-run' (a run-time watch record: section, phase its kind, word, copied,
+// caller, staged, insns, pieces, pcs)
 export const SEC_READY_CLASSES = ['ungated-branch', 'unready-run'];
 export function secReadyReport(st, runs) {
   const findings = [
@@ -354,7 +363,7 @@ export function secReadyReport(st, runs) {
       cleared: runs.filter((r) => r.kind === 'cleared').length,
     },
   };
-  return { static: st ? { hooks: st.hooks, crossings: st.crossings, gated: st.gated } : null, watched: runs != null, runtime, findings };
+  return { static: st ? { hooks: st.hooks, crossings: st.crossings, gated: st.gated, ...(st.unread?.length ? { unread: st.unread } : {}) } : null, watched: runs != null, runtime, findings };
 }
 
 // The run-time-observed unready-run findings of a secReadyReport (distinguished from static ungated-branch heuristics),
@@ -370,7 +379,7 @@ export function unreadyRuns(report, phase = null) {
 export const STAGED_LOAD_CLASSES = ['staged-unready-run', 'staged-ready'];
 export function unreadyTiers(layout, stageMask) {
   const unloaded = stagedUnloadedRanges(layout, stageMask);
-  return [...new Set(unloaded.map((u) => tier(u.n)))].sort((a, b) => a - b);
+  return [...new Set(unloaded.map((u) => tier(layout, u.n)))].sort((a, b) => a - b);
 }
 export function stagedVerdict(auditOrFindings) {
   const list = Array.isArray(auditOrFindings) ? auditOrFindings : (auditOrFindings?.stagedFindings ?? []);
@@ -395,8 +404,10 @@ export function secReadyLine(s) {
     : ungated.length ? `${ungated.length} ungated branch(es) of patched code into a later section (of ${st.crossings} crossing(s), ${st.gated} gated): ` +
       ungated.slice(0, 8).map((x) => `${x.site} ${x.branch} -> ${x.addr} (section ${x.from} -> ${x.to})`).join(', ') + (ungated.length > 8 ? `, and ${ungated.length - 8} more` : '')
       : `no ungated branch of patched code into a later section (${st.crossings} crossing(s), all gated)`;
+  const unread = st?.unread ?? [], order = !unread.length ? '' : `; ${unread.length} ungated branch(es) into a section whose order is not read (no start task waits for it): ` +
+    unread.slice(0, 8).map((x) => `${x.at} ${x.kind} -> ${x.target} (section ${x.from} -> ${x.to})`).join(', ') + (unread.length > 8 ? `, and ${unread.length - 8} more` : '');
   const run = !s.watched ? '' : !runs.length ? '; no patched instruction ran in a section whose stage bit was clear'
     : `; patched code ran in ${runs.length} section(s) and phase(s) whose stage bit was clear: ` +
       runs.slice(0, 8).map((x) => `${x.site} (section ${x.section}, ${x.insns} instruction(s) in ${x.pieces} piece(s), word ${x.word}, caller ${x.caller}, ${x.phase === 'before-bootstage' ? 'before S-BOOTSTAGE' : x.phase === 'never-readied' ? 'a stage the lab never readies' : 'its bit cleared since S-BOOTSTAGE'})`).join(', ') + (runs.length > 8 ? `, and ${runs.length - 8} more` : '');
-  return `sec-ready: ${stat}${run}`;
+  return `sec-ready: ${stat}${order}${run}`;
 }

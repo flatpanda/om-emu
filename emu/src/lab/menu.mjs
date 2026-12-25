@@ -1042,8 +1042,7 @@ export class MenuLab extends T.TextDisplayLab {
   // those after it stay clear (their steps follow section 8's on the camera). Elsewhere the stage step is another form
   // (E129's, docs/model-survey.md), read for stage 1 alone: bit 0. So too on the flash-copy family's loader (board
   // fact reset_head: every body but E143, E146 and E147 that has a loader): there the boot calls the per-section step from other
-  // places (stage 1's from the boot task, the others' from module code; E142's addresses in src/fw/facts.mjs
-  // sectionLoader, D) and the lab reads neither their order nor their constructor blocks
+  // places (the start tasks, src/fw/facts.mjs sectionOrder, D) and the lab does not read their constructor blocks
   stage_bits() {
     const f = sectionsFact();
     if (f === null || BOARD.reset_head === 'flash-copy') return 1;

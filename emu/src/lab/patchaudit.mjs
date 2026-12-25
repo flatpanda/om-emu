@@ -32,10 +32,9 @@
 import { insnLength } from '../core/cpu.mjs';
 import { FirmwareError, ValueError } from './errors.mjs';
 import { IMAGE_BASE, IMAGE_END, MODEL, ON_LAB_MODEL, fact, placeOf, seenAddresses } from '../fw/model.mjs';
-import { BOARD } from '../fw/board.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import * as NAMED from '../fw/facts-const.mjs';
-import { SECTIONS_E143, BOOT_E143 } from '../fw/facts.mjs';
+import { SECTIONS_E143, SECTION_TIERS_E143, BOOT_E143 } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { SecReadyAudit, secLayout, secOrder, secReadyLine, secReadyReport } from './secready.mjs';
 import { hex8 } from '../util/hex.mjs';
@@ -59,15 +58,14 @@ export function loadedRanges(env) {
 
 // The --sec-ready watch for an env (src/lab/secready.mjs SecReadyAudit): the overlay's changed bytes in the sections
 // read from env.rom; refused (ValueError) without an overlay, on a body whose section loader or stage word the lab does
-// not read, and on the flash-copy family's (board fact reset_head): the audit's load tiers are the waits
-// of E143's start tasks (src/lab/secready.mjs), and that family's boot task copies its sections in another order (E142
-// 1, 7, 2, 3, 4, 5, 6, 8, 9, D) with the steps posted from module code, whose waits are not read
+// not read (E118, E120 and E122), and on one whose start tasks' order is not (fact section_tiers)
 export function secReadyWatch(env) {
   if (!env.patchRanges) throw new ValueError('--sec-ready: no patch overlay (--patch or --main) to watch');
   const f = sectionsFact(), stage = f === null ? null : fact('boot', BOOT_E143)?.stage ?? null;
-  if (f !== null && BOARD.reset_head === 'flash-copy') throw new ValueError(`--sec-ready: the order ${MODEL}'s start tasks wait for its sections in is not read (src/lab/secready.mjs's tiers are E143's, E146's and E147's)`);
-  if (f === null || stage === null) throw new ValueError('--sec-ready: this build holds no section loader and stage word the lab reads (src/fw/facts.mjs sectionLoader, bootState): E143, E146 and E147');
-  return new SecReadyAudit(secLayout(env.rom, IMAGE_BASE, f, stage), env.patchRanges);
+  if (f === null || stage === null) throw new ValueError('--sec-ready: this build holds no section loader and stage word the lab reads (src/fw/facts.mjs sectionLoader, bootState)');
+  const tiers = fact('section_tiers', SECTION_TIERS_E143) ?? null;
+  if (tiers === null) throw new ValueError(`--sec-ready: the order ${MODEL}'s start tasks wait for its sections in is not read (src/fw/facts.mjs sectionOrder)`);
+  return new SecReadyAudit(secLayout(env.rom, IMAGE_BASE, f, stage, tiers), env.patchRanges);
 }
 
 export class PatchHooked extends FirmwareError {}

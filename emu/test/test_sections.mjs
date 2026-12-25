@@ -36,7 +36,7 @@
 //   sectionsFlashSession (E142's or E139's block, OM_EMU_MODEL) stock firmware with --loaded on through S1, S2, playback and
 //                    the menu, its menu frame the one --loaded off gives; a call from section 1's 0xFF tail to a
 //                    routine past its end stops with the gap named, the default with --patch; the controls: with
-//                    --loaded off it runs, and in the tail it runs; --sec-ready refused by name
+//                    --loaded off it runs, and in the tail it runs; --sec-ready runs with it (test_secready.mjs)
 //   node emu/test/test_sections.mjs [--session]   (OM_EMU_MODEL=E147, E142 or E139 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -461,7 +461,7 @@ export async function sectionsFlashSession() {
     ok(a.rc === 0 && a.sum?.stand_ins?.includes('S-STALERAM') && a.sum.stand_ins.includes('S-SECLOADED') && z.rc === 0 && !z.sum?.stand_ins?.includes('S-STALERAM') && a.png && z.png && a.png.equals(z.png),
       `${MODEL}: stock firmware with --loaded on, its menu the one --loaded off draws: rc ${a.rc} ${z.rc} ${a.err.slice(-300)}`);
     const sec = run('auto', '--patch', tailFile, '--sec-ready');
-    ok(sec.rc !== 0 && sec.err.includes(`--sec-ready: the order ${MODEL}'s start tasks wait for its sections in is not read`), `${MODEL}: --sec-ready refused by name: rc ${sec.rc} ${sec.err.slice(-300)}`);
+    ok(sec.rc === 0 && sec.err.includes('sec-ready: no ungated branch of patched code into a later section (0 crossing(s), all gated)'), `${MODEL}: --sec-ready with a patch inside section 1: rc ${sec.rc} ${sec.err.slice(-300)}`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

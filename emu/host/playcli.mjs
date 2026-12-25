@@ -122,9 +122,10 @@ const CARD_PUT = { opt: '--card-put', type: 'str', repeat: true, metavar: 'DOS/P
 // load or is not shown to load holds a fill, and code run there stops the session; auto, the default, is on with
 // --patch or --main on a body whose section loader the lab reads (every one but E118, E120 and E122), off otherwise. The lab's env too, not among session.json's args
 const LOADED = { opt: '--loaded', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' };
-// --sec-ready (with --patch or --main, on E143, E146 and E147; src/lab/secready.mjs): the static section-order pass in
-// a 'play: patch audit: sec-ready: ...' line at the start, and the run-time watch of each session's lab, whose records
-// the status's and session.json's patch_audit.sec_ready carry. The lab's env too, not among session.json's args
+// --sec-ready (with --patch or --main, not on E118, E120 and E122; src/lab/secready.mjs): the static section-order
+// pass in a 'play: patch audit: sec-ready: ...' line at the start, and the run-time watch of each session's lab, whose
+// records the status's and session.json's patch_audit.sec_ready carry. The lab's env too, not among session.json's
+// args
 const SEC_READY = { opt: '--sec-ready', type: 'flag', default: false };
 // --cpu-faults lenient|strict|report: the CPU's strictness faults (src/core/cpufaults.mjs): lenient, the default since
 // 2026-12-02, completes each with its named assumption's value and counts it in the status and session.json

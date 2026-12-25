@@ -109,6 +109,13 @@ export function geometry(sim, R = RAWFRAME_E143) {
   if (!mapped(sim, base) || !mapped(sim, base + bytes - 1)) return { skip: `MM's Bayer block ${h8(base)}..${h8(base + bytes)} (bank 0, its block 0x${(sim.u32(pool + POOL_BLOCK) >>> 0).toString(16)} bytes) lies outside the lab's DRAM` };
   return G;
 }
+// MM's bank 0 as its pool holds it: {base, block, count} of its first region, or null where geometry() gives no pool
+export function bank0(sim) {
+  const G = geometry(sim);
+  if (G.skip) return null;
+  const pool = sim.u32(G.banks + 4) >>> 0, n = sim.read(pool + G.pool_count, 2);
+  return { base: sim.u32(pool + POOL_BASE) >>> 0, block: sim.u32(pool + POOL_BLOCK) >>> 0, count: n[0] | n[1] << 8 };
+}
 const rowBytes = (G) => G.stride / 10 * 16, frameBytes = (G) => rowBytes(G) * G.height;
 // the first byte of pixel x's pair in its row
 const pairAt = (x) => Math.floor(x / 10) * 16 + (x % 10 >> 1) * 3;

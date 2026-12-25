@@ -70,6 +70,7 @@ import { dhtTables } from './jpeg.mjs';
 import { A, fact, ON_LAB_MODEL, MODEL } from '../fw/model.mjs';
 import { PLAY_TASKS_E143, PLAY_DECODE_E143, valueAt } from '../fw/facts-const.mjs';
 import { FACTS } from '../fw/ports.mjs';
+import { bank0 } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 class PlayModError extends FirmwareError {}
@@ -180,6 +181,7 @@ export class PlayModule {
       lab.passthrough(r);
     }, 'obs-playdec');
     lab.img_decoded = () => this.unit.log;
+    this.unit.mm_bank0 = () => bank0(sim);               // (a decode's work buffer in MM's bank 0, 4.8.51)
     // the frames the imgpro unit filled (its rectangle fills clear the view's frame before the decode, X: E147's EVF),
     // for the guard's fill frame (src/lab/display.mjs decoded_fit)
     lab.img_filled = () => sim.m.devices.imgpro?.log ?? [];

@@ -2197,7 +2197,7 @@ export class CamApp {
     if (k < 0) this.expose_release();                                              // (each frame its own scene)
     const release = k < 0 ? this.release : this.takepic_frames.splice(k, 1)[0].release;
     // (handed over as a still states' reply does: command 18's request stays open, and TAKE_MAIN may answer it while
-    // the picture is recorded, which runs lab time)
+    // the picture is recorded, which runs lab time; docs/hle-gaps/4.8.md 4.8.51)
     if (this.takepic_file({ id: shot, used: false, native: true, release })) this.takepic_shots?.add(shot);
     this.takepic_releases?.set(shot, release);
   }

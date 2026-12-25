@@ -55,9 +55,12 @@
 //           is refused. +0xb08c the MCUs a row, ceil(width / 16), +0xb080 the MCU rows, ceil(height / 8) or / 16
 //           (0x504772d5..fe); +0xb00c the codec's output address >> 4, the request's source +28 (0x504773c2..ca: a
 //           work buffer of the play module's: X, bus 0xcfbd5400 and 0xe2f61400, MM's bank 0x22, and 0xc620f400, bank
-//           0x5a, which om1.bus backs since 4.3.38, src/fw/board.mjs play_banks); a work buffer on the lab's DRAM is
-//           refused. +0xb010 its pitch in bytes >> 4: the source record's halfword +10 in pixels, rounded up to 64,
-//           times 2 (0x504773cd..ee; X: 1664 pixels for a width of 1620). C bit 8 makes the packing take both from the
+//           0x5a, which om1.bus backs since 4.3.38, src/fw/board.mjs play_banks). A work buffer on the lab's DRAM is
+//           refused but for a block of MM's bank 0 (mm_bank0, which src/lab/playmod.mjs gives): while the application
+//           counts pictures not yet recorded, playback takes its buffer from there (X: bus 0xb8000000, MM's kind 0x5e,
+//           D: 0x50534abe..0x50534ad5; docs/hle-gaps/4.8.md 4.8.51). +0xb010 its pitch in bytes >> 4: the source
+//           record's halfword +10 in pixels, rounded up to 64, times 2 (0x504773cd..ee; X: 1664 pixels for a width of
+//           1620). C bit 8 makes the packing take both from the
 //           source record, where the direct program (below) takes the destination's (0x504773be..c0), and +0xb018 the
 //           bytes / 16 of one MCU row, not of the picture (0x5047734a..73; X: 0x660); the other words are the direct
 //           program's (+0xb000 0, +0xb020 bits 9..8 = 1, X). A-IMGPIPE-14 (docs/hle-gaps/4.8.md 4.8.40): a view
@@ -618,6 +621,7 @@ export class ImgPipe {
     this.due = Infinity; this.pending = null;
     this.feed = null;                  // a limited stream in progress: {addr, bytes (those given so far), kind, stops}
     this.waiting = false;              // the codec stopped at the stream's limit
+    this.mm_bank0 = null;              // () => {base, block, count} of MM's bank 0, or null (src/lab/playmod.mjs)
     this.runs = 0; this.touched = false;
     this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4), those without the map (A-IMGPIPE-6)
     this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
@@ -915,9 +919,12 @@ export class ImgPipe {
     }
     const work = (r(P.work) << 4) >>> 0;
     if (r(P.src) !== r(P.work)) return `the resizer's source ${hex8(r(P.src))} is not the codec's output ${hex8(r(P.work))} (a crop is not modelled)`;
-    // a work buffer that holds the lab's own data (the bus DRAM) is refused; the view decode's gets the codec's picture
-    // (A-IMGPIPE-14, codecRows), the full-size decode's does not (A-IMGPIPE-5)
-    if (this.bus.dram(work)) return `the work buffer ${hex8(work)} is on the lab's DRAM: not modelled`;
+    // a work buffer on the lab's own data (the bus DRAM outside MM's bank 0) is refused; the view decode's gets the
+    // codec's picture (A-IMGPIPE-14, codecRows), the full-size decode's does not (A-IMGPIPE-5)
+    if (this.bus.dram(work)) {
+      const b = this.mm_bank0?.() ?? null;
+      if (!b || work < b.base || work >= b.base + b.block * b.count) return `the work buffer ${hex8(work)} is on the lab's DRAM: not modelled`;
+    }
     if (!full && (r(D.out_mode) !== 0 || (r(D.out_b020) & 0x300) !== OUT_B020)) return `the codec's output words +0xb000 ${hex8(r(D.out_mode))}, +0xb020 ${hex8(r(D.out_b020))}: only the direct program's 0 and 0x100 are modelled`;
     const kind = { full, nopf, pre };
     if (limit !== NO_LIMIT) {

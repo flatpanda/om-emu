@@ -1181,13 +1181,14 @@ export class Player {
     });
   }
   // Files put on the first slot's card while the camera runs (play.mjs card_put: the card out, written, in again). The
-  // camera may be writing to it (a picture, a format): lab time runs on until the card is at rest (Storage.settled),
-  // CARD_SETTLE_NS at most, else the input is refused and nothing was done (a movie being recorded)
+  // camera may be writing to it (a picture, a format, a movie until its file is there, camapp.mjs movfile_run): lab time
+  // runs on until the card is at rest (Storage.settled), CARD_SETTLE_NS at most, else the input is refused and nothing
+  // was done (a movie being recorded)
   card_put(inp) {
     const s = this.session, st = s.storage, replay = this.replaying && !get(inp, 'files')?.some?.((f) => has(f, 'base64'));
     const files = replay ? [] : this.put_files(inp), end = s.lab.lab_time() + CARD_SETTLE_NS;
     s.card_put_check();
-    while (!st.settled()) {
+    while (!st.settled() || s.camapp?.movfile) {
       if (s.lab.lab_time() >= end) throw new ValueError(`cardput: the camera is still writing to the card after ${CARD_SETTLE_NS / 1e9} s: nothing was put on it, try again when it is done`);
       s.idle_slice(s.lab.lab_time() + SLICE_NS);
     }

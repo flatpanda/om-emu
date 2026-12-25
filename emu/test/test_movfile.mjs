@@ -20,7 +20,8 @@
 //                  recorder's least, D), and at P the next still is P1010002.JPG. The control, the mutant no-movfile:
 //                  no file, the time left the standby's, the still P1010001.JPG. Then a second movie with S-SOUNDIN's
 //                  tone at the sound input: its sound track is the tone, its time code the raw count the movie module
-//                  gave its first frame (not 0: Rec Run goes on); and PLAY on it: the firmware's movie player
+//                  gave its first frame (not 0: Rec Run goes on), and a file put on the card while it is recorded is
+//                  refused (player.mjs card_put); and PLAY on it: the firmware's movie player
 //                  (H-MOVPSTART) opens the lab's file and shows the movie view, its record the file's size in pixels,
 //                  rate, length and time code
 //   node emu/test/test_movfile.mjs [units|session]        (OM_EMU_MODEL=E146 or E147 for those)
@@ -196,7 +197,11 @@ export async function movfileSession() {
         const TONE = [1000, 440], LEVEL = [-12, -20];
         movie(true);
         pl.submit({ type: 'sound', source: { tone: TONE, level: LEVEL } }); pl.tick(); idle(200);
-        rec(1500); rec(1500);
+        rec(1500);
+        let put = null;
+        try { pl.run_input({ type: 'cardput', files: [{ path: 'NOTE.TXT', base64: 'YWJj', date: null }] }); } catch (e) { put = e.message; }
+        ok(/still writing to the card/.test(put) && !paths().includes('NOTE.TXT') && ca.movfile, `${tag}: a file put on the card while a movie is recorded: ${put}`);
+        rec(1500);
         const m2 = ca.movframes, sec2 = (m2.stopped - m2.t0) / 1e9, f2 = files().find((f) => f.path.endsWith('P1010003.MOV'));
         ok(f2 !== undefined, `${tag}: the second movie is P1010003.MOV: ${paths()}`);
         const b2 = Uint8Array.from(f2.data()), mov2 = readMov(b2), a2 = mov2.tracks.find((x) => x.type === 'soun'), v2 = mov2.tracks.find((x) => x.type === 'vide'), c2 = mov2.tracks.find((x) => x.type === 'tmcd');

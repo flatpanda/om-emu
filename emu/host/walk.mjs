@@ -54,7 +54,7 @@ export function frozen(records) {
 // instruction (fault 7), where a jump to a wrong address ends (E148's second popup: another one after every other script,
 // X), so a body's illegal instructions are one finding, whose places say which; every other address stays
 export const signature = (text) => String(text).split('\n')[0].replace(/^(?:[A-Z]\w*(?:Error|Refused): )+/, '')
-  .replace(/^UI_IN group \d+(?:'s GIO pins)?: /, '').replace(/^(?:step (?:key|dial|switch) .*?|WAIT:\d+): /, '')
+  .replace(/^UI_IN group \d+(?:'s GIO pins)?: /, '').replace(/^(?:(?:step (?:key|dial|switch) .*?|WAIT:\d+|tick|idle slice to \d+ ns): )+/, '')
   .replace(/\bstep \d+-[^:;,)]*/g, 'step').replace(/\b\d+ sets meanwhile\b/g, 'sets meanwhile')
   .replace(/ for [\d.]+ s of lab time \(since [\d.]+ s\)/, '').replace(/; return addresses .*/, '')
   .replace(/stopped at 0x[0-9a-f]{8} \(disasm 0x[0-9a-f]{8}\) fault=7: .*/, 'stopped at an illegal instruction (fault=7)').replace(/#\d+/g, '#').trim().slice(0, 400);

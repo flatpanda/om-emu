@@ -11,7 +11,7 @@
 const row = (model, kind, script, owner, text) => ({ model, kind, owner, text,
   script: script.split(' ').flatMap((x) => { const [t, n = 1] = x.split('*'); return Array(Number(n)).fill(t); }) });
 const each = (rows, ...rest) => rows.map(([model, kind, script, text]) => row(model, kind, script, rest[0], text ?? rest[1]));
-const FLUSH = 'K-CFLUSH: 0x5004e68a called from', ILLEGAL = 'stopped at an illegal instruction (fault=7)';
+const FLUSH = 'K-CFLUSH: 0x5004e68a called from', ILLEGAL = 'stopped at an illegal instruction (fault=7)', STORM = 'event storm: more than 810 GESetEvent calls';
 export const STOPS = [
   // a button's functions
   ...each([['E143', 'stop', 'SET:571=1072 front1', 'camera driver request 5: completion 0x502cd4d0(0, request): call-site marker finder-style'],
@@ -36,7 +36,15 @@ export const STOPS = [
   row('E148', 'stop', 'menu right*29 ok ok up ok', 'nobody yet: Sound Recording Settings, the first row\'s choice above', ILLEGAL),
   row('E143', 'stop', 'menu right*22 ok ok menu down ok ok down ok menu down ok ok down ok menu down ok ok down ok down ok down ok menu down ok ok down ok down ok down ok menu menu down ok ok down ok',
     'padcrash: the AF menu page walked through', 'stopped at 0x00008940 (disasm 0xeffe7920) fault=3'),
-  ...each(['E142', 'E140', 'E130', 'E133'].map((m) => [m, 'stop', 'wait:1500 menu left down down right down ok']), 'storms: Recording Volume', 'event storm: more than 810 GESetEvent calls'),
+  ...each(['E142', 'E140', 'E130', 'E133'].map((m) => [m, 'stop', 'wait:1500 menu left down down right down ok']), 'storms: Recording Volume', STORM),
+  // the Super Control Panel: AF Mode turned back from S-AF, to its last choice
+  ...each(['E143', 'E146', 'E147'].map((m) => [m, 'stop', 'ok down main_dial:-1 wait:1000']), 'nobody yet: AF Mode\'s last choice',
+    'S-FSNAND: NAND access 0x10200 of 131072 bytes at flash 0x418a0000'),
+  // the monitor turned over
+  ...each(['E125', 'E137', 'E140', 'E142', 'E144', 'E139', 'E134'].map((m) => [m, 'stop', 'rotate']), 'monitor: Monitor rotate', STORM),
+  ...each(['E118', 'E122', 'E148'].map((m) => [m, 'stop', 'rotate']), 'monitor: Monitor rotate', ILLEGAL),
+  ...each([['E118', 'stop', 'wait:1000 ok menu rotate'], ['E122', 'stop', 'menu rotate']], 'monitor: Monitor rotate in the menu', STORM),
+  ...each(['E144', 'E139'].map((m) => [m, 'stop', 'menu rotate']), 'monitor: Monitor rotate in the menu', ILLEGAL),
   // the TG-7
   row('E145', 'stop', 's2', 'storms: the first S2', 'S-RELSEQ START_SHOOTING_PICTURE: more than 400000 stub calls'),
   row('E145', 'stop', 'play down', 'nobody yet: DOWN in playback with no picture', 'S-PLAYSEQ: getSelectPicNumber before the response block exists'),

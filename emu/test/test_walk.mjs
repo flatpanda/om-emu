@@ -59,6 +59,7 @@ export async function walkUnits() {
     ['NavError: UI_IN group 1: the GUI awaits event 0x00009ac6 for more than 2000 ms of lab time, deferring its messages (2 sets meanwhile, step 24-key ok down)',
       'the GUI awaits event 0x00009ac6 for more than 2000 ms of lab time, deferring its messages (sets meanwhile, step)'],
     ['NavError: step key ok down: H-YIELDREST: S-RESNAND: a read of 88576 bytes at 0x4e22b800', 'H-YIELDREST: S-RESNAND: a read of 88576 bytes at 0x4e22b800'],
+    ['NavError: idle slice to 9528522908 ns: S-FSNAND: NAND access 0x10200', 'S-FSNAND: NAND access 0x10200'], ['NavError: tick: WAIT:50: x', 'x'],
     ['the camera application is blocked: HIGHLEVEL_MAIN (task 58) has waited for the data queue 0x103 without a timeout for 6.0 s of lab time (since 12.305 s), not for its own event flag 0x12b; return addresses 0x5002cfd7, 0x50054fd8',
       'the camera application is blocked: HIGHLEVEL_MAIN (task 58) has waited for the data queue 0x103 without a timeout, not for its own event flag 0x12b'],
     ['NavError: UI_IN group 1: stopped at 0x60d41bca (disasm 0x50d20baa) fault=7: om-emu: x #1', 'stopped at an illegal instruction (fault=7)'],

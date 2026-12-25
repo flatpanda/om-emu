@@ -101,6 +101,8 @@
 // The lab's call on a synthetic block of hand-written functions, without firmware (test_slice.mjs).
 // The idle key image on every body: no type-2 key idles pressed (test_keyidle.mjs).
 // The other bodies' unnamed keys as controls, each posting under its build's EV name (test_bodykeys.mjs).
+// Walks of stock bodies: the known stops, a seeded walk of the keys, every function of a button, a menu page
+// (test_walk.mjs).
 //   node emu/bin/test.mjs        (needs the unpacked firmware and emu/golden.json)
 //   node emu/bin/test.mjs --shard i/n   only the i-th of n shards' blocks (test/testrun.mjs), each after a marker line;
 //                                       bin/test-all.mjs runs the n shards at once and prints their output in this
@@ -3891,6 +3893,27 @@ if (take("the address tables' gate")) {
   console.log(`the address tables' gate (src/fw/ports.mjs): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   bad += r.bad.length;
+}
+// the walks of stock bodies (bin/walk.mjs): their units, the table of known stops held both ways, a short seeded walk on
+// a body of each lineage, a planted stop as the control
+if (take("walks: the known stops and a seeded walk")) {
+  const { walkUnits, walkGate, walkControlsChild } = await import('../test/test_walk.mjs');
+  for (const [label, r] of [['walk units (host/walk.mjs, host/walkstops.mjs)', await walkUnits()], ...await Promise.all([
+    ['the known stops still there, a seeded walk per lineage meets no other', walkGate()], ['a planted stop met, cut and refused (E122)', walkControlsChild()],
+  ].map(async ([label, r]) => [label, await r]))]) {
+    console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
+}
+// every function a button can take, set and pressed on E143, E146 and E147; a menu page's rows on these and E148
+if (take("walks: every function of a button, a menu page")) {
+  const { functionsGate, menuGate } = await import('../test/test_walk.mjs');
+  for (const [label, r] of [['every function a button can take (E143, E146, E147)', await functionsGate()], ['a menu page, row by row (E143, E146, E147, E148)', await menuGate()]]) {
+    console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    bad += r.bad.length;
+  }
 }
 // bin/test-pure.mjs's units whose firmware sessions run above but whose firmware-free halves ran only there: the
 // session tool's call token, S-CAMFE's control plane, the second core on a blank image, HALF_AF's rule, and the

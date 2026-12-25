@@ -60,6 +60,10 @@
 //              BKT's way back to its first position, 0x508c233b); the completion 0x502b90a9 reads two bytes, not named
 //   c1 fa      id 4 (0x502baa48), sub-code the aperture: 16 u16 to 0x6296c548 (0x502ad32c), asked by the aperture
 //              module after its drive (0x506ee785); what they mean is not read, 0 here (A-LENSMCU-1)
+// The state frame also carries the distance the lens is focused at, which the driver keeps in mm (record +12, L_OBJdst,
+// 0x501186e0; its getter 0x502bc49f, which a still reads at 0x503bcf58) and nothing in the body computes: here the
+// focus group's position turned back by the same thin lens (docs/hle-gaps/4.4.md 4.4.19), counted from where S-SCENE
+// counts the subject's distance (A-LENSMCU-4).
 // The driver then polls the state (id 69) until its status has bit 0x8000 and not bit 2 (0x502bebdf).
 // A-LENSMCU-4 (A): what no published figure gives. The focus group stands in proportion to the image distance beyond
 // the focal length, f^2 / (u - f) of a thin lens at f focused at u: position 0 is infinity and LAF_DIS_M[0], and the
@@ -97,6 +101,8 @@ const BYTES_PER_STEP = 1;
 // A-LENSMCU-4: the near end's magnification, the most pulses a range may take, the circle of confusion (um), the part
 // of the depth of focus LAF_TH_PLS is, LIFT_K_M's 1, and the distance position 0 stands for (the scene's farthest, m)
 const NEAR_MAGNIFICATION = 0.25, RANGE_MAX = 30000, CIRCLE_UM = 15, TH_PART = 0.1, LIFT_ONE = 255, FAR_M = 10000;
+// the state frame's distance field: its unit and its infinity (0x502b26bb..0x502b26be, 0x502b26af..0x502b26b7; D)
+const DISTANCE_MM = 5, INFINITY_U16 = 0xffff;
 const s16 = (lo, hi) => ((lo | hi << 8) << 16) >> 16;
 // the check byte the classes 0x8x and 0xcx carry after their data (0x502c1ea7; its value is ?, unread)
 const CHECKED = (cls) => (cls & 0xf0) === 0xc0 || (cls & 0xf0) === 0x80;
@@ -137,6 +143,12 @@ export class LensMcu {
     if (this.asked?.position === this.position) return this.asked.focus_m;
     const f = this.focal();
     return this.position <= 0 ? FAR_M : Math.min(FAR_M, (f + f * f / (this.position * this.um / 1000)) / 1000);
+  }
+  // the state frame's distance: 5 mm a unit, 0xffff for infinity, which the body keeps as mm and -1 (0x502b26af..
+  // 0x502b26bf); a distance past the field's range (327 m) is infinity too
+  distance() {
+    const v = Math.round(this.focus_m() * 1000 / DISTANCE_MM);
+    return this.position <= 0 || v >= INFINITY_U16 ? INFINITY_U16 : v;
   }
   // a focus drive to the target pulse; a target outside the range the lens reported is refused
   focusTo(f) {
@@ -238,14 +250,15 @@ export class LensMcu {
   zoomWords() { return new Out().zeros(2 * this.lens.zoom.length).done(); }
   // id 69 (0x502b263d; the sync layer's poll, its sub-code 0x0600 from 0x502c3669..0x502c369c: the header's second
   // parameter 6): u32 the lens's status (record +4, the record dump's L_STATUS_M, 0x50118662), the zoom step (+8,
-  // L_ZMENC), a byte (+9), u16 (+12, read x 5; 0xffff reads -1), u16 the actual aperture (+16, L_APACTnow; its copy
-  // at +18 is left alone for this sub-code, bit 0x400), two bytes (+20, +21), 8 u16 for the parameter's bit 1 (+22,
-  // LAF_DIS_M), and a list of (first parameter, 0 here, + 1) u16 (+40, L_PULSE_M; 0x8000 ends it). The values S-LENS
-  // wrote (status 0x8000, the zoom step, the aperture wide open at that step), the focus group's range and position
-  // (A-LENSMCU-4) and 0 elsewhere (A-LENSMCU-1); another parameter is not decoded
+  // L_ZMENC), a byte (+9), u16 the distance the lens is focused at (+12, L_OBJdst in mm, distance()), u16 the actual
+  // aperture (+16, L_APACTnow; its copy at +18 is left alone for this sub-code, bit 0x400), two bytes (+20, +21), 8 u16
+  // for the parameter's bit 1 (+22, LAF_DIS_M), and a list of (first parameter, 0 here, + 1) u16 (+40, L_PULSE_M;
+  // 0x8000 ends it). The values S-LENS wrote (status 0x8000, the zoom step, the aperture wide open at that step), the
+  // focus group's distance, range and position (A-LENSMCU-4) and 0 elsewhere (A-LENSMCU-1); another parameter is not
+  // decoded
   state(f) {
     if (f.p1 !== 0 || f.p2 !== 6) throw new LensError(`S-LENSMCU: the state frame ${frameName(f)} is not decoded (only [00 06])`);
-    const o = new Out().u32(0x8000).u8(this.zoom).u8(0).u16(0).u16(apertures(this.lens, this.zoom)[0]).u8(0).u8(0);
+    const o = new Out().u32(0x8000).u8(this.zoom).u8(0).u16(this.distance()).u16(apertures(this.lens, this.zoom)[0]).u8(0).u8(0);
     for (let i = 0; i < 8; i++) o.u16(Math.round(this.near() * i / 7));   // the parameter's bit 1: 8 u16
     o.u16(this.position);                                 // the list: one entry
     return o.done();

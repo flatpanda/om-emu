@@ -1,7 +1,8 @@
 // Focus BKT and Focus Stacking on TAKE_MAIN's still states (docs/hle-gaps/4.3.md 4.3.74, 4.4.md 4.4.15), E143, E146 and
 // E147, no ROM check beyond the session's own:
 //   focusLensUnit     S-LENSMCU's focus group (A-LENSMCU-4), no firmware: its position for a distance and back, the
-//                     range, the drives a0 b9 and b1 a2, a target outside the range refused, a lens that does not move
+//                     range, the distance its state frame gives (4.4.19), the drives a0 b9 and b1 a2, a target
+//                     outside the range refused, a lens that does not move
 //   focusBktSession   a session in which the menu sets Camera2's Focus BKT on with three shots (the settings read
 //                     back), a chart 3 m away, then S1 and S2: after the first picture HsContTake asks BC_EXEC command
 //                     25 with token 62, TAKE_MAIN takes its reply (status 0) in HsContRdy, TAKE_FOCUS's
@@ -9,7 +10,8 @@
 //                     (token 23) and its completion (token 43); TAKE_MAIN's REC_EXEC_MAIN command 19 with token 71
 //                     (Mode 8200, the readout word 2) is answered. Three pictures; the lens's log has two focus drives
 //                     (a0 b9) of one equal step toward infinity and the drive back (b1 a2) to the first position; each
-//                     capture is focused where the lens stands. Then the scene's far background: the first drive ends
+//                     capture is focused where the lens stands, and the distance the still reads from the lens driver
+//                     (L_OBJdst) is that one, to 5 mm (4.4.19). Then the scene's far background: the first drive ends
 //                     at the far end (position 0) and the firmware's end test 0x508c21d7 ends the series after two
 //                     pictures of the three. The controls: the mutant no-bkt62 stops at the BC_EXEC request, as before
 //                     4.3.74, and never makes the next still request; with lens-stuck (the lens takes the drive and
@@ -41,9 +43,12 @@ export function focusLensUnit() {
   m.setFocal(25);
   const state = () => m.frame(frame(0xc1, 0x80, 0x0600));
   ok(u16(state(), 28) === 0 && u16(state(), 12) === 0 && u16(state(), 26) === m.near() && m.near() === 6250, `before a focus: position ${u16(state(), 28)}, range ${u16(state(), 12)}..${u16(state(), 26)}`);
+  ok(u16(state(), 6) === 0xFFFF, `the distance at infinity: ${u16(state(), 6)}`);
   ok(m.setFocus(3) && m.position === 210 && u16(state(), 28) === 210 && m.focus_m() === 3, `3 m at 25 mm: position ${m.position}, ${m.focus_m()} m`);
   ok(m.frame(frame(0xa0, 0xb9, 170)) === null && m.position === 170 && Math.abs(m.focus_m() - 3.7015) < 1e-3, `a0 b9 to 170: position ${m.position}, ${m.focus_m()} m`);
+  ok(u16(state(), 6) === 740, `the distance at 170, in 5 mm: ${u16(state(), 6)}, not 740`);
   ok(m.frame(frame(0xb1, 0xa2, 210)).length === 2 && m.position === 210 && m.focus_m() === 3, `b1 a2 back to 210: position ${m.position}, ${m.focus_m()} m`);
+  ok(u16(state(), 6) === 600, `the distance at 3 m, in 5 mm: ${u16(state(), 6)}, not 600`);
   for (const to of [-1, m.near() + 1]) {
     let e = null;
     try { m.frame(frame(0xa0, 0xb9, to)); } catch (x) { e = x; }
@@ -61,6 +66,7 @@ export function focusLensUnit() {
 
 async function session(tag, setup, settings, mutant) {
   const { openSession } = await import('../host/session.mjs');
+  const { A } = await import('../src/fw/model.mjs');
   const s = await openSession({ settle: 600 });
   const steps = (list) => { for (const t of list) { const r = s.step(t); if (!r.ok) return `${t}: ${r.error}`; } return null; };
   const bad = [];
@@ -75,9 +81,12 @@ async function session(tag, setup, settings, mutant) {
   const p = s.player.session, lens = p.lens;
   if (mutant) p.opts.mutant = mutant;
   if (mutant === 'lens-stuck') lens.mcu.stuck = true;
+  // the distance in mm each still reads from the lens driver (the return of its call of the getter 0x502bc49f)
+  const objdst = [];
+  p.lab.observe(A(0x503BCF58) + 7, (l, r) => objdst.push(r.d0 >>> 0), 'test: the still\'s L_OBJdst');
   // the lens's focus moves since `from` in its log: {to, frame}
   const moves = (from) => lens.log.slice(from).filter(([k]) => k === 'focus').map(([, d]) => ({ to: Number(/(?:-> |position )(\d+) \(/.exec(d)[1]), frame: /by (\w+ \w+)/.exec(d)?.[1] ?? null }));
-  return { s, p, lens, ca: p.camapp, steps, ok, moves, done: () => ({ checks, bad }) };
+  return { s, p, lens, ca: p.camapp, steps, ok, moves, objdst, done: () => ({ checks, bad }) };
 }
 
 const CASES = [null, 'no-bkt62', 'lens-stuck', 'no-focusplan'];
@@ -90,7 +99,7 @@ export async function focusBktSession(cases = CASES) {
     let x = null;
     try {
       x = await session(tag, FOCUS_BKT, [['MODE_BRACKET_MF_ONOFF', 1], ['MODE_BRACKET_MF_LIMIT_NUMBER', SHOTS]], mutant);
-      const { s, p, ca, lens, steps, ok, moves } = x, take = ca.take, from = take.requests.length;
+      const { s, p, ca, lens, steps, ok, moves, objdst } = x, take = ca.take, from = take.requests.length;
       ok(steps(['scene:preset=chart']) === null, 'the chart');
       const log0 = lens.log.length, stop = steps(SHOOT);
       const rq = take.requests.slice(from), at = (f) => rq.findIndex(f), took = (token, state) => at((x) => x.dir === 'in' && x.task === 'TAKE_MAIN' && x.token === token && x.state === state);
@@ -121,6 +130,7 @@ export async function focusBktSession(cases = CASES) {
       const files = ca.images.map((i) => i.file?.path), foci = p.scene.captures.map((c) => c.focus_m);
       ok(files.length === SHOTS && new Set(files).size === SHOTS && files.every(Boolean), `${files.length} files: ${files}`);
       ok(foci.length === SHOTS && foci[0] === 3 && foci[1] > foci[0] && foci[2] > foci[1] && p.scene.lens.focus_m === 3, `the captures' focus ${foci.join(', ')} m, then ${p.scene.lens.focus_m} m`);
+      ok(objdst.length === SHOTS && objdst.every((v, k) => Math.abs(v - foci[k] * 1000) <= 2.5), `the stills' L_OBJdst ${objdst.join(', ')} mm, not the captures' focus`);
       // from the far background: the end of the lens's range after one step
       const log1 = lens.log.length, end = steps([...UP, 'wait:1000', 'scene:preset=static', 'wait:300', ...SHOOT, ...UP, 'wait:1000']), far = moves(log1);
       const last = far.findIndex((v) => v.frame === 'a0 b9' && v.to === 0);

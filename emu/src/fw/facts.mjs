@@ -9,7 +9,7 @@ import {
   INDEX_READ, LOADER_SPAN, GUI_TAKE_E143, GUICALLER_E143, GUI_TASK_E143, STATE_LOG_E143, STATE_TABLE_E143,
   SET_CONNECT_E143, GUI_TOUCH_SET_E143, GUI_SCREEN_RECORD_E143,
   MODULE9_OUTLINE_E143, MODULE9_PAIR_E143, PALETTE_RESEND_E143, DISPLAY_SYNC_SEND_E143, SYNC_SEND_E143, RESEND_RETURN_E143,
-  MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, API_OBJECT_E143, GUI_DEVICES_E143,
+  MENU_STATE_NAMES, ICON_RETURN_E143, ICON_TABLE_E143, ICON_AUX_E143, FONT_ATTRS_E143, API_OBJECT_E143, GUI_DEVICES_E143,
   GPI_TEXT_CALLBACK_E143, DISPLAY_TASK_INIT_E143, THROUGH_E143, OLYQEWR_E143, VSC_LEVEL_WORDS, CBS_E143, ERRLOG_E143,
   HANDLER_TABLE_E143, IPI_DESC_E143, IPI_REGS_E143, IPI_POST_E143, MUTEX_E143,
   LEVEL_POST_RETURN_E143, LEVEL_FUNC_E143, KCB0_E143, INIT_TASK_E143, OLYQERD_E143, DISPLAY_LOOP_E143, DISPLAY_REPLIES_E143,
@@ -703,6 +703,19 @@ export function iconStores(img, ret) {
   }
   if (stores.length !== 2) return undefined;
   return { table: stores[0][0], table_at: stores[0][1], aux: stores[1][0], aux_at: stores[1][1] };
+}
+
+// The word that holds the font attribute table (fact 'font_attrs', and through bin/port.mjs the place of E143's
+// 0x62b3e3bc, src/lab/text.mjs ATTR_TABLE): the text module's init allocates 24 bytes a font for it and stores the
+// pointer, `mov 4,d0; exth d2; udfu01 24,d2; mov d2,a0; clr d1; call <alloc>; mov a0,(abs32)` (E143 0x510be93c, the store
+// 0x510be94a; the 12-byte table before it is stored in the word before, D). Once on each of the 19 bodies (X, a byte scan
+// of the expanded images). On E148 E144's hand override, carried through the map between the two, gave that word before
+// it, 0x62353f40 for 0x62353f44 (D: 0x50d3577e). Returns the run-time address, or undefined where the form is not met;
+// throws for two.
+const FONT_ATTRS_FORM = [0x80, 0x04, 0x1a, 0xf9, 0x16, 0x18, 0xf1, 0xe8, 0x04, 0xcd, null, null, null, null, 0xfc, 0x80];
+export function fontAttrs(img) {
+  const o = oneAt(img, FONT_ATTRS_FORM, 'fontAttrs', 'allocations of 24 bytes a font');
+  return o === null ? undefined : u32(img, o + FONT_ATTRS_FORM.length);
 }
 
 // The resource/settings API's object word (fact 'api_object', src/lab/text.mjs check_init; through bin/port.mjs the
@@ -10447,6 +10460,8 @@ export function readFacts({ img, family, resLoad }) {
   facts.kernel = { cpus, ...(handlers !== undefined && { handlers }), ...(ipi !== undefined && { ipi }) };
   facts.mutex = kernelMutex(img);
   facts.errlog = { entry: errlogEntry(img) };
+  const attrs = fontAttrs(img);
+  if (attrs !== undefined) facts.font_attrs = attrs;
   facts.scpu = { backup: scpuBackup(img), watchdog: scpuWatchdog(img) };
   const frame = frameWait(img), sleep = timerSleep(img), sync = displaySync(img);
   const taskInit = displayTaskInit(img), faceColour = faceColourSet(img), through = throughApi(img);
@@ -10547,7 +10562,7 @@ export function readFacts({ img, family, resLoad }) {
 // error log by its test of the id's module (errlogEntry, 'module-test'); the interrupt handler tables at the attach's
 // stores (handlerTables, 'attach-stores'); the inter-CPU post's descriptors and doorbell registers where the post
 // indexes them (ipiTables, 'post-index'); the kernel's mutex lock and unlock by their openings (kernelMutex,
-// 'mutex-opening'); the remaining-shots query at the callee whose
+// 'mutex-opening'); the font attribute table's word at its allocation's store (fontAttrs, 'attr-store'); the remaining-shots query at the callee whose
 // result the application's getAvailableShootCount stores (shotsQuery, 'shots-method'); the SD card's HLS media status
 // word at the one its setter's medium 4 stores (mediaStatus, 'status-setter'), its mount state word at the one the
 // mount state's setter stores for medium 4 (mountState, 'mount-setter'); the touch panel's open by its
@@ -10570,6 +10585,7 @@ export function rulePlaces(facts) {
     ...(facts.kernel.handlers !== undefined ? [[HANDLER_TABLE_E143, { to: facts.kernel.handlers, how: 'attach-stores' }]] : []),
     ...(facts.kernel.ipi !== undefined ? [[IPI_DESC_E143, { to: facts.kernel.ipi.desc, how: 'post-index' }], [IPI_REGS_E143, { to: facts.kernel.ipi.regs, how: 'post-index' }]] : []),
     ...['loc', 'unl'].filter((k) => facts.mutex?.[k] != null).map((k) => [MUTEX_E143[k], { to: facts.mutex[k], how: 'mutex-opening' }]),
+    ...(facts.font_attrs !== undefined ? [[FONT_ATTRS_E143, { to: facts.font_attrs, how: 'attr-store' }]] : []),
     [SHOTS_QUERY_E143, { to: facts.card.shots_query, how: 'shots-method' }],
     [MEDIA_STATUS_E143, { to: facts.media_status, how: 'status-setter' }],
     [MOUNT_STATE_E143, { to: facts.mount_state, how: 'mount-setter' }],

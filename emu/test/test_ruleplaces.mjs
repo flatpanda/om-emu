@@ -1,12 +1,13 @@
 // Functions and words the cross-build map placed wrongly on some body, now placed by a rule of src/fw/facts.mjs:
-//   - the kernel's mutex lock and unlock (E148's were another function's and the flag wait's).
+//   - the kernel's mutex lock and unlock (E148's were another function's and the flag wait's);
+//   - the font attribute table's word (E148's was the word before it).
 // Each rule on every body whose main block is unpacked, and the committed table (src/fw/ports.mjs), against the places
 // read without the rules: a byte scan of the expanded images for E143's instructions (X), those of the bodies named
 // above in the disassembly (D). The controls change E143's image in memory.
 //   node emu/test/test_ruleplaces.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { kernelMutex } from '../src/fw/facts.mjs';
+import { kernelMutex, fontAttrs } from '../src/fw/facts.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { PORTS } from '../src/fw/ports.mjs';
@@ -28,11 +29,19 @@ const PLACES = {
     E133: 0x50018617, E130: 0x50018617, E129: 0x50018617, E132: 0x50018617, E118: 0x50018015, E122: 0x50018015,
     E120: 0x50018015,
   },
+  // the font attribute table's word
+  attrs: {
+    E143: 0x62B3E3BC, E146: 0x62B965F4, E147: 0x62B8FAE4, E144: 0x62319E18, E148: 0x62353F44, E139: 0x6233F498,
+    E134: 0x6253F55C, E137: 0x6230E238, E142: 0x6246AE60, E140: 0x62469508, E125: 0x62462290, E145: 0x61EF58D8,
+    E133: 0x628288B8, E130: 0x6285FDD8, E129: 0x62829BE8, E132: 0x62832374, E118: 0x6198A564, E122: 0x61A8E6C0,
+    E120: 0x618C883C,
+  },
 };
 // [the key of PLACES, E143's address, what it is, the rule: (image, at) -> address]
 const RULES = [
   ['loc', 0x500112F2, "the mutex lock", (img) => kernelMutex(img).loc],
   ['unl', 0x500168FB, "the mutex unlock", (img) => kernelMutex(img).unl],
+  ['attrs', 0x62B3E3BC, "the font attribute table's word", fontAttrs],
 ];
 
 export function rulePlaceTests() {
@@ -71,6 +80,8 @@ function controls(ok, img) {
   const { loc, unl } = PLACES;
   ok(changed([[loc.E143 + 17, 0x14]], (m) => kernelMutex(m).loc) === null, 'a lock that tests another context byte is not found');
   ok(/2 mutex unlocks/.test(changed(copy(unl.E143, 0x20), kernelMutex)), 'two unlocks are refused');
+  const ALLOC = 0x510BE93C;
+  ok(changed([[ALLOC + 5, 12]], fontAttrs) === undefined && /2 allocations/.test(changed(copy(ALLOC, 0x20), fontAttrs)), 'an allocation of 12 bytes a font is not the table, two of 24 are refused');
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

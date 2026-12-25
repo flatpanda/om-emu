@@ -359,9 +359,12 @@ export async function gioTouchPins() {
   });
   await session('gpio-tp-ones', (pl, s, lab) => {
     s.idle_slice(lab.lab_time() + 500e6);            // (E146's session opens with the GUI still at work)
-    const reads = watch(lab), lv = levels(lab), r = tap(s, lab, reads);
-    ok(!s.gpio_tp_native && s.gpio_tp_answered > 0 && pl.stand_ins_in_use().includes('S-GPIO-TP') && lv[2] === 0 && r.reads.every(([, v]) => v === 1) && show(r.gestures) === TAPPED && !r.soon,
-      `control (gpio-tp-ones): S-GPIO-TP's answers ${s.gpio_tp_answered}, levels ${lv}, ${show(r)}`);
+    // (what releases the held PRESS can come inside the down sample's step, by the tap's time: E146 at some of them, X;
+    // so four taps, each 23 ms later against the ones before)
+    const reads = watch(lab), lv = levels(lab), taps = [0, 1, 2, 3].map(() => { s.idle_slice(lab.lab_time() + 23e6); return tap(s, lab, reads); });
+    ok(!s.gpio_tp_native && s.gpio_tp_answered > 0 && pl.stand_ins_in_use().includes('S-GPIO-TP') && lv[2] === 0 && taps.every((r) => r.reads.every(([, v]) => v === 1) && show(r.gestures) === TAPPED) && taps.some((r) => !r.soon),
+      `control (gpio-tp-ones): S-GPIO-TP's answers ${s.gpio_tp_answered}, levels ${lv}, ${show(taps)}`);
+    if (process.env.GIOKEYS_SHOW) console.log(taps.map((r) => r.soon).join());
   });
   return t;
 }

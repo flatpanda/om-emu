@@ -1260,7 +1260,7 @@ Open, each but the last ending the session by name:
 **Shooting modes of the other 16 bodies (control camapp 1).** S-RELSEQ's release follows the rec view's time, the self
 timer, BULB and the touch shutter (4.3.83, 4.3.84). A sequential drive, an AE, ART or HDR bracket, Multiple Exposure,
 LIVE TIME and LIVE COMP end the session by name. A WB or ISO bracket gives a file a frame on E144, E148 and E139 and one
-picture on the 13 others (`docs/model-survey.md` finding 177); a focus bracket takes one picture without a word.
+picture on the 13 others (`docs/model-survey.md` finding 177); a focus bracket is neither made nor refused.
 
 **Verifying modified firmware (2026-11-13, updated 2026-11-14).** What the lab cannot check of a patched build, with its
 owner (`analysis/caduceus-om3/README.md` section 4.4 lists them for the downstream user, section 7 ranks the

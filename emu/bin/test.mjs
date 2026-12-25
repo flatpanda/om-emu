@@ -3647,6 +3647,20 @@ if (take("menu stops of the lab")) {
   [...ms.bad, ...failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += ms.bad.length + failed.length;
 }
+// the menu's wireless rows without a radio: Start Pairing and Device Connection's setup end by the application's own
+// failure path (S-WIFIMNGR), and with the mutant no-wifimngr stay in the black-screen state; E143 here, the others each
+// in a process of its own (test_wifistuck.mjs, docs/hle-gaps/4.10.md 4.10.7)
+if (take("wireless rows without a radio")) {
+  const { wifiStuck, WIFI_BODIES } = await import('../test/test_wifistuck.mjs');
+  const othersRun = Promise.all(WIFI_BODIES.map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_wifistuck.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  const ws = await wifiStuck(), others = await othersRun, failed = others.filter(([, rc]) => rc !== 0);
+  console.log(`wireless rows without a radio: E143 ${ws.checks - ws.bad.length}/${ws.checks}, ${others.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines.at(-1).split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...ws.bad, ...failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
+  bad += ws.bad.length + failed.length;
+}
 // a dial turn at P: the sub dial changes MODE_EXPREV and the shown compensation, the main dial shifts the program, and
 // with +/- held the main dial changes MODE_EXPREV; with S-LENS unlocked LLPSW refuses the turn (test_dialcomp.mjs, 4.7.28). The
 // sign from UI_IN's count to the dial step, the factory dial test's names (main the rear dial, sub the front) and the

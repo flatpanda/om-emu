@@ -21,6 +21,10 @@
 //              0x50b77ba7), 0 the power off (setting 115, 0x50b77b81), whose handler 0x50b7786f takes 0x03000001 and
 //              0x03000000. When one runs out its event is withheld: the camera stays awake, as a session left alone
 //              for a minute of lab time should. The option sleep on publishes them (src/lab/sleep.mjs)
+//   S-WIFIMNGR (control camapp 3, E143, E146 and E147 by the rule wifiManager; docs/hle-gaps/4.10.md 4.10.7) the
+//              wireless manager WIFI_MNGR, a CPU 1 task the lab does not run: its ready byte, which the application's
+//              thread otherwise waits for without end, and its answer to a Bluetooth start, the one a camera whose
+//              radio does not come up gives
 //   S-BOOTDONE (control camapp 2 only) the HLS components' boot completion: the camera base (Cab_CameraBase, vtable 0x60ef0b88) and the
 //              still-shooting category (CtgStl_StillImageShooting, 0x60ef81d0) wait in their state 3 for event 415,
 //              which the application's own HighLevel init sends as TRA 415 through the transaction exec (the event
@@ -236,7 +240,7 @@ import * as PI from './playindex.mjs';
 import { zoomLimit, zoomTo, zoomMove, zoomWindow, squareView, zoomFrame, enlargeRecord } from './playzoom.mjs';
 import { A, MODEL, ON_LAB_MODEL, MODEL_INFO, IMAGE_BASE, knob, fact, isUnmapped } from '../fw/model.mjs';
 import * as K from './kernel.mjs';
-import { RECVIEW_E143, ZOOM_STEPS_E143, ENLARGE_STATUS_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, INDEX_RECORD_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_TIMECODE_E143, MOVIE_FILE_E143, MOVIE_RATE_CODES, MOVIE_RATES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, outputDeviceRequest, fixedOutput, valueAt } from '../fw/facts.mjs';
+import { RECVIEW_E143, ZOOM_STEPS_E143, ENLARGE_STATUS_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, INDEX_RECORD_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, objectNameId, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_TIMECODE_E143, MOVIE_FILE_E143, MOVIE_RATE_CODES, MOVIE_RATES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, outputDeviceRequest, fixedOutput, valueAt, WIFI_MANAGER_E143 } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { C3dStandIn } from './c3d.mjs';
 import { DISP_FRAME_START } from './cpu3.mjs';
@@ -700,6 +704,32 @@ export const afResult = () => {
   const f = ON_LAB_MODEL ? AF_RESULT_E143 : valueAt(FACTS[MODEL] ?? {}, 'af_result') ?? null;
   return f ? { ok: f.ok, ng: f.ng, publish: AF_PUBLISH } : null;
 };
+// S-WIFIMNGR (docs/hle-gaps/4.10.md 4.10.7; the addresses are src/fw/facts.mjs wifiManager's reads): the application's
+// thread asks WIFI_MNGR for everything wireless: a Bluetooth start (Wireless Shutter Setting > Start Pairing, Device
+// Connection's setup) through wifi_mngr_start, which first sleeps 100 ms at a time until the manager's ready byte is
+// set, then posts {0, 0, state | command, parameter} to WIFI_MNGR_API_EXEC. WIFI_MNGR sets the byte as it starts (D);
+// no session starts it, so the thread never came back and the GUI stayed in ID_ST_BLACK_SCREEN (X). Here the byte is
+// set at the first sleep, and the manager's two Bluetooth commands are answered:
+//   2 (u_ble_start) takes the parameter block, frees it and has BLE_HDLR enable the module. The A53's blebridge,
+//     without a Bluetooth controller, answers the start -102 after 50 tries 100 ms apart (X, src/lab/a53isc.mjs
+//     blebridge; docs/a53-spec.md 9.3), and BLE_HDLR's handler_received then calls the application's callback for a
+//     Bluetooth that is off with that result (D). The application ends the pairing or the setup itself (X)
+//   3 (u_ble_stop) with the module not enabled: BLE_HDLR calls the same callback with 0 at once (D)
+// Assumed: the A53 runs and its radio is missing. An A53 that does not start resets the camera instead (D: the start's
+// 10 s timer), which is no answer for a menu row. The manager's other commands (Wi-Fi's start among them) have no
+// answer read: the session stops there and names the command. On E144, E145 and E148 the rule reads the same places,
+// but under camapp 1 S-TRAACK answers the application's transaction, so none comes here (X: E148's Start Pairing)
+const WIFI_BLE_START = 2, WIFI_BLE_STOP = 3, BLE_NO_RADIO = -102, BLE_NO_RADIO_NS = 50 * 100e6;
+export const wifiManager = () => (ON_LAB_MODEL ? WIFI_MANAGER_E143 : valueAt(FACTS[MODEL] ?? {}, 'wifi_manager') ?? null);
+// what S-WIFIMNGR does with the words of a post to the manager: {command, param, result, after} (after: ns until the
+// callback), or null for one it has no answer to
+export function wifi_rule(words) {
+  if (!words || words[0] !== 0 || words[1] !== 0) return null;
+  const command = words[2] & 0xFFFFFF, param = words[3] >>> 0;
+  if (command === WIFI_BLE_START && param !== 0) return { command, param, result: BLE_NO_RADIO, after: BLE_NO_RADIO_NS };
+  if (command === WIFI_BLE_STOP) return { command, param, result: 0, after: 0 };
+  return null;
+}
 // what S-TAKERDY does with a request the API sender posts to queue q (command: the message's word 2; kind: the
 // packet's word at kind_at): 'ready' (the reply, then the event), 'take' (taken, no reply), 'highres' (High Res
 // Shot's take-picture request: taken by TAKE_MAIN's still states alone), 'other-kind' (command 0
@@ -1559,6 +1589,7 @@ export const CAMAPP_STAND_INS = {
   "A-MOVPIC": "(with S-MOVFILE) the picture in the lab's movie file: S-SCENE's frame at the recording's start, black without the live view, the same for each frame: one H.264 intra picture of uncompressed samples (I_PCM) at the mode's size and then pictures that repeat it. The lab has no video encoder: the file shows no motion, and its size (about 13 MB at 3840 x 2160, whatever the length, and 192 KB a second of sound) is not a camera's, so the time left falls by less than the time recorded",
   "S-LONGTIMER": "the system timer module's long timers (1000 ms and more, set through api_system.c 0x5041fd71 (class 0) / 0x5041fd0d (class 1) by the HLS timer service): when one is due in lab time the module's event of its class and number is published, 0x03010000 | number or 0x03000000 | number, as the module would (not with the option sleep on, where the module's task runs: H-TTIMER)",
   "H-AWAKE": "(the option sleep off, the default) the camera stays awake: the event of its own sleep timer (0x03000001, MODE_SLEEP, a minute on a blank camera) or power-off timer (0x03000000) is withheld when S-LONGTIMER finds it due, so a session left alone keeps running; listed once one was. With the option sleep on (E143, E146, E147) the camera sleeps as its firmware does (H-TTIMER, H-SLEEP)",
+  "S-WIFIMNGR": "(control camapp 3: E143, E146 and E147, by src/fw/facts.mjs wifiManager; docs/hle-gaps/4.10.md 4.10.7) the wireless manager WIFI_MNGR, a CPU 1 task the lab does not run, for the camera application's Bluetooth requests (Wireless Shutter Setting > Start Pairing, Device Connection's setup): its ready byte is set where wifi_mngr_start waits for it, and a Bluetooth start is answered through the application's own callback as BLE_HDLR does when the module's start fails: result -102, blebridge's answer without a Bluetooth controller, after its 50 tries 100 ms apart; a stop is answered 0 at once. The application then ends the screen itself. Assumed: the A53 runs and its radio is missing. Any other command of the manager stops the session by name",
   "S-BOOTDONE": "the HLS components' boot completion: the camera base (Cab_CameraBase) and the still-shooting category wait in their state 3 for event 415, which the application's HighLevel init sends as TRA 415 through the transaction exec (X), and S-TRAACK answers at the exec; S-BOOTDONE dispatches 415 to each waiting there, and 420 (the shooting mode) to the camera base waiting in its state 11, so the shoot mode, the category and Cmp_ShootingComponent are created and run on the OXF main thread (HIGHLEVEL_MAIN, started by S-CAMAPP). The component's sub-CPU status read (0x5012b8b7) returns 0. Not installed under control camapp 3, where the transaction path runs natively and the application's own TRA 415 and the mode change's 420 bring the camera base to its state 13 and the category to its state 11 (X)",
   "S-HISTEND": "(control camapp 3) the VSC histogram's end in DISPLAY cmd 15's wait: the shooting component starts the VSC's histogram on the TFT channel (0x501e14a4: INTEN1 bit 8, HIST1 = 1; X), a run every 50 ms, each ended by the VSC model (A-VSCHIST-1), its interrupt taken natively and its done callback (0x501d71e1) run by task 16 (X). DISPLAY cmd 15 (0x501d709f), which the menu sends inside a display run, waits up to 50 ms for the flag only that callback sets (D); in a display run lab time stands still, so the lab clock runs a frame at a time to the run's end (at most two frames) and the wait then runs natively and returns E_OK (X). The camera's DISPLAY task waits the same time for the same end (I)",
   "A-VSCHIST-1": "(control camapp 3) a run of the VSC's histogram unit, started by a write of HIST1 bit 0 (D: 0x501e14a4 writes HIST1 = 1 for every run), measures the frame that begins at the channel's next boundary and ends at the boundary after it, where INTST1 bit 8 is set and, with INTEN1 bit 8, raises the channel's IRQ; a run is one-shot. The firmware waits for the run's registers to latch before it starts one (0x501d6e17..a2, D), so a whole latched frame is the earliest the run can cover (I); the unit's real time per run is not known (?), and the lab's pace depends on it (a run every 50 ms of lab time, X). The run's bins are counted at that end, from the bank latched for the frame and the source plane's rows as memory holds them then (A-VSCHIST-4)",
@@ -1685,6 +1716,9 @@ export class CamApp {
     this.recview_cancel = null;    // S-RELSEQ: 'key' or 'service', what ended the rec view in the run (tick posts its end)
     this.long_timers = new Map();   // S-LONGTIMER: the timer's event -> due lab ns
     this.kept_awake = 0;            // H-AWAKE: the power-saving timers' events withheld
+    this.wifi = null;               // S-WIFIMNGR: the rule's reads, on a body that has them
+    this.wifi_due = [];             // its answers to come: {command, param, result, due (lab ns)}
+    this.wifi_requests = 0;         // the requests it took, the waits for the ready byte included
     this.movframes = null;     // S-MOVFRAMES: { code, t0 lab ns, stopped lab ns or null } of the last recording, or null
     this.movfile = null;       // S-MOVFILE: the running recording's { F, mode, view, tc, sound, start, stop } until its file is made, or null
     this.movfiles = 0;         // S-MOVFILE: the files written so far
@@ -2697,6 +2731,31 @@ export class CamApp {
     this.log.push(['modpost', `${what} from ${where(r.mdr)} in task ${task}: left in the queue, not a post S-MODPOST takes`]);
     return false;
   }
+  // S-WIFIMNGR: a post to the manager's queue, answered in tick() when it is due (wifi_rule)
+  wifi_post(r) {
+    const lab = this.s.lab, [p, n] = unpack('<II', lab.sim.read(r.a0 >>> 0, 8));
+    const words = n === 16 ? [0, 1, 2, 3].map((k) => lab.sim.u32(p + 4 * k) >>> 0) : null, a = wifi_rule(words);
+    if (!a) throw new FirmwareError(`S-WIFIMNGR: the wireless manager was sent ${words ? `command ${words[2] & 0xFFFFFF} [${words.map(h8).join(' ')}]` : `a ${n}-byte message`} from ${where(r.mdr)}: the lab has no wireless module, and what the camera answers without one is not read (docs/hle-gaps/4.10.md 4.10.7)`);
+    this.wifi_requests += 1;
+    this.wifi_due.push({ ...a, due: lab.lab_time() + a.after });
+    this.log.push(['wifi', `WIFI_MNGR command ${a.command} (Bluetooth ${a.command === WIFI_BLE_START ? 'start' : 'stop'}): result ${a.result} in ${a.after / 1e6} ms`]);
+  }
+  // the answers due: the parameter block freed as u_ble_start frees it, then BLE_HDLR's call of the application's callback
+  wifi_tick() {
+    const lab = this.s.lab;
+    for (let n = 0; this.wifi_due.some((x) => x.due <= lab.lab_time()); n++) {
+      if (n >= 20) throw new FirmwareError(`S-WIFIMNGR: more than 20 answers in one step (${this.wifi_due.length} pending)`);
+      const a = this.wifi_due.filter((x) => x.due <= lab.lab_time()).sort((x, y) => x.due - y.due)[0], fn = lab.sim.u32(this.wifi.ble_off) >>> 0;
+      this.wifi_due.splice(this.wifi_due.indexOf(a), 1);
+      this.delivered += 1;
+      if (a.param) lab.call(this.wifi.free, { a0: a.param }, null, null, 2000000);
+      if (!fn) throw new FirmwareError(`S-WIFIMNGR: no callback at ${h8(this.wifi.ble_off)} for command ${a.command}'s result ${a.result}`);
+      this.log.push(['wifi', `Bluetooth off, result ${a.result} (command ${a.command}) -> the application's callback ${where(fn)}`]);
+      lab.calls(disasm(fn), { d0: a.result }, undefined, undefined, 50000000);
+      this.s.settle('S-WIFIMNGR answer');
+      this.pump();
+    }
+  }
   // the direct posts to queue q S-MODPOST passed on to the kernel (the one a full queue blocks among them), for the
   // blocked-send guard's report (play.mjs check_sends)
   modpost_note(q) {
@@ -2857,6 +2916,15 @@ export class CamApp {
         h.finish(r);
       }, 'S-AFRESULT');
     }
+    this.wifi = wifiManager();                                                     // S-WIFIMNGR (wifiManager's comment)
+    if (this.wifi) lab.hook(this.wifi.wait, (h, r) => {
+      if (lab.mutant !== 'no-wifimngr') {
+        this.wifi_requests += 1;
+        lab.sim.write(this.wifi.ready, Uint8Array.of(1));
+        this.log.push(['wifi', 'WIFI_MNGR\'s ready byte set where the application waits for it']);
+      }
+      lab.passthrough(r);
+    }, 'S-WIFIMNGR');
     lab.dispq_deliver = [];                                                        // S-DISPQ's replies (pump)
     lab.wrap(OLYQEWR, (prev) => (h, r) => {                                         // on top of S-DISPQ's hook
       const q = r.d0 & 0xFFFF;
@@ -2871,6 +2939,7 @@ export class CamApp {
       if (disasm(r.mdr) === API_SEND_RETURN && this.take_native_post(r, q)) { h.finish(r, { d0: 0 }); return; }   // S-TAKEPIC, native route
       if (this.hdmi_aud && HDMI_AUD_POSTS.has(disasm(r.mdr))) { this.hdmi_aud_post(r, q); h.finish(r, { d0: 0 }); return; }   // S-HDMIAUD
       if (this.module_queues.has(q) && this.modpost(r, q)) { h.finish(r, { d0: 0 }); return; }   // S-MODPOST
+      if (this.wifi && q === (lab.sim.u32(this.wifi.queue) & 0xFFFF)) { this.wifi_post(r); h.finish(r, { d0: 0 }); return; }   // S-WIFIMNGR
       return prev(h, r);
     }, 'S-MODACK');
     lab.queue_note = (q) => this.modpost_note(q);                                  // the blocked-send guard's
@@ -4928,6 +4997,7 @@ export class CamApp {
       this.post('REQUEST_PLAY');
     }
     this.sound_level();
+    this.wifi_tick();
     this.boot_done();
     this.drain_cpu3();
     // S-TAKEPIC's native route: a take-picture request held outside a shutter key's step, whose capture has not

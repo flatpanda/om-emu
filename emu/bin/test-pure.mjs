@@ -38,6 +38,7 @@
 // the lab's baseline JPEG decoder and the pipeline block's register file (test_imgpipe.mjs jpegUnits, imgpipeUnits,
 // S-IMGPIPE), the IMG edge guard's frames over a decode (decodedFitUnits), its raw programs (test_imgraw.mjs imgrawUnits),
 // S-MODPOST's rule, the guard's report of it and the object-name table's rule (test_modpost.mjs modpostUnits),
+// S-WIFIMNGR's answers and its stop by name (test_wifistuck.mjs wifiUnits),
 // S-TAKERDY's rule (test_take_ready.mjs takeReadyUnits), the touch shutter's release (test_touchshot.mjs
 // touchshotUnits),
 // the Setup menu's cursor-memory rule (test_menurow.mjs menuRowUnits),
@@ -165,6 +166,7 @@ import { fenyklWordUnits } from '../test/test_fenykl.mjs';
 import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.mjs';
 import { touchshotUnits } from '../test/test_touchshot.mjs';
 import { modpostUnits } from '../test/test_modpost.mjs';
+import { wifiUnits } from '../test/test_wifistuck.mjs';
 import { takeReadyUnits } from '../test/test_take_ready.mjs';
 import { menuRowUnits } from '../test/test_menurow.mjs';
 import { menuPage6Units } from '../test/test_menupage6.mjs';
@@ -386,6 +388,7 @@ report('the lab\'s baseline JPEG decoder against the independent one (src/lab/jp
 report('the pipeline block\'s and the JPEG codec\'s register file: a decode, its bytes and end, refusals (S-IMGPIPE)', imgpipeUnits());
 report('the IMG edge guard\'s frames over a decode: the fill\'s frame around it, and the controls (display.mjs decoded_fit)', await decodedFitUnits());
 report('S-MODPOST: the posts it takes, the guard\'s report, the object-name table (src/lab/camapp.mjs, src/fw/facts.mjs objectNameId)', await modpostUnits());
+report('S-WIFIMNGR: the wireless manager\'s commands it answers, the stop by name at the others (src/lab/camapp.mjs wifi_rule)', await wifiUnits());
 report('S-TAKERDY: the take requests it follows with TAKE\'s event or leaves unanswered (src/lab/camapp.mjs take_ready_rule)', await takeReadyUnits());
 report('the Setup menu\'s cursor row for a cursor memory: the builder 0x51170a91\'s end (refs/menuref.mjs cursor_row)', menuRowUnits());
 report('Setup page 6\'s clock date from the sub-CPU counter and its handlers\' swprintf conversions (refs/menuref.mjs scpu_date, wsprintf)', menuPage6Units());

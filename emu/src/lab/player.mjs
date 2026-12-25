@@ -767,6 +767,7 @@ export class Player {
     if (this.session?.camapp?.sound_answers) used.push('S-SNDLEVEL');                        // a sound level readout's end notified
     if (this.session?.camapp?.defer?.holds) used.push('H-DEFERHOLD');                        // an event the application defers held between passes
     if (this.session?.camapp?.modpost_taken) used.push('S-MODPOST');                         // a direct module post taken (E143)
+    if (this.session?.camapp?.wifi_requests) used.push('S-WIFIMNGR');                       // the wireless manager's request path answered
     if (this.session?.camapp?.takerdy_events) used.push('S-TAKERDY');                        // a take-ready finished (E143, camapp 3)
     if (this.session?.camapp?.c3d?.draws) used.push('S-C3D');                                // Color Creator wheel drawn (c3d.mjs)
     if (this.session?.camapp?.c3d?.undrawn.length) used.push('S-C3DREQ');                    // a GPU drawing asked for and missing (c3d.mjs)

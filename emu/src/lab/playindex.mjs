@@ -41,6 +41,16 @@ export const UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4;
 // the 76-byte record alone. For a picture the lab took E143's module gives the image type 1, isOriginal, isRatingTag and
 // isOlympus 1 and the result 0, for a cell with no picture the result 0xf0000001 and zeros (X)
 export const RECORD = { result: 4, drawn: 8, protect: 9, type: 12, original: 28, size: 32, rating_tag: 68, olympus: 72 };
+// My Clips, the view behind the index view on the bodies with short movies (docs/hle-gaps/4.8.md 4.8.52, which has the
+// addresses, E118's, D; the same code on E120, E122, E125, E130, E133 and E137). Request 483 startShortMovieView ends as
+// 26 does, by kind 3 with CBS_FINISH_DRAW, in class 98 (CBC_SHORT_MOVIES), whose handler in the GUI takes that id
+// alone. Its result's +0 is the status: 0 with the view drawn, API_ERROR_FAIL where the card has no album. After either
+// the GUI asks 502 getShortMovieAlbumNum (+0 u16) and with none ends the view (484: a status alone, no data) and goes on
+// to the view behind it, so the view's own requests (485 to 500) are asked with an album only
+export const CLIPS_START = 483, SYNC_CLIPS_END = 484, SYNC_CLIPS_COUNT = 502, API_ERROR_FAIL = 0xF0000001;
+// The album manager's file: the byte at 5 is the number of its short-movie albums, which the manager's list command
+// answers. Where the card has no such file the manager's init makes one of none (D)
+export const ALBUM_FILE = 'ALBM/ALBUM.BIN', ALBUM_COUNT_AT = 5;
 export const RECORDS_AT = 8, CELLS_MAX = 100, NO_PICTURE = 0xF0000001, RECORD_RATED = 76;
 
 // A request's grid from its bytes (from the request's +16)

@@ -37,6 +37,7 @@
 //   node emu/test/test_cardfs.mjs [--session]
 import { SdCard, SECTOR, cardImage, cardFromImage, cardSectors } from '../src/lab/sdcard.mjs';
 import { openCardFs, cardDevice, cardPut, cardFile, withCardFiles, fatStamp, shortName, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
+import { Storage } from '../src/lab/storage.mjs';
 import { FatVolume } from '../refs/fat.mjs';
 import { ExfatVolume } from '../refs/exfat.mjs';
 import { openVolume } from '../refs/volume.mjs';
@@ -197,11 +198,37 @@ function exfatUnits(ok) {
   ok(throwsLike(() => new ExfatVolume(z.read, z.start).list(), /set checksum/), 'a changed byte in a written set: its set checksum refused by the reader');
 }
 
+// head: a file's first sector, read without a write, on FAT32 and on an exFAT volume a session has mounted (VolumeDirty
+// set, which every writing open refuses); and what the lab reads by it, the count in the album manager's file
+// (src/lab/storage.mjs albums, docs/hle-gaps/4.8.md 4.8.52)
+function headUnits(ok) {
+  for (const [name, build] of [['FAT32', buildFat32], ['exFAT', buildExfat]]) {
+    const x = build(), dev = diskDevice(x), w = openCardFs(dev), file = bytes(1300, 5);
+    w.put('ALBM/ALBUM.BIN', file); w.put('EMPTY.BIN', new Uint8Array(0));
+    if (name === 'exFAT') x.disk[x.sec(0) + 106] |= 2;
+    const snap = x.disk.slice(), r = openCardFs(dev, { read: true }), h = r.head('albm/album.bin');
+    ok(h?.size === 1300 && same(h.bytes, file.slice(0, SECTOR)), `${name}: a file's head: ${h?.size} bytes, ${h?.bytes.length} read`);
+    ok(r.head('EMPTY.BIN')?.bytes.length === 0 && r.head('ALBM/NONE.BIN') === null && r.head('NONE/ALBUM.BIN') === null && r.head('ALBM') === null && r.head('ALBM/ALBUM.BIN/X') === null,
+      `${name}: an empty file's head is empty; no file, no directory, a directory and a path through a file give null`);
+    ok(same(x.disk, snap), `${name}: reading writes nothing`);
+    if (name === 'exFAT') ok(throwsLike(() => openCardFs(dev), /marked dirty/) && throwsLike(() => r.put('X.BIN', file), /marked dirty/), 'exFAT: a dirty volume is still refused to a writer, one opened for reading too');
+  }
+  const f = buildFat32(), card = new SdCard();
+  const albums = (c, d = null) => Storage.prototype.albums.call({ card: c, second: { card: d } });
+  ok(albums(card) === 0, 'a blank card has no album');
+  for (let i = 0; i < f.disk.length / SECTOR; i++) { const s = f.disk.slice(i * SECTOR, (i + 1) * SECTOR); if (s.some((v) => v)) card.data.set(i, s); }
+  ok(albums(card) === 0, 'a card without the album file has no album');
+  cardPut(card, [{ path: 'ALBM/ALBUM.BIN', bytes: Uint8Array.of(0x30, 0x30, 0x30, 0x31, 0, 0, 0) }]);
+  ok(albums(card) === 0, 'an album file of no album');
+  cardPut(card, [{ path: 'ALBM/ALBUM.BIN', bytes: Uint8Array.of(0x30, 0x30, 0x30, 0x31, 0, 3, 9) }]);
+  ok(albums(card) === 3 && albums(new SdCard(), card) === 3, `an album file of three albums, in either slot: ${albums(card)}`);
+}
+
 export function cardfsUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  for (const [name, fn] of [['FAT32', fatUnits], ['exFAT', exfatUnits]]) {
+  for (const [name, fn] of [['FAT32', fatUnits], ['exFAT', exfatUnits], ['head', headUnits]]) {
     try { fn(ok); } catch (e) { bad.push(`${name}: ${e.stack.split('\n').slice(0, 3).join(' ')}`); }
   }
   // the stamp

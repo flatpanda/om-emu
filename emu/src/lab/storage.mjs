@@ -102,6 +102,8 @@ import { A, MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
 import { RecFile, REC_NATIVE } from './rec.mjs';
 import { SlaveFile } from './sasicfile.mjs';
 import { pieces } from './movfile.mjs';
+import { openCardFs, cardDevice } from './cardfs.mjs';
+import { ALBUM_FILE, ALBUM_COUNT_AT } from './playindex.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -522,6 +524,18 @@ export class Storage {
     const text = (a, n) => String.fromCharCode(...sim.read(a, n)).replace(/[\0 ].*$/s, '');
     const path = `DCIM/${text(dn + REC.d.name, 8)}/${text(fn + REC.f.name, 8)}.${text(fn + REC.f.ext, 3)}`;
     return { folder: u16(dn + REC.d.number), number: u16(fn + REC.f.number), attr: sim.read(fn + REC.f.attr, 1)[0], path, fnode: fn, date: fatDay(sim.u32(fn + REC.f.stamp) >>> 0) };
+  }
+  // The short-movie albums on the cards, which the album manager would answer (it does not run, S-ALBM): the count byte
+  // of its file, read from each card's own sectors, 0 where a card has none (playindex.mjs ALBUM_FILE). Both slots'
+  // together: the manager answers for the slot played, and the one use of a count above 0 is to refuse the view
+  albums() {
+    let n = 0;
+    for (const card of [this.card, this.second?.card]) {
+      if (!card?.present || !card.data.size) continue;
+      const f = openCardFs(cardDevice(card), { read: true }).head(ALBUM_FILE);
+      if (f && f.bytes.length > ALBUM_COUNT_AT) n += f.bytes[ALBUM_COUNT_AT];
+    }
+    return n;
   }
   // The DCF numbering mount: the next folder and file (S-RECFILE's names)
   renumber(who, drive = DRIVE) {

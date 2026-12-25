@@ -105,6 +105,7 @@ function partsOf(path) {
 // The volume on a card (or any device of 512-byte sectors): the MBR's first partition, or sector 0 when that is the
 // boot sector; a FatWriter (FAT32) or an ExfatWriter. A blank card (no MBR, no boot sector) is refused: its format must
 // be the firmware's (bin/card.mjs new)
+// (read: for get(), head() and names() alone, also a volume a session has mounted, which exFAT marks dirty)
 export function openCardFs(dev, { read = false } = {}) {
   const s0 = dev.read(0, 1);
   if (s0.every((v) => v === 0)) throw new CardFsError('the card is blank (no partition table, no file system): the firmware formats a card, make one with node emu/bin/card.mjs new');
@@ -116,11 +117,13 @@ export function openCardFs(dev, { read = false } = {}) {
   return new FatWriter(dev, start, b);
 }
 
+const DIRTY = 'exFAT: the volume is marked dirty (VolumeDirty): not written here';
 // The operations both writers share; each returns what it did, for a tool's line ({op, path, made: the directories
 // it made, ...})
 class Writer {
-  // an operation in a transaction: its changes written at the end, dropped on an error
-  _do(fn) {
+  // an operation in a transaction: its changes written at the end, dropped on an error; reads: it makes none
+  _do(fn, reads = false) {
+    if (this.dirty && !reads) throw new CardFsError(DIRTY);
     try { const r = fn(); this.sec.flush(); return r; } finally { this.sec.drop(); }
   }
   mkdir(path, { stamp = FIXED_STAMP } = {}) {
@@ -144,7 +147,7 @@ class Writer {
         dir = this._open(e);
       }
       return this._names(dir);
-    });
+    }, true);
   }
   rm(path) {
     return this._do(() => {
@@ -158,7 +161,22 @@ class Writer {
       const parts = partsOf(path), e = this._find(this._dir(parts.slice(0, -1), null, null), parts.at(-1));
       if (!e || e.dir) throw new CardFsError(`${path}: ${e ? 'a directory' : 'no such file'}`);
       return this._data(e);
-    });
+    }, true);
+  }
+  // a file's first sector: {size, bytes (at most 512)}, or null where the path names no file; nothing is written
+  head(path) {
+    try {
+      const parts = partsOf(path);
+      let dir = this._root();
+      for (const name of parts.slice(0, -1)) {
+        const d = this._find(dir, name);
+        if (!d?.dir) return null;
+        dir = this._open(d);
+      }
+      const e = this._find(dir, parts.at(-1));
+      if (!e || e.dir) return null;
+      return { size: e.size, bytes: e.size ? this.sec.get(this.sectorOf(e.cluster)).slice(0, Math.min(e.size, SECTOR)) : new Uint8Array(0) };
+    } finally { this.sec.drop(); }
   }
   // the directory at parts, made where missing when made is an array (it gets each new directory's path)
   _dir(parts, stamp, made) {
@@ -410,7 +428,8 @@ class ExfatWriter extends Writer {
     this.fatOffset = u32(b, 80); this.fatLength = u32(b, 84); this.heapOffset = u32(b, 88);
     this.clusters = u32(b, 92); this.rootCluster = u32(b, 96); this.spc = 1 << b[109]; this.nfats = b[110];
     this.activeFat = this.nfats === 2 ? u16(b, 106) & 1 : 0;
-    if (u16(b, 106) & 2 && !read) throw new CardFsError('exFAT: the volume is marked dirty (VolumeDirty): not written here');
+    this.dirty = (u16(b, 106) & 2) !== 0;
+    if (this.dirty && !read) throw new CardFsError(DIRTY);
     if (this.fatLength * SECTOR < 4 * (this.clusters + 2)) throw new CardFsError(`exFAT: a FAT of ${this.fatLength} sectors for ${this.clusters} clusters`);
     this.per = this.spc * SECTOR;
     this.type = 'exFAT';

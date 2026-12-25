@@ -17,7 +17,7 @@
 //   H-LOADTAIL   after the last post USTART_L2 calls a loader of its own, which reads a DSP program from the NAND's
 //                resource block 0x8007: it returns at once (src/fw/facts.mjs loaderTail names it). The lab fills the
 //                resource tables later (H-RESINIT), and nothing runs the program (S-DSPLOAD). The print after it goes
-//                to the UART, which the lab has not (H-CPU2UART): recorded and skipped
+//                to the debug UART natively (src/dev/uart.mjs)
 import { FirmwareError, ValueError } from './errors.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { IMAGE_BASE, fact } from '../fw/model.mjs';
@@ -44,22 +44,15 @@ export class BootLoader {
     this.poll = [runtime(wait.loop), wait.start, 4];
     this.ctors = [];                 // the constructors CPU 0 ran, [disassembly notation, lab ns]
     this.tail = null;                // H-LOADTAIL: lab ns
-    this.prints = [];
     this.started = null;             // CPU 0's task starts in the phase
     this.t = null;                   // [start, end] in lab ns
   }
   // core 2's further stops (cpu2.mjs stops)
   stops(cpu2) {
-    const { tail, print } = loaderTail(this.s.lab.image, USTART_L2, CREQ);
+    const { tail } = loaderTail(this.s.lab.image, USTART_L2, CREQ);
     return [[runtime(tail), ['H-LOADTAIL', (api) => {
       this.tail = this.s.lab.lab_time();
       cpu2.note('skip', `H-LOADTAIL: ${h8(tail)} (from ${h8(disasm(api.R[11]))})`);
-      return cpu2.finish(api);
-    }]], [runtime(print), ['H-CPU2UART', (api) => {
-      let text = '';
-      for (let a = api.R[4] >>> 0, c; text.length < 64 && (c = api.read(a, 1)[0]); a++) text += String.fromCharCode(c);
-      this.prints.push(text);
-      cpu2.note('skip', `H-CPU2UART: ${JSON.stringify(text)}`);
       return cpu2.finish(api);
     }]]];
   }

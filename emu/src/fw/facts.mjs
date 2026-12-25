@@ -5378,7 +5378,7 @@ export function snorPoll(img) {
 }
 // What the section loader's task (E143's USTART_L2 0x50024572, entry) does after its tenth post: `call CREQ; call TAIL,[],8;
 // mov imm,a0; call PRINT; mov imm,a0; call MARK; ret` (E143 0x50024889..0x500248b1, TAIL 0x504262b5, PRINT 0x50002dd8; D).
-// entry, creq (the post, E143 0x50036120) and the answer {tail, print} in disassembly notation; throws on another form.
+// entry, creq (the post, E143 0x50036120) and the answer {tail} in disassembly notation; throws on another form.
 const LOADER_POSTS = 10, LOADER_TASK_SPAN = 0x600;
 export function loaderTail(img, entry, creq) {
   const callee = (o) => (0x50000000 + o + u32(img, o + 1)) >>> 0, from = entry - 0x50000000, posts = [];
@@ -5387,7 +5387,7 @@ export function loaderTail(img, entry, creq) {
   if (posts.length !== LOADER_POSTS || !bytesAt(img, o, [0xdd, null, null, null, null, 0, 8, 0xfc, 0xdc, null, null, null, null, 0xdd]) || !bytesAt(img, o + 20, [0xfc, 0xdc, null, null, null, null, 0xdd, null, null, null, null, 0, 4, 0xdf])) {
     throw new Error(`loaderTail: the task ${h8(entry)} posts ${posts.length} times to ${h8(creq)} and does not end as read`);
   }
-  return { tail: callee(o), print: callee(o + 13) };
+  return { tail: callee(o) };
 }
 // The run-time addresses of the end switch's case immediates (sectionLoader) at sw (disassembly notation), read from img
 // (run-time base `base`); also src/fw/sections.mjs's check of an image in use. Throws for another form.

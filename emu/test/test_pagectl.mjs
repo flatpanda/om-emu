@@ -6,6 +6,8 @@
 //       (control: set again without the dialog, Chrome tells of no change); a dialog left without a choice leaves none
 //     - a card file the same way
 //     - a file dropped on the Patch input is the patch (control: dropped beside it, it is the firmware)
+//     - a click and a drag on the monitor of a body with a 720 x 480 one (E144): the touches the page sends are in that
+//       panel's pixels, as the page takes its size from the model's document; control: the same places on E143
 //     - the wheel over the screen and over a dial
 //     - the layers' sliders after a Restart and from the preset static to moving, whose layers have the same names
 //     - the tilt sliders after a Restart, after a refused tilt, and in a status of a tilt the page did not send
@@ -64,9 +66,9 @@ export async function pagectlBrowser() {
   const patch = path.join(tmp, 'patch.json'), good = path.join(tmp, 'FW.BIN'), refused = path.join(tmp, 'bad.BIN');
   fs.writeFileSync(good, 'x'); fs.writeFileSync(refused, 'x');
   try {
-    const open = async () => {
+    const open = async (query = '') => {
       const chosen = [];                       // the file dialogs the page opened: the input's node
-      const p = await openPage(c, `http://127.0.0.1:${server.address().port}/web/index.html`, { waitLoad: true, onEvent: (m) => { if (m.method === 'Page.fileChooserOpened') chosen.push(m.params.backendNodeId); } });
+      const p = await openPage(c, `http://127.0.0.1:${server.address().port}/web/index.html${query}`, { waitLoad: true, onEvent: (m) => { if (m.method === 'Page.fileChooserOpened') chosen.push(m.params.backendNodeId); } });
       await p.S('Page.setInterceptFileChooserDialog', { enabled: true });
       const until = async (x, ms = 20000) => { for (const end = Date.now() + ms; ;) { const v = await p.ev(x).catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(50); } };
       const at = (sel) => p.ev(`(() => { const e = document.querySelector(${J(sel)}); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
@@ -138,6 +140,19 @@ export async function pagectlBrowser() {
       await drop('#optnote', good);
       await until(`window.__playPage.status?.phase === 'running'`);
       ok((await boots()).length === n + 1 && (await boots()).at(-1)[0] === 'FW.BIN', `control: a file dropped beside it is the firmware: ${J((await boots()).at(-1))}`);
+      await p.close();
+    }
+    // ---- a touch on the monitor, by the mouse, at fractions of the canvas
+    for (const [model, w, h] of [['E144', 720, 480], ['E143', 900, 600]]) {
+      const { p, until, start } = await open(`?model=${model}`);
+      await start(good);
+      await until(`window.__playPage.status?.device === 'tft'`);
+      const box = await p.ev(`(() => { const e = document.getElementById('cv'); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+      const n = await p.ev('window.__player.sent.length'), mouse = (type, fx, fy) => p.S('Input.dispatchMouseEvent', { type, x: box[0] + fx * box[2], y: box[1] + fy * box[3], button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+      await mouse('mousePressed', 1 / 16, 3 / 4); await sleep(50); await mouse('mouseMoved', 1 / 2, 1 / 2); await sleep(50); await mouse('mouseReleased', 15 / 16, 1 / 4);
+      const got = (await until(`(() => { const s = window.__player.sent.slice(${n}).filter((b) => b.type === 'touch'); return s.at(-1)?.action === 'up' && s.map((b) => [b.action, b.x, b.y]); })()`, 5000)) ?? [];
+      const want = [['down', w / 16, 3 * h / 4], ['move', w / 2, h / 2], ['up', 15 * w / 16, h / 4]], per = Math.ceil(w / box[2]);      // (a pointer event's place is in whole pixels of the page)
+      ok(got.length === 3 && got.every(([a, x, y], i) => a === want[i][0] && Math.abs(x - want[i][1]) <= per && Math.abs(y - want[i][2]) <= per), `${model}, the monitor at 1/16, 3/4 to 15/16, 1/4 of ${box.slice(2)}: ${J(got)} (want ${J(want)}, ${per} px)`);
       await p.close();
     }
     // ---- the wheel and the sliders, on a running session

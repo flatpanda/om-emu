@@ -971,9 +971,9 @@ export function createPlayerUI(host) {
   $('sc-photo').onclick = () => $('sc-photofile').click();
   $('sc-photofile').addEventListener('change', () => { const f = $('sc-photofile').files[0]; $('sc-photofile').value = ''; if (f) scenePicture(f); });
   // a picture dropped on this panel is the scene's; any other file goes on to the page (index.html: the firmware's)
-  const dragged = (e) => [...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file' && i.type.startsWith('image/'));
+  const dragsImage = (e) => [...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file' && i.type.startsWith('image/'));
   $('scene').addEventListener('dragover', (e) => {
-    if (!dragged(e)) return;
+    if (!dragsImage(e)) return;
     e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy';
     document.body.classList.remove('dropping');
   });
@@ -1058,10 +1058,24 @@ export function createPlayerUI(host) {
     $('sn-tone').value = src ? String(src.tone[0]) : '';
     if (src) [['sn-left', 0], ['sn-right', 1]].forEach(([id, ch]) => { $(id).value = String(src.level[ch] ?? -61); $(id).parentElement.querySelector('output').textContent = soundText(src.level[ch]); });
   }
+  // The slider a pointer holds, until its change event, which comes with the pointer's up: a status does not move it
+  // (Safari gives a clicked slider no focus)
+  let dragged = null;
+  const letGo = () => setTimeout(() => { dragged = null; });
+  addEventListener('pointerdown', (e) => { dragged = e.target; }, true);
+  addEventListener('pointerup', letGo, true); addEventListener('pointercancel', letGo, true); addEventListener('blur', letGo);
+  // (the names say whether the sliders are these layers'; their values follow the scene as sceneSync's do)
   let sceneLayersKey = '';
   function sceneLayers(layers) {
     const key = layers.map((l) => l.name).join();
-    if (key === sceneLayersKey) return;
+    if (key === sceneLayersKey) {
+      for (const el of $('sc-layers').querySelectorAll('input')) if (el !== document.activeElement && el !== dragged) {
+        const v = layers[el.dataset.li][el.dataset.lf];
+        el.value = String(el.dataset.lf === 'depth_m' ? sliderOf(v) : v);
+        el.parentElement.querySelector('output').textContent = v;
+      }
+      return;
+    }
     sceneLayersKey = key;
     $('sc-layers').innerHTML = layers.map((l, i) => `<label><span>${esc(l.name)} m</span><input type="range" min="0" max="100" step="1" value="${sliderOf(l.depth_m)}" data-li="${i}" data-lf="depth_m"><output>${l.depth_m}</output></label>` +
       `<label><span>${esc(l.name)} m/s</span><input type="range" min="-10" max="10" step="0.1" value="${l.speed}" data-li="${i}" data-lf="speed"><output>${l.speed}</output></label>`).join('');

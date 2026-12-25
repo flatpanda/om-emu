@@ -1,8 +1,8 @@
 // Hosts web/worker.mjs in a node worker thread for test_web.mjs (host/'s server hosts it the same way): the Worker
 // globals it uses (onmessage, postMessage), and a boot message's binPath read into a File, as the page's file input
-// hands it over. With OM_TEST_FAKE_OPFS in its env (JSON: the files to seed, {'dir/file': text}) the thread has an OPFS
-// in memory (test/fakeopfs.mjs; OM_TEST_HELD_LOCKS, a JSON list: the Web Locks another tab holds), which a {type: 'fake-opfs-dump'} message answers with {type: 'fake-opfs', files}; null
-// in place of the files: an OPFS that does not open.
+// hands it over. With OM_TEST_FAKE_OPFS in its env (JSON: the files to seed, {'dir/file': text}; null: an OPFS that does
+// not open) the thread has an OPFS in memory (test/fakeopfs.mjs; OM_TEST_HELD_LOCKS, a JSON list: the Web Locks another
+// tab holds), which a {type: 'fake-opfs-dump'} message answers with {type: 'fake-opfs', files}.
 // {type: 'shim-delay', recv_ms, post_ms} (test_latency.mjs's negative controls) delays every later message on its way
 // in (before the Worker's onmessage) or out (before the parent sees it) by that many ms, in order; 0 turns it off.
 import { parentPort } from 'node:worker_threads';

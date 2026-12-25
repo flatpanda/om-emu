@@ -24,6 +24,11 @@ export function showSources(s, get = $) {
   get('card-source').textContent = pictureSource(used);
 }
 
+// Whether the power lever is off, from the status: no session runs, or one goes on with it off (power_lever: the USB cable
+// in; src/lab/player.mjs power). A press of the page's lever flips it: powerPress is the control input's value
+export const leverOff = (s) => s.phase === 'off' || s.power_lever === 'off';
+export const powerPress = (s) => (leverOff(s) || s.phase === 'error' ? 1 : 0);
+
 // The Card panel's USB and second-slot rows from GET /api/ports (src/lab/player.mjs ports; null: not read yet, {error}:
 // not readable): each row's text, and which of its controls can be used; live: the session takes inputs. A body
 // without the port or the slot gives the lab's reason. card2.size: Put in makes a new card, of the size chosen. usbHow:
@@ -549,8 +554,9 @@ export function createPlayerUI(host) {
     if (c.status === 'not-wired') { note(c.name + ': not wired — ' + c.reason); return; }
     if (c.kind === 'power') {
       if (action !== 'down') return;
-      if (STATUS.phase === 'off' || STATUS.phase === 'error') send({ type: 'control', op: 'power', value: 1 });
-      else { latch.resetLocal(); send({ type: 'control', op: 'power', value: 0 }); }
+      const value = powerPress(STATUS);
+      if (value === 0) latch.resetLocal();
+      send({ type: 'control', op: 'power', value });
       return;
     }
     if (c.kind === 'modedial') return;
@@ -882,8 +888,8 @@ export function createPlayerUI(host) {
     if (s.bits) $('monstate').textContent = `monitor bit ${s.bits.monitor}, rotate ${s.bits.rotate}, lever ${s.bits.lever}` +
       (s.tp_mask != null ? ` · touch gestures the GUI enabled: ${(s.tp_gestures || []).join(' ') || 'none'} (0x${s.tp_mask.toString(16)})` +
         ((s.tp_mask & 16) ? '' : ' — set when the shooting screen was built on the EVF; it is rebuilt on the next switch back or MENU twice') : '');
-    $('powerbtn').textContent = s.phase === 'off' ? 'OFF' : 'ON';
-    $('powerbtn').setAttribute('aria-pressed', String(s.phase !== 'off'));
+    $('powerbtn').textContent = leverOff(s) ? 'OFF' : 'ON';
+    $('powerbtn').setAttribute('aria-pressed', String(!leverOff(s)));
     $('pause').textContent = s.idle === 'off' ? 'Resume time' : 'Pause time';
     $('eyecup').textContent = s.device === 'evf' ? 'EVF (shown)' : 'EVF';
     document.querySelectorAll('[data-ctl="eye"]').forEach((b) => b.classList.toggle('on', s.device === 'evf'));

@@ -671,6 +671,7 @@ export class Player {
       ...(this.patch_audit ? { patch_audit: this.patch_audit_doc() } : {}),                              // likewise, once the lab is up
       ...(s?.lab?.sim?.strict ? { strict: s.lab.sim.strict.doc() } : {}),                                // --strict on only (src/lab/strict.mjs)
       ...(this.slept !== null ? { slept: this.slept } : {}),                                             // likewise: the camera's own sleep (--sleep on)
+      ...(s !== null && this.lever_off_kept ? { power_lever: 'off' } : {}),                              // only while the lever is off and the session goes on (power)
       ...(this.settings_not_saved !== null ? { settings_not_saved: this.settings_not_saved } : {}),        // likewise, until the next session
       ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}),                                  // --cpu-faults lenient only
       ...(this.env.nvram && s?.lab?.store_log?.nvram ? { nvram: { loaded: [...s.lab.store_log.nvram.loaded], saves: s.lab.store_log.nvram.saves.length } } : {}) };   // S-NVRAM only: the stores restored, the saves
@@ -1734,8 +1735,8 @@ export class Player {
     if (act === 'down') act = this.lever_off_kept ? 'on' : 'off';   // a press flips the lever
     // with the USB cable in under control camapp 3 the lever's off makes no power-off (play.mjs power_kept_on;
     // docs/hle-gaps/4.3.md 4.3.32): the lever's step only, the session kept; the lever's on is then a step as well
+    if (act === 'off' && this.lever_off_kept) return null;         // off already, the cable still in or out since
     if (act === 'off' && s.power_kept_on?.()) {
-      if (this.lever_off_kept) return null;
       const rec = s.switch_input('power', 1 - s.bit_of('power'));
       rec.power_off = null;
       rec.kept_on = 'the USB cable in: the application gets OLY_POWER_SW_ON and makes no power-off';
@@ -1804,7 +1805,8 @@ export class Player {
     this.control({ type: 'control', op: 'power', value: 1, woken_by: id, seq: inp.seq, t_wall: inp.t_wall });
     if (this.session !== null) this.woke_by = id;
   }
-  // restart, power (value 0, false or null off, anything else on; on when absent), camapp (value 2: a new session with
+  // restart, power (value 0, false or null the lever's off, anything else its on; on when absent: a new session, or the
+  // lever's step where the lever's off kept the session on, power), camapp (value 2: a new session with
   // the HLS components running, 3: with their transactions native too, 'auto': the body's default, camapp.mjs
   // CAMAPP_DEFAULT; other values, 1 when absent: one without), pause, resume, quit; the status is published before
   // the answer.
@@ -1828,6 +1830,8 @@ export class Player {
         this.off_positions = null;
         this.open_session();
         res.token = `camapp ${this.camapp_native_tra ? 'native transactions' : this.camapp_components ? 'components' : 'on'}`;
+      } else if (op === 'power' && value !== 0 && value !== false && value !== null && s !== null && this.lever_off_kept) {
+        this.power('on');
       } else if (op === 'restart' || (op === 'power' && value !== 0 && value !== false && value !== null)) {
         this.close_session();
         this.error = null;

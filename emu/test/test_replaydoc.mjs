@@ -6,7 +6,10 @@
 //                  the replay has the picture on the card, PLAY's screen and the last frame. The control: the document
 //                  without the controls' lab times (as it was until 2026-12-24) has no picture after Restart, and stops
 //                  at the lever's off
-//   node emu/test/test_replaydoc.mjs [CASE ...]    (cases: control)
+//   leverReplay    (E143) the USB cable plugged in, the page's power lever pressed three times (web/ui.mjs powerPress):
+//                  off, on, off, each a step of the same session (docs/hle-gaps/4.3.md 4.3.32), then INFO: the replay
+//                  runs INFO at its lab time with the lever where it was
+//   node emu/test/test_replaydoc.mjs [CASE ...]    (cases: control, lever)
 import { fileURLToPath } from 'node:url';
 
 const J = JSON.stringify;
@@ -14,8 +17,8 @@ const key = (id, ms = 120) => [{ type: 'key', id, action: 'down' }, ms, { type: 
 const SHOT = [{ type: 'key', id: 's1', action: 'down' }, 260, { type: 'key', id: 's2', action: 'down' }, 160, { type: 'key', id: 's2', action: 'up' }, 60, { type: 'key', id: 's1', action: 'up' }];
 const control = (op, value) => ({ type: 'control', op, ...(value === undefined ? {} : { value }) });
 
-// {MODEL, live(steps): {doc, end, stops}, replay(doc): {end, ran}}: steps are inputs, waits in ms and 'state' (kept in
-// stops); a state is the phase, the GUI's, the last frame, the card's files by size and digest, the lab time
+// {MODEL, live(steps): {doc, end, stops}, replay(doc): {end, ran}}: steps are inputs (or a function of the status that
+// gives one), waits in ms and 'state' (kept in stops); a state is the phase, the GUI's, the last frame, the card's files by size and digest, the lab time
 async function lab() {
   const E = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
@@ -33,13 +36,14 @@ async function lab() {
         files.push([f.name, b.length, E.createHash('sha256').update(b).digest('hex').slice(0, 16)]);
       }
     }
-    return { phase: p.phase, error: p.error?.message?.split('\n')[0] ?? null, gui: s?.status().gui_name ?? null, frame: p.frame?.[3] ?? null, files, lab_ns: s?.lab.lab_time() ?? null };
+    return { phase: p.phase, error: p.error?.message?.split('\n')[0] ?? null, gui: s?.status().gui_name ?? null, frame: p.frame?.[3] ?? null, files, lab_ns: s?.lab.lab_time() ?? null, off: s?.lever_off?.() ?? null, power_lever: p.status_doc.power_lever ?? null };
   };
   const live = (steps) => {
     let wall = 100, doc = null;
     const p = new Player({ ...args, idle: 'wall' }, env({ wallClock: () => wall })), stops = [];
     p.open_session();
-    for (const x of steps) {
+    for (const step of steps) {
+      const x = typeof step === 'function' ? step(p.status_doc) : step;
       if (x === 'state') { stops.push(state(p)); continue; }
       if (typeof x !== 'number') { p.submit(x); p.tick(); if (p.input_error) throw new Error(`${J(x)}: ${p.input_error}`); continue; }
       for (const end = wall + x / 1000 - 1e-6; wall < end;) {
@@ -87,7 +91,21 @@ export async function controlReplay() {
   return { checks, bad };
 }
 
-const CASES = { control: controlReplay };
+export async function leverReplay() {
+  const bad = [];
+  let checks = 0;
+  const { powerPress } = await import('../web/ui.mjs');
+  const { MODEL, live, replay } = await lab(), ok = (c, m) => { checks += 1; if (!c) bad.push(`${MODEL}: ${m}`); };
+  const press = [(status) => control('power', powerPress(status)), 800, 'state'];
+  const a = live([1000, { type: 'usb', action: 'plug' }, 800, 'state', ...press, ...press, ...press, ...key('info'), 1000]), doc = JSON.parse(a.doc);
+  ok(J(a.stops.map((x) => [x.phase, x.off, x.power_lever])) === J([['running', false, null], ['running', true, 'off'], ['running', false, null], ['running', true, 'off']])
+    && a.stops.every((x, i) => i === 0 || x.lab_ns > a.stops[i - 1].lab_ns), `the page's lever off, on, off in one session: ${J(a.stops.map((x) => [x.phase, x.off, x.power_lever, x.lab_ns]))}`);
+  const b = replay(a.doc), at = (l) => J(l.filter((e) => e.input.type !== 'internal').map((e) => [e.input.id ?? e.input.type, e.lab_ns]));
+  ok(same(a.end, b.end) && b.end.off === true && at(b.ran) === at(doc.inputs), `the replay ends as the session did, the lever off, every entry at its lab time: ${shown(b.end)} ${at(b.ran)}, the session ${shown(a.end)} ${at(doc.inputs)}`);
+  return { checks, bad };
+}
+
+const CASES = { control: controlReplay, lever: leverReplay };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(CASES);
   let n = 0;

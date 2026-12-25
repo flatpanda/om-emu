@@ -415,10 +415,13 @@ export class VscDebug {
     this.out_names = new Map(t.out);
   }
   u32(offset) { return this.sim.u32(DEBUG + offset); }
+  // line_ns: the line time the channel runs at, on kind 2 its bank's (CH.TIMING: 1, the EVF's at +0x2C), as
+  // src/dev/vsc.mjs lineNs has it
   channel(c) {
     const w = words(this.sim.read(DEBUG + DBG_CHAN + 0x40 * c, 48), 12);
+    const evf = GEN2 && this.sim.read(DEBUG + DBG_CHAN + 0x40 * c + 0x3A, 1)[0] === 1;
     const order = Array.from(this.sim.read(DEBUG + DBG_CHAN + 0x40 * c + 0x30, 6), (i) => (i < 6 ? PLANES[i] : i));
-    return { running: w[0], frames: w[1], field: w[2], moni3: w[3], irq: w[4], line_ns: w[5],
+    return { running: w[0], frames: w[1], field: w[2], moni3: w[3], irq: w[4], line_ns: w[evf ? 11 : 5],
       frame_start: w[6] + w[7] * 4294967296, length: w[8], latched: w[9], compose: w[10], order };
   }
   // kind 1's histogram unit on channel c (src/dev/vsc.mjs): state 0 idle, 1 started (its run begins at the next

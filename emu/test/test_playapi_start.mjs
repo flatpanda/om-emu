@@ -6,11 +6,11 @@
 //                what the other body does not take; the route's answers with and without the host's hooks
 //   startBrowser (firmware E143 and Chrome) the node player on a home directory of its own, its page in headless Chrome:
 //                a card size the kept card has not, refused with the session going on; the HDMI port turned on, the server
-//                back at the same address, Plug in working, the scene and the card's picture still there; a blank camera
-//                and a blank card, the kept files as they were after a picture and a second restart (control: they do
-//                change in a session that keeps them); a patch refused, one taken, and taken out again; one of each
-//                argument at the end. Then a session with --out, and a node without process.execve: the form off with the
-//                reason
+//                back at the same address with both kept files held all the while, Plug in working, the scene and the
+//                card's picture still there; a blank camera and a blank card, the kept files as they were after a picture
+//                and a second restart (control: they do change in a session that keeps them); a patch refused, one taken,
+//                and taken out again; one of each argument at the end. Then a session with --out, and a node without
+//                process.execve: the form off with the reason
 //   node emu/test/test_playapi_start.mjs [--units] [--browser]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -138,12 +138,16 @@ export async function startBrowser() {
     const go = () => ev(`document.getElementById('start-go').click(), 0`);
     const answered = () => until(form, (f) => f.note && f.note !== 'checking…', 60000);
     // the button pressed, and the page back on another start of the server
-    const restarted = async (what) => {
+    // a restart that keeps the files (stays) never lets go of them: the locks read every 2 ms, a gap in ms
+    const restarted = async (what, stays = false) => {
       const { started } = await api('/api/start');
+      let free = null, gap = 0, reads = 0;
+      const watch = stays ? setInterval(() => { reads++; if (held().every(Boolean)) free = null; else gap = Math.max(gap, Date.now() - (free ??= Date.now()) + 1); }, 2) : null;
       await go();
       const now = await until(async () => { try { return await api('/api/start'); } catch (_) { return { started }; } }, (d) => d.started !== started);
       ok(now.started !== started, `${what}: the server restarted: ${(await form()).note}`);
       await until(form, (f) => f.n > 0 && !f.go && f.note === '');
+      if (stays) { clearInterval(watch); ok(gap === 0 && reads > 100, `${what}: both kept files held through the restart: free for ${gap} ms, ${reads} reads`); }
       ok(await ev('location.href') === url, `${what}: at the same address`);
       return running();
     };
@@ -177,7 +181,7 @@ export async function startBrowser() {
 
     // the HDMI port
     await set({ hdmi: true });
-    await restarted('HDMI on');
+    await restarted('HDMI on', true);
     const sc = await until(() => api('/api/status'), (s) => s.scene?.ev === 3, 60000);
     ok(sc.scene?.liveview && sc.scene.ev === 3 && Math.round(sc.scene.lens.focal_mm) === 40, `the scene carried, its zoom too: ${J([sc.scene?.liveview, sc.scene?.ev, sc.scene?.lens.focal_mm])}`);
     ok(J(await pictures()) === J(mine), 'the picture is still on the card');

@@ -470,9 +470,9 @@ export async function main(argv) {
   say('Ctrl+C to quit');
   let worker = null, second = false;
   const probe = installMemProbe(process.env.OM_HOST_MEM, wallClock, { isolate: 'main' });   // OM_HOST_MEM: main isolate (worker sampled in host/labworker.mjs)
-  const finish = (rc, { log = true } = {}) => {
+  const finish = (rc, { log = true, keep = [] } = {}) => {
     clearInterval(probe);                     // null (no OM_HOST_MEM): a no-op
-    kept.release();                           // before a restart, which may go on with another model's files
+    kept.release(keep);                       // but what a restart on this model goes on with: another player may have the others now
     proxy.stopped();
     srv.close();
     srv.closeIdleConnections();
@@ -512,10 +512,10 @@ export async function main(argv) {
     finish(1);
     return 1;
   }
-  finish(bug ? 1 : 0);
-  if ((switchTo || lensTo !== null || startTo !== null) && !bug) {
+  const again = (switchTo || lensTo !== null || startTo !== null) && !bug;
+  finish(bug ? 1 : 0, { keep: again && !switchTo ? stays : [] });     // (execve is no exit, and the restart finds its own locks)
+  if (again) {
     const code = switchTo ?? MODEL, to = switchTo ? overFor(over, MODELS[code]) : startTo ?? { ...over, ...(lensTo !== null ? { '--lens': lensTo || 'none' } : {}) };
-    kept.release(switchTo ? [] : stays);                // (execve is no exit: another player may have the others now)
     await restart(srv, ownArgv, code, { ...to, '--port': String(holder.port), '--no-browser': true }, token,
       switchTo ? `switching to ${code} (${MODELS[code].name})` : `restarting ${code} (${MODELS[code].name}) ${lensTo !== null ? lensText(lensTo) : 'with other start options'}`,
       cardPutDone || ended.card_put ? cd.file : null);
@@ -538,7 +538,7 @@ export function keptStart(a, { build = null, own = null, size = process.env.OM_E
   const nv = nvramChoice({ arg: a.nvram, env: process.env.OM_EMU_NVRAM || null, model: MODEL, unsupported: nvramUnsupported(),
     scpuNative: process.env.OM_EMU_SCPU === 'native' && !!MODEL_INFO.scpu_lle, replay, build });
   if (nv.refuse) return { refuse: nv.refuse };
-  const holds = [], release = (keep = []) => { for (const h of holds.splice(0)) if (!keep.includes(h.file)) h.release?.(); };
+  const holds = [], release = (keep = []) => { for (const h of holds.splice(0)) if (keep.includes(h.file)) holds.push(h); else h.release?.(); };
   const hold = (file) => { const h = own === null ? holdCard(file) : cardHolder(file, own); if (h) holds.push({ ...h, file }); return h?.pid ? `${file} is in use by another player (process ${h.pid}, ${h.lock})` : null; };
   if (nv.file) {
     try {

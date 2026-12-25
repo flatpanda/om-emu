@@ -2435,8 +2435,8 @@ if (take("the shooting service after playback")) {
 }
 // S-RELSEQ's release by the camera's settings (docs/hle-gaps/4.3.md 4.3.83): the rec view's length by MODE_RECVIEW,
 // ended by MENU, S1 and PLAY, and the playback at its AUTO; the drive's self timer, 2 s, 12 s and custom, aborted by
-// MENU; BULB held to S2's release; a sequential drive and an AE bracket refused; the same settings with the touch
-// shutter's release: two to four bodies, each part in a process of its own
+// MENU; BULB held to S2's release; an ART or HDR bracket and a multiple exposure stopped by name; the same settings
+// with the touch shutter's release: two to four bodies, each part in a process of its own
 if (take("S-RELSEQ's release by the settings")) {
   const { relseqUnits, RELSEQ_BODIES, RELSEQ_PARTS } = await import('../test/test_relseq.mjs');
   const { spawn } = await import('node:child_process');
@@ -2507,6 +2507,25 @@ if (take("the Recording Volume page")) {
   console.log(`the Recording Volume page: ${got.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines[0].split(': ').pop() : 'FAILED'}`).join(', ')}`);
   got.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
   bad += got.filter(([, rc]) => rc !== 0).length;
+}
+// S-RELSEQ's sequential drive and AE bracket (docs/model-survey.md finding 185): S2 held writes a picture at the speed
+// setting's rate, a bracket its frames each at its own exposure, the other brackets stop by name: five bodies, each in
+// a process of its own
+if (take("the sequential drive and the AE bracket under camapp 1")) {
+  const { seqOldUnits, SEQ_OLD_BODIES } = await import('../test/test_seq_old.mjs');
+  const { spawn } = await import('node:child_process');
+  const one = (m) => new Promise((done) => {
+    const c = spawn(process.execPath, [new URL('../test/test_seq_old.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', (rc) => done([m, rc, out.trim().split('\n')]));
+  });
+  const units = await seqOldUnits(), got = [], queue = [...SEQ_OLD_BODIES];
+  await Promise.all(Array.from({ length: JOBS }, async () => { while (queue.length) got.push(await one(queue.shift())); }));
+  got.sort((x, y) => SEQ_OLD_BODIES.indexOf(x[0]) - SEQ_OLD_BODIES.indexOf(y[0]));
+  console.log(`the sequential drive and the AE bracket under camapp 1: units ${units.checks - units.bad.length}/${units.checks}; ${got.map(([m, rc, lines]) => `${m} ${rc === 0 ? lines.at(-1).split(': ').pop() : 'FAILED'}`).join(', ')}`);
+  [...units.bad, ...got.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += units.bad.length + got.filter(([, rc]) => rc !== 0).length;
 }
 // the playback menu's Erase All (S-MDACTRL's erase all with the picture file API's own call, the DCF edit's ALL_DELETE
 // in FILECLBK): three pictures, one locked by the DCF edit, Erase All through the menu, the card read back by the

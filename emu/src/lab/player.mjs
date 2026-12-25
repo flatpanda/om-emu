@@ -767,6 +767,7 @@ export class Player {
     if (this.session?.camapp?.takepic_replies) used.push('S-TAKEPIC');                       // a take-picture request answered (camapp 3: E143's default)
     if (this.session?.camapp?.takecmpl_events) used.push('S-TAKECMPL');                      // TAKE's take-complete event posted (with S-TAKEPIC)
     if (this.session?.camapp?.takefree_events) used.push('S-TAKEFREE');                      // REC_IMAGE's take-free event published (with S-TAKEPIC)
+    if (this.session?.camapp?.aebkt_frames) used.push('S-AEBKT');                            // a picture taken in an AE bracket under control camapp 1
     if (this.session?.camapp?.movframes_writes) used.push('S-MOVFRAMES');                    // a recording's frame count written in the movie module's copy (E143, E146, E147)
     if (this.session?.camapp?.movfiles) used.push('S-MOVFILE', 'A-MOVPIC');                 // a recording's .MOV file written (E143, E146, E147)
     if (this.session?.camapp?.movleft_seconds || this.session?.camapp?.movleft_byte) used.push('S-MOVLEFT');   // a recording's byte set, its seconds taken off the movie's time left, on the bodies of movie_second added to the recorded time

@@ -43,7 +43,8 @@
 // S-DISPQ's queue discipline (test_dispq.mjs dispqUnits), K-DISPTASK's option (test_disptask.mjs disptaskUnits),
 // S-HEAP's fill option's forms (test_heapfill.mjs heapFillUnits),
 // S-RELSEQ's S1 rule by the focus mode and S-SEQSTANDBY's rest test (test_fnlever.mjs fnLeverUnits),
-// S-RELSEQ's release by the camera's settings (test_relseq.mjs relseqUnits),
+// S-RELSEQ's release by the camera's settings (test_relseq.mjs relseqUnits), its sequential drive and AE bracket
+// (test_seq_old.mjs seqOldUnits),
 // H-DEFERHOLD's rule (test_firstshot.mjs firstshotUnits),
 // the camera front end's control plane as cam.c's second init programs it, with the clock enables of the sensor's
 // power-on (test_camfe.mjs camFeUnits, S-CAMFE),
@@ -167,6 +168,7 @@ import { heapFillUnits } from '../test/test_heapfill.mjs';
 import { fnLeverUnits } from '../test/test_fnlever.mjs';
 import { relseqUnits } from '../test/test_relseq.mjs';
 import { firstshotUnits } from '../test/test_firstshot.mjs';
+import { seqOldUnits } from '../test/test_seq_old.mjs';
 import { camFeUnits } from '../test/test_camfe.mjs';
 import { lensUnits } from '../test/test_lens.mjs';
 import { focusLensUnit } from '../test/test_focusbkt.mjs';
@@ -378,6 +380,7 @@ report('the touch shutter under camapp 1: the fact on every body, S-RELSEQ\'s re
 report('S-RELSEQ\'s S1 by the focus mode (HALF_AF) and S-SEQSTANDBY\'s rest test (src/lab/camapp.mjs)', await fnLeverUnits());
 report('S-RELSEQ\'s release by the settings: the rec view, the self timer (src/lab/camapp.mjs, src/lab/drive.mjs)', await relseqUnits());
 report('H-DEFERHOLD: an event the application defers into itself, held and given back (src/lab/camapp.mjs DeferHold)', await firstshotUnits());
+report('S-RELSEQ\'s sequential drive and AE bracket (src/lab/camapp.mjs, src/lab/drive.mjs)', await seqOldUnits());
 report('the camera front end\'s control plane: the second init\'s program, A-CAMFE-1 / 2, SSG1\'s command unit (A-CAMFE-3 / 4), refusals (S-CAMFE)', camFeUnits());
 report('the lens serial controller, deferred-call triggers and the lens (S-LENSMCU)', lensUnits());
 report('the lens\'s focus group (S-LENSMCU, A-LENSMCU-4)', focusLensUnit());

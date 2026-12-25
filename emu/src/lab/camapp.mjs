@@ -150,7 +150,7 @@
 //              is on and nothing focusable is under its AF point); S2 down -> START_SHOOTING_PICTURE, with the drive's
 //              self timer START_SELF_TIMER and at its end START_EXPOSE and END_SELF_TIMER (release_timer), else
 //              START_EXPOSE at once, then (at BULB when S2 goes up, bulb_end; LIVE TIME and LIVE COMP are errors, and
-//              so are a sequential drive and an AE bracket, release_single)
+//              so are the other brackets, release_refused; a sequential drive's pictures and callbacks: series_start)
 //              after the exposure time (S-SCENE's shutter in use, else 1/125 s) END_EXPOSE, END_SHOOTING_PICTURE,
 //              START_RECVIEW, and END_RECVIEW after the camera's own rec view time (MODE_RECVIEW x 0.1 s, none at 0;
 //              release_recview, docs/hle-gaps/4.3.md 4.3.83), then START_THROUGH_IMAGE_PROCESS, the through
@@ -192,6 +192,9 @@
 //              PLAY left the shooting service running and its start was not entered again
 //   H-DEFERHOLD (S-RELSEQ's bodies) an event the application defers by posting it to itself again is held between two
 //              of its passes, so lab time and S-RELSEQ's next callbacks go on (EVENT_AGAIN's comment)
+//   S-AEBKT    (control camapp 1) the AE bracket's frames, step and next place in the properties the exposure plan
+//              reads, which the application and TAKE write on the camera: the plan natively gives each frame its Tv and
+//              Av (aebkt_sync, aebkt_next; docs/model-survey.md finding 185)
 //   S-SHUTTERSND (a host that plays sound: PlaySession.audio, src/lab/audio.mjs) the mechanical shutter's sound,
 //              which on the camera is the mechanism's, synthesized (src/lab/shuttersnd.mjs): an open click at each
 //              release's START_EXPOSE and a close click at its END_EXPOSE's due time, the shutter time in use later
@@ -235,7 +238,7 @@ import { RECVIEW_E143, ZOOM_STEPS_E143, ENLARGE_STATUS_E143, CBS_E143, RELEASE_E
 import { FACTS } from '../fw/ports.mjs';
 import { C3dStandIn } from './c3d.mjs';
 import { DISP_FRAME_START } from './cpu3.mjs';
-import { driveIds, DRIVE_NORMAL, DRIVE_SELF, DRIVE_CUSTOM, MODE_RECVIEW, MODE_SHUTTER, SHUTTER_BULB, SHUTTER_TIME, SHUTTER_COMP, RECVIEW_AUTO, RECVIEW_UNIT_MS } from './drive.mjs';
+import { driveIds, REC_BRACKETS, REFUSED_AS, ART_BRACKET, CONTINUE_LOW, CONTINUE_HIGH, DRIVE_NORMAL, DRIVE_SELF, DRIVE_CUSTOM, MODE_RECVIEW, MODE_SHUTTER, SHUTTER_BULB, SHUTTER_TIME, SHUTTER_COMP, RECVIEW_AUTO, RECVIEW_UNIT_MS } from './drive.mjs';
 //   H-DFTASK   (the clamp-form bodies with an AF upload) DISP_FRAME as CPU 0's own task, started as the boot starts it;
 //              each upload wakes it natively, and it draws nothing without a live view (dispframe_task)
 //   S-CARD     a card in the SD slot. On a body whose file system runs natively (storage.mjs; MODELS card_fs)
@@ -1274,6 +1277,20 @@ const METER_FIELD = [272 * 18 / 5208, 204 * 18 / 3906], METER_SPOT = [720 / 5208
 // the frames metered at one plan: the job holds a BV to -3.6 .. +2.7 EV of the exposure's, so a larger step takes more
 // than one, each at the BV the plan took from the one before (the plan's +2, which 0x505613ea writes, D)
 const METER_FRAMES = 8, PLAN_BV = 2;
+// S-AEBKT: the properties take_expose_calculate reads an AE bracket from. On the bodies with MODE_AUTOBKT
+// (src/lab/drive.mjs) they are its group's: count MODE_AUTOBKT, step MODE_AUTOBKT_REV and kind MODE_AUTO_BRACKET (1
+// AUTO_BRACKET_EXPOSE), which E144's and E118's application sets as the bracket menu's switch goes on, and E130's not
+// in the lab (X); on E143, E146, E147 and E148 they are MODE_BRACKET_AE's own. at is the next frame's place, no setting:
+// E144's next-frame function 0x504415d5 counts it up modulo the count after a frame (D), and E143's sequence writes its
+// own there (X). The plan's own arithmetic makes the exposure: frame 0 the plan's, then the under frames from the
+// farthest, then the over ones (X, E118, E130, E144 and E148; D, E143 0x5059801f)
+const AEBKT_AUTO = { kind: 34289, count: 33409, step: 33002, at: 33425 }, AEBKT_AE = { at: 25841 };
+const AEBKT_EXPOSE = 1;
+// S-RELSEQ's sequential drive with S1 kept after S2 (series_run): the bodies whose application, from END_EXPOSE to
+// END_SHOOTING_PICTURE, answers a GUI event by posting it to itself again (docs/model-survey.md, "The application's
+// deferral"), which on the camera waits for S1 and in the lab never ends a settle (X, E145 and E132; not on the other
+// 14 of control camapp 1): there END_EXPOSE waits for S1 to go up as well
+const DEFERS_TO_END = ['E145', 'E132'];
 // (the plan's Tv, Sv and Av at the fields its publish reads: fact ae_plan, src/fw/facts.mjs aePlan)
 const AE_PLAN = A(0x62A919DC), PLAN = fact('ae_plan', AE_PLAN_FIELDS_E143), STATE_SHOOTING = 0x0108;
 // the GUI's screens that pick the ART filter or the scene over the live view, where a body's mode dial at ART or SCN
@@ -1550,7 +1567,8 @@ export const CAMAPP_STAND_INS = {
   "S-PLAYFACE": "(E146, E147: OK in single playback under camapp 3) the play module's face detection on the picture (play_mdet_dl_detect_face, E146 0x518c8b00) is MDET's request of kind 9, posted to CPU 3 (fn E146 0x50818609, E147 0x508208de, with MDET's slot) after the memory program's 640 x 426 picture of the image format 3079; the caller waits without a timeout for bit 0x80 of a CPU 0 flag (E146 the halfword 0x600431da, E147 0x6004314c), which CPU 3's MDET_DL_REQ sets after its run (E146 0x50819517: the network's mode 6, the YC offer's run, the flag at 0x508195de). The lab runs no MDET on these bodies: S-PLAYFACE takes the post off the ring, clears the slot's mark as fn does and sets that bit (src/lab/camapp.mjs play_face; docs/hle-gaps/4.3.md 4.3.42). With CPU 3 native the post reaches core 3, where fn runs natively; at fn's queueing body (E146 0x50818690, E147 0x50820961) a kind 9 is not queued for MDET_DL_REQ (not started on these bodies) and fn's own call of MDET's flag setter is made with MDET_DL_REQ's kind-9 end (the caller's CPU 0 flag, bit 0x80), so core 3 sets it natively and fn clears the slot's mark and returns (play_face_native; docs/hle-gaps/4.1.md 4.1.35)",
   "A-PLAYFACE-1": "(with S-PLAYFACE) the face detection finds no face: no detection runs, so MDET's results stay as the boot left them; the play module's face getters are not called in the lab's wizard session (X); that the camera finds none in the lab's pictures is I",
   "S-CPU3": "(--cpu3 stand-in, or a body without CPU 3 in the lab) the posts to CPU 3 through ring [3][0] are taken off the ring in order and acknowledged, each by its function: DISP_FRAME's remote calls of 0x5002587a (each setting bits of DISP_FRAME's flag), after each step, S-DISPFRAME then running one turn of DISP_FRAME for their bits; on E143 MDET's post, at once at its poster's return, and LAF's event setters, the EMS2 clear and PDT's and TRC's dispatches (src/fw/models.mjs mdet.events, mdet.posts; the dispatches with the core register at 3), each run in interrupt context, S-MDETDL then running CPU 3's tasks (mdet.mjs); a CPU 0 wait for LAF's answer (mdet_laf_end's on the flag 0x600430c4's id) is preceded by this service, the waiting call's stack kept (nested); a post of any other function stops the session; the lab has no CPU 3",
-  "S-RELSEQ": "the modules' notifications of a release as the callbacks the HLS shooting reactive posts for them (0x50af4451, CBC_SHOOTING_COMMON), while the application's shooting service runs (from startShootingService 0x50ae1124 to endShootingService 0x50ad7e8a; in playback S1 only takes the application back to shooting): S1 down -> START_FOCUS, END_FOCUS (OK, or NG when S-SCENE's live view has nothing focusable under its AF point), on E143, E146 and E147 (the test's ids read on each, docs/hle-gaps/4.1.md 4.1.24) only where the focus mode runs an AF at S1, as the sequence parts' own test before evTraResShtStartFocus decides (0x50ccef3c: the property MODE_FOCUS 0, S-AF, with MODE_HALF_RELEASE_AF_SAF 1, or 2, C-AF, with MODE_HALF_RELEASE_AF_CAF 1; in MF neither callback is posted and S-SCENE's lens stays where it is; D, and X: control camapp 3's sequence builds no START_FOCUS in MF); S2 down, or the touch shutter's request (OlyHfwOpeShoot::notifyGesture's transaction, with S1's callbacks before it; docs/hle-gaps/4.3.md 4.3.84) -> START_SHOOTING_PICTURE, START_EXPOSE (with the drive's 2 s, 12 s or custom self timer START_SELF_TIMER first, and START_EXPOSE and END_SELF_TIMER when it has run out, each frame of a custom one after the next timer; the count the GUI polls is written, the phase query answers 105, and MENU or OK, the application's own abortSelfTimer, ends it with no picture, as E143's sequence does, X, docs/hle-gaps/4.3.md 4.3.83), END_EXPOSE after the shutter time in use, or, with MODE_SHUTTER at BULB, when S2 goes up (the picture's ExposureTime is the time held; no dark frame; LIVE TIME's and LIVE COMP's shots are errors, as are a sequential drive's, an AE bracket's and the HDR ones MODE_AUTOBKT holds), END_SHOOTING_PICTURE, START_RECVIEW (for the touch shutter once the finger has lifted), END_RECVIEW after MODE_RECVIEW (setting 19) x 0.1 s, neither at 0, at MODE_RECVIEW_AUTO REQUEST_PLAY in the rec view, which opens the playback, then START_THROUGH_IMAGE_PROCESS (S1, the application's cancelRecview at MENU and the shooting service's end at PLAY end the rec view before, X on E118, E130 and E144 in E143's order, docs/hle-gaps/4.3.md 4.3.83; START_THROUGH_IMAGE_PROCESS is the through image's restart, on which the GUIs of the E118 family, E142, E140, E130, E133, E145, E129 and E132 leave the rec view's display); the application's RECORDING_MOVIE function starts a recording (READY_MOVIE, START_SHOOTING_MOVIE, START_RECORDING_MOVIE, with the mode dial at Movie the last one first as E143's native sequence posts it, then UPDATE_SHOOTING_TIME every second) or ends it (STOP_SHOOTING_MOVIE, END_RECORDING_MOVIE); meanwhile the shooting phase query 0x50ab57e9 answers the movie phases of the shooting component's sequence (113 ready, 114 ready finish, 115 recording, 117 end), so getMovieState is 1 and the GUI lays out its REC mark. The callbacks due at one lab time (END_EXPOSE and END_SHOOTING_PICTURE) are posted together before the application runs, as the modules' notifications would reach its queue while it works (E145's application defers an event until END_SHOOTING_PICTURE, X). The order follows the callbacks' names (I). No image is developed: S-RECVIEW shows the capture's frame. Under control camapp 3 with S-TAKEPIC (opt-in) an S2 whose take-picture request S-TAKEPIC holds posts none of S2's callbacks: the native sequence posts its own (docs/hle-gaps/4.1.md 4.1.17); since 2026-12-02 (4.1.18) an S1 whose take-ready S-TAKERDY finishes there posts neither START_FOCUS nor END_FOCUS: S-AFRESULT publishes TAKE_FOCUS's AF result and the native sequence posts both itself; since 2026-12-03 (4.1.21) S-RELSEQ is retired on that route altogether: an S1 with no take-ready in its step and an S2 with no take-picture request post nothing (the sequence made no take request, so no module notifies anything), and a movie there is an error (the components' movie route is not modelled), and the player does not list it. It remains the whole release under control camapp 1 (the default on every body but E143; E143's with --camapp 1; every one of its 16 callbacks is in the application's translation table 0x613062e0 with a GUI event, X) and under control camapp 3 without S-TAKEPIC (a test's control). Since 2026-12-03 control camapp 3 with S-TAKEPIC is E143's default session, so on E143 S-RELSEQ is retired on the default path (docs/hle-gaps/4.3.md 4.3.30)",
+  "S-RELSEQ": "the modules' notifications of a release as the callbacks the HLS shooting reactive posts for them (0x50af4451, CBC_SHOOTING_COMMON), while the application's shooting service runs (from startShootingService 0x50ae1124 to endShootingService 0x50ad7e8a; in playback S1 only takes the application back to shooting): S1 down -> START_FOCUS, END_FOCUS (OK, or NG when S-SCENE's live view has nothing focusable under its AF point), on E143, E146 and E147 (the test's ids read on each, docs/hle-gaps/4.1.md 4.1.24) only where the focus mode runs an AF at S1, as the sequence parts' own test before evTraResShtStartFocus decides (0x50ccef3c: the property MODE_FOCUS 0, S-AF, with MODE_HALF_RELEASE_AF_SAF 1, or 2, C-AF, with MODE_HALF_RELEASE_AF_CAF 1; in MF neither callback is posted and S-SCENE's lens stays where it is; D, and X: control camapp 3's sequence builds no START_FOCUS in MF); S2 down, or the touch shutter's request (OlyHfwOpeShoot::notifyGesture's transaction, with S1's callbacks before it; docs/hle-gaps/4.3.md 4.3.84) -> START_SHOOTING_PICTURE, START_EXPOSE (with the drive's 2 s, 12 s or custom self timer START_SELF_TIMER first, and START_EXPOSE and END_SELF_TIMER when it has run out, each frame of a custom one after the next timer; the count the GUI polls is written, the phase query answers 105, and MENU or OK, the application's own abortSelfTimer, ends it with no picture, as E143's sequence does, X, docs/hle-gaps/4.3.md 4.3.83), END_EXPOSE after the shutter time in use, or, with MODE_SHUTTER at BULB, when S2 goes up (the picture's ExposureTime is the time held; no dark frame; LIVE TIME's and LIVE COMP's shots are errors, as are the other brackets', a multiple exposure's, focus stacking's, High Res Shot's and Pro Capture's; the white-balance and ISO brackets' only where REC_IMAGE's own task, which makes their files, does not run), END_SHOOTING_PICTURE, START_RECVIEW (for the touch shutter once the finger has lifted), END_RECVIEW after MODE_RECVIEW (setting 19) x 0.1 s, neither at 0, at MODE_RECVIEW_AUTO REQUEST_PLAY in the rec view, which opens the playback, then START_THROUGH_IMAGE_PROCESS (S1, the application's cancelRecview at MENU and the shooting service's end at PLAY end the rec view before, X on E118, E130 and E144 in E143's order, docs/hle-gaps/4.3.md 4.3.83; START_THROUGH_IMAGE_PROCESS is the through image's restart, on which the GUIs of the E118 family, E142, E140, E130, E133, E145, E129 and E132 leave the rec view's display); in a sequential drive (MODE_TAKE 1) one START_EXPOSE, a picture each 10000 / the speed setting ms while S2 is down (MODE_CONTINUE_TAKE_SPEED_LOW or _HIGH, the electronic shutter's MODE_ELECTRIC_SHUTTER_SPEED_LOW or _HIGH; at most the frame limiter's count; a further one starts at the last one's end at the earliest), START_THROUGH_IMAGE_PROCESS and END_EXPOSE once S2 is up, END_SHOOTING_PICTURE and the rec view once S1 is (X: E143's own order; its END_RECORD of each picture and RECORD_DONE_FIRSTIMAGE are not posted, docs/model-survey.md finding 185); the application's RECORDING_MOVIE function starts a recording (READY_MOVIE, START_SHOOTING_MOVIE, START_RECORDING_MOVIE, with the mode dial at Movie the last one first as E143's native sequence posts it, then UPDATE_SHOOTING_TIME every second) or ends it (STOP_SHOOTING_MOVIE, END_RECORDING_MOVIE); meanwhile the shooting phase query 0x50ab57e9 answers the movie phases of the shooting component's sequence (113 ready, 114 ready finish, 115 recording, 117 end), so getMovieState is 1 and the GUI lays out its REC mark. The callbacks due at one lab time (END_EXPOSE and END_SHOOTING_PICTURE) are posted together before the application runs, as the modules' notifications would reach its queue while it works (E145's application defers an event until END_SHOOTING_PICTURE, X). The order follows the callbacks' names (I). No image is developed: S-RECVIEW shows the capture's frame. Under control camapp 3 with S-TAKEPIC (opt-in) an S2 whose take-picture request S-TAKEPIC holds posts none of S2's callbacks: the native sequence posts its own (docs/hle-gaps/4.1.md 4.1.17); since 2026-12-02 (4.1.18) an S1 whose take-ready S-TAKERDY finishes there posts neither START_FOCUS nor END_FOCUS: S-AFRESULT publishes TAKE_FOCUS's AF result and the native sequence posts both itself; since 2026-12-03 (4.1.21) S-RELSEQ is retired on that route altogether: an S1 with no take-ready in its step and an S2 with no take-picture request post nothing (the sequence made no take request, so no module notifies anything), and a movie there is an error (the components' movie route is not modelled), and the player does not list it. It remains the whole release under control camapp 1 (the default on every body but E143; E143's with --camapp 1; every one of its 16 callbacks is in the application's translation table 0x613062e0 with a GUI event, X) and under control camapp 3 without S-TAKEPIC (a test's control). Since 2026-12-03 control camapp 3 with S-TAKEPIC is E143's default session, so on E143 S-RELSEQ is retired on the default path (docs/hle-gaps/4.3.md 4.3.30)",
+  "S-AEBKT": "(control camapp 1) the AE bracket as the exposure plan reads it: at a release with MODE_BRACKET_AE on (and, on the bodies with MODE_AUTOBKT, the bracket menu's switch) the next frame's place, which TAKE counts on the camera, is written to the property take_expose_calculate reads it from (25841 on E143, E146, E147 and E148, 33425 elsewhere; through the setter 0x5004188b), and on the bodies with MODE_AUTOBKT its group (the properties 33409, 33002 and 34289: the frames, the step, the kind), as the application of E144 and E118 sets it from the switch (X; E130's does not in the lab); the plan natively makes each frame's Tv and Av from them (S-EXPOSE), and after each picture the place counts up modulo the frames, as TAKE's next-frame function does (E144 0x504415d5, D). In a sequential drive S2 held takes the frames left and stops; else each S2 takes one (E143: X, three short presses take the three frames; its setter puts the drive at sequential with the bracket, as E148's does, X). Changing the bracket starts it again at its first frame (I). docs/model-survey.md finding 185",
   "S-SHUTTERSND": "(a host that plays sound: the players' pages) the mechanical shutter's sound at each release S-RELSEQ makes, synthesized (src/lab/shuttersnd.mjs: seeded noise through decaying resonators, no audio asset): an open click at START_EXPOSE and a close click with the charge motor at END_EXPOSE, the shutter time in use later (S-SCENE's, else 1/125 s), sent to the page over the lab's audio output (src/lab/audio.mjs, GET /api/audio) and played with WebAudio once a key or a click has started it. On the camera that sound is the mechanism's own, not the firmware's: the stock firmware plays nothing at a release and the electronic shutter is silent (I: the patch tool om-c, on the same base images, has to add both a call of the sound engine's play method before the capture's begin and the sound; in the lab's S2, where S-RELSEQ stands in for the release and that capture begin does not run, the play method is not called, X of the lab only); the shutter is TAKE's own choice: at a release whose TAKE_MAIN Standby ran (the take_still path) the shutter mode Standby copies from its record (E143 0x62a4b0c2, the word TAKE's debug dump names shutter_mode; read by its instructions on each body, shuttersnd.mjs shutterModeSite) is read at the open, 0 the mechanical shutter (both clicks), 2 the electronic one (no click: the drive's silent records, MODE_ELECTRIC_SHUTTER_ONOFF 1; docs/om1-shutter-spec.md section 7 item 61), another value stops the session; a release without Standby (S-RELSEQ's own) sounds as the mechanical shutter, the mode unread. Nothing about the clicks is measured from a camera (I)",
 };
 // Focus Stacking's merge (docs/hle-gaps/4.4.md 4.4.15): after its frames, each with a file of its own (Mode 4097),
@@ -1638,6 +1656,12 @@ export class CamApp {
     // S-RELSEQ's self timer: { left, ms, interval, t0, due } from the release to its last exposure (the frames left,
     // this timer's length and the interval's, its start and end, lab ns; docs/hle-gaps/4.3.md 4.3.83), or null
     this.timer = null;
+    // S-RELSEQ's sequential drive, from S2 to END_SHOOTING_PICTURE: { ms the interval, left the frames still to take,
+    // due the next one's lab ns, end the end of the one exposed or null, up when S2 went up or null, shut whether its
+    // END_EXPOSE is posted }, or null
+    this.series = null;
+    this.aebkt = null;             // S-AEBKT: { count, step, at the next frame's place }, or null; aebkt_frames: the
+    this.aebkt_frames = 0;         // pictures taken with one (the player lists the stand-in once one was)
     this.bulb = null;              // S-RELSEQ: when a BULB exposure, open until S2 goes up, started (lab ns), or null
     this.held_ms = null;           // S-RELSEQ: how long it was open, while its picture is recorded (rec.mjs exif_values)
     this.timer_abort = false;      // S-RELSEQ: the application aborted it in the run (tick ends the release)
@@ -1992,12 +2016,14 @@ export class CamApp {
   // the screens it plans on (exposes; the last plan stays). On a setting screen over the live view the plan is the one
   // the firmware's own run left (plan_follow), and the lab's run is due only where what it plans from has changed: the
   // scene's brightness or the lens's zoom or focus
-  expose() {
+  // release: S-RELSEQ's own ask within a release, whatever the screen (S-AEBKT)
+  expose(release = false) {
     const s = this.s, lab = s.lab;
     if (!this.started) return this.plan ?? null;
     const sc = s.scene ?? SC.startScene(s.scene_lens), frame = this.meters(sc);
     const planned_for = [sc.ev, sc.lens.focal_mm, sc.lens.focus_m, ...(frame ? [SC.sceneKey(sc, 'subject')] : [])].join();
-    if (!this.exposes() && !(this.plan && this.setting_screen() && planned_for !== this.planned_for)) { this.plan_follow(); return this.plan ?? null; }
+    if (!release && !this.exposes() && !(this.plan && this.setting_screen() && planned_for !== this.planned_for)) { this.plan_follow(); return this.plan ?? null; }
+    if (this.aebkt) this.aebkt_sync();
     this.planned_for = planned_for;
     this.lens_zoom(sc.lens.focal_mm);
     if (s.opts.mutant !== 'no-lens-focus') this.lens_focus(sc.lens.focus_m);
@@ -4042,7 +4068,7 @@ export class CamApp {
         this.in_recview = name === 'START_RECVIEW';
         s.scene_recview?.(this.in_recview);                                          // S-RECVIEW
       }
-      if (name === 'END_SHOOTING_PICTURE' && picture) this.record_picture();
+      if (name === 'END_SHOOTING_PICTURE' && picture) this.release_picture();
     }
   }
   // S-CARD / S-RECFILE: the lab's picture of the current release, at S-RELSEQ's END_SHOOTING_PICTURE or, on
@@ -4237,14 +4263,25 @@ export class CamApp {
   // S-RELSEQ's release: START_SHOOTING_PICTURE, the drive's self timer and the exposure. Every release under control
   // camapp 1 starts here (S2; a touch release, which has no key, as well)
   release_start() {
-    this.release_single();
-    const timer = this.release_timer(), bulb = this.release_bulb(timer);
+    const bracketed = this.aebkt !== null;
+    this.aebkt_sync();
+    this.release_refused();
+    const series = this.release_series(), timer = this.release_timer(), bulb = this.release_bulb(timer);
+    // S1 kept since the last series: E143's sequence goes on in the same START_SHOOTING_PICTURE (X)
+    const again = !!this.series?.shut;
+    if (bulb && series) throw new FirmwareError('S-RELSEQ: a BULB shot (MODE_SHUTTER -32768) in a sequential drive is not modelled');
+    if (bulb && this.aebkt) throw new FirmwareError('S-RELSEQ: a BULB shot (MODE_SHUTTER -32768) in an AE bracket is not modelled');
+    if (bracketed || this.aebkt) this.expose(true);
     if (timer === null && this.touch_held && this.s.opts.mutant !== 'touch-no-view') this.expose_release();   // no S2 press gives a tap its scene
     else if (timer === null) {
       this.release += 1;
       this.view_release = this.release;
     }
-    if (relseq_skip_native(this.native_cbs_step, this.native_shot_started, 'START_SHOOTING_PICTURE')) {
+    // (a single picture ends it; where END_EXPOSE waits for S1, DEFERS_TO_END, the series before ends here)
+    if (this.series && !again) this.post_all(['START_THROUGH_IMAGE_PROCESS', 'END_EXPOSE', 'END_SHOOTING_PICTURE'].map((name) => [name, 0]), false);
+    if (!series || !again) this.series = null;
+    if (again) this.log.push(['cbs', 'S2 again with S1 kept: the series goes on in its START_SHOOTING_PICTURE']);
+    else if (relseq_skip_native(this.native_cbs_step, this.native_shot_started, 'START_SHOOTING_PICTURE')) {
       this.log.push(['cbs', 'START_SHOOTING_PICTURE skipped: posted natively by the shooting sequence']);
     } else this.post('START_SHOOTING_PICTURE');
     if (timer !== null) {
@@ -4260,7 +4297,8 @@ export class CamApp {
       this.s.mec?.step();                                                          // H-MECCOUNT
       this.shutter_sound?.open(this.s.lab.lab_time());                             // S-SHUTTERSND
       this.bulb = this.s.lab.lab_time();
-    } else this.release_expose();
+    } else if (series) this.series_start(series);
+    else this.release_expose();
     this.tick();
   }
   // whether the release's exposure is BULB's, open as long as S2 is down (MODE_SHUTTER, at the dial's B or in M); LIVE
@@ -4287,19 +4325,128 @@ export class CamApp {
     this.release_recview(0);
     try { this.tick(); } finally { this.held_ms = null; }
   }
-  // A release of S-RELSEQ's is one picture (or a custom self timer's): a sequential drive's, a bracket's and a multiple
-  // exposure's, whose frames nothing makes here, stop the session by name in place of a single picture (drive.mjs)
-  release_single() {
+  // The settings whose further pictures nothing makes here stop the session by name in place of a single picture: the
+  // other brackets, on in their own setting or, on the bodies with the bracket menu's switch, in the menu's row (I:
+  // what moves a row's value into the setting is not read), focus stacking, a multiple exposure, and a MODE_AUTOBKT
+  // that is no AE bracket. The white-balance and ISO ones are REC_IMAGE's to make where its own task runs (rec.mjs
+  // image). REFUSED_AS (drive.mjs): what the message calls a setting
+  release_refused() {
     if (this.s.opts.mutant === 'series-single') return;
-    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), { ae, menu, auto, art, hdr, multi } = ids.bracket, drive = lab.get(ids.drive);
-    const frames = lab.get(ae), on = menu === null || lab.get(menu) === 1;
-    if (frames !== 0 && on) throw new FirmwareError(`S-RELSEQ: an AE bracket (MODE_BRACKET_AE, setting ${ae}, at ${frames}) is not modelled`);
-    if (lab.get(art) !== 0 && on) throw new FirmwareError(`S-RELSEQ: an ART bracket (MODE_BRACKET_PICT_ONOFF, setting ${art}) is not modelled`);
-    if (lab.get(hdr) !== 0) throw new FirmwareError(`S-RELSEQ: an HDR bracket (MODE_BRACKET_HDR, setting ${hdr}, at ${lab.get(hdr)}) is not modelled`);
-    if (lab.get(multi) !== 0) throw new FirmwareError(`S-RELSEQ: a multiple exposure (MODE_MULTI_EXPOSURE_FRAME, setting ${multi}, at ${lab.get(multi)}) is not modelled`);
-    if (auto !== null && lab.get(auto) !== 0) throw new FirmwareError(`S-RELSEQ: a bracket (MODE_AUTOBKT, setting ${auto}, at ${lab.get(auto)}) is not modelled`);
-    // (after the bracket's, which on E148 sets a sequential drive itself, X)
-    if (ids.records.get(drive)?.take) throw new FirmwareError(`S-RELSEQ: a sequential drive (setting ${ids.drive} at ${drive}) is not modelled`);
+    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), { menu, auto } = ids.bracket;
+    const rec = !!this.s.storage?.rec?.image, on = menu !== null && lab.get(menu) === 1;
+    for (const [name, id, row] of ids.others) {
+      const v = lab.get(id), what = REFUSED_AS[name];
+      // (the ART bracket's own setting counts with the bracket's switch on, as the BKT sign does, X)
+      if (v !== 0 && !(rec && REC_BRACKETS.includes(name)) && !(name === ART_BRACKET && menu !== null && !on)) {
+        throw new FirmwareError(what ? `S-RELSEQ: ${what} (${name}, setting ${id}, at ${v}) is not modelled` : `S-RELSEQ: ${name} (setting ${id}) at ${v}: its pictures are not modelled`);
+      }
+      if (v === 0 && on && row !== null && lab.get(row) !== 0) throw new FirmwareError(`S-RELSEQ: ${name} in the bracket menu (setting ${row}) at ${lab.get(row)}: its pictures are not modelled`);
+    }
+    // (last: the ART and HDR brackets, which it holds as well, have stopped by their own names)
+    if (auto !== null && lab.get(auto) !== 0 && this.aebkt_set() === null) throw new FirmwareError(`S-RELSEQ: a bracket (MODE_AUTOBKT, setting ${auto}, at ${lab.get(auto)}) is not modelled`);
+  }
+  // S-AEBKT: the AE bracket the settings ask for, {count, step (EV x 256)}, or null
+  aebkt_set() {
+    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), { ae, menu, frames } = ids.bracket, v = lab.get(ae);
+    if (v === 0 || (menu !== null && lab.get(menu) !== 1)) return null;
+    if (!frames.has(v)) throw new FirmwareError(`S-AEBKT: MODE_BRACKET_AE (setting ${ae}) ${v} has no record in its descriptor`);
+    return frames.get(v);
+  }
+  // S-AEBKT: the bracket as the settings have it now, in the properties the plan reads, where it changed: from its
+  // first frame (I: what puts the place back when the bracket is changed is not read). One left in the middle goes on
+  // there at the next S2 (X, E143: three short presses take the three frames)
+  aebkt_sync() {
+    if (['series-single', 'no-aebkt'].includes(this.s.opts.mutant)) return;
+    const now = this.aebkt_set(), was = this.aebkt, { auto, frames } = this.drive_ids.bracket;
+    if (!now && !was) return;
+    if (now && was && now.count === was.count && now.step === was.step) return;
+    this.aebkt = now && { ...now, at: 0 };
+    // (a MODE_AUTOBKT the application has put at another bracket since, HDR's, is left)
+    if (auto !== null && (now || frames.has(this.s.lab.get(auto)))) {
+      this.aebkt_write(AEBKT_AUTO.kind, now ? AEBKT_EXPOSE : 0);
+      this.aebkt_write(AEBKT_AUTO.count, now ? now.count : 0);
+      this.aebkt_write(AEBKT_AUTO.step, now ? now.step : 0);
+    }
+    this.aebkt_write((auto === null ? AEBKT_AE : AEBKT_AUTO).at, 0);
+    this.log.push(['aebkt', now ? `AE bracket: ${now.count} frames, ${now.step}/256 EV` : 'no AE bracket']);
+  }
+  aebkt_write(id, v) { this.s.lab.call(PROP_SET, { d0: id, d1: 0, a0: 0, a1: v & 0xFFFF }, null, null, 2000000); }
+  // S-AEBKT: a picture is taken: the bracket's next frame, as TAKE counts it, and the plan for it; true at the end of
+  // the bracket, where the place is back at 0
+  aebkt_next() {
+    const b = this.aebkt;
+    if (!b) return false;
+    b.at = (b.at + 1) % b.count;
+    this.aebkt_frames += 1;
+    this.aebkt_write((this.drive_ids.bracket.auto === null ? AEBKT_AE : AEBKT_AUTO).at, b.at);
+    this.expose(true);
+    return b.at === 0;
+  }
+  // a picture of S-RELSEQ's recorded, and the AE bracket's next frame
+  release_picture() { this.record_picture(); return this.aebkt_next(); }
+  // The sequential drive in use, { ms, left }, or null: the interval 10000 / its speed setting in ms, the arithmetic
+  // of TAKE's own wait (E144 0x502a52dd..0x502a52ed: 10000 / the speed, less the time gone since the last frame; X,
+  // E143: 100 ms at MODE_CONTINUE_TAKE_SPEED_LOW 100, 500 ms at 20), and the frame limiter's count where it is on
+  release_series() {
+    if (this.s.opts.mutant === 'series-single') return null;
+    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), drive = lab.get(ids.drive), rec = ids.records.get(drive);
+    if (!rec?.take) return null;
+    const no = rec.highres ? 'High Res Shot (MODE_PIXSHIFT_SR)' : rec.procap ? 'Pro Capture (MODE_ZERO_TIME_LAG)' : ![CONTINUE_LOW, CONTINUE_HIGH].includes(rec.cont) ? `MODE_CONTINUE_TAKE ${rec.cont}` : null;
+    if (no !== null) throw new FirmwareError(`S-RELSEQ: ${no} (the drive's setting ${ids.drive} at ${drive}) is not modelled`);
+    const row = rec.cont === CONTINUE_LOW ? 'low' : 'high', id = ids.speed[row][rec.silent], limit = ids.limit[row][rec.silent];
+    const speed = id === null ? 0 : lab.get(id), left = limit !== null && lab.get(limit[0]) === 1 ? lab.get(limit[1]) : Infinity;
+    if (!(speed > 0 && left > 0)) throw new FirmwareError(`S-RELSEQ: the sequential drive (setting ${ids.drive} at ${drive}): speed ${speed} (setting ${id}), frame limit ${left}: no rate`);
+    return { ms: 10000 / speed, left };
+  }
+  // S-RELSEQ's sequential drive, in E143's order (X, its own sequence): one START_EXPOSE, a frame each interval while
+  // S2 is down, to the frame limiter's count or the end of the AE bracket, no callback between two (E143's END_RECORD and
+  // RECORD_DONE_FIRSTIMAGE are REC's, which S-RELSEQ posts at no release); when S2 is up and the frame under way has
+  // ended, START_THROUGH_IMAGE_PROCESS and END_EXPOSE; END_SHOOTING_PICTURE and the rec view when S1 is up as well
+  series_start({ ms, left }) {
+    const now = this.s.lab.lab_time();
+    this.series = { ms, left, due: now, end: null, up: this.s.pressed.has('s2') ? null : now, shut: false };
+    this.series_frame();
+  }
+  // a frame's exposure starts at its due time: the next one is due an interval later, or at its end
+  series_frame() {
+    const q = this.series;
+    q.end = q.due + this.frame_open(q.due) * 1e9;
+    q.due = Math.max(q.due + q.ms * 1e6, q.end);
+    q.left -= 1;
+  }
+  series_run() {
+    const s = this.s, lab = s.lab;
+    for (let q = this.series ?? null; q !== null; q = this.series) {
+      if (q.end !== null) {                                                        // the frame exposed ends, its picture
+        if (q.end > lab.lab_time()) return;
+        this.shutter_sound?.close(q.end);                                          // S-SHUTTERSND
+        q.end = null;
+        this.delivered += 1;
+        if (this.release_picture()) q.left = 0;
+      } else if (!q.shut && q.left > 0 && (q.up === null || q.due < q.up)) {       // the next frame
+        if (q.due > lab.lab_time()) return;
+        this.expose_release();
+        this.series_frame();
+      } else if (!q.shut) {                                                        // S2 up, or held on after the last one
+        if (q.up === null || (this.defers_to_end() && s.pressed.has('s1'))) return;
+        q.shut = true;
+        this.delivered += 1;
+        this.post_all(s.pressed.has('s1') ? [['START_THROUGH_IMAGE_PROCESS', 0], ['END_EXPOSE', 0]]
+          : [['START_THROUGH_IMAGE_PROCESS', 0], ['END_EXPOSE', 0], ['END_SHOOTING_PICTURE', 0]], false);
+        if (!s.pressed.has('s1')) this.series_end();
+      } else {
+        if (s.pressed.has('s1')) return;
+        this.delivered += 1;
+        this.post_all([['END_SHOOTING_PICTURE', 0]], false);
+        this.series_end();
+      }
+    }
+  }
+  defers_to_end() { return DEFERS_TO_END.includes(MODEL); }
+  // the series is over: the rec view, whose end restarts the through image (at MODE_RECVIEW 0 it runs already)
+  series_end() {
+    this.series = null;
+    if (this.s.lab.get(MODE_RECVIEW) !== 0) this.release_recview(0);
   }
   // The self timer of the drive in use, or null: 12 s, 2 s, or the custom one's three settings (src/lab/drive.mjs)
   release_timer() {
@@ -4358,10 +4505,7 @@ export class CamApp {
   // frames of a custom self timer to come, the through image and the next timer (E143's callbacks between two frames,
   // X)
   release_expose(last = true) {
-    const sc = this.s.scene, live = sc !== null && sc.liveview;
-    this.s.mec?.step();                                                            // H-MECCOUNT: the mechanism counts it
-    const t = live ? SC.exposureOf(sc).shutter_s : DEFAULT_SHUTTER_S;
-    this.shutter_sound?.open(this.s.lab.lab_time());                               // S-SHUTTERSND: the exposure starts
+    const t = this.frame_open(this.s.lab.lab_time());
     if (!last) {
       for (const name of ['START_THROUGH_IMAGE_PROCESS', 'END_EXPOSE', 'START_SELF_TIMER']) this.at(t * 1e9, name);
       return;
@@ -4369,6 +4513,13 @@ export class CamApp {
     this.at(t * 1e9, 'END_EXPOSE');
     this.at(t * 1e9, 'END_SHOOTING_PICTURE');
     this.release_recview(t * 1e9);
+  }
+  // a frame's exposure starts at the lab time ns: its shutter time (s)
+  frame_open(ns) {
+    const sc = this.s.scene, live = sc !== null && sc.liveview;
+    this.s.mec?.step();                                                            // H-MECCOUNT: the mechanism counts it
+    this.shutter_sound?.open(ns);                                                  // S-SHUTTERSND: the exposure starts
+    return live ? SC.exposureOf(sc).shutter_s : DEFAULT_SHUTTER_S;
   }
   // The rec view after a release's end, delay ns from now, as MODE_RECVIEW has it (docs/hle-gaps/4.3.md 4.3.83): its
   // time in 0.1 s, none at 0 (X: E143's own sequence, 1002 ms at 10 and no rec view callback at 0), then the through
@@ -4402,10 +4553,10 @@ export class CamApp {
   // S-TAKERDY, S-TAKEPIC, S-TAKECMPL, S-TAKEFREE), and S-RELSEQ posts none: not at S1, not at S2, no movie
   relseq_retired() { return !!this.takepic_on; }
   // S-SEQSTANDBY: S-RELSEQ's release sequence at rest (STANDBY_GATE_RETURN's comment)
-  standby() { return !this.s.pressed.has('s1') && !this.s.pressed.has('s2') && !this.finger_down() && !this.timed.length && (this.takepic_due ?? null) === null && this.recording === null; }
+  standby() { return !this.s.pressed.has('s1') && !this.s.pressed.has('s2') && !this.finger_down() && !this.timed.length && (this.takepic_due ?? null) === null && this.recording === null && (this.series ?? null) === null; }
   // S-SEQSTANDBY at endShootingService's gate: no release under way (SHOOTING_END_GATE's comment)
   end_rest() {
-    return !this.s.pressed.has('s1') && !this.s.pressed.has('s2') && !this.finger_down() && this.recording === null && (this.timer ?? null) === null && (this.bulb ?? null) === null
+    return !this.s.pressed.has('s1') && !this.s.pressed.has('s2') && !this.finger_down() && this.recording === null && (this.timer ?? null) === null && (this.bulb ?? null) === null && (this.series ?? null) === null
       && !this.timed.some(([, name]) => name === 'END_SHOOTING_PICTURE');
   }
   // HALF_AF: whether S1 runs an AF, by the sequence parts' own test of the focus mode with the body's ids (halfAfIds:
@@ -4424,6 +4575,13 @@ export class CamApp {
     if (s1_up) this.af_lock('release');            // S-AFLOCK: also when S1 goes up in playback
     if (s1_up) this.afstate_focus = false;         // S-AFRESULT's AF state: the result ends with the half press
     if (ups.includes('s2') && (this.bulb ?? null) !== null) this.bulb_end();
+    const series = this.series ?? null;
+    if (series !== null && series.up === null && ups.includes('s2')) series.up = this.s.lab.lab_time();
+    // (S2 still down, or the frame under way ends first)
+    if (series !== null && !series.shut && downs.length && (series.up === null || series.end !== null)) {
+      this.log.push(['cbs', `${downs.join(', ')} down in a sequential drive's release: no focus, no release`]);
+      downs = [];
+    }
     if (!shooting) {                               // playback: the modules see no release
       if (downs.length) this.log.push(['cbs', `${downs.join(', ')} down without the shooting service: no release`]);
       downs = []; ups = [];
@@ -4716,6 +4874,7 @@ export class CamApp {
       }
     }
     if (this.timer !== null && now < this.timer.due) this.timer_count();
+    this.series_run();
     while (this.timed.length && this.timed[0][0] <= now) {
       const due = this.timed[0][0], batch = [];
       while (this.timed.length && this.timed[0][0] === due) batch.push(this.timed.shift());
@@ -4725,7 +4884,7 @@ export class CamApp {
       if (this.timer !== null) {                                                   // S-RELSEQ's self timer
         if (batch.some(([, name]) => name === 'START_EXPOSE')) this.timer_expose();
         else if (batch.some(([, name]) => name === 'START_SELF_TIMER')) {          // a frame of a custom one is taken
-          this.record_picture();
+          this.release_picture();
           this.timer_start(this.timer.interval);
         }
       }

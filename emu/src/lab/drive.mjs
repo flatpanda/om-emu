@@ -18,7 +18,7 @@ export const RECVIEW_AUTO = 255, RECVIEW_UNIT_MS = 100, DRIVE_NORMAL = 0, DRIVE_
 // The members of the drive's records: MODE_TAKE (1 a sequential), MODE_CONTINUE_TAKE, MODE_CONTINUE_TAKE_SPEED_ONOFF,
 // MODE_DRIVE and MODE_SELF_TIMER (s) (docs/om1-shutter-spec.md section 7 item 61: E143's names; the same first five
 // values under the same codes on the others, X)
-const TAKE = 0, DRIVE = 3, SELF_TIMER = 4, DRIVE_RECORD = 64;
+const TAKE = 0, CONTINUE = 1, DRIVE = 3, SELF_TIMER = 4, DRIVE_RECORD = 64, MEMBERS = 16, NO_MEMBER = 3200;
 const SELF_12S = [0, 0, 0, DRIVE_SELF, 12];                  // a record only the drive's groups hold
 // MODE_SELF_CUSTOM_COUNT, _INTERVAL_TIMER (0.1 s) and _TIMER (s): three ids in a row with these allowed lists
 const CUSTOM = [Array.from({ length: 10 }, (_, k) => k + 1), [5, 10, 20, 30], Array.from({ length: 30 }, (_, k) => k + 1)].map(String);
@@ -26,55 +26,103 @@ const CUSTOM = [Array.from({ length: 10 }, (_, k) => k + 1), [5, 10, 20, 30], Ar
 // and MODE_BRACKET_MENU, its switch. The bodies with MODE_AUTOBKT (5), the bracket in effect, take the AE group only
 // with the switch on; on E143, E146, E147 and E148, which have no 5, the AE group alone is the bracket (X: the BKT
 // sign on the shooting screen of E118, E130, E133, E142, E144 and E148, docs/hle-gaps/4.3.md 4.3.83)
-const AE_5F_13EV = [5, 85, 0, 0, 0], BRACKET_MENU = { 475: 603, 476: 605 }, MODE_AUTOBKT = 5;
-// The other functions of several frames, at one distance from the AE group's id on all nineteen bodies (D, with the
-// names of the bodies that have them: MODE_MULTI_EXPOSURE_FRAME 266, MODE_BRACKET_PICT_ONOFF 404 and MODE_BRACKET_HDR
-// 471 beside 475, or each one more), checked by their allowed lists. The ART bracket counts with the bracket's switch
-// on, where the body has one (X: the BKT sign on E130 and E144 with it on, no change of the screen with it off); the
-// HDR bracket (X: E130, the BKT sign and a quarter of the shots left with the switch off; HDR1 on E148) and Multiple
-// Exposure (X: its sign on E118, E144 and E148; none on E130 and E133, where what the setting does is not read) count
-// without it
-const SEVERAL = { multi: [-209, '0,2'], art: [-71, '0,1'], hdr: [-4, null] };
+const AE_5F_13EV = [5, 85, 0, 0, 0], MODE_AUTOBKT = 5;
+// The property of each setting: a table of rows {u16 property, u16 index}, one a setting id, in the main block (E143
+// 0x606217e4, E144 0x60514fec; D). A property has one number on all nineteen bodies where the setting's id differs
+// (MODE_CONTINUE_TAKE_SPEED_LOW is 428 or 429, its property 30658), so the settings below are named by theirs, with
+// the names E143's and E144's name tables give their ids. The table is found by three rows whose ids are the same on
+// each body, MODE_DRIVE 0, MODE_AUTOBKT 5 and MODE_SELF_TIMER 87: once in each block (X)
+const PROPERTY_ROWS = [[0, 32897], [5, 33409], [87, 36449]], PROPERTY_IDS = 2300;
+// of the drive's members: MODE_ELECTRIC_SHUTTER_ONOFF, MODE_PIXSHIFT_SR (High Res Shot), MODE_ZERO_TIME_LAG (Pro
+// Capture)
+const MEMBER = { silent: 61697, highres: 61633, procap: 21489 };
+// The frames a second x 10 of a sequential drive, mechanical and electronic: MODE_CONTINUE_TAKE_SPEED_LOW / _HIGH and
+// MODE_ELECTRIC_SHUTTER_SPEED_LOW / _HIGH, the four TAKE's own choice reads (E144 0x502a5448, E143 0x503b96ff; D; the
+// value names: 100 CONTINUE_TAKE_SPEED_10FPS), and the frame limiters, _LIMIT_LOW / _HIGH with their _ONOFF
+const SPEED = { low: [30658, 61762], high: [30674, 61778] };
+const LIMIT = { low: [[21697, 21714], [21633, 21650]], high: [[21729, 21746], [21665, 21682]] };
+export const CONTINUE_LOW = 0, CONTINUE_HIGH = 2;              // MODE_CONTINUE_TAKE: _NORMAL, _HIGH_SPEED (the value names)
+const BRACKET_MENU = 37873;                                    // MODE_BRACKET_MENU
+// The other settings that make S2 more than one picture: [name, property, the property of its row in the bracket menu]
+const OTHERS = [['MODE_BRACKET_WB', 35217, 59777], ['MODE_BRACKET_WB_G', 38737, 59825], ['MODE_BRACKET_ISO', 40401, 59745],
+  ['MODE_BRACKET_FL', 38593, 59873], ['MODE_BRACKET_PICT_ONOFF', 53649, 59905], ['MODE_BRACKET_HDR', 56785, null],
+  ['MODE_BRACKET_MF_ONOFF', 36241, null], ['MODE_FOCUS_STACKING_ONOFF', 37665, null], ['MODE_MULTI_EXPOSURE_FRAME', 6209, null]];
+// REC_IMAGE's own loop makes the frames of these three from one shot (docs/hle-gaps/4.3.md 4.3.70)
+export const REC_BRACKETS = ['MODE_BRACKET_WB', 'MODE_BRACKET_WB_G', 'MODE_BRACKET_ISO'];
+// What a refusal calls three of them. The ART bracket counts with the bracket's switch on, where the body has one (X: the
+// BKT sign on E130 and E144 with it on, no change of the screen with it off); the HDR bracket (X: E130, the BKT sign and
+// a quarter of the shots left with the switch off; HDR1 on E148) and Multiple Exposure (X: its sign on E118, E144 and
+// E148; none on E130 and E133, where what the setting does is not read) count without it
+export const ART_BRACKET = 'MODE_BRACKET_PICT_ONOFF';
+export const REFUSED_AS = { [ART_BRACKET]: 'an ART bracket', MODE_BRACKET_HDR: 'an HDR bracket', MODE_MULTI_EXPOSURE_FRAME: 'a multiple exposure' };
 
-// {drive, records, custom, bracket: {ae, menu, auto}}: the drive group's id (the lowest of those with a 12 s self
-// timer's record: the others are the button's and the menu's subsets of it), its records by the value its getter
-// answers, {take, drive, seconds}, and the custom self timer's count id (interval and timer follow it), and the
-// bracket's ids, menu and auto null where the AE group alone decides, and SEVERAL's by name. image: the body's main
-// block, base its address. Throws for no drive group, a value of two different records, no or two custom timers, an AE
-// bracket or one of SEVERAL's settings elsewhere
+// The setting id of a property (index 0) by the image's table, or null
+export function settingIds(image, base = IMAGE_BASE) {
+  const u16 = (o) => image[o] | image[o + 1] << 8, found = [];
+  const row = (o, id, property) => u16(o + 4 * id) === property && u16(o + 4 * id + 2) === 0;
+  const last = image.length - 4 * PROPERTY_IDS;
+  for (let o = (4 - base % 4) % 4; o < last; o += 4) if (PROPERTY_ROWS.every(([id, p]) => row(o, id, p))) found.push(o);
+  if (found.length !== 1) throw new FirmwareError(`S-RELSEQ: ${found.length} places for the settings' property table in the main block, want one`);
+  return (property) => { for (let id = 0; id < PROPERTY_IDS; id++) if (row(found[0], id, property)) return id; return null; };
+}
+
+// {drive, records, custom, speed, limit, bracket: {ae, menu, auto, frames}, others}: the drive group's id (the
+// lowest of those with a 12 s self timer's record: the others are the button's and the menu's subsets of it), its
+// records by the value its getter answers, {take, drive, seconds, cont (MODE_CONTINUE_TAKE), silent, highres, procap};
+// the custom self timer's count id (interval and timer follow it); speed: {low, high}, the ids [mechanical,
+// electronic]; limit: the same, each [switch, count] or null; the bracket's ids, menu and auto null where the AE group
+// alone decides, and its values' {count, step (EV x 256)}; others: [name, id, the bracket menu's id or null]. image:
+// the body's main block, base its address. Throws for no drive group, a value of two different records, no or two
+// custom timers, no member list of the drive's group, or an AE bracket elsewhere than its property's setting
 export function driveIds(image, base = IMAGE_BASE, at = DESCRIPTORS) {
   const inImage = (a) => a >= base && a - base < image.length;
   const u16 = (a) => image[a - base] | image[a - base + 1] << 8, u32 = (a) => (u16(a) | u16(a + 2) << 16) >>> 0;
-  const lists = new Map(), groups = new Map(), brackets = [], recorded = new Set();
+  const lists = new Map(), groups = new Map(), brackets = new Map(), known = new Set();
   let auto = false;
   for (let a = at; inImage(a + RECORD - 1); a += RECORD) {
     const id = u16(a), allowed = u32(a + 4), values = u32(a + 8), bytes = u16(a + 12), size = u16(a + 14), type = image[a - base + 17];
     if (!inImage(allowed) || (values && !inImage(values))) break;               // the DB's end (setnames.mjs descriptorLists)
+    known.add(id);
     if (type !== GROUP) {
       if (size === 1 && !lists.has(id)) lists.set(id, String(Array.from(image.subarray(allowed - base, allowed - base + bytes))));
       continue;
     }
     if (size !== DRIVE_RECORD || !values) continue;
-    recorded.add(id);
-    const recs = Array.from({ length: bytes / size }, (_, k) => [u32(values + 4 * k), Array.from({ length: 5 }, (_x, m) => u32(allowed + size * k + 4 * m))]);
+    const recs = Array.from({ length: bytes / size }, (_, k) => [u32(values + 4 * k), Array.from({ length: MEMBERS }, (_x, m) => u32(allowed + size * k + 4 * m))]);
+    const is = (want) => recs.some(([, r]) => String(r.slice(0, want.length)) === String(want));
     if (id === MODE_AUTOBKT) auto = true;
-    if (recs.some(([, r]) => String(r) === String(AE_5F_13EV))) brackets.push(id);
-    if (recs.some(([, r]) => String(r) === String(SELF_12S))) groups.set(id, [...(groups.get(id) ?? []), ...recs]);
+    if (is(AE_5F_13EV)) brackets.set(id, [...(brackets.get(id) ?? []), ...recs]);
+    if (is(SELF_12S)) groups.set(id, [...(groups.get(id) ?? []), ...recs]);
   }
   if (!groups.size) throw new FirmwareError('S-RELSEQ: no drive group in the descriptor DB (a group with a 12 s self timer\'s record)');
-  const drive = Math.min(...groups.keys()), records = new Map();
+  const drive = Math.min(...groups.keys()), records = new Map(), idOf = settingIds(image, base);
+  // a setting the descriptor DB has (the property table names more on some bodies)
+  const id = (property) => { const x = property === null ? null : idOf(property); return x !== null && known.has(x) ? x : null; };
+  const places = memberPlaces(image, base, drive, idOf), on = (r, k) => (places[k] === null ? 0 : r[places[k]]);
   for (const [value, r] of groups.get(drive)) {
-    const rec = { take: r[TAKE], drive: r[DRIVE], seconds: r[SELF_TIMER] }, had = records.get(value);
+    const rec = { take: r[TAKE], drive: r[DRIVE], seconds: r[SELF_TIMER], cont: r[CONTINUE], silent: on(r, 'silent'), highres: on(r, 'highres'), procap: on(r, 'procap') }, had = records.get(value);
     if (had && String(Object.values(had)) !== String(Object.values(rec))) throw new FirmwareError(`S-RELSEQ: two different records for the drive's value ${value} (group ${drive})`);
     records.set(value, rec);
   }
   const custom = [...lists.keys()].filter((id) => CUSTOM.every((list, k) => lists.get(id + k) === list));
   if (custom.length !== 1) throw new FirmwareError(`S-RELSEQ: ${custom.length} places for the custom self timer's three settings in the descriptor DB, want one`);
-  const ae = Math.min(...brackets), menu = BRACKET_MENU[ae];
-  if (menu === undefined) throw new FirmwareError(`S-RELSEQ: the AE bracket's group is ${brackets.length ? ae : 'none'} in the descriptor DB, want ${Object.keys(BRACKET_MENU).join(' or ')}`);
-  const several = Object.fromEntries(Object.entries(SEVERAL).map(([k, [d, list]]) => {
-    if (list === null ? !recorded.has(ae + d) : lists.get(ae + d) !== list) throw new FirmwareError(`S-RELSEQ: the setting ${ae + d} is not ${k}'s in the descriptor DB (its list ${lists.get(ae + d) ?? 'none'})`);
-    return [k, ae + d];
-  }));
-  return { drive, records, custom: custom[0], bracket: { ae, menu: auto ? menu : null, auto: auto ? MODE_AUTOBKT : null, ...several } };
+  const ae = brackets.size ? Math.min(...brackets.keys()) : null, menu = id(BRACKET_MENU);
+  if (ae === null || menu === null) throw new FirmwareError(`S-RELSEQ: the AE bracket's group is ${ae ?? 'none'}, its switch ${menu ?? 'none'} in the descriptor DB`);
+  const frames = new Map(brackets.get(ae).map(([value, r]) => [value, { count: r[0], step: r[1] }]));
+  const pair = (l) => { const p = l.map(id); return p.includes(null) ? null : p; };
+  return { drive, records, custom: custom[0], speed: { low: SPEED.low.map(id), high: SPEED.high.map(id) },
+    limit: { low: LIMIT.low.map(pair), high: LIMIT.high.map(pair) },
+    bracket: { ae, menu: auto ? menu : null, auto: auto ? MODE_AUTOBKT : null, frames },
+    others: OTHERS.map(([name, p, m]) => [name, id(p), auto ? id(m) : null]).filter(([, x]) => x !== null) };
+}
+
+// The places in the drive's records of the members of MEMBER, null for one the group has not: from the group's row of
+// member ids, {u16 group, u16 member[16]} (E143 0x605c3518, E144 0x6046c30c; D), found by its first five members
+function memberPlaces(image, base, drive, idOf) {
+  const u16 = (o) => image[o] | image[o + 1] << 8, head = [drive, idOf(33681), idOf(34225), idOf(39425), 0, 87], found = [];
+  for (let o = 0; o + 2 * (MEMBERS + 1) <= image.length; o += 2) if (head.every((v, k) => u16(o + 2 * k) === v)) found.push(o);
+  if (found.length !== 1) throw new FirmwareError(`S-RELSEQ: ${found.length} member lists of the drive's group ${drive}, want one`);
+  const ids = Array.from({ length: MEMBERS }, (_, k) => u16(found[0] + 2 + 2 * k)), end = ids.indexOf(NO_MEMBER);
+  if (end >= 0) ids.length = end;
+  return Object.fromEntries(Object.entries(MEMBER).map(([k, p]) => { const x = ids.indexOf(idOf(p)); return [k, x < 0 ? null : x]; }));
 }

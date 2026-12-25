@@ -797,12 +797,12 @@ export class Storage {
     h.finish(r, { d0: 0 });
   }
   // The card is at rest: FILECLBK waits with nothing in hand, no format or card change runs (media.mjs) and the
-  // recorder's tasks, once started, wait for a picture (rec.mjs). False in a lab that can no longer be read
+  // recorder's tasks, once started, wait for a picture or a sound memo (rec.mjs). False in a lab that can no longer be read
   settled() {
     const rec = this.rec;
     try {
       return this.fileclbk === null || (this.idle() && !this.s.camapp?.media?.busy()
-        && (!rec?.started || (rec.waiting() && (!rec.image || rec.waiting(rec.image.task.id)))));
+        && (!rec?.started || (rec.waiting() && (!rec.image || rec.waiting(rec.image.task.id)) && rec.sound_tids.every((t) => rec.waiting(t)))));
     } catch (e) { if (!(e instanceof LabError)) throw e; return false; }
   }
   // the host keeps the card when the session ends, if the firmware wrote to it, and the first slot's state (out); the

@@ -239,6 +239,16 @@
 //               encode (S-JPEGENC), rec_jpeg_make_header, BuffAddr1 / BuffSize1), rec_make_image_finish (0x50541ec5) to
 //               0x505422f1, which hands the packet to REC_FILE through REC's ring (above), and pAlive's word cleared
 //               (0x50541d5f), for each frame until rec_bracket_finish (0x5053b761) finds the last done
+//   H-RECSOUND  REC_MAIN (static task 29, 0x505396d1) and REC_SOUND (31, 0x50553023) started with act_tsk at the first
+//               sound memo request, after REC_FILE and REC_IMAGE (above; started here if no picture was taken). On the
+//               camera both start in the boot (REC_SOUND at 0x501e98ca, D). The memo's request is the application's
+//               own: command 25 with a packet of Mode 0x4001 (record, 0x5041b6f6) or 0x4002 (save, 0x5041040e) to
+//               REC_EXEC_MAIN, which S-MODACK answered with nobody recording, so the application waited in
+//               0x50c14884 for a progress word (0x62a8c830) only REC_SOUND writes (0x505530ef). REC_MAIN hands the
+//               packet to REC_SOUND's queue (0x50539b59), which records through AUD_MAIN (0x505535a6), writes the .WAV
+//               through the file module and replies to the application, all natively; the abort (command 26,
+//               0x50410568, a synchronous send) goes to REC_MAIN too. The still's requests to that queue (S-TAKEPIC,
+//               S-RECREQ) are not changed. docs/hle-gaps/4.5.md 4.5.7
 //   S-RECREQ    the request REC_IMAGE takes, where TAKE, api_rec, REC_MAIN and REC_PREPRO do not run: the packet as
 //               REC_MAIN builds it (the fields below, every other 0 as its clear leaves it; ImgAspect left to
 //               REC_IMAGE; Command 16, the still's command, since 2026-11-14) with pAlive (+0) a word of the lab's,
@@ -811,6 +821,9 @@ export function hookWindow(lab, W, onCall = () => {}) {
   if (!WIN11_FORM.every((v, i) => form[i] === v)) throw new RecError(`H-WINDOW: the run-time image's ${h8(win)} (disasm ${h8(W.window)}) does not hold the window code's form`);
   lab.hook(W.call, (h, r) => { onCall(); lab.sim.set_registers({ ...r, pc: win, fault: 0 }); }, 'H-WINDOW');
 }
+// H-RECSOUND's tasks: [the entry, the name], each a static task found by its entry (E143's 29 and 31; D)
+const REC_SOUND_TASKS = [[A(0x505396D1), 'REC_MAIN'], [A(0x50553023), 'REC_SOUND']];
+
 // the rule's facts for this model (E143's given at REC_FILE_E143); throws on a body without them
 const recFacts = () => fact('rec_file', REC_FILE_E143);
 
@@ -885,6 +898,7 @@ export class RecFile {
     this.raw_keep = null;          // the shot whose Bayer buffer holds a frame of its own (camapp.mjs multi_record)
     this.raw_pictures = 0;         // the pictures with an .ORF (S-CIC, H-CICINIT)
     this.records = [];             // (the family) each picture's REC_FILE run {requests, allocs, reply, file}
+    this.sound_tids = [];          // H-RECSOUND: REC_MAIN's and REC_SOUND's task ids once started
   }
   get header() { return this.R.jpeg.header; }
   // whether H-RECIMGPRO runs (or ran) at the first picture: where camapp 3's H-IMGPROINIT did not run at the start
@@ -955,6 +969,23 @@ export class RecFile {
       this.ran.add('H-RECIMAGE');
     }
     this.st.log.push(['rec', `EXIF template Make '${make}', REC_FILE (task ${R.task.id})${I ? ` and REC_IMAGE (task ${I.task.id})` : ''} waiting`]);
+  }
+  // H-RECSOUND (the header): REC_MAIN and REC_SOUND started, at the first sound memo request
+  sound_bring_up() {
+    if (!this.started) this.bring_up();
+    const lab = this.lab;
+    for (const [entry, name] of REC_SOUND_TASKS) {
+      const ids = [...lab.nk.tasks()].filter(([, [e]]) => e === entry).map(([t]) => t), tid = ids[0];
+      if (ids.length !== 1) throw new RecError(`H-RECSOUND: ${name}'s entry ${h8(entry)} is the entry of ${ids.length} tasks (${ids.join(', ')})`);
+      lab.lt.allow.add(entry);
+      const [rc] = lab.nk.svc('act_tsk', { d0: tid });
+      if (rc !== 0) throw new RecError(`H-RECSOUND: act_tsk(${tid}) for ${name} = ${rc}`);
+      this.s.settle(`H-RECSOUND ${name}`);
+      if (!this.waiting(tid)) throw new RecError(`H-RECSOUND: ${name} (task ${tid}) is not waiting on its input after its start`);
+      this.sound_tids.push(tid);
+    }
+    this.ran.add('H-RECSOUND');
+    this.st.log.push(['rec', `H-RECSOUND: REC_MAIN and REC_SOUND (tasks ${this.sound_tids.join(', ')}) waiting`]);
   }
   text(a, n) { return String.fromCharCode(...this.lab.sim.read(a, n)).replace(/\0[\s\S]*$/, '').trimEnd(); }
   // a task waiting without a timeout (REC_FILE by default)
@@ -2040,7 +2071,7 @@ export class RecFile {
 // that only where the application's start ran it (take.mjs bring_up, take_still). On TAKE's native route the shot and
 // its fills are the application's and TAKE_MAIN's, so H-SHOTALLOC, H-TAKEFILLS and S-EXIFPRM are not in the list
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
-export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
+export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-RECSOUND', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
   'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC',
   'H-CICINIT', 'S-CIC', 'A-CIC-1', 'S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the

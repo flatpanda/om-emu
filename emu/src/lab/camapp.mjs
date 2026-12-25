@@ -447,6 +447,8 @@ export function module_queues(image) {
   return new Set([...ids, ...more]);
 }
 const OLYQEWR = A(0x5002C151), API_SEND_RETURN = A(0x503EBA07);
+// H-RECSOUND: REC_MAIN's commands for a sound memo (its table 0x506bbec8, D): record or save, abort
+const REC_SOUND_RECORD = 25, REC_SOUND_ABORT = 26;
 // S-MODPOST (E143): the posts to S-MODACK's queues that do not come through the API sender, from code the
 // application's tasks run, that the module's task would take, by docs/hle-gaps/4.1.md 4.1.11, which enumerates every such
 // sender (D): [queue (apiQueues' name), OlyQeWr's return in the sender's wrapper, the 16-byte message {reply queue,
@@ -2930,6 +2932,12 @@ export class CamApp {
       const q = r.d0 & 0xFFFF;
       if (disasm(r.mdr) === API_SEND_RETURN && this.module_queues.has(q)) {
         const p = lab.sim.u32(r.a0 >>> 0), w = [0, 1, 2, 3].map((k) => lab.sim.u32(p + 4 * k));
+        if (this.rec_sound(q, w[2])) {                                               // H-RECSOUND: REC_MAIN's own
+          if (this.s.storage.rec.sound_tids.length) return prev(h, r);
+          this.acks.push({ q, w, post: true });
+          h.finish(r, { d0: 0 });
+          return;
+        }
         const then = this.take_ready(q, w), before = this.multi_request(q, w) ?? this.take_free(q, w);   // S-TAKERDY, S-TAKEPIC, S-TAKEFREE
         const view = this.recview_request(q, w);                                   // S-RECVIEW
         if (then !== 'take') this.acks.push({ q, w, ...(then ? { then } : {}), ...(before ? { before } : {}), ...(view ? { view } : {}) });
@@ -2958,6 +2966,7 @@ export class CamApp {
       }
       // MOVP_MAIN takes the movie player's requests and answers them (H-MOVPSTART, playmod.mjs MoviePlayer)
       if (this.play_native?.movie && q === this.play_native.movie.queue) { this.play_native.movie.request(r); return lab.passthrough(r); }
+      if (this.s.storage?.rec?.sound_tids.length && q === apiQueues().REC_EXEC_MAIN && r.d1 >>> 0 === REC_SOUND_ABORT) return lab.passthrough(r);   // H-RECSOUND
       if (!this.module_queues.has(q)) {
         try { return own(h, r); } catch (e) { if (!/its receiver does not run in the lab/.test(e.message)) throw e; }
       }
@@ -3234,6 +3243,22 @@ export class CamApp {
     this.thr_takeover_set = true;
     this.log.push(['init', `S-THRTAKEOVER: CapThr's state ${h8(was)} -> ${h8(T.value)}`]);
   }
+  // H-RECSOUND (rec.mjs): whether a request to REC_EXEC_MAIN is the sound memo's, REC_MAIN's to take
+  rec_sound(q, command) {
+    if (q !== apiQueues().REC_EXEC_MAIN || command !== REC_SOUND_RECORD) return false;
+    const why = !this.s.storage?.rec ? 'no card file system with a recorder' : !this.s.audio_hw ? 'no audio hardware (--audio on)' : null;
+    if (why) throw new FirmwareError(`H-RECSOUND: the application asks REC_MAIN for a sound memo (command ${command}): this session has ${why}`);
+    return true;
+  }
+  // the first request, taken in the application's task: REC started after the step, then the message posted to it
+  rec_sound_post(q, w) {
+    const s = this.s, lab = s.lab, rec = s.storage.rec;
+    if (!rec.sound_tids.length) rec.sound_bring_up();
+    this.log.push(['recsound', `queue ${q} [${w.map(h8).join(' ')}] to REC_MAIN`]);
+    const desc = lab.alloc(pack('<II', lab.alloc(pack('<4I', ...w), 4), 16), 4);
+    lab.call(OLYQEWR, { d0: q, d1: 0xFFFFFFFF, a0: desc }, null, null, 2000000);
+    s.settle('H-RECSOUND request');
+  }
   // S-MODACK: the replies, each followed by a settle (a reply can bring the next request); S-DISPSYNC's releases;
   // S-DISPQ's replies to the application's queue.
   pump() {
@@ -3267,7 +3292,8 @@ export class CamApp {
       }
       if (this.acks.length) {
         if (++n > 200) throw new FirmwareError(`S-MODACK: more than 200 module requests in one step (${this.acks.length} pending)`);
-        const { q, w, then, before, view, sync } = this.acks.shift();
+        const { q, w, then, before, view, sync, post } = this.acks.shift();
+        if (post) { this.rec_sound_post(q, w); continue; }                         // H-RECSOUND
         if (view) this.recview_draw(view);                                         // S-RECVIEW: REC's image, then its reply
         if (before?.merge) this.takepic_merge_picture(before.merge);               // HDR1, HDR2: REC's one file first
         else if (before && (!before.multi || this.multi_record(before.multi))) {   // S-TAKEFREE: REC_IMAGE's event first

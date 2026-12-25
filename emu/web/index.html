@@ -431,6 +431,8 @@ $('cardclear').onclick = async () => {
   PP.worker.postMessage({ type: 'clear-card' });
 };
 // a saved card to start with (the Worker checks it, and asks back where it would take a kept card's place: replaceCard)
+// (cleared as its dialog opens, as the Patch input is: a file edited since and chosen again is read again)
+$('opt-cardfile').onclick = (e) => { e.target.value = ''; delete ARGS.card_file; delete ARGS.card_replace; };
 $('opt-cardfile').onchange = (e) => { delete ARGS.card_replace; if (e.target.files[0]) ARGS.card_file = e.target.files[0]; else delete ARGS.card_file; };
 async function replaceCard(m) {
   const name = ARGS.card_file.name;

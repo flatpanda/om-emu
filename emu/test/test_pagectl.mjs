@@ -4,6 +4,7 @@
 //   pagectlBrowser (Chrome, no firmware)   the real page on a Worker that stands in for the lab (test/mockworker.mjs):
 //     - a patch file chosen through its dialog, edited after a refused start and chosen again, starts with its new text
 //       (control: set again without the dialog, Chrome tells of no change); a dialog left without a choice leaves none
+//     - a card file the same way
 //     - a file dropped on the Patch input is the patch (control: dropped beside it, it is the firmware)
 //     - the wheel over the screen and over a dial
 //     - the layers' sliders after a Restart and from the preset static to moving, whose layers have the same names
@@ -106,6 +107,22 @@ export async function pagectlBrowser() {
       await choose('#opt-patch', null);
       const none = await shown();
       ok(none === '' && J(await start(good)) === J(['FW.BIN', null]), `the dialog left without a choice: the input shows ${J(none)}, the start had ${J((await boots()).at(-1))}`);
+      await p.close();
+    }
+    // ---- the card file, the same way
+    {
+      const { p, until, choose, start } = await open(), card = path.join(tmp, 'mine.omsd');
+      const had = () => p.ev(`window.__player.events.filter((e) => e.stage === 'mock-boot').at(-1).card`), free = () => until(`!document.getElementById('opt-cardfile').disabled`);
+      fs.writeFileSync(card, 'one');
+      await choose('#opt-cardfile', card); await until(`document.getElementById('opt-cardfile').files.length === 1`); await start(refused);
+      const first = await had();
+      await free();
+      fs.writeFileSync(card, 'another');
+      await choose('#opt-cardfile', card); await until(`document.getElementById('opt-cardfile').files.length === 1`); await start(refused);
+      const again = await had();
+      await free();
+      await choose('#opt-cardfile', null); await start(good);
+      ok(J([first, again, await had()]) === J([['mine.omsd', 3], ['mine.omsd', 7], null]), `a card file, edited and chosen again, and its dialog left without a choice: ${J([first, again, await had()])}`);
       await p.close();
     }
     // ---- a drop

@@ -340,6 +340,8 @@ function showStart(d) {
     : o.kind === 'size' ? `<label class="tb" title="${tip(o)}">${esc(o.label)} <select data-start="${o.key}"${dis(o)}>${o.choices.map((n) => `<option value="${n ?? ''}"${n === o.value ? ' selected' : ''}>${n === null ? 'as kept (new: 8 GiB)' : `${n} GiB`}</option>`).join('')}</select></label>`
       : `${o.value ? box(o, `Patched (${o.value})`) : ''}<label class="tb" title="${tip(o)}">${esc(o.label)} <input type="file" accept=".json,application/json" data-start-file="${o.key}"${dis(o)}></label>`)).join('');
   $('start-opts').onchange = () => { $('start-go').disabled = !startChanged().length; };
+  // (the patch's input is cleared as its dialog opens: a file edited since and chosen again is read again)
+  $('start-opts').onclick = (e) => { if (e.target.dataset.startFile) { e.target.value = ''; $('start-opts').onchange(); } };
   $('start-go').disabled = true;
   $('start-state').textContent = d.refused ?? '';
 }

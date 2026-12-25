@@ -19,7 +19,7 @@ function input(b) {
 onmessage = ({ data: m }) => {
   if (m.type === 'cache-info') post({ type: 'progress', stage: 'cache', manifest: null, opfs: null });
   else if (m.type === 'boot') {
-    post({ type: 'progress', stage: 'mock-boot', file: m.file?.name ?? null, patch: m.args?.patch ?? null });
+    post({ type: 'progress', stage: 'mock-boot', file: m.file?.name ?? null, patch: m.args?.patch ?? null, card: m.args?.card_file ? [m.args.card_file.name, m.args.card_file.size] : null });
     if (m.file?.name === 'bad.BIN') post({ type: 'boot-failed', message: 'refused by the mock Worker' }); else status();
   } else if (m.type === 'req') {
     const p = m.path.split('?')[0];

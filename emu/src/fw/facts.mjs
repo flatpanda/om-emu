@@ -4694,7 +4694,7 @@ export function liveArea(img) {
 // magnify, four forms:
 // - store: the capture driver keeps what the application's setMagnifyAfFrame hands it (0x50418dab -> 0x503a04da ->
 //   0x50599836): `movbu d2,(ON); movhu d3,(X); mov a2,d0; movhu d0,(Y); mov a3,d0; movhu d0,(RATE); ret` (0x50599874; ON
-//   0x62abdb38, X, Y and RATE the halfwords at +2, +4, +6: 18 of 19 images, E120 none);
+//   0x62abdb38, X, Y and RATE the halfwords at +2, +4, +6);
 // - unit: that driver's conversion of X and Y into the sensor's pixels (0x50572c7c): X * 5184 / 200 + 2592 and Y * 3888 /
 //   200 + 1944, that is the area's middle in half percents of the whole frame from its middle: a `mov 200,dn` with the
 //   products `udf00 W` and `udf00 H` (W : H 4 : 3) within 40 bytes;
@@ -4702,20 +4702,37 @@ export function liveArea(img) {
 //   `exthu d2; mov 1,d0; call SET; mov 1403,d0; mov d2,d1; call`, 0x50c82df1; SET 0x50ab5f9a `mov d0,(WORD); retf`) and to
 //   0 where the area's frame alone is shown (0x50c82e98) or magnify ends (0x50c82d1a). The store does not tell the two
 //   apart: it is on from the first press.
+// E118, E120 and E122 (docs/model-survey.md finding 187) move the area and change its rate without telling that driver
+// (its words are the first press's until setMagnifyAfFrame runs again, X, E118) and keep all three in settings, which
+// the application reads for the through image: `settings` in the answer, not the words:
+// - shown (979, 961 and 1207): `exthu d2; mov ID,d0; mov 1,d1; call; mov ID,d0; mov 1,d1; call` (E118 0x508001c1, E120
+//   0x507ac16e, E122 0x507efd5a), cleared where it reads 1 at the end and at the area's frame (E118 0x50800109,
+//   0x5080022a);
+// - at (336 on the three): the middle, X in the high half and Y in the low, `mov ID,d0; call GET; mov d0,d1; lsr 16,d1;
+//   movhu d1,(a3); movhu d0,(2,a3)` (E118 0x507966c8, E120 0x50742dac, E122 0x507872be);
+// - rate (156 on the three): what setMagnifyAfFrame hands the driver with that middle, `mov ID,d0; call GET; mov
+//   a2,a0; mov 4,d1; mov d0,d2; clr d0; call` (E118 0x5079241f and five more, all of one ID).
+// On E118 a movie, and a word of the capability's object (+312), have the middle kept elsewhere (0x5079666f,
+// 0x5079669d): not read.
 // tele (0x50bcde95): `mov ON,d0; call GET; cmp 1,d0; bne; mov RATIO,d0; call GET; cmp 100,d0; bls; mov 1,d0; bra; clr d0`:
-//   whether the converter is on, by the settings 34 and 33, the second its ratio in percent (0x50bd300c); once on 16 of 19
-//   images, not on E139, E144 and E148. GET's inner function (0x503ee3c8) asks two others for the camera state a setting
-//   is kept in, its kind and its index there: `mov d2,d0; mov sp,a0; inc4 a0; call KIND; mov d0,d3; mov d2,d0; call INDEX`
-//   (0x503ee3e5: 0x503ee4f0, 0x503ee740), once in its first 64 bytes: a write of the setting is a write of that state
-// Returns {magnify: {on, x, y, rate, unit: 200, shown}, tele: {active, get, kind, index, on, ratio}} (run-time addresses of the words,
-// disassembly notation for the functions, the ids of the two settings)
+//   whether the converter is on, by the settings 34 and 33, the second its ratio in percent (0x50bd300c); once on every
+//   image (on E139, E144 and E148 in a container of the block, as `shown`: the run-time image has them). GET's inner
+//   function (0x503ee3c8) asks two others for the camera state a setting is kept in, its kind and its index there:
+//   `mov d2,d0; mov sp,a0; inc4 a0; call KIND; mov d0,d3; mov d2,d0; call INDEX` (0x503ee3e5: 0x503ee4f0, 0x503ee740),
+//   once in its first 64 bytes: a write of the setting is a write of that state
+// Returns {magnify: {on, x, y, rate, shown, unit: 200} or {settings: {shown, at, rate}, unit: 200}, tele: {active,
+// get, kind, index, on, ratio}} (run-time addresses of the words; disassembly notation for the functions; the ids of
+// the settings)
 const ZOOM_STORE = [0xfc, 0x8a, null, null, null, null, 0xfc, 0x8f, null, null, null, null, 0xf1, 0xd8, 0xfc, 0x83, null, null, null, null,
   0xf1, 0xdc, 0xfc, 0x83, null, null, null, null, 0xdf, 0xf0];
 const ZOOM_SHOWN = [0x1e, 0x80, 0x01, 0xdd, null, null, null, null, 0x00, 0x00, 0x2c, null, null, 0x89, 0xdd];
+const ZOOM_SETTING = [0x1e, 0x2c, null, null, 0x85, 0x01, 0xdd, null, null, null, null, 0x00, 0x04, 0x2c, null, null, 0x85, 0x01, 0xdd];
+const ZOOM_AT = [0x2c, null, null, 0xdd, null, null, null, null, 0x00, 0x04, 0x81, 0xf8, 0xc5, 0x10, 0xf0, 0x77, 0xf8, 0x73, 0x02];
+const ZOOM_RATE = [0x2c, null, null, 0xdd, null, null, null, null, 0x00, 0x04, 0x98, 0x85, 0x04, 0x82, 0x00, 0xdd];
 const ZOOM_UNIT = 200, ZOOM_TELE = [0x80, null, 0xdd, null, null, null, null, 0x00, 0x04, 0xa0, 0x01, 0xc9, null,
   0x80, null, 0xdd, null, null, null, null, 0x00, 0x04, 0xa0, 0x64, 0xc7, null, 0x80, 0x01, 0xca, 0x03, 0x00];
 export function liveZoom(img) {
-  const rule = 'liveZoom', D = (o) => h8(0x50000000 + o);
+  const rule = 'liveZoom', D = (o) => h8(0x50000000 + o), u16 = (b, o) => b[o] | b[o + 1] << 8;
   // the one place of a form, looked for by the byte at `by`; undefined for none
   const one = (what, pat, by, also = () => true) => {
     const out = [];
@@ -4731,6 +4748,15 @@ export function liveZoom(img) {
   if (unit.length > 1) throw new Error(`${rule}: ${unit.length} places of the form unit (${unit.map(D)}), want one`);
   const shown = one('shown', ZOOM_SHOWN, 13), set = shown === undefined ? null : callAt(img, shown + 3).to;
   if (set !== null && !(img[set] === 0xfc && img[set + 1] === 0x81 && img[set + 6] === 0xde)) throw new Error(`${rule}: ${D(set)}, called at ${D(shown + 3)}, does not store one word`);
+  const setting = set !== null ? undefined : one('setting', ZOOM_SETTING, 18, (o) => u16(img, o + 2) === u16(img, o + 14));
+  const ids = (pat) => { const out = new Set(); for (let p = img.indexOf(pat[0]); p >= 0; p = img.indexOf(pat[0], p + 1)) if (bytesAt(img, p, pat)) out.add(u16(img, p + 1)); return [...out]; };
+  let area = null;
+  if (set !== null) { if (store !== undefined) area = { on: u32(img, store + 2), x: u32(img, store + 8), y: u32(img, store + 16), rate: u32(img, store + 24), shown: u32(img, set + 2) }; }
+  else if (setting !== undefined) {
+    const at = one('at', ZOOM_AT, 11), rate = ids(ZOOM_RATE);
+    if (at === undefined || rate.length !== 1) throw new Error(`${rule}: a setting for the picture (${D(setting)}), ${at === undefined ? 'none' : 'one'} for the area's middle and ${rate.length} for its rate (${rate}), want one of each`);
+    area = { settings: { shown: u16(img, setting + 2), at: u16(img, at + 1), rate: rate[0] } };
+  }
   const tele = one('tele', ZOOM_TELE, 23), get = tele === undefined ? null : [2, 15].map((k) => callAt(img, tele + k).to);
   if (get !== null && get[0] !== get[1]) throw new Error(`${rule}: ${D(tele)} reads its two settings with ${get.map(D)}`);
   const state = [];
@@ -4744,10 +4770,83 @@ export function liveZoom(img) {
     if (state.length !== 1) throw new Error(`${rule}: ${state.length} pairs of state calls in ${D(get[0])}, want one`);
   }
   return {
-    magnify: store === undefined || !unit.length || set === null ? undefined
-      : { on: u32(img, store + 2), x: u32(img, store + 8), y: u32(img, store + 16), rate: u32(img, store + 24), unit: ZOOM_UNIT, shown: u32(img, set + 2) },
+    magnify: area === null || !unit.length ? undefined : { ...area, unit: ZOOM_UNIT },
     tele: get === null ? undefined : { active: 0x50000000 + tele, get: 0x50000000 + get[0], kind: 0x50000000 + state[0][0], index: 0x50000000 + state[0][1], on: img[tele + 1], ratio: img[tele + 14] },
   };
+}
+
+// The shooting component's part in magnify (S-LVMAGNIFY, src/lab/lvmagnify.mjs; docs/model-survey.md finding 187; D,
+// the addresses E143's, E118's in brackets). OlyHfwOpeShoot sends the component five requests, each built by a
+// constructor of its own (`mov ID,d0; movhu d0,(4,a0)`, the arguments at +32 and +36), and the component hands them to
+// CtrLVZoomController (its functions' traces "(CMP)startZoomFrame", "(CMP)endZoomFrame", "(CMP)setThroughTypeZoom",
+// "(CMP)zoomThrough" and "(CMP)scrollZoomThrough" are loaded at 0x50cba488, 0x50cb9966, 0x50cba162, 0x50cbae20 and
+// 0x50cba8b9 [0x50826cdf, 0x50826284, 0x508269b9, 0x5082754d and 0x50827108]):
+// - ids: start (966 [16433], startZoomFrame), end (967, endZoomFrame), through (968, zoomThrough: the rate's index) and
+//   type (989 [16457], setThroughType) by the function's own trace, whose request's constructor is the first call after
+//   the first `calls (a1)` behind the trace's load; scroll (969: the direction, a pointer) is through's id + 1, the one
+//   constructor that stores it with two arguments (0x50ac105c);
+// - instance: the controller's getter with its word (0x50c641be, 0x603645bc [0x507e2acd, 0x615e2614]): `mov (WORD),d1;
+//   cmp 0,d1; bne; mov 196,d0` and the allocation of 196 bytes, a0 the parent (stored, 0 taken);
+// - create: its createLiveViewParts() (0x50c64040 [0x507e294f]), called by one method of its own (at [0x507e31dd]),
+//   which joins the controller's parts to the capability: `call PARTS; mov a0,(188,a2); mov (192,a2),a1; call; clr d0; clr d0;
+//   ret`; until then the word at +188 is 0 and every method works on a null capability;
+// - normal, frame, zoom, rate, scroll: its methods, each `mov N,d0; call REQUEST; mov a2,a0; call TABLE; asl 3,d0`
+//   with N 1 to 5 (0x50c640dc, 0x50c64076, 0x50c64143, 0x50c63fd5, 0x50c64310 [0x507e29eb, 0x507e2985, 0x507e2a52,
+//   0x507e28e4, 0x507e2c1f]): zoom and rate take the rate's index in d0, scroll the direction and the pointer in a1;
+// - mode: `mov (188,a0),a0; mov (a1),d0; call` (0x50c6438a [0x507e2c99]), which stores who asked, 1 for these requests;
+// - state: the state word of the through image's capability CapThr_ThroughImage (0x60362b38 [0x615e1d70]), the last
+//   word its setCapThrState stores: `mov (A),d1; mov d0,(STATE); cmp 1,d1; bne`, up to `ret [],12; mov d0,(308,a0);
+//   retf; mov d0,(312,a0); retf` right before setMagnifyAfFrame (0x50bcecec [0x50792383]).
+// A function is {fn, mask, size}: its entry (disassembly notation) and its CALL's register mask and frame size, as its
+// own `ret` has them. Returns {ids, instance: {fn, mask, size, word}, create, normal, frame, zoom, rate, scroll, mode,
+// state}; each found once on the 19 bodies; undefined where the image has no trace of startZoomFrame, a throw for
+// anything else.
+const MAGNIFY_TRACES = { start: 'OlyHfwOpeShoot::startZoomFrame start', end: 'OlyHfwOpeShoot::endZoomFrame start',
+  through: 'OlyHfwOpeShoot::zoomThrough start rate =%d', type: 'OlyHfwOpeShoot::setThroughType start = %d' };
+const MAGNIFY_METHODS = { normal: 1, frame: 2, zoom: 3, rate: 4, scroll: 5 };
+const MAGNIFY_INSTANCE = [0xfc, 0xa5, null, null, null, null, 0xa5, 0x00, 0xc9, null, 0x2c, 0xc4, 0x00, 0x2d];
+const MAGNIFY_CREATE = [0x08, 0xfa, 0x32, 0xbc, 0x00, 0xfa, 0x26, 0xc0, 0x00, 0xdd, null, null, null, null, 0x00, 0x00, 0xdf];
+const MAGNIFY_MODE = [0xfa, 0x20, 0xbc, 0x00, 0x71];
+const MAGNIFY_STATE = [0xfc, 0xa5, null, null, null, null, 0xfc, 0x81, null, null, null, null, 0xa5, 0x01, 0xc9];
+const MAGNIFY_STATE_END = [0xdf, 0x00, 0x0c, 0xfa, 0x10, 0x34, 0x01, 0xde, 0x00, 0x00, 0xfa, 0x10, 0x38, 0x01, 0xde, 0x00, 0x00];
+export function liveMagnify(img) {
+  const rule = 'liveMagnify', D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8, step = (o) => insnLength(img[o], img[o + 1]);
+  const places = (pat, from = 0, to = img.length) => { const out = []; for (let p = img.indexOf(pat[0], from); p >= 0 && p < to; p = img.indexOf(pat[0], p + 1)) if (bytesAt(img, p, pat)) out.push(p); return out; };
+  const one = (what, list) => { if (list.length !== 1) throw new Error(`${rule}: ${list.length} places of ${what}${list.length ? ` (${list.slice(0, 8).map(D)})` : ''}, want one`); return list[0]; };
+  if (!hasString(img, MAGNIFY_TRACES.start)) return undefined;
+  const { base } = imageBase(img), ids = {};
+  for (const [name, trace] of Object.entries(MAGNIFY_TRACES)) {
+    const at = one(`the trace ${trace}`, findString(img, trace, { nul: true, after: true }));
+    let p = one(`${trace}'s load`, loadsOf(img, base + at)), end = p + 0x140, ctor = null;
+    for (; p < end && !bytesAt(img, p, [0xf0, 0xf1]); p += step(p));         // calls (a1): the reply handler
+    for (p += 2; p < end && ctor === null; p += step(p)) ctor = callAt(img, p);
+    const id = ctor === null ? [] : places([0x2c, null, null, 0xf8, 0x70, 0x04], ctor.to, ctor.to + 32);
+    ids[name] = u16(one(`the id in ${trace}'s request`, id) + 1);
+  }
+  const next = ids.through + 1;
+  one('the constructor of the scroll request', places([0x2c, next & 0xff, next >> 8, 0xf8, 0x70, 0x04, 0xf8, 0x18, 0x20, 0xf8, 0x38, 0x24, 0xdf]));
+  ids.scroll = next;
+  // the function around `site`: its first `ret` from there on, and the nearest place at or before it that calls with
+  // that ret's mask and size reach
+  const func = (what, site) => {
+    let e = site;
+    while (e < site + 0x100 && img[e] !== 0xdf) e += step(e);
+    const mask = img[e + 1], size = img[e + 2], entries = new Set();
+    const look = (op, len, from, to) => { for (let p = img.indexOf(op, Math.max(0, from)); p >= 0 && p < to; p = img.indexOf(op, p + 1)) {
+      if (img[p + len - 2] !== mask || img[p + len - 1] !== size) continue;
+      const { to: t } = callAt(img, p) ?? {}; if (t <= site && t >= site - 0x60) entries.add(t); } };
+    look(0xcd, 5, site - 0x8100, site + 0x8100); look(0xdd, 7, 0, img.length - 7);
+    if (!entries.size) throw new Error(`${rule}: no call reaches ${what} (${D(site)}) with [0x${mask?.toString(16)}],${size}`);
+    return { fn: 0x50000000 + Math.max(...entries), mask, size };
+  };
+  // call REQUEST with [d2,a2],28; mov an,a0; call TABLE with [a2],20; asl 3,d0
+  const method = (p) => { const c = callAt(img, p + 2); if (!c || c.len < 5 || !bytesAt(img, p + c.len, [0xa0, 0x1c])) return false;
+    const q = p + 3 + c.len, t = callAt(img, q); return !!t && t.len >= 5 && bytesAt(img, q + t.len - 2, [0x20, 0x14, 0xf8, 0xc0, 0x03]); };
+  const out = { ids };
+  for (const [name, n] of Object.entries(MAGNIFY_METHODS)) out[name] = func(name, one(`the method ${name}`, places([0x80, n]).filter(method)));
+  const inst = one('the controller\'s getter', places(MAGNIFY_INSTANCE)), create = one('createLiveViewParts', places(MAGNIFY_CREATE)), mode = one('the mode\'s setter', places(MAGNIFY_MODE).filter((o) => callAt(img, o + 5)));
+  const last = one('the end of setCapThrState', places(MAGNIFY_STATE_END));
+  return { ...out, instance: { ...func('the getter', inst), word: u32(img, inst + 2) }, create: func('createLiveViewParts', create + 1), mode: func('mode', mode), state: u32(img, one('setCapThrState', places(MAGNIFY_STATE, last - 48, last)) + 8) };
 }
 
 // The other calls of the boot's stage 0_3..0_l, next to the queue bind tables' init (H-STAGE0, src/lab/display.mjs

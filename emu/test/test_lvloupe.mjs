@@ -11,12 +11,24 @@
 //   edgeSession    (firmware) the same three bodies: the area moved to the lower right corner, at 14x, 10x and 3x and at
 //                  Image Aspect 4:3 and 1:1: its middle is the application's (LIMITS), the window lies in the frame, no
 //                  further from that middle than the frame's edge asks, and shows no row or column twice
+//                  On E143 also under control camapp 1, where S-LVMAGNIFY answers for the shooting component
+//                  (src/lab/lvmagnify.mjs; docs/model-survey.md finding 187): the same areas at every step as the
+//                  component itself gives under camapp 3
+//   magnifyRules   (the main blocks) facts.mjs liveZoom's magnify and liveMagnify on every body in unpacked/: one
+//   answer
+//                  each, the requests' ids and which bodies keep the area in settings pinned
+//   standInSession (firmware) on the bodies without the component, OM_EMU_MODEL one of STAND_IN (bin/test.mjs runs
+//   E118,
+//                  E120, E122, E139, E144 and E148): the chart's edges at each step as in magnifySession, the way out
+//                  by OK and by PLAY, the capability's state put back after each. Negative control: the mutant
+//                  no-lvmagnify, which leaves the requests to S-TRAACK: the screen says 10x and no edge moves
 //   teleSession    (firmware) the same three bodies: the converter on (2x) and off by a button, a shot with each: the
 //                  chart's edges twice as far from the middle in the live view, in the rec view's frame and in the file's
 //                  JPEG, decoded; the file's Exif keeps 5184 x 3888 and says DigitalZoomRatio 200 / 100; off, both as
 //                  before. Magnified, the picture is the same with the converter on and off, and a shot from there is not
 //                  magnified. Negative control: the mutant tele-unzoomed, which ignores the ratio
-//   node emu/test/test_lvloupe.mjs [--units] [--session | --magnify | --edge | --tele]        (OM_EMU_MODEL=E143, E146 or E147 for a session)
+//   node emu/test/test_lvloupe.mjs [--units] [--rules] [--session | --magnify | --edge | --tele] [--stand-in]
+//                  (OM_EMU_MODEL=E143, E146 or E147 for a session, one of STAND_IN for --stand-in)
 const J = JSON.stringify;
 
 export async function lvLoupeUnits() {
@@ -25,7 +37,8 @@ export async function lvLoupeUnits() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const SC = await import('../src/lab/scene.mjs');
   const { inWindow, teleWindow, magnifyWindow } = await import('../src/lab/lvarea.mjs');
-  const { liveZoom } = await import('../src/fw/facts.mjs');
+  const { liveZoom, liveMagnify } = await import('../src/fw/facts.mjs');
+  const { magnifyStep } = await import('../src/lab/lvmagnify.mjs');
   // the window's frame is the same part of a frame twice as large (the chart, in focus; the noise differs: its mean only)
   const sc = SC.applySceneChange(SC.defaultScene(), { preset: 'chart', focus_m: 3 });
   const [w, h] = [320, 240], [, , big] = SC.renderFrame(sc, 2 * w, 2 * h, 0, 1, 1);
@@ -48,10 +61,10 @@ export async function lvLoupeUnits() {
   ok(off([224, 120]) > 10, `control: the same window without its rows' move: ${off([224, 120])}`);
   dropPhotos();
   // magnify's window from its words: at the edges of the frame it is kept inside, elsewhere about the area's middle
-  const words = (x, y, rate) => ({ u32: () => 1, read: (a, n) => (n === 1 ? [1] : [x, y, rate].flatMap((v) => [v & 0xFF, v >> 8 & 0xFF])) }), Z = { on: 0, x: 0, unit: 200, shown: 0 };
-  const win = (...a) => { const w0 = magnifyWindow(words(...a), Z); return w0 && [...w0.at, w0.part].map((v) => +v.toFixed(4)); };
-  ok(J([win(0, 0, 100), win(20, -30, 1000), win(67, 71, 300), win(-67, -71, 300), win(42, 71, 300)]) === J([null, [0.6, 0.35, 0.1], [0.8333, 0.8333, 0.3333], [0.1667, 0.1667, 0.3333], [0.71, 0.8333, 0.3333]]),
-    `magnify's window: ${J([win(0, 0, 100), win(20, -30, 1000), win(67, 71, 300), win(-67, -71, 300), win(42, 71, 300)])}`);
+  const words = (x, y, rate) => ({ u32: () => 1, read: (a, n) => (n === 1 ? [1] : [x, y, rate].flatMap((v) => [v & 0xFF, v >> 8 & 0xFF]).slice(a, a + n)) }), Z = { on: 0, x: 0, y: 2, rate: 4, unit: 200, shown: 0 };
+  const kept_in = (...a) => { const w0 = magnifyWindow(words(...a), Z); return w0 && [...w0.at, w0.part].map((v) => +v.toFixed(4)); };
+  ok(J([kept_in(0, 0, 100), kept_in(20, -30, 1000), kept_in(67, 71, 300), kept_in(-67, -71, 300), kept_in(42, 71, 300)]) === J([null, [0.6, 0.35, 0.1], [0.8333, 0.8333, 0.3333], [0.1667, 0.1667, 0.3333], [0.71, 0.8333, 0.3333]]),
+    `magnify's window: ${J([kept_in(0, 0, 100), kept_in(20, -30, 1000), kept_in(67, 71, 300), kept_in(-67, -71, 300), kept_in(42, 71, 300)])}`);
   const box = [0.45, 0.5, 0.55, 0.6];
   ok(inWindow(box, null) === box, 'no window: the box as it is');
   const b = inWindow(box, { at: [0.5, 0.5], part: 0.25 }).map((v) => +v.toFixed(6));
@@ -66,13 +79,31 @@ export async function lvLoupeUnits() {
   const tele = (get) => [0x80, 0x22, 0xdd, ...le(get - 2), 0x00, 0x04, 0xa0, 0x01, 0xc9, 0x10, 0x80, 0x21, 0xdd, ...le(0x300 - 15), 0x00, 0x04, 0xa0, 0x64, 0xc7, 0x05, 0x80, 0x01, 0xca, 0x03, 0x00];
   const image = (...parts) => { const m = new Uint8Array(4096); for (const [o, x] of parts) m.set(x, o); return m; };
   const all = [[256, store], [512, unit], [1024, shown], [1024 + 3 + 0x100, [0xfc, 0x81, ...le(A + 0x40), 0xde, 0, 0]]];
-  ok(J(liveZoom(image(...all)).magnify) === J({ on: A, x: A + 2, y: A + 4, rate: A + 6, unit: 200, shown: A + 0x40 }), `the rule on its forms: ${J(liveZoom(image(...all)))}`);
+  ok(J(liveZoom(image(...all)).magnify) === J({ on: A, x: A + 2, y: A + 4, rate: A + 6, shown: A + 0x40, unit: 200 }), `the rule on its forms: ${J(liveZoom(image(...all)))}`);
   for (const k of [0, 1, 2]) ok(liveZoom(image(...all.filter((_, i) => i !== k))).magnify === undefined, `without the form ${k}: no rule`);
   for (const [k, name] of [[0, 'store'], [1, 'unit'], [2, 'shown']]) {
     let refused = '';
     try { liveZoom(image(...all, [2048, all[k][1]])); } catch (e) { refused = e.message; }
     ok(refused.includes(`2 places of the form ${name}`), `the form ${name} twice is refused: ${J(refused)}`);
   }
+  // the bodies that keep magnify in settings: the picture's, the middle's and the rate's
+  const get = [0xdd, 0, 1, 0, 0, 0x00, 0x04], set = [0x1e, 0x2c, 0xd3, 0x03, 0x85, 0x01, ...get, 0x2c, 0xd3, 0x03, 0x85, 0x01, 0xdd];
+  const middle = [0x2c, 0x50, 0x01, ...get, 0x81, 0xf8, 0xc5, 0x10, 0xf0, 0x77, 0xf8, 0x73, 0x02], rate = (id) => [0x2c, id, 0x00, ...get, 0x98, 0x85, 0x04, 0x82, 0x00, 0xdd];
+  const kept = [[256, store], [512, unit], [1024, set], [1100, middle], [1200, rate(156)], [1300, rate(156)]];
+  ok(J(liveZoom(image(...kept)).magnify) === J({ settings: { shown: 979, at: 336, rate: 156 }, unit: 200 }), `the settings' forms: ${J(liveZoom(image(...kept)))}`);
+  for (const [what, parts] of [['no middle', kept.filter((_, i) => i !== 3)], ['two rates', [...kept, [1400, rate(157)]]]]) {
+    let refused = '';
+    try { liveZoom(image(...parts)); } catch (e) { refused = e.message; }
+    ok(refused.includes('want one of each'), `the settings' forms with ${what} are refused: ${J(refused)}`);
+  }
+  const m = liveZoom(image(...kept)).magnify, win = (shown, x, y, r) => magnifyWindow(null, m, { shown, at: ((x & 0xffff) << 16 | y & 0xffff) >>> 0, rate: r });
+  ok(J([win(1, 3, -6, 1000), win(0, 3, -6, 1000), win(1, 0, 0, 100), magnifyWindow(null, m, null)]) === J([{ at: [0.515, 0.47], part: 0.1 }, null, null, null]), `the area from the settings: ${J(win(1, 3, -6, 1000))}`);
+  // S-LVMAGNIFY: what the component does with each request, and no rule without its traces
+  const does = (...a) => { const v = magnifyStep(...a); return v && [v.method, v.d0 ?? null, v.mode ?? null]; };
+  ok(J([does('start', [0, 0], false), does('type', [1, 0], false), does('type', [0, 0], false), does('through', [0, 0], true), does('through', [5, 0], true), does('through', [5, 0], false),
+    does('through', [0, 0], false), does('scroll', [3, 0], true), does('end', [0, 0], true)])
+    === J([['frame', null, null], ['frame', null, null], ['zoom', 6, 1], ['normal', null, null], ['rate', 5, null], ['zoom', 5, 1], null, ['scroll', 3, null], ['normal', null, null]]), 'the component\'s step for each request');
+  ok(liveMagnify(new Uint8Array(4096)) === undefined, 'no trace of startZoomFrame: no rule');
   const T = 0x50000000 + 1536;
   // the getter: its call of the inner function eight bytes on, whose calls give the state's kind and index
   const getter = [1536 + 0x300, [0x1c, 0xcd, 0x08, 0x00, 0xe0, 0x14, 0xdf, 0x00, 0x04, 0x88, 0x3c, 0x50, 0xcd, 0x40, 0x00, 0xf0, 0x1c, 0x83, 0x88, 0xcd, 0x60, 0x00, 0x00, 0x00]];
@@ -89,15 +120,16 @@ export async function lvLoupeUnits() {
 
 // one Player session through the steps, the composed picture after each as [w, h, the pixels' R, G, B, 0], and
 // after a shot the frame its rec view holds and its file: {step, capture, file}
-async function run(mutant, steps) {
+async function run(mutant, steps, options = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   const { FatVolume, mbrPartition } = await import('../refs/fat.mjs');
   const { ycc_to_rgb } = await import('../src/lab/display.mjs');
+  const { magnifyFns } = await import('../src/lab/lvmagnify.mjs');
   const card = new SdCard(), holder = { open: () => card, save() {} };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, debug_api: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant },
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, debug_api: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, nvram: 'off', x_mutant: mutant, ...options },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: holder });
   const r = { steps: [], shots: [] };
   try {
@@ -124,7 +156,7 @@ async function run(mutant, steps) {
     for (const t of steps) {
       const [k, v] = t.split(':');
       (act[k] ?? (() => key(k)))(v);
-      r.steps.push({ name: t, picture: picture(), window: s.lv_window(), area: words() });
+      r.steps.push({ name: t, picture: picture(), window: s.lv_window(), area: words(), state: lab.sim.u32(magnifyFns(lab.image).state) >>> 0 });
     }
     r.used = pl.stand_ins_in_use();
   } catch (e) { r.error = e.stack.slice(0, 900); }
@@ -188,6 +220,10 @@ export async function magnifySession() {
   const y0 = column(r.steps[7].picture), y1 = column(r.steps[8].picture), y2 = 300 - 14 * 600 * 8 / 200 + 14 * SQUARE;
   ok(y0.length === 1 && near(y0[0], 300, 3) && y1.length === 1 && near(y1[0], y2, 3), `${MODEL}: the rows' edge at 14x and after down: ${J([y0, y1])}, want 300 and ${y2.toFixed(1)}`);
   notes.push(`${MODEL}: ${J(r.steps.map((t) => [t.name, t.window]))}; boxes ${J(box)}; the rows' edge ${y0} -> ${y1}`);
+  if (MODEL === 'E143') {
+    const s = await run(undefined, steps, { camapp: '1' }), at = (x) => J(x.steps.map((t) => t.window));
+    ok(!s.error && at(s) === at(r) && s.used.includes('S-LVMAGNIFY') && !r.used.includes('S-LVMAGNIFY'), `${MODEL} under control camapp 1: S-LVMAGNIFY gives the component's areas: ${s.error ?? at(s)}, want ${at(r)}`);
+  }
   // the control
   ok(r.used.includes('A-LVZOOM'), `${MODEL}: A-LVZOOM listed in use`);
   const m = await run('lv-unzoomed', steps.slice(0, 7)), me = m.steps.map((t) => edges(t.picture, ROW, LEFT, RIGHT));
@@ -220,6 +256,88 @@ export async function edgeSession() {
     if (i === at14 + 2) ok(new Set(Array.from({ length: 30 }, (_, k) => row(h - 1 - k))).size > 3, `${what}: the picture's last rows differ`);
   }
   return { checks, bad };
+}
+
+// The bodies whose shooting component does not run: a button's setting with Magnify's value (E122's EXP button has it
+// from the start), the button, the live view's width on the 720 pixels of the screen, and the rate one click of the
+// dial gives from 10x (E133's goes the other way)
+const STAND_IN = { E118: ['set:571=2268', 'shortcut', 720], E120: ['set:571=2268', 'shortcut', 720], E122: ['wait:1', 'exp', 720], E125: ['set:571=2274', 'ael', 720],
+  E130: ['set:47=2274', 'custom_key', 720], E133: ['set:47=2274', 'custom_key', 720, 7], E134: ['set:570=3352', 'ael', 720], E137: ['set:570=3352', 'ael', 720], E139: ['set:570=3352', 'ael', 640],
+  E140: ['set:47=3474', 'custom_key', 640], E142: ['set:47=3474', 'custom_key', 640], E144: ['set:570=3352', 'ael', 640], E148: ['set:1964=3352', 'ael', 640] };
+export async function standInSession() {
+  const bad = [], notes = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (!STAND_IN[MODEL]) return { checks: 1, bad: [`${MODEL}: run with OM_EMU_MODEL one of ${Object.keys(STAND_IN)}`], notes };
+  const [set, button, view, turned = 14] = STAND_IN[MODEL], square = view * 0.1 * 25 / (17.4 * 3), STOPPED = 0x02010202;
+  const steps = ['wait:500', 'scene:chart', set, 's1', button, button, 'dial:1', 'right', 'down', 'dial:-1', 'ok', button, button, 'play'];
+  const r = await run(undefined, steps), say = (l) => J(l.map((x) => +x.toFixed(1)));
+  ok(!r.error && r.steps.length === steps.length, `${MODEL}: every step runs: ${r.error}`);
+  if (r.error) return { checks, bad, notes };
+  // the edges in a row above the middle as far as the view has no marks: plain, the icons at the sides are left out
+  const seen = (t, to) => edges(t.picture, 181, 0, 720).filter((x) => Math.abs(x) < to), wide = view / 2 - 12, step = 3 / 200;
+  for (const [i, size, at, what] of [[3, 1, 0, 'the live view'], [4, 1, 0, 'the area\'s frame over it (the first press)'], [5, 10, 0, '10x (the second press)'], [6, turned, 0, `${turned}x (the main dial)`],
+    [7, turned, -turned * view * step, 'the area moved right by 3 / 200 of the frame'], [8, turned, -turned * view * step, 'moved down (the columns stay)'], [9, 10, -10 * view * step, '10x again, where it was moved to'],
+    [10, 1, 0, 'left with OK'], [12, 10, -10 * view * step, 'magnified again: the area is kept']]) {
+    const to = size === 1 ? 280 : wide, got = seen(r.steps[i], to);
+    ok(every(got, size * square, at, -to, to), `${MODEL}, ${what}: edges every ${(size * square).toFixed(1)} pixels from ${at.toFixed(1)}: ${got.length}, ${say(got)}`);
+  }
+  // the edge of two rows of squares, in a column 60 pixels right of the middle: down moves the area by 6 / 200 of the
+  // height
+  const column = ([w, h, px]) => { const lit = (y) => px[4 * (y * w + w / 2 + 60) + 1] > 154, out = []; for (let y = 30; y < h - 30; y++) if (lit(y) !== lit(y - 1)) out.push(y); return out; };
+  const y0 = column(r.steps[7].picture), y1 = column(r.steps[8].picture), y2 = 240 - turned * 480 * 6 / 200;
+  ok(y0.some((y) => near(y, 240, 3)) && y1.some((y) => near(y, y2, 3)) && !y1.some((y) => near(y, 240, 3)), `${MODEL}: the rows' edge before and after down: ${J([y0, y1])}, want 240 and ${y2.toFixed(1)}`);
+  ok(r.steps[13].window === null, `${MODEL}: PLAY leaves the enlarged picture: ${J(r.steps[13].window)}`);
+  // running with the AF frame's area, 0x01010102; E120 has 0x01030202 while the picture is enlarged (X)
+  const states = r.steps.map((t) => t.state);
+  ok([3, 10, 13].every((i) => states[i] === STOPPED) && [4, 5, 9, 12].every((i) => [0x01010102, 0x01030202].includes(states[i])), `${MODEL}: the capability's state is lent for magnify alone: ${J(states.map((x) => x.toString(16)))}`);
+  ok(r.used.includes('A-LVZOOM') && r.used.includes('S-LVMAGNIFY'), `${MODEL}: A-LVZOOM and S-LVMAGNIFY listed in use`);
+  notes.push(`${MODEL}: ${J(r.steps.map((t) => [t.name, t.window]))}; the rows' edge ${y0} -> ${y1}`);
+  // the control: the same screen without the stand-in
+  const m = await run('no-lvmagnify', steps.slice(0, 7)), corner = ([w, h, px]) => { let n = 0; for (let y = h - 50; y < h - 10; y++) for (let x = 20; x < 90; x++) { const o = 4 * (y * w + x); if (px[o + 1] > 180 && px[o] < 90) n++; } return n; };
+  ok(!m.error && [5, 6].every((i) => every(seen(m.steps[i], 280), square, 0, -280, 280) && m.steps[i].window === null), `${MODEL}, the mutant no-lvmagnify keeps the squares' size: ${m.error ?? say(seen(m.steps[5], 280))}`);
+  ok(!m.error && corner(m.steps[5].picture) > 50 && corner(m.steps[3].picture) === 0, `${MODEL}, the mutant: the screen says 10x all the same: ${m.error ?? J([corner(m.steps[3].picture), corner(m.steps[5].picture)])} green pixels`);
+  ok(!m.used?.includes('A-LVZOOM') && !m.used?.includes('S-LVMAGNIFY'), `${MODEL}, the mutant: neither listed`);
+  return { checks, bad, notes };
+}
+
+// The requests' ids, startZoomFrame's to scrollZoomThrough's and setThroughType's, by body (X: E118 and E143 sent them)
+const IDS = { E118: [16433, 16457], E120: [16433, 16457], E122: [16433, 16457], E125: [16433, 16457], E129: [16433, 16457], E130: [16433, 16457], E132: [16433, 16457], E133: [16433, 16457],
+  E134: [16433, 16457], E137: [966, 990], E139: [971, 995], E140: [966, 990], E142: [966, 990], E143: [966, 989], E144: [971, 995], E145: [976, 1000], E146: [966, 989], E147: [966, 989], E148: [967, 991] };
+export async function magnifyRules() {
+  const bad = [], notes = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const fs = await import('node:fs'), REPO = new URL('../../', import.meta.url).pathname;
+  const { MODELS, romPath } = await import('../src/fw/models.mjs');
+  const { expandImage } = await import('../src/fw/expand.mjs');
+  const { liveZoom, liveMagnify } = await import('../src/fw/facts.mjs');
+  const kept = [], read = [];
+  for (const [code, m] of Object.entries(MODELS)) {
+    const file = REPO + romPath(m);
+    if (!IDS[code] || !fs.existsSync(file)) continue;
+    const img = expandImage(new Uint8Array(fs.readFileSync(file)), { base: m.image_base, preload: [] });
+    let F, z;
+    try { F = liveMagnify(img); z = liveZoom(img).magnify; } catch (e) { ok(false, `${code}: ${e.message}`); continue; }
+    const [start, type] = IDS[code];
+    ok(J(F?.ids) === J({ start, end: start + 1, through: start + 2, type, scroll: start + 3 }), `${code}: the requests' ids ${J(F?.ids)}`);
+    ok(z !== undefined && F.create.fn < F.mode.fn && [F.normal, F.frame, F.zoom, F.rate, F.scroll].every((f) => Math.abs(f.fn - F.instance.fn) < 0x400), `${code}: magnify's words and the controller's methods: ${J([z, F])}`);
+    if (z?.settings) kept.push(code);
+    read.push(code);
+    if (code !== 'E143') continue;
+    // the controls: the step that makes the controller's parts changed, and a second one
+    const o = F.create.fn - 0x50000000, at = img.indexOf(0xfa, o + 0x22);
+    for (const [what, change] of [['changed', (x) => { x[at + 2] ^= 4; }], ['twice', (x) => { x.copyWithin(0x100, at - 1, at + 20); }]]) {
+      const x = img.slice(); change(x);
+      let refused = '';
+      try { liveMagnify(x); } catch (e) { refused = e.message; }
+      ok(refused.includes(`${what === 'twice' ? 2 : 0} places of createLiveViewParts`), `createLiveViewParts ${what} is refused: ${J(refused)}`);
+    }
+  }
+  ok(read.includes('E143') && J(kept) === J(['E118', 'E120', 'E122'].filter((c) => read.includes(c)).sort((a, b) => read.indexOf(a) - read.indexOf(b))), `the bodies that keep the area in settings: ${kept} of ${read}`);
+  notes.push(`${read.length} bodies read`);
+  return { checks, bad, notes };
 }
 
 // edges every `size` pixels from `at`, all that lie between x0 and x1 (from the middle), within tol
@@ -272,10 +390,12 @@ export async function teleSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2), want = (x) => argv.length === 0 || argv.includes(x) || (x !== '--units' && argv.includes('--session'));
+  const byHand = ['--rules', '--stand-in'];         // not in --session, nor without an argument
   let n = 0;
-  for (const [flag, name, fn] of [['--units', 'the part of the sensor shown, units', lvLoupeUnits], ['--magnify', 'magnify', magnifySession], ['--edge', 'magnify at the frame\'s corner', edgeSession],
+  for (const [flag, name, fn] of [['--units', 'the part of the sensor shown, units', lvLoupeUnits], ['--rules', 'magnify\'s rules on the bodies in unpacked/', magnifyRules],
+    ['--magnify', 'magnify', magnifySession], ['--edge', 'magnify at the frame\'s corner', edgeSession], ['--stand-in', 'magnify without the shooting component', standInSession],
     ['--tele', 'the Digital Tele-converter', teleSession]]) {
-    if (!want(flag)) continue;
+    if (!(byHand.includes(flag) ? argv.includes(flag) : want(flag))) continue;
     const r = await fn();
     console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`);
     (r.notes ?? []).forEach((x) => console.log('   note:', x));

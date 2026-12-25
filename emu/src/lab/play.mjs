@@ -2007,7 +2007,7 @@ export class PlaySession extends N.NavSession {
     this.zoom_drive = null;        // S-ZOOMDRV while the zoom lever is held: { dir, from_ns, from_mm } (zoomdrv.mjs)
     this.zoom_driven = false;      // S-ZOOMDRV ran in this session
     this.lv_zoomed = false;        // A-LVZOOM: the live view showed a part of the sensor's frame (lvarea.mjs)
-    this.lv_tele = null;           // the Digital Tele-converter's settings, {on, ratio in percent} (tele_read)
+    this.lv_tele = null;           // the converter's settings, {on, ratio in percent, magnify: magnify's where it has any} (tele_read)
     this.zoom_replan = null;       // the lab time a native lens has told the camera its new zoom step by (lens_moved)
     this.lv = null;                // the live view's attach: { device, address, start, geometry, area (its registers), key, step }
     this.through_off = false;      // S-THROUGH: the application stopped its through image (the menu)
@@ -5053,7 +5053,7 @@ export class PlaySession extends N.NavSession {
   // for all of it, without a call of the firmware. The mutant lv-unzoomed ignores magnify and tele-unzoomed the converter,
   // as the lab did before (test/test_lvloupe.mjs's controls)
   lv_window() {
-    const magnify = this.opts.mutant === 'lv-unzoomed' ? null : LV.magnifyWindow(this.lab.sim, LV.zoomFns(this.lab.image).magnify);
+    const magnify = this.opts.mutant === 'lv-unzoomed' ? null : LV.magnifyWindow(this.lab.sim, LV.zoomFns(this.lab.image).magnify, this.lv_tele?.magnify);
     return magnify ?? this.tele_window();
   }
   tele_window() { return this.lv_tele === null || this.opts.mutant === 'tele-unzoomed' ? null : LV.teleWindow(this.lv_tele.on, this.lv_tele.ratio); }
@@ -5063,23 +5063,25 @@ export class PlaySession extends N.NavSession {
     if (ratio === null || this.opts.mutant === 'tele-unzoomed') return;
     for (const v of [view, ...(view.merge ?? [])]) v.window = LV.teleWindow(1, ratio);
   }
-  // The converter's two settings: read with the application's getter at each attach, then followed at every write of the
-  // camera states that keep them (STATE_WRITE: d0 kind, d1 index, a1 the value), since a histogram run asks for the frame
-  // where the lab may not call the firmware. The reads move no lab time
+  // The converter's two settings and, on the bodies that keep magnify in settings (E118, E120, E122: facts.mjs
+  // liveZoom, docs/model-survey.md finding 187), its three: read with the application's getter at each attach, then
+  // followed at every write of the camera states that keep them (STATE_WRITE: d0 kind, d1 index, a1 the value), since
+  // a histogram run asks for the frame where the lab may not call the firmware. The reads move no lab time
   tele_read() {
-    const { lab } = this, T = LV.zoomFns(lab.image).tele;
+    const { lab } = this, { tele: T, magnify } = LV.zoomFns(lab.image), kept = Object.entries(magnify?.settings ?? {});
     if (T === undefined || isUnmapped(STATE_WRITE)) return;
     const mt = lab.sim.m, held = mt?.machineTime ? mt.timeHold(true) : false, u16 = (v) => v & 0xFFFF;
-    const call = (fn, d0, a0 = 0) => u16(lab.call(fn, { d0, a0 }, null, null, 2000000).d0);
+    const call = (fn, d0, a0 = 0) => lab.call(fn, { d0, a0 }, null, null, 2000000).d0 >>> 0, value = (v, k) => k === 'at' ? v >>> 0 : u16(v);
     try {
-      this.lv_tele = { on: call(T.get, T.on), ratio: call(T.get, T.ratio) };
+      this.lv_tele = { on: u16(call(T.get, T.on)), ratio: u16(call(T.get, T.ratio)), magnify: kept.length ? Object.fromEntries(kept.map(([k, id]) => [k, value(call(T.get, id), k)])) : null };
       if (this.tele_watched) return;
       this.tele_watched = true;
-      const out = lab.alloc(new Uint8Array(4), 4), at = (id) => [call(T.kind, id, out), call(T.index, id)], on = at(T.on), ratio = at(T.ratio);
-      const is = (r, [kind, index]) => u16(r.d0) === kind && u16(r.d1) === index;
+      const out = lab.alloc(new Uint8Array(4), 4), at = (id) => [u16(call(T.kind, id, out)), u16(call(T.index, id))], on = at(T.on), ratio = at(T.ratio);
+      const states = kept.map(([k, id]) => [k, at(id)]), is = (r, [kind, index]) => u16(r.d0) === kind && u16(r.d1) === index;
       lab.observe(STATE_WRITE, (l, r) => {
         if (is(r, on)) this.lv_tele.on = u16(r.a1);
         else if (is(r, ratio)) this.lv_tele.ratio = u16(r.a1);
+        else for (const [k, s] of states) if (is(r, s)) this.lv_tele.magnify[k] = value(r.a1, k);
       }, 'obs-lv-tele');
     } finally { if (mt?.machineTime) mt.timeHold(held); }
   }

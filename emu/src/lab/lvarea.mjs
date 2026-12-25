@@ -55,14 +55,19 @@ export function areaFns(img) { if (!rules.has(img)) rules.set(img, liveArea(img)
 // frame's 4:3, so at the upper and lower edges it would leave the frame by 2.2 % of its height at 3 times: it is
 // kept inside, that much off the area's middle. At 1:1 the rectangle is the window's middle square, a fourth of the
 // sensor's width at 3 times where the area has a third.
-// The word `shown` tells the magnified picture from the first press, which only draws the area's frame.
+// The word `shown` tells the magnified picture from the first press, which only draws the area's frame. E118, E120 and
+// E122 keep the three in settings instead, whose values the caller passes as {shown, at, rate} (play.mjs lv_window;
+// `at` x in the high half, y in the low; docs/model-survey.md finding 187).
 export function zoomFns(img) { if (!zooms.has(img)) zooms.set(img, liveZoom(img)); return zooms.get(img); }
-export function magnifyWindow(sim, m) {
-  if (m === undefined || !sim.u32(m.shown) || !sim.read(m.on, 1)[0]) return null;
-  const b = sim.read(m.x, 6), s16 = (o) => (b[o] | b[o + 1] << 8) << 16 >> 16, rate = s16(4);
+export const magnifyShown = (sim, m, kept = null) => m !== undefined && (m.settings === undefined ? sim.u32(m.shown) !== 0 : kept?.shown === 1);
+export function magnifyWindow(sim, m, kept = null) {
+  if (!magnifyShown(sim, m, kept)) return null;
+  const s16 = (v) => v << 16 >> 16, half = (p) => { const b = sim.read(p, 2); return b[0] | b[1] << 8; };
+  if (m.settings === undefined && !sim.read(m.on, 1)[0]) return null;
+  const [x, y, rate] = (m.settings === undefined ? [half(m.x), half(m.y), half(m.rate)] : [kept.at >>> 16, kept.at, kept.rate]).map(s16);
   if (rate <= 100) return null;
   const part = 100 / rate, inside = (c) => Math.min(1 - part / 2, Math.max(part / 2, 0.5 + c / m.unit));
-  return { at: [inside(s16(0)), inside(s16(2))], part };
+  return { at: [inside(x), inside(y)], part };
 }
 // The Digital Tele-converter: on where its setting is 1 and its ratio over 100 percent (the application's own test, facts.mjs
 // liveZoom tele); the middle of the frame, 100 over the ratio of its sides. on, ratio: the two settings' values. While

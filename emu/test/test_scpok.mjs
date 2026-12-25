@@ -1,15 +1,14 @@
 // E125's Super Control Panel at OK, E143's, E146's and E147's AF Target Mode Settings screen, and S-HEAP's block sizes
 // and its pools' memory (docs/model-survey.md findings 176 and 184, docs/hle-gaps/4.4.md 4.4.16; src/lab/play.mjs
-// heapPools, src/fw/facts.mjs heapBlocks and heapMemory, src/fw/models.mjs heap_blocks):
+// heapPools, src/fw/facts.mjs heapBlocks and heapMemory):
 //   heapBlocksUnits    (the main blocks unpacked, no session) heapBlocks at each body's malloc: the pools' limits and
 //                      block sizes, each block 64 bytes over its limit, in the three forms of malloc; heapMemory at
-//                      malloc and free: three memories apart, pool 2's the lab's HEAP..HEAP_END, and each pool's get and
-//                      release; an address that is no malloc and images with the forms cut are thrown; heapPools'
-//                      option values; heap_blocks is 'pool' on E143, E146 and E147 alone, and the clear in the AF Target
-//                      Mode Settings screen's constructor, read from the image, ends past the request and inside the
-//                      pool's block
+//                      malloc and free: three memories apart, pool 2's the lab's HEAP..HEAP_END, CPU 0's share of each
+//                      (CPU0), and each pool's get and release; an address that is no malloc and images with the forms cut are thrown; heapPools'
+//                      option values; the clear in the AF Target Mode Settings screen's constructor, read from the
+//                      image, ends past the request and inside the pool's block
 //   heapOwnSession     (bin/test.mjs runs E130, a body of the id form, in a child) a session on the default, 'own':
-//                      every block handed out lies in its pool's memory on a block's bound, live blocks never overlap,
+//                      every block handed out lies in CPU 0's share of its pool on a block's bound, live blocks never overlap,
 //                      and each pool's own get gives a block nobody holds, which its release takes back; the frames of
 //                      the start, the menu, S1, S2 and playback are those of OM_HEAP_BLOCKS=16. Controls: 'pool', whose
 //                      small blocks are not in their pools' memory; and pool 2's get run natively, which gives a
@@ -25,7 +24,10 @@
 //                      object. E143 then goes on through the page's rows, which stopped at 0x00008940 at the screen's
 //                      second opening until 2026-12-24, and ends on the screen. Control: OM_HEAP_BLOCKS=16, where the
 //                      clear ends past the block and E143's walk stops there at its last OK
-//   OM_EMU_MODEL=E125 node emu/test/test_scpok.mjs      (E143, E146, E147: afTargetSession; another body:
+//   heapShareSession   (E143, after afTargetSession) shooting, playback and the menu with subject detection on, where
+//                      CPUs 2 and 3 take blocks with the firmware's own malloc, traced: theirs lie past CPU 0's share of
+//                      the pool, every one of S-HEAP's in it. Control: OM_HEAP_BLOCKS=pool, S-HEAP's past the share
+//   OM_EMU_MODEL=E125 node emu/test/test_scpok.mjs      (E143, E146, E147: afTargetSession, E143 heapShareSession too; another body:
 //                                                       heapOwnSession; no model: the units alone)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,6 +39,8 @@ const PANEL = 'SS_MENU_LV/ID_ST_MENU_DTL_SCP', SHOOTING = 'SS_COMMON/ID_ST_CA_RE
 const MALLOC = 0x50002FDC, FREE = 0x5000300E, HEAP = 0x62424700, HEAP_END = 0x6268D380;     // E143's, as src/lab/hle.mjs names them
 const BIG = [[192, 256], [2112, 2176], [16448, 16512]], SMALL = [[128, 192], [2048, 2112], [16384, 16448]];
 const LARGE_BODIES = ['E143', 'E146', 'E147'];
+// CPU 0's blocks of each pool: the E143 and E144 families, E142 and E140, the others
+const CPU0 = (code) => (['E143', 'E146', 'E147', 'E144', 'E148', 'E139'].includes(code) ? [3013, 430, 57] : ['E142', 'E140'].includes(code) ? [3040, 448, 64] : [3072, 480, 64]);
 // the keys from each cell to the next: a walk over the d-pad's graph that takes every cell once
 const TOUR = ['', 'right', 'right', 'right', 'down', 'right', 'down', 'right', 'right', 'right', 'right', 'down', 'right', 'right', 'down',
   'right', 'right', 'right', 'right', 'down', 'right', 'right', 'right', 'right down', 'right', 'right', 'down right down', 'down down'];
@@ -76,11 +80,11 @@ export async function heapBlocksUnits() {
     if (!Array.isArray(mem)) { ok(false, `${code}: ${mem}`); continue; }
     ok(JSON.stringify(mem.map((m) => [m.limit, m.block])) === JSON.stringify(want) && mem[2].lo === own(HEAP) && mem[2].hi === own(HEAP_END),
       `${code}: pool 2's memory ${mem[2].lo.toString(16)}..${mem[2].hi.toString(16)} is the lab's heap`);
+    ok(JSON.stringify(mem.map((m) => (m.cpu0 - m.lo) / m.block)) === JSON.stringify(CPU0(code)) && mem.every((m) => m.cpu0 < m.hi), `${code}: CPU 0's blocks ${mem.map((m) => (m.cpu0 - m.lo) / m.block)}`);
     const by = [...mem].sort((a, b) => a.lo - b.lo), fns = new Set(mem.flatMap((m) => [m.get, m.put]));
     ok(by.every((m, k) => m.hi > m.lo && (!k || by[k - 1].hi <= m.lo)) && fns.size === 6, `${code}: three memories apart, six functions: ${JSON.stringify(mem)}`);
     ok(/free does not start with/.test(thrown(() => heapMemory(img, at, free + 1))), `${code}: a byte past free is thrown`);
     ok(/no 'cmp <limit>,d0; bhi' for pool 0/.test(thrown(() => heapBlocks(img, at + 1))), `${code}: a byte past malloc is thrown`);
-    ok(m.heap_blocks === (AF_TARGET[code] ? 'pool' : undefined), `${code}'s heap_blocks: ${m.heap_blocks}`);
     if (code === 'E130') {
       // the id form with one byte changed: the get's `add 64,d1` (0x500026c9), pool 1's id, the get's size for pool 1
       // (0x500026b7), and pool 0's end in free (0x50002322), no more a whole number of blocks
@@ -89,6 +93,11 @@ export async function heapBlocksUnits() {
       ok(/pool 1 is neither an index, a get nor an id/.test(thrown(() => heapBlocks(cut(0x22ef, 3), at))), 'E130: another id is thrown');
       ok(/loads the sizes 128,16384, want 128,2048,16384/.test(thrown(() => heapBlocks(cut(0x26b9, 9), at))), 'E130: a get of another size is thrown');
       ok(/no whole number of 192-byte blocks/.test(thrown(() => heapMemory(cut(0x2324, 0xc1), at, free))), "E130: a pool's end off its blocks is thrown");
+      ok(/pool 0: 0 tables of the cores' counts/.test(thrown(() => heapMemory(cut(0x2617, 0xcb), at, free))), "E130: a get without CPU 0's count is thrown");
+    }
+    if (code === 'E143') {
+      const cut = img.slice(); cut[0x31f3] = 0xcb;          // pool 0's `mov 3013,d0` for CPU 0
+      ok(/pool 0: 0 counts for CPU 0/.test(thrown(() => heapMemory(cut, at, free))), "E143: a get without CPU 0's count is thrown");
     }
     const af = AF_TARGET[code];
     if (af) {
@@ -102,6 +111,8 @@ export async function heapBlocksUnits() {
       const cut = img.slice(), get = 0x247b;                // the first pool's get without its scaling
       for (let p = get; p < get + 0xa0; p++) if (cut[p] === 0xfb && cut[p + 4] === 0xfc) cut[p] = 0xcb;
       ok(/scales its index 0 times/.test(thrown(() => heapBlocks(cut, at))), `E125: a get without its scaling is thrown: ${thrown(() => heapBlocks(cut, at))}`);
+      const c = img.slice(); c[0x2495] = 0xcb;              // its `mov 3072,d0` for CPU 0
+      ok(/pool 0: 0 counts for CPU 0/.test(thrown(() => heapMemory(c, at, free))), "E125: a get without CPU 0's count is thrown");
     }
   }
   for (const v of [undefined, null, '', '16']) ok(heapPools(v, null).length === 0, `heap blocks ${v}: no pools`);
@@ -210,6 +221,41 @@ export async function afTargetSession() {
   return { checks, bad };
 }
 
+const SHARE_KEYS = ['scene:preset=moving', 'SET:1682=1', 'wait:1500', 's2', 'wait:1500', 'play', 'menu', 'menu', 'play', 's2', 'wait:1000'];
+export async function heapShareSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const code = process.env.OM_EMU_MODEL, RET = '0x50002ffc';   // malloc's ret, a0 the block
+  const { openSession } = await import('../host/session.mjs');
+  const { heapMemory } = await import('../src/fw/facts.mjs');
+  const HLE = await import('../src/lab/hle.mjs'), was = process.env.OM_HEAP_BLOCKS;
+  const run = async (blocks) => {
+    if (blocks === undefined) delete process.env.OM_HEAP_BLOCKS; else process.env.OM_HEAP_BLOCKS = blocks;
+    const s = await openSession({ model: code, say: () => {}, settle: 600, goOn: true });
+    try {
+      const lab = s.player.session.lab, others = [];
+      await s.step(`trace:${RET}@2,${RET}@3`);
+      for (const k of SHARE_KEYS) {
+        const r = await s.step(k);
+        if (!r.ok) { ok(false, `${code} ${blocks ?? 'default'}: ${k}: ${r.error?.slice(0, 200)}`); break; }
+        for (const h of r.hits ?? []) if (h.core >= 2) others.push([h.core, Number(h.regs.a0)]);
+      }
+      return { mem: heapMemory(lab.image, HLE.MALLOC, HLE.FREE), others, top: lab.heap };
+    } finally { s.close(); }
+  };
+  const h = (x) => x.toString(16);
+  try {
+    const a = await run(undefined), at = (x) => a.mem.find((m) => x >= m.lo && x < m.hi);
+    ok(a.others.length > 4 && [2, 3].every((n) => a.others.some(([c]) => c === n)) && a.others.every(([, x]) => at(x) && x >= at(x).cpu0),
+      `${code}: CPUs 2 and 3 took ${a.others.length} blocks past CPU 0's shares: ${a.others.slice(0, 8).map(([c, x]) => `${c} ${h(x)}`)}`);
+    ok(a.top <= a.mem[2].cpu0, `${code}: S-HEAP's blocks of pool 2 end at ${h(a.top)}, CPU 0's share at ${h(a.mem[2].cpu0)}`);
+    const b = await run('pool');                            // the control
+    ok(b.top > b.mem[2].cpu0, `${code}, 'pool': S-HEAP's blocks end at ${h(b.top)}, past CPU 0's share`);
+  } finally { if (was === undefined) delete process.env.OM_HEAP_BLOCKS; else process.env.OM_HEAP_BLOCKS = was; }
+  return { checks, bad };
+}
+
 const OWN_KEYS = ['wait:1000', 's1', 'menu', 'right', 'down', 'menu', 's1', 's2', 'wait:1500', 'play', 'left', 'play'];
 export async function heapOwnSession() {
   const bad = [];
@@ -236,7 +282,7 @@ export async function heapOwnSession() {
   };
   // the blocks handed out that do not lie in their request's pool, on a bound of its blocks (pool 2's memory holds the
   // bring-up's packed blocks first, so its bound is not the block's)
-  const astray = () => given.filter(([a, size, n]) => { const k = mem.findIndex((m) => n <= m.limit), m = mem[k]; return !m || size !== m.block || a < m.lo || a + size > m.hi || (k < 2 && (a - m.lo) % size); });
+  const astray = () => given.filter(([a, size, n]) => { const k = mem.findIndex((m) => n <= m.limit), m = mem[k]; return !m || size !== m.block || a < m.lo || a + size > m.cpu0 || (k < 2 && (a - m.lo) % size); });
   const overlaps = () => { const l = [...lab.heap_sizes].sort((x, y) => x[0] - y[0]); return l.filter(([a], k) => k && l[k - 1][0] + l[k - 1][1] > a).length; };
   const pairCall = (fn, regs) => lab.call(fn, regs, null, null, 2000000);
   try {
@@ -270,6 +316,7 @@ export async function heapOwnSession() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const model = process.env.OM_EMU_MODEL, u = await heapBlocksUnits(), name = model === 'E125' ? "E125's panel at OK" : AF_TARGET[model] ? `${model}'s AF target screen` : `${model}'s pools in their own memory`;
   const s = model === 'E125' ? await scpOkSession() : AF_TARGET[model] ? await afTargetSession() : model ? await heapOwnSession() : null;
+  if (model === 'E143') { const h = await heapShareSession(); s.checks += h.checks; s.bad.push(...h.bad); }
   console.log(`S-HEAP's block sizes: ${u.checks - u.bad.length}/${u.checks} (${u.bodies} bodies)${s ? `; ${name} ${s.checks - s.bad.length}/${s.checks}` : ''}`);
   [...u.bad, ...(s?.bad ?? [])].forEach((x) => console.log('  ', x));
   process.exitCode = u.bad.length + (s?.bad.length ?? 0) ? 1 : 0;

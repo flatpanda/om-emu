@@ -26,11 +26,12 @@
 //               frame getter's aspect pair from the offer's aspect code (src/fw/models.mjs mdet), so the frames
 //               DISP_FRAME draws follow the aspect TAKE offers (X). With MDET started and the live scene shown,
 //               S-TAKEFRAME's frame mode has the subject bit (camapp.mjs take_subject_frames). The buffer id names a
-//               640 x 480 YC buffer (Y plane, then C plane: 614,400 bytes) the stand-in takes from S-HEAP once; the YC
-//               buffer manager's calls for that id (lock, address, release) are answered for it (the id's bank is one
-//               the manager refuses natively, so it names no buffer of the firmware's), others run natively. The buffer
-//               is not written: nothing reads its pixels (S-DML does not run the network). That TAKE offers every frame
-//               step and the frame's size are I (take_mov's YC frame is not read, spec 4.2). TAKE's message 81, which
+//               640 x 480 YC buffer (Y plane, then C plane: 614,400 bytes) at an address of the lab's with no memory
+//               behind it (YC_AT); the YC buffer manager's calls for that id (lock, address, release) are answered for
+//               it (the id's bank is one the manager refuses natively, so it names no buffer of the firmware's), others
+//               run natively. Nothing reads its pixels (S-DML does not run the network; until 2026-12-25 it was a block
+//               of S-HEAP's, more than half of CPU 0's share of the pool). That TAKE offers every frame step and the
+//               frame's size are I (take_mov's YC frame is not read, spec 4.2). TAKE's message 81, which
 //               TAKE's callback posts at a change of LAF's tracking status, stays in TAKE's queue: take_serve, which
 //               hands it on as TAKE's handler would (take_mov's LAF mode, TAKE_MOV's start, LAF's end), runs only in a
 //               test (spec 5.9: LAF started without the chase requests TAKE_MOV's frame events would bring writes no
@@ -175,7 +176,9 @@ const LIMIT = 2000000;
 // S-TAKEMDET's YC frame: 640 x 480, a Y plane then a C plane (dml_set_control_reg's +307200, spec 5.2), 128-byte
 // aligned (the engine's input address registers hold (address >> 7) << 3); its buffer id: bank 0x77, element 1 (the
 // manager refuses banks of 119 and up)
-const YC_W = 640, YC_H = 480, YC_BYTES = 2 * YC_W * YC_H, YC_ALIGN = 128, YC_ID = 0x7701;
+const YC_W = 640, YC_H = 480, YC_ID = 0x7701;
+// the buffer's address: in the lab stub's range, past every lab region (src/dev/stub.mjs refuses a load or store there)
+const YC_AT = 0x8A400000;
 const STILL = 0, NO_ZOOM = 100;
 // S-TAKEMDET's pace: an offer per 1/15 s of lab time, S-SCENE's frame step (play.mjs SCENE_STEP_NS), still scene or
 // moving (I: take_mov offers each live-view frame; the lab's live view moves at that step)
@@ -319,7 +322,7 @@ export class MdetDl {
     // S-LEARNDATA
     lab.hook(f.learning.read, (h, r) => this.learning_read(h, r), 'S-LEARNDATA');
     // S-TAKEMDET: the YC buffer
-    this.yc = this.heap_block(YC_BYTES, YC_ALIGN);
+    this.yc = YC_AT;
     const yc = (answer) => (h, r) => ((r.d0 & 0xFFFF) === YC_ID ? h.finish(r, { d0: answer() }) : lab.passthrough(r));
     lab.hook(f.yc.lock, yc(() => 0), 'S-TAKEMDET lock');
     lab.hook(f.yc.address, yc(() => this.yc), 'S-TAKEMDET address');
@@ -349,7 +352,7 @@ export class MdetDl {
     this.pdt = lab.sim.m.devices.pdt;
     if (!this.pdt) throw new MdetError('H-CPU3MDET: the machine has no PDT / TRC unit (src/fw/board.mjs pdt)');
     lab.hook(f.post.busy, (h, r) => { throw new MdetError(`S-TAKEMDET: MDET's request slot is busy at a post from ${where(r.mdr)}: its retry timer is not modelled`); }, 'S-TAKEMDET busy');
-    this.yc = this.heap_block(YC_BYTES, YC_ALIGN);
+    this.yc = YC_AT;
     this.learn_rec = this.heap_block(8, 4);
     lab.sim.write(this.learn_rec, pack('<II', f.learning.dest, f.learning.size));
     const yc = (answer) => (h, r) => ((r.d0 & 0xFFFF) === YC_ID ? h.finish(r, { d0: answer() }) : lab.passthrough(r));
@@ -423,7 +426,7 @@ export class MdetDl {
   // A block from S-HEAP's memory, kept for the session (aligned up; S-HEAP's bump, as its malloc takes new blocks)
   heap_block(size, align) {
     const lab = this.lab(), a = Math.ceil(lab.heap / align) * align;
-    if (a + size > HEAP_END) throw new MdetError(`S-TAKEMDET: S-HEAP has no ${size} bytes left for the YC buffer (at ${h8(lab.heap)})`);
+    if (a + size > HEAP_END) throw new MdetError(`S-TAKEMDET: S-HEAP has no ${size} bytes left (at ${h8(lab.heap)})`);
     lab.heap = a + size;
     lab.heap_sizes.set(a, size);
     return a;

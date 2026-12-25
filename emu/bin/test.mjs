@@ -1157,7 +1157,8 @@ if (take("S-HEAP's pools in their own memory on E130")) {
 }
 // the AF Target Mode Settings screen (test_scpok.mjs, docs/hle-gaps/4.4.md 4.4.16) on E143, E146 and E147, each in a
 // process of its own: its constructor clears 1464 bytes (E147 1688) past its request, inside the pool's block; on E143
-// the page's rows and the screen again; control: the 16-byte packing, where that walk stops at 0x00008940
+// the page's rows and the screen again; control: the 16-byte packing, where that walk stops at 0x00008940. E143 then
+// shoots with subject detection on, where CPUs 2 and 3 run malloc natively: no block of S-HEAP's in their shares
 if (take("the AF Target Mode Settings screen on S-HEAP's blocks")) {
   for (const m of ['E143', 'E146', 'E147']) {
     const r = await spawnPool(process.execPath, [new URL('../test/test_scpok.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });

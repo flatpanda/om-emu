@@ -138,7 +138,7 @@ export async function colourEditSession() {
       pl.close_session(); pl.open_session();
       ok(pl.session !== s && pl.stand_ins_in_use().includes('S-SATMAP') && SAID.test(pictureSource(pl.stand_ins_in_use())), `${tag}: said in the next session too`);
       // and there Shadow Adj is the first edit: the play module stores 112 bytes in a block of 14 it asked for (E143
-      // 0x518afaae), which stopped the session on E143 while S-HEAP packed its blocks to 16 bytes (heap_blocks, 'pool' now)
+      // 0x518afaae), which stopped the session on E143 while S-HEAP packed its blocks to 16 bytes (play.mjs heapPools)
       const s2 = pl.session, lab2 = s2.lab, run2 = () => lab2.sim.m.devices.imgsat.runs, had = files().size;
       const wait = (ns) => { const to = lab2.lab_time() + ns; while (lab2.lab_time() < to) s2.idle_slice(Math.min(to, lab2.lab_time() + 50e6)); };
       const tap = (k) => { s2.key(k, 'down'); s2.camapp.pump(); wait(150e6); s2.key(k, 'up'); s2.camapp.pump(); wait(1200e6); };

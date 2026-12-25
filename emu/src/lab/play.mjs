@@ -1335,13 +1335,16 @@ export function heapFill(v) {
   return buf;
 }
 
-// The block S-HEAP hands out for a request (OM_HEAP_BLOCKS=16|pool|own, opts.heap_blocks; else MODEL_INFO.heap_blocks,
-// else own): '16', the request rounded up to 16 bytes, the lab's packing until 2026-12-23; 'pool', the firmware heap's
-// own block sizes (src/fw/facts.mjs heapBlocks), so what the code stores past the end of a request lands, as on the
-// camera, in the rest of its own block (at least 64 bytes) and not in the next one, all of them from the memory of the
-// heap's pool 2 (HEAP..HEAP_END); 'own', those blocks each from its own pool's memory (heapMemory). A request over the
-// last pool's limit, which the firmware refuses, is rounded to 16 in the first two; in 'own' the firmware's malloc
-// answers it itself. Returns [[limit, block]], [] for '16'
+// The block S-HEAP hands out for a request (OM_HEAP_BLOCKS=16|pool|own, opts.heap_blocks; else own): '16', the request
+// rounded up to 16 bytes, the lab's packing until 2026-12-23; 'pool', the firmware heap's own block sizes
+// (src/fw/facts.mjs heapBlocks), so what the code stores past the end of a request lands, as on the camera, in the rest
+// of its own block (at least 64 bytes) and not in the next one, all of them from the memory of the heap's pool 2
+// (HEAP..HEAP_END); 'own', those blocks each from its own pool's memory (heapMemory), as far as CPU 0's share of it
+// goes. The pools hold the shares of CPUs 1 to 3 too, whose own malloc runs natively: with the first two S-HEAP's
+// blocks and theirs overlap once pool 2's memory is used past CPU 0's 57 blocks (X, E143 with subject detection and
+// 'pool': a block CPU 2 took lay on seven live ones; docs/model-survey.md finding 184), so both are for a control
+// alone. A request over the last pool's limit, which the firmware refuses, is rounded to 16 in the first two; in 'own'
+// the firmware's malloc answers it itself. Returns [[limit, block]], [] for '16'
 export function heapPools(v, image) {
   if (v === undefined || v === null || v === '' || v === '16') return [];
   if (v !== 'pool' && v !== 'own') throw new PlayError(`heap blocks ${v}: 16, pool or own`);
@@ -1414,11 +1417,12 @@ export class PlayLab extends N.NavLab {
     this.#heap_freed.clear();
     this.heap_stats = new Tally();
     this.heap_fill = heapFill(opts.heap_fill ?? envVar(this.env, 'heap_fill', 'OM_HEAP_FILL'));
-    const blocks = opts.heap_blocks ?? envVar(this.env, 'heap_blocks', 'OM_HEAP_BLOCKS') ?? MODEL_INFO.heap_blocks ?? 'own';
+    const blocks = opts.heap_blocks ?? envVar(this.env, 'heap_blocks', 'OM_HEAP_BLOCKS') ?? 'own';
     this.heap_pools = heapPools(blocks, this.image);
     const memory = heapMemory(this.image, HLE.MALLOC, HLE.FREE);
-    // 'own': the bump pointers of the pools whose memory is not S-HEAP's from the bring-up on (pool 2's is this.heap)
-    this.heap_own = blocks === 'own' ? memory.map(({ lo, hi }) => ({ lo, hi, next: lo })) : null;
+    // 'own': CPU 0's share of each pool, and the bump pointers of the pools whose memory is not S-HEAP's from the
+    // bring-up on (pool 2's is this.heap)
+    this.heap_own = blocks === 'own' ? memory.map(({ lo, cpu0 }) => ({ lo, hi: cpu0, next: lo })) : null;
     this.hook(HLE.MALLOC, (h, r) => this._s_malloc(h, r), 'S-HEAP malloc');
     this.hook(HLE.FREE, (h, r) => this._s_free(h, r), 'S-HEAP free');
     // the block get and release of one pool, which code calls without malloc (Level Adjust's sampling loop on E143): from
@@ -1586,7 +1590,7 @@ export class PlayLab extends N.NavLab {
   _s_malloc(hle, r, regs = r) {
     const k = this.heap_pools.findIndex(([limit]) => r.d0 <= limit), pool = this.heap_pools[k];
     if (this.heap_own && !pool) { this.heap_stats.add('refused by the firmware (over the last pool)'); this.passthrough(regs); return; }
-    const own = this.heap_own && k !== HEAP_BASE_POOL ? this.heap_own[k] : null;
+    const own = this.heap_own && k !== HEAP_BASE_POOL ? this.heap_own[k] : null, end = this.heap_own ? this.heap_own[k].hi : HLE.HEAP_END;
     const size = pool ? pool[1] : Math.max(16, Math.floor((r.d0 + 15) / 16) * 16);   // unbounded: malloc(-1) exhausts the heap
     const free = this.heap_free.get(size);
     let a;
@@ -1596,7 +1600,7 @@ export class PlayLab extends N.NavLab {
       this.heap_stats.add('reused');
     } else {
       a = own ? own.next : this.heap;
-      if (a + size > (own ? own.hi : HLE.HEAP_END)) throw new PlayError(`S-HEAP: heap exhausted (${size} bytes from ${where(r.mdr)})`);
+      if (a + size > end) throw new PlayError(`S-HEAP: heap exhausted (${size} bytes from ${where(r.mdr)}${this.heap_own ? `; CPU 0's share of pool ${k} ends at ${h8(end)}, the next CPU's blocks follow` : ''})`);
       if (own) own.next += size; else this.heap += size;
       this.heap_stats.add('new');
     }

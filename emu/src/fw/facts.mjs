@@ -10581,8 +10581,44 @@ export function heapBlocks(img, malloc) {
 // form) and runs into one call. lo and hi are run-time addresses; hi - lo is a whole number of the pool's blocks on
 // each of the 19 (X: E143 3973, 526 and 153; the count is the firmware's for all its cores). Code that wants a block of
 // one pool calls that pool's own pair and not malloc and free: `<the pool's name>; call <malloc's or free's callee>; ret
-// [],4` (E143 pool 2 0x5000314c / 0x50003156, E125 0x5000239e / 0x500023ac), once each in the functions after malloc
+// [],4` (E143 pool 2 0x5000314c / 0x50003156, E125 0x5000239e / 0x500023ac), once each in the functions after malloc.
+// The cores share each pool, CPU 0 the first blocks of it, and each core's malloc gives blocks of its own share alone
+// (D): cpu0 is the end of CPU 0's, lo and its count of blocks (heapShare)
 const HEAP_PAIR_SPAN = 0x300;
+// CPU 0's count of pool k's blocks (get: heapMalloc's answer, lo: the pool's memory), where the get for the core's
+// number 0 (the word 0x8050) loads it, in malloc's three forms:
+// - index: the callee's one `mov <lo>,a3; mov <count>,d0` (E143 0x500031ed: 3013, 430 and 57; the other cores' shares
+//   start past lo and load another address);
+// - get: in the pool's get `cmp 0,Dn; beq <X>` once, at X `mov <map>,a0; mov <count>,d0; call` (E125 0x5000248f: 3072,
+//   480 and 64);
+// - id: the get's one `asl2 d1; mov <table>,a1; mov (d1,a1),d0` (E130 0x50002617, d1 = 3k for CPU 0), a table of nine
+//   words, the pools' three cores each, in the reset head's preloaded data (E130 0x6238a984: 3072, 320, 320, 480, ..)
+function heapShare(img, { pools, call }, k, lo, no) {
+  const imm = (p) => (img[p] === 0x2c ? img[p + 1] | img[p + 2] << 8 : img[p] === 0x80 ? img[p + 1] : 0);
+  const { form, name } = pools[k], found = [];
+  const one = (what) => (found.length === 1 ? found[0] : no(`pool ${k}: ${found.length} ${what}, want one`));
+  if (form === 'index') {
+    for (let p = call.to; p < call.to + HEAP_ID_SPAN; p++) {
+      if (bytesAt(img, p, [0xfc, 0xdf]) && loadAt(img, p) === lo && imm(p + 6)) found.push(imm(p + 6));
+    }
+    return one('counts for CPU 0');
+  }
+  if (form === 'get') {
+    const get = loadAt(name, 0) - imageBase(img).base;
+    for (let p = get; p < get + HEAP_GET_SPAN && !(p > get && isRet(img, p - 3)); p++) {
+      if (img[p] < 0xa0 || img[p] > 0xaf || (img[p] & 3) !== (img[p] >> 2 & 3) || img[p + 1] !== 0 || img[p + 2] !== 0xc8) continue;
+      const x = p + 2 + (img[p + 3] << 24 >> 24), n = bytesAt(img, x, [0xfc, 0xdc]) ? imm(x + 6) : 0;
+      if (n && callAt(img, x + (img[x + 6] === 0x2c ? 9 : 8))) found.push(n);
+    }
+    return one('counts for CPU 0');
+  }
+  for (let p = call.to; p < call.to + 2 * HEAP_ID_SPAN; p++) {
+    if (bytesAt(img, p, [0x55, 0xfc, 0xdd, null, null, null, null, 0xf3, 0x05])) found.push(loadAt(img, p + 1));
+  }
+  const table = one('tables of the cores\' counts');
+  const row = resetHead(img).preload.find(([, len, dst]) => table >= dst && table + 4 * HEAP_POOLS ** 2 <= dst + len);
+  return row ? u32(img, row[0] + table - row[2] + 4 * HEAP_POOLS * k) : no(`the cores' counts at ${h8(table)} are not in the preloaded data`);
+}
 export function heapMemory(img, malloc, free) {
   const no = (why) => { throw new Error(`heapMemory: malloc ${h8(malloc)}, free ${h8(free)}: ${why}`); };
   const blocks = heapBlocks(img, malloc), get = heapMalloc(img, malloc, no), mems = [];
@@ -10606,7 +10642,11 @@ export function heapMemory(img, malloc, free) {
     }
     return found.length === 1 ? found[0] : no(`${what}: ${found.length} functions, want one`);
   };
-  return blocks.map(([limit, block], k) => ({ limit, block, lo: mems[k].lo, hi: mems[k].hi,
+  const cpu0 = blocks.map(([, block], k) => {
+    const n = heapShare(img, get, k, mems[k].lo, no);
+    return n > 0 && n * block <= mems[k].hi - mems[k].lo ? mems[k].lo + n * block : no(`CPU 0 has ${n} blocks of pool ${k}`);
+  });
+  return blocks.map(([limit, block], k) => ({ limit, block, lo: mems[k].lo, hi: mems[k].hi, cpu0: cpu0[k],
     get: pair(get.pools[k].name, get.call.to, `pool ${k}'s get`), put: pair(mems[k].name, put.to, `pool ${k}'s release`) }));
 }
 

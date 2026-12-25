@@ -116,12 +116,6 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // H-SIOMAP; a device name of its DEVICES, 'charger': src/lab/charger.mjs S-CHARGER). A body without it runs PER_SIO's
 // channels natively against lab-stub pages, its channel map unset
 //
-// `heap_blocks`: where S-HEAP takes its blocks from (src/lab/play.mjs heapPools): 'own', the default, the firmware
-// heap's whole blocks, each from its own pool's memory (src/fw/facts.mjs heapBlocks, heapMemory); 'pool', the same
-// blocks, all from pool 2's memory (E143, E146 and E147, whose recorded sessions hold these addresses); '16', the
-// request rounded up to 16 bytes, the lab's old packing. Code stores past the end of a block it asked for, which the
-// camera's block has room for (docs/model-survey.md findings 176 and 184, docs/hle-gaps/4.4.md 4.4.16)
-//
 // `card_fs`: whether the card's file system runs natively (src/lab/storage.mjs; docs/hle-gaps/4.8.md 4.8.4): native, at
 // the seams src/fw/facts.mjs fileSystem reads (fact storage); errlog, the error logs its card's queries make in the lab
 // (src/lab/display.mjs EXPECTED_ERRLOG); hls, the HLS media side's addresses (src/lab/media.mjs: Card Formatting from
@@ -261,8 +255,7 @@ export const MODELS = {
     // of an object its creator 0x511b1645 allocates with 3040: 1464 bytes past it (D). The camera's 3040-byte request
     // gets a 16512-byte block (heapBlocks: 192 / 256, 2112 / 2176, 16448 / 16512); packed at 16 bytes the clear took
     // the next blocks, at the screen's second opening the 8-byte object of the GUI's sub-state: with its vtable word 0
-    // the dispatch at 0x51238a6f called address 0 (X; docs/hle-gaps/4.4.md 4.4.16)
-    heap_blocks: 'pool',
+    // the dispatch at 0x51238a6f called address 0 (X; docs/hle-gaps/4.4.md 4.4.16, src/lab/play.mjs heapPools)
     // the power manager started and the power-off run natively (src/lab/power.mjs; docs/hle-gaps/4.7.md 4.7.4), at the
     // addresses src/fw/facts.mjs powerOff reads (POWER_OFF_E143 there, with their evidence)
     power_native: true,
@@ -655,7 +648,6 @@ export const MODELS = {
     // addresses; the gauge's getter calls the adjust state machine with a 72-byte frame, which has a seventh operation)
     acc_native: true,
     // as E143's: the constructor 0x511c00e5 clears 2344 bytes from +2160 of 3040 (0x511c00ce, the memset at 0x511c0148)
-    heap_blocks: 'pool',
     // the card's file system natively (src/lab/storage.mjs; X: modelcheck's card), and its HLS side (src/lab/media.mjs;
     // docs/hle-gaps/4.8.md 4.8.7): E143's (its entry has the meaning of each field), each function paired by the map
     // (bin/xto.mjs) and compared with E143's instruction for instruction but for absolute addresses and source line
@@ -908,7 +900,6 @@ export const MODELS = {
     // docs/hle-gaps/4.7.md 4.7.3 and 4.7.7)
     acc_native: true,
     // as E143's: the constructor 0x511d18f2 clears 2680 bytes from +2464 of 3456 (0x511d18db, the memset at 0x511d1955)
-    heap_blocks: 'pool',
     extra_tasks: [
       0x501E3ECA,   // started by the display task init (0x501cfd03, E143 0x501c2f13 starts no task), X
     ],

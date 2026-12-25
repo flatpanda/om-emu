@@ -1856,6 +1856,11 @@ export class PlaySession extends N.NavSession {
     const take = takeAsked !== 'auto' ? takeAsked
       : E143_FAMILY.includes(MODEL) && cpu2Native && cpu3Native && (cpu1Native || !ON_LAB_MODEL) && opts.camapp_components && opts.camapp_native_tra && opts.camapp_take_reply ? 'native' : 'stand-in';
     if (take === 'stand-in') delete opts.take; else opts.take = take;
+    // TAKE's MOV_COMMAND 1, 2 and 16 at MVR_MAIN on CPU 2 (--mvr native, off by default; src/lab/mvrec.mjs,
+    // docs/hle-gaps/4.3.md 4.3.90): TAKE sends them on its native route, and the recorder's tasks run on a native CPU 2
+    const mvr = opts.mvr ?? 'stand-in';
+    if (!['stand-in', 'native'].includes(mvr)) throw new ValueError(`mvr ${show(mvr)}: stand-in or native`);
+    if (mvr === 'native' && !(take === 'native' && cpu2Native)) throw new ValueError('--mvr native: needs TAKE and CPU 2 native (E143, E146 and E147, their default)');
     // the native route's boot take-over (takeover_bring_up, 4.1.30, 4.1.31): kind 0's state and no S-THRTAKEOVER, so
     // the power-on's through start reaches TAKE natively
     const nativeBootThrough = take === 'native' && opts.mutant !== 'takeover-2';
@@ -4721,7 +4726,8 @@ export class PlaySession extends N.NavSession {
     // the records of the lab's models that grow with lab time (their counts, *_n, are kept whole for the summaries)
     if (lab.display_task) lists.push([lab.display_task, 'taken']);
     if (this.lens) lists.push([this.lens.mcu, 'frames']);
-    if (this.cpu2) lists.push([this.cpu2, 'started'], [this.cpu2, 'posts']);
+    if (this.cpu2) lists.push([this.cpu2, 'started'], [this.cpu2, 'posts'], [this.cpu2, 'flushes']);
+    if (this.cpu2?.mvrec) lists.push([this.cpu2.mvrec, 'log']);
     if (this.cpu2?.osd) lists.push([this.cpu2.osd, 'taken'], [this.cpu2.osd, 'replies']);
     if (this.camapp?.take?.shoe) lists.push([this.camapp.take.shoe, 'transfers']);
     // S-CAMAPP's log: the next step's record takes it (take_log); between inputs an idle player grows it (about 10

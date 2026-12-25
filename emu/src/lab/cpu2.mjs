@@ -45,6 +45,7 @@ import { A } from '../fw/model.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
+import { MvRec } from './mvrec.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { i32, i16 } from '../util/bytes.mjs';
 
@@ -150,6 +151,7 @@ export class Cpu2 {
     this.cpu0_tids = null;           // H-CPUCONN0: CPU 0's [tid, name]
     this.tasks_started = [];         // H-CPU2TASKS: [id, name]
     this.take_queues = new Map();    // TAKE's queues whose task answers here (take_route): id -> name
+    this.mvrec = null;               // --mvr native: MOV_COMMAND's commands at MVR_MAIN (mvrec.mjs)
     this.osd = null;                 // OSD_DRAW_CPU2's queue: {queue, routed, sent, taken, replies}
     this.table = null;               // core 2's stops: pc -> [name, handler]
     this.polled = 0;                 // H-CPU2POLL's sleeps (only while the halt word is clear)
@@ -329,6 +331,7 @@ export class Cpu2 {
     });
     this.start_tasks();
     this.take_route();
+    if (this.s.opts.mvr === 'native') this.mvrec = new MvRec(this);
     this.osd_route();
   }
   // H-CPU2TASKS: each CPU 2 task of CPU2_STARTS started as its CPU 0 boot stage starts it, OlyTaSt(id) from CPU 0 (the

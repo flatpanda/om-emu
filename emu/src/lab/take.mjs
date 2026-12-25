@@ -292,7 +292,8 @@ const T_REPLY = A(0x502CE63B);
 // WB_MOV's only where core 2 does not run the task (cpu2_queue). MOV_COMMAND's reader MVR_MAIN runs there too, but its
 // commands stay here (docs/hle-gaps/4.6.md 4.6.32): it takes command 1, goes to its state 1 and does not reply (X); it
 // would after the frame event TAKE_MOV's take job posts it, with that frame's record in MVR's ring (D), and the lab
-// runs no such frame (4.3.51). Command 16 before that is refused with no reply (X)
+// runs no such frame (4.3.51). Command 16 before that is refused with no reply (X). --mvr native gives it such frames
+// (H-MVRFRAME) and lets it take 1, 2 and 16 (mvrec.mjs, docs/hle-gaps/4.3.md 4.3.90)
 let TAKE_REQ_QUEUES = {
   0x09: 'BC_EXEC', 0x57: 'STB_EXTERNAL', 0x5B: 'TAKE_EXPOSE', 0x5D: 'TAKE_FOCUS', 0xD7: 'TAKE_POWER_MANAGER_EXEC',
   0x2001: 'MOV_COMMAND', 0x2005: 'SDET_EXEC', 0x2006: 'WB_MOV',
@@ -883,8 +884,9 @@ export class TakeProbe {
       else this.pixshift_merge(q, w, from);                                      // (throws)
     }
     if (this.face_asked.get(task) === q) { this.face_asked.delete(task); return prev(h, r); }   // face_sync's own post
-    if (this.cpu2_asked.get(task) === q) { this.cpu2_asked.delete(task); return prev(h, r); }   // cpu2_sync's own post
-    if (this.native.has(q) || this.face_queue(q) || this.cpu2_queue(q) || via === T_REPLY || FOCUS_REPLIES.has(via)) {       // natively, recorded (round 3 too)
+    if (this.cpu2_asked.get(task) === q) { this.cpu2_asked.delete(task); this.s.cpu2.mvrec?.asked(w); return prev(h, r); }   // cpu2_sync's own post
+    if (this.native.has(q) || this.face_queue(q) || this.cpu2_queue(q, w[2]) || via === T_REPLY || FOCUS_REPLIES.has(via)) {       // natively, recorded (round 3 too)
+      if (via === T_REPLY && task === 'TAKE_FUNC') this.s.cpu2?.mvrec?.mode_update();
       const reply = via === T_REPLY || NB.replies.has(via);              // (round 2: TAKE_EXPOSE's own reply too)
       this.record({ task, queue: q, name: this.name(q), command: reply ? null : w[2], parameter: w[3], token: w[1], status: reply ? w[0] & 0xFFFF : null, sync: via === NB.imd_send_return, from, via, answer: reply ? 'native: TAKE\'s reply to the requester' : 'native' });
       return prev(h, r);
@@ -1036,7 +1038,7 @@ export class TakeProbe {
     // (4.4.18) Pixel Mapping's request to LENS_EXEC, command 6 (E143 0x503a882b), with the native lens: natively, LENS_MAIN
     // answers it
     if (q === QID.LENS_EXEC && this.native.has(q) && task === 'TAKE_FUNC') return this.neighbour_sync(h, r);
-    if (this.cpu2_queue(q)) return this.cpu2_sync(h, r, task, path, q);                           // H-CPU2TASKS
+    if (this.cpu2_queue(q, r.d1 >>> 0)) return this.cpu2_sync(h, r, task, path, q);                           // H-CPU2TASKS
     if (this.focus_tid && q === FOCUS_E143.queue) return this.focus_sync(h, r, task, path);       // round 3
     if (this.native.has(q)) throw new TakeError(`${task}'s synchronous request to its own or a native queue ${q} from ${where(r.mdr)}: not read`);
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} asks ${this.name(q)} (queue 0x${q.toString(16)}) command ${r.d1 >>> 0} synchronously from ${h8(this.sender(r.mdr))} (${path}): not a queue the probe knows`);
@@ -1055,14 +1057,14 @@ export class TakeProbe {
     return this.lab.passthrough(r);
   }
   // H-CPU2TASKS (cpu2.mjs take_route, docs/hle-gaps/4.6.md 4.6.32): the name of a queue of TAKE's whose task answers on
-  // core 2 (WB_MOV), else null
-  cpu2_queue(q) { return this.s.cpu2?.take_queues.get(q) ?? null; }
+  // core 2 (WB_MOV; with --mvr native MVR_MAIN, for the commands mvrec.mjs lets through), else null
+  cpu2_queue(q, command) { return this.s.cpu2?.take_queues.get(q) ?? (this.s.cpu2?.mvrec?.takes(q, command) ? 'MVR_MAIN' : null); }
   // a synchronous request to one, natively, the status the task's own: recorded once, here, where its sender is known.
   // The kernel's sends that TAKE_FUNC's own request makes of it come here again, and the kernel's post to send: neither
   // is recorded
   cpu2_sync(h, r, task, path, q) {
     if (path !== 'TAKE_FUNC_IMDFUNC' && this.cpu2_asked.get(task) === q) return this.lab.passthrough(r);
-    this.record({ task, queue: q, name: this.cpu2_queue(q), command: r.d1 >>> 0, parameter: r.a0 >>> 0, token: null, sync: true, from: this.sender(r.mdr), via: path, answer: 'native' });
+    this.record({ task, queue: q, name: this.cpu2_queue(q, r.d1 >>> 0), command: r.d1 >>> 0, parameter: r.a0 >>> 0, token: null, sync: true, from: this.sender(r.mdr), via: path, answer: 'native' });
     this.cpu2_asked.set(task, q);
     return this.lab.passthrough(r);
   }
@@ -1076,9 +1078,9 @@ export class TakeProbe {
     a.then?.();                                          // (S-TAKEPIC's next event, still_events)
   }
   // a reply {u16 status, token, word} to one of TAKE's reply queues
-  reply(queue, words) {
+  reply(queue, words, high = 0) {                        // (high: the u16 beside the status, mvrec.mjs's note 1)
     const lab = this.lab;
-    const payload = lab.alloc(pack('<HHII', words[0], 0, words[1], words[2]), 4);
+    const payload = lab.alloc(pack('<HHII', words[0], high, words[1], words[2]), 4);
     const desc = lab.alloc(pack('<II', payload, 12), 4);
     const rc = lab.call(OLYQEWR, { d0: queue, d1: 0xFFFFFFFF, a0: desc }, null, null, LIMIT).d0;
     if (rc !== 0) throw new TakeError(`S-TAKEREQ: the reply to queue ${queue} = ${rc}`);

@@ -949,7 +949,10 @@ export const MODELS = {
         { pin: 30, word: 0x9B880980, status: 0x9B882FBC, enable: 0x9B8830FC, bits: [0x1, 0x2], irq: 78, shared: false },
       ] },
     },
-    overrides: FACE_BEAUTY_NONE('0x501f7a74', '0x60042da0'),
+    overrides: {
+      ...FACE_BEAUTY_NONE('0x501f7a74', '0x60042da0'),
+      '0x50468ad3': { to: '0x50468a69', why: 'MVR_MOVIE\'s handler of command 21 (src/lab/mvrec.mjs MVR.prepare), which the map has no place for (the frame is 136 bytes, E143\'s 80): the same steps with d0 the context: the parameter test with 40197, the copy of 168 bytes at 0x50468aa0, the state store at 0x50468b78 (1 here and on E146, E143\'s 13) (D)' },
+    },
   },
   E144: {
     name: 'OM-5', bin: 'OLY_E_144_1200_0000_0000.BIN', version: '1.2', res_block: 'blk017c0000.OE.0101.bin', checked: true,

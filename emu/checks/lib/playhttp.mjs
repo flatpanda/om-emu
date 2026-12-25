@@ -85,7 +85,8 @@ export class Play {
       throw new RuntimeError(`${this.tag}: play printed no URL: ${show(this.lines.slice(-10))}`);
     }
     [this.base, this.port, this.token] = [url[1], Number(url[2]), url[3]];
-    if (wait) await this.wait_phase(startupReady, 300);
+    // (a player that does not get there is stopped: its caller has no handle to it)
+    if (wait) try { await this.wait_phase(startupReady, 300); } catch (e) { await this.kill(); throw e; }
   }
   start(cmd) {
     this.p = spawn(cmd[0], cmd.slice(1), { cwd: REPO, env: this.env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'] });

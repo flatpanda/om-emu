@@ -1467,7 +1467,8 @@ export class ImgPipe {
     const fmt = r(P.format) & 0x10f;
     if (fmt !== FORMAT_3074) return `the texture's output format word ${hex8(r(P.format))}: only the image format 3074 is modelled`;
     if (r(P.dst_last) !== (((h - 1) << 16) | (w - 1)) >>> 0) return `the texture's last pixel ${hex8(r(P.dst_last))}`;
-    // the destination is not written, so it need not be on the bus's backed ranges (X: E147's 0x4dfd4400 is not)
+    // the destination is not written, so it need not be on the bus's backed ranges (X: it is, in REC's work pool; E147's
+    // is 0x4dfd4400)
     const dst = (r(P.dst) << 4) >>> 0, pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES;
     if (pitch < 2 * w) return `the texture's rows of ${2 * w} bytes at a pitch of ${pitch}`;
     this.runs += 1;

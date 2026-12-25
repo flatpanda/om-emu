@@ -49,8 +49,10 @@
 // S-PROCOPY (docs/hle-gaps/4.3.md 4.3.49; X, E147: Grainy Film's texture build 0x504ae099, its band copies through
 // 0x5048fceb): mode +0x380 = 0, kind 13's linear copy (0x5050af26: +0x080 the source >> 4, +0x084 the destination >> 4,
 // +0x390 both low 7 bits, +0x384 the count; X: 0x4dfd4400 to 0x4ef04400, 0xf30000 bytes, 1536 rows of the texture's
-// 10368), only between two ranges neither of which touches the bus's memory (the texture's area lies outside it, X):
-// the lab holds no byte there, so the run moves none and raises its end after A-IMGPRO-1's time.
+// 10368), only between two ranges neither of which touches the bus's memory: the lab holds no byte there, so the run
+// moves none and raises its end after A-IMGPRO-1's time. The texture's area was such a range until REC's work pool went
+// on the bus (src/fw/board.mjs work_pool, docs/hle-gaps/4.3.md 4.3.89); its copies move their bytes since (X, E143,
+// E146, E147), and no run of the firmware seen so far takes this branch.
 // The same copy between two ranges wholly on the bus's memory moves the bytes (docs/hle-gaps/4.8.md 4.8.36): D, the
 // request is a memcpy, 0x5048ee39(dst, src, count), REC's own wrapper of which is traced as rec_ImgPro_mdl_memcpy, and
 // its set-up gives +0x390 the source's low 7 bits and the destination's << 16 (0x5050af72..7f; E147's bands have both

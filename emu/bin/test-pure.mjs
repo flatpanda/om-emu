@@ -24,7 +24,8 @@
 // the EMS1 engine's register file (test_ems1.mjs ems1Units, S-EMS1),
 // the dial encoder block's registers and IRQ 318 (test_encoder.mjs encoderUnits, A-ENC-1),
 // the OSD engine's picture runs across a row end (test_osdwrap.mjs osdWrapUnits, A-BMPWRAP),
-// the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO),
+// the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO) and the older boards' layout of it
+// (imgproOldUnits),
 // the RAW codec's register file (test_raw.mjs cicUnits, S-CIC),
 // the image engine's register file (test_dspeng.mjs dspengUnits, S-DSPENG), the face detector's engines' refusals
 // (test_face.mjs faceUnits),
@@ -146,7 +147,7 @@ import { a53iscUnits } from '../test/test_a53isc.mjs';
 import { ems1Units } from '../test/test_ems1.mjs';
 import { encoderUnits } from '../test/test_encoder.mjs';
 import { osdWrapUnits } from '../test/test_osdwrap.mjs';
-import { imgproUnits } from '../test/test_imgpro.mjs';
+import { imgproUnits, imgproOldUnits } from '../test/test_imgpro.mjs';
 import { cicUnits } from '../test/test_raw.mjs';
 import { dspengUnits } from '../test/test_dspeng.mjs';
 import { faceUnits } from '../test/test_face.mjs';
@@ -353,6 +354,7 @@ report('the EMS1 engine\'s register file: tables, images, results, completions, 
 report('the dial encoder block: the driver\'s words, the counters\' turns, the pending bits and IRQ 318, refusals (A-ENC-1)', encoderUnits());
 report('the OSD engine\'s picture runs across a row end: drawn as one stream, counted, the refusals kept (A-BMPWRAP)', osdWrapUnits());
 report('the imgpro unit\'s register file: the fills, their bytes and ends, refusals (S-IMGPRO)', imgproUnits());
+report('the older boards\' imgpro unit: the fills and the linear copy by E144\'s words, refusals (S-IMGPRO)', imgproOldUnits());
 report('the RAW codec\'s register file: a run\'s end at the output limit, refusals (S-CIC)', cicUnits());
 report('the image engine\'s register file: an allowed run\'s end, an abort, refusals (S-DSPENG)', dspengUnits());
 report('the face detector\'s engines: refused by name', faceUnits());

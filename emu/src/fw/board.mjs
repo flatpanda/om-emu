@@ -146,7 +146,7 @@ export const FAMILIES = {
     // 0x5048bfe3: +0x000..+0x3b0) and IRQ 300, which the library's init attaches with that handler at level 4 on CPUs
     // 0..3 (0x5048c728..0x5048c799) and each request's go enables on the calling core (0x5050a8bd). E143's (D); E146
     // and E147 sit on the same board, their drivers not read; passive until a start
-    imgpro: { base: 0x9C600000, irq: 300 },
+    imgpro: { base: 0x9C600000, irq: 300, layout: 1 },
     // the image library's unit 11 at 0x9c400000 (src/dev/imgpro11.mjs, S-IMGPRO11; docs/hle-gaps/4.3.md 4.3.20): its
     // registers (every operand of its driver: the init 0x5050b735, the starts 0x5050bb0f and 0x5047e1f1, the go
     // 0x5050bb99 with its window code 0x51a70bbd, the end 0x5050bbc3 and the handler 0x5048c159: +0x000..+0x864) and
@@ -344,7 +344,12 @@ export const FAMILIES = {
     // the HDMI port and the lens mount: not read on this family; the deferred-call triggers per body, read by
     // src/fw/facts.mjs (deferredCalls: the six words 0x9b800030..0x9b800044 and IRQs 29..34 on every body of the family)
     hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
-    imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, cic: UNKNOWN, dspeng: UNKNOWN, imgpipe: UNKNOWN,
+    // the imgpro unit on this family, at 0x9cb00000 with IRQ 152 and the older register layout (src/dev/imgpro.mjs
+    // LAYOUTS 2, S-IMGPRO; docs/model-survey.md finding 188): the go enables the IRQ on the calling core and starts the
+    // unit (E144 0x50355ce9), the library's attach gives it the handler 0x5035f673 (0x5035f908). The base, the 40 offsets
+    // and the go's IRQ are the same on the thirteen bodies (X, a scan; test_imgpro.mjs --images). 0x9c600000, E143's base,
+    // is another unit here (100 offsets, E144 0x5082a364..0x5082b6a6, D); passive until a start
+    imgpro: { base: 0x9CB00000, irq: 152, layout: 2 }, imgpro11: UNKNOWN, imgpro12: UNKNOWN, cic: UNKNOWN, dspeng: UNKNOWN, imgpipe: UNKNOWN,
     // per body, read by src/fw/facts.mjs (coreByte; resetHead's library and preload rows; vectorPage: 0x6003xxxx on
     // E144, 0x6041xxxx on the 0x60400020 bodies, X; dramSize: 256 MiB on E144, 512 MiB on the 0x60400020 bodies, X)
     core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN, lv_bank: UNKNOWN,

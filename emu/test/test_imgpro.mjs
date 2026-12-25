@@ -12,11 +12,16 @@
 // disagreeing, another word written); kind 13's rectangle copy (A-IMGPRO-2: the rows' bytes between two pitches,
 // nothing beside them; also to the columns beside its source, 4.8.51) and its refusals. The firmware's own driver on the
 // model runs in test_camapp.mjs (traRoutingSession, control camapp 3).
-//   node emu/test/test_imgpro.mjs
+// imgproOldUnits: the older boards' layout (board imgpro.layout 2; docs/model-survey.md finding 188) by the words E144's
+// driver writes: the linear fill, the rectangle fill and the linear copy with their bytes, the end and IRQ 152, and each
+// refusal; the control: E143's words on this layout and this layout's on E143's.
+// imgproImages (the firmware): on each body of the E144 family's boards the operands at 0x9cb00000 are the layout's
+// offsets, no more and no fewer, and its go enables the board's IRQ; none at that base on the E118 family.
+//   node emu/test/test_imgpro.mjs [--images]
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
-import { BOARD } from '../src/fw/board.mjs';
-import { RUN_NS, rectsShare } from '../src/dev/imgpro.mjs';
+import { BOARD, boardOf } from '../src/fw/board.mjs';
+import { Imgpro, LAYOUTS, RUN_NS, rectsShare } from '../src/dev/imgpro.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -198,8 +203,108 @@ export function imgproUnits() {
   return t;
 }
 
+// The older boards' layout, on the same bare machine beside E143's unit: the writes in E144's order.
+export function imgproOldUnits() {
+  const t = tester(), { ok } = t, J = JSON.stringify;
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }), { intc, clock, bus, imgpro: e143 } = m.devices;
+  let said = '';
+  m.stderr = (s) => { said = s; };
+  const board = boardOf('E144').imgpro, irq = board.irq, u = new Imgpro(m, clock, intc, bus, board);
+  ok(board.base === 0x9CB00000 && irq === 152 && u.cfg.layout === 2, `E144's board gives the unit at 0x9cb00000 with IRQ 152 in layout 2: ${J(board)}`);
+  const rd = (o) => u.read(o, 4, false), wr = (o, v) => u.write(o, v, 4, false);
+  const mem = (a, n) => { const b = new Uint8Array(n); bus.read(a, b); return [...b]; };
+  // a start (0x50355bf6: the clocks, +0x074 1 then 2, the extra word), the go (0x50355ce9), the handler (0x5035f678) and
+  // the end (0x50355d0a)
+  const begin = (extra) => { for (const [o, v] of [[0x004, 1], [0x040, 1], [0x048, 1], [0x074, 1], [0x074, 2], [0x0f8, extra]]) wr(o, v); };
+  const go = () => { wr(0x00c, 1); wr(0x028, 1); wr(0x018, 1); };
+  const finish = () => { wr(0x020, rd(0x020) & rd(0x028)); wr(0x028, 0); for (const [o, v] of [[0x028, 1], [0x008, 1], [0x070, 3], [0x04c, 1], [0x044, 1], [0x000, 1]]) wr(o, v); };
+  const FILL = 6628, COPY = 228;
+  // 0x50350091 without an image: the request's value (+28), address (+20) and count (+24)
+  const linear = (dst, bytes, value) => { wr(0x108, 3); wr(0x380, value); wr(0x084, dst); wr(0x368, 4); wr(0x36c, bytes); wr(0x378, 0); };
+  // ... and with one, its fields +0 the address, +10 the stride, +12 w, +14 h, +16 x and +18 y, in pixels of two bytes
+  const rect = ({ addr, stride, x, y, w, h }, value) => {
+    wr(0x108, 3); wr(0x380, value); wr(0x084, addr + stride * y * 2); wr(0x0b8, stride * 2); wr(0x368, 5); wr(0x36c, stride * h * 2);
+    wr(0x378, x * 2); wr(0x37c, (h << 16 | w * 2) >>> 0); wr(0x384, x * 2 & 3);
+  };
+  // 0x5034ff82: the linear copy
+  const copy = (src, dst, bytes) => { wr(0x108, 3); wr(0x080, src); wr(0x084, dst); wr(0x368, 0); wr(0x36c, bytes); };
+  const run = () => { go(); const busy = u.busy(); clock.advance(clock.t + RUN_NS - 1, false); const still = u.busy(); clock.advance(clock.t + 1, false); return busy && still && !u.busy() && rd(0x020) === 1 && intc.line[irq] === 1; };
+  const D = 0xA0100000;
+  bus.write(D, new Uint8Array(4096).fill(0xee));
+  begin(FILL); linear(D + 5, 100, 0x5a5a5a5a);
+  ok(run() && u.last().mode === 4, 'the linear fill runs for RUN_NS, then its end and IRQ 152 are high');
+  finish();
+  ok(rd(0x020) === 0 && intc.line[irq] === 0 && !u.powered && rd(0x070) === 3, 'the handler\'s write clears the end, the end powers the unit down');
+  ok(mem(D + 4, 1)[0] === 0xee && mem(D + 5, 100).every((b) => b === 0x5a) && mem(D + 105, 1)[0] === 0xee, 'its 100 bytes are written from the unaligned address, the bytes around stay');
+  // the rectangle: 8 x 3 pixels at (6, 2) of an image 32 pixels wide, a pixel pair 0b 80 0c 81
+  const image = { addr: D + 0x400, stride: 32, x: 6, y: 2, w: 8, h: 3 }, pair = [0x0b, 0x80, 0x0c, 0x81];
+  begin(FILL); rect(image, 0x810C800B);
+  ok(run() && u.last().mode === 5 && u.last().rows === 3 && u.last().pitch === 64 && u.last().bytes === 16, `the rectangle fill: ${J(u.last())}`);
+  finish();
+  const rows = mem(D + 0x400, 640), wrong = rows.filter((b, i) => { const y = i >> 6, x = i & 63; return b !== (y >= 2 && y < 5 && x >= 12 && x < 28 ? pair[(x - 12) & 3] : 0xee); }).length;
+  ok(wrong === 0, `its three rows of eight pixels hold the pair, the rest of the image stays (${wrong} bytes differ)`);
+  bus.write(D + 0x801, Uint8Array.from({ length: 80 }, (_, i) => i + 1));
+  begin(COPY); copy(D + 0x801, D + 0x90b, 80);
+  ok(run() && u.last().moved && mem(D + 0x90b, 80).every((b, i) => b === i + 1) && mem(D + 0x90a, 1)[0] === 0xee && mem(D + 0x95b, 1)[0] === 0xee, 'the linear copy moves its 80 bytes between two unaligned addresses and no other');
+  finish();
+  ok(u.runs === 3 && !e143.touched, 'three runs, none on E143\'s unit');
+  // refusals, each for its own reason
+  const refused = (what, why, extra, program) => { begin(extra); program(); said = ''; ok(throwsAs(go, BUS) && said.includes(why), `${what}: ${said || 'no refusal'}`); };
+  refused('a second copy without its operation and mode written again is refused (no chained tail here)', '+0x108', COPY, () => { wr(0x080, D); wr(0x084, D + 64); wr(0x36c, 8); });
+  refused('a fill whose start wrote the copy\'s extra word is refused', '+0xf8 228: only 6628 is read', COPY, () => linear(D, 8, 0));
+  refused('a copy whose start wrote the fill\'s extra word is refused', '+0xf8 6628: only 228 is read', FILL, () => copy(D, D + 64, 8));
+  refused('a rectangle whose area is not its pitch times its rows is refused', 'not its pitch 64 times', FILL, () => { rect(image, 0); wr(0x36c, 640); });
+  refused('a rectangle whose phase is not its column\'s is refused', 'only 0 is read', FILL, () => { rect(image, 0); wr(0x384, 2); });
+  refused('two different bytes at a column off a 4-byte boundary are refused', 'its phase off a 4-byte boundary', FILL, () => rect({ ...image, x: 5 }, 0x810C800B));
+  refused('a linear fill with a column is refused', 'name different addresses', FILL, () => { linear(D, 8, 0); wr(0x378, 4); });
+  refused('a fill without its count is refused', '+0x36c not written', FILL, () => { wr(0x108, 3); wr(0x380, 0); wr(0x084, D); wr(0x368, 4); wr(0x378, 0); });
+  refused('the rectangle copy is refused by name', 'source column is not read', COPY, () => { copy(D, D + 64, 8); wr(0x368, 1); });
+  ok(u.runs === 3 && !u.busy(), `none of the refused starts ran (${u.runs} runs)`);
+  // controls: the layouts do not take each other's words
+  ok([0x0fc, 0x090, 0x0c4, 0x398, 0x3b0].every((o) => throwsAs(() => wr(o, 1), BUS)) && [0x0f8, 0x368, 0x37c].every((o) => throwsAs(() => e143.write(o, 1, 4, false), BUS)),
+    'E143\'s own offsets are unknown to the older layout, and its own to E143\'s');
+  ok(throwsAs(() => new Imgpro(m, clock, intc, bus, { base: 0x9CC00000, irq }), Error), 'a board without a layout is refused');
+  return t;
+}
+
+// The boards' unit against the images (the firmware): the operands `(0x9cb00xxx)` of each body, and its go.
+export async function imgproImages() {
+  const t = tester(), { ok } = t;
+  const [{ default: fs }, { default: path }, { MODELS, romPath }, { expandBlobs }] = await Promise.all([import('node:fs'), import('node:path'), import('../src/fw/models.mjs'), import('../src/fw/expand.mjs')]);
+  const REPO = path.resolve(new URL('../../', import.meta.url).pathname), hx = (l) => l.map((o) => o.toString(16)).join(' ');
+  let old = 0;
+  for (const [code, m] of Object.entries(MODELS)) {
+    const file = path.join(REPO, romPath(m));
+    if (!fs.existsSync(file)) { console.log(`   NOT RUN: ${code}: its main block is not unpacked`); continue; }
+    const img = expandBlobs(new Uint8Array(fs.readFileSync(file))), family = m.board.family;
+    // fc op, then the address: a load or store at the absolute address, or a register loaded with it
+    const offsets = (base) => {
+      const at = new Set(), hi = base >>> 16;
+      for (let p = img.indexOf(0xfc); p >= 0 && p + 6 <= img.length; p = img.indexOf(0xfc, p + 1)) {
+        const o = img[p + 2] | img[p + 3] << 8;
+        if ((img[p + 4] | img[p + 5] << 8) === hi && o < 0x1000 && !(o & 3)) at.add(o);
+      }
+      return [...at].sort((a, b) => a - b);
+    };
+    if (family === 'E118') { ok(offsets(0x9CB00000).length === 0, `${code}: no operand at 0x9cb00000: ${hx(offsets(0x9CB00000))}`); continue; }
+    const board = boardOf(code).imgpro, L = LAYOUTS[board.layout], got = offsets(board.base);
+    const want = [0x000, 0x004, 0x008, 0x00c, 0x018, 0x020, 0x028, 0x030, 0x040, 0x044, 0x048, 0x04c, 0x070, 0x074, ...L.params, ...(L.result === null ? [] : [L.result])].sort((a, b) => a - b);
+    // (layout 1 also stores the words between the ones E143's driver names, +0x098..+0x0b0)
+    ok(board.layout === 2 ? hx(got) === hx(want) : got.length === 41 && got.every((o) => want.includes(o)), `${code}: the driver names the offsets ${hx(got)} at 0x${board.base.toString(16)}, layout ${board.layout} knows ${hx(want)}`);
+    if (family !== 'E144') continue;
+    old += 1;
+    // the go: mov IRQ,d0; call; mov 1,d0; mov d0,(+0x00c); mov d0,(+0x028); mov d0,(+0x018)
+    const store = (o) => [0xfc, 0x81, o, 0x00, 0xb0, 0x9c], tail = [0x80, 0x01, ...store(0x00c), ...store(0x028), ...store(0x018)], gos = [];
+    for (let p = img.indexOf(0x80); p >= 0; p = img.indexOf(0x80, p + 1)) if (tail.every((v, k) => img[p + k] === v)) gos.push(p);
+    const irqs = gos.map((p) => (img[p - 10] === 0x2c ? img[p - 9] | img[p - 8] << 8 : null));
+    ok(irqs.length === 1 && irqs[0] === board.irq, `${code}: its go ${gos.map((p) => '0x' + (0x50000000 + p).toString(16))} enables IRQ ${irqs}, the board's ${board.irq}`);
+  }
+  console.log(`   the older layout on ${old} bodies`);
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const rs = [['imgpro unit', imgproUnits()]];
+  const rs = process.argv.includes('--images') ? [['the imgpro unit in the images', await imgproImages()]] : [['imgpro unit', imgproUnits()], ['the older boards\' imgpro unit', imgproOldUnits()]];
   for (const [n, r] of rs) { console.log(`${n}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); }
   process.exit(rs.some(([, r]) => r.bad.length) ? 1 : 0);
 }

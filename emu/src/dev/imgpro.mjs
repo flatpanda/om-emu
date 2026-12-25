@@ -72,6 +72,23 @@
 // 4.8.51).
 // A-IMGPRO-1: a run's bytes are written and its end raised RUN_NS of lab time after the start (I: the unit's time is
 // not known; the firmware waits for the interrupt up to 1000 ms, 0x5049362a, so only the lab's pace depends on it).
+// The older boards' layout (board imgpro.layout 2: the E144 family's thirteen bodies; docs/model-survey.md finding 188;
+// D, addresses E144's): the same unit at 0x9cb00000 with IRQ 152 (the go 0x50355ce9, the handler 0x5035f673). Its 40
+// offsets are the same on all thirteen (X, a scan of the operands); 0x9c600000 is another unit there. OFF to ENABLE and
+// the controls are as above, but the library's init only clears +0x004, +0x030 and +0x000 (0x503554d6..e2), a start writes
+// +0x074 1 and then 2 (0x50355c1a..23), the end +0x070 3 (0x50355d20), and the go writes no status. The parameters move:
+//   +0x0f8  written by every start before its set-up: 6628 for the fill (0x50355c24), 228 for the copy (0x50355bd3). Its
+//           meaning is not known: a run whose word is another is refused
+//   mode +0x368, count +0x36c, column +0x378, size +0x37c, value +0x380, phase +0x384; the addresses +0x080 and +0x084
+//           are whole and the pitches +0x0b4 and +0x0b8 in bytes
+//   mode 4, the linear fill (0x50350115..30): +0x084 the destination, +0x36c the bytes, +0x378 = 0, the value
+//   mode 5, the rectangle fill (0x503500ab..50350111): +0x084 the image's address + pitch * y, +0x0b8, +0x378 the column
+//           (x * 2), +0x37c = width in bytes | rows << 16, +0x36c the area (the pitch * the rows), +0x384 the
+//           column's low 2 bits: the value's phase (I)
+//   mode 0, the linear copy (0x5034ff82..a4, the request the memcpy 0x50361c3d makes): +0x080, +0x084, +0x36c; the
+//           handler chains no tail
+//   mode 1, the rectangle copy (0x5034ffa7..50350031), is refused: its set-up computes the destination's column alone
+//           (+0x378), and how the unit takes the source's is not read
 // A width other than 4, an unaligned access, an address outside the map, a debugger write and a start while a run is in
 // progress are UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpro
 // (src/machine.mjs); passive until the firmware writes it.
@@ -80,21 +97,36 @@ import { hex8 } from '../util/hex.mjs';
 
 const IMGPRO_SIZE = 0x1000;
 export const OFF = 0x000, ON = 0x004, STOP = 0x008, ARM = 0x00c, START = 0x018, STATUS = 0x020, ENABLE = 0x028;
-const OP = 0x108;
+const OP = 0x108, SRC = 0x080, DST = 0x084, SRC_PITCH = 0x0b4, DST_PITCH = 0x0b8;
 export const MODE = 0x380;
-const RESULT = 0x3b0;
 const S_END = 1;
 // the words written 1 by the init, the starts and the end (their meaning I)
 const CONTROLS = new Set([0x030, 0x040, 0x044, 0x048, 0x04c, 0x070, 0x074]);
-// every parameter word an absolute operand of the driver names (0x5050af26..0x5050b547, the handler 0x5048bfe3)
-const PARAMS = new Set([...Array.from({ length: 19 }, (_, i) => 0x080 + 4 * i), 0x0fc, 0x108, ...Array.from({ length: 12 }, (_, i) => 0x380 + 4 * i)]);
-// a fill mode's words, each of which kind 14's set-up writes before every start of that mode (0x5050b118..b5)
-const FILL_WORDS = { 4: [0x084, 0x384, 0x390, 0x398], 5: [0x084, 0x0b8, 0x390, 0x394, 0x398, 0x39c] };
 const OP_FILL = 3, LINEAR = 4, RECT = 5;
-// S-PROCOPY: kind 13's linear copy, the mode and its words (0x5050af26)
-const COPY = 0, COPY_WORDS = [0x080, 0x084, 0x384, 0x390];
-// kind 13's rectangle copy, the mode and its words (0x5050b000..0x5050b0b3)
-const RCOPY = 1, RCOPY_WORDS = [0x080, 0x084, 0x0b4, 0x0b8, 0x390, 0x394];
+// S-PROCOPY: kind 13's linear copy; kind 13's rectangle copy
+const COPY = 0, RCOPY = 1;
+const range = (from, to) => Array.from({ length: (to - from) / 4 + 1 }, (_, i) => from + 4 * i);
+// The register layouts (board imgpro.layout): params, every parameter word an absolute operand of the driver names (1:
+// 0x5050af26..0x5050b547 and the handler 0x5048bfe3; 2: E144 0x5034ff5e..0x5035f685); result, kind 16's; the words'
+// offsets; shift, by how much the addresses and pitches are shifted right; words, those each mode's set-up writes before
+// every start of it (1: 0x5050b118..b5, 0x5050af26, 0x5050b000..0x5050b0b3; 2: 0x50350091, 0x5034ff5c), null for a mode
+// that is refused; extra, the word a start writes before the set-up and its value by mode; chain, whether the handler
+// starts a copy's tail itself
+export const LAYOUTS = {
+  1: {
+    params: new Set([...range(0x080, 0x0c8), 0x0fc, OP, ...range(0x380, 0x3ac)]), result: 0x3b0, shift: 4, chain: true, extra: null,
+    mode: MODE, count: 0x384, column: 0x390, size: 0x394, value: 0x398, phase: 0x39c, area: null,
+    words: { [COPY]: [SRC, DST, 0x384, 0x390], [RCOPY]: [SRC, DST, SRC_PITCH, DST_PITCH, 0x390, 0x394],
+      [LINEAR]: [DST, 0x384, 0x390, 0x398], [RECT]: [DST, DST_PITCH, 0x390, 0x394, 0x398, 0x39c] },
+  },
+  2: {
+    params: new Set([...range(0x080, 0x08c), ...range(0x0b4, 0x0c0), 0x0f8, OP, ...range(0x368, 0x394), ...range(0x3b8, 0x3c4)]),
+    result: null, shift: 0, chain: false, extra: { at: 0x0f8, value: { [COPY]: 228, [LINEAR]: 6628, [RECT]: 6628 } },
+    mode: 0x368, count: 0x36c, column: 0x378, size: 0x37c, value: 0x380, phase: 0x384, area: 0x36c,
+    words: { [COPY]: [SRC, DST, 0x36c], [RCOPY]: null,
+      [LINEAR]: [DST, 0x36c, 0x378, 0x380], [RECT]: [DST, DST_PITCH, 0x36c, 0x378, 0x37c, 0x380, 0x384] },
+  },
+};
 // A-IMGPRO-1: 1 ms of lab time a run
 export const RUN_NS = 1e6;
 // (a touch swipe's plane is 16 fills, and each picture that comes into view adds fills and a copy; src/lab/display.mjs
@@ -114,10 +146,12 @@ export function rectsShare(a, b) {
 }
 
 export class Imgpro {
-  // cfg: the board's imgpro {base, irq}; bus: the machine's om1.bus (src/dev/bus.mjs)
+  // cfg: the board's imgpro {base, irq, layout}; bus: the machine's om1.bus (src/dev/bus.mjs)
   constructor(machine, clock, intc, bus, cfg) {
     this.m = machine; this.clock = clock; this.intc = intc; this.bus = bus;
-    this.cfg = { base: cfg.base, irq: cfg.irq };
+    this.cfg = { base: cfg.base, irq: cfg.irq, layout: cfg.layout };
+    this.L = LAYOUTS[cfg.layout];
+    if (!this.L) throw new Error(`om1.imgpro: the board's layout ${cfg.layout} is not one of ${Object.keys(LAYOUTS).join(', ')}`);
     this.regs = new Uint32Array(IMGPRO_SIZE / 4);
     this.status = 0; this.enable = 0;
     this.powered = false;              // the last of +0x000 / +0x004 written was +0x004 (I)
@@ -139,12 +173,12 @@ export class Imgpro {
     if (!dbg) this.m.stderr(`om-emu: om1.imgpro UNKNOWN ${kind} ${hex8(this.cfg.base + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}`);
     throw BUS;
   }
-  known(off) { return off === OFF || off === ON || off === STOP || off === ARM || off === START || off === STATUS || off === ENABLE || CONTROLS.has(off) || PARAMS.has(off); }
+  known(off) { return off === OFF || off === ON || off === STOP || off === ARM || off === START || off === STATUS || off === ENABLE || CONTROLS.has(off) || this.L.params.has(off); }
   busy() { return this.due !== Infinity; }
   update() { this.intc.setLine(this.cfg.irq, (this.status & this.enable & S_END) !== 0); }
   read(off, size, dbg) {
     if (size !== 4 || (off & 3)) return this.unknown('read', off, size, 0, dbg);
-    if (off === RESULT) return this.unknown('read', off, size, 0, dbg, 'kind 16\'s result: no run computes it');
+    if (off === this.L.result) return this.unknown('read', off, size, 0, dbg, 'kind 16\'s result: no run computes it');
     if (!this.known(off)) return this.unknown('read', off, size, 0, dbg);
     if (off === STATUS) return this.status;
     if (off === ENABLE) return this.enable;
@@ -173,31 +207,42 @@ export class Imgpro {
     }
     if (off === ON) this.powered = true;
     if (off === OFF) this.powered = false;
-    if (PARAMS.has(off)) this.written.add(off);
+    if (this.L.params.has(off)) this.written.add(off);
     this.regs[off >> 2] = value;
   }
   r(off) { return this.regs[off >> 2]; }
+  // Why the program written since the last start is not the whole of `mode`'s own, or null; what: the run in the message,
+  // whose: its kind and mode
+  program(mode, what, whose) {
+    const { L } = this, own = [OP, L.mode, ...L.words[mode], ...(L.extra ? [L.extra.at] : [])], names = (l) => l.map((o) => '+0x' + o.toString(16)).join(', ');
+    const need = own.filter((o) => !this.written.has(o)), extra = [...this.written].filter((o) => !own.includes(o));
+    if (need.length) return `the ${what}'s ${names(need)} not written since the last start`;
+    if (extra.length) return `${names(extra)} written since the last start: ${whose} writes only its own words`;
+    if (L.extra && this.r(L.extra.at) !== L.extra.value[mode]) return `the ${what}'s ${names([L.extra.at])} ${this.r(L.extra.at)}: only ${L.extra.value[mode]} is read`;
+    return null;
+  }
+  // an address or a pitch as the layout keeps it, in bytes
+  bytes(off) { return (this.r(off) << this.L.shift) >>> 0; }
   // A start: the run's operation from the parameters written since the last start, or the reason it is refused
   start() {
-    const op = this.r(OP), mode = this.r(MODE);
-    if (op === OP_FILL && mode === COPY) return this.startCopy();
-    if (op === OP_FILL && mode === RCOPY) return this.startRectCopy();
-    if (op !== OP_FILL || (mode !== LINEAR && mode !== RECT)) return `op ${op} mode ${mode}: only kind 14's fills (op 3, modes 4 and 5) and kind 13's copies (modes 0 and 1) are modelled`;
-    const need = [OP, MODE, ...FILL_WORDS[mode]].filter((o) => !this.written.has(o));
-    if (need.length) return `the fill's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last start`;
-    const extra = [...this.written].filter((o) => o !== OP && o !== MODE && !FILL_WORDS[mode].includes(o));
-    if (extra.length) return `${extra.map((o) => '+0x' + o.toString(16)).join(', ')} written since the last start: kind 14's mode ${mode} writes only its own words`;
-    const value = this.r(0x398), uniform = ((value & 0xff) * 0x01010101) >>> 0 === value;
+    const { L } = this, op = this.r(OP), mode = this.r(L.mode);
+    if (op !== OP_FILL || !Object.hasOwn(L.words, mode)) return `op ${op} mode ${mode}: only kind 14's fills (op 3, modes 4 and 5) and kind 13's copies (modes 0 and 1) are modelled`;
+    if (!L.words[mode]) return `op ${op} mode ${mode}: the rectangle copy's source column is not read in this board's layout`;
+    if (mode === COPY) return this.startCopy();
+    if (mode === RCOPY) return this.startRectCopy();
+    const why = this.program(mode, 'fill', `kind 14's mode ${mode}`);
+    if (why) return why;
+    const value = this.r(L.value), uniform = ((value & 0xff) * 0x01010101) >>> 0 === value, column = this.r(L.column);
     let run;
     if (mode === LINEAR) {
-      const hi = (this.r(0x084) << 4) >>> 0, lo = this.r(0x390), bytes = this.r(0x384);
-      if (lo > 127 || (hi & 0x70) !== (lo & 0x70)) return `the linear fill's +0x084 ${hex8(this.r(0x084))} and +0x390 ${hex8(lo)} name different addresses`;
-      const dst = ((hi & ~0x7f) | lo) >>> 0;
-      run = { dst, bytes, rows: 1, pitch: bytes };
+      const at = this.bytes(DST), bytes = this.r(L.count);
+      if (L.shift ? column > 127 || (at & 0x70) !== (column & 0x70) : column !== 0) return `the linear fill's +0x084 ${hex8(this.r(DST))} and +0x${L.column.toString(16)} ${hex8(column)} name different addresses`;
+      run = { dst: L.shift ? ((at & ~0x7f) | column) >>> 0 : at, bytes, rows: 1, pitch: bytes };
     } else {
-      const span = this.r(0x394);
-      if (this.r(0x39c) !== 0) return `the rectangle fill's +0x39c ${hex8(this.r(0x39c))}: only 0 is read`;
-      run = { dst: ((this.r(0x084) << 4) + this.r(0x390)) >>> 0, bytes: span & 0xffff, rows: span >>> 16, pitch: (this.r(0x0b8) << 4) >>> 0 };
+      const span = this.r(L.size), phase = this.r(L.phase), want = L.shift ? 0 : column & 3;
+      if (phase !== want) return `the rectangle fill's +0x${L.phase.toString(16)} ${hex8(phase)}: only ${want} is read`;
+      run = { dst: (this.bytes(DST) + column) >>> 0, bytes: span & 0xffff, rows: span >>> 16, pitch: this.bytes(DST_PITCH) };
+      if (L.area !== null && this.r(L.area) !== run.pitch * run.rows) return `the rectangle fill's +0x${L.area.toString(16)} ${this.r(L.area)}, not its pitch ${run.pitch} times its ${run.rows} rows`;
     }
     const { dst, bytes, rows, pitch } = run;
     if (!bytes || !rows) return `an empty fill (${bytes} bytes, ${rows} rows)`;
@@ -216,13 +261,15 @@ export class Imgpro {
   // kind 13's linear copy (mode 0): between two ranges on the bus's memory the bytes; S-PROCOPY: between two ranges off
   // it no byte moved, the end raised
   startCopy() {
-    const need = [OP, MODE, ...COPY_WORDS].filter((o) => !this.written.has(o));
-    if (need.length) return `the linear copy's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last start`;
-    const extra = [...this.written].filter((o) => o !== OP && o !== MODE && !COPY_WORDS.includes(o));
-    if (extra.length) return `${extra.map((o) => '+0x' + o.toString(16)).join(', ')} written since the last start: kind 13's linear copy writes only its own words`;
-    const low = this.r(0x390), lo = low & 0xffff, hi = low >>> 16, bytes = this.r(0x384), src = (this.r(0x080) << 4) >>> 0, dst = (this.r(0x084) << 4) >>> 0;
-    if (lo > 127 || hi > 127 || (src & 0x70) !== (lo & 0x70) || (dst & 0x70) !== (hi & 0x70)) return `the linear copy's +0x080 ${hex8(this.r(0x080))}, +0x084 ${hex8(this.r(0x084))} and +0x390 ${hex8(low)} disagree`;
-    const from = ((src & ~0x7f) | lo) >>> 0, to = ((dst & ~0x7f) | hi) >>> 0;
+    const { L } = this, bad = this.program(COPY, 'linear copy', 'kind 13\'s linear copy');
+    if (bad) return bad;
+    const bytes = this.r(L.count);
+    let from = this.bytes(SRC), to = this.bytes(DST);
+    if (L.shift) {                                                                 // the low 7 bits are the column word's
+      const low = this.r(L.column), lo = low & 0xffff, hi = low >>> 16;
+      if (lo > 127 || hi > 127 || (from & 0x70) !== (lo & 0x70) || (to & 0x70) !== (hi & 0x70)) return `the linear copy's +0x080 ${hex8(this.r(SRC))}, +0x084 ${hex8(this.r(DST))} and +0x390 ${hex8(low)} disagree`;
+      from = ((from & ~0x7f) | lo) >>> 0; to = ((to & ~0x7f) | hi) >>> 0;
+    }
     if (!bytes) return 'an empty linear copy';
     const moved = this.bus.span(from, bytes) && this.bus.span(to, bytes);
     const touches = (a) => { for (let o = 0; o < bytes; o += 0x1000) if (this.bus.span(a + o, 1)) return true; return this.bus.span(a + bytes - 1, 1); };
@@ -237,13 +284,11 @@ export class Imgpro {
   }
   // Kind 13's rectangle copy (mode 1, A-IMGPRO-2): the source's rows read at the start, written with the end
   startRectCopy() {
-    const need = [OP, MODE, ...RCOPY_WORDS].filter((o) => !this.written.has(o));
-    if (need.length) return `the rectangle copy's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last start`;
-    const extra = [...this.written].filter((o) => o !== OP && o !== MODE && !RCOPY_WORDS.includes(o));
-    if (extra.length) return `${extra.map((o) => '+0x' + o.toString(16)).join(', ')} written since the last start: kind 13's rectangle copy writes only its own words`;
-    const cols = this.r(0x390), span = this.r(0x394), bytes = span & 0xffff, rows = span >>> 16;
-    const src = ((this.r(0x080) << 4) + (cols & 0xffff)) >>> 0, dst = ((this.r(0x084) << 4) + (cols >>> 16)) >>> 0;
-    const spitch = (this.r(0x0b4) << 4) >>> 0, pitch = (this.r(0x0b8) << 4) >>> 0;
+    const { L } = this, bad = this.program(RCOPY, 'rectangle copy', 'kind 13\'s rectangle copy');
+    if (bad) return bad;
+    const cols = this.r(L.column), span = this.r(L.size), bytes = span & 0xffff, rows = span >>> 16;
+    const src = (this.bytes(SRC) + (cols & 0xffff)) >>> 0, dst = (this.bytes(DST) + (cols >>> 16)) >>> 0;
+    const spitch = this.bytes(SRC_PITCH), pitch = this.bytes(DST_PITCH);
     if (!bytes || !rows) return `an empty rectangle copy (${bytes} bytes, ${rows} rows)`;
     if ((cols & 0xffff) + bytes > spitch || (cols >>> 16) + bytes > pitch) return `a rectangle copy of rows of ${bytes} bytes from ${cols & 0xffff} to ${cols >>> 16} at the pitches ${spitch} and ${pitch}`;
     const ssize = (rows - 1) * spitch + bytes, dsize = (rows - 1) * pitch + bytes;
@@ -267,7 +312,7 @@ export class Imgpro {
     this.due = Infinity; this.pending = null; this.data = null;
     if (p.mode === COPY) {
       // (the handler's chained tail keeps the copy's +0x108 and +0x380)
-      this.written.add(OP); this.written.add(MODE);
+      if (this.L.chain) { this.written.add(OP); this.written.add(MODE); }
       if (p.moved) { const b = new Uint8Array(p.bytes); this.bus.read(p.src, b); this.bus.write(p.dst, b); }
     } else if (data) for (let k = 0; k < p.rows; k++) this.bus.write(p.dst + k * p.pitch, data, k * p.bytes, p.bytes);
     else {

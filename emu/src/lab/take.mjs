@@ -240,7 +240,8 @@
 // (ca53_queue: 0x1017 on E146), the hot shoe's channel where STB's init stores it (shoe.mjs: 10 on E147). The route
 // needs CPUs 2 and 3 native there (src/lab/play.mjs E143_FAMILY) and runs at the lever's API_LEVER_SW_1, E143's (the
 // bodies' idle lever since 4.1.38; API_LEVER_SW_2, MF, until then)
-import { FirmwareError, where, disasm, runtime } from './hle.mjs';
+import { FirmwareError, where, disasm, runtime, ISR_SP, ISR_CALLER } from './hle.mjs';
+import * as K from './kernel.mjs';
 import { A, ON_LAB_MODEL, fact } from '../fw/model.mjs';
 import { queueIds, iseqTasks, iseqFrames, imageLibrary } from '../fw/facts.mjs';
 import { pack } from '../util/bytes.mjs';
@@ -711,6 +712,10 @@ export class TakeProbe {
     this.through_ends = 0;
     this.thr_frame_due = false; this.thr_frame_sets = [];  // S-THRFRAME's answers {k, t_ns}
     this.thr_ready_sets = 0;                              // S-THRREADY's sets (the native route)
+    this.thr_frames = this.native_route && !!session.opts.through_frames;   // S-THRSRC runs the through request's frames
+    this.thr_run = { frames: 0, dropped: 0, open: 0 };    // its frames so far, those of them begin gave no stage, those of the last request
+    this.thr_id = 0;                                      // its last frame's id
+    this.thr_code = 0;                                    // its frames' drive code (a test sets another)
     this.ae_answers = 0;                                  // S-TAKEAE's replies so far
     this.fcs_req_answers = 0;                             // S-FCSREQ's replies so far
     this.ae_frames = 0;                                   // S-TAKEAE's EXP frame evaluations not run
@@ -997,7 +1002,7 @@ export class TakeProbe {
   // its guard store, as 0x506ddf22..0x506ddf2b make them
   thr_ready(waiter, site) {
     const lab = this.lab, T = THR_READY;
-    if (!this.native_route || this.s.opts.mutant === 'no-thrready' || this.task() !== waiter) return;
+    if (!this.native_route || this.thr_frames || this.s.opts.mutant === 'no-thrready' || this.task() !== waiter) return;   // (S-THRSRC's frames set it)
     if (waiter === 'TAKE_FUNC' && site === T.wait && this.s.opts.mutant === 'thrready-cp-only') return;
     const guard = lab.sim.read(T.guard, 1)[0], hist = lab.sim.u32(T.history) >>> 0;
     if (!this.through_rq || guard !== 0 || hist !== 0) { this.log.push(['thrready', `${waiter} waits for ${h8(T.bit)}: not answered (through ${!!this.through_rq}, guard ${guard}, history ${h8(hist)})`]); return; }
@@ -1013,6 +1018,7 @@ export class TakeProbe {
   // its through start): where its byte reads as before that frame, after the step what the frame does to it
   thr_frame(k) {
     const lab = this.lab, F = THR_FRAME[k];
+    if (this.thr_frames && k !== 'seen') return;                                    // (S-THRSRC's frames do it)
     if (!this.tids || this.task() !== F.task || this.thr_frame_due || lab.sim.read(F.at, 1)[0] !== F.before || this.s.opts.mutant === `no-thrframe-${k}`) return;
     if (k !== 'idle' && !this.through_rq) { this.log.push(['thrframe', `${F.task} polls ${h8(F.at)} with no through request open: not answered`]); return; }
     this.thr_frame_due = true;
@@ -1196,7 +1202,10 @@ export class TakeProbe {
     }
     let answer = 'none: no completion callback';
     if (id === 8) answer = this.cam_exposure(q);
-    if (through) { answer = 'accepted (0): no completion and no frame event (the front end runs no frame)'; this.through_rq = { q, cb }; }
+    if (through) {
+      this.through_rq = { q, cb, ...(this.thr_frames ? this.thr_source(q) : {}) };
+      answer = `accepted (0): no completion and ${this.thr_frames ? 'the lab\'s frames (S-THRSRC)' : 'no frame event (the front end runs no frame)'}`;
+    }
     else if (cb) {
       const at = disasm(cb);
       this.pending.push({ what: `camera driver request ${id}: completion ${h8(at)}(0, request)`, run: () => lab.calls(at, { d0: 0, a0: q }, undefined, undefined, LIMIT) });
@@ -1226,6 +1235,43 @@ export class TakeProbe {
     this.through_ends += 1;
     this.pending.push({ what: `the through request 7's end: its completion ${h8(at)}(0, request) (S-TAKECAM)`, run: () => lab.calls(at, { d0: 0, a0: t.q }, undefined, undefined, LIMIT) });
     this.record({ task: this.task(), queue: null, name: 'camera driver request 7 (the through start), its end', command: 7, parameter: t.q, token: null, sync: false, from: CAM_THROUGH.stop, via: 'camera driver 0x502a4a46', answer: `S-TAKECAM: its completion ${h8(at)} with status 0 after the step` });
+  }
+  // S-THRSRC (from cam_request; THR_SRC's comment): the through request's slots and parameter blocks, and where a frame's
+  // record lies in each block, read from the slots' own code; the first frame one frame time later
+  thr_source(q) {
+    const lab = this.lab, sim = lab.sim, out = {};
+    for (const [k, S] of Object.entries(THR_SRC.slots)) {
+      const slot = sim.u32(q + 76 + 4 * ((S.ev >> 8) - 1)) >>> 0, mask = sim.u32(q + 128 + 4 * ((S.ev >> 8) - 1)) >>> 0, code = slot ? sim.read(slot + S.at, S.code.length) : [];
+      if (!slot || mask !== S.mask || !S.code.every((v, i) => v === null || code[i] === v)) throw new TakeError(`S-THRSRC: the through request at ${h8(q)} has the event-${h8(S.ev)} slot ${h8(slot && disasm(slot))} with the mask ${h8(mask)} and the code ${Array.from(code, (b) => b.toString(16).padStart(2, '0')).join(' ')}: not the frame sequencer's read`);
+      out[k] = { at: disasm(slot), block: sim.u32(q + S.block) >>> 0, F: code[S.imm] | code[S.imm + 1] << 8 };
+    }
+    if (out.d00.F !== out.b00.F + THR_SRC.id) throw new TakeError(`S-THRSRC: the event-0xd00 slot reads the frame's id at the 0xb00 block's +${out.d00.F}, not at +${out.b00.F + THR_SRC.id}`);
+    this.thr_run.open = 0;
+    return { slots: out, next: lab.lab_time() + THR_SRC.frame_ns };
+  }
+  // S-THRSRC (from the application's tick): the open through request's next frame where it is due, whole: the record into
+  // the three blocks that hold one, bit 1 of the four events, then, once the tasks those woke have run, the middle, the
+  // next frame's announcement and the end of each stage taken. A stage is refused by its answer 0 or its refusal bit
+  // (0x506df1fa, 0x506dfb6e); a frame begin gave no stage has all four refused, which frees its entry (0x506dffee)
+  thr_tick() {
+    const t = this.through_rq, lab = this.lab, sim = lab.sim;
+    if (!t?.slots || lab.lab_time() < t.next || this.pending.length) return;
+    const { b00, g500, g600, d00 } = t.slots, id = this.thr_id += 1, mutant = this.s.opts.mutant;
+    const fire = (s, bit) => K.in_interrupt(lab.lt, () => lab.calls(s.at, { d0: 0, d1: bit, a0: t.q }, ISR_SP, ISR_CALLER, LIMIT));
+    const taken = (s, answer, word, bit) => { const a = sim.read(s.block + answer, 2); return (a[0] | a[1] << 8) !== 0 && !(sim.u32(s.block + word) & bit); };
+    t.next = Math.max(t.next + THR_SRC.frame_ns, lab.lab_time());
+    this.camapp.delivered += 1;
+    const F = pack('<IIIHHHHHHIIIII', this.thr_code, 0, 0, 0, 0, THR_SRC.rate, THR_SRC.rate, 1, 0, 0, 0, 0, id + 1, id);
+    for (const s of [b00, g500, g600]) { sim.write(s.block + s.F, new Uint8Array(THR_SRC.size)); sim.write(s.block + s.F, F); }
+    for (const s of [b00, g500, g600, ...(mutant === 'thrsrc-no-d00' ? [] : [d00])]) fire(s, 1);
+    this.s.settle(`S-THRSRC frame ${id}`);
+    const on = [[b00, taken(b00, 0, 4, 0x8000)], [g500, taken(g500, 8, 0, 0x80000000)], [g600, taken(g600, 8, 0, 0x80000000)], [d00, taken(d00, 0, 4, 0x8000)]];
+    this.thr_run.frames += 1; this.thr_run.open += 1;
+    if (on[0][1]) fire(b00, 0x10); else this.thr_run.dropped += 1;
+    if (mutant !== 'thrsrc-no-announce') fire(b00, 0x10000);
+    for (const s of [g500, g600, d00, b00]) if (on.find((x) => x[0] === s)[1]) fire(s, 2);
+    this.s.settle(`S-THRSRC frame ${id}'s end`);
+    this.camapp.pump();
   }
   // S-TAKEUSF
   usf_gate(h, r) {
@@ -2239,6 +2285,40 @@ const THR_FRAME = {
   shown: { task: 'TAKE_MAIN', read: A(0x503A5140), at: A(0x62A415B8), before: 1, what: 'the through\'s first frame is shown (0x506daf60)' },
   seen: { task: 'TAKE_FUNC', read: A(0x5039ED25), at: A(0x62A48609), before: 0, set: A(0x5039EF66), what: 'TAKE_MOV has the through\'s first frame (0x5039ef66)' },
   idle: { task: 'TAKE_FUNC', read: A(0x503A7BEE), at: A(0x62A48608), before: 0, take: A(0x506E4EA8), give: A(0x506E4EF7), what: 'a through frame\'s record taken and given back (0x506e4ea8, 0x506e4ef7)' },
+};
+// S-THRSRC (docs/hle-gaps/4.2.md 4.2.18; D unless tagged): the frames of TAKE's through request, the camera driver's
+// request 7 that TAKE_FUNC's through start makes (CAM_THROUGH). Its four event slots are TAKE's frame sequencer
+// (0x506deee3..0x506e0363): it keeps one of six entries of 368 bytes a frame (0x62a41720) and calls TAKE_MOV's callbacks,
+// the first stage of a frame its begin 0x506daed0, the end of its last one its done 0x506da82a, whose take job gives the
+// frame's record back (0x506e4ef7). The driver calls a slot with one bit at a time (each compares d1 with single values,
+// 0x506df07f..0x506df09a), in interrupt context (mvr's early start, inside bit 0x10, sets its flag 0x2012 with the
+// interrupt's call only, 0x5045c551, which routes a flag of CPU 2 to it only there, 0x5002bd7b: from a task -25 (X)):
+// bit 1 asks where the output goes, the slot answering in the event's block; bit 2 its end
+//   slots   by event: the mask, the block's pointer in the request, and the slot's own instructions that name the frame's
+//           record in the block (0xb00: mov (48,a0),d2; add F,d2 at 0x506df0ba; the grids: mov (24 or 28,a0),a1;
+//           add F,a1 at 0x506dfabf and 0x506dfcfd; 0xd00: mov (44,a0),a1; mov (id,a1),d0 at 0x506df93a, a0 the
+//           request + 4: the 0xb00 block's id). E143 744 and 128, E146 and E147 804 and 160
+//   record  +0 the drive code, 0 the ordinary live view, +4 flags, +8 the frame's settings (0: the readers test it), +16
+//           the rate, +18 over +20 the rate again (0x506da77d divides by +20), +36 the next frame's id, +40 its own. An id
+//           is not 0, which the sequencer finds in its list of dropped ones (0x506e02ab, 0x506e02ef), nor the last one's
+//   order   the record in all three blocks, bit 1 of 0xb00, 0x500, 0x600 and 0xd00, then 0xb00's 0x10 (the middle) and
+//           0x10000, then bit 2 of the stages taken. All four bits 1 come before the first bit 2: a stage that is not
+//           wanted is taken off an entry only with all four open (0x506df5ea), and a dropped frame's entry is freed by its
+//           fourth refusal (0x506dffee). 0x10000 announces the next frame (0x506df67f): its request to BC (command 50)
+//           calls the setter of TAKE_FUNC_CP's through frame bit where TAKE wants it (0x506ddec0, 0x506ddf22), what
+//           S-THRREADY does in its place. Within that the order is the lab's (A-THRSRC-1)
+// With +8 0 and TAKE's words of wanted consumers (0x62a41180, 0x62a41182) 0, as at P (X), no consumer starts. At Movie the
+// first is 0x80 (X): the one consumer of that bit (0x506e4cbb) posts its own end, so nothing waits. The outputs' memory
+// and the results in the blocks stay as they are (A-THRSRC-2). mvr answers TAKE_MOV's take job 0x9d15 (X), so the first
+// frame is not 'seen' (S-THRFRAME keeps that one)
+const THR_SRC = {
+  frame_ns: 1e9 / 60, rate: 60, size: 64, id: 40,
+  slots: {
+    b00: { ev: 0xB00, mask: 0x10193, block: 48, at: 65, code: [0xf8, 0x08, 0x30, 0xfa, 0xc2, null, null, 0xf1, 0xe9], imm: 5 },
+    g500: { ev: 0x500, mask: 3, block: 24, at: 31, code: [0xf8, 0x24, 0x18, 0xfa, 0xd1, null, null], imm: 5 },
+    g600: { ev: 0x600, mask: 3, block: 28, at: 31, code: [0xf8, 0x24, 0x1c, 0xfa, 0xd1, null, null], imm: 5 },
+    d00: { ev: 0xD00, mask: 3, block: 56, at: 74, code: [0xf8, 0x24, 0x2c, 0xfa, 0x01, null, null], imm: 5 },
+  },
 };
 // S-FCSRESULT: TAKE_FOCUS's context pointer, its result and end relays and the words they call (TAKE_MAIN's tokens 2
 // and 3), and RELEASE_READY_START's command

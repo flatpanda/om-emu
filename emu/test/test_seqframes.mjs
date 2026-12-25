@@ -12,9 +12,7 @@
 //                  leave in one run, the event behind the reply (take.mjs post_behind)
 //     single       (control) the single drive, S2 held: one file, no state between two pictures, S-THRFRAME not in use
 //     thrsrc       sequential with the through image's own frames (the Player's through_frames, take.mjs S-THRSRC, 4.2.18):
-//                  they answer shown and idle, S-THRFRAME seen alone; the two states may pass inside one step then. On E147
-//                  without PLAY after it: its play module then takes the buffers of its kind 0xd01, a work buffer in MM's
-//                  bank 0, which the image pipe's model refuses (what chooses the kind is not read, 4.2.18's Open)
+//                  they answer shown and idle, S-THRFRAME seen alone; the two states may pass inside one step then
 //     no-shown, no-seen, no-idle  (controls, E143) one of S-THRFRAME's three answers left out: the wait it is for keeps
 //                  the series at its first or second picture, with no stop
 //     next-late    (control, E143) the capture's event 0x100 bit 0x10000 after its event 0xb00, the lab's order until
@@ -107,13 +105,11 @@ export function allTaken(x, ok, tag, n) {
 }
 export const consecutive = (files) => files.every((f, k) => f.number === files[0].number + k);
 // after a series: PLAY opens on its last picture and leaves, and a single picture is taken
-export function afterwards(x, ok, tag, id, play = true) {
+export function afterwards(x, ok, tag, id) {
   const n = x.files().length;
-  if (play) {
   for (const d of ['down', 'up']) { x.key('play', d); x.idle(d === 'down' ? 150 : 1500); }
   ok(/^SS_PLAY_/.test(x.gui()), `${tag}: PLAY opens: ${x.gui()}`);
   for (const d of ['down', 'up']) { x.key('play', d); x.idle(d === 'down' ? 150 : 1500); }
-  }
   x.group(id, 0);
   x.shoot(60);
   ok(x.files().length === n + 1 && x.state() === IDLE, `${tag}: a single picture after it: ${n} files, then ${x.files().length}, TAKE_MAIN in ${x.state()}`);
@@ -147,7 +143,7 @@ export async function seqSession(name) {
       const of = (f) => f.t / (f.N * f.N), all = new Set(shots.map((f) => of(f).toPrecision(3)));
       ok(shots.every((f) => f.t > 0 && f.N > 0) && all.size === (name === 'bracket' ? shots.length : 1), `${tag}: ${name === 'bracket' ? 'each frame its own exposure' : 'one exposure for all'}: ${e}`);
     }
-    if (name !== 'single') afterwards(x, ok, tag, c.set[0], !(c.through && MODEL === 'E147'));
+    if (name !== 'single') afterwards(x, ok, tag, c.set[0]);
   } catch (e) { bad.push(`${tag}: ${String(e?.stack ?? e).slice(0, 900)}`); checks++; }
   try { x?.pl.close_session(); } catch { /* closed */ }
   return { checks, bad };

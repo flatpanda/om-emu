@@ -3145,6 +3145,19 @@ if (take("the frames of a sequential and of an AE bracket (E143, E146, E147)")) 
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${c}: ${l.trim()}`)); bad += 1; }
   }
 }
+// the through image's frames (test_thrframes.mjs; docs/hle-gaps/4.2.md 4.2.18; S-THRSRC, off by default): TAKE's frame
+// sequencer runs them, the change to Movie and a power-on there go on without S-THRREADY, a stop leaves every entry and
+// context free; the controls: no announcement, no event 0xd00, no frames
+if (take("the through image's frames (E143, E146, E147)")) {
+  const { casesOf } = await import('../test/test_thrframes.mjs');
+  const cases = ['E143', 'E146', 'E147'].flatMap((m) => casesOf(m).map((c) => [m, c]));
+  const runs = cases.map(([m, c]) => [`${m} ${c}`, spawnPool(process.execPath, [new URL('../test/test_thrframes.mjs', import.meta.url).pathname, '--case', c], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [c, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(lines.find((l) => /^the through image's frames, /.test(l)) ?? `the through image's frames, ${c}: FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${c}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // silent Sequential (test_silentseq.mjs; docs/hle-gaps/4.6.md 4.6.29): one request for the series, a file a frame at
 // TAKE_PROXY's events, TAKE_MAIN back in Idle, PLAY and a single picture after; Pro Capture (39) held past the shots it
 // keeps, each picture its shot's own capture, then SH1; the control: no through frame shown

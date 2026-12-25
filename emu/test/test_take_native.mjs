@@ -25,8 +25,8 @@
 //                   FCS_MOVIE_EXEC and FCS_IP_EXEC 0x1700 (S-FCSREQ answers both); at playback TAKE_FUNC's through stop
 //                   (command 26) ends the through request (S-TAKECAM) and hands TAKE_MOV its function; a full shot after
 //                   each, whose S1 now makes the AF library's request (FCS_MOVIE_EXEC 0x1100, S-FCSREQ)
-//   recSession      after the power-on and after the menu's close: the dial's change to Movie (TAKE_FUNC_CP 85,
-//                   S-THRREADY), then REC at the dial's Movie: the prepare (TAKE_EXEC 2) is TAKE_MAIN's movie take-ready (794, 344 in 113),
+//   recSession      after the power-on, after the menu's close and with the through image's frames (4.2.18): the dial's change to Movie (TAKE_FUNC_CP 85,
+//                   S-THRREADY; the frames set it themselves), then REC at the dial's Movie: the prepare (TAKE_EXEC 2) is TAKE_MAIN's movie take-ready (794, 344 in 113),
 //                   TAKE_FUNC 30 starts the recording (340 in 114), REC again stops it (TAKE_FUNC 31: 1097 in 115, 341
 //                   in 117, STANDBY); back at P a full shot takes a picture; then (after the power-on) REC at P twice:
 //                   TAKE_POWER_MANAGER's slot 1 (the A53) to state 2 and back to 0 through CA53_POWER_MNG_REQ, which
@@ -86,6 +86,9 @@ const STLEND2_EVENT = { E143: 0x503B41F6, E146: 0x503B4899, E147: 0x503BEAFE }[M
 const SEQ_PHASE_EVENT = { E143: 0x50C5B313, E146: 0x50C68E08, E147: 0x50C753C1 }[MODEL], HISTOGRAM = 944;
 // the application's event lookup (d0 the event; test_c3keys.mjs's), the lens's zoom change as the application takes it
 // and the GUI timer's event after it (4.1.32)
+// (E143, where recSession's dial has Movie) the frame sequencer's six entries of 368 bytes (+0 the id, -1 free), TAKE_MOV's
+// list of free contexts, the through bit's guard and its store after the announcement's request (4.2.18)
+const THR = { entries: 0x62A41720, contexts: 0x62A484A8, guard: 0x62A415BF, store: 0x506DDF2B };
 const APP_LOOKUP = A(0x5107E5ED), ZOOM_EVENT = 0x01020001, TIMER_EVENT = 0x03000059;
 // TAKE_POWER_MANAGER's slot 1, the A53 (24-byte slots from 0x62a48764: +0 state, +1 target, +3 busy; 4.1.32)
 const TPM_SLOT1 = A(0x62A48764) + 24;
@@ -102,13 +105,14 @@ const MODULE_EVENT_POST = A(0x50025095), POWER_STATUS = 0x040A0074;
 // beq` to "keep", D: the sites below), so the rec view stays until the next S1 (docs/hle-gaps/4.1.md 4.1.39)
 const RECVIEW_KEPT = { E146: [0x51064CD8, 0x6E], E147: [0x5106E90A, 0x6F] }[MODEL] ?? null;
 
-async function open(extra = {}, still = false) {
+async function open(extra = {}, still = false, frames = false) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, take: 'native', ...BODY_OPTS, ...extra }, env);
   if (still) pl.take_still = true;
+  if (frames) pl.through_frames = true;                       // (S-THRSRC, docs/hle-gaps/4.2.md 4.2.18)
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp, take = ca.take;
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
@@ -431,13 +435,16 @@ export async function recSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   // after the power-on, and after a menu's open and close: the dial's change asks TAKE_FUNC 29 -> TAKE_FUNC_CP 85,
-  // which waits for the through frame path's flag (S-THRREADY, 4.1.31)
-  for (const menu of ON_LAB_MODEL ? [false, true] : [false]) {
-  const tag = `--take native, REC at ${ON_LAB_MODEL ? 'Movie' : 'P'}${menu ? ' after the menu\'s close' : ''}`;
+  // which waits for the through frame path's flag (S-THRREADY, 4.1.31); and with the through image's frames (S-THRSRC,
+  // 4.2.18), where TAKE's own request to BC sets it (the setter's guard store at 0x506ddf2b) and S-THRREADY is not used
+  for (const how of ON_LAB_MODEL ? ['', ' after the menu\'s close', ', the through image\'s frames'] : ['']) {
+  const menu = how.includes('menu'), frames = how.includes('frames');
+  const tag = `--take native, REC at ${ON_LAB_MODEL ? 'Movie' : 'P'}${how}`;
   let x = null;
   try {
-    x = await open();
-    const { pl, s, ca, take, idle, dial, seq, shot, press } = x;
+    x = await open({}, false, frames);
+    const { pl, s, ca, take, idle, dial, seq, shot, press } = x, guards = [], sim = x.lab.sim;
+    if (frames) x.lab.observe(THR.store, () => guards.push(x.lab.lab_time()), 'test: the announcement\'s guard store');
     idle(1000);
     if (menu) { press('menu'); idle(1500); press('menu'); idle(1500); }
     // (E146 and E147, 4.1.34: REC at P alone. E146's dial to Movie with CPU 2 native waits for CPU 2's reply to the
@@ -447,8 +454,20 @@ export async function recSession() {
     const d0 = take.requests.length;
     dial('MOVIE'); idle(1500);
     const drq = take.requests.slice(d0);
-    ok(drq.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC_CP' && q.command === 85) && drq.some((q) => /^S-THRREADY/.test(q.answer ?? '')),
-      `${tag}: the dial's change: TAKE_FUNC_CP 85 waits for the through frame path's flag, S-THRREADY sets it`);
+    const cp = drq.some((q) => q.dir === 'in' && q.task === 'TAKE_FUNC_CP' && q.command === 85), answered = drq.some((q) => /^S-THRREADY/.test(q.answer ?? ''));
+    if (frames) {
+      ok(cp && !answered && take.thr_ready_sets === 0 && !pl.stand_ins_in_use().includes('S-THRREADY') && guards.length === 1 && sim.read(THR.guard, 1)[0] === 1 && pl.stand_ins_in_use().includes('S-THRSRC'),
+        `${tag}: the dial's change: TAKE_FUNC_CP 85 goes on with S-THRREADY not in use, the guard set at 0x506ddf2b: ${cp} ${answered} ${take.thr_ready_sets} ${guards.length}`);
+      // 60 frames and more, then the through image's stop (PLAY): every entry and every context is back
+      const n0 = take.thr_run.frames;
+      for (let k = 0; k < 100 && take.thr_run.frames - n0 < 60; k++) idle(50);      // (at most one a slice)
+      const n = take.thr_run.frames - n0;
+      press('play'); idle(1000);
+      const ids = Array.from({ length: 6 }, (_, k) => sim.u32(THR.entries + 368 * k) >>> 0), free = sim.read((sim.u32(THR.contexts) >>> 0) + 12, 1)[0];
+      const logs = x.lab.kernel.errors.map(([c]) => c >>> 0).filter((c) => [0x250029, 0x250031].includes(c >>> 8));
+      ok(n >= 60 && ids.every((id) => id === 0xFFFFFFFF) && free === 5 && logs.length === 0, `${tag}: ${n} frames and a stop leave six entries free (${ids.map((v) => v.toString(16))}), five contexts in the list (${free}) and no log 0x250029xx or 0x250031xx (${logs.map((v) => v.toString(16))})`);
+      press('play'); idle(1500);
+    } else ok(cp && answered, `${tag}: the dial's change: TAKE_FUNC_CP 85 waits for the through frame path's flag, S-THRREADY sets it`);
     const r0 = take.requests.length;
     seq.length = 0;
     s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); idle(3000);
@@ -470,7 +489,7 @@ export async function recSession() {
     // REC at P (4.1.32's CA53_POWER_MNG_REQ note): TAKE_FUNC 29 at REC's up asks TAKE_POWER_MANAGER slot 1 (the A53)
     // state 2, whose request to CPU 1's SYS_CA53_PWR_MNG (0x1018) S-TAKEREQ answers in the manager's form; the reply
     // ends the slot's change (state 2, not busy); REC again asks state 0 the same way
-    if (!menu) {
+    if (!menu && !frames) {
       const slot = () => [...x.lab.sim.read(TPM_SLOT1, 4)];
       for (const [n, cmd, st] of [[1, 1, 2], [2, 0, 0]]) {
         const r2 = take.requests.length;

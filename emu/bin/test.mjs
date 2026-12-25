@@ -971,6 +971,17 @@ if (take("the AF's result through the AF library")) {
   [...af.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += af.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// iAUTO's exposure plan: the program of the start scene, S2 with an Exif exposure (test_iauto.mjs, S-EXPOSE), with a
+// control; E118, E120 and E122 each in a process of its own
+if (take("iAUTO's exposure plan")) {
+  const { sceneStartUnits } = await import('../test/test_iauto.mjs');
+  const runs = ['E118', 'E120', 'E122'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_iauto.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const iu = sceneStartUnits();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)]; }));
+  console.log(`iAUTO's exposure plan: the start scene's rule ${iu.checks - iu.bad.length}/${iu.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...iu.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += iu.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // Silent Single, the electronic shutter, on TAKE_MAIN's still states (test_silentshot.mjs, docs/hle-gaps/4.3.md 4.3.71):
 // two shots at drive 30 give two pictures, the capture's event 0x100 bit 0x400 ending StlTake, and a mechanical shot
 // the readout's; the mutant no-rsevent (the lab before) stays in StlTake; E146 and E147 each in a process of its own

@@ -121,6 +121,7 @@ import { cache } from '../test/test_regress.mjs';
 import { shaTests, bodyTests, driverTests, resultBoxTests, pageTests, cardTests, setnamesBinTests } from '../test/test_web.mjs';
 import { sceneUnits, renderUnits } from '../test/test_scene.mjs';
 import { multiUnits } from '../test/test_multiexp.mjs';
+import { sceneStartUnits } from '../test/test_iauto.mjs';
 import { imgrawUnits } from '../test/test_imgraw.mjs';
 import { artUnits } from '../test/test_artbkt.mjs';
 import { zoomArithmetic } from '../test/test_playzoom1.mjs';
@@ -319,6 +320,7 @@ report('the browser player\'s setting names from block 2 (web/setnames.mjs) on s
 report('the published site\'s files and the player\'s download command (bin/site.mjs, src/fw/updater.mjs)', siteTests());
 report('scene stand-in (S-SCENE)', sceneUnits());
 report('Multiple Exposure\'s gains and its frames as Bayer frames (S-RAWSCENE)', multiUnits());
+report('iAUTO\'s start scene by rule (S-EXPOSE)', sceneStartUnits());
 report('the pipeline block\'s raw programs: a Bayer frame levelled and two added (test_imgraw.mjs, A-IMGRAW-1)', imgrawUnits());
 report('the ART bracket\'s list of modes (src/lab/artbkt.mjs)', artUnits());
 report('scene stand-in: renderFrame\'s bytes against its plain form (test/scene_ref.mjs)', renderUnits());

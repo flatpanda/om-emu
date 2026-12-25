@@ -10,7 +10,9 @@
 //   batterySession   (firmware; the body of OM_EMU_MODEL: E143, E146 or E147) the level the application reads (E143
 //                  0x5041fe53) after the start, and after a voltage check (event 7 to the power manager): the default
 //                  full pack 111; 5 percent 101, which the voltage check keeps; the controls: a silent pack 0, then 100
-//                  by the voltage; an empty battery 0, then 1; and without the later inits 0
+//                  by the voltage; an empty battery 0, then 1; and without the later inits 0. Then two shots, each with
+//                  MENU after it: the MN writes the pack's count of shots (0x11 kind 3), 1 and then 2 (docs/hle-gaps/
+//                  4.7.md 4.7.62); the control, a pack that does not answer: none
 //   node emu/test/test_pwrlater.mjs [battery]   (exit 1 on a failure)
 import { createHash } from 'node:crypto';
 
@@ -139,6 +141,25 @@ export async function batterySession() {
       [undefined, false, [0, false], 'control: without the later inits']]) {
       const got = levels(battery, later);
       ok(JSON.stringify(got) === JSON.stringify(want), `${what}: the level at the start, S-BATTERY listed${later ? ', the level after a voltage check' : ''}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+    }
+    delete process.env.OM_POWER_LATER;
+    for (const battery of [undefined, 'silent']) {
+      const pl = new Player(args, { ...base, scpu: 'off', ...(battery ? { battery } : {}) });
+      let said = '';
+      try {
+        pl.open_session();
+        const s = pl.session, lab = s.lab, n0 = lab.scpu_dev.frames.length, screens = [];
+        const wait = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+        for (const id of ['s2', 'menu', 'menu', 's2', 'menu', 'menu']) {
+          for (const action of ['down', 'up']) { pl.run_input({ type: 'key', id, action }); s.camapp?.pump(); wait(300); }
+          if (id === 'menu') screens.push(s.screen());
+        }
+        const frames = lab.scpu_dev.frames.slice(n0), at = frames.flatMap((f, i) => (f.cmd === '0x11' && /^00000[34]/.test(f.data) ? [i] : []));
+        said = `${JSON.stringify(at.map((i) => [frames[i].data, frames[i + 1]?.reply]))}, the screens ${screens}, the pack's count ${lab.scpu_dev.batteryCount}`;
+        ok(battery ? !at.length && lab.scpu_dev.batteryCount === 0
+          : JSON.stringify(at.map((i) => [frames[i].data, frames[i + 1]?.reply])) === JSON.stringify([['000003000100', '0a110000030102000100'], ['000003000200', '0a110000030102000200']]) && lab.scpu_dev.batteryCount === 2, `two shots, ${battery ?? 'a full pack'}: ${said}`);
+        ok(screens.join() === 'menu,shooting,menu,shooting', `two shots, ${battery ?? 'a full pack'}: ${said}`);
+      } catch (e) { ok(false, `two shots, ${battery ?? 'a full pack'}: ${e.message.split('\n')[0]}`); } finally { pl.close_session(); }
     }
   } finally {
     if (was === undefined) delete process.env.OM_POWER_LATER; else process.env.OM_POWER_LATER = was;

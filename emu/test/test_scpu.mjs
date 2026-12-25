@@ -28,7 +28,8 @@
 //              (docs/hle-gaps/4.7.md 4.7.53) and the bodies that take it (E143, E146, E147: the image's digest); the
 //              battery information 0x11: slot 0's request {0, 0, kind, 0} for kinds 0..2 answered by the message
 //              0x11 of 57 bytes {0, 0, kind, 1, 0x33, 1, 51 zeros} through the poll (no pack answering), byte 0
-//              not 0 and a kind above 4 taken with no message, the refusals (kinds 3 and 4, slot 1, a body with
+//              not 0 and a kind above 4 taken with no message, kinds 3 and 4 (the pack's count of shots) answered
+//              by 8 bytes and kept in the pack's record, the refusals (their size, slot 1, a body with
 //              another sub-CPU image, a quiet 0x11); E147's image (its digest, MODELS scpu_lle) answered alike
 //              (docs/hle-gaps/4.7.md 4.7.45), with no digest or another refused;
 //              the inbound direction: a message drops the message line while idle
@@ -447,8 +448,18 @@ function batteryTests(ok, on) {
   mp.send(0x11, [0, 0, 0, 0]);
   ok(mp.send(0x8f, [], true) === '3b11' + '000000013300' + '00'.repeat(6) + '25' + '00'.repeat(44), `a pack of 37 percent: result 0, the record's byte 6: ${pack.frames.at(-1).reply}`);
   ok([-1, 101, 1.5].every((battery) => throwsAs(() => new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [], battery }), ScpuError)), 'a pack outside 0 to 100 percent is refused');
-  const [, m2] = on();
-  ok(throwsAs(() => m2.send(0x11, [0, 0, 3, 0, 0, 0]), ScpuError), 'kind 3 (the pack request of another form, 0x8019c44) is refused');
+  // the MN's count of shots to the pack (0x8019c44): 8 bytes with the same u16, the record's bytes 41 and 42 after it
+  mp.send(0x11, [0, 0, 3, 0, 0x34, 0x12]);
+  const count = mp.send(0x8f, [], true);
+  mp.send(0x11, [0, 0, 0, 0]);
+  const record = mp.send(0x8f, [], true);
+  ok(count === '0a11' + '0000030102003412' && record === '3b11' + '000000013300' + '00'.repeat(6) + '25' + '00'.repeat(34) + '3412' + '00'.repeat(8), `kind 3, 0x1234 shots: ${count}, then the record ${record}`);
+  mp.send(0x11, [0, 0, 4, 0, 1, 0]);
+  ok(mp.send(0x8f, [], true) === '0a11' + '0000040102000100', `kind 4 alike: ${pack.frames.at(-1).reply}`);
+  const [none, m2] = on();
+  m2.send(0x11, [0, 0, 3, 0, 1, 0]);
+  ok(m2.send(0x8f, [], true) === '0a11' + '0000030102010100', `kind 3 with no pack: result 1: ${none.frames.at(-1).reply}`);
+  ok(throwsAs(() => on()[1].send(0x11, [0, 0, 3, 0]), ScpuError), 'kind 3 without the count is refused');
   const [, m3] = on();
   ok(throwsAs(() => m3.send(0x11, [0, 1, 0, 0]), ScpuError), 'slot 1 (the PBH\'s pack, its own UART) is refused');
   const [, m4] = on(null);

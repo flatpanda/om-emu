@@ -6,10 +6,12 @@
 //   - UI_IN's code entry (six bodies' was the reader before it, E118's and E120's nowhere).
 // Each rule on every body whose main block is unpacked, and the committed table (src/fw/ports.mjs), against the places
 // read without the rules: a byte scan of the expanded images for E143's instructions (X), those of the bodies named
-// above in the disassembly (D). The controls change E143's image in memory.
+// above in the disassembly (D). The controls change E143's image in memory. Then bin/xto.mjs, which answers the table's
+// place where the map has another (it reads the map from emu/out/port, which bin/port.mjs writes).
 //   node emu/test/test_ruleplaces.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { kernelMutex, fontAttrs, apiMethods, settingSet, uiInject } from '../src/fw/facts.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
@@ -101,6 +103,11 @@ export function rulePlaceTests() {
   }
   const img = image('E143');
   if (img) controls(ok, img);
+  if (fs.existsSync(path.join(REPO, 'emu/out/port/E144/rev.bin'))) {
+    const r = spawnSync(process.execPath, [path.join(REPO, 'emu/bin/xto.mjs'), 'E144', '0x503c49b4', '0x500169d6'], { encoding: 'utf8' });
+    const [set, flg] = r.stdout.split('\n');
+    ok(/^0x503c49b4 E144 502aee19 \(src\/fw\/ports\.mjs; the map: 502aedfe/.test(set) && flg === '0x500169d6 E144 5001648e', `xto.mjs E144: ${r.stdout}${r.stderr}`);
+  } else not_run.push(['bin/xto.mjs against the table', 'no emu/out/port/E144/rev.bin (node emu/bin/port.mjs E144)']);
   return { checks, bad, not_run };
 }
 // the controls, on E143's image: changed(rows, f) is f of a copy with the bytes of rows ([address, byte]) changed, or

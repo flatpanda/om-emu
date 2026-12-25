@@ -789,13 +789,14 @@ const HIST_SCALE_MAX = 8190;
 export const histFactor = (total, w, h) => 2 * Math.min(HIST_SCALE_MAX, Math.floor(total * 65536 / (w * h)));
 // IMG1 as channel c shows it from its latched bank (kind 1): {vw, vh, x0, y0, w, h, base, stride, sh, sv, uv}, the
 // view's size and the plane's place in it; null with IMG1 off or not a YC 4:2:2 plane the compositor draws. Records
-// no error and no note
+// no error and no note. In a two-field scan (A-EVFFIELDS-1) the places and heights are the picture's, as compose has them
 export function imgPlane(v, c) {
   const k = new Compose(v, c), m = k.m;
   k.quiet = true;
-  if (!v.ch[c].latched || !(m[R.DMAEN / 4] & 0x20) || !k.mw(R.VIDEOAREA1 / 4) || !k.mw(R.VIDEOAREA2 / 4)) return null;
+  if (!v.ch[c].latched || !(m[R.DMAEN / 4] & 0x20) || ![R.SYNC1, R.VIDEOAREA1, R.VIDEOAREA2].every((off) => k.mw(off / 4))) return null;
+  if (!k.scanForm(m[R.SYNC1 / 4], k.zeroReg(R.SYNC4))) return null;
   const va1 = m[R.VIDEOAREA1 / 4], va2 = m[R.VIDEOAREA2 / 4];
-  k.ox = va1 >>> 16; k.vw = va1 & 0xFFFF; k.oy = va2 >>> 16; k.vh = va2 & 0xFFFF;
+  k.ox = va1 >>> 16; k.vw = va1 & 0xFFFF; k.oy = va2 >>> 16; k.vh = (va2 & 0xFFFF) * k.lines;
   const pl = { p: P_IMG1, x0: 0, y0: 0, w: 0, h: 0, base: 0, stride: 0, burst: 0, sh: 0, sv: 0, uv: 0, sposBytes: 0 };
   return k.planeGeometry(pl) || pl.fmt !== 0 ? null : { ...pl, vw: k.vw, vh: k.vh };
 }

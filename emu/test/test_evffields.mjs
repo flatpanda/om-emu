@@ -3,9 +3,10 @@
 //   evfFieldsUnits    channel 1 with IMG1 scaled over the window, IMG2 as C3D's plane and OSD1 scaled in the middle, in
 //                     the two-field form of the setters: word for word refs/display.mjs's reference, which scans the two
 //                     fields one after the other, and the progressive scan of the same planes; the histogram's bins
-//                     too. The registers a change between the scans leaves, in either. Controls: the reference with the
-//                     fields swapped is another picture; without the opt-in FIELD_MODE and no bins; a second field with
-//                     another first line, one without lines, and lines under a progressive SYNC1 are refused
+//                     and IMG1's place (imgPlane) too. The registers a change between the scans leaves, in either.
+//                     Controls: the reference with the fields swapped is another picture; without the opt-in
+//                     FIELD_MODE and no bins; a second field with another first line, one without lines, and lines
+//                     under a progressive SYNC1 are refused
 //   evfFieldsSession  (the process's model: E143, E146, E147) two play sessions with the same steps, the setting at
 //                     Normal and at High: on the EVF the shooting screen, the live view, the menu, the shot, playback
 //                     and its histogram view, each compared word for word by picture plane and OSD plane; the live
@@ -27,7 +28,7 @@ export async function evfFieldsUnits() {
   const t = tester('two fields'), { ok } = t;
   const { createMachine } = await import('../src/machine.mjs');
   const V = await import('../src/dev/vsc.mjs');
-  const { histMeasure } = await import('../src/dev/vsccompose.mjs');
+  const { histMeasure, imgPlane } = await import('../src/dev/vsccompose.mjs');
   const rom = (await import('../checks/lib/env.mjs')).loadImage();
   const names = vscTables(rom).chan, at = new Map(names.map(([off, n]) => [n, off]));
   const C = 1, W = 64, H = 48, OY = 41, IMG1 = 0xA0100000, IMG2 = 0xA0200000, OSD1 = 0xA0300000;
@@ -109,6 +110,10 @@ export async function evfFieldsUnits() {
   ok(one.kind === 'bins' && both.kind === 'bins' && same(Array.from(one.bins), Array.from(both.bins)) && both.bins.reduce((n, x) => n + x, 0) === 48 * 32, `the bins: ${one.kind} and ${both.kind}, the same ${same(Array.from(one.bins ?? []), Array.from(both.bins ?? []))}`);
   const none = histMeasure(fresh({ fieldsOn: false, regs: hist(true) }).v, C), wrong = histMeasure(fresh({ regs: hist(true, { HIST2: 0x100001 }) }).v, C);
   ok(none.kind === 'unknown' && wrong.kind === 'unknown', `no bins without the opt-in (${none.kind}) nor for a set-up without its two-field bit (${wrong.kind})`);
+  // IMG1's place as the shooting histogram counts it (imgPlane, src/lab/livehist.mjs)
+  const place = (over) => JSON.stringify(imgPlane(fresh(over).v, C)), whole = place({ two: false });
+  ok(whole !== 'null' && JSON.parse(whole).h === H && place({}) === whole, `IMG1's place in two fields: ${place({})}, progressive ${whole}`);
+  ok(place({ fieldsOn: false }) === 'null', 'IMG1\'s place in two fields without the opt-in: none');
   return { checks: t.checks, bad: t.bad };
 }
 

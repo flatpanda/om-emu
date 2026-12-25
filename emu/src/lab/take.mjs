@@ -241,7 +241,7 @@
 // (ca53_queue: 0x1017 on E146), the hot shoe's channel where STB's init stores it (shoe.mjs: 10 on E147). The route
 // needs CPUs 2 and 3 native there (src/lab/play.mjs E143_FAMILY) and runs at the lever's API_LEVER_SW_1, E143's (the
 // bodies' idle lever since 4.1.38; API_LEVER_SW_2, MF, until then)
-import { FirmwareError, where, disasm, runtime, ISR_SP, ISR_CALLER } from './hle.mjs';
+import { FirmwareError, where, disasm, runtime, ISR_SP, ISR_CALLER, CALLER } from './hle.mjs';
 import * as K from './kernel.mjs';
 import { A, ON_LAB_MODEL, fact } from '../fw/model.mjs';
 import { queueIds, iseqTasks, iseqFrames, imageLibrary } from '../fw/facts.mjs';
@@ -1785,8 +1785,8 @@ export class TakeProbe {
     this.nb_queues = new Set();
     this.imd_caller = null;                // the caller of imd (0x502ce86d) whose post a native neighbour takes
     for (const t of Object.values(NB.tasks)) for (const q of t.queues) { this.native.add(q); this.nb_queues.add(q); }
-    this.ae_writes = 0;                    // the AE result writer's native runs (none in the lab's scenarios)
-    this.lab.observe(NB.ae_writer, (l, r) => { this.ae_writes += 1; this.log.push(['ae', `TAKE_EXPOSE's AE result writer from ${where(r.mdr)} in ${(this.tids && this.task()) || 'another task'}`]); }, 'H-TAKENBINIT (AE result writer)');
+    this.ae_writes = 0;                    // the AE result writer's native runs but the lab's own calls (S-EXPOSE): none in the lab's scenarios
+    this.lab.observe(NB.ae_writer, (l, r) => { if (r.mdr === CALLER + 7) return; this.ae_writes += 1; this.log.push(['ae', `TAKE_EXPOSE's AE result writer from ${where(r.mdr)} in ${(this.tids && this.task()) || 'another task'}`]); }, 'H-TAKENBINIT (AE result writer)');
   }
   // H-TAKENBINIT, after H-TAKEINIT: TAKE_EXPOSE's module init natively, then both tasks started as USTART2's stage
   // starts them; each then waits (TAKE_EXPOSE on its queue, TAKE_POWER_MANAGER on its flag)

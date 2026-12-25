@@ -209,7 +209,7 @@ export async function secreadyFirmware() {
   const T = tester(), { ok, bad } = T;
   const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
   const want = WANT[MODEL];
-  if (!want) return { checks: 0, bad: [], skipped: `${MODEL}: no section loader read` };
+  if (!want) return { checks: 0, bad: [], skipped: `${MODEL}: the layout is pinned on E143, E146 and E147 alone` };
   const { loadImage, createHash } = await import('../checks/lib/env.mjs');
   const { sectionLoader, bootState } = await import('../src/fw/facts.mjs');
   const { HLE, CALLER } = await import('../src/lab/hle.mjs');

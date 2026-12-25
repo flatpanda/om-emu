@@ -135,7 +135,7 @@ export const BODY_ALIASES = {
 const NOT_OFFERED = [
   ["Live guide, ART and SCN variants of the control panel", "no dial position of the body selects iAuto, ART or SCN; the firmware picks them from MODE_SCENE_NAVIGATION (109), a member of the group 3398, which the page offers no write for (a session's set_group reaches iAuto's live guide and the ART selection, docs/om1-settings-spec.md section 11); SCN needs MODE_RECENTLY_SELECT_TYPE (277) 0, which has no descriptor. Movie's Live Control and RC: SET:1202=5 / 3 (debug token), then OK"],
   ["163 with data 10", "starts the firmware task 0x50ab83f4, which is not modelled"],
-  ["Zoom, histogram and the other playback views", "only single-frame playback, the index view and the calendar are modelled (S-PLAYSEQ, S-PLAYCOMP)"],
+  ["Zoom, histogram and the other playback views", "no jump of their own: the keys and the dials reach them from single-frame playback, as on the camera"],
   ["Start-screen logo, version check, FUNC_DIRECT (132, 137, 163:1)", "state only, content ?"],
   ["163:2, 163:14, 139, 143, 165, START_PLAY 5/6", "fault or hang (screens investigation; 163:0 was the inter-CPU doorbell, modelled since M10B)"],
 ];

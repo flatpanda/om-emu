@@ -10,9 +10,9 @@
 //                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE] [--sleep off|on]
 //                            [--osd-errors fail|report] [--frame-errors fail|report] [--mask-report]
 //                            [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
-// --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the body has it, E143,
-// E146 and E147; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the
-// play input tilt (degrees), which waits its own lab time.
+// --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the lab has the body's
+// accelerometer, src/fw/models.mjs acc_native; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the play
+// input tilt (degrees), which waits its own lab time.
 // --sleep on lets the camera switch itself off as its firmware does (E143, E146, E147): after MODE_SLEEP's time without a
 // key (a minute on a blank camera) the wait it happens in ends, its record's sleep says how, and the session is closed as
 // after power:off (restart, or a key, wakes it). Off, the default, keeps it awake (H-AWAKE).

@@ -1596,6 +1596,20 @@ if (take("K-DISPTASK, the DISPLAY task as a kernel task")) {
   [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// K-CHGTASK (src/lab/disptask.mjs ChangeTask): DISPLAY_CHANGE as a kernel task on the bodies with the static task: the
+// switches and the HDMI plug give the stand-in's frames and close the panel they leave, with the controls; E146 and E147
+// each in a process of its own
+if (take("K-CHGTASK, DISPLAY_CHANGE as a kernel task")) {
+  const { chgtaskSession } = await import('../test/test_chgtask.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const c = await spawnPool(process.execPath, [new URL('../test/test_chgtask.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, c.status, (c.stdout + c.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || c.status !== 0)];
+  }));
+  const r = await chgtaskSession(), others = await othersRun;
+  console.log(`K-CHGTASK, DISPLAY_CHANGE as a kernel task: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // the strict mode (src/lab/strict.mjs, src/core/mem.mjs setStrict, src/fw/strict-allow.mjs): the units, then the stock
 // sessions and the patched routines, each model in a bin/session.mjs child of the test's own
 if (take("strict mode")) {

@@ -147,6 +147,8 @@ export class NativeKernel {
   tcb(tid) { return this.hle.sim.u32(this.kcb(204) + 4 * ((tid & 0xFFF) - 1)); }
   state(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_STATE, 2), 0); }
   entry(tid) { const p = this.tcb(tid); return p ? disasm_of(this.hle.sim.u32(p + TCB_CTSK + 8)) : null; }
+  // the entry of the task that runs now (disassembly notation), one the firmware created too
+  running_entry() { const p = this.hle.sim.u32(this.kcb(96)); return p ? disasm_of(this.hle.sim.u32(p + TCB_CTSK + 8)) : null; }
   // the task's priority now (chg_pri changes it), where priority() is the one it was created with
   current_priority(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_PRI, 2), 0); }
   priority(tid) { return u16(this.hle.sim.read(this.tcb(tid) + TCB_CTSK + 12, 2), 0); }

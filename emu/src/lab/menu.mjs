@@ -430,11 +430,15 @@ export class MenuLab extends T.TextDisplayLab {
   // for good: E143's 59 and 121 (OlyTaSS(100) and (80) in a loop), awake in the 2 ms of the power manager's later init
   // (H-PWRLATER), kept PER_SCPU from its transfer until its timer ran out and it asked for a reset (X, with nand_ctl
   // native and the audio off; whether a sleep ends there is the start's timing alone). DISPLAY's and CHANGE's own sleeps
-  // stay as K-CHGTASK has them. Without K-DISPTASK a step may itself be the display's run (the lab's OPEN), as before
+  // stay as K-CHGTASK has them, and those of the CHANGE task a body's EVF creates at its first open (display.mjs
+  // CHANGE_ENTRY): DISPLAY waits for it in the lab's OPEN, where no lab time runs, and natively asleep it left every
+  // task blocked (E144 at a start on the EVF, X). Without K-DISPTASK a step may itself be the display's run (the lab's
+  // OPEN), as before
   preempts_lab_call() {
     return !!this.display_task && (this.call_depth ?? 0) > 0 && !this.lt.settling && this.lt.time_mode && (this.depth ?? 0) === 0
-      && !this.display_task.running() && !this.change_task?.running() && this.lt.current() !== this.lt.tcb(this.lt.tid);
+      && !this.display_task.running() && !this.change_task?.running() && !this.created_change_runs() && this.lt.current() !== this.lt.tcb(this.lt.tid);
   }
+  created_change_runs() { return D.CHANGE_ENTRY !== null && this.nk.running_entry() === D.CHANGE_ENTRY; }
   sleeps_on_lab_clock() {
     if (this.display_task?.sleeping() || this.preempts_lab_call()) return false;
     if (this.lab_task_call() || this.display_runs > 0 || this.display_task?.running()) return true;

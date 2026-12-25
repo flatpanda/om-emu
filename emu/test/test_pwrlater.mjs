@@ -14,7 +14,7 @@
 //                  MENU after it: the MN writes the pack's count of shots (0x11 kind 3), 1 and then 2 (docs/hle-gaps/
 //                  4.7.md 4.7.62); the control, a pack that does not answer: none
 //   sleepRuleUnits   (no firmware) whose sleeps are the lab clock's (src/lab/menu.mjs sleeps_on_lab_clock): in a step's
-//                  call the lab task's own, DISPLAY's and CHANGE's, not those of a kernel task that woke inside it, which
+//                  call the lab task's own, DISPLAY's and CHANGE's (one the EVF creates too), not those of a kernel task that woke inside it, which
 //                  would never block and starve PER_SCPU under the later init; in a settle, in a display run on a harness
 //                  stack and without K-DISPTASK as before; the control, the step's count alone, keeps it on the lab clock
 //   node emu/test/test_pwrlater.mjs [battery]   (exit 1 on a failure)
@@ -37,7 +37,7 @@ export async function sleepRuleUnits() {
     display_task: { running: () => cur === DISP, sleeping: () => false }, change_task: { running: () => cur === CHANGE }, ...more });
   const settle = { lt: { ...lab(OTHER).lt, settling: true } }, start = { lt: { ...lab(OTHER).lt, time_mode: false } };
   const rows = [['the lab task in its call', lab(LAB), true], ['DISPLAY in it', lab(DISP), true], ['CHANGE in it', lab(CHANGE), true],
-    ['another task in it', lab(OTHER), false], ['another task in a settle', lab(OTHER, settle), true], ['before the time mode', lab(OTHER, start), true],
+    ['another task in it', lab(OTHER), false], ['the CHANGE task an EVF creates in it', lab(OTHER, { created_change_runs: () => true }), true], ['another task in a settle', lab(OTHER, settle), true], ['before the time mode', lab(OTHER, start), true],
     ['a run on a harness stack', lab(OTHER, { depth: 1 }), true], ['without K-DISPTASK', lab(OTHER, { display_task: null }), true], ['no step, no call', lab(OTHER, { display_runs: 0, call_depth: 0 }), false]];
   for (const [what, l, want] of rows) if (l.sleeps_on_lab_clock() !== want) bad.push(`${what}: ${want ? 'natively' : 'on the lab clock'}`);
   if (lab(OTHER, { preempts_lab_call: () => false }).sleeps_on_lab_clock() !== true) bad.push('control, the step\'s count alone: natively');

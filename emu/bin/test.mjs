@@ -937,6 +937,15 @@ if (take("HDR bracketing and HDR1 in play")) {
   [...parts.flatMap((r) => r.bad), ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += parts.reduce((n, r) => n + r.bad.length, 0) + others.filter(([, rc]) => rc !== 0).length;
 }
+// the pipeline block's raw programs (test_imgraw.mjs imgrawUnits, docs/hle-gaps/4.3.md 4.3.89): the levelling and the sum of
+// Bayer frames, which a multiple exposure's combination runs
+if (take("the pipeline block's raw programs")) {
+  const { imgrawUnits } = await import('../test/test_imgraw.mjs');
+  const r = imgrawUnits();
+  console.log(`the pipeline block's raw programs (S-IMGPIPE, A-IMGRAW-1): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // Multiple Exposure (test_multiexp.mjs, docs/hle-gaps/4.3.md 4.3.80): two shots of two frames make one file, recorded at
 // the application's Mode 4097 request (S-MULTIEXP), with Auto Gain on E143 too; the setting written without the menu
 // (the first shot's own file) and the mode off (a file a shot) the controls; the rec view shows the first frame, then the

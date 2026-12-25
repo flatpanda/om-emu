@@ -188,6 +188,10 @@ export const FAMILIES = {
     // step between the thumbnail's two scales at an edit's save (X). The pool's construction gives the base and the size
     // (E143 0x505360ce, E146 0x5051326f, E147 0x505223b5: 0x08000000, 0x3000000 on each, D)
     edit_pool: [0x08000000, 0x08000000 + 0x3000000],
+    // MM's pool of REC's work buffers on om1.bus (docs/hle-gaps/4.3.md 4.3.89): a multiple exposure's two levelled
+    // frames, 0x3ffd800 bytes at its base (X). The pool's construction gives the base and the size (0x50535d49, D);
+    // E146 and E147 give their own (src/fw/models.mjs)
+    work_pool: [0x5BFCB800, 0x5BFCB800 + 0x2FFE2000],
     // the lens mount (src/dev/lensssc.mjs; docs/hle-gaps/4.4.md 4.4.1, 4.4.2): the lens serial controller's registers
     // (every operand of LENS_SSC 0x502c0ea5..0x502c2193) and its IRQ 14 (the open 0x502c0e4e attaches 0x502c12c0 at
     // level 3); the unit the lens path writes a few words of: the FCS unit, whose two words the open clears

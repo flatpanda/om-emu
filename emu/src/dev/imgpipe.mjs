@@ -351,6 +351,8 @@
 // memory program's, its go, and as source (+0xb550, +0xb548) the captured Bayer frame, 5208 x 3912 at 0x08000000. The
 // set-up's words are storage, as in still mode, so that the go can be refused with what was asked (development()): what
 // its units compute (I: from Bayer to a luma picture) is not modelled
+// The raw programs (the library's request kinds 1 and 11; docs/hle-gaps/4.3.md 4.3.89) are imgraw.mjs's: a Bayer frame of
+// the image format 1031 brought to a common black and white balance, and the sum of two with their gains.
 // A width other than 4, an unaligned access, an address outside the map, a read of a word the driver does not read,
 // a write of a block word the decode does not write, a debugger write and a start while a run is in progress are
 // UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpipe
@@ -358,6 +360,7 @@
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { decodeJpeg, encodeJpeg } from '../lab/jpeg.mjs';
 import { hex8 } from '../util/hex.mjs';
+import { rawProgram, RAW_INPUT, RAW_CODE, SUM_A, SUM_PAGE } from './imgraw.mjs';
 
 // the block's map: the library's operand range (D); the register file's array covers the decode's +0x000..+0x25000,
 // the still's words past it (the resizers' programs at +0x30000 and +0x40000) are kept in a map
@@ -637,6 +640,7 @@ export class ImgPipe {
     this.texture_runs = 0;             // S-PIPETEX: the texture program's runs (no pixel written)
     this.colour_runs = 0;              // the colour program's runs (A-IMGPIPE-18)
     this.matrix_runs = 0;              // those with a matrix that is not the identity (A-IMGPIPE-19)
+    this.raw_runs = 0;                 // the raw programs' runs, kinds 1 and 11 (A-IMGRAW-1, imgraw.mjs)
     this.v420_runs = 0;                // the decodes of a 4:2:0 stream (A-IMGPIPE-20)
     this.odd_runs = 0;                 // the decodes of a picture of an odd width or height (A-IMGPIPE-21)
     this.encodes = 0;                  // the encode program's runs, measures included (A-IMGPIPE-11 to -13)
@@ -667,7 +671,8 @@ export class ImgPipe {
     if (off < 0x300) return OWN.has(off) || (this.still && STILL_OWN.has(off)) || (off === ENC_FULL && (this.encodeMasks() || this.scaledMasks()));
     return RANGES.some(([lo, hi]) => off >= lo && off < hi) || (this.still && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi))
       || (this.texture() && off >= TEX_PAGE[0] && off < TEX_PAGE[1])
-      || (this.develops() && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi));
+      || (this.develops() && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi))
+      || (off >= SUM_PAGE[0] && off < SUM_PAGE[1] && this.written.has(0x004) && this.r(0x004) === SUM_A);
   }
   // the set-up of a development in progress, outside still mode (its mask A written since the last go)
   develops() { return !this.still && this.written.has(0x004) && (this.r(0x004) & DEVELOP_BIT) !== 0; }
@@ -679,6 +684,12 @@ export class ImgPipe {
   }
   // S-PIPETEX: the set-up of the texture program in progress (its mask A written since the last go)
   texture() { return this.written.has(0x004) && this.r(0x004) === TEX_A; }
+  // the raw program whose go is due (imgraw.mjs): its request kind, 11 by the mask A's bit 1, 1 by the raw input alone
+  rawKind() {
+    const is = (o, v) => this.written.has(o) && this.r(o) === v;
+    if (!is(0x014, MEM_B[0]) || !is(0x01c, 0)) return 0;
+    return is(0x004, SUM_A) ? 11 : is(0x004, MEM_A_FULL) && is(RAW_INPUT, RAW_CODE) ? 1 : 0;
+  }
   // the set-up of the encode program in progress (its masks written since the last go)
   encodeMasks() { return ENC_MASKS.every(([o, v]) => this.written.has(o) && this.r(o) === v); }
   // the set-up of the scaled encode in progress: the memory program's masks with C 0x107, the codec's picture words the
@@ -738,6 +749,14 @@ export class ImgPipe {
       const job = this.development();
       this.written.clear(); this.jwritten.clear(); this.started = false;
       return no(`${job}: not modelled`);
+    }
+    if (off === GO.at(-1)[0] && value === 0 && this.rawKind()) {
+      if (this.busy()) return no('a start while a run is in progress');
+      const why = this.startRaw(this.rawKind());
+      this.written.clear(); this.jwritten.clear(); this.started = false;
+      if (why) return no(why);
+      this.regs[off >> 2] = value;
+      return;
     }
     if (off === GO.at(-1)[0] && value === 0 && this.written.has(0x004) && (MEM_A.includes(this.r(0x004)) || this.r(0x004) === MEM_A_FULL || this.texture()) && this.written.has(0x014) && this.written.has(0x01c)
       && this.r(0x01c) === 0 && (this.r(0x014) === MEM_B[0] || (this.r(0x014) === MEM_B[1] && this.r(0x004) === MEM_A[1]))) {
@@ -1225,6 +1244,20 @@ export class ImgPipe {
     if (red?.partial) this.partial_runs += 1;
     this.pend({ n: this.runs, t_ns: this.clock.t, memory: true, ...(copy ? { full: true } : {}), src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
       step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy], ...(red ? { reduction: red.codes, reduced: red.size } : {}), ...(whole ? {} : { part: true }) }, resample(sy, sb, sr, rw, cw, at), map);
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
+  // A raw program's go (imgraw.mjs, the request kinds 1 and 11; docs/hle-gaps/4.3.md 4.3.89): the memory program's go words
+  startRaw(kind) {
+    const r = (o) => this.r(o), bad = MEM_GO.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
+    if (bad.length || this.written.has(0x0c8)) return `the raw program's go ${bad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}${this.written.has(0x0c8) ? ', +0xc8 written' : ''}: only 0x5048198b's go without the codec is modelled`;
+    if (this.started) return 'the codec\'s start in a program without the codec';
+    if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
+    const run = rawProgram(this, kind);
+    if (typeof run === 'string') return run;
+    this.runs += 1;
+    this.raw_runs += 1;
+    this.pending = { ...run, rec: { n: this.runs, t_ns: this.clock.t, ...run.rec } };
     this.due = this.clock.t + RUN_NS;
     return null;
   }

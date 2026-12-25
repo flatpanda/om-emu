@@ -1,6 +1,6 @@
 // OM-Emu's DMA bus "om1.bus" as the OSD engine sees it, and its backed ranges:
-// 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges and the play module's banks (the board's
-// play_banks and edit_pool, where it gives them), RAM
+// 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges, the play module's banks (the board's
+// play_banks and edit_pool, where it gives them) and REC's work pool (work_pool), RAM
 // allocated lazily (zero until written; the ranges may overlap and share pages).
 // The CPU window 0xB8000000..0xBFFFFFFF and its register 0x98100058 (A17): the window aliases om1.bus at (byte 3 of the
 // register) << 27, re-pointed by every valid CPU store to the register (a debugger store is refused). Its reads, bad
@@ -30,8 +30,9 @@ export class Bus {
   // edit_pool [first, end), the work buffers of the play module's edits (4.3.62), whole pages below the live-view
   // banks, or null; bank: its lv_bank {base, size, count}, MM's live-view bank 0x0a, backed where the ranges above do not
   // hold it (the E144 family's at 0xdec39800 or 0xfaaf7400, src/fw/facts.mjs lvBank; the others' lies in E143's ranges
-  // or the DRAM), or null
-  constructor(machine = null, play = null, pool = null, bank = null) {
+  // or the DRAM), or null; work: its work_pool [first, end), MM's pool of REC's work buffers (docs/hle-gaps/4.3.md
+  // 4.3.89), rounded out to 4 KiB, below the live-view banks, or null
+  constructor(machine = null, play = null, pool = null, bank = null, work = null) {
     this.m = machine;
     this.winreg = WINREG_RESET;
     this.base = [BUS_DRAM, LV[0][0], LV[1][0]];
@@ -48,6 +49,11 @@ export class Bus {
     if (bank && !this.span(bank.base, bank.size * bank.count)) {
       const lo = Math.floor(bank.base / PAGE4K) * PAGE4K, hi = Math.ceil((bank.base + bank.size * bank.count) / PAGE4K) * PAGE4K;
       if (!(lo >= BUS_DRAM + DRAM_SIZE && hi <= 2 ** 32)) throw new Error(`om1.bus: the live-view bank 0x${hex8Digits(bank.base)} is not above the bus DRAM`);
+      this.base.push(lo); this.size.push(hi - lo);
+    }
+    if (work) {
+      const lo = Math.floor(work[0] / PAGE4K) * PAGE4K, hi = Math.ceil(work[1] / PAGE4K) * PAGE4K;
+      if (!(lo < hi && hi <= LV[0][0] && (!pool || lo >= pool[1]))) throw new Error(`om1.bus: the work pool ${work.map((x) => '0x' + hex8Digits(x)).join('..')} is not between the edit pool and the live-view banks`);
       this.base.push(lo); this.size.push(hi - lo);
     }
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array

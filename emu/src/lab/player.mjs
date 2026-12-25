@@ -754,6 +754,7 @@ export class Player {
     if (pipe?.v420_runs) used.push('A-IMGPIPE-20');                                        // a decode of a 4:2:0 file put on the card
     if (pipe?.odd_runs) used.push('A-IMGPIPE-21');                                         // a decode of a picture of an odd size
     if (pipe?.texture_runs) used.push('S-PIPETEX', 'A-IMGPIPE-1');                          // the texture program (E147's Grainy Film)
+    if (pipe?.raw_runs) used.push('A-IMGRAW-1');                                             // the raw programs (a multiple exposure's sum; imgraw.mjs)
     if (this.session?.camapp?.play_faces) used.push('S-PLAYFACE', 'A-PLAYFACE-1');           // the play module's face detection answered (E146, E147)
     if (this.session?.camapp?.erased) used.push('H-OBJDEL');                                 // a picture erased in playback (camapp.mjs)
     if (this.session?.camapp?.edited) used.push('H-PLAYEDIT');                               // a picture protected or its share order changed in playback (camapp.mjs)

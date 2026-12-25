@@ -165,6 +165,12 @@ export async function playFileSession(out = null) {
   const say = (r) => `${r.size.join(' x ')}, mean ${r.mean.toFixed(2)}, ${(100 * r.far).toFixed(1)}% far, bars ${(100 * r.bars).toFixed(0)}%`;
   let one = open();
   try {
+    // playback with no picture on the card, and its arrows (E145's DOWN asks for the marked pictures, with no play
+    // service started; S-PLAYSEQ's response_block)
+    one.press('play');
+    ok(/NO_PICTURE/.test(one.name()), `${MODEL}: PLAY without a picture: ${one.name()}`);
+    for (const k of ['down', 'up', 'left', 'right']) one.press(k, 400);
+    ok(/NO_PICTURE/.test(one.name()), `${MODEL}: the arrows there: ${one.name()}`);
     // an earlier session's own picture
     one.press('s1');
     one.pl.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } });

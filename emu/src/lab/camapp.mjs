@@ -3906,7 +3906,7 @@ export class CamApp {
   // family's INFO after getNumber's index at +4).
   play_answer(p) {
     const lab = this.s.lab, n = this.play_list.length;
-    if (p.sync !== undefined) this.response_block();
+    if (p.sync !== undefined && p.sync !== SYNC_PLAY_END) this.response_block();
     if (this.index_answer(p) || this.calendar_answer(p)) return;
     if (p.sync === undefined ? p.words && (p.zoomed = this.zoom_request(p.id, (o) => p.words[o] | p.words[o + 1] << 8)) : this.zoom_answer(p)) return;
     if (EDIT_SYNC.has(p.sync)) { this.play_edit(p); return; }                      // H-PLAYEDIT
@@ -3962,11 +3962,13 @@ export class CamApp {
   }
   // A synchronous request's response block, made where there is none: some senders free it after their wait
   // (setEnlargeViewArea's among them, by its object's destructor), and the notify makes it again by its getter before
-  // it copies the answer (D on E133, docs/hle-gaps/4.8.md 4.8.52). Before a PLAY nothing is answered in it. The
-  // transaction's thread waits here, so the call has a stack of its own
+  // it copies the answer (D on E133, docs/hle-gaps/4.8.md 4.8.52); so it is on a card without a picture, where
+  // the GUI starts no play service, whose finish makes the first one (X, E145: DOWN on No Picture asks
+  // getSelectPicNumber). endPlayService has no answer. The transaction's thread waits here, so the call has a stack of
+  // its own
   response_block() {
     const { lab } = this.s, { depth } = lab;
-    if (!this.play_list.length || lab.sim.u32(SYNC_RESPONSE)) return;
+    if (lab.sim.u32(SYNC_RESPONSE)) return;
     if (depth >= TASK_STACKS.length) throw new FirmwareError('S-PLAYSEQ: no free stack to make the response block on');
     lab.call(SYNC_RESPONSE_GET, null, null, null, 2000000, null, [TASK_CALLERS[depth], TASK_STACKS[depth]]);
   }

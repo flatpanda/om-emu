@@ -104,9 +104,6 @@ E132, E133, E142, E145).
 - `src/lab/take.mjs` `thr_takeover` (`--take probe`, control camapp 3, where S-TAKEPIC's route has not set it) calls
   `THR_TAKEOVER.set` `0x50bcecb8` and reads its word without `A()`; `camapp.mjs`'s own `thr_takeover` translates both. A
   literal used without `A()` is outside what the gate can see. Not run.
-- `host/mcpworker.mjs` `port` (om_port) answers "not an address the lab ports" for an address in `SAME`, such as the
-  kernel's `0x5000f879` on E146 and E147, and `src/lab/patchaudit.mjs` leaves those out of its audit of the ported
-  addresses.
 
 ## Design rules
 

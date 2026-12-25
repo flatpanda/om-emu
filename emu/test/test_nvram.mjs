@@ -509,6 +509,17 @@ export async function nvramHost() {
   pl = await open('unwritable-next', ['--nvram', hard]);
   try { ok(await store(pl) === d1, 'the settings of the failed save are kept at the end'); } finally { await pl.close(); }
 
+  // and one that still cannot be written at the end: that they are lost is said too, last (it said "at the end")
+  const kept2 = bytes(hard);
+  pl = await open('unwritable-end', ['--nvram', hard]);
+  try {
+    if (process.getuid?.() !== 0) fs.chmodSync(path.dirname(hard), 0o500);
+    await pl.token_(`SET:${SID}=84`);
+    await pl.key('menu'); await pl.token_('WAIT:1000'); await pl.key('menu'); await pl.token_('WAIT:1500');
+  } finally { await pl.close(); fs.chmodSync(path.dirname(hard), 0o700); }
+  const lost = pl.lines.filter((l) => /^play: the settings were not kept in .*: what they were changed to since the last save is lost$/.test(l));
+  ok(process.getuid?.() === 0 || (lost.length === 1 && bytes(hard) === kept2), `a write that fails at the end too: ${JSON.stringify(pl.lines.slice(-3))}`);
+
   // 7. an --out directory used again: the second run's log alone, and nothing of what the first one started from
   const again = path.join(out, 'again'), names = () => fs.readdirSync(again).sort().join();
   const session = (...args) => spawnSync(process.execPath, [path.join(J, 'bin/session.mjs'), '--model', 'E143', '--out', again, ...args], { cwd: REPO, env, encoding: 'utf8', timeout: 300000 });

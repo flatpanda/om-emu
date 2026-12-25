@@ -398,6 +398,28 @@ export function inPlaceData(img) {
   return headCopies(img).copies.filter((c) => c.dst >= end1 && c.dst + c.len <= start2).map((c) => ({ at: c.at, start: c.dst, end: c.dst + c.len }));
 }
 
+// CPU 0's data cache as the kernel's flush walks it (src/core/dcache.mjs A-DCACHE; E143 0x5004e68a, D): with the cache
+// off in the word 0x8070 the flush reads two areas word by word, `mov 0x28a00000,a0; clr dN; mov 1024,dM; setlb; mov
+// (a0),..; ..; inc4 a0; ..; lcs` and the same from 0x28a80000: 4 KiB each, two ways (I: the areas are the ways' purge
+// windows). On the 16 E143- and E144-family bodies it then writes one word to every 16th byte of 0x28900000..
+// 0x28901000 and of 0x28980000..0x28981000 (E143 0x5004e76c, `mov d1,(a0); add 16,a0; cmp END,a0; lcs`), a tag a line
+// (I); the three E118-family ones end without it. One flush on each of the 19 images, 1,024 words an area on all (X, a
+// byte scan). Returns {at, ways, kib, line (null without the tag loops)}, or null where the build holds no such loop;
+// throws for two, for one way alone, or for loops that differ.
+const CACHE_PURGE = [[0xfc, 0xdc, 0x00, 0x00, 0xa0, 0x28], [0xfc, 0xdc, 0x00, 0x00, 0xa8, 0x28]];
+const CACHE_TAGS = [[0xfc, 0xdc, 0x00, 0x00, 0x90, 0x28, 0xfc, 0xcd, null, null, null, null, 0xdb, 0x64, 0x20, null, 0xfc, 0xd8, null, null, 0x90, 0x28, 0xd4],
+  [0xfc, 0xdc, 0x00, 0x00, 0x98, 0x28, 0xdb, 0x64, 0x20, null, 0xfc, 0xd8, null, null, 0x98, 0x28, 0xd4]];
+export function dcacheFlush(img) {
+  const ways = CACHE_PURGE.map((p) => oneAt(img, p, 'dcacheFlush', 'purge loops of one area')), tags = CACHE_TAGS.map((p) => oneAt(img, p, 'dcacheFlush', 'tag loops of one area'));
+  if (ways[0] === null && ways[1] === null) return null;
+  if (ways[0] === null || ways[1] === null || (tags[0] === null) !== (tags[1] === null)) throw new Error('dcacheFlush: a loop over one way alone');
+  const at = ways[0], u16 = (o) => img[o] | img[o + 1] << 8;
+  if ((img[at + 7] & 0xfc) !== 0x2c || img[at + 10] !== 0xdb) throw new Error(`dcacheFlush: no 'clr dN; mov COUNT,dM; setlb' at ${h8(0x50000000 + at + 6)}`);
+  const way = 4 * u16(at + 8);
+  if (tags[0] !== null && (img[tags[0] + 15] !== img[tags[1] + 9] || tags.some((o, k) => u16(o + [18, 12][k]) !== way))) throw new Error('dcacheFlush: the tag loops do not cover the ways the purge loops read');
+  return { at: 0x50000000 + at, ways: 2, kib: 2 * way / 1024, line: tags[0] === null ? null : img[tags[0] + 15] };
+}
+
 // The address of the board's core byte (src/fw/board.mjs core_byte, which the lab's core-id getter returns): the
 // operand of the one getter `movbu (abs32),d0; retf` (fc a8 abs32 de 00 00) whose abs32 lies in the SRAM sram..sram +
 // size (E144 0x5000276d: movbu (0x8ff00198),d0, D; one per body on the E144 and E118 families, X). Throws unless

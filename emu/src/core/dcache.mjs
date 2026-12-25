@@ -1,8 +1,8 @@
 // The strict mode's data-cache model (src/lab/strict.mjs, --strict cache; off by default). The lab maps the cached
 // DRAM view (0x60000000) and the uncached view (0xA0000000) onto the same bytes and has no cache (emu/FIDELITY-NOTES.md
 // 4.1), so code that mixes the two views without the cache maintenance the camera needs runs clean in the lab. This
-// model keeps, beside the lab's memory, what CPU 0's data cache would hold (A-DCACHE: write-back, write-allocate,
-// set-associative, LRU, 16-byte lines; 8 KiB in 2 ways by default) and reports the accesses where the camera would
+// model keeps, beside the lab's memory, what CPU 0's data cache would hold (A-DCACHE: write-back, write-allocate, LRU;
+// 8 KiB in 2 ways of 16-byte lines, as the kernel's flush walks it) and reports the accesses where the camera would
 // see other bytes than the lab. It changes nothing the program reads: the run goes on with the lab's memory.
 //   cache-stale-read      a load through the cached view hits a line whose copy differs from memory where a CPU store
 //                         through the uncached view changed memory since the line's fill: the camera reads the
@@ -17,11 +17,15 @@
 // Only CPU stores through the uncached view mark bytes as changed behind the cache: the lab's own writes (stand-ins,
 // DMA, the debugger) stand for hardware and firmware the lab does not run, whose maintenance it cannot see, so a line
 // they changed is taken up again quietly at its next cached load. K-CFLUSH (the kernel's whole-cache flush, src/lab/
-// menu.mjs) writes back and invalidates every line; maintenance of a range through the cache's control registers is
-// not modelled (none is read yet), so such a sequence shows as a finding.
+// menu.mjs) writes back and invalidates every line. The maintenance of a range is not modelled: a library on the 16
+// E143- and E144-family bodies has it (E143 0x50aa47bc writes a0 = 0's range back, 0x50aa47c6 also invalidates it,
+// 0x50aa47d0 invalidates alone; index bits 0xff0, tag 0xfffff000, both ways, more than 8 KiB as a whole; D). In the lab
+// these three return at once, the enable bit 2 of the word 0x8070 being clear, so a patch that calls one directly may
+// still be reported; the library's own entries (0x50aa497f, 0x50aa49de, 0x50aa4a33) go on to 0x98100000, which the lab
+// does not have for CPU 0, and stop there (0x50aa49de: fault 2 at 0x50aa48d5, X).
 import { ctx } from './mem.mjs';
 export const DCACHE_LINE = 16;
-export const DCACHE_DEFAULT = { kib: 8, ways: 2 };    // A-DCACHE
+export const DCACHE_DEFAULT = { kib: 8, ways: 2 };    // the flush's loops (src/fw/facts.mjs dcacheFlush, D)
 
 const CACHED_LO = 0x60000000, CACHED_HI = 0x80000000, UNCACHED_LO = 0xA0000000, UNCACHED_HI = 0xC0000000;
 

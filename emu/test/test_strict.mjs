@@ -69,7 +69,8 @@ const START_KEYS = { E132: Array(5).fill('up ok').join(' ') };
 // of 3 s: the application starts RECORDING_MOVIE, X by S-RELSEQ's status), INFO, the menu's movie tab, playback; and
 // a walk over the menu's pages, three pages right then OK on the item there and MENU back, twelve times, which
 // crosses every tab (X, the frames). MOVIE: the movie control's token per model
-export const MOVIE = { E143: 'switch:mode_dial=7', E146: 'switch:mode_dial=7', E147: 'switch:still_movie=1', E139: 'switch:mode_dial=2' };
+export const MOVIE = { E147: 'switch:still_movie=1', ...Object.fromEntries(Object.entries({ E143: 7, E146: 7, E139: 2, E144: 1, E148: 1, E134: 0, E137: 1, E142: 6, E140: 4, E125: 4,
+  E145: 0, E133: 5, E130: 4, E129: 0, E132: 0, E118: 8, E122: 1, E120: 4 }).map(([m, k]) => [m, `switch:mode_dial=${k}`])) };
 export const MORE_SESSIONS = [
   'wait:1500 MOVIE wait:1500 rec wait:3000 rec wait:1500 info wait:600 menu wait:1500 right right right right wait:500 menu wait:1000 play wait:1500 play wait:1000',
   ['wait:1500 menu wait:1500', ...Array(12).fill('right wait:300 right wait:300 right wait:300 ok wait:600 menu wait:600'), 'menu wait:1500'].join(' '),
@@ -98,10 +99,12 @@ export async function strictRules() {
   let checks = 0, bodies = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODELS, romPath } = await import('../src/fw/models.mjs');
-  const { paletteSetter, pageItem, inPlaceData, resetHead } = await import('../src/fw/facts.mjs');
+  const { paletteSetter, pageItem, inPlaceData, resetHead, modeDial, dcacheFlush } = await import('../src/fw/facts.mjs');
+  const { DCACHE_DEFAULT, DCACHE_LINE } = await import('../src/core/dcache.mjs');
   const { expandImage } = await import('../src/fw/expand.mjs');
   const { boardOf } = await import('../src/fw/board.mjs');
   const { strictRanges } = await import('../src/lab/strict.mjs');
+  const { u32 } = await import('../src/util/bytes.mjs');
   for (const [model, m] of Object.entries(MODELS)) {
     const file = path.join(EMU, '..', romPath(m));
     if (!fs.existsSync(file)) { notRun(`the allowlist's rules on ${model}`, 'its main block is not unpacked'); continue; }
@@ -115,6 +118,14 @@ export async function strictRules() {
     ok(JSON.stringify(q && [q.id, q.items.ranges.length, q.rows !== null]) === JSON.stringify(wantQ), `${model}: the page item edit (id, lists, the row's edit): ${JSON.stringify(q)}, want ${JSON.stringify(wantQ)}`);
     const d = inPlaceData(raw).map((c) => [c.start, c.end]);
     ok(JSON.stringify(d) === JSON.stringify(IN_PLACE[model] ?? []), `${model}: in-place .data ${d.map((x) => x.map(h8).join('..')).join(' ')}`);
+    // the data-cache model's size against the loops of the kernel's flush (the E118 family's has no tag loop)
+    const c = dcacheFlush(img);
+    ok(c?.ways === DCACHE_DEFAULT.ways && c.kib === DCACHE_DEFAULT.kib && c.line === (model in IMAGE_ENDS ? null : DCACHE_LINE), `${model}: the flush's loops ${JSON.stringify(c)}, want the model's ${JSON.stringify(DCACHE_DEFAULT)} in lines of ${DCACHE_LINE}`);
+    // the movie script's control: the dial's position whose mode code the build names MOVIE (E147's dial has none)
+    const dial = modeDial(img), movie = dial.names.find(([, n]) => n === 'MOVIE')?.[0];
+    let pos = -1;
+    for (let k = 0; movie !== undefined && k < 16 && pos < 0; k++) if (u32(img, dial.table - base + 4 * k) === movie) pos = k;
+    ok(MOVIE[model] === (pos < 0 ? 'switch:still_movie=1' : `switch:mode_dial=${pos}`) && (pos < 0) === (model === 'E147'), `${model}: the movie control ${MOVIE[model]}, the dial's MOVIE at position ${pos}`);
     const { stores } = strictRanges({ base, end, preload }), want = IMAGE_ENDS[model] ?? end;
     ok(stores.length === 1 && stores[0].lo === base && stores[0].hi === want, `${model}: the image's span ends ${h8(stores[0].hi)}, want ${h8(want)}`);
     if (want !== end) {
@@ -136,7 +147,7 @@ export async function strictUnits() {
   const { BOARD } = await import('../src/fw/board.mjs');
   const { StrictLog, strictRanges, strictOn, strictCache, strictLine, allowed, STRICT_CLASSES, STRICT_CACHE_CLASSES } = await import('../src/lab/strict.mjs');
   const { STRICT_ALLOW, stockRules } = await import('../src/fw/strict-allow.mjs');
-  const { paletteSetter, pageItem } = await import('../src/fw/facts.mjs');
+  const { paletteSetter, pageItem, dcacheFlush } = await import('../src/fw/facts.mjs');
 
   // the machine: a synthetic block at the lab's image base; `mov d0,(a0)` at +0x100, `mov (a0),d0` at +0x110,
   // `movhu (a0),d0`'s word cousin is not needed: a misaligned word load is `mov (a0),d0` with an odd a0
@@ -360,6 +371,12 @@ export async function strictUnits() {
       0xf1, 0xec, 0xf0, 0x00, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0xf8, 0x70, 0x20], PI - 6);
     ok(throws(() => pageItem(pg), /no page row/), 'pageItem: the code without its page row refused');
     pg.set([67, B, 4, 0, B, B + LIST].flatMap(le), ROW); pg.set(le(0x00c40004), LIST + 32);
+    // the flush's loops: absent, both ways, one way alone, and a tag loop shorter than the purge loop
+    const loops = (n, end) => [0xfc, 0xdc, 0, 0, 0xa0, 0x28, 0x04, 0x2e, n & 0xff, n >> 8, 0xdb, 0x7c, 0xfc, 0xdc, 0, 0, 0xa8, 0x28, 0x04, 0xfc, 0xdc, 0, 0, 0x90, 0x28, 0xfc, 0xcd, 0, 0, 0, 0x20, 0xdb, 0x64, 0x20, 0x10,
+      0xfc, 0xd8, 0, end, 0x90, 0x28, 0xd4, 0xfc, 0xdc, 0, 0, 0x98, 0x28, 0xdb, 0x64, 0x20, 0x10, 0xfc, 0xd8, 0, end, 0x98, 0x28, 0xd4];
+    const flushAt = (bytes) => { const x = pal.slice(); x.set(bytes, 0x7000); return dcacheFlush(x); };
+    ok(dcacheFlush(pal) === null && JSON.stringify(flushAt(loops(1024, 0x10))) === JSON.stringify({ at: code(0x7000), ways: 2, kib: 8, line: 16 }) && flushAt(loops(2048, 0x20)).kib === 16
+      && throws(() => flushAt(loops(1024, 0x10).slice(0, 12)), /one way alone/) && throws(() => flushAt(loops(2048, 0x10)), /do not cover/), 'dcacheFlush: none, 8 KiB, 16 KiB, one way alone and loops that differ refused');
     const G = new StrictLog({ model: 'T' });
     G.arm({ rom: pg, base: B, end: B + SIZE });
     at(G, PI + 13, LIST + 34); at(G, PI + 36, LIST + 32); at(G, PI + 13, LIST + 36); at(G, PI + 10, LIST + 34);

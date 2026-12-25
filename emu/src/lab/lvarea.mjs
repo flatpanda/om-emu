@@ -47,12 +47,22 @@ export function areaFns(img) { if (!rules.has(img)) rules.set(img, liveArea(img)
 // middle x, y in 1/200 of the whole frame from the frame's middle and the rate in percent, and that driver takes the area
 // out of the sensor's 5184 x 3888: 1728, 1032, 736, 514 and 364 pixels wide at the rates 300 to 1400 (X), 5184 over the
 // rate within 2 %. A-LVZOOM: the through image shows that area over its whole rectangle, enlarged by the rate itself.
+// The area's shape is not the rectangle's: the application lets its middle go, in 1/200 of the frame, to 67, 80, 86, 90
+// and 93 sideways and 71, 83, 88, 92 and 94 down at the rates 300, 500, 700, 1000 and 1400 at Image Aspect 4:3, which is
+// 100 over the rate of the frame's width and 8/9 of that of its height, 3:2 (X; 1728 x 1152 at 3 times); at 1:1 42 and
+// 71 at 3 times, the same area inside the square's 3888. At 3:2 and 16:9 the limits down, 56 and 41, fit no such area, but
+// one about 1296 high (?). Whether the camera shows it 3:2, over the whole TFT, is not observed. The lab's window has the
+// frame's 4:3, so at the upper and lower edges it would leave the frame by 2.2 % of its height at 3 times: it is
+// kept inside, that much off the area's middle. At 1:1 the rectangle is the window's middle square, a fourth of the
+// sensor's width at 3 times where the area has a third.
 // The word `shown` tells the magnified picture from the first press, which only draws the area's frame.
 export function zoomFns(img) { if (!zooms.has(img)) zooms.set(img, liveZoom(img)); return zooms.get(img); }
 export function magnifyWindow(sim, m) {
   if (m === undefined || !sim.u32(m.shown) || !sim.read(m.on, 1)[0]) return null;
   const b = sim.read(m.x, 6), s16 = (o) => (b[o] | b[o + 1] << 8) << 16 >> 16, rate = s16(4);
-  return rate > 100 ? { at: [0.5 + s16(0) / m.unit, 0.5 + s16(2) / m.unit], part: 100 / rate } : null;
+  if (rate <= 100) return null;
+  const part = 100 / rate, inside = (c) => Math.min(1 - part / 2, Math.max(part / 2, 0.5 + c / m.unit));
+  return { at: [inside(s16(0)), inside(s16(2))], part };
 }
 // The Digital Tele-converter: on where its setting is 1 and its ratio over 100 percent (the application's own test, facts.mjs
 // liveZoom tele); the middle of the frame, 100 over the ratio of its sides. on, ratio: the two settings' values. While

@@ -8,12 +8,15 @@
 //                  grows by the rate the screen prints, the edge in the middle moves by the area's own step, with the
 //                  area's box in the corner of the screen. Negative control: the mutant lv-unzoomed, which ignores the
 //                  area and its rate, leaves every edge where it was
+//   edgeSession    (firmware) the same three bodies: the area moved to the lower right corner, at 14x, 10x and 3x and at
+//                  Image Aspect 4:3 and 1:1: its middle is the application's (LIMITS), the window lies in the frame, no
+//                  further from that middle than the frame's edge asks, and shows no row or column twice
 //   teleSession    (firmware) the same three bodies: the converter on (2x) and off by a button, a shot with each: the
 //                  chart's edges twice as far from the middle in the live view, in the rec view's frame and in the file's
 //                  JPEG, decoded; the file's Exif keeps 5184 x 3888 and says DigitalZoomRatio 200 / 100; off, both as
 //                  before. Magnified, the picture is the same with the converter on and off, and a shot from there is not
 //                  magnified. Negative control: the mutant tele-unzoomed, which ignores the ratio
-//   node emu/test/test_lvloupe.mjs [--units] [--session | --magnify | --tele]        (OM_EMU_MODEL=E143, E146 or E147 for a session)
+//   node emu/test/test_lvloupe.mjs [--units] [--session | --magnify | --edge | --tele]        (OM_EMU_MODEL=E143, E146 or E147 for a session)
 const J = JSON.stringify;
 
 export async function lvLoupeUnits() {
@@ -21,7 +24,7 @@ export async function lvLoupeUnits() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const SC = await import('../src/lab/scene.mjs');
-  const { inWindow, teleWindow } = await import('../src/lab/lvarea.mjs');
+  const { inWindow, teleWindow, magnifyWindow } = await import('../src/lab/lvarea.mjs');
   const { liveZoom } = await import('../src/fw/facts.mjs');
   // the window's frame is the same part of a frame twice as large (the chart, in focus; the noise differs: its mean only)
   const sc = SC.applySceneChange(SC.defaultScene(), { preset: 'chart', focus_m: 3 });
@@ -44,6 +47,11 @@ export async function lvLoupeUnits() {
   ok(off([224, 96]) < 3, `the user's picture in the window at [0.6, 0.45]: ${off([224, 96])} levels off a frame of twice the size`);
   ok(off([224, 120]) > 10, `control: the same window without its rows' move: ${off([224, 120])}`);
   dropPhotos();
+  // magnify's window from its words: at the edges of the frame it is kept inside, elsewhere about the area's middle
+  const words = (x, y, rate) => ({ u32: () => 1, read: (a, n) => (n === 1 ? [1] : [x, y, rate].flatMap((v) => [v & 0xFF, v >> 8 & 0xFF])) }), Z = { on: 0, x: 0, unit: 200, shown: 0 };
+  const win = (...a) => { const w0 = magnifyWindow(words(...a), Z); return w0 && [...w0.at, w0.part].map((v) => +v.toFixed(4)); };
+  ok(J([win(0, 0, 100), win(20, -30, 1000), win(67, 71, 300), win(-67, -71, 300), win(42, 71, 300)]) === J([null, [0.6, 0.35, 0.1], [0.8333, 0.8333, 0.3333], [0.1667, 0.1667, 0.3333], [0.71, 0.8333, 0.3333]]),
+    `magnify's window: ${J([win(0, 0, 100), win(20, -30, 1000), win(67, 71, 300), win(-67, -71, 300), win(42, 71, 300)])}`);
   const box = [0.45, 0.5, 0.55, 0.6];
   ok(inWindow(box, null) === box, 'no window: the box as it is');
   const b = inWindow(box, { at: [0.5, 0.5], part: 0.25 }).map((v) => +v.toFixed(6));
@@ -104,6 +112,8 @@ async function run(mutant, steps) {
       }
       return [w, h, px];
     };
+    const { zoomFns } = await import('../src/lab/lvarea.mjs'), at = zoomFns(lab.image).magnify;
+    const words = () => { const b = lab.sim.read(at.x, 6); return [0, 2, 4].map((k) => (b[k] | b[k + 1] << 8) << 16 >> 16); };      // the area's middle and its rate
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(60); pl.run_input({ type: 'key', id, action: 'up' }); idle(400); };
     const act = { wait: (ms) => idle(+ms), scene: (preset) => { pl.run_input({ type: 'scene', change: { preset, liveview: true } }); idle(300); },
@@ -114,7 +124,7 @@ async function run(mutant, steps) {
     for (const t of steps) {
       const [k, v] = t.split(':');
       (act[k] ?? (() => key(k)))(v);
-      r.steps.push({ name: t, picture: picture(), window: s.lv_window() });
+      r.steps.push({ name: t, picture: picture(), window: s.lv_window(), area: words() });
     }
     r.used = pl.stand_ins_in_use();
   } catch (e) { r.error = e.stack.slice(0, 900); }
@@ -186,6 +196,32 @@ export async function magnifySession() {
   return { checks, bad, notes };
 }
 
+// the application's limits of the area's middle, in 1/200 of the frame, by Image Aspect and rate (X, the three bodies)
+const LIMITS = { '4:3': { 1400: [93, 94], 1000: [90, 92], 300: [67, 71] }, '1:1': { 300: [42, 71] } }, ASPECT = 269;
+export async function edgeSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (!LOUPE[MODEL]) return { checks: 1, bad: [`${MODEL}: run with OM_EMU_MODEL=E143, E146 or E147`] };
+  const [set, button] = LOUPE[MODEL], corner = [...Array(26).fill('right'), ...Array(14).fill('down')];
+  const steps = ['wait:1500', 'scene:chart', set, 's1', button, button, 'dial:1', ...corner, 'dial:-1', 'dial:-3', 'ok', `set:${ASPECT}=4`, button, button, 'dial:-3', ...corner];
+  const r = await run(undefined, steps);
+  ok(!r.error && r.steps.length === steps.length, `${MODEL}: every step runs: ${r.error}`);
+  if (r.error) return { checks, bad };
+  const at14 = 6 + corner.length;
+  for (const [i, aspect] of [[at14, '4:3'], [at14 + 1, '4:3'], [at14 + 2, '4:3'], [steps.length - 1, '1:1']]) {
+    const { area: [x, y, rate], window: v, picture: [w, h, px] } = r.steps[i], want = LIMITS[aspect][rate], what = `${MODEL}, ${aspect}, the corner at ${rate / 100}x`;
+    ok(J([x, y]) === J(want), `${what}: the area's middle ${x}, ${y}, want ${want}`);
+    const off = v ? v.at.map((c, k) => Math.abs(c - 0.5 - [x, y][k] / 200)) : [1, 1], over = v ? [x, y].map((c) => Math.max(0, 0.5 + c / 200 + v.part / 2 - 1)) : [0, 0];
+    ok(v && v.at.every((c) => c - v.part / 2 > -1e-9 && c + v.part / 2 < 1 + 1e-9) && off.every((d, k) => Math.abs(d - over[k]) < 1e-9), `${what}: the window ${J(v)} is in the frame, off the area's middle by ${off}, want ${over}`);
+    // the chart's squares reach the picture's lower edge: the last rows are not one row again and again
+    const row = (n) => { let sum = 0; for (let k = 0; k < w; k += 7) sum += px[4 * (n * w + k) + 1]; return sum; };
+    if (i === at14 + 2) ok(new Set(Array.from({ length: 30 }, (_, k) => row(h - 1 - k))).size > 3, `${what}: the picture's last rows differ`);
+  }
+  return { checks, bad };
+}
+
 // edges every `size` pixels from `at`, all that lie between x0 and x1 (from the middle), within tol
 function every(list, size, at, x0, x1, tol = 2) {
   const want = [];
@@ -237,7 +273,7 @@ export async function teleSession() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2), want = (x) => argv.length === 0 || argv.includes(x) || (x !== '--units' && argv.includes('--session'));
   let n = 0;
-  for (const [flag, name, fn] of [['--units', 'the part of the sensor shown, units', lvLoupeUnits], ['--magnify', 'magnify', magnifySession],
+  for (const [flag, name, fn] of [['--units', 'the part of the sensor shown, units', lvLoupeUnits], ['--magnify', 'magnify', magnifySession], ['--edge', 'magnify at the frame\'s corner', edgeSession],
     ['--tele', 'the Digital Tele-converter', teleSession]]) {
     if (!want(flag)) continue;
     const r = await fn();

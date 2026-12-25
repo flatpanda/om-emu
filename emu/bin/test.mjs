@@ -2292,6 +2292,22 @@ if (take("INFO's histogram in playback")) {
   fails.forEach((x) => console.log('  ', x));
   bad += hu.bad.length;
 }
+// Playback's picture without the native play module, S-PLAYVIEW's from the file on the card: one of an earlier session and
+// six copied onto the card, in PLAY and INFO against an independent decode (test_playfile.mjs; docs/hle-gaps/4.8.md
+// 4.8.53): its units here, each body in a process of its own
+if (take("playback's picture from its file")) {
+  const { playFileUnits } = await import('../test/test_playfile.mjs');
+  const runs = ['E118', 'E130', 'E139', 'E144', 'E145', 'E132', 'E143'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_playfile.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const pu = playFileUnits(), out = [], fails = [...pu.bad];
+  for (const [m, run] of runs) {
+    const r = await run;
+    out.push(`${m} ${r.status === 0 ? 'ok' : 'FAILED'}`);
+    if (r.status !== 0) { bad += 1; fails.push(...(r.stdout + r.stderr).trim().split('\n').map((l) => `${m}: ${l.trim()}`)); }
+  }
+  console.log(`playback's picture from its file: units ${pu.checks - pu.bad.length}/${pu.checks}; ${out.join(', ')}`);
+  fails.forEach((x) => console.log('  ', x));
+  bad += pu.bad.length;
+}
 // Playback with two pictures (RIGHT, LEFT, OK's wizard and PLAY from it, INFO's three views, the erase dialog's request
 // performed or refused where Delete opens it) and INFO's still information, from the picture's own
 // record, camapp 1's session on every body: E143 here (S-PLAYCOMP's answer in the

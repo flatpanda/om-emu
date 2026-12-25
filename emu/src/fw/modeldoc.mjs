@@ -8,8 +8,9 @@ import { MODELS } from './models.mjs';
 const modelLabel = (code) => `${MODELS[code].name} (${code}) v${MODELS[code].version}`;
 // the picker's entries, in MODELS order
 export const MODEL_LIST = Object.entries(MODELS).map(([c, m]) => ({ model: c, name: m.name, version: m.version, label: modelLabel(c) }));
-// {model, name, version, bin, label, models: MODEL_LIST}
+// {model, name, version, bin, label, panel: the monitor's [width, height] in pixels, which a touch is given in, or
+// null, models: MODEL_LIST}
 export function modelDoc(code) {
   const m = MODELS[code];
-  return { model: code, name: m.name, version: m.version, bin: m.bin, label: modelLabel(code), models: MODEL_LIST };
+  return { model: code, name: m.name, version: m.version, bin: m.bin, label: modelLabel(code), panel: m.panels?.tft ?? null, models: MODEL_LIST };
 }

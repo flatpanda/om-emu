@@ -2556,6 +2556,15 @@ if (take("touch in play")) {
   [...tt.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += tt.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// a touch's pixel from the page to the panel (test_touchpixel.mjs): the page's on each body's monitor, and on E143 a
+// place off the panel refused
+if (take("a touch's pixel")) {
+  const { touchPixelUnits, touchPixelSession } = await import('../test/test_touchpixel.mjs');
+  const u = touchPixelUnits(), s = await touchPixelSession();
+  console.log(`a touch's pixel: units ${u.checks - u.bad.length}/${u.checks}; E143 ${s.checks - s.bad.length}/${s.checks}`);
+  [...u.bad, ...s.bad].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + s.bad.length;
+}
 // the Setup menu's row state s and cursor-memory rule (test_menurow.mjs, E143): the rule's units, then menu sessions on
 // the six Setup pages (blank-store defaults) and two with the empty store: the lab's cursor rows, label styles and
 // canExecute answers against refs/menuref.mjs (cursor_row, RESTRICTED_DEFAULTS), with the controls

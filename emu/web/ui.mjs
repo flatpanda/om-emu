@@ -475,6 +475,14 @@ export function apBeforeScene(m, focal_mm, value, picked, at, mode = 'manual') {
   return { value: cur, disabled: false, at: where, list: apMenu(widest, cur, !!m.est?.[z]), text: apLabel(m, cur, where) };
 }
 
+// The pixel of the camera's monitor, [w, h] pixels (the model document's panel; E143's without one), under a pointer event
+// on the canvas's box r, whatever size the page draws it at; outside the box, the nearest one at the edge (a drag goes on
+// there). The lab refuses a touch off the panel (src/lab/play.mjs touch)
+export function panelPixel(r, { clientX, clientY }, [w, h] = [900, 600]) {
+  const at = (v, size, n) => Math.max(0, Math.min(n - 1, Math.round(v / size * n)));
+  return { x: at(clientX - r.left, r.width, w), y: at(clientY - r.top, r.height, h) };
+}
+
 export function createPlayerUI(host) {
   let CONTROLS = [], BYID = {}, KEYMAP = {}, STATUS = {}, stopped = false, frameSeq = 0, statusSeq = 0;
   const cv = $('cv'), g = host.canvasOpts ? cv.getContext('2d', host.canvasOpts) : cv.getContext('2d');
@@ -708,11 +716,7 @@ export function createPlayerUI(host) {
 
   // ---- touch on the monitor --------------------------------------------------------------------------------------------
   let touching = false, lastMove = 0, wheelAcc = 0;
-  function pos(e) {
-    const r = cv.getBoundingClientRect();
-    return { x: Math.max(0, Math.min(899, Math.round((e.clientX - r.left) / r.width * 900))),
-             y: Math.max(0, Math.min(599, Math.round((e.clientY - r.top) / r.height * 600))) };
-  }
+  const pos = (e) => panelPixel(cv.getBoundingClientRect(), e, host.getModel?.()?.panel ?? undefined);
   cv.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.ctrlKey) return;             // a finger or the left button; Ctrl+click is macOS's right click
     dropFocus();

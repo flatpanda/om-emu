@@ -235,6 +235,7 @@ import { livehistUnits } from '../test/test_livehist.mjs';
 import { playHistUnits } from '../test/test_playinfo.mjs';
 import { usbModeUnits } from '../test/test_usbselect.mjs';
 import { sceneTokenUnits } from '../test/test_scenetokens.mjs';
+import { touchPixelUnits } from '../test/test_touchpixel.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
 import { coreInspectUnits } from '../test/test_coreinspect.mjs';
@@ -417,6 +418,7 @@ report('the session\'s touch:, scene:, usb:, hdmi: and second-slot tokens, the p
 report('the live view\'s histogram: its scale and bins (src/dev/vsccompose.mjs; test_livehist.mjs)', await livehistUnits());
 report('playback\'s histogram: the picture in the box, the request (src/lab/playhist.mjs; test_playinfo.mjs)', await playHistUnits());
 report('the scene: tokens before the boot, by the body\'s lens (test_scenetokens.mjs)', await sceneTokenUnits());
+report('a touch\'s pixel on the page and the panel (test_touchpixel.mjs)', touchPixelUnits());
 report('resource-block (0101) patch extraction, diff and summary (src/fw/respatch.mjs)', resPatchUnits());
 report('live debug API cpu2 inspection op (src/debug/live.mjs)', debugCpu2Units());
 report('the native cores in the debug API: the core op, probes that name a core (src/debug/, src/core/cores.mjs)', await coreInspectUnits());

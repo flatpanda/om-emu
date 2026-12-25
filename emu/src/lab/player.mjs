@@ -182,13 +182,8 @@ const label = (v) => (typeof v === 'string' ? v : brief(v));
 const field = (inp, k, n = 80) => brief(get(inp, k), n);
 const typeOf = (inp) => label(get(inp, 'type'));
 
-// number / integer / detents_of / bit_value / client_key / control_of: input fields, or ValueError. number is a
-// finite number truncated toward zero; integer and detents_of take integers only.
-export function number(inp, key) {
-  const v = get(inp, key);
-  if (!isNum(v)) throw new ValueError(`${typeOf(inp)} ${key}: ${brief(v)} is not a number`);
-  return Math.trunc(v) + 0;
-}
+// integer / detents_of / bit_value / client_key / control_of: input fields, or ValueError. integer and detents_of take
+// integers only.
 export function integer(inp, key) {
   const v = get(inp, key);
   if (!Number.isInteger(v)) throw new ValueError(`${typeOf(inp)} ${key}: ${brief(v)} is not an integer`);
@@ -1597,7 +1592,7 @@ export class Player {
     if (t === 'touch') {
       const act = get(inp, 'action');
       if (!['down', 'move', 'up'].includes(act)) throw new ValueError(`touch: action ${field(inp, 'action', 40)} (down, move, up)`);
-      const x = number(inp, 'x'), y = number(inp, 'y');
+      const x = integer(inp, 'x'), y = integer(inp, 'y');
       return s.touch(act, x, y);
     }
     if (t === 'hdmi') return s.hdmi_input(get(inp, 'action'));

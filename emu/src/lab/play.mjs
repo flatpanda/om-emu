@@ -614,9 +614,6 @@ function a15_text(verdict) {
   return `A15 assumed: CTRL3 0x41 after ${(verdict ?? {}).pairs ?? 0} closed 0x501e04b7 bracket(s) since the channel's OPEN (${w}); CTRL3 bit 6 meaning unknown`;
 }
 
-// v (a finite number) truncated to an integer and clamped to 0..hi.
-const clampInt = (v, hi) => Math.max(0, Math.min(hi, Math.trunc(v)));
-
 // ---- CONTROLS (the rows the inputs pair with; notes omitted)
 const row = (id, name, kind, uiin, gui, more = {}) => ({ id, name, kind, uiin, gui, ...more });
 export const CONTROLS = [
@@ -4640,15 +4637,17 @@ export class PlaySession extends N.NavSession {
     return this.end(`${cause} -> SWITCH:${want}`, 'display', [], [], { device: want, switch: { ...base, changed: true, problems, ctrl3 }, state_from: h4(state0) });
   }
   // ---- touch
-  // down / move / up at pixel (x, y) of the TFT panel (MODEL_INFO.panels: E143's 0..899, 0..599)
+  // down / move / up at pixel (x, y) of the TFT panel (MODEL_INFO.panels: E143's 0..899, 0..599). A place that is no pixel
+  // of it is refused, as the session's touch: tokens refuse it (host/session.mjs): until 2026-12-24 it was moved to the
+  // edge without a word, and the firmware had a touch there
   touch(action, x, y) {
     if (!this.touch_on) throw new PlayError('touch is off (--touch off)');
     if (!['down', 'move', 'up'].includes(action)) throw new ValueError(`touch: action ${show(action)} (down, move, up)`);
+    const [w, h] = MODEL_INFO.panels.tft;
+    if (!Number.isInteger(x) || !Number.isInteger(y)) throw new ValueError(`touch: ${x},${y}: not whole pixels`);
+    if (x < 0 || x >= w || y < 0 || y >= h) throw new ValueError(`touch: ${x},${y} is off ${MODEL}'s panel (0..${w - 1}, 0..${h - 1})`);
     this.begin(`${String(this.steps.length).padStart(2, '0')}-touch ${action} ${x},${y}`);
     const lab = this.lab;
-    const [w, h] = MODEL_INFO.panels.tft;
-    x = clampInt(x, w - 1);
-    y = clampInt(y, h - 1);
     const now = lab.lab_time();
     if (action === 'down') lab.tp_down_ns = now;
     lab.tp_touch = { action, x, y, held_ns: now - (lab.tp_down_ns ?? now) };

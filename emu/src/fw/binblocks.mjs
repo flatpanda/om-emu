@@ -3,6 +3,9 @@
 // that nor which blocks a file holds (X: test/test_fwcheck.mjs), so a file that differs from this list passes there.
 // A list to hold a modified .BIN against (src/fw/identify.mjs releaseDiffs), when the release's own is not at hand. X:
 // the heads of the 19 pinned .BINs, which test/test_identify.mjs identifyFiles reads again.
+// It is no copy of a table of the firmware (AGENTS.md, "Commit no firmware"): each pair is two fields of a block's own
+// head, outside the scrambled body, and says how the vendor's file is laid out, as models.mjs's rom_len and res_block and
+// BLOBS.sha256 do. It cannot be read from the user's file instead: that file is the one the list is held against.
 export const BIN_BLOCKS = {
   E143: [[0x0100, 0x50000000], [0x0101, 0x41ec0000], [0x0106, 0x458c0000], [0x010e, 0x00000000], [0x0102, 0x4e1e0000], [0x0107, 0x08000000]],
   E146: [[0x0100, 0x50000000], [0x0101, 0x41ec0000], [0x0106, 0x458c0000], [0x010e, 0x00000000], [0x0102, 0x4e1a0000], [0x0107, 0x08000000]],

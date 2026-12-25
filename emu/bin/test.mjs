@@ -256,6 +256,14 @@ if (take("the updater's own validation of a .BIN")) {
   [...fu.bad, ...rs.flatMap((r, i) => (r.stdout + r.stderr).trim().split('\n').filter((l) => r.status !== 0 && !isNotRun(l)).map((l) => `${bodies[i][0]}: ${l.trim()}`))].forEach((x) => console.log('  ', x));
   bad += fu.bad.length + rs.filter((r) => r.status !== 0).length;
 }
+// tools/olyfw.py on made-up files (test_fwtools.mjs)
+if (take("firmware tools outside the lab")) {
+  const { fwtoolsUnits } = await import('../test/test_fwtools.mjs');
+  const ft = fwtoolsUnits();
+  console.log(`firmware tools outside the lab: ${ft.checks - ft.bad.length}/${ft.checks}`);
+  ft.bad.forEach((x) => console.log('  ', x));
+  bad += ft.bad.length;
+}
 if (take("browser player hosts")) {
   const pj = bodyTests(), rbx = await resultBoxTests(), pg = await pageTests(), cdt = await cardTests(), snb = await setnamesBinTests(), wk = await workerTests();
   console.log(`browser player hosts: request bodies ${pj.checks - pj.bad.length}/${pj.checks}; wait_result ${rbx.checks - rbx.bad.length}/${rbx.checks}; page after a stop ${pg.checks - pg.bad.length}/${pg.checks}; Card panel and session options ${cdt.checks - cdt.bad.length}/${cdt.checks}; setting names from block 2 ${snb.checks - snb.bad.length}/${snb.checks}; Worker in a node worker thread ${wk.checks - wk.bad.length}/${wk.checks}${wk.skipped.length ? `, ${wk.skipped.length} SKIPPED (no firmware: set OM_FW_DIR or OM_BIN)` : ''}`);

@@ -24,6 +24,7 @@ import { SdCard, SECTOR, cardImage, cardFromImage } from '../src/lab/sdcard.mjs'
 import { keptCard, QUIET_NS, RETRY_MS, STILL_MS } from '../src/lab/cardkeep.mjs';
 import { cardChoice, cardDefault, openKeptCard, holdCard, cardHolder, fileCard, secondCard } from '../host/card.mjs';
 import { writeFileAtomic } from '../host/atomic.mjs';
+import { readLocal } from '../host/cardfile.mjs';
 import { fileNvram } from '../host/nvram.mjs';
 import { replayCardKept } from '../src/lab/player.mjs';
 import * as OPFS from '../web/opfs.mjs';
@@ -162,6 +163,30 @@ export async function cardkeepUnits() {
     p.open().writeSector(fat.sectors - 3, sector(9)); p.save();
     fs.chmodSync(dir, 0o700);
     if (process.getuid?.() !== 0) ok(p.open().dirty && same(fs.readFileSync(beside), before) && fs.readdirSync(dir).length === 2, `a failed write: ${notes.at(-1)}`);
+    // a card larger than node takes in one read or write (2^31 - 1 bytes; here a node that takes 10 MiB), and the same
+    // for a file of the user's to put on it
+    const huge = path.join(tmp, 'huge.omsd'), many = new SdCard(), CALL = 10 << 20;
+    for (const [s, b] of fat.data) many.data.set(s, b);
+    for (let i = 0; i < 45000; i++) many.data.set(8000000 + i, sector(1 + (i & 127)));
+    const whole = cardImage(many), over = (n) => { if (n > CALL) throw new RangeError(`ERR_OUT_OF_RANGE ${n}`); };
+    const real4 = { writeFileSync: fs.writeFileSync, readFileSync: fs.readFileSync, writeSync: fs.writeSync, readSync: fs.readSync };
+    let back = null, session = null, local = null, one = null;
+    try {
+      fs.writeFileSync = (f, d, ...x) => { over(d.length); return real4.writeFileSync(f, d, ...x); };
+      fs.readFileSync = (f, ...x) => { over(fs.statSync(f).size); return real4.readFileSync(f, ...x); };
+      fs.writeSync = (fd, d, o, n, ...x) => { over(n); return real4.writeSync(fd, d, o, n, ...x); };
+      fs.readSync = (fd, d, o, n, ...x) => { over(n); return real4.readSync(fd, d, o, n, ...x); };
+      const hk = openKeptCard(huge, { note: (x) => notes.push(x) });
+      for (const [s, b] of many.data) hk.open().data.set(s, b);
+      hk.save();
+      back = openKeptCard(huge).open(); session = fileCard(huge).open();
+      one = thrown(() => writeFileAtomic(path.join(tmp, 'one'), whole));
+    } catch (e) { notes.push(e.message); } finally { Object.assign(fs, real4); }
+    ok(whole.length > 2 * CALL && back?.data.size === many.data.size && session?.data.size === many.data.size && fs.readFileSync(huge).equals(whole), `a card in parts, the file's bytes the same as in one piece: ${J([whole.length, many.data.size, back?.data.size, session?.data.size, notes.at(-1)])}`);
+    ok(/ERR_OUT_OF_RANGE/.test(one ?? ''), 'control: in one piece this node refuses it');
+    try { local = readLocal(huge, 1); } catch { /* none */ }
+    ok(local && same(local.subarray(0, 4096), whole.subarray(0, 4096)) && Buffer.from(local.buffer).equals(whole), 'a large file of the user\'s read');
+    for (const f of [huge, path.join(tmp, 'one')]) fs.rmSync(f, { force: true });
     // one player to a file
     const lock = `${file}.lock`, h = holdCard(file);
     ok(h.release && holdCard(file).release && fs.readFileSync(lock, 'utf8') === String(process.pid), 'held, and again by the same process (a restart keeps it)');

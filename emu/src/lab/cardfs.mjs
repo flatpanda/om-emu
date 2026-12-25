@@ -362,6 +362,7 @@ class FatWriter extends Writer {
   _put(dir, name, bytes, stamp) {
     const name11 = shortName(name), old = this._find(dir, name);
     if (old?.dir) throw new CardFsError(`${name} is a directory`);
+    if (bytes.length > U32_MAX) throw new CardFsError(`${name}: ${bytes.length} bytes: a file on FAT32 has at most ${U32_MAX}`);
     if (old) this._free(old.cluster ? this.chain(old.cluster) : []);
     const clusters = this._alloc(Math.ceil(bytes.length / this.per));
     this._write(clusters, bytes);

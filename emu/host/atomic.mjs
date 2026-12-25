@@ -19,11 +19,20 @@ export function linkTarget(file) {
   throw Object.assign(new Error(`ELOOP: too many symbolic links, '${file}'`), { code: 'ELOOP' });
 }
 
+// A file of byte arrays, one after another; node writes at most 2^31 - 1 bytes in one call
+export function writeFileParts(file, parts) {
+  const fd = fs.openSync(file, 'w');
+  try {
+    for (const part of parts) for (let o = 0; o < part.length;) o += fs.writeSync(fd, part, o, Math.min(part.length - o, 0x7fffffff));
+  } finally { fs.closeSync(fd); }
+}
+
 let seq = 0;
+// data: a string, bytes, or an iterable of byte arrays (writeFileParts)
 export function writeFileAtomic(file, data) {
   const to = linkTarget(file), tmp = `${to}.${process.pid}.${++seq}.tmp`;
   try {
-    fs.writeFileSync(tmp, data);
+    if (typeof data === 'string' || ArrayBuffer.isView(data)) fs.writeFileSync(tmp, data); else writeFileParts(tmp, data);
     fs.renameSync(tmp, to);
   } catch (e) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* the error thrown is the write's */ }

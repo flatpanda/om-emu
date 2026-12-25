@@ -9,9 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic, linkTarget } from './atomic.mjs';
+import { readCardFile, writeCardFile, fileStamp } from './cardfile.mjs';
 import { keptCard } from '../src/lab/cardkeep.mjs';
 import { keptCardOf } from '../web/cardfiles.mjs';
-import { SdCard, cardImage, cardFromImage, cardSectors, memoryCard } from '../src/lab/sdcard.mjs';
+import { SdCard, cardSectors, memoryCard } from '../src/lab/sdcard.mjs';
 
 // sectors: the capacity a new card gets (null: the default card's); a saved card of another capacity is refused, so
 // a size option never silently stands for a different card
@@ -19,10 +20,9 @@ export function fileCard(file, { sectors = null } = {}) {
   return {
     file,
     open() {
-      let bytes = null;
-      try { bytes = new Uint8Array(fs.readFileSync(file)); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      if (!bytes) return new SdCard(sectors === null ? {} : { sectors });
-      const card = cardFromImage(bytes);
+      let card = null;
+      try { card = readCardFile(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      if (!card) return new SdCard(sectors === null ? {} : { sectors });
       if (sectors !== null && card.sectors !== sectors) {
         throw new Error(`fileCard: ${file} holds a card of ${card.sectors} sectors, the size asked for is ${sectors} (another file, or no size, for that card)`);
       }
@@ -30,7 +30,7 @@ export function fileCard(file, { sectors = null } = {}) {
     },
     save(card) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeFileAtomic(file, cardImage(card));
+      writeCardFile(file, card);
     },
   };
 }
@@ -67,15 +67,13 @@ export function cardChoice({ arg, env, model, native = true, replay = false, bui
 // replaces the file whole (atomic.mjs), but only the file this process read or wrote last: one that something else
 // changed meanwhile (bin/card.mjs put, a copy put back) is not overwritten, and the card goes on in a file beside it.
 export function openKeptCard(file, { sectors = null, note = () => {} } = {}) {
-  const stamp = (f) => {
-    try { const s = fs.statSync(f); return `${s.ino} ${s.size} ${s.mtimeMs}`; } catch (e) { if (e.code !== 'ENOENT') throw e; return null; }
-  };
-  let mine = stamp(file);
-  const card = mine === null ? new SdCard(sectors === null ? {} : { sectors }) : keptCardOf(new Uint8Array(fs.readFileSync(file)), file, sectors);
+  let mine = fileStamp(file);
+  const card = mine === null ? new SdCard(sectors === null ? {} : { sectors }) : readCardFile(file, (image) => keptCardOf(image, file, sectors));
   const place = {
     file,
-    put(bytes) {
-      const there = stamp(place.file);
+    parts: true,
+    put(image) {
+      const there = fileStamp(place.file);
       if (there !== null && there !== mine) {
         const { dir, name, ext } = path.parse(place.file);
         let n = 2, other;
@@ -84,8 +82,8 @@ export function openKeptCard(file, { sectors = null, note = () => {} } = {}) {
         place.file = other;
       }
       fs.mkdirSync(path.dirname(place.file), { recursive: true });
-      writeFileAtomic(place.file, bytes);
-      mine = stamp(place.file);
+      writeFileAtomic(place.file, image);
+      mine = fileStamp(place.file);
     },
   };
   return keptCard({ card, place, note });

@@ -519,6 +519,7 @@ export async function openSession(o = {}) {
   const { fileCard, holdCard } = await import('./card.mjs');
   const { cameraPhoto } = await import('../web/photo.mjs');
   const { bytesBase64 } = await import('../src/util/bytes.mjs');
+  const { readLocal } = await import('./cardfile.mjs');
   const { nvramChoice, fileNvram } = await import('./nvram.mjs');
   const { clearLog } = await import('./logfiles.mjs');
   const { pngRaw } = await import('./server.mjs');
@@ -747,7 +748,7 @@ export async function openSession(o = {}) {
   };
   if (puts.length && !o.card) throw new SessionRefused('--card-put needs --card FILE (a card the firmware formatted: node emu/bin/card.mjs new FILE)');
   const putFiles = puts.map(({ path: p, local: l }) => {
-    try { return { path: p, bytes: new Uint8Array(fs.readFileSync(l)) }; } catch (e) { throw new SessionRefused(`--card-put ${p}=${l}: cannot read it (${e.code ?? e.message})`); }
+    try { return { path: p, bytes: readLocal(l) }; } catch (e) { throw new SessionRefused(`--card-put ${p}=${l}: cannot read it (${e.code ?? e.message})`); }
   });
   let cardFile = o.card ? path.resolve(o.card) : null, card = cardOf(o.card, putFiles);
   // --no-card: the first slot empty at the start (src/lab/storage.mjs, the holder's out); the card is put in by card:in

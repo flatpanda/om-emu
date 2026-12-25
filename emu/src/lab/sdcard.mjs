@@ -208,20 +208,37 @@ export class SdCard {
 }
 
 // ---- a saved card: 'OMSD', version 1, sectors, count, then count x (u32 sector, 512 bytes), little-endian
+const ROW = 4 + SECTOR, PART = 16384;       // a stored sector's bytes, and how many of them one part has (8 MiB)
+// in parts, in order (a card with 2 GiB on it is more than a host writes or reads in one call: host/cardfile.mjs)
+export function* cardParts(card) {
+  const keys = [...card.data.keys()].sort((a, b) => a - b), head = new Uint8Array(16), hv = new DataView(head.buffer);
+  head.set([0x4f, 0x4d, 0x53, 0x44]);
+  hv.setUint32(4, 1, true); hv.setUint32(8, card.sectors, true); hv.setUint32(12, keys.length, true);
+  yield head;
+  for (let at = 0; at < keys.length; at += PART) {
+    const n = Math.min(PART, keys.length - at), out = new Uint8Array(n * ROW), dv = new DataView(out.buffer);
+    for (let i = 0; i < n; i++) { dv.setUint32(i * ROW, keys[at + i], true); out.set(card.data.get(keys[at + i]), i * ROW + 4); }
+    yield out;
+  }
+}
+// and in one piece
 export function cardImage(card) {
-  const keys = [...card.data.keys()].sort((a, b) => a - b);
-  const out = new Uint8Array(16 + keys.length * (4 + SECTOR)), dv = new DataView(out.buffer);
-  out.set([0x4f, 0x4d, 0x53, 0x44]);
-  dv.setUint32(4, 1, true); dv.setUint32(8, card.sectors, true); dv.setUint32(12, keys.length, true);
-  keys.forEach((k, i) => { const o = 16 + i * (4 + SECTOR); dv.setUint32(o, k, true); out.set(card.data.get(k), o + 4); });
+  const out = new Uint8Array(16 + card.data.size * ROW);
+  let o = 0;
+  for (const part of cardParts(card)) { out.set(part, o); o += part.length; }
   return out;
 }
-export function cardFromImage(bytes) {
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < 16 || String.fromCharCode(...bytes.subarray(0, 4)) !== 'OMSD' || dv.getUint32(4, true) !== 1) throw new Error('cardFromImage: not an OMSD version 1 card image');
-  const sectors = dv.getUint32(8, true), n = dv.getUint32(12, true), data = new Map();
-  if (bytes.length !== 16 + n * (4 + SECTOR)) throw new Error(`cardFromImage: ${bytes.length} bytes for ${n} sectors`);
-  for (let i = 0; i < n; i++) { const o = 16 + i * (4 + SECTOR); data.set(dv.getUint32(o, true), bytes.slice(o + 4, o + 4 + SECTOR)); }
+// image: the bytes, or {length, read(at, n): n of its bytes} of an image read in parts
+export function cardFromImage(image) {
+  const { length, read } = image instanceof Uint8Array ? { length: image.length, read: (at, n) => image.subarray(at, at + n) } : image;
+  const view = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength), head = length < 16 ? null : read(0, 16), hv = head && view(head);
+  if (!head || String.fromCharCode(...head.subarray(0, 4)) !== 'OMSD' || hv.getUint32(4, true) !== 1) throw new Error('cardFromImage: not an OMSD version 1 card image');
+  const sectors = hv.getUint32(8, true), n = hv.getUint32(12, true), data = new Map();
+  if (length !== 16 + n * ROW) throw new Error(`cardFromImage: ${length} bytes for ${n} sectors`);
+  for (let at = 0; at < n; at += PART) {
+    const k = Math.min(PART, n - at), b = read(16 + at * ROW, k * ROW), dv = view(b);
+    for (let i = 0; i < k; i++) data.set(dv.getUint32(i * ROW, true), b.slice(i * ROW + 4, (i + 1) * ROW));
+  }
   return new SdCard({ sectors, data });
 }
 

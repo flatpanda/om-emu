@@ -233,6 +233,8 @@ export function cardfsUnits() {
   }
   // the stamp
   ok(JSON.stringify(fatStamp([1980, 1, 1, 0, 0, 0])) === JSON.stringify(FIXED_STAMP) && throwsLike(() => fatStamp([1979, 12, 31, 0, 0, 0]), /1980 to 2107/), 'fatStamp: the FAT epoch is FIXED_STAMP; 1979 refused');
+  const big = buildFat32();
+  ok(throwsLike(() => openCardFs(diskDevice(big)).put('BIG.MOV', { length: 2 ** 32 }), /BIG\.MOV: 4294967296 bytes: a file on FAT32 has at most 4294967295/), 'a file of 4 GiB refused on FAT32, whose entry cannot hold its size');
   // a card: blank refused; its sector store written directly (zero sectors not kept), the card's own counters unchanged
   const blank = new SdCard();
   ok(throwsLike(() => openCardFs(cardDevice(blank)), /blank .*card\.mjs new/) && throwsLike(() => cardPut(blank, [{ path: 'A.TXT', bytes: bytes(5) }]), /blank/), 'a blank card is refused, with the way to format one');

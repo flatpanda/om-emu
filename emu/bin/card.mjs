@@ -24,9 +24,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { takeModel } from '../host/modelarg.mjs';
-import { writeFileAtomic } from '../host/atomic.mjs';
+import { writeFileParts } from '../host/atomic.mjs';
+import { readCardFile, writeCardFile, readLocal } from '../host/cardfile.mjs';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
-import { cardImage, cardFromImage, cardSectors, SECTOR } from '../src/lab/sdcard.mjs';
+import { cardSectors, SECTOR } from '../src/lab/sdcard.mjs';
 import { openCardFs, cardDevice, fatStamp, FIXED_STAMP, CardFsError } from '../src/lab/cardfs.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { mbrPartition } from '../refs/fat.mjs';
@@ -47,13 +48,11 @@ const HELP = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice
 
 class Refused extends Error {}
 const readCard = (file) => {
-  let bytes;
-  try { bytes = new Uint8Array(fs.readFileSync(file)); } catch (e) { throw new Refused(`${file}: cannot read it (${e.code ?? e.message})`); }
-  try { return cardFromImage(bytes); } catch (e) { throw new Refused(`${file}: ${e.message}`); }
+  try { return readCardFile(file); } catch (e) { throw new Refused(e.code ? `${file}: cannot read it (${e.code})` : `${file}: ${e.message}`); }
 };
 // CARD saved through a temporary file and a rename (host/atomic.mjs), so a failed save leaves the card as it was (and no .tmp behind)
 const saveCard = (file, card) => {
-  try { writeFileAtomic(file, cardImage(card)); } catch (e) {
+  try { writeCardFile(file, card); } catch (e) {
     throw new Refused(`${file}: cannot save it (${e.code ?? e.message})`);
   }
 };
@@ -123,7 +122,7 @@ function cmdGet(a) {
   const bytes = vol.data(e);
   if (a.local === '-') process.stdout.write(bytes);
   else {
-    try { fs.writeFileSync(a.local, bytes); } catch (e) { throw new Refused(`${a.local}: cannot write it (${e.code ?? e.message})`); }
+    try { writeFileParts(a.local, [bytes]); } catch (e) { throw new Refused(`${a.local}: cannot write it (${e.code ?? e.message})`); }
     process.stderr.write(`${PROG}: ${a.path} (${bytes.length} bytes) -> ${a.local}\n`);
   }
   return 0;
@@ -133,7 +132,7 @@ function cmdWrite(cmd, a) {
   const stamp = cmd === 'rm' ? null : stampOf(a.stamp, a.error);
   let bytes = null;
   if (cmd === 'put') {
-    try { bytes = new Uint8Array(fs.readFileSync(a.local)); } catch (e) { throw new Refused(`${a.local}: cannot read it (${e.code ?? e.message})`); }
+    try { bytes = readLocal(a.local); } catch (e) { throw new Refused(`${a.local}: cannot read it (${e.code ?? e.message})`); }
   }
   let photo = null;
   if (a.photo) {

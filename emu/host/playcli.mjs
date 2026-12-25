@@ -35,6 +35,7 @@ import { jpegRgba } from '../web/cardfiles.mjs';
 import { cardGiB, cardSectors } from '../src/lab/sdcard.mjs';
 import { cardPut, CardFsError } from '../src/lab/cardfs.mjs';
 import { cardChoice, openKeptCard, holdCard, cardHolder } from './card.mjs';
+import { readLocal } from './cardfile.mjs';
 import { STORAGE } from '../src/lab/storage.mjs';
 import { installSignals, installLabKill } from './signals.mjs';
 import { installMemProbe } from './memprobe.mjs';
@@ -300,7 +301,7 @@ export async function main(argv) {
     try {
       cardFiles = a.card_put.map((item) => {
         const at = item.indexOf('='), local = item.slice(at + 1);
-        try { return { path: item.slice(0, at), bytes: new Uint8Array(fs.readFileSync(local)) }; } catch (e) { throw new CardFsError(`${local}: cannot read it (${e.code ?? e.message})`); }
+        try { return { path: item.slice(0, at), bytes: readLocal(local) }; } catch (e) { throw new CardFsError(`${local}: cannot read it (${e.code ?? e.message})`); }
       });
       cardPut(keptNow, cardFiles);
     } catch (e) {

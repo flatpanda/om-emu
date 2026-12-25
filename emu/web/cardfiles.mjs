@@ -72,7 +72,7 @@ export function cardList(read) {
   });
 }
 
-// A kept card from its saved bytes (src/lab/sdcard.mjs cardImage), for the hosts that keep it (host/card.mjs,
+// A kept card from its saved image (src/lab/sdcard.mjs cardFromImage's: the bytes, or {length, read}), for the hosts that keep it (host/card.mjs,
 // web/worker.mjs): refused, with where it is kept, when the bytes are no whole card image, when its capacity is not the
 // one asked for (sectors; null: any), or when it holds something the readers find no whole volume in: the firmware
 // would take such a card as unformatted and format it, and the pictures on it are the user's. A blank card is taken.

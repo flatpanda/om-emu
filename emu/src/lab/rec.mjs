@@ -1864,12 +1864,13 @@ export class RecFile {
     // (S-IMGPRO11 for its first pixel unit; its status taken where the run returns, docs/hle-gaps/4.3.md 4.3.20; the
     // pipeline block's still program kept as storage, S-PIPESTILL, and unit 12, S-IMGPRO12: 4.3.23)
     const native = set ? this.run_window() : null, unit11 = sim.m.devices.imgpro11, u11runs0 = unit11?.runs ?? 0;
-    const unit12 = sim.m.devices.imgpro12, u12runs0 = unit12?.runs ?? 0, pipe = sim.m.devices.imgpipe, still0 = pipe?.still_n ?? 0;
+    const unit12 = sim.m.devices.imgpro12, u12runs0 = unit12?.runs ?? 0, pipe = sim.m.devices.imgpipe, still0 = pipe?.still_n ?? 0, measures0 = pipe?.still_measures ?? 0;
     if (native) {
       if (!unit11) throw new RecError('S-IMGPRO11: the board has no unit 11 (src/fw/board.mjs imgpro11)');
       if (!unit12 || !pipe) throw new RecError('S-IMGPRO12, S-PIPESTILL: the board has no unit 12 or no pipeline block (src/fw/board.mjs imgpro12, imgpipe)');
       pipe.still_programs(native.resizers.words);
       pipe.still = true;
+      pipe.still_stream = stream;     // (its length is what a measuring pass reports: A-STILLMEAS-1)
       hookWindow(lab, native, () => { run.window += 1; this.ran.add('H-WINDOW'); });
       hooked.push(native.call);
       lab.observe(E.run, (l, r) => {
@@ -1924,16 +1925,17 @@ export class RecFile {
     } finally {
       for (const a of hooked) lab.hooks.delete(runtime(a));
       for (const b of run.backs) lab.hooks.delete(b);
-      if (native) pipe.still = false;
+      if (native) { pipe.still = false; pipe.still_stream = null; }
     }
     if (unit11 && unit11.runs > u11runs0) this.ran.add('S-IMGPRO11');
     if (unit12 && unit12.runs > u12runs0) this.ran.add('S-IMGPRO12');
     if (this.ran.has('S-IMGPRO11') || this.ran.has('S-IMGPRO12')) this.ran.add('A-IMGPRO11-1');
     if (native && pipe.still_n > still0) this.ran.add('S-PIPESTILL');
+    if (native && pipe.still_measures > measures0) for (const n of ['S-STILLMEAS', 'A-STILLMEAS-1', 'A-STILLMEAS-2']) this.ran.add(n);
     if (cic && cic.runs > cic0) for (const n of ['S-CIC', 'A-CIC-1', 'A-CIC-2']) this.ran.add(n);
     const y = run.reply, fills = (imgpro?.log ?? []).filter((f) => f.n > runs0);
     // S-JPEGENC's steps
-    const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0, still: pipe.still_n - still0, unit12: unit12.runs - u12runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
+    const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0, still: pipe.still_n - still0, measures: pipe.still_measures - measures0, unit12: unit12.runs - u12runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
     const record = { task: run.task, encoded: run.encoded, steps, results: run.results, errlog: run.errlog, reply: y, alive: sim.u32(alive) >>> 0, fills: fills.map((f) => ({ mode: f.mode, dst: f.dst, bytes: f.bytes, rows: f.rows, value: f.value })), take, exposure,
       shot: shot && { id: shot.id, record: shot.record, flags: shot.flags, entry: shot.entry } };
     this.images.push(record);
@@ -2113,7 +2115,7 @@ export class RecFile {
 // its fills are the application's and TAKE_MAIN's, so H-SHOTALLOC, H-TAKEFILLS and S-EXIFPRM are not in the list
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
 export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-RECSOUND', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
-  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC',
+  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'S-STILLMEAS', 'A-STILLMEAS-1', 'A-STILLMEAS-2', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC',
   'H-CICINIT', 'S-CIC', 'A-CIC-1', 'A-CIC-2', 'S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the
 // card still holds (a power cycle)

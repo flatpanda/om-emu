@@ -209,7 +209,27 @@
 // +0x80 and +0x378, the writer 0x504827f1), +0x2a00, +0x3200, +0x3800 (0x50482a82.., 0x50482aef..), +0x9c00 (the
 // resizer side's third page), +0xa000 (0x504825a6), reads back +0x0cf0 and +0x0cfc (0x504824c2, 0x504824dc: the upper
 // and the lower half kept) and in its go +0x1a4 (or 32); then the go starts the JPEG codec with the encode
-// (0x5050a2ba, `+0x008` = 1 at 0x5050a2f2), which the model refuses: the run's stop, the JPEG encoder (S-JPEGENC's).
+// (0x5050a2ba, `+0x008` = 1 at 0x5050a2f2).
+// S-STILLMEAS, the still's measuring pass (docs/hle-gaps/4.3.md 4.3.92; still mode only; X, E143, E146 and E147). The
+// library issues the still's request with the destination's mode 2 first (its byte +51): the codec only measures how
+// long the stream would be (4.3.62), and the issue corrects the quantisation scale from that and asks again with mode 1
+// (0x5049475d..0x504947f6). The measuring go is 0x5048198b's with the codec for the job's byte +183 2 (D; X):
+//   +0x1a4 |= 32, the codec's start in mode 2 (+0x1000 = 0x8028), +0x0c8 0x102, +0x12c 60, +0x034 0x1180001 (B &
+//   0x3fc003f, 0x504819a0), +0x03c C, +0x0cc 5,
+//   +0x024 0x80000, +0x224 1, +0x13c 0x500000, +0x140 4, +0x0e8 0x100000, +0x0f4 5
+// E146's and E147's go (0x50473b44, 0x504823c7) writes +0x0e8 0x700000 there: B bits 21 and 22 are the development
+// program's two resizers, whose own go left +0x0e8 unwritten (4.3.25), so one word starts the three (D; X).
+// The set-up writes the masks A 0x98080, B 0x1190101 and C 0x507; for a repeat C 0x107, without bit 10 (X).
+// It writes +0x224 where every go whose source is ready writes +0x220 (0x50481b55 against 0x50481b83), and +0x220 = 1
+// comes from unit 12's interrupt handler instead (0x5048c1b0). A-STILLMEAS-2 (I): so the pipeline waits for unit 12's
+// picture, and this run's time starts at that write. A repeat, whose go writes +0x220 itself, starts at once.
+//   The ends: the codec's (IRQ 302) and the resizer's (+0x120 bit 20, IRQ 288) together, as the scaled encode's, and
+//   for its reason: the codec's handler writes +0x108 = 4, and IRQ 288's handler clears both enables (0x5048bbd5..dd).
+//   +0x13c bit 22 is enabled too: what raises it is not read, and the handler does nothing for it alone (D). Not raised.
+//   A-STILLMEAS-1: THE LENGTH IS NOT A MEASURE. No unit computes the still's picture, so the codec reports the length of
+//   the stream the lab has for this shot (still_stream, S-JPEGENC's), whatever tables the driver wrote; without one the
+//   go is refused. Nothing is written to memory, the second picture (3074) of the request included.
+// The pass after it, mode 1, writes the stream and that second picture: not modelled, and refused at its go by name.
 // The direct and the memory program (docs/hle-gaps/4.3.md 4.3.24; X: camapp 3's menu background, the black ROM picture
 // 0x301 decoded 1:1 to a 3074 buffer at 0xb6d6cf00, then scaled from there into the through image's bank 0x98d4d800):
 //   direct  masks A 0, B 0, C 7. The go 0x504814d2 calls 0x50481bd1 where B has none of bits 20, 21 and 23: for a
@@ -442,7 +462,14 @@ export const STILL_RANGES = [[0x1000, 0x1600], [0x2000, 0x2400], [0x2a00, 0x2b00
 export const RESIZER_PROGRAM = { 1: 0x30000, 2: 0x40000 };
 // S-PIPESTILL: the block's own words only the encode program's go writes (+0x1a4, read, or'd with 32 and written back
 // at 0x504819da..e4 before the codec's start)
-const STILL_OWN = new Set([0x1a4]);
+// and +0x224 = 1, its go's in place of +0x220 where unit 12 runs first (0x50481b57)
+const STILL_OWN = new Set([0x1a4, 0x224]);
+// S-STILLMEAS: the still's encode program's masks (X) and its two goes' words: the first pass's, which waits for unit
+// 12, and a repeat's. The enables +0x140 are the encode's own (4 a measure, 8 a stream)
+const STILL_ENC_MASKS = [[0x004, 0x98080], [0x014, 0x1190101]], STILL_ENC_C = { first: 0x507, again: 0x107 }, STILL_ENC_START = 0x220;
+const STILL_ENC_GO = [[0x0c8, 0x102], [0x034, 0x1180001], [0x0cc, 5], [0x024, 0x80000]];
+const STILL_ENC_FIRST = [[0x224, 1], [0x13c, 0x500000], [0x01c, STILL_ENC_C.first], [0x03c, STILL_ENC_C.first]];
+const STILL_ENC_AGAIN = [[STILL_ENC_START, 1], [0x13c, 0x100000], [0x01c, STILL_ENC_C.again], [0x03c, STILL_ENC_C.again]];
 // S-PIPESTILL: the words the still's set-up reads back, storage (X; read-modify-writes, below)
 const STILL_READS = new Set([0xcf0, 0xcfc, 0x1a4]);
 // the words the driver reads on this path
@@ -699,6 +726,8 @@ export class ImgPipe {
     this.still = false;                // S-PIPESTILL: the still's program accepted as storage (src/lab/rec.mjs)
     this.still_gos = [];               // its newest goes: {n, t_ns, masks: [A, B, C], starts: {0x024, 0x0e8, 0x0f4}, words}
     this.still_n = 0;
+    this.still_stream = null;          // the lab's stream of the shot, whose length a measure reports (A-STILLMEAS-1; src/lab/rec.mjs)
+    this.still_measures = 0;           // S-STILLMEAS: the still's measuring passes
     this.still_ranges = STILL_RANGES;  // S-PIPESTILL's pages, with the body's resizer programs (still_programs)
     this.log = [];                     // the newest runs: {n, t_ns, stream, bytes, width, height, dst, pitch, dst_width, dst_height}
     this.dropped = 0;
@@ -750,6 +779,8 @@ export class ImgPipe {
     return this.written.has(0x004) && MEM_A.includes(this.r(0x004)) && this.written.has(0x014) && MEM_B.includes(this.r(0x014)) && is(0x01c, ENC_MASKS[2][1])
       && is(D.out_mode, 1) && is(MEM_INPUT[0][0], MEM_INPUT[0][1]) && is(MEM_INPUT[2][0], MEM_INPUT[2][1]);
   }
+  // the set-up of the still's encode program in progress (still mode, its masks written since the last go)
+  stillEncodeMasks() { return this.still && STILL_ENC_MASKS.every(([o, v]) => this.written.has(o) && this.r(o) === v) && this.written.has(0x01c) && Object.values(STILL_ENC_C).includes(this.r(0x01c)); }
   // which of JPEG Edit's Shadow Adj's programs the words written since the last go set up, by the masks and the image
   // format 4101 on the output's side: the block means, a 4101 picture scaled, the picture with
   // the two maps, or null for none
@@ -860,6 +891,8 @@ export class ImgPipe {
       this.regs[off >> 2] = value;
       return;
     }
+    // A-STILLMEAS-2: unit 12's end lets the still's encode program start
+    if (off === STILL_ENC_START && value === 1 && this.pending?.held) { this.pending.held = false; this.due = this.clock.t + RUN_NS; }
     this.written.add(off);
     if (off >= REGS_SIZE) { this.far.set(off, value); return; }
     this.regs[off >> 2] = value;
@@ -875,7 +908,7 @@ export class ImgPipe {
     if (dbg || size !== 4 || !(J_OFFS.has(off) || (this.encoding && JE_OFFS.has(off)))) return no('');
     this.touched = true;
     if (off === J.encode) {
-      if (value !== 0 && (value !== 1 || !(this.encodeMasks() || this.scaledMasks()) || this.cfg.irq_codec === null)) return no('the codec\'s encode: modelled for the unit masks 0, 0, 0x107 and for the memory program\'s with 0x107');
+      if (value !== 0 && (value !== 1 || !(this.encodeMasks() || this.scaledMasks() || this.stillEncodeMasks()) || this.cfg.irq_codec === null)) return no('the codec\'s encode: modelled for the unit masks 0, 0, 0x107, for the memory program\'s with 0x107 and in still mode for the still\'s 0x98080, 0x1190101 and 0x507 or 0x107');
       this.encoding = value === 1;
     }
     if (this.encoding && off === JE.ack) {
@@ -970,6 +1003,7 @@ export class ImgPipe {
     if (DIRECT_MASKS.every(([o, v]) => this.written.has(o) && this.r(o) === v)) return this.startDirect(value);
     if (this.encoding && this.encodeMasks()) return this.startEncode(value);
     if (this.encoding && this.scaledMasks()) return this.startEncode(value, true);
+    if (this.encoding && this.stillEncodeMasks()) return this.startStillEncode(value);
     const r = (o) => this.r(o), bad = [];
     for (const [off, want] of GO.slice(0, -1)) if (!this.written.has(off) || r(off) !== want) bad.push(`+0x${off.toString(16)} ${hex8(r(off))}`);
     if (value !== GO.at(-1)[1] || bad.length) return `the go's words ${bad.join(', ')} and ${hex8(value)}: only the decode's go is modelled`;
@@ -1637,6 +1671,29 @@ export class ImgPipe {
     this.due = this.clock.t + RUN_NS;
     return null;
   }
+  // S-STILLMEAS: the still's encode program's go (above). A measure runs, with the lab's length; the pass that writes the
+  // stream is refused by name
+  startStillEncode(value) {
+    const r = (o) => this.r(o), j = (o) => this.jregs[o >> 2], at = (o) => `+0x${o.toString(16)} ${hex8(r(o))}`;
+    if (!this.started) return 'the still\'s encode go without the codec\'s start';
+    const first = r(0x13c) === STILL_ENC_FIRST[1][1], measure = (j(J.mode) & J_MEASURE) !== 0;
+    const go = [...STILL_ENC_GO, ...(first ? STILL_ENC_FIRST : STILL_ENC_AGAIN), [SCALE_ENABLE, measure ? ENC_MEASURED : ENC_END],
+      [0x0e8, first && this.still_n === 0 ? 0x700000 : 0x100000]];
+    const bad = go.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
+    if (value !== GO.at(-1)[1] || bad.length) return `the still's encode go ${bad.map(([o]) => at(o)).join(', ')} and ${hex8(value)}: only 0x5048198b's go with the codec is modelled`;
+    const w = j(JE.width), h = j(JE.height), need = JE_NEED.filter((o) => !this.jwritten.has(o));
+    if (need.length) return `the still's encode's ${need.map((o) => 'codec +0x' + o.toString(16)).join(', ')} not written since the last run`;
+    if (!w || !h || r(P.dst_size) !== ((h << 16) | w) >>> 0 || r(P.dst) !== r(P.work)) return `the still's encode of ${w} x ${h} against the resizer's ${at(P.dst_size)}, ${at(P.dst)} and the codec's picture ${at(P.work)}`;
+    if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
+    if (!measure) return `the still's encode pass (mode 1): ${w} x ${h} as a stream of at most ${r(P.limit1)} bytes at ${hex8(r(P.stream))}, ${first ? 'the first pass' : 'a repeat after the measure'}: not modelled (docs/hle-gaps/4.3.md 4.3.92)`;
+    if (r(P.limit1) !== ENC_CAP || j(J.lim0) !== ENC_LIMIT || j(J.lim1) !== 0) return `the still's measure's limits ${at(P.limit1)} and the codec's ${hex8(j(J.lim0))}, ${hex8(j(J.lim1))}`;
+    if (!this.still_stream?.length) return 'the still\'s measuring pass without a stream of the lab\'s, whose length it reports (A-STILLMEAS-1)';
+    this.runs += 1;
+    this.still_measures += 1;
+    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, encode: true, still: true, measure, stream: r(P.stream) >>> 0, bytes: this.still_stream.length, width: w, height: h }, stream: this.still_stream, reported: false, held: first };
+    this.due = first ? Infinity : this.clock.t + RUN_NS;
+    return null;
+  }
   // an encode's ends: the codec's (the stream in memory unless it was a measure, the status 1, the length, IRQ 302),
   // then the block's bit 3; a measure's is the handler's own write of +0x108
   completeEncode() {
@@ -1649,10 +1706,11 @@ export class ImgPipe {
     }
     if (!rec.measure) this.bus.write(rec.stream, stream);
     p.reported = true;
-    this.due = rec.measure || rec.scaled ? Infinity : this.due + RUN_NS;
+    const both = rec.scaled || rec.still;
+    this.due = rec.measure || both ? Infinity : this.due + RUN_NS;
     this.keep(rec);
-    if (rec.scaled) {
-      // the scaled encode's ends together: the resizer's (IRQ 288) with the codec's
+    if (both) {
+      // the scaled encode's and the still's measure's ends together: the resizer's (IRQ 288) with the codec's
       this.regs[RSZ_STATUS >> 2] |= RSZ_END;
       this.regs[END_STATUS >> 2] = (this.regs[END_STATUS >> 2] | END_BIT) >>> 0;
       if (!rec.measure) { this.regs[DIRECT_STATUS >> 2] = (this.regs[DIRECT_STATUS >> 2] | ENC_END) >>> 0; this.pending = null; }

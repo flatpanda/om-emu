@@ -853,11 +853,15 @@ if (take("the imgpro unit (S-IMGPRO)")) {
 // driver natively on it and the run's probe under OM_EMU_REC_WB=run (E143) in a process of its own; the run's probe
 // on E146 and E147 (4.3.25), each in a process of its own
 if (take("unit 11 (S-IMGPRO11)")) {
-  const { imgpro11Units, stillUnits } = await import('../test/test_imgpro11.mjs');
+  const { imgpro11Units, requestUnits, stillEncodeUnits, stillUnits } = await import('../test/test_imgpro11.mjs');
   const iu = imgpro11Units(), su = stillUnits();
   console.log(`unit 11 (S-IMGPRO11), its units: ${iu.checks - iu.bad.length}/${iu.checks}; unit 12 and the still mode (S-IMGPRO12, S-PIPESTILL): ${su.checks - su.bad.length}/${su.checks}`);
   [...iu.bad, ...su.bad].forEach((x) => console.log('  ', x));
   bad += iu.bad.length + su.bad.length;
+  const eu = stillEncodeUnits(), qu = requestUnits();
+  console.log(`the still's measuring pass (S-STILLMEAS): ${eu.checks - eu.bad.length}/${eu.checks}; the library's request as data: ${qu.checks - qu.bad.length}/${qu.checks}`);
+  [...eu.bad, ...qu.bad].forEach((x) => console.log('  ', x));
+  bad += eu.bad.length + qu.bad.length;
   const rRun = spawnPool(process.execPath, [new URL('../test/test_imgpro11.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: 'E143' } });
   const wbRuns = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_imgpro11.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const r = await rRun;

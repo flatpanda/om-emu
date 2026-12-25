@@ -37,6 +37,8 @@
 // the local tone correction unit's register file (test_imgsat.mjs imgsatUnits, S-IMGSAT),
 // the image engine's emulator on the words fenykl's own Python ran (test_fenykl.mjs fenyklWordUnits),
 // unit 12's register file and the pipeline block's still mode (test_imgpro11.mjs stillUnits, S-IMGPRO12, S-PIPESTILL),
+// the still's measuring pass on that block (stillEncodeUnits, S-STILLMEAS), the library's request as data
+// (requestUnits, src/dev/imgreq.mjs),
 // the lab's baseline JPEG decoder and the pipeline block's register file (test_imgpipe.mjs jpegUnits, imgpipeUnits,
 // S-IMGPIPE), the IMG edge guard's frames over a decode (decodedFitUnits), its raw programs (test_imgraw.mjs imgrawUnits),
 // S-MODPOST's rule, the guard's report of it and the object-name table's rule (test_modpost.mjs modpostUnits),
@@ -171,7 +173,7 @@ import { snorUnits } from '../test/test_snor.mjs';
 import { dspengUnits } from '../test/test_dspeng.mjs';
 import { uartUnits } from '../test/test_uart.mjs';
 import { faceUnits } from '../test/test_face.mjs';
-import { imgpro11Units, stillUnits } from '../test/test_imgpro11.mjs';
+import { imgpro11Units, requestUnits, stillEncodeUnits, stillUnits } from '../test/test_imgpro11.mjs';
 import { imgsatUnits } from '../test/test_imgsat.mjs';
 import { fenyklWordUnits } from '../test/test_fenykl.mjs';
 import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.mjs';
@@ -411,6 +413,8 @@ report('unit 11\'s register file: the start pair, the end and its IRQ, refusals 
 report('the local tone correction unit\'s register file: two runs, no map written, refusals (S-IMGSAT)', imgsatUnits());
 report('the image engine\'s emulator (src/dev/fenykl/) on fenykl\'s recorded words: notes and states as the Python\'s', fenyklWordUnits());
 report('unit 12\'s register file and the pipeline block\'s still mode: storage, the still\'s go kept, refusals (S-IMGPRO12, S-PIPESTILL)', stillUnits());
+report('the still\'s measuring pass on the pipeline block: its go, its ends, refusals (S-STILLMEAS)', stillEncodeUnits());
+report('the image library\'s request as data: kinds 0, 3 and 21, refusals (src/dev/imgreq.mjs)', requestUnits());
 report('the lab\'s baseline JPEG decoder against the independent one (src/lab/jpeg.mjs, refs/jpeg.mjs)', jpegUnits());
 report('the pipeline block\'s and the JPEG codec\'s register file: a decode, its bytes and end, refusals (S-IMGPIPE)', imgpipeUnits());
 report('the IMG edge guard\'s frames over a decode: the fill\'s frame around it, and the controls (display.mjs decoded_fit)', await decodedFitUnits());

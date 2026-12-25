@@ -21,10 +21,15 @@
 //                  per-pixel alpha, the low 9 bits the level (0x301100; IMG1's 0x100 is format 0, YC). Format 3 is a
 //                  32-bit word a pixel: byte 0 alpha (0 transparent .. 255 opaque, not premultiplied: colour stays
 //                  above alpha where alpha is low, X in the camera's buffer), bytes 1..3 B, G, R; drawn through the
-//                  firmware's integer BT.601 and blended over what is below. A scaled plane in format 3, another format
-//                  than 0 and 3 are refused (RSZ_UNMODELLED, FMT_UNMODELLED; I for the split of the control word), and
-//                  so is a level other than 0 (not drawn, PLANC_ZERO) and 0x100 (PLANC_UNOBSERVED, as kind 1's PLANC:
-//                  Color Creator writes 0x100, X; what the chip does with another level is ?)
+//                  firmware's integer BT.601 and blended over what is below. On the EVF the plane is scaled, by the
+//                  writers format 0's scaler words have, which take no format (E140 0x500242fd: bit 0 and RSZ2,
+//                  0x50024444: bit 4 and RSZ4, D; X: RSZ1 0x11, RSZ2 0x9fe, RSZ4 0x9fc for 640 x 480 onto 1024 x 768 at
+//                  the ART and SCN selections of E140, E130 and E125). How the scaler mixes pixels with an alpha is ?,
+//                  so a scaled plane is taken while every pixel the steps reach has alpha 0, which shows nothing under
+//                  any mixing (PLANE_CLEAR), and refused at the first other one (RSZ_UNMODELLED), as kind 1's
+//                  A-IMGARGB-1. Another format than 0 and 3 is refused (FMT_UNMODELLED; I for the split of the control
+//                  word), and so is a level other than 0 (not drawn, PLANC_ZERO) and 0x100 (PLANC_UNOBSERVED, as
+//                  kind 1's PLANC: Color Creator writes 0x100, X; what the chip does with another level is ?)
 //   IMG plane p in format 0 (the live view; X: the words E144's own TH API, its place of E143's 0x501c3f4d, writes for
 //                  1620 x 1080 of a 1920 x 1080 element onto 720 x 480: DMA9 the start, DMA21 0x33, RSZ1 0x11, RSZ2
 //                  0x2407, RSZ4 0x23f8, over the open's DMA15 0x3c, DMA27 0 and IMGPLANE1 0x100). Two bytes a pixel
@@ -132,6 +137,7 @@ const HDR = { CHANNEL: 0, WIDTH: 1, HEIGHT: 2, FRAME: 3, ERRORS: 4, PAL_UNWRITTE
   MIX_FLAGS: 10, T_LO: 11, T_HI: 12, STATUS: 13, ASSUMED: 14, VIEW: 15 };
 const PLANES = 6, P_IMG1 = 0, P_OSD1 = 3;
 const A_EVFLEVEL_BIT = 32, A_HILIGHT_BIT = 128, HILIGHT_MODES = 0x330;
+const PLANE_CLEAR = 0x101;   // a plane record's word for one that shows nothing: its level 0, or scaled and transparent
 // The OSD order codes: code k's three OSD planes (0 OSD1, 1 OSD2, 2 OSD3) from the top. The table is the GUI's
 // (GPISetOsdOrder's six {code, plane, plane, plane} records, the same 24 bytes in E143, E144, E122, E118, E120 and
 // E130, D: docs/model-survey.md finding 96), the code the layer-custom path writes into OSD1. Reading a record as the
@@ -269,9 +275,8 @@ export function compose2(v, c) {
       // (the unit's layer in another format than YC: what it compares there is ?)
       if (p === P_IMG1 && hi && !yc) { cerror(E.FEATURE_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.FEATURE_UNOBSERVED; }
       if (fmt !== 3 && !yc) { cerror(E.FMT_UNMODELLED, ctlOff, ctl, p, 0, 0); return E.FMT_UNMODELLED; }
-      if (fmt === 3 && rsz) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], rsz, p, 0, 0); return E.RSZ_UNMODELLED; }
       const level = LEVELS ? (ctl & 0x1FF) : FULL_LEVEL;
-      if (!level) { v.noteRecord(NOTE.PLANC_ZERO, c, ctlOff, p); return 0x101; }
+      if (!level) { v.noteRecord(NOTE.PLANC_ZERO, c, ctlOff, p); return PLANE_CLEAR; }
       if (level !== FULL_LEVEL) { cerror(E.PLANC_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.PLANC_UNOBSERVED; }
       if (!LEVELS) { hdr[HDR.ASSUMED] |= 1 << p; v.noteRecord(NOTE.ASSUMED, c, ctlOff, p); }
       const xs = w1 >>> 16, ys = w2 >>> 16, pw = w1 & 0xFFFF, ph = w3 & 0xFFFF, stride = ld * 64;
@@ -279,17 +284,17 @@ export function compose2(v, c) {
         cerror(E.WINDOW, a1, w1, w2, w3, 0); return E.WINDOW;
       }
       const x0 = xs - ox, y0 = ys - oy;
-      if (yc) {
-        let sh = 4096, sv = 4096;
-        if (rsz) {
-          const zero = K.rszZero.find((k) => mw(R.RSZ[p] + k) && m[(R.RSZ[p] + k) / 4]);
-          if ((rsz & ~0x11) || zero !== undefined) {
-            cerror(E.RSZ_UNMODELLED, R.RSZ[p] + (zero ?? 0), zero === undefined ? rsz : m[(R.RSZ[p] + zero) / 4], p, 0, 0);
-            return E.RSZ_UNMODELLED;
-          }
-          if ((rsz & 1 && (sh = need(R.RSZ[p] + 4)) === null) || (rsz & 0x10 && (sv = need(R.RSZ[p] + 12)) === null)) return E.UNWRITTEN;
-          if (!sh || !sv || ((sh | sv) >>> 16)) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], sh, sv, p, 0); return E.RSZ_UNMODELLED; }
+      let sh = 4096, sv = 4096;
+      if (rsz) {
+        const zero = K.rszZero.find((k) => mw(R.RSZ[p] + k) && m[(R.RSZ[p] + k) / 4]);
+        if ((rsz & ~0x11) || zero !== undefined) {
+          cerror(E.RSZ_UNMODELLED, R.RSZ[p] + (zero ?? 0), zero === undefined ? rsz : m[(R.RSZ[p] + zero) / 4], p, 0, 0);
+          return E.RSZ_UNMODELLED;
         }
+        if ((rsz & 1 && (sh = need(R.RSZ[p] + 4)) === null) || (rsz & 0x10 && (sv = need(R.RSZ[p] + 12)) === null)) return E.UNWRITTEN;
+        if (!sh || !sv || ((sh | sv) >>> 16)) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], sh, sv, p, 0); return E.RSZ_UNMODELLED; }
+      }
+      if (yc) {
         const needBytes = 4 * ((Math.ceil((pw - 1) * sh / 4096) >>> 1) + 1);     // (the second tap's column included)
         const lastRow = Math.ceil((ph - 1) * sv / 4096);                // the second tap's row included
         if (K.burst) {
@@ -311,10 +316,23 @@ export function compose2(v, c) {
         });                                            // (marked in the output: imgRows takes its row again)
         return 0;
       }
-      if (!stride || stride < 4 * pw || !v.bus.span(base, (ph - 1) * stride + 4 * pw)) {
+      const perPixel = (ctl & 0x1000) !== 0;
+      // the source columns and rows the steps reach, a second tap's included (all of them at 1:1)
+      const cols = Math.ceil((pw - 1) * sh / 4096) + 1, rows = Math.ceil((ph - 1) * sv / 4096) + 1;
+      if (!stride || stride < 4 * cols || !v.bus.span(base, (rows - 1) * stride + 4 * cols)) {
         cerror(E.DMA_RANGE, R.DMA9 + 4 * p, base, stride, p, 0); return E.DMA_RANGE;
       }
-      const perPixel = (ctl & 0x1000) !== 0;
+      if (sh !== 4096 || sv !== 4096) {
+        if (!perPixel) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], rsz, p, 0, 0); return E.RSZ_UNMODELLED; }
+        const row = new Uint8Array(4 * cols);
+        for (let j = 0; j < rows; j++) {
+          v.bus.read((base + j * stride) >>> 0, row, 0, row.length);
+          for (let i = 0; i < row.length; i += 4) {
+            if (row[i]) { cerror(E.RSZ_UNMODELLED, R.RSZ[p], rsz, p, row[i], j); return E.RSZ_UNMODELLED; }
+          }
+        }
+        return PLANE_CLEAR;
+      }
       v.dset(info, 0x100);
       [x0, y0, pw, ph, base, stride, 0].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
       const row = new Uint8Array(4 * pw);
@@ -329,7 +347,7 @@ export function compose2(v, c) {
       if (!(dmaen & (0x20 >>> p)) || !(view & (1 << p))) continue;
       if (p < P_OSD1) {                                                 // IMG planes (drawImg2)
         const code = drawImg2(p, info);
-        if (code === 0x101) v.dset(info, code);
+        if (code === PLANE_CLEAR) v.dset(info, code);
         else if (code) { v.dset(info, code); hdr[HDR.SKIPPED] |= 1 << p; } else hdr[HDR.DRAWN] |= 1 << p;
         continue;
       }

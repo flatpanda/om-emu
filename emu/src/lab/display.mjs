@@ -1647,7 +1647,8 @@ export class DisplayLab extends OsdLab {
       // edge question for A6 (no attach records these planes: under camapp 3 DISPLAY cmd 5 shows the through image's
       // bank as IMG2 behind the menu, docs/hle-gaps/4.2.md 4.2.4). IMG1 keeps its attach rule (its 1:1 on channel 2 rests
       // on A12)
-      // kind 2 and 3's IMG2 / IMG3 have no attach either: vsccompose2.mjs draws them only at 1:1 and refuses a scaled one
+      // kind 2 and 3's IMG2 / IMG3 have no attach either: vsccompose2.mjs draws them at 1:1 only (a scaled one
+      // shows nothing, transparent throughout, or is refused)
       if (p > 0 && (BOARD.vsc.kind === 2 || BOARD.vsc.kind === 3)) continue;
       // the lab's own kind-3 IMG1 attach (S-K3IMG) has no firmware fit to check
       if (K3 && p === 0 && this.img_attach.get(c)?.path === 'K3') continue;

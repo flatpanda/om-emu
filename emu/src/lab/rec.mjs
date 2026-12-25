@@ -143,15 +143,15 @@
 //               natively once per session, before the first strobe request. Without it the module's property read
 //               (0x501c20e0, the still decision's call at 0x501bca10) finds a row's pointer 0, fetches it and logs
 //               0x24000615 (0x501c2209..0x501c2220; X, twice in the first request). docs/hle-gaps/4.3.md 4.3.13
-//   S-AFMKNT    (with H-TAKEFILLS) takepic's AF maker-note fill (0x509b08f0, one caller: takepic's 0x503bceee), the AF
-//               module's: its first call (0x508c9bfe) writes the record's crop areas +40858 and +40866 from the AF
+//   S-AFMKNT    (with H-TAKEFILLS; on TAKE's native route the fill runs natively, docs/hle-gaps/4.3.md 4.3.94)
+//               takepic's AF maker-note fill (0x509b08f0, one caller: takepic's 0x503bceee), the AF module's: its first call (0x508c9bfe) writes the record's crop areas +40858 and +40866 from the AF
 //               point (0x509b01ec, which reads TAKE_FOCUS's context, the pointer 0xa33d9560 that TAKE_FOCUS's
 //               interface init sets), the AF result's fields (+4962.., +40876.., +40916.., +14642.., +38512.. from the
 //               AF library's state 0xa33b25c8..0xa33b262a) and calls, through the word 0xa33b262c that TAKE_FOCUS's
 //               release-take start sets (0x509a847a -> 0x508ca329: the AF library's 0x508caa31), the copy of the AF
 //               library's debug record (36472 bytes from a buffer of its table 0xa33ba98c into +41052). None of that
 //               state exists in the lab: TAKE_FOCUS's inits and the AF library's init (0x508bede6, which logs
-//               0x1c005002 in the lab) do not run in the default session, FCS on CPU 1 not at all; run natively it
+//               0x1c005002 in the lab) do not run in a session with H-TAKEFILLS, FCS on CPU 1 not at all; natively it
 //               reads TAKE_FOCUS's context through a null pointer and its callback faults or, with the word set,
 //               logs 0x0f807001 for the missing buffer (X, E143 probes). The stand-in answers the call: the two crop
 //               areas the full frame {0, 0, 1, 1} (I, S-EXIFPRM's before it; the areas are checked against the
@@ -1452,7 +1452,7 @@ export class RecFile {
   exif_param(shot = null) {
     const lab = this.lab, sim = lab.sim, X = this.R.exif, D = X.date, x = shot ? shot.record : lab.alloc(new Uint8Array(X.size), 64);
     // TAKE's still states natively (take.mjs, docs/hle-gaps/4.1.md 4.1.33; the application's shot): TAKE_MAIN made its
-    // fills of the record itself before its reply, where S-TAKEPIC records the picture (S-AFMKNT's crop areas among
+    // fills of the record itself before its reply, where S-TAKEPIC records the picture (the AF fill's crop areas among
     // them), so neither H-TAKEFILLS nor the template: the record is read as TAKE left it
     const native = !!(shot?.app && this.s.camapp?.take?.still);
     if (!native) { this.exif_params += 1; this.ran.add('S-EXIFPRM'); }

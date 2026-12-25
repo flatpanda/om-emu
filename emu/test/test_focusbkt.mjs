@@ -18,7 +18,7 @@
 //                     at the far end (position 0) and the firmware's end test 0x508c21d7 ends the series after two
 //                     pictures of the three. The controls: the mutant no-bkt62 stops at the BC_EXEC request, as before
 //                     4.3.74, and never makes the next still request; with lens-stuck (the lens takes the drive and
-//                     does not move) and with no-focusplan (the plan 0x508c23f9 not run: no step) the session stops by
+//                     does not move) and with no-focusplan (this test's own hook: the plan 0x508c23f9 not run, no step) the session stops by
 //                     name before the second picture
 //   focusStackSession Focus Stacking on by the menu (8 shots, its default): two targets nearer than the first focus and
 //                     five farther, a step apart, eight pictures, and the merge's record request (Mode 4108) stops
@@ -86,6 +86,7 @@ async function session(tag, setup, settings, mutant) {
   const p = s.player.session, lens = p.lens;
   if (mutant) p.opts.mutant = mutant;
   if (mutant === 'lens-stuck') lens.mcu.stuck = true;
+  if (mutant === 'no-focusplan') p.lab.hook(A(0x508C23F9), (h, r) => h.finish(r, { d0: 0 }), 'test: no-focusplan');
   // the distance in mm each still reads from the lens driver (the return of its call of the getter 0x502bc49f)
   const objdst = [];
   p.lab.observe(A(0x503BCF58) + 7, (l, r) => objdst.push(r.d0 >>> 0), 'test: the still\'s L_OBJdst');

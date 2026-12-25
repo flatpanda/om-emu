@@ -975,6 +975,18 @@ if (take("the AF's result through the AF library")) {
   [...af.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += af.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the AF maker-note fill natively (test_afinfo.mjs, docs/hle-gaps/4.3.md 4.3.94): the AF point in the shot's record and
+// in the file, moved, in C-AF and MF, ten words poked; its control, the fill answered as before; E146 and E147 each in a
+// process of its own
+if (take("the AF maker-note fill natively")) {
+  const { afInfoSession } = await import('../test/test_afinfo.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_afinfo.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const ai = await afInfoSession();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)]; }));
+  console.log(`the AF maker-note fill natively: ${ai.checks - ai.bad.length}/${ai.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...ai.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += ai.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // AF Mode's last choice, the starry sky AF (its NAND area, S-FSNAND, by rule), and C-AF, whose AF ends at the library's
 // stop (S-FCSREQ), S2 with a picture at both (test_afmodes.mjs, docs/hle-gaps/4.4.md 4.4.19), with two controls; E146
 // and E147 each in a process of its own

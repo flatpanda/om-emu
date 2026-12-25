@@ -14,8 +14,9 @@
 //                unit's place the end's 14 stops the machine
 //   rawPath      (E142's session) a RAW + JPEG picture records its .JPG with S-NOORF; then REC's own rec_raw_make_image
 //                (0x503d0d62) on a shot of TAKE's, the image library's encode skipped (as S-JPEGENC does): it starts the
-//                codec on the shot's Bayer buffer and stops at the library's unit 7 (0x9cb00004, not on this board),
-//                which copies the shot's thumbnail and later the frame. With that copy answered by the test (no byte
+//                codec on the shot's Bayer buffer and then the library's unit 7 (S-IMGPRO at 0x9cb00000), which copies
+//                the shot's thumbnail, 49152 bytes, and later the frame; this harness call moves no lab clock, so it ends
+//                in the wait for that copy's interrupt. With the copy answered by the test (no byte
 //                moved: the Bayer buffer, 0xb0000000, is past the lab's DRAM on E142) it goes on: the codec's interrupt
 //                through the kernel, the status 0x8a10, the record's uncompressed kind 2 and length, and the copy of
 //                the whole frame to where the codec was to write. Control: a status of 0 gives the compressed kind 3
@@ -263,11 +264,13 @@ export async function rawPath() {
     status = 0;
     make();
     ok(copies.length === 2 && copies[1] === `status ${hx(FULL)}` && u16(x + RECORD.kind) === 3, `(control) the status made 0: ${copies.join()}, kind ${u16(x + RECORD.kind)}, no frame copied`);
-    // the lab as it is: no copy of the test's
+    // no copy of the test's: unit 7's own run, whose end only the lab clock brings
     lab.hooks.delete(IMAGE_BASE + E142.copy - 0x50000000);
     let why = '';
     try { make(); } catch (e) { why = String(e?.message ?? e); }
-    ok(why.includes(hx(E142.unit7)) && /DENIED write 0x9cb00004/.test(why) && u.runs === 3 && copies.length === 0, `the lab's stop: ${u.runs} codec runs started, ${why.slice(0, 300)}`);
+    const unit = sim.m.devices.imgpro, run = unit.pending;
+    ok(/no interrupt made one ready/.test(why) && u.runs === 3 && copies.length === 0 && unit.runs === 1 && unit.busy() && run?.mode === 0 && run.bytes === 0xC000,
+      `without the test's copy: ${u.runs} codec runs started, ${unit.runs} of unit 7: ${JSON.stringify(run)}; ${why.slice(0, 300)}`);
   } catch (e) {
     ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`);
   } finally { try { pl.close_session(); } catch { /* closed */ } }

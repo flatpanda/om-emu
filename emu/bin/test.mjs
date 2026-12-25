@@ -3199,7 +3199,7 @@ if (take("the RAW codec of the older boards (16 bodies)")) {
   }
 }
 // E142's RAW picture by REC's own rec_raw_make_image (test_cic_old.mjs rawPath; docs/model-survey.md finding 189): the
-// codec run on the shot's frame, the named stop at the image library's copy, and the uncompressed way behind it
+// codec run on the shot's frame, the image library's copy started on unit 7, and the uncompressed way behind it
 if (take("the RAW codec in REC's picture (E142)")) {
   const r = await spawnPool(process.execPath, [new URL('../test/test_cic_old.mjs', import.meta.url).pathname, '--path'], { env: { ...process.env, OM_EMU_MODEL: 'E142' } });
   const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));

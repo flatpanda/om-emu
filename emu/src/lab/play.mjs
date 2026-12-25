@@ -5085,7 +5085,8 @@ export class PlaySession extends N.NavSession {
   // S-PLAYVIEW's index view (S-PLAYSEQ's requests 26, 29 and 31): the page's pictures, each as scene_playview's frame,
   // fitted into its cell of the GUI's request (cells: [{x, y, w, h, picture: {size, view}}], in the display's pixels, X:
   // the GUI draws its cursor's frame on the same rectangles), over the grey E143's native module fills the plane with
-  // (Y 0x0b, X). Where the plane shows a part of the display only (playview_geometry's kind 3), the pictures' parts in it
+  // (Y 0x0b, X). Where the plane shows a part of the display only (playview_geometry without the TH API), the pictures'
+  // parts in it
   scene_playindex(cells) {
     const sc = this.scene, lv = this.lv;
     if (sc === null || !sc.liveview || lv === null) return;
@@ -5100,7 +5101,7 @@ export class PlaySession extends N.NavSession {
       cell.forEach((r, n) => page[y0 + n].set(r, 2 * x0));
     }
     const { size: [w, h], at: [x, y] } = g;
-    // (kind 3: S-K3IMG puts the plane's frame on the whole view, whatever the geometry says)
+    // (kind 3: the request is always the page's own, for the whole view)
     const part = D.K3 || g !== lv.geometry ? [pw, ph, page] : [w, h, page.slice(y, y + h).map((r) => r.subarray(2 * x, 2 * (x + w)))];
     this.lv_load(this.fit_frame(part, g, true), null, same ? null : g);
     if (!same) this.lv_request(g);

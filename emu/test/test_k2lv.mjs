@@ -28,10 +28,10 @@ export function fitted(device, [W, H], name) {
   const w = Math.min(W, even(H * r)), h = Math.min(H, even(W / r));
   return [even((W - w) / 2), Math.floor((H - h) / 2), w, h];
 }
-// the box [x, y, w, h] of the pixels in which two frames of a size differ, null for none
-export function changedBox([W, H, a], [, , b]) {
+// the box [x, y, w, h] of the pixels in which two frames of a size differ, null for none; but: not looked at, a box
+export function changedBox([W, H, a], [, , b], but = [0, 0, 0, 0]) {
   let x0 = W, y0 = H, x1 = -1, y1 = -1;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (a[y * W + x] !== b[y * W + x]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (a[y * W + x] !== b[y * W + x] && !(x >= but[0] && x < but[0] + but[2] && y >= but[1] && y < but[1] + but[3])) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   return x1 < 0 ? null : [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
 }
 // the columns nearly all of one colour that the columns three to each side do not have (the GUI's vertical lines)
@@ -121,7 +121,9 @@ export async function k2lvSession() {
     ok(!r.error && !m.error && !errs.length && r.steps.length === (device === 'tft' ? 11 : 5) + ASPECTS.length, `${who}: every step composes: ${r.error ?? m.error ?? J(errs)}`);
     ok(at(r, 'on').held === true && at(r, 'on').sha !== at(r, 'off').sha, `${who}: live view on, IMG1 at the request's start, changes the frame: ${J([at(r, 'off'), at(r, 'on')])}`);
     ok(r.crops['1:1'] && r.crops['3:4'], `${who}: 1:1 and 3:4 are cropped from a place past a 64-byte boundary: ${J(r.crops)}`);
-    const boxes = (x) => Object.fromEntries(ASPECTS.map(([n]) => [n, x.frames[n] && m.frames[n] ? changedBox(x.frames[n], m.frames[n]) : null]));
+    // (E148's first screen has the shooting histogram, whose columns follow the picture: its place there, X)
+    const but = MODEL === 'E148' && device === 'tft' ? [14, 90, 136, 49] : undefined;
+    const boxes = (x) => Object.fromEntries(ASPECTS.map(([n]) => [n, x.frames[n] && m.frames[n] ? changedBox(x.frames[n], m.frames[n], but) : null]));
     const want = r.frames.on ? Object.fromEntries(ASPECTS.map(([n]) => [n, fitted(device, r.frames.on, n)])) : null, got = boxes(r), fixed = boxes(l);
     ok(J(got) === J(want), `${who}: the scene fills the rectangle of each aspect ratio and nothing else: ${J(got)}, want ${J(want)}`);
     ok(!l.error && fixed['3:2'] && new Set(Object.values(fixed).map((b) => J(b))).size === 1, `${who}, the mutant lv-scaled: one rectangle at every ratio: ${l.error ?? J(fixed)}`);

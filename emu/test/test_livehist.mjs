@@ -78,7 +78,7 @@ function counted({ s, lab }, D) {
   lab.vsc.set_view(c, 1);
   const { header: { width: W, height: H }, words: px } = lab.compose('tft', false, false);
   lab.vsc.set_view(c, 0x3F);
-  const { size: [w, h], at: [x, y] } = D.K3 ? { size: [W, H], at: [0, 0] } : s.lv.geometry;
+  const { size: [w, h], at: [x, y] } = s.lv.geometry;
   const bins = (x0, y0, wide, high, sum) => {
     const n = new Array(BINS).fill(0), scale = Math.floor(sum * 65536 / (wide * high));
     for (let j = y0; j < y0 + high; j++) for (let i = x0; i < x0 + wide; i++) n[Math.floor((px[j * W + i] & 0xFF) / 2)] += 1;

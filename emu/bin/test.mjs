@@ -540,6 +540,16 @@ if (take("playback's keys")) {
   [...u.bad, ...rs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += u.bad.length + rs.filter(([, rc]) => rc !== 0).length;
 }
+// playback's views the imgpro unit's rectangle copy writes: the index view on the EVF, the enlarged view moved, on E143,
+// E146 and E147, each in a process of its own (test_playcopy.mjs, docs/hle-gaps/4.2.md 4.2.17)
+if (take("playback's copied views")) {
+  const runs = ['E143', 'E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_playcopy.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [m, run] of runs) {
+    const r = await run;
+    console.log(`${m}: ${r.stdout.trim() || r.stderr.trim().slice(0, 400)}`);
+    if (r.status !== 0) bad += 1;
+  }
+}
 // the picture of a release is the scene at that release (test_livepic.mjs, docs/hle-gaps/4.3.md 4.3.69): three presets, a
 // touch release and the self-timer, each file the frame of its own scene; its size by the image aspect and playback's
 // Trim and Aspect of it; camapp 1's view of it. E146, E147, E144, E118 and E129 (the last three camapp 1's alone) each

@@ -1519,33 +1519,41 @@ export class DisplayLab extends OsdLab {
   // mode 5; img_filled) cleared first, X: IMG1 then starts at the fill's first row, above the decode. Such a fill is
   // the frame where a decode run after it lies inside it (INFO's detail view on the TFT too, since its decode runs
   // through the reduction unit, docs/hle-gaps/4.1.md 4.1.45). Of a decode and a fill that both hold IMG1's address
-  // the newer is taken (X: INFO's fill of a bank an older 900 x 600 view was decoded into). Playback's touch swipe
-  // shows a window of 900 pixels that moves over a plane of five slots side by side, each cleared by a fill of its own,
-  // into which the imgpro unit copies the pictures (its mode 1; X, docs/hle-gaps/4.8.md 4.8.51): the frame is then the
-  // fills that touch in the same rows, and such a copy counts as a decode does. null for any other plane
+  // the newer is taken (X: INFO's fill of a bank an older 900 x 600 view was decoded into). null for any other plane.
+  // The image library scales a picture to one of its own size by the imgpro unit's rectangle copy (kind 13 mode 1,
+  // 0x5048f80a..73, D), and such a copy is the run that wrote its rows as a decode is: the index view's page on the
+  // EVF, whose 1600 x 1130 need no trim (the TFT's 565 rows are trimmed to 564 and go to the block), and the enlarged
+  // view at one source pixel per output pixel (X; docs/hle-gaps/4.2.md 4.2.17). Playback's touch swipe shows a window of
+  // 900 pixels that moves over a plane of five slots side by side, each cleared by a fill of its own, into which the unit
+  // copies the pictures (X, docs/hle-gaps/4.8.md 4.8.51): where fills touch in the same rows and a copy or a decode lies
+  // in them, the frame is the row of fills, not the one slot's copy that holds IMG1's address
   decoded_fit(c, regs) {
-    const frames = this.img_decoded ? this.img_decoded() : [];
-    if (!frames.length || regs[0] === null || regs[5] === null || regs[6] === null) return null;
+    const decodes = this.img_decoded ? this.img_decoded() : [];
+    if (!decodes.length || regs[0] === null || regs[5] === null || regs[6] === null) return null;
     const [rsz1, , rsz4, , , sadr, dmald] = regs, unit = c === 2 ? 8192 : 4096;
     if ((rsz1 & 1) || ((rsz1 & 0x10) && rsz4 !== unit)) return null;
+    const fills = this.img_filled ? this.img_filled() : [], copies = fills.filter((f) => f.mode === 1)
+      .map((f) => ({ t_ns: f.t_ns, dst: f.dst, dst_width: f.bytes >> 1, dst_height: f.rows, pitch: f.pitch }));
     const at = sadr * 16, stride = (dmald >>> 3) * 128;
-    // the newest decode and the newest frame fill that hold IMG1's address: the newer of the two wrote it last
-    // (a column of theirs: the scene's crop lies in a decode's rows, right of its columns, X: 4.9.9)
-    const fd = frames.findLast((f) => at >= f.dst && at < f.dst + f.dst_height * f.pitch && (at - f.dst) % f.pitch < 2 * f.dst_width);
-    const fills = this.img_filled ? this.img_filled() : [];
+    // the newest decode, the newest copy and the newest frame fill that hold IMG1's address: the newest of the three
+    // wrote it last (a column of theirs: the scene's crop lies in a decode's rows, right of its columns, X: 4.9.9)
+    const holds = (d) => at >= d.dst && at < d.dst + d.dst_height * d.pitch && (at - d.dst) % d.pitch < 2 * d.dst_width;
+    const dec = decodes.findLast(holds), copy = copies.findLast(holds), fd = copy && !(dec && dec.t_ns > copy.t_ns) ? copy : dec;
     const ff = fills.findLast((f) => f.mode === 5 && at >= f.dst && at < f.dst + f.rows * f.pitch && (at - f.dst) % f.pitch < f.bytes);
-    if (fd && !(ff && ff.t_ns > fd.t_ns)) return fd.pitch === stride ? { regs, src: [fd.dst_width, fd.dst_height], base: fd.dst, stride: fd.pitch, path: 'decode' } : null;
-    if (!ff || ff.pitch !== stride) return null;
+    const own = () => fd.pitch === stride ? { regs, src: [fd.dst_width, fd.dst_height], base: fd.dst, stride: fd.pitch, path: 'decode' } : null;
+    if (!ff || (dec && dec.t_ns >= ff.t_ns)) return fd ? own() : null;
     // the fills side by side with it in the same rows, made since that decode: one frame
     let lo = ff.dst, hi = ff.dst + ff.bytes;
-    const beside = fills.filter((f) => f.mode === 5 && f.pitch === ff.pitch && f.rows === ff.rows && !(fd && f.t_ns < fd.t_ns));
+    const beside = fills.filter((f) => f.mode === 5 && f.pitch === ff.pitch && f.rows === ff.rows && !(dec && f.t_ns < dec.t_ns));
     for (let n = -1; n !== hi - lo;) {
       n = hi - lo;
       for (const f of beside) if (f.dst <= hi && f.dst + f.bytes >= lo && Math.max(hi, f.dst + f.bytes) - Math.min(lo, f.dst) <= ff.pitch) { lo = Math.min(lo, f.dst); hi = Math.max(hi, f.dst + f.bytes); }
     }
-    const inside = (d, bytes, rows) => d.t_ns > ff.t_ns && d.pitch === ff.pitch && d.dst >= lo && (d.dst - lo) % ff.pitch + bytes <= hi - lo
-      && Math.floor((d.dst - lo) / ff.pitch) + rows <= ff.rows;
-    if (!frames.some((d) => inside(d, 2 * d.dst_width, d.dst_height)) && !fills.some((d) => d.mode === 1 && inside(d, d.bytes, d.rows))) return null;
+    const inside = (d) => d.t_ns > ff.t_ns && d.pitch === ff.pitch && d.dst >= lo && (d.dst - lo) % ff.pitch + 2 * d.dst_width <= hi - lo
+      && Math.floor((d.dst - lo) / ff.pitch) + d.dst_height <= ff.rows;
+    // a copy newer than the fill under it is the frame, but in a row of fills: there it is one slot's
+    if (fd && fd.t_ns >= ff.t_ns && !(hi - lo > ff.bytes && inside(fd))) return own();
+    if (ff.pitch !== stride || !(decodes.some(inside) || copies.some(inside))) return null;
     return { regs, src: [(hi - lo) >> 1, ff.rows], base: lo, stride: ff.pitch, path: 'fill' };
   }
   // An IMG AREA2 word x of the bank reg(name) reads (kind 1), as the picture's rows: its y from the window's first line

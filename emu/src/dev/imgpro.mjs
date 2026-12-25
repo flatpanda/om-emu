@@ -129,8 +129,9 @@ export const LAYOUTS = {
 };
 // A-IMGPRO-1: 1 ms of lab time a run
 export const RUN_NS = 1e6;
-// (a touch swipe's plane is 16 fills, and each picture that comes into view adds fills and a copy; src/lab/display.mjs
-// decoded_fit looks the plane's fills up here)
+// the newest runs kept in the log: the IMG edge guard finds the fills and the copy that wrote IMG1's frame there
+// (src/lab/display.mjs decoded_fit). After the index view's copy of its page each picture runs two more (4.2.17); a touch
+// swipe's plane is 16 fills, and each picture that comes into view adds fills and a copy (4.8.51)
 const RUNS_KEPT = 512;
 
 // Whether two rectangles {at, bytes, rows, pitch} share a byte: their rows, each no longer than its pitch, are two

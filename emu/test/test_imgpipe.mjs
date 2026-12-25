@@ -1374,6 +1374,20 @@ export async function decodedFitUnits() {
   const old900 = decode(50, { dst: BANK2, dst_width: 900, dst_height: 600 }), fo = fit({ ...info, decoded: [old900, ...info.decoded] }, tft, 2);
   ok(fo?.path === 'fill' && fit({ decoded: [old900] }, tft, 2)?.path === 'decode' && fit({ filled: info.filled, decoded: [decode(150, { dst: BANK2, dst_width: 900, dst_height: 600 })] }, tft, 2)?.path === 'decode',
     `a decode older than the fill at IMG1's address gives way to the fill's frame (${fo?.path}); alone, or newer than the fill, it is the frame`);
+  // the unit's rectangle copy (mode 1; docs/hle-gaps/4.2.md 4.2.17): the EVF's index page (X: 1600 x 1130 at 0xb8000000,
+  // IMG1's pitch 3200, DMALD 0xc8), and the enlarged view's pan at one pixel per pixel (X: the fill, then the copy)
+  const PAGE = 0xb8000000, index = [0, null, null, 0x640, 0x3046a, PAGE >>> 4, 0xc8, 0xc8, 0, 0];
+  const copy = (t_ns, over = {}) => ({ n: 1, t_ns, op: 3, mode: 1, src: 0x9a446280, src_pitch: PITCH, dst: PAGE, bytes: 3200, rows: 1130, pitch: 3200, value: null, ...over });
+  const at = (f, dst, w, rows) => f?.path === 'decode' && f.base === dst && f.src[0] === w && f.src[1] === rows;
+  const other = [decode(50)], fc = fit({ filled: [copy(100)], decoded: other }, index);
+  ok(at(fc, PAGE, 1600, 1130) && fc.stride === 3200, `the index page's copy is IMG1's frame (${JSON.stringify(fc && { ...fc, regs: undefined })})`);
+  const pan = { filled: [fill(100, { dst: BANK2, bytes: 1800, rows: 600 }), copy(200, { dst: BANK2, bytes: 1800, rows: 600, pitch: PITCH })], decoded: other };
+  ok(at(fit(pan, tft, 2), BANK2, 900, 600), 'a copy newer than the fill of its frame is the frame');
+  ok(fit({ filled: [copy(200, pan.filled[1]), copy(300, { dst: BANK2 + 447 * PITCH + 1532, bytes: 256, rows: 94, pitch: PITCH })], decoded: other }, tft, 2) !== null, 'a later copy beside IMG1\'s address (the navigator) leaves it');
+  none('a copy at another pitch than IMG1\'s', { filled: [copy(100, { pitch: 6400 })], decoded: other }, index);
+  none('a copy that ends before IMG1\'s address', { filled: [copy(100, { dst: PAGE - 1130 * 3200 })], decoded: other }, index);
+  none('a linear copy at IMG1\'s address', { filled: [copy(100, { mode: 0 })], decoded: other }, index);
+  none('a copy under a newer fill', { filled: [copy(100), fill(200, { dst: PAGE, bytes: 3200, rows: 1130, pitch: 3200 })], decoded: other }, index);
   return { checks: t.checks, bad: t.bad };
 }
 

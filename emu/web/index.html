@@ -364,6 +364,11 @@ const patchFile = (f) => {
 };
 $('opt-patch').onclick = (e) => { e.target.value = ''; patchFile(null); };
 $('opt-patch').onchange = (e) => patchFile(e.target.files[0]);
+// a file dropped on a file input among the start options is that input's, not the camera's firmware (the page's drop,
+// below): it does not reach the page. One that is off (the player started) takes none
+for (const el of document.querySelectorAll('#optbar input[type=file]')) for (const type of ['dragover', 'drop']) {
+  el.addEventListener(type, (e) => { if (el.disabled) return; e.stopPropagation(); document.body.classList.remove('dropping'); });
+}
 // the card's size: the query's card_size (a size the menu does not offer is added to it; the Worker refuses one the
 // card does not take), changed here until the start
 {

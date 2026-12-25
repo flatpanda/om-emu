@@ -363,24 +363,33 @@ export function paletteSetter(img) {
 // stores], ranges: [[lo, hi)] the item's word in each list}, rows: {stores: [the two], ranges: the rows' word +20} or
 // null}, or null where the build holds no such code; throws for two, or for one without such a row. (The two branches'
 // displacements are left open.)
+// E145, E129 and E132 have the opening's other form at the same place of the same function: `cmp 10002,d0; beq` to the
+// next instruction, then the clearing half alone, `mov d3,a0; mov (a0),a0; clr d0; movhu d0,(34,a0); ..; movhu
+// d0,(32,a0); bra` (E145 0x50dd5860, id 65; E129 0x50d92aca and E132 0x50da6be2, id 63; D), once each and on none of
+// the 16 others (X). Their lists hold item 4 as 0 already, between the 0x00c00004 and 0x00c50004 items 3 and 5 have on
+// all twelve bodies, so the stock store changes nothing; two rows each, a third match in a table of another kind being
+// told apart by its word +12 (X).
 const PAGE_ITEM = [0xfa, 0xc8, 0x13, 0x27, 0xc9, null, 0xf1, 0xec, 0xf0, 0x00, 0x2c, 0xc4, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0x80, 0x04, 0xca, null,
   0xf1, 0xec, 0xf0, 0x00, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0xf8, 0x70, 0x20];
 const PAGE_LIST = [0x5c, 0x0c, 0x72, 0xfa, 0x20, null, null, 0xf8, 0x10, 0x14, 0xca, null, ...Array(18).fill(null), 0x5c, 0x0c, 0xfa, 0x24, null, null, 0xfa, 0x20, null, null, 0xf8, 0x34, 0x14];
-const PAGE_ITEM_WORD = 0x00c40004;
+const PAGE_ITEM_CLEAR = [0xfa, 0xc8, 0x12, 0x27, 0xc8, 0x02, 0xf1, 0xec, 0xf0, 0x00, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0xf8, 0x70, 0x20, 0xca, null];
+const PAGE_ITEM_WORD = 0x00c40004, PAGE_ITEM_3 = 0x00c00004, PAGE_ITEM_5 = 0x00c50004;
 export function pageItem(img) {
-  const at = oneAt(img, PAGE_ITEM, 'pageItem', 'page item edits');
+  const both = oneAt(img, PAGE_ITEM, 'pageItem', 'page item edits'), clear = oneAt(img, PAGE_ITEM_CLEAR, 'pageItem', 'page item clears');
+  if (both !== null && clear !== null) throw new Error('pageItem: both forms of the page item edit');
+  const at = both ?? clear, item4 = both !== null ? PAGE_ITEM_WORD : 0;
   if (at === null) return null;
   if (!bytesAt(img, at - 6, [0xa5, null, 0xc9, null, 0x58])) throw new Error(`pageItem: no 'cmp id,d1; bne; mov (d8,sp),d0' before ${h8(0x50000000 + at)}`);
   const { base } = imageBase(img), id = img[at - 5], items = [], rows = [];
   for (let o = 0; o + 24 <= img.length; o += 4) {
-    if (img[o] !== id || u32(img, o) !== id) continue;
+    if (img[o] !== id || u32(img, o) !== id || u32(img, o + 12) !== 0) continue;
     const list = u32(img, o + 20) - base;
-    if (list < 0 || list + 36 > img.length || u32(img, list + 32) !== PAGE_ITEM_WORD) continue;
+    if (list < 0 || list + 44 > img.length || u32(img, list + 32) !== item4 || u32(img, list + 24) !== PAGE_ITEM_3 || u32(img, list + 40) !== PAGE_ITEM_5) continue;
     items.push([base + list + 32, base + list + 36]); rows.push([base + o + 20, base + o + 24]);
   }
-  if (!rows.length) throw new Error(`pageItem: no page row {${id}, .., list} whose list's item 4 is ${h8(PAGE_ITEM_WORD)}`);
+  if (!rows.length) throw new Error(`pageItem: no page row {${id}, .., list} whose list's item 4 is ${h8(item4)}`);
   const dis = (o) => 0x50000000 + o, l = oneAt(img, PAGE_LIST, 'pageItem', 'page list edits'), order = (r) => r.sort((a, b) => a[0] - b[0]);
-  return { at: dis(at), id, items: { stores: [dis(at + 13), dis(at + 29), dis(at + 36)], ranges: order(items) },
+  return { at: dis(at), id, items: { stores: (both !== null ? [13, 29, 36] : [11, 18]).map((k) => dis(at + k)), ranges: order(items) },
     rows: l === null ? null : { stores: [dis(l + 7), dis(l + 40)], ranges: order(rows) } };
 }
 // The block's own `.data` where the boot leaves it inside the run-time image (src/fw/strict-allow.mjs): the reset

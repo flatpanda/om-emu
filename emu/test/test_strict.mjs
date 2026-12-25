@@ -92,7 +92,8 @@ const IN_PLACE = {
   E146: [[0x6034d000, 0x6037cde0], [0x60391800, 0x60398bd4], [0x6039a000, 0x603ad6d4]],
   E147: [[0x60357000, 0x60387094], [0x6039b800, 0x603a2bd4], [0x603a4000, 0x603b76d4]],
 };
-const PAGE_ITEM = { E144: [67, 3, true], E139: [67, 3, true], E134: [67, 3, true], E137: [61, 2, false], E142: [61, 2, false], E140: [61, 2, false], E125: [63, 2, false], E133: [61, 2, false], E130: [61, 2, false] };
+const PAGE_ITEM = { E144: [67, 3, true], E139: [67, 3, true], E134: [67, 3, true], E137: [61, 2, false], E142: [61, 2, false], E140: [61, 2, false], E125: [63, 2, false], E133: [61, 2, false], E130: [61, 2, false],
+  E145: [65, 2, false], E129: [63, 2, false], E132: [63, 2, false] };
 const IMAGE_ENDS = { E118: 0x61150fe0, E120: 0x61150fe0, E122: 0x61170fe0 };
 export async function strictRules() {
   const bad = [];
@@ -370,7 +371,7 @@ export async function strictUnits() {
     pg.set([0xa5, 67, 0xc9, 0x2e, 0x58, 0x04, 0xfa, 0xc8, 0x13, 0x27, 0xc9, 0x14, 0xf1, 0xec, 0xf0, 0x00, 0x2c, 0xc4, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0x80, 0x04, 0xca, 0x0e,
       0xf1, 0xec, 0xf0, 0x00, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0xf8, 0x70, 0x20], PI - 6);
     ok(throws(() => pageItem(pg), /no page row/), 'pageItem: the code without its page row refused');
-    pg.set([67, B, 4, 0, B, B + LIST].flatMap(le), ROW); pg.set(le(0x00c40004), LIST + 32);
+    pg.set([67, B, 4, 0, B, B + LIST].flatMap(le), ROW); pg.set([0x00c00004, B, 0x00c40004, B, 0x00c50004].flatMap(le), LIST + 24);
     // the flush's loops: absent, both ways, one way alone, and a tag loop shorter than the purge loop
     const loops = (n, end) => [0xfc, 0xdc, 0, 0, 0xa0, 0x28, 0x04, 0x2e, n & 0xff, n >> 8, 0xdb, 0x7c, 0xfc, 0xdc, 0, 0, 0xa8, 0x28, 0x04, 0xfc, 0xdc, 0, 0, 0x90, 0x28, 0xfc, 0xcd, 0, 0, 0, 0x20, 0xdb, 0x64, 0x20, 0x10,
       0xfc, 0xd8, 0, end, 0x90, 0x28, 0xd4, 0xfc, 0xdc, 0, 0, 0x98, 0x28, 0xdb, 0x64, 0x20, 0x10, 0xfc, 0xd8, 0, end, 0x98, 0x28, 0xd4];
@@ -382,6 +383,15 @@ export async function strictUnits() {
     at(G, PI + 13, LIST + 34); at(G, PI + 36, LIST + 32); at(G, PI + 13, LIST + 36); at(G, PI + 10, LIST + 34);
     ok(pageItem(pal) === null && G.doc().findings.map((x) => `${x.disasm} ${x.addr}`).join() === [[13, 36], [10, 34]].map(([o, a]) => `${h8(code(PI + o))} ${h8(B + LIST + a)}`).join(),
       `pageItem: its stores into item 4 allowed; past the item, and by another instruction, reported: ${JSON.stringify(G.doc())}`);
+    // the opening's other form, which only clears (E145, E129, E132), over a list whose item 4 is 0; both forms: refused
+    const pc0 = pal.slice(), CLEAR = [0xa5, 65, 0xc9, 0x1b, 0x58, 0x04, 0xfa, 0xc8, 0x12, 0x27, 0xc8, 0x02, 0xf1, 0xec, 0xf0, 0x00, 0x00, 0xf8, 0x70, 0x22, 0xf1, 0xec, 0xf0, 0x00, 0xf8, 0x70, 0x20, 0xca, 0x7d];
+    pc0.set(CLEAR, PI - 6); pc0.set([65, B, 3, 0, B, B + LIST].flatMap(le), ROW); pc0.set([0x00c00004, B, 0, B, 0x00c50004].flatMap(le), LIST + 24);
+    const G0 = new StrictLog({ model: 'T' });
+    G0.arm({ rom: pc0, base: B, end: B + SIZE });
+    at(G0, PI + 11, LIST + 34); at(G0, PI + 18, LIST + 32); at(G0, PI + 18, LIST + 28); at(G0, PI + 14, LIST + 34);
+    const twice = pg.slice(); twice.set(CLEAR, PI + 0x100);
+    ok(G0.doc().findings.map((x) => `${x.disasm} ${x.addr}`).join() === [[18, 28], [14, 34]].map(([o, a]) => `${h8(code(PI + o))} ${h8(B + LIST + a)}`).join() && throws(() => pageItem(twice), /both forms/),
+      `pageItem: the form that only clears: its two stores into item 4 allowed, another item and another instruction reported: ${JSON.stringify(G0.doc())}`);
     // the span's end: a preload row's destination inside the file, and a patch's bytes past it
     const cut = (changed) => strictRanges({ base: B, end: B + SIZE, preload: [[0x8000, 0x100, B + 0x30000], [0x9000, 0x100, 0x61000000]], changed }).stores.map((x) => [x.lo - B, x.hi - B]);
     ok(JSON.stringify(cut(null)) === JSON.stringify([[0, 0x30000]]) && JSON.stringify(cut([[0x100, 4], [0x2fffe, 4], [0x38000, 8]])) === JSON.stringify([[0, 0x30000], [0x30000, 0x30002], [0x38000, 0x38008]]),

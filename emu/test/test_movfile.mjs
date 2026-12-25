@@ -98,6 +98,13 @@ export async function movfileUnits() {
     try { movFile({ ...base, ...one, ...o }); } catch (x) { e = x; }
     ok(re.test(e?.message ?? ''), `${JSON.stringify(o)} is refused: ${e?.message}`);
   }
+  // a long recording: 250000 frames (70 minutes at 59.94 a second), the sound a silence of their time
+  const FRAMES = 250000, long = build({ ...one, code: 60, frames: FRAMES, sound: { rate: 48000, channels: 2, bytes: 2, runs: [1000 * 4] } }), sizes = long.m.tracks[0].samples;
+  ok(sizes.count === FRAMES && long.f.size === long.b.length && Math.abs(secondsOf(long.m.tracks[0]) - FRAMES * 1001 / 60000) < 1e-6 && sizes.at(FRAMES - 1).reduce((p, q) => p + q) <= long.b.length,
+    `${FRAMES} frames: ${sizes.count} read back, ${long.b.length} bytes of ${long.f.size}`);
+  // past the file's 32 bits: refused by a name of its own, the largest that fits not
+  const quietOf = (bytes) => { try { return movFile({ ...base, ...one, sound: { rate: 48000, channels: 2, bytes: 2, runs: [bytes] } }).size; } catch (x) { return x.name; } };
+  ok(quietOf(2 ** 32 - 65536) > 2 ** 32 - 65536 && quietOf(2 ** 32 - 4) === 'MovLimit' && quietOf(2 ** 32 + 4) === 'MovLimit', `4 GiB of sound: ${[2 ** 32 - 65536, 2 ** 32 - 4, 2 ** 32 + 4].map(quietOf)}`);
   // the controls: the reader sees a file that is not consistent
   const find = (b, type) => Buffer.from(b.buffer, b.byteOffset, b.length).indexOf(type, 0, 'latin1');
   for (const [name, change, re] of [

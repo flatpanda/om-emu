@@ -1261,7 +1261,7 @@ if (take("the movie's time code (E143, E146, E147 default)")) {
 if (take("a movie recording's file (S-MOVFILE)")) {
   const { movfileUnits, movfileSession } = await import('../test/test_movfile.mjs');
   const fileRuns = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_movfile.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
-  for (const [what, run] of [['the file', movfileUnits], ['E143 default', movfileSession]]) {
+  for (const [what, run] of [['the file', () => movfileUnits()], ['E143 default', () => movfileSession()]]) {
     const r = await run();
     console.log(`a movie recording's file (${what}): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
@@ -1338,7 +1338,13 @@ if (take("CPU 3 natively (--cpu3 auto) in play, DISP_FRAME and MDET on it")) {
 // on and off from the panel, its OK screen and a button's function 241, S1, S2 and REC with them; the control: the
 // tasks not started, where the first mode's step stops; nothing to start on E146 and E147
 if (take("the face detector's tasks on CPU 3 (E143; none on E146, E147)")) {
-  const cases = [...['panel', 'function', 'shoot', 'no-tasks', 'engine'].map((c) => ['E143', ['--case', c]]), ['E143', ['--units']], ['E146', []], ['E147', []]];
+  const { faceUnits, faceFacts } = await import('../test/test_face.mjs');
+  for (const [what, u] of [["the face engines' refusals", faceUnits()], ["the face tasks' rule", faceFacts()]]) {
+    console.log(`${what}: ${u.checks - u.bad.length}/${u.checks}`);
+    u.bad.forEach((x) => console.log('  ', x));
+    bad += u.bad.length;
+  }
+  const cases = [...['panel', 'function', 'shoot', 'no-tasks', 'engine'].map((c) => ['E143', ['--case', c]]), ['E146', []], ['E147', []]];
   const runs = cases.map(([m, a]) => [`${m} ${a.join(' ')}`, spawnPool(process.execPath, [new URL('../test/test_face.mjs', import.meta.url).pathname, ...a], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [c, run] of runs) {
     const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');

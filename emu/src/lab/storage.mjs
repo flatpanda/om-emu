@@ -682,7 +682,7 @@ export class Storage {
   // movieFile): its opening of the first file, natively (the next DCF number's fnode, the folder where it is new, the
   // path), the bytes through the file module's file requests, then its completion: the file opened again to fill the
   // fnode's cluster and size, the fnode's kind, its registration in the DCF database. make(): the file's {size, runs}
-  // (src/lab/movfile.mjs). Returns {path, size, folder, number}, or null, with the reason logged, where the firmware
+  // (src/lab/movfile.mjs), asked for before the opening: what it throws leaves no fnode open. Returns {path, size, folder, number}, or null, with the reason logged, where the firmware
   // opens none or the card is full: the file is then removed and its fnode cancelled, as the completion does with a
   // recording too short (I: a camera ends the recording before the card is full and keeps the file)
   write_movie(F, drive, make) {
@@ -692,6 +692,7 @@ export class Storage {
       const st = this.ask(code, F.block, REC.block, label, who).status;
       if (st !== 0) throw new StorageError(`${who}: ${label}: FILECLBK's status 0x${st.toString(16)}`);
     };
+    const mov = make();
     const path = lab.alloc(new Uint8Array(REC.block), 4), u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
     sim.write(F.index, Uint8Array.of(0));                                          // (its start's store: the first file)
     sim.write(F.drive, Uint8Array.of(drive));
@@ -702,7 +703,7 @@ export class Storage {
     const name = String.fromCharCode(...raw.subarray(0, raw.indexOf(0)));
     if (!fn || !dn || !name) throw new StorageError(`${who}: the opening answers 0 with the fnode ${h8(fn)}, its folder ${h8(dn)}, the path ${JSON.stringify(name)}`);
     const number = u16(fn + REC.f.number);
-    const kind = () => sim.write(fn + REC.f.kind, Uint8Array.of(F.kind)), mov = make();
+    const kind = () => sim.write(fn + REC.f.kind, Uint8Array.of(F.kind));
     const fp = this.fileif(c.open, [path, this.cstr('wb')], 'fopen');
     let done = 0;
     if (fp) {

@@ -14,17 +14,20 @@
 // - udta: the vendor atom the camera's playback asks for (0x5052b859, D), with the model name the lab's
 // Pure: no node built-in, no import. Sound is given in runs, so that a long silence takes no memory.
 export class MovError extends Error { constructor(m) { super(m); this.name = 'MovError'; } }
+// a recording that the file's 32-bit sizes and offsets cannot hold (4 GiB: 6.2 h of sound at 48 kHz and 16 bits)
+export class MovLimit extends MovError { constructor(m) { super(m); this.name = 'MovLimit'; } }
 const u8 = (...v) => Uint8Array.from(v);
 const u16 = (v) => u8(v >>> 8 & 255, v & 255);
-const u32 = (v) => { if (!Number.isInteger(v) || v < 0 || v > 0xFFFFFFFF) throw new MovError(`${v} does not fit 32 bits`); return u8(v >>> 24, v >>> 16 & 255, v >>> 8 & 255, v & 255); };
+const u32 = (v) => { if (Number.isInteger(v) && v > 0xFFFFFFFF) throw new MovLimit(`${v} does not fit the file's 32 bits`); if (!Number.isInteger(v) || v < 0) throw new MovError(`${v} does not fit 32 bits`); return u8(v >>> 24, v >>> 16 & 255, v >>> 8 & 255, v & 255); };
 const str = (t) => Uint8Array.from(t, (c) => c.charCodeAt(0));
 const zeros = (n) => new Uint8Array(n);
-const cat = (...parts) => {
+const joined = (parts) => {                    // (a list, not arguments: one part for each frame of a long recording overflows the stack)
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let o = 0;
   for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
 };
+const cat = (...parts) => joined(parts);
 const atom = (type, ...parts) => { const b = cat(...parts); return cat(u32(b.length + 8), str(type), b); };
 const f64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v); return b; };
 const padded = (text, n) => { const b = zeros(n); b.set(str(text).subarray(0, n)); return b; };
@@ -130,7 +133,7 @@ export function movFile({ code, frames, frame, sound, tc, clock, model, thumb, s
   const [scale, delta, nominal, udta] = rate, size = [frame[0], frame[1]], time = frames * delta;   // (time: the picture's length)
   const date = Math.floor(Date.UTC(clock[0], clock[1] - 1, ...clock.slice(2)) / 1000) + EPOCH_1904;
   const sps = spsOf(size, scale, delta), intra = pcmPicture(frame), skips = Array.from({ length: frames - 1 }, (_, i) => skipPicture(i + 1, size));
-  const video = cat(...skips), vlen = intra.length + video.length;
+  const video = joined(skips), vlen = intra.length + video.length;
   const slen = sound ? lengthOf(sound.runs) : 0, unit = sound ? sound.channels * sound.bytes : 1;
   if (slen % unit) throw new MovError(`${slen} bytes of sound are not whole samples of ${unit} bytes`);
   const samples = slen / unit, heard = sound ? Math.round(samples / sound.rate * scale) : 0, drop = !!tc.drop;
@@ -149,13 +152,15 @@ export function movFile({ code, frames, frame, sound, tc, clock, model, thumb, s
   const dated = `${String(clock[0]).padStart(4, '0')}:${clock.slice(1, 3).map((v) => String(v).padStart(2, '0')).join(':')} ${clock.slice(3).map((v) => String(v).padStart(2, '0')).join(':')}`;
   const moov = (at) => atom('moov',
     atom('mvhd', u32(0), u32(date), u32(date), u32(scale), u32(Math.max(time, heard)), u32(0x10000), u16(0x100), zeros(10), MATRIX, zeros(24), u32(sound ? 4 : 3)),
-    track(1, date, time, size, 0, scale, time, 'vide', atom('vmhd', u32(1), zeros(8)), stbl(avc1, [frames, delta], cat(u32(0), u32(frames), u32(intra.length), ...skips.map((s) => u32(s.length))), at, frames, atom('stss', zeros(4), u32(1), u32(1)))),
+    track(1, date, time, size, 0, scale, time, 'vide', atom('vmhd', u32(1), zeros(8)), stbl(avc1, [frames, delta], joined([u32(0), u32(frames), u32(intra.length), ...skips.map((s) => u32(s.length))]), at, frames, atom('stss', zeros(4), u32(1), u32(1)))),
     ...(sound ? [track(2, date, heard, [0, 0], 0x100, sound.rate, samples, 'soun', atom('smhd', zeros(8)), stbl(sample(), [samples, 1], cat(u32(unit), u32(samples)), at + vlen, samples))] : []),
     track(sound ? 3 : 2, date, time, [0, 0], 0, scale, time, 'tmcd', atom('gmhd', gmin, atom('tmcd', style)), stbl(tmcd, [1, time], cat(u32(4), u32(1)), at + vlen + slen + 8, 1)),
     vendor(udta, model, dated, thumb, screen));
   const at = ftyp.length + moov(0).length + 8, head = cat(ftyp, moov(at), u32(vlen + slen + 8), str('mdat'));
   const runs = [head, intra, video, ...(sound?.runs ?? []), atom('mdat', u32(start))].filter((r) => typeof r === 'number' ? r : r.length);
-  return { size: lengthOf(runs), runs, video: { size, frames, scale, delta }, sound: sound ? { rate: sound.rate, channels: sound.channels, bytes: sound.bytes, samples } : null, start };
+  const whole = lengthOf(runs);
+  u32(whole);                                                                                  // (the file system's size word too)
+  return { size: whole, runs, video: { size, frames, scale, delta }, sound: sound ? { rate: sound.rate, channels: sound.channels, bytes: sound.bytes, samples } : null, start };
 }
 // The runs in pieces of n bytes (the last shorter)
 export function* pieces(runs, n) {

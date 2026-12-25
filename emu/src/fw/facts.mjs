@@ -5473,16 +5473,18 @@ export function bootState(img) {
 // The E-family bodies whose reset head copies with the flash-copy routine (src/fw/board.mjs reset_head 'flash-copy')
 // hold the same loader in another register allocation, `mov d0,(4,sp); mov d0,d3; add -1,d3; call END,[],0; mov d0,d2;
 // mov d3,d0; extbu d0; mul 12,d0; mov d0,a3; add TABLE,a3` and the same mask store (E142 0x500257c7, its END
-// 0x50025766 with 9 cases, TABLE 0x60027068, COPIED 0xa272e420, the stages' ready word 0xa272e41c just before it;
-// the boot task calls it for sections 1, 7, 2, 3, 4, 5, 6, 8, 9 in that order, 0x50024f0d..0x500251b0; the
+// 0x50025766 with 9 cases, TABLE 0x60027068, COPIED 0xa272e420, the stages' ready word 0xa272e41c just before it; two
+// tasks call it, USTART_L1 for sections 1 and 7 (0x50024f0d, 0x50024f46) and USTART_L2 for 2 to 6, 8 and 9
+// (0x50024fe7..0x500251b0), and wait for each other's flags in 0xa272e3e8, so the copies come in the order 1 to 9: 7
+// only after 6's flag (0x50024f27, set at 0x50025151), 8 only after 7's (0x5002516d, set at 0x50024f51); the
 // per-section step 0x5002584c(n) waits for bit n - 1 of COPIED (0x50025854), runs the section's work and ORs bit n - 1
-// into the stages' ready word (0x50025921), called for stage 1 from the boot task at 0x50025287 and for the others from
-// module code, 0x50170df8..0x50171bae; COPIED is named by those two functions alone, X: a byte scan; D). Their END lacks
+// into the stages' ready word (0x50025921), called by the start tasks, sectionOrder below; COPIED is named by those
+// two functions alone, X: a byte scan; D). Their END lacks
 // the leading `clr d1` on E130 and E133 (0x50022879, 0x500229bf: a case out of range returns d0 as it came, D), the
 // switch's only other form. X, a byte scan of the 18 expanded images: E125, E130, E133, E137, E140 and E142 hold this
 // form, E143, E146 and E147 the first. Their reset head's copies are headCopies' second form (since 2026-12-23; head
-// was null there before), so what the boot loads (bootLoads, the loaded-ranges mode) is read for both; --sec-ready is
-// not theirs: it needs the order their start tasks wait in, which is E143's alone.
+// was null there before), so what the boot loads (bootLoads, the loaded-ranges mode) is read for both; the order their
+// start tasks go through the sections in is sectionOrder's.
 // Three more forms since 2026-12-24, all with the flash-copy head, one loader on each body (X, the byte scan; D):
 // - E139 0x500255b7, E144 0x5002533c and E148 0x500253f8 compare the section with 6 and 7 first and take those two on
 //   another way (E139 0x500255c4..ef): expand(dest, source) 0x5003a218 copies the source's first 2048 bytes to dest,
@@ -5580,6 +5582,66 @@ export function sectionEnds(img, base, sw, rule) {
   }
   return ends;
 }
+// The load tier of each section (fact 'section_tiers', src/lab/secready.mjs's audit): how far the boot's start tasks
+// have come when they first need it. The five tasks, USTART to USTART5, each open with the trace mark "UsrN\n" and end
+// with "PrN\n", each mark held and loaded once (X, a byte scan of the 16 images with a section loader: USTART4's
+// E143 0x501e9d57 and 0x501e9e7d, E142 0x50171a62 and 0x50171b3d). Between its marks a task names its sections in one
+// of two ways, `mov n,d0` and a call (D):
+// - of the stage wait, the function after bootState's stage test, which sleeps until bit n - 1 of the stages' ready word
+//   is set (E143, E146, E147, whose loader task posts the per-section steps to the cores: E143 USTART 1, USTART2 2,
+//   USTART3 3 and 4, USTART4 6 and 7, USTART5 8, 9 and 10, 0x500248d0 .. 0x501e9eee);
+// - of the per-section step itself, the function that runs to the one store of the ready word; it waits for the
+//   section's bit of COPIED first (the flash-copy bodies: E142 USTART 1 0x50025287, USTART2 2 0x50170df8, USTART3 3 and
+//   4 0x50171327, 0x5017133d, USTART4 5 and 6 0x50171a8b, 0x50171adb, USTART5 7, 8 and 9 0x50171b82 .. 1bae).
+// Either way nothing after the call runs before the section is in RAM. The tier is the task's: 0 for USTART to USTART3,
+// 1 for USTART4, 2 for USTART5, which USTART3 starts after its sections' stages (E142 0x501719ff, 0x50171a27). null for
+// a section no start task names, its order not read: 5 on E143, E146 and E147 (posted by the loader task, no wait for
+// it anywhere) and on E139, E144 and E148 (stepped by the loader task itself after the copy, E139 0x50024e55).
+// sectionOrder(img): {wait, step (null where no start task calls it), sites: [{n, task, at, by: 'wait' | 'step'}],
+// tiers: [section 1's first]}, in the disassembly notation, or null where the image holds no section loader or stage
+// test (the E118 family); throws for a mark not held and loaded once, a second step, a section two tasks name, or tiers
+// that fall with the section number (the sections are copied in number order).
+const START_TIERS = [0, 0, 0, 1, 2];     // USTART .. USTART5
+const STEP_SPAN = 0x140;                 // the step's store of the ready word after its entry (E142 0xdd, E145 0x10e)
+export function sectionOrder(img, stage = bootState(img).stage, sections = sectionLoader(img)) {
+  if (sections === null || stage === null) return null;
+  const { base } = imageBase(img), test = oneAt(img, STAGE_TEST, 'sectionOrder', 'stage-bit tests'), wait = test + STAGE_TEST.length;
+  if (callAt(img, wait + 2)?.to !== test) throw new Error(`sectionOrder: no stage wait after the stage test ${h8(0x50000000 + test)}`);
+  const store = oneAt(img, [0xfc, 0x81, ...le32(stage)], 'sectionOrder', "stores of the stages' ready word");
+  if (store === null) throw new Error(`sectionOrder: no store of the stages' ready word ${h8(stage)}`);
+  const mark = (name) => {
+    const held = findString(img, `${name}\n`, { nul: true, after: true }), at = held.flatMap((o) => loadsOf(img, base + o));
+    if (held.length !== 1 || at.length !== 1) throw new Error(`sectionOrder: the start task mark "${name}" is held ${held.length} times and loaded ${at.length} times, want once`);
+    return at[0];
+  };
+  const sites = [], tiers = sections.ends.map(() => null);
+  let step = null;
+  START_TIERS.forEach((tier, i) => {
+    const from = mark(`Usr${i + 1}`), to = mark(`Pr${i + 1}`);
+    if (to <= from) throw new Error(`sectionOrder: start task ${i + 1} ends at ${h8(0x50000000 + to)}, before its start ${h8(0x50000000 + from)}`);
+    let n = null;                        // the constant of a `mov n,d0` right before
+    for (let p = from; p < to;) {
+      const c = callAt(img, p), len = c?.len ?? insnLength(img[p], img[p + 1]);
+      if (c && n !== null) {
+        const by = c.to === wait ? 'wait' : c.to < store && store - c.to <= STEP_SPAN && runsTo(img, c.to, store) ? 'step' : null;
+        if (by === 'step' && step !== null && step !== c.to) throw new Error(`sectionOrder: the start tasks call two steps, ${h8(0x50000000 + step)} and ${h8(0x50000000 + c.to)}`);
+        if (by === 'step') step = c.to;
+        if (by !== null) {
+          if (n < 1 || n > tiers.length) throw new Error(`sectionOrder: ${h8(0x50000000 + p)} names section ${n} of ${tiers.length}`);
+          if (sites.some((s) => s.n === n)) throw new Error(`sectionOrder: section ${n} named twice, at ${h8(sites.find((s) => s.n === n).at)} and ${h8(0x50000000 + p)}`);
+          sites.push({ n, task: i + 1, at: 0x50000000 + p, by });
+          tiers[n - 1] = tier;
+        }
+      }
+      n = img[p] === 0x80 ? img[p + 1] : null;
+      p += len;
+    }
+  });
+  const read = tiers.filter((t) => t !== null);
+  if (!read.length || read.some((t, i) => i && t < read[i - 1])) throw new Error(`sectionOrder: the start tasks give the sections the tiers ${JSON.stringify(tiers)}, not one order`);
+  return { wait: 0x50000000 + wait, step: step === null ? null : 0x50000000 + step, sites, tiers };
+}
+
 // The boot chain's stage-3 module init that the lab's start skips (fact 'mm_init', src/lab/osd.mjs H-MMINIT): the
 // chain traces each step, `mov <"3_8">,a0; call trace`, and then starts the step. The E143 and E144 families start a
 // task there, `movhu (id),d0; exth d0; call` (E143 0x501e96f1, E144 0x5018f813, D); the E118 family calls a module's
@@ -11151,6 +11213,7 @@ export function readFacts({ img, family, resLoad }) {
   facts.card = { shots_query: shotsQuery(img), detect: cardDetect(img), movie_rate: movieRate(img) };
   facts.boot = bootState(img);
   facts.sections = sectionLoader(img);
+  facts.section_tiers = sectionOrder(img, facts.boot.stage, facts.sections)?.tiers ?? null;
   facts.mm_init = mmInit(img);
   const wifi = wifiManager(img);                             // S-WIFIMNGR's reads
   if (wifi !== undefined) facts.wifi_manager = wifi;

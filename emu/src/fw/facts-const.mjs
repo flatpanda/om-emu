@@ -139,6 +139,8 @@ export const WATCHDOG_E143 = { set: 0x5000275E, word: 0x98E000DC };
 export const SECTIONS_E143 = { loader: 0x50024E6B, switch: 0x50024E02, table: 0x60029B1C, copied: 0xA32DF1F8,
   ends: [0x60045E3A, 0x60045E42, 0x60045E7A, 0x60045E4A, 0x60045E6A, 0x60045E52, 0x60045E5A, 0x60045E72, 0x60045E62, 0x60045E83],
   head: [0x50000155, 0x50000178, 0x5000019B, 0x500001BA, 0x500001DC] };
+// each section's load tier by the start tasks' waits (src/fw/facts.mjs sectionOrder, D); none names section 5
+export const SECTION_TIERS_E143 = [0, 0, 0, 0, null, 1, 1, 2, 2, 2];
 export const SECTION_SWITCH = [0x04, 0xa0, 0x01, 0xc0, null, 0xa0, null, 0xc1, null, 0x28, 0xff, 0x54, 0xfc, 0xdc, null, null, null, null, 0xf3, 0x80, 0xf0, 0xf4];
 export const SECTION_ROW = 12;
 export const STORAGE_E143 = {

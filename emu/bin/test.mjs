@@ -1327,6 +1327,18 @@ if (take("CPU 2 natively (--cpu2 native) in play")) {
   ch.bad.forEach((x) => console.log('  ', x));
   bad += ch.bad.length;
 }
+// TAKE's requests to WB_MOV answered by the task on CPU 2 (test_wbmov.mjs, docs/hle-gaps/4.6.md 4.6.32): its replies,
+// the frames and the pictures as S-TAKEREQ's (the mutant no-wbmov), and why MOV_COMMAND's requests stay S-TAKEREQ's;
+// E146 and E147 each in a process of its own
+if (take("WB_MOV natively on CPU 2")) {
+  const { wbmovSession, mvrControl } = await import('../test/test_wbmov.mjs');
+  const runs = ['E146', 'E147'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_wbmov.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const wb = await wbmovSession(), mv = await mvrControl();
+  const others = await Promise.all(runs.map(async ([m, p]) => { const r = await p; return [m, r.status, (r.stdout + r.stderr).trim().split('\n')]; }));
+  console.log(`WB_MOV natively on CPU 2: ${wb.checks - wb.bad.length}/${wb.checks}; MVR_MAIN ${mv.checks - mv.bad.length}/${mv.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...wb.bad, ...mv.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += wb.bad.length + mv.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // CPU 3 natively (--cpu3 auto, the default on E143): its boot to the idle loop beside CPU 2, DISP_FRAME on it drawing the
 // AF frame as S-DISPFRAME drew it, MDET's tasks on it (docs/hle-gaps/4.6.md 4.6.13, 4.6.15)
 if (take("CPU 3 natively (--cpu3 auto) in play, DISP_FRAME and MDET on it")) {

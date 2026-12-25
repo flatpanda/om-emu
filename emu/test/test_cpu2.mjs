@@ -7,7 +7,8 @@
 //                no cross-core call, its first device accesses as recorded; WB_MOV, MVR_MAIN, SDET and OSD_DRAW_CPU2
 //                started through OlyTaSt from CPU 0 (H-CPU2TASKS) and waiting at their own waits with no device
 //                access but the kernel's ISC lock byte (and, under control camapp 3, E143's default, OSD_DRAW_CPU2's
-//                replies to the GUI's histogram sends, each taken); AUD_WAKEUP and AUD_LEVEL_MONITOR started on it through CPUCONN's proxy at AUD_MAIN's start,
+//                replies to the GUI's histogram sends, each taken, and WB_MOV's to TAKE's requests, test_wbmov.mjs);
+//                AUD_WAKEUP and AUD_LEVEL_MONITOR started on it through CPUCONN's proxy at AUD_MAIN's start,
 //                AUD_WAKEUP's power-on list written to S-WM8946 from core 2 and its reply posted by it, with no
 //                S-AUDCPU2 (the control cpu2-no-audwakeup: the stand-in answers again), and the Super
 //                Control Panel's posts answered by it with the frame and the reply bytes of the default session's
@@ -154,9 +155,10 @@ const PROXY = 'CPUCONN proxy (CPU 0)';
 // then starts EXP_MOVIE2 and EXP_MOVIE3 on CPU 2 through OlyTaSt as USTART2's stage does (D: 0x501e910e, 0x501e912f;
 // src/lab/take.mjs cam_exp_bring_up), which the stand-in route leaves unstarted; with the play module native the movie
 // player's MOVP_ASB and the AV middleware's three CPU 2 tasks come last (H-MOVPSTART, docs/hle-gaps/4.8.md 4.8.46)
-const STARTS = (cpu1, exp, movie) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU2', 'USTART_L2', ...TASKS.flatMap(([n]) => [PROXY, n]), ...(cpu1 ? [PROXY, 'AVM2'] : []),
+const STARTS = (cpu1, exp, movie, wb) => ['BOOT_CPU2', 'CPUCONN2', 'CPUCALL2', 'CONTEST_CPU2', 'USTART_L2', ...TASKS.flatMap(([n]) => [PROXY, n]), ...(cpu1 ? [PROXY, 'AVM2'] : []),
   PROXY, 'AUD_WAKEUP', PROXY, 'AUD_LEVEL_MONITOR', ...(exp ? [PROXY, 'EXP_MOVIE2', PROXY, 'EXP_MOVIE3'] : []),
-  ...(movie ? ['MOVP_ASB', 'AVM_COM2', 'AVM_A2', 'AVM_V2'].flatMap((n) => [PROXY, n]) : [])];
+  ...(movie ? ['MOVP_ASB', 'AVM_COM2', 'AVM_A2', 'AVM_V2'].flatMap((n) => [PROXY, n]) : []),
+  ...Array(wb).fill(PROXY)];   // wb: TAKE's requests to WB_MOV so far, each through the proxy (docs/hle-gaps/4.6.md 4.6.32)
 // AUD_WAKEUP on core 2 (docs/hle-gaps/4.6.md 4.6.7, X): its power-on list's PER_SIO calls of channel 14 served by
 // S-WM8946 at core 2's stops (open, configure, transfer, close: 7 opens and closes, 1356 register writes), its reply
 // 0x50035afd(0, 0x60a83d95, 0) (the call of 0x50a62d75) posted from its own task, 248 ms of lab time after its start
@@ -220,7 +222,8 @@ export async function cpu2Session() {
         `native: core 2 boots to the idle loop's halt 0x50038b09 (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot.slice(0, BOOT_LOG.length)) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot)}, want ${JSON.stringify(BOOT_LOG)}...`);
       const expInit = ['probe', 'native'].includes(s.opts.take);
-      ok(JSON.stringify(st.started.map(([, n]) => n)) === JSON.stringify(STARTS(s.cpu1 !== null, expInit, !!s.camapp.play_native?.movie)) && pl.stand_ins_in_use().includes('H-EXPINIT') === expInit,
+      const wbAsked = s.camapp?.take?.requests.filter((q) => q.dir === 'out' && q.name === 'WB_MOV' && q.answer === 'native').length ?? 0;
+      ok((s.opts.take !== 'native' || wbAsked === 1) && JSON.stringify(st.started.map(([, n]) => n)) === JSON.stringify(STARTS(s.cpu1 !== null, expInit, !!s.camapp.play_native?.movie, wbAsked)) && pl.stand_ins_in_use().includes('H-EXPINIT') === expInit,
         `native: core 2's task starts (TAKE's route ${s.opts.take ?? 'stand-in'}) ${JSON.stringify(st.started)}`);
       const dev = c2.devices.slice(0, DEVICES.length).map(([d, a, , , r, pc]) => [d, a, r, pc]);
       ok(JSON.stringify(dev) === JSON.stringify(DEVICES), `native: core 2's first device accesses ${JSON.stringify(c2.devices.slice(0, 6))}`);
@@ -260,9 +263,10 @@ export async function cpu2Session() {
       // so the accesses are put down to the running task); the GUI's histogram sends stay S-MODACK's under camapp 1
       // (nothing writes their bins there). Under control camapp 3 (E143's default since 2026-12-03) the sends go to
       // OSD_DRAW_CPU2, each taken and answered, and its accesses are its replies' cross-core sends alone
-      // (cpu2Histogram's OSD_SEND_ACCESSES, X)
-      const c3app = pl.camapp_native_tra, send = new Set(OSD_SEND_ACCESSES);
-      const sendsOnly = (id, e) => c3app && id === 0x2015 && e.first.every(([d, a, , , , pc]) => send.has(`${d} ${a} ${pc}`));
+      // (cpu2Histogram's OSD_SEND_ACCESSES, X). WB_MOV answers TAKE's requests there (docs/hle-gaps/4.6.md 4.6.32): its
+      // accesses are its replies' sends' and its reads of the free-running timer
+      const c3app = pl.camapp_native_tra, send = new Set([...OSD_SEND_ACCESSES, ...WB_SEND_ACCESSES]);
+      const sendsOnly = (id, e) => c3app && (id === 0x2015 || id === 0x200F) && e.first.every(([d, a, , , , pc]) => send.has(`${d} ${a} ${pc}`));
       const own = TASKS.filter(([, id]) => { const e = c2.run_devices.get('0x' + id.toString(16)); return e && !sendsOnly(id, e); }).map(([n]) => n);
       const locks = TASKS.map(([, id]) => c2.run_locks.get('0x' + id.toString(16)) ?? 0);
       const hist = c3app ? after.osd.routed === true && after.osd.sent > 0 && after.osd.taken === after.osd.sent && after.osd.replies === after.osd.sent
@@ -313,6 +317,9 @@ const HIST_BUFFERS = [0xB7493000, 0xB767A800], HIST_STRIDE = 1664, HIST_COLUMNS 
 // the device accesses of a cpu_conn send from core 2 to CPU 0 (OSD_DRAW_CPU2's reply): [R/W, address, pc]
 const OSD_SEND_ACCESSES = ['R 0x97000040 0x5003b310', 'W 0x97000040 0x5003b310', 'R 0x97000040 0x5003b31a', 'W 0x97000040 0x5003b31a',
   'W 0x99200808 0x5002d6dc'];
+// WB_MOV's in a reply to TAKE (X): its queue send takes the locks 0x97000080 and 0x970000c0
+const WB_SEND_ACCESSES = [...['0x97000080', '0x970000c0'].flatMap((a) => ['0x5003b310', '0x5003b31a'].flatMap((pc) => [`R ${a} ${pc}`, `W ${a} ${pc}`])),
+  'R 0x98900284 0x50002bfa'];
 export async function cpu2Histogram() {
   const bad = [];
   let checks = 0;

@@ -13,7 +13,7 @@ import { PLUG, UNPLUG, EDID, W_EDID_LEN, W_CABLE, W_DDC_READS, W_SCDC_WRITES } f
 import { sinkEdid } from './edid.mjs';
 import { HdmiView } from './hdmilv.mjs';
 import { Accelerometer, accOf } from './acc.mjs';
-import { Storage, STORAGE, SECOND } from './storage.mjs';
+import { Storage, STORAGE, SECOND, lockRefusal, holderLock } from './storage.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
 import { cardPut, CardFsError } from './cardfs.mjs';
 import { NativeLens, lockLens } from './lens.mjs';
@@ -2164,7 +2164,7 @@ export class PlaySession extends N.NavSession {
     // pushed (S-KEYBITS: the level the camera's switch has without a card, docs/hle-gaps/4.8.md 4.8.12)
     this.card2 = null;
     if (STORAGE?.slots && this.storage_runs()) {
-      this.card2 = env.card2?.open() ?? null;
+      this.card2 = holderLock(env.card2, env.card2?.open() ?? null);
       if (!this.card2?.present) this.card_switch(STORAGE.slots.detect.switches[SECOND], false);
     }
     // the first slot empty at the start (the card holder's out: storage.mjs): its card switch at the no-card level too,
@@ -2185,6 +2185,8 @@ export class PlaySession extends N.NavSession {
     // body: test_dials.mjs)
     this.app_touch = this.lens !== null || this.slens_locked;
   }
+  // whether a slot's card is locked and in at the start (before the storage opens the first slot's)
+  locked_at_start(drive) { return drive === SECOND ? !!(this.card2?.present && this.card2.locked) : !!this.env.card?.locked && !this.env.card.out; }
   storage_runs() { return !!STORAGE && !envVar(this.env, 'no_storage', 'OM_NO_STORAGE'); }
   // H-RECWB with S-RAWTHUMB and the parameter set natively (src/lab/rec.mjs): env.rec_wb or OM_EMU_REC_WB 'on' (the
   // default since 2026-12-14, docs/hle-gaps/4.3.md 4.3.57; 'off' the opt-out, REC_PREPRO's gains then 0 and the set
@@ -3074,7 +3076,9 @@ export class PlaySession extends N.NavSession {
       const ev = held();
       if (ev === null) throw new PlayError('H-IOEXPTASK: the body expander\'s keys registers read outside UI_IN\'s key read');
       return ev;
-    }, pins.map(({ bit, pin }) => [pin, (this.images[keys.group][bit >> 3] >> (bit & 7)) & 1]));
+    }, [...pins.map(({ bit, pin }) => [pin, (this.images[keys.group][bit >> 3] >> (bit & 7)) & 1]),
+      // and the slots' write-protect pins, which UI_IN's table does not have (storage.mjs protect_pins)
+      ...(this.storage_runs() ? STORAGE.protect?.expander ?? [] : []).map((pin, i) => [pin, this.locked_at_start(i) ? 1 : 0])]);
     this.sio = new SioBus(lab, [{ channel: IOEXP_CHANNEL, device: chip }]);
     this.sio.bring_up(true);
     // the channel's controller index's registers, which PER_SIO's IIC configuration writes (0x5005373f -> 0x5005d798),
@@ -3216,6 +3220,7 @@ export class PlaySession extends N.NavSession {
   storage_bring_up() {
     this.storage = new Storage(this, STORAGE);
     this.storage.bring_up();
+    this.storage.protect_check();                                                  // (H-IOEXPTASK's chip gave the levels)
   }
   // the SCPU interface's port levels (bit k port k), through the lab's doorbell (src/dev/scpu.mjs)
   port_levels(levels) { this.lab.cpu_store(SCPU_DOORBELL, (SET_INPUTS << 24 | levels) >>> 0); }
@@ -4087,21 +4092,25 @@ export class PlaySession extends N.NavSession {
   // CARD_MS of lab time. slot: 1 (the default), or 2 on a body whose second slot the lab models (card_fs.second_slot):
   // 'insert' into the empty second slot puts a new blank card there (size: its capacity in GiB, the default card's
   // when null), which the host keeps for the player's next sessions where it can (env.card2's put); with the slot's
-  // card the card-detect pin changes too (storage.mjs S-SDCARD)
+  // card the card-detect pin changes too (storage.mjs S-SDCARD). 'lock' and 'unlock' move the switch on the side of a
+  // card that is out (card_lock)
   card_input(action, slot = 1, size = null) {
     const st = this.storage, media = this.camapp?.media ?? null;
     if (!st || !media) throw new ValueError(`card: ${MODEL} has no card in the lab with its file system and its HLS media side (src/fw/models.mjs card_fs)`);
-    if (action !== 'remove' && action !== 'insert') throw new ValueError(`card: action ${show(action)} (remove, insert)`);
+    const lock = action === 'lock' || action === 'unlock';
+    if (action !== 'remove' && action !== 'insert' && !lock) throw new ValueError(`card: action ${show(action)} (remove, insert, lock, unlock)`);
     if (slot !== 1 && !(slot === 2 && st.second)) throw new ValueError(`card: slot ${show(slot)} (${st.second ? '1, 2' : '1: the lab models one card slot on this body'})`);
     const drive = slot - 1, at = drive ? ' (slot 2)' : '';
     let card = st.card_of(drive);
     if (size !== null && !(action === 'insert' && card === null)) throw new ValueError(`card ${action}${at}: a size is a new card's, for an insert into the empty second slot`);
+    if (lock) return this.card_lock(action, drive, card, at);
     if ((action === 'remove') !== !!card?.present) throw new ValueError(`card ${action}${at}: the card is ${card?.present ? 'in' : 'out of'} the slot already`);
     if (media.busy()) throw new ValueError(`card ${action}${at}: the media layer is busy (a format or a card change runs)`);
     // (E139 and E125: the HLS side's facts read the first slot's switch and media kind alone, src/fw/facts.mjs
     // mediaHls, so the second slot's change at run time is not modelled there; docs/hle-gaps/4.8.md 4.8.17. E134's
     // second slot comes from src/fw/models.mjs card_fs.hls_second, 4.8.34)
     if (!media.f.slots[drive]) throw new ValueError(`card ${action}${at}: ${slot2Refusal()}`);
+    if (action === 'insert' && drive === 0 && card.locked && card.data.size === 0) throw new ValueError('card insert: the card is locked and blank: the firmware cannot format it, and the lab\'s first slot runs no unformatted card (S-CARD); unlock it first');
     const sw = media.f.slots[drive].switch, tag = `card ${action}${drive ? ' 2' : ''}`, lab = this.lab;
     if (card === null) {                                                           // a new card for the second slot
       try { card = new SdCard(size === null ? {} : { sectors: cardSectors(size) }); } catch (e) {
@@ -4115,9 +4124,11 @@ export class PlaySession extends N.NavSession {
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
     if (action === 'remove') card.remove(); else card.insert();                 // S-SDCARD
     if (st.f.slots && !this.ioexp_task) st.detect_pins();                          // its card-detect pin
+    st.protect_pins();                                                             // and its write-protect pin
     const g = this.card_switch(sw, action === 'insert');                           // the card switch, S-KEYBITS
     const [codes] = this.push_group(g);
     if (st.f.slots && this.ioexp_task) st.detect_pins();                           // (the chip's pin, moved by the push)
+    st.protect_check();
     this.camapp.pump();                                                            // S-MEDIA's change, in the step
     return this.input_wait(lab.lab_time() + CARD_MS * 1000000, tag,
       { kind: 'card', extra: () => ({ card: st.status(), slot: st.slot(drive), media: media.status(), uiin_codes: codes.map(h8) }) });
@@ -4150,6 +4161,20 @@ export class PlaySession extends N.NavSession {
     const tag = 'cardput';
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
     return this.end(tag, 'card', [], [], { cardput, card: st.status(), slot: st.slot() });
+  }
+  // The lock switch on the side of a slot's card, moved with the card out of the slot, as on a camera: no lab time and
+  // nothing for the firmware, which reads the switch's pin at the card's next init (docs/hle-gaps/4.8.md 4.8.50)
+  card_lock(action, drive, card, at) {
+    const why = lockRefusal(drive), locked = action === 'lock';
+    if (why !== null) throw new ValueError(`card ${action}${at}: ${why}`);
+    if (card === null) throw new ValueError(`card ${action}${at}: the slot has had no card (card insert puts one in)`);
+    if (card.present) throw new ValueError(`card ${action}${at}: the card is in the slot; its lock switch is moved while it is out (card remove)`);
+    if (card.locked === locked) throw new ValueError(`card ${action}${at}: the card is ${action}ed already`);
+    const tag = `card ${action}${drive ? ' 2' : ''}`;
+    this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
+    card.locked = locked;
+    this.lab.harvest();
+    return this.end(tag, 'card', [], [], { slot: this.storage.slot(drive) });
   }
   // a card switch's bit in S-KEYBITS' image of its UI_IN group (the switch's entry of CONTROLS), at the level of a
   // card in the slot or of none; returns the group

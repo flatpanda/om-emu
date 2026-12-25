@@ -3,7 +3,7 @@
 // play runtime's Player in this process (no HTTP server), each step's record one JSON line on stdout and a summary
 // line at the end; the human lines on stderr. The module is host/session.mjs openSession, the supported scripting API
 // (emu/README.md "Scripted sessions").
-//   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card]
+//   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card] [--card-locked]
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--lens KEY|none|list] [--nand extract|bin] [--a15 auto|off|on] [--device tft|evf]
 //                            [--hdmi off|on] [--usb cable|host] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
@@ -36,6 +36,9 @@
 // and card:in (card:out:2, card:in:2 the second slot's, empty at the start: card:in:2:size=GIB puts a new blank card of
 // that capacity in) take the card out and put it back while the camera runs, and
 // a restart keeps the slot as the last session left it.
+// --card-locked starts with the lock switch of --card's card set (a card the firmware formatted; with --no-card any
+// card); card:lock and card:unlock (:2 the second slot's) move the switch of a card that is out, as on a camera. On
+// E143, E146 and E147, whose write-protect pin the lab knows; refused elsewhere.
 // Each argument and each --script line is split into tokens at white space ("..." keeps spaces; # starts a comment).
 // The tokens: KEY (a press: down, 150 ms, up, then --settle of lab time), KEY:down, KEY:up, hold:KEY[:MS],
 // main_dial:+N / sub_dial:-N, wait:MS, play's own tokens (WAIT:MS, EV:..., SET:id=v, GET:id, ...; a SET or GET
@@ -87,6 +90,7 @@ export const SPEC = [
   { opt: '--main', type: 'path', metavar: 'FILE' },
   { opt: '--card', type: 'path', metavar: 'FILE' },
   { opt: '--no-card', type: 'flag', default: false },
+  { opt: '--card-locked', type: 'flag', default: false },
   { opt: '--card-put', type: 'str', repeat: true, metavar: 'DOS/PATH=LOCAL' },
   { opt: '--card-get', type: 'str', repeat: true, metavar: 'DOS/PATH=LOCAL' },
   { opt: '--nvram', type: 'str', default: 'off', metavar: 'off|FILE' },
@@ -142,7 +146,7 @@ async function main(argv) {
   if (await provision(PROG, { make: false })) return 1;       // no download here: a model without its blocks is refused
   let s;
   try {
-    s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
+    s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardLocked: a.card_locked, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
       creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, frameErrors: a.frame_errors, maskReport: a.mask_report, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;

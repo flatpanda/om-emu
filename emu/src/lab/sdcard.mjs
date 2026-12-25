@@ -13,7 +13,9 @@
 // than zeros, so a 128 GiB card costs nothing until it is written. A command the card does not take (UHS-II's,
 // one the specification has but this card does not implement) gets no response, which is what a card does with a
 // command it does not know. A card out of the slot (present false) answers nothing at all, as an empty slot does; its
-// sectors stay as they were, so the same card goes back in with its files.
+// sectors stay as they were, so the same card goes back in with its files. The lock switch on a card's side (locked) is
+// no part of what the card answers: the card does not know it, and only the slot's contact reads it (src/lab/storage.mjs
+// protect_pins).
 //
 // Commands reach exec() as the firmware's SD command layer builds them (src/lab/storage.mjs has the evidence): the
 // index in bits 0..5, bit 6 for an application command (the CMD55 before it is the host's), the response type in
@@ -81,6 +83,7 @@ export class SdCard {
     this.log = [];                         // [index, acmd, arg, status] of every command, the last 200
     this.erase = [0, 0];
     this.present = true;                   // in the slot (src/lab/storage.mjs takes it out and puts it back)
+    this.locked = false;                   // the lock switch on its side, moved while the card is out (play.mjs card_lock)
   }
   // Out of the slot: power is lost, so the card comes back in its idle state
   remove() { this.present = false; this.state = 'idle'; this.selected = false; this.bus4 = false; }

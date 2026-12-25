@@ -16,8 +16,9 @@
 //   play's OM_EMU_CARD; absent: a blank card in memory that the firmware formats), cardPut ['DOS/PATH=LOCAL'...] (on
 //   the card FILE before the first session mounts it), noCard (the first slot empty at the start, the card out of it
 //   until a card:in token; a restart keeps the slot as the last session left it, card:out included, and restart:card=
-//   FILE puts that card in), cardGet ['DOS/PATH=LOCAL'...] (copied off at close), nvram
-//   'off' (the default: a blank camera at each start) | FILE (kept there between sessions and runs, S-NVRAM),
+//   FILE puts that card in), cardLocked (that card's lock switch set at the start, on a body whose write-protect pin the
+//   rule reads: E143, E146, E147; card:lock and card:unlock move it while the card is out), cardGet
+//   ['DOS/PATH=LOCAL'...] (copied off at close), nvram 'off' (the default: a blank camera at each start) | FILE (kept there between sessions and runs, S-NVRAM),
 //   nvramDefault true (in its place: the file bin/play.mjs keeps by default, a patched build's own; host/mcpworker.mjs),
 //   loaded 'auto'|'on'|'off' (S-STALERAM), secReady true (--sec-ready, src/lab/secready.mjs: the static section-order
 //   pass at the start, said and in the audit, and the run-time watch; needs patch or main), strict 'on'|'cache'|'off'
@@ -332,7 +333,8 @@ export function parseToken(t) {
   if (t === 'resume') return step('resume');
   if ((m = /^card:(out|in)(?::([12]))?$/.exec(t))) return step('card', { action: m[1] === 'out' ? 'remove' : 'insert', slot: Number(m[2] ?? 1) });
   if ((m = /^card:in:2:size=(\d+)$/.exec(t))) return step('card', { action: 'insert', slot: 2, size: Number(m[1]) });
-  if (/^card:/.test(t)) throw new TokenError(`${t}: card:out or card:in, :2 for the second slot (card:in:2:size=GIB: a new card's capacity)`);
+  if ((m = /^card:(lock|unlock)(?::([12]))?$/.exec(t))) return step('card', { action: m[1], slot: Number(m[2] ?? 1) });
+  if (/^card:/.test(t)) throw new TokenError(`${t}: card:out or card:in, card:lock or card:unlock (the lock switch of the card that is out), :2 for the second slot (card:in:2:size=GIB: a new card's capacity)`);
   if (t === 'card-ls') return step('card-ls');
   // files put on the running camera's card (the Player's cardput): card-put:DOS/PATH=LOCAL as it is, replacing one of
   // that name; card-photo:LOCAL a JPEG made ready for playback (web/photo.mjs), under the next DCF name (the record's put)
@@ -509,7 +511,7 @@ export async function openSession(o = {}) {
   const { ZOOM_DIRS, zoomDriveRefusal } = await import('../src/lab/zoomdrv.mjs');
   const { HAS_TOUCH } = await import('../src/lab/display.mjs');
   const { BODY_ALIASES } = await import('../src/lab/playui.mjs');
-  const { STORAGE } = await import('../src/lab/storage.mjs');
+  const { STORAGE, lockRefusal } = await import('../src/lab/storage.mjs');
   const { nvramUnsupported } = await import('../src/lab/menu.mjs');
   const { LabError, ValueError } = await import('../src/lab/errors.mjs');
   const { memoryCard, SdCard, cardSectors } = await import('../src/lab/sdcard.mjs');
@@ -570,6 +572,7 @@ export async function openSession(o = {}) {
     }
     if (['card', 'card-put'].includes(st.kind) && !STORAGE?.hls) throw new TokenError(`${st.text}: ${MODEL} has no card with its HLS media side in the lab (src/fw/models.mjs card_fs.hls)`);
     if (st.kind === 'card' && st.slot === 2 && slot2Refusal() !== null) throw new TokenError(`${st.text}: ${slot2Refusal()}`);
+    if (st.kind === 'card' && (st.action === 'lock' || st.action === 'unlock') && lockRefusal(st.slot - 1) !== null) throw new TokenError(`${st.text}: ${lockRefusal(st.slot - 1)}`);
     if (st.size !== undefined && st.kind === 'card') {
       try { new SdCard({ sectors: cardSectors(st.size) }); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${st.text}: ${e.message}`); throw e; }
     }
@@ -759,7 +762,14 @@ export async function openSession(o = {}) {
     if (!STORAGE?.hls) throw new SessionRefused(`--no-card: ${MODEL} has no card with its HLS media side in the lab (src/fw/models.mjs card_fs.hls)`);
     card.out = true;
   }
-  if (STORAGE) say(`${cardFile ? `card ${cardFile} (written back in place)${putFiles.length ? `; --card-put ${putFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')}` : ''}` : 'card: a blank card in memory (the firmware formats it)'}${o.noCard ? '; the slot empty at the start (--no-card; card:in puts it in)' : ''}`);
+  // --card-locked: the card's lock switch set at the start (the holder's locked; docs/hle-gaps/4.8.md 4.8.50). A blank
+  // card in the slot is refused: the firmware formats no locked card
+  if (o.cardLocked) {
+    if (lockRefusal() !== null) throw new SessionRefused(`--card-locked: ${lockRefusal()}`);
+    if (!o.noCard && card.open().data.size === 0) throw new SessionRefused('--card-locked needs --card FILE with a card the firmware formatted (node emu/bin/card.mjs new FILE): it cannot format a locked one');
+    card.locked = true;
+  }
+  if (STORAGE) say(`${cardFile ? `card ${cardFile} (written back in place)${putFiles.length ? `; --card-put ${putFiles.map((f) => `${f.path} (${f.bytes.length} bytes)`).join(', ')}` : ''}` : 'card: a blank card in memory (the firmware formats it)'}${o.noCard ? '; the slot empty at the start (--no-card; card:in puts it in)' : ''}${o.cardLocked ? '; its lock switch set (--card-locked)' : ''}`);
   if (out) { try { fs.mkdirSync(out, { recursive: true }); } catch (e) { throw new SessionRefused(`--out ${out}: cannot make it (${e.code ?? e.message})`); } }
 
   // the strict mode (src/lab/strict.mjs): o.strict 'on' / 'cache' / 'off', else OM_STRICT; one log for the whole run
@@ -1149,7 +1159,7 @@ export async function openSession(o = {}) {
     if (st.kind === 'sound') return { sound: s.sound_in?.report().source ?? null };
     if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out' } : s.hdmi_status() };
     if (st.kind === 'card-put') return { slot: { slot: 1, present: !!s.storage?.card.present } };
-    if (st.kind === 'card') return { slot: { slot: st.slot, present: !!s.storage?.card_of(st.slot - 1)?.present } };
+    if (st.kind === 'card') { const c = s.storage?.card_of(st.slot - 1); return { slot: { slot: st.slot, present: !!c?.present, ...(c?.locked && { locked: true }) } }; }
     return {};
   };
   // a step's record finished: the session's state after it, the probes' hits, and onRecord (once per record)

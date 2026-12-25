@@ -397,6 +397,16 @@ export function replayCardOut(file, text, read) {
   return rec;
 }
 
+// Whether the first slot's card was locked then (host/session.mjs --card-locked, or a card:lock a restart carried):
+// session.json's card_locked field; for a session.jsonl, the session.card.json beside it. A record that does not parse
+// is replayCardOut's to report
+export function replayCardLocked(file, text, read) {
+  try {
+    const json = /[^/]\.json$/.test(String(file));
+    return (json ? JSON.parse(text).card_locked : JSON.parse(read(String(file).replace(/(\.jsonl)?$/, '.card.json'))).locked) === true;
+  } catch { return false; }
+}
+
 // A --replay file's record of a kept card that was not blank at its first session's start (src/lab/cardkeep.mjs):
 // {sectors, stored (sectors written)}, or null. session.json's card_kept field; for a session.jsonl, the
 // session.card.json beside it. The card itself is not in the log and a replay starts with a blank one, so the host says
@@ -489,6 +499,7 @@ export class Player {
     this.settings_not_saved = null;  // the last power lever's off without the application's settings save: the statement (power)
     this.carried_record = null;      // where the first session's controls started (off_positions then): session.json's carried
     this.card_out_record = false;    // the first slot empty at the first session's start: session.json's card_out
+    this.card_locked_record = false; // and its card locked: session.json's card_locked
     this.cards_start = { card: null, card2: null };   // the slots' cards then, {sectors, blank}: session.json's card, card2
     this.card_kept_record = null;    // the kept card at the first session's start, unless blank: session.json's card_kept
     this.unwound = false;            // a scripted session ended at a debug stop: nothing of it runs on (card_settle)
@@ -573,10 +584,12 @@ export class Player {
       if (this.off_positions !== null) this.env.logSink?.('session.carried.json', JSON.stringify(this.off_positions));
       // and the first card slot, when it starts empty (the holder's out; replayCardOut)
       this.card_out_record = !!STORAGE && this.env.card?.out === true;
+      // and its card's lock switch, when it is set (the holder's locked; replayCardLocked)
+      this.card_locked_record = !!STORAGE && this.env.card?.locked === true;
       // and a kept card with something on it (replayCardKept)
       const kept = STORAGE && this.env.card?.kept ? this.env.card.open() : null;
       if (kept?.data.size) this.card_kept_record = { sectors: kept.sectors, stored: kept.data.size };
-      if (this.card_out_record || this.card_kept_record) this.env.logSink?.('session.card.json', JSON.stringify({ out: this.card_out_record, ...(this.card_kept_record ? { kept: this.card_kept_record } : {}) }));
+      if (this.card_out_record || this.card_kept_record || this.card_locked_record) this.env.logSink?.('session.card.json', JSON.stringify({ out: this.card_out_record, ...(this.card_locked_record ? { locked: true } : {}), ...(this.card_kept_record ? { kept: this.card_kept_record } : {}) }));
     }
     const s = this.new_session(tab);
     // env.onPlaySession (the session replayer's recorder): the session and its lab as they stand right
@@ -1176,7 +1189,7 @@ export class Player {
     if (why !== null) { this.finish(inp, null, why); return; }
     const st = this.session?.storage ?? null, card = st ? st.card : this.env.card.open();
     const read = (lba, count) => card.read(lba, count);
-    const slot = { present: card.present, mounted: st ? st.mounted : false, session: st !== null, file: this.env.card.file ?? null,
+    const slot = { present: card.present, ...(card.locked && { locked: true }), mounted: st ? st.mounted : false, session: st !== null, file: this.env.card.file ?? null,
       kind: card.kind, sectors: card.sectors };
     if (op === 'copy' || op === 'part') { this.finish(inp, null, null, { card: { slot, ...(op === 'copy' ? this.card_copy(st, card) : this.card_part(inp)) } }); return; }
     this.finish(inp, null, null, { card: { slot, ...(op === 'list' ? view.list(read) : view.read(read, path)) } });
@@ -1268,7 +1281,7 @@ export class Player {
     const card = s ? s.storage?.second?.card ?? null : this.env.card2?.open() ?? null;
     this.finish(inp, null, null, { ports: { session: s !== null,
       usb: usb !== null ? { refused: usb } : s === null ? { cable: null, ...(this.a.usb === 'host' ? { host: 'on' } : {}) } : s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out' },
-      card2: slot2 !== null ? { refused: slot2 } : { present: !!card?.present, kind: card?.kind ?? null, sectors: card?.sectors ?? null, file: this.env.card2?.file ?? null } } });
+      card2: slot2 !== null ? { refused: slot2 } : { present: !!card?.present, ...(card?.locked && { locked: true }), kind: card?.kind ?? null, sectors: card?.sectors ?? null, file: this.env.card2?.file ?? null } } });
   }
   // The HDMI output's picture as it stands between ticks ({type: 'hdmiframe', after?}: the pages' HDMI row,
   // src/lab/playapi.mjs /api/hdmi-frame): a read as cardfiles is (nothing of the lab runs, no lab time passes, not in
@@ -1318,6 +1331,11 @@ export class Player {
       if (card && this.env.card && !this.host_cards.card) this.env.card = memoryCard({ sectors: card.sectors });
       if (card2 && this.env.card2 && !this.host_cards.card2) this.env.card2 = memoryCard({ sectors: card2.sectors });
       if (this.env.card) this.env.card.out = out;
+      // and its card locked, as it was: with its files, which a log does not hold, or out of the slot
+      if (replayCardLocked(this.a.replay, text, (p) => this.env.readReplay(p))) {
+        if (!this.env.card || (!out && !this.host_cards.card)) throw new ValueError(`--replay ${this.a.replay}: its first session started with a locked card in the slot, whose files the log does not hold, and the firmware cannot format a locked blank one`);
+        this.env.card.locked = true;
+      }
     }
     this.replaying = replay !== null;
     try { this.open_session(); } catch (e) {
@@ -1640,7 +1658,7 @@ export class Player {
       const rec = s.usb_input(get(inp, 'action'));
       return s.power_off_due() ? this.power_close(rec) : rec;
     }
-    if (t === 'card') {                                              // slot: 1 (the default) or 2; size: a new second card's GiB
+    if (t === 'card') {                                              // action: remove, insert, lock, unlock; slot: 1 (the default) or 2; size: a new second card's GiB
       const slot = has(inp, 'slot') ? get(inp, 'slot') : 1, size = has(inp, 'size') ? get(inp, 'size') : null;
       return s.card_input(get(inp, 'action'), slot, size);
     }
@@ -1870,6 +1888,7 @@ export class Player {
       ...(this.nvram_record ? { nvram: this.nvram_record } : {}),    // S-NVRAM: what each session started from (--replay)
       ...(this.carried_record ? { carried: this.carried_record } : {}),     // the first session's controls (--replay)
       ...(this.card_out_record ? { card_out: true } : {}),               // and its first card slot empty (--replay)
+      ...(this.card_locked_record ? { card_locked: true } : {}),         // and its card locked (--replay)
       ...Object.fromEntries(Object.entries(this.cards_start).filter(([, c]) => c).map(([k, c]) => [k, cardDoc(c)])),   // the slots' cards: their capacity, blank or not
       ...(this.card_kept_record ? { card_kept: this.card_kept_record } : {}),   // and a kept card not blank (--replay)
       ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}) };   // --cpu-faults lenient: the assumption hits

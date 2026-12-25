@@ -32,6 +32,7 @@ export const TOOLS = [
     card: str('An SD card image, written back in place. Default: a blank card in memory.'),
     card_put: list('Files to put on the card image before the boot, each DOS/PATH=LOCAL_FILE.'),
     no_card: bool('Start with the first slot empty; the token card:in puts the card in.'),
+    card_locked: bool('Start with the lock switch of the card set (E143, E146, E147): needs card with a card the firmware formatted, or no_card. The tokens card:lock and card:unlock move it while the card is out.'),
     lens: str('The lens on the mount: a key such as "olympus-12-100-4", or a part only one has. "none": the default 12-40mm, its focal length and aperture free. Not on a body with a built-in lens.'),
     hdmi: str('"on" gives the camera its HDMI port (E143, E146, E147), which hdmi:plug, shot:hdmi: and om_screenshot\'s output "hdmi" need.', { enum: ['off', 'on'] }),
     usb: str('What the token usb:plug plugs in: "cable" (the default), or "host", a USB host behind the cable: the camera shows its USB select screen (E143, E146, E147).', { enum: ['cable', 'host'] }),

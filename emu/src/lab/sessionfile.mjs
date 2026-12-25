@@ -26,7 +26,7 @@ export const SAVED_ARGS = Object.freeze({ lang: 'en', device: 'tft', a15: 'auto'
   x_mutant: null });
 const PAGE_FIELDS = ['client', 'cseq', 't_client'];
 // session_doc's fields that go into the file as they are
-const AS_IS = ['model', 'firmware', 'stand_ins', 'assumptions_in_use', 'lens_model', 'patch_audit', 'nvram', 'carried', 'card_out', 'card', 'card2', 'inputs_dropped', 'cpu_faults'];
+const AS_IS = ['model', 'firmware', 'stand_ins', 'assumptions_in_use', 'lens_model', 'patch_audit', 'nvram', 'carried', 'card_out', 'card_locked', 'card', 'card2', 'inputs_dropped', 'cpu_faults'];
 const NOT_COMPARED = ['idle', 'time', 'camapp', 'debug_api'];     // a replay's own (idle), player.mjs's refusals, one-sided
 
 const isDict = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

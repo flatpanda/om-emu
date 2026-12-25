@@ -45,7 +45,14 @@
 //               as UI_IN names it (I), is at the no-card level in S-KEYBITS' image (src/lab/play.mjs). On E139, E134
 //               and E125 (since 2026-11-22, docs/hle-gaps/4.8.md 4.8.17) the detect reads that UI_IN level alone (D), so
 //               the switch in S-KEYBITS' image is the slot's detect and no pin is written. On the other bodies the
-//               one card answers every port and no pin is written, as before
+//               one card answers every port and no pin is written, as before.
+//               A card has a lock switch (sdcard.mjs locked; the host's holder's locked at the start, or the Player's
+//               card input while the card is out), which only the slot's contact reads: where src/fw/facts.mjs
+//               cardProtect finds the pin the SD driver's write-protect read asks for (fact 'card.protect': E143,
+//               E146, E147), the lab sets it with the card in the slot, 1 for a locked card (D: the read answers
+//               protected for a pin that is not 0), and all else is the firmware's own (docs/hle-gaps/4.8.md 4.8.50):
+//               sdmem's card init marks the card, its write commands end with 0x1410 and send the card nothing. On
+//               the other bodies a locked card is refused
 //   S-SASICFILE (E134, src/fw/models.mjs card_fs.slave_file; since 2026-12-01, docs/hle-gaps/4.8.md 4.8.31) the second
 //               slot's card is the slave ASIC's: the file layer sends drive 1's requests to the slave over its
 //               mailbox and moves the data over CCI, so port 1 gets no command; src/lab/sasicfile.mjs answers them
@@ -100,14 +107,15 @@ import { K_CFLUSH } from './menu.mjs';
 import { strictCacheFlush } from '../core/mem.mjs';
 import { STUB } from './display.mjs';
 import { SdCard, SECTOR, NO_RESPONSE } from './sdcard.mjs';
-import { A, MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
+import { A, MODEL, MODEL_INFO, ON_LAB_MODEL, fact } from '../fw/model.mjs';
+import { FACTS } from '../fw/ports.mjs';
 import { RecFile, REC_NATIVE } from './rec.mjs';
 import { SlaveFile } from './sasicfile.mjs';
 import { pieces } from './movfile.mjs';
 import { openCardFs, cardDevice } from './cardfs.mjs';
 import { ALBUM_FILE, ALBUM_COUNT_AT } from './playindex.mjs';
 import { BOARD } from '../fw/board.mjs';
-import { STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
+import { valueAt, STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, CARD_PROTECT_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 class StorageError extends FirmwareError {}
@@ -117,7 +125,7 @@ class StorageError extends FirmwareError {}
 // 0, 0x508b0859); the drive status of a slot whose detect answers so (0x508a835f)
 const SLOTS = 2;
 export const SECOND = 1;
-const PIN_NO_CARD = 1;
+const PIN_NO_CARD = 1, PIN_LOCKED = 1;
 export const DRIVE_NO_CARD = 1;
 const MODULE_EVENT_POST = 0x50025095;      // E143's module event post (mediaFacts)
 
@@ -133,8 +141,10 @@ function storageFacts() {
   if (!f) throw new StorageError(`${MODEL}: src/fw/models.mjs card_fs is native but src/fw/facts.mjs fileSystem found no file system`);
   const { drive, ...lib } = STORAGE_LIB;
   return { ...f, ...lib, names: { ...f.names, drive }, detect: fact('card.detect', CARD_DETECT_E143).table, host: BOARD.sd, hls: cf.hls === 'rule' ? mediaFacts() : cf.hls ?? null,
-    recorder: fact('recorder', RECORDER_E143) ?? null, slots: cf.second_slot ? slotFacts() : null, slave: cf.slave_file ?? null };
+    recorder: fact('recorder', RECORDER_E143) ?? null, slots: cf.second_slot ? slotFacts() : null, protect: protectFacts(), slave: cf.slave_file ?? null };
 }
+// The slots' write-protect pins, null on a body whose build the rule reads none in (src/fw/facts.mjs cardProtect)
+const protectFacts = () => (ON_LAB_MODEL ? CARD_PROTECT_E143 : valueAt(FACTS[MODEL] ?? {}, 'card.protect') ?? null);
 // The second card slot where the MODELS entry gives it (card_fs.second_slot): the rule's facts (src/fw/facts.mjs
 // cardSlots, fact 'card.slots'; a body whose forms the rule does not read has none, and fact() throws here)
 // (pins null: a body whose detect reads UI_IN's level alone, E139, E134 and E125, docs/hle-gaps/4.8.md 4.8.17)
@@ -159,6 +169,16 @@ function mediaFacts() {
     ...(second ? { slots: [...m.slots, { kind: second.kind, switch: slotFacts().detect.switches[SECOND] }] } : {}) };
 }
 export const STORAGE = storageFacts();
+// Why a slot's card cannot be locked in the lab on this body (drive 0 or 1), or null
+export function lockRefusal(drive = DRIVE) {
+  if (!STORAGE?.hls) return `${MODEL} has no card with its HLS media side in the lab (src/fw/models.mjs card_fs.hls)`;
+  if (!STORAGE.protect) return `the rule reads no write-protect pin in ${MODEL}'s build (src/fw/facts.mjs cardProtect), so a locked card is not modelled there`;
+  if (!STORAGE.protect.pins[drive]) return `${MODEL}'s write-protect read has no pin for slot ${drive + 1}`;
+  return null;
+}
+// a card's lock switch as its holder kept it (env.card's, env.card2's locked, set at a session's end below; undefined:
+// the card's own state)
+export function holderLock(host, card) { if (card && host?.locked !== undefined) card.locked = host.locked; return card; }
 
 const OLYQEWR = [...RTOS].find(([, n]) => n === 'OlyQeWr')[0];
 const ALLOW = 0x100, NALLOW = 32, PRESET = 0x400, NPRESET = 128;   // the lab stub's tables (src/dev/stub.mjs)
@@ -217,6 +237,8 @@ export class Storage {
     this.card = this.host ? this.host.open() : new SdCard();
     this.card_start = { sectors: this.card.sectors, blank: this.card.data.size === 0 };    // before the insertion's format (the session log)
     if (this.host?.out) this.card.remove(); else this.card.insert();
+    holderLock(this.host, this.card);
+    if (this.card.locked && lockRefusal() !== null) throw new StorageError(`S-SDCARD: a locked card: ${lockRefusal()}`);
     // the second slot (f.slots: a body with its facts), empty unless the host gives its card (env.card2: {open() ->
     // SdCard or null, save(card)}) or the Player's card input puts one in (put_card); its own state, as the first
     // slot's below (inserted: held(), its mount request sent and no removal since)
@@ -226,6 +248,8 @@ export class Storage {
     if (this.second) this.put_card(session.card2 ?? null);         // (the session opened the host's, play.mjs)
     this.port_commands = [0, 0];   // S-SDCARD: the commands of each port
     this.pins = null;              // the card-detect pins' levels the lab wrote (f.slots), checked at each later write
+    this.locks = null;             // the write-protect pins' levels likewise (f.protect)
+    this.lock_preset = null;       // the stub's preset of an SoC write-protect pin's word, once a card was locked
     this.nand = new Uint8Array(f.nand.area[1]).fill(ERASED);
     this.nand_writes = 0;
     this.log = [];                 // [kind, detail] of every stand-in action at the bring-up and the insertion
@@ -295,6 +319,7 @@ export class Storage {
       lab.lt.allow.add(entries.get(t));
     }
     if (f.slots) this.detect_pins();                                 // before logsec's init asks the detect
+    this.protect_pins();                                             // and before the card's init asks the lock switch
     // S-SASICFILE: the second slot's card behind the slave ASIC (E134; src/lab/sasicfile.mjs)
     if (f.slave && this.second) this.slave = new SlaveFile(this, f.slave).install();
     lab.call(f.init, null, null, null, 2000000);
@@ -357,16 +382,49 @@ export class Storage {
       return level;
     });
   }
+  // S-SDCARD's write-protect pins (f.protect, src/fw/facts.mjs cardProtect): each slot's reads 1 with a locked card in
+  // the slot, else 0 (an empty slot's level on the camera is ?; the driver reads the pin only at a card's init). Three
+  // places: the body IO expander's input shadow (E143, E146), beside the card-detect pins and checked as they are; with
+  // H-IOEXPTASK the chip's pins, whose change the driver reads into the shadow itself (play.mjs card_input: before the
+  // card switch's push, whose settle runs it; protect_check after it); E147's a word of the SoC's in S-SDHOST's GPIO
+  // page, a preset of the lab stub from the first locked card on (without one the word reads as before)
+  lock_level(drive) { const c = drive === DRIVE ? this.card : this.second?.card; return c?.present && c.locked ? PIN_LOCKED : 0; }
+  protect_pins() {
+    const p = this.f.protect, sim = this.lab.sim;
+    if (!p) return;
+    const want = p.pins.map((_, i) => this.lock_level(i));
+    if (p.expander === null) {
+      const [[word, bit]] = p.pins;
+      if (this.lock_preset === null && !want[DRIVE]) return;
+      this.lock_preset ??= this._stub_free(PRESET, NPRESET, 16);
+      sim.write(STUB + PRESET + 16 * this.lock_preset, pack('<IIII', word, want[DRIVE] << bit, 0, 1));
+    } else if (this.s.ioexp_task) p.expander.forEach((pin, i) => this.s.ioexp_task.chip.set_pin(pin, want[i]));
+    else {
+      if (this.locks) this.protect_check(this.locks, 'the firmware wrote the IO expander\'s input shadow');
+      p.pins.forEach(([word, bit], i) => {
+        const w = sim.u32(word) >>> 0;
+        if (((w >>> bit) & 1) !== want[i]) sim.write(word, pack('<I', want[i] ? w | 1 << bit : w & ~(1 << bit)));
+      });
+    }
+    this.locks = want;
+  }
+  protect_check(want = this.locks, why = 'the IO expander\'s driver did not read its chip\'s pin') {
+    if (!this.f.protect?.expander || !want) return;
+    this.f.protect.pins.forEach(([word, bit], i) => {
+      if (((this.lab.sim.u32(word) >>> bit) & 1) !== want[i]) throw new StorageError(`S-SDCARD: slot ${i + 1}'s write-protect pin (${h8(word)} bit ${bit}) does not read ${want[i]}: ${why}`);
+    });
+  }
   // the SD driver's own card detect of a slot's port, natively: 0 a card in the slot
   detect(drive) { return this.lab.call(this.f.slots.detect.fn, { d0: drive }, null, null, 200000).d0 & 0xFFFF; }
   // S-SDHOST: the pages in the stub's allow table and the polled bit in its presets, in their first free entries
   install_host() {
-    const sim = this.lab.sim, free = (base, n, size) => {
-      for (let i = 0; i < n; i++) if (!(sim.u32(STUB + base + size * i + size - 4) & 1)) return i;
-      throw new StorageError(`S-SDHOST: the lab stub's table at +0x${base.toString(16)} is full`);
-    };
+    const sim = this.lab.sim, free = (base, n, size) => this._stub_free(base, n, size);
     for (const [page, size] of this.f.host.pages) sim.write(STUB + ALLOW + 12 * free(ALLOW, NALLOW, 12), pack('<III', page, size, 1));
     for (const [addr, value] of this.f.host.idle) sim.write(STUB + PRESET + 16 * free(PRESET, NPRESET, 16), pack('<IIII', addr, value, 0, 1));
+  }
+  _stub_free(base, n, size) {
+    for (let i = 0; i < n; i++) if (!(this.lab.sim.u32(STUB + base + size * i + size - 4) & 1)) return i;
+    throw new StorageError(`S-SDHOST: the lab stub's table at +0x${base.toString(16)} is full`);
   }
   _tid(entry, who) {
     const tids = [...this.lab.nk.tasks()].filter(([, [e]]) => e === entry).map(([t]) => t);
@@ -459,6 +517,8 @@ export class Storage {
     if (!this.card.present) throw new StorageError(`${who}: the insertion's requests with the card out of the slot`);
     let err = this._fat(c.mount, 'mount', who);
     if (err === f.unformatted) {
+      // a locked card is not formatted: sdmem's writes end with 0x1410 (D), so the insertion's format would fail
+      if (this.card.locked) throw new StorageError(`${who}: the card is locked and has no file system ${MODEL}'s firmware takes (mount 0x${err.toString(16)}): the firmware cannot format it, and the lab's first slot runs no unformatted card (S-CARD)`);
       // a kept card with anything on it is the user's: never formatted without the user (src/lab/cardkeep.mjs)
       if (this.host?.kept && this.card.data.size) throw new StorageError(`${who}: ${MODEL}'s firmware does not take the file system on the kept card ${this.host.file} (mount 0x${err.toString(16)}), and the insertion would format it: the card is left as it is (start with another card, or a blank one)`);
       err = this._fat(c.format, 'format', who);
@@ -814,15 +874,15 @@ export class Storage {
   }
   close() {
     if (this.host) this._keep(this.host, this.card);
-    if (this.host) this.host.out = !this.card.present;
+    if (this.host) { this.host.out = !this.card.present; this.host.locked = this.card.locked; }
     const c2 = this.second?.card ?? null;
-    if (c2 && this.second.host) this._keep(this.second.host, c2);
+    if (c2 && this.second.host) { this._keep(this.second.host, c2); this.second.host.locked = c2.locked; }
   }
   take_log() { return this.log.splice(0); }
   // the slot at run time (a card input's record, src/lab/play.mjs)
   slot(drive = DRIVE) {
     const st = drive === DRIVE ? this : this.refresh(drive);    // (the second slot's as the firmware has it now)
-    return { present: !!this.card_of(drive)?.present, mounted: st.mounted, removals: st.removals, insertions: st.insertions };
+    return { present: !!this.card_of(drive)?.present, ...(this.card_of(drive)?.locked && { locked: true }), mounted: st.mounted, removals: st.removals, insertions: st.insertions };
   }
   status() {
     return { mounted: this.mounted, formatted: this.formatted, dcf: this.dcf, drive_status: this.drive_status === null ? null : h8(this.drive_status),

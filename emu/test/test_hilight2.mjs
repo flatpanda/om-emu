@@ -196,7 +196,9 @@ export async function hilight2Session(device = 'tft') {
     key('play'); frame();
     const detail = key('info'), first = frame();
     ok(detail === 'SS_PLAY_SINGLE/ID_ST_DISP_DETAIL' && reg('HILIGHT1') === 0x220 && Array.isArray(first), `${detail}: HILIGHT1 ${h(reg('HILIGHT1'))}, ${Array.isArray(first) ? 'composes' : first}`);
-    // the picture (S-PLAYVIEW: the chart as it was taken) in both halves of the blink
+    // the picture (S-PLAYVIEW: its file on the card) in both halves of the blink. The lab's file holds each 8 x 8 block's
+    // mean, so the chart's darkest patch, noise about Y 11 with pixels at 0 as the scene gives it, has none at 0 here (X:
+    // E122 4125 before, 0 since, lowest 1): the shadow's marks are the live view's and the unit's to show
     let raw = [], on = [];
     if (kind === 2) {
       const halves = {};
@@ -210,7 +212,7 @@ export async function hilight2Session(device = 'tft') {
       ok(s.hilight_blink() === null, 'no blink reported');
     }
     const want = mark(raw), hiN = count(want, reg('HILIGHT3')) - count(raw, reg('HILIGHT3')), loN = count(want, reg('HILIGHT4')) - count(raw, reg('HILIGHT4'));
-    ok(raw.length === lv.length && same(on, want) && hiN > 500 && loN > 200 && loN < raw.length / 4, `the detail view ${kind === 2 ? 'in the blink\'s two halves' : 'held marked'}: ${raw.length} and ${on.length} pixels, ${on.filter((w, k) => w !== want[k]).length} not as by hand (${hiN} highlight, ${loN} shadow; BC3 ${kind === 2 ? h(reg('BC3')) : 'none'})`);
+    ok(raw.length === lv.length && same(on, want) && hiN > 500 && loN < raw.length / 4, `the detail view ${kind === 2 ? 'in the blink\'s two halves' : 'held marked'}: ${raw.length} and ${on.length} pixels, ${on.filter((w, k) => w !== want[k]).length} not as by hand (${hiN} highlight, ${loN} shadow; BC3 ${kind === 2 ? h(reg('BC3')) : 'none'})`);
     if (kind === 2) {
       pl.publish_frame();
       const seen = new Set();

@@ -825,7 +825,7 @@ export class TakeProbe {
       this.record({ task, queue: q, name: this.name(q), command: reply ? null : w[2], parameter: w[3], token: w[1], status: reply ? w[0] & 0xFFFF : null, sync: via === NB.imd_send_return, from, via, answer: reply ? 'native: TAKE\'s reply to the requester' : 'native' });
       return prev(h, r);
     }
-    if (task === 'TAKE_MAIN' && this.highres_held()) this.pixshift_merge(q, w, from);   // (throws)
+    if (task === 'TAKE_MAIN' && this.camapp.takepic_held?.highres) this.pixshift_merge(q, w, from);   // (throws; Live GND too, whose High Res Shot byte is 0)
     if (q === QID.LENS_EXEC && this.camapp.slens() && this.s.opts.mutant !== 'no-lensexec') return this.lens_exec(h, r, task, w, via, from);   // S-LENS
     if (!TAKE_REQ_QUEUES[q]) throw new TakeError(`${task} sends to ${this.name(q)} (queue 0x${q.toString(16)}) [${w.map(h8).join(' ')}] from ${h8(from)} (via ${h8(via)}): not a queue the probe knows`);
     let answer = 'none: word 0 is 0, nothing waits';

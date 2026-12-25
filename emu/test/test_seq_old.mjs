@@ -6,8 +6,10 @@
 //                  files the speed setting gives, numbered one after the other, a short press one, in E143's order of
 //                  callbacks; S2 again with S1 kept goes on in the same START_SHOOTING_PICTURE; half the speed, half
 //                  the files. An AE bracket of 3 frames, S2 held: three files, 0, -1 and +1 EV by their Exif and by the
-//                  scene's capture, and no more; three short presses take the same three; then a single picture at the plan's own exposure and
-//                  PLAY. The white-balance and ISO brackets (where REC_IMAGE's task does not run) and the others stop
+//                  scene's capture, and no more; three short presses take the same three; then a single picture at the
+//                  plan's own exposure and PLAY; a MODE_AUTOBKT left at the bracket with the switch off takes one
+//                  picture; on the bodies of AP the bracket chosen by the camera's own keys takes the three, and one
+//                  with the dial off AP. The white-balance and ISO brackets (where REC_IMAGE's task does not run) and the others stop
 //                  by name with no picture. Controls: the mutant no-aebkt (the properties not written) takes the
 //                  bracket's S2 at one exposure and on past 3; the mutant series-single takes one picture
 //   node emu/test/test_seq_old.mjs [--units]          (exit 1 on a failure)
@@ -18,6 +20,8 @@ process.env.OM_EMU_CARD ??= 'off';
 // an event until END_SHOOTING_PICTURE, and whose bracket switch is 606)
 export const SEQ_OLD_BODIES = ['E144', 'E130', 'E118', 'E148', 'E145'];
 const J = JSON.stringify, SHOOTING = /^SS_COMMON\//, SEQUENTIAL = 11, SINGLE = 0, MODE_RECVIEW = 19, AE_3F_1EV = 6;
+// the mode dial's place of AP on the bodies whose AP has AE Bracketing: OK, RIGHT to the eighth title, OK (X)
+const AP = { E130: 2, E133: 7, E140: 2, E142: 8 };
 // the date and time setting at the start, which S1 does not leave
 const START_PROMPT = { E145: ['menu'], E129: ['menu'], E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
 const START = 'START_SHOOTING_PICTURE,START_EXPOSE', SHUT = 'START_THROUGH_IMAGE_PROCESS,END_EXPOSE', END = 'END_SHOOTING_PICTURE';
@@ -119,6 +123,20 @@ export async function seqOldUnits() {
   ok(k.aebkt === null && J(k.wrote) === J([[34289, 0], [33409, 0], [33002, 0], [33425, 0]]) && k.aebkt_next() === false, `the bracket off: ${J(k.wrote)}`);
   k.all[31] = 1; k.aebkt_sync(); k.wrote.length = 0; k.all[31] = 0; k.all[5] = 30; k.aebkt_sync();
   ok(J(k.wrote) === J([[33425, 0]]), `... at HDR since: MODE_AUTOBKT left: ${J(k.wrote)}`);
+  // the application's own bracket, in MODE_AUTOBKT with MODE_BRACKET_AE at 0; one the lab wrote ends with
+  // MODE_BRACKET_AE; one left of an earlier session with the switch off is taken back, and is no bracket
+  const app = at({ 31: 1, 5: 4 });
+  app.aebkt_sync();
+  const taken = J([app.aebkt, tried(() => app.release_refused())]);
+  app.all[31] = 0; app.all[5] = 0; app.aebkt_sync();
+  ok(taken === '[{"count":3,"step":85,"at":0,"lent":false},null]' && app.aebkt === null, `the application's own AE bracket: ${taken}, then ${J(app.aebkt)}`);
+  const lent = at({ 30: 4, 31: 1 });
+  lent.aebkt_sync(); lent.all[5] = 4; lent.all[30] = 0; lent.wrote.length = 0; lent.aebkt_sync();
+  ok(lent.aebkt === null && J(lent.wrote) === J([[34289, 0], [33409, 0], [33002, 0], [33425, 0]]), `the lab's own write ends with MODE_BRACKET_AE: ${J([lent.aebkt, lent.wrote])}`);
+  const left = at({ 30: 4, 5: 4 });
+  left.aebkt_sync();
+  ok(left.aebkt === null && tried(() => left.release_refused()) === null && J(left.wrote) === J([[34289, 0], [33409, 0], [33002, 0]]), `left of an earlier session, the switch off: ${J(left.wrote)}`);
+  ok(/MODE_AUTOBKT, setting 5, at 30/.test(refused({ 31: 1, 5: 30 })), 'HDR\'s value with the switch on is refused');
   const own = at({ 30: 4 }, {}, { drive_ids: { ...ids, bracket: { ...ids.bracket, menu: null, auto: null } } });
   own.aebkt_sync(); own.aebkt_next();
   ok(J(own.wrote) === J([[25841, 0], [25841, 1]]), `without MODE_AUTOBKT its place alone: ${J(own.wrote)}`);
@@ -209,6 +227,22 @@ export async function seqOldSession() {
       group(x, x.ids.drive, SINGLE);
       const last = press(x, 600);
       ok(last.length === 1 && last[0].t === one[0].t && last[0].N === one[0].N && seen(x) === `${START},END_EXPOSE,${END},START_THROUGH_IMAGE_PROCESS`, `${MODEL}: the bracket off, a single picture at the plan's exposure: ${list(last)}; ${seen(x)}`);
+      if (x.ids.bracket.auto !== null) {                       // what S-NVRAM keeps of the lab's write, the switch off since
+        group(x, x.ids.bracket.auto, AE_3F_1EV);
+        const after = press(x, 40);
+        ok(after.length === 1 && x.s.lab.get(x.ids.bracket.auto) === 0, `${MODEL}: MODE_AUTOBKT left at the bracket, the switch off: ${list(after)}, then ${x.s.lab.get(x.ids.bracket.auto)}`);
+      }
+      if (AP[MODEL] !== undefined) {                           // AE Bracketing by the camera's own keys, and the dial back
+        const keys = [...new Array(7).fill('right'), 'ok'], b = x.ids.bracket, now = () => [b.menu, b.ae, b.auto].map((i) => x.s.lab.get(i));
+        const dial = (value) => { x.pl.run_input({ type: 'switch', id: 'mode_dial', value }); x.idle(1500); };
+        dial(AP[MODEL]); x.press('ok', 800);
+        for (const k of keys) x.press(k, 800);
+        const set = now(), three = press(x, 1500), rel = three.map((f) => ev(f, three[0]));
+        ok(J(set) === J([1, 0, AE_3F_1EV]) && three.length === 3 && consecutive(three) && [0, -1, 1].every((v, k) => Math.abs(rel[k] - v) < 0.4), `${MODEL}: AP's AE Bracketing by the keys: the switch, MODE_BRACKET_AE and MODE_AUTOBKT at ${set}; S2 held: ${list(three)} (${rel.map((v) => v.toFixed(2))} EV)`);
+        dial(1);
+        const single = press(x, 600);
+        ok(single.length === 1 && x.s.lab.get(b.menu) === 0 && x.s.lab.get(b.auto) === 0, `${MODEL}: the dial off AP, S2 held: ${list(single)}, the three at ${now()}`);
+      }
       x.press('play', 1500);
       ok(/^SS_PLAY_/.test(x.state()), `${MODEL}: PLAY after it: ${x.state()}`);
     } catch (e) { ok(false, `${MODEL}: ${String(e.stack).slice(0, 700)}`); }

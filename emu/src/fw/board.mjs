@@ -258,6 +258,10 @@ export const FAMILIES = {
     // handler 0x5004d09c (0x5004ccc7). E143's (D); E146's and E147's inits attach IRQ 319 the same way (0x5004e749,
     // 0x5004e4f5, D), their drivers' register paths not read; passive until a conversion starts
     adc: { base: 0x98C00000, irq: 319 },
+    // the USB device controller, its glue USBTOP and the clock block's words (src/dev/dwc3.mjs, its evidence there;
+    // docs/hle-gaps/4.10.md 4.10.8); IRQ 223: PC_UAM attaches it at level 5 with the handler 0x5102a9ad. E143's (D);
+    // E146's and E147's drivers name the same words. On the machine with its usb option alone (--usb host)
+    usb: { core: 0x9A600000, glue: 0x9A620000, phy: 0x9A618000, irq: 223 },
     // the dial encoder block (src/dev/encoder.mjs; docs/hle-gaps/4.7.md 4.7.41): its two banks' words (the encoder
     // driver 0x50059eee..0x5005a089: +0x00..+0x3c, +0x80..+0xbc) and IRQ 318, which the driver's init 0x50059ec1
     // attaches at level 5 with the handler 0x5005a021. E143's (D); E146's and E147's drivers are the same instructions
@@ -382,7 +386,7 @@ export const FAMILIES = {
     encoder: UNKNOWN,
     // the HDMI port and the lens mount: not read on this family; the deferred-call triggers per body, read by
     // src/fw/facts.mjs (deferredCalls: the six words 0x9b800030..0x9b800044 and IRQs 29..34 on every body of the family)
-    hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
+    hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN,
     // the imgpro unit on this family, at 0x9cb00000 with IRQ 152 and the older register layout (src/dev/imgpro.mjs
     // LAYOUTS 2, S-IMGPRO; docs/model-survey.md finding 188): the go enables the IRQ on the calling core and starts the
     // unit (E144 0x50355ce9), the library's attach gives it the handler 0x5035f673 (0x5035f908). The base, the 40 offsets
@@ -530,7 +534,7 @@ export const FAMILIES = {
     // and IRQs 30..33 on all three, in the stub page 0x9b800000 before 2026-10-30)
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
     // (encoder: their driver is the E144 family's on IRQ 116, but their encoder init is of another form: finding 182)
-    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
+    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, imgpipe: UNKNOWN,
     // the RAW codec CIC: the E144 family's unit, but IRQ 96 (E118's init 0x50a92bed attaches it at level 5; its start
     // 0x50a92d6a makes the same writes from a caller's block of its own; D, the three images: test/test_cic_old.mjs driverForm; docs/model-survey.md finding 189); passive until a start

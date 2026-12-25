@@ -18,6 +18,7 @@ import { Engine } from './dev/engine.mjs';
 import { Stub } from './dev/stub.mjs';
 import { Scpu } from './dev/scpu.mjs';
 import { Hdmi } from './dev/hdmi.mjs';
+import { Dwc3 } from './dev/dwc3.mjs';
 import { AudioPort } from './dev/audio.mjs';
 import { LinkPins } from './dev/linkpins.mjs';
 import { IsPins } from './dev/ispins.mjs';
@@ -99,12 +100,13 @@ export function onMachine(fn) {
 // each, and HLE calls its stub(pc, name) for every stand-in that fires; null, the default: none, and nothing changes),
 // hdmi (the HDMI port's transmitter, its hot-plug pin and the sink, src/dev/hdmi.mjs; false, the default: none, and
 // their addresses stay the lab stub's), audio (the audio serial port and the SCA page, src/dev/audio.mjs; false, the
-// default: none, and their addresses stay the lab stub's), touchInt (the touch panel controller's INT, GIO pin 110
-// or the body's own pin, on a board that gives tp_int, in the GIO key pins' device, src/dev/gio.mjs; a play session
-// with the touch on sets it, src/lab/play.mjs A-TPINT; false, the default: not modelled), isPins (the body IS
-// controller's link pins, src/dev/ispins.mjs, on a board that gives is_link; a play session with is_mcu sets it,
-// src/lab/play.mjs; false, the default: none, and their words stay the lab stub's), cores (a second MN103 core
-// on the bus, src/core/cores.mjs:
+// default: none, and their addresses stay the lab stub's), usb (the USB device controller and its glue, src/dev/dwc3.mjs,
+// on a board that gives usb; false, the default: none, their addresses unmapped), touchInt (the touch panel
+// controller's INT, GIO pin 110 or the body's own pin, on a board that gives tp_int, in the GIO key pins' device,
+// src/dev/gio.mjs; a play session with the touch on sets it, src/lab/play.mjs A-TPINT; false, the default: not
+// modelled), isPins (the body IS controller's link pins, src/dev/ispins.mjs, on a board that gives is_link; a play
+// session with is_mcu sets it, src/lab/play.mjs; false, the default: none, and their words stay the lab stub's), cores
+// (a second MN103 core on the bus, src/core/cores.mjs:
 // {second: its core number, quantum: the interleave's instructions}; null, the default: CPU 0 alone, nothing changes),
 // snor (the serial NOR flash's read DMA, src/dev/snor.mjs S-SNOR, on a board that gives it: {head, tail, rate}, each
 // with its default; null, the default: none, and its addresses stay the lab stub's),
@@ -125,7 +127,7 @@ export function onMachine(fn) {
 // time, the lab clock moving only by the lab's doorbells, kept selectable for comparison: OM_MACHINE time=lab).
 export const WATCH_LOG_MAX = 200000;
 export const TIME_DEFAULT = Object.freeze({});
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, audio = false, touchInt = false, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -201,6 +203,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   bus.onRemap = windowRemapped;                // the decode slots of window pcs, the main-loop return (interp.mjs)
   const intc = new Intc(m);
   const scpu = new Scpu(m, lclock, intc, SCPU_DOORBELL);
+  const usbDev = usb ? new Dwc3(m, intc, bus, BOARD.usb) : null;
   const hdmiPort = hdmi ? new Hdmi(m, intc, HDMI_WINDOW, HDMI_DOORBELL) : null;
   // the sub-CPU link's GIO pins, on a board that gives them (src/dev/linkpins.mjs; the lab wires the sub-CPU)
   const linkPins = boardKnows('scpu_link') ? new LinkPins(m, intc, BOARD.scpu_link) : null;
@@ -368,7 +371,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const limitStop = () => { const f = limitFault(); trap(f); return f.code === 7 ? { kind: 'limit', code: 7 } : { kind: 'fault', code: f.code }; };
   Object.assign(m, {
     cores,
-    devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(isPins ? { ispins: isPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
+    devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(usbDev ? { usb: usbDev } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(isPins ? { ispins: isPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
       ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
       ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(cic ? { cic } : {}), ...(snor ? { snor } : {}), ...(nand ? { nand } : {}), ...(dspeng ? { dspeng } : {}), ...(uart ? { uart } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
       ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },

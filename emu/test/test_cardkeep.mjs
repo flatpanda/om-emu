@@ -22,7 +22,9 @@ import { spawnSync } from 'node:child_process';
 import { MODEL } from '../src/fw/model.mjs';
 import { SdCard, SECTOR, cardImage, cardFromImage } from '../src/lab/sdcard.mjs';
 import { keptCard, QUIET_NS, RETRY_MS, STILL_MS } from '../src/lab/cardkeep.mjs';
-import { cardChoice, cardDefault, openKeptCard, holdCard } from '../host/card.mjs';
+import { cardChoice, cardDefault, openKeptCard, holdCard, cardHolder, fileCard, secondCard } from '../host/card.mjs';
+import { writeFileAtomic } from '../host/atomic.mjs';
+import { fileNvram } from '../host/nvram.mjs';
 import { replayCardKept } from '../src/lab/player.mjs';
 import * as OPFS from '../web/opfs.mjs';
 import { FakeDir, FakeLocks, installFakeOpfs } from './fakeopfs.mjs';
@@ -168,6 +170,29 @@ export async function cardkeepUnits() {
     fs.utimesSync(lock, 1, 1); ok(holdCard(file).release, 'a lock from before the machine\'s start is taken over');
     const gone = spawnSync(process.execPath, ['-e', '']).pid;
     fs.writeFileSync(lock, String(gone)); ok(holdCard(file).release && fs.readFileSync(lock, 'utf8') === String(process.pid), 'a lock whose process is gone is taken over');
+    // a symbolic link to a card on another disk: the card it names is saved, the link stays (the session's card and
+    // the settings' file too), and both names have one lock
+    const far = path.join(tmp, 'far'), real = path.join(far, 'real.omsd'), link = path.join(tmp, 'link.omsd'), via = path.join(tmp, 'via.omsd');
+    const linked = () => fs.lstatSync(link).isSymbolicLink() && fs.lstatSync(via).isSymbolicLink() && fs.readdirSync(far).join() === 'real.omsd';
+    const has = (s) => cardFromImage(new Uint8Array(fs.readFileSync(real))).data.has(s);
+    fs.mkdirSync(far); fs.symlinkSync('link.omsd', via); fs.symlinkSync('far/real.omsd', link);
+    const lk = openKeptCard(via);
+    for (const [s, b] of fat.data) lk.open().writeSector(s, b);
+    lk.save();
+    ok(linked() && has(0), 'a link to a card that is not there yet: made where the link says, the link kept');
+    lk.open().writeSector(fat.sectors - 1, sector(9)); lk.save();
+    const fc = fileCard(via), fcc = fc.open();
+    fcc.writeSector(fat.sectors - 2, sector(9)); fc.save(fcc);
+    ok(linked() && has(fat.sectors - 1) && has(fat.sectors - 2), 'a kept card and a session\'s card saved through a link');
+    const lh = holdCard(via);
+    ok(fs.existsSync(`${real}.lock`) && cardHolder(real, 0)?.pid === process.pid && cardHolder(link, 0)?.pid === process.pid, 'a hold by the link holds the card itself');
+    lh.release();
+    ok(/a card of its own/.test(thrown(() => secondCard(link, undefined, real)) ?? '') && secondCard(file, undefined, real).card2, 'the first slot\'s card is not the second\'s by a link either; control: another card is');
+    const loop = path.join(tmp, 'loop'); fs.symlinkSync('loop', loop);
+    ok(/ELOOP/.test(thrown(() => writeFileAtomic(loop, 'x')) ?? '') && fs.lstatSync(loop).isSymbolicLink(), 'a link to itself is refused and left');
+    const nvLink = path.join(tmp, 'nv.json'), nvReal = path.join(far, 'nv.json');
+    fs.symlinkSync(nvReal, nvLink); fileNvram(nvLink).saveScpu({ 0: 1 });
+    ok(fs.lstatSync(nvLink).isSymbolicLink() && fs.existsSync(nvReal), 'the settings saved through a link');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   // ---- the browser's store, on an OPFS in memory
   const root = new FakeDir().seed({ [`firmware-${MODEL}/manifest.json`]: '{}', 'card-E999/card-a.json': '{}' }), restore = installFakeOpfs(root, new FakeLocks());

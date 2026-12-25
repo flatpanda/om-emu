@@ -2,15 +2,29 @@
 // bytes go to a temporary file beside it, then a rename puts it in place, so a reader (another process, or the next
 // session) sees the old file or the new one, never a part. The temporary name carries the process id and a counter,
 // so two processes (or two writes in one) saving the same file never share one; a failed write removes its temporary
-// file and throws the write's error. Node-only (host/).
+// file and throws the write's error. A symbolic link is followed, as a read of it is: the file it names is replaced,
+// not the link. Node-only (host/).
 import fs from 'node:fs';
+import path from 'node:path';
+
+// The file a path names, its symbolic links followed (the last name's: a rename follows the directories' by itself),
+// also when there is no such file yet
+export function linkTarget(file) {
+  let f = file;
+  for (let i = 0; i < 40; i++) {
+    let to;
+    try { to = fs.readlinkSync(f); } catch { return f; }       // no link, or no file
+    f = path.resolve(fs.realpathSync(path.dirname(f)), to);
+  }
+  throw Object.assign(new Error(`ELOOP: too many symbolic links, '${file}'`), { code: 'ELOOP' });
+}
 
 let seq = 0;
 export function writeFileAtomic(file, data) {
-  const tmp = `${file}.${process.pid}.${++seq}.tmp`;
+  const to = linkTarget(file), tmp = `${to}.${process.pid}.${++seq}.tmp`;
   try {
     fs.writeFileSync(tmp, data);
-    fs.renameSync(tmp, file);
+    fs.renameSync(tmp, to);
   } catch (e) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* the error thrown is the write's */ }
     throw e;

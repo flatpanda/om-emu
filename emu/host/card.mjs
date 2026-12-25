@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { writeFileAtomic } from './atomic.mjs';
+import { writeFileAtomic, linkTarget } from './atomic.mjs';
 import { keptCard } from '../src/lab/cardkeep.mjs';
 import { keptCardOf } from '../web/cardfiles.mjs';
 import { SdCard, cardImage, cardFromImage, cardSectors, memoryCard } from '../src/lab/sdcard.mjs';
@@ -91,10 +91,12 @@ export function openKeptCard(file, { sectors = null, note = () => {} } = {}) {
   return keptCard({ card, place, note });
 }
 
+// A kept file's lock is beside the file itself, whatever symbolic link names it: two names of one card share it
+const lockOf = (file) => `${linkTarget(file)}.lock`;
 // Who holds a kept file's lock (the card's or the settings'): null (free, or left by a process that is gone), {own: true} (the process own), or
 // {pid, lock} of another player that runs
 export function cardHolder(file, own = process.pid) {
-  const lock = `${file}.lock`;
+  const lock = lockOf(file);
   let pid = 0, old = false;
   try { pid = Number(fs.readFileSync(lock, 'utf8')); old = fs.statSync(lock).mtimeMs < Date.now() - os.uptime() * 1000; } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   if (pid === own) return { own: true };
@@ -107,7 +109,7 @@ export function cardHolder(file, own = process.pid) {
 // save its own pictures, or settings, over the other's. The holder's process id is in <file>.lock while it runs (a restart by process.execve keeps the id, so it finds its own);
 // a lock whose process is gone, or from before the machine's last start, is taken over. Returns {release()}, or {pid, lock} of the player that holds it.
 export function holdCard(file) {
-  const lock = `${file}.lock`, release = () => { try { if (fs.readFileSync(lock, 'utf8') === String(process.pid)) fs.rmSync(lock); } catch { /* gone */ } };
+  const lock = lockOf(file), release = () => { try { if (fs.readFileSync(lock, 'utf8') === String(process.pid)) fs.rmSync(lock); } catch { /* gone */ } };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (;;) {
     try { fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); return { release }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
@@ -152,6 +154,7 @@ export function secondCard(file, size, first) {
   if (!file && !size) return {};
   const sectors = size ? { sectors: cardSectors(size) } : {};
   if (!file) return { card2: memoryCard(sectors) };
-  if (first && path.resolve(file) === path.resolve(first)) throw new Error(`secondCard: ${file} is the first slot's card file (OM_EMU_CARD): the second slot takes a card of its own`);
+  const place = (f) => { const t = linkTarget(path.resolve(f)); try { return path.join(fs.realpathSync(path.dirname(t)), path.basename(t)); } catch { return t; } };
+  if (first && place(file) === place(first)) throw new Error(`secondCard: ${file} is the first slot's card file (OM_EMU_CARD): the second slot takes a card of its own`);
   return { card2: fileCard(file, sectors) };
 }

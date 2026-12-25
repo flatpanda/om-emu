@@ -190,6 +190,11 @@ export const FAMILIES = {
     // E143's, E146's and E147's (D: src/fw/facts.mjs nandDriver reads both from each driver, and the lab compares
     // them); passive until the lab connects the chip's content
     nand: { base: 0x98D01000, irq: 237 },
+    // the image library's local tone correction unit at 0x9c500000 (src/dev/imgsat.mjs, S-IMGSAT; docs/hle-gaps/4.8.md
+    // 4.8.55): its registers (every operand of its driver 0x5050bc2b..0x5050c3db and of the handler 0x5048bf14:
+    // +0x000..+0x3ffc) and IRQ 298, which 0x5048c3a0 attaches with that handler and each go enables on the calling core
+    // (0x5050c23e). E143's (D); E146's and E147's drivers make the same accesses (X); passive until a start
+    imgsat: { base: 0x9C500000, irq: 298 },
     // the RAW codec CIC at 0x9be80000 (src/dev/cic.mjs, S-CIC; docs/hle-gaps/4.8.md 4.8.36): its registers (every
     // operand of its driver 0x5101722a..0x510175d4: +0x000..+0x3c8) and IRQ 280, which its init 0x51017051 attaches
     // with the handler 0x51017197 at level 5 on CPUs 0..3 and each start enables. E143's (D); E146 and E147 sit on the
@@ -396,7 +401,7 @@ export const FAMILIES = {
     // unit (E144 0x50355ce9), the library's attach gives it the handler 0x5035f673 (0x5035f908). The base, the 40 offsets
     // and the go's IRQ are the same on the thirteen bodies (X, a scan; test_imgpro.mjs --images). 0x9c600000, E143's base,
     // is another unit here (100 offsets, E144 0x5082a364..0x5082b6a6, D); passive until a start
-    imgpro: { base: 0x9CB00000, irq: 152, layout: 2 }, imgpro11: UNKNOWN, imgpro12: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
+    imgpro: { base: 0x9CB00000, irq: 152, layout: 2 }, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
     // the RAW codec CIC at 0x9b700000 (src/dev/cic.mjs, S-CIC's layout OLD; docs/model-survey.md finding 189): 28 of
     // E143's 39 registers, the driver one sequence on every body of the family (E142's start 0x50b93526, end
     // 0x50b93694, handler 0x50b936ac), and IRQ 145, which its init (E142 0x50b93384, called at 0x50171ceb) attaches with the
@@ -539,7 +544,7 @@ export const FAMILIES = {
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
     // (encoder: their driver is the E144 family's on IRQ 116, but their encoder init is of another form: finding 182)
     scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
-    imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
+    imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
     // the RAW codec CIC: the E144 family's unit, but IRQ 96 (E118's init 0x50a92bed attaches it at level 5; its start
     // 0x50a92d6a makes the same writes from a caller's block of its own; D, the three images: test/test_cic_old.mjs driverForm; docs/model-survey.md finding 189); passive until a start
     cic: { base: 0x9B700000, irq: 96, layout: 'OLD' },

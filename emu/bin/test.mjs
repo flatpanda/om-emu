@@ -862,6 +862,15 @@ if (take("unit 11 (S-IMGPRO11)")) {
     if (b.status !== 0) { bl.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
   }
 }
+// the local tone correction unit's model (S-IMGSAT) on a bare machine; the firmware's driver on it runs in playback's
+// colour edits (test_coloredit.mjs)
+if (take("the local tone correction unit (S-IMGSAT)")) {
+  const { imgsatUnits } = await import('../test/test_imgsat.mjs');
+  const iu = imgsatUnits();
+  console.log(`the local tone correction unit (S-IMGSAT), its units: ${iu.checks - iu.bad.length}/${iu.checks}`);
+  iu.bad.forEach((x) => console.log('  ', x));
+  bad += iu.bad.length;
+}
 // the image engine's emulator (src/dev/fenykl/, atx's fenykl ported) on its recorded words, and E137's own jobs on it
 // through the firmware's wrapper, setter, status and finisher (host/dspjob.mjs; test_fenykl.mjs --jobs, its process,
 // which runs the word units again before the jobs)

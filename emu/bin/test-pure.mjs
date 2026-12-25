@@ -33,6 +33,7 @@
 // the image engine's register file (test_dspeng.mjs dspengUnits, S-DSPENG), the debug UART's
 // (test_uart.mjs uartUnits), the face detector's engines' refusals (test_face.mjs faceUnits),
 // unit 11's register file (test_imgpro11.mjs imgpro11Units, S-IMGPRO11),
+// the local tone correction unit's register file (test_imgsat.mjs imgsatUnits, S-IMGSAT),
 // the image engine's emulator on the words fenykl's own Python ran (test_fenykl.mjs fenyklWordUnits),
 // unit 12's register file and the pipeline block's still mode (test_imgpro11.mjs stillUnits, S-IMGPRO12, S-PIPESTILL),
 // the lab's baseline JPEG decoder and the pipeline block's register file (test_imgpipe.mjs jpegUnits, imgpipeUnits,
@@ -166,6 +167,7 @@ import { dspengUnits } from '../test/test_dspeng.mjs';
 import { uartUnits } from '../test/test_uart.mjs';
 import { faceUnits } from '../test/test_face.mjs';
 import { imgpro11Units, stillUnits } from '../test/test_imgpro11.mjs';
+import { imgsatUnits } from '../test/test_imgsat.mjs';
 import { fenyklWordUnits } from '../test/test_fenykl.mjs';
 import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.mjs';
 import { touchshotUnits } from '../test/test_touchshot.mjs';
@@ -390,6 +392,7 @@ report('the image engine\'s register file: an allowed run\'s end, an abort, refu
 report('the debug UART: a core\'s characters as lines, the free count, refusals (A-UARTFREE)', uartUnits());
 report('the face detector\'s engines: refused by name', faceUnits());
 report('unit 11\'s register file: the start pair, the end and its IRQ, refusals (S-IMGPRO11)', imgpro11Units());
+report('the local tone correction unit\'s register file: two runs, no map written, refusals (S-IMGSAT)', imgsatUnits());
 report('the image engine\'s emulator (src/dev/fenykl/) on fenykl\'s recorded words: notes and states as the Python\'s', fenyklWordUnits());
 report('unit 12\'s register file and the pipeline block\'s still mode: storage, the still\'s go kept, refusals (S-IMGPRO12, S-PIPESTILL)', stillUnits());
 report('the lab\'s baseline JPEG decoder against the independent one (src/lab/jpeg.mjs, refs/jpeg.mjs)', jpegUnits());

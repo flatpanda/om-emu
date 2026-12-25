@@ -756,6 +756,7 @@ export class Player {
     if (pipe?.matrix_runs) used.push('A-IMGPIPE-19');                                       // its matrix other than the identity (Saturation at a level)
     if (pipe?.v420_runs) used.push('A-IMGPIPE-20');                                        // a decode of a 4:2:0 file put on the card
     if (pipe?.odd_runs) used.push('A-IMGPIPE-21');                                         // a decode of a picture of an odd size
+    if (this.session?.lab?.sim?.m?.devices?.imgsat?.runs) used.push('S-IMGSAT', 'A-IMGSAT-1', 'A-IMGSAT-2');   // the local tone correction unit (JPEG Edit's Shadow Adj; imgsat.mjs)
     if (pipe?.texture_runs) used.push('S-PIPETEX', 'A-IMGPIPE-1');                          // the texture program (E147's Grainy Film)
     if (pipe?.raw_runs) used.push('A-IMGRAW-1');                                             // the raw programs (a multiple exposure's sum; imgraw.mjs)
     if (this.session?.camapp?.play_faces) used.push('S-PLAYFACE', 'A-PLAYFACE-1');           // the play module's face detection answered (E146, E147)

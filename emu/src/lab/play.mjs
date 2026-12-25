@@ -32,7 +32,7 @@ import { UsbDevice } from './usbdev.mjs';
 import { takeQueueNames } from './take.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
-import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, lvStateSetting, evfRefused, heapBlocks, caTouchEvent, callAt, loggerFlag, heapMemory } from '../fw/facts.mjs';
+import { IIC_WAITS_E143, TOUCH_TASK_QUEUE_E143, MODE_DIAL_E143, SIO_E143, AD_E143, POWER_OFF_LIB, dialPost, joystickInit, lvStateSetting, evfRefused, heapBlocks, caTouchEvent, callAt, loggerFlag, heapMemory, outputHolds } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { GUI_TOUCH_E143, TAKE_FILLS_E143, UI_OUT_START_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
@@ -4222,8 +4222,9 @@ export class PlaySession extends N.NavSession {
     return this.end(tag, 'dial', posted, [], { dial: { slot, word: h8(word), count: 1, path: this.encoder ? 'encoder' : 'writer' },
       uiin: codes.map((x) => ({ code: h8(x), ev: this.tables.ev_name(x) })), dial_unread: unread });
   }
-  // LV button / eye sensor (M10B): a live switch with the GUI told. The eye sensor's state is the shown device: with no
-  // value it changes it, value 1 / 0 asks for the EVF / the TFT; LV switches to the other device.
+  // LV button / eye sensor (M10B): a live switch with the GUI told. The eye sensor's state is the display the user
+  // looks at (asked), the shown device but where the application shows its own: with no value it changes it, value 1 / 0
+  // asks for the EVF / the TFT; LV switches to the other device, on an adjust screen (output_held) from the one asked.
   display_input(cid, value = null) {
     const c = BY_ID.get(cid);
     if (c.status === 'not-wired') throw new ValueError(`${c.name}: not wired (${c.reason})`);
@@ -4235,14 +4236,22 @@ export class PlaySession extends N.NavSession {
       want = near ? 'evf' : 'tft';
     } else {
       if (value !== null) throw new ValueError('lv: a button, it takes no value');
-      want = this.device === 'tft' ? 'evf' : 'tft';
+      want = (this.output_held() === null ? this.device : this.asked) === 'tft' ? 'evf' : 'tft';
     }
     if (want === this.device && want === this.asked) {
       this.begin(`${String(this.steps.length).padStart(2, '0')}-${cid} (no change)`);
       return this.end(`${cid}: already ${want}`, 'display', [], [], { device: want });
     }
-    if (this.device !== this.asked || this.keeps_evf(want)) return this.eye_input(want, cid);
+    if (this.device !== this.asked || this.output_held() !== null || this.keeps_evf(want)) return this.eye_input(want, cid);
     return this.live_switch(want, cid);
+  }
+  // the display an adjust screen holds ('tft' or 'evf'), or null: getOutputDisplay's flags (src/fw/facts.mjs outputHolds;
+  // docs/hle-gaps/4.9.md 4.9.11). EVF Adjust shows itself in the viewfinder and Monitor Adjust on the monitor, whichever
+  // the user looks at: the flags go before the monitor position and the eye sensor, by which it answers again at the end
+  output_held() {
+    if (this.lab === null || isUnmapped(OUTPUT_DISPLAY)) return null;
+    const h = (this._holds ??= outputHolds(this.lab.image, OUTPUT_DISPLAY)), on = (a) => a !== null && this.lab.sim.u32(a) === 1;
+    return on(h.external) || on(h.internal) ? 'evf' : on(h.monitor) ? 'tft' : null;
   }
   // whether the application would stay on the EVF with the eye off the finder: with the monitor turned to the body
   // the menu and playback are the EVF's whatever the eye sensor says. Asked of getOutputDisplay with that eye state;
@@ -4255,7 +4264,7 @@ export class PlaySession extends N.NavSession {
     try { return this.output_choice() === 'evf'; } finally { this.asked = asked; lab.sim.write(EYE_WORD, eye); }
   }
   // The eye or LV input while the application shows the display it has chosen itself (follow_output: the monitor closed
-  // and the menu up, the USB cable in): only the eye sensor's state is the input (H-EYESTATE), and what the application
+  // and the menu up, the USB cable in, an adjust screen): only the eye sensor's state is the input (H-EYESTATE), and what the application
   // makes of it is followed at the step's end
   eye_input(want, cid) {
     const busy = this.gui_busy();
@@ -4278,7 +4287,8 @@ export class PlaySession extends N.NavSession {
   // The display the firmware shows, where it is not the one the lab shows: the application changes its output without
   // an eye or LV input too. X: with the monitor closed (turned to the body, no output) MENU and PLAY open the EVF and
   // the way back to the shooting screen closes it (E143, E147: the opened word 2, the property 8, then 0 and 0); the USB
-  // cable's plug with the eye at the finder opens the TFT. Under control camapp 3 the firmware has opened the device
+  // cable's plug with the eye at the finder opens the TFT; EVF Adjust and Monitor Adjust open their own display and go
+  // back at their end (output_held; E143, E146, E147, E148). Under control camapp 3 the firmware has opened the device
   // itself; else the request is S-TRAACK's, which writes the property and has the asking task open the device (camapp.mjs
   // open_output), and H-RESEND follows here, as after live_switch's OPEN. With no output the display of the last input stands (dark_frame). Called at a step's end
   // and after an idle slice; returns whether it changed something. The mutant output-unfollowed leaves it out
@@ -4302,6 +4312,12 @@ export class PlaySession extends N.NavSession {
     if (changed) this.outputs_followed += 1;
     if (prop !== 0 && this.scene?.liveview && this.lv !== null && this.lv.device !== want) this.scene_attach();
     return changed;
+  }
+  // CapIod is about to open the panel of the output-device property it writes (control camapp 3): the A15 brackets of the
+  // panel's channel start again, as at the lab's own OPEN
+  output_change(prop) {
+    const dev = Object.keys(D.DEVICE).find((d) => D.DEVICE[d].prop === prop);
+    if (dev !== undefined && dev !== this.device) this.lab.native_open_begin(dev);
   }
   // H-EYESTATE or S-EYEWORD: the eye sensor's state (EYE_STATE's), as the switch sets it
   set_eye(state) {

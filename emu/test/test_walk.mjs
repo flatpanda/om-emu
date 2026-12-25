@@ -9,7 +9,8 @@
 //                  same tokens, GUI states and frames
 //   walkControls   the negative controls on E122: a stop planted in the lab (the setter of a setting, by an observer
 //                  that throws) is met by the walk, is not in the table, is cut to a script that still meets it, and
-//                  fails the verdict; a made-up row whose script passes is not held, and fails it too
+//                  fails the verdict; a made-up row whose script passes is not held, and fails it too; the function sweep
+//                  of one value meets the plant, and nothing without it
 //   functionsGate  every function a button can take, on E143, E146 and E147: every value tried, nothing met but the
 //                  table's
 //   menuGate       a page of the menu on each of E143, E146, E147 and E148, its rows and what they open: nothing met but
@@ -162,11 +163,18 @@ export async function walkGate() {
 // in a child of its own (--controls): the lab's model is fixed at its first import
 export async function walkControls() {
   const t = tester();
-  const { Walk, keysWalk } = await import('../host/walk.mjs');
+  const { Walk, functionsWalk, keysWalk } = await import('../host/walk.mjs');
   const { LabError } = await import('../src/lab/errors.mjs');
   const { SETTING_SET } = await import('../src/lab/menu.mjs');
   const PLANT = 'a stop planted by test_walk.mjs';
   const plant = (s) => s.player.session.lab.observe(SETTING_SET, () => { throw new LabError(PLANT); }, 'T-WALKPLANT');
+  // the function sweep, one value of the button's list: met with the plant, clean without it
+  for (const [p, want] of [[plant, 1], [null, 0]]) {
+    const w = new Walk({ model: 'E122', known: STOPS, plant: p }), { button, tried } = await functionsWalk(w, { part: 2, parts: 99 });
+    w.close();
+    const met = w.findings.filter((x) => signature(x.text).includes(PLANT) && x.at.join() === `${button?.key} ${button?.setting}=${tried[0]}`);
+    t.ok(tried.length === 1 && w.findings.length === want && met.length === want, `the function sweep ${want ? 'misses the planted stop' : 'with no plant is not clean'}: ${JSON.stringify([button, tried, w.findings])}`);
+  }
   const w = new Walk({ model: 'E122', known: STOPS, plant, limit: 12 });
   await keysWalk(w, { seed: 1, legs: 1, first: 1, steps: 40 });
   await w.settle();

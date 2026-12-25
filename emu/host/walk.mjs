@@ -117,7 +117,7 @@ export function joinParts(parts) {
     for (const k of Object.keys(doc.counts)) doc.counts[k] += p.counts[k];
     doc.cpu_s += p.cpu_s;
     doc.rows.push(...p.rows ?? []);
-    if (p.functions && p !== parts[0]) { (doc.functions ??= { ...p.functions, tried: [], other: [] }).tried.push(...p.functions.tried); doc.functions.other.push(...p.functions.other); }
+    if (p.functions && p !== parts[0]) { (doc.functions ??= { ...p.functions, tried: [], other: p.functions.other && [] }).tried.push(...p.functions.tried); doc.functions.other?.push(...p.functions.other ?? []); }
     if (p.menu && p !== parts[0]) (doc.menu ??= { pages: p.menu.pages, rows: [] }).rows.push(...p.menu.rows);
     for (const f of p.findings ?? []) {
       const old = doc.findings.find((x) => x.kind === f.kind && signature(x.text) === signature(f.text));
@@ -267,11 +267,13 @@ export async function keysWalk(w, { seed = 1, legs = 2, steps = 25, first = 0 } 
 // by the application's own button map (src/fw/buttons.mjs). Where several have it the last of the lab's rows, one of the
 // plain function buttons, and not REC: with Lens Info or Live GND set, E147's REC did neither, where AEL/AFL did (X)
 export async function functionButton(s) {
-  const { A, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { A, IMAGE_BASE, isUnmapped } = await import('../src/fw/model.mjs');
   const { buttonMap } = await import('../src/fw/buttons.mjs');
   const { loadImage } = await import('../checks/lib/env.mjs');
   const { CONTROLS } = await import('../src/lab/play.mjs');
-  const map = buttonMap(loadImage(), { lookup: A(0x5104D084), getter: A(0x5104BD2B), xlat: A(0x60E48E60) }, IMAGE_BASE);
+  const at = { lookup: A(0x5104D084), getter: A(0x5104BD2B), xlat: A(0x60E48E60) };
+  if (Object.values(at).some(isUnmapped)) return null;
+  const map = buttonMap(loadImage(), at, IMAGE_BASE);
   let best = null;
   for (const c of CONTROLS) {
     if (c.kind !== 'key' || c.status !== 'wired' || !c.uiin) continue;
@@ -288,16 +290,16 @@ export async function functionsWalk(w, { part = 1, parts = 1, only = null } = {}
   const button = await functionButton(w.s), { BY_ID } = await import('../src/lab/play.mjs');
   w.close();
   if (button === null) return { button, tried: [], other: [] };
-  const { A } = await import('../src/fw/model.mjs');
+  const { A, isUnmapped } = await import('../src/fw/model.mjs'), step = A(0x5104BE42);
   const dial = BY_ID.get('main_dial')?.status === 'wired' ? ['main_dial:+1', 'main_dial:-1'] : [];
   // reads: the values the application's value-to-function step takes at the first press; other: the values it did not
-  // take there (the sweep would have pressed something else)
-  const mine = button.values.filter((v) => only === null || only.includes(v)).filter((_, i) => i % parts === part - 1), tried = [], other = [], reads = [];
+  // take there (the sweep would have pressed something else); null on a body whose build has no place for the step
+  const mine = button.values.filter((v) => only === null || only.includes(v)).filter((_, i) => i % parts === part - 1), tried = [], other = isUnmapped(step) ? null : [], reads = [];
   let rest = null, here = 0;
   for (const v of mine) {
     if (!w.alive) {
       if (!await w.open()) break;
-      w.s.player.session.lab.observe(A(0x5104BE42), (l, r) => reads.push(r.d0 >>> 0), 'T-WALKFN');
+      if (other) w.s.player.session.lab.observe(step, (l, r) => reads.push(r.d0 >>> 0), 'T-WALKFN');
       rest = w.step('wait:1500');
       here = 0;
     }
@@ -305,7 +307,7 @@ export async function functionsWalk(w, { part = 1, parts = 1, only = null } = {}
     if (set.ok && set.setting?.value !== v) w.find({ kind: 'stop', text: `${at} reads ${set.setting?.value} back` }, at);
     reads.length = 0;
     w.step(button.key, at);
-    if (!reads.includes(v)) other.push(v);
+    if (other && !reads.includes(v)) other.push(v);
     for (const t of [...dial, button.key, 's1']) w.step(t, at);
     const end = w.step('wait:1000', at);
     tried.push(v);

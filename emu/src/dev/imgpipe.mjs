@@ -358,7 +358,7 @@
 // UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpipe
 // (src/machine.mjs); passive until the firmware writes it.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
-import { decodeJpeg, encodeJpeg } from '../lab/jpeg.mjs';
+import { JpegStream, encodeJpeg } from '../lab/jpeg.mjs';
 import { hex8 } from '../util/hex.mjs';
 import { rawProgram, RAW_INPUT, RAW_CODE, SUM_A, SUM_PAGE } from './imgraw.mjs';
 
@@ -622,7 +622,7 @@ export class ImgPipe {
     this.jwritten = new Set();         // the codec's
     this.started = false;              // the codec's start written since the last run
     this.due = Infinity; this.pending = null;
-    this.feed = null;                  // a limited stream in progress: {addr, bytes (those given so far), kind, stops}
+    this.feed = null;                  // a limited stream in progress: {addr, jpeg (the decoder, with the bytes given so far), kind, stops}
     this.waiting = false;              // the codec stopped at the stream's limit
     this.mm_bank0 = null;              // () => {base, block, count} of MM's bank 0, or null (src/lab/playmod.mjs)
     this.runs = 0; this.touched = false;
@@ -836,51 +836,35 @@ export class ImgPipe {
     this.jwritten.add(off);
     this.jregs[off >> 2] = value;
   }
-  // the stream from addr to its EOI: read in pieces until the decoder has its last block
-  decode(addr) {
-    for (let n = CHUNK; ; n *= 2) {
-      const len = Math.min(n, this.bus.left(addr), STREAM_MAX);
-      if (!len) return 'the stream\'s address is not on the bus\'s memory';
-      const bytes = new Uint8Array(len);
-      this.bus.read(addr, bytes);
-      try { return decodeJpeg(bytes); } catch (e) {
-        if (!(e instanceof RangeError)) throw e;
-        if (len < n || len === STREAM_MAX || !/the data ends before/.test(e.message)) return `the stream at ${hex8(addr)}: ${e.message}`;
-      }
+  // the stream at addr from the bytes the decoder has to its EOI: read in pieces, each as long as all before it, until
+  // the decoder has its last block. The picture, or the reason it is refused
+  decode(jpeg, addr) {
+    for (let first = true; ; first = false) {
+      const n = Math.max(CHUNK, jpeg.length), len = Math.min(n, this.bus.left(addr + jpeg.length), STREAM_MAX - jpeg.length);
+      if (first && !len) return 'the stream\'s address is not on the bus\'s memory';
+      const pic = this.part(jpeg, addr, len);
+      if (pic !== null) return pic;
+      if (len < n) return `the stream at ${hex8(addr)}: ${jpeg.short}`;
+    }
+  }
+  // the stream's next len bytes given to the decoder: the picture, null where they end before its last block, or the
+  // reason they are refused
+  part(jpeg, addr, len) {
+    const bytes = new Uint8Array(len);
+    this.bus.read(addr + jpeg.length, bytes);
+    try { return jpeg.push(bytes); } catch (e) {
+      if (!(e instanceof RangeError)) throw e;
+      return `the stream at ${hex8(addr)}: ${e.message}`;
     }
   }
   // A-IMGPIPE-10: the limited stream's next part, from the bytes given so far to the limit, and the picture if the
   // stream is complete within it: pic, null where the codec stops at the limit, or the reason it is refused
   feedStream() {
-    const f = this.feed, limit = this.r(P.limit0), at = f.bytes.length;
-    let pic;
-    if (limit === NO_LIMIT) {
-      // the rest up to the EOI: read in pieces as decode() does
-      for (let n = CHUNK; ; n *= 2) {
-        const len = Math.min(n, this.bus.left(f.addr + at), STREAM_MAX);
-        if (!len) return 'the stream\'s address is not on the bus\'s memory';
-        pic = this.parse(this.more(f, len));
-        if (pic !== null || len < n || len === STREAM_MAX) return pic ?? `the stream at ${hex8(f.addr)}: the data ends before its last block`;
-      }
-    }
+    const { addr, jpeg } = this.feed, limit = this.r(P.limit0), at = jpeg.length;
+    if (limit === NO_LIMIT) return this.decode(jpeg, addr);
     if (limit <= at || limit > STREAM_MAX) return `the stream's limit ${hex8(limit)} after ${hex8(at)} bytes`;
-    if (!this.bus.span(f.addr + at, limit - at)) return `the stream's ${hex8(limit)} bytes from ${hex8(f.addr)} are not on the bus's memory`;
-    f.bytes = this.more(f, limit - at);
-    return this.parse(f.bytes);
-  }
-  // the bytes given so far and the next len of memory after them
-  more(f, len) {
-    const all = new Uint8Array(f.bytes.length + len), next = new Uint8Array(len);
-    this.bus.read(f.addr + f.bytes.length, next);
-    all.set(f.bytes); all.set(next, f.bytes.length);
-    return all;
-  }
-  // the picture of a stream's bytes, null where they end before its last block, or the reason they are refused
-  parse(bytes) {
-    try { return decodeJpeg(bytes); } catch (e) {
-      if (!(e instanceof RangeError)) throw e;
-      return /the data ends before/.test(e.message) ? null : `the stream at ${hex8(this.feed.addr)}: ${e.message}`;
-    }
+    if (!this.bus.span(addr + at, limit - at)) return `the stream's ${hex8(limit)} bytes from ${hex8(addr)} are not on the bus's memory`;
+    return this.part(jpeg, addr, limit - at);
   }
   // the limited stream's part decoded: the run, or the codec's stop at the limit
   advanceStream() {
@@ -947,10 +931,10 @@ export class ImgPipe {
     if (!full && (r(D.out_mode) !== 0 || (r(D.out_b020) & 0x300) !== OUT_B020)) return `the codec's output words +0xb000 ${hex8(r(D.out_mode))}, +0xb020 ${hex8(r(D.out_b020))}: only the direct program's 0 and 0x100 are modelled`;
     const kind = { full, nopf, pre };
     if (limit !== NO_LIMIT) {
-      this.feed = { addr: r(P.stream), bytes: new Uint8Array(0), kind, stops: 0 };
+      this.feed = { addr: r(P.stream), jpeg: new JpegStream(), kind, stops: 0 };
       return this.advanceStream();
     }
-    const pic = this.decode(r(P.stream));
+    const pic = this.decode(new JpegStream(), r(P.stream));
     return typeof pic === 'string' ? pic : this.run(pic, kind);
   }
   // The decode's run on its picture (kind: which of the decode's unit masks, start()), or the reason it is refused
@@ -1356,7 +1340,7 @@ export class ImgPipe {
     if (r(P.stream_mode) !== STREAM_ONE || r(P.limit0) !== 0xffffffff || r(P.limit1) !== 0xffffffff) return `the stream's mode ${r(P.stream_mode)} and limits ${hex8(r(P.limit0))}, ${hex8(r(P.limit1))}`;
     if (r(P.mode) !== MODE_422 || (r(P.codec) & 7) !== MODE_422) return `the codec's sampling mode ${r(P.mode)} / ${r(P.codec) & 7}: only the 4:2:2 mode is modelled`;
     if (r(D.out_mode) !== 0 || r(D.out_b014) !== 0 || r(D.out_b020) !== OUT_B020) return `the codec's output words +0xb000 ${hex8(r(D.out_mode))}, +0xb014 ${hex8(r(D.out_b014))}, +0xb020 ${hex8(r(D.out_b020))}: not the direct decode's`;
-    const pic = this.decode(r(P.stream));
+    const pic = this.decode(new JpegStream(), r(P.stream));
     if (typeof pic === 'string') return pic;
     const { width: w, height: h, components: [cy, cb, cr] } = pic;
     if (pic.components.length !== 3 || cy.h !== 2 || cy.v !== 1 || [cb, cr].some((c) => c.h !== 1 || c.v !== 1)) return `the stream's sampling ${pic.components.map((c) => `${c.h}x${c.v}`)} is not 4:2:2`;

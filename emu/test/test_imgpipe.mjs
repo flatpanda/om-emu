@@ -67,7 +67,7 @@ import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
 import { RUN_NS, P, J, TURN } from '../src/dev/imgpipe.mjs';
-import { jpegOfFrame, decodeJpeg } from '../src/lab/jpeg.mjs';
+import { jpegOfFrame, decodeJpeg, JpegStream } from '../src/lab/jpeg.mjs';
 import { decodeJpeg as refDecode } from '../refs/jpeg.mjs';
 import { jpegSegments } from '../refs/exif.mjs';
 import { ValueError } from '../refs/errors.mjs';
@@ -179,6 +179,27 @@ export function jpegUnits() {
   const dri = Uint8Array.from([...s.subarray(0, 2), 0xff, 0xdd, 0, 4, 0, 8, ...s.subarray(2)]);
   ok(refused(prog, /SOF2/) && refused(dri, /restart interval/) && refused(s.subarray(0, s.length - 9), /the data ends before/) && refused(s.subarray(1), /no SOI/),
     'a progressive frame, a restart interval, a cut stream and a missing SOI are refused');
+  // the stream in pieces: null at each piece but the last, then the picture of the whole, whatever the pieces are.
+  // Each block is read once, but the one a piece cuts: symbols counts the Huffman symbols of the AC tables
+  const whole = decodeJpeg(s), symbols = (size) => {
+    const d = new JpegStream(), early = [];
+    let x = null, count = 0;
+    for (let o = 0; o < s.length; o += size) {
+      if (x !== null) early.push(o);
+      const had = d.scan !== null;
+      x = d.push(s.slice(o, o + size));
+      if (!had && d.scan) for (const c of d.frame.components) c.ac = { ...c.ac, vals: new Proxy(c.ac.vals, { get: (v, k) => { count++; return v[k]; } }) };
+    }
+    return { d, x, early, count };
+  };
+  const all = symbols(700).count;
+  for (const size of [1, 7, 700, 1024, s.length - 1, s.length]) {
+    const { d, x, early, count } = symbols(size), pieces = Math.ceil(s.length / size);
+    ok(!early.length && x !== null && x.bytes === s.length && same(x, whole) && (size > 1024 || (count > 1000 && count < all + 64 * pieces)),
+      `the stream in ${pieces} pieces of ${size} bytes: ${x === null ? d.short : 'the whole stream\'s picture'}, ${count} AC symbols read${early.length ? `, before its end at ${early[0]}` : ''}`);
+  }
+  const cut = new JpegStream();
+  ok(cut.push(s.slice(0, 700)) === null && cut.push(s.slice(700, s.length - 1)) === null && /the data ends before EOI/.test(cut.short), `the stream without its last byte: ${cut.short}`);
   // what the independent decoder answers: its samples, or its own ValueError (what the Card panel shows as the file's
   // error, web/cardfiles.mjs); anything else is a bug in it
   const ref = (bytes) => { try { return refDecode(bytes); } catch (e) { if (e instanceof ValueError) return e.message; throw e; } };

@@ -1628,6 +1628,17 @@ if (take("the boot's stage bits")) {
   [...bi.bad, ...bs.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += bi.bad.length + bs.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the boot's section loads run by the firmware (--loader native, src/lab/loader.mjs; test_snor.mjs): a session on E143, E146
+// and E147, each in a process of its own
+if (take("the boot's section loads (--loader native)")) {
+  const runs = await Promise.all(['E143', 'E146', 'E147'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_snor.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`the boot's section loads by USTART_L2 (--loader native): ${runs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
+  bad += runs.filter(([, rc]) => rc !== 0).length;
+}
 // the stage 0_3..0_l's other calls (H-STAGE0, src/lab/display.mjs boot_time; test_bootstage.mjs): the rule by the
 // stage's marks on every unpacked model with its controls, and the calls in a session's start with the negative
 // control no-stage0 on E143 here, E146 and E147 each in a process of its own
@@ -4222,6 +4233,7 @@ if (take("test-pure's firmware-free halves")) {
   const { cores1Units } = await import('../test/test_cpu1.mjs');
   const { cicUnits } = await import('../test/test_raw.mjs');
   const { cicOldUnits } = await import('../test/test_cic_old.mjs');
+  const { snorUnits, snorForm } = await import('../test/test_snor.mjs');
   const { dspengUnits } = await import('../test/test_dspeng.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
@@ -4240,6 +4252,8 @@ if (take("test-pure's firmware-free halves")) {
     ['interrupt routes against E143\'s bytes (src/fw/irqroute.mjs)', irqRouteFirmware()],
     ['the RAW codec\'s register file (S-CIC)', cicUnits()],
     ['the RAW codec\'s register file on the older boards (S-CIC)', cicOldUnits()],
+    ['the serial NOR flash\'s read DMA (S-SNOR)', snorUnits()],
+    ['the serial NOR flash\'s read on E143, E146 and E147 (the images)', snorForm()],
     ['the image engine\'s register file (S-DSPENG)', dspengUnits()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);

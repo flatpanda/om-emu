@@ -65,8 +65,11 @@
 // >> 4 times its y), the pitches +0x0b4 << 4 and +0x0b8 << 4 bytes, +0x390 the columns in bytes, the source's |
 // the destination's << 16, +0x394 = the width in bytes | the rows << 16 (a pixel 2 bytes where the destination format's
 // low 5 bits are 2, 1 otherwise, 0x5050b006..12). A-IMGPRO-2 (I: the unit's own reading of the words is not read): the
-// rows' bytes go over as they are, taken at the start. Both rectangles must lie on the bus's memory and apart from each
-// other (the unit's order is not read).
+// rows' bytes go over as they are, taken at the start. Both rectangles must lie on the bus's memory and share no byte
+// (the unit's order is not read). Two rectangles side by side in one plane share none, though their address ranges
+// cross: playback's touch swipe keeps its pictures so, five slots of 970 pixels in rows of 4928, and copies the first
+// slot to the last (X, E143: 0xb8000000 to 0xb8001e50, 600 rows of 1940 bytes at the pitch 9856; docs/hle-gaps/4.8.md
+// 4.8.51).
 // A-IMGPRO-1: a run's bytes are written and its end raised RUN_NS of lab time after the start (I: the unit's time is
 // not known; the firmware waits for the interrupt up to 1000 ms, 0x5049362a, so only the lab's pace depends on it).
 // A width other than 4, an unaligned access, an address outside the map, a debugger write and a start while a run is in
@@ -94,7 +97,21 @@ const COPY = 0, COPY_WORDS = [0x080, 0x084, 0x384, 0x390];
 const RCOPY = 1, RCOPY_WORDS = [0x080, 0x084, 0x0b4, 0x0b8, 0x390, 0x394];
 // A-IMGPRO-1: 1 ms of lab time a run
 export const RUN_NS = 1e6;
-const RUNS_KEPT = 16;
+// (a touch swipe's plane is 16 fills, and each picture that comes into view adds fills and a copy; src/lab/display.mjs
+// decoded_fit looks the plane's fills up here)
+const RUNS_KEPT = 512;
+
+// Whether two rectangles {at, bytes, rows, pitch} share a byte: their rows, each no longer than its pitch, are two
+// ascending lists of ranges, gone through together
+export function rectsShare(a, b) {
+  for (let i = 0, j = 0; i < a.rows && j < b.rows;) {
+    const p = a.at + i * a.pitch, q = b.at + j * b.pitch;
+    if (p + a.bytes <= q) i++;
+    else if (q + b.bytes <= p) j++;
+    else return true;
+  }
+  return false;
+}
 
 export class Imgpro {
   // cfg: the board's imgpro {base, irq}; bus: the machine's om1.bus (src/dev/bus.mjs)
@@ -231,7 +248,7 @@ export class Imgpro {
     if ((cols & 0xffff) + bytes > spitch || (cols >>> 16) + bytes > pitch) return `a rectangle copy of rows of ${bytes} bytes from ${cols & 0xffff} to ${cols >>> 16} at the pitches ${spitch} and ${pitch}`;
     const ssize = (rows - 1) * spitch + bytes, dsize = (rows - 1) * pitch + bytes;
     if (!this.bus.span(src, ssize) || !this.bus.span(dst, dsize)) return `the rectangle copy's ${rows} rows of ${bytes} bytes from ${hex8(src)} (pitch ${spitch}) to ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
-    if (src < dst + dsize && dst < src + ssize) return `the rectangle copy's source ${hex8(src)} and destination ${hex8(dst)} overlap: the unit's order is not read`;
+    if (rectsShare({ at: src, bytes, rows, pitch: spitch }, { at: dst, bytes, rows, pitch })) return `the rectangle copy's source ${hex8(src)} and destination ${hex8(dst)} overlap: the unit's order is not read`;
     const data = new Uint8Array(rows * bytes);
     for (let k = 0; k < rows; k++) this.bus.read(src + k * spitch, data.subarray(k * bytes, (k + 1) * bytes));
     this.runs += 1;

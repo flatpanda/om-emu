@@ -10,13 +10,13 @@
 // enable are set, the status write 1 to clear; S-PROCOPY's linear copy off the bus's memory (no byte moved, its end
 // raised), the copy within it (the bytes, the chained tail) and the refusals (a copy partly on the bus's memory, +0x390
 // disagreeing, another word written); kind 13's rectangle copy (A-IMGPRO-2: the rows' bytes between two pitches,
-// nothing beside them) and its refusals. The firmware's own driver on the model runs in test_camapp.mjs
-// (traRoutingSession, control camapp 3).
+// nothing beside them; also to the columns beside its source, 4.8.51) and its refusals. The firmware's own driver on the
+// model runs in test_camapp.mjs (traRoutingSession, control camapp 3).
 //   node emu/test/test_imgpro.mjs
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { RUN_NS } from '../src/dev/imgpro.mjs';
+import { RUN_NS, rectsShare } from '../src/dev/imgpro.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -160,6 +160,14 @@ export function imgproUnits() {
   rcopy({ 0x084: (RS + SP) >>> 4 });
   refused('a rectangle copy onto its own source is refused', 'overlap: the unit\'s order is not read');
   ok(u.runs === 6 && u.rect_copies === 1 && !u.busy(), `none of the refused rectangle copies ran (${u.runs} runs)`);
+  // which rectangles share a byte (docs/hle-gaps/4.8.md 4.8.51): the swipe's first and last slot do not, though their
+  // address ranges cross; a slot one byte short of its neighbour's column does, as do rows that meet at two pitches
+  const SLOT = { at: 0xB8000000, bytes: 1940, rows: 600, pitch: 9856 }, col = (o, over = {}) => ({ ...SLOT, at: SLOT.at + o, ...over });
+  ok(!rectsShare(SLOT, col(0x1E50)) && !rectsShare(col(0x1E50), SLOT) && !rectsShare(SLOT, col(1940)) && rectsShare(SLOT, col(1939)) && rectsShare(col(1939), SLOT)
+    && rectsShare(SLOT, SLOT) && !rectsShare(SLOT, col(600 * 9856)) && !rectsShare(SLOT, col(599 * 9856 + 1940)) && rectsShare(SLOT, col(599 * 9856 + 1939)),
+    'two rectangles share a byte only where a row of one meets a row of the other');
+  ok(!rectsShare({ at: 0, bytes: 8, rows: 4, pitch: 32 }, { at: 8, bytes: 8, rows: 4, pitch: 32 })
+    && rectsShare({ at: 0, bytes: 8, rows: 4, pitch: 32 }, { at: 8, bytes: 8, rows: 4, pitch: 24 }), 'rows at two pitches are compared one by one');
   // the same copy within the bus's memory (docs/hle-gaps/4.8.md 4.8.36): the bytes, from and to any alignment, nothing
   // beside them; then the handler's chained tail, which writes only the four words again (0x5048c028..56)
   const S = D + 0x1003, E = D + 0x2041, n = 300, pat = Uint8Array.from({ length: n + 20 }, (_, i) => (i * 7 + 1) & 0xff);
@@ -174,6 +182,16 @@ export function imgproUnits() {
   bus.read(E - 4, got);
   ok(u.runs === 8 && got.every((v, i) => v === (i >= 4 ? pat[i - 4] : 0xee)), 'the chained tail, its operation and mode kept, moves the rest');
   wr(0x020, 1);
+  // the copy to the columns beside its source in the same rows, as the swipe's slot 0 to slot 4, runs and moves the bytes
+  const beside = { 0x084: RS >>> 4, 0x0b8: SP >>> 4, 0x390: ((COLS[0] + RB) << 16 | COLS[0]) >>> 0 }, runs = u.runs;
+  const want = Array.from({ length: RR }, (_, k) => mem(RS + COLS[0] + k * SP, RB));
+  rcopy(beside); go();
+  clock.advance(clock.t + RUN_NS, false);
+  ok(u.runs === runs + 1 && u.rect_copies === 2 && want.every((w, k) => { const r = mem(RS + COLS[0] + k * SP, 2 * RB); return w.every((v, i) => v === r[i] && v === r[RB + i]); }),
+    'a rectangle copy to the columns beside its source moves the rows, the source as it was');
+  wr(0x020, 1);
+  rcopy({ ...beside, 0x390: ((COLS[0] + RB - 1) << 16 | COLS[0]) >>> 0 });
+  refused('the same copy one byte to the left, onto its source\'s last column, is refused', 'overlap: the unit\'s order is not read');
   ok(throwsAs(() => wr(0x084, 1, 2), BUS) && throwsAs(() => rd(0x086), BUS) && throwsAs(() => u.write(0x084, 1, 4, true), BUS) && throwsAs(() => rd(0x084, 1), BUS)
     && throwsAs(() => wr(0x028, 2), BUS),
     'a halfword, an unaligned word, a debugger write, a byte read and an enable bit other than bit 0 are bus errors');

@@ -2219,6 +2219,17 @@ if (take("the dials with S-LENS")) {
   failed.forEach((x) => console.log('  ', x));
   bad += rs.filter((r) => r.status !== 0).length;
 }
+// the dials' encoder path beside the E143 family (test_dialfam.mjs): on ten bodies a detent on the shooting screen, in the
+// menu and in playback runs the handler and the reader, as the writer's control does; six bodies refused by name
+if (take("the dials' encoder path on the other bodies")) {
+  const { DIALFAM_NATIVE, DIALFAM_REFUSED } = await import('../test/test_dialfam.mjs');
+  const models = [...Object.keys(DIALFAM_NATIVE), ...Object.keys(DIALFAM_REFUSED)];
+  const rs = await Promise.all(models.map((m) => spawnPool(process.execPath, [new URL('../test/test_dialfam.mjs', import.meta.url).pathname, m])));
+  const failed = rs.flatMap((r, i) => (r.status === 0 ? [] : (r.stdout + r.stderr).trim().split('\n').map((l) => `${models[i]}: ${l.trim()}`)));
+  console.log(`the dials' encoder path on the other bodies: ${rs.filter((r) => r.status === 0).length}/${rs.length} bodies`);
+  failed.forEach((x) => console.log('  ', x));
+  bad += rs.filter((r) => r.status !== 0).length;
+}
 // the OM-5 II's ART and SCN and the viewfinder switch (test_e148.mjs): each case's session in a process of its own
 if (take("the OM-5 II's choice screens and viewfinder")) {
   const { E148_CASES } = await import('../test/test_e148.mjs');

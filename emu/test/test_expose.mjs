@@ -11,7 +11,12 @@
 //                   there (take_expose_calculate from the lab, counted) but where the scene's brightness changes, and
 //                   none in the menu. On E143 a held arrow key moves both between inputs. Control: the mutant
 //                   no-exposeset leaves plan and frame until the screen closes
-//   node emu/test/test_expose.mjs [--session | --settings]
+//   exposeResultSession  S-EXPOSE's AE result through the firmware's own writer (docs/hle-gaps/4.3.md 4.3.88), on the
+//                   body of OM_EMU_MODEL (the same five): a record with another value in each field, given to the writer
+//                   the lab calls, reads back from its eleven objects as given; after a plan the seven BVs are the
+//                   scene's, the limit 0 and no face. Control: the mutant no-aewriter, the lab's three property writes
+//                   until 2026-12-24, leaves the other four BVs as the start did and makes the same plans at each EV
+//   node emu/test/test_expose.mjs [--session | --settings | --result]
 import zlib from 'node:zlib';
 
 const CALC = 0x50597E82;      // take_expose_calculate (E143's; A() on another body)
@@ -133,10 +138,62 @@ export async function exposeSetSession() {
   return { checks, bad };
 }
 
+// The AE result's objects (E143's ids, the same on every body) by the record's fields
+const OBJECT_GET = 0x500417DA, NO_FACE = 2560;
+async function results(mutant) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL, ON_LAB_MODEL, A } = await import('../src/fw/model.mjs');
+  const { AE_RESULT_E143, AE_RESULT_IDS } = await import('../src/fw/facts-const.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })),
+    wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: mutant }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, cam = s.camapp, at = ON_LAB_MODEL ? AE_RESULT_E143 : FACTS[MODEL].ae_result;
+  s.idle_slice(lab.lab_time() + 1500e6);
+  const s16 = (v) => v << 16 >> 16;
+  const read = () => Object.fromEntries(Object.entries(AE_RESULT_IDS).map(([k, id]) => [k, s16(lab.call(A(OBJECT_GET), { d0: id, d1: 0, a0: 0 }, null, null, 2000000).d0)]));
+  const out = { MODEL, evs: [], refused: null };
+  let seq = 0;
+  for (const ev of [12, 16, 6, -4, 20]) {
+    pl.apply({ type: 'scene', change: { ev }, t_wall: pl.wall(), seq: ++seq });
+    out.evs.push({ ev, plan: [cam.plan.tv, cam.plan.av, cam.plan.sv, cam.plan.bv], objects: read() });
+  }
+  if (!mutant) {
+    // each field another value: the BVs negative ones too, the faces a byte
+    out.given = Object.fromEntries(Object.keys(AE_RESULT_IDS).map((k, i) => [k, k === 'faces' ? 5 : (i % 2 ? -1 : 1) * (300 + 111 * i)]));
+    const rec = new DataView(new ArrayBuffer(1024));
+    for (const [k, v] of Object.entries(out.given)) if (k === 'faces') rec.setUint8(at[k], v); else rec.setInt16(at[k], v, true);
+    cam.ae_write(lab.alloc(new Uint8Array(rec.buffer), 32));
+    out.got = read();
+  }
+  pl.close_session();
+  return out;
+}
+
+export async function exposeResultSession() {
+  const bad = [];
+  let checks = 0;
+  const J = JSON.stringify, ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const r = await results(undefined), c = await results('no-aewriter'), who = r.MODEL;
+  ok(J(r.got) === J(r.given), `${who}: the writer's eleven objects read back as given: ${J(r.got)}, given ${J(r.given)}`);
+  const BVS = ['spot', 'esp', 'esp_alone', 'centre', 'mean', 'inner', 'outer'], THREE = ['spot', 'esp', 'centre'];
+  for (const [i, { ev, plan, objects: o }] of r.evs.entries()) {
+    const bv = (ev - 5) * 256, m = c.evs[i];
+    ok(BVS.every((k) => o[k] === bv) && o.limit === 0 && o.face_max === NO_FACE && o.face_min === -NO_FACE && o.faces === 0, `${who}, EV ${ev}: every BV ${bv}, no limit, no face: ${J(o)}`);
+    ok(THREE.every((k) => m.objects[k] === bv) && BVS.filter((k) => !THREE.includes(k)).every((k) => m.objects[k] === 0), `${who}, EV ${ev}, the mutant no-aewriter: three BVs, the others as the start left them: ${J(m.objects)}`);
+    ok(J(plan) === J(m.plan), `${who}, EV ${ev}: the plan is the one of the three writes: ${J(plan)}, ${J(m.plan)}`);
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const argv = process.argv.slice(2), all = !argv.includes('--session') && !argv.includes('--settings');
+  const argv = process.argv.slice(2), all = !argv.includes('--session') && !argv.includes('--settings') && !argv.includes('--result');
   let n = 0;
-  for (const [flag, what, fn] of [['--session', 'the lens and S-EXPOSE', exposeSessions], ['--settings', 'the plan while a setting is made', exposeSetSession]]) {
+  for (const [flag, what, fn] of [['--session', 'the lens and S-EXPOSE', exposeSessions], ['--settings', 'the plan while a setting is made', exposeSetSession],
+    ['--result', 'the AE result by the firmware\'s writer', exposeResultSession]]) {
     if (!all && !argv.includes(flag)) continue;
     const r = await fn();
     console.log(`${what}: ${r.checks - r.bad.length}/${r.checks}`);

@@ -108,6 +108,9 @@ export const LENS_FOCAL_NOW_E143 = 0x50129980, LENS_ZOOM_TABLE_E143 = 1164;
 export const LENS_RECORD_E143 = 0xA32CAA8C;
 export const LENS_APERTURE_E143 = 0x502A63C2, LENS_FOCUS_E143 = 8;
 export const AE_PLAN_E143 = 0x62A919DC, AE_PLAN_FIELDS_E143 = { tv: 6, sv: 10, av: 14 };
+// The AE result's writer and the record fields it takes (src/fw/facts.mjs aeResult; S-EXPOSE, src/lab/camapp.mjs)
+export const AE_RESULT_E143 = { writer: 0x50596187, spot: 0, esp: 2, esp_alone: 128, centre: 4, mean: 6, inner: 8, outer: 10, limit: 12, face_max: 196, face_min: 198, faces: 208 };
+export const AE_RESULT_IDS = { spot: 0xC12A, esp: 0xC0BA, esp_alone: 0xC57A, centre: 0xC0CA, mean: 0xC2EA, inner: 0xC2DA, outer: 0xC2CA, limit: 0xC4BA, face_max: 0xCDCA, face_min: 0xCDDA, faces: 0xCDB1 };
 export const ANIMATION_END_E143 = 0x9AC9;
 export const IIC_WAITS_E143 = [0x5004CBF6];
 export const TOUCH_ARGS_E143 = { write_len: { sp: 20 }, read_len: { reg: 'a1' }, read_addr: ['d1'] };

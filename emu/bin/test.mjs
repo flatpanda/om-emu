@@ -3647,6 +3647,14 @@ if (take("lens and exposure plan (S-EXPOSE) in play")) {
   [...ex.bad, ...set.filter(([, r]) => r.status !== 0).map(([m, r]) => `${m}: ${(r.stdout + r.stderr).trim()}`)].forEach((x) => console.log('  ', x));
   bad += ex.bad.length + set.filter(([, r]) => r.status !== 0).length;
 }
+// S-EXPOSE's AE result by the firmware's own writer, on each body in a process of its own (docs/hle-gaps/4.3.md 4.3.88)
+if (take("the AE result's writer")) {
+  const runs = await Promise.all(['E143', 'E146', 'E147', 'E144', 'E118'].map(async (m) => [m, await spawnPool(process.execPath,
+    [new URL('../test/test_expose.mjs', import.meta.url).pathname, '--result'], { env: { ...process.env, OM_EMU_MODEL: m } })]));
+  console.log(`the AE result's writer: ${runs.map(([m, r]) => `${m} ${r.status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.filter(([, r]) => r.status !== 0).forEach(([m, r]) => console.log(`   ${m}: ${(r.stdout + r.stderr).trim()}`));
+  bad += runs.filter(([, r]) => r.status !== 0).length;
+}
 // S-EXPOSE's readers under camapp 1 and control camapp 3, and the EXP callback that would write the AE results run natively as far
 // as it goes (test_expcb.mjs, --take probe with --cpu2 native: EXP_MOVIE's AE request stops before the callback);
 // cam.c's inits and requests natively, step by step (camDriverSession); its second init against S-CAMFE, and its

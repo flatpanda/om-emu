@@ -29,7 +29,7 @@ import {
   MOVIE_RATE_CODES_E143, MOVIE_RATE_TABLE_E143, MOVIE_INCREMENT_E143, MOVIE_START_POST_E143, MOVIE_STOP_POST_E143,
   MOVIE_RATE_CODES, MOVIE_RATES, MOVIE_SECOND_E143, MOVIE_REC_SET_E143, MOVIE_TIMECODE_E143, MOVIE_FRAME_FILE_E143, MOVIE_FILE_E143, MOVIE_DRIVE_E143,
   MOVIE_LEAST_E143, MOVIE_SETTINGS_E143, MOVIE_TC_E143, MOVIE_DROP_E143, TAKE_COPY_E143, TAKE_FILL_E143, AF_MKNT_E143, BROKER_E143, FUNC_DIRECT_E143,
-  dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, ENLARGE_CONVERT_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143,
+  dramSize, COMPONENT_GETTER_E143, STILL_CONVERT_E143, STILL_WRAPPER_E143, ENLARGE_CONVERT_E143, AE_INTERP, AE_INIT_E143, AE_PLAN_E143, AE_RESULT_IDS,
   FRAME_PERIOD_E143, HW_TIMER_INIT_E143, HW_TIMER_PTR_E143, K_CRT_CALL_E143, K_CRT_134D_E143,
   TAKE_FRAME_E143, FRAME_MODE_SET_E143, AF_UPLOAD_E143, PROP_DEVICE_SITES_E143, EVF_PROP_VALUE,
   MDET_E143, API_SEND_RETURN_E143, API_TARGETS_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, PC_PD_NAME, PLAY_TASK_NAMES, PLAY_DECODE_E143, PLAY_ISSUE_E143,
@@ -3843,6 +3843,43 @@ export function aePlanCommit(img) {
   for (let p = at - PLAN_COMMIT_SPAN; p < at && !called; p++) { const c = callAt(img, p); called = c !== null && c.to <= pub && pub - c.to < PUBLISH_SPAN; }
   if (!called) throw new Error(`aePlanCommit: no call of the plan's publish within ${PLAN_COMMIT_SPAN} bytes before the copy at ${h8(0x50000000 + at)}`);
   return u32(img, at + PLAN_COMMIT_WORD);
+}
+
+// The writer of the AE result and where its record keeps each value (fact 'ae_result', src/lab/camapp.mjs S-EXPOSE;
+// docs/hle-gaps/4.3.md 4.3.88): EXP's callback gives it the record of an evaluation and it sets eleven property objects,
+// for each `movhu (n,Ar),d0; mov (W),a0; exth d0; mov d0,a1; mov ID,d0; clr d1; call SET`, the number of faces as a byte
+// without the exth, Ar the record from its first instructions, `mov a0,Ar; mov a1,(4,sp)` (D: E143 0x50596187, E118
+// 0x505b9845). One on each of the 19 bodies (X, a byte scan), Ar a3, on E129, E132 and E145 a2. The record has four
+// forms: ESP at +2 and without faces at +128 on E143; at +4 and +130 on E144, E146, E147 and E148, whose record keeps
+// a second ESP at +2; at +2 and +124 on the others, whose number of faces is at +204, on E129, E132 and E145 at +202.
+// Returns {writer, and the offset of each of AE_RESULT_IDS}; throws where one writer is not found.
+const AE_WRITER_SPAN = 0x140;
+export function aeResult(img) {
+  // the offset n the value of the object whose id load is at p comes from, or null
+  const field = (p, r, byte) => {
+    const q = p - (byte ? 8 : 9);
+    if (!bytesAt(img, q, [0xfc, 0xa0, null, null, null, null, ...(byte ? [] : [0x18]), 0xf1, 0xe1])) return null;
+    const op = (byte ? 0x40 : 0x60) | r;
+    if (bytesAt(img, q - 4, [0xfa, op, null, null])) return img[q - 2] | img[q - 1] << 8;
+    if (bytesAt(img, q - 3, [0xf8, op])) return img[q - 1];
+    return bytesAt(img, q - 2, [0xf0, op]) ? 0 : null;
+  };
+  const load = (id) => [0xfc, 0xcc, id & 0xff, id >> 8, 0, 0, 0x04], found = [];
+  for (let o = img.indexOf(0xfc); o >= 0; o = img.indexOf(0xfc, o + 1)) {
+    if (!bytesAt(img, o, load(AE_RESULT_IDS.spot))) continue;
+    const entry = o - 14, r = img[entry] & 3;
+    if (!bytesAt(img, entry, [0x90 | r, 0x47, 0x04]) || field(o, r, false) !== 0) continue;
+    const set = callAt(img, o + 7)?.to, out = { writer: 0x50000000 + entry };
+    for (const [name, id] of Object.entries(AE_RESULT_IDS)) {
+      let at = null;
+      for (let p = o; p < o + AE_WRITER_SPAN && at === null; p++) if (bytesAt(img, p, load(id)) && callAt(img, p + 7)?.to === set) at = p;
+      const n = at === null || set === undefined ? null : field(at, r, name === 'faces');
+      if (n !== null) out[name] = n;
+    }
+    if (Object.keys(AE_RESULT_IDS).every((k) => out[k] !== undefined)) found.push(out);
+  }
+  if (found.length !== 1) throw new Error(`aeResult: ${found.length} writers of the AE result, want one`);
+  return found[0];
 }
 
 // The event that ends a GUI animation (fact 'gui_events.animation_end', src/lab/camapp.mjs S-ANIMATION; docs/hle-gaps/
@@ -10179,7 +10216,7 @@ export function readPlacedFacts({ img, at }) {
 // routine (only vector_page and dram_size for reset_head null, the E143 family's; and vsc: {levels} on a kind-3 VSC's), {res: {font_limit, string_limit}},
 // {menu: {list_menu, tab_memory, page_memory, take, caller, task}}, {kernel: {cpus, handlers}}, {errlog: {entry}}, {scpu: {backup, watchdog}}, {display:
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
-// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {gui_events: {animation_end}}, {iic:
+// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
 // {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
@@ -10225,6 +10262,7 @@ export function readFacts({ img, family, resLoad }) {
   facts.touch_panel = { driver: touchDriver(img) };
   facts.lens = { mount: lensMount(img), focal: builtinFocal(img), flags: lensWords(img), aperture: lensAperture(img), focus: lensFocus(img) };
   facts.ae_plan = aePlan(img);
+  facts.ae_result = aeResult(img);
   facts.gui_events = { animation_end: animationEnd(img) };
   facts.iic = { waits: iicWaits(img) };
   const touch = touchI2c(img);

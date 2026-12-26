@@ -13,6 +13,7 @@ export const CHROME_PATHS = ['/usr/bin/google-chrome-stable', '/usr/bin/google-c
 export const defaultChrome = (env = process.env) => (env.OM_CHROME ? [env.OM_CHROME] : CHROME_PATHS).find((p) => fs.existsSync(p)) ?? null;
 export const NO_CHROME = 'no Chrome or Chromium (OM_CHROME, or the places host/chrome.mjs CHROME_PATHS lists)';
 
+const NO_SESSION = -32001;                       // the protocol's error for a command to a session that has ended
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Chrome (the executable chrome) headless on the profile directory prof, connected. onCleanup runs once, after Chrome's
@@ -53,7 +54,7 @@ export async function startChrome({ chrome: exe, prof, name, onCleanup = () => {
   const pending = new Map(), listeners = new Set();
   ws.onmessage = (m) => {
     const msg = JSON.parse(m.data);
-    if (msg.id && pending.has(msg.id)) { const { res, rej } = pending.get(msg.id); pending.delete(msg.id); msg.error ? rej(new Error(JSON.stringify(msg.error))) : res(msg.result); }
+    if (msg.id && pending.has(msg.id)) { const { res, rej } = pending.get(msg.id); pending.delete(msg.id); msg.error ? rej(Object.assign(new Error(JSON.stringify(msg.error)), { code: msg.error.code })) : res(msg.result); }
     else for (const l of listeners) l(msg);
   };
   const send = (method, params = {}, sessionId) => new Promise((res, rej) => { const i = ++msgId; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
@@ -92,6 +93,8 @@ export async function openPage({ send, listeners }, url, { onEvent = () => {}, w
         await send('Network.enable', {}, w);
         await send('Runtime.enable', {}, w);
         await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, w);
+      } catch (e) {
+        if (e.code !== NO_SESSION) throw e;       // the page went elsewhere and its Worker with it, before these arrived
       } finally { await send('Runtime.runIfWaitingForDebugger', {}, w).catch(() => {}); }
     }
     if (!sessions.has(m.sessionId)) return;

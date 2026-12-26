@@ -10,12 +10,14 @@
 //               after GATE_MS too, with the last line it printed
 //   chromeGateUnits  (firmware-free) the two reasons for not running, on made-up paths; the tools themselves refuse
 //               there (exit 2, naming what is missing), never a pass
+//   pageUnits   (no Chrome: a made-up protocol) host/chrome.mjs openPage: a Worker that ends with its page before the
+//               commands to it arrive (error -32001) is no failure, any other error of these commands is one
 //   OM_FW_DIR=fw node emu/test/test_gates.mjs [--units | --snap | --web | --site]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { defaultChrome, NO_CHROME } from '../host/chrome.mjs';
+import { defaultChrome, openPage, NO_CHROME } from '../host/chrome.mjs';
 import { mutant } from './test_cli.mjs';
 import { fwPaths } from './test_unpack.mjs';
 import { notRun, spawnPool } from './testrun.mjs';
@@ -70,6 +72,23 @@ export function chromeGateUnits() {
   return { checks, bad };
 }
 
+export async function pageUnits() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  for (const [code, first, want] of [[null, 'Network.enable', null], [-32001, 'Network.enable', null], [-32001, 'Target.setAutoAttach', null], [-32000, 'Network.enable', -32000]]) {
+    const sent = [], listeners = new Set();
+    const send = async (method, params, sessionId) => {
+      if (sessionId === 'worker') { sent.push(method); if (code && method === first) throw Object.assign(new Error('made up'), { code }); }
+      return method === 'Target.createTarget' ? { targetId: 't' } : method === 'Target.attachToTarget' ? { sessionId: 'page' } : {};
+    };
+    await openPage({ send, listeners }, 'about:blank');
+    const got = await Promise.all([...listeners].map((l) => l({ method: 'Target.attachedToTarget', sessionId: 'page', params: { sessionId: 'worker' } }))).then(() => null, (e) => e.code);
+    ok(got === want && sent.at(-1) === 'Runtime.runIfWaitingForDebugger', `a Worker whose ${first} ends with ${code}: ${got}, want ${want}; sent ${sent.join(' ')}`);
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2), want = (k) => !argv.length || argv.includes(k);
   let fail = 0;
@@ -79,7 +98,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     (r.not_run ?? []).forEach(([n, why]) => notRun(n, why));
     fail += r.bad.length;
   };
-  if (want('--units')) say('gates in Chrome, why not run', chromeGateUnits());
+  if (want('--units')) say('gates in Chrome, why not run', chromeGateUnits()), say('a page in Chrome, its Workers', await pageUnits());
   if (want('--snap')) say('snapshot detours (snapgate)', await snapGate());
   if (want('--web')) say('the Worker in Chrome (webgate --quick)', await chromeGate('webgate.mjs', ['--quick']));
   if (want('--site')) say('the published site in Chrome (sitegate)', await chromeGate('sitegate.mjs'));

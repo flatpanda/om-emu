@@ -3345,13 +3345,13 @@ if (take("snapshot detours (snapgate)")) {
   bad += sg.bad.length;
 }
 if (take("gates in Chrome (webgate --quick, sitegate)")) {
-  const { chromeGate, chromeGateUnits } = await import('../test/test_gates.mjs');
-  const gu = chromeGateUnits(), wg = await chromeGate('webgate.mjs', ['--quick']), sg = await chromeGate('sitegate.mjs');
+  const { chromeGate, chromeGateUnits, pageUnits } = await import('../test/test_gates.mjs');
+  const gu = chromeGateUnits(), pu = await pageUnits(), wg = await chromeGate('webgate.mjs', ['--quick']), sg = await chromeGate('sitegate.mjs');
   const say = (r) => (r.not_run ? 'NOT RUN' : r.bad.length ? 'FAILED' : 'ok');
-  console.log(`gates in Chrome: units ${gu.checks - gu.bad.length}/${gu.checks}; webgate --quick ${say(wg)}; sitegate ${say(sg)}`);
-  [...gu.bad, ...wg.bad, ...sg.bad].forEach((x) => console.log('  ', x));
+  console.log(`gates in Chrome: units ${gu.checks - gu.bad.length}/${gu.checks}, ${pu.checks - pu.bad.length}/${pu.checks}; webgate --quick ${say(wg)}; sitegate ${say(sg)}`);
+  [...gu.bad, ...pu.bad, ...wg.bad, ...sg.bad].forEach((x) => console.log('  ', x));
   [wg, sg].forEach(parts);
-  bad += gu.bad.length + wg.bad.length + sg.bad.length;
+  bad += gu.bad.length + pu.bad.length + wg.bad.length + sg.bad.length;
 }
 // what did not run, named in the last lines (test/testrun.mjs notRun, verdict), here and in bin/test-all.mjs
 if (take("what did not run, named at the end")) {

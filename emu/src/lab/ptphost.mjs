@@ -24,7 +24,7 @@
 // natively; its own entry runs its init (0x518846d5). Its queue's synchronous sends go to it instead of S-MODACK.
 import { FirmwareError, where } from './hle.mjs';
 import { OLYQEWR } from './display.mjs';
-import { queueIds } from '../fw/facts.mjs';
+import { queueIds } from '../fw/facts-play.mjs';
 import { taskRow } from './usbdev.mjs';
 import { pack } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';

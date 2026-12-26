@@ -33,7 +33,7 @@
 // writer
 import { BOARD, boardKnows } from '../fw/board.mjs';
 import { fact } from '../fw/model.mjs';
-import { ENCODER_E143 } from '../fw/facts.mjs';
+import { ENCODER_E143 } from '../fw/facts-controls.mjs';
 import * as IRQ from './irq.mjs';
 import { disasm } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';

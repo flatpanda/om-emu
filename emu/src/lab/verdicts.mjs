@@ -15,7 +15,8 @@
 // core's stop table (src/lab/cpu1.mjs, cpu2.mjs, cpu3.mjs stops), and a reset there parks the core with the same text and
 // its number, which fails the step as any other end of a second core does.
 import { fact, IMAGE_BASE } from '../fw/model.mjs';
-import { callAt, WATCHDOG_E143 } from '../fw/facts.mjs';
+import { WATCHDOG_E143 } from '../fw/facts-const.mjs';
+import { callAt } from '../fw/facts-scan.mjs';
 import { insnLength } from '../core/cpu.mjs';
 import { FirmwareError, runtime, where } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';

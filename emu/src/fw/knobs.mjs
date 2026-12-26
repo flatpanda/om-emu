@@ -14,7 +14,7 @@
 //   return  a call's return address: the call before it paired by the walks, and the target's call there going to the
 //           pair of the reference's callee
 import { CODE_BASE } from './xmap.mjs';
-import { callAt } from './facts.mjs';
+import { callAt } from './facts-scan.mjs';
 
 export const KNOBS = {
   // menu.mjs K-CFLUSH: return addresses

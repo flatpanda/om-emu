@@ -22,7 +22,7 @@ import { FirmwareError, ValueError } from './errors.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { IMAGE_BASE, fact } from '../fw/model.mjs';
 import { CTORS_E143 } from '../fw/facts-const.mjs';
-import { loaderTail, snorPoll } from '../fw/facts.mjs';
+import { loaderTail, snorPoll } from '../fw/facts-system.mjs';
 import { POISON, bootLoads } from '../fw/sections.mjs';
 import { sectionsFact } from './sim.mjs';
 import { CREQ, USTART_L2 } from './cpu2.mjs';

@@ -21,7 +21,7 @@ import { pack, unpack, unpackFrom, bytesHex, u32, u16, sameBytes } from '../util
 import { hex, hexDigits as fx, hex8 as h8 } from '../util/hex.mjs';
 import { gui_palette } from './osdfmt.mjs';
 import { TOUCH_ARGS_E143, DISPLAY_START_E143 } from '../fw/facts-const.mjs';
-import { queueBindInit, stageZeroCalls } from '../fw/facts.mjs';
+import { queueBindInit, stageZeroCalls } from '../fw/facts-system.mjs';
 
 // the model's VSC (src/fw/board.mjs; E143: 0x9bb80000, channels of 0x8000, the output block 0x9bb98000)
 // kinds 2 and 3 (LATER): the TFT and the EVF on channel 0, no output block; kind 3 has one timing bank for both

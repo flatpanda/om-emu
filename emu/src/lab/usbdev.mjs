@@ -25,7 +25,7 @@ import { IMAGE_BASE } from '../fw/model.mjs';
 import { FirmwareError, where } from './hle.mjs';
 import { SioBus } from './sio.mjs';
 import { allowIndexPage } from './shoe.mjs';
-import { queueIds } from '../fw/facts.mjs';
+import { queueIds } from '../fw/facts-play.mjs';
 import { bytesHex, pack } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import * as K from './kernel.mjs';

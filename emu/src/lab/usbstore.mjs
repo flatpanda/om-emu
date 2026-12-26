@@ -25,7 +25,7 @@
 //               active level, asked of tables UI_IN's init (not run) fills: answered with the power switch's code 12
 //               while the lever is on, 0 while it is off, as the ports' levels would (D)
 import { where } from './hle.mjs';
-import { usbStorageSites } from '../fw/facts.mjs';
+import { usbStorageSites } from '../fw/facts-system.mjs';
 import { openCardFs, cardDevice } from './cardfs.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { pack } from '../util/bytes.mjs';

@@ -25,7 +25,7 @@
 // (H-CPU3JOBS) and the section loader (SNOR).
 import { fact, isUnmapped } from '../fw/model.mjs';
 import { STORAGE_E143 } from '../fw/facts-const.mjs';
-import { nandDriver } from '../fw/facts.mjs';
+import { nandDriver } from '../fw/facts-ui.mjs';
 import { NandError } from '../fw/nand.mjs';
 import { PAGE, BLOCKS, BLOCK_PAGES } from '../dev/nand.mjs';
 import { K_CFLUSH } from './menu.mjs';

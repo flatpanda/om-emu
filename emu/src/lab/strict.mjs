@@ -58,12 +58,12 @@
 // Everything else is CPU accesses (src/core/mem.mjs setStrict): the lab's own reads and writes (stand-ins, the
 // debugger) and the devices' writes never report.
 import { ctx, dbgRead, U8, DRAM_OFF } from '../core/mem.mjs';
-import { SECTIONS_E143 } from '../fw/facts.mjs';
+import { SECTIONS_E143 } from '../fw/facts-const.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { DataCache } from '../core/dcache.mjs';
 import { IrqHold } from '../core/irqhold.mjs';
 import { INSN_NS_DEFAULT } from '../dev/sched.mjs';
-import { kindTables, KIND_ROWS } from '../fw/facts.mjs';
+import { kindTables, KIND_ROWS } from '../fw/facts-ui.mjs';
 import { STRICT_ALLOW, stockRules } from '../fw/strict-allow.mjs';
 import { PatchRanges } from './patchaudit.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';

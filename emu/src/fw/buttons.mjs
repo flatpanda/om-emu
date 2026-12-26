@@ -23,7 +23,7 @@
 //   table read from key id to code -> UI_IN's level read 0x50424f9a; X: index 0x1b -> 0x02001230 at ISO's press).
 // The E144 and E118 families' lookup has no alias call; the E118 family's button table has 12-byte rows {index,
 // setting, flag} (its getter reads +4 only). The tables are found by their code, never by an address of E143's.
-import { callAt } from './facts.mjs';
+import { callAt } from './facts-scan.mjs';
 
 const BASE_CODE = 0x50000000;
 const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;

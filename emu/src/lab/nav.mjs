@@ -5,7 +5,8 @@
 // setWaitSliceMs). screenshot writes through env.writeOutputs (PNG and zlib live in
 // checks/lib/png.mjs, so src/ stays Worker-safe); the session's out directory is a relative path the writer resolves.
 import { A, MODEL, ON_LAB_MODEL, fact, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
-import { dialRows, dialCounters, TOUCH_E143, OLYTASS_E143, touchWake, menuRecords, menuViewerRecord } from '../fw/facts.mjs';
+import { TOUCH_E143, OLYTASS_E143 } from '../fw/facts-const.mjs';
+import { dialRows, dialCounters, touchWake, menuRecords, menuViewerRecord } from '../fw/facts-controls.mjs';
 import * as D from './display.mjs';
 import * as K from './kernel.mjs';
 import * as MM from './menu.mjs';

@@ -36,7 +36,7 @@
 //   image-store    the rules' sites alone
 //   init-read      none
 //   unloaded-read  none on E143, E146 and E147 in the loaded-ranges mode
-import { paletteSetter, pageItem, inPlaceData, startHold } from './facts.mjs';
+import { paletteSetter, pageItem, inPlaceData, startHold } from './facts-ui.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 // by hand, per model: none (E139's three member stores, met on 2026-11-23, are pageItem's since 2026-12-23)

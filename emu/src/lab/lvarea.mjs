@@ -22,7 +22,7 @@
 // rectangle is in panel pixels, which are not square on E145 (1440 x 480) and on E129 and E132 (960 x 480): the view
 // getter also gives the shape of the view, 3:2 there (X), and the fit reckons with it (1:1 is 960 x 480 and 640 x 480,
 // X). lvArea's `pixel` is the width of a pixel by its height from the two (docs/hle-gaps/4.2.md 4.2.13)
-import { liveArea, liveZoom } from '../fw/facts.mjs';
+import { liveArea, liveZoom } from '../fw/facts-system.mjs';
 import { FirmwareError, runtime } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 

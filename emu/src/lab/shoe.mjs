@@ -40,7 +40,7 @@
 //   stops the session.
 // What a flash would answer is not modelled: no byte is ever received.
 import { A, fact } from '../fw/model.mjs';
-import { SIO_E143 } from '../fw/facts.mjs';
+import { SIO_E143 } from '../fw/facts-const.mjs';
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, where } from './hle.mjs';
 import { STUB } from './display.mjs';
 import * as K from './kernel.mjs';

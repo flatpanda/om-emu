@@ -352,7 +352,7 @@ import { MODEL, MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143, REC_REQUEST_E143,
   PIC_SIZES_E143, valueAt } from '../fw/facts-const.mjs';
-import { dspJob8 } from '../fw/facts.mjs';
+import { dspJob8 } from '../fw/facts-system.mjs';
 import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { insnLength } from '../core/cpu.mjs';

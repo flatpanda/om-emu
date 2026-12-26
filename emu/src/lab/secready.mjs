@@ -39,7 +39,7 @@
 // Nothing is refused: the findings are the audit's. Without the flag no guard is installed (zero cost).
 import { R, MDR, insnLength } from '../core/cpu.mjs';
 import { dbgRead } from '../core/mem.mjs';
-import { cached } from '../fw/facts.mjs';
+import { cached } from '../fw/facts-const.mjs';
 import { bootLoads, sectionTier, stagedUnloadedRanges, StagedLoadSchedule } from '../fw/sections.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';

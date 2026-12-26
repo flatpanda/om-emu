@@ -5,7 +5,8 @@
 // model's run-time image), b as the model's run-time image (its preload rows at their run-time addresses).
 import { dataBest, callBest, CODE_BASE, usedLength } from './xmap.mjs';
 import { insnLength } from '../core/cpu.mjs';
-import { cached, alias, callAt, valueAt } from './facts.mjs';
+import { cached, alias, valueAt } from './facts-const.mjs';
+import { callAt } from './facts-scan.mjs';
 
 // a target of a's paired calls that the pairs send to b at least twice in all (map.calls, map.ext entries)
 export const pairedTwice = (m) => { let n = 0; for (const k of m.values()) n += k; return n >= 2; };

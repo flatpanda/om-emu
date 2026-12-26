@@ -8,7 +8,7 @@ import { show } from '../util/show.mjs';
 import { unpackFrom, u32 } from '../util/bytes.mjs';
 import { A, MODEL, ON_LAB_MODEL, IMAGE_BASE, fact, refuseUnmapped } from '../fw/model.mjs';
 import { imageView } from '../fw/image.mjs';
-import { INDEX_READ } from '../fw/facts.mjs';
+import { INDEX_READ } from '../fw/facts-const.mjs';
 
 // where the loader copies the image records layout(block).images (icons, bitmaps): E143 0x501a8fe2, 0x501a8fec (D)
 export const BLOB_LOADS = [A(0xA403D000), A(0xA45FD000)];

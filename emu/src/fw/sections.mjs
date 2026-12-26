@@ -4,7 +4,8 @@
 // loader's, each section from its table row's dest up to its end word (the end switch's case immediate). A patch can
 // change both, as caduceus-om3 raises section 6's end word (their report), so the values are read here from the image
 // in use at the places the fact pins, never from src/fw/ports.mjs; the image must still have the pinned forms there.
-import { headCopies, sectionEnds, cached, SECTION_ROW, FLASH_VIEW } from './facts.mjs';
+import { cached, SECTION_ROW, FLASH_VIEW } from './facts-const.mjs';
+import { headCopies, sectionEnds } from './facts-scan.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
 

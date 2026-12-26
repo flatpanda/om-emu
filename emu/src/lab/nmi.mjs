@@ -16,7 +16,7 @@
 // CPU 0's trap only: a native second core's is named by the same classes in every mode (coreFaultText), and the handler is
 // not run for it.
 import { A, fact, IMAGE_BASE } from '../fw/model.mjs';
-import { WATCHDOG_E143 } from '../fw/facts.mjs';
+import { WATCHDOG_E143 } from '../fw/facts-const.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { runtime, where } from './hle.mjs';
 import { NativeKernel } from './kernel.mjs';

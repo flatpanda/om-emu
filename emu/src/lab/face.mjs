@@ -17,7 +17,7 @@
 //   the engines 0x99600000 and 0x99a00000 are refused by name (src/dev/faceeng.mjs), never answered
 // E146 and E147 have neither task (X, the rule: their blocks start none and hold none of the names), so nothing is done
 // there. The mutant no-cpu3face leaves all of it out: S-TAKEREQ then answers FACE_FD and refuses FACE_EXEC, as before.
-import { faceTasks } from '../fw/facts.mjs';
+import { faceTasks } from '../fw/facts-system.mjs';
 import { runtime } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';

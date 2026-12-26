@@ -17,7 +17,8 @@
 //   S-SLEEPFILL  the black frames the application has the image unit fill before the sleep: the API's fill returns
 //                E_OK and nothing is drawn (the unit is not modelled; the screens go off next)
 import { MODEL_INFO, fact } from '../fw/model.mjs';
-import { objectNameId, SLEEP_E143 } from '../fw/facts.mjs';
+import { objectNameId } from '../fw/facts-scan.mjs';
+import { SLEEP_E143 } from '../fw/facts-ui.mjs';
 import { SYNC_SEND, OLYQEWR } from './display.mjs';
 import { FirmwareError, disasm, where } from './hle.mjs';
 import { pack, unpack } from '../util/bytes.mjs';

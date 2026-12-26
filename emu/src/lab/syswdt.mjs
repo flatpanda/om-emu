@@ -14,7 +14,8 @@
 // The watchdog itself is the SCPU window's (src/dev/scpu.mjs, A-SCPU-6); at its end the session stops with the reason.
 // The mutant no-wdt-core2 leaves CPU 2's task out (the control of test/test_syswdt.mjs).
 import { fact, IMAGE_BASE } from '../fw/model.mjs';
-import { callAt, WATCHDOG_E143 } from '../fw/facts.mjs';
+import { WATCHDOG_E143 } from '../fw/facts-const.mjs';
+import { callAt } from '../fw/facts-scan.mjs';
 import { BOARD } from '../fw/board.mjs';
 import * as K from './kernel.mjs';
 import { FirmwareError } from './errors.mjs';

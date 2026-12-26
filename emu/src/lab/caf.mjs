@@ -20,7 +20,7 @@
 // lens's own frames.
 import { HLE } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
-import { cafLockOn } from '../fw/facts.mjs';
+import { cafLockOn } from '../fw/facts-controls.mjs';
 import { IMAGE_BASE, A } from '../fw/model.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 

@@ -74,7 +74,7 @@
 //               On the camera it runs beside the MN; the lab gives it the MN's poll as its point to act (I)
 import { BOARD } from '../fw/board.mjs';
 import { MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
-import { POWER_OFF_E143, POWER_OFF_LIB, POWER_LATER_E143 } from '../fw/facts.mjs';
+import { POWER_OFF_E143, POWER_OFF_LIB, POWER_LATER_E143 } from '../fw/facts-const.mjs';
 import * as IRQ from './irq.mjs';
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, runtime, where } from './hle.mjs';
 import * as K from './kernel.mjs';

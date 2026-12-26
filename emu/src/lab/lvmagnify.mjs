@@ -32,7 +32,7 @@
 import { FirmwareError, runtime, cat } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
-import { liveMagnify } from '../fw/facts.mjs';
+import { liveMagnify } from '../fw/facts-system.mjs';
 import * as LV from './lvarea.mjs';
 
 const RUNS = 0x01010202, STOPPED = 0x02010202;       // the capability's state: a live view, none

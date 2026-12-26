@@ -19,7 +19,7 @@
 //               are cleared too while no drawing is on. What the camera's memory holds there is not known (?)
 import { C3D_KINDS, clearStart } from './c3d.mjs';
 import { Sprites, drawPicture, parameterBytes } from './c3ddraw.mjs';
-import { c3dModule, c3dSprites } from '../fw/facts.mjs';
+import { c3dModule, c3dSprites } from '../fw/facts-system.mjs';
 import { SVC } from './kernel.mjs';
 import { startsFor } from './cpu1.mjs';
 import { packRegs } from './sim.mjs';

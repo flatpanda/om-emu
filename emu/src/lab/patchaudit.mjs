@@ -34,7 +34,7 @@ import { FirmwareError, ValueError } from './errors.mjs';
 import { IMAGE_BASE, IMAGE_END, MODEL, ON_LAB_MODEL, fact, placeOf, seenAddresses } from '../fw/model.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import * as NAMED from '../fw/facts-const.mjs';
-import { SECTIONS_E143, SECTION_TIERS_E143, BOOT_E143 } from '../fw/facts.mjs';
+import { SECTIONS_E143, SECTION_TIERS_E143, BOOT_E143 } from '../fw/facts-const.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { SecReadyAudit, secLayout, secOrder, secReadyLine, secReadyReport } from './secready.mjs';
 import { hex8 } from '../util/hex.mjs';

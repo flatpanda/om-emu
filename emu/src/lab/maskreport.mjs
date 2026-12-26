@@ -2,7 +2,7 @@
 // (host/session.mjs maskReport): addresses in the disassembly notation, with the functions that masked and unmasked and
 // their callers.
 import { IMAGE_BASE } from '../fw/model.mjs';
-import { callAt } from '../fw/facts.mjs';
+import { callAt } from '../fw/facts-scan.mjs';
 import { stackReturns } from './appwait.mjs';
 import { disasm } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';

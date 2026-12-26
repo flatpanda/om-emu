@@ -17,6 +17,8 @@ the others run through ports of its addresses. Start with README.md, then emu/AR
 - **Keep references independent.** `emu/refs/` imports only `refs/`; `src/` and `scenarios/` import neither `refs/`
   nor `checks/`.
 - **Read firmware facts by rule.** Prefer a rule in emu/src/fw/facts.mjs to a value set by hand for one body.
+  The rules are in facts-*.mjs beside it, by subject; a new subject gets its own file, which facts.mjs re-exports. Code
+  in emu/src imports from the subject's file, so that the web player loads only what it uses.
 
 ## Evidence
 

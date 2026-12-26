@@ -18,7 +18,7 @@ import { SVC, TCB_STATE, TCB_SP, disasm_of } from './kernel.mjs';
 import { RTOS } from './rtos.mjs';
 import { CA_MAIN, HL_MAIN, CA_EVENT_TASK, CA_TASK_ENTRIES } from './camapp.mjs';
 import { IMAGE_BASE } from '../fw/model.mjs';
-import { callAt } from '../fw/facts.mjs';
+import { callAt } from '../fw/facts-scan.mjs';
 import { runtime } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 

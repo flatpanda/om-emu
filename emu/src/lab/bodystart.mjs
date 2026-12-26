@@ -5,7 +5,7 @@
 //   sioStart      S-SIOIIC: PER_SIO's serial controller for the body's devices (src/lab/sio.mjs)
 //   powerTaskStart H-PWRTASK: the power task (fact 'power.task'), started and settled
 import { fact, refuseUnmapped } from '../fw/model.mjs';
-import { DPC_E143 } from '../fw/facts.mjs';
+import { DPC_E143 } from '../fw/facts-const.mjs';
 import * as IRQ from './irq.mjs';
 import * as K from './kernel.mjs';
 import { SioBus } from './sio.mjs';

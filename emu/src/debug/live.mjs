@@ -119,7 +119,7 @@ import { IMAGE_BASE, IMAGE_END } from '../fw/model.mjs';
 import { BASE, runtime, disasm } from '../lab/hle.mjs';
 import { GETTER } from '../lab/menu.mjs';
 import { SettingNameError } from '../fw/setnames.mjs';
-import { settingBanks } from '../fw/facts.mjs';
+import { settingBanks } from '../fw/facts-ui.mjs';
 
 const RUN_CONTROL = new Set(['state', 'halt', 'cont', 'resume', 'step', 'break', 'breakpoints', 'watch', 'detach', 'tasks', 'standins', 'dml', 'pdt', 'ems1', 'cpu2', 'core', 'call', 'setting', 'probe', 'hits']);
 export const HITS_MAX = 10000;           // the probes' log: the first this many hits since the last take, the rest counted

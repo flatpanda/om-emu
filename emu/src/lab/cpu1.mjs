@@ -63,7 +63,7 @@
 // Core 1's task starts are guarded (CPU1_TASKS; any other entry parks it), its cross-core calls recorded and run
 // natively, its device accesses recorded by context, as core 2's and core 3's.
 import { A, IMAGE_BASE, MODEL, isUnmapped } from '../fw/model.mjs';
-import { taskStarts } from '../fw/facts.mjs';
+import { taskStarts } from '../fw/facts-system.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';

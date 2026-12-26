@@ -246,7 +246,8 @@
 import { FirmwareError, where, disasm, runtime, ISR_SP, ISR_CALLER, CALLER } from './hle.mjs';
 import * as K from './kernel.mjs';
 import { A, ON_LAB_MODEL, fact } from '../fw/model.mjs';
-import { queueIds, iseqTasks, iseqFrames, imageLibrary } from '../fw/facts.mjs';
+import { queueIds } from '../fw/facts-play.mjs';
+import { iseqTasks, iseqFrames, imageLibrary } from '../fw/facts-system.mjs';
 import { pack } from '../util/bytes.mjs';
 import { OLYQEWR, EXPECTED_ERRLOG } from './display.mjs';
 import { lensEvent } from './ismcu.mjs';

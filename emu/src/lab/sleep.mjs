@@ -24,7 +24,7 @@
 //             answered 0 as the save itself ends (`clr d0`, 0x503eef33, D; the caller waits for a job for any other
 //             value, 0x50b7e1d6); with S-NVRAM it runs natively
 import { MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
-import { POWER_SLEEP_E143 } from '../fw/facts.mjs';
+import { POWER_SLEEP_E143 } from '../fw/facts-const.mjs';
 import * as K from './kernel.mjs';
 import { disasm, runtime, where } from './hle.mjs';
 import { OLYQEWR } from './display.mjs';

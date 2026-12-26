@@ -24,7 +24,7 @@
 // Not modelled, and stopping the session by name: an opcode the table does not have, a length other than the driver's
 // builder gives, the boot with mosi low (the controller's loader, I), an a0 with no answer waiting, a transfer with CS
 // high or the reset held, and a release in the middle of a command or a reply.
-import { callAt } from '../fw/facts.mjs';
+import { callAt } from '../fw/facts-scan.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { IMAGE_BASE } from '../fw/model.mjs';
 import { FirmwareError } from './hle.mjs';

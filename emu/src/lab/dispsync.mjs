@@ -3,7 +3,7 @@
 // of the display manager's request that marks a device with a synced update waiting, and the release of one device.
 // The functions are the fact 'display.sync''s (src/fw/facts.mjs displaySync, which has the evidence).
 import { fact } from '../fw/model.mjs';
-import { DISPLAY_SYNC_E143 } from '../fw/facts.mjs';
+import { DISPLAY_SYNC_E143 } from '../fw/facts-const.mjs';
 import { unpack } from '../util/bytes.mjs';
 
 // The request type that waits for an image sync; the release's sync-word store (its value; the panels' d1 values, as

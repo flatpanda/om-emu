@@ -53,7 +53,8 @@ export async function afInfoSession() {
     const p = s.player.session, lab = p.lab, { af, crop } = p.storage.rec.fills.pic, WORDS = A(0xA33B25C8) + 0x34;
     const mode = () => step('setting:MODE_FOCUS').setting.value;
     let fills = [], entered = 0, returned = null, poke = null, control = false;
-    lab.hook(af, (h, r) => {
+    // over the product's own hook, which decides whether the fill runs (take.mjs afinfo)
+    lab.wrap(af, (own) => (h, r) => {
       const rec = r.a0 >>> 0, from = lab.kernel.errors.length;
       fills.push(rec);
       // (its one caller, takepic: the hook at the return is put in place once)
@@ -65,8 +66,8 @@ export async function afInfoSession() {
         return h.finish(r, {});
       }
       if (poke) lab.sim.write(WORDS, new Uint8Array(Uint32Array.from(poke).buffer));
-      return lab.passthrough(r);
-    }, 'test: the AF maker-note fill', true);
+      return own(h, r);
+    }, 'test: the AF maker-note fill');
     // one picture: what the fill wrote and what the file has
     const shoot = () => {
       const errors = lab.kernel.errors.length, n = p.camapp.images.length;

@@ -2406,7 +2406,9 @@ export class PlaySession extends N.NavSession {
     if (MODEL_INFO.ui_out) this.ui_out_bring_up();         // before the file layer (E134) and the application (E143)
     if (o.mutant !== 'no-loggerinit') this.logger_bring_up();
     // H-SERVSTART, as USTART3 before FILECLBK (3_e, 3_o); the mutant no-servstart leaves it out (camapp 3's fifth shot stops)
-    if (MODEL_INFO.serv_main && o.mutant !== 'no-servstart') this.serv_bring_up();
+    // (a body before the OM-1: under control camapp 3 alone, whose shots post the events; model-survey.md finding 192)
+    const serv = MODEL_INFO.serv_main ?? (o.camapp_native_tra ? FACTS[MODEL]?.serv_main : undefined);
+    if (serv && o.mutant !== 'no-servstart') this.serv_bring_up(serv);
     if (this.nand_ctl_wanted()) this.nand_ctl_bring_up();   // S-NANDCTL (opt-in), before the first NAND access
     if (this.storage_runs()) this.storage_bring_up();
     if (MODEL_INFO.sio_devices) this.sio_bring_up();
@@ -2666,16 +2668,16 @@ export class PlaySession extends N.NavSession {
     lab.sim.write(flag, Uint8Array.of(1));
     this.logger_flag = flag;
   }
-  // H-SERVSTART: SERV_MAIN, the AF module's event service (MODELS serv_main: E143, E146, E147; docs/hle-gaps/4.3.md
-  // 4.3.31, 4.3.42), which the boot starts after its init (USTART3, "3_e") and the lab, ending the init task, did not:
-  // its init natively at the bring-up, then its task started and settled to its wait on its flag. Camapp 3's components post the AF
-  // module's events to its event queue at every shot (a send without a timeout); with nobody reading it the queue
-  // filled after four shots and the fifth S1's send blocked its task (X). It drains the queue and writes each event to
-  // its subscribers' queues; the camera's one subscriber, the adjustment module's task (USTART5's 0x5180472c), is not
-  // started in the lab, so the events go to nobody (its subscription is never made, D: the only call of the command
-  // post 0x509b245e is that init's)
-  serv_bring_up() {
-    const lab = this.lab, { init, task } = MODEL_INFO.serv_main;
+  // H-SERVSTART: SERV_MAIN, the AF module's event service (MODELS serv_main: E143, E146, E147; the fact serv_main under
+  // camapp 3: E144, E148, E139, E134; docs/hle-gaps/4.3.md 4.3.31, 4.3.42), which the boot starts after its init
+  // (USTART3, "3_e") and the lab, ending the init task, did not: its init natively at the bring-up, then its task
+  // started and settled to its wait on its flag. Camapp 3's components post the AF module's events to its event queue
+  // at every shot (a send without a timeout); with nobody reading it the queue filled after four shots and the fifth
+  // S1's send blocked its task (X). It drains the queue and writes each event to its subscribers' queues; the camera's
+  // one subscriber, the adjustment module's task (USTART5's 0x5180472c), is not started in the lab, so the events go to
+  // nobody (its subscription is never made, D: the only call of the command post 0x509b245e is that init's)
+  serv_bring_up({ init, task }) {
+    const lab = this.lab;
     const ids = [...lab.nk.tasks()].filter(([, [e]]) => e === task).map(([t]) => t);
     if (ids.length !== 1 || lab.nk.state(ids[0]) !== 0x10) throw new PlayError(`H-SERVSTART: static tasks with entry ${h8(task)}: ${show(ids)}, not one dormant`);
     lab.call(init, null, null, null, 1000);

@@ -36,14 +36,15 @@ export class Bus {
   // play: the board's play_banks [first, end) (src/fw/board.mjs; MM's banks 0x5a and 0x22, which the play module's
   // image programs use: docs/hle-gaps/4.3.md 4.3.38), rounded out to 4 KiB, or null; pool: its
   // edit_pool [first, end), the work buffers of the play module's edits (4.3.62), whole pages below the live-view
-  // banks, or null; bank: its lv_bank {base, size, count}, MM's live-view bank 0x0a, backed where the ranges above do not
+  // banks, or null; live: its lv_bank {base, size, count}, MM's live-view bank 0x0a, backed where the ranges above do not
   // hold it (the E144 family's at 0xdec39800 or 0xfaaf7400, src/fw/facts.mjs lvBank; the others' lies in E143's ranges
   // or the DRAM), or null; work: its work_pool [first, end), MM's pool of REC's work buffers (docs/hle-gaps/4.3.md
   // 4.3.89), rounded out to 4 KiB, below the live-view banks, or null; still: its still_pool [first, end), MM's pool of
   // the image library's pictures between a still's requests (4.3.92), rounded out alike, or null; hires: its hires_pool [first, end),
   // MM's pool for a High Res Shot on a tripod (4.3.93), as work: it lies over edit_pool and work_pool, as MM lays its
-  // pools over one another for one mode at a time, and shares their pages
-  constructor(machine = null, play = null, pool = null, bank = null, work = null, still = null, hires = null) {
+  // pools over one another for one mode at a time, and shares their pages; view: the body's view_bank {base, size,
+  // count}, MM's bank 0x0e of the rec view's images, backed as live is, or null
+  constructor(machine = null, play = null, pool = null, live = null, work = null, still = null, hires = null, view = null) {
     this.m = machine;
     this.winreg = WINREG_RESET;
     this.nach_flushes = 0;                    // A-NACH-1
@@ -58,9 +59,9 @@ export class Bus {
       if (!(pool[0] < pool[1] && pool[1] <= LV[0][0] && pool[0] % PAGE4K === 0 && pool[1] % PAGE4K === 0)) throw new Error(`om1.bus: the edit pool ${pool.map((x) => '0x' + hex8Digits(x)).join('..')} is not whole pages below the live-view banks`);
       this.base.push(pool[0]); this.size.push(pool[1] - pool[0]);
     }
-    if (bank && !this.span(bank.base, bank.size * bank.count)) {
+    for (const [bank, name] of [[live, 'live-view bank'], [view, 'rec view bank']]) if (bank && !this.span(bank.base, bank.size * bank.count)) {
       const lo = Math.floor(bank.base / PAGE4K) * PAGE4K, hi = Math.ceil((bank.base + bank.size * bank.count) / PAGE4K) * PAGE4K;
-      if (!(lo >= BUS_DRAM + DRAM_SIZE && hi <= 2 ** 32)) throw new Error(`om1.bus: the live-view bank 0x${hex8Digits(bank.base)} is not above the bus DRAM`);
+      if (!(lo >= BUS_DRAM + DRAM_SIZE && hi <= 2 ** 32)) throw new Error(`om1.bus: the ${name} 0x${hex8Digits(bank.base)} is not above the bus DRAM`);
       this.base.push(lo); this.size.push(hi - lo);
     }
     if (work) {

@@ -348,9 +348,10 @@ import { pack } from '../util/bytes.mjs';
 import { K_CFLUSH } from './menu.mjs';
 import { TASK_CALLERS, TASK_STACKS } from './display.mjs';
 import { strictCacheFlush } from '../core/mem.mjs';
-import { MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
+import { MODEL, MODEL_INFO, fact, A, isUnmapped } from '../fw/model.mjs';
+import { FACTS } from '../fw/ports.mjs';
 import { REC_FILE_E143, REC_IMAGE_E143, TAKE_EXPOSURE_E143, TAKE_SHOT_E143, TAKE_FILLS_E143, DUAL_SLOT_E143, REC_REQUEST_E143,
-  PIC_SIZES_E143 } from '../fw/facts-const.mjs';
+  PIC_SIZES_E143, valueAt } from '../fw/facts-const.mjs';
 import { dspJob8 } from '../fw/facts.mjs';
 import { geometry as rawGeometry, rawFrame, thumbGeometry, rawThumb } from './rawframe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -896,6 +897,9 @@ export class RecFile {
     this.exposure = this.image && this.exif_set() ? fact('take_exposure', TAKE_EXPOSURE_E143) : null;
     // TAKE's shot for the picture (H-SHOTALLOC, on the same bodies: fact 'take_shot', src/fw/facts.mjs takeShot)
     this.shot = this.image && !this.whole ? fact('take_shot', TAKE_SHOT_E143) : null;
+    // the application's shot of a take-picture request on a body before the OM-1 (app_shot: S-TAKEPIC under control
+    // camapp 3; docs/model-survey.md finding 192); under camapp 1 the picture's record stays the lab's block there
+    this.old_shot = this.exif_set() ? null : valueAt(FACTS[MODEL] ?? {}, 'take_shot') ?? null;
     // TAKE's own fills of the shot (H-TAKEFILLS, where the exposure and the shot are read: fact 'take_fills',
     // src/fw/facts.mjs takeFills)
     this.fills = this.exposure && this.shot ? fact('take_fills', TAKE_FILLS_E143) : null;
@@ -1024,11 +1028,12 @@ export class RecFile {
   // record, flags, entry} (the entry's 32 bytes as the allocation left them), or null where no rule reads it
   // With S-TAKEPIC (camapp.mjs) the shot is the application's own, the one its take-picture request names (CapBuf_TakeBuff
   // allocated it natively): taken, not allocated, and marked app (its free is the application's)
+  // On a body before the OM-1 only that shot is taken (old_shot): its record is the block S-EXIFPRM writes
   shot_alloc() {
-    const T = this.shot;
+    const app = this.shot || this.old_shot ? this.s.camapp?.takepic_shot?.() ?? null : null;
+    const T = this.shot ?? (app !== null ? this.old_shot : null);
     if (!T) return null;
     const lab = this.lab, sim = lab.sim, e0 = lab.kernel.errors.length;
-    const app = this.s.camapp?.takepic_shot?.() ?? null;
     if (app === null) this.ran.add('H-SHOTALLOC');
     const id = app ?? lab.call(T.alloc, null, null, null, 2000000).d0 & 0xFFFF;
     const logs = () => this.logged(e0).map(([c]) => h8(c)).join(' ') || 'none';

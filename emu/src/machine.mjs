@@ -3,7 +3,8 @@
 // 's' (no breakpoint, no interrupt), debugger memory 'm'/'M'. One machine per realm: createMachine() replaces the
 // previous one, whose object then refuses every call.
 import { BOARD, boardKnows } from './fw/board.mjs';
-import { IMAGE_BASE } from './fw/model.mjs';
+import { IMAGE_BASE, MODEL } from './fw/model.mjs';
+import { FACTS } from './fw/ports.mjs';
 import * as mem from './core/mem.mjs';
 import { Fault, Unported, K_RAM, K_ROM, K_ROMD, K_MMIO, BUS, addRegion, allocWindow } from './core/mem.mjs';
 import { R, S, SP, PC, PSW, MDR, UNDEF, HAZ, HI, UC, UD, UV, resetCpu, execInterrupt, getRegs, setRegs, limitFault, trapLines, admits, setExecTrace, setCoverage, setFetchGuard, setPswTrace } from './core/cpu.mjs';
@@ -65,6 +66,8 @@ export class RspError extends Error {          // the debug stub's error reply (
 export class UnloadedCode extends Error {
   constructor(message, pc, gap) { super(message); this.name = 'UnloadedCode'; this.pc = pc >>> 0; this.gap = gap; }
 }
+// MM's bank of the rec view's images, where the port reads it (src/fw/facts.mjs viewBank); null: not read
+const VIEW_BANK = FACTS[MODEL]?.view_bank ?? null;
 const HLE_BASE = 0x89A30000, HLE_SIZE = 0x4000, HLE_MAGIC = 0x31454C48;
 // the lab's doorbell of the SCPU interface (src/dev/scpu.mjs): the input levels of its ports
 export const SCPU_DOORBELL = 0x89A40000;
@@ -202,7 +205,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const lclock = new Clock();
   const bus = new Bus(m, boardKnows('play_banks') ? BOARD.play_banks : null, boardKnows('edit_pool') ? BOARD.edit_pool : null, BOARD.lv_bank,
     boardKnows('work_pool') ? BOARD.work_pool : null, boardKnows('still_pool') ? BOARD.still_pool : null,
-    boardKnows('hires_pool') ? BOARD.hires_pool : null);
+    boardKnows('hires_pool') ? BOARD.hires_pool : null, VIEW_BANK);
   bus.onRemap = windowRemapped;                // the decode slots of window pcs, the main-loop return (interp.mjs)
   const intc = new Intc(m);
   const scpu = new Scpu(m, lclock, intc, SCPU_DOORBELL);

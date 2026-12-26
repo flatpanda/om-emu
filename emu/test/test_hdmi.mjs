@@ -363,7 +363,7 @@ async function camapp3Body(ok, bad) {
   // the default display mode (K-DISPTASK on E143): the HDMI open runs on the DISPLAY task with IRQ 239 acceptable and
   // its SCDC write's poll ends at its first read (A-HDMIDDCW; docs/hle-gaps/4.1.md 4.1.22)
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', hdmi: 'on' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, camapp: '1', hdmi: 'on' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp;
@@ -381,8 +381,12 @@ async function camapp3Body(ok, bad) {
   // the plug; then 2 s, past the display's 1 s guard between two device changes (0x62a3541c, set by the open at
   // 0x501c3d17, cleared by its 1000 ms timer's handler 0x501c5075, X), which a DISPLAY run in the lab waits out in
   // vain (errlog 0x37003119, 0x501c3cc1)
-  const rec = pl.run_input({ type: 'hdmi', action: 'plug' });
+  // (with the headphone jack empty, as a session starts, the plug's step ends before the second change, X: what comes
+  // after the step is in the next input's record)
+  const plug = pl.run_input({ type: 'hdmi', action: 'plug' });
   idle(2000);
+  const rest = pl.run_input({ type: 'token', token: 'WAIT:50' });
+  const rec = { camapp: [...(plug.camapp ?? []), ...(rest.camapp ?? [])], dispq: [...(plug.dispq ?? []), ...(rest.dispq ?? [])] };
   ok(scdc.length === 1 && scdc[0].psw === 0xf00 && scdc[0].d0 === 0xc0 && scdc[0].task === true && scdc[0].handlers === 3 && irq239.length === 4 && irq239.every((p) => p === 0xd00),
     `the SCDC write's poll ends on the DISPLAY task at PSW 0xf00 with 0x94's bits 7 and 6, IRQ 239's handler taken (at IM 5) after its read and before its end, the third after the two E-DDC reads, the fourth the update's: ${JSON.stringify({ scdc, irq239 })}`);
   const dt = lab.display_task;

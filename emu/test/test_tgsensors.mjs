@@ -5,7 +5,7 @@
 //   sensorSession   (firmware) a play session on the body of OM_EMU_MODEL (E145 by default; E129, E132): PER_IN's task
 //                   waits, the pressure record says above water, 1013 hPa and an interval of 250 ms through the
 //                   firmware's own getter, the measurements go on by themselves, one every 250 to 300 ms, a change of the
-//                   chip's air comes into the record, and no "Failed WHOAMI" is printed; the controls: with the
+//                   chip's air comes into the record, and the compass is identified; the controls: with the
 //                   mutant no-pressinit the record stays 0 and the wait is answered again (S-IICWAIT), and on the TG-5s
 //                   with an accelerometer of another identification (acc-id) the bus stays held and the measurements stop
 //                   the compass: COMPASS_MAIN reads the chip once per edge of the data-ready line while the pin is armed
@@ -160,6 +160,8 @@ export async function sensorSession() {
     const pl = open(), s = pl.session, chip = s.sensors.compass, gio = s.lab.sim.m.devices.gio_keys;
     // E145: gravity along the body's axis its orientation 0 has, in the words its sensor's sampler would write (D: 0x50041ebe)
     if (MODEL === 'E145') s.lab.sim.write(0x61abe5f6, Uint8Array.of(0, 0, 0, 0, 0, 0xc0));
+    // the init sets 31 and 0, and the start 6, only where the identification is right; else each prints that it failed (D)
+    ok(chip.modes.join() === '31,0,6', `${MODEL}: the compass's modes ${chip.modes}`);
     const n = { m: chip.measurements, r: chip.reads };
     idle(s, 2000);
     const m = chip.measurements - n.m, r = chip.reads - n.r, still = bearing(s);

@@ -156,6 +156,7 @@ export class Compass extends Chip {
     this.due = CLOCK_NONE;
     this.ready = this.over = false;
     this.measurements = this.reads = 0;
+    this.modes = [];                      // the modes set, in order
   }
   // the measurements' time, a source of the machine's clock (src/dev/timer.mjs Clock), and the line: line(ready)
   connect(clock, line) { this.clock = clock; this.line = line; clock.add({ next: () => this.due, fire: (at) => this.measured(at) }); }
@@ -174,6 +175,7 @@ export class Compass extends Chip {
     if (data.length !== 2 || !this.regs.has(data[0]) || (data[0] === 0x31 && !COMPASS_MODES.includes(data[1]))) this.fail(`a write of ${bytesHex(data)}`);
     this.regs.set(data[0], data[1]);
     if (data[0] !== 0x31) return;
+    this.modes.push(data[1]);
     this.due = data[1] === 6 && this.clock ? this.clock.t + COMPASS_NS : CLOCK_NONE;
     if (this.ready) this.set(false);
   }

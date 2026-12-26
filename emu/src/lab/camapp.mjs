@@ -898,8 +898,11 @@ export const RECVIEW_REQUEST = { command: 19, mode: 0x2001, frame_mode: 0x2002, 
   shot_at: 8, mode_at: 72, form_at: 84, handle_at: 86, first_at: 88, view_at: 94, centre_at: 98, size_at: 102, count_at: 124 };
 // The RAW edit's request to REC_EXEC_MAIN, sent synchronously (docs/hle-gaps/4.3.md 4.3.91; D, E143, E146 and E147): the
 // still command, the Mode at +72 of the packet: 4099 the picture for the screen, 4097 and 4100 a file's, 4106 the ART
-// bracket's, 4115 the USB transfer's
-const RAW_EDIT = { command: 16, mode_at: 72, modes: [4097, 4099, 4100, 4106, 4115] };
+// bracket's, 4115 the USB transfer's. Image Overlay (2Images Merge and 3Images Merge) asks for the same development of
+// its RAW files' frames: 4102 its preview, sent the same way (play_rec_raw_to_yc 0x518bba50, the send 0x518bbacf), 4101
+// the frames added, posted to the queue by itself (play_rec_multi_raw 0x518bbb00, the post 0x518bbbec), after which it
+// polls for the reply every 100 ms (D; X for 4101)
+const RAW_EDIT = { command: 16, mode_at: 72, modes: [4097, 4099, 4100, 4106, 4115], overlay: [4101, 4102] };
 // S-RELSEQ under control camapp 3 (docs/hle-gaps/4.1.md 4.1.12, docs/hle-gaps/4.3.md 4.3.8; D, X): when the native
 // shooting sequence runs (through image on, phase 101 -> 102 -> 103 -> 106), the firmware's own shooting reactive
 // posts START_SHOOTING_PICTURE (at S1 READY entry), START_FOCUS (at S1 READY entry when half-press AF is on),
@@ -2741,11 +2744,17 @@ export class CamApp {
   // S-MODACK answers a synchronous send with E_OK and nothing done. The play module's RAW edit sends REC_EXEC_MAIN its
   // request that way (docs/hle-gaps/4.3.md 4.3.91): REC develops the RAW frame the module has put in the shot's Bayer
   // buffer, and the module goes on with the developed picture at the send's return. Nothing develops one here, so the
-  // request is refused by name. The one other synchronous still request in the block has Mode 4102 and stays as it was
-  raw_edit_request(q, r) {
-    if (q !== apiQueues()[TAKEFREE_E143.queue] || r.d1 >>> 0 !== RAW_EDIT.command) return;
-    const b = this.s.lab.sim.read((r.a0 >>> 0) + RAW_EDIT.mode_at, 2), mode = b[0] | b[1] << 8;
-    if (RAW_EDIT.modes.includes(mode)) throw new FirmwareError(`S-MODACK: RAW edit, Mode ${mode}: the play module asks REC to develop a RAW file's frame (${where(r.mdr)}), which the lab does not do (docs/hle-gaps/4.3.md 4.3.91)`);
+  // request is refused by name. So is Image Overlay's, its preview's sent this way and its merge's posted (raw_edit_post)
+  raw_edit_request(q, r, command = r.d1 >>> 0, block = r.a0 >>> 0) {
+    if (q !== apiQueues()[TAKEFREE_E143.queue] || command !== RAW_EDIT.command) return;
+    const b = this.s.lab.sim.read(block + RAW_EDIT.mode_at, 2), mode = b[0] | b[1] << 8, overlay = RAW_EDIT.overlay.includes(mode);
+    if (overlay || RAW_EDIT.modes.includes(mode)) throw new FirmwareError(`S-MODACK: ${overlay ? 'Image Overlay' : 'RAW edit'}, Mode ${mode}: the play module asks REC to develop ${overlay ? 'RAW files\' frames' : 'a RAW file\'s frame'} (${where(r.mdr)}), which the lab does not do (docs/hle-gaps/4.3.md 4.3.91)`);
+  }
+  // the same request as a message of a module's own post (OlyQeWr's r: {reply queue, token, command, block})
+  raw_edit_post(q, r) {
+    if (q !== apiQueues()[TAKEFREE_E143.queue]) return;
+    const sim = this.s.lab.sim, p = sim.u32(r.a0 >>> 0);
+    this.raw_edit_request(q, r, sim.u32(p + 8) >>> 0, sim.u32(p + 12) >>> 0);
   }
   // S-RECVIEW (RECVIEW_REQUEST's comment): the request for the rec view's image among those the API sender posts to
   // S-MODACK's queue q (w its four words), read as REC_MAIN reads it; null for another request, or for a shot without a
@@ -3049,6 +3058,7 @@ export class CamApp {
       if (disasm(r.mdr) === API_SEND_RETURN && this.take_native_post(r, q)) { h.finish(r, { d0: 0 }); return; }   // S-TAKEPIC, native route
       if (this.hdmi_aud && HDMI_AUD_POSTS.has(disasm(r.mdr))) { this.hdmi_aud_post(r, q); h.finish(r, { d0: 0 }); return; }   // S-HDMIAUD
       if (this.module_queues.has(q) && this.modpost(r, q)) { h.finish(r, { d0: 0 }); return; }   // S-MODPOST
+      this.raw_edit_post(q, r);                                                    // Image Overlay's merge
       if (this.wifi && q === (lab.sim.u32(this.wifi.queue) & 0xFFFF)) { this.wifi_post(r); h.finish(r, { d0: 0 }); return; }   // S-WIFIMNGR
       return prev(h, r);
     }, 'S-MODACK');

@@ -27,7 +27,10 @@
 //               the file's strip into the shot's Bayer buffer, where S-RAWFRAME's frame then is, and the module's
 //               request to REC for the developed picture stops the session by name. Control: the buffer did not hold
 //               the frame before
-//   node emu/test/test_raw.mjs [--units] [--form] [--session] [--play] [--edit]
+//   rawOverlay  (the same bodies, control camapp 3) two RAW pictures, then Image Overlay's 2Images Merge in PLAY: both
+//               files are decoded and the module's request to REC for the merged picture stops the session by name, as
+//               its request for a preview does (the block made here: no key path of the test asks for one)
+//   node emu/test/test_raw.mjs [--units] [--form] [--session] [--play] [--edit] [--overlay]
 import { createMachine } from '../src/machine.mjs';
 import { RUN_NS } from '../src/dev/cic.mjs';
 import { PARAMS, decode, encode, packRow, unpackRow } from '../src/dev/ciccodec.mjs';
@@ -286,8 +289,38 @@ export async function rawEdit() {
   return t;
 }
 
+export async function rawOverlay() {
+  const t = tester(), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const card = new SdCard();
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '3' },
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, cic = lab.sim.m.devices.cic;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { s.key(k, d); s.camapp.pump(); }, press = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(900); };
+    idle(2000);
+    s.set_group(10, [4, 1]); idle(300);
+    for (let i = 0; i < 2; i++) { key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2500); }
+    const n = cic.runs;
+    ok(n === 2 && cic.log.every((r) => r.op === 'encode'), `${MODEL}: two RAW pictures: ${JSON.stringify(cic.log.map((r) => r.op))}`);
+    let why = '';
+    try { for (const k of ['play', 'ok', 'down', 'ok', 'ok', 'left', 'ok', 'ok']) press(k); } catch (e) { why = String(e?.message ?? e); }
+    ok(cic.runs === n + 2 && cic.log.slice(n).every((r) => r.op === 'decode'), `${MODEL}: Image Overlay decodes both files: ${JSON.stringify(cic.log.slice(n))}`);
+    ok(/S-MODACK: Image Overlay, Mode 4101: /.test(why), `${MODEL}: the request to REC stops by name: ${why.slice(0, 300)}`);
+    const REC_EXEC_MAIN = [...s.camapp.module_queues].find((q) => /REC_EXEC_MAIN/.test(s.camapp.queue_name(q)));
+    const block = lab.alloc(new Uint8Array(148), 4), ask = (mode) => { lab.sim.write(block + 72, Uint8Array.of(mode & 0xFF, mode >> 8)); try { s.camapp.raw_edit_request(REC_EXEC_MAIN, { d1: 16, a0: block, mdr: 0 }); return 'passed'; } catch (e) { return e.message; } };
+    ok(/Image Overlay, Mode 4102: /.test(ask(4102)) && ask(4096) === 'passed', `${MODEL}: the preview's request too, another Mode not: ${ask(4102)} | ${ask(4096)}`);
+  } catch (e) { ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); } finally { try { pl.close_session(); } catch { /* closed */ } }
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const PARTS = [['--units', 'the RAW codec\'s units', cicUnits], ['--form', 'rec_ImgPro_Orf_Result\'s records', orfForm], ['--session', 'RAW and RAW + JPEG on the card', rawSession], ['--play', 'PLAY of a RAW picture', rawPlay], ['--edit', 'the RAW edit of a RAW picture', rawEdit]];
+  const PARTS = [['--units', 'the RAW codec\'s units', cicUnits], ['--form', 'rec_ImgPro_Orf_Result\'s records', orfForm], ['--session', 'RAW and RAW + JPEG on the card', rawSession], ['--play', 'PLAY of a RAW picture', rawPlay], ['--edit', 'the RAW edit of a RAW picture', rawEdit], ['--overlay', 'Image Overlay\'s request', rawOverlay]];
   const all = !PARTS.some(([o]) => process.argv.includes(o)), rs = [];
   for (const [o, n, f] of PARTS) if (all || process.argv.includes(o)) rs.push([n, await f()]);
   for (const [n, r] of rs) { console.log(`${n}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); }

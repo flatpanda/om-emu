@@ -57,10 +57,11 @@
 //                  camera's frames, so TAKE_FUNC 30 does not reply and the sequence stays in 114
 //   moviePowerSession (E143, --take native and --take stand-in) the power lever's off at the dial's Movie, in the movie
 //                  standby (before REC, and after a recording's start and stop) and during a recording: the application's
-//                  shutDown and startShutDown followed to the power-off's last write, TRA 692 (the movie standby's end)
-//                  answered 0, no error log 0x0e001f04; after a recording the shutDown comes in lab time after the
-//                  lever's step (692's UI_OUT close of the audio input waits for AUD_MAIN's RX stop at the port's next
-//                  slot, H-POWER's wait);
+//                  shutDown and startShutDown followed to the power-off's last write, no error log 0x0e001f04; with a
+//                  headphone in the jack also TRA 692 (the movie standby's end) answered 0, which the application
+//                  does not send with the jack empty, as a session starts (X; docs/hle-gaps/4.5.md 4.5.8); after a
+//                  recording the shutDown comes in lab time after the lever's step (692's UI_OUT close of the audio
+//                  input waits for AUD_MAIN's RX stop at the port's next slot, H-POWER's wait);
 //                  on the native route TAKE_EXPOSE's state byte is 1 in the standby and 7 while recording, and the
 //                  power-off's 0xc01, 0x501 and off reach it natively (docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note).
 //                  The controls: the mutant takeae-500 (TAKE_EXPOSE's 0x500 and 0x501 answered at its queue, 4.1.28's
@@ -799,20 +800,22 @@ export async function movieSqSession() {
 // the power lever's off at the dial's Movie (docs/hle-gaps/4.1.md 4.1.32's 2026-12-04 note), on --take native and
 // --take stand-in: in the movie standby (before any REC, and after a recording's start and stop) and during a
 // recording. TAKE_EXPOSE's state byte and EXP's error log 0x0e001f04 (TAKE_EXPOSE's state checks); TRA 692, the movie
-// standby's end, whose UI_OUT close of the audio input waits for AUD_MAIN's RX stop at the port's next slot
+// standby's end with a headphone in the jack, whose UI_OUT close of the audio input waits for AUD_MAIN's RX stop at the
+// port's next slot
 const EXPOSE_STATE = 0x62ABD78A, EXP_STATE_ERR = 0x0e001f04, TRA_MOVIE_END = 692, APP_SHUTDOWN_FROM = '0x5107f160';
 export async function moviePowerSession() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   for (const route of ['native', 'stand-in']) {
-    for (const when of ['standby', 'after a recording', 'recording']) {
-      const tag = `--take ${route}, the lever's off at Movie (${when})`;
+    for (const [when, phones] of [['standby', false], ['after a recording', false], ['recording', false], ['after a recording', true]]) {
+      const tag = `--take ${route}, the lever's off at Movie (${when}${phones ? ', a headphone in the jack' : ''})`;
       let x = null;
       try {
         x = await open(null, null, { take: route });
         const { pl, s, lab, idle, dial } = x, ca = s.camapp, take = ca.take;
         const rec = () => { s.key('rec', 'down'); ca.pump(); idle(100); s.key('rec', 'up'); ca.pump(); };
+        if (phones) { s.switch_input('fw_1711', 0); ca.pump(); }
         idle(1000);
         dial('MOVIE'); idle(1500);
         if (when !== 'standby') { rec(); idle(3000); }
@@ -829,14 +832,14 @@ export async function moviePowerSession() {
         ok(pl.phase === 'off' && follow.length === 2 && follow[0].fn === 'shutDown' && follow[0].from.includes(APP_SHUTDOWN_FROM) && follow[1].fn === 'startShutDown',
           `${tag}: the application's shutDown (from ${APP_SHUTDOWN_FROM}) and startShutDown, followed to the last write: ${pl.phase} ${JSON.stringify(follow)}`);
         ok(errs().length === 0, `${tag}: no error log 0x0e001f04 in the session (lines ${errs()})`);
-        ok(tra.length === 1 && tra[0][2] === 0, `${tag}: the application's TRA 692 answered 0: ${JSON.stringify(tra)}`);
-        // (after a recording the lever's step ends with TRA 692 waiting, X. In the standby before any REC the native
-        // route's step runs on to the shutDown; on --take stand-in that depends on the start's phase: with the IO
-        // expanders' tasks, whose init holds the start 17 ms, the shutDown comes in the step, and 192 ms after it with
-        // the first idle 17 to 40 ms longer; with ioexp_task off 192 ms after it at each, X, docs/hle-gaps/4.7.md
-        // 4.7.60. So nothing is asked of it there)
+        ok(phones ? tra.length === 1 && tra[0][2] === 0 : tra.length === 0, `${tag}: the application's TRA 692 ${phones ? 'answered 0' : 'not sent'}: ${JSON.stringify(tra)}`);
+        // (after a recording the lever's step ends before the shutDown, with a headphone in the jack with TRA 692
+        // waiting, X. In the standby before any REC the native route's step runs on to the shutDown; on --take
+        // stand-in that depends on the start's phase: with the IO expanders' tasks, whose init holds the start 17 ms,
+        // the shutDown comes in the step, and 192 ms after it with the first idle 17 to 40 ms longer; with ioexp_task
+        // off 192 ms after it at each, X, docs/hle-gaps/4.7.md 4.7.60. So nothing is asked of it there)
         if (when === 'after a recording') {
-          ok(out.power_off.shutdown_wait_ns > 0, `${tag}: the shutDown comes in lab time after the lever's step, ${(out.power_off.shutdown_wait_ns ?? 0) / 1e6} ms on (TRA 692's wait for the RX stop)`);
+          ok(out.power_off.shutdown_wait_ns > 0, `${tag}: the shutDown comes in lab time after the lever's step, ${(out.power_off.shutdown_wait_ns ?? 0) / 1e6} ms on`);
         }
         if (route === 'native' && when === 'recording') {
           const cmds = take.requests.slice(r0).filter((q) => q.dir === 'out' && q.name === 'TAKE_EXPOSE').map((q) => `${q.task}:${q.command}:${q.answer}`);

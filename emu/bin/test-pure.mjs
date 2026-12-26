@@ -127,6 +127,7 @@
 // pins (test_stages.mjs stagesUnits, A-STAGEJOB). An update file packed and read back (test_fwcheck.mjs fwcheckUnits).
 // The tools in tools/ and bin/fw-survey.mjs on made-up files, replies and stand-in programs, the A53 oracle's scripts
 // without a QEMU (test_fwtools.mjs; python3 and a local port for some, else not run).
+// The settings of a photo without taking it, on a synthetic image (test_photosettings.mjs photoSettingsUnits).
 // bin/test.mjs runs all of these too, with everything else (and checks that every unit imported here is called there).
 // Also here and there, the small units: the memory map's rules at addRegion (test_mem.mjs memUnits).
 // The GIO key pins' groups on made-up pins (test_giokeys.mjs gioGroupUnits), and the touch INT's pin 110 in pin 108's
@@ -342,6 +343,7 @@ import { refusalUnits } from '../test/test_refusals.mjs';
 import { wpcardUnits } from '../test/test_wpcard.mjs';
 import { waitSliceUnits } from '../test/test_waitslice.mjs';
 import { stagesUnits } from '../test/test_stages.mjs';
+import { photoSettingsUnits } from '../test/test_photosettings.mjs';
 import { fwcheckUnits } from '../test/test_fwcheck.mjs';
 import { fwtoolsUnits } from '../test/test_fwtools.mjs';
 import { replayPhaseTests } from '../test/test_replay_phase.mjs';
@@ -518,6 +520,7 @@ report('the stops at a key or a setting that are mended: which slot counts for a
 report('a card\'s lock switch: card:lock and card:unlock, the media status PROTECT, the holder\'s and the logs\' lock (test_wpcard.mjs)', await wpcardUnits());
 report('play\'s WAIT:ms in 50 ms slices with the camera application\'s tick between them, on a fake lab, and the controls (test_waitslice.mjs)', waitSliceUnits());
 report('the still\'s stage builders: read sets, pins, the three bodies\' tables and the pins that agree between them (test_stages.mjs, A-STAGEJOB)', stagesUnits());
+report('the settings of a photo without taking it (host/photosettings.mjs, src/fw/facts-photo.mjs) on a synthetic image', await photoSettingsUnits());
 report('an update file packed and read back, a head and tail that differ refused, the updater\'s validator found (test_fwcheck.mjs)', await fwcheckUnits());
 report('tools/olyfw.py on a cut container, tools/omfw_download.sh on an HTTP error or a short file, the other tools\' exit codes and refusals, the A53 oracle\'s scripts without a QEMU (test_fwtools.mjs)', await fwtoolsUnits());
 report('firmware map units (coverage option, decoder, union, blocks)', fwmapUnits());

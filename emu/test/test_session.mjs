@@ -173,6 +173,7 @@ export function sessionUnits() {
     ['frame=MASK/SIZE', 'call:0x10:frame=0xf0/20', 'call'], ['mdr=V', 'call:0x10:mdr=0x12', 'call'], ['space=notation|runtime', 'call:0x10:space=runtime', 'call'], ['call:@FILE', 'call:@q.json', 'call'],
     ['setting:ID or setting:NAME', 'setting:44', 'setting'], ['setting:ID or setting:NAME', 'setting:MODE_MOVIE', 'setting'], ['setting:44, setting:MODE_MOVIE', 'setting:MODE_MOVIE', 'setting'], ['setting:ID:bank=N[,row=0|1]', 'setting:269:bank=5,row=1', 'setting'],
     ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:44=1', 'expect'], ['expect:setting:ID=V (or NAME, or !=V)', 'expect:setting:MODE_MOVIE!=1', 'expect'],
+    ['photo and photo:steps', 'photo', 'photo'], ['photo and photo:steps', 'photo:steps', 'photo'], ['expect:photo:SETTING=V (or !=V)', 'expect:photo:color_tone=11', 'expect'],
     ['card-ls', 'card-ls', 'card-ls'], ['card-get:DOS/PATH=LOCAL', 'card-get:DCIM/X.JPG=x.jpg', 'card-get'],
     ['card-put:DOS/PATH=LOCAL', 'card-put:DCIM/X.JPG=x.jpg', 'card-put'], ['card-photo:LOCAL', 'card-photo:x.jpg', 'card-put'], ['exif:DOS/PATH', 'exif:DCIM/X.JPG', 'exif'],
     ['expect:gui=NAME (or ~TEXT)', 'expect:gui=SS_MENU/ID_ST_MENU', 'expect'], ['expect:gui=NAME (or ~TEXT)', 'expect:gui~MENU', 'expect'],

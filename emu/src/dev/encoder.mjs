@@ -2,7 +2,8 @@
 // counters and their interrupt, as the encoder driver programs and reads them. D on E143 unless tagged (disassembly
 // notation; E146's and E147's drivers are the same instructions at their addresses, 4.7.41; ten bodies of the E144
 // family have the same driver on a block at 0x9bd00000 with IRQ 165, src/fw/facts.mjs encoderInit, docs/model-survey.md
-// finding 182):
+// finding 182; E125 there, and E118, E120 and E122 with IRQ 116, have it with a disable and another configuration,
+// finding 194):
 //   - the driver's init 0x50059ec1 clears the in-use byte 0xa32c64ec and the four callback words 0x62965114 and
 //     attaches IRQ 318 at level 5 to the handler 0x5005a021 (0x50053f76(318, 5, 0x6007b041));
 //   - the attach 0x50059eee(channel, callback) stores the callback; for the first channel at all it opens clock gate 4
@@ -13,6 +14,9 @@
 //   - the enable 0x50059fc5(channel) writes 1 << k to the bank's +0x08, ORs it into +0x0c (a read of +0x0c, then the
 //     write), writes 1 to +0x18 + 4 k and 1 to +0x10;
 //   - the position read 0x50059fa4(channel) reads the bank's +0x38 + 4 k;
+//   - the disable of the four (addresses at the rule, encoderInit28), which UI_IN's stop of the dials calls, writes
+//     1 << k to the bank's +0x08, takes it out of +0x0c, writes 0 to +0x18 + 4 k, reads +0x18 and +0x1c back and, when
+//     bit 0 of both is clear, writes 0 to +0x10;
 //   - the handler 0x5005a021 reads bank 0's +0x08 and, when it is not 0, writes the value back and calls channel 0's
 //     callback for bit 0 and channel 1's for bit 1 (d0 the channel); then bank 1's +0x08 the same for channels 2, 3.
 // The model (A-ENC-1, I: from the driver's accesses; the block's documentation is not known): +0x08 holds the bank's
@@ -22,11 +26,16 @@
 // difference modulo 1024 through 0x5014bc15, D), from 0 at the start (I: only differences reach the firmware). A
 // detent (turn) moves the counter by one count per detent (I: the factory dial test's rows "CW  12" / "CCW 12" want
 // a count of 12, 0x6196c028) and sets the channel's pending bit. The other words store what is written: +0x00,
-// +0x04 0 alone, +0x10 and +0x18 + 4 k 1 alone, +0x14, +0x20 + 4 k, +0x28 + 4 k any word (their meaning is ?, read
-// by no code the lab has met: a read is UNKNOWN). A turn of a channel the firmware has not enabled (its +0x18 + 4 k,
-// the bank's +0x10 and its enable bit) is refused. Any other offset, width or value, a write of a counter and a
-// debugger access are UNKNOWN. Built by the machine on a board that gives encoder (src/machine.mjs), passive until the
-// firmware writes it or the lab turns a channel (src/lab/play.mjs H-ENCINIT, dial_input).
+// +0x04 0 alone, +0x10 and +0x18 + 4 k 0 or 1 (the latter reads back, as the disable wants it), +0x14, +0x20 + 4 k,
+// +0x28 + 4 k any word (a read is UNKNOWN: no code the lab has met reads them). What the four bodies' configuration
+// composes them from (at the rule, D) is a record {u32 fields, u32 time, u32 time}: +0x14 the first time, 10,000 (1,500
+// from the init until the positions), and +0x20's low 10 bits the second, 300, on every row of the four, both turned
+// from microseconds into ticks (E125: x 16384 / 1,000,000; the others by a clock query); the fields' low two nibbles
+// less one at +0x20's bits 12 and 16. So +0x14 is a period and +0x20 has a filter's time (I); the model has neither. A
+// turn of a channel the firmware has not enabled (its +0x18 + 4 k, the bank's +0x10 and its enable bit) is refused. Any
+// other offset, width or value, a write of a counter and a debugger access are UNKNOWN. Built by the machine on a board
+// that gives encoder (src/machine.mjs), passive until the firmware writes it or the lab turns a channel
+// (src/lab/play.mjs H-ENCINIT, dial_input).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
@@ -82,6 +91,7 @@ export class Encoder {
     switch (o) {
       case PENDING: return this.pending[b];
       case ENABLE: return this.enable[b];
+      case START: case START + 4: return this.start[2 * b + ((o - START) >> 2)];
       case COUNTER: case COUNTER + 4: return this.counter[2 * b + ((o - COUNTER) >> 2)];
       default: return this.unknown('read', off, size, 0, dbg);
     }
@@ -106,12 +116,12 @@ export class Encoder {
         this.updateLine();
         return;
       case RUN:
-        if (value !== 1) return this.unknown('write', off, size, value, dbg);
+        if (value > 1) return this.unknown('write', off, size, value, dbg);
         this.run[b] = value;
         return;
       case CONFIG2: this.config2[b] = value | 0; return;
       case START: case START + 4:
-        if (value !== 1) return this.unknown('write', off, size, value, dbg);
+        if (value > 1) return this.unknown('write', off, size, value, dbg);
         this.start[2 * b + ((o - START) >> 2)] = value;
         return;
       case CONFIG0: case CONFIG0 + 4: this.config[2 * (2 * b + ((o - CONFIG0) >> 2))] = value | 0; return;

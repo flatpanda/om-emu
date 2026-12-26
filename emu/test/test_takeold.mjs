@@ -8,7 +8,8 @@
 //               (101), a file each, and neither S-RELSEQ nor S-TRAACK in the session's stand-ins. Then MENU opens and
 //               closes, S1 in S-AF has S-AFRESULT's result (the sequence posts START_FOCUS and END_FOCUS itself; but on
 //               E134, whose test asks for no AF there, X), a shot with MODE_RECVIEW 30 has its rec view's image, and a
-//               sequential drive stops by name at S2.
+//               sequential drive stops by name at S2. The 2 s self timer takes one picture, the custom one stops
+//               by name.
 //               Controls: with TAKE_MAIN's reply left out S2 stays in 106 and S1 takes no second picture; without
 //               SERV_MAIN (the mutant no-servstart) the session stops at the AF events' full queue; on E148, whose
 //               shooting screen starts the VSC's histogram, MENU stops it by name without S-HISTWAIT (no-histwait).
@@ -127,6 +128,18 @@ export async function takeOldSession() {
     let stop = 'none';
     try { key('s2', 'down'); idle(300); } catch (e) { stop = e.message; }
     ok(/^S-TAKEPIC: .*: a sequential drive \(setting \d+\) at 11 is not modelled under control camapp 3/.test(stop), `${MODEL}: a sequential drive's S2 stops by name: ${stop.slice(0, 300)}`);
+    x.close();
+    // the self timers: 2 s takes one picture, the custom one stops by name
+    x = await open();
+    setGroup(x.s, driveIds(x.lab.image).drive, 30);
+    x.idle(300);
+    x.shoot(); x.idle(3000);
+    ok(x.s.storage.files.length === 1 && x.phase() === STANDBY, `${MODEL}: the 2 s self timer: ${x.s.storage.files.length} files, phase ${x.phase()}`);
+    setGroup(x.s, driveIds(x.lab.image).drive, 24);
+    x.idle(300);
+    stop = 'none';
+    try { x.shoot(); x.idle(4000); } catch (e) { stop = e.message; }
+    ok(/^S-TAKEPIC: .*: the custom self timer \(setting \d+ at 24\) is not modelled under control camapp 3/.test(stop) && x.s.storage.files.length === 1, `${MODEL}: the custom self timer stops by name: ${stop.slice(0, 300)}, ${x.s.storage.files.length} files`);
   } catch (e) { ok(false, `${MODEL}: ${String(e?.stack ?? e).slice(0, 900)}`); }
   x?.close(); x = null;
   try {

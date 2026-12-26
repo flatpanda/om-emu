@@ -714,7 +714,7 @@ export class Player {
   stand_ins_in_use() {
     if (this.session === null && this.closed_stand_ins !== null) return [...this.closed_stand_ins];
     const a = this.a;
-    const used = [this.session?.uiin_init ? 'H-UIININIT' : 'H-UIINRING', 'H-UIIN', 'S-KEYBITS', 'H-G4SET', ...(this.session?.encoder ? ['H-ENCINIT', 'A-ENC-1'] : ['H-DIALSTEP']), ...(this.js_wired() ? ['H-JSINJECT'] : []), 'SWITCH', 'H-POWER', 'S-HEAP',
+    const used = [this.session?.uiin_init ? 'H-UIININIT' : 'H-UIINRING', 'H-UIIN', 'S-KEYBITS', 'H-G4SET', ...(this.session?.encoder ? ['H-ENCINIT', 'A-ENC-1'] : []), ...(this.session?.encoder?.rows.every((r) => r.channel !== null) ? [] : ['H-DIALSTEP']), ...(this.js_wired() ? ['H-JSINJECT'] : []), 'SWITCH', 'H-POWER', 'S-HEAP',
       'S-TAKEOVER', 'H-CONNECT', 'H-EYESTATE', 'H-IPIINIT', 'A-IPI', ...(this.session?.cpu2 ? CPU2_STAND_INS.filter((x) => x !== 'H-CPU2LOADER' || !this.session.loader) : ['S-CPU2']), ...(this.session?.loader ? LOADER_STAND_INS : []),
       ...(this.session?.cpu3 ? CPU3_STAND_INS.filter((x) => x !== 'S-DISPQ3' || !this.session.lab?.display_task) : []), ...(this.session?.cpu1 ? CPU1_STAND_INS.filter((x) => (x !== 'H-SEG910' || this.session.cpu1.segs_after8.length) && (x !== 'H-CPU1SEG8' || !this.session.loader)) : [])];
     if (this.session?.cpu3?.face?.queues.size) used.push('H-CPU3FACE', 'S-FACEDICT');          // the block has the face tasks (face.mjs)

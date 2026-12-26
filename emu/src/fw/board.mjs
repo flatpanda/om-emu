@@ -401,8 +401,8 @@ export const FAMILIES = {
     scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN,
     // the dial encoder block: per body, read by src/fw/facts.mjs encoderInit: 0x9bd00000 and IRQ 165 on E144, E148, E137,
     // E142, E140, E145, E133, E130, E129 and E132 (X; docs/model-survey.md finding 182), where the device takes the
-    // block's first 0x100 bytes before the stub's page below; unknown on E125 and E139, whose encoder init the rule
-    // refuses, and on E134, which has no such driver
+    // block's first 0x100 bytes before the stub's page below, and E125 (its init in two parts, finding 194); unknown on
+    // E139, whose encoder init the rule refuses, and on E134, which has no such driver
     encoder: UNKNOWN,
     // the HDMI port and the lens mount: not read on this family; the deferred-call triggers per body, read by
     // src/fw/facts.mjs (deferredCalls: the six words 0x9b800030..0x9b800044 and IRQs 29..34 on every body of the family)
@@ -447,7 +447,7 @@ export const FAMILIES = {
     // the encoder block 0x9bd00000, whose counter registers +0x00/+0x04 and +0x80/+0x84 E125's dial init clears for
     // each dial it sets up (0x500fedd1 -> 0x5010329c, the stores at 0x501032d8..0x501032f2; E139's encoder init
     // stores 0x9bd00000 at 0x50113c2b and E144's encoder position read reads +0x38/+0xb8, D), which the
-    // start reaches where the dial init is the encoder init: E125 (X), and E133, E130, E129 and E132, where the device
+    // start reaches where the dial init is the encoder init: E125, E133, E130, E129 and E132, where the device
     // above takes the words (X); and two serial channels' blocks, 0x98200000 and 0x98600000, which the
     // channels reach once PER_SIO's channel map is set at the play bring-up (H-SIOMAP, src/lab/play.mjs
     // sio_map_bring_up): E144's camera application start reads 0x98200014 and E145's writes 0x98600028, each a denied
@@ -556,7 +556,8 @@ export const FAMILIES = {
     // the deferred-call triggers per body, read by src/fw/facts.mjs (deferredCalls: four words 0x9b8000f4..0x9b800100
     // and IRQs 30..33 on all three, in the stub page 0x9b800000 before 2026-10-30)
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
-    // (encoder: their driver is the E144 family's on IRQ 116, but their encoder init is of another form: finding 182)
+    // encoder: per body, read by src/fw/facts.mjs encoderInit: the E144 family's block 0x9bd00000 on IRQ 116 on all three
+    // (D; docs/model-survey.md finding 194), before the stub's page below
     scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
     imgpipeold: UNKNOWN, pwrdom: UNKNOWN,

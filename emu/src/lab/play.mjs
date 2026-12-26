@@ -4252,7 +4252,8 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab;
     const [dial_id, row_slot] = c.dial;
     // with H-ENCINIT the slot is the dial's row of the firmware's dial table (E147's main and sub at 0 and 1), else CONTROLS'
-    const slot = this.encoder ? this.encoder.slot(dial_id, PlayError) : row_slot;
+    // (a dial with no channel of the block, E118's grip 1 sub dial, has the writer there too)
+    const encoder = this.encoder?.takes(dial_id) ? this.encoder : null, slot = encoder ? encoder.slot(dial_id, PlayError) : row_slot;
     // the slot's two counter words (nav.mjs dialSlots; the mutant: E143's 16-byte slots on every body)
     const slots = N.dialSlots(lab.image), words = this.opts.mutant === 'dial-stride16' ? slots.base + 16 * slot + 8 : slots.words(slot);
     const word = words + (detents > 0 ? 0 : 2);
@@ -4261,8 +4262,8 @@ export class PlaySession extends N.NavSession {
     const nabs = Math.abs(detents);
     for (let k = 0; k < nabs; k++) {
       const n0 = lab.uiin_codes.length;
-      if (this.encoder) {
-        const taken = this.encoder.detent(dial_id, detents > 0 ? 1 : -1, PlayError);
+      if (encoder) {
+        const taken = encoder.detent(dial_id, detents > 0 ? 1 : -1, PlayError);
         this.settle(`dial ${which} detent`);
         const why = taken();
         if (why) throw new PlayError(`dial ${which}, detent ${k + 1} of ${nabs}: H-ENCINIT: ${why}`);
@@ -4284,7 +4285,7 @@ export class PlaySession extends N.NavSession {
         break;
       }
     }
-    return this.end(tag, 'dial', posted, [], { dial: { slot, word: h8(word), count: 1, path: this.encoder ? 'encoder' : 'writer' },
+    return this.end(tag, 'dial', posted, [], { dial: { slot, word: h8(word), count: 1, path: encoder ? 'encoder' : 'writer' },
       uiin: codes.map((x) => ({ code: h8(x), ev: this.tables.ev_name(x) })), dial_unread: unread });
   }
   // LV button / eye sensor (M10B): a live switch with the GUI told. The eye sensor's state is the display the user

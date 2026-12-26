@@ -233,8 +233,8 @@ const DIAL_SLOTS_FOUND = {
   E118: [0x501660FF, 0xA1C184A8, 28, 20, 22, 0x50166294], E122: [0x50177583, 0xA1C57F3C, 28, 20, 22, 0x50177718],
   E120: [0x5015D98A, 0xA1C17B80, 28, 20, 22, 0x5015DB1F],
 };
-// The dial encoder's init (encoderInit; docs/model-survey.md finding 182): [driver init, encoder init, IRQ, slots, whether
-// the init is the dial-table select], D from each image's disassembly, the driver inits by a scan of their bytes and
+// The dial encoder's init (encoderInit; docs/model-survey.md findings 182 and 194): [driver init, encoder init, IRQ, slots, whether
+// the init is the dial init, and in the form of two parts the positions, the fixed table and a row's size], D from each image's disassembly, the driver inits by a scan of their bytes and
 // the encoder init by its call (X); or what the refusal says of a body of another form. The slots and the table are
 // the counter writer's and the dial select's (DIAL_SLOTS_FOUND, dial.table_ptr)
 const ENCODER_FOUND = {
@@ -243,8 +243,9 @@ const ENCODER_FOUND = {
   E142: [0x500F96B4, 0x500F614B, 165, 2, false], E140: [0x500F96E8, 0x500F618B, 165, 2, false], E145: [0x5010BCDD, 0x50108627, 165, 1, false],
   E133: [0x500F6FC1, 0x500F3B11, 165, 1, true], E130: [0x500FDF17, 0x500FAA9E, 165, 2, true], E129: [0x500F894C, 0x500F52BD, 165, 1, true],
   E132: [0x500F8908, 0x500F5260, 165, 1, true],
-  E134: 'has no encoder driver init', E139: '0x50113bcb at 0x5010f9c5 is of another form', E125: '0x5010326d at 0x500fece7 is of another form',
-  E118: '0x5016b9f7 at 0x5016558b is of another form', E122: '0x5017c1c5 at 0x50176fa8 is of another form', E120: '0x50161f9d at 0x5015d3a6 is of another form',
+  E134: 'has no encoder driver init', E139: '0x50113bcb at 0x5010f9c5 is of another form',
+  E125: [0x5010326D, 0x500FEC8D, 165, 4, true, 0x500FEE2D, null, 8], E118: [0x5016B9F7, 0x5016558B, 116, 5, true, 0x5016584A, 0x601B1E58, 36],
+  E122: [0x5017C1C5, 0x50176F46, 116, 2, true, 0x5017710B, null, 36], E120: [0x50161F9D, 0x5015D3A6, 116, 2, true, 0x5015D518, 0x601A8810, 36],
 };
 // The display task init (display.task_init; src/fw/facts.mjs displayTaskInit): E143's (D: its boot calls it at
 // 0x50024a6c), E144's and E134's as src/fw/models.mjs gave them by hand before the rule (D: E144 called at 0x50024ef2;
@@ -2136,7 +2137,8 @@ export function factsTests() {
     const ef = ENCODER_FOUND[code], e = got.encoder;
     if (typeof ef === 'string') ok(e?.refused?.includes(ef) && got.board.encoder === undefined, `${code}: encoderInit ${hx(e)}, found '${ef}'`);
     else if (ef) {
-      ok(same([e?.driver, e?.init, e?.irq, e?.count, e?.selects], ef) && e.slots === DIAL_SLOTS_FOUND[code][1] && e.table === d?.table_ptr && same(got.board.encoder, { base: ef[2] === 318 ? 0x9BA80000 : 0x9BD00000, irq: ef[2] }),
+      const two = ef.length > 5 ? [e?.positions, e?.fixed_table, e?.row] : [];
+      ok(same([e?.driver, e?.init, e?.irq, e?.count, e?.selects, ...two], ef) && (two.length > 0 || e?.positions === undefined) && e.slots === DIAL_SLOTS_FOUND[code][1] && e.table === (d ?? MODELS[code].dial)?.table_ptr && (e.fixed_table ?? null) === (e.table === null ? MODELS[code].dial.table0 : null) && same(got.board.encoder, { base: ef[2] === 318 ? 0x9BA80000 : 0x9BD00000, irq: ef[2] }),
         `${code}: encoderInit ${hx(e)}, board.encoder ${hx(got.board?.encoder)}, found ${hx(ef)}`);
     }
     if (ef && ['E143', 'E133'].includes(code)) {
@@ -2144,6 +2146,15 @@ export function factsTests() {
       const loop = o(e.init) + (e.selects ? 0x33 : 0x2e), len = step + 10;
       const no = [wrong((c) => { c[loop] ^= 1; }), wrong((c) => { c[len] = 0; }), wrong((c) => { c.set(c.subarray(o(e.driver), o(e.driver) + 0x30), 0); })];
       ok(/of another form/.test(no[0]) && /not called once/.test(no[1]) && /^throws: .*want one/.test(no[2]), `${code}: encoderInit with a byte changed: ${hx(no)}`);
+    }
+    // on E122 and E118 (one of each spelling of the form of two parts) a changed byte of the init's set-up of a channel
+    // (the kind's test), of its count, of the positions' row size or of a step's return refuses it
+    if (ef && ['E122', 'E118'].includes(code)) {
+      const o = (v) => v - 0x50000000, wrong = (at, v) => { const c = img.slice(); c[at] = v; return encoderInit(c).refused ?? 'read'; };
+      const find = (from, ...b) => { let p = o(from); while (!b.every((x, k) => x === null || img[p + k] === x)) p++; return p; };
+      const no = [wrong(find(e.init, 0xa0, 0x00, 0xc9) + 1, 1), wrong(find(e.init, 0xaa, e.count, 0xc6, 0x05, 0xcc) + 1, e.count + 1), wrong(find(e.positions, 0x2b, 0x24) + 1, 0x20), wrong(o(e.step) + 5, 0)];
+      const want = [/no one set-up of a channel/, /do not end at one count/, /steps by .*not 28 and a row/, /called once each by a step/];
+      ok(want.every((x, k) => x.test(no[k])), `${code}: encoderInit's form of two parts with a byte changed: ${hx(no)}`);
     }
     // the dial lookup and its rows (dialRows), the slots' words (dialCounters) and the dial step's post (dialPost) as
     // found; on E143 a pointer no lookup reads gives none, and a writer whose second arm's word or slot is changed is

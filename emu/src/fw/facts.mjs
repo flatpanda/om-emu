@@ -3058,12 +3058,12 @@ export function outputDeviceRequest(img, outline) {
 }
 
 // The dial encoder's init (fact 'encoder' and board encoder: src/lab/encoder.mjs H-ENCINIT, src/dev/encoder.mjs;
-// docs/hle-gaps/4.7.md 4.7.41, docs/model-survey.md finding 182). The rule (D, each image):
+// docs/hle-gaps/4.7.md 4.7.41, docs/model-survey.md findings 182 and 194). The rule (D, each image):
 // - the driver's init, ENC_DRIVER: clears its in-use byte and its four callback words and attaches the block's IRQ, `mov
 //   irq,d0; mov level,d1; mov isr,a0; call ATTACH` (E143 0x50059ec1: 318; E144 0x501126ca: 165; E122 0x5017c1c5: 116).
 //   Once on every image but E134's, which has none and names no word of the block (X, a scan of the 19 images): its
 //   dials hang on the sub-CPU (I);
-// - its one caller is the encoder init. Two forms (D): E143's (0x5014b7fd; E146, E147, E144 0x5010f10d, E148 0x5010f849,
+// - its one caller is the encoder init. Two forms with 16-byte slots (D): E143's (0x5014b7fd; E146, E147, E144 0x5010f10d, E148 0x5010f849,
 //   E137 0x500fea7f, E142 0x500f614b, E140 0x500f618b, E145 0x50108627) takes the channels' configuration records of the
 //   core byte, ENC_RECORDS; the other (E133 0x500f3b11, E130 0x500faa9e, E129 0x500f52bd, E132 0x500f5260) also stores
 //   the dial table's pointer, ENC_SELECT: there it is the dial-table select itself (dialSelect above), which the lab's
@@ -3072,13 +3072,13 @@ export function outputDeviceRequest(img, outline) {
 //   the encoder reader as its callback, write its configuration, enable it and keep the position at the slot's +6. A call
 //   is `call d16` or `call d32` (E143's driver is far from its init, the others' are near);
 // - the position read the init calls, ENC_READ: the counters at the block's +0x38 and, for channels 2 and 3, +0xb8;
-// - the init's one caller is the boot's step, `call START; call INIT; ret [],4`, START UI_IN's start stage.
+// - the init's one caller is the boot's step, `call START; call INIT; ret [],4`, START UI_IN's start stage;
+// - a third form, with 28-byte slots and in two parts: encoderInit28 below (E125, E118, E122, E120).
 // Returns {step, start, init, selects (whether the init is the dial-table select), count, slots, table, callback, driver,
 // in_use, callbacks, base, irq, level, isr, register}: code in disassembly notation, but callback and isr, the pointers
-// the image holds (run-time). Or {refused: why} on a body of another form (D; docs/model-survey.md finding 182): E134 (no
-// driver); E139, whose init 0x5010f9a1 sets up row 0 alone (`cmp 1,a2` at 0x5010fa4c) and asks the sub-CPU (command
-// 0x21) for the other dials' counts; E125, E118, E122 and E120, whose 28-byte slots keep a copy of a symbolic record the
-// driver translates (E125 0x500fec8d, 0x5010330e). Throws for two driver inits
+// the image holds (run-time); the third form's more there. Or {refused: why} on a body of another form (D;
+// docs/model-survey.md finding 182): E134 (no driver); E139, whose init 0x5010f9a1 sets up row 0 alone (`cmp 1,a2` at
+// 0x5010fa4c) and asks the sub-CPU (command 0x21) for the other dials' counts. Throws for two driver inits
 export const ENCODER_E143 = { step: 0x5014B729, start: 0x5014BFC6, init: 0x5014B7FD, selects: false, count: 4, slots: 0xA32DAAB4,
   table: 0xA32DAAB0, callback: 0x6016CD80, driver: 0x50059EC1, in_use: 0xA32C64EC, callbacks: 0x62965114, base: 0x9BA80000,
   irq: 318, level: 5, isr: 0x6007B041, register: 0x50053F76 };
@@ -3108,6 +3108,58 @@ const ENC_SLOTS = [0x17, 0x8c, 0xf8, 0xc0, 0x04, 0xf1, 0xe2, 0xfc, 0xd2, W('slot
   CALL('configure'), 0x88, CALL('enable'), 0x88, CALL('read'), 0xf8, 0x72, 0x06, 0xf1, 0xdf, 0x4c, 0x17, 0xf1, 0xef, 0xbf, B('count'), 0xc0, null];
 const ENC_READ = [0x81, 0x1c, 0xa0, 0x02, 0xc2, null, 0x1d, 0x55, 0xfc, 0xdc, W('low'), 0xf3, 0x04, 0xca, null, 0x28, 0xfe, 0x1c, 0x54, 0xfc, 0xdc, W('high'), 0xf3, 0x00];
 const ENC_HEADS = [[ENC_RECORDS, false], [ENC_SELECT, true]], ENC_HEAD_SPAN = 0x28;
+// The third form (D; docs/model-survey.md finding 194): E125 (init 0x500fec8d, positions 0x500fee2d), E118 (0x5016558b,
+// 0x5016584a), E122 (0x50176f46, 0x5017710b) and E120 (0x5015d3a6, 0x5015d518), four compilations of one source, so
+// the rule reads the call sequences and not the whole functions:
+// - the init calls the driver's init and then, for each of `count` rows of the dial table, sets up a 28-byte slot (its
+//   position word, +0x12, to 1) and, where the row's byte +5 is 0 (ENC_KIND: a channel of the block; E118's row 4 has 4,
+//   two port pins), attaches the encoder reader to the channel of the row's byte +4, configures it with a sampling time
+//   of 1500 us and enables it (ENC_SET_UP). The lab's start runs it as the dial init, as the second form;
+// - the function after it, the positions, configures each such row again, with the record's own time, and stores the
+//   channel's counter at the slot's +0x12 (ENC_POSITION). Its one imm32 load outside the image is the first slot's
+//   position word; it reads the table through the pointer the init stored (E125, E122) or by the address itself (E118,
+//   E120: the lowest load is the table's +4); after the store it adds 28 to the slot's pointers and the row's size to
+//   the others, and ends in `cmp count,d2; bcs; ret`;
+// - two steps of the boot in place of one, `call UI_IN's module init; call INIT; ret [],4`, then `call START; call
+//   POSITIONS`, START UI_IN's start stage.
+// The driver's disable, which E143's form has not, is E125 0x5010348a, E118 0x5016bc1a, E122 0x5017c3e8 and E120
+// 0x501621c0, and its configuration, composed from the record, E125 0x5010330e and E122 0x5017c265 (src/dev/encoder.mjs).
+// Each sequence comes in two spellings, the row's pointer in a register (`movbu (An),d0`) or on the stack (E118).
+// Returns the fields above, `selects` true (the dial init runs it), `step` the second step's, `table` null where the
+// table is fixed, and: positions (the second part), fixed_table (that table's address or null), stride 28, position
+// 0x12, row (a row's size), kind 5 (its byte of the kind)
+const ENC_KIND = [0xf0, 0x40, 0xa0, 0x00, 0xc9, null], ENC_ROW_REG = [0xf0, B('row')], ENC_ROW_SP = [0x5c, B('row'), 0xf0, 0x40];
+const encSetUp = (row) => [...ENC_KIND, ...row, 0xfc, 0xdc, W('callback'), CALL('attach'), ...row, 0x5c, null, CALL('configure'), ...row, CALL('enable')];
+const encPosition = (row) => [...ENC_KIND, ...row, 0x5c, null, CALL('configure'), ...row, CALL('read')];
+const ENC_SET_UP = [encSetUp(ENC_ROW_REG), encSetUp(ENC_ROW_SP)], ENC_POSITION = [encPosition(ENC_ROW_REG), encPosition(ENC_ROW_SP)];
+const ENC_INIT_SPAN = 0x400, ENC_POSITIONS_SPAN = 0x100, ENC_STRIDE = 28, ENC_POSITION_WORD = 0x12, ENC_KIND_BYTE = 5;
+function encoderInit28(img, d, caller) {
+  const { base } = imageBase(img), D = (o) => h8(0x50000000 + o), other = (what) => ({ refused: `the encoder init that calls the driver init ${D(d.at)} at ${D(caller)} is of another form: ${what}` });
+  // the instructions from p to the function's return: their offsets, the return last; or null
+  const body = (p, span) => { const at = []; for (const end = p + span; p < end; p += callAt(img, p)?.len ?? insnLength(img[p], img[p + 1])) { at.push(p); if (isRet(img, p)) return at; } return null; };
+  const only = (at, forms) => { const f = at.flatMap((p) => forms.map((x) => formAt(img, p, x)).filter((x) => x)); return f.length === 1 ? f[0] : null; };
+  const rest = body(caller, ENC_INIT_SPAN), set = rest && only(rest, ENC_SET_UP);
+  if (!set) return other('no one set-up of a channel');
+  const entry = rest.at(-1) + 3, pos = body(entry, ENC_POSITIONS_SPAN), read = pos && only(pos, ENC_POSITION);
+  if (!read || read.at.configure !== set.at.configure) return other(`the function after it, ${D(entry)}, does not keep the positions`);
+  // the loop's end in both: `cmp count,Dn; bcc 5; jmp` in the init, `cmp count,d2; bcs; ret` in the positions
+  const ends = rest.filter((p) => p >= set.end && (img[p] === 0xaa || img[p] === 0xaf) && bytesAt(img, p + 2, [0xc6, 0x05, 0xcc])), count = img[pos.at(-1) - 3];
+  if (ends.length !== 1 || !bytesAt(img, pos.at(-1) - 4, [0xaa, null, 0xc4, null]) || img[ends[0] + 1] !== count) return other('the two loops do not end at one count');
+  const adds = new Set(pos.filter((p) => p >= read.end && img[p] >= 0x20 && img[p] <= 0x2b && ![0x24, 0x25, 0x26, 0x27].includes(img[p])).map((p) => img[p + 1]));
+  const sizes = [...adds].filter((x) => x !== ENC_STRIDE);
+  if (!adds.has(ENC_STRIDE) || sizes.length !== 1) return other(`the positions' loop steps by ${[...adds].join(', ')}, not ${ENC_STRIDE} and a row`);
+  const inImage = (v) => v >= base && v < base + img.length;
+  const loads = pos.filter((p) => img[p] === 0xfc && [0xcc, 0xcd, 0xce, 0xcf, 0xdc, 0xdd, 0xde, 0xdf].includes(img[p + 1])).map((p) => u32(img, p + 2));
+  const words = loads.filter((v) => !inImage(v)), rows = loads.filter(inImage), pointers = pos.filter((p) => img[p] === 0xfc && (img[p + 1] & 0xfc) === 0xa0).map((p) => u32(img, p + 2));
+  if (words.length !== 1 || (pointers.length === 1) === (rows.length > 0) || pointers.length > 1) return other('the positions name no one slot word and table');
+  const init = isRet(img, caller - 3) ? caller : entryOf(img, caller, ENC_INIT_SPAN) ?? -1, inits = callsTo(img, init), steps = callsTo(img, entry), start = steps.length === 1 ? callAt(img, steps[0] - 5) : null;
+  if (inits.length !== 1 || callAt(img, inits[0] - 5)?.len !== 5 || !isRet(img, inits[0] + 5) || start?.len !== 5) return other('it and the positions are not called once each by a step of the boot');
+  const rd = formAt(img, read.at.read, ENC_READ), block = rd && rd.at.low - 0x38;
+  if (!rd || rd.at.high !== block + 0xb8) return { refused: `the encoder's position read ${D(read.at.read)} is of another form` };
+  return { step: 0x50000000 + steps[0] - 5, start: 0x50000000 + start.to, init: 0x50000000 + init, selects: true, count, slots: words[0] - ENC_POSITION_WORD,
+    table: pointers[0] ?? null, callback: set.at.callback, driver: 0x50000000 + d.at, in_use: d.in_use, callbacks: d.callbacks, base: block, irq: d.irq, level: d.level, isr: d.isr, register: 0x50000000 + d.register,
+    positions: 0x50000000 + entry, fixed_table: rows.length ? Math.min(...rows) - 4 : null, stride: ENC_STRIDE, position: ENC_POSITION_WORD, row: sizes[0], kind: ENC_KIND_BYTE };
+}
 export function encoderInit(img) {
   const rule = 'encoderInit', D = (o) => h8(0x50000000 + o), drivers = [];
   for (let o = img.indexOf(0x82); o >= 0; o = img.indexOf(0x82, o + 1)) {            // the store of the in-use byte, `movbu d0,(abs32)`
@@ -3128,6 +3180,7 @@ export function encoderInit(img) {
     }
   }
   const h = heads.length === 1 ? heads[0] : null, loop = h && formAt(img, h.end, ENC_SLOTS);
+  if (!heads.length) return encoderInit28(img, d, callers[0]);
   if (!loop || (h.selects && h.at.table !== loop.at.table)) return { refused: `the encoder init that calls the driver init ${D(d.at)} at ${D(callers[0])} is of another form` };
   const steps = callsTo(img, h.p), start = steps.length === 1 ? callAt(img, steps[0] - 5) : null;
   if (start?.len !== 5 || !isRet(img, steps[0] + 5)) return { refused: `the encoder init ${D(h.p)} is not called once, by the boot's step after UI_IN's start stage (${steps.map(D).join(', ')})` };

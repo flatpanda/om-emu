@@ -2598,8 +2598,8 @@ if (take("the dials with S-LENS")) {
   failed.forEach((x) => console.log('  ', x));
   bad += rs.filter((r) => r.status !== 0).length;
 }
-// the dials' encoder path beside the E143 family (test_dialfam.mjs): on ten bodies a detent on the shooting screen, in the
-// menu and in playback runs the handler and the reader, as the writer's control does; six bodies refused by name
+// the dials' encoder path beside the E143 family (test_dialfam.mjs): on 14 bodies a detent on the shooting screen, in the
+// menu and in playback runs the handler and the reader, as the writer's control does; two bodies refused by name
 if (take("the dials' encoder path on the other bodies")) {
   const { DIALFAM_NATIVE, DIALFAM_REFUSED } = await import('../test/test_dialfam.mjs');
   const models = [...Object.keys(DIALFAM_NATIVE), ...Object.keys(DIALFAM_REFUSED)];

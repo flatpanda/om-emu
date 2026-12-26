@@ -22,10 +22,15 @@
 // and the reader run natively. H-DIALSTEP stays as the control (the Player's dial_writer) and on a body whose init is
 // of another form.
 // The addresses are the body's own, by the rule src/fw/facts.mjs encoderInit (fact 'encoder'), which reads the same
-// step, init, driver init and position read on E143, E146, E147 and ten bodies of the E144 family and refuses the
-// others by name (docs/model-survey.md finding 182). The family's play start leaves UI_IN's start stage out
-// (H-UIINRING), so there the init follows UI_IN's ring init alone. Where the init is also the dial-table select (fact
-// encoder.selects) the lab's dial init (src/lab/menu.mjs dial_init) has run it already, and it is checked, not called
+// step, init, driver init and position read on E143, E146, E147 and ten bodies of the E144 family, a form in two parts
+// on E125, E118, E120 and E122, and refuses E134 and E139 by name (docs/model-survey.md findings 182 and 194). The
+// families' play start leaves UI_IN's start stage out (H-UIINRING), so there the init follows UI_IN's ring init alone.
+// Where the init is also the dial-table select (fact encoder.selects) the lab's dial init (src/lab/menu.mjs dial_init)
+// has run it already, and it is checked, not called. In the form of two parts (fact encoder.positions; addresses at the
+// rule) the init leaves 1 in each slot's position word, and the second part, which the boot calls after UI_IN's start
+// stage, configures the channels again and stores their counters there (D): H-ENCINIT runs that part. A row of another
+// kind than 0 (its byte +5; E118's row 4, grip 1's sub dial: two port pins, D) has no channel, and its dial keeps the
+// writer
 import { BOARD, boardKnows } from '../fw/board.mjs';
 import { fact } from '../fw/model.mjs';
 import { ENCODER_E143 } from '../fw/facts.mjs';
@@ -36,13 +41,17 @@ import { show } from '../util/show.mjs';
 
 // H-ENCINIT's state in a session (src/lab/play.mjs PlaySession: encoder), or null where it does not run
 export class EncoderPath {
-  constructor(session, f) { this.s = session; this.f = f; this.rows = null; this.detents = 0; }
+  constructor(session, f) {
+    this.s = session; this.f = f; this.rows = null; this.detents = 0;
+    this.at = { stride: f.stride ?? 16, position: f.position ?? 6, row: f.row ?? 8 };   // the slots', their position word's and the rows' places
+  }
+  position(slot) { const b = this.s.lab.sim.read(this.f.slots + this.at.stride * slot + this.at.position, 2); return b[0] | b[1] << 8; }
   get dev() { return this.s.lab.sim.m.devices.encoder; }
   // H-ENCINIT, after H-UIINSTART where the body has it. Checked: the board's block and IRQ are the driver's (its
   // counters' base, its IRQ, the IRQ attach it calls is the kernel's wrapper); before the call, the callback words, the
   // in-use byte and the IRQ's handler are 0 and the block is unwritten; after, the IRQ's handler is the driver's
-  // handler, the dial table's rows (as many as the init's slots) name distinct channels of the block's 0..3, each with
-  // the reader as its callback and enabled in the block, each slot's +6 the counter, and no error log
+  // handler, the dial table's rows (as many as the init's slots; those of kind 0) name distinct channels of the block's
+  // 0..3, each with the reader as its callback and enabled in the block, each slot's position the counter, and no error log
   bring_up(Err) {
     const s = this.s, lab = s.lab, sim = lab.sim, f = this.f, dev = this.dev, cb = BOARD.encoder;
     if (f.irq !== cb.irq || f.base !== cb.base) {
@@ -56,25 +65,31 @@ export class EncoderPath {
     }
     const e0 = lab.kernel.errors.length;
     if (!f.selects) lab.call(f.init, null, null, null, 200000);
+    if (f.positions !== undefined && s.opts.mutant !== 'no-encpositions') lab.call(f.positions, null, null, null, 200000);
     const errs = lab.kernel.errors.slice(e0).map(([c]) => h8(c));
-    const table = sim.u32(f.table);
-    this.rows = Array.from({ length: n }, (_, k) => ({ code: sim.u32(table + 8 * k), channel: sim.read(table + 8 * k + 4, 1)[0] }));
-    const chans = this.rows.map((r) => r.channel), pos = Array.from({ length: n }, (_, k) => sim.read(f.slots + 16 * k + 6, 2));
+    const table = f.table === null ? f.fixed_table : sim.u32(f.table), { row } = this.at;
+    this.rows = Array.from({ length: n }, (_, k) => {
+      const kind = f.kind === undefined ? 0 : sim.read(table + row * k + f.kind, 1)[0];
+      return { code: sim.u32(table + row * k), channel: kind === 0 ? sim.read(table + row * k + 4, 1)[0] : null };
+    });
+    const used = this.rows.map((r, k) => ({ k, c: r.channel })).filter((x) => x.c !== null), chans = used.map((x) => x.c);
     const bad = [];
     if (handler() !== f.isr) bad.push(`IRQ ${f.irq}'s handler ${h8(handler())}, want ${h8(f.isr)}`);
-    if (n < 1 || n > 4) bad.push(`the init sets up ${n} slots`);
-    if (chans.some((c) => c > 3) || new Set(chans).size !== n) bad.push(`the dial table ${h8(table)}'s channels ${show(chans)}: not ${n} of the block's 0..3`);
+    if (used.length < 1 || used.length > 4) bad.push(`the init sets up ${used.length} channels`);
+    if (chans.some((c) => c > 3) || new Set(chans).size !== used.length) bad.push(`the dial table ${h8(table)}'s channels ${show(chans)}: not ${used.length} of the block's 0..3`);
     else if (chans.some((c) => sim.u32(f.callbacks + 4 * c) !== f.callback)) bad.push(`the callbacks ${Array.from({ length: 4 }, (_, k) => h8(sim.u32(f.callbacks + 4 * k))).join(' ')}, want ${h8(f.callback)} (the reader) for channels ${show(chans)}`);
     else {
       const off = chans.filter((c) => !dev.enabled(c));
       if (off.length) bad.push(`channels ${show(off)} not enabled in the block: ${show(dev.info())}`);
-      const moved = pos.map((b, k) => (b[0] | b[1] << 8) !== dev.counter[chans[k]] ? k : null).filter((x) => x !== null);
-      if (moved.length) bad.push(`slots ${show(moved)}' positions (+6) are not their counters`);
+      const moved = used.filter((x) => this.position(x.k) !== dev.counter[x.c]).map((x) => x.k);
+      if (moved.length) bad.push(`slots ${show(moved)}' positions (+${this.at.position}) are not their counters`);
     }
     if (errs.length) bad.push(`error log ${show(errs)}`);
-    if (bad.length) throw new Err(`H-ENCINIT: after the encoder init ${h8(f.init)}: ${bad.join('; ')}`);
-    s.encoder_init = { init: h8(f.init), step: h8(f.step), irq: f.irq, isr: h8(disasm(f.isr)), reader: h8(disasm(f.callback)), table: h8(table), rows: this.rows.map((r) => [h8(r.code), r.channel]) };
+    if (bad.length) throw new Err(`H-ENCINIT: after the encoder init ${h8(f.init)}${f.positions === undefined ? '' : ` and the positions ${h8(f.positions)}`}: ${bad.join('; ')}`);
+    s.encoder_init = { init: h8(f.init), ...(f.positions === undefined ? {} : { positions: h8(f.positions) }), step: h8(f.step), irq: f.irq, isr: h8(disasm(f.isr)), reader: h8(disasm(f.callback)), table: h8(table), rows: this.rows.map((r) => [h8(r.code), r.channel]) };
   }
+  // whether the dial whose code is code turns a channel of the block (false: a row of another kind, or none)
+  takes(code) { return this.rows.some((r) => r.code === code && r.channel !== null); }
   // the slot of the dial whose code is code: its row of the dial table (the slots are the table's rows, D: the init's
   // loop and the reader's 0x5014be29); E143's and E146's main and sub dial at 2 and 3, E147's at 0 and 1
   slot(code, Err) {
@@ -84,15 +99,16 @@ export class EncoderPath {
   }
   // one detent: the channel's counter falls by one for "+" (sign 1), rises for "-" (A-ENC-1); the IRQ's handler and
   // the reader then run in the caller's settle. Returns a check to call after it: null, or why the reader did not take
-  // the turn (the pending bit still set, or the slot's +6 not the counter)
+  // the turn (the pending bit still set, or the slot's position not the counter)
   detent(code, sign, Err) {
-    const slot = this.slot(code, Err), c = this.rows[slot].channel, dev = this.dev, sim = this.s.lab.sim, f = this.f;
+    const slot = this.slot(code, Err), c = this.rows[slot].channel, dev = this.dev, f = this.f;
+    if (c === null) throw new Err(`H-ENCINIT: the dial ${h8(code)} has no channel of the block (its row is of another kind)`);
     dev.turn(c, sign > 0 ? -1 : 1);
     this.detents += 1;
     return () => {
-      const p = sim.read(f.slots + 16 * slot + 6, 2), at = p[0] | p[1] << 8;
+      const at = this.position(slot);
       if (dev.pending[c >> 1] & (1 << (c & 1))) return `IRQ ${f.irq} was not taken: channel ${c}'s pending bit is still set`;
-      if (at !== dev.counter[c]) return `the reader did not keep channel ${c}'s position: slot ${slot}'s +6 ${at}, the counter ${dev.counter[c]}`;
+      if (at !== dev.counter[c]) return `the reader did not keep channel ${c}'s position: slot ${slot}'s +${this.at.position} ${at}, the counter ${dev.counter[c]}`;
       return null;
     };
   }

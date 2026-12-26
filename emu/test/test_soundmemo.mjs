@@ -11,12 +11,27 @@
 //                  with MODE_AUDIO_QUALITY at 1 (96 kHz 24-bit)
 //   Controls (E143): S-MODACK answering the request, as before, ends at Start in H-YIELDREST's error; a session
 //                  without the audio hardware is refused at Start by name
-//   node emu/test/test_soundmemo.mjs     (OM_EMU_MODEL=E146 or E147 for the others)
+//   soundPlaySession  (firmware; the same three bodies; docs/hle-gaps/4.5.md 4.5.8) the memo played back: the picture
+//                  shown again plays its .WAV by itself, PLAY_SOUND taking one request of kind 1. The whole file's
+//                  samples come out of the session's sound, unchanged; the flag's pattern gives progress (8) every
+//                  500 ms, then the end (1), the player is closed with command 73 and the port is idle. MENU while it
+//                  plays stops it (pattern 2, no fade), and the stop with 1000 ms fades it out: the last second falls
+//                  steadily to silence; each ends by pattern 1 and closes the player. On E143 also at 96 kHz 24-bit
+//   Control (E143): TX enable read back as written (the port before A-AUDIO-3): no pattern 1, PLAY_SOUND never done
+//   node emu/test/test_soundmemo.mjs [memo | play]     (both by default; OM_EMU_MODEL=E146 or E147 for the others)
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
 export const SOUNDMEMO_BODIES = ['E143', 'E146', 'E147'];
 const TONE = 1000, LEVEL = -12, QUIET_S = 0.2, WAITS = ['REC_MAIN', 'REC_SOUND'];
+// PLAY_SOUND's addresses (D; src/lab/playmod.mjs): play_sound_start, its flag's pattern in hand (at sp+24), a stop's
+// command 70 with its fade, command 73's return, the stop, and the word of the fade
+const PLAY_SOUND_AT = {
+  E143: [0x518BEA2C, 0x518BEC9D, 0x518BED3D, 0x518BED9A, 0x518BE87B, 0x62CE0818],
+  E146: [0x518CD43C, 0x518CD6AD, 0x518CD74D, 0x518CD7AA, 0x518CD28B, 0x62D3BAF8],
+  E147: [0x518D5321, 0x518D5592, 0x518D5632, 0x518D568F, 0x518D5170, 0x62D3A424],
+};
+const TIME_QUERY = 0x39000903;              // the movie time query's warning, logged with a card at any time (4.1.4)
 
 // a RIFF WAVE file's chunks: {format, channels, rate, align, bits, data}; throws where they do not fit the file
 function readWav(b) {
@@ -126,9 +141,114 @@ export async function soundMemoSession() {
   return { bad, checks };
 }
 
+export async function soundPlaySession() {
+  const { settingNames } = await import('../host/setnames.mjs');
+  const { loadImage, loadBlock, loadNand, createHash, scpuEnv } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(`${MODEL}: ${what}`); };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, ...scpuEnv(), wallClock: () => performance.now() / 1000 };
+  const [START, PATTERN, STOP70, CLOSE73, STOP, FADE] = PLAY_SOUND_AT[MODEL];
+  // a session with a picture and its memo of about `ms`, the still view shown, then PLAY: the memo plays
+  const open = (ms, hires) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true }, env);
+    pl.open_session();
+    const s = pl.session, lab = s.lab, sim = lab.sim, port = s.audio_hw.port;
+    const send = (inp) => { pl.submit(inp); pl.tick(); if (pl.input_error || pl.phase !== 'running') throw new Error(`${JSON.stringify(inp)}: ${pl.input_error ?? pl.error?.message}`); };
+    const wait = (n) => send({ type: 'token', token: `WAIT:${n}` });
+    const press = (k) => { send({ type: 'key', id: k, action: 'down' }); wait(150); send({ type: 'key', id: k, action: 'up' }); wait(600); };
+    if (hires) send({ type: 'token', token: `SET:${settingNames(MODEL).id('MODE_AUDIO_QUALITY')}=1` });
+    send({ type: 'sound', source: { tone: TONE, level: LEVEL } });
+    press('s2'); wait(600); press('play'); wait(600);
+    press('ok'); for (let i = 0; i < 4; i++) press('down'); press('ok'); wait(300); press('down'); press('ok');
+    wait(ms); press('ok'); wait(1500); press('menu'); wait(600); press('s1'); wait(800);
+    const v = openVolume((lba, n) => s.storage.card.read(lba, n)), dir = v.list(v.find('DCIM')).find((e) => e.dir && /^1\d\d/.test(e.name));
+    const wav = readWav(v.data(v.list(dir).find((e) => /\.WAV$/.test(e.name))));
+    let log = [];
+    const watch = (a, fn, name) => lab.observe(a, fn, `obs-soundplay-${name}`);
+    watch(START, (l, r) => log.push(['start', ...[4, 16].map((o) => sim.u32((r.a0 >>> 0) + o) & 0xffff)]), 'start');
+    watch(PATTERN, (l, r) => log.push(['flag', sim.u32((r.sp >>> 0) + 24) & 15]), 'pattern');
+    watch(STOP70, () => log.push(['stop', sim.u32(FADE)]), 'stop');
+    watch(CLOSE73, () => log.push(['close', port.status().running]), 'close');
+    // the slots played since the last call, as one array of 16-bit samples (the upper 16 bits of 24)
+    const played = [], take = port.take.bind(port);
+    port.take = () => { const b = take(); played.push(...b); return b; };
+    const heard = () => {
+      const out = [];
+      for (const b of played.splice(0)) for (let i = 0; i < b.bytes.length; i += b.width) out.push((b.bytes[i + b.width - 2] | b.bytes[i + b.width - 1] << 8) << 16 >> 16);
+      return out;
+    };
+    return { pl, s, lab, port, send, wait, press, wav, heard, idle: () => !port.status().running && port.playing === null, seen: () => { const l = log; log = []; return l; } };
+  };
+  const flags = (l) => l.filter(([k]) => k === 'flag').map(([, f]) => f);
+  const want16 = (w) => { const n = w.bits / 8, out = new Int16Array(w.data.length / n); for (let i = 0; i < out.length; i++) out[i] = w.data[i * n + n - 2] | w.data[i * n + n - 1] << 8; return out; };
+  // the file's samples in what was heard, from its first loud one (a key's beep or the silent start may come before)
+  const holds = (got, want) => { const a = got.length - want.length; for (let o = Math.max(0, a); o >= 0; o--) { let i = 0; while (i < want.length && got[o + i] === want[i]) i++; if (i === want.length) return o; } return -1; };
+  for (const hires of ON_LAB_MODEL ? [false, true] : [false]) {
+    const tag = hires ? '96 kHz 24-bit' : '48 kHz 16-bit';
+    let x = null;
+    try {
+      x = open(2500, hires);
+      const { s, lab, wait, press, wav, heard, idle, seen } = x, e0 = lab.kernel.errors.length;
+      const sec = wav.data.length / wav.align / wav.rate;
+      heard();
+      press('play'); wait(sec * 1000 + 400);
+      const l = seen(), f = flags(l), got = heard(), want = want16(wav);
+      ok(l[0]?.join() === 'start,1,500' && l.filter(([k]) => k === 'start').length === 1, `${tag}: PLAY of a picture with a memo gives PLAY_SOUND one request of kind 1, progress every 500 ms: ${JSON.stringify(l)}`);
+      const n8 = f.filter((v) => v === 8).length;
+      ok(f.filter((v) => v & 1).length === 1 && f.at(-1) & 1 && !f.some((v) => v & 6) && Math.abs(n8 - sec / 0.5) <= 1.5, `${tag}: progress ${n8} times in ${sec} s, then the end once: ${f}`);
+      ok(l.at(-1)?.join() === 'close,false' && idle(), `${tag}: the player is closed after the end, the port idle: ${JSON.stringify(x.port.status())}`);
+      ok(holds(got, want) >= 0, `${tag}: the file's ${want.length} samples are heard unchanged, in ${got.length}`);
+      ok(x.pl.stand_ins_in_use().includes('A-AUDIO-3'), `${tag}: A-AUDIO-3 is listed`);
+      if (!hires) {
+        // shown again and MENU while it plays: the application's own stop, without a fade
+        press('play'); press('play'); wait(300); seen();
+        const run = x.port.status().running; press('menu'); wait(300);
+        const m = seen(), mf = flags(m);
+        ok(run && m.some((e) => e.join() === 'stop,0') && mf.some((v) => v & 2) && mf.at(-1) & 1 && m.at(-1)[0] === 'close' && idle(), `${tag}: MENU stops the sound, then its end and the close: playing ${run}, ${JSON.stringify(m)}`);
+        // the stop with the application's 1000 ms (0x50c0cfb9)
+        press('menu'); press('s1'); wait(600); seen(); press('play'); wait(200); heard();
+        const t0 = x.port.stats.slots;
+        lab.call(STOP, { d0: 1000 }, null, null, 2000000); s.settle('the stop with a fade'); wait(1600);
+        const c = seen(), cf = flags(c), tail = heard(), took = x.port.stats.slots - t0;
+        ok(c.some((e) => e.join() === 'stop,1000') && cf.some((v) => v & 2) && cf.at(-1) & 1 && c.at(-1)[0] === 'close' && idle(), `${tag}: a stop with 1000 ms, then the end and the close: ${JSON.stringify(c)}`);
+        const peaks = []; for (let i = 0; i < tail.length; i += 9600) peaks.push(tail.slice(i, i + 9600).reduce((a, v) => Math.max(a, Math.abs(v)), 0));
+        ok(took >= 240 && took <= 290 && peaks[0] > 0 && peaks.slice(3).every((p, i) => p <= peaks[i + 2]) && Math.max(...tail.slice(-384).map(Math.abs)) < peaks[0] / 20, `${tag}: it fades to silence in ${took} periods of 4 ms: the peaks of each 100 ms ${peaks}`);
+      }
+      const logs = lab.kernel.errors.slice(e0).filter(([c]) => c >>> 0 !== TIME_QUERY);
+      ok(logs.length === 0, `${tag}: no error log but the movie time query\'s: ${JSON.stringify(logs.slice(0, 3))}`);
+    } catch (e) { checks++; bad.push(`${MODEL}, ${tag}: ${e.message.slice(0, 600)}`); }
+    x?.pl.close_session();
+  }
+  if (ON_LAB_MODEL) {
+    let x = null;
+    try {
+      x = open(1500, false);
+      const TX_CTRL = 0x30, write = x.port.write;
+      x.port.write = function (off, value, size, dbg) {
+        const r = write.call(this, off, value, size, dbg);
+        if (off === TX_CTRL && this.txEnding) { this.txEnding = false; this.reg[TX_CTRL >> 2] &= ~4; }
+        return r;
+      };
+      x.press('play'); x.wait(4000);
+      const l = x.seen();
+      ok(l[0]?.[0] === 'start' && !flags(l).some((v) => v & 1) && !l.some(([k]) => k === 'close') && x.idle(), `control, TX enable read back as written: the sound plays and PLAY_SOUND never ends: ${JSON.stringify(l)}`);
+    } catch (e) { checks++; bad.push(`${MODEL}, control: ${e.message.slice(0, 600)}`); }
+    x?.pl.close_session();
+  }
+  return { bad, checks };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const r = await soundMemoSession();
-  console.log(`a sound memo (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
-  r.bad.forEach((x) => console.log('  ', x));
-  process.exitCode = r.bad.length ? 1 : 0;
+  const parts = { memo: ['a sound memo', soundMemoSession], play: ['a sound memo played', soundPlaySession] }, which = process.argv[2];
+  if (which && !parts[which]) { console.error(`test_soundmemo.mjs: ${which}: not ${Object.keys(parts).join(' or ')}`); process.exit(2); }
+  for (const [name, run] of which ? [parts[which]] : Object.values(parts)) {
+    const r = await run();
+    console.log(`${name} (${MODEL}): ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    if (r.bad.length) process.exitCode = 1;
+  }
 }

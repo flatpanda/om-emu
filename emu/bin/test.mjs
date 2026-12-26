@@ -1361,7 +1361,7 @@ if (take("the movie's sound input")) {
 // recorded by REC_MAIN and REC_SOUND, stopped, its .WAV read back off the card, the latter two each in a process
 if (take("a sound memo")) {
   const { soundMemoSession, SOUNDMEMO_BODIES } = await import('../test/test_soundmemo.mjs');
-  const runs = SOUNDMEMO_BODIES.filter((m) => m !== 'E143').map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_soundmemo.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const runs = SOUNDMEMO_BODIES.filter((m) => m !== 'E143').map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_soundmemo.mjs', import.meta.url).pathname, 'memo'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   const r = await soundMemoSession();
   console.log(`a sound memo (E143): ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
@@ -1369,6 +1369,21 @@ if (take("a sound memo")) {
   for (const [m, p] of runs) {
     const c = await p, lines = (c.stdout + c.stderr).trim().split('\n');
     console.log(c.status === 0 ? lines[0] : `a sound memo (${m}): FAILED`);
+    if (c.status !== 0) { lines.forEach((l) => console.log('  ', l.trim())); bad += 1; }
+  }
+}
+// the sound memo played back by PLAY_SOUND on E143, E146 and E147 (test_soundmemo.mjs soundPlaySession;
+// docs/hle-gaps/4.5.md 4.5.8): to its end, stopped by MENU and by the 1000 ms fade; the latter two each in a process
+if (take("a sound memo played")) {
+  const { soundPlaySession, SOUNDMEMO_BODIES } = await import('../test/test_soundmemo.mjs');
+  const runs = SOUNDMEMO_BODIES.filter((m) => m !== 'E143').map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_soundmemo.mjs', import.meta.url).pathname, 'play'], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const r = await soundPlaySession();
+  console.log(`a sound memo played (E143): ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+  for (const [m, p] of runs) {
+    const c = await p, lines = (c.stdout + c.stderr).trim().split('\n');
+    console.log(c.status === 0 ? lines[0] : `a sound memo played (${m}): FAILED`);
     if (c.status !== 0) { lines.forEach((l) => console.log('  ', l.trim())); bad += 1; }
   }
 }

@@ -17,6 +17,14 @@
 //                camera waits for first are not met in the lab then (X: the stages 8 and 10 not readied, USTART4's
 //                two bytes 0; what they mark is ?, docs/hle-gaps/4.8.md 4.8.11). PLAY_EXEC (0x3f) leaves S-MODACK:
 //                PLAY_MAIN takes the play API's requests and answers them to their reply queue
+//                PLAY_SOUND plays a picture's sound memo (docs/hle-gaps/4.5.md 4.5.8): with a .WAV beside the picture
+//                shown, the application has PLAY_LOAD read it (PLAY_EXEC command 0, kind 10) and PLAY_SOUND play it
+//                (command 4: a request of kind 1, the play buffer's id at +8, the progress interval in ms at +16; X).
+//                PLAY_SOUND (0x518bee7b) runs 0x518bea2c: a player opened, AUD_EXEC's commands 65 and 69, then the flag
+//                of the id word 0x60042fde, its pattern in hand at 0x518bec9d: 1 the sound's end (0x518bedee), 2 the
+//                stop 0x518be87b with its fade in ms (kept at 0x62ce0818), 4 an abort, 8 progress (0x518bee04). A stop
+//                sends command 70 with a fade of 0 or 1000 ms (0x518bed3d) and waits for bit 1 too; then command 73
+//                (0x518bed9a) and the player's close. Bit 1 needs the driver's own end of a sound (A-AUDIO-3)
 //   H-MOVPSTART  the movie player (MoviePlayer below; docs/hle-gaps/4.8.md 4.8.46), with CPUs 1 and 2 native: USTART5's
 //                call of its init (0x501ea271 -> 0x518ccee0) and its starts through OlyTaSt, MOVP_MAIN (71, entry
 //                0x518ccf32), MOVP_VIDEO (72), MOVP_AUDIO (73) and, on CPU 2, MOVP_ASB (0x2014) at 0x501ea278..

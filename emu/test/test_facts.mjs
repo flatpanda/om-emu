@@ -856,12 +856,22 @@ const REC_IMAGE_FOUND = {
 // 0x502e635e / E147 0x502f7c24 at +10; the take API's control 0x40 `mov 5,a0` at E146 0x504137fb / E147 0x5042191a;
 // TAKE_FUNC 29's sender E146 0x5039fb54 / E147 0x503a9c28 with `mov 29,d0` and its parameter's mov imm32; TAKE_MAIN's
 // keep `mov (4,a2),d1` at E146 0x503c2f69 / E147 0x503cce7c and its event's `mov 0x04080032,d1` at E146 0x503c3a52 /
-// E147 0x503cd965; E147's TAKE_MAIN state table 0x605b1510 with E143's commands state by state)
+// E147 0x503cd965; E147's TAKE_MAIN state table 0x605b1510 with E143's commands state by state). E144, E148, E139 and
+// E134, the bodies before the OM-1 on which TAKE's whole protocol reads (takeProtocol; D, docs/model-survey.md finding
+// 192): the API's direct post E144 0x502ce2a3, TAKE's send 0x502170a3, TAKE_FUNC 29's sender with an imm16 for the
+// packet's kind byte at E144 0x5028ecb5, E148 0x5028e7fc, E139 0x50289a65, the keep E144 0x502acd62, E148 0x502acc1b,
+// E139 0x502a755a, the event's post E144 0x502ad815
 const TAKE_REQUESTS_FOUND = {
   E143: TAKE_REQUESTS_E143,
   E146: { api_post: 0x503E8063, take_send: 0x502E636F, control_post: 5, func29: { command: 29, param: 0x62A6A23A }, kind_at: 8, queue_at: 4, event: 0x04080032 },
   E147: { api_post: 0x503F5D69, take_send: 0x502F7C35, control_post: 5, func29: { command: 29, param: 0x62A67F9A }, kind_at: 8, queue_at: 4, event: 0x04080032 },
+  E144: { api_post: 0x502CE2CE, take_send: 0x502170B4, control_post: 5, func29: { command: 29, param: 0x620C808C }, kind_at: 8, queue_at: 4, event: 0x04080032 },
+  E148: { api_post: 0x502D16E6, take_send: 0x50219E00, control_post: 5, func29: { command: 29, param: 0x620C90A4 }, kind_at: 8, queue_at: 4, event: 0x04080032 },
+  E139: { api_post: 0x502CBA47, take_send: 0x502183D0, control_post: 5, func29: { command: 29, param: 0x62107588 }, kind_at: 8, queue_at: 4, event: 0x04080032 },
+  E134: { api_post: 0x502E64F1, take_send: 0x502199E0, control_post: 5, func29: { command: 29, param: 0x6231E500 }, kind_at: 8, queue_at: 4, event: 0x04080032 },
 };
+// the bodies before the OM-1 with TAKE's whole protocol
+const OLD_TAKE = ['E144', 'E148', 'E139', 'E134'];
 // TAKE's take-complete event (take_complete; src/fw/facts.mjs takeComplete) where recFile reads: E143's as S-TAKECMPL's
 // E143 value (src/lab/camapp.mjs TAKECMPL_E143; D, docs/hle-gaps/4.1.md 4.1.17), E146's and E147's as read in their code
 // by hand (D, 2026-12-02, docs/hle-gaps/4.1.md 4.1.19): StlEnd2's post `mov 0,a0; mov (W),d0; mov 0x04080033,d1; call`
@@ -871,6 +881,7 @@ const TAKE_COMPLETE_FOUND = {
   E143: TAKE_COMPLETE_E143,
   E146: { event: 0x04080033, queue_at: 4 },
   E147: { event: 0x04080033, queue_at: 4 },
+  ...Object.fromEntries(OLD_TAKE.map((code) => [code, { event: 0x04080033, queue_at: 4 }])),
 };
 // TAKE_FOCUS's AF result (af_result; src/fw/facts.mjs afResult) and REC_IMAGE's take-free event (take_free;
 // takeFree) where recFile reads: E143's as S-AFRESULT's and S-TAKEFREE's E143 values (docs/hle-gaps/4.1.md 4.1.18,
@@ -881,7 +892,7 @@ const TAKE_COMPLETE_FOUND = {
 // (E146 0x505171eb..0x505171f9, E147 the same form) and +86 to the packet's +196 (E146 0x50517291..0x50517296), the
 // still handler sets HandleTarget +100 from +40 (E146 0x5051782f, E147 0x50526915), and REC_IMAGE publishes
 // 0x040800f0 with HandleTarget where +196 is set (E146 0x5051f3e2..0x5051f465, E147 0x5052e4d2..0x5052e555)
-const AF_RESULT_FOUND = { E143: AF_RESULT_E143, E146: { ok: 0x04040024, ng: 0x04040025 }, E147: { ok: 0x04040024, ng: 0x04040025 } };
+const AF_RESULT_FOUND = { E143: AF_RESULT_E143, ...Object.fromEntries(['E146', 'E147', ...OLD_TAKE].map((code) => [code, { ok: 0x04040024, ng: 0x04040025 }])) };
 // the ids of the sequence parts' focus-mode test (half_af; src/fw/facts.mjs halfAf) where recFile reads: E143's as
 // HALF_AF's values (docs/hle-gaps/4.3.md 4.3.8), E146's and E147's as read in their code by hand (D, 2026-12-03,
 // docs/hle-gaps/4.1.md 4.1.24): the test E146 0x50cddf7b / E147 0x50ce91e3 reads the property 25 through E146
@@ -891,8 +902,15 @@ const AF_RESULT_FOUND = { E143: AF_RESULT_E143, E146: { ok: 0x04040024, ng: 0x04
 // 1961 MODE_HALF_RELEASE_AF_SAF, 1962 MODE_HALF_RELEASE_AF_CAF, 2120 MODE_START_STAR_AF; X)
 const HALF_AF_FOUND = { E143: HALF_AF_E143, E146: { prop: 25, store: 25, star: [11, 12], saf: 1933, caf: 1934, star_start: 2092 },
   E147: { prop: 25, store: 25, star: [11, 12], saf: 1961, caf: 1962, star_start: 2120 } };
-const TAKE_FREE_FOUND = { E143: TAKE_FREE_E143, E146: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 },
-  E147: { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 } };
+// (E144's publish 0x503f8ed0, E148's 0x503fd798, E139's 0x503f7a49; the block's copy E144 0x503f1553, E148 0x503f5e24,
+// E139 0x503ee9ae, whose flag goes through a stack slot filled from +86 at 0x503ee6dd; D)
+const TAKE_FREE_FOUND = { E143: TAKE_FREE_E143, ...Object.fromEntries(['E146', 'E147', ...OLD_TAKE].map((code) => [code, { command: 16, handle_at: 8, flag_at: 86, event: 0x040800F0 }])) };
+// what comes with that protocol: MM's bank 0x0e (view_bank; viewBank; D: E144 0x503ec045, E139 0x503e918a) and
+// SERV_MAIN (serv_main; servMain; D: E144 0x50779b3f, E139 0x50740f8c)
+const VIEW_BANK_FOUND = { ...Object.fromEntries(['E144', 'E148'].map((code) => [code, { base: 0xDE450800, size: 0x3F4800, count: 2 }])),
+  ...Object.fromEntries(['E139', 'E134'].map((code) => [code, { base: 0xF88F3C00, size: 0x1101C00, count: 2 }])) };
+const SERV_MAIN_FOUND = { E144: { init: 0x50779B3F, task: 0x50779B5D }, E148: { init: 0x50775AEB, task: 0x50775B09 },
+  E139: { init: 0x50740F8C, task: 0x50740FAA }, E134: { init: 0x5074AA04, task: 0x5074AA22 } };
 // REC_MAIN's receive of a request, which S-RECREQ runs for an HDR merge (rec_request; src/fw/facts.mjs recRequest):
 // E143's as the constants, E146's and E147's as read in their code by hand (D, docs/hle-gaps/4.3.md 4.3.79): the function that
 // opens with the receive of 16 bytes from REC_EXEC_MAIN's queue, the call at its +30
@@ -993,6 +1011,11 @@ const TAKE_SHOT_FOUND = {
   E143: TAKE_SHOT_E143,
   E146: { alloc: 0x5040B014, free: 0x5040B108, kind: SHOT_KIND, take: { alloc: 0x503AF63E, free: 0x503AF8B1 }, record: { fn: 0x503AFCFA, table: 0x62A75C34, entry: 32, ids: 233, flag: 4, at: 20 } },
   E147: { alloc: 0x5041911B, free: 0x5041920F, kind: SHOT_KIND, take: { alloc: 0x503B98CF, free: 0x503B9B42 }, record: { fn: 0x503B9F81, table: 0x62A72FBC, entry: 32, ids: 110, flag: 4, at: 20 } },
+  // (the entry of 20 bytes by udfu01, its record at +12; D: E144 0x5029b9cb)
+  E144: { alloc: 0x502F0A65, free: 0x502F0B59, kind: SHOT_KIND, take: { alloc: 0x5029B466, free: 0x5029B619 }, record: { fn: 0x5029B9CB, table: 0x620D0260, entry: 20, ids: 33, flag: 4, at: 12 } },
+  E148: { alloc: 0x502F4E53, free: 0x502F4F47, kind: SHOT_KIND, take: { alloc: 0x5029B00E, free: 0x5029B1C1 }, record: { fn: 0x5029B573, table: 0x620D12B4, entry: 20, ids: 34, flag: 4, at: 12 } },
+  E139: { alloc: 0x502EDD4B, free: 0x502EDE3F, kind: SHOT_KIND, take: { alloc: 0x502960A0, free: 0x50296244 }, record: { fn: 0x50296571, table: 0x6210F9D4, entry: 20, ids: 65, flag: 4, at: 12 } },
+  E134: { alloc: 0x5030A222, free: 0x5030A2E6, kind: SHOT_KIND, take: { alloc: 0x502AF214, free: 0x502AF3CC }, record: { fn: 0x502AF719, table: 0x62326904, entry: 20, ids: 65, flag: 4, at: 12 } },
 };
 // TAKE's own fills of a still's shot (take_fills; src/fw/facts.mjs takeFills) where recFile reads: E143's as
 // H-TAKEFILLS runs them, E146's and E147's as read in their code by hand (D, 2026-11-16: StlTake's entry E146
@@ -2472,6 +2495,7 @@ export function factsTests() {
     // equal S-AFRESULT's and S-TAKEFREE's values there; E146's and E147's as found (docs/hle-gaps/4.1.md 4.1.21)
     if (code === 'E143' || PORTS[code]) ok(same(placed?.af_result, AF_RESULT_FOUND[code]), `${code}: af_result ${hx(placed?.af_result ?? placed)}, found ${hx(AF_RESULT_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.take_free, TAKE_FREE_FOUND[code]), `${code}: take_free ${hx(placed?.take_free ?? placed)}, found ${hx(TAKE_FREE_FOUND[code] ?? 'none')}`);
+    if (PORTS[code]) ok(same(placed?.view_bank, VIEW_BANK_FOUND[code]) && same(placed?.serv_main, SERV_MAIN_FOUND[code]), `${code}: view_bank ${hx(placed?.view_bank ?? 'none')}, serv_main ${hx(placed?.serv_main ?? 'none')}, found ${hx(VIEW_BANK_FOUND[code] ?? 'none')}, ${hx(SERV_MAIN_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_request, REC_REQUEST_FOUND[code]), `${code}: rec_request ${hx(placed?.rec_request ?? placed)}, found ${hx(REC_REQUEST_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.half_af, HALF_AF_FOUND[code]), `${code}: half_af ${hx(placed?.half_af ?? placed)}, found ${hx(HALF_AF_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the test's S-AF compare made `cmp 2,d1` (0x50ccef6e:

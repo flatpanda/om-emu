@@ -139,7 +139,8 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // ui_out_start). A body without it does not run UI_OUT
 // `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
 // E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init, its init's entry, and task,
-// its static task's entry. A body without it does not run SERV_MAIN
+// its static task's entry. A body without it does not run SERV_MAIN, but E144, E148, E139 and E134 under control
+// camapp 3, by the fact serv_main (src/fw/facts.mjs servMain; docs/model-survey.md finding 192)
 // `lens_native`: the lens on the mount runs natively, the default (src/lab/lens.mjs with S-LENSMCU; OM_EMU_LENS=stand-in
 // takes S-LENS; docs/hle-gaps/4.4.md 4.4.2), on a body whose card's file system runs too; the driver's addresses are read
 // by src/fw/facts.mjs lensDriver (fact lens_driver). A body without it has S-LENS (src/lab/camapp.mjs), locked on the

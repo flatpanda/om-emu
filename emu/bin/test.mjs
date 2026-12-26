@@ -2057,6 +2057,18 @@ if (take("HDMI: the live view with the cable in (E143, E146, E147)")) {
   [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// the sinks to choose from and the formats they lead to (src/lab/edid.mjs SINKS), docs/hle-gaps/4.9.md 4.9.12
+if (take("HDMI: other sinks (E143, E146, E147)")) {
+  const { hdmiSinkSession } = await import('../test/test_hdmi.mjs');
+  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+    const o = await spawnPool(process.execPath, [new URL('../test/test_hdmi.mjs', import.meta.url).pathname, '--sinks'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, o.status, (o.stdout + o.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || o.status !== 0)];
+  }));
+  const r = await hdmiSinkSession(), others = await othersRun;
+  console.log(`HDMI: other sinks: E143 ${r.checks - r.bad.length}/${r.checks}; ${others.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...r.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += r.bad.length + others.filter(([, rc]) => rc !== 0).length;
+}
 // the HDMI output's picture on the pages (test_hdmipage.mjs): its units here, and E143, E146 and E147 on the node player's
 // page and the browser player's in Chrome, a process each
 if (take("the HDMI picture on the pages")) {

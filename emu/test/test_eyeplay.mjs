@@ -130,10 +130,10 @@ async function recording(ok, MODEL, panels) {
   const rolling = (o) => { const ca = o.s.camapp; return ca.status().recording_s !== null || (ca.movframes != null && ca.movframes.stopped === null); };
   // the gesture mask word and the screen's own, read as the switch's check reads them
   const { TP_MASK_WORD } = await import('../src/lab/play.mjs');
-  const o = await open(), at = [];
+  const o = await open(), at = [], rests = [];
   const here = () => ({ ...o.look(), sha: undefined, mask: o.lab.sim.u32(TP_MASK_WORD) >>> 0, own: o.s.screen_mask(), rolling: rolling(o) });
   const err = message(() => {
-    const step = (name, f) => { const r = f(); at.push([name, { ...here(), ...(r?.tp_mask_race && { race: r.tp_mask_race.writes.map(([v]) => parseInt(v, 16)) }) }]); };
+    const step = (name, f) => { const r = f(); if (r?.tra_rest) rests.push(r.tra_rest); at.push([name, { ...here(), ...(r?.tp_mask_race && { race: r.tp_mask_race.writes.map(([v]) => parseInt(v, 16)) }) }]); };
     ready(o);
     step('shooting', () => {});
     step('rec', () => o.press('rec'));
@@ -161,6 +161,13 @@ async function recording(ok, MODEL, panels) {
     c.s.tp_mask_check = (w, p) => { c.lab.sim.write(TP_MASK_WORD, Uint8Array.of(0x40, 0, 0, 0)); return check(w, p); };
     c.eye(0);
   });
+  // with the jack empty the output change waits for the application's TRA 672 (play.mjs tra_rest): without that wait
+  if (MODEL === 'E143') {
+    ok(at.length > 0 && rests.length > 0 && rests.every((r) => r.slices > 0), `${MODEL}: the switch during the recording waits for the application's transaction: ${J(rests)}`);
+    const n = await open({ x_mutant: 'no-chain-rest' }), why = message(() => { ready(n); n.press('rec'); n.eye(1); });
+    ok(/made no output change/.test(why ?? ''), `${MODEL}, the mutant no-chain-rest: no output change in the step: ${why}`);
+    close(n);
+  }
   ok(/rebuilt with gesture mask 0x40, not the 0x[0-9a-f]+ of the GUI's screen/.test(m ?? ''), `${MODEL}: another mask stops the switch: ${m}`);
   close(c);
 }

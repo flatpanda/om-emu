@@ -4466,6 +4466,31 @@ export class PlaySession extends N.NavSession {
     if (slices) this.chain_rests += 1;
     return { ns: lab.lab_time() - t0, slices, asleep: this.chain_sleepers() };
   }
+  // H-CHAINREST for the application's own output change (native_switch) where one of its transactions waits for a device:
+  // during a recording with the headphone jack empty, as a session starts, the change's TRA 672 has no answer when the
+  // settle returns, and the output change follows it (672's result, then 588 and 1061; X, E143, with the audio hardware
+  // on). Runs only where the step has made no change yet and one of its transactions is unanswered: lab time in
+  // CHAIN_SLICE_NS slices, the stand-ins' replies after each, until the change is there and none is unanswered, at most
+  // CHAIN_LIMIT_NS; a change that has not come by then fails the switch's check. seen: the transactions before the
+  // step; changed: () => the output change is there. Returns {ns, slices}. The mutant no-chain-rest leaves it out
+  // (test/test_eyeplay.mjs)
+  tra_rest(label, seen, changed) {
+    const lab = this.lab, t0 = lab.lab_time(), waiting = () => this.camapp.tra_native.some((x) => x[2] === null && !seen.has(x));
+    let slices = 0;
+    if (changed() || !waiting() || this.opts.mutant === 'no-chain-rest') return { ns: 0, slices };
+    while ((!changed() || waiting()) && lab.lab_time() - t0 < CHAIN_LIMIT_NS) {
+      try {
+        lab.lt.elapse_until(lab.lab_time() + CHAIN_SLICE_NS, () => lab.lab_time(), (t) => lab.run_to_event(t), (this.settle_hooks ?? N.STEP_HOOKS) + N.WAIT_HOOKS_PER_MS);
+      } catch (e) {
+        if (e instanceof FirmwareError) throw new N.NavError(`${label}: H-CHAINREST: ${e.message.slice(0, 600)}\n` + this.diagnose());
+        throw e;
+      }
+      this.camapp.pump();
+      slices += 1;
+    }
+    this.chain_rests += 1;
+    return { ns: lab.lab_time() - t0, slices };
+  }
   // H-PROMPTREST: a display switch at the start's clock prompt ends with the prompt back or gone, not between the two.
   // The re-entry puts the prompt away (ShowPanelEx(0)); the GUI builds it again at the application's display information,
   // message 0xf001. On E144 and E134 the application sends that within the step, from the event it posts at the display
@@ -4819,12 +4844,14 @@ export class PlaySession extends N.NavSession {
     const layout0 = lab.b2_snapshot(), opened0 = lab.sim.u32(D.OPENED_WORD) >>> 0, prop0 = lab.props.get(lab.prop_device);
     const seq9 = this.sequence_reader_watch();
     lab.native_open_begin(want);
+    const seen = new Set(this.camapp.tra_native);
     this.device = this.asked = want;                               // S-OUTDISP's answer from here on (off the normal position)
     const state = lookup(EYE_STATE, want), eye0 = lab.sim.read(EYE_WORD, 1)[0];
     const eye = this.set_eye(state);                               // H-EYESTATE
     this.settle(`SWITCH:${want}`);                                 // S-PROP follows CapIod's write (camapp.mjs prop_follow)
     this.camapp.pump();
     const chain = this.chain_rest(`SWITCH:${want}`);              // H-CHAINREST: the output change's sleeps
+    const waited = this.tra_rest(`SWITCH:${want}`, seen, () => lab.sim.u32(D.OPENED_WORD) >>> 0 !== opened0 && lab.props.get(lab.prop_device) !== prop0);
     seq9.stop();
     lab.harvest();
     const trace = lab.b2_trace.slice(b0), names = trace.map((t) => t[1]);
@@ -4842,7 +4869,7 @@ export class PlaySession extends N.NavSession {
     // the screen after it is the firmware's (recorded, not a post-condition: the application's display change picks
     // it, e.g. it leaves the Super Control Panel for the shooting screen on the way to the EVF, X)
     const panel1 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
-    const base = { cause, native: true, ...(chain.slices ? { chain_rest: chain } : {}), opened: [h8(opened0), h8(opened)], property: prop, layout_before: layout0, layout_after: layout,
+    const base = { cause, native: true, ...(chain.slices ? { chain_rest: chain } : {}), ...(waited.slices ? { tra_rest: waited } : {}), opened: [h8(opened0), h8(opened)], property: prop, layout_before: layout0, layout_after: layout,
       screen: { from: [h4(state0), panel0], to: [h4(lab.state()), panel1] },
       connect_trace: shown, module9_reads: reads.map(h8), eye, engine: lab.exec_history.length - e0, panels_on_connect: lab.panels.slice(np0).map(([, p]) => p) };
     if (!names.includes('ConnectChangePlay') && opened === opened0 && prop === prop0 && layout.connect === layout0.connect) {

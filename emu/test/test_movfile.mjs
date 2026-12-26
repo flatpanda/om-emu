@@ -132,10 +132,12 @@ export async function movfileUnits() {
 }
 
 const PARSER = 0x5052AFC4;                 // E143's movie parser (D): a0 its record, the path at +0; what it reads from +64 on
-// REC at P (E147's REC; E143 and E146 with the REC button's setting 48 at 44): the audio port's RX runs about 0.1 s after
+// REC at P (E147's REC; E143 and E146 with the REC button's setting 48 at 44), a headphone plugged in (switch 0x1711,
+// docs/hle-gaps/4.5.md 4.5.8: UI_OUT's monitor is what opens RX there): the audio port's RX runs about 0.1 s after
 // the recording's start, so the file's sound starts with silence for that time, and a slot's bytes lie at its own time in
 // the picture; two recordings in a row, and one at Movie, where RX ran before. Then a recording too long for a file's 32 bits:
-// none, the reason logged, no fnode left open and the next recording's file made. Control: movsound-unplaced, the sound
+// none, the reason logged, no fnode left open and the next recording's file made. With the headphone unplugged RX does not
+// run, and the sound is the sound input's over the whole recording: silence, then S-SOUNDIN's tone. Control: movsound-unplaced, the sound
 // from the file's start, about 0.1 s ahead of the picture and as much shorter
 export async function movfileSoundSession() {
   const t = tester(), { ok } = t;
@@ -176,6 +178,7 @@ export async function movfileSoundSession() {
         if (mutant) ok(!late || (front === 0 && ahead > 50), `${tag}, ${where}: ${said}`);
         else ok((late ? want / 4 / a.entry.rate > 0.05 : want / 4 / a.entry.rate < 0.01) && front === want && same(snd.subarray(want), join(slots.map((h) => h.b))) && Math.abs(ahead) < 1000 / m.fps + 6, `${tag}, ${where}: ${said}`);
       };
+      s.switch_input('fw_1711', 0); ca.pump(); idle(300);
       one('REC at P', true); one('the second', true);
       if (!mutant) {
         const k = movies().length, next = s.storage.next_file;
@@ -189,6 +192,16 @@ export async function movfileSoundSession() {
         delete ca.take_log;
         one('after it', true);
         movie(true); one('REC at Movie', false);
+        movie(false); s.switch_input('fw_1711', 1); ca.pump(); idle(300);
+        for (const tone of [null, { tone: 1000, level: -12 }]) {
+          s.sound_input(tone);
+          const k = movies().length, starts = port.rxStats.starts;
+          rec(2000); rec(1500);
+          const m = ca.movframes, b = movies()[k], mov = b && readMov(b), a = mov?.tracks.find((x) => x.type === 'soun'), v = mov?.tracks.find((x) => x.type === 'vide');
+          const snd = a ? soundOf(b, a) : new Uint8Array(), peak = snd.length ? new Int16Array(snd.slice().buffer).reduce((p, x) => Math.max(p, Math.abs(x)), 0) : null;
+          ok(a && port.rxStats.starts === starts && Math.abs(secondsOf(a) - (m.stopped - m.t0) / 1e9) < 1e-3 && secondsOf(a) >= secondsOf(v) && (tone ? Math.abs(peak / (10 ** (-12 / 20) * 32767) - 1) < 0.01 : peak === 0),
+            `${tag}, no headphone, ${tone ? 'a tone' : 'silence'}: RX starts ${port.rxStats.starts - starts}, the sound ${a && secondsOf(a)} s for ${(m.stopped - m.t0) / 1e9} s, peak ${peak}`);
+        }
       }
       ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
     } catch (e) { ok(false, `${tag}: ${e.message.slice(0, 800)}`); }

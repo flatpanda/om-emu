@@ -769,6 +769,8 @@ export class Player {
     if (this.session?.storage?.slave?.requests?.length) used.push('S-SASICFILE');           // a file request to the slave ASIC answered (E134, sasicfile.mjs)
     if (this.session?.start_key?.state !== undefined) used.push('H-STARTKEY');              // USTART5's MENU state step (play.mjs)
     if (this.session?.mec?.runs) used.push('H-MECCOUNT');                                  // the mechanism driver's count (mec.mjs)
+    if (this.session?.lab?.sim?.m?.devices?.imgpipeold?.runs) used.push('S-IMGPIPEOLD', 'A-IMGPIPEOLD-1', 'A-IMGPIPEOLD-2', 'A-IMGPIPEOLD-3');   // a view decode on the older boards' block
+    if (this.session?.lab?.sim?.m?.devices?.pwrdom?.touched) used.push('A-PWRDOM-1');       // the older boards' switch of domains (pwrdom.mjs)
     const pipe = this.session?.lab?.sim?.m?.devices?.imgpipe;                               // S-IMGPIPE's direct and memory programs (imgpipe.mjs)
     if (pipe?.direct_runs) used.push('A-IMGPIPE-3');
     if (pipe?.memory_runs) used.push('A-IMGPIPE-4');

@@ -1521,7 +1521,7 @@ export const MODELS = {
     rec_native: true,
     // the family's stub pages and the serial controllers' blocks of channels 9, 2 and 3, as E132's (its sessions write
     // those blocks and no other, X)
-    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000, 0x99F00000] },
+    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000] },
     // the map from E143 pairs 0.94M instructions; from E145 2.61M with 33 conflicts, from E142 1.76M (129), from E140
     // 1.84M (117); through E145 137 of the overrides carry (72 nulls) and 2 fail, through E142 116 (60) and 16, through
     // E140 117 (60) and 16 (X: port.json port_via.map, carried, carry_failed, bin/port.mjs with each). Through E142 and
@@ -1557,7 +1557,7 @@ export const MODELS = {
     // 0x98500000.., index 3's at 0x98600000.. (D). The driver's configurations write them; the transfers on channel 9
     // are S-SIOIIC's, on channel 2 the panel's, on channel 3 the IIC bus driver's (the compass's and the
     // accelerometer's, whose waits S-IICWAIT answers) (I: the pages keep what is written, as the family's)
-    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000, 0x99F00000] },
+    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000] },
     // as E129, a TG-5 whose main block has E129's size and base: E145 is taken; the map from E145 pairs 2.68M
     // instructions with 20 conflicts, 137 of the overrides carry (72 nulls) and 2 fail (X: port.json port_via.map,
     // carried, carry_failed); the other references were not measured

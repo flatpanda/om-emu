@@ -3594,6 +3594,20 @@ if (take("the RAW codec of the older boards (16 bodies)")) {
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
   }
 }
+// The older bodies' pipeline block (test_imgpipeold.mjs, S-IMGPIPEOLD; docs/model-survey.md finding 193): the recorded
+// decode and the refusals on a bare machine, and each body's own image library decoding two files on it
+if (take("the older boards' pipeline block (S-IMGPIPEOLD, 13 bodies)")) {
+  const { imgpipeOldUnits } = await import('../test/test_imgpipeold.mjs');
+  const u = imgpipeOldUnits();
+  console.log(`the older boards' pipeline block, its units: ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => { console.log('  ', x); bad += 1; });
+  for (const model of ['E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E145', 'E130', 'E133', 'E129', 'E132']) {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_imgpipeold.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: model } });
+    const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));
+    console.log(sums.length ? sums.join('; ') : `the older boards' pipeline block (${model}): FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
+  }
+}
 // E142's RAW picture by REC's own rec_raw_make_image (test_cic_old.mjs rawPath; docs/model-survey.md finding 189): the
 // codec run on the shot's frame, the image library's copy started on unit 7, and the uncompressed way behind it
 if (take("the RAW codec in REC's picture (E142)")) {

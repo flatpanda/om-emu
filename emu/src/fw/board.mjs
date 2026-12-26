@@ -227,6 +227,8 @@ export const FAMILIES = {
     // encode, attached alike at level 4 with the handler 0x5048c1f5 (0x5048c95d..0x5048c9c7; docs/hle-gaps/4.3.md
     // 4.3.62; E146's and E147's handler, 0x5047e4d4 and 0x5048cdca, is E143's instruction for instruction, D)
     imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288, irq2: 289, irq_codec: 302 },
+    // the older bodies' layout of it, and their switch of domains (FAMILIES.E144)
+    imgpipeold: UNKNOWN, pwrdom: UNKNOWN,
     // the play module's image banks on om1.bus (src/dev/bus.mjs; docs/hle-gaps/4.3.md 4.3.38): MM's bank 0x5a (one
     // element of 0x99c6000 bytes, 10368 x 7776, at 0xc620f400: the pool construction 0x50534630..0x50534645, D) and
     // bank 0x22 right after it (four elements of 0x99c6000, 5184 x 3888, at 0xcfbd5400: 0x50533f80..0x50533f95, D),
@@ -411,6 +413,15 @@ export const FAMILIES = {
     // and the go's IRQ are the same on the thirteen bodies (X, a scan; test_imgpro.mjs --images). 0x9c600000, E143's base,
     // is another unit here (100 offsets, E144 0x5082a364..0x5082b6a6, D); passive until a start
     imgpro: { base: 0x9CB00000, irq: 152, layout: 2 }, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
+    // the image library's pipeline block and the JPEG codec of this family, another layout than the OM-1's
+    // (src/dev/imgpipeold.mjs, S-IMGPIPEOLD; docs/model-survey.md finding 193): the library's attaches give IRQ 148 the
+    // handler E144 0x5035f339 and IRQ 146 the codec's 0x5035f73f (D); the library's view decode writes the same words at
+    // these bases on all thirteen bodies, and ends on 148 (X). Passive until the firmware writes them
+    imgpipeold: { base: 0x9F000000, codec: 0x99900000, irq: 148, irq_codec: 146 },
+    // the switch of four domains, with a count of users each in the firmware (src/dev/pwrdom.mjs, A-PWRDOM-1): the block
+    // above and the RAW codec below run in domain 0 (E144 0x50038f77 on, 0x5003900b off; E142's codec start 0x50b93426 ->
+    // 0x50039e8c, D). The same words in the same form on all 13 bodies; the E118 family has no such unit (D)
+    pwrdom: { base: 0x99F00000 },
     // the RAW codec CIC at 0x9b700000 (src/dev/cic.mjs, S-CIC's layout OLD; docs/model-survey.md finding 189): 28 of
     // E143's 39 registers, the driver one sequence on every body of the family (E142's start 0x50b93526, end
     // 0x50b93694, handler 0x50b936ac), and IRQ 145, which its init (E142 0x50b93384, called at 0x50171ceb) attaches with the
@@ -441,14 +452,8 @@ export const FAMILIES = {
     // channels reach once PER_SIO's channel map is set at the play bring-up (H-SIOMAP, src/lab/play.mjs
     // sio_map_bring_up): E144's camera application start reads 0x98200014 and E145's writes 0x98600028, each a denied
     // access first (X, 2026-11-22); a body that needs more gives its board.stub_pages with its evidence.
-    // 0x99f00000: a switch of four units with a count of users each (I: their power), which the RAW codec's start asks
-    // for unit 0 before it touches the codec (E142 0x50b93426 -> 0x50039e8c, D): it writes the bit to +0x14, waits
-    // while +0x18 has it, writes the mask to +0x0c and the bit to +0x2c, and waits until +0x20 has it (0x50039eca..
-    // 0x50039ee2, no limit; then writes it back). The page keeps what is written; its preset answers the second wait
-    // at once, all four bits set (the unit's time is not known). The same words in the same form on all 13 bodies of
-    // the family (D: the base and +0x28 are its only operands there); the E118 family has no such unit
-    stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x99F00000],
-    stub_presets: [[0x99F00020, 0xF]],
+    stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000],
+    stub_presets: [],
     // the display waits' stand-ins (see FAMILIES.E143): E134's TFT open blocked natively in both (X)
     display_wait_stand_ins: true,
     // the SD host (see FAMILIES.E143): E143's two port bases (E144's SD driver reads them from 0x607d0de8, which holds
@@ -554,6 +559,7 @@ export const FAMILIES = {
     // (encoder: their driver is the E144 family's on IRQ 116, but their encoder init is of another form: finding 182)
     scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
+    imgpipeold: UNKNOWN, pwrdom: UNKNOWN,
     // the RAW codec CIC: the E144 family's unit, but IRQ 96 (E118's init 0x50a92bed attaches it at level 5; its start
     // 0x50a92d6a makes the same writes from a caller's block of its own; D, the three images: test/test_cic_old.mjs driverForm; docs/model-survey.md finding 189); passive until a start
     cic: { base: 0x9B700000, irq: 96, layout: 'OLD' },

@@ -608,7 +608,7 @@ const s32 = (v) => v | 0;
 const clamp8 = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);
 // A-IMGPIPE-2: a plane of w x h filtered along x (step 1) or y (step w) with the taps [outer, next, centre, next,
 // outer] / 128, the edge samples repeated
-function prefilter(s, w, h, [c0, c1, c2], along_x) {
+export function prefilter(s, w, h, [c0, c1, c2], along_x) {
   const out = new Uint8Array(s.length), n = along_x ? w : h, lines = along_x ? h : w, step = along_x ? 1 : w, line = along_x ? w : 1;
   for (let l = 0; l < lines; l++) {
     const o = l * line;
@@ -641,7 +641,7 @@ const lerp = (s, x, fx, row0, row1, fy) => {
   const top = s[row0 + x] * (4096 - fx) + s[row0 + xb] * fx, bottom = s[row1 + x] * (4096 - fx) + s[row1 + xb] * fx;
   return (top * (4096 - fy) + bottom * fy + (1 << 23)) / (1 << 24) | 0;
 };
-function resample(ys, cbs, crs, w, cw, { dw, dh, ax, ay, x0, y0, bytes }) {
+export function resample(ys, cbs, crs, w, cw, { dw, dh, ax, ay, x0, y0, bytes }) {
   const out = new Uint8Array(bytes * dh);
   for (let y = 0; y < dh; y++) {
     const sy = Math.max(0, y0 + y * ay), yi = sy >>> 12, fy = sy & 4095, yb = fy ? yi + 1 : yi;

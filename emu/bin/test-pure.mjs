@@ -30,6 +30,7 @@
 // (imgproOldUnits),
 // the RAW codec's register file (test_raw.mjs cicUnits, S-CIC; the older boards', test_cic_old.mjs cicOldUnits),
 // its stream (test_ciccodec.mjs),
+// the pipeline block, its codec and domain switch on the older boards (test_imgpipeold.mjs imgpipeOldUnits),
 // the serial NOR flash's read DMA (test_snor.mjs snorUnits, S-SNOR),
 // the image engine's register file (test_dspeng.mjs dspengUnits, S-DSPENG), the debug UART's
 // (test_uart.mjs uartUnits), the face detector's engines' refusals (test_face.mjs faceUnits),
@@ -169,6 +170,7 @@ import { imgproUnits, imgproOldUnits } from '../test/test_imgpro.mjs';
 import { cicUnits } from '../test/test_raw.mjs';
 import { cicOldUnits } from '../test/test_cic_old.mjs';
 import { ciccodecUnits } from '../test/test_ciccodec.mjs';
+import { imgpipeOldUnits } from '../test/test_imgpipeold.mjs';
 import { snorUnits } from '../test/test_snor.mjs';
 import { dspengUnits } from '../test/test_dspeng.mjs';
 import { uartUnits } from '../test/test_uart.mjs';
@@ -407,6 +409,7 @@ report('the older boards\' imgpro unit: the fills and the linear copy by E144\'s
 report('the RAW codec\'s stream: strips by hand, round trips, refusals (S-CIC)', ciccodecUnits());
 report('the RAW codec\'s register file: a frame coded and decoded, the output limit, refusals (S-CIC)', cicUnits());
 report('the RAW codec\'s register file on the older boards: E142\'s start, handler and end, refusals (S-CIC)', cicOldUnits());
+report('the pipeline block, its codec and domain switch on the older boards: E144\'s decode, its bytes and end, refusals (S-IMGPIPEOLD)', imgpipeOldUnits());
 report('the serial NOR flash\'s read DMA: the driver\'s ten registers, the time, the bytes, IRQ 238, refusals (S-SNOR)', snorUnits());
 report('the image engine\'s register file: an allowed run\'s end, an abort, refusals (S-DSPENG)', dspengUnits());
 report('the debug UART: a core\'s characters as lines, the free count, refusals (A-UARTFREE)', uartUnits());

@@ -1,6 +1,6 @@
 // What did not run, named at the end (test/testrun.mjs notRun, verdict; bin/test-all.mjs), firmware-free:
-//   ledgerUnits  a made-up file of blocks, in the form of bin/test.mjs, run by itself and by bin/test-all.mjs in two
-//                shards: a part its block names, two parts of one reason that a child process names (on one line of the
+//   ledgerUnits  a made-up file of blocks, in the form of bin/test.mjs, run by itself and by bin/test-all.mjs two
+//                at once: a part its block names, two parts of one reason that a child process names (on one line of the
 //                ledger, though the block prints nothing of the child's), a part no machine could run. The last lines
 //                name each with its block and reason and end `all passed; 3 not run`, exit 0; with --strict-skips
 //                `FAILED (3)`, exit 1. The controls: the same file with every part at hand ends in a bare
@@ -28,6 +28,7 @@ if (take("two")) {
   console.log('two: 1/1');
 }
 if (take("three")) {
+  if (process.env.LEDGER === 'gone') process.exit(0);
   console.log('three: 1/1');
   if (process.env.LEDGER === 'bad') bad++;
 }
@@ -51,7 +52,7 @@ export function ledgerUnits() {
   const LEDGER = ['not run (3):', '   one: a film -- no checkout', '   two: v1, v2 -- not in DIR', 'never run, on any machine (1):', '   two: s1 -- never published'];
   try {
     fs.writeFileSync(file, BLOCKS);
-    for (const [how, args] of [['by itself', [file]], ['in two shards', [path.join(EMU, 'bin/test-all.mjs'), '--jobs', '2', '--tests', file]]]) {
+    for (const [how, args] of [['by itself', [file]], ['two at once', [path.join(EMU, 'bin/test-all.mjs'), '--jobs', '2', '--tests', file]]]) {
       const say = (r) => `${how}: rc ${r.rc} ${JSON.stringify(r.lines.slice(-7))} ${r.err.slice(-300)}`;
       const r = run(args);
       ok(r.rc === 0 && ends(r, [...LEDGER, 'all passed; 3 not run']), `the parts named at the end, ${say(r)}`);
@@ -65,6 +66,8 @@ export function ledgerUnits() {
       const p = run(args, 'plain');
       ok(p.rc === 0 && ends(p, ['not run (1):', LEDGER[1], 'all passed; 1 not run']), `control, a child's skip not in the form: ${say(p)}`);
     }
+    const all = [path.join(EMU, 'bin/test-all.mjs'), '--jobs', '2', '--tests', file], g = run(all, 'gone');
+    ok(g.rc === 1 && g.lines.at(-1) === 'FAILED (1)' && g.lines.includes('test-all: block "three" ended without its summary (exit status 0, signal null)'), `a block that ends in the middle: ${JSON.stringify(g.lines.slice(-7))}`);
     const o = run([file, '--only', 'three']);
     ok(o.rc === 0 && !o.lines.includes('one: 1/1') && o.lines.includes('three: 1/1') && ends(o, ['   outside the blocks: 2 other blocks -- --only three', 'all passed; 1 not run']), `--only three: ${JSON.stringify(o.lines)}`);
     ok(run([file, '--only', 'four']).rc === 1, '--only with no block of that name is refused');

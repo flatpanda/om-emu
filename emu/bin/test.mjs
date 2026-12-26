@@ -105,9 +105,9 @@
 // Walks of stock bodies: the known stops, a seeded walk of the keys, every function of a button, a menu page
 // (test_walk.mjs).
 //   node emu/bin/test.mjs        (needs the unpacked firmware and emu/golden.json)
-//   node emu/bin/test.mjs --shard i/n   only the i-th of n shards' blocks (test/testrun.mjs), each after a marker line;
-//                                       bin/test-all.mjs runs the n shards at once and prints their output in this
-//                                       file's order
+//   node emu/bin/test.mjs --shard i/n   only the i-th of n shards' blocks (test/testrun.mjs), each after a marker line
+//   node emu/bin/test.mjs --block K     only block K, from 0, in the same form: bin/test-all.mjs runs each block so and
+//                                       prints the output in this file's order
 //   node emu/bin/test.mjs --only TEXT   only the blocks whose name holds TEXT
 //   --strict-skips                      each part this machine cannot run (the last lines name them) is a failure
 import fs from 'node:fs';
@@ -133,9 +133,9 @@ import { shardGate, spawnPool, verdict, isNotRun, JOBS } from '../test/testrun.m
 // Each block below is `if (take("name")) {`: under --shard i/n only the shard's own run (test/testrun.mjs assign)
 const { take, end: blocksEnd, shard, notRun } = shardGate(new URL(import.meta.url));
 {
-  const argv = process.argv.slice(2), valued = ['--shard', '--only'];
+  const argv = process.argv.slice(2), valued = ['--shard', '--block', '--only'];
   const odd = argv.find((x, i) => !valued.includes(x) && x !== '--strict-skips' && !valued.includes(argv[i - 1]));
-  if (odd !== undefined) { console.error(`test.mjs: ${odd}: not an option (--shard i/n, --only TEXT, --strict-skips)`); process.exit(2); }
+  if (odd !== undefined) { console.error(`test.mjs: ${odd}: not an option (--shard i/n, --block K, --only TEXT, --strict-skips)`); process.exit(2); }
 }
 const NO_CADUCEUS = 'OM_CADUCEUS not set (a caduceus-om3 checkout)';
 const parts = (r) => (r.not_run ?? []).forEach(([name, why]) => notRun(name, why));   // a test module's own list

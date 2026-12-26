@@ -1,13 +1,15 @@
-// bin/test.mjs's blocks and its child processes, for bin/test-all.mjs's shards:
+// bin/test.mjs's blocks and its child processes, for bin/test-all.mjs and for shards:
 //   spawnPool   spawnSync's result as a promise, at most OM_TEST_JOBS children of this process at once (default 8),
 //               each with an OM_CHECK_OUT of its own (a temporary directory removed after), so that two bodies' runs
 //               of one test module never share a check output directory; timeout: SIGTERM after so many ms
 //   blockNames  the names of bin/test.mjs's blocks, in file order: each block is `if (take("name")) {` at the
 //               start of a line, its name unique
+//   queue       the blocks in the order bin/test-all.mjs starts them: the longest first, by the same times as assign
 //   assign      the blocks of each of n shards: a greedy bin-packing (the longest first, onto the shard with the
 //               least so far) by the times of test/blocktimes.json, BLOCK_TIME_DEFAULT seconds for a block not in it
 //   shardGate   take(name) for bin/test.mjs: true when the block runs here (always without --shard i/n); under
 //               --shard a marker line before each block it runs, and end() writes the end marker before the summary;
+//               --block K (from 0) the same for the one block, one process of bin/test-all.mjs;
 //               --only TEXT runs only the blocks whose name holds TEXT, and says how many others there are
 //   notRun      a part of a block that this machine cannot run (no checkout, no .BIN, no Chrome), as one marked line
 //               `   NOT RUN <name> -- <why>`; never: true for what nobody can supply (a build never published),
@@ -106,10 +108,14 @@ export function readTimes() {
   try { return JSON.parse(fs.readFileSync(TIMES_FILE, 'utf8')); } catch { return {}; }
 }
 
+// [[block index, seconds], ...], the longest first, ties by file order
+export function queue(names, times = readTimes()) {
+  return names.map((x, i) => [i, typeof times[x] === 'number' ? times[x] : BLOCK_TIME_DEFAULT]).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+}
+
 // [[block index, ...] per shard]; deterministic: ties by file order, then by the lowest shard
 export function assign(names, n, times = readTimes()) {
-  const w = names.map((x, i) => [i, typeof times[x] === 'number' ? times[x] : BLOCK_TIME_DEFAULT]);
-  w.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const w = queue(names, times);
   const load = new Array(n).fill(0), shards = Array.from({ length: n }, () => []);
   for (const [i, t] of w) {
     let k = 0;
@@ -132,9 +138,12 @@ export function parseShard(argv) {
 export function shardGate(file, argv = process.argv) {
   const shard = parseShard(argv);
   const names = blockNames(fs.readFileSync(file, 'utf8'));
+  const block1 = argv.includes('--block') ? Number(argv[argv.indexOf('--block') + 1]) : null;
+  if (block1 !== null && (shard || argv.includes('--only') || !Number.isInteger(block1) || !(block1 in names))) throw new Error(`--block k: one of 0..${names.length - 1}, without --shard and --only`);
   const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1] : null;
   if (only !== null && (shard || !names.some((x) => x.includes(only)))) throw new Error(`--only ${only}: ${shard ? 'not with --shard' : 'no block of that name'}`);
-  const mine = shard ? new Set(assign(names, shard.n).shards[shard.i - 1])
+  const part = shard ?? (block1 !== null ? { block: block1 } : null);
+  const mine = block1 !== null ? new Set([block1]) : shard ? new Set(assign(names, shard.n).shards[shard.i - 1])
     : only !== null ? new Set(names.flatMap((x, i) => (x.includes(only) ? [i] : []))) : null;
   const timesOut = process.env.OM_TEST_BLOCK_TIMES || null;
   if (timesOut) fs.writeFileSync(timesOut, '');
@@ -147,14 +156,14 @@ export function shardGate(file, argv = process.argv) {
     open = null;
   };
   return {
-    shard,
+    shard: part,
     notRun,
     take(name) {
       close();
       const k = seen.length;
       seen.push(name);
       if (mine && !mine.has(k)) return false;
-      if (shard) process.stdout.write(`${MARK}block ${k}\n`);
+      if (part) process.stdout.write(`${MARK}block ${k}\n`);
       open = { name, t: performance.now() };
       block = name;
       return true;
@@ -163,11 +172,12 @@ export function shardGate(file, argv = process.argv) {
     end() {
       close();
       const bad = [];
+      if (block1) { process.stdout.write(`${MARK}end\n`); return bad; }      // the first block's process says it for all
       const dup = names.filter((x, i) => names.indexOf(x) !== i);
       if (dup.length) bad.push(`blocks named twice: ${[...new Set(dup)].join(', ')}`);
       if (seen.length !== names.length || seen.some((x, i) => x !== names[i])) bad.push(`blocks reached ${seen.length} of ${names.length} (the take("...") lines of bin/test.mjs)`);
       if (only !== null && mine.size < names.length) notRun(`${names.length - mine.size} other blocks`, `--only ${only}`);
-      if (shard) process.stdout.write(`${MARK}end\n`);
+      if (part) process.stdout.write(`${MARK}end\n`);
       return bad;
     },
   };

@@ -267,7 +267,7 @@ export function stillEncodeUnits() {
   ok(line(irq) && line(irq_codec) && (p.read(0x12c, 4, false) & 8) === 8 && !p.busy() && p.last().second?.width === 1600, 'both ends together, +0x12c bit 3');
   const enc = { which: 'again', mode: 0x8008, starts: 0x700000, over: { 0x0e8: 0x100000 } }, no = (stream, o = {}) => why(bare(stream), { ...enc, ...o });
   ok(/past the limit/.test(no(new Uint8Array(10077697))), 'control: a stream past the limit is refused');
-  ok(/second output's \+0xb564 not written/.test(no(undefined, { skip: 0xb564 })) && /second output's 1200 rows from 0x10000000 .* not on the bus/.test(no(undefined, { over: { 0x0e8: 0x100000, 0xb564: 0x1000000 } })), 'control: no second address, or one off the bus');
+  ok(/second output's \+0xb564 not written/.test(no(undefined, { skip: 0xb564 })) && /second output's 1200 rows from 0x90000000 .* not on the bus/.test(no(undefined, { over: { 0x0e8: 0x100000, 0xb564: 0x9000000 } })), 'control: no second address, or one off the bus');
   ok(/encode's limits/.test(no(undefined, { jover: { [J.lim0]: 24 } })), 'control: the measure\'s limit with the mode 1');
   // the second output's reduction (A-STILLENC-1): the nearest pixels of a 4 x 2 picture
   bus.write(pool, Uint8Array.of(1, 90, 2, 91, 3, 92, 4, 93, 5, 94, 6, 95, 7, 96, 8, 97));

@@ -192,7 +192,7 @@ export class SioBus {
       if (got.length !== rx.count) throw new SioError(`S-SIOIIC: the device on channel ${at} answered ${got.length} bytes for a read of ${rx.count}`);
       segments.push({ addr, read: bytesHex(got) });
     }
-    this.transfers.push({ channel: at, segments });
+    if (!this.devices.get(at).unlogged) this.transfers.push({ channel: at, segments });   // (the compass: 50 a second)
     this.ends.push({ index, rx: got && { buf: rx.buf, bytes: got } });
     h.finish(r, { d0: 0 });               // the IIC layer does not read it (D)
   }

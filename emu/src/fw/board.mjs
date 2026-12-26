@@ -398,7 +398,8 @@ export const FAMILIES = {
     // the sub-CPU link's pins: not read for the family; E139 and E134, the bodies that run PER_SCPU, give theirs (pins
     // 77 / 76 / 57 in the family's GIO block, src/fw/models.mjs). tp_int, the touch INT's pin: read per body by
     // src/fw/facts.mjs touchIntPin (src/fw/ports.mjs FACTS; docs/hle-gaps/4.4.md 4.4.7), unknown on E145, E129, E132
-    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN,
+    // compass_int, the pin of the compass's data-ready line: read per body by compassPin there, E145, E129 and E132
+    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, compass_int: UNKNOWN,
     // the dial encoder block: per body, read by src/fw/facts.mjs encoderInit: 0x9bd00000 and IRQ 165 on E144, E148, E137,
     // E142, E140, E145, E133, E130, E129 and E132 (X; docs/model-survey.md finding 182), where the device takes the
     // block's first 0x100 bytes before the stub's page below, and E125 (its init in two parts, finding 194); unknown on

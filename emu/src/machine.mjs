@@ -111,7 +111,9 @@ export function onMachine(fn) {
 // on a board that gives usb; false, the default: none, their addresses unmapped), touchInt (the touch panel
 // controller's INT, GIO pin 110 or the body's own pin, on a board that gives tp_int, in the GIO key pins' device,
 // src/dev/gio.mjs; a play session with the touch on sets it, src/lab/play.mjs A-TPINT; false, the default: not
-// modelled), isPins (the body IS controller's link pins, src/dev/ispins.mjs, on a board that gives is_link; a play
+// modelled), compassInt (the compass's data-ready pin, on a board that gives compass_int, in the same device: its level
+// at reset; a play session sets it on E129, E132 and E145, src/lab/tgsensors.mjs; null, the default: not modelled),
+// isPins (the body IS controller's link pins, src/dev/ispins.mjs, on a board that gives is_link; a play
 // session with is_mcu sets it, src/lab/play.mjs; false, the default: none, and their words stay the lab stub's), cores
 // (a second MN103 core on the bus, src/core/cores.mjs:
 // {second: its core number, quantum: the interleave's instructions}; null, the default: CPU 0 alone, nothing changes),
@@ -134,7 +136,7 @@ export function onMachine(fn) {
 // time, the lab clock moving only by the lab's doorbells, kept selectable for comparison: OM_MACHINE time=lab).
 export const WATCH_LOG_MAX = 200000;
 export const TIME_DEFAULT = Object.freeze({});
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, compassInt = null, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -226,7 +228,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // sub-CPU link's ready pin (src/dev/linkpins.mjs: E139's and E134's pin 88 with pin 77) is not modelled, two devices
   // on one group's words, and refused
   const tpInt = touchInt && boardKnows('tp_int') ? [{ ...BOARD.tp_int, level: 1, ...(boardKnows('gio_keys') ? {} : { config0: true }) }] : [];
-  if (tpInt.length && linkPins && BOARD.scpu_link.ready.status === BOARD.tp_int.status) throw new Error(`touchInt: the touch INT's pin ${BOARD.tp_int.pin} is in the group of the sub-CPU link's ready pin ${BOARD.scpu_link.ready.pin} (status ${hex8(BOARD.tp_int.status)}): one group in two devices is not modelled`);
+  // the compass's data-ready pin, alone in the device too (the three bodies that give it have no key pins and no panel)
+  if (compassInt !== null && boardKnows('compass_int')) tpInt.push({ ...BOARD.compass_int, level: compassInt, config0: true });
+  if (touchInt && tpInt.length && linkPins && BOARD.scpu_link.ready.status === BOARD.tp_int.status) throw new Error(`touchInt: the touch INT's pin ${BOARD.tp_int.pin} is in the group of the sub-CPU link's ready pin ${BOARD.scpu_link.ready.pin} (status ${hex8(BOARD.tp_int.status)}): one group in two devices is not modelled`);
   const gioKeys = boardKnows('gio_keys') ? new GioKeyPins(m, intc, tpInt.length ? { pins: [...BOARD.gio_keys.pins, ...tpInt] } : BOARD.gio_keys)
     : tpInt.length ? new GioKeyPins(m, intc, { pins: tpInt }) : null;
   // the lens mount's controller, the FCS unit's words and the detect pin, and the deferred-call triggers, on a board

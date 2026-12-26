@@ -1447,7 +1447,8 @@ export const MODELS = {
     // the field sensors' chips on their one IIC bus, index 3 (src/lab/tgsensors.mjs). The pressure chip's calibration read
     // 0x50050f1d, set-up writes 0x500510ac, measurement 0x5004eff8, data read 0x5004f094 and formula 0x5005131e (the one
     // of a board byte below 2, 0x50002662); the compass's init 0x500477e3, WHOAMI 0x500487a1, start 0x500478be and mode
-    // write 0x500487c1 (D)
+    // write 0x500487c1, its task 0x5004796a, data copy 0x50047cdf and getter 0x50047951, the library's data check
+    // 0x50186b6f (D)
     field_sensors: [{ channel: 4, device: 'ms5849' }, { channel: 5, device: 'compass0d' }],
     // the map from E142 pairs 2.01M instructions with 121 conflicts, the one from E140 2.17M (116), from E144 1.83M
     // (117); through E142 120 of the overrides carry (60 nulls) and 14 fail, 77 lab addresses stay unplaced, through

@@ -761,7 +761,7 @@ export class Player {
     if (fact('mm_init', null)) used.push('H-MMINIT');                                       // the boot chain's stage-3 module init (osd.mjs)
     if (MODEL_INFO.frame_period_us) used.push('A-PERIOD');                                  // a frame period the build keeps nowhere
     if (this.session?.sio?.labels.length) used.push('H-SIOMAP', 'S-SIOIIC', 'A-SIOIIC-1', ...this.session.sio.labels);   // PER_SIO's devices (sio.mjs)
-    if (this.session?.sensors) used.push('H-PRESSINIT', 'A-PRESS-1');                        // the TG bodies' field sensors (tgsensors.mjs; the chips' labels with the bus's)
+    if (this.session?.sensors) used.push('H-PRESSINIT', 'A-PRESS-1', 'H-COMPASSINIT', 'A-COMPASS-1');                        // the TG bodies' field sensors (tgsensors.mjs; the chips' labels with the bus's)
     if (!this.session?.sio?.labels.length && this.session?.sio_map) used.push('H-SIOMAP');                                   // PER_SIO's channel map alone (play.mjs)
     if (this.session?.ui_out_tid) used.push('H-UIOUTSTART');                                // UI_OUT started (MODELS ui_out)
     if (this.session?.logger_flag) used.push('H-LOGGERINIT');                               // the logger's flag set (E129, E132, E134, E145)
@@ -859,7 +859,7 @@ export class Player {
     if (this.session?.power_manager?.later) used.push('H-PWRLATER');                    // the power manager's later inits (power.mjs)
     if (this.session?.power_manager?.later && this.session.battery.volts) used.push('S-BATTERY');   // the battery they check (play.mjs batteryStart)
     if (this.session?.lab?.pwr_sends?.length) used.push('H-PWRSEND');                      // the menu entry's queue 10 send to the power manager (menu.mjs)
-    if (this.session?.hdmi_port || this.session?.lab?.scpu_link || this.session?.lab?.tp_gio_slots) used.push('H-GIOSLOTS');   // the GIO slots, for the HDMI pin, the link's pin 102 or the touch INT's pin (A-TPINT)
+    if (this.session?.hdmi_port || this.session?.lab?.scpu_link || this.session?.lab?.tp_gio_slots || this.session?.sensors) used.push('H-GIOSLOTS');   // the GIO slots, for the HDMI pin, the link's pin 102, the compass's pin (tgsensors.mjs) or the touch INT's pin (A-TPINT)
     if (this.session?.hdmi_port) used.push('S-HDMISINK', 'A-HDMI-1');                       // --hdmi on: the HDMI port, its sink
     if (this.session?.lab?.sim?.m?.devices?.hdmi?.scdcWrites()) used.push('A-HDMIDDCW');     // the HDMI open's SCDC write taken (hdmi.mjs)
     if (this.session?.usb_host?.answers.length) used.push('S-USBHOST');                    // the USB state query answered

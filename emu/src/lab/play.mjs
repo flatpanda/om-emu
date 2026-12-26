@@ -1999,6 +1999,8 @@ export class PlaySession extends N.NavSession {
     // high would then take IRQ 132 into a null handler (X: E146's start, fault 3 at 0x8940): there the pin is not
     // modelled, as before
     if ((opts.touch ?? 'gui') !== 'off' && MODEL_INFO.touch !== false && D.HAS_TOUCH && tpIntModelled()) env = { ...env, machine: { ...(env.machine ?? {}), touchInt: true } };
+    // the compass's data-ready pin (src/lab/tgsensors.mjs), not ready at reset
+    if (MODEL_INFO.field_sensors && opts.mutant !== 'no-pressinit') env = { ...env, machine: { ...(env.machine ?? {}), compassInt: 1 - fact('compass').ready } };
     const isMcu = isMcuWanted(opts, env);
     if (isMcu) env = { ...env, machine: { ...(env.machine ?? {}), isPins: true } };   // S-ISMCU's lines (src/dev/ispins.mjs)
     // defaults for the keys kw does not give (a key given as null keeps it)

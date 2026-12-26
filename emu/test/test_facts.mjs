@@ -352,6 +352,16 @@ const PRESSURE_FOUND = {
   E129: { init: 0x5004BBCC, task: 0x5004BCDF, start: 0x5004DC73, get: 0x5004DC0E, queue: 0x60421474, record: 0x6242C9B8, interval: 0x6242CA1C },
   E132: { init: 0x5004BBA8, task: 0x5004BCBB, start: 0x5004DC4F, get: 0x5004DBEA, queue: 0x60421524, record: 0x6242C9AC, interval: 0x6242CA10 },
 };
+// The compass's data-ready pin and module init (board.compass_int, compass; src/fw/facts.mjs compassPin; docs/model-
+// survey.md finding 195), read by hand (D): E145's init 0x500477e3 sets pin 103's mode at 0x5004785f and registers
+// {1, 0, 0x5004851e}, which starts COMPASS_MAIN by its id word; E129's 0x5004720e registers {0, 0, 0x50047daa}. The
+// pin's record is 0x60026ac8 (E145) and one of the same words on the TG-5s
+const COMPASS_INT = { pin: 103, word: 0x9B8010AC, status: 0x9B801E5C, enable: 0x9B801F38, bits: [0x40, 0x80], irq: 44, shared: true };
+const COMPASS_FOUND = {
+  E145: { gio_slots: 0x500021F1, init: 0x500477E3, callback: 0x5004851E, id_word: 0x600412C4, ready: 0 },
+  E129: { gio_slots: 0x50001D1C, init: 0x5004720E, callback: 0x50047DAA, id_word: 0x60420FC2, ready: 1 },
+  E132: { gio_slots: 0x50001D1C, init: 0x500471EA, callback: 0x50047D86, id_word: 0x6042106A, ready: 1 },
+};
 // UI_OUT's init and static task (ui_out_start; src/fw/facts.mjs uiOutStart): E143's and E134's as src/fw/models.mjs gave
 // them by hand before the rule (D), E146's and E147's as read (D: the same start in the boot; docs/hle-gaps/4.5.md 4.5.6)
 const UI_OUT_FOUND = {
@@ -2959,6 +2969,7 @@ export function factsTests() {
       }
     }
     if (Object.hasOwn(TOUCH_INT_FOUND, code)) ok(same(got.touch_int, TOUCH_INT_FOUND[code]), `${code}: touch_int ${hx(got.touch_int ?? got)}, found ${hx(TOUCH_INT_FOUND[code] ?? 'none')}`);
+    ok(same(got.compass, COMPASS_FOUND[code]) && same(got.board?.compass_int, COMPASS_FOUND[code] && COMPASS_INT), `${code}: compass ${hx(got.compass ?? 'none')}, board.compass_int ${hx(got.board?.compass_int ?? 'none')}, found ${hx(COMPASS_FOUND[code] ?? 'none')}`);
     if (Object.hasOwn(TP_PIN_FOUND, code)) {
       const f = TP_PIN_FOUND[code];
       ok(f ? same(got.board?.tp_int, f.board) && same(got.touch_pin, f.touch_pin) : got.board?.tp_int === undefined && got.touch_pin === undefined,

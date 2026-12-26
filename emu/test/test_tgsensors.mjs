@@ -8,9 +8,14 @@
 //                   chip's air comes into the record, and no "Failed WHOAMI" is printed; the controls: with the
 //                   mutant no-pressinit the record stays 0 and the wait is answered again (S-IICWAIT), and on the TG-5s
 //                   with an accelerometer of another identification (acc-id) the bus stays held and the measurements stop
+//                   the compass: COMPASS_MAIN reads the chip once per edge of the data-ready line while the pin is armed
+//                   (E145: every measurement; the TG-5s wait ten times 16 ms in each run for an accelerometer sample
+//                   that does not come), the getter's bearing is marked not valid with a constant field and valid once
+//                   the field has turned; on E145, with gravity in the accelerometer's words, the bearing follows it; the
+//                   control compass-still: no read
 //   node emu/test/test_tgsensors.mjs [--session]   (exit 1 on a failure)
 import { createHash } from 'node:crypto';
-import { Ms5849, Abs5, Compass, Lis331, SensorError } from '../src/lab/tgsensors.mjs';
+import { Ms5849, Abs5, Compass, compassCheck, Lis331, SensorError } from '../src/lab/tgsensors.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e instanceof cls) return true; throw e; } };
 const near = (a, b, d) => Math.abs(a - b) <= d;
@@ -53,6 +58,32 @@ export function sensorUnits() {
   refuse('the sensitivity bytes in mode 0', () => reg(c, 0x0c, 0x60, 3));
   c.write(0x0c, Uint8Array.of(0x31, 31));
   ok(reg(c, 0x0c, 0x60, 3) === '128,128,128', 'the sensitivity bytes in mode 31');
+  // the measurements: a clock of the test's own, the line's levels; the data once, in each chip's byte order
+  const clock = { t: 0, add(s) { this.s = s; } }, line = [];
+  c.connect(clock, (on) => line.push(on));
+  c.field = [200, -3, 0];
+  c.write(0x0c, Uint8Array.of(0x31, 6));
+  ok(clock.s.next() === 20e6 && !line.length, `the first measurement at ${clock.s.next()} ns`);
+  refuse('the field before a measurement', () => reg(c, 0x0c, 0x10, 9));
+  clock.s.fire(20e6);
+  ok(clock.s.next() === 40e6 && line.join() === 'true', `the line ${line}, the next at ${clock.s.next()} ns`);
+  refuse('10 bytes of the TG-5s\' chip', () => reg(c, 0x0c, 0x10, 10));
+  ok(reg(c, 0x0c, 0x10, 9) === '1,200,0,253,255,0,0,0,0' && line.join() === 'true,false', 'the TG-5s\' data, low byte first, and the line back');
+  refuse('the data twice', () => reg(c, 0x0c, 0x10, 9));
+  clock.s.fire(40e6);
+  clock.s.fire(60e6);
+  ok(reg(c, 0x0c, 0x10, 9).startsWith('3,'), 'a measurement not read before the next: overrun');
+  c.write(0x0c, Uint8Array.of(0x31, 0));
+  ok(clock.s.next() === Infinity, 'no measurement in the mode 0');
+  const c5 = new Compass();
+  c5.connect(clock, () => {});
+  c5.field = [200, -3, 0];
+  c5.write(0x0c, Uint8Array.of(0x31, 6));
+  clock.s.fire(20e6);
+  ok(reg(c5, 0x0c, 0x10, 10) === `1,0,200,255,253,0,0,0,${compassCheck(200, -3, 0) << 4},0`, 'E145\'s data, high byte first');
+  // the checks the firmware's library computed for four fields (X: with a check of 0 it took the first two and left out
+  // the others, whose check is 4)
+  ok([[200, 0, -230], [0, 200, -230], [-200, 0, -230], [0, -200, -230]].map((f) => compassCheck(...f)).join() === '3,3,4,4', 'the check of E145\'s data');
   refuse('an unknown compass mode', () => c.write(0x0c, Uint8Array.of(0x31, 5)));
   const l = new Lis331();
   ok(reg(l, 0x18, 0x0f, 1) === '50', 'the accelerometer\'s identification');
@@ -92,7 +123,7 @@ export async function sensorSession() {
     delete chip.write;
     return at;
   };
-  const NAMES = ['H-PRESSINIT', 'A-PRESS-1', 'S-PRESSCHIP', 'S-COMPASSCHIP', ...(MODEL === 'E145' ? [] : ['S-ACCCHIP'])];
+  const NAMES = ['H-GIOSLOTS', 'H-COMPASSINIT', 'A-COMPASS-1', 'H-PRESSINIT', 'A-PRESS-1', 'S-PRESSCHIP', 'S-COMPASSCHIP', ...(MODEL === 'E145' ? [] : ['S-ACCCHIP'])];
   {
     const pl = open(), s = pl.session, lab = s.lab, used = pl.stand_ins_in_use();
     idle(s, 600);
@@ -113,6 +144,48 @@ export async function sensorSession() {
     const pl = open('no-pressinit'), s = pl.session, r = get(s), used = pl.stand_ins_in_use();
     ok(!s.sensors && r.above === 0 && r.interval === 0 && r.hpa === 0, `${MODEL}, no-pressinit: the record ${JSON.stringify(r)}`);
     ok(s.lab.iic_answered > 0 && used.includes('S-IICWAIT') && !NAMES.some((x) => used.includes(x)), `${MODEL}, no-pressinit: waits answered ${s.lab.iic_answered}`);
+    pl.close_session();
+  }
+  // the compass: its getter's six halves, bearing, valid, the two angles, 10 x bearing, valid (D)
+  const bearing = (s) => {
+    const buf = s.lab.alloc(new Uint8Array(0x20), 16);
+    s.lab.call({ E145: 0x50047951, E129: 0x50047390, E132: 0x5004736c }[MODEL], { a0: buf }, null, null, 20000);
+    const b = s.lab.sim.read(buf, 12);
+    return { deg: half(b, 0), valid: half(b, 2), tenths: half(b, 8), again: half(b, 10) };
+  };
+  // the field as the camera would see it turned level by deg, at rest on it for ms; and over the sphere, for the calibration
+  const level = (s, deg, ms) => { const a = deg * Math.PI / 180; s.sensors.compass.field = [200 * Math.cos(a), 200 * Math.sin(a), -230]; idle(s, ms); };
+  const around = (s, from, to) => { for (let t = from; t < to; t++) { const th = t * Math.PI / 20, ph = Math.acos(1 - 2 * (t * 0.0247 % 1)); s.sensors.compass.field = [305 * Math.sin(ph) * Math.cos(th), 305 * Math.sin(ph) * Math.sin(th), 305 * Math.cos(ph)]; idle(s, 100); } };
+  {
+    const pl = open(), s = pl.session, chip = s.sensors.compass, gio = s.lab.sim.m.devices.gio_keys;
+    // E145: gravity along the body's axis its orientation 0 has, in the words its sensor's sampler would write (D: 0x50041ebe)
+    if (MODEL === 'E145') s.lab.sim.write(0x61abe5f6, Uint8Array.of(0, 0, 0, 0, 0, 0xc0));
+    const n = { m: chip.measurements, r: chip.reads };
+    idle(s, 2000);
+    const m = chip.measurements - n.m, r = chip.reads - n.r, still = bearing(s);
+    ok(m === 100 && (MODEL === 'E145' ? r === 100 : r >= 12 && r <= 14), `${MODEL}: ${r} reads of ${m} measurements in 2 s`);
+    const edges = gio.log.filter(([, v]) => v === fact('compass').ready).length;
+    ok(edges - chip.reads >= 0 && edges - chip.reads <= 1, `${MODEL}: ${chip.reads} reads, ${edges} edges to ready`);
+    ok(still.valid === 0 && still.again === 0 && still.tenths > 0 && Math.floor(still.tenths / 10) === still.deg, `${MODEL}: a constant field's bearing ${JSON.stringify(still)}`);
+    around(s, 0, 100);
+    const turned = bearing(s);
+    ok(turned.valid === 1 && turned.again === 1, `${MODEL}: after the turns ${JSON.stringify(turned)}`);
+    let steps = '';
+    if (MODEL === 'E145') {
+      around(s, 100, 400);
+      const at = [];
+      for (let d = 0; d < 360; d += 10) { level(s, d, 300); if (d % 90 === 0) { idle(s, 1000); at.push(bearing(s).tenths / 10); } }
+      steps = `, turned level by 90 each ${at.join(' ')}`;
+      const by = at.slice(1).map((x, i) => (at[i] - x + 720) % 360);
+      ok(by.every((x) => near(x, 90, 15)), `${MODEL}: the bearings of the field turned by 90 each: ${at.join(' ')}`);
+    }
+    console.log(`${MODEL}: compass ${r} reads of ${m} measurements, a constant field ${still.deg} valid ${still.valid}, after turns ${turned.deg} valid ${turned.valid}${steps}`);
+    pl.close_session();
+  }
+  {
+    const pl = open('compass-still'), s = pl.session;
+    idle(s, 600);
+    ok(s.sensors.compass.reads === 0 && bearing(s).tenths === 0, `${MODEL}, compass-still: ${s.sensors.compass.reads} reads, ${JSON.stringify(bearing(s))}`);
     pl.close_session();
   }
   if (MODEL !== 'E145') {

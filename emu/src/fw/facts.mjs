@@ -3739,12 +3739,22 @@ export function touchIntPin(img, preload) {
   }
   if (!sites.length) return undefined;
   if (sites.length > 1) throw new Error(`touchIntPin: ${sites.length} registrations of a callback storing 1 in the INT word ${h8(wait.word)} (${sites.map((s) => what(s.at)).join(', ')}), want one`);
-  const { pin, cb, mode } = sites[0];
+  const { pin, cb, mode } = sites[0], { board, gio_slots } = gioPin(img, preload, mode, pin, 'touchIntPin');
+  return { board, callback: 0x50000000 + cb, gio_slots };
+}
+// A GIO pin's interrupt record and the slot reset, through the driver's mode function (its offset): touchIntPin's steps
+// after the registration, which gives them
+function gioPin(img, preload, mode, pin, rule) {
+  const { base } = imageBase(img), at = (v) => {
+    for (const [file, len, dst] of preload) if (v >= dst && v < dst + len) return file + (v - dst);
+    return v - base;
+  };
+  const word = (v) => u32(img, at(v)), byte = (v) => img[at(v)], what = (o) => h8(0x50000000 + o);
   let c0 = mode;
   if (bytesAt(img, mode, [null, 0xf8, null, 0x18, 0xf8, null, 0x0f])) {
     let t = null;
     for (let k = mode; k < mode + 0x50 && t === null; k++) if (img[k] === 0xfc && (img[k + 1] & 0xfc) === 0xdc && img[k + 6] === 0xf3) t = u32(img, k + 2);
-    if (t === null) throw new Error(`touchIntPin: the mode ${what(mode)} dispatches through no class table`);
+    if (t === null) throw new Error(`${rule}: the mode ${what(mode)} dispatches through no class table`);
     c0 = word(t) - base;
   }
   const calls = [];
@@ -3755,7 +3765,7 @@ export function touchIntPin(img, preload) {
     if (records === null && bytesAt(img, k, [0xf8, 0xc1, 0x05, 0xf1, 0xe4, 0xfc, 0xd0])) records = u32(img, k + 7);
     if (states === null && bytesAt(img, k, [0xf9, 0x14, 0x18, 0xfc, 0xc0])) states = u32(img, k + 5);
   }
-  if (calls.length < 2 || records === null || states === null) throw new Error(`touchIntPin: the class-0 mode ${what(c0)}: ${calls.length} calls, records ${records === null ? 'none' : h8(records)}, states ${states === null ? 'none' : h8(states)}`);
+  if (calls.length < 2 || records === null || states === null) throw new Error(`${rule}: the class-0 mode ${what(c0)}: ${calls.length} calls, records ${records === null ? 'none' : h8(records)}, states ${states === null ? 'none' : h8(states)}`);
   const [map, slotOf] = calls;
   let mapped = null;
   if (bytesAt(img, map + 3, [0xfc, 0xa8])) {
@@ -3769,7 +3779,7 @@ export function touchIntPin(img, preload) {
   for (let k = map; k < map + 0x20 && mapped === null; k++) {
     if (bytesAt(img, k, [0xf8, 0xc2, 0x03, 0xfc, 0xc2])) { const e = at(u32(img, k + 5) + 8 * pin); mapped = img[e] | img[e + 1] << 8; }
   }
-  if (mapped === null) throw new Error(`touchIntPin: the pin map ${what(map)} in neither form`);
+  if (mapped === null) throw new Error(`${rule}: the pin map ${what(map)} in neither form`);
   const look = callAt(img, slotOf)?.to ?? slotOf;
   let slot = null;
   if (bytesAt(img, look, [0xfc, 0xdc, null, null, null, null, 0xf4, 0x00])) slot = byte(u32(img, look + 2) + mapped);
@@ -3779,21 +3789,57 @@ export function touchIntPin(img, preload) {
     const n = k < look + 0x40 ? img[k + 2] | img[k + 3] << 8 : 0;
     for (let i = 0; i < n && slot === null; i++) if (byte(records + 32 * i) === mapped) slot = i;
   }
-  if (slot === null || slot === 255) throw new Error(`touchIntPin: pin ${mapped}: no slot by the lookup ${what(look)}`);
+  if (slot === null || slot === 255) throw new Error(`${rule}: pin ${mapped}: no slot by the lookup ${what(look)}`);
   const rec = records + 32 * slot, f = (i) => word(rec + 4 * i);
-  if (f(0) !== mapped) throw new Error(`touchIntPin: the record ${h8(rec)} of slot ${slot} names pin ${f(0)}, not ${mapped}`);
+  if (f(0) !== mapped) throw new Error(`${rule}: the record ${h8(rec)} of slot ${slot} names pin ${f(0)}, not ${mapped}`);
   const reset = [0x00, 0x04, 0xdb, 0x14, 0xf9, 0x14, 0x18, 0xf1, 0xe0, 0xfc, 0xd0, ...le32(states), 0x2c, 0xff, 0x00, 0x60, 0x00,
     0xf8, 0x10, 0x04, 0xf8, 0x10, 0x08, 0xf8, 0x10, 0x0c, 0xf8, 0x10, 0x10, 0xf8, 0x10, 0x14, 0x44, 0x84, 0x15, 0xfa, 0xc9];
   const resets = [];
   for (let o = img.indexOf(0xdb); o >= 0; o = img.indexOf(0xdb, o + 1)) if (bytesAt(img, o - 2, reset)) resets.push(o - 2);
-  if (resets.length !== 1) throw new Error(`touchIntPin: ${resets.length} resets of the slot states ${h8(states)}, want one`);
+  if (resets.length !== 1) throw new Error(`${rule}: ${resets.length} resets of the slot states ${h8(states)}, want one`);
   const count = img[resets[0] + reset.length] | img[resets[0] + reset.length + 1] << 8;
   let shared = false;
   for (let i = 0; i < count && !shared; i++) shared = i !== slot && word(records + 32 * i + 16) === f(4);
-  return {
-    board: { pin: mapped, word: f(1), status: f(4), enable: f(5), bits: [f(6), f(7)], irq: f(2), shared },
-    callback: 0x50000000 + cb, gio_slots: 0x50000000 + resets[0],
-  };
+  return { board: { pin: mapped, word: f(1), status: f(4), enable: f(5), bits: [f(6), f(7)], irq: f(2), shared }, gio_slots: 0x50000000 + resets[0] };
+}
+
+// The TG bodies' compass (fact 'compass' and board fact compass_int, src/lab/tgsensors.mjs): the GIO pin of the chip's
+// data-ready line and what its interrupt starts. The init sets the pin's mode, `mov P,d0; mov 5,d1; call M`, and
+// registers a record {type, 0, C} on the stack, `mov 1,d0` (E145) or `clr d0` (the TG-5s) then `mov d0,(8,sp) ... mov
+// C,d0; mov d0,(16,sp)`, and prints the string COMPASS_FAILED where the identification is wrong and the sensitivity
+// bytes are not read; that string's load with the
+// mode call at most COMPASS_SPAN bytes before it is the init (E145 0x500477e3: the mode at 0x5004785f, the string at
+// 0x50047897; E129 0x5004720e, 0x5004728a and 0x500472bb, D). Type 1 is the pin's low level, type 0 its high one
+// (A-LINKPINS-1), so ready is 0 on E145 and 1 on the TG-5s, the level at which the task's own check counts no error
+// (E145 0x500479f1, E129 0x500473dd, D). The callback C disables the pin and starts the task COMPASS_MAIN (E145
+// 0x5004851e and 0x5004796a, E129 0x50047daa and 0x500473a9, D) by its id word, the one halfword it loads, which holds
+// the id of the object of that name. The init's entry is the last called `clr d0; movbu
+// d0,(state)` at most COMPASS_HEAD bytes before the mode; the boot alone calls it (E145 0x501851b1, E129 0x50176fb9, D).
+// Returns {board: gioPin's, init, callback, gio_slots, id_word, ready}, undefined where no
+// such string is loaded so; throws where a step finds none or two.
+const COMPASS_FAILED = 'Not success, per_compass_get_asas()', COMPASS_SPAN = 0x40, COMPASS_HEAD = 0x90, COMPASS_TASK = 'COMPASS_MAIN';
+export function compassPin(img, preload) {
+  const rule = 'compassPin', { base } = imageBase(img), sites = [];
+  for (const o of findString(img, COMPASS_FAILED)) for (const l of loadsOf(img, base + o)) {
+    for (let p = l - COMPASS_SPAN; p < l; p++) {
+      const mode = img[p] === 0x80 && bytesAt(img, p + 2, [0x85, 0x05]) ? callAt(img, p + 4) : null;
+      if (mode) sites.push({ p, pin: img[p + 1], mode: mode.to, record: p + 4 + mode.len, end: l });
+    }
+  }
+  if (!sites.length) return undefined;
+  if (sites.length > 1) throw new Error(`${rule}: ${sites.length} pin modes before the string (${sites.map((x) => h8(0x50000000 + x.p)).join(', ')}), want one`);
+  const { p: at5, pin, mode, record, end } = sites[0];
+  let init = at5 - 1;
+  while (init > at5 - COMPASS_HEAD && !(bytesAt(img, init, [0x00, 0xfc, 0x82]) && callsTo(img, init).length)) init--;
+  if (init === at5 - COMPASS_HEAD) throw new Error(`${rule}: no called entry before the mode ${h8(0x50000000 + at5)}`);
+  const type = bytesAt(img, record, [0x80, 0x01, 0x42, 0x08]) ? 1 : bytesAt(img, record, [0x00, 0x42, 0x08]) ? 0 : null;
+  const cbs = [];
+  for (let p = record; p < end; p++) if (img[p] === 0xfc && img[p + 1] === 0xcc && bytesAt(img, p + 6, [0x42, 0x10])) cbs.push(u32(img, p + 2));
+  if (type === null || cbs.length !== 1) throw new Error(`${rule}: the record after ${h8(0x50000000 + record)}: type ${type}, ${cbs.length} callbacks`);
+  const cb = cbs[0] - base, words = halfLoads(img.subarray(cb, cb + COMPASS_SPAN), null).map((q) => u32(img, cb + q + 2)), at = words[0] - base;
+  const id = objectNameId(img, COMPASS_TASK);
+  if (words.length !== 1 || !(at >= 0 && at + 2 <= img.length) || id === null || (img[at] | img[at + 1] << 8) !== id) throw new Error(`${rule}: the callback ${h8(0x50000000 + cb)} loads ${words.map(h8).join(', ') || 'no halfword'}, not the id ${id} of ${COMPASS_TASK}`);
+  return { ...gioPin(img, preload, mode, pin, rule), init: 0x50000000 + init, callback: 0x50000000 + cb, id_word: words[0], ready: type ? 0 : 1 };
 }
 
 // Whether the build holds a touch-panel driver (fact 'touch_panel.driver'; src/lab/display.mjs HAS_TOUCH, which hooks
@@ -11513,7 +11559,7 @@ export function readPlacedFacts({ img, at }) {
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
-// {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
+// {board: {tp_int}, touch_pin: {callback, gio_slots}}, {board: {compass_int}, compass: {init, callback, gio_slots, id_word, ready}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
 // {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate, protect}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
@@ -11628,6 +11674,8 @@ export function readFacts({ img, family, resLoad }) {
   facts.touch_int = touchIntWait(img) ?? null;
   const tpPin = touchIntPin(img, facts.board?.preload ?? []);
   if (tpPin !== undefined) { facts.board.tp_int = tpPin.board; facts.touch_pin = { callback: tpPin.callback, gio_slots: tpPin.gio_slots }; }
+  const compass = compassPin(img, facts.board?.preload ?? []);
+  if (compass !== undefined) { const { board, ...rest } = compass; facts.board.compass_int = board; facts.compass = rest; }
   const cbs = cbsIds(img);
   if (cbs !== undefined) facts.cbs = cbs;
   facts.mode_dial = modeDial(img);

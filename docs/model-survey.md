@@ -4482,7 +4482,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    checks the result and does not call it again. H-DIALSTEP is off the ten bodies' stand-in lists, and stays as the
    control (the Player's `dial_writer`).
 
-   **Refused by name (D).** These six keep H-DIALSTEP; the session's `encoder_refused` gives the reason:
+   **Refused by name (D).** These six kept H-DIALSTEP (E125, E118, E122 and E120 until finding 194); the session's
+   `encoder_refused` gives the reason:
    - E134: no encoder driver in the image. Its dials come another way, by the sub-CPU (I).
    - E139: its init `0x5010f9a1` attaches row 0 alone and then sends the sub-CPU command `0x21`; the callback
      `0x5010fa75` takes one byte per dial from the 4-byte reply. The main and sub dials are the sub-CPU's.
@@ -4504,7 +4505,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    pinned digest (X).
 
    **Open.**
-   - E125, E118, E122 and E120: the 28-byte form, with the second init and the disable's words in the model.
+   - E125, E118, E122 and E120: the 28-byte form, with the second init and the disable's words in the model. (Closed,
+     finding 194.)
    - The third row of E144 and E137, grip 1's sub dial (`0x02032103`): set up and enabled in the block, no detent run.
    - E139 and E134: the sub-CPU's side of the dials.
    - A-ENC-1's own questions (4.7.41 Open 1) hold for this block too. What the clock gate 3 the driver opens here
@@ -4909,8 +4911,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    *The gates.* The guard `0x50a0e41b` asks two things.
    - Whether the through image runs, `0x5094efa3`: the top byte of the word `0x61e452dc` must be 1. Its static value is
      `0x02010202`. The boot's take-over writes `0x01010202` through the setter `0x5094fd6d` (`0x5085fccb`), as E143's
-     does (`0x50ae004f`). S-THRTAKEOVER now writes it here too, under camapp 3 where the body's TAKE protocol is not
-     read.
+     does (`0x50ae004f`). S-THRTAKEOVER now writes it here too, under camapp 3.
    - The lens state, `0x500ec822` through the slot +4564 (`0x50a2cd3e`): it must be 0, and it is 1 while the driver's
      lock halfword `0x62061366` is 0. The power-on path writes that halfword 1 (`0x5020aa14`). S-LENS now writes it
      under camapp 3, as it does on E143, E146 and E147 (hle-gaps/4.4.md 4.4.14).
@@ -4920,12 +4921,13 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    E130 and E133 and the second on the others.
    *Result (X).* On E144, E148 and E139 alike, with no poke: the lens state answers 0; S1 takes the sequence's phase
    from 101 to 102 and calls the take API (E144 `0x502f96c1`, E148 `0x502fd8ac`, E139 `0x502f6864`) with `0x20`; S2
-   calls it with `0x40`; a JPEG is on the card. The file is still S-RELSEQ's. With either gate left shut the phase stays
-   101, the take API is not called, and S-RELSEQ still writes a file.
-   *What it costs.* After the shot the sequence stays in 102 (X), since nothing answers the take-ready (I: E143 stood
-   there before S-TAKERDY, hle-gaps/4.1.md 4.1.12). On E144 MENU and PLAY work before the first shot; after it a second
-   shot still writes its file, but PLAY does nothing, nor does MENU after one shot (X). So the option shows how far the
-   native sequence gets; it is not yet a session to use the camera in.
+   calls it with `0x40`; a JPEG is on the card. The file was S-RELSEQ's until finding 192; since then S1 goes on to 103,
+   S2 there asks for the picture by the native request, not with `0x40`, and the file is S-TAKEPIC's. With either gate
+   left shut the phase stays 101, and the take API is not called.
+   *What it cost.* Until finding 192 the sequence stayed in 102 after the shot (X), since nothing answered the
+   take-ready (I: E143 stood there before S-TAKERDY, hle-gaps/4.1.md 4.1.12). On E144 MENU and PLAY worked before the
+   first shot; after it a second shot still wrote its file, but PLAY did nothing, nor did MENU after one shot (X). On
+   E144, E148, E139 and E134 they work now; the other bodies have the state described here.
    *Siblings (X).* E142 and E130 behave alike: the lens state answers 0, the take API (`0x502d1a02`, `0x502f4f07`) is
    called with `0x20` and `0x40`, and the JPEG is on the card. Their phase query answers 1 before S1, and 3 from S1
    until after the shot.
@@ -4934,12 +4936,10 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    E143, each exit 0 with a JPEG on the card (E143 then opens the menu).
    **Golden.** Not run. No move is expected: golden.json is E143's, whose layout, gates and facts are as before (I).
    **Open**
-   - The answer to the take-ready and to the take-picture request on these bodies: takeRequests, takeShot and takeFree
-     in their second form. With it S-RELSEQ can go and the keys come back after a shot.
    - The rectangle copy's source column, and kinds 6 and 16 of the unit in this layout. No session here asked for them.
    - The E118 family's image library unit (`0x9e000000`, I): camapp 3 still stops at H-IMGPROINIT there.
-   - E125, E129, E132, E133, E134, E137, E140 and E145 have the unit and the reactives (D), but no session under camapp
-     3 was run on them.
+   - E125, E129, E132, E133, E137, E140 and E145 have the unit and the reactives (D), but no session under camapp 3 was
+     run on them.
 
 189. **The RAW codec on the 16 boards before the OM-1** (2026-12-24, `src/dev/cic.mjs` layout OLD, board `cic`; E142's
    addresses unless named; D and X as tagged). Finding 178 left the .ORF of these bodies open, and the boards said
@@ -4968,22 +4968,23 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    (`0x50503df5`: 3472 of 3472 rows), so only +0x140 is read, and the words behind it stay unknown to the device.
 
    *A register of E143's read wrong before.* +0x088 is not columns and rows. It is the buffer's columns and the coded
-   columns, in blocks of 20 at 12 bits: 5360 and 5208 (E143 `0x510172c1..0x51017334`; the caller's block at
-   `0x50550258..0x50550267`). The older drivers write the buffer's columns twice. The device's comment is corrected; no
-   behaviour hung on it.
+   columns, in blocks of 20 at 12 bits: 5360 and 5220 (the 5208 asked for, rounded up to whole units; E143
+   `0x510172c1..0x51017334`; the caller's block at `0x50550258..0x50550267`). The older drivers write the buffer's
+   columns twice. The device's comment is corrected; no behaviour hung on it.
 
    *A switch before the codec.* On the E144 family the codec's start first asks the block at `0x99f00000` for unit 0
    (`0x50b93426` -> `0x50039e8c`): bit to +0x14, wait while +0x18 has it, mask to +0x0c, bit to +0x2c, wait until +0x20
    has it, with no limit (`0x50039eca..0x50039ee2`), bit back to +0x20, mask to +0x08. The wait's end gives it back
    (`0x50b934f8` -> `0x50039f20`). There are four units with a count of users each; that it is their power is I. X: the
-   lab stopped there at `0x50039eca`, a denied write. The page is now one of the lab stub's (H-STUB), with a preset that
-   answers +0x20 at once with the four bits. The code is the same byte for byte on the 13 but for the count's address
-   (D); the E118 family does not name the block.
+   lab stopped there at `0x50039eca`, a denied write. The page is a device since finding 193 (`src/dev/pwrdom.mjs`,
+   A-PWRDOM-1), which took the place of a page of the lab stub's (H-STUB) with a preset for +0x20. The code is the same
+   byte for byte on the 13 but for the count's address (D); the E118 family does not name the block.
 
    **The change.** `src/dev/cic.mjs` has a layout per board: the known offsets, the values of +0x000 and the shift of
    the two addresses. The 16 boards have `cic`. S-CIC's behaviour is unchanged: the encoder codes nothing and ends each
-   run at the output limit. The stream's format is not in the driver, so none is made. A value of +0x000 that no driver
-   writes is now refused, on E143's layout too (E146 and E147 write E143's values there, D).
+   run at the output limit. The stream's format is not in the driver, so none is made (E143's unit codes since
+   2026-12-25, `docs/hle-gaps/4.3.md` 4.3.91; this layout still does not). A value of +0x000 that no driver writes is
+   now refused, on E143's layout too (E146 and E147 write E143's values there, D).
 
    **How far REC gets with it (X, E142).** TAKE's own allocation (api_rec `0x502c9279`) gives a shot with its record and
    Bayer buffer, and REC's own rec_raw_make_image (`0x503d0d62`) was called on it after a RAW + JPEG picture:
@@ -4991,7 +4992,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    | Step | |
    |---|---|
    | the codec's start `0x503d0e17` | runs: 5200 x 3904, 12 bits, the limit 32,481,280 bytes, from the shot's Bayer buffer |
-   | the image library's encode `0x503d0e40..0x503d0ea1` | stops at `0x50324460`, a write to `0x9f0000dc`, unless skipped as S-JPEGENC does |
+   | the image library's encode `0x503d0e40..0x503d0ea1` | stopped at `0x50324460`, a write to `0x9f0000dc`, unless skipped as S-JPEGENC does (since finding 193 that word is taken; the encode is not modelled and was not run again) |
    | the copy of the shot's thumbnail, 49152 bytes, `0x503d0f0d` | runs on unit 7 of the image library, `0x9cb00000` (finding 188): the copy starts, and the test's call, which moves no lab clock, ends in the wait for its interrupt |
    | the codec's wait `0x503d0f66` | with the copy answered by the test: the interrupt through the kernel, the status `0x8a10` |
    | the uncompressed way `0x503d0fe9..0x503d0ffb` | the record's kind 2 (+4200) and length 32,481,280 (+664), and the frame's copy asked of unit 7, whole, to where the codec was to write |
@@ -5015,7 +5016,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      S-RAWFRAME has no memory to fill. E143 had the same until its DRAM's size was read from MM's bank 0 (4.3.17). The
      other older bodies were not looked at.
    - Behind them: S-RAWFRAME's form on these bodies, the header maker `0x503d1087` (not run), REC_FILE's second file.
-   - The encoder's stream, the decoder and the time of a run (A-CIC-1), as on E143. What `0x99f00000` switches is I.
+   - The runs of this layout: the coder is there (4.3.91) and is not joined to it. The time of a run (A-CIC-1), as on
+     E143. What `0x99f00000` switches is I.
 
 190. **Seven E143 addresses the map placed on the wrong function or word, now placed by rule** (2026-12-24,
    `src/fw/facts.mjs`, `test/test_ruleplaces.mjs`). An audit of `src/fw/ports.mjs` found 16 wrong rows on 13 bodies.
@@ -5079,6 +5081,253 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      bit and a note per plane but no `A-*` name, so `session.json` and the stand-in list do not say it (AGENTS.md: name
      every assumption). It needs a name, its text and a counter. The bits also mark a level other than full
      (A-EVFLEVEL-2, finding 181). (2) What the chip does with the unwritten level word stays ? (finding 48).
+
+192. **TAKE's request protocol on E144, E148, E139 and E134: under camapp 3 a shot ends in the sequence's standby**
+   (2026-12-25, `src/fw/facts.mjs` takeRequests, takeShot, takeFree, takeProtocol, viewBank, servMain;
+   `src/lab/camapp.mjs`, `rec.mjs`, `play.mjs`; D on E144 unless tagged). It answers the first Open of finding 188.
+   Camapp 1 stays these bodies' default, and its sessions are as before (X, below).
+
+   *The rules.* The protocol is E143's (hle-gaps/4.1.md 4.1.12 to 4.1.21): the event `0x04080032` answers the
+   take-ready, `0x04080033` ends the picture, `0x04040024` and `0x04040025` are the AF's results, `0x040800f0` frees the
+   shot. Three rules needed a second form.
+
+   | rule | E143's form | the older form | E144 | E148 | E139 |
+   |---|---|---|---|---|---|
+   | takeRequests, TAKE_FUNC 29's sender | stores 63 beside its flag, an imm8 | stores 255, an imm16, so what follows is one byte on | `0x5028ecb5` | `0x5028e7fc` | `0x50289a65` |
+   | takeShot, the record's lookup | `asl 5`, the record at +20 | `udfu01` by 20 bytes, the record at +12 | `0x5029b9cb` | `0x5029b573` | `0x50296571` |
+   | takeFree, REC_IMAGE's publish | the request from d2 | the request from d3, the packet from d2 | `0x503f8ed0` | `0x503fd798` | `0x503f7a49`, E143's form |
+
+   takeFree's copy of the parameter block (`0x503f1553`, E148 `0x503f5e24`, E139 `0x503ee9ae`) takes the packet's
+   address from the stack, E139's the block's too. The block's offsets are E143's. takeComplete and afResult read these
+   bodies as they were. The five are taken together or not at all (takeProtocol).
+
+   Which bodies each rule reads (X, `test_takeold.mjs --forms`):
+
+   | bodies | Requests | Shot | Complete | afResult | Free | halfAf |
+   |---|---|---|---|---|---|---|
+   | E143, E146, E147, E148 | yes | yes | yes | yes | yes | yes |
+   | E144, E139, E134 | yes | yes | yes | yes | yes | no |
+   | E137 | yes | yes | yes | yes | no | no |
+   | E142, E140 | yes | yes | no | yes | no | no |
+   | E125 | no | no | yes | yes | no | no |
+   | E118, E120, E122, E129, E130, E132, E133, E145 | no | no | no | no | no | no |
+
+   halfAf's test names two settings, the half press's AF for S-AF and for C-AF. E144 and E139 have one,
+   MODE_HALF_RELEASE_AF (1613, 1612). The native route does not need it: S-AFRESULT answers the sequence's own
+   START_FOCUS. The rule reads E148, but the fact is not given there: it would change S1 under camapp 1.
+
+   *What more than one shot needed.*
+   - The AF module posts to SERV_MAIN's queue (256 long) at each shot. With nobody reading it the fifth S1 stopped the
+     session (X), as on E143 (hle-gaps/4.3.md 4.3.31). H-SERVSTART now starts SERV_MAIN on these bodies too, under
+     camapp 3 only: init and task E144 `0x50779b3f`, `0x50779b5d`; E148 `0x50775aeb`, `0x50775b09`; E139 `0x50740f8c`,
+     `0x50740faa`; E134 `0x5074aa04`, `0x5074aa22`.
+   - The rec view's image is drawn into MM's bank 0x0e, which was not on the lab's bus: two of `0x3f4800` bytes from
+     `0xde450800` on E144 (built at `0x503ec045`) and E148, two of `0x1101c00` from `0xf88f3c00` on E139 and E134. The
+     rec view's callback has id 294 in the four CBS name tables.
+   - E148's shooting screen starts the VSC's histogram, whose unit the model of these boards lacks. DISPLAY's command 15
+     then waits for its end (`0x5018288e`, the wait `0x501828c0`), and MENU and S2 stopped by name (X, without the
+     protocol too). S-HISTWAIT lets the wait run to its timeout of 50 ms. The firmware overwrites the result
+     (`0x501828c7`). S-HISTEND read the interrupt registers at E143's offsets on every body; it takes the board's now.
+
+   *What stops by name.* S-TAKEPIC answers one request with one picture. A sequential drive, an AE bracket, an ART
+   bracket, a multiple exposure and a BULB are refused at S2 under camapp 3 on the four (X on E144). Before the refusal
+   a sequential drive asked without end (X). A single picture and the self timer (drive 4) work (X on E144).
+
+   *Result (X).* `--camapp 3`, six full presses in one session on each of E144, E148, E139 and E134: the phase goes 101,
+   103 at S1, 109 with S2 held, 101 after the releases, with one more JPEG each time. S-RELSEQ, S-TRAACK and H-SHOTALLOC
+   are not in use. MENU opens and closes afterwards. In S-AF, S1 brings the sequence's START_FOCUS and END_FOCUS, but
+   not on E134 (its test asks for no AF there; why is not read). A shot with MODE_RECVIEW 30 has its image. On E144,
+   E148 and E139 PLAY opened too, and the shot after it was taken. E148's error log gets the firmware's `0x37001303`, as
+   its histogram never ends. Under camapp 1 the four bodies' camapp log and stand-ins over shots, MENU, PLAY and S1 in
+   S-AF equal those of the lab without it (X). *Controls.* Without TAKE_MAIN's reply the sequence stays in 106. Without
+   SERV_MAIN (`no-servstart`) the session stops at the full queue. Without S-HISTWAIT (`no-histwait`) E148 stops at
+   MENU. Three changed images of E144 are refused.
+
+   *Run.* `test_takeold.mjs` 11/11 on E144, E139 and E134, 12/12 on E148, `--forms` 56/56; `test_oldgates.mjs` 9/9 on
+   E144, E148 and E139; `test_facts.mjs`. E142 and E130 under `--camapp 3` still end two shots with S-RELSEQ.
+   **Golden.** Not run. No move is expected: golden.json is E143's, which none of the new facts reaches (I).
+   **Open**
+   - The drives and brackets refused above, and TAKE_MAIN itself on these bodies.
+   - The histogram unit of the older VSC models (S-HISTWAIT).
+   - E137's, E142's, E140's and E125's remaining forms; until they read, camapp 3 keeps S-RELSEQ there.
+   - S-AF's S1 on E134.
+
+193. **The play module's facts on all 19 bodies, and the pipeline block of the boards before the OM-1** (2026-12-25,
+   `src/fw/facts.mjs`, `src/dev/imgpipeold.mjs`, `src/dev/pwrdom.mjs`; E144's addresses unless named). The play module
+   runs natively on E143, E146 and E147 alone. What was open for the others: whether its start and its view decode are
+   the same code, and what the decode asks of the hardware.
+
+   *The start (D).* USTART5's sequence is E143's on all 16 older bodies. The 13 of the E144 family start the six tasks.
+   E118, E122 and E120 start four (`0x50176e8c`, `0x5018704d`, `0x5016c88b`): they have no PLAY_DECODE and no
+   PLAY_LOADDRAW. `playTasks` takes these two sets and refuses any other.
+
+   *The view decode (D).* The 13 have E143's request builder with the image library's older format numbers, 1794 for
+   7170 and 770 for 3074, the same fields at the same offsets, and other registers for the work buffer. `playDecode`
+   reads both. On the E118 family the port puts E143's issue `0x5048f331` at the library's synchronous resize (E118
+   `0x50486e7a`, 19 callers), so the rule is not asked there.
+
+   *The Huffman tables (X).* `playDht` finds the header maker's one whole DHT segment by its form, once in each of the
+   19 images (E143 `0x60626338`, E144 `0x60519888`, E118 `0x60645b38`).
+
+   *The block (D the code; X the words, from E144's own issue `0x5036209b` and wait `0x503623e8` called in a session
+   with the block a recorder).*
+
+   | | E143 | the E144 family |
+   |---|---|---|
+   | block, codec | `0x9c200000`, `0x99900000` | `0x9f000000`, `0x99900000` |
+   | end of a view decode | IRQ 288 | IRQ 148 (the codec's own is 146) |
+   | unit masks of a view decode | A `0x80301`, B `0x100001`, C `0x107` | A `0x3061`, B `0x101704` |
+   | go | +0x0f4 = 5 | +0x058 = `0x6800` |
+   | stream, destination, pitch | +0xae04, +0xb560, +0x8ac | +0x2a04, +0x9cf0, +0x30a4 (bytes) |
+   | resizer's status, block's status | +0xb47c bit 0, +0x120 bit 20 | +0x9c24 bit 0, +0x070 bit 13 |
+   | resizer's program | not checked | +0x10000 on, 3369, 3140 (E133) or 3138 (E130, E129, E132) words |
+
+   For one request all 13 bodies' drivers write the same words. With the two shorter programs +0x28c is 10 for 11 and
+   +0x2884 `0xa0000` for `0xb0000`; with the 3138 words +0x30d0 is `0x40` for `0x20`. For eight requests of other sizes
+   E144's words with these masks differ only where the picture's size, the scale or an address goes in.
+
+   *The switch of domains (D).* The library asks `0x99f00000` for domain 0 before the block and gives it back after
+   (on `0x50038f77`, off `0x5003900b`), as the RAW codec's start does (finding 189). Four words are written with the
+   domain off: +0x0dc and +0x0ec before, +0x108, +0x110, +0x0f0 and +0x0e0 after.
+
+   **The change.**
+   - S-IMGPIPEOLD: one program is computed, a whole 4:2:2 file decoded and scaled down. Every word of the units must
+     have the driver's value, and the words of the size must agree with the stream and with one another. Every other
+     word, mask, go or program length is a bus error with its reason. Assumed: the run's 1 ms (A-IMGPIPEOLD-1), the
+     scaling as A-IMGPIPE-2 (A-IMGPIPEOLD-2), the work buffer left as it was (A-IMGPIPEOLD-3).
+   - The switch is a device that takes the driver's words in the driver's order (A-PWRDOM-1: at once), in place of the
+     stub page and its preset of finding 189.
+   - The native play module stays on E143, E146 and E147: it needs the board's `imgpipe`. No session of an older body
+     asks for this decode yet.
+
+   **Run.** `test_imgpipeold.mjs`: units 43/43, the recorded decode of 1600 x 1200 to 640 x 480 with a made-up program,
+   against a picture computed apart from the model, and 20 refused requests, one changed bit of each mask among them.
+   Session 6/6 on each of the 13 bodies: the body's own issue, handler and wait decode two files, and a view of the
+   picture's own size stops by name. In these sessions the test moves the lab clock to the run's end; on the ten bodies
+   without camapp 3 it also calls the library's attach. `test_facts.mjs` has the tables of all 19 bodies.
+   **Golden.** Not run. No move is expected.
+   **Open**
+   - Seen from the driver and refused: a reduction above about 3.25 (B `0x109704`, gate `0x1c110000`, codes in +0x5d0),
+     an enlargement (A `0x3041`), the picture's own size (A `0x3001`), 4:2:0, a stream in parts (+0x2a0c, the enable
+     +0x084), a part of a picture. A picture of an odd size is refused too: 1067 rows were seen, with the centre of
+     1066. So are the encode and REC's other jobs.
+   - A work buffer on the lab's DRAM is refused. E144's lies past it; where MM puts it on the bodies with 512 MiB was
+     not looked at.
+   - The native play module on E144, E148 and E139, and with it S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW there.
+   - The E118 family's decode (`0x50486ba3`) and resize (`0x50486e7a`) and their block at `0x9e000000`.
+   - Unknown: whether the codec raises IRQ 146 at a whole file's end, what +0x9d2c and +0x9d30 set (I: the resizer's
+     tile), and the second set of units at `0x9f800000`, which is not mapped.
+
+194. **The dials through the encoder block on E118, E120, E122 and E125** (2026-12-25, `src/fw/facts.mjs`
+   encoderInit28, `src/dev/encoder.mjs`, `src/lab/encoder.mjs`). Open was finding 182's form with 28-byte slots: the
+   rule refused these four by name, and a detent was the lab task's call of the counter writer (H-DIALSTEP).
+
+   **The same block (D, X).** `0x9bd00000`, as on the E144 family, with IRQ 165 on E125 and 116 on the three others, at
+   level 5. The attach, the enable, the position read and the handler use the registers as E143's driver does.
+
+   **An init in two parts (D).** The init calls the driver's init, then sets up one 28-byte slot for each row of the
+   dial table: 1 in the position word +0x12 and, where the row's byte +5 is 0, the reader attached to the channel of
+   the row's byte +4, the channel configured and enabled. The function after it configures each such channel again and
+   stores its counter at +0x12. The boot calls the first after UI_IN's module init and the second after UI_IN's start
+   stage (E122 `0x50176d7f`, `0x50176d8c`), where finding 182's bodies have one step. Without the second part the
+   slots keep the 1 while the counters are 0.
+
+   | Body | Driver init | Init | Positions | Disable | Rows | Row size | Table |
+   | --- | --- | --- | --- | --- | --- | --- | --- |
+   | E118 | `0x5016b9f7` | `0x5016558b` | `0x5016584a` | `0x5016bc1a` | 5 | 36 | fixed, `0x601b1e58` |
+   | E120 | `0x50161f9d` | `0x5015d3a6` | `0x5015d518` | `0x501621c0` | 2 | 36 | fixed, `0x601a8810` |
+   | E122 | `0x5017c1c5` | `0x50176f46` | `0x5017710b` | `0x5017c3e8` | 2 | 36 | pointer `0xa1c57f34` |
+   | E125 | `0x5010326d` | `0x500fec8d` | `0x500fee2d` | `0x5010348a` | 4 | 8 | pointer `0xa2764308` |
+
+   E118's fifth row, grip 1's sub dial (`0x02032103`), has 4 in its byte +5: it hangs on two port pins (`0x85`, `0x84`)
+   and no channel.
+
+   **The disable (D).** It clears the channel's pending and enable bits, writes 0 to its start word, reads both start
+   words of the bank back and, when bit 0 of both is clear, writes 0 to the run word (E122 `0x5017c40e..0x5017c422`).
+   The channel's own word is tested too: `mov (a0),d0` at
+   `0x5017c410` reads +0x18, the bank's first.
+
+   **What the configuration words are (D, the names I).** These drivers compose them from a record {fields, 10000, 300}
+   (E125 `0x5010330e`, E122 `0x5017c265`): +0x14 is the first time and +0x20's low 10 bits the second, as ticks, on E125
+   of 1/16384 s. So +0x14 is a period and +0x20 holds a filter's time (I). The init uses 1500 for the first until the
+   second part. The other fields are ?.
+
+   **Changed.** encoderInit reads this form by its call sequences, in the two spellings the compiler gave it, and checks
+   that both loops end at one count. The fact `encoder` has positions, fixed_table, stride, position, row and kind
+   besides, and the four boards get `encoder`. The lab's dial init runs the first part, as before, now on the device in
+   the stub page's place; H-ENCINIT runs the second before UI_IN's task starts. The model takes 0 in the start and run
+   words and reads the start words back. H-DIALSTEP stays on E139 and E134, for E118's grip 1 sub dial, and as the
+   control (the Player's `dial_writer`).
+
+   **Run (X).** `test_dialfam.mjs` on the four bodies: every main and sub detent on the shooting screen, in the menu and
+   in playback runs the handler and the reader once and the writer never, and gives the writer's control's codes, GUI
+   indexes, state, frame and, at P, settings 2 and 86. The driver's own disable stops every channel and both banks, and
+   its enable starts them again. The control, a start without the second part (mutant `no-encpositions`), is refused.
+   `test_dials.mjs` passes on the four. `test_encoder.mjs` runs the disable's sequence on the bare block;
+   `test_facts.mjs` has the four bodies' answers and, on E122 and E118, four changed bytes that each refuse the rule.
+
+   **Golden.** Not run. golden.json's sessions are E143's, whose path is as before, so no change is expected (I).
+
+   **Open.**
+   - E118's grip 1 sub dial through its two port pins and their interrupts.
+   - The grip 2 dials of E118 and E125 (rows 0 and 1): the reader counts a detent, but UI_IN posts nothing and the GUI
+     does not read it (dial_unread), as with the writer. On E125 the switch `0x2003` at 0 or 1 makes no difference, on
+     E118 1 was tried (X). What turns their slots on is ?.
+   - E118 with the switch `0x2003` at 0: an idle slice stopped, `elapse: twai_sem = -25`, at lab time 9.576 s, the same
+     with the writer (X). Not looked into.
+   - E139's and E134's dials, the sub-CPU's.
+   - UI_IN's stop of the dials (E122 `0x5017727c`) and its restart (`0x501772b3`): no call reaches them in the image (X,
+     a scan of the calls), so who runs them is ?. The driver's disable was called by the test alone.
+
+195. **The TG bodies' pressure sensor and compass measure** (2026-12-25, `src/lab/tgsensors.mjs`,
+   `test/test_tgsensors.mjs`). On E129, E132 and E145 the pressure record stayed 0, under water by its first halfword,
+   and the compass answered nothing: S-IICWAIT let the waits for its transfers pass and the firmware printed "Failed
+   WHOAMI" (X). The lab ends the init task before the boot's calls that start the two modules.
+
+   - **The pressure module** (`pressureSensor`, fact `pressure`). PER_IN's init (E145 `0x5004b8ba`, called at
+     `0x500215cf`; E129 `0x5004bbcc`, E132 `0x5004bba8`) runs the module's init and starts PER_IN's task (`0x5004b9e5`,
+     `0x5004bcdf`, `0x5004bcbb`); the start (`0x5004eabe`, `0x5004dc73`, `0x5004dc4f`) sends to PER_PRESSURE, which
+     that task answers (D). H-PRESSINIT runs them natively, in this order. The other 16 bodies have no such start.
+   - **The bus.** All the sensors' channels are on controller 3 on the three bodies (D), so `S-SIOIIC` now chooses the
+     device by the IIC address, and S-IICWAIT passes a wait whose transfer a device took. E145 has the compass and a
+     pressure chip at `0x76` with calibration words; the TG-5s a five-byte chip at `0x28`, the compass and an
+     accelerometer at `0x18`. If the accelerometer's identification is wrong the TG-5 closes channel 3, not its own,
+     and the bus stays held: no pressure measurement runs (X, the control `acc-id`). S-ACCCHIP answers it.
+   - **The pressure.** The record says above water, interval 250, 1013 hPa (X, by the getter and by the camera
+     application's service `0xf003f`). Measurements are 272 ms apart on E145 and 264 on the TG-5s: the 250 ms
+     and the measurement's own time. The air is A-PRESS-1, 1013.25 hPa at 20 degrees C. After a change E145's record
+     moves by halves (956 after one measurement from 1013 to 900).
+   - **The compass's pin** (`compassPin`, fact `compass`, board `compass_int`). The module's init (E145 `0x500477e3`,
+     E129 `0x5004720e`, E132 `0x500471ea`) is called by the boot alone (`0x501851b1`, `0x50176fb9`, D) and registers
+     pin 103, in a group on IRQ 44; H-COMPASSINIT runs it after the GIO slot reset (H-GIOSLOTS), without which the pin
+     finds no free slot (X). Ready is the low level on E145 and the high one on the TG-5s (D for the types, A-LINKPINS-1
+     for the levels). The interrupt disables the pin and starts COMPASS_MAIN, which reads the data, enters it into the
+     firmware's library and enables the pin again (E145 `0x5004796a`, E129 `0x500473a9`, D).
+   - **The compass chip** (S-COMPASSCHIP). In the mode 6, "CONTINUS3 (50Hz)" by the firmware's own strings, it has a
+     measurement every 20 ms (I for the exact period). E145 reads 10 bytes, each axis high byte first, the TG-5s 9, low
+     byte first (D). E145's library computes a three-bit check of the data and compares it with the bits 4 to 6 of the
+     status 2 (`0x5018628c`, computed at `0x50186b6f`, D); it leaves out a measurement whose check differs by 1, 2, 4
+     or 7. With those bits 0, 15 fields were taken or left out exactly as the formula says (X); the chip now sends the
+     check.
+   - **The bearing.** COMPASS_MAIN runs once per edge of an armed pin. On E145 that is every measurement (100 in 2 s).
+     A TG-5 reads 13 of 100: in each run it waits up to ten times 16 ms for an accelerometer sample that never comes
+     (E129 `0x500419b7..0x500419e0`, D). With a constant field the getter (E145 `0x50047951`, E129 `0x50047390`, E132
+     `0x5004736c`) gives a bearing with its valid halfword 0. Once the field has turned over the sphere for 10 s,
+     the library's calibration sets it to 1 (X, all three).
+   - **The tilt.** The bearing needs the accelerometer, whose samples are not modelled. In a session as it is, E145
+     stores no bearing (0, not valid) and the TG-5s one that means nothing. With gravity written by hand into E145's
+     sample words (`0x61abe5f6`), a field turned level by 90 degrees each time gives 77.7, 359.4, 274.7 and 186.7
+     degrees, valid (X). That is a test's write, not something the camera did.
+
+   **Run.** `test_tgsensors.mjs --session`: 55 of 55 on each of the three, with the controls no-pressinit,
+   compass-still and, on the TG-5s, acc-id.
+
+   **Golden.** Not run. Only sessions on E129, E132 and E145 can move.
+
+   **Open:** the accelerometer's samples on the three bodies (the TG-5s' pin 105, E145's sampler), so the tilt and a
+   bearing with a meaning; which way the camera points for a field, since the chip's mounting was not read; E145's
+   pressure formula for a board byte of 2 or more (`0x500510fe`); E134's PER_PRESSURE queue, whose module has another
+   form if it has one (?); the LED light on E145 and the GPS.
 
 ## Per-body status
 
@@ -5265,35 +5514,34 @@ rules or generic mechanisms: no touch-panel driver (`touchDriver`: no `tp_drv_` 
 entry before a trace call (`displayTaskInit`), the DISPLAY task loop (`displayLoop`), the backup store's save mark
 "BS." where the SCPU keeps no backup, its 9 calls of tsnd_dtq (`tsndSites`), a third form of the AE interpolation
 (`aeRows`), a built-in lens (`lensMount`), OlyTaSS sleeps on the lab task in a harness call (S-LABSLEEP) and the
-compass's IIC transfer, which waits without timeout for a completion the lab does not give (S-IICWAIT: the init prints
-"COMPASS: I2C Error, Failed WHOAMI" and goes on, X). Before the output-device rule (`propDevice`), its start reached `0x108` with a blank
-frame: its GUI dropped every redraw because the draw-through API `0x10301` failed (`0xf0000058`), the output device
-it read through property 4013 being 0 while S-PROP answered only E143's 4513 (X). With 4013 answered as 1, as S-PROP
-does now, the GUI stays in `0x0102`. Why the start stays in POWER_ON (X, the events the camera
-application takes at its main loop's receive, E145 `0x50bf81f1`, E142 `0x50ca76f3`): E142 takes GUI_END_CHANGE_OUTPUT,
-SUB_EVENT_END_CHANGE_DISPLAY and SUB_EVENT_END_CTRL_THROUGH (request `0xae`, GUI `0xf001` EVT_REQ_REC_DISP_INFO, which
-enters `0x108`), and only then OLY_USB_CONNECTED (twice) and SUB_EVENT_START_SHOOTING_BOOT. E145 takes
-GUI_END_CHANGE_OUTPUT, then OLY_USB_CONNECTED twice and START_SHOOTING_BOOT, then END_CHANGE_DISPLAY and
+compass's IIC transfer, which waits without timeout for a completion the lab does not give (S-IICWAIT: the start printed
+"COMPASS: I2C Error, Failed WHOAMI" and went on, X; since finding 195 the chip answers). Before the output-device rule
+(`propDevice`), its start reached `0x108` with a blank frame: its GUI dropped every redraw because the draw-through API
+`0x10301` failed (`0xf0000058`), the output device it read through property 4013 being 0 while S-PROP answered only
+E143's 4513 (X). With 4013 answered as 1, as S-PROP does now, the GUI stays in `0x0102`. Why the start stays in POWER_ON
+(X, the events the camera application takes at its main loop's receive, E145 `0x50bf81f1`, E142 `0x50ca76f3`): E142
+takes GUI_END_CHANGE_OUTPUT, SUB_EVENT_END_CHANGE_DISPLAY and SUB_EVENT_END_CTRL_THROUGH (request `0xae`, GUI `0xf001`
+EVT_REQ_REC_DISP_INFO, which enters `0x108`), and only then OLY_USB_CONNECTED (twice) and SUB_EVENT_START_SHOOTING_BOOT.
+E145 takes GUI_END_CHANGE_OUTPUT, then OLY_USB_CONNECTED twice and START_SHOOTING_BOOT, then END_CHANGE_DISPLAY and
 END_CTRL_THROUGH, which gives no request there, and CAM_SUBAPP_SERVICE_STOP gives request `0x86`, GUI `0x9625`. Both
-store END_CHANGE_DISPLAY as the next event while they handle GUI_END_CHANGE_OUTPUT; E142's handler then sets the word
-at +184 of the object it stores the event in (`0x50cabb09..0x50cabb1e`), E145's does not (`0x50bfa53b..0x50bfa559`, D);
+store END_CHANGE_DISPLAY as the next event while they handle GUI_END_CHANGE_OUTPUT; E142's handler then sets the word at
++184 of the object it stores the event in (`0x50cabb09..0x50cabb1e`), E145's does not (`0x50bfa53b..0x50bfa559`, D);
 that this word makes the main loop take the stored event ahead of the queue is I. With each OLY_USB_CONNECTED replaced
 by event 0, END_CTRL_THROUGH gives request `0xf9` (GUI `0xe75a`) and the GUI enters `0x1103`, a state the lab does not
 name (X). Who posts OLY_USB_CONNECTED is not known. Also open: why the TFT area is 1440 wide (AREA10 `0x2c05a0`, X); the
 IIC controller and its interrupt are not modelled; the state block save (E144's `block_save` code, D) is not covered by
-a rule. With finding 9 (no USB cable; its power key is a button, type 2, so the lever's state does not apply) its
-start ends in `0x1103`, the state the event-0 trial above reached, and S1 still stops at S-AFOSD's unplaced AF upload
-(X; that it no longer takes OLY_USB_CONNECTED is I, its events were not traced again); S-NOPOWEROFF is retired (its
-post is not reached, X). Its frame plane has no function of the AF upload's shape (finding 14), so S-AFOSD has nothing
-to call on it; what the TG-7 uploads its AF frame through is not read. `0x1103` is its date and time setting, which
-MENU cancels to `0x108` (finding 17, X); S1 then stopped at S-AFOSD. Since 2026-10-29 (finding 22) S-AFOSD gives it no
-upload (its frame plane has no mode 3, and nothing writes the mode-3 frames, D / X), S2's OSD format 1 is decoded and
-S-RELSEQ posts same-time callbacks together, and `bin/modelcheck.mjs` passes on the TFT (MENU after the start), the
-card's file system native and the count probe included (X).
-Its REC_FILE's form is read (2026-11-11, finding 136): the family's version with an inlined loop. Since 2026-11-16
-REC_FILE's own task records S2's file natively by recFileQueue, which reads that loop, with the firmware's Exif header
-(Make `OM Digital Solutions`, Model `TG-7`, maker notes `OM SYSTEM`, XMP; finding 156).
-Since 2026-11-16 its application's Format and the card out and in run (finding 157).
+a rule. With finding 9 (no USB cable; its power key is a button, type 2, so the lever's state does not apply) its start
+ends in `0x1103`, the state the event-0 trial above reached, and S1 still stops at S-AFOSD's unplaced AF upload (X; that
+it no longer takes OLY_USB_CONNECTED is I, its events were not traced again); S-NOPOWEROFF is retired (its post is not
+reached, X). Its frame plane has no function of the AF upload's shape (finding 14), so S-AFOSD has nothing to call on
+it; what the TG-7 uploads its AF frame through is not read. `0x1103` is its date and time setting, which MENU cancels to
+`0x108` (finding 17, X); S1 then stopped at S-AFOSD. Since 2026-10-29 (finding 22) S-AFOSD gives it no upload (its frame
+plane has no mode 3, and nothing writes the mode-3 frames, D / X), S2's OSD format 1 is decoded and S-RELSEQ posts
+same-time callbacks together, and `bin/modelcheck.mjs` passes on the TFT (MENU after the start), the card's file system
+native and the count probe included (X). Its REC_FILE's form is read (2026-11-11, finding 136): the family's version
+with an inlined loop. Since 2026-11-16 REC_FILE's own task records S2's file natively by recFileQueue, which reads that
+loop, with the firmware's Exif header (Make `OM Digital Solutions`, Model `TG-7`, maker notes `OM SYSTEM`, XMP; finding
+156). Since 2026-11-16 its application's Format and the card out and in run (finding 157).
 
 **E130 (E-M10 III).** Ported through E142 (the map from E142 pairs 2.11M instructions against 1.02M from E143; through
 E142 118 overrides carry and 14 fail; through E145 the start stops earlier, at the settings store's unplaced init, X)

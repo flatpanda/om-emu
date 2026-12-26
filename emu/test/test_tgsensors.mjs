@@ -12,7 +12,8 @@
 //                   (E145: every measurement; the TG-5s wait ten times 16 ms in each run for an accelerometer sample
 //                   that does not come), the getter's bearing is marked not valid with a constant field and valid once
 //                   the field has turned; on E145, with gravity in the accelerometer's words, the bearing follows it; the
-//                   control compass-still: no read
+//                   control compass-still: no read; on the TG-5s no division by 0 in COMPASS_MAIN, and with the mutant
+//                   no-accinit (the accelerometer module not initialised) three in each run
 //   node emu/test/test_tgsensors.mjs [--session]   (exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import { Ms5849, Abs5, Compass, compassCheck, Lis331, SensorError } from '../src/lab/tgsensors.mjs';
@@ -98,6 +99,7 @@ export async function sensorSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL, fact } = await import('../src/fw/model.mjs');
+  const { cpuFaultsDoc, resetCpuFaultHits } = await import('../src/core/cpufaults.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const open = (mutant) => {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: 'auto', ...(mutant && { x_mutant: mutant }) }, env);
@@ -123,7 +125,7 @@ export async function sensorSession() {
     delete chip.write;
     return at;
   };
-  const NAMES = ['H-GIOSLOTS', 'H-COMPASSINIT', 'A-COMPASS-1', 'H-PRESSINIT', 'A-PRESS-1', 'S-PRESSCHIP', 'S-COMPASSCHIP', ...(MODEL === 'E145' ? [] : ['S-ACCCHIP'])];
+  const NAMES = ['H-GIOSLOTS', 'H-COMPASSINIT', 'A-COMPASS-1', 'H-PRESSINIT', 'A-PRESS-1', 'S-PRESSCHIP', 'S-COMPASSCHIP', ...(MODEL === 'E145' ? [] : ['S-ACCCHIP', 'H-ACCINIT'])];
   {
     const pl = open(), s = pl.session, lab = s.lab, used = pl.stand_ins_in_use();
     idle(s, 600);
@@ -191,6 +193,17 @@ export async function sensorSession() {
     pl.close_session();
   }
   if (MODEL !== 'E145') {
+    // the compass scales the accelerometer's samples by the divisors its module's init sets (H-ACCINIT); without it, the
+    // control, every run of COMPASS_MAIN divides by 0
+    for (const mutant of [undefined, 'no-accinit']) {
+      resetCpuFaultHits();
+      const pl = open(mutant), s = pl.session;
+      idle(s, 1000);
+      const { hits } = cpuFaultsDoc(), n = hits['A-CPU-DIV0']?.count ?? 0, reads = s.sensors.compass.reads;
+      ok(reads > 3 && (mutant ? n >= 3 * (reads - 1) : !Object.keys(hits).length), `${MODEL}${mutant ? `, ${mutant}` : ''}: CPU assumptions ${JSON.stringify(hits)} in ${reads} runs of the compass`);
+      ok(pl.stand_ins_in_use().includes('H-ACCINIT') === !mutant, `${MODEL}${mutant ? `, ${mutant}` : ''}: H-ACCINIT listed`);
+      pl.close_session();
+    }
     const pl = open('acc-id'), s = pl.session;
     idle(s, 600);
     const n = times(s, 1500).length;

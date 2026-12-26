@@ -6,6 +6,9 @@
 // and in the pressure module's rule (src/fw/facts.mjs pressureSensor), since a literal in this directory is an E143 one.
 //   H-PRESSINIT  PER_IN's init natively, then its task (fact 'pressure', src/fw/facts.mjs pressureSensor), in the
 //                boot's order; then the pressure module's start, which the boot's Usr3 calls (D)
+//   H-ACCINIT    (E129, E132) the accelerometer module's init natively (fact 'compass' acc_init), which the boot calls
+//                before the compass's: it sets the divisors and the pointer to the offsets that COMPASS_MAIN scales an
+//                acceleration with, and registers the sample pin. The offsets are the adjustment data's, 0 in the lab
 //   H-COMPASSINIT the compass module's init natively (fact 'compass', src/fw/facts.mjs compassPin), which the boot calls
 //   S-PRESSCHIP  the pressure chip, by what the firmware reads and writes: Ms5849 (E145), Abs5 (E129, E132)
 //   S-COMPASSCHIP the compass chip: its identification, sensitivity bytes and mode, and in the mode 6 a measurement
@@ -228,6 +231,7 @@ export class FieldSensors {
     this.f = fact('pressure');
     this.c = fact('compass');
     this.still = mutant === 'compass-still';   // the control: the chip's line never moves
+    this.no_acc = mutant === 'no-accinit';     // the control: the compass's divisors stay 0
     this.chips = new Map(MODEL_INFO.field_sensors.map(({ channel, device }) => {
       if (!CHIPS[device]) throw new SensorError(`field_sensors: ${device} on channel ${channel} is not a chip the lab has (${Object.keys(CHIPS).join(', ')})`);
       const chip = CHIPS[device]();
@@ -238,6 +242,7 @@ export class FieldSensors {
   }
   get pressure() { return [...this.chips.values()].find((c) => c.label === 'S-PRESSCHIP'); }
   get compass() { return [...this.chips.values()].find((c) => c.label === 'S-COMPASSCHIP'); }
+  get acc() { return [...this.chips.values()].find((c) => c.label === 'S-ACCCHIP'); }
   // the bus: the session's SioBus (the TG-5s' charger's), or one of its own
   bus_bring_up() {
     const s = this.s, list = [...this.chips].map(([channel, device]) => ({ channel, device }));
@@ -248,13 +253,19 @@ export class FieldSensors {
   // these bodies), without which the init's mode finds no free slot, the line, leave for the task, and the module's init,
   // which the boot calls and which registers the pin's interrupt; the start is the application's own
   compass_bring_up() {
-    const lab = this.lab, chip = this.compass, { gio_slots, init, id_word, ready } = this.c, gio = lab.sim.m.devices.gio_keys, { pin } = BOARD.compass_int;
+    const lab = this.lab, chip = this.compass, { gio_slots, init, acc_init, id_word, ready } = this.c, gio = lab.sim.m.devices.gio_keys, { pin } = BOARD.compass_int;
     if (!gio?.has(pin)) throw new SensorError(`S-COMPASSCHIP: the machine has no pin ${pin} (its compassInt option is off)`);
     lab.step('H-GIOSLOTS (the compass)', () => lab.call(gio_slots, null, null, null, 20000));
     const b = lab.sim.read(id_word, 2), row = lab.nk.tasks().get(b[0] | b[1] << 8);
     if (!row) throw new SensorError(`S-COMPASSCHIP: no static task of the id ${b[0] | b[1] << 8} at ${h8(id_word)}`);
     lab.lt.allow.add(row[0]);
     if (!this.still) chip.connect(lab.sim.m.devices.clock, (on) => gio.setLevel(pin, on ? ready : 1 - ready));
+    if (this.acc && !this.no_acc) {
+      if (acc_init === undefined) throw new SensorError('H-ACCINIT: a body with an accelerometer on the bus and no init of its module (fact compass)');
+      lab.call(acc_init, null, null, null, 2000000);
+      this.s.settle('H-ACCINIT');
+      this.acc_ran = true;
+    }
     lab.call(init, null, null, null, 2000000);
     this.s.settle('H-COMPASSINIT');
   }

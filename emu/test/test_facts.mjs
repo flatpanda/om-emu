@@ -359,8 +359,8 @@ const PRESSURE_FOUND = {
 const COMPASS_INT = { pin: 103, word: 0x9B8010AC, status: 0x9B801E5C, enable: 0x9B801F38, bits: [0x40, 0x80], irq: 44, shared: true };
 const COMPASS_FOUND = {
   E145: { gio_slots: 0x500021F1, init: 0x500477E3, callback: 0x5004851E, id_word: 0x600412C4, ready: 0 },
-  E129: { gio_slots: 0x50001D1C, init: 0x5004720E, callback: 0x50047DAA, id_word: 0x60420FC2, ready: 1 },
-  E132: { gio_slots: 0x50001D1C, init: 0x500471EA, callback: 0x50047D86, id_word: 0x6042106A, ready: 1 },
+  E129: { gio_slots: 0x50001D1C, init: 0x5004720E, callback: 0x50047DAA, id_word: 0x60420FC2, ready: 1, acc_init: 0x5004176F },
+  E132: { gio_slots: 0x50001D1C, init: 0x500471EA, callback: 0x50047D86, id_word: 0x6042106A, ready: 1, acc_init: 0x5004174B },
 };
 // UI_OUT's init and static task (ui_out_start; src/fw/facts.mjs uiOutStart): E143's and E134's as src/fw/models.mjs gave
 // them by hand before the rule (D), E146's and E147's as read (D: the same start in the boot; docs/hle-gaps/4.5.md 4.5.6)

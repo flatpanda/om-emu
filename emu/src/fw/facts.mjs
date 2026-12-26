@@ -3811,13 +3811,19 @@ function gioPin(img, preload, mode, pin, rule) {
 // mode call at most COMPASS_SPAN bytes before it is the init (E145 0x500477e3: the mode at 0x5004785f, the string at
 // 0x50047897; E129 0x5004720e, 0x5004728a and 0x500472bb, D). Type 1 is the pin's low level, type 0 its high one
 // (A-LINKPINS-1), so ready is 0 on E145 and 1 on the TG-5s, the level the task's own check counts as an error once
-// the data has been read, when the line should be back (E145 0x500479f1, E129 0x500473dd, D). The callback C disables the pin and starts the task COMPASS_MAIN (E145
-// 0x5004851e and 0x5004796a, E129 0x50047daa and 0x500473a9, D) by its id word, the one halfword it loads, which holds
-// the id of the object of that name. The init's entry is the last called `clr d0; movbu
-// d0,(state)` at most COMPASS_HEAD bytes before the mode; the boot alone calls it (E145 0x501851b1, E129 0x50176fb9, D).
-// Returns {board: gioPin's, init, callback, gio_slots, id_word, ready}, undefined where no
-// such string is loaded so; throws where a step finds none or two.
+// the data has been read, when the line should be back (E145 0x500479f1, E129 0x500473dd, D). The callback C disables
+// the pin and starts the task COMPASS_MAIN (E145 0x5004851e and 0x5004796a, E129 0x50047daa and 0x500473a9, D) by its
+// id word, the one halfword it loads, which holds the id of the object of that name. The init's entry is the last
+// called `clr d0; movbu d0,(state)` at most COMPASS_HEAD bytes before the mode; the boot alone calls it (E145
+// 0x501851b1, E129 0x50176fb9, D).
+// acc_init: the accelerometer module's init on a build whose compass scales its samples by three divisors, which that
+// init sets, `mov 1000,d0; movhu d0,(S); movhu d0,(S + 2); movhu d0,(S + 4)`: the function that holds this one form
+// (E129 0x5004176f, the form at 0x500417e8, E132 0x5004174b and 0x500417c4), which the boot alone calls, before the
+// compass's init (E129 0x50176d9a, D). The compass's task divides by them (E129 0x50041ef3, D). E145 has no such form.
+// Returns {board: gioPin's, init, callback, gio_slots, id_word, ready} and acc_init where there is one, undefined where
+// no such string is loaded so; throws where a step finds none or two.
 const COMPASS_FAILED = 'Not success, per_compass_get_asas()', COMPASS_SPAN = 0x40, COMPASS_HEAD = 0x90, COMPASS_TASK = 'COMPASS_MAIN';
+const ACC_SCALES = [0x2c, 0xe8, 0x03, 0xfc, 0x83, null, null, null, null, 0xfc, 0x83, null, null, null, null, 0xfc, 0x83], ACC_SPAN = 0x100;
 export function compassPin(img, preload) {
   const rule = 'compassPin', { base } = imageBase(img), sites = [];
   for (const o of findString(img, COMPASS_FAILED)) for (const l of loadsOf(img, base + o)) {
@@ -3839,7 +3845,10 @@ export function compassPin(img, preload) {
   const cb = cbs[0] - base, words = halfLoads(img.subarray(cb, cb + COMPASS_SPAN), null).map((q) => u32(img, cb + q + 2)), at = words[0] - base;
   const id = objectNameId(img, COMPASS_TASK);
   if (words.length !== 1 || !(at >= 0 && at + 2 <= img.length) || id === null || (img[at] | img[at + 1] << 8) !== id) throw new Error(`${rule}: the callback ${h8(0x50000000 + cb)} loads ${words.map(h8).join(', ') || 'no halfword'}, not the id ${id} of ${COMPASS_TASK}`);
-  return { ...gioPin(img, preload, mode, pin, rule), init: 0x50000000 + init, callback: 0x50000000 + cb, id_word: words[0], ready: type ? 0 : 1 };
+  const scales = findBytes(img, ACC_SCALES).filter((q) => u32(img, q + 11) === u32(img, q + 5) + 2 && u32(img, q + 17) === u32(img, q + 5) + 4);
+  const acc = scales.map((q) => entryOf(img, q, ACC_SPAN));
+  if (acc.length > 1 || (acc.length && (acc[0] === undefined || callsTo(img, acc[0]).length !== 1))) throw new Error(`${rule}: the accelerometer's scales set at ${scales.map((q) => h8(0x50000000 + q)).join(', ')}, want one place in a function called once`);
+  return { ...gioPin(img, preload, mode, pin, rule), init: 0x50000000 + init, callback: 0x50000000 + cb, id_word: words[0], ready: type ? 0 : 1, ...(acc.length && { acc_init: 0x50000000 + acc[0] }) };
 }
 
 // Whether the build holds a touch-panel driver (fact 'touch_panel.driver'; src/lab/display.mjs HAS_TOUCH, which hooks
@@ -11559,7 +11568,8 @@ export function readPlacedFacts({ img, at }) {
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
-// {board: {tp_int}, touch_pin: {callback, gio_slots}}, {board: {compass_int}, compass: {init, callback, gio_slots, id_word, ready}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
+// {board: {tp_int}, touch_pin: {callback, gio_slots}}, {board: {compass_int}, compass: {init, callback, gio_slots,
+// id_word, ready, acc_init}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
 // {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate, protect}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,

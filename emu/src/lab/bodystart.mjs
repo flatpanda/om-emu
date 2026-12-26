@@ -33,9 +33,9 @@ export function dpcInit(lab, Err) {
 // S-SIOIIC: PER_SIO's serial controller for the channels the body's devices sit on (src/lab/sio.mjs, src/fw/models.mjs
 // sio_devices: the TG-5's internal charger on channel 9), served at its driver's transfer starts before the power
 // task's start configures the charger's channel. Returns the bus
-export function sioStart(lab) {
+export function sioStart(lab, mapped = false) {
   const sio = new SioBus(lab);
-  sio.bring_up();
+  sio.bring_up(mapped);
   return sio;
 }
 

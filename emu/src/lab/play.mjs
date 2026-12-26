@@ -20,9 +20,10 @@ import { NativeLens, lockLens } from './lens.mjs';
 import { lensOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE, MAX_ZOOM_STEPS } from './lenses.mjs';
 import { ResNand } from './resnand.mjs';
 import { NandCtl } from './nandctl.mjs';
-import { IoExpanders, PowerOff, PowerError, POWER_OFF, startPowerManager, laterInits, laterReady, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
+import { IoExpanders, PowerOff, PowerError, POWER_OFF, POWER_CUT, SupplyCut, startPowerManager, laterInits, laterReady, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
 import { SCAN_IDLE } from './scpudev.mjs';
 import { SysWatchdog } from './syswdt.mjs';
+import { PORT_EXPANDER_CHANNEL, portExpanderStart } from './portexp.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
 import { SioBus } from './sio.mjs';
 import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
@@ -2229,8 +2230,9 @@ export class PlaySession extends N.NavSession {
     this.zoom_tick();                                                       // S-ZOOMDRV
     const out0 = this.outputs_followed;
     if (this.camapp !== null && this.camapp.started) this.camapp.tick();   // S-MODACK replies, a due END_RECVIEW
-    const vrest = this.rest_off ? null : this.vsync_rest(`step ${token}`);                                 // K-DISPVSYNC
-    const rest = this.rest_off ? { ns: 0, slices: 0, tasks: [] } : this.yield_rest(`step ${token}`, kind === 'key');   // H-YIELDREST
+    const no_rest = this.rest_off || this.sleep_over();
+    const vrest = no_rest ? null : this.vsync_rest(`step ${token}`);                                 // K-DISPVSYNC
+    const rest = no_rest ? { ns: 0, slices: 0, tasks: [] } : this.yield_rest(`step ${token}`, kind === 'key');   // H-YIELDREST
     this.audio_hw?.drain();                                                 // the audio port's PCM to the host
     this.follow_output();
     const rec = super.end(token, kind, indices, hooks, extra);
@@ -2311,7 +2313,7 @@ export class PlaySession extends N.NavSession {
   play_bring_up() {
     const lab = this.lab, o = this.opts;
     lab.play_init(o);
-    if (o.sleep === 'on') this.sleep = new CameraSleep(this);
+    if (o.sleep === 'on' && !MODEL_INFO.sleeps) this.sleep = new CameraSleep(this);   // (E144, E148: camapp.mjs standby)
     // H-YIELDREST's record: each native task's dly_tsk(0) (the kernel's SVC, K.SVC.dly_tsk; OlyTaSS passes its ms there,
     // D 0x5002c6e5), by task, at the lab time of the call
     const yieldMark = () => { const t = lab._tsnd_task() & 0xFFF; if (t !== (lab.lt.tid & 0xFFF)) this.yields.set(t, lab.lab_time()); };
@@ -2322,7 +2324,8 @@ export class PlaySession extends N.NavSession {
     // H-DPCINIT here, and with the native lens too where H-ADINIT runs: a request's completion is a deferred call
     if ((!this.lens || ad) && lab.sim.m.devices.dpc) this.dpc_bring_up();
     if (ad) this.ad_bring_up(ad);                     // H-ADINIT, before UI_IN's module init as in the boot
-    if (!MODEL_INFO.sio_devices && o.mutant !== 'no-siomap') this.sio_map_bring_up();
+    // (E129 and E132, whose one device the start itself reaches, set the map with their bus: sio_bring_up)
+    if ((!MODEL_INFO.sio_devices || FACTS[MODEL]?.port_expander) && o.mutant !== 'no-siomap') this.sio_map_bring_up();
     const tid = [];
     for (const [t, [e]] of lab.nk.tasks()) if (e === UI_IN) tid.push(t);
     if (tid.length !== 1) throw new PlayError(`UI_IN: static tasks with entry ${h8(UI_IN)}: ${show(tid)}`);
@@ -2592,7 +2595,10 @@ export class PlaySession extends N.NavSession {
   }
   // S-SIOIIC (src/lab/bodystart.mjs sioStart), before the power task's start configures the charger's channel
   sio_bring_up() {
-    this.sio = sioStart(this.lab);
+    this.sio = sioStart(this.lab, !!this.sio_map);
+    const expander = FACTS[MODEL]?.port_expander;
+    this.port_expander = !!expander && this.sio.devices.has(PORT_EXPANDER_CHANNEL);
+    if (this.port_expander) portExpanderStart(this.lab, expander, this.sio, (label) => this.settle(label));   // H-PORTEXPTASK
   }
   // H-SIOMAP on a body without PER_SIO devices: the channel map's setter (fact 'sio.map_init', E143 0x5005f0b2, the
   // end of PER_SIO's channel init 0x5005f03f, which the boot calls and the lab does not) run natively at the bring-up,
@@ -3475,6 +3481,7 @@ export class PlaySession extends N.NavSession {
     if (c.status === 'not-wired') throw new PlayError(`${c.name}: not wired (${c.reason})`);
     this.no_holder_check(c);
     this.begin(`${String(this.steps.length).padStart(2, '0')}-key ${cid} ${action}`);
+    this.camapp?.sleeper?.wake(`key ${cid} ${action}`);
     const pressed0 = new Set(this.pressed);
     const shooting0 = this.camapp !== null && this.camapp.shooting;   // S-RELSEQ: the shooting service at the press
     let codes = [], decoded = [];
@@ -3806,6 +3813,7 @@ export class PlaySession extends N.NavSession {
     if (c.kind === 'posswitch' && viaG4) throw new PlayError(`${c.name}: in UI_IN's group 4, which H-G4SET's producer pushes on ${MODEL}; a position there is not modelled`);
     this.begin(`${String(this.steps.length).padStart(2, '0')}-switch ${cid} ${value}`);
     if (MONITOR_CODES.includes(code)) this.takeover_end();
+    this.camapp?.sleeper?.wake(`switch ${cid} ${value}`);
     if (c.kind === 'modedial') { this.images[MODE_DIAL.group].set(mode_image(value)); this.mode_index = value; }
     else if (c.kind === 'posswitch') this.posswitch_image(c, value);
     else if (!viaG4) set_bit(this.images[g], b, bit, level);
@@ -3840,9 +3848,16 @@ export class PlaySession extends N.NavSession {
     const [g, b, bit] = c.uiin;
     return ((this.images[g][b] >> bit) & 1) !== ((idle_images()[g][b] >> bit) & 1);
   }
+  // at the start: a power-off to the supply cut is followed whoever asks for it (E144, E148: power.mjs SupplyCut)
+  supply_watch() {
+    if (POWER_CUT === null) return;
+    this.supply_cut = new SupplyCut(this, POWER_CUT);
+    this.supply_cut.watch();
+  }
   // unplug: the unplug with the lever off from a session kept on (unplug_power_watch); the follow armed once stays
   // armed for the session (a later lever's off with the cable out takes it, its marks taken again)
   power_arm(unplug = false) {
+    if (POWER_CUT && !unplug) { this.supply_cut.arm(); return null; }
     if (!this.power_runs() || (!unplug && this.usb_cable_in())) return null;
     if (!this.power_off?.follow) this.power_off = new PowerOff(this, POWER_OFF, { follow: true });
     this.power_off.arm(true);
@@ -3857,7 +3872,8 @@ export class PlaySession extends N.NavSession {
   // the lever's step to the application's call of the settings' flash save (E143 0x503eee94), after which the session
   // closes, as a camera does not lose its supply before it. The call saves the changed stores and returns without a
   // write where nothing changed (X), so the call ends the wait, not a write; past it the power-off goes on into parts the
-  // lab does not have (E130 0x5004cabf, E144 0x5004da5b, X). On the bodies without E143's menu-close save (its call's
+  // lab does not have (E130 0x5004cabf; E144's was its IO expander driver's failure reset, 0x5004da5b, X), but on a body with
+  // power_to_cut (E144, E148), where SupplyCut follows it to its end. On the bodies without E143's menu-close save (its call's
   // return 0x503f01a4 has no place: E137, E142, E140, E125, E145, E133, E130, E129, E132, E118, E122 and E120) a
   // changed setting is saved here and not at the menu's close (X). The call comes in the lever's step on most, 60 ms
   // after it on E137 (its TRA 974 answered first), about 3.4 s after it on E145, E129 and E132 when their warning screen
@@ -3868,19 +3884,28 @@ export class PlaySession extends N.NavSession {
   // not_saved: the statement, only without the call}, or null (no S-NVRAM, or the power-off runs natively)
   power_save_arm() {
     const lab = this.lab, nv = lab.store_log.nvram;
-    if (!nv || this.power_runs()) return;
-    this.power_save = { called: null, n0: nv.saves.length };
-    lab.observe(MM.FLASH_SAVE, (l, r) => { this.power_save.called ??= h8(disasm(r.mdr)); }, 'obs-power-save');
+    if ((!nv && !POWER_CUT) || this.power_runs()) return;
+    this.power_save = { called: null, n0: nv?.saves.length };
+    const call = (r) => { this.power_save.called ??= h8(disasm(r.mdr)); };
+    if (nv) lab.observe(MM.FLASH_SAVE, (l, r) => call(r), 'obs-power-save');
+    else lab.wrap(MM.FLASH_SAVE, () => (h, r) => { call(r); h.finish(r, { d0: r.d0 }); }, 'S-FLASHSAVE');   // skipped, as H-POWER's (power.mjs)
   }
   power_save_wait() {
     const lab = this.lab, ps = this.power_save;
     if (!ps) return null;
     const t0 = lab.lab_time();
-    for (let ms = POWER_SAVE_SLICE_MS; ps.called === null && ms <= POWER_SAVE_MS; ms += POWER_SAVE_SLICE_MS) this.idle_slice(t0 + ms * 1e6);
+    if (this.supply_cut) this.cut = this.supply_cut.run(() => ps.called !== null, POWER_SAVE_MS);
+    else for (let ms = POWER_SAVE_SLICE_MS; ps.called === null && ms <= POWER_SAVE_MS; ms += POWER_SAVE_SLICE_MS) this.idle_slice(t0 + ms * 1e6);
+    if (!lab.store_log.nvram) return null;                                         // (the supply cut alone)
     return { called: ps.called, saved: lab.store_log.nvram.saves.slice(ps.n0).some((x) => x.store === 'M'), lab_ns: lab.lab_time() - t0,
       ...(ps.called === null ? { not_saved: `the application did not save its settings within ${POWER_SAVE_MS / 1000} s of the power lever's off (${(this.camapp?.recording ?? null) !== null ? 'a movie was being recorded; ' : ''}S-NVRAM): what was changed since its last save is not kept` } : {}) };
   }
+  // the firmware powered the camera off by itself (SupplyCut watch)
+  own_power_off() { return !!this.supply_cut?.own; }
   power_down() {
+    if (this.own_power_off()) return this.supply_cut.own_record();
+    if (this.sleep_over()) this.cut = { ...this.supply_cut.run(() => true, 0), why: 'the sleep\'s time limit' };
+    if (this.cut) return this.cut;
     if (!this.power_runs()) return null;
     const lab = this.lab, n0 = lab.log.length;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-power off`);
@@ -3910,6 +3935,7 @@ export class PlaySession extends N.NavSession {
     if (!dev.scanReport) throw new PlayError('usb: the port scan\'s report is not enabled (no 0x88 read, H-UIINSCAN)');
     const tag = `usb ${action}`;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
+    this.camapp?.sleeper?.wake(tag);
     for (const x of USB_MODULE9_READERS) lab.takeover_allowed.add(x);   // the unplug's code reads 0x50abb01d too (X)
     if (this.camapp?.native_tra) for (const x of USB_CMP_MODULE9_READERS) lab.takeover_allowed.add(x);
     if (this.opts.usb_host && !this.usb_host) this.usb_host_install();   // S-USBHOST
@@ -4042,6 +4068,7 @@ export class PlaySession extends N.NavSession {
     if (this.hdmi_plugged) throw new ValueError('hdmi plug: the cable is in already');
     const lab = this.lab, tag = 'hdmi plug', edid = sinkEdid();
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
+    this.camapp?.sleeper?.wake(tag);
     lab.sim.write(HDMI_WINDOW + EDID, edid);
     lab.sim.write(HDMI_WINDOW + W_EDID_LEN, pack('<I', edid.length));
     const c0 = lab.uiin_codes.length;
@@ -4126,6 +4153,7 @@ export class PlaySession extends N.NavSession {
       lab.env.card2?.put?.(card);
     }
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
+    this.camapp?.sleeper?.wake(tag);
     if (action === 'remove') card.remove(); else card.insert();                 // S-SDCARD
     if (st.f.slots && !this.ioexp_task) st.detect_pins();                          // its card-detect pin
     st.protect_pins();                                                             // and its write-protect pin
@@ -4221,6 +4249,7 @@ export class PlaySession extends N.NavSession {
     if (!detents) throw new ValueError('dial: detents != 0');
     const tag = `${which.toUpperCase()}${detents > 0 ? '+' : ''}${detents}`;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
+    this.camapp?.sleeper?.wake(tag);
     const lab = this.lab;
     const [dial_id, row_slot] = c.dial;
     // with H-ENCINIT the slot is the dial's row of the firmware's dial table (E147's main and sub at 0 and 1), else CONTROLS'
@@ -4482,8 +4511,11 @@ export class PlaySession extends N.NavSession {
     if (this.opts.mutant === 'wait-one-slice') return super.wait(ms, tag);
     if (tag === null) this.begin(`${String(this.steps.length).padStart(2, '0')}-WAIT:${ms}`);
     return this.wait_until(this.lab.lab_time() + Math.trunc(ms * 1000000), tag || `WAIT:${ms}`, true, { slice_ms: WAIT_SLICE_MS, between: () => this.wait_tick(),
-      ...(this.sleep ? { stop: () => this.sleep_due() !== null } : {}) });     // (the camera's own sleep ends it)
+      ...(this.sleep || this.camapp?.sleeper ? { stop: () => this.sleep_due() !== null || this.sleep_over() } : {}) });     // (the camera's own sleep ends it)
   }
+  // S-STANDBY's time limit passed (standby.mjs): the application powers the camera off. The step ends there and the
+  // Player follows the power-off to its last write (power_down), as at the lever's off
+  sleep_over() { return !!this.camapp?.sleeper?.over; }
   // the camera application's deliveries between two slices of a wait (camapp.tick, as after an idle slice)
   wait_tick() { this.zoom_tick(); if (this.camapp !== null && this.camapp.started) this.camapp.tick(); }
   // The settle inside one Player input (the tilt's TILT_MS or ROTATE_TILT_MS, the card's CARD_MS, the USB cable's
@@ -4855,6 +4887,7 @@ export class PlaySession extends N.NavSession {
     if (!Number.isInteger(x) || !Number.isInteger(y)) throw new ValueError(`touch: ${x},${y}: not whole pixels`);
     if (x < 0 || x >= w || y < 0 || y >= h) throw new ValueError(`touch: ${x},${y} is off ${MODEL}'s panel (0..${w - 1}, 0..${h - 1})`);
     this.begin(`${String(this.steps.length).padStart(2, '0')}-touch ${action} ${x},${y}`);
+    this.camapp?.sleeper?.wake(`touch ${action}`);
     const lab = this.lab;
     const now = lab.lab_time();
     if (action === 'down') lab.tp_down_ns = now;
@@ -4904,6 +4937,7 @@ export class PlaySession extends N.NavSession {
   touch_gui_step() {
     const lab = this.lab;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-touch gesture`);
+    this.camapp?.sleeper?.wake('touch gesture');
     const g0 = this.gesture_reported, s0 = this.status_reported;
     const posted = this.touch_to_gui();
     this.gesture_reported = lab.gestures.length;

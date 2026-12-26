@@ -86,7 +86,7 @@ export async function standinsUnits() {
     const r = standInRows(m);
     ok(names.every((x) => LABEL.test(x)) && missingRows(names, r).length === 0 && missingRows(labels, r).length === 0, `${c}'s own stand-ins ${names.join(' ') || '(none)'}: without a row ${missingRows([...names, ...labels], r).join(' ') || 'none'}`);
   }
-  ok(own >= 1 && JSON.stringify(modelStandInRows({ return_stubs: [[0x12345678, 0, 'S-X', 'no such part']], call_skips: [['a.b', 'S-Y', 'not run'], [0x9abcdef0, 'S-Z', 'nor this']] })) ===
+  ok(JSON.stringify(modelStandInRows({ return_stubs: [[0x12345678, 0, 'S-X', 'no such part']], call_skips: [['a.b', 'S-Y', 'not run'], [0x9abcdef0, 'S-Z', 'nor this']] })) ===
     '{"S-X":"(this model\'s own, src/fw/models.mjs return_stubs) the function 0x12345678 is not run and returns 0: no such part","S-Y":"(this model\'s own, src/fw/models.mjs call_skips) the call the fact a.b names is stepped over: not run","S-Z":"(this model\'s own, src/fw/models.mjs call_skips) 0x9abcdef0 is stepped over: nor this"}',
   `the model's own rows (${own} over MODELS): ${JSON.stringify(modelStandInRows({ return_stubs: [[0x12345678, 0, 'S-X', 'no such part']], call_skips: [['a.b', 'S-Y', 'not run'], [0x9abcdef0, 'S-Z', 'nor this']] }))}`);
   // controls: the check tells a label without a row, an empty text, and the table the page had (STAND_INS alone)

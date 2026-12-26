@@ -3,7 +3,7 @@
 // through the map from the reference's build to the target's and checks it (the result: src/fw/ports.mjs KNOBS, read
 // through knob() in src/fw/model.mjs). A knob not listed here is the target's own to give: stand-ins for hardware a
 // body lacks or for a state not understood yet (return_stubs, call_skips), whose pairing would not show they apply
-// (E144's S-INTCHA stub pairs with an unrelated E139 function, D); vsync_alias_flags are found per body (the flag does
+// (a stub E144 had on its charger's write paired with an unrelated E139 function, D); vsync_alias_flags are found per body (the flag does
 // not pair, D on E139), and the application's flash saves, once the knob flash_save_returns, by a rule
 // (src/fw/facts.mjs appSaves; the call sites do not pair, D on E139). S-FRAMEWAIT's flag is read per body by a rule
 // (src/fw/facts.mjs frameWait): carried as data by the votes of the map from E139, it went to a wrong word on E134

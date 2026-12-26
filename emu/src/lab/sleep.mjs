@@ -23,7 +23,7 @@
 //             the camera the sleep's wake resumes in RAM instead. startSleep's settings save is listed for S-FLASHSAVE,
 //             answered 0 as the save itself ends (`clr d0`, 0x503eef33, D; the caller waits for a job for any other
 //             value, 0x50b7e1d6); with S-NVRAM it runs natively
-import { MODEL, fact } from '../fw/model.mjs';
+import { MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
 import { POWER_SLEEP_E143 } from '../fw/facts.mjs';
 import * as K from './kernel.mjs';
 import { disasm, runtime, where } from './hle.mjs';
@@ -37,7 +37,8 @@ export const SLEEP_SETTING = 32;      // MODE_SLEEP: seconds, 0 off
 export const SLEPT_TEXT = 'the camera switched itself off after its Sleep time without a key (--sleep on); press a key or the power lever to wake it';
 // the reason the option sleep on is refused, or null
 export function sleepRefusal(camapp_native_tra) {
-  if (!POWER_OFF) return `sleep on: ${MODEL} has no native power-off in the lab (E143, E146 and E147 have)`;
+  if (MODEL_INFO.sleeps) return null;      // E144, E148: src/lab/standby.mjs
+  if (!POWER_OFF) return `sleep on: ${MODEL} has no sleep in the lab (E143, E144, E146, E147 and E148 have)`;
   if (!camapp_native_tra) return 'sleep on: needs control camapp 3 (the default on E143, E146 and E147)';
   return null;
 }

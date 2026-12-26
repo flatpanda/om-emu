@@ -29,16 +29,17 @@ Setup menu's first page, drawn by the firmware's own GUI on the emulated TFT.*
 On the OM-1 (E143), in the interactive player in your browser: the power-on start to the shooting screen, the menus and
 the Super Control Panel, S1 / S2 and REC with a synthetic scene on the live view, playback of the pictures on the card,
 the TFT and the EVF, and the AF beep at a half press, played by the firmware's own sound driver (the sound itself is a
-lab-made one: the camera's own sounds are not in any update). REC leaves a .MOV on the card, with one held picture. The
-player can also put your own pictures on the card or in front of the lens. S1, S2 and REC run through the firmware's own
-shooting tasks (TAKE) and its AF library, with what the picture would decide (the AF's scan, the exposure's per-frame
-work) and the capture itself still stood in. The sequential drives, the brackets, HDR, Multiple Exposure, Pro Capture
-and Focus BKT take their pictures so; High Res Shot, Live ND and Focus Stacking stop at their merge
-([docs/ROADMAP.md](docs/ROADMAP.md), "Shooting modes"). Scripted menu sessions (`emu/bin/nav.mjs`) and a debug API
-(`emu/bin/debug.mjs`: registers, memory, breakpoints, traces, calls of firmware functions) drive the same machine
-without the page. The player and both tools can run the firmware with a patch overlay (`--patch FILE`: byte patches
-checked against the stock blocks and applied in memory, never written; the player's status then shows a patched line),
-as [emu/README.md](emu/README.md) "Patch overlays" describes.
+lab-made one: the camera's own sounds are not in any update). REC leaves a .MOV on the card, with one held picture, and
+a RAW picture a compressed .ORF of a synthetic frame. The player can also put your own pictures on the card or in front
+of the lens. S1, S2 and REC run through the firmware's own shooting tasks (TAKE) and its AF library, with what the
+picture would decide (the AF's scan, the exposure's per-frame work) and the capture itself still stood in. The
+sequential drives, the brackets, HDR, Multiple Exposure, Pro Capture and Focus BKT take their pictures so; High Res Shot
+and Focus Stacking stop at their merge and Live ND at its first request ([docs/ROADMAP.md](docs/ROADMAP.md), "Shooting
+modes"). Scripted menu sessions (`emu/bin/nav.mjs`) and a debug API (`emu/bin/debug.mjs`: registers, memory,
+breakpoints, traces, calls of firmware functions) drive the same machine without the page. The player and both tools can
+run the firmware with a patch overlay (`--patch FILE`: byte patches checked against the stock blocks and applied in
+memory, never written; the player's status then shows a patched line), as [emu/README.md](emu/README.md) "Patch
+overlays" describes.
 
 Modified firmware can be checked in the lab before it goes on a camera (2026-11-13, the OM-3 first). `--patch` also
 takes the digest-anchored release files of [Caduceus for OM-3](analysis/caduceus-om3/README.md) as published, and
@@ -68,7 +69,7 @@ to that job, not a camera's. Caduceus' Grain route is checked by calls down to t
 on frames the test draws (`emu/test/test_lookcode.mjs`); a Caduceus film with Grain finishes S2 with the whole NAND read
 from the `.BIN`, its texture stood in (S-PIPETEX, no pixel computed).
 
-Other bodies, through ports (as of 2026-12-24; `emu/bin/modelcheck.mjs` passes on all 18):
+Other bodies, through ports (as of 2026-12-25; `emu/bin/modelcheck.mjs` passes on all 18):
 
 | Body | Code | Status |
 |---|---|---|

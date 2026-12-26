@@ -35,12 +35,12 @@ Every milestone runs in emu and is covered by the check its row names; the `chec
 | The camera application | every play session runs the firmware's camera application (CA_MAIN) natively (S-CAMAPP, 2026-10-15): power-on to the shooting screen, S1, S2 and the rec view, REC, playback, the Super Control Panel and the menu; the lab's own stand-ins for it are gone | `test_camapp`, `golden.json` | shutter spec §7 |
 | Exposure | a 12-40mm F2.8 PRO on the mount and the scene's brightness fed to the camera's own exposure plan (S-EXPOSE); the screen shows the planned shutter, aperture and ISO; iAUTO's start scene; on E143, E146 and E147 the AE result by the firmware's writer, and with `scene:meter=frame` its metering job on the scene, so ESP, centre-weighted and spot differ (S-METER) | `golden.json`, `test_expose`, `test_iauto` | shutter spec §7 item 60, hle-gaps/4.3.md 4.3.88 |
 | The lens natively (E143, E146, E147) | the lens tasks, the lens driver, LENS_SSC and IRQ 14 against a model of the lens serial controller, S-LENSMCU answering the driver's frames as the lens asked for; the deferred calls (IRQs 53..58); the zoom ring and the lens lock pin switch reach the driver; `OM_EMU_LENS=stand-in` takes S-LENS, the other bodies' lens | `test_lens`, `test_lensstandin`, `test_lenssnap`, `golden.json` | hle-gaps/4.4.md 4.4.2, 4.4.3, 4.4.14, 4.4.20 |
-| The AF at a half press (E143, E146, E147) | the AF library gives S-AF's result and end, follows in C-AF and draws its own frame; FCS's answers are stood in (S-FCSREQ), so the picture has no part in the result | `test_afnative`, `test_afmodes` | hle-gaps/4.4.md 4.4.19 |
-| The AF beep and the audio driver (E143, E146, E147) | a half press in focus plays the firmware's own operation sound: the GUI's playAfSound, UI_OUT, the resource tables loaded from the NAND extract, AUD_MAIN and its driver against a model of the audio serial port, its PCM on the pages' WebAudio; the sound itself is lab-made (S-SOUNDRES: the OM-1's own are factory data no update carries). A movie's sound and the sound memo take the port's receive side | `test_audio`, `test_audiohw`, `test_resnand` | hle-gaps/4.5.md 4.5 to 4.5.7 |
+| The AF at a half press (E143, E146, E147) | the AF library gives S-AF's result and end, follows in C-AF and draws its own frame; FCS's answers are stood in (S-FCSREQ), so the picture has no part in the result; a picture's maker note has the AF point and the result | `test_afnative`, `test_afmodes`, `test_afinfo` | hle-gaps/4.4.md 4.4.19, 4.3.md 4.3.94 |
+| The AF beep and the audio driver (E143, E146, E147) | a half press in focus plays the firmware's own operation sound: the GUI's playAfSound, UI_OUT, the resource tables loaded from the NAND extract, AUD_MAIN and its driver against a model of the audio serial port, its PCM on the pages' WebAudio; the sound itself is lab-made (S-SOUNDRES: the OM-1's own are factory data no update carries). A movie's sound and the sound memo take the port's receive side, and a memo is played back with its picture | `test_audio`, `test_audiohw`, `test_resnand`, `test_soundmemo` | hle-gaps/4.5.md 4.5 to 4.5.8 |
 | Native cores (E143, E146, E147, the default) | CPUs 1, 2 and 3 with their kernels and tasks: the histogram, the sound wake-up, WB_MOV and the movie recorder's tasks on CPU 2; DISP_FRAME, MDET and the face tasks (waiting) on CPU 3; the boot-stage tasks and the AV middleware's (waiting) on CPU 1; the cores' marks and prints through the debug UART | `test_cpu1`, `test_cpu2`, `test_cpu3`, `golden.json` | hle-gaps/4.6.md 4.6.12 to 4.6.33 |
-| TAKE natively (E143, E146, E147, the default) | TAKE_MAIN's take-ready, still states and stop, TAKE_FOCUS, TAKE_EXPOSE, the strobe and mechanism sequences, the shot in TAKE's own table with TAKE's own fills; the capture itself stood in (S-TAKEPIC, S-RAWFRAME), then REC_PREPRO's white balance, REC_IMAGE and REC_FILE natively to a file with the firmware's Exif, maker notes and XMP; `--take stand-in` the opt-out | `test_take_native`, `test_storage`, `test_stillsetup` | hle-gaps/4.1.md 4.1.28 to 4.1.42, 4.3.md 4.3.13 |
+| TAKE natively (E143, E146, E147, the default) | TAKE_MAIN's take-ready, still states and stop, TAKE_FOCUS, TAKE_EXPOSE, the strobe and mechanism sequences, the shot in TAKE's own table with TAKE's own fills; the capture itself stood in (S-TAKEPIC, S-RAWFRAME), then REC_PREPRO's white balance, REC_IMAGE and REC_FILE natively to a file with the firmware's Exif, maker notes and XMP, a RAW picture's .ORF compressed by a model of the RAW codec (S-CIC); `--take stand-in` the opt-out | `test_take_native`, `test_storage`, `test_stillsetup`, `test_raw`, `test_ciccodec` | hle-gaps/4.1.md 4.1.28 to 4.1.42, 4.3.md 4.3.13, 4.3.91 |
 | The card | the firmware's own file system on an SD card model, SDHC or SDXC, formatted, mounted, taken out and put in at run time; REC_FILE natively on all 19 bodies; the second slot on the bodies that have one, its save settings, copy and erase; a card with its lock switch set (E143, E146, E147) | `test_storage`, `test_cardfs`, `test_erase`, `test_wpcard` | hle-gaps/4.8.md 4.8.2 to 4.8.38, 4.8.50 |
-| Playback | the play module natively on E143, E146 and E147 with the pipeline block's decoder (S-IMGPIPE), and S-PLAYSEQ and S-PLAYVIEW with the file's own picture elsewhere: the single, index, calendar and enlarged views, INFO, protect, share order, erase; on the three also the edits and a sound memo | `test_playinfo`, `test_playfile`, `test_playold`, `test_playsweep`, `test_erase` | hle-gaps/4.8.md 4.8.11 to 4.8.55 |
+| Playback | the play module natively on E143, E146 and E147 with the pipeline block's decoder (S-IMGPIPE), and S-PLAYSEQ and S-PLAYVIEW with the file's own picture elsewhere: the single, index, calendar and enlarged views, INFO, protect, share order, erase; on the three also the edits and a sound memo; the older bodies' block decodes a view when their library is called (S-IMGPIPEOLD), but no session uses it yet | `test_playinfo`, `test_playfile`, `test_playold`, `test_playsweep`, `test_erase`, `test_imgpipeold` | hle-gaps/4.8.md 4.8.11 to 4.8.56, survey finding 193 |
 | Verifying modified firmware | third-party builds run as published and checked against the lab's assumptions: `--patch` (caduceus-om3's and caduceus-ep7's edits, the E-M1 III Mod Builder's mods) and `--main` (a patched block or a `.BIN`), on play, nav, debug, session and modelcheck; the patch audit; the loaded-ranges, section-order (`--sec-ready`) and strict modes; the scripted headless session with expects, traces, breakpoints, calls and dumps; a firmware file classified as stock, other version, modified or unknown; the still's stage builders and a film's values checked by calls. Every caduceus-om3 release runs against pinned digests | `test_patch`, `test_sections`, `test_session`, `test_trace`, `test_call`, `test_tools`, `test_identify`, `test_strict`, `test_secready`, `test_caduceus`, `test_mods`, `test_fieldfail` | `emu/README.md` "Patch overlays", "Scripted sessions"; `emu/FIDELITY-NOTES.md` 7.16 to 7.23; `analysis/caduceus-om3/README.md` |
 | Multi-model | 18 bodies besides E143 have ports, and all 19 open their shooting screen, shoot, play back and navigate their own menu, on the TFT and, where they have one, the EVF, each with the screen's remaining-shots count | `emu/bin/modelcheck.mjs`, `test_facts` | `docs/model-survey.md` |
 | Architecture and host | the interpreter's versioned decode cache and binary register path (F28, part of F02); no import cycles in `emu/src/` (F15); the pages' shared `web/ui.mjs`; portable timing in the checks (F40) and snapshots that skip read-only pages (F25); run-length bitmaps with no colour table (PR #10) | `test_pure`, `test_cycles`, `test_mem_snapshot`, `test_checks_time`, `test_tools` | `emu/ARCHITECTURE.md` |
@@ -53,18 +53,21 @@ not reconciled.
 ## Next, in recommended order
 
 1. **The image pipeline of the E143 family.** Most of what a session still stops at, or gives without its real picture,
-   waits on the pipeline block's and the image library's arithmetic: High Res Shot's development and merge
-   (hle-gaps/4.3.md 4.3.75, 4.3.85), Live GND's and Focus Stacking's merges, Live ND's sum (4.3.87), LIVE TIME's readout
-   and LIVE COMP past its second frame (4.3.86), RAW with HDR and the ART bracket, Shadow Adj's tone correction (4.8.md
-   4.8.55). What the units are told is read natively; what they compute needs a camera's job or file (hle-gaps/8.md §8).
-2. **Control camapp 3 on the E144 family.** It opens there as an option and S1 and S2 reach TAKE; the answers to the
-   take-ready and the take-picture request in these bodies' form are missing, so the keys do not come back after a shot
-   (`docs/model-survey.md` finding 188). With them S-RELSEQ and the brackets refused under camapp 1 can go ("Shooting
-   modes" below).
+   waits on the arithmetic of the pipeline block, the image library and the DSP: a still's own development, whose run
+   goes to its end, as an option, without a computed pixel (hle-gaps/4.3.md 4.3.92); High Res Shot's development and
+   merge (4.3.75, 4.3.85, 4.3.93); a RAW file's development, which playback's RAW edit and Image Overlay ask for
+   (4.3.91); Live GND's and Focus Stacking's merges, Live ND's sum (4.3.87), LIVE TIME's readout and LIVE COMP past its
+   second frame (4.3.86), RAW with HDR and the ART bracket, Shadow Adj's tone correction (4.8.md 4.8.55). What the units
+   are told is read natively; what they compute needs a camera's job or file (hle-gaps/8.md §8).
+2. **Control camapp 3 on the E144 family.** As an option, E144, E148, E139 and E134 take single pictures and the 2 s and
+   12 s self timers by the native sequence under it (`docs/model-survey.md` finding 192). Left: the sequential drives,
+   the custom self timer, the brackets and BULB, which stop by name; playback, which shows No Picture; and the bodies
+   whose TAKE rules do not read. Then it can be the default there, and S-RELSEQ and the brackets refused under camapp 1
+   can go ("Shooting modes" below).
 3. **HLE of E143** (below). A session's application, TAKE, lens, cores, audio, playback and power sequence run natively
-   on the three bodies. Next, each with its device: a USB host on the bus (hle-gaps/4.10.md 4.10.8); Play Movie's
-   decoder (4.8.md 4.8.54); movie frames from TAKE_MOV and the AV middleware's reply (4.3.md 4.3.90); the AF's scan
-   (4.4.md 4.4.19); the suspend in RAM and the resume (4.7.md 4.7.62).
+   on the three bodies. Next, each with its device: a USB host on the bus (hle-gaps/4.10.md 4.10.8, 4.10.9); the main
+   half of Play Movie's decoder (4.8.md 4.8.56); movie frames from TAKE_MOV and the AV middleware's reply (4.3.md
+   4.3.90); the AF's scan (4.4.md 4.4.19); the suspend in RAM and the resume (4.7.md 4.7.62).
 4. **Debug API follow-ups** (below): the browser Worker's route and Safari.
 5. **Emulator architecture** phases 2 to 5 (below): the typed seams, then what is left of time and the HLE boundary.
 6. **Opt-ins that wait for a camera's capture:** the body IS controller's link (hle-gaps/4.7.md 4.7.61), the NAND flash
@@ -126,9 +129,10 @@ adds or reorders them rebuilds every direct map, from the memo of its searches i
   away from one (hle-gaps/4.8.md 4.8.50); E134's slave card where the first slot is empty or the capacities differ
   (4.8.31), and the run-time change of the second slot on E139 and E125 (4.8.34); RAW with the second slot; the HLS
   media manager itself in place of S-MDACTRL's, S-MEDIA's and S-CARD's requests; the SD host at its registers.
-- **RAW.** The .ORF on E143, E146 and E147 has the firmware's header and S-RAWFRAME's frame uncompressed (S-CIC, 4.8.36,
-  4.8.39). Next: the RAW codec's stream, and the .ORF on the other bodies (findings 178, 189: the image library's unit 7
-  and the shot's frame in the lab's DRAM come first).
+- **RAW.** The .ORF on E143, E146 and E147 has the firmware's header and S-RAWFRAME's frame, compressed as the camera
+  does it (S-CIC, 4.8.36, 4.8.39, 4.3.91). Next: REC's development of a RAW file, at which playback's RAW edit and Image
+  Overlay stop by name, and the .ORF on the other bodies (findings 178, 189: the image library's unit 7 and the shot's
+  frame in the lab's DRAM come first).
 - **REC_IMAGE's task** runs on E143, E146, E147, E144, E148, E139, E145, E129 and E132 (findings 177, 186), so a WB or
   ISO bracket records every frame there. Open: the ten others, where such a shot ends the session by name;
   rec_jpeg_make_image as a whole on the family.
@@ -138,13 +142,14 @@ adds or reorders them rebuilds every direct map, from the memo of its searches i
 - **Playback without the native play module** (the 16, and E143 under camapp 1). Open: Rotate, refused by name; Rating,
   which is not answered; the share mark (4.8.49); the view of a card with clip albums and the swipes in the index view
   (4.8.52); LEFT held for 600 ms with two pictures (4.8.53). The older bodies' play module reads the picture's header
-  and Exif through a component method no body but the three runs (findings 90 to 92).
+  and Exif through a component method no body but the three runs (findings 90 to 92). The module's facts are read on all
+  19 bodies and the E144 family's block decodes a view (finding 193); next is the module itself on E144, E148 and E139.
+  Under control camapp 3 PLAY shows No Picture on E144, E148, E139 and E134 (finding 192).
 - **The movie time of the E144 family** is the firmware's answer for the blank store's movie mode, UHD 4K at 60p, which
   those bodies cannot record: an orange `0:00:00` (4.8.5). Open: whether a body leaves the factory in that mode. While
   recording, the drawn time left stands, as the 16 write no movie file (S-MOVFILE is E143's, E146's and E147's, 4.3.81).
-- **Dials.** A detent is a turn of the dial's encoder channel on E143, E146, E147 and ten bodies of the E144 family
-  (finding 182); H-DIALSTEP stays on E125, E139, E134, E118, E122 and E120. Open: the encoder init of the 28-byte form
-  and the sub-CPU's dials.
+- **Dials.** A detent is a turn of the dial's encoder channel on 17 of the 19 bodies (findings 182 and 194); H-DIALSTEP
+  stays on E139 and E134, whose dials are the sub-CPU's, and for E118's grip 1 sub dial, on two port pins. Open: both.
 - **Touch.** Open on the E144 family: the controller's own event codes and status bit (FIDELITY 7.11), the control area,
   the slide and double tap of the EVF's touch pad. On the E118 family: which version a controller without the
   downloaded program answers, the 117 bytes at `0x1400`, and E120's first tap on its EVF touch pad (findings 84 to 89,
@@ -158,18 +163,24 @@ adds or reorders them rebuilds every direct map, from the memo of its searches i
   brought to the finder, E118's event storm, and the 13 bodies not tried.
 - **Wireless rows.** E148's "Pairing in progress" stays under camapp 1; E144 and E145 were not taken there (4.10.7).
 - **The kind-2 VSC:** which register selects a channel's timing bank (the model follows the last vertical total written,
-  I). **Kind 3:** what OSD1's and OSD2's pixels of 32 or more do (refused, PAL_FIELD), what the chip does with the level
-  words E118's code does not write (drawn as full), and the highlight unit's window and blink period; each needs the
-  panel's picture (findings 97, 98, 181). **Both:** how the viewfinder's scaler mixes pixels with an alpha, and the
-  GPU's drawing (4.2.md 4.2.17).
+  I); the histogram unit, whose end S-HISTWAIT lets E148 wait out under control camapp 3 (finding 192). **Kind 3:** what
+  OSD1's and OSD2's pixels of 32 or more do (refused, PAL_FIELD), what the chip does with the level words E118's code
+  does not write (drawn as full), and the highlight unit's window and blink period; each needs the panel's picture
+  (findings 97, 98, 181). **Both:** how the viewfinder's scaler mixes pixels with an alpha, and the GPU's drawing
+  (4.2.md 4.2.17).
 - **The display sync of the ported bodies:** S-DISPSYNC stands in for the camera's release of the start's sync. On the
   E118 family it comes at the display's first image update (D, I; finding 100); E137's code is not checked.
 - **Serial devices.** The internal charger's transfers run through the driver's transfer starts (S-SIOIIC, S-CHARGER;
-  4.7.md 4.7.5). Open: the controller at its registers; E144's charger (S-INTCHA) as an S-SIOIIC device; the TG-5
-  frames' teal background and why E145's panel takes two samples a pixel (?); the boot key's second factor on E133.
+  4.7.md 4.7.5). The TG bodies' pressure sensor and compass measure too (finding 195). Open: the controller at its
+  registers; the samples of the TG bodies' accelerometer, without which the compass's bearing has no tilt; E144's
+  charger (S-INTCHA) as an S-SIOIIC device; the TG-5 frames' teal background and why E145's panel takes two samples a
+  pixel (?); the boot key's second factor on E133.
 - **The E143 family's USB connection.** The idle is without a cable by default, a plug with `--usb host` brings the USB
   select screen and a choice starts the USB tasks and the controller, which wait for a host (4.10.md 4.10.4 to 4.10.8).
-  Open: a USB host on the bus; the camera after an unplug with the lever on (4.3.43).
+  For tests a scripted PTP host above the controller runs RAW/Control's operations, and on E143 the PC's shooting
+  control (S-PTPHOST, 4.10.9). Open: a USB host on the bus; the release of the half press after a picture under that
+  control, which stops the session, and the picture's transfer (4.10.9); the camera after an unplug with the lever on
+  (4.3.43).
 
 Naming: the tools carry no model in their names (`bin/play.mjs`, `bin/nav.mjs`, `bin/debug.mjs`, `web/play.html`);
 the specs of E143's firmware (`docs/om1-*-spec.md`) and the machine's memory-region names (`om1.dram`, ... in
@@ -187,14 +198,14 @@ E146 and E147.
 | Step | What | Status |
 |---|---|---|
 | 1 | static decodes: the TRA layer, TAKE_FUNC's dispatcher, the HLS TRA event dispatchers, the PER_SCPU dispatch, the sdmem contract, the lens serial layer, the ISC port formats | done (hle-gaps/4.1.md 4.1.1 to 4.1.3; 4.4.1, 4.7.1, 4.8.1, 4.11.1), but for the per-port ISC payloads (4.11) |
-| 2 | cheap CPU 0 wins: the sub-CPU with a ticking clock, kept settings, keys, the accelerometer, HDMI, power | done on the three: PER_SCPU natively against S-SCPUDEV or the sub-CPU's own firmware (4.7.1; the SCPU track below); kept settings by default in the players (S-NVRAM; `emu/README.md` "The camera's kept state"); keys and dials through their pins, the converter and the encoder, and on E143 and E146 the IO expanders' own tasks (4.7.2, 4.7.30, 4.7.41, 4.7.43, 4.7.60); the level gauge, Level Adjust and the picture's orientation (4.7.3); the power-off, the later power inits with the battery's level and watchdog, and the camera's own sleep and wake up to the suspend (4.7.4, 4.7.59, 4.7.62); the HDMI plug to a drawn 1080p output (4.9). Open: the suspend in RAM and the resume; the accelerometer's sampler and data-ready pin at the PER_SIO seam (4.7.3) |
+| 2 | cheap CPU 0 wins: the sub-CPU with a ticking clock, kept settings, keys, the accelerometer, HDMI, power | done on the three: PER_SCPU natively against S-SCPUDEV or the sub-CPU's own firmware (4.7.1; the SCPU track below); kept settings by default in the players (S-NVRAM; `emu/README.md` "The camera's kept state"); keys and dials through their pins, the converter and the encoder, and on E143 and E146 the IO expanders' own tasks (4.7.2, 4.7.30, 4.7.41, 4.7.43, 4.7.60); the level gauge, Level Adjust and the picture's orientation (4.7.3); the power-off, the later power inits with the battery's level and watchdog, and the camera's own sleep and wake up to the suspend (4.7.4, 4.7.59, 4.7.62); the HDMI plug to a drawn output (4.9), at the formats of other sinks too (4.9.12). Open: the suspend in RAM and the resume; the accelerometer's sampler and data-ready pin at the PER_SIO seam (4.7.3) |
 | 3 | interrupt acceptance anywhere, then the machine-owned time model | done, both the default (architecture phases 3 and 4) |
 | 4 | CPU 2, then CPU 3, then CPU 1, natively | done on the three, the default (4.6.12 to 4.6.33). On CPU 2, WB_MOV answers TAKE (4.6.32) and the movie recorder MVR runs natively with `--mvr native`, to the first recording's end (4.3.90). Open: the AV middleware's reply to it, the ISC and wireless side of CPU 1, the AF second stage |
 | 5 | task-start and module-init infrastructure; the HLS component bring-up as the default | the components' transactions run natively under control camapp 3, the default on the three (4.1.5, 4.3.30); the start tasks are probed (4.6.3) and four of stage zero's calls run (4.6.22). Open: the module-init infrastructure as the boot runs it |
 | 6 | storage at the sdmem seam | done one layer lower, at the SD command layer, on all 19 bodies (4.8.2 to 4.8.38). Open: "Next stops", the card and RAW |
 | 7 | TAKE native with the lens, BC, the sensor control plane and the shutter | done on the three up to the capture (4.1.28 to 4.1.42), with the lens native (4.4.2), the through start by TAKE's own frame sequencer as an option (`through_frames`, S-THRSRC, 4.2.18) and the body IS controller's tasks as another (4.7.61). Stood in: EXP's and FCS's frame-bound answers (S-TAKEAE, S-FCSREQ), the camera driver and the sensor (S-TAKECAM, S-CAMFE; its unit set-up stops at the clock gate `0x9b5008a0`, 4.2.8), the capture (S-TAKEPIC). Open: those, and the lens's real replies |
-| 8 | by gain: still capture, live-view statistics and EXP, AF, movie and audio, playback, USB, the power manager, wireless after CPU 1, GPU / C3D, the rest | started: the sound's play and record paths (4.5), a movie file from the lab's frames (S-MOVFRAMES, S-MOVFILE, 4.3.81), the movie player up to its decoder's first operation (4.8.46, 4.8.54), the USB device side up to a host (4.10.8), C3D's Live GND line and hue wheels drawn (4.2.19), peaking (4.2.16), EXP's metering job (4.3.88), REC's own sum of a multiple exposure (4.3.89), the shutter's release count (4.6.6). Not started: the AF's scan, the live view's own frames |
-| 8a | the still's development at the stage level, a shorter road beside step 8's native path (E122, E143, E147): (1) stock stage builders called standalone on a job a test writes, the job a named assumption; (2) a camera's job as hardware evidence (hle-gaps/8.md §8), which turns those checks from an assumed job into a camera's; (3) the native parameter set up to the pipeline unit's request, after which the stages run on the lab's own job. The pixels are in none of the three: the firmware gives the parameters and the unit page each is copied to (hle-gaps/4.8.md 4.8.13), not the operation | (1) done for twelve stock builders (`test_stages`, A-STAGEJOB, 4.3.12) and for Caduceus for OM-3's look hooks, Grain route and halation pass (`test_lookhooks`, `test_lookcode`). (2) wanted. (3) started: TAKE's shot and its fills are native (4.3.13) and REC_PREPRO's white balance runs in every session (H-RECWB, 4.3.57); the units' development and the encoder's stream are missing (4.3.20, 4.3.23) |
+| 8 | by gain: still capture, live-view statistics and EXP, AF, movie and audio, playback, USB, the power manager, wireless after CPU 1, GPU / C3D, the rest | started: the sound's play and record paths (4.5), a movie file from the lab's frames (S-MOVFRAMES, S-MOVFILE, 4.3.81), the movie player up to its decoder's main half (4.8.46, 4.8.54, 4.8.56), the USB device side up to a host (4.10.8) and, for tests, the PTP operations from a scripted host above it (4.10.9), C3D's Live GND line and hue wheels drawn (4.2.19), peaking (4.2.16), EXP's metering job (4.3.88), REC's own sum of a multiple exposure (4.3.89), the shutter's release count (4.6.6). Not started: the AF's scan, the live view's own frames |
+| 8a | the still's development at the stage level, a shorter road beside step 8's native path (E122, E143, E147): (1) stock stage builders called standalone on a job a test writes, the job a named assumption; (2) a camera's job as hardware evidence (hle-gaps/8.md §8), which turns those checks from an assumed job into a camera's; (3) the native parameter set up to the pipeline unit's request, after which the stages run on the lab's own job. The pixels are in none of the three: the firmware gives the parameters and the unit page each is copied to (hle-gaps/4.8.md 4.8.13), not the operation | (1) done for twelve stock builders (`test_stages`, A-STAGEJOB, 4.3.12) and for Caduceus for OM-3's look hooks, Grain route and halation pass (`test_lookhooks`, `test_lookcode`). (2) wanted. (3) started: TAKE's shot and its fills are native (4.3.13) and REC_PREPRO's white balance runs in every session (H-RECWB, 4.3.57); with `OM_EMU_REC_WB=run` the run returns 0 and its three requests are encoded (4.3.92); the units' development, and so a picture that is not the lab's, is missing (4.3.20, 4.3.23) |
 
 ## Debug API follow-ups
 
@@ -243,7 +254,8 @@ and F40 are done. Left:
   open a named value and counts the hits in the session's `cpu_faults`; `strict` stops there and is what the ISA checks,
   `bin/debug.mjs` and the start probe use. Hits in stock sessions: E147's start stores 35 words into CPU 0's page
   (A-FLASHRAM, FIDELITY 3.2, held by modelcheck), and E144 with a 64 GiB exFAT card and E118's record time divide by
-  zero (A-CPU-DIV0, whose quotient needs a hardware capture).
+  zero (A-CPU-DIV0, whose quotient needs a hardware capture). E145's compass library branches on the flags of a `udf00`
+  (A-CPU-UNDEF, survey finding 195).
 - Not modelled: the delivery of an exception (FIDELITY 8.4; `--cpu-faults report` has the firmware print its report on
   request).
 
@@ -319,7 +331,7 @@ is camapp 1's and 2's, so the other bodies'.
 | Display update after a switch | play runs no H-UPDATE (the GUI's own repaint programs the new channel; the camapp 3 switch above made no call of `0x510bd84b`, X); nav's SWITCH still calls the GUI's re-display wrapper `0x510bd84b` (H-UPDATE, `src/lab/nav.mjs`); the OSD right-edge pad `0x501db6d5` copies column 799 into column 800 when its width word is 800 (X) | the camera's GUI message after a switch where no application runs (nav) | menu spec §13-§14 |
 | Palette indices >= 128 (U16) | no v1.9 path uploads them | what bit 7 shows: a photo | text spec U16 |
 | Plane order, blend, PLANC scale | order fixed in v1.9 (cmd 6 rejects GPISetOsdOrder); PLANC = 128 - trans, 0 = not drawn (A7) | which plane is on top, the blend curve: hardware | vsc spec §7 A5, A7 |
-| HDMI channel 0 | with `--hdmi on` a plug sets `0x62a3c8ec` = `0xF0` natively; on E143 (2026-11-08), E146 and E147 (2026-11-23, with A-HDMICAL and S-HDMIAUD, hle-gaps/4.9.md 4.9.2) CapIod's openDevice, DISPLAY cmd 45, the transmitter's open (PHY / PLL words, the SCDC write on the DISPLAY task under A-HDMIDDCW, hle-gaps/4.1.md 4.1.22, infoframe and packet words, the update with IRQ 239) and VSC channel 0 at 1080p59.94 run natively; `compose('hdmi')` composes the 1920 x 1080 window under A13. Under camapp 3 the transaction completes natively, setOutputType lays the GUI out for HDMI 1920 x 1080 (HDMI and the TFT open), the GUI's three planes are drawn on channel 0 (under A15) and the unplug returns to the TFT (E143, hle-gaps/4.9.md 4.9.3; S-PROP follows CapIod for the session, 4.1.23); the menu, playback, a shot and the live view compose on channel 0 (E143, E146, E147, 4.9.9); under camapp 1 the application's TRA 588 is S-OUTDEV's and the unplug runs to the disconnect report (A-HDMI-1) | the GUI on channel 0 under camapp 1 (S-OUTDEV's open: the application's notification and S-PROP's value there); the camera's own through request for HDMI (4.9.9); the palette set's three warnings `0x3700140c` at the second open (whether the camera logs them, ?); the open's 100 ms waits for the guard word `0x62a3541c` inside a display run (4.9.3); what a camera's factory calibration word 2164 holds (A-HDMICAL takes the blank store's -2 as calibrated) and AUD_MAIN's own work for the HDMI sound where it does not run (S-HDMIAUD) | vsc spec §10.10, hle-gaps/4.9.md 4.9 |
+| HDMI channel 0 | with `--hdmi on` a plug sets `0x62a3c8ec` = `0xF0` natively; on E143 (2026-11-08), E146 and E147 (2026-11-23, with A-HDMICAL and S-HDMIAUD, hle-gaps/4.9.md 4.9.2) CapIod's openDevice, DISPLAY cmd 45, the transmitter's open (PHY / PLL words, the SCDC write on the DISPLAY task under A-HDMIDDCW, hle-gaps/4.1.md 4.1.22, infoframe and packet words, the update with IRQ 239) and VSC channel 0 at 1080p59.94 run natively; `compose('hdmi')` composes the 1920 x 1080 window under A13. Under camapp 3 the transaction completes natively, setOutputType lays the GUI out for HDMI 1920 x 1080 (HDMI and the TFT open), the GUI's three planes are drawn on channel 0 (under A15) and the unplug returns to the TFT (E143, hle-gaps/4.9.md 4.9.3; S-PROP follows CapIod for the session, 4.1.23); the menu, playback, a shot and the live view compose on channel 0 (E143, E146, E147, 4.9.9), at 720p60, 1080p50, 480p60 and over DVI too (`hdmi:plug:SINK`, 4.9.12); under camapp 1 the application's TRA 588 is S-OUTDEV's and the unplug runs to the disconnect report (A-HDMI-1) | the GUI on channel 0 under camapp 1 (S-OUTDEV's open: the application's notification and S-PROP's value there); the camera's own through request for HDMI (4.9.9); two fields (1080i) on channel 0 (4.9.12); the palette set's three warnings `0x3700140c` at the second open (whether the camera logs them, ?); the open's 100 ms waits for the guard word `0x62a3541c` inside a display run (4.9.3); what a camera's factory calibration word 2164 holds (A-HDMICAL takes the blank store's -2 as calibrated) and AUD_MAIN's own work for the HDMI sound where it does not run (S-HDMIAUD) | vsc spec §10.10, hle-gaps/4.9.md 4.9 |
 | IMG FMT != 0, YPYC; OSDFMT1/2 variants, RSZ3/5/6; A12 | never produced by v1.9 or no independent path in the lab | hardware | vsc spec §3, §7 |
 | OSD sampling (A6), burst count (A18) | columns rounded half up from the edge pad, rows floor; A18 holds except widths that are a multiple of 128 (DMABN_SHORT) | hardware | vsc spec §7 A6, A18 |
 | EVF layout (B2) | done with S-TAKEOVER and H-CONNECT at the start; everything from ConnectChangePlay down is native; the composite rests on A15 | whether the branch `0x510c4239..0x510c4282` runs on the camera; the normal-boot route to connect state 5; a photo of the EVF menu | menu spec §14 |
@@ -352,8 +364,9 @@ true): H-BOOTTIME, ELAPSE), nav and the menu labs with `--time` only.
   expander's configuration values (A-IOEXP-2); a battery holder, without which the grip's keys `0x2004..0x2006` are not
   wired; the producers of EVFSW, the eye sensor `0x2301` and the lock lever `0x0202123d/e`.
 - UI_IN's init: the board byte that selects the bit-table variant is open (4.7.17, 4.7.23).
-- Switch idle state: HDMI `0x0501` and `0x0400` both at 1 make the menu close paint the black panel 6 (X); what
-  `0x0400` is (no EV name, playui `fw_0400`).
+- Switch idle state: HDMI `0x0501` and `0x0400` both at 1 make the menu close paint the black panel 6 (X); what `0x0400`
+  is (no EV name, playui `fw_0400`). The headphone and microphone jacks start empty (4.5.md 4.5.8); what the query
+  answers on a body with a jack's reader and no code for it was not looked at.
 - The encoder on the three (4.7.34, 4.7.41, 4.7.42, 4.7.50): open are A-ENC-1's counts per detent and the configuration
   words; the GUI message E134's vertical dials become; grip 2's dials on E139, not run. The other bodies: "Next stops".
 - Touch: LONGPRESS never comes; how long the controller holds its INT (A-TPINT, 4.4.6) and its report rate are unknown
@@ -362,6 +375,9 @@ true): H-BOOTTIME, ELAPSE), nav and the menu labs with `--time` only.
 - Fn-type buttons: AFL, one-touch WB and PREVIEW change nothing on screen (their camera-side work is not modelled);
   AEL/AFL `0x120b` exists only in UI_IN variant 1, BKT has no key in the matrix. The other bodies' keys are controls
   named by their EVs (4.7.29, 4.7.38, 4.7.39); which physical button each is stays open.
+- The custom modes' banks are read by a token and pinned over the dial and, on E143, the menu and the lever's off
+  (4.7.63). Open: E147's movie custom modes, the button function "Custom mode C1..C4", and the settings' backup and
+  restore text, whose resource is not in the NAND extract.
 - The multi-selector: the OM-3 has none (4.7.40); on E134 and E139 it moves the AF target, and E134's second one is held
   by the application's vertical lock (4.7.49).
 - The display switch's trigger: under camapp 3 the chain from the eye-state setter `0x50050efd` to the sender
@@ -385,8 +401,9 @@ true): H-BOOTTIME, ELAPSE), nav and the menu labs with `--time` only.
 - The page changes the start options (HDMI port, orientation, kept settings and card, a new card's size, a patch) with a
   restart, on node through `POST /api/start` (`emu/README.md`). Open: the scene takes no subjects of its own at run time
   (its patterns' only; a picture of the user's own as the scene, `src/lab/scenephoto.mjs`, has none), and no metering
-  mode of its own (4.3.88); the card's lock switch has no control (4.8.50), nor has `--loader native` (4.6.34); a list
-  read while the firmware writes can show a file as it was before (the card out of the slot is the settled view).
+  mode of its own (4.3.88); the card's lock switch has no control (4.8.50), nor have `--loader native` (4.6.34) and the
+  HDMI port's other sinks (4.9.12); a list read while the firmware writes can show a file as it was before (the card out
+  of the slot is the settled view).
 - Host memory probe (`OM_HOST_MEM`, `test/test_memprobe.mjs`): the two causes of the lab worker's heap growth are fixed;
   the 455 s session that showed it is not re-measured.
 - Ungated timing paths: `test/test_pacing.mjs` and `test/test_latency.mjs` gate the queue wait, the re-anchor, the
@@ -408,8 +425,8 @@ mechanical and silent sequentials, SH1 and SH2; Pro Capture (39, SH1, SH2); Focu
 and Interval Shooting. A drive of Pro Capture is chosen with the Drive button or a menu opened and closed, since its
 setting written alone leaves the application on its base sequence. Open, each but the last ending the session by name:
 - The merges: High Res Shot's, handheld (ISEQ_PROC's development of each frame on the pipeline block, 4.3.85; the four
-  ISEQ tasks run) and tripod (its first capture request, 4.3.75); Live GND's (ISEQ_MAIN, 4.2.14); Focus Stacking's,
-  whose frames are taken (REC's Mode 4108, 4.4.15).
+  ISEQ tasks run) and tripod (REC composes its eight frames up to DSP job 8, 4.3.93); Live GND's (ISEQ_MAIN, 4.2.14);
+  Focus Stacking's, whose frames are taken (REC's Mode 4108, 4.4.15).
 - RAW with HDR1, HDR2 and the ART bracket, Multiple Exposure's Overlay (setting 268), and a multiple exposure of ART
   bracket shots (4.3.79, 4.3.80).
 - Live ND, at its first request (4.3.78, 4.3.87).
@@ -420,18 +437,22 @@ setting written alone leaves the application on its base sequence. Open, each bu
 **Shooting modes of the other 16 bodies.** S-RELSEQ's release follows the rec view's time, the self timer, BULB and the
 touch shutter (4.3.83, 4.3.84). A sequential drive and an AE bracket take their pictures (`docs/model-survey.md` finding
 185), a WB or ISO bracket on E144, E148, E139, E145, E129 and E132 (findings 177, 186). The other brackets, Multiple
-Exposure, LIVE TIME and LIVE COMP end the session by name; High Res Shot and Pro Capture were not looked at.
+Exposure, LIVE TIME and LIVE COMP end the session by name; High Res Shot and Pro Capture were not looked at. Under
+control camapp 3, an option, E144, E148, E139 and E134 take a single picture and the 2 s and 12 s self timers without
+S-RELSEQ; a sequential drive, the custom self timer, a bracket, Multiple Exposure and BULB stop by name (finding 192).
 
 **Movies (the three).** REC writes a .MOV of the lab's frames (S-MOVFRAMES, S-MOVFILE; 4.3.81, 4.3.82), its counters and
 time left the firmware's (4.3.52, 4.3.65), E147's S&Q at the recorded rate (4.3.64). With `--mvr native` the movie
 recorder of CPU 2 runs to the first recording's end (4.3.90). Open: the AV middleware's reply (AVM_COM_2, AVM_A2,
-AVM_V2), a second REC, and the frames from TAKE_MOV itself, which TAKE's frame sequencer (4.2.18) would start; Play
-Movie's decoder, a track of its own (4.8.54); a memo's playback and the memo on the other bodies (4.5.7).
+AVM_V2), a second REC, and the frames from TAKE_MOV itself, which TAKE's frame sequencer (4.2.18) would start; the
+recorder's own sound, for which S-MOVFILE takes the port's receive side or, where that does not run, the sound input
+(4.5.8); the main half of Play Movie's decoder, a track of its own (4.8.56); the memo on the other bodies (4.5.7), the
+sound IC's volume scales (4.5.8).
 
 **Verifying modified firmware.** What the lab cannot check of a patched build, with its owner
 (`analysis/caduceus-om3/README.md` section 4.4 lists them for the downstream user, section 7 ranks the follow-ups):
 - Looks on pixels and the capture path below the EXIF fill: development and encode are stand-ins (S-IMGPRO, S-JPEGENC;
-  the still programs are register-level storage, hle-gaps/4.3.md 4.3.20, 4.3.23), and the shot's RAW frame is
+  the still programs are register-level storage, hle-gaps/4.3.md 4.3.20, 4.3.23, 4.3.92), and the shot's RAW frame is
   S-RAWFRAME's (4.3.17). What runs natively below S2 is pinned (4.3.12), and a film's values are checked where the
   camera takes them (`test_looks`, `test_lookhooks`, `test_lookcode`, `test_stages`). Grainy Film finishes S2 on the
   three from the default NAND extract (4.8.md 4.8.43); a Caduceus film with Grain did with the whole NAND and has not
@@ -468,7 +489,7 @@ Each listed once; the owner document has the evidence.
 | Subsystem | Open items | Owner |
 |---|---|---|
 | CPU core and ISA | core variant unconfirmed (AM32-only `FE 80-82`, LIR byte order); DIV by zero or overflow results; reserved PSW bits; flags left undefined by a producer; the PSW write delay, whose scan cannot see indirect callers built at run time; misaligned values written to SP; TRAP, `F0 C0`, `F0 FF`, `break`, the `F7` page; interrupt acceptance: A-ACCEPT, A-ENTRY, A-RTI-WINDOW, A-VEC, A-IAGR, NMI and level 0 | ISA spec §2.4, §8, §11 |
-| UDF unit | `udf07`'s search order (BSCH per the manual, udf spec row 14); `udf12` / `13` / `20` / `21` implemented as a round trip of unit state (A-UNIT), their meaning ?; whether `udf00` imm, `udf01`, `udfu01` write HI (A-HI: unobservable); the unit's flag behaviour | udf spec §1, §2, §2a |
+| UDF unit | `udf07`'s search order (BSCH per the manual, udf spec row 14); `udf12` / `13` / `20` / `21` implemented as a round trip of unit state (A-UNIT), their meaning ?; whether `udf00` imm, `udf01`, `udfu01` write HI (A-HI: unobservable); the unit's flag behaviour (E145's compass library reads Z after a `udf00` as the product's) | udf spec §1, §2, §2a |
 | Interrupt controller | A-IPI: `+0x808` ORs and reads the inter-CPU pending bits, `+0x80c` clears (OR versus overwrite unobservable); the native CPUs 1..3 take their own banks' requests (H-CPU2GATE, `src/dev/intc.mjs`; hle-gaps/4.6.md 4.6.1, 4.6.14) | intc/timer spec §2, §5 |
 | Memory map | 256 KiB of low RAM is a lab assumption; the OE header at `0x60021000` is zero in the lab; the bus space and the `0xb8000000` window are modelled as A16 / A17 (the physical backing of the live-view bank ranges ?, `0x9810004c` unmodelled); the camera's use of the lab region `0x62021000..0x62321000`; bank `0x5f` read as a bus address (I); ROM past the image is zero-filled | cores spec §2, §3.4, §6; FIDELITY 4.1-4.3; vsc spec §9 |
 | Panel-side stand-ins | lab-stub reads of never-written addresses return 0 (`STUB_UNWRITTEN`: 25 TFT and 16 EVF entries in `check_display_notes.txt`), including `0x99800004`, which drives the OSD2 / OSD3 HDLY; the five stub presets are only the firmware poll loops' exit values | vsc spec A13, §9; FIDELITY 4.2, 7.4 |

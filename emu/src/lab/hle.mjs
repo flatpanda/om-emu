@@ -8,7 +8,7 @@ import { hexDigits as fx } from '../util/hex.mjs';
 import { A, refuseUnmapped, MODEL_INFO, IMAGE_BASE } from '../fw/model.mjs';
 import { ruleOf } from '../fw/rules.mjs';
 import { BOARD } from '../fw/board.mjs';
-import { PatchRanges } from './patchaudit.mjs';
+import { PatchRanges, ModCode } from './patchaudit.mjs';
 import { i32 as le32, i16 as le16s, cat } from '../util/bytes.mjs';
 
 export const CALLER = A(0xA2100000), RETURN = A(0xA2100100), ISR_CALLER = A(0xA2100200), ISR_SP = A(0xA2180000);
@@ -106,6 +106,8 @@ export class HLE {
     this.coverage = env.machine?.coverage ?? null;     // the machine's coverage collector: every stand-in that fires
     // a patch overlay's changed bytes (env.patchRanges): a hook reached on them stops the run (src/lab/patchaudit.mjs)
     this.patch = env.patchRanges ? new PatchRanges(env.patchRanges, this.image) : null;
+    // the RAM a modification loads its own code into (env.modCode, H-MODCODE), or null
+    this.modCode = env.modCode?.length ? new ModCode(env.modCode) : null;
     // H-TASKPSW (src/lab/kernel.mjs LabTask.task_psw): the PSW a call or calls starts with, () -> PSW; 0 (IE off, IM 0)
     // until the lab task runs
     this.call_psw = () => 0;

@@ -2469,6 +2469,14 @@ if (take("Interval Shooting (the SCPU's alarm channels)")) {
   [...is.bad, ...others.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
   bad += is.bad.length + others.filter(([, rc]) => rc !== 0).length;
 }
+// code a mod keeps in RAM past the main block (H-MODCODE) on E147 and E148
+if (take("a mod's own code in RAM")) {
+  const { modCodeSession } = await import('../test/test_modcode.mjs');
+  const r = await modCodeSession();
+  console.log(`code a mod keeps in RAM (H-MODCODE) on E147 and E148: ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  bad += r.bad.length;
+}
 // patch overlays (src/fw/patch.mjs, src/lab/patchaudit.mjs): the rules on synthetic blocks, then --patch and --main on
 // E143 through bin/debug.mjs, bin/play.mjs and bin/nav.mjs with a tiny patch file the test writes, and an om3-patch-2
 // file the test writes and its block as --main on E147, in a process of its own (the model is fixed when the lab is

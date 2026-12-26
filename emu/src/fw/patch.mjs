@@ -24,6 +24,15 @@
 // Frame Art layers in a container component past the two the lab loads: 2, E147's blk05a00000) and card_files (files
 // the release puts on the card, which are not in this file) are not applied and are listed in the summary's
 // not_applied; a field of neither kind is refused.
+// Or the file is an OMKit platform patch, release/platforms/<platform>/<firmware>/patch.json of necrostaz/omkit (the
+// card loader a camera is flashed with; its code comes from the card), digest-anchored too:
+//   {format: 1, platform, firmware, description, input: {size, sha256}, components: [{kind: "0x0100", name, payload_size,
+//    payload_sha256_before, payload_sha256_after, checksum_after, edits: [{name, address, offset, size, bytes: [hex,
+//    ...]}, ...]}], output}
+// offset is into the component's body, address the run-time address it lands at, and the two must differ by the model's
+// image base; bytes are the new bytes as lines of hex, size their count. The anchor is the component's own pair of
+// payload digests. Only the main code block (0x0100) is taken: a file that edits another component is refused. platform,
+// firmware, description, input, output, name and checksum_after describe the container and are not read.
 // Or the file is one object of edits with stock bytes, caduceus-ep7's release edits.json (cakelesscoder/caduceus-ep7,
 // Apache-2.0; their caduceus.py apply_edits reads it, for the E-P7 (E142) 1.1):
 //   {components: ["0x100", "0x101", ...], edits: [{kind, addr, expect, new, why?, source?}, ...], ...}
@@ -196,6 +205,41 @@ function readEdits(doc, source) {
   });
 }
 
+// An OMKit platform patch's edits as patches (old null, as a digest-anchored file's runs), with the main component's
+// digests as the file's anchor.
+const PLATFORM_KEYS = ['format', 'platform', 'firmware', 'description', 'input', 'components', 'output'];
+const PLATFORM_COMPONENT_KEYS = ['kind', 'name', 'payload_size', 'payload_sha256_before', 'payload_sha256_after', 'checksum_after', 'edits'];
+const PLATFORM_EDIT_KEYS = ['name', 'address', 'offset', 'size', 'bytes'];
+const isPlatform = (doc) => doc.format === 1 && 'platform' in doc && Array.isArray(doc.components);
+function readPlatform(doc, source) {
+  const known = (o, keys, where) => {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw new PatchRefused(`${where}: not an object`);
+    for (const k of Object.keys(o)) if (!keys.includes(k)) throw new PatchRefused(`${where}: field ${JSON.stringify(k)}: not one this reader knows, refused rather than left out`);
+  };
+  known(doc, PLATFORM_KEYS, source);
+  if (!doc.components.length) throw new PatchRefused(`${source}: no components`);
+  doc.components.forEach((c, n) => {
+    known(c, PLATFORM_COMPONENT_KEYS, `${source} component ${n}`);
+    if (typeof c.kind !== 'string' || !COMPONENT.test(c.kind) || parseInt(c.kind, 16) !== 0x100) throw new PatchRefused(`${source} component ${n}: kind ${JSON.stringify(c.kind)}: only the main code block (0x0100) is taken`);
+  });
+  if (doc.components.length !== 1) throw new PatchRefused(`${source}: the main code block twice`);
+  const c = doc.components[0];
+  for (const k of ['payload_sha256_before', 'payload_sha256_after']) if (typeof c[k] !== 'string' || !SHA.test(c[k])) throw new PatchRefused(`${source}: ${k} is not a sha256 (64 hex digits, lower case)`);
+  if (!Array.isArray(c.edits) || !c.edits.length) throw new PatchRefused(`${source}: no edits`);
+  const anchor = { source, format: 'omkit-platform-1', main_base: null, before: c.payload_sha256_before, after: c.payload_sha256_after, not_applied: [] };
+  return c.edits.map((e, n) => {
+    const where = `${source} edit ${n}`;
+    known(e, PLATFORM_EDIT_KEYS, where);
+    const offset = offsetOf(e.offset, `${where} offset`), address = offsetOf(e.address, `${where} address`);
+    if (!Array.isArray(e.bytes) || !e.bytes.every((l) => typeof l === 'string')) throw new PatchRefused(`${where}: bytes is not a list of hex lines`);
+    const b = hexOf(e.bytes.join('').replace(/\s+/g, ''), 'its bytes', where);
+    if (!b.length || b.length !== e.size) throw new PatchRefused(`${where}: ${b.length} bytes, its size says ${e.size}`);
+    anchor.main_base ??= address - offset;
+    if (address - offset !== anchor.main_base) throw new PatchRefused(`${where}: address ${hex8(address)} less offset ${hex8(offset)} is not the other edits' base`);
+    return { source, n, unit: 'edit', label: typeof e.name === 'string' ? e.name : hex8(address), block: 'main', offset, old: null, new: b, anchor };
+  });
+}
+
 const MOD_KEYS = ['id', 'title', 'description', 'camera', 'requires', 'stock_sha256', 'edits', 'generator', 'options'];
 
 // An E-M1-Miii mods.json pack's named mods as patches (old null: the stock bytes, taken by applyPatches once the
@@ -248,6 +292,7 @@ export function readPatchText(text, source, { mods = null } = {}) {
   if (obj && doc.format === 1 && 'mods' in doc) return readMods(doc, source, mods);
   if (mods?.length) throw new PatchRefused(`${source}: mods named (${mods.join(', ')}), but not a mods.json pack`);
   if (obj && Array.isArray(doc.edits) && 'components' in doc && !('patches' in doc)) return readEdits(doc, source);
+  if (obj && isPlatform(doc) && !('patches' in doc)) return readPlatform(doc, source);
   if (obj && 'format' in doc && !('patches' in doc)) return readAnchored(doc, source);
   const list = Array.isArray(doc) ? doc : doc && typeof doc === 'object' && Array.isArray(doc.patches) ? doc.patches : null;
   if (list === null) throw new PatchRefused(`${source}: a list of patches, or an object with a "patches" list`);

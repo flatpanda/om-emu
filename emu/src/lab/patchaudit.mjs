@@ -11,6 +11,10 @@
 //                    reads and records, then single-steps the instruction at pc) is exempt: the patched bytes run
 //   H-PATCHTASK      a task start whose entry is on patched bytes is taken (src/lab/kernel.mjs LabTask._task_start):
 //                    a task the patch made (no stock task's code is there), run natively and listed
+//   H-MODCODE        code a modification loads from the card into RAM past the main block (env.modCode, --mod-code): a
+//                    task start whose entry lies in a range the caller names, or a cache flush called from one, is
+//                    taken as H-PATCHTASK and H-PATCHFLUSH take the patch's own. The lab cannot tell such code from a
+//                    stock task it has not read, so the ranges are given, never guessed (ModCode below)
 //   patchAudit       after the bring-up (src/lab/player.mjs, host/navcli.mjs): the lab hooks installed then on patched
 //                    bytes (each would stop the session when reached; pass-through observers are left out), and the
 //                    addresses the lab names (src/fw/model.mjs seenAddresses: those the port moved and those it left at
@@ -30,6 +34,7 @@
 //                    run-time watch's records (the Simulator's secReady), live: the patched instructions that ran in
 //                    a section whose stage bit was clear; as secReadyReport's {static, watched, findings by class}
 import { insnLength } from '../core/cpu.mjs';
+import { cached } from '../fw/facts-const.mjs';
 import { FirmwareError, ValueError } from './errors.mjs';
 import { IMAGE_BASE, IMAGE_END, MODEL, ON_LAB_MODEL, fact, placeOf, seenAddresses } from '../fw/model.mjs';
 import { FACTS } from '../fw/ports.mjs';
@@ -66,6 +71,28 @@ export function secReadyWatch(env) {
   const tiers = fact('section_tiers', SECTION_TIERS_E143) ?? null;
   if (tiers === null) throw new ValueError(`--sec-ready: the order ${MODEL}'s start tasks wait for its sections in is not read (src/fw/facts.mjs sectionOrder)`);
   return new SecReadyAudit(secLayout(env.rom, IMAGE_BASE, f, stage, tiers), env.patchRanges);
+}
+
+// The RAM a modification loads its own code into (env.modCode: [[lo, hi], ...], run-time addresses, either DRAM view,
+// hi exclusive), or null without one. Each range lies in DRAM and outside the main block's image: a task there is a
+// patch overlay's matter (PatchRanges), and naming a range of the image would let any stock task start.
+const DRAM_LO = 0x60000000, DRAM_HI = 0x80000000;
+export class ModCode {
+  constructor(ranges, { base = IMAGE_BASE, end = IMAGE_END } = {}) {
+    this.ranges = ranges.map(([lo0, hi0]) => {
+      const lo = cached(lo0 >>> 0) >>> 0, hi = lo + (hi0 - lo0), name = `${hex8(lo0)}-${hex8(hi0)}`;
+      if (!(hi0 > lo0)) throw new ValueError(`mod code ${name}: an empty range`);
+      if (lo < DRAM_LO || hi > DRAM_HI) throw new ValueError(`mod code ${name}: not in DRAM (${hex8(DRAM_LO)}..${hex8(DRAM_HI)}, or its uncached view)`);
+      if (lo < end >>> 0 && hi > base >>> 0) throw new ValueError(`mod code ${name}: overlaps the main code block (${hex8(base)}..${hex8(end)}), whose changes --patch gives`);
+      return [lo, hi];
+    });
+  }
+  has(address) { const a = cached(address >>> 0) >>> 0; return this.ranges.some(([lo, hi]) => a >= lo && a < hi); }
+}
+// '0xLO-0xHI' as [lo, hi], or null
+export function modCodeRange(text) {
+  const m = /^(0x[0-9a-f]{1,8})-(0x[0-9a-f]{1,8})$/i.exec(text);
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16)] : null;
 }
 
 export class PatchHooked extends FirmwareError {}

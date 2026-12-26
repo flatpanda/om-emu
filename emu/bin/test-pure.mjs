@@ -477,7 +477,7 @@ report('audio port, sound IC and sink (src/dev/audio.mjs, S-WM8946, src/lab/audi
 report('the older bodies\' audio port and SCA (src/dev/audiosca.mjs)', audioOldUnits());
 report('the sound IC: the reset table by rule, its resets, mute and volumes (S-WM8946)', soundIcUnits());
 report('the sound IC\'s gains, mono mix and mute on the port\'s sound (A-WM8946-3)', soundGainUnits());
-report('patch overlays: file shapes, digest-anchored runs, --main, block references, old bytes, overlaps, ranges, digests, the hook rule, the audit, H-PATCHTASK, H-PATCHFLUSH, a patched replay (src/fw/patch.mjs, src/lab/patchaudit.mjs)', patchUnits());
+report('patch overlays: file shapes, digest-anchored runs, --main, block references, old bytes, overlaps, ranges, digests, the hook rule, the audit, H-PATCHTASK, H-PATCHFLUSH, H-MODCODE, a patched replay (src/fw/patch.mjs, src/lab/patchaudit.mjs)', patchUnits());
 report('the boot\'s section loader: the rules, what the boot loads, the unloaded ranges in the machine (src/fw/sections.mjs, S-STALERAM)', await sectionsUnits());
 report('the resource tables\' NAND: blocks at their load addresses, the extract, the sound area builder, S-RESNAND (src/fw/nand.mjs)', await resnandUnits());
 report('the learning data of MDET\'s kinds: its bus range, the record past the extract, its one read (src/dev/bus.mjs, src/lab/resnand.mjs)', learnUnits());

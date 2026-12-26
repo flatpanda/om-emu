@@ -371,6 +371,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.lv_state_written = null;
     this.prop_sites = [...PROP_GUI_SITES, ...(store === 'native' ? STORE_PROP_SITES : []), ...(MODEL_INFO.prop_sites ?? [])];
     this.store_log = { phases: [], persist: [], scpu_waits: [], scpu_requests: [], scpu_replies: [], scpu_frames: [], cflush: new Map(), crange: new Map(), crt134d: [], flash_save: [], dropped_saves: [], dial: null };
+    this.mod_flushes = [];              // H-MODCODE: the run-time return addresses of cache flushes a modification's loaded code called
     this.patch_flushes = [];            // H-PATCHFLUSH: the return addresses (disassembly notation) of a patch's own cache flushes
     this.key_mode_wanted = opts.key_mode ?? 'refuse';
     this.settings_log = [];
@@ -1298,14 +1299,17 @@ export class MenuLab extends T.TextDisplayLab {
   // byte (the one before the return address) and the instruction at the return address both on changed bytes, so no
   // stock caller's code is there and it is the patch's own flush, not a stock flow the lab has not read; a stock call
   // followed by a patched instruction (a hook placed right after it) stays refused (H-PATCHFLUSH, listed in
-  // patch_flushes by its return address)
+  // patch_flushes by its return address). A caller in a modification's loaded code (H-MODCODE) is answered too and
+  // listed in mod_flushes
   // The store save's flush (E143 0x5003f677, before its NAND write) is answered with and without a kept state: the
   // firmware saves a store at once from some menu actions too (Reset Wi-Fi Settings, E148's Pixel Mapping), and the write
   // after it has its answer in both (the mutant cflush-kept-only: with one alone, the lab before 2026-12-24)
   // cflush_listed: the returns another stand-in lists for the code it starts (H-WIFISTART's doorbell handler)
   _k_cflush(hle, r) {
     const k = disasm(r.mdr), saves = k === STORE_SAVE_CFLUSH_RETURN && (this.env.nvram || this.mutant !== 'cflush-kept-only');
-    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !saves && !this.cflush_listed?.has(k) && k !== this.nv_areas?.f.flush) {
+    if (this.modCode?.has(r.mdr)) {
+      if (!this.mod_flushes.includes(r.mdr >>> 0)) this.mod_flushes.push(r.mdr >>> 0);
+    } else if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !saves && !this.cflush_listed?.has(k) && k !== this.nv_areas?.f.flush) {
       const patched = this.patch && this.patch.code(r.mdr) !== null && this.patch.hit((((r.mdr >>> 0) - this.patch.base) | 0) - 1, 1) !== null;
       if (!patched) throw new MenuError(`K-CFLUSH: 0x5004e68a called from ${where(r.mdr)}; only 0x50040863 (return ${h8(K_CFLUSH_RETURN)}) is listed`);
       if (!this.patch_flushes.includes(k)) this.patch_flushes.push(k);

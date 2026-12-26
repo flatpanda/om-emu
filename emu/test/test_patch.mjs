@@ -51,10 +51,10 @@ import { fileURLToPath } from 'node:url';
 import { PatchRefused, readPatchText, applyPatches, patchLayout, resolveBlock, patchLine, mainPatches } from '../src/fw/patch.mjs';
 import { createHash } from '../src/util/sha256.mjs';
 import { replayPatchRefusal } from '../src/lab/player.mjs';
-import { PatchRanges, PatchHooked, auditTables, auditedAddresses, auditLine, unloadedRuns, unloadedLine, factLeaves } from '../src/lab/patchaudit.mjs';
+import { PatchRanges, PatchHooked, auditTables, auditedAddresses, auditLine, unloadedRuns, unloadedLine, factLeaves, ModCode, modCodeRange } from '../src/lab/patchaudit.mjs';
 import { LabTask } from '../src/lab/kernel.mjs';
 import { MenuLab, K_CFLUSH_RETURN } from '../src/lab/menu.mjs';
-import { IMAGE_BASE, MODEL, placeOf, seenAddresses } from '../src/fw/model.mjs';
+import { IMAGE_BASE, IMAGE_END, MODEL, placeOf, seenAddresses } from '../src/fw/model.mjs';
 import { SECTIONS_E143 } from '../src/fw/facts-const.mjs';
 import { KEPT } from '../src/fw/ports.mjs';
 import { nvramChoice } from '../host/nvram.mjs';
@@ -192,6 +192,25 @@ export function patchUnits() {
     as.not_applied[1].field === 'card_files' && /^A.BIN, B.BIN: files for the card/.test(as.not_applied[1].why) && as.not_applied.every((x) => x.file === 'r.json'),
     `frames and card_files reported as not applied: ${JSON.stringify(as.not_applied)}`);
   ok(/; not applied: frames \(white Frame Art layers in container component 2, .*\), card_files \(A.BIN, B.BIN: /.test(patchLine(as)), `patchLine says what is not applied: ${patchLine(as)}`);
+  // an OMKit platform patch (its release/platforms/.../patch.json shape), made up on the same block
+  const omk = (extra = {}, comp = {}) => ({ format: 1, platform: 'made-up', firmware: '1.0', description: 'made up', input: { size: 1, sha256: sha(main) }, output: { size: 1, sha256: sha(main) },
+    components: [{ kind: '0x0100', name: 'main', payload_size: main.length, payload_sha256_before: sha(main), payload_sha256_after: sha(want3), checksum_after: '0x0',
+      edits: runs.map(([at, b], n) => ({ name: `e${n}`, address: '0x' + at.toString(16), offset: '0x' + (at - BASE).toString(16), size: b.length, bytes: b.map((x) => hx([x])) })), ...comp }], ...extra });
+  const ok1 = applyPatches(blocks, anchored(omk()), { layout: al, createHash });
+  ok(ok1.blocks.main.every((x, i) => x === want3[i]) && ok1.summary.bytes === 3 && ok1.summary.blocks[0].sha256 === sha(want3) && !('not_applied' in ok1.summary), `an OMKit platform patch: applied: ${JSON.stringify(ok1.summary)}`);
+  const e0 = omk().components[0].edits, omkBad = (doc, re, what) => {
+    let m = null;
+    try { applyPatches(blocks, anchored(doc), { layout: al, createHash }); } catch (e) { m = e.message; }
+    ok(re.test(m ?? ''), `an OMKit platform patch, ${what}: ${m}`);
+  };
+  omkBad(omk({}, { payload_sha256_before: sha(want3) }), /is not the stock main block's/, 'another before digest');
+  omkBad(omk({}, { payload_sha256_after: sha(main) }), /is not its/, 'an after digest the edits do not give');
+  omkBad(omk({}, { kind: '0x0101' }), /only the main code block \(0x0100\) is taken/, 'another component');
+  omkBad(omk({}, { edits: [{ ...e0[0], size: 4 }] }), /3 bytes, its size says 4/, 'a wrong size');
+  omkBad(omk({}, { edits: [e0[0], { ...e0[1], address: '0x9040' }] }), /is not the other edits' base/, 'an address off its offset');
+  omkBad(omk({}, { edits: e0.map((e) => ({ ...e, address: '0x' + (parseInt(e.address, 16) + 0x1000).toString(16) })) }), /main_base 0x00002000 is not this model's image base/, 'another image base');
+  omkBad(omk({ extra: 1 }), /field "extra": not one this reader knows/, 'an unknown field');
+  omkBad(omk({}, { edits: [] }), /no edits/, 'no edits');
   const p1 = om3(runs, { format: 'om3-patch-1' });
   delete p1.frames; delete p1.card_files;
   const r1 = applyPatches(blocks, anchored(p1), { layout: al, createHash });
@@ -331,6 +350,28 @@ export function patchUnits() {
   const m1 = guard(lt, IMAGE_BASE + 0x200), m2 = guard(new LabTask(fake(null)), IMAGE_BASE + 0x104);
   ok(/kernel would start firmware task entry 0x50000200 \(exinf 0x5\): not modelled/.test(m1 ?? '') && /0x50000104 .*not modelled/.test(m2 ?? '') && lt.patch_tasks.length === 1,
     `the guard refuses an entry beside the patched bytes (${m1}) and any entry without an overlay (${m2})`);
+
+  // H-MODCODE: a task start and a cache flush in a RAM range named as a modification's loaded code are taken and
+  // listed, in either DRAM view; beside the range, or without one, refused. A range in the image, empty or outside
+  // DRAM is refused
+  const LO = (IMAGE_END + 0x1000) >>> 0, un = (a) => (a + 0x40000000) >>> 0;
+  const modLab = (mod) => new LabTask({ hle: { sim: { read: () => new Uint8Array([0xcb, 0xcb, 0xcb]), packet: (x) => steps.push(x) }, patch: null, modCode: mod } });
+  const mc = new ModCode([[un(LO), un(LO) + 0x100]]), ml = modLab(mc);
+  const g1 = guard(ml, LO + 0x10), g2 = guard(ml, un(LO) + 0x10), g3 = guard(ml, LO + 0x100), g4 = guard(ml, LO - 1), g5 = guard(modLab(null), LO + 0x10);
+  ok(g1 === null && g2 === null && JSON.stringify(ml.mod_tasks) === JSON.stringify([LO + 0x10, un(LO) + 0x10]) && !ml.patch_tasks.length, `H-MODCODE: a task in the range starts, in either view: ${g1} ${g2} ${JSON.stringify(ml.mod_tasks)}`);
+  ok([g3, g4, g5].every((m) => /not modelled/.test(m ?? '')), `H-MODCODE: a task past the range (${g3}), before it (${g4}) or without a range (${g5}) is refused`);
+  const flushMod = (mod, mdr) => {
+    const lab = { patch: null, modCode: mod, mod_flushes: [], patch_flushes: [], env: {}, store_log: { cflush: new Map() } };
+    try { MenuLab.prototype._k_cflush.call(lab, { finish: () => {} }, { mdr }); return lab.mod_flushes; } catch (e) { return e.message; }
+  };
+  ok(JSON.stringify(flushMod(mc, LO + 0x20)) === JSON.stringify([LO + 0x20]) && /K-CFLUSH/.test(flushMod(mc, LO + 0x100)) && /K-CFLUSH/.test(flushMod(null, LO + 0x20)),
+    'H-MODCODE: a cache flush called from the range is answered and listed; past it, or without a range, refused');
+  for (const [r, re] of [[[LO, LO], /an empty range/], [[LO + 1, LO], /an empty range/], [[0x1000, 0x2000], /not in DRAM/], [[IMAGE_END - 0x10, LO], /overlaps the main code block/], [[IMAGE_BASE, IMAGE_BASE + 4], /overlaps the main code block/]]) {
+    let m = null;
+    try { new ModCode([r]); } catch (e) { m = e.message; }
+    ok(re.test(m ?? ''), `H-MODCODE: a bad range is refused: ${m}`);
+  }
+  ok(JSON.stringify(modCodeRange('0x10-0x20')) === '[16,32]' && modCodeRange('10-20') === null && modCodeRange('0x10') === null, 'modCodeRange reads 0xLO-0xHI alone');
 
   // H-PATCHFLUSH: the cache flush's caller guard (src/lab/menu.mjs MenuLab._k_cflush) on a made-up lab: a return
   // address on patched bytes after a call on patched bytes is answered and listed, once; a caller beside them, a stock

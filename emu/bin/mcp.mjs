@@ -30,6 +30,8 @@ export const TOOLS = [
     nvram: str('Settings kept between runs: "off" (the default: a blank camera), "default" (the player\'s file for the model; with patch or main, the patched build\'s own) or a file.'),
     card: str('An SD card image, written back in place. Default: a blank card in memory.'),
     card_put: list('Files to put on the card image before the boot, each DOS/PATH=LOCAL_FILE.'),
+    card_dir: list('Folders whose files go on the card image before the boot, at the same paths, such as a mod\'s release folder. Needs card.'),
+    mod_code: list('RAM ranges 0xLO-0xHI a modification loads its own code into from the card: its tasks may start there.'),
     no_card: bool('Start with the first slot empty; the token card:in puts the card in.'),
     card_locked: bool('Start with the lock switch of the card set (E143, E146, E147): needs card with a card the firmware formatted, or no_card. The tokens card:lock and card:unlock move it while the card is out.'),
     lens: str('The lens on the mount: a key such as "olympus-12-100-4", or a part only one has. "none": the default 12-40mm, its focal length and aperture free. Not on a body with a built-in lens.'),

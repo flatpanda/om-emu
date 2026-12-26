@@ -582,7 +582,7 @@ function registers(s) {
     [[(fill[0] | 1 << 22) >>> 0, ...fill.slice(1), 0xFF], ['WORD_BITS']],
     [[...fill.slice(0, 3), (fill[3] | 0x7FF) >>> 0, 0xFF], ['GUARD']],
     [[0x41, 0, 0xFF], ['OPCODE_UNMODELED']],
-    [[0x40, 0x12345678 >> 6, 0xFF], ['DMA_RANGE']],
+    [[0x40, 0x01234567 >> 6, 0xFF], ['DMA_RANGE']],     // below every range the bus backs (board.mjs: from 0x08000000)
     [[0xDEAD00FF], ['WORD_BITS']],
     [[...fill, 0x100FF], ['WORD_BITS']],
     [[...fill, 0xFF], []],

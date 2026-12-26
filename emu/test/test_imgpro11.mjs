@@ -24,6 +24,9 @@
 //                   the address asked and the second destination's rows in MM's pool, both ends together;
 //                   controls: +0x0e8, the enables, +0x224, the codec's size, no stream of the lab's, outside still mode; of the
 //                   writing pass a stream past the limit, no second address, an address off the bus, the limits
+//                   The bus's ranges on E143, E146 and E147 (src/dev/bus.mjs busRanges): the High Res pool lies over the edit
+//                   and the work pool and the play banks over E143's live-view range, the still pool over none; control:
+//                   a still pool inside another range is refused
 //   requestUnits    (pure) src/dev/imgreq.mjs on made-up requests of the kinds 21, 0 and 3; controls: any other kind, a
 //                   job of another kind, an unknown encode mode, a short read
 //   windowForms     (firmware: the main blocks of E143, E146 and E147) unit11Window finds unit 11's go, the window code
@@ -64,7 +67,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
-import { BOARD } from '../src/fw/board.mjs';
+import { BOARD, boardOf } from '../src/fw/board.mjs';
+import { busRanges } from '../src/dev/bus.mjs';
 import { RUN_NS, PARAM_NEED, UNITS } from '../src/dev/imgpro11.mjs';
 import { J, JE, P } from '../src/dev/imgpipe.mjs';
 import { FatVolume, mbrPartition } from '../refs/fat.mjs';
@@ -204,6 +208,12 @@ export function stillEncodeUnits() {
   const t = tester(), { ok } = t;
   let said = '';
   const pool = BOARD.still_pool[0];
+  for (const code of ['E143', 'E146', 'E147']) {
+    const { play_banks, edit_pool, lv_bank, work_pool, hires_pool, still_pool, dram_size } = boardOf(code), b = { play_banks, edit_pool, lv_bank, work_pool, hires_pool, still_pool };
+    const r = busRanges(dram_size, b), meet = r.flatMap(([lo, hi, n], i) => r.slice(i + 1).filter(([a, e]) => a < hi && lo < e).map(([, , x]) => `${n} / ${x}`));
+    ok(meet.join() === 'live-view banks / play banks,edit pool / High Res pool,work pool / High Res pool' && r.some(([, , n]) => n === 'still pool'), `${code}: the bus ranges that meet: ${meet}`);
+    ok([edit_pool, work_pool, hires_pool, [0xA0000000, 0xA0001000]].every(([at]) => throwsAs(() => busRanges(dram_size, { ...b, still_pool: [at + 0x800, at + 0x900] }), Error)), `${code}, control: a still pool inside another range is refused`);
+  }
   // the encode program's set-up and go; C and the go's words as the first pass's, or a repeat's; over: words changed
   const words = { first: [[0x224, 1], [0x13c, 0x500000]], again: [[0x220, 1], [0x13c, 0x100000]] };
   const bare = (stream = new Uint8Array(1234)) => {

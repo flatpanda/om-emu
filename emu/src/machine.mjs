@@ -207,9 +207,9 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     read: (a, w, dbg) => { const off = a - ISC; if (w !== 1 || (off % ISC_STRIDE)) unknown('isc', 'read', ISC, off, w, 0, dbg); return isc[off / ISC_STRIDE]; },
     write: (a, v, w, dbg) => { const off = a - ISC; if (w !== 1 || (off % ISC_STRIDE)) unknown('isc', 'write', ISC, off, w, v, dbg); isc[off / ISC_STRIDE] = v; } } });
   const lclock = new Clock();
-  const bus = new Bus(m, boardKnows('play_banks') ? BOARD.play_banks : null, boardKnows('edit_pool') ? BOARD.edit_pool : null, BOARD.lv_bank,
-    boardKnows('work_pool') ? BOARD.work_pool : null, boardKnows('still_pool') ? BOARD.still_pool : null,
-    boardKnows('hires_pool') ? BOARD.hires_pool : null, VIEW_BANK);
+  const range = (key) => (boardKnows(key) ? BOARD[key] : null);
+  const bus = new Bus(m, { play_banks: range('play_banks'), edit_pool: range('edit_pool'), lv_bank: BOARD.lv_bank, view_bank: VIEW_BANK,
+    work_pool: range('work_pool'), hires_pool: range('hires_pool'), still_pool: range('still_pool') });
   bus.onRemap = windowRemapped;                // the decode slots of window pcs, the main-loop return (interp.mjs)
   const intc = new Intc(m);
   const scpu = new Scpu(m, lclock, intc, SCPU_DOORBELL);

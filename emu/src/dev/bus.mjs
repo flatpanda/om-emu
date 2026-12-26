@@ -1,7 +1,7 @@
 // OM-Emu's DMA bus "om1.bus" as the OSD engine sees it, and its backed ranges:
 // 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges, the play module's banks (the board's
-// play_banks and edit_pool, where it gives them) and REC's work pools (work_pool, hires_pool), RAM
-// allocated lazily (zero until written; the ranges may overlap and share pages).
+// play_banks and edit_pool, where it gives them), REC's pools (work_pool, hires_pool, still_pool) and the rec view's
+// bank, RAM allocated lazily (zero until written; ranges may overlap and share pages: busRanges).
 // The CPU window 0xB8000000..0xBFFFFFFF and its register 0x98100058 (A17): the window aliases om1.bus at (byte 3 of the
 // register) << 27, re-pointed by every valid CPU store to the register (a debugger store is refused). Its reads, bad
 // offsets, widths and values are printed bus errors. A remap re-points the window's 64 KiB pages (mem.mjs remapPages):
@@ -32,53 +32,48 @@ const SEGMENT = 2 ** 27, PAGE = 0x10000;
 const NACH_OFF = 0xC00, NACH_UNITS = 4, NACH_FLUSH = 0x10;
 const WIN_BUF = new Uint8Array(4);
 let watches = 0;                              // (not the bus's: a machine restored from a snapshot gives no id twice)
+// The backed ranges [[first, end, name]] for a DRAM of dram bytes and what the board gives, each in whole 4 KiB pages:
+//   play_banks  [first, end): MM's banks 0x5a and 0x22, which the play module's image programs use (src/fw/board.mjs;
+//               docs/hle-gaps/4.3.md 4.3.38)
+//   edit_pool   [first, end): the work buffers of the play module's edits (4.3.62), whole pages as they are
+//   lv_bank     {base, size, count}: MM's live-view bank 0x0a, backed where the ranges above do not hold it (the E144
+//               family's at 0xdec39800 or 0xfaaf7400, src/fw/facts.mjs lvBank; the others' lies in E143's ranges or the
+//               DRAM)
+//   view_bank   {base, size, count}: MM's bank 0x0e of the rec view's images, backed alike (facts.mjs viewBank)
+//   work_pool   [first, end): MM's pool of REC's work buffers (4.3.89)
+//   hires_pool  [first, end): MM's pool for a High Res Shot on a tripod (4.3.93). It lies over edit_pool and work_pool,
+//               as MM lays its pools over one another for one mode at a time, and shares their pages
+//   still_pool  [first, end): MM's pool of the image library's pictures between a still's requests (4.3.92). It meets no
+//               other range: what one request leaves there is the next one's source
+export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, work_pool = null, hires_pool = null, still_pool = null } = {}) {
+  const ranges = [[BUS_DRAM, BUS_DRAM + dram, 'bus DRAM'], [...LV[0], 'live-view banks'], [...LV[1], 'live-view banks']], top = BUS_DRAM + dram;
+  const add = (first, end, name, holds, where) => {
+    const lo = Math.floor(first / PAGE4K) * PAGE4K, hi = Math.ceil(end / PAGE4K) * PAGE4K;
+    if (!(lo < hi && holds(lo, hi))) throw new Error(`om1.bus: the ${name} 0x${hex8Digits(first)}..0x${hex8Digits(end)} is not ${where}`);
+    ranges.push([lo, hi, name]);
+  };
+  const above = (lo, hi) => lo >= top && hi <= 2 ** 32, below = (lo, hi) => hi <= LV[0][0];
+  if (play_banks) add(...play_banks, 'play banks', above, 'above the bus DRAM');
+  if (edit_pool) add(...edit_pool, 'edit pool', (lo, hi) => below(lo, hi) && lo === edit_pool[0] && hi === edit_pool[1], 'whole pages below the live-view banks');
+  for (const [bank, name] of [[lv_bank, 'live-view bank'], [view_bank, 'rec view bank']]) {
+    if (!bank) continue;
+    const end = bank.base + bank.size * bank.count;
+    if (!ranges.some(([lo, hi]) => bank.base >= lo && end <= hi)) add(bank.base, end, name, above, 'above the bus DRAM');
+  }
+  if (work_pool) add(...work_pool, 'work pool', (lo, hi) => below(lo, hi) && (!edit_pool || lo >= edit_pool[1]), 'between the edit pool and the live-view banks');
+  if (hires_pool) add(...hires_pool, 'High Res pool', below, 'below the live-view banks');
+  if (still_pool) add(...still_pool, 'still pool', (lo, hi) => below(lo, hi) && ranges.every(([a, b]) => hi <= a || lo >= b), 'below the live-view banks and clear of the other ranges');
+  return ranges;
+}
 export class Bus {
-  // play: the board's play_banks [first, end) (src/fw/board.mjs; MM's banks 0x5a and 0x22, which the play module's
-  // image programs use: docs/hle-gaps/4.3.md 4.3.38), rounded out to 4 KiB, or null; pool: its
-  // edit_pool [first, end), the work buffers of the play module's edits (4.3.62), whole pages below the live-view
-  // banks, or null; live: its lv_bank {base, size, count}, MM's live-view bank 0x0a, backed where the ranges above do not
-  // hold it (the E144 family's at 0xdec39800 or 0xfaaf7400, src/fw/facts.mjs lvBank; the others' lies in E143's ranges
-  // or the DRAM), or null; work: its work_pool [first, end), MM's pool of REC's work buffers (docs/hle-gaps/4.3.md
-  // 4.3.89), rounded out to 4 KiB, below the live-view banks, or null; still: its still_pool [first, end), MM's pool of
-  // the image library's pictures between a still's requests (4.3.92), rounded out alike, or null; hires: its hires_pool [first, end),
-  // MM's pool for a High Res Shot on a tripod (4.3.93), as work: it lies over edit_pool and work_pool, as MM lays its
-  // pools over one another for one mode at a time, and shares their pages; view: the body's view_bank {base, size,
-  // count}, MM's bank 0x0e of the rec view's images, backed as live is, or null
-  constructor(machine = null, play = null, pool = null, live = null, work = null, still = null, hires = null, view = null) {
+  // board: what the board gives of busRanges' ranges, by name
+  constructor(machine = null, board = {}) {
     this.m = machine;
     this.winreg = WINREG_RESET;
     this.nach_flushes = 0;                    // A-NACH-1
-    this.base = [BUS_DRAM, LV[0][0], LV[1][0]];
-    this.size = [DRAM_SIZE, LV[0][1] - LV[0][0], LV[1][1] - LV[1][0]];
-    if (play) {
-      const lo = Math.floor(play[0] / PAGE4K) * PAGE4K, hi = Math.ceil(play[1] / PAGE4K) * PAGE4K;
-      if (!(lo >= BUS_DRAM + DRAM_SIZE && hi <= 2 ** 32 && lo < hi)) throw new Error(`om1.bus: the play banks ${play.map((x) => '0x' + hex8Digits(x)).join('..')} are not above the bus DRAM`);
-      this.base.push(lo); this.size.push(hi - lo);
-    }
-    if (pool) {
-      if (!(pool[0] < pool[1] && pool[1] <= LV[0][0] && pool[0] % PAGE4K === 0 && pool[1] % PAGE4K === 0)) throw new Error(`om1.bus: the edit pool ${pool.map((x) => '0x' + hex8Digits(x)).join('..')} is not whole pages below the live-view banks`);
-      this.base.push(pool[0]); this.size.push(pool[1] - pool[0]);
-    }
-    for (const [bank, name] of [[live, 'live-view bank'], [view, 'rec view bank']]) if (bank && !this.span(bank.base, bank.size * bank.count)) {
-      const lo = Math.floor(bank.base / PAGE4K) * PAGE4K, hi = Math.ceil((bank.base + bank.size * bank.count) / PAGE4K) * PAGE4K;
-      if (!(lo >= BUS_DRAM + DRAM_SIZE && hi <= 2 ** 32)) throw new Error(`om1.bus: the ${name} 0x${hex8Digits(bank.base)} is not above the bus DRAM`);
-      this.base.push(lo); this.size.push(hi - lo);
-    }
-    if (work) {
-      const lo = Math.floor(work[0] / PAGE4K) * PAGE4K, hi = Math.ceil(work[1] / PAGE4K) * PAGE4K;
-      if (!(lo < hi && hi <= LV[0][0] && (!pool || lo >= pool[1]))) throw new Error(`om1.bus: the work pool ${work.map((x) => '0x' + hex8Digits(x)).join('..')} is not between the edit pool and the live-view banks`);
-      this.base.push(lo); this.size.push(hi - lo);
-    }
-    if (still) {
-      const lo = Math.floor(still[0] / PAGE4K) * PAGE4K, hi = Math.ceil(still[1] / PAGE4K) * PAGE4K;
-      if (!(lo < hi && hi <= LV[0][0] && (!work || lo >= work[1]))) throw new Error(`om1.bus: the still pool ${still.map((x) => '0x' + hex8Digits(x)).join('..')} is not between the work pool and the live-view banks`);
-      this.base.push(lo); this.size.push(hi - lo);
-    }
-    if (hires) {
-      const lo = Math.floor(hires[0] / PAGE4K) * PAGE4K, hi = Math.ceil(hires[1] / PAGE4K) * PAGE4K;
-      if (!(lo < hi && hi <= LV[0][0])) throw new Error(`om1.bus: the High Res pool ${hires.map((x) => '0x' + hex8Digits(x)).join('..')} is not below the live-view banks`);
-      this.base.push(lo); this.size.push(hi - lo);
-    }
+    const ranges = busRanges(DRAM_SIZE, board);
+    this.base = ranges.map(([lo]) => lo);
+    this.size = ranges.map(([lo, hi]) => hi - lo);
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array
     this.watched = null;                      // {id, lo, hi, touched}: the range last given to watch()
     this.onRemap = null;                      // the machine's: (segment) after every remap

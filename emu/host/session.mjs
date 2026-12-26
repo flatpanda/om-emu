@@ -26,7 +26,7 @@
 //   the default, gives the summary's cpu_faults), creativeDial K, held [KEY...] (keys held down at power-on, released once
 //   the start is done: H-STARTKEY reads MENU's), a15 'auto'|'off'|'on' and device 'tft'|'evf' (play's --a15
 //   and --device), lens KEY (play's --lens: the lens on the mount, a key of src/lab/lenses.mjs or a part only one has;
-//   'none': no lens asked for; absent: OM_EMU_LENS_MODEL; refused on a body with a built-in lens), hdmi 'off'|'on' (play's --hdmi: the HDMI port, off by default; the hdmi: and shot:hdmi: tokens need it), usb 'cable'|'host' (play's --usb: host, a USB host behind the cable, S-USBHOST and A-SHIPDPS; each record then has usb), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
+//   'none': no lens asked for; absent: OM_EMU_LENS_MODEL; refused on a body with a built-in lens), hdmi 'off'|'on' (play's --hdmi: the HDMI port, off by default; the hdmi: and shot:hdmi: tokens need it), usb 'cable'|'host'|'storage' (play's --usb: storage, a computer that takes the card as a drive, src/lab/usbstore.mjs; host, a USB host behind the cable, S-USBHOST and A-SHIPDPS; each record then has usb), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
 //   has it: E143, E146, E147), sleep 'off'|'on' (play's --sleep: the camera's own sleep, off by default; src/lab/sleep.mjs), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
 //   (play's --cpu2, --camapp and --play-native), loader 'stand-in'|'native' (play's --loader, src/lab/loader.mjs), irq 'any' (play's --irq, interrupt acceptance at every instruction
 //   boundary PSW allows; the TB-layout look model, tb, was removed on 2026-12-14),
@@ -95,6 +95,19 @@ export const HITS_PER_STEP = 100;      // a record's hits: the first this many, 
 // debug read's READ_MAX at a time)
 export const STACK_WORDS = 256, DUMP_MAX = 64 * 1024 * 1024;
 export class TokenError extends UsageError {}
+
+// usb:put's local file, or every file of a local directory below the card path: [{path, data: base64}]
+function usbFiles({ text, path: at, file }) {
+  const one = (local, dos) => {
+    let stat;
+    try { stat = fs.statSync(local); } catch (e) { throw new TokenError(`${text}: cannot read ${local} (${e.code ?? e.message})`); }
+    if (stat.isDirectory()) return fs.readdirSync(local).sort().flatMap((n) => one(path.join(local, n), `${dos}/${n}`));
+    return [{ path: dos, data: fs.readFileSync(local).toString('base64') }];
+  };
+  const files = one(file, at);
+  if (!files.length) throw new TokenError(`${text}: ${file} holds no files (usb:mkdir:DOS/PATH makes a directory)`);
+  return files;
+}
 export class SessionRefused extends Error {}
 export function validateLang(lang, supported) {
   const code = lang === undefined ? 'en' : lang;
@@ -275,6 +288,11 @@ export function parseToken(t) {
   if ((m = /^sound:(.+)$/.exec(t))) return step('sound', { source: soundOf(t, m[1]) });
   if (/^sound(?::|$)/.test(t)) throw new TokenError(`${t}: ${SOUND_FORMS}`);
   if ((m = /^(usb|hdmi):(plug|unplug)$/.exec(t))) return step('cable', { port: m[1], action: m[2] });
+  // the computer behind the cable (--usb storage): its eject, and its changes to the card's files
+  if (t === 'usb:eject') return step('usbhost', { action: 'eject' });
+  if ((m = /^usb:put:([^=]+)=(.+)$/.exec(t))) return step('usbhost', { action: 'put', path: m[1], file: m[2] });
+  if ((m = /^usb:(mkdir|rm|rmtree):(.+)$/.exec(t))) return step('usbhost', { action: m[1], path: m[2] });
+  if (/^usb:(eject|put|mkdir|rm|rmtree)(?::|$)/.test(t)) throw new TokenError(`${t}: usb:eject, usb:put:DOS/PATH=LOCAL, usb:mkdir:DOS/PATH, usb:rm:DOS/PATH or usb:rmtree:DOS/PATH`);
   if ((m = /^(usb|hdmi)(?::|$)/.exec(t))) throw new TokenError(`${t}: ${m[1]}:plug or ${m[1]}:unplug`);
   if ((m = /^restart(?::card=(.+))?$/.exec(t))) return step('restart', { card: m[1] ?? null });
   if ((m = /^shot:(?:(hdmi):)?(.+\.png)$/i.exec(t))) return step('shot', { file: m[2], ...(m[1] ? { hdmi: true } : {}) });
@@ -356,7 +374,7 @@ export function parseToken(t) {
     return step('dial', { id: m[1], detents: n });
   }
   if (new RegExp(`^${ID}$`).test(t)) return step('press', { id: t });
-  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], sound:off|tone=HZ[,level=DB], usb:plug|unplug, hdmi:plug|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, card-put:DOS=LOCAL, card-photo:LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
+  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], sound:off|tone=HZ[,level=DB], usb:plug|unplug|eject|put:DOS/PATH=LOCAL|mkdir:|rm:|rmtree:DOS/PATH, hdmi:plug|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, card-put:DOS=LOCAL, card-photo:LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
 }
 // A call:@FILE token's request: the file's text (name: the file, for the refusals) as a JSON object of the call op's
 // fields (CALL_FILE_KEYS; src/debug/call.mjs checks their values), else TokenError
@@ -423,6 +441,8 @@ export function stepInputs(st, settle = SETTLE_MS) {
     case 'card-put': return [{ type: 'cardput', files: st.files, ...(st.photo ? {} : { replace: true }) }];   // (files: openSession's putFile)
     case 'sound': return [{ type: 'sound', source: st.source }];
     case 'cable': return [{ type: st.port, action: st.action }];       // the player's step waits its own lab time
+    case 'usbhost': return st.action === 'put' ? (st.files ?? []).map(({ path: p, data }) => ({ type: 'usb', action: 'put', path: p, data }))
+      : [{ type: 'usb', action: st.action, ...(st.path !== undefined ? { path: st.path } : {}) }];
     case 'read': return [{ type: 'debug', op: 'read', addr: st.addr, size: st.len }];
     case 'setting': return [{ type: 'debug', op: 'setting', setting: st.id ?? st.setting }];
     case 'write': return [{ type: 'debug', op: 'write', addr: st.addr, hex: st.hex }];
@@ -541,7 +561,8 @@ export async function openSession(o = {}) {
   const hdmiArg = o.hdmi ?? 'off';
   if (!['off', 'on'].includes(hdmiArg)) throw new TokenError(`--hdmi ${hdmiArg}: off or on`);
   const usbArg = o.usb ?? 'cable';
-  if (!['cable', 'host'].includes(usbArg)) throw new TokenError(`--usb ${usbArg}: cable or host`);
+  if (!['cable', 'host', 'storage'].includes(usbArg)) throw new TokenError(`--usb ${usbArg}: cable, host or storage`);
+  if (usbArg === 'storage' && !STORAGE) throw new TokenError(`--usb storage: ${MODEL} has no card with a file system in the lab (S-CARD)`);
   if (hdmiArg === 'on' && !MODEL_INFO.hdmi) throw new TokenError(`--hdmi on: ${MODEL} has no HDMI port in the lab (src/fw/models.mjs hdmi)`);
 
   // --lens: the lab's env (play.mjs lens_model_option), which wins over OM_EMU_LENS_MODEL; undefined: not given
@@ -581,7 +602,11 @@ export async function openSession(o = {}) {
       const [w, h] = MODEL_INFO.panels.tft;
       for (const [x, y] of [st.at, ...(st.to ? [st.to] : [])]) if (x >= w || y >= h) throw new TokenError(`${st.text}: ${x},${y} is off ${MODEL}'s panel (0..${w - 1}, 0..${h - 1})`);
     }
-    if (st.kind === 'cable' && st.port === 'usb' && usbRefusal() !== null) throw new TokenError(`${st.text}: ${usbRefusal()}`);
+    if (st.kind === 'usbhost') {
+      if (usbArg !== 'storage') throw new TokenError(`${st.text}: no computer is behind the cable without --usb storage`);
+      if (st.action === 'put') return { ...st, files: usbFiles(st) };
+    }
+    if (st.kind === 'cable' && st.port === 'usb' && usbArg !== 'storage' && usbRefusal() !== null) throw new TokenError(`${st.text}: ${usbRefusal()}`);
     if (((st.kind === 'cable' && st.port === 'hdmi') || (st.kind === 'shot' && st.hdmi)) && hdmiArg !== 'on') {
       throw new TokenError(`${st.text}: ${MODEL_INFO.hdmi ? 'the session has no HDMI port without --hdmi on' : `${MODEL} has no HDMI port in the lab (src/fw/models.mjs hdmi)`}`);
     }
@@ -1157,7 +1182,8 @@ export async function openSession(o = {}) {
     if (st.kind === 'touch') return { gestures: s.lab.gestures.filter((g) => g.lab_ns >= t0).map(({ name, x, y }) => ({ name, x, y })) };
     if (st.kind === 'scene') return { scene: { liveview: !!s.scene?.liveview, preset: s.scene?.preset ?? null, ...(s.scene?.layers[0]?.photo ? { photo: s.scene.layers[0].photo } : {}) } };
     if (st.kind === 'sound') return { sound: s.sound_in?.report().source ?? null };
-    if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out' } : s.hdmi_status() };
+    if (st.kind === 'usbhost') return { usb: { cable: s.usb_cable_in() ? 'in' : 'out', ...s.usb_store?.status() } };
+    if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out', ...s.usb_store?.status() } : s.hdmi_status() };
     if (st.kind === 'card-put') return { slot: { slot: 1, present: !!s.storage?.card.present } };
     if (st.kind === 'card') { const c = s.storage?.card_of(st.slot - 1); return { slot: { slot: st.slot, present: !!c?.present, ...(c?.locked && { locked: true }) } }; }
     return {};

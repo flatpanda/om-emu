@@ -1,5 +1,5 @@
 // Files put on and taken off a card's volume by the host, between sessions or before one starts (bin/card.mjs, a
-// session's start: withCardFiles): make a directory, write or replace a file, delete a file, on the FAT32 volume the
+// session's start: withCardFiles): make a directory, write or replace a file, delete a file or a directory with all it holds, on the FAT32 volume the
 // firmware gives an SDHC card and the exFAT volume it gives an SDXC card (test/test_storage.mjs storageSdxc). Written
 // from Microsoft's FAT specification (FAT: General Overview of On-Disk Format, version 1.03) and exFAT specification
 // (2019, file system revision 1.00), not from the firmware's code: the volume is the firmware's, made by its own format
@@ -178,6 +178,20 @@ class Writer {
       if (e.size && (e.cluster < 2 || e.cluster > this.clusters + 1)) throw new CardFsError(`${path}: its first cluster ${e.cluster} is outside 2..${this.clusters + 1}`);
       return { size: e.size, bytes: e.size ? this.sec.get(this.sectorOf(e.cluster)).slice(0, Math.min(e.size, SECTOR)) : new Uint8Array(0) };
     } finally { this.sec.drop(); }
+  }
+  // a directory with all it holds, as a computer's folder delete leaves the volume: its entry marked deleted and the
+  // clusters of everything under it given back, in one transaction (the entries inside keep their bytes, in clusters
+  // that are free now). {files, dirs: what it held, itself counted, clusters}
+  rmtree(path) {
+    return this._do(() => {
+      const parts = partsOf(path), dir = this._dir(parts.slice(0, -1), null, null), name = parts.at(-1), e = this._find(dir, name);
+      if (!e) throw new CardFsError(`${name}: no such directory`);
+      if (!e.dir) throw new CardFsError(`${name} is a file, not a directory`);
+      const held = { files: 0, dirs: 0, clusters: 0 }, seen = new Set();
+      this._rmtree(e, held, seen);
+      this._drop(e);
+      return { op: 'rmtree', path, ...held };
+    });
   }
   // the directory at parts, made where missing when made is an array (it gets each new directory's path)
   _dir(parts, stamp, made) {
@@ -402,6 +416,12 @@ class FatWriter extends Writer {
     const e = this._find(dir, name);
     if (!e) throw new CardFsError(`${name}: no such file`);
     if (e.dir) throw new CardFsError(`${name} is a directory (only files are deleted here)`);
+    this._drop(e);
+    const clusters = e.cluster ? this.chain(e.cluster) : [];
+    this._free(clusters);
+    return { size: e.size, clusters: clusters.length };
+  }
+  _drop(e) {
     const mark = (i) => { const [lba, o] = e.slots.at(i), s = this.sec.get(lba); s[o] = 0xe5; this.sec.changed(lba); };
     mark(e.i);
     for (let i = e.i - 1; i >= 0; i--) {
@@ -409,9 +429,24 @@ class FatWriter extends Writer {
       if (s[o + 11] !== ATTR_LFN || s[o] === 0xe5) break;
       mark(i);
     }
-    const clusters = e.cluster ? this.chain(e.cluster) : [];
-    this._free(clusters);
-    return { size: e.size, clusters: clusters.length };
+  }
+  // the clusters of directory e and of all under it given back (rmtree); a directory reached twice is a broken volume
+  _rmtree(e, held, seen) {
+    if (seen.has(e.cluster)) throw new CardFsError(`FAT: the directory at cluster ${e.cluster} is reached twice`);
+    seen.add(e.cluster);
+    const sl = this._slots(e);
+    for (let i = 0; i < sl.count; i++) {
+      const [lba, o] = sl.at(i), s = this.sec.get(lba), first = s[o], attr = s[o + 11];
+      if (first === 0) break;
+      if (first === 0xe5 || first === 0x2e || attr === ATTR_LFN || attr & ATTR_LABEL) continue;
+      const cluster = (u16(s, o + 20) << 16 | u16(s, o + 26)) >>> 0;
+      if (attr & ATTR_DIR) { this._rmtree({ cluster }, held, seen); continue; }
+      const own = cluster ? this.chain(cluster) : [];
+      this._free(own);
+      held.files++; held.clusters += own.length;
+    }
+    this._free(sl.clusters);
+    held.dirs++; held.clusters += sl.clusters.length;
   }
 }
 
@@ -638,9 +673,27 @@ class ExfatWriter extends Writer {
     if (!e) throw new CardFsError(`${name}: no such file`);
     if (e.dir) throw new CardFsError(`${name} is a directory (only files are deleted here)`);
     const clusters = e.size ? this._open(e).clusters : [];
-    this._unset(e.set);
+    this._drop(e);
     this._free(clusters, !e.contiguous);
     return { size: e.size, clusters: clusters.length };
+  }
+  _drop(e) { this._unset(e.set); }
+  // as FatWriter's _rmtree, by the entry sets
+  _rmtree(e, held, seen) {
+    if (seen.has(e.cluster)) throw new CardFsError(`exFAT: the directory at cluster ${e.cluster} is reached twice`);
+    seen.add(e.cluster);
+    const dir = this._open(e);
+    for (const s of this._sets(dir)) {
+      const b = s.bytes;
+      if (b[0] !== FILE || s.n < 3 || b[32] !== STREAM) continue;
+      const x = { name: `the entry at ${s.i}`, set: null, cluster: u32(b, 32 + 20), size: u64(b, 32 + 24), contiguous: (b[33] & NO_FAT_CHAIN) !== 0 };
+      if (u16(b, 4) & ATTR_DIR) { this._rmtree(x, held, seen); continue; }
+      const own = x.size ? this._open(x).clusters : [];
+      this._free(own, !x.contiguous);
+      held.files++; held.clusters += own.length;
+    }
+    this._free(dir.clusters, !e.contiguous);
+    held.dirs++; held.clusters += dir.clusters.length;
   }
 }
 

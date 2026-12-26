@@ -6,7 +6,8 @@
 //                   given), the volume consistent by the reader's check (the chains, no cluster twice, none lost, the
 //                   FAT's copies alike and FSInfo's free count the FAT's on FAT32; the bitmap on exFAT, its backup boot
 //                   region untouched); a file replaced (its old clusters given back), a directory grown past its
-//                   cluster (on exFAT a contiguous one chained first), a file deleted with its long-name entries, an
+//                   cluster (on exFAT a contiguous one chained first), a file deleted with its long-name entries, a
+//                   directory deleted with all it holds and put again (over a broken chain: nothing written), an
 //                   empty file; refused: a name FAT32's 8.3 or exFAT's rules do not take (on FAT32 one that only Unicode's
 //                   upper-casing makes 8.3, by put and rm, and not found by the reader), a path through a file, a
 //                   missing file, a directory, a blank card, a FAT16 volume and a full card (the volume unchanged:
@@ -122,6 +123,22 @@ function fatUnits(ok) {
   ok(part.clusters === 5 && vp.find('PART.BIN')?.size === 5 * 512 && vp.chain(vp.find('PART.BIN').cluster).length === 5 && vp.freeClusters() === freeNow - 5 && vp.check().length === 0,
     `fill with 5 clusters: ${JSON.stringify(part)}, ${vp.freeClusters()} free (${freeNow} before), consistent: ${vp.check()}`);
   w.rm('PART.BIN');
+  // a directory deleted with all it holds (a computer's folder delete), then the same path put again
+  const keep = vol().list().map((x) => x.name).filter((n) => n !== 'OM3MOD').join(), free1 = vol().freeClusters();
+  w.put('OM3MOD/LOG/CORE.LOG', bytes(1300, 5));
+  const held = free1 - vol().freeClusters() + 3, t = w.rmtree('om3mod');
+  v = vol();
+  ok(t.files === 2 && t.dirs === 3 && t.clusters === held && v.find('OM3MOD') === null && v.freeClusters() === free1 + 3 && v.fsInfo().free === v.freeClusters() && v.list().map((x) => x.name).join() === keep && v.check().length === 0,
+    `rmtree: ${JSON.stringify(t)}, ${v.freeClusters()} free (${free1} before the log); the rest kept: ${v.list().map((x) => x.name)}; consistent: ${v.check()}`);
+  w.put('OM3MOD/SUB/LOOKS.BIN', b);
+  v = vol();
+  ok(same(v.data(v.find('OM3MOD/SUB/LOOKS.BIN')), b) && v.list(v.find('OM3MOD').cluster).length === 3 && v.check().length === 0, `the folder copied again: its new directory holds only the new entry; consistent: ${v.check()}`);
+  const snap2 = f.disk.slice(), sub2 = v.find('OM3MOD/SUB').cluster;
+  ok(throwsLike(() => w.rmtree('EMPTY'), /is a file, not a directory/) && throwsLike(() => w.rmtree('NONE'), /no such directory/) && throwsLike(() => w.rmtree('/'), /no file or directory name/) && same(f.disk, snap2), 'rmtree of a file, of a missing directory and of the root refused, the volume unchanged');
+  // a directory whose chain is broken: nothing of the delete is written
+  for (const at of [f.fat, fat2]) f.disk[at + 4 * sub2] = 0, f.disk[at + 4 * sub2 + 1] = 0, f.disk[at + 4 * sub2 + 2] = 0, f.disk[at + 4 * sub2 + 3] = 0;
+  const snap3 = f.disk.slice();
+  ok(throwsLike(() => w.rmtree('OM3MOD'), /reaches 0, outside/) && same(f.disk, snap3), 'rmtree over a broken chain: refused, the volume unchanged');
   // negative controls: the reader catches each of these on the written volume
   const control = (what, change, re) => {
     const g = buildFat32(), gw = openCardFs(diskDevice(g));
@@ -184,6 +201,16 @@ function exfatUnits(ok) {
   ok(throwsLike(() => w.put('BAD*NAME.TXT', a), /not an exFAT name/) && throwsLike(() => w.put('X'.repeat(256), a), /not an exFAT name/) && throwsLike(() => w.rm('DCIM'), /is a directory/)
     && throwsLike(() => w.put('LOOKS.BIN/X', a), /is a file/) && throwsLike(() => w.rm('NONE'), /no such file/), 'exFAT\'s forbidden names, a directory, a path through a file and a missing file refused');
   ok(throwsLike(() => w.put('NEW/BIG.BIN', new Uint8Array(vol().freeClusters() * 512 + 1)), /card is full/) && same(x.disk, snap), 'a full card: refused, the volume unchanged');
+  // a directory deleted with all it holds, and put again (DCIM: chained after it grew; Sub Dir's own directory in it)
+  const free1 = vol().freeClusters(), t = w.rmtree('om3mod');
+  v = vol();
+  ok(t.files === 1 && t.dirs === 2 && v.freeClusters() === free1 + t.clusters && t.clusters === 3 + 2 && v.find('OM3MOD') === null && v.find('DCIM') && v.check().length === 0,
+    `rmtree: ${JSON.stringify(t)}, ${v.freeClusters()} free (${free1} before); consistent: ${v.check()}`);
+  const t2 = w.rmtree('DCIM');
+  w.put('DCIM/P1010001.JPG', b);
+  v = vol();
+  ok(t2.files === 6 && t2.dirs === 1 && v.list(v.find('DCIM')).length === 1 && same(v.data(v.find('DCIM/P1010001.JPG')), b) && v.check().length === 0, `rmtree of DCIM ${JSON.stringify(t2)}, then put again: only the new file; consistent: ${v.check()}`);
+  ok(throwsLike(() => w.rmtree('LOOKS.BIN'), /is a file, not a directory/) && throwsLike(() => w.rmtree('NONE'), /no such directory/), 'rmtree of a file and of a missing directory refused');
   // negative controls on the written volume
   const y = buildExfat(), yw = openCardFs(diskDevice(y));
   yw.put('LOOKS.BIN', bytes(700));

@@ -2125,6 +2125,19 @@ if (take("USB select screen (E143)")) {
     bad += r.bad.length;
   }
 }
+// USB Storage: the card lent to the computer, its folder deleted and copied, the eject, the unplug with the lever on and
+// a photo after it (test_usbstore.mjs; docs/hle-gaps/4.10.md 4.10.10): each body in a process of its own
+if (take("USB Storage")) {
+  const { usbStoreUnits } = await import('../test/test_usbstore.mjs');
+  const u = usbStoreUnits(), test = new URL('../test/test_usbstore.mjs', import.meta.url).pathname;
+  const runs = await Promise.all(['E143', 'E146', 'E147', 'E144', 'E148'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [test, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
+  }));
+  console.log(`USB Storage: units ${u.checks - u.bad.length}/${u.checks}; ${runs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : `exit ${rc}`}`).join(', ')}`);
+  [...u.bad, ...runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`)))].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + runs.filter(([, rc]) => rc !== 0).length;
+}
 // the accelerometer: its sample without firmware, then checks/check_level.mjs on E146 and E147 and its PER_ROTATE
 // groups R1 and R2 (PER_ROTATE by default, with their mutant on E143) on E143, E146 and E147, and the tilt in the
 // status on E143 (test_tiltstatus.mjs), each in a process of its own

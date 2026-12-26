@@ -35,7 +35,7 @@ export const TOOLS = [
     card_locked: bool('Start with the lock switch of the card set (E143, E146, E147): needs card with a card the firmware formatted, or no_card. The tokens card:lock and card:unlock move it while the card is out.'),
     lens: str('The lens on the mount: a key such as "olympus-12-100-4", or a part only one has. "none": the default 12-40mm, its focal length and aperture free. Not on a body with a built-in lens.'),
     hdmi: str('"on" gives the camera its HDMI port (E143, E146, E147), which hdmi:plug, shot:hdmi: and om_screenshot\'s output "hdmi" need.', { enum: ['off', 'on'] }),
-    usb: str('What the token usb:plug plugs in: "cable" (the default), or "host", a USB host behind the cable: the camera shows its USB select screen (E143, E146, E147).', { enum: ['cable', 'host'] }),
+    usb: str('What the token usb:plug plugs in: "cable" (the default), or "host", a USB host behind the cable: the camera shows its USB select screen (E143, E146, E147); "storage", a computer that takes the card as a drive (the tokens usb:put, usb:eject and so on; E143, E144, E146, E147, E148).', { enum: ['cable', 'host', 'storage'] }),
     device: str('The display in use at the start.', { enum: ['tft', 'evf'] }),
     rotate: str('Whether the camera follows its orientation (the token tilt:). auto: where the body can.', { enum: ['auto', 'off', 'on'] }),
     sleep: str('"on" lets the camera switch itself off after its sleep time without a key (E143, E146, E147). Default: off, it stays awake.', { enum: ['off', 'on'] }),

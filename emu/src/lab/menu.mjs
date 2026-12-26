@@ -804,7 +804,7 @@ export class MenuLab extends T.TextDisplayLab {
       if ((r.d0 & 0xFFFF) !== TAKEOVER_MODULE || this.takeover_log === null) return;
       const site = disasm(r.mdr);
       this.module9_reads.push([tag(), site]);
-      if (!allowed.has(site)) {
+      if (!this.takeover_any && !allowed.has(site)) {        // (takeover_any: play.mjs usb_storage_start, S-TAKEOVER's value replaced)
         throw new MenuError(`S-TAKEOVER scope: module ${TAKEOVER_MODULE} state read from ${where(r.mdr)}, not one of the listed readers ${show([...allowed].sort((a, b) => a - b).map(hex))}`);
       }
     };

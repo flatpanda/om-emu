@@ -181,6 +181,8 @@ export function sessionUnits() {
     ['shutter_s=1/125', 'scene:shutter_s=1/125', 'scene'], ['af_point=X/Y', 'scene:af_point=0.5/0.5', 'scene'], ['layer.0.speed=2', 'scene:layer.0.speed=2', 'scene'], ['photo=FILE.jpg', 'scene:photo=a.jpg', 'scene'],
     ['sound:tone=HZ[,level=DB]', 'sound:tone=1000,level=-12', 'sound'], ['sound:off', 'sound:off', 'sound'], ['level=off', 'sound:tone=1000,level=-12/off', 'sound'],
     ['usb:plug', 'usb:plug', 'cable'], ['usb:unplug', 'usb:unplug', 'cable'], ['hdmi:plug', 'hdmi:plug', 'cable'], ['hdmi:unplug', 'hdmi:unplug', 'cable'],
+    ['usb:eject', 'usb:eject', 'usbhost'], ['usb:put:DOS/PATH=LOCAL', 'usb:put:OMKIT/A.BIN=a.bin', 'usbhost'], ['usb:mkdir:DOS/PATH', 'usb:mkdir:OMKIT', 'usbhost'],
+    ['usb:rm:DOS/PATH', 'usb:rm:A.TXT', 'usbhost'], ['usb:rmtree:DOS/PATH', 'usb:rmtree:OMKIT', 'usbhost'],
     ['shot:hdmi:FILE.png', 'shot:hdmi:h.png', 'shot'], ['card:in:2:size=GIB', 'card:in:2:size=64', 'card'],
   ];
   const flat = head.replace(/\n\/\/ ?/g, ' ');       // the header's lines joined: a form may run over a line's end

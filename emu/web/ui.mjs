@@ -43,6 +43,7 @@ export function portRows(d, live, usbHow = '') {
     usb: usb.refused ? { ...none, text: usb.refused } : { ...none, plug: on && usb.cable === 'out', unplug: on && usb.cable === 'in',
       text: usb.cable === null ? 'no session'
         : usb.host === 'on' ? [`cable ${usb.cable}`, 'a USB host behind it (S-USBHOST, A-SHIPDPS)', usb.cable === 'out' ? 'Plug in brings up the camera\'s USB screen' : '', usb.choice ? `${usb.choice} chosen` : '', usb.end].filter(Boolean).join(' · ')
+        : usb.computer ? `cable ${usb.cable} · the computer behind it ${usb.computer} (--usb storage, S-USBMSC)`
         : `cable ${usb.cable} (S-USBCABLE: the level at the sub-CPU's pin; no host answers behind it${usbHow ? `, so the screen stays: ${usbHow}` : ''})` },
     card2: c.refused ? { ...none, text: c.refused } : { ...none, remove: on && c.present, insert: on && !c.present, size: on && !had,
       text: [had ? (c.present ? 'in the slot' : 'out of the slot') : 'the slot is empty; Put in puts a new blank card in', had ? `a ${+(c.sectors / 2097152).toFixed(2)} GiB ${c.kind} card` : '', had && c.file ? `kept in ${c.file}` : ''].filter(Boolean).join(' · ') },
@@ -201,6 +202,7 @@ export function formatSessionText(d, s = {}, sessionHow = '') {
   const card = (d.card ? `the card kept in ${d.card}` : 'the card kept in memory while this player runs') + (d.card_size != null ? ` (a new card of ${d.card_size} GiB)` : '');
   const extra = [];
   if (d.usb === 'host') extra.push('a USB host behind the cable');
+  if (d.usb === 'storage') extra.push('a computer behind the USB cable that takes the card as a drive');
   if (d.sleep === 'on') extra.push('the camera sleeps by itself (H-SLEEP)');
   if (d.cpu2 && d.cpu2 !== 'auto') extra.push(`cpu2 ${d.cpu2}`);
   if (d.time && d.time !== 'machine') extra.push(`time ${d.time}`);

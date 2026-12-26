@@ -276,7 +276,7 @@ export class PlayApi {
   }
   sessionDoc() {
     const a = this.player.a;
-    return { host: null, lens: 'native', lens_model: null, lens_name: null, nvram: null, card: null, card_size: null, ...(this.opts.session ?? {}), hdmi: a.hdmi ?? 'off', ...(a.usb === 'host' ? { usb: 'host' } : {}), audio: a.audio ?? 'auto', rotate: rotateOn(a.rotate) ? 'on' : 'off', ...(a.sleep === 'on' ? { sleep: 'on' } : {}), debug_api: !!a.debug_api,
+    return { host: null, lens: 'native', lens_model: null, lens_name: null, nvram: null, card: null, card_size: null, ...(this.opts.session ?? {}), hdmi: a.hdmi ?? 'off', ...((a.usb ?? 'cable') !== 'cable' ? { usb: a.usb } : {}), audio: a.audio ?? 'auto', rotate: rotateOn(a.rotate) ? 'on' : 'off', ...(a.sleep === 'on' ? { sleep: 'on' } : {}), debug_api: !!a.debug_api,
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}), card_image: !!this.opts.cardImage };
   }
   // /api/controls' live rows as the model's UI_IN tables wire them (plus per-body control labels/names from BODY_CONTROLS):

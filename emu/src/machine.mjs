@@ -201,7 +201,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     write: (a, v, w, dbg) => { const off = a - ISC; if (w !== 1 || (off % ISC_STRIDE)) unknown('isc', 'write', ISC, off, w, v, dbg); isc[off / ISC_STRIDE] = v; } } });
   const lclock = new Clock();
   const bus = new Bus(m, boardKnows('play_banks') ? BOARD.play_banks : null, boardKnows('edit_pool') ? BOARD.edit_pool : null, BOARD.lv_bank,
-    boardKnows('work_pool') ? BOARD.work_pool : null);
+    boardKnows('work_pool') ? BOARD.work_pool : null, boardKnows('still_pool') ? BOARD.still_pool : null);
   bus.onRemap = windowRemapped;                // the decode slots of window pcs, the main-loop return (interp.mjs)
   const intc = new Intc(m);
   const scpu = new Scpu(m, lclock, intc, SCPU_DOORBELL);

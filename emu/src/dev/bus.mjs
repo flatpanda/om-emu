@@ -39,8 +39,9 @@ export class Bus {
   // banks, or null; bank: its lv_bank {base, size, count}, MM's live-view bank 0x0a, backed where the ranges above do not
   // hold it (the E144 family's at 0xdec39800 or 0xfaaf7400, src/fw/facts.mjs lvBank; the others' lies in E143's ranges
   // or the DRAM), or null; work: its work_pool [first, end), MM's pool of REC's work buffers (docs/hle-gaps/4.3.md
-  // 4.3.89), rounded out to 4 KiB, below the live-view banks, or null
-  constructor(machine = null, play = null, pool = null, bank = null, work = null) {
+  // 4.3.89), rounded out to 4 KiB, below the live-view banks, or null; still: its still_pool [first, end), MM's pool of
+  // the image library's pictures between a still's requests (4.3.92), rounded out alike, or null
+  constructor(machine = null, play = null, pool = null, bank = null, work = null, still = null) {
     this.m = machine;
     this.winreg = WINREG_RESET;
     this.nach_flushes = 0;                    // A-NACH-1
@@ -63,6 +64,11 @@ export class Bus {
     if (work) {
       const lo = Math.floor(work[0] / PAGE4K) * PAGE4K, hi = Math.ceil(work[1] / PAGE4K) * PAGE4K;
       if (!(lo < hi && hi <= LV[0][0] && (!pool || lo >= pool[1]))) throw new Error(`om1.bus: the work pool ${work.map((x) => '0x' + hex8Digits(x)).join('..')} is not between the edit pool and the live-view banks`);
+      this.base.push(lo); this.size.push(hi - lo);
+    }
+    if (still) {
+      const lo = Math.floor(still[0] / PAGE4K) * PAGE4K, hi = Math.ceil(still[1] / PAGE4K) * PAGE4K;
+      if (!(lo < hi && hi <= LV[0][0] && (!work || lo >= work[1]))) throw new Error(`om1.bus: the still pool ${still.map((x) => '0x' + hex8Digits(x)).join('..')} is not between the work pool and the live-view banks`);
       this.base.push(lo); this.size.push(hi - lo);
     }
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array

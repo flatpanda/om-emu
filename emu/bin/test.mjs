@@ -2166,8 +2166,7 @@ if (take("PTP host (E143, E146, E147)")) {
     const r = await spawnPool(process.execPath, [new URL('../test/test_ptphost.mjs', import.meta.url).pathname, 'session'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r];
   }));
-  for (const run of [ptpHostUnits, ptpHostSession, ptpNoCamcSession]) {
-    const r = await run();
+  for (const [run, r] of [[ptpHostUnits, await ptpHostUnits()], [ptpHostSession, await ptpHostSession()], [ptpNoCamcSession, await ptpNoCamcSession()]]) {
     console.log(`PTP host (E143) ${run.name}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     bad += r.bad.length;

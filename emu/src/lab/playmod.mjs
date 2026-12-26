@@ -78,7 +78,8 @@ import { CPU2_TASKS } from './cpu2.mjs';
 import { startsFor, OLY_TA_ST, AV_ON_DEMAND, AV_INIT_SITE } from './cpu1.mjs';
 import { dhtTables } from './jpeg.mjs';
 import { A, fact, ON_LAB_MODEL, MODEL } from '../fw/model.mjs';
-import { PLAY_TASKS_E143, PLAY_DECODE_E143, valueAt } from '../fw/facts-const.mjs';
+import { PLAY_TASKS_E143, PLAY_DECODE_E143, PLAY_DHT_E143, valueAt } from '../fw/facts-const.mjs';
+import { boardKnows } from '../fw/board.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { bank0 } from './rawframe.mjs';
 import { cicRun } from './rec.mjs';
@@ -90,7 +91,8 @@ class PlayModError extends FirmwareError {}
 // E143's play module (D):
 //   tasks   USTART5's starts in order: [the id word, the name its log gives] (0x501e9f10..0x501e9fab; src/fw/facts.mjs
 //           PLAY_TASKS_E143, playTasks)
-//   dht     the header maker's Huffman tables (op 0's copy at 0x50428f7f): their address and length
+//   dht     the header maker's Huffman tables (op 0's copy at 0x50428f7f): their address and length (src/fw/facts.mjs
+//           PLAY_DHT_E143, playDht: found by their form)
 //   prefilter  the image library's rows by scale ratio (0x504e23a5): the thresholds (halfwords, run-time 0x60690b78),
 //           the rows' pointers (run-time 0x606c5a84) and their number; a row's first halfword is its pre-reduction
 //           (the port's places on E146 and E147: their code loads both at the same places, E146 0x504d5a66 /
@@ -102,9 +104,9 @@ class PlayModError extends FirmwareError {}
 //           library's packing scales from (+16 / +18, 0x50477e57), the work buffer and its bytes, the destination's
 //           address, format, pitch, size and offsets (above; on E146 and E147 the source's address is 64-bit and
 //           the fields after it 8 bytes on, playDecode)
-const playModule = (tasks, d) => ({
+const playModule = (tasks, d, dht) => ({
   tasks,
-  dht: { at: A(0x60626338), bytes: 420 },
+  dht: { at: dht, bytes: 420 },
   prefilter: { thresholds: A(0x60690B78), rows: A(0x606C5A84), n: 40 },
   issue: { fn: d.issue, from: d.issue_from },
   wait: { fn: d.wait, from: d.wait_from },
@@ -112,16 +114,18 @@ const playModule = (tasks, d) => ({
 });
 const CIC_INIT = 0x51017051;     // the RAW codec's module init (src/lab/rec.mjs RECRAW_E143)
 const WAI = 4;
-// the play module runs natively where the rules read its start and its decode: E143, E146 and E147 (src/fw/facts.mjs
-// readPlacedFacts, on the bodies whose REC is recFile's version)
-export const PLAY_NATIVE = ON_LAB_MODEL || (valueAt(FACTS[MODEL], 'play.tasks') !== undefined && valueAt(FACTS[MODEL], 'play.decode') !== undefined);
+// the play module runs natively where the rules read its start and its decode and the board has the pipeline block the
+// decode runs on: E143, E146 and E147. The rules read both on the E144 family too, and the start on the E118 family
+// (docs/model-survey.md finding 193); their blocks are others (the E144 family's: src/dev/imgpipeold.mjs), and what the
+// session needs besides is not there yet
+export const PLAY_NATIVE = ON_LAB_MODEL || (boardKnows('imgpipe') && valueAt(FACTS[MODEL], 'play.tasks') !== undefined && valueAt(FACTS[MODEL], 'play.decode') !== undefined);
 
 export class PlayModule {
   // session: the play session; camapp: its camera application (src/lab/camapp.mjs), under control camapp 3
   constructor(session, camapp) {
-    if (!PLAY_NATIVE) throw new PlayModError(`the play module natively (camapp_play_native): ${MODEL}'s rules read no play.tasks or play.decode (src/fw/facts.mjs playTasks, playDecode)`);
+    if (!PLAY_NATIVE) throw new PlayModError(`the play module natively (camapp_play_native): ${MODEL}'s rules read no play.tasks or play.decode (src/fw/facts.mjs playTasks, playDecode), or its board has no pipeline block (src/fw/board.mjs imgpipe)`);
     this.s = session; this.lab = session.lab; this.ca = camapp;
-    this.P = playModule(fact('play.tasks', PLAY_TASKS_E143), fact('play.decode', PLAY_DECODE_E143));
+    this.P = playModule(fact('play.tasks', PLAY_TASKS_E143), fact('play.decode', PLAY_DECODE_E143), fact('play.dht', PLAY_DHT_E143));
     this.unit = this.lab.sim.m.devices.imgpipe ?? null;      // S-IMGPIPE (src/dev/imgpipe.mjs)
     if (!this.unit) throw new PlayModError('the play module natively: the board has no pipeline block (src/fw/board.mjs imgpipe)');
     this.tids = [];                // H-PLAYSTART: [tid, name] as started

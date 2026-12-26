@@ -51,7 +51,7 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { accelerometer, lensLock, reactive, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143, wifiManager, outputHolds } from '../src/fw/facts.mjs';
+import { accelerometer, lensLock, reactive, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, playTasks, playDht, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143, wifiManager, outputHolds } from '../src/fw/facts.mjs';
 import { LENS_STATE_E143, REACTIVE_VT_E143, ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143, WIFI_MANAGER_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
   TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, aePlanCommit, aeResult, aeMeter, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
@@ -788,17 +788,39 @@ const REC_FILE_FOUND = {
 // module's traces; the request builder's stores E146 0x518c2f2e (`add 36,a2`), 0x518c2fd3, 0x518c2fdb, 0x518c3026:
 // a 64-bit source address and the fields after it 8 bytes on; 2026-12-14, docs/hle-gaps/4.1.md 4.1.49: the
 // destination's x and y offsets, `movhu d0,(G + 8,An)` and `movhu d1,(G + 10,An)` after its size, E143 0x518b4687 /
-// 0x518b4697, E146 0x518c3065 / 0x518c3073, E147 the same form), none on the other 15 bodies
+// 0x518b4697, E146 0x518c3065 / 0x518c3073, E147 the same form). The bodies before the OM-1 (D, 2026-12-25;
+// docs/model-survey.md finding 193): the id words from each start sequence, the issue and the wait and their callers from
+// a scan of the calls, the fields from the builders of E144 (0x514b4000..0x514b4138), E130, E145 and E129; on the E118
+// family four tasks and no such request. dht: the header maker's DHT segment, the same 420 bytes once in each image (X)
+const playTasksAt = (main) => [[main, 'PLAY_MAIN'], [main - 2, 'PLAY_LOAD'], [main - 4, 'PLAY_IMAGE'], [main + 2, 'PLAY_SOUND']];
 const PLAY_FOUND = {
-  E143: { tasks: [[0x60042D58, 'PLAY_MAIN'], [0x60042D56, 'PLAY_LOAD'], [0x60042D54, 'PLAY_IMAGE'], [0x60042D5A, 'PLAY_SOUND'], [0x60042E12, 'PLAY_DECODE'], [0x60042E14, 'PLAY_LOADDRAW']],
+  E143: { dht: 0x60626338, tasks: [[0x60042D58, 'PLAY_MAIN'], [0x60042D56, 'PLAY_LOAD'], [0x60042D54, 'PLAY_IMAGE'], [0x60042D5A, 'PLAY_SOUND'], [0x60042E12, 'PLAY_DECODE'], [0x60042E14, 'PLAY_LOADDRAW']],
     decode: { issue: 0x5048F331, issue_from: [0x518B4476, 0x518B4792], wait: 0x5048F6E4, wait_from: [0x518B4484, 0x518B47A0],
       request: { src: 0, format: 8, width: 12, height: 14, area_width: 16, area_height: 18, work: 28, bytes: 36 }, dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14, x: 16, y: 18 } } },
-  E146: { tasks: [[0x60042D80, 'PLAY_MAIN'], [0x60042D7E, 'PLAY_LOAD'], [0x60042D7C, 'PLAY_IMAGE'], [0x60042D82, 'PLAY_SOUND'], [0x60042E3A, 'PLAY_DECODE'], [0x60042E3C, 'PLAY_LOADDRAW']],
+  E146: { dht: 0x6060ED90, tasks: [[0x60042D80, 'PLAY_MAIN'], [0x60042D7E, 'PLAY_LOAD'], [0x60042D7C, 'PLAY_IMAGE'], [0x60042D82, 'PLAY_SOUND'], [0x60042E3A, 'PLAY_DECODE'], [0x60042E3C, 'PLAY_LOADDRAW']],
     decode: { issue: 0x50481950, issue_from: [0x518C2DD5, 0x518C3187], wait: 0x50481D2A, wait_from: [0x518C2E0A, 0x518C31BC],
       request: { src: 0, format: 16, width: 20, height: 22, area_width: 24, area_height: 26, work: 36, bytes: 48 }, dest: { addr: 0, format: 16, pitch: 18, width: 20, height: 22, x: 24, y: 26 } } },
-  E147: { tasks: [[0x60042D00, 'PLAY_MAIN'], [0x60042CFE, 'PLAY_LOAD'], [0x60042CFC, 'PLAY_IMAGE'], [0x60042D02, 'PLAY_SOUND'], [0x60042DBA, 'PLAY_DECODE'], [0x60042DBC, 'PLAY_LOADDRAW']],
+  E147: { dht: 0x6062A5E0, tasks: [[0x60042D00, 'PLAY_MAIN'], [0x60042CFE, 'PLAY_LOAD'], [0x60042CFC, 'PLAY_IMAGE'], [0x60042D02, 'PLAY_SOUND'], [0x60042DBA, 'PLAY_DECODE'], [0x60042DBC, 'PLAY_LOADDRAW']],
     decode: { issue: 0x50490246, issue_from: [0x518CACBA, 0x518CB06C], wait: 0x50490620, wait_from: [0x518CACEF, 0x518CB0A1],
       request: { src: 0, format: 16, width: 20, height: 22, area_width: 24, area_height: 26, work: 36, bytes: 48 }, dest: { addr: 0, format: 16, pitch: 18, width: 20, height: 22, x: 24, y: 26 } } },
+  ...Object.fromEntries([
+    ['E144', 0x60041366, 0x6004142E, 0x5036209B, 0x503623E8, 0x514B3F03, 0x514B41DA, 0x60519888],
+    ['E148', 0x6004137E, 0x60041446, 0x50366B11, 0x50366E5E, 0x514B630A, 0x514B65E1, 0x6051E4C8],
+    ['E139', 0x60041178, 0x60041240, 0x5035DD5A, 0x5035E0A7, 0x5146283B, 0x51462B12, 0x604E94D4],
+    ['E134', 0x600413E0, 0x600414AE, 0x50378954, 0x50378CA1, 0x514A78FC, 0x514A7C0F, 0x605014D0],
+    ['E137', 0x60040B44, 0x60040C12, 0x503500E3, 0x50350430, 0x51296B87, 0x51296E9A, 0x604E2708],
+    ['E142', 0x60040910, 0x600409D4, 0x50331B9C, 0x50331EE9, 0x50C4D20D, 0x50C4D4E4, 0x604DA7E0],
+    ['E140', 0x600408E4, 0x600409A8, 0x5033F9F8, 0x5033FD45, 0x50C4AED4, 0x50C4B1AB, 0x604DC170],
+    ['E125', 0x60040C2A, 0x60040CFA, 0x5036C243, 0x5036C590, 0x50CA7858, 0x50CA7B6B, 0x604FBEB4],
+    ['E145', 0x600411E8, 0x600412AA, 0x50344979, 0x50344CD4, 0x50B82D33, 0x50B8305A, 0x604A158C],
+    ['E133', 0x60420BBC, 0x60420C88, 0x5034BF20, 0x5034C26D, 0x50BD3E69, 0x50BD417C, 0x608B0248],
+    ['E130', 0x60420A78, 0x60420B44, 0x50359B98, 0x50359EE5, 0x50BB98D3, 0x50BB9BE6, 0x608B9548],
+    ['E129', 0x60420EE0, 0x60420FA8, 0x5032CE7E, 0x5032D1CB, 0x50B557A7, 0x50B55AA9, 0x6084C078],
+    ['E132', 0x60420F88, 0x60421050, 0x5032FC5B, 0x5032FFA8, 0x50B586CC, 0x50B589DF, 0x608580D4],
+  ].map(([code, main, decode, issue, wait, from1, from2, dht]) => [code, { dht, tasks: [...playTasksAt(main), [decode, 'PLAY_DECODE'], [decode + 2, 'PLAY_LOADDRAW']],
+    decode: { issue, issue_from: [from1, from2], wait, wait_from: [from1 + 14, from2 + 14],
+      request: { src: 0, format: 8, width: 12, height: 14, area_width: 16, area_height: 18, work: 28, bytes: 36 }, dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14, x: 16, y: 18 } } }])),
+  ...Object.fromEntries([['E118', 0x60040CFA, 0x60645B38], ['E122', 0x60040D0E, 0x60641134], ['E120', 0x60040C6E, 0x60618B0C]].map(([code, main, dht]) => [code, { dht, tasks: playTasksAt(main), decode: undefined }])),
 };
 // REC_IMAGE's task natively (rec_image; src/fw/facts.mjs recImage), where recFile reads REC_FILE's parts: E143's as
 // src/lab/rec.mjs gave them by hand before the rule (REC_IMAGE_E143, D), E146's and E147's as read in their code (D,
@@ -2417,7 +2439,7 @@ export function factsTests() {
       ok(got4[0] === 'none' && /2 bulb stores/.test(got4[1]) && /does not read Tv's limits/.test(got4[2]) && /0 stores of an Sv's ISO/.test(got4[3]) && got4[4] === 'read', `E144's changed Exif exposure refused: ${JSON.stringify(got4)}`);
     }
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_image, REC_IMAGE_FOUND[code] ?? null), `${code}: rec_image ${hx(placed?.rec_image ?? placed)}, found ${hx(REC_IMAGE_FOUND[code] ?? 'none')}`);
-    if (code === 'E143' || PORTS[code]) ok(same(placed?.play?.tasks, PLAY_FOUND[code]?.tasks) && same(placed?.play?.decode, PLAY_FOUND[code]?.decode), `${code}: play.tasks and play.decode ${hx(placed?.play ? { tasks: placed.play.tasks, decode: placed.play.decode } : placed)}, found ${hx(PLAY_FOUND[code] ?? 'none')}`);
+    if (code === 'E143' || PORTS[code]) ok(same(placed?.play?.tasks, PLAY_FOUND[code]?.tasks) && same(placed?.play?.decode, PLAY_FOUND[code]?.decode) && placed.play.dht === PLAY_FOUND[code]?.dht, `${code}: play.tasks, play.decode and play.dht ${hx(placed?.play ? { tasks: placed.play.tasks, decode: placed.play.decode, dht: placed.play.dht } : placed)}, found ${hx(PLAY_FOUND[code] ?? 'none')}`);
     // playDecode refuses a builder without the destination's offsets: E143's image with the y offset's store
     // `movhu d1,(18,a2)` (0x518b4697) made `movhu d1,(20,a2)`, a field no rule reads (docs/hle-gaps/4.1.md 4.1.49)
     if (code === 'E143') {
@@ -2426,6 +2448,18 @@ export function factsTests() {
       let why = 'read';
       try { playDecode(m, PLAY_ISSUE_E143); } catch (e) { why = /no u16 store of the destination's pitch, size and offsets at 18 after/.test(e.message) || e.message; }
       ok(run[0x518B4697 - 0x50000000] === 0xF8 && run[0x518B4699 - 0x50000000] === 18 && why === true, `playDecode: the builder without the y offset's store refused: ${why}`);
+    }
+    // and the older forms' refusals: E144's image with another work buffer store's register, with a format of the OM-1's
+    // library beside its own, with three of the four last starts' names (PLAY_DECODE's log name loaded elsewhere), E118's
+    // with one of its four, and a DHT whose first table counts 13 codes
+    if (code === 'E144' || code === 'E118') {
+      const refused = (f, edits, re) => { const m = img.slice(); for (const [at, v] of edits) m[at - 0x50000000] = v; try { f(m); return 'read'; } catch (e) { return re.test(e.message) || e.message; } };
+      const dhtAt = PLAY_FOUND[code].dht - MODELS[code].image_base + 0x50000000;
+      const got5 = [refused(playDht, [[dhtAt + 5, img[dhtAt + 5 - 0x50000000] + 1]], /0 DHT segments/), ...(code === 'E144' ? [
+        refused((m) => playDecode(m, PLAY_FOUND.E144.decode.issue), [[0x514B4012, 0x61]], /0 stores of the work buffer/),
+        refused((m) => playDecode(m, PLAY_FOUND.E144.decode.issue), [[0x514B405B, 0x02], [0x514B405C, 0x1C]], /the formats of two libraries/),
+        refused(playTasks, [[0x5018FF32 + 4 * 27 + 1, 0xDD]], /no task start logged as PLAY_DECODE/)] : [refused(playTasks, [[0x50176E9A + 27 + 1, 0xDD]], /no task start logged as PLAY_LOAD/)])];
+      ok(got5.every((x) => x === true), `${code}'s changed play module refused: ${JSON.stringify(got5)}`);
     }
     // recImage refuses a form it does not know rather than reading it: E143's image with REC_IMAGE's queue read made
     // `mov (Q),d2` (0x50541c4e: fc ae -> fc a2) and with the shared init's bind to entry 6 (0x5054dcca: mov 7,d0 -> 6)

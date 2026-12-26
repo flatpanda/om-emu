@@ -10807,8 +10807,11 @@ export function heapMemory(img, malloc, free) {
 // NUL-terminated strings of PLAY_TASK_NAMES (E143 0x501e9f10..0x501e9fab, the names from 0x602c55b8; E146
 // 0x501f0514.., E147 0x501f82e4.., each start PLAY_START_STEP bytes after the one before, D). Returns [[W, name]] in
 // that order (W the task's id word, run-time), or undefined where no name's string is loaded so; throws where a name
-// has not one such load, the starts are not consecutive or call two functions.
-const PLAY_START = [0xfc, 0xac, null, null, null, null, 0x18, 0xdd], PLAY_START_NAME = 14, PLAY_START_STEP = 0x1b;
+// has not one such load, the starts are not consecutive or call two functions. The bodies before the OM-1 have the same
+// sequence (D, all 16; docs/model-survey.md finding 193): six starts on the E144 family, the first four alone on the E118
+// family (E118 0x50176e8c.., E122 0x5018704d.., E120 0x5016c88b..), whose module has no PLAY_DECODE and no PLAY_LOADDRAW
+// (E118's PLAY_LOAD decodes, 0x50b1638e, and PLAY_IMAGE scales, 0x50b16cb2); any other set of names is refused.
+const PLAY_START = [0xfc, 0xac, null, null, null, null, 0x18, 0xdd], PLAY_START_NAME = 14, PLAY_START_STEP = 0x1b, PLAY_TASKS_SMALL = 4;
 export function playTasks(img) {
   const rule = 'playTasks', { base } = imageBase(img);
   const starts = PLAY_TASK_NAMES.map((name) => {
@@ -10817,6 +10820,7 @@ export function playTasks(img) {
     return loads.length ? loads[0] - PLAY_START_NAME : null;
   });
   if (starts.every((p) => p === null)) return undefined;
+  if (starts.slice(PLAY_TASKS_SMALL).every((p) => p === null)) starts.length = PLAY_TASKS_SMALL;
   const missing = PLAY_TASK_NAMES.filter((n, k) => starts[k] === null);
   if (missing.length) throw new Error(`${rule}: no task start logged as ${missing.join(', ')}`);
   const apart = starts.findIndex((p, k) => k > 0 && p !== starts[k - 1] + PLAY_START_STEP);
@@ -10849,8 +10853,17 @@ export function playTasks(img) {
 //   apart (the resizer page's +0xb588, docs/hle-gaps/4.1.md 4.1.51; INFO's 24). The destination's stores lie within
 //   0x60 bytes of its 3074 load (the offsets' 0x50 to 0x54 bytes on), from any data register (E143's y from d1), the
 //   source's within 0x40 of its 7170 load, from d0.
+// The E144 family's thirteen bodies have the same builder with the library's older format numbers, 1794 (2c 02 07) for
+// 7170 and 770 (2c 02 03) for 3074, and E143's fields at E143's offsets (D; docs/model-survey.md finding 193). The work
+// buffer's address and bytes are written through other registers there (read by one form, E143's among them):
+// - its address: `mov (8,Am),d0; mov d0,(An)`, An the address register `mov W,An` (90/95/9a/9f W) or `add W,An` (20..23 W)
+//   set before it: E144 0x514b4001 `mov 28,a2`, 0x514b400f; E130 0x50bb9a3d `mov 28,a0`, 0x50bb9a47; E129 with `mov d3,a1`
+//   (f1 ed) between the two (0x50b55914..0x50b55919);
+// - its bytes: `mov Dm,(K,An)` right before the format's load, a 2-byte load of an address register between them or not:
+//   E144 0x514b40a4 `mov d1,(8,a2); mov d3,a2`, E145 0x50b82f10 `mov d0,(8,a0)`, E130 0x50bb9ab0 `mov d1,(8,a0)`.
 // Returns PLAY_DECODE_E143's shape; throws where the issue has not two callers or a part is not found.
-const PLAY_WAIT_SPAN = 0x40, PLAY_FIELDS_SPAN = 0x40, PLAY_DEST_SPAN = 0x60;
+const PLAY_WAIT_SPAN = 0x40, PLAY_FIELDS_SPAN = 0x40, PLAY_DEST_SPAN = 0x60, PLAY_WORK_SPAN = 0x12;
+const PLAY_FORMATS = [[7170, 3074], [1794, 770]];         // [source, destination]: the OM-1's library, the E144 family's
 export function playDecode(img, issue) {
   const rule = 'playDecode', D = (o) => h8(0x50000000 + o);
   const calls = callsTo(img, issue - 0x50000000);
@@ -10867,9 +10880,13 @@ export function playDecode(img, issue) {
   if (waits[0].to !== waits[1].to || waits[0].to === issue - 0x50000000) throw new Error(`${rule}: the calls after the issue's go to ${waits.map((w) => D(w.to)).join(', ')}, want one function besides the issue`);
   // the request's builder: between the two calls
   const [c1, c2] = calls, from = c1 + 7;
-  const f7170 = oneAt(img, [0x2c, 0x02, 0x1c], rule, 'loads of 7170', from, c2);
-  const f3074 = oneAt(img, [0x2c, 0x02, 0x0c], rule, 'loads of 3074', from, c2);
-  if (f7170 === null || f3074 === null) throw new Error(`${rule}: no ${f7170 === null ? 'source format 7170' : 'destination format 3074'} between the issue's calls ${D(c1)} and ${D(c2)}`);
+  const [form, ...others] = PLAY_FORMATS.map(([src, dst]) => {
+    const load = (v) => oneAt(img, [0x2c, v & 0xff, v >> 8], rule, `loads of ${v}`, from, c2);
+    return { src, dst, fs: load(src), fd: load(dst) };
+  }).filter((f) => f.fs !== null || f.fd !== null);
+  if (form === undefined || others.length) throw new Error(`${rule}: ${form === undefined ? 'no source format' : 'the formats of two libraries'} (${PLAY_FORMATS.map(([v]) => v).join(', ')}) between the issue's calls ${D(c1)} and ${D(c2)}`);
+  const { fs, fd } = form;
+  if (fs === null || fd === null) throw new Error(`${rule}: no ${fs === null ? `source format ${form.src}` : `destination format ${form.dst}`} between the issue's calls ${D(c1)} and ${D(c2)}`);
   // `movhu d0,(d8,An)` (f8 70..73), or of any Dm with anyD (f8 70..7f: E143's y offset is d1's, f8 76)
   const stores = (p, span = PLAY_FIELDS_SPAN, anyD = false) => { const out = [], mask = anyD ? 0xf0 : 0xfc; for (let q = p; q < p + span; q++) if (img[q] === 0xf8 && (img[q + 1] & mask) === 0x70) out.push([q, img[q + 2]]); return out; };
   const firstStore = (p, what) => {
@@ -10877,22 +10894,55 @@ export function playDecode(img, issue) {
     if (!s || s[0] > p + 8) throw new Error(`${rule}: no u16 store of the ${what} right after its load ${D(p)}`);
     return s[1];
   };
-  const F = firstStore(f7170 + 3, 'source format'), G = firstStore(f3074 + 3, 'destination format');
+  const F = firstStore(fs + 3, 'source format'), G = firstStore(fd + 3, 'destination format');
   const has = (p, offs, what, span, anyD) => { const got = stores(p, span, anyD).map(([, o]) => o); const lost = offs.filter((o) => !got.includes(o)); if (lost.length) throw new Error(`${rule}: no u16 store of the ${what} at ${lost.join(', ')} after ${D(p)}`); };
-  has(f7170, [F + 2, F + 4, F + 6, F + 8, F + 10], 'source\'s sizes');
-  has(f3074, [G + 2, G + 4, G + 6, G + 8, G + 10], 'destination\'s pitch, size and offsets', PLAY_DEST_SPAN, true);
-  const K = [5, 3].map((k) => f7170 - k).find((q) => bytesAt(img, q, [0xf8, 0x12]) && (q + 3 === f7170 || bytesAt(img, q + 3, [0x5e, 0x08])));
-  if (K === undefined) throw new Error(`${rule}: no \`mov d0,(K,a2)\` of the work buffer's bytes right before ${D(f7170)}`);
-  const ws = oneAt(img, [0xf8, 0x00, 0x08, 0x62], rule, 'work buffer stores', from, f7170);
-  let W = null;
-  for (let q = ws - 2; ws !== null && q >= ws - 0x10 && W === null; q--) if ((img[q] === 0x9a || img[q] === 0x22) && wholeTo(img, q, ws)) W = img[q + 1];
-  if (W === null) throw new Error(`${rule}: no \`mov W,a2\` or \`add W,a2\` before the work buffer's store ${ws === null ? '(none)' : D(ws)}`);
+  has(fs, [F + 2, F + 4, F + 6, F + 8, F + 10], 'source\'s sizes');
+  has(fd, [G + 2, G + 4, G + 6, G + 8, G + 10], 'destination\'s pitch, size and offsets', PLAY_DEST_SPAN, true);
+  // the work buffer: `mov (8,Am),d0` (f8 00..03 08), a `mov Dm,An` (f1 e0..ef) or not, `mov d0,(An)` (60..63)
+  const works = [];
+  for (let q = from; q < fs; q++) {
+    if (img[q] !== 0xf8 || img[q + 1] > 3 || img[q + 2] !== 8) continue;
+    const p = img[q + 3] === 0xf1 && (img[q + 4] & 0xf0) === 0xe0 ? q + 5 : q + 3, an = img[p] & 3;
+    if ((img[p] & 0xfc) !== 0x60 || (p > q + 3 && (img[q + 4] & 3) === an)) continue;
+    for (let w = q - 2; w >= q - PLAY_WORK_SPAN; w--) if ((img[w] === (0x90 | 5 * an) || img[w] === (0x20 | an)) && wholeTo(img, w, q)) { works.push([q, an, img[w + 1]]); break; }
+  }
+  if (works.length !== 1) throw new Error(`${rule}: ${works.length} stores of the work buffer behind \`mov W,An\` or \`add W,An\` before ${D(fs)}${works.map(([q]) => ` ${D(q)}`).join('')}, want one`);
+  const [[, an, W]] = works;
+  // its bytes: `mov Dm,(K,An)` (f8 10..1f) with the same An, then the format's load or a 2-byte load of an address register
+  // (`mov (d8,sp),An` 5c..5f, `mov Dm,An` f1 e0..ef)
+  const setAn = (q) => (img[q] & 0xfc) === 0x5c || (img[q] === 0xf1 && (img[q + 1] & 0xf0) === 0xe0);
+  const K = [fs - 5, fs - 3].find((q) => img[q] === 0xf8 && (img[q + 1] & 0xf3) === (0x10 | an) && (q + 3 === fs || setAn(q + 3)));
+  if (K === undefined) throw new Error(`${rule}: no \`mov Dm,(K,a${an})\` of the work buffer's bytes right before ${D(fs)}`);
   const ret = (c) => 0x50000000 + c.at + c.len;
   return {
     issue, issue_from: calls.map((c) => 0x50000000 + c + 7), wait: 0x50000000 + waits[0].to, wait_from: waits.map(ret),
     request: { src: 0, format: F, width: F + 4, height: F + 6, area_width: F + 8, area_height: F + 10, work: W, bytes: W + img[K + 2] },
     dest: { addr: 0, format: G, pitch: G + 2, width: G + 4, height: G + 6, x: G + 8, y: G + 10 },
   };
+}
+
+// The JPEG header maker's Huffman tables (fact 'play.dht', src/lab/playmod.mjs A-JPEGDHT-1): the run-time address of the
+// image's one whole DHT segment, ff c4 01 a2 and then four tables, each a class and id byte, 16 counts and as many codes
+// as they add up to: 0x00 and 0x01 of 12, 0x10 and 0x11 of 162 (E143 0x60626338: its op 0 copies the 420 bytes,
+// 0x50428f7f, D; the same bytes on all 19, X). Throws on none or two.
+const DHT_HEAD = [0xff, 0xc4, 0x01, 0xa2], DHT_CODES = new Map([[0x00, 12], [0x10, 162], [0x01, 12], [0x11, 162]]);
+export const PLAY_DHT_BYTES = 420;
+export function playDht(img) {
+  const found = [];
+  for (let o = img.indexOf(0xff); o >= 0; o = img.indexOf(0xff, o + 1)) {
+    if (img[o + 1] !== DHT_HEAD[1] || !bytesAt(img, o, DHT_HEAD)) continue;
+    const ids = new Set();
+    let p = o + DHT_HEAD.length;
+    while (p < o + PLAY_DHT_BYTES) {
+      const n = img.subarray(p + 1, p + 17).reduce((a, b) => a + b, 0);
+      if (DHT_CODES.get(img[p]) !== n) break;
+      ids.add(img[p]);
+      p += 17 + n;
+    }
+    if (p === o + PLAY_DHT_BYTES && ids.size === DHT_CODES.size) found.push(imageBase(img).base + o);
+  }
+  if (found.length !== 1) throw new Error(`playDht: ${found.length} DHT segments of the four tables${found.map((a) => ` ${h8(a)}`).join('')}, want one`);
+  return found[0];
 }
 
 // CPU 3's MDET_DL and the subject frames (facts 'subject' and 'mdet', src/lab/subject.mjs and mdet.mjs; the parts are
@@ -11343,8 +11393,11 @@ export function readPlacedFacts({ img, at }) {
   }
   // TAKE's own fills of a still's shot as H-TAKEFILLS runs them, on the same bodies
   if (recF !== undefined) facts.take_fills = takeFills(img, at, recF.exif);
-  // the play module's start and its view decode at the image library, on the same bodies
-  const playIssue = recF !== undefined ? at(PLAY_ISSUE_E143) : null, playStarts = recF !== undefined ? playTasks(img) : undefined;
+  // the play module's start on every body, its view decode at the image library where PLAY_DECODE asks for it (finding
+  // 193: not on the E118 family, where the port has E143's issue at the library's synchronous resize, of 19 callers), and
+  // the header maker's Huffman tables
+  const playStarts = playTasks(img), playIssue = playStarts?.some(([, name]) => name === 'PLAY_DECODE') ? at(PLAY_ISSUE_E143) : null;
+  facts.play.dht = playDht(img);
   if (playStarts !== undefined) facts.play.tasks = playStarts;
   if (playIssue !== null) facts.play.decode = playDecode(img, playIssue);
   // CPU 3's MDET and the subject frames, on the same bodies

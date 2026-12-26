@@ -359,6 +359,6 @@ export const PLAY_DECODE_E143 = {
   dest: { addr: 0, format: 8, pitch: 10, width: 12, height: 14, x: 16, y: 18 },
 };
 export const REACTIVE_VT_E143 = { camera: 0x60EF0B88, still: 0x60EF81D0 };
-export const PLAY_ISSUE_E143 = PLAY_DECODE_E143.issue;
+export const PLAY_ISSUE_E143 = PLAY_DECODE_E143.issue, PLAY_DHT_E143 = 0x60626338;
 export const SHOOT_HIST_E143 = { event: 944, off: 64,
   osd: { queue_word: 0x60043698, check: 0x51015E30, draw: 0x51015F9A, done: 0x5101608A, series: 68, masks: 60 } };

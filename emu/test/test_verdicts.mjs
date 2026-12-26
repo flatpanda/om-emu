@@ -8,6 +8,10 @@
 //                  gives the watchdog's word (the compact map, and E143, E146 and E147, board scpu.watchdog) and is kept
 //                  in lab.watchdog_sets (elsewhere it ends at the unknown word); with 1 it ends with the
 //                  verdict, and so does a caller of the firmware's own that gives 1 (the fact's callers, read here)
+//   restartSession (the process's body; run on E143, E144 and E148) onReset 'restart': the same request starts the camera
+//                  again within its step, with the card file, the nvram file's settings and the dial's position kept and
+//                  the USB cable out, and it works on; twice; the controls: a setting not saved before is the old one,
+//                  a lab error that is no reset still fails, and without the option the step fails
 //   nmiSession     (the process's body; E143, E146 and E147, and any other) --cpu-faults report (src/lab/nmi.mjs): a
 //                  function of the image poked with a word load, called with an odd address and with an unmapped one,
 //                  and poked with an unknown opcode, fails with the firmware's own report: MISSA, MEM and UNIMP, the
@@ -34,7 +38,7 @@
 //   0x50016875, 8 flag 0x50016add, 0x100 and 0x200 data queue send and receive 0x50016713, 0x500163c1) to +0x0e, its +0
 //   (the id) to +0x12 and WAI to +0x0c; a timed wait keeps its ticks at +0x24 (0x50016831), which the wake-up clears
 //   (0x50013785); the kinds 0x40 and 0x80 are ITRON's message box and mutex (X, D 0x50011407)
-//   node emu/test/test_verdicts.mjs [units|reset|nmi|core|wait|blocked]
+//   node emu/test/test_verdicts.mjs [units|reset|restart|nmi|core|wait|blocked]
 import { fileURLToPath } from 'node:url';
 
 const tester = () => {
@@ -164,6 +168,73 @@ export async function resetSession() {
     ok(!f.ok && VERDICT.test(f.error) && new RegExp(`${dis(c.o)}, and waits for it at \\S+ ${dis(c.o + c.len)}`).test(f.error), `${MODEL}: the caller at ${hx(D + c.o)}: ${f.error ?? 'ok'}`);
   }
   s.close();
+  return t;
+}
+
+// The power-off the firmware starts itself (E144, E148): the factory reset posts the application a job (E148 0x50879b55)
+// whose callback (0x50879a28) calls startShutDown(1, 9, 0). Read by the callback's shape, `mov 1,d0; mov 9,d1; mov
+// 0,a0; call`, and by the job's load of its address. As it is, the camera stays off; with the reason poked to 11, the
+// one of a restart, the power-off leaves an alarm of 1 s running and the session starts the camera again
+async function ownPowerOff(s, step, ok) {
+  const { MODEL, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const img = Buffer.from(s.player.session.lab.image), at = img.indexOf(Buffer.from('f8fefc800185099000cd', 'hex')), rt = IMAGE_BASE + at;
+  const load = img.indexOf(Buffer.from([0xfc, 0xdd, ...le(rt)])), post = `call:${hx(0x50000000 + load - 0x1c)}`;
+  ok(at > 0 && load > 0 && img[load - 0x1c] === 0x80 && img[load - 0x1b] === 28, `${MODEL}: the factory reset's power-off job: ${hx(at)}, ${hx(load)}`);
+  step(post);
+  const off = step('wait:4000');
+  ok(off.phase === 'off' && off.supply_cut?.why === "the firmware's own power-off" && off.supply_cut.alarm_s === undefined && !off.reset, `${MODEL}: the factory reset's power-off: ${off.phase} ${JSON.stringify(off.supply_cut)}`);
+  step('restart');
+  step(`write:${hx(rt + 6)}=0b`);
+  step(post);
+  const on = step('wait:4000');
+  ok(on.phase === 'running' && on.supply_cut?.alarm_s === 1 && on.reset?.seconds === 1 && /start alarm/.test(on.reset.from), `${MODEL}: the power-off with a restart: ${on.phase} ${JSON.stringify(on.supply_cut)} ${JSON.stringify(on.reset)}`);
+  step('menu');
+}
+export async function restartSession() {
+  const t = tester(), { ok } = t;
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const { openSession } = await import('../host/session.mjs');
+  const { MODEL, MODEL_INFO, fact } = await import('../src/fw/model.mjs');
+  const { WATCHDOG_E143 } = await import('../src/fw/facts.mjs');
+  const { usbRefusal } = await import('../src/lab/play.mjs');
+  const ask = `call:${hx(fact('scpu.watchdog', WATCHDOG_E143).set)}:d0=1`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-reset-'));
+  try {
+    const o = { model: MODEL, card: path.join(dir, 'card.img'), nvram: path.join(dir, 'nvram.json') };
+    const s = await openSession({ ...o, onReset: 'restart' });
+    const step = (tok) => { const r = s.step(tok); ok(r.ok, `${MODEL} ${tok}: ${r.error ?? 'ok'}`); return r; };
+    ok(s.first.ok, `${MODEL}: the start: ${s.first.error ?? 'ok'}`);
+    const sleep = () => step('setting:MODE_SLEEP').setting?.value, usb = usbRefusal() === null;
+    const was = sleep(), saved = was === 180 ? 300 : 180;
+    step(`SET:MODE_SLEEP=${saved}`);                         // saved by the lever's off
+    step('power:off');
+    step('restart');
+    ok(sleep() === saved, `${MODEL}: the setting the power-off saved`);
+    const card = step('card-ls').card;
+    step('switch:mode_dial+1');
+    const at = s.player.session.positions();
+    step(`SET:MODE_SLEEP=${was}`);                           // not saved
+    if (usb) step('usb:plug');
+    for (const k of [1, 2]) {
+      // the second in the lab's own tick, as the firmware's tasks ask for it: the Player ends the session there
+      if (k === 2) { const p = s.player.session, set = fact('scpu.watchdog', WATCHDOG_E143).set; p.idle_slice = () => p.lab.call(set, { d0: 1 }); }
+      const r = step(k === 1 ? ask : 'wait:500');
+      ok(r.reset?.seconds === 1 && r.reset.usb === (!usb ? null : k === 1 ? 'in' : 'out') && r.reset.session === 2 + k && r.phase === 'running', `${MODEL}: reset ${k}: ${JSON.stringify(r.reset)} ${r.phase}`);
+      ok(JSON.stringify(r.carried) === JSON.stringify(at) && s.player.session.mode_index === at.mode_dial, `${MODEL}: the controls ${JSON.stringify(r.carried)}, before ${JSON.stringify(at)}`);
+      ok(sleep() === saved, `${MODEL}: the saved setting after reset ${k}`);
+      ok(JSON.stringify(step('card-ls').card) === JSON.stringify(card), `${MODEL}: the card's files after reset ${k}`);
+      if (usb) ok(!s.player.session.usb_cable_in(), `${MODEL}: the cable is out after reset ${k}`);
+    }
+    step('menu');
+    if (MODEL_INFO.power_to_cut) await ownPowerOff(s, step, ok);
+    const bad = s.step('call:0xe0000000');
+    ok(!bad.ok && !bad.reset, `${MODEL} control: a call outside the memory is no reset: ${bad.error}`);
+    const sum = s.close();
+    ok(sum.resets.length === (MODEL_INFO.power_to_cut ? 3 : 2) && sum.stand_ins.includes('A-RESET-1'), `${MODEL}: the summary: ${JSON.stringify(sum.resets)}`);
+    const c = await openSession(o), r = c.step(ask);
+    ok(!r.ok && !r.reset && /asked for a reset/.test(r.error), `${MODEL} control: the default fails: ${r.error ?? 'ok'}`);
+    c.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   return t;
 }
 
@@ -316,7 +387,7 @@ export async function blockedSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const which = process.argv[2] ?? 'all', parts = { units: verdictUnits, reset: resetSession, nmi: nmiSession, core: coreSession, wait: waitUnits, blocked: blockedSession };
+  const which = process.argv[2] ?? 'all', parts = { units: verdictUnits, reset: resetSession, restart: restartSession, nmi: nmiSession, core: coreSession, wait: waitUnits, blocked: blockedSession };
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     if (!parts[k]) { console.error(`test_verdicts.mjs: ${k}: not ${Object.keys(parts).join(' or ')}`); process.exit(2); }

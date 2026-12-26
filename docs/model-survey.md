@@ -138,7 +138,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    application's trace calls `0x50d19e11`). The next event took the PC state's USB-disconnect handler (`0x50cf0da1`),
    whose power-off post S-NOPOWEROFF stepped over. E134 alone reads `0x0400` at polarity 1, so its bit 0 was state 1, no
    cable, and only E134 took S2 (X). E144's and E137's power lever `0x000c` has polarity 1, so it was off too: with no
-   cable and the lever off E144's start powers off (the final loop `0x5004da5b`, X), with both in their other states it
+   cable and the lever off E144's start powers off (the loop `0x5004da5b`, X; its IO expander driver's failure reset,
+   hle-gaps/4.7.md 4.7.63), with both in their other states it
    reaches shooting and S2 writes its card image (X). The idle image now sets these two switches by state on every
    ported body (`src/lab/play.mjs` IDLE_SWITCH_STATES: the lever on, no cable) but in the group of the HDMI report,
    which the firmware's group-4 producer pushes from its own image: on E146 and E147 `0x0400` is there, the SCPU port
@@ -3873,7 +3874,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      (E143 `0x503eee94`), at most 5 s of lab time on. The call comes in the lever's step on most bodies, 60 ms later on
      E137, and about 3.4 s later on E145, E129 and E132 when their warning screen comes first. With nothing changed the
      call writes nothing and still ends the wait: running on past it stopped ten bodies in parts the lab does not have
-     (E130 `0x5004cabf`, E144 `0x5004da5b`). A session without S-NVRAM closes as before. While a movie is being recorded
+     (E130 `0x5004cabf`, E144 `0x5004da5b`; since 2026-12-24 E144 and E148 run on to the supply cut, hle-gaps/4.7.md 4.7.63). A session without S-NVRAM closes as before. While a movie is being recorded
      the application makes no save at the lever's off (X, five bodies watched): that session's changes are lost, and the
      step record, `bin/session.mjs`'s stderr and the page say so.
    - *E142.* Its power-off also reaches the save of its 1 MiB state block (`0x50003994`, called at `0x502d8a63`, D),

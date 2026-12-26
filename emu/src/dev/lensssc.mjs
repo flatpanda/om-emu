@@ -21,7 +21,8 @@
 //           count, 0x502c13ba; until then it completes no frame, 0x502c137b, X: a lens unlocked while a state poll's
 //           count was set stayed pending)
 //   +0x020  the DMA destination: bits 2..28 are the address >> 6 (D: the driver's packing of the packet's +32,
-//           0x502c1aac..0x502c1ac9, and the 64-byte alignment it checks, 0x502c4d89)
+//           0x502c1aac..0x502c1ac9, and the 64-byte alignment it checks, 0x502c4d89); with the
+//           board's dma 'address' (E144, E148) the address itself (docs/hle-gaps/4.4.md 4.4.21)
 //   +0x034  the frame's mode word, one of the driver's: 7 (the initial frame, 0x502c10b8) and the class table's 33,
 //           81, 1057, 9761, 14113, 22561, 37921 (0x602f384c, 0x502c1b83, 0x502c1bd5, D); another is UNKNOWN at the start
 //   +0x038  1 starts the frame (0x502c10e3, 0x502c125a); 0 stops (storage)
@@ -153,7 +154,7 @@ export class LensSsc {
       throw BUS;
     }
     if (f.dma) {
-      const at = (((r(DMA_ADDR) >>> 2) & 0x7ffffff) * 64) >>> 0;
+      const word = r(DMA_ADDR), at = this.cfg.dma === 'address' ? word : (((word >>> 2) & 0x7ffffff) * 64) >>> 0;
       if (reply.length) {
         if (!this.bus.span(at, reply.length)) return this.sscUnknown('write', START, 4, 1, false, ` (a DMA of ${reply.length} bytes to ${hex8(at)}, not backed)`);
         this.bus.write(at, reply);

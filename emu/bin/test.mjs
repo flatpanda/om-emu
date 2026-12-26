@@ -80,7 +80,7 @@
 // subject
 // detection's frames on E143
 // (test_subject.mjs), CPU 3's MDET_DL natively with the DML engine's model on E143 (test_mdet.mjs),
-// the lens on the mount natively on E143, E146 and E147 (test_lens.mjs), play's WAIT:ms in slices on the same three
+// the lens on the mount natively on E143, E144, E146, E147 and E148 (test_lens.mjs), play's WAIT:ms in slices on the same three
 // (test_waitslice.mjs), the resource tables loaded
 // natively from the NAND on E143 (test_resnand.mjs), the SCPU's Cortex-M4 core
 // (test_m4.mjs: hand-written vectors, QEMU's recorded vectors, the SCPU image from reset to its first unmodelled
@@ -3147,6 +3147,19 @@ if (take("start options a restart carries over")) {
   console.log((r.stdout + r.stderr).trim());
   bad += r.status === 0 ? 0 : 1;
 }
+// the power-off to the supply cut, and the camera's sleep: woken by a key, and powering itself off at the time limit
+// with the option sleep on, awake without it (test_standby.mjs; docs/hle-gaps/4.7.md 4.7.63): E144 and E148, each in a
+// process of its own
+if (take("power-off to the supply cut and sleep (H-POWER, S-STANDBY)")) {
+  const rs = await Promise.all(['E144', 'E148'].map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_standby.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  const failed = rs.filter(([, rc]) => rc !== 0);
+  console.log(`power-off to the supply cut and sleep: ${rs.length - failed.length}/${rs.length} bodies`);
+  failed.flatMap(([m, , lines]) => lines.map((l) => `${m}: ${l.trim()}`)).forEach((x) => console.log('  ', x));
+  bad += failed.length;
+}
 // the kept card (src/lab/cardkeep.mjs): bin/play.mjs keeps it by default per model, across a lens change and a killed
 // server; the browser player in OPFS across a reload without notice (Chrome and the .BIN, else named as not run)
 if (take("the kept card")) {
@@ -3785,6 +3798,16 @@ if (take("the firmware's reset request")) {
     bad += r.status === 0 ? 0 : 1;
   }
 }
+// a session that starts the camera again on that request, and after the firmware's own power-off with a restart
+// (test_verdicts.mjs restart, host/session.mjs onReset)
+if (take("a session's restart when the firmware asks for one")) {
+  for (const [m, run] of ['E143', 'E144', 'E148'].map((x) => [x, spawnPool(process.execPath, [new URL('../test/test_verdicts.mjs', import.meta.url).pathname, 'restart'], { env: { ...process.env, OM_EMU_MODEL: x } })])) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`a session's restart when the firmware asks for one (${m}): ${lines[0].replace(/^verdicts /, '')}${r.status === 0 ? '' : ' FAILED'}`);
+    lines.slice(1).forEach((x) => console.log('  ', x.trim()));
+    bad += r.status === 0 ? 0 : 1;
+  }
+}
 // --cpu-faults report (test_verdicts.mjs nmi, src/lab/nmi.mjs): an injected misaligned load, unmapped load and unknown
 // opcode each end with the firmware's own NMI report, in a process per body: E143, E146, E147, the compact map's E144
 // and E118, whose reporter names no class (every other ported body by OM_EMU_MODEL, by hand)
@@ -4168,10 +4191,10 @@ if (take("SSG1's command unit (S-CAMFE) in play")) {
   bad += r.bad.length;
 }
 // the lens on the mount natively: the serial controller, the deferred-call triggers, S-LENSMCU, the driver's start:
-// E143 here, E146 and E147 each in a process of its own (the model is fixed when the lab is imported)
+// E143 here, E144, E146, E147 and E148 each in a process of its own (the model is fixed when the lab is imported)
 if (take("the native lens")) {
   const { lensUnits, lensSession } = await import('../test/test_lens.mjs');
-  const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
+  const othersRun = Promise.all(['E144', 'E146', 'E147', 'E148'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_lens.mjs', import.meta.url).pathname, '--session'], { env: { ...process.env, OM_EMU_MODEL: m } });
     return [m, r.status, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('   ') || r.status !== 0)];
   }));

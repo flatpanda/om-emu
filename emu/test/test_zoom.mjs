@@ -28,15 +28,15 @@
 //     the getter at every zoom step: the 21 focal lengths the session read from the firmware's table (play.mjs builtinSteps)
 //     the lens's lever refused as a scene input: the zoom is the keys'; the exposure plan's aperture and the live view at
 //     either end; the log replayed
-//   zoomNative (E143, the 12-50 on the native lens, S-LENSMCU): the plan after the zoom is the one an input made later
+//   zoomNative (E143 and E148, the 12-50 on the native lens, S-LENSMCU): the plan after the zoom is the one an input made later
 //     gives, by the lever and by the slider, at either end (the lens tells its step up to 100 ms late); the log replayed
-//   zoomAway (E143, the 12-50 on the native lens): the start's plan, whose run moves the lens to the scene's focal length,
+//   zoomAway (E143 and E148, the 12-50 on the native lens): the start's plan, whose run moves the lens to the scene's focal length,
 //     is the one a later input gives; a zoom made off the shooting screen, in playback (the slider, the lever) and in the menu,
 //     to 50 mm and back to 12: the lens and the plan stay until the return, and the plan then follows the lens's report
 //     with no other input. Control: without the plan at the report (the mutant no-zoomreplan) the plan after the return
 //     is the step before's until the next input
 //   node emu/test/test_zoom.mjs [--units] [--session] [--manual] [--builtin] [--native] [--away]     (OM_EMU_MODEL: E118 for
-//       the first two sessions, one of the three for --builtin, E143 for --native and --away; without an option, the units
+//       the first two sessions, one of the three for --builtin, E143 or E148 for --native and --away; without an option, the units
 //       and every session, a process each)
 const J = (v, f) => JSON.stringify(v, f);
 const round = (_, v) => (typeof v === 'number' ? +v.toFixed(9) : v);
@@ -106,7 +106,8 @@ async function player(over = {}) {
 const scene = (change) => ({ type: 'scene', change });
 // a process each: the option, the model, the lens asked for
 export const SESSIONS = [['--session', 'E118', 'olympus-12-50-3.5-6.3'], ['--manual', 'E118', 'olympus-12-40-2.8'], ['--builtin', 'E145'], ['--builtin', 'E129'], ['--builtin', 'E132'], ['--native', 'E143', 'olympus-12-50-3.5-6.3'],
-  ['--away', 'E143', 'olympus-12-50-3.5-6.3']];
+  ['--away', 'E143', 'olympus-12-50-3.5-6.3'],
+  ['--native', 'E148', 'olympus-12-50-3.5-6.3'], ['--away', 'E148', 'olympus-12-50-3.5-6.3']];
 
 export async function zoomSession() {
   const t = tester(), { ok } = t;

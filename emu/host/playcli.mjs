@@ -73,7 +73,7 @@ export const ACTIONS = [
   { opt: '--usb', type: 'str', choices: ['cable', 'host'], default: 'cable' },   // host: S-USBHOST and A-SHIPDPS, the USB select screen
   { opt: '--audio', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
-  { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },   // the camera's own sleep (src/lab/sleep.mjs; E143, E146, E147)
+  { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },   // the camera's own sleep (src/lab/sleep.mjs: E143, E146, E147; src/lab/standby.mjs: E144, E148)
   { opt: '--take', type: 'str', choices: ['auto', 'stand-in', 'probe', 'native'], default: 'auto' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },     // interrupt acceptance (src/lab/play.mjs)

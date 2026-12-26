@@ -62,7 +62,7 @@ const SHOE_E143 = {
   tx_done: A(0xA32C9658),       // the index's transmit completion, a word an index (0x5005e684 type 1)
   close: A(0x5005E628),         // the index's close (the channel close 0x5005f25f's)
 };
-const REG_WORDS = 34, REG_STRIDE = 136, RECORD = 20, MODE = 1, KIND = 0;
+const REG_STRIDE = 136, RECORD = 20, MODE = 1, KIND = 0;
 const ALLOW = 0x100, NALLOW = 32;           // the lab stub's allow table (src/dev/stub.mjs)
 const LIMIT = 200000;
 
@@ -70,9 +70,17 @@ const LIMIT = 200000;
 // driver's register-address table (SHOE_E143.regs), which must all sit in one page; err(what) makes the caller's error.
 // Returns the page (S-HOTSHOE's index 6; H-IOEXPTASK's channel 10, src/lab/play.mjs)
 export function allowIndexPage(sim, index, err) {
-  const regs = [...Array(REG_WORDS).keys()].map((k) => sim.u32(SHOE_E143.regs + REG_STRIDE * index + 4 * k) >>> 0).filter((a) => a);
-  const pageOf = (a) => (a & ~0xFFF) >>> 0, page = regs.length ? pageOf(regs[0]) : null;
-  if (!regs.length || regs.some((a) => pageOf(a) !== page)) throw err(`index ${index}'s registers ${regs.map(h8).join(' ')} are not one page`);
+  const { regs, pages } = indexPages(sim, SHOE_E143.regs, REG_STRIDE, index);
+  if (pages.length !== 1) throw err(`index ${index}'s registers ${regs.map(h8).join(' ')} are not one page`);
+  return allowPage(sim, pages[0], err);
+}
+// the registers of an index in a register-address table with rows of stride bytes, and their pages
+export function indexPages(sim, table, stride, index) {
+  const regs = [...Array(stride / 4).keys()].map((k) => sim.u32(table + stride * index + 4 * k) >>> 0).filter((a) => a);
+  return { regs, pages: [...new Set(regs.map((a) => (a & ~0xFFF) >>> 0))] };
+}
+// A register page allowed in the lab stub, which keeps what is written to it. Returns the page
+export function allowPage(sim, page, err) {
   let slot = -1;
   for (let i = 0; i < NALLOW && slot < 0; i++) {
     const w = STUB + ALLOW + 12 * i;

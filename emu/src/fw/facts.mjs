@@ -11446,3 +11446,82 @@ export function placedRulePlaces(facts, e143, place) {
   }
   return out;
 }
+
+// The C-AF lock-on (src/lab/caf.mjs; docs/hle-gaps/4.4.md 4.4.22): the focus library's own functions that decide, frame
+// by frame, whether continuous AF follows a jump of the subject or holds the lens, by the "C-AF Sensitivity" setting,
+// and the line fit of the last frames they compare the frame with. D unless tagged, from E148's code (run-time
+// addresses here; its focus library is linked in one piece at 0x60708000 on):
+// - init and exec are the functions that print "lock_on_init" and "lock_on_exec start" (0x607199e3, the level
+//   in d0; 0x60719caf, the frame in a0): a function's entry is the nearest call target at or before the site
+// - state: the words those two print under their own names, each `movbu (S),d0` or `movhu (S),d0` right before the
+//   name's load; level, init's `movbu d2,(L); extb d2; cmp -2,d2` (0x60719a50)
+// - now: the time (us) asked right before the traces "stop", "start" and "continue" of exec's body (0x6074db5b)
+// - depth: the focus depth in lens pulses, exec's last call before it reads pulse_mag_th_plus (0x60734740); kind: the
+//   lens's class, depth's first call (0x60733ab0); corrected: the first call of the function that takes the frame's
+//   distance from the prediction, the second call after each "p-dest" trace that carries on to it (0x6071a52e, its
+//   0x60735751: whether the positions need the correction by the lens's zoom step)
+// - the frame's end, one run of calls in the focus library's calculation task (0x6074b765..0x6074b7ae, CAF_FRAME): push
+//   (the record into the ring of 16), list (its records, newest first), restart (the fit left, on a record that asks
+//   for it), status (the shot's own words), current (the fit in use), fit, commit
+// - clear_ring: the function that clears the count word `list` reads and the next (0x6071deba); set_record, right after
+//   it, keeps the pointer `push` copies from (0x6071deca); clear_fit: the call after clear_ring's in C-AF's reset
+//   (0x6071a721)
+// Functions in the disassembly notation, words as run-time addresses. undefined on an image without the two names (the
+// rule was read on E148 alone; the other bodies: ?); throws where a part is not found once.
+const CAF_FRAME = [0xdd, null, null, null, null, 0xc0, 0x08, 0x5c, null, 0x80, 0x10, 0xdd, null, null, null, null, 0xc0, 0x08, 0x93, 0xf0, 0x07, 0xf8, 0x41, 0x6e, 0xa0, 0x01, 0xc9, 0x09,
+  0xdd, null, null, null, null, 0x00, 0x04, 0xdd, null, null, null, null, 0x00, 0x00, 0x92, 0xdd, null, null, null, null, 0x00, 0x04, 0xf1, 0xd1, 0x4e, 0x04, 0x58, null, 0x9d, 0x98,
+  0xdd, null, null, null, null, 0xf0, 0x54, 0xf1, 0xec, 0xdd, null, null, null, null, 0xe0, 0x10];
+const CAF_FRAME_CALLS = { push: 0, list: 11, restart: 28, status: 35, current: 43, fit: 58, commit: 67 };
+const CAF_STATE = { need: ['is_need_execute', 0xa8], hold_ms: ['lock_on_time', 0xac], th_plus: ['pulse_mag_th_plus', 0xa8], th_minus: ['pulse_mag_th_minus', 0xa8],
+  line_valid: ['s:is_1D_valid', 0xa8], holding: ['s:is_execute', 0xa8], status: ['s:status', 0xa8] };
+const CAF_ENTRY_SPAN = 0x200, CAF_EXEC_SPAN = 0xC00;
+export function cafLockOn(img) {
+  const rule = 'cafLockOn', D = (o) => 0x50000000 + o;
+  const names = [...Object.values(CAF_STATE).map(([n]) => n), 'lock_on_init', 'lock_on_exec start', 'stop', 'start', 'continue', 'p-dest'];
+  if (!hasString(img, 'lock_on_init') || !hasString(img, 'lock_on_exec start')) return undefined;
+  const { base } = imageBase(img), addr = new Map(names.flatMap((n) => findString(img, n).map((o) => [(base + o) >>> 0, n])));
+  const sites = new Map(names.map((n) => [n, []]));
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) {
+    const v = loadAt(img, p);
+    if (v !== null && addr.has(v)) sites.get(addr.get(v)).push(p);
+  }
+  const one = (list, what) => { if (list.length !== 1) throw new Error(`${rule}: ${list.length} ${what} (${list.map((o) => h8(D(o))).join(', ')}), want one`); return list[0]; };
+  const same = (list, what) => one([...new Set(list)], what);
+  const entry = (name) => {
+    const site = one(sites.get(name), `loads of "${name}"`), to = callsWhere(img, (t) => t <= site && site - t < CAF_ENTRY_SPAN).map((c) => c.to);
+    if (!to.length) throw new Error(`${rule}: no function entry before the load of "${name}" at ${h8(D(site))}`);
+    return to.reduce((a, b) => Math.max(a, b));
+  };
+  const init = entry('lock_on_init'), exec = entry('lock_on_exec start'), inExec = (p) => p > exec && p - exec < CAF_EXEC_SPAN;
+  const state = Object.fromEntries(Object.entries(CAF_STATE).map(([key, [name, op]]) => {
+    const at = one(sites.get(name).filter((p) => (inExec(p) || (p > init && p - init < CAF_ENTRY_SPAN)) && bytesAt(img, p - 6, [0xfc, op])), `prints of "${name}"`);
+    return [key, u32(img, at - 4)];
+  }));
+  const lv = oneAt(img, [0xfc, 0x8a, null, null, null, null, 0x12, 0xaa, 0xfe], rule, 'level stores', init, init + CAF_ENTRY_SPAN);
+  if (lv === null) throw new Error(`${rule}: no store of the level in ${h8(D(init))}`);
+  state.level = u32(img, lv + 2);
+  const now = same(['stop', 'start', 'continue'].map((n) => { const p = one(sites.get(n).filter(inExec), `traces "${n}"`); return callAt(img, p - 7)?.to; }), 'time functions before the traces');
+  if (now === undefined) throw new Error(`${rule}: no call before the traces of ${h8(D(exec))}`);
+  const depthAt = oneAt(img, [0xdd, null, null, null, null, 0x80, 0x18, 0xfc, 0xa9, ...le32(state.th_plus)], rule, 'depth calls', exec, exec + CAF_EXEC_SPAN);
+  if (depthAt === null) throw new Error(`${rule}: no focus depth in ${h8(D(exec))}`);
+  const depth = callAt(img, depthAt).to, kind = callAt(img, depth)?.to;
+  // the prediction's distance: past the trace's own call, the next call but the lock-on's own small ones
+  const dist = one(sites.get('p-dest').filter(inExec).flatMap((p) => {
+    const out = [];
+    for (let q = p + 6; q < p + 48;) { const c = callAt(img, q); if (c) out.push(c.to); q += c?.len ?? insnLength(img[q], img[q + 1]); }
+    return out;
+  }).filter((t, k, all) => all.indexOf(t) === k && bytesAt(img, t, [0x43, 0x04, 0x86, 0xf1, 0xe2, 0xdd])), 'prediction distances');
+  const f = oneAt(img, CAF_FRAME, rule, 'ends of the frame');
+  if (f === null) throw new Error(`${rule}: no end of the frame`);
+  const frame = Object.fromEntries(Object.entries(CAF_FRAME_CALLS).map(([k, o]) => [k, callAt(img, f + o).to]));
+  if (!bytesAt(img, frame.list, [0xfc, 0xa5])) throw new Error(`${rule}: ${h8(D(frame.list))} does not read the ring's count`);
+  const count = u32(img, frame.list + 2);
+  const clear = oneAt(img, [0x00, 0xfc, 0x81, ...le32(count), 0xfc, 0x81, ...le32(count + 4), 0xde, 0x00, 0x00, 0xfc, 0x80, ...le32(count - 4), 0xde], rule, 'clears of the ring');
+  if (clear === null || !bytesAt(img, frame.push, [0xfc, 0xa1, ...le32(count - 4)])) throw new Error(`${rule}: the ring's clear and record pointer are not in the form read`);
+  const clearFit = same(callsWhere(img, (t) => t === clear).map((c) => callAt(img, c.at + c.len)?.to).filter((t) => t !== undefined), 'calls after the ring\'s clear');
+  if (kind === undefined) throw new Error(`${rule}: no lens class in ${h8(D(depth))}`);
+  return {
+    init: D(init), exec: D(exec), now: D(now), depth: D(depth), kind: D(kind), corrected: D(callAt(img, dist + 5).to),
+    clear_ring: D(clear), set_record: D(clear + 16), clear_fit: D(clearFit), ...Object.fromEntries(Object.entries(frame).map(([k, o]) => [k, D(o)])), state,
+  };
+}

@@ -3810,8 +3810,8 @@ function gioPin(img, preload, mode, pin, rule) {
 // bytes are not read; that string's load with the
 // mode call at most COMPASS_SPAN bytes before it is the init (E145 0x500477e3: the mode at 0x5004785f, the string at
 // 0x50047897; E129 0x5004720e, 0x5004728a and 0x500472bb, D). Type 1 is the pin's low level, type 0 its high one
-// (A-LINKPINS-1), so ready is 0 on E145 and 1 on the TG-5s, the level at which the task's own check counts no error
-// (E145 0x500479f1, E129 0x500473dd, D). The callback C disables the pin and starts the task COMPASS_MAIN (E145
+// (A-LINKPINS-1), so ready is 0 on E145 and 1 on the TG-5s, the level the task's own check counts as an error once
+// the data has been read, when the line should be back (E145 0x500479f1, E129 0x500473dd, D). The callback C disables the pin and starts the task COMPASS_MAIN (E145
 // 0x5004851e and 0x5004796a, E129 0x50047daa and 0x500473a9, D) by its id word, the one halfword it loads, which holds
 // the id of the object of that name. The init's entry is the last called `clr d0; movbu
 // d0,(state)` at most COMPASS_HEAD bytes before the mode; the boot alone calls it (E145 0x501851b1, E129 0x50176fb9, D).

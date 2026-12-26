@@ -110,9 +110,10 @@ export function tapsInside(at, src, dst, frame = SENSOR_FRAME) {
 
 // The same area on a panel of pw x ph that is not the application's display: with the HDMI output open lvArea answers
 // for that one (hdmilv.mjs; X, E143 and E147: 1440 x 1080 at (240, 0)). As the firmware's fit on a whole display: the
-// largest, both sides even, in the middle, x even (4:3 on 900 x 600: 800 x 600 at (50, 0), as with no cable)
-export function areaOn({ size }, panel) {
-  const [, fit] = sensorCrop(size, panel);
+// largest, both sides even, in the middle, x even (4:3 on 900 x 600: 800 x 600 at (50, 0), as with no cable), of the
+// shape the area has with that display's pixels (720 x 480 on a 480p output is 4:3)
+export function areaOn({ size, pixel = 1 }, panel) {
+  const [, fit] = sensorCrop([size[0] * pixel, size[1]], panel);
   return { size: fit, at: [((panel[0] - fit[0]) >>> 1) & ~1, (panel[1] - fit[1]) >>> 1] };
 }
 

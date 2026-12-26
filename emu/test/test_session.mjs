@@ -180,7 +180,7 @@ export function sessionUnits() {
     ['scene:on', 'scene:on', 'scene'], ['scene:off', 'scene:off', 'scene'], ['scene:KEY=VALUE[,KEY=VALUE]', 'scene:preset=moving,ev=3', 'scene'], ['preset=moving', 'scene:preset=moving', 'scene'], ['ev=3', 'scene:ev=3', 'scene'],
     ['shutter_s=1/125', 'scene:shutter_s=1/125', 'scene'], ['af_point=X/Y', 'scene:af_point=0.5/0.5', 'scene'], ['layer.0.speed=2', 'scene:layer.0.speed=2', 'scene'], ['photo=FILE.jpg', 'scene:photo=a.jpg', 'scene'],
     ['sound:tone=HZ[,level=DB]', 'sound:tone=1000,level=-12', 'sound'], ['sound:off', 'sound:off', 'sound'], ['level=off', 'sound:tone=1000,level=-12/off', 'sound'],
-    ['usb:plug', 'usb:plug', 'cable'], ['usb:unplug', 'usb:unplug', 'cable'], ['hdmi:plug', 'hdmi:plug', 'cable'], ['hdmi:unplug', 'hdmi:unplug', 'cable'],
+    ['usb:plug', 'usb:plug', 'cable'], ['usb:unplug', 'usb:unplug', 'cable'], ['hdmi:plug', 'hdmi:plug', 'cable'], ['hdmi:plug:SINK', 'hdmi:plug:720p60', 'cable'], ['hdmi:unplug', 'hdmi:unplug', 'cable'],
     ['shot:hdmi:FILE.png', 'shot:hdmi:h.png', 'shot'], ['card:in:2:size=GIB', 'card:in:2:size=64', 'card'],
   ];
   const flat = head.replace(/\n\/\/ ?/g, ' ');       // the header's lines joined: a form may run over a line's end

@@ -1657,7 +1657,7 @@ export class Player {
       const x = integer(inp, 'x'), y = integer(inp, 'y');
       return s.touch(act, x, y);
     }
-    if (t === 'hdmi') return s.hdmi_input(get(inp, 'action'));
+    if (t === 'hdmi') return s.hdmi_input(get(inp, 'action'), inp.sink ?? null);
     if (t === 'usb') {
       // an unplug with the lever off from a session kept on: the application's own power-off, followed to its last
       // write (play.mjs unplug_power_watch, power_off_due; docs/hle-gaps/4.3.md 4.3.43), then the session closed

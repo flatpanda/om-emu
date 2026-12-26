@@ -211,8 +211,9 @@ export class DisplayTask extends KernelTask {
     // anything waits on the channel's vsync (X under camapp 3: setOutputType's wait at 0x501de81d). The getters run
     // as a lab call on the DISPLAY task's time (hdmi_line takes the free nested-run slot inside another lab call), and
     // the task's registers are put back before its receive runs
-    if (lab.hdmi && !lab.line_ns.has('hdmi') && (lab.sim.u32(OPENED_WORD) & HDMI_MASK)) {
-      const line = lab.hdmi_line(lab.sim.u32(OPENED_WORD) & HDMI_MASK);
+    const due = lab.hdmi ? lab.hdmi_line_due() : 0;
+    if (due) {
+      const line = lab.hdmi_line(due);
       lab.sim.set_registers(r);
       this.hdmi_opens.push({ step: lab.step_tag, cmd: rec?.cmd ?? null, ...line });
       if (rec) rec.hdmi_line = line;

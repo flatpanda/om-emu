@@ -10,7 +10,7 @@ import { BOARD, boardKnows } from '../fw/board.mjs';
 import { SCPU_DOORBELL, HDMI_WINDOW, HDMI_DOORBELL } from '../machine.mjs';
 import { SET_INPUTS } from '../dev/scpu.mjs';
 import { PLUG, UNPLUG, EDID, W_EDID_LEN, W_CABLE, W_DDC_READS, W_SCDC_WRITES } from '../dev/hdmi.mjs';
-import { sinkEdid } from './edid.mjs';
+import { sinkEdid, sinkByName, DEFAULT_SINK } from './edid.mjs';
 import { HdmiView } from './hdmilv.mjs';
 import { Accelerometer, accOf } from './acc.mjs';
 import { Storage, STORAGE, SECOND, lockRefusal, holderLock } from './storage.mjs';
@@ -391,7 +391,7 @@ export function uiinKeyPins(image, keys, groups) {
 }
 // The HDMI port (--hdmi on, a body with src/fw/models.mjs hdmi; src/dev/hdmi.mjs, docs/hle-gaps/4.9.md 4.9): the machine
 // gets the transmitter, the hot-plug pin and the sink, the lab runs H-GIOSLOTS, and the input hdmi plug puts the sink
-// (S-HDMISINK, src/lab/edid.mjs) on the port and lets HDMI_PLUG_MS of lab time run, in which the firmware takes the
+// (S-HDMISINK, src/lab/edid.mjs; the input's sink names another of SINKS) on the port and lets HDMI_PLUG_MS of lab time run, in which the firmware takes the
 // pin's interrupt, starts the transmitter, reads and parses the sink's EDID over the DDC and reports the connection to
 // UI_IN natively (X: 1.4 ms of lab time on E143). The port's switch 0x0501 is then the firmware's, so the fw_0501
 // input is refused
@@ -1525,9 +1525,8 @@ export class PlayLab extends N.NavLab {
     // GUI's setOutputType waits on channel 0's vsync, 0x501de81d, in the step that opened it; docs/hle-gaps/4.9.md 4.9.3).
     // The run ends inside a lab call (S-MODACK's reply, S-OUTDEV's dispatch): hdmi_line's getters take the free
     // nested-run slot then
-    if (this.hdmi && MODEL === 'E143' && !this.line_ns.has('hdmi') && (this.sim.u32(D.OPENED_WORD) & D.HDMI_MASK)) {
-      rec.hdmi_line = this.hdmi_line(this.sim.u32(D.OPENED_WORD) & D.HDMI_MASK);
-    }
+    const due = this.hdmi && MODEL === 'E143' ? this.hdmi_line_due() : 0;
+    if (due) rec.hdmi_line = this.hdmi_line(due);
   }
   _s_dispq(hle, r) {
     const q = r.d0 & 0xFFFF, ra = disasm(r.mdr);
@@ -2039,6 +2038,7 @@ export class PlaySession extends N.NavSession {
     this.scpu_port = scpuPort();
     this.hdmi_port = hdmi === 'on';
     this.hdmi_plugged = false;
+    this.hdmi_sink = null;                    // the name of the sink on the cable
     this.hdmi_view = hdmi === 'on' ? new HdmiView(this) : null;   // the live view on channel 0 (hdmilv.mjs)
     this.audio_on = audioOn;
     this.sound_in = null;          // S-SOUNDIN: the last sound input's source, null before the first
@@ -4038,28 +4038,32 @@ export class PlaySession extends N.NavSession {
     this.usb_dps = { before, after };
   }
   // The HDMI cable (see HDMI_PLUG_MS): plug, and unplug once it is in (the transmitter's side A-HDMI-1, the device
-  // model's header). A second plug and an unplug without the cable are refused.
-  hdmi_input(action) {
+  // model's header). sink: the sink's name, one of edid.mjs SINKS (a 1080p60 monitor by default). A second plug and an
+  // unplug without the cable are refused.
+  hdmi_input(action, sink = null) {
     if (!this.hdmi_port) throw new ValueError('hdmi: the session has no HDMI port (--hdmi on)');
     if (action !== 'plug' && action !== 'unplug') throw new ValueError(`hdmi: action ${show(action)} (plug, unplug)`);
     if (action === 'unplug') {
+      if (sink !== null) throw new ValueError('hdmi unplug: takes no sink');
       if (!this.hdmi_plugged) throw new ValueError('hdmi unplug: the cable is out already');
       const lab = this.lab, tag = 'hdmi unplug';
       this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
       const c0 = lab.uiin_codes.length;
       lab.cpu_store(HDMI_DOORBELL, (UNPLUG << 24) >>> 0);
       this.hdmi_plugged = false;
+      this.hdmi_sink = null;
       return this.hdmi_settle(tag,
         { kind: 'hdmi', extra: () => ({ hdmi: this.hdmi_status(), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => h8(x)) }) });
     }
     if (this.hdmi_plugged) throw new ValueError('hdmi plug: the cable is in already');
-    const lab = this.lab, tag = 'hdmi plug', edid = sinkEdid();
+    const lab = this.lab, tag = 'hdmi plug', edid = sinkEdid(sinkByName(sink ?? DEFAULT_SINK));
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
     lab.sim.write(HDMI_WINDOW + EDID, edid);
     lab.sim.write(HDMI_WINDOW + W_EDID_LEN, pack('<I', edid.length));
     const c0 = lab.uiin_codes.length;
     lab.cpu_store(HDMI_DOORBELL, (PLUG << 24) >>> 0);
     this.hdmi_plugged = true;
+    this.hdmi_sink = sink ?? DEFAULT_SINK;
     // under control camapp 3 the component's TRA 588 opens the device and CapIod writes the output-device property
     // (16, then 17 at the second open): S-PROP follows its writes (camapp.mjs prop_follow, on for the whole session,
     // as the chain runs past the step), so that setOutputType's read (0x50abd8aa through 0x50ab651a) sees the HDMI
@@ -4206,13 +4210,13 @@ export class PlaySession extends N.NavSession {
   }
   // the port as the lab sees it: the cable, the E-DDC reads the sink answered, the driver's EDID state, the SCDC
   // writes the sink did not acknowledge and, once the firmware opened the HDMI device, the channel's timing
-  // (DisplayLab.hdmi_line)
+  // (DisplayLab.hdmi_line); the sink's name where it is not the default one
   hdmi_status() {
     if (!this.hdmi_port) return null;
     const lab = this.lab, [address, bytes] = MODEL_INFO.hdmi.state, b = lab.sim.read(address, bytes);
     let state = 0;
     for (let i = bytes - 1; i >= 0; i--) state = state * 256 + b[i];
-    return { cable: lab.sim.u32(HDMI_WINDOW + W_CABLE) ? 'in' : 'out', ddc_reads: lab.sim.u32(HDMI_WINDOW + W_DDC_READS), edid_state: `0x${state.toString(16)}`,
+    return { cable: lab.sim.u32(HDMI_WINDOW + W_CABLE) ? 'in' : 'out', ...((this.hdmi_sink ?? DEFAULT_SINK) !== DEFAULT_SINK ? { sink: this.hdmi_sink } : {}), ddc_reads: lab.sim.u32(HDMI_WINDOW + W_DDC_READS), edid_state: `0x${state.toString(16)}`,
       scdc_writes: lab.sim.u32(HDMI_WINDOW + W_SCDC_WRITES), ...(lab.line_ns.has('hdmi') ? { open: lab.line_ns.get('hdmi') } : {}) };
   }
   bit_of(cid) {

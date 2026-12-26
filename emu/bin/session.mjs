@@ -49,6 +49,7 @@
 // layer.0.speed=2, photo=FILE.jpg (a picture of your own, a baseline JPEG, as the scene), ...), sound:tone=HZ[,level=DB], sound:off (S-SOUNDIN, a tone at the sound input; L/R for the two
 // channels, level=off a silent one), usb:plug,
 // usb:unplug (the USB cable; with --usb host a host answers and the camera shows its USB select screen), hdmi:plug, hdmi:unplug (the HDMI cable, with --hdmi on),
+// hdmi:plug:SINK (another sink on the cable, one of 720p60, 1080p50, 1080i60, 480p60, dvi, src/lab/edid.mjs SINKS),
 // switch:ID=V,
 // switch:ID+N or switch:ID-N (creative_dial, mode_dial, still_movie, lever, ...), power:off, restart[:card=FILE] (a new session in this process
 // on the same nvram file and card, or the card FILE), shot:FILE.png (the last published frame, /api/frame's pixels),

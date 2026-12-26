@@ -861,6 +861,7 @@ export class Player {
     if (this.session?.lab?.sim?.m?.devices?.hdmi?.scdcWrites()) used.push('A-HDMIDDCW');     // the HDMI open's SCDC write taken (hdmi.mjs)
     if (this.session?.usb_host?.answers.length) used.push('S-USBHOST');                    // the USB state query answered
     if (this.session?.usb_dev) used.push('H-USBSTART', 'S-DWC3', 'A-USBLINK', 'S-USBPD');   // the USB device side (usbdev.mjs)
+    if (this.session?.ptp_host) used.push('S-PTPHOST', ...(this.session.ptp_host.linked ? ['A-PTPLINK'] : []), ...(this.session.ptp_host.camc_tid !== null ? ['H-CAMCSTART'] : []));   // a test's PTP host (ptphost.mjs)
     if (this.session?.usb_dps) used.push('A-SHIPDPS');                                     // the DPS shipping info written
     if (this.session?.usb_used) used.push('S-USBCABLE');                                   // a usb input ran
     if (this.session?.camapp?.outdev_done?.length) used.push('S-OUTDEV');                   // an output-device change taken (camapp.mjs)

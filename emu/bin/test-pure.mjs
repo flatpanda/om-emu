@@ -273,6 +273,7 @@ import { sceneTokenUnits } from '../test/test_scenetokens.mjs';
 import { touchPixelUnits } from '../test/test_touchpixel.mjs';
 import { playFileUnits } from '../test/test_playfile.mjs';
 import { usbDevUnits } from '../test/test_usbdev.mjs';
+import { ptpHostUnits } from '../test/test_ptphost.mjs';
 import { sleepRuleUnits } from '../test/test_pwrlater.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
@@ -495,6 +496,7 @@ report('the USB mode\'s choice read by its form, --usb host\'s refusal (test_usb
 report('budgeted continues: a pause in a loop that visits at every pass, slices as one continue (src/machine.mjs)', budgetUnits());
 report('stopping watchpoints that another core hits: the stop, the core named, the run after it (src/core/cores.mjs)', coreWatchUnits());
 report('the USB device controller\'s model on the start\'s register order, the USB tasks\' start rows (test_usbdev.mjs)', await usbDevUnits());
+report('the scripted PTP host\'s containers, DeviceInfo reader and transport (test_ptphost.mjs)', await ptpHostUnits());
 report('whose sleeps are the lab clock\'s in a lab call (src/lab/menu.mjs, test_pwrlater.mjs)', await sleepRuleUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
 report('the C3D task\'s jump table of five commands a kind (src/lab/c3d.mjs c3dTableEnd)', evfSelectUnits());

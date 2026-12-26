@@ -29,6 +29,7 @@ import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { isMcuBringUp } from './ismcu.mjs';
 import { UsbDevice } from './usbdev.mjs';
+import { PtpHost } from './ptphost.mjs';
 import { takeQueueNames } from './take.mjs';
 import { TOUCH_CONTROLLERS } from './touchpanel.mjs';
 import { imageView } from '../fw/image.mjs';
@@ -4004,6 +4005,14 @@ export class PlaySession extends N.NavSession {
     usb.bring_up();
     this.usb_dev = usb;
   }
+  // S-PTPHOST (src/lab/ptphost.mjs, docs/hle-gaps/4.10.md 4.10.9): a computer that speaks PTP behind --usb host, for a
+  // test: called after the start, its connect() once a PTP row of the select screen is chosen. camc: H-CAMCSTART
+  ptp_host_install({ camc = true } = {}) {
+    if (this.ptp_host) throw new PlayError('S-PTPHOST: installed already');
+    const host = new PtpHost(this, { names: takeQueueNames() });
+    host.bring_up({ camc });
+    return (this.ptp_host = host);
+  }
   // What the host's end of the cable shows ({cable, host: 'on', choice, end}; null without S-USBHOST): the PC
   // application's row (null before one is chosen) and, in words, where the camera waits. After a row's OK the firmware
   // starts the connection (startPc), its USB tasks start the controller (S-DWC3) and the GUI stays at "One Moment":
@@ -4019,7 +4028,7 @@ export class PlaySession extends N.NavSession {
       if (gui === USB_MENU_STATE) end = `the select screen; ${off}`;
       else if (mode) {
         choice = USB_PC_MODES.get(mode) ?? `mode ${mode}`;
-        end = `${mode === USB_MODE_EXIT ? 'the firmware waits for the cable to be removed' : `the connection stops here: ${this.usb_dev.dev.running ? 'the USB device controller runs (S-DWC3) and the firmware waits for a host\'s reset, which the lab does not have; after three waits of 5 s it asks for a reboot, where the session stops' : 'the USB device controller (S-DWC3) is not started'}`}; ${off}`;
+        end = `${mode === USB_MODE_EXIT ? 'the firmware waits for the cable to be removed' : this.ptp_host?.linked ? 'a scripted PTP host is connected (S-PTPHOST)' : `the connection stops here: ${this.usb_dev.dev.running ? 'the USB device controller runs (S-DWC3) and the firmware waits for a host\'s reset, which the lab does not have; after three waits of 5 s it asks for a reboot, where the session stops' : 'the USB device controller (S-DWC3) is not started'}`}; ${off}`;
       }
     }
     return { cable, host: 'on', choice, end };

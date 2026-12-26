@@ -331,6 +331,7 @@ import { walkUnits } from '../test/test_walk.mjs';
 import { walkFoundUnits } from '../test/test_walkfound.mjs';
 import { childUnits, lossLines, skipLines } from '../test/test_ledger.mjs';
 import { pathspaceUnits } from '../test/test_pathspace.mjs';
+import { camrecordUnits } from '../test/test_camrecord.mjs';
 import { traceUnits } from '../test/test_trace.mjs';
 import { toolsUnits } from '../test/test_tools.mjs';
 import { looksUnits } from '../test/test_looks.mjs';
@@ -745,6 +746,7 @@ report('what a child of bin/test.mjs that failed says, whole (test/testrun.mjs c
 report('no block of bin/test.mjs loses it, or starts children past OM_TEST_JOBS (test_ledger.mjs)', lossLines());
 report('MCP server: the protocol, the tools\' arguments, docs/mcp.md (bin/mcp.mjs)', await mcpUnits());
 report('a checkout with a space in its path: the tools find their files, no path by hand from a file URL', pathspaceUnits());
+report('camera records: the format, the log reader, the comparison and its controls (refs/camrecord.mjs, bin/camrecord.mjs)', camrecordUnits());
 const pu = purity();
 report('purity', { checks: pu.files, bad: pu.bad });
 process.exit(verdict(bad));

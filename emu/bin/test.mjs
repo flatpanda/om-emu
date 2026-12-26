@@ -6434,6 +6434,7 @@ if (take("test-pure's firmware-free halves")) {
   const { optionUnits } = await import('../test/test_pwrlater.mjs');
   const { chainUnits, imgdevUnits } = await import('../test/test_imgdev.mjs');
   const { stbUnitUnits } = await import('../test/test_stbunit.mjs');
+  const { camrecordUnits } = await import('../test/test_camrecord.mjs');
   for (const [label, r] of [
     ['session call token units (host/session.mjs)', callTokenUnits()],
     ['S-CAMFE control plane units', camFeUnits()],
@@ -6478,6 +6479,7 @@ if (take("test-pure's firmware-free halves")) {
     ['OM_POWER_LATER and OM_NO_STORAGE refuse a value that is not theirs', await optionUnits()],
     ['a still computed from its Bayer frame: the route and each stage\'s arithmetic', imgdevUnits()],
     ['the four units of a still together on a small frame, and what is refused', chainUnits()],
+    ['camera records (refs/camrecord.mjs, bin/camrecord.mjs)', camrecordUnits()],
   ]) {
     console.log(`${label}: ${r.checks - r.bad.length}/${r.checks}`);
     parts(r);

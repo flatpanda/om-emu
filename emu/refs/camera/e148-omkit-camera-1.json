@@ -1,0 +1,61 @@
+{
+ "format": "camera-record-1",
+ "id": "e148-omkit-camera-1",
+ "on": "camera",
+ "body": "E148",
+ "firmware": "1.1",
+ "build": {
+  "name": "OMKit v0.2.0 loader, core 1.46 (caduceus) and the CREATPRF, CADPMTO, CADCOLOR, CADWB modules",
+  "sha256": "548098cd3d62a534360bb9a5385e20e0c79f6d2f477f97ad20c92a3f5c8f990c"
+ },
+ "date": "2026-12-05",
+ "source": "https://github.com/xulfr/caduceus-om5/blob/a5b821a2847504254fda10bdd61a8324b0f77402/research/camera-logs/OMKIT-CAMERA-1-CORE.LOG",
+ "setup": {
+  "start": "three power-ons, 96 and 102 s apart by the log's own clock"
+ },
+ "observations": [
+  {
+   "name": "core_first_line",
+   "kind": "number",
+   "unit": "ms",
+   "values": [
+    1809,
+    1623,
+    6167
+   ],
+   "resolution": 1,
+   "from": "CORE.LOG",
+   "line": "^=+ OMKit core ",
+   "note": "the third power-on took 6.2 s; why is not known, so the spread is wide"
+  },
+  {
+   "name": "core_start_to_ready",
+   "kind": "number",
+   "unit": "ms",
+   "values": [
+    385,
+    385,
+    170
+   ],
+   "resolution": 1,
+   "from": "CORE.LOG",
+   "line": "^ready, api ",
+   "after": "^=+ OMKit core "
+  },
+  {
+   "name": "lever_to_card_off",
+   "kind": "number",
+   "unit": "ms",
+   "values": [
+    1808,
+    1925,
+    null
+   ],
+   "resolution": 1,
+   "from": "CORE.LOG",
+   "line": "^power: card off",
+   "after": "^power-off: power lever flag"
+  }
+ ],
+ "notes": "What the log's milliseconds count from is not established (taken as the power-on)."
+}

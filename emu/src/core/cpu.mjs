@@ -197,8 +197,8 @@ export function setCoverage(f) { CV = f; }
 // into the cache, before the slot is filled. null (the default): one test per helper step and per decode.
 export let FG = null;
 export function setFetchGuard(f) { FG = f; }
-// The PSW hook (src/core/maskwin.mjs): PT(before, after, pc, insns after it, level) at each instruction that writes the
-// whole PSW (rti, mov Dm,PSW, and / or imm16,PSW), once nothing of it can fault, and at each accepted interrupt (its
+// The PSW hook (src/core/maskwin.mjs, src/core/irqhold.mjs): PT(before, after, pc, insns after it, level) at each
+// instruction that writes the whole PSW (rti, mov Dm,PSW, and / or imm16,PSW), once nothing of it can fault, and at each accepted interrupt (its
 // level; null for an instruction). interp.mjs runs those instructions through step() and never inline. null (the
 // default): one test per PSW write, none per other instruction.
 let PT = null;

@@ -586,10 +586,10 @@ export async function strictSession() {
     let allowedN = 0;
     for (const { i, strict, s } of runs.filter((r) => r.model === model)) {
       const st = s.sum?.strict;
-      allowedN += st?.allowed?.reduce((x, e) => x + e.n, 0) ?? 0;
+      allowedN += st?.allowed?.reduce((x, e) => x + (e.kind === 'image-store' ? e.n : 0), 0) ?? 0;
       ok(s.rc === 0 && st && st.findings.length === 0 && (strict === 'on' || st.cache?.device_reads > 0), `${model} stock session ${i + 1} with --strict ${strict}: rc ${s.rc}, ${st ? `${st.findings.length} new site(s) ${JSON.stringify(st.findings.slice(0, 4))}` : 'no strict in the summary'} ${s.rc ? s.err.slice(-300) : ''}`);
     }
-    ok(allowedN > 0 === model in PALETTES, `${model}: the stock sessions' accesses at allowed sites: ${allowedN} (the allowlist keeps them quiet)`);
+    ok(allowedN > 0 === model in PALETTES, `${model}: the stock sessions' stores at allowed sites: ${allowedN} (the allowlist keeps them quiet)`);
   }
   const cache = await strictCacheSession();
   checks += cache.checks; bad.push(...cache.bad);

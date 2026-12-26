@@ -34,7 +34,8 @@
 // boot's stage bits S-BOOTSTAGE sets and the boot job they follow on E143, E146 and E147 (test_bootstage.mjs), staged
 // section availability for patched code, --sec-ready's static pass and run-time watch (test_secready.mjs), the
 // strict mode (test_strict.mjs: the machine's strict ranges and the log on a synthetic block, stock sessions on the
-// 19 bodies with no new site, and patched routines of each class with their controls on E142 and E143), the hidden
+// 19 bodies with no new site, and patched routines of each class with their controls on E142 and E143;
+// test_strict_ops.mjs: the risky operations, on E148, E144, E143 and E139), the hidden
 // service screens with MENU held at power-on on E143 and the MS count (H-MECCOUNT) on E143, E146 and E147
 // (test_hidemode.mjs), the Setup tab's adjust and Bluetooth rows in an E143 play session (test_menuadjust.mjs), page 6's
 // clock and Firmware Version rows in E143 play sessions (test_menupage6.mjs), the HDMI
@@ -1810,6 +1811,15 @@ if (take("strict cave-store")) {
   console.log(`strict cave-store: units ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
   bad += u.bad.length;
+}
+// the strict mode's risky operations (src/lab/strict.mjs irq-held, torn-code, cache-range, kind-swap): the units, the fact
+// rules on each body, and patched routines with their controls on four bodies, each in a bin/session.mjs child
+if (take("strict operations")) {
+  const { strictOpsUnits, strictOpsRules, strictOpsSession } = await import('../test/test_strict_ops.mjs');
+  const u = await strictOpsUnits(), rl = await strictOpsRules(), s = await strictOpsSession();
+  console.log(`strict operations: units ${u.checks - u.bad.length}/${u.checks}; rules on ${rl.bodies} bodies ${rl.checks - rl.bad.length}/${rl.checks}; sessions ${s.checks - s.bad.length}/${s.checks}`);
+  [...u.bad, ...rl.bad, ...s.bad].forEach((x) => console.log('  ', x));
+  bad += u.bad.length + rl.bad.length + s.bad.length;
 }
 // the boot's stage bits (S-BOOTSTAGE, src/lab/menu.mjs stage_bits): the boot job they follow read from the block and
 // the stage word after a play session's open, E143 here, E146 and E147 each in a process of its own

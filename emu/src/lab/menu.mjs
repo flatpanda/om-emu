@@ -4,7 +4,7 @@
 // H-CONNECT; persist_ids, state_names, inputs_for). Addresses are disassembly notation unless marked run-time.
 import { A, isUnmapped, refuseUnmapped, MODEL_INFO, IMAGE_BASE, ON_LAB_MODEL, fact, knob } from '../fw/model.mjs';
 import { BOARD } from '../fw/board.mjs';
-import { strictCacheFlush } from '../core/mem.mjs';
+import { strictCacheFlush, strictCacheRange } from '../core/mem.mjs';
 import * as D from './display.mjs';
 import * as K from './kernel.mjs';
 import * as M from './menudata.mjs';
@@ -22,7 +22,7 @@ import { show } from '../util/show.mjs';
 import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
 import { Tally } from '../util/tally.mjs';
-import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, versionStore, VERSION_STORE_E143, VERSION_KIND, objectNameId, NVRAM_E143, eventSlot, moreModuleQueues } from '../fw/facts.mjs';
+import { cacheRange, BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, sectionEnds, settingsChain, SETTINGS_CHAIN_E143, exposureParams, EXPOSURE_PARAMS_E143, versionStore, VERSION_STORE_E143, VERSION_KIND, objectNameId, NVRAM_E143, eventSlot, moreModuleQueues } from '../fw/facts.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { parseHead } from '../fw/olyfw.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
@@ -340,7 +340,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.lv_state = null;                            // H-LVSTATE: [id, value] (a play session's lab_created, src/lab/play.mjs MODE_LV_STATE)
     this.lv_state_written = null;
     this.prop_sites = [...PROP_GUI_SITES, ...(store === 'native' ? STORE_PROP_SITES : []), ...(MODEL_INFO.prop_sites ?? [])];
-    this.store_log = { phases: [], persist: [], scpu_waits: [], scpu_requests: [], scpu_replies: [], scpu_frames: [], cflush: new Map(), crt134d: [], flash_save: [], dropped_saves: [], dial: null };
+    this.store_log = { phases: [], persist: [], scpu_waits: [], scpu_requests: [], scpu_replies: [], scpu_frames: [], cflush: new Map(), crange: new Map(), crt134d: [], flash_save: [], dropped_saves: [], dial: null };
     this.patch_flushes = [];            // H-PATCHFLUSH: the return addresses (disassembly notation) of a patch's own cache flushes
     this.key_mode_wanted = opts.key_mode ?? 'refuse';
     this.settings_log = [];
@@ -892,6 +892,10 @@ export class MenuLab extends T.TextDisplayLab {
     const cover = this.stub_pages().filter(([p, n]) => p <= SCPU && SCPU < p + n);
     if (cover.length) throw new MenuError(`lab stub page ${show(cover)} covers the SCPU block ${h8(SCPU)}`);
     this.hook(K_CFLUSH, (h, r) => this._k_cflush(h, r), 'K-CFLUSH');
+    // K-CRANGE: the kernel's cache maintenance of an address range (src/fw/facts.mjs cacheRange) returns its 0 at once, as
+    // K-CFLUSH; the strict mode's checks see the range
+    const range = cacheRange(this.image);
+    for (const op of ['cleanInvalidate', 'clean', 'invalidate']) if (range?.[op]) this.hook(disasm(range[op]), (h, r) => this._k_crange(h, r, op), 'K-CRANGE');
     this.hook(K_CRT_134D, (h, r) => this._k_crt_134d(h, r), 'K-CRT-134D');
     // S-NVRAM: the kept state, then the host's local time, read once per session (the clock below advances from it
     // with lab time, so a session is a function of these two and its inputs: src/lab/nvramdoc.mjs records both)
@@ -1213,6 +1217,14 @@ export class MenuLab extends T.TextDisplayLab {
     this.store_log.cflush.set(k, (this.store_log.cflush.get(k) ?? 0) + 1);
     strictCacheFlush();                                 // --strict cache: the data-cache model's write-back and invalidate
     hle.finish(r);
+  }
+  _k_crange(hle, r, op) {
+    const a = r.d0 >>> 0, n = r.d1 >>> 0;
+    if (a === 0) { hle.finish(r, { d0: 0xffffffff }); return; }   // the routines' own test
+    if (op === 'invalidate') this.sim.strict?.invalidate(a, n, r.mdr >>> 0);
+    strictCacheRange(op, a, n);
+    this.store_log.crange.set(op, (this.store_log.crange.get(op) ?? 0) + 1);
+    hle.finish(r, { d0: 0 });
   }
   _k_crt_134d(hle, r) {
     // (any caller: E143's one call is at 0x5005a6cb, E137's count calls it too)

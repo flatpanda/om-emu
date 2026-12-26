@@ -110,6 +110,7 @@
 // The CPU's strictness faults as named assumptions in both modes, and modelcheck's rule for a run's hits
 // (test_cpufaults.mjs cpuFaultUnits, heldFaultUnits).
 // The pictures C3D has the GPU draw, by the lab's painter on made sprites (test_c3d.mjs c3dDrawUnits, S-C3DDRAW).
+// The strict mode's risky operations on a synthetic block (test_strict_ops.mjs strictOpsUnits).
 // The gate of src/fw/ports.mjs: an E143 address of src/ the port has not seen on a body, by name (test_portgate.mjs
 // portGateUnits).
 //   node emu/bin/test-pure.mjs [--facts | --no-facts]
@@ -276,6 +277,7 @@ import { coreInspectUnits } from '../test/test_coreinspect.mjs';
 import { budgetUnits, coreWatchUnits } from '../test/test_runcontrol.mjs';
 import { webArgsUnits } from '../test/test_web_args.mjs';
 import { irqRouteUnits } from '../test/test_irqroute.mjs';
+import { strictOpsUnits } from '../test/test_strict_ops.mjs';
 
 let runFacts = false;
 for (const arg of process.argv.slice(2)) {
@@ -490,6 +492,7 @@ report('the USB device controller\'s model on the start\'s register order, the U
 report('whose sleeps are the lab clock\'s in a lab call (src/lab/menu.mjs, test_pwrlater.mjs)', await sleepRuleUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
 report('the C3D task\'s jump table of five commands a kind (src/lab/c3d.mjs c3dTableEnd)', evfSelectUnits());
+report('the strict mode\'s risky operations: long interrupt holds, code over a cache line, range invalidates, kind tables (src/lab/strict.mjs)', await strictOpsUnits());
 report('interrupt routes of the shared IRQs (src/fw/irqroute.mjs)', irqRouteUnits());
 if (runFacts) {
   const fa = factsTests();

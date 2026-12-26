@@ -1,4 +1,4 @@
-// The strict mode (--strict on, OM_STRICT=1; off by default): three classes of CPU access that the lab runs as the
+// The strict mode (--strict on, OM_STRICT=1; off by default): classes of CPU access that the lab runs as the
 // code asks but that failed on cameras running modified firmware (caduceus-ep7 docs/FIRMWARE_GUIDE.md section 10,
 // their report), reported per site (the accessing instruction's pc) through the patch audit's channel (the status's
 // and the session summary's `strict`, beside `patch_audit`; strictLine for the hosts' stderr lines):
@@ -26,6 +26,20 @@
 //   unloaded-read   in the loaded-ranges mode (S-STALERAM, --loaded), a load from a range the boot does not load or is
 //                   not shown to load (src/fw/sections.mjs bootLoads' gaps and unshown): it reads S-STALERAM's fill,
 //                   which the mode alone does not report (src/lab/patchaudit.mjs unloadedRuns)
+// and four of operations that are risky by when or how they are done, each from a restart or freeze of an OM-5 II running
+// modified firmware (their project's camera logs; what the lab shows is the operation, the link to the restart is I):
+//   irq-held        CPU 0 ran HOLD_LIMIT_NS or longer without a point where it could take an interrupt (src/core/
+//                   irqhold.mjs, an estimate: A-SLOWLOAD). A loader that read its table through the uncached view under
+//                   the kernel lock held it 13.9 ms, measured on the camera
+//   torn-code       an instruction decoded from the image whose bytes the CPU changed on both sides of a 16-byte line:
+//                   the cache writes the two lines back one at a time, so a reader in between gets half of each. Bytes
+//                   changed in the block itself (a flashed patch) are not such stores
+//   cache-range     the range-invalidate routine (fact rule cacheRange) entered past its service, which refuses an
+//                   address or a size that is not a multiple of 128, with such a range: the lines at its ends hold
+//                   other data, whose cached stores are dropped
+//   kind-swap       a store that changes a window mode's row in the display module's kind tables (fact rule kindTables)
+//                   after the mode's start function was read there and before its end function was: the end function
+//                   that then runs is not the started kind's. A photo being saved while a table changes is not covered
 // With --strict cache (OM_STRICT=cache) also four classes of a data-cache model (src/core/dcache.mjs, A-DCACHE): the
 // accesses where CPU 0's data cache would show the camera other bytes than the lab, code mixing the cached and uncached
 // DRAM views without the maintenance the camera needs (emu/FIDELITY-NOTES.md 4.1). Every CPU RAM access then takes the
@@ -43,10 +57,13 @@
 // reported, unless its instruction lies on bytes a patch overlay changed (src/lab/patchaudit.mjs PatchRanges.code).
 // Everything else is CPU accesses (src/core/mem.mjs setStrict): the lab's own reads and writes (stand-ins, the
 // debugger) and the devices' writes never report.
-import { ctx } from '../core/mem.mjs';
+import { ctx, dbgRead, U8, DRAM_OFF } from '../core/mem.mjs';
 import { SECTIONS_E143 } from '../fw/facts.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { DataCache } from '../core/dcache.mjs';
+import { IrqHold } from '../core/irqhold.mjs';
+import { INSN_NS_DEFAULT } from '../dev/sched.mjs';
+import { kindTables, KIND_ROWS } from '../fw/facts.mjs';
 import { STRICT_ALLOW, stockRules } from '../fw/strict-allow.mjs';
 import { PatchRanges } from './patchaudit.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -60,8 +77,10 @@ const sectionEndsFor = (model) => {
 
 const CODE = 0x50000000;
 // the classes a finding names (its `class`)
-export const STRICT_CLASSES = ['misaligned', 'image-store', 'cave-store', 'init-read', 'unloaded-read'];
+export const STRICT_CLASSES = ['misaligned', 'image-store', 'cave-store', 'init-read', 'unloaded-read', 'irq-held', 'torn-code', 'cache-range', 'kind-swap'];
 export const STRICT_CACHE_CLASSES = ['cache-stale-read', 'cache-lost-write', 'cache-uncached-stale', 'cache-dma-stale'];
+export const CACHE_RANGE_ALIGN = 128;          // the invalidate service's own test of its address and size
+const CODE_LINE = 16;                         // a cache line (src/core/dcache.mjs DCACHE_LINE)
 export const STRICT_SITES_MAX = 256;           // distinct new sites kept per class; more are counted (dropped)
 
 // The mode from an option value ('on', 'cache', 'off', true, false, undefined) and the environment's OM_STRICT ('1',
@@ -164,21 +183,28 @@ export class StrictLog {
     this.perClass = new Map();       // class -> sites kept
     this.dropped = 0;
     this.r = null;
+    this.hold = null;                // the machine's IrqHold
+    this.written = new Map();        // a line of the image (run-time address >> 4) -> mask of its bytes CPU stores changed
+    this.kinds = null; this.drawing = new Map();   // kindTables' result; mode -> the pc that read its start function
   }
   // rom: the run-time image in use, base / end the block's span, preload the board's rows, loads the loaded-ranges
   // mode's ranges (or null), patchRanges the overlay's changed [offset, length] (or null), stock the stock run-time
   // image (or null: no cave-store range), ends optional section end-word addresses when loads is null (default:
   // fact sections.ends for this.model), dram the cached
   // DRAM view's size (the data-cache model's range from 0x60000000). Each machine gets a new cache model, empty
-  arm({ rom, base, end, preload = [], loads = null, patchRanges = null, stock = null, ends = null, dram = 0 }) {
+  arm({ rom, base, end, preload = [], loads = null, patchRanges = null, stock = null, ends = null, dram = 0, nsPerInsn = INSN_NS_DEFAULT }) {
     const r = strictRanges({ base, end, preload, loads, changed: patchRanges });
     if (this.rules) this.allow = [...this.hand, ...stockRules(stock ?? rom)];
     const b = base >>> 0;
     this.r = { ...r, base: b, end: end >>> 0, patch: patchRanges ? new PatchRanges(patchRanges, rom, base) : null,
       own: patchRanges ? ownRanges(loads, stock, b, rom, ends ?? sectionEndsFor(this.model)) : [] };
     if (this.cacheOpts && !(dram > 0)) throw new Error('strict cache: no DRAM size to model');
+    this.dram = dram; this.written.clear(); this.drawing.clear();
+    this.kinds = kindTables(stock ?? rom, b);
+    if (this.kinds !== null) this.r.reads.push({ lo: this.kinds.at, hi: this.kinds.end, cls: 'kind-table' });
+    this.hold = new IrqHold({ nsPerInsn, report: (h) => this.held(h) });
     this.cache = this.cacheOpts ? new DataCache({ ...this.cacheOpts, report: (...x) => this.report(...x) }) : null;
-    return { stores: r.stores.map((x) => [x.lo, x.hi]), reads: r.reads.map((x) => [x.lo, x.hi]), report: (kind, a, w, dir, v) => this.report(kind, a, w, dir, v),
+    return { hold: this.hold, fetch: (pc, len) => this.fetched(pc, len), stores: r.stores.map((x) => [x.lo, x.hi]), reads: this.r.reads.map((x) => [x.lo, x.hi]), report: (kind, a, w, dir, v) => this.report(kind, a, w, dir, v),
       ...(this.cache ? { cache: { model: this.cache, lo: 0x60000000, hi: (0x60000000 + dram) >>> 0 } } : {}) };
   }
   // src/core/mem.mjs's report: kind 'misaligned', 'store' or 'read'; a the access's address (either view). The data-
@@ -190,28 +216,107 @@ export class StrictLog {
     if (kind === 'read') {
       const x = this.r.reads.find((g) => c >= g.lo && c < g.hi);
       if (!x) return;
+      if (x.cls === 'kind-table') { this.kindRead(c); return; }
       cls = x.cls;
       where = x.cls === 'init-read' ? `copied to ${h8(x.dst + (c - x.lo))} at the boot` : x.range;
     } else if (kind === 'store') {
+      this.changed(c, w, v);
+      if (this.kinds !== null) this.kindWrite(c, a, w, v);
       const g = this.r.gaps.find((x) => c >= x.lo && c < x.hi);
       if (g) where = g.kind ? `in a range not shown loaded (${g.kind})` : `in the gap past section ${g.n}'s loaded end ${h8(g.end)}`;
       const own = g ? null : this.r.own.find((x) => c >= x.lo && c < x.hi);
       if (own) { this.cave(own, a, w, v, c); return; }
     }
-    const pc = (from ? from.pc : ctx.pc()) >>> 0;
-    const { at, patched } = this.where(pc);
+    const pc = (from ? from.pc : ctx.pc()) >>> 0, more = { size: w, dir, value: h8(v), ret: h8(from ? from.ret : ctx.mdr()) };
+    if (from) this.add(cls, pc, a, c, { ...more, device: from.device, at: h8(this.where(ctx.pc() >>> 0).at) }, where, pc, `${cls}:${pc}:${from.device}`);
+    else this.add(cls, pc, a, c, more, where);
+  }
+  // one finding at pc of class cls: a the address it is about, c that address in the cached view (the allowlist's);
+  // more, the record's fields; by, the pc whose bytes say whether a patch did it (default pc); key, what
+  // makes it the same finding again
+  add(cls, pc, a, c, more, where = null, by = pc, key = `${cls}:${pc}`) {
+    const { at } = this.where(pc), { patched } = this.where(by);
     if (!patched) {
       const e = allowed(this.allow, cls, at, c);
+      if (e) { this.allowedCounts.set(e, (this.allowedCounts.get(e) ?? 0) + 1); return null; }
+    }
+    const s = this.sites.get(key);
+    if (s) { s.n += 1; if (!s.addrs.includes(h8(a)) && s.addrs.length < 8) s.addrs.push(h8(a)); return s; }
+    const kept = this.perClass.get(cls) ?? 0;
+    if (kept >= this.max) { this.dropped += 1; return null; }
+    this.perClass.set(cls, kept + 1);
+    const f = { class: cls, site: h8(pc), disasm: h8(at), addr: h8(a), addrs: [h8(a)], ...more,
+      insns: ctx.insns(), n: 1, ...(where ? { where } : {}), ...(patched ? { patched: true } : {}) };
+    this.sites.set(key, f);
+    return f;
+  }
+  // irq-held: a hold of the limit or more (src/core/irqhold.mjs). One finding per holder (its three innermost
+  // callers), its longest hold kept
+  holdFields(h) {
+    return { us: Math.round(h.ns / 1000), insns_held: h.insns, slow_loads: h.loads, ret: h8(h.ret), ...(h.end === undefined ? { open: true } : { end: h8(h.end) }) };
+  }
+  held(h) {
+    const callers = this.callers(), by = [h.pc, h.ret, h.end, ...callers].find((x) => this.where(x).patched) ?? h.pc;
+    if (!this.where(by).patched) {
+      const e = callers.map((x) => allowed(this.allow, 'irq-held', this.where(x).at, x)).find((x) => x !== null);
       if (e) { this.allowedCounts.set(e, (this.allowedCounts.get(e) ?? 0) + 1); return; }
     }
-    const key = `${cls}:${pc}${from ? `:${from.device}` : ''}`;
-    const s = this.sites.get(key);
-    if (s) { s.n += 1; if (!s.addrs.includes(h8(a)) && s.addrs.length < 8) s.addrs.push(h8(a)); return; }
-    const kept = this.perClass.get(cls) ?? 0;
-    if (kept >= this.max) { this.dropped += 1; return; }
-    this.perClass.set(cls, kept + 1);
-    this.sites.set(key, { class: cls, site: h8(pc), disasm: h8(at), addr: h8(a), addrs: [h8(a)], size: w, dir, value: h8(v), ret: h8(from ? from.ret : ctx.mdr()),
-      insns: ctx.insns(), n: 1, ...(from ? { device: from.device, at: h8(this.where(ctx.pc() >>> 0).at) } : {}), ...(where ? { where } : {}), ...(patched ? { patched: true } : {}) });
+    const fields = { ...this.holdFields(h), callers: callers.map((x) => h8(this.where(x).at)) };
+    const f = this.add('irq-held', h.pc, h.pc, h.pc, fields, null, by, `irq-held:${h.pc}:${callers.slice(0, 3)}`);
+    if (f !== null && fields.us > f.us) Object.assign(f, fields);
+  }
+  // who holds: the lock and unlock functions are everybody's, so the first return addresses on the stack that follow a
+  // call instruction (call d16 / d32, calls d16 / d32 / (An)); an old one a frame left there can be among them (I)
+  callers(max = 6, words = 64) {
+    const out = [];
+    const stack = dbgRead(ctx.sp() & ~3, 4 * words);
+    if (stack === null) return out;                       // no memory there: none to name
+    for (let o = 0; o < stack.length && out.length < max; o += 4) {
+      const a = u32(stack, o);
+      if (a - 0x60000000 < 16 || a >= 0x60000000 + this.dram) continue;
+      const m = DRAM_OFF + (a - 0x60000000);
+      if (U8[m - 7] === 0xdd || U8[m - 5] === 0xcd || (U8[m - 6] === 0xfc && U8[m - 5] === 0xff) || (U8[m - 4] === 0xfa && U8[m - 3] === 0xff)
+        || (U8[m - 2] === 0xf0 && (U8[m - 1] & 0xfc) === 0xf0)) out.push(a);
+    }
+    return out;
+  }
+  // torn-code: before a CPU store into the image, its bytes that change; at a decode, both sides of a line changed
+  changed(c, w, v) {
+    if (U8 === null) return;                              // no machine made yet: no memory to compare with
+    for (let b = 0; b < w; b++) {
+      const x = c + b;
+      if (U8[DRAM_OFF + (x - 0x60000000)] !== ((v >>> (8 * b)) & 0xff)) this.written.set(x >>> 4, (this.written.get(x >>> 4) ?? 0) | 1 << (x & 15));
+    }
+  }
+  fetched(pc, len) {
+    if (this.written.size === 0) return;
+    const c = pc >= 0xA0000000 && pc < 0xC0000000 ? (pc - 0x40000000) >>> 0 : pc >>> 0, cut = (c | (CODE_LINE - 1)) + 1;
+    if (cut >= c + len) return;
+    const any = (lo, hi) => { for (let x = lo; x < hi; x++) if ((this.written.get(x >>> 4) ?? 0) & 1 << (x & 15)) return true; return false; };
+    if (any(c, cut) && any(cut, c + len)) this.add('torn-code', pc >>> 0, cut, cut, { size: len, ret: h8(ctx.mdr()) }, `its ${len} bytes were stored over two cache lines`);
+  }
+  // cache-range: the range-invalidate routine entered with address a and size n, to return to ret (src/lab/menu.mjs)
+  invalidate(a, n, ret) {
+    if (a % CACHE_RANGE_ALIGN === 0 && n % CACHE_RANGE_ALIGN === 0) return;
+    this.add('cache-range', ret, a, a, { size: n, ret: h8(ret) }, `an invalidate of ${n} bytes; the service takes multiples of ${CACHE_RANGE_ALIGN} alone`);
+  }
+  // kind-swap: the row (0 plane, 1 start, 2 frame, 3 frame data, 4 end) and the mode a table address holds
+  kindAt(c) {
+    const { at, end, modes } = this.kinds;
+    if (c < at || c >= end) return null;
+    const k = (c - at) >> 2;
+    return { row: Math.floor(k / modes), mode: k % modes };
+  }
+  kindRead(c) {
+    const k = this.kindAt(c);
+    if (k.row === 1) this.drawing.set(k.mode, ctx.pc() >>> 0); else if (k.row === 4) this.drawing.delete(k.mode);
+  }
+  kindWrite(c, a, w, v) {
+    const k = this.kindAt(c);
+    if (k === null || !this.drawing.has(k.mode)) return;
+    let same = true;
+    for (let b = 0; b < w; b++) if (U8[DRAM_OFF + (c + b - 0x60000000)] !== ((v >>> (8 * b)) & 0xff)) same = false;
+    if (!same) this.add('kind-swap', ctx.pc() >>> 0, a, c, { size: w, dir: 'w', value: h8(v), ret: h8(ctx.mdr()) }, `mode ${k.mode}'s ${KIND_ROWS[k.row]} changed while it draws (started from ${h8(this.drawing.get(k.mode))})`);
   }
   // the pc in the code notation (pcc the cached view's) and whether its instruction is on patched bytes
   where(pc) {
@@ -255,7 +360,12 @@ export class StrictLog {
   doc() {
     const span = (r) => (r ? `${h8(r[0])}..${h8(r[1])}` : 'any');
     const allowedList = [...this.allowedCounts].map(([e, n]) => ({ kind: e.kind, at: span(e.at), addr: span(e.addrs ? [e.addrs[0][0], e.addrs[e.addrs.length - 1][1]] : e.addr), why: e.why, n }));
-    return { model: this.model, findings: [...this.sites.values()].map((s) => (s.class === 'cave-store' ? this.caveDoc(s) : (({ addrs, ...x }) => (addrs.length > 1 ? { ...x, addrs } : x))(s))), allowed: allowedList, dropped: this.dropped,
+    // a hold still open at the end (a freeze with interrupts off) is in this doc alone: the run may go on
+    const o = this.hold?.open(ctx.insns()) ?? null, open = [];
+    if (o !== null && o.ns >= this.hold.limitNs) { const { at } = this.where(o.pc); open.push({ class: 'irq-held', site: h8(o.pc), disasm: h8(at), addr: h8(o.pc), ...this.holdFields(o), insns: ctx.insns(), n: 1 }); }
+    const long = this.hold?.longest ?? null;
+    return { model: this.model, findings: [...[...this.sites.values()].map((s) => (s.class === 'cave-store' ? this.caveDoc(s) : (({ addrs, ...x }) => (addrs.length > 1 ? { ...x, addrs } : x))(s))), ...open], allowed: allowedList, dropped: this.dropped,
+      ...(long ? { longest_hold: { site: h8(long.pc), end: h8(long.end), us: Math.round(long.ns / 1000) } } : {}),
       ...(this.cache ? { cache: { kib: this.cache.kib, ways: this.cache.ways, line: 16, ...this.cache.counts } } : {}) };
   }
 }
@@ -268,6 +378,7 @@ export function strictLine(d) {
   if (!f.length) return `strict: no new site${tail}`;
   const some = f.slice(0, 8).map((s) => s.class === 'cave-store'
     ? `cave-store into ${s.range} (${s.where}): ${s.sites} site(s) x${s.n}, first at ${s.disasm} to ${s.addr}, last at ${s.last.disasm} to ${s.last.addr}`
-    : `${s.class} at ${s.disasm}${s.patched ? ' (patched bytes)' : ''} ${s.device ? `read by ${s.device} at` : s.dir === 'w' ? 'to' : 'from'} ${s.addr}${s.n > 1 ? ` x${s.n}` : ''}${s.where ? ` (${s.where})` : ''}, ret ${s.ret}`);
+    : s.class === 'irq-held' ? `irq-held from ${s.disasm}${s.patched ? ' (patched bytes)' : ''} ${s.open ? 'and not ended' : `to ${s.end}`}: about ${s.us} us, ${s.insns_held} instructions and ${s.slow_loads} uncached loads${s.n > 1 ? ` x${s.n}` : ''}, held by ${s.callers?.slice(0, 3).join(' < ') || s.ret}`
+    : `${s.class} at ${s.disasm}${s.patched ? ' (patched bytes)' : ''} ${s.device ? `read by ${s.device} at` : s.dir === 'w' ? 'to' : s.dir === 'r' ? 'from' : 'on'} ${s.addr}${s.n > 1 ? ` x${s.n}` : ''}${s.where ? ` (${s.where})` : ''}, ret ${s.ret}`);
   return `strict: ${f.length} new site(s): ${some.join('; ')}${f.length > 8 ? `; and ${f.length - 8} more` : ''}${tail}`;
 }

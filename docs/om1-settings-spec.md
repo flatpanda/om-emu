@@ -128,14 +128,14 @@ saves the rows into banks 0..8 (`0x503ee7ef`), and for n = 1..4 applies the defa
 Two RAM arrays stage a change: A at `0x62a65e18` (4 bytes per id 0..2128, then the 3000s, 4000s, 4500s, 10000s and
 15000s) and B at `0x62a686e0` (the same form). A mode change (the sequence `0x503d39bb..0x503d3b4a`, reached from the
 user-setting manager's changeMode `0x50b7b01c`) recalls the new mode's list and its defaults (`0x503d9e3f`,
-`0x503da39f`; X: `(5, 0)` at a change to S, `(3, 0)` back to P; for a custom bank the defaults come first, then the
-bank's list, D), sets the staged-write flag (`0x503eee7d(1)`, byte `0x62a6afa8`; while it is 1 the raw write
-`0x503ee412` leaves the property alone), stages B from the working copy (`0x503eeba1`: B cleared, then `0x3ffe18ea(B,
-(0x62a65e14), 8516)`, the 3000s, 4000s, 4500s and 15000s from their properties), copies B into A (`0x503eec88`), runs
-the setting rules, commits A (`0x503eecf7`: every property of ids 0..2128, 3000..3035 and 15000..15287 that differs from
-A is written and listed), copies B back into the working copy (`0x503eedcf`) and clears the flag. `0x3ffe18ea` is taken
-as `memcpy(a0 destination, a1 source, d0 bytes)` (I: the directions of `0x503eeba1` and `0x503eedcf` are opposite, and
-the run below agrees).
+`0x503da39f`; X: `(5, 0)` at a change to S, `(3, 0)` back to P; for a custom bank `0x503d39bf..0x503d39d5` writes the
+defaults first, then the bank by `0x503d9f70`, D), sets the staged-write flag (`0x503eee7d(1)`, byte `0x62a6afa8`; while
+it is 1 the raw write `0x503ee412` leaves the property alone), stages B from the working copy (`0x503eeba1`: B cleared,
+then `0x3ffe18ea(B, (0x62a65e14), 8516)`, the 3000s, 4000s, 4500s and 15000s from their properties), copies B into A
+(`0x503eec88`), runs the setting rules, commits A (`0x503eecf7`: every property of ids 0..2128, 3000..3035 and
+15000..15287 that differs from A is written and listed), copies B back into the working copy (`0x503eedcf`) and clears
+the flag. `0x3ffe18ea` is taken as `memcpy(a0 destination, a1 source, d0 bytes)` (I: the directions of `0x503eeba1` and
+`0x503eedcf` are opposite, and the run below agrees).
 
 **What the lab lacked (X).** The three pointer words are set by the store's own module init `0x503ee2d6`, the fifth of
 the settings init chain `0x503dae30`, which the boot calls at `0x501e9060`, before the DB init (`0x501eac35` at

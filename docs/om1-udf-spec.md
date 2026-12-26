@@ -95,8 +95,15 @@ Before M9 "HI_READY" (a CPU-state boolean, not architectural) restricted row 6; 
   Z and N and clears C and V. That flag behaviour is not adopted, for two reasons:
   - This unit is not the AM30 unit. udf04 and udf05 are float operations here, where the
     AM30 set has sat16 and sat24, and udf07's flag polarity contradicts the GDB sim's AM30/AM33 bsch (row 14).
-  - It cannot be observed. A path walk from all 12,198 reached udf00/udf01/udfu01 sites
+  - It cannot be observed in E143's build. A path walk from all 12,198 reached udf00/udf01/udfu01 sites
     always reaches a full flag setter, or a call/ret, before any flag reader.
+  - One reader is known in another body's build. E145's compass library multiplies three
+    numbers with `udf00 d0,d2` (0x50186d93) and `udf00 d1,d2` (0x50186d95) and branches with
+    `bne` at 0x50186d97, with no compare between; its next test wants their sum to be 3
+    (0x50186da7) (D, E145). The code takes Z for the product's, so it expects udf00 to set Z
+    (D); that the hardware does is I. The lab keeps the Z of the `cmp 1,d0` before and counts
+    A-CPU-UNDEF there. The numbers are 0, 1 and 2 in every run (X, 321 of 321), so the
+    product is 0, and the kept Z, 1, sends the branch the right way.
 
   Leaving PSW unchanged follows the base ISA's precedent (ISA spec 2.3: an undefined flag
   keeps its previous value). A flag-poison mechanism is not required.

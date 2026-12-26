@@ -4500,9 +4500,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    detent. `test_facts.mjs` ENCODER_FOUND: all 19 bodies, and on E143 and E133 an init with a byte changed, a step
    without its `ret` and a second driver init, each refused.
 
-   **Golden.** Not run. The recorded sessions are of E143, E146 and E147, whose init and its place in the start are
-   as before, and of E134, which keeps the writer, so no change is expected (I). The E143 play workload gives its
-   pinned digest (X).
+   **Golden.** Not run. golden.json has E143's sessions only, whose init and its place in the start are as before, so no
+   change is expected (I). The E143 play workload gives its pinned digest (X).
 
    **Open.**
    - E125, E118, E122 and E120: the 28-byte form, with the second init and the disable's words in the model. (Closed,
@@ -4927,7 +4926,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    *What it cost.* Until finding 192 the sequence stayed in 102 after the shot (X), since nothing answered the
    take-ready (I: E143 stood there before S-TAKERDY, hle-gaps/4.1.md 4.1.12). On E144 MENU and PLAY worked before the
    first shot; after it a second shot still wrote its file, but PLAY did nothing, nor did MENU after one shot (X). On
-   E144, E148, E139 and E134 they work now; the other bodies have the state described here.
+   E144, E148, E139 and E134 the keys come back now, though PLAY shows No Picture (finding 192); the other bodies have
+   the state described here.
    *Siblings (X).* E142 and E130 behave alike: the lens state answers 0, the take API (`0x502d1a02`, `0x502f4f07`) is
    called with `0x20` and `0x40`, and the JPEG is on the card. Their phase query answers 1 before S1, and 3 from S1
    until after the shot.
@@ -5129,25 +5129,31 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      protocol too). S-HISTWAIT lets the wait run to its timeout of 50 ms. The firmware overwrites the result
      (`0x501828c7`). S-HISTEND read the interrupt registers at E143's offsets on every body; it takes the board's now.
 
-   *What stops by name.* S-TAKEPIC answers one request with one picture. A sequential drive, an AE bracket, an ART
-   bracket, a multiple exposure and a BULB are refused at S2 under camapp 3 on the four (X on E144). Before the refusal
-   a sequential drive asked without end (X). A single picture and the self timer (drive 4) work (X on E144).
+   *What stops by name.* S-TAKEPIC answers one request with one picture. A sequential drive, the custom self timer
+   (drive 24), an AE bracket, an ART bracket, a multiple exposure and a BULB are refused at S2 under camapp 3 on the
+   four (X on E144; the sequential drive and the custom self timer on all four). Before the refusal a sequential drive
+   asked without end (X). A single picture and the self timers of 2 s (drive 4) and 12 s (drive 5) work: one file each,
+   2.1 to 2.3 s and 12.1 to 12.3 s after S2 (X on the four).
 
    *Result (X).* `--camapp 3`, six full presses in one session on each of E144, E148, E139 and E134: the phase goes 101,
    103 at S1, 109 with S2 held, 101 after the releases, with one more JPEG each time. S-RELSEQ, S-TRAACK and H-SHOTALLOC
    are not in use. MENU opens and closes afterwards. In S-AF, S1 brings the sequence's START_FOCUS and END_FOCUS, but
-   not on E134 (its test asks for no AF there; why is not read). A shot with MODE_RECVIEW 30 has its image. On E144,
-   E148 and E139 PLAY opened too, and the shot after it was taken. E148's error log gets the firmware's `0x37001303`, as
-   its histogram never ends. Under camapp 1 the four bodies' camapp log and stand-ins over shots, MENU, PLAY and S1 in
-   S-AF equal those of the lab without it (X). *Controls.* Without TAKE_MAIN's reply the sequence stays in 106. Without
-   SERV_MAIN (`no-servstart`) the session stops at the full queue. Without S-HISTWAIT (`no-histwait`) E148 stops at
-   MENU. Three changed images of E144 are refused.
+   not on E134 (its test asks for no AF there; why is not read). A shot with MODE_RECVIEW 30 has its image. PLAY opens
+   and closes on the four, and the shot after it is taken, but it shows No Picture with files on the card (X; E144 after
+   two shots: `SS_PLAY_SINGLE/ID_ST_NO_PICTURE`, its first frame refused, `composite NONE: IMG_EDGE_UNKNOWN`). The lab
+   before these rules did the same; under camapp 1 PLAY shows the picture. E148's error log gets the firmware's
+   `0x37001303`, as its histogram never ends. Under camapp 1 the four bodies' camapp log and stand-ins over shots, MENU,
+   PLAY and S1 in S-AF equal those of the lab without it (X). *Controls.* Without TAKE_MAIN's reply the sequence stays
+   in 106. Without SERV_MAIN (`no-servstart`) the session stops at the full queue. Without S-HISTWAIT (`no-histwait`)
+   E148 stops at MENU. Three changed images of E144 are refused.
 
-   *Run.* `test_takeold.mjs` 11/11 on E144, E139 and E134, 12/12 on E148, `--forms` 56/56; `test_oldgates.mjs` 9/9 on
-   E144, E148 and E139; `test_facts.mjs`. E142 and E130 under `--camapp 3` still end two shots with S-RELSEQ.
-   **Golden.** Not run. No move is expected: golden.json is E143's, which none of the new facts reaches (I).
+   *Run.* `test_takeold.mjs` 13/13 on E144, E139 and E134, 14/14 on E148, with the 2 s and the custom self timer,
+   `--forms` 56/56; `test_oldgates.mjs` 9/9 on E144, E148 and E139; `test_facts.mjs`. E142 and E130 under `--camapp 3`
+   still end two shots with S-RELSEQ.
+   **Golden.** No session moves by it (X): golden.json is E143's, which none of the new facts reaches.
    **Open**
-   - The drives and brackets refused above, and TAKE_MAIN itself on these bodies.
+   - The drives, the custom self timer and the brackets refused above, and TAKE_MAIN itself on these bodies.
+   - Playback under camapp 3 on the four: why PLAY finds no picture.
    - The histogram unit of the older VSC models (S-HISTWAIT).
    - E137's, E142's, E140's and E125's remaining forms; until they read, camapp 3 keeps S-RELSEQ there.
    - S-AF's S1 on E134.
@@ -5205,7 +5211,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    Session 6/6 on each of the 13 bodies: the body's own issue, handler and wait decode two files, and a view of the
    picture's own size stops by name. In these sessions the test moves the lab clock to the run's end; on the ten bodies
    without camapp 3 it also calls the library's attach. `test_facts.mjs` has the tables of all 19 bodies.
-   **Golden.** Not run. No move is expected.
+   **Golden.** No session moves by it (X).
    **Open**
    - Seen from the driver and refused: a reduction above about 3.25 (B `0x109704`, gate `0x1c110000`, codes in +0x5d0),
      an enlargement (A `0x3041`), the picture's own size (A `0x3001`), 4:2:0, a stream in parts (+0x2a0c, the enable
@@ -5266,7 +5272,7 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    `test_dials.mjs` passes on the four. `test_encoder.mjs` runs the disable's sequence on the bare block;
    `test_facts.mjs` has the four bodies' answers and, on E122 and E118, four changed bytes that each refuse the rule.
 
-   **Golden.** Not run. golden.json's sessions are E143's, whose path is as before, so no change is expected (I).
+   **Golden.** No session moves by it (X): golden.json's sessions are E143's, whose path is as before.
 
    **Open.**
    - E118's grip 1 sub dial through its two port pins and their interrupts.
@@ -5298,11 +5304,12 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      and the measurement's own time. The air is A-PRESS-1, 1013.25 hPa at 20 degrees C. After a change E145's record
      moves by halves (956 after one measurement from 1013 to 900).
    - **The compass's pin** (`compassPin`, fact `compass`, board `compass_int`). The module's init (E145 `0x500477e3`,
-     E129 `0x5004720e`, E132 `0x500471ea`) is called by the boot alone (`0x501851b1`, `0x50176fb9`, D) and registers
-     pin 103, in a group on IRQ 44; H-COMPASSINIT runs it after the GIO slot reset (H-GIOSLOTS), without which the pin
-     finds no free slot (X). Ready is the low level on E145 and the high one on the TG-5s (D for the types, A-LINKPINS-1
-     for the levels). The interrupt disables the pin and starts COMPASS_MAIN, which reads the data, enters it into the
-     firmware's library and enables the pin again (E145 `0x5004796a`, E129 `0x500473a9`, D).
+     E129 `0x5004720e`, E132 `0x500471ea`) is called by the boot alone (`0x501851b1`, `0x50176fb9`, D) and registers pin
+     103, in a group on IRQ 44; H-COMPASSINIT runs it after the GIO slot reset (H-GIOSLOTS), without which the pin finds
+     no free slot (X). Ready is the low level on E145 and the high one on the TG-5s: the level that the task's check
+     counts as an error once the data has been read (E145 `0x500479f1`, E129 `0x500473dd`, D). The interrupt disables
+     the pin and starts COMPASS_MAIN, which reads the data, enters it into the firmware's library and enables the pin
+     again (E145 `0x5004796a`, E129 `0x500473a9`, D).
    - **The compass chip** (S-COMPASSCHIP). In the mode 6, "CONTINUS3 (50Hz)" by the firmware's own strings, it has a
      measurement every 20 ms (I for the exact period). E145 reads 10 bytes, each axis high byte first, the TG-5s 9, low
      byte first (D). E145's library computes a three-bit check of the data and compares it with the bits 4 to 6 of the
@@ -5314,15 +5321,24 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      (E129 `0x500419b7..0x500419e0`, D). With a constant field the getter (E145 `0x50047951`, E129 `0x50047390`, E132
      `0x5004736c`) gives a bearing with its valid halfword 0. Once the field has turned over the sphere for 10 s,
      the library's calibration sets it to 1 (X, all three).
+   - **The accelerometer's module** (H-ACCINIT; compassPin's `acc_init`). On the TG-5s the boot runs its init (E129
+     `0x5004176f`, called at `0x50176d9a`; E132 `0x5004174b`) before the compass's (D). It sets the three divisors,
+     1000, and the pointer to the offsets that COMPASS_MAIN scales a sample with, and registers pin 105's interrupt.
+     Without it (the mutant `no-accinit`) each run of COMPASS_MAIN divides by 0 (A-CPU-DIV0) three times (X). With it
+     E129 and E132 pass a short session under `--cpu-faults strict` (X).
+   - **A flag of the UDF unit on E145.** Its library branches on Z after a `udf00` (`0x50186d97`, `docs/om1-udf-spec.md`
+     section 2), which the lab leaves as it was (A-CPU-UNDEF, in modelcheck's CPU_FAULTS). The numbers multiplied were
+     the axis rows 0, 1 and 2 in every run, for which the kept Z is right (X, 321 of 321 runs). Under `--cpu-faults
+     strict` E145 stops there at the open.
    - **The tilt.** The bearing needs the accelerometer, whose samples are not modelled. In a session as it is, E145
      stores no bearing (0, not valid) and the TG-5s one that means nothing. With gravity written by hand into E145's
      sample words (`0x61abe5f6`), a field turned level by 90 degrees each time gives 77.7, 359.4, 274.7 and 186.7
      degrees, valid (X). That is a test's write, not something the camera did.
 
-   **Run.** `test_tgsensors.mjs --session`: 55 of 55 on each of the three, with the controls no-pressinit,
-   compass-still and, on the TG-5s, acc-id.
+   **Run.** `test_tgsensors.mjs`: the units 39 of 39; `--session` 55 of 55 on E145 and 59 of 59 on E129 and E132, with
+   the controls no-pressinit, compass-still and, on the TG-5s, acc-id and no-accinit.
 
-   **Golden.** Not run. Only sessions on E129, E132 and E145 can move.
+   **Golden.** No session moves by it (X): only sessions on E129, E132 and E145 can.
 
    **Open:** the accelerometer's samples on the three bodies (the TG-5s' pin 105, E145's sampler), so the tilt and a
    bearing with a meaning; which way the camera points for a field, since the chip's mounting was not read; E145's

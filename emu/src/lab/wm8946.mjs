@@ -24,8 +24,13 @@
 // The chip: a 16-bit register file. A write keeps its value; a read answers the value last written; a read of a
 // register not written in the session stops the session (its value on the camera, the chip's reset value or what the
 // power-on list CPU 2 runs would have written, is not known here, ?). The lab does not apply the codec's volume to the
-// PCM it takes from the audio port: its DAC volume registers (output_vol_list 0x60dc5298: 0x0a, 0x0b, 0x28, 0x29, 0x47,
-// D) are kept and shown, not used.
+// PCM it takes from the audio port: its output volume registers (output_vol_list 0x60dc5298: 0x0a, 0x0b, 0x28, 0x29,
+// 0x47, D) are kept and shown, not used; `starts` keeps them, with 0x05 (bit 3 the mute: the lists 0x60dc76d0 and
+// 0x60dc76ec, D), as they stand at each TX start of the port. Their scales are ?: the WM8946's public data sheet (Cirrus
+// Logic, Rev 4.5, the register map on pages 108 to 110) has other registers at these addresses (R5 companding, R10 the
+// FLL, R11 the GPIO mode, R40 and R41 the input PGAs, R71 a notch filter; its DAC volumes are R23 and R24, the DAC mute R21
+// bit 8), so the chip the firmware programs under that name does not have that register map, and its dB tables do not
+// apply (docs/hle-gaps/4.5.md 4.5.8).
 //
 // With --cpu2 native (docs/hle-gaps/4.6.md 4.6.7) AUD_WAKEUP's power-on list runs on core 2 and calls the same four entries
 // there; core 2's stops serve channel 14 with the same channel and chip (serve_cpu2), and a transfer's end is delivered
@@ -43,8 +48,8 @@ export class Wm8946Error extends FirmwareError {}
 
 // PER_SIO's channel of the sound IC: 14 on E143 and E146, 13 on E147 (src/fw/models.mjs audio.codec_channel, D)
 const WM8946_CHANNEL = MODEL_INFO.audio?.codec_channel ?? 14;
-export const VOLUME_REGS = [0x0a, 0x0b, 0x28, 0x29, 0x47];
-const READ = 0x80, DESC_BYTES = 28, CONFIG_BYTES = 16, LOG_KEPT = 64;
+export const VOLUME_REGS = [0x0a, 0x0b, 0x28, 0x29, 0x47], MUTE_REG = 0x05, MUTE_BIT = 1 << 3;
+const READ = 0x80, DESC_BYTES = 28, CONFIG_BYTES = 16, LOG_KEPT = 64, STARTS_KEPT = 64;
 
 // the chip's register file: transfer(tx, rx count) -> the bytes received
 export class Wm8946 {
@@ -52,6 +57,7 @@ export class Wm8946 {
     this.regs = new Map();                // register -> the 16-bit value last written
     this.writes = 0; this.reads = 0;
     this.log = [];                        // the newest operations: [op, register, value]
+    this.starts = [];                     // the newest TX starts of the port: {t_ns, volume, mute (null: 0x05 not written)}
   }
   note(op, reg, v) { this.log.push([op, reg, v]); if (this.log.length > LOG_KEPT) this.log.shift(); }
   transfer(tx, rx) {
@@ -73,7 +79,13 @@ export class Wm8946 {
     throw new Wm8946Error(`S-WM8946: a transfer of ${bytesHex(tx)} receiving ${rx} bytes: not a frame of the firmware's register access (src/lab/wm8946.mjs)`);
   }
   volume() { return Object.fromEntries(VOLUME_REGS.filter((r) => this.regs.has(r)).map((r) => [`0x${r.toString(16).padStart(2, '0')}`, this.regs.get(r)])); }
-  status() { return { writes: this.writes, reads: this.reads, registers: this.regs.size, volume: this.volume(), last: this.log.at(-1) ?? null }; }
+  // the port's TX starts at t: the registers that set how loud it will be, as they stand
+  tx_start(t) {
+    const m = this.regs.get(MUTE_REG);
+    this.starts.push({ t_ns: t, volume: this.volume(), mute: m === undefined ? null : (m & MUTE_BIT) !== 0 });
+    if (this.starts.length > STARTS_KEPT) this.starts.shift();
+  }
+  status() { return { writes: this.writes, reads: this.reads, registers: this.regs.size, volume: this.volume(), last: this.log.at(-1) ?? null, start: this.starts.at(-1) ?? null }; }
 }
 
 // S-WM8946's channel: PER_SIO's channel API for channel 14, on top of S-SIO2's hooks

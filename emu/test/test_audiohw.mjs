@@ -262,6 +262,8 @@ function chipTests(ok) {
   ok(throwsAs(() => c.transfer(Uint8Array.of(0x00, 0x0a, 0x01), 0), Wm8946Error) && throwsAs(() => c.transfer(Uint8Array.of(0x00, 0x0a), 2), Wm8946Error), 'a frame of another form is refused');
   c.transfer(Uint8Array.of(0x00, 0x28, 0x00, 0x75), 0);
   ok(JSON.stringify(c.volume()) === JSON.stringify({ '0x0a': 0x1c0, '0x28': 0x75 }) && VOLUME_REGS.includes(0x47), `the volume registers written: ${JSON.stringify(c.volume())}`);
+  c.tx_start(5); c.transfer(Uint8Array.of(0, 0x05, 0, 0x08), 0); c.tx_start(9);
+  ok(JSON.stringify(c.starts) === JSON.stringify([{ t_ns: 5, volume: c.volume(), mute: null }, { t_ns: 9, volume: c.volume(), mute: true }]) && c.status().start === c.starts[1], `the volume registers and the mute as they stand at each TX start: ${JSON.stringify(c.starts)}`);
 }
 
 function sinkTests(ok) {

@@ -171,6 +171,7 @@ export class AudioPort {
     this.recording = null;           // the RX slot being recorded: {slot, t0, end, addr, len}
     this.rxNext = 0;                 // the RX slot the port records next
     this.rxFormat = null;
+    this.startTap = null;            // (t) at each TX start, or null (S-WM8946's volume log)
     this.rxTap = null;               // (t0, at, bytes, format) for each finished RX slot, or null (S-MOVFILE)
     this.sound = null;               // what RX records: null (silence) or a source, fill(bytes, t0_ns, format)
     this.rxStats = { starts: 0, slots: 0, bytes: 0, overruns: 0, late: 0, irqs: 0, stops: 0 };
@@ -301,6 +302,7 @@ export class AudioPort {
     if (this.playing) this.cut(this.clock.t);
     this.format = { ...f };
     this.stats.starts += 1;
+    this.startTap?.(this.clock.t);
     this.next = 0;
     this.play(this.clock.t);
   }

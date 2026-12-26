@@ -120,6 +120,7 @@ export class AudioHw {
     if (!(b & bit)) throw new AudioHwError(`H-AUDSTART: the stage word ${h8(word)} lacks stage ${f.stage}'s bit, which AUD_MAIN waits for (S-BOOTSTAGE sets it once the lab has run the section's constructors)`);
     this.codec = new CodecLink(lab);                // S-WM8946
     this.codec.bring_up();
+    this.port.startTap = (t) => this.codec.chip.tx_start(t);
     if (this.s.cpu2) this.codec.serve_cpu2(this.s.cpu2);   // --cpu2 native: core 2's calls of channel 14 too
     lab.hook(f.task_start_cpu, (h, r) => this._start_cpu(h, r), 'S-AUDCPU2');
     this.time_steps();

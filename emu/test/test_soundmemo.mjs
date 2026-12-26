@@ -16,7 +16,9 @@
 //                  samples come out of the session's sound, unchanged; the flag's pattern gives progress (8) every
 //                  500 ms, then the end (1), the player is closed with command 73 and the port is idle. MENU while it
 //                  plays stops it (pattern 2, no fade), and the stop with 1000 ms fades it out: the last second falls
-//                  steadily to silence; each ends by pattern 1 and closes the player. On E143 also at 96 kHz 24-bit
+//                  steadily to silence; each ends by pattern 1 and closes the player. S-WM8946's log at the TX starts:
+//                  the speaker's and the headphone's volume registers, setting MODE_HEADPHONE_LEVEL in 0x0a, and the
+//                  mute off only while the sound plays. On E143 also at 96 kHz 24-bit
 //   Control (E143): TX enable read back as written (the port before A-AUDIO-3): no pattern 1, PLAY_SOUND never done
 //   node emu/test/test_soundmemo.mjs [memo | play]     (both by default; OM_EMU_MODEL=E146 or E147 for the others)
 import { fileURLToPath } from 'node:url';
@@ -145,6 +147,7 @@ export async function soundPlaySession() {
   const { settingNames } = await import('../host/setnames.mjs');
   const { loadImage, loadBlock, loadNand, createHash, scpuEnv } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
+  const { MUTE_REG, MUTE_BIT } = await import('../src/lab/wm8946.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const bad = [];
@@ -202,13 +205,26 @@ export async function soundPlaySession() {
       ok(f.filter((v) => v & 1).length === 1 && f.at(-1) & 1 && !f.some((v) => v & 6) && Math.abs(n8 - sec / 0.5) <= 1.5, `${tag}: progress ${n8} times in ${sec} s, then the end once: ${f}`);
       ok(l.at(-1)?.join() === 'close,false' && idle(), `${tag}: the player is closed after the end, the port idle: ${JSON.stringify(x.port.status())}`);
       ok(holds(got, want) >= 0, `${tag}: the file's ${want.length} samples are heard unchanged, in ${got.length}`);
+      const quiet = s.audio_hw.codec.chip.starts.at(-1);
+      ok(quiet?.mute === true && ['0x0a', '0x28'].every((r) => quiet.volume[r] > 0) && quiet.volume['0x47'] === 0, `${tag}: the sound IC's registers at the start, on the speaker, the mute still on: ${JSON.stringify(quiet)}`);
       ok(x.pl.stand_ins_in_use().includes('A-AUDIO-3'), `${tag}: A-AUDIO-3 is listed`);
       if (!hires) {
         // shown again and MENU while it plays: the application's own stop, without a fade
         press('play'); press('play'); wait(300); seen();
-        const run = x.port.status().running; press('menu'); wait(300);
+        const run = x.port.status().running, mute = () => s.audio_hw.codec.chip.regs.get(MUTE_REG) & MUTE_BIT, open5 = mute(); press('menu'); wait(300);
         const m = seen(), mf = flags(m);
         ok(run && m.some((e) => e.join() === 'stop,0') && mf.some((v) => v & 2) && mf.at(-1) & 1 && m.at(-1)[0] === 'close' && idle(), `${tag}: MENU stops the sound, then its end and the close: playing ${run}, ${JSON.stringify(m)}`);
+        ok(open5 === 0 && mute() !== 0, `${tag}: the sound IC's mute is off while the sound plays (${open5}) and on after it (${mute()})`);
+        // a headphone plugged in: 0x28 is 0 and 0x47 is not, and MODE_HEADPHONE_LEVEL decides 0x0a
+        const level = settingNames(MODEL).id('MODE_HEADPHONE_LEVEL'), at = [];
+        x.send({ type: 'switch', id: 'fw_1711', value: 0 });
+        for (const v of [2, 8]) {
+          x.send({ type: 'token', token: `SET:${level}=${v}` });
+          press('menu'); press('s1'); wait(600); press('play'); wait(200);
+          at.push(s.audio_hw.codec.chip.starts.at(-1)); press('menu'); wait(300);
+        }
+        x.send({ type: 'switch', id: 'fw_1711', value: 1 });
+        ok(at.every((e) => e.volume['0x28'] === 0 && e.volume['0x47'] > 0) && at[0].volume['0x0a'] < at[1].volume['0x0a'], `${tag}: with a headphone, the level at 2 and 8: ${JSON.stringify(at)}`);
         // the stop with the application's 1000 ms (0x50c0cfb9)
         press('menu'); press('s1'); wait(600); seen(); press('play'); wait(200); heard();
         const t0 = x.port.stats.slots;

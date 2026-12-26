@@ -1,4 +1,4 @@
-// The scripted PTP host behind --usb host (src/lab/ptphost.mjs S-PTPHOST; docs/hle-gaps/4.10.md 4.10.9):
+// The scripted PTP host behind --usb host (src/lab/ptphost.mjs S-PTPHOST; docs/hle-gaps/4.10.md 4.10.11):
 //   ptpHostUnits()  (no firmware) the containers' bytes, the DeviceInfo reader and the transport against a memory of
 //           its own, driven with the messages PTPCOM sends: a command and its response, data to the host in pieces
 //           and as a list, data from the host, the abort. Refused: a message out of its phase, more or less data
@@ -106,7 +106,7 @@ async function open({ camc = true } = {}) {
   const states = () => host.events.filter((e) => e.code === 0xc108 && e.params[0] === 0xd084).map((e) => e.params[1]);
   return { pl, s, lab, host, idle, until, control, get, states, body, MODEL };
 }
-// E143 (disassembly notation, D; 4.10.9): the application's post, the reader of the shutter's codes and its result,
+// E143 (disassembly notation, D; 4.10.11): the application's post, the reader of the shutter's codes and its result,
 // the event table's lookup and its result, the shooting control's answer word, the live view's free buffer and publish
 const POST = 0x50025088, TAKES = 0x50af92b1, TAKEN = 0x50af92e6, FOUND = 0x50b796e6, ANSWER = 0xa320c67c, LV_FREE = 0x51885045, LV_PUBLISH = 0x51885082;
 

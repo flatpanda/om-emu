@@ -403,7 +403,7 @@ there and pinned, else from the `.BIN` through the container reader, its checksu
 code block checked against the body's MODELS digest). The debug API's `setting` op (`emu/README.md` "The debug API")
 answers a setting by id or name with its name and its value by the getter and the value's own name (`value_name`;
 `docs/hle-gaps/4.6.md` 4.6.24); the scripted session takes `setting:ID`, `setting:NAME`, `setting:ID:bank=N[,row=0|1]`
-(a custom mode's bank, `docs/hle-gaps/4.7.md` 4.7.63), `expect:setting:NAME=V` and play's `GET:NAME` and `SET:NAME=V`,
+(a custom mode's bank, `docs/hle-gaps/4.7.md` 4.7.65), `expect:setting:NAME=V` and play's `GET:NAME` and `SET:NAME=V`,
 and prints the name next to the id in its records (`emu/README.md` "Scripted sessions"). A name the body lacks is
 refused (a usage error before the boot in a script); an id no name is known for answers with no name. The browser player
 reads block 2 from the dropped `.BIN` in its Worker by the same rule (`emu/web/setnames.mjs`, since 2026-12-14); booted

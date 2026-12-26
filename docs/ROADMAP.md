@@ -65,7 +65,7 @@ not reconciled.
    whose TAKE rules do not read. Then it can be the default there, and S-RELSEQ and the brackets refused under camapp 1
    can go ("Shooting modes" below).
 3. **HLE of E143** (below). A session's application, TAKE, lens, cores, audio, playback and power sequence run natively
-   on the three bodies. Next, each with its device: a USB host on the bus (hle-gaps/4.10.md 4.10.8, 4.10.9); the main
+   on the three bodies. Next, each with its device: a USB host on the bus (hle-gaps/4.10.md 4.10.8, 4.10.11); the main
    half of Play Movie's decoder (4.8.md 4.8.56); movie frames from TAKE_MOV and the AV middleware's reply (4.3.md
    4.3.90); the AF's scan (4.4.md 4.4.19); the suspend in RAM and the resume (4.7.md 4.7.62).
 4. **Debug API follow-ups** (below): the browser Worker's route and Safari.
@@ -178,8 +178,8 @@ adds or reorders them rebuilds every direct map, from the memo of its searches i
 - **The E143 family's USB connection.** The idle is without a cable by default, a plug with `--usb host` brings the USB
   select screen and a choice starts the USB tasks and the controller, which wait for a host (4.10.md 4.10.4 to 4.10.8).
   For tests a scripted PTP host above the controller runs RAW/Control's operations, and on E143 the PC's shooting
-  control (S-PTPHOST, 4.10.9). Open: a USB host on the bus; the release of the half press after a picture under that
-  control, which stops the session, and the picture's transfer (4.10.9); the camera after an unplug with the lever on
+  control (S-PTPHOST, 4.10.11). Open: a USB host on the bus; the release of the half press after a picture under that
+  control, which stops the session, and the picture's transfer (4.10.11); the camera after an unplug with the lever on
   (4.3.43).
 
 Naming: the tools carry no model in their names (`bin/play.mjs`, `bin/nav.mjs`, `bin/debug.mjs`, `web/play.html`);
@@ -204,7 +204,7 @@ E146 and E147.
 | 5 | task-start and module-init infrastructure; the HLS component bring-up as the default | the components' transactions run natively under control camapp 3, the default on the three (4.1.5, 4.3.30); the start tasks are probed (4.6.3) and four of stage zero's calls run (4.6.22). Open: the module-init infrastructure as the boot runs it |
 | 6 | storage at the sdmem seam | done one layer lower, at the SD command layer, on all 19 bodies (4.8.2 to 4.8.38). Open: "Next stops", the card and RAW |
 | 7 | TAKE native with the lens, BC, the sensor control plane and the shutter | done on the three up to the capture (4.1.28 to 4.1.42), with the lens native (4.4.2), the through start by TAKE's own frame sequencer as an option (`through_frames`, S-THRSRC, 4.2.18) and the body IS controller's tasks as another (4.7.61). Stood in: EXP's and FCS's frame-bound answers (S-TAKEAE, S-FCSREQ), the camera driver and the sensor (S-TAKECAM, S-CAMFE; its unit set-up stops at the clock gate `0x9b5008a0`, 4.2.8), the capture (S-TAKEPIC). Open: those, and the lens's real replies |
-| 8 | by gain: still capture, live-view statistics and EXP, AF, movie and audio, playback, USB, the power manager, wireless after CPU 1, GPU / C3D, the rest | started: the sound's play and record paths (4.5), a movie file from the lab's frames (S-MOVFRAMES, S-MOVFILE, 4.3.81), the movie player up to its decoder's main half (4.8.46, 4.8.54, 4.8.56), the USB device side up to a host (4.10.8) and, for tests, the PTP operations from a scripted host above it (4.10.9), C3D's Live GND line and hue wheels drawn (4.2.19), peaking (4.2.16), EXP's metering job (4.3.88), REC's own sum of a multiple exposure (4.3.89), the shutter's release count (4.6.6). Not started: the AF's scan, the live view's own frames |
+| 8 | by gain: still capture, live-view statistics and EXP, AF, movie and audio, playback, USB, the power manager, wireless after CPU 1, GPU / C3D, the rest | started: the sound's play and record paths (4.5), a movie file from the lab's frames (S-MOVFRAMES, S-MOVFILE, 4.3.81), the movie player up to its decoder's main half (4.8.46, 4.8.54, 4.8.56), the USB device side up to a host (4.10.8) and, for tests, the PTP operations from a scripted host above it (4.10.11), C3D's Live GND line and hue wheels drawn (4.2.19), peaking (4.2.16), EXP's metering job (4.3.88), REC's own sum of a multiple exposure (4.3.89), the shutter's release count (4.6.6). Not started: the AF's scan, the live view's own frames |
 | 8a | the still's development at the stage level, a shorter road beside step 8's native path (E122, E143, E147): (1) stock stage builders called standalone on a job a test writes, the job a named assumption; (2) a camera's job as hardware evidence (hle-gaps/8.md §8), which turns those checks from an assumed job into a camera's; (3) the native parameter set up to the pipeline unit's request, after which the stages run on the lab's own job. The pixels are in none of the three: the firmware gives the parameters and the unit page each is copied to (hle-gaps/4.8.md 4.8.13), not the operation | (1) done for twelve stock builders (`test_stages`, A-STAGEJOB, 4.3.12) and for Caduceus for OM-3's look hooks, Grain route and halation pass (`test_lookhooks`, `test_lookcode`). (2) wanted. (3) started: TAKE's shot and its fills are native (4.3.13) and REC_PREPRO's white balance runs in every session (H-RECWB, 4.3.57); with `OM_EMU_REC_WB=run` the run returns 0 and its three requests are encoded (4.3.92); the units' development, and so a picture that is not the lab's, is missing (4.3.20, 4.3.23) |
 
 ## Debug API follow-ups
@@ -376,7 +376,7 @@ true): H-BOOTTIME, ELAPSE), nav and the menu labs with `--time` only.
   AEL/AFL `0x120b` exists only in UI_IN variant 1, BKT has no key in the matrix. The other bodies' keys are controls
   named by their EVs (4.7.29, 4.7.38, 4.7.39); which physical button each is stays open.
 - The custom modes' banks are read by a token and pinned over the dial and, on E143, the menu and the lever's off
-  (4.7.63). Open: E147's movie custom modes, the button function "Custom mode C1..C4", and the settings' backup and
+  (4.7.65). Open: E147's movie custom modes, the button function "Custom mode C1..C4", and the settings' backup and
   restore text, whose resource is not in the NAND extract.
 - The multi-selector: the OM-3 has none (4.7.40); on E134 and E139 it moves the AF target, and E134's second one is held
   by the application's vertical lock (4.7.49).

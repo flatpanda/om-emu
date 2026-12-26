@@ -4021,7 +4021,7 @@ export class PlaySession extends N.NavSession {
     usb.bring_up();
     this.usb_dev = usb;
   }
-  // S-PTPHOST (src/lab/ptphost.mjs, docs/hle-gaps/4.10.md 4.10.9): a computer that speaks PTP behind --usb host, for a
+  // S-PTPHOST (src/lab/ptphost.mjs, docs/hle-gaps/4.10.md 4.10.11): a computer that speaks PTP behind --usb host, for a
   // test: called after the start, its connect() once a PTP row of the select screen is chosen. camc: H-CAMCSTART
   ptp_host_install({ camc = true } = {}) {
     if (this.ptp_host) throw new PlayError('S-PTPHOST: installed already');

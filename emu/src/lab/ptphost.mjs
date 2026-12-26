@@ -1,4 +1,4 @@
-// S-PTPHOST: a computer that speaks PTP, at the transport of the camera's PTP task (docs/hle-gaps/4.10.md 4.10.9). It
+// S-PTPHOST: a computer that speaks PTP, at the transport of the camera's PTP task (docs/hle-gaps/4.10.md 4.10.11). It
 // stands above the USB device side (src/lab/usbdev.mjs, whose tasks run natively) and in place of the bus and of the
 // USB class code (E143 0x5102bcc3): nothing is enumerated and no packet is made. E143's addresses, disassembly
 // notation, D unless tagged. Set by tests (play.mjs ptp_host_install); no option of the players turns it on.

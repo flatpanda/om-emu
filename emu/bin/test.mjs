@@ -2159,7 +2159,7 @@ if (take("USB device start (E143, E146, E147)")) {
   }
 }
 // the scripted PTP host at the USB transport's queue: the containers without firmware, DeviceInfo, OpenSession, unknown
-// operations and the unplug; the shooting control and the live view's buffer on E143 (docs/hle-gaps/4.10.md 4.10.9)
+// operations and the unplug; the shooting control and the live view's buffer on E143 (docs/hle-gaps/4.10.md 4.10.11)
 if (take("PTP host (E143, E146, E147)")) {
   const { ptpHostUnits, ptpHostSession, ptpNoCamcSession } = await import('../test/test_ptphost.mjs');
   const othersRun = Promise.all(['E146', 'E147'].map(async (m) => {
@@ -4098,7 +4098,7 @@ if (take("the menu's reset")) {
 // The custom modes' banks (test_custommode.mjs): the rule for the bank read on every body; in sessions the dial's saves
 // and recalls with Save Settings at Reset (the control: the change is lost) and Hold, a bank read by a token with the dial
 // at P; on E143 what M, S, A and B keep, the menu's Recall, Assign, Reset and Save Settings by keys, and C1 over the
-// lever's off. Each body in a process of its own (docs/hle-gaps/4.7.md 4.7.63)
+// lever's off. Each body in a process of its own (docs/hle-gaps/4.7.md 4.7.65)
 if (take("the custom modes")) {
   const runs = await Promise.all(['E143', 'E146', 'E139', 'E147'].map(async (m) => {
     const r = await spawnPool(process.execPath, [new URL('../test/test_custommode.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });

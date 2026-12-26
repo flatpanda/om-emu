@@ -1683,7 +1683,7 @@ export function storeReset(img, dbInit) {
   return 0x50000000 + callAt(img, at[0]).to;
 }
 
-// The custom modes' banks (docs/om1-settings-spec.md 2.2, docs/hle-gaps/4.7.md 4.7.63): object 0x85d4, for each bank two
+// The custom modes' banks (docs/om1-settings-spec.md 2.2, docs/hle-gaps/4.7.md 4.7.65): object 0x85d4, for each bank two
 // rows of a u32 per setting id. The bank read (id d0, bank d1, row a0; E143 0x503ee82b) refuses an id past the row's last,
 // takes the object's data pointer from the mode store's word and reads element bank * 2 * ids + row * ids + id through
 // a wrapper of the element read; the bank write has the same head on E147 (0x503f8761), but calls the element write with

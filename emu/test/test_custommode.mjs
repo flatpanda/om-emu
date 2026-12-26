@@ -1,4 +1,4 @@
-// The custom modes' banks (docs/hle-gaps/4.7.md 4.7.63) on E143, E146, E147 and E139 (OM_EMU_MODEL; the addresses in the
+// The custom modes' banks (docs/hle-gaps/4.7.md 4.7.65) on E143, E146, E147 and E139 (OM_EMU_MODEL; the addresses in the
 // text are E143's, BODIES holds each body's), with MODE_ASPECT_RATIO 269 as the marker:
 //   customUnits     (no session) the rule settingBanks (facts.mjs) on every body whose main block is here: one bank
 //                   read each, these four's at their disassembly's place; refused without the read and with two of them

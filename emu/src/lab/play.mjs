@@ -2195,8 +2195,8 @@ export class PlaySession extends N.NavSession {
   // H-RECWB with S-RAWTHUMB and the parameter set natively (src/lab/rec.mjs): env.rec_wb or OM_EMU_REC_WB 'on' (the
   // default since 2026-12-14, docs/hle-gaps/4.3.md 4.3.57; 'off' the opt-out, REC_PREPRO's gains then 0 and the set
   // skipped as before); 'run' also lets the image library's run go natively past the set (H-WINDOW, S-IMGPRO11,
-  // S-PIPESTILL, S-IMGPRO12, S-STILLMEAS), as far as it goes: a probe, whose picture stops at the encode's second pass,
-  // the one that writes the JPEG (4.3.92)
+  // S-PIPESTILL, S-IMGPRO12, S-STILLMEAS, S-STILLENC): its requests to their ends, the
+  // primary's stream still the lab's (4.3.92)
   rec_wb_option() {
     const v = envVar(this.env, 'rec_wb', 'OM_EMU_REC_WB', 'on');
     if (!['on', 'off', 'run'].includes(v)) throw new ValueError(`the white-balance option ${show(v)}: on, off or run`);

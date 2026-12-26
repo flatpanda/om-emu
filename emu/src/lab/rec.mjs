@@ -806,10 +806,8 @@ export function cicRun(img, init) {
   for (let p = o; p < o + CICRUN_SPAN; p++) if (CICRUN.every((v, k) => v === null || img[p + k] === v)) at.push(p);
   return at.length === 1 ? (at[0] + 0x50000000) >>> 0 : { skip: `${at.length} runs of a caller's record behind the RAW codec's init ${h8(init)}, want one` };
 }
-// S-JPEGENC's thumbnail (docs/hle-gaps/4.3.md 4.3.58): the lab's stream reduced to w x h (each sample the stream's
-// nearest, its chroma column's; I: the camera's reduction is the pipeline's, not read) and encoded as the stream is
-// (src/lab/jpeg.mjs, the stream's one DHT segment where it has one, A-JPEGDHT-1), without its JFIF APP0
-export function thumbStream(stream, w, h) {
+// the stream's picture reduced to w x h (nearest pixels), its rows in the image format 3074's bytes
+function reducedRows(stream, w, h) {
   const d = decodeJpeg(stream), [Y, Cb, Cr] = d.components, W = d.width, H = d.height, rows = [];
   for (let y = 0; y < h; y++) {
     const sy = Math.min(H - 1, Math.floor(((y + 0.5) * H) / h)), row = new Uint8Array(2 * w);
@@ -820,7 +818,13 @@ export function thumbStream(stream, w, h) {
     }
     rows.push(row);
   }
-  const dhts = [];
+  return rows;
+}
+// S-JPEGENC's thumbnail (docs/hle-gaps/4.3.md 4.3.58): the lab's stream reduced to w x h (each sample the stream's
+// nearest, its chroma column's; I: the camera's reduction is the pipeline's, not read) and encoded as the stream is
+// (src/lab/jpeg.mjs, the stream's one DHT segment where it has one, A-JPEGDHT-1), without its JFIF APP0
+export function thumbStream(stream, w, h) {
+  const rows = reducedRows(stream, w, h), dhts = [];
   for (let p = 2; p + 4 <= stream.length && stream[p] === 0xff && stream[p + 1] !== 0xda; p += 2 + (stream[p + 2] << 8 | stream[p + 3])) {
     if (stream[p + 1] === 0xc4) dhts.push(stream.subarray(p, p + 2 + (stream[p + 2] << 8 | stream[p + 3])));
   }
@@ -1804,6 +1808,14 @@ export class RecFile {
       const rec = (k) => (recs + T.size * sim.read(img + k, 1)[0]) >>> 0, prim = rec(T.prim), th = rec(T.thumb);
       const p = { at: prim, addr: sim.u32(prim) >>> 0, w: u16(prim + T.w), h: u16(prim + T.h) }, t = { at: th, addr: sim.u32(th) >>> 0, w: u16(th + T.w), h: u16(th + T.h) };
       if (p.addr !== addr + J.header) throw new RecError(`S-JPEGENC: the primary's destination record ${h8(prim)} gives the address ${h8(p.addr)}, not Addr ${h8(addr)} + HeaderSize ${J.header}`);
+      if (native) {
+        // the run went through: the library's own copy put the lengths into the records (0x5049480d..0x50494876) and the
+        // codec wrote the streams (S-STILLENC); nothing is written here, only checked
+        const [pn, tn] = [prim, th].map((a) => sim.u32(a + T.len) >>> 0), got = pn === stream.length ? sim.read(p.addr, pn) : [], small = tn && t.addr + tn <= addr + J.header ? sim.read(t.addr, tn) : [];
+        if (t.addr < addr || !(got.length && stream.every((v, i) => got[i] === v)) || small[0] !== 0xff || small[1] !== 0xd8 || small[tn - 2] !== 0xff || small[tn - 1] !== 0xd9) throw new RecError(`S-STILLENC: after the run the primary's record ${h8(prim)} gives ${pn} bytes at ${h8(p.addr)} (the lab's stream has ${stream.length}), the thumbnail's ${h8(th)} ${tn} at ${h8(t.addr)}: not the streams the codec wrote`);
+        run.results.push({ prim: { ...p, len: pn }, thumb: { ...t, len: tn }, native: true });
+        return;
+      }
       thumbnail ??= t.w && t.h ? thumbStream(stream, t.w, t.h) : null;
       if (!thumbnail || t.addr < addr || t.addr + thumbnail.length > addr + J.header) throw new RecError(`S-JPEGENC: the thumbnail's destination record ${h8(th)} gives ${t.w} x ${t.h} at ${h8(t.addr)}, ${thumbnail ? `whose ${thumbnail.length} bytes do not lie` : 'not a picture'} in the header area ${h8(addr)} + ${J.header}`);
       sim.write(addr + J.header, stream);
@@ -1864,13 +1876,14 @@ export class RecFile {
     // (S-IMGPRO11 for its first pixel unit; its status taken where the run returns, docs/hle-gaps/4.3.md 4.3.20; the
     // pipeline block's still program kept as storage, S-PIPESTILL, and unit 12, S-IMGPRO12: 4.3.23)
     const native = set ? this.run_window() : null, unit11 = sim.m.devices.imgpro11, u11runs0 = unit11?.runs ?? 0;
-    const unit12 = sim.m.devices.imgpro12, u12runs0 = unit12?.runs ?? 0, pipe = sim.m.devices.imgpipe, still0 = pipe?.still_n ?? 0, measures0 = pipe?.still_measures ?? 0;
+    const unit12 = sim.m.devices.imgpro12, u12runs0 = unit12?.runs ?? 0, pipe = sim.m.devices.imgpipe, still0 = pipe?.still_n ?? 0, measures0 = pipe?.still_measures ?? 0, encodes0 = pipe?.still_encodes ?? 0;
     if (native) {
       if (!unit11) throw new RecError('S-IMGPRO11: the board has no unit 11 (src/fw/board.mjs imgpro11)');
       if (!unit12 || !pipe) throw new RecError('S-IMGPRO12, S-PIPESTILL: the board has no unit 12 or no pipeline block (src/fw/board.mjs imgpro12, imgpipe)');
       pipe.still_programs(native.resizers.words);
       pipe.still = true;
       pipe.still_stream = stream;     // (its length is what a measuring pass reports: A-STILLMEAS-1)
+      pipe.still_picture = (w, h) => { const out = new Uint8Array(2 * w * h); reducedRows(stream, w, h).forEach((row, y) => out.set(row, y * 2 * w)); return out; };
       hookWindow(lab, native, () => { run.window += 1; this.ran.add('H-WINDOW'); });
       hooked.push(native.call);
       lab.observe(E.run, (l, r) => {
@@ -1891,7 +1904,7 @@ export class RecFile {
       }, 'obs-rec-mm-retry');
     }
     lab.observe(E.release, (l, r) => { ours(r.a0 >>> 0, 'the release'); run.released += 1; }, 'obs-rec-release');
-    lab.hook(E.result, (h, r) => { const at = r.a0 >>> 0; ours(at, 'rec_ImgPro_Jpeg_Result'); supply(at); lab.passthrough(r); }, 'S-JPEGENC');
+    lab.hook(E.result, (h, r) => { const at = r.a0 >>> 0; ours(at, 'rec_ImgPro_Jpeg_Result'); supply(at); lab.passthrough(r); }, native ? 'obs-rec-result' : 'S-JPEGENC');
     lab.hook(T.start, (h, r) => {
       const at = sim.u32(r.sp + T.packet) >>> 0;
       ours(at, "rec_ImgPro_Jpeg_Result's PlayPic test");
@@ -1925,17 +1938,18 @@ export class RecFile {
     } finally {
       for (const a of hooked) lab.hooks.delete(runtime(a));
       for (const b of run.backs) lab.hooks.delete(b);
-      if (native) { pipe.still = false; pipe.still_stream = null; }
+      if (native) { pipe.still = false; pipe.still_stream = pipe.still_picture = null; }
     }
     if (unit11 && unit11.runs > u11runs0) this.ran.add('S-IMGPRO11');
     if (unit12 && unit12.runs > u12runs0) this.ran.add('S-IMGPRO12');
     if (this.ran.has('S-IMGPRO11') || this.ran.has('S-IMGPRO12')) this.ran.add('A-IMGPRO11-1');
     if (native && pipe.still_n > still0) this.ran.add('S-PIPESTILL');
     if (native && pipe.still_measures > measures0) for (const n of ['S-STILLMEAS', 'A-STILLMEAS-1', 'A-STILLMEAS-2']) this.ran.add(n);
+    if (native && pipe.still_encodes > encodes0) for (const n of ['S-STILLENC', 'A-STILLENC-1']) this.ran.add(n);
     if (cic && cic.runs > cic0) for (const n of ['S-CIC', 'A-CIC-1', 'A-CIC-2']) this.ran.add(n);
     const y = run.reply, fills = (imgpro?.log ?? []).filter((f) => f.n > runs0);
     // S-JPEGENC's steps
-    const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0, still: pipe.still_n - still0, measures: pipe.still_measures - measures0, unit12: unit12.runs - u12runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
+    const steps = { set: run.set, ...(set && { set_status: run.set_status }), run: run.run, ...(native && { run_status: run.run_status, window: run.window, unit11: (unit11?.runs ?? 0) - u11runs0, still: pipe.still_n - still0, measures: pipe.still_measures - measures0, encodes: pipe.still_encodes - encodes0, unit12: unit12.runs - u12runs0 }), result: run.encoded, id: run.id, handle: run.handle, released: run.released };
     const record = { task: run.task, encoded: run.encoded, steps, results: run.results, errlog: run.errlog, reply: y, alive: sim.u32(alive) >>> 0, fills: fills.map((f) => ({ mode: f.mode, dst: f.dst, bytes: f.bytes, rows: f.rows, value: f.value })), take, exposure,
       shot: shot && { id: shot.id, record: shot.record, flags: shot.flags, entry: shot.entry } };
     this.images.push(record);
@@ -2115,7 +2129,7 @@ export class RecFile {
 // its fills are the application's and TAKE_MAIN's, so H-SHOTALLOC, H-TAKEFILLS and S-EXIFPRM are not in the list
 // (docs/hle-gaps/4.3.md 4.3.55, 4.3.67)
 export const REC_STAND_INS = ['H-PICSIZE', 'H-EXIFINIT', 'H-RECPRECON', 'H-RECINIT', 'H-RECSHARED', 'H-RECIMGPRO', 'H-RECFILE', 'H-RECIMAGE', 'H-RECSOUND', 'H-SHOTALLOC', 'S-RAWFRAME', 'A-RAWFRAME-1',
-  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'S-STILLMEAS', 'A-STILLMEAS-1', 'A-STILLMEAS-2', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC',
+  'S-RAWTHUMB', 'A-RAWTHUMB-1', 'H-RECWB', 'H-WINDOW', 'S-IMGPRO11', 'S-PIPESTILL', 'S-IMGPRO12', 'A-IMGPRO11-1', 'S-STILLMEAS', 'A-STILLMEAS-1', 'A-STILLMEAS-2', 'S-STILLENC', 'A-STILLENC-1', 'H-TAKEFILLS', 'H-STBPROP', 'S-AFMKNT', 'S-EXIFPRM', 'S-RECREQ', 'A-HDRMERGE-1', 'S-RECIMAGE', 'S-NOORF', 'S-JPEGENC',
   'H-CICINIT', 'S-CIC', 'A-CIC-1', 'A-CIC-2', 'S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT'];
 // The ones that ran (src/lab/player.mjs's list); before: those of the player's earlier sessions, whose pictures the
 // card still holds (a power cycle)

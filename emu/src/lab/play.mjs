@@ -14,6 +14,7 @@ import { sinkEdid } from './edid.mjs';
 import { HdmiView } from './hdmilv.mjs';
 import { Accelerometer, accOf } from './acc.mjs';
 import { Storage, STORAGE, SECOND, lockRefusal, holderLock } from './storage.mjs';
+import { UsbStorage, cableSwitch, FILE_OPS as USB_FILE_OPS } from './usbstore.mjs';
 import { SdCard, cardSectors } from './sdcard.mjs';
 import { cardPut, CardFsError } from './cardfs.mjs';
 import { NativeLens, lockLens } from './lens.mjs';
@@ -547,7 +548,7 @@ const MODULE9_SECOND_READS = [MM.TAKEOVER_READERS[1], A(0x50ABB044)];
 const MODULE9_SEQUENCE_READER = A(0x50CE6F8B);
 // S-USBCABLE: the module-9 readers the USB switch's code reaches (X, E143 2026-10-25: docs/hle-gaps/4.7.md 4.7, the
 // inbound path in play) and the lab time a cable step runs
-const USB_MODULE9_READERS = [A(0x50ABB01D), A(0x50B7A2DE)], USB_SETTLE_MS = 1500;
+const USB_MODULE9_READERS = [A(0x50ABB01D), A(0x50B7A2DE)], USB_SETTLE_MS = 1500, USB_STORAGE_MS = 3000, USB_FILE_MS = 100;
 // the further module-9 readers a plug reaches under control camapp 3, where module 9 is the components' 0 and the
 // code goes past the first read (X, E143 2026-11-23/24: docs/hle-gaps/4.10.md 4.10.2, 4.10.4): the code filter's
 // second read 0x50abb028, 0x50b7a2c4's second 0x50b7a2ee, the two of 0x50d78440.. (0x50d78459, 0x50d78469) and, once
@@ -1855,9 +1856,10 @@ export class PlaySession extends N.NavSession {
       env = { ...env, machine: { ...(env.machine ?? {}), hdmi: true } };
       k.hdmi = true;
     }
-    // the USB cable's other end (--usb cable|host): host puts S-USBHOST and A-SHIPDPS behind an usb plug
+    // the USB cable's other end (--usb cable|host|storage): host puts S-USBHOST and A-SHIPDPS behind an usb plug,
+    // storage a computer that takes the card (usb_storage_input)
     const usb = opts.usb ?? 'cable';
-    if (!['cable', 'host'].includes(usb)) throw new ValueError(`usb ${show(usb)}: cable or host`);
+    if (!['cable', 'host', 'storage'].includes(usb)) throw new ValueError(`usb ${show(usb)}: cable, host or storage`);
     if (usb === 'host') {
       const why = usbHostRefusal(!!opts.camapp_native_tra);
       if (why !== null) throw new ValueError(`--usb host: ${why}`);
@@ -3624,9 +3626,11 @@ export class PlaySession extends N.NavSession {
     if (zoomed && this.on_idle_tick !== null) this.on_idle_tick(target);
     if (this.camapp !== null && this.camapp.started) {
       const ca = this.camapp, t0 = lab.lab_time(), n0 = ca.delivered, l0 = ca.log.length, p0 = ca.plans_followed;
+      const due = this.usb_store?.pending();
+      this.usb_store?.tick();                       // S-USBMSC's connection, S-USBMEDIA's requests
       ca.tick();
       const followed = this.follow_output();
-      if (!zoomed && this.on_idle_tick !== null && (followed || lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0 || ca.plans_followed !== p0)) this.on_idle_tick(target);
+      if (!zoomed && this.on_idle_tick !== null && (followed || lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0 || ca.plans_followed !== p0 || this.usb_store?.pending() !== due)) this.on_idle_tick(target);
     }
     this.audio_hw?.drain();
     this.check_sends(`an idle slice to ${target} ns`);
@@ -3852,7 +3856,7 @@ export class PlaySession extends N.NavSession {
   // last write (the Player then closes the session, as at the lever's off)
   // the camera asleep, or its application powering it off by itself (H-SLEEP, src/lab/sleep.mjs due), or null
   sleep_due() { return this.sleep?.due() ?? null; }
-  power_off_due() { return !!this.power_off?.follow && this.power_off.calls.some((c) => c.fn === 'shutDown'); }
+  power_off_due() { return !!this.power_off?.follow && !this.unplug_cancelled && this.power_off.calls.some((c) => c.fn === 'shutDown'); }
   // With S-NVRAM on a body whose power-off the lab does not run to its last write (no power_native): the lab time from
   // the lever's step to the application's call of the settings' flash save (E143 0x503eee94), after which the session
   // closes, as a camera does not lose its supply before it. The call saves the changed stores and returns without a
@@ -3898,7 +3902,8 @@ export class PlaySession extends N.NavSession {
   // (0x50abb01d) and drops the code at S-TAKEOVER's state 2 (X 2026-11-23); the readers USB_MODULE9_READERS are let
   // through S-TAKEOVER's guard from the first cable step on. Refused: a session without the sub-CPU's model, a scan
   // report not yet enabled (no 0x88 read), a plug with the cable in, an unplug with it out
-  usb_input(action) {
+  usb_input(action, file = null) {
+    if (this.opts.usb === 'storage') return this.usb_storage_input(action, file);
     const lab = this.lab, dev = lab.scpu_dev;
     if (!lab.scpu_link || typeof dev?.port !== 'function') throw new ValueError(`usb: ${MODEL} has no sub-CPU model here (S-SCPUDEV)`);
     const why = usbRefusal();
@@ -3926,6 +3931,70 @@ export class PlaySession extends N.NavSession {
           frames: dev.frames.slice(f0).map((f) => f.cmd), uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => '0x' + (x >>> 0).toString(16)),
           module9: (lab.module9_reads ?? []).slice(m0).map(([, x]) => h8(x)) } }) });
     } finally { this.unplugging = false; }
+  }
+  // The cable and the computer behind it with --usb storage (src/lab/usbstore.mjs; docs/hle-gaps/4.10.md 4.10.10): plug and
+  // unplug, eject (the computer's), and one change to the card's files (put, mkdir, rm, rmtree: file {path, bytes}).
+  // The cable's level goes in as S-USBCABLE's where the sub-CPU's port scan runs, else as S-USBSWITCH's bit
+  usb_storage_input(action, file) {
+    const lab = this.lab, cable = action === 'plug' || action === 'unplug', plug = action === 'plug';
+    if (!cable && action !== 'eject' && !USB_FILE_OPS.includes(action)) throw new ValueError(`usb: action ${show(action)} (plug, unplug, eject, ${USB_FILE_OPS.join(', ')})`);
+    if (!this.camapp?.started || !this.storage) throw new ValueError(`usb: ${MODEL} has no camera application with a card in this session (S-CAMAPP, src/fw/models.mjs card_fs)`);
+    const store = this.usb_store ??= new UsbStorage(this), scan = usbRefusal() === null;
+    store.scan = scan;
+    const sw = scan ? null : cableSwitch(uiin_layout(lab.image).groups);
+    if (!scan) {                                                 // S-USBSWITCH: the cable is what UI_IN's image says
+      if (!sw) throw new ValueError(`usb: ${MODEL}'s UI_IN has no switch 0x0400 in its key groups`);
+      this.usb_plugged = (this.images[sw[0]][sw[1]] >> sw[2] & 1) === sw[3];
+    }
+    if (cable && plug === this.usb_cable_in()) throw new ValueError(`usb ${action}: the cable is ${plug ? 'in' : 'out'} already`);
+    const tag = `usb ${action}`, n0 = store.log.length, c0 = lab.uiin_codes.length, m0 = lab.module9_reads?.length ?? 0, state0 = lab.state();
+    if (!cable && action !== 'eject') {                         // the computer's own work
+      if (typeof file?.path !== 'string' || !file.path) throw new ValueError(`usb ${action}: a card path`);
+      if (action === 'put' && !(file.bytes instanceof Uint8Array)) throw new ValueError(`usb put ${file.path}: the file's bytes`);
+    }
+    this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
+    let done = null;
+    if (cable) {
+      if (!this.usb_used) this.usb_storage_start(store);
+      this.usb_used = true;
+      this.usb_plugged = plug;
+      if (scan) {
+        if (!lab.scpu_dev.scanReport) throw new PlayError('usb: the port scan\'s report is not enabled (no 0x88 read, H-UIINSCAN)');
+        // the application's power-off after the unplug: with the lever off followed to its end, with it on it stops at
+        // the wake keys' question and the application goes back to shooting (unplug_cancelled), past the settings' and
+        // the RAM log's saves, which the armed power-off's stand-ins answer
+        if (!plug && this.power_runs()) {
+          this.power_arm(true);
+          this.unplug_cancelled = !this.lever_off();
+        }
+        lab.scpu_dev.port('PC13', plug ? 0 : 1);
+      } else {                                                   // S-USBSWITCH
+        const [g, b, bit, pol] = sw;
+        set_bit(this.images[g], b, bit, plug ? pol : 1 - pol);
+        this.push_group(g);
+      }
+    } else if (action === 'eject') store.eject();
+    else done = store.files({ op: action, path: file.path, bytes: file.bytes });
+    const ms = cable ? USB_STORAGE_MS : action === 'eject' ? USB_SETTLE_MS : USB_FILE_MS;
+    const rec = this.input_wait(lab.lab_time() + ms * 1000000, tag, { kind: 'usb', extra: () => ({ usb: {
+      cable: this.usb_plugged ? 'in' : 'out', state_before: '0x' + state0.toString(16), state: '0x' + lab.state().toString(16), ...store.status(),
+      uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => '0x' + (x >>> 0).toString(16)),
+      events: store.log.slice(n0).map(([, what, v]) => (v === null ? what : `${what} ${v}`)),
+      module9: (lab.module9_reads ?? []).slice(m0).map(([, x]) => h8(x)), ...(done ? { file: done } : {}) } }) });
+    if (this.unplug_cancelled) { this.power_off.calls.length = 0; this.unplug_cancelled = false; }   // a later lever's off counts its own
+    return rec;
+  }
+  // the first cable step's stand-ins: under control camapp 1 the application's main loop (H-OXFMAIN) and module 9 as
+  // the components leave it (A-USBMOD9); the computer (S-USBHOST where the driver's state query is placed, S-USBMSC)
+  usb_storage_start(store) {
+    const lab = this.lab;
+    lab.takeover_any = true;                                     // module 9 holds the components' value, not S-TAKEOVER's
+    if (!this.camapp.components) {
+      this.camapp.highlevel_main();
+      lab.call(MM.MODULE_STATE_SET, { d0: MM.TAKEOVER_MODULE, d1: 0 }, null, null, 200);
+    }
+    if (lab.scpu_link && !this.usb_host && ![USB_STATE_CALL, USB_STATE_QUEUE_WORD, USB_STATE_WORD].some(isUnmapped)) this.usb_host_install();
+    store.install((id, v) => lab.call(MM.PROP_SET, { d0: id, d1: v }, null, null, 20000));
   }
   // An unplug the application answers with a power-off of its own (docs/hle-gaps/4.3.md 4.3.32 and 4.3.43, X under
   // control camapp 3 from a start with the cable in): OLY_USB_DISCONNECTED's shooting-state handler 0x510657db finds no
@@ -4485,7 +4554,7 @@ export class PlaySession extends N.NavSession {
       ...(this.sleep ? { stop: () => this.sleep_due() !== null } : {}) });     // (the camera's own sleep ends it)
   }
   // the camera application's deliveries between two slices of a wait (camapp.tick, as after an idle slice)
-  wait_tick() { this.zoom_tick(); if (this.camapp !== null && this.camapp.started) this.camapp.tick(); }
+  wait_tick() { this.usb_store?.tick(); this.zoom_tick(); if (this.camapp !== null && this.camapp.started) this.camapp.tick(); }
   // The settle inside one Player input (the tilt's TILT_MS or ROTATE_TILT_MS, the card's CARD_MS, the USB cable's
   // USB_SETTLE_MS, under control camapp 3 the HDMI cable's HDMI_PLUG_MS, hdmi_settle; the step begun): lab time to
   // t_ns in WAIT:ms's slices of at most WAIT_SLICE_MS with the camera application's deliveries after each but the last

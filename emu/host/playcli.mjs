@@ -70,7 +70,7 @@ export const ACTIONS = [
   { opt: '--touch', type: 'str', choices: ['gui', 'driver', 'off'], default: 'gui' },
   { opt: '--us-clock', type: 'str', choices: ['lab', 'reads'], default: 'lab' },
   { opt: '--hdmi', type: 'str', choices: ['off', 'on'], default: 'off' },
-  { opt: '--usb', type: 'str', choices: ['cable', 'host'], default: 'cable' },   // host: S-USBHOST and A-SHIPDPS, the USB select screen
+  { opt: '--usb', type: 'str', choices: ['cable', 'host', 'storage'], default: 'cable' },   // host: S-USBHOST and A-SHIPDPS, the USB select screen; storage: src/lab/usbstore.mjs
   { opt: '--audio', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },   // the camera's own sleep (src/lab/sleep.mjs; E143, E146, E147)

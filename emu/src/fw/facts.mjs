@@ -11446,3 +11446,40 @@ export function placedRulePlaces(facts, e143, place) {
   }
   return out;
 }
+
+// USB Storage (src/lab/usbstore.mjs; docs/hle-gaps/4.10.md 4.10.10), read from the image when a session asks for it, so
+// no port entry holds it. In disassembly notation:
+// - start, end: the USB driver API's start (d0 the link type, 0 storage) and end, the functions that load their API
+//   numbers 0x150014 and 0x150015 for the API log (E148 0x502c4265 and 0x502c443a)
+// - post, media: the event poster and the first LUN's media id, from the START STOP UNIT handlers' load case, `mov
+//   0x40d00b1,d0; mov 0,a0; call post`, each with its media table, `mov table,a0; add d0,d0; movhu (d0,a0),d1`, just
+//   before (E148 one handler, post 0x50025611, table 0x60f5b7f8; E143 and E146 two handlers, which must agree)
+// - wake_keys: the question whether a code of the list a0 is at its active level, which api_system's power-off
+//   sequence asks last before it tests the answer for 0x1229, `call wake_keys; mov d0,a2; cmp 0,a2; beq; cmp
+//   0x1229,a2` (E148 0x501106f5; E143 0x5014c7ee)
+// Throws where a pattern is missing or its hits disagree. D on E143, E144, E146 and E148 (a byte scan)
+const USB_API_START = 0x150014, USB_API_END = 0x150015, USB_EVENT_LOAD = 0x040d00b1, USB_ENTRY_SPAN = 0x20;
+export function usbStorageSites(img) {
+  const rule = 'usbStorageSites', { base } = imageBase(img);
+  const hits = (pat) => {
+    const at = [];
+    for (let o = img.indexOf(pat[0]); o >= 0 && o + pat.length <= img.length; o = img.indexOf(pat[0], o + 1)) if (bytesAt(img, o, pat)) at.push(o);
+    return at;
+  };
+  const api = (id) => {
+    const at = oneAt(img, [0xfc, 0xcc, ...le32(id)], rule, `loads of the API number ${h8(id)}`), e = at === null ? undefined : entryOf(img, at, USB_ENTRY_SPAN);
+    if (e === undefined) throw new Error(`${rule}: no called function loads the API number ${h8(id)} near its start`);
+    return 0x50000000 + e;
+  };
+  const loads = hits([0xfc, 0xcc, ...le32(USB_EVENT_LOAD), 0x90, 0x00]).map((o) => {
+    const call = callAt(img, o + 8), table = o - 9;
+    if (!call || !bytesAt(img, table, [0xfc, 0xdc, null, null, null, null, 0xe0, 0xf4, 0x90])) return null;
+    const t = (u32(img, table + 2) - base) >>> 0;
+    return { post: 0x50000000 + call.to, media: img[t] | img[t + 1] << 8 };
+  }).filter((x) => x);
+  if (!loads.length) throw new Error(`${rule}: no START STOP UNIT handler posts ${h8(USB_EVENT_LOAD)}`);
+  if (loads.some((x) => x.post !== loads[0].post || x.media !== loads[0].media)) throw new Error(`${rule}: the START STOP UNIT handlers disagree: ${JSON.stringify(loads)}`);
+  const asks = new Set(hits([0xf1, 0xe2, 0xba, 0x00, 0xc8, null, 0xfa, 0xda, 0x29, 0x12]).map((o) => [callAt(img, o - 7), callAt(img, o - 5)].find((c, k) => c?.len === 7 - 2 * k)?.to));
+  if (asks.size !== 1 || asks.has(undefined)) throw new Error(`${rule}: ${asks.size} questions before a test for 0x1229, want one`);
+  return { start: api(USB_API_START), end: api(USB_API_END), ...loads[0], wake_keys: 0x50000000 + [...asks][0] };
+}

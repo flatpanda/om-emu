@@ -42,6 +42,7 @@
 // names on the card, sizes and digests, without their bytes, so that a replay cannot put them (replay_put).
 import * as P from './play.mjs';
 import { PlaySession, PlayError, BY_ID, KEPT_SWITCHES, MODE_DIAL, B7_GATE, envVar, usbRefusal, slot2Refusal } from './play.mjs';
+import { fromBase64 } from './usbstore.mjs';
 import { LabError, ValueError, KeyError } from './errors.mjs';
 import { Unported } from '../core/mem.mjs';
 import { HostStopped } from '../machine.mjs';
@@ -541,7 +542,7 @@ export class Player {
   opts() {
     const a = this.a;
     return { start: a.start, touch: a.touch, us_clock: a.us_clock, bgdraw: !a.no_bgdraw, mutant: a.x_mutant, a15: a.a15 ?? 'auto', hdmi: a.hdmi ?? 'off', audio: a.audio ?? 'auto',
-      ...((a.usb ?? 'cable') !== 'cable' ? { usb: a.usb } : {}),   // --usb host: S-USBHOST and A-SHIPDPS (play.mjs PlaySession); absent by default
+      ...((a.usb ?? 'cable') !== 'cable' ? { usb: a.usb } : {}),   // --usb host: S-USBHOST and A-SHIPDPS, storage: usbstore.mjs (play.mjs PlaySession); absent by default
       ...((a.sleep ?? 'off') !== 'off' ? { sleep: a.sleep } : {}),   // the camera's own sleep (sleep.mjs); absent when off (the default, H-AWAKE)
       ...((a.rotate ?? 'auto') !== 'auto' ? { rotate: a.rotate } : {}),   // absent when auto (the default since 2026-11-23)
       ...((a.take ?? 'auto') !== 'auto' ? { take: a.take } : {}),   // TAKE's route (take.mjs); absent when auto (play.mjs: native on E143's camapp 3)
@@ -861,8 +862,9 @@ export class Player {
     if (this.session?.lab?.sim?.m?.devices?.hdmi?.scdcWrites()) used.push('A-HDMIDDCW');     // the HDMI open's SCDC write taken (hdmi.mjs)
     if (this.session?.usb_host?.answers.length) used.push('S-USBHOST');                    // the USB state query answered
     if (this.session?.usb_dev) used.push('H-USBSTART', 'S-DWC3', 'A-USBLINK', 'S-USBPD');   // the USB device side (usbdev.mjs)
+    if (this.session?.usb_store && this.session.usb_used) used.push(...this.session.usb_store.stand_ins());   // --usb storage
     if (this.session?.usb_dps) used.push('A-SHIPDPS');                                     // the DPS shipping info written
-    if (this.session?.usb_used) used.push('S-USBCABLE');                                   // a usb input ran
+    if (this.session?.usb_used && usbRefusal() === null) used.push('S-USBCABLE');   // a usb input ran
     if (this.session?.camapp?.outdev_done?.length) used.push('S-OUTDEV');                   // an output-device change taken (camapp.mjs)
     if (this.session?.camapp?.hdmi_aud_answered) used.push('S-HDMIAUD');                  // the HDMI driver's AUD_EXEC reply answered (camapp.mjs)
     if (this.session?.camapp?.calib_answered) used.push('A-HDMICAL');                      // the calibration word taken as set (camapp.mjs)
@@ -1278,13 +1280,13 @@ export class Player {
   // What the USB port and the second card slot hold ({type: 'ports'}: the Card panel's rows, src/lab/playapi.mjs
   // /api/ports), or why this body has none of it in the lab: a read as cardfiles is (nothing of the lab runs, not in the
   // log or --replay). The answer is the result's ports field: {session, usb: {cable: 'in' | 'out' | null (no session)}
-  // (with --usb host also host, choice and end: play.mjs usb_host_doc) or {refused}, card2: {present, kind, sectors, file} (kind and sectors null while the slot never held a card) or
+  // (with --usb host also host, choice and end: play.mjs usb_host_doc; with --usb storage computer) or {refused}, card2: {present, kind, sectors, file} (kind and sectors null while the slot never held a card) or
   // {refused}}. Not in the status: its documents stay what they were
   ports(inp) {
     const s = this.session, usb = usbRefusal(), slot2 = slot2Refusal();
     const card = s ? s.storage?.second?.card ?? null : this.env.card2?.open() ?? null;
     this.finish(inp, null, null, { ports: { session: s !== null,
-      usb: usb !== null ? { refused: usb } : s === null ? { cable: null, ...(this.a.usb === 'host' ? { host: 'on' } : {}) } : s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out' },
+      usb: usb !== null && s?.opts.usb !== 'storage' ? { refused: usb } : s === null ? { cable: null, ...(this.a.usb === 'host' ? { host: 'on' } : {}) } : s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out', ...(s.opts.usb === 'storage' ? { computer: s.usb_store?.lent() ? 'has the card' : 'without the card' } : {}) },
       card2: slot2 !== null ? { refused: slot2 } : { present: !!card?.present, ...(card?.locked && { locked: true }), kind: card?.kind ?? null, sectors: card?.sectors ?? null, file: this.env.card2?.file ?? null } } });
   }
   // The HDMI output's picture as it stands between ticks ({type: 'hdmiframe', after?}: the pages' HDMI row,
@@ -1659,7 +1661,7 @@ export class Player {
     if (t === 'usb') {
       // an unplug with the lever off from a session kept on: the application's own power-off, followed to its last
       // write (play.mjs unplug_power_watch, power_off_due; docs/hle-gaps/4.3.md 4.3.43), then the session closed
-      const rec = s.usb_input(get(inp, 'action'));
+      const rec = s.usb_input(get(inp, 'action'), has(inp, 'path') ? { path: get(inp, 'path'), bytes: has(inp, 'data') ? fromBase64(get(inp, 'data')) : null } : null);
       return s.power_off_due() ? this.power_close(rec) : rec;
     }
     if (t === 'card') {                                              // action: remove, insert, lock, unlock; slot: 1 (the default) or 2; size: a new second card's GiB

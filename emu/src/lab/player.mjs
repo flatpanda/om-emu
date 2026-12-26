@@ -938,6 +938,7 @@ export class Player {
     if (this.session?.camapp?.take?.bc_answers?.length) used.push('S-TAKEBC');
     if (this.session?.camapp?.take?.thr_frame_sets?.length) used.push('S-THRFRAME');         // between a sequential's frames (take.mjs, 4.6.29)
     if (this.session?.camapp?.take?.thr_run?.frames) used.push('S-THRSRC', 'A-THRSRC-1', 'A-THRSRC-2');   // and through_frames (take.mjs, 4.2.18)
+    if (this.session?.camapp?.take?.afinfo_skips) used.push('S-AFMKNT');                     // a frame without a shot (take.mjs, 4.3.94)
     if (this.session?.camapp?.take?.darksubs) used.push('S-DARKSUB');                        // a shot with a dark frame (take.mjs, 4.3.76)
     if (this.session?.camapp?.take?.cam_fe_inited) used.push('H-CAMINIT2', 'S-CAMFE', 'A-CAMFE-1', 'A-CAMFE-2', 'A-CAMFE-3', 'A-CAMFE-4');   // and cam_fe
     if (this.session?.camapp?.take?.exp_tid != null) used.push('H-EXPINIT');                 // and --cpu2 native

@@ -227,6 +227,10 @@
 //               report (0x508c9dce), the copy of FCS's log (0x508caa31, a job of the image library), and Focus BKT's and
 //               Focus Stacking's plan 0x508c23f9 (at 0x508c9d04; docs/hle-gaps/4.4.md 4.4.15). What FCS itself would have
 //               measured, its log and its blocks, is 0: FCS's AF does not run)
+//   S-AFMKNT    that fill where takepic has no shot's record: a frame of a sequential whose shot id is 0 (X: Multiple
+//               Exposure's in the drive 40, past its two shots). TAKE's look-up 0x503afc3e logs it and gives 0, and
+//               takepic goes on. The fill's copy to 0 + 41052 lies on the lab's memory only in part, which the unit's
+//               model refuses, so the call returns at once (rec.mjs has its other use, with H-TAKEFILLS)
 //   S-DARKSUB   a shot with a dark frame (B, a long time of M or S; docs/hle-gaps/4.3.md 4.3.76): the image library's
 //               job that takes the dark frame off the exposure, at TAKE_MAIN's call of it (0x503bdd9c): not run, status
 //               0. S-TAKEPIC holds BULB's exposure open and times the dark frame (still_step, still_open_stop,
@@ -491,6 +495,7 @@ const STILL = {
   // (flash area 5, below the .BIN's data blocks) read into a buffer that only the driver's request takes (+48 of the
   // pass's parameter, D); E143 has no such pass in this state (S-DARKSUB)
   camera_flash: { at: 0x418C0000, size: 0x140000, read: 0x10200 },
+  afinfo: A(0x509B08F0),                          // the AF maker-note fill (S-AFMKNT without a record)
 };
 // TAKE_MAIN's state ContEnd: the end of a sequential or an AE bracket, from the states between two pictures (its
 // continuation 0x503b4a74 goes on to StlEnd1; docs/hle-gaps/4.6.md 4.6.29)
@@ -743,6 +748,7 @@ export class TakeProbe {
     this.still_reqs = [];                                 // S-TAKEPIC's StlTake requests {kind, q, cb, events, t_ns}
     this.live_readouts = 0;                               // LIVE TIME's, taken while it was open
     this.darksubs = 0;                                    // S-DARKSUB's jobs not run
+    this.afinfo_skips = 0;                                // S-AFMKNT's calls without a record, not run
     this.exp601_calls = 0;                                // S-TAKEAE's 0x601 callbacks
     this.ae601 = null;                                    // S-TAKEAE's open 0x601 AE {items, answer, p} (round 3)
     this.stbseq_tid = null;                               // H-STBSEQ's task
@@ -1425,6 +1431,7 @@ export class TakeProbe {
     lab.observe(STILL.exp601.stlend2_exit, () => this.ae601_release(`StlEnd2's exit ${h8(STILL.exp601.stlend2_exit)}`), 'S-TAKEAE (StlEnd2\'s exit)');
     if (this.s.opts.mutant !== 'no-recprepro') lab.observe(SERIES.prepro_sent, (l, r) => this.series_prepro(r), 'S-RECPREPRO');
     lab.hook(STILL.darksub, (h, r) => this.darksub(h, r), 'S-DARKSUB');
+    lab.hook(STILL.afinfo, (h, r) => this.afinfo(h, r), 'S-AFMKNT (no record)');
     const nand = this.s.storage?.f.nand.access;
     if (nand && lab.hooks.has(runtime(nand))) lab.wrap(nand, (prev) => (h, r) => this.camera_flash(h, r, prev));
     lab.observe(STILL.live_add, (l, r) => this.live_add(r), 'LIVE TIME\'s sum');
@@ -1633,6 +1640,13 @@ export class TakeProbe {
     this.ae601 = null;
     this.pending.push(...a.items);
     this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(a.p)}): its AE ends at ${why}: ${a.items.length} answers after the step (S-TAKEAE)`]);
+  }
+  // the AF maker-note fill on the record a0: native, but for a frame without a shot (S-AFMKNT)
+  afinfo(h, r) {
+    if (r.a0 >>> 0) return this.lab.passthrough(r);
+    this.afinfo_skips += 1;
+    this.log.push(['afinfo', `the AF maker-note fill ${h8(STILL.afinfo)} without a record from ${h8(disasm(r.mdr))}: not run (S-AFMKNT)`]);
+    return h.finish(r, {});
   }
   // The lens's part of a capture request 7 in a Focus BKT or Focus Stacking series, which S-TAKEPIC takes whole:
   // cam.c's still sequence asks its lens sub-module to stop the lens down before the exposure (cam_lens's request 128

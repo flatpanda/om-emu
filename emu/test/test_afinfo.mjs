@@ -53,7 +53,6 @@ export async function afInfoSession() {
     const p = s.player.session, lab = p.lab, { af, crop } = p.storage.rec.fills.pic, WORDS = A(0xA33B25C8) + 0x34;
     const mode = () => step('setting:MODE_FOCUS').setting.value;
     let fills = [], entered = 0, returned = null, poke = null, control = false;
-    ok(!lab.hooks.has(runtime(af)), 'a hook of the lab\'s answers the fill');
     lab.hook(af, (h, r) => {
       const rec = r.a0 >>> 0, from = lab.kernel.errors.length;
       fills.push(rec);

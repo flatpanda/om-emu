@@ -37,8 +37,8 @@ export const CASES = {
   first: { set: [DRIVE, 11], taking: 1, frames: 1 }, third: { set: [DRIVE, 11], taking: 3, frames: 3 },
   single: { set: [DRIVE, 0], hold: 600, frames: 1 }, thrsrc: { set: [DRIVE, 11], hold: 600, through: true },
   'no-shown': { set: [DRIVE, 11], hold: 600, mutant: 'no-thrframe-shown' }, 'no-seen': { set: [DRIVE, 11], hold: 600, mutant: 'no-thrframe-seen' },
-  'no-idle': { set: [DRIVE, 11], hold: 600, mutant: 'no-thrframe-idle' }, 'next-late': { set: [DRIVE, 11], hold: 600, mutant: 'seqnext-late' },
-  overtake: { set: [DRIVE, 11], taking: 3, frames: 3, mutant: 'posts-overtake' },
+  'no-idle': { set: [DRIVE, 11], hold: 600, mutant: 'no-thrframe-idle' }, 'next-late': { set: [DRIVE, 11], hold: 600, mutant: 'seqnext-late', quick: true },
+  overtake: { set: [DRIVE, 11], taking: 3, frames: 3, mutant: 'posts-overtake', quick: true },
 };
 export const casesOf = (model) => Object.keys(CASES).filter((c) => model === 'E143' || !CASES[c].mutant);
 
@@ -121,6 +121,9 @@ export async function seqSession(name) {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   try {
     x = await open(c.set, c.mutant ?? null, 10, !!c.through);
+    // (the two controls of an order need TAKE_MAIN at its queue in time: not in the AF maker-note fill, whose copy takes
+    // 1 ms, A-IMGPRO-1; docs/hle-gaps/4.3.md 4.3.94)
+    if (c.quick) x.lab.hook(A(0x509B08F0), (h, r) => h.finish(r, {}), 'test: the AF maker-note fill at once', true);
     const { take, ca, seen } = x, sets = () => ['shown', 'seen', 'idle'].map((k) => take.thr_frame_sets.filter((q) => q.k === k).length);
     seen.length = 0;
     x.shoot(c.taking ? { taking: c.taking } : c.hold);

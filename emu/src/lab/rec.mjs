@@ -143,7 +143,7 @@
 //               natively once per session, before the first strobe request. Without it the module's property read
 //               (0x501c20e0, the still decision's call at 0x501bca10) finds a row's pointer 0, fetches it and logs
 //               0x24000615 (0x501c2209..0x501c2220; X, twice in the first request). docs/hle-gaps/4.3.md 4.3.13
-//   S-AFMKNT    (with H-TAKEFILLS; on TAKE's native route the fill runs natively, docs/hle-gaps/4.3.md 4.3.94)
+//   S-AFMKNT    (with H-TAKEFILLS; on TAKE's native route the fill runs natively, take.mjs, docs/hle-gaps/4.3.md 4.3.94)
 //               takepic's AF maker-note fill (0x509b08f0, one caller: takepic's 0x503bceee), the AF module's: its first call (0x508c9bfe) writes the record's crop areas +40858 and +40866 from the AF
 //               point (0x509b01ec, which reads TAKE_FOCUS's context, the pointer 0xa33d9560 that TAKE_FOCUS's
 //               interface init sets), the AF result's fields (+4962.., +40876.., +40916.., +14642.., +38512.. from the

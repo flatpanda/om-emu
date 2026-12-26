@@ -32,7 +32,7 @@ the server's rights: the card, settings and picture files a call names, and the 
 | `om_screenshot` | the display as a PNG picture, kept in `file` if given. `output` `hdmi`: the HDMI output's, after the token `hdmi:plug` in a camera started with `hdmi` `on`. `card`: a JPEG on the card by its path, as `DCIM/100OMSYS/*.JPG` (the last match), at most 1600 pixels a side. `stale` in the answer: the display's composite was refused and the picture is an older frame |
 | `om_status` | the model, the GUI state, the panels, the texts drawn, the errors so far, the stand-ins in use |
 | `om_keys` | the keys, dials and switches of the running model, with the body's own names for them |
-| `om_setting` | reads a setting by id or name, writes it with `value`, or lists those whose name holds `query` |
+| `om_setting` | reads a setting by id or name, writes it with `value`, or lists those whose name holds `query`; with `bank` (and `row`) it reads what a custom mode's bank keeps, whatever the mode dial's position |
 | `om_mem` | reads `length` bytes at `address`, or writes `hex` there |
 | `om_debug` | registers, single steps, stack, tasks and the live debug route's other ops |
 | `om_port` | the running model's address for each E143 address the lab uses, those that did not move included |

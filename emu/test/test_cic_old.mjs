@@ -53,7 +53,7 @@ export function cicOldUnits() {
   const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }), { intc, clock } = m.devices;
   m.stderr = () => {};
   // (on the machine this process builds: its own unit where the board has it at this base, else one beside E143's)
-  const own = m.devices.cic, u = own?.cfg.base === BASE ? own : new Cic(m, clock, intc, { base: BASE, irq: 145, layout: 'OLD' }), irq = () => intc.line[u.cfg.irq] === 1;
+  const own = m.devices.cic, u = own?.cfg.base === BASE ? own : new Cic(m, clock, intc, m.devices.bus, { base: BASE, irq: 145, layout: 'OLD' }), irq = () => intc.line[u.cfg.irq] === 1;
   const wr = (o, v, w = 4) => u.write(o, v, w, false), rd = (o) => u.read(o, 4, false);
   const refused = (f) => { try { f(); return false; } catch (e) { return e === BUS; } };
   ok(LAYOUTS.OLD.known.size === 28 && [...LAYOUTS.OLD.known].every((o) => LAYOUTS.OM1.known.has(o)) && LAYOUTS.OM1.known.size === 39, `28 registers, all among E143's 39 (${LAYOUTS.OLD.known.size}, ${LAYOUTS.OM1.known.size})`);
@@ -76,7 +76,7 @@ export function cicOldUnits() {
     ok(k === 1 && own.cfg.layout === 'OM1', "(control) E143's unit refuses 14");
   }
   let why = '';
-  try { new Cic(m, clock, intc, { base: 0x9B710000, irq: 145 }); } catch (e) { why = e.message; }
+  try { new Cic(m, clock, intc, m.devices.bus, { base: 0x9B710000, irq: 145 }); } catch (e) { why = e.message; }
   ok(/layout undefined, want one of OM1, OLD/.test(why), `(control) a board with no layout: ${why}`);
   return t;
 }

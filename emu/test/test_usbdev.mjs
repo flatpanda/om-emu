@@ -10,8 +10,8 @@
 //               more bytes taken than pending, an unknown reset word, a halfword, a debugger access. The start-row rule
 //               on a composed image: ids, inits and children; a name twice, a second row or another call are refused
 //   usbStartSession()  (the body of OM_EMU_MODEL: E143, E146 or E147) --usb host: after the start the USB tasks wait, the
-//               two I2C writes made and the controller stopped; OK on Storage: command 1 goes to TPC_CONTROL and UAM_ON
-//               to PC_UAM, the controller runs with EP0's SETUP transfer armed and the GUI stays at "One Moment"; on
+//               two I2C writes made and the controller stopped; OK on Storage: command 1 goes to TPC_CONTROL, whose
+//               task passes the connect mode to PTPCOM_EXEC, and UAM_ON to PC_UAM, the controller runs with EP0's SETUP transfer armed and the GUI stays at "One Moment"; on
 //               E143 also the VID 0x33a2 and PID 314 at the start 0x510242ac, PC_USB's reply 0 and state 1, and the start's
 //               commands in the firmware's own trace ring. Then the lever's off and the unplug: StopComm and UAM_OFF,
 //               the controller stopped, the power-off to its last write
@@ -166,8 +166,9 @@ export async function usbStartSession() {
   idle(1000);
   const info = u.dev.info(), used = pl.stand_ins_in_use(), doc = s.usb_host_doc();
   ok(!c.error && c.gui === GUI_USB_MENU && lab.state() === GUI_WARNING, `${tag}: the select screen, then "One Moment": ${h8(c.gui)}, ${h8(lab.state())} ${c.error ?? ''}`);
-  ok(u.sent[0]?.queue === u.queues.TPC_CONTROL && u.sent[0].command === 1 && u.sent[1]?.queue === u.queues.PC_UAM && u.sent[1].command === 0x09000001,
-    `${tag}: command 1 to TPC_CONTROL, UAM_ON to PC_UAM: ${JSON.stringify(u.sent)}`);
+  ok(u.sent[0]?.queue === u.queues.TPC_CONTROL && u.sent[0].command === 1 && u.sent[1]?.queue === u.queues.PTPCOM_EXEC && u.sent[1].command === 1
+    && u.sent[2]?.queue === u.queues.PC_UAM && u.sent[2].command === 0x09000001,
+    `${tag}: command 1 to TPC_CONTROL and from there to PTPCOM_EXEC, UAM_ON to PC_UAM: ${JSON.stringify(u.sent)}`);
   ok(info.running && info.endpoints === 3 && info.setup?.size === 8 && info.released && info.errors === 0 && u.asked.slice(0, 2).join() === '4,9',
     `${tag}: the controller runs, EP0's SETUP armed: ${JSON.stringify(info)}, S-USBPD's answers ${u.asked}`);
   // (0x39000903, a movie frame rate's lookup given another value, 0x504494ed: the plug logs it without the USB tasks too, X)

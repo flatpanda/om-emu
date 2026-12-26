@@ -307,6 +307,9 @@ export async function burstSession() {
       const a = x.shot(), [combine, file] = a.asked;
       ok(x.lab.get(DRIVE) === drive && modes(a) === `${COMBINE.mode}, ${COMBINE.still}` && combine.shots[0] === file.shots[0], `${tag}: the two frames combined, then the file asked for: ${x.lab.get(DRIVE)} ${JSON.stringify(a.asked)}`);
       ok(a.asked.every((q) => q.files === 0) && a.files === 1 && card_files(x) === 1, `${tag}: no file of a frame's own, one of the two: ${a.asked.map((q) => q.files)}, ${a.files} ${card_files(x)}`);
+      // (TAKE_MAIN goes on past the two shots at 40: the AF maker-note fill without a record, 4.3.94)
+      const skips = x.ca.take.afinfo_skips;
+      ok((skips > 0) === (drive === 40) && x.pl.stand_ins_in_use().includes('S-AFMKNT') === (skips > 0), `${tag}: S-AFMKNT for the frames without a shot, and listed: ${skips}`);
     } catch (e) { t.bad.push(`${tag}: ${e.message.slice(0, 600)}`); t.checks++; }
     x?.pl.close_session();
   }

@@ -58,7 +58,7 @@
 //   stillSession    (take_still, 4.1.33) S2's take-picture request to TAKE_MAIN: RdyFcsTake, StlRdy1 and StlRdy2
 //                   natively (H-STBSEQ, S-STLCAP, S-TAKEBC), then StlTake to StlEnd2 natively with S-TAKEPIC at
 //                   StlTake's capture and readout requests, BC_EXEC 2 and 25 in BC's reply form, TAKE_EXPOSE 0x601's
-//                   callback and S-AFMKNT: the picture on the card, TAKE_MAIN's reply after it, StlEnd2's take-complete
+//                   callback and the AF maker-note fill natively (4.3.94): the picture on the card, TAKE_MAIN's reply after it, StlEnd2's take-complete
 //                   event natively, 791, 790, 786 and the standby (round 2); the mutant no-takebc leaves StlRdy2 on
 //                   its pending bit 0x20000. Round 3: S1 released during the still: TAKE_EXPOSE's still end 5 -> 1, no
 //                   RdyAbort 0x401, the shot's 782 after the power manager's status publish where that falls after the
@@ -317,8 +317,8 @@ export async function stillSession() {
         // (the shot's BufferFree 782: at the releases with the rec view, within S2 in phase 109 without it, S2_NORV)
         ok(stop === null && state() === 'Idle' && seq.includes(rv() ? '101:782' : '109:782'), `${tag}: the releases back to STANDBY, TAKE_MAIN Idle, the shot's 782 ${rv() ? 'at the releases' : 'in phase 109 (no rec view)'}: ${state()} ${seq} ${(stop ?? '').slice(0, 200)}`);
         const used = pl.stand_ins_in_use();
-        ok(['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC', 'S-TAKEPIC', 'S-AFMKNT'].every((n) => used.includes(n)) && !used.includes('S-TAKECMPL') && s.storage.rec.take_fill_runs === 0, `${tag}: the stand-ins (no S-TAKECMPL, H-TAKEFILLS not run: TAKE_MAIN's own fills): ${used.filter((n) => /STB|STL|BC|TAKEPIC|TAKECMPL|AFMKNT/.test(n)).join(' ')} ${s.storage.rec.take_fill_runs}`);
-        ok(take.exp601_calls === 1 && take.afinfo_skips === 1, `${tag}: S-TAKEAE's 0x601 callback and S-AFMKNT once each: ${take.exp601_calls} ${take.afinfo_skips}`);
+        ok(['H-STBSEQ', 'S-STLCAP', 'S-TAKEBC', 'S-TAKEPIC'].every((n) => used.includes(n)) && !used.includes('S-TAKECMPL') && !used.includes('S-AFMKNT') && s.storage.rec.take_fill_runs === 0, `${tag}: the stand-ins (no S-TAKECMPL, no S-AFMKNT, H-TAKEFILLS not run: TAKE_MAIN's own fills): ${used.filter((n) => /STB|STL|BC|TAKEPIC|TAKECMPL|AFMKNT/.test(n)).join(' ')} ${s.storage.rec.take_fill_runs}`);
+        ok(take.exp601_calls === 1, `${tag}: S-TAKEAE's 0x601 callback once: ${take.exp601_calls}`);
       } else {
         ok(bc < 0 && t55 < 0 && stop === null && state() === 'StlRdy2' && (lab.sim.u32(MAIN_PENDING) >>> 0) === 0x20000, `${tag}: BC's command 7 runs natively, no token 55: TAKE_MAIN waits in StlRdy2 on 0x20000: ${state()} ${h8(lab.sim.u32(MAIN_PENDING))} ${stop ?? ''}`);
       }

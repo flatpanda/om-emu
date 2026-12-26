@@ -8,9 +8,10 @@
 // PC_ tasks by the same form (0x51023eed), and PC_USB starts PC_USBSRV (99) (0x51023fc9). The lab, ending the init task,
 // started none of them, so S-MODACK answered the application's StartComm (command 1 to TSK_TPC's queue TPC_CONTROL,
 // 0x503ec117) with nothing done. Here the inits and act_tsk run natively in the boot's order after the application's
-// start (USTART5 waits for CA_MAIN's), and the synchronous sends to TPC_CONTROL, PC_UAM and PC_USB go to their
-// receivers. PC_PD_COM stays dormant: it passes each request to the sub-CPU (PER_SCPU command 0x40), whose USB PD side
-// is not modelled.
+// start (USTART5 waits for CA_MAIN's), and the synchronous sends to TPC_CONTROL, PC_UAM, PC_USB and PTPCOM_EXEC go to
+// their receivers (the last: TSK_TPC's connect mode, command 1 at 0x5189895b, without which PTPCOM pads each response to
+// 64 bytes, 0x51899069..0x51899092; X). PC_PD_COM stays dormant: it passes each request to the sub-CPU (PER_SCPU
+// command 0x40), whose USB PD side is not modelled.
 // S-USBPD: the three requests of PC_USB's start to PC_PD_COM's queue, answered with the values the callers take when
 // their send fails: command 4 (0x5102b3f4, +2 of the request) 2048, the value the start wants (0x510242e8; anything
 // else raises event 0x0100002c), command 6 (0x5102b4e9) voltage 0, command 9 (0x5102b5aa) E_OK, its result unused.
@@ -33,7 +34,7 @@ export class UsbDevError extends FirmwareError {}
 
 const BOOT = ['TSK_PTPCOM', 'TSK_PTPACY', 'TSK_LANG', 'TSK_TPC', 'OBJ_NAME_P_PC_UAM'];
 const CHILD = 'OBJ_NAME_P_PC_', DORMANT = 'OBJ_NAME_P_PC_PD_COM', FIRST = 'OBJ_NAME_P_PC_USB';
-const QUEUES = ['TPC_CONTROL', 'PC_UAM', 'PC_USB'];
+const QUEUES = ['TPC_CONTROL', 'PC_UAM', 'PC_USB', 'PTPCOM_EXEC'];
 const NO_HOST = 0x00800000, PD_NONE = 2048, TRACE_LINES = [0x18010056, 0x18010062];
 export const USB_I2C = { channel: 9, addr: 0x6a };   // 0x500041c4 and 0x50004248; E146 0x500041ca, E147 0x500041be
 
@@ -47,22 +48,25 @@ function places(image, bytes) {
   }
   return out;
 }
+// The boot's start of the task `name`: {name, word, act, report, before}, word the task id's halfword (run-time), act
+// and report the two calls' targets, before the call ahead of the row (image offsets). Another count than one is refused
+export function taskRow(image, name, base = IMAGE_BASE) {
+  const u32 = (o) => (image[o] | image[o + 1] << 8 | image[o + 2] << 16 | image[o + 3] << 24) >>> 0;
+  const target = (o) => (image[o] === 0xDD ? (o + (u32(o + 1) | 0)) >>> 0 : null);   // call rel32
+  const at = places(image, latin(`\0${name}\0`));
+  if (at.length !== 1) throw new UsbDevError(`H-USBSTART: the name ${name} is in the image ${at.length} times`);
+  // `movhu (word),d0` 6, `exth d0` 1, `call act` 7, `mov name,a0` 6, `call report`
+  const rows = places(image, [0xFC, 0xDC, ...pack('<I', base + at[0] + 1)]).map((o) => o - 14)
+    .filter((o) => image[o] === 0xFC && image[o + 1] === 0xAC && image[o + 6] === 0x18 && target(o + 7) !== null && target(o + 20) !== null);
+  if (rows.length !== 1) throw new UsbDevError(`H-USBSTART: ${rows.length} places start the task ${name}`);
+  // the call before it, if it takes no argument: with `mov imm32,a0` it is the boot's mark (0x500039f7, "5_n")
+  const o = rows[0], marked = image[o - 13] === 0xFC && image[o - 12] === 0xDC, before = marked ? null : target(o - 7);
+  return { name, word: u32(o + 2), act: target(o + 7), report: target(o + 20), before };
+}
 // The start rows of the USB tasks: {boot: [{name, word, init}], children: [{name, word}]}: word the task id's halfword
 // (run-time), init the function called just before the row, or null. A name, or a row for it, found other than once is refused
 export function usbTaskRows(image, base = IMAGE_BASE) {
-  const u32 = (o) => (image[o] | image[o + 1] << 8 | image[o + 2] << 16 | image[o + 3] << 24) >>> 0;
-  const target = (o) => (image[o] === 0xDD ? (o + (u32(o + 1) | 0)) >>> 0 : null);   // call rel32
-  const row = (name) => {
-    const at = places(image, latin(`\0${name}\0`));
-    if (at.length !== 1) throw new UsbDevError(`H-USBSTART: the name ${name} is in the image ${at.length} times`);
-    // `movhu (word),d0` 6, `exth d0` 1, `call act` 7, `mov name,a0` 6, `call report`
-    const rows = places(image, [0xFC, 0xDC, ...pack('<I', base + at[0] + 1)]).map((o) => o - 14)
-      .filter((o) => image[o] === 0xFC && image[o + 1] === 0xAC && image[o + 6] === 0x18 && target(o + 7) !== null && target(o + 20) !== null);
-    if (rows.length !== 1) throw new UsbDevError(`H-USBSTART: ${rows.length} places start the task ${name}`);
-    // the call before it, if it takes no argument: with `mov imm32,a0` it is the boot's mark (0x500039f7, "5_n")
-    const o = rows[0], marked = image[o - 13] === 0xFC && image[o - 12] === 0xDC, before = marked ? null : target(o - 7);
-    return { name, word: u32(o + 2), act: target(o + 7), report: target(o + 20), before };
-  };
+  const row = (name) => taskRow(image, name, base);
   const names = places(image, latin(`\0${CHILD}`)).map((o) => String.fromCharCode(...image.subarray(o + 1, image.indexOf(0, o + 1))));
   const boot = BOOT.map(row), children = names.filter((n) => !BOOT.includes(n) && n !== DORMANT).map(row);
   const one = boot[0];

@@ -213,10 +213,11 @@ export const FAMILIES = {
     // character write 0x500003e4 uses; the extent is the firmware's own register list (0x500faa34..0x500faa78: +0x00 to
     // +0x50). E146's and E147's character writes are the same bytes with the same two words (0x500003e4, 0x500003d3, D)
     uart: { base: 0x98700000, size: 0x54, free: 0x1c, send: 0x18 },
-    // the movie decoder's three units at 0x99400000 + (n << 16) (src/dev/vdec.mjs; docs/hle-gaps/4.8.md 4.8.54): the driver
-    // in segment 8's codec code, 0x51744900..0x5175a900. E143's (D); E146 and E147 load the same three bases as often
-    // (X: a count of the constants in the three main blocks)
-    vdec: { base: 0x99400000 },
+    // the movie decoder's three units at 0x99400000 + (n << 16) (src/dev/vdec.mjs; docs/hle-gaps/4.8.md 4.8.54, 4.8.56): the
+    // driver in segment 8's codec code, 0x51744900..0x5175a900. E143's (D); E146 and E147 load the same three bases as often
+    // (X: a count of the constants in the three main blocks). irq_bacd: the BACD half's end, which the AV init attaches
+    // with the handler 0x51741cb4 at level 5 on CPU 1 (0x50527c0b; E146 0x50504a9c, E147 0x50513b6e the same, D)
+    vdec: { base: 0x99400000, irq_bacd: 305 },
     // the image library's pipeline block and the JPEG codec (src/dev/imgpipe.mjs, S-IMGPIPE; docs/hle-gaps/4.8.md 4.8.13):
     // the words the play module's view decode writes (the units' set-up 0x5048134d, the go 0x504814d2, the end
     // 0x504814ef, the codec's start 0x5050a2ba) and IRQ 288, which the library's init attaches with the handler
@@ -226,6 +227,8 @@ export const FAMILIES = {
     // encode, attached alike at level 4 with the handler 0x5048c1f5 (0x5048c95d..0x5048c9c7; docs/hle-gaps/4.3.md
     // 4.3.62; E146's and E147's handler, 0x5047e4d4 and 0x5048cdca, is E143's instruction for instruction, D)
     imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288, irq2: 289, irq_codec: 302 },
+    // the older bodies' layout of it, and their switch of domains (FAMILIES.E144)
+    imgpipeold: UNKNOWN, pwrdom: UNKNOWN,
     // the play module's image banks on om1.bus (src/dev/bus.mjs; docs/hle-gaps/4.3.md 4.3.38): MM's bank 0x5a (one
     // element of 0x99c6000 bytes, 10368 x 7776, at 0xc620f400: the pool construction 0x50534630..0x50534645, D) and
     // bank 0x22 right after it (four elements of 0x99c6000, 5184 x 3888, at 0xcfbd5400: 0x50533f80..0x50533f95, D),
@@ -240,6 +243,14 @@ export const FAMILIES = {
     // frames, 0x3ffd800 bytes at its base (X). The pool's construction gives the base and the size (0x50535d49, D);
     // E146 and E147 give their own (src/fw/models.mjs)
     work_pool: [0x5BFCB800, 0x5BFCB800 + 0x2FFE2000],
+    // MM's pool of the image library's own pictures on om1.bus (docs/hle-gaps/4.3.md 4.3.92): what one request of a
+    // still leaves for the next, taken from the buffer at the context's +7524 (X: its base). The pool's construction
+    // gives the base and the size (0x5053610c, 0x50536112, D); E146 and E147 give their own (src/fw/models.mjs)
+    still_pool: [0x8C230E00, 0x8C230E00 + 0x19C2000],
+    // MM's pool for the composition of a High Res Shot on a tripod on om1.bus (docs/hle-gaps/4.3.md 4.3.93): REC's two
+    // image buffers and the library's work buffer lie in it (X). The pool's construction gives the base and the size
+    // (0x50535f97, 0x50535f9d, D); E146 and E147 give their own (src/fw/models.mjs). It starts where edit_pool does
+    hires_pool: [0x08000000, 0x08000000 + 0x63500000],
     // the lens mount (src/dev/lensssc.mjs; docs/hle-gaps/4.4.md 4.4.1, 4.4.2): the lens serial controller's registers
     // (every operand of LENS_SSC 0x502c0ea5..0x502c2193) and its IRQ 14 (the open 0x502c0e4e attaches 0x502c12c0 at
     // level 3); the unit the lens path writes a few words of: the FCS unit, whose two words the open clears
@@ -392,11 +403,12 @@ export const FAMILIES = {
     // the sub-CPU link's pins: not read for the family; E139 and E134, the bodies that run PER_SCPU, give theirs (pins
     // 77 / 76 / 57 in the family's GIO block, src/fw/models.mjs). tp_int, the touch INT's pin: read per body by
     // src/fw/facts.mjs touchIntPin (src/fw/ports.mjs FACTS; docs/hle-gaps/4.4.md 4.4.7), unknown on E145, E129, E132
-    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN,
+    // compass_int, the pin of the compass's data-ready line: read per body by compassPin there, E145, E129 and E132
+    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, compass_int: UNKNOWN,
     // the dial encoder block: per body, read by src/fw/facts.mjs encoderInit: 0x9bd00000 and IRQ 165 on E144, E148, E137,
     // E142, E140, E145, E133, E130, E129 and E132 (X; docs/model-survey.md finding 182), where the device takes the
-    // block's first 0x100 bytes before the stub's page below; unknown on E125 and E139, whose encoder init the rule
-    // refuses, and on E134, which has no such driver
+    // block's first 0x100 bytes before the stub's page below, and E125 (its init in two parts, finding 194); unknown on
+    // E139, whose encoder init the rule refuses, and on E134, which has no such driver
     encoder: UNKNOWN,
     // the HDMI port and the lens mount: not read on this family; the deferred-call triggers per body, read by
     // src/fw/facts.mjs (deferredCalls: the six words 0x9b800030..0x9b800044 and IRQs 29..34 on every body of the family)
@@ -407,6 +419,15 @@ export const FAMILIES = {
     // and the go's IRQ are the same on the thirteen bodies (X, a scan; test_imgpro.mjs --images). 0x9c600000, E143's base,
     // is another unit here (100 offsets, E144 0x5082a364..0x5082b6a6, D); passive until a start
     imgpro: { base: 0x9CB00000, irq: 152, layout: 2 }, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
+    // the image library's pipeline block and the JPEG codec of this family, another layout than the OM-1's
+    // (src/dev/imgpipeold.mjs, S-IMGPIPEOLD; docs/model-survey.md finding 193): the library's attaches give IRQ 148 the
+    // handler E144 0x5035f339 and IRQ 146 the codec's 0x5035f73f (D); the library's view decode writes the same words at
+    // these bases on all thirteen bodies, and ends on 148 (X). Passive until the firmware writes them
+    imgpipeold: { base: 0x9F000000, codec: 0x99900000, irq: 148, irq_codec: 146 },
+    // the switch of four domains, with a count of users each in the firmware (src/dev/pwrdom.mjs, A-PWRDOM-1): the block
+    // above and the RAW codec below run in domain 0 (E144 0x50038f77 on, 0x5003900b off; E142's codec start 0x50b93426 ->
+    // 0x50039e8c, D). The same words in the same form on all 13 bodies; the E118 family has no such unit (D)
+    pwrdom: { base: 0x99F00000 },
     // the RAW codec CIC at 0x9b700000 (src/dev/cic.mjs, S-CIC's layout OLD; docs/model-survey.md finding 189): 28 of
     // E143's 39 registers, the driver one sequence on every body of the family (E142's start 0x50b93526, end
     // 0x50b93694, handler 0x50b936ac), and IRQ 145, which its init (E142 0x50b93384, called at 0x50171ceb) attaches with the
@@ -432,19 +453,13 @@ export const FAMILIES = {
     // the encoder block 0x9bd00000, whose counter registers +0x00/+0x04 and +0x80/+0x84 E125's dial init clears for
     // each dial it sets up (0x500fedd1 -> 0x5010329c, the stores at 0x501032d8..0x501032f2; E139's encoder init
     // stores 0x9bd00000 at 0x50113c2b and E144's encoder position read reads +0x38/+0xb8, D), which the
-    // start reaches where the dial init is the encoder init: E125 (X), and E133, E130, E129 and E132, where the device
+    // start reaches where the dial init is the encoder init: E125, E133, E130, E129 and E132, where the device
     // above takes the words (X); and two serial channels' blocks, 0x98200000 and 0x98600000, which the
     // channels reach once PER_SIO's channel map is set at the play bring-up (H-SIOMAP, src/lab/play.mjs
     // sio_map_bring_up): E144's camera application start reads 0x98200014 and E145's writes 0x98600028, each a denied
     // access first (X, 2026-11-22); a body that needs more gives its board.stub_pages with its evidence.
-    // 0x99f00000: a switch of four units with a count of users each (I: their power), which the RAW codec's start asks
-    // for unit 0 before it touches the codec (E142 0x50b93426 -> 0x50039e8c, D): it writes the bit to +0x14, waits
-    // while +0x18 has it, writes the mask to +0x0c and the bit to +0x2c, and waits until +0x20 has it (0x50039eca..
-    // 0x50039ee2, no limit; then writes it back). The page keeps what is written; its preset answers the second wait
-    // at once, all four bits set (the unit's time is not known). The same words in the same form on all 13 bodies of
-    // the family (D: the base and +0x28 are its only operands there); the E118 family has no such unit
-    stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x99F00000],
-    stub_presets: [[0x99F00020, 0xF]],
+    stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000],
+    stub_presets: [],
     // the display waits' stand-ins (see FAMILIES.E143): E134's TFT open blocked natively in both (X)
     display_wait_stand_ins: true,
     // the SD host (see FAMILIES.E143): E143's two port bases (E144's SD driver reads them from 0x607d0de8, which holds
@@ -547,9 +562,11 @@ export const FAMILIES = {
     // the deferred-call triggers per body, read by src/fw/facts.mjs (deferredCalls: four words 0x9b8000f4..0x9b800100
     // and IRQs 30..33 on all three, in the stub page 0x9b800000 before 2026-10-30)
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
-    // (encoder: their driver is the E144 family's on IRQ 116, but their encoder init is of another form: finding 182)
+    // encoder: per body, read by src/fw/facts.mjs encoderInit: the E144 family's block 0x9bd00000 on IRQ 116 on all three
+    // (D; docs/model-survey.md finding 194), before the stub's page below
     scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
+    imgpipeold: UNKNOWN, pwrdom: UNKNOWN,
     // the RAW codec CIC: the E144 family's unit, but IRQ 96 (E118's init 0x50a92bed attaches it at level 5; its start
     // 0x50a92d6a makes the same writes from a caller's block of its own; D, the three images: test/test_cic_old.mjs driverForm; docs/model-survey.md finding 189); passive until a start
     cic: { base: 0x9B700000, irq: 96, layout: 'OLD' },

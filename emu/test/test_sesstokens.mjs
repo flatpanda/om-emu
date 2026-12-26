@@ -45,6 +45,7 @@ export function sessTokenUnits() {
     ['scene:layer.1.depth_m=3,layer.1.speed=-2', [{ type: 'scene', change: { layer: { index: 1, depth_m: 3, speed: -2 } } }]],
     ['usb:plug', [{ type: 'usb', action: 'plug' }]], ['usb:unplug', [{ type: 'usb', action: 'unplug' }]],
     ['hdmi:plug', [{ type: 'hdmi', action: 'plug' }]], ['hdmi:unplug', [{ type: 'hdmi', action: 'unplug' }]],
+    ['hdmi:plug:720p60', [{ type: 'hdmi', action: 'plug', sink: '720p60' }]],
     ['card:in:2:size=64', [{ type: 'card', action: 'insert', slot: 2, size: 64 }]],
   ]) ok(inp(x) === J(want), `${x}: ${inp(x)}, want ${J(want)}`);
   const drag = stepInputs(parseToken('touch:0,0-7,0'), 10), moved = drag.filter((x) => x.type === 'wait').slice(0, -1).reduce((n, x) => n + x.ms, 0);
@@ -53,7 +54,7 @@ export function sessTokenUnits() {
   for (const [x, re] of [['touch', /touch:X,Y/], ['touch:5', /touch:X,Y/], ['touch:-1,5', /touch:X,Y/], ['touch:down:1,2:50', /touch:X,Y/], ['touch:1.5,2', /touch:X,Y/],
     ['sound', /sound:off/], ['sound:on', /is not tone= or level=/], ['sound:tone=off', /tone "off" is not a number/], ['sound:tone=1,level=-3', /20\.\.20000 Hz/], ['sound:level=3', /-96\.\.0 dB/], ['sound:tone=440,tone=441', /given twice/],
     ['scene', /scene:on/], ['scene:moving', /is not KEY=VALUE/], ['scene:liveview=2', /not 1 or 0/], ['scene:ev=1,ev=2', /given twice/], ['scene:af_point=1', /not X\/Y/], ['scene:layer=1', /KEY=VALUE/],
-    ['scene:layer.0.speed=1,layer.1.speed=1', /in one token/], ['usb:in', /usb:plug or usb:unplug/], ['usb', /usb:plug/], ['hdmi:on', /hdmi:plug or hdmi:unplug/],
+    ['scene:layer.0.speed=1,layer.1.speed=1', /in one token/], ['usb:in', /usb:plug or usb:unplug/], ['usb', /usb:plug/], ['hdmi:on', /hdmi:plug or hdmi:unplug/], ['hdmi:plug:4k', /SINK one of 1080p60, 720p60/], ['hdmi:unplug:dvi', /hdmi:plug or hdmi:unplug/],
     ['card:in:2:size=x', /card:in:2:size=GIB/], ['card:in:size=8', /card:in:2:size=GIB/], ['card:out:2:size=8', /card:in:2:size=GIB/]]) {
     const e = thrown(() => parseToken(x));
     ok(e instanceof TokenError && re.test(e.message), `${x} is refused with its forms: ${e?.message ?? 'taken'}`);

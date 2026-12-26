@@ -17,6 +17,18 @@
 //                   is kept (its masks and start words) with no run, no end and IRQ 288 low, a word past the pages
 //                   (+0x2600, +0x50000) and the codec's encode select are still refused; still_programs() (4.3.25)
 //                   moves the first resizer program's end to a body's 5029 words and refuses a size of none
+//   stillEncodeUnits (pure) the still's measuring pass on a bare machine (S-STILLMEAS; 4.3.92): the go of the encode
+//                   program with the codec in mode 2 waits for unit 12's 0x9c200220 = 1 (A-STILLMEAS-2), then raises
+//                   IRQ 302 with the length of the lab's stream (A-STILLMEAS-1) and IRQ 288 with the resizer's end, no
+//                   byte written; a repeated measure starts at once. The pass that writes (S-STILLENC): the lab's stream at
+//                   the address asked and the second destination's rows in MM's pool, both ends together;
+//                   controls: +0x0e8, the enables, +0x224, the codec's size, no stream of the lab's, outside still mode; of the
+//                   writing pass a stream past the limit, no second address, an address off the bus, the limits
+//                   The bus's ranges on E143, E146 and E147 (src/dev/bus.mjs busRanges): the High Res pool lies over the edit
+//                   and the work pool and the play banks over E143's live-view range, the still pool over none; control:
+//                   a still pool inside another range is refused
+//   requestUnits    (pure) src/dev/imgreq.mjs on made-up requests of the kinds 21, 0 and 3; controls: any other kind, a
+//                   job of another kind, an unknown encode mode, a short read
 //   windowForms     (firmware: the main blocks of E143, E146 and E147) unit11Window finds unit 11's go, the window code
 //                   it calls and the window's copy on each body: E143 0x3ffe1bbd at 0x51a70bbd, E146 0x3ffe1bbd at
 //                   0x51a82bbd, E147 0x3ffe1d22 at 0x51a8cd22, the window's memcpy (the port's) at the same distance;
@@ -33,25 +45,34 @@
 //                   picture's run natively past H-RECWB's set reaches unit 11's start (505 parameter words written, the
 //                   unit powered up), its go after the request's phase 5 sets up the pipeline block's still program
 //                   (S-PIPESTILL: kept once, masks 0x80051, 0x640002, 0xb00, +0x0f4 = 0), unit 12's start (the 949
-//                   words; its first five 0x01010003, 5452, 4165, 5184, 3904) and go natively, and stops in unit 12's
-//                   phase 5 at the JPEG codec's encode select, 0x99900008 written 1 by 0x5050a2f2, after the encode
-//                   program's set-up: the next stop (4.3.23). Unit 11's block's words 1 and 2 are the Bayer frame's
-//                   5208 x 3912 (S-RAWFRAME's geometry)
+//                   words; its first five 0x01010003, 5452, 4165, 5184, 3904) and go natively, then the encode's
+//                   measuring pass (S-STILLMEAS), after which the library gives the same request to the handler again
+//                   with R+2156 1 and mode 1, which writes the stream (S-STILLENC), and encodes PlayPic and the
+//                   thumbnail by two requests of kind 3: the run returns 0 and the picture is recorded, with
+//                   nothing written by the lab at Jpeg_Result's entry; its file on the card is that of
+//                   OM_EMU_REC_WB=on but for the thumbnail, its length, the colour matrix and a flag (4.3.92). Unit
+//                   11's block's words 1 and 2 are the Bayer frame's 5208 x 3912 (S-RAWFRAME's geometry). The two
+//                   requests are decoded (src/dev/imgreq.mjs): the default still's kind, units, destinations, gains and
+//                   look; and in a third session sharpness and noise filter 1 after those two settings are written
 //   bodyRunSession  (firmware, E146 or E147: OM_EMU_MODEL; 4.3.25) the run's probe on the body: the window and the
-//                   resizers read (5029 and 32 words), the run natively past the set stops at the same place as E143's,
-//                   the codec's encode select written 1 by the body's 0x5050a2f2; unit 11 is never written (the job's
+//                   resizers read (5029 and 32 words), the run to its end as E143's, its file compared alike; the
+//                   measuring pass's go writes +0x0e8 = 0x700000 (each after it 0x100000); unit 11 is never written (the job's
 //                   enable byte, E146 +2469, is 0 there, so the request takes no unit 11, X); the still program's masks
 //                   0x80051, 0x640002, 0x900 (C bit 9 clear) and its go +0x034 = B, +0x03c = 0x800, +0x0cc = 0,
 //                   +0x024 = 0x80000 with no +0x0e8 / +0x0f4 (the body's go returns at the job's byte +187 1), so
 //                   S-PIPESTILL keeps no go; the first resizer program's last word (+0x30000 + 4 x 5028) written;
-//                   unit 12 started with the same first five words as on E143 and gone; still mode off after
+//                   unit 12 started once with the same first five words as on E143 and ended; still mode off after
 //   node emu/test/test_imgpro11.mjs [--session] [--no-probe]   (OM_EMU_MODEL=E146 / E147: --session runs bodyRunSession)
 import fs from 'node:fs';
 import path from 'node:path';
 import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
-import { BOARD } from '../src/fw/board.mjs';
+import { BOARD, boardOf } from '../src/fw/board.mjs';
+import { busRanges } from '../src/dev/bus.mjs';
 import { RUN_NS, PARAM_NEED, UNITS } from '../src/dev/imgpro11.mjs';
+import { J, JE, P } from '../src/dev/imgpipe.mjs';
+import { FatVolume, mbrPartition } from '../refs/fat.mjs';
+import { decodeRequest, RequestError, REQUEST_BYTES } from '../src/dev/imgreq.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -181,6 +202,155 @@ export function stillUnits() {
   return t;
 }
 
+// S-STILLMEAS on a bare machine: the still's measuring pass with the words 0x5048198b's go writes (X, E143), its ends
+// with unit 12's 0x9c200220 = 1 before them, the pass after it refused by name
+export function stillEncodeUnits() {
+  const t = tester(), { ok } = t;
+  let said = '';
+  const pool = BOARD.still_pool[0];
+  for (const code of ['E143', 'E146', 'E147']) {
+    const { play_banks, edit_pool, lv_bank, work_pool, hires_pool, still_pool, dram_size } = boardOf(code), b = { play_banks, edit_pool, lv_bank, work_pool, hires_pool, still_pool };
+    const r = busRanges(dram_size, b), meet = r.flatMap(([lo, hi, n], i) => r.slice(i + 1).filter(([a, e]) => a < hi && lo < e).map(([, , x]) => `${n} / ${x}`));
+    ok(meet.join() === 'live-view banks / play banks,edit pool / High Res pool,work pool / High Res pool' && r.some(([, , n]) => n === 'still pool'), `${code}: the bus ranges that meet: ${meet}`);
+    ok([edit_pool, work_pool, hires_pool, [0xA0000000, 0xA0001000]].every(([at]) => throwsAs(() => busRanges(dram_size, { ...b, still_pool: [at + 0x800, at + 0x900] }), Error)), `${code}, control: a still pool inside another range is refused`);
+  }
+  // the encode program's set-up and go; C and the go's words as the first pass's, or a repeat's; over: words changed
+  const words = { first: [[0x224, 1], [0x13c, 0x500000]], again: [[0x220, 1], [0x13c, 0x100000]] };
+  const bare = (stream = new Uint8Array(1234)) => {
+    const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }), p = m.devices.imgpipe;
+    m.stderr = (x) => { said = x; };
+    p.still = true; p.still_stream = stream;
+    p.still_picture = (w, h) => new Uint8Array(2 * w * h).fill(0x5a);
+    const pw = (o, v) => p.write(o, v >>> 0, 4, false), jw = (o, v) => p.jwrite(o, v >>> 0, 4, false);
+    const pass = ({ which = 'first', mode = 0x8028, starts = 0x100000, over = {}, jover = {}, skip = null } = {}) => {
+      const c = which === 'first' ? 0x507 : 0x107, w = (o, v) => { if (o !== skip) pw(o, over[o] ?? v); }, j = (o, v) => jw(o, jover[o] ?? v);
+      const limit = mode & 0x20 ? 8 : 10077696;
+      w(0x004, 0x98080); w(0x014, 0x1190101); w(0x01c, c);
+      for (const [o, v] of [[P.dst_size, 3888 << 16 | 5184], [P.dst, 0xfacc8b8], [P.work, 0xfacc8b8], [0xb478, 3], [P.stream, 0xab0c7c00], [P.limit1, limit],
+        [0x9cac, 0xc8], [0x9cb8, 0x1000002], [0xb564, pool >>> 4], [0xb5b8, 1200 << 16 | 1600]]) w(o, v);
+      pw(0x1a4, p.read(0x1a4, 4, false) | 32);
+      jw(J.reset, 4); jw(J.reset, 0); jw(J.encode, 1);
+      j(J.mode, mode); j(J.mode2, 0x8200);
+      j(J.lim0, mode & 0x20 ? 24 : limit + 64); j(J.lim1, mode & 0x20 ? 0 : (limit + 64) >>> 16);
+      for (const [o, v] of [[JE.flag, 0xe0], [JE.mcus, 0x26717], [JE.mcus_hi, 2], [JE.width, 5184], [JE.height, 3888], [0x1068, 2], [0x1070, 0x10], [0x1074, 0], [JE.flag2, 4], [0x10a0, 0x100], [0x10a4, 1], [0x10b8, 0x1100], [0x10bc, 0x11]]) j(o, v);
+      for (const [at, n] of [[0x1c00, 64], [0x1200, 64], [0x1300, 12], [0x1340, 12], [0x1400, 162], [0x1800, 162]]) for (let i = 0; i < n; i++) jw(at + 4 * i, 1);
+      jw(J.mode, mode | 1);
+      for (const [o, v] of [[0x0c8, 0x102], [0x12c, 60], [0x034, 0x1180001], [0x03c, c], [0x0cc, 5], [0x024, 0x80000], ...words[which], [0x140, mode & 0x20 ? 4 : 8], [0x0e8, starts], [0x0f4, 5]]) w(o, v);
+    };
+    return { m, p, pw, jw, pass, line: (n) => m.devices.intc.line[n] === 1 };
+  };
+  const { irq, irq_codec } = BOARD.imgpipe;
+  const a = bare(), { p, pw, jw, pass, line } = a, { clock, bus } = a.m.devices;
+  // (E143's development go before it: the go's +0x0e8 is then the encode's own)
+  for (const [o, v] of [[0x004, 0x80051], [0x014, 0x640002], [0x01c, 0xb00], [0x0f4, 0]]) pw(o, v);
+  pass();
+  ok(p.still_measures === 1 && p.busy() && p.due === Infinity, `the measuring go is taken and waits (${p.still_measures}, due ${p.due})`);
+  p.complete(clock.t + 1000 * RUN_NS);
+  ok(p.busy() && p.log.length === 0 && !line(irq) && !line(irq_codec), 'no end while unit 12 has not ended, however late');
+  pw(0x220, 1);
+  const t0 = clock.t;
+  ok(p.due === t0 + RUN_NS, 'unit 12\'s handler\'s 0x9c200220 = 1 starts it: its end RUN_NS on (A-STILLMEAS-2)');
+  p.complete(t0 + RUN_NS - 1);
+  ok(p.log.length === 0, 'and not before');
+  p.complete(t0 + RUN_NS);
+  const len = (p.jread(JE.len_hi, 4, false) << 16 | p.jread(JE.len, 4, false)) >>> 0, r = p.last();
+  ok(line(irq) && line(irq_codec) && p.jread(JE.status, 4, false) === 1 && len === 1234 && r?.still && r.measure && r.bytes === 1234,
+    `both ends together: IRQ ${irq} and ${irq_codec}, the codec's status 1 and the lab's stream's length (A-STILLMEAS-1: ${len})`);
+  ok(p.read(0x120, 4, false) === 0x100000 && (p.read(0xb47c, 4, false) & 1) === 1, 'the pipeline\'s end is the resizer\'s, +0x120 bit 20 and +0xb47c bit 0; bit 22 is not raised');
+  const back = new Uint8Array(16); bus.read(0xab0c7c00, back);
+  ok(back.every((b) => b === 0), 'nothing is written at the stream\'s address');
+  // the codec's handler (0x5048c1f5), then the pipeline's (0x5048bb88)
+  jw(JE.status, 0); jw(JE.ack, 1); pw(0x108, 4);
+  ok(!line(irq_codec) && p.read(0x12c, 4, false) === 4 && !p.busy(), 'the codec\'s handler: its line low, +0x108 = 4 sets +0x12c bit 2, the pass over');
+  pw(0x120, 0x100000); pw(0x12c, 4); pw(0x13c, 0); pw(0x140, 0);
+  ok(!line(irq), 'the pipeline\'s handler: its line low');
+  // the pass that writes, S-STILLENC: a repeat, which starts at once (its go writes +0x220)
+  const why = (b, o) => { said = ''; const th = throwsAs(() => b.pass(o), BUS); return th ? said : 'taken'; };
+  pass({ which: 'again', mode: 0x8008 });
+  ok(p.still_encodes === 1 && p.still_measures === 1 && p.due === clock.t + RUN_NS, 'the pass of mode 1 starts at once');
+  p.still_stream.fill(7);
+  p.complete(p.due);
+  const got = new Uint8Array(1235), row = (y) => { const x = new Uint8Array(3201); bus.read(pool + 3200 * y, x); return x; };
+  bus.read(0xab0c7c00, got);
+  ok(got.subarray(0, 1234).every((x) => x === 7) && got[1234] === 0 && row(0).every((x) => x === 0x5a) && row(1199)[3199] === 0x5a && row(1199)[3200] === 0,
+    'it writes the lab\'s stream at the stream\'s address and the 1600 x 1200 rows of the second destination, and no byte more');
+  ok(line(irq) && line(irq_codec) && (p.read(0x12c, 4, false) & 8) === 8 && !p.busy() && p.last().second?.width === 1600, 'both ends together, +0x12c bit 3');
+  const enc = { which: 'again', mode: 0x8008, starts: 0x700000, over: { 0x0e8: 0x100000 } }, no = (stream, o = {}) => why(bare(stream), { ...enc, ...o });
+  ok(/past the limit/.test(no(new Uint8Array(10077697))), 'control: a stream past the limit is refused');
+  ok(/second output's \+0xb564 not written/.test(no(undefined, { skip: 0xb564 })) && /second output's 1200 rows from 0x90000000 .* not on the bus/.test(no(undefined, { over: { 0x0e8: 0x100000, 0xb564: 0x9000000 } })), 'control: no second address, or one off the bus');
+  ok(/encode's limits/.test(no(undefined, { jover: { [J.lim0]: 24 } })), 'control: the measure\'s limit with the mode 1');
+  // the second output's reduction (A-STILLENC-1): the nearest pixels of a 4 x 2 picture
+  bus.write(pool, Uint8Array.of(1, 90, 2, 91, 3, 92, 4, 93, 5, 94, 6, 95, 7, 96, 8, 97));
+  const small = p.nearest({ src: pool, src_pitch: 8, width: 4, height: 2 }, 2, 1);
+  ok(small.join() === '6,94,8,97', `a 4 x 2 picture reduced to 2 x 1: ${small.join()}`);
+  const b = bare();
+  b.pass({ which: 'again' });
+  ok(b.p.still_measures === 1 && b.p.due === b.m.devices.clock.t + RUN_NS, 'a repeated measure, whose go writes +0x220 itself, starts at once');
+  // E146 and E147: no development go before, the encode's go starts the three resizers
+  const c = bare();
+  c.pass({ starts: 0x700000 });
+  ok(c.p.still_measures === 1, 'without a development go before it (E146, E147) +0x0e8 is 0x700000');
+  // controls
+  const w2 = why(bare(), {}), w3 = why(bare(), { starts: 0x700000, over: { 0x13c: 0x400000 } }), w4 = why(bare(null), { starts: 0x700000 });
+  ok(/\+0xe8 0x00100000/.test(w2), `control: +0x0e8 0x100000 with no development go is refused (${w2.slice(-160)})`);
+  ok(/encode go .*\+0x13c 0x00400000/.test(w3), `control: another enable word is refused (${w3.slice(-160)})`);
+  ok(/without a stream of the lab's/.test(w4), `control: without the lab's stream there is no length, and the go is refused (${w4.slice(-120)})`);
+  const w5 = why(bare(), { starts: 0x700000, jover: { [JE.width]: 5168 } }), w6 = why(bare(), { starts: 0x700000, skip: 0x224 });
+  ok(/5168 x 3888 against/.test(w5) && /\+0x224 0x00000000/.test(w6), `control: a codec size that is not the resizer's, and a go without +0x224 (${w6.slice(-120)})`);
+  const d = bare(); d.p.still = false;
+  ok(/UNKNOWN write 0x9c209cac/.test(why(d, { starts: 0x700000 })), 'control: outside still mode the program is refused');
+  return t;
+}
+
+// a made-up request in memory and its decoding (src/dev/imgreq.mjs): each field at the offset the builder writes
+export function requestUnits() {
+  const t = tester(), { ok } = t, at = 0x62480000;
+  const make = (n) => {
+    const b = new Uint8Array(n), v = new DataView(b.buffer);
+    const h = (o, ...x) => x.forEach((y, i) => v.setUint16(o + 2 * i, y & 0xffff, true)), w = (o, x) => v.setUint32(o, x >>> 0, true);
+    return { b, h, w, read: (a, k) => { if (a !== at) throw new Error(`read at ${h8(a)}`); return b.slice(0, k); } };
+  };
+  const picture = (r, o, [addr, format, pitch, width, height]) => { r.w(o, addr); r.h(o + 8, format, pitch, width, height); };
+  const jpeg = (r, o, { limit, scale, mode, kind }) => { r.w(o + 32, limit); r.w(o + 36, 77); r.h(o + 40, scale, kind, 256, 1311); r.b.set([4, 2, 3, mode, 5], o + 48); };
+  const job = (r, j) => {
+    picture(r, j + 20, [0xb8000000, 1031, 5360, 5208, 3912]); r.h(j + 36, 5184, 3888, 6, 8, 2604, 1956);
+    picture(r, j + 916, [0xab000000, 7170, 5184, 5184, 3888]); jpeg(r, j + 916, { limit: 1000000, scale: 44, mode: 2, kind: 4 });
+    picture(r, j + 972, [0x8c000000, 3074, 1600, 1600, 1200]);
+    r.h(j + 1368, 1, 2, 3, 4); r.h(j + 1392, 264, 225, 128, 129); r.h(j + 1400, 265, 226, 130, 131); r.h(j + 1408, 9, 8, 7, 6, 5, 4, 3, 2);
+    r.h(j + 1424, 198, -56, -14, -24, 182, -30, 5, -36, 159); r.h(j + 1442, 1536);
+    r.b.set([255, 1, 2, 3, 254, 1], j + 1464); r.b.set([6, 7], j + 1471); r.b.set(Array.from({ length: 17 }, (_, i) => 20 + i), j + 1477); r.b[j + 1663] = 1; r.w(j + 1296, 0x62470074);
+  };
+  const r21 = make(REQUEST_BYTES[21]);
+  r21.b[16] = r21.b[36] = r21.b[308] = 21; r21.h(12, 0, 0x1000);
+  picture(r21, 40, [0xb8000000, 1031, 5360, 5208, 3912]); r21.h(128, 1, 2, 3, 4, 260, 220, 127, 126); r21.h(272, 1536); r21.b.set([2, 1], 283); r21.h(286, 1024);
+  r21.h(320, 3333, 5216, 5184, 3904); r21.h(424, 264, 225, 128, 129); r21.h(440, 1536); r21.b.set([255, 254], 444); r21.b[453] = 2; r21.h(454, 1024);
+  job(r21, 456); r21.w(2152, 0x79fb8c00); r21.b.set([1, 1, 4], 2156);
+  const q = decodeRequest(r21.read, at), d = q.destinations;
+  ok(q.kind === 21 && q.mode === 0x1000 && q.stage === 0 && q.u11 === 1 && q.u12 === 4 && q.repeat === 1 && q.work === 0x79fb8c00, `kind 21: its units, the repeat and the work memory (${JSON.stringify([q.u11, q.u12, q.repeat, h8(q.work)])})`);
+  ok(JSON.stringify(q.sources) === JSON.stringify([{ address: 0xb8000000, address2: 0, format: 1031, pitch: 5360, width: 5208, height: 3912, used: [5184, 3888], from: [6, 8], centre: [2604, 1956] }]), `its source (${JSON.stringify(q.sources)})`);
+  ok(d.length === 2 && d[0].address === 0xab000000 && d[0].format === 7170 && JSON.stringify(d[0].jpeg) === JSON.stringify({ mode: 2, does: 'measure', limit: 1000000, length: 77, scale: 44, picture: 4, bounds: [256, 1311], exponents: [4, 2, 3], corrections: 5 })
+    && d[1].address === 0x8c000000 && d[1].format === 3074 && d[1].jpeg === null, `its two destinations, the JPEG's rate control with the first (${JSON.stringify(d)})`);
+  ok(q.gains.set1.join() === '264,225,128,129' && q.gains.set2.join() === '265,226,130,131' && q.gains.more.join() === '9,8,7,6,5,4,3,2' && q.black.join() === '1,2,3,4' && q.matrix.join() === '198,-56,-14,-24,182,-30,5,-36,159' && q.sensitivity === 1536, 'its gains, black, matrix (signed) and sensitivity');
+  const l = q.look;
+  ok([l.sharpness, l.contrast, l.gradation, l.saturation, l.noise_filter, l.colour_space, l.monotone_filter, l.monotone_colour, l.hue, l.vividness, ...l.creator, l.grain, l.shading, l.phase, l.hdr].join() === '-1,1,2,3,-2,1,6,7,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,1' && l.tone === 0x62470074,
+    `its look (${JSON.stringify(l)})`);
+  ok(q.unit11.gains.join() === '260,220,127,126' && q.unit11.chain === 2 && q.unit11.pass === 1 && q.unit11.lines === 1024 && q.unit12.format === 3333 && q.unit12.width === 5184 && q.unit12.sharpness === -1 && q.unit12.noise_filter === -2 && q.unit12.chain === 2 && q.unit12.lines === 1024,
+    `the units' own parts (${JSON.stringify([q.unit11, q.unit12])})`);
+  const r0 = make(REQUEST_BYTES[0]); job(r0, 0);
+  const q0 = decodeRequest(r0.read, at);
+  ok(q0.kind === 0 && q0.u11 === 0 && q0.u12 === 0 && q0.repeat === null && q0.unit11 === undefined && JSON.stringify(q0.look) === JSON.stringify(l) && JSON.stringify(q0.destinations) === JSON.stringify(d), 'kind 0: the same job alone, no unit');
+  const r3 = make(REQUEST_BYTES[3]); r3.b[16] = 3; picture(r3, 20, [0x8c000000, 3074, 1600, 1600, 1200]); picture(r3, 596, [0xab100000, 7170, 160, 160, 120]); jpeg(r3, 596, { limit: 9728, scale: 20, mode: 1, kind: 520 }); r3.b.set([2, 3, 1], 923); r3.h(928, 1536);
+  const q3 = decodeRequest(r3.read, at);
+  ok(q3.kind === 3 && q3.sources[0].format === 3074 && q3.destinations.length === 1 && q3.destinations[0].jpeg.does === 'encode' && q3.destinations[0].jpeg.picture === 520 && q3.gains === null && Object.values(q3.look).join() === '2,3,1' && q3.sensitivity === 1536, `kind 3: a picture to a JPEG (${JSON.stringify(q3)})`);
+  // controls
+  const refuses = (r, re) => { try { decodeRequest(r.read, at); return false; } catch (e) { if (!(e instanceof RequestError)) throw e; return re.test(e.message); } };
+  ok([1, 4, 5, 9, 15, 18, 19, 20, 22, 255].every((k) => { const r = make(4096); r.b[16] = k; return refuses(r, new RegExp(`of kind ${k}: only`)); }), 'control: any other kind is refused by its number');
+  r21.b[456 + 16] = 15; ok(refuses(r21, /21, 21 and 15/), 'control: a kind 21 request whose job is not of kind 0 is refused (the handler\'s kind 15 while it runs)'); r21.b[456 + 16] = 0;
+  r21.b[456 + 916 + 51] = 7; ok(refuses(r21, /destination 0 asks the encode's mode 7/), 'control: an encode mode the issue does not know is refused'); r21.b[456 + 916 + 51] = 2;
+  ok(refuses({ read: (a, k) => r21.b.slice(0, Math.min(k, 100)) }, /100 of its 2160 bytes/), 'control: a request the memory does not hold whole is refused');
+  return t;
+}
+
 // the main block of a body (the descrambled block 0, src/fw/models.mjs romPath under the repository)
 async function mainBlock(code) {
   const { MODELS, romPath } = await import('../src/fw/models.mjs');
@@ -228,7 +398,8 @@ export async function resizerForms() {
 
 // one session (E143; E146 and E147 for bodyRunSession): a picture with rec_wb, then the steps after it (before(pl)
 // once the session is open, before the inputs)
-async function session(recWb, after, before = () => {}) {
+// (set(pl) in the live view, before the shutter)
+async function session(recWb, after, before = () => {}, set = () => {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -244,6 +415,7 @@ async function session(recWb, after, before = () => {}) {
     try {
       run({ type: 'scene', change: { liveview: true } });
       run({ type: 'token', token: 'WAIT:300' });
+      set(pl);
       for (const inp of [{ type: 'key', id: 's1', action: 'down' }, { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' },
         { type: 'key', id: 's2', action: 'up' }, { type: 'key', id: 's1', action: 'up' }, { type: 'token', token: 'WAIT:300' }]) run(inp);
     } catch (e) { stop = String(e?.message ?? e); }
@@ -260,10 +432,12 @@ export async function driverSession({ probe = true } = {}) {
   const { unit11Window, hookWindow } = await import('../src/lab/rec.mjs');
   t.model = MODEL;
   if (MODEL !== 'E143') { ok(false, `driverSession runs on E143 (its driver's addresses), not ${MODEL}`); return t; }
+  const ref = {};
   await session('on', async (pl, stop) => {
     const s = pl.session, lab = s.lab, sim = lab.sim, u = sim.m.devices.imgpro11, irq = BOARD.imgpro11.irq;
     ok(stop === null && s.storage.rec.images.length === 1 && !u.touched, `the picture with OM_EMU_REC_WB=on is recorded, unit 11 untouched (the run S-JPEGENC's)${stop ? `: ${stop.slice(0, 300)}` : ''}`);
     if (stop) return;
+    ref.on = cardPicture(s);
     const W = unit11Window(lab.image);
     // a request of the lab's: R +0 the record's word (0), +4 the request Q (callback 0 and its argument; +263 the
     // chain byte 0), +8 the parameter block
@@ -295,26 +469,90 @@ export async function driverSession({ probe = true } = {}) {
     }
   });
   if (!probe) return t;
-  // the run's probe: the picture's run natively past the set, unit 11, the pipeline block's still program and unit 12
-  // stops at the JPEG codec's encode in unit 12's phase 5 (4.3.23)
+  // the run's probe: the picture's run natively past the set, unit 11, the pipeline block's still program, unit 12 and
+  // the encode's measuring pass, to the go of the pass that writes the stream (4.3.23, 4.3.92)
+  const passes = [];
   await session('run', async (pl, stop) => {
     const s = pl.session, dev = s.lab.sim.m.devices, u = dev.imgpro11, u12 = dev.imgpro12, p = dev.imgpipe, rec = s.storage.rec;
     ok(rec.unit11 && rec.unit11.window === 0x51a70bbd && rec.unit11.resizers?.words[1] === 5026 && rec.unit11.resizers.words[2] === 32,
       `OM_EMU_REC_WB=run reads unit 11's window (${rec.unit11 ? h8(rec.unit11.window) : rec.unit11_skip}) and the resizers' programs (${JSON.stringify(rec.unit11?.resizers?.words)}, want 5026 and 32)`);
-    ok(!!stop && /\(disasm 0x5050a2f2\)/.test(stop) && /imgpipe UNKNOWN write 0x99900008 size 4 value 0x00000001 .*the codec's encode/.test(stop),
-      `the picture's run natively stops at the JPEG codec's encode select 0x99900008 = 1 (0x5050a2f2, the codec's start in unit 12's phase 5): ${stop?.split('\n').filter((l) => /stopped at|UNKNOWN/.test(l)).join(' | ').slice(0, 300)}`);
-    ok(u.runs === 1 && u.powered && u.log.length === 0,
-      `unit 11 started and gone (runs ${u.runs}, powered ${u.powered}), its end not yet due (no lab time since its go)`);
+    finished(t, s, stop, 'E143');
+    ok(u.runs === 1 && !u.powered && u.log.length === 1, `unit 11 started once and ended, powered down (runs ${u.runs}, ends ${u.log.length}, powered ${u.powered})`);
+    encoded(t, p, 'E143');
+    ref.run = cardPicture(s);
+    sameFile(t, ref, 'E143', passes[0]?.request.matrix);
+    defaults(t, passes);
     ok(u.regs[0x084 >> 2] === 5208 && u.regs[0x088 >> 2] === 3912 && u.regs[0x08c >> 2] === 256,
       `unit 11's block: words 1..3 ${[0x084, 0x088, 0x08c].map((o) => u.regs[o >> 2]).join(', ')} (5208 x 3912: the Bayer frame's, S-RAWFRAME; 256)`);
     const g = p.still_gos;
-    ok(g.length === 1 && g[0].masks.join() === [0x80051, 0x640002, 0xb00].join() && g[0].starts[0x0f4] === 0 && p.runs === 0 && !p.still,
-      `the still program kept once by S-PIPESTILL (${JSON.stringify(g.map((x) => x.masks.map(h8)))}), the decode never run, still mode off after the picture`);
+    ok(g.length === 1 && g[0].masks.join() === [0x80051, 0x640002, 0xb00].join() && g[0].starts[0x0f4] === 0 && p.runs === 7 && !p.still,
+      `the still program kept once by S-PIPESTILL (${JSON.stringify(g.map((x) => x.masks.map(h8)))}), seven runs of the block, still mode off after the picture`);
     const w12 = [0x080, 0x084, 0x088, 0x08c, 0x090].map((o) => u12.regs[o >> 2] >>> 0);
-    ok(u12.runs === 1 && u12.powered && u12.log.length === 0 && w12.join() === [0x01010003, 5452, 4165, 5184, 3904].join(),
-      `unit 12 started with its 949 words and gone (runs ${u12.runs}), its block's first words ${w12.join(', ')}`);
+    ok(u12.runs === 1 && !u12.powered && u12.log.length === 1 && w12.join() === [0x01010003, 5452, 4165, 5184, 3904].join(),
+      `unit 12 started once with its 949 words and ended (runs ${u12.runs}, ends ${u12.log.length}), its block's first words ${w12.join(', ')}`);
+  }, (pl) => watchRequests(pl, passes));
+  // sharpness and the noise filter set to 1 (the setting table's kinds 33049 and 38681): both reach the job and unit 12's part
+  const own = [];
+  await session('run', async (pl, stop) => {
+    const q = own[0]?.request;
+    ok(stop === null && own.length === 2 && q?.look.sharpness === 1 && q.look.noise_filter === 1 && q.unit12.sharpness === 1 && q.unit12.noise_filter === 1,
+      `MODE_SHARP 1 and MODE_NF 1 reach the request: its look ${JSON.stringify([q?.look.sharpness, q?.look.noise_filter])}, unit 12's part ${JSON.stringify([q?.unit12.sharpness, q?.unit12.noise_filter])} (${stop})`);
+  }, (pl) => watchRequests(pl, own), (pl) => {
+    for (const kind of [33049, 38681]) pl.session.lab.call(A(0x5004188B), { d0: kind, d1: 0, a0: 0, a1: 1 }, null, null, 2000000);
   });
   return t;
+}
+// the picture of a session's run under 'run' recorded, the run's status 0 and its results the firmware's own
+function finished({ ok }, s, stop, who) {
+  const im = s.storage.rec.images.at(-1), r = im?.results?.[0], ran = s.storage.rec.ran;
+  ok(stop === null && s.storage.rec.images.length === 1 && im.steps.run_status.join() === '0' && im.steps.measures === 1 && im.steps.encodes === 1,
+    `${who}: the picture's run natively returns 0 and the picture is recorded (${JSON.stringify(im?.steps)})${stop ? `: ${stop.slice(0, 600)}` : ''}`);
+  ok(r?.native === true && r.prim.len > 0 && r.thumb.len > 0 && r.thumb.len <= 9728 && ran.has('S-STILLENC') && ran.has('A-STILLENC-1'),
+    `${who}: at Jpeg_Result's entry the lengths are in the records, the lab writes nothing there (${JSON.stringify(r)})`);
+}
+// the block's encodes of a still: the measure and the primary, PlayPic measured and encoded twice (its scale corrected
+// again), the thumbnail encoded twice, each from the picture an earlier one left
+function encoded({ ok }, p, who) {
+  const L = p.log, of = (r) => `${r.width}x${r.height} ${r.measure ? 'm' : 'e'}`;
+  ok(L.map(of).join() === ['5184x3888 m', '5184x3888 e', '1600x1200 m', '1600x1200 e', '1600x1200 e', '160x120 e', '160x120 e'].join() && !p.busy(), `${who}: the block's encodes ${L.map(of).join(', ')}`);
+  if (L.length !== 7) return;
+  ok(L[0].bytes === L[1].bytes && L[1].second.width === 1600 && L[2].scaled.src === L[1].second.dst && L[4].second.width === 228 && L[4].second.height === 172 && L[5].scaled.src === L[4].second.dst,
+    `${who}: PlayPic's source is the primary's second picture ${JSON.stringify(L[1].second)}, the thumbnail's is PlayPic's ${JSON.stringify(L[4].second)}`);
+}
+// the session's one picture as it lies on the card
+function cardPicture(s) {
+  const card = s.storage.card, v = new FatVolume((lba, n) => card.read(lba, n), mbrPartition(card.read(0, 1)).start), file = s.camapp.images.at(-1)?.file;
+  return file ? v.data(v.find(file.path.split('\\').slice(1).join('/'))) : new Uint8Array(0);
+}
+// the file under 'run' against the file under 'on': the same size, the primary's stream byte for byte, and in the
+// header area only the thumbnail, its length (two places), the maker notes' colour matrix (the request's, doubled, which
+// callback phase 2 gives) and on E143, where unit 11 runs, a flag (two places)
+function sameFile({ ok }, { on, run }, who, matrix = null) {
+  const d = [];
+  if (on?.length && on.length === run?.length) for (let i = 0; i < on.length; i++) if (on[i] !== run[i]) { if (d.length && i - d.at(-1)[1] <= 8) d.at(-1)[1] = i; else d.push([i, i]); }
+  const flags = d.filter(([a, b]) => a === b), rest = d.filter(([a, b]) => a !== b), view = run && new DataView(run.buffer, run.byteOffset, run.byteLength), at = rest[2]?.[0];
+  const same = on?.length > 41984 && on.length === run?.length && d.length === (who === 'E143' ? 6 : 4) && rest.length === 4 && flags.every(([a]) => on[a] === 0 && run[a] === 1);
+  const len = same ? rest.slice(0, 2).map(([a]) => view.getUint16(a, true)) : [], thumb = rest[3], mx = same ? Array.from({ length: 9 }, (_, i) => view.getInt16(at + 2 * i, true)) : [];
+  ok(same && rest.slice(0, 2).every(([a, b]) => b - a === 1) && len[0] === len[1] && len[0] > 1244 && thumb[1] < 41984 && thumb[1] - thumb[0] < len[0] && (matrix === null || mx.join() === matrix.map((x) => 2 * x).join()),
+    `${who}: the file is that of OM_EMU_REC_WB=on but for the thumbnail, its length, the colour matrix${who === 'E143' ? ' and a flag' : ''} (${on?.length} and ${run?.length} bytes, ranges ${JSON.stringify(d.map((r) => r.map((x) => x.toString(16))))}, lengths ${len}, matrix ${mx})`);
+}
+// the requests the kind 21 handler 0x5046dfaa is given, decoded, with the lab time (E143's offsets)
+function watchRequests(pl, out) {
+  const lab = pl.session.lab;
+  lab.observe(0x5046DFAA, (l, r) => { out.push({ t: lab.lab_time(), request: decodeRequest((a, n) => lab.sim.read(a, n), r.a0 >>> 0) }); }, 'obs-test-request');
+}
+// the default still's two passes (E143): the request as built, and as issued again after the measure
+function defaults({ ok }, passes) {
+  const [a, b] = passes.map((x) => x.request), d = a?.destinations;
+  ok(passes.length === 2 && a.kind === 21 && a.u11 === 1 && a.u12 === 4 && a.repeat === 0 && b.repeat === 1, `the request is given to its handler twice, of kind 21 with both units: ${JSON.stringify(passes.map(({ request: q }) => [q.kind, q.u11, q.u12, q.repeat]))} (kind, U11, U12, R+2156)`);
+  if (passes.length !== 2) return;
+  ok(d.length === 2 && d[0].format === 7170 && d[0].width === 5184 && d[0].height === 3888 && d[0].jpeg.does === 'measure' && d[0].jpeg.limit === 10077696 && d[0].jpeg.picture === 4 && d[1].format === 3074 && d[1].width === 1600 && d[1].height === 1200,
+    `its destinations: the primary JPEG, to be measured, and the 3074 picture for the next request (${JSON.stringify(d)})`);
+  const e = b.destinations[0].jpeg;
+  ok(e.does === 'encode' && e.scale !== d[0].jpeg.scale && e.scale > 0 && b.destinations[0].address === d[0].address, `the repeat asks for the stream (mode ${e.mode}), with the scale corrected by the issue: ${d[0].jpeg.scale} to ${e.scale}`);
+  ok([a.gains.set1, a.gains.set2, a.unit11.gains, a.unit12.gains].every((g) => g.join() === '264,225,128,128') && a.sensitivity === 1536 && a.black.join() === '0,0,0,0' && a.sources[0].format === 1031 && a.sources[0].used.join() === '5184,3888',
+    `its gains ${a.gains.set1.join(' ')}, the same for the units, the sensitivity word ${a.sensitivity}, no black, from the Bayer frame`);
+  ok(a.unit12.sharpness === 0 && a.unit12.noise_filter === 0 && Object.entries(a.look).every(([, v]) => [v].flat().every((x) => x === 0)), `the default look is all 0 (${JSON.stringify(a.look)})`);
 }
 
 // the run's probe on E146 or E147 (OM_EMU_MODEL), as far as E143's reaches (4.3.25)
@@ -324,25 +562,29 @@ export async function bodyRunSession() {
   t.model = MODEL;
   const want = { E146: { window: 0x51a82bbd }, E147: { window: 0x51a8cd22 } }[MODEL];
   if (!want) { ok(false, `bodyRunSession runs on E146 or E147, not ${MODEL}`); return t; }
-  const own = [];
+  const own = [], ref = {};
+  await session('on', async (pl, stop) => { if (stop === null) ref.on = cardPicture(pl.session); });
   await session('run', async (pl, stop) => {
     const s = pl.session, dev = s.lab.sim.m.devices, u = dev.imgpro11, u12 = dev.imgpro12, p = dev.imgpipe, rec = s.storage.rec;
     ok(rec.unit11?.window === want.window && rec.unit11.resizers?.words[1] === 5029 && rec.unit11.resizers.words[2] === 32,
       `${MODEL}: OM_EMU_REC_WB=run reads unit 11's window (${rec.unit11 ? h8(rec.unit11.window) : rec.unit11_skip}, want ${h8(want.window)}) and the resizers' programs (${JSON.stringify(rec.unit11?.resizers?.words)}, want 5029 and 32)`);
-    const at = (A(0x5050A2F2) >>> 0).toString(16);
-    ok(!!stop && stop.includes(`(disasm 0x${at})`) && /imgpipe UNKNOWN write 0x99900008 size 4 value 0x00000001 .*the codec's encode/.test(stop),
-      `${MODEL}: the picture's run natively stops at the JPEG codec's encode select 0x99900008 = 1 (0x${at}, E143's 0x5050a2f2): ${stop?.split('\n').filter((l) => /stopped at|UNKNOWN/.test(l)).join(' | ').slice(0, 300)}`);
+    finished(t, s, stop, MODEL);
+    encoded(t, p, MODEL);
+    ref.run = cardPicture(s);
+    sameFile(t, ref, MODEL);
+    const starts = own.filter(([o]) => o === 0x0e8).map(([, v]) => v);
+    ok(starts.join() === [0x700000, ...Array(6).fill(0x100000)].join(), `${MODEL}: +0x0e8 is ${starts.map(h8).join(', then ')}: the measuring go starts the development's two resizers with its own`);
     ok(!u.touched && u.runs === 0, `${MODEL}: unit 11 never written (touched ${u.touched}, runs ${u.runs}): the request takes no unit 11 on this body`);
     const first = own.findIndex(([o]) => o === 0x004), second = own.findIndex(([o, v], i) => i > first && o === 0x004);
     const prog = own.slice(first, second < 0 ? undefined : second), v = (o) => prog.filter(([x]) => x === o).map(([, y]) => y);
     ok(first >= 0 && second > first && v(0x004).join() === '524369' && v(0x014).join() === String(0x640002) && v(0x01c).join() === String(0x900)
       && v(0x034).join() === String(0x640002) && v(0x03c).join() === String(0x800) && v(0x0cc).join() === '0' && v(0x024).join() === String(0x80000)
-      && v(0x0e8).length === 0 && v(0x0f4).length === 0 && p.still_gos.length === 0 && p.runs === 0 && !p.still,
+      && v(0x0e8).length === 0 && v(0x0f4).length === 0 && p.still_gos.length === 0 && p.runs === 7 && !p.still,
       `${MODEL}: the still program's masks and go ${JSON.stringify(prog.map(([o, x]) => `+${o.toString(16)}=${x.toString(16)}`))} (A 0x80051, B 0x640002, C 0x900; +0x034 B, +0x03c 0x800, +0x0cc 0, +0x024 0x80000, no +0x0e8 / +0x0f4), kept goes ${p.still_gos.length}, still mode ${p.still}`);
     ok(p.far.has(0x30000 + 4 * 5028) && !p.far.has(0x30000 + 4 * 5029), `${MODEL}: the first resizer program written to its 5029th word (+0x${(0x30000 + 4 * 5028).toString(16)})`);
     const w12 = [0x080, 0x084, 0x088, 0x08c, 0x090].map((o) => u12.regs[o >> 2] >>> 0);
-    ok(u12.runs === 1 && u12.powered && u12.log.length === 0 && w12.join() === [0x01010003, 5452, 4165, 5184, 3904].join(),
-      `${MODEL}: unit 12 started with its 949 words and gone (runs ${u12.runs}), its block's first words ${w12.join(', ')}`);
+    ok(u12.runs === 1 && !u12.powered && u12.log.length === 1 && w12.join() === [0x01010003, 5452, 4165, 5184, 3904].join(),
+      `${MODEL}: unit 12 started once with its 949 words and ended (runs ${u12.runs}, ends ${u12.log.length}), its block's first words ${w12.join(', ')}`);
   }, (pl) => {
     const p = pl.session.lab.sim.m.devices.imgpipe, write = p.write.bind(p);
     p.write = (off, value, size, dbg) => { if (!dbg && p.still && off < 0x300) own.push([off, value >>> 0]); return write(off, value, size, dbg); };
@@ -351,12 +593,16 @@ export async function bodyRunSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const u = imgpro11Units(), v = stillUnits();
+  const u = imgpro11Units(), v = stillUnits(), w = stillEncodeUnits(), q = requestUnits();
   console.log(`unit 11 (S-IMGPRO11), its units: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
   console.log(`unit 12 (S-IMGPRO12) and the pipeline block's still mode (S-PIPESTILL), their units: ${v.checks - v.bad.length}/${v.checks}`);
   v.bad.forEach((x) => console.log('  ', x));
-  let bad = u.bad.length + v.bad.length;
+  console.log(`the still's measuring pass (S-STILLMEAS) and writing pass (S-STILLENC), its units: ${w.checks - w.bad.length}/${w.checks}`);
+  w.bad.forEach((x) => console.log('  ', x));
+  console.log(`the library's request as data, its units: ${q.checks - q.bad.length}/${q.checks}`);
+  q.bad.forEach((x) => console.log('  ', x));
+  let bad = u.bad.length + v.bad.length + w.bad.length + q.bad.length;
   const { MODEL } = await import('../src/fw/model.mjs');
   if (process.argv.includes('--session') && MODEL !== 'E143') {
     const b = await bodyRunSession();

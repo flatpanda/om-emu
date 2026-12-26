@@ -34,7 +34,7 @@ import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
 const DRIVE = 3265, SINGLE = 0, SH1 = 40, SH2 = 41, PRO_CAPTURE_SH1 = 42, PRO_CAPTURE_SH2 = 43, LIVE_ND = 1679, LIVE_ND_STEP = 1680, KEYED = MODEL !== 'E147';
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };
-const START = 0x80000000, PICTURE = 0x0408003B;
+const START = 0x80000000, SHOT = 0x80000007, PICTURE = 0x0408003B;
 const MAIN_STATE = A(0x62A3F018), MAIN_PENDING = MAIN_STATE + 0x24;     // and two more words (docs/hle-gaps/4.1.md 4.1.10)
 const AE_DONE = A(0x5056FB09), AE_GIVE_UP = A(0x5056BAC5);    // EXP: a frame's evaluation is complete; EXP_MOVIE's wait has ended without one
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
@@ -92,7 +92,9 @@ export async function burstSession(drive = SH1) {
     const reply = rq.find((q, k) => k > took && q.task === 'TAKE_PROXY' && q.name === 'TAKE_IMDFUNC');
     ok(asked >= 0 && took > asked && reply?.status === 0 && /^native/.test(reply.answer ?? ''), `TAKE_MAIN's command ${h8(START)} is taken and answered by the task: asked ${asked}, taken ${took}, ${JSON.stringify(reply ?? null)}`);
     const shots = rq.filter((q) => q.task === 'TAKE_PROXY' && (q.event >>> 0) === PICTURE).map((q) => q.parameter);
-    ok(shots.length === n && new Set(shots).size === n, `TAKE_PROXY's event ${h8(PICTURE)} once for each picture's shot: ${shots.join(' ')}`);
+    // (a shot's record, and its id with it, is used again once its picture is written: the sixth picture's id is the first's, X)
+    const told = rq.filter((q) => q.task === 'TAKE_MAIN' && q.name === 'TAKE_PROXY_EXEC' && (q.command >>> 0) === SHOT).map((q) => q.parameter);
+    ok(shots.length === n && shots.join() === told.join(), `TAKE_PROXY's event ${h8(PICTURE)} once for each picture, with the shots TAKE_MAIN's command ${h8(SHOT)} names, in its order: ${shots.join(' ')}, named ${told.join(' ')}`);
     ok(take.uhs === null && take.uhs_frames >= n, `the driver's request is closed after ${take.uhs_frames} frames`);
     ok(x.main().every((v) => v === 0), `TAKE_MAIN is in state 0 with nothing pending: ${x.main().map(h8).join(' ')}`);
     const used = pl.stand_ins_in_use();

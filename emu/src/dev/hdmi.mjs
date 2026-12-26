@@ -40,6 +40,14 @@
 //             Storage: the driver only writes them (D: no register number of the block at a call of the reader
 //             0x501d55d8). The packet goes on by 0x203 bit 0 and 0x204 / 0x205 bit 0, storage as before (D: the
 //             caller's 0x501d2bc6(64, 1) and 0x501d291c(0x10000, 1))
+//   0x38..0x3b TMDSCPT_04..07, 0x22c..0x233 AVIINF_0C..13, 0x2a0..0x2ab VSINF_00..0B (the firmware's names: its debug
+//             table of the file at 0x50330098, D; docs/hle-gaps/4.9.md 4.9.12): storage. 0x39 is written by the open of a
+//             480p or 576p format alone (kind 0, 0x501d2ad6..0x501d2ae7: 8, after 32 to 0x32, X); 0x22c..0x231 are read
+//             and written back with the AVI infoframe's other bytes by the colorimetry change 0x501d6110 (0x501d21af,
+//             0x501d20e8; its one caller 0x501dad41, for a through request whose byte +22 is 255); 0x2a0..0x2ab hold the
+//             HDMI vendor packet that the open of a format 3840 or 4096 wide fills (kind 2, 0x501d270c..0x501d27ce). The
+//             rest of the vendor and source product packets (0x214 VSIPAGE, 0x240..0x25e SPDINF, 0x2ac..0x2bf VSINF_0C..1F)
+//             is filled only for a sink of one maker (0x501d3db9, a recorder, I), which the lab has none of: UNKNOWN
 //   the other registers of the words the driver's path uses (WORDS): storage, reset 0 (I). The HDMI open writes
 //             most of them once per open and reads few, each read back to be modified (D: the reads' callers)
 // Any other word, width or alignment, a write to a read-only register and a lane word of another form are UNKNOWN
@@ -106,10 +114,12 @@ const DDC_WRITE = 128, DDC_DONE_NACK = 0xc0, SCDC_SLAVE = 0xa8, SCDC_TMDS_CONFIG
 const UPDATE_DONE = 0x80;
 // the words of the driver's path (X: every word the HDMI init, the hot-plug handler, the EDID read and the IRQ 239
 // handler touch on E143, E146 and E147, and the HDMI open on E143; 0xea0..0xebc the Dynamic Range and Mastering
-// infoframe's, which the menu's entry or its end writes on the three), the DDC buffer's apart
-const WORDS = new Set([0x04, 0x08, 0x0c, 0x10, 0x18, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x40, 0x4c, 0x5c, 0x70, 0x74, 0x90,
-  0x94, 0x98, 0x9c, 0xa8, 0xac, 0xb0, 0xb4, 0xb8, 0xc0, 0xc4, 0x200, 0x204, 0x210, 0x224, 0x228, 0x264, 0x268, 0xa80,
-  0xa9c, 0xe00, 0xe04, 0xea0, 0xea4, 0xea8, 0xeac, 0xeb0, 0xeb4, 0xeb8, 0xebc, 0xec0]);
+// infoframe's, which the menu's entry or its end writes on the three; 0x38, 0x22c, 0x230 and 0x2a0..0x2a8, D on the
+// three and X as the header says), the DDC buffer's apart
+const WORDS = new Set([0x04, 0x08, 0x0c, 0x10, 0x18, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x38, 0x40, 0x4c, 0x5c, 0x70, 0x74,
+  0x90, 0x94, 0x98, 0x9c, 0xa8, 0xac, 0xb0, 0xb4, 0xb8, 0xc0, 0xc4, 0x200, 0x204, 0x210, 0x224, 0x228, 0x22c, 0x230,
+  0x264, 0x268, 0x2a0, 0x2a4, 0x2a8, 0xa80, 0xa9c, 0xe00, 0xe04, 0xea0, 0xea4, 0xea8, 0xeac, 0xeb0, 0xeb4, 0xeb8, 0xebc,
+  0xec0]);
 // the lane page's other words (offsets from the lane word; X: the HDMI init's and the open's)
 const PHY_WORDS = new Set([0x04, 0x40, 0x44, 0x48, 0x54, 0xfc]), LANE_PAGE = 0x100;
 const READ_ONLY = new Set([SINK, SUMMARY]);

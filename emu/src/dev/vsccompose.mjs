@@ -23,6 +23,10 @@ const R = { INTEN1: 0x00C, INTST1: 0x010, DMAEN: 0x060, IMG_DMASADR: 0x390, OSD_
   OSD_RSZ1: 0x534, PEAK1: 0x5E0, MIXODR1: 0x618, MIXODR2: 0x61C, IMG_PLANC: 0x620, OSD_PLANC: 0x62C, OSDMIX: 0x638,
   BG: 0x63C, SYNC1: 0x720, SYNC2: 0x728, SYNC4: 0x730, MONI3: 0xE80 };
 const BC_V19 = 0x10F;
+// The same count at 50 Hz (docs/hle-gaps/4.9.md 4.9.12): [7:0] is half the blink's cycle over the frame's whole ms
+// (0x501e1993..0x501e19a7, D), so 250 / 16 = 15 at 16683 us and 250 / 20 = 12 at 20000 us (X, a 1080p50 sink: format
+// 14). Taken on the HDMI channel alone: the panels run at 60 Hz. As 15, it changes nothing in a picture (A13)
+const BC_50HZ = 0x10C;
 const HDR = { CHANNEL: 0, WIDTH: 1, HEIGHT: 2, FRAME: 3, ERRORS: 4, PAL_UNWRITTEN: 5, SKIPPED: 6, DRAWN: 7, OX: 8, OY: 9,
   MIX_FLAGS: 10, T_LO: 11, T_HI: 12, STATUS: 13, ASSUMED: 14, VIEW: 15 };
 const UNW = 0xFFFFFFFF;
@@ -40,11 +44,12 @@ const FEATURES = [[0x004, 0x1C0, 0x1C0], [0x008, 1, 1], [0x03C, 0x4000, 0x4000],
   [0x598, 0x2E, 0x2E], [0x5A0, 0x100, 0x100], [0x5A8, 0x100, 0x100], [0x5AC, 0x100, 0x100], [0x5B0, 0x100, 0x100],
   [0x5B4, 0x100, 0x100]];
 // A13 on the HDMI channel 0: the A13 registers whose HDMI-open value differs from the TFT's (X: SRAM3 0x2000 where
-// both panels have 0x4000, VIDEOAREA3 0x29 as the EVF's), the others as the TFT's (docs/om1-vsc-spec.md A13). On a
-// board of the E143 family's compositor (BOARD.vsc kind 1: the panels on channels 1 and 2, channel 0 the HDMI's
+// both panels have 0x4000), the others as the TFT's (docs/om1-vsc-spec.md A13). VIDEOAREA3 is the window's first line, as
+// its one writer stores it beside VIDEOAREA2 (0x501dfc56..0x501dfc5e, D; X: 41 for 1080p, 25 for 720p, 36 for 480p; the
+// panels' 0x29 and 8 are their own first lines). On a board of the E143 family's compositor (BOARD.vsc kind 1: the panels on channels 1 and 2, channel 0 the HDMI's
 // alone), where the HDMI open runs: E143, and since 2026-11-23 E146 and E147 (X: the same state after their open of
 // format 13, test_hdmi.mjs; docs/hle-gaps/4.9.md 4.9.2)
-const FEATURES_HDMI = new Map([[0x044, 0x2000], [0x428, 0x29]]);
+const FEATURES_HDMI = new Map([[0x044, 0x2000]]);
 const HDMI_A13 = BOARD.vsc.kind === 1;
 // The class of channel register offset off in these tables: [class, [EVF value, TFT value] or null] with class
 // MODEL, STORED, FEATURES or UNWRITTEN (test_dev's vsc-classes compares it with check_display's parse of
@@ -585,7 +590,7 @@ class Compose {
       const bcoff = osd ? R.O1BC + 4 * q : R.IMG2BC + 4 * (p - P_IMG2), bc = this.need(bcoff);
       if (bc === null) return E.UNWRITTEN;
       // ([7:0] a blink's half period in vertical periods, 0x501e195f: 15 of 16683 us, 31 of 8341 us)
-      if (bc !== BC_V19 && !(this.fieldsOn && bc === BC_FIELDS)) { this.cerror(E.PEAK_BC, bcoff, bc, p, 0, 0); return E.PEAK_BC; }
+      if (bc !== BC_V19 && !(this.fieldsOn && bc === BC_FIELDS) && !(this.c === 0 && HDMI_A13 && bc === BC_50HZ)) { this.cerror(E.PEAK_BC, bcoff, bc, p, 0, 0); return E.PEAK_BC; }
     }
     const hpos = (pl.w - 1) * pl.sh, vpos = (pl.h - 1) * pl.sv;
     let lastCol = Math.floor(hpos / 4096), lastRow = udiv(vpos, pl.uv), bytes;
@@ -719,7 +724,8 @@ export function compose(v, c) {
     }
     if (k.mw(R.MIXODR1 / 4)) { hdr[HDR.MIX_FLAGS] |= 1 << 3; k.cerror(E.MIX_UNOBSERVED, R.MIXODR1, k.m[R.MIXODR1 / 4], 1, 0, 0); }
     // A13 on channel 0 (E143's HDMI): the state the v1.9 HDMI open leaves the A13 registers in, the TFT's but for
-    // SRAM3 and VIDEOAREA3 (FEATURES_HDMI; X, the open of format 13); another body's channel 0 is not composed and
+    // SRAM3 (FEATURES_HDMI; X, the opens of formats 0, 4, 13 and 14) and VIDEOAREA3, the window's first line;
+    // another body's channel 0 is not composed and
     // stays FEATURE_UNOBSERVED
     const hdmi = c === 0 && HDMI_A13;
     if (c !== 1 && c !== 2 && !hdmi) { k.cerror(E.FEATURE_UNOBSERVED, 0, c, 0, 0, 0); status = E.FEATURE_UNOBSERVED; break run; }
@@ -731,7 +737,7 @@ export function compose(v, c) {
       let want = UNW;
       const w = off / 4;
       while (f < FEATURES.length && FEATURES[f][0] < off) f++;
-      if (f < FEATURES.length && FEATURES[f][0] === off) want = c === 1 ? FEATURES[f][1] : hdmi && FEATURES_HDMI.has(off) ? FEATURES_HDMI.get(off) : FEATURES[f][2];
+      if (f < FEATURES.length && FEATURES[f][0] === off) want = c === 1 ? FEATURES[f][1] : hdmi && off === VIDEOAREA3 ? k.oy : hdmi && FEATURES_HDMI.has(off) ? FEATURES_HDMI.get(off) : FEATURES[f][2];
       // a ported model's observed feature values for its own panels (MODEL_INFO.vsc_features: {off: [EVF, TFT]})
       const mf = MODEL_INFO.vsc_features?.[off];
       if (mf && mf[c === 1 ? 0 : 1] !== undefined) want = mf[c === 1 ? 0 : 1];

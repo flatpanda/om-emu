@@ -1683,6 +1683,41 @@ export function storeReset(img, dbInit) {
   return 0x50000000 + callAt(img, at[0]).to;
 }
 
+// The custom modes' banks (docs/om1-settings-spec.md 2.2, docs/hle-gaps/4.7.md 4.7.65): object 0x85d4, for each bank two
+// rows of a u32 per setting id. The bank read (id d0, bank d1, row a0; E143 0x503ee82b) refuses an id past the row's last,
+// takes the object's data pointer from the mode store's word and reads element bank * 2 * ids + row * ids + id through
+// a wrapper of the element read; the bank write has the same head on E147 (0x503f8761), but calls the element write with
+// a saved-register mask. It does not check the bank, and the object is larger than its banks (X: 38700 words on E143,
+// 9 x 4258 and 378 more), so the number of them is the store's reset's: its loop `clr d0; clr d2; extbu d0; call fill;
+// inc d2; mov d2,d0; exthu d2; cmp N,d2; blt` copies the rows into the banks 0..N-1 (E143 0x503d9ce2, N 9, the fill
+// 0x503ee7ef: `mov d0,d3; clr d2; extbu d3; mul 2 * ids,d3; mov 0x8b64,d0`). One read and one such loop on each of the 19
+// bodies, N 9, 11 on E147 (X, a byte scan); E118 has a second loop, to 2 (0x5028e555), so N is the largest. Returns
+// {read (disassembly notation), ids, banks}; throws on no read or two, or without a loop.
+const BANK_KIND = 0x85d4, ROWS_KIND = 0x8b64;
+const BANK_READ = [0xf1, 0xd2, 0x1c, 0xa0, 0x00, 0xc0, 0x28, 0xfa, 0xc8, null, null, 0xc1, 0x22, 0xfc, 0xa0, null, null, null, null,
+  0x15, 0xfb, 0x01, null, null, 0x16, 0xfb, 0x02, null, null, 0xe9, 0xe1, 0x1d, 0xfc, 0xcc, BANK_KIND & 0xff, BANK_KIND >>> 8, 0, 0,
+  0xcd, null, null, 0x00, 0x04, 0xca, 0x03, 0x00, 0xdf];
+const BANK_LOOP = [0x00, 0x08, 0x14], BANK_LOOP_TAIL = [0x48, 0x88, 0x1e, 0xaa, null, 0xc0];
+const BANK_FILL = [0x83, 0x08, 0x17, 0xfb, 0x03, null, null, 0xfc, 0xcc, ROWS_KIND & 0xff, ROWS_KIND >>> 8, 0, 0];
+export function settingBanks(img) {
+  const at = [], u16 = (o) => img[o] | img[o + 1] << 8;
+  for (let o = img.indexOf(0xf1); o >= 0; o = img.indexOf(0xf1, o + 1)) {
+    if (bytesAt(img, o, BANK_READ) && u16(o + 9) + 1 === u16(o + 27) && u16(o + 22) === 2 * u16(o + 27)) at.push(o);
+  }
+  if (at.length !== 1) throw new Error(`settingBanks: ${at.length} reads of the banks' object ${h8(BANK_KIND)}${at.length ? ` (${at.map((o) => h8(0x50000000 + o)).join(', ')})` : ''}, want one`);
+  const ids = u16(at[0] + 27);
+  let banks = 0;
+  for (let o = img.indexOf(0xaa); o >= 0; o = img.indexOf(0xaa, o + 1)) {
+    if (!bytesAt(img, o - 3, BANK_LOOP_TAIL)) continue;
+    for (const len of [5, 7]) {
+      const c = o - 3 - len, call = bytesAt(img, c - 3, BANK_LOOP) ? callAt(img, c) : null;
+      if (call?.len === len && bytesAt(img, call.to, BANK_FILL) && u16(call.to + 5) === 2 * ids) banks = Math.max(banks, img[o + 1]);
+    }
+  }
+  if (!banks) throw new Error(`settingBanks: no loop fills the banks of 2 x ${ids} ids, so their number is not read`);
+  return { read: 0x50000000 + at[0], ids, banks };
+}
+
 // The modules' static constructor tables (fact 'ctors', src/lab/osd.mjs MM_CTOR_TABLE and src/lab/menu.mjs
 // CTOR_TABLES), as the module loader's constructor runner reads them: for a module, `mov N,d2; cmp 0,d2; beq; mov
 // T,a2` and on to the loop `mov (a2),a0; add -32,sp; calls (a0); add 32,sp; inc4 a2; add -4,d2; bgt` (directly or by a
@@ -2567,12 +2602,13 @@ function touchStart(img, kcb, task, taSt) {
 // and 0x5015a74a (39, X). Returns {init, task} (disassembly notation), undefined where no such start is; throws for
 // two, and for a word that names no one static task.
 const UI_OUT_NAME = 'UI_OUT';
-function uiOutStart(img, kcb, taSt) {
-  const rule = 'uiOutStart', { base } = imageBase(img);
-  const found = findString(img, UI_OUT_NAME, { nul: true }).flatMap((o) => loadsOf(img, base + o)).map((p) => p - PLAY_START_NAME)
+const uiOutStart = (img, kcb, taSt) => moduleStart(img, kcb, taSt, 'uiOutStart', UI_OUT_NAME);
+function moduleStart(img, kcb, taSt, rule, name) {
+  const { base } = imageBase(img);
+  const found = findString(img, name, { nul: true }).flatMap((o) => loadsOf(img, base + o)).map((p) => p - PLAY_START_NAME)
     .filter((p) => img[p + PLAY_START_NAME + 1] === 0xdc && bytesAt(img, p, PLAY_START) && 0x50000000 + callAt(img, p + 7).to === taSt);
   if (!found.length) return undefined;
-  if (found.length > 1) throw new Error(`${rule}: ${found.length} starts named ${UI_OUT_NAME} (${found.map((p) => h8(0x50000000 + p)).join(', ')}), want one`);
+  if (found.length > 1) throw new Error(`${rule}: ${found.length} starts named ${name} (${found.map((p) => h8(0x50000000 + p)).join(', ')}), want one`);
   const p = found[0], word = u32(img, p + 2), at = word - base, D = h8(0x50000000 + p);
   const init = [callAt(img, p - 7), callAt(img, p - 5)].find((c, k) => c?.len === 7 - 2 * k);
   if (!init) throw new Error(`${rule}: no call before the start ${D}`);
@@ -2580,6 +2616,47 @@ function uiOutStart(img, kcb, taSt) {
   const id = img[at] | img[at + 1] << 8, rows = taskRows(img, kcb, rule).filter((r) => r.id === id);
   if (rows.length !== 1) throw new Error(`${rule}: ${rows.length} static tasks of the id ${id} at ${h8(word)}, want one`);
   return { init: 0x50000000 + init.to, task: rows[0].entry };
+}
+
+// The TG bodies' pressure sensor (fact 'pressure', src/lab/tgsensors.mjs H-PRESSINIT; E129, E132, E145), read at the
+// port's places of E143's CPU 0 kcb (KCB0_E143), OlyTaSt (OLYTAST_E143) and the kernel's synchronous send
+// (SYNC_SEND_E143):
+// - queue: the word that holds the id of the queue PER_PRESSURE (objectNameId) and that the module's start sends
+//   command 1 to, `movhu (count),d0; cmp 0,d0; bne; ... movhu (queue),d0; mov 1,d1; exth d0; mov 0,a0; call` the send
+//   `; ret` (E145 0x5004ead9..0x5004eb04, E129 0x5004dc8c..0x5004dca8, D). E134, E139 and the E143 and E144 families
+//   have a queue of the name and no such send (X, a byte scan of the 19 images): undefined there;
+// - start: the function that holds the send, whose first run (the count at 0) sends it (E145 0x5004eabe, E129
+//   0x5004dc73, E132 0x5004dc4f, D);
+// - get: the record's getter, `cmp 0,a0; bne; mov 1,d0; bra; movhu (R),d0; movhu d0,(a0); movhu (R + 2),d0; movhu
+//   d0,(2,a0)`, the last such one within PRESSURE_SPAN bytes before the start (E145 0x5004ea50, E129 0x5004dc0e, D);
+//   record: R, whose first halfword is 1 above water;
+// - interval: the word of the measurement's interval in ms, which the record's reset sets, `mov 250,d0; movhu
+//   d0,(interval)`, one in the same span (E145 0x5004ea38, E129 0x5004dbf7, D);
+// - init, task: PER_IN's, the module that runs the sensor's handler, from its start in the boot (moduleStart: E145's
+//   init 0x5004b8ba and task 0x5004b9e5, E129's 0x5004bbcc and 0x5004bcdf, D). The init runs the pressure module's.
+// Returns {init, task, start, get, queue, record, interval}; throws where the send is found and another part is not.
+const PRESSURE_SEND = [0xfc, 0xac, null, null, null, null, 0x85, 0x01, 0x18, 0x90, 0x00], PRESSURE_COUNT = [0xa0, 0x00, 0xc9];
+const PRESSURE_GET = [0xb0, 0x00, 0xc9, 0x06, 0x80, 0x01, 0xca, null, 0xfc, 0xac, null, null, null, null, 0xf0, 0x70,
+  0xfc, 0xac, null, null, null, null, 0xf8, 0x70, 0x02];
+const PRESSURE_INTERVAL = [0x2c, 0xfa, 0x00, 0xfc, 0x83], PRESSURE_SPAN = 0x100;
+export function pressureSensor(img, kcb, taSt, send) {
+  const rule = 'pressureSensor', { base } = imageBase(img), id = objectNameId(img, 'PER_PRESSURE');
+  if (id === null) return undefined;
+  const holds = (word) => { const at = word - base; return at >= 0 && at + 2 <= img.length && (img[at] | img[at + 1] << 8) === id; };
+  const sends = findBytes(img, PRESSURE_SEND).filter((p) => holds(u32(img, p + 2)) && callAt(img, p + PRESSURE_SEND.length)?.to === send - 0x50000000);
+  const counted = sends.filter((p) => Array.from({ length: 0x20 }, (_, k) => p - k).some((q) => bytesAt(img, q, PRESSURE_COUNT)
+    && img[q - 6] === 0xfc && img[q - 5] === 0xac && q + 2 + img[q + 3] === p + PRESSURE_SEND.length + callAt(img, p + PRESSURE_SEND.length).len));
+  if (!counted.length) return undefined;
+  if (counted.length > 1) throw new Error(`${rule}: ${counted.length} starts that send command 1 to PER_PRESSURE (${counted.map((p) => h8(0x50000000 + p)).join(', ')}), want one`);
+  const [p] = counted, start = entryOf(img, p, PRESSURE_SPAN);
+  if (start === undefined) throw new Error(`${rule}: the send at ${h8(0x50000000 + p)} is in no called function`);
+  const near = (pat) => findBytes(img.subarray(start - PRESSURE_SPAN, start), pat).map((q) => start - PRESSURE_SPAN + q);
+  const get = near(PRESSURE_GET).at(-1), interval = near(PRESSURE_INTERVAL);
+  if (get === undefined || u32(img, get + 18) !== u32(img, get + 10) + 2) throw new Error(`${rule}: no getter of a record before the start ${h8(0x50000000 + start)}`);
+  if (interval.length !== 1) throw new Error(`${rule}: ${interval.length} stores of 250 before the start ${h8(0x50000000 + start)}, want one`);
+  const perIn = moduleStart(img, kcb, taSt, rule, 'PER_IN');
+  if (!perIn) throw new Error(`${rule}: the pressure module and no start named PER_IN in the boot`);
+  return { ...perIn, start: 0x50000000 + start, get: 0x50000000 + get, queue: u32(img, p + 2), record: u32(img, get + 10), interval: u32(img, interval[0] + 5) };
 }
 
 // The touch task's command queue (fact 'touch_task', src/lab/play.mjs S-TPSEND, and through bin/port.mjs the place of
@@ -3081,12 +3158,12 @@ export function outputDeviceRequest(img, outline) {
 }
 
 // The dial encoder's init (fact 'encoder' and board encoder: src/lab/encoder.mjs H-ENCINIT, src/dev/encoder.mjs;
-// docs/hle-gaps/4.7.md 4.7.41, docs/model-survey.md finding 182). The rule (D, each image):
+// docs/hle-gaps/4.7.md 4.7.41, docs/model-survey.md findings 182 and 194). The rule (D, each image):
 // - the driver's init, ENC_DRIVER: clears its in-use byte and its four callback words and attaches the block's IRQ, `mov
 //   irq,d0; mov level,d1; mov isr,a0; call ATTACH` (E143 0x50059ec1: 318; E144 0x501126ca: 165; E122 0x5017c1c5: 116).
 //   Once on every image but E134's, which has none and names no word of the block (X, a scan of the 19 images): its
 //   dials hang on the sub-CPU (I);
-// - its one caller is the encoder init. Two forms (D): E143's (0x5014b7fd; E146, E147, E144 0x5010f10d, E148 0x5010f849,
+// - its one caller is the encoder init. Two forms with 16-byte slots (D): E143's (0x5014b7fd; E146, E147, E144 0x5010f10d, E148 0x5010f849,
 //   E137 0x500fea7f, E142 0x500f614b, E140 0x500f618b, E145 0x50108627) takes the channels' configuration records of the
 //   core byte, ENC_RECORDS; the other (E133 0x500f3b11, E130 0x500faa9e, E129 0x500f52bd, E132 0x500f5260) also stores
 //   the dial table's pointer, ENC_SELECT: there it is the dial-table select itself (dialSelect above), which the lab's
@@ -3095,13 +3172,13 @@ export function outputDeviceRequest(img, outline) {
 //   the encoder reader as its callback, write its configuration, enable it and keep the position at the slot's +6. A call
 //   is `call d16` or `call d32` (E143's driver is far from its init, the others' are near);
 // - the position read the init calls, ENC_READ: the counters at the block's +0x38 and, for channels 2 and 3, +0xb8;
-// - the init's one caller is the boot's step, `call START; call INIT; ret [],4`, START UI_IN's start stage.
+// - the init's one caller is the boot's step, `call START; call INIT; ret [],4`, START UI_IN's start stage;
+// - a third form, with 28-byte slots and in two parts: encoderInit28 below (E125, E118, E122, E120).
 // Returns {step, start, init, selects (whether the init is the dial-table select), count, slots, table, callback, driver,
 // in_use, callbacks, base, irq, level, isr, register}: code in disassembly notation, but callback and isr, the pointers
-// the image holds (run-time). Or {refused: why} on a body of another form (D; docs/model-survey.md finding 182): E134 (no
-// driver); E139, whose init 0x5010f9a1 sets up row 0 alone (`cmp 1,a2` at 0x5010fa4c) and asks the sub-CPU (command
-// 0x21) for the other dials' counts; E125, E118, E122 and E120, whose 28-byte slots keep a copy of a symbolic record the
-// driver translates (E125 0x500fec8d, 0x5010330e). Throws for two driver inits
+// the image holds (run-time); the third form's more there. Or {refused: why} on a body of another form (D;
+// docs/model-survey.md finding 182): E134 (no driver); E139, whose init 0x5010f9a1 sets up row 0 alone (`cmp 1,a2` at
+// 0x5010fa4c) and asks the sub-CPU (command 0x21) for the other dials' counts. Throws for two driver inits
 export const ENCODER_E143 = { step: 0x5014B729, start: 0x5014BFC6, init: 0x5014B7FD, selects: false, count: 4, slots: 0xA32DAAB4,
   table: 0xA32DAAB0, callback: 0x6016CD80, driver: 0x50059EC1, in_use: 0xA32C64EC, callbacks: 0x62965114, base: 0x9BA80000,
   irq: 318, level: 5, isr: 0x6007B041, register: 0x50053F76 };
@@ -3131,6 +3208,58 @@ const ENC_SLOTS = [0x17, 0x8c, 0xf8, 0xc0, 0x04, 0xf1, 0xe2, 0xfc, 0xd2, W('slot
   CALL('configure'), 0x88, CALL('enable'), 0x88, CALL('read'), 0xf8, 0x72, 0x06, 0xf1, 0xdf, 0x4c, 0x17, 0xf1, 0xef, 0xbf, B('count'), 0xc0, null];
 const ENC_READ = [0x81, 0x1c, 0xa0, 0x02, 0xc2, null, 0x1d, 0x55, 0xfc, 0xdc, W('low'), 0xf3, 0x04, 0xca, null, 0x28, 0xfe, 0x1c, 0x54, 0xfc, 0xdc, W('high'), 0xf3, 0x00];
 const ENC_HEADS = [[ENC_RECORDS, false], [ENC_SELECT, true]], ENC_HEAD_SPAN = 0x28;
+// The third form (D; docs/model-survey.md finding 194): E125 (init 0x500fec8d, positions 0x500fee2d), E118 (0x5016558b,
+// 0x5016584a), E122 (0x50176f46, 0x5017710b) and E120 (0x5015d3a6, 0x5015d518), four compilations of one source, so
+// the rule reads the call sequences and not the whole functions:
+// - the init calls the driver's init and then, for each of `count` rows of the dial table, sets up a 28-byte slot (its
+//   position word, +0x12, to 1) and, where the row's byte +5 is 0 (ENC_KIND: a channel of the block; E118's row 4 has 4,
+//   two port pins), attaches the encoder reader to the channel of the row's byte +4, configures it with a sampling time
+//   of 1500 us and enables it (ENC_SET_UP). The lab's start runs it as the dial init, as the second form;
+// - the function after it, the positions, configures each such row again, with the record's own time, and stores the
+//   channel's counter at the slot's +0x12 (ENC_POSITION). Its one imm32 load outside the image is the first slot's
+//   position word; it reads the table through the pointer the init stored (E125, E122) or by the address itself (E118,
+//   E120: the lowest load is the table's +4); after the store it adds 28 to the slot's pointers and the row's size to
+//   the others, and ends in `cmp count,d2; bcs; ret`;
+// - two steps of the boot in place of one, `call UI_IN's module init; call INIT; ret [],4`, then `call START; call
+//   POSITIONS`, START UI_IN's start stage.
+// The driver's disable, which E143's form has not, is E125 0x5010348a, E118 0x5016bc1a, E122 0x5017c3e8 and E120
+// 0x501621c0, and its configuration, composed from the record, E125 0x5010330e and E122 0x5017c265 (src/dev/encoder.mjs).
+// Each sequence comes in two spellings, the row's pointer in a register (`movbu (An),d0`) or on the stack (E118).
+// Returns the fields above, `selects` true (the dial init runs it), `step` the second step's, `table` null where the
+// table is fixed, and: positions (the second part), fixed_table (that table's address or null), stride 28, position
+// 0x12, row (a row's size), kind 5 (its byte of the kind)
+const ENC_KIND = [0xf0, 0x40, 0xa0, 0x00, 0xc9, null], ENC_ROW_REG = [0xf0, B('row')], ENC_ROW_SP = [0x5c, B('row'), 0xf0, 0x40];
+const encSetUp = (row) => [...ENC_KIND, ...row, 0xfc, 0xdc, W('callback'), CALL('attach'), ...row, 0x5c, null, CALL('configure'), ...row, CALL('enable')];
+const encPosition = (row) => [...ENC_KIND, ...row, 0x5c, null, CALL('configure'), ...row, CALL('read')];
+const ENC_SET_UP = [encSetUp(ENC_ROW_REG), encSetUp(ENC_ROW_SP)], ENC_POSITION = [encPosition(ENC_ROW_REG), encPosition(ENC_ROW_SP)];
+const ENC_INIT_SPAN = 0x400, ENC_POSITIONS_SPAN = 0x100, ENC_STRIDE = 28, ENC_POSITION_WORD = 0x12, ENC_KIND_BYTE = 5;
+function encoderInit28(img, d, caller) {
+  const { base } = imageBase(img), D = (o) => h8(0x50000000 + o), other = (what) => ({ refused: `the encoder init that calls the driver init ${D(d.at)} at ${D(caller)} is of another form: ${what}` });
+  // the instructions from p to the function's return: their offsets, the return last; or null
+  const body = (p, span) => { const at = []; for (const end = p + span; p < end; p += callAt(img, p)?.len ?? insnLength(img[p], img[p + 1])) { at.push(p); if (isRet(img, p)) return at; } return null; };
+  const only = (at, forms) => { const f = at.flatMap((p) => forms.map((x) => formAt(img, p, x)).filter((x) => x)); return f.length === 1 ? f[0] : null; };
+  const rest = body(caller, ENC_INIT_SPAN), set = rest && only(rest, ENC_SET_UP);
+  if (!set) return other('no one set-up of a channel');
+  const entry = rest.at(-1) + 3, pos = body(entry, ENC_POSITIONS_SPAN), read = pos && only(pos, ENC_POSITION);
+  if (!read || read.at.configure !== set.at.configure) return other(`the function after it, ${D(entry)}, does not keep the positions`);
+  // the loop's end in both: `cmp count,Dn; bcc 5; jmp` in the init, `cmp count,d2; bcs; ret` in the positions
+  const ends = rest.filter((p) => p >= set.end && (img[p] === 0xaa || img[p] === 0xaf) && bytesAt(img, p + 2, [0xc6, 0x05, 0xcc])), count = img[pos.at(-1) - 3];
+  if (ends.length !== 1 || !bytesAt(img, pos.at(-1) - 4, [0xaa, null, 0xc4, null]) || img[ends[0] + 1] !== count) return other('the two loops do not end at one count');
+  const adds = new Set(pos.filter((p) => p >= read.end && img[p] >= 0x20 && img[p] <= 0x2b && ![0x24, 0x25, 0x26, 0x27].includes(img[p])).map((p) => img[p + 1]));
+  const sizes = [...adds].filter((x) => x !== ENC_STRIDE);
+  if (!adds.has(ENC_STRIDE) || sizes.length !== 1) return other(`the positions' loop steps by ${[...adds].join(', ')}, not ${ENC_STRIDE} and a row`);
+  const inImage = (v) => v >= base && v < base + img.length;
+  const loads = pos.filter((p) => img[p] === 0xfc && [0xcc, 0xcd, 0xce, 0xcf, 0xdc, 0xdd, 0xde, 0xdf].includes(img[p + 1])).map((p) => u32(img, p + 2));
+  const words = loads.filter((v) => !inImage(v)), rows = loads.filter(inImage), pointers = pos.filter((p) => img[p] === 0xfc && (img[p + 1] & 0xfc) === 0xa0).map((p) => u32(img, p + 2));
+  if (words.length !== 1 || (pointers.length === 1) === (rows.length > 0) || pointers.length > 1) return other('the positions name no one slot word and table');
+  const init = isRet(img, caller - 3) ? caller : entryOf(img, caller, ENC_INIT_SPAN) ?? -1, inits = callsTo(img, init), steps = callsTo(img, entry), start = steps.length === 1 ? callAt(img, steps[0] - 5) : null;
+  if (inits.length !== 1 || callAt(img, inits[0] - 5)?.len !== 5 || !isRet(img, inits[0] + 5) || start?.len !== 5) return other('it and the positions are not called once each by a step of the boot');
+  const rd = formAt(img, read.at.read, ENC_READ), block = rd && rd.at.low - 0x38;
+  if (!rd || rd.at.high !== block + 0xb8) return { refused: `the encoder's position read ${D(read.at.read)} is of another form` };
+  return { step: 0x50000000 + steps[0] - 5, start: 0x50000000 + start.to, init: 0x50000000 + init, selects: true, count, slots: words[0] - ENC_POSITION_WORD,
+    table: pointers[0] ?? null, callback: set.at.callback, driver: 0x50000000 + d.at, in_use: d.in_use, callbacks: d.callbacks, base: block, irq: d.irq, level: d.level, isr: d.isr, register: 0x50000000 + d.register,
+    positions: 0x50000000 + entry, fixed_table: rows.length ? Math.min(...rows) - 4 : null, stride: ENC_STRIDE, position: ENC_POSITION_WORD, row: sizes[0], kind: ENC_KIND_BYTE };
+}
 export function encoderInit(img) {
   const rule = 'encoderInit', D = (o) => h8(0x50000000 + o), drivers = [];
   for (let o = img.indexOf(0x82); o >= 0; o = img.indexOf(0x82, o + 1)) {            // the store of the in-use byte, `movbu d0,(abs32)`
@@ -3151,6 +3280,7 @@ export function encoderInit(img) {
     }
   }
   const h = heads.length === 1 ? heads[0] : null, loop = h && formAt(img, h.end, ENC_SLOTS);
+  if (!heads.length) return encoderInit28(img, d, callers[0]);
   if (!loop || (h.selects && h.at.table !== loop.at.table)) return { refused: `the encoder init that calls the driver init ${D(d.at)} at ${D(callers[0])} is of another form` };
   const steps = callsTo(img, h.p), start = steps.length === 1 ? callAt(img, steps[0] - 5) : null;
   if (start?.len !== 5 || !isRet(img, steps[0] + 5)) return { refused: `the encoder init ${D(h.p)} is not called once, by the boot's step after UI_IN's start stage (${steps.map(D).join(', ')})` };
@@ -3667,12 +3797,22 @@ export function touchIntPin(img, preload) {
   }
   if (!sites.length) return undefined;
   if (sites.length > 1) throw new Error(`touchIntPin: ${sites.length} registrations of a callback storing 1 in the INT word ${h8(wait.word)} (${sites.map((s) => what(s.at)).join(', ')}), want one`);
-  const { pin, cb, mode } = sites[0];
+  const { pin, cb, mode } = sites[0], { board, gio_slots } = gioPin(img, preload, mode, pin, 'touchIntPin');
+  return { board, callback: 0x50000000 + cb, gio_slots };
+}
+// A GIO pin's interrupt record and the slot reset, through the driver's mode function (its offset): touchIntPin's steps
+// after the registration, which gives them
+function gioPin(img, preload, mode, pin, rule) {
+  const { base } = imageBase(img), at = (v) => {
+    for (const [file, len, dst] of preload) if (v >= dst && v < dst + len) return file + (v - dst);
+    return v - base;
+  };
+  const word = (v) => u32(img, at(v)), byte = (v) => img[at(v)], what = (o) => h8(0x50000000 + o);
   let c0 = mode;
   if (bytesAt(img, mode, [null, 0xf8, null, 0x18, 0xf8, null, 0x0f])) {
     let t = null;
     for (let k = mode; k < mode + 0x50 && t === null; k++) if (img[k] === 0xfc && (img[k + 1] & 0xfc) === 0xdc && img[k + 6] === 0xf3) t = u32(img, k + 2);
-    if (t === null) throw new Error(`touchIntPin: the mode ${what(mode)} dispatches through no class table`);
+    if (t === null) throw new Error(`${rule}: the mode ${what(mode)} dispatches through no class table`);
     c0 = word(t) - base;
   }
   const calls = [];
@@ -3683,7 +3823,7 @@ export function touchIntPin(img, preload) {
     if (records === null && bytesAt(img, k, [0xf8, 0xc1, 0x05, 0xf1, 0xe4, 0xfc, 0xd0])) records = u32(img, k + 7);
     if (states === null && bytesAt(img, k, [0xf9, 0x14, 0x18, 0xfc, 0xc0])) states = u32(img, k + 5);
   }
-  if (calls.length < 2 || records === null || states === null) throw new Error(`touchIntPin: the class-0 mode ${what(c0)}: ${calls.length} calls, records ${records === null ? 'none' : h8(records)}, states ${states === null ? 'none' : h8(states)}`);
+  if (calls.length < 2 || records === null || states === null) throw new Error(`${rule}: the class-0 mode ${what(c0)}: ${calls.length} calls, records ${records === null ? 'none' : h8(records)}, states ${states === null ? 'none' : h8(states)}`);
   const [map, slotOf] = calls;
   let mapped = null;
   if (bytesAt(img, map + 3, [0xfc, 0xa8])) {
@@ -3697,7 +3837,7 @@ export function touchIntPin(img, preload) {
   for (let k = map; k < map + 0x20 && mapped === null; k++) {
     if (bytesAt(img, k, [0xf8, 0xc2, 0x03, 0xfc, 0xc2])) { const e = at(u32(img, k + 5) + 8 * pin); mapped = img[e] | img[e + 1] << 8; }
   }
-  if (mapped === null) throw new Error(`touchIntPin: the pin map ${what(map)} in neither form`);
+  if (mapped === null) throw new Error(`${rule}: the pin map ${what(map)} in neither form`);
   const look = callAt(img, slotOf)?.to ?? slotOf;
   let slot = null;
   if (bytesAt(img, look, [0xfc, 0xdc, null, null, null, null, 0xf4, 0x00])) slot = byte(u32(img, look + 2) + mapped);
@@ -3707,21 +3847,66 @@ export function touchIntPin(img, preload) {
     const n = k < look + 0x40 ? img[k + 2] | img[k + 3] << 8 : 0;
     for (let i = 0; i < n && slot === null; i++) if (byte(records + 32 * i) === mapped) slot = i;
   }
-  if (slot === null || slot === 255) throw new Error(`touchIntPin: pin ${mapped}: no slot by the lookup ${what(look)}`);
+  if (slot === null || slot === 255) throw new Error(`${rule}: pin ${mapped}: no slot by the lookup ${what(look)}`);
   const rec = records + 32 * slot, f = (i) => word(rec + 4 * i);
-  if (f(0) !== mapped) throw new Error(`touchIntPin: the record ${h8(rec)} of slot ${slot} names pin ${f(0)}, not ${mapped}`);
+  if (f(0) !== mapped) throw new Error(`${rule}: the record ${h8(rec)} of slot ${slot} names pin ${f(0)}, not ${mapped}`);
   const reset = [0x00, 0x04, 0xdb, 0x14, 0xf9, 0x14, 0x18, 0xf1, 0xe0, 0xfc, 0xd0, ...le32(states), 0x2c, 0xff, 0x00, 0x60, 0x00,
     0xf8, 0x10, 0x04, 0xf8, 0x10, 0x08, 0xf8, 0x10, 0x0c, 0xf8, 0x10, 0x10, 0xf8, 0x10, 0x14, 0x44, 0x84, 0x15, 0xfa, 0xc9];
   const resets = [];
   for (let o = img.indexOf(0xdb); o >= 0; o = img.indexOf(0xdb, o + 1)) if (bytesAt(img, o - 2, reset)) resets.push(o - 2);
-  if (resets.length !== 1) throw new Error(`touchIntPin: ${resets.length} resets of the slot states ${h8(states)}, want one`);
+  if (resets.length !== 1) throw new Error(`${rule}: ${resets.length} resets of the slot states ${h8(states)}, want one`);
   const count = img[resets[0] + reset.length] | img[resets[0] + reset.length + 1] << 8;
   let shared = false;
   for (let i = 0; i < count && !shared; i++) shared = i !== slot && word(records + 32 * i + 16) === f(4);
-  return {
-    board: { pin: mapped, word: f(1), status: f(4), enable: f(5), bits: [f(6), f(7)], irq: f(2), shared },
-    callback: 0x50000000 + cb, gio_slots: 0x50000000 + resets[0],
-  };
+  return { board: { pin: mapped, word: f(1), status: f(4), enable: f(5), bits: [f(6), f(7)], irq: f(2), shared }, gio_slots: 0x50000000 + resets[0] };
+}
+
+// The TG bodies' compass (fact 'compass' and board fact compass_int, src/lab/tgsensors.mjs): the GIO pin of the chip's
+// data-ready line and what its interrupt starts. The init sets the pin's mode, `mov P,d0; mov 5,d1; call M`, and
+// registers a record {type, 0, C} on the stack, `mov 1,d0` (E145) or `clr d0` (the TG-5s) then `mov d0,(8,sp) ... mov
+// C,d0; mov d0,(16,sp)`, and prints the string COMPASS_FAILED where the identification is wrong and the sensitivity
+// bytes are not read; that string's load with the
+// mode call at most COMPASS_SPAN bytes before it is the init (E145 0x500477e3: the mode at 0x5004785f, the string at
+// 0x50047897; E129 0x5004720e, 0x5004728a and 0x500472bb, D). Type 1 is the pin's low level, type 0 its high one
+// (A-LINKPINS-1), so ready is 0 on E145 and 1 on the TG-5s, the level the task's own check counts as an error once
+// the data has been read, when the line should be back (E145 0x500479f1, E129 0x500473dd, D). The callback C disables
+// the pin and starts the task COMPASS_MAIN (E145 0x5004851e and 0x5004796a, E129 0x50047daa and 0x500473a9, D) by its
+// id word, the one halfword it loads, which holds the id of the object of that name. The init's entry is the last
+// called `clr d0; movbu d0,(state)` at most COMPASS_HEAD bytes before the mode; the boot alone calls it (E145
+// 0x501851b1, E129 0x50176fb9, D).
+// acc_init: the accelerometer module's init on a build whose compass scales its samples by three divisors, which that
+// init sets, `mov 1000,d0; movhu d0,(S); movhu d0,(S + 2); movhu d0,(S + 4)`: the function that holds this one form
+// (E129 0x5004176f, the form at 0x500417e8, E132 0x5004174b and 0x500417c4), which the boot alone calls, before the
+// compass's init (E129 0x50176d9a, D). The compass's task divides by them (E129 0x50041ef3, D). E145 has no such form.
+// Returns {board: gioPin's, init, callback, gio_slots, id_word, ready} and acc_init where there is one, undefined where
+// no such string is loaded so; throws where a step finds none or two.
+const COMPASS_FAILED = 'Not success, per_compass_get_asas()', COMPASS_SPAN = 0x40, COMPASS_HEAD = 0x90, COMPASS_TASK = 'COMPASS_MAIN';
+const ACC_SCALES = [0x2c, 0xe8, 0x03, 0xfc, 0x83, null, null, null, null, 0xfc, 0x83, null, null, null, null, 0xfc, 0x83], ACC_SPAN = 0x100;
+export function compassPin(img, preload) {
+  const rule = 'compassPin', { base } = imageBase(img), sites = [];
+  for (const o of findString(img, COMPASS_FAILED)) for (const l of loadsOf(img, base + o)) {
+    for (let p = l - COMPASS_SPAN; p < l; p++) {
+      const mode = img[p] === 0x80 && bytesAt(img, p + 2, [0x85, 0x05]) ? callAt(img, p + 4) : null;
+      if (mode) sites.push({ p, pin: img[p + 1], mode: mode.to, record: p + 4 + mode.len, end: l });
+    }
+  }
+  if (!sites.length) return undefined;
+  if (sites.length > 1) throw new Error(`${rule}: ${sites.length} pin modes before the string (${sites.map((x) => h8(0x50000000 + x.p)).join(', ')}), want one`);
+  const { p: at5, pin, mode, record, end } = sites[0];
+  let init = at5 - 1;
+  while (init > at5 - COMPASS_HEAD && !(bytesAt(img, init, [0x00, 0xfc, 0x82]) && callsTo(img, init).length)) init--;
+  if (init === at5 - COMPASS_HEAD) throw new Error(`${rule}: no called entry before the mode ${h8(0x50000000 + at5)}`);
+  const type = bytesAt(img, record, [0x80, 0x01, 0x42, 0x08]) ? 1 : bytesAt(img, record, [0x00, 0x42, 0x08]) ? 0 : null;
+  const cbs = [];
+  for (let p = record; p < end; p++) if (img[p] === 0xfc && img[p + 1] === 0xcc && bytesAt(img, p + 6, [0x42, 0x10])) cbs.push(u32(img, p + 2));
+  if (type === null || cbs.length !== 1) throw new Error(`${rule}: the record after ${h8(0x50000000 + record)}: type ${type}, ${cbs.length} callbacks`);
+  const cb = cbs[0] - base, words = halfLoads(img.subarray(cb, cb + COMPASS_SPAN), null).map((q) => u32(img, cb + q + 2)), at = words[0] - base;
+  const id = objectNameId(img, COMPASS_TASK);
+  if (words.length !== 1 || !(at >= 0 && at + 2 <= img.length) || id === null || (img[at] | img[at + 1] << 8) !== id) throw new Error(`${rule}: the callback ${h8(0x50000000 + cb)} loads ${words.map(h8).join(', ') || 'no halfword'}, not the id ${id} of ${COMPASS_TASK}`);
+  const scales = findBytes(img, ACC_SCALES).filter((q) => u32(img, q + 11) === u32(img, q + 5) + 2 && u32(img, q + 17) === u32(img, q + 5) + 4);
+  const acc = scales.map((q) => entryOf(img, q, ACC_SPAN));
+  if (acc.length > 1 || (acc.length && (acc[0] === undefined || callsTo(img, acc[0]).length !== 1))) throw new Error(`${rule}: the accelerometer's scales set at ${scales.map((q) => h8(0x50000000 + q)).join(', ')}, want one place in a function called once`);
+  return { ...gioPin(img, preload, mode, pin, rule), init: 0x50000000 + init, callback: 0x50000000 + cb, id_word: words[0], ready: type ? 0 : 1, ...(acc.length && { acc_init: 0x50000000 + acc[0] }) };
 }
 
 // Whether the build holds a touch-panel driver (fact 'touch_panel.driver'; src/lab/display.mjs HAS_TOUCH, which hooks
@@ -5343,6 +5528,22 @@ export function imageLibrary(img) {
   if (!g.length && d.length <= 1) return undefined;
   if (d.length !== 1 || g.length !== 1) throw new Error(`${rule}: ${d.length} dispatches (${d.map(D).join(', ')}) and ${g.length} goes (${g.map(D).join(', ')}), want one of each`);
   return { dispatch: 0x50000000 + d[0], kind_at: img[d[0] + 2], go: 0x50000000 + g[0] };
+}
+
+// The DSP driver's function of job 8, a High Res Shot's composition on a tripod (src/lab/rec.mjs highres_compose;
+// docs/hle-gaps/4.3.md 4.3.93; D, the same bytes on E143, 0x504264ad, E146 and E147): `mov (CONTROL),d0; mov a0,a2; btst
+// 256,d0; beq` over the start of the DSP's program to `mov 8,d0; mov 32,d1; mov a2,a0; call SUBMIT`, a0 the job's
+// record. Returns its address; undefined where there is none; throws on two
+const DSP_JOB8 = [0xfc, 0xa4, null, null, null, null, 0x92, 0xfa, 0xec, 0x00, 0x01, 0xc8], DSP_JOB8_SUBMIT = [0x80, 0x08, 0x85, 0x20, 0x98];
+export function dspJob8(img) {
+  const r = [];
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) {
+    if (img[p + 1] !== 0xa4 || !bytesAt(img, p, DSP_JOB8)) continue;
+    const q = p + 11 + img[p + 12];                                                // (the beq's target)
+    if (bytesAt(img, q, DSP_JOB8_SUBMIT) && callAt(img, q + 5)) r.push(p);
+  }
+  if (r.length > 1) throw new Error(`dspJob8: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  return r.length ? 0x50000000 + r[0] : undefined;
 }
 
 // The C3D module's words (src/lab/c3d.mjs S-C3DEXE; docs/hle-gaps/4.2.md 4.2.19), by the play API's drawn-buffer
@@ -7258,6 +7459,11 @@ export function dualSlot(img, rec) {
 //   imm32,a3`; 20 bytes a state, +4 its name, +12 its command table of 8-byte {u16 command, u16, handler} rows ended by
 //   0xffff): Idle's table holds the take-ready and its stop (0, 7), RdyTrig2Wait's the stop, takePicture and High Res
 //   Shot's take-picture request (7, 11, 18; TAKE_COMMANDS, docs/hle-gaps/4.3.md 4.3.75); X on E143 and E147: the rows the probe's TAKE_MAIN dispatches (docs/hle-gaps/4.1.md 4.1.7)
+// The bodies before the OM-1 (docs/model-survey.md finding 192; D on E144, E148 and E139) hold two sites in another form:
+// - the one-shot sender stores 255 beside its flag, an imm16, where E143 stores 63, an imm8 (FUNC29_OLD_FORM, E144
+//   0x5028ecb5), so what follows stands one byte on
+// - the keep, where the port does not place it (E144), is found by its word, the one the event post reads: the one
+//   store of it that a load from the packet feeds (keepForms; E144 0x502acd62, an address load between the two)
 // Throws where a form or a command row is missing
 const TAKE_API_SPAN = 0x400, TAKE_STATES = 35, TAKE_STATE_BYTES = 20, TAKE_ROWS_MAX = 64;
 const API_POST_FORM = [0x93, 0x90, 0x10, 0xf1, 0x7c, 0x43, 0x10, 0x70, 0x95, 0x08, 0x42, null, 0xf1, 0x7d, 0x47, 0x0c, 0x71, 0x9d,
@@ -7268,6 +7474,8 @@ const FUNC29_FORM = [0xfc, 0xa8, null, null, null, null, 0xa0, 0x00, 0xc9, null,
   0x80, 0x3f, 0xfc, 0x83, null, null, null, null, 0x80, null, 0x42, 0x0c, 0xfc, 0xcc, null, null, null, null, 0x42, 0x10, 0x00,
   0x42, 0x08, 0x42, 0x04, 0xfc, 0xac, null, null, null, null, 0x3c, 0x18, 0x50, 0x85, 0x10, 0xfc, 0xdd, 0xff, 0xff, 0xff, 0xff,
   0xdd, null, null, null, null, 0xc0, 0x30];
+const FUNC29_OLD_FORM = [...FUNC29_FORM.slice(0, 18), 0x2c, null, null, ...FUNC29_FORM.slice(20)];
+const keepForms = (w) => [[0xf8, 0x06, null, 0xfc, 0x85, ...le32(w)], [0xf8, 0x02, null, 0xfc, 0xdd, null, null, null, null, 0xfc, 0x81, ...le32(w)]];
 const KIND_FORM = [0x00, 0x42, 0x2c, 0xf8, 0x12, null, 0x1e, 0x88, 0xcd];
 const KEEP_FORM = [0xf8, 0x06, null, 0xfc, 0x85, null, null, null, null];
 const EVENT_FORM = [0xfc, 0xa4, null, null, null, null, 0xfc, 0xcd, null, null, null, null, 0x90, 0x00, 0xdd, null, null, null, null, 0xe0, 0x1c];
@@ -7286,18 +7494,29 @@ export function takeRequests(img, at, qewr) {
   const q = qewr - 0x50000000, post = site(TAKE_API_POST_E143, 0, API_POST_FORM, 'the API\'s direct post'), send = site(TAKE_SEND_E143, 0, TAKE_SEND_FORM, 'TAKE\'s send');
   const api_post = 0x50000000 + callTo(post + 36, q, 'the API\'s direct post'), take_send = 0x50000000 + callTo(send + 10, q, 'TAKE\'s send');
   const c40 = site(TAKE_CONTROL_40_E143, 0, CONTROL_POST_FORM, 'the take API\'s control-0x40 post');
-  const f29 = site(TAKE_FUNC29_E143, 0, FUNC29_FORM, 'TAKE_FUNC 29\'s sender');
+  const f29at = at(TAKE_FUNC29_E143), wide = f29at !== null && bytesAt(img, f29at - 0x50000000, FUNC29_OLD_FORM) ? 1 : 0;
+  const f29 = site(TAKE_FUNC29_E143, 0, wide ? FUNC29_OLD_FORM : FUNC29_FORM, 'TAKE_FUNC 29\'s sender');
   if (u32(img, f29 + 2) !== u32(img, f29 + 14)) throw new Error(`${rule}: TAKE_FUNC 29's sender ${D(f29)} tests ${h8(u32(img, f29 + 2))} and sets ${h8(u32(img, f29 + 14))}`);
-  callTo(f29 + 60, send, 'TAKE_FUNC 29\'s sender');
+  callTo(f29 + wide + 60, send, 'TAKE_FUNC 29\'s sender');
   const apiAt = at(TAKE_API_E143);
   if (apiAt === null) throw new Error(`${rule}: the take API (E143 ${h8(TAKE_API_E143)}) is not placed`);
   const kind = oneAt(img, KIND_FORM, rule, 'default kind stores in the take API', apiAt - 0x50000000, apiAt - 0x50000000 + TAKE_API_SPAN);
   if (kind === null) throw new Error(`${rule}: no default kind store in the take API ${h8(apiAt)}'s first 0x${TAKE_API_SPAN.toString(16)} bytes`);
-  const keep = site(TAKE_PACKET_KEEP_E143, 3, KEEP_FORM, 'TAKE_MAIN\'s packet keep'), ev = site(TAKE_EVENT_POST_E143, 14, EVENT_FORM, 'TAKE_MAIN\'s event post');
+  const ev = site(TAKE_EVENT_POST_E143, 14, EVENT_FORM, 'TAKE_MAIN\'s event post');
+  let keep, kept;
+  if (at(TAKE_PACKET_KEEP_E143) !== null) {
+    keep = site(TAKE_PACKET_KEEP_E143, 3, KEEP_FORM, 'TAKE_MAIN\'s packet keep');
+    kept = u32(img, keep + 5);
+  } else {
+    kept = u32(img, ev + 2);
+    const found = keepForms(kept).map((f) => oneAt(img, f, rule, `keeps of the packet's queue in ${h8(kept)}`)).filter((o) => o !== null);
+    if (found.length !== 1) throw new Error(`${rule}: ${found.length} loads from the packet kept in ${h8(kept)}, the word of TAKE_MAIN's event post ${D(ev)}, want one`);
+    [keep] = found;
+  }
   const reply = at(TAKE_REPLY_E143);
   if (reply === null) throw new Error(`${rule}: TAKE's reply helper (E143 ${h8(TAKE_REPLY_E143)}) is not placed`);
   callTo(ev + 14, reply - 0x50000000, 'TAKE_MAIN\'s event post');
-  if (u32(img, ev + 2) !== u32(img, keep + 5)) throw new Error(`${rule}: TAKE_MAIN's event post ${D(ev)} reads ${h8(u32(img, ev + 2))}, its packet keep ${D(keep)} writes ${h8(u32(img, keep + 5))}`);
+  if (u32(img, ev + 2) !== kept) throw new Error(`${rule}: TAKE_MAIN's event post ${D(ev)} reads ${h8(u32(img, ev + 2))}, its packet keep ${D(keep)} writes ${h8(kept)}`);
   const main = site(TAKE_MAIN_E143, 0, MAIN_FORM, 'TAKE_MAIN\'s loop'), table = u32(img, main + 17) - base;
   const str = (a) => { let s = ''; for (let k = a - base; k >= 0 && k < img.length && img[k] && s.length < 32; k++) s += String.fromCharCode(img[k]); return s; };
   const rows = (t) => { const out = []; for (let k = 0, p = t - base; k < TAKE_ROWS_MAX && p >= 0 && p + 2 <= img.length; k++, p += 8) { const c = img[p] | img[p + 1] << 8; if (c === 0xffff) return out; out.push(c); } return null; };
@@ -7307,7 +7526,7 @@ export function takeRequests(img, at, qewr) {
     const got = rows(u32(img, table + TAKE_STATE_BYTES * n[0] + 12));
     if (!got || !want.every((c) => got.includes(c))) throw new Error(`${rule}: TAKE_MAIN's ${name} takes the commands ${got?.join(', ') ?? '(no ended table)'}, not ${want.join(', ')}`);
   }
-  return { api_post, take_send, control_post: img[c40 + 4], func29: { command: img[f29 + 27], param: u32(img, f29 + 32) },
+  return { api_post, take_send, control_post: img[c40 + 4], func29: { command: img[f29 + wide + 27], param: u32(img, f29 + wide + 32) },
     kind_at: img[kind + 5], queue_at: img[keep + 2], event: u32(img, ev + 8) };
 }
 
@@ -7876,36 +8095,74 @@ export function halfAf(img, at) {
 //   inc d2; mov d1,(d0,a0)`), SRC within its 15 words: handle_at = B + SRC - DST; and after it, within TAKE_FREE_COPY_SPAN
 //   bytes, the one store `movhu d0,(FLAG,a3)` of the gate's FLAG, whose `movhu (OFF,aN),d0` at most 6 bytes before
 //   gives flag_at = OFF
+// The bodies before the OM-1 hold other forms of two of them (docs/model-survey.md finding 192; D):
+// - the publish keeps the request in d3 and the packet in d2 on E144 and E148 (FREE_POST_OLD_FORM: `mov d3,a0; movhu
+//   (a0),d0; mov HT,a2; add d2,a2; mov (a2),a0`, E144 0x503f8ed0, E148 0x503fd798; `mov (a2),d1` before EVENT, the gate
+//   `movhu (FLAG,a0),d0`); the port does not place it, so it is the image's one of that form that posts HandleTarget
+// - the receive keeps the packet's address on its stack: the copy is `mov B,a1; ..; add a2,a1; ..; mov (P,sp),a0; clr d0;
+//   add DST,a0; setlb` (FREE_COPY_OLD_TAIL, E144 0x503f1548, E148 0x503f5e19), FLAG's store is through a0. On E139 the
+//   parameter block's too: `mov (Q,sp),a1; mov (P,sp),a0; add B,a1; add DST,a0; clr d0; setlb` (FREE_COPY_STACK_TAIL,
+//   0x503ee99f), and the address of the flag's word waits in a slot: `mov (S,sp),a0; movhu (a0),d0; mov (P,sp),a0`
+//   before FLAG's store (0x503eea75), where `mov (Q,sp),d0; add OFF,d0; mov d0,(S,sp)` before the copy filled it
 // command (16) stays E143's: the application's API sender asks it (X on each body in play). Throws where a form is
 // missing, found twice or the offsets disagree
 const TAKE_FREE_SPAN = 0x60, TAKE_FREE_COPY_SPAN = 0x200, TAKE_FREE_WORDS = 15;
 const FREE_POST_FORM = [0xf1, 0xe8, 0xf0, 0x60, 0x23, null, 0xf0, 0x03];
 const FREE_COPY_TAIL = [0x90, null, 0xf1, 0x7c, 0xdb, 0x1c, 0x54, 0xf3, 0x11, 0x48, 0xf3, 0x50];
+const FREE_POST_OLD_FORM = [0xf1, 0xec, 0xf0, 0x60, 0x9a, null, 0xf1, 0x6a, 0xf0, 0x02];
+const FREE_COPY_LOOP = [0xdb, 0x1c, 0x54, 0xf3, 0x11, 0x48, 0xf3, 0x50];
+const FREE_COPY_OLD_TAIL = [0x5c, null, 0x00, 0x20, null, ...FREE_COPY_LOOP], FREE_COPY_STACK_TAIL = [0x5d, null, 0x5c, null, 0x21, null, 0x20, null, 0x00, ...FREE_COPY_LOOP];
+const TAKE_FREE_BASE_SPAN = 0x20, TAKE_FREE_SLOT_SPAN = 0x300;   // (E144: `mov 8,a1` 23 bytes before the loop's load; E139: the slot filled 0x1c5 before)
 export function takeFree(img, at) {
   const rule = 'takeFree', D = (o) => h8(0x50000000 + o);
   const place = (e143, what) => { const p = at(e143); if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`); return p - 0x50000000; };
-  const post = place(TAKE_FREE_POST_E143, 'REC_IMAGE\'s take-free publish'), events = place(MODULE_EVENT_POST_E143, 'the module event post');
-  if (!bytesAt(img, post, FREE_POST_FORM)) throw new Error(`${rule}: REC_IMAGE's take-free publish at ${D(post)} is not E143's form`);
+  const events = place(MODULE_EVENT_POST_E143, 'the module event post');
+  // the publish: E143's place, or the one of the older form; the packet's register in its two loads by the form
+  const old = at(TAKE_FREE_POST_E143) === null ? oneAt(img, FREE_POST_OLD_FORM, rule, 'take-free publishes of the older form') : null;
+  const post = old ?? place(TAKE_FREE_POST_E143, 'REC_IMAGE\'s take-free publish'), [handle, gate] = old !== null ? [0x76, 0x60] : [0x77, 0x63];
+  if (old === null && !bytesAt(img, post, FREE_POST_FORM)) throw new Error(`${rule}: REC_IMAGE's take-free publish at ${D(post)} is not E143's form`);
   const ht = img[post + 5], calls = [];
   for (let o = post + 8; o < post + TAKE_FREE_SPAN; o++) {
-    if (bytesAt(img, o, [0x77, 0xfc, 0xcc, null, null, null, null, 0x90, 0x00]) && callAt(img, o + 9)?.to === events) calls.push(u32(img, o + 3));
+    if (bytesAt(img, o, [handle, 0xfc, 0xcc, null, null, null, null, 0x90, 0x00]) && callAt(img, o + 9)?.to === events) calls.push(u32(img, o + 3));
   }
   if (calls.length !== 1) throw new Error(`${rule}: ${calls.length} publishes of HandleTarget through the module event post in the 0x${TAKE_FREE_SPAN.toString(16)} bytes after ${D(post)}, want one`);
   let flagPk = null;
-  for (let o = post - TAKE_FREE_SPAN; o < post; o++) if (bytesAt(img, o, [0xfa, 0x63, null, null, 0xa0, 0x00])) flagPk = img[o + 2] | img[o + 3] << 8;
-  if (flagPk === null) throw new Error(`${rule}: no \`movhu (FLAG,a3),d0; cmp 0,d0\` in the 0x${TAKE_FREE_SPAN.toString(16)} bytes before the publish ${D(post)}`);
+  for (let o = post - TAKE_FREE_SPAN; o < post; o++) if (bytesAt(img, o, [0xfa, gate, null, null, 0xa0, 0x00])) flagPk = img[o + 2] | img[o + 3] << 8;
+  if (flagPk === null) throw new Error(`${rule}: no load and test of the packet's flag in the 0x${TAKE_FREE_SPAN.toString(16)} bytes before the publish ${D(post)}`);
   const hd = place(TAKE_FREE_HANDLE_E143, 'REC_MAIN\'s still handler');
   if (!bytesAt(img, hd - 4, [0x9f, ht, 0xf1, 0x7b, 0xf8, 0x02, null, 0x63])) throw new Error(`${rule}: REC_MAIN's still handler at ${D(hd)} does not set HandleTarget +${ht} from a packet word`);
   const src = img[hd + 2];
-  const cp = place(TAKE_FREE_COPY_E143, 'REC_MAIN\'s parameter copy'), loop = cp - 10;
-  if (!bytesAt(img, loop, FREE_COPY_TAIL)) throw new Error(`${rule}: REC_MAIN's parameter copy at ${D(cp)} is not E143's loop`);
-  const dst = img[loop + 1];
-  const b = img[loop - 2] === 0x21 ? img[loop - 1] : bytesAt(img, loop - 4, [0x95, null, 0xf1, 0x79]) ? img[loop - 3] : null;
-  if (b === null) throw new Error(`${rule}: REC_MAIN's parameter copy ${D(loop)} has no source offset (\`add B,a1\` or \`mov B,a1; add a2,a1\`) before it`);
+  const cp = place(TAKE_FREE_COPY_E143, 'REC_MAIN\'s parameter copy'), loop = cp - 10, body = cp - 6, by = body - 5, of = body - 9;
+  // the copy's form: the packet's offset, the block's, the packet's register in FLAG's store, the block's and the packet's slots
+  let dst, b = null, base = 0x73, block = null, packet = null;
+  if (bytesAt(img, loop, FREE_COPY_TAIL)) {
+    dst = img[loop + 1];
+    b = img[loop - 2] === 0x21 ? img[loop - 1] : bytesAt(img, loop - 4, [0x95, null, 0xf1, 0x79]) ? img[loop - 3] : null;
+  } else if (bytesAt(img, of, FREE_COPY_STACK_TAIL)) {
+    [block, packet, b, dst] = [img[of + 1], img[of + 3], img[of + 5], img[of + 7]];
+    base = 0x70;
+  } else if (bytesAt(img, by, FREE_COPY_OLD_TAIL)) {
+    dst = img[by + 4];
+    base = 0x70;
+    const set = [];
+    for (let o = by - TAKE_FREE_BASE_SPAN; o < by; o++) if (img[o] === 0x95) for (let k = o + 2; k < by; k++) if (bytesAt(img, k, [0xf1, 0x79])) set.push(img[o + 1]);
+    if (set.length === 1) [b] = set;
+  } else throw new Error(`${rule}: REC_MAIN's parameter copy at ${D(cp)} is not a loop of a form known here`);
+  if (b === null) throw new Error(`${rule}: REC_MAIN's parameter copy ${D(body)} has no source offset (\`add B,a1\` or \`mov B,a1; add a2,a1\`) before it`);
   if (src < dst || src >= dst + 4 * TAKE_FREE_WORDS || (src - dst) % 4) throw new Error(`${rule}: HandleTarget's source +${src} is not one of the copy's words +${dst}..`);
+  // the block's offset behind the slot S on the stack: `mov (Q,sp),d0; add OFF,d0; mov d0,(S,sp)`, once before the copy
+  const slotOf = (S) => {
+    const got = [];
+    for (let o = body - TAKE_FREE_SLOT_SPAN; o < body; o++) {
+      if (bytesAt(img, o, [0x58, block, 0x28, null, 0x42, S])) got.push(img[o + 3]);
+      if (bytesAt(img, o, [0x58, block, 0xfa, 0xc0, null, null, 0x42, S])) got.push(img[o + 4] | img[o + 5] << 8);
+    }
+    return got.length === 1 ? got[0] : null;
+  };
   const stores = [];
   for (let o = cp; o < cp + TAKE_FREE_COPY_SPAN; o++) {
-    if (!bytesAt(img, o, [0xfa, 0x73, flagPk & 0xff, flagPk >> 8])) continue;
+    if (!bytesAt(img, o, [0xfa, base, flagPk & 0xff, flagPk >> 8])) continue;
+    if (block !== null) { stores.push(bytesAt(img, o - 6, [0x5c, null, 0xf0, 0x60, 0x5c, packet]) ? slotOf(img[o - 5]) : null); continue; }
     const r = [6, 5, 4, 3].map((k) => o - k).filter((k) => img[k] === 0xf8 && (img[k + 1] & 0xfc) === 0x60);
     stores.push(r.length ? img[r.at(-1) + 2] : null);
   }
@@ -8038,12 +8295,15 @@ export function takeExposure(img, at) {
 //   E146 233, E147 110), flag 4, at AT (20, the record's address). X: the allocation leaves the entry's flags 0x7d on
 //   the three with the lab's settings (the Bayer and thumbnail handles, the record, and the buffers of the flags 8,
 //   0x10, 0x20 and 0x40), and the free 0
+// On the bodies before the OM-1 (docs/model-survey.md finding 192; D on E144 0x5029b9cb, E148 0x5029b573, E139
+// 0x50296571) the lookup multiplies, `udfu01 SIZE,d1` in place of `asl K,d1`: entry SIZE (20), at 12
 // Throws where a form is missing or found twice
 const TAKE_SHOT_SPAN = 0x60, API_SHOT_ALLOC = 0x20019, API_SHOT_FREE = 0x2001A;
 const SHOT_KIND_FORM = [0xfc, 0xcc, null, null, null, null, 0x90, 0x00, 0x04, 0xdd, null, null, null, null, 0x00, 0x04, 0xa0, null, 0xc9, 0x06, 0x80, 0x01,
   0xca, 0x03, 0x00, 0xdd];
 const SHOT_FREE_FORM = [0x88, 0xdd, null, null, null, null, 0x80, 0x1c];
 const SHOT_LOOK_FORM = [0x81, 0xf8, 0xc1, null, 0xf1, 0xe4, 0xfc, 0xd0, null, null, null, null, 0xf0, 0x64, 0xf8, 0xed, 0x04, 0xc9];
+const SHOT_LOOK_OLD_FORM = [0x81, 0xf9, 0x15, ...SHOT_LOOK_FORM.slice(3)];
 const SHOT_LOOK_END = [0xf8, 0x20, null, 0xdf, 0x00, 0x18];
 export function takeShot(img) {
   const rule = 'takeShot', D = (o) => h8(0x50000000 + o);
@@ -8057,7 +8317,7 @@ export function takeShot(img) {
   if (kind === null) throw new Error(`${rule}: api_rec's allocation ${D(alloc)} selects no kind by a setting in its first 0x${TAKE_SHOT_SPAN.toString(16)} bytes`);
   const hand = oneAt(img, SHOT_FREE_FORM, rule, 'calls of TAKE\'s free in the free', free, free + TAKE_SHOT_SPAN + SHOT_FREE_FORM.length);
   if (hand === null) throw new Error(`${rule}: api_rec's free ${D(free)} hands its id to no free in its first 0x${TAKE_SHOT_SPAN.toString(16)} bytes`);
-  const look = oneAt(img, SHOT_LOOK_FORM, rule, 'lookups of a shot\'s record');
+  const shift = oneAt(img, SHOT_LOOK_FORM, rule, 'lookups of a shot\'s record'), look = shift ?? oneAt(img, SHOT_LOOK_OLD_FORM, rule, 'lookups of a shot\'s record');
   if (look === null) throw new Error(`${rule}: no lookup of a shot's record by the entry's bit 4`);
   const end = look + 17 + (img[look + 18] << 24 >> 24);
   if (!bytesAt(img, end, SHOT_LOOK_END)) throw new Error(`${rule}: the record lookup ${D(look)} does not end with the record's load and return at ${D(end)}`);
@@ -8067,8 +8327,34 @@ export function takeShot(img) {
   return {
     alloc: 0x50000000 + alloc, free: 0x50000000 + free, kind: { setting: u32(img, kind + 2), value: img[kind + 17] },
     take: { alloc: 0x50000000 + callAt(img, kind + 25).to, free: 0x50000000 + callAt(img, hand + 1).to },
-    record: { fn: 0x50000000 + head, table: u32(img, look + 8), entry: 1 << img[look + 3], ids: wide ? img[look - 4] | img[look - 3] << 8 : img[look - 3], flag: img[look + 16], at: img[end + 2] },
+    record: { fn: 0x50000000 + head, table: u32(img, look + 8), entry: shift === null ? img[look + 3] : 1 << img[look + 3], ids: wide ? img[look - 4] | img[look - 3] << 8 : img[look - 3], flag: img[look + 16], at: img[end + 2] },
   };
+}
+
+// SERV_MAIN, the AF module's event service (fact 'serv_main', H-SERVSTART in src/lab/play.mjs), on a body that has no
+// serv_main in src/fw/models.mjs: its init clears eight subscriber words and their count, a byte, and its static task's
+// code follows it: E143's instructions (0x509b2281 and 0x509b229f) at E144 0x50779b3f and 0x50779b5d, E139 0x50740f8c
+// and 0x50740faa (D). Returns {init, task}, or undefined where not one place has the form
+const SERV_INIT = [0x00, 0x04, 0xfc, 0xdc, null, null, null, null, 0xdb, 0x1c, 0x54, 0x08, 0xf3, 0x60, 0x44, 0x84, 0x1d, 0xa5, 0x08, 0xd0,
+  0x00, 0xfc, 0x82, null, null, null, null, 0xde, 0x80, 0x04, 0xcf, 0xf0, 0xf8, 0xfe, 0xcc, 0x3c, 0x20, 0x10, 0x43, 0x0c, 0x3f, 0x23, 0x14],
+  SERV_TASK_AT = 0x1E;
+export function servMain(img) {
+  const hits = [];
+  for (let p = img.indexOf(SERV_INIT[2]); p >= 0; p = img.indexOf(SERV_INIT[2], p + 1)) if (p >= 2 && bytesAt(img, p - 2, SERV_INIT)) hits.push(p - 2);
+  return hits.length === 1 ? { init: 0x50000000 + hits[0], task: 0x50000000 + hits[0] + SERV_TASK_AT } : undefined;
+}
+
+// TAKE's protocol on a body before the OM-1 (docs/model-survey.md finding 192): the five parts S-TAKERDY, S-TAKEPIC,
+// S-TAKECMPL, S-AFRESULT and S-TAKEFREE need together, {take_requests, take_complete, af_result, take_free, take_shot},
+// or {skip: the first rule's reason}. One of them alone would leave the sequence waiting in another phase, so it is all
+// or none. X, test_facts.mjs: read on E144, E148, E139 and E134, on none of the other twelve
+export function takeProtocol(img, at, qewr) {
+  try {
+    return { take_requests: takeRequests(img, at, qewr), take_complete: takeComplete(img, at), af_result: afResult(img, at), take_free: takeFree(img, at), take_shot: takeShot(img) };
+  } catch (e) {
+    if (!/^(takeRequests|takeComplete|afResult|takeFree|takeShot): /.test(e.message)) throw e;
+    return { skip: e.message };
+  }
 }
 
 // TAKE's own fills of a still's shot as H-TAKEFILLS runs them (fact 'take_fills', src/lab/rec.mjs; docs/hle-gaps/4.3.md
@@ -9605,6 +9891,21 @@ export function lvBank(img) {
   return { base, size, count, area };
 }
 
+// MM's bank 0x0e, whose element the application takes for the rec view's image and has the imgpro unit fill before it
+// asks REC for the picture (fact 'view_bank': src/dev/bus.mjs backs it; docs/model-survey.md finding 192). Its
+// construction is the live view's (LV_BANK_CALL) with 0 bytes a pixel given and the handle 0x0e00: two elements of
+// bank 0x0a's size that end at its base (D: E144 0x503ec045 and E148, 0xde450800; E139 0x503e918a, 0xf88f3c00). E143's
+// (0x95f6c800, D) lies in the bus's own ranges. Returns {base, size, count}, or undefined where not one site has it
+const VIEW_BANK_CALL = [0x80, null, 0x42, 0x04, 0x00, 0x42, 0x08, 0x2c, null, null, 0x42, 0x0c, 0x2c, null, null, 0x42, 0x10,
+  0x00, 0x42, 0x14, 0xfc, 0xdc, null, null, null, null, 0xfc, 0xcc, null, null, null, null, 0xfc, 0xcd, null, null, null, null, 0x25, 0x00, 0x0e];
+export function viewBank(img) {
+  const hits = [];
+  for (let p = img.indexOf(0x80); p >= 0 && p + VIEW_BANK_CALL.length < img.length; p = img.indexOf(0x80, p + 1)) if (bytesAt(img, p, VIEW_BANK_CALL)) hits.push(p);
+  if (hits.length !== 1) return undefined;
+  const [p] = hits, base = u32(img, p + 28), size = u32(img, p + 34), count = img[p + 1];
+  return count && size === 2 * (img[p + 8] | img[p + 9] << 8) * (img[p + 13] | img[p + 14] << 8) ? { base, size, count } : undefined;
+}
+
 // The through-image API of the bodies with the kind-2 VSC (fact 'display.through', src/lab/display.mjs live_view): the
 // function that takes the live view's request (a0) and hands it to each open channel's worker, and the display state
 // record its attach fills, whose first word is the channel's IMG1 address. The API opens `mov a0,a3; mov (a3),d3; cmp
@@ -10714,8 +11015,11 @@ export function heapMemory(img, malloc, free) {
 // NUL-terminated strings of PLAY_TASK_NAMES (E143 0x501e9f10..0x501e9fab, the names from 0x602c55b8; E146
 // 0x501f0514.., E147 0x501f82e4.., each start PLAY_START_STEP bytes after the one before, D). Returns [[W, name]] in
 // that order (W the task's id word, run-time), or undefined where no name's string is loaded so; throws where a name
-// has not one such load, the starts are not consecutive or call two functions.
-const PLAY_START = [0xfc, 0xac, null, null, null, null, 0x18, 0xdd], PLAY_START_NAME = 14, PLAY_START_STEP = 0x1b;
+// has not one such load, the starts are not consecutive or call two functions. The bodies before the OM-1 have the same
+// sequence (D, all 16; docs/model-survey.md finding 193): six starts on the E144 family, the first four alone on the E118
+// family (E118 0x50176e8c.., E122 0x5018704d.., E120 0x5016c88b..), whose module has no PLAY_DECODE and no PLAY_LOADDRAW
+// (E118's PLAY_LOAD decodes, 0x50b1638e, and PLAY_IMAGE scales, 0x50b16cb2); any other set of names is refused.
+const PLAY_START = [0xfc, 0xac, null, null, null, null, 0x18, 0xdd], PLAY_START_NAME = 14, PLAY_START_STEP = 0x1b, PLAY_TASKS_SMALL = 4;
 export function playTasks(img) {
   const rule = 'playTasks', { base } = imageBase(img);
   const starts = PLAY_TASK_NAMES.map((name) => {
@@ -10724,6 +11028,7 @@ export function playTasks(img) {
     return loads.length ? loads[0] - PLAY_START_NAME : null;
   });
   if (starts.every((p) => p === null)) return undefined;
+  if (starts.slice(PLAY_TASKS_SMALL).every((p) => p === null)) starts.length = PLAY_TASKS_SMALL;
   const missing = PLAY_TASK_NAMES.filter((n, k) => starts[k] === null);
   if (missing.length) throw new Error(`${rule}: no task start logged as ${missing.join(', ')}`);
   const apart = starts.findIndex((p, k) => k > 0 && p !== starts[k - 1] + PLAY_START_STEP);
@@ -10756,8 +11061,17 @@ export function playTasks(img) {
 //   apart (the resizer page's +0xb588, docs/hle-gaps/4.1.md 4.1.51; INFO's 24). The destination's stores lie within
 //   0x60 bytes of its 3074 load (the offsets' 0x50 to 0x54 bytes on), from any data register (E143's y from d1), the
 //   source's within 0x40 of its 7170 load, from d0.
+// The E144 family's thirteen bodies have the same builder with the library's older format numbers, 1794 (2c 02 07) for
+// 7170 and 770 (2c 02 03) for 3074, and E143's fields at E143's offsets (D; docs/model-survey.md finding 193). The work
+// buffer's address and bytes are written through other registers there (read by one form, E143's among them):
+// - its address: `mov (8,Am),d0; mov d0,(An)`, An the address register `mov W,An` (90/95/9a/9f W) or `add W,An` (20..23 W)
+//   set before it: E144 0x514b4001 `mov 28,a2`, 0x514b400f; E130 0x50bb9a3d `mov 28,a0`, 0x50bb9a47; E129 with `mov d3,a1`
+//   (f1 ed) between the two (0x50b55914..0x50b55919);
+// - its bytes: `mov Dm,(K,An)` right before the format's load, a 2-byte load of an address register between them or not:
+//   E144 0x514b40a4 `mov d1,(8,a2); mov d3,a2`, E145 0x50b82f10 `mov d0,(8,a0)`, E130 0x50bb9ab0 `mov d1,(8,a0)`.
 // Returns PLAY_DECODE_E143's shape; throws where the issue has not two callers or a part is not found.
-const PLAY_WAIT_SPAN = 0x40, PLAY_FIELDS_SPAN = 0x40, PLAY_DEST_SPAN = 0x60;
+const PLAY_WAIT_SPAN = 0x40, PLAY_FIELDS_SPAN = 0x40, PLAY_DEST_SPAN = 0x60, PLAY_WORK_SPAN = 0x12;
+const PLAY_FORMATS = [[7170, 3074], [1794, 770]];         // [source, destination]: the OM-1's library, the E144 family's
 export function playDecode(img, issue) {
   const rule = 'playDecode', D = (o) => h8(0x50000000 + o);
   const calls = callsTo(img, issue - 0x50000000);
@@ -10774,9 +11088,13 @@ export function playDecode(img, issue) {
   if (waits[0].to !== waits[1].to || waits[0].to === issue - 0x50000000) throw new Error(`${rule}: the calls after the issue's go to ${waits.map((w) => D(w.to)).join(', ')}, want one function besides the issue`);
   // the request's builder: between the two calls
   const [c1, c2] = calls, from = c1 + 7;
-  const f7170 = oneAt(img, [0x2c, 0x02, 0x1c], rule, 'loads of 7170', from, c2);
-  const f3074 = oneAt(img, [0x2c, 0x02, 0x0c], rule, 'loads of 3074', from, c2);
-  if (f7170 === null || f3074 === null) throw new Error(`${rule}: no ${f7170 === null ? 'source format 7170' : 'destination format 3074'} between the issue's calls ${D(c1)} and ${D(c2)}`);
+  const [form, ...others] = PLAY_FORMATS.map(([src, dst]) => {
+    const load = (v) => oneAt(img, [0x2c, v & 0xff, v >> 8], rule, `loads of ${v}`, from, c2);
+    return { src, dst, fs: load(src), fd: load(dst) };
+  }).filter((f) => f.fs !== null || f.fd !== null);
+  if (form === undefined || others.length) throw new Error(`${rule}: ${form === undefined ? 'no source format' : 'the formats of two libraries'} (${PLAY_FORMATS.map(([v]) => v).join(', ')}) between the issue's calls ${D(c1)} and ${D(c2)}`);
+  const { fs, fd } = form;
+  if (fs === null || fd === null) throw new Error(`${rule}: no ${fs === null ? `source format ${form.src}` : `destination format ${form.dst}`} between the issue's calls ${D(c1)} and ${D(c2)}`);
   // `movhu d0,(d8,An)` (f8 70..73), or of any Dm with anyD (f8 70..7f: E143's y offset is d1's, f8 76)
   const stores = (p, span = PLAY_FIELDS_SPAN, anyD = false) => { const out = [], mask = anyD ? 0xf0 : 0xfc; for (let q = p; q < p + span; q++) if (img[q] === 0xf8 && (img[q + 1] & mask) === 0x70) out.push([q, img[q + 2]]); return out; };
   const firstStore = (p, what) => {
@@ -10784,22 +11102,55 @@ export function playDecode(img, issue) {
     if (!s || s[0] > p + 8) throw new Error(`${rule}: no u16 store of the ${what} right after its load ${D(p)}`);
     return s[1];
   };
-  const F = firstStore(f7170 + 3, 'source format'), G = firstStore(f3074 + 3, 'destination format');
+  const F = firstStore(fs + 3, 'source format'), G = firstStore(fd + 3, 'destination format');
   const has = (p, offs, what, span, anyD) => { const got = stores(p, span, anyD).map(([, o]) => o); const lost = offs.filter((o) => !got.includes(o)); if (lost.length) throw new Error(`${rule}: no u16 store of the ${what} at ${lost.join(', ')} after ${D(p)}`); };
-  has(f7170, [F + 2, F + 4, F + 6, F + 8, F + 10], 'source\'s sizes');
-  has(f3074, [G + 2, G + 4, G + 6, G + 8, G + 10], 'destination\'s pitch, size and offsets', PLAY_DEST_SPAN, true);
-  const K = [5, 3].map((k) => f7170 - k).find((q) => bytesAt(img, q, [0xf8, 0x12]) && (q + 3 === f7170 || bytesAt(img, q + 3, [0x5e, 0x08])));
-  if (K === undefined) throw new Error(`${rule}: no \`mov d0,(K,a2)\` of the work buffer's bytes right before ${D(f7170)}`);
-  const ws = oneAt(img, [0xf8, 0x00, 0x08, 0x62], rule, 'work buffer stores', from, f7170);
-  let W = null;
-  for (let q = ws - 2; ws !== null && q >= ws - 0x10 && W === null; q--) if ((img[q] === 0x9a || img[q] === 0x22) && wholeTo(img, q, ws)) W = img[q + 1];
-  if (W === null) throw new Error(`${rule}: no \`mov W,a2\` or \`add W,a2\` before the work buffer's store ${ws === null ? '(none)' : D(ws)}`);
+  has(fs, [F + 2, F + 4, F + 6, F + 8, F + 10], 'source\'s sizes');
+  has(fd, [G + 2, G + 4, G + 6, G + 8, G + 10], 'destination\'s pitch, size and offsets', PLAY_DEST_SPAN, true);
+  // the work buffer: `mov (8,Am),d0` (f8 00..03 08), a `mov Dm,An` (f1 e0..ef) or not, `mov d0,(An)` (60..63)
+  const works = [];
+  for (let q = from; q < fs; q++) {
+    if (img[q] !== 0xf8 || img[q + 1] > 3 || img[q + 2] !== 8) continue;
+    const p = img[q + 3] === 0xf1 && (img[q + 4] & 0xf0) === 0xe0 ? q + 5 : q + 3, an = img[p] & 3;
+    if ((img[p] & 0xfc) !== 0x60 || (p > q + 3 && (img[q + 4] & 3) === an)) continue;
+    for (let w = q - 2; w >= q - PLAY_WORK_SPAN; w--) if ((img[w] === (0x90 | 5 * an) || img[w] === (0x20 | an)) && wholeTo(img, w, q)) { works.push([q, an, img[w + 1]]); break; }
+  }
+  if (works.length !== 1) throw new Error(`${rule}: ${works.length} stores of the work buffer behind \`mov W,An\` or \`add W,An\` before ${D(fs)}${works.map(([q]) => ` ${D(q)}`).join('')}, want one`);
+  const [[, an, W]] = works;
+  // its bytes: `mov Dm,(K,An)` (f8 10..1f) with the same An, then the format's load or a 2-byte load of an address register
+  // (`mov (d8,sp),An` 5c..5f, `mov Dm,An` f1 e0..ef)
+  const setAn = (q) => (img[q] & 0xfc) === 0x5c || (img[q] === 0xf1 && (img[q + 1] & 0xf0) === 0xe0);
+  const K = [fs - 5, fs - 3].find((q) => img[q] === 0xf8 && (img[q + 1] & 0xf3) === (0x10 | an) && (q + 3 === fs || setAn(q + 3)));
+  if (K === undefined) throw new Error(`${rule}: no \`mov Dm,(K,a${an})\` of the work buffer's bytes right before ${D(fs)}`);
   const ret = (c) => 0x50000000 + c.at + c.len;
   return {
     issue, issue_from: calls.map((c) => 0x50000000 + c + 7), wait: 0x50000000 + waits[0].to, wait_from: waits.map(ret),
     request: { src: 0, format: F, width: F + 4, height: F + 6, area_width: F + 8, area_height: F + 10, work: W, bytes: W + img[K + 2] },
     dest: { addr: 0, format: G, pitch: G + 2, width: G + 4, height: G + 6, x: G + 8, y: G + 10 },
   };
+}
+
+// The JPEG header maker's Huffman tables (fact 'play.dht', src/lab/playmod.mjs A-JPEGDHT-1): the run-time address of the
+// image's one whole DHT segment, ff c4 01 a2 and then four tables, each a class and id byte, 16 counts and as many codes
+// as they add up to: 0x00 and 0x01 of 12, 0x10 and 0x11 of 162 (E143 0x60626338: its op 0 copies the 420 bytes,
+// 0x50428f7f, D; the same bytes on all 19, X). Throws on none or two.
+const DHT_HEAD = [0xff, 0xc4, 0x01, 0xa2], DHT_CODES = new Map([[0x00, 12], [0x10, 162], [0x01, 12], [0x11, 162]]);
+export const PLAY_DHT_BYTES = 420;
+export function playDht(img) {
+  const found = [];
+  for (let o = img.indexOf(0xff); o >= 0; o = img.indexOf(0xff, o + 1)) {
+    if (img[o + 1] !== DHT_HEAD[1] || !bytesAt(img, o, DHT_HEAD)) continue;
+    const ids = new Set();
+    let p = o + DHT_HEAD.length;
+    while (p < o + PLAY_DHT_BYTES) {
+      const n = img.subarray(p + 1, p + 17).reduce((a, b) => a + b, 0);
+      if (DHT_CODES.get(img[p]) !== n) break;
+      ids.add(img[p]);
+      p += 17 + n;
+    }
+    if (p === o + PLAY_DHT_BYTES && ids.size === DHT_CODES.size) found.push(imageBase(img).base + o);
+  }
+  if (found.length !== 1) throw new Error(`playDht: ${found.length} DHT segments of the four tables${found.map((a) => ` ${h8(a)}`).join('')}, want one`);
+  return found[0];
 }
 
 // CPU 3's MDET_DL and the subject frames (facts 'subject' and 'mdet', src/lab/subject.mjs and mdet.mjs; the parts are
@@ -11063,7 +11414,7 @@ export function reactive(img, vt, what) {
 // evf}}, {rtos: {init_task, ta_wu, tsnd_sites}}, {store: {db_save, app_saves}}, {nvram: {write_op,
 // post, cflush_return, mirrors, b, replace_info, restore_saves, damage_check}}, {hw_timer: {ptr} or {table}}, {crt:
 // {clock_read}}, {touch_args: {write_len, read_len, read_addr}}, {dial: {select, select_end, table_ptr, table0, init}}, {ui_in: {task,
-// forward}}, {touch_start: {init, id_word}}, {ui_out_start: {init, task}}, {touch_mask: {word}},
+// forward}}, {touch_start: {init, id_word}}, {ui_out_start: {init, task}}, {pressure}, {touch_mask: {word}},
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
 // {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}}, {lens_lock} (null where the
 // lens state is not placed or has no lock), {reactives: {camera, still}} (none where a vtable is not placed) and {rec_file: {exif, init,
@@ -11177,6 +11528,8 @@ export function readPlacedFacts({ img, at }) {
   if (tpStart !== undefined) facts.touch_start = tpStart;
   const uiOut = kcb !== null && taSt !== null ? uiOutStart(img, kcb, taSt) : undefined;
   if (uiOut !== undefined) facts.ui_out_start = uiOut;
+  const syncSend = at(SYNC_SEND_E143), pressure = kcb !== null && taSt !== null && syncSend !== null ? pressureSensor(img, kcb, taSt, syncSend) : undefined;
+  if (pressure !== undefined) facts.pressure = pressure;
   const hasTouch = touchDriver(img);
   const tpMask = hasTouch ? at(TP_MASK_E143) : null;
   if (tpMask !== null) facts.touch_mask = { word: touchMask(img, tpMask) };
@@ -11239,10 +11592,24 @@ export function readPlacedFacts({ img, at }) {
   if (recF !== undefined) facts.take_exposure = takeExposure(img, at);
   // TAKE's shot for a still as H-SHOTALLOC allocates it, on the same bodies
   if (recF !== undefined) facts.take_shot = takeShot(img);
+  // the five parts of TAKE's protocol on the bodies before the OM-1, where all of them read (the older REC versions)
+  if (recF === undefined && facts.rec_file !== undefined) {
+    const { skip, ...parts } = takeProtocol(img, at, qewr);
+    if (skip === undefined) {
+      Object.assign(facts, parts);
+      const view = viewBank(img);                                                  // (the rec view its shot then has)
+      if (view !== undefined) facts.view_bank = view;
+      const serv = servMain(img);                                                  // (the service its events then need)
+      if (serv !== undefined) facts.serv_main = serv;
+    }
+  }
   // TAKE's own fills of a still's shot as H-TAKEFILLS runs them, on the same bodies
   if (recF !== undefined) facts.take_fills = takeFills(img, at, recF.exif);
-  // the play module's start and its view decode at the image library, on the same bodies
-  const playIssue = recF !== undefined ? at(PLAY_ISSUE_E143) : null, playStarts = recF !== undefined ? playTasks(img) : undefined;
+  // the play module's start on every body, its view decode at the image library where PLAY_DECODE asks for it (finding
+  // 193: not on the E118 family, where the port has E143's issue at the library's synchronous resize, of 19 callers), and
+  // the header maker's Huffman tables
+  const playStarts = playTasks(img), playIssue = playStarts?.some(([, name]) => name === 'PLAY_DECODE') ? at(PLAY_ISSUE_E143) : null;
+  facts.play.dht = playDht(img);
   if (playStarts !== undefined) facts.play.tasks = playStarts;
   if (playIssue !== null) facts.play.decode = playDecode(img, playIssue);
   // CPU 3's MDET and the subject frames, on the same bodies
@@ -11261,7 +11628,8 @@ export function readPlacedFacts({ img, at }) {
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
 // {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
-// {board: {tp_int}, touch_pin: {callback, gio_slots}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
+// {board: {tp_int}, touch_pin: {callback, gio_slots}}, {board: {compass_int}, compass: {init, callback, gio_slots,
+// id_word, ready, acc_init}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
 // {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate, protect}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
@@ -11379,6 +11747,8 @@ export function readFacts({ img, family, resLoad }) {
   facts.touch_int = touchIntWait(img) ?? null;
   const tpPin = touchIntPin(img, facts.board?.preload ?? []);
   if (tpPin !== undefined) { facts.board.tp_int = tpPin.board; facts.touch_pin = { callback: tpPin.callback, gio_slots: tpPin.gio_slots }; }
+  const compass = compassPin(img, facts.board?.preload ?? []);
+  if (compass !== undefined) { const { board, ...rest } = compass; facts.board.compass_int = board; facts.compass = rest; }
   const cbs = cbsIds(img);
   if (cbs !== undefined) facts.cbs = cbs;
   facts.mode_dial = modeDial(img);

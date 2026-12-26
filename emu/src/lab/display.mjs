@@ -1169,6 +1169,12 @@ export class DisplayLab extends OsdLab {
     this.vsc.set_line_ns(HDMI_CHANNEL, line);
     return this.line_ns.get('hdmi');
   }
+  // The HDMI part of the opened word where the channel does not run at its format's timing yet (the first open, or one of
+  // another format: another sink, src/lab/edid.mjs SINKS), else 0
+  hdmi_line_due() {
+    const mask = (this.sim.u32(OPENED_WORD) & HDMI_MASK) >>> 0;
+    return mask && this.line_ns.get('hdmi')?.format !== mask >>> 24 ? mask : 0;
+  }
   open(device) {
     if (K3) this.vsc.set_line_ns(lookup(DEVICE, device).channel, this.line_ns.get(device).line_ns);
     const d = lookup(DEVICE, device);

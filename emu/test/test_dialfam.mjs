@@ -1,10 +1,12 @@
-// The dials' encoder path on the bodies beside the E143 family (docs/model-survey.md finding 182), in-process sessions
+// The dials' encoder path on the bodies beside the E143 family (docs/model-survey.md findings 182 and 194), in-process sessions
 // of the body of OM_EMU_MODEL, or of the MODEL given:
 //   native   on the bodies whose encoder init has the form src/fw/facts.mjs encoderInit reads: H-ENCINIT and A-ENC-1 in
 //            use and H-DIALSTEP not; the block's rows enabled, its IRQ's handler the driver's. Each dial of the body, "+"
 //            and "-", on the shooting screen at P, in the menu and in playback: the handler and the reader run once, the
 //            counter writer never, UI_IN posts the dial's code once and the GUI reads its word. A turn of a channel the
-//            init did not enable is refused
+//            init did not enable is refused. On the four bodies whose init has two parts (POSITIONS) the driver's own
+//            disable then stops each channel and its enable starts it again, a row that is no channel (E118's grip 1 sub
+//            dial) turns by the writer, and a start without the second part is refused (the control)
 //   writer   the control, the same inputs with the Player's dial_writer: the writer once a detent, the handler and the
 //            reader never. Every step's codes, posted indexes, setting (at P), GUI state and shown frame are the native
 //            run's
@@ -19,12 +21,13 @@ const SETTINGS = [2, 86];                                         // MODE_EXPREV
 // the TG-5K's start ends in its date setting, which each of its five fields' OK leaves (docs/model-survey.md)
 const START_KEYS = { E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
 // the slots the init sets up (its loop's count) and the body's dials the lab wires
-export const DIALFAM_NATIVE = { E144: 3, E148: 2, E137: 3, E142: 2, E140: 2, E145: 1, E133: 1, E130: 2, E129: 1, E132: 1 };
+export const DIALFAM_NATIVE = { E144: 3, E148: 2, E137: 3, E142: 2, E140: 2, E145: 1, E133: 1, E130: 2, E129: 1, E132: 1, E125: 4, E118: 5, E122: 2, E120: 2 };
+// the init's second part, and the driver's enable and disable (D: E122's at 0x5017c38c, 0x5017c3e8)
+const POSITIONS = { E125: [0x500FEE2D, 0x5010342E, 0x5010348A], E118: [0x5016584A, 0x5016BBBE, 0x5016BC1A], E122: [0x5017710B, 0x5017C38C, 0x5017C3E8], E120: [0x5015D518, 0x50162164, 0x501621C0] };
 // what the rule's refusal names
-export const DIALFAM_REFUSED = { E139: /driver init 0x50113bcb at 0x5010f9c5 is of another form/, E134: /no encoder driver init/, E125: /0x5010326d at 0x500fece7 is of another form/,
-  E118: /0x5016b9f7 at 0x5016558b is of another form/, E120: /0x50161f9d at 0x5015d3a6 is of another form/, E122: /0x5017c1c5 at 0x50176fa8 is of another form/ };
+export const DIALFAM_REFUSED = { E139: /driver init 0x50113bcb at 0x5010f9c5 is of another form/, E134: /no encoder driver init/ };
 
-async function open(writer, model) {
+async function open(writer, model, mutant) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -32,7 +35,7 @@ async function open(writer, model) {
   const { BY_ID } = await import('../src/lab/play.mjs');
   const { disasm } = await import('../src/lab/hle.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}) }, env);
   pl.dial_writer = writer;
   pl.open_session();
   const s = pl.session, lab = s.lab, n = { isr: 0, reader: 0, writer: 0 };
@@ -95,10 +98,11 @@ export async function dialFamily(model) {
     }
     return { checks, bad };
   }
-  const { s, f, lab } = t, enc = lab.sim.m.devices.encoder;
-  ok(same(used(t), ['A-ENC-1', 'H-ENCINIT']) && s.encoder_refused === null, `H-ENCINIT and A-ENC-1 in H-DIALSTEP's place: ${used(t)}`);
+  const { s, f, lab } = t, enc = lab.sim.m.devices.encoder, two = POSITIONS[model], pins = model === 'E118' ? ['H-DIALSTEP'] : [];
+  ok(same(used(t), ['A-ENC-1', ...pins, 'H-ENCINIT']) && s.encoder_refused === null, `H-ENCINIT and A-ENC-1 in H-DIALSTEP's place: ${used(t)}`);
   if (!s.encoder) return { checks, bad: [...bad, 'no encoder path'] };
-  ok(f.count === DIALFAM_NATIVE[model] && s.encoder.rows.length === f.count && s.encoder.rows.every((r) => enc.enabled(r.channel)), `${f.count} rows, each channel enabled: ${J(s.encoder.rows)}`);
+  ok(f.count === DIALFAM_NATIVE[model] && s.encoder.rows.length === f.count && s.encoder.rows.every((r) => r.channel === null || enc.enabled(r.channel)) &&
+    s.encoder.rows.filter((r) => r.channel === null).length === pins.length && f.positions === two?.[0], `${f.count} rows, each channel enabled: ${J(s.encoder.rows)}`);
   const off = [0, 1, 2, 3].find((c) => !enc.enabled(c));
   let refused = null;
   if (off !== undefined) try { enc.turn(off, 1); } catch (e) { refused = e.message; }
@@ -111,6 +115,25 @@ export async function dialFamily(model) {
   ok(same([...enc.counter], c0), `the counters back at ${c0}: ${[...enc.counter]}`);
   ok(a.screens.start === SHOOTING && a.screens.menu !== SHOOTING && a.screens.back === SHOOTING && a.screens.play !== SHOOTING, `the screens: ${J(a.screens)}`);
   for (const where of ['shooting', 'menu', 'playback']) ok(a.out.some((x) => x.at.startsWith(where) && x.moved), `${where}: a detent changes the GUI's state or its frame (the compare below is not vacuous)`);
+  if (pins.length) {
+    Object.assign(t.n, { isr: 0, reader: 0, writer: 0 });
+    const r = s.dial_input('grip1_sub', 1);
+    ok(r.dial.path === 'writer' && r.dial.slot === 4 && same([t.n.isr, t.n.reader, t.n.writer], [0, 0, 1]), `the grip 1 sub dial, on port pins, turns by the writer: ${J(r.dial)} ${J(t.n)}`);
+  }
+  if (two) {
+    const chans = s.encoder.rows.map((r) => r.channel).filter((x) => x !== null), run = () => [0, 1].map((b) => enc.run[b]);
+    for (const x of chans) lab.call(two[2], { d0: x }, null, null, 200000);
+    let no = 0;
+    for (const x of chans) try { enc.turn(x, 1); } catch { no++; }
+    ok(chans.every((x) => !enc.enabled(x)) && same(run(), [0, 0]) && no === chans.length, `the driver's disable stops channels ${chans} and the banks, their turns refused: ${J(enc.info())}`);
+    for (const x of chans) lab.call(two[1], { d0: x }, null, null, 200000);
+    Object.assign(t.n, { isr: 0, reader: 0, writer: 0 });
+    const r = s.dial_input('main', 1);
+    ok(chans.every((x) => enc.enabled(x)) && enc.errors.length === 0 && same([t.n.isr, t.n.reader, t.n.writer], [1, 1, 0]), `its enable starts them again and a detent is read: ${J(t.n)} ${J(r.dial)} ${J(enc.info())}`);
+    let stop = null;
+    try { await open(false, model, 'no-encpositions'); } catch (e) { stop = e.message; }
+    ok(/slots .* positions \(\+18\) are not their counters/.test(stop ?? ''), `without the second part the slots keep the init's 1, refused: ${stop}`);
+  }
   const c = await open(true, model);
   ok(same(used(c), ['H-DIALSTEP']) && c.s.encoder === null, `dial_writer: H-DIALSTEP alone: ${used(c)}`);
   const b = run(c);

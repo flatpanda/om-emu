@@ -547,8 +547,11 @@ export async function dialFunctions() {
     for (const [e, mainSet, subSet] of [[77, AV, EXP], [89, TV, EXP], [90, TV, AV]]) { set('MODE_EXPOSE', e); pair(`Movie, MODE_EXPOSE ${e}`, mainSet, subSet); }
     set('MODE_EXPOSE', 76);
     sw('lever', 0); set('MODE_MOVIE_LEVER_SWITCH_TYPE', 8);
-    // the four CHANGE settings of 76 name MODE_MIC_LEVEL (650), which the application steps itself, as 652 here
-    pair('Movie P, CHANGE', 'MODE_MIC_LEVEL_LINE_IN', 'MODE_MIC_LEVEL_LINE_IN', ['main', 'sub'], null);
+    // the four CHANGE settings of 76 name MODE_MIC_LEVEL (650), which the application steps itself: 650 with the
+    // microphone jack empty, the start, and 652 with a plug in it (docs/hle-gaps/4.5.md 4.5.8)
+    pair('Movie P, CHANGE', 'MODE_MIC_LEVEL', 'MODE_MIC_LEVEL', ['main', 'sub'], null);
+    sw('fw_1712', 0);
+    pair('Movie P, CHANGE, a microphone plugged in', 'MODE_MIC_LEVEL_LINE_IN', 'MODE_MIC_LEVEL_LINE_IN', ['main', 'sub'], null);
   }
   pl.close_session?.();
   return { checks, bad };

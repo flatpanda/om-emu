@@ -222,13 +222,15 @@
 //               came) (I: on the camera EXP_MOVIE answers at the front end's frame event, 4.2.3; the order is the
 //               firmware's need, the time not read). RdyFcsTake's 0x600 runs natively under take_still (4 -> 5,
 //               its EXP side as round 2's). The mutant no-aehold answers both after the 0x601's step (the control)
-//   S-AFINFO    TAKE_MAIN's record fill 0x503bcd51 calls the AF library's still information 0x509b08f0 (at
-//               0x503bceee), whose 0x508c9bfe runs the library's per-mode function through 0xa33b262c (0x508c9cdd), an
-//               image-library job on the unit at 0x9c600000 the lab does not model (op 3, mode 0): not run, as the AF
-//               library does not run in the lab (S-AFRESULT's reason); the AF fields it writes into the record are not
-//               written (I). One call of it runs natively in its place: Focus BKT's and Focus Stacking's plan
-//               0x508c23f9 (0x508c9d04), which sets the step from the lens's record on the series' first frame and does
-//               nothing with both off (docs/hle-gaps/4.4.md 4.4.15; the mutant no-focusplan leaves it out)
+//   (the AF maker-note fill 0x509b08f0, which TAKE_MAIN's record fill 0x503bcd51 calls at 0x503bceee, runs natively
+//               since docs/hle-gaps/4.3.md 4.3.94: the AF point and the result's words the AF library wrote at S-FCSREQ's
+//               report (0x508c9dce), the copy of FCS's log (0x508caa31, a job of the image library), and Focus BKT's and
+//               Focus Stacking's plan 0x508c23f9 (at 0x508c9d04; docs/hle-gaps/4.4.md 4.4.15). What FCS itself would have
+//               measured, its log and its blocks, is 0: FCS's AF does not run)
+//   S-AFMKNT    that fill where takepic has no shot's record: a frame of a sequential whose shot id is 0 (X: Multiple
+//               Exposure's in the drive 40, past its two shots). TAKE's look-up 0x503afc3e logs it and gives 0, and
+//               takepic goes on. The fill's copy to 0 + 41052 lies on the lab's memory only in part, which the unit's
+//               model refuses, so the call returns at once (rec.mjs has its other use, with H-TAKEFILLS)
 //   S-DARKSUB   a shot with a dark frame (B, a long time of M or S; docs/hle-gaps/4.3.md 4.3.76): the image library's
 //               job that takes the dark frame off the exposure, at TAKE_MAIN's call of it (0x503bdd9c): not run, status
 //               0. S-TAKEPIC holds BULB's exposure open and times the dark frame (still_step, still_open_stop,
@@ -255,7 +257,7 @@ import { STATE_READ } from './mec.mjs';
 import { startsFor } from './cpu1.mjs';
 import { CamFe } from '../dev/camfe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
-import { TAKE_FILLS_E143, PIXEL_MAP_E143 } from '../fw/facts-const.mjs';
+import { PIXEL_MAP_E143 } from '../fw/facts-const.mjs';
 
 class TakeError extends FirmwareError {}
 
@@ -493,7 +495,7 @@ const STILL = {
   // (flash area 5, below the .BIN's data blocks) read into a buffer that only the driver's request takes (+48 of the
   // pass's parameter, D); E143 has no such pass in this state (S-DARKSUB)
   camera_flash: { at: 0x418C0000, size: 0x140000, read: 0x10200 },
-  afinfo: A(0x509B08F0), af_area: [0, 0, 1, 1],   // (S-AFMKNT's areas, rec.mjs AF_AREA)
+  afinfo: A(0x509B08F0),                          // the AF maker-note fill (S-AFMKNT without a record)
 };
 // TAKE_MAIN's state ContEnd: the end of a sequential or an AE bracket, from the states between two pictures (its
 // continuation 0x503b4a74 goes on to StlEnd1; docs/hle-gaps/4.6.md 4.6.29)
@@ -541,13 +543,11 @@ const SERIES = {
   prepro_sent: A(0x503C0EE9), slot_find: A(0x5054E61B), slot_take: A(0x5054E855), flag: A(0x6004365A), callback: A(0x503C0FBF),
   bit: 2, owner: 1, packet: 316, taken: A(0x5053976D), at: null,   // (at: slot_reader's {callback, status}, at first use)
 };
-// Focus BKT and Focus Stacking (docs/hle-gaps/4.4.md 4.4.15): the AF library's plan of the series (0x508c23f9, called
-// by the AF maker-note fill at 0x508c9d04: the step and Focus Stacking's targets; it stores {the step u16, the target's
-// number u8} in the shot's record at the offsets of the two stores after it, 0x508c9d11 `movhu d0,(d32,a2)` and
-// 0x508c9d1a `movbu d0,(d32,a2)`), the two settings it tests (the ids of its `mov imm32,d0` at 0x508c23fc and
+// Focus BKT and Focus Stacking (docs/hle-gaps/4.4.md 4.4.15): the two settings the AF library's plan of the series
+// (0x508c23f9, called by the AF maker-note fill at 0x508c9d04) tests (the ids of its `mov imm32,d0` at 0x508c23fc and
 // 0x508c2418), and the lens driver's aperture module (0x506ee09e, a0 its request block)
 const FOCUS_SERIES = {
-  plan: A(0x508C23F9), stores: [A(0x508C9D11), A(0x508C9D1A)], settings: [A(0x508C23FC), A(0x508C2418)], drive: A(0x506EE09E),
+  settings: [A(0x508C23FC), A(0x508C2418)], drive: A(0x506EE09E),
   block: 32, av_at: 6, busy: A(0x6296E242), at: null,           // (at: focus_series's reading, at first use)
 };
 function focus_series(image) {
@@ -556,8 +556,7 @@ function focus_series(image) {
     if (image[o] !== 0xFC || image[o + 1] !== op) throw new TakeError(`Focus BKT: ${h8(a)} is not the instruction fc ${op.toString(16)} read on E143`);
     return (image[o + 2] | image[o + 3] << 8 | image[o + 4] << 16 | image[o + 5] << 24) >>> 0;
   };
-  const F = FOCUS_SERIES;
-  return { step: imm(F.stores[0], 0x72), number: imm(F.stores[1], 0x52), settings: F.settings.map((a) => imm(a, 0xCC)) };
+  return { settings: FOCUS_SERIES.settings.map((a) => imm(a, 0xCC)) };
 }
 // where REC_MAIN's reader finds the callback and the status in the packet it took (D): its `calls (a0)` SERIES.taken
 // follows `mov (X,sp),a0; movhu (Y,sp),d0` (5c X; f8 bc Y), and the packet lies at `mov sp,a3; add B,a3` (3f 23 B),
@@ -749,7 +748,7 @@ export class TakeProbe {
     this.still_reqs = [];                                 // S-TAKEPIC's StlTake requests {kind, q, cb, events, t_ns}
     this.live_readouts = 0;                               // LIVE TIME's, taken while it was open
     this.darksubs = 0;                                    // S-DARKSUB's jobs not run
-    this.afinfo_skips = 0;                                // S-AFINFO's calls not run
+    this.afinfo_skips = 0;                                // S-AFMKNT's calls without a record, not run
     this.exp601_calls = 0;                                // S-TAKEAE's 0x601 callbacks
     this.ae601 = null;                                    // S-TAKEAE's open 0x601 AE {items, answer, p} (round 3)
     this.stbseq_tid = null;                               // H-STBSEQ's task
@@ -1430,9 +1429,9 @@ export class TakeProbe {
     lab.observe(STILL.exp601.handler, (l, r) => this.exp601(r), 'S-TAKEAE (TAKE_EXPOSE 0x601)');
     lab.observe(STILL.exp601.end, () => this.ae601_release(`TAKE_EXPOSE's still end ${h8(STILL.exp601.end)}`), 'S-TAKEAE (the still end)');
     lab.observe(STILL.exp601.stlend2_exit, () => this.ae601_release(`StlEnd2's exit ${h8(STILL.exp601.stlend2_exit)}`), 'S-TAKEAE (StlEnd2\'s exit)');
-    lab.hook(STILL.afinfo, (h, r) => this.afinfo(h, r), 'S-AFINFO');
     if (this.s.opts.mutant !== 'no-recprepro') lab.observe(SERIES.prepro_sent, (l, r) => this.series_prepro(r), 'S-RECPREPRO');
     lab.hook(STILL.darksub, (h, r) => this.darksub(h, r), 'S-DARKSUB');
+    lab.hook(STILL.afinfo, (h, r) => this.afinfo(h, r), 'S-AFMKNT (no record)');
     const nand = this.s.storage?.f.nand.access;
     if (nand && lab.hooks.has(runtime(nand))) lab.wrap(nand, (prev) => (h, r) => this.camera_flash(h, r, prev));
     lab.observe(STILL.live_add, (l, r) => this.live_add(r), 'LIVE TIME\'s sum');
@@ -1642,18 +1641,12 @@ export class TakeProbe {
     this.pending.push(...a.items);
     this.log.push(['ae', `TAKE_EXPOSE 0x601 (parameter ${h8(a.p)}): its AE ends at ${why}: ${a.items.length} answers after the step (S-TAKEAE)`]);
   }
-  // S-AFMKNT on the still states (the header's StlTake paragraph; rec.mjs's, which H-TAKEFILLS installs for its own
-  // takepic): the AF maker-note fill on the record a0, not run; the two crop areas the full frame, as rec.mjs's
+  // the AF maker-note fill on the record a0: native, but for a frame without a shot (S-AFMKNT)
   afinfo(h, r) {
-    const rec = r.a0 >>> 0;
-    // (the record's crop offsets by the body's rule, fact take_fills: E146's 0x9d78 and 0x9d80, E143's and E147's
-    // 0x9e80 and 0x9e88)
-    for (const at of fact('take_fills', TAKE_FILLS_E143).pic.crop) this.lab.sim.write(rec + at, pack('<HHHH', ...STILL.af_area));
+    if (r.a0 >>> 0) return this.lab.passthrough(r);
     this.afinfo_skips += 1;
-    this.log.push(['afinfo', `the AF maker-note fill ${h8(STILL.afinfo)} on the record ${h8(rec)} from ${h8(disasm(r.mdr))}: not run, its crop areas the full frame (S-AFMKNT)`]);
-    if (this.s.opts.mutant === 'no-focusplan') return h.finish(r, {});
-    const F = FOCUS_SERIES, at = (F.at ??= focus_series(this.lab.image));
-    h.finish_after(r, F.plan, { a0: rec + at.step, a1: rec + at.number }, h.frame(F.plan));
+    this.log.push(['afinfo', `the AF maker-note fill ${h8(STILL.afinfo)} without a record from ${h8(disasm(r.mdr))}: not run (S-AFMKNT)`]);
+    return h.finish(r, {});
   }
   // The lens's part of a capture request 7 in a Focus BKT or Focus Stacking series, which S-TAKEPIC takes whole:
   // cam.c's still sequence asks its lens sub-module to stop the lens down before the exposure (cam_lens's request 128
@@ -1929,12 +1922,15 @@ export class TakeProbe {
     return `reply {0, token 0x${w[1].toString(16)}, 0} to TAKE_POST`;
   }
   // S-TAKEREQ / S-TAKEBC: StlTake's BC_EXEC command (w its words): BC's reply {0, token, parameter} on TAKE_POST after
-  // the step; for command 2 then BC's driver completion, the parameter's word 0 (calls)
+  // the step; for command 2 with a parameter then BC's driver completion, the parameter's word 0 (calls)
   still_bc_exec(q, w, bc) {
     const lab = this.lab;
     this.pending.push({ what: `{0, 0x${w[1].toString(16)}, ${h8(w[3])}} -> TAKE_POST (BC_EXEC ${w[2]}'s reply)`, run: () => this.reply(TAKE_POST, [0, w[1], w[3]]) });
     if (!bc.callback) return `S-TAKEREQ: BC's reply {0, token 0x${w[1].toString(16)}, parameter} to TAKE_POST`;
-    const cb = w[3] ? lab.sim.u32(w[3]) >>> 0 : 0;
+    // (HsContTake's in a High Res Shot on a tripod has no parameter: TAKE_MAIN's 0x503b2c9b clears it where its d0 is not
+    // 1, and BC's handler takes none as no completion, `cmp 0,a1; beq` at 0x501400c7, D; docs/hle-gaps/4.3.md 4.3.93)
+    if (w[3] >>> 0 === 0) return `S-TAKEREQ: BC's reply {0, token 0x${w[1].toString(16)}, 0} to TAKE_POST; no parameter, so no driver completion`;
+    const cb = lab.sim.u32(w[3]) >>> 0;
     if (!cb) throw new TakeError(`S-TAKEBC: TAKE_MAIN's BC_EXEC command ${w[2]} has the parameter ${h8(w[3])} with no completion in its word 0`);
     this.pending.push({ what: `S-TAKEBC: BC_EXEC ${w[2]}'s driver completion ${h8(disasm(cb))}`, run: () => lab.calls(disasm(cb), { d0: 0 }, undefined, undefined, LIMIT) });
     this.bc_answers.push({ command: `exec ${w[2]}`, record: w[3], t_ns: lab.lab_time() });

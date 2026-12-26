@@ -14,7 +14,13 @@
 // It is sent with the panel's request at the scene's attach, once the output opens with the live view already on, and
 // after S-THROUGH's restart, where the application took IMG1 off channel 0 meanwhile. The frames then follow by
 // themselves, since both channels fetch the one bank. With the device closed (the unplug) the attach and the permit are
-// dropped. The mutant hdmi-no-view sends nothing (test/test_hdmi.mjs hdmiLiveSession's control).
+// dropped; between the cable's removal and that close nothing is sent (X, E146 with a 480p sink: the panel's new
+// attach 50 ms after the unplug brought a request for channel 0 with it, and the TH API, whose output was closing,
+// left img[0] 0).
+//
+// A 480p output's pixels are not square: the firmware's view getter gives its 720 x 480 the shape 4:3 (X), so the
+// request takes the part of the scene that has that shape, as on the panels (lvarea.mjs pixelShape). The mutant
+// hdmi-no-view sends nothing (test/test_hdmi.mjs hdmiLiveSession's control).
 import { ThRequest, HDMI_CHANNEL, HDMI_MASK, HDMI_TYPE, OPENED_WORD, PERMIT_WORD, IMG_STATE, IMG_STATE_STRIDE }
   from './display.mjs';
 import { lvArea, sensorCrop, tapsInside } from './lvarea.mjs';
@@ -32,6 +38,7 @@ export class HdmiView {
     this.frame = null;             // the scene's frame in the bank: its size and place
     this.sent = null;              // the geometry of the request it holds
     this.sends = 0;
+    this.pixel = null;             // an output pixel's width by its height, read once each time it opens
   }
   // the scene's attach (scene_attach): this channel's request with the panel's, from the frame it has just loaded
   attach() {
@@ -45,14 +52,15 @@ export class HdmiView {
   // the request's geometry now: the rectangle of the output and the middle part of the frame with its aspect ratio
   geometry() {
     const { s, frame } = this, view = (s.lv_native() ? s.hist_area(HDMI_TYPE) ?? lvArea(s.lab, 'hdmi') : null) ?? VIEW;
-    const [part, size] = sensorCrop(view.size, frame.size), [[x, y], src] = tapsInside(part, size, view.size, frame.size);
+    const [part, size] = sensorCrop([view.size[0] * (this.pixel ?? 1), view.size[1]], frame.size), [[x, y], src] = tapsInside(part, size, view.size, frame.size);
     return { crop: [frame.at[0] + x, frame.at[1] + y], src, size: view.size, at: view.at };
   }
   // Called at a step's end (CamApp.pump), where the harness may call the firmware
   sync() {
     const { s } = this, { lab } = s;
     if (!this.open() || !lab.line_ns.has('hdmi')) { this.closed(); return; }
-    if (!this.due || s.lv === null || !s.scene?.liveview || s.through_off || s.opts.mutant === 'hdmi-no-view') return;
+    if (!this.due || s.lv === null || !s.scene?.liveview || s.through_off || !s.hdmi_plugged || s.opts.mutant === 'hdmi-no-view') return;
+    if (this.pixel === null) this.pixel = (s.lv_native() ? lvArea(lab, 'hdmi')?.pixel : null) ?? 1;
     const g = this.geometry(), held = this.held();
     // (while the application's histogram runs on the output its area holds, and the setting's waits: play.mjs hist_message)
     this.due = held && s.lv_native() && s.hist_area(HDMI_TYPE) !== null;
@@ -65,7 +73,7 @@ export class HdmiView {
   // the application's histogram starts on the output (play.mjs lv_follow): its area first; true when it sent
   follow() {
     const { s } = this;
-    if (!s.lv_native() || s.hist_area(HDMI_TYPE) === null || !this.held() || !(s.lab.sim.u32(PERMIT_WORD) & HDMI_TYPE)) return false;
+    if (!s.hdmi_plugged || !s.lv_native() || s.hist_area(HDMI_TYPE) === null || !this.held() || !(s.lab.sim.u32(PERMIT_WORD) & HDMI_TYPE)) return false;
     const g = this.geometry();
     if (deepEqual(g, this.sent)) return false;
     this.request(g, true);
@@ -79,6 +87,7 @@ export class HdmiView {
   }
   closed() {
     this.due = true;
+    this.pixel = null;
     if (this.start === null) return;
     const { lab } = this.s;
     this.start = null;

@@ -6,10 +6,12 @@
 //                   bit and bit 5; a re-arm keeps the stream going and a slot ending with the other not armed is an
 //                   underrun; an end whose last interrupt was not taken counts an overrun; TX run cleared lets the
 //                   slot playing play out with no interrupt; a start while that slot plays cuts it, its frames played
-//                   so far handed over; the played slots come out of take() in order with their start times; +0x20
-//                   bit 24 (the port enable's) kept as storage; refused: an RX start without RX enabled, an RX arm
-//                   of an empty slot, a start without the port and TX enabled or with another format, an arm of a slot
-//                   outside memory, another +0x44 bit, a halfword, a debugger write, an SCA run that is not a copy; the direct play's template
+//                   so far handed over; TX enable cleared while a slot plays reads 1 until that slot's end and starts
+//                   no other (A-AUDIO-3, docs/hle-gaps/4.5.md 4.5.8), RX enable the same; the played slots come out of
+//                   take() in order with their start times; +0x20 bit 24 (the port enable's) kept as storage; refused:
+//                   an RX start without RX enabled, an RX arm of an empty slot, a start without the port and TX enabled
+//                   or with another format, an arm of a slot outside memory, another +0x44 bit, a halfword, a debugger
+//                   write, an SCA run that is not a copy; the direct play's template
 //                   with the whole sound in slot A and slot B armed empty: one interrupt at A's end with TX enable
 //                   cleared by the port, then none; the SCA page's storage; its copy (A-SCA-1, docs/hle-gaps/4.5.md
 //                   4.5.7) in the driver's register order: the bytes at the run's end and not before, status bit 5 and
@@ -44,9 +46,12 @@
 //                   converter 0x50aa7439, the gain stage at 0 dB; IRQ 43 every 4 ms of lab time with one cmd 3 per
 //                   period; the codec's register writes; the WAV's samples out of session.audio in order, unchanged,
 //                   as back-to-back events; the port stopped by the firmware at the sound's end with no underrun;
-//                   H-AUDTIME's steps taken; the slot left at its end indexes (no post_end); then twice more, each
+//                   H-AUDTIME's steps taken; one post_end at the last period's interrupt (A-AUDIO-3, 4.5.8), the slot
+//                   ended (-3, -3), command_play_stop (cmd 0x46) then answers 0; then twice more, each
 //                   after UI_OUT's release of the last (cmd 0x49 and the player's close, as its end handler
 //                   0x5014fb87 sends them): each play's samples once, 25 slots, 24 cmd 3, one stop and the port idle,
+//                   one post_end; a stop in the middle of a sound (cmd 0x46), which ends within 8 periods; the control,
+//                   TX enable read back as written (the port before A-AUDIO-3): no post_end;
 //                   both play slots free after the last release; without a release (the firmware's own) two plays
 //                   hold both slots and a third gets none and plays the ring on with no cmd 3 and no stop; and a
 //                   session with --audio off has no port and does not list them
@@ -124,6 +129,22 @@ function portTests(ok) {
   clock.advance(t4 + 3 * PERIOD_NS, false);
   const t5 = p.take();
   ok(t5.length === 1 && t5[0].t_ns === t4 && rd(TX_STATUS) === 0 && p.playing === null && p.armed[1] !== null, `TX run cleared: the slot playing plays out with no interrupt and slot B does not start (${t5.length} block(s), status 0x${rd(TX_STATUS).toString(16)})`);
+  // A-AUDIO-3: TX enable cleared while slot A plays, slot B armed: it reads 1 to A's end, whose interrupt finds it clear
+  // and nothing playing; setting it again before is refused; with nothing playing the clear reads back at once
+  wr(TX_ADDR[0], A0 >>> 4); wr(TX_STATUS, ARM[0]);
+  const th = clock.t, sh = { ...p.stats };
+  wr(CTRL, 0x31); wr(TX_CTRL, FMT30);
+  const held = [rd(TX_CTRL) & 4];
+  ok(throwsAs(() => wr(TX_CTRL, FMT30 | 4), BUS), 'TX enable set again while its clear waits for the slot\'s end is a bus error');
+  clock.advance(th + PERIOD_NS - 1, true); held.push(rd(TX_CTRL) & 4, rd(TX_STATUS));
+  clock.advance(th + PERIOD_NS, true); held.push(rd(TX_CTRL) & 4, rd(TX_STATUS));
+  ok(held.join() === [4, 4, 0, 0, S_DONE[0] | S_SLOT].join() && line() && p.playing === null && p.armed[1] !== null, `A-AUDIO-3: TX enable cleared while a slot plays reads 1 until its end, whose interrupt finds it clear: ${held}`);
+  wr(TX_STATUS, 0x3f); wr(CTRL, 0x11);
+  clock.advance(th + 3 * PERIOD_NS, false);
+  ok(p.take().length === 1 && p.stats.irqs === sh.irqs + 1 && p.stats.underruns === sh.underruns && rd(TX_STATUS) === 0, `A-AUDIO-3: the armed slot B does not start and no underrun is counted: ${JSON.stringify(p.stats)}`);
+  wr(TX_CTRL, FMT30 | 4); wr(TX_CTRL, FMT30);
+  ok((rd(TX_CTRL) & 4) === 0, 'with nothing playing a clear of TX enable reads back at once');
+  wr(TX_CTRL, FMT30 | 4); wr(TX_STATUS, 0x3f);
   // a start while a stopped sound's last slot plays cuts that slot there
   p.take();
   const a2 = fill(A0, 9);
@@ -145,7 +166,7 @@ function portTests(ok) {
   ok(rd(0x20) === 0x01000000, 'the ISR\'s write-back of it keeps it');
   // refusals
   for (const [what, fn] of [['an RX start without RX enabled', () => wr(CTRL, 0x51)], ['an RX arm of an empty slot', () => wr(0x20, 0x300)], ['another +0x44 bit', () => wr(TX_STATUS, 0x1000)], ['a halfword read', () => rd(TX_CTRL, 2)], ['an unaligned write', () => wr(0x31, 0)],
-    ['a debugger write', () => p.write(TX_CTRL, 0, 4, true)], ['an arm outside memory', () => { wr(TX_ADDR[0], 0x01000000); wr(TX_STATUS, ARM[0]); }],
+    ['a debugger write', () => p.write(TX_CTRL, 0, 4, true)], ['an arm outside memory', () => { wr(TX_ADDR[0], 0x09000000); wr(TX_STATUS, ARM[0]); }],
     ['an SCA run that is not configured', () => { p.scaWrite(SCA_START, 1, 4, false); p.scaWrite(SCA_GO, 1, 4, false); }],
     ['the SCA\'s slot 1', () => p.scaWrite(SCA_START, 0x10, 4, false)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
   wr(0x20, 0);
@@ -241,6 +262,8 @@ function chipTests(ok) {
   ok(throwsAs(() => c.transfer(Uint8Array.of(0x00, 0x0a, 0x01), 0), Wm8946Error) && throwsAs(() => c.transfer(Uint8Array.of(0x00, 0x0a), 2), Wm8946Error), 'a frame of another form is refused');
   c.transfer(Uint8Array.of(0x00, 0x28, 0x00, 0x75), 0);
   ok(JSON.stringify(c.volume()) === JSON.stringify({ '0x0a': 0x1c0, '0x28': 0x75 }) && VOLUME_REGS.includes(0x47), `the volume registers written: ${JSON.stringify(c.volume())}`);
+  c.tx_start(5); c.transfer(Uint8Array.of(0, 0x05, 0, 0x08), 0); c.tx_start(9);
+  ok(JSON.stringify(c.starts) === JSON.stringify([{ t_ns: 5, volume: c.volume(), mute: null }, { t_ns: 9, volume: c.volume(), mute: true }]) && c.status().start === c.starts[1], `the volume registers and the mute as they stand at each TX start: ${JSON.stringify(c.starts)}`);
 }
 
 function sinkTests(ok) {
@@ -325,6 +348,18 @@ function rxTests(ok) {
   wr(CTRL, 0x11);
   clock.advance(t3 + 6 * PERIOD_NS, true);
   ok(p.recording === null && p.rxStats.stops === stops + 1 && held(B) && rd(RX_STATUS) === 0 && !line(), 'RX run cleared ends the slot being recorded at once: nothing written, no interrupt');
+  // A-AUDIO-3: RX enable cleared while slot A records reads 1 to its end, which writes the slot and starts no other
+  mark();
+  wr(RX_ADDR[0], A >>> 4); wr(RX_ADDR[1], B >>> 4); wr(RX_STATUS, RX_ARM[0] | RX_ARM[1]);
+  const th = clock.t, sh = { ...p.rxStats };
+  wr(CTRL, 0x51); wr(RX_CTRL, RFMT0C);
+  const kept = [rd(RX_CTRL) & 4];
+  ok(throwsAs(() => wr(RX_CTRL, RFMT0C | 4), BUS), 'RX enable set again while its clear waits for the slot\'s end is a bus error');
+  clock.advance(th + PERIOD_NS, true); kept.push(rd(RX_CTRL) & 4, rd(RX_STATUS) & 0xf);
+  clock.advance(th + 3 * PERIOD_NS, true);
+  ok(kept.join() === [4, 0, R_DONE[0]].join() && silent(A) && held(B) && p.recording === null && p.rxStats.slots === sh.slots + 1 && p.rxStats.overruns === sh.overruns,
+    `A-AUDIO-3: RX enable cleared while a slot records reads 1 until its end, and slot B does not start: ${kept}, ${JSON.stringify(p.rxStats)}`);
+  wr(CTRL, 0x11); wr(RX_STATUS, 0xf); wr(RX_CTRL, RFMT0C | 4);
   // TX and RX together: each its own slots and status
   mark();
   const T = 0xA4300000;
@@ -359,7 +394,7 @@ function rxTests(ok) {
   ok(p.rxFormat?.rate === 96000 && p.rxFormat.bytes === 3 && early === 0 && rd(RX_STATUS) === R_DONE[0] && m.dbgRead(A, SLOT24).every((v) => v === 0) && m.dbgRead(A + SLOT24, SLOT24).every((v) => v === 0x5a),
     `the 24-bit RX template records 2304 bytes in 4 ms (${p.rxFormat?.name}, status 0x${early.toString(16)} then 0x${rd(RX_STATUS).toString(16)})`);
   wr(CTRL, 0x11); wr(RX_STATUS, 0xf); wr(RX_FMT_A, RFMT04); wr(RX_CTRL, RFMT0C | 4); wr(RX_ADDR[1], B >>> 4); wr(RX_LEN[0], SLOT); wr(RX_LEN[1], SLOT);
-  for (const [what, fn] of [['an RX arm outside memory', () => { wr(RX_ADDR[0], 0x01000000); wr(RX_STATUS, RX_ARM[0]); }], ['another +0x20 bit', () => wr(RX_STATUS, 0x10)],
+  for (const [what, fn] of [['an RX arm outside memory', () => { wr(RX_ADDR[0], 0x09000000); wr(RX_STATUS, RX_ARM[0]); }], ['another +0x20 bit', () => wr(RX_STATUS, 0x10)],
     ['a halfword +0x20 write', () => wr(RX_STATUS, 0, 2)]]) ok(throwsAs(fn, BUS), `${what} is a bus error`);
 }
 
@@ -547,6 +582,8 @@ const SLOTS = 0x62AF27E0, SLOT_SIZE = 172, SLOTS_USED = 0x62AF27D4;
 const WAV_AT = 0xA4000040;                 // UI_OUT's sound buffer 0xa4000000 (D), the data chunk at +0x6c: not 128-aligned
 const SEQ = { 0x50AAC292: 'aud_seq_play', 0x50AAC5A2: 'play start', 0x50AA8D9B: 'TX open', 0x50AAD28A: 'flag 0xed', 0x50AA8E9A: 'TX start' };
 const DTQ_POST = 0x50A644AE, COPY_MEMCPY = 0x50AA7439, GAIN = 0x50AA8A63, ISR = 0x50AA90E2, PERIOD_CB = 0x50AAD2A0, COPY_CMD3 = 0x50AA79E6;
+// the period callback's post_end (it calls the descriptor's +68, 0x50aad55d) and a bare `retf` for that +68 to name, D
+const POST_END = 0x50AAD55D, RETF = 0x50AA95AD;
 
 // a 96 kHz 24-bit stereo WAV of `frames` frames, and its samples' upper 16 bits
 function labWav24(frames) {
@@ -595,7 +632,7 @@ export async function audioHwSession() {
     `the status lists H-AUDSTART, S-WM8946, A-WM8946-1, A-AUDIO-1 and H-AUDTIME (CPU 2 native): ${used.filter((x) => /AUD|WM89/.test(x))}`);
   // the path, observed
   const seq = [], posts = [], isr = [], periods = [];
-  let copies = 0, gains = new Set(), cmd3 = 0;
+  let copies = 0, gains = new Set(), cmd3 = 0, postEnds = 0;
   const hooked = [];
   const watch = (a, fn, name) => { if (lab.hooks.has(runtime(a))) hooked.push(name); lab.observe(a, fn, `obs-audiohw-${name}`); };
   for (const [a, name] of Object.entries(SEQ)) watch(Number(a), () => seq.push(name), name);
@@ -605,6 +642,7 @@ export async function audioHwSession() {
   watch(ISR, () => isr.push(lab.lab_time()), 'isr');
   watch(PERIOD_CB, () => periods.push(lab.lab_time()), 'period');
   watch(COPY_CMD3, () => { cmd3 += 1; }, 'cmd3');
+  watch(POST_END, () => { postEnds += 1; }, 'post_end');
   ok(!hooked.length, `the test's observers replace no hook of the lab's: ${JSON.stringify(hooked)}`);
   const codec0 = st.codec.writes;
   // UI_OUT's sound handler's sends (0x5014f7e0, D), from the lab task, with lab time running while it waits
@@ -612,6 +650,7 @@ export async function audioHwSession() {
   sim.write(WAV_AT, wav);
   const desc = new Uint8Array(96), dd = new DataView(desc.buffer);
   dd.setUint32(0, 1, true); dd.setUint32(4, WAV_AT, true); dd.setUint32(8, wav.length, true);    // wav_mode 1 (UI_OUT's init), io_adr, io_length
+  dd.setUint32(68, runtime(RETF), true);                       // post_end
   sim.write(DESC, desc);
   sim.write(OPEN_REC, new Uint8Array(8));
   const timed = (fn) => {
@@ -647,8 +686,8 @@ export async function audioHwSession() {
   // the first callback's place), so each callback is checked within 1 us of its slot's place, with no drift (exactly
   // on it on lab time)
   const late = periods.map((t, i) => t - periods[0] - i * PERIOD_NS);
-  ok(periods.length === FRAMES / 192 - 1 && late.every((d) => Math.abs(d) < 1000), `IRQ 43 every 4 ms of lab time with a period callback each: ${periods.length} callbacks, gaps ${JSON.stringify([...new Set(slots)])}, ns from the slots' places ${JSON.stringify([Math.min(...late), Math.max(...late)])}`);
-  ok(cmd3 === periods.length, `one AUD_COPY_DATA cmd 3 per period: ${cmd3} for ${periods.length}`);
+  ok(periods.length === FRAMES / 192 && late.every((d) => Math.abs(d) < 1000), `IRQ 43 every 4 ms of lab time with a period callback each: ${periods.length} callbacks, gaps ${JSON.stringify([...new Set(slots)])}, ns from the slots' places ${JSON.stringify([Math.min(...late), Math.max(...late)])}`);
+  ok(cmd3 === periods.length - 1, `one AUD_COPY_DATA cmd 3 per period but the last: ${cmd3} for ${periods.length}`);
   ok(copies === FRAMES / 192 && JSON.stringify([...gains]) === '[0]', `every period copied through the memcpy converter (${copies}), the gain stage at 0 dB (${JSON.stringify([...gains])})`);
   ok(!ps.running && ps.slots === FRAMES / 192 && ps.underruns === 0 && ps.overruns === 0 && ps.stops === 1, `the firmware stops the port at the sound's end: ${JSON.stringify(ps)}`);
   const native = events.filter((e) => e.source === NATIVE_SOURCE);
@@ -664,8 +703,8 @@ export async function audioHwSession() {
   ok(hw.status().time_steps > 0 || vw > 0, `H-AUDTIME took the lab's time jumps event by event while the port played, or the DISPLAY task's waits went through the kernel's idle (K-DISPVSYNC): ${hw.status().time_steps} steps, ${vw} waits`);
   // the same sound twice more, each after the release UI_OUT sends when a sound's post_end (the descriptor's +68, its
   // 0x5014fc6e) has called it: its end handler 0x5014fb87, cmd 0x49 (command_play_end) and the player's close
-  // 0x50aa9795. The post_end does not come here: the period callback's end (0x50aad3c4) would run at the IRQ 43 of
-  // the sound's last period, after the stop (D), so the slot stays at its end indexes (-2, the last period)
+  // 0x50aa9795. The post_end comes from the period callback's end (0x50aad3c4) at the IRQ 43 of the sound's last
+  // period, one after its TX disable (A-AUDIO-3), and leaves the slot's two period indexes at -3
   const slotsUsed = () => sim.read(SLOTS_USED, 1)[0], slotFree = () => [0, 1].map((i) => sim.read(SLOTS + i * SLOT_SIZE, 1)[0] === 0);
   const post = (md) => { md.setUint32(4, player, true); md.setUint32(12, DESC, true); md.setUint32(40, DESC_POST, true); };
   const release = (tag) => {
@@ -681,25 +720,65 @@ export async function audioHwSession() {
     return out;
   };
   const playOnce = (tag, reopen) => {
-    const e0 = events.length, st0 = { ...port.stats }, c0 = cmd3;
+    const e0 = events.length, st0 = { ...port.stats }, c0 = cmd3, n0 = postEnds;
     s.begin(`99-audiohw play ${tag}`);
     if (reopen) player = timed(() => lab.call(OPEN, { a0: OPEN_REC, d0: 300 }, null, null, 200000)).d0 >>> 0;
     const r = [send(0x22, (md) => md.setUint32(48, vols, true)), send(0x41, post), send(0x45, post)];
     s.settle('audiohw play'); s.end('audiohw play', 'debug', [], []);
     for (const ms of [60, 60, 100]) { s.idle_slice(lab.lab_time() + ms * 1e6); pl.publish_audio(); }
     const ps = port.status();
-    return { r, got: collect(e0), slots: ps.slots - st0.slots, stops: ps.stops - st0.stops, under: ps.underruns + ps.overruns - st0.underruns - st0.overruns, cmd3: cmd3 - c0, idle: !ps.running && ps.playing === null };
+    return { r, got: collect(e0), slots: ps.slots - st0.slots, stops: ps.stops - st0.stops, under: ps.underruns + ps.overruns - st0.underruns - st0.overruns, cmd3: cmd3 - c0, ends: postEnds - n0, idle: !ps.running && ps.playing === null };
   };
-  const ends = sim.read(SLOTS + 132, 2);
-  ok(ends[0] === 0xfe && ends[1] === (FRAMES / 192 - 1) % 8, `after the stop the slot holds its end indexes, its post_end not reached: ${Buffer.from(ends).toString('hex')}`);
+  // command_play_stop (cmd 0x46) with a fade record of 0 ms: its wait for the end flag (0x50aac7c7) and the slot's state
+  // byte +12, 3 after it (0x50aac7e1)
+  const NO_FADE = lab.alloc(new Uint8Array(16), 16);
+  const stopSound = (tag) => {
+    s.begin(`99-audiohw stop ${tag}`);
+    const r = send(0x46, (md) => { post(md); md.setUint32(40, NO_FADE, true); });
+    s.settle('audiohw stop'); s.end('audiohw stop', 'debug', [], []);
+    return r;
+  };
+  const endBytes = () => Buffer.from(sim.read(SLOTS + 132, 2)).toString('hex');
+  ok(endBytes() === 'fdfd' && postEnds === 1, `the sound ended by the driver's own end: the slot's period indexes ${endBytes()}, post_end called ${postEnds} time(s)`);
+  ok(pl.stand_ins_in_use().includes('A-AUDIO-3'), 'the status lists A-AUDIO-3');
+  const stopped = stopSound('after the end');
+  ok(stopped === 0 && sim.read(SLOTS + 12, 1)[0] === 3 && port.playing === null, `command_play_stop after the end answers ${stopped}, the slot's state ${sim.read(SLOTS + 12, 1)[0]}`);
   for (const k of [2, 3]) {
     const rel = release(k - 1), p = playOnce(k, true);
     ok(rel.every((x) => x >= 0) && p.r.every((x) => x === 0), `play ${k}: the release answered ${JSON.stringify(rel)}, the player reopened and the three sends answered ${JSON.stringify(p.r)}`);
     ok(p.got.length === pcm.length && p.got.every((v, i) => v === pcm[i]), `play ${k}: the WAV's samples once, unchanged: ${p.got.length} of ${pcm.length}`);
-    ok(p.slots === FRAMES / 192 && p.cmd3 === FRAMES / 192 - 1 && p.stops === 1 && p.under === 0 && p.idle, `play ${k}: ${p.slots} slots, ${p.cmd3} cmd 3, one stop, no underrun, the port idle after: ${JSON.stringify(port.status())}`);
+    ok(p.slots === FRAMES / 192 && p.cmd3 === FRAMES / 192 - 1 && p.stops === 1 && p.under === 0 && p.ends === 1 && p.idle, `play ${k}: ${p.slots} slots, ${p.cmd3} cmd 3, ${p.ends} post_end, one stop, no underrun, the port idle after: ${JSON.stringify(port.status())}`);
   }
   const rel = release(3);
   ok(rel.every((x) => x >= 0) && slotsUsed() === 0 && slotFree().every(Boolean), `the last release frees both play slots: count ${slotsUsed()}, free ${JSON.stringify(slotFree())}`);
+  // a stop in the middle: the sound's last period is the last one filled already (D, op 4), so it ends within 8 periods
+  {
+    const e0 = events.length, n0 = postEnds, sl0 = port.stats.slots;
+    s.begin('99-audiohw play and stop');
+    player = timed(() => lab.call(OPEN, { a0: OPEN_REC, d0: 300 }, null, null, 200000)).d0 >>> 0;
+    const r = [send(0x22, (md) => md.setUint32(48, vols, true)), send(0x41, post), send(0x45, post)];
+    s.settle('audiohw play'); s.end('audiohw play', 'debug', [], []);
+    s.idle_slice(lab.lab_time() + 20e6);
+    const before = port.stats.slots - sl0, rc = stopSound('in the middle'), after = port.stats.slots - sl0;
+    s.idle_slice(lab.lab_time() + 60e6); pl.publish_audio();
+    const got = collect(e0), rel = release('stopped');
+    ok(r.every((x) => x === 0) && rc === 0 && postEnds === n0 + 1 && before < after && after <= before + 9 && after < FRAMES / 192 && port.stats.slots - sl0 <= after + 1 && port.playing === null && !port.status().running,
+      `a stop in the middle answers ${rc} after ${after - before} more periods (${before} before it), ${postEnds - n0} post_end, the port idle: ${JSON.stringify(port.status())}`);
+    ok(got.length === (port.stats.slots - sl0) * 384 && rel.every((x) => x >= 0), `${got.length / 2} frames of the stopped sound went out, the release answered ${JSON.stringify(rel)}`);
+  }
+  // the control: TX enable read back as written, the port before A-AUDIO-3: the sound plays, no post_end
+  {
+    const write = port.write;
+    port.write = function (off, value, size, dbg) {
+      const r = write.call(this, off, value, size, dbg);
+      if (off === TX_CTRL && this.txEnding) { this.txEnding = false; this.reg[TX_CTRL >> 2] &= ~4; }
+      return r;
+    };
+    const p = playOnce('control', true), end = endBytes();
+    delete port.write;
+    const rel = release('control');
+    ok(p.ends === 0 && end.startsWith('fe') && p.got.length === pcm.length && p.stops === 1 && rel.every((x) => x >= 0), `the control, TX enable read back as written: ${p.ends} post_end, the slot's period indexes ${end}`);
+  }
   // a 96 kHz 24-bit WAV of the same length: the driver's 24-bit template and its 2304-byte periods
   {
     const w24 = labWav24(2 * FRAMES);

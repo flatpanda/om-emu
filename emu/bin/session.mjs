@@ -53,6 +53,7 @@
 // layer.0.speed=2, photo=FILE.jpg (a picture of your own, a baseline JPEG, as the scene), ...), sound:tone=HZ[,level=DB], sound:off (S-SOUNDIN, a tone at the sound input; L/R for the two
 // channels, level=off a silent one), usb:plug,
 // usb:unplug (the USB cable; with --usb host a host answers and the camera shows its USB select screen), hdmi:plug, hdmi:unplug (the HDMI cable, with --hdmi on),
+// hdmi:plug:SINK (another sink on the cable, one of 720p60, 1080p50, 1080i60, 480p60, dvi, src/lab/edid.mjs SINKS),
 // switch:ID=V,
 // switch:ID+N or switch:ID-N (creative_dial, mode_dial, still_movie, lever, ...), power:off, restart[:card=FILE] (a new session in this process
 // on the same nvram file and card, or the card FILE), shot:FILE.png (the last published frame, /api/frame's pixels),
@@ -62,7 +63,9 @@
 // an address outside the image's two ranges), call:@FILE (the call op's whole request as JSON, sp in its scratch among it;
 // one with mem is a poke), setting:ID or setting:NAME (a setting's value by the getter, with its id and the firmware's
 // own name for it and for the value (value_name): setting:44, setting:MODE_MOVIE; a name is this body's, read from its .BIN, and one it lacks is a
-// usage error), card-ls, card-get:DOS/PATH=LOCAL, card-put:DOS/PATH=LOCAL (the file as it is on the first slot's card
+// usage error), setting:ID:bank=N[,row=0|1] (the word a custom mode's bank keeps for it, whatever the mode dial's position;
+// on E143 banks 5 to 8 are what the dial's C1 to C4 recall, 1 to 4 what the menu's Recall reads, 0 the dial's other
+// positions'; the stored word, not the getter's value), card-ls, card-get:DOS/PATH=LOCAL, card-put:DOS/PATH=LOCAL (the file as it is on the first slot's card
 // while the camera runs, by taking the card out, writing it and putting it in again), card-photo:LOCAL (a JPEG put there
 // for playback, as bin/card.mjs put --photo makes it, under the next DCF name, which the record's put field gives),
 // exif:DOS/PATH, and the checks expect:gui=NAME (or ~TEXT),

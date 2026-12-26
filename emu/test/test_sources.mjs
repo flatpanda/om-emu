@@ -48,8 +48,8 @@ export async function sourcesUnits() {
   const tail = 'S-SCENE\'s frame at the capture with each 8 x 8 block its mean (black without the live view), not the camera\'s development. A file put on the card from elsewhere is what it was.';
   const header = (exif) => `A picture taken in this session is the firmware's own file header (${exif}) followed by the lab's JPEG (S-JPEGENC): ${tail}`;
   // a RAW picture in the session: the .ORF's image data is S-RAWFRAME's, its preview the lab's JPEG
-  const RAW = ['H-EXIFINIT', 'S-RAWFRAME', 'S-RECREQ', 'S-JPEGENC', 'H-CICINIT', 'S-CIC', 'A-CIC-1'];
-  const raw = (exif) => `An .ORF taken in this session is the firmware's own file header (${exif}) followed by S-RAWFRAME's pattern, not a sensor image, uncompressed (S-CIC); the lab's JPEG (S-JPEGENC) is only its preview and thumbnail. A .JPG taken in this session is the firmware's own file header (its Exif filled the same way) followed by the lab's JPEG: ${tail}`;
+  const RAW = ['H-EXIFINIT', 'S-RAWFRAME', 'S-RECREQ', 'S-JPEGENC', 'H-CICINIT', 'S-CIC', 'A-CIC-1', 'A-CIC-2'];
+  const raw = (exif) => `An .ORF taken in this session is the firmware's own file header (${exif}) followed by S-RAWFRAME's pattern, not a sensor image, compressed by the lab's coder (S-CIC); the lab's JPEG (S-JPEGENC) is only its preview and thumbnail. A .JPG taken in this session is the firmware's own file header (its Exif filled the same way) followed by the lab's JPEG: ${tail}`;
   for (const [what, list, want] of [
     ['on the native route', NATIVE, header('its Exif from the shot\'s record as the firmware\'s own TAKE_MAIN filled it')],
     ['on the stand-in route with TAKE\'s fills', FILLS, header('its Exif from the shot\'s record, filled by TAKE\'s own code run by the lab: H-TAKEFILLS')],

@@ -29,6 +29,8 @@
 // the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO) and the older boards' layout of it
 // (imgproOldUnits),
 // the RAW codec's register file (test_raw.mjs cicUnits, S-CIC; the older boards', test_cic_old.mjs cicOldUnits),
+// its stream (test_ciccodec.mjs),
+// the pipeline block, its codec and domain switch on the older boards (test_imgpipeold.mjs imgpipeOldUnits),
 // the serial NOR flash's read DMA (test_snor.mjs snorUnits, S-SNOR),
 // the image engine's register file (test_dspeng.mjs dspengUnits, S-DSPENG), the debug UART's
 // (test_uart.mjs uartUnits), the face detector's engines' refusals (test_face.mjs faceUnits),
@@ -36,6 +38,8 @@
 // the local tone correction unit's register file (test_imgsat.mjs imgsatUnits, S-IMGSAT),
 // the image engine's emulator on the words fenykl's own Python ran (test_fenykl.mjs fenyklWordUnits),
 // unit 12's register file and the pipeline block's still mode (test_imgpro11.mjs stillUnits, S-IMGPRO12, S-PIPESTILL),
+// the still's measuring pass on that block (stillEncodeUnits, S-STILLMEAS, S-STILLENC), the library's request as data
+// (requestUnits, src/dev/imgreq.mjs),
 // the lab's baseline JPEG decoder and the pipeline block's register file (test_imgpipe.mjs jpegUnits, imgpipeUnits,
 // S-IMGPIPE), the IMG edge guard's frames over a decode (decodedFitUnits), its raw programs (test_imgraw.mjs imgrawUnits),
 // S-MODPOST's rule, the guard's report of it and the object-name table's rule (test_modpost.mjs modpostUnits),
@@ -60,7 +64,7 @@
 // the page's lens part: the focal length slider, the lens line, the aperture menu and a lens change
 // (test_lenspage.mjs), the zoom motor of a power zoom (test_zoom.mjs), a session saved as a file (test_sessionlog.mjs),
 // a picture of the user's own as the scene (test_scenephoto.mjs),
-// PER_SIO's served IIC transfers and the TG-5's charger (test_sio.mjs),
+// PER_SIO's served IIC transfers and the TG-5's charger (test_sio.mjs), the TG bodies' sensor chips (test_tgsensors.mjs),
 // the debug API's argument checks, halt,
 // trace filters and live-route units (test_live.mjs liveUnits: a machine on a blank image), the call op's argument
 // checks and the exec trace's registers (test_call.mjs callUnits) and the session tool's call token's mid-function
@@ -165,11 +169,13 @@ import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits, imgproOldUnits } from '../test/test_imgpro.mjs';
 import { cicUnits } from '../test/test_raw.mjs';
 import { cicOldUnits } from '../test/test_cic_old.mjs';
+import { ciccodecUnits } from '../test/test_ciccodec.mjs';
+import { imgpipeOldUnits } from '../test/test_imgpipeold.mjs';
 import { snorUnits } from '../test/test_snor.mjs';
 import { dspengUnits } from '../test/test_dspeng.mjs';
 import { uartUnits } from '../test/test_uart.mjs';
 import { faceUnits } from '../test/test_face.mjs';
-import { imgpro11Units, stillUnits } from '../test/test_imgpro11.mjs';
+import { imgpro11Units, requestUnits, stillEncodeUnits, stillUnits } from '../test/test_imgpro11.mjs';
 import { imgsatUnits } from '../test/test_imgsat.mjs';
 import { fenyklWordUnits } from '../test/test_fenykl.mjs';
 import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.mjs';
@@ -196,6 +202,7 @@ import { lenspageUnits } from '../test/test_lenspage.mjs';
 import { zoomUnits } from '../test/test_zoom.mjs';
 import { sessionlogUnits } from '../test/test_sessionlog.mjs';
 import { busUnits, sioUnits } from '../test/test_sio.mjs';
+import { sensorUnits } from '../test/test_tgsensors.mjs';
 import { liveUnits } from '../test/test_live.mjs';
 import { callUnits, callTokenUnits } from '../test/test_call.mjs';
 import { coresUnits, coresWatchUnits } from '../test/test_cpu2.mjs';
@@ -221,7 +228,7 @@ import { photoUnits } from '../test/test_playphoto.mjs';
 import { playIndexUnits } from '../test/test_playold.mjs';
 import { playSweepUnits } from '../test/test_playsweep.mjs';
 import { photoputUnits, addphotoUnits, cardmoveUnits } from '../test/test_photoput.mjs';
-import { movieUnits, vdecUnits } from '../test/test_playmovie.mjs';
+import { movieUnits, vdecUnits, vdecJobUnits } from '../test/test_playmovie.mjs';
 import { sessionUnits } from '../test/test_session.mjs';
 import { setnamesUnits } from '../test/test_setnames.mjs';
 import { mcpUnits } from '../test/test_mcp.mjs';
@@ -269,6 +276,7 @@ import { sceneTokenUnits } from '../test/test_scenetokens.mjs';
 import { touchPixelUnits } from '../test/test_touchpixel.mjs';
 import { playFileUnits } from '../test/test_playfile.mjs';
 import { usbDevUnits } from '../test/test_usbdev.mjs';
+import { ptpHostUnits } from '../test/test_ptphost.mjs';
 import { sleepRuleUnits } from '../test/test_pwrlater.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
 import { debugCpu2Units } from '../test/test_debug_cpu2.mjs';
@@ -386,7 +394,8 @@ report('the sweep of playback\'s keys: the judge of its steps and its known fail
 report('pictures put on the running card: what the pages convert, and how (web/addphotos.mjs)', await addphotoUnits());
 report('the card as a file: the zip of its files, the copy read in parts (web/zip.mjs, src/lab/player.mjs)', await cardmoveUnits());
 report('a movie file for the camera\'s playback, built by the test: its atoms and samples (test_playmovie.mjs)', movieUnits());
-report('the movie decoder\'s register file up to its first operation (A-VDEC-1) and the NACH flush (A-NACH-1)', vdecUnits());
+report('the movie decoder\'s register file (A-VDEC-1) and the NACH flush (A-NACH-1)', vdecUnits());
+report('the movie decoder\'s header job on the lab\'s own stream (src/dev/vdec.mjs, h264.mjs; S-VDEC)', vdecJobUnits());
 report('subject frames: the scene\'s subject boxes, DISP_FRAME\'s transform taken back (S-SUBJECT)', subjectUnits());
 report('the DML engine\'s register file: images, output area, completion, refusals (S-DML)', dmlUnits());
 report('the PDT / TRC unit\'s register file: resets, images, results, completions, refusals (S-PDT)', pdtUnits());
@@ -398,8 +407,10 @@ report('the dial encoder block: the driver\'s words, the counters\' turns, the p
 report('the OSD engine\'s picture runs across a row end: drawn as one stream, counted, the refusals kept (A-BMPWRAP)', osdWrapUnits());
 report('the imgpro unit\'s register file: the fills, their bytes and ends, refusals (S-IMGPRO)', imgproUnits());
 report('the older boards\' imgpro unit: the fills and the linear copy by E144\'s words, refusals (S-IMGPRO)', imgproOldUnits());
-report('the RAW codec\'s register file: a run\'s end at the output limit, refusals (S-CIC)', cicUnits());
+report('the RAW codec\'s stream: strips by hand, round trips, refusals (S-CIC)', ciccodecUnits());
+report('the RAW codec\'s register file: a frame coded and decoded, the output limit, refusals (S-CIC)', cicUnits());
 report('the RAW codec\'s register file on the older boards: E142\'s start, handler and end, refusals (S-CIC)', cicOldUnits());
+report('the pipeline block, its codec and domain switch on the older boards: E144\'s decode, its bytes and end, refusals (S-IMGPIPEOLD)', imgpipeOldUnits());
 report('the serial NOR flash\'s read DMA: the driver\'s ten registers, the time, the bytes, IRQ 238, refusals (S-SNOR)', snorUnits());
 report('the image engine\'s register file: an allowed run\'s end, an abort, refusals (S-DSPENG)', dspengUnits());
 report('the debug UART: a core\'s characters as lines, the free count, refusals (A-UARTFREE)', uartUnits());
@@ -408,6 +419,8 @@ report('unit 11\'s register file: the start pair, the end and its IRQ, refusals 
 report('the local tone correction unit\'s register file: two runs, no map written, refusals (S-IMGSAT)', imgsatUnits());
 report('the image engine\'s emulator (src/dev/fenykl/) on fenykl\'s recorded words: notes and states as the Python\'s', fenyklWordUnits());
 report('unit 12\'s register file and the pipeline block\'s still mode: storage, the still\'s go kept, refusals (S-IMGPRO12, S-PIPESTILL)', stillUnits());
+report('the still\'s measuring pass on the pipeline block: and the writing pass: the go, the ends, refusals (S-STILLMEAS, S-STILLENC)', stillEncodeUnits());
+report('the image library\'s request as data: kinds 0, 3 and 21, refusals (src/dev/imgreq.mjs)', requestUnits());
 report('the lab\'s baseline JPEG decoder against the independent one (src/lab/jpeg.mjs, refs/jpeg.mjs)', jpegUnits());
 report('the pipeline block\'s and the JPEG codec\'s register file: a decode, its bytes and end, refusals (S-IMGPIPE)', imgpipeUnits());
 report('the IMG edge guard\'s frames over a decode: the fill\'s frame around it, and the controls (display.mjs decoded_fit)', await decodedFitUnits());
@@ -434,6 +447,7 @@ report('the page\'s lens part: the focal length slider, the lens line, the apert
 report('the zoom motor of a power zoom, S-ZOOMDRV (src/lab/zoomdrv.mjs)', await zoomUnits());
 report('the session as a file: options, what it discloses, refusals, the route, the pages (src/lab/sessionfile.mjs)', await sessionlogUnits());
 report('PER_SIO\'s served IIC transfers and the TG-5\'s charger (S-SIOIIC, S-CHARGER)', sioUnits());
+report('the TG bodies\' sensor chips (S-PRESSCHIP, S-COMPASSCHIP, S-ACCCHIP)', sensorUnits());
 report('two devices on one serial controller, by their addresses (S-SIOIIC)', busUnits());
 report('debug API: argument checks, halt, trace filters, live route', await liveUnits());
 report('debug API: the call op\'s argument checks, the exec trace\'s registers (src/debug/call.mjs)', callUnits());
@@ -487,6 +501,7 @@ report('the USB mode\'s choice read by its form, --usb host\'s refusal (test_usb
 report('budgeted continues: a pause in a loop that visits at every pass, slices as one continue (src/machine.mjs)', budgetUnits());
 report('stopping watchpoints that another core hits: the stop, the core named, the run after it (src/core/cores.mjs)', coreWatchUnits());
 report('the USB device controller\'s model on the start\'s register order, the USB tasks\' start rows (test_usbdev.mjs)', await usbDevUnits());
+report('the scripted PTP host\'s containers, DeviceInfo reader and transport (test_ptphost.mjs)', await ptpHostUnits());
 report('whose sleeps are the lab clock\'s in a lab call (src/lab/menu.mjs, test_pwrlater.mjs)', await sleepRuleUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
 report('the C3D task\'s jump table of five commands a kind (src/lab/c3d.mjs c3dTableEnd)', evfSelectUnits());

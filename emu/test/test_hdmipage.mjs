@@ -136,7 +136,9 @@ async function nodeEnv() {
   return { rom: E.loadImage(), resBlock: E.loadBlock(), nand: E.loadNand(), createHash: E.createHash, wallClock: () => performance.now() / 1000 };
 }
 // The inputs the page sent, run here one at a time with time paused and nobody looking; after each: the lab time, the
-// frame of the monitor and the HDMI output's picture (its RGBA's sha, or null)
+// frame of the monitor and the HDMI output's picture (its RGBA's sha, or null; refused: the reason of a composite the
+// channel cannot give yet). With no headphone in the jack, as a session starts, the plug's step ends about 0.3 s earlier
+// than with one, before channel 0 has latched its first frame (X, E143, E146 and E147; docs/hle-gaps/4.5.md 4.5.8)
 async function unseen(args, sent) {
   const { Player } = await import('../src/lab/player.mjs');
   const pl = new Player(args, await nodeEnv()), out = [];
@@ -154,7 +156,7 @@ async function unseen(args, sent) {
     p2.submit(inp);
     while (p2.q.length || p2.held.length) p2.tick();
     let pic = null;
-    try { const [w, h, raw] = p2.session.hdmi_frame(); pic = { size: [w, h], sha: sha16(raw), rgba: sha16(rgbaOf(w, h, raw)) }; } catch (e) { if (e.name !== 'ValueError') throw e; }
+    try { const [w, h, raw] = p2.session.hdmi_frame(); pic = { size: [w, h], sha: sha16(raw), rgba: sha16(rgbaOf(w, h, raw)) }; } catch (e) { if (e.name === 'PlayError' && /^composite /.test(e.message)) out[i].refused = e.message; else if (e.name !== 'ValueError') throw e; }
     out[i].hdmi = pic;
   });
   p2.close_session();
@@ -272,6 +274,7 @@ export async function hdmipageBrowser(host, pngDir = null) {
     await key('menu');
     const sent = await p.ev('T.sent'), base = { ...PLAYER_PARSER, no_browser: true, out: '<out>', no_wait_on_error: true, debug_api: true, hdmi: 'on', idle: 'off' };
     const ref = await unseen(base, sent);
+    ok(ref.every((x, i) => x.refused === undefined || sent[i].type === 'hdmi'), `a picture not ready yet at the plug alone: ${J(ref.map((x, i) => [sent[i], x.refused]).filter(([, w]) => w))}`);
     for (const [name, v] of seen) {
       const r = ref[v.n - 1];
       ok(v.now === r.lab_ns && v.frame === r.frame && v.a15 === r.a15, `${name}: the lab time, the monitor's frame and the count under A15 of a run nobody looked at: ${J([v.now, v.frame, v.a15])}, ${J(r)}`);

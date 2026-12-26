@@ -1,8 +1,8 @@
 // The player's two pages (web/play.html, web/index.html, web/ui.css) in five windows, in headless Chrome with a session
 // running, on the monitor and on the viewfinder (emu/README.md, the player's page):
 //   390 x 844, 844 x 390 and 768 x 1024 with a touch screen, 1280 x 720 and 1440 x 900 with a mouse
-//     - no sideways scroll: the document's scrollWidth and innerWidth (which a phone widens to what overflows) are
-//       the window's width
+//     - no sideways scroll: the document's scrollWidth is its clientWidth (the window without a vertical scrollbar, 15 px
+//       on Linux, none on macOS), and innerWidth (which a phone widens to what overflows) is the window's width
 //     - without a scroll, the whole screen, the four arrows, OK, MENU and the shutter lie inside the window and a
 //       pointer at the centre of each reaches it. The other controls may need a scroll (at 844 x 390: INFO, the EVF's
 //       row, the mode dial, the multi-selector, AF-ON, the lever, ISO, power, REC, the top and the front buttons)
@@ -43,7 +43,7 @@ const LOOK = `(() => {
   const covered = all.filter((el) => { el.scrollIntoView({ block: 'center', inline: 'center' }); return !own(el); }).map(name);
   scrollTo(0, 0);
   const s = document.querySelector('#screen').getBoundingClientRect(), shown = (q) => [...document.querySelectorAll(q)].some((el) => el.checkVisibility());
-  return { width: document.documentElement.scrollWidth, inner: innerWidth, outside, covered, controls: all.length, screen: [s.width, s.height].map(Math.round),
+  return { width: document.documentElement.scrollWidth, client: document.documentElement.clientWidth, inner: innerWidth, outside, covered, controls: all.length, screen: [s.width, s.height].map(Math.round),
     evf: document.querySelector('#screen').classList.contains('evf'), keys: shown('#cam kbd'), mouse: shown('.mousenote'), finger: shown('.touchnote') };
 })()`;
 
@@ -56,7 +56,7 @@ async function look(p, t, where, { png, windows }) {
     const at = `${where}, ${w} x ${h}`, v = await p.ev(LOOK);
     t.sizes.push(`${at}: ${v.screen.join(' x ')}`);
     if (png) await p.screenshot(path.join(png, `${at.replace(/[^\w]+/g, '-')}.png`));
-    ok(v.width === w && v.inner === w, `${at}: the document is ${v.width} px wide, innerWidth ${v.inner}`);
+    ok(v.width === v.client && v.inner === w, `${at}: the document is ${v.width} px wide in ${v.client}, innerWidth ${v.inner}`);
     ok(v.outside.length === 0, `${at}: not whole in the first screenful: ${J(v.outside)}`);
     ok(v.covered.length === 0 && v.controls > 40, `${at}: of ${v.controls} controls, not reached at their centre: ${J(v.covered)}`);
     ok(v.keys === !touch && v.mouse === !touch && v.finger === touch, `${at}: the keys' hints ${v.keys}, the mouse's note ${v.mouse}, the finger's ${v.finger}`);
@@ -81,7 +81,8 @@ async function controls(p, t, where) {
   const over = await p.ev(LOOK);
   ok(J(over.covered) === '["menu"]' && J(over.outside) === J(['[data-ctl="menu"]']), `${where}, control: MENU covered: ${J([over.covered, over.outside])}`);
   await p.ev(`document.getElementById('over').style.cssText = 'width:3000px;height:1px'; 0`);
-  ok((await p.ev(LOOK)).width > 1440, `${where}, control: an element of 3000 px scrolls sideways`);
+  const wide = await p.ev(LOOK);
+  ok(wide.width > wide.client, `${where}, control: an element of 3000 px scrolls sideways`);
   await p.ev(`(() => { document.getElementById('over').remove(); const s = [...document.styleSheets].find((x) => x.href?.endsWith('ui.css'));
     for (let i = s.cssRules.length; i-- > 0;) if (/width|height/.test(s.cssRules[i].media?.mediaText ?? '')) s.deleteRule(i);
     document.querySelector('#screen').style.width = '100%'; })()`);

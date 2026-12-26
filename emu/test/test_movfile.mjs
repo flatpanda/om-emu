@@ -26,7 +26,8 @@
 //                  refused (player.mjs card_put); and PLAY on it: the firmware's movie player
 //                  (H-MOVPSTART) opens the lab's file and shows the movie view, its record the file's size in pixels,
 //                  rate, length and time code. Last, OK and its menu's Play Movie: the camera's checks take the lab's
-//                  file, and CPU 1 stops by name at the movie decoder (as in test_playmovie.mjs)
+//                  file, the decoder reads its headers (S-VDEC), and CPU 1 stops by name at the main half (as in
+//                  test_playmovie.mjs)
 //   movfileSoundSession (the same bodies) REC at P: the sound at the picture's time (its comment)
 //   node emu/test/test_movfile.mjs [units|session|sound]        (OM_EMU_MODEL=E146 or E147 for those)
 import { fileURLToPath } from 'node:url';
@@ -131,10 +132,12 @@ export async function movfileUnits() {
 }
 
 const PARSER = 0x5052AFC4;                 // E143's movie parser (D): a0 its record, the path at +0; what it reads from +64 on
-// REC at P (E147's REC; E143 and E146 with the REC button's setting 48 at 44): the audio port's RX runs about 0.1 s after
+// REC at P (E147's REC; E143 and E146 with the REC button's setting 48 at 44), a headphone plugged in (switch 0x1711,
+// docs/hle-gaps/4.5.md 4.5.8: UI_OUT's monitor is what opens RX there): the audio port's RX runs about 0.1 s after
 // the recording's start, so the file's sound starts with silence for that time, and a slot's bytes lie at its own time in
 // the picture; two recordings in a row, and one at Movie, where RX ran before. Then a recording too long for a file's 32 bits:
-// none, the reason logged, no fnode left open and the next recording's file made. Control: movsound-unplaced, the sound
+// none, the reason logged, no fnode left open and the next recording's file made. With the headphone unplugged RX does not
+// run, and the sound is the sound input's over the whole recording: silence, then S-SOUNDIN's tone. Control: movsound-unplaced, the sound
 // from the file's start, about 0.1 s ahead of the picture and as much shorter
 export async function movfileSoundSession() {
   const t = tester(), { ok } = t;
@@ -175,6 +178,7 @@ export async function movfileSoundSession() {
         if (mutant) ok(!late || (front === 0 && ahead > 50), `${tag}, ${where}: ${said}`);
         else ok((late ? want / 4 / a.entry.rate > 0.05 : want / 4 / a.entry.rate < 0.01) && front === want && same(snd.subarray(want), join(slots.map((h) => h.b))) && Math.abs(ahead) < 1000 / m.fps + 6, `${tag}, ${where}: ${said}`);
       };
+      s.switch_input('fw_1711', 0); ca.pump(); idle(300);
       one('REC at P', true); one('the second', true);
       if (!mutant) {
         const k = movies().length, next = s.storage.next_file;
@@ -188,6 +192,36 @@ export async function movfileSoundSession() {
         delete ca.take_log;
         one('after it', true);
         movie(true); one('REC at Movie', false);
+        movie(false); s.switch_input('fw_1711', 1); ca.pump(); idle(300);
+        for (const tone of [null, { tone: 1000, level: -12 }]) {
+          s.sound_input(tone);
+          const k = movies().length, starts = port.rxStats.starts;
+          rec(2000); rec(1500);
+          const m = ca.movframes, b = movies()[k], mov = b && readMov(b), a = mov?.tracks.find((x) => x.type === 'soun'), v = mov?.tracks.find((x) => x.type === 'vide');
+          const snd = a ? soundOf(b, a) : new Uint8Array(), peak = snd.length ? new Int16Array(snd.slice().buffer).reduce((p, x) => Math.max(p, Math.abs(x)), 0) : null;
+          ok(a && port.rxStats.starts === starts && Math.abs(secondsOf(a) - (m.stopped - m.t0) / 1e9) < 1e-3 && secondsOf(a) >= secondsOf(v) && (tone ? Math.abs(peak / (10 ** (-12 / 20) * 32767) - 1) < 0.01 : peak === 0),
+            `${tag}, no headphone, ${tone ? 'a tone' : 'silence'}: RX starts ${port.rxStats.starts - starts}, the sound ${a && secondsOf(a)} s for ${(m.stopped - m.t0) / 1e9} s, peak ${peak}`);
+        }
+        // the headphone moved during the recording: its monitor's RX covers a part, and the tone is there all the time;
+        // the sound set off before it (MODE_MOVIE_RECORD_SOUND): the firmware's rule sets it on again at REC, at P and
+        // at Movie at the playback's rate, so the track has its sound
+        delete port.rxBytes;
+        const jack = (v) => { s.switch_input('fw_1711', v); ca.pump(); };
+        const sound = (v) => { lab.call(API_SET, { d0: 102, d1: v }, null, null, 50000000); s.settle('test'); idle(300); return lab.get(102); };
+        const cases = [['a headphone plugged in during it', 1, 0], ['a headphone pulled out during it', 0, 1], ['the sound set off', 1, 1, 'P'], ['the sound set off, at Movie', 1, 1, 'Movie']];
+        for (const [what, before, during, off = null] of cases) {
+          jack(before); if (off === 'Movie') movie(true); idle(500);
+          const k = movies().length, slots = port.rxStats.slots, was = off ? sound(0) : null;
+          rec(1500); const is = lab.get(102); jack(during); idle(1500); rec(1500);
+          if (off === 'Movie') movie(false);
+          const b = movies()[k], mov = b && readMov(b), a = mov?.tracks.find((x) => x.type === 'soun'), v = mov?.tracks.find((x) => x.type === 'vide');
+          const pcm = a ? new Int16Array(soundOf(b, a).slice().buffer) : [], part = 9600, peaks = [];
+          for (let i = 0; i + part <= pcm.length; i += part) peaks.push(pcm.subarray(i, i + part).reduce((p, x) => Math.max(p, Math.abs(x)), 0));
+          const rx = port.rxStats.slots - slots, tone = 10 ** (-12 / 20) * 32767, ahead = a ? (secondsOf(v) - secondsOf(a)) * 1000 : null;
+          ok(a && peaks.length > 20 && peaks.every((p) => Math.abs(p / tone - 1) < 0.01) && (off === 'P') === (rx === 0) && ahead < 100 && is === 1 && was === (off ? 0 : null),
+            `${tag}, ${what}: ${rx} RX slots, setting 102 ${was} before REC and ${is} after, the peaks of each 0.1 s ${peaks.join(' ')}, the sound ${ahead?.toFixed(1)} ms shorter than the picture`);
+        }
+        jack(1); idle(300);
       }
       ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
     } catch (e) { ok(false, `${tag}: ${e.message.slice(0, 800)}`); }
@@ -316,7 +350,7 @@ export async function movfileSession() {
         const press = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(1500); return s.status().gui_name; }, menu = press('ok');
         let stop = '';
         try { stop = press('ok'); } catch (e) { stop = e.message; }
-        ok(menu === MENU && /the movie decoder is not modelled: unit 0, stage B's operation/.test(stop), `${tag}: OK, then Play Movie on the lab's own file: ${menu}, ${stop.slice(0, 300)}`);
+        ok(menu === MENU && /the movie decoder's main half is not modelled: unit 0/.test(stop) && s.lab.sim.m.devices.vdec.jobs === 1, `${tag}: OK, then Play Movie on the lab's own file: ${menu}, ${stop.slice(0, 300)}`);
       }
     } catch (e) { ok(false, `${tag}: ${e.message.slice(0, 800)}`); }
     try { pl?.close_session(); } catch { /* stopped at the decoder */ }

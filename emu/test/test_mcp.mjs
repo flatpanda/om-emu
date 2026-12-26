@@ -190,7 +190,10 @@ export async function mcpSession() {
     const m0 = await s.tool('om_setting', { setting: 'MODE_SLEEP' }), want = m0.doc?.value === 60 ? 180 : 60;
     const m1 = await s.tool('om_setting', { setting: String(m0.doc?.id), value: want }), m2 = await s.tool('om_setting', { query: 'mode_sleep' });
     ok(m0.doc?.name === 'MODE_SLEEP' && m1.doc?.before === m0.doc.value && m1.doc.value === want && m2.doc?.settings.some((x) => x.id === m0.doc.id && x.value === want), `om_setting: ${m0.text} ${m1.text} ${m2.text.slice(0, 300)}`);
-    for (const [args, why] of [[{ setting: 'MODE_NOPE' }, /MODE_NOPE/], [{}, /one of them/], [{ setting: '44', query: 'x' }, /one of them/]]) {
+    const b5 = await s.tool('om_setting', { setting: '269', bank: 5 }), b1 = await s.tool('om_setting', { setting: 'MODE_ASPECT_RATIO', bank: 1, row: 1 });
+    ok(b5.text === '{"id":269,"name":"MODE_ASPECT_RATIO","bank":5,"row":0,"value":1,"hex":"0x00000001"}' && b1.doc?.bank === 1 && b1.doc.row === 1 && b1.doc.value === 1, `om_setting, a custom mode's bank: ${b5.text} ${b1.text}`);
+    for (const [args, why] of [[{ setting: 'MODE_NOPE' }, /MODE_NOPE/], [{}, /one of them/], [{ setting: '44', query: 'x' }, /one of them/], [{ setting: '269', bank: 9 }, /the banks 0\.\.8/], [{ setting: '269', row: 1 }, /goes with "bank"/],
+      [{ setting: '269', bank: 1, value: 3 }, /not a bank/], [{ query: 'ASPECT', bank: 1 }, /not with query/]]) {
       const r = await s.tool('om_setting', args);
       ok(r.bad && why.test(r.text), `om_setting ${J(args)}: ${r.text.slice(0, 200)}`);
     }

@@ -74,14 +74,19 @@
 //                           when the session does not run it natively, else {core, active: true, run: 'idle' (halted, or
 //                           asleep at its idle poll) | 'running' | 'parked', and state, regs, status and tasks as cpu2
 //                           gives them}; non-mutating
-//   setting {setting, read?}  a setting by id or by the firmware's own name (src/fw/setnames.mjs; the names from the
+//   setting {setting, read?, bank?, row?}
+//                           a setting by id or by the firmware's own name (src/fw/setnames.mjs; the names from the
 //                           host's settingNames(), the body's block 2): {setting: {id, name (null for an id the
 //                           table does not name), value, hex, value_name}, steps} with value the settings getter's answer (the lab's
 //                           GETTER, run as call runs it, so also at a debug stop) and value_name the firmware's name for
 //                           it (3 of MODE_EXPOSE: MODE_EXPOSE_PROGRAM; null where it has none or the host has no
 //                           names); read false: the id and name only. A name the body does
 //                           not have, or any name on a host that offers no names or says why it has none (the
-//                           browser's Worker booted from its cache), is refused
+//                           browser's Worker booted from its cache), is refused. bank (row 0 or 1, 0 by default): what a
+//                           bank of the custom modes keeps for it (docs/om1-settings-spec.md 2.2; bank 0 the dial's own
+//                           settings while a custom mode is up), by the firmware's bank read: {id, name, bank, row,
+//                           value, hex}, value the stored word and not the getter's, so without a name; a setting the
+//                           banks have no place for, or a bank past the body's last, is refused
 //   call {fn, ...}          a firmware function run natively through the lab's harness, its hooks and stand-ins
 //                           answering, to its return or to a stop pc, from its entry or a pc inside it
 //                           (src/debug/call.mjs lists the fields, the convention and what is restored);
@@ -114,6 +119,7 @@ import { IMAGE_BASE, IMAGE_END } from '../fw/model.mjs';
 import { BASE, runtime, disasm } from '../lab/hle.mjs';
 import { GETTER } from '../lab/menu.mjs';
 import { SettingNameError } from '../fw/setnames.mjs';
+import { settingBanks } from '../fw/facts.mjs';
 
 const RUN_CONTROL = new Set(['state', 'halt', 'cont', 'resume', 'step', 'break', 'breakpoints', 'watch', 'detach', 'tasks', 'standins', 'dml', 'pdt', 'ems1', 'cpu2', 'core', 'call', 'setting', 'probe', 'hits']);
 export const HITS_MAX = 10000;           // the probes' log: the first this many hits since the last take, the rest counted
@@ -480,7 +486,8 @@ export class LiveDebug {
     if (m.lastStop().kind === 'watch') m.dropPendingStop();     // reported here: the next step or cont runs
     return harness ? { ...o, harness: true } : o;
   }
-  // setting {setting, read?}: the id and the firmware's name of a setting given by either, and its value by the getter
+  // setting {setting, read?, bank?, row?}: the id and the firmware's name of a setting given by either, and its value
+  // by the getter, or with bank the word a custom mode's bank keeps
   _setting(q) {
     const v = q.setting;
     if (!(typeof v === 'string' && v) && !(Number.isInteger(v) && v >= 0)) throw new BadRequest('setting: "setting" is an id (0..65535) or a name (MODE_MOVIE)');
@@ -498,11 +505,31 @@ export class LiveDebug {
       throw e;
     }
     if (!(s.id >= 0 && s.id <= 0xffff)) throw new BadRequest(`setting ${v}: an id is 0..65535`);
-    if (q.read === false) return { setting: { id: s.id, name: s.name } };
+    const banked = !absent(q.bank);
+    if (!absent(q.row) && !banked) throw new BadRequest('setting: "row" goes with "bank"');
+    if (q.read === false) {
+      if (banked) throw new BadRequest('setting: "bank" is a read, "read" false none');
+      return { setting: { id: s.id, name: s.name } };
+    }
     if (this.watches.some((w) => w.action === 'stop')) throw new BadRequest('setting: a stopping watchpoint is armed (the getter runs as call runs it): give it action \'log\' or clear it');
-    const r = runCall(this.lab, this.dbg, callSpec({ fn: GETTER, regs: { d0: s.id }, limit: 100000 }), { atStop: this.at !== null });
-    const d0 = Number(r.regs.d0) >>> 0;
+    const run = (fn, regs) => {
+      const r = runCall(this.lab, this.dbg, callSpec({ fn, regs, limit: 100000 }), { atStop: this.at !== null });
+      return { r, d0: Number(r.regs.d0) >>> 0 };
+    };
+    if (banked) return this._banked(s, q, run);
+    const { r, d0 } = run(GETTER, { d0: s.id });
     return { setting: { id: s.id, name: s.name, value: d0 | 0, hex: hex8(d0), value_name: names?.valueName(s.id, d0 | 0) ?? null }, steps: r.steps };
+  }
+  // a setting's word in a custom mode's bank (src/fw/facts.mjs settingBanks); run(fn, regs) -> {r, d0}
+  _banked(s, q, run) {
+    const row = absent(q.row) ? 0 : q.row;
+    if (!(Number.isInteger(q.bank) && q.bank >= 0)) throw new BadRequest('setting: "bank" is a bank\'s number, from 0');
+    if (row !== 0 && row !== 1) throw new BadRequest('setting: "row" is 0 or 1');
+    const b = this.banks ??= settingBanks(this.lab.image);       // (a scan of the image, so once)
+    if (s.id >= b.ids) throw new BadRequest(`setting ${s.id}${s.name ? ` (${s.name})` : ''}: the custom modes' banks keep the ids 0..${b.ids - 1}`);
+    if (q.bank >= b.banks) throw new BadRequest(`setting: bank ${q.bank}: this body has the banks 0..${b.banks - 1}`);
+    const { r, d0 } = run(b.read, { d0: s.id, d1: q.bank, a0: row });
+    return { setting: { id: s.id, name: s.name, bank: q.bank, row, value: d0 | 0, hex: hex8(d0) }, steps: r.steps };
   }
   _tasks() {
     const nk = this.lab.nk, sim = this.sim, running = sim.u32(nk.kcb(96)), out = [];

@@ -3,12 +3,13 @@
 //               H-IMGPROINIT on the older board's imgpro unit (src/dev/imgpro.mjs layout 2), the application's own boot
 //               events bring the still-shooting reactive out of its state 3 (camapp.mjs boot_objects), the lens
 //               driver's state answers 0 and the through state word is taken over; S1 takes the shooting sequence from its
-//               standby (101) to 102 and CapTak_Take calls the take API with 0x20, S2 calls it with 0x40, and
-//               S-RELSEQ's picture is on the card. Controls: without the lens lock halfword (the mutant no-lenslock) or
-//               without S-THRTAKEOVER (no-thrtakeover) S1 leaves the sequence at 101 and nothing asks the take API;
+//               standby (101) on to 103 and CapTak_Take calls the take API with 0x20; S2 there asks for the picture, not
+//               with the API's 0x40 (S2's call in phase 102, as on E143 without S-TAKERDY, test_take_ready.mjs), and the
+//               shot ends in 101 with its picture on the card (finding 192: S-TAKERDY and S-TAKEPIC, not S-RELSEQ;
+//               test_takeold.mjs). Controls: without the lens lock halfword (the mutant no-lenslock) or without
+//               S-THRTAKEOVER (no-thrtakeover) S1 leaves the sequence at 101, nothing asks the take API and no picture
+//               is taken;
 //               under control camapp 1, the default, neither word is written.
-// After the shot the sequence waits in 102 for TAKE's take-ready, which nothing answers on these bodies yet (finding
-// 188, Open): the test pins it, so that the change which answers it is seen.
 //   node emu/test/test_oldgates.mjs             (OM_EMU_MODEL=E144, E148 or E139)
 const J = JSON.stringify, h8 = (v) => '0x' + (v >>> 0).toString(16);
 // the lens state function and its lock halfword, the through state word, the shooting phase query and the take API (D)
@@ -17,7 +18,7 @@ const BODIES = {
   E148: { lens: 0x500EC831, lock: 0x62063766, word: 0x61E45D1C, phase: 0x50835304, take: 0x502FD8AC },
   E139: { lens: 0x500ED501, lock: 0x620A1366, word: 0x61E86CCC, phase: 0x507F06FC, take: 0x502F6864 },
 };
-const STATIC = 0x02010202, TAKEN_OVER = 0x01010202, STANDBY = 101, READY = 102;
+const STATIC = 0x02010202, TAKEN_OVER = 0x01010202, STANDBY = 101, S1_READY = 103;
 
 async function run(B, { mutant, camapp = '3' } = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -61,13 +62,13 @@ export async function oldGatesSession() {
   ok(!r.error && r.components, `${MODEL}: control camapp 3 opens and the still-shooting reactive leaves its state 3: ${r.error ?? r.components}`);
   ok(r.unit?.base === 0x9CB00000 && r.unit.irq === 152 && r.unit.layout === 2 && r.used?.includes('H-IMGPROINIT'), `${MODEL}: H-IMGPROINIT on the older board's unit: ${J(r.unit)}`);
   ok(r.lock === 1 && r.lens === 0 && r.word === TAKEN_OVER && r.used?.includes('S-THRTAKEOVER'), `${MODEL}: the lens lock ${r.lock}, the lens state ${r.lens}, the through state ${h8(r.word)}`);
-  ok(J(r.phases) === J([STANDBY, READY, READY]), `${MODEL}: the sequence's phase before S1, at S1 and after the shot: ${J(r.phases)}`);
-  ok(J(r.s1) === '[32]' && J(r.s2) === '[64]', `${MODEL}: the take API asked with 0x20 at S1 and 0x40 at S2: ${J(r.s1)} ${J(r.s2)}`);
-  ok(picture(r) && r.used?.includes('S-RELSEQ') && !r.used.includes('S-TAKERDY'), `${MODEL}: S-RELSEQ's picture on the card: ${J(r.files)}`);
+  ok(J(r.phases) === J([STANDBY, S1_READY, STANDBY]), `${MODEL}: the sequence's phase before S1, at S1 and after the shot: ${J(r.phases)}`);
+  ok(J(r.s1) === '[32]' && !r.s2.length, `${MODEL}: the take API asked with 0x20 at S1 and with no control 0x40 at S2 (the request of phase 102): ${J(r.s1)} ${J(r.s2)}`);
+  ok(picture(r) && r.used?.includes('S-TAKEPIC') && r.used.includes('S-TAKERDY') && !r.used.includes('S-RELSEQ'), `${MODEL}: S-TAKEPIC's picture on the card: ${J(r.files)}`);
   for (const [mutant, gate] of [['no-lenslock', (m) => m.lock === 0 && m.lens === 1 && m.word === TAKEN_OVER], ['no-thrtakeover', (m) => m.lock === 1 && m.lens === 0 && m.word === STATIC]]) {
     const m = await run(B, { mutant });
-    ok(!m.error && gate(m) && J(m.phases) === J([STANDBY, STANDBY, STANDBY]) && !m.s1.length && !m.s2.length && picture(m),
-      `${MODEL}, the mutant ${mutant}: S1 refused, the sequence at 101, the take API not asked: ${m.error ?? J([m.lock, m.lens, h8(m.word), m.phases, m.s1, m.s2, m.files])}`);
+    ok(!m.error && gate(m) && J(m.phases) === J([STANDBY, STANDBY, STANDBY]) && !m.s1.length && !m.s2.length && m.files.length === 0,
+      `${MODEL}, the mutant ${mutant}: S1 refused, the sequence at 101, the take API not asked, no picture: ${m.error ?? J([m.lock, m.lens, h8(m.word), m.phases, m.s1, m.s2, m.files])}`);
   }
   const c1 = await run(B, { camapp: '1' });
   ok(!c1.error && c1.lock === 0 && c1.word === STATIC && !c1.used.includes('S-THRTAKEOVER') && !c1.used.includes('H-IMGPROINIT') && picture(c1),

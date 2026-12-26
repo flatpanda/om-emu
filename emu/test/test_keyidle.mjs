@@ -8,7 +8,8 @@
 // without a row (NO_ROW_YET, empty since 2026-12-14); vjs_ok (0x1237) and the vjs_ directions (0x1236) are wired exactly
 // where the code entry branches on their codes (uiin_inject_codes) and the joystick decoder's code table holds them, not
 // wired with its reason elsewhere; the pop-up strobe's row (strobe, the switch 0x1215) is wired on STROBE_POLARITY's
-// bodies and idles closed. No session runs: each body's
+// bodies and idles closed; the headphone and microphone jacks 0x1711 and 0x1712 are in the tables of JACK_POLARITY's
+// bodies alone and idle empty (state 1), and the build's two readers take state 0 for a plug (JACK_READERS). No session runs: each body's
 // main block, its tables read by uiin_layout, in a child process of its own (the model is fixed when the lab is
 // imported).
 //   keyIdleTests  every body of src/fw/ports.mjs PORTS and E143; a body whose unpacked block is missing is a failure
@@ -51,6 +52,15 @@ const VJS_BRANCHES = ['E134', 'E139'];
 export const VJS_BODIES = ['E134'];
 // the polarity of the pop-up strobe's switch 0x1215 on the bodies that have it (D, their UI_IN tables)
 export const STROBE_POLARITY = { E140: 0, E130: 0, E120: 0, E142: 1, E133: 1 };
+// the polarity of the headphone and the microphone jack's switches 0x1711 and 0x1712 on the bodies whose tables hold them
+// (D, their UI_IN tables); null: the code is not there (docs/hle-gaps/4.5.md 4.5.8)
+export const JACK_POLARITY = { E118: [1, 1], E125: [1, 1], E134: [0, 0], E137: [null, 0], E139: [0, 0], E143: [0, 0], E144: [null, 0], E146: [0, 0],
+  E147: [0, 0], E148: [null, 0] };
+// what the build does with the answer d0 of the switch query, the instructions after its call: setSoundDevice's
+// automatic target (E143 0x50be94bd; E118 has no such function: 0x5074d0e0) and the writer of MODE_LINE_CONNECTION
+// (E143 0x50abe1df: `cmp 0,d0; bne; mov setting,d0; mov 1,d1`). The plug's side is
+// the fall-through, the answer 0
+const JACK_READERS = [[0x1711, /^1c(a8c9218a048f08|a000c9068001ca46)/], [0x1712, /^1ca000c9092c....8501/]];
 // The application's button behind each wired row of bodykey (and on E143 the rows of 4.7.38's chain and
 // test_fnkeys' functions), by src/fw/buttons.mjs buttonMap on the body's main block (docs/hle-gaps/4.7.md 4.7.38):
 // [button index, still setting, movie setting, the still setting's default], null where a step has none (the button
@@ -134,6 +144,18 @@ export async function bodyTests() {
   `strobe: ${strobe.status}, ${JSON.stringify(strobe.uiin)} (${strobe.reason}); the tables ${JSON.stringify(held)}, pinned polarity ${pol}`);
   if (held.length) ok(((imgs[held[0][0]][held[0][1]] >> held[0][2]) & 1) === 1 - pol, 'the strobe idles raised');
   ok(t.ev_name(0x02020000 | P.STROBE_CODE) === 'EV_FLASH_POPUP/EV_FLASH_POPDOWN', `0x1215: the build names ${t.ev_name(0x02020000 | P.STROBE_CODE)}`);
+  // the jacks 0x1711 and 0x1712: each at the pinned polarity, idle at state 1 (empty), its readers' sense in the build
+  const jackPol = JACK_POLARITY[MODEL] ?? [null, null];
+  P.JACK_CODES.forEach((code, i) => {
+    const e = groups.flatMap(({ entries }, g) => entries.filter((x) => x[2] === code).map((x) => [g, ...x])), what = `the jack 0x${code.toString(16)}`;
+    ok(jackPol[i] === null ? e.length === 0 : e.length === 1 && e[0][4] === 1 && e[0][5] === jackPol[i], `${what}: the tables ${JSON.stringify(e)}, pinned polarity ${jackPol[i]}`);
+    if (e.length !== 1) return;
+    ok(((imgs[e[0][0]][e[0][1]] >> e[0][2]) & 1) === 1 - e[0][5], `${what} idles with a plug in it`);
+    const [, form] = JACK_READERS[i], load = Buffer.from([0xfc, 0xcc, code & 0xff, code >> 8, 2, 2]), bytes = Buffer.from(image.buffer, image.byteOffset, image.length);
+    let n = 0;
+    for (let at = bytes.indexOf(load); at >= 0; at = bytes.indexOf(load, at + 1)) if (bytes[at + 6] === 0xdd && form.test(bytes.toString('hex', at + 13, at + 29))) n += 1;
+    ok(n >= 1, `${what}: no reader of the form ${form} in the build`);
+  });
   // the vjs_ rows: wired exactly where the code entry branches on their codes and the decoder's table holds them, on the
   // pinned bodies; vjs_ok's EV names wherever wired
   const vjs = P.CONTROLS.filter((c) => c.id.startsWith('vjs_')), injected = P.uiin_inject_codes(image), branches = vjs.every((c) => injected.has(c.inject[0]));

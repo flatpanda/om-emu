@@ -12,7 +12,8 @@
 //                it (A-HDMIDDCW; not at a debugger read, a DDC command meanwhile refused), another DDC write refused, UPDCTRL
 //                bit 7 sets 0x96 bit 7, the PHY words beside the lane word are storage and the page's other words
 //                refused; the Dynamic Range and Mastering infoframe's 31 registers are storage and the words on either side of
-//                them refused; the unplug drops the lines and the pin and sets 0x92 bits 0..3, an unplug without the
+//                them refused; 0x38, 0x22c, 0x230 and 0x2a0..0x2a8 storage, the recorder sink's words refused; each
+//                sink's EDID (src/lab/edid.mjs SINKS): its sums, its timing's rate, the HDMI vendor block but for dvi; the unplug drops the lines and the pin and sets 0x92 bits 0..3, an unplug without the
 //                cable is refused
 //   hdmiSession  (firmware; the model of OM_EMU_MODEL, E143 by default) a control camapp 1 play session with --hdmi on lists H-GIOSLOTS,
 //                S-HDMISINK and A-HDMI-1, has the pin's IRQ 109 attached at level 5 by the display init and IRQ 239
@@ -54,12 +55,20 @@
 //                the scene's middle 4:3 part, luma by luma, under the GUI, the TFT its own; a moving scene, S1, the
 //                menu and playback over it and the way back, a shot's picture, the unplug (no attach, no permit, the
 //                TFT's IMG1) and a second plug. Control: with no request (hdmi-no-view) channel 0 has the GUI alone
-//   node emu/test/test_hdmi.mjs [--session] [--camapp3] [--menu] [--live]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
+//   hdmiSinkSession  (firmware, E143, E146 or E147; docs/hle-gaps/4.9.md 4.9.12) the default control, one session, the
+//                sinks 720p60, 1080p50, dvi, 480p60 and 1080i60 one after the other: the opened word's format (4, 14,
+//                13, 0, 10), the channel's timing, TSYSCTRL (0 for dvi, with no packet on), the AVI infoframe's VIC,
+//                channel 0 composed at the format's size with the GUI on it, 1080i refused with FIELD_MODE; 0x39 written
+//                for 480p alone; the colorimetry change and the open of a 3840 wide format's infoframes run as functions
+//                with the output open; then the live view on 480p (the whole 4:3 scene) and 720p, and no request once
+//                the cable is out. Controls: with 0x38 refused the 480p open ends the session, with the AVI words
+//                refused the colorimetry change does
+//   node emu/test/test_hdmi.mjs [--session] [--camapp3] [--menu] [--live] [--sinks]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
 import { createMachine, HDMI_WINDOW, HDMI_DOORBELL } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
 import { PLUG, UNPLUG, EDID, W_EDID_LEN, W_DDC_READS, W_SCDC_WRITES } from '../src/dev/hdmi.mjs';
-import { sinkEdid, SINK_NAME, SINK_VICS } from '../src/lab/edid.mjs';
+import { sinkEdid, sinkByName, SINKS, SINK_NAME, SINK_VICS } from '../src/lab/edid.mjs';
 import { EXPECTED_ERRLOG, OPENED_WORD } from '../src/lab/display.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
@@ -84,6 +93,18 @@ function deviceTests(ok) {
   const sum = (b) => b.reduce((s, x) => s + x, 0) & 255;
   ok(edid.length === 256 && sum(edid.subarray(0, 128)) === 0 && sum(edid.subarray(128)) === 0 && edid[126] === 1, 'the sink\'s two EDID blocks sum to 0 and the base block names one extension');
   ok(sum(sinkEdid({ checksum: false }).subarray(0, 128)) !== 0, 'checksum: false breaks the base block\'s sum');
+  for (const [name, s] of Object.entries(SINKS)) {
+    const e = sinkEdid(s), d = e.subarray(54, 72), x = e.subarray(128), field = d[17] & 0x80 ? 2 : 1;
+    const across = (d[2] | (d[4] >> 4) << 8) + (d[3] | (d[4] & 15) << 8), down = (d[5] | (d[7] >> 4) << 8) + (d[6] | (d[7] & 15) << 8) + (field - 1) / 2;
+    const hz = (d[0] | d[1] << 8) * 1e4 / (across * down), oui = [...x].some((b, i) => b === 0x65 && x[i + 1] === 3 && x[i + 2] === 0x0c && x[i + 3] === 0);
+    ok(sum(e.subarray(0, 128)) === 0 && sum(x) === 0 && Math.abs(hz - (name === '1080p50' ? 50 : 60)) < 0.07 && x[4] === (0x40 | s.vics.length) && x[5] === (0x80 | s.vics[0]) && oui === s.hdmi,
+      `the sink ${name}: sums 0, ${hz.toFixed(2)} Hz, VICs ${s.vics}, the HDMI vendor block ${s.hdmi ? 'in' : 'out'}`);
+  }
+  for (const f of [() => sinkByName('4k'), () => sinkByName('toString'), () => sinkEdid({ vics: [97] })]) {
+    let e = null;
+    try { f(); } catch (x) { e = x; }
+    ok(e?.name === 'ValueError', `an unknown sink or preferred VIC is refused: ${e?.message ?? 'taken'}`);
+  }
   ok(rd(0x08) === 0 && hdmi.hpdRead('level', 4, false) === 0 && intc.line[irq] === 0 && intc.line[hpd.irq] === 0, 'with the cable out the sink\'s lines, the pin and both IRQs are low');
   ok(throwsAs(() => bell((PLUG << 24) >>> 0), BUS), 'a plug without the sink\'s EDID in the window is a bus error');
   m.dbgWrite(HDMI_WINDOW + EDID, edid);
@@ -146,6 +167,12 @@ function deviceTests(ok) {
     'the infoframe\'s registers 0xea0..0xebe hold what the writer stores');
   ok([DRM - 4, 0xec4].every((o) => throwsAs(() => set(o, 1), BUS) && throwsAs(() => rd(o), BUS)),
     'the words on either side, 0xe9c and 0xec4, are bus errors');
+  // the words of the 480p open, the colorimetry change and the 4K formats' vendor packet; the recorder sink's stay out
+  const kept = [0x39, 0x22c, 0x231, 0x2a0, 0x2ab];
+  kept.forEach((r, i) => set(r, 0x51 + i));
+  ok(kept.every((r, i) => ((rd(r & ~3) >>> (8 * (r & 3))) & 0xff) === 0x51 + i), 'TMDSCPT_05, AVIINF_0C..11 and VSINF_00..0B are storage');
+  ok([0x34, 0x3c, 0x214, 0x234, 0x240, 0x25c, 0x29c, 0x2ac, 0x2bc].every((o) => throwsAs(() => set(o, 1), BUS) && throwsAs(() => rd(o), BUS)),
+    'the words beside them and the recorder sink\'s (VSIPAGE, SPDINF, VSINF_0C on) are bus errors');
   // the unplug: the sink's lines and the pin fall, 0x92 bits 0..3 (A-HDMI-1)
   set(0x9a, 0x0f);
   bell((UNPLUG << 24) >>> 0);
@@ -336,7 +363,7 @@ async function camapp3Body(ok, bad) {
   // the default display mode (K-DISPTASK on E143): the HDMI open runs on the DISPLAY task with IRQ 239 acceptable and
   // its SCDC write's poll ends at its first read (A-HDMIDDCW; docs/hle-gaps/4.1.md 4.1.22)
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', hdmi: 'on' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, camapp: '1', hdmi: 'on' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp;
@@ -354,8 +381,12 @@ async function camapp3Body(ok, bad) {
   // the plug; then 2 s, past the display's 1 s guard between two device changes (0x62a3541c, set by the open at
   // 0x501c3d17, cleared by its 1000 ms timer's handler 0x501c5075, X), which a DISPLAY run in the lab waits out in
   // vain (errlog 0x37003119, 0x501c3cc1)
-  const rec = pl.run_input({ type: 'hdmi', action: 'plug' });
+  // (with the headphone jack empty, as a session starts, the plug's step ends before the second change, X: what comes
+  // after the step is in the next input's record)
+  const plug = pl.run_input({ type: 'hdmi', action: 'plug' });
   idle(2000);
+  const rest = pl.run_input({ type: 'token', token: 'WAIT:50' });
+  const rec = { camapp: [...(plug.camapp ?? []), ...(rest.camapp ?? [])], dispq: [...(plug.dispq ?? []), ...(rest.dispq ?? [])] };
   ok(scdc.length === 1 && scdc[0].psw === 0xf00 && scdc[0].d0 === 0xc0 && scdc[0].task === true && scdc[0].handlers === 3 && irq239.length === 4 && irq239.every((p) => p === 0xd00),
     `the SCDC write's poll ends on the DISPLAY task at PSW 0xf00 with 0x94's bits 7 and 6, IRQ 239's handler taken (at IM 5) after its read and before its end, the third after the two E-DDC reads, the fourth the update's: ${JSON.stringify({ scdc, irq239 })}`);
   const dt = lab.display_task;
@@ -656,6 +687,134 @@ async function liveBody(ok) {
   cl.close_session();
 }
 
+// The sinks to choose from (src/lab/edid.mjs SINKS; docs/hle-gaps/4.9.md 4.9.12): the format's index, what the channel
+// runs at (hdmi_line), the picture's window (format table 0x60355614) and the VIC of the AVI infoframe
+const SINK_WANT = {
+  '720p60': { format: 4, period_us: 16683, vtotal: 750, line_ns: 22244, size: [1280, 720], at: [260, 25], vic: 4 },
+  '1080p50': { format: 14, period_us: 20000, vtotal: 1125, line_ns: 17777, size: [1920, 1080], at: [192, 41], vic: 31 },
+  dvi: { format: 13, period_us: 16683, vtotal: 1125, line_ns: 14829, size: [1920, 1080], at: [192, 41], vic: 16 },
+  '480p60': { format: 0, period_us: 16683, vtotal: 525, line_ns: 31777, size: [720, 480], at: [122, 36], vic: 2 },
+  '1080i60': { format: 10, period_us: 16683, vtotal: 562, line_ns: 29685, size: null, vic: 5 },
+};
+// the driver's colorimetry change (0..9: the AVI infoframe's C and EC) and its infoframe writer at the open (code, VIC,
+// audio, colour row), each body's (the same code by its bytes, D)
+const AVI_COLORIMETRY = { E143: 0x501D6110, E146: 0x501DC1AB, E147: 0x501E3B0D };
+const INFOFRAMES = { E143: 0x501D2261, E146: 0x501D774E, E147: 0x501DF9BA };
+export async function hdmiSinkSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  try { await sinkBody(ok); } catch (e) { ok(false, `${(await import('../src/fw/model.mjs')).MODEL}: session: ${e.message.slice(0, 600)}`); }
+  return { checks, bad };
+}
+async function sinkBody(ok) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const open = () => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: 'auto', hdmi: 'on' }, env);
+    pl.open_session();
+    return pl;
+  };
+  const idle = (pl, ms) => { const { session: s } = pl, { lab } = s, to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  const plug = (pl, sink) => { pl.run_input({ type: 'hdmi', action: 'plug', sink }); idle(pl, 2000); pl.session.lab.vsc.set_assume(0, pl.session.lab.vsc.assumed(0) | 1); };
+  const unplug = (pl) => { pl.run_input({ type: 'hdmi', action: 'unplug' }); idle(pl, 1200); };
+  const J = JSON.stringify, hex = (v) => `0x${(v >>> 0).toString(16)}`;
+
+  const pl = open(), s = pl.session, lab = s.lab, dev = lab.sim.m.devices.hdmi, reg = dev.reg;
+  for (const [inp, want] of [[{ action: 'plug', sink: '4k' }, /sink "4k" \(1080p60, 720p60/], [{ action: 'unplug', sink: 'dvi' }, /takes no sink/]]) {
+    let e = null;
+    try { pl.run_input({ type: 'hdmi', ...inp }); } catch (x) { e = x; }
+    ok(e?.name === 'ValueError' && want.test(e.message), `${MODEL}: ${J(inp)} is refused: ${e?.message ?? 'accepted'}`);
+  }
+  // the writes of the word 0x38, by the sink of the open that made them
+  const kind0 = [], write0 = dev.write.bind(dev);
+  let sink = null;
+  dev.write = (off, v, w, dbg) => { write0(off, v, w, dbg); if (off === 0x38) kind0.push([sink, reg[0x32], reg[0x39]]); };
+  for (sink of Object.keys(SINK_WANT)) {
+    const want = SINK_WANT[sink], e0 = lab.kernel.errors.length;
+    plug(pl, sink);
+    const word = lab.sim.u32(OPENED_WORD), st = s.hdmi_status(), code = ((want.format << 24) | 4) >>> 0;
+    ok(word === (code | 1) >>> 0 && st.sink === sink && st.edid_state === '0xf0', `${MODEL} ${sink}: the HDMI device ${hex(code)} and the TFT open: ${hex(word)}, ${J(st)}`);
+    ok(J(st.open) === J({ period_us: want.period_us, vtotal: want.vtotal, line_ns: want.line_ns, format: want.format }), `${MODEL} ${sink}: channel 0's timing: ${J(st.open)}`);
+    const errs = lab.kernel.errors.slice(e0).filter(([c]) => !EXPECTED_ERRLOG.has(c)).map(([c]) => c >>> 0);
+    ok(errs.every((c) => c === PALETTE_AGAIN), `${MODEL} ${sink}: the errlog, the palette set's warning alone: ${errs.map(hex)}`);
+    const dvi = !SINKS[sink].hdmi, packets = reg[0x202] | reg[0x203];
+    ok(reg[0x05] === (dvi ? 0 : 0x80) && (packets === 0) === dvi && reg[0x227] === want.vic, `${MODEL} ${sink}: TSYSCTRL ${hex(reg[0x05])}, packets ${hex(packets)}, the AVI infoframe's VIC ${reg[0x227]}`);
+    const c = lab.compose('hdmi', true, true), hd = c.header;
+    if (want.size === null) ok(c.status === 'FIELD_MODE' && hd.drawn === 0, `${MODEL} ${sink}: the compositor refuses two fields: ${c.status} ${J(c.errors)}`);
+    else {
+      const [n, total] = c.raw.length ? nonBackground(c.raw, lab.vsc.bank(0, true).get('BG') >>> 0) : [0, 1];
+      ok(c.status === 'NONE' && J([hd.width, hd.height, hd.ox, hd.oy]) === J([...want.size, ...want.at]) && c.errors.every((e) => e.name === 'PAL_UNWRITTEN') && n > total / 100
+        && ['OSD1', 'OSD2', 'OSD3'].every((p) => c.planes[p]?.result === 'drawn'), `${MODEL} ${sink}: channel 0 composed at the format's size with the GUI: ${c.status} ${J(hd)} ${J(c.errors.slice(0, 3))}, ${n} of ${total} pixels`);
+    }
+    if (sink === '480p60') {
+      // AVIINF_05 bits 7:6 (C) and _06 bits 6:4 (EC): 5 is C 3 with EC 2, 2 is BT.709, C 2 with EC 0; the packet's update
+      const was = [reg[0x224], reg[0x225], reg[0x226]], change = (k) => lab.call(AVI_COLORIMETRY[MODEL], { d0: k }, null, null, 50000);
+      let words = 0;
+      const read0 = dev.read.bind(dev);
+      dev.read = (off, w, dbg) => { if (off === 0x22c || off === 0x230) words++; return read0(off, w, dbg); };
+      change(5);
+      const five = [reg[0x224], reg[0x225], reg[0x226]];
+      change(2);
+      const two = [reg[0x224], reg[0x225], reg[0x226]];
+      ok(J(five) === J([was[0], (was[1] & 63) | 0xc0, (was[2] & 0x8f) | 0x20]) && J(two) === J([was[0], (was[1] & 63) | 0x80, was[2] & 0x8f]) && words > 0 && reg.subarray(0x228, 0x232).every((x) => x === 0),
+        `${MODEL}: the colorimetry change writes C and EC and the rest back: ${was.map(hex)}, 5: ${five.map(hex)}, 2: ${two.map(hex)}, ${words} accesses of 0x22c and 0x230`);
+      dev.read = (off, w, dbg) => (off === 0x22c || off === 0x230 ? dev.txUnknown('read', off, w, 0, dbg) : read0(off, w, dbg));
+      let err = null;
+      try { change(2); } catch (e) { err = e.message; }
+      dev.read = read0;
+      ok(err !== null && /om1\.hdmi UNKNOWN read 0x99c0722c/.test(err), `${MODEL}: control, with the words refused the change stops: ${err?.slice(0, 160)}`);
+      // the infoframes of format 29, 3840 x 2160 at 30 Hz (HDMI_VIC 1; colour row 4, as the open passes): the HDMI
+      // vendor packet, and VIC 0 in the AVI infoframe
+      lab.call(INFOFRAMES[MODEL], { d0: 0x1d000004, d1: 95, a0: 0, a1: 4 }, null, null, 50000);
+      ok(J([...reg.subarray(0x2a0, 0x2ac)]) === J([0x81, 1, 6, 0, 3, 0x0c, 0, 0x20, 1, 0, 0, 0]) && reg[0x227] === 0,
+        `${MODEL}: a 3840 wide format's HDMI vendor packet: ${[...reg.subarray(0x2a0, 0x2ac)].map(hex)}, the AVI VIC ${reg[0x227]}`);
+    }
+    unplug(pl);
+    ok(lab.sim.u32(OPENED_WORD) === 1, `${MODEL} ${sink}: the unplug leaves the TFT: ${hex(lab.sim.u32(OPENED_WORD))}`);
+  }
+  ok(J(kind0) === J([['480p60', 0x20, 8]]), `${MODEL}: TMDSCPT_05 written once, by the 480p open, after TMDS6_L: ${J(kind0)}`);
+  pl.close_session();
+
+  // the live view: a 480p output shows the whole 4:3 scene on its 720 x 480, whose pixels are not square; 720p after it
+  const lv = open(), ls = lv.session, view = ls.hdmi_view;
+  lv.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });
+  for (const [name, size, at] of [['480p60', [720, 480], [0, 0]], ['720p60', [960, 720], [160, 0]]]) {
+    plug(lv, name);
+    const c = ls.lab.compose('hdmi', true, true), sends = view.sends;
+    ok(c.status === 'NONE' && (c.header.drawn & 1) && J([view.sent.size, view.sent.at, view.sent.src]) === J([size, at, [1440, 1080]]),
+      `${MODEL} ${name}: the live view on channel 0: ${c.status} drawn ${c.header.drawn} ${J(c.errors.slice(0, 3))} ${J(view.sent)}`);
+    // with the cable out nothing is sent, though the device is open still; with it in the same attach sends
+    if (name === '720p60') {
+      const attach = () => { view.start = null; view.attach(); return view.sends; };
+      ls.hdmi_plugged = false;
+      const out = attach();
+      ls.hdmi_plugged = true;
+      ok(out === sends && attach() === sends + 1, `${MODEL}: a request with the cable in alone: ${sends}, ${out}, ${view.sends}`);
+    }
+    const before = view.sends;
+    unplug(lv);
+    ok(view.sends === before && view.start === null && ls.lab.sim.u32(OPENED_WORD) === 1, `${MODEL} ${name}: the unplug sends nothing: ${before}, ${view.sends}`);
+  }
+  lv.close_session();
+
+  // the control: the word 0x38 refused, as the model had it until 2026-12-25
+  const cl = open(), dev2 = cl.session.lab.sim.m.devices.hdmi, write2 = dev2.write.bind(dev2);
+  const refused = [];
+  dev2.write = (off, v, w, dbg) => {
+    if (off !== 0x38) return write2(off, v, w, dbg);
+    refused.push(v);
+    return dev2.txUnknown('write', off, w, v, dbg);
+  };
+  let err = null;
+  try { plug(cl, '480p60'); } catch (e) { err = e.message; }
+  ok(/stopped at .* fault=2/.test(err ?? '') && J(refused) === '[2048]', `${MODEL}: control, without the word 0x38 the 480p open ends the session: ${refused.map(hex)}, ${err?.slice(0, 200)}`);
+  try { cl.close_session(); } catch { /* the session stopped at the refusal */ }
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const u = hdmiUnits();
   console.log(`HDMI port units: ${u.checks - u.bad.length}/${u.checks}`);
@@ -682,6 +841,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--live')) {
     const r = await hdmiLiveSession();
     console.log(`the live view on the HDMI output: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  if (process.argv.includes('--sinks')) {
+    const r = await hdmiSinkSession();
+    console.log(`the HDMI sinks: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     n += r.bad.length;
   }

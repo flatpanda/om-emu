@@ -17,6 +17,14 @@
 //                camera waits for first are not met in the lab then (X: the stages 8 and 10 not readied, USTART4's
 //                two bytes 0; what they mark is ?, docs/hle-gaps/4.8.md 4.8.11). PLAY_EXEC (0x3f) leaves S-MODACK:
 //                PLAY_MAIN takes the play API's requests and answers them to their reply queue
+//                PLAY_SOUND plays a picture's sound memo (docs/hle-gaps/4.5.md 4.5.8): with a .WAV beside the picture
+//                shown, the application has PLAY_LOAD read it (PLAY_EXEC command 0, kind 10) and PLAY_SOUND play it
+//                (command 4: a request of kind 1, the play buffer's id at +8, the progress interval in ms at +16; X).
+//                PLAY_SOUND (0x518bee7b) runs 0x518bea2c: a player opened, AUD_EXEC's commands 65 and 69, then the flag
+//                of the id word 0x60042fde, its pattern in hand at 0x518bec9d: 1 the sound's end (0x518bedee), 2 the
+//                stop 0x518be87b with its fade in ms (kept at 0x62ce0818), 4 an abort, 8 progress (0x518bee04). A stop
+//                sends command 70 with a fade of 0 or 1000 ms (0x518bed3d) and waits for bit 1 too; then command 73
+//                (0x518bed9a) and the player's close. Bit 1 needs the driver's own end of a sound (A-AUDIO-3)
 //   H-MOVPSTART  the movie player (MoviePlayer below; docs/hle-gaps/4.8.md 4.8.46), with CPUs 1 and 2 native: USTART5's
 //                call of its init (0x501ea271 -> 0x518ccee0) and its starts through OlyTaSt, MOVP_MAIN (71, entry
 //                0x518ccf32), MOVP_VIDEO (72), MOVP_AUDIO (73) and, on CPU 2, MOVP_ASB (0x2014) at 0x501ea278..
@@ -29,8 +37,9 @@
 //                AV_ON_DEMAND), which AVM_CPUSW starts for the open, is allowed on CPU 1. The view needs no picture
 //                of the stream: the file's own thumbnail is shown. Play Movie (movp_run, command 5) flushes a
 //                cache at 0x50528cf8 (called at 0x5175164e; src/dev/bus.mjs, A-NACH-1), checks the file's form (a
-//                file it does not take ends in ID_ST_MOVIE_WARNING; docs/hle-gaps/4.8.md 4.8.54), sets the decoder up
-//                and stops by name on CPU 1 at its first operation (src/dev/vdec.mjs), which nothing answers (X)
+//                file it does not take ends in ID_ST_MOVIE_WARNING; docs/hle-gaps/4.8.md 4.8.54), has the
+//                decoder read the first picture's headers (src/dev/vdec.mjs S-VDEC) and stops by name on CPU 1 at the
+//                operation that makes the picture, which nothing answers (X; 4.8.56)
 //   S-IMGPIPE    the view's decode, the image library's request the play module makes: the library's issue
 //                0x5048f331 and its wait 0x5048f6e4, called only by the play module, from
 //                play_img_make_view_division (0x518b44fc: 0x518b478b, 0x518b4799) and the decode before it
@@ -69,9 +78,12 @@ import { CPU2_TASKS } from './cpu2.mjs';
 import { startsFor, OLY_TA_ST, AV_ON_DEMAND, AV_INIT_SITE } from './cpu1.mjs';
 import { dhtTables } from './jpeg.mjs';
 import { A, fact, ON_LAB_MODEL, MODEL } from '../fw/model.mjs';
-import { PLAY_TASKS_E143, PLAY_DECODE_E143, valueAt } from '../fw/facts-const.mjs';
+import { PLAY_TASKS_E143, PLAY_DECODE_E143, PLAY_DHT_E143, valueAt } from '../fw/facts-const.mjs';
+import { boardKnows } from '../fw/board.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { bank0 } from './rawframe.mjs';
+import { cicRun } from './rec.mjs';
+import { packRegs } from './sim.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 class PlayModError extends FirmwareError {}
@@ -79,7 +91,8 @@ class PlayModError extends FirmwareError {}
 // E143's play module (D):
 //   tasks   USTART5's starts in order: [the id word, the name its log gives] (0x501e9f10..0x501e9fab; src/fw/facts.mjs
 //           PLAY_TASKS_E143, playTasks)
-//   dht     the header maker's Huffman tables (op 0's copy at 0x50428f7f): their address and length
+//   dht     the header maker's Huffman tables (op 0's copy at 0x50428f7f): their address and length (src/fw/facts.mjs
+//           PLAY_DHT_E143, playDht: found by their form)
 //   prefilter  the image library's rows by scale ratio (0x504e23a5): the thresholds (halfwords, run-time 0x60690b78),
 //           the rows' pointers (run-time 0x606c5a84) and their number; a row's first halfword is its pre-reduction
 //           (the port's places on E146 and E147: their code loads both at the same places, E146 0x504d5a66 /
@@ -91,25 +104,28 @@ class PlayModError extends FirmwareError {}
 //           library's packing scales from (+16 / +18, 0x50477e57), the work buffer and its bytes, the destination's
 //           address, format, pitch, size and offsets (above; on E146 and E147 the source's address is 64-bit and
 //           the fields after it 8 bytes on, playDecode)
-const playModule = (tasks, d) => ({
+const playModule = (tasks, d, dht) => ({
   tasks,
-  dht: { at: A(0x60626338), bytes: 420 },
+  dht: { at: dht, bytes: 420 },
   prefilter: { thresholds: A(0x60690B78), rows: A(0x606C5A84), n: 40 },
   issue: { fn: d.issue, from: d.issue_from },
   wait: { fn: d.wait, from: d.wait_from },
   request: d.request, dest: d.dest,
 });
+const CIC_INIT = 0x51017051;     // the RAW codec's module init (src/lab/rec.mjs RECRAW_E143)
 const WAI = 4;
-// the play module runs natively where the rules read its start and its decode: E143, E146 and E147 (src/fw/facts.mjs
-// readPlacedFacts, on the bodies whose REC is recFile's version)
-export const PLAY_NATIVE = ON_LAB_MODEL || (valueAt(FACTS[MODEL], 'play.tasks') !== undefined && valueAt(FACTS[MODEL], 'play.decode') !== undefined);
+// the play module runs natively where the rules read its start and its decode and the board has the pipeline block the
+// decode runs on: E143, E146 and E147. The rules read both on the E144 family too, and the start on the E118 family
+// (docs/model-survey.md finding 193); their blocks are others (the E144 family's: src/dev/imgpipeold.mjs), and what the
+// session needs besides is not there yet
+export const PLAY_NATIVE = ON_LAB_MODEL || (boardKnows('imgpipe') && valueAt(FACTS[MODEL], 'play.tasks') !== undefined && valueAt(FACTS[MODEL], 'play.decode') !== undefined);
 
 export class PlayModule {
   // session: the play session; camapp: its camera application (src/lab/camapp.mjs), under control camapp 3
   constructor(session, camapp) {
-    if (!PLAY_NATIVE) throw new PlayModError(`the play module natively (camapp_play_native): ${MODEL}'s rules read no play.tasks or play.decode (src/fw/facts.mjs playTasks, playDecode)`);
+    if (!PLAY_NATIVE) throw new PlayModError(`the play module natively (camapp_play_native): ${MODEL}'s rules read no play.tasks or play.decode (src/fw/facts.mjs playTasks, playDecode), or its board has no pipeline block (src/fw/board.mjs imgpipe)`);
     this.s = session; this.lab = session.lab; this.ca = camapp;
-    this.P = playModule(fact('play.tasks', PLAY_TASKS_E143), fact('play.decode', PLAY_DECODE_E143));
+    this.P = playModule(fact('play.tasks', PLAY_TASKS_E143), fact('play.decode', PLAY_DECODE_E143), fact('play.dht', PLAY_DHT_E143));
     this.unit = this.lab.sim.m.devices.imgpipe ?? null;      // S-IMGPIPE (src/dev/imgpipe.mjs)
     if (!this.unit) throw new PlayModError('the play module natively: the board has no pipeline block (src/fw/board.mjs imgpipe)');
     this.tids = [];                // H-PLAYSTART: [tid, name] as started
@@ -181,6 +197,16 @@ export class PlayModule {
       this.waits += 1;
       lab.passthrough(r);
     }, 'obs-playdec');
+    // a RAW file's strip expanded for the RAW edit (docs/hle-gaps/4.3.md 4.3.91): the RAW codec's init before the
+    // session's first run of it (H-CICINIT), which a RAW picture taken in the session has done already
+    const rec = this.s.storage?.rec ?? null, run = rec ? cicRun(lab.image, A(CIC_INIT)) : null;
+    if (typeof run === 'number') lab.hook(run, (h, r) => {
+      const saved = { ...r };
+      rec.cic_decode();
+      if (sim.packet('G' + packRegs(saved)) !== 'OK') throw new PlayModError('H-CICINIT: the registers could not be put back');
+      this.ca.log.push(['playraw', `the RAW codec's decoder asked from ${h8(disasm(r.mdr))}`]);
+      lab.passthrough(r);
+    }, 'H-CICINIT');
     lab.img_decoded = () => this.unit.log;
     this.unit.mm_bank0 = () => bank0(sim);               // (a decode's work buffer in MM's bank 0, 4.8.51)
     // the frames the imgpro unit filled (its rectangle fills clear the view's frame before the decode, X: E147's EVF),

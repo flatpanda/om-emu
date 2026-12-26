@@ -4,15 +4,24 @@
 //   movieUnits         without firmware: the built file's atoms nest and end where their sizes say, moov lies before
 //                      an empty mdat, in the second one the time code's word, the pictures and the sound; a control
 //   vdecUnits          without firmware: the movie decoder's register file (src/dev/vdec.mjs, A-VDEC-1) takes the
-//                      driver's reset and set-up and refuses an operation by name, and the NACH units' flush
-//                      (src/dev/bus.mjs, A-NACH-1); the refusals are the controls
+//                      driver's reset and set-up and refuses the main half's operation by name, and the NACH units'
+//                      flush (src/dev/bus.mjs, A-NACH-1); the refusals are the controls
+//   vdecJobUnits       without firmware: the BACD half's header job (S-VDEC) on the lab's own stream (src/lab/movfile.mjs)
+//                      written as the demuxer writes it: the answer, the interrupt and its acknowledge, a later
+//                      picture with the parameter sets kept, a reset in a job; streams of another form, other
+//                      operations and other set-ups are refused by name (the controls)
 //   playMovieSession   the process's model (E143, E146 or E147): PLAY shows the last file's movie view with the file's own
 //                      thumbnail, movp_open, movp_get_file_info and movp_close return 0 to the play module and the
 //                      record holds the file's size in pixels, rate, length and time code; LEFT, a file whose vendor
 //                      halfword is not the camera's: refused, No Picture; LEFT, a second movie with other values and
-//                      another thumbnail. Then the end of the way: OK on the view, OK on its menu's Play Movie:
-//                      the camera's checks take the file and CPU 1 stops by name at the decoder's first operation
-//                      (docs/hle-gaps/4.8.md 4.8.54)
+//                      another thumbnail. Then OK on the view, OK on its menu's Play Movie: the camera's checks take
+//                      the file (docs/hle-gaps/4.8.md 4.8.54), and CPU 1 stops by name at the decoder's first
+//                      operation, as the file's stream is not of the form S-VDEC reads (High profile)
+//   playMovieDecode    Play Movie of a file of the lab's own (movFile): the decoder reads the first picture's headers,
+//                      IRQ 305 ends the job on CPU 1, the driver's result functions return 0 with the channel in the
+//                      state 3, and the driver starts the main half on the same stream, where the session stops by
+//                      name (4.8.56). The control: an answer without the three bits the codec wants ends in the
+//                      camera's warning, the main half not started
 //   playMovieForm      a file whose video track has no edit list: its view is shown, Play Movie ends in the camera's
 //                      warning and the decoder is not touched (the control of the file's form)
 //   playMovieControl   the mutant no-movpstart (the lab before): the same card, No Picture and no request answered
@@ -21,6 +30,8 @@ import { fileURLToPath } from 'node:url';
 import { jpegSegments } from '../refs/exif.mjs';
 import { encodeJpeg as encodeOneTable } from './test_imgpipe.mjs';
 import { createMachine } from '../src/machine.mjs';
+import { movFile, spsOf, PPS, pcmPicture, skipPicture } from '../src/lab/movfile.mjs';
+import { JOB_NS, HEAD_BYTES } from '../src/dev/vdec.mjs';
 import { BUS } from '../src/core/mem.mjs';
 
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -109,7 +120,7 @@ function atoms(b, at, end, path = '') {
 }
 const COLOURS = [[60, 128, 128], [200, 100, 140], [120, 160, 100], [90, 110, 180], [180, 128, 128], [70, 90, 150], [140, 150, 110], [220, 120, 120], [100, 170, 120], [160, 100, 100], [80, 140, 160], [130, 128, 128]];
 const SECOND = COLOURS.map((c, i) => COLOURS[(i + 5) % 12]);
-const thumbOf = (c) => patches(160, 120, c), screenOf = (c) => patches(640, 480, c);
+export const thumbOf = (c) => patches(160, 120, c), screenOf = (c) => patches(640, 480, c);
 const TC1 = 0x1234, TC2 = 25 * 61 + 7;
 const FIRST = () => buildMov({ thumb: thumbOf(COLOURS), screen: screenOf(COLOURS), timecode: TC1 });
 const OTHER = (more = {}) => buildMov({ width: 1280, height: 720, rate_code: 3, frames: 250, thumb: thumbOf(SECOND), screen: screenOf(SECOND), timecode: TC2, ...more });
@@ -144,13 +155,79 @@ export function vdecUnits() {
     wr(0, 0); wr(8, 2); wr(0xa8, 1); wr(0xa0, 0); wr(0x18, 0x684); wr(0x8000, 0x8db0); wr(0x4178, 0); wr(0xb0, 0xa56b0020); wr(0xa0, 1); wr(0x800c, 0x1808);
     ok(rd(8) === 0 && rd(0xa8) === 0 && rd(0x18) === 0x684 && rd(0x8000) === 0x8db0 && rd(0x4000) === 0 && rd(0x8004) === 0 && rd(0xb0) === 0xa56b0020, `unit ${unit}: the reset and the set-up: the self-clearing bits read 0, the rest as written`);
     lines.length = 0;
-    ok(refused(() => wr(0x8004, 0x100)) && u.refused.unit === unit && u.refused.stage === 'stage B' && lines.length === 1 && lines[0].includes('the movie decoder is not modelled') && lines[0].includes(`0x994${unit}00e4`), `unit ${unit}: an operation is refused by name: ${lines}`);
-    ok(refused(() => wr(0x4004, 0x100)) && u.refused.stage === 'stage A', `unit ${unit}: stage A's too`);
-    ok([() => wr(0, 1), () => wr(8, 1), () => wr(0xa8, 2), () => wr(0x10, 0), () => rd(0x8010), () => rd(0xe4), () => wr(0x18, 0, 2), () => rd(0x18, 1), () => wr(0x154, 0), () => u.write(at + 0x18, 0, 4, true)].every(refused), `unit ${unit}: other words, values, widths and a debugger write are refused`);
+    ok(refused(() => wr(0x4004, 0x100)) && u.refused.unit === unit && u.refused.stage === 'the main half' && lines.length === 1 && lines[0].includes(`the movie decoder's main half is not modelled: unit ${unit}`), `unit ${unit}: the main half's operation is refused by name: ${lines}`);
+    ok([() => wr(0, 2), () => wr(8, 1), () => wr(0xa8, 2), () => wr(0x8c, 0), () => rd(0x8010), () => wr(0x8010, 0), () => wr(0x18, 0, 2), () => rd(0x18, 1), () => wr(0x154, 0), () => u.write(at + 0x18, 0, 4, true)].every(refused), `unit ${unit}: other words, values, widths, an answer without a job and a debugger write are refused`);
   }
   const nach = (o, v, w = 4) => bus.winregWrite(0xc00 + o, v, w, false), nr = (o, w = 4) => bus.winregRead(0xc00 + o, w, false);
   ok([0, 4, 8, 12].every((o) => { nach(o, 16); return nr(o) === 0; }) && bus.nach_flushes === 4, `a flush of each NACH unit is over at once: ${bus.nach_flushes}`);
   ok([() => nach(12, 1), () => nach(12, 17), () => nach(16, 16), () => nr(16), () => nach(12, 16, 2), () => nr(12, 1), () => bus.winregWrite(0xc0c, 16, 4, true)].every(refused) && bus.nach_flushes === 4, 'another value, a range word, another width and a debugger write are refused');
+  return { checks: t.checks, bad: t.bad };
+}
+
+// The BACD half's header job. A stream as the demuxer writes it (0x516e9641, X: two zero bytes, then the units behind start
+// codes) in the bus DRAM, the driver's writes in its order (X, docs/hle-gaps/4.8.md 4.8.56)
+const annexB = (...units) => cat(zeros(2), ...units.flatMap((n) => [u8(0, 0, 0, 1), n]));
+const noLength = (sample) => sample.subarray(4);
+const [JW, JH] = [64, 40], flatRows = (w, h) => Array.from({ length: h }, (_, y) => Uint8Array.from({ length: 2 * w }, (_, i) => (i % 2 ? 128 : 16 + (i + 3 * y) % 200)));
+export function vdecJobUnits() {
+  const t = tester(), { ok } = t, AT = 0xa56b0020, IRQ = 305;
+  const make = () => {
+    const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }), { vdec: u, bus, intc, clock } = m.devices, lines = [], levels = [];
+    m.stderr = (l) => lines.push(l);
+    const set = intc.setLine.bind(intc);
+    intc.setLine = (irq, v) => { if (irq === IRQ) levels.push(v); return set(irq, v); };
+    const wr = (o, v) => u.write(o, v, 4, false), rd = (o) => u.read(o, 4, false);
+    const start = (bytes, more = {}) => {
+      bus.write(AT, bytes);
+      const w = { 0xa0: 0, 0xa8: 1, 0x1c: 0, 0xe0: 3, 0xb0: AT, 0xb8: 0xba800000, 0xb4: 0xb8000000, 0xbc: 0xb8000000, 0xc0: 0xffffffff, 0xc4: 0xffffffff, 0xdc: 0x07070000, 0xa4: 3, 0xac: 0x3100, 0x8000: 0x8db0, 0x8008: 0x80000000, 0x800c: 0x1808, ...more };
+      for (const o of [0xa0, 0xa8, 0x1c, 0xe0, 0xb0, 0xb8, 0xb4, 0xbc, 0xc0, 0xc4, 0xdc, 0xa4, 0xac]) wr(o, w[o]);
+      if (more.start !== 0) wr(0xa0, 1);
+      for (const o of [0x8000, 0x8008, 0x800c]) wr(o, w[o]);
+      wr(more.unit ?? 0x8004, more.op ?? 0x100);
+    };
+    return { u, clock, lines, levels, wr, rd, start };
+  };
+  const refusedAs = (f, why) => { try { f(); return `not refused`; } catch (e) { if (e !== BUS) return e.message; } return why; };
+  const frame = [JW, JH, flatRows(JW, JH)], sps = spsOf([JW, JH], 90000, 3003), intra = noLength(pcmPicture(frame)), skip = (n) => noLength(skipPicture(n, [JW, JH]));
+  const { u, clock, levels, wr, rd, start } = make(), t0 = clock.t;
+  start(annexB(sps, PPS, intra));
+  ok(u.jobs === 1 && rd(0xe4) === 0 && refusedAs(() => rd(0x8010), 'x') === 'x' && u.due === t0 + JOB_NS, `the job runs: ${u.jobs}, its answer is not there yet`);
+  clock.advance(t0 + JOB_NS - 1);
+  ok(rd(0xe4) === 0 && !levels.includes(true), 'nothing before its time');
+  clock.advance(t0 + JOB_NS);
+  const words = () => [0x8010, 0x8014, 0x8024, 0x8104, 0x813c, 0x81b8].map(rd), hx = (l) => l.map((v) => v.toString(16)).join(' ');
+  // 64 x 40: 4 x 3 macroblocks; frame_num of 16 bits
+  ok(rd(0xe4) === 1 && levels.at(-1) === true && hx(words()) === '2300 270000 2 30200c0 0 0' && rd(0x8000) === 0x8db0 && rd(0x418) === 0, `the end: status ${rd(0xe4)}, the line ${levels.at(-1)}, the answer ${hx(words())}`);
+  ok(u.last().types.join() === '7,8,5' && u.last().stream === AT && u.last().slice.type === 2, `what was read: ${JSON.stringify(u.last())}`);
+  wr(0xe4, 1);
+  ok(rd(0xe4) === 0 && levels.at(-1) === false, 'the status clears at once by writing 1, and the line falls');
+  // the next picture, whose stream has the picture parameter set only: the sequence's is kept
+  start(annexB(u8(9, 0x30), PPS, skip(1)));
+  clock.advance(clock.t + JOB_NS);
+  ok(u.last().types.join() === '9,8,1' && u.last().slice.type === 0 && u.last().slice.frame_num === 1 && rd(0x8104) === 0x030200c0 && rd(0x8024) === 0, `a P picture: ${JSON.stringify(u.last())}`);
+  wr(0xe4, 1);
+  // a reset ends a job without an answer
+  start(annexB(sps, PPS, intra));
+  wr(0xa8, 1); clock.advance(clock.t + 2 * JOB_NS);
+  ok(rd(0xe4) === 0 && u.jobs === 3 && u.last().n === 2 && refusedAs(() => rd(0x8010), 'x') === 'x', 'a reset in a job: no status, no answer');
+  // the controls: each refused by its name
+  const high = sps.slice(), cabac = PPS.slice(), far = cat(u8(6, 5), new Uint8Array(HEAD_BYTES).fill(1));
+  high[1] = 100; cabac[1] |= 0x20;                                                              // (ue 0, ue 0, entropy_coding_mode_flag)
+  const b = noLength(skipPicture(1, [JW, JH])).slice(); b[1] = 0xa0;                               // (ue 0, ue 1: slice_type 1, B)
+  for (const [what, bytes, more, want] of [
+    ['a High profile stream', annexB(high, PPS, intra), {}, /profile_idc 100/], ['a CABAC stream', annexB(sps, cabac, intra), {}, /entropy_coding_mode_flag 1/],
+    ['a P picture first', annexB(PPS, skip(1)), {}, /sequence parameter set 0, which has not come/], ['no parameter sets', annexB(intra), {}, /picture parameter set 0, which has not come/],
+    ['a B picture', annexB(sps, PPS, b), {}, /slice_type 1/], ['filler data', annexB(sps, PPS, u8(12, 0xff, 0x80), intra), {}, /NAL unit type 12 \(filler data\)/],
+    ['bytes that are no stream', u8(0, 0, 1 + 4, 7, 7, 7), {}, /starts with the byte 0x5/], ['no slice near', annexB(sps, PPS, far), {}, /no slice in the first 4096 bytes, NAL unit types 7 8 6/],
+    ['the slice command', annexB(sps, PPS, intra), { op: 0x500 }, /only the header job/], ['another group', annexB(sps, PPS, intra), { 0x8000: 0x89b0 }, /only the header job/],
+    ['a limit', annexB(sps, PPS, intra), { 0xc0: 0xa56c0000 }, /limits/], ['other enables', annexB(sps, PPS, intra), { 0xe0: 1 }, /A-VDECIE/], ['BACD\'s mask', annexB(sps, PPS, intra), { 0x1c: 0x40 }, /A-VDECIE/],
+    ['no start', annexB(sps, PPS, intra), { start: 0 }, /without the start/], ['a stream outside the memory', annexB(sps, PPS, intra), { 0xb0: 0x10 }, /not in the DRAM/], ['unit 1', annexB(sps, PPS, intra), { unit: 0x18004 }, /unit 1: only unit 0/]]) {
+    const x = make(), r = refusedAs(() => x.start(bytes, more), 'refused');
+    ok(r === 'refused' && x.u.refused?.stage === 'BACD' && want.test(x.u.refused.why) && x.lines.length === 1 && x.u.jobs === 0 && x.u.due === Infinity, `${what}: ${r}, ${x.u.refused?.why}`);
+  }
+  const two = make();
+  two.start(annexB(sps, PPS, intra));
+  ok(refusedAs(() => two.wr(0x8004, 0x100), 'x') === 'x' && /a job while one runs/.test(two.u.refused.why), `a job while one runs: ${two.u.refused?.why}`);
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -163,7 +240,7 @@ export const MENU = 'SS_MENU_MAIN/ID_ST_WIZARD_MENU_ENTRY', WARNING = 'SS_PLAY_M
 const NONE = 'SS_PLAY_SINGLE/ID_ST_NO_PICTURE';
 export const MOVIE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE_MOVIE';
 
-async function openCard(files, extra = {}) {
+export async function openCard(files, extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -219,16 +296,53 @@ export async function playMovieSession() {
     ok(gui === MOVIE && zero(r) && r.rec.width === 1280 && r.rec.height === 720 && r.rec.fps === 25 && r.rec.length === 6000 && r.rec.timecode.join() === '61,7' && off === 0 && shown(s, COLOURS) > 6,
       `${MODEL}: LEFT to the 1280 x 720 movie: ${gui}, ${show(r)}, ${off} of 12 patches off`);
     ok(!s.cpu1.problem() && !s.cpu2.problem(), `${MODEL}: ${s.cpu1.problem() ?? s.cpu2.problem()}`);
-    // Play Movie: the whole way through the file's checks and the demuxer to the decoder's first operation
+    // Play Movie: the whole way through the file's checks and the demuxer to the decoder's first operation, which
+    // S-VDEC refuses: the parameter sets here are a High profile stream's
     const menu = press('ok', MENU), dev = lab.sim.m.devices, flushes = dev.bus.nach_flushes;
     let stop = '';
     try { press('ok', ''); idle(1000); } catch (e) { stop = e.message; }
     const used = pl.stand_ins_in_use(), q = dev.vdec.refused;
-    ok(menu === MENU && flushes === 0 && dev.bus.nach_flushes > 0 && /core 1 fault 2 at 0x[0-9a-f]{8} address 0x99408004 \(MEM, task 0x10[0-9a-f]{2}, .*\(the movie decoder is not modelled: unit 0, stage B's operation.*0x994000e4 with IRQ 305\)/s.test(stop)
-      && q?.unit === 0 && q.value === 0x100 && used.includes('A-NACH-1') && used.includes('A-VDEC-1'),
+    ok(menu === MENU && flushes === 0 && dev.bus.nach_flushes > 0 && /core 1 fault 2 at 0x[0-9a-f]{8} address 0x99408004 \(MEM, task 0x10[0-9a-f]{2}, .*\(the movie decoder's BACD half, unit 0: the stream at 0x[0-9a-f]{8} is not of the form the lab reads: profile_idc 100/s.test(stop)
+      && q?.unit === 0 && q.value === 0x100 && used.includes('A-NACH-1') && used.includes('A-VDEC-1') && !used.includes('S-VDEC'),
     `${MODEL}: OK, then OK on the menu: ${menu}, ${dev.bus.nach_flushes} flushes, ${JSON.stringify(q)}, the stop: ${stop.slice(0, 900) || s.status().gui_name}`);
   } catch (e) { t.bad.push(`${MODEL}: ${e.message.slice(-800)}`); }
   finally { try { x?.pl.close_session(); } catch { /* stopped */ } }
+  return { checks: t.checks, bad: t.bad };
+}
+// The decoder's driver on CPU 1 (disassembly notation): the BACD header result's return (0x516839f7), the codec's (0x51684d94,
+// a3 the channels' states), the main half's start. E146's and E147's are the same bytes 0xa000 and 0x14000 on (X: the
+// 0x40 to 0x60 bytes around each compared; the first has 4 and 6 relocated ones)
+const DRIVER = { E143: 0, E146: 0xa000, E147: 0x14000 }, RESULT = 0x51683bc2, CODEC = 0x51684e80, MAIN_START = 0x51682794, CODE = 0x10021020;
+export async function playMovieDecode() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { Debugger } = await import('../src/debug/debugger.mjs');
+  const [w, h] = [1280, 720], f = movFile({ code: 25, frames: 10, frame: [w, h, flatRows(w, h)], sound: { rate: 48000, channels: 2, bytes: 2, runs: [19200 * 4] }, tc: { seconds: 61, frame: 7, drop: false, first: null },
+    clock: [2026, 12, 25, 10, 0, 0], model: 'om-emu', thumb: { size: [160, 120], jpeg: thumbOf(COLOURS) }, screen: { size: [640, 480], jpeg: screenOf(COLOURS) } });
+  const file = cat(...f.runs.map((r) => (typeof r === 'number' ? zeros(r) : r)));
+  for (const control of [false, true]) {
+    let x = null;
+    try {
+      x = await openCard([file]);
+      const { pl, s, lab, press, idle } = x, v = lab.sim.m.devices.vdec, hits = [];
+      const at = Object.fromEntries([RESULT, CODEC, MAIN_START].map((a) => [a, a + DRIVER[MODEL] + CODE]));
+      new Debugger(lab.sim, { lab, attached: true }).probes({ pcs: Object.values(at).map((pc) => ({ pc, core: 1 })) }, (r) => hits.push([Object.keys(at).find((k) => at[k] === r.pc), r.regs.d0, r.pc === at[CODEC] ? lab.sim.u32(r.regs.a3 >>> 0) : null]));
+      if (control) { const end = v.complete.bind(v); v.complete = (now) => { end(now); v.answer.set(0x8014, 1 << 21); }; }
+      const menu = [press('play', MOVIE), press('ok', MENU)].join();
+      let stop = '';
+      try { press('ok', control ? WARNING : ''); idle(1000); } catch (e) { stop = e.message; }
+      const used = pl.stand_ins_in_use(), job = v.last(), gui = s.status().gui_name, seen = hits.map(([k, d0, state]) => `0x${(+k).toString(16)} d0 ${d0}${state === null ? '' : ` state ${state}`}`).join(', ');
+      if (control) {
+        ok(menu === [MOVIE, MENU].join() && stop === '' && gui === WARNING && v.jobs === 1 && !v.refused && !hits.some(([k]) => +k === MAIN_START), `${MODEL}: the control, an answer without bits 16 to 18 of +0x8014: ${gui}, ${v.jobs} jobs, ${seen}, ${stop.slice(0, 300)}`);
+        continue;
+      }
+      ok(menu === [MOVIE, MENU].join() && v.jobs === 1 && job?.types.join() === '7,8,5' && job.mbs.join() === '80,45' && job.slice.type === 2 && job.end_ns - job.t_ns === JOB_NS, `${MODEL}: ${menu}, the job ${JSON.stringify(job)}`);
+      ok(hits.length === 3 && hits[0].join() === `${RESULT},0,` && hits[1].join() === `${CODEC},0,3` && +hits[2][0] === MAIN_START, `${MODEL}: the driver's results and the main half's start on CPU 1: ${seen}`);
+      ok(v.regs.get(0x28) === v.regs.get(0xb0) && v.regs.get(0x24) - v.regs.get(0x20) >= w * h && v.status === 0, `${MODEL}: the main half's stream 0x${v.regs.get(0x28)?.toString(16)} is the job's 0x${v.regs.get(0xb0)?.toString(16)}, its C plane ${v.regs.get(0x24) - v.regs.get(0x20)} bytes behind Y, the status ${v.status}`);
+      ok(/core 1 fault 2 at 0x[0-9a-f]{8} address 0x99404004 .*the movie decoder's main half is not modelled: unit 0/s.test(stop) && v.refused.value === 0x100 && ['S-VDEC', 'A-VDEC-1', 'A-VDECIE', 'A-VDECDONE', 'A-VDECTIME', 'A-VDECCODE', 'A-VDECPATH'].every((k) => used.includes(k)), `${MODEL}: the stop: ${stop.slice(0, 700) || gui}`);
+    } catch (e) { t.bad.push(`${MODEL}: ${e.message.slice(-800)}`); }
+    finally { try { x?.pl.close_session(); } catch { /* stopped */ } }
+  }
   return { checks: t.checks, bad: t.bad };
 }
 export async function playMovieForm() {
@@ -255,8 +369,8 @@ export async function playMovieControl() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const rows = [['the built file', movieUnits()], ['the decoder\'s registers', vdecUnits()]];
-  if (process.argv.includes('--session')) rows.push(['in play', await playMovieSession()], ['a file of another form', await playMovieForm()], ['the control', await playMovieControl()]);
+  const rows = [['the built file', movieUnits()], ['the decoder\'s registers', vdecUnits()], ['its header job', vdecJobUnits()]];
+  if (process.argv.includes('--session')) rows.push(['in play', await playMovieSession()], ['the lab\'s own movie', await playMovieDecode()], ['a file of another form', await playMovieForm()], ['the control', await playMovieControl()]);
   console.log(`a movie file in playback: ${rows.map(([n, r]) => `${n} ${r.checks - r.bad.length}/${r.checks}`).join('; ')}`);
   rows.flatMap(([, r]) => r.bad).forEach((b) => console.log('  ', b));
   process.exit(rows.some(([, r]) => r.bad.length) ? 1 : 0);

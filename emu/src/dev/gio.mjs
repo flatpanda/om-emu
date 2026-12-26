@@ -23,7 +23,8 @@
 // key pin of theirs; the touch panel controller's INT, pin 110 (board tp_int, which the machine adds to these pins
 // at level 1, src/lab/play.mjs A-TPINT; docs/hle-gaps/4.4.md 4.4.6), shares pin 108's group, IRQ 132. On the E144
 // and E118 families, which give no key pins, the device holds the INT's pin alone (4.4.7: E144's pin 120 on a
-// dedicated slot, IRQ 69; E118's and E120's pin 30 in a group, IRQ 35).
+// dedicated slot, IRQ 69; E118's and E120's pin 30 in a group, IRQ 35); on E129, E132 and E145 the compass's data-ready
+// pin 103 alone (board compass_int, a group, IRQ 44; src/lab/tgsensors.mjs).
 // Any other offset, width or alignment, a status or enable bit outside the pin's two on a dedicated slot, and a
 // debugger write are UNKNOWN (bus error, printed for a CPU access).
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';

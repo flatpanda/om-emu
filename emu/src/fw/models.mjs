@@ -116,6 +116,9 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // H-SIOMAP; a device name of its DEVICES, 'charger': src/lab/charger.mjs S-CHARGER). A body without it runs PER_SIO's
 // channels natively against lab-stub pages, its channel map unset
 //
+// `field_sensors`: the chips on the TG bodies' sensor bus, [{channel, device}] (src/lab/tgsensors.mjs CHIPS), with the
+// pressure sensor's module started (H-PRESSINIT, fact 'pressure')
+//
 // `card_fs`: whether the card's file system runs natively (src/lab/storage.mjs; docs/hle-gaps/4.8.md 4.8.4): native, at
 // the seams src/fw/facts.mjs fileSystem reads (fact storage); errlog, the error logs its card's queries make in the lab
 // (src/lab/display.mjs EXPECTED_ERRLOG); hls, the HLS media side's addresses (src/lab/media.mjs: Card Formatting from
@@ -139,7 +142,8 @@ const FACE_BEAUTY_NONE = (near, word) => Object.fromEntries([['0x600433d2', 'id 
 // ui_out_start). A body without it does not run UI_OUT
 // `serv_main`: SERV_MAIN, the AF module's event service, where the lab runs it (src/lab/play.mjs H-SERVSTART: E143,
 // E146 and E147, whose camapp 3 posts the AF module's events to it at every shot): init, its init's entry, and task,
-// its static task's entry. A body without it does not run SERV_MAIN
+// its static task's entry. A body without it does not run SERV_MAIN, but E144, E148, E139 and E134 under control
+// camapp 3, by the fact serv_main (src/fw/facts.mjs servMain; docs/model-survey.md finding 192)
 // `lens_native`: the lens on the mount runs natively, the default (src/lab/lens.mjs with S-LENSMCU; OM_EMU_LENS=stand-in
 // takes S-LENS; docs/hle-gaps/4.4.md 4.4.2), on a body whose card's file system runs too; the driver's addresses are read
 // by src/fw/facts.mjs lensDriver (fact lens_driver). A body without it has S-LENS (src/lab/camapp.mjs), locked on the
@@ -566,9 +570,12 @@ export const MODELS = {
     // gio_keys: UI_IN's GIO key pins, E143's eight (pin words, interrupt records, IRQs and bits): E146's pin table
     // 0x60026000 (the class-0 pin read 0x50002a36), slot table 0x60026790 and records 0x600268fc (the port's places of
     // E143's; each record's +0 is the pin's word) hold E143's values for them (D, emu/test/test_giokeys.mjs units)
-    // work_pool: the pool of REC's work buffers (its construction's words, 0x50512f29 and 0x50512f2f, D)
+    // work_pool: the pool of REC's work buffers (its construction's words, 0x50512f29 and 0x50512f2f, D);
+    // still_pool: the image library's pictures between a still's requests (0x505132ad, D);
+    // hires_pool: that of a High Res Shot's composition (0x50513138 and 0x5051313e, D)
     board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000],
-      work_pool: [0x47FD8000, 0x47FD8000 + 0x2DFE3400], gio_keys: GIO_KEYS_E143 },
+      work_pool: [0x47FD8000, 0x47FD8000 + 0x2DFE3400], still_pool: [0x832F1080, 0x832F1080 + 0x19C2000], gio_keys: GIO_KEYS_E143,
+      hires_pool: [0x08000000, 0x08000000 + 0x6E000000] },
     vsc_extra: [0x6800, 0x1400],
     // the touch panel runs (no touch: false) since 2026-11-14, as E147's: E143's driver and controller with a close
     // that waits for the touch task before its release (0x501ea754: OlyEvSt of pattern 4 on its flag at 0x501ea77d,
@@ -923,10 +930,13 @@ export const MODELS = {
     // interrupt record 0x60026900 + 32 x (0x60026794)[pin] (the port's places of E143's tables; each record's +0 is the
     // pin's word): all dedicated but 49 and 108, which are each the only modelled pin of their groups, thirteen IRQs
     // (D, the tables' bytes; emu/test/test_giokeys.mjs units)
-    // work_pool: the pool of REC's work buffers (its construction's words, 0x505220ad and 0x505220b3, D)
+    // work_pool: the pool of REC's work buffers (its construction's words, 0x505220ad and 0x505220b3, D);
+    // still_pool: the image library's pictures between a still's requests (0x505223d4, D);
+    // hires_pool: that of a High Res Shot's composition (0x505222bc and 0x505222c2, D)
     board: {
       family: 'E143', library: { base: 0x3FFD0000, size: 0x30000, image: [0, 0x30000 - 0xEFE0, 0xEFE0] },
-      vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000], work_pool: [0x4DFD4400, 0x4DFD4400 + 0x31FE0C00],
+      vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000], work_pool: [0x4DFD4400, 0x4DFD4400 + 0x31FE0C00], still_pool: [0x8C7D1800, 0x8C7D1800 + 0x19C2000],
+      hires_pool: [0x08000000, 0x08000000 + 0x7D800000],
       gio_keys: { pins: [
         { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },
         { pin: 20, word: 0x9B880700, status: 0x9B882F94, enable: 0x9B8830D4, bits: [0x1, 0x2], irq: 68, shared: false },
@@ -1440,6 +1450,12 @@ export const MODELS = {
     // recFileQueue; X: test_storage's session, 2026-11-16)
     rec_native: true,
     board: { family: 'E144' },
+    // the field sensors' chips on their one IIC bus, index 3 (src/lab/tgsensors.mjs). The pressure chip's calibration read
+    // 0x50050f1d, set-up writes 0x500510ac, measurement 0x5004eff8, data read 0x5004f094 and formula 0x5005131e (the one
+    // of a board byte below 2, 0x50002662); the compass's init 0x500477e3, WHOAMI 0x500487a1, start 0x500478be and mode
+    // write 0x500487c1, its task 0x5004796a, data copy 0x50047cdf and getter 0x50047951, the library's data check
+    // 0x50186b6f (D)
+    field_sensors: [{ channel: 4, device: 'ms5849' }, { channel: 5, device: 'compass0d' }],
     // the map from E142 pairs 2.01M instructions with 121 conflicts, the one from E140 2.17M (116), from E144 1.83M
     // (117); through E142 120 of the overrides carry (60 nulls) and 14 fail, 77 lab addresses stay unplaced, through
     // E140 120 (60), 15 and 79, through E144 106 (53), 20 and 80 (X: port.json port_via.map, carried, carry_failed,
@@ -1520,7 +1536,7 @@ export const MODELS = {
     rec_native: true,
     // the family's stub pages and the serial controllers' blocks of channels 9, 2 and 3, as E132's (its sessions write
     // those blocks and no other, X)
-    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000, 0x99F00000] },
+    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000] },
     // the map from E143 pairs 0.94M instructions; from E145 2.61M with 33 conflicts, from E142 1.76M (129), from E140
     // 1.84M (117); through E145 137 of the overrides carry (72 nulls) and 2 fail, through E142 116 (60) and 16, through
     // E140 117 (60) and 16 (X: port.json port_via.map, carried, carry_failed, bin/port.mjs with each). Through E142 and
@@ -1532,6 +1548,13 @@ export const MODELS = {
     // PER_SIO's devices the lab has (src/lab/sio.mjs S-SIOIIC): the internal charger on channel 9 (S-CHARGER,
     // src/lab/charger.mjs), as E132's: its start writes register 1 and reads it back over the same transfers (X)
     sio_devices: [{ channel: 9, device: 'charger' }],
+    // the field sensors' chips on their one IIC bus, index 3 (src/lab/tgsensors.mjs; the compass answers on channel 3
+    // too). The pressure's measurement 0x5004e0b0: the open at 0x28 0x5004e3db, the command 0xac 0x5004e402, the 10 ms
+    // timer 0x5004e41a, the 5 bytes' read 0x5004e46c, their first tested at 0x5004e3a8, the formula 0x5004e361. The
+    // compass's init 0x5004720e and start 0x500472dd ask WHOAMI at 0x50047fba and set the mode at 0x50047fda. The
+    // accelerometer's start 0x50041fce asks WHO_AM_I and closes channel 5 at 0x50041fff; its failure path closes channel
+    // 3 at 0x50042019, which left the controller held for good (D)
+    field_sensors: [{ channel: 3, device: 'abs5' }, { channel: 4, device: 'compass04' }, { channel: 5, device: 'lis331' }],
   },
   E132: {
     name: 'TG-5 (KOUICHIRO)', bin: 'OLY_E_132_1300_0000_0000.BIN', version: '1.3', res_block: 'blk01900000.OE.0101.bin', checked: true,
@@ -1556,7 +1579,7 @@ export const MODELS = {
     // 0x98500000.., index 3's at 0x98600000.. (D). The driver's configurations write them; the transfers on channel 9
     // are S-SIOIIC's, on channel 2 the panel's, on channel 3 the IIC bus driver's (the compass's and the
     // accelerometer's, whose waits S-IICWAIT answers) (I: the pages keep what is written, as the family's)
-    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000, 0x99F00000] },
+    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x9A100000, 0x98500000, 0x98600000] },
     // as E129, a TG-5 whose main block has E129's size and base: E145 is taken; the map from E145 pairs 2.68M
     // instructions with 20 conflicts, 137 of the overrides carry (72 nulls) and 2 fail (X: port.json port_via.map,
     // carried, carry_failed); the other references were not measured
@@ -1573,6 +1596,9 @@ export const MODELS = {
     // 0 (the polled path 0x50050821), and the interrupt's ends 0x50051719..0x50051770 and 0x500519f2..0x50051a84
     // dispatch through 0x50051814 (D)
     sio_devices: [{ channel: 9, device: 'charger' }],
+    // the field sensors' chips on their one IIC bus, index 3 (src/lab/tgsensors.mjs), as E129's, each function 0x24
+    // lower (the pressure's measurement 0x5004e08c, D)
+    field_sensors: [{ channel: 3, device: 'abs5' }, { channel: 4, device: 'compass04' }, { channel: 5, device: 'lis331' }],
   },
   E118: {
     name: 'E-M5 II', bin: 'OLY_E_118_4100_0000_0000.BIN', version: '4.1', res_block: 'blk01460000.OE.0101.bin', checked: true,

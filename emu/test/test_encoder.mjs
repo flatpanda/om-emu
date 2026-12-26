@@ -3,7 +3,8 @@
 // enable word read back (the enable's OR), a turn refused before the channel is enabled, a turn moving the channel's
 // 10-bit counter (+0x38 + 4 k, +0xb8 + 4 k) by one count per detent with the bank's pending bit and IRQ 318, the
 // handler's write-back of the pending word clearing it and the line (one bit alone clearing that bit), a pending bit
-// not enabled leaving the line low (the control of the line's rule), and the refusals of the driver's other values,
+// not enabled leaving the line low (the control of the line's rule), the disable of the bodies that have one (E122
+// 0x5017c3e8: the start words read back, the run word 0 with the bank's last channel; a turn then refused), and the refusals of the driver's other values,
 // of an offset it does not use, a counter write, a halfword, an unaligned word and a debugger access. The firmware's
 // own driver and reader on the model run in test_dialcomp.mjs (H-ENCINIT).
 //   node emu/test/test_encoder.mjs
@@ -51,9 +52,25 @@ export function encoderUnits() {
   enc.pending[1] = 0; wr(0x8C, 3);
   ok(throwsAs(() => enc.turn(2, 1), Error) === false && rd(0x88) === 1 && intc.line[irq] === 1, 'with the bit enabled again a turn raises it');
   wr(0x88, 1);
+  // the driver's disable, channel 3 and then channel 2: the run word falls with the bank's last start word alone
+  const disable = (c) => {
+    const k = c - 2;
+    wr(0x88, 1 << k); wr(0x8C, rd(0x8C) & ~(1 << k)); wr(0x98 + 4 * k, 0);
+    if (!(rd(0x98) & 1) && !(rd(0x9C) & 1)) wr(0x90, 0);
+  };
+  enc.turn(3, 1);
+  disable(3);
+  ok(rd(0x88) === 0 && rd(0x98) === 1 && rd(0x9C) === 0 && enc.run[1] === 1 && enc.enabled(2) && !enc.enabled(3) && intc.line[irq] === 0,
+    `channel 3 disabled with a turn pending: its bit cleared, IRQ 318 low, channel 2 still runs: ${JSON.stringify(enc.info())}`);
+  disable(2);
+  ok(enc.run[1] === 0 && !enc.enabled(2) && throwsAs(() => enc.turn(2, 1), Error) && rd(0xB8) === 3, `channel 2 disabled: the run word 0, a turn refused (counter ${rd(0xB8)})`);
+  wr(0x88, 1); wr(0x8C, rd(0x8C) | 1); wr(0x98, 1); wr(0x90, 1);
+  enc.turn(2, 1);
+  ok(enc.enabled(2) && rd(0xB8) === 4 && intc.line[irq] === 1, 'enabled again it counts on');
+  wr(0x88, 1);
   // refusals
-  ok(throwsAs(() => wr(0x80, 1), BUS) && throwsAs(() => wr(0x90, 2), BUS) && throwsAs(() => wr(0x98, 0), BUS) && throwsAs(() => wr(0x88, 4), BUS) && throwsAs(() => wr(0x8C, 8), BUS),
-    'a value the driver does not write (+0x80 1, +0x90 2, +0x98 0, a pending or enable bit past the bank\'s two) is a bus error');
+  ok(throwsAs(() => wr(0x80, 1), BUS) && throwsAs(() => wr(0x90, 2), BUS) && throwsAs(() => wr(0x98, 2), BUS) && throwsAs(() => wr(0x88, 4), BUS) && throwsAs(() => wr(0x8C, 8), BUS),
+    'a value the driver does not write (+0x80 1, +0x90 2, +0x98 2, a pending or enable bit past the bank\'s two) is a bus error');
   ok(throwsAs(() => wr(0xB8, 0), BUS) && throwsAs(() => rd(0x90), BUS) && throwsAs(() => rd(0x40), BUS) && throwsAs(() => rd(0xC0), BUS),
     'a counter write, a read of a word the driver only writes, and an offset it does not use are bus errors');
   ok(throwsAs(() => rd(0xB8, 2), BUS) && throwsAs(() => rd(0xBA), BUS) && throwsAs(() => enc.read(0xB8, 4, true), BUS) && throwsAs(() => enc.write(0x8C, 1, 4, true), BUS),

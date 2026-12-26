@@ -142,7 +142,11 @@ export async function playOldSession() {
   ok(new Set([1, 2, 3].map((k) => at(k).frame)).size === 3 && at(4).frame === at(2).frame, `${MODEL}: the frame follows the index view's cursor`);
   ok(at(8).frame !== at(7).frame && at(9).frame === at(7).frame, `${MODEL}: the frame follows the calendar's cursor`);
   // (in playback: E118's live view divides by 0 at 0x60556c60 about every 200 ms, before the first key too, X)
-  const faults = steps.slice(0, menu + 1).filter((x) => x.faults);
+  // E145's compass library branches on the flags of a udf00 (bin/modelcheck.mjs CPU_FAULTS), at that one place
+  const { cpuFaultsDoc } = await import('../src/core/cpufaults.mjs'), { runtime } = await import('../src/lab/hle.mjs');
+  const undef = MODEL === 'E145' ? cpuFaultsDoc().hits['A-CPU-UNDEF'] : null, site = `0x${(runtime(0x50186d97) >>> 0).toString(16)}`;
+  const known = undef?.first_pc === site && undef.last_pc === site;
+  const faults = steps.slice(0, menu + 1).filter((x) => x.faults && !(known && Object.keys(x.faults).join() === 'A-CPU-UNDEF'));
   ok(!faults.length, `${MODEL}: no CPU assumption in playback: ${faults.map((x) => `${x.token} ${JSON.stringify(x.faults)}`)}`);
   const cells = at(1).cells;
   if (cells && at(1).f) {

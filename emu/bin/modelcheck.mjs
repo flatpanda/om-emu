@@ -188,6 +188,13 @@ const CPU_FAULTS = {
   // by that size (docs/hle-gaps/4.8.md 4.8.7, D)
   E144: [{ card: 'sdxc', id: 'A-CPU-DIV0', at: 0x5032574f,
     why: 'its movie parameters divide by the 4K 60p rate query\'s size 0 with an exFAT card (docs/hle-gaps/4.8.md 4.8.7); the quotient, the dividend kept, becomes the movie time' }],
+  // the compass's library (src/lab/tgsensors.mjs) multiplies the three row numbers of its axis table with udf00 at
+  // 0x50186d93 and 0x50186d95 and branches on Z right after, with no compare between; its next test wants their sum 3
+  // (0x50186da7), so a table it takes has the rows 0, 1 and 2 and the product 0 (D). The lab leaves Z as `cmp 1,d0` at
+  // 0x50186d83 set it, the third sign's: 1 on the table of the lab's sessions, so the branch goes as it does with a Z of
+  // the product
+  E145: [{ card: 'any', id: 'A-CPU-UNDEF', at: 0x50186d97,
+    why: 'its compass library tests Z right after a udf00, whose flags the lab does not define (docs/model-survey.md finding 195); the kept Z is the product\'s here' }],
   E147: [{ card: 'any', id: 'A-FLASHRAM', sites: FLASHRAM_E147,
     why: 'cam.c\'s first init (0x502cd4ef) sets up its trace log and its four pools, whose variables this build links into CPU 0\'s local RAM (FIDELITY 3.2)' }],
 };

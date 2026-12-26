@@ -776,7 +776,7 @@ S-TAKEOVER); nothing in the lab's behaviour changes. What it shows on E143 v1.9:
    1..16 as 0x03010030..0x0301003f) to the system timer module through api_system.c (`0x5041fd71`: number, ms; 0 ms
    stops), which publishes event 0x03010000 | number when one runs out (0x03000000 | number for those set through
    `0x5041fd0d`, the camera's sleep among them: hle-gaps 4.7.59). That module does not run in the lab unless a session
-   is started with `--sleep on`, so no application timer of a second or more (timers 1, 3, 4: 3000, 3000, 1000 ms) ran
+   is started with `--sleep on` on E143, E146 or E147, so no application timer of a second or more (timers 1, 3, 4: 3000, 3000, 1000 ms) ran
    out by itself, in camapp 1 as well. Publishing 0x03010032 through `0x50025095` clears disp_shooting; S-LONGTIMER does
    it when the lab time is due. With the components running, the shooting screen then comes back after the next mode
    update (a mode-dial move), not by itself after the power-on one (the GUI evaluates the new rec info, disp_type 1, and

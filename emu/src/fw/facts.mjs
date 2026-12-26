@@ -2189,6 +2189,37 @@ function powerTask(img, kcb) {
   return taskRunningTo(img, kcb, [...modules].flatMap((m) => callsTo(img, m)), PWR_TASK_SPAN, 'powerTask', `a call of the power init calling ${h8(0x50000000 + init)}`);
 }
 
+// The body IO expander's driver of the E144 family's later bodies (fact 'port_expander', src/lab/portexp.mjs
+// H-PORTEXPTASK; docs/hle-gaps/4.7.md 4.7.63), read from the set-up of its PER_SIO channel, D: `mov 12,d0; movbu d0,(C);
+// clr d0; movbu d0,(C+1); mov cb,d0; mov d0,(C+16); mov cb2,d0; mov d0,(C+20); mov 1,d0; movbu d0,(C+4)` (E148
+// 0x5004e62e, E144 0x5004dd7a). Either the task's own entry runs to it (E144: entry 0x5004cb07, through its init
+// 0x5004d49e): {task}; or a driver init the boot calls does, and starts the task whose id the word it loads after it
+// holds, `movhu (W),d0; exth d0; call` (E148: 0x5004d821, W 0x6004144e): {init, id_word}. Returns null where the image
+// has no such set-up or starts it another way (E146 0x50059b00); throws where more than one start runs to it.
+const PORT_EXPANDER_SETUP = [0x80, 0x0c, 0xfc, 0x82, null, null, null, null, 0x00, 0xfc, 0x82, null, null, null, null, 0xfc, 0xcc, null, null, null, null, 0xfc, 0x81, null, null, null, null, 0xfc, 0xcc, null, null, null, null, 0xfc, 0x81, null, null, null, null, 0x80, 0x01, 0xfc, 0x82];
+const EXPANDER_SPAN = 0x40, EXPANDER_START_SPAN = 0x80;
+function portExpander(img, kcb) {
+  const rule = 'portExpander', at = oneAt(img, PORT_EXPANDER_SETUP, rule, 'set-ups of the expander\'s channel');
+  if (at === null) return null;
+  const direct = callsTo(img, at), inits = [...new Set(direct.map((c) => (callsTo(img, c).length ? c : entryOf(img, c, EXPANDER_SPAN))).filter((e) => e !== undefined))];
+  const sites = [...direct, ...inits.flatMap((e) => callsTo(img, e))];
+  const tasks = taskRows(img, kcb, rule).filter(({ entry }) => {
+    const e = entry - 0x50000000;
+    return sites.some((c) => c > e && c - e <= EXPANDER_SPAN && runsTo(img, e, c));
+  });
+  if (tasks.length === 1) return { task: tasks[0].entry };
+  const starts = inits.flatMap((init) => {
+    const from = direct.find((c) => c >= init && c - init <= EXPANDER_SPAN && runsTo(img, init, c));
+    for (let p = from; p < from + EXPANDER_START_SPAN && !isRet(img, p); p += callAt(img, p)?.len ?? insnLength(img[p], img[p + 1])) {
+      if (img[p] === 0xfc && img[p + 1] === 0xac && img[p + 6] === 0x18 && callAt(img, p + 7)) return [{ init: 0x50000000 + init, id_word: u32(img, p + 2) }];
+    }
+    return [];
+  });
+  if (!tasks.length && !starts.length) return null;
+  if (tasks.length || starts.length !== 1) throw new Error(`${rule}: the set-up ${h8(0x50000000 + at)}: ${tasks.length} tasks and ${starts.length} inits that start one run to it, want one`);
+  return starts[0];
+}
+
 // The built-in strobe's charge task STB_CHARGE (fact 'strobe_charge', src/lab/play.mjs H-STBCHARGE; docs/model-survey.md
 // finding 172), read by the task's name, which each of the 19 images loads twice (X). D, E140's addresses:
 // - id_word: the boot's start of the task, `movhu (W),d0; exth d0; call OlyTaSt; mov "STB_CHARGE",a0` (USTART2's stage
@@ -2373,6 +2404,33 @@ function powerOff(img, save) {
     flash_save: saves[0], start_shutdown: 0x50000000 + start, log: logs[0], end: 0x50000000 + lastCall + len,
     ioexp: ex.length ? { body: ex[0], pbh: ex[1] } : null, poll: polls[0],
   };
+}
+
+// The API's fill of an image buffer (its trace word 0x60025; fact 'sleep', src/lab/standby.mjs S-SLEEPFILL), with
+// which the application blackens its frames before the sleep, read by its entry's shape, D (E143 0x504223a4, E148
+// 0x50307806): `mov d1,(32,sp); mov a0,(28,sp); mov d0,(40,sp); mov 0x60025,d0; mov a1,a3; call`. Returns {fill: its
+// entry}, null where the image has none; throws where it has two.
+const SLEEP_FILL = [0x46, 0x20, 0x43, 0x1c, 0x42, 0x28, 0xfc, 0xcc, 0x25, 0x00, 0x06, 0x00, 0x97, 0xdd];
+export const SLEEP_E143 = { fill: 0x504223a4 };
+function sleepFill(img) {
+  const at = oneAt(img, SLEEP_FILL, 'sleepFill', 'entries of the image buffer\'s fill');
+  return at === null ? null : { fill: 0x50000000 + at };
+}
+
+// The E144 family's power-off's last step (fact 'power_cut', src/lab/power.mjs SupplyCut; docs/hle-gaps/4.7.md 4.7.63), read by
+// its shape, D (E148's file offset 0x168232f, E144's the same): `mov 0x19721030,d0; mov d0,(0x98e00044); mov
+// 0x20041001,d0; mov d0,(a2); mov d3,d0; call unlock; nop; bra back to the nop`: the supply-control word, the commit to
+// the power block's 0x98e000a4 (a2), then an endless loop the camera leaves only with its supply. It runs from the
+// on-chip library's window where the head copies it there (board.library), else in the image (the E118 family: E122
+// 0x5005c388). Returns {end: the loop's run-time address}, null where the image has no such step; throws where it has two.
+const CUT_STEP = [0xfc, 0xcc, 0x30, 0x10, 0x72, 0x19, 0xfc, 0x81, 0x44, 0x00, 0xe0, 0x98, 0xfc, 0xcc, 0x01, 0x10, 0x04, 0x20, 0x62, 0x8c, 0xdd, null, null, null, null, null, null, 0xcb, 0xca, 0xff];
+const CUT_LOOP = 27;
+function powerCut(img, library) {
+  const at = oneAt(img, CUT_STEP, 'powerCut', 'last steps of the power-off');
+  if (at === null) return null;
+  const [file, len, to] = library?.image ?? [0, 0, 0], loop = at + CUT_LOOP;
+  const inLibrary = loop >= file && loop < file + len;
+  return { end: (inLibrary ? library.base + to + loop - file : imageBase(img).base + loop) >>> 0 };
 }
 
 // The power manager's two later inits at the bring-up (fact 'power.later', src/lab/power.mjs H-PWRLATER;
@@ -11108,6 +11166,8 @@ export function readPlacedFacts({ img, at }) {
   if (kcb !== null) {
     const off = flashSave !== null ? powerOff(img, flashSave) : undefined;
     facts.power = { task: powerTask(img, kcb), ...(flashSave !== null && { off }), ...(off && { later: powerLater(img, off.pwr.init), sleep: powerSleep(img, kcb, flashSave) }) };
+    const expander = portExpander(img, kcb);
+    if (expander !== null) facts.port_expander = expander;
   }
   const pixmap = pixelMapping(img);
   if (pixmap !== undefined) facts.pixel_map = pixmap;
@@ -11233,6 +11293,9 @@ export function readFacts({ img, family, resLoad }) {
   const attrs = fontAttrs(img);
   if (attrs !== undefined) facts.font_attrs = attrs;
   facts.scpu = { backup: scpuBackup(img), watchdog: scpuWatchdog(img) };
+  const cut = powerCut(img, facts.board.library ?? null), fill = sleepFill(img);
+  if (cut !== null) facts.power_cut = cut;
+  if (fill !== null) facts.sleep = fill;
   const frame = frameWait(img), sleep = timerSleep(img), sync = displaySync(img);
   const taskInit = displayTaskInit(img), faceColour = faceColourSet(img), through = throughApi(img);
   facts.display = {

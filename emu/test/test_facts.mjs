@@ -1817,12 +1817,21 @@ const MEDIA_STATUS_FOUND = { E143: MEDIA_STATUS_E143, E144: 0x61E43350, E137: 0x
 const MOUNT_STATE_FOUND = { E143: MOUNT_STATE_E143, E130: 0x62399B24, E122: 0x616022D8, E118: 0x615E04A4, E120: 0x615E1FB0 };
 // E143's own facts: its loader's limits, its menus are ListMenu (src/lab/menu.mjs LIST_MENU) with their memories, its
 // traits and its dial select (src/lab/menu.mjs dialSelect)
+// The supply cut's loop, the fill before the sleep and the body's IO expander's start (powerCut, sleepFill, portExpander;
+// docs/hle-gaps/4.7.md 4.7.63), read by hand; E146 has the expander's set-up and neither start
+const SLEEP_FOUND = {
+  E143: { power_cut: undefined, sleep: { fill: 0x504223A4 }, port_expander: undefined },
+  E144: { power_cut: { end: 0x47000B6A }, sleep: { fill: 0x50303597 }, port_expander: { task: 0x5004CB07 } },
+  E146: { power_cut: undefined, sleep: undefined, port_expander: undefined },
+  E148: { power_cut: { end: 0x47000B6A }, sleep: { fill: 0x50307806 }, port_expander: { init: 0x5004D821, id_word: 0x6004144E } },
+};
 const E143_FACTS = {
   board: { vector_page: 0x60030000, dpc: { triggers: 0x9B880044, irqs: [53, 54, 55, 56, 57, 58] }, encoder: { base: 0x9BA80000, irq: 318 }, dram_size: 512 << 20, lv_bank: LV_BANK_FOUND.E143 },
   res: { font_limit: E143_LOADER.font[1], string_limit: E143_LOADER.string[1] },
   menu: { list_menu: true, tab_memory: 1881, page_memory: 1882, take: 0x510C2A2E, caller: CALLER_FOUND.E143, task: GUI_TASK_FOUND.E143 },
   kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143, ipi: ipiFound('E143') }, mutex: { loc: 0x500112F2, unl: 0x500168FB }, errlog: { entry: ERRLOG_FOUND.E143 },
   api_methods: { write: 0x50B4F28B, draw: 0x50B3DCCA }, font_attrs: 0x62B3E3BC, scpu: { backup: true, watchdog: WATCHDOG_E143 },
+  sleep: { fill: 0x504223A4 },
   display: { change_task: true, change_entry: null, queue_word: 0x600432D4, queue_id: 0x88, task_init: 0x501C2F13, init_2nd: null, frame_wait: 0x60043088, timer_sleep: 0x501C2E94,
     sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] }, through: null },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },
@@ -2019,7 +2028,7 @@ export function factsTests() {
   // rule finds the accelerometer's probe and Level Adjust was seen to run (fact acc), and engine, the image engine's
   // job facts, read in each body's own firmware where they were checked (E137, host/dspjob.mjs)
   const OWN = new Set(['name', 'bin', 'version', 'res_block', 'rom_len', 'rom_sha256', 'image_base', 'res_len', 'res_sha256',
-    'scpu_sha256', 'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips',
+    'scpu_sha256', 'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips', 'power_to_cut', 'sleeps', 'sio_devices',
     'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', 'acc_native', 'engine', ...Object.keys(KNOBS)]);
   for (const [code, m] of Object.entries(MODELS)) {
     if (!m.port_via) continue;
@@ -2335,6 +2344,10 @@ export function factsTests() {
     if (TOUCH_MASK_FOUND[code] && (code === 'E143' || PORTS[code])) ok(tm?.word === TOUCH_MASK_FOUND[code], `${code}: touch_mask ${hx(tm ?? placed)}, found ${hx(TOUCH_MASK_FOUND[code])}`);
     if (tm !== undefined && PORTS[code]) ok(PORTS[code][0x62A3EBC0] === tm.word, `${code}: A() of the touch mask word ${hx(PORTS[code][0x62A3EBC0])}, the rule's ${hx(tm)}`);
     if (Object.hasOwn(TOUCH_REGS_FOUND, code) && (code === 'E143' || PORTS[code])) ok(same(placed?.touch_regs, TOUCH_REGS_FOUND[code]), `${code}: touch_regs ${hx(placed?.touch_regs ?? placed)}, found ${hx(TOUCH_REGS_FOUND[code] ?? 'none')}`);
+    if (SLEEP_FOUND[code]) {
+      const f = { power_cut: got?.power_cut, sleep: got?.sleep, port_expander: placed?.port_expander };
+      ok(same(f, SLEEP_FOUND[code]), `${code}: the supply cut, the sleep's fill and the IO expander ${hx(f)}, found ${hx(SLEEP_FOUND[code])}`);
+    }
     // the power-off's facts, where the rule reads them
     if (code in POWER_SEQ_FOUND && (code === 'E143' || PORTS[code])) ok(same(placed?.power?.off, POWER_SEQ_FOUND[code]), `${code}: power.off ${hx(placed?.power ?? placed)}, found ${hx(POWER_SEQ_FOUND[code])}`);
     if (code in POWER_SEQ_FOUND && (code === 'E143' || PORTS[code])) ok(same(placed?.power?.later, POWER_LATER_FOUND[code]), `${code}: power.later ${hx(placed?.power ?? placed)}, found ${hx(POWER_LATER_FOUND[code] ?? 'none')}`);

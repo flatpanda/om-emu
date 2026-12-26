@@ -65,11 +65,16 @@ export function resetCallers(img, base, regs, word) {
 }
 const resetText = (n, from, spin) => `${RESET_REQUEST}: it set the sub-CPU's watchdog to ${n} s ${from}${spin === null ? '' : `, and waits for it at ${where(spin)}`} `
   + '(the lab does not restart the camera; the error logs and prints before it say why)';
+// the same, kept in lab.reset_asked for the Player's fail (host/session.mjs onReset)
+const resetAsked = (lab, n, from, spin) => {
+  lab.reset_asked = { seconds: n, from, lab_ns: lab.lab_time() };
+  return resetText(n, from, spin);
+};
 // The watchdog's set entered with regs {d0, mdr, sp} on the core whose memory word(address) reads: the reset request's
 // text, or null for a set that is housekeeping, kept in lab.watchdog_sets (with the core's number, where it is not CPU 0)
 function watchdogSet(lab, regs, word, core = 0) {
   const n = regs.d0 & 0xff, { calls, spin } = n === 0 ? { calls: [], spin: null } : resetCallers(lab.image, IMAGE_BASE, regs, word);
-  if (n === 1 || spin !== null) return resetText(n, calls.length ? `from ${calls.map((c, k) => (k ? `called from ${where(c)}` : where(c))).join(', ')}` : `for a call of the lab's (return ${h8(regs.mdr)})`, spin);
+  if (n === 1 || spin !== null) return resetAsked(lab, n, calls.length ? `from ${calls.map((c, k) => (k ? `called from ${where(c)}` : where(c))).join(', ')}` : `for a call of the lab's (return ${h8(regs.mdr)})`, spin);
   lab.watchdog_sets.push({ n, calls, lab_ns: lab.lab_time(), ...(core && { core }) });
   return null;
 }
@@ -81,7 +86,7 @@ export function resetWatch(lab) {
     const text = watchdogSet(l, r, (a) => sim.u32(a));
     if (text !== null) throw new FirmwareError(text);
   }, 'obs-watchdog');
-  for (const a of w.inline ?? []) lab.observe(a, (l, r) => { throw new FirmwareError(resetText(sim.u32(w.word) & 63, `at ${where(r.pc)}`, null)); }, 'obs-watchdog-inline');
+  for (const a of w.inline ?? []) lab.observe(a, (l, r) => { throw new FirmwareError(resetAsked(l, sim.u32(w.word) & 63, `at ${where(r.pc)}`, null)); }, 'obs-watchdog-inline');
 }
 // The same watch in a native second core's stop table (run-time pc -> [name, handler(api)], src/core/cores.mjs _api):
 // a set that is housekeeping runs on, as the core's other observing stops do
@@ -91,5 +96,5 @@ export function coreResetWatch(lab, core, table) {
     const text = watchdogSet(lab, { d0: api.R[0], mdr: api.R[11], sp: api.R[8] }, (a) => api.u32(a), core);
     return text === null ? 'step' : api.park(`core ${core}: ${text}`);
   }]);
-  for (const a of w.inline ?? []) table.set(runtime(a), ['obs-watchdog-inline', (api) => api.park(`core ${core}: ${resetText(api.u32(w.word) & 63, `at ${where(api.R[9])}`, null)}`)]);
+  for (const a of w.inline ?? []) table.set(runtime(a), ['obs-watchdog-inline', (api) => api.park(`core ${core}: ${resetAsked(lab, api.u32(w.word) & 63, `at ${where(api.R[9])}`, null)}`)]);
 }

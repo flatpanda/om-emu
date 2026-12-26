@@ -383,7 +383,12 @@ export const FAMILIES = {
     // record once the counter has advanced (E137 0x5004d531 -> 0x50039157, D; docs/om1-settings-spec.md K-CRT-134D),
     // and their start then stops at the NAND controller the lab does not model (X)
     // The event and port words (E143's 0x98, 0xa0..0xb8) lie in the storage 0x40..0x94: events null (not modelled)
-    scpu: { command: 0xa4, clock: [0x98, 0x9c], ticks: false, storage: [[0x00, 0x00], [0x08, 0x3c], [0x40, 0x94]], events: null },
+    // Storage 0x04 is E143's key code word (the same two functions on the same offset, E144 0x50048097 and 0x500480a5, E148
+    // 0x50048e1b and 0x50048e29, D); the power-off with a restart clears it and its next start's boot key reads it
+    // alarm_words: the two alarms' compare and control words (E143's 0xbc / 0xc4 and 0xcc / 0xd4; E148's set and start
+    // functions 0x500488ba..0x50048a69, D), bit 0 of the control running it; storage here, no alarm is raised in the lab
+    scpu: { command: 0xa4, clock: [0x98, 0x9c], ticks: false, storage: [[0x00, 0x3c], [0x40, 0x94]], events: null,
+      alarm_words: [{ compare: 0x6c, ctl: 0x74 }, { compare: 0x7c, ctl: 0x84 }] },
     // the sub-CPU link's pins: not read for the family; E139 and E134, the bodies that run PER_SCPU, give theirs (pins
     // 77 / 76 / 57 in the family's GIO block, src/fw/models.mjs). tp_int, the touch INT's pin: read per body by
     // src/fw/facts.mjs touchIntPin (src/fw/ports.mjs FACTS; docs/hle-gaps/4.4.md 4.4.7), unknown on E145, E129, E132

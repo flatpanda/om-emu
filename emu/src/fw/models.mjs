@@ -991,16 +991,19 @@ export const MODELS = {
     // which programs the flash controller 0x98d01800 the lab does not have (D); the application's RPC 0xc0036
     // handler calls it at power-on (0x503021b8, X)
     block_save: { fn: 0x50003A64, returns: [0x503021BF] },
-    // drivers of peripherals the lab does not have (play.mjs; [function, d0, name, why]): the internal charger's
-    // register write over IIC channel 6 (0x50041179: d0 1, d1 register, a0 value; its 3000 ms waits for the IIC
-    // completion flag (0x600417aa) time out and log 0x1d003003 "INTCHA Eve W Err" without the charger, X), which the
-    // GUI's power-state change 0x50041a4c makes about 4 s after power-on (X); 0 is its success value (0x5004135c, D)
-    return_stubs: [[0x50041179, 0, 'S-INTCHA', 'internal charger IIC write: no charger in the lab']],
+    // the devices on PER_SIO's channels (src/lab/sio.mjs): the internal charger (S-SMBCHARGER), whose register write
+    // 0x50041179 the GUI's power-state change 0x50041a4c makes about 4 s after power-on (X), and the body's IO expander
+    // (S-PORTEXP), whose driver the power-off and the sleep go through
+    sio_devices: [{ channel: 6, device: 'smbus-charger' }, { channel: 12, device: 'port-expander-wide' }],
     // its board family's (src/fw/board.mjs FAMILIES.E144); its core byte (the getter 0x5000276d `movbu
     // (0x8ff00198),d0`), library (flash 0x41e02000 -> 1536 words at 0x47000800, 0x5000027d..0x5000028e) and preload
     // (the reset head's copies 0x500000f7..0x50000117, 0x5000018b..0x500001c5) are read by bin/port.mjs
     // (src/fw/ports.mjs FACTS.E144)
-    board: { family: 'E144' },
+    // the application's power-off followed to its last step, the supply cut (src/lab/power.mjs SupplyCut), and its sleep
+    // run (src/lab/standby.mjs); both reach two register pages the family's others do not (0x98300000, 0x99E00000: kept
+    // as written)
+    power_to_cut: true, sleeps: true,
+    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
   },
   E148: {
     name: 'OM-5 II', bin: 'OLY_E_148_1100_0000_0000.BIN', version: '1.1', res_block: 'blk017c0000.OE.0101.bin', checked: true,
@@ -1050,9 +1053,12 @@ export const MODELS = {
     // the accelerometer: E147's sensor and cadence on channel 10, its axis table {-1, 2, 3} the other way round (D;
     // docs/hle-gaps/4.4.md 4.4.18). Without it Level Adjust's Adjust never ended (X)
     acc_native: true,
+    // the charger and the IO expander, the power-off to the supply cut and the sleep, as E144's
+    sio_devices: [{ channel: 6, device: 'smbus-charger' }, { channel: 12, device: 'port-expander' }],
+    power_to_cut: true, sleeps: true,
     // its board family's (src/fw/board.mjs FAMILIES.E144; the same MMIO family the survey reads, ISC 0x8fe00000,
     // VSC 0x9c000000, engine 0x9c100000), as E144's
-    board: { family: 'E144' },
+    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
     // through E144 (port_via): the map from E144 pairs 9.50M instructions with 41 conflicts, the one from E143 2.47M
     // with 66 (X: port.json port_via.map and map, bin/port.mjs), and the OM-5 it succeeds has the same main block size
     // and its resource block at the same file offset

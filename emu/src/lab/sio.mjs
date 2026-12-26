@@ -39,12 +39,13 @@ import { FirmwareError, ISR_CALLER, ISR_SP, disasm, where } from './hle.mjs';
 import * as K from './kernel.mjs';
 import { bytesHex } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
-import { IntCharger } from './charger.mjs';
+import { IntCharger, SmbusCharger } from './charger.mjs';
+import { PortExpander, WidePortExpander } from './portexp.mjs';
 
 export class SioError extends FirmwareError {}
 
 // the devices a body's PER_SIO channels can have (src/fw/models.mjs sio_devices: [{channel, device}])
-const DEVICES = { charger: () => new IntCharger() };
+const DEVICES = { charger: () => new IntCharger(), 'smbus-charger': () => new SmbusCharger(), 'port-expander': () => new PortExpander(), 'port-expander-wide': () => new WidePortExpander() };
 // the label of every device the lab has (a session with PER_SIO's devices reports its own devices' labels)
 export const sioDeviceLabels = () => Object.values(DEVICES).map((make) => make().label);
 const RAW_LIMIT = 200000;                  // the instructions a raw completion may run (as S-HOTSHOE's, src/lab/shoe.mjs)

@@ -8,8 +8,8 @@
 //   +0x00   control: bits 0..2 from the common configuration (0x50aa92bc), bit 3 cleared at TX open (0x50aa9612) and
 //           set at the port's stop (0x50aa9631), bit 4 the port's enable (0x50aa9578 sets, 0x50aa9631 clears), bit 5 TX
 //           run (the TX start 0x50aa95be sets it; the ISR clears it once TX is disabled), bit 6 RX run (0x50aa95d7)
-//   +0x0c   RX control: bit 2 RX enable (0x50aa95b0 sets, 0x50aa9601 clears), bits 3..6 format bits of the RX
-//           configuration (the RX open 0x50aa9472, from the record's bytes 4..7 as the TX open's +0x30)
+//   +0x0c   RX control: bit 2 RX enable (0x50aa95b0 sets, 0x50aa9601 clears; A-AUDIO-3), bits 3..6 format bits of the
+//           RX configuration (the RX open 0x50aa9472, from the record's bytes 4..7 as the TX open's +0x30)
 //   +0x10 / +0x14  RX slot A / B address >> 4; +0x18 / +0x1c RX slot A / B length in bytes (the RX open, the RX re-arm
 //           0x50aa9699: 768)
 //   +0x20   RX status and arm: a write of bit 8 / 9 arms RX slot A / B (0x300 at the RX open, 0x100 or 0x200 at the
@@ -20,8 +20,8 @@
 //           0x300 masked out, as it does +0x44's (the status bits write 1 to clear, I). Its bit 24 is common to TX and
 //           RX: the port enable 0x50aa9578 writes +0x20 = 0x01000000 when +0x00 bit 0 and +0x20 bit 24 read clear (what
 //           it does is ?), kept as storage of the last write's bit 24, read back and written back by the ISR
-//   +0x30   TX control: bit 2 TX enable (0x50aa95a2 sets, 0x50aa95f0 clears), bits 3..6 format bits of the TX
-//           configuration (0x50aa9379)
+//   +0x30   TX control: bit 2 TX enable (0x50aa95a2 sets, 0x50aa95f0 clears; A-AUDIO-3), bits 3..6 format bits of the
+//           TX configuration (0x50aa9379)
 //   +0x34 / +0x38  slot A / B address >> 4; +0x3c / +0x40 slot A / B length in bytes (the open 0x50aa9379, the re-arm
 //           0x50aa9652: 768, one period of the 48 kHz ring)
 //   +0x44   TX status and arm: a write of bit 10 / 11 arms slot A / B (0xc00 at the open, 0x400 or 0x800 at the
@@ -75,6 +75,19 @@
 // there to take the bus error. A slot's bytes go to the lab as a block {t_ns (its start), rate, channels, width (bytes
 // a sample), bytes} that take() hands over (the lab's sink: src/lab/audiohw.mjs); at most BLOCKS_KEPT wait (the oldest
 // go first, counted).
+//
+// The end of a sound (A-AUDIO-3, I): a write that clears TX enable while a slot plays takes effect at that slot's end,
+// in the register too: +0x30 bit 2 reads 1 until then, the slot's interrupt finds it clear, and the other slot, armed
+// or not, does not start. From the driver (D): its period callback disables TX at the interrupt of the period before
+// the sound's last (0x50aad31e..0x50aad35d -> 0x50aa95f0) and gives the sound's post_end and end flag only at the last
+// one's (0x50aad3b2..0x50aad408), while the ISR, right after the callback, drops its TX object where +0x30 bit 2 reads
+// 0 (0x50aa923c..0x50aa9265), and with no object a later interrupt runs no callback (0x50aa8efa). Were the bit read
+// back as written, no sound through the copy task could end, and command_play_stop's wait for the end flag (0x50aac7c7,
+// no timeout) would hang on every camera. RX enable (+0x0c bit 2) the same (I: one port, the ISR's test of the same
+// form, 0x50aa9134..0x50aa9166; the recorder disables RX in the interrupt that gives its own end,
+// 0x50aaea45..0x50aaea67, and waits for the port's stop apart from it, 0x50aadf78 and 0x50aae03c, D: either reading
+// lets it end). Setting an enable again before the slot's end is UNKNOWN. Until 2026-12-25 the bits read back as
+// written, and a copy-task sound got no post_end (docs/hle-gaps/4.5.md 4.5.8)
 //
 // RX (A-AUDIO-2; the timing I as TX's, the input the lab's): a start (+0x00 bit 6 rising) with the port and RX enabled
 // records into RX slot A, then slot B, and so on, each armed slot in turn, for len / (rate x frame bytes) seconds of
@@ -149,6 +162,9 @@ export class AudioPort {
     this.cfg = { ...cfg };
     this.reg = new Uint32Array(PORT_SIZE / 4);
     this.txStatus = 0;
+    this.txEnding = false;           // A-AUDIO-3: TX enable cleared while a slot plays: it ends with that slot
+    this.rxEnding = false;           // the same for RX
+    this.heldEnds = 0;               // the clears held so
     this.rxWord = 0;                 // +0x20 bit 24, the port enable's (storage)
     this.rxStatus = 0;               // +0x20 bits 0..3
     this.rxArmed = [null, null];     // per RX slot: {addr, len} latched at its arm
@@ -233,6 +249,20 @@ export class AudioPort {
       return;
     }
     const old = this.reg[off >> 2];
+    // A-AUDIO-3: TX or RX enable cleared while its slot runs reads 1 until that slot's end (slotEnd, rxSlotEnd). The
+    // driver writes the register again only after the end's callback; what a write of 1 in between does is not known
+    if (off === TX_CTRL && (this.txEnding || ((old & TX_ENABLE) && !(value & TX_ENABLE) && this.playing && !this.playing.last))) {
+      if (value & TX_ENABLE) return this.portUnknown('write', off, size, value, dbg, ' (TX enable set while its clear waits for the slot\'s end)');
+      if (!this.txEnding) this.heldEnds += 1;
+      this.txEnding = true;
+      value = (value | TX_ENABLE) >>> 0;
+    }
+    if (off === RX_CTRL && (this.rxEnding || ((old & RX_ENABLE) && !(value & RX_ENABLE) && this.recording))) {
+      if (value & RX_ENABLE) return this.portUnknown('write', off, size, value, dbg, ' (RX enable set while its clear waits for the slot\'s end)');
+      if (!this.rxEnding) this.heldEnds += 1;
+      this.rxEnding = true;
+      value = (value | RX_ENABLE) >>> 0;
+    }
     if (off === CTRL && (value & C_TX_RUN) && !(old & C_TX_RUN)) this.start(value);
     if (off === CTRL && (value & C_RX_RUN) && !(old & C_RX_RUN)) this.rxStart(value);
     this.reg[off >> 2] = value;
@@ -287,9 +317,12 @@ export class AudioPort {
     if (this.blocks.length >= BLOCKS_KEPT) { this.blocks.shift(); this.stats.dropped += 1; }
     this.blocks.push({ t_ns: p.t0, rate: this.format.rate, channels: this.format.channels, width: this.format.bytes, bytes: p.bytes });
   }
+  // the slot that ran when TX or RX enable was cleared has ended: the enable goes with it (A-AUDIO-3)
+  dropEnable(reg, bit) { this.reg[reg >> 2] = (this.reg[reg >> 2] & ~bit) >>> 0; }
   // TX run cleared: the slot playing plays to its end, without an interrupt, and no other starts
   stop() {
     this.stats.stops += 1;
+    if (this.txEnding) { this.txEnding = false; this.dropEnable(TX_CTRL, TX_ENABLE); }
     if (this.playing) this.playing.last = true;
   }
   // the next slot starts at t, if armed: its bytes fetched now
@@ -298,7 +331,7 @@ export class AudioPort {
     if (!a) { this.stats.underruns += 1; this.playing = null; return; }
     if (a.len === 0) {                // an empty slot: TX ends here, its enable cleared (A-AUDIO-1, I)
       this.armed[s] = null; this.stats.empty += 1; this.playing = null;
-      this.reg[TX_CTRL >> 2] = (this.reg[TX_CTRL >> 2] & ~TX_ENABLE) >>> 0;
+      this.dropEnable(TX_CTRL, TX_ENABLE);
       return;
     }
     const frame = this.format.channels * this.format.bytes;
@@ -316,7 +349,10 @@ export class AudioPort {
     if (this.txStatus & S_SLOT) this.stats.overruns += 1;     // the last slot's interrupt not taken yet
     this.txStatus = (this.txStatus | S_DONE[p.slot] | S_SLOT) >>> 0;
     this.stats.irqs += 1;
-    this.play(at);
+    if (this.txEnding) {              // A-AUDIO-3: TX's last slot: its enable clears with this interrupt, no other starts
+      this.txEnding = false; this.playing = null;
+      this.dropEnable(TX_CTRL, TX_ENABLE);
+    } else this.play(at);
     this.update();
   }
   // ---- RX (A-AUDIO-2)
@@ -344,6 +380,7 @@ export class AudioPort {
   rxStop() {
     this.rxStats.stops += 1;
     this.recording = null;
+    if (this.rxEnding) { this.rxEnding = false; this.dropEnable(RX_CTRL, RX_ENABLE); }
   }
   // the next RX slot starts recording at t, if armed
   record(t) {
@@ -370,12 +407,13 @@ export class AudioPort {
     if (this.rxStatus & R_DONE[r.slot]) this.rxStats.late += 1;    // that slot's last interrupt not taken yet
     this.rxStatus = (this.rxStatus | R_DONE[r.slot]) >>> 0;
     this.rxStats.irqs += 1;
-    this.record(at);
+    if (this.rxEnding) { this.rxEnding = false; this.recording = null; this.dropEnable(RX_CTRL, RX_ENABLE); }   // A-AUDIO-3
+    else this.record(at);
     this.update();
   }
   // RX is about to overrun: a slot's interrupt not taken yet, and the slot being recorded ends within ns, none armed
   rxDue(ns) {
-    return this.recording !== null && (this.rxStatus & (R_DONE[0] | R_DONE[1])) !== 0 && this.rxArmed[this.rxNext] === null && this.recording.end - this.clock.t < ns;
+    return this.recording !== null && !this.rxEnding && (this.rxStatus & (R_DONE[0] | R_DONE[1])) !== 0 && this.rxArmed[this.rxNext] === null && this.recording.end - this.clock.t < ns;
   }
   // the played slots since the last take, oldest first
   take() { const b = this.blocks; this.blocks = []; return b; }

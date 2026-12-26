@@ -202,6 +202,26 @@ export async function movfileSoundSession() {
           ok(a && port.rxStats.starts === starts && Math.abs(secondsOf(a) - (m.stopped - m.t0) / 1e9) < 1e-3 && secondsOf(a) >= secondsOf(v) && (tone ? Math.abs(peak / (10 ** (-12 / 20) * 32767) - 1) < 0.01 : peak === 0),
             `${tag}, no headphone, ${tone ? 'a tone' : 'silence'}: RX starts ${port.rxStats.starts - starts}, the sound ${a && secondsOf(a)} s for ${(m.stopped - m.t0) / 1e9} s, peak ${peak}`);
         }
+        // the headphone moved during the recording: its monitor's RX covers a part, and the tone is there all the time;
+        // the sound set off before it (MODE_MOVIE_RECORD_SOUND): the firmware's rule sets it on again at REC, at P and
+        // at Movie at the playback's rate, so the track has its sound
+        delete port.rxBytes;
+        const jack = (v) => { s.switch_input('fw_1711', v); ca.pump(); };
+        const sound = (v) => { lab.call(API_SET, { d0: 102, d1: v }, null, null, 50000000); s.settle('test'); idle(300); return lab.get(102); };
+        const cases = [['a headphone plugged in during it', 1, 0], ['a headphone pulled out during it', 0, 1], ['the sound set off', 1, 1, 'P'], ['the sound set off, at Movie', 1, 1, 'Movie']];
+        for (const [what, before, during, off = null] of cases) {
+          jack(before); if (off === 'Movie') movie(true); idle(500);
+          const k = movies().length, slots = port.rxStats.slots, was = off ? sound(0) : null;
+          rec(1500); const is = lab.get(102); jack(during); idle(1500); rec(1500);
+          if (off === 'Movie') movie(false);
+          const b = movies()[k], mov = b && readMov(b), a = mov?.tracks.find((x) => x.type === 'soun'), v = mov?.tracks.find((x) => x.type === 'vide');
+          const pcm = a ? new Int16Array(soundOf(b, a).slice().buffer) : [], part = 9600, peaks = [];
+          for (let i = 0; i + part <= pcm.length; i += part) peaks.push(pcm.subarray(i, i + part).reduce((p, x) => Math.max(p, Math.abs(x)), 0));
+          const rx = port.rxStats.slots - slots, tone = 10 ** (-12 / 20) * 32767, ahead = a ? (secondsOf(v) - secondsOf(a)) * 1000 : null;
+          ok(a && peaks.length > 20 && peaks.every((p) => Math.abs(p / tone - 1) < 0.01) && (off === 'P') === (rx === 0) && ahead < 100 && is === 1 && was === (off ? 0 : null),
+            `${tag}, ${what}: ${rx} RX slots, setting 102 ${was} before REC and ${is} after, the peaks of each 0.1 s ${peaks.join(' ')}, the sound ${ahead?.toFixed(1)} ms shorter than the picture`);
+        }
+        jack(1); idle(300);
       }
       ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
     } catch (e) { ok(false, `${tag}: ${e.message.slice(0, 800)}`); }

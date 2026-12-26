@@ -62,7 +62,7 @@ let winNext = 0;
 let stub = null;                                                         // the lab stub (src/dev/stub.mjs)
 let smcHook = (o) => {};
 export function setSmcHook(f) { smcHook = f; }
-export const ctx = { pc: () => 0, insns: () => 0, mdr: () => 0, io: null, core: null }; // current_cpu pc / insns / MDR for device logs, strict;
+export const ctx = { pc: () => 0, insns: () => 0, mdr: () => 0, sp: () => 0, io: null, core: null }; // current_cpu pc / insns / MDR / SP for device logs, strict;
 // io: called at each CPU device access before the device sees it (the machine's time option, src/dev/sched.mjs sync);
 // core: the running core's number for a watchpoint's record, null on a machine without the cores option
 // ---- debug hooks (src/debug/, machine.mjs): off unless a debugger installs them, and tested only on slow paths.
@@ -123,7 +123,9 @@ function watchCheck(a, w, dir, v) {
 // is the SON test on the slow paths and in the misalignment faults' branches. With a data-cache model (cfg.cache,
 // --strict cache: src/core/dcache.mjs) every page of both DRAM views keeps both fast entries off and every CPU RAM
 // load and store is shown to the model before it reads or writes memory.
-let SON = false, SSTORE = [], SREAD = [], SREP = null, SDC = null;
+// cfg.slowLoad (the interrupt-hold watch, src/core/irqhold.mjs): called at each CPU load the data cache cannot serve, from
+// the uncached DRAM view (whose pages keep their fast read entry off), a device or the lab stub.
+let SON = false, SSTORE = [], SREAD = [], SREP = null, SDC = null, SLOW = null;
 const SPW = new Uint8Array(65536), SPR = new Uint8Array(65536);
 // cfg: {stores: [[lo, hi)], reads: [[lo, hi)], report(kind, addr, size, dir, value), cache: {model, lo, hi} (the data
 // cache's model and the cached view's DRAM [lo, hi); absent: none)} (cached-view addresses), or null
@@ -139,6 +141,8 @@ export function setStrict(cfg) {
     }
   };
   mark(SSTORE, SPW); mark(SREAD, SPR);
+  SLOW = cfg?.slowLoad ?? null;
+  if (SLOW !== null) for (let p = 0xA000; p < 0xC000; p++) SPR[p] = 1;
   SDC = cfg?.cache?.model ?? null;
   if (SDC !== null) {
     SDC.attach(U8, DRAM_OFF);
@@ -148,6 +152,8 @@ export function setStrict(cfg) {
 }
 // K-CFLUSH's write-back and invalidate in the strict mode's data-cache model (src/lab/menu.mjs); without one, nothing
 export function strictCacheFlush() { if (SDC !== null) SDC.flush(); }
+// K-CRANGE's, of n bytes from the cached address a: op 'clean', 'cleanInvalidate' or 'invalidate'
+export function strictCacheRange(op, a, n) { if (SDC !== null) SDC.range(op, a, n); }
 const inList = (list, a) => {
   if (a >= 0xA0000000 && a < 0xC0000000) a -= 0x40000000;
   for (let i = 0; i < list.length; i++) if (a < list[i][1] && a >= list[i][0]) return true;
@@ -185,7 +191,7 @@ export function initMemory(dramBytes) {
   RP.fill(-1); WP.fill(-1); WPL.fill(-1);
   PAGES = new Array(65536).fill(null);
   MT = null; WON = false; WL = []; WPG.fill(0); WHIT = null; WHOOK = { stop() {}, log() {} };
-  SON = false; SSTORE = []; SREAD = []; SREP = null; SPW.fill(0); SPR.fill(0); SDC = null;
+  SON = false; SSTORE = []; SREAD = []; SREP = null; SPW.fill(0); SPR.fill(0); SDC = null; SLOW = null;
   CODEPG = new Uint8Array((TOTAL >>> 12) + 1);
   winNext = DRAM_OFF + dramBytes;
   stub = null;
@@ -273,6 +279,7 @@ function ramWrite(o, v, w) {
 // ---- CPU data access (load/store; bus fault) ----------------------------------------------------------------------
 function slowLd(a, w) {
   const r = findRegion(a);
+  if (SLOW !== null && (r === null || r.kind === K_MMIO || ((a >>> 0) >= 0xA0000000 && (a >>> 0) < 0xC0000000))) SLOW();
   if (r === null) {
     if (inStub(a) && stub !== null) {
       ioAccess();

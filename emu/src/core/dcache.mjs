@@ -8,7 +8,8 @@
 //                         through the uncached view changed memory since the line's fill: the camera reads the
 //                         line's old bytes
 //   cache-lost-write      a dirty line leaves the cache (an eviction, or the flush K-CFLUSH answers) over bytes a CPU
-//                         store through the uncached view changed since the fill: the camera's write-back undoes them
+//                         store through the uncached view changed since the fill: the camera's write-back undoes them;
+//                         or an invalidate of a range drops a cached store beside the range, in its first or last line
 //   cache-uncached-stale  a load through the uncached view of bytes a cached store changed that are still only in
 //                         the cache: the camera reads the bytes from before that store
 //   cache-dma-stale       a device's read of memory (its DMA: src/dev/bus.mjs seenBy) covers bytes a cached store changed
@@ -17,12 +18,11 @@
 // Only CPU stores through the uncached view mark bytes as changed behind the cache: the lab's own writes (stand-ins,
 // DMA, the debugger) stand for hardware and firmware the lab does not run, whose maintenance it cannot see, so a line
 // they changed is taken up again quietly at its next cached load. K-CFLUSH (the kernel's whole-cache flush, src/lab/
-// menu.mjs) writes back and invalidates every line. The maintenance of a range is not modelled: a library on the 16
-// E143- and E144-family bodies has it (E143 0x50aa47bc writes a0 = 0's range back, 0x50aa47c6 also invalidates it,
-// 0x50aa47d0 invalidates alone; index bits 0xff0, tag 0xfffff000, both ways, more than 8 KiB as a whole; D). In the lab
-// these three return at once, the enable bit 2 of the word 0x8070 being clear, so a patch that calls one directly may
-// still be reported; the library's own entries (0x50aa497f, 0x50aa49de, 0x50aa4a33) go on to 0x98100000, which the lab
-// does not have for CPU 0, and stop there (0x50aa49de: fault 2 at 0x50aa48d5, X).
+// menu.mjs) writes back and invalidates every line, K-CRANGE (the entries of the kernel's library for a range, E143
+// 0x50aa497f, 0x50aa49de and 0x50aa4a33, answered in src/lab/menu.mjs) the lines of its range. The loops that library runs
+// are not modelled (E143 0x50aa47bc writes a0 = 0's range back, 0x50aa47c6 also invalidates it, 0x50aa47d0 invalidates
+// alone; index bits 0xff0, tag 0xfffff000, both ways, more than 8 KiB as a whole; D): in the lab these three return at
+// once, the enable bit 2 of the word 0x8070 being clear, so a patch that calls one directly may still be reported.
 import { ctx } from './mem.mjs';
 export const DCACHE_LINE = 16;
 export const DCACHE_DEFAULT = { kib: 8, ways: 2 };    // the flush's loops (src/fw/facts.mjs dcacheFlush, D)
@@ -162,5 +162,28 @@ export class DataCache {
   flush() {
     this.counts.flushes++;
     for (let i = 0; i < this.tag.length; i++) if (this.tag[i] !== -1) { this._writeBack(i, 'the flush'); this.tag[i] = -1; this.dirty[i] = 0; this.behind[i] = 0; }
+  }
+  // K-CRANGE: the lines [a, a + n) touches (the firmware rounds the range out to whole lines) written back, dropped or
+  // both. An invalidate alone drops a line's stores unwritten: those of the range are the caller's to give up, those
+  // beside it in the first and last line are some other data's, and lost
+  range(op, a, n) {
+    if (!DataCache.cached(a)) return;
+    const from = a - CACHED_LO + this.dramOff;
+    for (let l = from >>> 4; l * DCACHE_LINE < from + n; l++) {
+      const slot = this._find(l);
+      if (slot < 0) continue;
+      if (op !== 'invalidate') this._writeBack(slot, 'a clean');
+      else this._dropped(slot, from, from + n);
+      if (op === 'clean') { for (let b = 0, s = slot * DCACHE_LINE; b < DCACHE_LINE; b++) if (this.dirty[slot] & (1 << b)) this.base[s + b] = this.data[s + b]; this.dirty[slot] = 0; }
+      else { this.tag[slot] = -1; this.dirty[slot] = 0; this.behind[slot] = 0; }
+    }
+  }
+  _dropped(slot, lo, hi) {
+    const s = slot * DCACHE_LINE, m = this.tag[slot] * DCACHE_LINE;
+    for (let b = 0; b < DCACHE_LINE; b++) {
+      if ((m + b >= lo && m + b < hi) || !(this.dirty[slot] & (1 << b)) || this.data[s + b] === this.base[s + b]) continue;
+      this.report('cache-lost-write', (CACHED_LO + m + b - this.dramOff) >>> 0, 1, 'w', this.data[s + b], `dropped by an invalidate of the range beside it (memory still 0x${this.base[s + b].toString(16).padStart(2, '0')})`);
+      return;
+    }
   }
 }

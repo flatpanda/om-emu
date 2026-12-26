@@ -22,7 +22,12 @@
 //                       at E146's and E147's places, X, 2026-12-23). Its statics (I: words naming the piece, a byte
 //                       scan of the block, X: 1,308 in section 8 on E143 and E146 and 1,309 on E147, against at most
 //                       61, 12 and 12 in any other section)
-// The E118 family needs neither: its `.data` and .bss lie in the padding at the block's end, which is no image
+//   the start's hold    (startHold: E143 0x5004087a, all 19 bodies) a table filled with the kernel's lock held. The
+//                       holds of the first stock session, as src/core/irqhold.mjs estimates them: this one 6.2 ms on
+//                       E143, 6.3 ms on E147 and 1.2 to 1.3 ms on E148, E144 and E139; every other one at most 0.14 ms
+//                       on E143 and below 0.06 ms on E148, E144 and E139 (X, 2026-12-24). `at` is where the lock's
+//                       release returns to
+// The E118 family needs neither of the first three: its `.data` and .bss lie in the padding at the block's end, which is no image
 // (src/lab/strict.mjs strictRanges).
 //
 // The stock sessions (emu/test/test_strict.mjs STOCK_SESSIONS and MORE_SESSIONS) met, with nothing allowed (X):
@@ -31,7 +36,7 @@
 //   image-store    the rules' sites alone
 //   init-read      none
 //   unloaded-read  none on E143, E146 and E147 in the loaded-ranges mode
-import { paletteSetter, pageItem, inPlaceData } from './facts.mjs';
+import { paletteSetter, pageItem, inPlaceData, startHold } from './facts.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 // by hand, per model: none (E139's three member stores, met on 2026-11-23, are pageItem's since 2026-12-23)
@@ -54,6 +59,8 @@ export function stockRules(img) {
     for (const at of q.items.stores) site(at, 3, q.items.ranges, `menu page ${q.id}'s opening (${h8(q.at)}) edits item 4 of its static list`);
     for (const at of q.rows?.stores ?? []) site(at, 3, q.rows.ranges, `menu page ${q.id}'s opening points its static row at another list, or back`);
   }
+  const held = startHold(img);
+  if (held !== null) out.push({ kind: 'irq-held', at: [held, held + 1], why: 'the start clears and fills an 8 KiB table with the lock held' });
   RULES.set(img, out);
   return out;
 }

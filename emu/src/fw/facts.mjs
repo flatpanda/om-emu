@@ -429,6 +429,71 @@ export function dcacheFlush(img) {
   return { at: 0x50000000 + at, ways: 2, kib: 2 * way / 1024, line: tags[0] === null ? null : img[tags[0] + 15] };
 }
 
+// The kernel's cache maintenance of a range (src/lab/menu.mjs K-CRANGE, src/lab/strict.mjs cache-range): services
+// in a row, clean and invalidate, clean, and on 11 bodies invalidate, each `mov 128,d2; clr d3; mov d3,mdr; mov d0,d3; divu d2,d3; mov
+// mdr,d3; cmp 0,d3; bne; ..the same on d1..; beq; mov -1,d0; bra; call BODY` (E148's first at 0x50823324, D): it refuses
+// an address or a size that is not a multiple of 128 and calls its routine with both. Three on E143, E146, E147, E144,
+// E148, E139, E134, E137, E142, E140 and E145; the first two alone on E125, E133, E130, E129 and E132, none on E118, E120
+// and E122 (X, a byte scan). img is the run-time image. Returns {services, cleanInvalidate, clean, invalidate (null
+// where the build has none)} (run-time addresses, the last three the routines), or null without one; throws for another
+// count.
+const RANGE_SERVICE = [0x2e, 0x80, 0x00, 0x0c, 0xf2, 0xfe, 0x83, 0xf2, 0x7b, 0xf2, 0xe3, 0xaf, 0x00, 0xc9, 0x0e, 0x0c, 0xf2, 0xfe, 0x87, 0xf2, 0x7b, 0xf2, 0xe3, 0xaf, 0x00, 0xc8, 0x06, 0x80, 0xff, 0xca, 0x07];
+export function cacheRange(img) {
+  const hits = [];
+  for (let o = img.indexOf(RANGE_SERVICE[0]); o >= 0; o = img.indexOf(RANGE_SERVICE[0], o + 1)) if (bytesAt(img, o, RANGE_SERVICE)) hits.push(o);
+  if (!hits.length) return null;
+  if (hits.length !== 2 && hits.length !== 3) throw new Error(`cacheRange: ${hits.length} range services, want 2 or 3`);
+  const { base } = imageBase(img);
+  const [cleanInvalidate, clean, invalidate = null] = hits.map((o) => {
+    const c = callAt(img, o + RANGE_SERVICE.length);
+    if (c === null) throw new Error(`cacheRange: no call after the test at ${h8(base + o)}`);
+    return base + c.to;
+  });
+  return { services: hits.map((o) => base + o), cleanInvalidate, clean, invalidate };
+}
+
+// The one long hold of the kernel's lock in stock firmware (src/fw/strict-allow.mjs irq-held): a function run four times at
+// the start clears an 8 KiB table and fills it again with the lock held, `clr d0; mov 0x2000,d1; call; call; mov
+// (16,sp),d0; call; mov (20,sp),d0; call UNLOCK` (E143 0x50040858, D). Once on each of the 19 bodies
+// (X, a byte scan). img is the block. Returns the unlock's return address (disassembly notation), or null where
+// the build has none; throws for two.
+const HOLD_CLEAR = [0x00, 0x2d, 0x00, 0x20], HOLD_STEPS = [[], [], [0x58, 0x10], [0x58, 0x14]];
+export function startHold(img) {
+  const hits = [];
+  for (let o = img.indexOf(HOLD_CLEAR[1]); o >= 0; o = img.indexOf(HOLD_CLEAR[1], o + 1)) {
+    if (!bytesAt(img, o - 1, HOLD_CLEAR)) continue;
+    let p = o - 1 + HOLD_CLEAR.length;
+    if (HOLD_STEPS.every((args) => { const c = bytesAt(img, p, args) ? callAt(img, p + args.length) : null; p += args.length + (c?.len ?? 0); return c !== null; })) hits.push(p);
+  }
+  if (hits.length > 1) throw new Error(`startHold: ${hits.length} table clears under the lock, want 1`);
+  return hits.length ? 0x50000000 + hits[0] : null;
+}
+
+// The display module's kind tables (src/lab/strict.mjs kind-swap): KIND_ROWS.length rows of KIND_MODES words, one word per
+// window mode, functions of the image: a mode's plane, its start, its frame, its frame data and its end. Modes 1, 2 and 3
+// share one kind, so a row's words 1 to 3 are equal; the others follow in the order the modes' functions lie in the
+// block. Found by that shape once on E148, E144, E139 and E143 (X, a scan of the blocks) and named from E148's code (D);
+// on none of the 15 others (X). img is the
+// run-time image, base its address. Returns {at, end, modes} (run-time), or null; throws for two.
+export const KIND_ROWS = ['plane', 'start function', 'frame function', 'frame data', 'end function'], KIND_MODES = 11;
+const KIND_SPAN = 0x200;               // a row's functions lie within this many bytes
+export function kindTables(img, base) {
+  const end = base + img.length, total = 4 * KIND_ROWS.length * KIND_MODES, hits = [];
+  const w = new Uint32Array(img.buffer.slice(img.byteOffset, img.byteOffset + (img.length & ~3)));
+  const row = (i) => {
+    const a = w[i];
+    if (w[i + 1] !== w[i + 2] || w[i + 2] !== w[i + 3] || a < base || a >= w[i + 1] || w[i + 1] >= w[i + 4]) return false;
+    for (let k = 4; k < KIND_MODES - 1; k++) if (w[i + k] >= w[i + k + 1]) return false;
+    const last = w[i + KIND_MODES - 1];
+    return last < end && last - a < KIND_SPAN;
+  };
+  for (let i = 0; i + total / 4 <= w.length; i++) {
+    if (row(i) && KIND_ROWS.every((_, r) => row(i + r * KIND_MODES))) hits.push(base + 4 * i);
+  }
+  if (hits.length > 1) throw new Error(`kindTables: ${hits.length} sets of tables, want 1`);
+  return hits.length ? { at: hits[0], end: hits[0] + total, modes: KIND_MODES } : null;
+}
+
 // The address of the board's core byte (src/fw/board.mjs core_byte, which the lab's core-id getter returns): the
 // operand of the one getter `movbu (abs32),d0; retf` (fc a8 abs32 de 00 00) whose abs32 lies in the SRAM sram..sram +
 // size (E144 0x5000276d: movbu (0x8ff00198),d0, D; one per body on the E144 and E118 families, X). Throws unless

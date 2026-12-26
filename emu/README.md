@@ -2251,9 +2251,9 @@ on an SDHC card; on an SDXC card exFAT on E143 and E147), not a lab-made one, an
 existing file is refused without `--force`. `ls` and `get` read the volume with the independent readers
 (`refs/volume.mjs`), as the tests and the Card panel do. `put` (making the parent directories), `mkdir` and `rm` (a
 file) write it with `src/lab/cardfs.mjs`, from Microsoft's FAT and exFAT specifications and sharing no code with the
-readers: on FAT32 only 8.3 names (another name is refused, not shortened; names are compared without the case of a-z
-and stored upper-case, and a name that only Unicode's upper-casing makes an 8.3 one, such as `straße.txt` or one with
-the `ﬁ` ligature, is refused too, not folded into `STRASSE.TXT`), on exFAT any name the specification allows; every entry it writes is dated 1980-01-01 00:00:00 (the FAT
+readers: on FAT32 an 8.3 name stored upper-case, any other printable ASCII name as a long name with a short alias
+(`E100NIGHT.ISP` as `E100NI~1.ISP`; both are compared without the case of a-z), and a name with another character, such as
+`straße.txt` or one with the `ﬁ` ligature, refused, not folded into `STRASSE.TXT`; on exFAT any name the specification allows; every entry it writes is dated 1980-01-01 00:00:00 (the FAT
 epoch, not a time anything happened) unless `--stamp` gives one; the FAT's copies, FSInfo's free count and next-free
 hint (FAT32) and the allocation bitmap (exFAT) are kept, and an operation that fails (a full card, a name refused, a
 broken chain) changes nothing. A blank card is refused with the way to format one. Exit 0; 1 refused or failed (the

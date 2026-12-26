@@ -9,9 +9,11 @@
 //
 // Nothing here stands in for the camera: the files are written while the card is out of the firmware's hands, as a
 // computer's card reader would write them. What it writes (the host's own choice where the specifications leave one):
-//   names     FAT32: 8.3 short names only (A-Z, 0-9 and ! # $ % & ' ( ) - @ ^ _ ` { } ~; compared without the case of
-//             a-z and stored upper-case, no long-name entries); another name is refused, not shortened or folded
-//             (shortName). exFAT: any name of 1 to 255 characters but the specification's forbidden ones, compared
+//   names     FAT32: an 8.3 name (A-Z, 0-9 and ! # $ % & ' ( ) - @ ^ _ ` { } ~; compared without the case of a-z) is
+//             stored upper-case as a short name alone. Another name of printable ASCII gets long-name entries before a
+//             short alias with a numeric tail (NAME~1.EXT, the specification's basis-name generation), as a computer
+//             writes it, and is found by either name without the case of a-z; one with a character outside ASCII is
+//             refused, not folded (longName). exFAT: any name of 1 to 255 characters but the specification's forbidden ones, compared
 //             up-cased by the volume's own table
 //   stamp     every entry this writes, created or replaced, is dated FIXED_STAMP (1980-01-01 00:00:00, the FAT epoch:
 //             not a time anything happened) unless the caller gives one (fatStamp); FAT32's create, write and access
@@ -139,7 +141,7 @@ class Writer {
       return { op: 'put', path, made, ...this._put(dir, parts.at(-1), bytes, stamp) };
     });
   }
-  // the names in a directory, [{name, dir}]; none where there is no such directory
+  // the names in a directory, [{name, dir}] (on FAT32 the short ones, a long name's alias); none where there is no such directory
   names(path) {
     return this._do(() => {
       let dir = this._root();
@@ -220,9 +222,45 @@ export function shortName(name) {
   const up = /[^\x21-\x7e]/.test(name) ? '' : name.replace(/[a-z]/g, (c) => c.toUpperCase()), dot = up.lastIndexOf('.');
   const base = dot < 0 ? up : up.slice(0, dot), ext = dot < 0 ? '' : up.slice(dot + 1);
   if (!base.length || base.length > 8 || ext.length > 3 || (dot >= 0 && !ext.length) || !SHORT_CHARS.test(base) || (ext && !SHORT_CHARS.test(ext))) {
-    throw new CardFsError(`'${name}' is not an 8.3 name (1-8 characters, a dot and 0-3 more, of A-Z 0-9 and ! # $ % & ' ( ) - @ ^ _ \` { } ~): this writer makes no long names on FAT32`);
+    throw new CardFsError(`'${name}' is not an 8.3 name (1-8 characters, a dot and 0-3 more, of A-Z 0-9 and ! # $ % & ' ( ) - @ ^ _ \` { } ~): no short name for it`);
   }
   return base.padEnd(8) + ext.padEnd(3);
+}
+const isShort = (name) => { try { shortName(name); return true; } catch (e) { if (!(e instanceof CardFsError)) throw e; return false; } };
+const upper = (s) => s.replace(/[a-z]/g, (c) => c.toUpperCase());       // a-z alone, as shortName folds
+// a long name FAT32 takes, or a refusal: printable ASCII but the specification's forbidden characters, 1 to 255 of
+// them, no space at either end and no dot at the end (a computer drops those, so the name asked for would not be there)
+export function longName(name) {
+  if (!name.length || name.length > 255 || /[^\x20-\x7e]|["*/:<>?\\|]/.test(name) || /^ |[ .]$/.test(name)) {
+    throw new CardFsError(`'${name}' is not a name this writer puts on FAT32 (1-255 printable ASCII characters but " * / : < > ? \\ |, no space at either end, no dot at the end)`);
+  }
+  return name;
+}
+// the short alias of a long name: its characters upper-cased, spaces and leading dots dropped, dots before the last one
+// dropped, another character that no short name holds '_', then the first tail ~1, ~2, .. whose 11 bytes `taken` does
+// not refuse
+export function shortAlias(name, taken) {
+  const flat = upper(name).replace(/ /g, '').replace(/^\.+/, ''), dot = flat.lastIndexOf('.');
+  const legal = (s) => [...s.replace(/\./g, '')].map((c) => (SHORT_CHARS.test(c) ? c : '_')).join('');
+  const base = legal(dot < 0 ? flat : flat.slice(0, dot)), ext = dot < 0 ? '' : legal(flat.slice(dot + 1)).slice(0, 3);
+  for (let n = 1; n < 1000000; n++) {
+    const tail = `~${n}`, name11 = (base.slice(0, 8 - tail.length) + tail).padEnd(8) + ext.padEnd(3);
+    if (!taken(name11)) return name11;
+  }
+  throw new CardFsError(`'${name}': no short alias is free in its directory`);
+}
+const LFN_CHARS = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30], LFN_LAST = 0x40;     // a long-name entry's 13 characters
+const shortSum = (name11) => { let v = 0; for (let i = 0; i < 11; i++) v = (((v & 1) << 7) + (v >> 1) + name11.charCodeAt(i)) & 255; return v; };
+// the long-name entries of a name, in the order they stand before its short entry (the last part first)
+function longEntries(name, name11) {
+  const n = Math.ceil(name.length / 13), sum = shortSum(name11), out = [];
+  for (let k = n; k >= 1; k--) {
+    const e = new Uint8Array(32);
+    e[0] = k | (k === n ? LFN_LAST : 0); e[11] = ATTR_LFN; e[13] = sum;
+    LFN_CHARS.forEach((o, i) => { const at = (k - 1) * 13 + i; put16(e, o, at < name.length ? name.charCodeAt(at) : at === name.length ? 0 : 0xffff); });
+    out.push(e);
+  }
+  return out;
 }
 
 class FatWriter extends Writer {
@@ -325,39 +363,62 @@ class FatWriter extends Writer {
     const clusters = this.chain(dir.cluster), per = this.per / 32;
     return { clusters, count: clusters.length * per, at: (i) => [this.sectorOf(clusters[Math.floor(i / per)]) + Math.floor((i % per) * 32 / SECTOR), (i * 32) % SECTOR] };
   }
-  // the short entry named name11 in a directory: {i, slots, cluster, size, dir}, or null
-  _find(dir, name) {
-    const name11 = shortName(name), sl = this._slots(dir);
+  // a directory's entries: {i (the short entry's slot), name11, long (its long name, or null), slots, cluster, size, dir}
+  * _entries(dir) {
+    const sl = this._slots(dir);
+    let parts = [], left = 0, sum = 0;                    // the long name being read: its parts still to come, its checksum
     for (let i = 0; i < sl.count; i++) {
       const [lba, o] = sl.at(i), s = this.sec.get(lba), first = s[o], attr = s[o + 11];
-      if (first === 0) break;
-      if (first === 0xe5 || attr === ATTR_LFN || attr & ATTR_LABEL) continue;
-      if (ascii(s, o, 11) === name11) return { i, slots: sl, cluster: (u16(s, o + 20) << 16 | u16(s, o + 26)) >>> 0, size: u32(s, o + 28), dir: (attr & ATTR_DIR) !== 0 };
+      if (first === 0) return;
+      if (first === 0xe5) { parts = []; left = 0; continue; }
+      if (attr === ATTR_LFN) {
+        if (first & LFN_LAST) { parts = []; left = first & 0x3f; sum = s[o + 13]; } else if (!left || (first & 0x3f) !== left || s[o + 13] !== sum) { parts = []; left = 0; continue; }
+        parts.unshift(...LFN_CHARS.map((k) => u16(s, o + k)));
+        left--;
+        continue;
+      }
+      const name11 = ascii(s, o, 11), end = parts.indexOf(0), whole = parts.length > 0 && left === 0 && sum === shortSum(name11);
+      const long = whole ? String.fromCharCode(...(end < 0 ? parts : parts.slice(0, end))) : null;
+      parts = []; left = 0;
+      if (attr & ATTR_LABEL) continue;
+      yield { i, name11, long, slots: sl, cluster: (u16(s, o + 20) << 16 | u16(s, o + 26)) >>> 0, size: u32(s, o + 28), dir: (attr & ATTR_DIR) !== 0 };
     }
+  }
+  // the entry of a name, by its short or its long name, or null
+  _find(dir, name) {
+    const name11 = isShort(name) ? shortName(name) : null, long = upper(name11 ? name : longName(name));
+    for (const e of this._entries(dir)) if (e.name11 === name11 || (e.long !== null && upper(e.long) === long)) return e;
     return null;
   }
+  // its files and directories but . and .., by their short names, which every entry has: [{name, dir}, ..]
   _names(dir) {
-    const sl = this._slots(dir), out = [];
-    for (let i = 0; i < sl.count; i++) {
-      const [lba, o] = sl.at(i), s = this.sec.get(lba), attr = s[o + 11];
-      if (s[o] === 0) break;
-      if (s[o] === 0xe5 || s[o] === 0x2e || attr === ATTR_LFN || attr & ATTR_LABEL) continue;
-      const ext = ascii(s, o + 8, 3).trimEnd();
-      out.push({ name: ascii(s, o, 8).trimEnd() + (ext ? `.${ext}` : ''), dir: (attr & ATTR_DIR) !== 0 });
-    }
-    return out;
+    return [...this._entries(dir)].filter((e) => e.name11[0] !== '.').map((e) => {
+      const ext = e.name11.slice(8).trimEnd();
+      return { name: e.name11.slice(0, 8).trimEnd() + (ext ? `.${ext}` : ''), dir: e.dir };
+    });
   }
-  // a free slot (first byte 0 or 0xe5), the directory grown by a zeroed cluster when it has none
-  _slot(dir) {
-    let sl = this._slots(dir);
-    for (let i = 0; i < sl.count; i++) {
-      const [lba, o] = sl.at(i), b = this.sec.get(lba)[o];
-      if (b === 0 || b === 0xe5) return sl.at(i);
+  // n free slots in a row (first byte 0 or 0xe5), the directory grown by zeroed clusters when it has none: [[lba, offset], ..]
+  _free_slots(dir, n) {
+    for (;;) {
+      const sl = this._slots(dir);
+      for (let i = 0, run = 0; i < sl.count; i++) {
+        const [lba, o] = sl.at(i), b = this.sec.get(lba)[o];
+        run = b === 0 || b === 0xe5 ? run + 1 : 0;
+        if (run === n) return Array.from({ length: n }, (_, k) => sl.at(i - n + 1 + k));
+      }
+      const [c] = this._alloc(1, sl.clusters.at(-1));
+      this._write([c], new Uint8Array(0));
     }
-    const [c] = this._alloc(1, sl.clusters.at(-1));
-    this._write([c], new Uint8Array(0));
-    sl = this._slots(dir);
-    return sl.at(sl.count - this.per / 32);
+  }
+  _slot(dir) { return this._free_slots(dir, 1)[0]; }
+  // the place of a new entry: its long-name entries written where the name needs them, {at: the short entry's slot, name11}
+  _place(dir, name) {
+    if (isShort(name)) return { at: this._slot(dir), name11: shortName(name) };
+    const used = new Set([...this._entries(dir)].map((e) => e.name11));
+    const name11 = shortAlias(longName(name), (x) => used.has(x)), rows = longEntries(name, name11);
+    const slots = this._free_slots(dir, rows.length + 1);
+    rows.forEach((e, k) => { const [lba, o] = slots[k]; this.sec.get(lba).set(e, o); this.sec.changed(lba); });
+    return { at: slots.at(-1), name11 };
   }
   _entry([lba, o], name11, attr, cluster, size, stamp) {
     const s = this.sec.get(lba), e = new Uint8Array(32);
@@ -369,7 +430,7 @@ class FatWriter extends Writer {
     this.sec.changed(lba);
   }
   _mkdir(parent, name, stamp) {
-    const name11 = shortName(name), at = this._slot(parent), [c] = this._alloc(1);
+    const { at, name11 } = this._place(parent, name), [c] = this._alloc(1);
     this._write([c], new Uint8Array(0));
     const up = parent.cluster === this.rootCluster ? 0 : parent.cluster;
     this._entry([this.sectorOf(c), 0], '.'.padEnd(11), ATTR_DIR, c, 0, stamp);
@@ -378,13 +439,13 @@ class FatWriter extends Writer {
     return { cluster: c };
   }
   _put(dir, name, bytes, stamp) {
-    const name11 = shortName(name), old = this._find(dir, name);
+    const old = this._find(dir, name);
     if (old?.dir) throw new CardFsError(`${name} is a directory`);
     if (bytes.length > U32_MAX) throw new CardFsError(`${name}: ${bytes.length} bytes: a file on FAT32 has at most ${U32_MAX}`);
     if (old) this._free(old.cluster ? this.chain(old.cluster) : []);
     const clusters = this._alloc(Math.ceil(bytes.length / this.per));
     this._write(clusters, bytes);
-    const at = old ? old.slots.at(old.i) : this._slot(dir);
+    const { at, name11 } = old ? { at: old.slots.at(old.i), name11: old.name11 } : this._place(dir, name);
     let attr = ATTR_ARCHIVE;
     if (old) { const [lba, o] = at; attr = this.sec.get(lba)[o + 11] | ATTR_ARCHIVE; }
     this._entry(at, name11, attr, clusters[0] ?? 0, bytes.length, stamp);

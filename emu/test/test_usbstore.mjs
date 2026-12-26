@@ -103,7 +103,7 @@ export async function usbStoreSession() {
   const gone = usb('rmtree', 'OMKIT').file;
   usb('put', 'OMKIT/NEW.BIN', 'new');
   ok(gone.files === 2 && gone.dirs === 2 && paths().join() === 'OMKIT,OMKIT/NEW.BIN', `the folder deleted and copied again: ${JSON.stringify(gone)} ${paths()}`);
-  ok(answered({ action: 'rm', path: 'NONE.TXT' }, /no such file/) && answered({ action: 'put', path: 'NEW1/long name.txt', data: b64('x') }, /8\.3 name/) && paths().join() === 'OMKIT,OMKIT/NEW.BIN', `a change the file system refuses leaves the session running and the card as it was: ${pl.phase} ${pl.input_error} ${paths()}`);
+  ok(answered({ action: 'rm', path: 'NONE.TXT' }, /no such file/) && answered({ action: 'put', path: 'NEW1/what?.txt', data: b64('x') }, /not a name this writer puts/) && paths().join() === 'OMKIT,OMKIT/NEW.BIN', `a change the file system refuses leaves the session running and the card as it was: ${pl.phase} ${pl.input_error} ${paths()}`);
   const eject = usb('eject');
   ok(!eject.lent && eject.ejected && refused(() => usb('put', 'B.TXT', 'b'), /ejected/), `the eject ends the loan: ${JSON.stringify(eject)}`);
   if (MODEL === 'E148') ok((own(E148_LUN) & 1) === 1, `E148's own code sets the LUN's bit again at the eject: 0x${own(E148_LUN).toString(16)}`);

@@ -3636,13 +3636,24 @@ if (take("REC_IMAGE's task on the E144 family (E144, E148, E139, E145, E129, E13
   }
 }
 // control camapp 3 and the two gates of S1 on the E144 family (test_oldgates.mjs; docs/model-survey.md finding 188): the
-// open on the older imgpro unit, S1 to phase 102 and the take API's 0x20 and 0x40; controls: each gate shut, camapp 1
+// open on the older imgpro unit, S1 to phase 103 and the take API's 0x20; controls: each gate shut, camapp 1
 if (take("the S1 gates of the older bodies (E144, E148, E139)")) {
   const runs = ['E144', 'E148', 'E139'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_oldgates.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
   for (const [m, run] of runs) {
     const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
     console.log(`${m}: ${lines.find((l) => /^the S1 gates of the older bodies/.test(l)) ?? 'the S1 gates of the older bodies: FAILED'}`);
     if (r.status !== 0) { lines.filter((l) => !/^the S1 gates/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+  }
+}
+// TAKE's request protocol on the same bodies and E134 (test_takeold.mjs; docs/model-survey.md finding 192): the rules on
+// the 19 images, and six shots in one session, each back in STANDBY, without S-RELSEQ; its controls
+if (take("TAKE's protocol before the OM-1 (E144, E148, E139, E134)")) {
+  const runs = [['19 images', ['--forms'], 'E143'], ...['E144', 'E148', 'E139', 'E134'].map((m) => [m, [], m])]
+    .map(([what, args, m]) => [what, spawnPool(process.execPath, [new URL('../test/test_takeold.mjs', import.meta.url).pathname, ...args], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  for (const [what, run] of runs) {
+    const r = await run, lines = (r.stdout + r.stderr).trim().split('\n');
+    console.log(`${what}: ${lines.find((l) => /^TAKE's protocol before the OM-1/.test(l)) ?? "TAKE's protocol before the OM-1: FAILED"}`);
+    if (r.status !== 0) { lines.filter((l) => !/^TAKE's protocol/.test(l)).forEach((l) => console.log('  ', `${what}: ${l.trim()}`)); bad += 1; }
   }
 }
 // the image engine's job at S2 of a sequential and of an AE bracket (test_dspeng.mjs; docs/hle-gaps/4.6.md 4.6.26): the

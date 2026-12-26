@@ -55,6 +55,18 @@ const G4SET_UNCHECKED = false;
 // (docs/model-survey.md finding 60), so the camera logs it too before its first one (I)
 const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0: the movie module\'s info is set up at a movie take, none yet (the time left is the card\'s)'];
 
+// The lens's controller and the mechanism's unit on E144 and E148 (docs/hle-gaps/4.4.md 4.4.21; E148's code, run-time
+// addresses, D; X: both bodies' sessions run on them and touch no other register): the serial controller 0x9bb00000 with
+// IRQ 3 (open 0x6022eb79), whose DMA word is the address as it is (0x6022f81a), the detect pin 77 (0x6022e834), the FCS
+// unit's two words, and the mechanism's unit 0x9ba00000 the lens's attach powers (0x600f1808, its fields 0x600f1859)
+const LENS_BOARD_E144 = {
+  lens: {
+    ssc: 0x9BB00000, irq: 3, dma: 'address', detect: { pin: 77, word: 0x9B800BAC },
+    units: [{ name: 'fcs', base: 0x9BF00000, size: 0x770, words: [0x000, 0x068] }],
+  },
+  mec: { base: 0x9BA00000, size: 0x1000, regs: { 0x000: 'reset', 0x004: 'power mask', 0x030: 'fields 0', 0x034: 'fields 1', 0x038: 'fields 2' } },
+};
+
 // FACE_BEAUTY, a CPU 1 task of E143's (src/lab/cpu1.mjs CPU1_STARTS), which E146 and E147 have not (D: no start in the
 // block logs the name "TSK_FACE_BEAUTY", src/fw/facts.mjs taskStarts; their CPU 1 has 96 static tasks to E143's 97): its
 // addresses have no place there, where the map pairs them with the start next to FCS_IP_RANGING_SUB's
@@ -999,11 +1011,13 @@ export const MODELS = {
     // (0x8ff00198),d0`), library (flash 0x41e02000 -> 1536 words at 0x47000800, 0x5000027d..0x5000028e) and preload
     // (the reset head's copies 0x500000f7..0x50000117, 0x5000018b..0x500001c5) are read by bin/port.mjs
     // (src/fw/ports.mjs FACTS.E144)
+    // the lens on the mount natively (X: test/test_lens.mjs; docs/hle-gaps/4.4.md 4.4.21)
+    lens_native: true,
     // the application's power-off followed to its last step, the supply cut (src/lab/power.mjs SupplyCut), and its sleep
     // run (src/lab/standby.mjs); both reach two register pages the family's others do not (0x98300000, 0x99E00000: kept
     // as written)
     power_to_cut: true, sleeps: true,
-    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    board: { family: 'E144', ...LENS_BOARD_E144, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
   },
   E148: {
     name: 'OM-5 II', bin: 'OLY_E_148_1100_0000_0000.BIN', version: '1.1', res_block: 'blk017c0000.OE.0101.bin', checked: true,
@@ -1057,8 +1071,10 @@ export const MODELS = {
     sio_devices: [{ channel: 6, device: 'smbus-charger' }, { channel: 12, device: 'port-expander' }],
     power_to_cut: true, sleeps: true,
     // its board family's (src/fw/board.mjs FAMILIES.E144; the same MMIO family the survey reads, ISC 0x8fe00000,
-    // VSC 0x9c000000, engine 0x9c100000), as E144's
-    board: { family: 'E144', stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    // VSC 0x9c000000, engine 0x9c100000), as E144's, with the lens on the mount natively (X: test/test_lens.mjs;
+    // docs/hle-gaps/4.4.md 4.4.21)
+    lens_native: true,
+    board: { family: 'E144', ...LENS_BOARD_E144, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
     // through E144 (port_via): the map from E144 pairs 9.50M instructions with 41 conflicts, the one from E143 2.47M
     // with 66 (X: port.json port_via.map and map, bin/port.mjs), and the OM-5 it succeeds has the same main block size
     // and its resource block at the same file offset

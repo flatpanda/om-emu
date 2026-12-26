@@ -47,6 +47,7 @@ export class PortExpander {
   constructor(pins = 0xFF) {
     this.label = 'S-PORTEXP';
     this.assumption = 'A-PORTEXP-1';
+    this.address = PORT_EXPANDER_ADDRESS;              // its own on a controller index shared with the power IC's channel
     this.pins = pins;                                  // the levels outside, for the pins set as inputs (A-PORTEXP-1)
     this.regs = [null, 0xFF, 0x00, 0xFF];              // output, polarity and configuration at power-up (I)
     this.ptr = null;                                   // the register a following read answers
@@ -80,6 +81,7 @@ export class WidePortExpander {
   constructor() {
     this.label = 'S-PORTEXP';
     this.assumption = 'A-PORTEXP-2';
+    this.address = WIDE_EXPANDER_ADDRESS;
     this.regs = new Map(WIDE_RESET_READS);
     this.ptr = null;
     this.log = [];

@@ -1,4 +1,4 @@
-// The lens on the mount, natively (models.mjs lens_native: E143, E146 and E147; the default, play.mjs lens_option:
+// The lens on the mount, natively (models.mjs lens_native: E143, E146, E147, E144 and E148; the default, play.mjs lens_option:
 // env.lens 'stand-in', node's OM_EMU_LENS=stand-in, takes S-LENS instead; docs/hle-gaps/4.4.md 4.4.2, 4.4.3): the firmware's
 // lens tasks, its lens driver, its serial driver LENS_SSC and its interrupt run natively against the lens serial
 // controller (src/dev/lensssc.mjs) with the lens's microcontroller at the far end (S-LENSMCU, src/lab/lensmcu.mjs). The
@@ -21,6 +21,8 @@
 //               erased on a camera that never saved it, the firmware's writes and erases kept for the
 //               session (since 2026-12-04: before, only reads were modelled and nothing wrote); the cache load then
 //               finds no lens cached (0x50125e24 checks the block's sum, X)
+//   H-RAILSTART (a body with fact rail_control: E144, E148) the task that switches the peripheral rails started, which
+//               the lens's power-on asks there for its power, and S-PWRIC behind it (src/lab/rails.mjs)
 //   H-LENSON    TAKE_FUNC's lens request at the camera's start (0x502cd9c7..0x502cd9f2: to LENS_EXEC, word 2 the
 //               command 1, word 3 a 12-byte buffer), posted by the lab with no reply queue (word 0 is 0: LENS_MAIN
 //               replies only to a queue it is given, 0x502a5ec0, and TAKE_FUNC, which would take the reply, does not run)
@@ -32,7 +34,8 @@
 // power-on sequence (0x501240b8: the power pin 125, a 10 ms settle, the wake-up frame, the connection request), the
 // init chain (0x50122689 on: the frames of src/lab/lensmcu.mjs) and the state poll. The bring-up runs lab time until
 // the driver's lens-0 data-valid and attach flags are set and the chain has reached the state poll, and checks it.
-import { fact, MODEL_INFO } from '../fw/model.mjs';
+import { fact, MODEL, MODEL_INFO, ON_LAB_MODEL } from '../fw/model.mjs';
+import { FACTS } from '../fw/ports.mjs';
 import { LENS_DRIVER_E143, DPC_E143, STORAGE_E143 } from '../fw/facts-const.mjs';
 import { FirmwareError, where, runtime } from './hle.mjs';
 import { OLYQEWR } from './display.mjs';
@@ -40,6 +43,7 @@ import * as K from './kernel.mjs';
 import * as N from './nav.mjs';
 import { LensMcu, frameName } from './lensmcu.mjs';
 import { touchScene } from './scene.mjs';
+import { startRails } from './rails.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { pack32 } from '../util/bytes.mjs';
 
@@ -50,6 +54,9 @@ const LENS_START_MS = 1000, LENS_STEP_MS = 10;
 // H-LENSON's command, TAKE_FUNC's camera-on: word 2 of its request to LENS_EXEC, `mov 1,d0; mov d0,(24,sp)` before
 // the post (0x502cd9c7..0x502cd9f2, D; E146's and E147's TAKE_FUNC the same, D)
 const LENS_CAMERA_ON = 1;
+// The E144 family's flash access reads with 0x100, 0x101 and 0x102 alike (one compare for each before the one read call,
+// D: docs/hle-gaps/4.4.md 4.4.21); the lens cache's load asks 0x101 there, the file system 0x102, fact storage's read
+const READS_E144 = [0x100, 0x101, 0x102];
 const AREA_WRITE = 0x10108;            // the flash area driver's write (S-LENSNAND below)
 
 // The idle image's LLPSW released, its bit at the other level than the entry's polarity (E143's bit 0 reads as
@@ -66,8 +73,10 @@ export class NativeLens {
   constructor(session, llpsw) {
     this.s = session;
     this.f = fact('lens_driver', LENS_DRIVER_E143);
+    this.rails = ON_LAB_MODEL ? null : FACTS[MODEL]?.rail_control ?? null;   // (the E143 family's lens has a power pin)
     this.dpc_init = fact('dpc', DPC_E143).init;
     ({ read: this.nand_read, write: this.nand_write } = fact('storage', STORAGE_E143).nand);
+    this.nand_reads = READS_E144.includes(this.nand_read) ? READS_E144 : [this.nand_read];
     this.nand_erase = MODEL_INFO.res_nand?.erase ?? null;   // the flash area driver's erase (S-RESNAND's too)
     this.llpsw = llpsw;
     this.mcu = new LensMcu(session.lens_model);
@@ -94,19 +103,13 @@ export class NativeLens {
     if (!s.nand_ctl) lab.wrap(access, (prev) => (h, r) => this._nand(h, r, prev), `${lab.hooks.get(runtime(access))?.[1] ?? 'S-FSNAND'}, S-LENSNAND`);
     // (where H-ADINIT runs, the play bring-up ran H-DPCINIT before it: src/lab/play.mjs)
     if (!s.dpc_init) lab.step('H-DPCINIT the deferred-call init 0x50050279 (pre-kernel)', () => lab.call(this.dpc_init, null, null, null, 200000));
+    if (this.rails) s.rails = startRails(s, this.rails, (e, label) => this.start_task(e, label));
     lab.step('H-LENSINIT the lens module init 0x502a5d10 (boot call 0x50024ab6)', () => lab.call(f.module_init, null, null, null, 2000000));
     after_init?.();
     lab.step('H-LENSINIT the lens data cache load 0x502a6371 (USTART_L)', () => lab.call(f.cache_init, null, null, null, 2000000));
     lab.step('H-LENSINIT the lens task variables 0x502a5dff (USTART_L)', () => lab.call(f.task_vars, null, null, null, 200000));
     this.tids = [];
-    for (const e of f.tasks) {
-      const t = [...lab.nk.tasks()].filter(([, [en]]) => en === e).map(([id]) => id);
-      if (t.length !== 1 || lab.nk.state(t[0]) !== 0x10) throw new NativeLensError(`H-LENSINIT: static tasks with entry ${h8(e)}: ${JSON.stringify(t)}, not one dormant`);
-      lab.lt.allow.add(e);
-      const [rc] = lab.nk.svc('act_tsk', { d0: t[0] });
-      if (rc !== K.E_OK) throw new NativeLensError(`H-LENSINIT: act_tsk(${t[0]}) = ${rc}`);
-      this.tids.push(t[0]);
-    }
+    for (const e of f.tasks) this.tids.push(this.start_task(e, 'H-LENSINIT'));
     s.settle('H-LENSINIT lens tasks');
     // H-LENSON
     const q = lab.sim.read(f.exec_queue, 2), queue = q[0] | q[1] << 8;
@@ -121,6 +124,15 @@ export class NativeLens {
     if (!this.ready()) throw new NativeLensError(`the lens's start: after ${LENS_START_MS} ms flags ${JSON.stringify(this.flags())}, frames ${JSON.stringify(this.mcu.frames.slice(-12))}`);
     this.started = true;
     this.log.push(['lens-start', `${(lab.lab_time() - t0) / 1e6} ms, ${this.mcu.frames_n} frames`]);
+  }
+  // the static task with this entry started, as the boot's task start would: its id
+  start_task(e, label) {
+    const { nk, lt } = this.s.lab, t = [...nk.tasks()].filter(([, [en]]) => en === e).map(([id]) => id);
+    if (t.length !== 1 || nk.state(t[0]) !== 0x10) throw new NativeLensError(`${label}: static tasks with entry ${h8(e)}: ${JSON.stringify(t)}, not one dormant`);
+    lt.allow.add(e);
+    const [rc] = nk.svc('act_tsk', { d0: t[0] });
+    if (rc !== K.E_OK) throw new NativeLensError(`${label}: act_tsk(${t[0]}) = ${rc}`);
+    return t[0];
   }
   // lab time, ms of it, inside the bring-up's step (as a wait's slices run it, src/lab/nav.mjs wait_until)
   run(ms) {
@@ -158,7 +170,7 @@ export class NativeLens {
     // lookup 0x502ae5d9, whose types 0x8002..0x8005 res_read serves at 0x501a9633 (the sub-tables (0xa32db1f4 + 4k)), reads 0
     // bytes at 0 and logs the lens as not found (X); with H-RESINIT it reads the lens's record from the large-data
     // block (src/lab/resnand.mjs, X: 13824 bytes at 0x4709de00 for S-LENSMCU's lens, on E146 and E147 too)
-    if (n === 0 && op === this.nand_read) { this.log.push(['nand', `read 0 bytes at ${h8(flash)} from ${where(r.mdr)}`]); return h.finish(r, { d0: 0 }); }
+    if (n === 0 && this.nand_reads.includes(op)) { this.log.push(['nand', `read 0 bytes at ${h8(flash)} from ${where(r.mdr)}`]); return h.finish(r, { d0: 0 }); }
     if (flash < base || flash + n > base + size) return prev(h, r);
     const off = flash - base;
     // the writes and erases kept for the session (2026-12-04, docs/hle-gaps/4.1.md 4.1.32; D unless tagged): the flash
@@ -174,7 +186,7 @@ export class NativeLens {
       this.log.push(['nand', `${write ? 'write' : 'erase'} ${n} bytes at ${h8(flash)} from ${where(r.mdr)}${task ? ` (${task})` : ''}`]);
       return h.finish(r, { d0: 0 });
     }
-    if (op !== this.nand_read) throw new NativeLensError(`S-LENSNAND: NAND access 0x${op.toString(16)} of ${n} bytes at flash ${h8(flash)} from ${where(r.mdr)}: reads, writes and erases are modelled`);
+    if (!this.nand_reads.includes(op)) throw new NativeLensError(`S-LENSNAND: NAND access 0x${op.toString(16)} of ${n} bytes at flash ${h8(flash)} from ${where(r.mdr)}: reads, writes and erases are modelled`);
     lab.sim.write(r.a0 >>> 0, this.area ? this.area.subarray(off, off + n) : new Uint8Array(n).fill(0xFF));
     this.log.push(['nand', `read ${n} bytes at ${h8(flash)}`]);
     h.finish(r, { d0: 0 });

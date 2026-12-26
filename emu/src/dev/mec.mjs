@@ -35,13 +35,14 @@ export const MEC_REGS = { 0x000: 'reset', 0x004: 'power mask', 0x020: 'fields 0'
 export const STB_REGS = { 0x000: 'reset', 0x004: 'clock gate', 0x024: 'STB_SEQ\'s init word' };
 
 export class MecUnit {
-  // cfg: the board's mec {base, size, stb: {base, size}}
+  // cfg: the board's mec {base, size, stb: {base, size}}; on another board's unit (E144, E148) regs, its registers in
+  // MEC_REGS' form, and no stb where the strobe's unit is not given
   constructor(machine, cfg) {
     this.m = machine;
     this.cfg = cfg;
     this.units = [
-      { name: 'om1.mec-unit', base: cfg.base, size: cfg.size, regs: MEC_REGS, words: new Map(), writes: 0 },
-      { name: 'om1.stb-unit', base: cfg.stb.base, size: cfg.stb.size, regs: STB_REGS, words: new Map(), writes: 0 },
+      { name: 'om1.mec-unit', base: cfg.base, size: cfg.size, regs: cfg.regs ?? MEC_REGS, words: new Map(), writes: 0 },
+      ...(!cfg.stb ? [] : [{ name: 'om1.stb-unit', base: cfg.stb.base, size: cfg.stb.size, regs: STB_REGS, words: new Map(), writes: 0 }]),
     ];
     for (const u of this.units) {
       for (const o of Object.keys(u.regs)) u.words.set(Number(o), 0);

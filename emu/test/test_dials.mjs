@@ -8,6 +8,8 @@
 //            (P_SETS); at iAUTO, where the body has it, no dial moves the plan. Then a touch, after which OK, MENU and
 //            a dial still work, S1 and S2 (a picture), PLAY and back. The lens driver's power-on (E143's 0x502c091e,
 //            where the map places it) is not entered
+//   native   the same turns, touch, keys and picture on the bodies whose own lens driver runs by default (E144, E148;
+//            src/lab/lens.mjs): S-LENSMCU in use and no S-LENS. The other cases ask for S-LENS there (env.lens)
 //   unlocked the control on a body whose switch the lock releases, the mutant slens-unlocked (the switch left
 //            pressed): a dial's code is posted and its word read, and no dial moves the plan
 //   stride   the control on the bodies of 28-byte slots, the mutant dial-stride16 (E143's slots): the lab's word is not
@@ -32,18 +34,18 @@ const P_SETS_OF = { E133: { main: [2, -85] }, E122: { sub: [86, -85], main: [86,
 const MOVES = { P: { sub: [1, 1], main: [1, 1] }, S: { sub: [0, 1], main: [1, 1] }, A: { sub: [1, 0], main: [1, 1] },
   M: { sub: [0, 1], main: [1, 0] } };
 const MOVES_OF = { E122: { ...MOVES, S: { sub: [1, 1], main: [1, 1] }, A: { sub: [1, 1], main: [1, 1] } } };
-const STRIDE28 = ['E125', 'E118', 'E122', 'E120'], RELEASED = ['E118', 'E122', 'E120'];
+const STRIDE28 = ['E125', 'E118', 'E122', 'E120'], RELEASED = ['E118', 'E122', 'E120'], NATIVE = ['E144', 'E148'];
 export const DIAL_BODIES = Object.keys(BODIES);
-export const dialCases = (m) => ['body', ...(RELEASED.includes(m) ? [] : ['unlocked']), ...(STRIDE28.includes(m) ? ['stride'] : [])];
+export const dialCases = (m) => ['body', ...(NATIVE.includes(m) ? ['native'] : []), ...(RELEASED.includes(m) ? [] : ['unlocked']), ...(STRIDE28.includes(m) ? ['stride'] : [])];
 
-async function session(mutant) {
+async function session(mutant, lens = 'stand-in') {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { A, MODEL, isUnmapped } = await import('../src/fw/model.mjs');
   const { MODE_DIAL, BY_ID } = await import('../src/lab/play.mjs');
   const { dialSlots } = await import('../src/lab/nav.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), wallClock: () => performance.now() / 1000 };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), wallClock: () => performance.now() / 1000, lens };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}) }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, idle = (ms) => { s.camapp.pump(); s.idle_slice(lab.lab_time() + ms * 1e6); }, power = { entered: 0 };
@@ -79,10 +81,11 @@ async function session(mutant) {
 const same = (a, b) => J(a) === J(b);
 
 const CASES = {
-  async body(ok) {
-    const { pl, s, lab, idle, slots, power, dials, llpsw, mask, plan, raw, mode, has, dial, key, write, MODEL } = await session();
+  async body(ok, native = false) {
+    const { pl, s, lab, idle, slots, power, dials, llpsw, mask, plan, raw, mode, has, dial, key, write, MODEL } = await session(undefined, native ? 'native' : 'stand-in');
     const used = () => pl.stand_ins_in_use();
-    ok(s.lens === null && s.slens_locked && s.app_touch && used().includes('S-LENS') && !used().includes('S-TOUCHMAP'), `S-LENS locked on the mount, no touch stand-in: ${used().filter((x) => /LENS|TOUCHMAP/.test(x))}`);
+    if (native) ok(s.lens !== null && !s.slens_locked && s.app_touch && used().includes('S-LENSMCU') && !used().includes('S-LENS') && !used().includes('S-TOUCHMAP'), `the native lens, no touch stand-in: ${used().filter((x) => /LENS|TOUCHMAP/.test(x))}`);
+    else ok(s.lens === null && s.slens_locked && s.app_touch && used().includes('S-LENS') && !used().includes('S-TOUCHMAP'), `S-LENS locked on the mount, no touch stand-in: ${used().filter((x) => /LENS|TOUCHMAP/.test(x))}`);
     ok(llpsw() === 1 && !(mask() & MASK_LENS), `LLPSW released (its bit 1: ${llpsw()}), the touch inhibit mask ${hx(mask())} without bit 20`);
     ok(dials.length === (MODEL === 'E133' ? 1 : 2), `the dials wired: ${dials}`);
     for (const w of dials) {
@@ -131,8 +134,9 @@ const CASES = {
     ok(lab.state() === SHOOTING && shots() === t0 + 1, `S1 and S2: one picture, back to shooting: ${shots() - t0}, 0x${lab.state().toString(16)}`);
     const shown = lab.state_name(key('play'));
     ok(/ SS_PLAY_SINGLE\//.test(shown) && key('play') === SHOOTING, `PLAY and back: ${shown}, 0x${lab.state().toString(16)}`);
-    ok(power.entered === 0, `the driver's lens power-on not entered: ${power.entered}`);
+    if (!native) ok(power.entered === 0, `the driver's lens power-on not entered: ${power.entered}`);
   },
+  async native(ok) { await CASES.body(ok, true); },
   async unlocked(ok) {
     const { s, mask, dials, plan, dial, llpsw } = await session('slens-unlocked');
     const p0 = plan();
@@ -154,7 +158,7 @@ const CASES = {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [model, ...names] = process.argv.slice(2);
   if (!Object.hasOwn(BODIES, model ?? '') || names.some((n) => !dialCases(model).includes(n))) {
-    process.stderr.write(`usage: test_dials.mjs MODEL [CASE...]: ${DIAL_BODIES.join(', ')}; body, unlocked, stride\n`);
+    process.stderr.write(`usage: test_dials.mjs MODEL [CASE...]: ${DIAL_BODIES.join(', ')}; body, native, unlocked, stride\n`);
     process.exit(2);
   }
   process.env.OM_EMU_MODEL = model;                         // before the lab's first import (session)

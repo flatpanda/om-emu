@@ -75,14 +75,14 @@ export async function eyeswitchUnits() {
   return { checks, bad };
 }
 
-async function open(more = {}) {
+async function open(more = {}, lens = undefined) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   const card = new SdCard();
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...more },
-    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } });
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} }, ...(lens ? { lens } : {}) });
   pl.open_session();
   const s = pl.session, lab = s.lab;
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
@@ -118,6 +118,9 @@ export async function eyeswitchSession() {
   const o = await open();
   o.idle(1000);
   o.press('s1');
+  // the native lens (E144) ends the start's clock prompt itself, before the application's start is through, and the
+  // shooting screen's last item comes later than with S-LENS: wait for a frame that stays for 2 s of lab time
+  if (o.s.lens) for (let i = 0, still = 0, was = o.look().sha; i < 20 && still < 4; i++) { o.idle(500); const now = o.look().sha; still = now === was ? still + 1 : 0; was = now; }
   const tft = o.look(), rec = [];
   ok(tft.state === 0x0108 && o.panel() === 10 && J(tft.size) === J(MODEL_INFO.panels.tft), `${MODEL}: the shooting screen on the TFT: ${J([tft, o.panel()])}`);
   const eye = (value) => () => rec.push(o.pl.run_input({ type: 'switch', id: 'eye', value })), lv = () => rec.push(o.pl.run_input({ type: 'key', id: 'lv', action: 'down' }));
@@ -143,7 +146,7 @@ export async function eyeswitchSession() {
   notes.push(`${MODEL}: module 9 read at ${[...read].map(hex).join(', ')}`);
   close(o);
   {
-    const p = await open(), rest = PROMPT_REST.includes(MODEL), sws = [];
+    const p = await open({}, 'stand-in'), rest = PROMPT_REST.includes(MODEL), sws = [];   // S-LENS, which sends no zoom event to end the prompt
     p.idle(500);
     const from = p.panel(), m = message(() => sws.push(p.pl.run_input({ type: 'switch', id: 'eye', value: 1 }).switch)), after = p.panel();
     p.idle(300);
@@ -160,7 +163,7 @@ export async function eyeswitchSession() {
       const { SET_EVENT } = await import('../src/lab/menu.mjs');
       for (const [what, more, drop, stop] of [['the mutant no-prompt-rest', { x_mutant: 'no-prompt-rest' }, false, /re-entry landed on GUI state 0x0108 panel 0, not the screen the switch left \(0x0108 panel 206\)$/],
         ['a prompt that never comes back', {}, true, /panel 0, not the screen the switch left \(0x0108 panel 206\); the clock prompt was not built again in 25\d ms of lab time/]]) {
-        const c = await open(more);
+        const c = await open(more, 'stand-in');
         c.idle(500);
         if (drop) c.lab.wrap(SET_EVENT, (prev) => (h, r) => { const at = (r.sp + 28) >>> 0; if (c.lab.sim.u32(at) >>> 0 === 0xF001) c.lab.sim.write(at, Uint8Array.of(1, 0, 0, 0)); return prev(h, r); });
         const e = message(() => c.pl.run_input({ type: 'switch', id: 'eye', value: 1 }));

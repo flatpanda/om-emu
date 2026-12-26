@@ -10,7 +10,7 @@
 //                with the check byte of the classes 0x8x and 0xcx; the characteristics block's fields; the state's
 //                zoom step and aperture; the zoom ring's nearest step; an unknown frame or state parameter refused,
 //                named)
-//   lensSession  (firmware: E143, or E146 / E147 with OM_EMU_MODEL) a play session with the native lens (env.lens
+//   lensSession  (firmware: E143, or E144 / E146 / E147 / E148 with OM_EMU_MODEL) a play session with the native lens (env.lens
 //                'native'): its stand-ins listed and S-LENS not, the lens's start
 //                (the frames in the driver's order, then the state poll), IRQ 14 attached at level 3 by the lens open,
 //                the driver's record filled from the replies (ID, name, zoom steps, wide and tele, the zoom entries,
@@ -32,6 +32,9 @@ import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
 import { LensMcu, LensError } from '../src/lab/lensmcu.mjs';
 import { LENSES, apertures } from '../src/lab/lenses.mjs';
+import { SioBus } from '../src/lab/sio.mjs';
+import { PowerIc } from '../src/lab/rails.mjs';
+import { PortExpander } from '../src/lab/portexp.mjs';
 // the default lens, the 12-40mm F2.8 PRO (src/lab/lenses.mjs), and its apertures in APEX x 256 (the same at every step)
 const LENS_1240 = LENSES['olympus-12-40-2.8'], AP_1240 = apertures(LENS_1240, 0);
 
@@ -65,7 +68,7 @@ function deviceTests(ok) {
   wr(0x08, 0xffff);
   // a DMA frame
   const at = 0xa31d18c0;
-  wr(0x34, 1057); wr(0x48, 0x0000f6c0); wr(0x18, 1); wr(0x20, ((at >>> 6) << 2) >>> 0); wr(0x38, 1);
+  wr(0x34, 1057); wr(0x48, 0x0000f6c0); wr(0x18, 1); wr(0x20, BOARD.lens.dma === 'address' ? at : ((at >>> 6) << 2) >>> 0); wr(0x38, 1);
   const got = new Uint8Array(5); bus.read(at, got);
   ok(JSON.stringify([...got]) === '[1,2,3,4,5]' && rd(0x08) === 0x980 && seen[2].dma, `the reply DMA-ed to ${at.toString(16)}, status bits 7, 8, 11: 0x${rd(0x08).toString(16)}`);
   wr(0x08, 0xffff);
@@ -82,14 +85,20 @@ function deviceTests(ok) {
   ok(lens.unitAccess(kf, 'read', fcs.base + 0x68, 0, 4, true) === 0 && throwsAs(() => lens.unitAccess(kf, 'read', fcs.base + 0x68, 0, 4, false), BUS) && throwsAs(() => lens.unitAccess(kf, 'write', fcs.base + 4, 0, 4, false), BUS),
     'the FCS unit\'s word keeps its write (a debugger read); a CPU read of it and a write to another word are bus errors');
   // the mechanism unit and the strobe's control unit (src/dev/mec.mjs; docs/hle-gaps/4.1.md 4.1.33)
-  ok(BOARD.lens.units.length === 1 && mec && mec.mec.base === 0x9B900000 && mec.stb.base === 0x9B800000, 'the mechanism unit is board mec\'s, not a lens unit');
-  mec.write(mec.mec, 0x20, 0x05040e0d, 4, false);
-  mec.write(mec.mec, 0x2c, 4, 4, false);
-  mec.write(mec.stb, 0x24, 1, 4, false);
-  ok(mec.read(mec.mec, 0x20, 4, true) === 0x05040e0d && mec.read(mec.mec, 0x2c, 4, true) === 4 && mec.read(mec.stb, 0x24, 4, true) === 1, 'the units\' registers keep their writes (a debugger read)');
-  ok(throwsAs(() => mec.read(mec.mec, 0x2c, 4, false), BUS) && throwsAs(() => mec.write(mec.mec, 0x30, 0, 4, false), BUS) && throwsAs(() => mec.write(mec.mec, 0x2c, 0, 2, false), BUS)
-    && throwsAs(() => mec.write(mec.stb, 0x28, 0, 4, false), BUS) && throwsAs(() => mec.write(mec.stb, 0x24, 0, 4, true), BUS),
-    'a CPU read of a register, another register, a halfword and a debugger write are bus errors');
+  if (BOARD.mec.regs) {                  // another board's unit (E144, E148): its own registers, no strobe unit
+    mec.write(mec.mec, 0x30, 0x05040e0d, 4, false);
+    ok(BOARD.lens.units.length === 1 && !mec.stb && mec.read(mec.mec, 0x30, 4, true) === 0x05040e0d && throwsAs(() => mec.write(mec.mec, 0x20, 0, 4, false), BUS),
+      'the mechanism unit of the board: its own registers keep their writes, E143\'s are refused');
+  } else {
+    ok(BOARD.lens.units.length === 1 && mec && mec.mec.base === 0x9B900000 && mec.stb.base === 0x9B800000, 'the mechanism unit is board mec\'s, not a lens unit');
+    mec.write(mec.mec, 0x20, 0x05040e0d, 4, false);
+    mec.write(mec.mec, 0x2c, 4, 4, false);
+    mec.write(mec.stb, 0x24, 1, 4, false);
+    ok(mec.read(mec.mec, 0x20, 4, true) === 0x05040e0d && mec.read(mec.mec, 0x2c, 4, true) === 4 && mec.read(mec.stb, 0x24, 4, true) === 1, 'the units\' registers keep their writes (a debugger read)');
+    ok(throwsAs(() => mec.read(mec.mec, 0x2c, 4, false), BUS) && throwsAs(() => mec.write(mec.mec, 0x30, 0, 4, false), BUS) && throwsAs(() => mec.write(mec.mec, 0x2c, 0, 2, false), BUS)
+      && throwsAs(() => mec.write(mec.stb, 0x28, 0, 4, false), BUS) && throwsAs(() => mec.write(mec.stb, 0x24, 0, 4, true), BUS),
+      'a CPU read of a register, another register, a halfword and a debugger write are bus errors');
+  }
   // the deferred-call triggers
   const [i53, i54] = BOARD.dpc.irqs;
   dpc.write(4, 1, 4, false);
@@ -130,11 +139,26 @@ function mcuTests(ok) {
   ok(/c1 77 \[02 03\]/.test(msg), `the refusal names the frame: ${msg}`);
 }
 
+// two PER_SIO channels on one controller index (E144's and E148's 11 and 12): a device each, told apart by address
+function busTests(ok) {
+  const MAP = 0x1000, map = new Uint8Array(64);
+  for (const [ch, i] of [[6, 2], [11, 6], [12, 6]]) map[2 * ch] = i;
+  const bus = new SioBus({ sim: { u32: () => MAP, read: (a, n) => map.slice(a - MAP, a - MAP + n) } }, [{ channel: 12, device: new PortExpander() }]);
+  bus.indices = { 12: 6 };
+  bus.attach(11, new PowerIc());
+  const to = (index, addr) => { try { return bus.addressed({ mdr: 0 }, index, addr); } catch { return null; } };
+  ok(to(6, 0x30) === 11 && to(6, 0x20) === 12 && to(6, 0x31) === null, `one controller index, two channels: ${[0x30, 0x20, 0x31].map((x) => to(6, x))}`);
+  const refused = (ch, device) => { try { bus.attach(ch, device); return false; } catch { return true; } };
+  map[2 * 13] = 6;
+  ok(refused(11, new PowerIc()) && refused(13, new PowerIc()) && refused(13, {}) && !bus.devices.has(13), 'a second device on a channel, of an address in use, or without an address on a shared index is refused');
+}
+
 export function lensUnits() {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   try { deviceTests(ok); } catch (e) { bad.push(`device threw: ${e.stack}`); }
+  try { busTests(ok); } catch (e) { bad.push(`the shared serial controller threw: ${e.stack}`); }
   try { mcuTests(ok); } catch (e) { bad.push(`S-LENSMCU threw: ${e.stack}`); }
   return { checks, bad };
 }
@@ -144,7 +168,11 @@ export function lensUnits() {
 // now), by body: E146's at E143's words, E147's the words its derives store (D: E146 0x50129d8b, 0x50129d95,
 // 0x50129ccc; E147 0x50133bb0, 0x50133bba, 0x50133af1), which the port does not place (no lab literal)
 const RECORD_PTR = 0xA32CAA8C;
-const FOCAL = { E143: [0xA32D4BB0, 0xA32D4BB4, 0xA32D4BB8], E146: [0xA32D4BB0, 0xA32D4BB4, 0xA32D4BB8], E147: [0xA32D3D48, 0xA32D3D4C, 0xA32D3D50] };
+const FOCAL = { E143: [0xA32D4BB0, 0xA32D4BB4, 0xA32D4BB8], E146: [0xA32D4BB0, 0xA32D4BB4, 0xA32D4BB8], E147: [0xA32D3D48, 0xA32D3D4C, 0xA32D3D50],
+  E144: [0xA268C5F8, 0xA268C5FC, 0xA268C600], E148: [0xA26D98D0, 0xA26D98D4, 0xA26D98D8] };        // (X: the words that hold 24, 80 and 50, then 80 at the ring's end)
+// the record's fields from the lens's ID on, before E143's places by body (E144 and E148, X: the ID, the name, the steps
+// and the zoom entries each 8 bytes earlier, its fact lens_record.zoom_table 1156 to E143's 1164)
+const RECORD_SHIFT = { E144: 8, E148: 8 };
 // the two info logs of TAKE's native route (below) by body: the palette set's return after its logger call (E143
 // 0x501dc7a7) and TAKE_FOCUS's DBGINFO's (0x506ea79c); each body's site has E143's instructions around it with the
 // logger's displacement moved (D), and the port does not place them (no lab literal)
@@ -161,13 +189,15 @@ export async function lensSession() {
   const { HANDLER_TABLE } = await import('../src/lab/irq.mjs');
   const { EXPECTED_ERRLOG } = await import('../src/lab/display.mjs');
   const { A, MODEL } = await import('../src/fw/model.mjs');
-  const focal = FOCAL[MODEL];
+  const focal = FOCAL[MODEL], back = RECORD_SHIFT[MODEL] ?? 0;
   if (!focal) return { checks: 1, bad: [`${MODEL}: no native lens here (the bodies with one: ${Object.keys(FOCAL)})`] };
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, lens: 'native' };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, L = s.lens, used = pl.stand_ins_in_use();
   ok(L !== null && ['H-DPCINIT', 'H-LENSINIT', 'S-LENSNAND', 'H-LENSON', 'S-LENSMCU'].every((x) => used.includes(x)) && !used.includes('S-LENS'), `the stand-ins name the native lens, not S-LENS: ${used.filter((x) => /LENS|DPC/.test(x))}`);
+  // (E144, E148: the power IC beside PER_SIO's other devices, on the controller index the IO expander's channel has too)
+  if (['E144', 'E148'].includes(MODEL)) ok(['S-PWRIC', 'S-PORTEXP', 'S-SMBCHARGER'].every((x) => used.includes(x)) && s.sio.channels(s.sio.indices[11]).length === 2, `the power IC and the IO expander on one controller: ${JSON.stringify(s.sio.indices)}`);
   const names = L.mcu.frames.map(([n]) => n.slice(0, 5));
   ok(JSON.stringify(names.slice(0, START.length)) === JSON.stringify(START), `the lens's start, in the driver's order: ${JSON.stringify(names.slice(0, 16))}`);
   const intc = lab.nk.intc, irq = BOARD.lens.irq;
@@ -178,10 +208,10 @@ export async function lensSession() {
   // of 1.5 s held that to its end, after the poll (docs/hle-gaps/4.1.md 4.1.40)
   for (const end = lab.lab_time() + 1500e6; lab.lab_time() < end;) s.idle_slice(Math.min(end, lab.lab_time() + 50e6));
   const rec = lab.sim.u32(A(RECORD_PTR)), rd = (o, n) => [...lab.sim.read(rec + o, n)], u16 = (o) => lab.sim.u32(rec + o) & 0xffff;
-  const name = String.fromCharCode(...rd(1106, 32)).replace(/\0.*$/, '');
-  ok(JSON.stringify(rd(1100, 6)) === JSON.stringify(LENS_1240.id) && name === LENS_1240.record && rd(1138, 1)[0] === LENS_1240.zoom.length && u16(1144) === 12 && u16(1146) === 40,
-    `the record's identity: ID ${rd(1100, 6)}, name ${JSON.stringify(name)}, ${rd(1138, 1)} steps, ${u16(1144)}..${u16(1146)} mm`);
-  ok(LENS_1240.zoom.every((fl, i) => u16(1164 + 16 * i) === fl && u16(1166 + 16 * i) === AP_1240[0] && u16(1168 + 16 * i) === AP_1240[1]), 'the zoom entries: focal length and apertures per step');
+  const name = String.fromCharCode(...rd(1106 - back, 32)).replace(/\0.*$/, '');
+  ok(JSON.stringify(rd(1100 - back, 6)) === JSON.stringify(LENS_1240.id) && name === LENS_1240.record && rd(1138 - back, 1)[0] === LENS_1240.zoom.length && u16(1144 - back) === 12 && u16(1146 - back) === 40,
+    `the record's identity: ID ${rd(1100 - back, 6)}, name ${JSON.stringify(name)}, ${rd(1138 - back, 1)} steps, ${u16(1144 - back)}..${u16(1146 - back)} mm`);
+  ok(LENS_1240.zoom.every((fl, i) => u16(1164 - back + 16 * i) === fl && u16(1166 - back + 16 * i) === AP_1240[0] && u16(1168 - back + 16 * i) === AP_1240[1]), 'the zoom entries: focal length and apertures per step');
   // the zoom step S-SCENE's default focal length gives (25 mm, step 4), which S-EXPOSE turns the ring to on the shooting
   // screen, where every start of these bodies ends (E146's and E147's since H-CHAINREST, src/lab/play.mjs: until
   // 2026-11-14 theirs ended before it, the GUI at 0x102 and the lens at its first step, X)
@@ -203,9 +233,13 @@ export async function lensSession() {
   // (0x3700140c from 0x501dc7a7, line 4171: the record 0xa32dd90a's bytes 1, 1, 1; the stand-in route sets it once);
   // at the lens's start again TAKE_FOCUS (now native) finds its context's +20 at 0, which the detach's call left
   // there from 5888, and logs DBGINFO 0x0f803003 (0x509aef29, through 0x506ea770)
-  const [paletteSet, dbgInfo] = NATIVE_INFO[MODEL].map((a) => `disasm 0x${a.toString(16)}`);
+  const [paletteSet, dbgInfo] = (NATIVE_INFO[MODEL] ?? [0, 0]).map((a) => `disasm 0x${a.toString(16)}`);
   const nativeInfo = s.opts.take === 'native' ? [[0x3700140C, paletteSet], [0x0F803003, dbgInfo]] : [];
-  const info = (c, w) => nativeInfo.some(([k, at]) => k === c && String(w).includes(at));
+  // the E144 family's logs with either lens (X: the same ones a session with S-LENS): UI_IN's forward of the start's key
+  // codes (0x28001412) and a display wait (0x37005207), E148's PER_SIO open (0x19001004), E144's movie bit rate, which
+  // its table has none for (docs/hle-gaps/4.8.md 4.8.5: 0x3a040001, 0x39000105)
+  const either = { E144: [0x28001412, 0x37005207, 0x3A040001, 0x39000105], E148: [0x28001412, 0x19001004, 0x37005207] }[MODEL] ?? [];
+  const info = (c, w) => either.includes(c) || nativeInfo.some(([k, at]) => k === c && String(w).includes(at));
   const unexpected = (from) => lab.kernel.errors.slice(from).filter(([c, , , w]) => !EXPECTED_ERRLOG.has(c) && !(from === 0 && bringUp(c)) && !info(c, w)).map(([c, , , w]) => `0x${c.toString(16)} at ${w}`);
   ok(unexpected(0).length === 0, `no error log: ${unexpected(0)}`);
   let e0 = lab.kernel.errors.length;
@@ -218,11 +252,11 @@ export async function lensSession() {
   const polls = L.mcu.counts.get('c1 80');
   ok(polls >= 10, `the state poll runs on (about every 100 ms): ${polls} polls`);
   // a touch on the shooting screen: the application forwards it to the GUI itself and takes the GUI's answers (event
-  // 35 from PostEventToCA, natively), the lab posts none (no S-TOUCHMAP); OK then opens the Super Control
+  // 35, E144's 33, from PostEventToCA, natively), the lab posts none (no S-TOUCHMAP); OK then opens the Super Control
   // Panel, as with S-LENS. The forward's call site is the body's port of E143's 0x5124f6ae (PostEventToCA)
   ok(unexpected(e0).length === 0, `no error log at the zoom ring: ${unexpected(e0)}`);
   ok(s.touch_on, 'the touch panel runs in the session');
-  touchChecks(ok, pl, s, lab, used, `0x${A(0x5124f6ae).toString(16)}`);
+  touchChecks(ok, pl, s, lab, used, `0x${A(0x5124f6ae).toString(16)}`, MODEL === 'E144' ? 33 : 35);
   // (from here: the touch release's shot under control camapp 3 logs what an S1 and S2 shot there logs, 0xd090002 and
   // the 0x1e0... codes, X, which are not the lens's)
   e0 = lab.kernel.errors.length;
@@ -240,7 +274,7 @@ export async function lensSession() {
   pl.close_session();
   return { checks, bad };
 }
-function touchChecks(ok, pl, s, lab, used, caller) {
+function touchChecks(ok, pl, s, lab, used, caller, event) {
   ok(s.app_touch && !used.includes('S-TOUCHMAP'), `the application forwards the touches: ${used.filter((x) => /TOUCH/.test(x))}`);
   let seq = 10;
   const input = (inp) => { const q = seq++; pl.apply({ ...inp, t_wall: pl.wall(), seq: q }); return pl.box.pop(q); };
@@ -250,7 +284,7 @@ function touchChecks(ok, pl, s, lab, used, caller) {
   const down = input({ type: 'touch', action: 'down', x: 300, y: 200 }), up = input({ type: 'touch', action: 'up', x: 300, y: 200 });
   for (const end = lab.lab_time() + 300e6; lab.lab_time() < end;) s.idle_slice(Math.min(end, lab.lab_time() + 50e6));
   const answers = lab.cafwd.slice(c0);
-  ok(answers.length === 2 && answers.every((c) => c.event === 35 && c.caller === caller) && !down.record.touch_posted.length && !up.record.touch_posted.length,
+  ok(answers.length === 2 && answers.every((c) => c.event === event && c.caller === caller) && !down.record.touch_posted.length && !up.record.touch_posted.length,
     `the GUI answers the application's two forwards, the lab posts none: ${JSON.stringify(answers)} ${JSON.stringify([down.record.touch_posted, up.record.touch_posted])}`);
   // on S-TAKEPIC's native route (control camapp 3, E143's default) the touch on the live view is a touch release
   // (TOUCH_START_SHOOTING, docs/hle-gaps/4.3.md 4.3.26): the sequence's own take-picture request, whose capture

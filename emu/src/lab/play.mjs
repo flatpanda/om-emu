@@ -2321,8 +2321,9 @@ export class PlaySession extends N.NavSession {
     else lab.observe(K.SVC.dly_tsk, (l, r) => { if ((r.d0 | 0) === 0) yieldMark(); }, 'obs-yield');
     this.begin('play-bring-up');
     const ad = o.mutant !== 'no-adinit' ? adInit() : null;
-    // H-DPCINIT here, and with the native lens too where H-ADINIT runs: a request's completion is a deferred call
-    if ((!this.lens || ad) && lab.sim.m.devices.dpc) this.dpc_bring_up();
+    // H-DPCINIT here, and with the native lens too where H-ADINIT runs or the body has PER_SIO devices (their bring-up
+    // comes before the lens's): a request's completion is a deferred call
+    if ((!this.lens || ad || MODEL_INFO.sio_devices) && lab.sim.m.devices.dpc) this.dpc_bring_up();
     if (ad) this.ad_bring_up(ad);                     // H-ADINIT, before UI_IN's module init as in the boot
     // (E129 and E132, whose one device the start itself reaches, set the map with their bus: sio_bring_up)
     if ((!MODEL_INFO.sio_devices || FACTS[MODEL]?.port_expander) && o.mutant !== 'no-siomap') this.sio_map_bring_up();

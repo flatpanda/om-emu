@@ -1,0 +1,53 @@
+// The peripheral rails' power on a body whose modules ask PER_PCNT for it (H-RAILSTART, S-PWRIC; fact rail_control,
+// src/fw/facts.mjs railControl; docs/hle-gaps/4.4.md 4.4.21; D unless tagged). A module queues {channel, on or off} with
+// a callback; PER_PCNT's task (its queue is named QPERPCONT) counts each channel's users, drives the channel's pin with
+// the waits its table gives and calls back. The lens's power-on waits for that callback. Both run natively here:
+//   H-RAILSTART  the task's init, which the boot calls, and the static task started, as the boot's task start would
+//   S-PWRIC      the power IC at the far end of PER_SIO's channel 11 (behind S-SIOIIC, src/lab/sio.mjs), to which the
+//                task writes a table of registers when it starts. The model keeps what is written, one register and one
+//                byte a write; a read, another address or another length stops the session. What the registers do is not
+//                read (?), and no rail's voltage is modelled: a channel that is on is a pin that is high
+import { FirmwareError } from './hle.mjs';
+import { SioBus } from './sio.mjs';
+import { indexPages, allowPage } from './shoe.mjs';
+import { hex8 as h8 } from '../util/hex.mjs';
+import { bytesHex } from '../util/bytes.mjs';
+
+export class RailError extends FirmwareError {}
+
+export const PWRIC_ADDRESS = 0x30, PWRIC_CHANNEL = 11;
+
+export class PowerIc {
+  constructor() { this.label = 'S-PWRIC'; this.address = PWRIC_ADDRESS; this.regs = new Map(); }
+  fail(what) { throw new RailError(`S-PWRIC: ${what}: not what the driver's start does (src/lab/rails.mjs)`); }
+  write(addr, data) {
+    if (addr !== PWRIC_ADDRESS) this.fail(`a write to address 0x${addr.toString(16)}`);
+    if (data.length !== 2) this.fail(`a write of ${bytesHex(data)}`);
+    this.regs.set(data[0], data[1]);
+  }
+  read(addr, n) { return this.fail(`a read of ${n} bytes from address 0x${addr.toString(16)}`); }
+  status() { return { registers: Object.fromEntries([...this.regs].map(([r, v]) => [r.toString(16), v])) }; }
+}
+
+// s: the PlaySession, its deferred calls and PER_SIO's channel map set (H-SIOMAP), its S-SIOIIC bus up where the body has
+// sio_devices; f: fact rail_control {init, task, sio_regs}; start(entry, label): starts the static task with that entry
+// and gives its id. Returns {tid, chip}
+export function startRails(s, f, start) {
+  if (!s.sio && !s.sio_map) throw new RailError('H-RAILSTART: PER_SIO\'s channel map is not set (H-SIOMAP)');
+  const chip = new PowerIc(), { lab } = s, e0 = lab.kernel.errors.length;
+  if (s.sio) s.sio.attach(PWRIC_CHANNEL, chip);            // the bus of the body's own sio_devices (sio_bring_up)
+  else { s.sio = new SioBus(lab, [{ channel: PWRIC_CHANNEL, device: chip }]); s.sio.bring_up(true); }
+  // the channel's controller index's registers, which PER_SIO's IIC configuration writes, allowed in the lab stub: on the
+  // E144 family's board a row holds two pages, the channel's own and its port's
+  const { pages } = indexPages(lab.sim, ...f.sio_regs, s.sio.indices[PWRIC_CHANNEL]);
+  if (!pages.length) throw new RailError(`H-RAILSTART: no registers for channel ${PWRIC_CHANNEL}`);
+  for (const page of pages) allowPage(lab.sim, page, (what) => new RailError(`H-RAILSTART: ${what}`));
+  lab.step(`H-RAILSTART PER_PCNT's init ${h8(f.init)}`, () => lab.call(f.init, null, null, null, 200000));
+  const tid = start(f.task, 'H-RAILSTART');
+  s.settle('H-RAILSTART');
+  const errlog = lab.kernel.errors.slice(e0).map(([c, , , at]) => `${h8(c)} from ${at}`);
+  if (lab.nk.state(tid) !== 0x4 || !chip.regs.size || errlog.length) {
+    throw new RailError(`H-RAILSTART: after the start: task ${tid} in state 0x${lab.nk.state(tid).toString(16)} (want waiting), the power IC's registers ${JSON.stringify(chip.status().registers)}, error logs ${errlog.join(', ') || 'none'}`);
+  }
+  return { tid, chip };
+}

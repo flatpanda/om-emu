@@ -306,7 +306,7 @@ carries the frame's sentence as `source`. These restate the stand-ins' rows at t
 
 **The card, the HDMI port, the USB cable, the tilt and the session's options.** The page's panel of that name (both
 players) reaches the run-time inputs below from the page. The session line says what the session was started with (`GET
-/api/session`): the HDMI port, the lens (natively with S-LENSMCU, the default on E143, E146 and E147, or S-LENS) and the
+/api/session`): the HDMI port, the lens (natively with S-LENSMCU, the default on E143, E146, E147, E144 and E148, or S-LENS) and the
 lens asked for, if any, the settings (S-NVRAM or S-SETSAVE) and where the card is kept, with the size asked for a new
 one. These are fixed for a session: on node by the page's start options (below), or by `--hdmi on`, `--usb host`,
 `--sleep on`, `--nvram`, `--card` and `OM_EMU_LENS`, `OM_EMU_LENS_MODEL`, `OM_EMU_NVRAM`, `OM_EMU_CARD` and
@@ -973,7 +973,7 @@ node emu/bin/play.mjs --time lab                 # the lab clock alone; machine-
                                                  # web player's ?time=lab; session.json's args record it and a
                                                  # --replay naming the other time is refused
 OM_EMU_LENS=stand-in sh emu/play.sh              # S-LENS in place of the native lens (S-LENSMCU, the default on
-                                                 # E143, E146 and E147)
+                                                 # E143, E146, E147, E144 and E148)
 sh emu/play.sh --lens olympus-12-50-3.5-6.3      # a lens of src/lab/lenses.mjs on the mount, the scene held to it
                                                  # (OM_EMU_LENS_MODEL; the browser player's ?lens_model=); none asked
                                                  # for: the 12-40mm; --lens list shows all the lenses

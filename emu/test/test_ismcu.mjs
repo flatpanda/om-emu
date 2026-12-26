@@ -258,7 +258,10 @@ export async function isMcuShots() {
       if (i > 1) { hand.s1(); wire(); }
       const from = take.bc_native.length, pictures = hand.shot(), shot = wire(), api = take.bc_native.slice(from).map((c) => c.command).join(), w = m.words();
       ok(pictures === i && api === '7,8,10,23' && !take.bc_answers.length, `${MODEL}: shot ${i}: ${pictures} pictures, BC's own ${api}, S-TAKEBC's ${take.bc_answers.map((a) => a.command)}`);
-      ok(/^1201fe 2401[0-9a-f]{18} 0a 25 83.* a0 .*20 a0 1205fe/.test(shot), `${MODEL}: shot ${i} on the wire: ${shot}`);
+      // the still correction's end (20, a0) and the exposure's own end, BC's command 23 (12 05 fe), before the next
+      // correction (24 03), each once. Their order is a race with the AF maker-note fill's copy, whose time is
+      // A-IMGPRO-1's assumption: with its 1 ms 23 goes out first, with 50 us 20 does (X, E143); a camera's is not known
+      ok(/^1201fe 2401[0-9a-f]{18} 0a 25 83.* a0 .*(?:20 a0 1205fe|1205fe 20 a0) 2403/.test(shot) && shot.split('1205fe').length === 2, `${MODEL}: shot ${i} on the wire: ${shot}`);
       ok(w.state === 3 && w.damage === 0 && w.disable === 0 && !isErrors(errors(s).slice(e0)).length, `${MODEL}: after shot ${i} ${say(w)}, errlog ${isErrors(errors(s).slice(e0))}`);
     }
     pl.power('off');

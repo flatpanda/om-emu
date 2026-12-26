@@ -21,7 +21,7 @@
 //                  after the recording at every hold tried (500 to 900 ms, X)
 //   node emu/test/test_playswipe.mjs [--case NAME]
 import { fileURLToPath } from 'node:url';
-import { MODEL } from '../src/fw/model.mjs';
+import { A, MODEL } from '../src/fw/model.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { expectedView } from './test_imgpipe.mjs';
@@ -143,6 +143,8 @@ export async function swipeSession(name) {
 
     if (c.menu) { press('menu'); press('menu'); }
     if (name === 'displaced') {
+      // (the race needs the AF maker-note fill without its copy's 1 ms, A-IMGPRO-1: as test_seqframes.mjs's quick controls)
+      lab.hook(A(0x509B08F0), (h, r) => h.finish(r, {}), 'test: the AF maker-note fill at once', true);
       const own = ca.takepic_burst_picture.bind(ca);
       ca.takepic_burst_picture = (shot) => { const held = ca.takepic_held; ca.takepic_held = { id: shot, used: false, native: true }; own(shot); ca.takepic_held = held; };
       let said = null;

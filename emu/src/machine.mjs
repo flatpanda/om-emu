@@ -46,6 +46,7 @@ import { Timer2 } from './dev/timer2.mjs';
 import { Adc } from './dev/adc.mjs';
 import { Encoder } from './dev/encoder.mjs';
 import { Cores } from './core/cores.mjs';
+import { warmCore } from './core/warm.mjs';
 import { setCpuFaults, cpuFaultMode } from './core/cpufaults.mjs';
 import { MaskWatch } from './core/maskwin.mjs';
 import { hex8 } from './util/hex.mjs';
@@ -140,6 +141,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
+  warmCore();
   mem.initMemory(dramBytes);
   resetCpu(insnLimit);
   resetInterp();

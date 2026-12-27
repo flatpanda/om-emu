@@ -80,6 +80,7 @@ export class Timer {
     const c0 = this.ch[0], c33 = this.ch[US];                      // H-RESETTIMER
     c0.ctl = 0x80; c0.reload = L.prescaler ?? 0; c0.running = true; c0.ctlWritten = true;
     c33.ctl = 0x80; c33.reload = L.us_reload; c33.running = true; c33.ctlWritten = true;
+    this.stale = true;                                            // a channel changed since its window was written (publish)
     this.usBase = 0; this.usLast = -1;                            // the us clock's count since its load (usCount)
     for (let n = 1; n <= LAST; n++) intc.drive(IRQ_TIMER(n));
     addRegion({ base: TIMER_BASE, size: TIMER_SIZE, kind: K_MMIO, name: 'om1.timer',
@@ -91,7 +92,7 @@ export class Timer {
     // a ring offset is the address - TIMER_BASE mod 2^32 (the ring's u32): a window write records 0xf111xxxx, outside
     // the block's 0..0xfff, and TIMER_BASE + offset gives its address back, as error()'s message prints it
     addRegion({ base: TIMER_DEBUG_BASE, size: TIMER_DEBUG_SIZE, kind: K_ROMD, off, name: 'om1.lab-timer-debug',
-      dev: { romdWrite: (a, v, w) => this.error('write (lab debug window)', a - TIMER_BASE, w, v, false) } });
+      dev: { romdWrite: (a, v, w) => this.error('write (lab debug window)', a - TIMER_BASE, w, v, false), dbgWritten: () => { this.stale = true; } } });
     if (sched === null) clock.add({ next: () => this.clockNext(), fire: (at) => this.clockFire(at), publish: () => this.publish() });
     else sched.publishers.push(this);
     this.publish();
@@ -120,6 +121,10 @@ export class Timer {
   publish() {
     this.dset64(D.T_LO, this.clock.t);
     this.dset(D.IE, this.ie); this.dset(D.STATUS, this.status);
+    // the channels' windows only after one changed (expire, start, write) or a debugger's write there (dbgWritten): the
+    // clock publishes at the end of every run of the CPU, most of which leave them as they are
+    if (!this.stale) return;
+    this.stale = false;
     for (let n = 0; n < CHANNELS; n++) {
       const c = this.ch[n], b = D.CH + D.CH_SIZE * n;
       this.dset(b + CH.CTL, c.ctl); this.dset(b + CH.RELOAD, c.reload); this.dset(b + CH.RUNNING, c.running ? 1 : 0);
@@ -138,6 +143,7 @@ export class Timer {
   }
   expire(n) {
     const c = this.ch[n], bit = (1 << (n - 1)) >>> 0;
+    this.stale = true;
     if (this.status & bit) c.overruns = (c.overruns + 1) >>> 0;
     this.status = (this.status | bit) >>> 0;
     c.expiries = (c.expiries + 1) >>> 0;
@@ -153,6 +159,7 @@ export class Timer {
   }
   start(n) {
     const c = this.ch[n];
+    this.stale = true;
     c.running = true;
     if (n >= 1 && n <= LAST) {
       const counts = this.m.mutant === MUT_PERIOD_RELOAD ? c.reload : c.reload + 1;   // A-TMR-1
@@ -201,14 +208,14 @@ export class Timer {
     if (off < 4 * CHANNELS) {
       const n = off >> 2, c = this.ch[n], was = (c.ctl & 0x80) !== 0;
       if (value & ~0xC0) return this.error('write (ctl value)', off, size, value, dbg);
-      c.ctl = value; c.ctlWritten = true;
+      c.ctl = value; c.ctlWritten = true; this.stale = true;
       if ((value & 0x80) && !was) this.start(n);
       else if (!(value & 0x80)) { c.running = false; if (this.sched !== null) this.sched.cancel(this, n); }
       this.publish();
       return;
     }
     if (off >= RELOAD && off < RELOAD + 4 * CHANNELS) {
-      this.ch[(off - RELOAD) >> 2].reload = value;
+      this.ch[(off - RELOAD) >> 2].reload = value; this.stale = true;
       if (off === RELOAD + 4 * US) { this.usBase = this.clock.t; this.usLast = -1; }
       this.publish();
       return;

@@ -526,6 +526,7 @@ export function dbgWrite(a, bytes) {
       U8.set(bytes.subarray(i, i + len), o);
       markDirty(o, len);
       invalidateRange(o, len);
+      if (r.kind === K_ROMD && r.dev.dbgWritten) r.dev.dbgWritten();      // a window its device writes only at a change
       i += len; pos = (pos + len) >>> 0; continue;
     }
     const end = r !== null ? r.end : nextRegionStart(pos);

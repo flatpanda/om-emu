@@ -80,6 +80,9 @@ export async function standinsUnits() {
     `the recorder lists what ran, once, in order: '${list([])}', '${list(['S-JPEGENC', 'H-RECINIT'])}', '${list([], ['S-JPEGENC'])}'`);
   const rows = standInRows();
   ok(missingRows(labels, rows).length === 0, `${labels.size} labels a session can report, without a row: ${missingRows(labels, rows).join(' ') || 'none'}`);
+  // the C3D core's rows are in STAND_INS itself, once: the core runs without the camera application, and screensDoc() reads that table alone
+  const C3D = ['S-SMAPHF', ...['FILTER', 'ROUND', 'SAMPLE', 'CURVE', 'SURFACE', 'TIME', 'CLOCK', 'DONE'].map((x) => `A-C3D-${x}`)];
+  ok(missingRows(C3D, STAND_INS).length === 0 && C3D.every((k) => !(k in CAMAPP_STAND_INS)), `the C3D core's ${C3D.length} rows in STAND_INS: without one ${missingRows(C3D, STAND_INS).join(' ') || 'none'}, in the camera application's table too ${C3D.filter((k) => k in CAMAPP_STAND_INS).join(' ') || 'none'}`);
   // every body's own stand-ins, in that body's rows
   let own = 0;
   for (const [c, m] of Object.entries(MODELS)) {

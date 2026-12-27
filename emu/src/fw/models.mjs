@@ -1067,7 +1067,12 @@ export const MODELS = {
     // run (src/lab/standby.mjs); both reach two register pages the family's others do not (0x98300000, 0x99E00000: kept
     // as written)
     power_to_cut: true, sleeps: true,
-    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    // the DMP SMAPH-F vector GPU ("SMAPH-F" 1.1 in the library's strings, D) under the OpenVG / EGL library: its
+    // render manager's init 0x613e48fc stores the register base 0x9c200000, and the ISR glue 0x60cd04e8 attaches its
+    // three handlers (0x613e4cd2, 0x613e4cf2, 0x613e4d12: acknowledge +0x1020, +0xc18, +0x1c and set event-flag bits 1, 2, 4) on IRQs
+    // 159, 160 and 161 at level 5; the C3D driver's clock and reset code (0x60cd1119..0x60cd1218) writes the page at +0x4000
+    // (D, read in this body's run-time image). The device: src/dev/c3d.mjs
+    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
   },
   E148: {
     name: 'OM-5 II', bin: 'OLY_E_148_1100_0000_0000.BIN', version: '1.1', res_block: 'blk017c0000.OE.0101.bin', checked: true,
@@ -1132,7 +1137,12 @@ export const MODELS = {
     // VSC 0x9c000000, engine 0x9c100000), as E144's, with the lens on the mount natively (X: test/test_lens.mjs;
     // docs/hle-gaps/4.4.md 4.4.21)
     lens_native: true,
-    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    // the DMP SMAPH-F vector GPU ("SMAPH-F" 1.1 in the library's strings, D) under the OpenVG / EGL library: its
+    // render manager's init 0x613e48fc stores the register base 0x9c200000, and the ISR glue 0x60cd01c5 attaches its
+    // three handlers (0x613e4cd2, 0x613e4cf2, 0x613e4d12: acknowledge +0x1020, +0xc18, +0x1c and set event-flag bits 1, 2, 4) on IRQs
+    // 159, 160 and 161 at level 5; the C3D driver's clock and reset code (0x60cd0df6..0x60cd0ef5) writes the page at +0x4000
+    // (D, read in this body's run-time image). The device: src/dev/c3d.mjs
+    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
     // through E144 (port_via): the map from E144 pairs 9.50M instructions with 41 conflicts, the one from E143 2.47M
     // with 66 (X: port.json port_via.map and map, bin/port.mjs), and the OM-5 it succeeds has the same main block size
     // and its resource block at the same file offset
@@ -1355,7 +1365,12 @@ export const MODELS = {
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'E-M5MarkIII')
     rec_native: true,
-    board: { family: 'E144' },
+    // the DMP SMAPH-F vector GPU ("SMAPH-F" 1.1 in the library's strings, D) under the OpenVG / EGL library: its
+    // render manager's init 0x611c60fc stores the register base 0x9c200000, and the ISR glue 0x60c27898 attaches its
+    // three handlers (0x611c64d2, 0x611c64f2, 0x611c6512: acknowledge +0x1020, +0xc18, +0x1c and set event-flag bits 1, 2, 4) on IRQs
+    // 159, 160 and 161 at level 5; the C3D driver's clock and reset code (0x60c2890b..0x60c28a0c) writes the page at +0x4000
+    // (D, read in this body's run-time image). The device: src/dev/c3d.mjs
+    board: { family: 'E144', c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 } },
     // the image engine's jobs 0-10 (src/dev/fenykl/, host/dspjob.mjs). bank: the program table in the .BIN's block
     // 0x106, one 16-byte entry per job {flash address, size, 0, 0}, the flash address mapped to the block's body as
     // address - load - 0x20 (D; X: entry 8 placed at its program address runs as job 8's copy, test/test_fenykl.mjs).

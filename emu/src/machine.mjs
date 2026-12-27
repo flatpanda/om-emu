@@ -27,6 +27,7 @@ import { GioKeyPins } from './dev/gio.mjs';
 import { LensSsc } from './dev/lensssc.mjs';
 import { MecUnit } from './dev/mec.mjs';
 import { Dml } from './dev/dml.mjs';
+import { C3d } from './dev/c3d.mjs';
 import { Pdt } from './dev/pdt.mjs';
 import { NandController } from './dev/nand.mjs';
 import { Ems1 } from './dev/ems1.mjs';
@@ -313,6 +314,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const dspeng = boardKnows('dspeng') ? new DspEngine(m, lclock, intc, bus, BOARD.dspeng) : null;
   // the debug UART, on a board that gives it (src/dev/uart.mjs; no clock source: it takes a character at once)
   const uart = boardKnows('uart') ? new DebugUart(m, BOARD.uart) : null;
+  // the C3D vector core at 0x9c200000, on a board that gives it (src/dev/c3d.mjs; passive until the firmware writes it)
+  const c3d = boardKnows('c3d') ? new C3d(m, lclock, intc, bus, BOARD.c3d) : null;
   const stub = new Stub(m);
   // the E118 family's second timer unit, on a board that gives it (src/dev/timer2.mjs; passive until the firmware starts
   // a channel), before the A/D converter among the lab clock's sources; it reads clock 19's divider words from the stub as the CPU would
@@ -442,7 +445,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   Object.assign(m, {
     cores,
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(usbDev ? { usb: usbDev } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(isPins ? { ispins: isPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
-      ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
+      ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(c3d ? { c3d, c3d_core: c3d.core } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
       ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(pwrdom ? { pwrdom } : {}), ...(ca53 ? { ca53 } : {}), ...(imgpipeold ? { imgpipeold } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(imgsat ? { imgsat } : {}), ...(cic ? { cic } : {}), ...(snor ? { snor } : {}), ...(nand ? { nand } : {}), ...(dspeng ? { dspeng } : {}), ...(uart ? { uart } : {}), ...(vdec ? { vdec } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
       ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
     // the time option's state: {nsPerInsn, quantum, cores (the rule), retired (the instructions the machine counted

@@ -22,7 +22,7 @@ const PLANE = [900, 565], PITCH = 1920, CELLS = [[54, 2], [212, 2], [370, 2]], C
 // * 8 sixteenths, 0x504785b3..c8), and the library's step floor(563 * 4096 / 564); plane row y shows row0 + step * y,
 // 1/4096 of a row. The second page's cells are copied one to one, 565 rows on
 const PAGE_ROW = 4, STEP = Math.floor((563 * 4096) / 564), ROW0 = 283.5 * 4096 - STEP * 282;
-const PAGE_PAIR = [0x0b, 0x80, 0x0b, 0x80], PRESETS = ['static', 'chart', 'race'];
+const PAGE_PAIR = [0x0b, 0x80, 0x0b, 0x80], PRESETS = ['window', 'chart', 'grey'];
 const VIEW_IMG = 1, VIEW_ALL = 0x3f;
 const STAND_INS = ['S-IMGPIPE', 'S-IMGPRO', 'A-IMGPIPE-4', 'A-IMGPIPE-5', 'A-IMGPIPE-9', 'A-IMGPRO-2'];
 

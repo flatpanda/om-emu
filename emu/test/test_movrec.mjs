@@ -1,5 +1,5 @@
-// The movie recorder's tasks on CPU 2 (src/lab/cpu2.mjs H-CPU2TASKS, K-CFLUSH2; docs/hle-gaps/4.3.md 4.3.90), in default
-// sessions of E143, E146 and E147 (OM_EMU_MODEL):
+// The movie recorder's tasks on CPU 2 (src/lab/cpu2.mjs H-CPU2TASKS, K-CFLUSH2; docs/hle-gaps/4.3.md 4.3.90, 4.3.112), in
+// default sessions of E143, E146 and E147 (OM_EMU_MODEL):
 //   movrecStart  MVR_ENC (0x2008) and MVR_MOVIE (0x2003) are started after the other tasks of the boot stages, in USTART5's
 //                order, each with the entry its start site's id word names, and each waits where its own code waits: the
 //                return address of its loop's receive (MVR_ENC) or flag wait (MVR_MOVIE) is on its stack, and the bytes
@@ -10,35 +10,50 @@
 //                (0x500486c5), posted by the test to core 2 and called by it on CPU 0, runs through on both and clears
 //                its entry's byte (+45), each with one flush from 0x500486d9 recorded.
 //                The control: the same flush called on CPU 0 from any other address still stops the session (K-CFLUSH)
-//   movrecNative --mvr native (src/lab/mvrec.mjs: H-MVRFRAME, S-MVRIMG): the start at P takes MOV_COMMAND 1 to MVR_MAIN,
-//                which ends in state 2; the dial's Movie leads to state 16 (6 on E146 and E147) with no MOV_COMMAND and
+//   movrecNative --mvr native (src/lab/mvrec.mjs: H-MVRFRAME, S-MVRIMG, S-MVRAVM, S-MVRTHUMB): the start at P takes
+//                MOV_COMMAND 1 to MVR_MAIN, which ends in state 2; the dial's Movie leads to state 16 (6 on E146 and E147) with no MOV_COMMAND and
 //                back at P to 2; a shot leaves 2 and one picture; playback and back at Movie send commands 2 and 1, both
-//                MVR_MAIN's, and end in 16; REC gives 17 (7) and MVR_MOVIE's 13 (1), whose cache flush is recorded; the
-//                lab writes none of these states (it has no write of them: mvrec.mjs only reads the contexts).
+//                MVR_MAIN's, and end in 16. Then two recordings of about two seconds: each REC goes through 17 (7) and
+//                MVR_MOVIE's 13 (1), whose cache flush is recorded, to 18 (8) and 14 (2), and each REC again back to 16
+//                and 0, with 16, 26, 17 and 23 all MVR_MAIN's and AVM asked for its init, run, stop and free once each;
+//                each leaves a .MOV of its own on the card (S-MOVFILE's), read back independently, as long as the time
+//                between api_movie's start and stop. The lab writes none of these states (it has no write of them:
+//                mvrec.mjs only reads the contexts). In the second the eye sensor and the LV key change the display:
+//                command 18, MVR_MAIN's, and the recording goes on
+//                The controls: while AVM's answers are held back the first recording waits in 17 and 13 with no
+//                recorded frame, and while the frame at MVR_MOVIE's note 2 is held back the second waits in 17 and 14;
+//                each goes on when it is let through
 //                The control: with no frame of the new kind (mode_update off) the dial's Movie leaves state 2.
 //                The control: a default session's MVR_MAIN and MVR_MOVIE stay in state 0 at the same place, S-TAKEREQ
 //                answering, and neither stand-in is in use
+//                The rules (src/fw/facts-rec.mjs): frameFormat and movieStart read their places on E146 and E147 and none
+//                on E143. The controls: a second place is refused, and with the places' bytes changed there is none
 //                Refused by name: without TAKE and CPU 2 native, and with the through image's own frames (S-THRSRC)
 //   node emu/test/test_movrec.mjs [--tasks] [--native]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL } from '../src/fw/model.mjs';
 import { NativeKernel } from '../src/lab/kernel.mjs';
 import { runtime } from '../src/lab/hle.mjs';
+import { MvRec } from '../src/lab/mvrec.mjs';
+import { formatCard } from '../host/card.mjs';
 
 const h = (v) => '0x' + (v >>> 0).toString(16);
 // [name, the id word, the entry, the length of the entry's code up to its wait's return address] (D on the three bodies)
 const TASKS = [['MVR_ENC', A(0x600435F6), A(0x5045A26E), 0x29], ['MVR_MOVIE', A(0x600435EC), A(0x50466406), 0x37]];
 const XCPU_POST = A(0x50035AFD), FLUSH_JOB = A(0x500486C5), FLUSH = A(0x5004E68A), FLUSH_RETURN = A(0x500486D9);
 
-// MVR_MAIN's states: the stills' through, the movie's, the recording's start; MVR_MOVIE's with a recording prepared
-const STATE = MODEL === 'E143' ? { still: 2, movie: 16, start: 17, prepared: 13 }
-  : { still: 2, movie: 6, start: 7, prepared: 1 };
+// MVR_MAIN's states: the stills' through, the movie's, the recording's start, the recording; MVR_MOVIE's with a recording
+// prepared and with one running
+const STATE = MODEL === 'E143' ? { still: 2, movie: 16, start: 17, rec: 18, prepared: 13, runs: 14 }
+  : { still: 2, movie: 6, start: 7, rec: 8, prepared: 1, runs: 2 };
+const AVM = { init: 0x1001, run: 0x1002, stop: 0x1003, free: 0x1004 };
 
-export async function open(extra = {}) {
+// card: a card of the test's own (host/card.mjs), or null for the player's default
+export async function open(extra = {}, card = null) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ...(card && { card: { open: () => card, save() {} } }) };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...extra }, env);
   pl.through_frames = !!extra.through_frames;
   pl.open_session();
@@ -94,10 +109,32 @@ export async function movrecStart() {
   return { checks, bad };
 }
 
+// facts-rec.mjs frameFormat and movieStart on this body: [frameFormat, its place, movieStart, its places] (D)
+const RULES = {
+  E143: [null, 0, null, []],
+  E146: [{ format: 0x5042A18D, at: 718 }, 0x506C0A53, { send: 0x50453384, flag: 4067 }, [0x50453000]],
+  E147: [{ format: 0x50438492, at: 718 }, 0x506E2218, { send: 0x50461AF0, flag: 4095 }, [0x50461747, 0x504619CE]],
+};
+async function rules(ok) {
+  const { loadImage } = await import('../checks/lib/env.mjs'), { frameFormat, movieStart } = await import('../src/fw/facts-rec.mjs');
+  const img = new Uint8Array(loadImage()), off = (a) => a - 0x50000000, js = JSON.stringify, [format, fAt, start, sAt] = RULES[MODEL];
+  const thrown = (f, i) => { try { return `gave ${js(f(i))}`; } catch (e) { return e.message; } };
+  const edit = (f) => { const c = img.slice(); f(c); return c; }, spare = img.length - 0x100;
+  ok(js(frameFormat(img)) === js(format) && js(movieStart(img)) === js(start), `the rules: ${js(frameFormat(img))}, ${js(movieStart(img))}`);
+  if (!format) return;
+  ok(frameFormat(edit((c) => { c[off(fAt) + 5] = 0; })) === null && movieStart(edit((c) => { for (const a of sAt) c[off(a) + 5] = 2; })) === null, 'the control: no place, no rule');
+  const two = edit((c) => c.set(img.subarray(off(fAt), off(fAt) + 17), spare));
+  ok(/^frameFormat: 2 places/.test(thrown(frameFormat, two)), `the control, two formats: ${thrown(frameFormat, two)}`);
+  // (the same send with another flag is a second answer)
+  const other = edit((c) => { const o = spare, a = off(sAt[0]); c.set(img.subarray(a, a + 10), o); c[o + 2] ^= 1; c[o + 10] = 0xDD; new DataView(c.buffer).setInt32(o + 11, off(start.send) - o - 10, true); });
+  ok(/^movieStart: 2 places/.test(thrown(movieStart, other)), `the control, two starts: ${thrown(movieStart, other)}`);
+}
+
 export async function movrecNative() {
   const bad = [];
   let checks = 0, main = null, movie = null, x = null;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  try { await rules(ok); } catch (e) { bad.push(`the rules: ${e.message}`); checks++; }
   // still / movie: E147's switch 0x1909 (1 movie, 2 stills), the others' mode dial
   const turn = ({ s, ca, idle }, name) => {
     const names = s.status().mode_dial_positions.map((p) => p.name);
@@ -113,7 +150,8 @@ export async function movrecNative() {
     ok(want.test(err ?? ''), `the control, ${JSON.stringify(extra)}: ${err?.slice(0, 200) ?? 'opened'}`);
   }
   try {
-    x = await open({ mvr: 'native' });
+    const { card } = await formatCard();
+    x = await open({ mvr: 'native' }, card);
     const { pl, s, ca, idle, key } = x, mv = s.cpu2.mvrec, take = ca.take;
     const sent = () => take.requests.filter((q) => q.queue === mv.queues.commands).map((q) => `${q.command} ${q.answer.startsWith('native') ? 'MVR_MAIN' : 'S-TAKEREQ'}`);
     const at = () => JSON.stringify({ ...mv.status(), sent: sent() });
@@ -137,12 +175,42 @@ export async function movrecNative() {
     const stopped = mv.main_state();
     key('s1', 'down'); idle(300); key('s1', 'up'); idle(1600);
     ok(stopped === 0 && mv.main_state() === STATE.movie && sent().slice(n).join() === '2 MVR_MAIN,1 MVR_MAIN', `playback (state ${stopped}) and back at Movie: ${at()}`);
-    const k = sent().length;
-    press(x, 'rec');
-    ok(mv.main_state() === STATE.start && mv.movie_state() === STATE.prepared && sent().slice(k).join() === '16 MVR_MAIN', `REC: ${at()}`);
-    ok(s.cpu2.flushes.some(([from, task]) => from === h(FLUSH_RETURN) && task === '0x2003'), `MVR_MOVIE's cache flush: ${JSON.stringify(s.cpu2.flushes)}`);
-    press(x, 'rec');
-    ok(sent().slice(k + 1).join() === '26 S-TAKEREQ,17 S-TAKEREQ,23 S-TAKEREQ', `REC again: ${at()}`);
+    // two recordings; what each start waits for is held back first (the controls), then let through
+    const { openVolume } = await import('../refs/volume.mjs'), { readMov } = await import('../refs/mov.mjs');
+    const movies = () => {
+      const v = openVolume((lba, len) => card.read(lba, len)), out = [];
+      const walk = (dir) => { for (const e of v.list(dir)) if (e.name !== '.' && e.name !== '..') { if (e.dir) walk(e.cluster); else if (e.name.endsWith('.MOV')) out.push([e.name, readMov(Uint8Array.from(v.data(e)))]); } };
+      walk(undefined);
+      return out;
+    };
+    const asked = [], { avm, picture } = MvRec.prototype;
+    for (const [round, what] of [['the first', 'AVM\'s answers'], ['the second', 'the frame at note 2']]) {
+      const k = sent().length, encoded = mv.encoded, files = movies().length, flushes = s.cpu2.flushes.length, held = [];
+      asked.length = 0;
+      mv.avm = (w) => { asked.push(w[2]); if (round === 'the first' && !held.open) held.push(() => avm.call(mv, w)); else avm.call(mv, w); };
+      let frames = 0;
+      mv.picture = (posted) => { frames += 1; if (round === 'the second' && !held.open && frames === 2) held.push(() => picture.call(mv, posted)); else picture.call(mv, posted); };
+      press(x, 'rec');
+      ok(mv.main_state() === STATE.start && mv.movie_state() === (round === 'the first' ? STATE.prepared : STATE.runs) && mv.encoded === encoded && held.length > 0 && sent().slice(k).join() === '16 MVR_MAIN',
+        `${round} REC, the control with ${what} held back (${held.length}): ${at()}`);
+      ok(s.cpu2.flushes.slice(flushes).some(([from, task]) => from === h(FLUSH_RETURN) && task === '0x2003'), `${round} REC: MVR_MOVIE's cache flush: ${JSON.stringify(s.cpu2.flushes)}`);
+      held.open = true;
+      for (const go of held) go();
+      idle(500);
+      ok(mv.main_state() === STATE.rec && mv.movie_state() === STATE.runs && mv.encoded === encoded + 1, `${round} REC, let through: ${at()}`);
+      if (round === 'the second') {                                                                    // the display changed: command 18
+        for (const [id, ...v] of [['eye', 1], ['lv']]) { s.display_input(id, ...v); ca.pump(); idle(600); }
+        const words = sent().slice(k).filter((q) => /^18 /.test(q));
+        ok(words.length > 0 && words.every((q) => q === '18 MVR_MAIN') && mv.main_state() === STATE.rec && mv.movie_state() === STATE.runs, `the eye sensor and the LV key while it records: ${at()}`);
+      }
+      press(x, 'rec'); idle(1500);
+      ok(mv.main_state() === STATE.movie && mv.movie_state() === 0 && mv.encoded === encoded + 2 && sent().slice(k).filter((q) => !/^18 /.test(q)).join() === '16 MVR_MAIN,26 MVR_MAIN,17 MVR_MAIN,23 MVR_MAIN', `${round} REC again: ${at()}`);
+      ok(Object.values(AVM).every((c) => asked.filter((v) => v === c).length === 1), `${round} recording's requests to AVM: ${asked.map(h)}`);
+      const now = movies(), mov = now.at(-1)?.[1], m = ca.movframes, want = (m.stopped - m.t0) / 1e9, got = mov?.tracks.filter((q) => q.type === 'vide').map((q) => q.samples.time / q.timescale)[0];
+      ok(now.length === files + 1 && ca.movfiles === now.length && Math.abs(got - want) < 2 / m.fps, `${round} recording's file: ${now.map(([name]) => name)}, ${got} s of ${want}`);
+    }
+    delete mv.avm; delete mv.picture;
+    ok(['S-MVRAVM', 'S-MVRTHUMB', 'S-MOVFILE'].every((n) => pl.stand_ins_in_use().includes(n)), `the recordings' stand-ins: ${pl.stand_ins_in_use()}`);
     [main, movie] = [mv.main, mv.movie];
   } catch (e) { bad.push(`--mvr native: ${e.message.slice(0, 800)}`); checks++; }
   try { x?.pl.close_session(); } catch { /* ended by an error above */ }
@@ -152,7 +220,7 @@ export async function movrecNative() {
     const state = (a) => { const b = x.lab.sim.read(a, 2); return b[0] | b[1] << 8; };
     turn(x, 'MOVIE'); press(x, 'rec');
     const answers = x.ca.take.requests.filter((q) => q.queue === 0x2001).map((q) => q.answer);
-    ok(state(main) === 0 && state(movie) === 0 && answers.length > 1 && !answers.includes('native') && !x.pl.stand_ins_in_use().some((n) => n === 'H-MVRFRAME' || n === 'S-MVRIMG'),
+    ok(state(main) === 0 && state(movie) === 0 && answers.length > 1 && !answers.includes('native') && !x.pl.stand_ins_in_use().some((n) => /^[HS]-MVR/.test(n)),
       `the control, a default session: MVR_MAIN ${state(main)}, MVR_MOVIE ${state(movie)}, ${JSON.stringify(answers)}`);
     x.pl.close_session();
   } catch (e) { bad.push(`the default session: ${e.message.slice(0, 800)}`); checks++; }

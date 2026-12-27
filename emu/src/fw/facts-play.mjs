@@ -1836,6 +1836,45 @@ export function indexRecord(img) {
   throw new Error(`indexRecord: the converter ${h8(0x50000000 + found[0])} steps its records by ${by.length} factors before their call, want 2`);
 }
 
+// The record of a movie in getMovieInfo's answer (src/lab/camapp.mjs S-MOVPLAY, asked at the session's start;
+// docs/model-survey.md finding 206): OlyHfwOpePlyCom::getMovieInfo sends the synchronous request 4 (`mov 4,d0; mov
+// a0,a1; call`, E143 0x50ace0cf), waits (0x50ace0d8), and hands the response block (the getter's call 0x50ace0e3, `mov
+// a0,d0` after it) to one converter (0x50ace0ee -> 0x50acc102; E144 0x5084db01 -> 0x5084c104, E118 0x506b9b89 ->
+// 0x506b856b). The converter copies field by field and then traces each by its name ("get_movie_info ------->..."), D on
+// the 19 bodies: up to +80 the fields lie alike, later ones moved:
+// - code: the start's time code, 4 u16 and its kind at +8, a u32 on E143, E146, E147 and E148 (`mov 760,a2; add a3,a2;
+//   mov (8,a2),d0`, 0x50acc323) and a byte on the others (byte: `mov C,a0; add Am,a0; movbu (8,a0),d0`, E144
+//   0x5084c333): 760 there, on E144 and E139, 764 on E134, E125, E145, E129 and E132, 752 on the other seven
+// - type: imageType, the field after isProtect, whose load is the converter's first with an offset over 511: 732 or 720
+// - bytes and total: the file's size in 5 u16 (TB, GB, MB, KB, bytes) and the length in seconds: 788 and 800 with the
+//   word form (`mov 788,a0; add a3,a0; movhu (8,a0),d0`), 780 and 796 on E144 (`add 780,a2` before the five loads,
+//   0x5084c3ab), null on the 14 whose traces name neither
+// Throws on none or two such senders, or where the walk finds no code or no type.
+const MOVIE_ASK = [0x80, 0x04, 0x91], MOVIE_HAND = [0xf1, 0xd0], MOVIE_SPAN = 0x20, MOVIE_WALK = 0x480;
+export function movieInfoLayout(img) {
+  const found = new Set(), u16 = (o) => img[o] | img[o + 1] << 8;
+  for (let o = img.indexOf(MOVIE_ASK[0]); o >= 0; o = img.indexOf(MOVIE_ASK[0], o + 1)) {
+    const ask = bytesAt(img, o, MOVIE_ASK) && callAt(img, o + MOVIE_ASK.length), at = o + MOVIE_ASK.length, calls = [];
+    if (!ask) continue;
+    for (let p = at + ask.len; p < at + ask.len + MOVIE_SPAN && !isRet(img, p) && calls.length < 3;) { const c = callAt(img, p); if (c) calls.push({ p, ...c }); p += c?.len ?? insnLength(img[p], img[p + 1]); }
+    if (calls.length === 3 && bytesAt(img, calls[1].p + calls[1].len, MOVIE_HAND)) found.add(calls[2].to);
+  }
+  if (found.size !== 1) throw new Error(`movieInfoLayout: ${found.size} senders of request 4 hand its answer to a converter, want 1`);
+  const [from] = found, loads = [], groups = [], bases = [];
+  for (let p = from; p < from + MOVIE_WALK;) {
+    const op = img[p], o2 = img[p + 1], c = callAt(img, p);
+    if (op === 0xfa && ((o2 & 0xfc) === 0 || (o2 & 0xfc) === 0x60)) loads.push({ at: u16(p + 2), size: (o2 & 0xfc) === 0 ? 4 : 2 });   // mov / movhu (d16,Am),d0
+    if (op >= 0x24 && op <= 0x27 && img[p + 3] === 0xf1 && img[p + 5] === 0xf8 && img[p + 7] === 8) groups.push({ at: u16(p + 1), load: img[p + 6] & 0xfc });   // mov d16,An; add Am,An; a load of (8,An)
+    if (op === 0xfa && (o2 & 0xfc) === 0xd0) bases.push(u16(p + 2));                                                                       // add d16,An
+    p += c?.len ?? insnLength(op, o2);
+  }
+  const code = groups.find((g) => g.load === 0x00 || g.load === 0x40), first = loads.find((l) => l.at > 511), type = first && loads.find((l) => l.at === first.at + 4);
+  if (!code || !type) throw new Error(`movieInfoLayout: the converter ${h8(0x50000000 + from)}: ${code ? 'no image type' : 'no time code'} found`);
+  const byte = code.load === 0x40, sizes = byte ? bases.find((b) => b > code.at) : groups.find((g) => g.load === 0x60 && g.at > code.at)?.at, total = sizes === undefined ? undefined : sizes + (byte ? 16 : 12);
+  const has = total !== undefined && loads.some((l) => l.at === total && l.size === 4);
+  return { code: code.at, byte, type: type.at, bytes: has ? sizes : null, total: has ? total : null };
+}
+
 // The live view's histogram as the GUI asks for it and draws it (fact 'shoot_hist', src/lab/livehist.mjs;
 // docs/hle-gaps/4.2.md 4.2.15). D, E143:
 // - event: the id of the transaction OlyHfwOpeShoot::getHistogramData (0x50ada57e) sends: after its trace "...

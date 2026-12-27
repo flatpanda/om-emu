@@ -304,6 +304,97 @@ export function encodeJpeg(w, h, [ys, cbs, crs], { quant, huff }) {
   return out;
 }
 
+// The lab's encoder of a 4:2:2 baseline JPEG too large to hold as planes, every coefficient kept (a High Res Shot's
+// file, src/lab/hiresfile.mjs; docs/hle-gaps/4.3.md 4.3.102), quantized by 8 as jpegOfFrame's:
+//   jpegOfRows([w, h], next, dht) -> { bytes: SOI to EOI, no JFIF APP0; means: [y, cb, cr], each block's level;
+//                                      columns, lines: the blocks of y (cb's and cr's columns are half) }
+// next(y, cb, cr) puts the next row's samples (w, and half of w) into the arrays it is given, h times in order; the
+// edges are repeated to whole MCUs. dht: a DHT segment as jpegOfFrame's, which must have a code for every run and size
+// of a baseline JPEG; without it the DC tables are T.81 K.3's and both AC tables ROW_AC, a plain one of its own
+const ROW_AC = (() => {                          // the end of a block in 2 bits, its commonest values in 3 and 4, the rest in 9
+  const all = [0xf0, ...Array.from({ length: 160 }, (_, i) => (i / 10 << 4) | (i % 10 + 1))], short = [0x01, 0x11, 0x02], rest = all.filter((v) => !short.includes(v));
+  return [[0, 1, 1, 2, 0, 0, 0, 0, rest.length, 0, 0, 0, 0, 0, 0, 0], [0x00, ...short, ...rest]];
+})();
+const COS = Array.from({ length: 8 }, (_, k) => Math.cos(k * Math.PI / 16) / 2);
+// A.3.3's forward DCT of 8 values of v, step apart from o on, in place, by its even and odd halves
+function fdct8(v, o, step) {
+  const a0 = v[o], a1 = v[o + step], a2 = v[o + 2 * step], a3 = v[o + 3 * step], a4 = v[o + 4 * step], a5 = v[o + 5 * step], a6 = v[o + 6 * step], a7 = v[o + 7 * step];
+  const s0 = a0 + a7, s1 = a1 + a6, s2 = a2 + a5, s3 = a3 + a4, d0 = a0 - a7, d1 = a1 - a6, d2 = a2 - a5, d3 = a3 - a4;
+  const e0 = s0 + s3, e1 = s1 + s2, f0 = s0 - s3, f1 = s1 - s2;
+  v[o] = COS[4] * (e0 + e1); v[o + 4 * step] = COS[4] * (e0 - e1);
+  v[o + 2 * step] = COS[2] * f0 + COS[6] * f1; v[o + 6 * step] = COS[6] * f0 - COS[2] * f1;
+  v[o + step] = COS[1] * d0 + COS[3] * d1 + COS[5] * d2 + COS[7] * d3;
+  v[o + 3 * step] = COS[3] * d0 - COS[7] * d1 - COS[1] * d2 - COS[5] * d3;
+  v[o + 5 * step] = COS[5] * d0 - COS[1] * d1 + COS[7] * d2 + COS[3] * d3;
+  v[o + 7 * step] = COS[7] * d0 - COS[5] * d1 + COS[3] * d2 - COS[1] * d3;
+}
+const nearest = (v) => (v < 0 ? -Math.floor(0.5 - v) : Math.floor(v + 0.5));     // (A.3.4: a half away from 0)
+export function jpegOfRows([w, h], next, dhtSegment = null) {
+  if (!(w > 0 && h > 0 && w < 65536 && h < 65536)) throw new RangeError(`jpegOfRows: ${w} x ${h}`);
+  const own = new Map([[0x00, DC_LUMA], [0x01, DC_CHROMA], [0x10, ROW_AC], [0x11, ROW_AC]]), tables = dhtSegment ? dhtTables(dhtSegment) : own;
+  const table = (tc) => {                        // symbol -> its code and its length
+    const c = codes(tables.get(tc) ?? [[], []]), of = [new Uint16Array(256), new Uint8Array(256)];
+    for (const [v, [code, len]] of c) { of[0][v] = code; of[1][v] = len; }
+    const need = tc >> 4 ? ROW_AC[1] : DC_LUMA[1], none = need.filter((v) => !of[1][v]);
+    if (none.length) throw new RangeError(`jpegOfRows: the Huffman table 0x${tc.toString(16)} has no code for ${none.length} symbols, 0x${none[0].toString(16)} the first`);
+    return of;
+  };
+  const dc = [table(0x00), table(0x01)], ac = [table(0x10), table(0x11)];
+  const W = Math.ceil(w / 16) * 16, cw = (w + 1) >> 1, columns = W / 8, lines = Math.ceil(h / 8);
+  const pitch = [W, W / 2, W / 2], full = [w, cw, cw], planes = pitch.map((n) => new Uint8Array(8 * n)), means = [columns, columns / 2, columns / 2].map((n) => new Uint8Array(n * lines));
+  let out = new Uint8Array(1 << 20), at = 0, acc = 0, n = 0;
+  const put = (v, len) => {
+    acc = acc << len | v; n += len;
+    while (n >= 8) { n -= 8; const b = acc >>> n & 0xff; out[at++] = b; if (b === 0xff) out[at++] = 0; }
+    acc &= (1 << n) - 1;
+  };
+  const pred = [0, 0, 0], t = new Float64Array(64), z = new Int32Array(64);
+  const block = (comp, x, bx, by) => {
+    const s = planes[comp], p = pitch[comp], first = s[x], k1 = comp ? 1 : 0;
+    let flat = true;
+    for (let y = 0, i = 0; y < 8; y++) for (let k = x + y * p, e = k + 8; k < e; k++) { const v = s[k]; if (v !== first) flat = false; t[i++] = v - 128; }
+    let last = 0, level = first - 128;
+    if (!flat) {
+      for (let y = 0; y < 64; y += 8) fdct8(t, y, 1);
+      for (let c = 0; c < 8; c++) fdct8(t, c, 8);
+      level = nearest(t[0] / Q);
+      for (let k = 1; k < 64; k++) if ((z[k] = nearest(t[NATURAL[k]] / Q)) !== 0) last = k;
+    }
+    means[comp][by * (pitch[comp] >> 3) + bx] = level < -128 ? 0 : level > 127 ? 255 : level + 128;
+    const diff = level - pred[comp], size = 32 - Math.clz32(Math.abs(diff)), [dcode, dlen] = dc[k1], [code, len] = ac[k1];
+    pred[comp] = level;
+    put(dcode[size], dlen[size]);
+    if (size) put(diff < 0 ? diff + (1 << size) - 1 : diff, size);
+    let run = 0;
+    for (let k = 1; k <= last; k++) {
+      const v = z[k];
+      if (v === 0) { run += 1; continue; }
+      for (; run > 15; run -= 16) put(code[0xf0], len[0xf0]);
+      const m = 32 - Math.clz32(Math.abs(v)), sym = run << 4 | m;
+      put(code[sym], len[sym]); put(v < 0 ? v + (1 << m) - 1 : v, m);
+      run = 0;
+    }
+    if (last < 63) put(code[0], len[0]);
+  };
+  const row = (y) => planes.map((s, c) => s.subarray(y * pitch[c], (y + 1) * pitch[c]));
+  for (let by = 0, y = 0; by < lines; by++) {
+    for (let k = 0; k < 8; k++, y++) {
+      const to = row(k);
+      if (y < h) { next(...to); to.forEach((r, c) => r.fill(r[full[c] - 1], full[c])); }
+      else row(k - 1).forEach((r, c) => to[c].set(r));
+    }
+    // (a coefficient takes 16 + 10 bits at most, and a byte 0xff another one)
+    if (out.length < at + columns * 2 * 64 * 8) { const more = new Uint8Array(2 * out.length + columns * 2 * 64 * 8); more.set(out.subarray(0, at)); out = more; }
+    for (let x = 0; x < W; x += 16) { block(0, x, x >> 3, by); block(0, x + 8, (x >> 3) + 1, by); block(1, x >> 1, x >> 4, by); block(2, x >> 1, x >> 4, by); }
+  }
+  if (n) put((1 << (8 - n)) - 1, 8 - n);
+  const head = [0xff, 0xd8, ...seg(0xdb, [0, ...new Array(64).fill(Q)]), ...seg(0xc0, [8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x21, 0, 2, 0x11, 0, 3, 0x11, 0]),
+    ...(dhtSegment ?? [...own].flatMap(([tc, v]) => dht(tc >> 4, tc & 15, v))), ...seg(0xda, [3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0])];
+  const bytes = new Uint8Array(head.length + at + 2);
+  bytes.set(head); bytes.set(out.subarray(0, at), head.length); bytes.set([0xff, 0xd9], head.length + at);
+  return { bytes, means, columns, lines };
+}
+
 // The scan's data from start on: a function of all the bytes given so far that decodes on from the block it stopped at,
 // and returns the picture, or what the data ends before
 function scanOf(start, frame) {

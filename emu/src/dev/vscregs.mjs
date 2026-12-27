@@ -59,3 +59,12 @@ export function vscTables(image) {
   }
   return t;
 }
+// The firmware's own names as {chan, out}: Maps from a register's offset to its name. Empty for a kind-3 VSC: its
+// board's names are the lab's, for roles its code shows.
+const NO_NAMES = { chan: new Map(), out: new Map() }, maps = new WeakMap();
+export function vscNames(image) {
+  if (BOARD.vsc.kind === 3) return NO_NAMES;
+  let m = maps.get(image);
+  if (m === undefined) { const t = vscTables(image); maps.set(image, m = { chan: new Map(t.chan), out: new Map(t.out) }); }
+  return m;
+}

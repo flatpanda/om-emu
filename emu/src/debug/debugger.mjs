@@ -23,6 +23,7 @@
 import { Simulator, SP as SIM_SP, BASE } from '../lab/sim.mjs';
 import { IMAGE_BASE, IMAGE_END } from '../fw/model.mjs';
 import { R, S, SP, D0, A0, PSW, MDR } from '../core/cpu.mjs';
+import { BOARD } from '../fw/board.mjs';
 import { ValueError, RuntimeError } from '../lab/errors.mjs';
 import { RspError, WATCH_LOG_MAX } from '../machine.mjs';
 import { REGS, regNumber } from './regs.mjs';
@@ -57,7 +58,7 @@ export class Debugger {
   }
   static attach(sim, { lab = null, routed = false, disasm = null } = {}) { return new Debugger(sim, { lab, attached: true, routed, disasm }); }
   close() {
-    this.m.setExecTrace(null); this.m.setMmioTrace(null); this.m.setIrqTrace(null);
+    this.m.setExecTrace(null); this.m.setMmioTrace(null); this.m.setIrqTrace(null); this.m.setVscTrace(null);
     if (!this.m.paused()) { this.m.setWatchpoints([]); this.m.setProbes([], null); }
     if (this.lab) this.lab.probeHook = null;
     if (this.lab && this.m.cores) this.m.cores.probeHook = null;
@@ -327,6 +328,39 @@ export class Debugger {
     this.m.setIrqTrace((k, a, b, c, d) => {
       if ((want !== -1 && k !== want) || (set !== null && (k !== 0 || !set.has(a)))) return;
       sink(k === 0 ? { kind: 'presented', irq: a, level: b, pc: c, insns: d } : { kind: 'accepted', level: a, pc: b, insns: c });
+    });
+  }
+
+  // vsc: {core, cores, channel, off, name, value, old, now, pc, insns} per CPU store of a VSC register or storage word:
+  // the word stored, the word there before, the word there after (dev/vsc.mjs setVscTrace); name is the firmware's,
+  // null where it gives none. core is the one that ran the store, cores the ones this machine runs: work of another CPU
+  // that the lab stands in for shows on the core that ran it. Filters: changed, only the stores that changed the word;
+  // channels, a list of numbers (kind 1's output block is 3); regs, a list of register names or offsets. Refused: a
+  // name the firmware does not have, a channel this VSC does not have, a register or offset that takes no store in any of
+  // the channels asked for, and an empty list, which would keep nothing.
+  traceVsc(sink, { changed = false, channels = null, regs = null } = {}) {
+    if (sink === null) { this.m.setVscTrace(null); return; }
+    for (const [k, v] of Object.entries({ channels, regs })) if (v !== null && !v.length) throw new ValueError(`traceVsc: ${k} is an empty list, which keeps no store`);
+    const vsc = this.m.devices.vsc, multi = this.m.cores ?? null, cores = multi ? [...multi.ids].sort((a, b) => a - b) : [0], chans = channels ? new Set(channels) : null, names = new Set(), offs = new Set(), stride = BOARD.vsc.stride;
+    const nchan = BOARD.vsc.channels + (BOARD.vsc.kind === 1 ? 1 : 0);          // kind 1: the output block after them
+    for (const c of channels ?? []) if (!Number.isInteger(c) || c < 0 || c >= nchan) throw new ValueError(`traceVsc: channel ${c}: this body's VSC has 0 to ${nchan - 1}`);
+    for (const r of regs ?? []) {
+      if (typeof r === 'string') { names.add(r); continue; }
+      if (!Number.isInteger(r) || r < 0 || r >= stride || r % 4) throw new ValueError(`traceVsc: register offset ${r}: a multiple of 4 below 0x${stride.toString(16)}`);
+      offs.add(r);
+    }
+    if (names.size) {
+      const known = new Set(vsc.allNames());
+      for (const n of names) if (!known.has(n)) throw new ValueError(`traceVsc: this body's firmware names no VSC register ${JSON.stringify(n)}${known.size ? '' : ' (it has no name table: give offsets)'}`);
+    }
+    const asked = [...(chans ?? Array(nchan).keys())];
+    for (const off of offs) if (!asked.some((c) => vsc.takesStore(c, off))) throw new ValueError(`traceVsc: register offset 0x${off.toString(16)} takes no store in channel ${asked.join(', ')}`);
+    for (const n of names) if (!asked.some((c) => vsc.offsetsOf(c, n).some((off) => vsc.takesStore(c, off)))) throw new ValueError(`traceVsc: register ${n} takes no store in channel ${asked.join(', ')}`);
+    this.m.setVscTrace((channel, off, value, old, now) => {
+      if ((changed && old === now) || (chans !== null && !chans.has(channel))) return;
+      const name = vsc.regName(channel, off);
+      if (regs !== null && !offs.has(off) && !names.has(name)) return;
+      sink({ core: multi ? multi.cur : 0, cores, channel, off, name, value, old, now, pc: R[9] >>> 0, insns: S.insns });
     });
   }
 

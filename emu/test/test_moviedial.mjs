@@ -1252,8 +1252,9 @@ export async function movieTimeLeftRecSession() {
       }
       rec(); idle(1500);
       cd.length = 0; stores.length = 0; idle(600);
-      // (less what S-MOVFILE's file takes of the card, 4.3.81: at most 2 s in these bodies' default modes)
-      ok(cd.length > 0 && cd.every((p) => p.left === cd[0].left && p.left <= left && p.left >= left - 2) && stores.every(([,, r]) => r === POLL_RET) && lab.get(LEFT_FLAG) === 0,
+      // (less what S-MOVFILE's file takes of the card, 4.3.81: no more than the time recorded)
+      const took = Math.ceil((ca.movframes.stopped - t0) / 1e9);
+      ok(cd.length > 0 && cd.every((p) => p.left === cd[0].left && p.left <= left && p.left >= left - took) && stores.every(([,, r]) => r === POLL_RET) && lab.get(LEFT_FLAG) === 0,
         `${tag}: after the stop the polls compute from the card again (${[...new Set(cd.map((p) => p.left))]}), the setting ${lab.get(LEFT_FLAG)}`);
       ok(x.pl.phase === 'running', `${tag}: the session runs on: ${x.pl.phase}`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 800)}`); checks++; }
@@ -1302,6 +1303,9 @@ export async function movieHighSpeedSession() {
       const m1 = ca.movframes && { ...ca.movframes };
       cd.length = 0;
       const a = frame(); idle(3000);
+      // (the card's access mark and, with the exposure at the range's end, the ISO blink: a frame in the same phases)
+      const other = () => differing(a, frame()).some((i) => !recBox(i) && !leftBox(i));
+      for (let k = 0; !control && k < 12 && other(); k++) idle(100);
       const b = frame(), d = differing(a, b), polls = cd.splice(0), wn = words();
       ok(pl.phase === 'running' && polls.length >= 10, `${tag}: REC records on: ${pl.phase}, ${polls.length} polls`);
       if (control) {
@@ -1320,7 +1324,10 @@ export async function movieHighSpeedSession() {
       press('rec', 1500);
       cd.length = 0; idle(500);
       const end = ca.movframes;
-      ok(end.stopped !== null && cd.length > 0 && cd.every((p) => p.left === standby) && pl.phase === 'running', `${tag}: the second REC stops it, the standby's time left again: ${[...new Set(cd.map((p) => p.left))]}, ${pl.phase}`);
+      // (less what S-MOVFILE's file takes of the card, 4.3.81: no more than the clip's time)
+      const took = Math.ceil(2 * (end.stopped - m1.t0) / 1e9);
+      ok(end.stopped !== null && cd.length > 0 && cd.every((p) => p.left === cd[0].left && p.left <= standby && p.left >= standby - took) && pl.phase === 'running',
+        `${tag}: the second REC stops it, the standby's time left again: ${[...new Set(cd.map((p) => p.left))]} of ${standby}, a clip of ${took} s, ${pl.phase}`);
       ok((lab.sim.u32(M.copy + M.frames_at) >>> 0) === Math.floor((end.stopped - end.t0) / 1e9 * 120000 / 1001), `${tag}: the count kept at the stop's: ${lab.sim.u32(M.copy + M.frames_at) >>> 0}`);
       // the control of the kind: its word written as 40, no speed of 60 played over 120 recorded, stops the session at REC
       lab.sim.write(word(M.kinds).p, Uint8Array.of(40, 0));

@@ -18,7 +18,12 @@
 //                    Controls: without A-HILIGHT-2 the detail view is refused, and without A-HILIGHT-1 PLAY back's
 //   hilightEvfSession  (the same models) the detail view on the EVF, marked by hand over a ramp across the panel's whole
 //                    width in both halves of the blink, and PLAY back's frame
-//   node emu/test/test_hilight.mjs [--units] [--session] [--evf]       (OM_EMU_MODEL=E146, E147)
+//   hilightEvfLiveSession  (the same models) the live view's warning on the EVF, with the finder's own information view set
+//                    (MODE_F_INFO_PATTERN_CUSTOM1_HIGHLIGHT_SHADOW), in the finder's three styles: INFO reaches it, the
+//                    window is the view's, IMG1 is the chart with its pixels at 255 and 0 in the two colours, and INFO again
+//                    shows the chart. Controls: with the TFT's setting alone no INFO turns the unit on; without
+//                    A-HILIGHT-2 the frame is refused
+//   node emu/test/test_hilight.mjs [--units] [--session] [--evf] [--evf-live]       (OM_EMU_MODEL=E146, E147)
 
 const HI = { HIAREA1: 0x48C, HIAREA2: 0x490, HIAREA3: 0x494, HIBC: 0x4CC, HILIGHT1: 0x5D0, HILIGHT2: 0x5D4, HILIGHT3: 0x5D8, HILIGHT4: 0x5DC };
 const ALL = Object.values(HI).sort((a, b) => a - b), A_OFF = 64, A_ON = 128;
@@ -278,9 +283,62 @@ export async function hilightEvfSession() {
   return { checks: t.checks, bad: t.bad };
 }
 
+// The finder's information views have settings of their own: NAMES' first is the TFT's
+const EVF_NAME = 'MODE_F_INFO_PATTERN_CUSTOM1_HIGHLIGHT_SHADOW', STYLE = 'MODE_FINDER_STYLE_MENU';
+export async function hilightEvfLiveSession() {
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const t = tester(`${MODEL} highlight warning, the EVF's live view`), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { settingNames } = await import('../host/setnames.mjs');
+  const { lvArea } = await import('../src/lab/lvarea.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, nvram: 'off', device: 'evf' }, env);
+  const EVF = 1;
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, m = lab.sim.m.devices.vsc.ch[EVF].m, reg = (n) => m[HI[n] / 4];
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const info = () => { s.key('info', 'down'); s.camapp.pump(); idle(150); s.key('info', 'up'); s.camapp.pump(); idle(1000); };
+    const id = (n) => settingNames(MODEL).resolve(n).id ?? settingNames(MODEL).resolve(n);
+    const set = (n, v) => { pl.run_input({ type: 'token', token: `SET:${id(n)}=${v}` }); if (pl.error) throw pl.error; };
+    const frame = () => { try { const f = s.frame(); return `${f[0]}x${f[1]}`; } catch (e) { return e.message.slice(0, 200); } };
+    const img = () => { lab.vsc.set_view(EVF, 1); const c = lab.compose('evf', false, false); lab.vsc.set_view(EVF, 0x3F); return c.words; };
+    const toWarn = () => { let n = 0; while (n < 4 && reg('HILIGHT1') === 0) { info(); frame(); n += 1; } return n; };
+    idle(1000);
+    pl.run_input({ type: 'scene', change: { preset: 'chart', liveview: true, mode: 'manual', shutter_s: 1 / 60, iso: 200, aperture: 5.6 } });
+    if (pl.error) throw pl.error;
+    s.key('s1', 'down'); s.camapp.pump(); idle(150); s.key('s1', 'up'); s.camapp.pump(); idle(1000);
+    // styles 1 and 2 have the finder's own information settings, style 3 the monitor's
+    for (const style of [1, 2, 3]) {
+      const [own1, other] = style === 3 ? [NAMES[0], EVF_NAME] : [EVF_NAME, NAMES[0]];
+      while (reg('HILIGHT1') !== 0) { info(); frame(); }
+      set(STYLE, style); set(own1, 0); set(other, 1); idle(500);
+      const none = toWarn();
+      ok(none === 4 && reg('HILIGHT1') === 0, `style ${style}, control: ${other} turns nothing on here: HILIGHT1 ${h(reg('HILIGHT1'))} after ${none} INFO`);
+      set(own1, 1); set(other, 0);
+      const n = toWarn(), size = frame(), marked = img(), [w] = size.split('x').map(Number), area = lvArea(lab, 'evf');
+      info();
+      const back = frame(), plain = img(), hand = plain.map((x) => ((x & 0xFF) === 255 ? reg('HILIGHT3') : (x & 0xFF) === 0 ? reg('HILIGHT4') : x));
+      const wrong = marked.length === hand.length ? marked.reduce((k, x, i) => k + (x !== hand[i] ? 1 : 0), 0) : -1, count = (c) => marked.reduce((k, x) => k + (x === c ? 1 : 0), 0);
+      const own = ({ size: [aw], at: [x] }) => marked.every((v, i) => v !== reg('HILIGHT3') || (i % w >= x && i % w < x + aw));
+      ok(size === back && plain.length > 0 && n >= 1 && n <= 4 && wrong === 0 && count(reg('HILIGHT3')) > 10000 && count(reg('HILIGHT4')) > 1000 && own(area) && reg('HILIGHT1') === 0,
+        `style ${style}: ${size} after ${n} INFO, ${wrong} pixels not as by hand of ${count(reg('HILIGHT3'))} and ${count(reg('HILIGHT4'))} marked; then ${back}, HILIGHT1 ${h(reg('HILIGHT1'))}; the live view ${JSON.stringify([area.size, area.at])}`);
+    }
+    toWarn();
+    lab.assume('A-HILIGHT-2', false, [EVF]);
+    const off = frame();
+    lab.assume('A-HILIGHT-2', true, [EVF]);
+    ok(off.includes('FEATURE_UNOBSERVED') && !frame().includes('UNOBSERVED'), `without A-HILIGHT-2 the live view with the warning is refused: ${off}`);
+  } catch (e) { t.bad.push(`${MODEL} EVF live: ${e.message.slice(0, 600)}`); }
+  finally { try { pl.close_session(); } catch { /* the session stopped */ } }
+  return { checks: t.checks, bad: t.bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv.slice(2), runs = [['--units', 'the VSC\'s highlight unit', hilightUnits], ['--session', 'the highlight warning in play', hilightSession],
-    ['--evf', 'the highlight warning on the EVF', hilightEvfSession]];
+    ['--evf', 'the highlight warning on the EVF', hilightEvfSession], ['--evf-live', 'the highlight warning in the EVF\'s live view', hilightEvfLiveSession]];
   let bad = 0;
   for (const [flag, what, run] of runs) {
     if (only.length && !only.includes(flag)) continue;

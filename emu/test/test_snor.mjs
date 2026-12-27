@@ -7,6 +7,9 @@
 //               without one of the words, with the write's set-up, in a read, with the unit off, past the chip's end or to
 //               an address off 16 bytes is refused, as are the command unit's runs, an unknown offset, a halfword and a
 //               debugger write; and without the machine's option the address is not the device's
+//               A read the lab holds at its start stays busy with no byte until its release, and takes its length from there
+//   stagedUnits (firmware-free) the fetch guard of the sections still to load: an instruction with a byte in one is
+//               refused with the section named, in both DRAM views; the part that has come and the bytes beside it run
 //   snorForm    (E143, E146 and E147, the images alone, those that are on disk) the driver's read function names the same
 //               registers in the same order on the three, with the set-up words the device asks for; the rule
 //               src/fw/facts.mjs snorPoll reads its wait once on each, with the device's three registers, and reads none
@@ -15,15 +18,21 @@
 //               hold 0xa5 before their load and the image's bytes at its end, the loads are bootLoads' in order, each
 //               section's constructors run after its load, once, on CPU 0 (section 8's on CPU 1), the stages' ready word
 //               and the copied mask are full (0x3ff), the stand-ins it replaces are not in use, and the menu draws the
-//               frame the default session draws. Controls: the default session has no such device and lists the
+//               frame the default session draws. The loads run beside CPU 0's start: its three waits are for the stages
+//               1..4, 7 and 10, sections 5 to 7 load beside the display's start and the settings store, 8 to 10 from the
+//               application's start on, and the play application starts after them; cores 1's and 3's accesses are still
+//               recorded after the debug block's window, open over the loads, is shut. Controls: with the mutant loader-all the display's start
+//               waits for the ten; with loader-soon the open of E143 and E147 ends in the application's power-on state, where
+//               the display has no picture (E146's passes it by where its frame falls); the default session has no such device and lists the
 //               replaced stand-ins; without the device (the mutant loader-nosnor) core 2 stops at the read's first
 //               register; --cpu1 stand-in is refused
 //   node emu/test/test_snor.mjs [--units | --session]
 import fs from 'node:fs';
-import { createMachine } from '../src/machine.mjs';
+import { createMachine, UnloadedCode } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { SNOR_SIZE, RATE } from '../src/dev/snor.mjs';
 import { snorPoll } from '../src/fw/facts.mjs';
+import { BootLoader, stagedSections } from '../src/lab/loader.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { notRun } from './testrun.mjs';
 
@@ -88,8 +97,58 @@ export function snorUnits() {
   no('a RAM address that is not DRAM', 0x20, 0x97F00000, 64);
   no('no length', 0x20, RAM, 0);
   ok(u.runs === n, 'none of them ran');
+
+  // a read the lab holds at its start (H-LOADHOLD): busy, no end and no byte until release() finds it no longer held
+  let hold = true, ended = null;
+  u.held = () => hold; u.onEnd = (r) => { ended = [r.ram, ram(r.ram, 4).every((b) => b === 0)]; };
+  setup(0x1020, RAM + 0x4000, 64); go();
+  clock.advance(clock.t + 1e9, false);
+  u.release();
+  ok(rd(0x2f0) === 1 && rd(0x300) === 0 && u.due === Infinity && refused(go) && refused(() => wr(0x308, 16)) && ram(RAM + 0x4000, 64).every((b) => b === 0), 'a held read: busy for a second, no byte, a second start refused');
+  hold = false; u.release();
+  const from = clock.t;
+  ok(u.due === from + 64 * 1e9 / RATE && ended === null, `released: due at its length's time from there (${u.due - from})`);
+  u.release();
+  ok(u.due === from + 64 * 1e9 / RATE, 'a second release leaves it');
+  ends();
+  ok(rd(0x2f0) === 0 && same(ram(RAM + 0x4000, 64), rom.subarray(0x1000, 0x1040)) && same(ended, [RAM + 0x4000, true]) && u.log.at(-1).t0_ns === from, 'its end: the bytes, and onEnd called before them');
   ok([21, 28, 2].every((v) => refused(() => wr(0x428, v))) && !refused(() => wr(0x428, 0)) && rd(0x428) === 0, 'the command unit\'s runs are refused');
   ok(refused(() => wr(0x400, 0x306)) && refused(() => rd(0x410)) && refused(() => wr(0x308, 64, 2)) && refused(() => u.write(0x308, 64, 4, true)), 'an unknown offset, a halfword and a debugger write are refused');
+  return t;
+}
+
+// The fetch guard of the sections still to load (createMachine's staged, src/lab/loader.mjs stagedSections)
+export function stagedUnits() {
+  const t = tester(), { ok } = t, LO = 0x61000000, NOP = 0xcb;
+  const rom = new Uint8Array(0x4000).fill(NOP);
+  const machine = (staged) => { const m = createMachine({ rom, insnLimit: 0, snor: {}, staged }); m.stderr = () => {}; m.dbgWrite(LO - 16, new Uint8Array(0x40).fill(NOP)); return m; };
+  // one instruction at pc; a refusal stops the machine for good, so each is a machine's last step
+  const step = (m, pc) => { const r = m.getRegs(); r[9] = pc; m.setRegs(r); try { m.step(); return m.getRegs()[9] >>> 0; } catch (e) { return e; } };
+  const listed = (lo = LO, bytes = null) => {
+    const staged = stagedSections(), g = { n: 8, start: LO, end: LO + 0x20, lo, hi: LO + 0x20 }, m = machine(staged);
+    staged.gaps.push(g);
+    if (bytes) m.dbgWrite(...bytes);
+    return { m, g, staged };
+  };
+  const a = listed(), e = step(a.m, LO + 4);
+  ok(e instanceof UnloadedCode && e.gap === a.g && /^pc 0x61000004 runs code of section 8 \(0x61000000\.\.0x61000020\) before the boot has loaded it/.test(e.message), `in a listed section: ${e.message ?? e}`);
+  ok(step(listed().m, LO + 4 + 0x40000000) instanceof UnloadedCode, 'and through the uncached view');
+  ok(step(listed(LO, [LO - 1, Uint8Array.of(0xf0, 0xf4)]).m, LO - 1) instanceof UnloadedCode, 'an instruction of two bytes, the second in it, is refused');
+  ok(step(listed(LO + 0x10).m, LO + 0x10) instanceof UnloadedCode, 'a part loaded: the rest is refused');
+  const b = listed();
+  ok(step(b.m, LO - 1) === LO && step(b.m, LO + 0x20) === LO + 0x21, 'control: the bytes on both sides of it run');
+  b.g.lo = LO + 0x10;
+  ok(step(b.m, LO + 4) === LO + 5, 'a part loaded: it runs');
+  b.staged.gaps.length = 0;
+  ok(step(b.m, LO + 0x10) === LO + 0x11, 'all loaded: it runs');
+  // a read's end (BootLoader.arrived): the list shrinks by it, and a byte stored in its range since the fill is named
+  const c = listed(LO, [LO, new Uint8Array(0x20).fill(0xa5)]), L = { s: { lab: { sim: { m: c.m } } }, staged: c.staged, early: [] };
+  BootLoader.prototype.arrived.call(L, { ram: LO + 0x40000000, len: 0x10 });
+  ok(c.g.lo === LO + 0x10 && c.staged.gaps.length === 1 && L.early.length === 0, 'a read\'s end: its part leaves the list, no early store');
+  c.m.dbgWrite(LO + 0x13, Uint8Array.of(0));
+  BootLoader.prototype.arrived.call(L, { ram: LO + 0x40000010, len: 0x10 });
+  ok(c.staged.gaps.length === 0 && same(L.early.map((x) => x.at), [LO + 0x13]), `a store before the read's end: ${JSON.stringify(L.early)}`);
+  ok(step(machine(null), LO + 4) === LO + 5, 'control: without the option nothing is refused');
   return t;
 }
 
@@ -135,6 +194,9 @@ export async function loaderSession() {
   const { LOADER_STAND_INS } = await import('../src/lab/loader.mjs');
   const rom = loadImage(), f = sectionsFact(), plan = bootLoads(rom, IMAGE_BASE, f).sections, h = (v) => '0x' + (v >>> 0).toString(16);
   const quiet = { say: () => {} };
+  // where a session stands: the GUI's state, and whether the display composes
+  const STATE_SCREEN = '108', at = (ps) => { let c = 'composed'; try { ps.frame('here', true); } catch (e) { c = e.message; } return `${ps.lab.state().toString(16)} ${c}`; };
+  // MENU as the session's first input
   const menu = (s) => { const r = s.step('menu'); return r.ok ? `${r.gui} ${r.frame}` : `failed: ${r.error}`; };
 
   // the RAM around each read, as the device ends it
@@ -176,9 +238,17 @@ export async function loaderSession() {
     // after it the task prints on the debug UART itself: core 2's mark at its entry, then its one line
     const said = lab.sim.m.devices.uart.lines.filter(([core]) => core === 2).map(([, text]) => text);
     ok(said.length === 2 && said[0] === '2' && /^\w+\n$/.test(said[1]), `${MODEL}: core 2's prints ${JSON.stringify(said)}`);
+    const W = L.waits, load = (n) => [sections[n - 1][0].t0_ns, sections[n - 1].at(-1).t1_ns], ms = (x) => (x / 1e6).toFixed(1);
+    ok(W.map((w) => w.stages).join() === '4,7,10' && load(4)[1] < W[0].t1 && load(7)[1] > W[0].t1 && load(7)[1] < W[1].t1 && W[1].t1 < load(8)[0] && load(10)[1] > W[2].t0 && load(10)[1] < W[2].t1,
+      `${MODEL}: CPU 0's waits ${W.map((w) => `for ${w.stages} at ${ms(w.t0)}..${ms(w.t1)}`)}; section 4 in at ${ms(load(4)[1])}, 7 at ${ms(load(7)[1])}, 8 at ${load(8).map(ms).join('..')}, 10 at ${ms(load(10)[1])}`);
+    const traced = (c) => [...c.run_devices.values()].reduce((n, e) => n + e.n, 0), was = [ses.cpu1, ses.cpu3].map(traced), dbg = { ...ses.cpu1.dbgsup };
+    ok(dbg.reads.some((n) => n) && L.early.length === 0, `${MODEL}: the debug block's accesses in the loads ${JSON.stringify(dbg)}, no early store ${JSON.stringify(L.early)}`);
     const used = s.player.stand_ins_in_use();
     ok(LOADER_STAND_INS.every((x) => used.includes(x)) && !REPLACED.some((x) => used.includes(x)), `${MODEL}: the stand-ins ${used.filter((x) => REPLACED.includes(x) || LOADER_STAND_INS.includes(x))}`);
+    ok(at(ses) === `${STATE_SCREEN} composed`, `${MODEL}: the open ends at ${at(ses)}`);
     native = menu(s);
+    const now = [ses.cpu1, ses.cpu3].map(traced);
+    ok(now.every((n, i) => n > was[i]), `${MODEL}: cores 1's and 3's accesses are recorded after the loads: ${was} -> ${now}`);
     console.log(`${MODEL}: the ten sections in ${loads.length} reads and ${((loads.at(-1).t1_ns - loads[0].t0_ns) / 1e6).toFixed(1)} ms of lab time, the phase ${((L.t[1] - L.t[0]) / 1e6).toFixed(1)} ms, ${ran.length} + ${ses.cpu1.seg8.length} constructors; core 2 ${ses.cpu2.cores.state().insns} instructions`);
   } finally { s.close?.(); Snor.prototype.complete = complete; }
 
@@ -196,6 +266,19 @@ export async function loaderSession() {
     try { pl.open_session(); pl.close_session(); return 'opened'; } catch (e) { return e.message; }
   };
   const none = fails({ x_mutant: 'loader-nosnor' }), one = fails({ cpu1: 'stand-in' });
+  const all = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, loader: 'native', x_mutant: 'loader-all' }, env);
+  try {
+    all.open_session();
+    const W = all.session.loader.waits, lg = all.session.lab.sim.m.devices.snor.log;
+    ok(W.length === 1 && W[0].stages === 10 && lg.at(-1).t1_ns < W[0].t1, `${MODEL}: control: loader-all: the display's start waits for ${W.map((w) => w.stages)}`);
+  } finally { all.close_session(); }
+  if (MODEL !== 'E146') {
+    const soon = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, loader: 'native', x_mutant: 'loader-soon' }, env);
+    try {
+      soon.open_session();
+      ok(/^102 composite .*UNWRITTEN/.test(at(soon.session)), `${MODEL}: control: loader-soon: the open ends at ${at(soon.session)}`);
+    } finally { soon.close_session(); }
+  }
   ok(/98d00200/i.test(none), `${MODEL}: control: without the device: ${none.slice(0, 300)}`);
   ok(/needs CPUs 2 and 1 native/.test(one), `${MODEL}: control: CPU 1 stood in: ${one.slice(0, 200)}`);
   return t;
@@ -204,7 +287,7 @@ export async function loaderSession() {
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   let bad = 0;
   const session = process.argv.includes('--session');
-  for (const [name, f] of session ? [['session', loaderSession]] : [['units', snorUnits], ...(process.argv.includes('--units') ? [] : [['form', snorForm]])]) {
+  for (const [name, f] of session ? [['session', loaderSession]] : [['units', snorUnits], ['the guard', stagedUnits], ...(process.argv.includes('--units') ? [] : [['form', snorForm]])]) {
     const r = await f();
     console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}${r.bodies ? ` (${r.bodies.join(', ')})` : ''}`);
     r.bad.forEach((x) => console.log('  ', x));

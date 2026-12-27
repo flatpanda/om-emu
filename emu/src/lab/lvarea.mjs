@@ -13,7 +13,8 @@
 // lvArea makes the same calls in the same order and returns that rectangle, which H-REQ hands the TH API as to_target
 // and to_coordinate. That the camera's own TH request (mvr's builders, 0x50453c2e / 0x50453d88, not read) names the same
 // rectangle is I: the application measures its histogram there, and DISP_FRAME clips the subject frames to it (X,
-// 4:3 on the TFT: x 50..850, test/test_subject.mjs).
+// 4:3 on the TFT: x 50..850, test/test_subject.mjs). While magnify shows its picture the camera's request has another
+// rectangle, lvArea's `full`: the whole view, at every aspect ratio (magnifyWindow below).
 //
 // The source: S-SCENE's frame is the whole 4:3 sensor (SENSOR_FRAME) and the request crops the aspect ratio out of its
 // middle, as the camera's aspect ratios crop its sensor (I).
@@ -23,6 +24,7 @@
 // getter also gives the shape of the view, 3:2 there (X), and the fit reckons with it (1:1 is 960 x 480 and 640 x 480,
 // X). lvArea's `pixel` is the width of a pixel by its height from the two (docs/hle-gaps/4.2.md 4.2.13)
 import { liveArea, liveZoom } from '../fw/facts-system.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { FirmwareError, runtime } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 
@@ -36,38 +38,40 @@ const LIVE_KIND = 17;                       // CapHis's word 0x62b07cb8 for the 
 
 const rules = new WeakMap(), zooms = new WeakMap(), scratch = new WeakMap();
 // the body's functions (facts.mjs liveArea), undefined for an image without them; read once per block
-export function areaFns(img) { if (!rules.has(img)) rules.set(img, liveArea(img)); return rules.get(img); }
+export function areaFns(img) { if (!rules.has(img)) rules.set(img, ruleOf(img, 'liveArea', () => liveArea(img))); return rules.get(img); }
 
 // S-SCENE's window: the part of the sensor's frame the live view shows, drawn over the whole of it (scene.mjs renderFrame),
-// so that H-REQ's request, IMG1's rectangle and the histogram's area stay as they are (docs/hle-gaps/4.2.md 4.2.12; D
+// so that a move of it sends no request (docs/hle-gaps/4.2.md 4.2.12; D
 // unless tagged): {at: [u, v], part}, the middle in fractions of the frame and the share of its sides; null: all of it.
 // Read from memory alone, since the histogram's unit asks for a frame inside a device event.
 //
 // Magnify (the words: facts.mjs liveZoom, with the addresses): the application hands the capture driver the area, its
 // middle x, y in 1/200 of the whole frame from the frame's middle and the rate in percent, and that driver takes the area
 // out of the sensor's 5184 x 3888: 1728, 1032, 736, 514 and 364 pixels wide at the rates 300 to 1400 (X), 5184 over the
-// rate within 2 %. A-LVZOOM: the through image shows that area over its whole rectangle, enlarged by the rate itself.
-// The area's shape is not the rectangle's: the application lets its middle go, in 1/200 of the frame, to 67, 80, 86, 90
-// and 93 sideways and 71, 83, 88, 92 and 94 down at the rates 300, 500, 700, 1000 and 1400 at Image Aspect 4:3, which is
-// 100 over the rate of the frame's width and 8/9 of that of its height, 3:2 (X; 1728 x 1152 at 3 times); at 1:1 42 and
-// 71 at 3 times, the same area inside the square's 3888. At 3:2 and 16:9 the limits down, 56 and 41, fit no such area, but
-// one about 1296 high (?). Whether the camera shows it 3:2, over the whole TFT, is not observed. The lab's window has the
-// frame's 4:3, so at the upper and lower edges it would leave the frame by 2.2 % of its height at 3 times: it is
-// kept inside, that much off the area's middle. At 1:1 the rectangle is the window's middle square, a fourth of the
-// sensor's width at 3 times where the area has a third.
+// rate within 2 %. A-LVZOOM: the through image shows that area, enlarged by the rate itself.
+// Its shape is the display's, not the aspect ratio's (docs/hle-gaps/4.2.md 4.2.22). The application keeps the area's
+// middle so far inside the aspect ratio's picture that an area as wide as the frame over the rate, with the shape of
+// the view (3:2 on the TFT), stays in it (0x50bd5987, the area at 0x50bd5c55..0x50bd5ce1): in 1/200 of the frame to 67
+// and 71 at 3 times and Image Aspect 4:3, 67 and 56 at 3:2, 67 and 41 at 16:9, 42 and 71 at 1:1 (X; the 3:2 and the
+// 16:9 picture less 11 and 14 of its 600 rows). MVR's request for the enlarged picture (0x5045296b, and the same way
+// on the E144 family) takes the area's whole width and of its height what has the panel's shape (0x50453a86), and
+// fills the view with it, centred there, whatever the aspect ratio (0x50452c34..0x50452c6b, from the through command's
+// second rectangle). So the lab's window, which has the frame's 4:3, is drawn over the whole frame and H-REQ crops the
+// view's shape out of its middle, as it does the aspect ratio's. shape: the crop's share of the frame's sides, by
+// which the window is kept in the frame where the words lie past the application's limits.
 // The word `shown` tells the magnified picture from the first press, which only draws the area's frame. E118, E120 and
 // E122 keep the three in settings instead, whose values the caller passes as {shown, at, rate} (play.mjs lv_window;
 // `at` x in the high half, y in the low; docs/model-survey.md finding 187).
-export function zoomFns(img) { if (!zooms.has(img)) zooms.set(img, liveZoom(img)); return zooms.get(img); }
+export function zoomFns(img) { if (!zooms.has(img)) zooms.set(img, ruleOf(img, 'liveZoom', () => liveZoom(img))); return zooms.get(img); }
 export const magnifyShown = (sim, m, kept = null) => m !== undefined && (m.settings === undefined ? sim.u32(m.shown) !== 0 : kept?.shown === 1);
-export function magnifyWindow(sim, m, kept = null) {
+export function magnifyWindow(sim, m, kept = null, shape = [1, 1]) {
   if (!magnifyShown(sim, m, kept)) return null;
   const s16 = (v) => v << 16 >> 16, half = (p) => { const b = sim.read(p, 2); return b[0] | b[1] << 8; };
   if (m.settings === undefined && !sim.read(m.on, 1)[0]) return null;
   const [x, y, rate] = (m.settings === undefined ? [half(m.x), half(m.y), half(m.rate)] : [kept.at >>> 16, kept.at, kept.rate]).map(s16);
   if (rate <= 100) return null;
-  const part = 100 / rate, inside = (c) => Math.min(1 - part / 2, Math.max(part / 2, 0.5 + c / m.unit));
-  return { at: [inside(x), inside(y)], part };
+  const part = 100 / rate, inside = (c, half) => Math.min(1 - half, Math.max(half, 0.5 + c / m.unit));
+  return { at: [inside(x, part * shape[0] / 2), inside(y, part * shape[1] / 2)], part };
 }
 // The Digital Tele-converter: on where its setting is 1 and its ratio over 100 percent (the application's own test, facts.mjs
 // liveZoom tele); the middle of the frame, 100 over the ratio of its sides. on, ratio: the two settings' values. While
@@ -122,8 +126,8 @@ export function areaOn({ size, pixel = 1 }, panel) {
 export function pixelShape([w, h], [rw, rh]) { const p = (rw * h) / (rh * w); return Math.abs(p - 1) < 0.01 ? 1 : p; }
 
 // The live view's rectangle on the display the application has open: {size: [w, h], at: [x, y], view: [w, h], pixel,
-// aspect, style}; null on an image without the rule. device: the lab's, 'tft' or 'evf' (the firmware's property names
-// the same one after a switch, play.mjs)
+// aspect, style, full: {size, at} the view's own}; null on an image without the rule. device: the lab's, 'tft' or
+// 'evf' (the firmware's property names the same one after a switch, play.mjs)
 export function lvArea(lab, device) {
   const f = areaFns(lab.image);
   if (f === undefined) return null;
@@ -141,13 +145,14 @@ export function lvArea(lab, device) {
   lab.calls(f.view, { a0: at + AT.object, d0: 1, a1: at + AT.out, d1: at + AT.ratio }, undefined, undefined, LIMIT);
   const pair = (a = AT.out) => [lab.sim.u32(at + a), lab.sim.u32(at + a + 4)], view = pair(), ratio = pair(AT.ratio);
   lab.call(f.fit, { a0: at, d0: at + AT.kind, d1: at + AT.area, a1: at + AT.out }, null, null, LIMIT);
-  const size = pair(), org = [((view[0] - size[0]) >>> 1) & ~1, (view[1] - size[1]) >>> 1];
+  const size = pair(), org = [((view[0] - size[0]) >>> 1) & ~1, (view[1] - size[1]) >>> 1], full = { size: view, at: [0, 0] };
   const style = device === 'evf' && lab.call(f.style, null, null, null, LIMIT).d0 === 1;
   if (style) {
     if (lab.call(f.corners, { d0: EVF_STYLE_RECORD, a0: at + AT.corners }, null, null, LIMIT).d0 & 0xFFFF) throw new FirmwareError('H-REQ: the layout table gives no record 4');
-    org[0] += u16(at + AT.corners); org[1] += u16(at + AT.corners + 2);
+    full.at = [u16(at + AT.corners), u16(at + AT.corners + 2)];
+    full.at.forEach((v, i) => { org[i] += v; });
   }
   if (!(size[0] > 0 && size[1] > 0 && size[0] <= view[0] && size[1] <= view[1])) throw new FirmwareError(`H-REQ: the live view's area ${size} is not in its view ${view}`);
   if (!(ratio[0] > 0 && ratio[1] > 0)) throw new FirmwareError(`H-REQ: the view getter gives the shape ${ratio}`);
-  return { size, at: org, view, pixel: pixelShape(view, ratio), aspect, style };
+  return { size, at: org, view, pixel: pixelShape(view, ratio), aspect, style, full };
 }

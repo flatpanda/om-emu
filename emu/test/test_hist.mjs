@@ -121,7 +121,7 @@ export async function histLiveSession() {
         if (k >= 100) throw new Error('no histogram run began in 200 ms');
         s.idle_slice(lab.lab_time() + 2e6);
       }
-      pl.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });
+      pl.run_input({ type: 'scene', change: { preset: 'chart', liveview: true } });
       idle(1500);
       const after = reads.slice(before), kept = after.filter((r) => r.unit?.source === false), counted = after.filter((r) => r.unit?.source === true);
       const used = pl.stand_ins_in_use();

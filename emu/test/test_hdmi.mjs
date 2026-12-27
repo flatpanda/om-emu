@@ -2,7 +2,7 @@
 // 4.9):
 //   hdmiUnits    without firmware: no port without the machine's option; the sink's EDID blocks sum to 0; the plug
 //                raises the sink's lines (0x08 bits 3, 4), the pin's level and its status bit, IRQ 109 follows status &
-//                enable and a write clears the status bits it names; the lane word keeps the lanes it names; an E-DDC
+//                enable, and a write clears the status bit only with the pin low; the lane word keeps the lanes it names; an E-DDC
 //                read (command 130) fills the DDC buffer from the sink's EDID at 256 x segment + offset, sets 0x94 bits
 //                7 and 5 at once, and IRQ 239 follows 0x90 & 0x98, the summary's bit 4 0x94 & 0x9c; the buffer reads by
 //                bytes and words; refused: a plug without an EDID, a second plug, another doorbell store or a read of
@@ -42,8 +42,9 @@
 //                without A15 (CTRL3 0x41) and, with it, the GUI's three OSD planes at 1920 x 1080 and its pixels; the
 //                unplug back to the TFT (TRA 588, property 1, cmd 45, no errlog) and the TFT's GUI; control: with
 //                S-PROP held at the panel's value setOutputType takes its other branch and channel 0 has no plane.
-//                The plug's step ends with both output changes done (play.mjs hdmi_rest), also as a session's first
-//                input; control: the mutant no-chain-rest ends it between them, the TFT's frame refused.
+//                The plug's step ends with both output changes done (play.mjs hdmi_rest), as a session's first input
+//                and in each eighth of the TFT's frame; control: the mutant no-chain-rest ends it between them, the
+//                HDMI device alone open and the TFT's frame refused at some of these times.
 //                Under the default K-DISPTASK (since 2026-12-03; OM_EMU_DISPLAY=lab before): the SCDC write's poll ends on
 //                the DISPLAY task at PSW 0xf00 with 0x94's bits 7, 6, IRQ 239 taken after its read (A-HDMIDDCW); control:
 //                the write's bits set at its command, the handler takes them and the poll spins
@@ -59,7 +60,10 @@
 //   hdmiLiveSession  (firmware, E143, E146 or E147; the same) S-SCENE's live view on and the cable in: channel 0 shows
 //                the scene's middle 4:3 part, luma by luma, under the GUI, the TFT its own; a moving scene, S1, the
 //                menu and playback over it and the way back, a shot's picture, the unplug (no attach, no permit, the
-//                TFT's IMG1) and a second plug. Control: with no request (hdmi-no-view) channel 0 has the GUI alone
+//                TFT's IMG1) and a second plug; the eye at the finder and away with the cable in, in playback too, and
+//                the unplug at the finder; a shot, the plug, PLAY and INFO, the picture over the whole output.
+//                Controls: with no request (hdmi-no-view) channel 0 has the GUI alone; with a late one
+//                (hdmi-late-request; E146, E147) the picture has the live view's place and INFO stops
 //   hdmiSinkSession  (firmware, E143, E146 or E147; docs/hle-gaps/4.9.md 4.9.12) the default control, one session, the
 //                sinks 720p60, 1080p50, dvi, 480p60 and 1080i60 one after the other: the opened word's format (4, 14,
 //                13, 0, 10), the channel's timing, TSYSCTRL (0 for dvi, with no packet on), the AVI infoframe's VIC,
@@ -76,8 +80,15 @@
 //                lines one at a time with the output open: receiver sense out for 500 ms does nothing, detect for 100 ms
 //                is reported on E143 alone, for 300 ms on the three, and sense for good posts 0x04020201 on the check's
 //                22nd pass. Control (E146, E147): with the other bit of 0x92 for the rise the short drop leaves a
-//                second check
-//   node emu/test/test_hdmi.mjs [--session] [--camapp3] [--menu] [--live] [--sinks] [--loss]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
+//                second check. The pin's interrupt is a level (4.9.15): turned on by the close with the cable in it runs the
+//                check again, so E146 and E147 try a refused EDID once more; control: with a rise alone they do not
+//   hdmiForceSession  (firmware, E143, E146 or E147; docs/hle-gaps/4.9.md 4.9.15) an EDID whose sum is wrong: E146 and E147 show the
+//                warning "No Connection", where MENU has the application call shutDown(1, 6): the power-off runs to its
+//                last write and the session ends as off, without an error, with the reason FORCE and the key in the
+//                step's record, the status and the refusal of the next input; with --sleep on it is not taken for the
+//                sleep, also from an idle slice. E143 shows no warning and stays on. Control: without the watch on
+//                shutDown the step ends in an error
+//   node emu/test/test_hdmi.mjs [--session] [--camapp3] [--menu] [--live] [--sinks] [--loss] [--force]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
 import { createMachine, HDMI_WINDOW, HDMI_DOORBELL } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
@@ -129,7 +140,9 @@ function deviceTests(ok) {
   hdmi.hpdWrite('enable', hpd.bit, 4, false);
   ok(intc.line[hpd.irq] === 1 && hdmi.hpdRead('enable', 4, false) === hpd.bit, 'IRQ 109 is high while status & enable');
   hdmi.hpdWrite('status', hpd.bit, 4, false);
-  ok(intc.line[hpd.irq] === 0 && hdmi.hpdRead('status', 4, false) === 0 && hdmi.hpdRead('level', 4, false) === hpd.level_bit, 'a write clears the status bit it names, the IRQ drops, the level stays');
+  ok(intc.line[hpd.irq] === 1 && hdmi.hpdRead('status', 4, false) === hpd.bit && hdmi.hpdRead('level', 4, false) === hpd.level_bit, 'a write to the status bit of a high pin leaves it, and the IRQ high (type 0 is a level)');
+  hdmi.hpdWrite('enable', 0, 4, false);
+  ok(intc.line[hpd.irq] === 0, 'the IRQ drops with the enable');
   ok(throwsAs(() => hdmi.hpdWrite('level', 0, 4, false), BUS) && throwsAs(() => hdmi.hpdRead('status', 2, false), BUS), 'a write to the level word and a halfword read are bus errors');
   ok(throwsAs(() => bell((PLUG << 24) >>> 0), BUS) && throwsAs(() => hdmi.doorbell(HDMI_DOORBELL, 4 << 24, 4, false), BUS), 'a second plug and another doorbell store are bus errors');
   set(0x99, 0x57);
@@ -205,10 +218,12 @@ function deviceTests(ok) {
     return r;
   };
   const moved = [lines(HPD), lines(HPD | RX_SENSE), lines(RX_SENSE), lines(HPD | RX_SENSE)];
-  ok(JSON.stringify(moved) === JSON.stringify([[8, 4, 1, 0, 1], [0x18, 8, 1, 0, 1], [0x10, 1, 0, 0, 1], [0x18, 2, 1, 1, 1]]), `sense out and in, detect out and in: ${JSON.stringify(moved)}`);
+  ok(JSON.stringify(moved) === JSON.stringify([[8, 4, 1, 1, 1], [0x18, 8, 1, 1, 1], [0x10, 1, 0, 1, 1], [0x18, 2, 1, 1, 1]]), `sense out and in, detect out and in: ${JSON.stringify(moved)}`);
   ok([LINES << 24 | 0x18, LINES << 24 | 0x04, LINES << 24 | 0x100].every((v) => throwsAs(() => bell(v >>> 0), BUS)), 'LINES that change nothing or name another bit are bus errors');
   // the unplug: the sink's lines and the pin fall, 0x92 bits 0 and 2 (A-HDMI-1)
   bell((UNPLUG << 24) >>> 0);
+  hdmi.hpdWrite('status', hpd.bit, 4, false);
+  ok(hdmi.hpdRead('status', 4, false) === 0, 'a write clears the status bit once the pin is low');
   ok(rd(0x08) === 0 && hdmi.hpdRead('level', 4, false) === 0 && hdmi.reg[0x92] === 0x05 && (rd(0x90) & 0x04), `the unplug drops the sink's lines and the pin and sets 0x92 bits 0 and 2 (0x${hdmi.reg[0x92].toString(16)})`);
   ok(throwsAs(() => bell((UNPLUG << 24) >>> 0), BUS) && throwsAs(() => bell(((LINES << 24) | HPD) >>> 0), BUS), 'an unplug and LINES without the cable are bus errors');
   set(0xa80, 0); set(0xa81, 128); set(0xa83, 130);
@@ -503,16 +518,33 @@ async function camapp3Body(ok, bad) {
       `control, the write's bits at its command: the handler clears them (0x94 0x${dev.reg[0x94].toString(16)}) and the poll spins: ${err?.slice(0, 200)}`);
   }
   cw.close_session();
-  // the plug as a session's first input (the default control): its step ends with the TFT's frame composed; the control,
-  // the mutant no-chain-rest: between the two output changes, the HDMI device alone open and the TFT's frame refused
+  // the plug's end (the default control): a session's first input, then once more in each eighth of the TFT's frame. Its
+  // step ends with both devices open and the TFT's frame composed. The control, the mutant no-chain-rest: it ends
+  // between the two output changes, the HDMI device alone open, and the TFT's frame is refused there (its channel
+  // closed: ch 2, CTRL 0x0004) once a frame has latched that. The TFT closes about half a frame before the end on E143
+  // (X: refused at four of the eight), more than one before it on E146 and E147, so one plug alone shows it by luck
+  const PHASES = 8, IDLE = (pl, to) => { const { session: s, session: { lab } } = pl; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
   for (const x_mutant of [undefined, 'no-chain-rest']) {
     const cf = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on', ...(x_mutant ? { x_mutant } : {}) }, env);
     cf.open_session();
-    const r = cf.run_input({ type: 'hdmi', action: 'plug' }), opened = cf.session.lab.sim.u32(OPENED_WORD) >>> 0;
-    let err = null;
-    try { cf.session.frame('boundary', true); } catch (e) { err = e.message; }
-    ok(x_mutant ? opened === HDMI_CODE >>> 0 && !r.output_rest && /FEATURE_UNOBSERVED/.test(err ?? '') : opened === (HDMI_CODE | 1) >>> 0 && r.output_rest?.both === true && err === null,
-      `the plug as the first input${x_mutant ? `, the mutant ${x_mutant} (control)` : ''}: opened 0x${opened.toString(16)}, ${JSON.stringify(r.output_rest ?? null)}, the TFT's frame ${err?.slice(0, 200) ?? 'composed'}`);
+    const { session: s, session: { lab } } = cf, tft = lab.sim.m.devices.vsc.ch[2], seen = [];
+    for (let k = -1; k < PHASES; k++) {
+      if (k >= 0) {
+        cf.run_input({ type: 'hdmi', action: 'unplug' });
+        IDLE(cf, lab.lab_time() + 1200e6);
+        const frame = tft.curLen * tft.curLineNs;
+        IDLE(cf, Math.round(tft.frameStart + frame * (1 + k / PHASES)));
+      }
+      const r = cf.run_input({ type: 'hdmi', action: 'plug' }), opened = lab.sim.u32(OPENED_WORD) >>> 0;
+      let err = null;
+      try { s.frame('boundary', true); } catch (e) { err = e.message; }
+      seen.push({ opened: opened.toString(16), both: r.output_rest?.both ?? null, frame: err === null ? 'composed' : /FEATURE_UNOBSERVED pc \S+ ch 2 off 0x0004/.test(err) ? 'closed' : err.slice(0, 160) });
+      IDLE(cf, lab.lab_time() + 2000e6);                                    // past the display's guard between two device changes
+    }
+    const one = (HDMI_CODE >>> 0).toString(16), two = ((HDMI_CODE | 1) >>> 0).toString(16), n = (f) => seen.filter((x) => x.frame === f).length;
+    ok(x_mutant ? seen.every((x) => x.opened === one && x.both === null) && n('closed') > 0 && n('closed') + n('composed') === seen.length
+      : seen.every((x) => x.opened === two && x.both === true && x.frame === 'composed'),
+    `the plug at ${seen.length} times${x_mutant ? `, the mutant ${x_mutant} (control)` : ''}: ${JSON.stringify(seen)}`);
     cf.close_session();
   }
 }
@@ -662,7 +694,7 @@ async function liveBody(ok) {
   const live = (c) => good(c) && !!(c.drawn & 1) && c.same > 0.8;
 
   const pl = open(), s = pl.session, lab = s.lab;
-  pl.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });
+  pl.run_input({ type: 'scene', change: { preset: 'chart', liveview: true } });
   ok(img0(lab, 0) === 0 && s.hdmi_view.sends === 0 && !(lab.sim.u32(PERMIT_WORD) & 4), `${MODEL}: with no cable the live view is the panel's alone`);
   plug(pl);
   const first = look(pl);
@@ -709,12 +741,55 @@ async function liveBody(ok) {
   plug(pl);
   const second = look(pl);
   ok(live(second), `${MODEL}: a second plug: ${text(second)}`);
+  // the eye at the finder and away with the cable in: the panel changes under the HDMI output, which stays; then the
+  // same from playback, and the unplug at the finder. A plug on the EVF leaves the same state (0x8006)
+  const eye = (value) => { pl.run_input({ type: 'switch', id: 'eye', value }); idle(pl, 500); }, HDMI = lab.sim.u32(OPENED_WORD) & 0xFF000004;
+  const on = (dev, mask, prop, connect) => {
+    const c = lab.compose(dev, true, true), at = [lab.sim.u32(OPENED_WORD) >>> 0, lab.props.get(lab.prop_device), lab.b2_snapshot().connect];
+    return [s.device === dev && c.status === 'NONE' && at.join() === [(HDMI | mask) >>> 0, prop, connect].join(), `${s.device} ${at.map((v) => v.toString(16))}, ${c.status}`];
+  };
+  for (const [name, value, ...want] of [['at the finder', 1, 'evf', 2, 24, 0x8006], ['away', 0, 'tft', 1, 17, 0x8003]]) {
+    eye(value);
+    const [there, what] = on(...want), c = look(pl);
+    ok(there && live(c), `${MODEL}: the eye ${name} with the cable in: ${what}; ${text(c)}`);
+  }
+  key(pl, 'play'); eye(1);
+  const [there, what] = on('evf', 2, 24, 0x8006), inPlay = look(pl);
+  ok(there && good(inPlay) && (inPlay.drawn & 1), `${MODEL}: the eye at the finder in playback with the cable in: ${what}; ${text(inPlay)}`);
+  key(pl, 'play');
+  pl.run_input({ type: 'hdmi', action: 'unplug' }); idle(pl, 1000);
+  const out = lab.compose('evf', true, true);
+  ok(lab.sim.u32(OPENED_WORD) === 2 && s.device === 'evf' && out.status === 'NONE' && (out.header.drawn & 1), `${MODEL}: the unplug at the finder: opened ${lab.sim.u32(OPENED_WORD)}, ${s.device}, ${out.status} drawn ${out.header.drawn}`);
   pl.close_session();
+
+  // a shot before the plug: at PLAY the live view's request still waits for the application's histogram to end. It is
+  // dropped then: playback's picture has the whole output on channel 0, and INFO's detail view measures it. Control
+  // (E146 and E147; E143's application ends its through image at PLAY by ctrlAutoThrough): the request sent all the
+  // same gives the picture the live view's place, and the detail view's histogram ends the session
+  for (const mutant of [undefined, ...(MODEL === 'E143' ? [] : ['hdmi-late-request'])]) {
+    const ps = open(mutant), sp = ps.session;
+    ps.run_input({ type: 'scene', change: { preset: 'chart', liveview: true } });
+    key(ps, 's2'); idle(ps, 2000);
+    plug(ps);
+    const { waits } = sp.hdmi_view;
+    key(ps, 'play'); idle(ps, 500);
+    const p = sp.lab.sim.m.devices.vsc.img1(0), at = p && [p.x0, p.y0, p.w, p.h];
+    let err = null;
+    try { err = ps.run_input({ type: 'key', id: 'info', action: 'down' }).error ?? null; if (!err) { idle(ps, 150); ps.run_input({ type: 'key', id: 'info', action: 'up' }); idle(ps, 500); } } catch (e) { err = e.message; }
+    ok(waits && (mutant ? JSON.stringify(at) === JSON.stringify([...VIEW.at, ...VIEW.size]) && /HIST_UNMODELLED/.test(err ?? '') : JSON.stringify(at) === '[0,0,1920,1080]' && err === null),
+      `${MODEL}: a shot, the plug, PLAY and INFO${mutant ? `, the mutant ${mutant} (control)` : ''}: a request waited (${waits}), the picture at ${JSON.stringify(at)}, INFO ${err?.slice(0, 200) ?? 'ok'}`);
+    if (!err) {
+      key(ps, 'play'); idle(ps, 500);
+      const c = look(ps);
+      ok(live(c), `${MODEL}: and the live view is back after it: ${text(c)}`);
+    }
+    try { ps.close_session(); } catch { /* the session stopped */ }
+  }
 
   // the aspect ratios whose view is larger than the scene's part (16:9 1920 x 1080, 3:2 1620 x 1080), and back: each
   // written before a shot, after which the application's histogram asks for the new area (play.mjs hist_message)
   const as = open(), sa = as.session, ASPECT = areaFns(sa.lab.image).aspect;
-  as.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });
+  as.run_input({ type: 'scene', change: { preset: 'chart', liveview: true } });
   plug(as);
   for (const [name, code, size] of [['16:9', 3, [1920, 1080]], ['3:2', 2, [1620, 1080]], ['1:1', 4, [1080, 1080]], ['4:3', 1, [1440, 1080]]]) {
     sa.set(ASPECT, code);
@@ -727,7 +802,7 @@ async function liveBody(ok) {
   as.close_session();
 
   const cl = open('hdmi-no-view');
-  cl.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });
+  cl.run_input({ type: 'scene', change: { preset: 'chart', liveview: true } });
   plug(cl);
   const none = look(cl);
   ok(good(none) && none.drawn > 0 && !(none.drawn & 1) && none.same < 0.5, `${MODEL}: control, without the attach channel 0 has the GUI alone: ${text(none)}`);
@@ -828,7 +903,7 @@ async function sinkBody(ok) {
 
   // the live view: a 480p output shows the whole 4:3 scene on its 720 x 480, whose pixels are not square; 720p after it
   const lv = open(), ls = lv.session, view = ls.hdmi_view;
-  lv.run_input({ type: 'scene', change: { preset: 'static', liveview: true } });
+  lv.run_input({ type: 'scene', change: { preset: 'chart', liveview: true } });
   for (const [name, size, at] of [['480p60', [720, 480], [0, 0]], ['720p60', [960, 720], [160, 0]]]) {
     plug(lv, name);
     const c = ls.lab.compose('hdmi', true, true), sends = view.sends;
@@ -896,7 +971,7 @@ async function lossBody(ok) {
     const s = pl.session, { lab } = s, dev = lab.sim.m.devices.hdmi, x = { pl, s, lab, dev };
     const now = () => (lab.lab_time() - x.t0) / 1e6;
     const mark = () => {
-      Object.assign(x, { t0: lab.lab_time(), e0: lab.kernel.errors.length, u0: lab.uiin_codes.length, outs: [], command: [], format: 0, posted: [] });
+      Object.assign(x, { pinOn: [], t0: lab.lab_time(), e0: lab.kernel.errors.length, u0: lab.uiin_codes.length, outs: [], command: [], format: 0, posted: [] });
       for (const k of Object.keys(at)) x[k] = [];
     };
     mark();
@@ -910,6 +985,8 @@ async function lossBody(ok) {
     const read0 = dev.ddcRead.bind(dev), write0 = dev.write.bind(dev);
     dev.ddcRead = () => { read0(); x.command.push(now()); };
     dev.write = (off, v, w, dbg) => { write0(off, v, w, dbg); if (off === VIDEOFMT) x.format++; };
+    const hpd0 = dev.hpdWrite.bind(dev);
+    dev.hpdWrite = (word, v, w, dbg) => { hpd0(word, v, w, dbg); if (word === 'enable' && v & dev.cfg.hpd.bit) x.pinOn.push(now()); };
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const errs = () => lab.kernel.errors.slice(x.e0).filter(([c]) => !EXPECTED_ERRLOG.has(c)).map(([c]) => c >>> 0);
     const reports = () => lab.uiin_codes.slice(x.u0).filter(([, c]) => c === HDMI_REPORT).length;
@@ -926,6 +1003,7 @@ async function lossBody(ok) {
     return Object.assign(x, { mark, idle, errs, reports, plug, lines, opened: () => lab.sim.u32(OPENED_WORD) });
   };
   const apart = (t) => t.slice(1).map((v, i) => v - t[i]);
+  const inOneGo = (t) => t.length === 6 && t[5] - t[0] < 1;
   const ticks = (d) => d >= 1000 && d < 1020;                        // 1000 ticks, to the next tick or frame
 
   // a sink that acknowledges no E-DDC read
@@ -934,8 +1012,9 @@ async function lossBody(ok) {
   let st = x.s.hdmi_status();
   ok(x.pl.stand_ins_in_use().includes('A-HDMINACK') && st.sink === 'noddc' && st.ddc_reads === 0 && st.ddc_refused === x.command.length, `${MODEL} noddc: A-HDMINACK in use, every read refused: ${J(st)}, ${x.command.length}`);
   if (retries) {
-    ok(x.command.length === 6 && x.command[5] - x.command[0] < 1 && x.outs.every((v) => v === 2) && x.retry.length === 6,
+    ok(x.command.length === 12 && inOneGo(x.command.slice(0, 6)) && x.outs.every((v) => v === 2) && x.retry.length === 12,
       `${MODEL} noddc: six commands in one go, each wait ended by pattern 2 and "DDC RETRY": ${J(x.command)}, out ${x.outs}, ${x.retry.length}`);
+    ok(x.pinOn.length === 1 && inOneGo(x.command.slice(6)) && x.command[6] - x.pinOn[0] < 10, `${MODEL} noddc: six more when the close turns the pin's interrupt on, and no third time: ${J(x.pinOn)}`);
     ok(J(x.errs().slice(0, 2)) === J([EDID_GAVE_UP, CHECK_FAILED]) && x.reports() === 1, `${MODEL} noddc: the read's errlog, the check's and the connect report: ${x.errs().map(hex)}, ${x.reports()}`);
   } else {
     ok(x.command.length === 4 && apart(x.command).every(ticks) && x.outs.length === 3 && x.outs.every((v) => v === x.outs[0] && ![1, 2, 3].includes(v)) && x.retry.length === 0,
@@ -954,7 +1033,7 @@ async function lossBody(ok) {
   x = open();
   x.plug(null, 1100, () => { x.dev.win[W_DDC_REFUSE >> 2] = 2; });
   st = x.s.hdmi_status();
-  if (retries) ok(x.command.length === 7 && J(x.outs) === J([1, 2, 2, 2, 2, 2, 2]) && st.edid_state !== '0xf0' && J(x.errs().slice(0, 2)) === J([EDID_GAVE_UP, CHECK_FAILED]), `${MODEL}: block 1 refused: six tries of it: out ${x.outs}, ${J(st)}, ${x.errs().map(hex)}`);
+  if (retries) ok(J(x.outs.slice(0, 7)) === J([1, 2, 2, 2, 2, 2, 2]) && x.command.length === x.outs.length && (x.pinOn.length ? x.command.length === 14 && x.command[7] > x.pinOn[0] : x.command.length === 7) && st.edid_state !== '0xf0' && J(x.errs().slice(0, 2)) === J([EDID_GAVE_UP, CHECK_FAILED]), `${MODEL}: block 1 refused: six tries of it: out ${x.outs}, ${J(st)}, ${x.errs().map(hex)}`);
   else ok(x.command.length === 2 && J(x.outs) === '[1,1]' && ticks(x.waited[1] - x.waited[0]) && st.edid_state === '0xf0' && x.reports() === 1 && x.errs().length === 0, `${MODEL}: block 1 refused: after 1000 ticks the base block in the buffer passes for it: ${J(x.waited)}, out ${x.outs}, ${J(st)}, ${x.errs().map(hex)}`);
   x.pl.close_session();
 
@@ -962,10 +1041,20 @@ async function lossBody(ok) {
   x = open();
   x.plug(null, 2400, () => { x.dev.winBytes.set(sinkEdid({ checksum: false }), EDID); });
   const at50 = x.openWait;
-  ok(J(x.errs().slice(0, 3)) === J([EDID_GAVE_UP, CHECK_FAILED, OPEN_NO_EDID]) && x.command.length === 6 && x.reports() === 1, `${MODEL}: a bad checksum: the read's, the check's and the open's errlog: ${x.errs().map(hex)}, ${x.command.length} reads, ${x.reports()}`);
+  ok(J(x.errs().slice(0, 3)) === J([EDID_GAVE_UP, CHECK_FAILED, OPEN_NO_EDID]) && x.command.length === (waitsOutDrops ? 12 : 6) && x.pinOn.length === (waitsOutDrops ? 1 : 0) && x.reports() === 1, `${MODEL}: a bad checksum: the read's, the check's and the open's errlog: ${x.errs().map(hex)}, ${x.command.length} reads, ${x.reports()}`);
   ok(at50.length === 50 && at50[49] - at50[0] >= 49 * 20 && at50[49] - at50[0] < 49 * 22 && x.format === 0 && x.lab.sim.u32(HDMI_WINDOW + W_SCDC_WRITES) === 0,
     `${MODEL}: the open waits 50 times 20 ms for an EDID and writes no format: ${at50.length}, ${at50[49] - at50[0]} ms, ${x.format}`);
   x.pl.close_session();
+  // the control: the pin's status bit set by a rise alone, as the model had it; the second try does not come
+  if (waitsOutDrops) {
+    x = open();
+    const setPin0 = x.dev.setPin.bind(x.dev), hold0 = x.dev.hold.bind(x.dev);
+    x.dev.hold = () => {};
+    x.dev.setPin = (high) => { const rise = high && !x.dev.pin; setPin0(high); if (rise) hold0(); };
+    x.plug(null, 2400, () => { x.dev.winBytes.set(sinkEdid({ checksum: false }), EDID); });
+    ok(x.command.length === 6 && x.pinOn.length === 1, `${MODEL}: control, with a rise alone the close's enable brings no second try: ${x.command.length} reads, ${J(x.pinOn)}`);
+    x.pl.close_session();
+  }
 
   // the lines one at a time, with the output open
   const HDMI_AND_TFT = (HDMI_CODE | 1) >>> 0;
@@ -1015,8 +1104,72 @@ async function lossBody(ok) {
   x.mark();
   x.lines(HPD);
   x.idle(2400);
-  ok(x.pass.length === 22 && J(x.posted) === J([SINK_LOST]) && x.post[0] > 2200 && x.post[0] < 2240 && x.reports() === 0, `${MODEL}: sense out for good: ${hex(x.posted[0] ?? 0)} after ${x.post[0]} ms, on pass ${x.pass.length}, no disconnect report (${x.reports()})`);
+  ok(x.pass.filter((t) => t <= x.post[0]).length === 22 && J(x.posted) === J([SINK_LOST]) && x.post[0] > 2200 && x.post[0] < 2240 && x.reports() === 0, `${MODEL}: sense out for good: ${hex(x.posted[0] ?? 0)} after ${x.post[0]} ms, on pass ${x.pass.length}, no disconnect report (${x.reports()})`);
+  x.idle(600);
+  ok(x.pinOn.length > 0 && x.pinOn.every((on) => x.pass.some((t) => t >= on && t < on + 10)), `${MODEL}: each close after it turns the pin's interrupt on, and the check runs at once: ${J(x.pinOn)}, ${J(x.pass.slice(22))}`);
   x.pl.close_session();
+}
+
+// MENU on the warning a failed connection leaves (docs/hle-gaps/4.9.md 4.9.15)
+export async function hdmiForceSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  try { await forceBody(ok); } catch (e) { ok(false, `${(await import('../src/fw/model.mjs')).MODEL}: session: ${e.message.slice(0, 600)}`); }
+  return { checks, bad };
+}
+async function forceBody(ok) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { POWER_OFF } = await import('../src/lab/power.mjs');
+  const { runtime } = await import('../src/lab/hle.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const J = JSON.stringify, FORCE = 6, warns = MODEL !== 'E143';
+  // a session with the refused EDID, up to the warning (or as long on E143)
+  const open = (opts = {}) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: 'auto', hdmi: 'on', ...opts }, env);
+    pl.open_session();
+    const s = pl.session, { lab } = s, dev = lab.sim.m.devices.hdmi, bell0 = dev.doorbell;
+    dev.doorbell = (...a) => { dev.winBytes.set(sinkEdid({ checksum: false }), EDID); return bell0.apply(dev, a); };
+    pl._apply({ type: 'hdmi', action: 'plug' });
+    for (const to = lab.lab_time() + 5e9; lab.lab_time() < to && lab.state_names.get(lab.state()) !== 'SS_COMMON/ID_ST_WARNING';) s.idle_slice(Math.min(to, lab.lab_time() + 50e6));
+    return pl;
+  };
+  const gui = (pl) => pl.session.lab.state_names.get(pl.session.lab.state());
+  const MENU = { type: 'key', id: 'menu' };
+  let pl = open();
+  ok(pl.phase !== 'error' && (gui(pl) === 'SS_COMMON/ID_ST_WARNING') === warns, `${MODEL}: ${warns ? 'the warning' : 'no warning'} after a refused EDID: ${gui(pl)}, ${pl.phase}`);
+  let off = null;
+  const close0 = pl.power_close.bind(pl);
+  pl.power_close = (rec, run) => { const r = close0(rec, run); off = rec.power_off; return r; };
+  pl._apply(MENU);
+  if (!warns) {
+    ok(pl.phase === 'running' && pl.error === null && pl.own_off === null && pl.session.own_off === null, `${MODEL}: MENU does not switch the camera off: ${pl.phase} ${pl.error?.message.slice(0, 300) ?? ''}`);
+    pl.close_session();
+    return;
+  }
+  const own = pl.log.at(-1).record?.own_off;
+  ok(pl.phase === 'off' && pl.error === null && pl.session === null, `${MODEL}: MENU on it ends the session as off: ${pl.phase} ${pl.error?.message.slice(0, 400) ?? ''}`);
+  ok(own?.mode === 1 && own.reason === 'FORCE' && own.after?.what === 'key menu' && own.after.gui === 'SS_COMMON/ID_ST_WARNING', `${MODEL}: shutDown(1, 6), its reason and the key are in the record: ${J(own)}`);
+  ok(pl.status_doc.own_off?.reason === 'FORCE' && /switched itself off.*reason FORCE.*key menu/.test(pl.status_doc.own_off.text) && pl.slept === null, `${MODEL}: ... and in the status: ${J(pl.status_doc.own_off)}`);
+  ok(off?.request_word === 127 && J(off.follow).includes(`"reason":${FORCE}`), `${MODEL}: the power-off ran to its last write: ${J(off).slice(0, 400)}`);
+
+  // --sleep on: the same reason number as the empty battery's sleep, not taken for it; found by an idle slice
+  pl = open({ sleep: 'on' });
+  pl.run_input(MENU);
+  const due = pl.session.sleep_due?.() ?? null, slice = pl.sleep_idle(), last = pl.log.at(-1);
+  ok(due === null && slice && pl.phase === 'off' && pl.error === null && pl.slept === null && pl.own_off?.reason === 'FORCE' && last.input.type === 'internal' && last.input.what === 'power off',
+    `${MODEL}: with --sleep on it is not the sleep: ${J(due)}, ${pl.phase}, ${J([pl.slept, pl.own_off])}, ${J(last?.input)}`);
+
+  // the control: no watch on shutDown
+  pl = open();
+  pl.session.lab.hooks.delete(runtime(POWER_OFF.shutdown.entry));
+  let err = null;
+  try { pl._apply(MENU); for (let i = 0; i < 40 && pl.session; i++) pl.session.idle_slice(pl.session.lab.lab_time() + 50e6); } catch (e) { err = e.message; }
+  ok(err !== null && pl.phase !== 'off', `${MODEL}: control, unwatched the power-off ends in an error: ${pl.phase} ${err?.slice(0, 200)}`);
+  try { pl.close_session(); } catch { /* the session stopped */ }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -1057,6 +1210,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--loss')) {
     const r = await hdmiLossSession();
     console.log(`the HDMI sink's failure and loss: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  if (process.argv.includes('--force')) {
+    const r = await hdmiForceSession();
+    console.log(`the power-off from the No Connection warning: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     n += r.bad.length;
   }

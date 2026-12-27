@@ -37,7 +37,12 @@
 //                   patched bytes, their address span, the sites not on patched bytes in full and a digest of the
 //                   whole list); the folders without a flow pin run too, on their default flow, their strict
 //                   findings alone checked
-//   OM_CADUCEUS=DIR node emu/test/test_caduceus.mjs [--units] [--session [--strict]]   (OM_EMU_MODEL=E147 for --session)
+//   caduceusSession with part [i, n] (--part i/n; bin/test.mjs runs n blocks): every n-th release folder from the i-th
+//                   on, in release order: its files, its reader and its flow; what is of all of them (the folders
+//                   without a pin or absent, a pin with one digit changed) in part 1, the broken-sec6 control in
+//                   v0.29's part
+//   OM_CADUCEUS=DIR node emu/test/test_caduceus.mjs [--units] [--session [--strict] [--part i/n]]   (OM_EMU_MODEL=E147 for
+//                   --session)
 //   OM_CADUCEUS=DIR OM_EMU_MODEL=E147 node emu/test/test_caduceus.mjs --pin VERSION [--flow JSON]
 //     prints the release's row for the pins file: its digests, the reader's result, the flow (defaults from the
 //     folder: every .BIN of it on the card under OM3MOD, films when it has LOOKS.BIN) and what the run observed; read
@@ -46,7 +51,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { notRun } from './testrun.mjs';
+import { notRun, partOf } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 export const PINS = path.join(EMU, 'test/fixtures/caduceus-releases.json');
@@ -311,7 +316,7 @@ async function brokenSec6(dir, tmp) {
 }
 
 // ---- the matrix (E147) ------------------------------------------------------------------------------------------
-export async function caduceusSession({ strict = false } = {}) {
+export async function caduceusSession({ strict = false, part = null } = {}) {
   const t = tester(), { ok, notes } = t, not_run = t.not_run = [];
   const root = process.env.OM_CADUCEUS;
   if (!root) { t.skipped = 'set OM_CADUCEUS to a caduceus-om3 checkout'; return t; }
@@ -319,17 +324,19 @@ export async function caduceusSession({ strict = false } = {}) {
   if (MODEL !== 'E147') { ok(false, `test_caduceus: the releases are E147's, this process's model is ${MODEL}`); return t; }
   const dir = path.join(root, 'releases');
   const pins = JSON.parse(fs.readFileSync(PINS, 'utf8')).releases;
-  const plan = folderPlan(fs.readdirSync(dir), pins);
-  for (const v of plan.unpinned) notes.push(`${v}: unpinned (a new upstream release: pin it with --pin ${v})`);
-  for (const v of plan.absent) not_run.push([v, `pinned, but not in ${dir}`]);
+  const plan = folderPlan(fs.readdirSync(dir), pins), first = part === null || part[0] === 1;
+  // this part's folders: the pinned ones and, after them, those without a flow pin (run under strict alone)
+  const mine = new Set(partOf([...plan.pinned, ...plan.unpinned], part)), pinned = plan.pinned.filter((v) => mine.has(v));
+  if (first) for (const v of plan.unpinned) notes.push(`${v}: unpinned (a new upstream release: pin it with --pin ${v})`);
+  if (first) for (const v of plan.absent) not_run.push([v, `pinned, but not in ${dir}`]);
   ok(plan.pinned.length > 0, `no pinned release folder in ${dir}: ${plan.absent.length} pinned, all absent (a wrong checkout or a changed layout)`);
   const tmp = path.join(process.env.HOME, '.cache/om-emu-tmp/test-caduceus-' + process.pid);
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
   try {
-    // the files and the reader, every pinned release
+    // the files and the reader, every pinned release of the part
     const runnable = [];
-    for (const v of plan.pinned) {
+    for (const v of pinned) {
       const pin = pins[v];
       const f = fileFindings(v, pin.files, (rel) => { try { return fs.readFileSync(path.join(dir, rel)); } catch { return null; } });
       f.forEach((x) => ok(false, x));
@@ -341,7 +348,7 @@ export async function caduceusSession({ strict = false } = {}) {
       if (!rf.length) runnable.push(v);
     }
     // the control on the pins: one digest character changed fails (the first pinned release present)
-    if (plan.pinned.length) {
+    if (first && plan.pinned.length) {
       const v = plan.pinned[0], files = { ...pins[v].files }, k = `${v}/patch.json`;
       files[k] = (files[k][0] === '0' ? '1' : '0') + files[k].slice(1);
       ok(fileFindings(v, files, (rel) => fs.readFileSync(path.join(dir, rel))).length === 1, `${v}: a pin with one digest character changed did not fail`);
@@ -352,8 +359,8 @@ export async function caduceusSession({ strict = false } = {}) {
     const jobs = Math.max(1, Number(process.env.OM_CADUCEUS_JOBS) || 3);
     // with strict, the folders without a pin too (their default flow; the strict findings alone are checked)
     const strictPins = strict ? JSON.parse(fs.readFileSync(STRICT_PINS, 'utf8')).releases : null;
-    if (strict) for (const v of folderPlan(fs.readdirSync(dir), strictPins).absent) if (!plan.absent.includes(v)) not_run.push([`${v} strict`, `pinned, but not in ${dir}`]);
-    if (strict) runnable.push(...plan.unpinned.filter((v) => fs.existsSync(path.join(dir, v, 'patch.json'))));
+    if (strict && first) for (const v of folderPlan(fs.readdirSync(dir), strictPins).absent) if (!plan.absent.includes(v)) not_run.push([`${v} strict`, `pinned, but not in ${dir}`]);
+    if (strict) runnable.push(...plan.unpinned.filter((v) => mine.has(v) && fs.existsSync(path.join(dir, v, 'patch.json'))));
     const one = (v) => new Promise((done) => {
       const c = spawn(process.execPath, [SELF, '--release', v, '--tmp', tmp, ...(strict ? ['--strict'] : [])], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
       let o = '', e = '';
@@ -386,7 +393,7 @@ export async function caduceusSession({ strict = false } = {}) {
       ok(b.first.ok === false && /runs code the boot does not load: 0x60f49800\.\.0x6103f000 lies past section 6's loaded end/.test(b.first.error ?? ''),
         `broken-sec6: the open ${JSON.stringify(b.first).slice(0, 400)}`);
       ok(Array.isArray(b.unloaded) && b.unloaded.length === 651 && b.unloaded.every((u) => u.n === 6), `broken-sec6: the audit's unloaded ${JSON.stringify(b.unloaded?.length)}`);
-    } else not_run.push(['the broken-sec6 control', `v0.29 not in ${dir}, or failing its pins`]);
+    } else if (plan.pinned.includes('v0.29') ? mine.has('v0.29') : first) not_run.push(['the broken-sec6 control', `v0.29 not in ${dir}, or failing its pins`]);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -427,7 +434,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     fail += u.bad.length;
   }
   if (all || argv.includes('--session')) {
-    const s = await caduceusSession({ strict: argv.includes('--strict') });
+    const part = arg('--part')?.split('/').map(Number) ?? null;
+    if (part !== null && !(part.length === 2 && part.every(Number.isInteger) && part[0] >= 1 && part[0] <= part[1])) { console.error(`--part ${arg('--part')}: want i/n, 1 <= i <= n`); process.exit(2); }
+    const s = await caduceusSession({ strict: argv.includes('--strict'), part });
     if (s.skipped) { console.log('caduceus-om3 releases: NOT RUN'); notRun('every release', s.skipped); }
     else {
       console.log(`caduceus-om3 releases: ${s.checks - s.bad.length}/${s.checks}`);

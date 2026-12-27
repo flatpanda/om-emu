@@ -14,7 +14,14 @@
 //                    six times, record and picture alike.
 //                    From INFO's detail view, entered again from the index view, the first step is the same (E133 has
 //                    no key back), and on E143 on the EVF it is the native module's there.
-//                    Controls: with the part left out of S-PLAYVIEW the picture is PLAY's, and not the part; with
+//                    The zoom frame, where a button's functions have it (FRAME_FUNCTIONS; not on the E118 family, the TGs,
+//                    E133, E140 and E142): the button puts a frame on the whole picture for the magnification used
+//                    last (ten times before any, X), RIGHT and DOWN move it, MAIN+1 makes it one for three times, the button enlarges at its place, and OK leaves; each answer of
+//                    getZoomFrame and the record after it are the native module's for those keys. On the E118 family OK
+//                    in the enlarged view asks for the next face: refused by the module in a picture without one, the
+//                    view stays and goes on taking keys.
+//                    Controls: with moveZoomFrame not answered the frame stays at the centre; with the refusal's result
+//                    left out the GUI stays in ID_ST_IMAGE_SCROLLING; with the part left out of S-PLAYVIEW the picture is PLAY's, and not the part; with
 //                    getEnlargeInfo not answered, as before 4.8.48 (the result 0, the record as it was), the GUI stays
 //                    in ID_ST_DISP_SIMPLE
 //   node emu/test/test_playzoom1.mjs    (OM_EMU_MODEL=E144 etc. for the other bodies)
@@ -39,6 +46,17 @@ const SIX = [1600, 1200, 800, 600, 300, 200];
 // key enlarges, OK goes back to the single frame at once, and no key was found that goes back one step (X)
 const LEVER = new Set(['E145', 'E129', 'E132']), TOUCH_BAR = new Set(['E144', 'E139', 'E122']);
 const START_KEYS = { E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
+
+// the functions of a button that show the zoom frame in playback (D: the ids of a button's list, X in the frame), the
+// newer bodies' and the older ones'; the bodies whose OK in the enlarged view asks for the next face
+const FRAME_FUNCTIONS = [3352, 2274], FACE_KEY = new Set(['E118', 'E120', 'E122']);
+// getZoomFrame's answers of E143's native module (camapp 3, X) at each key: the frame's part in the picture, and its
+// place on a 900 x 600 display; then the enlarged view's record at that place
+const FRAMES = [[null, [800, 600, 900, 600, 450, 300, 450, 300]], ['right', [835, 600, 900, 600, 467, 300, 450, 300]], ['right', [870, 600, 900, 600, 485, 300, 450, 300]],
+  ['down', [870, 630, 900, 600, 485, 315, 450, 300]], ['main_dial:+1', [900, 626, 600, 400, 500, 313, 300, 200]]];
+const AT_FRAME = [1600, 1200, 900, 626, 600, 400];
+// the same where nothing was enlarged before: RIGHT twice and DOWN at ten times, then MAIN+1 for fourteen
+const FRAME_TEN = [[831, 612, 180, 120, 465, 306, 90, 60], [832, 612, 128, 85, 466, 306, 64, 42]];
 
 // [picture, magnification, steps x, y, getEnlargeInfo's centre and size, getZoomFrame's eight numbers], X on E143
 const RECORDS = [
@@ -68,6 +86,12 @@ export function zoomArithmetic() {
   const z2 = { mag: 2, pos: [10, -9] }, z3 = zoom.zoomTo(z2, [10, 10], 3, [15, 15]);
   ok(same(z3, { mag: 3, pos: [15, -13] }), `two to three times at 10,-9: ${JSON.stringify(z3)}`);
   ok(same(zoom.zoomMove(z3, [15, 15], 4), z3) && same(zoom.zoomMove(z3, [15, 15], 1).pos, [15, -14]) && zoom.zoomMove(z3, [15, 15], 5) === null, 'a move stops at the limit, and a fifth direction is none');
+  // the joystick's diagonals, each axis to its own limit (X, E143)
+  ok(same([20, 21, 22, 23].map((d) => zoom.zoomMove({ mag: 3, pos: [2, -2] }, [15, 15], d).pos), [[3, -3], [1, -3], [3, -1], [1, -1]])
+    && same(zoom.zoomMove({ mag: 2, pos: [10, 0] }, [10, 10], 20).pos, [10, -1]), 'a diagonal moves both axes, or the one that can');
+  // the frame for another magnification than its own, as the native module answers MAIN+1 in it
+  const f10 = { mag: 10, pos: [2, 1] }, f14 = zoom.zoomTo(f10, [45, 45], 14, [45, 45]);
+  ok(same([f10, f14].map((f) => u16s(zoom.zoomFrame(view, PICTURE, f, [45, 45])).slice(0, 8)), FRAME_TEN), `the frame at ten and fourteen times: ${JSON.stringify(f14)}`);
   const can = (st) => u16s(zoom.enlargeRecord(view, PICTURE, z3, [15, 15], st)[1][1]).filter((_, k) => !(k & 1));
   ok(same(can(56), [1, 1, 1, 0, 1, 1, 1, 1]) && same(can(40), [1, 1, 1, 0]), `at the right edge: ${can(56)}, without the diagonals ${can(40)}`);
   // the table: two rows of the test's own; none holds 25 times
@@ -181,6 +205,39 @@ export async function playZoomStandInSession() {
       await step(plus);
       ok(records.length > 0 && !same(records.at(-1), WANT[3]), `${MODEL}, the mutant zoom-picture-place: the record ${records.at(-1)}, not ${WANT[3]}`);
       ses.opts.mutant = undefined;
+    }
+    // the zoom frame
+    const { functionButton } = await import('../host/walk.mjs'), button = LEVER.has(MODEL) || minus === 'ok' ? null : await functionButton(s), fn = FRAME_FUNCTIONS.find((v) => button?.values.includes(v));
+    if (fn !== undefined) {
+      while ((await step('wait:100')).includes('ZOOM_MODE')) await step(minus);
+      ses.picture_frame = () => frame;
+      const answers = [], answer = ca.zoom_answer.bind(ca), RES = A(0x60360C88), FRAME = 'SS_PLAY_SINGLE/ID_ST_ZOOM_FRAME', scale = ca.play_view[0] / 900;
+      ca.zoom_answer = (p) => { const r = answer(p); if (p.sync === 342 && r) answers.push(u16s(sim.read(sim.u32(RES) >>> 0, 20))); return r; };
+      await step(`SET:${button.setting}=${fn}`);
+      for (const [token, want] of FRAMES) {
+        const gui = await step(token ?? button.key), got = answers.at(-1) ?? [];
+        ok(gui === FRAME && same(got.slice(0, 4), want.slice(0, 4)) && (scale !== 1 || same(got.slice(0, 8), want)) && got[8] === 0,
+          `${MODEL}: the zoom frame (${token ?? button.key}): ${gui}, ${got}, the native module's ${want}`);
+      }
+      records.length = 0;
+      const gui = await step(button.key);
+      ok(gui === ZOOM && same(records.at(-1), AT_FRAME), `${MODEL}: the frame enlarged: ${gui}, the record ${records.at(-1)}, wanted ${AT_FRAME}`);
+      const left = await step('ok'), again = await step(button.key, 'main_dial:-1');
+      ok(!left.includes('ZOOM') && again === FRAME && same(answers.at(-1).slice(0, 4), FRAMES[0][1].slice(0, 4)), `${MODEL}: OK, and the frame again: ${left}, ${again}, ${answers.at(-1)}, wanted the centre's`);
+      ca.move_frame = () => false;
+      await step('right');
+      ok(same(answers.at(-1).slice(0, 4), FRAMES[0][1].slice(0, 4)), `${MODEL}: control, moveZoomFrame not answered: ${answers.at(-1)}`);
+      delete ca.move_frame; delete ca.zoom_answer;
+      await step('ok', plus, plus);
+    }
+    if (FACE_KEY.has(MODEL)) {
+      while (!(await step('wait:100')).includes('ZOOM_MODE')) await step(plus);
+      const place = () => ca.play_zoom.pos.join(), at = place(), face = await step('ok'), stays = place(), moved = await step('right');
+      ok(face === ZOOM && stays === at && moved === ZOOM && place() !== at, `${MODEL}: OK asks for a face in a picture without one: ${face} at ${stays} (${at}), then RIGHT ${moved} to ${place()}`);
+      const refuse = ca.scroll_face;
+      ca.scroll_face = function (p) { const r = refuse.call(this, p); this.play_result = 0; return r; };
+      const stuck = await step('ok');
+      ok(/ID_ST_IMAGE_SCROLLING$/.test(stuck), `${MODEL}: control, the refusal's result left out: ${stuck}`);
     }
     if (MODEL === 'E143') {
       await step(minus, minus, 'eye', 'wait:500');

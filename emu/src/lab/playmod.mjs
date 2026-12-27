@@ -307,6 +307,13 @@ export class MoviePlayer {
     if (q === this.queue) { this.sender = r.mdr >>> 0; this.requests.push({ cmd: r.d1 >>> 0, from: disasm(r.mdr), lab_ns: this.lab.lab_time() }); }
     this.ca.log.push(['movpsync', `queue ${q} cmd ${r.d1 >>> 0} from ${where(r.mdr)}`]);
   }
+  // What to say where core 1 finds no end behind one of the requests that start reading in the middle of the file (search
+  // 10, go on 11, step 12): the files of the lab's own that lead there (docs/hle-gaps/4.8.md 4.8.58)
+  endless() {
+    if (![10, 11, 12].includes(this.requests.at(-1)?.cmd)) return null;
+    return '. The movie player looks for a picture of the movie shown and finds none. A movie recorded with om-emu v2026.12.27 or earlier cannot be stepped or searched: '
+      + 'record it again, or only play it from start to end. A movie longer than about 40 s at 4K, or 2 min 40 s at 1920 x 1080, can stop here too';
+  }
 }
 // the stand-ins the native play module uses, in place of S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW (src/lab/player.mjs)
 export const PLAY_NATIVE_STAND_INS = ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'A-JPEGDHT-1'];

@@ -29,10 +29,14 @@ import * as K from './kernel.mjs';
 import { disasm, runtime, where } from './hle.mjs';
 import { OLYQEWR } from './display.mjs';
 import { FLASH_SAVE } from './menu.mjs';
-import { PowerError, PowerOff, POWER_OFF } from './power.mjs';
+import { PowerError, POWER_OFF } from './power.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
-const SLEEP_COMMAND = 1, SHUTDOWN_REASON_SLEEP = 6;
+// (the reason FORCE is not the sleep's alone: MENU on the "No Connection" warning gives it too, docs/hle-gaps/4.9.md
+// 4.9.15. The sleep's comes from its timer's event, the other from a key, which sets the timer anew)
+const SLEEP_COMMAND = 1, SHUTDOWN_REASON_SLEEP = 6, SLEEP_TIMER_EVENT = 0x03000001;
+// the lab time from the timer's event to the application's shutDown, at most (I: the lab's bound)
+const TIMER_ANSWER_NS = 1e9;
 export const SLEEP_SETTING = 32;      // MODE_SLEEP: seconds, 0 off
 export const SLEPT_TEXT = 'the camera switched itself off after its Sleep time without a key (--sleep on); press a key or the power lever to wake it';
 // the reason the option sleep on is refused, or null
@@ -49,6 +53,7 @@ export class CameraSleep {
     this.tid = null;               // SC_TTIMER's task
     this.asleep = null;            // the sleep's command {q, ms, lab_ns, from}, once sent
     this.taken = false;            // ... and taken off the queue
+    this.timer_ns = null;          // the lab time of the sleep timer's last event
   }
   // H-TTIMER, in the play bring-up
   bring_up() {
@@ -62,9 +67,11 @@ export class CameraSleep {
     if (lab.nk.state(ids[0]) !== 4) throw new PowerError(`H-TTIMER: SC_TTIMER's task ${ids[0]} is ${JSON.stringify([...lab.task_states()])} after its start, not waiting`);
     this.tid = ids[0];
   }
-  // H-SLEEP's taps, once the application runs (its own take of the synchronous sends is then below this one)
-  install() {
+  // H-SLEEP's taps, once the application runs (its own take of the synchronous sends is then below this one). publish:
+  // the event module's publisher (camapp.mjs MODULE_EVENT_PUBLISH), which SC_TTIMER's own entry to it calls
+  install(publish) {
     const lab = this.lab, { save, queue } = this.f;
+    lab.observe(publish, (l, r) => { if ((r.d0 >>> 0) === SLEEP_TIMER_EVENT) this.timer_ns = l.lab_time(); }, 'obs-sleep-timer');
     if (lab.hooks.has(runtime(FLASH_SAVE))) lab.wrap(FLASH_SAVE, (prev) => (h, r) => {
       if (disasm(r.mdr) !== save) return prev(h, r);
       lab.store_log.flash_save.push(h8(save));
@@ -85,18 +92,11 @@ export class CameraSleep {
     };
     if (!lab.hooks.has(runtime(OLYQEWR))) throw new PowerError('H-SLEEP: the queue send has no hook (S-MODACK)');
     lab.wrap(OLYQEWR, taken, 'H-SLEEP');
-    // the application's own shutDown for the sleep: the power-off's follow is armed at the call, and counts it
-    const entry = POWER_OFF.shutdown.entry, watch = (r) => {
-      if ((r.d1 >>> 0) !== SHUTDOWN_REASON_SLEEP || this.s.power_off) return;
-      this.s.power_off = new PowerOff(this.s, POWER_OFF, { follow: true });
-      this.s.power_off.arm_at(r);
-    };
-    if (lab.hooks.has(runtime(entry))) lab.wrap(entry, (prev) => (h, r) => { watch(r); return prev(h, r); });
-    else lab.observe(entry, (l, r) => watch(r), 'H-SLEEP (shutDown)');
   }
   // null while the camera is awake, else {how: 'sleep' or 'power off', setting: MODE_SLEEP's seconds, lab_ns}
   due() {
-    const off = this.s.power_off?.follow ? this.s.power_off.calls.find((c) => c.fn === 'shutDown' && c.reason === SHUTDOWN_REASON_SLEEP) : null;
+    // the application's own shutDown (play.mjs own_off_watch, which follows it) in answer to the sleep's timer
+    const own = this.s.own_off, off = own?.reason === SHUTDOWN_REASON_SLEEP && this.timer_ns !== null && own.lab_ns - this.timer_ns < TIMER_ANSWER_NS ? own : null;
     if (!this.taken && !off) return null;
     return { how: this.taken ? 'sleep' : 'power off', lab_ns: this.taken ? this.asleep.lab_ns : off.lab_ns, ...(this.taken ? { ms: this.asleep.ms } : {}) };
   }

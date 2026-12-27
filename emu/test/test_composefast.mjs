@@ -146,7 +146,7 @@ export function movedUnits() {
   }
   img1(0x2F, FRAME);
   ok(near15(second()), 'IMG1 at the scene\'s frame again: 15 frames a second');
-  const still = make('static');
+  const still = make('chart');
   ok(still.second() === 1 && still.second({ through_off: true }) === 0, 'a still scene: its first frame, none later');
   session.scene_covered = () => null;
   ok(near15(second({ through_off: true })), 'the control: without scene_covered every step is a frame');

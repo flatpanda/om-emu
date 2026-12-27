@@ -88,9 +88,10 @@
 //                           value, hex}, value the stored word and not the getter's, so without a name; a setting the
 //                           banks have no place for, or a bank past the body's last, is refused
 //   settext {save | load}   the camera's settings as the text a PC or a phone keeps, by the firmware's own code in the
-//                           place of its USB and Wi-Fi hosts (src/debug/settext.mjs H-SETTEXT; E143, E146 and E147 with
-//                           their NAND, not under OM_NAND_CTL=native): save, a list of sections (current, c1 to c4, and on
-//                           E147 c5 and m1 to m5; or all): {text, sections: [{name, settings: its lines}], steps};
+//                           place of its USB and Wi-Fi hosts (src/debug/settext.mjs H-SETTEXT; a body with
+//                           MODELS res_nand and its NAND, not under OM_NAND_CTL=native): save, a list of sections
+//                           (current, c1 to c4, and on E147 c5 and m1 to m5; or all): {text, sections: [{name,
+//                           settings: its lines}], steps};
 //                           load, a text: {result, not_taken: the camera's own lines on what it did not take (at most
 //                           50), sections, steps}. The text is bytes, one a character. Between ticks only, with no
 //                           stopping watchpoint armed
@@ -151,6 +152,18 @@ export const notationOf = (pc) => ((pc >>> 0) >= IMAGE_BASE && (pc >>> 0) < IMAG
 const isControl = (inp) => inp !== null && typeof inp === 'object' && inp.type === 'control';
 const absent = (v) => v === undefined || v === null;
 const hexWatch = (w) => ({ ...w, addr: hex8(w.addr), hit: hex8(w.hit), value: hex8(w.value), pc: hex8(w.pc) });
+
+// The settings text of a session (op settext, and the pages' settings file: src/lab/player.mjs settings_file), between
+// ticks; dbg: a Debugger attached to its lab
+export function sessionSettext(s, dbg, q) {
+  // (X, E143 and E147: the names' read turns the controller's DMA off, 0x50000ec8, while its command still runs, which
+  // the device refuses: a call between ticks has no idle point that runs lab time to the command's end, as
+  // nandctl.mjs idle_step does in the ticks, I)
+  if (s.nand_ctl) throw new BadRequest('settext: not with the NAND flash controller native (OM_NAND_CTL=native): the read of the setting names waits for the controller, and a call between ticks runs no lab time');
+  const out = settingsTextOp(s.lab, dbg, q, { hasNames: !!s.resnand, model: MODEL });
+  s.settings_text = true;                                      // (the stand-ins in use: H-SETTEXT)
+  return out;
+}
 
 export class LiveDebug {
   constructor(player, host = {}) {
@@ -533,14 +546,7 @@ export class LiveDebug {
   _settext(q) {
     if (this.at !== null) throw new BadRequest('settext: not at a debug stop (the firmware is held inside a tick); resume first');
     if (this.watches.some((w) => w.action === 'stop')) throw new BadRequest('settext: a stopping watchpoint is armed (it would end the call inside the harness): give it action \'log\' or clear it');
-    const s = this.player.session;
-    // (X, E143 and E147: the names' read turns the controller's DMA off, 0x50000ec8, while its command still runs, which
-    // the device refuses: a call between ticks has no idle point that runs lab time to the command's end, as
-    // nandctl.mjs idle_step does in the ticks, I)
-    if (s.nand_ctl) throw new BadRequest('settext: not with the NAND flash controller native (OM_NAND_CTL=native): the read of the setting names waits for the controller, and a call between ticks runs no lab time');
-    const out = settingsTextOp(this.lab, this.dbg, q, { hasNames: !!s.resnand, model: MODEL });
-    s.settings_text = true;                                      // (the stand-ins in use: H-SETTEXT)
-    return out;
+    return sessionSettext(this.player.session, this.dbg, q);
   }
   // a setting's word in a custom mode's bank (src/fw/facts.mjs settingBanks); run(fn, regs) -> {r, d0}
   _banked(s, q, run) {

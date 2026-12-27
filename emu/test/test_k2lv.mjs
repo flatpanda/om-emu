@@ -100,7 +100,7 @@ async function run(device, mutant) {
     const key = (id) => { for (const action of ['down', 'up']) { pl.run_input({ type: 'key', id, action }); idle(80); } idle(id === 's2' ? 1500 : 500); };
     idle(5000);                                  // past the start's own redraws (E133's comes after 3 s)
     step('off', () => {});
-    step('on', () => { pl.run_input({ type: 'scene', change: { liveview: true } }); idle(500); });
+    step('on', () => { pl.run_input({ type: 'scene', change: { liveview: true, preset: 'grey' } }); idle(500); });
     const fns = areaFns(s.lab.image);
     const set = (id, v) => { pl.run_input({ type: 'token', token: `SET:${id}=${v}` }); idle(500); };
     if (device === 'evf') step('style', () => { set(fns.finder, 1); r.style = [...s.lv.geometry.at, ...s.lv.geometry.size]; });

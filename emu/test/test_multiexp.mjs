@@ -25,8 +25,13 @@
 //                   sets for the frame (IMG2PLANC 0x4e, level 39): each pixel the two planes' at 39 / 128
 //                   (A-IMGLEVEL-1). Control: without the assumption the composite is refused (PLANC_UNOBSERVED), as
 //                   it was when the display stayed on the black rec view
+//   menuSession     by keys, over the card of one RAW + JPEG shot (4.3.109). ART BKT switched on takes Multiple Exposure
+//                   off, and Multiple Exposure switched on takes ART BKT off: no multiple exposure of ART bracket shots.
+//                   Overlay offers the RAW file; chosen, the play module decodes it on the way back to the live view,
+//                   and the next shot stops by name at the application's Mode 4098 for the file's frame and the shot.
+//                   Control: with Overlay left off the same shot is the pair's first, and nothing stops
 //   controlSession  the mode off: two shots, two files, none of the stand-ins in use
-//   node emu/test/test_multiexp.mjs [units|pair|view|alone|burst|overlay|control]       (OM_EMU_MODEL=E146 or E147)
+//   node emu/test/test_multiexp.mjs [units|pair|view|alone|burst|overlay|menu|control]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { gainFields, sourceGain, COMBINE, GAIN_ONE } from '../src/lab/multiexp.mjs';
@@ -101,7 +106,7 @@ export function multiUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
-async function open(settings, menu = true, opts = {}, onFrame = undefined, drive = null) {
+async function open(settings, menu = true, opts = {}, onFrame = undefined, drive = null, preset = 'grey') {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
@@ -124,7 +129,7 @@ async function open(settings, menu = true, opts = {}, onFrame = undefined, drive
   for (const [id, v] of settings) { const r = s.step(`SET:${id}=${v}`); if (r && r.ok === false) throw new Error(`SET:${id}=${v}: ${r.error}`); idle(300); }
   if (drive !== null) { setGroup(s, DRIVE, drive); ca.pump(); idle(500); }
   if (menu) for (let k = 0; k < 2; k++) { key('menu', 'down'); key('menu', 'up'); idle(500); }
-  pl.run_input({ type: 'scene', change: { liveview: true } });
+  pl.run_input({ type: 'scene', change: { liveview: true, preset } });
   idle(400);
   const shot = () => { const n = asked.length; key('s1', 'down'); idle(700); key('s2', 'down'); idle(300); key('s2', 'up'); key('s1', 'up'); idle(2500); return { files: ca.images.length, asked: asked.slice(n) }; };
   // REC's sums: the frames' buffers as they are at the request, and the target's after it
@@ -265,7 +270,7 @@ export async function overlaySession() {
   const t = tester(), { ok } = t, tag = 'the overlay after the first of 2 frames', TFT = 2, PLANC = 0x4E, IMG2PLANC = 0x624, IMG1 = 1, IMG2 = 2;
   let x = null;
   try {
-    x = await open([[FRAMES, 2]]);
+    x = await open([[FRAMES, 2]], true, {}, undefined, null, 'chart');
     const { lab, s, pl } = x, vsc = lab.vsc, bank = lab.sim.m.devices.vsc.ch[TFT].m;
     x.shot();
     x.idle(1500);                                                                // (the rec view, 3 s, is over)
@@ -290,6 +295,50 @@ export async function overlaySession() {
   x?.pl.close_session();
   return { checks: t.checks, bad: t.bad };
 }
+
+// the menu's own way into the mode: Camera 2's first page has Multiple Exposure fifth (sixth on E146 and E147, which
+// have Live GND above it), its third page ART BKT fifth
+const PAGE = 'sub_dial:+1 sub_dial:+1 sub_dial:+1 sub_dial:+1 sub_dial:+1 wait:300', FIFTH = 'down down down down ok wait:500';
+const ME_ON = `${ON_LAB_MODEL ? '' : 'down '}${FIFTH} ok wait:400 down ok wait:500`, ART_ON = `${FIFTH} ok wait:400 down wait:200 ok wait:500`;
+export async function menuSession() {
+  const { openSession } = await import('../host/session.mjs');
+  const t = tester(), { ok } = t, tag = 'by the menu';
+  for (const overlay of [true, false]) {
+    let c = null;
+    try {
+      c = await openSession({ nvram: 'off', say: () => {} });
+      const s = c.player.session, cic = () => s.lab.sim.m.devices.cic.log.filter((r) => r.op === 'decode');
+      const go = (keys) => { for (const k of keys.split(' ')) { const r = c.step(k); if (!r.ok) throw new Error(`${k}: ${r.error}`); } };
+      const now = () => [FRAMES, 'MODE_BRACKET_PICT_ONOFF', 268].map((id) => c.step(`setting:${id}`).setting.value).join(' ');
+      s.set_group(10, [1, 1]);
+      go('wait:500 scene:on wait:400 s1:down wait:700 s2:down wait:500 s2:up s1:up wait:3000');
+      ok(s.storage.files.map((f) => f.path.slice(-4)).sort().join() === '.JPG,.ORF', `${tag}: the RAW file: ${s.storage.files.map((f) => f.path)}`);
+      go(`menu wait:300 ${PAGE}`);
+      if (overlay) {
+        go(ME_ON);
+        const first = now();
+        go(`menu wait:400 main_dial:+1 main_dial:+1 wait:300 ${ART_ON}`);
+        const art = now();
+        go(`menu wait:400 main_dial:-1 main_dial:-1 wait:300 ${ME_ON}`);
+        ok(first === '2 0 0' && art === '0 1 0' && now() === '2 0 0', `${tag}: Multiple Exposure's frames, ART BKT, Overlay after each is switched on: ${[first, art, now()].join('; ')}`);
+        go('down down wait:200 ok wait:400 down ok wait:900 ok wait:1500');          // Overlay, On, the file
+        ok(now() === '2 0 1', `${tag}: Overlay on: ${now()}`);
+      } else {
+        go(ME_ON);
+        ok(now() === '2 0 0', `${tag}: Multiple Exposure on, Overlay off: ${now()}`);
+      }
+      go('menu:down menu:up wait:500 menu:down menu:up wait:800');
+      const runs = cic();
+      ok(runs.length === (overlay ? 1 : 0), `${tag}: the RAW file decoded ${runs.length} times with Overlay ${overlay ? 'on' : 'off'}`);
+      let stop = null;
+      try { go('s1:down wait:700 s2:down wait:500 s2:up s1:up wait:3000'); } catch (e) { stop = e.message; }
+      ok(overlay ? /Mode 4098\): the shot \d+ is no frame .* but Overlay's \(setting 268\)/.test(stop ?? '') : stop === null, `${tag}: the shot with Overlay ${overlay ? 'on' : 'off'}: ${(stop ?? 'no stop').slice(0, 500)}`);
+    } catch (e) { t.bad.push(`${tag}, Overlay ${overlay ? 'on' : 'off'}: ${e.message.slice(0, 600)}`); t.checks++; }
+    c?.player.close_session?.();
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
 
 export async function aloneSession() {
   const t = tester(), { ok } = t, tag = '2 frames written without the menu';
@@ -343,8 +392,8 @@ export async function burstSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const parts = { units: multiUnits, control: controlSession, pair: pairSession, view: viewSession, alone: aloneSession, burst: burstSession, overlay: overlaySession }, which = process.argv[2] ?? 'all';
-  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, view, alone, burst, overlay or control`); process.exit(2); }
+  const parts = { units: multiUnits, control: controlSession, pair: pairSession, view: viewSession, alone: aloneSession, burst: burstSession, overlay: overlaySession, menu: menuSession }, which = process.argv[2] ?? 'all';
+  if (which !== 'all' && !parts[which]) { console.error(`test_multiexp.mjs: ${which}: not units, pair, view, alone, burst, overlay, menu or control`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();

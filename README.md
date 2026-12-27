@@ -30,14 +30,23 @@ On the OM-1 (E143), in the interactive player in your browser: the start to the 
 Control Panel, the viewfinder and the monitor, S1, S2 and REC with a synthetic scene on the live view, playback of what
 is on the card, and the AF beep at a half press, played by the firmware's own sound driver (the sound itself is a
 lab-made one: the camera's own sounds are not in any update). You can put your own pictures on the card or in front of
-the lens, and choose one of 76 lenses.
+the lens, choose one of 76 lenses, add a person, a bird or another subject to the scene for the camera to find, and put
+a flash on the hot shoe.
 
 Pictures are written to the card as the camera names and tags them: a JPEG, or a RAW file (.ORF) of a synthetic frame.
-The sequential drives, the brackets, HDR, Multiple Exposure, Pro Capture, Focus BKT and Live ND take their pictures, and
-so does High Res Shot on a tripod at a JPEG quality: its file has the camera's full size, but the detail is enlarged from
-one frame, as the DSP's program that combines the eight is not run. Handheld High Res Shot, Focus Stacking and Live GND
-stop with a message, since the camera's merge of the frames is not modelled. REC records a movie of the lab's frames, and
-Play Movie plays it back.
+The sequential drives, the brackets, HDR, Multiple Exposure, Pro Capture, Focus BKT, Live ND, LIVE TIME and LIVE COMP
+take their pictures, and long exposures their dark frame.
+
+Some modes join several frames into one picture. The camera takes the frames; joining them is the lab's own arithmetic,
+since that part of the camera is not modelled:
+
+- High Res Shot on a tripod gives a JPEG, or RAW + JPEG, at the camera's full size, with detail finer than a pixel from
+  its eight shifted frames. RAW alone stops with a message.
+- Handheld High Res Shot gives a JPEG at full size with no more detail than one frame has. RAW stops with a message.
+- Focus Stacking saves its frames and one merged picture, sharp where any of them is.
+- Live GND, which only the OM-1 Mark II and the OM-3 have, gives its picture, darker on one side of the line you set.
+
+REC records a movie of the lab's frames, and Play Movie plays it back, with pause, search and volume.
 
 The firmware's own shooting tasks and AF library run for this, but no sensor and no image processing do: what a picture
 shows is the lab's drawing or your own image, never the camera's development of a sensor image. The player says so
@@ -46,8 +55,9 @@ beside each picture, and its Stand-ins tab lists every part of the camera that i
 
 The same camera can be driven without the page: by scripts (`emu/bin/session.mjs`, `emu/bin/nav.mjs`), through a debug
 API with registers, memory, breakpoints and traces (`emu/bin/debug.mjs`), and by an AI coding tool
-([docs/mcp.md](docs/mcp.md)). A script can also save the camera's settings as text and load them back, put a flash on
-the hot shoe, give the pictures a position, or plug in USB and HDMI. [emu/README.md](emu/README.md) describes them all.
+([docs/mcp.md](docs/mcp.md)). The page and the scripts can also save the camera's settings as text and load them back,
+give the pictures a position, and plug in USB and HDMI; a script can let the battery run down.
+[emu/README.md](emu/README.md) describes them all.
 
 **Checking modified firmware.** A patched build can be run here before it goes on a camera: `--patch` takes byte
 patches, checked against the stock firmware and applied in memory only, and `--main` a patched main block or `.BIN`. The
@@ -55,7 +65,7 @@ lab stops where a patch meets one of its own assumptions, and gives code only th
 The published releases of [Caduceus for OM-3](analysis/caduceus-om3/README.md) run this way and are part of the tests.
 What this cannot show is how a picture will look. See "Patch overlays" in [emu/README.md](emu/README.md).
 
-Other bodies, through ports (as of 2026-12-26; `emu/bin/modelcheck.mjs` passes on all 18):
+Other bodies, through ports (as of 2026-12-27; `emu/bin/modelcheck.mjs` passes on all 18):
 
 | Body | Code | Status |
 |---|---|---|
@@ -65,9 +75,11 @@ Other bodies, through ports (as of 2026-12-26; `emu/bin/modelcheck.mjs` passes o
 | PEN-F, E-M5 II, E-M10 II | E122, E118, E120 | start, S1, S2, playback and the menu on the TFT and the EVF, the frames in the GUI's own palette, touch native; the remaining-shots count follows the card once INFO redraws the shooting screen, as the application asks for it only then |
 | 14 older bodies (E-PL5, E-M1, E-M10, TG-4, E-PL8 and others) | E100, E101, E106-E113, E115, E117, E121, E126 | surveyed, not tried |
 
-On all 18 the firmware itself formats and reads the card, counts the remaining shots and writes S2's picture, and REC
-leaves a movie file. The sequential drives and the AE, WB and ISO brackets take their pictures; the other shooting modes
-of the OM-1 mostly stop with a message there.
+On all 18 the firmware itself formats and reads the card, counts the remaining shots and writes S2's picture. REC leaves
+a movie file with its sound; Play Movie plays it, with the sound on the OM-1 Mark II and the OM-3 only. On the other 16
+bodies the sequential drives and the AE, WB and ISO brackets take their pictures; so do LIVE TIME, HDR bracketing and
+Pro Capture on the bodies that have them, and Focus BKT on the OM-5 and the OM-5 II. The other shooting modes of the
+OM-1 mostly stop with a message there.
 
 [docs/model-survey.md](docs/model-survey.md) has the evidence per body; [docs/ROADMAP.md](docs/ROADMAP.md) has the
 plan.
@@ -88,10 +100,10 @@ emu/play.sh --no-browser               # print the player's localhost URL instea
 ```
 
 `fetch-fw.mjs` asks the vendor's public updater API for the `.BIN` (about 240 MB for the OM-1), stores it under `fw/`,
-checks its digest, and unpacks the two blocks the lab reads (and, for the OM-1, the OM-1 Mark II and the OM-3, an
-extract of their NAND blocks) into `unpacked/<code>/` with the JavaScript unpacker. The API serves only each body's
-latest release, so a release newer than the one pinned in `BLOBS.sha256` is refused. With the files in place,
-`sha256sum --ignore-missing -c BLOBS.sha256` checks them independently.
+checks its digest, and unpacks the two blocks the lab reads (and, for the OM-1, OM-1 Mark II, OM-3, OM-5, OM-5 II, E-M1
+III and E-M1X, an extract of their NAND blocks) into `unpacked/<code>/` with the JavaScript unpacker. The API serves
+only each body's latest release, so a release newer than the one pinned in `BLOBS.sha256` is refused. With the files in
+place, `sha256sum --ignore-missing -c BLOBS.sha256` checks them independently.
 
 `--lens list` prints the lenses the lab can mount, by brand, each with its key. They are defined in
 [emu/src/lab/lenses.mjs](emu/src/lab/lenses.mjs) (`TABLE`), with their apertures and where those come from, and both

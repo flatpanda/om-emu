@@ -28,6 +28,7 @@ import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
 import { lensOf, lensKeyOf, lensLines } from '../src/lab/lenses.mjs';
+import { batteryOf } from '../src/lab/battery.mjs';
 import { newFlags } from './portqueue.mjs';
 import { PlayerProxy, wallClock } from './proxy.mjs';
 import { createPlayServer, pngCache, pngRgba } from './server.mjs';
@@ -70,7 +71,7 @@ export const ACTIONS = [
   { opt: '--touch', type: 'str', choices: ['gui', 'driver', 'off'], default: 'gui' },
   { opt: '--us-clock', type: 'str', choices: ['lab', 'reads'], default: 'lab' },
   { opt: '--hdmi', type: 'str', choices: ['off', 'on'], default: 'off' },
-  { opt: '--usb', type: 'str', choices: ['cable', 'host', 'storage'], default: 'cable' },   // host: S-USBHOST and A-SHIPDPS, the USB select screen; storage: src/lab/usbstore.mjs
+  { opt: '--usb', type: 'str', choices: ['cable', 'host', 'storage', 'charger'], default: 'cable' },   // host: S-USBHOST and A-SHIPDPS, the USB select screen; storage: src/lab/usbstore.mjs
   { opt: '--audio', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },   // the camera's own sleep (src/lab/sleep.mjs: E143, E146, E147; src/lab/standby.mjs: E144, E148)
@@ -81,6 +82,7 @@ export const ACTIONS = [
   { opt: '--cpu1', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--mvr', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // MOV_COMMAND 1, 2 and 16 (src/lab/mvrec.mjs)
   { opt: '--wifi', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the wireless manager on CPU 1 (src/lab/wifimgr.mjs)
+  { opt: '--lv-frames', type: 'str', choices: ['off', 'on'], default: 'off' },   // the through image's own frames (src/lab/take.mjs S-THRSRC)
   { opt: '--loader', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the section loads by the firmware (src/lab/loader.mjs)
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine-owned time (src/dev/sched.mjs; the default since 2026-12-03)
   { opt: '--insn-ns', type: 'int', default: null, metavar: 'NS' },                 // --time machine's rate (A-INSNTIME)
@@ -137,6 +139,9 @@ const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'leni
 // lens asked for; list prints them and exits), OM_EMU_LENS_MODEL's value, over which it wins; the lab's env too, not
 // among session.json's args but its lens_model, which --replay asks for again (src/lab/player.mjs replayLensRefusal)
 const LENS = { opt: '--lens', type: 'str', metavar: 'KEY|none|list' };
+// --battery: the body's battery (src/lab/battery.mjs), OM_BATTERY's value, over which it wins; the lab's env too, not among
+// session.json's args (give it again with --replay)
+const BATTERY = { opt: '--battery', type: 'str', metavar: 'PERCENT[:RATE]|silent|empty' };
 // --scene-photo FILE (repeatable, with --replay): the user's picture a log's scene was (src/lab/scenephoto.mjs), which
 // the log names by its digests and does not hold; the lab's env too, not among session.json's args
 const SCENE_PHOTO = { opt: '--scene-photo', type: 'path', repeat: true, metavar: 'FILE' };
@@ -146,7 +151,7 @@ const SCENE_PHOTO = { opt: '--scene-photo', type: 'path', repeat: true, metavar:
 // when none) and --loaded's as loaded, --sec-ready's as sec_ready, --cpu-faults' as cpu_faults, --lens's key ('' for none, null when
 // not given) as lens, the --scene-photo files as scene_photo.
 export function parsePlayArgs(argv) {
-  const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS, LENS, SCENE_PHOTO]);
+  const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS, LENS, BATTERY, SCENE_PHOTO]);
   if (r.scene_photo.length && r.replay === null) r.error('--scene-photo goes with --replay (in the page, the scene panel takes a picture)');
   if (r.sec_ready && r.main === undefined && !r.patch.length) r.error('--sec-ready needs --patch or --main (the overlay it watches)');
   if ((r.x_mutant || r.x_trim_keep !== null) && !r.debug_api) r.error('--x-mutant and --x-trim-keep need --debug-api');
@@ -166,6 +171,8 @@ export function parsePlayArgs(argv) {
   let lens = null;
   if (r.lens !== undefined && r.lens !== null) try { lens = r.lens === 'list' ? r.lens : lensKeyOf(r.lens); } catch (e) { r.error(`--lens ${e.message}`); }
   Object.defineProperty(a, 'lens', { value: lens });
+  if (r.battery !== undefined && r.battery !== null) try { batteryOf(r.battery); } catch (e) { r.error(`--${e.message}`); }
+  Object.defineProperty(a, 'battery', { value: r.battery ?? null });
   for (const x of ACTIONS) {
     const k = x.opt.slice(2).replaceAll('-', '_');
     a[k] = r[k];
@@ -198,6 +205,7 @@ export async function main(argv) {
     return 0;
   }
   if (a.lens !== null) process.env.OM_EMU_LENS_MODEL = a.lens;
+  if (a.battery !== null) process.env.OM_BATTERY = a.battery;
   const fw = await provision(PROG);     // the model's firmware on first use; nothing printed when it is there
   if (fw) return fw;
   // --patch (or --main): read, parsed and verified against the stock blocks here, before the server starts; the lab

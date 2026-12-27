@@ -33,6 +33,7 @@ import { FirmwareError, runtime, cat } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { liveMagnify } from '../fw/facts-system.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import * as LV from './lvarea.mjs';
 
 const RUNS = 0x01010202, STOPPED = 0x02010202;       // the capability's state: a live view, none
@@ -40,7 +41,7 @@ const RATE_KEPT = 6, MODE_USER = 1;                  // zoom()'s index for setti
 const D2_D3_A2_A3 = 0xf0;                            // the exec's CALL saves all four (its `call` sites, checked below)
 const PARTS = 188;                                   // the controller's word that createLiveViewParts() sets
 const rules = new WeakMap();
-export const magnifyFns = (img) => { if (!rules.has(img)) rules.set(img, liveMagnify(img)); return rules.get(img); };
+export const magnifyFns = (img) => { if (!rules.has(img)) rules.set(img, ruleOf(img, 'liveMagnify', () => liveMagnify(img))); return rules.get(img); };
 
 // What the component does with a request: {method, d0, a1, mode}, or null for nothing. name: the request's (facts.mjs
 // liveMagnify ids), args: its two arguments, shown: whether the enlarged picture is on

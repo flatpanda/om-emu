@@ -12,8 +12,8 @@
 //                  polls, the icon on the screen between; S1, S2 and PLAY change nothing in it, MENU aborts it with
 //                  no picture; PLAY opens after it. Control: the mutant no-selftimer takes the picture at once
 //   bulbSession    (firmware) E144 at the dial's B and E130 in M past 60 s, MODE_SHUTTER -32768: no file while S2 is
-//                  held, one after it goes up whose ExposureTime is the time held, for two times; LIVE TIME's and LIVE
-//                  COMP's shots stop with their names. Control: the mutant bulb-default ends it at a shutter time
+//                  held, one after it goes up whose ExposureTime is the time held, for two times. Control: the mutant
+//                  bulb-default ends it at a shutter time (LIVE TIME and LIVE COMP: test/test_liveshot.mjs)
 //   seriesSession  (firmware) an ART or HDR bracket's and a multiple exposure's release stop by name with no picture, and
 //                  an ART bracket set but switched off takes one. Control: the mutant series-single takes one single
 //                  picture (the sequential drive and the AE bracket: test/test_seq_old.mjs)
@@ -97,12 +97,13 @@ export async function relseqUnits() {
   ok(/^S-RELSEQ: MODE_DRIVE 2 .* not modelled$/.test(timer(9)) && /^S-RELSEQ: the drive \(setting 7\) 6 has no record/.test(timer(6)), `a remote drive and an unknown value are refused: ${timer(9)} | ${timer(6)}`);
   const bulb = (tv, timer = null, keys = ['s1', 's2']) => {
     const c = stub(0);
-    c.s.lab.get = (id) => (id === 4 ? tv >>> 0 : NaN);
+    c.s.lab.get = (id) => ({ 4: tv >>> 0, 24: 6 })[id];
     c.s.pressed = new Set(keys);
-    try { return c.release_bulb(timer); } catch (e) { return e.message; }
+    try { return c.release_bulb(timer)?.kind ?? null; } catch (e) { return e.message; }
   };
-  ok(bulb(2048) === false && bulb(-32768) === true && [bulb(32767), bulb(-32767), bulb(-32768, { left: 1 }), bulb(-32768, null, [])].every((e) => /^S-RELSEQ: a (LIVE TIME|LIVE COMP|BULB) shot .* not modelled/.test(e)),
-    `BULB by MODE_SHUTTER, LIVE TIME, LIVE COMP, a BULB after a timer and one with no S2 refused: ${J([bulb(2048), bulb(-32768), bulb(32767), bulb(-32767), bulb(-32768, { left: 1 }), bulb(-32768, null, [])])}`);
+  const kinds = [2048, -32768, 32767, -32767].map((tv) => bulb(tv)), no = [bulb(-32768, { left: 1 }), bulb(32767, { left: 1 }), bulb(-32768, null, []), bulb(-32767, null, [])];
+  ok(J(kinds) === '[null,"BULB","LIVE TIME","LIVE COMP"]' && no.every((e) => /^S-RELSEQ: a (LIVE TIME|LIVE COMP|BULB) shot .* not modelled/.test(e)),
+    `BULB, LIVE TIME and LIVE COMP by MODE_SHUTTER, after a timer and with no S2 refused: ${J([kinds, no])}`);
   const refused = (menu, [art, hdr, multi], row = 0, auto = 0) => {
     const c = stub(0, { drive_ids: { bracket: { ae: 30, menu: menu === null ? null : 31, auto: menu === null ? null : 5 }, others: [['MODE_BRACKET_PICT_ONOFF', 40, 43], ['MODE_BRACKET_HDR', 41, null], ['MODE_MULTI_EXPOSURE_FRAME', 42, null]] } });
     c.s.lab.get = (id) => ({ 30: 0, 31: menu, 5: auto, 40: art, 41: hdr, 42: multi, 43: row })[id];
@@ -314,7 +315,7 @@ export async function selftimerSession() {
 }
 
 // the mode dial and the main dial to BULB: the B position, or M and on past its longest time (60 s)
-const BULB_BODIES = ['E144', 'E130'], BULB = -32768, LIVE = [['LIVE TIME', 32767], ['LIVE COMP', -32767]];
+const BULB_BODIES = ['E144', 'E130'], BULB = -32768;
 const shutter = (x) => (x.s.lab.get(4) << 16) >> 16;
 function toBulb(x) {
   const names = x.s.status().mode_dial_positions.map((p) => p.name);
@@ -323,7 +324,6 @@ function toBulb(x) {
   x.cam.pump();
   x.idle(1000);
   for (let n = 0; n < 80 && shutter(x) !== BULB; n++) turn(-1);
-  return turn;
 }
 
 export async function bulbSession() {
@@ -370,19 +370,6 @@ export async function bulbSession() {
     } catch (e) { ok(false, `${MODEL}: ${e.message.slice(0, 400)}`); }
     x.close();
   }
-  for (const [name, value] of LIVE) {
-    const x = await openRelease(undefined);
-    let e = null;
-    try {
-      const turn = toBulb(x);
-      for (let n = 0; n < 2 && shutter(x) !== value; n++) turn(-1);
-      ok(shutter(x) === value, `${MODEL}: the main dial past BULB: MODE_SHUTTER ${shutter(x)} (want ${value})`);
-      x.edge('s1', 'down', 200);
-      x.edge('s2', 'down', 200);
-    } catch (err) { e = err.message; }
-    ok(new RegExp(`S-RELSEQ: a ${name} shot .* is not modelled`).test(e ?? ''), `${MODEL}: ${name}'s shot stops by name: ${String(e).slice(0, 200)}`);
-    x.close();
-  }
   {
     const x = await openRelease('bulb-default');
     try {
@@ -401,7 +388,7 @@ export async function seriesSession() {
   const { driveIds } = await import('../src/lab/drive.mjs');
   const open = async (mutant) => { const x = await openRelease(mutant); x.ids = driveIds(x.s.lab.image); return x; };
   const release = (x) => { try { x.shoot(400); return null; } catch (e) { return e.message; } };
-  for (const [what, set] of [['an ART bracket', (x) => art(x, 1)], ['an HDR bracket', (x) => { setGroup(x, other(x, 'MODE_BRACKET_HDR'), 30); x.idle(300); }],
+  for (const [what, set] of [['an ART bracket', (x) => art(x, 1)], ['HDR1', (x) => { setGroup(x, other(x, 'MODE_BRACKET_HDR'), 30); x.idle(300); }],
     ['a multiple exposure', (x) => { x.s.set(other(x, 'MODE_MULTI_EXPOSURE_FRAME'), 2); x.idle(300); }]]) {
     const x = await open(undefined);
     let e = null;

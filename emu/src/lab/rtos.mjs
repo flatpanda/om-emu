@@ -35,6 +35,9 @@ export class Kernel {
     for (const [address, name] of PRINTS) hle.hook(address, this._print(name), name);
     this.deliver = (bound = 8) => this._deliver(bound);
   }
+  // the texts CPU 0 printed since the event n: another core's line on the debug UART (cpu2.mjs boot_core) may fall between
+  // two of CPU 0's steps' events and is none of theirs (--loader native: core 2's "PrN" at the end of the loads)
+  prints_since(n) { return this.events.slice(n).filter((e) => e[0] === 'print' && !(e[1] === 'uart' && e[3] !== 'CPU 0')).map((e) => e[2].trim()); }
   add_source(irq, pending) { this.sources.push([irq, pending]); }
   get delivered() { this._sync_native(); return this._delivered; }
   _sync_native() {

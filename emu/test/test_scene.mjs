@@ -6,12 +6,14 @@
 //                      flat, a half-and-half and a window scene, a frame the same for the same lab time and frame
 //                      number and another for another time when a layer moves, the scene key (sceneKey) by value and
 //                      recomputed after touchScene; the noise seed: a still scene's by its key alone, a capture's by its
-//                      number, neither by the frames rendered before (which a --replay has fewer of)
-//   renderUnits (pure) renderFrame's bytes: the digests of nine frames of the renderer it had until 2026-12-23, and the
-//                      bytes of that renderer's plain form (scene_ref.mjs) over every preset at many sizes, scales,
+//                      number, neither by the frames rendered before (which a --replay has fewer of); the merged pictures of an HDR
+//                      merge and of a focus stack (mergeFrame, stackFrame)
+//   renderUnits (pure) renderFrame's bytes: the digests of eight frames (test_scenenoise.mjs has the noise), and the
+//                      bytes of its plain form (scene_ref.mjs) over every preset at many sizes, scales,
 //                      times, lenses and exposures, one of them full size; frames rendered one after another into one
-//                      buffer (frameBuffer), a buffer of another size left alone; the control: with the rider's extent
-//                      cut the comparison fails
+//                      buffer (frameBuffer), a buffer of another size left alone; what a nearer layer hides is not
+//                      drawn, with the same bytes; the control: with an extent cut
+//                      the comparison fails
 //   sceneBench         (--bench) the CPU time of one 1620 x 1080 frame, plain form and renderFrame in turn
 //   sceneSession       bin/play.mjs with --a15 on: a scene input turns the live view on and the composite stays clean,
 //                      the frame changes; S1 focuses (AF ok), S2 records a capture, REC twice a clip; a bad change is refused; the
@@ -21,9 +23,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as SC from '../src/lab/scene.mjs';
+import { stackWindow } from '../src/lab/focusstack.mjs';
 import { keepPhoto } from '../src/lab/scenephoto.mjs';
 import { PlaySession } from '../src/lab/play.mjs';
 import { renderFrame as plainFrame } from './scene_ref.mjs';
+import { testScene } from './testscene.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps * Math.max(1, Math.abs(b));
@@ -48,9 +52,9 @@ export function sceneUnits() {
   ok(SC.cocMm(lens, 2) > SC.cocMm(lens, 4) && SC.cocMm(lens, 4) > 0, 'nearer than the focus: more blur closer in');
   ok(SC.cocMm({ ...lens, aperture: 8 }, 2) < SC.cocMm(lens, 2), 'stopped down: less blur');
   // S1's focus
-  const post = SC.applySceneChange(base, { af_point: [0.72, 0.35] });
-  ok(SC.focusAt(post) === 1.5, `the AF point on the signpost focuses at 1.5 m, got ${SC.focusAt(post)}`);
-  ok(SC.focusAt(SC.applySceneChange(base, { af_point: [0.1, 0.05] })) === 200, 'the AF point on the sky focuses at the background');
+  const aim = (...af_point) => SC.focusAt(testScene('still', { af_point }));
+  ok(aim(0.72, 0.35) === 1.5 && aim(0.64, 0.65) === 8, `the AF point on the board focuses at 1.5 m, on a sign behind it at 8 m, got ${aim(0.72, 0.35)}, ${aim(0.64, 0.65)}`);
+  ok(aim(0.1, 0.05) === 200, 'the AF point past them focuses at the background');
   // refused changes
   for (const [c, want] of [[{ aperture: 0.9 }, /aperture 0\.9/], [{ preset: 'x' }, /preset "x"/], [{ bogus: 1 }, /unknown field "bogus"/],
     [{ layer: { index: 9, speed: 1 } }, /layer index 9/], [{ af_point: [2, 0] }, /af_point x 2/], [{ meter: 'spot' }, /meter "spot"/], [[1], /a change is an object/]]) {
@@ -94,10 +98,10 @@ export function sceneUnits() {
   ok(sha(a) === sha(b), 'the same scene, time and frame number give the same frame');
   const moving = SC.applySceneChange(base, { preset: 'moving' });
   ok(sha(SC.renderFrame(moving, 162, 108, 0.5, 3, 1)) !== sha(SC.renderFrame(moving, 162, 108, 1.5, 3, 1)), 'a moving layer: another frame at another time');
-  // an HDR merge's picture (A-HDRMERGE-1): four captures of a static scene, a stop apart from 0 EV up: what a
+  // an HDR merge's picture (A-HDRMERGE-1): four captures of the chart, a stop apart from -1 EV up: what a
   // single frame at 1.5 EV has white keeps shades, no pixel gets white; the same bytes again, in any order; captures of one exposure in range are the single frame
-  const at = (up) => ({ scene: SC.applySceneChange(base, { mode: 'manual', shutter_s: SC.exposureOf(base).shutter_s * 2 ** up }), t: 1 });
-  const lum = (f) => f[2].flatMap((r) => Array.from(r).filter((_, i) => !(i & 1))), views = [0, 1, 2, 3].map(at);
+  const at = (up) => ({ scene: SC.applySceneChange(base, { preset: 'chart', mode: 'manual', shutter_s: SC.exposureOf(base).shutter_s * 2 ** up }), t: 1 });
+  const lum = (f) => f[2].flatMap((r) => Array.from(r).filter((_, i) => !(i & 1))), views = [-1, 0, 1, 2].map(at);
   const single = lum(SC.renderFrame(at(1.5).scene, 162, 108, 1, 3, 1)), merged = lum(SC.mergeFrame(views, 162, 108, 3, 1));
   const white = [...single.keys()].filter((i) => single[i] >= 254), kept = new Set(white.map((i) => merged[i]));
   ok(white.length > 1000 && kept.size > 10 && Math.max(...merged) < 254, `mergeFrame: ${white.length} pixels white at 1.5 EV have ${kept.size} shades in the merge, its brightest ${Math.max(...merged)}`);
@@ -106,6 +110,31 @@ export function sceneUnits() {
   const window = { at: [0.5, 0.5], part: 0.5 }, part = (ev) => ({ ...at(ev), window });
   ok(sha(SC.mergeFrame([part(-1), part(-1)], 162, 108, 3, 1)) === sha(SC.renderFrame(at(-1).scene, 162, 108, 1, 3, 1, window))
     && sha(SC.mergeFrame([part(-1), part(-1)], 162, 108, 3, 1)) !== sha(SC.mergeFrame([at(-1), at(-1)], 162, 108, 3, 1)), 'mergeFrame: captures of a part of the frame (the Digital Tele-converter): that part');
+  // a focus stack's picture (S-FOCUSMERGE): captures of one scene at two focus distances, checks near on the left and far on
+  // the right: each half as sharp as the capture focused there has it, in any order; captures of one focus are the single
+  // frame of the middle 4480 / 5184; the first capture alone (the control) is not sharp in both
+  const NEAR = 1, FAR = 50, wide = 17.4 / 25, side = 4 * wide / 320;
+  for (const [name, z, half] of [['far', FAR, false], ['near', NEAR, true]]) SC.PATTERNS[`unit-${name}`] = (X, Y, o) => {
+    if (half && X >= 0) { o.fill(0); return; }
+    o.fill((Math.floor(X / (side * z)) + Math.floor(Y / (side * z))) & 1 ? 0.5 : 0.1, 0, 3); o[3] = 1;
+  };
+  const focused = (m) => {
+    const c = SC.applySceneChange(base, { aperture: 2, focus_m: m });
+    c.layers = [['far', FAR], ['near', NEAR]].map(([name, z]) => ({ name, depth_m: z, speed: 0, pattern: `unit-${name}` }));
+    return { scene: c, t: 1 };
+  };
+  const halves = (f) => [[10, 140], [180, 310]].map(([from, to]) => {
+    const v = f[2].flatMap((r) => Array.from({ length: to - from }, (_, k) => r[2 * (from + k)])), mean = v.reduce((q, y) => q + y, 0) / v.length;
+    return Math.sqrt(v.reduce((q, y) => q + (y - mean) ** 2, 0) / v.length);
+  });
+  const middle = stackWindow(), one = [NEAR, FAR].map((m) => halves(SC.renderFrame(focused(m).scene, 320, 240, 1, 3, 1, middle)));
+  const both = [NEAR, FAR].map(focused), stacked = halves(SC.stackFrame(both, 320, 240, 3, 1)), turned = halves(SC.stackFrame(both.toReversed(), 320, 240, 3, 1)), alone = halves(SC.stackFrame(both, 320, 240, 3, 1, true));
+  const asSharp = (v) => v[0] > 0.9 * one[0][0] && v[1] > 0.9 * one[1][1];
+  ok(one[0][1] < 0.5 * one[1][1] && one[1][0] < 0.5 * one[0][0] && asSharp(stacked) && asSharp(turned) && !asSharp(alone), `stackFrame: the halves' contrast ${stacked.map((v) => v.toFixed(1))} and ${turned.map((v) => v.toFixed(1))}, of captures with ${one.map((v) => v.map((q) => q.toFixed(1)))}; the first alone ${alone.map((v) => v.toFixed(1))}`);
+  ok(sha(SC.stackFrame([focused(NEAR), focused(NEAR)], 320, 240, 3, 1)) === sha(SC.renderFrame(focused(NEAR).scene, 320, 240, 1, 3, 1, middle)), 'stackFrame: captures of one focus: the middle of the frame itself');
+  const tele = stackWindow({ at: [0.4, 0.5], part: 0.5 });
+  ok(middle.part === 4480 / 5184 && tele.at.join() === '0.4,0.5' && tele.part === 0.5 * 4480 / 5184, `stackWindow: the middle of the part a capture was taken with: ${JSON.stringify([middle, tele])}`);
+  for (const k of ['far', 'near']) delete SC.PATTERNS[`unit-${k}`];
   // the scene's key: by value, recomputed after touchScene, the version kept off the object
   const ks = SC.applySceneChange(base, {}), k0 = SC.sceneKey(ks);
   ok(k0 === JSON.stringify([ks.preset, ks.layers, ks.ev, ks.lens, ks.exposure]) && SC.sceneKey(ks, 'subject') === JSON.stringify([ks.preset, ks.layers, ks.lens]), 'sceneKey is the JSON of the fields a frame depends on');
@@ -124,7 +153,7 @@ export function sceneUnits() {
     const one = PlaySession.prototype.scene_capture.call(s), rec = s.capture_frame;
     return { live: sha(s.scene_render()), one: one.frame_no, rec: sha(rec), two: PlaySession.prototype.scene_capture.call(s).frame_no, native: PlaySession.prototype.scene_capture.call(s, 9).frame_no, count: s.scene.frame_no };
   };
-  const st1 = seeds('static', 1), st4 = seeds('static', 4), mv1 = seeds('moving', 1), mv4 = seeds('moving', 4);
+  const st1 = seeds('chart', 1), st4 = seeds('chart', 4), mv1 = seeds('moving', 1), mv4 = seeds('moving', 4);
   ok(st1.live === st4.live && st1.count === st4.count - 3, `a still scene's frame does not follow the ${st1.count} or ${st4.count} frames rendered`);
   ok([st1, st4, mv1, mv4].every((x) => x.one === 1 && x.two === 2 && x.native === 9) && st1.rec === st4.rec && mv1.rec === mv4.rec, `a capture's noise is its number, on the held frame too: ${JSON.stringify([st4, mv4])}`);
   ok(mv1.live !== mv4.live, 'the control: a moving scene\'s frame follows the count');
@@ -133,18 +162,19 @@ export function sceneUnits() {
   return { checks, bad };
 }
 
-// 540 x 360 frames of the renderer before 2026-12-23 (master 018a6ae4): [preset, change, lab time, frame number, scale,
-// sha256 of the rows]. They also hold the patterns, which the plain form shares with renderFrame
+// 540 x 360 frames of the renderer: [scene, change, lab time, frame number, scale, sha256 of the rows]: the lab's chart
+// and the scenes of testscene.mjs, whose drawings the pins hold too. None of the park (static, moving, race), which may
+// be drawn anew: its frames are compared with the plain form's below. Recorded again on 2026-12-27 with A-SCENENOISE-1,
+// whose noise is in every byte; until then they were the frames of the renderer before 2026-12-23 (master 018a6ae4)
 const FRAMES = [
-  ['static', {}, 1.5, 3, 2, 'f89805e73c27d428'],
-  ['static', { focal_mm: 60, aperture: 1.2, focus_m: 1.5 }, 0, 1, 2, '74891f4eaf29a320'],
-  ['moving', {}, 0.5, 4, 2, '442848c9c4c6d8c9'],
-  ['moving', { focus_m: 1.5, aperture: 1.2, ev: 3, mode: 'manual', shutter_s: 1 / 8 }, 2.2, 9, 1, '5e541903405d36fa'],
-  ['moving', { focal_mm: 12, ev: 4, iso: 6400 }, 7.9, 120, 3, '1f58a3ba5145ceff'],
-  ['race', {}, 1.1, 5, 2, '0a3a56d06f53fd97'],
-  ['race', { focal_mm: 150, focus_m: 14, ev: 7, mode: 'manual', shutter_s: 1 / 30 }, 0.3, 6, 1, 'c071d698e212aeca'],
-  ['chart', { focus_m: 1 }, 0, 2, 2, '03e24ec0e98aa76d'],
-  ['chart', { ev: 15, mode: 'manual' }, 0, 7, 1.5, 'a55b5aaf5cd86738'],
+  ['still', {}, 1.5, 3, 2, '10ed11b516890451'],
+  ['still', { focal_mm: 60, aperture: 1.2, focus_m: 1.5 }, 0, 1, 2, '2baf62721d5ac4f9'],
+  ['moving', {}, 0.5, 4, 2, '2277b9c6db21c571'],
+  ['moving', { focus_m: 1.5, aperture: 1.2, ev: 3, mode: 'manual', shutter_s: 1 / 8 }, 2.2, 9, 1, '9f64e43818944ffe'],
+  ['moving', { focal_mm: 12, ev: 4, iso: 6400 }, 7.9, 120, 3, '0d1c7b3390c67baa'],
+  ['moving', { focal_mm: 150, focus_m: 14, ev: 7, mode: 'manual', shutter_s: 1 / 30 }, 0.3, 6, 1, 'e0e3abfe6805fb59'],
+  ['chart', { focus_m: 1 }, 0, 2, 2, '44675185fe919f26'],
+  ['chart', { ev: 15, mode: 'manual' }, 0, 7, 1.5, '65629fead47641b9'],
 ];
 const PRESETS = ['static', 'moving', 'race', 'chart'];
 const sameRows = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2].length === b[2].length && a[2].every((r, y) => Buffer.compare(r, b[2][y]) === 0);
@@ -154,11 +184,11 @@ export function renderUnits() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const make = (preset, change = {}) => SC.applySceneChange(SC.defaultScene(), { preset, ...change });
-  for (const [preset, change, t, n, scale, want] of FRAMES) {
-    const h = createHash('sha256');
-    for (const r of SC.renderFrame(make(preset, change), 540, 360, t, n, scale)[2]) h.update(r);
+  for (const [name, change, t, n, scale, want] of FRAMES) {
+    const h = createHash('sha256'), scene = name === 'chart' ? make(name, change) : testScene(name, change);
+    for (const r of SC.renderFrame(scene, 540, 360, t, n, scale)[2]) h.update(r);
     const got = h.digest('hex').slice(0, 16);
-    ok(got === want, `${preset} ${JSON.stringify(change)} at ${t} s, frame ${n}, scale ${scale}: ${got}, pinned ${want}`);
+    ok(got === want, `${name} ${JSON.stringify(change)} at ${t} s, frame ${n}, scale ${scale}: ${got}, pinned ${want}`);
   }
   // against the plain form: a fixed pseudo-random walk, each scene rendered at two times and frame numbers in a row (the
   // second from the kept layers), the sizes changing under the kept buffers
@@ -182,9 +212,25 @@ export function renderUnits() {
   }
   const before = kept.slice(), other = SC.renderFrame(sc, 162, 108, 0, 1, 2, null, kept);
   ok(other[2][0].buffer !== kept.buffer && Buffer.compare(before, kept) === 0 && sameRows(other, plainFrame(sc, 162, 108, 0, 1, 2)), 'a frame of another size is written into the kept buffer');
-  // the control: without the rider's wheels in his extent the frames differ
-  const whole = SC.EXTENTS.rider;
-  try { SC.EXTENTS.rider = [[-0.91, -1.2, 0.91, 0.3], whole[1]]; ok(!compare(make('moving'), 324, 216, 0, 1, 1), 'the rider\'s extent cut, and the comparison still passes'); } finally { SC.EXTENTS.rider = whole; }
+  // what a nearer layer hides is not drawn: a wall over a far layer that counts the points it is asked for, in several
+  // places, in and out of focus. The bytes are the plain form's, and so are those with the wall moving, which hides nothing
+  let asked = 0;
+  const FAR = 'test-far', WALL = 'test-wall', NEAR = 'test-post';
+  SC.PATTERNS[FAR] = (x, y, o) => { asked++; const v = 0.2 + 0.15 * Math.sin(x / 7) * Math.cos(y / 5); o[0] = v; o[1] = v * 1.2; o[2] = 0.4 - v / 2; o[3] = 1; };
+  SC.PATTERNS[NEAR] = (x, y, o) => { o[0] = 0.5; o[1] = 0.1; o[2] = 0.1; o[3] = Math.abs(x) < 0.05 && Math.abs(y) < 2 ? 1 : 0; };
+  SC.PATTERNS[WALL] = (x, y, o) => { o[0] = 0.4; o[1] = 0.3; o[2] = 0.2; o[3] = Math.abs(x) < 1 && Math.abs(y) < 0.5 ? 1 : 0; };
+  SC.EXTENTS[NEAR] = [[-0.05, -2, 0.05, 2]]; SC.EXTENTS[WALL] = [[-1, -0.5, 1, 0.5]];
+  try {
+    const wall = (focal_mm, focus_m, over = {}) => { const s = make('static', { focal_mm, focus_m, mode: 'manual', aperture: 2.8 }); s.layers = [{ name: 'far', pattern: FAR, depth_m: 200, speed: 0 }, { name: 'post', pattern: NEAR, depth_m: 8, speed: 0 }, { name: 'wall', pattern: WALL, depth_m: 1.5, speed: 0, ...over }]; return s; };
+    const points = (s) => { asked = 0; SC.renderFrame(s, 324, 216, 0, 1, 1); const n = asked; ok(compare(s, 324, 216, 0, 1, 1) && compare(s, 324, 216, 0.4, 2, 1), `not the plain form's bytes behind a wall: ${JSON.stringify(s)}`); return n / (324 * 216); };
+    const got = [points(wall(300, 1.5)), points(wall(14, 1.5)), points(wall(26, 200)), points(wall(26, 8)), points(wall(300, 1.5, { speed: 0.01 }))];
+    ok(got[0] === 0 && got[4] === 1, `the far layer behind a wall that fills the frame: ${got[0]} of its points asked for, ${got[4]} behind a moving one`);
+    ok(got[1] > 0 && got[1] < 1, `the far layer above and below a wall: ${got[1].toFixed(2)} of its points asked for`);
+  } finally { for (const k of [FAR, NEAR, WALL]) { delete SC.PATTERNS[k]; delete SC.EXTENTS[k]; } }
+  // the control: without the cart's wheels in its extent the frames differ
+  const cart = SC.EXTENTS['test-cart'];
+  ok(compare(testScene('moving'), 324, 216, 0, 1, 1), 'the test\'s moving scene: not the plain form\'s bytes');
+  try { SC.EXTENTS['test-cart'] = [[-1.11, -0.9, 1.11, 0.51]]; ok(!compare(testScene('moving'), 324, 216, 0, 1, 1), 'the cart\'s extent cut, and the comparison still passes'); } finally { SC.EXTENTS['test-cart'] = cart; }
   return { checks, bad };
 }
 
@@ -227,7 +273,7 @@ export async function sceneSession() {
       ok(s.frame_error === null && s.scene?.liveview === true, `live view on: frame_error ${s.frame_error}, scene ${JSON.stringify(s.scene ?? null).slice(0, 200)}`);
       ok(sha(f0) !== sha(f1), 'the frame shows the live view');
       ok(s.stand_ins.includes('S-SCENE') && s.stand_ins.includes('H-REQ'), `the status lists S-SCENE and H-REQ: ${s.stand_ins}`);
-      await pl.input({ type: 'scene', change: { af_point: [0.72, 0.35], aperture: 1.2, mode: 'manual' } });   // auto: the camera's plan
+      await pl.input({ type: 'scene', change: { preset: 'chart', layer: { index: 0, depth_m: 1.5 }, aperture: 1.2, mode: 'manual' } });   // auto: the camera's plan
       await pl.key('s1', 'down');
       await pl.key('s2', 'down');
       await pl.key('s2', 'up');
@@ -238,7 +284,7 @@ export async function sceneSession() {
       s = await pl.status();
       const clip = s.scene.clips?.[0];
       ok(s.scene.clips?.length === 1 && clip.end_ns !== null && clip.seconds >= 0.5, `REC twice makes one clip of at least 0.5 s: ${JSON.stringify(s.scene.clips)}`);
-      ok(s.scene.af === 'ok' && s.scene.lens.focus_m === 1.5, `S1 focuses on the signpost: AF ${s.scene.af}, focus ${s.scene.lens.focus_m}`);
+      ok(s.scene.af === 'ok' && s.scene.lens.focus_m === 1.5, `S1 focuses on the chart, 1.5 m away: AF ${s.scene.af}, focus ${s.scene.lens.focus_m}`);
       ok(s.scene.captures.length === 1 && s.scene.captures[0].aperture === 1.2, `S2 records one capture at f/1.2: ${JSON.stringify(s.scene.captures)}`);
       const r = await pl.input({ type: 'scene', change: { iso: 3 } }, true);
       ok(/scene: iso 3: a number from 64 to 102400/.test(r.error ?? ''), `a bad change is refused: ${r.error}`);

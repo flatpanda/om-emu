@@ -132,7 +132,7 @@ export async function camappSession() {
       ok(s.camapp?.components === false && !s.stand_ins.includes('S-BOOTDONE'), `the HLS components are not started (${s.camapp?.components})`);
       const rq = await pl.input({ type: 'request', id: 'shoot' }, true);
       ok(/the camera application sends the GUI its own requests/.test(rq.error ?? ''), `a request input is refused: ${rq.error}`);
-      await pl.input({ type: 'scene', change: { liveview: true } });
+      await pl.input({ type: 'scene', change: { liveview: true, preset: 'chart' } });   // (nothing green in it)
       await pl.input({ type: 'token', token: 'WAIT:100' });
       const [f0] = await pl.frame();
       await pl.key('s1', 'down');
@@ -167,7 +167,7 @@ export async function camappSession() {
       const [r3] = await pl.frame();
       await pl.key('s2', 'up');
       ok(sha(r1) === sha(r2) && sha(r3) !== sha(r2), 'S2: the rec view holds the captured frame, then the live view moves on (S-RECVIEW)');
-      await pl.input({ type: 'scene', change: { preset: 'static' } });
+      await pl.input({ type: 'scene', change: { preset: 'chart' } });
       // S-CARD, S-PLAYSEQ, S-PLAYCOMP, S-PLAYVIEW: the two pictures taken play back, the newest first, and wrap around
       s = await pl.status();
       ok(s.camapp?.card_images === 2 && ['S-PLAYSEQ', 'S-PLAYCOMP', 'S-PLAYVIEW'].every((x) => s.stand_ins.includes(x)), `S-CARD keeps the two pictures: ${s.camapp?.card_images}`);
@@ -233,7 +233,7 @@ export async function camappSession() {
       s = await step('play');
       const [f2] = await pl.frame();
       ok(s.phase === 'running' && s.gui === '0x0108' && sha(f2) !== sha(f1), `PLAY again returns to shooting: ${s.phase} ${s.gui}`);
-      await pl.input({ type: 'scene', change: { liveview: true } });
+      await pl.input({ type: 'scene', change: { liveview: true, preset: 'chart' } });
       s = await step('menu');
       const [m0] = await pl.frame();
       const black = (png) => { const f = path.join(out, 'm.png'); fs.writeFileSync(f, png); const [, , rows] = read_png(f); const row = rows[20]; let n = 0;
@@ -940,7 +940,7 @@ export async function playDecodeSession() {
         return { all, img: part(PD_VIEW_IMG), osd: part(PD_VIEW_OSD), planes: s.last_planes?.planes ?? {} };
       };
       if (camapp === 1) {
-        s.scene_input({ liveview: true }); idle(300);
+        s.scene_input({ liveview: true, preset: 'window' }); idle(300);
         shot(null);
         s.scene_input({ preset: 'chart' }); idle(300);
         shot(null);

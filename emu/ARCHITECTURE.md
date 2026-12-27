@@ -58,6 +58,7 @@ core     cpu.mjs (R, S, step)   interp.mjs (decode cache, run, TB-look irq timin
          wcore.mjs (run()'s inner loop in WebAssembly)   warm.mjs (every form run once before the first machine)
 dev      intc  timer(+Clock)  vsc/vsccompose  engine  bus  stub  scpu   (debug windows + doorbell MMIO in guest space)
            by board: img*, pwrdom, cic (ciccodec), encoder, uart, vdec (h264), nand   by option: hdmi, dwc3 (usb), audio, ispins, snor
+scene    src/lab/scene.mjs (S-SCENE), its drawings scenepark, scenesubjects, its noise scenenoise, a user's picture scenephoto, Bayer frames rawscene
 sub-CPU  core/m4/ (Cortex-M4; reference and decode-cache tiers)  core/m4/periph/ (STM32L4 peripherals, board, Stm32l4 machine)   apart from the lab: bin/m4smoke, bin/scpu
 support  fw/ (olyfw, labfw, models, ports, xmap, facts, board)   util/ (bytes, hex, show, equal, parse, tally, tracejson)   trace/   debug/
 verify   test/ (bin/test.mjs, bin/test-pure.mjs, fixtures/)   checks/ (runs.json, fixtures/)   scenarios/   golden.json   bin/*gate
@@ -196,13 +197,38 @@ In order of authority:
   makes a code page's version new, and a decoded instruction hits only at the version it was decoded at
   (`src/core/m4/dcache.mjs`, `bus.mjs`).
 - **One inner loop in WebAssembly, and nothing else.** `src/core/wcore.mjs` writes the bytes of a small module by hand:
-  it runs decoded instructions that are register operations or fast-path RAM and ROM accesses, on the same registers,
-  page tables and decode cache (views of one `WebAssembly.Memory`, `src/core/mem.mjs`). It leaves before anything else
-  (a device, a fault, a breakpoint, a due interrupt look, the budget's end) and `run()`'s JavaScript loop does that
-  instruction, so no other part of the lab knows of it. In an E143 start 98.9 % of the instructions run in it (X,
-  2026-12-26). It is a second implementation of 69 forms: `test/test_wcore.mjs` holds each to `step()`, and a change to
-  `step()` or to a form must keep it passing. A machine with a mutant stays in the JavaScript loop, and so do calls,
-  returns and PSW writes under a strict fetch guard, which has to see each of them run.
+  it runs decoded instructions that are register operations, fast-path RAM and ROM accesses, accesses to the on-chip
+  SRAM or bit operations on a hardware semaphore, on the same registers, page tables and decode cache (views of one
+  `WebAssembly.Memory`, `src/core/mem.mjs`). It leaves before anything else (another device, a fault, a breakpoint, a
+  due interrupt look, the budget's end) and `run()`'s JavaScript loop does that instruction, so no other part of the lab
+  knows of it. In an E143 start 98.9 % of the instructions run in it (X, 2026-12-26). It is a second implementation of
+  69 forms: `test/test_wcore.mjs` holds each to `step()`, and a change to `step()` or to a form must keep it passing. A
+  machine with a mutant stays in the JavaScript loop, and so do calls, returns and PSW writes under a strict fetch
+  guard, which has to see each of them run.
+- **What stops the loop is kept rare.** With the loop in WebAssembly most of what was left was leaving it and
+  coming back. Until 2026-12-27 E143 left it 2.18 million times in two lab seconds at rest, for 33.1 million
+  instructions (X). The causes, and what was done:
+  - 779,000 exits were pcs with no decoded slot, nearly all of them put out by another pc of the same slot. The decode
+    cache has 2^18 slots (8 MB) instead of 2^16; decodes at rest fall from 799,000 to 257,000 on E143 and from 189,000
+    to 52,000 on E139 (X). Other hashes of the pc were no better.
+  - About 650,000 were loads and stores of the on-chip SRAM, whose region is smaller than a page of the page tables.
+    `mem.mjs` `PART` describes it and the loop reads it directly, except with a watchpoint, a strict range or the
+    data-cache model on it.
+  - 173,000 were the kernel's `bset` and `bclr` on a hardware semaphore. The loop does them on the semaphore's byte
+    (`LOCK`, `LOCKS`). A device access first commits the time of the instructions so far, which can be seen only when an
+    event falls due; a slice ends at the next event, so from the slice's start (`MachineTime.budget`) to its first
+    commit (`sync`) the access need not commit. After that, under an MMIO trace, on a watched page and with the
+    interrupt-hold watch the loop leaves. The lab's own trace of cores 1 to 3 passes over core 0, says so
+    (`setMmioTrace(fn, true)`), and does not count. 127,000 exits stay: the other cores' and those after a commit.
+- **The hooks' stops change by their difference.** An observed settings read hooks its return address and takes the hook
+  out again, 2,600 times in two lab seconds at rest on E143. `HookMap` names the pcs that changed, `changedList()` changes
+  the sorted list at their places, and `Simulator.run()` hands the machine the pcs that differ (`changeBreakpoints`), up
+  to `HOOK_CHANGES` and `BP_CHANGE`; past those, everything is built anew. `test/test_stops.mjs` holds it to that.
+  In all the main thread takes 20 to 22 % fewer cycles and 23 to 29 % fewer instructions than before, over a start, the
+  live view, the menu, a picture, playback and a movie on E143 and E139; at rest 26 to 31 % fewer cycles, with a moving
+  scene 10 to 14 %, at the start hardly any on E143 (X, 2026-12-27, medians of 4 runs a side by perf counters, Linux,
+  performance cores). What is left at rest is the loop itself (26 to 31 % of the time), and with a moving scene the
+  scene's drawing.
 - **Warm-up.** V8 compiles `step()` and `run()` for the forms it has met and discards the code at the next new one.
   `src/core/warm.mjs` runs every form on a scratch memory before a realm's first machine (about 50 ms).
 - **The image rules' answers are kept.** A start asks about 20 rules that scan the whole image. On node `ruleOf()`
@@ -348,7 +374,7 @@ planned in `docs/ROADMAP.md` "Emulator architecture".
 | F39 scenario runner and play workload exist in both `bin/` and `web/` | open, conditional |
 | F40 the checks and gates hard-code Linux facilities | fixed (2026-11-26): `bin/checks.mjs` `--measure` detects GNU vs BSD/macOS `/usr/bin/time` portably (`test/test_checks_time.mjs`) |
 | C01 the CPU stops on every exceptional event and has no architectural exception path | partly fixed (2026-12-01): the strictness faults (undefined flags, the PSW write window, reserved PSW bits, DIV/DIVU by 0 and overflow, the UDF float specials) are named assumptions in `src/core/cpufaults.mjs` behind `--cpu-faults strict\|lenient\|report` (strict stops as before; lenient, the default since 2026-12-02, completes them and counts the hits in the play status and session.json's `cpu_faults`; `emu/FIDELITY-NOTES.md` 3.2, `test/test_cpufaults.mjs`); since 2026-12-02 the memory-model artefacts of `emu/FIDELITY-NOTES.md` 3.6 too: lenient makes CPU 0's page 0x5000 its local RAM (A-FLASHRAM, D: the firmware stores there on every core), stores the interrupt entry's pushes as `step()`'s stores (strict keeps QEMU's silent drop) and fetches through the bus window from a live-view range (A-LVFETCH, I); a session's step records carry the hits it met (`cpu_faults`), and E143 from boot through S1, S2, the menu and playback gives the same records under both modes with no hit (X, `test/test_cpufaults.mjs` lenientSession). Lenient is the default since 2026-12-02 (`createMachine`, the Simulator, `bin/play.mjs`, `bin/session.mjs`, the web player; no stock session hits an assumption, E144 with an exFAT card hits A-CPU-DIV0, X), strict pinned where the faults are the point (check_isa's vectors, check_irq, check_perf's stepped runs, `bin/debug.mjs`, the start probe; `emu/FIDELITY-NOTES.md` 3.6, `docs/ROADMAP.md` phase 3). Exception entry for the faults that remain (undefined encodings, misalignment, bus faults, TRAP) stays phase 3; since 2026-12-23 `--cpu-faults report` runs the firmware's own NMI handler for the text of a trap (`src/lab/nmi.mjs`, `emu/FIDELITY-NOTES.md` 8.4), and no exception is delivered |
-| C02 the SoC has four CPUs; emu structurally has one | partly fixed (2026-11-26): CPU 2 runs natively by default on E143 (`--cpu2 auto`, `src/core/cores.mjs`, `src/lab/cpu2.mjs`) with multi-core `snapshot()`/`restore()`, retiring `S-CPU2` and `S-AUDCPU2` (opt-in via `--cpu2 stand-in`); CPUs 3 and 1 followed on E143 (2026-12-02), and all three run by default on E146 and E147 (CPUs 2 and 3 2026-12-05, CPU 1 2026-12-23, `docs/hle-gaps/4.6.md` 4.6.27); other bodies' secondary cores remain open |
+| C02 the SoC has four CPUs; emu structurally has one | partly fixed (2026-11-26): CPU 2 runs natively by default on E143 (`--cpu2 auto`, `src/core/cores.mjs`, `src/lab/cpu2.mjs`) with multi-core `snapshot()`/`restore()`, retiring `S-CPU2` and `S-AUDCPU2` (opt-in via `--cpu2 stand-in`); CPUs 3 and 1 followed on E143 (2026-12-02), and all three run by default on E146 and E147 (CPUs 2 and 3 2026-12-05, CPU 1 2026-12-23, `docs/hle-gaps/4.6.md` 4.6.27); since 2026-12-24 CPU 1 runs natively without a native CPU 2 on E137, E144 and E148 where asked for (`--cpu1 native`, H-CPU1ALONE, 4.6.39), to its command loop and the calls posted to it, not its boot-stage tasks; CPU 2 there and the other bodies' secondary cores remain open; the other cores' reset entries (CPU 0's stores to the start-address registers `0x98d00140..148`) are read by rule on all 19 bodies and the head's release word on 18 (not E125, whose head has another form; `src/fw/facts-cores.mjs` coreStarts, coreRelease; X: `test/test_corestart.mjs`, against values known without the rules on E143, E146, E147, E137, E144 and E148, by the CPU count alone on the others; the word releases CPU 2 of E118, E120 and E122 by its 0, the cores found waiting on the other bodies by a value that is not 0), the first step of bringing them up on bodies without E143's addresses; Cpu1Alone starts from them |
 | C03 no hardware anchor below the ISA level | open, phase 5 (camera evidence) |
 | C04 K-native runs firmware task bodies on harness stacks, outside kernel scheduling | partly fixed (2026-12-02), the default on every body since 2026-12-23 (`docs/hle-gaps/4.1.md` 4.1.52; `OM_EMU_DISPLAY=auto`; `lab` keeps the runs): the DISPLAY task runs as a kernel task scheduled by the firmware's kernel, its queue posted and drained natively (K-DISPTASK, `src/lab/disptask.mjs`); the lab's one remaining command, the start's OPEN, is the firmware's synchronous send on the lab task (H-DISPSEND), and S-DISPQ keeps only the replies to queue 6; the start, S1, S2, playback and the menu (E143, E146, E147), 4.1.9's race, `--cpu3 native` (no S-DISPQ3) and the `--hdmi on` plug (the line time at cmd 45's end on the task) give the lab runs' frames (X, `test/test_disptask.mjs`; `docs/hle-gaps/4.1.md` 4.1.9). Control camapp 3 with `--hdmi on` runs on the task since 2026-12-03 (A-HDMIDDCW, `docs/hle-gaps/4.1.md` 4.1.22). DISPLAY_CHANGE runs as a kernel task on E143, E146 and E147 since 2026-12-24 (K-CHGTASK, 4.1.54). Open: the touch task's loop in a display run (S-TPSEND), then the other stand-ins (phase 4) |
 | C05 no standard reverse-engineering endpoint | open: an RSP endpoint only if someone needs gdb |

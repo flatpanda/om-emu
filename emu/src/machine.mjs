@@ -8,12 +8,12 @@ import { FACTS } from './fw/ports.mjs';
 import * as mem from './core/mem.mjs';
 import { Fault, Unported, K_RAM, K_ROM, K_ROMD, K_MMIO, BUS, addRegion, allocWindow } from './core/mem.mjs';
 import { R, S, SP, PC, PSW, MDR, UNDEF, HAZ, HI, UC, UD, UV, resetCpu, execInterrupt, getRegs, setRegs, limitFault, trapLines, admits, setExecTrace, setCoverage, setFetchGuard, setPswTrace } from './core/cpu.mjs';
-import { run, resetInterp, configureInterp, setLoopHelpers, setBreakpoints, setWatch, windowRemapped, stepAny, setForceHelper, flushDecode, interpState, setInterpState, setProbes, probeStep, probeForget, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './core/interp.mjs';
+import { run, resetInterp, configureInterp, setLoopHelpers, setBreakpoints, changeBreakpoints, setWatch, windowRemapped, stepAny, setForceHelper, flushDecode, interpState, setInterpState, setProbes, probeStep, probeForget, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './core/interp.mjs';
 import { Intc, setIrqTrace } from './dev/intc.mjs';
 import { snapshotDevices, restoreDevices, devicesBytes } from './debug/snapshot.mjs';
 import { Clock, Timer } from './dev/timer.mjs';
 import { Scheduler, MachineTime, CoreWake } from './dev/sched.mjs';
-import { Vsc } from './dev/vsc.mjs';
+import { Vsc, setVscTrace } from './dev/vsc.mjs';
 import { Bus } from './dev/bus.mjs';
 import { Engine } from './dev/engine.mjs';
 import { Stub } from './dev/stub.mjs';
@@ -98,6 +98,20 @@ function fetchGuard({ gaps, message }) {
     }
   };
 }
+// H-LOADPHASE's fetch guard (the staged option, src/lab/loader.mjs): refuses an instruction with a byte in a range whose
+// load has not ended, in either DRAM view. The ranges shrink as the loads end; each load writes its range, which drops
+// what was decoded there, so an answer given at the decode stays right.
+function stagedGuard(staged) {
+  return (pc, len) => {
+    if (staged.gaps.length === 0) return;
+    for (let k = 0; k < len; k++) {
+      let a = (pc + k) >>> 0;
+      if (a >= 0xA0000000 && a < 0xC0000000) a -= 0x40000000;
+      const g = staged.gaps.find((x) => a >= x.lo && a < x.hi);
+      if (g) throw new UnloadedCode(staged.message(g, pc >>> 0), pc, g);
+    }
+  };
+}
 // The creation registry (src/debug/, the trace and snapshot gates): every function registered here is called with each
 // new machine at the end of createMachine. Returns the function that unregisters it.
 const ON_MACHINE = [];
@@ -119,7 +133,8 @@ export function onMachine(fn) {
 // src/dev/gio.mjs; a play session with the touch on sets it, src/lab/play.mjs A-TPINT; false, the default: not
 // modelled), compassInt (the compass's data-ready pin, on a board that gives compass_int, in the same device: its level
 // at reset; a play session sets it on E129, E132 and E145, src/lab/tgsensors.mjs; null, the default: not modelled),
-// accInt (the TG-5s' accelerometer's, on a board that gives acc_int, in the same way),
+// accInt (the TG-5s' accelerometer's, on a board that gives acc_int, in the same way), eyeInt (the eye sensor's output,
+// on a board that gives eye_int, in the same device: its level at reset; src/lab/eye.mjs; null, the default: not modelled),
 // isPins (the body IS controller's link pins, src/dev/ispins.mjs, on a board that gives is_link; a play
 // session with is_mcu sets it, src/lab/play.mjs; false, the default: none, and their words stay the lab stub's), cores
 // (a second MN103 core on the bus, src/core/cores.mjs:
@@ -129,9 +144,11 @@ export function onMachine(fn) {
 // unloaded (S-STALERAM: {gaps: [{lo, hi, ...}], fill, message(gap, pc)}, the run-time ranges of the image the boot does
 // not load, src/fw/sections.mjs bootLoads: their DRAM holds the byte fill instead of the image's, and an instruction
 // with a byte there is refused before it runs, UnloadedCode with message(gap, pc); reads and writes there are not
-// watched; null, the default: the whole image in DRAM, nothing changes), fetchAudit (fn(pc, len), called as the fetch
-// guard is, after S-STALERAM's: it records and returns, src/lab/secready.mjs's watch, --sec-ready; null, the default:
-// none, and nothing changes), strict (the strict mode, src/lab/strict.mjs: {stores, reads, report}, src/core/mem.mjs
+// watched; null, the default: the whole image in DRAM, nothing changes), staged (--loader native's sections still to
+// load, src/lab/loader.mjs stagedSections: {gaps: [{lo, hi, ...}], message(gap, pc)}, refused at the fetch in the same
+// way while they are listed; the loader fills and empties the list; null, the default: none), fetchAudit (fn(pc, len),
+// called as the fetch guard is, after S-STALERAM's: it records and returns, src/lab/secready.mjs's watch, --sec-ready;
+// null, the default: none, and nothing changes), strict (the strict mode, src/lab/strict.mjs: {stores, reads, report}, src/core/mem.mjs
 // setStrict's; null, the default: off, nothing changes), cpuFaults (the CPU's strictness faults, src/core/cpufaults.mjs:
 // 'lenient', the default since 2026-12-02, each completes with its named assumption's value and is counted; 'strict',
 // every such case is the fault it always was, kept selectable and pinned where a check tests the faults).
@@ -143,7 +160,7 @@ export function onMachine(fn) {
 // time, the lab clock moving only by the lab's doorbells, kept selectable for comparison: OM_MACHINE time=lab).
 export const WATCH_LOG_MAX = 200000;
 export const TIME_DEFAULT = Object.freeze({});
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, compassInt = null, accInt = null, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, compassInt = null, accInt = null, eyeInt = null, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, staged = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -204,10 +221,10 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   addRegion({ base: 0x60000000, size: dramBytes, kind: K_RAM, off: mem.DRAM_OFF, name: 'om1.dram' });
   addRegion({ base: 0xA0000000, size: dramBytes, kind: K_RAM, off: mem.DRAM_OFF, name: 'om1.dram-uncached' });
   addRegion({ base: 0x00000000, size: mem.LOW_SIZE, kind: K_RAM, off: mem.LOW_OFF, name: 'om1.lab-low-ram' });
-  addRegion({ base: BOARD.sram, size: BOARD.sram_size, kind: K_RAM, off: allocWindow(BOARD.sram_size), name: `om1.sram-${BOARD.sram.toString(16)}` });
+  mem.partRegion(addRegion({ base: BOARD.sram, size: BOARD.sram_size, kind: K_RAM, off: allocWindow(BOARD.sram_size), name: `om1.sram-${BOARD.sram.toString(16)}` }));
   // the hardware semaphores: one byte register per group, BOARD.isc.stride apart (E143 0x97000000, 0x40)
   const ISC = BOARD.isc.base, ISC_STRIDE = BOARD.isc.stride;
-  const isc = new Uint8Array(BOARD.isc.groups);
+  const isc = mem.lockRegion(ISC, BOARD.isc.groups, ISC_STRIDE);
   const unknown = (dev, kind, base, off, size, value, dbg) => {
     if (!dbg) m.stderr(`om-emu: ${dev} UNKNOWN ${kind} ${hex8(base + off)} size ${size} value ${hex8(value)} pc ${hex8(R[PC])}`);
     throw BUS;
@@ -218,8 +235,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const lclock = new Clock();
   const range = (key) => (boardKnows(key) ? BOARD[key] : null);
   const bus = new Bus(m, { play_banks: range('play_banks'), edit_pool: range('edit_pool'), lv_bank: BOARD.lv_bank, view_bank: VIEW_BANK,
-    work_pool: range('work_pool'), hires_pool: range('hires_pool'), still_pool: range('still_pool'), raw_bank: range('raw_bank'),
-    learning: LEARNING && [LEARNING.dest, LEARNING.dest + LEARNING.size] });
+    work_pool: range('work_pool'), hires_pool: range('hires_pool'), still_pool: range('still_pool'), raw_bank: range('raw_bank'), gnd_pool: range('gnd_pool'),
+    text_buffer: range('text_buffer'), learning: LEARNING && [LEARNING.dest, LEARNING.dest + LEARNING.size] });
   bus.onRemap = windowRemapped;                // the decode slots of window pcs, the main-loop return (interp.mjs)
   const intc = new Intc(m);
   const scpu = new Scpu(m, lclock, intc, SCPU_DOORBELL);
@@ -242,6 +259,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // them have no key pins and no panel)
   if (compassInt !== null && boardKnows('compass_int')) tpInt.push({ ...BOARD.compass_int, level: compassInt, config0: true });
   if (accInt !== null && boardKnows('acc_int')) tpInt.push({ ...BOARD.acc_int, level: accInt, config0: true, unlogged: true });
+  if (eyeInt !== null && boardKnows('eye_int')) tpInt.push({ ...BOARD.eye_int, level: eyeInt });   // (with the touch INT's pin's group, src/lab/eye.mjs)
   if (touchInt && tpInt.length && linkPins && BOARD.scpu_link.ready.status === BOARD.tp_int.status) throw new Error(`touchInt: the touch INT's pin ${BOARD.tp_int.pin} is in the group of the sub-CPU link's ready pin ${BOARD.scpu_link.ready.pin} (status ${hex8(BOARD.tp_int.status)}): one group in two devices is not modelled`);
   const gioKeys = boardKnows('gio_keys') ? new GioKeyPins(m, intc, tpInt.length ? { pins: [...BOARD.gio_keys.pins, ...tpInt] } : BOARD.gio_keys)
     : tpInt.length ? new GioKeyPins(m, intc, { pins: tpInt }) : null;
@@ -375,8 +393,11 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   }
   mem.markDirty(copy, rom.length);
   const stale = unloaded?.gaps.length ? fetchGuard(unloaded) : null;
-  const guards = [stale, fetchAudit, strict?.fetch ?? null].filter((g) => g !== null);
-  setLoopHelpers(guards.length === (stale === null ? 0 : 1));   // a guard that answers by more than the pc is asked at each step
+  const loading = staged === null ? null : stagedGuard(staged);
+  const guards = [stale, loading, fetchAudit, strict?.fetch ?? null].filter((g) => g !== null);
+  // a guard that answers by more than the pc is asked at each step; the strict mode's answers by the pc and its bytes, and
+  // a store that changes one of them has the pc decoded again, where the guard is asked before the slot runs
+  setLoopHelpers(fetchAudit === null);
   setFetchGuard(guards.length > 1 ? (pc, len) => { for (const g of guards) g(pc, len); } : guards[0] ?? null);
   // the strict mode's interrupt-hold watch (src/core/irqhold.mjs), CPU 0's
   const hold = strict?.hold ?? null;
@@ -475,6 +496,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     },
     setRegs(r16) { live(); runnable('setRegs'); notPaused('setRegs'); const pc = R[PC], n = S.insns, psw = R[PSW]; setRegs(r16); holdSet(psw); if (R[PC] !== pc || S.insns !== n) probeForget(); if (maskWatch !== null) maskWatch.regs(n, S.insns, R[PSW]); },
     setBreakpoints(pcs) { live(); runnable('setBreakpoints'); notPaused('setBreakpoints'); setBreakpoints(pcs); },
+    // the breakpoints set last without those of del and with those of add
+    changeBreakpoints(add, del) { live(); runnable('changeBreakpoints'); notPaused('changeBreakpoints'); changeBreakpoints(add, del); },
     // H-IRQSTUB: the lab's stub code as [[lo, hi], ...] (pcs lo <= pc < hi), where an interrupt is not accepted (the
     // interrupt waits, looked at after every instruction, until pc leaves it). [] or null: none.
     setStubCode(ranges) {
@@ -686,9 +709,11 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
       return maskWatch.take(cores !== null && cores.cur !== 0 ? cores.ctx[0].S.insns : S.insns, most);
     },
     // MMIO trace: fn(dir 0/1, addr, value, size, name, cpu 0/-1, err) (mem.mjs). null turns it off.
-    setMmioTrace(fn) { live(); mem.setMmioTrace(fn); },
+    setMmioTrace(fn, others = false) { live(); mem.setMmioTrace(fn, others); },   // others: fn ignores core 0's accesses
     // Interrupt trace: fn(0, irq, level, pc, insns) per presentation, fn(1, level, pc, insns) per acceptance.
     setIrqTrace(fn) { live(); setIrqTrace(fn); },
+    // VSC register-write trace: fn(channel, offset, value, old, now) per CPU store the VSC took (dev/vsc.mjs).
+    setVscTrace(fn) { live(); setVscTrace(fn); },
     // Watchpoints: [{id, lo, hi (exclusive), kind: 1 read, 2 write, 3 access, stop}] (per virtual address; [] clears).
     // A stopping hit inside a continue ends it with 'watch' after the accessing instruction (watchHit()); a logging hit
     // is appended to the watch log (drainWatchLog(), or onLog(record) when given) and changes nothing else. With the

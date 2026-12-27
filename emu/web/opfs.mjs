@@ -102,13 +102,19 @@ export async function store(rom, res, meta, createHash, sha = {}, nand = null, r
   await put(d, FILES.manifest, new TextEncoder().encode(JSON.stringify(manifest)));
   return manifest;
 }
+async function manifest() {
+  try { return JSON.parse(new TextDecoder().decode(await get(await dir(false), FILES.manifest))); } catch { return null; }
+}
 // The manifest, or null when nothing is cached that this page boots from (current).
 export async function info() {
-  try {
-    const d = await dir(false);
-    const m = JSON.parse(new TextDecoder().decode(await get(d, FILES.manifest)));
-    return current(m) ? m : null;
-  } catch { return null; }
+  const m = await manifest();
+  return current(m) ? m : null;
+}
+// What to tell the user of a cache made before this page read what it reads now (current), or null: why the .BIN is asked
+// for again, and that what is kept in the other directories stays
+export async function outdated() {
+  const m = await manifest();
+  return m && !current(m) ? `OM-Emu was updated and now uses a part of the camera's firmware that was not kept in this browser. Choose ${MODEL_INFO.bin} once more: it is read here, and nothing is uploaded. Your card and the camera's settings stay as they are.` : null;
 }
 // {rom, romTail, res, nand, manifest} from the cache, verified, or null when nothing (or an older cache, info) is
 // cached. nand: the NAND extract's bytes (null on a body without one), its digest the model's (current). romTail: the

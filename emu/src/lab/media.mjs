@@ -81,12 +81,19 @@
 //              38, its own end check), and at a result of kind 72, status 0, its call event's function (the
 //              format's closure's: the result callback's post, the media lock's end) runs with its argument,
 //              natively, without the DCF numbering mount; an error's result (kinds 70, 71 and 118) goes the same way,
-//              by the same site and function (4.8.38): the application draws its own message
+//              by the same site and function (4.8.38): the application draws its own message. Card Setup's
+//              All Erase ends the same way (docs/model-survey.md finding 212): the process runs the
+//              picture file API's erase all natively, and on nine bodies (src/fw/facts-system.mjs eraseAlbum) then asks
+//              the album manager to rebuild its list and waits for its event. That manager does not run (S-ALBM): after
+//              the step the stand-in publishes the event with 6, its status where its file counts no album (D); with an
+//              album on the card it refuses by name
 import { FirmwareError, disasm, runtime, where } from './hle.mjs';
 import { pack } from '../util/bytes.mjs';
 import { RTOS } from './rtos.mjs';
 import { MODEL } from '../fw/model.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
+import { eraseAlbum } from '../fw/facts-system.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 
 class MediaError extends FirmwareError {}
 
@@ -122,6 +129,9 @@ const FACT = { [WHAT.erase_all]: 'erase_all', [WHAT.unlock_all]: 'unlock_all', [
 // callback's event (E139 0x507f30e6 by 0x507f33e0: +20 the status, +24 the kind, D), whose kind is 72 at the end and
 // 70, 71 or 118 at an error (the process, E139 0x50805c47..0x50805d1d, D): 118 where the file module's status is a full
 // card's, 71 after the application's cancel, 70 any other error and a copy that added no picture (4.8.38)
+// S-MDAEND's erase all: the start table's command (E143's, and X from the menus of the bodies whose application starts
+// it), and the album manager's status with no album
+const CAB_ERASE_ALL = 3, NO_ALBUM = 6;
 const CALL_ARG = 32, RESULT_STATUS = 20, RESULT_KIND = 24, KIND_DONE = 72, KIND_ERRORS = new Set([70, 71, 118]);
 
 export class HlsMedia {
@@ -131,7 +141,7 @@ export class HlsMedia {
     this.log = [];                  // [kind, detail] of every stand-in action
     this.ctrl = null;               // S-MDACTRL: the command in progress {cmd, what, api, media, cbc, token, t0, progress, sent, reply}
     this.formats = 0;               // formats finished
-    this.erases = 0;                // S-MDACTRL: erase alls finished (the rating-exclusive one too)
+    this.erases = 0;                // S-MDACTRL and S-MDAEND: erase alls finished (the rating-exclusive one too)
     this.unlocks = 0;               // S-MDACTRL: unlock alls finished
     this.copies = 0;                // S-MDACTRL: copy alls finished
     this.copy_errors = [];          // S-MDAEND: copy alls ended by an error, [kind, status]
@@ -141,6 +151,8 @@ export class HlsMedia {
     this.notified = [];             // the notifications delivered, [id or 711 state, the reception's answer]
     this.ends = [];                 // S-MDAEND: the media control's requests to the camera base, not yet handled
     this.ended = 0;                 // S-MDAEND: their closures run
+    this.album = null;              // S-MDAEND: where the erase all asks for the albums' rebuild (eraseAlbum), or null
+    this.album_asked = false;       // and that it asked, not yet answered
     this.mda = null;                // S-MDAEND: the media control's start in progress {cmd, media}
     this.started = null;            // the last media control start seen, either way {cmd, media}
   }
@@ -184,7 +196,7 @@ export class HlsMedia {
         // 0x50805eb1..0x50805f12, D; docs/hle-gaps/4.8.md 4.8.38)
         const fn = sim.u32(ev + c.closure) >>> 0, arg = sim.u32(ev + CALL_ARG) >>> 0;
         const status = arg ? sim.u32(arg + RESULT_STATUS) >>> 0 : null, kind = arg ? sim.u32(arg + RESULT_KIND) >>> 0 : null;
-        if (this.mda?.what !== WHAT.copy_all) throw new MediaError(`S-MDAEND: the media control's request ${id} to the camera base from ${where(r.mdr)}, the path of another command or an error, after the ${this.mda?.what ?? 'no'} start: not modelled`);
+        if (![WHAT.copy_all, WHAT.erase_all].includes(this.mda?.what)) throw new MediaError(`S-MDAEND: the media control's request ${id} to the camera base from ${where(r.mdr)}, the path of another command or an error, after the ${this.mda?.what ?? 'no'} start: not modelled`);
         if (!fn || !(kind === KIND_DONE ? status === 0 : KIND_ERRORS.has(kind))) throw new MediaError(`S-MDAEND: the ${this.mda.what}'s end: request ${id} from ${where(r.mdr)}, its function ${h8(fn)}, the result's kind ${kind} and status ${status === null ? null : h8(status)}: neither the end (${KIND_DONE}, 0) nor an error the process gives (${[...KIND_ERRORS].join(', ')})`);
         this.ends.push({ ev, id, fn, arg, kind, status, from: where(r.mdr) });
         return;
@@ -199,14 +211,25 @@ export class HlsMedia {
       const cmd = r.d0 & 0xFF, media = r.d1 & 0xFFFF;
       this.log.push(['control', `command ${cmd}, media ${media} (the application's own start)`]);
       this.started = { cmd, media };
-      const what = cmd === c.format ? WHAT.format : c.copy_all !== undefined && cmd === c.copy_all ? WHAT.copy_all : null;
-      if (what === null) throw new MediaError(`S-MDAEND: the media control's command ${cmd} (media ${media}): only the format's (${c.format})${c.copy_all !== undefined ? ` and the copy all's (${c.copy_all})` : ''} end is stood in`);
+      const what = cmd === c.format ? WHAT.format : c.copy_all !== undefined && cmd === c.copy_all ? WHAT.copy_all : cmd === CAB_ERASE_ALL ? WHAT.erase_all : null;
+      if (what === null) throw new MediaError(`S-MDAEND: the media control's command ${cmd} (media ${media}): only the ends of the format (${c.format}), the erase all (${CAB_ERASE_ALL})${c.copy_all !== undefined ? ` and the copy all (${c.copy_all})` : ''} are stood in`);
       if (what === WHAT.copy_all && (!this.storage.f.slots || media > SECOND)) throw new MediaError(`S-MDAEND: the media control's command ${cmd} (copy all, media ${media}): a copy between the lab's two slots only`);
       if (this.mda !== null) throw new MediaError(`S-MDAEND: a second media control start while the ${this.mda.what} runs`);
       this.mda = { cmd, media, what };
     };
     if (lab.hooks.has(runtime(c.start))) lab.wrap(c.start, (prev) => (h, r) => { start(r); return prev(h, r); });
     else lab.hook(c.start, (h, r) => { start(r); lab.passthrough(r); }, 'S-MDAEND (start)');
+    this.album = ruleOf(lab.image, 'eraseAlbum', () => eraseAlbum(lab.image));
+    if (this.album) lab.hook(this.album.call, (h, r) => { if (this.mda?.what === WHAT.erase_all) this.album_asked = true; lab.passthrough(r); }, 'S-MDAEND (albums)');
+  }
+  // the album manager's answer to the erase all, which waits for it
+  _albums() {
+    const n = this.storage.albums();
+    this.album_asked = false;
+    if (n) throw new MediaError(`S-MDAEND: the erase all asks for the rebuild of the album list with ${n} short-movie album(s) on the card: only a card without one is stood in`);
+    this.log.push(['albums', `the erase all's rebuild of the album list answered: status ${NO_ALBUM}, no album`]);
+    this.lab.call(this.f.publish, { d0: this.album.event, d1: NO_ALBUM, a0: 0 }, null, null, LIMIT);
+    this.s.settle('S-MDAEND');
   }
   _end(e) {
     const lab = this.lab;
@@ -216,14 +239,17 @@ export class HlsMedia {
     // (E139 0x507f2533, E125 0x5078cb9c, D; that the camera base disposes of the event once it is handled is I). The
     // function (E139 0x50805924, E125's at the port's place) is the format's closure's: the result callback's post and
     // the media lock's end. No DCF numbering mount: the copy adds pictures to the card copied to and leaves the
-    // numbering of the card the application records on (I, as S-MDACTRL's copy all)
+    // numbering of the card the application records on (I, as S-MDACTRL's copy all). After the erase all neither: the DCF
+    // edit's delete mount ran in FILECLBK
     if (e.arg !== undefined) {
       this.log.push(['end', `request ${e.id} to the camera base from ${e.from}: the ${this.mda.what}'s end, kind ${e.kind}, status ${h8(e.status)}, its function ${h8(disasm(e.fn))} run with ${h8(e.arg)}`]);
+      const erased = this.mda.what === WHAT.erase_all;
       this.mda = null;
       lab.calls(disasm(e.fn), { a0: e.arg }, undefined, undefined, LIMIT);
       this.s.settle('S-MDAEND');
       this.ended += 1;
-      if (e.kind === KIND_DONE) this.copies += 1; else this.copy_errors.push([e.kind, e.status]);
+      if (erased && e.kind === KIND_DONE) { this.erases += 1; this.s.camapp?.card_erased?.(); }
+      else if (e.kind === KIND_DONE) this.copies += 1; else this.copy_errors.push([e.kind, e.status]);
       return;
     }
     this.storage.renumber('S-MDAEND');
@@ -479,6 +505,7 @@ export class HlsMedia {
       if (c.reply !== null) this._finish();
       else if (this.lab.lab_time() - c.t0 > REPLY_LIMIT_MS * 1e6) throw new MediaError(`S-MDACTRL: no reply to the ${c.what} (token ${h8(c.token)}) after ${REPLY_LIMIT_MS} ms of lab time`);
     }
+    if (this.album_asked) this._albums();                                     // S-MDAEND
     while (this.ends.length) this._end(this.ends.shift());                   // S-MDAEND
     if (this.switched && this.ctrl === null) this._changed();
     if (this.switched2 && this.ctrl === null) this._changed(SECOND);

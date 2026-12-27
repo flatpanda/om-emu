@@ -28,12 +28,14 @@
 //                  the in-place `.data` pieces of IN_PLACE, the image's end of IMAGE_ENDS with nothing but 0xFF from
 //                  the head's library copy on; the data-cache model's size against the loops of the kernel's flush, and
 //                  MOVIE's token against the body's dial table
-//   strictSession  (the stock blocks; each model in a child bin/session.mjs, four at once) stockRuns: STOCK_SESSIONS on
+//   strictStock    (the stock blocks; each session in a child bin/session.mjs, four at once; part [i, n]: every n-th
+//                  body from the i-th on, bin/test.mjs runs n blocks) stockRuns: STOCK_SESSIONS on
 //                  E143, E146, E147, E142 and E139, the first of them on the 14 other bodies, and MORE_SESSIONS (movie
 //                  mode and a recording; a walk over the menu's pages) on all 19, under --strict cache but for the
 //                  E143 family's first three scripts (--strict on, which leaves CPUs 1 and 2 native): no new site, and
 //                  accesses allowed (the allowlist is what keeps them quiet; none on the E118 family, which needs
-//                  none); on E144, E118 and E134 a patched store into the image reported, on E118 also a cached store
+//                  none)
+//   strictSession  on E144, E118 and E134 a patched store into the image reported, on E118 also a cached store
 //                  read back through the uncached view (cache-uncached-stale), and on E134 a patched store in the
 //                  palette setter and a call of the stock setter past its palettes; a patch the
 //                  test writes on E142 (routines in section 1's 0xFF tail called by the call op): issue #48's read of
@@ -46,11 +48,12 @@
 //                  flush or through the uncached view;
 //                  --strict cache on E143 under --cpu2 auto (CPU 2 stood in and said, no new site), its control
 //                  --cpu2 native (refused)
-//   node emu/test/test_strict.mjs [--session | --cache]        (--cache: strictSession's part on --strict cache alone)
+//   node emu/test/test_strict.mjs [--session | --cache]        (--session: strictStock and strictSession; --cache:
+//                  strictSession's part on --strict cache alone)
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { notRun } from './testrun.mjs';
+import { notRun, partOf } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
@@ -579,16 +582,15 @@ export async function strictCacheSession() {
   return { checks, bad };
 }
 
-export async function strictSession() {
+// the stock sessions: no new site, some accesses allowed (OM_STRICT_JOBS at once, default 4)
+export async function strictStock(part = null) {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  const { MODELS, block, patchOf } = await patcher();
-  // the stock sessions: no new site, some accesses allowed (OM_STRICT_JOBS at once, default 4)
-  const runs = stockRuns();
+  const models = partOf([...SESSION_MODELS, ...RULE_MODELS], part), runs = stockRuns().filter((r) => models.includes(r.model));
   const queue = [...runs], jobs = Math.max(1, Number(process.env.OM_STRICT_JOBS) || 4);
   await Promise.all(Array.from({ length: jobs }, async () => { while (queue.length) { const r = queue.shift(); r.s = await sessionAsync(r.model, ['--strict', r.strict, ...(r.model === 'E143' ? ['--camapp', '1'] : [])], r.tokens); } }));
-  for (const model of [...SESSION_MODELS, ...RULE_MODELS]) {
+  for (const model of models) {
     let allowedN = 0;
     for (const { i, strict, s } of runs.filter((r) => r.model === model)) {
       const st = s.sum?.strict;
@@ -597,6 +599,13 @@ export async function strictSession() {
     }
     ok(allowedN > 0 === model in PALETTES, `${model}: the stock sessions' stores at allowed sites: ${allowedN} (the allowlist keeps them quiet)`);
   }
+  return { checks, bad };
+}
+export async function strictSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODELS, block, patchOf } = await patcher();
   const cache = await strictCacheSession();
   checks += cache.checks; bad.push(...cache.bad);
   // a patch on E142: routines in section 1's 0xFF tail (0x602108ec..0x60211000, caduceus-ep7's section table; X here)
@@ -664,10 +673,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`strict mode rules on ${rules.bodies} bodies: ${rules.checks - rules.bad.length}/${rules.checks}`);
   rules.bad.forEach((x) => console.log('  ', x));
   fail += rules.bad.length;
-  const part = process.argv.includes('--session') ? strictSession : process.argv.includes('--cache') ? strictCacheSession : null;
-  if (part) {
+  for (const [what, part] of process.argv.includes('--session') ? [['stock sessions', strictStock], ['sessions', strictSession]] : process.argv.includes('--cache') ? [['sessions', strictCacheSession]] : []) {
     const s = await part();
-    console.log(`strict mode sessions: ${s.checks - s.bad.length}/${s.checks}`);
+    console.log(`strict mode ${what}: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     fail += s.bad.length;
   }

@@ -178,11 +178,12 @@ function binTail(file) {
 // against its BLOBS.sha256 pin), for a session that reads a record the extract does not keep (one above 64 KiB that
 // is no image and src/fw/nand.mjs keptResources does not name), and for a test of the extract against it: the
 // container's blocks in the NAND window as nandSource serves them (src/fw/nand.mjs; H-RESINIT still takes the resource
-// block's body from env.resBlock). Null on a body without res_nand; a missing or other .BIN throws.
+// block's body from env.resBlock). Null on a body without that extract, unless any is set: --c3d model asks for it on
+// bodies that have none (src/lab/c3dnative.mjs). A missing or other .BIN throws.
 let nandBin;
-export async function loadNandBin() {
+export async function loadNandBin({ any = false } = {}) {
   if (nandBin !== undefined) return nandBin;
-  if (!NAND) return (nandBin = null);
+  if (!NAND && !any) return null;
   const { walk } = await import('../../src/fw/olyfw.mjs');
   const { nandSource } = await import('../../src/fw/nand.mjs');
   const pin = binPin(MODEL_INFO);

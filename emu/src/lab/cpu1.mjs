@@ -226,7 +226,7 @@ export class Cpu1 {
     this.av_tasks = [];              // H-CPU1AVM: [id, core, name] waiting after the init
     this.dbg_out = null;             // H-CPU1TASKS: DBG_OUT's id once started
     this.table = null;
-    this.on_demand = new Map();      // the tasks a pipeline starts on demand, allowed beside CPU1_TASKS: entry -> name (playmod.mjs H-MOVPSTART)
+    this.on_demand = new Map();      // the tasks a pipeline starts on demand, allowed beside CPU1_TASKS: entry -> name (playmod.mjs H-MOVPSTART, c3dnative.mjs H-C3DBOOT)
     this.polled = 0;
     this.idle_turns = IDLE_TURNS;    // the turns at one idle point after which a task that never sleeps stops the session
     this.boot_result = null;
@@ -568,8 +568,10 @@ export class Cpu1 {
   }
   problem() {
     const st = this.cores.state(CORE);
-    const why = this.m.devices.vdec?.refused?.why;                         // the movie decoder's operation (src/dev/vdec.mjs)
-    return st.parked ? `--cpu1 native: ${st.parked}${why ? ` (${why})` : ''}` : null;
+    if (!st.parked) return null;
+    // the device's own reason: the movie decoder's operation (src/dev/vdec.mjs), or the C3D core's model stopped at this (--c3d model, c3dnative.mjs)
+    const vdec = this.m.devices.vdec?.refused?.why, c3d = this.m.devices.c3d?.refused;
+    return `--cpu1 native: ${st.parked}${vdec ? ` (${vdec})` : ''}${c3d ? ` (the C3D core's model refused: ${c3d})` : ''}`;
   }
   status() {
     const st = this.cores.state(CORE), e = this.lab.sim.m.devices.intc.secOf(CORE);
@@ -646,7 +648,7 @@ export class Cpu1Alone extends Cpu1 {
     at(A(0x5001258B), (api) => api.park('unexpected CPU 1 cross-core wait'));
     at(K_CFLUSH, (api) => { this.flushes.push(api.R[11]); return this.finish(api); });
     at(A(0x50011825), (api) => {
-      const entry = disasm(api.R[6]), name = (this.tasks ??= this.own_tasks()).get(entry);
+      const entry = disasm(api.R[6]), name = (this.tasks ??= this.own_tasks()).get(entry) ?? this.on_demand.get(entry);
       if (!name) return api.park('unknown CPU 1 task ' + h8(entry));
       this.started.push([h8(entry), name]);
       return 'step';
@@ -688,7 +690,7 @@ export class Cpu1Alone extends Cpu1 {
     this.cpu0_tids = startCpuLink(this.s, [[P.link[0], CPUCONN, 'CPUCONN_CPU0'], [P.link[1], P.call_tasks[0], 'CPUCALL_CPU0']], CPU0_PROXY1);
     check();
     for (const [a, value] of inputs) sim.word(a, value);
-    const stops = this.stops();
+    const stops = this.stopTable = this.stops();
     cores.onStops[CORE] = (pc, api) => stops.get(pc)?.(api) ?? api.park('unknown CPU 1 stop');
     cores.start(starts[0].entry, 0, { stops: [...stops.keys()],
       halts: [D(0x5002C75B), ...P.halts.map(runtime), D(0x500159F3), D(0x50015A0B)] }, CORE);
@@ -709,6 +711,12 @@ export class Cpu1Alone extends Cpu1 {
     }
     cores.interleave = true;
     lab.lt.idle_steps.push(() => this.idle_step());
+  }
+  // a further stop of core 1's, at a run-time address with none
+  add_stop(pc, fn) {
+    if (this.stopTable.has(pc)) throw new FirmwareError(`H-CPU1ALONE: core 1 stops at ${h8(disasm(pc))} already`);
+    this.stopTable.set(pc, fn);
+    this.cores.addStops([pc], CORE);
   }
   // at the end of CPU 0's start (play.mjs play_bring_up), whose turns take core 1 on from its first idle halt: it is in
   // its command loop, which has set its word and gone round at least once

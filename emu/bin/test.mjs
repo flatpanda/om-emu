@@ -3851,12 +3851,35 @@ if (take("the learning data of MDET's kinds")) {
 // the C3D vector core's model (S-SMAPHF) on a bare machine, with command lists made in the test; the machine's own
 // device on E137, E144 and E148, each in a process of its own, and E143's unit at the same address
 if (take("the C3D vector core (S-SMAPHF)")) {
-  const { c3dUnits, c3dBoardUnits } = await import('../test/test_c3dcore.mjs');
+  const { c3dUnits, c3dBoardUnits, c3dStartUnits } = await import('../test/test_c3dcore.mjs');
   const bodies = ['E137', 'E144', 'E148'], others = Promise.all(bodies.map((m) => spawnPool(process.execPath, [new URL('../test/test_c3dcore.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })));
-  const cu = c3dUnits(), cb = c3dBoardUnits(), rs = await others;
-  console.log(`the C3D vector core (S-SMAPHF), its units: ${cu.checks - cu.bad.length}/${cu.checks}; the machine's: ${cb.checks - cb.bad.length}/${cb.checks}; ${bodies.map((m, i) => `${m} ${rs[i].status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
-  [...cu.bad, ...cb.bad, ...rs.flatMap((r, i) => (r.status === 0 ? [] : [`${bodies[i]}: ${`${r.stdout}${r.stderr}`.trim()}`]))].forEach((x) => console.log('  ', x));
-  bad += cu.bad.length + cb.bad.length + rs.filter((r) => r.status !== 0).length;
+  const cu = c3dUnits(), cb = c3dBoardUnits(), cs = await c3dStartUnits(), rs = await others;
+  console.log(`the C3D vector core (S-SMAPHF), its units: ${cu.checks - cu.bad.length}/${cu.checks}; the machine's: ${cb.checks - cb.bad.length}/${cb.checks}; its start's rules: ${cs.checks - cs.bad.length}/${cs.checks}; ${bodies.map((m, i) => `${m} ${rs[i].status === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  [...cu.bad, ...cb.bad, ...cs.bad, ...rs.flatMap((r, i) => (r.status === 0 ? [] : [`${bodies[i]}: ${`${r.stdout}${r.stderr}`.trim()}`]))].forEach((x) => console.log('  ', x));
+  bad += cu.bad.length + cb.bad.length + cs.bad.length + rs.filter((r) => r.status !== 0).length;
+}
+// Color Creator opened by keys and drawn by the firmware's own tasks on that model (--c3d model, H-C3DBOOT), with its
+// controls (test_c3dcore.mjs c3dSession), and left, opened again, after a power cycle and from its log (c3dAgain), and many times (c3dRepeat); a
+// process per body and part
+const c3dSession = async (code, part = '--session') => {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_c3dcore.mjs', import.meta.url).pathname, part], { env: { ...process.env, OM_EMU_MODEL: code } });
+  const lines = (r.stdout + r.stderr).trim().split('\n');
+  console.log(lines.find((l) => l.startsWith('Color Creator ')) ?? `Color Creator (${part}) on ${code}'s C3D core: FAILED`);
+  if (r.status !== 0) lines.slice(-12).forEach((l) => console.log('  ', `c3d: ${l.trim()}`));
+  return r.status === 0 ? 0 : 1;
+};
+if (take("Color Creator on E137's C3D core")) {
+  bad += await c3dSession('E143');                     // refused by name there
+  bad += await c3dSession('E137');
+  bad += await c3dSession('E137', '--again') + await c3dSession('E137', '--repeat');
+}
+if (take("Color Creator on E144's C3D core")) {
+  bad += await c3dSession('E144');
+  bad += await c3dSession('E144', '--again') + await c3dSession('E144', '--repeat');
+}
+if (take("Color Creator on E148's C3D core")) {
+  bad += await c3dSession('E148');
+  bad += await c3dSession('E148', '--again') + await c3dSession('E148', '--repeat');
 }
 // and the default session there, which writes nothing to it: the menu, a picture, playback, the mode dial
 const c3dDefaultSession = async (code) => {

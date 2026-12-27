@@ -70,9 +70,10 @@ What is written with no known meaning is in section 6, and is accepted at the re
 - **The end of a list (X the write; I its effect).** Every list or pair of lists ends with its register `0x008` = 1.
   The firmware accepts IRQ 159 after that write. That the write itself raises the interrupt on the chip is inferred:
   the core falling idle would look the same (A-C3D-DONE).
-- **The clock page (D).** The driver writes offsets `0x00`, `0x04`, `0x0c`, `0x20`, `0x24`, `0x28`, `0x40`, `0x50`,
+- **The clock page (D).** The driver writes offsets `0x00`, `0x04`, `0x08`, `0x0c`, `0x20`, `0x24`, `0x28`, `0x40`, `0x50`,
   `0x54`, `0x58` and `0x5c`, and waits for `+0x40` to read back the 1 it wrote. The model keeps any value written there and
-  ignores it: it does not stop drawing when they stop the clock (A-C3D-CLOCK).
+  ignores it: it does not stop drawing when they stop the clock (A-C3D-CLOCK). Offset `0x08` is written only by
+  the driver's own start-up, the first of its module inits, with 0 (X): a session that starts the driver needs it.
 
 ## 3. The lists' format (D, X)
 
@@ -279,7 +280,7 @@ line of several parts. These rest on tests with made-up lists only.
 | A-C3D-SAMPLE | coverage is the count of 4 x 4 sample centres inside the shape; a centre on an edge belongs to the shape on its right or above it | coverage along edges |
 | A-C3D-CURVE | a cubic is 128 chords; a stroke is the points within half the width of a chord at right angles to it, or of the point where two chords meet in the wedge between them, so its ends are butt ends however short the last chord is | a sixteenth of coverage along curves |
 | A-C3D-SURFACE | the core's own surface is rows of 32-bit pixels, the first at the bottom | nothing that software sees after the copy, unless it reads the surface |
-| A-C3D-TIME | a list's work, a fill and a copy each take 1 ms, and memory is read at the start | when the interrupts come |
+| A-C3D-TIME | a list's work, a fill and a copy each take 1 ms, and memory is read at the start | when the interrupts come, and so how long the GUI waits for a drawing (`docs/hle-gaps/4.12.md` 4.12.2) |
 | A-C3D-CLOCK | the clock and reset page is storage without effect | work the chip would not do with its clock stopped |
 | A-C3D-DONE | the write of `0x008` ends the work and so raises IRQ 159 | when the interrupt comes |
 
@@ -290,15 +291,16 @@ test, without firmware, and the machine's own device on the three bodies.
 changes none of them:
 
 - On E137, E144 and E148, `emu/src/lab/c3d.mjs` still answers. S-C3D is asked for Color Creator, and draws nothing
-  there (X). S-C3DREQ takes the start of another drawing, clears the two buffers it names and leaves them empty. Nothing
-  starts the firmware's C3D tasks, so the model is idle beside them; `test_c3dcore.mjs --default` checks that the
-  menu, a picture, playback and the mode dial write nothing to it. A power-off and the camera's sleep are not in that
-  test. Idle too, the model owns both register regions and drives IRQs 159 to 161, so a test line on one of them is
-  refused.
+  there (X). S-C3DREQ takes the start of another drawing, clears the two buffers it names and leaves them empty. A
+  default session does not start the firmware's C3D tasks, so the model is idle beside them; `test_c3dcore.mjs
+  --default` checks that the menu, a picture, playback and the mode dial write nothing to it. A power-off and the
+  camera's sleep are not in that test. Idle too, the model owns both register regions and drives IRQs 159 to 161, so a
+  test line on one of them is refused.
 - On E143, E146 and E147, H-C3DSTART (`emu/src/lab/c3dtask.mjs`) runs the firmware's C3D task and S-C3DDRAW
   (`emu/src/lab/c3ddraw.mjs`) paints its pictures from the sprite sheets. Those bodies do not have this model.
 
-A session that starts the firmware's C3D tasks on this model must have S-C3D and S-C3DREQ off, or both write the same
+With `--c3d model` (`emu/src/lab/c3dnative.mjs`, `docs/hle-gaps/4.12.md` 4.12.2) the firmware's own C3D tasks and library
+run on this model on E137, E144 and E148. S-C3D and S-C3DREQ are off in such a session, or both would write the same
 buffers.
 
 ## 8. Not modelled

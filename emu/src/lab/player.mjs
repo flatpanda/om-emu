@@ -78,7 +78,7 @@ import { sceneKey } from './scene.mjs';
 import { takePhoto } from './scenephoto.mjs';
 import { cpuFaultMode, cpuFaultsDoc } from '../core/cpufaults.mjs';
 import { watchApp } from './appwait.mjs';
-import { sessionFile, firmwareDoc, cardDoc, replayModelRefusal, replayFileRefusal, replayCards } from './sessionfile.mjs';
+import { sessionFile, firmwareDoc, cardDoc, replayModelRefusal, replayFileRefusal, replayOtherC3d, replayCards } from './sessionfile.mjs';
 
 export const PNG_CACHE = 8, SLICE_NS = 50000000;
 const GATE_SLICE_NS = 10000000, GATE_LIMIT_NS = 2000000000;
@@ -318,6 +318,20 @@ export function replayCamappRefusal(file, text, camapp) {
   const logged = isDict(doc) && isDict(doc.args) ? doc.args.camapp ?? null : null;
   if (logged === null || camappOf(logged) === camappOf(camapp)) return null;
   return `--replay ${file}: the session ran with control camapp ${camappOf(logged)} (--camapp ${show(logged)}): refused with control camapp ${camappOf(camapp)} (give --camapp ${camappOf(logged)})`;
+}
+// A --replay document's --c3d against this run's (absent is 'stand-in', the default): the reason to refuse the replay,
+// or null. With model the firmware's own tasks answer the C3D queue, so the same inputs give another session. A
+// session.json whose args name none, one made before --c3d too, ran with the stand-in; one that names native is another
+// om-emu's (sessionfile.mjs replayOtherC3d). A session.jsonl is not checked.
+export function replayC3dRefusal(file, text, c3d) {
+  const name = String(file).split('/').at(-1);
+  if (!name.endsWith('.json') || name === '.json') return null;
+  let doc;
+  try { doc = JSON.parse(text); } catch { return null; }
+  if (!isDict(doc) || !isDict(doc.args)) return null;
+  const other = replayOtherC3d(file, doc), logged = doc.args.c3d ?? 'stand-in', run = c3d ?? 'stand-in';
+  if (other !== null || logged === run) return other;
+  return `--replay ${file}: the session ran with --c3d ${logged}: refused with --c3d ${run} (give --c3d ${logged})`;
 }
 // The lens a session on this body asks for (play.mjs lens_model_option: a key of src/lab/lenses.mjs), or null: none
 // asked for, or a body with a built-in lens, where the option does nothing
@@ -564,6 +578,7 @@ export class Player {
       ...((a.wifi ?? 'stand-in') !== 'stand-in' ? { wifi: a.wifi } : {}),   // the wireless manager on CPU 1 (wifimgr.mjs); absent by default
       ...((a.mvr ?? 'stand-in') !== 'stand-in' ? { mvr: a.mvr } : {}),   // MOV_COMMAND at MVR_MAIN (mvrec.mjs); absent by default
       ...((a.loader ?? 'stand-in') !== 'stand-in' ? { loader: a.loader } : {}),   // the section loads by the firmware (loader.mjs); absent when stand-in (the default)
+      ...((a.c3d ?? 'stand-in') !== 'stand-in' ? { c3d: a.c3d } : {}),   // the C3D driver's own tasks (c3dnative.mjs); absent by default
       ...((a.time ?? 'machine') !== 'machine' ? { time: a.time } : {}),   // lab: the lab clock alone (play.mjs PlaySession); absent when machine (the default since 2026-12-03, src/dev/sched.mjs)
       ...((a.insn_ns ?? null) !== null ? { insn_ns: a.insn_ns } : {}),   // its rate (A-INSNTIME); absent: 2 ns
       ...((a.creative_dial ?? null) !== null ? { creative_dial: a.creative_dial } : {}),   // the creative dial's start position
@@ -841,6 +856,7 @@ export class Player {
     if (this.session?.camapp?.c3d?.pictures) used.push('S-C3DEXE');                         // a picture asked of the GPU answered (c3dtask.mjs)
     if (this.session?.camapp?.c3d?.drawn) used.push('S-C3DDRAW');                           // and drawn (c3ddraw.mjs)
     if (this.session?.camapp?.c3d?.undrawn.length || this.session?.camapp?.c3d?.refused?.length) used.push('S-C3DREQ');                    // a GPU drawing asked for and missing (c3dtask.mjs)
+    if (this.session?.c3d) used.push('H-C3DBOOT', ...(this.session.c3d.reads.some((n) => n) ? ['S-C3DSHEET'] : []), ...(this.session.c3d.erased.length ? ['A-C3DERASED'] : []));                            // the C3D driver's own tasks (c3dnative.mjs)
     const c3d = this.session?.lab?.sim?.m?.devices?.c3d, vg = c3d?.core;                     // the C3D vector core (c3d.mjs): what its work so far rests on
     if (c3d && (c3d.refused || c3d.clockRegs.size || vg.open || c3d.counts.ends || c3d.counts.fills || c3d.counts.copies)) used.push('S-SMAPHF', ...(c3d.clockRegs.size ? ['A-C3D-CLOCK'] : []),
       ...(c3d.counts.ends || c3d.counts.fills || c3d.counts.copies ? ['A-C3D-TIME'] : []), ...(c3d.counts.ends ? ['A-C3D-DONE'] : []), ...(vg.paths ? ['A-C3D-SAMPLE'] : []), ...(vg.draws ? ['A-C3D-ROUND'] : []),
@@ -1414,6 +1430,8 @@ export class Player {
     if (whyTime !== null) throw new ValueError(whyTime);
     const whyCamapp = text !== null ? replayCamappRefusal(this.a.replay, text, this.a.camapp) : null;
     if (whyCamapp !== null) throw new ValueError(whyCamapp);
+    const whyC3d = text !== null ? replayC3dRefusal(this.a.replay, text, this.a.c3d) : null;
+    if (whyC3d !== null) throw new ValueError(whyC3d);
     const whyLens = text !== null ? replayLensRefusal(this.a.replay, text, lensAsked(this.env)) : null;
     if (whyLens !== null) throw new ValueError(whyLens);
     const replay = text !== null ? replayEntries(this.a.replay, text) : null;

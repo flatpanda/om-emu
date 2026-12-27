@@ -10,7 +10,7 @@
 //     a save changes nothing: the pending idle slices stay for the next log entry, the log has no entry of it
 //     refusals: a log of another model, named with both models; another firmware release; a log without its first
 //         inputs; a saved session under other options (each named), S-LENS among them; a session.json from before the
-//         fields, and a session.jsonl, not checked; by Player.run too, before a session starts
+//         fields, and a session.jsonl, not checked; another --c3d, in both formats; by Player.run too, before a session starts
 //     cards: a replay's cards take the log's capacities; the note for a card that was not blank
 //     the route: 200 with the document, 409 once stopped, 504 with no answer, 400 for a bad timeout
 //     the pages: both have the buttons and the line that says what the file holds; the names and the line after a save
@@ -45,7 +45,7 @@ const thrown = (f) => { try { f(); return null; } catch (e) { return e.message; 
 export async function sessionlogUnits() {
   const t = tester(), { ok } = t;
   const F = await import('../src/lab/sessionfile.mjs');
-  const { Player } = await import('../src/lab/player.mjs');
+  const { Player, replayC3dRefusal } = await import('../src/lab/player.mjs');
   const { PlayApi } = await import('../src/lab/playapi.mjs');
   const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
   const { MODELS } = await import('../src/fw/models.mjs');
@@ -140,6 +140,21 @@ export async function sessionlogUnits() {
   if (MODEL_INFO.lens_native) ok(/OM_EMU_LENS=stand-in/.test(whyFile({ lens: 'stand-in' }) ?? '') && whyFile({ lens: 'stand-in' }, [], 'stand-in') === null, 'S-LENS in the log and not in the run: refused');
   ok(whyFile({ ...hdmi, format: undefined }) === null, 'a session.json\'s options are its user\'s, as before');
   ok(/first 1000 inputs/.test(whyFile({ inputs_dropped: 1000, format: undefined }) ?? '') && /version 2/.test(whyFile({ version: 2 }) ?? ''), 'a log without its first inputs and an unknown version are refused');
+  // --c3d, in both formats: a saved session's as its other options, a session.json's by replayC3dRefusal
+  const model = { args: { ...F.SAVED_ARGS, c3d: 'model' } }, on = ['--c3d', 'model'];
+  ok(/ran with --c3d model: refused/.test(whyFile(model) ?? '') && /ran with no --c3d: refused/.test(whyFile({}, on) ?? '') && whyFile(model, on) === null && whyFile({ args: { hdmi: 'off' } }) === null && /ran with no --c3d: refused/.test(whyFile({ args: { hdmi: 'off' } }, on) ?? ''),
+    'a saved session under another --c3d is refused, one that names none is the default\'s');
+  ok(whyFile({ args: undefined }) === null && /ran with no --c3d: refused/.test(whyFile({ args: undefined }, on) ?? ''), 'a saved session with no args at all is the default\'s too (an ordinary session.json without them is not checked, below)');
+  const plain = (args) => J({ args, inputs: [] }), logOf = (c3d) => J(player({ c3d }).session_doc()), whyC3d = (text, c3d, f = file) => replayC3dRefusal(f, text, c3d);
+  ok(/ran with --c3d model: refused with --c3d stand-in \(give --c3d model\)/.test(whyC3d(logOf('model'), undefined) ?? '') && /ran with --c3d stand-in: refused with --c3d model \(give --c3d stand-in\)/.test(whyC3d(logOf('stand-in'), 'model') ?? ''),
+    'the player\'s own session.json under another --c3d is refused, both ways');
+  ok(whyC3d(logOf('model'), 'model') === null && whyC3d(logOf('stand-in'), undefined) === null, 'and replays under its own');
+  ok(whyC3d(plain({}), undefined) === null && /ran with --c3d stand-in: refused with --c3d model/.test(whyC3d(plain({}), 'model') ?? ''), 'a log whose args name none ran with the stand-in, and is refused with model');
+  ok([undefined, 'model'].every((c) => [['{}', file], ['{', file], [plain({ c3d: 'model' }), 'd/s.jsonl']].every(([x, f]) => whyC3d(x, c, f) === null)), 'a document without args, a malformed one and a session.jsonl are not checked');
+  const foreign = { args: { ...F.SAVED_ARGS, c3d: 'native' } };
+  ok([[], on].every((a) => /ran with --c3d native, another om-emu's .*: refused$/.test(whyFile(foreign, a) ?? '')) && [undefined, 'model'].every((c) => /ran with --c3d native, another om-emu's .*: refused$/.test(whyC3d(plain({ c3d: 'native' }), c) ?? '')),
+    `a log marked native is refused in both formats and under both, saying why: ${whyC3d(plain({ c3d: 'native' }), 'model')}`);
+  ok(thrown(() => player({ replay: file }, { readReplay: () => plain({ c3d: 'model' }) }).run()) === whyC3d(plain({ c3d: 'model' }), undefined), 'the Player refuses it before a session starts');
   const trimmed = player();
   trimmed.log_count = 21000; trimmed.log = [];
   ok(trimmed.session_doc().inputs_dropped === 21000 && !('inputs_dropped' in player().session_doc()), 'session.json counts the inputs trimmed from memory');

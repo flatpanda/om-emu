@@ -3916,7 +3916,11 @@ export class CamApp {
     // the OM-1's board: C3D runs and takes its queue itself, CPU 1's side of it in the lab (c3dtask.mjs)
     const c3dtask = c3dq !== null && BOARD.vsc.kind === 1 ? new C3dTask(this.s.lab, c3dq, (t) => this.log.push(['c3d', t]), (atlas) => this.s.resnand?.sprites(atlas) ?? null, this.s.opts.mutant) : null;
     if (c3dtask) this.module_queues.delete(c3dq);
-    this.c3d = c3dtask ?? (c3dq !== null ? new C3dStandIn(this.s.lab.sim, this.s.lab.image, IMAGE_BASE) : null);
+    // with the C3D driver's own tasks run (c3dnative.mjs H-C3DBOOT) "C3D" takes its queue's requests and answers them
+    // itself: S-MODACK leaves the queue, and S-C3D is not there to draw beside it
+    const c3dn = this.s.c3d ? this.s.c3d.queue : null;
+    if (c3dn !== null) this.module_queues.delete(c3dn);
+    this.c3d = c3dtask ?? (c3dq !== null && c3dn === null ? new C3dStandIn(this.s.lab.sim, this.s.lab.image, IMAGE_BASE) : null);
     if (this.s.hdmi_port && audq === null) this.hdmi_aud_install();                // S-HDMIAUD: no AUD_MAIN to answer
     if (this.s.hdmi_port && OUTDEV_SITES.every((a) => !isUnmapped(a)) && (audq !== null || this.hdmi_aud)) this.outdev = [];   // S-OUTDEV's rule
     // A-HDMICAL in every camapp session, not only with --hdmi on: the predicate it answers is also the USB API
@@ -4055,7 +4059,8 @@ export class CamApp {
     lab._sync_send = (h, r) => {
       const q = r.d0 & 0xFFFF;
       if (q === this.sleeper?.queue) return lab.passthrough(r);                    // S-STANDBY takes its post (standby.mjs)
-      if (q === fileq || q === uioutq || q === audq || q === bcq) return lab.passthrough(r);   // FILECLBK, UI_OUT, AUD_MAIN and BC_MAIN reply natively
+      if (q === fileq || q === uioutq || q === audq || q === bcq || q === c3dn) return lab.passthrough(r);   // FILECLBK, UI_OUT, AUD_MAIN, BC_MAIN and C3D reply natively
+      if (c3dn !== null && this.s.c3d.own_send(q, r.d1 >>> 0)) return lab.passthrough(r);   // --c3d model: C3D's END to C3D_EXE on CPU 1
       // PLAY_MAIN too, where the play module runs (H-PLAYSTART): the index view's copy of its page to the plane, the
       // play API's PLAY_EXEC command 10 (0x518a96e3; docs/hle-gaps/4.8.md 4.8.37), was answered here undone
       if (this.play_native && q === apiQueues().PLAY_EXEC) { this.log.push(['playsync', `queue ${q} cmd ${r.d1} from ${where(r.mdr)}`]); return lab.passthrough(r); }

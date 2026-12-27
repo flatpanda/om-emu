@@ -83,7 +83,7 @@ import { PhonePosition, positionOf } from './phonepos.mjs';
 import { Battery, batteryOf, installBatteryChecks } from './battery.mjs';
 import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
 import { Cpu3 } from './cpu3.mjs';
-import { Cpu1 } from './cpu1.mjs';
+import { Cpu1, Cpu1Alone, CPU1_ALONE } from './cpu1.mjs';
 import { BootLoader, stagedSections } from './loader.mjs';
 import { INSN_NS_DEFAULT } from '../dev/sched.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
@@ -1977,10 +1977,13 @@ export class PlaySession extends N.NavSession {
     // CPU 1 natively (--cpu1 auto|stand-in|native; E143, and E146 and E147 since 2026-12-23; src/lab/cpu1.mjs,
     // docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27): a further core beside CPU 2's (and CPU 3's), which it needs native;
     // auto (the default since 2026-12-02) is native where CPU 2 is native on E143_FAMILY and stand-in otherwise
+    // the bodies of CPU1_ALONE have it only where asked for (native), without a native CPU 2 (H-CPU1ALONE, 4.6.39)
     const cpu1 = opts.cpu1 ?? 'auto';
     if (!['auto', 'stand-in', 'native'].includes(cpu1)) throw new ValueError(`cpu1 ${show(cpu1)}: auto, stand-in or native`);
-    if (cpu1 === 'native' && !E143_FAMILY.includes(MODEL)) throw new ValueError(`--cpu1 native: ${MODEL}'s CPU 1 addresses are not read (E143, E146 and E147 only, src/lab/cpu1.mjs)`);
-    if (cpu1 === 'native' && !cpu2Native) throw new ValueError('--cpu1 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
+    const cpu1Alone = CPU1_ALONE.includes(MODEL) && cpu1 === 'native';
+    if (cpu1Alone && strictCacheOn) throw new ValueError('--cpu1 native: strict cache models only CPU 0');
+    if (cpu1 === 'native' && !E143_FAMILY.includes(MODEL) && !cpu1Alone) throw new ValueError(`--cpu1 native: CPU 1 was not run on ${MODEL} (E143, E146, E147, E137, E144 and E148 only, src/lab/cpu1.mjs)`);
+    if (cpu1 === 'native' && !cpu2Native && !cpu1Alone) throw new ValueError('--cpu1 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
     const cpu1Native = cpu1 === 'native' || (cpu1 === 'auto' && E143_FAMILY.includes(MODEL) && cpu2Native);
     // the TAKE probe (--take probe; src/lab/take.mjs): TAKE_FUNC and TAKE_FUNC_CP natively with S-TAKEREQ;
     // --take native (take.mjs's native route, docs/hle-gaps/4.1.md 4.1.28 to 4.1.32): the probe's tasks with
@@ -2017,7 +2020,9 @@ export class PlaySession extends N.NavSession {
     // the native route's boot take-over (takeover_bring_up, 4.1.30, 4.1.31): kind 0's state and no S-THRTAKEOVER, so
     // the power-on's through start reaches TAKE natively
     const nativeBootThrough = take === 'native' && opts.mutant !== 'takeover-2';
-    if (cpu2Native) {
+    if (cpu1Alone) {
+      env = { ...env, machine: { ...env.machine, cores: { second: 1, local: 0x4700, quantum: CPU2_QUANTUM } } };
+    } else if (cpu2Native) {
       const more = [...(cpu3Native ? [3] : []), ...(cpu1Native ? [1] : [])];
       env = { ...env, machine: { ...(env.machine ?? {}), cores: { second: 2, ...(more.length ? { more } : {}), quantum: CPU2_QUANTUM } } };
     }
@@ -2536,6 +2541,7 @@ export class PlaySession extends N.NavSession {
     for (const id of this.held) this.key(id, 'up');    // released once the start is done (opts.held)
     this.loader?.screen();                             // --loader native: until the application has left its power-on state
     if ((o.start ?? 'shooting') === 'menu') { this.key('menu', 'down'); this.key('menu', 'up'); }
+    this.cpu1?.confirm?.();                            // CPU 1 alone: in its command loop by now (cpu1.mjs Cpu1Alone)
   }
   // H-STARTKEY: USTART5's step between its marks 5_a and 5_b (E143 0x501ea096..0x501ea0a9, docs/hle-gaps/4.6.md 4.6.5), which
   // the lab's start does not run (the 5_a..5_r row of USTART5's table), natively after S-CAMAPP's start as USTART5
@@ -3412,7 +3418,7 @@ export class PlaySession extends N.NavSession {
     this.cpu1_core((c) => c.boot());
   }
   cpu1_core(boot = (c) => c.boot_core()) {
-    this.cpu1 = new Cpu1(this);
+    this.cpu1 = CPU1_ALONE.includes(MODEL) ? new Cpu1Alone(this) : new Cpu1(this);
     boot(this.cpu1);
     this.lab.xcpu_served.add(1);                     // S-CPU2 leaves bank 1 to core 1
   }

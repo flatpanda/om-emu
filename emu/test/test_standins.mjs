@@ -35,7 +35,7 @@ export async function standinsUnits() {
   const { CAMAPP_STAND_INS } = await import('../src/lab/camapp.mjs');
   const { CPU2_STAND_INS } = await import('../src/lab/cpu2.mjs');
   const { CPU3_STAND_INS } = await import('../src/lab/cpu3.mjs');
-  const { CPU1_STAND_INS } = await import('../src/lab/cpu1.mjs');
+  const { CPU1_STAND_INS, CPU1_ALONE_STAND_INS } = await import('../src/lab/cpu1.mjs');
   const { LOADER_STAND_INS } = await import('../src/lab/loader.mjs');
   const { PLAY_NATIVE_STAND_INS } = await import('../src/lab/playmod.mjs');
   const { WIFI_NATIVE_STAND_INS } = await import('../src/lab/wifimgr.mjs');
@@ -63,7 +63,7 @@ export async function standinsUnits() {
   ok(JSON.stringify(other) === JSON.stringify(KNOWN), `stand_ins_in_use takes labels from the sources this test reads: ${JSON.stringify(other)}, read ${JSON.stringify(KNOWN)}`);
   ok((without.match(/MODEL_INFO\.(return_stubs|call_skips)/g) ?? []).join() === 'MODEL_INFO.return_stubs,MODEL_INFO.call_skips', 'the two loops over the model\'s own stand-ins');
   // those sources, each from its own table
-  const elsewhere = { 'CPU 1': CPU1_STAND_INS, 'CPU 2': CPU2_STAND_INS, 'CPU 3': CPU3_STAND_INS, 'the section loads': LOADER_STAND_INS, 'the play module': PLAY_NATIVE_STAND_INS, 'the wireless manager': WIFI_NATIVE_STAND_INS, 'the sub-CPU\'s model': SCPUDEV_LABELS, 'the SCPU\'s firmware': SCPUM4_LABELS, 'PER_SIO\'s devices': sioDeviceLabels(), 'the TG bodies\' sensors': sensorLabels(),
+  const elsewhere = { 'CPU 1': CPU1_STAND_INS, 'CPU 1 alone': CPU1_ALONE_STAND_INS, 'CPU 2': CPU2_STAND_INS, 'CPU 3': CPU3_STAND_INS, 'the section loads': LOADER_STAND_INS, 'the play module': PLAY_NATIVE_STAND_INS, 'the wireless manager': WIFI_NATIVE_STAND_INS, 'the sub-CPU\'s model': SCPUDEV_LABELS, 'the SCPU\'s firmware': SCPUM4_LABELS, 'PER_SIO\'s devices': sioDeviceLabels(), 'the TG bodies\' sensors': sensorLabels(),
     'the recorder': REC_STAND_INS };
   for (const [what, list] of Object.entries(elsewhere)) {
     ok(list.length > 0 && list.every((x) => LABEL.test(x)), `${what}: ${list.join(' ')}`);

@@ -1,5 +1,5 @@
 // CPU 1 natively without a native CPU 2 (--cpu1 native on E137, E144 and E148; src/lab/cpu1.mjs Cpu1Alone, H-CPU1ALONE;
-// src/fw/facts-cores.mjs cpu1Boot; docs/hle-gaps/4.6.md 4.6.37), one body per process:
+// src/fw/facts-cores.mjs cpu1Boot; docs/hle-gaps/4.6.md 4.6.39), one body per process:
 //   OM_EMU_MODEL=E137|E144|E148 node emu/test/test_cpu1_alone.mjs [--frames]
 //   OM_EMU_MODEL=E139|E142 node emu/test/test_cpu1_alone.mjs     (--cpu1 native refused by the body's name, nothing run)
 // The places the rules read, against BODY (read from each block's disassembly). A session: the boot, the four tasks

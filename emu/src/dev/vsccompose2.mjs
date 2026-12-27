@@ -126,13 +126,29 @@
 //                  the video area (I) and a blinking mode is held in its shown half (the period is ?). With the modes
 //                  0 the unit is not looked at; on in any other form, or without the opt-in, the composite is refused
 //                  (FEATURE_UNOBSERVED)
+//   peaking unit   (kind 2; A-PEAK-2, opt-in, CH_ASSUME2 bit 3; docs/hle-gaps/4.2.md 4.2.22; D unless tagged, E144's
+//                  addresses, all of them the unit's only writers) kind 1's unit (vsccompose.mjs, A-PEAK-1) under the
+//                  same numbers of the firmware's own names: PEAK1 (+0x32c) bit 0 on, for IMG1 (0x50188894: the layer
+//                  is or'ed into the same bit); PEAK2, 3 (+0x338, +0x33c) T and T ^ 0x1fffff (0x50188b06); PEAK4, 5
+//                  (+0x340, +0x344) the colour twice, 8 bits each of Cr, Cb and Y (0x501888c8..0x501888e2: kind 1's are
+//                  these times 4); PEAK6-8 (+0x3c8..) and PEAK10-14 (+0x3d8..) kind 1's filter and curve word for word
+//                  (0x50188a0f..0x50188a95); PEAK9 (+0x3d4) the brightness offset in 9 bits, +-40 (0x501888de,
+//                  0x501888e8; kind 1's is +-160, on its 10-bit scale). AREA25-27 (+0x314..+0x31c) are the request's
+//                  area less 2 pixels on each side and IMG1's own area starts two lines earlier and has two more
+//                  (0x50188742..0x501887ab, 0x50188812..0x5018884e). Read as A-PEAK-1 reads kind 1's (I). On in any
+//                  other form, or without the opt-in, the composite is refused (FEATURE_UNOBSERVED); PEAK1 0 is not
+//                  looked at. The 13 bodies' writers name the same registers with the same words. Kind 3 has no such
+//                  unit: its peaking is drawn into the picture by the image engine (E122 0x504793bc)
 import { BOARD } from '../fw/board.mjs';
 import { E, NOTE, D, CH, OUTPUT_SIZE, STORE_BASE, chanDbg } from './vscdefs.mjs';
-import { OSD, argbRow, blinkOn, drawOsdPlane, evfLevelWord, imgRows, osdClass, osdCol } from './vsccompose.mjs';
+import { A_PEAK_BIT, OSD, PEAK_LINES, argbRow, blinkOn, drawOsdPlane, evfLevelWord, imgRows, optIns, osdClass, osdCol, peakFilter, peakPlane, signed } from './vsccompose.mjs';
 
 const R = { DMA7: 0x030, DMA9: 0x038, DMA12: 0x044, DMA15: 0x050, DMA18: 0x05C, DMA21: 0x068, DMAPOS: 0x080, AREA1: 0x0A4, AREA10: 0x0C8,
   AREA22: 0x0F8, AREA23: 0x0FC, AREA24: 0x100,
   HILIGHT1: 0x250, HILIGHT2: 0x254, HILIGHT3: 0x258, HILIGHT4: 0x25C, BG1: 0x190, IMGCTL: 0x194, OSD1: 0x1A4, OSD7: 0x2E0, RSZ: [0x104, 0x118, 0x130, 0x148, 0x160, 0x178] };
+// PEAKn's offset, and AREA25's (kind 2's peaking unit)
+const PEAK = [null, 0x32C, 0x338, 0x33C, 0x340, 0x344, 0x3C8, 0x3CC, 0x3D0, 0x3D4, 0x3D8, 0x3DC, 0x3E0, 0x3E4, 0x3E8], PEAK_AREA = 0x314;
+const PEAK_REGS = [PEAK_AREA, PEAK_AREA + 4, PEAK_AREA + 8, ...PEAK.slice(1)];
 const HDR = { CHANNEL: 0, WIDTH: 1, HEIGHT: 2, FRAME: 3, ERRORS: 4, PAL_UNWRITTEN: 5, SKIPPED: 6, DRAWN: 7, OX: 8, OY: 9,
   MIX_FLAGS: 10, T_LO: 11, T_HI: 12, STATUS: 13, ASSUMED: 14, VIEW: 15 };
 const PLANES = 6, P_IMG1 = 0, P_OSD1 = 3;
@@ -148,11 +164,12 @@ const PLANE_CLEAR = 0x101;   // a plane record's word for one that shows nothing
 export const ORDER_CODES = [[2, 1, 0], [1, 2, 0], [2, 0, 1], [0, 2, 1], [1, 0, 2], [0, 1, 2]];
 const ORDER_STACK = new Map(ORDER_CODES.map((top, k) => [k, top.map((q) => P_OSD1 + q).reverse()]));
 // What differs by kind (see the head): mix, the words every open writes, [offset, value]; rszZero, the scaler words
-// after the control that must be zero; palette(q), OSD plane q's palette: sel, the word holding its bank bit (null:
-// one bank), bit, banks [shown while the bit is clear, while it is set] (byte offsets in the channel), entries, mask
-// (the pixel bits that index it; null: a pixel of entries or more is not drawn); stack, OSD1's values and the OSD
-// planes each puts from the bottom up (the order codes on both kinds); hilight, the highlight unit's window (its first
-// word) and blink register, null where the kind's code names none
+// after the control that must be zero (of IMG1's block, which has five words, not the sixth: that is IMG2's control;
+// the writers' word indices 65, 70 and 76, D, docs/model-survey.md finding 212); palette(q), OSD plane q's palette:
+// sel, the word holding its bank bit (null: one bank), bit, banks [shown while the bit is clear, while it is set] (byte
+// offsets in the channel), entries, mask (the pixel bits that index it; null: a pixel of entries or more is not drawn);
+// stack, OSD1's values and the OSD planes each puts from the bottom up (the order codes on both kinds); hilight, the
+// highlight unit's window (its first word) and blink register, null where the kind's code names none
 const KINDS = {
   2: { mix: [[0x1B0, 0x111111]], burst: true, rszZero: [8, 16, 20], stack: ORDER_STACK, hilight: { area: 0x320, blink: 0x350 },
     palette: (q) => ({ sel: 0x364 + 8 * q, bit: 0x10, banks: [0x800 + 0x800 * q, 0xA00 + 0x800 * q], entries: 128, mask: 0x7F }) },
@@ -165,6 +182,23 @@ const K = KINDS[BOARD.vsc.kind] ?? null;
 const LEVELS = BOARD.vsc.kind !== 3 || BOARD.vsc.levels;
 const FULL_LEVEL = 0x100, LEVEL_BITS = 0x1FE;
 
+// A-PEAK-2: whether the latched peaking unit is on (kind 2; a word never written is off)
+const peakOn2 = (v, c) => BOARD.vsc.kind === 2 && !!v.dbg[v.mFlags(c) + PEAK[1] / 4] && v.ch[c].m[PEAK[1] / 4] !== 0;
+// The unit as peakPlane takes it, or the offset of the first register that is not in its writers' form
+function peakForm2(v, c) {
+  const m = (off) => v.ch[c].m[off / 4], P = (n) => m(PEAK[n]), missing = PEAK_REGS.find((off) => !v.dbg[v.mFlags(c) + off / 4]);
+  if (missing !== undefined) return missing;
+  const [a1, a2, a3] = [0, 4, 8].map((k) => m(R.AREA1 + k)), y = (a2 >>> 16) + PEAK_LINES + 2;
+  if (P(1) !== 1 || !(optIns(v, c) & A_PEAK_BIT)) return PEAK[1];
+  if ((a1 & 0xFFFF) <= 4 || m(PEAK_AREA) !== a1 + 0x20000 - 4) return PEAK_AREA;
+  if (m(PEAK_AREA + 4) !== (y << 16 | y)) return PEAK_AREA + 4;
+  if (a3 <= PEAK_LINES + 4 || m(PEAK_AREA + 8) !== a3 - PEAK_LINES - 4) return PEAK_AREA + 8;
+  const wide = [[2, 20], [4, 24], [5, 24], [8, 16], [9, 9]].find(([n, bits]) => P(n) >>> bits);
+  if (wide) return PEAK[wide[0]];
+  if (P(3) !== (P(2) ^ 0x1FFFFF)) return PEAK[3];
+  return { above: P(2), below: signed(P(3), 21), upColour: P(4), downColour: P(5), ...peakFilter(P), offset: signed(P(9), 9) };
+}
+
 // IMG1 as channel c shows it from its latched bank (kinds 2 and 3), as vsccompose.mjs's imgPlane gives it: a plane in
 // format 0 inside the view at the full level. on: whether DMA7 must have it on (kind 3's own GUI redraws take it off
 // and the lab puts it back at the next composite, src/lab/play.mjs scene_frame)
@@ -174,9 +208,9 @@ export function imgPlane2(v, c, on = true) {
   if (!v.ch[c].latched || ![R.AREA22, R.AREA23, R.AREA24, R.DMA7, R.DMA9, R.DMA15, a1, a1 + 4, a1 + 8, R.IMGCTL].every(mw)) return null;
   const ctl = at(R.IMGCTL), k = mw(rsz) ? at(rsz) : 0;
   if ((on && !(at(R.DMA7) & 0x20)) || ctl & ~0x1FF || (LEVELS && ctl !== FULL_LEVEL)) return null;
-  const vw = at(R.AREA22) & 0xFFFF, vh = at(R.AREA24) & 0xFFFF, w = at(a1) & 0xFFFF, h = at(a1 + 8) & 0xFFFF;
-  const x0 = (at(a1) >>> 16) - (at(R.AREA22) >>> 16), y0 = (at(a1 + 4) >>> 16) - (at(R.AREA23) >>> 16);
-  if (x0 < 0 || y0 < 0 || !w || !h || x0 + w > vw || y0 + h > vh) return null;
+  const vw = at(R.AREA22) & 0xFFFF, vh = at(R.AREA24) & 0xFFFF, w = at(a1) & 0xFFFF, held = peakOn2(v, c) ? PEAK_LINES : 0, h = (at(a1 + 8) & 0xFFFF) - held;
+  const x0 = (at(a1) >>> 16) - (at(R.AREA22) >>> 16), y0 = (at(a1 + 4) >>> 16) - (at(R.AREA23) >>> 16) + held;
+  if (x0 < 0 || y0 < 0 || !w || h <= 0 || x0 + w > vw || y0 + h > vh) return null;
   return { vw, vh, x0, y0, w, h, base: at(R.DMA9), stride: at(R.DMA15) * 64, sh: k & 1 ? at(rsz + 4) : 4096, sv: k & 0x10 ? at(rsz + 12) : 4096, uv: 4096 };
 }
 
@@ -261,6 +295,16 @@ export function compose2(v, c) {
       for (const off of regs) v.noteRecord(NOTE.ASSUMED, c, off, m[off / 4]);
       v.dset(D.HILIGHT_ON, v.dget(D.HILIGHT_ON) + 1);
     }
+    // the peaking unit where it is on (kind 2, A-PEAK-2)
+    let peak = null;
+    if (peakOn2(v, c)) {
+      const u = peakForm2(v, c);
+      if (typeof u === 'number') { cerror(E.FEATURE_UNOBSERVED, u, m[u / 4], mw(u), 0, 0); status = E.FEATURE_UNOBSERVED; break run; }
+      peak = u;
+      hdr[HDR.ASSUMED] |= A_PEAK_BIT;
+      for (const off of PEAK_REGS) v.noteRecord(NOTE.ASSUMED, c, off, m[off / 4]);
+      v.dset(D.PEAKING, v.dget(D.PEAKING) + 1);
+    }
     out.fill(bg, 0, vw * vh);
     // IMG plane p (kinds 2 and 3) in format 3 at 1:1 (the head's 'IMG plane p'); a code other than 0 skips the plane
     const drawImg2 = (p, info) => {
@@ -273,20 +317,21 @@ export function compose2(v, c) {
       // format 0 (YC422, scaled by RSZ bits 0x01 / 0x10; the head's 'IMG plane p in format 0')
       const yc = fmt === 0 && !(ctl & ~0x1FF);
       // (the unit's layer in another format than YC: what it compares there is ?)
-      if (p === P_IMG1 && hi && !yc) { cerror(E.FEATURE_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.FEATURE_UNOBSERVED; }
+      if (p === P_IMG1 && (hi || peak) && !yc) { cerror(E.FEATURE_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.FEATURE_UNOBSERVED; }
       if (fmt !== 3 && !yc) { cerror(E.FMT_UNMODELLED, ctlOff, ctl, p, 0, 0); return E.FMT_UNMODELLED; }
       const level = LEVELS ? (ctl & 0x1FF) : FULL_LEVEL;
       if (!level) { v.noteRecord(NOTE.PLANC_ZERO, c, ctlOff, p); return PLANE_CLEAR; }
       if (level !== FULL_LEVEL) { cerror(E.PLANC_UNOBSERVED, ctlOff, ctl, p, 0, 0); return E.PLANC_UNOBSERVED; }
       if (!LEVELS) { hdr[HDR.ASSUMED] |= 1 << p; v.noteRecord(NOTE.ASSUMED, c, ctlOff, p); }
-      const xs = w1 >>> 16, ys = w2 >>> 16, pw = w1 & 0xFFFF, ph = w3 & 0xFFFF, stride = ld * 64;
-      if (xs < ox || ys < oy || !pw || !ph || xs - ox + pw > vw || ys - oy + ph > vh || (w2 & 0xFFFF) !== ys) {
+      const held = p === P_IMG1 && peak ? PEAK_LINES : 0;               // A-PEAK-2: the lines the filter holds back
+      const xs = w1 >>> 16, ys = (w2 >>> 16) + held, pw = w1 & 0xFFFF, ph = (w3 & 0xFFFF) - held, stride = ld * 64;
+      if (xs < ox || ys < oy || !pw || ph <= 0 || xs - ox + pw > vw || ys - oy + ph > vh || (w2 & 0xFFFF) !== w2 >>> 16) {
         cerror(E.WINDOW, a1, w1, w2, w3, 0); return E.WINDOW;
       }
       const x0 = xs - ox, y0 = ys - oy;
       let sh = 4096, sv = 4096;
       if (rsz) {
-        const zero = K.rszZero.find((k) => mw(R.RSZ[p] + k) && m[(R.RSZ[p] + k) / 4]);
+        const zero = K.rszZero.find((k) => R.RSZ[p] + k !== R.RSZ[p + 1] && mw(R.RSZ[p] + k) && m[(R.RSZ[p] + k) / 4]);
         if ((rsz & ~0x11) || zero !== undefined) {
           cerror(E.RSZ_UNMODELLED, R.RSZ[p] + (zero ?? 0), zero === undefined ? rsz : m[(R.RSZ[p] + zero) / 4], p, 0, 0);
           return E.RSZ_UNMODELLED;
@@ -308,12 +353,14 @@ export function compose2(v, c) {
         }
         v.dset(info, 0x100);
         [x0, y0, pw, ph, base, stride, 0].forEach((x, i) => v.dset(info + 4 + 4 * i, x));
-        const marks = p === P_IMG1 && hi !== null;
+        const marks = p === P_IMG1 && hi !== null, luma = p === P_IMG1 && peak ? new Uint8Array(pw * ph) : null;
         imgRows(v.bus, { base, stride, w: pw, sh, sv, uv: 4096 }, 0, ph, (j, row) => {
           const y = y0 + j, at = y * vw + x0;
           out.set(row, at);
+          if (luma) luma.set(row, j * pw);                              // (each word's low byte, Y)
           if (marks && y >= hi.y0 && y < hi.y1) hilightRow2(hi, out.subarray(at, at + pw), Math.max(0, hi.x0 - x0), Math.min(pw, hi.x1 - x0));
         });                                            // (marked in the output: imgRows takes its row again)
+        if (luma) peakPlane(peak, { x0, y0, w: pw, h: ph }, luma, out, vw);
         return 0;
       }
       const perPixel = (ctl & 0x1000) !== 0;
@@ -369,7 +416,7 @@ export function compose2(v, c) {
       if (!LEVELS || planc !== FULL_LEVEL) { hdr[HDR.ASSUMED] |= 1 << p; v.noteRecord(NOTE.ASSUMED, c, R.OSD7 + 4 * q, p); }
       let sh = 4096, sv = 4096;
       if (rsz) {
-        const zero = K.rszZero.find((k) => mw(R.RSZ[p] + k) && m[(R.RSZ[p] + k) / 4]);
+        const zero = K.rszZero.find((k) => R.RSZ[p] + k !== R.RSZ[p + 1] && mw(R.RSZ[p] + k) && m[(R.RSZ[p] + k) / 4]);
         if ((rsz & ~0x11) || zero !== undefined) {
           cerror(E.RSZ_UNMODELLED, R.RSZ[p] + (zero ?? 0), zero === undefined ? rsz : m[(R.RSZ[p] + zero) / 4], p, 0, 0); v.dset(info, E.RSZ_UNMODELLED); hdr[HDR.SKIPPED] |= 1 << p; continue;
         }

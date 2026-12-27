@@ -2,7 +2,8 @@
 //   walkUnits      (no firmware) a record's kind and a message's signature, the seeded choice of a token (the same seed
 //                  the same tokens; a control taken out of the bag moves only the steps it had won), the shrinking
 //                  (the shortest list, its bound), the parts of a walk joined, the verdict in both directions, and the
-//                  table's rows: a body, a kind, an owner, a script the token grammar has, no row twice
+//                  table's rows: a body, a kind, an owner, a script the token grammar has, no row twice; the starts of
+//                  a walk (still, movie, play)
 //   walkGate       the table held: every row's script replayed on its body ends as the row says (a row whose stop is
 //                  gone fails by its name: take it out); and one short leg of the key walk at a fixed seed on a body of
 //                  each lineage, which may meet nothing that is not in the table; the same seed twice on E122 gives the
@@ -12,12 +13,12 @@
 //                  fails the verdict; a made-up row whose script passes is not held, and fails it too; the function sweep
 //                  of one value meets the plant, and nothing without it
 //   functionsGate  every function a button can take, on E143, E146 and E147: every value tried, nothing met but the
-//                  table's
-//   menuGate       a page of the menu on each of E143, E146, E147 and E148, its rows and what they open: nothing met but
-//                  the table's (all pages: node emu/bin/walk.mjs E143 --walk menu --parts 8 --jobs 4)
+//                  table's (part [i, n]: every n-th body from the i-th on)
+//   menuGate       a page of the menu on each of E143, E146, E147 and E148, and a tab's list on E142, whose menu opens on
+//                  a column of tabs: its rows and what they open, nothing met but the table's (all pages: node emu/bin/walk.mjs E143 --walk menu --parts 8 --jobs 4)
 //   node emu/test/test_walk.mjs [--units | --gate | --controls | --functions | --menu]
-import { spawnPool } from './testrun.mjs';
-import { FINDINGS, SETTLE, Walk, command, frozen, joinParts, knownRow, legStart, pickToken, shrink, signature, sortRecord, verdictOf } from '../host/walk.mjs';
+import { partOf, spawnPool } from './testrun.mjs';
+import { FINDINGS, SETTLE, Walk, command, frozen, joinParts, knownRow, legStart, pickToken, shrink, signature, sortRecord, startTokens, verdictOf } from '../host/walk.mjs';
 import { STOPS } from '../host/walkstops.mjs';
 import { parseToken } from '../host/session.mjs';
 import { MODELS } from '../src/fw/models.mjs';
@@ -30,7 +31,9 @@ export const FUNCTION_BODIES = ['E143', 'E146', 'E147'], FUNCTION_PARTS = 3;
 // the least number of functions each button's list holds on the three bodies (X): a sweep that tried fewer is no sweep
 export const FUNCTIONS_MIN = 40;
 // a page of the menu with few rows, one of which changes a setting (X), and no stop
-export const MENU_PAGES = { E143: 27, E146: 20, E147: 20, E148: 20 };
+export const MENU_PAGES = { E143: 27, E146: 20, E147: 20, E148: 20, E142: 1 };
+// the rows of E142's Shooting Menu 2, five by DOWN (X): each entered by RIGHT from the tab and opened by OK
+const TAB_ROWS = { E142: 5 };
 
 const tester = () => {
   const t = { checks: 0, bad: [] };
@@ -63,7 +66,7 @@ export async function walkUnits() {
     ['NavError: idle slice to 9528522908 ns: S-FSNAND: NAND access 0x10200', 'S-FSNAND: NAND access 0x10200'], ['NavError: tick: WAIT:50: x', 'x'],
     ['the camera application is blocked: HIGHLEVEL_MAIN (task 58) has waited for the data queue 0x103 without a timeout for 6.0 s of lab time (since 12.305 s), not for its own event flag 0x12b; return addresses 0x5002cfd7, 0x50054fd8',
       'the camera application is blocked: HIGHLEVEL_MAIN (task 58) has waited for the data queue 0x103 without a timeout, not for its own event flag 0x12b'],
-    ['NavError: UI_IN group 1: stopped at 0x60d41bca (disasm 0x50d20baa) fault=7: om-emu: x #1', 'stopped at an illegal instruction (fault=7)'],
+    ['NavError: UI_IN group 1: stopped at 0x60d41bca (disasm 0x50d20baa) fault=7: om-emu: x #1', 'stopped in a loop without an end (fault=7)'],
     ["NavError: UI_IN group 1's GIO pins: stopped at 0x00008940 (disasm 0xeffe7920) fault=3: om-emu: x #1", 'stopped at 0x00008940 (disasm 0xeffe7920) fault=3: om-emu: x #']];
   for (const [a, b] of sig) t.ok(signature(a) === b, `signature: ${JSON.stringify(signature(a))}, want ${JSON.stringify(b)}`);
   t.ok(signature('NavError: stopped at 0x1') !== signature('NavError: stopped at 0x2'), 'control: two addresses have one signature');
@@ -115,6 +118,17 @@ export async function walkUnits() {
   t.ok(verdictOf(joinParts([part({ rows: [{ row: rows[0], held: false, got: null }] })])) === 1 && verdictOf(joinParts([part({ rows: [{ row: rows[0], held: true }] })])) === 0, 'a row whose stop is gone passes, or one still there fails');
   t.ok(verdictOf(joinParts([part({}), { model: 'E143', error: 'part 2: exit 1' }])) === 1, 'a part that did not end passes');
   t.ok(command('E143', ['menu', 'ok']) === `node emu/bin/session.mjs --model E143 --nvram off --settle ${SETTLE} menu ok`, command('E143', ['menu', 'ok']));
+  // the starts of a walk
+  const starts = async (m, s, leg) => (await startTokens(m, s, leg)).join(' '), dial = /switch:mode_dial=1\b/;
+  const { MODE_DIAL } = await import('../src/lab/play.mjs'), names = MODE_DIAL.names.splice(0, Infinity, { name: 'P' }, { name: 'MOVIE' });   // (a session's start reads them)
+  t.ok(await starts('E143', 'still', 1) === 'wait:1500' && await starts('E143', 'still', 2) === legStart(2).join(' '), `from still: ${await starts('E143', 'still', 2)}`);
+  t.ok(dial.test(await starts('E143', 'movie', 1)) && !/ rec/.test(await starts('E143', 'movie', 1)) && / rec wait:3000 rec /.test(await starts('E143', 'movie', 2)), `from movie: ${await starts('E143', 'movie', 2)}`);
+  t.ok(/ s2 .* s2 .* rec wait:3000 rec wait:1500 play wait:1500$/.test(await starts('E143', 'play', 1)), `from play: ${await starts('E143', 'play', 1)}`);
+  for (const m of ['E145', 'E129', 'E132']) t.ok(/^wait:1500 .*\bs1$/.test(await starts(m, 'still', 1)), `${m} is left in its date and time setting: ${await starts(m, 'still', 1)}`);
+  for (const s of ['still', 'movie', 'play']) t.ok((await startTokens('E132', s, 2)).every((x) => { try { parseToken(x); return true; } catch { return false; } }), `the ${s} start has a token the grammar does not`);
+  MODE_DIAL.names.splice(0, Infinity, { name: 'P' });
+  t.ok(await starts('E143', 'movie', 1).then(() => false, (e) => /no dial position and no switch for movies/.test(e.message)), 'control: a dial without Movie starts a walk of movies');
+  MODE_DIAL.names.splice(0, Infinity, ...names);
   // the table itself
   const parses = (x) => { try { parseToken(x); return true; } catch { return false; } };
   for (const k of STOPS) {
@@ -225,9 +239,9 @@ export async function walkControlsChild() {
   try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { checks: 1, bad: [`the controls' child: exit ${r.status}: ${(r.stderr + r.stdout).slice(-600)}`] }; }
 }
 
-export async function functionsGate() {
+export async function functionsGate(part = null) {
   const t = tester();
-  await Promise.all(FUNCTION_BODIES.map(async (m) => {
+  await Promise.all(partOf(FUNCTION_BODIES, part).map(async (m) => {
     const docs = await Promise.all(Array.from({ length: FUNCTION_PARTS }, async (_, i) => {
       const w = await walk(m, ['--walk', 'functions', '--parts', String(FUNCTION_PARTS), '--part', String(i + 1)]);
       clean(t, w, `${m}, functions ${i + 1}/${FUNCTION_PARTS}`);
@@ -247,6 +261,7 @@ export async function menuGate() {
     const w = await walk(m, ['--walk', 'menu', '--pages', String(page)]), rows = w.doc?.menu?.rows ?? [];
     clean(t, w, `${m}, menu page ${page}`);
     t.ok(rows.filter((r) => r.what === 'opened').length >= 2 && rows.some((r) => r.what.startsWith('changed')), `${m}, menu page ${page}: ${rows.length} rows, none opened or changed: ${JSON.stringify(rows).slice(0, 600)}`);
+    if (TAB_ROWS[m]) t.ok(rows.filter((r) => /^P\d+\.\d+$/.test(r.at)).length === TAB_ROWS[m], `${m}, menu tab ${page}: not its ${TAB_ROWS[m]} rows: ${rows.map((r) => r.at).join()}`);
   }));
   return t;
 }

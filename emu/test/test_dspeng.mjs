@@ -78,6 +78,10 @@ export function dspengUnits() {
     const go0 = (ch) => { u.write(ch * 0x800000 + 0x10, PROGRAM + 0x200, 4, false); u.write(ch * 0x800000, 16, 4, false); };
     u.write(0x8000, 5, 1, false); wr(0x8000, 6, 1); go0(0); go0(1);
     const early = wrote.length; clock.advance(clock.t + RUN_NS, false); u.bus = ram;
+    // a third value is what the program leaves in its own channel's window
+    u.allow(PROGRAM + 0x300, 'one that leaves a result', () => [0x1000, Uint8Array.of(3), { at: 0x628, bytes: Uint8Array.of(7, 8) }]);
+    u.write(0x800000 + 0x10, PROGRAM + 0x300, 4, false); u.bus = { write: () => {} }; wr(0, 16); const none = rd(0x8628, 2); clock.advance(clock.t + RUN_NS, false); u.bus = ram;
+    ok(none === 0 && rd(0x8628, 2) === 0x0807 && u.read(0x8628, 2, false) === 0, `a result in the window at the run's end: ${none}, ${rd(0x8628, 2)}, another channel's ${u.read(0x8628, 2, false)}`);
     ok(early === 0 && JSON.stringify(got) === '[[0,5,16384],[1,6,16384]]' && JSON.stringify(wrote) === '[[4096,[1,2]]]', `an output is written once, at channel 0's end: ${JSON.stringify([early, got, wrote])}`); }
   ok(refused(() => wr(0x20, 0)) && refused(() => rd(0x7ffc)) && refused(() => rd(0xc000)) && refused(() => wr(0x10, 0, 2)) && refused(() => u.write(CH, 2, 4, true)), 'an unknown offset, a halfword and a debugger write are refused');
   const form = [0xFC, 0xCC, 0x80, 0xDE, 0x0B, 0xA5, 0xF8, 0x10, 0x10];

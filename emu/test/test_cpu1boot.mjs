@@ -1,4 +1,4 @@
-// CPU 1's start up to its command loop (src/fw/facts-cores.mjs cpu1Boot; docs/hle-gaps/4.6.md 4.6.37), firmware-optional:
+// CPU 1's start up to its command loop (src/fw/facts-cores.mjs cpu1Boot; docs/hle-gaps/4.6.md 4.6.39), firmware-optional:
 //   units   a synthetic block in E144's forms: every place, and one edit per form that must be refused by name;
 //           which CPU's wait on the reset head's release word a 1 ends (src/lab/cpu1.mjs releaseBy1)
 //   bodies  every model whose block is unpacked at its romPath, used only when its length and sha256 are its MODELS

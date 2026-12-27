@@ -21,9 +21,15 @@ export function irqLine(r) {
   return r.kind === 'presented' ? `irq presented irq ${r.irq} level ${r.level} pc ${h(r.pc, 8)} insns ${r.insns}`
     : `irq accepted level ${r.level} pc ${h(r.pc, 8)} insns ${r.insns}`;
 }
+// A VSC store: the core that ran it out of the cores the machine runs, the channel, the offset and the firmware's name
+// of the register, the word stored and the word before it; 'holds' where the register keeps another word than the one
+// stored.
+export function vscLine(r) {
+  return `vsc core ${r.core} of ${r.cores.join()} ch ${r.channel} +0x${h(r.off, 4)} ${r.name ?? '(no name)'} = ${h(r.value, 8)} was ${h(r.old, 8)}${r.now !== r.value ? ` holds ${h(r.now, 8)}` : ''} pc ${h(r.pc, 8)} insns ${r.insns}`;
+}
 // A JSON record per line: addresses, register values and MMIO values as '0x%08x' strings (the protocol's form, so a
 // grep for 0x502d0336 finds them), op '0x%02x', psw '0x%04x'; counts, sizes, levels and names as they are.
-const HEXF = { pc: 8, sp: 8, d0: 8, d1: 8, d2: 8, d3: 8, a0: 8, a1: 8, a2: 8, a3: 8, mdr: 8, addr: 8, value: 8, op: 2, psw: 4 };
+const HEXF = { pc: 8, sp: 8, d0: 8, d1: 8, d2: 8, d3: 8, a0: 8, a1: 8, a2: 8, a3: 8, mdr: 8, addr: 8, value: 8, old: 8, now: 8, off: 4, op: 2, psw: 4 };
 export function jsonLine(kind, r) {
   const o = { kind };
   for (const [k, v] of Object.entries(r)) o[k] = Object.hasOwn(HEXF, k) && typeof v === 'number' ? `0x${h(v, HEXF[k])}` : v;

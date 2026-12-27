@@ -562,7 +562,7 @@ export async function playHistSession() {
     try {
       s.idle_slice(lab.lab_time() + 1500e6);
       for (const k of [...(START_KEYS[MODEL] ?? []), 's1', 's2']) press(k);
-      for (const ev of [8, 10]) { scene({ preset: 'static', liveview: true, mode: 'manual', shutter_s: 1 / 125, ev }); press('s1'); press('s2'); }
+      for (const ev of [8, 10]) { scene({ preset: 'chart', liveview: true, mode: 'manual', shutter_s: 1 / 125, ev }); press('s1'); press('s2'); }
       press('play'); press('info');
       const vol = openVolume((lba, n) => s.storage.card.read(lba, n)), n = cam.card_images();
       ok(n === 4 && name() === DETAIL, `${who}: ${n} pictures on the card, ${name()}`);

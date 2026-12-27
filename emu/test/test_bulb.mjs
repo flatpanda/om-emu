@@ -1,5 +1,6 @@
 // The mode dial's B: BULB, LIVE TIME and LIVE COMP selected, BULB's shot held to S2's release, LIVE TIME's from one
-// press to the next, LIVE COMP's preparation and its series to the first merge (docs/hle-gaps/4.3.md 4.3.76, 4.3.86;
+// press to the next, LIVE COMP's preparation (docs/hle-gaps/4.3.md 4.3.76, 4.3.86; its series and LIVE TIME's readouts
+// are test_livecomp.mjs's;
 // src/fw/facts.mjs exposureParams, src/lab/menu.mjs exposureParamsOf, src/lab/take.mjs STILL's exposure, live, comp):
 //   bulbUnits    the rule of the exposure module's parameter init on synthetic bodies (either call form, the getter's
 //                keeper direct or behind one wrapper; a keeper of another form, a second return, no init: none; two:
@@ -9,10 +10,8 @@
 //                LiveComp (0x8001); M has its own time back; BULB with S2 held 2 s: no file before the release nor in
 //                the dark frame after it, then one whose ExposureTime is the time held, S-DARKSUB in use; LIVE TIME: no
 //                file while open, the running time drawn at each half second, then one file with the time open; LIVE
-//                COMP: the first press gives the ready message and no file, the second stops at the image library's
-//                merge after two frames; LIVE TIME read out by a half press: the display count goes on, and the end
-//                stops at the image library's sum. Controls: M and P with S2 held 2 s keep the set and planned time;
-//                with the limiter's getter word cleared, as before the init ran, B leaves MODE_SHUTTER at M's time and
+//                COMP: the first press gives the ready message and no file. Controls: M and P with S2 held 2 s keep the
+//                set and planned time; with the limiter's getter word cleared, as before the init ran, B leaves MODE_SHUTTER at M's time and
 //                shows it; with the mutant no-livetime LIVE TIME stops at its request
 //   node emu/test/test_bulb.mjs [--units] [--session]       (OM_EMU_MODEL=E146 or E147 for those bodies)
 import fs from 'node:fs';
@@ -181,20 +180,8 @@ export async function bulbSession() {
   const asked = texts().includes(READY); tap(true, true); idle(4000);
   const ready = texts().includes(READY);
   ok(tv() === COMP && files() === shots && !asked && ready, `${MODEL}: LIVE COMP's first press prepares, without a picture: ${tv()} ${files() - shots} ${asked} ${ready}`);
-  const c = thrown(() => { tap(true, true); idle(3000); });
-  ok(c && /LIVE COMP: the image library's merge of the series' frames .* is not modelled: asked after frame 2 of 500 ms/.test(c.message), `${MODEL}: LIVE COMP's second press runs the series to its merge: ${c?.message.slice(0, 300)}`);
   x.pl.close_session?.();
-  // LIVE TIME with a half press while it is open: a readout, whose sum with the end's is not modelled
   const live_time = (mutant) => { const y = open(mutant); y.idle(1000); y.s.scene_input({ liveview: true }); y.idle(200); y.dial('B'); y.turn(-1); return y; };
-  const y = live_time(), counts = [];
-  const h = thrown(() => {
-    y.tap(true, true); y.idle(1000); counts.push(y.texts().find((v) => /^\d+\/\d+$/.test(v)));
-    y.key('s1', 'down'); y.idle(800); counts.push(y.texts().find((v) => /^\d+\/\d+$/.test(v)));
-    y.tap(false, true); y.idle(1000);
-  });
-  ok(/^0\//.test(counts[0]) && /^1\//.test(counts[1]), `${MODEL}: a half press reads LIVE TIME out: display count ${counts}`);
-  ok(h && /LIVE TIME: the image library's sum .* is not modelled; 1 readout taken while it was open/.test(h.message), `${MODEL}: its end stops at the sum: ${h?.message.slice(0, 300)}`);
-  y.pl.close_session?.();
   // the control: without LIVE TIME's request and readout events its first press stops, as before 4.3.86
   const z = live_time('no-livetime'), old = thrown(() => { z.tap(true, true); z.idle(1000); });
   ok(old && /in StlLiveTake is a live exposure's \(LIVE TIME\): its readouts while exposing are not modelled/.test(old.message), `${MODEL}: without the readout events LIVE TIME stops at its request (the control): ${old?.message.slice(0, 300)}`);

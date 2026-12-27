@@ -311,9 +311,14 @@ export class Cpu1 {
     this.segments_after8();
     this.boot_tasks();
   }
+  // H-CPU1TASKS: each task of CPU1_STARTS started as its CPU 0 boot stage starts it (cpu2.mjs start_task's rule);
+  // CPU 0's DBG_OUT in its place, stage 1, after stage 0's SYS_WDT_CPU1 and before USTART2's DSP0
   boot_tasks() {
-    this.start_tasks();
-    this.av_init();
+    const { loader } = this.s, [stage0, ...rest] = CPU1_STARTS.filter((row) => this.boot_start(row));
+    this.start_task(stage0);
+    this.start_dbg_out();
+    for (const row of loader ? loader.split(rest)[0] : rest) this.start_task(row);
+    if (!loader) this.av_init();
     this.dsp = new DspLab(this);                                        // H-DSPINIT, S-DSPLOAD (src/lab/dspeng.mjs)
   }
   boot_core() {
@@ -342,7 +347,7 @@ export class Cpu1 {
         r = cores.turn(CPU2_QUANTUM * 50, CORE);
         if (r.kind !== 'limit') break;
       }
-    } finally { m.setMmioTrace(prev); }
+    } finally { m.setMmioTrace(prev, true); }
     const st = cores.state(CORE);
     this.boot_result = { kind: r.kind, pc: h8(disasm(r.pc)), turns: turns + 1, insns: st.insns, polling: st.polling };
     if (st.parked) throw new FirmwareError(`--cpu1 native: core 1's boot stopped: ${st.parked}`);
@@ -353,10 +358,15 @@ export class Cpu1 {
     // cpu2.run_trace is the hook the next core's (cpu3.mjs, when it boots after this one) chains, so it is ours now
     const run = (...x) => { if (prev) prev(...x); this.trace_run(...x); };
     cpu2.run_trace = run;
-    m.setMmioTrace(run);
+    m.setMmioTrace(run, true);
   }
-  // --loader native: fn with A-DBGSUP's window open, the ten segments' steps in it (src/lab/loader.mjs)
-  with_dbgsup(fn) { this.dbgsup = this.with_window('A-DBGSUP', DBGSUP, DBGSUP_SIZE, fn); }
+  // --loader native: A-DBGSUP's window open from here to the returned function's call, the ten segments' steps in it
+  // (src/lab/loader.mjs)
+  open_dbgsup() {
+    const { acc, close } = this.open_window('A-DBGSUP', DBGSUP, DBGSUP_SIZE);
+    this.dbgsup = acc;
+    return close;
+  }
   // H-CPU1SEG8: the segment step posted from CPU 0 with CREQ(1, step, 8) as USTART_L2 posts it, run by CPUCALL_CPU1
   // in its task context, with A-DBGSUP's window open while it runs
   segment8() {
@@ -410,21 +420,30 @@ export class Cpu1 {
   // the lab stub's allow window [base, base + size) open while fn runs (A-DBGSUP) and closed after: an access
   // there reads what was last written (0 before) and keeps a write (src/dev/stub.mjs); {reads, writes} by core
   with_window(tag, base, size, fn) {
+    const { acc, close } = this.open_window(tag, base, size);
+    try { fn(); } finally { close(); }
+    return acc;
+  }
+  open_window(tag, base, size) {
     const sim = this.lab.sim, m = this.m, cores = this.cores;
     let slot = -1;
     for (let i = 0; i < STUB_NALLOW && slot < 0; i++) if (!(sim.u32(STUB + STUB_ALLOW + 12 * i + 8) & 1)) slot = i;
     if (slot < 0) throw new FirmwareError(`${tag}: the lab stub's allow table is full`);
     const at = STUB + STUB_ALLOW + 12 * slot, prev = this.s.cpu2.run_trace, acc = { reads: [0, 0, 0, 0], writes: [0, 0, 0, 0] };
     sim.write(at, pack('<III', base, size, 1));
-    m.setMmioTrace((dir, a, v, w, name, cpu, err) => {
+    // run_trace too: a core that boots while the window is open (--loader native: core 3) chains the count, which then
+    // stays in its chain and is over at the close
+    let open = true;
+    const { cpu2 } = this.s, trace = (dir, a, v, w, name, cpu, err) => {
       if (prev) prev(dir, a, v, w, name, cpu, err);
-      if ((a >>> 0) >= base && (a >>> 0) < base + size && cpu === 0) (dir ? acc.writes : acc.reads)[cores.cur] += 1;
-    });
-    try { fn(); } finally {
+      if (open && (a >>> 0) >= base && (a >>> 0) < base + size && cpu === 0) (dir ? acc.writes : acc.reads)[cores.cur] += 1;
+    };
+    m.setMmioTrace(cpu2.run_trace = trace);
+    return { acc, close: () => {
+      open = false;
       sim.write(at, pack('<III', 0, 0, 0));
-      m.setMmioTrace(prev);
-    }
-    return acc;
+      if (cpu2.run_trace === trace) m.setMmioTrace(cpu2.run_trace = prev, true);
+    } };
   }
   // H-CPU1AVM: the AV middleware init on CPU 0 as USTART5 calls it, its starts allowed on their cores
   av_init() {
@@ -458,13 +477,11 @@ export class Cpu1 {
     this.av_tasks = AVM_TASKS.map(([, core, , name], i) => [`0x${ids[i].toString(16)}`, core, name]);
     this.note('init', `H-CPU1AVM: the AV init ${h8(AV_INIT)} on CPU 0, ${ids.length} tasks waiting (CPU 0 ${AVM_TASKS.filter(([, k]) => k === 0).length}, CPU 1 ${AVM_TASKS.filter(([, k]) => k === 1).length}, CPU 2 ${AVM_TASKS.filter(([, k]) => k === 2).length})`);
   }
-  // H-CPU1TASKS: each task of CPU1_STARTS started as its CPU 0 boot stage starts it (cpu2.mjs start_task's rule);
-  // CPU 0's DBG_OUT in its place, stage 1, after stage 0's SYS_WDT_CPU1 and before USTART2's DSP0
-  start_tasks() {
-    const [stage0, ...rest] = CPU1_STARTS.filter((row) => this.boot_start(row));
-    this.start_task(stage0);
-    this.start_dbg_out();
-    for (const row of rest) this.start_task(row);
+  // --loader native: USTART5's starts (and SYS_CA53_PWR_MNG's, which follows a wait for stage 8), once every section is
+  // loaded (src/lab/play.mjs, after the application's start)
+  late_tasks() {
+    for (const row of this.s.loader.split(CPU1_STARTS.filter(([, , , name]) => !this.tasks_absent.includes(name)))[1]) this.start_task(row);
+    this.av_init();
   }
   // whether this body's boot starts a row's task: the block's one start of its name is the row's site and word; a block
   // with no start of the name has not the task, which the port leaves unplaced too (src/fw/models.mjs overrides)
@@ -547,7 +564,7 @@ export class Cpu1 {
       if (!cores.runnable(CORE)) { this.idle_runs += 1; return 'again'; }
       if (serve()) return 'again';                                    // H-CPU0SERVE (cpu2.mjs)
     }
-    throw new FirmwareError(`--cpu1 native: core 1 ran ${this.idle_turns} turns at one idle point without sleeping (at ${h8(disasm(cores.state(CORE).pc))})`);
+    throw new FirmwareError(`--cpu1 native: core 1 ran ${this.idle_turns} turns at one idle point without sleeping (at ${h8(disasm(cores.state(CORE).pc))})${this.s.camapp?.play_native?.movie?.endless() ?? ''}`);
   }
   problem() {
     const st = this.cores.state(CORE);
@@ -562,7 +579,7 @@ export class Cpu1 {
 }
 
 // CPU 1 on its own, without a native CPU 2 (--cpu1 native on E137 1.7, E144 1.2 and E148 1.1; docs/hle-gaps/4.6.md
-// 4.6.37). Its places are the block's own, read by rules (src/fw/facts-cores.mjs), and the
+// 4.6.39). Its places are the block's own, read by rules (src/fw/facts-cores.mjs), and the
 // kernel's come through the port.
 //   H-CPU1ALONE    CPU 0's side as its boot leaves it for CPU 1: its two link tasks started (H-CPUCONN0), its three
 //                  ready words in the shared SRAM, and the head's release word where CPU 1's entry waits for it (E144

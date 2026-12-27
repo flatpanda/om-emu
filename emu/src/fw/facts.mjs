@@ -25,7 +25,8 @@ import {
   UI_INJECT_E143, UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, WUP_TSK_E143, dramSize,
 } from './facts-const.mjs';
 import {
-  accelerometerPin, aeMeter, aeMeterOld, aeResult, animationEnd, appSaves, builtinFocal, cardDetect, compassPin, dbSave,
+  accelerometerPin, aeLoop, aeMeter, aeMeterOld, aeResult, animationEnd, appSaves, builtinFocal, cardDetect, compassPin,
+  dbSave,
   dialSelect, dialStore, encoderInit, exifShot, faceColourSet, iicWaits, lensAperture, lensDriver, lensFocus,
   lensLock, lensMount,
   lensStatic, lensWords, lensZoomTable, nvramStores, powerSleep, pressureSensor, railControl, releaseCalls,
@@ -42,9 +43,9 @@ import {
   usbPowerOff, viewBank, zoomSteps,
 } from './facts-play.mjs';
 import {
-  afResult, dualSlot, halfAf, movieFile, movieFrames, movieLeft, movieTimecode, recFile, recFileFrame,
-  recFileInline, recFileQueue, recImage, recImageQueue, recRequest, servMain, takeComplete, takeExposure, takeFills,
-  takeFree, takeProtocol, takeRequests, takeShot, wifiManager,
+  afResult, dualSlot, halfAf, movieFile, movieFrames, movieLeft, movieTimecode, movieZoom, objectAfWait, recFile,
+  recFileFrame, recFileInline, recFileQueue, recImage, recImageQueue, recRequest, servMain, takeComplete, takeExposure,
+  takeFills, takeFree, takeProtocol, takeRequests, takeShot, wifiManager,
 } from './facts-rec.mjs';
 import {
   accelerometer, aePlan, fileSystem, objectNameId, recorder, resetHead, sectionLoader,
@@ -69,6 +70,8 @@ export * from './facts-controls.mjs';
 export * from './facts-system.mjs';
 export * from './facts-rec.mjs';
 export * from './facts-play.mjs';
+export * from './facts-sensor.mjs';
+export * from './facts-focus.mjs';
 export * from './facts-cores.mjs';
 
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
@@ -83,7 +86,7 @@ export * from './facts-cores.mjs';
 // {touch_regs}, {frame_mode: {set}}, {frame_plane: {mode, uploads}}, {prop: {device, evf_code}} and
 // {lens_driver: {module_init, cache_init, task_vars, tasks, exec_queue, flags, cache_area}}, {lens_lock} (null where the
 // lens state is not placed or has no lock), {reactives: {camera, still}} (none where a vtable is not placed) and {rec_file: {exif, init,
-// task, packet, jpeg, contexts, clock_set}}, {movie_frames, movie_left, movie_timecode} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
+// task, packet, jpeg, contexts, clock_set}}, {movie_frames, movie_zoom, movie_left, movie_timecode} (with rec_file), {api: {table, count, queues, pc_pd}} (no api part where the API sender's
 // return is not placed; no connect_state part where SetConnectState is not placed; no state_log part where
 // the GUI state log is not placed or has not one call; no gui_states part where the state table is not placed or
 // stateTableBound reads no bound; no still where the getStillInfo converter is not found, still null where
@@ -251,6 +254,8 @@ export function readPlacedFacts({ img, at }) {
   if (recF !== undefined) facts.rec_request = recRequest(img, at);
   // the movie module's copy as S-MOVFRAMES writes it, on the same bodies
   if (recF !== undefined) facts.movie_frames = movieFrames(img, at);
+  // TAKE_FUNC's wait for a frame in the movie mode as S-MOVZOOM ends it, on the same bodies
+  if (recF !== undefined) facts.movie_zoom = movieZoom(img);
   // the movie's time left counted down as S-MOVLEFT runs it, on the same bodies
   if (recF !== undefined) facts.movie_left = movieLeft(img, at, facts.movie_frames);
   if (recF !== undefined) facts.movie_timecode = movieTimecode(img, at);
@@ -294,7 +299,7 @@ export function readPlacedFacts({ img, at }) {
 // routine (only vector_page and dram_size for reset_head null, the E143 family's; and vsc: {levels} on a kind-3 VSC's), {res: {font_limit, string_limit}},
 // {menu: {list_menu, tab_memory, page_memory, take, caller, task}}, {kernel: {cpus, handlers}}, {errlog: {entry}}, {scpu: {backup, watchdog}}, {display:
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
-// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {bv, tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {ae_meter_old: {loop, job, kind, record, ..}} (the other 16), {gui_events: {animation_end}}, {iic:
+// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {bv, tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {ae_meter_old: {loop, job, kind, record, ..}} (the other 16), {ae_loop: {state, lock}} (eight bodies), {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {board: {compass_int}, compass: {init, callback, gio_slots,
 // id_word, ready, matrix, turn, acc_init}}, {board: {acc_int}} (with acc_init), {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
@@ -355,6 +360,8 @@ export function readFacts({ img, family, resLoad }) {
   if (meter !== undefined) facts.ae_meter = meter;
   const old = meter === undefined ? aeMeterOld(img) : undefined;
   if (old !== undefined) facts.ae_meter_old = old;
+  const loop = aeLoop(img);
+  if (loop !== undefined) facts.ae_loop = loop;
   facts.gui_events = { animation_end: animationEnd(img) };
   facts.iic = { waits: iicWaits(img) };
   const touch = touchI2c(img);

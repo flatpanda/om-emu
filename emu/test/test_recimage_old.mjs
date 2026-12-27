@@ -112,12 +112,16 @@ export async function recImageOldSession() {
     const one = shoot();
     ok(one.length === 1 && pl.stand_ins_in_use().includes('S-RECIMAGE'), `${MODEL}: (control) S-RECIMAGE in the task's place: ${one.length} file(s)`);
     // (the Sv written to the ISO step's field, which a shot without the bracket does not read)
+    // (on the E118 family TAKE's own fills write both fields too: taken away for the two controls)
+    const fills = rec.fills_old;
+    if (fills) rec.fills_old = { skip: 'taken away by the test' };
     rec.whole = whole; rec.image = { ...image, sv: image.take.find(([k]) => k === 40426)[1] };
     const points = rec.points_at, own = points.area !== null && !rec.R.exif.crop.includes(points.area);
     rec.points_at = { ...points, area: null };
     const iso = tags(read(shoot()[0]))?.iso;
     ok(Number.isInteger(iso) && iso !== base, `${MODEL}: (control) without the record's Sv: ISO ${iso}`);
     ok(J(zeros().map(([, n]) => n)) === (own ? '[1,1]' : '[]'), `${MODEL}: (control) without the crop area ImageParam reads (${points.area}): divides by 0 at ${zeros().map(([pc, k]) => `0x${pc.toString(16)} ${k} x`)}`);
+    rec.fills_old = fills;
     rec.image = image; rec.points_at = points; rec.frames = () => 1;
     group(ISO, [3, 85]);
     let stop = null;

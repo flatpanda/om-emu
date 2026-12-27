@@ -844,6 +844,26 @@ const takeStates = (img, table) => {
 const TAKE_API_SPAN = 0x400, TAKE_STATES = 35, TAKE_STATE_BYTES = 20, TAKE_ROWS_MAX = 64;
 const API_POST_FORM = [0x93, 0x90, 0x10, 0xf1, 0x7c, 0x43, 0x10, 0x70, 0x95, 0x08, 0x42, null, 0xf1, 0x7d, 0x47, 0x0c, 0x71, 0x9d,
   0x42, 0x1c, 0x51, 0x71, 0x3c, 0x20, 0x18, 0x04, 0xa4, 0xc8, 0x08, 0x85, 0xff, 0xa4, 0xc8, 0x03, 0x75, 0x73, 0xdd, null, null, null, null, 0xf0, null];
+// API 0x20030, the application's zoom requests (S-MODPOST; E143 0x504100f2): by its kind 1, 3, 2, 4 and two more it
+// chooses the command 2, 9, 1, 8, 7 or 6 (`mov command,d2; cmp kind,d3; beq`, the chain below) and posts {0, 0,
+// command, 0} to ZOOM_EXEC through the API's direct post; its kind 0 is command 3, a synchronous send. The zoom's task
+// answers a post only where its word 0 is not 0 (the receive and the test: E120 0x501ef050 and 0x501ef0d2, E130
+// 0x50281862 and 0x502818fa, the same bytes on the others). {post: OlyQeWr's return in the direct post, commands}: read
+// so on every body but the TGs, whose zoom API chooses by a table (E145 0x502d1346) and has other commands: null there
+const ZOOM_CHAIN = [0x8a, 2, 0xaf, 1, 0xc8, null, 0x8a, 9, 0xaf, 3, 0xc8, null, 0x8a, 1, 0xaf, 2, 0xc8, null, 0x8a, 8, 0xaf, 4, 0xc8, null, 0x8a, 7];
+const ZOOM_POST_SPAN = 0xa4;
+export function zoomPosts(img) {
+  const rule = 'zoomPosts', chains = findBytes(img, ZOOM_CHAIN);
+  if (!chains.length) return null;
+  const posts = findBytes(img, API_POST_FORM);
+  if (chains.length !== 1 || posts.length !== 1) throw new Error(`${rule}: ${chains.length} command chains and ${posts.length} direct posts, want one each`);
+  const [o] = chains, [post] = posts, last = o + ZOOM_CHAIN.length;                 // then `cmp`, 1 or 2 bytes, and `beq`
+  if (![3, 4].some((k) => bytesAt(img, last + k, [0x8a, 6]))) throw new Error(`${rule}: no command 6 at the end of the chain at ${h8(0x50000000 + o)}`);
+  let n = 0;
+  for (let k = last; k < last + ZOOM_POST_SPAN; k++) if (callAt(img, k)?.to === post) n += 1;
+  if (n !== 1) throw new Error(`${rule}: ${n} calls of the direct post after the chain at ${h8(0x50000000 + o)}, want 1`);
+  return { post: 0x50000000 + post + API_POST_FORM.length, commands: [2, 9, 1, 8, 7, 6] };
+}
 const TAKE_SEND_FORM = [0x83, 0x43, null, 0x46, null, 0x3c, 0x20, null, 0xf1, 0xd5, 0xdd, null, null, null, null, 0xf0, null];
 const CONTROL_POST_FORM = [0x58, 0x18, 0x04, 0x90, null, 0xdd, null, null, null, null, 0xe0, 0x10];
 const FUNC29_FORM = [0xfc, 0xa8, null, null, null, null, 0xa0, 0x00, 0xc9, null, 0x80, 0x01, 0xfc, 0x82, null, null, null, null,
@@ -1158,6 +1178,40 @@ export function movieFrames(img, at) {
     kind_form: kindForm, speed, started: 0x50000000 + started, stop: 0x50000000 + stop };
 }
 
+// TAKE_FUNC's wait for a frame of the movie mode's live view (fact 'movie_zoom', src/lab/camapp.mjs S-MOVZOOM), by its
+// form in one place of the block, D on E143, E146 and E147:
+// - the wait (E143 0x503a7c3c): `mov 1,d0; movbu d0,(F)`, then `mov 1,d0; call delay; movbu (F),d0; cmp 0,d0; bne` back
+//   to the delay, `ret`. back is the delay's return, flag is F
+// - the end of TAKE_MOV's take job (E143 0x506e4832): `clr d0; movhu d0,(F + 2); movbu d0,(F)`, F + 2 the halfword the
+//   job sets at its begin where its frame has the new area: the wait ends with the first such frame and by nothing else
+// Throws where either is not there once
+const MOVIE_ZOOM_WAIT = [0x80, 0x01, 0xfc, 0x82, null, null, null, null, 0x80, 0x01, 0xdd, null, null, null, null, 0x80, 0x08, 0xfc, 0xa8, null, null, null, null, 0xa0, 0x00, 0xc9, 0xef, 0xdf, 0x00, 0x04];
+export function movieZoom(img) {
+  const rule = 'movieZoom', wait = oneAt(img, MOVIE_ZOOM_WAIT, rule, 'waits for a movie frame');
+  if (wait === null) throw new Error(`${rule}: no wait for a movie frame`);
+  const flag = u32(img, wait + 4);
+  if (u32(img, wait + 19) !== flag) throw new Error(`${rule}: the wait at ${h8(0x50000000 + wait)} sets ${h8(flag)} and reads ${h8(u32(img, wait + 19))}`);
+  if (oneAt(img, [0x00, 0xfc, 0x83, ...le32(flag + 2), 0xfc, 0x82, ...le32(flag)], rule, 'ends of the wait') === null) throw new Error(`${rule}: no take job clears ${h8(flag)}`);
+  return { back: 0x50000000 + wait + 17, flag };
+}
+
+// TAKE_FOCUS's wait for a run of the subject's AF at AF-ON in the movie mode, on E146 and E147 (src/lab/camapp.mjs
+// S-MOVAFRUN; D). Before it locks the AF for AF-ON the task waits, without a limit, for bit 0x100 of its flag, which the
+// firmware's own table of flag names calls LAF_OBJECT_CPU0_EXEC_WAIT (E146 0x5081204c..0x508120f5 for its bits,
+// 0x50811ef7 for the flag before it): the wait (E146 0x5084ab8d, E147 0x5085318c; the one caller 0x509b69d3) is `movhu
+// (F),d0; mov sp,a0; exth d0; add 24,a0; mov 0x100,d1; mov -1,a1; call`, F the halfword with the flag's id. The bit is
+// set at every end of the run of that AF on a frame (E146 0x5084ac64 and 0x5084adbc, called at 0x5080b08d) and as it is
+// turned off (0x5084ae77): `movhu (F),d0; mov 0x100,d1; exth d0`. Returns {wait, flag: F}, or null on a body without
+// such a wait (E143 among them)
+const OBJECT_AF_WAIT = [0xfc, 0xac, null, null, null, null, 0x3c, 0x18, 0x20, 0x18, 0x2d, 0x00, 0x01, 0xfc, 0xdd, 0xff, 0xff, 0xff, 0xff, 0xdd];
+export function objectAfWait(img) {
+  const rule = 'objectAfWait', wait = oneAt(img, OBJECT_AF_WAIT, rule, 'waits for the subject\'s AF');
+  if (wait === null) return null;
+  const flag = u32(img, wait + 2), set = [0xfc, 0xac, ...le32(flag), 0x2d, 0x00, 0x01, 0x18];
+  for (let o = img.indexOf(0xfc); o >= 0; o = img.indexOf(0xfc, o + 1)) if (bytesAt(img, o, set)) return { wait: 0x50000000 + wait, flag };
+  throw new Error(`${rule}: nothing sets bit 0x100 of the flag at ${h8(flag)}`);
+}
+
 // The movie's time left counted down while recording as S-MOVLEFT runs it (fact 'movie_left', src/lab/camapp.mjs
 // MOVLEFT_E143; docs/hle-gaps/4.3.md 4.3.65, 4.3.77), read where movieFrames reads. D on E143 unless tagged; each site is
 // E143's instructions with the values read left open (X: E146 and E147 hold every form):
@@ -1456,7 +1510,8 @@ export function afResult(img, at) {
 
 // The wireless manager's request path as S-WIFIMNGR answers it (fact 'wifi_manager', src/lab/camapp.mjs;
 // docs/hle-gaps/4.10.md 4.10.7): {wait, ready, queue, free, ble_off}. D on E143, each form once on E143 to E148 (X);
-// undefined on a body without the wait (E118 to E142; E133 to E142 have a wifi_mngr_start without it), throws where
+// undefined on a body without the wait (E118 to E142; E133 has a wifi_mngr_start without it, E134 to E142 one with
+// another compare, wifiSetup below), throws where
 // the wait is there and another form is not:
 // - wait: wifi_mngr_start (0x50a6bf00) sleeps `mov 100,d0; call OlyTaSS` (0x50a6bf22) and asks the manager-ready getter
 //   (0x50a6c216) again while it answers 0: `call G; extbu d0; cmp 0,d0; beq WAIT`
@@ -1497,8 +1552,8 @@ export function wifiManager(img) {
 
 // The end of a Bluetooth start and stop as the HLS component CmpCst_Function gives it to the application, for S-WIFIMNGR
 // where S-TRAACK answers the application's transactions and the component does not run (src/lab/camapp.mjs wifi_ask;
-// docs/hle-gaps/4.10.md 4.10.12): {start, stop, pairing, props, set, event, get, post}. D on E148 (addresses E148's) and E137, the
-// same form on E137 to E148 (X: this rule):
+// docs/hle-gaps/4.10.md 4.10.12): {start, stop, pairing, props, set, event, get, post, on}. D on E148 (addresses E148's)
+// and E137, the same form on E137 to E148 (X: this rule):
 // - the component's handler of a Bluetooth that is off (0x50a66f04) first clears the Bluetooth's properties, `mov
 //   PROP,d0; clr d1; call SET` (0x50a66f05, 0x50a66f10): props and their one setter, two on E143, E144 and E146 to E148,
 //   one on E140, E142 and E145, none on E137 and E139 (set null); then its own state (BLE_OFF_STATE)
@@ -1520,6 +1575,10 @@ export function wifiManager(img) {
 //   cases of 0x200, 0x400 and 0x800), each by a table of addresses, on E145 by tests in a row (0x508bb880, 0x502bad4c).
 //   Null where no kind leads to it. The kind matters: for the modes 0x10 (kind 0, Device Connection's setup) and 0x100 the
 //   module's task reports a Bluetooth that is on before it asks the radio (E148 0x514fa8ec, E143 0x518f36f3)
+// - on: {event, prop}, the end of a start whose Bluetooth came on (4.10.17). The component's handler of that (E148
+//   0x50a66e5d, the module event 0x041a0005) sits right before the other: with no start pending it ends `call GET; mov
+//   EVENT,d0; clr d1; call POST; ret` with the same GET and POST (0x50a66ef6), and it first sets the last of the
+//   properties, `mov PROP,d0; mov 1,d1; call SET` (0x50a66e5e), on E143, E144 and E146 to E148; prop null elsewhere
 // Undefined on a body without a test of the module event (E118 to E134); throws where the test is there and another form
 // is not
 const BLE_OFF_EVENT = 0x041a0006, BLE_PENDING = [0x25, null, null, 0xf1, 0x7d, 0x71, 0xa0, 0x00, 0xc8, null, 0x00, 0x61];
@@ -1528,6 +1587,7 @@ const BLE_OFF_OWN = [0x80, 0x1c, 0xfc, 0xdc, null, null, null, null, 0x2d, null,
 const BLE_OFF_TABLE = [0xfa, 0xc0, null, null, 0xfc, 0xdd, null, null, null, null, 0x94, 0x85, 0x7f, 0xf2, 0x01, 0xf8, 0xc1, 0x03, 0xf1, 0x64, 0x74, 0xa1, 0xc8];
 const BLE_MODES = [0x2c, 0x00, 0x02, 0xca, null, 0x2c, 0x00, 0x04, 0xca, null, 0x2c, 0x00, 0x08, 0xca], BLE_CASES_SPAN = 0xe0;
 const BLE_OFF_HOP = [0xf8, 0x25, 0x08, 0xf0, 0xf1, 0xa8, 0xc8, null, 0x5c, 0x08];
+const BLE_ON_RET = [0xdf, 0x30, 0x0c], BLE_ON_SPAN = 0xc0;
 // the cases of the switches in from..to: [value, the case's offset], by a table of addresses or by tests in a row
 function casesOf(img, base, from, to) {
   const out = [];
@@ -1602,7 +1662,57 @@ export function bluetoothEnds(img) {
   if (ids[0] === ids[1]) throw new Error(`${rule}: both constructors have the id ${ids[0]}`);
   const get = callAt(img, end), at = get && end + get.len, post = get && bytesAt(img, at, [0x2c, null, null, 0x04]) ? callAt(img, at + 4) : null;
   if (!post) throw new Error(`${rule}: no event to the application at ${D(end)}`);
-  return { start: ids[0], stop: ids[1], pairing: pairingKind(img, rule), props, set: props.length ? 0x50000000 + [...set][0] : null, event: half(at + 1), get: 0x50000000 + get.to, post: 0x50000000 + post.to };
+  // the handler before: its event, and the property it sets
+  const send = [7, 5].map((n) => handler - BLE_ON_RET.length - n).find((o) => bytesAt(img, handler - BLE_ON_RET.length, BLE_ON_RET) && callAt(img, o)?.to === post.to && bytesAt(img, o - 4, [0x2c, null, null, 0x04]));
+  if (send === undefined || ![7, 5].some((n) => callAt(img, send - 4 - n)?.to === get.to)) throw new Error(`${rule}: no event of a Bluetooth that is on before the handler ${D(handler)}`);
+  const sets = findBytes(img.subarray(send - BLE_ON_SPAN, send), [0x2c, null, null, 0x85, 0x01]).map((o) => o + send - BLE_ON_SPAN).filter((o) => set.has(callAt(img, o + 5)?.to));
+  if (sets.length > 1) throw new Error(`${rule}: ${sets.length} properties set for a Bluetooth that is on (${sets.map(D).join(', ')})`);
+  const on = { event: half(send - 3), prop: sets.length ? half(sets[0] + 1) : null };
+  return { start: ids[0], stop: ids[1], pairing: pairingKind(img, rule), props, set: props.length ? 0x50000000 + [...set][0] : null, event: half(at + 1), get: 0x50000000 + get.to, post: 0x50000000 + post.to, on };
+}
+
+// The application's side of Device Connection's setup, for S-WIFIMNGR under control camapp 1 (src/lab/camapp.mjs;
+// docs/hle-gaps/4.10.md 4.10.17): {wait, ready, queue, free, init, callbacks, random}. D on E145 and E144, the same form
+// once on E137 to E148 (X: this rule); throws where one is missing:
+// - queue, free: the manager API's post as wifiManager reads it, the only one of its form in the image (WIFI_POST: E145
+//   0x5060f546, E137 0x50b9dfce)
+// - wait, ready: wifi_mngr_start's wait for the manager's ready byte, also in the form wifiManager does not read, `cmp
+//   d2,d0` or `cmp d3,d0` with the register cleared at the function's start (E137 0x50b9e044, E142 0x50727144)
+// - init: the function (E145 0x502b51bd, E144 0x502d7794) that clears the block a Wi-Fi start's parameters are made in,
+//   `mov BLOCK,a0; clr d0; mov 216,d1; call`, and puts the application's callbacks in it, one for each kind, from
+//   BLOCK + 172 on (callbacks: that word; WIFI_CALLBACKS_AT in camapp.mjs). It is the last step of the settings init
+//   chain (settingsChain), which the lab runs on E139, E143, E144 and E146 to E148 alone
+// - random: on E145 to E148 the set-up of the random generator the Wi-Fi password and the Bluetooth passcode are made
+//   with, by a seed of the image's own (WIFI_SEED, `mov 9,d0; call; mov 1,d0; mov d0,(abs32); mov LO,d0; mov HI,d1`:
+//   E148 0x513ef1dd). WIFI_MNGR's start calls it (0x514058e8); without it the generator answers 1 and both stay empty
+//   (0x5140a314, X). Null on the others, whose digits come from the C library's rand (E144 0x514081fe)
+const WIFI_POST = [0xfc, 0xac, null, null, null, null, 0x3c, 0x18, 0x20, 0x08];
+const WIFI_SEED = [0xfc, 0xcc, 0xee, 0xff, 0xab, 0x64, 0xfc, 0xcd, 0x02, 0x91, 0x83, 0x83], WIFI_SEED_AT = 8, WIFI_SEED_HEAD = 0x16;
+const WIFI_BLOCK = 216, WIFI_CALLS = 172, WIFI_INIT = [0xfc, 0xcc, 0x08, 0x00, 0x0b, 0x00], WIFI_INIT_HEAD = 0x1f;
+export function wifiSetup(img) {
+  const rule = 'wifiSetup', posts = [], inits = [], waits = [];
+  for (const o of findBytes(img, [0x80, 100])) {
+    const sleep = callAt(img, o + 2), get = sleep && callAt(img, o + 2 + sleep.len), q = get && o + 2 + sleep.len + get.len;
+    if (!get || img[q] !== 0x14) continue;
+    const beq = q + (img[q + 1] === 0xa8 || img[q + 1] === 0xac ? 2 : bytesAt(img, q + 1, [0xa0, 0x00]) ? 3 : NaN);
+    if (img[beq] !== 0xc8 || beq + (img[beq + 1] << 24 >> 24) !== o || !bytesAt(img, get.to, [0xfc, 0xa8, null, null, null, null, 0xde])) continue;
+    waits.push({ wait: 0x50000000 + o, ready: u32(img, get.to + 2) });
+  }
+  if (waits.length !== 1) throw new Error(`${rule}: ${waits.length} waits for the manager's ready byte, want one`);
+  for (const o of findBytes(img, WIFI_POST)) {
+    const send = callAt(img, o + 10), p = send && o + 10 + send.len, free = send && bytesAt(img, p, [0x83, 0x98]) ? callAt(img, p + 2) : null;
+    if (free) posts.push({ queue: u32(img, o + 2), free: 0x50000000 + free.to });
+  }
+  if (posts.length !== 1) throw new Error(`${rule}: ${posts.length} posts of the wireless manager's form, want one`);
+  for (const o of findBytes(img, [0xfc, 0xdc, null, null, null, null, 0x00, 0x2d, WIFI_BLOCK, 0x00])) {
+    const c = callAt(img, o + 10), w = c && o + 10 + c.len, callbacks = u32(img, o + 2) + WIFI_CALLS;
+    if (c && bytesAt(img, w, [0xfc, 0xcc, null, null, null, null, 0xfc, 0x81, ...le32(callbacks)])) inits.push({ at: o - WIFI_INIT_HEAD, callbacks });
+  }
+  if (inits.length !== 1 || !bytesAt(img, inits[0].at, WIFI_INIT)) throw new Error(`${rule}: ${inits.length} set-ups of the Wi-Fi start's callbacks, want one from its entry`);
+  const seeds = findBytes(img, WIFI_SEED).filter((o) => bytesAt(img, o - WIFI_SEED_AT, [0x80, 0x01, 0xfc, 0x81]) && isRet(img, o - WIFI_SEED_HEAD - WIFI_SEED_AT - 3));
+  if (seeds.length > 1) throw new Error(`${rule}: ${seeds.length} set-ups of a random generator by its seed, want at most one`);
+  const random = seeds.length ? 0x50000000 + seeds[0] - WIFI_SEED_HEAD - WIFI_SEED_AT : null;
+  return { ...waits[0], ...posts[0], init: 0x50000000 + inits[0].at, callbacks: inits[0].callbacks, random };
 }
 
 // Whether S1 runs an AF as HALF_AF asks it (fact 'half_af', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.24), read at
@@ -3195,4 +3305,42 @@ export function rawEditMode(img) {
   }
   if (found.length !== 1) throw new Error(`rawEditMode: ${found.length} requests of a RAW edit for the screen (${found.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
   return img[found[0] + 5];
+}
+
+// Where TAKE_MOV puts the format of a through's frame into its record, before the movie recorder's begin (src/lab/mvrec.mjs
+// H-MVRFRAME; docs/hle-gaps/4.3.md 4.3.112): the end of its fill of the record, `call FORMAT; mov d2,a0; movbu d0,(AT,a0);
+// ret [d2,d3,a2,a3],68`. D, E146 (0x506c0a53) and E147 (0x506e2218), AT 718; FORMAT takes a0 -> {+0 the front end's code,
+// +4 and +6 two of the record's u16, +8 the frame rate, +10 to +13 four of its bytes}. Returns {format, at}; null where
+// there is none (E143, whose recorder works the format out of the record itself, 0x504327e8); throws on two
+export function frameFormat(img) {
+  const r = [];
+  for (let p = img.indexOf(0xdd); p >= 0; p = img.indexOf(0xdd, p + 1)) {
+    if (bytesAt(img, p + 5, [0x80, 0x18, 0xf1, 0xe8, 0xfa, 0x50, null, null, 0xdf, 0xf0, 0x44])) r.push(p);
+  }
+  if (r.length > 1) throw new Error(`frameFormat: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  return r.length ? { format: 0x50000000 + callAt(img, r[0]).to, at: img[r[0] + 11] | img[r[0] + 12] << 8 } : null;
+}
+
+// Who asks MVR_MOVIE to start the encoder (its command 22) at the first frame after REC (src/lab/mvrec.mjs S-MVRIMG;
+// docs/hle-gaps/4.3.md 4.3.112). On E146 and E147 it is an image stage, on a byte the begin copied from MVR_MAIN's
+// context (+34) behind the record's first 800: `movbu (FLAG,a0),d0; cmp 1,d0; bne; mov (n,sp),a0; call SEND`, a0 the
+// record. D: E146 0x50453000 (3267), E147 0x50461747 and 0x504619ce (3295; one SEND). SEND holds `mov 22,d0; mov
+// d0,(n,sp)`. Returns {send, flag}, flag from the record's start; null where there is none (E143, whose MVR_MAIN sends
+// it itself, 0x5046529b); throws on two
+const START_FLAG = [0xfa, 0x40, null, null, 0xa0, 0x01, 0xc9, null, 0x5c, null], START_FLAG_BASE = 800, START_SEND_SPAN = 110;
+export function movieStart(img) {
+  const found = new Map();
+  for (let p = img.indexOf(0xfa); p >= 0; p = img.indexOf(0xfa, p + 1)) {
+    if (img[p + 1] !== 0x40 || !bytesAt(img, p, START_FLAG)) continue;
+    const to = callAt(img, p + START_FLAG.length)?.to;
+    if (to === undefined || to < 0) continue;
+    for (let k = to; k < to + START_SEND_SPAN; k++) {
+      if (!bytesAt(img, k, [0x80, 22, 0x42])) continue;
+      const r = { send: 0x50000000 + to, flag: START_FLAG_BASE + (img[p + 2] | img[p + 3] << 8) };
+      found.set(`${h8(r.send)} at +${r.flag}`, r);
+      break;
+    }
+  }
+  if (found.size > 1) throw new Error(`movieStart: ${found.size} places (${[...found.keys()].join(', ')}), want one`);
+  return found.size ? [...found.values()][0] : null;
 }

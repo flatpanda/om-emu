@@ -121,10 +121,10 @@ export async function pwrLaterSession() {
         `${MODEL}: S-SCPUDEV: the second init's 0x11, the poll with the image's answer, the 0x14 that follows: ${JSON.stringify(frames)}`);
       ok(lab.sim.read(f.a, 1)[0] === 1 && lab.sim.read(f.c, 1)[0] === 1 && d.pl.stand_ins_in_use().includes('H-PWRLATER'), `${MODEL}: S-SCPUDEV: A and C set, H-PWRLATER reported`);
       // both inits take 2.5 ms of lab time with S-SCPUDEV (3279.128 to 3281.657 ms), and the application starts that much
-      // later: since the sound IC's list ends 14 ms later (docs/hle-gaps/4.5.md 4.5.9) a frame's start falls in between and
-      // the start ends one frame after the control (X), on the same frame
+      // later, which ends on the control's frame boundary. A frame's start fell in between, and the start ended a frame later,
+      // from the sound IC's longer list (docs/hle-gaps/4.5.md 4.5.9) until the eye sensor's driver ran at the start (4.7.70; X)
       const e = end(d.pl), n = frames_after(e, control, d.pl);
-      ok(e.gui === control?.gui && e.frame === control.frame && n === 1, `${MODEL}: S-SCPUDEV: the start with H-PWRLATER reaches the shooting screen as the control, on the next frame's boundary: ${show(e)}, ${n} frame(s) after (control ${show(control)})`);
+      ok(e.gui === control?.gui && e.frame === control.frame && n === 0, `${MODEL}: S-SCPUDEV: the start with H-PWRLATER reaches the shooting screen as the control, on the same frame's boundary: ${show(e)}, ${n} frame(s) after (control ${show(control)})`);
       d.pl.close_session();
     }
   } finally {

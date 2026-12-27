@@ -21,6 +21,9 @@
 //                 of another device that commits the event's time: a host error of the clock, after which every run
 //                 is HostStopped; a thrown value that is not an Error is named by HostStopped too
 //   coresTimeUnits  the cores option with machine time (A-CORETIME, A-COREWAKE; below)
+//   holdUnits     the two things that end a hold of lab time (H-LABWAIT) at the firmware's own work, each with the
+//                 other out: a kick of another core (cores.mjs _kicked), an interrupt at the wait's start (kernel.mjs
+//                 _irq_waits); below
 //   mtimeSession  (E143's firmware) the open, S1 / S2, the menu and playback with --time machine (below)
 //   node emu/test/test_mtime.mjs [--session]
 import { fileURLToPath } from 'node:url';
@@ -349,6 +352,55 @@ export async function coresTimeUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
+// The ends of a hold of lab time (H-LABWAIT; docs/hle-gaps/4.8.md 4.8.58), on a blank image:
+//   - core 0's kick of core 2 (its bank's +0x810 = 1) in a hold ends it after the kicking instruction: time moves
+//     and core 2 takes its turns again. No interrupt waits for core 0 here, so the lab task's part has no say. A kick
+//     of core 0's own bank ends nothing; the control, the controller's onKick out: time stands and core 2 does not run
+//   - the lab task's wait right after another one, nothing run since: held from its call on; not with an interrupt
+//     that CPU 0 is presented with there, a line raised with no instruction run (no core is kicked: onKick is out). A
+//     line at level 0, not presented, leaves it held; so does the control, _irq_waits out. Both waits, settle and
+//     elapse_until
+export async function holdUnits() {
+  const t = tester(), { ok } = t;
+  const { createMachine } = await import('../src/machine.mjs');
+  const { LabTask } = await import('../src/lab/kernel.mjs');
+  const { IntcDebug } = await import('../src/lab/irq.mjs');
+  const P2 = 0xA3000100;
+  const mk = () => {
+    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, quantum: 1000 }, time: { nsPerInsn: 1 } });
+    m.dbgWrite(P2, Uint8Array.from([0x48, 0xCA, 0xFF]));
+    m.cores.start(P2, 0); m.cores.interleave = true;
+    return m;
+  };
+  for (const [what, bank, out] of [['core 2', BANK2, false], ['core 0 itself', BANK0, false], ['core 2, onKick out (control)', BANK2, true]]) {
+    const m = mk(), { clock, intc } = m.devices;
+    if (out) intc.onKick = null;
+    load(m, [...IMM(1), ...ST(bank + 0x810), ...LOOP]);
+    const t0 = clock.t;
+    m.timeHold(true);
+    m.cont({ budget: 4000 }); if (m.paused()) m.halt();
+    const n = m.cores.state().insns, st = m.timeState(), ends = bank === BANK2 && !out, held = m.timeHold(false), rose = intc.kicks.length;
+    ok(rose === 1 && held !== ends && (ends ? st.held === 1 && clock.t > t0 && n > 0 : st.held === 4000 && clock.t === t0 && n === 0),
+      `a kick of ${what} in a hold: ${rose} kick, held at the end ${held}, ${st.held} instructions held, t +${clock.t - t0}, core 2 ran ${n}`);
+  }
+  for (const wait of ['settle', 'elapse_until']) {
+    for (const [what, level, out, want] of [['none', null, false, true], ['a line at level 2', 4, false, false], ['a line at level 0', 0, false, true], ['a line at level 2, _irq_waits out (control)', 4, true, true]]) {
+      const m = mk(), LINE = 60, sim = { m, u32: (x) => new DataView(m.dbgRead(x, 4).buffer).getUint32(0, true) };
+      m.devices.intc.onKick = null;
+      let held = null;
+      // the kernel's twai_sem: whether time is held at its call
+      const lt = Object.assign(Object.create(LabTask.prototype), { sim, settle_sem: 1, settle_log: [], elapse_log: [], nk: { intc: new IntcDebug(sim), svc: () => { held = m.timeHold(false); m.timeHold(held); return [0]; } } });
+      if (out) lt._irq_waits = () => false;
+      const run = () => { held = null; if (wait === 'settle') lt.settle(() => {}, () => false); else lt.elapse_until(m.devices.clock.t, () => m.devices.clock.t, () => {}); return held; };
+      const first = run();
+      if (level !== null) { m.devices.intc.bankWrite(0, 4 * LINE, level, 4, false); m.devices.intc.setLine(LINE, 1); }
+      const again = run();
+      ok(first === false && again === want && m.timeHold(false) === false, `${wait} right after a wait, ${what}: held ${again} (the first ${first})`);
+    }
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
 // E143's targeted sessions with --time machine, through bin/session.mjs in a child (the model is fixed per process):
 // the open (the shooting screen), S1 and S2 (a picture on the card), the menu and back, playback and back; with CPU 2
 // and CPU 3 native (E143's defaults, CPU 3 since f8b7860a), under --irq any (H-IRQSTUB; until 2026-12-14 also
@@ -532,7 +584,7 @@ export async function playerCamappUnits() {
 }
 
 export async function mtimeUnits() {
-  const parts = [schedUnits(), await timerUnits(), await machineUnits(), await eventErrorUnits(), await coresTimeUnits(), await playerTimeUnits(), await playerCamappUnits()];
+  const parts = [schedUnits(), await timerUnits(), await machineUnits(), await eventErrorUnits(), await coresTimeUnits(), await holdUnits(), await playerTimeUnits(), await playerCamappUnits()];
   return { checks: parts.reduce((n, p) => n + p.checks, 0), bad: parts.flatMap((p) => p.bad) };
 }
 

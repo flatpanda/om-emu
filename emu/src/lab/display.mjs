@@ -21,7 +21,7 @@ import { pack, unpack, unpackFrom, bytesHex, u32, u16, sameBytes } from '../util
 import { hex, hexDigits as fx, hex8 as h8 } from '../util/hex.mjs';
 import { gui_palette } from './osdfmt.mjs';
 import { TOUCH_ARGS_E143, DISPLAY_START_E143 } from '../fw/facts-const.mjs';
-import { queueBindInit, stageZeroCalls } from '../fw/facts-system.mjs';
+import { queueBindInit, stageZeroCalls, stepTimer } from '../fw/facts-system.mjs';
 import { ruleOf } from '../fw/rules.mjs';
 
 // the model's VSC (src/fw/board.mjs; E143: 0x9bb80000, channels of 0x8000, the output block 0x9bb98000)
@@ -138,6 +138,9 @@ for (const [code, why] of (MODEL_INFO.card_fs?.native && MODEL_INFO.card_fs.errl
 // the TG-5s' accelerometer task asks the A/D driver for its thermistor every tenth sample (src/lab/acc.mjs, form 'pin'),
 // and the driver's channel table is empty where H-ADINIT does not run: ten of these a second
 if (MODEL_INFO.acc_native && fact('acc', null)?.form === 'pin') EXPECTED_ERRLOG.set(0x19001406, 'the A/D driver\'s table is empty in the lab: no channel for the accelerometer\'s thermistor');
+// where the display module cancels its short step timers as another kind (E120, E122: src/fw/facts-system.mjs stepTimer),
+// a change of the display within 100 ms of a step makes the firmware log this and go on (D; the open of the EVF, X)
+export const STEP_TIMER_LOG = 0x19001806;
 export const TASK_STACKS = [A(0xA20F0000), A(0xA20C0000), A(0xA2090000)];
 export const TASK_CALLERS = [A(0xA2100300), A(0xA2100340), A(0xA2100380)];
 // S-DISPQ: the lab time a display run on a firmware task may run at its idle points
@@ -165,6 +168,8 @@ const queueBindFor = (img) => { if (!queueBinds.has(img)) queueBinds.set(img, ru
 // whose stage 0_3..0_l the rule reads with the same forms (D, docs/hle-gaps/4.6.md 4.6.22)
 const stageZeros = new WeakMap();
 const stageZeroFor = (img) => { if (!stageZeros.has(img)) stageZeros.set(img, ruleOf(img, 'stageZeroCalls', () => stageZeroCalls(img))); return stageZeros.get(img); };
+const stepTimers = new WeakMap();
+const stepTimerFor = (img) => { if (!stepTimers.has(img)) stepTimers.set(img, ruleOf(img, 'stepTimer', () => stepTimer(img))); return stepTimers.get(img); };
 const STAGE0_BODIES = ['E143', 'E146', 'E147'];
 export const TIMER_TABLE = A(0xA32C5620), TIMER_SLOTS = 32, HW_TIMER_TABLE = A(0xA32C5500), HW_TIMER_SLOTS = 12;
 export const TICK_HANDLE = A(0xA32C5930), TICK_CALLBACK = A(0x50058FFC), EVF_TIMER_HANDLE = A(0xA32C1F4C), TIMER_DELETE = A(0x500589D7);
@@ -203,7 +208,7 @@ export const TH_REQUEST_SIZE = 224;
 // element or a bank there is not. Only a load into an element the lab did not allocate (lv_alloc) allows them
 export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: no such element or bank (0x50534dd1, status 4)'],
   [0x08010005, 'MM handle -> address: the element is not allocated (0x50534dd1, status 2; the address is computed)']]);
-export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 512, A_IMGARGB_BIT = 2, A_FIELDS_BIT = 256, A_PEAK_BIT = 0x800;
+export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 512, A_IMGARGB_BIT = 2, A_FIELDS_BIT = 256, A_PEAK_BIT = 0x800, A_OSDBLINK_BIT = 0x1000;
 export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x501e04b7(ch, 0) ORs 0x40 into the v1.9 value 1 in progressive scan), does not change the composite of the latched bank',
   A19: 'IMG3 with format 2 and PLANC 0x1000, 0x1100 or 0x1074 (bit 12, the format setter\'s per-pixel alpha bit, with the level field at 0, at A7\'s full 128 or at 58, the EVF face layer\'s transmittance 70 that api_disp 0x503e69b8 sets under camapp 3; the face/AF frame plane CPU 3\'s DISP_FRAME draws, A(0x501dcb1a) setup) is rows of 8-bit indices, nearest-neighbour scaled by its resize steps (output pixel i of row j takes source column floor(i * sh / 4096) of source row floor(j * sv / uv): one per pixel on the TFT, each twice on the EVF, sh = sv = 2048); index 0 leaves the pixel below, 1..7 replace it with the YCbCr word at +0xD00 + 4 * index (Cr << 16 | Cb << 8 | Y, as the channel setup A(0x501db1b4) converts the frame colours of A(0x51016e3e)); +0xD00..+0xD1C then do not change the composite otherwise',
   A20: 'HILIGHT1 (+0x5D0) written 0 shows what HILIGHT1 unwritten shows (A13): highlight and shadow off; its setters only read-modify-write bit 0 (the layer) and bits 0x330 (the two modes) (D)',
@@ -214,6 +219,8 @@ export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x50
   'A-HILIGHT-3': 'the highlight unit of the kind-2 and kind-3 VSC on (HILIGHT1 +0x250, its modes where A-HILIGHT-2 has them), its registers in the forms of their writers: the IMG1 pixels whose Y is at or above HILIGHT2 [15:8] show HILIGHT3\'s colour and those at or below [7:0] HILIGHT4\'s, under the planes above, as A-HILIGHT-2 reads the unit; on kind 2 inside AREA28-30 and a blinking mode for BC3 [7:0] frames of the channel\'s count and not for the next (D: the modes, the levels, the colours, the window, the period; I: what A-HILIGHT-2 infers); on kind 3, whose code writes no window and no period, over the whole video area (I) and a blinking mode held in its shown half (the period is ?)',
   'A-IMGLEVEL-1': 'IMG2 at a PLANC of 2 x a level 1..127 is blended over the planes below it by level / 128 (D: the level is 128 - the image request\'s img_trans; I: the curve); any other PLANC but 0x100 stays PLANC_UNOBSERVED',
   'A-PEAK-1': 'the peaking unit (PEAK1 bit 0) on for IMG1, its registers in the forms of their writers (0x501e25cd, 0x501e27c8, 0x501e2832, 0x501e2967): IMG1 is shown at the request\'s place (its area register starts two lines earlier, D); inside PEAKAREA a pixel whose Y, through the curve PEAK10-14 and the zero-sum 5 x 5 filter PEAK6-8, is above PEAK2 or below PEAK3 shows PEAK4\'s or PEAK5\'s colour, and PEAK9 moves the Y of the plane\'s other pixels (D: the values and their fields; I: the order of the steps, the 8-bit Y, the comparison, the offset\'s use); with PEAK1 written 0 the registers it was left with change nothing (I)',
+  'A-PEAK-2': 'the peaking unit of the kind-2 VSC (PEAK1 +0x32c bit 0) on for IMG1, its registers in the forms of their writers: read as A-PEAK-1 reads the OM-1\'s, IMG1 at the request\'s place (its area register starts two lines earlier, D) and inside AREA25-27 the pixels whose Y, through the curve PEAK10-14 and the filter PEAK6-8, is above PEAK2 or below PEAK3 in PEAK4\'s or PEAK5\'s colour, PEAK9 on the Y of the plane\'s other pixels (D: the values and their fields, the filter\'s and the curve\'s words the OM-1\'s; I: what A-PEAK-1 infers); with PEAK1 0 the unit is not looked at (I)',
+  'A-OSDBLINK-1': 'a pixel of an OSD plane with bit 7 set takes the palette entry of its low seven bits for the half period in the plane\'s OnBC [7:0] (frames) and nothing for the next (D: the half period, 128 entries a palette; X: the GUI draws the empty battery\'s sign so; I: that bit 7 is the blink, and the phase)',
   'A-VSCHIST-3': 'the histogram unit\'s registers (HIST1, HISTAREA1-3, HIST2, HIST3) written in the forms of their only writers (the set-up A(0x501e127f), A(0x501e1488), the start A(0x501e14a4)) leave the mixer output unchanged: the unit is a measurement the CPU reads back (bins at +0x4000) and the histogram shown is drawn by CPU 2 into a GUI layer from them (D, X); that the unit adds nothing to the output is I',
   'A-EVFLEVEL-1': 'on the EVF (channel 1) an OSD plane whose PLANC is 2 x a level below 128 of the EVF level table A(0x602ae4b4) (126 .. 38: the brightness steps\' OSD levels, 101 at +-0 and 89 the menu\'s dim among them) shows its palette colours scaled toward black by level / 128, each pixel still blended by its own tra: the level is the OSD\'s own brightness, not its opacity (I: only the EVF\'s brightness path writes it, trading it against the panel\'s byte; the TFT\'s brightness writes none; DISPLAY cmd 5 / 6 name the IMG field a transmittance); any other level, plane or channel stays PLANC_UNOBSERVED',
   'A-EVFLEVEL-2': 'on the kind-2 and kind-3 VSC an OSD plane whose level word (OSD7-9 +0x2e0) is below 0x100 shows its palette colours scaled toward black by level / 0x100, each pixel still blended by its own tra, as A-EVFLEVEL-1 has it: the words\' percentages are written on the EVF alone, by its brightness path (D; X: no TFT session has one below 0x100), and fall as the panel\'s light rises (D, E144); that the level is the OSD\'s own brightness, not its opacity, is I; a level above 0x100 is drawn as full (I)' };
@@ -262,7 +269,8 @@ export const LV_SCALED_CROP = [64 * Math.round((LV_FROM_AREA[0] - LV_SCALED.tft[
 
 // A request's bytes in a build's layout {cut, area}: `cut` bytes less than E143's before the coordinates, and from_area not
 // among them where `area` is false (the bytes before the coordinates and the two fields after are 0 in every request
-// the lab makes there). blocks: the addresses of the peaking's three parts (egpkParts), in E143's layout alone
+// the lab makes there). blocks: the addresses of the peaking's three parts (egpkParts), at the layout's place on every
+// body (D: each one's MVR builder writes egpk_exec, the Sv and them there; docs/hle-gaps/4.2.md 4.2.22 has the places)
 export function packThRequest(q, { cut, area }, blocks = null) {
   const r = new Uint8Array(TH_REQUEST_SIZE), at = 40 - cut, after = area ? at : at - 4;
   r.set(pack('<IIIII', q.device_type >>> 0, q.address, q.c_address, q.layer_format, q.resize), 0);
@@ -304,7 +312,6 @@ export class ThRequest {
   // the request with the peaking on: egpk { sv, level, colour, highlight } (play.mjs egpk_now), null for off
   with_egpk(egpk) {
     if (egpk === null) return this;
-    if (THROUGH.cut || !THROUGH.area) throw new FirmwareError('a TH request with the peaking on: its place in this body\'s request layout is not read');
     const q = this.replace({ egpk_exec: 1, egpk_sv: egpk.sv });
     q.egpk = { ...egpk };
     return q;
@@ -1047,6 +1054,7 @@ export class DisplayLab extends OsdLab {
       const level = intc.level(IRQ.irq_timer(SOFT_TICK_CHANNEL));
       if (level !== 1 << 3) problems.push(`IRQ ${IRQ.irq_timer(SOFT_TICK_CHANNEL)} level register 0x${level.toString(16)}, want 1 << 3`);
     }
+    if (stepTimerFor(this.image)?.cancels) EXPECTED_ERRLOG.set(STEP_TIMER_LOG, 'the display module cancels a step timer below 100 ms as another kind (stepTimer)');
     // H-STAGE0: two kinds of the stage 0_3..0_l's other calls, natively in the boot's order around H-QUEUEBIND's
     // (src/fw/facts.mjs stageZeroCalls; docs/hle-gaps/4.6.md 4.6.22): 0_9's three empty functions, and after QIS/QIE
     // 0_l's reply queue pool (E143 0x5002e30d: the ids 0x80f5..0x80fc into the records 0xa325ea3c that the
@@ -1695,12 +1703,13 @@ export class DisplayLab extends OsdLab {
     return sends;
   }
   // Opt-in assumptions in the VSC model's debug window: A15, A19, A20, A-VSCHIST-3, A-EVFLEVEL-1 (which acts on
-  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2, A-IMGLEVEL-1, A-IMGARGB-1, A-PEAK-1 and A-EVFFIELDS-1 (channel 1
-  // alone); on kinds 2 and 3 A-EVFLEVEL-2 and A-HILIGHT-3 in the bits of A-EVFLEVEL-1 and A-HILIGHT-2.
+  // channel 1 alone), A-HILIGHT-1, A-HILIGHT-2, A-IMGLEVEL-1, A-IMGARGB-1, A-PEAK-1, A-OSDBLINK-1 and A-EVFFIELDS-1
+  // (channel 1 alone); on kinds 2 and 3 A-EVFLEVEL-2 and A-HILIGHT-3 in the bits of A-EVFLEVEL-1 and A-HILIGHT-2, on
+  // kind 2 A-PEAK-2 in A-PEAK-1's.
   assume(name, on, channels = [1, 2]) {
     const bit = { A15: 1, A19: A19_BIT, A20: A20_BIT, 'A-VSCHIST-3': A_VSCHIST3_BIT, 'A-EVFLEVEL-1': A_EVFLEVEL_BIT, 'A-EVFLEVEL-2': A_EVFLEVEL_BIT,
       'A-HILIGHT-1': A_HILIGHT_OFF_BIT, 'A-HILIGHT-2': A_HILIGHT_ON_BIT, 'A-IMGLEVEL-1': A_IMGLEVEL_BIT, 'A-HILIGHT-3': A_HILIGHT_ON_BIT,
-      'A-IMGARGB-1': A_IMGARGB_BIT, 'A-EVFFIELDS-1': A_FIELDS_BIT, 'A-PEAK-1': A_PEAK_BIT }[name];
+      'A-IMGARGB-1': A_IMGARGB_BIT, 'A-EVFFIELDS-1': A_FIELDS_BIT, 'A-PEAK-1': A_PEAK_BIT, 'A-PEAK-2': A_PEAK_BIT, 'A-OSDBLINK-1': A_OSDBLINK_BIT }[name];
     if (bit === undefined) throw new ValueError(`unknown opt-in assumption ${name}`);
     for (const c of channels) {
       if (bit > 0xFF) this.vsc.set_assume2(c, (this.vsc.assumed2(c) & ~(bit >>> 8)) | (on ? bit >>> 8 : 0));
@@ -1709,8 +1718,8 @@ export class DisplayLab extends OsdLab {
     if (on) this.assumptions_in_use.add(name);
     else this.assumptions_in_use.delete(name);
   }
-  // whether channel c's latched PEAK1 has the unit on (kind 1)
-  peaking_on(c) { return !!(this.sim.u32(VSC_CHANNEL[c] + 0x2000 + this.vsc.offsets.get('PEAK1')) & 1); }
+  // whether channel c's latched PEAK1 has the unit on (kinds 1 and 2)
+  peaking_on(c) { return !!(this.sim.u32(VSC_CHANNEL[c] + (GEN2 ? 0x400 : 0x2000) + this.vsc.offsets.get('PEAK1')) & 1); }
   // A6 harness guard: every drawn IMG plane must carry exactly the IMG_STEP_REGS the attach left, and the span the model
   // fetches, measured from the latched address and stride, must lie inside the attached source.
   img_edge(c, header) {
@@ -1747,9 +1756,9 @@ export class DisplayLab extends OsdLab {
         const row0 = Math.floor(offset / stride), col0 = Math.floor((offset % stride) / 2);
         const unit = c === 2 ? 8192 : 4096;                            // A12, as the model
         const sh = rsz1 & 1 ? rsz2 : 4096, sv = rsz1 & 0x10 ? rsz4 : unit;
-        // (the lines the peaking's filter holds back, two in each field, show no row of their own: A-PEAK-1)
+        // (the lines the peaking's filter holds back, two in each field, show no row of their own: A-PEAK-1, A-PEAK-2)
         const latched = (n) => this.sim.u32(VSC_CHANNEL[c] + 0x2000 + this.vsc.offsets.get(n));
-        const held = p === 0 && BOARD.vsc.kind === 1 && header.assumed & A_PEAK_BIT && this.peaking_on(c) ? 2 * this.scan_fields(latched) : 0;
+        const held = p === 0 && !K3 && header.assumed & A_PEAK_BIT && this.peaking_on(c) ? 2 * (GEN2 ? 1 : this.scan_fields(latched)) : 0;
         const hp = ((area1 & 0xFFFF) - 1) * sh, vp = ((area2 & 0xFFFF) - held - 1) * sv;
         const s_ = Math.floor(hp / 4096), f = hp % 4096, r = Math.floor(vp / unit), g = vp % unit;
         const lastCol = col0 + s_ + (f ? 1 : 0), lastRow = row0 + r + (g ? 1 : 0);

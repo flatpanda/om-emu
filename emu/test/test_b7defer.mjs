@@ -14,11 +14,41 @@
 //                 GUI's deferral loop moves no time; on machine time (the default since 2026-12-03) the loop's own
 //                 instructions move the clock and timer 522's event comes after 476 sets (X, 2026-12-03), under the
 //                 guard, so neither the rule nor its control would be reached.
-// Run alone: node emu/test/test_b7defer.mjs (exit 1 on a failed check).
+// Run alone: node emu/test/test_b7defer.mjs, or with OM_EMU_MODEL=E118 or E120 and --mute muteSession (exit 1 on a failed
+// check).
 const SET_EVENT = 0x510BA2C2, DEFER_RET = 0x5115C5FD, AWAITED_EVENT = 0x9AC6, MODE_SLEEP = 32, GUI_MENU = 0x0B02, GUI_SHOOTING = 0x0108;
 // timer 522's 100 ms (menu spec M9) and a TFT frame
 const TIMER_NS = 100_000_000, FRAME_NS = 16_683_350;
 const INPUTS = [['token', 'SET:32=180'], ...Array(4).fill(['key', 'down']), ['key', 'ok'], ['key', 'down'], ['key', 'ok'], ['key', 'menu']];
+
+// the same wait after OK on the movie's mute screen (GUI state 0x0413, ID_ST_MUTE_CONTROL_TOP) of E118 and E120 while a
+// movie is recorded: 330 ms of it are some 290000 hook stops, more than one wait's (nav.mjs deferring). The control
+// counts them, and the second OK ends the session as until 2026-12-27
+export async function muteSession() {
+  const bad = [];
+  let checks = 0;
+  const { openSession } = await import('../host/session.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { NavLab } = await import('../src/lab/nav.mjs');
+  const own = NavLab.prototype.deferring, run = async () => {
+    const s = await openSession({ settle: 400 }), out = { errors: [], gui: [] };
+    try {
+      const movie = s.player.session.status().mode_dial_positions.findIndex((p) => p.name === 'MOVIE');
+      for (const t of ['wait:1500', `switch:mode_dial=${movie}`, 'wait:3000', 'rec', 'ok', 'ok', 'right', 'ok', 'wait:1000', 'rec', 'wait:1500']) {
+        const r = s.step(t);
+        if (!r.ok) { out.errors.push(`${t}: ${r.error.split('\n')[0]}`); break; }
+        if (t === 'right') out.gui.push(s.player.session.lab.state());
+      }
+      out.files = s.player.session?.storage.files.length;
+    } finally { s.close(); }
+    return out;
+  };
+  const a = await run();
+  checks++; if (a.errors.length || a.gui[0] !== 0x0413 || a.files !== 1) bad.push(`${MODEL}: OK on the mute screen while recording: ${JSON.stringify(a)}`);
+  NavLab.prototype.deferring = () => false;
+  try { const b = await run(); checks++; if (!/more than \d+ stub calls/.test(b.errors[0] ?? '')) bad.push(`${MODEL}: the control: ${JSON.stringify(b)}`); } finally { NavLab.prototype.deferring = own; }
+  return { bad, checks, model: MODEL };
+}
 
 export async function deferSession() {
   const bad = [];
@@ -78,8 +108,8 @@ export async function deferSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const d = await deferSession();
-  console.log(`the GUI's wait for an awaited event against the storm guard: ${d.checks - d.bad.length}/${d.checks}`);
+  const mute = process.argv.includes('--mute'), d = await (mute ? muteSession() : deferSession());
+  console.log(`the GUI's wait for an awaited event ${mute ? `on the mute screen (${d.model})` : 'against the storm guard'}: ${d.checks - d.bad.length}/${d.checks}`);
   d.bad.forEach((x) => console.log('  ', x));
   process.exit(d.bad.length ? 1 : 0);
 }

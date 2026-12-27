@@ -22,6 +22,7 @@ import { callSpec, runCall } from './call.mjs';
 import { u32 } from '../util/bytes.mjs';
 import { hex8 } from '../util/hex.mjs';
 import { settingsText } from '../fw/facts-ui.mjs';
+import { BOARD, boardKnows } from '../fw/board.mjs';
 import { TEXT_KINDS, textLines, textSections, textRefusal, otherCamera } from '../fw/settext.mjs';
 
 const MODE_CURRENT = 2, ORDER_RESTORE = 1;
@@ -35,6 +36,8 @@ export function settingsTextOp(lab, dbg, q, { hasNames, model }) {
   if (save === load) throw new BadRequest('settext: "save" (a list of sections) or "load" (a text)');
   let f;
   try { f = settingsText(lab.image); } catch (e) { throw new BadRequest(`settext: ${model}'s settings text is not read in its image: ${e.message}`); }
+  // the part of the buffer that is memory of the lab's: all of it where it starts in the DRAM, else the board's range
+  const room = Math.min(f.buffer[1], boardKnows('text_buffer') ? BOARD.text_buffer[1] - f.buffer[0] : Infinity);
   if (!hasNames) throw new BadRequest('settext: the setting names are in the camera\'s NAND, which this session does not have (src/lab/resnand.mjs)');
   const run = (fn, mem) => {
     const r = runCall(lab, dbg, callSpec({ fn, regs: { a0: 'scratch' }, scratch: 4, read: [['scratch', 4]], mem, restore: true, limit: TEXT_LIMIT }), { cap: TEXT_LIMIT });
@@ -43,7 +46,7 @@ export function settingsTextOp(lab, dbg, q, { hasNames, model }) {
   const backup = (n) => {
     const r = run(f.backup, [[f.kind, `=${TEXT_KINDS[n]}`], [f.mode, `=${MODE_CURRENT}`]]);
     if (r.d0 !== 0) throw new Error(`settext: the camera's backup ${hex8(f.backup)} of ${n} answers ${r.d0}: no text`);
-    if (!(r.length > 0 && r.length <= f.buffer[1])) throw new Error(`settext: the camera's backup ${hex8(f.backup)} of ${n} gives a text of ${r.length} bytes`);
+    if (!(r.length > 0 && r.length <= room)) throw new Error(`settext: the camera's backup ${hex8(f.backup)} of ${n} gives a text of ${r.length} bytes`);
     return { text: latin1(dbg.read(f.buffer[0], r.length)), steps: r.steps };
   };
   if (save) {
@@ -58,9 +61,9 @@ export function settingsTextOp(lab, dbg, q, { hasNames, model }) {
     }
     return { text, sections: textSections(text), steps };
   }
-  const why = textRefusal(q.load, f.sections);
+  const why = textRefusal(q.load, f.sections, f.titles);
   if (why !== null) throw new BadRequest(`settext: ${why}`);
-  if (q.load.length + 1 > f.buffer[1]) throw new BadRequest(`settext: a text of ${q.load.length} bytes is over the camera's buffer (${f.buffer[1]})`);
+  if (q.load.length + 1 > room) throw new BadRequest(`settext: a text of ${q.load.length} bytes is over the camera's buffer (${room}${room < f.buffer[1] ? ` of its ${f.buffer[1]} bytes in the lab` : ''})`);
   const other_camera = otherCamera(q.load, backup('c1').text);
   const bytes = Uint8Array.from(q.load + '\0', (c) => c.charCodeAt(0));
   const r = run(f.restore, [[f.buffer[0], toHex(bytes)], [f.order, `=${ORDER_RESTORE}`]]);

@@ -38,8 +38,8 @@ const LEVER_TYPE = 534, AF_CHANGE = 535, FOCUS_STILL = 289, FOCUS_CHANGE_STILL =
 const LEVER_MODE2 = 4, STORE_SAF = 0, STORE_MF = 2, PROP_SAF = 0, PROP_MF = 1;
 // the shared take status's word 0 (getter 0x50ab5716) and the take information's isFocus (camapp.mjs TAKE_STATUS_SET)
 const TAKE_STATUS_GET = 0x50AB5716, TAKE_IS_FOCUS = 0x62AF6E28, SEQ_READY = 2, SEQ_READY_FINISH = 4;
-// S-SCENE's AF point on the signpost at 1.5 m (test_scene.mjs), and a distance set by hand
-const AF_POINT = [0.72, 0.35], SIGNPOST_M = 1.5, HAND_M = 5;
+// the distance of S-SCENE's chart, put nearer than its preset's, and one set by hand
+const CHART_M = 1.5, HAND_M = 5;
 // the sequence parts' StartFocus sender, the builder of TRA 1323 it calls where its test passes, READY's phase and
 // the phase after it once S-TAKERDY's take-ready event (794) is taken there, which S1 down reaches in camapp 3 since
 // S-TAKERDY (X: 102 with S-TAKERDY off; docs/hle-gaps/4.1.md 4.1.12)
@@ -96,12 +96,12 @@ export async function fnLeverSession() {
       `the start: MODE_AF_CHANGE, MODE_FOCUS and its property ${focus()} (S-AF); S-SEQSTANDBY listed ${used0.includes('S-SEQSTANDBY')} after ${s.camapp.standby_answers} answer(s) at the gate; the lab's own phase query ${call(SHOOT_PHASE)} (want 100: not the gate's call)`);
     // S1 in S-AF, S-SCENE's live view on
     s.scene_input({ liveview: true });
-    s.scene_input({ af_point: AF_POINT, aperture: 1.2, mode: 'manual', focus_m: HAND_M });
+    s.scene_input({ preset: 'chart', layer: { index: 0, depth_m: CHART_M }, aperture: 1.2, mode: 'manual', focus_m: HAND_M });
     idle(100);
     let [log, sc] = key('s1', 'down');
     ok(cbs(log).join('|') === 'cbs: START_FOCUS(0)|cbs: END_FOCUS(1)|cbs: AF_LOCK(1)|afosd: indicator 1, 1 frame(s)' && take().join() === '6,1'
-      && sc?.af === 'ok' && s.scene.lens.focus_m === SIGNPOST_M && s.camapp.s1_af === true,
-      `S-AF, S1 down: ${JSON.stringify(cbs(log))}; READY | READY_FINISH and isFocus ${take()} (want 6,1); S-SCENE ${JSON.stringify(sc)}, the lens at ${s.scene.lens.focus_m} m (want ${SIGNPOST_M})`);
+      && sc?.af === 'ok' && s.scene.lens.focus_m === CHART_M && s.camapp.s1_af === true,
+      `S-AF, S1 down: ${JSON.stringify(cbs(log))}; READY | READY_FINISH and isFocus ${take()} (want 6,1); S-SCENE ${JSON.stringify(sc)}, the lens at ${s.scene.lens.focus_m} m (want ${CHART_M})`);
     [log] = key('s1', 'up');
     ok(cbs(log).join('|') === 'cbs: AF_LOCK(0)|afosd: indicator 0, 0 frame(s)' && take().join() === '0,0', `S-AF, S1 up: ${JSON.stringify(cbs(log))}, the bits and isFocus ${take()}`);
     idle(300);
@@ -148,7 +148,7 @@ export async function fnLeverSession() {
     key('s1', 'up');
     s.set(HALF_AF_SAF, 1); s.camapp.pump();
     [log] = key('s1', 'down');
-    ok(/START_FOCUS\(0\).*END_FOCUS\(1\)/.test(cbs(log).join('|')) && s.scene.lens.focus_m === SIGNPOST_M, `with it 1 again, S1 down: ${JSON.stringify(cbs(log))}, the lens at ${s.scene.lens.focus_m} m`);
+    ok(/START_FOCUS\(0\).*END_FOCUS\(1\)/.test(cbs(log).join('|')) && s.scene.lens.focus_m === CHART_M, `with it 1 again, S1 down: ${JSON.stringify(cbs(log))}, the lens at ${s.scene.lens.focus_m} m`);
     key('s1', 'up');
     idle(300);
     // mode M: getShutterSpeedLimit asks the gate; no form of setFocusModeChange but the first ran in the session

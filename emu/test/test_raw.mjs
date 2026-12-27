@@ -101,7 +101,7 @@ export function ifd(b, off, base = 0) {
   return out;
 }
 // where the preview is that the maker note's CameraSettings (0x2020) names: {at, n} in the file
-const preview = (b) => {
+export const preview = (b) => {
   const i0 = ifd(b, new DataView(b.buffer, b.byteOffset).getUint32(4, true)), mn = ifd(b, i0[0x8769].v)[0x927c].at, m = ifd(b, mn + 16, mn), cs = ifd(b, mn + m[0x2020].v, mn);
   return { at: mn + cs[0x101].v, n: cs[0x102].v };
 };

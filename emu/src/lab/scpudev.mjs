@@ -181,9 +181,19 @@ const BAT_RECORD = 0x33, BAT_NO_ANSWER = 1, BAT_INFO_BYTES = 57;
 // S-BATTERY's record: result 0 (a valid frame of the pack's, 0x80143d8) and the pack's percent at the record's byte 6,
 // which the MN's 0x50042c42 takes as u8 (E143; docs/hle-gaps/4.7.md 4.7.62)
 const BAT_ANSWERED = 0, BAT_PERCENT = 6, BAT_COUNT = 41, BAT_INFO_RECORD = 6;
+// ... and what the camera's Battery Status page shows of the pack (docs/hle-gaps/4.10.md 4.10.19): byte 17 a date,
+// (year - 1980) << 9 | month << 5 | day, and byte 19 a number (u16 each), of which the MN makes the serial number's 13
+// digits (E143 0x500470e3), and from byte 30 the pack's name of five characters (the USB answer 0x51028531 compares
+// it with the same name). The values are S-BATTERY's own, a pack made on 2022-01-01 with the number 1 (I); the
+// degradation, byte 43 (I), stays 0, a new pack
+const BAT_DATE = 17, BAT_NUMBER = 19, BAT_NAME = 30;
+const PACK = { date: (2022 - 1980) << 9 | 1 << 5 | 1, number: 1, name: 'BLX-1' };
 // the power manager's handshake: the MN's 0x12 {5} becomes its message 12 (0x801570b -> 0x801534c), whose handler
 // answers with the message 0x12 {5} (0x801a53c -> 0x801526e), D (docs/om1-scpu-spec.md 3.3, 3.4)
 const PWR_SYNC = 5;
+// the supply's 0x13, both ways: the MN's bytes, and the bytes of the sub-CPU's {0, on, mV, mA}
+const SUPPLY = 0x13, SUPPLY_STOP = 0, SUPPLY_TAKEN = 2, SUPPLY_BYTES = 6;
+export const PD_SUPPLY = 3;                                     // the PD command that asks for it
 // the power manager's two source slots (0x14's bytes 1 + slot and 3 + slot; its object's 10 bytes a slot) and the
 // byte it keeps for a value it does not know, both bytes' value after the image's start (X)
 const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
@@ -192,6 +202,16 @@ const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
 // and the battery information's 0x11: E143's, which E146 carries too, and E147's. battery: the 0x11's handler and the
 // battery task; sources: the 0x14's handler, message 11's, the manager's object (its slots, 10 bytes each) and pbh,
 // what a changed inserted byte calls to bring the grip up, null where that function is empty. The multi-selectors'
+// The USB power's supply (S-USBCHARGER, docs/hle-gaps/4.10.md 4.10.19; D, E143's image, E147's the same code at the
+// addresses of `supply`). The MN's PD command 3 (0x40 {3, .., camera, communication}, 0x801b4ca) asks for the supply
+// where its byte 3's low bits are 1 or 2 (0x801b4b0): the power manager's message 19 (0x801a640) starts it if the body's
+// battery is in and its pack has answered (0x801a9cc: the slot's bytes 1 and 0), else forgets the request; started
+// (message 21, 0x801a6ae), the MN gets 0x13 {0, 1, mV, mA} (0x80152b0, two u16 LE), and stopped (messages 23 and 24,
+// 0x801a6da) 0x13 with zeros. The MN's 0x13 (0x801535e) {2} is its word that it took the supply (message 28, 0x801a7fe,
+// which only tells the PD task), {0} asks for the stop, which the MN does with packs at 10 percent or less on a weak
+// adapter (0x50044393) so that they charge (message 20, 0x801a688), {1} for another start (message 27), refused: the MN
+// sends it without a battery, where the supply never starts. In bkground, the camera off with the cable in, the PD
+// profile starts the charging in place of the supply (message 6, 0x801a38e)
 // 0xa1: E134's and E139's. joystick: its handler and how many selectors it answers for, a byte each. gio: the 0x02's
 // handler and the ports whose writes are known to end at the pin. The hibernation's wakes: the function that arms the
 // edges (handler), and their ports (E143's PC5 from hardware phase 4 on, which the lab's board has, X; E147's image arms
@@ -199,9 +219,11 @@ const SOURCE_SLOTS = ['body', 'PBH'], SOURCE_UNKNOWN = 0xff;
 export const SCPU_IMAGES = new Map([
   ['2d930ac588014c250391d6af3a49fe7372852fc5eafbac5d2ac73df04be94807', { body: 'E143',
     battery: { handler: 0x80150a5, task: 0x8019a2d }, sources: { handler: 0x8015345, message: 0x801a4d2, slots: 0x2000a7c8, pbh: 0x801acb0 },
+    supply: { handler: 0x801535f, start: 0x801a640, notice: 0x80152b0 },
     wakes: { handler: 0x801665a, ports: ['PA0', 'PC13', 'PC5'] } }],
   ['9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377', { body: 'E147',
     battery: { handler: 0x8014349, task: 0x80185b1 }, sources: { handler: 0x80145e9, message: 0x80256c4, slots: 0x2000a67c, pbh: null },
+    supply: { handler: 0x8014603, start: 0x8025842, notice: 0x8014554 },
     gio: { handler: 0x800c511, ports: { 17: 'PB1', 21: 'PB5', 40: 'PC8', 50: 'PH1' } }, wakes: { handler: 0x801585e, ports: ['PA0', 'PC13'] } }],
   ['dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0', { body: 'E134', joystick: { handler: 0x801195a, selectors: 2 } }],
   ['0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09', { body: 'E139', joystick: { handler: 0x800d0fc, selectors: 1 } }],
@@ -324,6 +346,9 @@ export class ScpuDev {
     this.words = words;
     if (battery !== null && !(Number.isInteger(battery) && battery >= 0 && battery <= 100)) throw new ScpuError(`S-BATTERY: a pack of ${battery} percent: 0 to 100`);
     this.battery = battery;
+    this.batteryNow = null;                             // () => the percent now (battery.mjs), in place of battery
+    this.adapter = null;                                 // S-USBCHARGER: the USB power behind the cable, {mv, ma}, or null
+    this.supply = false; this.charging = false;          // it supplies the camera; it charges the pack
     this.batteryCount = 0;                               // the shots the pack counts (kinds 3 and 4)
     this.image = SCPU_IMAGES.get(image) ?? null;          // what is read from its image: the 0x14, the 0x11, the 0xa1
     for (const c of quiet) if (c & 0x80 || c === CHUNK || [SET_DATE, WRITE_WORD, SYSCTRL, GIO_WRITE, PWR_WRITE, PWR_SOURCES, BAT_INFO].includes(c)) throw new ScpuError(`S-SCPUDEV: quiet command ${hx(c)}: not a write of its own`);
@@ -379,7 +404,27 @@ export class ScpuDev {
     if (this.scan[name] === v) return null;
     this.scan[name] = v;
     this.edge(name, v);
-    return name === 'PC13' ? this.report() : null;
+    const m = name === 'PC13' ? this.report() : null;
+    if (name === 'PC13' && v) { this.charging = false; this.supplyStop('the cable is out'); }
+    return m;
+  }
+  // the MN's PD command 3, its request's bytes (S-USBCHARGER: PC_PD_COM's relay, 0x40, is not run)
+  pdSupply(data) {
+    if (!this.image?.supply) this.fail(`PD command ${PD_SUPPLY} (${bytesHex(data)}): the supply is read from ${imagesRead('supply')} only, and this body's image is another`);
+    const ask = data[3] & 0x7f, body = this.sources[0];
+    if (this.adapter === null || this.scan.PC13 || (ask !== 1 && ask !== 2)) { this.log.push(`USB power: request ${bytesHex(data)}, nothing to start`); return; }
+    if (this.supply) return;
+    if (body.inserted !== 1 || body.second !== 0) { this.log.push('USB power: no battery that answered, no supply (0x801a9cc)'); return; }
+    this.supply = true;
+    const { mv, ma } = this.adapter;
+    this.log.push(`USB power: the supply starts, ${mv} mV ${ma} mA (S-USBCHARGER)`);
+    this.post(SUPPLY, [0, 1, mv & 255, mv >> 8, ma & 255, ma >> 8]);
+  }
+  supplyStop(why) {
+    if (!this.supply) return;
+    this.supply = false;
+    this.log.push(`USB power: the supply stops, ${why}`);
+    this.post(SUPPLY, new Uint8Array(SUPPLY_BYTES));
   }
   // the scan's report of a change of PC13; the scan is off from hibernation (0x8016810 -> 0x8012692: its flag 0) until
   // steady (0x801670c -> 0x801289e: 1), and the change is reported then (X: right after the MN's 0x85 {5})
@@ -630,6 +675,8 @@ export class ScpuDev {
     // hibernation's 0x8016810 (0x8013510), D; the MN polls pin 102 low after its power-off (docs/hle-gaps/4.7.md 4.7.4)
     if (from === 'steady' && to !== 'steady') { this.later('ready', 0); this.log.push('the link stopped: PC3 low'); }
     this.power = to;
+    this.charging = to === 'bkground' && this.adapter !== null && !this.scan.PC13 && this.sources[0].inserted === 1;
+    if (this.charging) { this.supply = false; this.log.push(`USB power: the camera is off and charges, ${this.adapter.mv} mV ${this.adapter.ma} mA (S-USBCHARGER)`); }
     if (from === 'steady_wait') this.report();
     if (to === 'hibernation') { if (this.input.wake) this.edge('PA0', 1); else if (!this.scan.PC13) this.edge('PC13', 0); }
   }
@@ -681,6 +728,11 @@ export class ScpuDev {
       return;
     }
     if (cmd === BAT_INFO) return this.batteryInfo(data);
+    if (cmd === SUPPLY && this.image?.supply && this.adapter !== null && (data[0] === SUPPLY_STOP || data[0] === SUPPLY_TAKEN)) {
+      this.size(cmd, data, 1, 'USB supply');
+      if (data[0] === SUPPLY_STOP) this.supplyStop('the main CPU asks for it'); else this.log.push('USB power: the main CPU took the supply');
+      return;
+    }
     if (cmd === GIO_WRITE && this.image?.gio) {                             // {port, value} (0x800c511 -> 0x800c332)
       this.size(cmd, data, 2, 'GIO write');
       const pin = this.image.gio.ports[data[0]];
@@ -722,7 +774,7 @@ export class ScpuDev {
     this.size(BAT_INFO, data, kind >= 3 ? 6 : 4, 'battery information');
     if (slot !== 0) bad(`slot ${slot}: the PBH's pack is asked on its own UART (0x8014108's table by slot), which was not run; only slot 0 (the body's) is modelled`);
     const msg = new Uint8Array(BAT_INFO_BYTES);
-    const pack = this.battery;
+    const pack = this.batteryNow ? this.batteryNow() : this.battery;
     if (kind >= 3) {
       if (pack !== null) this.batteryCount = data[4] | data[5] << 8;
       this.log.push(`battery information: slot ${slot} kind ${kind}, ${data[4] | data[5] << 8} shots to ${pack === null ? `a pack that does not answer (result ${BAT_NO_ANSWER})` : 'the pack (S-BATTERY)'}`);
@@ -730,7 +782,11 @@ export class ScpuDev {
       return;
     }
     msg.set([0, slot, kind, 1, BAT_RECORD, pack === null ? BAT_NO_ANSWER : BAT_ANSWERED]);
-    if (pack !== null) { msg[BAT_INFO_RECORD + BAT_PERCENT] = pack; msg.set([this.batteryCount & 255, this.batteryCount >> 8], BAT_INFO_RECORD + BAT_COUNT); }
+    if (pack !== null) {
+      msg[BAT_INFO_RECORD + BAT_PERCENT] = pack;
+      for (const [at, v] of [[BAT_COUNT, this.batteryCount], [BAT_DATE, PACK.date], [BAT_NUMBER, PACK.number]]) msg.set([v & 255, v >> 8], BAT_INFO_RECORD + at);
+      msg.set([...PACK.name].map((c) => c.charCodeAt(0)), BAT_INFO_RECORD + BAT_NAME);
+    }
     this.log.push(`battery information: slot ${slot} kind ${kind}, ${pack === null ? `no pack answering (result ${BAT_NO_ANSWER})` : `the pack at ${pack} percent (S-BATTERY)`}`);
     this.post(BAT_INFO, msg);
   }

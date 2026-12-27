@@ -121,7 +121,7 @@ async function run(camapp, mutant = undefined) {
   try {
     for (const t of ['wait:2500', ...(START_KEYS[MODEL] ?? ['s1']), 'scene:on']) await step(t, false);
     if (mutant) s.player.session.opts.mutant = mutant;
-    for (const [k, preset] of ['static', 'chart', 'race'].entries()) for (const t of [`scene:preset=${preset}`, 'wait:300', ...(MODEL === 'E143' ? ['', `CLOCK:${CLOCK + 60 * k}`] : []), 's1:down', 's2', 's1:up', 'wait:2000']) await step(t || `wait:${secondWait(s)}`, false);
+    for (const [k, scene] of ['preset=window', 'preset=chart', 'preset=window,focal_mm=50'].entries()) for (const t of [`scene:${scene}`, 'wait:300', ...(MODEL === 'E143' ? ['', `CLOCK:${CLOCK + 60 * k}`] : []), 's1:down', 's2', 's1:up', 'wait:2000']) await step(t || `wait:${secondWait(s)}`, false);
     const keys = mutant === 'clips-kind2' ? ['play', into, into, 'left', 'menu', 'play'] : mutant ? ['play', into, 'left', 'play'] : ['play', into, 'left', 'left', 'right', back, into, into, 'right', 'left', 'ok', into, 'menu', 'menu'];
     for (const k of keys) { await step(k); await step('wait:300', false); }
   } finally { await s.close(); }
@@ -192,7 +192,8 @@ export async function leftoverSession() {
     const s = await openSession({ model: MODEL, nvram: 'off', camapp: '1', goOn: true, tokens: [], say() {}, onRecord() {} });
     const step = async (token) => { const r = await s.step(token); if (!r.ok) throw new Error(`${token}: ${r.error}`); return r; };
     try {
-      for (const t of ['wait:2500', 's1', 'scene:on']) await step(t);
+      // (the chart: what the mutant leaves behind holds the picture's histogram, and a flat picture's leaves the same screens)
+      for (const t of ['wait:2500', 's1', 'scene:preset=chart,liveview=1']) await step(t);
       if (mutant) s.player.session.opts.mutant = mutant;
       for (let k = 0; k < 16; k++) for (const t of ['s1:down', 's2', 's1:up', 'wait:1200']) await step(t);
       for (const k of ['play', 'info', 'info', 'info', 'info', 'info', 'info', into, back, 'ok']) {

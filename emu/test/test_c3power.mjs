@@ -33,10 +33,11 @@
 //                  records the switch as not made and the device stays; with 1947 back at 1 and the eye state unchanged
 //                  nothing changes either, which stops the step. From the Super Control Panel the application's change
 //                  goes to the shooting screen.
-//                  Camapp 1 keeps the lab's own switch: its OPEN, then the GUI's vt+20 with device 16, then task
-//                  165's TRA 937. The firmware's output change called without the application's stop (vt+20 with
-//                  device 16 from the lab task: TRA 588, CapIod's DISPLAY cmd 45 with code 2) opens the EVF under the
-//                  running histogram and logs 0x37001418 once: what the lab's own OPEN did before the native switch
+//                  Camapp 1 keeps the lab's own switch: its OPEN, then task 165's TRA 937, which the eye sensor's event
+//                  brings (H-EYEPIN; docs/hle-gaps/4.7.md 4.7.70), then the GUI's vt+20 with device 16. The firmware's
+//                  output change called without the application's stop (vt+20 with device 16 from the lab task: TRA
+//                  588, CapIod's DISPLAY cmd 45 with code 2) opens the EVF under the running histogram and logs
+//                  0x37001418 once: what the lab's own OPEN did before the native switch
 //   standbySession  the sequence parts' standby entry (0x50c89da1) reads module 9's state at 0x50c8a335 once its word
 //                  0x60364954 is set: at a lens attach (LLPSW) after a shot it reads the components' own 0, which the
 //                  session's S-TAKEOVER scope allows under camapp 3 (CMP_MODULE9_READERS); without the entry the same
@@ -245,17 +246,17 @@ export async function evfSwitchSession() {
     } catch (e) { bad.push(`camapp 3: ${e.message.slice(0, 600)}`); }
     try { pl.close_session(); } catch { /* the session stopped */ }
   }
-  // camapp 1: the GUI's output change and the application's TRA 937 come after the lab's open
+  // camapp 1: the application's TRA 937 and the GUI's output change come after the lab's open
   {
     const pl = player(false, 'auto'), lab = pl.session.lab, seen = [];
     try {
-      watch(lab, OUTPUT_CHANGE, (l, r) => seen.push(['vt+20', r.d0, tid(l)]), 'test: the output change');
-      for (const a of TRA_EXEC) watch(lab, a, (l, r) => { const id = tra(l, r); if (id === TRA_HIST_STOP) seen.push(['tra', id, tid(l)]); }, 'test: TRA');
+      watch(lab, OUTPUT_CHANGE, (l, r) => seen.push(['vt+20', r.d0, tid(l), l.sim.u32(OPENED)]), 'test: the output change');
+      for (const a of TRA_EXEC) watch(lab, a, (l, r) => { const id = tra(l, r); if (id === TRA_HIST_STOP) seen.push(['tra', id, tid(l), l.sim.u32(OPENED)]); }, 'test: TRA');
       const o0 = lab.sim.u32(OPENED);
       pl.run_input({ type: 'key', id: 'lv', action: 'down' });
       const change = seen.findIndex(([k, d]) => k === 'vt+20' && d === EVF_DEVICE), stop = seen.findIndex(([k, , t]) => k === 'tra' && t === APP_KEY_TASK);
-      ok(o0 !== OPEN_EVF && lab.sim.u32(OPENED) === OPEN_EVF && change >= 0 && stop > change,
-        `camapp 1: after the lab's open (opened ${h8(o0)} -> ${h8(lab.sim.u32(OPENED))}) the GUI's vt+20(${EVF_DEVICE}) then task ${APP_KEY_TASK}'s TRA ${TRA_HIST_STOP}: ${JSON.stringify(seen)}`);
+      ok(o0 !== OPEN_EVF && lab.sim.u32(OPENED) === OPEN_EVF && stop >= 0 && change > stop && seen[stop][3] === OPEN_EVF,
+        `camapp 1: after the lab's open (opened ${h8(o0)} -> ${h8(lab.sim.u32(OPENED))}) task ${APP_KEY_TASK}'s TRA ${TRA_HIST_STOP} then the GUI's vt+20(${EVF_DEVICE}): ${JSON.stringify(seen)}`);
     } catch (e) { bad.push(`camapp 1: ${e.message.slice(0, 600)}`); }
     try { pl.close_session(); } catch { /* the session stopped */ }
   }

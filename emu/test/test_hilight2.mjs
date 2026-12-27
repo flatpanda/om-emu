@@ -197,7 +197,7 @@ export async function hilight2Session(device = 'tft') {
     const detail = key('info'), first = frame();
     ok(detail === 'SS_PLAY_SINGLE/ID_ST_DISP_DETAIL' && reg('HILIGHT1') === 0x220 && Array.isArray(first), `${detail}: HILIGHT1 ${h(reg('HILIGHT1'))}, ${Array.isArray(first) ? 'composes' : first}`);
     // the picture (S-PLAYVIEW: its file on the card) in both halves of the blink. The lab's file holds each 8 x 8 block's
-    // mean, so the chart's darkest patch, noise about Y 11 with pixels at 0 as the scene gives it, has none at 0 here (X:
+    // mean, so the chart's darkest patch, until 2026-12-27 noise about Y 11 with pixels at 0, has none at 0 here (X:
     // E122 4125 before, 0 since, lowest 1): the shadow's marks are the live view's and the unit's to show
     let raw = [], on = [];
     if (kind === 2) {

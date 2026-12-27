@@ -1,25 +1,30 @@
-// S-TAKEPIC's series, AE bracket and BULB on the bodies before the OM-1 under control camapp 3 (all but the E118 family;
-// their TAKE_MAIN the lab does not run; src/lab/camapp.mjs takepic_list, takepic_stop, takepic_open_run;
-// docs/model-survey.md finding 199):
+// S-TAKEPIC's series, by one request a frame and by one for all, AE bracket and BULB on the bodies before the OM-1
+// under control camapp 3 (all but the E118 family; their TAKE_MAIN the lab does not run; src/lab/camapp.mjs
+// takepic_list, takepic_stop, takepic_open_run; docs/model-survey.md findings 199, 210):
 //   takeSeriesUnits   (firmware-free) the requests of a release by lab time alone: the frames at the interval, each
 //                  from its own request and with its own reply, the wait for a request that comes late, the stop
 //                  between two frames and in one, the untaken requests' status and the one take-complete event after
-//                  them, an abort in an exposure, a stop before the first frame, lab slices longer than the interval
+//                  them, an abort in an exposure, a stop before the first frame, lab slices longer than the interval;
+//                  the exposures' events; a series by one request: the shots by TAKE's allocator, an event a frame, the
+//                  number of frames, the wait for a free shot, the stop and the abort
 //   takeSeriesSession (firmware, the body of OM_EMU_MODEL) one --camapp 3 session with the live view on. Drive 11: a
 //                  short press gives one file, S2 held 1 s a file a frame at the speed setting's rate with consecutive
 //                  numbers and one exposure; 0x1a80 for each request not taken, one take-complete a release, every shot
-//                  freed, phase 107 under S2 and STANDBY (101) after it; the high-speed drive; two presses of S2 with
+//                  freed, phase 107 under S2 and STANDBY (101) after it; the high-speed drive; the electronic shutter's
+//                  drives, one request each, at their own rate and with their frame limiter; two presses of S2 with
 //                  S1 kept; E148's frame limiter. The AE bracket of 3 frames, S2 held: three files 0, -1 and +1 EV
 //                  apart by their Exif and by the scene's capture, and no fourth; three short presses take the same
 //                  three; in the single drive one frame a press (E148's application puts the drive at the sequential
 //                  itself). BULB, where the dial has it: no file while S2 is down, then one with the time held. A single
 //                  picture after each, a series with the rec view on, PLAY. Where the settings alone do not make the
 //                  application take the bracket (MODE_AUTOBKT stays 0) it is a frame a press in the single drive, and
-//                  in a sequential one S2 stops by name, as it does after AE Bracketing chosen at the dial's AP, and
-//                  on AP's four bodies with the bracket already in MODE_AUTOBKT, where no request comes
-//                  Controls: the mutant takeseries-no-stop (the application's stop not taken) goes on after S2 is up and
-//                  leaves phase 107; takeseries-no-untaken (no reply to the requests not taken) leaves shots that are
-//                  never freed; no-aebkt takes the bracket's frames at one exposure
+//                  in a sequential one S2 stops by name, as it does on AP's four bodies with the bracket already in
+//                  MODE_AUTOBKT outside AP, where no request comes. AE Bracketing chosen at the dial's AP takes its
+//                  three frames in one press, held or short. A High Res Shot stops by name where S2 asks for one
+//                  Controls: the mutant takeseries-no-stop (the application's stop not taken) goes on after S2 is up
+//                  and leaves phase 107; takeseries-no-untaken (no reply to the requests not taken) leaves shots that
+//                  are never freed; no-aebkt takes the bracket's frames at one exposure; takepic-no-exposure (none of
+//                  TAKE's events of an exposure) leaves the shots of AP's bracket
 //   node emu/test/test_takeseries.mjs [--units]      (the session: OM_EMU_MODEL, one of TAKESERIES_BODIES)
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E144';
 process.env.OM_EMU_CARD ??= 'off';
@@ -27,7 +32,7 @@ process.env.OM_EMU_CARD ??= 'off';
 export const TAKESERIES_BODIES = ['E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E145', 'E133', 'E130', 'E129', 'E132'];
 const J = JSON.stringify, NOT_TAKEN = 0x1A80;
 // the phases by the shooting controller, and by the word of the bodies without its new one (fact shooting_end)
-const PHASES = { controller: [101, 103, 106, 107, 109, 110], word: [1, 4, 7, 8, 10, 11] };
+const PHASES = { controller: [101, 103, 106, 107, 109, 110, 108], word: [1, 4, 7, 8, 10, 11, 9] };
 // the requests of a series listed ahead of the frames: at least and at most
 const LISTED = { E129: [8, 12], E132: [8, 12], E145: [31, 32] };
 // the date and time setting at the start, which S1 does not leave, and the mode dial's place of AP (test_seq_old.mjs)
@@ -36,6 +41,8 @@ const START_PROMPT = { E145: ['menu'], E129: ['menu'], E132: ['up', 'ok', 'up', 
 // dial (X)
 const BY_SETTERS = ['E142', 'E140', 'E145', 'E133', 'E130', 'E129', 'E132'], DIAL_B = ['E144', 'E148', 'E139', 'E134', 'E137', 'E142'];
 const AP = { E130: 2, E133: 7, E140: 2, E142: 8 };
+// the bodies whose S2 asks for a High Res Shot in the drive's place for it (X; E144 and E139 wait in phase 104)
+const HIGH_RES = ['E134', 'E137', 'E125'];
 const SHOOTING_PHASE = 0x50AB57E9;                                                 // the shooting phase query (D, X)
 const SINGLE = 0, HIGH = 1, SEQUENTIAL = 11, AE_3F_1EV = 6, MODE_SHUTTER = 4, BULB = -32768, MODE_RECVIEW = 19;
 const B_CODE = 62;                                       // the dial's B on E134, E137 and E142, whose string tables do not name it (X)
@@ -47,17 +54,20 @@ export async function takeSeriesUnits() {
   const { CamApp } = await import('../src/lab/camapp.mjs');
   const Q = 94, TO = 6;
   // a release whose capture takes exp ms; events: [ms, function]; what was taken, replied and posted, by lab ms
-  const run = ({ ms = 100, more = true, exp = 4, bulb = null, step = 10, end = 1200 }, events) => {
-    const now = { v: 0 }, out = [], c = Object.create(CamApp.prototype);
+  // burst: a series by one request, of so many frames; shots: the ids TAKE's allocator gives, 255 none
+  const run = ({ ms = 100, more = true, exp = 4, bulb = null, step = 10, end = 1200, burst = null, shots = [1, 2, 3, 4, 5, 6, 7, 8] }, events) => {
+    const now = { v: 0 }, out = [], c = Object.create(CamApp.prototype), left = [...shots];
     const at = () => Math.round(now.v / 1e6);
     Object.assign(c, { log: [], acks: [], takepic_merge: new Map(), takepic_shots: new Set(), takepic_releases: new Map(), takepic_replies: 0, takepic_nexts: 0,
       takepic_due: null, takepic_steps: null, takepic_held: null, takepic_series: [], release: 0, native_tra: null, views: new Map(), shutter_sound: null, held_ms: null,
-      s: { opts: {}, scene: null, mec: null, lab: { lab_time: () => now.v, sim: { u32: (a) => a } } },
+      s: { opts: {}, scene: null, mec: null, storage: { rec: { old_shot: { take: { alloc: 'alloc', free: 'free' } } } },
+        lab: { lab_time: () => now.v, sim: { u32: (a) => a }, call: (fn, r) => { if (fn === 'free') out.push(['free', at(), r.d0]); return { d0: fn === 'alloc' ? left.shift() : 0 }; } } },
       queue_name: (q) => `queue ${q}`, expose_release() { c.release += 1; },
       record_picture() { const h = c.takepic_held; h.used = true; out.push(['picture', at(), h.id, ...(c.held_ms === null ? [] : [c.held_ms])]); }, aebkt_next: () => false,
-      pump() { for (const a of c.acks.splice(0)) { if (a.w) out.push(['reply', at(), a.w[3], a.status ?? 0]); if (a.then) out.push(['event', at(), a.then.to]); } } });
+      pump() { for (const a of c.acks.splice(0)) { if (a.w) out.push(['reply', at(), a.w[3], a.status ?? 0]); if (a.then) out.push(a.then.kind === 'complete' ? ['event', at(), a.then.to] : ['exposure', at(), a.then.msg[1] & 0xFF, a.then.msg[2]]); } } });
     c.takepic_held = { q: Q, w: [TO, 0, 11, 1], id: 1, used: false };
     c.takepic_run = { list: [], more, ms, due: 0, stop: null, bulb, ended: false, to: TO };
+    if (burst !== null) { c.takepic_held = null; Object.assign(c.takepic_run, { burst: { q: Q, w: [TO, 0, 18, 1] }, left: burst }); }
     c.next = (id) => c.takepic_list(Q, [TO, 0, 12, id], `next ${id}`);
     c.stop = (command) => c.takepic_stop(command, `stop ${command}`);
     // (the exposure's length is the harness's own: takepic_start asks the scene for it)
@@ -65,7 +75,7 @@ export async function takeSeriesUnits() {
     c.takepic_start = (why, shot, from = null) => { start.call(c, why, shot, from); if (bulb === null) { c.takepic_due = (from ?? now.v) + exp * 1e6; c.takepic_run.due = Math.max((from ?? now.v) + ms * 1e6, c.takepic_due); } };
     const todo = [...events];
     while (todo.length && todo[0][0] < 0) todo.shift()[1](c);
-    c.takepic_start('S2', c.takepic_held);
+    if (burst === null) c.takepic_start('S2', c.takepic_held);
     for (let v = 0; v <= end; v += step) {
       now.v = v * 1e6;
       while (todo.length && todo[0][0] <= v) todo.shift()[1](c);
@@ -87,10 +97,24 @@ export async function takeSeriesUnits() {
   const abort = run({ exp: 60 }, [[0, ask(2, 3)], [120, (c) => c.stop(14)]]);
   ok(J(abort.of('picture')) === '[[60,1]]' && J(abort.of('reply')) === J([[60, 1, 0], [160, 2, NOT_TAKEN], [160, 3, NOT_TAKEN]]) && abort.of('event').length === 1, `an abort in a frame: no picture of it: ${J(abort.out)}`);
   const single = run({ more: false }, []);
-  ok(J(single.out) === J([['picture', 10, 1], ['reply', 10, 1, 0], ['event', 10, TO]]), `a single picture ends by itself: ${J(single.out)}`);
+  const START = 0x36, DONE = 0x34, OVER = 0x35, SHOT = 0x3b, COUNT = 0x3d, rest = (r) => r.out.filter(([n]) => n !== 'exposure');
+  ok(J(rest(single)) === J([['picture', 10, 1], ['reply', 10, 1, 0], ['event', 10, TO]]), `a single picture ends by itself: ${J(single.out)}`);
   const early = run({}, [[-1, (c) => { c.next(2); c.stop(17); }]]);
-  ok(J(early.out) === J([['picture', 10, 1], ['reply', 10, 1, 0], ['reply', 10, 2, NOT_TAKEN], ['event', 10, TO]]), `a stop ahead of the first frame: it alone: ${J(early.out)}`);
-  const open = (events, limit = 60000) => run({ more: false, bulb: limit, end: 1000 }, events).out;
+  ok(J(rest(early)) === J([['picture', 10, 1], ['reply', 10, 1, 0], ['reply', 10, 2, NOT_TAKEN], ['event', 10, TO]]), `a stop ahead of the first frame: it alone: ${J(early.out)}`);
+  // the exposures' events: a single picture's three, before its reply; a series' over at its end alone
+  ok(J(single.of('exposure')) === J([[10, START, 0], [10, DONE, 0], [10, OVER, 0]]) && single.out.findIndex(([n]) => n === 'reply') > single.out.findLastIndex(([n]) => n === 'exposure'), `a single picture's events: ${J(single.out)}`);
+  ok(J(a.of('exposure').map(([, e]) => e)) === J([START, DONE, START, DONE, START, DONE, OVER]) && J(a.of('exposure').at(-1)) === J([250, OVER, 0]), `a series' events: ${J(a.of('exposure'))}`);
+  // a series by one request
+  const three = run({ burst: 3 }, [[600, (c) => c.stop(17)]]);
+  ok(J(three.of('picture')) === '[[10,1],[110,2],[210,3]]' && J(three.of('exposure').filter(([, e]) => e === SHOT || e === COUNT)) === J([[10, SHOT, 1], [110, SHOT, 2], [210, SHOT, 3], [210, COUNT, 0]])
+    && J(three.of('reply')) === J([[600, 1, 0]]) && J(three.of('event')) === J([[600, TO]]) && three.c.takepic_run === null, `one request for 3 frames, stopped at 600 ms: ${J(three.out)}`);
+  const cut = run({ burst: 9, exp: 60 }, [[120, (c) => c.stop(17)]]);
+  ok(J(cut.of('picture')) === '[[60,1],[160,2]]' && J(cut.of('reply')) === J([[160, 1, 0]]) && !cut.of('exposure').some(([, e]) => e === COUNT), `one request for 9, stopped in the second: ${J(cut.out)}`);
+  const full = run({ burst: 3, shots: [1, 255, 255, 2, 3] }, [[600, (c) => c.stop(17)]]);
+  ok(J(full.of('picture')) === '[[10,1],[120,2],[220,3]]', `no shot free twice: the frame waits: ${J(full.of('picture'))}`);
+  const dropped = run({ burst: 9, exp: 60 }, [[120, (c) => c.stop(14)]]);
+  ok(J(dropped.of('picture')) === '[[60,1]]' && J(dropped.of('free')) === '[[160,2]]' && J(dropped.of('reply')) === J([[160, 1, NOT_TAKEN]]), `an abort in the second: its shot goes back: ${J(dropped.out)}`);
+  const open = (events, limit = 60000) => rest(run({ more: false, bulb: limit, end: 1000 }, events));
   ok(J(open([[700, (c) => c.stop(15)]])[0]) === J(['picture', 700, 1, 700]) && J(open([[700, (c) => c.stop(16)]])[0]) === J(['picture', 700, 1, 700]) && J(open([], 500)[0]) === J(['picture', 500, 1, 500]),
     `BULB: to command 15 or 16, or its limit: ${J([open([[700, (c) => c.stop(15)]])[0], open([], 500)[0]])}`);
   const none = open([[700, (c) => c.stop(14)]]);
@@ -106,9 +130,9 @@ export async function takeSeriesSession() {
   const { MODEL } = await import('../src/fw/model.mjs');
   if (!TAKESERIES_BODIES.includes(MODEL)) { ok(false, `${MODEL}: not a body of this test (${TAKESERIES_BODIES.join(', ')})`); return t; }
   const { openRelease } = await import('./test_relseq.mjs'), { setGroup } = await import('./test_seqframes.mjs');
-  const { driveIds, CONTINUE_LOW } = await import('../src/lab/drive.mjs'), { PORTS, FACTS } = await import('../src/fw/ports.mjs');
+  const { driveIds, CONTINUE_LOW, CONTINUE_HIGH } = await import('../src/lab/drive.mjs'), { PORTS, FACTS } = await import('../src/fw/ports.mjs');
   const { openVolume } = await import('../refs/volume.mjs'), { readExif } = await import('../refs/exif.mjs');
-  const [STANDBY, S1_READY, S2_WAIT, S2_SERIES, S2_DONE, RELEASED] = PHASES[FACTS[MODEL].shooting_end ? 'word' : 'controller'];
+  const [STANDBY, S1_READY, S2_WAIT, S2_SERIES, S2_DONE, RELEASED, S2_BURST] = PHASES[FACTS[MODEL].shooting_end ? 'word' : 'controller'];
   const open = async (mutant) => {
     const x = await openRelease(mutant, { camapp: '3' });
     x.ids = driveIds(x.s.lab.image);
@@ -149,6 +173,9 @@ export async function takeSeriesSession() {
   const [least, most] = LISTED[MODEL] ?? [3, 4], AHEAD = Array.from({ length: most - least + 1 }, (_, k) => least + k);
   const whole = (r, under, untaken, up = RELEASED) => J(r.phases) === J([S1_READY, under, up, STANDBY]) && r.complete === 1 && [untaken].flat().includes(r.untaken) && r.replies === r.files.length + r.untaken && r.frees === r.files.length && r.left === 0
     && r.files.every((f, k) => f.number === r.files[0].number + k);
+  // a series by one request: one reply for all
+  const once = (r, under, up = RELEASED) => J(r.phases) === J([S1_READY, under, up, STANDBY]) && r.complete === 1 && r.replies === 1 && r.untaken === 0 && r.frees === r.files.length && r.left === 0
+    && r.files.every((f, k) => f.number === r.files[0].number + k);
   const same = (l, f) => l.every((g) => g.t === f.t && g.N === f.N);
   const ev = (f, of) => Math.log2((f.t / (f.N * f.N)) / (of.t / (of.N * of.N)));
   const three = (l, of) => l.length === 3 && [0, -1, 1].every((v, k) => Math.abs(ev(l[k], of) - v) < 0.4 && Math.abs(ev(l[k].cap, of.cap) - v) < 0.1);
@@ -177,6 +204,22 @@ export async function takeSeriesSession() {
       ok(Math.abs(r.files.length - (high / 20 + 1)) <= 1 && r.files.length > 1 && whole(r, S2_SERIES, AHEAD), `${MODEL}: drive ${HIGH}, S2 held 0.5 s at ${high / 10} frames a second: ${show(r)}`);
       drive(x, SEQUENTIAL);
     }
+    // the electronic shutter's drives; the lab records a picture in some 33 ms of lab time before the next frame's
+    // start, so none is faster than 30 a second (X, E139 and E144; a limit of the lab's). One exposure value, not one
+    // pair: on E129 and E132 it is 1/1000 s F2 for a single picture's 1/500 s F2.8 (X; why is not read)
+    const silent = [...ids.records].filter(([, r]) => r.take && r.silent && !r.highres && !r.procap && [CONTINUE_LOW, CONTINUE_HIGH].includes(r.cont));
+    ok(silent.length > 0, `${MODEL}: the sequential drives with the electronic shutter: ${silent.map(([v]) => v)}`);
+    for (const [v, { cont }] of silent) {
+      drive(x, v);
+      const row = cont === CONTINUE_LOW ? 'low' : 'high', rate = lab.get(ids.speed[row][1]), want = Math.min(rate / 10, 30) / 2 + 1, r = press(x, 500), limit = ids.limit[row][1];
+      ok(r.files.length >= Math.min(want - 2, want * 0.8) && r.files.length <= want + 4 && r.files.length > 1 && once(r, S2_BURST) && same(r.files, r.files[0]) && Math.abs(ev(r.files[0], f0)) < 0.1, `${MODEL}: drive ${v}, the electronic shutter, S2 held 0.5 s at ${rate / 10} frames a second (a single picture ${f0.t} s F${f0.N}): ${show(r)}`);
+      if (limit === null) continue;
+      set(x, limit[1], 3); set(x, limit[0], 1); x.idle(300);
+      const few = press(x, 1200);
+      ok(few.files.length === 3 && few.held === 3 && few.complete === 1 && few.replies === 1 && few.frees === 3 && few.left === 0 && few.phases[3] === STANDBY, `${MODEL}: drive ${v}, the frame limiter at 3: ${show(few)}`);
+      set(x, limit[0], 0);
+    }
+    drive(x, SEQUENTIAL);
     if (ids.limit.low[0]) {
       const [on, count] = ids.limit.low[0];
       set(x, count, 3); set(x, on, 1); x.idle(300);
@@ -200,6 +243,12 @@ export async function takeSeriesSession() {
       ok(three(all.files, f0) && whole(all, S2_SERIES, 0), `${MODEL}: an AE bracket 3F 1 EV, S2 held 1.5 s: ${show(all)}`);
       const each = [2, 1, 0].map((left) => [left, press(x, 30)]);
       ok(three(each.flatMap(([, r]) => r.files), f0) && each.every(([left, r]) => r.files.length === 1 && whole(r, S2_SERIES, left)), `${MODEL}: three short presses: ${each.map(([, r]) => show(r)).join(' | ')}`);
+    }
+    if (!lent) {
+      drive(x, silent[0][0]);
+      const all = press(x, 1500);
+      ok(three(all.files, f0) && [1, 3].includes(all.replies) && all.complete === 1 && all.left === 0 && all.phases[3] === STANDBY, `${MODEL}: the bracket with the electronic shutter, drive ${silent[0][0]}: ${show(all)}`);
+      drive(x, SEQUENTIAL);
     }
     if (ids.bracket.menu !== null) {
       drive(x, SINGLE);
@@ -240,12 +289,37 @@ export async function takeSeriesSession() {
   x?.close();
   const control = async (mutant, what, act) => {
     let y = null;
-    try { y = await open(mutant); drive(y, SEQUENTIAL); const [good, got] = act(y); ok(good, `${MODEL}, the mutant ${mutant}: ${what}: ${got}`); } catch (e) { ok(false, `${MODEL}, the mutant ${mutant}: ${e.message.slice(0, 400)}`); }
+    try { y = await open(mutant); drive(y, SEQUENTIAL); const [good, got] = act(y); ok(good, `${MODEL}, the mutant ${mutant}: ${what}: ${got}`); } catch (e) { ok(false, `${MODEL}, the mutant ${mutant}: ${String(e.stack).slice(0, 600)}`); }
     y?.close();
   };
   await control('takeseries-no-stop', 'the series goes on after S2 is up', (y) => { const r = press(y, 30); return [r.files.length > 2 && r.complete === 0 && r.phases[3] === S2_SERIES, show(r)]; });
   await control('takeseries-no-untaken', 'the shots of the requests not taken are not given back', (y) => { const l = [press(y, 1000), press(y, 1000)]; return [l.some((r) => r.frees < r.files.length || r.left > 0), l.map(show).join(' | ')]; });
-  // the refusals: the bracket the application has not taken, and AP's, whose drive is an electronic one there
+  // AE Bracketing at the dial's AP: the application asks for the bracket's three frames at once and ends the series
+  // with the third, so that one short press takes them all
+  const ap = (y) => {
+    y.pl.run_input({ type: 'switch', id: 'mode_dial', value: AP[MODEL] }); y.idle(1500);
+    for (const k of ['ok', ...new Array(7).fill('right'), 'ok']) y.press(k, 800);
+  };
+  if (AP[MODEL] !== undefined) {
+    let y = null;
+    try {
+      y = await open();
+      ap(y);
+      for (const [ms, under, up] of [[1000, S2_DONE, RELEASED], [30, S2_BURST, S2_BURST]]) {
+        const r = press(y, ms);
+        ok(r.files.length === 3 && three(r.files, r.files[0]) && once(r, under, up), `${MODEL}: AP's AE Bracketing, S2 for ${ms} ms: ${show(r)}`);
+      }
+      ok(y.pl.stand_ins_in_use().includes('S-AEBKT'), `${MODEL}: S-AEBKT listed at AP`);
+    } catch (e) { ok(false, `${MODEL}: AP: ${String(e.stack).slice(0, 600)}`); }
+    y?.close();
+    await control('takepic-no-exposure', 'the application learns of no frame of AP\'s bracket', (z) => {
+      ap(z);
+      const had = counts(z);
+      edge(z, 's1', 'down', 400); edge(z, 's2', 'down', 1000);
+      return [counts(z)[2] === had[2] && z.cam.takepic_shots.size > 0 && phase(z) === S2_BURST, `${counts(z)[2] - had[2]} shots freed, ${z.cam.takepic_shots.size} left, phase ${phase(z)}`];
+    });
+  }
+  // the refusals: the bracket the application has not taken, and a High Res Shot
   const stops = async (what, act, why, pictures = 0) => {
     let y = null, stop = 'none';
     try { y = await open(); act(y); } catch (e) { stop = e.message; }
@@ -262,11 +336,8 @@ export async function takeSeriesSession() {
     await stops('MODE_AUTOBKT kept from before in a sequential drive', (y) => { setGroup(y.s, y.ids.bracket.auto, AE_3F_1EV); drive(y, SEQUENTIAL); press(y, 30); }, why);
     await stops('the same, S2 with S1', (y) => { setGroup(y.s, y.ids.bracket.auto, AE_3F_1EV); drive(y, SEQUENTIAL); edge(y, 's2', 'down', 1500); }, why);
   }
-  if (AP[MODEL] !== undefined) await stops("AP's AE Bracketing", (y) => {
-    y.pl.run_input({ type: 'switch', id: 'mode_dial', value: AP[MODEL] }); y.idle(1500);
-    for (const k of ['ok', ...new Array(7).fill('right'), 'ok']) y.press(k, 800);
-    press(y, 30);
-  }, /S-TAKEPIC: .* electronic shutter: TAKE_EXEC .* is not modelled on /);
+  if (HIGH_RES.includes(MODEL)) await stops('a High Res Shot', (y) => { drive(y, [...y.ids.records].find(([, r]) => r.highres)[0]); press(y, 300); },
+    /^S-TAKEPIC: .*: High Res Shot \(MODE_PIXSHIFT_SR\) .* is not modelled under control camapp 3 /);
   if (!lent) await control('no-aebkt', 'the bracket\'s frames at one exposure', (y) => { bracket(y, AE_3F_1EV); const r = press(y, 1500); return [r.files.length === 3 && same(r.files, r.files[0]), show(r)]; });
   return t;
 }

@@ -9,8 +9,9 @@ follows his Python line for line and gives the same result and state on every ca
 
 Wired are the E-M5 III (E137), whose jobs 0 to 10 run through the firmware's own code (`emu/host/dspjob.mjs`), and the
 copy of the PEN-F, E-M5 II and E-M10 II (E122, E118, E120), whose engine has one slot and an interrupt
-(`docs/model-survey.md` finding 204). No lab session reaches a job by itself yet, because the paths that submit jobs
-(focus stacking, Live Composite, High Res Shot, the hardware copy) are stood in or not run.
+(`docs/model-survey.md` finding 204). No lab session runs a job's program by itself yet: where the OM-1 family's paths
+submit jobs (focus stacking, Live Composite, High Res Shot, Live ND, Live GND) the lab stands in for the job's work, and
+the hardware copy is stood in or not run.
 
 ## How a job runs
 
@@ -44,7 +45,7 @@ one and why.
 |---|---|---|---|
 | 0 | AF image processing | setter writes E+`0x400000`.. | its setter traps in the lab |
 | 1 | two callers, frame and rectangle | | halts at once on its setter's window, timed |
-| 2 | Live Composite, full-sensor combine | +8..+20 and +48..+60 buffer pairs, +28 mode, +64 aux | a full-size frame did not finish in 2 hours |
+| 2 | Live Composite, full-sensor combine | +8..+20 and +48..+60 buffer pairs, +28 mode, +64 aux | a full-size frame did not finish in 2 hours (E143's job 2, stood in: `docs/hle-gaps/4.3.md` 4.3.107) |
 | 3 | focus stacking | 7 buffers, sizes at +36.. | stops: s0 head `0x4a` has no lane rule, and it stores through address registers set by an earlier job |
 | 4 | focus stacking, motion-compensated warp | source, Y/Cb/Cr planes, vector field, sizes 4736 x 3616 to 4480 x 3360 | refused: the stream engine model loses its grammar on its transfers |
 | 5 | focus stacking | 4 buffers, sizes at +24.. | runs, but its stores go to addresses an earlier job sets |

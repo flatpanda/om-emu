@@ -17,14 +17,16 @@
 // advertising, command 12, which E147's manager sends 1 s after the -102 (X), -1: a command's failure is a negative
 // code (D) and nothing can advertise with no controller (I); the code itself is not known, and the manager tests it for
 // 0 alone (E147 0x519103c0, D). A failure ends the pairing there as the -102 does on E143 and E146 (X).
+// isc_olnet, the Wi-Fi daemon, has an access point that comes up (S-A53AP, src/lab/a53ap.mjs).
 import { FirmwareError } from './errors.mjs';
-import { A53Isc, PENDING, PORT } from './a53isc.mjs';
+import { A53Isc, PENDING, POOL_MN, POOL_SIZE } from './a53isc.mjs';
+import { AccessPoint } from './a53ap.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 export const NODE = 4, LOCK_GROUP = 7, FIFO_HEAD = 12, MESSAGE_MAX = 128, STATE_MASK = 0x3000, STATE_RUN = 0x2000;
 export const BELL_ISC = 0x4000, BELL_STOP = 0x8000;
 export const BLE_START = 1, BLE_STOP = 2, BLE_ADVERTISE = 12, BLE_NO_RADIO = -102, BLE_FAILED = -1, BLE_START_NS = 50 * 100e6;
-const CONTROL = 0x97F00C00, LOCKS = 0x97000000, LOCK_STRIDE = 0x40, NODES = 5, POOL_PAGE = 0x2a3fe0;
+const CONTROL = 0x97F00C00, LOCKS = 0x97000000, LOCK_STRIDE = 0x40, NODES = 5, POOL_PAGE = 0x2a3fe0, POOL_BLOCK = 4096;
 
 // a receive FIFO in the machine's memory (sim: read, write)
 export class Fifo {
@@ -65,7 +67,9 @@ export class A53Node {
     this.starts = 0; this.stops = 0;
     this.halted = 0;                 // the power's start count the stop doorbell ended: one node a start
     this.log = [];                   // [kind, detail], the last ones
-    this.mutant = null;              // 'a53-silent': no start-complete (the start's 10 s timer runs out)
+    this.ap = null;                  // S-A53AP, while the A53 runs
+    this.mutant = null;              // 'a53-silent': no start-complete (the start's 10 s timer runs out); 'no-wlan':
+                                     // isc_olnet finds no wlan0
   }
   note(kind, detail) { this.log.push([kind, detail, this.lab.lab_time()]); if (this.log.length > 256) this.log.shift(); }
   u16(a) { const b = this.sim.read(a, 2); return b[0] | b[1] << 8; }
@@ -73,6 +77,13 @@ export class A53Node {
   // whether a core holds node n's FIFO: the node looks again at the next idle point
   held(node) { return ((this.sim.read(LOCKS + LOCK_STRIDE * LOCK_GROUP, 1)[0] >> node) & 1) !== 0; }
   mem() { return { read: (a, n) => this.sim.read(a, n), write: (a, b) => this.sim.write(a, b) }; }
+  // the MN's view of a block it allocated from the shared pool (4 KiB blocks: the iscdrv's shift 12, D)
+  pool() {
+    return { at: (block) => {
+      if (block * POOL_BLOCK >= POOL_SIZE) throw new FirmwareError(`S-A53ISC: block ${block} is outside the shared pool`);
+      return POOL_MN + block * POOL_BLOCK;
+    } };
+  }
   start() {
     const nodes = this.sim.read(CONTROL + 2, 1)[0];
     if ((this.u16(CONTROL) & 0xf000) !== 0x1000 || nodes !== NODES) throw new FirmwareError(`S-A53ISC: the A53 is out of reset with no control block at ${h8(CONTROL)} (magic 0x${this.u16(CONTROL).toString(16)}, ${nodes} nodes)`);
@@ -82,13 +93,16 @@ export class A53Node {
     f.put16(0, STATE_RUN);
     this.starts += 1;
     this.intc.far = 0;
-    this.isc = new A53Isc({ send: (node, port, bytes) => this.out.push([node, port, bytes]), mem: this.mem(), ble: (cmd, rec) => this.ble(cmd, rec) });
+    this.ap = new AccessPoint((what) => this.note('Wi-Fi', what));
+    this.ap.mutant = this.mutant;
+    this.isc = new A53Isc({ send: (node, port, bytes) => this.out.push([node, port, bytes]), mem: this.mem(), pool: this.pool(), ble: (cmd, rec) => this.ble(cmd, rec),
+      olnet: (cmd, data) => this.ap.command(cmd, data) });
     this.note('start', `the A53 runs: node ${NODE}'s FIFO at ${h8(f.at)}, ${f.size} bytes`);
     if (this.mutant !== 'a53-silent') this.isc.start();
   }
   halt(why) {
     if (this.isc === null) return;
-    this.isc = null; this.out = []; this.ble_due = null;
+    this.isc = null; this.ap = null; this.out = []; this.ble_due = null;
     this.stops += 1;
     this.note('stop', why);
   }
@@ -98,6 +112,13 @@ export class A53Node {
     if (cmd === BLE_STOP) return 0;
     if (cmd === BLE_ADVERTISE) return BLE_FAILED;
     throw new FirmwareError(`S-A53ISC: blebridge's command ${cmd} [${[...rec].map((b) => b.toString(16).padStart(2, '0')).join('')}] without a Bluetooth controller was not observed (docs/a53-spec.md 9.3)`);
+  }
+  // a message to a daemon; one no daemon here answers stops the session by name
+  receive(port, data) {
+    try { this.isc.receive(port, data); } catch (e) {
+      if (e instanceof FirmwareError) throw e;
+      throw new FirmwareError(`S-A53ISC: a message to port ${port}: ${e.message}`);
+    }
   }
   // one look at CPU 0's idle point: whether anything was done
   step() {
@@ -122,8 +143,7 @@ export class A53Node {
         done = true;
         if (m.port === 0xff) continue;
         this.note('from', `port ${m.port}, ${m.data.length} bytes: ${[...m.data.subarray(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join(' ')}`);
-        if (m.port === PORT.OLNET_REQ) throw new FirmwareError('S-A53ISC: a request to isc_olnet (port 20), the Wi-Fi daemon: what it answers with no radio was not measured (docs/a53-spec.md 9.2, docs/hle-gaps/4.10.md 4.10.15)');
-        this.isc.receive(m.port, m.data);
+        this.receive(m.port, m.data);
       }
     }
     if (this.ble_due !== null && this.lab.lab_time() >= this.ble_due) { this.ble_due = null; this.isc.bleDone(BLE_NO_RADIO); }

@@ -12,8 +12,10 @@
 //                IFD1's thumbnail is ThumbnailLength bytes at ThumbnailOffset, from its SOI to its one EOI, which decode
 //                to 160 x 120 in the header area (what follows is not looked at: the firmware leaves the last picture's
 //                header there), where the library's destination record had put it. The records' own size is the request's,
-//                and the packet asks for a view, so ImageParam and Jpeg_Result ran. The mutant: the lengths written past
-//                the word Jpeg_Result reads leave Size the header's alone, and the session stops on it
+//                and the packet asks for a view, so ImageParam and Jpeg_Result ran (on SMALL's bodies it asks for none:
+//                their record has TAKE's own size and quality, finding 211, and rec_jpeg_exec makes the view only of an
+//                image of 4990464 bytes or more by its table, E118 0x50502d73, D and X). The mutant: the lengths
+//                written past the word Jpeg_Result reads leave Size the header's alone, and the session stops on it
 //   node emu/test/test_exif_old.mjs [--form] [--session]       (OM_EMU_MODEL=E144 | another of the 16)
 import { openVolume } from '../refs/volume.mjs';
 import { readExif } from '../refs/exif.mjs';
@@ -79,6 +81,7 @@ export async function exifForm() {
   return t;
 }
 
+const SMALL = ['E118'];
 export async function exifSession() {
   const t = tester(), { ok } = t;
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -116,7 +119,7 @@ export async function exifSession() {
       const p = shoot(), L = p.left;
       ok(p.size === want && p.exif === want, `${MODEL}: the picture is ${p.size}, its Exif says ${p.exif}, want ${want}`);
       ok(p.thumb === '' && p.len > 0, `${MODEL}: the thumbnail of ${p.len} bytes: ${p.thumb || 'one 160 x 120 JPEG'}`);
-      ok(L && L.asked[0] >= 4000 && L.asked[0] > L.w && L.asked[1] > L.h && L.view === 1 && L.thumb.at === p.at + TIFF && L.thumb.len === p.len && `${L.w} x ${L.h}` === want,
+      ok(L && L.asked[0] >= 4000 && L.asked[0] > L.w && L.asked[1] > L.h && L.view === (SMALL.includes(MODEL) ? 0 : 1) && L.thumb.at === p.at + TIFF && L.thumb.len === p.len && `${L.w} x ${L.h}` === want,
         `${MODEL}: the library's destination records: the request's ${L?.asked.join(' x ')}, PlayPic ${L?.view}, the thumbnail's ${JSON.stringify(L?.thumb)} (the file's IFD1 at ${p.at} + ${TIFF}, ${p.len} bytes)`);
     }
     // the mutant: the lengths written to the records' next word

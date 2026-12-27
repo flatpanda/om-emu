@@ -1,18 +1,20 @@
 // The picture of a release is the scene at that release (docs/hle-gaps/4.3.md 4.3.69; the body of OM_EMU_MODEL: E143,
 // E146, E147, whose release is S-TAKEPIC's native route):
-//   livePictureSession  the live view on; three presets each taken by S1 and S2, a fourth by a touch release, a moving
-//                    scene by the 2 s self-timer. Each file on the card, read by the independent decoder, is the frame of
-//                    the scene S-CARD kept for its own release, and that scene is the one set for it, at the capture's
-//                    start (the self-timer's: 2 s and more after the press; the control: a frame of the scene at the
-//                    press is another picture). As many scenes and captures are kept as releases ran. Controls: each file
-//                    differs from every other release's frame, and none is black. Before the self-timer PLAY shows the
-//                    picture just taken: the composite's IMG1 is nearer to its frame than to any other's
+//   livePictureSession  the live view on; three presets each taken by S1 and S2, a scene of the tests' own (testscene.mjs)
+//                    by a touch release, their moving one by the 2 s self-timer. Each file on the card, read by the
+//                    independent decoder, is the frame of the scene S-CARD kept for its own release, and that scene is the
+//                    one set for it, at the capture's start (the self-timer's: 2 s and more after the press; the control: a
+//                    frame of the scene at the press is another picture). As many scenes and captures are kept as releases
+//                    ran. Controls: each file differs from every other release's frame, and none is black. Before the
+//                    self-timer PLAY shows the picture just taken: the composite's IMG1 is nearer to its frame than to any
+//                    other's
 //   pictureEditSession  the size of a picture (H-PICSIZE) and playback's edits of it, below
 //   standinViewSession  the size and S-PLAYVIEW's view under camapp 1, on any body
 //   node emu/test/test_livepic.mjs    (OM_EMU_MODEL=E146 / E147 the three; another body the last alone)
 import { fileURLToPath } from 'node:url';
+import { showScene } from './testscene.mjs';
 
-const PRESETS = ['chart', 'static', 'race'], TOUCHED = 'moving', TIMED = 'race', MODE_DRIVE = 0, DRIVE_SELF_2S = 1;
+const PRESETS = ['chart', 'window', 'grey'], TOUCHED = 'still', TIMED = 'moving', MODE_DRIVE = 0, DRIVE_SELF_2S = 1;
 // E147: the drive group's store id and its record of value 4 (MODE_DRIVE 1, MODE_SELF_TIMER 2; X, the body's descriptor)
 const DRIVE_GROUP = 3265, SELF_2S_RECORD = [0, 0, 0, 1, 2];
 const TFT = 2, VIEW_IMG = 1, VIEW_ALL = 0x3f;
@@ -55,16 +57,16 @@ export async function livePictureSession() {
   const { decodeJpeg } = await import('../refs/jpeg.mjs');
   const { MODEL, pl, s, lab, ca, idle, run, key, press, shot } = await open();
   try {
-    const scene = (change) => { run({ type: 'scene', change }); idle(300); };
+    const scene = (change) => { run({ type: 'scene', change }); idle(300); }, own = (name) => { showScene(s, name); idle(300); };
     idle(1500);
     scene({ liveview: true });
     const want = [];                                                 // the scene set for each release
     for (const preset of PRESETS) { scene({ preset }); shot(); want.push(preset); }
     // a touch release: no S2 goes down
-    scene({ preset: TOUCHED });
+    own(TOUCHED);
     run({ type: 'touch', action: 'down', x: 300, y: 200 }); run({ type: 'touch', action: 'up', x: 300, y: 200 });
     idle(4000);
-    want.push(TOUCHED);
+    want.push(`test-${TOUCHED}`);
     // PLAY: the last picture, on the composite's IMG1 alone (the lab's view mask), by the frame's own field
     const framesOf = () => ca.images.map((im) => s.picture_frame(ca.views.get(im.release) ?? null));
     press('play', 1500);
@@ -80,10 +82,11 @@ export async function livePictureSession() {
     ok(shown.length === want.length && shown.at(-1) < NEAR && Math.min(...shown.slice(0, -1)) > FAR * shown.at(-1),
       `${MODEL}: PLAY (${gui}, ${alone.status}): the view's luma error against each picture's frame ${shown.map((x) => x.toFixed(2))}, the last one's the least`);
     press('play', 1500);
-    // the self-timer, a moving scene: the drive screen's last item but one (X, E143 and E146: MODE_DRIVE 1); E147 has
-    // no drive key wired, so there the drive group's own setter with its record of value 4 (as test_audio.mjs sets 30;
-    // after a release it needs more hooks than a play's set has, X)
-    scene({ preset: TIMED });
+    // the self-timer, a moving scene: the drive screen's last item but one (X, E143 and E146: MODE_DRIVE 1, the group's
+    // value 34, the silent 2 s timer, 4.3.111); E147 has no drive key wired, so there the drive group's own setter with
+    // its record of value 4, the mechanical one (as test_audio.mjs sets 30; after a release it needs more hooks than a
+    // play's set has, X)
+    own(TIMED);
     if (MODEL !== 'E147') {
       press('drive');
       s.dial_input('main', -1); idle(400); s.dial_input('main', -1); idle(400);
@@ -96,7 +99,7 @@ export async function livePictureSession() {
     }
     const drive = lab.get(MODE_DRIVE), t0 = lab.lab_time() / 1e9;
     shot(4500);
-    want.push(TIMED);
+    want.push(`test-${TIMED}`);
     const images = ca.images, views = images.map((im) => ca.views.get(im.release) ?? null), timed = views.at(-1);
     ok([images.length, ca.release, ca.views.size, s.scene.captures.length].every((n) => n === want.length) && views.every((v, i) => v?.scene.preset === want[i]),
       `${MODEL}: ${images.length} pictures, ${ca.release} releases, ${ca.views.size} scenes kept, ${s.scene.captures.length} captures (want ${want.length} each), the scenes ${views.map((v) => v?.scene.preset)}, want ${want}`);

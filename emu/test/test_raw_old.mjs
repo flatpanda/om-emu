@@ -68,15 +68,17 @@ export async function rawSession() {
     const types = [];
     lab.observe(R.jpeg.exec, (l, r) => { const b = sim.read((sim.u32((r.a0 >>> 0) + R.packet.fields.pExifParam) >>> 0) + RECORD_AT[MODEL], 2); types.push(b[0] | b[1] << 8); }, 'test: rec_jpeg_exec');
     const shoot = () => { key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(1200); };
-    ok(!rec.fills, `${MODEL}: TAKE's own fill does not write the shot's record here`);
+    // (on the E118 family TAKE's own fills write it, but for the file type: rec.mjs take_fills_old)
+    const from = SOURCES.picture[rec.old_fills() ? 'fills' : 'exifprm'];
+    ok(!rec.fills, `${MODEL}: TAKE's own fill does not write the file type in the shot's record here`);
     idle(1500);
     s.set_group(QUALITY, [HQ, 0]); idle(300); shoot();
-    ok(onCard() === 'P1010001.JPG' && types.join() === '0' && !used().includes('S-NOORF') && said() === 0 && pictureSource(used()) === SOURCES.picture.exifprm,
+    ok(onCard() === 'P1010001.JPG' && types.join() === '0' && !used().includes('S-NOORF') && said() === 0 && pictureSource(used()) === from,
       `${MODEL}: a JPEG quality: the card holds ${onCard()}, the record's type ${types.join()}, nothing said of an .ORF`);
     s.set_group(QUALITY, [HQ, 1]); idle(300); shoot();
     const f = s.storage.files.at(-1), v = openVolume((lba, n) => card.read(lba, n)), e = v.find(f.path.slice(3).replaceAll('\\', '/')), px = decodeJpeg(v.data(e).subarray(0, e.size));
     ok(onCard() === 'P1010001.JPG,P1010002.JPG' && types.join() === '0,0' && px.width === 1600 && px.height === 1200, `${MODEL}: RAW + JPEG: the card holds ${onCard()}, the record's type ${types.join()}, the .JPG ${px.width} x ${px.height}`);
-    ok(used().includes('S-NOORF') && said() === 1 && pictureSource(used()) === `${SOURCES.picture.exifprm} ${SOURCES.no_orf}`, `${MODEL}: RAW + JPEG without its .ORF is said: listed ${used().includes('S-NOORF')}, ${said()} log entries, ${pictureSource(used()).slice(-90)}`);
+    ok(used().includes('S-NOORF') && said() === 1 && pictureSource(used()) === `${from} ${SOURCES.no_orf}`, `${MODEL}: RAW + JPEG without its .ORF is said: listed ${used().includes('S-NOORF')}, ${said()} log entries, ${pictureSource(used()).slice(-90)}`);
     // the mutant: every picture taken for a JPEG
     const own = rec.file_type;
     rec.file_type = function () { own.call(this); return 0; };

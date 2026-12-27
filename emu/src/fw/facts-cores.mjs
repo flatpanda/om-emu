@@ -65,7 +65,7 @@ export function coreRelease(img, starts) {
 }
 
 // CPU 1's own start up to its idle command loop, for a lab that runs core 1 without core 2 (src/lab/cpu1.mjs Cpu1Alone;
-// docs/hle-gaps/4.6.md 4.6.37), read from its entry (coreStarts) by the forms below (D, E137 1.7 / E144 1.2 / E148 1.1):
+// docs/hle-gaps/4.6.md 4.6.39), read from its entry (coreStarts) by the forms below (D, E137 1.7 / E144 1.2 / E148 1.1):
 //   cache_control  the entry's `mov d3,(1032,a2)` (0x50006315 / 0x500070b0 / 0x500075b0)
 //   init           where its `mov imm32,a0; jmp (a0)` goes (0x500063ee / 0x50007189 / 0x50007689)
 //   uart           the UART's character function (0x50000416 / 0x50000409 / 0x50000409): init's first call prints a mark

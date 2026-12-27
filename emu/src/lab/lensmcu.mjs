@@ -118,6 +118,7 @@ export class LensMcu {
     this.position = 0;             // the focus group, pulses from infinity (A-LENSMCU-4)
     this.asked = null;             // the last setFocus's {focus_m, position}
     this.stuck = false;            // a lens that takes the focus drives and does not move (a test's control)
+    this.stopped = null;           // the Av the aperture is stopped down to, null: wide open (stopTo)
     this.zoom = 0;                 // the zoom step the ring is at (S-SCENE's focal length, the nearest step)
     this.frames = [];              // every frame: [name, reply length] (the last ones: PlaySession.trim cuts it)
     this.frames_n = 0;             // the frames, all of them
@@ -192,7 +193,9 @@ export class LensMcu {
     if (cls === 0x60 && code === 0xf0 && f.tx.length === 5) return () => null;             // type 3, command 101
     if (cls === 0xc1 && code === 0x80) return this.state;                                  // id 69, 75
     if (cls === 0xa0 && ((code === 0xb0 && p1 === 0xfe) || (code === 0xb1 && !p1 && !p2))) return () => null;   // type 1
-    if ((cls === 0xb0 || cls === 0xb1) && DRIVE_CODES.has(code)) return this.drive;        // ids 0, 1, 33, 34, 36, 37
+    if ((cls === 0xb0 || cls === 0xb1) && DRIVE_CODES.has(code)) {                   // ids 0, 1, 33, 34, 36, 37
+      return (x) => { this.stopTo(x); return this.drive(); };
+    }
     if (cls === 0xb2 && code === 0xd1) return this.drive;                                  // type 4, command 7
     if (cls === 0xa0 && code === 0xb9) return (x) => { this.focusTo(x); return null; };    // type 4, command 4
     if ((cls === 0xb0 || cls === 0xb1) && code === 0xa2) return (x) => { this.focusTo(x); return new Out().zeros(2).done(); };   // type 3, command 96
@@ -212,6 +215,17 @@ export class LensMcu {
   // but 2 and 96 (0x502b8334..0x502b835c): u16 to the request's +6, u8 +8, u8 +9, and for ids 1, 33, 34, 8192 and
   // 8193 hands the u16 to 0x502b2bcf, which only records it (0xa32caa8c +16, when 0x50126a08 says so); what the
   // fields mean is not read, 0 here (A-LENSMCU-1)
+  // Where the aperture then stands: id 33 (0xd1) closes it to its parameter, an Av in 1/256 (X: the plan's, 1276 for
+  // F5.6), held between the step's widest and narrowest; id 1 (0xd7) opens it, as id 33 with bit 15 set does (the
+  // widest Av with 0x8000, 0x502b804f..0x502b806a, D). The other codes' parameters are not read and leave it (?)
+  stopTo(f) {
+    if (f.code !== 0xd1 && f.code !== 0xd7) return;
+    const av = f.p1 | f.p2 << 8, [wide, narrow] = apertures(this.lens, this.zoom);
+    this.stopped = f.code === 0xd7 || av & 0x8000 || av <= wide ? null : Math.min(av, narrow);
+  }
+  // the f-number the aperture stands at, and as an Av (L_APACTnow)
+  apact() { return this.stopped ?? apertures(this.lens, this.zoom)[0]; }
+  fnumber() { return fnumberOf(this.apact()); }
   drive() { return new Out().u16(0).u8(0).u8(0).done(); }
   version() { return new Out().u16(MCU_VERSION).u16(MCU_CLOCK_KHZ).done(); }
   blockMode() { return new Out().u16(0).u16(0).done(); }
@@ -258,7 +272,7 @@ export class LensMcu {
   // L_ZMENC), a byte (+9), u16 the distance the lens is focused at (+12, L_OBJdst in mm, distance()), u16 the actual
   // aperture (+16, L_APACTnow; its copy at +18 is left alone for this sub-code, bit 0x400), two bytes (+20, +21), 8 u16
   // for the parameter's bit 1 (+22, LAF_DIS_M), and a list of (first parameter, 0 here, + 1) u16 (+40, L_PULSE_M;
-  // 0x8000 ends it). The values S-LENS wrote (status 0x8000, the zoom step, the aperture wide open at that step), the
+  // 0x8000 ends it). The values S-LENS wrote (status 0x8000, the zoom step, the aperture, apact()), the
   // focus group's distance, range and position (A-LENSMCU-4) and 0 elsewhere (A-LENSMCU-1); another parameter is not
   // decoded.
   // id 75 with the sub-code 0x0200 (the second parameter 2), a capture's (camapp.mjs lens_snapshot): bit 1 is set, so
@@ -267,7 +281,7 @@ export class LensMcu {
   // the current state (0x502badc4, D)
   state(f) {
     if (f.p1 !== 0 || (f.p2 !== 6 && f.p2 !== 2)) throw new LensError(`S-LENSMCU: the state frame ${frameName(f)} is not decoded (only [00 06] and [00 02])`);
-    const o = new Out().u32(0x8000).u8(this.zoom).u8(0).u16(this.distance()).u16(apertures(this.lens, this.zoom)[0]).u8(0).u8(0);
+    const o = new Out().u32(0x8000).u8(this.zoom).u8(0).u16(this.distance()).u16(this.apact()).u8(0).u8(0);
     for (let i = 0; i < 8; i++) o.u16(Math.round(this.near() * i / 7));   // the parameter's bit 1: 8 u16
     o.u16(this.position);                                 // the list: one entry
     return o.done();

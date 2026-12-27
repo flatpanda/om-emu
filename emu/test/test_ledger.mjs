@@ -6,7 +6,12 @@
 //                `FAILED (3)`, exit 1. The controls: the same file with every part at hand ends in a bare
 //                `all passed`, exit 0 under --strict-skips too; a failing check beside them ends `FAILED (1)`; with
 //                the child's lines not in the form nothing is named (the form is what carries them). --only runs one
-//                block and names the others as not run; an unknown option is a usage error
+//                block and names the others as not run; an unknown option is a usage error. On stderr bin/test-all.mjs
+//                says while the blocks run how many are done, running and failed, and names a failed one as it ends;
+//                --progress 0 says nothing of the first. --pool also bounds the tests with a number of children of
+//                their own (OM_STRICT_JOBS and the like), unless it is set. Blocks in parts, `what, i of n`, with a
+//                part missing, twice or out of order fail (partsMissing), and every item of a list is in one part
+//                (partOf)
 //   skipLines    no test passes over a body whose block is not here without a word: in test/*.mjs a line that tests
 //                for the file and goes on to the next body names what it leaves out (notRun, a not_run or skipped list),
 //                and none prints a NOT RUN of its own form, which the ledger would not find; made-up lines as controls
@@ -15,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { partOf, partsMissing } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 
@@ -23,6 +29,7 @@ const { take, end, shard, notRun } = shardGate(new URL(import.meta.url));
 let bad = 0;
 if (take("one")) {
   console.log('one: 1/1');
+  if (process.env.LEDGER === 'jobs') console.log(['OM_TEST_JOBS', 'OM_CADUCEUS_JOBS', 'OM_STRICT_JOBS', 'OM_FIELDFAIL_JOBS'].map((k) => process.env[k]).join(' '));
   if (process.env.LEDGER !== 'whole') notRun('a film', 'no checkout');
 }
 if (take("two")) {
@@ -46,7 +53,7 @@ export function ledgerUnits() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-ledger-')), file = path.join(dir, 'blocks.mjs');
   // (the run this is a block of has its own times files)
   const env = { ...process.env };
-  for (const k of ['OM_TEST_BLOCK_TIMES', 'OM_TEST_TIMES', 'LEDGER']) delete env[k];
+  for (const k of ['OM_TEST_BLOCK_TIMES', 'OM_TEST_TIMES', 'LEDGER', 'OM_CADUCEUS_JOBS', 'OM_STRICT_JOBS', 'OM_FIELDFAIL_JOBS']) delete env[k];
   const run = (args, mode) => {
     const r = spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...env, ...(mode ? { LEDGER: mode } : {}) }, timeout: 120000 });
     return { rc: r.status, lines: r.stdout.trimEnd().split('\n'), err: r.stderr };
@@ -71,6 +78,29 @@ export function ledgerUnits() {
     }
     const all = [path.join(EMU, 'bin/test-all.mjs'), '--jobs', '2', '--tests', file], g = run(all, 'gone');
     ok(g.rc === 1 && g.lines.at(-1) === 'FAILED (1)' && g.lines.includes('test-all: block "three" ended without its summary (exit status 0, signal null)'), `a block that ends in the middle: ${JSON.stringify(g.lines.slice(-7))}`);
+    // the progress lines, on stderr alone
+    const LINE = /^test-all: \d+ s: (\d) of 3 blocks done, (\d) running, (\d) failed(; the longest running: (one|two|three), \d+ s)?$/, told = (r) => r.err.split('\n').filter((l) => LINE.test(l));
+    const p1 = run([...all, '--progress', '0.02'], 'bad'), p0 = run([...all, '--progress', '0'], 'bad'), at = told(p1).map((l) => LINE.exec(l));
+    ok(at.length > 1 && at.every((m) => +m[1] + +m[2] <= 3 && +m[2] <= 2) && at.some((m) => +m[2] > 0) && !p1.lines.some((l) => LINE.test(l)), `--progress 0.02: ${JSON.stringify(told(p1).slice(0, 4))}`);
+    for (const r of [p1, p0]) ok(r.rc === 1 && r.err.includes('test-all: block "three" failed (exit status 1, signal null)\n') && !/"(one|two)" failed/.test(r.err), `the failed block named as it ends: ${r.err.slice(-400)}`);
+    ok(told(p0).length === 0, `--progress 0: ${JSON.stringify(told(p0).slice(0, 2))}`);
+    ok(run([...all, '--progress', 'x']).rc === 2, '--progress x is refused');
+    // the tests with a number of children of their own keep to the pool too, but for a variable that is set
+    for (const [pool, own, want] of [['2', '', '2 2 2 2'], ['4', '', '4 3 4 3'], ['2', '5', '2 2 5 2']]) {
+      if (own) env.OM_STRICT_JOBS = own;
+      const j = run([...all, '--pool', pool], 'jobs');
+      ok(j.rc === 0 && j.lines.includes(want), `--pool ${pool}, OM_STRICT_JOBS '${own}': ${JSON.stringify(j.lines.slice(0, 3))}, want ${want}`);
+    }
+    delete env.OM_STRICT_JOBS;
+    // blocks in parts
+    const names = (...l) => l.map((x) => `a, b, ${x}`), list = [...'abcdefg'];
+    ok(partsMissing(['c', ...names('1 of 3', '2 of 3', '3 of 3'), 'd, 1 of 1']).length === 0, 'partsMissing: whole parts');
+    for (const l of [names('1 of 3', '2 of 3'), names('1 of 2', '1 of 2'), names('2 of 2', '1 of 2'), names('1 of 2', '2 of 3'), names('2 of 2')]) ok(partsMissing(l).length === 1, `partsMissing control: ${l.join('; ')}`);
+    ok([1, 2, 3, 9].every((n) => Array.from({ length: n }, (_, i) => partOf(list, [i + 1, n])).flat().sort().join('') === 'abcdefg') && partOf(list, null).length === 7, 'partOf: each item once');
+    fs.writeFileSync(file, BLOCKS.replace('"three"', '"three, 1 of 2"'));
+    const h = run([file], 'whole');
+    ok(h.rc === 1 && h.lines.includes('FAILED (1)'), `a file with a part missing fails: ${JSON.stringify(h.lines)}`);
+    fs.writeFileSync(file, BLOCKS);
     const o = run([file, '--only', 'three']);
     ok(o.rc === 0 && !o.lines.includes('one: 1/1') && o.lines.includes('three: 1/1') && ends(o, ['   outside the blocks: 2 other blocks -- --only three', 'all passed; 1 not run']), `--only three: ${JSON.stringify(o.lines)}`);
     ok(run([file, '--only', 'four']).rc === 1, '--only with no block of that name is refused');

@@ -9,8 +9,14 @@
 //                  area's box in the corner of the screen. Negative control: the mutant lv-unzoomed, which ignores the
 //                  area and its rate, leaves every edge where it was
 //   edgeSession    (firmware) the same three bodies: the area moved to the lower right corner, at 14x, 10x and 3x and at
-//                  Image Aspect 4:3 and 1:1: its middle is the application's (LIMITS), the window lies in the frame, no
-//                  further from that middle than the frame's edge asks, and shows no row or column twice
+//                  Image Aspect 4:3, 3:2, 16:9 and 1:1: its middle is the application's (LIMITS), the part of the window
+//                  H-REQ takes lies in the frame, no further from that middle than the frame's edge asks, and shows no
+//                  row or column twice
+//   aspectSession  (firmware) the same three bodies, at Image Aspect 4:3, 3:2, 16:9 and 1:1 (docs/hle-gaps/4.2.md 4.2.22):
+//                  the enlarged picture fills the whole view of the TFT, of the EVF and of the HDMI output with the squares
+//                  7 times as wide, the plain one the aspect ratio's rectangle, before and after; the
+//                  Digital Tele-converter's keeps that rectangle, and a 16:9 file has its squares. Negative control: the
+//                  mutant magnify-in-aspect, whose enlarged picture leaves the 1:1 view's sides black
 //                  On E143 also under control camapp 1, where S-LVMAGNIFY answers for the shooting component
 //                  (src/lab/lvmagnify.mjs; docs/model-survey.md finding 187): the same areas at every step as the
 //                  component itself gives under camapp 3
@@ -20,7 +26,8 @@
 //   standInSession (firmware) on the bodies without the component, OM_EMU_MODEL one of STAND_IN (bin/test.mjs runs
 //   E118,
 //                  E120, E122, E139, E144 and E148): the chart's edges at each step as in magnifySession, the way out
-//                  by OK and by PLAY, the capability's state put back after each. Negative control: the mutant
+//                  by OK and by PLAY, the capability's state put back after each, and at Image Aspect 16:9 the same enlarged
+//                  picture over the whole view. Negative control: the mutant
 //                  no-lvmagnify, which leaves the requests to S-TRAACK: the screen says 10x and no edge moves. Then the
 //                  button with the Digital Tele-converter's value (docs/hle-gaps/4.9.md 4.9.13): one press puts settings
 //                  34 and 33 at 1 and 200 and the edges twice as far from the middle, a second one both as before.
@@ -30,7 +37,7 @@
 //                  JPEG, decoded; the file's Exif keeps 5184 x 3888 and says DigitalZoomRatio 200 / 100; off, both as
 //                  before. Magnified, the picture is the same with the converter on and off, and a shot from there is not
 //                  magnified. Negative control: the mutant tele-unzoomed, which ignores the ratio
-//   node emu/test/test_lvloupe.mjs [--units] [--rules] [--session | --magnify | --edge | --tele] [--stand-in]
+//   node emu/test/test_lvloupe.mjs [--units] [--rules] [--session | --magnify | --edge | --aspect | --tele] [--stand-in]
 //                  (OM_EMU_MODEL=E143, E146 or E147 for a session, one of STAND_IN for --stand-in)
 const J = JSON.stringify;
 
@@ -68,6 +75,9 @@ export async function lvLoupeUnits() {
   const kept_in = (...a) => { const w0 = magnifyWindow(words(...a), Z); return w0 && [...w0.at, w0.part].map((v) => +v.toFixed(4)); };
   ok(J([kept_in(0, 0, 100), kept_in(20, -30, 1000), kept_in(67, 71, 300), kept_in(-67, -71, 300), kept_in(42, 71, 300)]) === J([null, [0.6, 0.35, 0.1], [0.8333, 0.8333, 0.3333], [0.1667, 0.1667, 0.3333], [0.71, 0.8333, 0.3333]]),
     `magnify's window: ${J([kept_in(0, 0, 100), kept_in(20, -30, 1000), kept_in(67, 71, 300), kept_in(-67, -71, 300), kept_in(42, 71, 300)])}`);
+  // the view's shape on the TFT, 3:2 of the 4:3 frame: the area's own height keeps it in, not the window's
+  const wide = magnifyWindow(words(67, 71, 300), Z, null, [1, 8 / 9]).at.map((v) => +v.toFixed(4)), low = magnifyWindow(words(20, 60, 300), Z, null, [1, 8 / 9]).at.map((v) => +v.toFixed(4));
+  ok(J([wide, low]) === J([[0.8333, 0.8519], [0.6, 0.8]]), `the window about a 3:2 area: ${J([wide, low])}`);
   const box = [0.45, 0.5, 0.55, 0.6];
   ok(inWindow(box, null) === box, 'no window: the box as it is');
   const b = inWindow(box, { at: [0.5, 0.5], part: 0.25 }).map((v) => +v.toFixed(6));
@@ -147,19 +157,20 @@ async function run(mutant, steps, options = {}) {
       }
       return [w, h, px];
     };
-    const { zoomFns } = await import('../src/lab/lvarea.mjs'), at = zoomFns(lab.image).magnify;
+    const { zoomFns, areaFns } = await import('../src/lab/lvarea.mjs'), at = zoomFns(lab.image).magnify;
     const words = () => { const b = lab.sim.read(at.x, 6); return [0, 2, 4].map((k) => (b[k] | b[k + 1] << 8) << 16 >> 16); };      // the area's middle and its rate
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(60); pl.run_input({ type: 'key', id, action: 'up' }); idle(400); };
     const act = { wait: (ms) => idle(+ms), scene: (preset) => { pl.run_input({ type: 'scene', change: preset === 'off' ? { liveview: false } : { preset, liveview: true } }); idle(300); },
       set: (v) => { pl.run_input({ type: 'token', token: `SET:${v}` }); idle(300); }, dial: (n) => { pl.run_input({ type: 'dial', id: 'main', detents: +n }); idle(400); },
+      aspect: (v) => act.set(`${s.lv_native() ? areaFns(lab.image).aspect : 0}=${v}`), plug: () => { pl.run_input({ type: 'hdmi', action: 'plug' }); idle(2500); },
       shot: () => { for (const [id, action, ms] of [['s1', 'down', 600], ['s2', 'down', 700], ['s2', 'up', 0], ['s1', 'up', 2500]]) { pl.run_input({ type: 'key', id, action }); idle(ms); }
         const vol = new FatVolume((lba, n) => card.read(lba, n), mbrPartition(card.read(0, 1)).start), name = s.camapp.images.at(-1)?.file?.path.split('\\').slice(1).join('/'), e = name ? vol.find(name) : null;
         r.shots.push({ step: r.steps.length, capture: s.capture_frame, file: e ? vol.data(e) : null }); } };
     for (const t of steps) {
       const [k, v] = t.split(':');
       (act[k] ?? (() => key(k)))(v);
-      r.steps.push({ name: t, picture: picture(), window: s.lv_window(), tele: s.lv_tele && [s.lv_tele.on, s.lv_tele.ratio], area: words(), state: lab.sim.u32(magnifyFns(lab.image).state) >>> 0 });
+      r.steps.push({ name: t, picture: picture(), window: s.lv_window(), tele: s.lv_tele && [s.lv_tele.on, s.lv_tele.ratio], area: words(), geometry: s.lv?.geometry, device: s.device, hdmi: s.hdmi_view?.sent ?? null, state: lab.sim.u32(magnifyFns(lab.image).state) >>> 0 });
     }
     r.used = pl.stand_ins_in_use();
   } catch (e) { r.error = e.stack.slice(0, 900); }
@@ -186,7 +197,8 @@ const near = (a, b, tol) => a !== undefined && Math.abs(a - b) <= tol;
 // The chart is 3 m away at 25 mm on 17.4 mm: its squares of 0.1 m are 800 * 0.1 * 25 / (17.4 * 3) = 38.3 pixels of the
 // live view's 800, one edge in the middle. The row: above the picture's middle, in the squares, clear of the marks (the AF frame's corners
 // with the converter begin 4 rows below it).
-const SQUARE = 800 * 0.1 * 25 / (17.4 * 3), ROW = 226, [LEFT, RIGHT] = [52, 848];
+// Magnified, the picture is the view's 900 wide (4.2.22): FULL times the rate's.
+const FULL = 900 / 800, SQUARE = 800 * 0.1 * 25 / (17.4 * 3), ROW = 226, [LEFT, RIGHT] = [52, 848];
 // by body a button's setting and the button, and the setting's value for the Digital Tele-converter; 3352 is Magnify's
 const LOUPE = { E143: ['set:571=3352', 'front1', '2108'], E146: ['set:571=3352', 'front1', '2108'], E147: ['set:49=3352', 'ael', '2136'] };
 
@@ -208,19 +220,19 @@ export async function magnifySession() {
   };
   squares(plain, SQUARE, 0, 'the live view');
   squares(frame, SQUARE, 0, 'the area\'s frame over it (the first press)');
-  squares(x10, 10 * SQUARE, 0, '10x (the second press)');
-  squares(x14, 14 * SQUARE, 0, '14x (the main dial)');
+  squares(x10, 10 * FULL * SQUARE, 0, '10x (the second press)');
+  squares(x14, 14 * FULL * SQUARE, 0, '14x (the main dial)');
   // an arrow moves the area by 4 / 200 of the frame, so the picture 14 times as far the other way
-  squares(right, 14 * SQUARE, -14 * 800 * 4 / 200, '14x, the area moved right');
+  squares(right, 14 * FULL * SQUARE, -14 * 900 * 4 / 200, '14x, the area moved right');
   ok(box[2].at - box[1].at >= 2, `${MODEL}: the area's box moves right with it: ${J(box)}`);
   ok(box[0].width > box[1].width && near(box[4].width, box[0].width, 1), `${MODEL}: the box is smaller at 14x than at 10x: ${J(box)}`);
-  squares(down, 14 * SQUARE, -14 * 800 * 4 / 200, '14x, the area moved down (the columns stay)');
-  squares(back, 10 * SQUARE, -10 * 800 * 4 / 200, '10x again, where the area was moved to');
+  squares(down, 14 * FULL * SQUARE, -14 * 900 * 4 / 200, '14x, the area moved down (the columns stay)');
+  squares(back, 10 * FULL * SQUARE, -10 * 900 * 4 / 200, '10x again, where the area was moved to');
   squares(out, SQUARE, 0, 'magnify left with OK');
   // the rows' edges in a column 60 pixels right of the middle, clear of the marks: down moves the area by 8 / 200 of the
-  // frame's height, so the middle edge leaves the picture at the top and the square below it comes in
+  // frame's height (675 of the view's rows), so the middle edge leaves the picture at the top and the square below it comes in
   const column = ([w, h, px]) => { const lit = (y) => px[4 * (y * w + w / 2 + 60) + 1] > 154, out = []; for (let y = 1; y < h; y++) if (lit(y) !== lit(y - 1)) out.push(y); return out; };
-  const y0 = column(r.steps[7].picture), y1 = column(r.steps[8].picture), y2 = 300 - 14 * 600 * 8 / 200 + 14 * SQUARE;
+  const y0 = column(r.steps[7].picture), y1 = column(r.steps[8].picture), y2 = 300 - 14 * 675 * 8 / 200 + 14 * FULL * SQUARE;
   ok(y0.length === 1 && near(y0[0], 300, 3) && y1.length === 1 && near(y1[0], y2, 3), `${MODEL}: the rows' edge at 14x and after down: ${J([y0, y1])}, want 300 and ${y2.toFixed(1)}`);
   notes.push(`${MODEL}: ${J(r.steps.map((t) => [t.name, t.window]))}; boxes ${J(box)}; the rows' edge ${y0} -> ${y1}`);
   if (MODEL === 'E143') {
@@ -236,7 +248,7 @@ export async function magnifySession() {
 }
 
 // the application's limits of the area's middle, in 1/200 of the frame, by Image Aspect and rate (X, the three bodies)
-const LIMITS = { '4:3': { 1400: [93, 94], 1000: [90, 92], 300: [67, 71] }, '1:1': { 300: [42, 71] } }, ASPECT = 269;
+const LIMITS = { '4:3': { 1400: [93, 94], 1000: [90, 92], 300: [67, 71] }, '3:2': { 300: [67, 56] }, '16:9': { 300: [67, 41] }, '1:1': { 300: [42, 71] } }, ASPECT = 269;
 export async function edgeSession() {
   const bad = [];
   let checks = 0;
@@ -244,16 +256,16 @@ export async function edgeSession() {
   const { MODEL } = await import('../src/fw/model.mjs');
   if (!LOUPE[MODEL]) return { checks: 1, bad: [`${MODEL}: run with OM_EMU_MODEL=E143, E146 or E147`] };
   const [set, button] = LOUPE[MODEL], corner = [...Array(26).fill('right'), ...Array(14).fill('down')];
-  const steps = ['wait:1500', 'scene:chart', set, 's1', button, button, 'dial:1', ...corner, 'dial:-1', 'dial:-3', 'ok', `set:${ASPECT}=4`, button, button, 'dial:-3', ...corner];
+  const steps = ['wait:1500', 'scene:chart', set, 's1', button, button, 'dial:1', ...corner, 'dial:-1', 'dial:-3', 'ok', ...[2, 3, 4].flatMap((a) => [`set:${ASPECT}=${a}`, button, button, 'dial:-3', ...corner, 'ok'])];
   const r = await run(undefined, steps);
   ok(!r.error && r.steps.length === steps.length, `${MODEL}: every step runs: ${r.error}`);
   if (r.error) return { checks, bad };
-  const at14 = 6 + corner.length;
-  for (const [i, aspect] of [[at14, '4:3'], [at14 + 1, '4:3'], [at14 + 2, '4:3'], [steps.length - 1, '1:1']]) {
-    const { area: [x, y, rate], window: v, picture: [w, h, px] } = r.steps[i], want = LIMITS[aspect][rate], what = `${MODEL}, ${aspect}, the corner at ${rate / 100}x`;
+  const at14 = 6 + corner.length, end = (k) => at14 + 4 + k * (corner.length + 5) + corner.length + 3;     // (each aspect's last arrow)
+  for (const [i, aspect] of [[at14, '4:3'], [at14 + 1, '4:3'], [at14 + 2, '4:3'], [end(0), '3:2'], [end(1), '16:9'], [end(2), '1:1']]) {
+    const { area: [x, y, rate], window: v, picture: [w, h, px], geometry: g } = r.steps[i], half = v ? g.src.map((n, k) => v.part * n / g.frame[k] / 2) : [], want = LIMITS[aspect][rate], what = `${MODEL}, ${aspect}, the corner at ${rate / 100}x`;
     ok(J([x, y]) === J(want), `${what}: the area's middle ${x}, ${y}, want ${want}`);
-    const off = v ? v.at.map((c, k) => Math.abs(c - 0.5 - [x, y][k] / 200)) : [1, 1], over = v ? [x, y].map((c) => Math.max(0, 0.5 + c / 200 + v.part / 2 - 1)) : [0, 0];
-    ok(v && v.at.every((c) => c - v.part / 2 > -1e-9 && c + v.part / 2 < 1 + 1e-9) && off.every((d, k) => Math.abs(d - over[k]) < 1e-9), `${what}: the window ${J(v)} is in the frame, off the area's middle by ${off}, want ${over}`);
+    const off = v ? v.at.map((c, k) => Math.abs(c - 0.5 - [x, y][k] / 200)) : [1, 1], over = v ? [x, y].map((c, k) => Math.max(0, 0.5 + c / 200 + half[k] - 1)) : [0, 0];
+    ok(v && v.at.every((c, k) => c - half[k] > -1e-9 && c + half[k] < 1 + 1e-9) && off.every((d, k) => Math.abs(d - over[k]) < 1e-9), `${what}: the window ${J(v)} is in the frame, off the area's middle by ${off}, want ${over}`);
     // the chart's squares reach the picture's lower edge: the last rows are not one row again and again
     const row = (n) => { let sum = 0; for (let k = 0; k < w; k += 7) sum += px[4 * (n * w + k) + 1]; return sum; };
     if (i === at14 + 2) ok(new Set(Array.from({ length: 30 }, (_, k) => row(h - 1 - k))).size > 3, `${what}: the picture's last rows differ`);
@@ -261,10 +273,73 @@ export async function edgeSession() {
   return { checks, bad };
 }
 
+// The view of each output, and the rectangle an aspect ratio has in it: the TFT's in panel pixels; the EVF's (as the
+// firmware's style leaves it) and the HDMI output's from the firmware's own view and lvArea's fit (test_lvarea.mjs)
+const RECTS = { 1: [[800, 600], [50, 0]], 2: [[900, 600], [0, 0]], 3: [[900, 506], [0, 47]], 4: [[600, 600], [150, 0]] };
+const EVF_VIEW = { E143: [[1596, 1080], [2, 4]], E146: [[1596, 1080], [2, 4]], E147: [[1024, 768], [0, 0]] };
+export async function aspectSession() {
+  const bad = [], notes = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  if (!LOUPE[MODEL]) return { checks: 1, bad: [`${MODEL}: run with OM_EMU_MODEL=E143, E146 or E147`], notes };
+  const [set, button, converter] = LOUPE[MODEL], tele = set.replace('3352', converter), rect = (g) => g && [g.size, g.at];
+  // the squares of a step's picture over the middle of its rectangle g, `times` as wide as plain ones: the frame's 1440
+  // columns are the squares' unit, whatever part of them the rectangle shows. up: the row above the middle, in heights of
+  // the rectangle, and side: the pixels left out at its sides, both clear of the marks
+  const squares = (st, g, times, up = 74 / 600, side = 20) => {
+    const wide = g.size[0] / 2 - side, unit = g.size[0] / g.src[0] * 1440 * 0.1 * 25 / (17.4 * 3), y = g.at[1] + Math.round(g.size[1] * (0.5 - up)), mid = g.at[0] + g.size[0] / 2 - st.picture[0] / 2;
+    const got = edges(st.picture, y, 0, st.picture[0]).map((x) => x - mid).filter((x) => Math.abs(x) < wide);
+    const step = times * unit, n = Math.floor((wide - 4) / step), all = Array.from({ length: 2 * n + 1 }, (_, k) => (k - n) * step);
+    return [all.every((x) => got.some((v) => near(v, x, 3))) && got.every((v) => near(v, Math.round(v / step) * step, 3)), `${got.length} edges in row ${y}, ${J(got.slice(0, 12).map((x) => +x.toFixed(1)))}, want every ${(times * unit).toFixed(1)}`];
+  };
+  const loupe = (a) => [`set:${ASPECT}=${a}`, button, button, 'dial:-1', 'ok', 'wait:300'], on = [1, 2, 3, 4].flatMap(loupe);
+  const steps = ['wait:1500', 'scene:chart', set, 's1', ...on, 'lv', 'wait:1200', 's1', ...on, 'lv', 'wait:1200', 's1', 'plug', ...on];
+  const r = await run(undefined, steps, { hdmi: 'on' });
+  ok(!r.error && r.steps.length === steps.length, `${MODEL}: every step runs: ${r.error}`);
+  if (r.error) return { checks, bad, notes };
+  const first = [4, 4 + on.length + 3, 4 + 2 * (on.length + 3) + 1];
+  // (an aspect ratio set while the histogram runs waits for the application's next view, test_lvarea.mjs: the plain
+  // rectangle is looked at after magnify. The rate is kept: 10x, then 7x at the first aspect ratio and what the dial makes of it at the next ones)
+  const rate = (st) => Math.round(100 / st.window.part) / 100;
+  // (0.23: the row above the AF frame's corners in E147's viewfinder)
+  for (const [name, i0, view, device] of [['the TFT', first[0], [[900, 600], [0, 0]], 'tft'], ['the EVF', first[1], EVF_VIEW[MODEL], 'evf'], ['the TFT, HDMI open', first[2], [[900, 600], [0, 0]], 'tft']]) {
+    for (const a of [1, 2, 3, 4]) {
+      const at = i0 + 6 * (a - 1), [, , , big, , out] = r.steps.slice(at, at + 6), what = `${MODEL}, ${name}, Image Aspect ${a}`;
+      // (with the HDMI output open the panel's plain rectangle has the shape alone: lvarea.mjs areaOn)
+      const plain = device === 'tft' ? J(rect(out.geometry)) === J(RECTS[a]) : near(out.geometry.size[0] / out.geometry.size[1], [4 / 3, 3 / 2, 16 / 9, 1][a - 1], 0.01);
+      ok(big.device === device && big.window !== null && J(rect(big.geometry)) === J(view) && out.window === null && plain,
+        `${what}: magnified the whole view, then its own rectangle: ${J([big, out].map((st) => [st.device, st.window, rect(st.geometry)]))}, want ${J(view)}`);
+      for (const [st, times] of [[big, big.window ? rate(big) : 0], [out, 1]]) { const [good, said] = squares(st, st.geometry, times, ...(times > 1 && device === 'evf' && MODEL === 'E147' ? [0.23] : [])); ok(good, `${what}, ${times}x: ${said}`); }
+      if (name === 'the TFT, HDMI open') ok(J(rect(big.hdmi)) === J([[1920, 1080], [0, 0]]) && near(big.hdmi.src[0], 1440, 2) && near(big.hdmi.src[1], 810, 1) && J(out.hdmi.size) === J([[1440, 1620, 1920, 1080][a - 1], 1080]),
+        `${what}, the output: ${J([big, out].map((st) => st.hdmi))}`);
+    }
+  }
+  // the converter at the same aspect ratios (the menu between: the next view): its picture keeps their rectangle; a file
+  // at 16:9
+  const { decodeJpeg } = await import('../src/lab/jpeg.mjs');
+  const c = await run(undefined, ['wait:1500', 'scene:chart', tele, 's1', button, ...[2, 4, 3].flatMap((a) => [`set:${ASPECT}=${a}`, 'menu', 'menu']), 'shot', button]), T = c.steps;
+  ok(!c.error, `${MODEL}, the converter's session: ${c.error}`);
+  for (const [i, a, times] of c.error ? [] : [[4, 1, 2], [7, 2, 2], [10, 4, 2], [13, 3, 2], [14, 3, 2], [15, 3, 1]]) {
+    const [good, said] = squares(T[i], T[i].geometry, times, ...(times === 2 ? [0.2, 70] : []));
+    ok(J(rect(T[i].geometry)) === J(RECTS[a]) && good, `${MODEL}, the converter ${times === 2 ? 'on' : 'off'}, Image Aspect ${a}: ${J(rect(T[i].geometry))}; ${said}`);
+  }
+  const file = c.shots[0]?.file, d = file ? decodeJpeg(file) : null;
+  const inFile = d ? crossings((x) => d.components[0].samples[Math.round(d.height * 0.4) * d.components[0].width + x], d.width, 4, d.width - 4).map((x) => x * 800 / d.width) : [];
+  ok(d && near(d.width / d.height, 16 / 9, 0.01) && every(inFile, 2 * SQUARE, 0, -398, 398, 4.5), `${MODEL}, the converter's file at 16:9: ${d && [d.width, d.height]}, ${J(inFile.map((x) => +x.toFixed(1)))}`);
+  // the control
+  const m = await run('magnify-in-aspect', ['wait:1500', 'scene:chart', set, 's1', `set:${ASPECT}=4`, button, button, 'dial:-1']), last = m.steps.at(-1);
+  const side = (st) => { const [w, , px] = st.picture; let n = 0; for (let x = 20; x < 140; x++) n += px[4 * (226 * w + x) + 1]; return n / 120; };
+  ok(!m.error && J(rect(last.geometry)) === J(RECTS[4]) && side(last) < 20 && side(r.steps[first[0] + 21]) > 40, `${MODEL}, the mutant magnify-in-aspect keeps the 1:1 rectangle and its black sides: ${m.error ?? J([rect(last.geometry), side(last), side(r.steps[first[0] + 21])])}`);
+  notes.push(`${MODEL}: ${J(first.map((i0) => [1, 2, 3, 4].map((a) => rate(r.steps[i0 + 6 * (a - 1) + 3]))))} times; EVF ${J(rect(r.steps[first[1]].geometry))}`);
+  return { checks, bad, notes };
+}
+
 // the Digital Tele-converter's value for STAND_IN's button (E148's: the later builds', as LOUPE's E147)
 const TELE_VALUE = { E148: '2136' }, TELE = '34';
 // The bodies whose shooting component does not run: a button's setting with Magnify's value (E122's EXP button has it
-// from the start), the button, the live view's width on the 720 pixels of the screen, and the rate one click of the
+// from the start), the button, the plain live view's width on the 720 pixels of the screen, all of which the enlarged
+// picture fills (docs/hle-gaps/4.2.md 4.2.22), and the rate one click of the
 // dial gives from 10x (E133's goes the other way)
 const STAND_IN = { E118: ['set:571=2268', 'shortcut', 640], E120: ['set:571=2268', 'shortcut', 640], E122: ['wait:1', 'exp', 640], E125: ['set:571=2274', 'ael', 640],
   E130: ['set:47=2274', 'custom_key', 640], E133: ['set:47=2274', 'custom_key', 640, 7], E134: ['set:570=3352', 'ael', 640], E137: ['set:570=3352', 'ael', 640], E139: ['set:570=3352', 'ael', 640],
@@ -275,23 +350,25 @@ export async function standInSession() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL } = await import('../src/fw/model.mjs');
   if (!STAND_IN[MODEL]) return { checks: 1, bad: [`${MODEL}: run with OM_EMU_MODEL one of ${Object.keys(STAND_IN)}`], notes };
-  const [set, button, view, turned = 14] = STAND_IN[MODEL], square = view * 0.1 * 25 / (17.4 * 3), STOPPED = 0x02010202;
-  const steps = ['wait:500', 'scene:chart', set, 's1', button, button, 'dial:1', 'right', 'down', 'dial:-1', 'ok', button, button, 'play'];
+  const [set, button, view, turned = 14] = STAND_IN[MODEL], square = view * 0.1 * 25 / (17.4 * 3), FULL_VIEW = 720, big = FULL_VIEW * 0.1 * 25 / (17.4 * 3), STOPPED = 0x02010202;
+  const steps = ['wait:500', 'scene:chart', set, 's1', button, button, 'dial:1', 'right', 'down', 'dial:-1', 'ok', button, button, 'play', 'play', 'aspect:3', 's1', button, button, 'ok', 'wait:300'];
   const r = await run(undefined, steps), say = (l) => J(l.map((x) => +x.toFixed(1)));
   ok(!r.error && r.steps.length === steps.length, `${MODEL}: every step runs: ${r.error}`);
   if (r.error) return { checks, bad, notes };
   // the edges in a row above the middle as far as the view has no marks: plain, the icons at the sides are left out
-  const seen = (t, to) => edges(t.picture, 181, 0, 720).filter((x) => Math.abs(x) < to), wide = view / 2 - 12, step = 3 / 200;
+  const seen = (t, to) => edges(t.picture, 181, 0, 720).filter((x) => Math.abs(x) < to), wide = FULL_VIEW / 2 - 45, step = 3 / 200;
   for (const [i, size, at, what] of [[3, 1, 0, 'the live view'], [4, 1, 0, 'the area\'s frame over it (the first press)'], [5, 10, 0, '10x (the second press)'], [6, turned, 0, `${turned}x (the main dial)`],
-    [7, turned, -turned * view * step, 'the area moved right by 3 / 200 of the frame'], [8, turned, -turned * view * step, 'moved down (the columns stay)'], [9, 10, -10 * view * step, '10x again, where it was moved to'],
-    [10, 1, 0, 'left with OK'], [12, 10, -10 * view * step, 'magnified again: the area is kept']]) {
-    const to = size === 1 ? 280 : wide, got = seen(r.steps[i], to);
-    ok(every(got, size * square, at, -to, to), `${MODEL}, ${what}: edges every ${(size * square).toFixed(1)} pixels from ${at.toFixed(1)}: ${got.length}, ${say(got)}`);
+    [7, turned, -turned * FULL_VIEW * step, 'the area moved right by 3 / 200 of the frame'], [8, turned, -turned * FULL_VIEW * step, 'moved down (the columns stay)'], [9, 10, -10 * FULL_VIEW * step, '10x again, where it was moved to'],
+    [10, 1, 0, 'left with OK'], [12, 10, -10 * FULL_VIEW * step, 'magnified again: the area is kept'], [18, 10, -10 * FULL_VIEW * step, 'magnified at Image Aspect 16:9'], [20, FULL_VIEW / view, 0, 'left with OK at 16:9']]) {
+    const to = size < 2 ? 280 : wide, got = seen(r.steps[i], to), one = size < 2 ? square : big;
+    ok(every(got, size * one, at, -to, to), `${MODEL}, ${what}: edges every ${(size * one).toFixed(1)} pixels from ${at.toFixed(1)}: ${got.length}, ${say(got)}`);
   }
+  const shape = (i) => { const g = r.steps[i].geometry; return g && [g.size, g.at]; };
+  ok([5, 6, 7, 8, 9, 12, 18].every((i) => J(shape(i)) === '[[720,480],[0,0]]') && [3, 4, 10].every((i) => J(shape(i)) === '[[640,480],[40,0]]') && [17, 20].every((i) => J(shape(i)) === '[[720,404],[0,38]]'), `${MODEL}: the enlarged picture fills the view: ${J(r.steps.map((t, i) => [t.name, shape(i)]))}`);
   // the edge of two rows of squares, in a column 60 pixels right of the middle: down moves the area by 6 / 200 of the
-  // height
-  const column = ([w, h, px]) => { const lit = (y) => px[4 * (y * w + w / 2 + 60) + 1] > 154, out = []; for (let y = 30; y < h - 30; y++) if (lit(y) !== lit(y - 1)) out.push(y); return out; };
-  const y0 = column(r.steps[7].picture), y1 = column(r.steps[8].picture), y2 = 240 - turned * 480 * 6 / 200;
+  // frame's height, 540 of the view's rows
+  const column = ([w, h, px]) => { const lit = (y) => px[4 * (y * w + w / 2 + 60) + 1] > 154, out = []; for (let y = 6; y < h - 6; y++) if (lit(y) !== lit(y - 1)) out.push(y); return out; };
+  const y0 = column(r.steps[7].picture), y1 = column(r.steps[8].picture), y2 = 240 - turned * 540 * 6 / 200;
   ok(y0.some((y) => near(y, 240, 3)) && y1.some((y) => near(y, y2, 3)) && !y1.some((y) => near(y, 240, 3)), `${MODEL}: the rows' edge before and after down: ${J([y0, y1])}, want 240 and ${y2.toFixed(1)}`);
   ok(r.steps[13].window === null, `${MODEL}: PLAY leaves the enlarged picture: ${J(r.steps[13].window)}`);
   // running with the AF frame's area, 0x01010102; E120 has 0x01030202 while the picture is enlarged (X)
@@ -394,7 +471,7 @@ export async function teleSession() {
   ok(!r.error && r.steps.length === steps.length, `${MODEL}: every step runs: ${r.error}`);
   if (r.error) return { checks, bad, notes };
   for (const [i, size, what] of [[2, 1, 'off'], [4, 1, 'off, the button set'], [5, 2, 'on'], [6, 2, 'on, after a shot'], [7, 2, 'the picture in playback'], [8, 2, 'back from playback'],
-    [11, 2, 'the frame of magnify\'s area'], [12, 10, 'magnified: the rate is of the whole sensor'], [14, 2, 'magnify left'], [16, 1, 'off again'], [17, 1, 'off, after a shot']]) {
+    [11, 2, 'the frame of magnify\'s area'], [12, 10 * FULL, 'magnified: the rate is of the whole sensor, on the whole view'], [14, 2, 'magnify left'], [16, 1, 'off again'], [17, 1, 'off, after a shot']]) {
     ok(every(e[i], size * SQUARE, 0, LEFT - 448, RIGHT - 452), `${MODEL}, the converter ${what} (step ${steps[i]}): edges every ${(size * SQUARE).toFixed(1)} pixels: ${e[i].length}, ${say(e[i])}`);
   }
   const x = [shot(r, 0, SQUARE, 'a shot without it'), shot(r, 1, 2 * SQUARE, 'a shot with it'), shot(r, 2, 2 * SQUARE, 'a shot from the magnified screen'), shot(r, 3, SQUARE, 'a shot after it')];
@@ -412,7 +489,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const byHand = ['--rules', '--stand-in'];         // not in --session, nor without an argument
   let n = 0;
   for (const [flag, name, fn] of [['--units', 'the part of the sensor shown, units', lvLoupeUnits], ['--rules', 'magnify\'s rules on the bodies in unpacked/', magnifyRules],
-    ['--magnify', 'magnify', magnifySession], ['--edge', 'magnify at the frame\'s corner', edgeSession], ['--stand-in', 'magnify without the shooting component', standInSession],
+    ['--magnify', 'magnify', magnifySession], ['--edge', 'magnify at the frame\'s corner', edgeSession], ['--aspect', 'magnify and the converter by Image Aspect', aspectSession], ['--stand-in', 'magnify without the shooting component', standInSession],
     ['--tele', 'the Digital Tele-converter', teleSession]]) {
     if (!(byHand.includes(flag) ? argv.includes(flag) : want(flag))) continue;
     const r = await fn();

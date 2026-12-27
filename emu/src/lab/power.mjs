@@ -123,6 +123,10 @@ const POWER_OFF_MS = 10000;
 const SHUTDOWN_WAIT_MS = 1000, SHUTDOWN_SLICE_MS = 1;
 // the sub-CPU's steps per poll of pin 102 (H-SCPUPOLL), and the polls before the lab gives up on the pin
 const POLL_STEPS = 64, POLL_LIMIT = 1000;
+// shutDown's reasons by number (its second argument): the usage text of the firmware's shell command names them
+// (the same on E143, E146 and E147, D; docs/hle-gaps/4.9.md 4.9.15)
+export const SHUTDOWN_REASONS = ['', 'BUTTON', 'DAMAGE', 'USB', 'DEEP_SLEEP', 'NOBATTERY', 'FORCE', 'INTERVAL_SHOOTING', 'PROCESS_END',
+  'PARAMETER', 'POWER_SAVING_DEEP_SLEEP', 'WRITE_BCK', 'OTHER', 'EASY_TRANS'];
 // the SCPU window's request word (src/fw/board.mjs scpu.storage), which the power-off's last write sets to 127
 const REQUEST_WORD = 0x9c;
 
@@ -450,8 +454,8 @@ export class PowerOff {
     watch(at.entry, (r) => this.calls.push({ fn: 'shutDown', from: where(r.mdr), lab_ns: lab.lab_time(), mode: r.d0 >>> 0, reason: r.d1 >>> 0 }), 'obs-shutdown');
     watch(at.start, (r) => this.calls.push({ fn: 'startShutDown', from: where(r.mdr), lab_ns: lab.lab_time() }), 'obs-start-shutdown');
   }
-  // armed inside the application's own call of shutDown (r: the entry's registers), which is counted here: the camera's
-  // own sleep with an empty battery (src/lab/sleep.mjs), which comes at no input
+  // armed inside the application's own call of shutDown (r: the entry's registers), which is counted here: the camera
+  // switching itself off, with neither the lever nor the cable (play.mjs own_off_watch)
   arm_at(r) {
     this.arm();
     this.calls.push({ fn: 'shutDown', from: where(r.mdr), lab_ns: this.lab.lab_time(), mode: r.d0 >>> 0, reason: r.d1 >>> 0 });

@@ -174,6 +174,7 @@ import { accUnits } from '../test/test_acc.mjs';
 import { storageUnits } from '../test/test_storage.mjs';
 import { subjectUnits } from '../test/test_subject.mjs';
 import { dmlUnits } from '../test/test_mdet.mjs';
+import { c3dUnits, c3dBoardUnits } from '../test/test_c3dcore.mjs';
 import { pdtUnits } from '../test/test_pdt.mjs';
 import { a53iscUnits } from '../test/test_a53isc.mjs';
 import { ems1Units } from '../test/test_ems1.mjs';
@@ -442,6 +443,8 @@ report('the movie decoder\'s pictures against an independent reader (src/dev/vde
 report('subject frames: the scene\'s subject boxes, DISP_FRAME\'s transform taken back (S-SUBJECT)', subjectUnits());
 report('the DML engine\'s register file: images, output area, completion, refusals (S-DML)', dmlUnits());
 report('the PDT / TRC unit\'s register file: resets, images, results, completions, refusals (S-PDT)', pdtUnits());
+report('the C3D vector core on lists made in the test: fills, strokes, images, path queries, the copy, the interrupts, refusals (S-SMAPHF)', c3dUnits());
+report('the C3D vector core on the machine of this model: its addresses, its interrupts, snapshots, the stop after a refusal, or another unit there (S-SMAPHF)', c3dBoardUnits());
 report('the A53\'s ISC node-4 service against the oracle\'s recorded sccore, socket and CGI exchanges (S-A53ISC)', a53iscUnits());
 report('the EMS1 engine\'s register file: tables, images, results, completions, refusals (S-EMS1)', ems1Units());
 report('the IS controller\'s six GIO pins: reset levels, directions, the group\'s interrupt on IRQ 131, refusals', isPinsUnits());

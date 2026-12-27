@@ -68,6 +68,9 @@ export function sceneUnits() {
   ok(two.cells.every((v, k) => near(v, k % 18 < 9 ? 0.5 : 4, 1e-12)) && near(two.spot, 2.25, 1e-12), `half dark, half bright: the left cells at 0.5, the right at 4, the spot between: ${two.cells[0]}, ${two.cells[17]}, ${two.spot}`);
   const win = light(SC.applySceneChange(base, { preset: 'window' })), corners = [0, 17, 306, 323].map((k) => win.cells[k]);
   ok(near(win.spot, 4, 1e-12) && near(win.cells[9 * 18 + 9], 4, 1e-12) && corners.every((v) => near(v, 0.25, 1e-12)), `the window: the spot and the middle at 4, the corners at 0.25: ${win.spot}, ${corners}`);
+  // a second area at a place, moved into the frame at its edge
+  const linkedAt = (sc, x, y) => light(SC.applySceneChange(base, { preset: sc }), 0, { ...G, at: [x, y] }).linked;
+  ok(win.linked === null && linkedAt('window', 0, 0) === win.spot && near(linkedAt('window', -0.6, -0.6), 0.25, 1e-12) && near(linkedAt('grey', 0.5, 0.5), 1, 1e-12), `an area at a place: ${linkedAt('window', 0, 0)} in the middle, ${linkedAt('window', -0.6, -0.6)} in the corner`);
   // the same places as in the picture: a pixel is bright where its cell of the whole frame's grid is
   const pic = SC.renderFrame(SC.applySceneChange(base, { preset: 'window' }), 180, 136, 0, 1, 1)[2];
   const whole = light(SC.applySceneChange(base, { preset: 'window' }), 0, { ...G, field: [1, 136 / 180 / 0.75] }).cells;

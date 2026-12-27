@@ -28,7 +28,8 @@
 //   and --device), lens KEY (play's --lens: the lens on the mount, a key of src/lab/lenses.mjs or a part only one has;
 //   'none': no lens asked for; absent: OM_EMU_LENS_MODEL; refused on a body with a built-in lens), hdmi 'off'|'on' (play's --hdmi: the HDMI port, off by default; the hdmi: and shot:hdmi: tokens need it), usb 'cable'|'host'|'storage' (play's --usb: storage, a computer that takes the card as a drive, src/lab/usbstore.mjs; host, a USB host behind the cable, S-USBHOST and A-SHIPDPS; each record then has usb), rotate 'auto'|'off'|'on' (play's --rotate: PER_ROTATE natively, H-ROTINIT; auto, the default, on where the body
 //   has it: E143, E146, E147), sleep 'off'|'on' (play's --sleep: the camera's own sleep, off by default; src/lab/sleep.mjs), cpu2 'auto'|'stand-in'|'native', camapp 'auto'|'1'|'2'|'3' (auto, the default: 3 on E143, 1 elsewhere), playNative 'auto'|'on'|'off'
-//   (play's --cpu2, --camapp and --play-native), loader 'stand-in'|'native' (play's --loader, src/lab/loader.mjs), irq 'any' (play's --irq, interrupt acceptance at every instruction
+//   (play's --cpu2, --camapp and --play-native), loader 'stand-in'|'native' (play's --loader, src/lab/loader.mjs),
+//   wifi 'stand-in'|'native' (play's --wifi, the wireless manager on CPU 1: src/lab/wifimgr.mjs), irq 'any' (play's --irq, interrupt acceptance at every instruction
 //   boundary PSW allows; the TB-layout look model, tb, was removed on 2026-12-14),
 //   time 'machine' (the default since 2026-12-03; machine-owned time: every core's
 //   instructions move the lab clock at insnNs ns each, 2 by default, and the timer units and the cores' wakes run on
@@ -93,7 +94,9 @@ import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { UsageError, intValue } from '../checks/lib/args.mjs';
 import { soundSource } from '../src/lab/soundin.mjs';
+import { flashSource } from '../src/lab/shoeflash.mjs';
 import { SINKS } from '../src/lab/edid.mjs';
+import { TEXT_KINDS } from '../src/fw/settext.mjs';
 
 export const PRESS_MS = 150, HOLD_MS = 2000, SETTLE_MS = 600, DIAL_MAX = 8, READ_MAX = 0x10000;
 export const DRAG_MS = 300;             // touch:X,Y-X2,Y2's time on the panel, a move each WAIT_SLICE_MS of it
@@ -177,7 +180,7 @@ const PLAY_TOKEN = /^(?:(?:WAIT|WAIT_UNTIL|EV|SET|CLOCK|GET|XCALL|WINDOWS):\S+|O
 // play's tokens that are harness inputs, not the camera's (the summary lists them): a GUI event posted, a setting
 // set through its native setter, the clock set, a native call of the lab's
 const HARNESS_TOKEN = /^(?:EV:|SET:|CLOCK:|XCALL:|OPEN$|CLOSE$)/;
-const RESERVED = ['wait', 'hold', 'tilt', 'touch', 'scene', 'sound', 'usb', 'hdmi', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'exif', 'expect', 'core', 'trace', 'break', 'resume'];
+const RESERVED = ['wait', 'hold', 'tilt', 'touch', 'scene', 'sound', 'flash', 'position', 'usb', 'hdmi', 'switch', 'restart', 'shot', 'read', 'dump', 'write', 'call', 'setting', 'settings-save', 'settings-load', 'exif', 'expect', 'core', 'trace', 'break', 'resume'];
 // a setting as a token gives it: an id (decimal or 0x) or a name of the firmware's own (MODE_MOVIE), resolved per body
 // by openSession (src/fw/setnames.mjs; the names read from the user's firmware, host/setnames.mjs)
 const SETTING = '(?:\\d+|0x[0-9a-fA-F]+|[A-Z][A-Z0-9_]*)';
@@ -188,7 +191,7 @@ export const CALL_FILE_KEYS = ['fn', 'space', 'entry', 'stops', 'regs', 'sp', 'm
 export const EXIF_FIELDS = {
   ifd0: { Make: 0x010f, Model: 0x0110, ImageDescription: 0x010e, Orientation: 0x0112, Software: 0x0131, DateTime: 0x0132, Artist: 0x013b, Copyright: 0x8298 },
   exif: { ExposureTime: 0x829a, FNumber: 0x829d, ExposureProgram: 0x8822, ISO: 0x8827, DateTimeOriginal: 0x9003, DateTimeDigitized: 0x9004,
-    ExposureBias: 0x9204, FocalLength: 0x920a, UserComment: 0x9286, ColorSpace: 0xa001, PixelXDimension: 0xa002, PixelYDimension: 0xa003 },
+    ExposureBias: 0x9204, Flash: 0x9209, FocalLength: 0x920a, UserComment: 0x9286, ColorSpace: 0xa001, PixelXDimension: 0xa002, PixelYDimension: 0xa003 },
 };
 const FIELD_NAMES = new Set([...Object.keys(EXIF_FIELDS.ifd0), ...Object.keys(EXIF_FIELDS.exif)]);
 const addrOf = (t, s, what) => {
@@ -268,6 +271,22 @@ function soundOf(t, text) {
   return source;
 }
 
+// A flash: token's fields as the input's flash (src/lab/shoeflash.mjs, which checks them); flash:on is its default
+const FLASH_FORMS = 'flash:on, flash:off or flash:KEY=VALUE[,KEY=VALUE] (mode=ttl|auto|manual|fp-ttl|fp-manual, charge=flash|camera, ready=1|0, code=N)';
+function flashOf(t, text) {
+  if (text === 'off') return null;
+  const flash = {}, bad = (why) => new TokenError(`${t}: ${why}: ${FLASH_FORMS}`);
+  if (text !== 'on') for (const kv of text.split(',')) {
+    const m = /^(mode|charge|ready|code)=([^=]+)$/.exec(kv);
+    if (!m) throw bad(`${JSON.stringify(kv)} is not mode=, charge=, ready= or code=`);
+    if (Object.hasOwn(flash, m[1])) throw bad(`${m[1]}= given twice`);
+    if (m[1] === 'ready' && !/^[01]$/.test(m[2])) throw bad(`ready=${m[2]} is not 1 or 0`);
+    if (m[1] === 'code' && !/^\d+$/.test(m[2])) throw bad(`code=${m[2]} is not a number`);
+    flash[m[1]] = m[1] === 'ready' ? m[2] === '1' : m[1] === 'code' ? Number(m[2]) : m[2];
+  }
+  try { return flashSource(flash); } catch (e) { if (e instanceof RangeError) throw new TokenError(`${t}: ${e.message}`); throw e; }
+}
+
 // One token -> its step: {text, kind, ...}. TokenError for a token the grammar does not have.
 export function parseToken(t) {
   if (typeof t !== 'string' || !t) throw new TokenError(`a token is a non-empty string, not ${JSON.stringify(t)}`);
@@ -277,13 +296,14 @@ export function parseToken(t) {
   if ((m = new RegExp(`^hold:(${ID})(?::(\\d+))?$`).exec(t))) return step('hold', { id: m[1], ms: m[2] === undefined ? HOLD_MS : Number(m[2]) });
   if ((m = new RegExp(`^switch:(${ID})(?:=(\\d+)|([+-]\\d+))$`).exec(t))) return step('switch', { id: m[1], ...(m[2] !== undefined ? { value: Number(m[2]) } : { by: Number(m[3]) }) });
   if (t === 'power:off') return step('power');
-  // tilt:roll=R[,pitch=P]: the play input tilt (degrees; a field left out is 0), which waits its own lab time
-  if ((m = /^tilt:((?:roll|pitch)=-?\d+(?:\.\d+)?(?:,(?:roll|pitch)=-?\d+(?:\.\d+)?)?)$/.exec(t))) {
+  // tilt:roll=R[,pitch=P][,heading=H], in any order: the play input tilt (degrees; a roll or pitch left out is 0, a
+  // heading left out stays as it is), which waits its own lab time
+  if ((m = /^tilt:((?:roll|pitch|heading)=-?\d+(?:\.\d+)?(?:,(?:roll|pitch|heading)=-?\d+(?:\.\d+)?){0,2})$/.exec(t))) {
     const v = Object.fromEntries(m[1].split(',').map((kv) => kv.split('=')).map(([k, x]) => [k, Number(x)]));
-    if (m[1].split(',').length !== Object.keys(v).length) throw new TokenError(`${t}: roll= or pitch= given twice`);
-    return step('tilt', { roll: v.roll ?? 0, pitch: v.pitch ?? 0 });
+    if (m[1].split(',').length !== Object.keys(v).length) throw new TokenError(`${t}: roll=, pitch= or heading= given twice`);
+    return step('tilt', { roll: v.roll ?? 0, pitch: v.pitch ?? 0, ...(v.heading !== undefined && { heading: v.heading }) });
   }
-  if (/^tilt(?::|$)/.test(t)) throw new TokenError(`${t}: tilt:roll=R[,pitch=P] (degrees)`);
+  if (/^tilt(?::|$)/.test(t)) throw new TokenError(`${t}: tilt:roll=R[,pitch=P][,heading=H] (degrees)`);
   // touch:X,Y[:MS] a tap (or a press held MS), touch:X,Y-X2,Y2[:MS] a drag, touch:down|move|up:X,Y one sample; pixels
   // of the TFT panel, whose size openSession checks
   if ((m = /^touch:(?:(down|move|up):)?(\d+),(\d+)(?:-(\d+),(\d+))?(?::(\d+))?$/.exec(t)) && !(m[1] && (m[4] !== undefined || m[6] !== undefined))) {
@@ -295,6 +315,12 @@ export function parseToken(t) {
   if (/^scene(?::|$)/.test(t)) throw new TokenError(`${t}: ${SCENE_FORMS}`);
   if ((m = /^sound:(.+)$/.exec(t))) return step('sound', { source: soundOf(t, m[1]) });
   if (/^sound(?::|$)/.test(t)) throw new TokenError(`${t}: ${SOUND_FORMS}`);
+  if ((m = /^flash:(.+)$/.exec(t))) return step('flash', { flash: flashOf(t, m[1]) });
+  if (/^flash(?::|$)/.test(t)) throw new TokenError(`${t}: ${FLASH_FORMS}`);
+  // position:lat=DEG,lon=DEG (south and west negative), position:search, position:off: the play input position (S-PHONEPOS)
+  if ((m = /^position:(lat|lon)=(-?\d+(?:\.\d+)?),(lat|lon)=(-?\d+(?:\.\d+)?)$/.exec(t)) && m[1] !== m[3]) return step('position', { [m[1]]: Number(m[2]), [m[3]]: Number(m[4]) });
+  if ((m = /^position:(search|off)$/.exec(t))) return step('position', { state: m[1] });
+  if (/^position(?::|$)/.test(t)) throw new TokenError(`${t}: position:lat=DEG,lon=DEG (south and west negative), position:search or position:off`);
   if ((m = /^(usb|hdmi):(plug|unplug)$/.exec(t))) return step('cable', { port: m[1], action: m[2] });
   if ((m = /^hdmi:plug:(.+)$/.exec(t))) {
     if (!Object.hasOwn(SINKS, m[1])) throw new TokenError(`${t}: hdmi:plug:SINK, SINK one of ${Object.keys(SINKS).join(', ')}`);
@@ -318,6 +344,14 @@ export function parseToken(t) {
     return step('setting', { setting: settingOf(m[1]), ...(m[2] !== undefined ? { bank: Number(m[2]), row: Number(m[3] ?? 0) } : {}) });
   }
   if (/^setting(?::|$)/.test(t)) throw new TokenError(`${t}: setting:ID or setting:NAME (setting:44, setting:MODE_MOVIE), and :bank=N[,row=0|1] for a custom mode's bank`);
+  // the settings text (src/debug/settext.mjs H-SETTEXT): settings-save:[SECTION[,SECTION...]=]FILE, settings-load:FILE
+  if ((m = /^settings-save:(?:([^=]*)=)?([^=]+)$/.exec(t))) {
+    const save = (m[1] ?? 'current').split(','), odd = save.filter((x) => !(Object.hasOwn(TEXT_KINDS, x) || (x === 'all' && save.length === 1)));
+    if (odd.length) throw new TokenError(`${t}: ${odd.map((x) => JSON.stringify(x)).join(', ')} is no section (${Object.keys(TEXT_KINDS).join(', ')}; or all by itself)`);
+    return step('settings-save', { save, file: m[2] });
+  }
+  if ((m = /^settings-load:(.+)$/.exec(t))) return step('settings-load', { file: m[1] });
+  if (/^settings-(?:save|load)(?::|$)/.test(t)) throw new TokenError(`${t}: settings-save:FILE, settings-save:SECTION[,SECTION...]=FILE (${Object.keys(TEXT_KINDS).join(', ')}, or all) or settings-load:FILE`);
   if ((m = /^call:@(.+)$/.exec(t))) return step('call', { file: m[1] });      // the request's JSON (read once the lab is in)
   if ((m = /^call:([^:]+)(?::(.*))?$/.exec(t))) {
     const regs = {}, stops = [];
@@ -388,7 +422,7 @@ export function parseToken(t) {
     return step('dial', { id: m[1], detents: n });
   }
   if (new RegExp(`^${ID}$`).test(t)) return step('press', { id: t });
-  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], sound:off|tone=HZ[,level=DB], usb:plug|unplug|eject|put:DOS/PATH=LOCAL|mkdir:|rm:|rmtree:DOS/PATH, hdmi:plug[:SINK]|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, card-ls, card-get:DOS=LOCAL, card-put:DOS=LOCAL, card-photo:LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
+  throw new TokenError(`${t}: not a token (keys and KEY:down|up, hold:KEY[:MS], DIAL:+N|-N, wait:MS, tilt:roll=R[,pitch=P][,heading=H], touch:X,Y[:MS]|X,Y-X2,Y2[:MS]|down:X,Y|move:X,Y|up:X,Y, scene:on|off|KEY=VALUE[,..], sound:off|tone=HZ[,level=DB], flash:on|off|KEY=VALUE[,..], position:lat=DEG,lon=DEG|search|off, usb:plug|unplug|eject|put:DOS/PATH=LOCAL|mkdir:|rm:|rmtree:DOS/PATH, hdmi:plug[:SINK]|unplug, play's WAIT:/EV:/SET:/... tokens, switch:ID=V|+N|-N, power:off, restart[:card=FILE], card:out|in[:2], card:in:2:size=GIB, shot:[hdmi:]FILE.png, read:ADDR:LEN, dump:ADDR:LEN:FILE, write:ADDR=HEX, call:FN[:d0=..,mdr=..,entry=..,stop=..], call:@FILE, setting:ID|NAME, settings-save:[SECTION,..=]FILE, settings-load:FILE, card-ls, card-get:DOS=LOCAL, card-put:DOS=LOCAL, card-photo:LOCAL, exif:DOS, expect:..., trace:PC[@CORE][,PC..][:stack=N]|mem:ADDR:LEN[:r|w|rw]|off, break:..., resume, core:N)`);
 }
 // A call:@FILE token's request: the file's text (name: the file, for the refusals) as a JSON object of the call op's
 // fields (CALL_FILE_KEYS; src/debug/call.mjs checks their values), else TokenError
@@ -440,7 +474,7 @@ export function stepInputs(st, settle = SETTLE_MS) {
     case 'token': return [{ type: 'token', token: st.token }];
     case 'switch': return [{ type: 'switch', id: st.id, ...('value' in st ? { value: st.value } : { step: st.by }) }, ...wait(settle)];
     case 'power': return [{ type: 'switch', id: 'power', value: 0 }];
-    case 'tilt': return [{ type: 'tilt', roll: st.roll, pitch: st.pitch }];
+    case 'tilt': return [{ type: 'tilt', roll: st.roll, pitch: st.pitch, ...(st.heading !== undefined && { heading: st.heading }) }];
     case 'card': return [{ type: 'card', action: st.action, ...(st.slot !== 1 ? { slot: st.slot } : {}), ...(st.size !== undefined ? { size: st.size } : {}) }];
     // (the player spaces the samples itself: H-TOUCHGAP, player.mjs touch_gap)
     case 'touch': {
@@ -454,11 +488,17 @@ export function stepInputs(st, settle = SETTLE_MS) {
     case 'scene': return [{ type: 'scene', change: st.change }];
     case 'card-put': return [{ type: 'cardput', files: st.files, ...(st.photo ? {} : { replace: true }) }];   // (files: openSession's putFile)
     case 'sound': return [{ type: 'sound', source: st.source }];
+    case 'flash': return [{ type: 'flash', flash: st.flash }];
+    case 'position': return [{ type: 'position', ...(st.state !== undefined ? { state: st.state } : { lat: st.lat, lon: st.lon }) }];
     case 'cable': return [{ type: st.port, action: st.action, ...(st.sink ? { sink: st.sink } : {}) }];       // the player's step waits its own lab time
     case 'usbhost': return st.action === 'put' ? (st.files ?? []).map(({ path: p, data }) => ({ type: 'usb', action: 'put', path: p, data }))
       : [{ type: 'usb', action: st.action, ...(st.path !== undefined ? { path: st.path } : {}) }];
     case 'read': return [{ type: 'debug', op: 'read', addr: st.addr, size: st.len }];
     case 'setting': return [{ type: 'debug', op: 'setting', setting: st.id ?? st.setting, ...(st.bank !== undefined ? { bank: st.bank, row: st.row } : {}) }];
+    case 'settings-save': return [{ type: 'debug', op: 'settext', save: st.save }];
+    case 'settings-load':
+      if (st.data === undefined) throw new TokenError(`${st.text}: the text is read from the file by openSession`);
+      return [{ type: 'debug', op: 'settext', load: st.data }];
     case 'write': return [{ type: 'debug', op: 'write', addr: st.addr, hex: st.hex }];
     case 'call':
       if (st.file !== undefined && !st.request) throw new TokenError(`${st.text}: the request is read from the file by openSession (callFile)`);
@@ -634,6 +674,7 @@ export async function openSession(o = {}) {
       }
     };
     if (st.kind === 'setting') return { ...st, ...named(st.text, st.setting) };
+    if (['settings-save', 'settings-load'].includes(st.kind) && !MODEL_INFO.res_nand) throw new TokenError(`${st.text}: the settings text needs the setting names in the camera's NAND, which the lab does not have for ${MODEL} (src/fw/models.mjs res_nand)`);
     if (st.expect?.what === 'setting') return { ...st, expect: { ...st.expect, ...named(st.text, st.expect.setting) } };
     const gs = st.kind === 'token' ? /^(GET|SET):([^=]+)(=.*)?$/.exec(st.token) : null;
     if (gs) {
@@ -720,6 +761,8 @@ export async function openSession(o = {}) {
   if (!['extract', 'bin'].includes(nandArg)) throw new TokenError(`--nand ${nandArg}: extract or bin`);
   const irqArg = o.irq ?? 'any';
   if (irqArg !== 'any') throw new TokenError(`--irq ${irqArg}: any (the TB-layout look model, tb, was removed on 2026-12-14)`);
+  const wifiArg = o.wifi ?? 'stand-in';
+  if (!LOADER_CHOICES.includes(wifiArg)) throw new TokenError(`--wifi ${wifiArg}: one of ${LOADER_CHOICES.join(', ')}`);
   const loaderArg = o.loader ?? 'stand-in';
   if (!LOADER_CHOICES.includes(loaderArg)) throw new TokenError(`--loader ${loaderArg}: one of ${LOADER_CHOICES.join(', ')}`);
   const cpu2Arg = validateCpu2(o.cpu2), camappArg = validateCamapp(o.camapp), playNativeArg = validatePlayNative(o.playNative);
@@ -819,7 +862,7 @@ export async function openSession(o = {}) {
   // the Player's options and env, as play's lab worker makes them (host/labworker.mjs), idle off
   const a = { ...PLAYER_PARSER, no_browser: true, idle: 'off', debug_api: true, out: out ?? '<out>', no_wait_on_error: true, hdmi: hdmiArg, usb: usbArg, audio: 'auto', rotate: rotateArg, sleep: sleepArg,
     take: 'auto', cpu2: cpu2Arg, camapp: camappArg, play_native: playNativeArg, creative_dial: o.creativeDial ?? null, held: (o.held ?? []).map(controlId), a15: a15Arg, device: deviceArg, lang: langArg,
-    ...(loaderArg !== 'stand-in' ? { loader: loaderArg } : {}), ...(irqArg !== 'any' ? { irq: irqArg } : {}), time: timeArg, ...(insnNs !== null ? { insn_ns: insnNs } : {}) };
+    ...(wifiArg !== 'stand-in' ? { wifi: wifiArg } : {}), ...(loaderArg !== 'stand-in' ? { loader: loaderArg } : {}), ...(irqArg !== 'any' ? { irq: irqArg } : {}), time: timeArg, ...(insnNs !== null ? { insn_ns: insnNs } : {}) };
   let frame = null, sessionNo = 0, cpu2Said = false;
   if (lensArg) say(`lens: the ${lensOf(lensArg).name} (--lens ${lensArg})`);
   if (!timeOpt) say('time: lab (the lab clock moves only by the lab\'s doorbells; machine-owned time, src/dev/sched.mjs, is the default)');
@@ -1140,6 +1183,10 @@ export async function openSession(o = {}) {
       } else {
         let last = null;
         if (st.kind === 'card-put') st = { ...st, files: [putFile(st)] };
+        if (st.kind === 'settings-load') {         // read now: an earlier step may have written it (one byte a character)
+          const file = local(st.file);
+          try { st = { ...st, data: fs.readFileSync(file, 'latin1') }; } catch (e) { throw new SessionRefused(`${st.text}: ${file}: cannot read it (${e.code ?? e.message})`); }
+        }
         const t0 = pl.session?.lab?.lab_time() ?? 0, dropped0 = pl.session?.lab?.store_log?.dropped_saves?.length ?? 0;
         for (const inp of playerInputs(stepInputs(st, settle))) {
           const before = pl.dropped.toObject(), res = apply(inp);
@@ -1161,6 +1208,18 @@ export async function openSession(o = {}) {
             if (!res.debug.ok) { fail(rec, `${inp.op}: ${res.debug.error?.type ?? 'error'}: ${res.debug.error?.message ?? JSON.stringify(res.debug.error)}`); break; }
             if (st.kind === 'read') rec.hex = res.debug.hex;
             if (st.kind === 'setting') rec.setting = res.debug.setting;
+            if (st.kind === 'settings-save') {
+              const file = local(st.file), { text, sections } = res.debug;
+              writeLocal(file, Buffer.from(text, 'latin1'));
+              rec.settings_text = { file, bytes: text.length, sections };
+            }
+            if (st.kind === 'settings-load') {
+              const { result, not_taken, other_camera, sections } = res.debug;
+              rec.settings_text = { file: local(st.file), bytes: st.data.length, sections, result, not_taken, ...(other_camera ? { other_camera } : {}) };
+              harness.push({ step: rec.step, token: st.text });
+              if (other_camera) say(`${st.text}: ${other_camera}`);
+              if (not_taken.length) say(`${st.text}: the camera did not take ${not_taken.length} line(s): ${not_taken.slice(0, 5).join(' | ')}${not_taken.length > 5 ? ' ...' : ''}`);
+            }
             if (st.kind === 'call') {
               const d = res.debug;
               Object.assign(rec, { fn: d.fn.notation, d0: d.regs.d0, steps: d.steps, stubs: d.stubs, regs: d.regs });
@@ -1236,6 +1295,8 @@ export async function openSession(o = {}) {
     if (st.kind === 'touch') return { gestures: s.lab.gestures.filter((g) => g.lab_ns >= t0).map(({ name, x, y }) => ({ name, x, y })) };
     if (st.kind === 'scene') return { scene: { liveview: !!s.scene?.liveview, preset: s.scene?.preset ?? null, ...(s.scene?.layers[0]?.photo ? { photo: s.scene.layers[0].photo } : {}) } };
     if (st.kind === 'sound') return { sound: s.sound_in?.report().source ?? null };
+    if (st.kind === 'flash') return { flash: s.camapp?.take?.shoe?.flash?.flash ?? null };
+    if (st.kind === 'position') return { position: s.phone_pos && { ...s.phone_pos.last, camera: s.phone_pos.block() } };
     if (st.kind === 'usbhost') return { usb: { cable: s.usb_cable_in() ? 'in' : 'out', ...s.usb_store?.status() } };
     if (st.kind === 'cable') return { [st.port]: st.port === 'usb' ? s.usb_host_doc() ?? { cable: s.usb_cable_in() ? 'in' : 'out', ...s.usb_store?.status() } : s.hdmi_status() };
     if (st.kind === 'card-put') return { slot: { slot: 1, present: !!s.storage?.card.present } };

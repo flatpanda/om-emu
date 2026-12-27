@@ -7,10 +7,13 @@
 //                      the frame is the same with and without the opt-in and nothing is noted. Controls: without the
 //                      opt-in 0xb2 is drawn as full, its ASSUMED bit set, not counted; 0x146 as full, counted; 0xb3 and
 //                      0x300 refused (PLANC_UNOBSERVED)
-//   evfLevel2Session   (the process's model, E122 or E144, E122 by default) the menu on the EVF: each pixel an OSD plane
-//                      covers is the one of the same planes at 0x100 times the level (E122: 0xb2), within the blend's
-//                      rounding, A-EVFLEVEL-2 among the stand-ins. The TFT: every level 0x100, the menu's frame the same
-//                      without the opt-in, no label
+//   evfLevel2Session   (the process's model, E122 or E144, E122 by default) the EVF's shooting screen, and the menu on the
+//                      EVF: each pixel an OSD plane covers is the one of the same planes at 0x100 times the level
+//                      (E122's menu: 0xb2), within the blend's rounding, A-EVFLEVEL-2 among the stand-ins. The
+//                      application of both bodies fixes the monitor for the menu (docs/hle-gaps/4.9.md 4.9.13), so
+//                      the menu is on the EVF with the mutant menu-keeps-evf alone, S-OUTDISP's old answer. Without it
+//                      MENU goes from the EVF to the monitor, at 0x100, and back to the EVF's level at its close. The
+//                      TFT: every level 0x100, the menu's frame the same without the opt-in, no label
 //   node emu/test/test_evflevel2.mjs [--units] [--session]       (OM_EMU_MODEL=E144)
 import { spawnSync } from 'node:child_process';
 
@@ -101,8 +104,8 @@ export async function evfLevel2Session() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  for (const device of ['evf', 'tft']) {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device }, env);
+  for (const [device, mutant] of [['evf', 'menu-keeps-evf'], ['evf', null], ['tft', null]]) {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device, ...(mutant ? { x_mutant: mutant } : {}) }, env);
     try {
       pl.open_session();
       const s = pl.session, lab = s.lab, m = lab.sim.m.devices.vsc.ch[0].m;
@@ -121,6 +124,16 @@ export async function evfLevel2Session() {
       };
       idle(1000); s.frame();
       const seen = [];
+      if (device === 'evf' && mutant === null) {
+        // MENU and MENU again: the display the application shows, each level, the stand-in's label once an EVF frame is drawn
+        const at = () => [s.device, levels()], open = at();
+        key('menu'); const menu = at();
+        key('menu'); const back = at();
+        const show = ([d, l]) => `${d} ${l.map(h).join('/')}`, all = ([d, l], want, level) => d === want && l.every((x) => x === level);
+        ok(open[0] === 'evf' && open[1][0] < 0x100 && all(menu, 'tft', 0x100) && all(back, 'evf', open[1][0]), `MENU from the EVF and back: ${[open, menu, back].map(show).join(', ')}`);
+        console.log(`${MODEL} MENU from the EVF and back: ${[open, menu, back].map(show).join(', ')}`);
+        continue;
+      }
       for (const k of [null, 'menu']) {
         if (k) key(k);
         const now = levels(), l = now[0], used = pl.stand_ins_in_use().filter((x) => /EVFLEVEL/.test(x)).join();

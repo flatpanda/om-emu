@@ -43,7 +43,8 @@
 //   the direct and the memory program (the menu's background), the full-size decode into MM's bank 0x22 (1:1, the
 //   work buffer in bank 0x5a left as it was) and the memory program with the prefilter (OK in playback, camapp 3),
 //   also from a part of its source at a destination's x (the index view's page, docs/hle-gaps/4.8.md 4.8.37; with the
-//   prefilter, the enlarged view's, 4.8.40), and
+//   prefilter, the enlarged view's, 4.8.40), from the image format 3079's two planes (a movie's picture, A-IMGPIPE-25,
+//   4.8.57), and
 //   also into the image format 3079's two planes (E146's and E147's face detection, docs/hle-gaps/4.3.md 4.3.42: the
 //   luma a byte a pixel, the chroma plane's rows the even rows' Cb Cr pairs, nothing beside either) and its refusals
 //   (the chroma plane's address not written, the planes overlapping), into the image format 3076's one plane (E143's
@@ -872,6 +873,35 @@ export function imgpipeUnits() {
   memory({}, { codec: true });
   ok(refused(/codec's start in a program without the codec/, mgo), `the memory program: a codec start in it is refused: ${said.slice(said.indexOf('('))}`);
 
+  // the memory program with a source of the image format 3079 (A-IMGPIPE-25; docs/hle-gaps/4.8.md 4.8.57), as a movie's
+  // picture is scaled for its display: the luma plane, and a plane of Cb Cr pairs with half the rows behind it, each at a
+  // pitch of 128 pixels' units; a chroma row serves its two of the luma. The control: the picture with its own odd
+  // chroma rows differs
+  {
+    const YAT = 0x98E4D800, PPITCH = Math.ceil(dw2 / 128) * 128, CAT = YAT + PPITCH * (dh2 + 8), [ys, bs, rs] = mpic.components, cw = dw2 / 2;
+    for (let y = 0; y < dh2; y++) bus.write(YAT + y * PPITCH, ys.samples.slice(y * dw2, (y + 1) * dw2));
+    for (let y = 0; y < dh2; y += 2) bus.write(CAT + (y >> 1) * PPITCH, Uint8Array.from({ length: dw2 }, (_, x) => (x & 1 ? rs : bs).samples[y * cw + (x >> 1)]));
+    const halved = (c) => ({ ...c, samples: Uint8Array.from(c.samples, (_, i) => c.samples[Math.floor(i / cw / 2) * 2 * cw + i % cw]) });
+    const want = expectedView({ ...mpic, components: [ys, halved(bs), halved(rs)] }, mdw, mdh, null).out, own = expectedView(mpic, mdw, mdh, null).out;
+    const planes = { 0x46c: (PPITCH / 128) << 3, 0x470: 0, 0x47c: 23, 0x480: 2, 0x484: 0x20001, [P.src]: YAT >>> 4, 0xb554: (CAT - YAT) >>> 4 };
+    const before = u.planar_sources;
+    t0 = clock.t;
+    memory(planes);
+    mgo();
+    clock.advance(t0 + RUN_NS);
+    let wrong = 0, apart = 0;
+    for (let y = 0; y < mdh; y++) mem(MDST + y * 2 * mpitch, 2 * mdw).forEach((v, x) => { const i = y * 2 * mdw + x; if (v !== want[i]) wrong++; if (v !== own[i]) apart++; });
+    const last = u.last();
+    ok(!u.busy() && wrong === 0 && apart > 0 && u.planar_sources === before + 1 && last.src_format === 3079 && last.src === YAT && last.src2 === CAT && last.src_pitch === PPITCH,
+      `the memory program from the image format 3079: the ${dw2} x ${dh2} planes at ${mdw} x ${mdh}, the test's own interpolation (${wrong} bytes differ; ${apart} from the picture with every chroma row)`);
+    ack(); end();
+    for (const [name, re, over] of [['bit 16 of +0x47c', /input unit's .*\+0x47c 0x00010017/, { 0x47c: 0x10017 }], ['one plane\'s +0x480', /input unit's/, { 0x480: 1 }],
+      ['a second plane inside the first', /\+0xb554 .* or more/, { 0xb554: 1 }], ['an odd height', /at a pitch of/, { [P.src_size]: (dh2 - 1) << 16 | dw2 }]]) {
+      memory({ ...planes, ...over });
+      ok(refused(re, mgo), `the memory program from the image format 3079: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    }
+  }
+
   // ---- S-PIPETEX, the texture program (docs/hle-gaps/4.3.md 4.3.49), as E147's Grainy Film texture build writes it (X):
   // masks A 0x80041 (bit 6, the stages' block at +0x1000, whose page is storage only after this mask A), the build's
   // input words, a 1536 x 1536 source on the bus's memory, a 3074 destination of the same size off it (E147's
@@ -1622,6 +1652,13 @@ export async function decodedFitUnits() {
   ok(at(fit({ filled: [...slots, copy(300, { dst: PAGE, bytes: 9700, rows: 700, pitch: ROW })], decoded: other }, win(1200), 2), PAGE, 4850, 700), 'control: a newer copy over more than the slots is the frame itself');
   ok(at(fit({ filled: [slots[1], slotCopy(200, 1)], decoded: other }, win(1000), 2), slot(1), 970, 600), 'control: one slot alone, its copy is the frame');
   none('a swipe\'s slots without a copy', { filled: slots, decoded: other }, win(1200));
+  // a playing movie (X, E143: docs/hle-gaps/4.8.md 4.8.57): two fills of 47 rows and between them the picture, 900 x 506
+  const band = (t_ns, row, over = {}) => fill(t_ns, { dst: BANK2 + row * PITCH, bytes: 1800, rows: 47, ...over }), film = (over = {}) => decode(300, { dst: BANK2 + 47 * PITCH, dst_width: 900, dst_height: 506, ...over });
+  const fm = fit({ filled: [band(100, 0), band(101, 553)], decoded: [film()] }, tft, 2);
+  ok(fm?.path === 'bands' && fm.base === BANK2 && fm.src.join() === '900,600' && fm.stride === PITCH, `a movie's picture between its two bands is IMG1's frame (${JSON.stringify(fm && { ...fm, regs: undefined })})`);
+  none('a movie\'s picture without the band below', { filled: [band(100, 0)], decoded: [film()] }, tft);
+  none('a movie\'s picture a row further down', { filled: [band(100, 0), band(101, 553)], decoded: [film({ dst: BANK2 + 48 * PITCH })] }, tft);
+  none('a narrower picture between the bands', { filled: [band(100, 0), band(101, 553)], decoded: [film({ dst_width: 898 })] }, tft);
   return { checks: t.checks, bad: t.bad };
 }
 

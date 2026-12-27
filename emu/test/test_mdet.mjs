@@ -1,4 +1,4 @@
-// CPU 3's MDET_DL natively with the DML engine's model (src/lab/mdet.mjs S-TAKEMDET, S-MDETDL, S-LEARNDATA;
+// CPU 3's MDET_DL natively with the DML engine's model (src/lab/mdet.mjs S-TAKEMDET, S-MDETDL;
 // src/dev/dml.mjs S-DML; docs/om1-subject-spec.md 5.3):
 //   dmlUnits (pure)  the engine's register file on a bare machine: storage and read-back, a start refused while powered
 //                    down, the register image kept per start, the output area zeroed, the completion after RUN_NS of
@@ -184,7 +184,7 @@ export async function mdetSession() {
       const st = s.camapp.status().mdet ?? {}, d = (k) => st[k] - prev[k];
       ok(st.kind === kind && d('offers') >= 2 && d('dml_runs') === d('offers') && d('irqs') === d('offers') && d('callbacks') === d('offers'),
         `kind ${kind}: offers, engine runs, IRQ 285 deliveries and dml_start_callback runs alike: ${JSON.stringify(st)}`);
-      ok(s.camapp.mdet.loads.at(-1) === kind - 1, `kind ${kind}: learning item ${kind - 1} answered (S-LEARNDATA): ${JSON.stringify(s.camapp.mdet.loads)}`);
+      ok(s.camapp.mdet.loads.at(-1) === kind - 1, `kind ${kind}: learning item ${kind - 1} loaded: ${JSON.stringify(s.camapp.mdet.loads)}`);
       const recs = [];
       for (let i = 0; i < f.result.count; i++) recs.push(lab.sim.read(f.result.records + f.result.size * i, 2));
       const fr = s.camapp.status().subject;
@@ -272,7 +272,7 @@ export async function mdetSession() {
     ok(!pl.stand_ins_in_use().includes('S-SUBJECT') && s.camapp.subject.posts === 0 && (rd(DF_MODE) & 1) === 1,
       `S-SUBJECT made no write (posts ${s.camapp.subject.posts}, listed ${pl.stand_ins_in_use().includes('S-SUBJECT')}); the frame mode ${rd(DF_MODE)} has the subject bit`);
     const used = pl.stand_ins_in_use();
-    ok(['S-TAKEMDET', 'S-MDETDL', 'S-LEARNDATA', 'S-DML', 'A-DML-1'].every((x) => used.includes(x)), 'the player lists S-TAKEMDET, S-MDETDL, S-LEARNDATA, S-DML and A-DML-1');
+    ok(['S-TAKEMDET', 'S-MDETDL', 'S-DML', 'A-DML-1'].every((x) => used.includes(x)) && used.includes('S-LEARNDATA') === (s.camapp.mdet.unloaded > 0), 'the player lists S-TAKEMDET, S-MDETDL, S-DML and A-DML-1, and S-LEARNDATA where the host does not have the items');
     const r = ask({ op: 'dml' });
     ok(r?.ok && r.runs === dml.runs && r.last?.regs?.['0x1118'] === '0x0b64f5c8' && r.last.out[0] === '0xb64f5c80' && r.last.out[1] === 4608,
       `the debug API's dml op: ${JSON.stringify({ runs: r?.runs, out: r?.last?.out, reg: r?.last?.regs?.['0x1118'] })}`);

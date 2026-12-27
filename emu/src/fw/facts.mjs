@@ -25,8 +25,9 @@ import {
   UI_INJECT_E143, UI_IN_E143, UI_IN_FLAG_E143, UI_IN_POST_E143, UI_IN_SINK_E143, WUP_TSK_E143, dramSize,
 } from './facts-const.mjs';
 import {
-  aeMeter, aeResult, animationEnd, appSaves, builtinFocal, cardDetect, compassPin, dbSave, dialSelect, dialStore,
-  encoderInit, exifShot, faceColourSet, iicWaits, lensAperture, lensDriver, lensFocus, lensLock, lensMount,
+  accelerometerPin, aeMeter, aeMeterOld, aeResult, animationEnd, appSaves, builtinFocal, cardDetect, compassPin, dbSave,
+  dialSelect, dialStore, encoderInit, exifShot, faceColourSet, iicWaits, lensAperture, lensDriver, lensFocus,
+  lensLock, lensMount,
   lensStatic, lensWords, lensZoomTable, nvramStores, powerSleep, pressureSensor, railControl, releaseCalls,
   shootingEnd, shootingService, shotsQuery, taWu, touchArgs, touchDriver, touchI2c, touchIntPin, touchIntWait,
   touchMask, touchOpen, touchQueue, touchRegList, touchStart, tsndSites, uiOutStart,
@@ -35,7 +36,8 @@ import {
   LANG_LOADER, MODULE_STATE_GET, OUTLINE_SECOND, PAIR_SECOND, aeInit, aeRows, apiTargets, brokerInit,
   componentWrappers, connectStateAt, crtClockRead, enlargeStatus, evfCode, frameModeSet, framePeriod, framePlane,
   funcDirect, funcMovie, guiCanvas, guiTouch, hwTimer, indexRecord, langSetting, lvBank, mdetFacts, mmBank0,
-  mmDramSize, moduleReaders, movieSecond, pixelMapping, playDecode, playDht, playTasks, propDevice, reactive,
+  mmDramSize, moduleReaders, movieSecond, movieSecondFile, movieSecondRate, movieSecondTimecode, pixelMapping,
+  playDecode, playDht, playTasks, propDevice, reactive,
   shootHistogram, soundLevel, stillConverter, stillFields, switchReaders, throughApi, touchShoot, twoReads,
   usbPowerOff, viewBank, zoomSteps,
 } from './facts-play.mjs';
@@ -184,7 +186,7 @@ export function readPlacedFacts({ img, at }) {
   }
   const pixmap = pixelMapping(img);
   if (pixmap !== undefined) facts.pixel_map = pixmap;
-  const acc = kcb !== null ? accelerometer(img, kcb) : undefined;
+  const acc = kcb !== null ? accelerometer(img, kcb) ?? accelerometerPin(img, kcb) : undefined;
   if (acc !== undefined) facts.acc = acc;
   const tpStart = kcb !== null && tpTask !== null && taSt !== null ? touchStart(img, kcb, tpTask, taSt) : undefined;
   if (tpStart !== undefined) facts.touch_start = tpStart;
@@ -227,10 +229,10 @@ export function readPlacedFacts({ img, at }) {
   // lab does not run (rec_file's exif without a set); null where exifShot reads none: the template's values stay
   if (facts.rec_file !== undefined && facts.rec_file.exif.set === undefined) facts.exif_shot = exifShot(img) ?? null;
   // REC_IMAGE's parts where REC is recFile's version (REC_FILE on its flag, which REC's shared init binds); the
-  // versions with REC_FILE on its queue alone have their own rule, which reads E144, E148, E139 and E145 of
-  // recFileQueue's and E129 and E132 of recFileInline's; null where neither reads the task (S-RECIMAGE)
+  // versions with REC_FILE on its queue alone (recFileQueue's, recFileInline's and recFileFrame's) have their own rule;
+  // null where neither reads the task (S-RECIMAGE)
   if (recF !== undefined) facts.rec_image = recImage(img, kcb, recF);
-  else if (facts.rec_file !== undefined) facts.rec_image = (rec !== undefined ? recImageQueue(img, kcb, rec) : undefined) ?? null;
+  else if (facts.rec_file !== undefined) facts.rec_image = recImageQueue(img, kcb, facts.rec_file) ?? null;
   // Dual Independent's second image (SlotNo, the double-slot buffer, the slots' settings and file types), on the same
   if (recF !== undefined) facts.dual_slot = dualSlot(img, recF);
   // TAKE's requests as S-MODPOST and S-TAKERDY take them, on the same bodies (E143, E146, E147)
@@ -240,8 +242,9 @@ export function readPlacedFacts({ img, at }) {
   // TAKE_FOCUS's AF result as S-AFRESULT publishes it, and REC_IMAGE's take-free event as S-TAKEFREE publishes it, on
   // the same bodies
   if (recF !== undefined) facts.af_result = afResult(img, at);
-  // whether S1 runs an AF (the ids of the sequence parts' focus-mode test) as HALF_AF asks it, on the same bodies
-  if (recF !== undefined) facts.half_af = halfAf(img, at);
+  // whether S1 runs an AF (the ids of the sequence parts' focus-mode test, or of their AF lock mode) as HALF_AF asks it,
+  // on every body (finding 200)
+  facts.half_af = halfAf(img, at);
   if (recF !== undefined) facts.take_free = takeFree(img, at);
   // REC_MAIN's receive of a request as S-RECREQ runs it for an HDR merge, on the same bodies
   if (recF !== undefined) facts.rec_request = recRequest(img, at);
@@ -290,11 +293,13 @@ export function readPlacedFacts({ img, at }) {
 // routine (only vector_page and dram_size for reset_head null, the E143 family's; and vsc: {levels} on a kind-3 VSC's), {res: {font_limit, string_limit}},
 // {menu: {list_menu, tab_memory, page_memory, take, caller, task}}, {kernel: {cpus, handlers}}, {errlog: {entry}}, {scpu: {backup, watchdog}}, {display:
 // {change_task, change_entry, queue_word, queue_id, task_init, frame_wait, timer_sleep, sync, face_colour}}, {timer:
-// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {gui_events: {animation_end}}, {iic:
+// {reload_less_one}}, {dial: {select, select_end, table_ptr, table0}}, {touch_panel: {driver}}, {lens: {mount, focal, flags, aperture, focus}}, {ae_plan: {bv, tv, sv, av}}, {ae_result: {writer, spot, esp, ..}}, {ae_meter: {job, state, record, ..}} (E143, E146 and E147 alone), {ae_meter_old: {loop, job, kind, record, ..}} (the other 16), {gui_events: {animation_end}}, {iic:
 // {waits}}, {touch: {i2c_write, i2c_read}}, {touch_api: {open}}, {touch_int: {wait, poll, word}},
 // {board: {tp_int}, touch_pin: {callback, gio_slots}}, {board: {compass_int}, compass: {init, callback, gio_slots,
-// id_word, ready, acc_init}}, {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
-// {run, id}}, {movie_second: {fn, time, rec}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate, protect}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
+// id_word, ready, matrix, turn, acc_init}}, {board: {acc_int}} (with acc_init), {shooting: {start, end, auto_through}}, {release: {cancel_recview, self_timer}}, {func_direct:
+// {run, id}}, {movie_second: {fn, time, rec, run}}, {movie_second_rate: {true24, speed}},
+// {movie_second_timecode: {begin, update, end, raw}},
+// {movie_second_file: {open, block, drive, fill, remove, kind, quality}} (none on E143, E146 and E147), {touch_shoot: {exec, area: {tra, fn, object, alloc}, gesture: {tra, kind}}}, {sound_level: {request, end}}, {broker: {init}}, {card: {shots_query, detect, movie_rate, protect}}, {boot: {key, stage}}, {sections: {loader, switch, table, copied, ends, head}} (null where its rule reads none), {dpc: {init}} (with board.dpc), {sio: {tx_start, rx_start, done, dispatch, restart, channels}}, {storage: {init, tasks, fileclbk, nand, command, album_init, status, cflush, names}}, {power_off: {usb_disconnect}}, {gui: {stride, height,
 // banks, kind3}}, {recview: {word, standby}}, {cbs: {NAME: code}}, {mode_dial: {table, names}}, {prop_store: {init,
 // objects}}, {mm_init} and {ctors: [[table, count]]} (no memories, take, GUI task, handlers, task init, timer sleep, face colour, timer,
 // dial, touch, touch_api, shooting, func_direct, boot, dpc, sio, power_off, cbs or prop_store part where its rule reads
@@ -347,6 +352,8 @@ export function readFacts({ img, family, resLoad }) {
   facts.ae_result = aeResult(img);
   const meter = aeMeter(img);
   if (meter !== undefined) facts.ae_meter = meter;
+  const old = meter === undefined ? aeMeterOld(img) : undefined;
+  if (old !== undefined) facts.ae_meter_old = old;
   facts.gui_events = { animation_end: animationEnd(img) };
   facts.iic = { waits: iicWaits(img) };
   const touch = touchI2c(img);
@@ -364,7 +371,13 @@ export function readFacts({ img, family, resLoad }) {
   const movie = funcMovie(img);
   if (movie !== undefined) facts.func_movie = movie;
   const second = movieSecond(img);
-  if (second !== undefined) facts.movie_second = second;
+  if (second !== undefined) {
+    facts.movie_second = second;
+    facts.movie_second_rate = movieSecondRate(img);
+    const timecode = movieSecondTimecode(img, second);
+    if (timecode !== undefined) facts.movie_second_timecode = timecode;
+    facts.movie_second_file = movieSecondFile(img);
+  }
   const touchShot = touchShoot(img);
   if (touchShot !== undefined) facts.touch_shoot = touchShot;
   const sound = soundLevel(img);
@@ -412,7 +425,7 @@ export function readFacts({ img, family, resLoad }) {
   const tpPin = touchIntPin(img, facts.board?.preload ?? []);
   if (tpPin !== undefined) { facts.board.tp_int = tpPin.board; facts.touch_pin = { callback: tpPin.callback, gio_slots: tpPin.gio_slots }; }
   const compass = compassPin(img, facts.board?.preload ?? []);
-  if (compass !== undefined) { const { board, ...rest } = compass; facts.board.compass_int = board; facts.compass = rest; }
+  if (compass !== undefined) { const { board, acc_board, ...rest } = compass; facts.board.compass_int = board; if (acc_board) facts.board.acc_int = acc_board; facts.compass = rest; }
   const cbs = cbsIds(img);
   if (cbs !== undefined) facts.cbs = cbs;
   facts.mode_dial = modeDial(img);

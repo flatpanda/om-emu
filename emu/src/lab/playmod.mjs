@@ -33,13 +33,18 @@
 //                half asks AVM_COM0 (queue word 0x60042d0e) and waits for its answer without a timeout (X). Made from
 //                the lab task after H-PLAYSTART, each then waiting; what USTART5 does between them (the MOVE_* starts)
 //                is not run. The API's requests (the synchronous send 0x518d8f9e to the queue of the word 0x6004331c)
-//                go to MOVP_MAIN and are recorded; the AV framework's thread pool (AVMDL_THREAD00..20, cpu1.mjs
-//                AV_ON_DEMAND), which AVM_CPUSW starts for the open, is allowed on CPU 1. The view needs no picture
+//                go to MOVP_MAIN and are recorded; the player's own synchronous sends to MOVP_AUDIO (the word 0x60043318:
+//                0x518d4be4, and 0x518c1150 at the sound's first data, whose callback starts the output) and to
+//                MOVP_ASB (0x60043696, 0x518c101c) go to those tasks. The AV framework's thread pool (AVMDL_THREAD00..20,
+//                cpu1.mjs AV_ON_DEMAND), which AVM_CPUSW starts for the open, and the sinks' clock (task 0x1040, entry
+//                0x5166a26d: its loop 0x5167c90b waits for the cyclic handler's wake-ups and calls the sinks back) are
+//                allowed on CPU 1. The view needs no picture
 //                of the stream: the file's own thumbnail is shown. Play Movie (movp_run, command 5) flushes a
 //                cache at 0x50528cf8 (called at 0x5175164e; src/dev/bus.mjs, A-NACH-1), checks the file's form (a
 //                file it does not take ends in ID_ST_MOVIE_WARNING; docs/hle-gaps/4.8.md 4.8.54), has the
-//                decoder read the first picture's headers (src/dev/vdec.mjs S-VDEC) and stops by name on CPU 1 at the
-//                operation that makes the picture, which nothing answers (X; 4.8.56)
+//                decoder read the first picture's headers and make each picture (src/dev/vdec.mjs S-VDEC), scales it
+//                (src/dev/imgpipe.mjs, A-IMGPIPE-25), shows one at each tick of its own timer (0x518c2941) and is back
+//                at the movie's view after the last (X; 4.8.57)
 //   S-IMGPIPE    the view's decode, the image library's request the play module makes: the library's issue
 //                0x5048f331 and its wait 0x5048f6e4, called only by the play module, from
 //                play_img_make_view_division (0x518b44fc: 0x518b478b, 0x518b4799) and the decode before it
@@ -242,6 +247,7 @@ export class MoviePlayer {
   constructor(pm) {
     this.s = pm.s; this.lab = pm.lab; this.ca = pm.ca;
     this.queue = null;             // MOVP_MAIN's request queue
+    this.sender = null;            // where the player's synchronous send returns to, learned from the API's first request
     this.tids = [];                // [id, name] as started
     this.requests = [];            // the API's requests {cmd, from, lab_ns}
     this._k = new Map();
@@ -284,15 +290,22 @@ export class MoviePlayer {
     const busy = this.tids.filter(([t]) => (this.kernel((t >> 12) & 3).state(t) & 0xF) !== WAI);
     if (busy.length) throw new PlayModError(`H-MOVPSTART: ${busy.map(([t, n]) => `${n} (0x${t.toString(16)})`).join(', ')} not waiting after the start`);
     const k1 = this.kernel(1);
-    for (const [word, name] of AV_ON_DEMAND) if (name.startsWith('AVMDL_THREAD')) s.cpu1.on_demand.set(k1.entry(id16(word)), name.slice(0, -2));
+    for (const [word, name] of AV_ON_DEMAND) {
+      if (name.startsWith('AVMDL_THREAD')) s.cpu1.on_demand.set(k1.entry(id16(word)), name.slice(0, -2));
+      else if (name === 'task 0x1040') s.cpu1.on_demand.set(k1.entry(id16(word)), name);
+    }
     this.queue = id16(MOVP_QUEUE);
     this.ca.log.push(['playmod', `H-MOVPSTART: the init ${h8(movp.init)}, ${this.tids.map(([t, n]) => `${n} 0x${t.toString(16)}`).join(', ')} started and waiting`]);
     return this;
   }
-  // one request of the API (0x518d8f49: d1 the command, 0 open, 1 close, 2 file information, D), on its way to MOVP_MAIN
-  request(r) {
-    this.requests.push({ cmd: r.d1 >>> 0, from: disasm(r.mdr), lab_ns: this.lab.lab_time() });
-    this.ca.log.push(['movpsync', `queue ${this.queue} cmd ${r.d1 >>> 0} from ${where(r.mdr)}`]);
+  // whether a synchronous send is the player's: the API's to MOVP_MAIN, or one to MOVP_AUDIO or MOVP_ASB, which its code
+  // makes through the same function 0x518d8f49 (D), so it returns to the same address
+  owns(q, r) { return q === this.queue || (this.sender !== null && r.mdr >>> 0 === this.sender); }
+  // one request of the API (d1 the command, 0 open, 1 close, 2 file information, D) on its way to MOVP_MAIN, or one of
+  // the player's own to its sound tasks
+  request(q, r) {
+    if (q === this.queue) { this.sender = r.mdr >>> 0; this.requests.push({ cmd: r.d1 >>> 0, from: disasm(r.mdr), lab_ns: this.lab.lab_time() }); }
+    this.ca.log.push(['movpsync', `queue ${q} cmd ${r.d1 >>> 0} from ${where(r.mdr)}`]);
   }
 }
 // the stand-ins the native play module uses, in place of S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW (src/lab/player.mjs)

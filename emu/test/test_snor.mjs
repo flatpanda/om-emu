@@ -25,6 +25,7 @@ import { BUS } from '../src/core/mem.mjs';
 import { SNOR_SIZE, RATE } from '../src/dev/snor.mjs';
 import { snorPoll } from '../src/fw/facts.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
+import { notRun } from './testrun.mjs';
 
 const tester = () => { const bad = []; let checks = 0; return { bad, ok: (c, what) => { checks++; if (!c) bad.push(what); }, get checks() { return checks; } }; };
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -100,7 +101,7 @@ export function snorForm() {
   const found = {};
   for (const code of ['E143', 'E146', 'E147']) {
     const file = new URL(`../../${romPath(MODELS[code])}`, import.meta.url);
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) { notRun(`the read driver's form on ${code}`, 'its main block is not unpacked'); continue; }
     const img = new Uint8Array(fs.readFileSync(file)), p = snorPoll(img);
     ok(p !== null && p.start === 0x98D002F0 && p.done === 0x98D00300 && p.unit === 0x98D00200, `${code}: snorPoll ${JSON.stringify(p)}`);
     if (p === null) continue;

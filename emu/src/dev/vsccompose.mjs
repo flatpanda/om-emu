@@ -396,12 +396,13 @@ class Compose {
     if (!this.mw(off / 4)) { if (!this.quiet) this.v.note(NOTE.COMPOSE_RESET, this.c, off, 0); return 0; }
     return this.m[off / 4];
   }
-  // The latched scan: true with lines 1 (progressive) or, under A-EVFFIELDS-1, 2 (two fields: rows of the picture per
-  // line of an area register); false for any other form
+  // The latched scan: true with lines 1 (progressive, SYNC4 0 or, as a panel's period setter 0x501def57 leaves it, SYNC2's
+  // total) or, under A-EVFFIELDS-1, 2 (two fields: rows of the picture per line of an area register); false for any other
+  // form
   scanForm(sync1, sync4) {
     const progressive = !!(sync1 & PROGRESSIVE), second = (sync4 & 0x7FFF) !== 0;
     this.lines = 1;
-    if (progressive && !second) return true;
+    if (progressive && (!second || (!!this.mw(R.SYNC2 / 4) && ((sync4 ^ this.m[R.SYNC2 / 4]) & 0x7FFF) === 0))) return true;
     if (progressive || !second || !this.fieldsOn || !this.mw(R.VIDEOAREA2 / 4) || !this.mw(VIDEOAREA3 / 4)) return false;
     this.lines = 2;
     return this.m[VIDEOAREA3 / 4] === this.m[R.VIDEOAREA2 / 4] >>> 16;

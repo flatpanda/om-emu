@@ -228,7 +228,7 @@ function port(a) {
 
 // the live route's and the protocol's ops, but those the session's own tokens do (they keep what is armed over a restart)
 const BY_TOKEN = { break: 'break:PC', breakpoints: 'break:', watch: 'break:mem: or trace:mem:', watchpoints: 'break:mem:', probe: 'trace:PC', hits: 'trace:PC', watchLog: 'trace:mem:', detach: 'break:off and trace:off',
-  cont: 'resume', resume: 'resume', halt: 'break:PC', call: 'call:FN', read: 'read:ADDR:LEN', write: 'write:ADDR=HEX', setting: 'setting:ID' };
+  cont: 'resume', resume: 'resume', halt: 'break:PC', call: 'call:FN', read: 'read:ADDR:LEN', write: 'write:ADDR=HEX', setting: 'setting:ID', settext: 'settings-save:FILE or settings-load:FILE' };
 function debug(a) {
   if (Object.hasOwn(BY_TOKEN, a.op)) throw new Error(`${a.op}: use om_step's token ${BY_TOKEN[a.op]}`);
   const r = debugOp(a.op, a.args);

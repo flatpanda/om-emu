@@ -1,25 +1,29 @@
-// REC_IMAGE's own task on the E144 family's REC version (E144, E148, E139, E145) and the one before it (E129, E132;
-// src/fw/facts.mjs recImageQueue, src/lab/rec.mjs image_queue; docs/model-survey.md findings 177 and 186): S2's picture
-// made in the task, a bracketed shot's frames by its loop.
-//   recImageOldSession (the process's model, one of the six) a press of S2 with no bracket, with the ISO bracket
+// REC_IMAGE's own task on the 16 bodies before the OM-1 (src/fw/facts.mjs recImageQueue, src/lab/rec.mjs image_queue;
+// docs/model-survey.md findings 177, 186 and 196): S2's picture made in the task, a bracketed shot's frames by its
+// loop.
+//   recImageOldSession (the process's model, one of the 16) a press of S2 with no bracket, with the ISO bracket
 //               3F 0.3EV (MODE_BRACKET_ISO, 216) and with the white-balance one, A-B 3F 4Step (MODE_BRACKET_WB, 90):
 //               one file, then three each, encoded in REC_IMAGE's task and read back from the card (refs/volume.mjs,
 //               refs/exif.mjs): the Exif ISO the base, a third of a stop less and a third more (E145's not below its
 //               least, 100), the maker note's WhiteBalanceBracket 0 0, -4 0 and 4 0; the camera's count of pictures
-//               follows and PLAY steps through the last three; REC_FILE's replies are one a shot, on E129 and E132 one
-//               a frame (Dst 0). Controls: the frame count forced to 1 under a bracket stops the session (S-RECREQ's
-//               check); the shot record's Sv left out gives another ISO; with the task's facts taken away S-RECIMAGE
-//               makes one file of the bracketed shot, as before the rule
-//   node emu/test/test_recimage_old.mjs          (OM_EMU_MODEL=E144, E148, E139, E145, E129 or E132)
+//               follows and PLAY steps through the last three; REC_FILE's replies are one a shot, on E129, E132, E130,
+//               E133 and the E118 family one a frame (Dst 0). Controls: the frame count forced to 1 under a bracket
+//               stops the session (S-RECREQ's check); the shot record's Sv left out gives another ISO; with the task's
+//               facts taken away S-RECIMAGE makes one file of the bracketed shot, as before the rule. No picture
+//               divides by 0 (A-CPU-DIV0; E118's record time aside): ImageParam makes the effective area from the shot
+//               record's crop area, on the bodies where it reads one. Control: without that rule's area it divides by 0
+//               twice
+//   node emu/test/test_recimage_old.mjs          (OM_EMU_MODEL=E144 or another of the 16)
 import { openVolume } from '../refs/volume.mjs';
 import { readExif } from '../refs/exif.mjs';
 
-const ISO = 216, WB = 90, BODIES = ['E144', 'E148', 'E139', 'E145', 'E129', 'E132'];
+const ISO = 216, WB = 90;
+const BODIES = ['E144', 'E148', 'E139', 'E145', 'E129', 'E132', 'E134', 'E137', 'E142', 'E140', 'E125', 'E130', 'E133', 'E118', 'E120', 'E122'];
 // the Exif ISO of the ISO bracket's three frames; the first is the plain shot's (the exposure plan's). E145's second
 // frame is its least Sv, 1280 (`cmp 1280,d0; bge; mov 1280,d0`, 0x503cc58b), which is ISO 100; E129's and E132's 1109
 // (0x503a6dc5, 0x503a9e19)
 const ISOS = { E145: [100, 100, 125], E129: [100, 80, 125], E132: [100, 80, 125] }, ISOS_E144 = [200, 160, 250];
-const EACH = ['E129', 'E132'];                    // REC_FILE answers every frame's packet
+const EACH = ['E129', 'E132', 'E130', 'E133', 'E118', 'E120', 'E122'];   // REC_FILE answers every frame's packet
 
 // {iso: the Exif ISO, wb: the maker note's CameraSettings WhiteBalanceBracket (0x0502, two signed halfwords)} of a
 // JPEG; the notes' own header is 'OM SYSTEM' (16 bytes) or 'OLYMPUS' (12), their offsets from it
@@ -43,7 +47,8 @@ export async function recImageOldSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   const { START_PROMPT } = await import('./test_storage.mjs');
-  const { MODEL } = await import('../src/fw/model.mjs');
+  const { MODEL, fact, IMAGE_BASE } = await import('../src/fw/model.mjs');
+  const { div0Sites } = await import('../src/core/cpufaults.mjs');
   if (!BODIES.includes(MODEL)) return { checks: 1, bad: [`${MODEL}: not one of ${BODIES.join(', ')}`] };
   const isos = ISOS[MODEL] ?? ISOS_E144, base = isos[0];
   const hooks = PlaySession.SET_HOOKS;
@@ -60,6 +65,8 @@ export async function recImageOldSession() {
     const read = (f) => { const v = openVolume((lba, n) => card.read(lba, n)), e = v.find(f.path.slice(3).replaceAll('\\', '/')); return e ? v.data(e).subarray(0, e.size) : null; };
     const group = (g, v) => { s.set_group(g, v); idle(300); };
     const at = (iso, wb) => ({ iso, wb });
+    // the divides by 0 so far, but the movie record time's (docs/model-survey.md finding 59)
+    const rate = fact('card.movie_rate', null)?.div, zeros = () => div0Sites().map(([pc, n]) => [pc - IMAGE_BASE + 0x50000000, n]).filter(([pc]) => pc !== rate);
     // a press of S2: want's files, one after the other, each encoded in REC_IMAGE's task
     const shot = (what, want) => {
       const n = cam.card_images(), files = shoot(), run = rec.images.at(-1);
@@ -68,10 +75,11 @@ export async function recImageOldSession() {
       ok(run?.frames === want.length && run.encoded === want.length && run.encodes.every((e) => e.task === id) && run.reply.status === 0 && run.reply.free === 1 && run.replies === (EACH.includes(MODEL) ? want.length : 1) && run.alive === 0 && rec.waiting(id),
         `${MODEL}: ${what}: ${run?.encoded} images in REC_IMAGE's task (${id}): ${J(run && { encodes: run.encodes, reply: run.reply, replies: run.replies, alive: run.alive })}`);
       ok(cam.card_images() === n + want.length && cam.images.length === n + want.length, `${MODEL}: ${what}: the camera counted ${n} pictures, then ${cam.card_images()} (the lab ${cam.images.length})`);
+      ok(!zeros().length, `${MODEL}: ${what}: divides by 0 at ${zeros().map(([pc, k]) => `0x${pc.toString(16)} ${k} x`)}`);
       return files;
     };
     idle(1500);
-    // (E145, E129 and E132 start in the date and time setting: its keys, then S1 past the clock warning)
+    // (START_PROMPT's bodies start in the date and time setting: its keys, then S1 past the clock warning)
     const prompt = START_PROMPT[MODEL];
     if (prompt) {
       ok(lab.state() === 0x1103, `${MODEL}: the start's GUI state 0x${lab.state().toString(16)}, want the date and time setting 0x1103`);
@@ -105,9 +113,12 @@ export async function recImageOldSession() {
     ok(one.length === 1 && pl.stand_ins_in_use().includes('S-RECIMAGE'), `${MODEL}: (control) S-RECIMAGE in the task's place: ${one.length} file(s)`);
     // (the Sv written to the ISO step's field, which a shot without the bracket does not read)
     rec.whole = whole; rec.image = { ...image, sv: image.take.find(([k]) => k === 40426)[1] };
+    const points = rec.points_at, own = points.area !== null && !rec.R.exif.crop.includes(points.area);
+    rec.points_at = { ...points, area: null };
     const iso = tags(read(shoot()[0]))?.iso;
     ok(Number.isInteger(iso) && iso !== base, `${MODEL}: (control) without the record's Sv: ISO ${iso}`);
-    rec.image = image; rec.frames = () => 1;
+    ok(J(zeros().map(([, n]) => n)) === (own ? '[1,1]' : '[]'), `${MODEL}: (control) without the crop area ImageParam reads (${points.area}): divides by 0 at ${zeros().map(([pc, k]) => `0x${pc.toString(16)} ${k} x`)}`);
+    rec.image = image; rec.points_at = points; rec.frames = () => 1;
     group(ISO, [3, 85]);
     let stop = null;
     try { shoot(); } catch (e) { stop = e.message; }
@@ -121,7 +132,7 @@ export async function recImageOldSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const r = await recImageOldSession();
-  console.log(`REC_IMAGE's task on the E144 family: ${r.checks - r.bad.length}/${r.checks}`);
+  console.log(`REC_IMAGE's task before the OM-1: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length ? 1 : 0);
 }

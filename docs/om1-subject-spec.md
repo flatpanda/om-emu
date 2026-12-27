@@ -243,7 +243,7 @@ per slot at `0x502839d4`); `0x501a921f(group, item, dest, ...)` maps group `0x80
 | `0x8006` | 5 (`0xd00000`, 1 item of 2 MiB) | `0x5101cd90`, `0x518bca06` | C3D's sprite atlases: raw 32-bit pixels, bytes alpha, B, G, R, rows bottom first (hle-gaps 4.2.19) |
 | `0x8007` | 6 (18 items) | DSP service `0x50426241..` | DSP code (I) |
 | `0x800b` | 7 (2 items) | FACE `0x505171d3`, `0x505171fa` | the face dictionary |
-| `0x800d` | 8 (1 item) | `0x503f8cdb`, `0x519ed2af` | ? |
+| `0x800d` | 8 (1 item) | `0x503f8cdb`, `0x519ed2af` | the settings' names and their values' names, for the settings text (`hle-gaps/4.7.md` 4.7.67); 7 on E146 and E147 |
 | `0x800e` | 9 | `0x5003b85c..` | the A53 bundle (consistent with `docs/a53-spec.md` §2: its items start at `0x29807e0`) |
 | `0x800f` | 11 (5 items) | `learning_data_load` `0x5080ca1c` | the subject networks |
 
@@ -380,8 +380,9 @@ rounding, accumulation and activations are unknown. Without an OM-1 to capture D
 could at best give plausible boxes, never a checked equivalence. The weights stay in the user's firmware file: an
 emulator would read them at run time like the rest of the image, and none enter the repository.
 
-Risks: the DML window `0x95xxxxxx` and the feature-map area `0x94a12a00` (section 5.2) may need memory the lab does
-not map (U6); which core owns IRQ 285 (2.1); each kind change reloads 9.4 MB, which matters for the time model only.
+Risks: the feature-map area `0x94a12a00` (section 5.2) needs memory the lab does not map (U6; the learning data's
+`0x9511ca00` has it since hle-gaps/4.3.md 4.3.99); which core owns IRQ 285 (2.1); each kind change reloads 9.4 MB, which
+matters for the time model only.
 
 ### 5.1 Step A: the frame table, the setting and S-SUBJECT (2026-10-27)
 
@@ -594,9 +595,9 @@ is the learning data's address and "work" the feature-map area; the names listed
    (b) The FCS calls MDET makes on CPU 3 (`0x508c0139`, and `0x508c1de0` -> `0x509b1bc5` / `0x509b08b9` for the movie
    flag) must run or be answered, and the flag must equal the record's byte +25. (c) The power saver (`(0xa337f08b)`,
    `0x5085507a`) skips the engine after five passes of its idle condition; what feeds it is ?. (d) The weight load to
-   `0x9511ca00` and the work area at `0x94a12a00` lie in the `0x9xxxxxxx` window the lab does not map (U6); S-DML
-   needs neither, but learning_data_load's copy must land or be stubbed. (e) take_mov's offered record (w 640, h 480 /
-   360 / 340, buff_id, byte +25) and the YC buffer calls (`0x50534dd1`, `0x50534bbd`) must be served.
+   `0x9511ca00` lands on the bus since hle-gaps/4.3.md 4.3.99; the work area at `0x94a12a00` is not mapped (U6). S-DML
+   needs neither. (e) take_mov's offered record (w 640, h 480 / 360 / 340, buff_id, byte +25) and the YC buffer calls
+   (`0x50534dd1`, `0x50534bbd`) must be served.
 
 ### 5.3 Step C, part 1: MDET_DL native with S-DML (2026-11-07)
 
@@ -640,7 +641,7 @@ S-SUBJECT wrote before, and LAF's setter refuses an offer's result while it is 0
 |---|---|
 | S-TAKEMDET | TAKE's and take_mov's requests (TAKE_MOV does not run): with S-SCENE's live view and the setting at a kind, mdet_dl_start once, mdet_dl_change_mode at a change of kind, mdet_dl_end at OFF, and one offer per S-SCENE frame step with {frame number, a buffer id, 640, 480, still, 100 %, DISP_FRAME's aspect code}; the buffer id names a 640 x 480 YC buffer at an address of the lab's with no memory behind it, whose lock, address and release are answered (a bank the manager refuses natively); nothing reads its pixels |
 | S-MDETDL | the poster's return path serves ring [3][0] at once through S-CPU3 (which now dispatches by function and still fails on any other): `0x5080b987` in interrupt context, then a turn of each MDET_DL task whose flag is set, from its entry on a harness stack until it waits for its flag with the flag clear; CPU 3's flags 0x3003..0x3006 kept by the lab at OlyEvSt, iOlyEvSt, OlyEvWt and OlyEvCl; the offer's wait for the engine takes IRQ 53, runs the lab clock to S-DML's completion and delivers IRQ 285 (lab-delivered, its firmware-attached handler in interrupt context); a request that makes the firmware log an error stops the session |
-| S-LEARNDATA | learning_data_load's read of group 0x800f to `0x9511ca00` answered with the reader's record {address, 9,383,936} and nothing copied |
+| S-LEARNDATA | only on a host without the large-data block (a browser): learning_data_load's read of group 0x800f to `0x9511ca00` answered with the reader's record {address, 9,383,936} and nothing copied. Elsewhere the read runs natively (`hle-gaps/4.3.md` 4.3.99) |
 | S-DML | the engine's registers as storage, the power words, a start that keeps the register image written since the last one (the debug API's `dml` op), zeroes 9 x (`0x9c18111c`) x 16 bytes at (`0x9c181118`) << 4, and completes after 10 ms of lab time (A-DML-1) with `+0x004` bit 14 (W1C) and IRQ 285 |
 
 MDET's DISP_FRAME posts (UP_FACE after LAF writes the frame table) wait for S-CPU3's next drain, which makes one
@@ -667,7 +668,8 @@ latches.
 
 **Open.** S-DML's records from S-SCENE's subjects: done in 5.4, with LAF's step to the frame table (5.2.1 (a)). Whether
 CPU 3 really works in zero lab time around the engine's run (I) and the engine's run time (A-DML-1, ?). The YC frame's
-content and size (4.2) and whether TAKE offers every frame. The weights stay outside the lab (U6).
+content and size (4.2) and whether TAKE offers every frame. The weights are on the bus since hle-gaps/4.3.md 4.3.99; no
+network reads them.
 
 ### 5.4 Step C, part 2: the scene's boxes through MDET (2026-11-07)
 
@@ -1428,7 +1430,8 @@ once started; EMS1's block trigger, its pause and its run time; the result RAMs'
   record per body; the parts in LAF's rows 1 and 2, not drawn). judge_comb's pairing rule is read (5.6: a part pairs
   with the body whose box it overlaps, the nearest in centre and size); which object each part is per kind is ?.
 - **U5** The engine's numerics (operand widths, rounding, activations); not decidable statically.
-- **U6** What the `0x95xxxxxx` window is.
+- **U6** What the `0x95xxxxxx` window is on a camera. The lab backs the learning data's part (hle-gaps/4.3.md 4.3.99),
+  not the work area from `0x94a12a00`.
 - **U7** What PDT stands for and what it computes; which face IRQ is which engine; the face engines' clock name. 5.8:
   PDT serves the AF library's IP information (mdet_laf_set_fcs_ip_info -> pdt_set_info; calc_subject_region,
   tracking_center, pre_pdt start it), not the chase cycle; its result layout (24 words) is not read.

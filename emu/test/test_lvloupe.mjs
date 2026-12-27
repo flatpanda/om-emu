@@ -21,7 +21,10 @@
 //   E118,
 //                  E120, E122, E139, E144 and E148): the chart's edges at each step as in magnifySession, the way out
 //                  by OK and by PLAY, the capability's state put back after each. Negative control: the mutant
-//                  no-lvmagnify, which leaves the requests to S-TRAACK: the screen says 10x and no edge moves
+//                  no-lvmagnify, which leaves the requests to S-TRAACK: the screen says 10x and no edge moves. Then the
+//                  button with the Digital Tele-converter's value (docs/hle-gaps/4.9.md 4.9.13): one press puts settings
+//                  34 and 33 at 1 and 200 and the edges twice as far from the middle, a second one both as before.
+//                  Negative control: the mutant tele-unzoomed: the settings change and no edge moves
 //   teleSession    (firmware) the same three bodies: the converter on (2x) and off by a button, a shot with each: the
 //                  chart's edges twice as far from the middle in the live view, in the rec view's frame and in the file's
 //                  JPEG, decoded; the file's Exif keeps 5184 x 3888 and says DigitalZoomRatio 200 / 100; off, both as
@@ -156,7 +159,7 @@ async function run(mutant, steps, options = {}) {
     for (const t of steps) {
       const [k, v] = t.split(':');
       (act[k] ?? (() => key(k)))(v);
-      r.steps.push({ name: t, picture: picture(), window: s.lv_window(), area: words(), state: lab.sim.u32(magnifyFns(lab.image).state) >>> 0 });
+      r.steps.push({ name: t, picture: picture(), window: s.lv_window(), tele: s.lv_tele && [s.lv_tele.on, s.lv_tele.ratio], area: words(), state: lab.sim.u32(magnifyFns(lab.image).state) >>> 0 });
     }
     r.used = pl.stand_ins_in_use();
   } catch (e) { r.error = e.stack.slice(0, 900); }
@@ -258,6 +261,8 @@ export async function edgeSession() {
   return { checks, bad };
 }
 
+// the Digital Tele-converter's value for STAND_IN's button (E148's: the later builds', as LOUPE's E147)
+const TELE_VALUE = { E148: '2136' }, TELE = '34';
 // The bodies whose shooting component does not run: a button's setting with Magnify's value (E122's EXP button has it
 // from the start), the button, the live view's width on the 720 pixels of the screen, and the rate one click of the
 // dial gives from 10x (E133's goes the other way)
@@ -303,6 +308,14 @@ export async function standInSession() {
   ok(!m.error && [5, 6].every((i) => every(seen(m.steps[i], 280), square, 0, -280, 280) && m.steps[i].window === null), `${MODEL}, the mutant no-lvmagnify keeps the squares' size: ${m.error ?? say(seen(m.steps[5], 280))}`);
   ok(!m.error && corner(m.steps[5].picture) > 50 && corner(m.steps[3].picture) === 0, `${MODEL}, the mutant: the screen says 10x all the same: ${m.error ?? J([corner(m.steps[3].picture), corner(m.steps[5].picture)])} green pixels`);
   ok(!m.used?.includes('A-LVZOOM') && !m.used?.includes('S-LVMAGNIFY'), `${MODEL}, the mutant: neither listed`);
+  // the converter by the same button: E122's EXP button too needs the setting, Magnify is its start's
+  const id = { E122: '571' }[MODEL] ?? set.match(/^set:(\d+)=/)[1], tele = ['wait:500', 'scene:chart', `set:${id}=${TELE_VALUE[MODEL] ?? TELE}`, 's1', button, button];
+  const same = (t, size) => every(seen(t, 280), size * square, 0, -280, 280);
+  const v = await run(undefined, tele), at = v.steps.map((t) => [t.tele, t.window]), half = { at: [0.5, 0.5], part: 0.5 };
+  ok(!v.error && J(at.slice(3)) === J([[[0, 100], null], [[1, 200], half], [[0, 100], null]]), `${MODEL}, the converter's key once and again: settings 34 and 33 and the part shown: ${v.error ?? J(at.slice(3))}`);
+  ok(!v.error && same(v.steps[3], 1) && same(v.steps[4], 2) && same(v.steps[5], 1), `${MODEL}, the converter: the squares twice as wide, then as before: ${v.error ?? v.steps.slice(3).map((t) => say(seen(t, 280))).join(' ')}`);
+  const u = await run('tele-unzoomed', tele.slice(0, 5));
+  ok(!u.error && J(u.steps[4].tele) === '[1,200]' && u.steps[4].window === null && same(u.steps[4], 1), `${MODEL}, the mutant tele-unzoomed: the settings change, the squares do not: ${u.error ?? J([u.steps[4].tele, say(seen(u.steps[4], 280))])}`);
   return { checks, bad, notes };
 }
 
@@ -317,10 +330,12 @@ export async function magnifyRules() {
   const { MODELS, romPath } = await import('../src/fw/models.mjs');
   const { expandImage } = await import('../src/fw/expand.mjs');
   const { liveZoom, liveMagnify } = await import('../src/fw/facts.mjs');
+  const { notRun } = await import('./testrun.mjs');
   const kept = [], read = [];
   for (const [code, m] of Object.entries(MODELS)) {
     const file = REPO + romPath(m);
-    if (!IDS[code] || !fs.existsSync(file)) continue;
+    if (!IDS[code]) continue;
+    if (!fs.existsSync(file)) { notRun(`the magnify rules on ${code}`, 'its main block is not unpacked'); continue; }
     const img = expandImage(new Uint8Array(fs.readFileSync(file)), { base: m.image_base, preload: [] });
     let F, z;
     try { F = liveMagnify(img); z = liveZoom(img).magnify; } catch (e) { ok(false, `${code}: ${e.message}`); continue; }

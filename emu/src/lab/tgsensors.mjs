@@ -4,21 +4,28 @@
 // channels 4 to 7, the TG-5s' 3 to 5, D), so a served sensor needs all the bus's chips here: a transfer to an address
 // with no chip stops the session. The addresses of what is read here are at the bodies' field_sensors (src/fw/models.mjs)
 // and in the pressure module's rule (src/fw/facts.mjs pressureSensor), since a literal in this directory is an E143 one.
-//   H-PRESSINIT  PER_IN's init natively, then its task (fact 'pressure', src/fw/facts.mjs pressureSensor), in the
-//                boot's order; then the pressure module's start, which the boot's Usr3 calls (D)
-//   H-ACCINIT    (E129, E132) the accelerometer module's init natively (fact 'compass' acc_init), which the boot calls
-//                before the compass's: it sets the divisors and the pointer to the offsets that COMPASS_MAIN scales an
-//                acceleration with, and registers the sample pin. The offsets are the adjustment data's, 0 in the lab
+//   H-PRESSINIT  PER_IN's init natively, then its task (fact 'pressure', src/fw/facts.mjs pressureSensor); then the
+//                pressure module's start, which the boot's Usr3 calls (D)
+//   H-ACCINIT    the accelerometer module's init natively, with H-SLOPEINIT and H-ROTINIT after it (src/lab/acc.mjs),
+//                which the boot calls between the pressure module's start and the compass's init (D). On the TG-5s
+//                (fact 'compass' acc_init) it sets the divisors and the pointer to the offsets that COMPASS_MAIN scales
+//                an acceleration with, and registers the sample pin. The offsets are the adjustment data's, 0 in the lab
 //   H-COMPASSINIT the compass module's init natively (fact 'compass', src/fw/facts.mjs compassPin), which the boot calls
+//                last of them (D)
 //   S-PRESSCHIP  the pressure chip, by what the firmware reads and writes: Ms5849 (E145), Abs5 (E129, E132)
 //   S-COMPASSCHIP the compass chip: its identification, sensitivity bytes and mode, and in the mode 6 a measurement
 //                every 20 ms, which its data-ready line announces on the GIO pin of fact 'compass' (Compass; the pin
 //                board compass_int, src/dev/gio.mjs); the task COMPASS_MAIN, which the pin's interrupt starts, is let run
-//   S-ACCCHIP    the TG-5s' accelerometer: its identification and its set-up (Lis331)
+//   S-ACCCHIP    the TG-5s' accelerometer: its identification, its set-up and a sample every 10 ms, which its
+//                data-ready line announces on the GIO pin board acc_int (Lis331; the task: src/lab/acc.mjs)
 //   A-PRESS-1    the air: 1013.25 hPa at 20 degrees C, which no camera's recording gives; a session's to change
 //                (chip.air)
-//   A-COMPASS-1  the field the compass chip measures, FIELD, constant; a session's to change (chip.field)
+//   A-COMPASS-1  the field the compass chip is in: the Earth's, FIELD (src/lab/acc.mjs), from the camera's heading, 0 at
+//                the start, and its tilt (face), a session's to change; and the camera's own iron, which bends it as the
+//                firmware's correction table says (bodyIron), with no magnet's offset
 import { MODEL_INFO, fact } from '../fw/model.mjs';
+import { BODY_BYTES, bodyMatrix, inverse3 } from '../fw/compassbody.mjs';
+import { fieldReading } from './acc.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { CLOCK_NONE } from '../dev/timer.mjs';
 import { FirmwareError } from './hle.mjs';
@@ -31,9 +38,6 @@ export class SensorError extends FirmwareError {}
 
 // the air the pressure chips measure (A-PRESS-1); 1013.25 hPa is also the firmware's sea-level reference at its reset
 export const AIR = { hpa: 1013.25, celsius: 20 };
-// the field at the compass chip in its counts X, Y, Z (A-COMPASS-1): 200, 0 and -230, at the 0.15 uT a count of an
-// AK09912 (I) 30 uT level and 34.5 uT along Z, a middle latitude's
-export const FIELD = [200, 0, -230];
 const be16 = (v) => [v >> 8 & 0xff, v & 0xff];
 
 // What the chips share: one address, a register pointer that a write segment's first byte sets
@@ -128,7 +132,9 @@ export class Abs5 extends Chip {
 // sensitivity bytes from 0x60 and sets the mode to 0; the start sets the mode to 6 and bit 7 of 0x30. The sensitivity
 // bytes are 128, no adjustment, as an AK09912's (I). In the mode 6, the firmware's own CONTINUS3 (50Hz) (its debug
 // command's strings, D), a measurement ends every 20 ms and the data-ready line goes to its ready level; the read of the
-// data takes it back (I). COMPASS_MAIN reads 10 bytes (E145) or 9 (the TG-5s) from 0x10: the status 1, the three signed
+// data takes it back (I). A second read of one measurement gives it again with bit 0 of the status 1 clear (I): the
+// start arms the pin a second time, and where the first measurement ends in between, the task runs twice for it (E132,
+// X); neither the task nor the library's unpacking looks at the bit (D). COMPASS_MAIN reads 10 bytes (E145) or 9 (the TG-5s) from 0x10: the status 1, the three signed
 // halves, high byte first on E145 and low byte first on the TG-5s (D), a temperature byte E145 does not take (0 here),
 // the status 2 (no overflow; E145's with the check of compassCheck) and on E145 a byte nothing reads (0). A measurement not read before the next is
 // overrun (bit 1 of the status 1, I)
@@ -146,26 +152,42 @@ export function compassCheck(x, y, z, kind = COMPASS_KIND) {
     | (X(0) ^ X(1) ^ Y(2) ^ Z(0) ^ X(8 + b) ^ Y(6 + b) ^ Z(7 + b)) << 1
     | (X(2) ^ Y(0) ^ Z(0) ^ Z(1) ^ X(6 + c) ^ Y(7 + c) ^ Z(8 + c)) << 2;
 }
+// The chip's words of the field `v`, both along its axes: a camera's iron turns a round field into an ellipsoid, and the
+// firmware's library undoes that with the body's matrix M (fact 'compass' matrix, src/fw/compassbody.mjs) after the
+// task's turn T (fact 'compass' turn: axes in another order, some negated), so M T w = T v gives the words w. That the
+// matrix is exactly the inverse of this body's iron is A-COMPASS-1's
+export function bodyIron(matrix, turn = [0, 1, 2, 0, 0, 0]) {
+  const back = inverse3(matrix), axes = turn.slice(0, 3), sign = turn.slice(3, 6).map((f) => (f ? -1 : 1));
+  if (!back || [...axes].sort().join() !== '0,1,2') throw new SensorError(`S-COMPASSCHIP: the correction ${show(matrix)} with the turn ${show([...turn])} has no inverse`);
+  return (v) => {
+    const turned = axes.map((a, i) => sign[i] * v[a]), out = [0, 0, 0];
+    back.forEach((r, i) => { out[axes[i]] = sign[i] * (r[0] * turned[0] + r[1] * turned[1] + r[2] * turned[2]); });
+    return out;
+  };
+}
 export class Compass extends Chip {
   constructor(address = 0x0c, id = [0x48, 0x0d]) {
     super('S-COMPASSCHIP', address);
     this.id = id;
     this.high = id[1] === 0x0d;           // E145's chip: 10 bytes, the halves high byte first
     this.regs = new Map([[0x30, 0], [0x31, 0]]);
-    this.field = [...FIELD];
+    this.field = fieldReading(0, 0, 0);   // (A-COMPASS-1: at the 0.15 uT a count of an AK09912, I, 30 uT level and 34.5 uT
+                                          // down, a middle latitude's)
+    this.iron = (v) => v;                 // the camera's: the session's is bodyIron's
     this.unlogged = true;                 // 50 transfers a second: SioBus keeps no record of them
     this.clock = null;                    // connect(): the machine's clock, and the line's user
     this.line = null;
     this.due = CLOCK_NONE;
     this.ready = this.over = false;
-    this.measurements = this.reads = 0;
+    this.data = null;
+    this.measurements = this.reads = this.again = 0;   // again: the reads of a measurement read before
     this.modes = [];                      // the modes set, in order
   }
   // the measurements' time, a source of the machine's clock (src/dev/timer.mjs Clock), and the line: line(ready)
   connect(clock, line) { this.clock = clock; this.line = line; clock.add({ next: () => this.due, fire: (at) => this.measured(at) }); }
   measured(at) {
     this.over = this.ready;
-    this.data = this.field.map((v) => Math.round(v));
+    this.data = this.iron(this.field).map((v) => Math.round(v));
     if (this.data.some((v) => !(v >= -32768 && v < 32768))) throw new SensorError(`${this.label}: the field ${show(this.field)} is outside the chip's 16-bit counts`);
     this.measurements += 1;
     this.due = at + COMPASS_NS;
@@ -188,10 +210,9 @@ export class Compass extends Chip {
     if (reg + n <= 2) return this.id.slice(reg, reg + n);
     if (reg >= 0x60 && reg + n <= 0x63 && this.regs.get(0x31) === 31) return COMPASS_ASA.slice(reg - 0x60, reg - 0x60 + n);
     if (n === 1 && this.regs.has(reg)) return [this.regs.get(reg)];
-    if (reg === COMPASS_DATA && n === (this.high ? 10 : 9) && this.ready) {
-      const status = 1 | (this.over ? 2 : 0), halves = this.data.flatMap((v) => (this.high ? be16(v) : be16(v).reverse()));
-      this.reads += 1;
-      this.set(false);
+    if (reg === COMPASS_DATA && n === (this.high ? 10 : 9) && this.data) {
+      const status = (this.ready ? 1 : 0) | (this.over ? 2 : 0), halves = this.data.flatMap((v) => (this.high ? be16(v) : be16(v).reverse()));
+      if (this.ready) { this.reads += 1; this.over = false; this.set(false); } else this.again += 1;
       return [status, ...halves, 0, ...(this.high ? [compassCheck(...this.data) << 4, 0] : [0])];
     }
     return this.fail(`a read of ${n} bytes from 0x${reg.toString(16)} in mode ${this.regs.get(0x31)}`);
@@ -201,24 +222,54 @@ export class Compass extends Chip {
 
 // The TG-5s' accelerometer (channel 5, address 0x18). The firmware (D): WHO_AM_I, the register 0x0f,
 // must read 0x32; it then writes 0x2f to 0x20 and 2 to 0x22 and closes the channel. On another answer it closes channel 3
-// and not its own, and the controller all the sensors share stays held for good. The samples are not
-// modelled: the pin 105 that announces them never moves (the gauge's are S-ACCSAMPLE's, src/lab/acc.mjs, where a body has it)
-const ACC_SETUP = { 0x20: 0x2f, 0x22: 0x02 };
+// and not its own, and the controller all the sensors share stays held for good.
+// From the write of 0x2f on, 100 Hz by the part's register map (I: an LIS331DLH's CTRL_REG1, as the identification is),
+// a sample is ready every 10 ms: the line goes to its ready level, and the task ACC_MAIN the pin's interrupt starts
+// reads 6 bytes from 0xa8, the register 0x28 with the bit that counts on (I): X, Y and Z as signed halves, low byte
+// first, 16 a mg (D: the task divides by 16, and 1000 is the firmware's 1 g). The read takes the line back (I); a second
+// read of one sample gives it again (I; see the compass's start above). A sample not read before the next is written over. On this chip's own axes X is the camera's left, Y its top and Z
+// forward (src/lab/acc.mjs)
+const ACC_SETUP = { 0x20: 0x2f, 0x22: 0x02 }, ACC_NS = 10e6, ACC_DATA = 0xa8, ACC_MG = 16;
 export class Lis331 extends Chip {
-  constructor(address = 0x18, id = 0x32) { super('S-ACCCHIP', address); this.id = id; this.regs = new Map(); }
+  constructor(address = 0x18, id = 0x32) {
+    super('S-ACCCHIP', address);
+    this.id = id;
+    this.regs = new Map();
+    this.sample = [0, 1000, 0];           // mg along the chip's X, Y, Z: the level camera's
+    this.unlogged = true;                 // 100 samples a second
+    this.clock = null;
+    this.line = null;
+    this.due = CLOCK_NONE;
+    this.ready = false;
+    this.data = null;
+    this.measurements = this.reads = this.again = 0;
+  }
+  // as Compass's
+  connect(clock, line) { this.clock = clock; this.line = line; clock.add({ next: () => this.due, fire: (at) => this.measured(at) }); }
+  measured(at) {
+    this.data = this.sample.map((v) => Math.round(v) * ACC_MG);
+    if (this.data.some((v) => !(v >= -32768 && v < 32768))) throw new SensorError(`${this.label}: the sample ${show(this.sample)} mg is outside the chip's 16 bits`);
+    this.measurements += 1;
+    this.due = at + ACC_NS;
+    this.set(true);
+  }
+  set(ready) { this.ready = ready; this.line?.(ready); }
   write(addr, data) {
     this.check(addr, 'a write to');
     if (data.length === 1) { this.ptr = data[0]; return; }
     if (data.length !== 2 || ACC_SETUP[data[0]] !== data[1]) this.fail(`a write of ${bytesHex(data)}`);
     this.regs.set(data[0], data[1]);
+    if (data[0] === 0x20 && this.clock && this.due === CLOCK_NONE) this.due = this.clock.t + ACC_NS;
   }
   read(addr, n) {
     this.check(addr, 'a read from');
     const reg = this.pointer(n);
-    if (reg !== 0x0f || n !== 1) this.fail(`a read of ${n} bytes from 0x${reg.toString(16)}`);
-    return [this.id];
+    if (reg === 0x0f && n === 1) return [this.id];
+    if (reg !== ACC_DATA || n !== 6 || !this.data) this.fail(`a read of ${n} bytes from 0x${reg.toString(16)}${this.data ? '' : ' with no sample'}`);
+    if (this.ready) { this.reads += 1; this.set(false); } else this.again += 1;
+    return this.data.flatMap((v) => be16(v).reverse());
   }
-  status() { return { regs: Object.fromEntries(this.regs) }; }
+  status() { return { regs: Object.fromEntries(this.regs), sample: this.sample, measurements: this.measurements, reads: this.reads }; }
 }
 
 const CHIPS = { ms5849: () => new Ms5849(), abs5: () => new Abs5(), compass0d: () => new Compass(0x0c, [0x48, 0x0d]), compass04: () => new Compass(0x0c, [0x48, 0x04]), lis331: () => new Lis331() };
@@ -231,13 +282,15 @@ export class FieldSensors {
     this.f = fact('pressure');
     this.c = fact('compass');
     this.still = mutant === 'compass-still';   // the control: the chip's line never moves
-    this.no_acc = mutant === 'no-accinit';     // the control: the compass's divisors stay 0
+    this.no_acc = mutant === 'no-accinit';     // the control: no accelerometer; on the TG-5s the compass's divisors stay 0
+    this.acc_still = mutant === 'acc-still';   // the control: the TG-5s' sample line never moves
     this.chips = new Map(MODEL_INFO.field_sensors.map(({ channel, device }) => {
       if (!CHIPS[device]) throw new SensorError(`field_sensors: ${device} on channel ${channel} is not a chip the lab has (${Object.keys(CHIPS).join(', ')})`);
       const chip = CHIPS[device]();
       if (mutant === 'acc-id' && chip.label === 'S-ACCCHIP') chip.id = 0;   // the control: the bus held for good
       return [channel, chip];
     }));
+    this.heading = 0;                     // the way the lens points, degrees from north through east (A-COMPASS-1)
     this.sends = 0;                       // the synchronous sends to PER_PRESSURE that ran natively
   }
   get pressure() { return [...this.chips.values()].find((c) => c.label === 'S-PRESSCHIP'); }
@@ -249,30 +302,51 @@ export class FieldSensors {
     if (s.sio) for (const { channel, device } of list) s.sio.attach(channel, device);
     else { s.sio = new SioBus(this.lab, list); s.sio.bring_up(!!s.sio_map); }
   }
-  // the compass (H-COMPASSINIT): the slot reset the GIO init ends with (H-GIOSLOTS; nothing else of the lab's runs it on
-  // these bodies), without which the init's mode finds no free slot, the line, leave for the task, and the module's init,
+  // the field the compass chip measures with the camera pointing to heading and tilted by roll and pitch
+  // (src/lab/acc.mjs fieldReading)
+  face(heading, roll, pitch) { this.heading = heading; this.compass.field = fieldReading(heading, roll, pitch); }
+  // the GIO pins' slots, before the first of the chips' two pins is registered
+  slots_bring_up() {
+    const lab = this.lab;
+    lab.step('H-GIOSLOTS (the sensors\' pins)', () => lab.call(this.c.gio_slots, null, null, null, 20000));
+  }
+  // the accelerometer's module, PER_SLOPE and PER_ROTATE (play.mjs acc_bring_up); the TG-5s' chip and its line first
+  acc_bring_up() {
+    const gio = this.lab.sim.m.devices.gio_keys, chip = this.acc;
+    if (this.no_acc) return;
+    if (chip) {
+      const { pin } = BOARD.acc_int, { ready } = fact('acc');
+      if (!gio?.has(pin)) throw new SensorError(`S-ACCCHIP: the machine has no pin ${pin} (its accInt option is off)`);
+      if (!this.acc_still) chip.connect(this.lab.sim.m.devices.clock, (on) => gio.setLevel(pin, on ? ready : 1 - ready));
+    }
+    this.s.acc_bring_up(chip ?? null);
+  }
+  // the compass (H-COMPASSINIT): after the slot reset the GIO init ends with (H-GIOSLOTS, slots_bring_up; nothing else of
+  // the lab's runs it on these bodies), without which the init's mode finds no free slot, the line, leave for the task, and the module's init,
   // which the boot calls and which registers the pin's interrupt; the start is the application's own
   compass_bring_up() {
-    const lab = this.lab, chip = this.compass, { gio_slots, init, acc_init, id_word, ready } = this.c, gio = lab.sim.m.devices.gio_keys, { pin } = BOARD.compass_int;
+    const lab = this.lab, chip = this.compass, { init, id_word, ready } = this.c, gio = lab.sim.m.devices.gio_keys, { pin } = BOARD.compass_int;
     if (!gio?.has(pin)) throw new SensorError(`S-COMPASSCHIP: the machine has no pin ${pin} (its compassInt option is off)`);
-    lab.step('H-GIOSLOTS (the compass)', () => lab.call(gio_slots, null, null, null, 20000));
     const b = lab.sim.read(id_word, 2), row = lab.nk.tasks().get(b[0] | b[1] << 8);
     if (!row) throw new SensorError(`S-COMPASSCHIP: no static task of the id ${b[0] | b[1] << 8} at ${h8(id_word)}`);
     lab.lt.allow.add(row[0]);
     if (!this.still) chip.connect(lab.sim.m.devices.clock, (on) => gio.setLevel(pin, on ? ready : 1 - ready));
-    if (this.acc && !this.no_acc) {
-      if (acc_init === undefined) throw new SensorError('H-ACCINIT: a body with an accelerometer on the bus and no init of its module (fact compass)');
-      lab.call(acc_init, null, null, null, 2000000);
-      this.s.settle('H-ACCINIT');
-      this.acc_ran = true;
-    }
+    const m = bodyMatrix(lab.sim.read(this.c.matrix, BODY_BYTES));
+    if (!m) throw new SensorError(`S-COMPASSCHIP: the correction table ${h8(this.c.matrix)} fails its checks`);
+    chip.iron = bodyIron(m, this.c.turn && [...lab.sim.read(this.c.turn, 6)]);
     lab.call(init, null, null, null, 2000000);
     this.s.settle('H-COMPASSINIT');
   }
+  // in the boot's order
   bring_up() {
-    const lab = this.lab, { init, task, start, queue } = this.f;
     this.bus_bring_up();
+    this.slots_bring_up();
+    this.pressure_bring_up();
+    this.acc_bring_up();
     this.compass_bring_up();
+  }
+  pressure_bring_up() {
+    const lab = this.lab, { init, task, start, queue } = this.f;
     const ids = [...lab.nk.tasks()].filter(([, [e]]) => e === task).map(([t]) => t);
     if (ids.length !== 1 || lab.nk.state(ids[0]) !== 0x10) throw new SensorError(`H-PRESSINIT: static tasks with entry ${h8(task)}: ${show(ids)}, not one dormant`);
     lab.lt.allow.add(task);
@@ -295,5 +369,5 @@ export class FieldSensors {
     const b = this.lab.sim.read(this.f.record, 4), i = this.lab.sim.read(this.f.interval, 2);
     return { above: b[0] | b[1] << 8, hpa: (b[2] | b[3] << 8) << 16 >> 16, interval: i[0] | i[1] << 8 };
   }
-  status() { return { tid: this.tid, sends: this.sends, record: this.record(), chips: Object.fromEntries([...this.chips].map(([ch, c]) => [ch, { label: c.label, ...c.status() }])) }; }
+  status() { return { tid: this.tid, sends: this.sends, heading: this.heading, record: this.record(), chips: Object.fromEntries([...this.chips].map(([ch, c]) => [ch, { label: c.label, ...c.status() }])) }; }
 }

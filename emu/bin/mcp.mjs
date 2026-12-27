@@ -97,6 +97,7 @@ export const SESSION_ONLY = {
   '--cpu2': 'as --a15',
   '--camapp': 'as --a15',
   '--play-native': 'as --a15',
+  '--wifi': 'as --a15',
   '--irq': 'one choice only',
   '--time': 'the lab\'s clock, which only a comparison of the lab with itself changes',
   '--insn-ns': 'as --time',

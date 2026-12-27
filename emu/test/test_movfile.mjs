@@ -6,7 +6,8 @@
 //                  for (docs/hle-gaps/4.8.md 4.8.54: ftyp's length, an edit list in each track, TAGS's first bytes);
 //                  only atoms inside moov that the firmware's parser knows; the picture track one I_PCM
 //                  picture of the frame given and a skipped picture for each later frame, the times the rate's; the
-//                  sound the bytes given, a silence given as its length zeros, at 48 kHz 16 bits and 96 kHz 24 bits;
+//                  sound the bytes given, a silence given as its length zeros, at 48 kHz 16 bits and 96 kHz 24 bits,
+//                  each chunk of it behind the pictures of its time (4.8.57);
 //                  the start's time code in the library's count, drop frame or not; the pieces the file's bytes.
 //                  Refused: a rate code without a rate, no frames, half a sample, drop frame at 25 a second. Controls:
 //                  the reader refuses the file with a chunk's offset, a macroblock's type or a time table's count
@@ -25,14 +26,28 @@
 //                  gave its first frame (not 0: Rec Run goes on), and a file put on the card while it is recorded is
 //                  refused (player.mjs card_put); and PLAY on it: the firmware's movie player
 //                  (H-MOVPSTART) opens the lab's file and shows the movie view, its record the file's size in pixels,
-//                  rate, length and time code. Last, OK and its menu's Play Movie: the camera's checks take the lab's
-//                  file, the decoder reads its headers (S-VDEC), and CPU 1 stops by name at the main half (as in
+//                  rate, length and time code. Last, OK and its menu's Play Movie: the camera plays the
+//                  lab's file to its end, picture by picture, and is back at its view (S-VDEC; as in
 //                  test_playmovie.mjs)
 //   movfileSoundSession (the same bodies) REC at P: the sound at the picture's time (its comment)
-//   node emu/test/test_movfile.mjs [units|session|sound]        (OM_EMU_MODEL=E146 or E147 for those)
+//   movfileOldSession (the 16 bodies of the fact movie_second_file; docs/model-survey.md finding 203) REC, 3 s, REC on a
+//                  blank card of 4 GiB (at 8 the time left is 1740 s, 29 minutes, on six bodies whatever the movies take,
+//                  X; the firmware's longest movie, I) at the start's dial position: P1010001.MOV in the body's folder,
+//                  read independently: its frames the recording's, its sound a silence as long (no audio port there), its picture S-SCENE's
+//                  frame at the mode's size, its time code the raw count of movtc_run, 0 on a body without one; the
+//                  body's own parser (E143's 0x5052afc4 there) takes it and reads its rate, frames, sound rate and the
+//                  model name; short movies until the module's time left is below the standby's; a write that falls
+//                  short leaves no file, and its number is not given again; the next still has the next number. The
+//                  control, the mutant no-movfile: no file, the time left the standby's, the still P1010001.JPG
+//   movfileFilmSession (FILM_BODIES: one for each form of the fact movie_second_rate's true24) the movie mode's rate code
+//                  24 at 1920 x 1080 and at 4096 x 2160: the file's pictures come 23.976 or 24.00 a second by the
+//                  independent reader, as FILM_BODIES has it from the code
+//   node emu/test/test_movfile.mjs [units|session|sound|old [MUTANT]|film]   (OM_EMU_MODEL=E146 or E147 for session and
+//                  sound, one of the 16 for old, one of FILM_BODIES for film)
 import { fileURLToPath } from 'node:url';
 import { readMov, readAvc, atoms } from '../refs/mov.mjs';
 import { RETURNS, RECORD, MOVIE, MENU } from './test_playmovie.mjs';
+import { COUNTER_MODE, START_PROMPT } from './test_movieid.mjs';
 
 const tester = () => {
   const bad = [];
@@ -55,7 +70,7 @@ const toneOf = (b, ch, rate, hz) => {
   for (let i = 0; i < n; i++) { const x = v.getInt16(4 * i + 2 * ch, true), a = 2 * Math.PI * hz * i / rate; peak = Math.max(peak, Math.abs(x)); all += x * x; re += x * Math.cos(a); im += x * Math.sin(a); }
   return { peak, part: 2 * (re * re + im * im) / n / all };
 };
-const soundOf = (b, t) => { const [o, n] = t.samples.at(0); return b.subarray(o, o + n * t.samples.count); };
+const soundOf = (b, t) => join(t.samples.chunks.map(([o, n]) => b.subarray(o, o + n * t.samples.at(0)[1])));
 
 export async function movfileUnits() {
   const t = tester(), { ok } = t;
@@ -71,7 +86,7 @@ export async function movfileUnits() {
   const SIZES = { 23: [640, 480], 24: [4096, 2160], 25: [1280, 720], 30: [1920, 1080], 50: [1280, 720], 60: [3840, 2160] };
   for (const code of Object.keys(FPS)) {
     const [w, h] = SIZES[code], hi = code === '50', frame = frameOf(w, h), drop = code === '30' || code === '60';
-    const sound = hi ? { rate: 96000, channels: 2, bytes: 3, runs: [pcm24, 2304 * 3, pcm24] } : { rate: 48000, channels: 2, bytes: 2, runs: [768 * 2, pcm16, pcm16, 768] };
+    const sound = hi ? { rate: 96000, channels: 2, bytes: 3, runs: [pcm24, 2304 * 100, pcm24] } : { rate: 48000, channels: 2, bytes: 2, runs: [768 * 2, pcm16, 768 * 300 - 4, pcm16, 768] };
     const { f, b, m } = build({ code: Number(code), frame, sound, tc: { seconds: 3723, frame: 5, drop } }), [v, a, c] = m.tracks, tag = `rate code ${code}, ${w} x ${h}`;
     ok(f.size === b.length && m.top.join() === 'ftyp,moov,mdat,mdat' && m.brand === 'qt  ' && m.tracks.map((x) => x.type).join() === 'vide,soun,tmcd', `${tag}: ${b.length} bytes of ${f.size}, ${m.top}, ${m.tracks.map((x) => x.type)}`);
     const moov = atoms(b).find((x) => x.type === 'moov');
@@ -88,6 +103,11 @@ export async function movfileUnits() {
     const want = join(sound.runs.map((r) => (typeof r === 'number' ? new Uint8Array(r) : r)));
     ok(same(soundOf(b, a), want) && a.entry.rate === sound.rate && a.entry.channels === 2 && a.entry.bits === 8 * sound.bytes && a.format === (hi ? 'lpcm' : 'sowt') && a.samples.count === want.length / (2 * sound.bytes),
       `${tag}: the sound ${a.format} ${JSON.stringify(a.entry)}, ${a.samples.count} samples`);
+    // the chunks take turns, a picture chunk of half a second at most and behind it the sound of its time, in the
+    // demuxer's whole packets of 1/25 s: less than one behind the pictures
+    const [vc, ac] = [v.samples.chunks, a.samples.chunks], half = Math.round(FPS[code] / 2), all = [...vc.map((k) => [...k, 0]), ...ac.map((k) => [...k, 1])].sort((p, q) => p[0] - q[0]);
+    ok(vc.length === Math.ceil(40 / half) && vc.every(([, k], i) => k === Math.min(half, 40 - half * i)) && ac.every(([o, k], i) => o > vc[i][0] && (i + 1 >= vc.length || o + k * 2 * sound.bytes === vc[i + 1][0])) && all.at(-1)[2] === (ac.length === vc.length ? 1 : 0)
+      && ac.slice(0, -1).every(([, k], i) => { const late = half * (i + 1) / FPS[code] - ac.slice(0, i + 1).reduce((n, q) => n + q[1], 0) / sound.rate; return k % (sound.rate / 25) === 0 && late > -1e-9 && late < 1 / 25; }), `${tag}: the chunks ${JSON.stringify(vc)}, ${JSON.stringify(ac)}`);
     const [at] = c.samples.at(0), first = new DataView(b.buffer).getUint32(at), nominal = { 23: 24, 24: 24, 25: 25, 30: 30, 50: 25, 60: 30 }[code];
     // drop frame: 2 numbers left out in each of the hour's minutes but six, and in the two past it
     ok(c.entry.frames === nominal && (c.entry.flags & 1) === (drop ? 1 : 0) && first === 3723 * nominal + 5 - (drop ? 2 * (62 - 6) : 0) && at === atoms(b).findLast((x) => x.type === 'mdat').data,
@@ -218,7 +238,9 @@ export async function movfileSoundSession() {
           const pcm = a ? new Int16Array(soundOf(b, a).slice().buffer) : [], part = 9600, peaks = [];
           for (let i = 0; i + part <= pcm.length; i += part) peaks.push(pcm.subarray(i, i + part).reduce((p, x) => Math.max(p, Math.abs(x)), 0));
           const rx = port.rxStats.slots - slots, tone = 10 ** (-12 / 20) * 32767, ahead = a ? (secondsOf(v) - secondsOf(a)) * 1000 : null;
-          ok(a && peaks.length > 20 && peaks.every((p) => Math.abs(p / tone - 1) < 0.01) && (off === 'P') === (rx === 0) && ahead < 100 && is === 1 && was === (off ? 0 : null),
+          // what the port heard has the sound IC's input gain (4.5.9): E147's is 0.75 dB below E143's at the same setting
+          const heard = tone * 10 ** ((tag.startsWith('E147') ? -0.75 : 0) / 20), near = (p, x) => Math.abs(p / x - 1) < 0.01;
+          ok(a && peaks.length > 20 && peaks.every((p) => near(p, heard) || (off !== 'Movie' && near(p, tone))) && (rx === 0 || peaks.some((p) => near(p, heard))) && (off === 'P') === (rx === 0) && ahead < 100 && is === 1 && was === (off ? 0 : null),
             `${tag}, ${what}: ${rx} RX slots, setting 102 ${was} before REC and ${is} after, the peaks of each 0.1 s ${peaks.join(' ')}, the sound ${ahead?.toFixed(1)} ms shorter than the picture`);
         }
         jack(1); idle(300);
@@ -310,7 +332,8 @@ export async function movfileSession() {
       if (!mutant) {
         // the port's own bytes again, a tone on each channel at the sound input
         delete port.rxBytes;
-        const TONE = [1000, 440], LEVEL = [-12, -20];
+        // (the sound IC's input gain is E143's level; E147's is 0.75 dB below it at the same setting, 4.5.9)
+        const TONE = [1000, 440], LEVEL = [-12, -20], GAIN = MODEL === 'E147' ? -0.75 : 0;
         movie(true);
         pl.submit({ type: 'sound', source: { tone: TONE, level: LEVEL } }); pl.tick(); idle(200);
         rec(1500);
@@ -322,7 +345,7 @@ export async function movfileSession() {
         ok(f2 !== undefined, `${tag}: the second movie is P1010003.MOV: ${paths()}`);
         const b2 = Uint8Array.from(f2.data()), mov2 = readMov(b2), a2 = mov2.tracks.find((x) => x.type === 'soun'), v2 = mov2.tracks.find((x) => x.type === 'vide'), c2 = mov2.tracks.find((x) => x.type === 'tmcd');
         const heard2 = a2 ? [0, 1].map((ch) => toneOf(soundOf(b2, a2), ch, a2.entry.rate, TONE[ch])) : [];
-        ok(heard2.length === 2 && heard2.every(({ peak, part }, ch) => Math.abs(peak / (32767 * 10 ** (LEVEL[ch] / 20)) - 1) < 0.01 && part > 0.99) && Math.abs(secondsOf(a2) - sec2) <= frame,
+        ok(heard2.length === 2 && heard2.every(({ peak, part }, ch) => Math.abs(peak / (32767 * 10 ** ((LEVEL[ch] + GAIN) / 20)) - 1) < 0.01 && part > 0.99) && Math.abs(secondsOf(a2) - sec2) <= frame,
           `${tag}: the tone at the sound input comes back from the file: ${JSON.stringify(heard2)}, ${a2 && secondsOf(a2).toFixed(4)} s of ${sec2.toFixed(4)}`);
         const first = new DataView(b2.buffer).getUint32(c2.samples.at(0)[0]);
         ok(first > 90 && first === m2.tc?.first, `${tag}: its time code starts at the recording's first count: ${first}, ${JSON.stringify(m2.tc)}`);
@@ -347,22 +370,158 @@ export async function movfileSession() {
       }
       ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
       if (!mutant) {
-        const press = (k) => { key(k, 'down'); idle(100); key(k, 'up'); idle(1500); return s.status().gui_name; }, menu = press('ok');
-        let stop = '';
-        try { stop = press('ok'); } catch (e) { stop = e.message; }
-        ok(menu === MENU && /the movie decoder's main half is not modelled: unit 0/.test(stop) && s.lab.sim.m.devices.vdec.jobs === 1, `${tag}: OK, then Play Movie on the lab's own file: ${menu}, ${stop.slice(0, 300)}`);
+        const press = (k, ms) => { key(k, 'down'); idle(100); key(k, 'up'); idle(ms); return s.status().gui_name; }, menu = press('ok', 1500), v = sim.m.devices.vdec, states = [press('ok', 500)];
+        for (let i = 0; i < 120 && !(states.length > 1 && states.at(-1) === MOVIE); i++) { idle(50); const g = s.status().gui_name; if (g !== states.at(-1)) states.push(g); }
+        ok(menu === MENU && states.includes('SS_PLAY_MOVIE_SLIDE/ID_ST_PLAY_MOVIE') && states.at(-1) === MOVIE && !v.refused && v.jobs === 1 && v.pictures > 60, `${tag}: OK, then Play Movie on the lab's own file: ${menu}, ${states}, ${v.pictures} pictures, ${JSON.stringify(v.refused)}`);
       }
     } catch (e) { ok(false, `${tag}: ${e.message.slice(0, 800)}`); }
-    try { pl?.close_session(); } catch { /* stopped at the decoder */ }
+    try { pl?.close_session(); } catch { /* stopped */ }
   }
   return { checks: t.checks, bad: t.bad };
 }
 
+// movfileOldSession's bodies: the firmware's movie parser, E143's 0x5052afc4 (the port's pairing, emu/bin/xto.mjs; D the
+// three branches of its start on E144 and E118), with the path at +0 of its record
+export const OLD_PARSER = {
+  E144: 0x503E8B36, E148: 0x503ED63E, E139: 0x503E5D27, E134: 0x503FC3B3, E137: 0x503D23F5, E142: 0x503B7BC1, E140: 0x503C4B03, E125: 0x503EB9E4,
+  E145: 0x503C26DB, E133: 0x503C19B4, E130: 0x503CD7DE, E129: 0x5039D408, E132: 0x503A03D9, E118: 0x504688D7, E120: 0x50444A52, E122: 0x50481491,
+};
+export const OMSYS = ['E144', 'E145', 'E148'];
+
+export async function movfileOldSession(mutant = null) {
+  const t = tester(), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { formatCard } = await import('../host/card.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  const { movSecond, movTimecode } = await import('../src/lab/camapp.mjs');
+  const tag = `${MODEL}${mutant ? `, the mutant ${mutant}` : ''}`, T = movSecond(), C = movTimecode(), dir = `DCIM/${OMSYS.includes(MODEL) ? '100OMSYS' : '100OLYMP'}/`;
+  let pl = null;
+  try {
+    const { card } = await formatCard({ sectors: 4 * 2 ** 21 });
+    const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } };
+    pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}) }, env);
+    pl.open_session();
+    const s = pl.session, lab = s.lab, sim = lab.sim, ca = s.camapp;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const key = (k, d) => { s.key(k, d); ca.pump(); }, press = (k, ms) => { key(k, 'down'); idle(100); key(k, 'up'); idle(ms); };
+    const files = () => {
+      const v = openVolume((lba, n) => card.read(lba, n)), out = [];
+      const walk = (d, at) => { for (const e of v.list(d)) if (e.name !== '.' && e.name !== '..') { if (e.dir) walk(e.cluster, `${at}${e.name}/`); else out.push({ path: at + e.name, size: e.size, data: () => v.data(e) }); } };
+      walk(undefined, '');
+      return out;
+    };
+    const paths = () => files().map((f) => f.path.replace(dir, '')).join(' '), left = () => sim.u32(T.time + 8) >>> 0;
+    const still = () => { key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(2000); };
+    idle(1500);
+    for (const k of START_PROMPT[MODEL] ?? []) press(k, 600);
+    if (MODEL in COUNTER_MODE) {
+      lab.call(A(0x5004188B), { d0: 0xF021, d1: 0, a0: 0, a1: COUNTER_MODE[MODEL] }, null, null, 2000000);
+      s.settle('test: the movie mode'); ca.pump(); idle(1000);
+    }
+    pl.submit({ type: 'scene', change: { liveview: true, preset: 'chart' } }); pl.tick(); idle(300);
+    // (the time left of the first second: three bodies' module has none before the first REC)
+    press('rec', 300);
+    const left0 = left(), view = ca.movfile?.view ?? null, m = ca.movframes;
+    idle(2700);
+    press('rec', 1500);
+    const seconds = (m.stopped - m.t0) / 1e9, frame = 1 / m.fps, used = pl.stand_ins_in_use();
+    ok(left0 > 60, `${tag}: the time left in the first second ${left0} s`);
+    if (mutant) {
+      for (let i = 0; i < 6; i++) { press('rec', 300); press('rec', 1000); }
+      ok(paths() === '' && left() === left0 && !used.includes('S-MOVFILE') && used.includes('S-MOVLEFT'), `${tag}: no file (${paths()}), the time left ${left0} then ${left()}`);
+      still();
+      ok(paths() === 'P1010001.JPG', `${tag}: the next still: ${paths()}`);
+      return { checks: t.checks, bad: t.bad };
+    }
+    const list = files(), f = list[0];
+    ok(list.length === 1 && f.path === `${dir}P1010001.MOV` && used.includes('S-MOVFILE') && used.includes('A-MOVPIC'), `${tag}: REC, 3 s, REC leaves ${list.map((x) => x.path)}`);
+    const b = Uint8Array.from(f.data()), mov = readMov(b), of = (k) => mov.tracks.find((x) => x.type === k), v = of('vide'), a = of('soun'), c = of('tmcd');
+    ok(b.length === f.size && seconds > 3 && v.samples.count === Math.floor(seconds * m.fps) && Math.abs(secondsOf(v) - seconds) <= frame, `${tag}: ${v.samples.count} frames, ${secondsOf(v).toFixed(4)} s of picture in ${seconds.toFixed(4)} s recorded`);
+    ok(a?.entry.rate === 48000 && Math.abs(secondsOf(a) - seconds) <= frame && soundOf(b, a).every((x) => x === 0), `${tag}: a silence of ${a && secondsOf(a).toFixed(4)} s`);
+    const first = (x, y) => new DataView(x.buffer).getUint32(y.samples.at(0)[0]);
+    ok(first(b, c) === (C ? m.tc.first : 0), `${tag}: the time code from ${first(b, c)}, the module's ${JSON.stringify(m.tc)}`);
+    const pic = readAvc(b, v), want = s.picture_frame(view, [v.width, v.height]), seen = new Set();
+    let off = 0;
+    for (let y = 0; y < v.height; y += 31) for (let x = 0; x < v.width; x += 37) { const p = pic.sample(x, y)[0]; seen.add(p); if (p !== (want[2][y][2 * x] || 1)) off += 1; }
+    ok(view !== null && off === 0 && seen.size > 20 && pic.pictures.length === v.samples.count, `${tag}: the picture is S-SCENE's frame at ${v.width} x ${v.height}: ${off} places differ, ${seen.size} values`);
+    const fnode = s.storage.fnode(1);
+    ok(s.storage.next_file === 2 && fnode?.folder === 100 && fnode.number === 1, `${tag}: the DCF database's first file ${JSON.stringify(fnode)}, the next number ${s.storage.next_file}`);
+    const at = lab.alloc(new Uint8Array(1024), 8);
+    sim.write(at, Buffer.from(`C:\\${f.path.replaceAll('/', '\\')}\0`, 'latin1'));
+    const rc = lab.call(OLD_PARSER[MODEL], { a0: at }, null, null, 200000000).d0 & 0xFFFF, RATE = OMSYS.includes(MODEL) ? 96 : 92;
+    s.settle('test: the parser');
+    const text = Buffer.from(sim.read(at + 96, 160)).toString('latin1');
+    ok(rc === 0 && sim.u32(at + 72) === Math.round(m.fps) && sim.u32(at + 80) === v.samples.count && sim.u32(at + RATE) === 48000 && text.includes(`om-emu ${MODEL}`),
+      `${tag}: the firmware's parser answers 0x${rc.toString(16)}: ${sim.u32(at + 72)} frames a second, ${sim.u32(at + 80)} frames, ${sim.u32(at + 92)} or ${sim.u32(at + 96)} Hz, ${JSON.stringify(text.replace(/\0+/g, ' '))}`);
+    // the time left by the card's free clusters, in whole seconds of the mode's rate: movies until it is a second lower
+    let n = 1;
+    const lefts = [left()];
+    while (lefts.at(-1) >= left0 && n < 12) { press('rec', 300); press('rec', 1000); n += 1; lefts.push(left()); }
+    ok(lefts.at(-1) < left0 && files().length === n, `${tag}: the time left ${left0}, after ${n} movies ${lefts}, ${files().length} files`);
+    const second = files().find((x) => x.path.endsWith('P1010002.MOV'));
+    if (C && second) { const b2 = Uint8Array.from(second.data()), m2 = readMov(b2); ok(first(b2, m2.tracks.find((x) => x.type === 'tmcd')) > 80, `${tag}: the second movie's time code goes on: ${first(b2, m2.tracks.find((x) => x.type === 'tmcd'))}`); }
+    // a write that falls short, as on a full card
+    const fileif = s.storage.fileif, before = paths();
+    s.storage.fileif = function (at2, args, label) { const r = fileif.call(this, at2, args, label); return label === 'fwrite' ? r - 1 : r; };
+    press('rec', 300); press('rec', 1000);
+    s.storage.fileif = fileif;
+    ok(paths() === before, `${tag}: a write that falls short leaves no file: ${paths()}`);
+    still();
+    ok(paths() === `${before} P101${String(n + 2).padStart(4, '0')}.JPG`, `${tag}: the next still: ${paths()}`);
+    ok(pl.phase === 'running', `${tag}: the session runs on: ${pl.phase}`);
+  } catch (e) { ok(false, `${tag}: ${(e.stack ?? String(e)).slice(0, 1200)}`); } finally {
+    try { pl?.close_session(); } catch { /* closed */ }
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
+// the pictures a second of a movie at the rate code 24, by its size: E144 has 24.00 at 4096 x 2160 alone, E148 always,
+// the E118 family never (docs/model-survey.md finding 203)
+const FILM = 24000 / 1001;
+export const FILM_BODIES = { E144: { 1920: FILM, 4096: 24 }, E148: { 1920: 24, 4096: 24 }, E118: { 1920: FILM, 4096: FILM } };
+export async function movfileFilmSession() {
+  const t = tester(), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { formatCard } = await import('../host/card.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  let pl = null;
+  try {
+    const { card } = await formatCard();
+    const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } };
+    pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const press = (k, ms) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); idle(ms); };
+    const read = (id, d1 = 0) => { const v = lab.call(A(0x500417DA), { d0: id, d1, a0: 0 }, null, null, 2000000).d0 & 0xFFFF; s.settle('test: a setting'); return v; };
+    const set = (id, d1, v) => { lab.call(A(0x5004188B), { d0: id, d1, a0: 0, a1: v }, null, null, 2000000); s.settle('test: a setting'); };
+    idle(1500);
+    const mode = read(61473);
+    let n = 0;
+    for (const [code, width] of [[6, 1920], [9, 4096]]) {
+      set(61537, mode, 24); set(61489, mode, code); ca.pump(); idle(500);
+      press('rec', 1500); press('rec', 2000);
+      n += 1;
+      const v = openVolume((lba, k) => card.read(lba, k)), dir = v.list(v.find('DCIM')).find((e) => e.dir && /^100/.test(e.name)), f = v.list(dir).find((e) => e.name === `P101000${n}.MOV`);
+      const mov = f && readMov(Uint8Array.from(v.data(f))), pic = mov?.tracks.find((x) => x.type === 'vide'), want = FILM_BODIES[MODEL][width], fps = pic && pic.samples.count / secondsOf(pic);
+      ok(pic?.width === width && Math.abs(fps - want) < 1e-4 && Math.abs(ca.movframes.fps - want) < 1e-4, `${MODEL}: a movie at the rate code 24, ${pic?.width} wide: ${fps} pictures a second in the file, ${ca.movframes?.fps} counted, want ${want} at ${width}`);
+    }
+  } catch (e) { ok(false, `${MODEL}: ${(e.stack ?? String(e)).slice(0, 1200)}`); } finally { try { pl?.close_session(); } catch { /* closed */ } }
+  return { checks: t.checks, bad: t.bad };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const parts = { units: movfileUnits, session: movfileSession, sound: movfileSoundSession }, which = process.argv[2] ? [process.argv[2]] : Object.keys(parts);
+  const parts = { units: movfileUnits, session: movfileSession, sound: movfileSoundSession, old: () => movfileOldSession(process.argv[3] ?? null), film: movfileFilmSession };
+  const which = process.argv[2] ? [process.argv[2]] : ['units', 'session', 'sound'];
   let failed = 0;
   for (const k of which) {
-    if (!parts[k]) { console.error(`test_movfile.mjs: ${k}: not units, session or sound`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_movfile.mjs: ${k}: not units, session, sound, old or film`); process.exit(2); }
     const r = await parts[k]();
     console.log(`a movie recording's file (${k}): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

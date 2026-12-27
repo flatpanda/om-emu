@@ -23,11 +23,13 @@ export const FLASHRAM_E147 = [
 
 const hex = (v) => '0x' + (v >>> 0).toString(16);
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
-// faults: {doc: cpuFaultsDoc(), sites: flashRamSites(), expect: [{id, at, why, pc} or {id, sites, why}]}, the expected
-// ones at run time -> {problems, notes}. A listed assumption must be hit, at its one instruction or at its sites, each its
-// number of times; any other hit is a problem, but A-LVFETCH's, which is noted
+// faults: {doc: cpuFaultsDoc(), sites: flashRamSites(), div0: div0Sites(), expect: [{id, at, why, pc} or {id, sites,
+// why}]}, the expected ones at run time -> {problems, notes}. A listed assumption must be hit, at its one instruction
+// or at its sites, each its number of times; any other hit is a problem, but A-LVFETCH's, which is noted
 export function heldFaults(faults) {
   const problems = [], faulted = [], notes = [], hits = faults?.doc?.hits ?? {}, expect = faults?.expect ?? [];
+  // (the divides between the first and the last at the listed one)
+  const others = (e) => (e.id === 'A-CPU-DIV0' ? faults.div0 ?? [] : []).filter(([pc]) => hex(pc) !== e.pc);
   for (const e of expect) {
     const h = hits[e.id];
     if (e.sites) {
@@ -37,7 +39,7 @@ export function heldFaults(faults) {
       else faulted.push(`${e.id} ${sum} x at ${want.size} places from ${h.first_pc} to ${h.last_pc}, expected: ${e.why}`);
     } else if (e.pc === null) problems.push(`cpu faults: ${e.id} expected at ${e.at}, which the image does not have; update CPU_FAULTS`);
     else if (!h) problems.push(`cpu faults: no ${e.id} at ${e.pc}, expected (${e.why}); update CPU_FAULTS`);
-    else if (h.first_pc !== e.pc || h.last_pc !== e.pc) problems.push(`cpu faults: ${e.id} from ${h.first_pc} to ${h.last_pc}, expected at ${e.pc} alone (${e.why})`);
+    else if (h.first_pc !== e.pc || h.last_pc !== e.pc || others(e).length) problems.push(`cpu faults: ${e.id} from ${h.first_pc} to ${h.last_pc}, expected at ${e.pc} alone (${e.why})${others(e).map(([pc, n]) => `; at ${h8(pc)} ${n} x`).join('')}`);
     else faulted.push(`${e.id} ${h.count} x at ${e.pc} (${typeof e.at === 'number' ? hex(e.at) : e.at}), expected: ${e.why}`);
   }
   const named = ([id, h]) => `${id} ${h.count} x from ${h.first_pc} to ${h.last_pc}`;

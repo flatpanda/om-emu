@@ -17,8 +17,9 @@
 //     no-copy      (control, E143) swipe with the imgpro unit's copies left out of the display guard's frames: no frame
 //     no-bank0     (control, E143) procap-set with MM's bank 0 unknown to the pipeline block: the decode is refused
 //     displaced    (control, E143) procap with the open request displaced while a picture is recorded, as until 4.8.51:
-//                  the session stops. With S-IOEXP: under the expanders' own tasks, the default since, TAKE_MAIN answers
-//                  after the recording at every hold tried (500 to 900 ms, X)
+//                  the session stops at one of TAKE's messages in those 5.3 ms. They come at the frames' starts, so S1's
+//                  hold is stepped by 4 ms over a frame till one does (X: at the third). With S-IOEXP: under the
+//                  expanders' own tasks, the default since, none came at any hold tried (500 to 900 ms, X)
 //   node emu/test/test_playswipe.mjs [--case NAME]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL } from '../src/fw/model.mjs';
@@ -147,9 +148,9 @@ export async function swipeSession(name) {
       lab.hook(A(0x509B08F0), (h, r) => h.finish(r, {}), 'test: the AF maker-note fill at once', true);
       const own = ca.takepic_burst_picture.bind(ca);
       ca.takepic_burst_picture = (shot) => { const held = ca.takepic_held; ca.takepic_held = { id: shot, used: false, native: true }; own(shot); ca.takepic_held = held; };
-      let said = null;
-      try { x.shoot(700); } catch (e) { said = String(e?.message ?? e); }
-      ok(/reading '0'/.test(said ?? ''), `${tag} (control): the session stops at TAKE_MAIN's reply (takepic_open finds no words of the request): ${said}, ${x.files().length} files`);
+      let said = null, s1 = 600;
+      for (; said === null && s1 < 620; s1 += 4) try { x.shoot(700, 2500, s1); } catch (e) { said = String(e?.message ?? e); }
+      ok(/reading '0'/.test(said ?? ''), `${tag} (control): the session stops at a message of TAKE's (takepic_open finds no words of the request): ${said}, S1 held up to ${s1 - 4} ms, ${x.files().length} files`);
       return { checks, bad };
     }
     x.shoot(700, 6000);

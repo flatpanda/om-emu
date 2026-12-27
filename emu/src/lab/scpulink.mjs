@@ -20,10 +20,12 @@
 // 6,000,000 on E143, D), a transfer (0x5005f587: its descriptor {+0 channel, +1 directions, +2 tx count, +3 rx count,
 // +4 tx buffer or 0 for zeros, +8 rx buffer, +12 tx callback, +16 its argument, +20 rx callback}, D from 0x5005f619;
 // PER_SCPU's are full duplex with equal counts) and close (0x5005f25f). A transfer's bytes go to the sub-CPU at once
-// (exchange) and the reply bytes into the rx buffer; its end is delivered at the MN's next idle point (A-SCPUDEV-1)
-// as the driver's interrupt delivers it: in interrupt context, the rx callback with a0 = the descriptor, then the tx
-// callback with a0 = its argument (the glue 0x5005f7e9 / 0x5005f831 calls them in that order when both directions
-// end, D). Another channel's calls run natively, as without the link (the EVF panel's channel 0, whose transfers
+// (exchange) and the reply bytes into the rx buffer from its start (the channel is in PER_SIO's mode 3, X, in which the
+// receive is set at the buffer and the bytes sent are not copied before it as in modes 1 and 2, 0x5005f6b9..0x5005f6f7,
+// D; the sound IC's read is of mode 1, src/lab/wm8946.mjs); its end is delivered at the MN's next idle point
+// (A-SCPUDEV-1) as the driver's interrupt delivers it: in interrupt context, the rx callback with a0 = the descriptor,
+// then the tx callback with a0 = its argument (the glue 0x5005f7e9 / 0x5005f831 calls them in that order when both
+// directions end, D). Another channel's calls run natively, as without the link (the EVF panel's channel 0, whose transfers
 // reach the lab stub's pages and S-PANELDONE); on PER_SCPU's channel another task, direction, count or a blocking
 // transfer (a tx callback of -1) stops the session.
 import { A, MODEL, refuseUnmapped } from '../fw/model.mjs';
@@ -59,7 +61,7 @@ export class ScpuLink {
   bring_up() {
     const lab = this.lab, devs = lab.sim.m.devices;
     if (!devs.linkpins) throw new LinkError(`H-SCPUSTART: ${MODEL}'s board gives no pins for the sub-CPU link (src/fw/board.mjs scpu_link): its PER_SCPU cannot run, and the lab has no other path for its SCPU requests`);
-    if (BOARD.scpu.events?.message === undefined && BOARD.scpu.message === undefined) throw new LinkError('H-SCPUSTART: the board gives no message port (scpu.events.message or scpu.message)');
+    if (BOARD.scpu.events?.message === undefined) throw new LinkError('H-SCPUSTART: the board gives no message port (scpu.events.message)');
     if (!lab.nk?.intc) throw new LinkError('H-SCPUSTART: the link needs K-native with native interrupts');
     this.pins = devs.linkpins;
     this.window = devs.scpu;

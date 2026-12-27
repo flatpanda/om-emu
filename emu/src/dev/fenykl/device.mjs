@@ -1,4 +1,5 @@
-// The image engine's two slots at 0x9d000000 + (s << 24) as a lab device that runs jobs on the fenykl port (E137).
+// The image engine's slots at 0x9d000000 + (s << 24) as a lab device that runs jobs on the fenykl port: two on E137, one
+// on E118, E120 and E122 (opts.slots; docs/model-survey.md finding 204).
 //
 // What the firmware's start (0x60319559) and setters write is kept: the parameter window E+0x0000..0x1fff is the
 // engine's local memory (bytes, with which were written), every other word a plain register (a read gives the last
@@ -8,6 +9,15 @@
 // job wrote (known) go back to the lab's memory, and E+0x200000 bit 5 is set. The run's record (flow end, lapses,
 // estimate, bytes written back, why it refused) is kept in `jobs`. Strict by default: a word the rules do not cover
 // ends the run with its reason and writes nothing back.
+//
+// The control word E+0x200000 is a register but for bit 5, the end, which the engine sets and a write of 1 clears (I: the
+// status reads bit 5 alone, E122 0x504791ca, and nothing clears it by name; the finisher and the start write back the
+// word they read, and were it kept, the next start's bit 10 would interrupt before the run). A slot's interrupt line
+// (opts.irq, E122's IRQ 106) is high while the word has bits 5 and 10: the start sets bit 10 (0x504792a2), and the first
+// thing the handler does is clear it and set bit 8 (the finisher 0x504791ab..0x504791b7), with no other acknowledge in
+// it (D; that bit 10 lets the end interrupt is I). A refused run sets no end, so it gives no interrupt. E+0x800008 reads
+// bit 1 once 2 was written to E+0x800000, the stop (D: 0x504791db waits for it with no timeout; that it comes at once
+// is I).
 //
 // The emulator is a port of atx's fenykl (https://github.com/atx/fenykl, master branch), MIT License, Copyright (c)
 // 2026 Josef Gajdusek: see ./LICENSE-fenykl.
@@ -28,28 +38,31 @@ export function dmaWrite(addr, data) {
 const traced = (m) => [...m.trace].slice(0, 40).map(([d, v]) => `${d} <- w${v.index} ${v.source}: ${v.reason}`);
 
 export const ENGINE_BASE = 0x9d000000, SLOT_SPAN = 0x1000000, WINDOW = 0x2000, PROGRAM_MAX = 0x60000;
+const CONTROL = 0x200000, STOPPED = 0x800008, ENDED = 0x20, ENABLED = 0x400;
 // the port's DRAM addresses are aliased to 1 GiB (0x6xxxxxxx and 0xaxxxxxxx are one byte); the lab reads it through
 // its uncached view, 0xa0000000 for alias 0x20000000
 const labAddr = (p) => ((p & 0x3fffffff) + 0x80000000) >>> 0;
 
 export class EngineSlots {
   // sim: {read(addr, n) -> Uint8Array, write(addr, bytes)}; opts.strict (default true), opts.limit (the port's step
-  // limit, STEP_LIMIT when null), opts.trace (each job's record names the first unknown values and why), opts.log(line)
+  // limit, STEP_LIMIT when null), opts.trace (each job's record names the first unknown values and why), opts.log(line),
+  // opts.slots (default 2), opts.irq(slot, level): a slot's interrupt line moved
   constructor(sim, opts = {}) {
     this.sim = sim;
     this.strict = opts.strict ?? true;
     this.limit = opts.limit ?? null;
     this.trace = opts.trace ?? false;
     this.log = opts.log ?? (() => {});
-    this.slots = [0, 1].map(() => ({ window: new Uint8Array(WINDOW), written: new Uint8Array(WINDOW), regs: new Map() }));
+    this.irq = opts.irq ?? (() => {});
+    this.slots = Array.from({ length: opts.slots ?? 2 }, () => ({ window: new Uint8Array(WINDOW), written: new Uint8Array(WINDOW), regs: new Map(), line: 0 }));
     this.jobs = [];
     this.accesses = [];
   }
-  slotOf(a) { const s = (a - ENGINE_BASE) >>> 24; if (s > 1) throw new RangeError(`engine: 0x${a.toString(16)} past slot 1`); return [s, (a - ENGINE_BASE) & (SLOT_SPAN - 1)]; }
+  slotOf(a) { const s = (a - ENGINE_BASE) >>> 24; if (s >= this.slots.length) throw new RangeError(`engine: 0x${a.toString(16)} past slot ${this.slots.length - 1}`); return [s, (a - ENGINE_BASE) & (SLOT_SPAN - 1)]; }
   read(a, w) {
     const [s, off] = this.slotOf(a), sl = this.slots[s];
     if (off + w <= WINDOW) { let v = 0; for (let i = 0; i < w; i++) v |= sl.window[off + i] << (8 * i); return v >>> 0; }
-    const v = sl.regs.get(off) ?? 0;
+    const v = off === STOPPED ? (sl.regs.get(0x800000) & 2) : sl.regs.get(off) ?? 0;
     this.accesses.push(['r', s, off, v]);
     return w === 4 ? v : w === 2 ? v & 0xffff : v & 0xff;
   }
@@ -57,9 +70,17 @@ export class EngineSlots {
     const [s, off] = this.slotOf(a), sl = this.slots[s];
     if (off + w <= WINDOW) { for (let i = 0; i < w; i++) { sl.window[off + i] = (v >>> (8 * i)) & 0xff; sl.written[off + i] = 1; } return; }
     this.accesses.push(['w', s, off, v >>> 0]);
+    if (off === CONTROL) { this.control(s, (v & ~ENDED) | (v & ENDED ? 0 : (sl.regs.get(CONTROL) ?? 0) & ENDED)); return; }
     sl.regs.set(off, v >>> 0);
     if (off === 0x800004 && (v & 1)) this.start(s);
     if (off === 0x800000 && (v & 1)) { sl.written.fill(0); }        // the stop: the next job's setter writes afresh
+  }
+  // the slot's control word, whose bits 5 and 10 its interrupt line follows
+  control(s, c) {
+    const sl = this.slots[s];
+    sl.regs.set(CONTROL, c >>> 0);
+    const line = (c & ENDED) && (c & ENABLED) ? 1 : 0;
+    if (line !== sl.line) { sl.line = line; this.irq(s, line); }
   }
   // the window's written runs as the request: [[offset, bytes], ...]
   request(sl) {
@@ -120,7 +141,7 @@ export class EngineSlots {
     rec.wrote = wrote; if (unknown) { rec.unknownBytes = unknown; rec.unknownSpans = uspans.slice(0, 16).map(([a, b]) => `0x${(a >>> 0).toString(16)}+${b - a}`); }
     rec.spans = spans.slice(0, 16).map(([a, b]) => `0x${(a >>> 0).toString(16)}+${b - a}`);
     rec.ms = +(performance.now() - t0).toFixed(1);
-    sl.regs.set(0x200000, (sl.regs.get(0x200000) ?? 0) | 0x20);
+    this.control(s, (sl.regs.get(CONTROL) ?? 0) | ENDED);
     this.log(`engine slot ${s}: ${rec.words} words, ${rec.stop}, ${rec.steps} steps, ${wrote} bytes written back, ${rec.ms} ms`);
   }
 }

@@ -84,7 +84,7 @@ export async function provision(prog, { make = true, verify = false, bin = null 
       if (blockName(MODEL_INFO.bin, blk.block) !== path.basename(f)) throw new Error(`${MODEL_INFO.bin}: block ${blockName(MODEL_INFO.bin, blk.block)}, src/fw/models.mjs names ${path.basename(f)}`);
     }
     checkFirmware(sha(blocks.rom.data), sha(resPrefix(blocks.res.data, { load: blocks.res.block.load })));
-    if (nand) extract = (await labNand(read, blocks.blocks, createHash, blocks.res.block.load)).bytes;
+    if (nand) extract = (await labNand(read, blocks.blocks, createHash, blocks.res.block.load, blocks.rom.data)).bytes;
     // a file already there with these bytes is left as it is (another process may be reading it); one written goes in
     // whole, by a rename (host/atomic.mjs), so a reader never sees a part
     const put = (f, b) => { if (!fs.existsSync(f) || !Buffer.from(b.buffer, b.byteOffset, b.length).equals(fs.readFileSync(f))) writeFileAtomic(f, b); };

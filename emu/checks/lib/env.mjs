@@ -14,9 +14,9 @@ import { romPath, resPath, scpuPath, nandPath, tailPath } from '../../src/fw/mod
 import { resPrefix } from '../../src/fw/resprefix.mjs';
 import { coverageOption } from './coverage.mjs';
 import { PatchRefused, readPatchText, applyPatches, patchLayout, mainFilePatches } from '../../src/fw/patch.mjs';
-import { extractSource, decodeExtract } from '../../src/fw/nand.mjs';
+import { extractSource, decodeExtract, areaSource } from '../../src/fw/nand.mjs';
 import { identifyBytes } from '../../src/fw/identify.mjs';
-import { parseHead, decodeBlock, isTailOf } from '../../src/fw/olyfw.mjs';
+import { parseHead, decodeBlock, isTailOf, blockName } from '../../src/fw/olyfw.mjs';
 import { ScpuM4 } from '../../src/lab/scpum4.mjs';
 import { binPin } from '../../host/blobs.mjs';
 import { armRules } from '../../host/rulestore.mjs';
@@ -111,9 +111,11 @@ export function loadBlock() { return block ??= checkBlock(readBytes(BLOCK)); }
 // The NAND the play bring-up loads the resource tables from (env.nand; src/lab/resnand.mjs H-RESINIT, S-RESNAND), on a
 // body whose MODELS entry gives res_nand (else null): the model's NAND extract in unpacked/<code> (src/fw/models.mjs
 // nandPath), which provisioning makes from the .BIN (host/firmware.mjs; the browser's, src/fw/labfw.mjs labNand: the
-// blocks' heads and tails, their indexes, the images, the other records of at most 64 KiB and Grainy Film's grain),
+// blocks' heads and tails, their indexes, the images, the other records of at most 64 KiB and keptResources' few),
 // checked against MODELS res_nand.extract_sha256; a missing or different file throws. A read outside the extract stops
-// the session.
+// the session, but for the learning data of MDET's kinds (src/lab/resnand.mjs learning, which checks each item's
+// digest): large(addr, n) reads it from the user's firmware, or answers null where the host has neither file
+// (largeRecord).
 let nand;
 export const NAND = nandPath(MODEL_INFO) && path.join(REPO, nandPath(MODEL_INFO));
 export function loadNand() {
@@ -122,7 +124,33 @@ export function loadNand() {
   if (!fs.existsSync(NAND)) throw new Error(`${NAND}: no NAND extract, which the play bring-up reads the resource tables from (src/lab/resnand.mjs): node emu/bin/fetch-fw.mjs --model ${MODEL} makes it from the .BIN (downloading the .BIN when it is not in fw/)`);
   const b = readBytes(NAND);
   try { checkNand(sha256(b)); } catch (e) { throw new Error(`${NAND}: ${e.message}`); }
-  return (nand = extractSource(decodeExtract(b)));
+  const x = decodeExtract(b);
+  return (nand = { ...extractSource(x), large: (addr, n) => largeRecord(x.areas, addr, n) });
+}
+// Bytes [addr, addr + n) of a NAND area from the area's block in unpacked/<code> (a full unpack makes it: BLOBS.md),
+// else from the model's .BIN (fw/ or fw/old/, $OM_FW_DIR), or null where neither is on disk or addr is in no area. A
+// file of another length than the area's is not taken; its content is the caller's to check.
+function largeRecord(areas, addr, n) {
+  const a = areas.find((x) => addr >= x.load && addr + n <= x.load + x.size);
+  if (!a) return null;
+  const dir = process.env.OM_FW_DIR, rel = binPin(MODEL_INFO)?.rel, bin = MODEL_INFO.bin, body = a.load + 32;
+  const block = path.join(path.dirname(NAND), blockName(bin, { ...a, typ: 'OE' }));
+  const from = (file, fits, get) => {
+    const fd = fs.openSync(file, 'r');
+    try {
+      if (!fits(fs.fstatSync(fd).size)) return null;
+      return get((off, len) => { const u = new Uint8Array(len); if (fs.readSync(fd, u, 0, len, off) !== len) throw new Error(`${file}: ends inside ${len} bytes at ${off}`); return u; });
+    } finally { fs.closeSync(fd); }
+  };
+  if (addr >= body && addr + n <= body + a.len && fs.existsSync(block)) {
+    const b = from(block, (size) => size === a.len, (read) => read(addr - body, n));
+    if (b) return b;
+  }
+  for (const f of [rel && path.join(REPO, rel), dir && path.resolve(REPO, dir, bin), dir && path.resolve(dir, bin)]) {
+    const b = f && fs.existsSync(f) ? from(f, (size) => size >= a.off + a.size, (read) => areaSource(read, areas).read(addr, n)) : null;
+    if (b) return b;
+  }
+  return null;
 }
 // The main code block's container tail (env.romTail; src/lab/menu.mjs S-FWVERSION: the version the camera shows), 32
 // bytes, or null where neither the tail provisioning keeps (src/fw/models.mjs tailPath) nor the model's .BIN (its path
@@ -148,7 +176,7 @@ function binTail(file) {
 }
 // The whole NAND from the model's .BIN (its path in BLOBS.sha256, fw/ or fw/old/, else $OM_FW_DIR/<its name>; checked
 // against its BLOBS.sha256 pin), for a session that reads a record the extract does not keep (one above 64 KiB that
-// is no image and src/fw/nand.mjs KEPT_RESOURCES does not name), and for a test of the extract against it: the
+// is no image and src/fw/nand.mjs keptResources does not name), and for a test of the extract against it: the
 // container's blocks in the NAND window as nandSource serves them (src/fw/nand.mjs; H-RESINIT still takes the resource
 // block's body from env.resBlock). Null on a body without res_nand; a missing or other .BIN throws.
 let nandBin;

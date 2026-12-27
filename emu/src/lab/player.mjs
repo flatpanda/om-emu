@@ -66,6 +66,7 @@ import { SLEEP_SETTING, SLEPT_TEXT } from './sleep.mjs';
 import { CPU2_STAND_INS } from './cpu2.mjs';
 import { CPU3_STAND_INS } from './cpu3.mjs';
 import { CPU1_STAND_INS } from './cpu1.mjs';
+import { WIFI_NATIVE_STAND_INS } from './wifimgr.mjs';
 import { LOADER_STAND_INS } from './loader.mjs';
 import { PLAY_NATIVE, PLAY_NATIVE_STAND_INS } from './playmod.mjs';
 import { camappOf, LENS_MOUNT } from './camapp.mjs';
@@ -548,10 +549,11 @@ export class Player {
       ...((a.sleep ?? 'off') !== 'off' ? { sleep: a.sleep } : {}),   // the camera's own sleep (sleep.mjs); absent when off (the default, H-AWAKE)
       ...((a.rotate ?? 'auto') !== 'auto' ? { rotate: a.rotate } : {}),   // absent when auto (the default since 2026-11-23)
       ...((a.take ?? 'auto') !== 'auto' ? { take: a.take } : {}),   // TAKE's route (take.mjs); absent when auto (play.mjs: native on E143's camapp 3)
-      ...((a.cpu2 ?? 'auto') !== 'auto' ? { cpu2: a.cpu2 } : {}),   // CPU 2 natively (cpu2.mjs); absent when auto (native on E143)
+      ...((a.cpu2 ?? 'auto') !== 'auto' ? { cpu2: a.cpu2 } : {}),   // CPU 2 natively (cpu2.mjs); absent when auto (native on E143, E146 and E147)
       ...((a.irq ?? 'any') !== 'any' ? { irq: a.irq } : {}),   // another value goes on to PlaySession, which refuses it; absent by default (any)
       ...((a.cpu3 ?? 'auto') !== 'auto' ? { cpu3: a.cpu3 } : {}),   // CPU 3 natively (cpu3.mjs); absent when auto (native on E143 with CPU 2)
       ...((a.cpu1 ?? 'auto') !== 'auto' ? { cpu1: a.cpu1 } : {}),   // CPU 1 natively (cpu1.mjs); absent when auto (native on E143_FAMILY with CPU 2)
+      ...((a.wifi ?? 'stand-in') !== 'stand-in' ? { wifi: a.wifi } : {}),   // the wireless manager on CPU 1 (wifimgr.mjs); absent by default
       ...((a.mvr ?? 'stand-in') !== 'stand-in' ? { mvr: a.mvr } : {}),   // MOV_COMMAND 1, 2 and 16 at MVR_MAIN (mvrec.mjs); absent by default
       ...((a.loader ?? 'stand-in') !== 'stand-in' ? { loader: a.loader } : {}),   // the section loads by the firmware (loader.mjs); absent when stand-in (the default)
       ...((a.time ?? 'machine') !== 'machine' ? { time: a.time } : {}),   // lab: the lab clock alone (play.mjs PlaySession); absent when machine (the default since 2026-12-03, src/dev/sched.mjs)
@@ -721,7 +723,7 @@ export class Player {
       'S-TAKEOVER', 'H-CONNECT', 'H-EYESTATE', 'H-IPIINIT', 'A-IPI', ...(this.session?.cpu2 ? CPU2_STAND_INS.filter((x) => x !== 'H-CPU2LOADER' || !this.session.loader) : ['S-CPU2']), ...(this.session?.loader ? LOADER_STAND_INS : []),
       ...(this.session?.cpu3 ? CPU3_STAND_INS.filter((x) => x !== 'S-DISPQ3' || !this.session.lab?.display_task) : []), ...(this.session?.cpu1 ? CPU1_STAND_INS.filter((x) => (x !== 'H-SEG910' || this.session.cpu1.segs_after8.length) && (x !== 'H-CPU1SEG8' || !this.session.loader)) : [])];
     if (this.session?.cpu3?.face?.queues.size) used.push('H-CPU3FACE', 'S-FACEDICT');          // the block has the face tasks (face.mjs)
-    if (this.session?.cpu1?.dsp?.ready) used.push('H-DSPINIT', 'S-DSPLOAD');                 // CPU 1's AF second stage asked for (dspeng.mjs)
+    if (this.session?.cpu1?.dsp?.ready) used.push('H-DSPINIT', 'S-DSPLOAD');                 // CPU 1's AF second stage, High Res Shot's composition or Live ND's sum asked for (dspeng.mjs; S-HIRESCOMP and S-NDSUM are rec.mjs's)
     if (this.session?.cpu1?.dsp?.unit?.runs) used.push('S-DSPENG', 'A-DSPENG-1');
     if (a.x_mutant !== 'no-aeinit') used.push('H-AEINIT');
     if ((a.a15 ?? 'auto') !== 'off') used.push('A15');
@@ -759,7 +761,7 @@ export class Player {
     if (this.session?.ad_init && this.session.ad_reference_samples()) used.push('A-ADC-6');   // the reference channel, once sampled (play.mjs)
     if (this.session?.sys_wdt) used.push('H-SYSWDT', 'K-WDTKICK');                         // the system's watchdog tasks (syswdt.mjs, opt-in)
     if (this.session?.power_tid) used.push('H-PWRTASK');                                    // the power task started
-    if (this.session?.stb_charge_tid) used.push('H-STBCHARGE');                             // the strobe's charge task started (outside the E143 family)
+    if (this.session?.stb_charge_tid) used.push('H-STBCHARGE');                             // the strobe's charge task started
     if (MODEL_INFO.boot_drivers) used.push('H-DRVINIT');                                    // the reset path's early driver inits (display.mjs)
     if (fact('mm_init', null)) used.push('H-MMINIT');                                       // the boot chain's stage-3 module init (osd.mjs)
     if (MODEL_INFO.frame_period_us) used.push('A-PERIOD');                                  // a frame period the build keeps nowhere
@@ -768,7 +770,7 @@ export class Player {
     if (standby?.asleep || standby?.sleeps.length) used.push('S-STANDBY', 'A-STANDBY-1');
     if (standby?.fills) used.push('S-SLEEPFILL');
     if (this.session?.sio?.labels.length) used.push('H-SIOMAP', 'S-SIOIIC', 'A-SIOIIC-1', ...this.session.sio.labels);   // PER_SIO's devices (sio.mjs)
-    if (this.session?.sensors) used.push('H-PRESSINIT', 'A-PRESS-1', 'H-COMPASSINIT', 'A-COMPASS-1', ...(this.session.sensors.acc_ran ? ['H-ACCINIT'] : []));   // the TG bodies' field sensors (tgsensors.mjs; the chips' labels with the bus's)
+    if (this.session?.sensors) used.push('H-PRESSINIT', 'A-PRESS-1', 'H-COMPASSINIT', 'A-COMPASS-1');   // the TG bodies' field sensors (tgsensors.mjs; the chips' labels with the bus's)
     if (!this.session?.sio?.labels.length && this.session?.sio_map) used.push('H-SIOMAP');                                   // PER_SIO's channel map alone (play.mjs)
     if (this.session?.ui_out_tid) used.push('H-UIOUTSTART');                                // UI_OUT started (MODELS ui_out)
     if (this.session?.logger_flag) used.push('H-LOGGERINIT');                               // the logger's flag set (E129, E132, E134, E145)
@@ -785,6 +787,7 @@ export class Player {
     if (pipe?.full_runs) used.push('A-IMGPIPE-5', 'A-IMGPIPE-6');                           // the full-size decode (OK in playback)
     if (pipe?.planar_runs) used.push('A-IMGPIPE-7');                                        // a run into the format 3079 (E146, E147)
     if (pipe?.luma_runs) used.push('A-IMGPIPE-22');                                         // a run into the format 3076 (E143's face picture)
+    if (pipe?.planar_sources) used.push('A-IMGPIPE-25');                                    // a run from the format 3079 (a movie's picture)
     if (pipe?.means_runs) used.push('A-IMGPIPE-23', 'A-IMGPIPE-24');                        // Shadow Adj's block means into the format 4101
     if (pipe?.sat_runs || this.shadow_ran) used.push('S-SATMAP');                           // Shadow Adj's last request: a copy, no tone correction
     if (pipe?.reduced_runs) used.push('A-IMGPIPE-8');                                       // a decode through the reduction unit (INFO's detail view)
@@ -812,6 +815,7 @@ export class Player {
     if (this.session?.camapp?.sound_answers) used.push('S-SNDLEVEL');                        // a sound level readout's end notified
     if (this.session?.camapp?.defer?.holds) used.push('H-DEFERHOLD');                        // an event the application defers held between passes
     if (this.session?.camapp?.modpost_taken) used.push('S-MODPOST');                         // a direct module post taken (E143)
+    if (this.session?.camapp?.wifi_native?.started) used.push(...WIFI_NATIVE_STAND_INS);     // --wifi native (wifimgr.mjs)
     if (this.session?.camapp?.wifi_requests) used.push('S-WIFIMNGR');                       // the wireless manager's request path answered
     if (this.session?.camapp?.takerdy_events) used.push('S-TAKERDY');                        // a take-ready finished (E143, camapp 3)
     if (this.session?.camapp?.c3d?.draws) used.push('S-C3D');                                // Color Creator wheel drawn (c3d.mjs)
@@ -822,9 +826,9 @@ export class Player {
     if (this.session?.camapp?.takepic_replies) used.push('S-TAKEPIC');                       // a take-picture request answered (camapp 3: E143's default)
     if (this.session?.camapp?.takecmpl_events) used.push('S-TAKECMPL');                      // TAKE's take-complete event posted (with S-TAKEPIC)
     if (this.session?.camapp?.takefree_events) used.push('S-TAKEFREE');                      // REC_IMAGE's take-free event published (with S-TAKEPIC)
-    if (this.session?.camapp?.aebkt_frames) used.push('S-AEBKT');                            // a picture taken in an AE bracket under control camapp 1
+    if (this.session?.camapp?.aebkt_frames) used.push('S-AEBKT');                            // a picture taken in an AE bracket (camapp 1; camapp 3 on the 13 bodies of S-TAKEPIC's series before the OM-1)
     if (this.session?.camapp?.movframes_writes) used.push('S-MOVFRAMES');                    // a recording's frame count written in the movie module's copy (E143, E146, E147)
-    if (this.session?.camapp?.movfiles) used.push('S-MOVFILE', 'A-MOVPIC');                 // a recording's .MOV file written (E143, E146, E147)
+    if (this.session?.camapp?.movfiles) used.push('S-MOVFILE', 'A-MOVPIC');                 // a recording's .MOV file written
     if (this.session?.camapp?.movleft_seconds || this.session?.camapp?.movleft_byte) used.push('S-MOVLEFT');   // a recording's byte set, its seconds taken off the movie's time left, on the bodies of movie_second added to the recorded time
     if (this.session?.camapp?.afresult_events) used.push('S-AFRESULT');                      // TAKE_FOCUS's AF result published (with S-TAKEPIC)
     if (this.session?.boot_key !== undefined) used.push('S-BOOTKEY');                       // UI_IN's boot key: the power switch
@@ -838,10 +842,10 @@ export class Player {
     if (this.session?.lab?.patch_flushes?.length) used.push('H-PATCHFLUSH');                // a patch overlay's own cache flush answered (menu.mjs K-CFLUSH)
     if (this.session?.lab?.store_log?.crange.size) used.push('K-CRANGE');                    // the kernel's range cache maintenance answered (menu.mjs)
     if (this.session?.lab?.iic_answered) used.push('S-IICWAIT');                            // a body whose firmware waits on the IIC bus
-    if (this.session?.camapp?.dispsync_released) used.push('S-DISPSYNC');                   // a body whose GUI synced its display updates
+    if (this.session?.camapp?.dispsync_released || this.session?.camapp?.dispsync_cleared) used.push('S-DISPSYNC');                   // a body whose GUI synced its display updates
     if (this.session?.camapp?.subject?.used) used.push('S-SUBJECT');                         // subject detection's frames drawn (subject.mjs)
     const mdet = this.session?.camapp?.mdet;                                                 // CPU 3's MDET_DL natively with the DML's model (mdet.mjs)
-    if (mdet?.used) used.push('S-TAKEMDET', ...(mdet.native ? ['H-CPU3MDET'] : ['S-MDETDL']), 'S-DML', 'A-DML-1', ...(mdet.loads.length ? ['S-LEARNDATA'] : []), ...(mdet.installed ? ['H-FCSAF', 'H-MDETINIT', 'S-PDT'] : []),
+    if (mdet?.used) used.push('S-TAKEMDET', ...(mdet.native ? ['H-CPU3MDET'] : ['S-MDETDL']), 'S-DML', 'A-DML-1', ...(mdet.unloaded ? ['S-LEARNDATA'] : []), ...(mdet.installed ? ['H-FCSAF', 'H-MDETINIT', 'S-PDT'] : []),
       ...(mdet.installed && Object.values(mdet.pdt.e).some((x) => x.runs) ? ['A-PDT-1'] : []));
     const ems1 = this.session?.lab?.sim?.m?.devices?.ems1;                                  // the EMS1 engine (ems1.mjs)
     if (ems1?.touched) used.push('S-EMS1', ...(ems1.runs ? ['A-EMS1-1'] : []));
@@ -870,9 +874,10 @@ export class Player {
     if (this.session?.hdmi_port || this.session?.lab?.scpu_link || this.session?.lab?.tp_gio_slots || this.session?.sensors) used.push('H-GIOSLOTS');   // the GIO slots, for the HDMI pin, the link's pin 102, the compass's pin (tgsensors.mjs) or the touch INT's pin (A-TPINT)
     if (this.session?.hdmi_port) used.push('S-HDMISINK', 'A-HDMI-1');                       // --hdmi on: the HDMI port, its sink
     if (this.session?.lab?.sim?.m?.devices?.hdmi?.scdcWrites()) used.push('A-HDMIDDCW');     // the HDMI open's SCDC write taken (hdmi.mjs)
+    if (this.session?.lab?.sim?.m?.devices?.hdmi?.ddcRefused()) used.push('A-HDMINACK');     // an E-DDC read nothing acknowledged (hdmi.mjs)
     if (this.session?.usb_host?.answers.length) used.push('S-USBHOST');                    // the USB state query answered
     if (this.session?.usb_dev) used.push('H-USBSTART', 'S-DWC3', 'A-USBLINK', 'S-USBPD');   // the USB device side (usbdev.mjs)
-    if (this.session?.ptp_host) used.push('S-PTPHOST', ...(this.session.ptp_host.linked ? ['A-PTPLINK'] : []), ...(this.session.ptp_host.camc_tid !== null ? ['H-CAMCSTART'] : []));   // a test's PTP host (ptphost.mjs)
+    if (this.session?.ptp_host) used.push('S-PTPHOST', ...(this.session.ptp_host.linked ? ['A-PTPLINK'] : []), ...(this.session.ptp_host.camc_tid !== null ? ['H-CAMCSTART'] : []), ...(this.session.ptp_host.fadd_tid !== null ? ['H-FADDSTART'] : []), ...(this.session.ptp_host.view?.made ? ['S-HOSTVIEW'] : []));   // a test's PTP host (ptphost.mjs)
     if (this.session?.usb_store && this.session.usb_used) used.push(...this.session.usb_store.stand_ins());   // --usb storage
     if (this.session?.usb_dps) used.push('A-SHIPDPS');                                     // the DPS shipping info written
     if (this.session?.usb_used && usbRefusal() === null) used.push('S-USBCABLE');   // a usb input ran
@@ -901,20 +906,26 @@ export class Player {
     if (imgpro?.copies) used.push('S-PROCOPY');                                              // a linear copy off the bus's memory (imgpro.mjs)
     if (this.session?.audio_hw) used.push('H-AUDSTART', ...(this.session.audio_hw.stood_in() ? ['S-AUDCPU2'] : []), 'S-WM8946', 'A-AUDIO-1', 'H-AUDTIME',
       ...(this.session.audio_hw.codec?.cpu2_calls ? ['A-WM8946-1'] : []),
+      ...(this.session.audio_hw.codec?.chip.sequences ? ['A-WM8946-2'] : []),
+      ...(this.session.audio_hw.port.stats.starts ? ['A-WM8946-3'] : []),
       ...(this.session.audio_hw.port.rxStats.starts ? ['A-AUDIO-2'] : []),
       ...(this.session.audio_hw.port.heldEnds ? ['A-AUDIO-3'] : []),
       ...(this.session.audio_hw.port.scaStats.runs ? ['A-SCA-1'] : []),
-      ...(this.session.sound_in ? ['S-SOUNDIN', 'A-SOUNDIN-1'] : []));   // --audio on (auto on E143): the audio hardware (audiohw.mjs); with --cpu2 native both CPU 2 starts run natively and core 2's codec calls are served (A-WM8946-1); A-AUDIO-2 once the port's RX has started (src/dev/audio.mjs)
+      ...(this.session.sound_in ? ['S-SOUNDIN', 'A-SOUNDIN-2', ...(this.session.sound_in.ungained ? ['A-SOUNDIN-1'] : [])] : []));   // --audio on (auto on E143): the audio hardware (audiohw.mjs); with --cpu2 native both CPU 2 starts run natively and core 2's codec calls are served (A-WM8946-1); A-AUDIO-2 once the port's RX has started (src/dev/audio.mjs)
+    if (this.session?.phone_pos?.last) used.push('S-PHONEPOS');                           // a phone's position (phonepos.mjs)
     if (this.session?.storage) used.push('H-FILEINIT', 'H-FILECLBK', 'S-SDHOST', 'S-SDCARD', ...(this.session.nand_ctl ? [] : ['S-FSNAND']), ...(this.session.storage.f.album_init !== null ? ['S-ALBM'] : []), ...(this.session.storage.rec ? recStandIns(this.session.storage.rec, this.rec_ran) : ['S-RECFILE']));   // the file system native on a card (storage.mjs; S-ALBM where the body has an album manager; REC_FILE natively on E143, E146, E147, the E118 family and the E144 family but E145 and E132, REC_IMAGE on E143, E146 and E147, rec.mjs)
     if (this.session?.nand_ctl) used.push('S-NANDCTL', 'H-NANDBBM', 'A-NANDBLANK', 'A-NANDCHIP', 'A-NANDTIME');   // the NAND access natively down to the controller (nandctl.mjs, opt-in)
-    if (this.session?.resnand) used.push('H-RESINIT', ...(this.session.nand_ctl ? [] : ['S-RESNAND']));                       // the resource tables from the host's NAND (resnand.mjs)
+    if (this.session?.resnand) used.push('H-RESINIT', ...(this.session.nand_ctl && !(mdet?.native && mdet.loads.length > mdet.unloaded) ? [] : ['S-RESNAND']));   // the resource tables from the host's NAND (resnand.mjs)
+    if (this.session?.settings_text) used.push('H-SETTEXT');                              // the settings text saved or restored (debug/settext.mjs)
     if (this.session?.resnand && this.session.sound_area === 'S-SOUNDRES') used.push('S-SOUNDRES');   // the lab-made sound area (soundres.mjs)
     if (this.session?.storage?.powered) used.push('S-SDPOWER');                           // a card supply request answered
     if (this.session?.chain_rests) used.push('H-CHAINREST');                               // lab time run on through a chain's sleeps (play.mjs chain_rest)
     if (this.session?.prompt_rests) used.push('H-PROMPTREST');                             // lab time run on until the clock prompt is back (play.mjs prompt_rest)
     if (this.session?.lab?.sim?.m?.devices.bus?.nach_flushes) used.push('A-NACH-1');          // a NACH unit's flush (bus.mjs)
+    if (this.session?.lab?.sim?.m?.devices.bus?.twin_stores) used.push('A-BUSWIN-1');         // REC's own mapping of the bus window (bus.mjs)
     if (this.session?.lab?.sim?.m?.devices.vdec?.touched) used.push('A-VDEC-1');              // the movie decoder's set-up (vdec.mjs)
-    if (this.session?.lab?.sim?.m?.devices.vdec?.jobs) used.push('S-VDEC', 'A-VDECIE', 'A-VDECDONE', 'A-VDECTIME', 'A-VDECCODE', 'A-VDECPATH');   // a stream's headers read by the decoder's BACD half (vdec.mjs)
+    if (this.session?.lab?.sim?.m?.devices.vdec?.jobs) used.push('S-VDEC', 'A-VDECIE', 'A-VDECDONE', 'A-VDECTIME', 'A-VDECCODE', 'A-VDECPATH');   // a stream's headers read, and its pictures decoded (vdec.mjs)
+    if (this.session?.lab?.sim?.m?.devices.vdec?.pictures > 1) used.push('A-VDECREF');        // a P picture among them
     if (this.session?.camapp?.play_native?.movie) used.push('H-MOVPSTART');               // the movie player's tasks (playmod.mjs MoviePlayer)
     if (this.session?.lab?.cpu0_serves) used.push('H-CPU0SERVE');                         // another core's idle step ended for CPU 0's kick (cpu2.mjs cpu0_serve)
     if (this.session?.yield_rests) used.push('H-YIELDREST');                               // lab time run on through the application's one-tick yields (play.mjs yield_rest)
@@ -927,7 +938,7 @@ export class Player {
     if (this.session?.storage?.removals || this.session?.storage?.insertions || media2) used.push('S-MEDIA');
     if (this.session?.lens) used.push('H-DPCINIT', 'H-LENSINIT', ...(this.session.nand_ctl ? [] : ['S-LENSNAND']), 'H-LENSON', 'S-LENSMCU', 'A-LENSSSC-1', 'A-LENSMCU-1', 'A-LENSMCU-2', 'A-LENSMCU-3', 'A-LENSMCU-4', 'A-DPC-1');   // the lens on the mount natively (lens.mjs)
     if (this.session?.rails) used.push('H-RAILSTART');                                       // its power's task (rails.mjs; S-PWRIC is the device's own label above)
-    if (this.session?.acc) used.push('H-ACCINIT', 'S-ACCREG', 'S-ACCSAMPLE', 'H-SLOPEINIT', 'A-ACC-1', 'A-ACC-2', 'A-ACC-3');   // a body whose accelerometer is stood in at its sample cache
+    if (this.session?.acc) used.push(...this.session.acc.names);                                // a body with the accelerometer's module (acc.mjs)
     if (this.session?.acc?.rotate_tid != null) used.push('H-ROTINIT');                       // --rotate on: PER_ROTATE natively (acc.mjs)
     if (this.session?.cpu2?.mvrec?.frames) used.push('H-MVRFRAME');                         // --mvr native (mvrec.mjs): a movie's through
     if (this.session?.cpu2?.mvrec?.notes) used.push('S-MVRIMG');
@@ -950,17 +961,18 @@ export class Player {
     if (this.session?.camapp?.take?.iseq) used.push('H-ISEQ');                               // the ISEQ tasks natively (take.mjs)
     if (this.session?.camapp?.take?.still_caps?.length) used.push('S-STLCAP');
     if (this.session?.camapp?.take?.pixmaps) used.push('S-PIXMAP');                          // Setup's Pixel Mapping, refused
+    if (this.session?.camapp?.lever_stops) used.push('A-RELSEQ-1');                          // the lever's off ended a recording (camapp.mjs lever_off)
     if (this.session?.camapp?.take?.uhs_frames) used.push('S-UHSCAP');                       // a SH1 burst's frames
     if (this.session?.camapp?.take?.prepros) used.push('S-RECPREPRO');                       // a series' frames (take.mjs, 4.3.73)
     if (this.session?.camapp?.take?.bc_answers?.length) used.push('S-TAKEBC');
     if (this.session?.camapp?.take?.thr_frame_sets?.length) used.push('S-THRFRAME');         // between a sequential's frames (take.mjs, 4.6.29)
     if (this.session?.camapp?.take?.thr_run?.frames) used.push('S-THRSRC', 'A-THRSRC-1', 'A-THRSRC-2');   // and through_frames (take.mjs, 4.2.18)
-    if (this.session?.camapp?.take?.afinfo_skips) used.push('S-AFMKNT');                     // a frame without a shot (take.mjs, 4.3.94)
     if (this.session?.camapp?.take?.darksubs) used.push('S-DARKSUB');                        // a shot with a dark frame (take.mjs, 4.3.76)
     if (this.session?.camapp?.take?.cam_fe_inited) used.push('H-CAMINIT2', 'S-CAMFE', 'A-CAMFE-1', 'A-CAMFE-2', 'A-CAMFE-3', 'A-CAMFE-4');   // and cam_fe
     if (this.session?.camapp?.take?.exp_tid != null) used.push('H-EXPINIT');                 // and --cpu2 native
     const stb = this.session?.camapp?.take;                                                  // --take probe: the strobe natively (take.mjs, shoe.mjs)
     if (stb?.stb_tids) used.push('H-STBINIT', 'S-HOTSHOE', ...(stb.shoe.mapped ? ['H-SIOMAP'] : []), 'A-HOTSHOE-1', 'A-HOTSHOE-2');
+    if (stb?.shoe?.flash_used) used.push('S-SHOEFLASH', 'A-SHOEFLASH-1', 'A-SHOEFLASH-2');   // the input put a flash on the shoe (shoeflash.mjs, 4.7.66)
     if (this.session?.stb_props) used.push('H-STBPROP');                                    // the strobe's property table filled at the play bring-up (play.mjs, 4.3.48)
     // the model's own stand-ins (src/fw/models.mjs return_stubs and call_skips, src/lab/play.mjs), each by its name
     for (const [, , name] of MODEL_INFO.return_stubs ?? []) used.push(name);
@@ -1700,18 +1712,23 @@ export class Player {
     }
     if (t === 'cardput') return this.card_put(inp);
     if (t === 'tilt') {                                              // degrees, fractions kept; a field left out is 0
-      const deg = (k) => {
-        if (!has(inp, k)) return 0;
+      const deg = (k, none = 0) => {
+        if (!has(inp, k)) return none;
         const v = get(inp, k);
         if (!isNum(v)) throw new ValueError(`tilt ${k}: ${brief(v)} is not a number`);
         return v + 0;
       };
-      return s.tilt_input(deg('roll'), deg('pitch'));
+      return s.tilt_input(deg('roll'), deg('pitch'), deg('heading', null));   // (a heading left out stays as it is)
     }
     if (t === 'sound') {                                             // S-SOUNDIN (soundin.mjs): null is silence
       if (!has(inp, 'source')) throw new KeyError(show('source'));
       try { return s.sound_input(get(inp, 'source')); } catch (e) { if (e instanceof RangeError) throw new ValueError(e.message); throw e; }
     }
+    if (t === 'flash') {                                             // S-SHOEFLASH (shoeflash.mjs): null is an empty shoe
+      if (!has(inp, 'flash')) throw new KeyError(show('flash'));
+      try { return s.flash_input(get(inp, 'flash')); } catch (e) { if (e instanceof RangeError) throw new ValueError(e.message); throw e; }
+    }
+    if (t === 'position') return s.position_input(inp);              // S-PHONEPOS (phonepos.mjs): degrees, or a state
     if (t === 'request') throw new ValueError('request: the camera application sends the GUI its own requests');
     if (t === 'token') {
       const tok = get(inp, 'token');

@@ -38,6 +38,7 @@ export async function standinsUnits() {
   const { CPU1_STAND_INS } = await import('../src/lab/cpu1.mjs');
   const { LOADER_STAND_INS } = await import('../src/lab/loader.mjs');
   const { PLAY_NATIVE_STAND_INS } = await import('../src/lab/playmod.mjs');
+  const { WIFI_NATIVE_STAND_INS } = await import('../src/lab/wifimgr.mjs');
   const { SCPUDEV_LABELS } = await import('../src/lab/scpudev.mjs');
   const { SCPUM4_LABELS } = await import('../src/lab/scpum4.mjs');
   const { sioDeviceLabels } = await import('../src/lab/sio.mjs');
@@ -57,12 +58,12 @@ export async function standinsUnits() {
   const without = code.replace(/'[^'\n]*'/g, "''");
   const spreads = [...without.matchAll(/\.\.\.\(?([A-Za-z_][\w.?]*(?:\([^)]*\))?)/g)].map((m) => m[1]).filter((x) => !x.startsWith('this.camapp_') && !/^(?:mdet|stb|vsc|imgpro|ems1|media)\b/.test(x) && x !== 'a.touch');
   const other = [...new Set([...spreads.filter((x) => /STAND_INS|labels|recStandIns/.test(x)), ...[...without.matchAll(/used\.push\(([a-z]\w*)\)/g)].map((m) => `push(${m[1]})`),
-    ...[...without.matchAll(/\b(CPU1_STAND_INS|CPU2_STAND_INS|CPU3_STAND_INS|LOADER_STAND_INS|PLAY_NATIVE_STAND_INS|recStandIns)\b/g)].map((m) => m[1])])].sort();
-  const KNOWN = ['CPU1_STAND_INS', 'CPU2_STAND_INS', 'CPU3_STAND_INS', 'LOADER_STAND_INS', 'PLAY_NATIVE_STAND_INS', 'push(name)', 'recStandIns', 'this.session.lab.scpu_dev.labels', 'this.session.sio.labels'];
+    ...[...without.matchAll(/\b(CPU1_STAND_INS|CPU2_STAND_INS|CPU3_STAND_INS|LOADER_STAND_INS|PLAY_NATIVE_STAND_INS|WIFI_NATIVE_STAND_INS|recStandIns)\b/g)].map((m) => m[1])])].sort();
+  const KNOWN = ['CPU1_STAND_INS', 'CPU2_STAND_INS', 'CPU3_STAND_INS', 'LOADER_STAND_INS', 'PLAY_NATIVE_STAND_INS', 'WIFI_NATIVE_STAND_INS', 'push(name)', 'recStandIns', 'this.session.lab.scpu_dev.labels', 'this.session.sio.labels'];
   ok(JSON.stringify(other) === JSON.stringify(KNOWN), `stand_ins_in_use takes labels from the sources this test reads: ${JSON.stringify(other)}, read ${JSON.stringify(KNOWN)}`);
   ok((without.match(/MODEL_INFO\.(return_stubs|call_skips)/g) ?? []).join() === 'MODEL_INFO.return_stubs,MODEL_INFO.call_skips', 'the two loops over the model\'s own stand-ins');
   // those sources, each from its own table
-  const elsewhere = { 'CPU 1': CPU1_STAND_INS, 'CPU 2': CPU2_STAND_INS, 'CPU 3': CPU3_STAND_INS, 'the section loads': LOADER_STAND_INS, 'the play module': PLAY_NATIVE_STAND_INS, 'the sub-CPU\'s model': SCPUDEV_LABELS, 'the SCPU\'s firmware': SCPUM4_LABELS, 'PER_SIO\'s devices': sioDeviceLabels(), 'the TG bodies\' sensors': sensorLabels(),
+  const elsewhere = { 'CPU 1': CPU1_STAND_INS, 'CPU 2': CPU2_STAND_INS, 'CPU 3': CPU3_STAND_INS, 'the section loads': LOADER_STAND_INS, 'the play module': PLAY_NATIVE_STAND_INS, 'the wireless manager': WIFI_NATIVE_STAND_INS, 'the sub-CPU\'s model': SCPUDEV_LABELS, 'the SCPU\'s firmware': SCPUM4_LABELS, 'PER_SIO\'s devices': sioDeviceLabels(), 'the TG bodies\' sensors': sensorLabels(),
     'the recorder': REC_STAND_INS };
   for (const [what, list] of Object.entries(elsewhere)) {
     ok(list.length > 0 && list.every((x) => LABEL.test(x)), `${what}: ${list.join(' ')}`);

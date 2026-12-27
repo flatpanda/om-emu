@@ -6,7 +6,7 @@
 // the machine is known to boot (E143, E146 with the same image, E147 with its own); elsewhere and by default S-SCPUDEV.
 //
 // The wiring (the image's pins, scpu_lle.pins, D: scpu spec 3.1; the MN's ends are its board's, src/fw/board.mjs
-// scpu_link and scpu.events / scpu.message, so no body has code of its own here):
+// scpu_link and scpu.events, so no body has code of its own here):
 //   request  MN pin 103 -> the level the board drives on PB12, the EXTI input whose edges start and end a transaction
 //   wake     MN pin 100 -> PA0, whose rising edge wakes the sub-CPU from hibernation (docs/hle-gaps/4.7.md 4.7.62)
 //   reset    MN pin 107 -> the NRST pin (Stm32l4 nrst): high holds the sub-CPU in reset (A-SCPUM4-3)

@@ -1,7 +1,8 @@
 // The custom modes' banks (docs/hle-gaps/4.7.md 4.7.65) on E143, E146, E147 and E139 (OM_EMU_MODEL; the addresses in the
 // text are E143's, BODIES holds each body's), with MODE_ASPECT_RATIO 269 as the marker:
 //   customUnits     (no session) the rule settingBanks (facts.mjs) on every body whose main block is here: one bank
-//                   read each, these four's at their disassembly's place; refused without the read and with two of them
+//                   read each, these four's at their disassembly's place; refused without the read and with two of
+//                   them. A body whose block is not here is named NOT RUN
 //   customDial      the mode dial on the TFT: which banks each change saves (0x503d3fd2's calls) and what they hold,
 //                   with the mode's Save Settings (1852..1855) at Reset, where the change made at C1 is lost, and at
 //                   Hold, where it comes back; E147 keeps one bank for a mode, the others two (n and n + 4)
@@ -17,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LabError } from '../src/lab/errors.mjs';
+import { notRun } from './testrun.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 const tester = () => {
@@ -115,9 +117,9 @@ export async function customUnits() {
   const t = tester(), { ok } = t, { settingBanks } = await import('../src/fw/facts.mjs'), { MODELS, romPath } = await import('../src/fw/models.mjs');
   const { mainBlock } = await import('../host/setnames.mjs');
   const thrown = (f) => { try { f(); } catch (e) { return e.message; } return null; };
-  const skipped = [];
+  t.not_run = [];
   for (const [code, m] of Object.entries(MODELS)) {
-    if (!fs.existsSync(path.join(J, '..', romPath(m)))) { skipped.push(code); continue; }
+    if (!fs.existsSync(path.join(J, '..', romPath(m)))) { t.not_run.push([`the banks' rule on ${code}`, `no ${romPath(m)}`]); continue; }
     const img = mainBlock(code), why = thrown(() => settingBanks(img));
     ok(why === null, `${code}: ${why}`);
     if (why !== null || !BODIES[code]) continue;
@@ -129,7 +131,6 @@ export async function customUnits() {
     const none = patched((c) => { c[o + 34] ^= 1; }), two = patched((c) => { c.set(img.subarray(o, o + 52), 0x100); }), loop = patched((c) => { c[BANK_LOOP - 0x50000000] ^= 1; });
     ok(/: 0 reads/.test(none ?? '') && /: 2 reads .*want one/.test(two ?? '') && /no loop fills/.test(loop ?? ''), `control: refused with no read, two, no loop: ${none} | ${two} | ${loop}`);
   }
-  t.skipped = skipped;
   return t;
 }
 
@@ -293,7 +294,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const [name, fn] of partsOf(model)) {
     if (which !== 'all' && which !== name) continue;
     const r = await fn();
-    console.log(`the custom modes, ${model} ${name}: ${r.checks - r.bad.length}/${r.checks}${r.skipped?.length ? ` (no main block: ${r.skipped})` : ''}`);
+    console.log(`the custom modes, ${model} ${name}: ${r.checks - r.bad.length}/${r.checks}`);
+    r.not_run?.forEach(([what, why]) => notRun(what, why));
     r.bad.forEach((x) => console.log('  ', x));
     failed += r.bad.length;
   }

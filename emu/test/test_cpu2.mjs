@@ -344,7 +344,9 @@ export async function cpu2Session() {
       ok(ref !== null && got.frame === ref.frame && got.frame !== sha([]) && got.reply === ref.reply,
         `native: the panel's frame and reply bytes as S-CPU2's (${got.frame} ${got.reply} vs ${ref?.frame} ${ref?.reply})`);
       const after = c2.status();
-      ok(after.turns > st.turns && after.wakes > 0 && !after.parked && after.accepted === after.presented,
+      // the kernel's dispatcher reads the pending interrupt again before it leaves (0x500090fb, D), so two of one level take
+      // one acceptance: the sound IC's transfer end (189) with 140, 8 times by the bring-up's end (X, 2026-12-26)
+      ok(after.turns > st.turns && after.wakes > 0 && !after.parked && after.presented >= after.accepted && after.presented - after.accepted < after.accepted / 100,
         `native: core 2 takes its interrupts and sleeps between them (${JSON.stringify({ turns: after.turns, wakes: after.wakes, presented: after.presented, accepted: after.accepted })})`);
       // the halt word set, the loop halts itself every pass (H-CPU2POLL not used); no device access in the tasks'
       // contexts but the kernel's ISC lock byte, which their service calls take (run_locks: each has some,

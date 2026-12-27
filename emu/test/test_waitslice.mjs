@@ -211,6 +211,15 @@ export async function waitSliceSession() {
   return { checks, bad };
 }
 
+// whether the start's change to the shooting screen (panel 10) is over: DISPLAY's reply to its last cmd 18, by the
+// command's word 1, has gone to the camera application. The start may end between the two (since the sound IC's list
+// ends on core 2, 14 ms later, it does on E146 and E147: the reply then waits for the first tick, X)
+function shownReplied(lab, ca) {
+  const id = lab.display_task.taken.findLast((t) => t.cmd === 18)?.words[1];
+  if (lab.panels.at(-1)?.[1] !== 10 || id === undefined) return false;
+  const word1 = [0, 8, 16, 24].map((n) => (Number(id) >>> n & 0xFF).toString(16).padStart(2, '0')).join('');
+  return ca.log.some(([k, text]) => k === 'dispq' && text.startsWith(`DISPLAY reply [00000000${word1}`));
+}
 // One session with the HDMI port: a tilt, a card's remove and insert, the USB cable's plug and the HDMI cable's plug,
 // each one Player input; per input its settle (the record's wait) and the ticks that delivered anything (ms after the
 // settle's start, the camera application's log entries), with S-LONGTIMER's due times as the input began
@@ -223,7 +232,7 @@ async function inputsRun(mutant) {
     ...(mutant ? { x_mutant: mutant } : {}) }, env);
   pl.open_session();
   try {
-    const s = pl.session, lab = s.lab, ca = s.camapp, tick = ca.tick.bind(ca), out = { shown: lab.panels.at(-1)?.[1] === 10 };
+    const s = pl.session, lab = s.lab, ca = s.camapp, tick = ca.tick.bind(ca), out = { shown: shownReplied(lab, ca) };
     const inputs = [['tilt', { type: 'tilt', roll: 20, pitch: -10 }], ['usb plug', { type: 'usb', action: 'plug' }], ['card remove', { type: 'card', action: 'remove' }],
       ['card insert', { type: 'card', action: 'insert' }], ['hdmi plug', { type: 'hdmi', action: 'plug' }]];
     for (const [name, inp] of inputs) {
@@ -265,9 +274,9 @@ export async function waitSliceInputs() {
   for (const [name, re, what, timer] of [['tilt', reply, 'a DISPLAY reply (S-DISPQ)', null], ['card insert', /long timer 0x03010032/, 'the long timer 0x03010032', 0x03010032],
     ['usb plug', /long timer 0x03010033/, 'the long timer 0x03010033', 0x03010033]]) {
     const a = at(sl[name], re), b = at(one[name], re), due = sl[name].due.find(([n]) => n === timer)?.[1] ?? null;
-    // the tilt asks DISPLAY nothing: the reply is that of the start's change to the shooting screen (panel 10), which on
-    // E146 comes inside the start since its power manager has all its inits (3556 ms, 3474 before, X): nothing is due then
-    if (timer === null && sl.shown && one.shown) { ok(!a && !b, `${name}: ${what} with the shooting screen shown before it (${show(a)}, ${show(b)})`); continue; }
+    // the tilt asks DISPLAY nothing: the reply is that of the start's change to the shooting screen (panel 10). Where the
+    // start took it, as E146's did before the sound IC's list took its time (X), nothing is due
+    if (timer === null && sl.shown && one.shown) { ok(!a && !b, `${name}: ${what} with the shooting screen shown and its reply taken before it (${show(a)}, ${show(b)})`); continue; }
     // a timer is due inside the settle or came due before it, in the input's own step (the card insert's media change)
     ok(a?.inside && (timer === null || (due !== null && due < sl[name].target && a.at >= due && a.at < Math.max(due, 0) + 100)),
       `${name}: ${what}${timer === null ? '' : ` (due at ${due} ms)`} delivered at a tick inside the settle (${show(a)})`);

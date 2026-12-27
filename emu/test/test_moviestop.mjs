@@ -4,9 +4,10 @@
 //                      caller sends apart, found once in its table; the caller's opening is in the image once, at the
 //                      port's place; another place, a table with no such row and one with two are thrown
 //   movieSession       (E133 or E145, bin/test.mjs runs each in a child with OM_EMU_MODEL) REC, REC, PLAY, PLAY: a
-//                      movie starts and stops (the application's recording state), PLAY enters playback and leaves it,
-//                      and MENU opens and closes the menu after. On E133 the mode dial goes to the movie position
-//                      first, where REC opens the Movie choice and OK takes it; on E145 S1 leaves the start's screen
+//                      movie starts and stops (the application's recording state), PLAY enters playback (No Picture: the
+//                      movie's file is on the card, S-MOVFILE, but S-PLAYSEQ has no view of it and the status counts it as
+//                      hidden) and leaves it, and MENU opens and closes the menu after. On E133 the mode dial goes to the
+//                      movie position first, where REC opens the Movie choice and OK takes it; on E145 S1 leaves the start's screen
 //                      first (REC on it closes the dial's guide or does nothing, and is no movie). Control on E133:
 //                      with the event 35 answered in the application's place, as S-CAFWD did until 2026-12-23 (mutant
 //                      cafwd-35), OK on the Movie choice leaves the black screen, and PLAY and MENU change nothing
@@ -74,9 +75,9 @@ export async function movieSession(model) {
     const key = (k) => { for (const [action, ms] of [['down', 150], ['up', 600]]) { s.key(k, action); s.camapp.pump(); idle(ms); } return s.status().gui_name; };
     const dial = (value) => { pl.run_input({ type: 'switch', id: 'mode_dial', value }); idle(600); };
     idle(1000);
-    try { f({ key, dial, idle, recording: () => s.camapp.status().recording_s }); } finally { pl.close_session(); }
+    try { f({ key, dial, idle, recording: () => s.camapp.status().recording_s, hidden: () => s.camapp.status().movies_hidden }); } finally { pl.close_session(); }
   };
-  run(undefined, ({ key, dial, idle, recording }) => {
+  run(undefined, ({ key, dial, idle, recording, hidden }) => {
     let g;
     if (model === 'E133') {
       dial(MOVIE_DIAL);
@@ -91,6 +92,7 @@ export async function movieSession(model) {
     idle(1500);
     ok(g === SHOOTING && recording() === null, `REC stops it: ${g}, ${recording()}`);
     ok((g = key('play')) === PLAYBACK, `PLAY after the movie: ${g}`);
+    ok(hidden() === 1, `the status counts the movie that is not shown there: ${hidden()}`);
     ok((g = key('play')) === SHOOTING, `PLAY leaves playback: ${g}`);
     ok((g = key('menu')) === MENU, `MENU after it: ${g}`);
     ok((g = key('menu')) === SHOOTING, `MENU closes the menu: ${g}`);

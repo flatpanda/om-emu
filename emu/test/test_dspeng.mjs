@@ -2,7 +2,8 @@
 // src/lab/take.mjs capture_second_end; docs/hle-gaps/4.6.md 4.6.26):
 //   dspengUnits  (firmware-free) S-DSPENG's register file, driven as the firmware's driver does: a run of an allowed
 //                program ends after RUN_NS with status bit 0 and IRQ 307 + channel under the enable, the parameters
-//                as written; the status is write 1 to clear; an abort ends a run with no status; refused: a program
+//                as written; the status is write 1 to clear; an abort ends a run with status bit 1, which the driver's
+//                timeout waits for; a program allowed with an output writes it at its channel's end; refused: a program
 //                not allowed, a second go in a run, an unknown offset, a halfword and a debugger write; and the
 //                setter's program form (setterProgram)
 //   CASES        (E143) one session each, --case NAME:
@@ -64,10 +65,24 @@ export function dspengUnits() {
   ok(rd(0x54) === 1 && !irq(1), 'with no enable a run ends with its status alone (the timeout\'s read)');
   wr(0x54, 3); start(PROGRAM); wr(0, 8192);
   clock.advance(clock.t + 2 * RUN_NS, false);
-  ok(rd(0x54) === 0 && !irq(1) && u.log.length === 3, 'an aborted run ends with no status');
+  ok(rd(0x54) === 2 && !irq(1) && u.log.length === 3, 'an aborted run has the abort\'s status, not the end\'s, and no interrupt by the enable 1');
+  wr(0x54, 3);
+  // the driver's timeout (0x504275c2) on a run that never ends: enable 0, 2, the abort, then the wait for cause 2
+  { u.allow(PROGRAM + 0x100, 'one that never ends', null, false); start(PROGRAM + 0x100); clock.advance(clock.t + 1000 * RUN_NS, false);
+    const before = [rd(0x54), irq(1), refused(() => wr(0, 16))]; wr(0x50, 0); wr(0x50, 2); wr(0, 8192);
+    ok(before.join() === '0,false,true' && rd(0x54) === 2 && irq(1), `a run that never ends: ${before}, then the abort's interrupt under the enable 2`);
+    wr(0x50, 0); wr(0x54, 3); ok(!irq(1) && rd(0x54) === 0, 'which the handler clears'); }
+  // a program with an output: what it returns is written at the end of its own channel's run, by the parameters then
+  { const got = [], ram = u.bus, wrote = []; u.bus = { write: (a, b) => wrote.push([a, [...b]]) };
+    u.allow(PROGRAM + 0x200, 'one with an output', (c, w) => { got.push([c, w[0], w.length]); return c === 0 ? [0x1000, Uint8Array.of(1, 2)] : null; });
+    const go0 = (ch) => { u.write(ch * 0x800000 + 0x10, PROGRAM + 0x200, 4, false); u.write(ch * 0x800000, 16, 4, false); };
+    u.write(0x8000, 5, 1, false); wr(0x8000, 6, 1); go0(0); go0(1);
+    const early = wrote.length; clock.advance(clock.t + RUN_NS, false); u.bus = ram;
+    ok(early === 0 && JSON.stringify(got) === '[[0,5,16384],[1,6,16384]]' && JSON.stringify(wrote) === '[[4096,[1,2]]]', `an output is written once, at channel 0's end: ${JSON.stringify([early, got, wrote])}`); }
   ok(refused(() => wr(0x20, 0)) && refused(() => rd(0x7ffc)) && refused(() => rd(0xc000)) && refused(() => wr(0x10, 0, 2)) && refused(() => u.write(CH, 2, 4, true)), 'an unknown offset, a halfword and a debugger write are refused');
   const form = [0xFC, 0xCC, 0x80, 0xDE, 0x0B, 0xA5, 0xF8, 0x10, 0x10];
   ok(setterProgram(Uint8Array.from([0, ...form, 0])) === PROGRAM && setterProgram(Uint8Array.from([...form, ...form])) === null && setterProgram(Uint8Array.from(form.slice(1))) === null, 'a setter\'s program: one of the form, not two, not none');
+  ok([0x11, 0x12, 0x13].every((v) => setterProgram(Uint8Array.from(form.map((b, i) => (i === 7 ? v : b)))) === PROGRAM) && setterProgram(Uint8Array.from(form.map((b, i) => (i === 7 ? 0x14 : b)))) === null, 'by any address register, and by no other instruction');
   return t;
 }
 

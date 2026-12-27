@@ -894,7 +894,8 @@ export function createPlayerUI(host) {
     $('powerbtn').setAttribute('aria-pressed', String(!leverOff(s)));
     $('pause').textContent = s.idle === 'off' ? 'Resume time' : 'Pause time';
     $('eyecup').textContent = s.device === 'evf' ? 'EVF (shown)' : 'EVF';
-    document.querySelectorAll('[data-ctl="eye"]').forEach((b) => b.classList.toggle('on', s.device === 'evf'));
+    // the eye, not the display: the menu may be the monitor's with the eye at the finder, and a click then takes it away
+    document.querySelectorAll('[data-ctl="eye"]').forEach((b) => b.classList.toggle('on', s.asked === 'evf'));
     document.querySelectorAll('[data-ctl="strobe"]').forEach((b) => { b.classList.toggle('on', s.bits?.strobe === 1); b.setAttribute('aria-pressed', String(s.bits?.strobe === 1)); });
     const ov = $('ovl'), mod = host.getModel ? host.getModel() : null;
     if (s.phase === 'starting' || s.phase === 'off' || s.phase === 'stopped' || s.phase === 'error') { latch.resetLocal(); sentDown.clear(); }

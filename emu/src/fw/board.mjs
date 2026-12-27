@@ -16,6 +16,13 @@ import { MODEL } from './model.mjs';
 
 export const UNKNOWN = Symbol('unknown board fact');
 
+// the two alarm channels of the SCPU interface before the OM-1 (FAMILIES.E144 and E118 scpu.timers, src/dev/scpu.mjs): the
+// status word, each channel's words and the control word its alarm's handler leaves (E143's clears it)
+const ALARMS_OLD = {
+  status: 0x4c, rest: 1,
+  channels: [{ compare: 0x6c, count: 0x70, ctl: 0x74, done: 0x78 }, { compare: 0x7c, count: 0x80, ctl: 0x84, done: 0x88 }],
+};
+
 export const FAMILIES = {
   // E143 (OM-1), and E146/E147 on its board. Its reset head copies by another convention than the flash-copy rule
   // reads (0x500001ba: a0 the DRAM destination, a1 the source in the flash view, d1 = 0x10200, D): its facts are
@@ -26,10 +33,13 @@ export const FAMILIES = {
     intc: {
       banks: [0x99200000, 0x99300000, 0x99B00000, 0x99B80000], irqs: 356,
       presented: 0x700, ipi_set: 0x808, ipi_clear: 0x80c, kick: 0x810, ctl: 0x884,
-      // off: the word the power-off's 0x50039def writes 0x100 into in each of the four banks before its RAM log's
-      // save (0x50039df2..0x50039e04, then a 10 ms dly_tsk; called by 0x518f7381, D); its meaning is ? (I: the
-      // other CPUs' interrupts stopped), so the lab stores it
-      off: 0x800,
+      // bell: a bank's doorbell word, a request bit each, and its acknowledge, whose CPU takes them by IRQ 323 (four
+      // handlers 0x50039c4d..0x50039dec, attached at 0x50039e4b; D): 0x4000 a message on the ISC, bank 0's 0x2000 and
+      // 0x8000 the A53's start and stop, 0x1000 and 1 its crash and the forced restart, 0x20 (0x50023549) and 0x100 the
+      // CPU's cache flush (0x5004e68a), which the power-off's 0x50039def rings on all four before its RAM log's save.
+      // far: the word a CPU rings the A53 by in its own bank (the ISC's 0x4000 at 0x50aa3292..0x50aa32e1, read back;
+      // SYS_CA53_stop's 0x8000 at 0x5003bf19), far0: a second in bank 0, which the stop writes alike (0x5003bf1f)
+      bell: { set: 0x800, ack: 0x804, irq: 323, far: 0x880, far0: 0x888 },
       irq_ipi: 324, irq_osd_engine: 310, irq_vsc0: 46,
     },
     // groups: [first channel, last channel, IE offset, status offset, irq or null (one IRQ per channel: irq_base + n)]
@@ -216,8 +226,9 @@ export const FAMILIES = {
     // the movie decoder's three units at 0x99400000 + (n << 16) (src/dev/vdec.mjs; docs/hle-gaps/4.8.md 4.8.54, 4.8.56): the
     // driver in segment 8's codec code, 0x51744900..0x5175a900. E143's (D); E146 and E147 load the same three bases as often
     // (X: a count of the constants in the three main blocks). irq_bacd: the BACD half's end, which the AV init attaches
-    // with the handler 0x51741cb4 at level 5 on CPU 1 (0x50527c0b; E146 0x50504a9c, E147 0x50513b6e the same, D)
-    vdec: { base: 0x99400000, irq_bacd: 305 },
+    // with the handler 0x51741cb4 at level 5 on CPU 1 (0x50527c0b; E146 0x50504a9c, E147 0x50513b6e the same, D); irq_main:
+    // the main half's, attached before it (0x50527bf7; docs/hle-gaps/4.8.md 4.8.57)
+    vdec: { base: 0x99400000, irq_bacd: 305, irq_main: 304 },
     // the image library's pipeline block and the JPEG codec (src/dev/imgpipe.mjs, S-IMGPIPE; docs/hle-gaps/4.8.md 4.8.13):
     // the words the play module's view decode writes (the units' set-up 0x5048134d, the go 0x504814d2, the end
     // 0x504814ef, the codec's start 0x5050a2ba) and IRQ 288, which the library's init attaches with the handler
@@ -229,6 +240,9 @@ export const FAMILIES = {
     imgpipe: { base: 0x9C200000, codec: 0x99900000, irq: 288, irq2: 289, irq_codec: 302 },
     // the older bodies' layout of it, and their switch of domains (FAMILIES.E144)
     imgpipeold: UNKNOWN, pwrdom: UNKNOWN,
+    // the A53's power domain and reset words (src/dev/ca53.mjs, A-CA53PWR; D on E143, E146 and E147: 0x50064057,
+    // 0x50065b07 and 0x50060c80, the same registers)
+    ca53: { domains: 0x98808000, clocks: 0x98800000, serial: 0x9A500000 },
     // the play module's image banks on om1.bus (src/dev/bus.mjs; docs/hle-gaps/4.3.md 4.3.38): MM's bank 0x5a (one
     // element of 0x99c6000 bytes, 10368 x 7776, at 0xc620f400: the pool construction 0x50534630..0x50534645, D) and
     // bank 0x22 right after it (four elements of 0x99c6000, 5184 x 3888, at 0xcfbd5400: 0x50533f80..0x50533f95, D),
@@ -251,6 +265,10 @@ export const FAMILIES = {
     // image buffers and the library's work buffer lie in it (X). The pool's construction gives the base and the size
     // (0x50535f97, 0x50535f9d, D); E146 and E147 give their own (src/fw/models.mjs). It starts where edit_pool does
     hires_pool: [0x08000000, 0x08000000 + 0x63500000],
+    // MM's bank 0, the shots' Bayer blocks, past dram_size (docs/hle-gaps/4.3.md 4.3.97): a High Res Shot on a tripod takes
+    // its first eight, of which the DRAM holds four and the start of the fifth. The base and the block are the pool's
+    // construction's (0x50533baa, 0x50533bb0, D; src/fw/facts.mjs mmBank0, which reads the same on E146 and E147)
+    raw_bank: [0xC0000000, 0xB8000000 + 8 * 0x1FFEC00],
     // the lens mount (src/dev/lensssc.mjs; docs/hle-gaps/4.4.md 4.4.1, 4.4.2): the lens serial controller's registers
     // (every operand of LENS_SSC 0x502c0ea5..0x502c2193) and its IRQ 14 (the open 0x502c0e4e attaches 0x502c12c0 at
     // level 3); the unit the lens path writes a few words of: the FCS unit, whose two words the open clears
@@ -387,24 +405,29 @@ export const FAMILIES = {
     // (0x50050cb7/bd); 0x8c (E143 0xdc) is a parameter word the command 0x20041001 sets the low 6 bits of first
     // (0x50001a37..4a); 0x48 (E143 0x90) a word the clock path sets to -1 before the same command (0x500480c0);
     // the compacted words 0x40..0x9c (E143 0x98..0xec: 0xa0..0xb8 -> 0x58..0x68, 0xbc -> 0x6c, 0xc4 -> 0x74, ...,
-    // 0xdc -> 0x8c, D: the paired init sequences) are storage, but for the clock; the C-runtime window the lab's K-CRT-134D answers
+    // 0xdc -> 0x8c, D: the paired init sequences) are storage, but for the clock, the events and the alarms; the C-runtime window the lab's K-CRT-134D answers
     // (src/lab/menu.mjs SCPU_CLOCK) reads the clock 0x98: `mov (0x98e00098),d0; retf` at E144 0x516824a1 and E137
     // 0x51462486, where E143's 0x51a7034d reads 0x98e000e8 (D). The clock stands still on this family's bodies but
     // E139 and E134, the ones with S-SCPU (src/fw/models.mjs): E137's and E130's operating-time count writes its NAND
     // record once the counter has advanced (E137 0x5004d531 -> 0x50039157, D; docs/om1-settings-spec.md K-CRT-134D),
     // and their start then stops at the NAND controller the lab does not model (X)
-    // The event and port words (E143's 0x98, 0xa0..0xb8) lie in the storage 0x40..0x94: events null (not modelled)
+    // events: the event word 0x50 and five port words 0x58..0x68 (E143's 0x98 and 0xa0..0xb8, seven), which the init
+    // clears with 31 and attaches to IRQ 166 at level 5 (E144 0x50047a4a, handler 0x50047d95; the port byte reader
+    // 0x50047afa reads bit 31 of the five, D). timers: the alarm channels 0x6c..0x88 with their status word 0x4c on IRQ
+    // 167 (E144 0x50047a5a, handler 0x50047ddb), whose handler leaves control bit 0 set (rest 1: src/dev/scpu.mjs; E144
+    // 0x50047e18 `and -3`; E148's clears it, 0x50048baa, D). The same words, IRQs and levels on the thirteen bodies (X, test/test_scpuold.mjs --images;
+    // docs/model-survey.md finding 204). 0x54, a latch per port (`strget` and `strclr` of the shell name its bits
+    // PKEY0..PKEY4, E122 0x5005ca23..0x5005ca8a), stays storage as E143's 0x9c: which edge sets a bit is ?
     // Storage 0x04 is E143's key code word (the same two functions on the same offset, E144 0x50048097 and 0x500480a5, E148
     // 0x50048e1b and 0x50048e29, D); the power-off with a restart clears it and its next start's boot key reads it
-    // alarm_words: the two alarms' compare and control words (E143's 0xbc / 0xc4 and 0xcc / 0xd4; E148's set and start
-    // functions 0x500488ba..0x50048a69, D), bit 0 of the control running it; storage here, no alarm is raised in the lab
-    scpu: { command: 0xa4, clock: [0x98, 0x9c], ticks: false, storage: [[0x00, 0x3c], [0x40, 0x94]], events: null,
-      alarm_words: [{ compare: 0x6c, ctl: 0x74 }, { compare: 0x7c, ctl: 0x84 }] },
+    scpu: { command: 0xa4, clock: [0x98, 0x9c], ticks: false, storage: [[0x00, 0x3c], [0x40, 0x48], [0x54, 0x54], [0x8c, 0x94]],
+      events: { pending: 0x50, ports: 0x58, count: 5, irq: 166 }, timers: { irq: 167, ...ALARMS_OLD } },
     // the sub-CPU link's pins: not read for the family; E139 and E134, the bodies that run PER_SCPU, give theirs (pins
     // 77 / 76 / 57 in the family's GIO block, src/fw/models.mjs). tp_int, the touch INT's pin: read per body by
     // src/fw/facts.mjs touchIntPin (src/fw/ports.mjs FACTS; docs/hle-gaps/4.4.md 4.4.7), unknown on E145, E129, E132
-    // compass_int, the pin of the compass's data-ready line: read per body by compassPin there, E145, E129 and E132
-    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, compass_int: UNKNOWN,
+    // compass_int, the pin of the compass's data-ready line: read per body by compassPin there, E145, E129 and E132;
+    // acc_int, the accelerometer's: by the same, E129 and E132
+    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, compass_int: UNKNOWN, acc_int: UNKNOWN,
     // the dial encoder block: per body, read by src/fw/facts.mjs encoderInit: 0x9bd00000 and IRQ 165 on E144, E148, E137,
     // E142, E140, E145, E133, E130, E129 and E132 (X; docs/model-survey.md finding 182), where the device takes the
     // block's first 0x100 bytes before the stub's page below, and E125 (its init in two parts, finding 194); unknown on
@@ -427,7 +450,7 @@ export const FAMILIES = {
     // the switch of four domains, with a count of users each in the firmware (src/dev/pwrdom.mjs, A-PWRDOM-1): the block
     // above and the RAW codec below run in domain 0 (E144 0x50038f77 on, 0x5003900b off; E142's codec start 0x50b93426 ->
     // 0x50039e8c, D). The same words in the same form on all 13 bodies; the E118 family has no such unit (D)
-    pwrdom: { base: 0x99F00000 },
+    pwrdom: { base: 0x99F00000 }, ca53: UNKNOWN,
     // the RAW codec CIC at 0x9b700000 (src/dev/cic.mjs, S-CIC's layout OLD; docs/model-survey.md finding 189): 28 of
     // E143's 39 registers, the driver one sequence on every body of the family (E142's start 0x50b93526, end
     // 0x50b93694, handler 0x50b936ac), and IRQ 145, which its init (E142 0x50b93384, called at 0x50171ceb) attaches with the
@@ -558,7 +581,10 @@ export const FAMILIES = {
     // the SCPU interface: E144's compacted map, command 0xa4 and clock 0x98 / 0x9c (the init 0x5005c1a3.. writes
     // 0x74, 0x6c, 0x78, 0x84, 0x80, 0x7c, 0x88, 0x40 in E144's order, 0x500478df..), storage 0x00..0x94: the word array
     // from 0x04 (the getter 0x5005c970 and setter 0x5005c95b index 15 words, E144's from 0x08) and 0x40..0x94 as E144's
-    scpu: { command: 0xa4, clock: [0x98, 0x9c], ticks: false, storage: [[0x00, 0x94]], events: null },
+    // events and timers: the E144 family's words on IRQs 117 and 118, both at level 5 (E122 0x5005c319 and 0x5005c32a,
+    // handlers 0x5005c6b0 and 0x5005c6f2; the reader 0x5005c41c, D; E118 and E120 alike, X)
+    scpu: { command: 0xa4, clock: [0x98, 0x9c], ticks: false, storage: [[0x00, 0x48], [0x54, 0x54], [0x8c, 0x94]],
+      events: { pending: 0x50, ports: 0x58, count: 5, irq: 117 }, timers: { irq: 118, ...ALARMS_OLD } },
     // the deferred-call triggers per body, read by src/fw/facts.mjs (deferredCalls: four words 0x9b8000f4..0x9b800100
     // and IRQs 30..33 on all three, in the stub page 0x9b800000 before 2026-10-30)
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
@@ -566,7 +592,7 @@ export const FAMILIES = {
     // (D; docs/model-survey.md finding 194), before the stub's page below
     scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
-    imgpipeold: UNKNOWN, pwrdom: UNKNOWN,
+    imgpipeold: UNKNOWN, pwrdom: UNKNOWN, ca53: UNKNOWN,
     // the RAW codec CIC: the E144 family's unit, but IRQ 96 (E118's init 0x50a92bed attaches it at level 5; its start
     // 0x50a92d6a makes the same writes from a caller's block of its own; D, the three images: test/test_cic_old.mjs driverForm; docs/model-survey.md finding 189); passive until a start
     cic: { base: 0x9B700000, irq: 96, layout: 'OLD' },

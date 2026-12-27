@@ -5,7 +5,8 @@
 //   readMov(bytes) -> {top: the top level's types, brand, timescale, duration, tracks, udta}; a track is {id, type
 //                     ('vide', 'soun', 'tmcd'), width, height, timescale, duration, format, entry, samples}: samples
 //                     {count, time (the sum of the time table), sync, at(i) -> [offset, length]}, entry the sample
-//                     description's own fields; an inconsistent table, or a sample outside every mdat, is an error
+//                     description's own fields, chunks [[offset, samples], ...]; an inconsistent table, or a sample
+//                     outside every mdat, is an error
 //   readAvc(bytes, track) -> {sps, pps, pictures: [{type: 'pcm' or 'skip', frame_num}], sample(x, y) -> [Y, Cb, Cr]} of
 //                     a track whose first picture is I_PCM throughout and whose others skip every macroblock; any other
 //                     coding is an error
@@ -64,9 +65,9 @@ function readTrack(b, trak, mdats) {
     return [o, size(i)];
   };
   if (count) { at(0); at(count - 1); }
-  const ss = tables.find((a) => a.type === 'stss');
+  const ss = tables.find((a) => a.type === 'stss'), runsOf = start.map(([f, o], i) => [o, (start[i + 1]?.[0] ?? count) - f]);
   return { id: W32(b, kh + 12), type, width: W32(b, kh + 76) / 65536, height: W32(b, kh + 80) / 65536, timescale: W32(b, mh + 12), duration: W32(b, mh + 16), format, entry,
-    samples: { count, time, at, sync: ss ? Array.from({ length: W32(b, ss.data + 4) }, (_, i) => W32(b, ss.data + 8 + 4 * i)) : null } };
+    samples: { count, time, at, chunks: runsOf, sync: ss ? Array.from({ length: W32(b, ss.data + 4) }, (_, i) => W32(b, ss.data + 8 + 4 * i)) : null } };
 }
 export function readMov(b) {
   const top = atoms(b), mdats = top.filter((a) => a.type === 'mdat'), moov = only(top, 'moov', 'the file'), M = atoms(b, moov.data, moov.end), h = only(M, 'mvhd', 'moov').data;

@@ -3,7 +3,7 @@
 // 's' (no breakpoint, no interrupt), debugger memory 'm'/'M'. One machine per realm: createMachine() replaces the
 // previous one, whose object then refuses every call.
 import { BOARD, boardKnows } from './fw/board.mjs';
-import { IMAGE_BASE, MODEL } from './fw/model.mjs';
+import { IMAGE_BASE, MODEL, MODEL_INFO } from './fw/model.mjs';
 import { FACTS } from './fw/ports.mjs';
 import * as mem from './core/mem.mjs';
 import { Fault, Unported, K_RAM, K_ROM, K_ROMD, K_MMIO, BUS, addRegion, allocWindow } from './core/mem.mjs';
@@ -34,6 +34,7 @@ import { Imgpro } from './dev/imgpro.mjs';
 import { ImgPipe } from './dev/imgpipe.mjs';
 import { ImgPipeOld } from './dev/imgpipeold.mjs';
 import { PowerDomains } from './dev/pwrdom.mjs';
+import { Ca53Power } from './dev/ca53.mjs';
 import { Imgpro11 } from './dev/imgpro11.mjs';
 import { ImgSat } from './dev/imgsat.mjs';
 import { Cic } from './dev/cic.mjs';
@@ -71,6 +72,9 @@ export class UnloadedCode extends Error {
 }
 // MM's bank of the rec view's images, where the port reads it (src/fw/facts.mjs viewBank); null: not read
 const VIEW_BANK = FACTS[MODEL]?.view_bank ?? null;
+// the learning data of MDET's kind on the bus, on a body whose MDET runs (facts 'mdet', src/fw/facts.mjs mdetFacts):
+// the destination and length of learning_data_load's read (E143 0x9511ca00, 9,383,936 bytes; src/lab/mdet.mjs)
+const LEARNING = (FACTS[MODEL]?.mdet ?? MODEL_INFO.mdet)?.learning ?? null;
 const HLE_BASE = 0x89A30000, HLE_SIZE = 0x4000, HLE_MAGIC = 0x31454C48;
 // the lab's doorbell of the SCPU interface (src/dev/scpu.mjs): the input levels of its ports
 export const SCPU_DOORBELL = 0x89A40000;
@@ -114,6 +118,7 @@ export function onMachine(fn) {
 // src/dev/gio.mjs; a play session with the touch on sets it, src/lab/play.mjs A-TPINT; false, the default: not
 // modelled), compassInt (the compass's data-ready pin, on a board that gives compass_int, in the same device: its level
 // at reset; a play session sets it on E129, E132 and E145, src/lab/tgsensors.mjs; null, the default: not modelled),
+// accInt (the TG-5s' accelerometer's, on a board that gives acc_int, in the same way),
 // isPins (the body IS controller's link pins, src/dev/ispins.mjs, on a board that gives is_link; a play
 // session with is_mcu sets it, src/lab/play.mjs; false, the default: none, and their words stay the lab stub's), cores
 // (a second MN103 core on the bus, src/core/cores.mjs:
@@ -137,7 +142,7 @@ export function onMachine(fn) {
 // time, the lab clock moving only by the lab's doorbells, kept selectable for comparison: OM_MACHINE time=lab).
 export const WATCH_LOG_MAX = 200000;
 export const TIME_DEFAULT = Object.freeze({});
-export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, compassInt = null, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT } = {}) {
+export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 1000000, clock = () => performance.now(), mutant = 0, oneInsn = false, keepStderr = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, compassInt = null, accInt = null, isPins: isPinsOpt = false, cores: coresOpt = null, snor: snorOpt = null, unloaded = null, fetchAudit = null, strict = null, cpuFaults = 'lenient', time = TIME_DEFAULT } = {}) {
   if (dramBytes > mem.DRAM_MAX || dramBytes < 64 << 20) throw new Error(`om-emu: DRAM must be 64..${mem.DRAM_MAX >> 20} MiB`);
   const myGen = ++generation;
   const tCreate = clock();
@@ -212,7 +217,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const lclock = new Clock();
   const range = (key) => (boardKnows(key) ? BOARD[key] : null);
   const bus = new Bus(m, { play_banks: range('play_banks'), edit_pool: range('edit_pool'), lv_bank: BOARD.lv_bank, view_bank: VIEW_BANK,
-    work_pool: range('work_pool'), hires_pool: range('hires_pool'), still_pool: range('still_pool') });
+    work_pool: range('work_pool'), hires_pool: range('hires_pool'), still_pool: range('still_pool'), raw_bank: range('raw_bank'),
+    learning: LEARNING && [LEARNING.dest, LEARNING.dest + LEARNING.size] });
   bus.onRemap = windowRemapped;                // the decode slots of window pcs, the main-loop return (interp.mjs)
   const intc = new Intc(m);
   const scpu = new Scpu(m, lclock, intc, SCPU_DOORBELL);
@@ -231,8 +237,10 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // sub-CPU link's ready pin (src/dev/linkpins.mjs: E139's and E134's pin 88 with pin 77) is not modelled, two devices
   // on one group's words, and refused
   const tpInt = touchInt && boardKnows('tp_int') ? [{ ...BOARD.tp_int, level: 1, ...(boardKnows('gio_keys') ? {} : { config0: true }) }] : [];
-  // the compass's data-ready pin, alone in the device too (the three bodies that give it have no key pins and no panel)
+  // the compass's and the TG-5s' accelerometer's data-ready pins, alone in the device too (the three bodies that give
+  // them have no key pins and no panel)
   if (compassInt !== null && boardKnows('compass_int')) tpInt.push({ ...BOARD.compass_int, level: compassInt, config0: true });
+  if (accInt !== null && boardKnows('acc_int')) tpInt.push({ ...BOARD.acc_int, level: accInt, config0: true, unlogged: true });
   if (touchInt && tpInt.length && linkPins && BOARD.scpu_link.ready.status === BOARD.tp_int.status) throw new Error(`touchInt: the touch INT's pin ${BOARD.tp_int.pin} is in the group of the sub-CPU link's ready pin ${BOARD.scpu_link.ready.pin} (status ${hex8(BOARD.tp_int.status)}): one group in two devices is not modelled`);
   const gioKeys = boardKnows('gio_keys') ? new GioKeyPins(m, intc, tpInt.length ? { pins: [...BOARD.gio_keys.pins, ...tpInt] } : BOARD.gio_keys)
     : tpInt.length ? new GioKeyPins(m, intc, { pins: tpInt }) : null;
@@ -265,6 +273,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   // the older boards' own (src/dev/imgpipeold.mjs), and the switch of the domain it runs in (src/dev/pwrdom.mjs)
   const pwrdom = boardKnows('pwrdom') ? new PowerDomains(m, BOARD.pwrdom) : null;
   const imgpipeold = pwrdom && boardKnows('imgpipeold') ? new ImgPipeOld(m, lclock, intc, bus, pwrdom, BOARD.imgpipeold) : null;
+  // the A53's power domain and reset words, on a board that gives them (src/dev/ca53.mjs)
+  const ca53 = boardKnows('ca53') ? new Ca53Power(m, BOARD.ca53) : null;
   // the image library's unit 11 at 0x9c400000, on a board that gives it (src/dev/imgpro11.mjs; passive until the firmware
   // writes it), after the pipeline block
   const imgpro11 = boardKnows('imgpro11') ? new Imgpro11(m, lclock, intc, BOARD.imgpro11) : null;
@@ -282,7 +292,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   const nand = boardKnows('nand') ? new NandController(m, lclock, intc, bus, sched, BOARD.nand) : null;
   // the image engine's three channels at 0x9d000000, on a board that gives them (src/dev/dspeng.mjs; passive until the
   // firmware writes them), after the RAW codec
-  const dspeng = boardKnows('dspeng') ? new DspEngine(m, lclock, intc, BOARD.dspeng) : null;
+  const dspeng = boardKnows('dspeng') ? new DspEngine(m, lclock, intc, bus, BOARD.dspeng) : null;
   // the debug UART, on a board that gives it (src/dev/uart.mjs; no clock source: it takes a character at once)
   const uart = boardKnows('uart') ? new DebugUart(m, BOARD.uart) : null;
   const stub = new Stub(m);
@@ -412,7 +422,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     cores,
     devices: { intc, timer, engine, vsc, bus, stub, scpu, clock: lclock, ...(hdmiPort ? { hdmi: hdmiPort } : {}), ...(usbDev ? { usb: usbDev } : {}), ...(audioPort ? { audio: audioPort } : {}), ...(linkPins ? { linkpins: linkPins } : {}), ...(isPins ? { ispins: isPins } : {}), ...(gioKeys ? { gio_keys: gioKeys } : {}),
       ...(lensSsc ? { lens: lensSsc } : {}), ...(mecUnit ? { mec: mecUnit } : {}), ...(dpc ? { dpc } : {}), ...(dml ? { dml } : {}), ...(pdt ? { pdt } : {}), ...(ems1 ? { ems1 } : {}),
-      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(pwrdom ? { pwrdom } : {}), ...(imgpipeold ? { imgpipeold } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(imgsat ? { imgsat } : {}), ...(cic ? { cic } : {}), ...(snor ? { snor } : {}), ...(nand ? { nand } : {}), ...(dspeng ? { dspeng } : {}), ...(uart ? { uart } : {}), ...(vdec ? { vdec } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
+      ...(imgpro ? { imgpro } : {}), ...(imgpipe ? { imgpipe } : {}), ...(pwrdom ? { pwrdom } : {}), ...(ca53 ? { ca53 } : {}), ...(imgpipeold ? { imgpipeold } : {}), ...(imgpro11 ? { imgpro11 } : {}), ...(imgpro12 ? { imgpro12 } : {}), ...(imgsat ? { imgsat } : {}), ...(cic ? { cic } : {}), ...(snor ? { snor } : {}), ...(nand ? { nand } : {}), ...(dspeng ? { dspeng } : {}), ...(uart ? { uart } : {}), ...(vdec ? { vdec } : {}), ...(timer2 ? { timer2 } : {}), ...(adc ? { adc } : {}), ...(encoder ? { encoder } : {}),
       ...(sched ? { sched } : {}), ...(mtime ? { time: mtime } : {}), ...(coreWake ? { corewake: coreWake } : {}) },
     // the time option's state: {nsPerInsn, quantum, cores (the rule), retired (the instructions the machine counted
     // by the rule), ns (the lab time they took), slices, t (the lab time), events (the scheduler's events fired),
@@ -643,6 +653,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     lastStop() { return lastStop; },
     // The insn limit the machine was made with (0: none): a run ends with 'limit' once insns (register 15) reaches it.
     insnLimit() { live(); return S.limit; },
+    // for one call that needs more than the machine's own limit (src/debug/call.mjs runCall's cap), put back after it
+    setInsnLimit(n) { live(); S.limit = n; },
     // Exec trace: fn(pc, op) before each instruction executes. mode 'native': every decoded form runs through the
     // helper (setForceHelper), the interrupt looks unchanged; 'one-insn': every instruction runs as a one-instruction
     // TB: the machine must have been created with oneInsn. null: off.

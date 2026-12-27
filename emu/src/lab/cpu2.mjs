@@ -1,4 +1,5 @@
-// CPU 2 natively (--cpu2 auto|native, E143, on by default on E143 unless --strict cache; docs/hle-gaps/4.6.md 4.6.1): the machine's second core
+// CPU 2 natively (--cpu2 auto|native; E143, E146 and E147, on by default there unless --strict cache;
+// docs/hle-gaps/4.6.md 4.6.1): the machine's second core
 // (src/core/cores.mjs) run from CPU 2's entry through its kernel to its idle loop, then beside CPU 0 for the session.
 //   H-CPU2RELEASE  the two words CPU 2 waits for before its kernel and its init task's starts, which CPU 0 writes in
 //                  code the lab does not run: the release flag (0xa3258360) = 1 (CPU 0's reset head, 0x50000282..329)
@@ -157,6 +158,7 @@ export class Cpu2 {
     this.mvrec = null;               // --mvr native: MOV_COMMAND's commands at MVR_MAIN (mvrec.mjs)
     this.osd = null;                 // OSD_DRAW_CPU2's queue: {queue, routed, sent, taken, replies}
     this.table = null;               // core 2's stops: pc -> [name, handler]
+    this.on_demand = new Map();      // the tasks another module's code starts here, allowed beside the table's: entry -> name (wifimgr.mjs)
     this.polled = 0;                 // H-CPU2POLL's sleeps (only while the halt word is clear)
     this.boot_result = null;
     this.idle_runs = 0;
@@ -247,7 +249,7 @@ export class Cpu2 {
       return 'go';
     }]);
     t.set(D(0x50011825), ['task_start', (api) => {
-      const entry = disasm(api.R[6] >>> 0), name = CPU2_TASKS.get(entry);
+      const entry = disasm(api.R[6] >>> 0), name = CPU2_TASKS.get(entry) ?? self.on_demand.get(entry);
       self.started.push([h8(entry), name ?? null]);
       if (!name) return api.park(`core 2 would start task entry ${h8(entry)} (exinf 0x${(api.R[2] >>> 0).toString(16)}): not modelled`);
       self.note('start', name);

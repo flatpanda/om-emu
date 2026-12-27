@@ -28,7 +28,9 @@ const SELF = new Set(['E133', 'E140', 'E142']);
 // PLAY there wakes the finder first: the shooting screen comes up on the EVF, which getOutputDisplay then answers until
 // the monitor is turned back; a second PLAY opens playback (X)
 const WAKES = new Set(['E134', 'E139']);
-const STORM = /event storm|more than \d+ (releases|play requests)|\bfault\b/;
+// a storm ends at the limit it reaches first: on E144 each turn also asks for the image count, a hook of S-PLAYSEQ's, and
+// the step's limit of stub calls comes before the events'
+const STORM = /event storm|more than \d+ (releases|play requests|stub calls)|\bfault\b/;
 
 const tester = () => {
   const bad = [];

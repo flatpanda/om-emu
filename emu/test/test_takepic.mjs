@@ -123,7 +123,7 @@ export async function takePicUnits() {
       s: { lab: { lab_time: () => 0, sim: { u32: (a) => (a === packet ? 0x00010001 : a === packet + 4 ? 6 : 0) } } },
       queue_name: (x) => `queue ${x}`, pump() { this.pumped += 1; },
     };
-    for (const m of ['take_ready', 'takepic_hold', 'takepic_shot', 'takepic_reply']) st[m] = CamApp.prototype[m];
+    for (const m of ['take_ready', 'takepic_lists', 'takepic_hold', 'takepic_shot', 'takepic_reply']) st[m] = CamApp.prototype[m];
     return st;
   };
   const off = stub(false);
@@ -154,7 +154,7 @@ export async function takePicUnits() {
     takepic_on: true, takepic_shots: new Set([1]), takepic_merge: new Set(), log: [], queue_name: (x) => `queue ${x}`,
     s: { lab: { sim: { u32: (a) => mem.get(a) ?? 0, read: (a, n) => Uint8Array.from({ length: n }, (_, k) => byte(a + k)) } } },
   };
-  sfree.take_free = CamApp.prototype.take_free;
+  for (const k of ['take_free', 'record_device', 'host_shot']) sfree[k] = CamApp.prototype[k];
   const Q = { REC_EXEC_MAIN: 0x47, TAKE_EXEC: q };
   ok(TAKEFREE_E143.command === 16 && TAKEFREE_E143.event === 0x040800F0 && TAKEFREE_E143.handle_at === 8 && TAKEFREE_E143.flag_at === 86,
     `S-TAKEFREE: E143's request and event ${JSON.stringify(TAKEFREE_E143)}`);
@@ -201,7 +201,7 @@ export async function takePicUnits() {
     const st = { posts: [], timed: [], uploads: [], log: [], funcs: [...funcs], recording: null, takepic_held: null, takepic_due: null, takepic_on: route, shooting: true, s1_af: null, af_stage: null,
       native_cbs_step: new Set(), native_shot_started: false, afresult_step: afr, release: 0, views: new Map(),
       in_recview: false, s: { scene: null, opts: {}, lab: { lab_time: () => 0, get: (id) => (id === 19 ? 5 : 0) }, pressed: new Set(downs) },
-      timer: null, release_timer: () => null, release_bulb: () => false, release_refused() {}, release_series: () => null, aebkt: null, aebkt_sync() {}, half_af: () => true, focus_ok: () => true, af_lock() {}, af_lock_post() {}, post(n) { st.posts.push(n); }, at(t, n) { st.timed.push(n); }, tick() {},
+      timer: null, release_timer: () => null, release_bulb: () => false, release_refused() {}, takepic_auto_wait() {}, release_series: () => null, aebkt: null, aebkt_sync() {}, half_af: () => true, focus_ok: () => true, af_lock() {}, af_lock_post() {}, post(n) { st.posts.push(n); }, at(t, n) { st.timed.push(n); }, tick() {},
       af_upload(i, f) { st.uploads.push([i, f.length]); } };
     for (const m of ['key', 'relseq_retired', 'release_start', 'release_expose', 'frame_open', 'release_recview', 'finger_down']) st[m] = CamApp.prototype[m];
     st.key(downs);

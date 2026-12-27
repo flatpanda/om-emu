@@ -654,20 +654,96 @@ export function imageLibrary(img) {
   return { dispatch: 0x50000000 + d[0], kind_at: img[d[0] + 2], go: 0x50000000 + g[0] };
 }
 
-// The DSP driver's function of job 8, a High Res Shot's composition on a tripod (src/lab/rec.mjs highres_compose;
-// docs/hle-gaps/4.3.md 4.3.93; D, the same bytes on E143, 0x504264ad, E146 and E147): `mov (CONTROL),d0; mov a0,a2; btst
-// 256,d0; beq` over the start of the DSP's program to `mov 8,d0; mov 32,d1; mov a2,a0; call SUBMIT`, a0 the job's
-// record. Returns its address; undefined where there is none; throws on two
-const DSP_JOB8 = [0xfc, 0xa4, null, null, null, null, 0x92, 0xfa, 0xec, 0x00, 0x01, 0xc8], DSP_JOB8_SUBMIT = [0x80, 0x08, 0x85, 0x20, 0x98];
-export function dspJob8(img) {
+// The DSP driver's function of a job whose program it loads at its first call: job 8, a High Res Shot's composition on a
+// tripod (src/lab/hirescomp.mjs S-HIRESCOMP; docs/hle-gaps/4.3.md 4.3.93), and job 9, the sum of Live ND's frames
+// (src/lab/dspeng.mjs S-NDSUM; 4.3.100). D, the same bytes but the addresses on E143 (0x504264ad and 0x504264f4), E146
+// (0x50421eaa and 0x50421ef1) and E147 (0x5043017f and 0x504301c6): `mov (CONTROL),d0; mov a0,a2; btst 1 << JOB,d0; beq`
+// over `clr d0; mov d0,(4,sp); mov 0x8007,d0; mov JOB,d1; mov PROGRAM,a0; mov 0,a1; call LOAD`, the program's load, to `mov
+// JOB,d0; mov SIZE,d1; mov a2,a0; call SUBMIT`, a0 the job's record. Returns {at, load, program}: the function, its call of
+// LOAD and PROGRAM; undefined where there is none; throws on two
+const DSP_JOB = (job, size) => ({ job, head: [0xfc, 0xa4, null, null, null, null, 0x92, 0xfa, 0xec, 1 << job & 0xff, 1 << job >> 8, 0xc8, null, 0x00, 0x42, 0x04, 0xfc, 0xcc, 0x07, 0x80, 0x00, 0x00,
+  0x85, job, 0xfc, 0xdc, null, null, null, null, 0x95, 0x00, 0xdd], submit: [0x80, job, 0x85, size, 0x98] });
+const DSP_JOB8 = DSP_JOB(8, 0x20), DSP_JOB9 = DSP_JOB(9, 0x10), DSP_JOB_PROGRAM = 26, DSP_JOB_LOAD = 32;
+function dspJob(img, { job, head, submit }) {
   const r = [];
   for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) {
-    if (img[p + 1] !== 0xa4 || !bytesAt(img, p, DSP_JOB8)) continue;
+    if (img[p + 1] !== 0xa4 || !bytesAt(img, p, head)) continue;
     const q = p + 11 + img[p + 12];                                                // (the beq's target)
-    if (bytesAt(img, q, DSP_JOB8_SUBMIT) && callAt(img, q + 5)) r.push(p);
+    if (bytesAt(img, q, submit) && callAt(img, q + 5)) r.push(p);
   }
-  if (r.length > 1) throw new Error(`dspJob8: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  if (r.length > 1) throw new Error(`dspJob${job}: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  if (!r.length) return undefined;
+  return { at: 0x50000000 + r[0], load: 0x50000000 + r[0] + DSP_JOB_LOAD, program: u32(img, r[0] + DSP_JOB_PROGRAM) };
+}
+export const dspJob8 = (img) => dspJob(img, DSP_JOB8), dspJob9 = (img) => dspJob(img, DSP_JOB9);
+
+// The image library's function for a request of kind 18, by which REC runs one more pass over a composed frame on E146 and
+// E147 (src/lab/hirescomp.mjs; docs/hle-gaps/4.3.md 4.3.97; D, the same bytes on both, E146's at 0x482c95 of the block, E147's
+// at 0x49158b): `add -328,sp; mov a0,a2; clr d3; mov sp,a3; add 32,a3; mov a3,a0; clr d0; mov 296,d1; call; mov 18,d0;
+// movbu d0,(48,sp)`, a0 REC's record of the pass. Returns its address; undefined where there is none (E143); throws on two
+const COMPOSED_PASS = [0xfa, 0xfe, 0xb8, 0xfe, 0x92, 0x0c, 0x3f, 0x23, 0x20, 0x9c, 0x00, 0x2d, 0x28, 0x01, null, null, null, null, null, null, null, 0x80, 0x12, 0xf8, 0x92, 0x30];
+export function composedPass(img) {
+  const r = [];
+  for (let p = img.indexOf(0xfa); p >= 0; p = img.indexOf(0xfa, p + 1)) if (img[p + 1] === 0xfe && bytesAt(img, p, COMPOSED_PASS)) r.push(p);
+  if (r.length > 1) throw new Error(`composedPass: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
   return r.length ? 0x50000000 + r[0] : undefined;
+}
+// The returns of the data-cache flush in the two functions that move the CPU's bus window for REC, to a buffer outside the
+// DRAM and back (src/dev/bus.mjs; docs/hle-gaps/4.3.md 4.3.97; D, the same bytes on E143, 0x4e871 and 0x4edf3 of the block,
+// E146 and E147): `mov 8,d0; mov d0,(4,sp); call FLUSH`, then the window's register 0x98100058 read, or written with the word
+// kept. Returns [map, back]; undefined where one is missing; throws on two of one
+const FLUSH_CALL = [0x80, 0x08, 0x42, 0x04, 0xcd, null, null, 0xc0, 0x10];
+const WINDOW_MAP = [...FLUSH_CALL, 0xf8, 0xbc, 0x08, 0xf1, 0xe0, 0xb8, 0xc9, 0x10, 0xfc, 0xa7, 0x58, 0x00, 0x10, 0x98];
+const WINDOW_BACK = [...FLUSH_CALL, 0x1e, 0xaa, 0x00, 0xc9, 0x10, 0xfc, 0xa5, 0x58, 0x00, 0x10, 0x98];
+export function windowFlushes(img) {
+  const out = [WINDOW_MAP, WINDOW_BACK].map((form) => {
+    const r = [];
+    for (let p = img.indexOf(0x80); p >= 0; p = img.indexOf(0x80, p + 1)) if (img[p + 1] === 0x08 && bytesAt(img, p, form)) r.push(0x50000000 + p + FLUSH_CALL.length);
+    if (r.length > 1) throw new Error(`windowFlushes: ${r.length} places (${r.map(h8).join(', ')}), want one`);
+    return r[0];
+  });
+  return out.includes(undefined) ? undefined : out;
+}
+
+// MM's address of a handle in 64 bits, d0 the low word and d1 the high one, where MM has one: a Bayer buffer past the first
+// 4 GB has no other (Live ND's frames, docs/hle-gaps/4.3.md 4.3.100; D). REC's source of a shot (E146 0x5052af73, E147
+// 0x5053a19a) asks it for a handle of bank 0 and MM_ADDR for another: `btst 0xff00,d0; bne; mov (a2),d0; call BAYER; exthu
+// d0; call ADDR64; bra; mov (a2),d0; call BAYER; exthu d0; call MM_ADDR; clr d1`. Returns {addr64, bayer, mm_addr};
+// undefined on E143, whose addresses have 32 bits; throws on two
+const ADDR64 = [0xfa, 0xec, 0x00, 0xff, 0xc9, 0x14, 0x72, 0xdd, null, null, null, null, null, null, 0x1c, 0xdd, null, null, null, null, null, null,
+  0xca, 0x13, 0x72, 0xdd, null, null, null, null, null, null, 0x1c, 0xdd, null, null, null, null, null, null, 0x04, 0x5c];
+export function mmAddr64(img) {
+  const r = [];
+  for (let p = img.indexOf(0xfa); p >= 0; p = img.indexOf(0xfa, p + 1)) if (img[p + 1] === 0xec && bytesAt(img, p, ADDR64) && callAt(img, p + 7).to === callAt(img, p + 25).to) r.push(p);
+  if (r.length > 1) throw new Error(`mmAddr64: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  return r.length ? { addr64: 0x50000000 + callAt(img, r[0] + 15).to, bayer: 0x50000000 + callAt(img, r[0] + 7).to, mm_addr: 0x50000000 + callAt(img, r[0] + 33).to } : undefined;
+}
+
+// The position a phone sends over Bluetooth (src/lab/phonepos.mjs S-PHONEPOS; docs/hle-gaps/4.3.md 4.3.98), in CPU 1's
+// BLE handler. Its conversion takes the state in d0 (0 no position, 2 none yet, 3 the packet's) and hands the 28-byte
+// position to gps_main_set_locate (the firmware's name for it) through a wrapper: `clr d1; mov d1,(4,sp); mov d1,(8,sp);
+// mov ZERO,a1; mov sp,a0; add 12,a0; mov -7,d2; ..; movhu d0,(STATE); mov sp,a2; add 12,a2; movhu d0,(36,sp); exthu d0;
+// cmp 0,d0; bne; mov d0,(ON); jmp TAIL; cmp 3,d0; beq; jmp TAIL; movbu (PACKET),d0`, TAIL `mov a2,a0; call`. The check
+// of the same packet's ranges answers 0 or 1: `clr d2; clr d0; mov d0,(4,sp); mov d0,(8,sp); movbu (PACKET + 5),d0`.
+// set_locate copies its argument to BLOCK first: `mov BLOCK,a1; mov -7,d1; setlb; mov (a0),d0; ..`. All D: E143
+// 0x518f61b3, 0x518f6115, 0x518f7ed4, E146 0x51908de6, 0x51908d48, 0x5190af12, E147 0x51911012, 0x51910f74, 0x5191325e.
+// Returns {convert, check, set, on, packet, block}, the data run-time; undefined where the conversion is not there;
+// throws where it stands twice or a part is of another form
+const PHONE_CONVERT = [0x04, 0x46, 0x04, 0x46, 0x08, 0xfc, 0xdd, ...N4, 0x3c, 0x20, 0x0c, 0x8a, 0xf9, 0xdb, 0x75, 0x51, 0x64, 0x50, 0x48, 0xd9, 0xfc, 0x83, ...N4,
+  0x3e, 0x22, 0x0c, 0xf8, 0x93, 0x24, 0x1c, 0xa0, 0x00, 0xc9, null, 0xfc, 0x81];
+const PHONE_PACKET = [0xcc, null, null, 0xa0, 0x03, 0xc8, null, 0xcc, null, null, 0xfc, 0xa8], PHONE_SET = [0xfc, 0xdd, ...N4, 0x85, 0xf9, 0xdb, 0x70, 0x50, 0x61, 0x51, 0x44, 0xd9];
+export function phonePosition(img) {
+  const rule = 'phonePosition', c = oneAt(img, PHONE_CONVERT, rule, 'conversions of a phone\'s position');
+  if (c === null) return undefined;
+  const bad = (what) => { throw new Error(`${rule}: ${h8(0x50000000 + c)} ${what}`); };
+  const on = c + PHONE_CONVERT.length, p = on + 4;
+  if (!bytesAt(img, p, PHONE_PACKET)) bad('does not go on to a packet');
+  const packet = u32(img, p + PHONE_PACKET.length), tail = p + ((img[p + 1] | img[p + 2] << 8) << 16 >> 16);
+  const wrap = img[tail] === 0x98 ? callAt(img, tail + 1) : null, set = wrap && callAt(img, wrap.to);
+  if (!set || !bytesAt(img, set.to, PHONE_SET)) bad('does not end in a call of set_locate');
+  const check = oneAt(img, [0x08, 0x00, 0x42, 0x04, 0x42, 0x08, 0xfc, 0xa8, ...le32(packet + 5)], rule, 'range checks of its packet');
+  if (check === null) bad('has no range check of its packet');
+  return { convert: 0x50000000 + c, check: 0x50000000 + check, set: 0x50000000 + set.to, on: u32(img, on), packet, block: u32(img, set.to + 2) };
 }
 
 // The C3D module's words (src/lab/c3d.mjs S-C3DEXE; docs/hle-gaps/4.2.md 4.2.19), by the play API's drawn-buffer

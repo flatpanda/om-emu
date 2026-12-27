@@ -6,7 +6,7 @@ import {
   CBS_E143, INDEX_READ, LOADER_SPAN, MENU_STATE_NAMES, RES_SUB_SPAN, RES_TABLES_SPAN, VSC_LEVEL_WORDS, cached,
 } from './facts-const.mjs';
 import {
-  EVENT9, LATER_SPAN, bytesAt, callAt, callScan, callsTo, callsWhere, entryOf, fileSystem, findBytes, findString,
+  EVENT9, LATER_SPAN, N4, bytesAt, callAt, callScan, callsTo, callsWhere, entryOf, fileSystem, findBytes, findString,
   halfLoads, hasString, headCopies, imageBase, isRet, loadAt, loadsOf, oneAt, runsTo, s32, sectionLoader, taskRows,
   taskRunningTo, wholeTo, wordsOf,
 } from './facts-scan.mjs';
@@ -1025,6 +1025,50 @@ export function displaySync(img) {
   return { ...out, sync_set: [...sets][0], kind: 0, panels: [0, 1], ...record };
 }
 
+// The background draw whose answer clears the display sync words (src/lab/camapp.mjs background_sync; D, E118's
+// addresses, docs/hle-gaps/4.9.md 4.9.13). OlyHfwOpeBGrCtl::draw (0x506cc22c) asks the shooting component for the GUI's
+// background by a request whose arguments its constructor (0x506ae69c: `mov 12968,d0; movhu d0,(4,a0); mov sp,a2; add
+// 12,a2; mov 32,a1; add a0,a1`) copies to +32 on. The component paints it, and where the arguments' word +20 is 1
+// (`mov (20,a0),d0; cmp 1,d0; bne`, 0x5081884f) it calls the display capability's app_disp_view (0x507794cb) with type
+// 2, before it builds the reply with the same constructor (0x508188a9). app_disp_view asks for each panel's sync word
+// (0x507795b5, 0x507797cd) and, where it is 1, queues an image update and, the display's wait state being 0, clears the
+// word through displaySync's setter: `exthu d0; cmp 0,d0; bne; clr d0`, then `mov d0,d1` for the TFT's (0x50779794,
+// 0x507797c5) and `mov d3,d1` with d3 = 1, elsewhere `mov 1,d1`, for the EVF's (0x50779924, 0x50779984). The view's
+// call has two forms, the E118 family's and the later one, which also clears a word of the call's stack (E137
+// 0x5096dc3b..0x5096dc50, request 593; the view 0x50867d9e, its clears 0x5086805f, 0x5086808c, 0x50868239, 0x50868297).
+// One place on each of the 19 bodies, the word +20 on all: request 12968 on E118, E120, E122, E125, E129, E130, E132,
+// E133 and E134, 593 on the ten others (X, the rule on the expanded images).
+// Returns {request, sync_at: the word in the request, panels: the setter's d1 for the TFT and the EVF, words: the two
+// words it stores to (`mov d0,(abs32)`, E118 0x506a6b1b and 0x506a6b13)}, or null where neither form is held; throws
+// for two, a view that does not clear both panels' words by four calls, a setter of other than two words, or an answer
+// that builds no request of the form.
+const GROUND_ASK = [0xf8, 0x00, null, 0xa0, 0x01, 0xc9, null, 0x5c, null];
+const GROUND_VIEW = [[...GROUND_ASK, 0x95, 0x00, 0xfa, 0x20, null, null, 0x04, 0x80, 0x02],
+  [...GROUND_ASK, 0x00, 0xfa, 0x20, null, null, 0x42, 0x04, 0x95, 0x00, 0x80, 0x02, 0x04]];
+const GROUND_NEW = [0x2c, null, null, 0xf8, 0x70, 0x04, 0x3e, 0x22, 0x0c, 0x95, 0x20, 0xf1, 0x71], GROUND_ARGS = 32;
+const GROUND_IDLE = [0x1c, 0xa0, 0x00, 0xc9, null, 0x00], GROUND_CLEARS = [[0x81], [0x8d], [0x85, 0x01]];
+const GROUND_SETTER_SPAN = 0x30, GROUND_REPLY_SPAN = 0x90, GROUND_VIEW_SPAN = 0x700, GROUND_NEW_HEAD = 0x18;
+export function backgroundSync(img, syncSet) {
+  const found = GROUND_VIEW.map((f) => [oneAt(img, f, 'backgroundSync', 'views of a drawn background'), f.length]).filter(([o]) => o !== null);
+  if (!found.length) return null;
+  if (found.length > 1) throw new Error(`backgroundSync: views of a drawn background in both forms (${found.map(([o]) => h8(0x50000000 + o)).join(', ')}), want one`);
+  const [at, len] = found[0], view = callAt(img, at + len), sets = [];
+  for (let p = view?.to ?? 0; view && p < view.to + GROUND_VIEW_SPAN; p++) if (callAt(img, p)?.to === syncSet - 0x50000000) sets.push(p);
+  // which of GROUND_CLEARS is at a call after the wait state's test: the first call's the TFT's, the last's the EVF's
+  const how = (p) => GROUND_CLEARS.findIndex((c) => bytesAt(img, p - c.length - GROUND_IDLE.length, [...GROUND_IDLE, ...c]));
+  if (sets.length !== 4 || how(sets[0]) !== 0 || how(sets[3]) < 1) throw new Error(`backgroundSync: the view called at ${h8(0x50000000 + at + len)} calls the sync words' setter ${h8(syncSet)} at [${sets.map((p) => h8(0x50000000 + p)).join(', ')}], want the TFT's and the EVF's clear, two each`);
+  const words = new Set(), set = syncSet - 0x50000000;
+  for (let p = set; p < set + GROUND_SETTER_SPAN && img[p] !== 0xde; p += insnLength(img[p], img[p + 1])) if (bytesAt(img, p, [0xfc, 0x81])) words.add(u32(img, p + 2));
+  if (words.size !== 2) throw new Error(`backgroundSync: the setter ${h8(syncSet)} stores to ${words.size} words, want two`);
+  const ids = new Set();
+  for (let p = at + len; p < at + GROUND_REPLY_SPAN; p++) {
+    const c = callAt(img, p);
+    for (let q = c?.to ?? 0; c && c.to >= 0 && q < c.to + GROUND_NEW_HEAD; q++) if (bytesAt(img, q, GROUND_NEW)) ids.add(img[q + 1] | img[q + 2] << 8);
+  }
+  if (ids.size !== 1) throw new Error(`backgroundSync: ${ids.size} requests built after the view's call at ${h8(0x50000000 + at + len)}, want one`);
+  return { request: [...ids][0], sync_at: GROUND_ARGS + img[at + 2], panels: [0, 1], words: [...words].sort((a, b) => a - b) };
+}
+
 // The kind-3 VSC's OSD level words (fact 'board.vsc.levels', src/dev/vsccompose2.mjs): channel 0's OSD7..OSD9
 // (+0x2e0..+0x2e8), which E122's TFT open sets to 0x100 (`mov 256,d0` and the three stores 0x503097b7..0x503097c6)
 // and its level setter to 2 floor(p 128 / 100) for p percent (0x502f9408.., the EVF's 70 %), E120's at 0x502d6c9c and
@@ -1456,6 +1500,66 @@ export function settingBanks(img) {
   }
   if (!banks) throw new Error(`settingBanks: no loop fills the banks of 2 x ${ids} ids, so their number is not read`);
   return { read: 0x50000000 + at[0], ids, banks };
+}
+
+// The settings text, the camera's settings as text for a PC or a phone (docs/hle-gaps/4.7.md 4.7.67): the code that
+// writes and reads it, for the harness in the host's place (src/debug/settext.mjs H-SETTEXT). Found by the host module's
+// request function (E143 0x51896c8a, E146 0x518a54c4, E147 0x518ada56, D), which fills a block for request 0 (a backup)
+// or 1 (a restore): `mov BUFFER,d0; mov d0,(a2); mov SIZE,d0; mov d0,(4,a2)`, then for a backup the words KIND and MODE
+// at +8 and +12, for a restore 0 and the word ORDER, then 0, ERRORS and its size. Its two callers each load the setting
+// names first: `call names; mov a2,a0; clr d0 | mov 1,d0; call request` (E143 0x503f8d7c, 0x503f8f80).
+//   backup (E143 0x503f8cef): (a0) the text's length; d0 0, or 1 with no text. It hands the camera's model, version and
+//     serial and the request to the writer 0x503c51b6 by `mov d2,(4,sp); mov (d8,sp),a1; mov a3,a0; call` (0x503f8e99)
+//   restore (E143 0x503f8f15): (a0) the error text's length; d0 0, 2 with lines not taken, 1 failed
+//   kinds: what the word KIND may hold, the first words of the writer's 8-byte rows {kind, sections} from its first
+//     `add T,a0` up to its second one's table (0x603571f4..0x6035721c; its loop runs to 10, past the five, D): 1, 2, 4
+//     and 8 are C1..C4 (Recall's bank and the dial's), 0x100 the current settings, and on E147 0x200 and 0x400..0x4000
+//   sections: the names a section's head may have, from the reader's rows {bit, name} (`mov T,d1; mov N,d0; call` with
+//     "Current" first: E143 0x519c894a, nine at 0x603574d4; E147 eleven, with no DialMyset): another ends its reading
+// X, a run on the 19 bodies: E143, E146, E147, E134, E139, E144 and E148 answer; E118, E122 and E125 have the request
+// function but no names' load before its calls, and the other nine no such function. The lab has the NAND the names are
+// in for the first three alone. Returns {names, backup, restore (disassembly notation), kind, mode, order (the words),
+// buffer: [address, size], errors: [address, size], kinds, sections}; throws where the form is not there.
+const TEXT_REQUEST = [0xfc, 0xcc, ...N4, 0x62, 0xfc, 0xcc, ...N4, 0xf8, 0x12, 0x04, 0xfc, 0xa5, ...N4, 0x00, 0xf8, 0x16, 0x08, 0xfc, 0xa5, ...N4,
+  0xf8, 0x16, 0x0c, 0xca, null, 0xfc, 0xcc, ...N4, 0x62, 0xfc, 0xcc, ...N4, 0xf8, 0x12, 0x04, 0x00, 0xf8, 0x12, 0x08, 0xfc, 0xa5, ...N4,
+  0xf8, 0x16, 0x0c, 0xf8, 0x12, 0x10, 0xfc, 0xcc, ...N4, 0xf8, 0x12, 0x14, 0xfc, 0xcc, ...N4, 0xf8, 0x12, 0x18];
+const TEXT_REQUEST_SPAN = 0x80, TEXT_ENTRY_SPAN = 0x100, TEXT_WRITER_SPAN = 0x80, TEXT_CALL_SPAN = 0x200;
+const TEXT_WRITER_CALL = [0x4a, 0x04, 0x5d, null, 0x9c];
+export function settingsText(img) {
+  const no = (why) => new Error(`settingsText: ${why}`), D = (o) => h8(0x50000000 + o);
+  const at = oneAt(img, TEXT_REQUEST, 'settingsText', 'request functions of the settings text');
+  if (at === null) throw no("no request function of the settings text in E143's form");
+  const w = (o) => u32(img, at + o), buffer = [w(2), w(9)], errors = [w(71), w(80)];
+  if (w(39) !== buffer[0] || w(46) !== buffer[1]) throw no(`the request function at ${D(at)} gives a backup and a restore two buffers`);
+  // its callers: the names' loader before each, the request's number in d0
+  const callers = callsWhere(img, (t) => t < at && t >= at - TEXT_REQUEST_SPAN).map((c) => c.at);
+  const caller = (load, what) => {
+    const found = callers.filter((p) => bytesAt(img, p - load.length, load)).map((p) => {
+      const q = p - load.length, call = [5, 7].map((n) => ({ n, c: callAt(img, q - n) })).find(({ n, c }) => c?.len === n)?.c;
+      return { p, names: call?.to, entry: entryOf(img, p, TEXT_ENTRY_SPAN) };
+    });
+    if (found.length !== 1 || found[0].names === undefined || found[0].entry === undefined) throw no(`${found.length} callers of the request function at ${D(at)} for ${what} with the names' load before them, want one`);
+    return found[0];
+  };
+  const b = caller([0x98, 0x00], 'a backup'), r = caller([0x98, 0x80, 0x01], 'a restore');
+  if (b.names !== r.names) throw no(`the backup ${D(b.entry)} and the restore ${D(r.entry)} load the names by two functions`);
+  const call = oneAt(img, TEXT_WRITER_CALL, 'settingsText', `calls of the text's writer in ${D(b.entry)}`, b.p, b.p + TEXT_CALL_SPAN);
+  const writer = call === null ? null : callAt(img, call + TEXT_WRITER_CALL.length)?.to ?? null;
+  if (writer === null) throw no(`no call of the text's writer in ${D(b.entry)}`);
+  const tables = [];
+  for (let p = writer; p < writer + TEXT_WRITER_SPAN; p++) if (bytesAt(img, p, [0xfc, 0xd0, ...N4, 0x70])) tables.push(u32(img, p + 2));
+  const { base } = imageBase(img), kinds = [];
+  if (tables.length !== 2 || tables[1] <= tables[0] || (tables[1] - tables[0]) % 8) throw no(`the writer ${D(writer)} looks a kind and a mode up in the tables ${tables.map(h8).join(', ') || 'none'}, want two, one after the other`);
+  for (let a = tables[0]; a < tables[1]; a += 8) kinds.push(u32(img, a - base));
+  if (kinds.some((k, i) => k === 0 || kinds.indexOf(k) !== i)) throw no(`the kinds at ${h8(tables[0])} are ${kinds.map(h8).join(', ')}, want each its own bit (an image whose data section is not expanded?)`);
+  const str = (a) => { let s = '', o = a - base; while (o >= 0 && img[o] >= 0x20 && img[o] < 0x7f && s.length < 24) s += String.fromCharCode(img[o++]); return s; };
+  const lists = [];
+  for (const p of findBytes(img, [0xfc, 0xcd, ...N4, 0x80, null])) {
+    const t = u32(img, p + 2) - base, n = img[p + 7];
+    if (t >= 0 && t + 8 * n <= img.length && u32(img, t) === 0x100 && str(u32(img, t + 4)) === 'Current') lists.push(Array.from({ length: n }, (_, i) => str(u32(img, t + 8 * i + 4))));
+  }
+  if (lists.length !== 1) throw no(`${lists.length} readers of a section's name, want one`);
+  return { names: 0x50000000 + b.names, backup: 0x50000000 + b.entry, restore: 0x50000000 + r.entry, kind: w(18), mode: w(28), order: w(59), buffer, errors, kinds, sections: lists[0] };
 }
 
 // The modules' static constructor tables (fact 'ctors', src/lab/osd.mjs MM_CTOR_TABLE and src/lab/menu.mjs

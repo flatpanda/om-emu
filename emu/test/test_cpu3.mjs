@@ -308,7 +308,7 @@ function mdetOnCore3(pl, ok, NativeKernel) {
   // other logs, the same on the S-MDETDL path, X, are CPU 0's)
   const mdetCode = (w) => { const a = parseInt(/disasm 0x([0-9a-f]+)/.exec(w)?.[1] ?? '0', 16); return a >= 0x507F0000 && a < 0x50860000; };
   const used = pl.stand_ins_in_use(), errs = [...lab.kernel.errors.slice(e0).filter(([, , , w]) => mdetCode(w)), ...c3.errlogs.slice(l0)];
-  ok(!errs.length && ['H-CPU3MDET', 'S-TAKEMDET', 'S-DML', 'S-LEARNDATA', 'H-MDETINIT'].every((x) => used.includes(x)) && !used.includes('S-MDETDL') && !used.includes('S-CPU3'),
+  ok(!errs.length && ['H-CPU3MDET', 'S-TAKEMDET', 'S-DML', 'H-MDETINIT'].every((x) => used.includes(x)) && !used.includes('S-MDETDL') && !used.includes('S-CPU3'),
     `MDET on core 3: no error log (${JSON.stringify(errs)}), H-CPU3MDET listed, neither S-MDETDL nor S-CPU3 (${used.filter((x) => /MDET|CPU3|DML|LEARN/.test(x))})`);
 }
 

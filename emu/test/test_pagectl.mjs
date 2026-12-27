@@ -8,6 +8,8 @@
 //     - a file dropped on the Patch input is the patch (control: dropped beside it, it is the firmware)
 //     - a click and a drag on the monitor of a body with a 720 x 480 one (E144): the touches the page sends are in that
 //       panel's pixels, as the page takes its size from the model's document; control: the same places on E143
+//     - the eye button with the monitor shown throughout, as in a menu that stays there: lit while the eye is at the
+//       finder, and the next click takes it away
 //     - the wheel over the screen and over a dial
 //     - the layers' sliders after a Restart and from the preset static to moving, whose layers have the same names
 //     - the tilt sliders after a Restart, after a refused tilt, and in a status of a tilt the page did not send
@@ -153,6 +155,21 @@ export async function pagectlBrowser() {
       const got = (await until(`(() => { const s = window.__player.sent.slice(${n}).filter((b) => b.type === 'touch'); return s.at(-1)?.action === 'up' && s.map((b) => [b.action, b.x, b.y]); })()`, 5000)) ?? [];
       const want = [['down', w / 16, 3 * h / 4], ['move', w / 2, h / 2], ['up', 15 * w / 16, h / 4]], per = Math.ceil(w / box[2]);      // (a pointer event's place is in whole pixels of the page)
       ok(got.length === 3 && got.every(([a, x, y], i) => a === want[i][0] && Math.abs(x - want[i][1]) <= per && Math.abs(y - want[i][2]) <= per), `${model}, the monitor at 1/16, 3/4 to 15/16, 1/4 of ${box.slice(2)}: ${J(got)} (want ${J(want)}, ${per} px)`);
+      await p.close();
+    }
+    // ---- the eye button
+    {
+      const { p, until, start } = await open(), seen = [];
+      await start(good);
+      await until(`window.__playPage.status?.phase === 'running' && document.querySelector('[data-ctl="eye"].wired')`);
+      const look = () => p.ev(`(() => { const s = window.__playPage.status; return [s.asked, s.device, document.querySelector('[data-ctl="eye"]').classList.contains('on'), document.getElementById('eyecup').textContent]; })()`);
+      seen.push(await look());
+      for (const want of ['evf', 'tft']) {
+        await p.ev(`document.querySelector('[data-ctl="eye"]').click(), 0`);
+        await until(`window.__playPage.status.asked === ${J(want)} && !document.querySelector('[data-ctl="eye"].down')`, 5000); await sleep(100);   // (the button's press over: a click in it is not taken)
+        seen.push(await look());
+      }
+      ok(J(seen) === J([['tft', 'tft', false, 'EVF'], ['evf', 'tft', true, 'EVF'], ['tft', 'tft', false, 'EVF']]), `the eye button, the monitor shown throughout: ${J(seen)}`);
       await p.close();
     }
     // ---- the wheel and the sliders, on a running session

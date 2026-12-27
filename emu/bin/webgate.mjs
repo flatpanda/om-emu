@@ -129,7 +129,7 @@ const r = fileReader(BIN);
 const fw = await labFirmware(r.read, r.size, createHash);
 // the NAND extract the Worker keeps (src/fw/labfw.mjs labNand): the play sessions' resource tables read from it, as
 // in the Worker
-const extract = await labNand(r.read, fw.blocks, createHash, fw.res_load);
+const extract = await labNand(r.read, fw.blocks, createHash, fw.res_load, fw.rom);
 r.close();
 const rom = fw.rom, prefix = fw.res, nand = { ...(extract ? { nand: extractSource(decodeExtract(extract.bytes)) } : {}), romTail: fw.rom_tail };
 log(`firmware ${BIN}: rom ${rom.length} bytes, resource prefix ${prefix.length} of ${fw.res_full}, both ${MODEL}'s; load ${load()}`);

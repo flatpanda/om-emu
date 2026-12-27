@@ -4,12 +4,16 @@
 //   movieUnits         without firmware: the built file's atoms nest and end where their sizes say, moov lies before
 //                      an empty mdat, in the second one the time code's word, the pictures and the sound; a control
 //   vdecUnits          without firmware: the movie decoder's register file (src/dev/vdec.mjs, A-VDEC-1) takes the
-//                      driver's reset and set-up and refuses the main half's operation by name, and the NACH units'
+//                      driver's reset and set-up and refuses another operation by name, and the NACH units'
 //                      flush (src/dev/bus.mjs, A-NACH-1); the refusals are the controls
 //   vdecJobUnits       without firmware: the BACD half's header job (S-VDEC) on the lab's own stream (src/lab/movfile.mjs)
 //                      written as the demuxer writes it: the answer, the interrupt and its acknowledge, a later
 //                      picture with the parameter sets kept, a reset in a job; streams of another form, other
 //                      operations and other set-ups are refused by name (the controls)
+//   vdecPictureUnits   without firmware: the main half's jobs (S-VDEC, docs/hle-gaps/4.8.md 4.8.57) on a movie file of
+//                      the lab's own: the header job's answer, the first picture's two planes against an independent
+//                      reader (refs/mov.mjs) with the bytes beside them left as they were, a P picture in another
+//                      frame, a reset sequence; frames, streams and orders that do not fit are refused (the controls)
 //   playMovieSession   the process's model (E143, E146 or E147): PLAY shows the last file's movie view with the file's own
 //                      thumbnail, movp_open, movp_get_file_info and movp_close return 0 to the play module and the
 //                      record holds the file's size in pixels, rate, length and time code; LEFT, a file whose vendor
@@ -17,17 +21,21 @@
 //                      another thumbnail. Then OK on the view, OK on its menu's Play Movie: the camera's checks take
 //                      the file (docs/hle-gaps/4.8.md 4.8.54), and CPU 1 stops by name at the decoder's first
 //                      operation, as the file's stream is not of the form S-VDEC reads (High profile)
-//   playMovieDecode    Play Movie of a file of the lab's own (movFile): the decoder reads the first picture's headers,
-//                      IRQ 305 ends the job on CPU 1, the driver's result functions return 0 with the channel in the
-//                      state 3, and the driver starts the main half on the same stream, where the session stops by
-//                      name (4.8.56). The control: an answer without the three bits the codec wants ends in the
-//                      camera's warning, the main half not started
+//   playMovieDecode    Play Movie of two files of the lab's own (movFile), at 25 a second without sound and at 24 with it,
+//                      to the end (4.8.57): one BACD job, a header job and a job for each picture, the driver's
+//                      results 0; the record of event 12294 names each picture's planes in the DRAM, the file's byte for
+//                      byte (refs/mov.mjs); each frame of the pool comes back; the player's timer and the shown buffer go
+//                      on once per picture; the display shows the picture; the camera is back at the view, the demuxer's
+//                      error not reached. Then Play Movie again in the same session, to the end and stopped by MENU: the
+//                      driver's next header job is 0x300. The control: an answer without the three bits the codec
+//                      wants ends in the camera's warning, the main half not started
 //   playMovieForm      a file whose video track has no edit list: its view is shown, Play Movie ends in the camera's
 //                      warning and the decoder is not touched (the control of the file's form)
 //   playMovieControl   the mutant no-movpstart (the lab before): the same card, No Picture and no request answered
 //   node emu/test/test_playmovie.mjs [--session]          (OM_EMU_MODEL=E146 or E147 for the other two)
 import { fileURLToPath } from 'node:url';
 import { jpegSegments } from '../refs/exif.mjs';
+import { readMov, readAvc } from '../refs/mov.mjs';
 import { encodeJpeg as encodeOneTable } from './test_imgpipe.mjs';
 import { createMachine } from '../src/machine.mjs';
 import { movFile, spsOf, PPS, pcmPicture, skipPicture } from '../src/lab/movfile.mjs';
@@ -155,8 +163,8 @@ export function vdecUnits() {
     wr(0, 0); wr(8, 2); wr(0xa8, 1); wr(0xa0, 0); wr(0x18, 0x684); wr(0x8000, 0x8db0); wr(0x4178, 0); wr(0xb0, 0xa56b0020); wr(0xa0, 1); wr(0x800c, 0x1808);
     ok(rd(8) === 0 && rd(0xa8) === 0 && rd(0x18) === 0x684 && rd(0x8000) === 0x8db0 && rd(0x4000) === 0 && rd(0x8004) === 0 && rd(0xb0) === 0xa56b0020, `unit ${unit}: the reset and the set-up: the self-clearing bits read 0, the rest as written`);
     lines.length = 0;
-    ok(refused(() => wr(0x4004, 0x100)) && u.refused.unit === unit && u.refused.stage === 'the main half' && lines.length === 1 && lines[0].includes(`the movie decoder's main half is not modelled: unit ${unit}`), `unit ${unit}: the main half's operation is refused by name: ${lines}`);
-    ok([() => wr(0, 2), () => wr(8, 1), () => wr(0xa8, 2), () => wr(0x8c, 0), () => rd(0x8010), () => wr(0x8010, 0), () => wr(0x18, 0, 2), () => rd(0x18, 1), () => wr(0x154, 0), () => u.write(at + 0x18, 0, 4, true)].every(refused), `unit ${unit}: other words, values, widths, an answer without a job and a debugger write are refused`);
+    ok(refused(() => wr(0x4004, 0x200)) && u.refused.unit === unit && u.refused.stage === 'the main half' && lines.length === 1 && lines[0].includes(`the movie decoder's main half, unit ${unit}: ${unit ? 'only unit 0' : 'the operation 0x00000200'}`), `unit ${unit}: an operation of the main half is refused by name: ${lines}`);
+    ok([() => wr(0, 2), () => wr(8, 1), () => wr(0xa8, 2), () => wr(0x8c, 0), () => rd(0x8010), () => rd(0x4010), () => wr(0x4010, 0), () => wr(0x8010, 0), () => wr(0x18, 0, 2), () => rd(0x18, 1), () => wr(0x154, 0), () => u.write(at + 0x18, 0, 4, true)].every(refused), `unit ${unit}: other words, values, widths, an answer without a job and a debugger write are refused`);
   }
   const nach = (o, v, w = 4) => bus.winregWrite(0xc00 + o, v, w, false), nr = (o, w = 4) => bus.winregRead(0xc00 + o, w, false);
   ok([0, 4, 8, 12].every((o) => { nach(o, 16); return nr(o) === 0; }) && bus.nach_flushes === 4, `a flush of each NACH unit is over at once: ${bus.nach_flushes}`);
@@ -197,14 +205,14 @@ export function vdecJobUnits() {
   clock.advance(t0 + JOB_NS);
   const words = () => [0x8010, 0x8014, 0x8024, 0x8104, 0x813c, 0x81b8].map(rd), hx = (l) => l.map((v) => v.toString(16)).join(' ');
   // 64 x 40: 4 x 3 macroblocks; frame_num of 16 bits
-  ok(rd(0xe4) === 1 && levels.at(-1) === true && hx(words()) === '2300 270000 2 30200c0 0 0' && rd(0x8000) === 0x8db0 && rd(0x418) === 0, `the end: status ${rd(0xe4)}, the line ${levels.at(-1)}, the answer ${hx(words())}`);
+  ok(rd(0xe4) === 1 && levels.at(-1) === true && hx(words()) === '2300 270000 0 30200c0 0 0' && rd(0x8000) === 0x8db0 && rd(0x418) === 0, `the end: status ${rd(0xe4)}, the line ${levels.at(-1)}, the answer ${hx(words())}`);
   ok(u.last().types.join() === '7,8,5' && u.last().stream === AT && u.last().slice.type === 2, `what was read: ${JSON.stringify(u.last())}`);
   wr(0xe4, 1);
   ok(rd(0xe4) === 0 && levels.at(-1) === false, 'the status clears at once by writing 1, and the line falls');
   // the next picture, whose stream has the picture parameter set only: the sequence's is kept
   start(annexB(u8(9, 0x30), PPS, skip(1)));
   clock.advance(clock.t + JOB_NS);
-  ok(u.last().types.join() === '9,8,1' && u.last().slice.type === 0 && u.last().slice.frame_num === 1 && rd(0x8104) === 0x030200c0 && rd(0x8024) === 0, `a P picture: ${JSON.stringify(u.last())}`);
+  ok(u.last().types.join() === '9,8,1' && u.last().slice.type === 0 && u.last().slice.frame_num === 1 && rd(0x8104) === 0x030200c0 && rd(0x8014) === 0x70000 && rd(0x8024) === 0x40, `a P picture: ${JSON.stringify(u.last())}`);
   wr(0xe4, 1);
   // a reset ends a job without an answer
   start(annexB(sps, PPS, intra));
@@ -228,6 +236,93 @@ export function vdecJobUnits() {
   const two = make();
   two.start(annexB(sps, PPS, intra));
   ok(refusedAs(() => two.wr(0x8004, 0x100), 'x') === 'x' && /a job while one runs/.test(two.u.refused.why), `a job while one runs: ${two.u.refused?.why}`);
+  return { checks: t.checks, bad: t.bad };
+}
+
+// The main half's jobs: a movie of the lab's own of 64 x 40, its samples as the demuxer writes them, the driver's words
+// in its order (X, docs/hle-gaps/4.8.md 4.8.57)
+const C12 = Array.from({ length: 12 }, () => [128, 128, 128]);
+const movieOf = ([w, h], frames, { sound = null, rows = colourRows(w, h), code = 25 } = {}) => {
+  const f = movFile({ code, frames, frame: [w, h, rows], sound, tc: { seconds: 61, frame: 7, drop: false, first: null }, clock: [2026, 12, 25, 10, 0, 0], model: 'om-emu', thumb: { size: [160, 120], jpeg: patches(160, 120, C12) }, screen: { size: [640, 480], jpeg: patches(640, 480, C12) } });
+  return cat(...f.runs.map((r) => (typeof r === 'number' ? zeros(r) : r)));
+};
+// pairs Y Cb Y Cr whose luma and chroma change along both axes
+const colourRows = (w, h) => Array.from({ length: h }, (_, y) => Uint8Array.from({ length: 2 * w }, (_, i) => (i % 2 ? 40 + ((i >> 2) * (i % 4 === 1 ? 5 : 3) + (i % 4 === 1 ? 7 : 11) * (y >> 1)) % 170 : 16 + ((i >> 1) + 3 * y) % 200)));
+// the planes a file's pictures have by the independent reader, [Y, C] of the size it shows (C: pairs Cb Cr)
+function planesOf(file) {
+  const track = readMov(file).tracks.find((t) => t.type === 'vide'), pic = readAvc(file, track), [w, h] = [track.width, track.height], Y = new Uint8Array(w * h), C = new Uint8Array(w * h / 2);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [l, b, r] = pic.sample(x, y); Y[y * w + x] = l; if (!(y & 1) && !(x & 1)) { C[(y >> 1) * w + x] = b; C[(y >> 1) * w + x + 1] = r; } }
+  return { w, h, Y, C, pictures: pic.pictures.length };
+}
+// the bytes of a frame in memory that differ from them
+const planesOff = (read, { w, h, Y, C }, y, c, pitch) => {
+  let off = 0;
+  for (const [at, p, rows] of [[y, Y, h], [c, C, h / 2]]) for (let j = 0; j < rows; j++) { const b = read(at + j * pitch, w); for (let i = 0; i < w; i++) if (b[i] !== p[j * w + i]) off += 1; }
+  return off;
+};
+export function vdecPictureUnits() {
+  const t = tester(), { ok } = t, AT = 0xa56b0020, IRQ = 304, PITCH = 128, CH = 48, FRAMES = [0xadf20000, 0xadf30000], file = movieOf([JW, JH], 3), want = planesOf(file);
+  const frame = [JW, JH, colourRows(JW, JH)], sps = spsOf([JW, JH], 90000, 3600), intra = noLength(pcmPicture(frame)), skip = (n, size = [JW, JH]) => noLength(skipPicture(n, size));
+  const make = () => {
+    const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }), { vdec: u, bus, intc, clock } = m.devices, lines = [], levels = [];
+    m.stderr = (l) => lines.push(l);
+    const set = intc.setLine.bind(intc);
+    intc.setLine = (irq, v) => { if (irq === IRQ) levels.push(v); return set(irq, v); };
+    const wr = (o, v) => u.write(o, v, 4, false), rd = (o) => u.read(o, 4, false);
+    const job = (bytes, frame, more = {}) => {
+      bus.write(AT, bytes);
+      const y = frame ?? 0xffffffff, c = frame === null ? 0xffffffff : frame + PITCH * CH;
+      const w = { 0x1c: 0, 0x80: 3, 0x20: y, 0x24: c, 0x28: AT, 0x2c: frame === null ? 0xffffffff : y + PITCH * (CH - 1) + JW - 1, 0x30: frame === null ? 0xffffffff : c + PITCH * (CH / 2 - 1) + JW - 1,
+        0x38: frame === null ? 0x0fff0fff : 0x00010001, 0x3c: frame === null ? 0xffff7fff : (CH - 1) << 16 | (JW - 1), 0x4000: 0x8db0, 0x4008: 0x80000000, 0x400c: frame === null ? 0x1808 : 0x1800, ...more };
+      wr(0, 0); wr(8, 2);
+      for (const [o, v] of Object.entries(w)) if (+o < 0x4000) wr(+o, v);
+      wr(4, 1);
+      if (more.start !== 0) wr(0, 1);
+      for (const o of [0x4000, 0x4008, 0x400c]) wr(o, w[o]);
+      wr(more.unit ?? 0x4004, more.op ?? (frame === null ? 0x100 : 0x700));
+    };
+    const done = () => { clock.advance(clock.t + JOB_NS); const s = rd(0x84), level = levels.at(-1); wr(0x84, 1); return s === 1 && level === true && rd(0x84) === 0 && levels.at(-1) === false; };
+    const read = (a, n) => { const b = new Uint8Array(n); bus.read(a, b); return b; };
+    return { u, bus, clock, lines, levels, wr, rd, job, done, read };
+  };
+  const refusedAs = (f) => { try { f(); return 'not refused'; } catch (e) { return e === BUS ? 'refused' : e.message; } }, hx = (l) => l.map((v) => v.toString(16)).join(' ');
+  ok(want.w === JW && want.h === JH && want.pictures === 3, `the file by the independent reader: ${want.w} x ${want.h}, ${want.pictures} pictures`);
+  const { u, bus, rd, job, done, read } = make(), words = () => [0x4010, 0x4014, 0x4024, 0x4108, 0x8c].map(rd);
+  for (const f of FRAMES) bus.write(f - 64, new Uint8Array(PITCH * CH * 3 / 2 + 128).fill(0x5a));
+  job(annexB(sps, PPS, intra), null);
+  ok(refusedAs(() => rd(0x4010)) === 'refused' && rd(0x84) === 0, 'the header job runs: no answer and no status yet');
+  // 64 x 40 of 48 coded rows: cropped below by 4 units of two samples
+  ok(done() && hx(words()) === '2300 200000 0 80040000 0' && u.main_headers === 1 && u.pictures === 0, `the header job: its end through IRQ ${IRQ}, the answer ${hx(words())}`);
+  job(annexB(sps, PPS, intra), FRAMES[0]);
+  ok(read(FRAMES[0], 64).every((v) => v === 0x5a), 'the picture job: nothing in the frame before its end');
+  let end = done(), off = planesOff(read, want, FRAMES[0], FRAMES[0] + PITCH * CH, PITCH);
+  const beside = (f) => { let n = 0; read(f - 64, PITCH * CH * 3 / 2 + 128).forEach((v, i) => { const o = i - 64; if ((o < 0 || o >= PITCH * CH * 3 / 2 || o % PITCH >= JW) && v !== 0x5a) n += 1; }); return n; };
+  ok(end && off === 0 && beside(FRAMES[0]) === 0 && hx(words().slice(0, 3)) === '2300 200000 0' && u.pictures === 1, `the picture job: ${off} bytes of the planes are not the file's, ${beside(FRAMES[0])} beside them written, the answer ${hx(words())}`);
+  // a P picture, whose stream has the picture parameter set only, in another frame; the first one overwritten before it
+  // (the reference is the unit's own copy, A-VDECREF)
+  bus.write(FRAMES[0], new Uint8Array(PITCH * CH * 3 / 2).fill(0x33));
+  job(annexB(u8(9, 0x30), PPS, skip(1)), FRAMES[1]);
+  end = done(); off = planesOff(read, want, FRAMES[1], FRAMES[1] + PITCH * CH, PITCH);
+  ok(end && off === 0 && beside(FRAMES[1]) === 0 && hx(words().slice(0, 3)) === '2300 0 40' && u.shown.at(-1).slice.frame_num === 1 && read(FRAMES[0], 64).every((v) => v === 0x33), `a P picture in the next frame: ${off} bytes differ, the answer ${hx(words())}`);
+  // a second movie's header job: the driver leaves the picture job's bit 9 in the word it reads
+  job(annexB(sps, PPS, intra), null, { op: rd(0x4004) & ~0xc00 | 0x100 });
+  ok(rd(0x4004) === 0x300 && done() && hx(words()) === '2300 200000 0 80040000 0' && u.main_headers === 2 && u.pictures === 2, `the next header job, ${hx([rd(0x4004)])}: the answer ${hx(words())}`);
+  // the control: a P picture may not leave one out
+  ok(refusedAs(() => job(annexB(PPS, skip(3)), FRAMES[0])) === 'refused' && /frame_num 3 after 1/.test(u.refused.why) && u.pictures === 2, `the control, frame_num 3 after 1: ${u.refused?.why}`);
+  const first = annexB(sps, PPS, intra), high = sps.slice(), run = noLength(skipPicture(1, [32, 16]));
+  // (the second macroblock's mb_type: 25 is the byte 0x0d and a bit, no sample's value here; 0x0c makes it 23)
+  const other = intra.slice(), second = other.indexOf(0x0d, 384);
+  high[1] = 100; other[second] = 0x0c;
+  for (const [what, bytes, frame, more, why] of [
+    ['a P picture first', annexB(sps, PPS, skip(1)), FRAMES[0], {}, /without a picture before it/], ['a High profile stream', annexB(high, PPS, intra), null, {}, /profile_idc 100/],
+    ['macroblocks not I_PCM', annexB(sps, PPS, other), FRAMES[0], {}, /macroblock 1 has mb_type 23/], ['a P picture that skips too few', annexB(sps, PPS, run), FRAMES[0], {}, /not of the form the lab decodes/],
+    ['half a picture', annexB(sps, PPS, intra.subarray(0, 2000)), FRAMES[0], {}, /not of the form the lab decodes/], ['another size', first, FRAMES[0], { 0x3c: 31 << 16 | 63 }, /not the stream's 64 x 48/],
+    ['two strides', first, FRAMES[0], { 0x38: 0x00010002 }, /strides not modelled/], ['another end', first, FRAMES[0], { 0x2c: FRAMES[0] + 1 }, /the ends are not/], ['a frame outside the memory', first, 0x1000, {}, /not in the DRAM/],
+    ['a header job with a frame', first, null, { 0x38: 0x00010001 }, /a header job with a frame/], ['another operation', first, FRAMES[0], { op: 0x500 }, /only the header job and the picture job/], ['a header job with bit 10', first, null, { op: 0x500 }, /only the header job and the picture job/], ['a picture job with bit 3', first, FRAMES[0], { 0x400c: 0x1808 }, /only the header job and the picture job/],
+    ['other enables', first, null, { 0x80: 1 }, /A-VDECIE/], ['the main half\'s mask', first, null, { 0x1c: 1 }, /A-VDECIE/], ['no start', first, null, { start: 0 }, /without the start/], ['unit 1', first, null, { unit: 0x14004 }, /unit 1: only unit 0/]]) {
+    const x = make(), r = refusedAs(() => x.job(bytes, frame, more));
+    ok(r === 'refused' && x.u.refused?.stage === 'the main half' && why.test(x.u.refused.why) && x.lines.length === 1 && x.u.due === Infinity && x.u.pictures === 0, `${what}: ${r}, ${x.u.refused?.why}`);
+  }
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -309,40 +404,114 @@ export async function playMovieSession() {
   finally { try { x?.pl.close_session(); } catch { /* stopped */ } }
   return { checks: t.checks, bad: t.bad };
 }
-// The decoder's driver on CPU 1 (disassembly notation): the BACD header result's return (0x516839f7), the codec's (0x51684d94,
-// a3 the channels' states), the main half's start. E146's and E147's are the same bytes 0xa000 and 0x14000 on (X: the
-// 0x40 to 0x60 bytes around each compared; the first has 4 and 6 relocated ones)
-const DRIVER = { E143: 0, E146: 0xa000, E147: 0x14000 }, RESULT = 0x51683bc2, CODEC = 0x51684e80, MAIN_START = 0x51682794, CODE = 0x10021020;
+// The way of a picture (disassembly notation), what each stands for and on which core; E146's and E147's are the same
+// code 0xa000 and 0x14000 on, but for those given for each body (X: the 0x40 to 0x60 bytes around the driver's compared)
+const DRIVER = { E143: 0, E146: 0xa000, E147: 0x14000 }, CODE = 0x10021020;
+const ON = {
+  RESULT: [0x51683bc2, 1],             // the BACD header result's return (0x516839f7)
+  CODEC: [0x51684e80, 1],              // the codec's (0x51684d94, a3 the channels' states)
+  HEADER: [0x51682794, 1],             // the main half's header job, and its result's return (0x51682a50)
+  HEADER_RESULT: [0x51682b1e, 1],
+  ERROR: [0x516eacf6, 1, { E147: 0x516feecc }],                  // the demuxer's error 0xab010003 (0x516ea950, E147 0x516feb26)
+  RELEASE: [0x51727add, 1, { E147: 0x5173bcd7 }],
+  PICTURE: [0x518c29bc, 0, { E146: 0x518d45e2, E147: 0x518dc4c7 }],    // MOVP's callback of event 12294 (a0: Y at +4, C at +8)
+  TIMER: [0x518c2941, 0, { E146: 0x518d4567, E147: 0x518dc44c }],      // the player's own timer
+};
+const COUNT = 10;
+// a movie's frame of 4 x 3 flat patches, as the thumbnails
+const patchRows = (w, h, c) => Array.from({ length: h }, (_, y) => { const r = new Uint8Array(2 * w); for (let x = 0; x < w; x++) { const p = c[Math.floor(3 * y / h) * 4 + Math.floor(4 * x / w)]; r[2 * x] = p[0]; r[2 * x + 1] = p[1 + x % 2]; } return r; });
+const probed = async (lab, on) => {
+  const { MODEL } = await import('../src/fw/model.mjs'), { Debugger } = await import('../src/debug/debugger.mjs');
+  const names = new Map(Object.entries(ON).map(([k, [at, core, own]]) => [((own?.[MODEL] ?? at + DRIVER[MODEL]) + CODE) >>> 0, [k, core]]));
+  new Debugger(lab.sim, { lab, attached: true }).probes({ pcs: [...names].map(([pc, [, core]]) => ({ pc, core })) }, (r) => on(names.get(r.pc >>> 0)[0], r.regs));
+};
+const soundFor = (n, fps) => ({ rate: 48000, channels: 2, bytes: 2, runs: [Math.floor(n / fps * 48000) * 4] });
+// Play Movie from the view to its end: what each part saw
+async function playThrough(file, x, frameMs) {
+  const { s, lab, ca, press, idle } = x, dev = lab.sim.m.devices, v = dev.vdec, want = planesOf(file), seen = { hits: {}, codec: [], bad: [], named: [], times: [], planes: [], states: [], screen: null };
+  const read = (a, n) => { const b = new Uint8Array(n); dev.bus.read(a, b); return b; };
+  await probed(lab, (k, r) => {
+    seen.hits[k] = (seen.hits[k] ?? 0) + 1;
+    if (k === 'RESULT' || k === 'HEADER_RESULT') seen.bad.push(r.d0);
+    if (k === 'CODEC') seen.codec.push(r.d0, lab.sim.u32(r.a3 >>> 0));
+    if (k === 'TIMER') seen.times.push(lab.lab_time() / 1e6);
+    if (k !== 'PICTURE') return;
+    seen.last = lab.lab_time() / 1e6;
+    const p = v.shown.at(-1), rec = [lab.sim.u32((r.a0 + 4) >>> 0) >>> 0, lab.sim.u32((r.a0 + 8) >>> 0) >>> 0], of = v.shown.find((q) => q.y >>> 0 === rec[0]);
+    seen.named.push([rec, of && of.c >>> 0 === rec[1] ? planesOff(read, want, rec[0], rec[1], p.pitch) : null]);
+  });
+  const jobs = [], main = v.main_job.bind(v);
+  v.main_job = (off, value) => { const r = main(off, value); jobs.push([value, v.regs.get(0x38) >>> 0, v.regs.get(0x20) >>> 0]); return r; };
+  seen.menu = [press('play', MOVIE), press('ok', MENU)].join();
+  s.key('ok', 'down'); ca.pump(); idle(100); s.key('ok', 'up'); ca.pump();
+  // (the shown plane's address, looked at each 5 ms; the camera is back at the view within the movie's length and 2 s)
+  let playing = false;
+  for (let t = 0; t < 2000 + want.pictures * frameMs; t += 5) {
+    idle(5);
+    const gui = s.status().gui_name, at = lab.vsc.bank(2, true).get('IMG1DMASADR') >>> 0;
+    if (gui !== seen.states.at(-1)) seen.states.push(gui);
+    if (gui === PLAYING && at !== seen.planes.at(-1)?.[1]) seen.planes.push([lab.lab_time() / 1e6, at]);
+    if (gui === PLAYING && !playing && seen.planes.length > 1) {
+      playing = true;
+      const [w, h, px] = s.frame(), rgba = new Uint8Array(Uint32Array.from(px).buffer), high = Math.round(w * want.h / want.w), top = (h - high) >> 1;
+      seen.screen = { size: [w, h], off: (c) => c.filter((p, i) => { const o = 4 * ((top + Math.floor(high * (1 + 2 * Math.floor(i / 4)) / 6)) * w + Math.floor(w * (1 + 2 * (i % 4)) / 8)); return p.some((q, k) => Math.abs(rgba[o + k] - q) > 2); }).length, band: rgba[4 * (5 * w + (w >> 1))] };
+    }
+    if (playing && gui === MOVIE) break;
+  }
+  return { ...seen, jobs, want };
+}
+const PLAYING = 'SS_PLAY_MOVIE_SLIDE/ID_ST_PLAY_MOVIE';
 export async function playMovieDecode() {
   const t = tester(), { ok } = t;
   const { MODEL } = await import('../src/fw/model.mjs');
-  const { Debugger } = await import('../src/debug/debugger.mjs');
-  const [w, h] = [1280, 720], f = movFile({ code: 25, frames: 10, frame: [w, h, flatRows(w, h)], sound: { rate: 48000, channels: 2, bytes: 2, runs: [19200 * 4] }, tc: { seconds: 61, frame: 7, drop: false, first: null },
-    clock: [2026, 12, 25, 10, 0, 0], model: 'om-emu', thumb: { size: [160, 120], jpeg: thumbOf(COLOURS) }, screen: { size: [640, 480], jpeg: screenOf(COLOURS) } });
-  const file = cat(...f.runs.map((r) => (typeof r === 'number' ? zeros(r) : r)));
-  for (const control of [false, true]) {
+  const [w, h] = [1280, 720], rows = patchRows(w, h, COLOURS), session = async (file, f) => {
     let x = null;
-    try {
-      x = await openCard([file]);
-      const { pl, s, lab, press, idle } = x, v = lab.sim.m.devices.vdec, hits = [];
-      const at = Object.fromEntries([RESULT, CODEC, MAIN_START].map((a) => [a, a + DRIVER[MODEL] + CODE]));
-      new Debugger(lab.sim, { lab, attached: true }).probes({ pcs: Object.values(at).map((pc) => ({ pc, core: 1 })) }, (r) => hits.push([Object.keys(at).find((k) => at[k] === r.pc), r.regs.d0, r.pc === at[CODEC] ? lab.sim.u32(r.regs.a3 >>> 0) : null]));
-      if (control) { const end = v.complete.bind(v); v.complete = (now) => { end(now); v.answer.set(0x8014, 1 << 21); }; }
-      const menu = [press('play', MOVIE), press('ok', MENU)].join();
-      let stop = '';
-      try { press('ok', control ? WARNING : ''); idle(1000); } catch (e) { stop = e.message; }
-      const used = pl.stand_ins_in_use(), job = v.last(), gui = s.status().gui_name, seen = hits.map(([k, d0, state]) => `0x${(+k).toString(16)} d0 ${d0}${state === null ? '' : ` state ${state}`}`).join(', ');
-      if (control) {
-        ok(menu === [MOVIE, MENU].join() && stop === '' && gui === WARNING && v.jobs === 1 && !v.refused && !hits.some(([k]) => +k === MAIN_START), `${MODEL}: the control, an answer without bits 16 to 18 of +0x8014: ${gui}, ${v.jobs} jobs, ${seen}, ${stop.slice(0, 300)}`);
-        continue;
-      }
-      ok(menu === [MOVIE, MENU].join() && v.jobs === 1 && job?.types.join() === '7,8,5' && job.mbs.join() === '80,45' && job.slice.type === 2 && job.end_ns - job.t_ns === JOB_NS, `${MODEL}: ${menu}, the job ${JSON.stringify(job)}`);
-      ok(hits.length === 3 && hits[0].join() === `${RESULT},0,` && hits[1].join() === `${CODEC},0,3` && +hits[2][0] === MAIN_START, `${MODEL}: the driver's results and the main half's start on CPU 1: ${seen}`);
-      ok(v.regs.get(0x28) === v.regs.get(0xb0) && v.regs.get(0x24) - v.regs.get(0x20) >= w * h && v.status === 0, `${MODEL}: the main half's stream 0x${v.regs.get(0x28)?.toString(16)} is the job's 0x${v.regs.get(0xb0)?.toString(16)}, its C plane ${v.regs.get(0x24) - v.regs.get(0x20)} bytes behind Y, the status ${v.status}`);
-      ok(/core 1 fault 2 at 0x[0-9a-f]{8} address 0x99404004 .*the movie decoder's main half is not modelled: unit 0/s.test(stop) && v.refused.value === 0x100 && ['S-VDEC', 'A-VDEC-1', 'A-VDECIE', 'A-VDECDONE', 'A-VDECTIME', 'A-VDECCODE', 'A-VDECPATH'].every((k) => used.includes(k)), `${MODEL}: the stop: ${stop.slice(0, 700) || gui}`);
-    } catch (e) { t.bad.push(`${MODEL}: ${e.message.slice(-800)}`); }
+    try { x = await openCard([file]); await f(x); } catch (e) { t.bad.push(`${MODEL}: ${e.message.slice(0, 900)}`); }
     finally { try { x?.pl.close_session(); } catch { /* stopped */ } }
+  };
+  // (24 a second with sound: three chunks, 12 pictures' time no whole number of the demuxer's sound packets)
+  for (const [n, fps, sound] of [[COUNT, 25, null], [26, 24, soundFor(26, 24)]]) {
+    const file = movieOf([w, h], n, { rows, sound, code: fps }), ms = 1000 / fps, tag = `${MODEL}, ${n} pictures at ${fps} ${sound ? 'with' : 'without'} sound`;
+    await session(file, async (x) => {
+      const r = await playThrough(file, x, ms), v = x.lab.sim.m.devices.vdec, used = x.pl.stand_ins_in_use(), J = JSON.stringify;
+      ok(r.menu === [MOVIE, MENU].join() && v.jobs === 1 && !v.refused && r.jobs.map((j) => j[0]).join() === [0x100, ...Array(n).fill(0x700)].join() && r.bad.length === 2 && r.bad.every((d) => d === 0) && r.codec.join() === '0,3',
+        `${tag}: ${r.menu}, ${v.jobs} BACD job, the main half's jobs ${r.jobs.map((j) => j[0].toString(16))}, the header results ${r.bad}, the codec's ${r.codec}, ${J(v.refused)}`);
+      ok(r.jobs.slice(1).every((j) => j[1] === (11 << 16 | 11)), `${tag}: the strides ${[...new Set(r.jobs.map((j) => j[1].toString(16)))]}, 1408 bytes in units of 128`);
+      ok(r.named.length === n && r.named.every(([, off]) => off === 0), `${tag}: the record of event 12294 names each picture's two planes, the file's byte for byte: ${J(r.named)}`);
+      const ys = r.jobs.slice(1).map((j) => j[2]), pool = new Set(ys);
+      ok(pool.size < n / 2 && [...pool].every((y) => ys.filter((q) => q === y).length > 1) && r.hits.RELEASE >= n, `${tag}: ${pool.size} frames, each used again: ${ys.map((y) => y.toString(16))}, ${r.hits.RELEASE} releases`);
+      const steps = r.times.slice(1).map((q, i) => q - r.times[i]), film = r.planes.filter(([q]) => q <= r.last + 2 * ms), shown = film.slice(1).map(([q], i) => q - film[i][0]);   // (the last picture's and the flip behind it: three periods later the player ends, 12293, and the view is drawn)
+      ok(steps.length >= n - 1 && steps.every((q) => Math.abs(q - ms) < 2) && shown.length >= n - 8 && shown.slice(1).every((q) => Math.abs(q - ms) <= 25) && new Set(film.map((p) => p[1])).size === 3,
+        `${tag}: the player's timer every ${J(steps.map((q) => +q.toFixed(1)))} ms, the shown buffer another one after ${J(shown.map((q) => +q.toFixed(1)))} ms, ${new Set(film.map((p) => p[1])).size} buffers`);
+      ok(r.screen !== null && r.screen.off(COLOURS) === 0 && r.screen.off(SECOND) > 6 && r.screen.band < 20, `${tag}: the display shows the movie's picture between two dark bands: ${r.screen?.off(COLOURS)} of 12 patches off, ${J(r.screen)}`);
+      ok(r.states.includes(PLAYING) && r.states.at(-1) === MOVIE && !r.hits.ERROR && !x.s.cpu1.problem() && !x.s.cpu2.problem(), `${tag}: the camera is back at the movie's view after the last picture: ${r.states}, the demuxer's error ${r.hits.ERROR ?? 0} times, ${x.s.cpu1.problem() ?? x.s.cpu2.problem()}`);
+      const names = ['S-VDEC', 'A-VDEC-1', 'A-VDECIE', 'A-VDECDONE', 'A-VDECTIME', 'A-VDECCODE', 'A-VDECPATH', 'A-VDECREF', 'A-IMGPIPE-25', 'H-MOVPSTART'];
+      ok(names.every((k) => used.includes(k)), `${tag}: the stand-ins in use, without ${names.filter((k) => !used.includes(k))}`);
+      // Play Movie again in the same session: to its end, stopped by MENU in its fourth picture, to its end once more
+      for (const stop of sound ? [0] : [0, 4, 0]) {
+        const at = r.jobs.length, had = r.named.length, before = v.pictures, menu = x.press('ok', MENU), states = [];
+        x.s.key('ok', 'down'); x.ca.pump(); x.idle(100); x.s.key('ok', 'up'); x.ca.pump();
+        for (let i = 0; i < 2000 + n * ms && !(states.includes(PLAYING) && states.at(-1) === MOVIE); i += 10) {
+          x.idle(10);
+          const gui = x.s.status().gui_name;
+          if (gui !== states.at(-1)) states.push(gui);
+          if (stop && gui === PLAYING && v.pictures - before >= stop) { x.press('menu', MOVIE); states.push(x.s.status().gui_name); break; }
+        }
+        const jobs = r.jobs.slice(at).map((j) => j[0]), named = r.named.slice(had);
+        ok(menu === MENU && states.includes(PLAYING) && states.at(-1) === MOVIE && !v.refused && jobs[0] === 0x300 && jobs.slice(1).every((j) => j === 0x700) && (stop ? jobs.length > stop && jobs.length <= n + 1 : jobs.length === n + 1 && named.length === n)
+          && named.every(([, off]) => off === 0) && x.pl.phase === 'running', `${tag}: Play Movie again${stop ? ', stopped by MENU' : ''}: ${menu}, ${states}, the main half's jobs ${jobs.map((j) => j.toString(16))}, ${named.length} pictures, ${J(v.refused)}`);
+      }
+    });
   }
+  // the control: the BACD half's answer without bits 16 to 18, which the codec wants (with sound: without, the camera goes
+  // back to the view with no warning, X)
+  await session(movieOf([w, h], COUNT, { rows, sound: soundFor(COUNT, 25) }), async (x) => {
+    const v = x.lab.sim.m.devices.vdec, end = v.complete.bind(v), hits = {};
+    v.complete = (now) => { const bacd = !v.pending.main; end(now); if (bacd) v.answer.set(0x8014, 1 << 21); };
+    await probed(x.lab, (k) => { hits[k] = (hits[k] ?? 0) + 1; });
+    const gui = [x.press('play', MOVIE), x.press('ok', MENU), x.press('ok', WARNING)].join();
+    ok(gui === [MOVIE, MENU, WARNING].join() && v.jobs === 1 && v.main_headers === 0 && !v.refused && !hits.HEADER, `${MODEL}: the control, an answer without bits 16 to 18 of +0x8014: ${gui}, ${JSON.stringify(hits)}`);
+  });
   return { checks: t.checks, bad: t.bad };
 }
 export async function playMovieForm() {
@@ -369,7 +538,7 @@ export async function playMovieControl() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const rows = [['the built file', movieUnits()], ['the decoder\'s registers', vdecUnits()], ['its header job', vdecJobUnits()]];
+  const rows = [['the built file', movieUnits()], ['the decoder\'s registers', vdecUnits()], ['its header job', vdecJobUnits()], ['its pictures', vdecPictureUnits()]];
   if (process.argv.includes('--session')) rows.push(['in play', await playMovieSession()], ['the lab\'s own movie', await playMovieDecode()], ['a file of another form', await playMovieForm()], ['the control', await playMovieControl()]);
   console.log(`a movie file in playback: ${rows.map(([n, r]) => `${n} ${r.checks - r.bad.length}/${r.checks}`).join('; ')}`);
   rows.flatMap(([, r]) => r.bad).forEach((b) => console.log('  ', b));

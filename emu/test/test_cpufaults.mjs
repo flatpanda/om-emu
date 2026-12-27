@@ -281,6 +281,10 @@ export function heldFaultUnits() {
   fails(judge([want[0], [0x60001006, 3], [0x60001008, 1], want[2]], row), /at 0x60001006 3 x, expected 4, at 0x60001008 1 x, expected 0/, 'one store from another place, the count, the first and the last the same');
   fails(judge([], [div]), /no A-CPU-DIV0 at 0x60023020/, 'a listed divide not met');
   fails(judge([], [div], at('0x60023024')), /expected at 0x60023020 alone/, 'the divide elsewhere');
+  // (E118's record time divides before a picture and after it: another divide between them has neither pc)
+  const between = (div0) => heldFaults({ doc: { mode: 'lenient', hits: at(div.pc) }, div0, expect: [div] }).problems;
+  pass(between([[0x60023020, 3]]), 'a listed divide by its places');
+  fails(between([[0x60023020, 1], [0x60023100, 2]]), /expected at 0x60023020 alone \(d\); at 0x60023100 2 x/, 'another divide between two of the listed one');
   fails(judge([], [{ ...div, pc: null }]), /does not have/, 'an instruction the image has not');
   fails(judge([], [], {}, 'strict'), /mode strict/, 'the strict mode');
   checks++;

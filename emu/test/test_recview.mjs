@@ -47,7 +47,7 @@ export async function recviewUnits() {
       throw new Error(`called ${at}`);
     },
     sim: { read: (a, n) => lab.scratch.slice(0, n), m: { devices: { bus: { span: (a, n) => a + n <= mem.length, write: (a, b) => mem.set(b, a) } } } } };
-  const s = Object.assign(Object.create(PlaySession.prototype), { lab }), rq = { handle: 0xe01, view: [30, 20], centre: [15, 10], size: [16, 12] };
+  const s = Object.assign(Object.create(PlaySession.prototype), { lab, lv: { geometry: {} } }), rq = { handle: 0xe01, view: [30, 20], centre: [15, 10], size: [16, 12] };
   const pic = frame(32, 24, (i) => (i % 2 ? 128 : 50)), r = s.recview_image(rq, pic);
   const px = (x, y) => mem[0x1000 + 2 * (W * y + x)];
   ok(r.address === 0x1000 && r.at.join() === '6,4', `16 x 12 centred at 15, 10: at 6, 4 (x even): ${r.at}`);
@@ -62,6 +62,12 @@ export async function recviewUnits() {
   refused(() => s.recview_image({ ...rq, centre: [25, 10] }, pic), /does not fit the view 30 x 20/, 'a picture past the view');
   refused(() => s.recview_image({ ...rq, view: [80, 20] }, pic), /does not fit the view 80 x 20 in 64 x 40/, 'a view past the element');
   refused(() => s.recview_image({ ...rq, size: [16, 16] }, pic), /has not the picture's shape, 32 x 24/, 'another shape');
+  // a panel whose pixels are not square (E129, E132, E145): the size counts them, 24 x 12 at 2/3 for 4:3
+  s.lv.geometry = { pixel: 2 / 3 };
+  ok(s.recview_image({ ...rq, size: [24, 12] }, pic).at.join() === '2,4', '24 x 12 of pixels 2/3 as wide as high: the picture\'s shape');
+  refused(() => s.recview_image({ ...rq, size: [16, 16] }, pic), /has not the picture's shape, 32 x 24/, 'another shape there too');
+  s.lv.geometry = {};
+  refused(() => s.recview_image({ ...rq, size: [24, 12] }, pic), /has not the picture's shape, 32 x 24/, 'the same size on square pixels');
 
   {
     const q = 71, block = new Uint8Array(R.bytes), v = new DataView(block.buffer);
@@ -73,7 +79,17 @@ export async function recviewUnits() {
     ok(JSON.stringify(ask()) === JSON.stringify({ release: 9, handle: 0xe01, view: [900, 600], centre: [450, 300], size: [800, 600], mirrored: false }), `the request's fields: ${JSON.stringify(ask())}`);
     ok(ask(16) === null && ask(R.command, q + 1) === null, 'another command or queue is none');
     put(R.form_at, 0x4000); ok(ask()?.mirrored === true, 'the format bit 0x4000: mirrored');
-    for (const v of [3, 0x2000, 0x8000]) { put(R.form_at, v); refused(ask, new RegExp(`the display form and format bits 0x${v.toString(16)} `), `the form and format bits 0x${v.toString(16)}`); }
+    for (const v of [3, 0x8000]) { put(R.form_at, v); refused(ask, new RegExp(`the display form and format bits 0x${v.toString(16)} `), `the form and format bits 0x${v.toString(16)}`); }
+    // for a remote host (docs/hle-gaps/4.10.md 4.10.13): the JPEG's buffer alone
+    put(R.form_at, 0x2000); put(R.jpeg_at, 0x7f01);
+    refused(ask, /bits 0x2000, the element 0xe01 at \+86 and the buffer 0x7f01 at \+90: only 0x2000 with no element/, 'a JPEG beside the element');
+    put(R.handle_at, 0);
+    ok(JSON.stringify(ask()) === JSON.stringify({ release: 9, shot: 3, jpeg: 0x7f01 }), `the format bit 0x2000 without an element: ${JSON.stringify(ask())}`);
+    for (const v of [0, 0xffff]) { put(R.jpeg_at, v); refused(ask, /only 0x2000 with no element and a buffer/, `the JPEG's buffer ${v}`); }
+    put(R.jpeg_at, 0x7f01);
+    for (const v of [0x6000, 0xa000, 0x2001]) { put(R.form_at, v); refused(ask, /only 0x2000/, `0x${v.toString(16)}`); }
+    put(R.form_at, 0x2000); put(R.shot_at, 4); refused(ask, /no picture of the lab's for the shot/, 'a JPEG of a shot without a picture'); put(R.shot_at, 3);
+    put(R.jpeg_at, 0); put(R.handle_at, 0xe01);
     put(R.form_at, 0);
     put(R.first_at, 0xa01); refused(ask, /the handle 0xa01 at \+88/, 'another handle first'); put(R.first_at, 0);
     put(R.shot_at, 4); ok(ask() === null && /no picture of the lab's/.test(ca.log.at(-1)[1]), 'a shot without a picture: logged, not drawn');

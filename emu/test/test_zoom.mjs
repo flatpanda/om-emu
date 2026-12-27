@@ -167,9 +167,11 @@ export async function zoomBuiltin() {
   ok(cam.exposes(), `the shooting screen: ${name()}`);
   const seen = [];
   const watch = (ms) => { for (let k = 0; k < ms / 50; k++) { h.run(50); seen.push([focal(), cam.lens_focal(), cam.zoom]); } };
+  // (the getter runs firmware, 256 ns that no log has: a slice after the last look, or the next input comes that much
+  // after a slice's delivery, sooner than a replay's shortest wait)
   key('zoom_up', 'down');
   const uiin = h.pl.log.at(-1).record.uiin?.map((x) => x.ev);
-  watch(900); key('zoom_up', 'up');
+  watch(850); h.run(50); key('zoom_up', 'up');
   const at = focal();
   h.run(300);
   ok(J(uiin) === J(['EV_PRESS_ZOOMUP_KEY']) && seen.every(([f, g, z], i) => f === g && f === L.zoom[z] && (i === 0 || f >= seen[i - 1][0])) && new Set(seen.map((x) => x[0])).size >= 7,

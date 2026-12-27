@@ -11,7 +11,15 @@
 // mode 1 blends two images by a per-pixel weight, job 1 halts with its timing; and what the model does not cover yet
 // is held as it is, so a change shows: job 10's output bytes unknown (s0 head 0x49 has no lane rule), job 4 refused
 // (the stream engine's grammar lost on its transfers).
-//   node emu/test/test_fenykl.mjs [--jobs]
+// fenyklDevice (firmware-free): the device's slots without a program: one slot refuses a second's address, the stop's
+// word, the interrupt line by the control word's bits 5 and 10, no end and no interrupt for a refused run.
+//
+// --copy (OM_EMU_MODEL: E122, E118, E120; docs/model-survey.md finding 204): the copy, job 15 of the one-slot engine, through
+// the firmware's own wrapper, setter, start and IRQ 106 handler, taken by the CPU and then called directly: 64 KiB, and an unaligned destination, whose ends
+// the wrapper copies itself and whose lines the port does not know yet, held as it is; the facts against the image and the live setter table: the handler and its level at
+// the attach, each resident program's address in its setter. Controls: with the program's place left empty the job
+// is refused, no byte is written and no interrupt comes; with the length 0 no byte is written.
+//   node emu/test/test_fenykl.mjs [--jobs | --copy]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -19,6 +27,7 @@ import { Word, Bytes } from '../src/dev/fenykl/core.mjs';
 import { Machine, Sv, Vec, Kept } from '../src/dev/fenykl/machine.mjs';
 import { Boot } from '../src/dev/fenykl/emu.mjs';
 import { Engine } from '../src/dev/fenykl/stream.mjs';
+import { EngineSlots, ENGINE_BASE, SLOT_SPAN } from '../src/dev/fenykl/device.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname), REPO = path.resolve(HERE, '../..');
 const FIXTURE = path.join(HERE, 'fixtures/fenykl_words.json');
@@ -81,6 +90,26 @@ export function fenyklWordUnits() {
   return t;
 }
 
+export function fenyklDevice() {
+  const t = tester(), { ok } = t, moves = [];
+  const d = new EngineSlots({ read: (a, n) => new Uint8Array(n), write() {} }, { slots: 1, irq: (s, level) => moves.push([s, level]) });
+  const rd = (o) => d.read(ENGINE_BASE + o, 4), wr = (o, v) => d.write(ENGINE_BASE + o, v, 4), refused = (f) => { try { f(); return false; } catch (e) { return e instanceof RangeError; } };
+  ok(refused(() => d.read(ENGINE_BASE + SLOT_SPAN, 4)) && refused(() => d.write(ENGINE_BASE + SLOT_SPAN, 0, 4)), 'a one-slot engine refuses the second slot');
+  ok(!refused(() => new EngineSlots({}, {}).read(ENGINE_BASE + SLOT_SPAN + 0x200000, 4)), 'by default there are two');
+  ok(rd(0x800008) === 0 && (wr(0x800000, 2), rd(0x800008) === 2) && (wr(0x800000, 0), rd(0x800008) === 0), 'the stop is answered in +0x800008 bit 1');
+  wr(0x200000, 0x40a);
+  ok(moves.length === 0, 'no line before the end');
+  d.control(0, 0x42a);                                                       // (the end as a run sets it)
+  ok(moves.join() === '0,1' && rd(0x200000) === 0x42a, `bits 5 and 10 raise the line: ${moves.join()}`);
+  wr(0x200000, 0x40a);
+  ok(moves.join() === '0,1' && rd(0x200000) === 0x42a, `a write without bit 5 keeps the end: ${moves.join()}`);
+  wr(0x200000, 0x2a);
+  ok(moves.join() === '0,1,0,0' && rd(0x200000) === 0x0a, `the finisher's write drops the line and the end: ${moves.join()}`);
+  wr(0x200000, 0x40a); wr(0x800004, 1);
+  ok(d.jobs[0].refused !== undefined && rd(0x200000) === 0x40a && moves.length === 2, `a refused run ends nothing: ${JSON.stringify(d.jobs[0])}, control ${rd(0x200000).toString(16)}, line ${moves.join()}`);
+  return t;
+}
+
 // ------------------------------------------------------------------------------------------------- E137's jobs
 
 function binOf(name) {
@@ -133,9 +162,57 @@ export async function fenyklJobs() {
   return t;
 }
 
+// ------------------------------------------------------------------------------------------------- the one-slot engine's copy
+
+export async function fenyklCopy() {
+  const t = tester(), { ok } = t;
+  const { openSession } = await import('../host/session.mjs');
+  const s = await openSession({ model: process.env.OM_EMU_MODEL, tokens: ['wait:100'] });
+  for (const r of s.run()) if (!r.ok) throw new Error(`session: ${r.token} ${r.error}`);
+  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs'), { runtime, disasm } = await import('../src/lab/hle.mjs');
+  const E = MODEL_INFO.engine, bin = binOf(MODEL_INFO.bin), h = (x) => `0x${(x >>> 0).toString(16)}`;
+  if (!E?.handler) throw new Error(`${MODEL}: no one-slot engine in src/fw/models.mjs`);
+  if (!bin) throw new Error(`${MODEL_INFO.bin} not in fw/, fw/old/ or $OM_FW_DIR (BLOBS.md)`);
+  const { DspJobs } = await import('../host/dspjob.mjs');
+  const { findBytes, le32, imageBase } = await import('../src/fw/facts-scan.mjs'), u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+  const lab = s.player.session.lab, img = lab.image, base = imageBase(img).base;
+  // the attach: `mov H,a2; mov 106,d0; mov 4,d1; mov a2,a0; call`
+  const at = findBytes(img, [0xfc, 0xde, null, null, null, null, 0x80, E.irq, 0x85, 0x04, 0x98]);
+  ok(at.length === 1 && u32(img, at[0] + 2) === runtime(E.handler), `${MODEL}: IRQ ${E.irq} is attached at level 4 to ${at.map((o) => h(disasm(u32(img, o + 2))))}, want ${h(E.handler)}`);
+  // each resident program: the live table's setter for its job writes its address to 0x9d200010 within the function
+  for (const [id, dram] of Object.entries(E.programs)) {
+    const o = lab.sim.u32(E.setters + 4 * (id - 1)) - base, word = findBytes(img.subarray(o, o + 0x200), [0xfc, 0xcc, ...le32(dram), 0xfc, 0x81, 0x10, 0x00, 0x20, 0x9d]);
+    ok(word.length === 1, `${MODEL}: program ${id}'s setter ${h(0x50000000 + o)} writes ${h(dram)}: ${word.length} places`);
+  }
+  const d = await DspJobs.open(s, { bin: new Uint8Array(fs.readFileSync(bin)), trace: true }), intc = lab.sim.m.devices.intc;
+  const N = 0x10000, SRC = 0xae000000, DST = 0xae100000, src = fill(N, (i) => (i * 7 + (i >> 8) * 3 + 3) & 255), blank = fill(N + 64, () => 0xEE);
+  const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+  const copy = (dst, n = N) => { d.put(SRC, src); d.put(DST, blank); return d.run(15, record([[8, SRC], [12, dst], [16, n]])); };
+  const r = copy(DST), j = r.jobs[0];
+  ok(r.jobs.length === 1 && j.stop === 'halt' && j.program === E.programs[16], `${MODEL}: program 16 at ${h(j?.program ?? 0)} runs to its end: ${j?.stop} ${j?.refused ?? ''}`);
+  ok(same(d.get(DST, N), src) && same(d.get(DST + N, 64), blank.subarray(0, 64)) && j.wrote === N, `${MODEL}: 64 KiB copied and nothing past them (wrote ${j?.wrote})`);
+  ok(r.handled === 1 && r.ended === 1 && r.line === 0 && intc.line[E.irq] === 0 && intc.level[0][E.irq] === 16, `${MODEL}: IRQ ${E.irq} raised at the end and taken, its line dropped by the handler: raised ${r.ended}, handled ${r.handled}, line ${r.line}, level word ${intc.level[0][E.irq]}`);
+  d.direct = true;
+  const c = copy(DST);
+  ok(c.status === 1 && r.status === 0 && c.handled === 1 && c.ended === 1 && c.line === 0 && c.jobs[0]?.wrote === N && same(d.get(DST, N), src), `${MODEL}: the setter, the start and the handler called directly: status ${c.status} before the handler (${r.status} after the interrupt), handled ${c.handled}, wrote ${c.jobs[0]?.wrote}`);
+  d.direct = false;
+  const u = copy(DST + 5);
+  ok(/whether the job ends is not known/.test(u.jobs[0]?.stop ?? '') || u.jobs[0]?.refused, `${MODEL}: an unaligned destination: the program's end is not known to the port: ${u.jobs[0]?.stop ?? u.jobs[0]?.refused}`);
+  ok(same(d.get(DST + 5, 11), src.subarray(0, 11)) && same(d.get(DST, 5), blank.subarray(0, 5)) && same(d.get(DST + N, 5), src.subarray(N - 5)) && same(d.get(DST + 5 + N, 32), blank.subarray(0, 32)), `${MODEL}: the ends outside whole 16-byte lines are the wrapper's own`);
+  // controls
+  const z = copy(DST, 0);
+  ok(same(d.get(DST, N), blank.subarray(0, N)), `${MODEL}: control: length 0 writes nothing (${z.jobs[0]?.stop ?? z.jobs[0]?.refused})`);
+  d.put(E.programs[16], new Uint8Array(0x2000));
+  const e = copy(DST);
+  ok(e.jobs[0]?.refused !== undefined && !e.handled && e.status === 0 && same(d.get(DST, N), blank.subarray(0, N)), `${MODEL}: control: no program at its address: refused, no interrupt, nothing written: ${e.jobs[0]?.refused?.slice(0, 120)}, raised ${e.ended}, handled ${e.handled}, status ${e.status}`);
+  s.close();
+  return t;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const rs = [['the port on fenykl\'s recorded words', fenyklWordUnits()]];
+  const rs = [['the port on fenykl\'s recorded words', fenyklWordUnits()], ['the engine device\'s slots, stop and interrupt line', fenyklDevice()]];
   if (process.argv.includes('--jobs')) rs.push(['E137\'s image engine jobs through the firmware', await fenyklJobs()]);
+  if (process.argv.includes('--copy')) rs.push([`${process.env.OM_EMU_MODEL}'s image engine copy through the firmware`, await fenyklCopy()]);
   for (const [n, r] of rs) { console.log(`${n}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); }
   process.exit(rs.some(([, r]) => r.bad.length) ? 1 : 0);
 }

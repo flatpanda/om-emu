@@ -9,14 +9,15 @@
 // block (LPCM, 2 channels, 32 / 44.1 / 48 kHz, 16 / 20 / 24 bits), the HDMI vendor block (IEEE OUI 00-0C-03, physical
 // address 1.0.0.0) and the first VIC's timing again. Without the HDMI vendor block the sink is a DVI one (D: the
 // driver tells the two apart by that OUI alone, docs/hle-gaps/4.9.md 4.9.12): then no audio, no audio block and RGB
-// only. Each block ends in its checksum.
+// only. Each block ends in its checksum. The sink noddc is the 1080p60 one with a DDC that acknowledges no read
+// (A-HDMINACK, src/dev/hdmi.mjs; 4.9.14).
 import { ValueError } from './errors.mjs';
 
 const ascii = (s) => Array.from(s, (c) => c.charCodeAt(0));
 export const SINK_NAME = 'OM-EMU LAB';
 // The sinks by name: the VICs of the video block, the preferred one first, and whether the HDMI vendor block is there.
 // The format each leads to on a blank camera (the opened word's bits 31..24, an index of the firmware's format table;
-// X, E143, E146 and E147, test/test_hdmi.mjs hdmiSinkSession): 13, 4, 14, 10, 0 and 13
+// X, E143, E146 and E147, test/test_hdmi.mjs hdmiSinkSession): 13, 4, 14, 10, 0 and 13; noddc's EDID is never read
 export const SINKS = {
   '1080p60': { vics: [16, 4, 3, 2, 1], hdmi: true },
   '720p60': { vics: [4], hdmi: true },
@@ -24,6 +25,7 @@ export const SINKS = {
   '1080i60': { vics: [5], hdmi: true },
   '480p60': { vics: [2], hdmi: true },
   dvi: { vics: [16], hdmi: false },
+  noddc: { vics: [16, 4, 3, 2, 1], hdmi: true, ddc: false },
 };
 export const DEFAULT_SINK = '1080p60', SINK_VICS = SINKS[DEFAULT_SINK].vics;
 export function sinkByName(name) {

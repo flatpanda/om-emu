@@ -4,27 +4,43 @@
 //                   every body; the masks its table gives on the user's firmware are the session's part
 //   eyeplaySession  one body with an EVF (OM_EMU_MODEL), a card with two pictures taken in the session:
 //     playback      PLAY, the eye to the EVF, LEFT, RIGHT, the eye back, INFO, LV, LV, PLAY: the same playback screen on
-//                   the other display and, back on the TFT, the frame it had there. On five bodies (ENDS_PLAYBACK) the
-//                   application itself ends playback at the eye (its monitor position's rule): the shooting screen on
-//                   the EVF, and PLAY again there. Controls: sequence-reader-2 on E143, play-rpc-refused and play-unfinished on
-//                   the other bodies, app-return-unheld on those five
+//                   the other display and, back on the TFT, the frame it had there. On ten bodies (FIXES_OUTPUT) PLAY on
+//                   the TFT fixes the output, and the application itself ends playback at the eye, by its message 0x9052
+//                   before its own output change: the shooting screen on the EVF, and PLAY again there, with no output
+//                   fixed. Five of them (ENDS_PLAYBACK) end playback at the eye there too, so LV is not tried on INFO's
+//                   screen. Controls: sequence-reader-2 on E143, play-rpc-refused and play-unfinished on the other bodies,
+//                   app-return-unheld on those five
 //     touch off     MODE_TOUCH_PANEL_ONOFF 0: no gestures on the TFT after the eye and LV, those of the screen again at 1.
 //                   Control: touch-off-unread
 //     recording     REC (E143 and E146: at the dial's Movie), the eye twice, LV twice, REC, PLAY: the recording runs on,
 //                   and the GUI's recording screen and its gesture mask are those of REC with no switch. Control: a mask
 //                   that is not the screen's stops the switch
-//   node emu/test/test_eyeplay.mjs [--units|--session]      (OM_EMU_MODEL=E144 ... for another body's session)
+//   eyeplayStart    the ten of FIXES_OUTPUT started on the EVF (docs/hle-gaps/4.9.md 4.9.13), with a scene: the eye is
+//                   at the finder from the start, so PLAY stays there; MENU goes to the monitor, and PLAY in the menu
+//                   to playback in the viewfinder, or on four bodies (MENU_PLAY_ENDS) to the shooting screen there.
+//                   With the eye's state cleared by hand PLAY goes to the monitor. The picture is on the display each
+//                   time. Control: output-early (the change of display followed inside the DISPLAY task's open, the
+//                   picture left where it was drawn) stops E137 and leaves E118's and E120's screen without the picture
+//   node emu/test/test_eyeplay.mjs [--units|--session|--start]      (OM_EMU_MODEL=E144 ... for another body's session)
 const J = JSON.stringify;
 export const EYEPLAY_BODIES = ['E143', 'E146', 'E147', 'E148', 'E144', 'E139', 'E134', 'E137', 'E125', 'E140', 'E130', 'E122', 'E120', 'E118'];
 const NATIVE = ['E143', 'E146', 'E147'];
 // the bodies whose application ends playback at the eye sensor's event (docs/hle-gaps/4.9.md 4.9.10), four of them only at
 // the monitor's normal position (docs/model-survey.md finding 180)
 const ENDS_PLAYBACK = ['E118', 'E120', 'E122', 'E139', 'E144'];
+// the bodies whose application fixes the TFT when PLAY or MENU is pressed there, and ends that screen at the eye (X;
+// docs/hle-gaps/4.9.md 4.9.13)
+export const FIXES_OUTPUT = [...ENDS_PLAYBACK, 'E125', 'E130', 'E134', 'E137', 'E140'], TO_SHOOTING = '0x9052';
 // the bodies whose application closes the touch driver at MENU while the touch panel is off (X, the trace of the
 // close): E134's endTouchPanel 0x50cdaf8c reaches 0x5017c0be, which clears the opened flag 0x6231c904 and writes 0 to
 // the mask 0x6231c908 (0x5017c0da, 0x5017c0f0). With the panel on, and on E139 and E144 with it off, MENU does not
 // reach the close. Why E134 alone does is ?
 const MENU_CLOSES_TOUCH = ['E134'];
+// the bodies whose application leaves the menu for the shooting screen at PLAY while the eye is at the finder (X; so
+// too with S-OUTDISP's old answer, the mutant menu-keeps-evf); on the TFT they go to playback as the others
+const MENU_PLAY_ENDS = ['E125', 'E134', 'E139', 'E144'];
+// what output-early does to PLAY in the menu on a body: the stop's message, or null: the screen without the picture
+const EARLY = { E137: /^\w+: .*H-RESEND on evf: .*the asynchronous branch ran/s, E118: null, E120: null };
 
 export async function eyeplayUnits() {
   const bad = [];
@@ -78,14 +94,18 @@ const close = (o) => { try { o.pl.close_session(); } catch { /* closed */ } };
 const message = (f) => { try { f(); return null; } catch (e) { return `${e.constructor.name}: ${e.message}`.slice(0, 400); } };
 
 async function playback(ok, MODEL, panels) {
-  const o = await open(), at = [], blink = [], ends = ENDS_PLAYBACK.includes(MODEL), rec = [];
+  const o = await open(), at = [], blink = [], ends = ENDS_PLAYBACK.includes(MODEL), fixes = FIXES_OUTPUT.includes(MODEL);
+  let states = [], followed = 0;
   const err = message(() => {
-    const step = (name, f) => { const r = f(); if (r !== undefined) rec.push(r); at.push([name, o.look()]); };
+    const step = (name, f) => { f(); at.push([name, o.look()]); };
     o.photos();
     step('shooting', () => {});
     step('play', () => o.press('play'));
+    const before = new Set(o.lab.events), n = o.s.outputs_followed;
     step('evf', () => o.eye(1));
-    if (ends) step('evf play', () => o.press('play'));
+    states = o.lab.events.filter((e) => e[0] === 'state' && !before.has(e)).map(([, m]) => m);
+    followed = o.s.outputs_followed - n;
+    if (fixes) step('evf play', () => o.press('play'));
     step('evf left', () => o.press('left'));
     step('evf right', () => o.press('right'));
     step('tft', () => o.eye(0));
@@ -100,9 +120,9 @@ async function playback(ok, MODEL, panels) {
   });
   const s = Object.fromEntries(at), same = (a, b) => a && b && a.state === b.state && a.panel === b.panel;
   const dev = (l, d) => l?.device === d && J(l.size) === J(panels[d]);
-  const evf = ends ? s['evf play'] : s.evf, all = err ?? J(at);
+  const evf = fixes ? s['evf play'] : s.evf, all = err ?? J(at);
   ok(err === null && dev(s.play, 'tft') && !same(s.play, s.shooting), `${MODEL}: PLAY on the TFT leaves the shooting screen: ${all}`);
-  if (ends) ok(dev(s.evf, 'evf') && s.evf.state === 0x0108 && s.evf.panel === 10 && rec[0]?.app_return === true, `${MODEL}: the application ends playback at the eye, the shooting screen on the EVF: ${all}`);
+  if (fixes) ok(dev(s.evf, 'evf') && s.evf.state === 0x0108 && s.evf.panel === 10 && states[0] === TO_SHOOTING && followed === 1, `${MODEL}: the application ends playback at the eye, the shooting screen on the EVF: ${states} ${followed} ${all}`);
   ok(dev(evf, 'evf') && same(evf, s.play) && evf.sha !== s.play.sha, `${MODEL}: the same playback screen on the EVF: ${all}`);
   ok(dev(s['evf left'], 'evf') && same(s['evf left'], s.play) && s['evf left'].sha !== evf?.sha && s['evf right']?.sha === evf?.sha, `${MODEL}: LEFT shows the other picture there and RIGHT the first again: ${all}`);
   ok(dev(s.tft, 'tft') && same(s.tft, s.play) && s.tft.sha === s.play?.sha, `${MODEL}: back on the TFT, playback with the frame it had: ${all}`);
@@ -205,7 +225,8 @@ export async function eyeplaySession() {
   await playback(ok, MODEL, MODEL_INFO.panels);
   for (const [mutant, stop] of PLAY_CONTROLS(MODEL)) {
     const o = await open({ x_mutant: mutant });
-    const m = message(() => { o.photos(); o.press('play'); o.eye(1); });
+// with the output fixed the first eye input is the application's alone; the lab switches from the second PLAY on
+    const m = message(() => { o.photos(); o.press('play'); o.eye(1); if (FIXES_OUTPUT.includes(MODEL)) { o.press('play'); o.eye(0); o.eye(1); } });
     ok(stop.test(m ?? ''), `${MODEL}, the mutant ${mutant}: the switch in playback stops: ${m}`);
     close(o);
   }
@@ -214,8 +235,44 @@ export async function eyeplaySession() {
   return { checks, bad };
 }
 
+export async function eyeplayStart() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { A, MODEL } = await import('../src/fw/model.mjs');
+  if (!FIXES_OUTPUT.includes(MODEL)) return { checks, bad };
+  const EYE = A(0xA32C1F44), SHOOTING = 0x0108, SINGLE = 0x0608, MENU = 0x1102, COLOURS = 100;
+  const run = async (more = {}) => {
+    const o = await open({ device: 'evf', ...more }), at = {}, eye = o.lab.sim.read(EYE, 1)[0], answers = o.s.camapp.outdisp_answers;
+    const err = message(() => {
+      o.pl.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } });
+      // the screen, the display, and whether a picture is on it: the GUI alone has a few colours
+      const step = (name) => { const f = o.s.frame('boundary'); at[name] = [o.lab.state(), o.s.device, new Set(f[2]).size > COLOURS]; };
+      const key = (k, name) => { o.press(k); step(name); };
+      o.photos(); step('start');
+      key('play', 'play'); key('play', 'out');
+      key('menu', 'menu'); key('play', 'menu play');
+      if (o.lab.state() !== SHOOTING) o.press('play');
+      o.lab.sim.write(EYE, Uint8Array.of(0));
+      key('play', 'tft play'); key('play', 'tft out');
+    });
+    close(o);
+    return { at, err, eye, answers };
+  };
+  const r = await run(), ends = MENU_PLAY_ENDS.includes(MODEL), is = (name, ...want) => J(r.at[name]?.slice(0, want.length)) === J(want);
+  ok(r.err === null && r.eye === 2 && r.answers === 0, `${MODEL}: the EVF start: the eye's state ${r.eye}, S-OUTDISP answered ${r.answers}: ${r.err}`);
+  ok(is('start', SHOOTING, 'evf') && is('play', SINGLE, 'evf', true) && is('out', SHOOTING, 'evf'), `${MODEL}: PLAY with the eye at the finder: ${J(r.at)}`);
+  ok(is('menu', MENU, 'tft') && (ends ? is('menu play', SHOOTING, 'evf') : is('menu play', SINGLE, 'evf', true)), `${MODEL}: MENU, then PLAY in it: ${J(r.at)}`);
+  ok(is('tft play', SINGLE, 'tft', true) && is('tft out', SHOOTING, 'evf'), `${MODEL}: PLAY with the eye's state cleared: ${J(r.at)}`);
+  if (MODEL in EARLY) {
+    const c = await run({ x_mutant: 'output-early' }), stop = EARLY[MODEL];
+    ok(stop ? stop.test(c.err ?? '') : c.err === null && J(c.at['menu play']) === J([SINGLE, 'evf', false]), `${MODEL}: (control) output-early: ${c.err ?? J(c.at)}`);
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const argv = process.argv.slice(2), all = !argv.includes('--units') && !argv.includes('--session');
+  const argv = process.argv.slice(2), all = !argv.some((a) => ['--units', '--session', '--start'].includes(a));
   let n = 0;
   if (all || argv.includes('--units')) {
     const u = await eyeplayUnits();
@@ -226,6 +283,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (all || argv.includes('--session')) {
     const s = await eyeplaySession();
     console.log(`the display switch in playback and while recording: ${s.checks - s.bad.length}/${s.checks}`);
+    s.bad.forEach((x) => console.log('  ', x));
+    n += s.bad.length;
+  }
+  if (all || argv.includes('--start')) {
+    const s = await eyeplayStart();
+    console.log(`playback and the menu on an EVF start: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     n += s.bad.length;
   }

@@ -33,6 +33,8 @@ export async function firstshotUnits() {
   ok(J(d.post(FROM, 0, 9)) === J([EV, 1]) && d.held === null, 'the caller\'s next post without one gives it back');
   ok(J(d.post(FROM, 0, 9)) === J([0, 9]), 'once');
   ok(spin(d, 100) === J([EV, 1]) && spin(d, 1) === J([0, 1]) && d.holds === 2, 'the count starts again after it');
+  ok(spin(d, 101) === J([0, 1]) && d.holds === 3 && d.list.length === 2, 'a second one deferred meanwhile is held too');
+  ok([0, 0].every(() => J(d.post(FROM, 0, 9)) === J([EV, 1])) && d.held === null && J(d.post(FROM, 0, 9)) === J([0, 9]) && d.given === d.holds, 'each given back at a post of its own');
   for (const [what, ...post] of [['event', FROM, 7, 1], ['parameter', FROM, EV, 2], ['caller', OTHER, EV, 1]]) {
     d = new DeferHold();
     spin(d, 99); d.post(...post);

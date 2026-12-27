@@ -70,6 +70,10 @@ const NO_EVF = new Set(['E142']);
 // five times set the clock; E145's and E129's MENU leaves it; S1 then clears the clock warning. Left there, a script
 // never leaves the page and draws no palette (X, E132)
 const START_KEYS = { E132: `${Array(5).fill('up ok').join(' ')} wait:1500 s1`, E145: 'menu wait:1500 s1', E129: 'menu wait:1500 s1' };
+// E139's eye comes to the finder before the menu of the second script opens, not in it: its application fixes the monitor
+// for the menu (docs/hle-gaps/4.9.md 4.9.13), and on the tab the script leaves it at, the playback menu, the GUI takes the
+// eye's message 0x9052 and stays (X, seven of the ten bodies that fix it). S1 then goes back to the finder
+const EYE_FIRST = new Set(['E139']), IN_MENU = 'menu wait:800 eye wait:1500', BEFORE_MENU = 'eye wait:1500 menu wait:800';
 // Two more scripts (2026-11-23): movie mode by the body's own control (the mode dial's position whose code the build
 // names MOVIE, which strictRules reads from each image: 7 on E143 and E146, 2 on E139, where setting 44 MODE_MOVIE
 // reads 1, X; E147, whose dial has none, the still / movie switch at 1), REC twice (a recording
@@ -85,7 +89,8 @@ export const MORE_SESSIONS = [
 export const SESSION_MODELS = ['E143', 'E146', 'E147', 'E142', 'E139'];
 export function scriptsOf(model) {
   const all = [...STOCK_SESSIONS, ...MORE_SESSIONS.map((x) => x.replace('MOVIE', MOVIE[model]))];
-  return all.map((x) => (START_KEYS[model] ? x.replace('wait:1500', `wait:1500 ${START_KEYS[model]} wait:1500`) : x).split(' ').filter((t) => !(NO_EVF.has(model) && t === 'eye')));
+  const eye = (x) => (EYE_FIRST.has(model) ? x.replace(IN_MENU, BEFORE_MENU) : x);
+  return all.map(eye).map((x) => (START_KEYS[model] ? x.replace('wait:1500', `wait:1500 ${START_KEYS[model]} wait:1500`) : x).split(' ').filter((t) => !(NO_EVF.has(model) && t === 'eye')));
 }
 
 // The other bodies: not the second stock script, whose dials, eye sensor and Delete not all of them have
@@ -477,6 +482,7 @@ export async function strictUnits() {
   const plan = stockRuns();
   ok([...SESSION_MODELS, ...RULE_MODELS].every((m) => [0, 2, 3].every((i) => plan.some((r) => r.model === m && r.i === i)) && plan.some((r) => r.model === m && r.i === 3 && r.strict === 'cache')) && plan.length === 62,
     `the stock runs: every body the first script, movie mode and the menu walk, the walk under --strict cache (${plan.length} runs)`);
+  ok(STOCK_SESSIONS[1].includes(IN_MENU) && scriptsOf('E139')[1].join(' ').includes(BEFORE_MENU) && scriptsOf('E143')[1].join(' ').includes(IN_MENU), 'the eye before the menu on E139, in it on E143');
   ok([...SESSION_MODELS, ...RULE_MODELS].every((m) => scriptsOf(m).length === 4 && scriptsOf(m).every((t) => !t.includes('MOVIE') && !(NO_EVF.has(m) && t.includes('eye'))))
     && scriptsOf('E147')[2].includes('switch:still_movie=1') && scriptsOf('E139')[2].includes('switch:mode_dial=2'), 'the stock scripts per model');
   return { checks, bad };

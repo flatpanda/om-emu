@@ -104,7 +104,7 @@ async function firmware(file, { cache = true } = {}) {
     post({ type: 'progress', stage: 'unpack', name: file.name, size: file.size });
     const fw = await labFirmware(read, file.size, createHash, { onBlock: (flags, ms) => post({ type: 'progress', stage: 'block', flags, ms: Math.round(ms) }) });
     lap('unpack');
-    const nand = await labNand(read, fw.blocks, createHash, fw.res_load);
+    const nand = await labNand(read, fw.blocks, createHash, fw.res_load, fw.rom);
     lap('nand');
     let names = null, namesError = null;
     // (the main code block as the .BIN holds it: the value names' index, and the check of the older bodies' ids)

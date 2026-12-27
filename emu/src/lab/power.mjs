@@ -72,7 +72,6 @@
 //   H-SCPUPOLL  after its 0x85 the MN polls pin 102 in a loop until the sub-CPU drops it, without an idle point (D):
 //               at each poll the sub-CPU acts as at an idle point (A-SCPUDEV-1, A-SCPUM4-1), until the pin is low.
 //               On the camera it runs beside the MN; the lab gives it the MN's poll as its point to act (I)
-import { BOARD } from '../fw/board.mjs';
 import { MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
 import { POWER_OFF_E143, POWER_OFF_LIB, POWER_LATER_E143 } from '../fw/facts-const.mjs';
 import { ruleOf } from '../fw/rules.mjs';
@@ -481,7 +480,7 @@ export class PowerOff {
         this.running = true;
         try {
           while (count('shutDown') === 0 && lab.lab_time() < wait_end) {
-            for (const x of this.s.camapp?.wifi_due ?? []) until(x.due + SHUTDOWN_WAIT_MS * 1e6);
+            for (const due of this.s.camapp?.wifi_dues() ?? []) until(due + SHUTDOWN_WAIT_MS * 1e6);
             lab.lt.elapse_until(Math.min(wait_end, lab.lab_time() + SHUTDOWN_SLICE_MS * 1e6), () => lab.lab_time(), (t) => lab.run_to_event(t), STEP_HOOKS * 4 + SHUTDOWN_SLICE_MS * WAIT_HOOKS_PER_MS);
             if (this.s.camapp?.started) this.s.camapp.tick();   // the stand-ins' replies after each slice, as after an idle slice
           }
@@ -606,8 +605,7 @@ export class SupplyCut {
   // the seconds of the sub-CPU block's alarm that runs at the cut, which starts the camera again (the firmware's
   // power-off with a restart sets 1 s; 4.7.64), or null: the camera stays off
   alarm_s() {
-    const { reg } = this.lab.sim.m.devices.scpu, on = BOARD.scpu.alarm_words.find(({ ctl }) => reg[ctl >> 2] & 1);
-    return on === undefined ? null : reg[on.compare >> 2];
+    return this.lab.sim.m.devices.scpu.alarms.find((c) => c.due !== null)?.compare ?? null;
   }
   record(t0, errlog) {
     const alarm_s = this.alarm_s();

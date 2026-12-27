@@ -8,7 +8,7 @@
 // Worker-safe: the reader and the hash come in as arguments.
 import { labBlocks, ContainerRefused } from './olyfw.mjs';
 import { bodyOfDigest, identifyFirmware } from './identify.mjs';
-import { nandSourceAsync, nandExtract, encodeExtract } from './nand.mjs';
+import { nandSourceAsync, nandExtract, encodeExtract, keptResources } from './nand.mjs';
 import { resPrefix } from './resprefix.mjs';
 import { MODEL, MODEL_INFO } from './model.mjs';
 import { MODELS } from './models.mjs';
@@ -65,11 +65,12 @@ export async function labFirmware(read, size, createHash, { onBlock = null } = {
 // browser player's OPFS cache; node's unpacked/<code>, host/firmware.mjs): the extract of the container's NAND blocks
 // (src/fw/nand.mjs nandExtract; the resource block's head and tail only, the lab holding its body), as bytes, checked
 // against the digest MODELS gives (res_nand.extract_sha256); null on a body without res_nand. read: the container's
-// reader (it may answer a Promise); blocks and res_load: labFirmware's.
-export async function labNand(read, blocks, createHash, res_load) {
+// reader (it may answer a Promise); blocks, res_load and rom (the main code block, whose type map places a kept record:
+// src/fw/nand.mjs keptResources): labFirmware's.
+export async function labNand(read, blocks, createHash, res_load, rom) {
   if (!MODEL_INFO.res_nand) return null;
   const src = nandSourceAsync(read, blocks);
-  const bytes = encodeExtract(await nandExtract(src.areas, src.read, { skip: [res_load] }));
+  const bytes = encodeExtract(await nandExtract(src.areas, src.read, { skip: [res_load], keep: keptResources(rom, MODEL_INFO.image_base, MODEL_INFO.res_nand.size) }));
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   checkNand(sha256);
   return { bytes, sha256 };

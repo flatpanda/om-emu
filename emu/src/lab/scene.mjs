@@ -587,15 +587,17 @@ function photoLight(layer, width, aspect) {
   };
 }
 
-// The light a meter sees at lab time t_s (camapp.mjs S-METER): {cells, spot}, the mean linear light of rows x cols cells
-// over the middle `field` ([width, height], fractions of the frame), row by row from the top left, and of the middle
-// area `spot` (the same), each relative to the scene's level (1: mid-grey under the scene's EV). aspect: the rendered
-// frame's height over its width. The layers' patterns are sampled METER_TAPS x METER_TAPS times a cell and SPOT_TAPS x
-// SPOT_TAPS times the spot, without the blur, which moves no light at this scale, and without exposure or noise. The
-// three colours count as in the AE unit's Y: its gains for R, Gr, Gb and B, 119, 117, 117 and 41 (E143
-// 0x50554f20..0x50554f37, D). The user's picture is drawn once, PHOTO_COLS columns over the frame, and read there.
+// The light a meter sees at lab time t_s (camapp.mjs S-METER): {cells, spot, linked}, the mean linear light of rows x
+// cols cells over the middle `field` ([width, height], fractions of the frame), row by row from the top left, and of
+// the middle area `spot` (the same), each relative to the scene's level (1: mid-grey under the scene's EV). linked: an
+// area of the spot's size with its middle at `at` ([x, y], fractions of the frame from its middle, x to the right, y
+// down), moved into the frame where it would leave it; null without one. aspect: the rendered frame's height over its
+// width. The layers' patterns are sampled METER_TAPS x METER_TAPS times a cell and SPOT_TAPS x SPOT_TAPS times the
+// spot, without the blur, which moves no light at this scale, and without exposure or noise. The three colours count as
+// in the AE unit's Y: its gains for R, Gr, Gb and B, 119, 117, 117 and 41 (E143 0x50554f20..0x50554f37, D). The user's
+// picture is drawn once, PHOTO_COLS columns over the frame, and read there.
 const METER_TAPS = 6, SPOT_TAPS = 24, PHOTO_COLS = 640, Y_GAIN = [119, 234, 41].map((g) => g / 394);
-export function sceneLight(scene, t_s, aspect, { cols, rows, field, spot }) {
+export function sceneLight(scene, t_s, aspect, { cols, rows, field, spot, at: place = null }) {
   const px = new Float64Array(4), layers = [...scene.layers].reverse().map((l) => {
     const width = sensorOf(scene)[0] * l.depth_m / scene.lens.focal_mm;          // the frame's width on this layer, m
     return { pat: l.photo ? photoLight(l, width, aspect) : PATTERNS[l.pattern], moves: !!l.speed, width, span: width * 1.25, shift: l.x_m ? l.speed * t_s + l.x_m : l.speed * t_s };
@@ -619,7 +621,8 @@ export function sceneLight(scene, t_s, aspect, { cols, rows, field, spot }) {
   };
   const [w, h] = [field[0] / cols, field[1] / rows];
   const cells = Float64Array.from({ length: rows * cols }, (_, k) => mean(-field[0] / 2 + w * (k % cols), -field[1] / 2 + h * Math.floor(k / cols), w, h, METER_TAPS));
-  return { cells, spot: mean(-spot[0] / 2, -spot[1] / 2, spot[0], spot[1], SPOT_TAPS) };
+  const area = (at) => mean(...at.map((c, i) => clamp(c - spot[i] / 2, -0.5, 0.5 - spot[i])), spot[0], spot[1], SPOT_TAPS);
+  return { cells, spot: area([0, 0]), linked: place && area(place) };
 }
 
 // The S1 stand-in's focus at lab time t_s: the nearest opaque layer under the AF point (its distance), or null when

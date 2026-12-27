@@ -10,6 +10,9 @@
 //               +16384, 0), the gauge's getter and the orientation after tilts, and Setup's Level Adjust: Adjust takes
 //               its samples, stores the tilted one as the user's pose, and the camera is back on the shooting screen.
 //               Control: with no sample delivered (acc-still) the camera stays in Adjust
+//   gaugeSession  the same on the TG bodies (fact 'acc' form: E145, E129, E132; docs/model-survey.md finding 202), whose
+//               menus' way to Level Adjust is not known: the gauge's getter and the orientation after tilts, the names
+//               the session reports, and the tilt with a heading; --rotate off, the control: no orientation
 //   node emu/test/test_acc.mjs [--session]
 import { accOf, bodyReading, sensorOf, bodyOf, tiltRefusal, AccError, TILT_MAX_DEG, ROLL_MAX_DEG, PITCH_MAX_DEG } from '../src/lab/acc.mjs';
 
@@ -103,8 +106,40 @@ export async function accSession() {
   return { checks, bad };
 }
 
+export async function gaugeSession() {
+  const bad = [], J = JSON.stringify;
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { openSession } = await import('../host/session.mjs');
+  const { form } = accOf();
+  const s = await openSession({ nvram: 'off', say: () => {} });
+  try {
+    const ss = s.player.session, { acc } = ss;
+    s.step('wait:500');
+    for (const [roll, pitch, horizon, vertical, exif] of [...TILTS, [-90, 0, null, 0, 6]]) {
+      const r = s.step(`tilt:roll=${roll},pitch=${pitch}`), g = acc.gauge(), turn = acc.status().rotation;
+      ok(r.ok && (horizon === null || Math.abs(g.horizon - horizon) <= 2) && Math.abs(g.vertical - vertical) <= 2 && g.horizon_ok === 1 && g.vertical_ok === 1 && turn?.exif === exif,
+        `roll ${roll}, pitch ${pitch}: the gauge ${J(g)}, the orientation ${J(turn)}, want ${horizon}, ${vertical}, EXIF ${exif} ${r.error ?? ''}`);
+    }
+    const r = s.step('tilt:roll=0,pitch=0,heading=90');
+    ok(r.ok && ss.sensors.heading === 90, `tilt with heading=90: ${r.error ?? ss.sensors.heading}`);
+    ok(s.step('tilt:roll=10').ok && ss.sensors.heading === 90, `a tilt without a heading keeps it: ${ss.sensors.heading}`);
+    const used = s.player.stand_ins_in_use(), want = { request: ['H-ACCINIT', 'S-ACCSAMPLE', 'A-ACC-1', 'A-ACC-2'], pin: ['H-ACCINIT', 'S-ACCCHIP'] }[form], not = { request: ['S-ACCREG', 'S-ACCCHIP'], pin: ['S-ACCREG', 'S-ACCSAMPLE'] }[form];
+    ok([...want, 'H-SLOPEINIT', 'H-ROTINIT', 'A-ACC-3'].every((x) => used.includes(x)) && !not.some((x) => used.includes(x)), `in use: ${used.filter((x) => /ACC|SLOPE|ROT/.test(x)).join(' ')}`);
+    const no = s.step('tilt:roll=0,heading=360');       // last: a refused step ends the run
+    ok(!no.ok && ss.sensors.heading === 90, `heading=360 is refused: ${no.error ?? 'taken'}`);
+  } finally { s.close(); }
+  const c = await openSession({ nvram: 'off', rotate: 'off', say: () => {} });
+  try {
+    c.step('wait:500');
+    const r = c.step('tilt:roll=5'), g = c.player.session.acc.gauge(), no = c.step('tilt:roll=90');
+    ok(!no.ok && r.ok && Math.abs(g.horizon - 50) <= 2 && !c.player.session.acc.status().rotation && !c.player.stand_ins_in_use().includes('H-ROTINIT'), `--rotate off: roll 90 ${no.ok ? 'taken' : 'refused'}, roll 5 ${J(g)}`);
+  } finally { c.close(); }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--session')) {
-  const u = await accSession();
+  const u = await (accOf().form ? gaugeSession : accSession)();
   console.log(`the accelerometer in play: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
   process.exit(u.bad.length ? 1 : 0);

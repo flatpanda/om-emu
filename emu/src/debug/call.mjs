@@ -188,10 +188,11 @@ const toHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(
 // CPU's whole context (machine cpuContext, a pending debug stop among it, off during the call) and the harness stack
 // under SP_TOP, which holds the lab's own live frames there, are put back too, and the call ends before any lab hook but the builtins memset and memcpy and AT_STOP_HOOKS answers (CallHooked): a stand-in's
 // state is in the middle of the tick, so none may run.
-export function runCall(lab, dbg, spec, { atStop = false } = {}) {
+// cap: a caller of this module's own (src/debug/settext.mjs) may give the machine a higher insn limit for the call.
+export function runCall(lab, dbg, spec, { atStop = false, cap: raised = null } = {}) {
   const sim = lab.sim, m = sim.m, { target, limit } = spec, fn = target.notation;
   if (!atStop && (lab.call_depth ?? 0) !== 0) throw new BadRequest('call: the lab is inside a call of its own');
-  const cap = m.insnLimit();
+  const own = m.insnLimit(), cap = own && raised !== null ? Math.max(own, raised) : own;
   if (!cap) throw new BadRequest('call: the machine has no insn limit to bound the call by');
   if (limit > cap) throw new BadRequest(`limit: ${limit} is over the machine's insn limit ${cap}`);
   // S-STALERAM: a fn, an entry or a stop the fetch guard would refuse, refused before the call stops the machine
@@ -230,6 +231,7 @@ export function runCall(lab, dbg, spec, { atStop = false } = {}) {
   const guard = atStop ? new Set([...lab.hooks].filter(([pc, h]) => !BUILTIN_STUBS.includes(h[0]) && !AT_STOP_HOOKS.has(h[1]) && !ends?.has(pc) && !inHarness(pc)).map(([pc]) => pc)) : null;
   const callEnds = guard ? new Set([...(ends ?? []), ...guard]) : ends;
   sim.stats = null; sim.observer = null; lab.stubObserver = null; sim.debug = null;
+  if (cap !== own) m.setInsnLimit(cap);
   // at a watchpoint's stop in a single step (the harness's 's', src/lab/sim.mjs) the step left a debug stop pending,
   // which the call's first continue would take at once: off for the call, back with the context (setCpuContext)
   if (ctx) m.dropPendingStop();
@@ -307,6 +309,7 @@ export function runCall(lab, dbg, spec, { atStop = false } = {}) {
     out.stderr = m.stderrFrom(k0).lines;
     return out;
   } catch (e) { thrown = e; throw e; } finally {
+    if (cap !== own && m.failed() === null) m.setInsnLimit(own);
     if (m.cores) m.cores.interleave = keep.interleave;
     sim.stats = keep.stats; sim.observer = keep.observer; lab.stubObserver = keep.stub; sim.debug = keep.debug;
     // the ring goes back to where it was unless a stand-in allocated from it during the call (its block may be in use)

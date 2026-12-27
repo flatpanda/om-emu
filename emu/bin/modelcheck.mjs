@@ -223,7 +223,7 @@ const { A } = await import(J + '/src/fw/model.mjs');
 const { runtime } = await import(J + '/src/lab/hle.mjs');
 const { openVolume } = await import(J + '/refs/volume.mjs');
 const { memoryCard } = await import(J + '/src/lab/sdcard.mjs');
-const { cpuFaultsDoc, flashRamSites } = await import(J + '/src/core/cpufaults.mjs');
+const { cpuFaultsDoc, flashRamSites, div0Sites } = await import(J + '/src/core/cpufaults.mjs');
 const { fact } = await import(J + '/src/fw/model.mjs');
 const SHOTS_QUERY = ${SHOTS_QUERY}, card = {};
 // --patch / --main: the overlay on this model's stock blocks (a refusal is the run's line, no step taken)
@@ -347,7 +347,7 @@ const expect = JSON.parse(process.argv[6] || '[]').map((e) => {
   const at = e.at === 'card.movie_rate' ? fact('card.movie_rate', null)?.div ?? null : e.at;
   return { ...e, pc: at === null ? null : '0x' + (runtime(at) >>> 0).toString(16) };
 });
-console.log(JSON.stringify({ steps: out, probe, card: s.storage ? card : null, faults: { doc: cpuFaultsDoc(), sites: flashRamSites(), expect }, ...(fw ? { patch: fw.summary, audit: pl.patch_audit_doc() } : {}) }));
+console.log(JSON.stringify({ steps: out, probe, card: s.storage ? card : null, faults: { doc: cpuFaultsDoc(), sites: flashRamSites(), div0: div0Sites(), expect }, ...(fw ? { patch: fw.summary, audit: pl.patch_audit_doc() } : {}) }));
 `;
 let bad = 0;
 for (const m of models) {

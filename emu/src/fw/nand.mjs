@@ -95,8 +95,9 @@ async function areaBytesAsync(read, area, at, n) {
 // The NAND view of a container: {areas, read(addr, n)}, read answering the stored bytes of a range that lies inside
 // one area, or null for a range that does not (a range across two areas or outside them all). read(offset, length) is
 // the container's synchronous reader; blocks its walk (src/fw/olyfw.mjs).
-export function nandSource(read, blocks) {
-  const areas = nandAreas(blocks);
+export const nandSource = (read, blocks) => areaSource(read, nandAreas(blocks));
+// nandSource of areas already known (an extract's: a host reads from the container what its extract does not keep)
+export function areaSource(read, areas) {
   return {
     areas,
     read(addr, n) {
@@ -155,7 +156,7 @@ export function withBody(source, load, body) {
 // way; and every record of at most RECORD_MAX bytes (X, E143: the lens data lookup 0x502ae5d9 reads one of 13824 bytes;
 // 529 records, 3.1 MB, in the large-data block), and every record of the images block (IMAGES_FLAGS) whatever its size.
 // Another record above RECORD_MAX (the large-data block's largest are megabytes) is not kept, and a read of it from the
-// extract throws, but for those KEPT_RESOURCES names. skip: the load addresses of areas whose body the lab holds itself
+// extract throws, but for those keptResources names (keep). skip: the load addresses of areas whose body the lab holds itself
 // (the resource block, env.resBlock), whose head and tail only are kept.
 // read(addr, n): a NAND reader (nandSource's or nandSourceAsync's). {areas, spans: [[addr, bytes]]}, the spans in
 // address order, merged where they overlap.
@@ -175,7 +176,26 @@ const INDEX_MAX = 0x10000, LARGE_DATA_FLAGS = 0x0106;
 //   0x8006     the sprites of the screens the GPU draws (src/lab/c3dtask.mjs; docs/hle-gaps/4.2.md 4.2.19), 32 bits a
 //              pixel, by the atlas load (E143 0x5101cd04, E147 0x5103050c, D): item 0 Color Creator's and Partial Color's
 //              on the three, 1 and 3..13 E147's Profile Select (E146's 1, E147's 2 and 14 are under RECORD_MAX)
+//   0x800d, 0  the settings' names and their values' names, SETTING_NAMES: the settings text's reader (E143 0x503f8c56,
+//              E146 0x503f4e1d, E147 0x50402bc9, D) asks its size and reads it whole; docs/hle-gaps/4.7.md 4.7.67.
+//              Its sub-index is 8 on E143 and 7 on E146 and E147, so keptResources reads it from the image's map
 export const KEPT_RESOURCES = [{ type: 0x8001, id: 0, sub: 0 }, ...[0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((id) => ({ type: 0x8006, id, sub: 5 }))];
+export const SETTING_NAMES = { type: 0x800d, id: 0 };
+// The map's answer for type 0x8001..0x800f, from res_size's own load of the map (`add <map>,a0; movbu (a0),d0` at
+// res_size + 0x66: E143 0x501a97d3, D): the sub-index's number. rom: the main code block; base: its run-time address
+// (MODELS image_base); size: res_size (disassembly notation, MODELS res_nand.size). Refused where the load is not there
+// or the map names no sub-index (0xff, res_size's own test at 0x501a97db).
+const MAP_LOAD = 0x66, MAP_TYPES = 15;
+export function subIndexOf(rom, base, size, type) {
+  const at = size - 0x50000000 + MAP_LOAD, k = type - 0x8001;
+  if (!(k >= 0 && k < MAP_TYPES)) throw new NandError(`resource type 0x${type.toString(16)}: the large-data block's map has the types 0x8001..0x800f`);
+  if (![0xfc, 0xd0, null, null, null, null, 0xf0, 0x40].every((b, i) => b === null || rom[at + i] === b)) throw new NandError(`res_size ${h8(size)}: no load of the large-data block's type map at ${h8(size + MAP_LOAD)}`);
+  const sub = rom[u32(rom, at + 2) - base + k];
+  if (sub === undefined || sub === 0xff) throw new NandError(`resource type 0x${type.toString(16)}: the map at ${h8(u32(rom, at + 2))} names no sub-index`);
+  return sub;
+}
+// what a body's extract keeps: KEPT_RESOURCES and the setting names at the image's sub-index
+export const keptResources = (rom, base, size) => [...KEPT_RESOURCES, { ...SETTING_NAMES, sub: subIndexOf(rom, base, size, SETTING_NAMES.type) }];
 export async function nandExtract(areas, read, { skip = [], keep = KEPT_RESOURCES } = {}) {
   const ranges = [];
   const add = (a, n) => { if (n > 0) ranges.push([a, a + n]); };
@@ -272,7 +292,7 @@ export function extractSource(x) {
           return b.slice(addr - a, addr - a + n);
         }
       }
-      throw new NandError(`NAND: ${h8(addr)}+${n} is not in this host's extract of the NAND (src/fw/nand.mjs nandExtract: the heads, the indexes, the images, the other records of at most ${RECORD_MAX} bytes and KEPT_RESOURCES)`);
+      throw new NandError(`NAND: ${h8(addr)}+${n} is not in this host's extract of the NAND (src/fw/nand.mjs nandExtract: the heads, the indexes, the images, the other records of at most ${RECORD_MAX} bytes and keptResources)`);
     },
   };
 }

@@ -7,13 +7,18 @@
 //                  (refs/volume.mjs): its header's format and sizes, as long as the recording by lab time, and after
 //                  its first 0.2 s (silent, the firmware's) one sine without a break, each sample within 2 steps of
 //                  the fit. The status lists H-RECSOUND and A-SCA-1, whose copies carried every byte after the silent
-//                  start; the card is at rest. Then a second picture and a memo of it stopped by MENU. On E143 also
+//                  start; the card is at rest. Then a second picture and a memo of it stopped by MENU, and two more
+//                  with MODE_MIC_LEVEL at -10 and +10: the recorded sine follows the sound IC's input gains, -30 and
+//                  +7.5 dB from the level 0's (A-SOUNDIN-2, src/lab/codecgain.mjs micGain). On E143 also
 //                  with MODE_AUDIO_QUALITY at 1 (96 kHz 24-bit)
 //   Controls (E143): S-MODACK answering the request, as before, ends at Start in H-YIELDREST's error; a session
 //                  without the audio hardware is refused at Start by name
 //   soundPlaySession  (firmware; the same three bodies; docs/hle-gaps/4.5.md 4.5.8) the memo played back: the picture
 //                  shown again plays its .WAV by itself, PLAY_SOUND taking one request of kind 1. The whole file's
-//                  samples come out of the session's sound, unchanged; the flag's pattern gives progress (8) every
+//                  samples leave the audio port unchanged and the sink has them with the sound IC's gains (the
+//                  registers' sum in dB, src/lab/codecgain.mjs): on the speaker, and with a headphone at
+//                  MODE_HEADPHONE_LEVEL 2 and 8, 13.5 dB apart; with the chip's mute set by the test the port plays
+//                  on and the sink is silent. The flag's pattern gives progress (8) every
 //                  500 ms, then the end (1), the player is closed with command 73 and the port is idle. MENU while it
 //                  plays stops it (pattern 2, no fade), and the stop with 1000 ms fades it out: the last second falls
 //                  steadily to silence; each ends by pattern 1 and closes the player. S-WM8946's log at the TX starts:
@@ -33,6 +38,8 @@ const PLAY_SOUND_AT = {
   E146: [0x518CD43C, 0x518CD6AD, 0x518CD74D, 0x518CD7AA, 0x518CD28B, 0x62D3BAF8],
   E147: [0x518D5321, 0x518D5592, 0x518D5632, 0x518D568F, 0x518D5170, 0x62D3A424],
 };
+// what the built-in microphone's level 0 records against A-SOUNDIN-2's reference: E147's input PGA codes are one lower
+const MIC_0 = MODEL === 'E147' ? -0.75 : 0;
 const TIME_QUERY = 0x39000903;              // the movie time query's warning, logged with a card at any time (4.1.4)
 
 // a RIFF WAVE file's chunks: {format, channels, rate, align, bits, data}; throws where they do not fit the file
@@ -113,8 +120,8 @@ export async function soundMemoSession() {
       ok(w.format === 1 && w.channels === 2 && w.rate === rate && w.bits === bits && w.align === bits / 4, `${tag}: its format ${w.format}, ${w.channels} channels, ${w.rate} Hz, ${w.bits} bits`);
       ok(sec > 2 && Math.abs(sec - rx.bytes / w.align / rate) < 0.1, `${tag}: ${sec} s of sound for ${rx.bytes / w.align / rate} s recorded`);
       for (const c of [0, 1]) {
-        const d = samples(w, c), q = Math.round(QUIET_S * rate), fit = sineFit(d, q, rate, TONE), want = 10 ** (LEVEL / 20) * 2 ** (bits - 1);
-        ok(d.subarray(0, q).every((v) => v === 0) && Math.abs(fit.peak / want - 1) < 0.01 && fit.off < (hires ? 4 : 2), `${tag}: channel ${c} is silent for ${QUIET_S} s, then one sine at ${LEVEL} dB: peak ${fit.peak} (${want}), a sample ${fit.off} off at most`);
+        const d = samples(w, c), q = Math.round(QUIET_S * rate), fit = sineFit(d, q, rate, TONE), want = 10 ** ((LEVEL + MIC_0) / 20) * 2 ** (bits - 1);
+        ok(d.subarray(0, q).every((v) => v === 0) && Math.abs(fit.peak / want - 1) < 0.01 && fit.off < (hires ? 4 : 2), `${tag}: channel ${c} is silent for ${QUIET_S} s, then one sine at ${LEVEL + MIC_0} dB: peak ${fit.peak} (${want}), a sample ${fit.off} off at most`);
       }
       const used = pl.stand_ins_in_use(), sca = port.status().sca;
       // (E143's driver copies the silent start through the SCA as well, E146's does not: 595 runs against 546, X)
@@ -126,6 +133,18 @@ export async function soundMemoSession() {
         ok(two.length === 4 && two.filter((n) => n.endsWith('.WAV')).length === 2 && rec.sound_tids.length === 2, `${tag}: a second picture after the memo and its memo, stopped by MENU: ${two}`);
         const w2 = readWav([...all].filter(([n]) => n.endsWith('.WAV')).sort()[1][1]);
         ok(sineFit(samples(w2, 0), Math.round(QUIET_S * rate), rate, TONE).off < 2, `${tag}: the second memo holds the sine too (${w2.data.length} bytes)`);
+        // the camera's recording level, written through its setting: 246 is -10
+        const mic = settingNames(MODEL).id('MODE_MIC_LEVEL'), levels = [];
+        for (const [v, db] of [[246, -30], [10, 7.5]]) {
+          const had = new Set(files().keys());
+          send({ type: 'token', token: `SET:${mic}=${v}` });
+          press('play'); shoot(); start(); wait(500); press('menu'); wait(1500);
+          const name = [...files().keys()].find((n) => n.endsWith('.WAV') && !had.has(n)), w3 = name && readWav(files().get(name)), r = s.audio_hw.codec.chip.regs;
+          levels.push({ v, db, name, R0: r.get(0), R1: r.get(1), heard: w3 ? [0, 1].map((c) => 20 * Math.log10(sineFit(samples(w3, c), Math.round(QUIET_S * rate), rate, TONE).peak / 2 ** (bits - 1))) : null });
+        }
+        ok(levels.every((l) => l.heard?.every((h) => Math.abs(h - LEVEL - MIC_0 - l.db) < 0.1)) && levels[0].R0 < levels[1].R0, `${tag}: with MODE_MIC_LEVEL at -10 and +10 the memo has the sine at ${LEVEL + MIC_0 - 30} and ${LEVEL + MIC_0 + 7.5} dB: ${JSON.stringify(levels)}`);
+        const inUse = pl.stand_ins_in_use();
+        ok(inUse.includes('A-SOUNDIN-2') && !inUse.includes('A-SOUNDIN-1'), `${tag}: A-SOUNDIN-2 is listed, A-SOUNDIN-1 is not: ${inUse.filter((u) => /SOUNDIN/.test(u))}`);
       }
     } catch (e) { checks++; bad.push(`${MODEL}, ${tag}: ${e.message.slice(0, 600)}`); }
     x?.pl.close_session();
@@ -148,6 +167,7 @@ export async function soundPlaySession() {
   const { loadImage, loadBlock, loadNand, createHash, scpuEnv } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { MUTE_REG, MUTE_BIT } = await import('../src/lab/wm8946.mjs');
+  const { digitalDb, outputPgaDb } = await import('../src/lab/codecgain.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const bad = [];
@@ -157,7 +177,9 @@ export async function soundPlaySession() {
   const [START, PATTERN, STOP70, CLOSE73, STOP, FADE] = PLAY_SOUND_AT[MODEL];
   // a session with a picture and its memo of about `ms`, the still view shown, then PLAY: the memo plays
   const open = (ms, hires) => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true }, env);
+    const sink = [];                       // the native sound's events, behind the sound IC's gains
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true },
+      { ...env, onAudio: (e) => sink.push(...e.filter((x) => x.source === 'native')) });
     pl.open_session();
     const s = pl.session, lab = s.lab, sim = lab.sim, port = s.audio_hw.port;
     const send = (inp) => { pl.submit(inp); pl.tick(); if (pl.input_error || pl.phase !== 'running') throw new Error(`${JSON.stringify(inp)}: ${pl.input_error ?? pl.error?.message}`); };
@@ -184,7 +206,13 @@ export async function soundPlaySession() {
       for (const b of played.splice(0)) for (let i = 0; i < b.bytes.length; i += b.width) out.push((b.bytes[i + b.width - 2] | b.bytes[i + b.width - 1] << 8) << 16 >> 16);
       return out;
     };
-    return { pl, s, lab, port, send, wait, press, wav, heard, idle: () => !port.status().running && port.playing === null, seen: () => { const l = log; log = []; return l; } };
+    // the sink's left samples since the last call: how many, and the tone's level in dB in the last 0.1 s that sound
+    const out = () => {
+      pl.publish_audio();
+      const x = sink.splice(0).flatMap((e) => [...e.samples].filter((_, i) => i % 2 === 0)), end = x.findLastIndex((v) => v !== 0) + 1, n = wav.rate / 10;
+      return { all: x.length, db: end < n ? null : 20 * Math.log10(sineFit(x.slice(end - n, end), 0, wav.rate, TONE).peak / 32768) };
+    };
+    return { pl, s, lab, port, send, wait, press, wav, heard, out, idle: () => !port.status().running && port.playing === null, seen: () => { const l = log; log = []; return l; } };
   };
   const flags = (l) => l.filter(([k]) => k === 'flag').map(([, f]) => f);
   const want16 = (w) => { const n = w.bits / 8, out = new Int16Array(w.data.length / n); for (let i = 0; i < out.length; i++) out[i] = w.data[i * n + n - 2] | w.data[i * n + n - 1] << 8; return out; };
@@ -197,15 +225,16 @@ export async function soundPlaySession() {
       x = open(2500, hires);
       const { s, lab, wait, press, wav, heard, idle, seen } = x, e0 = lab.kernel.errors.length;
       const sec = wav.data.length / wav.align / wav.rate;
-      heard();
+      heard(); x.out();
       press('play'); wait(sec * 1000 + 400);
-      const l = seen(), f = flags(l), got = heard(), want = want16(wav);
+      const l = seen(), f = flags(l), got = heard(), sink = x.out(), want = want16(wav);
       ok(l[0]?.join() === 'start,1,500' && l.filter(([k]) => k === 'start').length === 1, `${tag}: PLAY of a picture with a memo gives PLAY_SOUND one request of kind 1, progress every 500 ms: ${JSON.stringify(l)}`);
       const n8 = f.filter((v) => v === 8).length;
       ok(f.filter((v) => v & 1).length === 1 && f.at(-1) & 1 && !f.some((v) => v & 6) && Math.abs(n8 - sec / 0.5) <= 1.5, `${tag}: progress ${n8} times in ${sec} s, then the end once: ${f}`);
       ok(l.at(-1)?.join() === 'close,false' && idle(), `${tag}: the player is closed after the end, the port idle: ${JSON.stringify(x.port.status())}`);
-      ok(holds(got, want) >= 0, `${tag}: the file's ${want.length} samples are heard unchanged, in ${got.length}`);
-      const quiet = s.audio_hw.codec.chip.starts.at(-1);
+      ok(holds(got, want) >= 0, `${tag}: the file's ${want.length} samples leave the port unchanged, in ${got.length}`);
+      const quiet = s.audio_hw.codec.chip.starts.at(-1), gain = digitalDb(quiet.volume['0x0a']) + outputPgaDb(quiet.volume['0x28']);
+      ok(sink.db !== null && Math.abs(sink.db - LEVEL - MIC_0 - gain) < 0.1, `${tag}: on the speaker the sink has the memo with the registers' ${gain} dB: ${JSON.stringify(sink)}`);
       ok(quiet?.mute === true && ['0x0a', '0x28'].every((r) => quiet.volume[r] > 0) && quiet.volume['0x47'] === 0, `${tag}: the sound IC's registers at the start, on the speaker, the mute still on: ${JSON.stringify(quiet)}`);
       ok(x.pl.stand_ins_in_use().includes('A-AUDIO-3'), `${tag}: A-AUDIO-3 is listed`);
       if (!hires) {
@@ -216,14 +245,21 @@ export async function soundPlaySession() {
         ok(run && m.some((e) => e.join() === 'stop,0') && mf.some((v) => v & 2) && mf.at(-1) & 1 && m.at(-1)[0] === 'close' && idle(), `${tag}: MENU stops the sound, then its end and the close: playing ${run}, ${JSON.stringify(m)}`);
         ok(open5 === 0 && mute() !== 0, `${tag}: the sound IC's mute is off while the sound plays (${open5}) and on after it (${mute()})`);
         // a headphone plugged in: 0x28 is 0 and 0x47 is not, and MODE_HEADPHONE_LEVEL decides 0x0a
-        const level = settingNames(MODEL).id('MODE_HEADPHONE_LEVEL'), at = [];
+        const level = settingNames(MODEL).id('MODE_HEADPHONE_LEVEL'), at = [], loud = [];
         x.send({ type: 'switch', id: 'fw_1711', value: 0 });
         for (const v of [2, 8]) {
           x.send({ type: 'token', token: `SET:${level}=${v}` });
-          press('menu'); press('s1'); wait(600); press('play'); wait(200);
-          at.push(s.audio_hw.codec.chip.starts.at(-1)); press('menu'); wait(300);
+          press('menu'); press('s1'); wait(600); x.out(); heard(); press('play'); wait(600);
+          const o = x.out();
+          at.push(s.audio_hw.codec.chip.starts.at(-1));
+          loud.push({ v, ...o, port: heard().some((p) => p !== 0), ...s.audio_hw.status().output });
+          if (v === 8) { s.audio_hw.codec.chip.transfer(Uint8Array.of(0, MUTE_REG, 0, 0x18), 0); wait(50); x.out(); heard(); wait(200); loud.push({ ...x.out(), port: heard().some((p) => p !== 0), ...s.audio_hw.status().output }); }
+          press('menu'); wait(300);
         }
         x.send({ type: 'switch', id: 'fw_1711', value: 1 });
+        // at the sink: the memo's own level with the registers' gain, 13.5 dB apart, and nothing at 0
+        ok(loud.slice(0, 2).every((e) => e.path === 'headphone' && !e.mono && Math.abs(e.db - LEVEL - MIC_0 - e.left) < 0.1) && Math.abs(loud[1].db - loud[0].db - 13.5) < 0.1, `${tag}: at the sink the levels 2 and 8 are 13.5 dB apart: ${JSON.stringify(loud)}`);
+        ok(loud[2].db === null && loud[2].all > 0 && loud[2].port && loud[2].muted, `${tag}: muted, the port plays and the sink is silent: ${JSON.stringify(loud[2])}`);
         ok(at.every((e) => e.volume['0x28'] === 0 && e.volume['0x47'] > 0) && at[0].volume['0x0a'] < at[1].volume['0x0a'], `${tag}: with a headphone, the level at 2 and 8: ${JSON.stringify(at)}`);
         // the stop with the application's 1000 ms (0x50c0cfb9)
         press('menu'); press('s1'); wait(600); seen(); press('play'); wait(200); heard();

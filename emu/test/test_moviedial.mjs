@@ -345,8 +345,8 @@ export async function movieSoundSession() {
       ok(got[0].left > got[1].left && got[0].right > got[1].right && got[2].left === got[0].left && got[3].right === got[0].right,
         `${tag}: -12 dB fills more of each bar than -30 dB, and a channel alone as much as with the other: ${got.map((g) => `${g.left}/${g.right}`)}`);
       const rx = port.status().rx, used = pl.stand_ins_in_use();
-      ok(rx.format === (hires ? 's24 stereo 96 kHz' : 's16 stereo 48 kHz') && rx.running && rx.overruns === 0 && rx.late === 0 && used.includes('S-SOUNDIN') && used.includes('A-SOUNDIN-1'),
-        `${tag}: ${JSON.stringify(rx)}, S-SOUNDIN and A-SOUNDIN-1 listed (${used.filter((u) => /SOUND/.test(u))})`);
+      ok(rx.format === (hires ? 's24 stereo 96 kHz' : 's16 stereo 48 kHz') && rx.running && rx.overruns === 0 && rx.late === 0 && used.includes('S-SOUNDIN') && used.includes('A-SOUNDIN-2') && !used.includes('A-SOUNDIN-1'),
+        `${tag}: ${JSON.stringify(rx)}, S-SOUNDIN and A-SOUNDIN-2 listed, not A-SOUNDIN-1 (${used.filter((u) => /SOUND/.test(u))})`);
       let refused = null;
       try { pl.run_input({ type: 'sound', source: { tone: 5 } }); } catch (e) { refused = e.message; }
       ok(/20\.\.20000 Hz/.test(refused ?? '') && port.sound === null, `${tag}: a tone of 5 Hz is refused and changes nothing: ${refused}`);

@@ -19,7 +19,9 @@
 //                  test 0x50ccef3c: S-AF with MODE_HALF_RELEASE_AF_SAF, the store's MODE_FOCUS 11 or 12 with
 //                  MODE_START_STAR_AF, C-AF with MODE_HALF_RELEASE_AF_CAF, MF and any other mode, with E143's ids and
 //                  with E146's and E147's (src/fw/ports.mjs FACTS half_af, the rule halfAf's reads; E147's settings
-//                  1961, 1962 and 2120, docs/hle-gaps/4.1.md 4.1.24), and a body without them (every S1 an AF);
+//                  1961, 1962 and 2120, docs/hle-gaps/4.1.md 4.1.24), and a body without them (every S1 an AF); the AF
+//                  lock mode of the bodies before E148 with E134's and E139's ids (docs/model-survey.md finding 200):
+//                  each value of the two lock settings and of the starry sky AF's, the half release setting, MF;
 //                  S-SEQSTANDBY's rest test (no shutter stage held, no release callback pending, no recording)
 //   node emu/test/test_fnlever.mjs [lever|sequence|units]
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
@@ -235,6 +237,27 @@ export async function fnLeverUnits() {
   const e147 = FACTS.E147?.half_af;
   ok(e147?.saf === 1961 && e147?.caf === 1962 && e147?.star_start === 2120 && /a read of 1961/.test(half(e147, PROP_SAF, { [FOCUS]: STORE_SAF, [HALF_AF_SAF]: 1 })),
     `HALF_AF on E147: its ids ${JSON.stringify(e147)}, an S-AF store with E143's ${HALF_AF_SAF} alone: ${half(e147, PROP_SAF, { [FOCUS]: STORE_SAF, [HALF_AF_SAF]: 1 })}`);
+  // the AF lock mode (D: E134 0x509fa7b6 and 0x509fa94b, E139 0x509e1195 and 0x509e1361): [property, store, the half
+  // release property, want]. E134's ids name no star mode and no half release: a read of either fails the case
+  const LOCK = { prop: 25, lock_saf: 66, lock_caf: 67 }, HALF = { ...LOCK, store: 25, star: [11, 12], lock_star: 1841, half: 1612 };
+  const lock = (ids, focus, store, on) => {
+    const c = app(ids, focus, store), { call } = c.s.lab;
+    c.s.lab.call = (fn, regs, ...rest) => (on !== undefined && fn === PROP_GET_AT && regs.d0 === ids.half ? { d0: on } : call(fn, regs, ...rest));
+    try { return c.half_af(ids); } catch (e) { return e.message; }
+  };
+  const lockCases = [
+    ...[[0, true], [1, true], [2, false], [3, true]].map(([v, want]) => ['E134', LOCK, PROP_SAF, { 66: v }, undefined, want]),
+    ...[[0, true], [1, true], [2, false], [3, false], [4, true]].map(([v, want]) => ['E134', LOCK, PROP_CAF, { 67: v }, undefined, want]),
+    ['E134', LOCK, PROP_MF, {}, undefined, false], ['E134', LOCK, PROP_OTHER, {}, undefined, true],
+    ...[[0, undefined, true], [1, undefined, true], [2, 1, true], [2, 0, false]].map(([v, on, want]) => ['E139', HALF, PROP_SAF, { 25: 0, 66: v }, on, want]),
+    ...[[11, 0, undefined, true], [12, 1, 0, false], [11, 2, 1, true], [12, 2, 0, false]].map(([f, v, on, want]) => ['E139', HALF, PROP_SAF, { 25: f, 1841: v }, on, want]),
+    ...[[1, undefined, true], [2, 0, false], [3, 0, false], [3, 1, true]].map(([v, on, want]) => ['E139', HALF, PROP_CAF, { 67: v }, on, want]),
+    ['E139', HALF, PROP_MF, {}, undefined, false],
+  ];
+  for (const [body, ids, focus, store, on, want] of lockCases) {
+    const got = lock(ids, focus, store, on);
+    ok(got === want, `HALF_AF by the lock mode, ${body}'s ids, the property ${focus}, the store ${JSON.stringify(store)}, the half release ${on}: ${got} (want ${want})`);
+  }
   // S-SEQSTANDBY's rest: [keys held, pending callbacks, recording since, want]
   for (const [held, timed, recording, want] of [[[], [], null, true], [['s1'], [], null, false], [['s2'], [], null, false],
     [[], [[0, 'END_RECVIEW', 0]], null, false], [[], [], 0, false]]) {

@@ -25,21 +25,18 @@
 //   burstProCaptureControl  the drive's setting written alone: the application keeps its base sequence and asks with command
 //                  11 and 12s, and S2 stops by name at StlUhs's request, no frame started and no picture taken (in the
 //                  slice after the key: TAKE waits for WB_MOV's reply from CPU 2 before it)
-//   liveNd         (E143, E146) Live ND in mode S at step 3: S2 stops under Live ND's own name in the state DigitalNd,
-//                  which asks for 8 frames; with the
-//                  setting off, one picture
-//   node emu/test/test_takeproxy.mjs [burst|sh2|sh2long|control|sh2control|procapture|procontrol|livend]
+//   node emu/test/test_takeproxy.mjs [burst|sh2|sh2long|control|sh2control|procapture|procontrol]     (Live ND: test_livend.mjs)
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 
-const DRIVE = 3265, SINGLE = 0, SH1 = 40, SH2 = 41, PRO_CAPTURE_SH1 = 42, PRO_CAPTURE_SH2 = 43, LIVE_ND = 1679, LIVE_ND_STEP = 1680, KEYED = MODEL !== 'E147';
+const DRIVE = 3265, SINGLE = 0, SH1 = 40, SH2 = 41, PRO_CAPTURE_SH1 = 42, PRO_CAPTURE_SH2 = 43, KEYED = MODEL !== 'E147';
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };
 const START = 0x80000000, SHOT = 0x80000007, PICTURE = 0x0408003B;
 const MAIN_STATE = A(0x62A3F018), MAIN_PENDING = MAIN_STATE + 0x24;     // and two more words (docs/hle-gaps/4.1.md 4.1.10)
 const AE_DONE = A(0x5056FB09), AE_GIVE_UP = A(0x5056BAC5);    // EXP: a frame's evaluation is complete; EXP_MOVIE's wait has ended without one
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 
-async function open(extra = {}) {
+export async function open(extra = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PlaySession } = await import('../src/lab/play.mjs');
@@ -228,36 +225,8 @@ export async function burstProCaptureControl() {
   return t;
 }
 
-export async function liveNd() {
-  const t = tester(), { ok } = t;
-  const { PlaySession } = await import('../src/lab/play.mjs');
-  if (!KEYED) return t;                                 // (E147: the same setting there leads to an ordinary picture, X)
-  for (const on of [1, 0]) {
-    let x = null, stop = null;
-    try {
-      x = await open();
-      const { s, ca, idle, lab, take } = x, press = (k, ms) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); idle(ms); };
-      const names = s.status().mode_dial_positions.map((p) => p.name);
-      s.switch_input('mode_dial', names.indexOf('S')); ca.pump(); idle(1500);
-      const hooks = PlaySession.SET_HOOKS;
-      PlaySession.SET_HOOKS = 20000;                    // (as the drive's setter)
-      try { if (on) s.step(`SET:${LIVE_ND_STEP}=3`); s.step(`SET:${LIVE_ND}=${on}`); } finally { PlaySession.SET_HOOKS = hooks; }
-      ca.pump(); idle(500);
-      press('menu', 800); press('menu', 1500);
-      ok(lab.get(LIVE_ND) === on, `Live ND reads ${lab.get(LIVE_ND)}, ${on}`);
-      try { x.release(400); } catch (e) { stop = e.message; }
-      if (on) {
-        ok(/^(?:idle slice to \d+ ns: )?S-UHSCAP: Live ND: TAKE_MAIN's state DigitalNd \(31\) asks for 8 frames .*0x00000100: 0x[0-9a-f]+ mask 0x00002000.*0x100 with the bit 0x2000/.test(stop ?? ''), `Live ND: S2 stops by its own name: ${(stop ?? 'no stop').slice(0, 400)}`);
-        ok(x.main()[0] === 31 && take.uhs_frames === 0 && ca.card_images() === 0, `Live ND: TAKE_MAIN in state 31, no frame, no picture: ${x.main()[0]} ${take.uhs_frames} ${ca.card_images()}`);
-      } else ok(stop === null && ca.card_images() === 1 && x.main().every((v) => v === 0), `Live ND off: one picture: ${stop?.slice(0, 300) ?? ca.card_images()}`);
-    } catch (e) { ok(false, `Live ND ${on}: ${e.message.slice(0, 800)}`); }
-    try { x?.pl.close_session(); } catch { /* the session has stopped */ }
-  }
-  return t;
-}
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const which = process.argv[2] ?? 'all', parts = { burst: burstSession, sh2: burstSh2, sh2long: burstSh2Long, control: burstControl, sh2control: burstSh2Controls, procapture: burstProCapture, procontrol: burstProCaptureControl, livend: liveNd };
+  const which = process.argv[2] ?? 'all', parts = { burst: burstSession, sh2: burstSh2, sh2long: burstSh2Long, control: burstControl, sh2control: burstSh2Controls, procapture: burstProCapture, procontrol: burstProCaptureControl };
   if (which !== 'all' && !parts[which]) { console.error(`test_takeproxy.mjs: ${which}: not one of ${Object.keys(parts).join(', ')}`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {

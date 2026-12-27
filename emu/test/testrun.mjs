@@ -17,7 +17,7 @@
 //               child's standard output, whether or not the block prints the rest of it
 //   verdict     the last lines: the ledger of what did not run, by block and reason, then `all passed`,
 //               `all passed; k not run` or `FAILED (n)`; under --strict-skips each NOT RUN counts as a failure (a
-//               NEVER RUN does not: no machine could pass)
+//               NEVER RUN does not: no machine could pass). left: what test-all --changed left out, at the line's end
 // Under OM_TEST_BLOCK_TIMES=path, each block's wall time is appended to path as "name<TAB>seconds" (the table's
 // source: bin/test-all.mjs --write-times).
 import fs from 'node:fs';
@@ -70,11 +70,11 @@ export function ledgerLines(rows) {
 }
 // The last lines of a run with bad failures, printed; the exit status. rows: test-all's, read from its shards' blocks
 // (a shard prints no ledger: quiet)
-export function verdict(bad, { rows = ledger, strict = false, quiet = false } = {}) {
+export function verdict(bad, { rows = ledger, strict = false, quiet = false, left = null } = {}) {
   const n = rows.filter((r) => !r.never).length, total = bad + (strict ? n : 0);
   if (!quiet) ledgerLines(rows).forEach((l) => console.log(l));
   if (strict && n) console.log(`--strict-skips: ${n} not run, counted as failures`);
-  console.log(total ? `FAILED (${total})` : n ? `all passed; ${n} not run` : 'all passed');
+  console.log((total ? `FAILED (${total})` : n ? `all passed; ${n} not run` : 'all passed') + (left ? `; ${left}` : ''));
   return total ? 1 : 0;
 }
 

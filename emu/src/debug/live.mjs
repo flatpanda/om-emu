@@ -87,6 +87,13 @@
 //                           settings while a custom mode is up), by the firmware's bank read: {id, name, bank, row,
 //                           value, hex}, value the stored word and not the getter's, so without a name; a setting the
 //                           banks have no place for, or a bank past the body's last, is refused
+//   settext {save | load}   the camera's settings as the text a PC or a phone keeps, by the firmware's own code in the
+//                           place of its USB and Wi-Fi hosts (src/debug/settext.mjs H-SETTEXT; E143, E146 and E147 with
+//                           their NAND, not under OM_NAND_CTL=native): save, a list of sections (current, c1 to c4, and on
+//                           E147 c5 and m1 to m5; or all): {text, sections: [{name, settings: its lines}], steps};
+//                           load, a text: {result, not_taken: the camera's own lines on what it did not take (at most
+//                           50), sections, steps}. The text is bytes, one a character. Between ticks only, with no
+//                           stopping watchpoint armed
 //   call {fn, ...}          a firmware function run natively through the lab's harness, its hooks and stand-ins
 //                           answering, to its return or to a stop pc, from its entry or a pc inside it
 //                           (src/debug/call.mjs lists the fields, the convention and what is restored);
@@ -115,13 +122,14 @@ import { REGS, regsHex } from './regs.mjs';
 import { hex8, hexU32 } from '../util/hex.mjs';
 import { TCB_SP, NativeKernel } from '../lab/kernel.mjs';
 import { callSpec, runCall } from './call.mjs';
-import { IMAGE_BASE, IMAGE_END } from '../fw/model.mjs';
+import { IMAGE_BASE, IMAGE_END, MODEL } from '../fw/model.mjs';
 import { BASE, runtime, disasm } from '../lab/hle.mjs';
 import { GETTER } from '../lab/menu.mjs';
 import { SettingNameError } from '../fw/setnames.mjs';
 import { settingBanks } from '../fw/facts-ui.mjs';
+import { settingsTextOp } from './settext.mjs';
 
-const RUN_CONTROL = new Set(['state', 'halt', 'cont', 'resume', 'step', 'break', 'breakpoints', 'watch', 'detach', 'tasks', 'standins', 'dml', 'pdt', 'ems1', 'cpu2', 'core', 'call', 'setting', 'probe', 'hits']);
+const RUN_CONTROL = new Set(['state', 'halt', 'cont', 'resume', 'step', 'break', 'breakpoints', 'watch', 'detach', 'tasks', 'standins', 'dml', 'pdt', 'ems1', 'cpu2', 'core', 'call', 'setting', 'settext', 'probe', 'hits']);
 export const HITS_MAX = 10000;           // the probes' log: the first this many hits since the last take, the rest counted
 export const STACK_WORDS_MAX = 256;      // a probed pc's stack capture: at most this many words per hit
 const KIND_NAMES = { r: 'r', w: 'w', rw: 'rw' };
@@ -307,6 +315,7 @@ export class LiveDebug {
         return runCall(this.lab, this.dbg, spec, { atStop: this.at !== null });
       }
       case 'setting': return this._setting(q);
+      case 'settext': return this._settext(q);
       case 'standins': {
         const n = absent(q.limit) ? 100 : count(q.limit, 'limit'), cut = (v) => (n ? v.slice(-n) : []);
         const camapp = this.player.session?.camapp ?? null;
@@ -519,6 +528,19 @@ export class LiveDebug {
     if (banked) return this._banked(s, q, run);
     const { r, d0 } = run(GETTER, { d0: s.id });
     return { setting: { id: s.id, name: s.name, value: d0 | 0, hex: hex8(d0), value_name: names?.valueName(s.id, d0 | 0) ?? null }, steps: r.steps };
+  }
+  // settext {save: [section, ...]} | {load: text}: the settings text (src/debug/settext.mjs H-SETTEXT), between ticks
+  _settext(q) {
+    if (this.at !== null) throw new BadRequest('settext: not at a debug stop (the firmware is held inside a tick); resume first');
+    if (this.watches.some((w) => w.action === 'stop')) throw new BadRequest('settext: a stopping watchpoint is armed (it would end the call inside the harness): give it action \'log\' or clear it');
+    const s = this.player.session;
+    // (X, E143 and E147: the names' read turns the controller's DMA off, 0x50000ec8, while its command still runs, which
+    // the device refuses: a call between ticks has no idle point that runs lab time to the command's end, as
+    // nandctl.mjs idle_step does in the ticks, I)
+    if (s.nand_ctl) throw new BadRequest('settext: not with the NAND flash controller native (OM_NAND_CTL=native): the read of the setting names waits for the controller, and a call between ticks runs no lab time');
+    const out = settingsTextOp(this.lab, this.dbg, q, { hasNames: !!s.resnand, model: MODEL });
+    s.settings_text = true;                                      // (the stand-ins in use: H-SETTEXT)
+    return out;
   }
   // a setting's word in a custom mode's bank (src/fw/facts.mjs settingBanks); run(fn, regs) -> {r, d0}
   _banked(s, q, run) {

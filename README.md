@@ -26,50 +26,36 @@ Setup menu's first page, drawn by the firmware's own GUI on the emulated TFT.*
 
 ## What works today
 
-On the OM-1 (E143), in the interactive player in your browser: the power-on start to the shooting screen, the menus and
-the Super Control Panel, S1 / S2 and REC with a synthetic scene on the live view, playback of the pictures on the card,
-the TFT and the EVF, and the AF beep at a half press, played by the firmware's own sound driver (the sound itself is a
-lab-made one: the camera's own sounds are not in any update). REC leaves a .MOV on the card, with one held picture, and
-a RAW picture a compressed .ORF of a synthetic frame. The player can also put your own pictures on the card or in front
-of the lens. S1, S2 and REC run through the firmware's own shooting tasks (TAKE) and its AF library, with what the
-picture would decide (the AF's scan, the exposure's per-frame work) and the capture itself still stood in. The
-sequential drives, the brackets, HDR, Multiple Exposure, Pro Capture and Focus BKT take their pictures so; High Res Shot
-and Focus Stacking stop at their merge and Live ND at its first request ([docs/ROADMAP.md](docs/ROADMAP.md), "Shooting
-modes"). Scripted menu sessions (`emu/bin/nav.mjs`) and a debug API (`emu/bin/debug.mjs`: registers, memory,
-breakpoints, traces, calls of firmware functions) drive the same machine without the page. The player and both tools can
-run the firmware with a patch overlay (`--patch FILE`: byte patches checked against the stock blocks and applied in
-memory, never written; the player's status then shows a patched line), as [emu/README.md](emu/README.md) "Patch
-overlays" describes.
+On the OM-1 (E143), in the interactive player in your browser: the start to the shooting screen, the menus and the Super
+Control Panel, the viewfinder and the monitor, S1, S2 and REC with a synthetic scene on the live view, playback of what
+is on the card, and the AF beep at a half press, played by the firmware's own sound driver (the sound itself is a
+lab-made one: the camera's own sounds are not in any update). You can put your own pictures on the card or in front of
+the lens, and choose one of 76 lenses.
 
-Modified firmware can be checked in the lab before it goes on a camera (2026-11-13, the OM-3 first). `--patch` also
-takes the digest-anchored release files of [Caduceus for OM-3](analysis/caduceus-om3/README.md) as published, and
-`--main` a patched main block. The lab then checks the patch against its own assumptions: a lab hook on patched bytes
-stops the session, and the status lists the ported addresses the patch rewrites. Like the camera, it gives DRAM only
-what the boot copies, so code a patch places where the boot does not load stops the session. `emu/bin/card.mjs`
-puts files on a saved card and takes them off, and `emu/bin/session.mjs` runs a whole session headless from a token
-script with expects, one JSON record per step and an exit status; a script can also trace pcs and memory, stop at
-breakpoints and watchpoints, call into the middle of a firmware function or at a breakpoint, capture the stack at
-each trace hit, dump memory, start without a card or take it out, and move the OM-3's still / movie switch (since
-2026-11-14). Caduceus v0.29 runs through it to its films, its card load, its still set-up code at S2 and its film's
-name in the picture's EXIF, with no write to memory. With a local checkout of theirs (`OM_CADUCEUS`) the tests run
-every Caduceus release against pinned observations, check a film's values where the camera's development takes them
-and check what its hue and lightness, Blacks and Whites and split-toning hooks write, below the pixels.
+Pictures are written to the card as the camera names and tags them: a JPEG, or a RAW file (.ORF) of a synthetic frame.
+The sequential drives, the brackets, HDR, Multiple Exposure, Pro Capture, Focus BKT and Live ND take their pictures, and
+so does High Res Shot on a tripod at a JPEG quality: its file has the camera's full size, but the detail is enlarged from
+one frame, as the DSP's program that combines the eight is not run. Handheld High Res Shot, Focus Stacking and Live GND
+stop with a message, since the camera's merge of the frames is not modelled. REC records a movie of the lab's frames, and
+Play Movie plays it back.
 
-Since a second round on 2026-11-14, `--main` also takes a `.BIN` container (its main code block alone: the other blocks
-are not read and the block's checksum is not checked), and a patch's own call of the cache flush is answered as the
-stock callers' are (H-PATCHFLUSH). The player's Stand-ins tab has a row for every stand-in a session can report, and
-both pages, the Card panel and a session's `shot:` record say in words what the picture is (the lab's composite, its
-image plane S-SCENE's drawn scene or black, never a sensor image or the camera's development). On the OM-1, OM-1 Mark II
-and OM-3 the picture's shot is allocated in the firmware's own shot table (H-SHOTALLOC), and the OM-1 Mark II and the
-OM-3 run their touch panel and switch between the TFT and the EVF as the OM-1 does. Below the pixels, the image
-library's stage builders (colour, tone, gamma, YC packing, grain and the writer that copies their block to the pipeline
-unit's page) are called standalone on stock PEN-F, OM-1 and OM-3 firmware and pinned with every byte each reads
-(`emu/test/test_stages.mjs`); the job they run on is the test's (A-STAGEJOB), so a pinned value is the builder's answer
-to that job, not a camera's. Caduceus' Grain route is checked by calls down to the texture's gain and its halation pass
-on frames the test draws (`emu/test/test_lookcode.mjs`); a Caduceus film with Grain finishes S2 with the whole NAND read
-from the `.BIN`, its texture stood in (S-PIPETEX, no pixel computed).
+The firmware's own shooting tasks and AF library run for this, but no sensor and no image processing do: what a picture
+shows is the lab's drawing or your own image, never the camera's development of a sensor image. The player says so
+beside each picture, and its Stand-ins tab lists every part of the camera that is replaced.
+[docs/ROADMAP.md](docs/ROADMAP.md) says what is still open.
 
-Other bodies, through ports (as of 2026-12-25; `emu/bin/modelcheck.mjs` passes on all 18):
+The same camera can be driven without the page: by scripts (`emu/bin/session.mjs`, `emu/bin/nav.mjs`), through a debug
+API with registers, memory, breakpoints and traces (`emu/bin/debug.mjs`), and by an AI coding tool
+([docs/mcp.md](docs/mcp.md)). A script can also save the camera's settings as text and load them back, put a flash on
+the hot shoe, give the pictures a position, or plug in USB and HDMI. [emu/README.md](emu/README.md) describes them all.
+
+**Checking modified firmware.** A patched build can be run here before it goes on a camera: `--patch` takes byte
+patches, checked against the stock firmware and applied in memory only, and `--main` a patched main block or `.BIN`. The
+lab stops where a patch meets one of its own assumptions, and gives code only the memory that the camera's boot loads.
+The published releases of [Caduceus for OM-3](analysis/caduceus-om3/README.md) run this way and are part of the tests.
+What this cannot show is how a picture will look. See "Patch overlays" in [emu/README.md](emu/README.md).
+
+Other bodies, through ports (as of 2026-12-26; `emu/bin/modelcheck.mjs` passes on all 18):
 
 | Body | Code | Status |
 |---|---|---|
@@ -79,9 +65,9 @@ Other bodies, through ports (as of 2026-12-25; `emu/bin/modelcheck.mjs` passes o
 | PEN-F, E-M5 II, E-M10 II | E122, E118, E120 | start, S1, S2, playback and the menu on the TFT and the EVF, the frames in the GUI's own palette, touch native; the remaining-shots count follows the card once INFO redraws the shooting screen, as the application asks for it only then |
 | 14 older bodies (E-PL5, E-M1, E-M10, TG-4, E-PL8 and others) | E100, E101, E106-E113, E115, E117, E121, E126 | surveyed, not tried |
 
-On all 18 the card's file system runs natively: the firmware formats and mounts the card, counts the remaining shots
-from it, and its own REC_FILE task writes S2's picture to it (2026-11-16 on the last of them). Card Setup's Format and taking the card out and putting it back run the firmware's own media control
-too. Scripted menu sessions (`emu/bin/nav.mjs`) run on all 18 of them (2026-11-22).
+On all 18 the firmware itself formats and reads the card, counts the remaining shots and writes S2's picture, and REC
+leaves a movie file. The sequential drives and the AE, WB and ISO brackets take their pictures; the other shooting modes
+of the OM-1 mostly stop with a message there.
 
 [docs/model-survey.md](docs/model-survey.md) has the evidence per body; [docs/ROADMAP.md](docs/ROADMAP.md) has the
 plan.
@@ -126,8 +112,9 @@ node emu/bin/test-pure.mjs             # or: npm --prefix emu run test:fast
 ```
 
 This runs on any checkout: the ISA vectors, the CPU's two execution tiers in lockstep, and the pure units (pass
-`--facts`, or run `npm --prefix emu run test:pure`, to also run the firmware rules on every body that is unpacked). The full suite (`node emu/bin/test.mjs`, or the same blocks in parallel with `node emu/bin/test-all.mjs`, emu's regression reference
-`node emu/bin/golden.mjs check`, the checks, `node emu/bin/modelcheck.mjs`) needs the firmware you fetched;
+`--facts`, or run `npm --prefix emu run test:pure`, to also run the firmware rules on every body that is unpacked). The
+full suite (`node emu/bin/test.mjs`, or the same blocks in parallel with `node emu/bin/test-all.mjs`, emu's regression
+reference `node emu/bin/golden.mjs check`, the checks, `node emu/bin/modelcheck.mjs`) needs the firmware you fetched;
 [emu/README.md](emu/README.md) "Tests" says what each command covers and what else it needs.
 
 ## Repository layout

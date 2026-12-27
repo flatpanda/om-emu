@@ -1,5 +1,5 @@
-// The recorded picture's aspect where REC_IMAGE does not run natively (S-RECIMAGE's 16 bodies; src/lab/rec.mjs
-// aspectFill and RecFile's aspect(), picture_size(); docs/model-survey.md finding 178):
+// The recorded picture's aspect on the 16 bodies before the OM-1 (src/lab/rec.mjs aspectFill and RecFile's
+// aspect(), picture_size(); docs/model-survey.md finding 178):
 //   aspectForm     (the image alone, any of the 16) aspectFill finds TAKE's copy of the setting 12417 to the shot's
 //                  record once: its settings read is the one another rule found (fact exif_shot, exifShot) or, on E144
 //                  and E148, which have a read for each type of setting, the one that asks the id's type of 1; the

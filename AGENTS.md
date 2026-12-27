@@ -56,7 +56,7 @@ The full suite and `modelcheck.mjs` use all 19 bodies (2.3 GB of `.BIN` files an
     export OM_FW_DIR="$PWD/fw"                    # the unpacker, browser and site checks read the .BIN files from here
 
 `fetch-fw.mjs` writes only the two blocks the lab reads and, for E143, E146 and E147, an extract of the NAND blocks
-(`.nand4.bin`), and keeps the main block's 32-byte tail (`.blk00000000.tail.bin`), which holds the version the camera
+(`.nand5.bin`), and keeps the main block's 32-byte tail (`.blk00000000.tail.bin`), which holds the version the camera
 shows. The full suite also needs E143's SCPU block and block 2 of E143 and E146, and counts them as failures when they
 are missing. This writes all the blocks of both:
 
@@ -90,7 +90,7 @@ Commands run from the repository's root. emu/README.md, "Tests", says what each 
 | Change | Run |
 |---|---|
 | any | `node emu/bin/test-pure.mjs --facts`, as CI does |
-| `emu/src/` | `node emu/bin/test-all.mjs`, `node emu/bin/golden.mjs check`, `node emu/bin/modelcheck.mjs` |
+| `emu/src/` | `node emu/bin/test-all.mjs` (while you work, `--changed` runs the blocks a change needs), `node emu/bin/golden.mjs check`, `node emu/bin/modelcheck.mjs` |
 | `emu/web/` | the page's own tests, then `node emu/bin/webgate.mjs` (Chrome); `test-all.mjs` runs only its `--quick` part, and `sitegate.mjs` |
 | an address in `emu/src/lab`, a rule in `facts.mjs` | `node emu/bin/port.mjs all`, then `node emu/bin/modelcheck.mjs` |
 | a stand-in | `node emu/test/test_standins.mjs` |

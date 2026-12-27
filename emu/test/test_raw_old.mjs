@@ -1,5 +1,5 @@
-// RAW and RAW + JPEG where REC_IMAGE does not run natively (S-RECIMAGE's 16 bodies; src/lab/rec.mjs typeFill and
-// RecFile's file_type(), record(); docs/model-survey.md finding 178). The lab makes no .ORF there:
+// RAW and RAW + JPEG on the 16 bodies before the OM-1 (src/lab/rec.mjs typeFill and RecFile's
+// file_type(), record(); docs/model-survey.md finding 178). The lab makes no .ORF there:
 //   typeForm    (the image alone, any of the 16) typeFill finds TAKE's making of the shot's file type from the settings
 //               33089 and 33329 once, the record's halfword this file's own value for the body, and gives the type the
 //               firmware's tests do for each quality and MODE_RAW. Controls: the form broken in one byte, and a second

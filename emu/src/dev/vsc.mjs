@@ -69,6 +69,7 @@ const SERIAL_START = 0x3214, SERIAL_DONE = 0x8000;
 // on between the frame measured and the read); what the unit gives without a source is ?. Each such read counts
 // (HIST_ZERO_READS, of which HIST_KEPT_READS are A-VSCHIST-5's). Bins histMeasure does not know (BINS_UNKNOWN), a read
 // with no run ended since the last began and a word past the run's bins are HIST_UNMODELLED and a bus error.
+const SYNC1 = 0x720, PROGRESSIVE = 1 << 24;           // (kind 1's)
 const HIST1 = 0x04C, HIST2 = 0x748, DMAEN = 0x060, HIST_DONE = 0x100, HIST_BINS = 0x4000, HIST_BIN_WORDS = 64;
 const HIST_IDLE = 0, HIST_ARMED = 1, HIST_RUNNING = 2;
 const BINS_NONE = 0, BINS_NO_SOURCE = 1, BINS_UNKNOWN = 2, BINS_MEASURED = 3;
@@ -234,7 +235,9 @@ export class Vsc {
     ch.frames = (ch.frames + 1) >>> 0;
     ch.frameStart = at;
     // kind 2 has no second-field register (progressive, I)
-    const f1 = ch.w[this.vreg(c) / 4] & LINE_MASK, f2 = LATER ? 0 : ch.w[R.SYNC4 / 4] & 0x7FFF;
+    // and in progressive scan (SYNC1 bit 24) it is not used: a panel's period setter 0x501def57 writes SYNC2's total into
+    // both (0x501def8f, 0x501def9a, D; X: the TFT at 20 ms while a movie of 25 frames a second plays; A4)
+    const f1 = ch.w[this.vreg(c) / 4] & LINE_MASK, f2 = LATER || ch.w[SYNC1 / 4] & PROGRESSIVE ? 0 : ch.w[R.SYNC4 / 4] & 0x7FFF;
     if (f2) { ch.field ^= 1; ch.curLen = ch.field ? f2 : f1; } else { ch.field = 0; ch.curLen = f1; }
     const ln = this.lineNs(c);
     if (!ch.curLen || !ln) { ch.running = false; ch.curLineNs = 0; } else ch.curLineNs = ln;

@@ -27,6 +27,18 @@
 // as its vertical (-asin z / 3, D); which physical direction is positive is A-ACC-3. The temperature word is 0, 25.0
 // degC by the firmware's conversion (raw / 256 + 25, D; A-ACC-1). The gyroscope's words have no reader and are not
 // written.
+//
+// Two other forms of the module (fact 'acc' form; docs/model-survey.md finding 202; their addresses are at the rules in
+// src/fw/, since a literal in this directory is an E143 one):
+// - 'request' (E145, RequestAccelerometer): the copy asks another module, which keeps the chip's last sample in memory,
+//   and is answered at once. That module's reset runs before the init (H-ACCINIT), and S-ACCSAMPLE stores the sample
+//   in its words, status 0, before each copy; the request, its route, the answer and the count are the firmware's.
+//   There is no register API, so S-ACCREG stays off
+// - 'pin' (E129, E132, PinAccelerometer): the module runs natively down to the bus. The chip (S-ACCCHIP,
+//   src/lab/tgsensors.mjs) announces a sample every 10 ms on its GIO pin, whose interrupt starts ACC_MAIN, which reads
+//   it over IIC and ends; PER_SLOPE, PER_ROTATE and the compass read the module's last one. Neither S-ACCREG nor
+//   S-ACCSAMPLE has a part. The readings are in mg, level 0, 1000, 0, the body's axes but for the chip's z, which the
+//   task negates (D)
 import { FirmwareError, runtime, where } from './hle.mjs';
 import { ValueError } from './errors.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -64,6 +76,20 @@ export function sensorOf(body, axes) {
   for (const v of out) if (v < -32768 || v > 32767) throw new AccError(`sample ${JSON.stringify(out)} does not fit 16 bits`);
   return out;
 }
+// The field at the compass chip of a camera that points to `heading` (degrees from north through east) with the tilt roll
+// and pitch of bodyReading, in the chip's counts X, Y, Z: A-COMPASS-1's field, `north` level and `down`. The chip's axes
+// on the three TG bodies (docs/model-survey.md finding 202, D by the signs the firmware's library gets them with): X
+// the camera's left, Y its top, Z forward along the lens. bodyReading's axes are the camera's left, top and back in the
+// same way, so a positive roll puts the left side down (anticlockwise from behind) and a positive pitch the lens up.
+// The bearing the firmware makes of the two is the heading less the roll, D: it is the top edge's turn, not corrected
+// for here
+export const FIELD = { north: 200, down: 230 };
+export function fieldReading(heading, roll, pitch, { north, down } = FIELD) {
+  const [h, r, p] = [heading, roll, pitch].map((v) => (v * Math.PI) / 180), { sin, cos } = Math;
+  // the unrolled left and top, and forward, each along north and down
+  const left = sin(h) * north, top = -sin(p) * cos(h) * north - cos(p) * down;
+  return [left * cos(r) - top * sin(r), top * cos(r) + left * sin(r), cos(p) * cos(h) * north - sin(p) * down];
+}
 export function bodyOf(sensor, axes) { return axes.map((a) => Math.sign(a) * sensor[Math.abs(a) - 1]); }
 // A-ACC-2's range check (rotate: PER_ROTATE runs, the whole range): null, or a reason
 export function tiltRefusal(roll, pitch, rotate = false) {
@@ -84,21 +110,28 @@ export class Accelerometer {
   constructor(lab, f, mutant = null, rotate = false) {
     if (rotate && !f.rotate) throw new AccError('--rotate on: the body\'s fact acc gives no PER_ROTATE (rotate)');
     this.lab = lab; this.f = f; this.mutant = mutant; this.rotate = rotate;
-    this.regs = new Map([[f.who_am_i[0], f.who_am_i[1]]]);     // the register file: WHO_AM_I and what the probe writes
+    this.regs = new Map(f.who_am_i ? [f.who_am_i] : []);       // the register file: WHO_AM_I and what the probe writes
     this.reg_log = [];                                         // [op, register, value or count] of every access
     this.tilt = [0, 0];
     this.level = null; this.axes = null; this.g = null;
     this.sample = null;                                        // the sensor's halfwords [x, y, z]
     this.samples = 0;
   }
-  // H-ACCINIT and H-SLOPEINIT, before the application starts (it starts PER_SLOPE through the GUI's startLevel)
-  bring_up() {
-    const lab = this.lab, f = this.f, sim = lab.sim, { open, read, write, close } = f.reg;
+  // the stand-ins and assumptions a session with it reports (src/lab/player.mjs), H-ROTINIT apart
+  get names() { return ['H-ACCINIT', 'S-ACCREG', 'S-ACCSAMPLE', 'H-SLOPEINIT', 'A-ACC-1', 'A-ACC-2', 'A-ACC-3']; }
+  // the sensor's stand-in, before the module's init
+  _sensor() {
+    const lab = this.lab, f = this.f, { open, read, write, close } = f.reg;
     lab.hook(open, (h, r) => this._open(h, r), 'S-ACCREG open');
     lab.hook(read, (h, r) => this._read(h, r), 'S-ACCREG read');
     lab.hook(write, (h, r) => this._write(h, r), 'S-ACCREG write');
     lab.hook(close, (h, r) => { this.reg_log.push(['close', r.d0 & 0xFF]); h.finish(r, { d0: 0 }); }, 'S-ACCREG close');
     lab.hook(f.device, (h, r) => h.skip_call(r), 'H-ACCINIT device part');
+  }
+  // H-ACCINIT and H-SLOPEINIT, before the application starts (it starts PER_SLOPE through the GUI's startLevel)
+  bring_up() {
+    const lab = this.lab, f = this.f, sim = lab.sim;
+    this._sensor();
     lab.observe(f.copy, () => this._deliver(), 'S-ACCSAMPLE');
     lab.lt.allow.add(f.main);
     lab.lt.allow.add(f.slope.main);
@@ -118,6 +151,11 @@ export class Accelerometer {
     }
     this.level = ref;
     this.sample = this._compute();
+    this._readers();
+  }
+  // the module's two readers, in the boot's order
+  _readers() {
+    const lab = this.lab, f = this.f;
     lab.call(f.slope.init, null, null, null, 20000);
     this.slope_tid = this._ready(f.slope.main, 'H-SLOPEINIT', 'PER_SLOPE');
     // H-ROTINIT: PER_ROTATE's init, which the boot calls right after PER_SLOPE's (D): its limits, the orientation 0
@@ -226,3 +264,65 @@ export class Accelerometer {
       ...(this.rotate ? { rotation: this.rotation() } : {}) };
   }
 }
+
+// E145's (fact 'acc' form 'request'): the sample goes into the chip module's words, before the copy asks for it
+export class RequestAccelerometer extends Accelerometer {
+  get names() { return super.names.filter((n) => n !== 'S-ACCREG'); }
+  // the chip module's reset, which the boot runs first: no request is answered before it, and none with a sample after
+  // it until the chip has given one
+  _sensor() {
+    const { reset, status, no_data } = this.f, sim = this.lab.sim;
+    this.lab.call(reset, null, null, null, 20000);
+    const got = sim.u32(status) & 0xFFFF;
+    if (got !== no_data) throw new AccError(`H-ACCINIT: the reset ${h8(reset)} left the status ${h8(status)} at 0x${got.toString(16)}, not 0x${no_data.toString(16)}`);
+  }
+  probe_problem() {
+    return this.lab.nk.timed_waiters().includes(this.main_tid) ? null : `ACC_MAIN (task ${this.main_tid}) is not in its cycle's timed wait: ${this.lab.nk.state(this.main_tid).toString(16)}`;
+  }
+  prime() { if (this.mutant !== 'acc-still') super.prime(); }
+  // S-ACCSAMPLE: the three halfwords, the temperature 0, both values valid (enable 3) and the status 0, as the chip
+  // module stores a sample it has read (D); the count is the firmware's own, in the request's callback
+  _deliver() {
+    if (this.mutant === 'acc-still') return;
+    const sim = this.lab.sim, { words: [xyz, temp], enable, status } = this.f, b = new Uint8Array(6), dv = new DataView(b.buffer);
+    this.sample.forEach((v, i) => dv.setInt16(2 * i, v, true));
+    sim.write(xyz, b);
+    sim.write(temp, new Uint8Array(2));
+    sim.write(enable, Uint8Array.of(3));
+    sim.write(status, new Uint8Array(2));
+    this.samples += 1;
+  }
+}
+
+// The TG-5s' (form 'pin'): the chip on the sensors' bus, its line already connected (src/lab/tgsensors.mjs). The
+// readings here are the task's: mg along the body's axes; the chip's own z is the other way round
+export class PinAccelerometer extends Accelerometer {
+  constructor(lab, f, mutant, rotate, chip) {
+    super(lab, f, mutant, rotate);
+    this.chip = chip;
+  }
+  get names() { return ['H-ACCINIT', 'H-SLOPEINIT', 'A-ACC-3']; }
+  bring_up() {
+    const lab = this.lab, f = this.f;
+    lab.lt.allow.add(f.main);
+    lab.lt.allow.add(f.slope.main);
+    this.level = [0, 1000, 0]; this.axes = [1, 2, 3]; this.g = 1000;
+    this._show();
+    lab.call(f.init, null, null, null, 2000000);
+    this._readers();
+  }
+  // PER_ROTATE registers with the module at its start, which makes the module identify the chip and set it up; without
+  // it (--rotate off) the application's readers are the first
+  probe_problem() {
+    return this.rotate_tid === undefined || this.mutant === 'acc-id' || this.chip.regs.size === 2 ? null : `S-ACCCHIP: set up with ${JSON.stringify(Object.fromEntries(this.chip.regs))} after PER_ROTATE's start`;
+  }
+  prime() {}
+  set(roll, pitch) { super.set(roll, pitch); this._show(); }
+  _show() { this.sample = this._compute(); this.chip.sample = [this.sample[0], this.sample[1], -this.sample[2]]; }
+  status() {
+    return { tilt: this.tilt.slice(), sample: this.sample && this.sample.slice(), samples: this.chip.reads, registers: this.chip.status().regs, ...(this.rotate ? { rotation: this.rotation() } : {}) };
+  }
+}
+
+export const makeAccelerometer = (lab, f, mutant, rotate, chip = null) => (f.form === 'pin' ? new PinAccelerometer(lab, f, mutant, rotate, chip)
+  : new (f.form === 'request' ? RequestAccelerometer : Accelerometer)(lab, f, mutant, rotate));

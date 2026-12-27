@@ -22,6 +22,8 @@
 // in state 3 with its own code; the speed it reads is the model's, high speed. The class state stays 0, not set.
 // H-CAMCSTART: TPC_CAMC (task 4), the shooting control, which USTART5 starts (0x501ea0bd) and the lab did not: act_tsk
 // natively; its own entry runs its init (0x518846d5). Its queue's synchronous sends go to it instead of S-MODACK.
+// H-FADDSTART (docs/hle-gaps/4.10.md 4.10.13): TPC_CAMC_FADD, the next one, the same way: ObjectAdded for each file during
+// the shooting control; without it they wait for the control's end.
 import { FirmwareError, where } from './hle.mjs';
 import { OLYQEWR } from './display.mjs';
 import { queueIds } from '../fw/facts-play.mjs';
@@ -38,6 +40,7 @@ const M_COMMAND = 0x08000001, M_DATA_OUT = 0x08000002, M_DATA_IN = 0x08000004, M
 const COMMAND_SIZE = 64, MAX_PARAMETERS = 5, LIST_MAX = 16, EVENT_SIZE = 24;
 const BUS_RESET = 0x03070011, CONNECT_DONE = 0x03070012, CONNECTED = 3;
 const SLICE_NS = 20e6, LIMIT_MS = 15000;
+const LIVE_VIEW = 0x9484;                              // the operation that sends the newest live view picture
 const h4 = (v) => '0x' + (v >>> 0).toString(16).padStart(4, '0');
 const view = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
 
@@ -156,11 +159,13 @@ export class PtpHost {
     if (!this.usb) throw new PtpHostError('S-PTPHOST: the session has no USB device side (--usb host)');
     this.queues = queueIds(this.lab.image, names, ['PC_USB', 'PC_EVENT_EXEC', 'TPC_REQUEST', 'TPC_CAMC_EXEC']);
     this.camc = taskRow(this.lab.image, 'TPC_CAMC_MAIN');
+    this.fadd = taskRow(this.lab.image, 'TPC_CAMC_FADD');
     const sim = this.lab.sim;
     this.transport = new PtpTransport({ read: (a, n) => sim.read(a >>> 0, n), write: (a, b) => sim.write(a >>> 0, b) });
-    this.events = []; this.linked = false; this.camc_tid = null; this.camc_sends = [];
+    this.view = null;              // S-HOSTVIEW (ptpview.mjs)
+    this.events = []; this.linked = false; this.camc_tid = null; this.fadd_tid = null; this.camc_sends = [];
   }
-  bring_up({ camc = true } = {}) {
+  bring_up({ camc = true, fadd = camc } = {}) {
     const lab = this.lab, prev = lab._sync_send.bind(lab), q = this.queues;
     lab._sync_send = (h, r) => {
       const to = r.d0 & 0xFFFF, code = r.d1 >>> 0, a = r.a0 >>> 0;
@@ -170,17 +175,19 @@ export class PtpHost {
       else return prev(h, r);
       h.finish(r, { d0: 0 });
     };
-    if (camc) this.camc_start();
+    if (camc) this.camc_tid = this.task_start(this.camc, 'H-CAMCSTART');
+    if (fadd) this.fadd_tid = this.task_start(this.fadd, 'H-FADDSTART');
   }
-  camc_start() {
-    const lab = this.lab, b = lab.sim.read(this.camc.word, 2), tid = b[0] | b[1] << 8, task = new Map(lab.nk.tasks()).get(tid);
-    if (!task || lab.nk.state(tid) !== 0x10) throw new PtpHostError(`H-CAMCSTART: ${this.camc.name}'s task ${tid} is not a dormant static task`);
+  // the start of the boot's task `row` (taskRow) as USTART5 makes it; its id, once it waits
+  task_start(row, label) {
+    const lab = this.lab, b = lab.sim.read(row.word, 2), tid = b[0] | b[1] << 8, task = new Map(lab.nk.tasks()).get(tid);
+    if (!task || lab.nk.state(tid) !== 0x10) throw new PtpHostError(`${label}: ${row.name}'s task ${tid} is not a dormant static task`);
     lab.lt.allow.add(task[0]);
     const [rc] = lab.nk.svc('act_tsk', { d0: tid });
-    if (rc !== K.E_OK) throw new PtpHostError(`H-CAMCSTART: act_tsk(${tid}) = ${rc}`);
-    this.camc_tid = tid;
-    this.session.settle('H-CAMCSTART');
-    if (lab.nk.state(tid) !== 4) throw new PtpHostError(`H-CAMCSTART: task ${tid} is not waiting after its start: 0x${lab.nk.state(tid).toString(16)}`);
+    if (rc !== K.E_OK) throw new PtpHostError(`${label}: act_tsk(${tid}) = ${rc}`);
+    this.session.settle(label);
+    if (lab.nk.state(tid) !== 4) throw new PtpHostError(`${label}: task ${tid} is not waiting after its start: 0x${lab.nk.state(tid).toString(16)}`);
+    return tid;
   }
   event(a) {
     const b = this.lab.sim.read(a, EVENT_SIZE), h = header(b), v = view(b);
@@ -204,11 +211,12 @@ export class PtpHost {
   transact(code, params = [], { data = null, limit_ms = LIMIT_MS } = {}) {
     const { lab, session } = this;
     if (!this.linked) throw new PtpHostError('S-PTPHOST: an operation before connect()');
+    if (code === LIVE_VIEW) this.view?.frame();                                    // S-HOSTVIEW
     const t = this.transport.begin(code, params, data), to = lab.lab_time() + limit_ms * 1e6;
     this.post(this.queues.TPC_REQUEST, pack('<I', this.queues.PC_USB), `operation ${h4(code)}`);
     while (!t.done && lab.lab_time() < to) session.idle_slice(Math.min(to, lab.lab_time() + SLICE_NS));
     if (!t.done) throw new PtpHostError(`S-PTPHOST: operation ${h4(code)} had no answer in ${limit_ms} ms of lab time (${t.phase})`);
     return { response: t.response, params: t.params, data: t.data, aborted: t.aborted, messages: t.messages };
   }
-  status() { return { linked: this.linked, operations: this.transport.next, events: this.events.length, camc: this.camc_tid }; }
+  status() { return { linked: this.linked, operations: this.transport.next, events: this.events.length, camc: this.camc_tid, fadd: this.fadd_tid }; }
 }

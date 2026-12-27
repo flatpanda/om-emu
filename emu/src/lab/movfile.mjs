@@ -4,10 +4,10 @@
 // numbers: its frames, its rate, its size, its sound and its time code. Nothing in it is given as the camera's: the
 // handlers, the encoder and the model name say om-emu.
 // - ftyp, moov, an empty mdat, and one with the time code's one sample, the picture's samples and the sound's: the
-//   order both of the firmware's readers take (E143 0x5052afc4: moov before mdat; CPU 0's parser reads the first time code
-//   word from the first payload word of the atom after the first mdat, 0x5052b355..0x5052b36f, and CPU 1's demuxer goes
-//   on from that word to the first picture, X). Inside moov only atoms the parser knows, in 32-bit sizes (0x5052b0e6,
-//   D), and mvhd's timescale is the video's (0x5052b669, D)
+//   order both of the firmware's readers take (E143 0x5052afc4: moov before mdat; CPU 0's parser reads the first time
+//   code word from the first payload word of the atom after the first mdat, 0x5052b355..0x5052b36f, and CPU 1's demuxer
+//   goes on from that word to the first picture, X). Inside moov only atoms the parser knows, in 32-bit sizes
+//   (0x5052b0e6, D), and mvhd's timescale is the video's (0x5052b669, D)
 // - the form Play Movie's own check on CPU 1 asks for beside that (0x5175c6a7, 0x5176097b; D, docs/hle-gaps/4.8.md
 //   4.8.54): ftyp's content of 16 bytes, one edit in each track, the 16-bit sound's description in version 1, the
 //   timescales of MOV_RATES and the first bytes of TAGS. A file without it shows its view, and Play Movie ends in the
@@ -16,6 +16,13 @@
 //   given sample for sample, and for each later frame a picture that skips every macroblock, which repeats it. No
 //   motion is recorded: the lab has no encoder. Full-range BT.601 as the frame is (src/lab/scene.mjs)
 // - the sound track: linear PCM, the bytes the audio port received
+// - the two tracks' chunks take turns, each picture chunk of INTERLEAVE seconds followed by the sound of its time (I: a
+//   camera's file is interleaved; its own chunks' length is not known). The demuxer reads the file by the picture's
+//   chunks and brings the sound to the picture's time where one ends (E143 0x516ea950, D): what it has to skip has to
+//   lie in the piece it holds, or it ends the movie with the error 0xab010003 (0x516eacc8..0x516eacf6). It counts a
+//   chunk's sound in packets of 1/PACKETS s (its record's +120 samples, X: 1920 at 48000 Hz, 3840 at 96000) and does
+//   not pass over what is left behind the last of them, so that it takes sound for the next picture (X, its error
+//   0xab030002 from 0x516e95fd): each chunk but the last holds whole packets, as many as end by the picture's time
 // - udta: the vendor atom the camera's playback asks for (0x5052b859, D), with the model name the lab's
 // Pure: no node built-in, no import. Sound is given in runs, so that a long silence takes no memory.
 export class MovError extends Error { constructor(m) { super(m); this.name = 'MovError'; } }
@@ -98,8 +105,12 @@ const EPOCH_1904 = 2082844800;
 const NAME = 'om-emu S-MOVFILE';
 const hdlr = (kind, type) => { const n = str(NAME); return atom('hdlr', zeros(4), str(kind), str(type), zeros(12), u8(n.length), n); };
 const DINF = atom('dinf', atom('dref', zeros(4), u32(1), atom('alis', u32(1))));
-const stbl = (entry, stts, stsz, chunk, perChunk, extra = zeros(0)) => atom('stbl', atom('stsd', zeros(4), u32(1), entry), atom('stts', zeros(4), u32(1), u32(stts[0]), u32(stts[1])),
-  extra, atom('stsc', zeros(4), u32(1), u32(1), u32(perChunk), u32(1)), atom('stsz', zeros(4), stsz), atom('stco', zeros(4), u32(1), u32(chunk)));
+// (chunks: [offset, samples] of each; stsc has a row where the number of samples changes)
+const stbl = (entry, stts, stsz, chunks, extra = zeros(0)) => {
+  const runs = chunks.map(([, n], i) => [i + 1, n]).filter(([i, n]) => i === 1 || n !== chunks[i - 2][1]);
+  return atom('stbl', atom('stsd', zeros(4), u32(1), entry), atom('stts', zeros(4), u32(1), u32(stts[0]), u32(stts[1])), extra,
+    atom('stsc', zeros(4), joined([u32(runs.length), ...runs.map(([i, n]) => cat(u32(i), u32(n), u32(1)))])), atom('stsz', zeros(4), stsz), atom('stco', zeros(4), joined([u32(chunks.length), ...chunks.map(([at]) => u32(at))])));
+};
 const track = (id, date, movieTime, size, volume, scale, time, type, media, table) => atom('trak',
   atom('tkhd', u32(0xF), u32(date), u32(date), u32(id), u32(0), u32(movieTime), zeros(8), u16(0), u16(0), u16(volume), u16(0), MATRIX, u32(size[0] * 65536), u32(size[1] * 65536)),
   atom('edts', atom('elst', zeros(4), u32(1), u32(movieTime), u32(0), u32(0x10000))),            // one edit: the whole track from its start
@@ -138,10 +149,27 @@ export function tcFrames(seconds, frame, nominal, drop) {
   const min = Math.floor(seconds / 60);
   return seconds * nominal + frame - (drop ? 2 * (min - Math.floor(min / 10)) : 0);
 }
+const INTERLEAVE = 0.5;                          // seconds of picture in a chunk (QuickTime's own usual length, I)
+const PACKETS = 25;                              // the demuxer's packets of linear PCM in a second (X)
 const lengthOf = (runs) => runs.reduce((n, r) => n + (typeof r === 'number' ? r : r.length), 0);
+// A reader of runs in order: take(n) the next n bytes, in runs
+const reader = (runs) => {
+  let i = 0, at = 0;
+  return (n) => {
+    const out = [];
+    while (n > 0) {
+      const r = runs[i], len = typeof r === 'number' ? r : r.length, m = Math.min(n, len - at);
+      if (m) out.push(typeof r === 'number' ? m : r.subarray(at, at + m));
+      n -= m; at += m;
+      if (at === len) { i += 1; at = 0; }
+    }
+    return out;
+  };
+};
 // The file: { code, frames, frame: [w, h, rows], sound: null or { rate, channels, bytes, runs: [bytes, or a count of
-// zeros, ...] }, tc: { seconds, frame, drop, first (the count itself, or null) }, clock: [year, month, day, hour, minute, second], model, thumb and
-// screen: { size, jpeg } }. Returns { size, runs } (runs as the sound's), with its tracks' numbers
+// zeros, ...] }, tc: { seconds, frame, drop, first (the count itself, or null) }, clock: [year, month, day, hour,
+// minute, second], model, thumb and screen: { size, jpeg } }. Returns { size, runs } (runs as the sound's), with its
+// tracks' numbers
 export function movFile({ code, frames, frame, sound, tc, clock, model, thumb, screen }) {
   const rate = MOV_RATES[code];
   if (!rate) throw new MovError(`rate code ${code} is none of ${Object.keys(MOV_RATES)}`);
@@ -149,11 +177,19 @@ export function movFile({ code, frames, frame, sound, tc, clock, model, thumb, s
   const [scale, delta, nominal, udta] = rate, size = [frame[0], frame[1]], time = frames * delta;   // (time: the picture's length)
   const date = Math.floor(Date.UTC(clock[0], clock[1] - 1, ...clock.slice(2)) / 1000) + EPOCH_1904;
   const sps = spsOf(size, scale, delta), intra = pcmPicture(frame), skips = Array.from({ length: frames - 1 }, (_, i) => skipPicture(i + 1, size));
-  const video = joined(skips), vlen = intra.length + video.length;
   const slen = sound ? lengthOf(sound.runs) : 0, unit = sound ? sound.channels * sound.bytes : 1;
   if (slen % unit) throw new MovError(`${slen} bytes of sound are not whole samples of ${unit} bytes`);
   const samples = slen / unit, heard = sound ? Math.round(samples / sound.rate * scale) : 0, drop = !!tc.drop;
   if (drop && nominal !== 30) throw new MovError(`a drop frame time code at rate code ${code}`);
+  // the chunks: each picture chunk's frames from.., its bytes, and the samples of sound up to its end (the last one's:
+  // all)
+  const most = Math.max(1, Math.round(INTERLEAVE * scale / delta)), parts = [], next = sound ? reader(sound.runs) : null;
+  for (let from = 0, done = 0; from < frames; from += most) {
+    const to = Math.min(frames, from + most), pictures = joined([...(from ? [] : [intra]), ...skips.slice(Math.max(0, from - 1), to - 1)]);
+    const until = !sound ? 0 : to === frames ? samples : Math.min(samples, Math.floor(to * delta * PACKETS / scale) * sound.rate / PACKETS);
+    parts.push({ frames: to - from, pictures, samples: until - done, sound: until > done ? next((until - done) * unit) : [] });
+    done = until;
+  }
   const start = tc.first ?? tcFrames(tc.seconds, tc.frame, nominal, drop);
   const avc1 = atom('avc1', zeros(6), u16(1), zeros(16), u16(size[0]), u16(size[1]), u32(0x480000), u32(0x480000), u32(0), u16(1), u8(NAME.length), padded(NAME, 31), u16(24), u16(0xFFFF),
     atom('avcC', u8(1, 66, 0xC0, LEVEL, 0xFF, 0xE1), u16(sps.length), sps, u8(1), u16(PPS.length), PPS));
@@ -167,15 +203,21 @@ export function movFile({ code, frames, frame, sound, tc, clock, model, thumb, s
   const style = atom('tcmi', zeros(4), zeros(4), u16(12), u16(0), zeros(6), u16(0xFFFF), u16(0xFFFF), u16(0xFFFF), u8(0));
   const ftyp = atom('ftyp', str('qt  '), u32(0), str('qt  '), u32(0));
   const dated = `${String(clock[0]).padStart(4, '0')}:${clock.slice(1, 3).map((v) => String(v).padStart(2, '0')).join(':')} ${clock.slice(3).map((v) => String(v).padStart(2, '0')).join(':')}`;
-  const moov = (at) => atom('moov',
+  // (at: the time code's word, the first of the second mdat's bytes; the chunks lie behind it)
+  const chunksAt = (at) => {
+    const video = [], heard = [];
+    let o = at + 4;
+    for (const p of parts) { video.push([o, p.frames]); o += p.pictures.length; if (p.samples) heard.push([o, p.samples]); o += p.samples * unit; }
+    return { video, heard: heard.length ? heard : [[o, 0]], end: o };
+  };
+  const moov = (at, c = chunksAt(at)) => atom('moov',
     atom('mvhd', u32(0), u32(date), u32(date), u32(scale), u32(Math.max(time, heard)), u32(0x10000), u16(0x100), zeros(10), MATRIX, zeros(24), u32(sound ? 4 : 3)),
-    track(1, date, time, size, 0, scale, time, 'vide', atom('vmhd', u32(1), zeros(8)), stbl(avc1, [frames, delta], joined([u32(0), u32(frames), u32(intra.length), ...skips.map((s) => u32(s.length))]), at + 4, frames, atom('stss', zeros(4), u32(1), u32(1)))),
-    ...(sound ? [track(2, date, heard, [0, 0], 0x100, sound.rate, samples, 'soun', atom('smhd', zeros(8)), stbl(sample(), [samples, 1], cat(u32(unit), u32(samples)), at + 4 + vlen, samples))] : []),
-    track(sound ? 3 : 2, date, time, [0, 0], 0, scale, time, 'tmcd', atom('gmhd', gmin, atom('tmcd', style)), stbl(tmcd, [1, time], cat(u32(4), u32(1)), at, 1)),
+    track(1, date, time, size, 0, scale, time, 'vide', atom('vmhd', u32(1), zeros(8)), stbl(avc1, [frames, delta], joined([u32(0), u32(frames), u32(intra.length), ...skips.map((s) => u32(s.length))]), c.video, atom('stss', zeros(4), u32(1), u32(1)))),
+    ...(sound ? [track(2, date, heard, [0, 0], 0x100, sound.rate, samples, 'soun', atom('smhd', zeros(8)), stbl(sample(), [samples, 1], cat(u32(unit), u32(samples)), c.heard))] : []),
+    track(sound ? 3 : 2, date, time, [0, 0], 0, scale, time, 'tmcd', atom('gmhd', gmin, atom('tmcd', style)), stbl(tmcd, [1, time], cat(u32(4), u32(1)), [[at, 1]])),
     vendor(udta, size, sound, model, dated, thumb, screen));
-  // (at: the time code's word, the first of the second mdat's bytes)
-  const at = ftyp.length + moov(0).length + 16, head = cat(ftyp, moov(at), atom('mdat'), u32(vlen + slen + 12), str('mdat'), u32(start));
-  const runs = [head, intra, video, ...(sound?.runs ?? [])].filter((r) => typeof r === 'number' ? r : r.length);
+  const at = ftyp.length + moov(0).length + 16, head = cat(ftyp, moov(at), atom('mdat'), u32(chunksAt(at).end - at + 8), str('mdat'), u32(start));
+  const runs = [head, ...parts.flatMap((p) => [p.pictures, ...p.sound])];
   const whole = lengthOf(runs);
   u32(whole);                                                                                  // (the file system's size word too)
   return { size: whole, runs, video: { size, frames, scale, delta }, sound: sound ? { rate: sound.rate, channels: sound.channels, bytes: sound.bytes, samples } : null, start };

@@ -113,13 +113,15 @@ export const LENS_STATE_E143 = 0x50127BA2;
 export const LENS_FOCAL_NOW_E143 = 0x50129980, LENS_ZOOM_TABLE_E143 = 1164;
 export const LENS_RECORD_E143 = 0xA32CAA8C;
 export const LENS_APERTURE_E143 = 0x502A63C2, LENS_FOCUS_E143 = 8;
-export const AE_PLAN_E143 = 0x62A919DC, AE_PLAN_FIELDS_E143 = { tv: 6, sv: 10, av: 14 };
+export const AE_PLAN_E143 = 0x62A919DC, AE_PLAN_FIELDS_E143 = { bv: 2, tv: 6, sv: 10, av: 14 };
 // The AE result's writer and the record fields it takes, and the metering job's request (src/fw/facts.mjs aeResult and
 // aeMeter; S-EXPOSE and S-METER, src/lab/camapp.mjs)
 export const AE_RESULT_E143 = { writer: 0x50596187, spot: 0, esp: 2, esp_alone: 128, centre: 4, mean: 6, inner: 8, outer: 10, limit: 12, face_max: 196, face_min: 198, faces: 208 };
 export const AE_RESULT_IDS = { spot: 0xC12A, esp: 0xC0BA, esp_alone: 0xC57A, centre: 0xC0CA, mean: 0xC2EA, inner: 0xC2DA, outer: 0xC2CA, limit: 0xC4BA, face_max: 0xCDCA, face_min: 0xCDDA, faces: 0xCDB1 };
 export const AE_METER_E143 = { job: 0x5058391C, state: 2620, record: 2060, buffers: 240, std: 52, cells: 196, grid: 200, black: 216,
-  areas: 1296, area: { row: 10, gains: 180, sums: 188 }, zoom: 1762, offset: 1772, spots: 1964 };
+  areas: 1296, area: { row: 10, gains: 180, sums: 188 }, zoom: 1762, offset: 1772, spots: 1964,
+  movie: { mode: 0x5059A54A, size: 0x5059A579, pick: 0x50569E4E, kind: 0x5056B7C9, row: 0x5056C663, on: 0x506E6475, group: 0x62A91D30 },
+  place: { fn: 0x5059880D, at: 20, mode: 0x50599F20, spot: 0x50599F61, user: 0x62ABDB38 } };
 export const ANIMATION_END_E143 = 0x9AC9;
 export const IIC_WAITS_E143 = [0x5004CBF6];
 export const TOUCH_ARGS_E143 = { write_len: { sp: 20 }, read_len: { reg: 'a1' }, read_addr: ['d1'] };
@@ -132,6 +134,7 @@ export const CARD_SLOTS_E143 = { port: 12, detect: { fn: 0x508B0221, switches: [
 export const CARD_PROTECT_E143 = { fn: 0x508B01F7, pins: [[0xA32C5318, 5], [0xA32C5318, 6]], expander: [21, 22] };
 export const DPC_E143 = { init: 0x50050279 };
 export const AD_E143 = { init: 0x5004D3C3, configs: 0x60118724, table: 0xA32BFF10, count: 0xA32BFF14, irq: 319 };
+export const STROBE_CHARGE_E143 = { init: 0x501AF518, id_word: 0x60042D6C, props: { fill: 0x501C20B0, table: 0x60350410, count: 122 } };
 export const SIO_E143 = { tx_start: 0x5005DC03, rx_start: 0x5005DEF6, done: [0xA32C96B0, 0xA32C96DC], dispatch: 0x5005ED65, restart: 0xA32C9760, channels: 0xA32C9E48, map_init: 0x5005F0B2 };
 export const BOOT_E143 = { key: 0xA32DAB30, stage: 0xA32DF1F4 };
 // The sub-CPU's watchdog: its set (n << 10 into +0xdc of the SCPU window; src/fw/facts.mjs scpuWatchdog, D)

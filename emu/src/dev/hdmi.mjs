@@ -28,7 +28,8 @@
 //             and 6 (I: done and failure, the bits the IRQ 239 handler turns into the DDC wait's pattern 2, "DDC
 //             RETRY"; D: the open goes on either way). The write's done bits are set at the first CPU read of the
 //             word holding 0x94 after the command, and that read returns them (A-HDMIDDCW, below). Any other command
-//             or DDC write, a DDC command while a write is in flight, or a read past the sink's EDID, is UNKNOWN
+//             or DDC write, a DDC command while a write is in flight, or a read past the sink's EDID, is UNKNOWN. An
+//             E-DDC read that nothing acknowledges ends with 0x94 bits 7 and 6 (A-HDMINACK, below)
 //   0x11      UPDCTRL (the driver's name, D: "UPDCTRL factor:" 0x501d291c): a write with bit 7 set requests an update
 //             of the factors in its low bits, and the update is done at once: 0x96 bit 7 is set (D: the open's wait
 //             0x501d5149 takes the flag that only 0x96 bit 7 sets, the status reader 0x501d1985, and the open prints
@@ -69,6 +70,13 @@
 // where it does not (IM 0, the lab's DISPLAY runs) the poll's write of 0xff clears them as before. The E-DDC read
 // (command 130) keeps its completion at once: its caller waits for the interrupt and reads 0x94 only in the handler.
 //
+// A-HDMINACK (docs/hle-gaps/4.9.md 4.9.14): an E-DDC read that nothing on the bus acknowledges, with a sink that
+// refuses the block (the window's word DDC_REFUSE) or with the cable out, is done at once with 0x94 bits 7 and 6, as
+// the SCDC write the sink refuses, and leaves the DDC buffer as it was. D: the IRQ 239 handler turns those bits into
+// the DDC wait's pattern 2 (0x501d510d..0x501d5118). E147's EDID read waits for it and tries again ("DDC RETRY",
+// 0x501e0854); E143's and E146's waits for pattern 1 alone (0x501d319a) and so sleeps its 1000 ticks out. I: that the
+// transmitter raises the bits for a read as for a write, that it raises them without a cable, and the buffer.
+//
 // The PHY / PLL words beside the lane word (board hdmi.lanes + PHY_WORDS; D: the power step 0x501d174f, the clock
 // steps 0x500640db / 0x500640ec, the format's PLL settings 0x501d5205): storage, reset 0 (I); the lab stub's before
 // the open was reached, which kept the same bytes. Any other word of the lane page is UNKNOWN.
@@ -82,34 +90,42 @@
 // not read; D: the hot-plug handler turns the pin's interrupt off once the cable is in, 0x501d6949, so an unplug is
 // seen through the transmitter, below).
 //
-// The unplug (A-HDMI-1, I): the sink's lines (0x08 bits 3, 4) and the pin fall, and the transmitter sets 0x92 bits
-// 0..3, the hot-plug detect pair (0..1) and the receiver sense pair (2..3). Which bit of a pair a falling line sets is
-// not read, nor whether a rising one sets any (the plug sets none, as before: its path needs none, X). D: the
-// driver enables all four in 0x9a once the cable is in, the status reader takes and clears each pair whole
-// (0x501d1985), and both pairs' callbacks (0x501d648c "hpd_intr_proc", 0x501d64b6 "rxsence_intr_proc") defer the
-// same hot-plug handler, which reads the lines from 0x08; so the bit chosen within a pair does not change the path.
+// The unplug (A-HDMI-1, I): the sink's lines (0x08 bits 3, 4) and the pin fall, and the transmitter sets 0x92 bits 0
+// and 2, one of the hot-plug detect pair (0..1) and one of the receiver sense pair (2..3). A line that changes with
+// the cable in (the doorbell's LINES) sets its pair's low bit when it falls and its high bit when it rises; the pin
+// is the detect line's own. I, from D: E146 and E147, which wait out a short drop of detect with its interrupt off,
+// write 2 to 0x92 once they have read it high again and only then turn the interrupt on (0x501dc70f..0x501dc71c with
+// 0x501d8a16, 0x501e4071..0x501e407e with 0x501e0b59), so bit 1 is what the rise left; the sense pair by its
+// likeness. The plug sets none: the transmitter has no power then (the pin's handler starts it), and its path needs
+// none (X). D: the driver enables all four in 0x9a once the cable is in, the status reader takes and clears each pair
+// whole (0x501d1985), and both pairs' callbacks (0x501d648c "hpd_intr_proc", 0x501d64b6 "rxsence_intr_proc") defer
+// the same hot-plug handler, which reads the lines from 0x08; so the bit chosen within a pair does not change the
+// unplug's path.
 //
 // The lab's window (K_ROMD, written by the debugger): the magic 'HDMI', the cable state, the count of E-DDC reads
-// answered, the length of the sink's EDID, the count of SCDC writes not acknowledged and the EDID itself at EDID (up
-// to EDID_MAX bytes). The doorbell takes
-// (PLUG << 24) from a CPU store: the cable goes in, the sink's lines and the pin go high (the sink's EDID must be in
-// the window by then); (UNPLUG << 24) takes it out (above); any other store, a second plug, an unplug without a
-// cable, or a read, is a bus error.
+// answered, the length of the sink's EDID, the count of SCDC writes not acknowledged, the 128-byte blocks of the EDID
+// the sink refuses to send (bit b for block b), the count of E-DDC reads not acknowledged and the EDID itself at EDID
+// (up to EDID_MAX bytes). The doorbell takes (PLUG << 24) from a CPU store: the cable goes in, the sink's lines and
+// the pin go high (the sink's EDID must be in the window by then); (UNPLUG << 24) takes it out (above); (LINES << 24)
+// | levels, the cable in, puts the sink's lines at levels (0x08's bits 3 and 4); any other store, a second plug, an
+// unplug or LINES without a cable, LINES that change nothing, or a read, is a bus error.
 import { BUS, K_MMIO, K_ROMD, addRegion, allocWindow, buf, ctx } from '../core/mem.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { hex8 } from '../util/hex.mjs';
 
-export const W_MAGIC = 0x00, W_CABLE = 0x04, W_DDC_READS = 0x08, W_EDID_LEN = 0x0c, W_SCDC_WRITES = 0x10, EDID = 0x100, EDID_MAX = 0x400;
+export const W_MAGIC = 0x00, W_CABLE = 0x04, W_DDC_READS = 0x08, W_EDID_LEN = 0x0c, W_SCDC_WRITES = 0x10;
+export const W_DDC_REFUSE = 0x14, W_DDC_REFUSED = 0x18, EDID = 0x100, EDID_MAX = 0x400;
 const WINDOW_SIZE = 0x1000, MAGIC = [...'HDMI'].reduce((v, c, i) => v | c.charCodeAt(0) << (8 * i), 0) >>> 0;
 // the doorbell's commands (bits 31..24)
-export const PLUG = 1, UNPLUG = 2;
-// 0x92's bits a change of the sink's lines sets (A-HDMI-1): the hot-plug detect pair 0..1 and the receiver sense
-// pair 2..3
-const LINES_CHANGED = 0x0f;
+export const PLUG = 1, UNPLUG = 2, LINES = 3;
+// 0x92's bits a change of the sink's lines sets (A-HDMI-1), [the line's bit of 0x08, falling, rising]
+const LINE_CHANGES = [[0x08, 0x01, 0x02], [0x10, 0x04, 0x08]];
 // the transmitter's registers (byte offsets) with a behaviour of their own
 const SINK = 0x08, SUMMARY = 0x90, STATUS = [0x92, 0x94, 0x96], MASK = [0x9a, 0x9c, 0x9e], IRQ_MASK = 0x98;
 const DDC_SEGMENT = 0xa80, DDC_OFFSET = 0xa81, DDC_COUNT = 0xa82, DDC_COMMAND = 0xa83, DDC_BUFFER = 0xc00, DDC_BUFFER_END = 0xc80;
-const DDC_READ = 130, DDC_DONE_OK = 0xa0, HPD = 0x08, RX_SENSE = 0x10;
+const DDC_READ = 130, DDC_DONE_OK = 0xa0;
+// the sink's lines, 0x08's bits 3 and 4: hot-plug detect and receiver sense
+export const HPD = 0x08, RX_SENSE = 0x10;
 const DDC_WRITE = 128, DDC_DONE_NACK = 0xc0, SCDC_SLAVE = 0xa8, SCDC_TMDS_CONFIG = 0x20, UPDCTRL = 0x11, UPDATE_REQUEST = 0x80;
 const UPDATE_DONE = 0x80;
 // the words of the driver's path (X: every word the HDMI init, the hot-plug handler, the EDID read and the IRQ 239
@@ -134,6 +150,7 @@ export class Hdmi {
     this.reg = new Uint8Array(0x1000);
     this.lanes = 1;
     this.plugged = false;
+    this.lines = 0;            // the sink's lines, HPD | RX_SENSE, 0 with the cable out
     this.pin = 0;
     this.status = 0;
     this.enable = 0;
@@ -173,12 +190,14 @@ export class Hdmi {
     this.intc.setLine(this.cfg.hpd.irq, (this.status & this.enable) !== 0);
   }
   byte(r) {
-    if (r === SINK) return this.plugged ? HPD | RX_SENSE : 0;
+    if (r === SINK) return this.lines;
     if (r === SUMMARY) return this.summary();
     return this.reg[r];
   }
   // the SCDC writes the transmitter took (A-HDMIDDCW applies from the first)
   scdcWrites() { return this.win[W_SCDC_WRITES >> 2]; }
+  // the E-DDC reads nothing acknowledged (A-HDMINACK applies from the first)
+  ddcRefused() { return this.win[W_DDC_REFUSED >> 2]; }
   inBuffer(off) { return off >= DDC_BUFFER && off < DDC_BUFFER_END; }
   read(off, size, dbg) {
     if (this.inBuffer(off) && (size === 1 || (size === 4 && !(off & 3)))) {
@@ -230,12 +249,18 @@ export class Hdmi {
     this.ddcPending = DDC_DONE_NACK;
     this.win[W_SCDC_WRITES >> 2] += 1;
   }
-  // the E-DDC read the command starts: the sink's bytes into the buffer, done and success at once
+  // the E-DDC read the command starts: the sink's bytes into the buffer, done and success at once; done and failure
+  // where no one acknowledges it (A-HDMINACK)
   ddcRead() {
     const at = 256 * this.reg[DDC_SEGMENT] + this.reg[DDC_OFFSET], n = this.reg[DDC_COUNT] + 1;
     const len = this.win[W_EDID_LEN >> 2];
-    if (!this.plugged || at + n > len || n > DDC_BUFFER_END - DDC_BUFFER) {
-      this.m.stderr(`om-emu: om1.hdmi UNKNOWN E-DDC read of ${n} bytes at ${at} (cable ${this.plugged ? 'in' : 'out'}, sink EDID ${len} bytes) pc ${hex8(ctx.pc())}`);
+    if (!this.plugged || (at < 32 * 128 && (this.win[W_DDC_REFUSE >> 2] >>> (at >> 7)) & 1)) {
+      this.reg[STATUS[1]] |= DDC_DONE_NACK;
+      this.win[W_DDC_REFUSED >> 2] += 1;
+      return;
+    }
+    if (at + n > len || n > DDC_BUFFER_END - DDC_BUFFER) {
+      this.m.stderr(`om-emu: om1.hdmi UNKNOWN E-DDC read of ${n} bytes at ${at} (sink EDID ${len} bytes) pc ${hex8(ctx.pc())}`);
       throw BUS;
     }
     this.reg.set(this.winBytes.subarray(EDID + at, EDID + at + n), DDC_BUFFER);
@@ -267,22 +292,38 @@ export class Hdmi {
     this.lanes = value >>> 0;
   }
   doorbell(a, value, size, dbg) {
-    const len = this.win[W_EDID_LEN >> 2], cmd = value >>> 24;
-    if (dbg || size !== 4 || (value & 0xFFFFFF) || !(cmd === PLUG ? !this.plugged && len !== 0 && len <= EDID_MAX : cmd === UNPLUG && this.plugged)) {
+    const len = this.win[W_EDID_LEN >> 2], cmd = value >>> 24, levels = value & 0xFFFFFF;
+    if (!dbg && size === 4 && cmd === LINES && this.plugged && !(levels & ~(HPD | RX_SENSE)) && levels !== this.lines) {
+      this.setLines(levels);
+      return;
+    }
+    if (dbg || size !== 4 || levels || !(cmd === PLUG ? !this.plugged && len !== 0 && len <= EDID_MAX : cmd === UNPLUG && this.plugged)) {
       return this.unknown('om1.lab-hdmi-doorbell', 'write', a, size, value, dbg);
     }
     if (cmd === UNPLUG) {             // the cable out: the sink's lines and the pin fall, the transmitter flags the change
       this.plugged = false;
       this.win[W_CABLE >> 2] = 0;
-      this.pin = 0;
-      this.reg[STATUS[0]] |= LINES_CHANGED;
-      this.update();
+      this.setLines(0);
       return;
     }
     this.plugged = true;
     this.win[W_CABLE >> 2] = 1;
-    this.pin = this.cfg.hpd.level_bit;
-    this.status = (this.status | this.cfg.hpd.bit) >>> 0;
+    this.lines = HPD | RX_SENSE;
+    this.setPin(true);
+    this.update();
+  }
+  // the pin at the detect line's level; its status bit is set where it rises
+  setPin(high) {
+    if (high && !this.pin) this.status = (this.status | this.cfg.hpd.bit) >>> 0;
+    this.pin = high ? this.cfg.hpd.level_bit : 0;
+  }
+  // the sink's lines to levels, 0x92's bits for each that changes (A-HDMI-1), the pin with detect
+  setLines(levels) {
+    for (const [line, fell, rose] of LINE_CHANGES) {
+      if ((levels ^ this.lines) & line) this.reg[STATUS[0]] |= levels & line ? rose : fell;
+    }
+    this.lines = levels;
+    this.setPin((levels & HPD) !== 0);
     this.update();
   }
 }

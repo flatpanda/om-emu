@@ -35,8 +35,8 @@ export const PIN_WORDS = 12;            // +0 level, +4 configuration, +8 the ha
 export class GioKeyPins {
   // cfg: the board's gio_keys {pins: [{pin, word, status, enable, bits: [type 0, type 1], irq, shared, level,
   // config0}]} (level: the pin's level at reset, 0 when not given; the machine adds the touch INT, pin 110, at 1;
-  // config0: +0 takes stores, above). Pins whose records name the same status word are one group: one status and one
-  // enable word, one IRQ, each pin's bits its own in them (the group handler 0x500525ee's slots, D). A group's pins
+  // config0: +0 takes stores, above; unlogged: its level changes are not kept in log). Pins whose records name the same
+  // status word are one group: one status and one enable word, one IRQ, each pin's bits its own in them (the group handler 0x500525ee's slots, D). A group's pins
   // must agree on its enable word and IRQ and be group (shared) pins with bits no other pin of it has; a dedicated pin
   // is a group of its own; two groups on one IRQ or one enable word are not modelled (each refused at construction)
   constructor(machine, intc, cfg) {
@@ -108,7 +108,7 @@ export class GioKeyPins {
     const v = level ? 1 : 0;
     if (v === this.level[i]) return;
     this.level[i] = v;
-    this.log.push([pin, v]);
+    if (!this.pins[i].unlogged) this.log.push([pin, v]);
     this.hold(this.groupOf[i]);
   }
   getLevel(pin) { return this.level[this.byPin.get(pin)]; }

@@ -8,7 +8,8 @@
 //           DeviceInfo's counts, OpenSession, an unknown operation (0x2005 as a response), an unregistered 94xx (as
 //           the abort), 20 s with no restart of the controller, then the lever's off and the unplug. E143, E146:
 //           D052 = 1 starts the shooting control and 9481 runs the release. E143 also: the application's events, the
-//           answer word, the live view's buffer (newest of two test pictures, then none). E147 has no shooting
+//           answer word, the live view's buffer (newest of two test pictures, then none; S-HOSTVIEW off,
+//           test_ptppicture.mjs has it). E147 has no shooting
 //           control: 9481 is unknown and D052 not supported
 //   ptpNoCamcSession()  (E143; control) without H-CAMCSTART the set of D052 does not start the shooting control
 //   node emu/test/test_ptphost.mjs [units|session|nocamc]     (OM_EMU_MODEL=E146, E147 for the others)
@@ -18,7 +19,7 @@ const tester = () => {
   let checks = 0;
   return { bad, ok: (cond, what) => { checks++; if (!cond) bad.push(what); }, get checks() { return checks; } };
 };
-const OK = 0x2001, UNKNOWN = 0x2005, NOT_SUPPORTED = 0x200a, LABELS = ['S-PTPHOST', 'A-PTPLINK', 'H-CAMCSTART'];
+const OK = 0x2001, UNKNOWN = 0x2005, NOT_SUPPORTED = 0x200a, LABELS = ['S-PTPHOST', 'A-PTPLINK', 'H-CAMCSTART', 'H-FADDSTART'];
 // RAW/Control's place on the select screen and the counts of DeviceInfo there (X)
 const BODIES = { E143: { downs: 2, name: 'OM-1', operations: 60, events: 17, properties: 295, control: true },
   E146: { downs: 3, name: 'OM-1MarkII', operations: 60, events: 16, properties: 298, control: true },
@@ -79,19 +80,21 @@ export async function ptpHostUnits() {
   return t;
 }
 
-async function open({ camc = true } = {}) {
+// a session with RAW/Control chosen and the host connected; also test_tether.mjs's and test_ptppicture.mjs's
+export async function open({ camc = true, fadd = camc, view = true, card = true, mutant = undefined } = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL } = await import('../src/fw/model.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, card: 'off', nvram: 'off', usb: 'host' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, card: 'off', nvram: 'off', usb: 'host', ...(mutant && { x_mutant: mutant }) }, env);
   pl.open_session();
-  const s = pl.session, lab = s.lab, body = BODIES[MODEL], host = s.ptp_host_install({ camc });
+  const s = pl.session, lab = s.lab, body = BODIES[MODEL], host = s.ptp_host_install({ camc, fadd, view });
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
   // idles until cond() holds, `ms` of lab time at most; true when it does
   const until = (cond, ms) => { for (const to = lab.lab_time() + ms * 1e6; !cond() && lab.lab_time() < to;) idle(50); return cond(); };
   const press = (id) => { for (const action of ['down', 'up']) { const r = pl.run_input({ type: 'key', id, action }); if (r.error) throw new Error(`${id}: ${r.error}`); } };
+  if (!card) { pl.run_input({ type: 'card', action: 'remove' }); idle(1500); }
   const plug = pl.run_input({ type: 'usb', action: 'plug' });
   if (plug.error) throw new Error(plug.error);
   idle(300);
@@ -104,14 +107,14 @@ async function open({ camc = true } = {}) {
   const get = (p) => { const r = host.transact(0x1015, [p]); return `${h(r.response)}:${[...r.data ?? []].join()}`; };
   // the shooting state's reports: event c108 names property d084 with its value
   const states = () => host.events.filter((e) => e.code === 0xc108 && e.params[0] === 0xd084).map((e) => e.params[1]);
-  return { pl, s, lab, host, idle, until, control, get, states, body, MODEL };
+  return { pl, s, lab, host, idle, until, control, get, states, body, MODEL, word16 };
 }
 // E143 (disassembly notation, D; 4.10.11): the application's post, the reader of the shutter's codes and its result,
 // the event table's lookup and its result, the shooting control's answer word, the live view's free buffer and publish
 const POST = 0x50025088, TAKES = 0x50af92b1, TAKEN = 0x50af92e6, FOUND = 0x50b796e6, ANSWER = 0xa320c67c, LV_FREE = 0x51885045, LV_PUBLISH = 0x51885082;
 
 export async function ptpHostSession() {
-  const t = tester(), { ok } = t, x = await open(), { pl, s, lab, host, idle, until, control, get, states, body, MODEL } = x, tag = `PTP host (${MODEL})`, dev = s.usb_dev.dev;
+  const t = tester(), { ok } = t, x = await open({ view: false }), { pl, s, lab, host, idle, until, control, get, states, body, MODEL } = x, tag = `PTP host (${MODEL})`, dev = s.usb_dev.dev;
   const posts = [], taken = [], found = [];
   if (MODEL === 'E143') {
     let code = 0;

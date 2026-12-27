@@ -1211,9 +1211,10 @@ export class MenuLab extends T.TextDisplayLab {
   // The store save's flush (E143 0x5003f677, before its NAND write) is answered with and without a kept state: the
   // firmware saves a store at once from some menu actions too (Reset Wi-Fi Settings, E148's Pixel Mapping), and the write
   // after it has its answer in both (the mutant cflush-kept-only: with one alone, the lab before 2026-12-24)
+  // cflush_listed: the returns another stand-in lists for the code it starts (H-WIFISTART's doorbell handler)
   _k_cflush(hle, r) {
     const k = disasm(r.mdr), saves = k === STORE_SAVE_CFLUSH_RETURN && (this.env.nvram || this.mutant !== 'cflush-kept-only');
-    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !saves) {
+    if (k !== K_CFLUSH_RETURN && !knob('cflush_returns', []).includes(k) && !saves && !this.cflush_listed?.has(k)) {
       const patched = this.patch && this.patch.code(r.mdr) !== null && this.patch.hit((((r.mdr >>> 0) - this.patch.base) | 0) - 1, 1) !== null;
       if (!patched) throw new MenuError(`K-CFLUSH: 0x5004e68a called from ${where(r.mdr)}; only 0x50040863 (return ${h8(K_CFLUSH_RETURN)}) is listed`);
       if (!this.patch_flushes.includes(k)) this.patch_flushes.push(k);

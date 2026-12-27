@@ -12,6 +12,9 @@
 //                  its keeping branch and the card's picture has Orientation 8; roll -52: 6; the control with
 //                  --rotate off: the getter's 11 (PER_ROTATE's init not run), the EXIF set's other branch and
 //                  Orientation 1. No poke
+//   orientShots    (firmware) on the TG bodies (E145, E129, E132; docs/model-survey.md finding 202), whose takepic and
+//                  EXIF set are not read: one session, S2 at the poses 0 to 3, and the pictures' Orientation 1, 6, 3, 8;
+//                  the control, --rotate off at the pose 0: Orientation 1
 //   node emu/test/test_orient.mjs [--session]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,7 +40,8 @@ export async function orientUnits() {
   const inp = (t) => JSON.stringify(stepInputs(parseToken(t)));
   ok(inp('tilt:roll=52') === JSON.stringify([{ type: 'tilt', roll: 52, pitch: 0 }]), `tilt:roll=52: ${inp('tilt:roll=52')}`);
   ok(inp('tilt:pitch=-7.5,roll=90') === JSON.stringify([{ type: 'tilt', roll: 90, pitch: -7.5 }]), `tilt:pitch=-7.5,roll=90: ${inp('tilt:pitch=-7.5,roll=90')}`);
-  for (const t of ['tilt', 'tilt:', 'tilt:yaw=3', 'tilt:roll=', 'tilt:roll=1,roll=2']) {
+  ok(inp('tilt:heading=250,roll=5') === JSON.stringify([{ type: 'tilt', roll: 5, pitch: 0, heading: 250 }]), `tilt:heading=250,roll=5: ${inp('tilt:heading=250,roll=5')}`);
+  for (const t of ['tilt', 'tilt:', 'tilt:yaw=3', 'tilt:roll=', 'tilt:roll=1,roll=2', 'tilt:roll=1,heading=2,heading=3']) {
     let e = null;
     try { parseToken(t); } catch (x) { e = x; }
     ok(e instanceof TokenError && /tilt:roll=R|given twice/.test(e.message), `${t} is refused: ${e?.message}`);
@@ -102,6 +106,30 @@ export async function orientSession() {
   return { checks, bad };
 }
 
+// [roll, Orientation] by PER_ROTATE's pose
+const SHOTS = [[0, 1], [-90, 6], [180, 3], [90, 8]];
+export async function orientShots() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { openSession } = await import('../host/session.mjs');
+  for (const [tag, opts, shots] of [['the default --rotate', {}, SHOTS], ['--rotate off', { rotate: 'off' }, [[0, 1]]]]) {
+    const ses = await openSession({ nvram: 'off', say: () => {}, ...opts });
+    try {
+      const step = (t) => { const r = ses.step(t); if (!r.ok) throw new Error(`${tag}: ${t}: ${r.error}`); return r; };
+      const pictures = () => step('card-ls').card.map((f) => f.path).filter((p) => /\.JPG$/i.test(p));
+      step('wait:2000');
+      for (const [roll, want] of shots) {
+        const before = pictures();
+        for (const t of [`tilt:roll=${roll}`, 'wait:600', 's2', 'wait:4000']) step(t);
+        const made = pictures().filter((p) => !before.includes(p));
+        ok(made.length === 1 && step(`exif:${made[0]}`).exif?.Orientation === want, `${tag}, roll ${roll}: ${made.map((p) => `${p} Orientation ${step(`exif:${p}`).exif?.Orientation}`).join(', ') || 'no picture'}, want ${want}`);
+      }
+    } finally { ses.close?.(); }
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const u = await orientUnits(), i = await orientSites();
   console.log(`the tilt token: ${u.checks - u.bad.length}/${u.checks}; the orientation tag's sites on E143, E146, E147: ${i.checks - i.bad.length}/${i.checks}`);
@@ -109,7 +137,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   let fail = u.bad.length + i.bad.length;
   if (process.argv.includes('--session')) {
     const { MODEL } = await import('../src/fw/model.mjs');
-    const s = await orientSession();
+    const s = await (ORIENT_SITES[MODEL] ? orientSession : orientShots)();
     console.log(`the picture's orientation in a ${MODEL} session: ${s.checks - s.bad.length}/${s.checks}`);
     s.bad.forEach((x) => console.log('  ', x));
     fail += s.bad.length;

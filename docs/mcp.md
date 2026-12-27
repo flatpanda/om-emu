@@ -21,7 +21,7 @@ Other clients take the same command in their configuration:
 
 `OM_EMU_MODEL` is the model a start without one uses (E143 when it is not set). The client can read and write files with
 the server's rights: the card, settings and picture files a call names, and the files of the `dump:`, `shot:`,
-`card-get:`, `card-put:` and `card-photo:` tokens.
+`card-get:`, `card-put:`, `card-photo:`, `settings-save:` and `settings-load:` tokens.
 
 ## Tools
 
@@ -56,6 +56,7 @@ The tokens are those of `bin/session.mjs` (`emu/README.md`, "Scripted sessions")
 | `wait:1000` | lab time, in ms |
 | `power:off`, `restart` | a power cycle |
 | `expect:gui~MENU`, `setting:MODE_MOVIE`, `read:0xa32de590:4` | a check, a setting, memory |
+| `settings-save:all=mine.txt`, `settings-load:mine.txt` | the camera's settings to a text file and back (E143, E146, E147) |
 
 What to know when reading the answers:
 

@@ -168,7 +168,9 @@ export const CALLS2_FORMAT = 'om-emu-player-inputs/1';
 // same frames; with OM_IOEXP_TASK=off it is e8b21559c1a00344 (these two alone: 2c0f5f49ea05676c); and dbg_init in the
 // start's stage 0_7 (4.6.33) with DISPLAY_CHANGE as a kernel task (K-CHGTASK; docs/hle-gaps/4.1.md 4.1.54): 1.7 us more
 // lab time, the same frames, GUI state and hook log; with OM_IOEXP_TASK=off it is cf9eb1905dbc982a, these two alone
-export const WORKLOAD_DIGEST = '78a4679ac3d9ad11';
+// 2026-12-26: the sound IC's transfers end on the core the driver names (docs/hle-gaps/4.5.md 4.5.9): 0.3 us more lab
+// time, one of the 148 frames, the same GUI state and number of hook stops, other last entries of the hook log
+export const WORKLOAD_DIGEST = 'd19c2c78f277d7f7';
 // The play parser's defaults and the keys the recording adds: the ctor's kwargs must have exactly
 // these keys.
 export const PLAYER_PARSER = { lang: 'en', device: 'tft', evf_layout: false, a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall',

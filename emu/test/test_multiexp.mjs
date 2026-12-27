@@ -13,8 +13,12 @@
 //                   were at the request, which the same sum with 4096 for 1.0 is not, and the file is its picture
 //   viewSession     the rec view on the composites the page gets (S-RECVIEW): the first frame's own picture (Mode 8194),
 //                   then the combination, brighter than it. Control: the mutant recview-unfilled leaves both black
-//   burstSession    the same in a burst (SH1, drive 40) and in silent Sequential (32), whose frames come by TAKE_PROXY's events:
-//                   no file of a frame's own, one at the Mode 4097 request
+//   burstSession    two pairs in a burst (SH1, drive 40; SH2, 41) and one in silent Sequential (32), whose frames come by
+//                   TAKE_PROXY's events: no file of a frame's own, one a pair at the Mode 4097 request. The burst exposes
+//                   on past the two shots until S2 is up; those frames have the shot id 0, end without their 0xb00 and
+//                   0x700 planes and get no picture: takepic runs for the two ids alone, and none of the errors of a take
+//                   without a record is logged (4.3.96). Control, SH1: the mutant uhs-all-ends stops at takepic's AF
+//                   maker-note fill, which has no record
 //   aloneSession    the setting written without the menu: the application asks for the first shot's own file, and the
 //                   next two shots make one
 //   overlaySession  after the first shot's rec view the live view is shown again under the overlay plane the application
@@ -24,7 +28,7 @@
 //   controlSession  the mode off: two shots, two files, none of the stand-ins in use
 //   node emu/test/test_multiexp.mjs [units|pair|view|alone|burst|overlay|control]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
-import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
+import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { gainFields, sourceGain, COMBINE, GAIN_ONE } from '../src/lab/multiexp.mjs';
 import { RecFile } from '../src/lab/rec.mjs';
 import { sceneRaw, rawPicture, resized, placeOf } from '../src/lab/rawscene.mjs';
@@ -36,6 +40,9 @@ import { DRIVE, setGroup } from './test_seqframes.mjs';
 
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };       // (test_take_native.mjs's)
 const FRAMES = 266, AUTO_GAIN = 267, REC_STILL = 16;
+// TAKE_MAIN's takepic, and what it and its fills log for the shot id 0 (docs/hle-gaps/4.3.md 4.3.96)
+const TAKEPIC = A(0x503BCD51), NO_RECORD = [0x25000402, 0x25000409, 0x31100103, 0x25002402, 0x1E003005, 0x25000501];
+const codes = (E) => [...new Set(E.map((e) => `0x${e[0].toString(16)}`))].join(' ') || 'none';
 const NAMES = ['S-RAWSCENE', 'A-RAWSCENE-1', 'S-SUMSTAT', 'A-IMGRAW-1'];
 const tester = () => { const t = { checks: 0, bad: [], ok: (cond, what) => { t.checks++; if (!cond) t.bad.push(what); } }; return t; };
 
@@ -299,17 +306,36 @@ export async function aloneSession() {
 
 export async function burstSession() {
   const t = tester(), { ok } = t;
-  for (const drive of [40, 32]) {
-    const tag = `2 frames in the drive ${drive}`;
+  for (const [drive, mutant] of [[40, null], [41, null], [32, null], [40, 'uhs-all-ends']]) {
+    const tag = `2 frames in the drive ${drive}${mutant ? `, ${mutant}` : ''}`, ids = [], sh = drive !== 32;
     let x = null;
     try {
-      x = await open([[FRAMES, 2]], true, {}, undefined, drive);
+      x = await open([[FRAMES, 2]], true, { x_mutant: mutant }, undefined, drive);
+      const take = x.ca.take, E = x.lab.kernel.errors, e0 = E.length;
+      // (a burst's frame gives takepic a pointer to its frame object, whose first word is the shot's id; StlTake, which
+      // silent Sequential goes through, gives 0)
+      x.lab.observe(TAKEPIC, (l, r) => ids.push(r.d0 >>> 0 ? l.sim.u32(r.d0 >>> 0) >>> 0 : null), 'takepic');
+      if (mutant) {
+        let stop = null;
+        try { x.shot(); } catch (e) { stop = e.message; }
+        ok(/AF maker-note fill 0x[0-9a-f]+ without a shot's record/.test(stop ?? '') && ids.at(-1) === 0 && ids.length > 1 && !ids.slice(0, -1).includes(0), `${tag}: takepic for a frame without a shot stops the session: ${ids.join()}; ${(stop ?? 'no stop').slice(0, 300)}`);
+        ok(NO_RECORD.some((c) => E.slice(e0).some((e) => e[0] === c)), `${tag}: with an error of a take without a record: ${codes(E.slice(e0))}`);
+        x.pl.close_session();
+        continue;
+      }
       const a = x.shot(), [combine, file] = a.asked;
+      let b = null;
       ok(x.lab.get(DRIVE) === drive && modes(a) === `${COMBINE.mode}, ${COMBINE.still}` && combine.shots[0] === file.shots[0], `${tag}: the two frames combined, then the file asked for: ${x.lab.get(DRIVE)} ${JSON.stringify(a.asked)}`);
       ok(a.asked.every((q) => q.files === 0) && a.files === 1 && card_files(x) === 1, `${tag}: no file of a frame's own, one of the two: ${a.asked.map((q) => q.files)}, ${a.files} ${card_files(x)}`);
-      // (TAKE_MAIN goes on past the two shots at 40: the AF maker-note fill without a record, 4.3.94)
-      const skips = x.ca.take.afinfo_skips;
-      ok((skips > 0) === (drive === 40) && x.pl.stand_ins_in_use().includes('S-AFMKNT') === (skips > 0), `${tag}: S-AFMKNT for the frames without a shot, and listed: ${skips}`);
+      if (sh) {
+        b = x.shot();
+        ok(b.files === 2 && card_files(x) === 2 && modes(b) === `${COMBINE.mode}, ${COMBINE.still}`, `${tag}: the second pair's file: ${b.files} ${card_files(x)} (${modes(b)})`);
+        ok(take.uhs_frames > 4 && take.uhs_quiets >= 2, `${tag}: frames past the two pictures, their planes without an end: ${take.uhs_frames} frames, ${take.uhs_quiets} planes`);
+      }
+      ok(sh ? ids.join() === [...a.asked, ...b.asked].filter((q) => q.mode === COMBINE.mode).flatMap((q) => q.shots.slice(1)).join() : ids.join() === ',', `${tag}: takepic for the pictures' shots alone: ${ids.map(String)}`);
+      const bad = E.slice(e0).filter((e) => NO_RECORD.includes(e[0]));
+      ok(bad.length === 0, `${tag}: none of the errors of a take without a record: ${codes(bad)}`);
+      ok(!x.pl.stand_ins_in_use().includes('S-AFMKNT'), `${tag}: S-AFMKNT not in use`);
     } catch (e) { t.bad.push(`${tag}: ${e.message.slice(0, 600)}`); t.checks++; }
     x?.pl.close_session();
   }

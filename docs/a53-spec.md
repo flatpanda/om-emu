@@ -82,8 +82,9 @@ embedded (`CONFIG_IKCONFIG`, recovered to `scratchpad/a53/img/kconfig.txt`, X).
 - **Reset / release and power (D, `0x5003bd93` and `0x5003bcd9`).** `SYS_CA53_start` writes `0x9880034c = 2` and
   `0x98800360 = 0x200000`, the same `0x988003xx` gates "CPU 2"/"CPU 3" use (`docs/om1-cores-spec.md` §4 item 4); then
   sets ISC "up" flags and calls `0x5003bcd9`, which pokes `0x98800438/400/3c0/394` and a run of `0x988003xx`/`0x988004xx`
-  clock/reset bits and finally `0x50064057(2,1)`. Exact bit meanings are **?**. The UART select writes `0x9a500614`
-  (`ARM_UART1`) to steer the ARM shell to one of SIODBG/IIC7/SD0..2.
+  clock/reset bits, with `0x50064057(2,1)`, the power domain's switch, among them; the words it waits for are in
+  hle-gaps/4.10.md 4.10.15. The other bits' meanings are **?**. The UART select writes `0x9a500614` (`ARM_UART1`) to
+  steer the ARM shell to one of SIODBG/IIC7/SD0..2.
 - **EL3 / PSCI (D).** There is a real **ARM Trusted Firmware BL31** in the bundle: `v2.2(release)` built 2024-04-08,
   strings `BL31: %s`, `arm_arch_svc`, `std_svc`, `PSCIv1.1`; its reset head sets `SCTLR_EL3`/`VBAR_EL3`/`SCR_EL3`
   (X, `objdump` of `scratchpad/a53/img/bl31a.bin`). PSCI `method = "smc"` → BL31 at EL3. A second BL31 variant adds an
@@ -344,7 +345,7 @@ Read from both ends: the A53 handlers (`isc_socket`/`isc_cgi`, armhf) and the MN
 helper is `0x517dd738` (socket) and the CGI loops are `0x517dc442` / `0x517dc636`; all bottom out in the ISC service
 stubs `ISC_send_timeout` `0x5002bf41 -> 0x50aa2fe0` and `ISC_receive` `0x5002bf4f -> 0x50aa303c` (and `alloc`/`attach`
 `0x5002bf77`/`0x5002bf81` for bulk data). The JS service that answers as the A53 does is S-A53ISC
-(`emu/src/lab/a53isc.mjs`, not wired; its tests replay these exchanges).
+(`emu/src/lab/a53isc.mjs`, wired behind `--wifi native`, hle-gaps/4.10.md 4.10.15; its tests replay these exchanges).
 
 **Socket record** (64 B, port 3 in, port 4 out to node 1). `+0` u32 op 1..16; `+4..+0xb` the MN's request id, echoed
 (X); `+0xc` a byte the A53 sets to 1 in every reply: it copies each request into one of 12 slots and marks the slot busy
@@ -618,6 +619,8 @@ an address), and a Bluetooth controller for every blebridge command past the sta
 not decoded; S-A53ISC sends none of them. Not read: the other blebridge cmds' data layouts (`0x16080..0x1637c`), which
 MN code sends which remocon, upnp, mdns and blebridge request and when, what the MN does with remocon's port-2 answer,
 the strings' meaning (parameters `0xfd`, `0x62f1`), and remocon's cache-maintenance failures (results 1 and 2; not run).
+E147's MN sends command 12, the start of the advertising, 1 s after a start's -102 (X in the lab; the record `+4` 1,
+`+8` 1, `+0xc` 0, then the name and the pass key as digits); its answer without a controller is not measured.
 
 ## 10. Open questions
 

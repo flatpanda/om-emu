@@ -99,7 +99,7 @@ export async function mdetMk2Session() {
     ok(menu !== SHOOTING && lab.state() === SHOOTING && pl.phase === 'running', `MENU opens (0x${menu.toString(16)}) and closes (0x${lab.state().toString(16)})`);
     ok(pl.app_blocked() === null, `the application waits for nothing but its own work: ${JSON.stringify(pl.app_blocked())}`);
     const used = pl.stand_ins_in_use();
-    ok(['S-TAKEMDET', 'H-CPU3MDET', 'S-DML', 'S-LEARNDATA'].every((x) => used.includes(x)) && !used.includes('S-SUBJECT') && !used.includes('S-MDETDL') && s.cpu3.errlogs.length === 0,
+    ok(['S-TAKEMDET', 'H-CPU3MDET', 'S-DML'].every((x) => used.includes(x)) && !used.includes('S-SUBJECT') && !used.includes('S-MDETDL') && s.cpu3.errlogs.length === 0,
       `the stand-ins named, no error log on core 3: ${used.filter((x) => /MDET|DML|SUBJ|LEARN/.test(x))}, ${JSON.stringify(s.cpu3.errlogs.slice(0, 4))}`);
   });
 

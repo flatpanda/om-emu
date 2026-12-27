@@ -7,9 +7,10 @@ measured its timing on cameras. The rules, the datapath, the stream engine and t
 follows his Python line for line and gives the same result and state on every call his own test suite makes
 (`tools/fenykl/README.md`).
 
-So far only the E-M5 III (E137) is wired: its jobs 0 to 10 run through the firmware's own code
-(`emu/host/dspjob.mjs`). No lab session reaches a job by itself yet, because the paths that submit jobs (focus
-stacking, Live Composite, High Res Shot, the hardware copy) are stood in or not run.
+Wired are the E-M5 III (E137), whose jobs 0 to 10 run through the firmware's own code (`emu/host/dspjob.mjs`), and the
+copy of the PEN-F, E-M5 II and E-M10 II (E122, E118, E120), whose engine has one slot and an interrupt
+(`docs/model-survey.md` finding 204). No lab session reaches a job by itself yet, because the paths that submit jobs
+(focus stacking, Live Composite, High Res Shot, the hardware copy) are stood in or not run.
 
 ## How a job runs
 
@@ -55,4 +56,5 @@ one and why.
 
 `emu/test/test_fenykl.mjs --jobs` checks jobs 8, 6 and 1, and holds the gaps of jobs 10 and 4 as they are, so a
 model update shows up there. Jobs 3, 5 and 7 expect state from the job before them in the focus-stack order 4, 5,
-3, 6, 7, so they can only run as a chain once job 4 does.
+3, 6, 7, so they can only run as a chain once job 4 does. `--copy` checks the one-slot engine's copy on E122, E118 and
+E120.

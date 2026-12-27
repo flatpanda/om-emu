@@ -120,7 +120,7 @@ const live = (x) => { x.pl.run_input({ type: 'scene', change: { liveview: true }
 // the maker note mn's StackedImage (CameraSettings' tag 0x0804, two LONGs at an offset in the note: the kind, the
 // frames), found by its directory entry's first eight bytes, or null
 const STACKED_ENTRY = [0x04, 0x08, 4, 0, 2, 0, 0, 0];
-function stackedImage(mn) {
+export function stackedImage(mn) {
   const u32 = (o) => (mn[o] | mn[o + 1] << 8 | mn[o + 2] << 16 | mn[o + 3] << 24) >>> 0;
   const at = mn.findIndex((_, k) => STACKED_ENTRY.every((v, j) => mn[k + j] === v));
   return at < 0 ? null : [u32(u32(at + 8)), u32(u32(at + 8) + 4)];

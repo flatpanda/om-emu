@@ -112,15 +112,28 @@ export function funcDirect(img) {
 // - rec: the recording byte (0xa269ad70, the context less 24; less 20 on others), which holds the poll's store of the
 //   time left back: the remain query puts the card's movie time at the context's +20 and, only where the byte is 0, at
 //   +16 (`mov (20,aN),dM; mov dM,(16,aN)`, 0x50325947, the byte read just before by its getter 0x503282bb; one getter
-//   at every such store of a body). Its values are the recorder's (E144's setter 0x503281b5 of the next request's byte,
-//   E118's 0x50535bbf of the byte): 0 at the end, 1 (E144 0x5033d12b, E118 0x50547bd4), 2 (0x5033b84f, 0x50547e14)
-//   and on most bodies 3 and 4 (D); that 1 is the running recording's and 2 the stop's is from the handlers' order (I)
+//   at every such store of a body). A frame's set-up copies it from the next request's byte, one above it
+//   (0x50328a8c), which the recorder's setter writes (E144 0x503281b5; the E118 family's, 0x50535bbf, the byte itself)
+// - run: the byte's value while an ordinary movie runs: the constant at the setter's one call where the recorder takes
+//   the encoder's start (its note 2) with status 0: 3 on nine bodies (E144 0x503387d5, E130 0x50332c39), 2 on E125,
+//   E145, E129, E132 (E125 0x50345881) and the E118 family (0x50547e14). 1 is a recorder's error on all 16 (E144
+//   0x5033d12b, E118 0x50547bd4), 0 the end. The call has three forms: after a test of the slow or quick start's byte
+//   (`mov 53,a2; add a3,a2; mov d0,d3; movbu (a2),d0; clr d2; cmp d2,d0; bne; mov N,d0`, seven bodies), in a function
+//   of its own which then clears the start conditions' byte (`mov N,d0; call; clr d0; movbu d0,(52,a2); ret`, six), or
+//   after the status's test alone (`cmp 0,d1; bne; mov N,d0; call; mov d0,d2; call`, the E118 family)
 // X, a scan of the images: one such callback on every ported body but E146 and E147 (where it takes 1 off two words
 // and the time is the video's frames, movieLeft and movieFrames). E143 has one too, but its query reads no word of it:
 // the one reader divides it by 600 (0x5044c56f). Returns undefined where no callback or no reader is; throws for two
 // of either and where the callback is not entered or stored as above
 const SECOND_ENTRY_SPAN = 0x80, SECOND_FILL_SPAN = 0x28;   // (E144: the core 0x4f bytes after the entry; the fill's store 0x20 bytes after its load)
 const SECOND_GATE_SPAN = 0x28, SECOND_REC_SPAN = 0x40;     // (E144: the store 0x1d bytes after the getter's call; the byte 24 before the context)
+const RUN_CALL = [0xdd, null, null, null, null, null, null];   // a long call, as every one of the 16
+const RUN_FORMS = [                                            // [before the constant, after it]
+  [[0x9a, 0x35, 0xf1, 0x7e, 0x83, 0xf0, 0x42, 0x08, 0xa8, 0xc9, 0x0d], RUN_CALL],
+  [[0xde, 0x00, 0x00, 0x96], [...RUN_CALL, 0x00, 0xf8, 0x52, 0x34, 0xdf, 0x20, 0x08]],
+  [[0xa5, 0x00, 0xc9, 0x13], [...RUN_CALL, 0x82, 0xdd]],
+];
+const RUN_SETTER_SPAN = 0x30;                                  // (E144: the setter's store 0x17 bytes after its entry)
 export function movieSecond(img) {
   const rule = 'movieSecond', n = null, D = (o) => h8(0x50000000 + o), cores = [];
   for (let o = 0; o + 22 <= img.length; o++) {
@@ -169,7 +182,148 @@ export function movieSecond(img) {
   }
   if (recs.size !== 1) throw new Error(`${rule}: ${recs.size} bytes hold the time left's store back (${[...recs].map(([x, at]) => `${h8(x)} at ${at.map(D)}`).join('; ')}), want one`);
   if (stores.length !== 1) throw new Error(`${rule}: the callback ${D(entry)} is stored into a record at ${stores.map(D)}, want one`);
-  return { fn: 0x50000000 + entry, time, rec: [...recs.keys()][0] };
+  // the running value: the setter's call in one of the forms
+  const rec = [...recs.keys()][0], runs = [];
+  const sets = (f) => { for (let k = f; k < f + RUN_SETTER_SPAN && !isRet(img, k); k++) if (bytesAt(img, k, [0xfc, 0x8a]) && (u32(img, k + 2) === rec || u32(img, k + 2) === rec + 1)) return true; return false; };
+  for (const [before, after] of RUN_FORMS) {
+    const pat = [...before, 0x80, n, ...after];
+    for (let o = img.indexOf(pat[0]); o >= 0 && o + pat.length <= img.length; o = img.indexOf(pat[0], o + 1)) {
+      if (bytesAt(img, o, pat) && sets(callAt(img, o + before.length + 2).to)) runs.push(o + before.length);
+    }
+  }
+  if (runs.length !== 1) throw new Error(`${rule}: ${runs.length} calls set the recording byte at a movie's start (${runs.map(D)}), want one`);
+  return { fn: 0x50000000 + entry, time, rec, run: img[runs[0] + 1] };
+}
+
+// The rate of S-RELSEQ's recording on the same bodies (fact 'movie_second_rate', src/lab/camapp.mjs movsecond_rate;
+// docs/model-survey.md finding 203). E144's addresses, D unless tagged:
+// - true24: when the movie mode's rate code 24 is 24.00 pictures a second and not 23.976, by the function that turns the
+//   code into the row of the rates (0x5032655d; its rows' doubles are 23.97, 24, 25, 29.97, 50 and 59.94): 'c4k' at the
+//   picture size code 9 (4096 x 2160) alone, 'always' on E148, which has a code 23 for the other, 'never' on the E118
+//   family, whose rows have no 24.00
+// - speed: the setting of a slow or quick movie, read by the mode in the getters after the rate's (0x5032a069): 61554,
+//   the speed in percent, 100 (normal) in an ordinary movie's modes (X), and on E148 27682, the rate it is recorded at,
+//   0 in them (0x5032e739 takes 0 as 100 percent)
+// X, a scan of the 16 images: one of each on every one. Throws for none or two
+const RATE_TRUE24 = {                                                                 // from what the code 24 gives, or from the bra before it
+  c4k: [0x1d, 0xa5, 0x09, 0xc9, 0x06, 0x80, 0x01, 0xca, 0x13, 0x00, 0xca, 0x10, 0x80, 0x02],
+  always: [0xca, 0x1b, 0x00, 0xca, 0x14, 0x80, 0x01, 0xca, 0x10, 0x80, 0x02, 0xca, 0x0c, 0x80, 0x03],
+  never: [0xca, 0x17, 0x00, 0xca, 0x10, 0x80, 0x01, 0xca, 0x0c, 0x80, 0x02, 0xca, 0x08, 0x80, 0x03],
+};
+const RATE_GETTER = [0x81, 0xfc, 0xcc, 0x61, 0xf0, 0x00, 0x00, 0x90, 0x00, 0x1d, 0xdd, null, null, null, null, 0xc0, 0x0c, 0x14, 0xdf, 0x00, 0x04], RATE_SPEED_SPAN = 0x160;   // (E148: 0x150 bytes between the two)
+export function movieSecondRate(img) {
+  const rule = 'movieSecondRate', n = null, D = (o) => h8(0x50000000 + o);
+  const film = Object.entries(RATE_TRUE24).flatMap(([k, pat]) => { const o = oneAt(img, pat, rule, `functions of the rate's row (${k})`); return o === null ? [] : [[o, k]]; });
+  if (film.length !== 1) throw new Error(`${rule}: ${film.length} functions of the rate's row (${film.map(([o, k]) => `${k} ${D(o)}`)}), want one`);
+  const rate = oneAt(img, RATE_GETTER, rule, 'getters of the movie mode\'s rate'), speeds = [];
+  if (rate === null) throw new Error(`${rule}: no getter of the movie mode's rate`);
+  for (let o = rate + 1; o < rate + RATE_SPEED_SPAN; o++) {
+    const [setting, p] = bytesAt(img, o, [0x81, 0xfc, 0xcc, n, n, 0x00, 0x00]) ? [u32(img, o + 3), o + 7] : bytesAt(img, o, [0x81, 0x2c]) ? [img[o + 2] | img[o + 3] << 8, o + 4] : [null, o];
+    if (setting !== null && bytesAt(img, p, [0x90, 0x00, 0x1d, 0xdd, n, n, n, n, 0xc0, 0x0c, 0x1c, 0xdf, 0x00, 0x04])) speeds.push([o, setting]);
+  }
+  if (speeds.length !== 1) throw new Error(`${rule}: ${speeds.length} getters of the movie mode's speed (${speeds.map(([o]) => D(o))}), want one`);
+  const [[, setting]] = speeds, zero = [];
+  if (setting !== 61554) for (let o = rate; o < speeds[0][0]; o++) if (bytesAt(img, o, [0x1c, 0xa0, 0x00, 0xc9, 0x07, 0x80, 0x64])) zero.push(o);
+  if (setting !== 61554 && zero.length !== 1) throw new Error(`${rule}: the setting ${setting} is not known to be an ordinary movie's at 0`);
+  return { true24: film[0][1], speed: { setting, normal: zero.length ? 0 : 100 } };
+}
+
+// The time code of S-RELSEQ's recording (fact 'movie_second_timecode', src/lab/camapp.mjs movtc_run; docs/model-survey.md
+// finding 203) on the bodies whose movie module keeps the recorded time (movieSecond, given as second), by the users of
+// the trace strings its functions open with. D from E144's code and E118's; the others' by the same forms:
+// - begin (E144 0x50327b3f, "*RS", no argument): the setting 884's time code (or in Free Run the clock's) through the
+//   library's operation 4 into the raw count, the movie context's +32: raw
+// - update (0x50327a4b, "*CT", no argument): with the recording byte not 0 the raw count through operation 1 into the
+//   context's +24, seconds, and +28, the frame, which the movie time query hands to the GUI
+// - end (0x50327bda, "*RE", d0 the last picture's count): in Rec Run alone, one more than it kept in the setting 884 and
+//   in +24 and +28
+// - the raw count itself is counted as each picture is sent, in line in the picture's function ("*E0" 0x50326a69 and
+//   "*EI" 0x50326a86): one more, at the rate codes 50 and 60 only for every second picture
+// X, a scan of the 16 images: one user of each on eleven of them; E129, E130, E132, E133 and E145 hold *RS, *CT and *RE
+// without a user and the other two not at all, and show no time code while recording. Returns undefined where none has a
+// user; throws where some have, for two users of one and for another form
+const TC_TRACE = [0x2c, 0x00, 0x20, 0xfc, 0xdc, null, null, null, null, 0xdd];         // mov 8192,d0; mov STRING,a0; call
+const TC_BEGIN_SPAN = 0x9c, TC_COUNT = [0xa0, 0x32, 0xc8, 0x06, 0xa0, 0x3c, 0xc9, null], TC_COUNT_SPAN = 0x50;
+export function movieSecondTimecode(img, second) {
+  const rule = 'movieSecondTimecode', n = null, D = (o) => h8(0x50000000 + o), { base } = imageBase(img), context = second.time - 8;
+  const loads = (s) => findString(img, s, { nul: true, after: true }).flatMap((o) => loadsOf(img, (base + o) >>> 0)).filter((p) => img[p + 1] === 0xdc);
+  const users = ['*RS', '*CT', '*RE', '*E0', '*EI'].map((s) => [s, loads(s)]);
+  if (users.every(([, l]) => !l.length)) return undefined;
+  if (users.some(([, l]) => l.length !== 1)) throw new Error(`${rule}: the time code's traces are loaded at ${users.map(([s, l]) => `${s} ${l.map(D)}`).join('; ')}, want one each`);
+  const [begin, update, ending, half, whole] = users.map(([, [p]]) => p), end = ending - 4;
+  for (const [s, at, o] of [['*RS', begin - 3, begin - 3], ['*CT', update - 3, update - 3], ['*RE', end, end + 1]]) {
+    if (!isRet(img, at - 3) || !bytesAt(img, o, TC_TRACE)) throw new Error(`${rule}: no function opens with the trace ${s} at ${D(at)}`);
+  }
+  if (img[end] !== 0x82) throw new Error(`${rule}: the time code's end at ${D(end)} does not keep its count, d0`);
+  // begin's store of the raw count: the context's getter, `mov (d8,sp),a0; mov (d8,sp),d0; mov d0,(32,a0)`
+  const stores = [];
+  for (let o = begin; o < begin + TC_BEGIN_SPAN; o++) {
+    if (bytesAt(img, o, [0x5c, n, 0x58, n, 0xf8, 0x10, 0x20]) && bytesAt(img, callAt(img, o - 5)?.to ?? -1, [0xfc, 0xcc, ...le32(context), 0x60])) stores.push(o);
+  }
+  if (stores.length !== 1) throw new Error(`${rule}: the time code's start at ${D(begin - 3)} puts the context's +32 at ${stores.map(D)}, want one`);
+  // the count: both traces after one halving at 50 and 60, each with the context's +32 counted up beside it
+  const from = [...Array(TC_COUNT_SPAN).keys()].map((k) => half - k).filter((o) => bytesAt(img, o, TC_COUNT));
+  const counted = (p) => bytesAt(img, p - 10, [0xf8, 0x05, 0x20, 0x2c, 0x00, 0x20, 0x44, 0xf8, 0x15, 0x20]) || (bytesAt(img, p - 3, [0xf8, 0x02, 0x20]) && bytesAt(img, p + 6, [0x40, 0xf8, 0x12, 0x20]));
+  if (from.length !== 1 || !counted(half) || !counted(whole) || whole - half > TC_COUNT_SPAN || whole < half) {
+    throw new Error(`${rule}: no count of a picture, halved at 50 and 60, at ${D(half)} and ${D(whole)}`);
+  }
+  return { begin: 0x50000000 + begin - 3, update: 0x50000000 + update - 3, end: 0x50000000 + end, raw: (context + 32) >>> 0 };
+}
+
+// The movie recorder's file on the same bodies, as S-MOVFILE makes it (fact 'movie_second_file'; docs/model-survey.md
+// finding 203): movieFile's steps, which these bodies' AVM recorder makes with E143's blocks and codes but other code.
+// D from E144's code, E142's and E118's; the others' by the same forms:
+// - open (E144 0x503e747f, d0 the path, 0 or 1, d1 the file's index, a0 the name's buffer) fills the block at block +
+//   S * path + 64 * index (+0 op 1, +2 the drive's byte, +4 the folder's name, +16 and +20 the clock's time), has the
+//   file module open the next DCF number's fnode (code 58) and answers the name in a0's buffer, with the extension MOV;
+//   0 is its good answer. Three forms, by the index's bound and by S: 200 files and 12800 bytes (E144, E148), 13 and
+//   832, 5 and 320 (the E118 family)
+// - drive: the byte of path 0 it takes the drive from; null on the E118 family, which has one slot and reads a setting
+// - fill, kind: the stop's completion, for each file (0x503e6a5f..0x503e6ae1): the fnode's cluster and size filled from
+//   the file, op 2 in the block, kind in the fnode's +88, the registration (code 51)
+// - remove: a cancelled recording's (0x503e6b9b..): the file removed by its name, then op 8 and code 56
+// - quality: the setting of 96 kHz sound (7521, MODE_AUDIO_QUALITY), where the image reads one (E144 0x5030f92a; five
+//   bodies: E144, E148, E139, E134, E137), else null: 48 kHz and 16 bits
+// A recording's least length is no table here: the stop is taken from the first picture on, and the completion drops
+// only a file with nothing but its header (0x503e88da)
+// X, a scan of the 16 images: one of each on every one. Throws for none or two
+const FILE_OPEN = [
+  [[0xfa, 0xc9, 0xc8, 0x00, 0xc0, 0x05, 0xcc, null, 0x01], 12800], [[0xa5, 0x0d, 0xc0, 0x05, 0xcc, null, 0x01], 832], [[0xa5, 0x05, 0xc0, 0x05, 0xcc, null, 0x01], 320],
+];
+const FILE_OPEN_SPAN = 0x98, FILE_DONE_SPAN = 0x40, FILE_FILL_SPAN = 0x68;            // (code 58 0x87 bytes in, code 51 0x31 bytes after the op, the fill 0x4f before it)
+export function movieSecondFile(img) {
+  const rule = 'movieSecondFile', n = null, D = (o) => h8(0x50000000 + o), ID = [0xfc, 0xac, n, n, n, n];
+  const one = (l, what) => { if (l.length !== 1) throw new Error(`${rule}: ${l.length} ${what} (${l.map(D)}), want one`); return l[0]; };
+  // a request of the file module's queue in img[from, to): its id, then the code and the call
+  const asks = (from, to, code) => { for (let o = from; o < to; o++) if (bytesAt(img, o, [0x18, 0x85, code]) && callAt(img, o + 3)) { for (let k = o - 9; k < o - 5; k++) if (bytesAt(img, k, ID)) return true; } return false; };
+  const opens = [];
+  for (let o = img.indexOf(0x43); o >= 0; o = img.indexOf(0x43, o + 1)) {
+    if (!bytesAt(img, o, [0x43, 0x14, 0x9f, 0x00, 0x15, 0x46, n]) || !isRet(img, o - 3)) continue;
+    for (const [bound, stride] of FILE_OPEN) if (bytesAt(img, o + 7, bound)) opens.push([o, o + 7 + bound.length, stride]);
+  }
+  const open = one(opens.map(([o]) => o), 'openings of a recording\'s file'), [, body, stride] = opens[0], fields = [];
+  for (let o = body; o < body + 0x28; o++) {
+    if (!bytesAt(img, o, [0xfc, 0xce, n, n, n, n, 0xe6, 0xe2, 0xf1, 0xe8, 0x80, 0x01, 0xf0, 0x70])) continue;            // mov BLOCK,d2; add; add; mov d2,a0; mov 1,d0; movhu d0,(a0)
+    fields.push([o, u32(img, o + 2), bytesAt(img, o + 14, [0x58, 0x18, 0xfc, 0xdc, n, n, n, n, 0xf4, 0x00]) ? u32(img, o + 18) : bytesAt(img, o + 14, [0x9c, 0xfc, 0xcc]) ? null : undefined]);
+  }
+  one(fields.map(([o]) => o), `blocks of the opening at ${D(open)}`);
+  const [, block, drive] = fields[0], strided = [...Array(0x20).keys()].some((k) => bytesAt(img, body + k, [0xfb, 0x15, stride & 255, stride >> 8]));
+  if (!strided || drive === undefined || (drive === null) !== (stride === 320) || !asks(open, open + FILE_OPEN_SPAN, 58)) throw new Error(`${rule}: the opening at ${D(open)} is not the form with ${stride} bytes a path`);
+  // the completion and the cancelled recording's
+  const dones = [], gone = [];
+  for (let o = img.indexOf(0x80); o >= 0; o = img.indexOf(0x80, o + 1)) {
+    if (bytesAt(img, o, [0x80, 0x02, 0xf0, 0x72, 0xf8, 0x26, 0x18, 0x80, n, 0xf8, 0x51, 0x58]) && asks(o, o + FILE_DONE_SPAN, 51)) dones.push(o);
+    if (bytesAt(img, o, [0x80, 0x08, 0xf0, 0x72, 0xf8, 0x22, 0x18, 0xf1, 0xdd, 0x80, n, 0xf8, 0x50, 0x58]) && asks(o, o + FILE_DONE_SPAN, 56)) gone.push(o);
+  }
+  const done = one(dones, 'registrations of a recording\'s file'), cancel = one(gone, 'cancelled recordings');
+  const fills = [], removes = [];
+  for (let o = done - FILE_FILL_SPAN; o < done; o++) if (callAt(img, o) && (bytesAt(img, o - 4, [0xf8, 0x20, 0x18, 0x99]) || bytesAt(img, o - 4, [0xf8, 0x21, 0x18, 0x99]))) fills.push(o);
+  for (let o = cancel - 0x20; o < cancel; o++) { const c = callAt(img, o); if (c && bytesAt(img, o + c.len, [0xf1, 0xe0, 0xb0, 0x00, 0xc9])) removes.push(o); }
+  const fill = callAt(img, one(fills, `fills of the fnode before ${D(done)}`)).to, remove = callAt(img, one(removes, `removals before ${D(cancel)}`)).to;
+  if (img[done + 8] !== img[cancel + 10]) throw new Error(`${rule}: the kinds at ${D(done)} and ${D(cancel)} are ${img[done + 8]} and ${img[cancel + 10]}`);
+  let quality = null;
+  for (let o = img.indexOf(0x2c); o >= 0 && quality === null; o = img.indexOf(0x2c, o + 1)) if (bytesAt(img, o, [0x2c, 0x61, 0x1d, 0x90, 0x00])) quality = 7521;
+  return { open: 0x50000000 + open, block, drive, fill: 0x50000000 + fill, remove: 0x50000000 + remove, kind: img[done + 8], quality };
 }
 
 // The touch shutter's two transactions (fact 'touch_shoot', src/lab/camapp.mjs S-MOVAREA and S-RELSEQ;

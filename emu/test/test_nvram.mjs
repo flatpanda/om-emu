@@ -13,15 +13,18 @@
 //   nvramPowerSession  in the lab, on the process's model (bin/test.mjs: E143 here, E146 and E147 in children): the
 //                  power lever's native power-off saves the B store into the SCPU words the file keeps; the next start
 //                  on that file restores M, E and B ('BlR.') and reaches the same screen, on E143 with a setting kept;
-//                  controls: a broken B image starts with 'BlD.', and the mutant nvram-b-unread stops at the check
+//                  controls: a broken B image starts with 'BlD.', and the mutant nvram-b-unread stops at the check;
+//                  on E147 also the lever's off during a recording under control camapp 1, with its control
 //   nvramBodySession  in the lab, on the process's model (bin/test.mjs: the later bodies in children): on a fresh file
 //                  the bootstrap builds every store; a setting changed (32, on every body's list) is back in the next
 //                  session on the same file, whose bootstrap restores M and E ('MlR.', 'ElR.'): saved as the menu
 //                  closes where the build has E143's menu-close save, at the power lever's off on the others (B too);
 //                  the lever's off with nothing changed saves nothing and closes, and on the bodies that save as
-//                  the menu closes it saves a setting changed since (control: E134 without H-LOGGERINIT); at the
-//                  lever's off while a movie is recorded the application saves nothing (X), and the step's record, the
-//                  session's stderr and the player's status say that the change is lost;
+//                  the menu closes it saves a setting changed since (control: E134 without H-LOGGERINIT); the lever's
+//                  off while a movie is recorded ends the recording and saves too (camapp.mjs A-RELSEQ-1). Control, on
+//                  E134, E139 and E144: the mutant no-leverstop leaves the recording open, the application saves
+//                  nothing (X), and the step's record, the session's stderr and the player's status say that the change
+//                  is lost;
 //                  controls: the file as it was before that save (nothing written since) restores M and E without the
 //                  setting, and a document that names no model is refused
 //   nvramShotSession  in the lab, on the process's model (bin/test.mjs: E143, E146 and E147 in children): a setting
@@ -265,12 +268,33 @@ export async function nvramPowerSession() {
   let err = null;
   try { open(file, 'nvram-b-unread'); } catch (e) { err = e; }
   ok(/registry bootstrap: prints \["FlD\.", "BlR\.", "ElR\.", "MlR\."\]/.test(err?.message ?? ''), `the mutant nvram-b-unread stops at the bootstrap's check: ${err?.message?.slice(0, 200) ?? 'no error'}`);
+  // under control camapp 1, whose movie is S-RELSEQ's, the native power-off follows the application's own shutDown, which
+  // it makes only once the recording has ended (A-RELSEQ-1); without that the step ends in H-POWER's error
+  if (MODEL === 'E147') for (const mutant of [null, 'no-leverstop']) {
+    const x = await recordingOff(path.join(out, `rec-${mutant}`), mutant, { camapp: '1' });
+    ok(x.rolling && (mutant ? !x.off.ok && /the application called shutDown 0 /.test(x.off.error) && !x.listed : x.off.ok && x.listed && x.now === x.value), `${mutant ?? 'control camapp 1'}: the lever's off while a movie is recorded: ${x.said}`);
+  }
   return { checks, bad };
 }
 
 // A body besides the E143 family, on the model this process runs (OM_EMU_MODEL): the lab part of nvramSessions, the
 // setting's save where the body makes it
 const BODY_SID = 32;                            // keys 0, 60, 180, 300 on each (X), its default 60
+// A setting changed, a recording started and the lever's off in it, then the next session on the same file: {rolling:
+// whether S-RELSEQ was recording, off: the lever's step, status and lines: what the player and stderr said, listed:
+// A-RELSEQ-1 in use, was, value, now: the setting before, as set, and in the next session (null where it did not start)}
+async function recordingOff(dir, mutant = null, more = {}) {
+  const lines = [], { openSession } = await import('../host/session.mjs');
+  const rs = await openSession({ settle: 1500, nvram: path.join(dir, 'rec.json'), out: path.join(dir, 'rec'), say: (l) => lines.push(l), ...more });
+  try {
+    const { session: s } = rs.player, was = s.get(BODY_SID), value = s.lab.descriptor(BODY_SID).keys.find((k) => k !== was);
+    if (mutant) s.opts.mutant = mutant;
+    const steps = [`SET:${BODY_SID}=${value}`, 's1', 'rec', 'wait:2500'].map((t) => rs.step(t)), rolling = steps.every((x) => x.ok) && s.camapp.recording !== null;
+    const off = rs.step('power:off'), status = rs.player.status_doc.settings_not_saved, listed = s.camapp.lever_stops === 1 && rs.player.stand_ins_in_use().includes('A-RELSEQ-1');
+    const back = off.ok && rs.step('restart').ok, now = back ? rs.step(`GET:${BODY_SID}`).setting?.value : null, after = rs.player.status_doc.settings_not_saved;
+    return { rolling, off, status, after, lines, listed, was, value, now, said: `recording ${rolling}, ${JSON.stringify(off.power_save)} ${off.error ?? ''}, A-RELSEQ-1 ${listed}, ${BODY_SID} ${was}, ${value}, then ${now}, status ${status}` };
+  } finally { rs.close(); }
+}
 export async function nvramBodySession() {
   const bad = [];
   let checks = 0;
@@ -340,18 +364,15 @@ export async function nvramBodySession() {
     ok(pl.session.get(BODY_SID) === was, `setting ${BODY_SID} changed before the lever's off kept: ${pl.session.get(BODY_SID)}, want ${was}`);
     pl.close_session();
   }
-  // the lever's off while a movie is recorded: no save, said so (host/session.mjs); the next session has the old value
-  const lines = [], { openSession } = await import('../host/session.mjs');
-  const rs = await openSession({ settle: 1500, nvram: path.join(out, 'rec.json'), out: path.join(out, 'rec'), say: (l) => lines.push(l) });
-  try {
-    const steps = [`SET:${BODY_SID}=${value}`, 's1', 'rec', 'wait:2500'].map((t) => rs.step(t)), rolling = rs.player.session.camapp.recording !== null;
-    const off = rs.step('power:off'), status = rs.player.status_doc.settings_not_saved, said = off.power_save?.not_saved ?? '';
-    ok(steps.every((x) => x.ok) && rolling && off.ok && off.power_save.saved === false && /a movie was being recorded/.test(said) && status === said && lines.includes(`power:off: ${said}`),
-      `the lever's off while a movie is recorded says that nothing was saved: recording ${rolling}, ${JSON.stringify(off.power_save)}, status ${status}, stderr ${lines.slice(-1)}`);
-    rs.step('restart');
-    const now = rs.step(`GET:${BODY_SID}`).setting?.value;
-    ok(now === was && rs.player.status_doc.settings_not_saved === undefined, `the next session has the setting as it was: ${now}, want ${was}; ${rs.player.status_doc.settings_not_saved}`);
-  } finally { rs.close(); }
+  // the lever's off while a movie is recorded: the recording ends and the setting is saved (A-RELSEQ-1); without that
+  // no save, said so (host/session.mjs), and the next session has the old value
+  const rec = await recordingOff(out);
+  ok(rec.rolling && rec.off.ok && rec.listed && rec.off.power_save.saved === true && rec.status === undefined && rec.now === value, `the lever's off while a movie is recorded saves the setting: ${rec.said}`);
+  if (['E134', 'E139', 'E144'].includes(MODEL)) {
+    const x = await recordingOff(path.join(out, 'open'), 'no-leverstop'), said = x.off.power_save?.not_saved ?? '';
+    ok(x.rolling && x.off.ok && !x.listed && x.off.power_save.saved === false && /a movie was being recorded/.test(said) && x.status === said && x.lines.includes(`power:off: ${said}`), `the mutant no-leverstop says that nothing was saved: ${x.said}, stderr ${x.lines.slice(-1)}`);
+    ok(x.now === was && x.after === undefined, `after it the next session has the setting as it was: ${x.said}; ${x.after}`);
+  }
   // control 1: the file as it was before the save
   pl = open(before); s = pl.session;
   ok(prints(s).includes('MlR.') && s.get(BODY_SID) === was, `without the save the setting is not kept: prints ${prints(s)}, ${BODY_SID} = ${s.get(BODY_SID)}, want ${was}`);

@@ -11,10 +11,10 @@ At the bottom, the CPU (`src/core/cpu.mjs`), the decode-cache interpreter (`src/
 re-initialises the realm and returns a closure-based facade guarded by a generation counter. It builds the address map
 of the model's board (`src/fw/board.mjs`) and constructs the lab devices: the interrupt controller, the timer and the
 shared lab clock, the VSC display compositor, the OSD engine, the bus window, the lab stub, the SCPU interface and,
-where the board gives them, the image units, the debug UART, the movie decoder's register file with its header job and
-the NAND flash controller, which is mapped only once the lab connects it (`OM_NAND_CTL=native`). The machine's options
-add the HDMI port, the USB device controller, the audio port and the SCA page, the body IS controller's link pins, and
-the serial NOR flash's read DMA (all in `src/dev/`). The devices' debug windows and doorbells sit in guest-addressable
+where the board gives them, the image units, the debug UART, the movie decoder, for the lab's own movies, and the NAND
+flash controller, which is mapped only once the lab connects it (`OM_NAND_CTL=native`). The machine's options add the
+HDMI port, the USB device controller, the audio port and the SCA page, the body IS controller's link pins, and the
+serial NOR flash's read DMA (all in `src/dev/`). The devices' debug windows and doorbells sit in guest-addressable
 memory.
 
 `Simulator` (`src/lab/sim.mjs`) sits on top of the machine. It still speaks gdbstub-shaped text packets for registers
@@ -245,6 +245,63 @@ In order of authority:
 - **Non-perturbing debugger.** `Debugger.attach` bypasses the Simulator's packet accounting, so attaching never
   perturbs Stats or the harness digests (`src/debug/debugger.mjs`).
 
+## Session starts are not reused
+
+Many tests start a body from the same state, so on 2026-12-26 it was measured what restoring a process's first start
+could save in place of running it again. It is too little: an estimated 5.5 % of the suite's CPU time, 7.9 % if the
+starts are compared loosely, where 15 % was the bar set beforehand. Nothing was built.
+
+**How it was counted (X, the Linux host, faster core of the same day).** A loader hook wrapped the outermost
+`Player.open_session` or `NavSession.enter` and recorded, for each start, its CPU time, helper threads included, and a
+key: the model, the `Player`'s options, language, device and start tab, a digest of `env` (the image, the resource block
+and the patch by SHA-1), and the process's `OM_*` variables. Labs a check makes without a session are not in the count.
+63 of the 370 blocks `bin/test.mjs` then had ran, one at a time: the three longest (the caduceus-om3 releases, the
+strict mode, the walks), 15 of the 88 others above 60 s in the `blocktimes.json` of that day, and 45 of the 279 up to 60
+s, the last two groups drawn systematically from the list sorted by time and scaled up by it. The runs held 831 starts
+and 9,573 s of CPU time.
+
+| Estimated for the whole suite | CPU time | Share |
+|---|---|---|
+| all blocks | 29,700 s | 100 % |
+| all starts, about 3,700 | 9,000 s | 30 % |
+| starts whose key an earlier start of the same process had | 1,630 s | 5.5 % (95 % interval 2.9 to 8.0) |
+| the same, counting only the options, the image and the patch as the key | 2,330 s | 7.9 % (4.9 to 11.0) |
+| starts whose key only another process of the same block had | 570 s | 1.9 % |
+
+The repeats' shares lean high: the restore was counted as free, and a key does not see what a test changes on the
+session or a module by hand, nor whether the test is about the start itself. The looser key also calls equal what
+differs in the card, the kept settings or the strict mode. The repeats are few because `bin/test.mjs` runs each body in
+a process of its own and most further starts in a process have another option, often a control's (I, from the keys).
+Adding the repeats across a block's processes, which a restore cannot reach without merging those tests into one
+process, gives 7.4 % (10.7 % with the looser key).
+
+**What a start costs (X, CPU seconds, medians of three runs; the third start is the second `restart` of one process).**
+
+| Part | E143 first | E143 third | E147 first | E147 third | E122 first | E122 third |
+|---|---|---|---|---|---|---|
+| loading: node, the modules, the firmware files | 0.39 | - | 0.39 | - | 0.39 | - |
+| the machine and the lab built | 0.22 | 0.02 | 0.23 | 0.02 | 0.12 | 0.02 |
+| the kernel and display bring-up | 0.68 | 0.36 | 0.85 | 0.49 | 0.38 | 0.16 |
+| the play bring-up (drivers, the other cores, card, lens) | 1.34 | 0.54 | 1.53 | 0.54 | 0.31 | 0.07 |
+| the application to its screen | 0.21 | 0.12 | 0.19 | 0.14 | 0.16 | 0.09 |
+| the first frame published | 0.33 | 0.26 | 0.42 | 0.29 | 0.03 | 0.01 |
+
+A repeated start is by nature a later one of its process, and by the third a start costs less than half of the first
+(X); V8 then has the code compiled and the image's rules are answered (I).
+
+**What a restore would have to cover (X, E143 and E122 at the shooting screen).** The machine's own `snapshot()` takes
+0.05 s and 80 MiB on E143 (0.02 s and 55 MiB on E122), its `restore()` 0.01 s, so the machine is not the obstacle. The
+lab is: the player and the session reach 43,000 objects on E143 (10,400 on E122) without the devices, with 75 instances
+of 63 classes (43 of 37) that the walker of `src/debug/snapshot.mjs` refuses, the first `session.img`; some 14,300
+(12,800) more objects are reached only through closures. With the machine alone restored after MENU, MENU and S2, the
+same keys fail: on E143 at the first MENU (`S-HEAP: double free`), on E122 at S2, after two steps equal to the first
+run's (`REC_FILE (task 33) is not waiting on its input`). Of the 26,000 primitive variables in closures read through the
+inspector none of the lab's changed over these keys (a counter planted as the control did, and on E122 the rule store's
+`fresh` flag), so the lab seems to keep its state in objects (I). Whether a restore of all of them could be exact was
+not tried (?).
+
+**Open.** If the suite's processes are ever merged by body, the share to gain changes: all starts together are 30 %.
+
 ## Open findings
 
 An architecture review listed the findings below, numbered F01-F40 and C01-C05 (`docs/ROADMAP.md` cites them by number);
@@ -276,7 +333,7 @@ planned in `docs/ROADMAP.md` "Emulator architecture".
 | F21 devices self-register into the global address table; the lab stub is special-cased | open, conditional |
 | F22 the debug-window and doorbell ABI is defined on both the device and the harness side | open, phase 2 (`src/dev/vscdefs.mjs` deduplicated device-side VSC constants; remaining device/harness debug-window ABIs are phase 2) |
 | F23 no single owner of machine state | open, conditional |
-| F24 snapshots are live object graphs; lab sessions have no checkpoints | open: measure start-up cost first |
+| F24 snapshots are live object graphs; lab sessions have no checkpoints | open, conditional: measured 2026-12-26, a restored start would save about 5 % of the suite's CPU time ("Session starts are not reused") |
 | F25 every snapshot copies the ROM view and all eagerly dirtied windows | fixed (2026-11-26): `memSnapshot` / `memRestore` skip unmutated read-only `K_ROM` pages (`test/test_mem_snapshot.mjs`) |
 | F26 the only instruction clock is a register the harness rewrites | partly fixed (2026-12-01), opt-in: with the `time` option the machine counts the instructions itself (`timeState().retired`, every core's since 2026-12-02, `timeState().per` by core) from the counters' value at each run's or step's start, so a harness write of register 15 moves no time (`test/test_mtime.mjs`); register 15 itself is unchanged. Since 2026-12-02 the player's and the web player's `--time machine` count the same way (the summary's and the status's stand-ins name A-INSNTIME), and since 2026-12-03 that is their default and `createMachine`'s (F06); the lab's own wait code and the debug API's calls are not counted as time (H-LABWAIT, `timeState().held`) |
 | F27 one device interrupt can be delivered by two different mechanisms | open, phase 4 (native delivery). Inventory (2026-12-02, `emu/FIDELITY-NOTES.md` 2.4): the lab-delivered sources of the kernel stand-in's `deliver` are the VSC channels' vsync IRQs 48 / 50, the OSD engine's 310, the audio port's 43 under H-AUDTIME and the DML's 285. Re-measured (X, 2026-12-02, on the current defaults; E143's open, S1 / S2, menu and playback; a wrapper counting `_deliver`'s own handler calls apart from its native syncs, and the controller's presentation trace): the lab delivered only IRQ 50 (80) and 48 (3) with `--time machine`, all inside display runs: 80 at the vsync OlyEvWt stand-in (its flags 0x104 and 0xb7) and 3 at OlyTaSS's ADVANCE; on lab time 79 and 4, with `--time machine` plus `OM_EMU_DISPLAY=task` 77 and 3 (IRQ 50 77, 48 3); IRQ 50 came 699 to 705 times through its vector, 310 (165 to 168) and 43 (4) only through their vectors, among about 19,200 CPU 0 acceptances. The earlier count of 43 as lab-delivered is not reproduced (a count that takes in `_deliver`'s syncs of the native log shows such stray IRQs, X). Machine time removes none of the 83: the stand-ins that take them move the clock themselves inside a display run that cannot dispatch away (C04), with the DISPLAY task too; retiring them is the vsync wait running natively in a display run on a firmware task (K-DISPTASK's), the DISPLAY task's work. The handler calls of unmodelled devices (PER_SIO, the slave ASIC's file side, the power task's completions, the hot shoe, CPU 3's MDET service) stay until those devices exist |

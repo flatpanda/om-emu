@@ -105,6 +105,7 @@ export class Cpu3 {
     this.flushes = [];               // K-CFLUSH3: the callers
     this.tasks_started = [];         // H-CPU3TASKS: [id, name]
     this.table = null;
+    this.on_demand = new Map();      // the tasks another module's code starts here, allowed beside the table's: entry -> name (wifimgr.mjs)
     this.polled = 0;
     this.boot_result = null;
     this.idle_runs = 0;
@@ -176,7 +177,7 @@ export class Cpu3 {
       return 'step';
     }]);
     t.set(D(0x50011825), ['task_start', (api) => {
-      const entry = disasm(api.R[6] >>> 0), name = CPU3_TASKS.get(entry) ?? self.face?.entries.get(entry);
+      const entry = disasm(api.R[6] >>> 0), name = CPU3_TASKS.get(entry) ?? self.on_demand.get(entry) ?? self.face?.entries.get(entry);
       self.started.push([h8(entry), name ?? null]);
       if (!name) return api.park(`core 3 would start task entry ${h8(entry)} (exinf 0x${(api.R[2] >>> 0).toString(16)}): not modelled`);
       self.note('start', name);

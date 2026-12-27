@@ -1,7 +1,8 @@
 // OM-Emu's DMA bus "om1.bus" as the OSD engine sees it, and its backed ranges:
 // 0xA0000000 + DRAM size = the lab DRAM, and the two live-view bank ranges, the play module's banks (the board's
-// play_banks and edit_pool, where it gives them), REC's pools (work_pool, hires_pool, still_pool) and the rec view's
-// bank, RAM allocated lazily (zero until written; ranges may overlap and share pages: busRanges).
+// play_banks and edit_pool, where it gives them), REC's pools (work_pool, hires_pool, still_pool), the rec view's
+// bank, the shots' Bayer blocks past the DRAM (raw_bank) and MDET's learning data, RAM allocated lazily (zero until
+// written; ranges may overlap and share pages: busRanges).
 // The CPU window 0xB8000000..0xBFFFFFFF and its register 0x98100058 (A17): the window aliases om1.bus at (byte 3 of the
 // register) << 27, re-pointed by every valid CPU store to the register (a debugger store is refused). Its reads, bad
 // offsets, widths and values are printed bus errors. A remap re-points the window's 64 KiB pages (mem.mjs remapPages):
@@ -12,6 +13,11 @@
 // in bulk (a read that meets an unbacked range fails, E14; a write skips it), and refuses a
 // code fetch from a live-view range (Unported; read as RAM under --cpu-faults lenient, A-LVFETCH). At every remap the machine drops the decode-cache slots of window pcs
 // (onRemap) and the next instruction boundary looks at a pending interrupt (S.kick, interp.mjs).
+// The register's neighbour 0x9810004c: REC maps a bus address outside the DRAM into the window by another function than the
+// display's (0x5004e839, and 0x5004ede1 back), which stores the segment into byte 3 of both and keeps the bytes 0..2 it
+// read of each (0x5004e879..0x5004ed8a, D). What it moves is not known (?); the lab holds it, with the first one's value at
+// reset, and nothing in the lab depends on it (A-BUSWIN-1). A store that changes its bytes 0..2 is UNKNOWN. The other
+// cores' pairs (0x98100458, 0x98100858, 0x98101058) are not modelled.
 // The same register page holds the command words of the four NACH units (n = 0..3 at 0x98100c00 + 4n; the name is the
 // firmware's: "NACH(n) is already enabled!!", its driver 0x500027e2, D; I: a cache of the uncached DRAM view
 // 0xa0000000..0xbfffffff), with each unit's range at 0x98100c10 + 4n and 0x98100c20 + 4n. Bit 4 is a flush, polled
@@ -27,7 +33,7 @@ const BUS_DRAM = 0xA0000000;
 const LV = [[0x95F6C000, 0xA0000000], [0xEE087000, 0xF533A000]];
 const PAGE4K = 0x1000;
 
-const WINREG = 0x98100000, WINREG_OFF = 0x58, WINREG_RESET = 0x17161514, WINDOW = 0xB8000000, WINDOW_SIZE = 0x08000000;
+const WINREG = 0x98100000, WINREG_OFF = 0x58, WINREG_TWIN = 0x4C, WINREG_RESET = 0x17161514, WINDOW = 0xB8000000, WINDOW_SIZE = 0x08000000;
 const SEGMENT = 2 ** 27, PAGE = 0x10000;
 const NACH_OFF = 0xC00, NACH_UNITS = 4, NACH_FLUSH = 0x10;
 const WIN_BUF = new Uint8Array(4);
@@ -45,7 +51,12 @@ let watches = 0;                              // (not the bus's: a machine resto
 //               as MM lays its pools over one another for one mode at a time, and shares their pages
 //   still_pool  [first, end): MM's pool of the image library's pictures between a still's requests (4.3.92). It meets no
 //               other range: what one request leaves there is the next one's source
-export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, work_pool = null, hires_pool = null, still_pool = null } = {}) {
+//   raw_bank    [first, end): MM's bank 0, the shots' Bayer blocks, from the bus DRAM's end to the end of the eighth, which a
+//               High Res Shot on a tripod takes (4.3.97). The CPU's view of the DRAM ends before it; the DSP's and the
+//               image library's addresses do not (I). On E143 the play banks lie over its last two blocks
+//   learning    [first, end): the learning data of MDET's kind, which CPU 3 loads from the NAND (src/lab/mdet.mjs;
+//               docs/hle-gaps/4.3.md 4.3.99); it meets no other range
+export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, work_pool = null, hires_pool = null, still_pool = null, raw_bank = null, learning = null } = {}) {
   const ranges = [[BUS_DRAM, BUS_DRAM + dram, 'bus DRAM'], [...LV[0], 'live-view banks'], [...LV[1], 'live-view banks']], top = BUS_DRAM + dram;
   const add = (first, end, name, holds, where) => {
     const lo = Math.floor(first / PAGE4K) * PAGE4K, hi = Math.ceil(end / PAGE4K) * PAGE4K;
@@ -62,7 +73,10 @@ export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank =
   }
   if (work_pool) add(...work_pool, 'work pool', (lo, hi) => below(lo, hi) && (!edit_pool || lo >= edit_pool[1]), 'between the edit pool and the live-view banks');
   if (hires_pool) add(...hires_pool, 'High Res pool', below, 'below the live-view banks');
-  if (still_pool) add(...still_pool, 'still pool', (lo, hi) => below(lo, hi) && ranges.every(([a, b]) => hi <= a || lo >= b), 'below the live-view banks and clear of the other ranges');
+  const clear = (lo, hi) => below(lo, hi) && ranges.every(([a, b]) => hi <= a || lo >= b);
+  if (still_pool) add(...still_pool, 'still pool', clear, 'below the live-view banks and clear of the other ranges');
+  if (raw_bank) add(...raw_bank, 'Bayer bank', above, 'above the bus DRAM');
+  if (learning) add(...learning, 'learning data', clear, 'below the live-view banks and clear of the other ranges');
   return ranges;
 }
 export class Bus {
@@ -70,6 +84,7 @@ export class Bus {
   constructor(machine = null, board = {}) {
     this.m = machine;
     this.winreg = WINREG_RESET;
+    this.wintwin = WINREG_RESET; this.twin_stores = 0;   // A-BUSWIN-1
     this.nach_flushes = 0;                    // A-NACH-1
     const ranges = busRanges(DRAM_SIZE, board);
     this.base = ranges.map(([lo]) => lo);
@@ -98,14 +113,16 @@ export class Bus {
   nach(off, size) { return size === 4 && off >= NACH_OFF && off < NACH_OFF + 4 * NACH_UNITS && off % 4 === 0; }
   winregRead(off, size, dbg) {
     if (this.nach(off, size)) return 0;
+    if (size === 4 && off === WINREG_TWIN) return this.wintwin;
     if (size !== 4 || off !== WINREG_OFF) this.unknown('read', off, size, 0, dbg);
     return this.winreg;
   }
   winregWrite(off, value, size, dbg) {
     if (dbg) throw BUS;
     if (this.nach(off, size) && value === NACH_FLUSH) { this.nach_flushes += 1; return; }
-    if (size !== 4 || off !== WINREG_OFF) this.unknown('write', off, size, value, dbg);
+    if (size !== 4 || (off !== WINREG_OFF && off !== WINREG_TWIN)) this.unknown('write', off, size, value, dbg);
     if ((value & 0xFFFFFF) !== (WINREG_RESET & 0xFFFFFF)) this.unknown('write', off, size, value, dbg, ' (bytes 0..2 other than 14 15 16)');
+    if (off === WINREG_TWIN) { this.wintwin = value >>> 0; this.twin_stores += 1; return; }
     const seg = this.winreg >>> 24;
     this.winreg = value >>> 0;
     // a store of the offset the window already has changes nothing: no remap, no kick

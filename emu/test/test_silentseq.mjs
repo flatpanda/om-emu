@@ -8,7 +8,9 @@
 //     player     the same in the Player's own 50 ms idle turns: TAKE_MAIN answers command 18 while a picture is recorded
 //     procapture Pro Capture (39), chosen with the Drive button (E147, whose button is not wired: the menu opened and closed
 //                after the setting): S1 held 2.5 s, past the shots TAKE_PROXY keeps, then S2: each picture is of the
-//                capture made for its own shot, by TAKE_PROXY's requests to TAKE_MAIN; none before S2; PLAY opens. Then a
+//                capture made for its own shot, by TAKE_PROXY's requests to TAKE_MAIN, up to the series' last; with S1
+//                still down at its end the application starts the next one (command 18), whose captures have no
+//                picture; none before S2; PLAY opens. Then a
 //                SH1 burst, whose pictures are all exposed after the last capture of Pro Capture
 //     written    Pro Capture's setting written alone: the application asks with command 11, stopped by name, no picture
 //     no-shown   (control, E143) S-THRFRAME's answer to ContWait left out: one file
@@ -37,26 +39,28 @@ async function proCapture(ok, tag) {
   choose(PRO_CAPTURE);
   // TAKE_MAIN's requests from TAKE_PROXY, the shot read as each comes: the k-th is the k-th capture's
   const shots = [], push = take.requests.push;
-  take.requests.push = function (...a) { for (const q of a) if (q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && [11, 12].includes(q.command)) shots.push(sim.u32(q.parameter >>> 0) & 0xFFFF); return push.apply(this, a); };
+  let shut = false, last = null;                                                    // S2 up; the captures at the next series' start
+  take.requests.push = function (...a) { for (const q of a) if (q.dir === 'in' && q.queue === 'TAKE_EXEC' && q.command === 18 && shut) last ??= ca.release; else if (q.dir === 'in' && q.task === 'TAKE_MAIN' && q.queue === 'TAKE_EXEC' && [11, 12].includes(q.command)) shots.push(sim.u32(q.parameter >>> 0) & 0xFFFF); return push.apply(this, a); };
   const n0 = take.requests.length;
   x.key('s1', 'down'); x.idle(2500);
   const before = ca.images.length, kept = ca.release;
-  x.key('s2', 'down'); x.idle(400); x.key('s2', 'up'); x.idle(50); x.key('s1', 'up'); x.idle(2500);
+  x.key('s2', 'down'); x.idle(400); x.key('s2', 'up'); shut = true; x.idle(50); x.key('s1', 'up'); x.idle(2500);
   delete take.requests.push;
+  last ??= ca.release;
   const events = take.requests.slice(n0).filter((q) => q.event === SHOT_EVENT).map((q) => q.parameter), releases = ca.images.map((im) => im.release);
   ok(before === 0 && kept > Math.max(...shots) && releases[0] > 1, `${tag}: no picture before S2, ${kept} captures by then, more than the ${Math.max(...shots)} shots in use, the first dropped: ${releases.join(' ')}`);
-  ok(events.length === releases.length && releases.length > 3 && releases.every((r, k) => shots[r - 1] === events[k]) && releases.every((r, k) => k === 0 || r === releases[k - 1] + 1) && releases.at(-1) === ca.release,
-    `${tag}: each picture is its shot's capture, up to the last one: events ${events.join(' ')}, captures ${releases.join(' ')} of the shots ${shots.join(' ')}`);
+  ok(events.length === releases.length && releases.length > 3 && releases.every((r, k) => shots[r - 1] === events[k]) && releases.every((r, k) => k === 0 || r === releases[k - 1] + 1) && releases.at(-1) === last,
+    `${tag}: each picture is its shot's capture, up to the series' last, ${last} of ${ca.release}: events ${events.join(' ')}, captures ${releases.join(' ')} of the shots ${shots.join(' ')}`);
   allTaken(x, ok, tag, x.files().length);
   ok(x.files().length === releases.length && x.state() === IDLE && ca.takepic_held === null, `${tag}: a file each, TAKE_MAIN in Idle: ${x.files().length}, ${x.state()}`);
   press('play', 1500);
   ok(/^SS_PLAY_/.test(x.gui()), `${tag}: PLAY opens: ${x.gui()}`);
   press('play', 1500);
   choose(SH1);
-  const last = ca.release, n = ca.images.length;
+  const from = ca.release, n = ca.images.length;
   x.shoot(400);
   const burst = ca.images.slice(n).map((im) => im.release);
-  ok(burst.length > 2 && burst.every((r, k) => r === last + 1 + k), `${tag}: SH1 after it: each picture exposed anew: ${burst.join(' ')} after ${last}`);
+  ok(burst.length > 2 && burst.every((r, k) => r === from + 1 + k), `${tag}: SH1 after it: each picture exposed anew: ${burst.join(' ')} after ${from}`);
   x.pl.close_session();
 }
 async function writtenAlone(ok, tag) {

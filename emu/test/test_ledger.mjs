@@ -7,6 +7,9 @@
 //                `all passed`, exit 0 under --strict-skips too; a failing check beside them ends `FAILED (1)`; with
 //                the child's lines not in the form nothing is named (the form is what carries them). --only runs one
 //                block and names the others as not run; an unknown option is a usage error
+//   skipLines    no test passes over a body whose block is not here without a word: in test/*.mjs a line that tests
+//                for the file and goes on to the next body names what it leaves out (notRun, a not_run or skipped list),
+//                and none prints a NOT RUN of its own form, which the ledger would not find; made-up lines as controls
 //   node emu/test/test_ledger.mjs
 import fs from 'node:fs';
 import os from 'node:os';
@@ -76,8 +79,31 @@ export function ledgerUnits() {
   return { checks, bad };
 }
 
+// test_facts.mjs names each body it has no block of once, in its first loop over them; its other loops go on. Only a skip
+// written on one line, existsSync(...) with its continue, is found: one by a catch, or by a name tested on the next line,
+// is not
+const NAMED_ELSEWHERE = new Set(['test_facts.mjs']);
+const silent = (l) => /existsSync\(.*\bcontinue;/.test(l) && !/notRun\(|not_run\.push|skipped\.push|absent\.push|ok\(false/.test(l);
+const ownForm = (l) => /console\.log\(['`"] *(NOT|NEVER) RUN[^']*['`"]\);/.test(l) && !/ -- /.test(l);
+export function skipLines() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const dir = path.join(EMU, 'test');
+  for (const f of fs.readdirSync(dir).filter((x) => /^test_.*\.mjs$/.test(x) && x !== 'test_ledger.mjs')) {
+    const lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n').map((l, i) => [i + 1, l]);
+    const found = lines.filter(([, l]) => (silent(l) && !NAMED_ELSEWHERE.has(f)) || ownForm(l));
+    ok(!found.length, `${f} leaves a body out without the ledger: ${found.map(([i, l]) => `${i}: ${l.trim().slice(0, 120)}`).join(' | ')}`);
+  }
+  ok(silent('    if (!fs.existsSync(file)) continue;') && !silent("    if (!fs.existsSync(file)) { notRun('x', 'y'); continue; }")
+    && ownForm('{ console.log(`NOT RUN: the rules on ${m}: no block`); continue; }') && !ownForm("console.log('   NOT RUN x -- y');"), 'control: the two forms as they were are found, the ledger\'s are not');
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const u = ledgerUnits();
+  const u = ledgerUnits(), k = skipLines();
+  u.checks += k.checks;
+  u.bad.push(...k.bad);
   console.log(`what did not run, named at the end: ${u.checks - u.bad.length}/${u.checks}`);
   u.bad.forEach((x) => console.log('  ', x));
   process.exit(u.bad.length ? 1 : 0);

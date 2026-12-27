@@ -135,6 +135,9 @@ export const EXPECTED_ERRLOG = new Map([[0x1C005002, 'camera state store 0x50041
 // a body whose file system runs natively (src/fw/models.mjs card_fs, src/lab/storage.mjs) adds the logs its card's
 // queries make in the lab (each with its evidence in the model's entry)
 for (const [code, why] of (MODEL_INFO.card_fs?.native && MODEL_INFO.card_fs.errlog) || []) EXPECTED_ERRLOG.set(code, why);
+// the TG-5s' accelerometer task asks the A/D driver for its thermistor every tenth sample (src/lab/acc.mjs, form 'pin'),
+// and the driver's channel table is empty where H-ADINIT does not run: ten of these a second
+if (MODEL_INFO.acc_native && fact('acc', null)?.form === 'pin') EXPECTED_ERRLOG.set(0x19001406, 'the A/D driver\'s table is empty in the lab: no channel for the accelerometer\'s thermistor');
 export const TASK_STACKS = [A(0xA20F0000), A(0xA20C0000), A(0xA2090000)];
 export const TASK_CALLERS = [A(0xA2100300), A(0xA2100340), A(0xA2100380)];
 // S-DISPQ: the lab time a display run on a firmware task may run at its idle points
@@ -172,6 +175,9 @@ export const MM_BANK_TABLE = A(0x606DC498), MM_BANKS = 0x77;
 // ---- live view through the firmware's own API (M7)
 export const TH_API = A(0x501C3F4D), THROUGH_PERMIT = A(0x501C40D0), PERMIT_WORD = A(0xA32DB3A8), OPENED_WORD = A(0xA32DB39C);
 export const IMG_STATE = A(0xA32DB480), CTRL_FIELD_BYTE = A(0xA32DDD3C), CMM_STATE_BYTE = A(0xA32DDB81), MM_ADDRESS = A(0x50534DD1);
+// MM's allocation of an element: d0 the bank << 8, a0 where its handle goes (u16), 0 in d0 when done; and its free: d0
+// the handle (called at 0x5040c6e0 and 0x50404123, D)
+export const MM_ALLOC = A(0x50534A3D), MM_FREE = A(0x50534BBD);
 // MM's size of a handle's element: d0 the handle, a0 and a1 where its width and height go (u16), d1 a third output (u32)
 // not read; 0 for a handle it knows (rec_misc's call 0x5054c1e4, whose from_area the two are)
 export const MM_SIZE = A(0x50535324);
@@ -192,8 +198,11 @@ export const LV_STRIDE = 2 * LV_FROM_AREA[0];
 // attach (DisplayLab.live_view_k3) shows: 1920 x 1080 YC422 rows, so the scene's 1440 x 1080 fits (LV_SCALED_CROP)
 const LV_FROM_AREA_K3 = [1920, 1080], LV_STRIDE_K3 = 2 * LV_FROM_AREA_K3[0];
 export const TH_REQUEST_SIZE = 224;
-export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)'],
-  [0x08010005, 'MM handle -> address: bank element not allocated in the lab (observed, not decoded)']]);
+// What the memory manager's handle -> address logs of an element nobody holds (docs/hle-gaps/4.3.md 4.3.96; D): its status
+// method answers 2 where the element's bit of the bank's mask is 0 (the address is computed all the same), 4 for an
+// element or a bank there is not. Only a load into an element the lab did not allocate (lv_alloc) allows them
+export const MM_UNALLOCATED = new Map([[0x08010004, 'MM handle -> address: no such element or bank (0x50534dd1, status 4)'],
+  [0x08010005, 'MM handle -> address: the element is not allocated (0x50534dd1, status 2; the address is computed)']]);
 export const A19_BIT = 4, A20_BIT = 8, A_VSCHIST3_BIT = 16, A_EVFLEVEL_BIT = 32, A_HILIGHT_OFF_BIT = 64, A_HILIGHT_ON_BIT = 128, A_IMGLEVEL_BIT = 512, A_IMGARGB_BIT = 2, A_FIELDS_BIT = 256, A_PEAK_BIT = 0x800;
 export const OPT_IN = { A15: 'CTRL3 = 0x41, as left by the live-view setup (0x501e04b7(ch, 0) ORs 0x40 into the v1.9 value 1 in progressive scan), does not change the composite of the latched bank',
   A19: 'IMG3 with format 2 and PLANC 0x1000, 0x1100 or 0x1074 (bit 12, the format setter\'s per-pixel alpha bit, with the level field at 0, at A7\'s full 128 or at 58, the EVF face layer\'s transmittance 70 that api_disp 0x503e69b8 sets under camapp 3; the face/AF frame plane CPU 3\'s DISP_FRAME draws, A(0x501dcb1a) setup) is rows of 8-bit indices, nearest-neighbour scaled by its resize steps (output pixel i of row j takes source column floor(i * sh / 4096) of source row floor(j * sv / uv): one per pixel on the TFT, each twice on the EVF, sh = sv = 2048); index 0 leaves the pixel below, 1..7 replace it with the YCbCr word at +0xD00 + 4 * index (Cr << 16 | Cb << 8 | Y, as the channel setup A(0x501db1b4) converts the frame colours of A(0x51016e3e)); +0xD00..+0xD1C then do not change the composite otherwise',
@@ -216,7 +225,7 @@ export const ASSUMPTIONS = {
   "A1": "OSDCP2 bit 4n = 1 displays palette sel n at +0x400 (0x4800 + 0x800n), 0 the other bank",
   "A2": "the whole written bank latches into the mirror at the frame boundary, before INTST bit 0",
   "A3": "MONI3[14:0] counts lines up from 0 at the boundary",
-  "A4": "MONI3 bit 16 = 1 in field 1, always in progressive scan",
+  "A4": "MONI3 bit 16 = 1 in field 1, always in progressive scan, whatever SYNC4 holds",
   "A5": "plane order bottom->top as configured (default IMG1, IMG2, IMG3, OSD1, OSD2, OSD3)",
   "A6": "OSD nearest: column round_half_up(i*step/4096) (the edge pad 0x501db6d5 / 0x501db824 computes the last column so for a step that is a multiple of 4, as the firmware writes), row floor(j*step/4096); IMG two-tap linear, trusted only for the IMG1 steps, area and DMA geometry 0x501df31a wrote for the attached frame, with the fetched span inside that frame (harness IMG_EDGE_UNKNOWN otherwise); behaviour at the last column/row with a second tap past the source is unknown",
   "A7": "OSD blend (src*tra + dst*(31-tra) + 15) // 31; PLANC 0x100 = plane fully applied; PLANC 0 = plane not drawn (record PLANC_ZERO); IMG fmt 0 opaque",
@@ -1363,10 +1372,31 @@ export class DisplayLab extends OsdLab {
     }
     return out;
   }
+  // An element of bank `bank` from MM's own allocation, the lab's until lv_free, so that the firmware's users of the bank
+  // get others (docs/hle-gaps/4.3.md 4.3.96): its number
+  lv_alloc(bank) {
+    this.lv_out ??= this.alloc(new Uint8Array(4), 4);
+    const handle = this.step(`MM allocates an element of bank 0x${fx(bank, 2)} (0x50534a3d)`, () => {
+      const rc = this.call(MM_ALLOC, { d0: bank << 8, a0: this.lv_out }).d0 & 0xFFFF, h = u16(this.sim.read(this.lv_out, 2), 0);
+      if (rc !== 0 || h >> 8 !== bank || !(h & 0xFF)) throw new FirmwareError(`0x50534a3d(0x${fx(bank << 8, 4)}): status ${rc}, handle 0x${fx(h, 4)}`);
+      return h;
+    });
+    (this.lv_elements ??= new Set()).add(handle);
+    return handle & 0xFF;
+  }
+  lv_free(bank, element) {
+    const handle = bank << 8 | element;
+    this.step(`MM frees the handle 0x${fx(handle, 4)} (0x50534bbd)`, () => {
+      const rc = this.call(MM_FREE, { d0: handle }).d0 & 0xFFFF;
+      if (rc !== 0) throw new FirmwareError(`0x50534bbd(0x${fx(handle, 4)}): status ${rc}`);
+    });
+    this.lv_elements.delete(handle);
+  }
   // Native MM handle -> address 0x50534dd1(bank << 8 | element), cross-checked with the table.
   bus_address(bank, element) {
     const handle = bank << 8 | element;
-    const address = this.step(`MM handle 0x${fx(handle, 4)} -> address (0x50534dd1)`, () => this.call(MM_ADDRESS, { d0: handle }).d0 >>> 0, [], [...MM_UNALLOCATED.keys()]);
+    const allowed = this.lv_elements?.has(handle) ? [] : [...MM_UNALLOCATED.keys()];
+    const address = this.step(`MM handle 0x${fx(handle, 4)} -> address (0x50534dd1)`, () => this.call(MM_ADDRESS, { d0: handle }).d0 >>> 0, [], allowed);
     // kind 3: E143's bank table (LV_BANKS) is not this build's; the element only has to hold the lab's buffer in the bus
     if (K3) {
       if (!this.sim.m.devices.bus.span(address, LV_FROM_AREA_K3[1] * LV_STRIDE_K3)) throw new FirmwareError(`0x50534dd1(0x${fx(handle, 4)}) = ${h8(address)}: no ${show(LV_FROM_AREA_K3)} buffer there in the bus's memory`);
@@ -1554,7 +1584,9 @@ export class DisplayLab extends OsdLab {
   // view at one source pixel per output pixel (X; docs/hle-gaps/4.2.md 4.2.17). Playback's touch swipe shows a window of
   // 900 pixels that moves over a plane of five slots side by side, each cleared by a fill of its own, into which the unit
   // copies the pictures (X, docs/hle-gaps/4.8.md 4.8.51): where fills touch in the same rows and a copy or a decode lies
-  // in them, the frame is the row of fills, not the one slot's copy that holds IMG1's address
+  // in them, the frame is the row of fills, not the one slot's copy that holds IMG1's address. A playing movie's buffer is
+  // three pieces, one behind the other: a fill, the picture and a fill (X: 47, 506 and 47 rows of 900 x 600 on the TFT,
+  // the fills made once for each of the three buffers; docs/hle-gaps/4.8.md 4.8.57)
   decoded_fit(c, regs) {
     const decodes = this.img_decoded ? this.img_decoded() : [];
     if (!decodes.length || regs[0] === null || regs[5] === null || regs[6] === null) return null;
@@ -1581,8 +1613,13 @@ export class DisplayLab extends OsdLab {
       && Math.floor((d.dst - lo) / ff.pitch) + d.dst_height <= ff.rows;
     // a copy newer than the fill under it is the frame, but in a row of fills: there it is one slot's
     if (fd && fd.t_ns >= ff.t_ns && !(hi - lo > ff.bytes && inside(fd))) return own();
-    if (ff.pitch !== stride || !(decodes.some(inside) || copies.some(inside))) return null;
-    return { regs, src: [(hi - lo) >> 1, ff.rows], base: lo, stride: ff.pitch, path: 'fill' };
+    if (ff.pitch !== stride) return null;
+    if (decodes.some(inside) || copies.some(inside)) return { regs, src: [(hi - lo) >> 1, ff.rows], base: lo, stride: ff.pitch, path: 'fill' };
+    // the fill is the band above a picture, with one below
+    const fits = (r, bytes, at) => r.dst === at && bytes === ff.bytes && r.pitch === stride, end = (r, rows) => r.dst + rows * stride;
+    const mid = decodes.findLast((d) => fits(d, 2 * d.dst_width, end(ff, ff.rows)));
+    const low = mid && fills.findLast((f) => f.mode === 5 && fits(f, f.bytes, end(mid, mid.dst_height)));
+    return low ? { regs, src: [ff.bytes >> 1, ff.rows + mid.dst_height + low.rows], base: ff.dst, stride, path: 'bands' } : null;
   }
   // An IMG AREA2 word x of the bank reg(name) reads (kind 1), as the picture's rows: its y from the window's first line
   // and its height, both doubled in a two-field scan, whose registers hold half of each (A-EVFFIELDS-1,

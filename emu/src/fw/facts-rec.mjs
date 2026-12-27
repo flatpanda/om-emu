@@ -16,8 +16,8 @@ import {
 } from './facts-const.mjs';
 import {
   EXIF_TAG_TYPES, REC_ALLOC_GAP, REC_BIND, REC_BUILD, REC_CALLS, REC_CALL_WALK, REC_DUMP_SPAN, REC_EXEC_SPAN,
-  REC_SPAN, REC_TAG_SPAN, bytesAt, callAt, callScan, callsTo, entryOf, findString, halfLoads, hasString, imageBase,
-  isRet, le32, loadsOf, oneAt, recorder, runsTo, taskRows, wordsOf,
+  REC_SPAN, REC_TAG_SPAN, bytesAt, callAt, callScan, callsTo, entryOf, findBytes, findString, halfLoads, hasString,
+  imageBase, isRet, le32, loadsOf, oneAt, recorder, runsTo, taskRows, wordsOf,
 } from './facts-scan.mjs';
 
 // REC_FILE's task natively (fact 'rec_file', src/lab/rec.mjs; docs/hle-gaps/4.8.md 4.8.10): the EXIF module's template,
@@ -99,13 +99,15 @@ const EXIF_CROP = [0xa0, 0x03, 0xc9, 0x0c, 0x5c, null, 0xfc, 0xd0, null, null, n
 const REC_CONTEXTS = [0xfa, 0x63, null, null, 0xfc, 0xde, null, null, null, null, 0xa0, 0x01, 0xc9, 0x08, 0xfc, 0xde];
 const CLOCK_UNSET = [0x2c, null, null, 0xf8, 0x72, 0x08];
 // REC's trace table and the trace calls (recFile, recImage): {ids: name -> id, traces: 'kind:code' -> the offsets of
-// their `or K,d0`}, read once per image; null where the image holds no trace table. Throws for two tables.
+// their `or K,d0`}, read once per image; null where the image holds no trace table. Throws for two tables. The name
+// follows a table of pointers on E134, E137 and E125 (body offsets 0x53c170, 0x51e354, 0x533288, D), so what stands
+// before it is not asked: the entry after it, {"rec_main", 2}, tells the table from iseq's.
 const recTraceScans = new WeakMap();
 function recTraceScan(img, rule) {
   if (recTraceScans.has(img)) return recTraceScans.get(img);
   const { base } = imageBase(img), D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8;
   const text = (o) => { let e = o; while (img[e]) e++; return String.fromCharCode(...img.subarray(o, e)); };
-  const heads = findString(img, REC_TRACE_HEAD, { nul: true, after: true }).flatMap((o) => wordsOf(img, (base + o) >>> 0))
+  const heads = findString(img, REC_TRACE_HEAD, { nul: true }).flatMap((o) => wordsOf(img, (base + o) >>> 0))
     .filter((p) => u32(img, p + 4) === 1 && text(u32(img, p + 8) - base) === REC_TRACE_NEXT && u32(img, p + 12) === 2);
   if (heads.length > 1) throw new Error(`${rule}: ${heads.length} trace tables (${heads.map(D).join(', ')}), want one`);
   let scan = null;
@@ -133,12 +135,36 @@ function recTraceScan(img, rule) {
   recTraceScans.set(img, scan);
   return scan;
 }
+// The function a trace call at t calls: the first call after its `mov code << 16 | line,d1`, undefined where none
+// follows within REC_TRACE_STEPS instructions
+const REC_TRACE_STEPS = 6;
+function recTraceCallee(img, t) {
+  let p = t + 6;
+  while (img[p] !== 0xfc || img[p + 1] !== 0xcd) p++;
+  for (let k = 0; k < REC_TRACE_STEPS; k++) {
+    p += insnLength(img[p], img[p + 1]);
+    const c = callAt(img, p);
+    if (c) return c.to;
+  }
+  return undefined;
+}
+// REC's trace calls of name with kind K's high half (the offsets of their `or K,d0`). iseq numbers its codes from 1 as
+// well, through a trace function of its own (E118 0x504df25f for REC's 0x504f478d, D), so that on the E118 family some
+// of its calls have the key of one of REC's: those that call another function than "REC post_msg_main"'s trace
+// (kind 0x1101) are left out.
+function recTraceSites(img, scan, name, kind) {
+  const of = (n, k) => scan.traces.get(`${k}:${(scan.ids.get(n) ?? 0) - 1}`) ?? [];
+  if (scan.fn === undefined) {
+    const fns = new Set(of('REC post_msg_main', 0x1101).map((t) => recTraceCallee(img, t)));
+    scan.fn = fns.size === 1 ? [...fns][0] ?? null : null;
+  }
+  return of(name, kind).filter((t) => scan.fn === null || recTraceCallee(img, t) === scan.fn);
+}
 // The function that holds REC's trace of name with kind K's high half (its entry's offset), undefined where the name
 // or its trace is not found; throws for a trace in two functions.
 function recTraced(img, scan, rule, name, kind) {
-  const id = scan.ids.get(name);
-  if (id === undefined) return undefined;
-  const fns = new Set((scan.traces.get(`${kind}:${id - 1}`) ?? []).map((t) => entryOf(img, t, REC_FN_SPAN)));
+  if (!scan.ids.has(name)) return undefined;
+  const fns = new Set(recTraceSites(img, scan, name, kind).map((t) => entryOf(img, t, REC_FN_SPAN)));
   if (fns.size > 1 || fns.has(undefined)) throw new Error(`${rule}: the trace of "${name}" in ${fns.size} functions, want one`);
   return fns.size ? [...fns][0] : undefined;
 }
@@ -501,23 +527,31 @@ export function recImage(img, kcb, rec) {
   };
 }
 
-// REC_IMAGE's task natively on the E144 family's REC version and the one before it (fact 'rec_image' where recFileQueue
-// or recFileInline reads REC_FILE: rec, its result; src/lab/rec.mjs image_queue; docs/model-survey.md findings 177 and
-// 186). D on E144 unless tagged; the functions by their traces, as recImage finds them:
+// REC_IMAGE's task natively on the 16 bodies before the OM-1 (fact 'rec_image' where recFileQueue, recFileInline or
+// recFileFrame reads REC_FILE: rec, its result; src/lab/rec.mjs image_queue; docs/model-survey.md findings 177, 186 and
+// 196). D on E144 unless tagged; the functions by their traces, as recImage finds them:
 // - task {id, entry, queue}: the one static task whose code calls rec_bracket_entry (0x503f2982) within
-//   REC_IMAGE_SPAN bytes (32, 0x503f89f8; the call 0x503f8a32), the packet at sp + 4 (`mov sp,a2; inc4 a2`), its loop
+//   REC_IMAGE_SPAN bytes (32, 0x503f89f8; the call 0x503f8a32), its loop
 //   opening `movhu (Q),d0; mov a2,a0; exth d0; call RECV` (0x503f8a06): one queue with no test of (0x8050) (E143's
-//   REC runs on two CPUs, this one on one), RECV REC_FILE's own receive (0x503f1206)
-// - alive: as recImage's, after rec_make_image_finish (0x503f8ad5)
+//   REC runs on two CPUs, this one on one), RECV REC_FILE's own receive (0x503f1206). The packet lies in one of three
+//   places, set before that read: a2 = sp + 4 (`mov sp,a2; inc4 a2`: E144, E148, E139, E145, E129, E132 and E134
+//   0x5040d68d), a3 = sp + 16 (`mov sp,a3; add 16,a3`, the receive's `mov a3,a0`: E142 0x503c5d41, E140, E137, E130
+//   0x503d9d03, E133, E118 0x504f7704, E120, E122), a2 = sp + 12 (E125 0x503fc721)
+// - alive: as recImage's, the clear after rec_make_image_finish (0x503f8ad5), less the packet's place. The last two
+//   forms inline the finish: its trace is in the task (E142 0x503c5ee7, E125 0x503fc8ef) and the clear, `mov
+//   (16,sp),a0; clr d0; mov d0,(a0)`, follows it (E142 0x503c5f51, E125 0x503fca8d at sp + 12): packet + 0 on all
 // - reply {fn, from}: REC_FILE's task answers the packet's ObjResponse itself after its finish, `movbu (4 + Free,sp),
 //   d1; cmp 0,d1; beq L; ..; mov a2,a0; mov d2,d0; exthu d0; call R; L:` (0x503f5e0c, the call 0x503f5e21), R "REC
 //   post_msg_main"'s function (0x503f1192), L from. E145's loop, which inlines the start and the finish, keeps the
 //   packet at sp + 8 and has the same test (0x503cf4e6, the call 0x503cf4fb). E129 and E132: recFileInline's reply and
 //   its Dst, {fn, from, dst}: their loop answers where Free is set or Dst is 0 (E129 0x503a9165..0x503a9185, E132
-//   0x503acb3e..0x503acb5e), so with Dst 0 each frame of a bracketed shot is answered
+//   0x503acb3e..0x503acb5e; E130 0x503d949a..0x503d94ba, E133), so with Dst 0 each frame of a bracketed shot is
+//   answered. The E118 family's (recFileFrame) is the same with the packet in a2 (E118 0x504f6568..0x504f6588, at sp +
+//   4, E120 sp + 8, E122 sp + 4)
 // - settings: the settings read TAKE's fills go through: each fill calls a wrapper for its type (0x5029b30d for a byte,
 //   0x5029b3b2 for a signed halfword), which tests the id's low four bits and calls it with the id, a0 and d1 as given
-//   (0x5003ea6d); one for all. E139's fills call it themselves (0x5003ea7c)
+//   (0x5003ea6d); one for all. E139's fills call it themselves (0x5003ea7c), as do the ten bodies' of
+//   finding 196
 // - take: the bracket test's five fields and the aspect in recImage's order (0x503f2aa9, 0x503f2ac5; 0x503f2bc9), then
 //   what the frames differ by: the white-balance steps' A-B and G-M (rec_bracket_update_wb's two bytes, 0x503f32e0,
 //   0x503f32f8: +28761, +28762) and the ISO step (+28778, rec_bracket_set_sv's, 0x503f35c3: taken from the record's Sv
@@ -525,16 +559,21 @@ export function recImage(img, kcb, rec) {
 //   E129 0x503a6db9 and E132 0x503a9e0d), each with TAKE's one fill of it, `mov ID,d0; mov 0,a0; clr d1; call S;
 //   mov d3,a0; [extbu d0;] movhu d0,(B,a0)` (0x502a753d..0x502a75c1, 0x502a7810); last the record's exposed Sv
 //   (+28864, which the ISO's digital gain is taken from, 0x503f3609), TAKE's exposure record's +8 (0x502a843a),
-//   setting 41034 by StlRdy1's fill of the record (0x502aab8c)
+//   setting 41034 by StlRdy1's fill of the record (0x502aab8c); the E118 family's exposure record holds it at +6 (E118
+//   0x50222c4d, the copy 0x50213aaf), and its fills have the record in d2 (`mov d2,a0`, 0x5021eb85). Another function
+//   there takes the aspect's setting to the same offset through a3 (0x50b126d2, 0x50b126d9): not a fill of this form
 // - sv: the record's Sv (+28866, 0x503f35bf), from which REC_IMAGE makes the ISO; TAKE fills it from its own state
 // Its shared objects' init, the imgpro unit's init and S-JPEGENC's points are recFile's version's: null (REC_FILE waits
-// on its queue alone, the header clear asks no image engine, and rec_jpeg_make_image is stood in as a whole). Returns
-// the parts (E145 task 31 0x503d0a8e, E129 31 0x503a99c4, E132 31 0x503ad5e8, D), or undefined where the trace table is
-// not found (E134, E137, E125: recTraceScan) or REC_IMAGE's task opens otherwise: E142 (0x503c5d37), E140
-// (0x503d2bb4), E130 (0x503d9cf9), E133 (0x503ce195) and the E118 family (E122 0x50510a9f); throws where a part of it is
-// not found in its shape or is found twice.
+// on its queue alone, the header clear asks no image engine, and S-JPEGENC's points are rec.mjs jpegPoints'). Returns
+// the parts, or undefined where the trace table is not found or REC_IMAGE's task or REC_FILE's opens otherwise (none of
+// the 16 bodies); throws where a part of it is not found in its shape or is found twice.
 const REC_BRACKET_Q = [0xfa, null, null, null, 0xa0, 0x00, 0xc9, null, 0xfa, null, null, null, 0xa0, 0x00, 0xc9, null,
   0xfa, null, null, null, 0xa0, 0x01, 0xc8];
+// the same with the ISO count compared with d3, which holds 1 (`mov 1,d3` 0x503d68f6, `cmp d3,d0` 0x503d699c: E130,
+// E133 and the E118 family); REC_D3_WRITES: the moves into d3. That one must be the function's first, and none may lie
+// between the test and the last return before it (the parts for ART and pixel shift use d3 and return, E118
+// 0x504f2d6d..0x504f2dd8)
+const REC_BRACKET_D3 = [...REC_BRACKET_Q.slice(0, 20), 0xac, 0xc8], REC_D3_ONE = [0x8f, 0x01], REC_D3_WRITES = [0x0c, 0x2f, 0x83, 0x87, 0x8b, 0x8f];
 // the second ISO frame's Sv, `movhu (SV,a2),d1; movhu (STEP,a2),d0; sub d0,d1; movhu d1,(a0)` or `movhu (SV,a2),d0; movhu
 // (STEP,a2),d1; sub d1,d0; movhu d0,(a0)` (E145 into (a3)); the exposed Sv after it, `mov EXPOSED,a0; add a2,a0; mov
 // a0,(..,sp); ..; movhu (a0),d0; ..; sub d0,d2` in three orders (E144 0x503f3609, E145 0x503cc5bf, E129 0x503a6dff)
@@ -545,12 +584,23 @@ const REC_ISO_BASE = [[0x24, null, null, 0xf1, 0x78, 0x43, null, 0xf0, 0x60, 0x5
   [0x24, null, null, 0xf1, 0x78, 0x43, null, 0xf0, 0x60, 0x1a, 0x18, 0xf1, 0x02],
   [0x24, null, null, 0xf1, 0x78, 0x43, null, 0x5b, null, 0xf0, 0x60, 0x2b, 0x08, 0xf1, 0xec, 0xf1, 0x02]];
 // rec_bracket_update's aspect: `movbu (ASPECT,am),d0; bra; mov 1,d0; [mov (8,sp),a0;] movbu d0,(ImgAspect,an)`
-const REC_ASPECT_Q = [[0xfa, null, null, null, 0xca, 0x04, 0x80, 0x01, 0x5c, 0x08, 0xfa],
-  [0xfa, null, null, null, 0xca, 0x04, 0x80, 0x01, 0xfa]];
-// takepic's `movhu (8,am),d0; mov B,a0; add an,a0`: am the exposure record, an the shot's (a2, a3; E139 a3, a2)
-const TAKE_SV_COPY = [[0xf8, 0x62, 0x08, 0x24, null, null, 0xf1, 0x7c], [0xf8, 0x63, 0x08, 0x24, null, null, 0xf1, 0x78]];
+// (the last: the E118 family's, `movbu (ASPECT,a3),d0; add ImgAspect,d3; bra; mov (8,sp),d3; mov 1,d0; add
+// ImgAspect,d3; mov d3,a0; movbu d0,(a0)`, E118 0x504f2f2e); each from ImgAspect's two bytes
+const REC_ASPECT_Q = [(lo, hi) => [0xfa, null, null, null, 0xca, 0x04, 0x80, 0x01, 0x5c, 0x08, 0xfa, null, lo, hi],
+  (lo, hi) => [0xfa, null, null, null, 0xca, 0x04, 0x80, 0x01, 0xfa, null, lo, hi],
+  (lo, hi) => [0xfa, null, null, null, 0xfa, 0xc3, lo, hi, 0xca, 0x0a, 0x5b, null, 0x80, 0x01, 0xfa, 0xc3, lo, hi, 0xf1, 0xec, 0xf0, 0x50]];
+// takepic's copy of the exposure record's Sv at +from to the shot's record, from the record's offset's two bytes:
+// `movhu (8,am),d0; mov B,a0; add an,a0`, am the exposure record, an the shot's (a2, a3; E139 a3, a2; E142 a0, reloaded
+// from the stack, 0x50289270, and a2, as E140, E134, E137, E125, E130 and E133); the E118 family's holds it at +6,
+// `movhu (6,a1),d0; movhu d0,(B,a0)` (E118 0x50213aaf)
+const TAKE_SV_COPY = [[8, (lo, hi) => [0xf8, 0x62, 0x08, 0x24, lo, hi, 0xf1, 0x7c]], [8, (lo, hi) => [0xf8, 0x63, 0x08, 0x24, lo, hi, 0xf1, 0x78]],
+  [8, (lo, hi) => [0xf8, 0x60, 0x08, 0x24, lo, hi, 0xf1, 0x78]], [6, (lo, hi) => [0xf8, 0x61, 0x06, 0xfa, 0x70, lo, hi]]];
 const SHOT_SV_EXPOSED = 41034, REC_WRAPPER_SPAN = 0x40;
-const TAKE_SV_FILL = [0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf8, 0x72, 0x08];
+// StlRdy1's fill of the exposure record from the settings read, `mov 0,a0; clr d1; call; movhu d0,(from,a2)`
+const TAKE_SV_FILL = (from) => [0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf8, 0x72, from];
+// TAKE's fill of the shot's record: the same read, then `mov d3,a0` or `mov d2,a0` (the E118 family, 0x5021eb85)
+const TAKE_FIELD_FILL = [0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf1], TAKE_FIELD_REGS = [0xec, 0xe8];
+const REC_ALIVE_CLEAR = [0x5c, null, 0x00, 0x60];
 export function recImageQueue(img, kcb, rec) {
   const rule = 'recImageQueue', D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8;
   const step = (p) => p + (callAt(img, p)?.len ?? insnLength(img[p], img[p + 1]));
@@ -566,11 +616,22 @@ export function recImageQueue(img, kcb, rec) {
   if (rows.length > 1) throw new Error(`${rule}: ${rows.length} static tasks call rec_bracket_entry ${D(bracketEntry)}, want one`);
   if (!rows.length) return undefined;
   const [task] = rows, e = task.entry - 0x50000000, calls = callsIn(e, REC_IMAGE_SPAN), recv = calls[0];
-  // (REC_FILE's loop keeps the packet in a2 at sp + 4, or, where it inlines the start and the finish, in a3 at sp + 8)
-  const file = rec.task.entry - 0x50000000, fileCalls = callsIn(file, REC_INLINE_SPAN), fr = fileCalls[0];
-  const opens = (t, c, form) => !!c && c.to === recv.to && c.at - t >= 8 && bytesAt(img, c.at - 8, form);
-  const inlined = opens(file, fr, REC_INLINE_RECV);
-  if (!opens(e, recv, REC_QUEUE_RECV) || !(inlined || opens(file, fr, REC_QUEUE_RECV))) return undefined;
+  // where a loop's receive at c has its packet: `movhu (Q),d0; mov aN,a0; exth d0; call`, aN (a2 or a3) set before it
+  // by `mov sp,aN; inc4 aN` or `mov sp,aN; add K,aN`: {at: the packet's place from sp, inlined: whether aN is a3}; else
+  // null
+  const packetAt = (t, c) => {
+    if (!c || c.to !== recv.to || c.at - t < 8) return null;
+    const inlined = bytesAt(img, c.at - 8, REC_INLINE_RECV), n = inlined ? 3 : 2;
+    if (!inlined && !bytesAt(img, c.at - 8, REC_QUEUE_RECV)) return null;
+    const set = walk(t, c.at - t).filter((p) => img[p] === (0x3c | n)).pop();
+    if (set === undefined) return null;
+    const at = img[set + 1] === (0x50 | n) ? 4 : img[set + 1] === (0x20 | n) ? img[set + 2] : null;
+    return at === null ? null : { at, inlined };
+  };
+  // (REC_FILE's loop keeps the packet in a2, or, where it inlines the start and the finish, in a3)
+  const file = rec.task.entry - 0x50000000, fileCalls = callsIn(file, REC_INLINE_SPAN);
+  const packet = packetAt(e, recv), filePacket = packetAt(file, fileCalls[0]);
+  if (packet === null || filePacket === null) return undefined;
   // the one place of one of the forms from `from` to `to`, or null
   const oneOf = (forms, what, from, to) => {
     const at = forms.map((f) => oneAt(img, f, rule, what, from, to)).filter((o) => o !== null);
@@ -583,18 +644,30 @@ export function recImageQueue(img, kcb, rec) {
     return fn;
   };
   const queue = u32(img, recv.at - 6);
-  if (!walk(e, recv.at - e).some((p) => img[p] === 0x3e && img[p + 1] === 0x52)) throw new Error(`${rule}: REC_IMAGE's task ${D(e)} keeps no packet at sp + 4 before its receive ${D(recv.at)}`);
-  const finish = traced('rec_make_image_finish', 0x3101), fin = calls.find((c) => c.to === finish), after = fin ? fin.at + fin.len : -1;
-  if (after < 0 || !bytesAt(img, after, [0x5c, null, 0x00, 0x60]) || img[after + 1] < 4) throw new Error(`${rule}: REC_IMAGE's task ${D(e)} clears no word through the packet after rec_make_image_finish ${D(finish)}`);
+  // pAlive's clear, `mov (K,sp),a0; clr d0; mov d0,(a0)`: right after the call of rec_make_image_finish, or, where the
+  // task inlines it, the one after its trace in the task
+  const loop = walk(e, REC_INLINE_SPAN), inTask = new Set(loop), traces = recTraceSites(img, scan, 'rec_make_image_finish', 0x3101).filter((t) => inTask.has(t));
+  let clear;
+  if (traces.length) {
+    const clears = loop.filter((p) => p > traces[0] && bytesAt(img, p, REC_ALIVE_CLEAR));
+    if (traces.length > 1 || clears.length !== 1) throw new Error(`${rule}: REC_IMAGE's task ${D(e)} has ${traces.length} traces of rec_make_image_finish and ${clears.length} clears of a word through the packet after it, want one each`);
+    [clear] = clears;
+  } else {
+    const finish = traced('rec_make_image_finish', 0x3101), fin = calls.find((c) => c.to === finish);
+    clear = fin ? fin.at + fin.len : -1;
+    if (clear < 0 || !bytesAt(img, clear, REC_ALIVE_CLEAR)) throw new Error(`${rule}: REC_IMAGE's task ${D(e)} clears no word through the packet after rec_make_image_finish ${D(finish)}`);
+  }
+  const alive = img[clear + 1] - packet.at;
+  if (alive < 0) throw new Error(`${rule}: REC_IMAGE's task ${D(e)} clears a word through sp + ${img[clear + 1]}, before its packet at sp + ${packet.at}`);
   // REC_FILE's reply in its task's loop
   const reply = traced('REC post_msg_main', 0x1101), body = walk(file, REC_INLINE_SPAN), rc = fileCalls.filter((c) => c.to === reply);
   let answer;
   if (rec.reply) {
-    const end = body.filter((p) => bytesAt(img, p, REC_INLINE_END)), P = end.length === 1 ? img[end[0] + 2] - rec.packet.fields.Free : -1;
-    if (P !== 8 || rc.length !== 1 || rec.reply.fn !== 0x50000000 + reply || rec.reply.from !== 0x50000000 + rc[0].at + rc[0].len) throw new Error(`${rule}: REC_FILE's task ${D(file)} ends ${end.length} times in the tests of Free (sp + ${8 + rec.packet.fields.Free}) and Dst and calls "REC post_msg_main" ${D(reply)} ${rc.length} times, want recFileInline's one reply ${h8(rec.reply.fn)}`);
+    const { Free, Dst } = rec.packet.fields, P = filePacket.at, end = body.filter((p) => bytesAt(img, p, REC_INLINE_END.with(REC_INLINE_END_REG, filePacket.inlined ? 0x9c : 0x98)));
+    if (end.length !== 1 || img[end[0] + 2] - P !== Free || (Dst !== undefined && img[end[0] + 9] - P !== Dst) || rc.length !== 1 || rec.reply.fn !== 0x50000000 + reply || rec.reply.from !== 0x50000000 + rc[0].at + rc[0].len) throw new Error(`${rule}: REC_FILE's task ${D(file)} ends ${end.length} times in the tests of Free (sp + ${P + Free}) and Dst and calls "REC post_msg_main" ${D(reply)} ${rc.length} times, want fact rec_file's one reply ${h8(rec.reply.fn)}`);
     answer = { ...rec.reply, dst: img[end[0] + 9] - P };
   } else {
-    const F = (inlined ? 8 : 4) + rec.packet.fields.Free, free = body.filter((p) => bytesAt(img, p, [0xfa, 0xb9, F & 0xff, F >> 8, 0xa5, 0x00, 0xc8]));
+    const { at: P, inlined } = filePacket, F = P + rec.packet.fields.Free, free = body.filter((p) => bytesAt(img, p, [0xfa, 0xb9, F & 0xff, F >> 8, 0xa5, 0x00, 0xc8]));
     // (the last test: E145's loop tests Free once more before it, with the packet's halfword +204, 0x503cf4af)
     const last = free[free.length - 1];
     if (rc.length !== 1 || free.length !== (inlined ? 2 : 1) || last + 6 + (img[last + 7] << 24 >> 24) !== rc[0].at + rc[0].len) throw new Error(`${rule}: REC_FILE's task ${D(file)} replies by "REC post_msg_main" ${D(reply)} ${rc.length} times and tests Free (sp + ${F}) ${free.length} times, want one reply that the test skips`);
@@ -603,13 +676,19 @@ export function recImageQueue(img, kcb, rec) {
   // the record fields the task reads
   const bracketUpdate = traced('rec_bracket_update', 0x3100);
   // (An the record: a3 on E144, a2 on E139 0x503effa5)
-  const tests = [2, 3].map((r) => oneAt(img, REC_BRACKET_Q.with(1, 0x60 | r).with(9, 0x60 | r).with(17, 0x40 | r), rule, 'bracket tests', bracketEntry, bracketEntry + REC_IMAGE_SPAN));
+  const tests = [2, 3].map((r) => oneOf([REC_BRACKET_Q, REC_BRACKET_D3].map((f) => f.with(1, 0x60 | r).with(9, 0x60 | r).with(17, 0x40 | r)), 'bracket tests', bracketEntry, bracketEntry + REC_IMAGE_SPAN));
   const an = tests[0] !== null ? 2 : 3, bt = tests[0] !== null && tests[1] !== null ? null : tests[an - 2];
+  if (bt !== null && img[bt + 20] === REC_BRACKET_D3[20]) {
+    const sets = [];
+    let ret = -1;
+    for (let p = bracketEntry; p < bt; p = step(p)) if (isRet(img, p)) ret = p; else if (REC_D3_WRITES.includes(img[p])) sets.push(p);
+    if (!sets.length || !bytesAt(img, sets[0], REC_D3_ONE) || (sets.length > 1 && sets[sets.length - 1] > ret)) throw new Error(`${rule}: rec_bracket_entry ${D(bracketEntry)} compares the ISO count with d3, which it does not keep at 1 (its writes ${sets.map(D).join(', ')})`);
+  }
   // (the ISO count into d0; E129 and E132 into d1)
-  const pair = bt === null ? null : oneOf([0x40 | an, 0x44 | an].map((r) => [0xfa, null, null, null, 0xfa, null, null, null, 0xfa, r, img[bt + 18], img[bt + 19]]), 'products of the bracket counts', bt + REC_BRACKET_Q.length, bt + 0x40);
+  const pair = bt === null ? null : oneOf([0x40 | an, 0x44 | an].map((r) => [0xfa, null, null, null, 0xfa, null, null, null, 0xfa, r, img[bt + 18], img[bt + 19]]), 'products of the bracket counts', bt + 22, bt + 0x40);
   if (pair === null || (img[pair + 1] & 0xf3) !== (0x60 | an) || (img[pair + 5] & 0xf3) !== (0x60 | an)) throw new Error(`${rule}: rec_bracket_entry ${D(bracketEntry)} has no bracket test with a product of its counts after it`);
   const IA = rec.packet.fields.ImgAspect;
-  const as = oneOf(REC_ASPECT_Q.map((f) => [...f, null, IA & 0xff, IA >> 8]), 'aspect reads', bracketUpdate, bracketUpdate + REC_IMAGE_SPAN);
+  const as = oneOf(REC_ASPECT_Q.map((f) => f(IA & 0xff, IA >> 8)), 'aspect reads', bracketUpdate, bracketUpdate + REC_IMAGE_SPAN);
   if (as === null || (img[as + 1] & 0xfc) !== 0x40) throw new Error(`${rule}: rec_bracket_update ${D(bracketUpdate)} sets ImgAspect (+${IA}) from no record field`);
   // the ISO frames: the record's Sv less its step, and the exposed Sv behind it; the white balance's: the two bytes of
   // the nine-frame part
@@ -627,23 +706,24 @@ export function recImageQueue(img, kcb, rec) {
   for (const [at, n] of fields) {
     const sites = [];
     for (let o = img.indexOf(0x90); o >= 0; o = img.indexOf(0x90, o + 1)) {
-      if (!bytesAt(img, o, [0x90, 0x00, 0x04, 0xdd, null, null, null, null, null, null, 0xf1, 0xec])) continue;
+      if (!bytesAt(img, o, TAKE_FIELD_FILL) || !TAKE_FIELD_REGS.includes(img[o + TAKE_FIELD_FILL.length])) continue;
       const w = o + (img[o + 12] === 0x14 ? 13 : 12), id = idBefore(o);
       if (id !== null && bytesAt(img, w, [0xfa, n === 2 ? 0x70 : 0x50, at & 0xff, at >> 8])) sites.push({ id, wrapper: callAt(img, o + 3).to });
     }
     if (sites.length !== 1) throw new Error(`${rule}: ${sites.length} fills of the record's +${at} from the settings store, want one`);
     take.push([sites[0].id, at, n]); readOf(sites[0].wrapper);
   }
-  // the exposed Sv: takepic's copy of the exposure record's +8, which StlRdy1's fill takes from the settings store
-  const exposed = u16(base + 1), copies = TAKE_SV_COPY.map((f) => oneAt(img, f.with(4, exposed & 0xff).with(5, exposed >> 8), rule, "copies of the exposure record's Sv")).filter((o) => o !== null);
+  // the exposed Sv: takepic's copy of the exposure record's +8 (or +6), which StlRdy1's fill takes from the settings
+  // store
+  const exposed = u16(base + 1), copies = TAKE_SV_COPY.filter(([, f]) => oneAt(img, f(exposed & 0xff, exposed >> 8), rule, "copies of the exposure record's Sv") !== null), from = copies[0]?.[0] ?? 8;
   const svs = [];
-  for (let o = img.indexOf(0x90); o >= 0; o = img.indexOf(0x90, o + 1)) if (bytesAt(img, o, TAKE_SV_FILL) && idBefore(o) === SHOT_SV_EXPOSED) svs.push(o);
-  if (copies.length !== 1 || svs.length !== 1) throw new Error(`${rule}: ${copies.length} copies of the exposure record's +8 into the record's +${exposed}, and ${svs.length} fills of that +8 from setting ${SHOT_SV_EXPOSED}, want one each`);
+  for (let o = img.indexOf(0x90); o >= 0; o = img.indexOf(0x90, o + 1)) if (bytesAt(img, o, TAKE_SV_FILL(from)) && idBefore(o) === SHOT_SV_EXPOSED) svs.push(o);
+  if (copies.length !== 1 || svs.length !== 1) throw new Error(`${rule}: ${copies.length} copies of the exposure record's Sv into the record's +${exposed}, and ${svs.length} fills of its +${from} from setting ${SHOT_SV_EXPOSED}, want one each`);
   take.push([SHOT_SV_EXPOSED, exposed, 2]); readOf(callAt(img, svs[0] + 3).to);
   if (reads.size !== 1) throw new Error(`${rule}: TAKE's fills end in ${reads.size} settings reads, want one`);
   return {
     task: { id: task.id, entry: task.entry, queue }, shared: null, imgpro: null, reply: answer,
-    alive: img[after + 1] - 4, settings: 0x50000000 + [...reads][0], take, sv, encode: null,
+    alive, settings: 0x50000000 + [...reads][0], take, sv, encode: null,
   };
 }
 
@@ -748,22 +828,36 @@ export function dualSlot(img, rec) {
 //   0x5028ecb5), so what follows stands one byte on
 // - the keep, where the port does not place it (E144), is found by its word, the one the event post reads: the one
 //   store of it that a load from the packet feeds (keepForms; E144 0x502acd62, an address load between the two)
+// Further back the same code has other stack frames, so the frame bytes are left open and one slot is checked against
+// the next, and three sites have another form (finding 198; D):
+// - the one-shot sender traces its call first (`mov 102,d0; mov 128,d1; call`: E130 0x5028f404, E129 0x5026082d, E132
+//   0x502608c9, E145 0x5027165b; `mov 14,d1` on E133, 0x5027d24c): FUNC29_TRACES, stepped over
+// - the keep is `mov (4,a2),d0; mov d0,(W)` on E129, E132 and E145 (0x5027b3a0, 0x5028c6ee; the store 0x5027b76d)
+// - the state table has 33 rows on E130, E129, E132 and E145, 34 to 37 on the others: it ends at the first row whose
+//   first word is not its number (takeStates)
 // Throws where a form or a command row is missing
+const takeStates = (img, table) => {
+  let n = 0;
+  while (table + TAKE_STATE_BYTES * (n + 1) <= img.length && u32(img, table + TAKE_STATE_BYTES * n) === n) n += 1;
+  return n;
+};
 const TAKE_API_SPAN = 0x400, TAKE_STATES = 35, TAKE_STATE_BYTES = 20, TAKE_ROWS_MAX = 64;
 const API_POST_FORM = [0x93, 0x90, 0x10, 0xf1, 0x7c, 0x43, 0x10, 0x70, 0x95, 0x08, 0x42, null, 0xf1, 0x7d, 0x47, 0x0c, 0x71, 0x9d,
-  0x42, 0x1c, 0x51, 0x71, 0x3c, 0x20, 0x18, 0x04, 0xa4, 0xc8, 0x08, 0x85, 0xff, 0xa4, 0xc8, 0x03, 0x75, 0x73, 0xdd, null, null, null, null, 0xf0, 0x30];
-const TAKE_SEND_FORM = [0x83, 0x43, 0x18, 0x46, 0x1c, 0x3c, 0x20, 0x18, 0xf1, 0xd5, 0xdd, null, null, null, null, 0xf0, 0x30];
+  0x42, 0x1c, 0x51, 0x71, 0x3c, 0x20, 0x18, 0x04, 0xa4, 0xc8, 0x08, 0x85, 0xff, 0xa4, 0xc8, 0x03, 0x75, 0x73, 0xdd, null, null, null, null, 0xf0, null];
+const TAKE_SEND_FORM = [0x83, 0x43, null, 0x46, null, 0x3c, 0x20, null, 0xf1, 0xd5, 0xdd, null, null, null, null, 0xf0, null];
 const CONTROL_POST_FORM = [0x58, 0x18, 0x04, 0x90, null, 0xdd, null, null, null, null, 0xe0, 0x10];
 const FUNC29_FORM = [0xfc, 0xa8, null, null, null, null, 0xa0, 0x00, 0xc9, null, 0x80, 0x01, 0xfc, 0x82, null, null, null, null,
   0x80, 0x3f, 0xfc, 0x83, null, null, null, null, 0x80, null, 0x42, 0x0c, 0xfc, 0xcc, null, null, null, null, 0x42, 0x10, 0x00,
   0x42, 0x08, 0x42, 0x04, 0xfc, 0xac, null, null, null, null, 0x3c, 0x18, 0x50, 0x85, 0x10, 0xfc, 0xdd, 0xff, 0xff, 0xff, 0xff,
-  0xdd, null, null, null, null, 0xc0, 0x30];
+  0xdd, null, null, null, null, 0xc0, null];
+const FUNC29_TRACES = [[0x80, 0x66, 0x2d, 0x80, 0x00, 0xdd, null, null, null, null, null, null], [0x80, 0x66, 0x85, 0x0e, 0xdd, null, null, null, null, null, null]];
 const FUNC29_OLD_FORM = [...FUNC29_FORM.slice(0, 18), 0x2c, null, null, ...FUNC29_FORM.slice(20)];
-const keepForms = (w) => [[0xf8, 0x06, null, 0xfc, 0x85, ...le32(w)], [0xf8, 0x02, null, 0xfc, 0xdd, null, null, null, null, 0xfc, 0x81, ...le32(w)]];
-const KIND_FORM = [0x00, 0x42, 0x2c, 0xf8, 0x12, null, 0x1e, 0x88, 0xcd];
+const keepForms = (w) => [[0xf8, 0x06, null, 0xfc, 0x85, ...le32(w)], [0xf8, 0x02, null, 0xfc, 0xdd, null, null, null, null, 0xfc, 0x81, ...le32(w)],
+  [0xf8, 0x02, null, 0xfc, 0x81, ...le32(w)]];
+const KIND_FORM = [0x00, 0x42, null, 0xf8, 0x12, null, 0x1e, 0x88, 0xcd];
 const KEEP_FORM = [0xf8, 0x06, null, 0xfc, 0x85, null, null, null, null];
-const EVENT_FORM = [0xfc, 0xa4, null, null, null, null, 0xfc, 0xcd, null, null, null, null, 0x90, 0x00, 0xdd, null, null, null, null, 0xe0, 0x1c];
-const MAIN_FORM = [0xcf, 0xf0, 0xf8, 0xfe, 0xa8, 0x3c, 0x20, 0x28, 0x43, 0x24, 0x3c, 0x20, 0x2c, 0x43, 0x1c, 0xfc, 0xdf];
+const EVENT_FORM = [0xfc, 0xa4, null, null, null, null, 0xfc, 0xcd, null, null, null, null, 0x90, 0x00, 0xdd, null, null, null, null, null, null];
+const MAIN_FORM = [0xcf, 0xf0, 0xf8, 0xfe, null, 0x3c, 0x20, null, 0x43, null, 0x3c, 0x20, null, 0x43, null, 0xfc, 0xdf];
 export function takeRequests(img, at, qewr) {
   const rule = 'takeRequests', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
   const site = (e143, back, form, what) => {
@@ -776,10 +870,12 @@ export function takeRequests(img, at, qewr) {
   const callTo = (o, to, what) => { const c = callAt(img, o); if (!c || c.to !== to) throw new Error(`${rule}: ${what}'s call at ${D(o)} is not to ${D(to)}`); return o + c.len; };
   if (qewr === null) throw new Error(`${rule}: OlyQeWr is not placed`);
   const q = qewr - 0x50000000, post = site(TAKE_API_POST_E143, 0, API_POST_FORM, 'the API\'s direct post'), send = site(TAKE_SEND_E143, 0, TAKE_SEND_FORM, 'TAKE\'s send');
+  if (img[send + 4] !== img[send + 2] + 4 || img[send + 7] !== img[send + 2]) throw new Error(`${rule}: TAKE's send at ${D(send)} stores its words at +${img[send + 2]} and +${img[send + 4]} and sends +${img[send + 7]}`);
   const api_post = 0x50000000 + callTo(post + 36, q, 'the API\'s direct post'), take_send = 0x50000000 + callTo(send + 10, q, 'TAKE\'s send');
   const c40 = site(TAKE_CONTROL_40_E143, 0, CONTROL_POST_FORM, 'the take API\'s control-0x40 post');
-  const f29at = at(TAKE_FUNC29_E143), wide = f29at !== null && bytesAt(img, f29at - 0x50000000, FUNC29_OLD_FORM) ? 1 : 0;
-  const f29 = site(TAKE_FUNC29_E143, 0, wide ? FUNC29_OLD_FORM : FUNC29_FORM, 'TAKE_FUNC 29\'s sender');
+  const f29at = at(TAKE_FUNC29_E143), trace = f29at === null ? 0 : FUNC29_TRACES.find((f) => bytesAt(img, f29at - 0x50000000, f))?.length ?? 0;
+  const wide = f29at !== null && bytesAt(img, f29at - 0x50000000 + trace, FUNC29_OLD_FORM) ? 1 : 0;
+  const f29 = site(TAKE_FUNC29_E143, -trace, wide ? FUNC29_OLD_FORM : FUNC29_FORM, 'TAKE_FUNC 29\'s sender');
   if (u32(img, f29 + 2) !== u32(img, f29 + 14)) throw new Error(`${rule}: TAKE_FUNC 29's sender ${D(f29)} tests ${h8(u32(img, f29 + 2))} and sets ${h8(u32(img, f29 + 14))}`);
   callTo(f29 + wide + 60, send, 'TAKE_FUNC 29\'s sender');
   const apiAt = at(TAKE_API_E143);
@@ -805,7 +901,7 @@ export function takeRequests(img, at, qewr) {
   const str = (a) => { let s = ''; for (let k = a - base; k >= 0 && k < img.length && img[k] && s.length < 32; k++) s += String.fromCharCode(img[k]); return s; };
   const rows = (t) => { const out = []; for (let k = 0, p = t - base; k < TAKE_ROWS_MAX && p >= 0 && p + 2 <= img.length; k++, p += 8) { const c = img[p] | img[p + 1] << 8; if (c === 0xffff) return out; out.push(c); } return null; };
   for (const [name, want] of Object.entries(TAKE_COMMANDS)) {
-    const n = [...Array(TAKE_STATES).keys()].filter((k) => str(u32(img, table + TAKE_STATE_BYTES * k + 4)) === name);
+    const n = [...Array(takeStates(img, table)).keys()].filter((k) => str(u32(img, table + TAKE_STATE_BYTES * k + 4)) === name);
     if (n.length !== 1) throw new Error(`${rule}: ${n.length} states named ${name} in TAKE_MAIN's table ${h8(table + base)}, want one`);
     const got = rows(u32(img, table + TAKE_STATE_BYTES * n[0] + 12));
     if (!got || !want.every((c) => got.includes(c))) throw new Error(`${rule}: TAKE_MAIN's ${name} takes the commands ${got?.join(', ') ?? '(no ended table)'}, not ${want.join(', ')}`);
@@ -825,37 +921,63 @@ export function takeRequests(img, at, qewr) {
 // - queue_at: Standby's command 11 handler's keep of the take-picture request packet's queue word, `cmp 11,d0; beq;
 //   cmp 18,d0; beq; jmp; mov (OFF,a3),d0; ..; mov d0,(W)` (TAKE_COMPLETE_KEEP_E143: 0x503b7901..0x503b7911), whose
 //   word W must be the one the post reads
+// The bodies without a sequence controller (docs/model-survey.md finding 198; D) hold the packet in a1, `mov (OFF,a1),d0`,
+// their store of W four or five bytes on (E142 0x5028470c, E140 0x50293753, E130 0x502a0a46, E133 0x5028fe48, E129
+// 0x50271468, E132 0x50271597, E145 0x502825b0). Of the twenty posts through
+// the keep's W, `mov (W),d0; mov EVENT,d1; [mov 0,a0;] call`, one is in a function StlEnd2's entry registers: the
+// take-complete one, taken where the port has no place for it (E142 0x50280387, E140 0x5028f3ca, E129 0x5026e58d, E145
+// 0x5027f6ed). On E129, E132 and E145 `mov 0,a0` follows the event (CMPL_LATE_FORM)
 // Throws where a form is missing or the words differ
 const TAKE_CMPL_STATE = 'StlEnd2', TAKE_CMPL_SPAN = 0x200, TAKE_CMPL_ENTRY_SPAN = 0x100;
 const CMPL_POST_FORM = [0x90, 0x00, 0xfc, 0xa4, null, null, null, null, 0xfc, 0xcd, null, null, null, null, 0xdd];
+const CMPL_LATE_FORM = [0xfc, 0xa4, null, null, null, null, 0xfc, 0xcd, null, null, null, null, 0x90, 0x00, 0xdd];
 const CMPL_KEEP_FORM = [0xa0, 0x0b, 0xc8, 0x09, 0xa0, 0x12, 0xc8, 0x05, 0xcc, null, null, 0xf8, 0x03, null, null, null, 0xfc, 0x81];
+const CMPL_KEEP_FORMS = [CMPL_KEEP_FORM, ...[1, 2].map((n) => [...CMPL_KEEP_FORM.slice(0, 12), 0x01, null, ...Array(n).fill(null), 0xfc, 0x81])];
 export function takeComplete(img, at) {
   const rule = 'takeComplete', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
-  const site = (e143, form, what) => {
+  // (site: the place and which of the forms it holds)
+  const site = (e143, forms, what) => {
     const p = at(e143);
     if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`);
-    const o = p - 0x50000000;
-    if (!bytesAt(img, o, form)) throw new Error(`${rule}: ${what} at ${D(o)} is not E143's form`);
-    return o;
+    const o = p - 0x50000000, form = forms.find((f) => bytesAt(img, o, f));
+    if (!form) throw new Error(`${rule}: ${what} at ${D(o)} is not E143's form`);
+    return [o, form];
   };
-  const post = site(TAKE_COMPLETE_POST_E143, CMPL_POST_FORM, 'StlEnd2\'s take-complete post');
-  const reply = at(TAKE_REPLY_E143), c = callAt(img, post + 14);
-  if (reply === null || !c || c.to !== reply - 0x50000000) throw new Error(`${rule}: the take-complete post's call at ${D(post + 14)} is not to TAKE's reply helper`);
-  const keep = site(TAKE_COMPLETE_KEEP_E143, CMPL_KEEP_FORM, 'Standby\'s keep of the packet\'s queue word');
-  if (u32(img, keep + 18) !== u32(img, post + 4)) throw new Error(`${rule}: the take-complete post ${D(post)} reads ${h8(u32(img, post + 4))}, Standby's keep ${D(keep)} writes ${h8(u32(img, keep + 18))}`);
-  // StlEnd2's entry registers the function that holds the post
-  const main = site(TAKE_MAIN_E143, MAIN_FORM, 'TAKE_MAIN\'s loop'), table = u32(img, main + 17) - base;
+  const reply = at(TAKE_REPLY_E143), [keep, kform] = site(TAKE_COMPLETE_KEEP_E143, CMPL_KEEP_FORMS, 'Standby\'s keep of the packet\'s queue word');
+  const kept = u32(img, keep + kform.length);
+  // the functions StlEnd2's entry registers that can hold a post
+  const [main] = site(TAKE_MAIN_E143, [MAIN_FORM], 'TAKE_MAIN\'s loop'), table = u32(img, main + 17) - base;
   const str = (a) => { let s = ''; for (let k = a - base; k >= 0 && k < img.length && img[k] && s.length < 32; k++) s += String.fromCharCode(img[k]); return s; };
-  const n = [...Array(TAKE_STATES).keys()].filter((k) => str(u32(img, table + TAKE_STATE_BYTES * k + 4)) === TAKE_CMPL_STATE);
+  const n = [...Array(takeStates(img, table)).keys()].filter((k) => str(u32(img, table + TAKE_STATE_BYTES * k + 4)) === TAKE_CMPL_STATE);
   if (n.length !== 1) throw new Error(`${rule}: ${n.length} states named ${TAKE_CMPL_STATE} in TAKE_MAIN's table ${h8(table + base)}, want one`);
-  const entry = u32(img, table + TAKE_STATE_BYTES * n[0] + 8) - base, regs = [];
-  for (let o = entry; o < entry + TAKE_CMPL_ENTRY_SPAN; o++) {
-    if (img[o] !== 0xfc || img[o + 1] !== 0xdc) continue;
-    const f = u32(img, o + 2) - base;
-    if (f <= post && post < f + TAKE_CMPL_SPAN && img[f] === 0xcf) regs.push(f);
+  const entry = u32(img, table + TAKE_STATE_BYTES * n[0] + 8) - base;
+  const holders = (post) => {
+    const regs = [];
+    for (let o = entry; o < entry + TAKE_CMPL_ENTRY_SPAN; o++) {
+      if (img[o] !== 0xfc || img[o + 1] !== 0xdc) continue;
+      const f = u32(img, o + 2) - base;
+      if (f <= post && post < f + TAKE_CMPL_SPAN && img[f] === 0xcf) regs.push(f);
+    }
+    return regs;
+  };
+  let post, late;
+  if (at(TAKE_COMPLETE_POST_E143) !== null) {
+    const [o, form] = site(TAKE_COMPLETE_POST_E143, [CMPL_POST_FORM, CMPL_LATE_FORM], 'StlEnd2\'s take-complete post');
+    [post, late] = [o, form === CMPL_LATE_FORM];
+  } else {
+    const found = [], load = [0xfc, 0xa4, ...le32(kept), 0xfc, 0xcd];
+    for (let o = img.indexOf(0xfc); o >= 0; o = img.indexOf(0xfc, o + 1)) {
+      if (!bytesAt(img, o, load) || !holders(o).length) continue;
+      for (const [l, a, form] of [[false, o - 2, CMPL_POST_FORM], [true, o, CMPL_LATE_FORM]]) if (bytesAt(img, a, form) && callAt(img, a + 14)?.to === reply - 0x50000000) found.push([a, l]);
+    }
+    if (found.length !== 1) throw new Error(`${rule}: ${found.length} posts to the queue Standby's keep ${D(keep)} has in ${h8(kept)} in the functions ${TAKE_CMPL_STATE}'s entry ${D(entry)} registers (E143's ${h8(TAKE_COMPLETE_POST_E143)} is not placed), want one`);
+    [[post, late]] = found;
   }
+  const c = callAt(img, post + 14), word = u32(img, post + (late ? 2 : 4)), regs = holders(post);
+  if (reply === null || !c || c.to !== reply - 0x50000000) throw new Error(`${rule}: the take-complete post's call at ${D(post + 14)} is not to TAKE's reply helper`);
+  if (kept !== word) throw new Error(`${rule}: the take-complete post ${D(post)} reads ${h8(word)}, Standby's keep ${D(keep)} writes ${h8(kept)}`);
   if (regs.length !== 1) throw new Error(`${rule}: ${TAKE_CMPL_STATE}'s entry ${D(entry)} registers ${regs.length} functions holding the post ${D(post)}, want one`);
-  return { event: u32(img, post + 10), queue_at: img[keep + 13] };
+  return { event: u32(img, post + (late ? 8 : 10)), queue_at: img[keep + 13] };
 }
 
 // The movie module's copy as S-MOVFRAMES writes it (fact 'movie_frames', src/lab/camapp.mjs MOVFRAMES_E143;
@@ -1258,23 +1380,73 @@ export function movieFile(img, at) {
 //   (AF_PUBLISH_E143), both within AF_RESULT_SPAN bytes after the callback's entry
 // - the callback then calls TAKE_FOCUS's result callback (the place of AF_TAKE_CB_E143) within AF_RESULT_SPAN bytes
 //   after the not-in-focus publish (`call` d16 or d32), as E143's does at 0x509aded9
+// Where the port does not place both publishes (docs/model-survey.md finding 198; D) the code after the callback's own
+// traces gives them (afTraced): from `mov TEXT,a0` of each text `iafok:N:` and `iafng:N:` in it, along the fall-through, `bra`
+// and `jmp`, the last `mov CODE,d0` before the first call of the publish; every `iafok` must give one code and every
+// `iafng` one other:
+// - E130 and E133 end their branches in one `clr d1; call` (E130 0x5066cda7, E133 0x5065f32d): in focus 0x5066cd65 and
+//   0x5066cd87, not in focus 0x5066cda1, which is where the port puts E143's in-focus load
+// - E129, E132 and E145 have another callback (known by its trace `result_post:`; 0x5059895c, 0x5059c9e7, 0x505c831a),
+//   which takes the result's kind by its first byte: 1 in focus (0x50598a17), 2, 3 and others not (0x50598b12)
+// and TAKE_FOCUS's result callback, where it has no place, is the one function `mov (P),a0; mov (OFF,a0),a0; cmp 0,a0;
+// beq; clr d0; mov 'result:0',a0` (E129 0x505987cc, E132 0x5059c857, E145 0x505c818a)
 // Throws where a form is missing or a call goes elsewhere
-const AF_RESULT_SPAN = 0x600;
+const AF_RESULT_SPAN = 0x600, AF_TRACED_STEPS = 24;
 const AF_PUBLISH_FORM = [0xfc, 0xcc, null, null, null, null, 0x04];
+const AF_TAKE_CB_FORM = [0xfc, 0xa0, null, null, null, null, 0xf8, 0x20, null, 0xb0, 0x00, 0xc8, null, 0x00, 0xfc, 0xdc];
+function afTraced(img, at, publish) {
+  const rule = 'afResult', { base } = imageBase(img), D = (o) => h8(0x50000000 + o);
+  const texts = (t) => { const b = [...t].map((ch) => ch.charCodeAt(0)), out = []; for (let o = img.indexOf(b[0]); o >= 0; o = img.indexOf(b[0], o + 1)) if (bytesAt(img, o, b)) out.push(o); return out; };
+  const loads = (o) => { const w = [0xfc, 0xdc, ...le32(base + o)], out = []; for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) if (bytesAt(img, p, w)) out.push(p); return out; };
+  // the callback, or where it has no place its own trace
+  let cb = at(AF_RESULT_CB_E143);
+  if (cb === null) {
+    const own = texts('result_post:\0').flatMap(loads);
+    if (own.length !== 1) throw new Error(`${rule}: ${own.length} functions with the trace result_post: (the AF library's result callback, E143 ${h8(AF_RESULT_CB_E143)}, is not placed), want one`);
+    [cb] = own;
+  } else cb -= 0x50000000;
+  // the code a trace's branch publishes, and where it is loaded
+  const walk = (from) => {
+    let p = from, load = null;
+    for (let k = 0; k < AF_TRACED_STEPS; k++) {
+      const c = callAt(img, p);
+      if (c?.to === publish) return load === null ? null : { o: load, code: u32(img, load + 2) };
+      if (img[p] === 0xca) p += img[p + 1] << 24 >> 24;
+      else if (img[p] === 0xcc) p += (img[p + 1] | img[p + 2] << 8) << 16 >> 16;
+      else { if (img[p] === 0xfc && img[p + 1] === 0xcc) load = p; p += c?.len ?? insnLength(img[p], img[p + 1]); }
+    }
+    return null;
+  };
+  const one = (stem, what) => {
+    const sites = texts(stem).flatMap(loads).filter((o) => o >= cb && o < cb + AF_RESULT_SPAN), got = sites.map(walk);
+    if (!got.length || got.includes(null) || new Set(got.map((g) => g.code)).size !== 1) {
+      throw new Error(`${rule}: the ${sites.length} traces ${stem}N: (${sites.map(D).join(', ')}) lead to ${got.map((g) => (g ? h8(g.code) : 'no publish')).join(', ') || 'nothing'}, want one ${what} code`);
+    }
+    return got.at(-1);
+  };
+  const ok = one('iafok:', 'in-focus'), ng = one('iafng:', 'not-in-focus');
+  let take = at(AF_TAKE_CB_E143);
+  if (take === null) {
+    const hits = texts('result:0\0').flatMap(loads).map((p) => p - AF_TAKE_CB_FORM.length + 2).filter((o) => bytesAt(img, o, AF_TAKE_CB_FORM));
+    if (hits.length !== 1) throw new Error(`${rule}: ${hits.length} functions with the trace result:0 (TAKE_FOCUS's result callback, E143 ${h8(AF_TAKE_CB_E143)}, is not placed), want one`);
+    take = 0x50000000 + hits[0];
+  }
+  return { ok, ng, take: take - 0x50000000 };
+}
 export function afResult(img, at) {
   const rule = 'afResult', D = (o) => h8(0x50000000 + o);
   const place = (e143, what) => { const p = at(e143); if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`); return p - 0x50000000; };
-  const cb = place(AF_RESULT_CB_E143, 'the AF library\'s result callback'), publish = place(AF_PUBLISH_E143, 'the system\'s publish');
-  const take = place(AF_TAKE_CB_E143, 'TAKE_FOCUS\'s result callback');
+  const publish = place(AF_PUBLISH_E143, 'the system\'s publish'), traced = at(AF_RESULT_OK_E143) === null || at(AF_RESULT_NG_E143) === null ? afTraced(img, at, publish) : null;
+  const take = traced?.take ?? place(AF_TAKE_CB_E143, 'TAKE_FOCUS\'s result callback');
   const site = (e143, what) => {
-    const o = place(e143, what);
+    const cb = place(AF_RESULT_CB_E143, 'the AF library\'s result callback'), o = place(e143, what);
     if (!bytesAt(img, o, AF_PUBLISH_FORM)) throw new Error(`${rule}: ${what} at ${D(o)} is not E143's \`mov CODE,d0; clr d1\``);
     const c = callAt(img, o + 7);
     if (!c || c.to !== publish) throw new Error(`${rule}: ${what}'s call at ${D(o + 7)} is not to the system's publish ${D(publish)}`);
     if (o < cb || o >= cb + AF_RESULT_SPAN) throw new Error(`${rule}: ${what} at ${D(o)} is not in the result callback ${D(cb)}'s first 0x${AF_RESULT_SPAN.toString(16)} bytes`);
     return { o, code: u32(img, o + 2) };
   };
-  const ok = site(AF_RESULT_OK_E143, 'the in-focus publish'), ng = site(AF_RESULT_NG_E143, 'the not-in-focus publish');
+  const ok = traced?.ok ?? site(AF_RESULT_OK_E143, 'the in-focus publish'), ng = traced?.ng ?? site(AF_RESULT_NG_E143, 'the not-in-focus publish');
   if (ok.code === ng.code) throw new Error(`${rule}: the in-focus and the not-in-focus publishes both load ${h8(ok.code)}`);
   let hand = null;
   for (let o = ng.o + 7; o < ng.o + AF_RESULT_SPAN && hand === null; o++) { const c = callAt(img, o); if (c && c.to === take && (img[o] === 0xcd || img[o] === 0xdd)) hand = o; }
@@ -1323,9 +1495,120 @@ export function wifiManager(img) {
   return { wait: 0x50000000 + wait, ready, ...posts[0], ble_off: [...words][0] };
 }
 
+// The end of a Bluetooth start and stop as the HLS component CmpCst_Function gives it to the application, for S-WIFIMNGR
+// where S-TRAACK answers the application's transactions and the component does not run (src/lab/camapp.mjs wifi_ask;
+// docs/hle-gaps/4.10.md 4.10.12): {start, stop, pairing, props, set, event, get, post}. D on E148 (addresses E148's) and E137, the
+// same form on E137 to E148 (X: this rule):
+// - the component's handler of a Bluetooth that is off (0x50a66f04) first clears the Bluetooth's properties, `mov
+//   PROP,d0; clr d1; call SET` (0x50a66f05, 0x50a66f10): props and their one setter, two on E143, E144 and E146 to E148,
+//   one on E140, E142 and E145, none on E137 and E139 (set null); then its own state (BLE_OFF_STATE)
+// - then it tests its two pending requests, `mov OFF,a1; add a3,a1; mov (a1),d0; cmp 0,d0; beq NEXT; clr d0; mov
+//   d0,(a1)`: a start that waits (0x50a66f44) and a stop that waits (0x50a66fc5). To answer one it builds the request
+//   again with the transaction's own constructor (0x5084009b, 0x508400d2), whose id is the transaction's: start,
+//   connectBle's `movhu ID,(4,a0); mov d2,(32,a0); mov d3,(36,a0)`, kind and wait, and stop, disconnectBle's `movhu
+//   ID,(4,a0); mov d2,(32,a0)`, wait
+// - event, get, post: with neither pending `call GET; mov EVENT,d0; clr d1; call POST` (0x50a6702c): the application's
+//   event, posted through the object GET returns
+// - what leads there is the module event BLE_OFF_EVENT: the component's dispatch, `cmp EVENT,d0; beq` (0x50a64af4) to a
+//   call of the handler. On E137, E139 and E140 that test is in a component of its own, which builds an event of an id N
+//   (E137 0x509a1b4c, 1478 by its constructor 0x5085d803), and CmpCst_Function's dispatch leads N to the handler: by a
+//   test of N before the call (BLE_OFF_HOP, E137 0x509a4d93, E140 0x5095749a), or by a table of pairs of N less a base and
+//   the case's address, at N's low bits (BLE_OFF_TABLE, E139 0x50a2157e; its pair 0x50be5934)
+// - pairing: the start's kind the Wireless Shutter Setting's pairing asks, the one that becomes the module's mode
+//   BLE_PAIRING_MODE (X on E143: 0x400 in the pairing's parameter block). The component makes an index of the kind
+//   (0x50a66b7f), and its call (0x50a66c3f) of the camera API makes the mode of the index (0x502e0083; BLE_MODES the
+//   cases of 0x200, 0x400 and 0x800), each by a table of addresses, on E145 by tests in a row (0x508bb880, 0x502bad4c).
+//   Null where no kind leads to it. The kind matters: for the modes 0x10 (kind 0, Device Connection's setup) and 0x100 the
+//   module's task reports a Bluetooth that is on before it asks the radio (E148 0x514fa8ec, E143 0x518f36f3)
+// Undefined on a body without a test of the module event (E118 to E134); throws where the test is there and another form
+// is not
+const BLE_OFF_EVENT = 0x041a0006, BLE_PENDING = [0x25, null, null, 0xf1, 0x7d, 0x71, 0xa0, 0x00, 0xc8, null, 0x00, 0x61];
+const BLE_OFF_STATE = [0xa0, 0x02, 0xc8, 0x06, 0xa0, 0x03, 0xc9], BLE_OFF_SPAN = 0x60;
+const BLE_OFF_OWN = [0x80, 0x1c, 0xfc, 0xdc, null, null, null, null, 0x2d, null, null, 0xdd, null, null, null, null, 0x00, 0x04, 0x9a, 0x00, 0xb8, 0xc8, 0x0a];
+const BLE_OFF_TABLE = [0xfa, 0xc0, null, null, 0xfc, 0xdd, null, null, null, null, 0x94, 0x85, 0x7f, 0xf2, 0x01, 0xf8, 0xc1, 0x03, 0xf1, 0x64, 0x74, 0xa1, 0xc8];
+const BLE_MODES = [0x2c, 0x00, 0x02, 0xca, null, 0x2c, 0x00, 0x04, 0xca, null, 0x2c, 0x00, 0x08, 0xca], BLE_CASES_SPAN = 0xe0;
+const BLE_OFF_HOP = [0xf8, 0x25, 0x08, 0xf0, 0xf1, 0xa8, 0xc8, null, 0x5c, 0x08];
+// the cases of the switches in from..to: [value, the case's offset], by a table of addresses or by tests in a row
+function casesOf(img, base, from, to) {
+  const out = [];
+  for (let p = from; p < to; p++) {
+    if ((img[p] & 0xf0) === 0xa0 && bytesAt(img, p + 2, [0xc1, null, null, 0xfc, 0xdc, null, null, null, null, 0xf3, null, 0xf0, 0xf4])) {
+      for (let k = 0; k <= img[p + 1]; k++) out.push([k, u32(img, u32(img, p + 7) - base + 4 * k) - base]);
+    } else if ((img[p] & 0xf0) === 0xa0 && img[p + 2] === 0xc8) out.push([img[p + 1], p + 2 + (img[p + 3] << 24 >> 24)]);
+  }
+  return out;
+}
+function pairingKind(img, rule) {
+  const { base } = imageBase(img), kinds = [];
+  for (const at of findBytes(img, BLE_MODES)) {
+    const index = casesOf(img, base, at - BLE_CASES_SPAN, at).filter(([, to]) => to === at + 5).map(([k]) => k);
+    if (index.length !== 1) continue;
+    // the call of the function around the cases, whose entry is `mov d0,d2`, and the component's cases before it: `mov
+    // INDEX,a2`, `mov INDEX,d3`, or `mov d0,d3` for the kind itself
+    for (let o = at - BLE_CASES_SPAN; o < at; o++) if (img[o] === 0x82) for (const c of callsTo(img, o)) {
+      const same = (k, to) => (img[to] === 0x83 ? k : img[to] === 0x9a || img[to] === 0x8f ? img[to + 1] : -1) === index[0];
+      kinds.push(...casesOf(img, base, c - BLE_CASES_SPAN, c).filter(([k, to]) => same(k, to)).map(([k]) => k));
+    }
+  }
+  if (kinds.length > 1) throw new Error(`${rule}: the kinds ${kinds.join(', ')} of a start give the pairing's mode, want one`);
+  return kinds[0] ?? null;
+}
+export function bluetoothEnds(img) {
+  const rule = 'bluetoothEnds', D = (o) => h8(0x50000000 + o), half = (o) => img[o] | img[o + 1] << 8;
+  const one = (at, what) => { if (at.length !== 1) throw new Error(`${rule}: ${at.length} ${what} (${at.map(D).join(', ')}), want one`); return at[0]; };
+  const taken = (beq) => beq + (img[beq + 1] << 24 >> 24);
+  const tests = findBytes(img, [0xfc, 0xc8, ...le32(BLE_OFF_EVENT), 0xc8]);
+  if (!tests.length) return undefined;
+  const to = taken(one(tests, `tests of the event ${h8(BLE_OFF_EVENT)}`) + 6);
+  // the two pending tests, one after the other
+  const second = (o) => taken(o + 8), pending = findBytes(img, BLE_PENDING);
+  const start = one(pending.filter((o) => pending.includes(second(o))), 'pairs of a waiting start\'s and a waiting stop\'s test'), stop = second(start), end = second(stop);
+  // the handler from its entry
+  const opens = (o) => {
+    if (img[o] !== 0x93) return null;
+    const props = [], set = new Set();
+    let p = o + 1, c = null;
+    for (; bytesAt(img, p, [0x2c, null, null, 0x04]) && (c = callAt(img, p + 4)); p += 4 + c.len) { props.push(half(p + 1)); set.add(c.to); }
+    const object = callAt(img, p), state = object && img[p + object.len] === 0x92 ? callAt(img, p + object.len + 1) : null;
+    return state && bytesAt(img, p + object.len + 1 + state.len, BLE_OFF_STATE) ? { props, set } : null;
+  };
+  const entries = [];
+  for (let o = Math.max(0, start - BLE_OFF_SPAN); o < start; o++) if (opens(o)) entries.push(o);
+  const handler = one(entries, `entries of the handler before ${D(start)}`), { props, set } = opens(handler);
+  if (set.size > 1) throw new Error(`${rule}: the handler ${D(handler)} clears its properties with ${set.size} setters`);
+  // the module event leads to it
+  if (callAt(img, to)?.to !== handler) {
+    const make = bytesAt(img, to, BLE_OFF_OWN) ? callAt(img, to + BLE_OFF_OWN.length) : null;
+    const id = make && make.to >= 0 ? oneAt(img, [0x2c, null, null, 0xf8, 0x70, 0x04, 0xdf], rule, 'ids of the component\'s event', make.to, make.to + 0x20) : null;
+    if (id === null) throw new Error(`${rule}: the event's test at ${D(tests[0])} leads neither to the handler ${D(handler)} nor to an event of its own`);
+    const { base } = imageBase(img), n = half(id + 1), hop = [0x2c, img[id + 1], img[id + 2], ...BLE_OFF_HOP];
+    const led = findBytes(img, hop).filter((o) => callAt(img, o + hop.length)?.to === handler);
+    for (const o of findBytes(img, BLE_OFF_TABLE)) {
+      const key = n + (half(o + 2) << 16 >> 16), pair = u32(img, o + 6) - base + (key & 0x7f) * 8;
+      if (pair < 0 || pair + 8 > img.length || u32(img, pair) !== key) continue;
+      const at = u32(img, pair + 4) - base;
+      if (img[at] === 0x9c && callAt(img, at + 1)?.to === handler) led.push(o);
+    }
+    one(led, `ways from the event ${n} to the handler ${D(handler)}`);
+  }
+  // the request built again in each answer: the one constructor called there
+  const request = (from, upTo, before, head, tail, what) => {
+    const at = oneAt(img, [...before, 0xdd], rule, `calls of ${what}'s constructor`, from, upTo), fn = at === null ? -1 : callAt(img, at + before.length).to;
+    const c = bytesAt(img, fn, head) ? callAt(img, fn + head.length) : null, b = c && fn + head.length + c.len;
+    if (!c || !bytesAt(img, b, [0xfc, 0xcc, null, null, null, null, 0x60, 0x2c, null, null, 0xf8, 0x70, 0x04, 0xf8, 0x18, 0x20, ...tail])) throw new Error(`${rule}: no constructor of ${what} in ${D(from)}..${D(upTo)}`);
+    return half(b + 8);
+  };
+  const ids = [request(start, stop, [0x99, 0x00, 0x81], [0x87, 0x82], [0xf8, 0x1c, 0x24, 0xdf], 'connectBle'), request(stop, end, [0x99, 0x00], [0x82], [0xdf], 'disconnectBle')];
+  if (ids[0] === ids[1]) throw new Error(`${rule}: both constructors have the id ${ids[0]}`);
+  const get = callAt(img, end), at = get && end + get.len, post = get && bytesAt(img, at, [0x2c, null, null, 0x04]) ? callAt(img, at + 4) : null;
+  if (!post) throw new Error(`${rule}: no event to the application at ${D(end)}`);
+  return { start: ids[0], stop: ids[1], pairing: pairingKind(img, rule), props, set: props.length ? 0x50000000 + [...set][0] : null, event: half(at + 1), get: 0x50000000 + get.to, post: 0x50000000 + post.to };
+}
+
 // Whether S1 runs an AF as HALF_AF asks it (fact 'half_af', src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.24), read at
-// the E143 places where recFile reads REC_FILE (E143, E146, E147). D on E143; the sites are E143's instructions with
-// the ids read left open (X: E146 and E147 hold both forms, E147 with other setting ids):
+// the E143 places on E143, E146, E147 and E148; the 15 bodies before them hold another form (halfAfLock below, asked
+// first). D on E143; the sites are E143's instructions with the ids read left open (X: E146, E147 and E148 hold both
+// forms, E147 and E148 with other setting ids):
 // - the sequence parts' focus-mode test (HALF_AF_TEST_E143, 0x60 bytes): `mov PROP,d0` (imm8) and a call of the
 //   property getter's place; the switch on 0 and 2; a call, a call of the star-mode test's place and its test; then
 //   `mov SAF,d0`, `mov STAR,d0` and `mov CAF,d0` (imm16), each followed by a call of the setting getter, and E143's
@@ -1347,6 +1630,8 @@ const HALF_AF_FORM = [
 ];
 const HALF_AF_STAR_FORM = [0x80, null, ...Array(7).fill(null), 0xa0, null, 0xc8, 0x06, 0xa0, null, 0xc9];
 export function halfAf(img, at) {
+  const lock = halfAfLock(img, at);
+  if (lock !== undefined) return lock;
   const rule = 'halfAf', D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8;
   const place = (e143, what) => { const p = at(e143); if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`); return p - 0x50000000; };
   const test = place(HALF_AF_TEST_E143, 'the sequence parts\' focus-mode test'), star = place(HALF_AF_STAR_E143, 'its star-mode test');
@@ -1364,6 +1649,62 @@ export function halfAf(img, at) {
   return { prop: img[test + 1], store: img[star + 1], star: [img[star + 10], img[star + 14]], saf: u16(test + 38), caf: u16(test + 73), star_start: u16(test + 56) };
 }
 
+// The same question on the bodies before E148 (docs/model-survey.md finding 200; D on E139 and E134; X: one test and one
+// method on each of the 15 images, none on E143, E146, E147 and E148): READY's test for the AF (E139 0x509e12f6, E134
+// 0x509fa8ea) asks the sequence parts for the AF lock mode, a virtual method, and decides on it:
+// - the test, after `calls (a1)` of the vtable's word V (E139 0x509e1361, V 4512; E134 0x509fa94b, V 4516): `mov d0,d1;
+//   extbu d1; cmp 3,d1; beq; cmp 4,d1; beq`, 5 answers 0. At 3 and 4 E144 and E139 answer whether the property HALF is
+//   1 (LOCK_TEST_HALF_FORM: `mov HALF,d0`, the property getter), the 13 others 0 (LOCK_TEST_FORM); anything else 1
+// - the method (E139 0x509e1195, E134 0x509fa7b6): the property PROP (imm8, the property getter) 0 takes the setting
+//   SAF: 0, 1, 2 give the mode 1, 2, 3; 2 takes the setting CAF: 0 to 3 give 1 to 4; 1 gives 5; the rest gives 0. E144
+//   and E139 ask a star-mode test first (E139 0x50904528: the setting STORE at A or B), then the setting STAR: 0 gives
+//   1, 1 and 2 give 3 (LOCK_MODE_STAR_FORM; LOCK_MODE_FORM without it)
+// - the method is the test's: every table that holds its entry (LOCK_ENTRY before the read) is, V bytes lower, an
+//   address the code loads (X: the 8 to 12 tables of each image)
+// The setting reads all call one function other than the property getter. Returns {prop, lock_saf, lock_caf}, with
+// {store, star, lock_star, half} on E144 and E139; undefined on an image without such a test. Throws where it is there
+// and another part is not
+const CALL7 = Array(7).fill(null), LOCK_ENTRY = [0xcf, 0x80, 0xf8, 0xfe, 0xfc];   // (movm [d2],(sp); add -4,sp)
+const LOCK_CALLED = [0xfa, 0x25, null, null, 0xf0, 0xf1];                       // mov (V,a1),a1; calls (a1)
+const LOCK_TEST_FORM = [...LOCK_CALLED, 0x81, 0x15, 0xa5, 0x03, 0xc8, 0x0c, 0xa5, 0x04, 0xc8, 0x08, 0x80, 0x01, 0xa5, 0x05, 0xc9, 0x03, 0x00, 0xdf];
+const LOCK_TEST_HALF_FORM = [...LOCK_CALLED, 0x81, 0x15, 0xa5, 0x03, 0xc8, 0x0d, 0xa5, 0x04, 0xc8, 0x09, 0x00, 0xa5, 0x05, 0xc8, 0x19, 0xca, 0x15,
+  0x2c, null, null, ...CALL7, 0x81, 0x80, 0x01, 0xa1, 0xc8, 0x07, 0x00, 0xca, 0x04, 0x80, 0x01, 0xdf];   // +23 HALF, +26 its read
+const LOCK_TAIL = [0x80, null, ...CALL7, 0x8a, 0x01, 0xa0, 0x00, 0xc8, 0x19, 0x8a, 0x02, 0xa0, 0x01, 0xc8, 0x13,   // CAF and its read
+  0x8a, 0x03, 0xa0, 0x02, 0xc8, 0x0d, 0x8a, 0x04, 0xa0, 0x03, 0xc8, 0x07, 0x08, 0xca, 0x04, 0x8a, 0x05, 0x88, 0x14, 0xdf];
+const lockSaf = (d) => [0x80, null, ...CALL7, 0x8a, 0x01, 0xa0, 0x00, 0xc8, d, 0x8a, 0x02, 0xa0, 0x01, 0xc8, d - 6, 0x8a, 0x03, 0xa0, 0x02, 0xc8, d - 12, 0xca, d - 19];
+const LOCK_MODE_FORM = [0x08, 0x80, null, ...CALL7, 0xa8, 0xc8, 0x0c, 0xa0, 0x02, 0xc8, 0x25, 0xa0, 0x01, 0xc8, 0x45, 0xca, 0x45,
+  ...lockSaf(0x36), ...LOCK_TAIL];                                      // +23 SAF, +25 its read; +52 CAF, +54 its read
+const LOCK_MODE_STAR_FORM = [0x08, 0x80, null, ...CALL7, 0xa8, 0xc8, 0x0c, 0xa0, 0x02, 0xc8, 0x52, 0xa0, 0x01, 0xc8, 0x72, 0xca, 0x72,
+  ...CALL7, ...CALL7, 0xa8, 0xc9, 0x1f, ...lockSaf(0x52),               // +30 the star-mode test; +40 SAF, +42 its read
+  0x2c, null, null, ...CALL7, 0x8a, 0x01, 0xa0, 0x00, 0xc8, 0x34, 0x8a, 0x03, 0xa0, 0x01, 0xc8, 0x2e, 0xa0, 0x02, 0xc8, 0x2a, 0xca, 0x23,   // +69 STAR
+  ...LOCK_TAIL];                                                        // +97 CAF, +99 its read
+export function halfAfLock(img, at) {
+  const rule = 'halfAf', D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8;
+  const old = findBytes(img, LOCK_TEST_FORM), later = findBytes(img, LOCK_TEST_HALF_FORM), tests = [...old, ...later];
+  if (!tests.length) return undefined;
+  if (tests.length > 1) throw new Error(`${rule}: ${tests.length} tests of the AF lock mode (${tests.map(D).join(', ')}), want one`);
+  const test = tests[0], star = later.length === 1, V = u16(test + 2);
+  const modes = findBytes(img, star ? LOCK_MODE_STAR_FORM : LOCK_MODE_FORM);
+  if (modes.length !== 1) throw new Error(`${rule}: ${modes.length} methods of the AF lock mode for the test at ${D(test)}, want one`);
+  const m = modes[0], entry = m - LOCK_ENTRY.length, propGet = at(HALF_AF_PROP_GET_E143);
+  if (!bytesAt(img, entry, LOCK_ENTRY)) throw new Error(`${rule}: the AF lock mode's method at ${D(m)} has not the known entry`);
+  const { base } = imageBase(img), tables = wordsOf(img, base + entry).map((o) => base + o - V);
+  if (!tables.length || !tables.every((t) => loadsOf(img, t).length)) throw new Error(`${rule}: the method ${D(entry)} is not the word ${V} of the tables the code loads (${tables.map((t) => h8(t)).join(', ')})`);
+  if (propGet === null) throw new Error(`${rule}: the property getter (E143 ${h8(HALF_AF_PROP_GET_E143)}) is not placed`);
+  const caf = star ? 97 : 52, saf = star ? 40 : 23, to = (o) => callAt(img, o)?.to, setGet = to(m + saf + 2);
+  if (setGet === undefined || setGet === propGet - 0x50000000) throw new Error(`${rule}: the S-AF lock setting's read at ${D(m + saf + 2)} is no call of a setting getter`);
+  const calls = [[m + 3, propGet - 0x50000000, 'the property getter'], [m + caf + 2, setGet, 'the setting getter']];
+  const out = { prop: img[m + 2], lock_saf: img[m + saf + 1], lock_caf: img[m + caf + 1] };
+  if (star) {
+    const s = to(m + 30);
+    if (s === undefined || !bytesAt(img, s, HALF_AF_STAR_FORM)) throw new Error(`${rule}: the star-mode test called at ${D(m + 30)} is not E143's form`);
+    calls.push([s + 2, setGet, 'the setting getter'], [m + 72, setGet, 'the setting getter'], [test + 26, propGet - 0x50000000, 'the property getter']);
+    Object.assign(out, { store: img[s + 1], star: [img[s + 10], img[s + 14]], lock_star: u16(m + 70), half: u16(test + 24) });
+  }
+  for (const [o, want, what] of calls) if (to(o) !== want) throw new Error(`${rule}: the call at ${D(o)} is not to ${what} ${D(want)}`);
+  return out;
+}
+
 // REC_IMAGE's take-free event for the application's still record request as S-TAKEFREE publishes it (fact 'take_free',
 // src/lab/camapp.mjs; docs/hle-gaps/4.1.md 4.1.19, 4.1.21), read at the E143 places where recFile reads REC_FILE (E143,
 // E146, E147). D on E143 unless tagged; the sites are E143's instructions with the offsets read left open (X: E146 and
@@ -1379,51 +1720,98 @@ export function halfAf(img, at) {
 //   inc d2; mov d1,(d0,a0)`), SRC within its 15 words: handle_at = B + SRC - DST; and after it, within TAKE_FREE_COPY_SPAN
 //   bytes, the one store `movhu d0,(FLAG,a3)` of the gate's FLAG, whose `movhu (OFF,aN),d0` at most 6 bytes before
 //   gives flag_at = OFF
-// The bodies before the OM-1 hold other forms of two of them (docs/model-survey.md finding 192; D):
-// - the publish keeps the request in d3 and the packet in d2 on E144 and E148 (FREE_POST_OLD_FORM: `mov d3,a0; movhu
-//   (a0),d0; mov HT,a2; add d2,a2; mov (a2),a0`, E144 0x503f8ed0, E148 0x503fd798; `mov (a2),d1` before EVENT, the gate
-//   `movhu (FLAG,a0),d0`); the port does not place it, so it is the image's one of that form that posts HandleTarget
+// The bodies before the OM-1 hold other forms of two of them (docs/model-survey.md findings 192 and 198; D):
+// - the publish, where the port does not place it (E144, E148, E137): the image's one `mov (aH),d1; mov EVENT,d0; mov
+//   0,a0; call` of the module event post, EVENT E143's number, with FREE_HANDLE_FORMS' `mov (aH),a0` of HandleTarget
+//   and the gate before it within TAKE_FREE_BACK bytes. The packet is in a3 on E137 (`add HT,a3`, 0x503e124d, the event
+//   0x503e127f, the gate 0x503e1243); in d2 on E144 and E148 (`mov HT,a2; add d2,a2`, E144 0x503f8ed4, E148
+//   0x503fd79c, the gate through a0). E142, E140, E125 and E145 have E137's; E130, E133, E129 and E132 an imm16
+//   (`add 148,a3`, E130 0x503d9f78) and the gate's flag at +84, an imm8 (`movhu (84,a3),d0`, 0x503d9f6f; the halfword
+//   +168 tested before it is a second copy of the same field)
 // - the receive keeps the packet's address on its stack: the copy is `mov B,a1; ..; add a2,a1; ..; mov (P,sp),a0; clr d0;
 //   add DST,a0; setlb` (FREE_COPY_OLD_TAIL, E144 0x503f1548, E148 0x503f5e19), FLAG's store is through a0. On E139 the
 //   parameter block's too: `mov (Q,sp),a1; mov (P,sp),a0; add B,a1; add DST,a0; clr d0; setlb` (FREE_COPY_STACK_TAIL,
 //   0x503ee99f), and the address of the flag's word waits in a slot: `mov (S,sp),a0; movhu (a0),d0; mov (P,sp),a0`
-//   before FLAG's store (0x503eea75), where `mov (Q,sp),d0; add OFF,d0; mov d0,(S,sp)` before the copy filled it
+//   before FLAG's store (0x503eea75), where `mov (Q,sp),d0; add OFF,d0; mov d0,(S,sp)` before the copy filled it. All
+//   nine of finding 198 have E139's form, those with an imm8 flag with a byte counter and 9 words, in d0 or in d1
+//   (E133 0x503c9a65, E130 0x503d5760): their block is E143's with 9 handles for 15, every field after them 24 bytes
+//   lower (the receive's own trace names it usDst: +62 and +86). Each image has one such copy (X), so it is found by its
+//   form where the port has no place (E130, E129)
+// - no still handler on E142, E140, E130, E133, E129, E132 and E145: the receive's own case of command 16 sets HandleTarget
+//   from the first handle, `cmp 16,d0; beq` to `mov (P,sp),r; mov (P,sp),r'; add SRC,r; mov (r),d0; add HT,r'; mov
+//   d0,(r')` (FREE_ARM_FORMS: E142 0x503c03b7, E140 0x503cd2e8, E130 0x503d5a1b, E133 0x503c9d23; one arm of the four
+//   in each image, X), P the packet's slot of the copy. Mode 4098 and 4101 then take the second handle, as on E143
 // command (16) stays E143's: the application's API sender asks it (X on each body in play). Throws where a form is
 // missing, found twice or the offsets disagree
 const TAKE_FREE_SPAN = 0x60, TAKE_FREE_COPY_SPAN = 0x200, TAKE_FREE_WORDS = 15;
 const FREE_POST_FORM = [0xf1, 0xe8, 0xf0, 0x60, 0x23, null, 0xf0, 0x03];
 const FREE_COPY_TAIL = [0x90, null, 0xf1, 0x7c, 0xdb, 0x1c, 0x54, 0xf3, 0x11, 0x48, 0xf3, 0x50];
-const FREE_POST_OLD_FORM = [0xf1, 0xec, 0xf0, 0x60, 0x9a, null, 0xf1, 0x6a, 0xf0, 0x02];
+// (the forms of HandleTarget's address before a publish the port does not place: its register, the bytes, the packet's
+// register in the gate)
+const TAKE_FREE_BACK = 0x70;
+const FREE_HANDLE_FORMS = [[3, [0x23, null, 0xf0, 0x03], 3], [3, [0xfa, 0xd3, null, 0x00, 0xf0, 0x03], 3], [2, [0x9a, null, 0xf1, 0x6a, 0xf0, 0x02], 0]];
 const FREE_COPY_LOOP = [0xdb, 0x1c, 0x54, 0xf3, 0x11, 0x48, 0xf3, 0x50];
-const FREE_COPY_OLD_TAIL = [0x5c, null, 0x00, 0x20, null, ...FREE_COPY_LOOP], FREE_COPY_STACK_TAIL = [0x5d, null, 0x5c, null, 0x21, null, 0x20, null, 0x00, ...FREE_COPY_LOOP];
+const FREE_COPY_OLD_TAIL = [0x5c, null, 0x00, 0x20, null, ...FREE_COPY_LOOP], FREE_COPY_STACK_HEAD = [0x5d, null, 0x5c, null, 0x21, null, 0x20, null];
+// (the stack form's loops, up to their `cmp WORDS,d2; llt`: a halfword counter in d0, a byte counter in d0 and in d1)
+const FREE_COPY_STACK_TAILS = [[0x00, ...FREE_COPY_LOOP, 0x88, 0x1e], [0x00, 0xdb, 0x14, 0x54, 0xf3, 0x11, 0x48, 0xf3, 0x50, 0x88, 0x16],
+  [0x04, 0xdb, 0x15, 0x55, 0xf3, 0x05, 0x48, 0xf3, 0x44, 0x89, 0x16]].map((loop) => [...FREE_COPY_STACK_HEAD, ...loop, 0xaa, null, 0xd0]);
+const FREE_COPY_STACK_STORE = 15, FREE_COPY_STACK_WORDS = FREE_COPY_STACK_TAILS[0].length - 2;   // (from the form's start: the loop's store, WORDS)
+// (command 16's arms: the bytes, the places of SRC and HT, both the packet's)
+const FREE_ARM_FORMS = [[[0x5e, null, 0x5f, null, 0x22, null, 0x72, 0x23, null, 0x63], 5, 8], [[0x5f, null, 0x5a, null, 0x23, null, 0x73, 0x2a, null, 0xf1, 0xe8, 0x60], 5, 8],
+  [[0x5a, null, 0x5f, null, 0x2a, null, 0xf1, 0xe8, 0x70, 0xfa, 0xd3, null, 0x00, 0x63], 5, 11], [[0x5f, null, 0x5a, null, 0x23, null, 0x73, 0xfa, 0xc2, null, 0x00, 0xf1, 0xe8, 0x60], 5, 9]];
+const TAKE_FREE_ARM_SPAN = 0x400;                                // (E130's arm 0x2ac after its copy's store, E142's 0x2c3)
 const TAKE_FREE_BASE_SPAN = 0x20, TAKE_FREE_SLOT_SPAN = 0x300;   // (E144: `mov 8,a1` 23 bytes before the loop's load; E139: the slot filled 0x1c5 before)
 export function takeFree(img, at) {
   const rule = 'takeFree', D = (o) => h8(0x50000000 + o);
   const place = (e143, what) => { const p = at(e143); if (p === null) throw new Error(`${rule}: ${what} (E143 ${h8(e143)}) is not placed`); return p - 0x50000000; };
   const events = place(MODULE_EVENT_POST_E143, 'the module event post');
-  // the publish: E143's place, or the one of the older form; the packet's register in its two loads by the form
-  const old = at(TAKE_FREE_POST_E143) === null ? oneAt(img, FREE_POST_OLD_FORM, rule, 'take-free publishes of the older form') : null;
-  const post = old ?? place(TAKE_FREE_POST_E143, 'REC_IMAGE\'s take-free publish'), [handle, gate] = old !== null ? [0x76, 0x60] : [0x77, 0x63];
-  if (old === null && !bytesAt(img, post, FREE_POST_FORM)) throw new Error(`${rule}: REC_IMAGE's take-free publish at ${D(post)} is not E143's form`);
-  const ht = img[post + 5], calls = [];
-  for (let o = post + 8; o < post + TAKE_FREE_SPAN; o++) {
-    if (bytesAt(img, o, [handle, 0xfc, 0xcc, null, null, null, null, 0x90, 0x00]) && callAt(img, o + 9)?.to === events) calls.push(u32(img, o + 3));
+  // the publish: HandleTarget's and the flag's offsets in the packet, and the event
+  let ht = null, flagPk = null, event = null;
+  if (at(TAKE_FREE_POST_E143) !== null) {
+    const post = place(TAKE_FREE_POST_E143, 'REC_IMAGE\'s take-free publish'), calls = [];
+    if (!bytesAt(img, post, FREE_POST_FORM)) throw new Error(`${rule}: REC_IMAGE's take-free publish at ${D(post)} is not E143's form`);
+    ht = img[post + 5];
+    for (let o = post + 8; o < post + TAKE_FREE_SPAN; o++) {
+      if (bytesAt(img, o, [0x77, 0xfc, 0xcc, null, null, null, null, 0x90, 0x00]) && callAt(img, o + 9)?.to === events) calls.push(u32(img, o + 3));
+    }
+    if (calls.length !== 1) throw new Error(`${rule}: ${calls.length} publishes of HandleTarget through the module event post in the 0x${TAKE_FREE_SPAN.toString(16)} bytes after ${D(post)}, want one`);
+    [event] = calls;
+    for (let o = post - TAKE_FREE_SPAN; o < post; o++) if (bytesAt(img, o, [0xfa, 0x63, null, null, 0xa0, 0x00])) flagPk = img[o + 2] | img[o + 3] << 8;
+    if (flagPk === null) throw new Error(`${rule}: no load and test of the packet's flag in the 0x${TAKE_FREE_SPAN.toString(16)} bytes before the publish ${D(post)}`);
+  } else {
+    const found = [];
+    for (const [r, form, g] of FREE_HANDLE_FORMS) {
+      const pub = [0x74 | r, 0xfc, 0xcc, ...le32(TAKE_FREE_E143.event), 0x90, 0x00];
+      for (let o = img.indexOf(pub[0]); o >= 0; o = img.indexOf(pub[0], o + 1)) {
+        if (!bytesAt(img, o, pub) || callAt(img, o + pub.length)?.to !== events) continue;
+        const hs = [], gates = [], ld = 0x60 | g;
+        for (let k = o - TAKE_FREE_BACK; k < o; k++) if (bytesAt(img, k, form)) hs.push(k);
+        if (hs.length !== 1) continue;
+        for (let k = o - TAKE_FREE_BACK; k < hs[0]; k++) {
+          if (bytesAt(img, k, [0xfa, ld, null, null, 0xa0, 0x00])) gates.push(img[k + 2] | img[k + 3] << 8);
+          if (bytesAt(img, k, [0xf8, ld, null, 0xa0, 0x00])) gates.push(img[k + 2]);
+        }
+        if (gates.length) found.push({ o, ht: img[hs[0] + (form[0] === 0xfa ? 2 : 1)], flag: gates.at(-1) });
+      }
+    }
+    if (found.length !== 1) throw new Error(`${rule}: ${found.length} publishes of ${h8(TAKE_FREE_E143.event)} with a packet's HandleTarget and flag before them (${found.map(({ o }) => D(o)).join(', ')}), want one`);
+    [{ ht, flag: flagPk }] = found;
+    event = TAKE_FREE_E143.event;
   }
-  if (calls.length !== 1) throw new Error(`${rule}: ${calls.length} publishes of HandleTarget through the module event post in the 0x${TAKE_FREE_SPAN.toString(16)} bytes after ${D(post)}, want one`);
-  let flagPk = null;
-  for (let o = post - TAKE_FREE_SPAN; o < post; o++) if (bytesAt(img, o, [0xfa, gate, null, null, 0xa0, 0x00])) flagPk = img[o + 2] | img[o + 3] << 8;
-  if (flagPk === null) throw new Error(`${rule}: no load and test of the packet's flag in the 0x${TAKE_FREE_SPAN.toString(16)} bytes before the publish ${D(post)}`);
-  const hd = place(TAKE_FREE_HANDLE_E143, 'REC_MAIN\'s still handler');
-  if (!bytesAt(img, hd - 4, [0x9f, ht, 0xf1, 0x7b, 0xf8, 0x02, null, 0x63])) throw new Error(`${rule}: REC_MAIN's still handler at ${D(hd)} does not set HandleTarget +${ht} from a packet word`);
-  const src = img[hd + 2];
-  const cp = place(TAKE_FREE_COPY_E143, 'REC_MAIN\'s parameter copy'), loop = cp - 10, body = cp - 6, by = body - 5, of = body - 9;
+  let cp = at(TAKE_FREE_COPY_E143), src = null;
+  if (cp === null) {
+    const hits = FREE_COPY_STACK_TAILS.map((f) => oneAt(img, f, rule, 'copies of REC_MAIN\'s parameter block')).filter((o) => o !== null);
+    if (hits.length !== 1) throw new Error(`${rule}: ${hits.length} copies of REC_MAIN's parameter block by the older form (E143 ${h8(TAKE_FREE_COPY_E143)} is not placed), want one`);
+    cp = hits[0] + FREE_COPY_STACK_STORE;
+  } else cp -= 0x50000000;
+  const loop = cp - 10, body = cp - 6, by = body - 5, of = body - 9;
   // the copy's form: the packet's offset, the block's, the packet's register in FLAG's store, the block's and the packet's slots
-  let dst, b = null, base = 0x73, block = null, packet = null;
+  let dst, b = null, base = 0x73, block = null, packet = null, words = TAKE_FREE_WORDS;
   if (bytesAt(img, loop, FREE_COPY_TAIL)) {
     dst = img[loop + 1];
     b = img[loop - 2] === 0x21 ? img[loop - 1] : bytesAt(img, loop - 4, [0x95, null, 0xf1, 0x79]) ? img[loop - 3] : null;
-  } else if (bytesAt(img, of, FREE_COPY_STACK_TAIL)) {
-    [block, packet, b, dst] = [img[of + 1], img[of + 3], img[of + 5], img[of + 7]];
+  } else if (FREE_COPY_STACK_TAILS.some((f) => bytesAt(img, of, f))) {
+    [block, packet, b, dst, words] = [img[of + 1], img[of + 3], img[of + 5], img[of + 7], img[of + FREE_COPY_STACK_WORDS]];
     base = 0x70;
   } else if (bytesAt(img, by, FREE_COPY_OLD_TAIL)) {
     dst = img[by + 4];
@@ -1433,7 +1821,22 @@ export function takeFree(img, at) {
     if (set.length === 1) [b] = set;
   } else throw new Error(`${rule}: REC_MAIN's parameter copy at ${D(cp)} is not a loop of a form known here`);
   if (b === null) throw new Error(`${rule}: REC_MAIN's parameter copy ${D(body)} has no source offset (\`add B,a1\` or \`mov B,a1; add a2,a1\`) before it`);
-  if (src < dst || src >= dst + 4 * TAKE_FREE_WORDS || (src - dst) % 4) throw new Error(`${rule}: HandleTarget's source +${src} is not one of the copy's words +${dst}..`);
+  // HandleTarget's source: the still handler's, or where there is none command 16's arm in the receive
+  if (at(TAKE_FREE_HANDLE_E143) !== null) {
+    const hd = place(TAKE_FREE_HANDLE_E143, 'REC_MAIN\'s still handler');
+    if (!bytesAt(img, hd - 4, [0x9f, ht, 0xf1, 0x7b, 0xf8, 0x02, null, 0x63])) throw new Error(`${rule}: REC_MAIN's still handler at ${D(hd)} does not set HandleTarget +${ht} from a packet word`);
+    src = img[hd + 2];
+  } else {
+    const arms = [];
+    for (let o = cp; o < cp + TAKE_FREE_ARM_SPAN; o++) {
+      if (!bytesAt(img, o, [0xa0, TAKE_FREE_E143.command, 0xc8, null])) continue;
+      const arm = o + 2 + (img[o + 3] << 24 >> 24);
+      for (const [form, s, h] of FREE_ARM_FORMS) if (bytesAt(img, arm, form) && img[arm + 1] === packet && img[arm + 3] === packet && img[arm + h] === ht) arms.push(img[arm + s]);
+    }
+    if (arms.length !== 1) throw new Error(`${rule}: ${arms.length} cases of command ${TAKE_FREE_E143.command} after REC_MAIN's parameter copy ${D(cp)} set HandleTarget +${ht} from a packet word (E143's still handler ${h8(TAKE_FREE_HANDLE_E143)} is not placed), want one`);
+    [src] = arms;
+  }
+  if (src < dst || src >= dst + 4 * words || (src - dst) % 4) throw new Error(`${rule}: HandleTarget's source +${src} is not one of the copy's words +${dst}..`);
   // the block's offset behind the slot S on the stack: `mov (Q,sp),d0; add OFF,d0; mov d0,(S,sp)`, once before the copy
   const slotOf = (S) => {
     const got = [];
@@ -1444,14 +1847,15 @@ export function takeFree(img, at) {
     return got.length === 1 ? got[0] : null;
   };
   const stores = [];
+  const store = flagPk > 127 ? [0xfa, base, flagPk & 0xff, flagPk >> 8] : [0xf8, base, flagPk];
   for (let o = cp; o < cp + TAKE_FREE_COPY_SPAN; o++) {
-    if (!bytesAt(img, o, [0xfa, base, flagPk & 0xff, flagPk >> 8])) continue;
+    if (!bytesAt(img, o, store)) continue;
     if (block !== null) { stores.push(bytesAt(img, o - 6, [0x5c, null, 0xf0, 0x60, 0x5c, packet]) ? slotOf(img[o - 5]) : null); continue; }
     const r = [6, 5, 4, 3].map((k) => o - k).filter((k) => img[k] === 0xf8 && (img[k + 1] & 0xfc) === 0x60);
     stores.push(r.length ? img[r.at(-1) + 2] : null);
   }
   if (stores.length !== 1 || stores[0] === null) throw new Error(`${rule}: ${stores.length} stores of the packet's +${flagPk} after REC_MAIN's parameter copy ${D(cp)}${stores.length === 1 ? ' with no parameter load before it' : ''}, want one`);
-  return { command: TAKE_FREE_E143.command, handle_at: b + src - dst, flag_at: stores[0], event: calls[0] };
+  return { command: TAKE_FREE_E143.command, handle_at: b + src - dst, flag_at: stores[0], event };
 }
 
 // REC_MAIN's receive as S-RECREQ runs it for an HDR merge's request (fact 'rec_request', src/lab/rec.mjs
@@ -1580,15 +1984,20 @@ export function takeExposure(img, at) {
 //   the three with the lab's settings (the Bayer and thumbnail handles, the record, and the buffers of the flags 8,
 //   0x10, 0x20 and 0x40), and the free 0
 // On the bodies before the OM-1 (docs/model-survey.md finding 192; D on E144 0x5029b9cb, E148 0x5029b573, E139
-// 0x50296571) the lookup multiplies, `udfu01 SIZE,d1` in place of `asl K,d1`: entry SIZE (20), at 12
+// 0x50296571) the lookup multiplies, `udfu01 SIZE,d1` in place of `asl K,d1`: entry SIZE (20), at 12. On E125, E130,
+// E133, E129, E132 and E145 (finding 198; D) each branch of the kind's choice traces its call first, `mov d3,d0; clr d1;
+// mov 1|2,a0; call` (E125 0x502fbca9 and 0x502fbcb8, E129 0x502bd3f9: SHOT_KIND_TRACED), and E130, E133, E129 and E132
+// have other stack frames (the free's and the lookup's last bytes, left open)
 // Throws where a form is missing or found twice
 const TAKE_SHOT_SPAN = 0x60, API_SHOT_ALLOC = 0x20019, API_SHOT_FREE = 0x2001A;
 const SHOT_KIND_FORM = [0xfc, 0xcc, null, null, null, null, 0x90, 0x00, 0x04, 0xdd, null, null, null, null, 0x00, 0x04, 0xa0, null, 0xc9, 0x06, 0x80, 0x01,
   0xca, 0x03, 0x00, 0xdd];
-const SHOT_FREE_FORM = [0x88, 0xdd, null, null, null, null, 0x80, 0x1c];
+const SHOT_KIND_CALL = (n) => [0x8c, 0x04, 0x90, n, 0xdd, null, null, null, null, null, null];
+const SHOT_KIND_TRACED = [...SHOT_KIND_FORM.slice(0, 19), 0x11, ...SHOT_KIND_CALL(1), 0x80, 0x01, 0xca, 0x0e, ...SHOT_KIND_CALL(2), 0x00, 0xdd];
+const SHOT_FREE_FORM = [0x88, 0xdd, null, null, null, null, 0x80, null];
 const SHOT_LOOK_FORM = [0x81, 0xf8, 0xc1, null, 0xf1, 0xe4, 0xfc, 0xd0, null, null, null, null, 0xf0, 0x64, 0xf8, 0xed, 0x04, 0xc9];
 const SHOT_LOOK_OLD_FORM = [0x81, 0xf9, 0x15, ...SHOT_LOOK_FORM.slice(3)];
-const SHOT_LOOK_END = [0xf8, 0x20, null, 0xdf, 0x00, 0x18];
+const SHOT_LOOK_END = [0xf8, 0x20, null, 0xdf, 0x00, null];
 export function takeShot(img) {
   const rule = 'takeShot', D = (o) => h8(0x50000000 + o);
   const api = (id, head, what) => {
@@ -1597,7 +2006,8 @@ export function takeShot(img) {
     return o;
   };
   const alloc = api(API_SHOT_ALLOC, [], 'api_rec allocations of a take buffer'), free = api(API_SHOT_FREE, [0x82], 'api_rec frees of a take buffer');
-  const kind = oneAt(img, SHOT_KIND_FORM, rule, 'kind selections in the allocation', alloc, alloc + TAKE_SHOT_SPAN + SHOT_KIND_FORM.length);
+  const kinds = [SHOT_KIND_FORM, SHOT_KIND_TRACED].map((f) => [oneAt(img, f, rule, 'kind selections in the allocation', alloc, alloc + TAKE_SHOT_SPAN + f.length), f.length - 1]);
+  const [kind, give] = kinds.find(([o]) => o !== null) ?? [null];
   if (kind === null) throw new Error(`${rule}: api_rec's allocation ${D(alloc)} selects no kind by a setting in its first 0x${TAKE_SHOT_SPAN.toString(16)} bytes`);
   const hand = oneAt(img, SHOT_FREE_FORM, rule, 'calls of TAKE\'s free in the free', free, free + TAKE_SHOT_SPAN + SHOT_FREE_FORM.length);
   if (hand === null) throw new Error(`${rule}: api_rec's free ${D(free)} hands its id to no free in its first 0x${TAKE_SHOT_SPAN.toString(16)} bytes`);
@@ -1610,7 +2020,7 @@ export function takeShot(img) {
   if (img[look - 2] !== 0xc6 || !bytesAt(img, head, [0xa0, 0x01, 0xc4]) || !(wide || img[look - 4] === 0xa0)) throw new Error(`${rule}: the record lookup ${D(look)} has no id range test before it`);
   return {
     alloc: 0x50000000 + alloc, free: 0x50000000 + free, kind: { setting: u32(img, kind + 2), value: img[kind + 17] },
-    take: { alloc: 0x50000000 + callAt(img, kind + 25).to, free: 0x50000000 + callAt(img, hand + 1).to },
+    take: { alloc: 0x50000000 + callAt(img, kind + give).to, free: 0x50000000 + callAt(img, hand + 1).to },
     record: { fn: 0x50000000 + head, table: u32(img, look + 8), entry: shift === null ? img[look + 3] : 1 << img[look + 3], ids: wide ? img[look - 4] | img[look - 3] << 8 : img[look - 3], flag: img[look + 16], at: img[end + 2] },
   };
 }
@@ -1631,7 +2041,7 @@ export function servMain(img) {
 // TAKE's protocol on a body before the OM-1 (docs/model-survey.md finding 192): the five parts S-TAKERDY, S-TAKEPIC,
 // S-TAKECMPL, S-AFRESULT and S-TAKEFREE need together, {take_requests, take_complete, af_result, take_free, take_shot},
 // or {skip: the first rule's reason}. One of them alone would leave the sequence waiting in another phase, so it is all
-// or none. X, test_facts.mjs: read on E144, E148, E139 and E134, on none of the other twelve
+// or none. X, test_facts.mjs: read on the thirteen of them but E118, E120 and E122
 export function takeProtocol(img, at, qewr) {
   try {
     return { take_requests: takeRequests(img, at, qewr), take_complete: takeComplete(img, at), af_result: afResult(img, at), take_free: takeFree(img, at), take_shot: takeShot(img) };
@@ -2140,6 +2550,8 @@ const REC_INLINE_RECV = [0xfc, 0xac, null, null, null, null, 0x9c, 0x18];
 const REC_INLINE_STEP = [0xf8, 0xbe, null, 0xca, 0x09, 0x9c];
 const REC_INLINE_END = [0xf8, 0xbd, null, 0xa5, 0x00, 0xc9, 0x09, 0xf8, 0xbd, null, 0xa5, 0x00, 0xc9, 0x14, 0xf8, 0xbd, null, 0x80, 0x3e, 0xcd, null,
   null, null, null, 0x9c, 0x88, 0x1c, 0xcd, null, null, null, null, 0x1e, 0xfa, 0xca, 0x80, 0x1f];
+// (that end's `mov a3,a0` before the reply: `mov a2,a0` where the packet is in a2, the E118 family)
+const REC_INLINE_END_REG = 24;
 const REC_INLINE_SHOT = [0xf8, 0xbc, null, 0x5e, null, 0xfc, 0xe4];
 // rec_jpeg_exec's keep of the file's buffer and its sets of the buffers from Size, in two forms: E130's, the packet in
 // a2 and the buffer at (8,sp) (`mov d0,(8,sp); mov d0,(Addr,a2)`, 0x503df064; the set 0x503df0cc), and E132's, the
@@ -2399,7 +2811,7 @@ export function recHeader(img) {
   const body = (fn, span = REC_HDR_SPAN) => { const at = []; for (let p = fn; p < fn + span && !isRet(img, p); p = step(p)) at.push(p); return at; };
   const calls = (fn) => body(fn).map((p) => callAt(img, p) && { at: p, to: callAt(img, p).to }).filter(Boolean);
   // REC's trace table, and the functions that hold each name's trace of a kind
-  const heads = findString(img, REC_TRACE_HEAD, { nul: true, after: true }).flatMap((o) => wordsOf(img, (base + o) >>> 0))
+  const heads = findString(img, REC_TRACE_HEAD, { nul: true }).flatMap((o) => wordsOf(img, (base + o) >>> 0))
     .filter((p) => u32(img, p + 4) === 1 && text(u32(img, p + 8) - base) === REC_TRACE_NEXT && u32(img, p + 12) === 2);
   if (heads.length > 1) throw new Error(`${rule}: ${heads.length} trace tables (${heads.map(D).join(', ')}), want one`);
   if (!heads.length) return undefined;
@@ -2726,4 +3138,61 @@ export function recFileFrame(img, kcb) {
     record: { open: 0x50000000 + open, reserve: 0x50000000 + reserve, alloc: 0x50000000 + alloc, write: 0x50000000 + write, post: 0x50000000 + wpost,
       wait: 0x50000000 + wait, entry: 0x50000000 + entry, register: 0x50000000 + register, file_queue: opened.queue, reply_queue: replyQueue },
   };
+}
+
+// The JPEG of a shot that the application asks REC for in place of, or beside, the rec view's picture, for a computer
+// with the shooting control (src/lab/rec.mjs view_jpeg; D, E143's addresses; docs/hle-gaps/4.10.md 4.10.13 has the
+// request and the other bodies'). One place each on E143, E146 and E147:
+// - index: where api_rec's request (API 0x200d2, 0x5041656e) writes the size's index in the shot's record (0x50416743):
+//   +40990. look (0x503afc3e) gives a shot's record by its id
+// - size: the JPEG's length in the record, which REC stores (0x50543157) and the application reads for the host
+//   (0x503f80a1), the one field read so within VIEW_FIELDS bytes after the index: +40996
+// - wide, high, row, rows: REC's two tables of the sizes, u16 by aspect and index, by their two functions, one after the
+//   other (0x5054f8c3, 0x5054f8d7: d0 the aspect from 1 on, d1 the index; called for the destination at 0x505475cd)
+// - own, aspect: REC_VIEW's packet has the record's byte ASPECT, or 1 (4:3) where the byte OWN is 0 (0x5053d78c)
+// - room: the size of the buffer the application allocates (API 0x20062, 0x50411b32, called at 0x50bd677d)
+// Returns these, the functions in the disassembly notation, or {skip: why}
+const VIEW_API = 0x200D2, VIEW_ROOM_API = 0x20062, VIEW_SPAN = 0x300, VIEW_FIELDS = 16;
+const VIEW_INDEX = [0x27, null, null, 0x70, 0xdd, null, null, null, null, 0x00, 0x18, 0x92, 0xf1, 0x7b, 0x80, 0x06, 0xf0, 0x73];
+const VIEW_SIZE = [0xdd, null, null, null, null, 0x00, 0x18, 0xfc, 0x00, null, null, 0x00, 0x00];
+const VIEW_TABLE = [0x1c, 0xf9, 0x00, null, 0xfc, 0xc0, null, null, null, null, 0x28, null, 0xe5, 0xf1, 0xe0, 0xf4, 0x84, 0xde, 0x00, 0x00];
+const VIEW_ASPECT = [0xfc, 0x42, null, null, 0x00, 0x00, 0xa0, 0x00, 0xc8, 0x0a, 0xfc, 0x42, null, null, 0x00, 0x00, 0xca, 0x04, 0x80, 0x01,
+  0xfa, 0x92, null, null, 0xf8, 0xbc, null, 0xfa, 0xc8, 0x01, 0x20];
+export function viewJpeg(img) {
+  const u16 = (o) => img[o] | img[o + 1] << 8;
+  const all = (pat, from = 0, to = img.length) => {
+    const at = [];
+    for (let o = img.indexOf(pat[0], from); o >= 0 && o + pat.length <= to; o = img.indexOf(pat[0], o + 1)) if (bytesAt(img, o, pat)) at.push(o);
+    return at;
+  };
+  const api = (id) => all([0xfc, 0xcc, ...le32(id), 0xdd]);
+  const ask = api(VIEW_API), room = api(VIEW_ROOM_API);
+  if (ask.length !== 1 || room.length !== 1) return { skip: `${ask.length} requests of a rec view (API ${h8(VIEW_API)}) and ${room.length} sizes of its JPEG's buffer (API ${h8(VIEW_ROOM_API)}), want one each` };
+  const put = all(VIEW_INDEX, ask[0], ask[0] + VIEW_SPAN);
+  if (put.length !== 1) return { skip: `the request writes ${put.length} size indexes into the record, want one` };
+  const index = u16(put[0] + 1), look = callAt(img, put[0] + 4).to;
+  const sizes = [...new Set(all(VIEW_SIZE).filter((o) => callAt(img, o).to === look).map((o) => u16(o + 9)).filter((v) => v > index && v < index + VIEW_FIELDS))];
+  if (sizes.length !== 1) return { skip: `the JPEG's length is read at ${sizes.length} offsets (${sizes}), want one` };
+  const tables = all(VIEW_TABLE).filter((o) => img[o + 11] === (256 - img[o + 3] & 255));
+  const [w, h] = tables, pair = tables.length === 2 && h === w + VIEW_TABLE.length, [wide, high] = pair ? [w, h].map((o) => u32(img, o + 6)) : [];
+  const row = img[w + 3], rows = (high - wide) / row;
+  if (!pair || img[h + 3] !== row || !Number.isInteger(rows) || rows < 1) return { skip: `${tables.length} functions of REC's size tables, want two in a row` };
+  const shape = all(VIEW_ASPECT);
+  if (shape.length !== 1) return { skip: `${shape.length} aspects of REC_VIEW's packet, want one` };
+  return { look: 0x50000000 + look, index, size: sizes[0], wide, high, row, rows, own: u16(shape[0] + 2), aspect: u16(shape[0] + 12), room: 0x50000000 + room[0] };
+}
+
+// Where the still record request holds its Mode (src/lab/camapp.mjs raw_edit_request; docs/hle-gaps/4.3.md 4.3.91),
+// read in the play module's RAW edit for the screen: `mov 4099,d0; movhu d0,(MODE,aN)`, the one such store with the
+// synchronous send's command, `mov 16,d1; call`, within RAW_EDIT_SPAN bytes after it. D: +72 (E143 0x518bb9fc), +48 on
+// E129, E130, E132 and E133 (E130 0x50bbfaf6), +40 on E118, E120 and E122 (E118 0x50b1c555)
+const RAW_EDIT_SPAN = 0x20;
+export function rawEditMode(img) {
+  const found = [];
+  for (let o = img.indexOf(0x2c); o >= 0; o = img.indexOf(0x2c, o + 1)) {
+    if (!bytesAt(img, o, [0x2c, 0x03, 0x10, 0xf8, null, null]) || (img[o + 4] & 0xfc) !== 0x70) continue;
+    for (let k = o + 6; k < o + 6 + RAW_EDIT_SPAN; k++) if (bytesAt(img, k, [0x85, 0x10, 0xdd])) { found.push(o); break; }
+  }
+  if (found.length !== 1) throw new Error(`rawEditMode: ${found.length} requests of a RAW edit for the screen (${found.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  return img[found[0] + 5];
 }

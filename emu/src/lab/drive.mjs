@@ -43,6 +43,7 @@ const SPEED = { low: [30658, 61762], high: [30674, 61778] };
 const LIMIT = { low: [[21697, 21714], [21633, 21650]], high: [[21729, 21746], [21665, 21682]] };
 export const CONTINUE_LOW = 0, CONTINUE_HIGH = 2;              // MODE_CONTINUE_TAKE: _NORMAL, _HIGH_SPEED (the value names)
 const BRACKET_MENU = 37873;                                    // MODE_BRACKET_MENU
+const BULB_LIMIT = 39586;                                      // MODE_BULB_LIMITTER, in minutes (E144 0x502a4856)
 // The other settings that make S2 more than one picture: [name, property, the property of its row in the bracket menu]
 const OTHERS = [['MODE_BRACKET_WB', 35217, 59777], ['MODE_BRACKET_WB_G', 38737, 59825], ['MODE_BRACKET_ISO', 40401, 59745],
   ['MODE_BRACKET_FL', 38593, 59873], ['MODE_BRACKET_PICT_ONOFF', 53649, 59905], ['MODE_BRACKET_HDR', 56785, null],
@@ -69,11 +70,12 @@ export function settingIds(image, base = IMAGE_BASE) {
 // {drive, records, custom, speed, limit, bracket: {ae, menu, auto, frames}, others}: the drive group's id (the
 // lowest of those with a 12 s self timer's record: the others are the button's and the menu's subsets of it), its
 // records by the value its getter answers, {take, drive, seconds, cont (MODE_CONTINUE_TAKE), silent, highres, procap};
-// the custom self timer's count id (interval and timer follow it); speed: {low, high}, the ids [mechanical,
-// electronic]; limit: the same, each [switch, count] or null; the bracket's ids, menu and auto null where the AE group
-// alone decides, and its values' {count, step (EV x 256)}; others: [name, id, the bracket menu's id or null]. image:
-// the body's main block, base its address. Throws for no drive group, a value of two different records, no or two
-// custom timers, no member list of the drive's group, or an AE bracket elsewhere than its property's setting
+// the custom self timer's count id (interval and timer follow it); bulb_limit: the bulb limit's id or null; speed:
+// {low, high}, the ids [mechanical, electronic]; limit: the same, each [switch, count] or null; the bracket's ids, menu
+// and auto null where the AE group alone decides, and its values' {count, step (EV x 256)}; others: [name, id, the
+// bracket menu's id or null]. image: the body's main block, base its address. Throws for no drive group, a value of two
+// different records, no or two custom timers, no member list of the drive's group, or an AE bracket elsewhere than its
+// property's setting
 export function driveIds(image, base = IMAGE_BASE, at = DESCRIPTORS) {
   const inImage = (a) => a >= base && a - base < image.length;
   const u16 = (a) => image[a - base] | image[a - base + 1] << 8, u32 = (a) => (u16(a) | u16(a + 2) << 16) >>> 0;
@@ -110,7 +112,7 @@ export function driveIds(image, base = IMAGE_BASE, at = DESCRIPTORS) {
   if (ae === null || menu === null) throw new FirmwareError(`S-RELSEQ: the AE bracket's group is ${ae ?? 'none'}, its switch ${menu ?? 'none'} in the descriptor DB`);
   const frames = new Map(brackets.get(ae).map(([value, r]) => [value, { count: r[0], step: r[1] }]));
   const pair = (l) => { const p = l.map(id); return p.includes(null) ? null : p; };
-  return { drive, records, custom: custom[0], speed: { low: SPEED.low.map(id), high: SPEED.high.map(id) },
+  return { drive, records, custom: custom[0], bulb_limit: id(BULB_LIMIT), speed: { low: SPEED.low.map(id), high: SPEED.high.map(id) },
     limit: { low: LIMIT.low.map(pair), high: LIMIT.high.map(pair) },
     bracket: { ae, menu: auto ? menu : null, auto: auto ? MODE_AUTOBKT : null, frames },
     others: OTHERS.map(([name, p, m]) => [name, id(p), auto ? id(m) : null]).filter(([, x]) => x !== null) };

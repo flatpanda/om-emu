@@ -399,7 +399,8 @@ const HEADER_INFO_CODE = 0x518B62DC, HEADER_NOT_LOADED = 6152, PLAY_CAP_STATE = 
 //   106 (after S2, waiting for TAKE's answer to the take-picture request); the TFT channel's DMAEN (bit 5: IMG1) and
 //   the VSC model's refusal of a read of the histogram's bins (+0x4000) of a run whose source plane was on (its
 //   value 1, src/dev/vsc.mjs)
-const RIGHT_BANK = 0x9A43E000, SEQ_PHASE = 0x60364A1C, PHASE_READY_FINISH = 103, PHASE_TAKE_PICTURE = 106;
+//   RIGHT_BANK: the live-view bank's third element, as the scene holds the first and PLAY's fill the second (X)
+const RIGHT_BANK = 0x9BB2E800, SEQ_PHASE = 0x60364A1C, PHASE_READY_FINISH = 103, PHASE_TAKE_PICTURE = 106;
 const TFT_DMAEN = 0x9BB90060, DMAEN_IMG1 = 0x20;
 const HIST_SOURCE_READ = /vsc ERROR HIST_UNMODELLED pc \S+ ch 2 off 0x4000 value 0x00000001 /;
 const PLAY_EXEC = 0x3F, API_SEND_RETURN = 0x503EBA07, OLYQEWR = 0x5002C151, OXF_MAIN_TASK = 57;
@@ -1170,6 +1171,8 @@ export async function framePlaneSession() {
     for (let o = at; n >= 0 && o + 4 <= code.length && past === null; o++) if (code[o] === 0xA0 + 5 * n && code[o + 1] === 3 && (code[o + 2] === 0xC9 || code[o + 2] === 0xC8)) past = (up + o + 2 + (code[o + 2] === 0xC9 ? 2 : code[o + 3] << 24 >> 24)) >>> 0;
     ok(past !== null, `${MODEL}: the AF upload ${h8(up)} reads the mode byte and tests it with 3 (d${n}, at ${at})`);
     if (past === null) return { checks, bad };
+    // (E134's blank store has MODE_LOCK_SAF at 2, with which its S1 runs no AF: docs/model-survey.md finding 200)
+    if (!s.camapp.half_af()) (await import('./test_seqframes.mjs')).setGroup(s, FACTS[MODEL].half_af.lock_saf, 0);
     let acted = 0;
     lab.observe(past, () => { acted++; }, 'obs-frameplane-af');
     idle(100);

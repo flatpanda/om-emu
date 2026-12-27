@@ -44,8 +44,9 @@
 //                   aud_seq_play, the play start, AUD_COPY_DATA's cmd 1 and 0x80000002 posts, the TX open, flag
 //                   0xed's callback and the TX start in that order; the prefill and every copy through the memcpy
 //                   converter 0x50aa7439, the gain stage at 0 dB; IRQ 43 every 4 ms of lab time with one cmd 3 per
-//                   period; the codec's register writes; the WAV's samples out of session.audio in order, unchanged,
-//                   as back-to-back events; the port stopped by the firmware at the sound's end with no underrun;
+//                   period; the codec's register writes; the WAV's samples out of the port in order, unchanged (the
+//                   sound IC's gains come after it, test_soundic.mjs), in session.audio's back-to-back events; the port
+//                   stopped by the firmware at the sound's end with no underrun;
 //                   H-AUDTIME's steps taken; one post_end at the last period's interrupt (A-AUDIO-3, 4.5.8), the slot
 //                   ended (-3, -3), command_play_stop (cmd 0x46) then answers 0; then twice more, each
 //                   after UI_OUT's release of the last (cmd 0x49 and the player's close, as its end handler
@@ -606,6 +607,15 @@ export function labWav(frames) {
   return { wav, pcm };
 }
 
+// the port's slots as the session takes them, in front of the sound IC's gains: collect(from) joins those from the
+// from'th on as 16-bit samples (of 24 bits the upper 16)
+export function tapPort(port) {
+  const played = [], take = port.take.bind(port);
+  port.take = () => { const b = take(); played.push(...b); return b; };
+  return { played, collect: (from = 0) => Int16Array.from(played.slice(from).flatMap(({ bytes, width }) =>
+    Array.from({ length: bytes.length / width }, (_, i) => bytes[width * i + width - 2] | bytes[width * i + width - 1] << 8))) };
+}
+
 export async function audioHwSession() {
   const bad = [];
   let checks = 0;
@@ -623,6 +633,7 @@ export async function audioHwSession() {
   ok(pl.phase === 'running' && s?.audio_hw, `--audio on: the session runs with the audio hardware (${pl.phase} ${pl.error?.message?.slice(0, 300) ?? ''})`);
   if (!s?.audio_hw) { pl.close_session(); return { checks, bad }; }
   const hw = s.audio_hw, st = hw.status(), sim = lab.sim, port = sim.m.devices.audio;
+  const { played, collect } = tapPort(port);
   ok(lab.nk.state(st.main_tid) === 4 && JSON.stringify(st.cpu2) === JSON.stringify({ '0x2017': 'AUD_WAKEUP', '0x200e': 'AUD_LEVEL_MONITOR' }),
     `H-AUDSTART: AUD_MAIN (${st.main_tid}) waits, S-AUDCPU2 answered both CPU 2 starts: ${JSON.stringify(st.cpu2)}`);
   const attached = lab.kernel.events.filter((e) => e[0] === 'irq_attach').map((e) => e[1]);
@@ -690,12 +701,10 @@ export async function audioHwSession() {
   ok(cmd3 === periods.length - 1, `one AUD_COPY_DATA cmd 3 per period but the last: ${cmd3} for ${periods.length}`);
   ok(copies === FRAMES / 192 && JSON.stringify([...gains]) === '[0]', `every period copied through the memcpy converter (${copies}), the gain stage at 0 dB (${JSON.stringify([...gains])})`);
   ok(!ps.running && ps.slots === FRAMES / 192 && ps.underruns === 0 && ps.overruns === 0 && ps.stops === 1, `the firmware stops the port at the sound's end: ${JSON.stringify(ps)}`);
-  const native = events.filter((e) => e.source === NATIVE_SOURCE);
-  const got = new Int16Array(native.reduce((n, e) => n + e.samples.length, 0));
-  let o = 0;
-  for (const e of native) { got.set(e.samples, o); o += e.samples.length; }
+  const native = events.filter((e) => e.source === NATIVE_SOURCE), got = collect(0);
   const backToBack = native.every((e, i) => !i || e.t_lab_ns === native[i - 1].t_lab_ns + Math.round(native[i - 1].frames * 1e9 / 48000));
-  ok(got.length === pcm.length && got.every((v, i) => v === pcm[i]), `the WAV's samples come out of session.audio in order and unchanged: ${got.length} of ${pcm.length}`);
+  ok(got.length === pcm.length && got.every((v, i) => v === pcm[i]), `the WAV's samples leave the port in order and unchanged: ${got.length} of ${pcm.length}`);
+  ok(native.reduce((n, e) => n + e.samples.length, 0) === pcm.length, 'and session.audio has as many, behind the sound IC\'s gains');
   ok(native.length >= 1 && backToBack && native.every((e) => e.rate === 48000 && e.channels === 2), `as back-to-back 48 kHz stereo events: ${JSON.stringify(native.map((e) => [e.t_lab_ns, e.frames]))}`);
   // with K-DISPVSYNC (the default with the DISPLAY task) the DISPLAY task's vsync waits move lab time at the kernel's
   // idle point, event by event, so this session makes no one-jump move while the port plays (X): either path keeps pace
@@ -713,14 +722,8 @@ export async function audioHwSession() {
     s.settle('audiohw release'); s.end('audiohw release', 'debug', [], []);
     return r;
   };
-  const collect = (from) => {
-    const ev = events.slice(from).filter((e) => e.source === NATIVE_SOURCE), out = new Int16Array(ev.reduce((n, e) => n + e.samples.length, 0));
-    let at = 0;
-    for (const e of ev) { out.set(e.samples, at); at += e.samples.length; }
-    return out;
-  };
   const playOnce = (tag, reopen) => {
-    const e0 = events.length, st0 = { ...port.stats }, c0 = cmd3, n0 = postEnds;
+    const e0 = played.length, st0 = { ...port.stats }, c0 = cmd3, n0 = postEnds;
     s.begin(`99-audiohw play ${tag}`);
     if (reopen) player = timed(() => lab.call(OPEN, { a0: OPEN_REC, d0: 300 }, null, null, 200000)).d0 >>> 0;
     const r = [send(0x22, (md) => md.setUint32(48, vols, true)), send(0x41, post), send(0x45, post)];
@@ -753,7 +756,7 @@ export async function audioHwSession() {
   ok(rel.every((x) => x >= 0) && slotsUsed() === 0 && slotFree().every(Boolean), `the last release frees both play slots: count ${slotsUsed()}, free ${JSON.stringify(slotFree())}`);
   // a stop in the middle: the sound's last period is the last one filled already (D, op 4), so it ends within 8 periods
   {
-    const e0 = events.length, n0 = postEnds, sl0 = port.stats.slots;
+    const e0 = played.length, n0 = postEnds, sl0 = port.stats.slots;
     s.begin('99-audiohw play and stop');
     player = timed(() => lab.call(OPEN, { a0: OPEN_REC, d0: 300 }, null, null, 200000)).d0 >>> 0;
     const r = [send(0x22, (md) => md.setUint32(48, vols, true)), send(0x41, post), send(0x45, post)];

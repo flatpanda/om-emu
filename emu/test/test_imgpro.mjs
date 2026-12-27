@@ -22,6 +22,7 @@ import { createMachine } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD, boardOf } from '../src/fw/board.mjs';
 import { Imgpro, LAYOUTS, RUN_NS, rectsShare } from '../src/dev/imgpro.mjs';
+import { notRun } from './testrun.mjs';
 
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e === cls || e instanceof cls) return true; throw e; } };
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -276,7 +277,7 @@ export async function imgproImages() {
   let old = 0;
   for (const [code, m] of Object.entries(MODELS)) {
     const file = path.join(REPO, romPath(m));
-    if (!fs.existsSync(file)) { console.log(`   NOT RUN: ${code}: its main block is not unpacked`); continue; }
+    if (!fs.existsSync(file)) { notRun(`the imgpro unit's operands on ${code}`, 'its main block is not unpacked'); continue; }
     const img = expandBlobs(new Uint8Array(fs.readFileSync(file))), family = m.board.family;
     // fc op, then the address: a load or store at the absolute address, or a register loaded with it
     const offsets = (base) => {

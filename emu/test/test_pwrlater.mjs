@@ -6,7 +6,8 @@
 //                  the player reports H-PWRLATER, and the start reaches the shooting screen (GUI 0x0108) with the frame
 //                  and lab time of the same start with OM_POWER_LATER=off (no H-PWRLATER there); in the next second the
 //                  sub-CPU answers 0x11 through the poll with its 57-byte message (no pack: result 1) and the MN sends
-//                  0x14 {0, 1, 0, 1, 0}; then with S-SCPUDEV (4.7.19) and a pack that does not answer the same frames
+//                  0x14 {0, 1, 0, 1, 0}; then with S-SCPUDEV (4.7.19) and a pack that does not answer the same frames, its
+//                  start with the inits ends on the frame boundary after the control's
 //   batterySession   (firmware; the body of OM_EMU_MODEL: E143, E146 or E147) the level the application reads (E143
 //                  0x5041fe53) after the start, and after a voltage check (event 7 to the power manager): the default
 //                  full pack 111; 5 percent 101, which the voltage check keeps; the controls: a silent pack 0, then 100
@@ -52,6 +53,7 @@ export async function pwrLaterSession() {
   const { ScpuM4 } = await import('../src/lab/scpum4.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { DEVICE } = await import('../src/lab/display.mjs');
   const { MODEL, MODEL_INFO, fact } = await import('../src/fw/model.mjs');
   const { POWER_LATER_E143 } = await import('../src/fw/facts.mjs');
   if (MODEL !== 'E143') { skipped.push(`${MODEL}: this part is E143's (batterySession is every body's)`); return { checks, bad, skipped }; }
@@ -69,6 +71,8 @@ export async function pwrLaterSession() {
   // the start's end: GUI, the published frame's sha16 and the lab time
   const end = (pl) => ({ gui: pl.session.status().gui, frame: pl.frame?.[3] ?? null, lab: pl.session.lab.lab_time(), used: pl.stand_ins_in_use() });
   const same = (a, b) => a && b && a.gui === b.gui && a.frame === b.frame && a.lab === b.lab;
+  // the frames from b's end to a's: a start ends at a frame's boundary, so a whole number, to the ns
+  const frames_after = (a, b, pl) => { const ch = pl.session.lab.vsc.channel(DEVICE.tft.channel); return (a.lab - b.lab) / (ch.length * ch.line_ns); };
   const show = (x) => (x ? `GUI ${x.gui} frame ${x.frame} lab ${x.lab}` : 'none');
   try {
     // the control: the start without the later inits
@@ -116,8 +120,11 @@ export async function pwrLaterSession() {
       ok(JSON.stringify(frames) === JSON.stringify([[`0x14 ${START_14}`], [`0x11 ${CHECK_11}`, `0x8f  ${BAT_ANSWER}`, `0x14 ${RECOMMEND_14}`]]) && answer === BAT_ANSWER,
         `${MODEL}: S-SCPUDEV: the second init's 0x11, the poll with the image's answer, the 0x14 that follows: ${JSON.stringify(frames)}`);
       ok(lab.sim.read(f.a, 1)[0] === 1 && lab.sim.read(f.c, 1)[0] === 1 && d.pl.stand_ins_in_use().includes('H-PWRLATER'), `${MODEL}: S-SCPUDEV: A and C set, H-PWRLATER reported`);
-      const e = end(d.pl);
-      ok(same(e, control), `${MODEL}: S-SCPUDEV: the start with H-PWRLATER reaches the shooting screen as the control: ${show(e)}`);
+      // both inits take 2.5 ms of lab time with S-SCPUDEV (3279.128 to 3281.657 ms), and the application starts that much
+      // later: since the sound IC's list ends 14 ms later (docs/hle-gaps/4.5.md 4.5.9) a frame's start falls in between and
+      // the start ends one frame after the control (X), on the same frame
+      const e = end(d.pl), n = frames_after(e, control, d.pl);
+      ok(e.gui === control?.gui && e.frame === control.frame && n === 1, `${MODEL}: S-SCPUDEV: the start with H-PWRLATER reaches the shooting screen as the control, on the next frame's boundary: ${show(e)}, ${n} frame(s) after (control ${show(control)})`);
       d.pl.close_session();
     }
   } finally {

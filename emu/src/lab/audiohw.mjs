@@ -47,7 +47,8 @@
 // audio output as events of source 'native', consecutive slots merged into one event (at most AUDIO_MAX_S each), at the
 // lab time each slot started playing; with no audio output (a host that plays no sound) they are counted and dropped.
 // The output takes 16-bit samples (src/lab/audio.mjs): a 24-bit slot's (3 bytes each, low byte first) go out as their
-// upper 16 bits, the low 8 dropped.
+// upper 16 bits, the low 8 dropped. Between the two the sound IC's gains, mono mix and mute are applied, each sample
+// with those of its own lab time (codecgain.mjs OutputStage; A-WM8946-3).
 import { A, MODEL_INFO, refuseUnmapped } from '../fw/model.mjs';
 import { FirmwareError, runtime, where } from './hle.mjs';
 import * as K from './kernel.mjs';
@@ -56,11 +57,12 @@ import { show } from '../util/show.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { AUDIO_MAX_S } from './audio.mjs';
 import { CodecLink } from './wm8946.mjs';
+import { OutputStage } from './codecgain.mjs';
 import { bootFacts } from './menu.mjs';
 
 class AudioHwError extends FirmwareError {}
 
-// a played slot's samples as the output's 16-bit ones (width: bytes a sample, 2 or 3)
+// a played slot's samples as the output's 16-bit ones, with no sound IC between (width: bytes a sample, 2 or 3)
 function samples16(b, width) {
   if (width === 2) return new Int16Array(b.buffer, b.byteOffset, b.length >> 1);
   const out = new Int16Array(b.length / 3);
@@ -99,6 +101,7 @@ export class AudioHw {
     this.blocks = 0;
     this.steps = 0;                // H-AUDTIME: the time jumps taken event by event
     this.log = [];
+    this.stage = null;             // the sound IC's output (codecgain.mjs), from the bring-up on
   }
   id(word) { const b = this.lab.sim.read(word, 2); return b[0] | b[1] << 8; }
   // AUD_EXEC, AUD_MAIN's queue (S-MODACK leaves it to AUD_MAIN, src/lab/camapp.mjs)
@@ -120,6 +123,7 @@ export class AudioHw {
     if (!(b & bit)) throw new AudioHwError(`H-AUDSTART: the stage word ${h8(word)} lacks stage ${f.stage}'s bit, which AUD_MAIN waits for (S-BOOTSTAGE sets it once the lab has run the section's constructors)`);
     this.codec = new CodecLink(lab);                // S-WM8946
     this.codec.bring_up();
+    this.stage = new OutputStage(this.codec.chip, () => lab.lab_time(), () => this.port.format?.rate ?? 48000);
     this.port.startTap = (t) => this.codec.chip.tx_start(t);
     if (this.s.cpu2) this.codec.serve_cpu2(this.s.cpu2);   // --cpu2 native: core 2's calls of channel 14 too
     lab.hook(f.task_start_cpu, (h, r) => this._start_cpu(h, r), 'S-AUDCPU2');
@@ -221,7 +225,7 @@ export class AudioHw {
   // the port's played slots to the session's audio output
   drain() {
     const blocks = this.port.take();
-    if (!blocks.length) return 0;
+    if (!blocks.length) { this.forget(); return 0; }
     this.blocks += blocks.length;
     const out = this.s.audio;
     let run = null;
@@ -235,15 +239,18 @@ export class AudioHw {
       run = null;
     };
     for (const b of blocks) {
-      const part = samples16(b.bytes, b.width), frames = part.length / b.channels;
+      const part = this.stage ? this.stage.apply(b) : samples16(b.bytes, b.width), frames = part.length / b.channels;
       const end = run && run.t_ns + Math.round(run.frames * 1e9 / run.rate);
       if (run && (b.t_ns !== end || b.rate !== run.rate || b.channels !== run.channels || run.frames + frames > run.rate * AUDIO_MAX_S)) flush();
       if (run === null) run = { t_ns: b.t_ns, rate: b.rate, channels: b.channels, frames: 0, parts: [] };
       run.parts.push(part); run.frames += frames;
     }
     flush();
+    this.forget();
     return blocks.length;
   }
+  // the sound IC's changes before the slot that plays, or before now, are done with
+  forget() { this.stage?.forget(this.port.playing?.t0 ?? this.lab.lab_time()); }
   take_log() { return this.log.splice(0); }
   // S-AUDCPU2 answered a start (with --cpu2 native neither: both run on core 2)
   stood_in() { return [...this.cpu2.values()].some((r) => !r.native); }
@@ -251,6 +258,7 @@ export class AudioHw {
     return { main_tid: this.main_tid, codec: this.codec?.status() ?? null, cpu2: Object.fromEntries([...this.cpu2].map(([id, r]) => ['0x' + id.toString(16), r.name])),
       ...(this.s.cpu2 && { cpu2_native: Object.fromEntries([...this.cpu2].map(([id, r]) => ['0x' + id.toString(16), r.native ? (r.ended ?? true) : false])) }), port: this.port.status(),
       ...(this.s.sound_in && { sound_in: this.s.sound_in.report() }),                // S-SOUNDIN, once a sound input came
+      ...(this.stage && { output: this.stage.status() }),
       sink: { blocks: this.blocks, events: this.events, frames: this.frames, unplayed: this.unplayed }, time_steps: this.steps };
   }
 }

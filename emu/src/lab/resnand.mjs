@@ -28,7 +28,11 @@
 //              erased past the window and the host's image: res_read of type 2 reads an entry's size + 1024 bytes
 //              (0x501a937d, 0x501a9394, D), past the last entry's end. With --audio on and no env.soundArea the host's
 //              image is the lab-made one (S-SOUNDRES, src/lab/soundres.mjs). Any other access goes on to the layers
-//              below (S-FSNAND stops the session at an access outside its area)
+//              below (S-FSNAND stops the session at an access outside its area). One record the extracts do not keep is
+//              served too, where the host has it (env.nand.large: node reads it from the user's unpacked blocks or
+//              .BIN): MDET's learning data (learning, serve; src/lab/mdet.mjs, docs/hle-gaps/4.3.md 4.3.99). Its
+//              destination is a bus address below the DRAM, where the CPU has no memory: the controller's DMA alone
+//              writes there
 // The loader's reads (X, E143): 16, all served from the container but the sound index; the tables then answer
 // res_size(0, 0) = 0xe2800, res_size(3, 0) = 0x2800, res_size(0x8000, 0) = 0x167fc00, res_version = 0x01000000 (the
 // heads' version 0x0100), and with the area erased res_size(2, 0) = 0xffffffff (test/test_resnand.mjs).
@@ -72,6 +76,8 @@ export class ResNand {
   constructor(session, info, nand, image = null) {
     this.s = session;
     this.info = info;
+    this.host = nand;
+    this.held = null;       // {address, bytes}: the record learning() read, for the access that asks for it
     this.f = fact('storage', STORAGE_E143).nand;
     if (!nand || typeof nand.read !== 'function' || !Array.isArray(nand.areas)) throw new ResNandError('S-RESNAND: env.nand gives no NAND view ({areas, read(addr, n)}, src/fw/nand.mjs)');
     this.nand = ResNand.source({ nand, resBlock: session.env.resBlock });
@@ -152,6 +158,47 @@ export class ResNand {
     if (address === 0 || address === 0xFFFFFFFF) return null;
     try { return this.nand.read(address, size); } catch (x) { if (x instanceof NandError) return null; throw x; }
   }
+  // The address and size of item id of resource type 0x8000 + k (k 1..15) as res_read looks it up (E143 res_read
+  // +0x41a..+0x462, D): the type's sub-index from the firmware's byte map, whose address res_size loads (+0x66:
+  // `add <map>,a0; movbu (a0),d0`, D on the three), then the entry in that sub-table; null where the map gives the type
+  // none (255) or the tables are not loaded
+  record(type, id) {
+    const sim = this.s.lab.sim, k = type & 0xFF, at = this.info.size + 0x66, op = sim.read(at, 2);
+    if (this.tables === null || k < 1 || k > 15) return null;
+    if (op[0] !== 0xFC || op[1] !== 0xD0) throw new ResNandError(`S-RESNAND: res_size ${h8(this.info.size)} does not load its map of the types at ${h8(at)}`);
+    const sub = sim.read(sim.u32(at + 2) + k - 1, 1)[0];
+    if (sub === 0xFF) return null;
+    const e = sim.u32(this.subAt[1] + 4 * sub) + 16 * id;
+    return { address: sim.u32(e), size: sim.u32(e + 4) };
+  }
+  // The learning data's item id (type: its resource type) held for the firmware's read of it (serve): true, or false
+  // where this host does not have it. An item that is not the body's (MODELS res_nand.learning_sha256) is refused
+  learning(type, id, size) {
+    this.held = null;
+    const rec = this.record(type, id);
+    if (rec === null) return false;
+    if (rec.size !== size) throw new ResNandError(`S-RESNAND: the learning data's item ${id} at ${h8(rec.address)} has ${rec.size} bytes, want ${size}`);
+    let bytes;
+    try { bytes = this.nand.read(rec.address, size); } catch (e) { if (!(e instanceof NandError)) throw e; bytes = this.host.large?.(rec.address, size) ?? null; }
+    if (bytes === null) return false;
+    const got = this.s.env.createHash('sha256').update(bytes).digest('hex'), want = this.info.learning_sha256[id];
+    if (got !== want) throw new ResNandError(`S-RESNAND: the learning data's item ${id} the host gives (${h8(rec.address)}, sha256 ${got.slice(0, 16)}...) is not the body's (${String(want).slice(0, 16)}...)`);
+    this.held = { address: rec.address, bytes };
+    return true;
+  }
+  // The access's read of the held record, whole, to a bus range below the DRAM: written there as the controller's DMA
+  // does (the record starts at a page and is whole pages, X, so the driver copies nothing by the CPU, 0x50002033, D).
+  // op, n, mem, at: the access's d1, d0, a0, a1. False for any other access
+  serve(op, n, mem, at, from) {
+    const held = this.held, bus = this.s.lab.sim.m?.devices?.bus;
+    if (held === null || op !== this.f.read || at !== held.address || n !== held.bytes.length) return false;
+    if (mem < 0x80000000 || bus.dram(mem) || !bus.span(mem, n)) throw new ResNandError(`S-RESNAND: the learning data's read of ${n} bytes at ${h8(at)} from ${where(from)} goes to ${h8(mem)}, no bus range below the DRAM`);
+    bus.write(mem, held.bytes);
+    this.held = null;
+    this.reads += 1;
+    this.log.push(['nand', `read ${n} bytes at ${h8(at)} to the bus at ${h8(mem)} from ${where(from)}`]);
+    return true;
+  }
   // the table pointers by name: [type]: the table (buffer + 32), sub<i>: sub-table i
   pointers() {
     const sim = this.s.lab.sim, out = {};
@@ -163,6 +210,7 @@ export class ResNand {
   _nand(h, r, prev) {
     const sim = this.s.lab.sim, mem = r.a0 >>> 0, at = r.a1 >>> 0, n = r.d0 >>> 0, op = r.d1 >>> 0;
     const { load, guard } = this.info.sound;
+    if (this.serve(op, n, mem, at, r.mdr)) return h.finish(r, { d0: 0 });
     if (at >= load && at + n <= this.sound_end && n > 0) {
       const inGuard = at >= guard[0] && at + n <= guard[1];
       if (op === this.f.read) sim.write(mem, this.sound_bytes(at, n));

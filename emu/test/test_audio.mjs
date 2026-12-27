@@ -270,8 +270,8 @@ export async function audioSession() {
 // +3 u8 kind, +4 u16 the sound id, +20, +24 and +28 the volume, D) -> the type-2 table (S-RESNAND serving S-SOUNDRES's
 // lab-made area) -> AUD_EXEC -> AUD_MAIN's direct play -> the audio port -> session.audio. The lab-made beep is played
 // as it is: the direct play (the AF sound's key, 0x62af27d6 = 1) has no copy task and so no software gain stage
-// (0x50aa8a63, entered only from AUD_COPY_DATA's copies), and the codec's volume registers are kept, not applied
-// (S-WM8946): the samples on /api/audio equal soundres.mjs afBeepPcm()
+// (0x50aa8a63, entered only from AUD_COPY_DATA's copies): the port's samples equal soundres.mjs afBeepPcm(), and
+// /api/audio has them behind the sound IC's gains (S-WM8946, src/lab/codecgain.mjs)
 const UI_OUT_SOUND = 0x5014F7E0, POST_END = 0x5014FC6E, PLAY_END = 0x50AAC800, PLAYER_CLOSE = 0x50AA9795, GAIN = 0x50AA8A63, UI_OUT_BUSY = 0xA32DB0FC;
 export async function afBeepSession() {
   const bad = [];
@@ -282,6 +282,7 @@ export async function afBeepSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { A } = await import('../src/fw/model.mjs');
   const { afBeepPcm, BEEP_FRAMES, BEEP_RATE } = await import('../src/lab/soundres.mjs');
+  const { tapPort } = await import('./test_audiohw.mjs');
   const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const args = { ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, camapp: '1' };   // S-AFLOCK is camapp 1's (not installed under camapp 3)
   const events = [];
@@ -292,6 +293,7 @@ export async function afBeepSession() {
   if (!s?.audio_hw) { pl.close_session(); return { checks, bad }; }
   const key = (id, action) => { pl.submit({ type: 'key', id, action }); pl.tick(); pl.publish_audio(); };
   const idle = (ms) => { for (let t = 0; t < ms; t += 50) { s.idle_slice(lab.lab_time() + 50e6); pl.publish_audio(); } };
+  const { played, collect } = tapPort(s.audio_hw.port);
   idle(1500);
   const used = pl.stand_ins_in_use();
   ok(['H-UIOUTSTART', 'H-RESINIT', 'S-RESNAND', 'S-SOUNDRES', 'H-AUDSTART', 'S-WM8946', 'A-WM8946-1', 'A-AUDIO-1', 'H-AUDTIME'].every((x) => used.includes(x))
@@ -312,16 +314,14 @@ export async function afBeepSession() {
   // one half press: S1 down, 600 ms, S1 up, 600 ms; what it made
   const press = () => {
     for (const k of Object.keys(seen)) seen[k] = Array.isArray(seen[k]) ? [] : 0;
-    const e0 = events.length, t0 = lab.lab_time();
+    const e0 = events.length, p0 = played.length, t0 = lab.lab_time();
     key('s1', 'down'); idle(600);
     const held = [lab.sim.u32(0x62AF6D00), lab.sim.u32(0x62AF6E28)];
     key('s1', 'up'); idle(600);
     const native = events.slice(e0).filter((e) => e.source === 'native');
-    const pcm = new Int16Array(native.reduce((n, e) => n + e.samples.length, 0));
-    let o = 0;
-    for (const e of native) { pcm.set(e.samples, o); o += e.samples.length; }
+    const pcm = collect(p0), heard = native.flatMap((e) => [...e.samples]), peak = (x) => x.reduce((a, v) => Math.max(a, Math.abs(v)), 0);
     const backToBack = native.every((e, i) => !i || e.t_lab_ns === native[i - 1].t_lab_ns + Math.round(native[i - 1].frames * 1e9 / BEEP_RATE));
-    return { t0, held, native: native.map((e) => [e.t_lab_ns, e.frames, e.rate, e.channels]), pcm, backToBack, ...JSON.parse(JSON.stringify(seen)),
+    return { t0, held, native: native.map((e) => [e.t_lab_ns, e.frames, e.rate, e.channels]), pcm, backToBack, out: { frames: heard.length / 2, db: 20 * Math.log10(peak(heard) / peak(pcm)), path: s.audio_hw.status().output.path }, ...JSON.parse(JSON.stringify(seen)),
       busy: lab.sim.read(UI_OUT_BUSY, 1)[0], port: lab.sim.m.devices.audio.status() };
   };
   const same = (x) => x.pcm.length === want.length && x.pcm.every((v, i) => v === want[i]);
@@ -329,7 +329,8 @@ export async function afBeepSession() {
     const p = press();
     const t = p.native[0]?.[0] ?? -1;
     ok(p.sound.length === 1 && p.sound[0].op === 0 && p.sound[0].id === 0 && p.sound[0].vol.join() === '60,60,60', `half press ${n}: one sound request to UI_OUT, play, sound 0, volume 60: ${JSON.stringify(p.sound)}`);
-    ok(same(p) && p.native.every((e) => e[2] === 48000 && e[3] === 2) && p.backToBack, `half press ${n}: /api/audio's events carry the lab-made beep, ${BEEP_FRAMES} frames, sample for sample: ${p.pcm.length / 2} frames in ${JSON.stringify(p.native)}`);
+    ok(same(p) && p.native.every((e) => e[2] === 48000 && e[3] === 2) && p.backToBack, `half press ${n}: /api/audio's events carry the port's lab-made beep, ${BEEP_FRAMES} frames, sample for sample: ${p.pcm.length / 2} frames in ${JSON.stringify(p.native)}`);
+    ok(p.out.frames === p.pcm.length / 2 && p.out.db < -20 && p.out.db > -60, `half press ${n}: the sound IC plays the beep on the speaker well under full scale: ${JSON.stringify(p.out)}`);
     ok(t > p.t0 && t < p.t0 + 250e6, `half press ${n}: the beep starts ${((t - p.t0) / 1e6).toFixed(1)} ms of lab time after S1 down (want 0 to 250)`);
     ok(p.gain === 0 && p.post_end === 1 && p.play_end === 1 && p.close === 1 && p.busy === 0 && !p.port.running && p.port.playing === null,
       `half press ${n}: the direct play (no gain stage), UI_OUT's release (post_end, command_play_end, the player's close) once, the port idle: ${JSON.stringify({ gain: p.gain, post_end: p.post_end, play_end: p.play_end, close: p.close, busy: p.busy, port: p.port })}`);

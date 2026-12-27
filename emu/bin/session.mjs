@@ -6,13 +6,14 @@
 //   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card] [--card-locked]
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--lens KEY|none|list] [--nand extract|bin] [--a15 auto|off|on] [--device tft|evf]
-//                            [--hdmi off|on] [--usb cable|host|storage] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
+//                            [--hdmi off|on] [--usb cable|host|storage] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--wifi stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
 //                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE] [--sleep off|on]
 //                            [--osd-errors fail|report] [--on-reset fail|restart] [--frame-errors fail|report] [--mask-report]
 //                            [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the lab has the body's
 // accelerometer, src/fw/models.mjs acc_native; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the play
-// input tilt (degrees), which waits its own lab time.
+// input tilt (degrees), which waits its own lab time; on E129, E132 and E145 also heading=H, 0 to below 360: the way
+// the lens points for the camera's compass, north at the start.
 // --sleep on lets the camera sleep as its firmware does. On E143, E146 and E147, after MODE_SLEEP's time without a
 // key (a minute on a blank camera) the wait it happens in ends, its record's sleep says how, and the session is closed as
 // after power:off (restart, or a key, wakes it). On E144 and E148 the camera sleeps inside the session: any input wakes
@@ -51,11 +52,15 @@
 // touch:down:X,Y, touch:move:X,Y, touch:up:X,Y (one sample), scene:on, scene:off (S-SCENE's live view) and
 // scene:KEY=VALUE[,KEY=VALUE] (the scene before the lens, preset=moving, ev=3, shutter_s=1/125, af_point=X/Y,
 // layer.0.speed=2, photo=FILE.jpg (a picture of your own, a baseline JPEG, as the scene), ...), sound:tone=HZ[,level=DB], sound:off (S-SOUNDIN, a tone at the sound input; L/R for the two
-// channels, level=off a silent one), usb:plug,
+// channels, level=off a silent one), flash:on, flash:off and flash:KEY=VALUE[,KEY=VALUE]
+// (S-SHOEFLASH, an invented flash on the hot shoe of E143, E146 and E147, which the camera finds within half a second or
+// so; mode=manual, or ttl, auto, fp-ttl, fp-manual, charge=camera (the camera switches its charge), ready=0, code=20),
+// position:lat=DEG,lon=DEG (S-PHONEPOS, the position a phone sends, a minus for
+// south and west; E143, E146, E147), position:search (switched on, none yet), position:off, usb:plug,
 // usb:unplug (the USB cable; with --usb host a host answers and the camera shows its USB select screen), with --usb storage usb:eject,
 // usb:put:DOS/PATH=LOCAL (a file, or a directory with all it holds), usb:mkdir:DOS/PATH, usb:rm:DOS/PATH and
 // usb:rmtree:DOS/PATH (the computer that has the card), hdmi:plug, hdmi:unplug (the HDMI cable, with --hdmi on),
-// hdmi:plug:SINK (another sink on the cable, one of 720p60, 1080p50, 1080i60, 480p60, dvi, src/lab/edid.mjs SINKS),
+// hdmi:plug:SINK (another sink on the cable, one of 720p60, 1080p50, 1080i60, 480p60, dvi, noddc, src/lab/edid.mjs SINKS),
 // switch:ID=V,
 // switch:ID+N or switch:ID-N (creative_dial, mode_dial, still_movie, lever, ...), power:off, restart[:card=FILE] (a new session in this process
 // on the same nvram file and card, or the card FILE), shot:FILE.png (the last published frame, /api/frame's pixels),
@@ -67,7 +72,13 @@
 // own name for it and for the value (value_name): setting:44, setting:MODE_MOVIE; a name is this body's, read from its .BIN, and one it lacks is a
 // usage error), setting:ID:bank=N[,row=0|1] (the word a custom mode's bank keeps for it, whatever the mode dial's position;
 // on E143 banks 5 to 8 are what the dial's C1 to C4 recall, 1 to 4 what the menu's Recall reads, 0 the dial's other
-// positions'; the stored word, not the getter's value), card-ls, card-get:DOS/PATH=LOCAL, card-put:DOS/PATH=LOCAL (the file as it is on the first slot's card
+// positions'; the stored word, not the getter's value), settings-save:FILE (the camera's settings now, as the text its
+// software on a PC or a phone keeps), settings-save:SECTION[,SECTION...]=FILE (current, c1 to c4 for the custom modes,
+// on E147 also c5 and m1 to m5 for its movie modes, or all) and settings-load:FILE (such a text given back to the
+// camera; the record's settings_text.not_taken holds the lines it did not take, in its own words, and
+// other_camera says when the text names another model or version, which is loaded all the same), on E143, E146 and
+// E147, written and read by the firmware's own code (H-SETTEXT),
+// card-ls, card-get:DOS/PATH=LOCAL, card-put:DOS/PATH=LOCAL (the file as it is on the first slot's card
 // while the camera runs, by taking the card out, writing it and putting it in again), card-photo:LOCAL (a JPEG put there
 // for playback, as bin/card.mjs put --photo makes it, under the next DCF name, which the record's put field gives),
 // exif:DOS/PATH, and the checks expect:gui=NAME (or ~TEXT),
@@ -119,6 +130,7 @@ export const SPEC = [
   { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--loader', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the section loads by the firmware (src/lab/loader.mjs)
+  { opt: '--wifi', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the wireless manager on CPU 1 (src/lab/wifimgr.mjs)
   { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine (the default since 2026-12-03): src/dev/sched.mjs
   { opt: '--insn-ns', type: 'int', metavar: 'NS' },                               // --time machine's rate (A-INSNTIME)
@@ -157,7 +169,7 @@ async function main(argv) {
   let s;
   try {
     s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardLocked: a.card_locked, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
-      creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, onReset: a.on_reset, frameErrors: a.frame_errors, maskReport: a.mask_report, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
+      creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, wifi: a.wifi, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, onReset: a.on_reset, frameErrors: a.frame_errors, maskReport: a.mask_report, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
     err(e.message);

@@ -348,8 +348,10 @@ export const dialScale = (img, p) => (img[p] === 0xf8 && (img[p + 1] & 0xfc) ===
 // 0xc55a and Av's 0xa03a), and Tv's 0xa02a from the field where a test before it takes it, `beq; movhu (n,a2),Dn; exth
 // Dn; mov Dn,a1` (D: E143 0x505989bb, 0x505989f2, 0x50598a30; E118 0x505bb826, 0x505bb85f, 0x505bb893). One publish on
 // each of the 19 bodies (X, a byte scan): +6, +10 and +14 on E143 and most; +2, +6 and +10 on E118, E122 and E120; +4,
-// +8 and +12 on E145, E129 and E132. Returns {tv, sv, av}; throws where one publish is not found.
-const PLAN_IDS = { tv: 0xa02a, sv: 0xc55a, av: 0xa03a }, PLAN_SPAN = 0xe0, PLAN_TV_SPAN = 12;
+// +8 and +12 on E145, E129 and E132. The BV they were planned for is published just before Tv (0xa07a): from +2 where
+// Tv is at +6, from +0, `movhu (a2),d0`, on the other six (D: E143 0x5059898a, E118 0x505bb7f3, E145 0x50404402).
+// Returns {bv, tv, sv, av}; throws where one publish is not found.
+const PLAN_IDS = { bv: 0xa07a, tv: 0xa02a, sv: 0xc55a, av: 0xa03a }, PLAN_SPAN = 0xe0, PLAN_TV_SPAN = 12;
 export const aePlan = (img) => planPublish(img).fields;
 // (the publish: {at: the offset of its Av's id load, fields: aePlan's answer})
 function planPublish(img) {
@@ -373,7 +375,8 @@ function planPublish(img) {
     if (s === null || field(s) === null) continue;
     let tv = null;
     for (let p = t - PLAN_TV_SPAN; p < t && tv === null; p++) if (bytesAt(img, p, [0xc8, 0x05, 0xf8]) && (img[p + 3] & 0xf3) === 0x62) tv = img[p + 4];
-    if (tv !== null) found.push({ at: o, fields: { tv, sv: field(s), av } });
+    const b = last(PLAN_IDS.bv, t - PLAN_SPAN, t), bv = b === null ? null : bytesAt(img, b - 11, [0xf0, 0x62, 0xfc]) ? 0 : field(b);
+    if (tv !== null && bv !== null) found.push({ at: o, fields: { bv, tv, sv: field(s), av } });
   }
   if (found.length !== 1) throw new Error(`aePlan: ${found.length} publishes of the exposure plan, want one`);
   return found[0];
@@ -997,7 +1000,7 @@ export function objectNameId(img, name) {
 //   mov REG,d1; mov 1,a1; call read; movbu (N,sp),d0; cmp WHO,d0; bne`, then up to its close, `mov CH,d0; call close`,
 //   each `mov CH,d0; mov REG,d1; mov V,a0; mov 1,a1 (or mov a0,a1); call write`: open (6, 107), register 0x0f, 0x6a,
 //   then 0x10 = 0x10 and 0x0d = 1. One such probe on E143, E146, E147, E144, E148, E139, E137, E142 and E140, none on
-//   the ten other images (X, a byte scan): undefined there
+//   the ten other images (X, a byte scan): undefined there, but on E145, whose copy asks with a request (below)
 // - probed: the one caller of the probe's wrapper 0x50048fc8 (`call; exthu d0; ret`), 0x50048ead, stores 1 there on
 //   the probe's 0 (`exthu d0; cmp 0,d0; bne; mov 1,d1; movhu d1,(W)`)
 // - main: ACC_MAIN, the static task that runs to its call of 0x50048ead. Its loop calls the cache copy through a word,
@@ -1020,15 +1023,90 @@ export function objectNameId(img, name) {
 //   and free, `mov 2,d0; call; ret` one right after the other (0x5000314c, 0x50003156; a third such call follows them),
 //   the get's callee loading the table of the pools' block sizes, whose third word is bytes (heapBlocks reads the same
 //   table)
+// E145's module (form 'request'; docs/model-survey.md finding 202) has no probe and no register API: its chip is
+// another module's, which keeps the last sample in memory, and the copy asks for it with a request record that is
+// answered at once (D: the copy 0x500418aa, `add -4,sp; mov REQ,a0; call route; movhu (RESULT),d0; ret`; the route
+// 0x5010133c takes the record's code 36 to the answer 0x500faf8a). The rest of the module is E143's: the init with its
+// two pointers, ACC_MAIN's loop, the correction, the references. Instead of reg, dev, who_am_i, setup and probed:
+// - words, enable, status: the answer (0x500fafaa) copies x, y and z, the temperature, the enable byte and the status
+//   out of the chip module's words, `movhu (X),d0; movhu d0,(2,a1) ... movbu (E),d0; .. movhu (S),d0; calls (a1)`:
+//   words is [x, temperature] as above
+// - reset, no_data: the chip module's reset (0x500faf50), called once, stores no_data (0x8203) in the status first and
+//   clears the rest; the answer's callback, which the request names, stores the status for the copy to return
+//   and counts a sample, in the counter the init names, only where it is 0 (0x50041a32, D)
 // Throws where a part is missing or found twice.
+const ACC_REQ_COPY = [0xf8, 0xfe, 0xfc, 0xfc, 0xdc, null, null, null, null, 0xdd, null, null, null, null, null, null, 0xfc, 0xac, null, null, null, null, 0xdf, 0x00, 0x04];
+const W4 = [null, null, null, null];
+const ACC_REQ_BUILD = [0x80, null, 0xfc, 0x83, ...W4, 0xfc, 0xcc, ...W4, 0xfc, 0x81, ...W4, 0x00, 0xfc, 0x81, ...W4, 0xfc, 0xcc, ...W4, 0xfc, 0x81, ...W4, 0xde];
+const ACC_REQ_ANSWER = [0xf8, 0x24, null, 0xfc, 0xac, ...W4, 0xf8, 0x71, 0x02, 0xfc, 0xac, ...W4, 0xf8, 0x71, 0x04, 0xfc, 0xac, ...W4, 0xf8, 0x71, 0x06, 0xfc, 0xac, ...W4, 0xf8, 0x71, 0x08,
+  0xfc, 0xa8, ...W4, 0xf8, 0x51, 0x0a, 0xf8, 0x24, null, 0xfc, 0xac, ...W4, 0xf0, 0xf1];
 const ACC_PROBE_SPAN = 0x100, ACC_HEAD = 0x20, ACC_REFS_SPAN = 0x200, ACC_TASK_SPAN = 0x400, ACC_INIT_SPAN = 0x100, ACC_REMAP_SPAN = 0xa0;
-export function accelerometer(img, kcb) {
-  const rule = 'accelerometer', { base } = imageBase(img), D = (o) => 0x50000000 + o;
-  const one = (list, what) => { if (list.length !== 1) throw new Error(`${rule}: ${list.length} ${what}${list.length ? ` (${list.map((x) => (typeof x === 'number' ? h8(D(x)) : JSON.stringify(x))).join(', ')})` : ''}, want one`); return list[0]; };
-  const steps = (from, span, to = from + span) => { const at = []; for (let p = from; p < to; p += callAt(img, p)?.len ?? insnLength(img[p], img[p + 1])) { at.push(p); if (isRet(img, p)) break; } return at; };
-  const caller = (to, what) => one(callsTo(img, to), `calls of ${what} ${h8(D(to))}`);
-  // the probe
-  const probes = [];
+const accOne = (rule) => (list, what) => {
+  if (list.length !== 1) throw new Error(`${rule}: ${list.length} ${what}${list.length ? ` (${list.map((x) => (typeof x === 'number' ? h8(0x50000000 + x) : JSON.stringify(x))).join(', ')})` : ''}, want one`);
+  return list[0];
+};
+// the instructions' offsets from `from` on, a call one step, up to the first return or span bytes
+export const accSteps = (img, from, span, to = from + span) => { const at = []; for (let p = from; p < to; p += callAt(img, p)?.len ?? insnLength(img[p], img[p + 1])) { at.push(p); if (isRet(img, p)) break; } return at; };
+// PER_SLOPE and PER_ROTATE (accelerometer's list above, slope and rotate), by the names slopeName and rotateName.
+// `loose` (the TG-5s, accelerometerPin): PER_SLOPE's init loads its name first, for its semaphore, and ends with the
+// start of its task, which it does not name (E129 0x50052b06, the start 0x50052b53, D): the start in the function that
+// loads the name, by the OlyTaSt that PER_ROTATE's start calls
+export function accTasks(img, kcb, rule, slopeName, rotateName, loose = false) {
+  const { base } = imageBase(img), D = (o) => 0x50000000 + o, one = accOne(rule);
+  const isStart = (s) => img[s - 1] === 0x18 && bytesAt(img, s - 7, [0xfc, 0xac]);
+  const named = (name, taSt = null) => {
+    const starts = new Set();
+    for (const p of findString(img, name, { nul: true, after: true }).flatMap((o) => loadsOf(img, (base + o) >>> 0))) {
+      if (taSt !== null) {
+        const e = entryOf(img, p, ACC_HEAD);
+        for (const s of e === undefined ? [] : accSteps(img, e, ACC_INIT_SPAN)) if (callAt(img, s)?.to === taSt && isStart(s)) starts.add(s);
+        continue;
+      }
+      const s = [7, 5].map((n) => p - n).find((k) => callAt(img, k)?.len === p - k);
+      if (img[p + 1] === 0xdc && s !== undefined && isStart(s)) starts.add(s);
+    }
+    const s = one([...starts], `starts of ${name}`), at = s - 7, e = entryOf(img, at, ACC_INIT_SPAN), word = u32(img, at + 2) - base, id = img[word] | img[word + 1] << 8;
+    if (e === undefined) throw new Error(`${rule}: the start of ${name} at ${h8(D(at))} is in no called function`);
+    return { init: D(e), start: callAt(img, s).to, main: one(taskRows(img, kcb, rule).filter((r) => r.id === id).map((r) => r.entry - 0x50000000), `static tasks ${id} of ${name}`) };
+  };
+  const rotate = named(rotateName), slope = named(slopeName, loose ? rotate.start : null), getters = [];
+  for (let o = img.indexOf(0xf1); o >= 0; o = img.indexOf(0xf1, o + 1)) {
+    const c = img[o + 1] === 0xd3 ? callAt(img, o + 2) : null;
+    if (c && bytesAt(img, o + 2 + c.len, [0x82, 0xf1, 0xec, 0xf8, 0x50, 0x0a, 0x1e, 0xaa, 0x00, 0xc8])) getters.push(o);
+  }
+  const stored = accSteps(img, rotate.init - 0x50000000, ACC_INIT_SPAN).find((p) => bytesAt(img, p, [0xfc, 0x81])), exif = [];
+  const EXIF = [0xfc, 0xa4, ...le32(stored === undefined ? 0 : u32(img, stored + 2)), 0xa0, 0x01, 0xc8, null, 0xfc, 0xa4, null, null, null, null, 0xfc, 0xdc, null, null, null, null,
+    0xe0, 0xf4, 0x80, 0xca, null, 0x80, 0x01, 0xde, 0x00, 0x00, 0xfc, 0xac, null, null, null, null, 0xde];
+  for (let o = img.indexOf(0xfc); o >= 0; o = img.indexOf(0xfc, o + 1)) if (bytesAt(img, o, EXIF)) exif.push(o);
+  const get = one(exif, 'orientation getters');
+  const turns = callsWhere(img, () => true).filter((c) => c.at >= rotate.main && c.at < rotate.main + ACC_TASK_SPAN).filter((c) => img[c.at - 1] === 0x04 && bytesAt(img, c.at - 7, [0xfc, 0xcc]));
+  const turn = one(turns.map((c) => c.at), 'events PER_ROTATE publishes');
+  return {
+    slope: { init: slope.init, main: D(slope.main), get: D(one(getters, 'gauge getters')) },
+    rotate: { init: rotate.init, main: D(rotate.main), get: D(get), pose: u32(img, get + 34), index: u32(img, get + 12),
+      publish: D(callAt(img, turn).to), event: u32(img, turn - 5) },
+  };
+}
+// The request form's parts (the list above), or undefined where no copy has the form
+function accRequest(img, rule) {
+  const { base } = imageBase(img), D = (o) => 0x50000000 + o, one = accOne(rule), copies = findBytes(img, ACC_REQ_COPY);
+  if (!copies.length) return undefined;
+  const copy = one(copies, 'copies by a request'), req = u32(img, copy + 5), result = u32(img, copy + 18);
+  const build = one(findBytes(img, ACC_REQ_BUILD).filter((p) => u32(img, p + 4) === req), `builders of the request ${h8(req)}`), callback = u32(img, build + 10) - base;
+  const answer = one(findBytes(img, ACC_REQ_ANSWER), 'answers of a sample'), at = [3, 12, 21, 30, 39].map((o) => u32(img, answer + o + 2)), status = u32(img, answer + 53);
+  if (at[1] !== at[0] + 2 || at[2] !== at[0] + 4) throw new Error(`${rule}: the answer ${h8(D(answer))} copies ${at.map(h8).join(', ')}, not three axes`);
+  const reset = one(findBytes(img, [0xfc, 0xcc, null, null, 0x00, 0x00, 0xfc, 0x83, ...le32(status)]).filter((p) => callsTo(img, p).length === 1), `resets of the status ${h8(status)}`);
+  // the pointers the init stores
+  const set = one(loadsOf(img, (base + copy) >>> 0).filter((p) => bytesAt(img, p + 6, [0xfc, 0x81]) && bytesAt(img, p - 12, [0xfc, 0xcc]) && bytesAt(img, p - 6, [0xfc, 0x81])).map((p) => p - 12), 'stores of the copy'), counter = u32(img, set + 2);
+  if (!bytesAt(img, callback, [0xfc, 0x83, ...le32(result)]) || !accSteps(img, callback, ACC_PROBE_SPAN).some((p) => (bytesAt(img, p, [0xfc, 0xa0]) || bytesAt(img, p, [0xfc, 0xa4])) && u32(img, p + 2) === counter)) {
+    throw new Error(`${rule}: the request's callback ${h8(D(callback))} does not store its answer in ${h8(result)} and count in ${h8(counter)}`);
+  }
+  return { copy, set, words: [at[0], at[3]], enable: at[4], status, reset: D(reset), no_data: u32(img, reset + 2) };
+}
+// The probe form's parts (the list above: the probe, its register API, its success word and ACC_MAIN, with first the call
+// in it that starts the probe), or undefined where no probe has the form
+function accProbe(img, kcb, rule) {
+  const D = (o) => 0x50000000 + o, one = accOne(rule), caller = (to, what) => one(callsTo(img, to), `calls of ${what} ${h8(D(to))}`), probes = [];
   for (let o = img.indexOf(0x80); o >= 0; o = img.indexOf(0x80, o + 1)) {
     const open = img[o + 2] === 0x85 ? callAt(img, o + 4) : null, ch = img[o + 1];
     if (!open || !bytesAt(img, o + 4 + open.len, [0x3c, 0x20, null, 0x80, ch, 0x85, null, 0x95, 0x01])) continue;
@@ -1038,7 +1116,7 @@ export function accelerometer(img, kcb) {
   if (!probes.length) return undefined;
   const probe = one(probes, 'probes'), { ch } = probe, setup = [], writes = new Set();
   let close;
-  for (const p of steps(probe.next, ACC_PROBE_SPAN)) {
+  for (const p of accSteps(img, probe.next, ACC_PROBE_SPAN)) {
     if (img[p] !== 0x80 || img[p + 1] !== ch) continue;
     const c = callAt(img, p + 2), n = img[p + 6] === 0x91 ? 1 : bytesAt(img, p + 6, [0x95, 0x01]) ? 2 : 0;
     if (c) { close = c.to; break; }
@@ -1051,9 +1129,18 @@ export function accelerometer(img, kcb) {
   const wrap = caller(probe.at, 'the probe'), start = caller(wrap, 'the probe\'s wrapper'), after = start + callAt(img, start).len;
   if (!bytesAt(img, after, [0x1c, 0xa0, 0x00, 0xc9, null, 0x85, 0x01, 0xfc, 0x87])) throw new Error(`${rule}: ${h8(D(start))} stores no 1 on the probe's success`);
   const first = caller(start, 'the probe\'s start'), main = taskRunningTo(img, kcb, [first], ACC_HEAD, rule, 'the call of the probe\'s start');
-  const loop = [];
-  for (let p = first; p < first + ACC_PROBE_SPAN; p++) if (bytesAt(img, p, [0xfc, 0xa0]) && bytesAt(img, p + 6, [0xf0, 0xf0])) loop.push(p);
+  return { first, main, probed: u32(img, after + 9), reg: { open: D(probe.open), read: D(probe.read), write: D([...writes][0]), close: D(close) }, dev: [ch, probe.dev], who_am_i: [probe.reg, probe.who], setup };
+}
+export function accelerometer(img, kcb) {
+  const rule = 'accelerometer', { base } = imageBase(img), D = (o) => 0x50000000 + o, one = accOne(rule);
+  const steps = (from, span) => accSteps(img, from, span);
+  const probe = accProbe(img, kcb, rule), request = probe ? undefined : accRequest(img, rule);
+  if (!probe && !request) return undefined;
+  // ACC_MAIN's loop: in the probe form in the task itself, in the request form by the pointer the init stores
+  const loop = [], isLoop = (p) => bytesAt(img, p, [0xfc, 0xa0]) && bytesAt(img, p + 6, [0xf0, 0xf0]);
+  if (probe) { for (let p = probe.first; p < probe.first + ACC_PROBE_SPAN; p++) if (isLoop(p)) loop.push(p); } else for (const w of wordsOf(img, u32(img, request.set + 20))) if (isLoop(w - 2)) loop.push(w - 2);
   const copyLoad = one(loop, 'calls through a word in ACC_MAIN'), slot = u32(img, copyLoad + 2);
+  const main = probe ? probe.main : D(one(taskRows(img, kcb, rule).map((r) => r.entry - 0x50000000).filter((e) => e < copyLoad && copyLoad - e <= 2 * ACC_HEAD), 'static tasks at the call through the copy\'s word'));   // (a return lies between)
   let b = copyLoad + 8;
   while (b < copyLoad + ACC_HEAD && img[b] !== 0xc8 && img[b] !== 0xc9) b += insnLength(img[b], img[b + 1]);
   const good = img[b] === 0xc9 ? b + 2 : b + (img[b + 1] << 24 >> 24), correct = callAt(img, good);
@@ -1070,7 +1157,7 @@ export function accelerometer(img, kcb) {
   if (init === undefined || copy < 0 || copy >= img.length) throw new Error(`${rule}: the store at ${h8(D(set))} follows no device part's call in a module init, or its copy is not in the image`);
   // the copy's words
   const loads = steps(copy, ACC_PROBE_SPAN).filter((p) => bytesAt(img, p, [0xfc, 0xac])).slice(0, 4).map((p) => u32(img, p + 2));
-  if (loads.length !== 4 || loads[1] !== loads[0] + 2 || loads[2] !== loads[0] + 4 || !steps(copy, ACC_HEAD).some((p) => bytesAt(img, p, [0xfc, 0xa4]) && u32(img, p + 2) === counter)) {
+  if (probe && (loads.length !== 4 || loads[1] !== loads[0] + 2 || loads[2] !== loads[0] + 4 || !steps(copy, ACC_HEAD).some((p) => bytesAt(img, p, [0xfc, 0xa4]) && u32(img, p + 2) === counter))) {
     throw new Error(`${rule}: the copy ${h8(D(copy))} loads ${loads.map(h8).join(', ')}, not three axes and a temperature after the counter ${h8(counter)}`);
   }
   // the pose references
@@ -1083,33 +1170,12 @@ export function accelerometer(img, kcb) {
     if (new Set(at).size === 17 && Math.max(...at) === lo + 34) poses.push(lo);
   }
   const refs = one(poses.map((v) => ({ refs: h8(v), v })), 'functions of the pose references').v;
-  // the two tasks beside it, by their names
-  const named = (name) => {
-    const starts = [];
-    for (const p of findString(img, name, { nul: true, after: true }).flatMap((o) => loadsOf(img, (base + o) >>> 0))) {
-      const s = [7, 5].map((n) => p - n).find((k) => callAt(img, k)?.len === p - k);
-      if (img[p + 1] === 0xdc && s !== undefined && img[s - 1] === 0x18 && bytesAt(img, s - 7, [0xfc, 0xac])) starts.push(s - 7);
-    }
-    const at = one(starts, `starts of ${name}`), e = entryOf(img, at, ACC_INIT_SPAN), word = u32(img, at + 2) - base, id = img[word] | img[word + 1] << 8;
-    if (e === undefined) throw new Error(`${rule}: the start of ${name} at ${h8(D(at))} is in no called function`);
-    return { init: D(e), main: one(taskRows(img, kcb, rule).filter((r) => r.id === id).map((r) => r.entry - 0x50000000), `static tasks ${id} of ${name}`) };
-  };
-  const slope = named('PER_SLOPE_TSK'), rotate = named('PER_ROTATE_TSK'), within = (m) => callsWhere(img, () => true).filter((c) => c.at >= m && c.at < m + ACC_TASK_SPAN);
-  const getters = [];
-  for (let o = img.indexOf(0xf1); o >= 0; o = img.indexOf(0xf1, o + 1)) {
-    const c = img[o + 1] === 0xd3 ? callAt(img, o + 2) : null;
-    if (c && bytesAt(img, o + 2 + c.len, [0x82, 0xf1, 0xec, 0xf8, 0x50, 0x0a, 0x1e, 0xaa, 0x00, 0xc8])) getters.push(o);
-  }
-  const axes = one([...new Set(within(slope.main).map((c) => c.to))].filter((t) => bytesAt(img, t, [0xfc, 0xa4])).filter((t) => [4, 8].every((k) => {
+  // the two tasks beside it, by their names, and the remap's table
+  const { slope, rotate } = accTasks(img, kcb, rule, 'PER_SLOPE_TSK', 'PER_ROTATE_TSK'), slopeMain = slope.main - 0x50000000;
+  const axes = one([...new Set(callsWhere(img, () => true).filter((c) => c.at >= slopeMain && c.at < slopeMain + ACC_TASK_SPAN).map((c) => c.to))].filter((t) => bytesAt(img, t, [0xfc, 0xa4])).filter((t) => [4, 8].every((k) => {
     for (let p = t + 6; p < t + ACC_REMAP_SPAN; p++) if (bytesAt(img, p, [0xfc, 0xa4]) && u32(img, p + 2) === u32(img, t + 2) + k) return true;
     return false;
   })), 'remaps PER_SLOPE calls');
-  const stored = steps(rotate.init - 0x50000000, ACC_INIT_SPAN).find((p) => bytesAt(img, p, [0xfc, 0x81])), exif = [];
-  const EXIF = [0xfc, 0xa4, ...le32(stored === undefined ? 0 : u32(img, stored + 2)), 0xa0, 0x01, 0xc8, null, 0xfc, 0xa4, null, null, null, null, 0xfc, 0xdc, null, null, null, null,
-    0xe0, 0xf4, 0x80, 0xca, null, 0x80, 0x01, 0xde, 0x00, 0x00, 0xfc, 0xac, null, null, null, null, 0xde];
-  for (let o = img.indexOf(0xfc); o >= 0; o = img.indexOf(0xfc, o + 1)) if (bytesAt(img, o, EXIF)) exif.push(o);
-  const get = one(exif, 'orientation getters');
-  const turns = within(rotate.main).filter((c) => img[c.at - 1] === 0x04 && bytesAt(img, c.at - 7, [0xfc, 0xcc])), turn = one(turns.map((c) => c.at), 'events PER_ROTATE publishes');
   // the heap's pool 2
   const pools = [];
   for (let o = img.indexOf(0x80); o >= 0; o = img.indexOf(0x80, o + 1)) {
@@ -1121,13 +1187,10 @@ export function accelerometer(img, kcb) {
     }
   }
   return {
-    init: D(init), device: D(device), ptrs: [u32(img, set + 8), slot], main, probed: u32(img, after + 9),
-    reg: { open: D(probe.open), read: D(probe.read), write: D([...writes][0]), close: D(close) },
-    dev: [ch, probe.dev], who_am_i: [probe.reg, probe.who], setup, cycle_ms: cycle.ms,
-    copy: D(copy), correct: D(correct.to), words: [loads[0], loads[3]], counter, refs, axes: u32(img, axes + 2),
-    slope: { init: slope.init, main: D(slope.main), get: D(one(getters, 'gauge getters')) },
-    rotate: { init: rotate.init, main: D(rotate.main), get: D(get), pose: u32(img, get + 34), index: u32(img, get + 12),
-      publish: D(callAt(img, turn).to), event: u32(img, turn - 5) },
+    ...(request && { form: 'request' }), init: D(init), device: D(device), ptrs: [u32(img, set + 8), slot], main, ...(probe && { probed: probe.probed, reg: probe.reg,
+      dev: probe.dev, who_am_i: probe.who_am_i, setup: probe.setup }), cycle_ms: cycle.ms,
+    copy: D(copy), correct: D(correct.to), words: probe ? [loads[0], loads[3]] : request.words,
+    ...(request && { enable: request.enable, status: request.status, no_data: request.no_data, reset: request.reset }), counter, refs, axes: u32(img, axes + 2), slope, rotate,
     pool: one(pools.filter((x) => !pools.some((y) => y.put === x.get)), 'pairs of pool 2\'s get and release'),
   };
 }

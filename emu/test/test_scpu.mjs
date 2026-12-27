@@ -87,28 +87,28 @@ function clockTests(ok) {
 
 function portTests(ok) {
   const ev = BOARD.scpu.events;
-  if (!ev) return;
+  if (ev?.message === undefined) return;        // (a board without a message port: test_scpuold.mjs)
   const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 });
   const { scpu, intc } = m.devices;
   const rd = (o) => scpu.read(o, 4, false), wr = (o, v) => scpu.write(o, v, 4, false), port = (k) => rd(ev.ports + 4 * k);
   const bell = (v) => scpu.doorbell(SCPU_DOORBELL, v, 4, false);
-  const msg = 1 << ev.message;
+  const msg = 1 << ev.message, all = (1 << ev.count) - 1, L = 0x3c & all, F = 0x38 & all;     // (seven ports from the OM-1 on, five before)
   ok(rd(ev.pending) === 0 && port(2) === 0 && port(ev.message) === 0x80000000 && intc.line[ev.irq] === 0, 'the levels and the events start at 0, the message line high');
-  bell((SET_INPUTS << 24 | 0x3c) >>> 0);
-  ok(port(2) === 0x80000000 && port(1) === 0 && rd(ev.pending) === (0x3c & ~msg) && intc.line[ev.irq] === 1, `levels 0x3c: port 2 0x${port(2).toString(16)}, events 0x${rd(ev.pending).toString(16)}`);
+  bell((SET_INPUTS << 24 | L) >>> 0);
+  ok(port(2) === 0x80000000 && port(1) === 0 && rd(ev.pending) === (L & ~msg) && intc.line[ev.irq] === 1, `levels 0x${L.toString(16)}: port 2 0x${port(2).toString(16)}, events 0x${rd(ev.pending).toString(16)}`);
   wr(ev.pending, 0x0c);
-  ok(rd(ev.pending) === (0x30 & ~msg) && intc.line[ev.irq] === 1, 'a write clears the bits it names');
-  wr(ev.pending, 0x7f);
+  ok(rd(ev.pending) === (L & 0x30 & ~msg) && intc.line[ev.irq] === 1, 'a write clears the bits it names');
+  wr(ev.pending, all);
   ok(rd(ev.pending) === 0 && intc.line[ev.irq] === 0, 'the line drops with the last pending bit');
-  bell((SET_INPUTS << 24 | 0x38) >>> 0);
+  bell((SET_INPUTS << 24 | F) >>> 0);
   ok(rd(ev.pending) === 0x04 && intc.line[ev.irq] === 1 && port(2) === 0, 'a falling level sets its event bit too');
-  bell((SET_INPUTS << 24 | 0x38) >>> 0);
+  bell((SET_INPUTS << 24 | F) >>> 0);
   ok(rd(ev.pending) === 0x04, 'the same levels set no bit');
   scpu.setMessage(0);
   ok(port(ev.message) === 0 && rd(ev.pending) === (0x04 | msg), 'the sub-CPU drops its message line: the port reads 0 and its event bit is set');
   scpu.setMessage(1);
-  wr(ev.pending, 0x7f);
-  ok(throwsAs(() => bell((SET_INPUTS << 24 | (0x38 & ~msg)) >>> 0), BUS), 'a doorbell store pulling the message port low is a bus error');
+  wr(ev.pending, all);
+  ok(throwsAs(() => bell((SET_INPUTS << 24 | (F & ~msg)) >>> 0), BUS), 'a doorbell store pulling the message port low is a bus error');
   wr(ev.ports, 0x8000ffee);
   ok(scpu.config[0] === 0x8000ffee && port(0) === 0 && rd(ev.pending) === 0 && intc.line[ev.irq] === 0, 'a port write keeps the configuration word and moves no level or event (A-SCPU-4)');
   ok(throwsAs(() => scpu.write(ev.ports, 0, 4, true), BUS), 'a debugger cannot write a port');
@@ -145,7 +145,7 @@ function watchdogTests(ok) {
 // The alarm channels as the firmware's functions drive them (E143 0x5004e03e..0x5004e334; docs/hle-gaps/4.7.md 4.7.56)
 function alarmTests(ok) {
   const tm = BOARD.scpu.timers;
-  if (!tm) return;
+  if (!tm || tm.rest) return;                   // (the boards before the OM-1, whose handler leaves control 1: test_scpuold.mjs)
   const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 });
   const { scpu, intc, clock } = m.devices, [, B] = tm.channels, SEC = 1e9;
   const rd = (o) => scpu.read(o, 4, false), wr = (o, v) => scpu.write(o, v, 4, false), line = () => intc.line[tm.irq];

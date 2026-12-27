@@ -794,13 +794,13 @@ export async function storageSession() {
         // IFD1's thumbnail length: where REC_IMAGE runs natively Jpeg_Result's own write of the thumbnail record's
         // length, S-JPEGENC's thumbnail's (docs/hle-gaps/4.3.md 4.3.58; test_exifsrc.mjs pins the tags against the
         // records), else the one S-JPEGENC writes in its place (docs/model-survey.md finding 178; test_exif_old.mjs)
-        const whole = !!rec.image && !rec.image.encode;       // (E144, E148, E139, E145, E129 and E132: src/lab/rec.mjs image_queue)
+        const whole = !!rec.image && !rec.image.encode;       // (the bodies before the OM-1: src/lab/rec.mjs image_queue)
         const thumbLen = (rec.result ?? rec.images[0]?.results?.[0])?.thumb?.len ?? null;
         ok(version === body?.version && x.makernote?.header === body.notes && x.ifd1?.has(0x201) && thumbLen > 0 && x.ifd1.get(0x202) === thumbLen,
           `ExifVersion ${version} (${MODEL}'s ${body?.version}), the maker notes '${x?.makernote?.header}' (${MODEL}'s '${body?.notes}', ${x?.makernote?.length} bytes), IFD1's thumbnail slot of length ${thumbLen} (S-JPEGENC's thumbnail): ${x?.ifd1?.get(0x202)}`);
         // REC_IMAGE's own task made the picture where REC is recFile's version, E143, E146 and E147 (src/lab/rec.mjs
-        // H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3, 4.3.5), and on E144, E148, E139, E145, E129 and E132
-        // (test_recimage_old.mjs has their brackets); elsewhere REC_IMAGE's part is S-RECIMAGE's
+        // H-RECIMAGE, S-RECREQ; docs/hle-gaps/4.3.md 4.3.3, 4.3.5), and on the 16 bodies before them
+        // (test_recimage_old.mjs has their brackets)
         if (whole) {
           const used = pl.stand_ins_in_use(), run = rec.images[0], y = run?.reply;
           ok(['H-RECFILE', 'H-RECIMAGE', 'S-RECREQ', 'S-JPEGENC'].every((n) => used.includes(n)) && !used.includes('S-RECIMAGE'), `REC_IMAGE natively, S-RECIMAGE not in use: ${used.filter((n) => /REC|JPEG/.test(n)).join(' ')}`);
@@ -950,7 +950,7 @@ export async function storageSession() {
         // the REC version before the family's (src/fw/facts.mjs recFileInline: E130, E133, E129, E132): REC_FILE's reply to
         // the requester taken with status 0, and the file's context, on rec_make_file's stack, read at the
         // registration: its stamp the FAT stamp of the clock's date, as the directory entry's. Where REC_IMAGE runs
-        // natively too (E129, E132) the reply is S-RECREQ's (checked above) and the stamp the registration's block's
+        // natively too (all four) the reply is S-RECREQ's (checked above) and the stamp the registration's block's
         if (rec.R.reply && !rec.frame) {
           const fat = ((DATE[0] - 1980) << 25 | DATE[1] << 21 | DATE[2] << 16 | DATE[3] << 11 | DATE[4] << 5 | DATE[5] >> 1) >>> 0;
           const reply = whole ? rec.images[0]?.reply : rec.reply, held = whole ? rec.images[0]?.files[0] : rec.context;
@@ -961,11 +961,11 @@ export async function storageSession() {
         // own steps seen where they reach the file module and the file system, and the file's whole stream
         if (rec.frame) {
           const used = pl.stand_ins_in_use(), run = rec.records[0], C = STORAGE.rec.codes, hexs = (v) => v.map((n) => `0x${n.toString(16)}`).join(' ');
-          ok(['H-EXIFINIT', 'H-RECINIT', 'H-RECFILE', 'S-EXIFPRM', 'S-RECIMAGE', 'S-JPEGENC'].every((n) => used.includes(n)) && !used.includes('S-RECHDR'), `${MODEL}: rec_jpeg_exec and REC_FILE natively: ${used.filter((n) => /REC|EXIF|JPEG/.test(n)).join(' ')}`);
+          ok(['H-EXIFINIT', 'H-RECINIT', 'H-RECFILE', 'H-RECIMAGE', 'S-EXIFPRM', 'S-RECREQ', 'S-JPEGENC'].every((n) => used.includes(n)) && !used.includes('S-RECHDR'), `${MODEL}: rec_jpeg_exec and REC_FILE natively: ${used.filter((n) => /REC|EXIF|JPEG/.test(n)).join(' ')}`);
           const own = run?.requests.filter(([c]) => [C.open, C.write, C.entry, C.register, C.cancel, C.reserve].includes(c)) ?? [];
           ok(rec.records.length === 1 && JSON.stringify(own) === JSON.stringify([C.open, C.write, C.entry, C.register].map((c) => [c, 0])), `REC_FILE's requests to the file module, each answered 0: the open, the chain write, the entry, the registration (${hexs([C.open, C.write, C.entry, C.register])}; no reservation request 0x${C.reserve.toString(16)}): ${JSON.stringify(run?.requests.map(([c, v]) => [`0x${c.toString(16)}`, v]))}`);
           ok(run?.allocs.length === 1 && run.allocs[0].drive === 0 && run.allocs[0].bytes === want?.length && run.allocs[0].mode === 2, `the reservation is REC_FILE's own call of the file system's allocation, once, for drive 0, the file's ${want?.length} bytes, mode 2: ${JSON.stringify(run?.allocs)}`);
-          ok(run?.reply && run.reply.status === 0 && run.reply.free === 0 && run.reply.dst === 0, `REC_FILE's reply to the packet's ObjResponse taken (S-RECIMAGE), status 0 with Free 0 and Dst 0: ${JSON.stringify(run?.reply)}`);
+          ok(run?.reply && run.reply.status === 0 && run.reply.free === 1 && run.reply.dst === 0, `REC_FILE's reply to the packet's ObjResponse taken (S-RECREQ), status 0 with Free 1, which REC_IMAGE sets for the shot's last frame, and Dst 0: ${JSON.stringify(run?.reply)}`);
           // the header maker leaves APP1's last 2 bytes, the stream's SOI (on E143 the XMP's end overwrites them, X)
           ok(data && stream && data.subarray(HEADER).every((b, i) => b === stream[i]) && segs[1].at === 2 && segs[1].length === HEADER - 2, `after the ${HEADER}-byte header the bytes are the lab's whole JPEG stream, its SOI as APP1's last 2 bytes (APP1 of ${segs[1]?.length} bytes)`);
           // the directory entry's stamp is the capture's, packed from the shot's time record (the FAT date and time)
@@ -988,7 +988,10 @@ export async function storageSession() {
       // same session, and its fnode of index 1 is the file's
       if (STORAGE.recorder || rec) {
         const lab = s2.lab, key = runtime(A(0x503FEEA4));
-        ok(!lab.hooks.has(key), 'with the DCF database the media API\'s image count runs natively (no S-CARD hook)');
+        // (S-PLAYSEQ's hook there, without the play module, answers for the movies of a card without a picture and passes
+        // every other kind)
+        const count = lab.hooks.get(key)?.[1] ?? null;
+        ok([null, 'S-PLAYSEQ (movies)'].includes(count), `with the DCF database the media API's image count runs natively, no S-CARD hook: ${count}`);
         const n = lab.call(A(0x503FEEA4), { d0: 0, d1: 1 }, null, null, 2000000).d0, f1 = s2.storage.fnode(1, 'test');
         ok(n === 1 && s2.camapp.card_images() === 1, `the firmware's own image count right after S2: ${n}, S-CARD's ${s2.camapp.card_images()}`);
         ok(f1 && f1.folder === img.file.folder && f1.number === img.file.number && s2.storage.fnode(2, 'test') === null, `the database's picture 1: ${JSON.stringify(f1)}, the file's ${img.file.folder}-${img.file.number}`);

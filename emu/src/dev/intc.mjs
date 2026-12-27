@@ -24,7 +24,7 @@ const IRQ_IPI = B.irq_ipi;
 const IRQ_KICK = B.irq_ipi + 1;
 export const IRQ_VSC = (c) => B.irq_vsc0 + 2 * c, IRQ_TIMER = timerIrq;
 const BANK_BASE = B.banks;
-const PRESENTED = B.presented, IPI_SET = B.ipi_set, IPI_CLEAR = B.ipi_clear, KICK = B.kick, CTL = B.ctl, OFF = B.off ?? null;   // off: the E143 board's only
+const PRESENTED = B.presented, IPI_SET = B.ipi_set, IPI_CLEAR = B.ipi_clear, KICK = B.kick, CTL = B.ctl, BELL = B.bell ?? null;   // bell: the E143 board's only
 // The presentable IRQs per level as bitsets (W words of 32 IRQs per level): bit irq of level l's set is up while the
 // bank's level register for irq is 1 << l and its request is high, so the presented IRQ of a level is its set's
 // lowest bit (the highest under MUT_HIGHEST_IRQ), as a scan of the IRQs in order would find it.
@@ -43,7 +43,10 @@ export class Intc {
     this.m = machine;
     this.level = BANK_BASE.map(() => new Uint32Array(IRQS));
     this.r884 = new Uint32Array(BANKS); this.r810 = new Uint32Array(BANKS); this.pending = new Uint32Array(BANKS);
-    this.off = new Uint32Array(BANKS);  // the board's off word (src/fw/board.mjs intc.off), stored: its meaning is ?
+    // A-BELL: each bank's doorbell word (src/fw/board.mjs intc.bell): a write sets its bits, the acknowledge clears
+    // them, and its IRQ is high while one is set; far: the words the A53 is rung by, all banks' as one, kept until the
+    // lab's node 4 takes them
+    this.bell = new Uint32Array(BANKS); this.far = 0;
     this.line = new Uint8Array(IRQS); this.test = new Uint8Array(IRQS); this.driven = new Uint8Array(IRQS);
     this.presentedMask = 0;
     this.act = new Uint32Array(LEVELS * W);  // bank 0's presentable IRQs per level (W above)
@@ -66,6 +69,7 @@ export class Intc {
     this.dset(D.VERSION, 2);
     this.driven[IRQ_IPI] = 1;
     this.dbg[D.LINES + IRQ_IPI] = 0x80;
+    if (BELL !== null) this.drive(BELL.irq);
     for (let b = 0; b < BANKS; b++) {
       addRegion({ base: BANK_BASE[b], size: 0x1000, kind: K_MMIO, name: 'om1.intc',
         dev: { read: (a, w, dbg) => this.bankRead(b, a - BANK_BASE[b], w, dbg),
@@ -92,7 +96,8 @@ export class Intc {
   high(irq) { return this.line[irq] !== 0 || this.test[irq] !== 0; }
   // Another core's bank b (src/core/cores.mjs): IRQ 324 high while its pending bits are, IRQ 325 while its kick is.
   highB(b, irq) {
-    return irq === IRQ_IPI ? this.pending[b] !== 0 : irq === IRQ_KICK ? this.kick[b] !== 0 : this.line[irq] !== 0 || this.test[irq] !== 0;
+    return irq === IRQ_IPI ? this.pending[b] !== 0 : irq === IRQ_KICK ? this.kick[b] !== 0
+      : BELL !== null && irq === BELL.irq ? this.bell[b] !== 0 : this.line[irq] !== 0 || this.test[irq] !== 0;
   }
   // irq's bit in a set of per-level bitsets: up in level l's alone while lv is 1 << l (bankWrite admits 0 or one-hot
   // values below 1 << LEVELS only) and its request is high
@@ -139,6 +144,14 @@ export class Intc {
     if (e) { Intc.place(e.act, IRQ_KICK, this.level[b][IRQ_KICK], this.highB(b, IRQ_KICK)); this.recomputeB(e); }
     if (b === 0) this.setLine(IRQ_KICK, this.kick[0] !== 0);
   }
+  // A-BELL: bank b's doorbell word after a change, as kickUpdate
+  bellUpdate(b) {
+    const e = this.secOf(b), irq = BELL.irq;
+    if (e) { Intc.place(e.act, irq, this.level[b][irq], this.highB(b, irq)); this.recomputeB(e); }
+    if (b === 0) this.setLine(irq, this.bell[0] !== 0);
+  }
+  // rung by the A53 (src/lab/a53node.mjs), as by a CPU's write
+  ring(b, bits) { this.bell[b] |= bits; this.bellUpdate(b); }
   // The lab window's line bytes follow each change of a line or test line where it is made (lineByte), all of them
   // after the doorbell's test lines and at connect; recompute below derives the request from the sets alone.
   linesAll() { for (let irq = 0; irq < IRQS; irq++) this.lineByte(irq); }
@@ -229,7 +242,8 @@ export class Intc {
         return data;
       }
       if (off === CTL) return this.r884[b];
-      if (off === OFF) return this.off[b];
+      if (BELL !== null && off === BELL.set) return this.bell[b];
+      if (BELL !== null && (off === BELL.far || (b === 0 && off === BELL.far0))) return this.far;
       if (off === KICK) return this.r810[b];
       if (off === IPI_SET) return this.pending[b];
     }
@@ -254,7 +268,11 @@ export class Intc {
         return;
       }
       if (off === CTL) { this.r884[b] = value; return; }
-      if (off === OFF) { this.off[b] = value; return; }
+      if (BELL !== null) {
+        if (off === BELL.set) { this.ring(b, value); return; }
+        if (off === BELL.ack) { this.bell[b] &= ~value; this.bellUpdate(b); return; }
+        if (off === BELL.far || (b === 0 && off === BELL.far0)) { this.far = (this.far | value) >>> 0; return; }
+      }
       if (off === KICK) {
         this.r810[b] = value; this.dset(D.IPI_WRITES, this.dget(D.IPI_WRITES) + 1);
         if (this.secs.length && value === 1) { this.kick[b] = 1; this.kicks.push([b, ctx.pc() >>> 0, ctx.insns()]); this.kickUpdate(b); }

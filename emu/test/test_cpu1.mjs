@@ -12,8 +12,8 @@
 //                window closed after it, stage 8's bit set; then H-SEG910's steps 9 and 10 on CPU 0); the tasks of
 //                CPU1_STARTS start through OlyTaSt from
 //                CPU 0 (cpu_conn kind 9: bank 1 +0x808 bit 1, CPU 1's CPUCONN proxy for CPU 0, the result on bank 0
-//                +0x808 = 2) and each waits (SYS_CA53_PWR_MNG after its init on CPU 0 with A-CA53OFF's window, closed
-//                after it); the AV middleware init runs on
+//                +0x808 = 2) and each waits (SYS_CA53_PWR_MNG after its init on CPU 0, which leaves the A53's
+//                domain off, A-CA53PWR); the AV middleware init runs on
 //                CPU 0 and its 25 tasks wait on cores 0, 1 and 2, IRQs 303-306 at level 5 on bank 1 (H-CPU1AVM); the shooting screen with the live
 //                scene, S1 down and S1 up give the --cpu1 stand-in session's frames; core 1 takes its interrupts and halts
 //                between them (cores 2, 3 and 1); --cpu1 native with --cpu3 stand-in gives cores 2 and 1 and the same
@@ -215,7 +215,7 @@ export async function cpu1Session() {
       pl.open_session();
       const s = pl.session, c1 = s.cpu1, lab = s.lab, st = c1.status(), used = pl.stand_ins_in_use(), intc = lab.nk.intc;
       const boot = s.steps.flatMap((x) => x.cpu1 ?? []).map(([k, d]) => `${k} ${d}`);
-      ok(!('cpu1' in pl.opts()) && CPU1_STAND_INS.every((x) => used.includes(x)), `native by default: the option and the stand-ins (${used.filter((x) => /CPU1|BOOTSYNC1|CFLUSH1|DBGSUP|CA53OFF/.test(x))})`);
+      ok(!('cpu1' in pl.opts()) && CPU1_STAND_INS.every((x) => used.includes(x)), `native by default: the option and the stand-ins (${used.filter((x) => /CPU1|BOOTSYNC1|CFLUSH1|DBGSUP|CA53PWR/.test(x))})`);
       ok(st.boot.kind === 'halt' && st.boot.pc === B.idle && !st.parked && st.interleave && lab.sim.m.cores.others.join() === '2,3,1' && s.cpu3 !== null,
         `native: core 1 boots to the idle loop's halt ${B.idle} (${JSON.stringify(st.boot)}, parked ${st.parked})`);
       ok(JSON.stringify(boot.slice(0, BOOT_LOG.length)) === JSON.stringify(BOOT_LOG), `native: the boot's record ${JSON.stringify(boot.slice(0, BOOT_LOG.length + 1))}`);
@@ -237,7 +237,7 @@ export async function cpu1Session() {
       const avLog = boot.find((x) => x.startsWith('init H-CPU1AVM')), lv = lab.sim.m.devices.intc.level, sim = lab.sim;
       const avState = c1.av_tasks.map(([id, core]) => new NativeKernel(lab, core).state(Number(id)) & 0xF);
       const open = (base) => [...Array(32).keys()].some((i) => sim.u32(0x89900100 + 12 * i) === base && (sim.u32(0x89900108 + 12 * i) & 1));
-      const window = open(0x99700000) || open(0x98808000), off = c1.ca53off;
+      const window = open(0x99700000), a53 = lab.sim.m.devices.ca53;
       ok(avLog === `init H-CPU1AVM: the AV init ${B.av} on CPU 0, 25 tasks waiting (CPU 0 2, CPU 1 22, CPU 2 1)` && c1.av_tasks.length === AVM_TASKS.length && avState.every((x) => x === 4)
         && AVM_IRQS.every((irq) => lv[1][irq] === 0x20 && lv[0][irq] === 0 && lv[2][irq] === 0 && lv[3][irq] === 0),
         `native: H-CPU1AVM (${avLog}; states ${avState}; IRQ levels ${AVM_IRQS.map((irq) => [0, 1, 2, 3].map((b) => lv[b][irq]))})`);
@@ -245,9 +245,8 @@ export async function cpu1Session() {
       const highest = sim.u32(A(0xA32DF1FC)), stages = sim.u32(bootFacts().stage);
       ok(!window && highest === 10 && stages === 0x3ff && !used.includes('S-STAGE9') && c1.dbgsup.reads.join() === `0,${B.step[0]},0,0` && c1.dbgsup.writes.join() === `0,${B.step[1]},0,0`,
         `native: A-DBGSUP's window closed (${window}), core 1's accesses ${JSON.stringify(c1.dbgsup)}, the highest segment ${highest}, the stage word 0x${stages.toString(16)}, S-STAGE9 ${used.includes('S-STAGE9')}`);
-      // A-CA53OFF: SYS_CA53_PWR_MNG's init on CPU 0 read 0x98808048 and the status 0x9880804c and wrote 0x98808048 once
-      ok(off !== null && off.reads.join() === '2,0,0,0' && off.writes.join() === '1,0,0,0' && boot.includes('stand-in A-CA53OFF: 2 reads and 1 writes of 0x98808000..0x98808fff by CPU 0 in SYS_CA53_PWR_MNG\'s init'),
-        `native: A-CA53OFF (${JSON.stringify(off)})`);
+      // A-CA53PWR: SYS_CA53_PWR_MNG's init on CPU 0 asked the A53's domain off (bit 6 of 0x98808048), left it in reset
+      ok(a53.offs === 1 && a53.on === 0 && !a53.run && a53.starts === 0, `native: A-CA53PWR (${JSON.stringify({ offs: a53.offs, on: a53.on, run: a53.run, starts: a53.starts })})`);
       const got2 = shoot(pl), after = c1.status();
       ok(ref !== null && JSON.stringify(got2) === JSON.stringify(ref), `native: the frames as the --cpu1 stand-in session's (${got2} vs ${ref})`);
       ok(after.presented === after.accepted && after.wakes > 0 && !after.parked && ids.every((id) => (k1.state(id) & 0xF) === 4)

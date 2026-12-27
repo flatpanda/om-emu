@@ -104,11 +104,13 @@
 //               MDET's scaling, above the stabilisation's thresholds), centre and size made even (spec 5.2.1). MDET's
 //               own stabilisation then reports a box from its seventh run on (6 hits to register; X, spec 5.4), and its
 //               combination pairs each part with the body whose box it overlaps (spec 5.6, X)
-//   S-LEARNDATA the learning data's copy: learning_data_load's read of the kind's item of group 0x800f to its
-//               destination (mdet.learning: 9,383,936 bytes) is answered with the record {address, size} the reader
-//               returns, and nothing is copied: the large-data block is not in the lab, the destination's 0x9xxxxxxx
-//               window is not mapped (spec 5 U6), and S-DML does not read the weights. Other groups' reads run
-//               natively
+// The learning data (docs/hle-gaps/4.3.md 4.3.99): learning_data_load's read of the kind's item of group 0x800f
+// (mdet.learning: 9,383,936 bytes) runs natively in the resource reader, down to the NAND access, where S-RESNAND puts
+// the item on the bus at the destination (0x9511ca00: a bus address the engine takes, not one of the CPU's), on core 3
+// at a stop of its own. S-DML does not read the weights.
+//   S-LEARNDATA that read where the host does not have the item (it is in no NAND extract; node takes it from the
+//               user's unpacked blocks or .BIN, a browser has neither): answered with the record {address, size} the
+//               reader returns, and nothing is copied. Other groups' reads run natively
 //   H-FCSAF     at MDET's first request, three steps of the AF library's init natively (mdet.fcs): the AF target
 //               record from the camera's AF target settings and the info record CPU 3's FCS call fills for LAF, whose
 //               pointer was 0 (spec 5.7); LAF's AF area is then the AF target's cells in the AF grid
@@ -126,7 +128,7 @@
 // S-SUBJECT does not run on such a body: its writes are for one where MDET_DL does not run natively (subject.mjs).
 //
 // E146 and E147 (docs/hle-gaps/4.6.md 4.6.31): the facts are src/fw/facts.mjs mdetFacts' reads (FACTS). Their MDET is
-// E143's with a sixth kind, HUMAN (mdet.kinds, S-LEARNDATA's item 5), a longer offer record (112 bytes; mdet.record.tail,
+// E143's with a sixth kind, HUMAN (mdet.kinds, learning item 5), a longer offer record (112 bytes; mdet.record.tail,
 // the two bytes past E143's fields, is filled from take_mov's own bytes as its packer does: MDET keeps +109 with its
 // result, and at 0 the frame getter clears its answer for the kinds other than HUMAN, E147 0x508517bf..0x50851894, D;
 // TAKE's start sets it to 1, E147 0x503ae781, X), subject records of three parts and a frame table of 24-byte records
@@ -150,10 +152,15 @@ import { TASK_STACKS, TASK_CALLERS, EXPECTED_ERRLOG } from './display.mjs';
 import { packRegs } from './sim.mjs';
 import { pack } from '../util/bytes.mjs';
 import { KINDS, TABLE_BOX } from './subject.mjs';
+import { fact } from '../fw/model.mjs';
+import { STORAGE_E143 } from '../fw/facts-const.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 class MdetError extends FirmwareError {}
 class TurnDone extends Error {}
+
+// the NAND access the resource reader ends in (E143 0x500022c2), the one S-RESNAND answers on CPU 0
+const NAND_ACCESS = () => fact('storage', STORAGE_E143).nand.access;
 
 const rtosAt = (name) => [...RTOS].find(([, n]) => n === name)[0];
 const OLY = { set: rtosAt('OlyEvSt'), iset: rtosAt('iOlyEvSt'), wait: rtosAt('OlyEvWt'), clear: rtosAt('OlyEvCl'),
@@ -213,7 +220,8 @@ export class MdetDl {
     this.callbacks = 0;        // dml_start_callback's entries
     this.deferred = 0;         // the deferred call's IRQ taken in the engine waits
     this.deferred3 = 0;        // CPU 3's deferred-call IRQ runs (as_core)
-    this.loads = [];           // S-LEARNDATA: the items answered
+    this.loads = [];           // the learning data's items loaded, or answered by S-LEARNDATA
+    this.unloaded = 0;         // S-LEARNDATA: those answered without a copy
     this.yc = null;            // S-TAKEMDET's YC buffer address
     this.boxes = [];           // S-DML: the bodies' boxes of the last offer's records (MDET's frame)
     this.parts = [];           // S-DML: per body, its parts' boxes {name: box} in the last offer's records
@@ -339,9 +347,9 @@ export class MdetDl {
   // IRQ 324 takes them: MDET's function, its tasks, their flags and queue, the engine's deferred start (IRQ 53 on bank
   // 3), the engine's IRQ 285 (attached on core 3 by MDET's lazy init, so bank 3 presents it) and LAF's events all run
   // natively on core 3, with lab time moving between them. S-MDETDL, S-CPU3's MDET service, the lab-kept flags and
-  // queue and the nested turns are not used. Core 3's stops: S-LEARNDATA's answer, the YC buffer manager's answers for
-  // S-TAKEMDET's id, and the counting observers of the engine's IRQ handler and callback, MDET's table writer and LAF's
-  // steps; the lock, which the CPU 0 offer makes, stays CPU 0's hook
+  // queue and the nested turns are not used. Core 3's stops: the learning data's read (S-LEARNDATA) and its NAND
+  // access (S-RESNAND), the YC buffer manager's answers for S-TAKEMDET's id, and the counting observers of the
+  // engine's IRQ handler and callback, MDET's table writer and LAF's steps; the lock, which the CPU 0 offer makes, stays CPU 0's hook
   install_native() {
     const lab = this.lab(), f = this.f, c3 = this.s.cpu3;
     this.native = true;
@@ -365,6 +373,7 @@ export class MdetDl {
       [runtime(f.table_writer), 'obs-mdet-table', count(() => { this.table_writes += 1; })],
       ...Object.entries(f.laf.observe).map(([name, at]) => [runtime(at), `obs-mdet-${name}`, count(() => { this.counts[name] = (this.counts[name] ?? 0) + 1; })]),
       [runtime(f.learning.read), 'S-LEARNDATA', (api) => this.learning_read3(api)],
+      [runtime(NAND_ACCESS()), 'S-RESNAND', (api) => this.nand_access3(api)],
       [runtime(f.yc.address), 'S-TAKEMDET address', yc3(() => this.yc)],
       [runtime(f.yc.release), 'S-TAKEMDET release', yc3(() => 0)]]);
     this.installed = true;
@@ -374,7 +383,8 @@ export class MdetDl {
     this.mdet_tids = c3.start_mdet();                                                // H-CPU3MDET
     this.log('mdet', `installed on core 3: ${this.mdet_tids.map(([n, id]) => `${n} ${h8(id)}`).join(', ')}, the YC buffer ${h8(this.yc)}`);
   }
-  // S-LEARNDATA on core 3 (as learning_read): the reader's record {address, size} in a0, nothing copied
+  // the learning data's read on core 3 (as learning_read): the reader runs on where the host has the item, else
+  // S-LEARNDATA's answer, the reader's record {address, size} in a0
   learning_read3(api) {
     const R = api.R, L = this.f.learning;
     if ((R[0] & 0xFFFF) !== L.group) return 'step';
@@ -382,10 +392,18 @@ export class MdetDl {
     if ((R[4] >>> 0) !== L.dest || item >= this.f.kinds) {
       return api.park(`S-LEARNDATA: read of group ${h8(L.group)} item ${item} to ${h8(R[4])} on core 3 from ${h8(disasm(R[11] >>> 0))}: not learning_data_load's`);
     }
-    this.loads.push(item);
+    if (this.learning_held(item)) return 'step';
     this.log('learndata', `item ${item} (${KINDS[item + 1]}): ${L.size} bytes to ${h8(L.dest)} answered on core 3, not copied`);
     R[4] = this.learn_rec | 0;
     return this.s.cpu3.finish(api);
+  }
+  // S-RESNAND on core 3: the NAND access of the learning data's read; no other is known of MDET's tasks. With
+  // S-NANDCTL (opt-in) the learning data is served here too, and any other access runs natively
+  nand_access3(api) {
+    const R = api.R, [op, n, mem, at] = [R[1], R[0], R[4], R[5]].map((v) => v >>> 0);
+    if (this.s.resnand?.serve(op, n, mem, at, R[11] >>> 0)) return this.s.cpu3.finish(api, 0);
+    if (this.s.nand_ctl) return 'step';
+    return api.park(`S-RESNAND: NAND access 0x${op.toString(16)} of ${n} bytes at ${h8(at)} on core 3 from ${h8(disasm(R[11] >>> 0))}: not the learning data's`);
   }
   // H-FCSAF: the AF library's init steps that give LAF's FCS call its record (src/fw/models.mjs mdet.fcs), natively
   // and in the init's order; any error log they make stops the session
@@ -581,7 +599,20 @@ export class MdetDl {
       if (!(e instanceof TurnDone)) throw e;
     } finally { this.turn = outer; }
   }
-  // ---- S-LEARNDATA
+  // ---- the learning data
+  // whether the resource reader can run on for the item: the host has it (src/lab/resnand.mjs learning, which holds it
+  // for the read's NAND access). On the lab CPU with S-NANDCTL the access runs down to the controller, whose chip has
+  // only the extract's records: S-LEARNDATA there
+  learning_held(item) {
+    const L = this.f.learning, r = this.s.resnand;
+    this.loads.push(item);
+    if (r && (this.native || !this.s.nand_ctl) && r.learning(L.group, item, L.size)) {
+      this.log('learndata', `item ${item} (${KINDS[item + 1]}): ${L.size} bytes to ${h8(L.dest)} read natively`);
+      return true;
+    }
+    this.unloaded += 1;
+    return false;
+  }
   learning_read(h, r) {
     const lab = this.lab(), L = this.f.learning;
     if ((r.d0 & 0xFFFF) !== L.group) { lab.passthrough(r); return; }
@@ -589,8 +620,8 @@ export class MdetDl {
     if ((r.a0 >>> 0) !== L.dest || item >= this.f.kinds) {
       throw new MdetError(`S-LEARNDATA: read of group ${h8(L.group)} item ${item} to ${h8(r.a0)} from ${where(r.mdr)}: not learning_data_load's`);
     }
+    if (this.learning_held(item)) { lab.passthrough(r); return; }
     const rec = lab.alloc(pack('<II', L.dest, L.size), 4);
-    this.loads.push(item);
     this.log('learndata', `item ${item} (${KINDS[item + 1]}): ${L.size} bytes to ${h8(L.dest)} answered, not copied`);
     h.finish(r, { a0: rec });
   }

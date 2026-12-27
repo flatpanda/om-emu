@@ -85,9 +85,9 @@
 //               put the JPEG at the DCF name the numbering mount gave (folder 100: C:\DCIM\100OMSYS or 100OLYMP, file
 //               P1010001.JPG and on; the DCF module's initial names, storage.names, D), and the DCF database learns of
 //               the file at the next mount
-//   S-MOVFILE   (E143, E146, E147; since 2026-12-24, docs/hle-gaps/4.3.md 4.3.81) a movie recording's .MOV file, which
-//               the AVM movie recorder writes on the camera and which does not run here (write_movie below; the file's
-//               content src/lab/movfile.mjs)
+//   S-MOVFILE   (every ported body; since 2026-12-24, docs/hle-gaps/4.3.md 4.3.81, docs/model-survey.md finding 203) a movie
+//               recording's .MOV file, which the AVM movie recorder writes on the camera and which does not run here
+//               (write_movie below; the file's content src/lab/movfile.mjs)
 //   S-CARD      (the insertion) the media control's requests on a card insertion, sent to the file module's queue as
 //               the HLS media layer would send them (it does not run in the lab; which requests it sends, and in which
 //               order, is I): the FAT mount; on a card with no file system the format (the request Card Formatting
@@ -125,6 +125,7 @@ class StorageError extends FirmwareError {}
 // port n (the drive-to-port map 0x508accba gives 0 and 1 themselves) and the file layer's letter 'C' + n (0x508a8149,
 // X for C and D); the detect pin's level without a card (the detect answers 1, no card, for a pin that does not read
 // 0, 0x508b0859); the drive status of a slot whose detect answers so (0x508a835f)
+const CPU_VIEWS = 0x40000000;          // the CPU's views of the DRAM lie above (0x60000000, 0xa0000000 and their mirrors)
 const SLOTS = 2;
 export const SECOND = 1;
 const PIN_NO_CARD = 1, PIN_LOCKED = 1;
@@ -604,7 +605,8 @@ export class Storage {
     const [, ms] = this.request(this.f.codes.dcf, prm, 16, label, who);
     this.log.push([label, `${drive === DRIVE ? '' : `drive ${drive}: `}detect state ${lab.sim.read(this.f.detect + 2 * drive, 2)[0]} after ${ms} ms`]);
   }
-  // A picture of the DCF database by its index (from 1): {folder, number, attr, path, fnode} from its fnode (attr: its byte
+  // A file of the DCF database by its index (from 1 to the table's total, movies too: docs/model-survey.md finding 203):
+  // {folder, number, attr, kind, path, fnode} from its fnode (kind: its DCF kind, REC.f.kind; attr: its byte
   // +89, whose bit 0 is the DCF edit's lock, the picture's protection; date: the day of its directory entry's stamp,
   // +52, X: E143 and E144 with stamps of six days, +56 the same) and its folder's dnode, or null where the DCF process
   // answers none
@@ -618,7 +620,7 @@ export class Storage {
     const u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
     const text = (a, n) => String.fromCharCode(...sim.read(a, n)).replace(/[\0 ].*$/s, '');
     const path = `DCIM/${text(dn + REC.d.name, 8)}/${text(fn + REC.f.name, 8)}.${text(fn + REC.f.ext, 3)}`;
-    return { folder: u16(dn + REC.d.number), number: u16(fn + REC.f.number), attr: sim.read(fn + REC.f.attr, 1)[0], path, fnode: fn, date: fatDay(sim.u32(fn + REC.f.stamp) >>> 0) };
+    return { folder: u16(dn + REC.d.number), number: u16(fn + REC.f.number), attr: sim.read(fn + REC.f.attr, 1)[0], kind: sim.read(fn + REC.f.kind, 1)[0], path, fnode: fn, date: fatDay(sim.u32(fn + REC.f.stamp) >>> 0) };
   }
   // The short-movie albums on the cards, which the album manager would answer (it does not run, S-ALBM): the count byte
   // of its file, read from each card's own sectors, 0 where a card has none (playindex.mjs ALBUM_FILE). Both slots'
@@ -688,6 +690,9 @@ export class Storage {
   // REC_FILE natively (src/lab/rec.mjs): its file on each drive, with the header REC_IMAGE's header maker builds
   rec_picture(bytes, [drive, drive2] = [DRIVE], mode = 0) {
     const files = this.rec.record(bytes, drive, drive2, mode);
+    return files && this.rec_files(files, drive, drive2);                          // (null: it waits for the PC)
+  }
+  rec_files(files, drive = DRIVE, drive2 = drive) {
     for (const [i, file] of files.entries()) {
       // (a RAW picture's one or two files name their drive: both on the first)
       this._slot(file.drive ?? (i ? drive2 : drive)).next_file = file.number + 1;
@@ -794,8 +799,9 @@ export class Storage {
     return file;
   }
   // S-MOVFILE: a recording's file on a drive, in the movie recorder's own steps (F: fact 'movie_file', src/fw/facts.mjs
-  // movieFile): its opening of the first file, natively (the next DCF number's fnode, the folder where it is new, the
-  // path), the bytes through the file module's file requests, then its completion: the file opened again to fill the
+  // movieFile, or 'movie_second_file', movieSecondFile, whose opening takes the index as an argument): its opening of the
+  // first file, natively (the next DCF number's fnode, the folder where it is new, the path), the bytes through the file
+  // module's file requests, then its completion: the file opened again to fill the
   // fnode's cluster and size, the fnode's kind, its registration in the DCF database. make(): the file's {size, runs}
   // (src/lab/movfile.mjs), asked for before the opening: what it throws leaves no fnode open. Returns {path, size, folder, number}, or null, with the reason logged, where the firmware
   // opens none or the card is full: the file is then removed and its fnode cancelled, as the completion does with a
@@ -809,9 +815,9 @@ export class Storage {
     };
     const mov = make();
     const path = lab.alloc(new Uint8Array(REC.block), 4), u16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
-    sim.write(F.index, Uint8Array.of(0));                                          // (its start's store: the first file)
-    sim.write(F.drive, Uint8Array.of(drive));
-    const rc = lab.call(F.open, { a0: path }, null, null, 2000000).d0 & 0xFFFF;
+    if (F.index !== null) sim.write(F.index, Uint8Array.of(0));                    // (its start's store: the first file)
+    if (F.drive !== null) sim.write(F.drive, Uint8Array.of(drive));
+    const rc = lab.call(F.open, F.index !== null ? { a0: path } : { d0: 0, d1: 0, a0: path } /* the path 0, the file 0 */, null, null, 2000000).d0 & 0xFFFF;
     this.s.settle(who);
     if (rc !== 0) { this.log.push(['movfile', `the recorder's opening of a file on drive ${drive} answers 0x${rc.toString(16)}: no file`]); return null; }
     const fn = sim.u32(F.block + REC.fnode) >>> 0, dn = fn ? sim.u32(fn + REC.f.dnode) >>> 0 : 0, raw = sim.read(path, REC.block);
@@ -869,9 +875,13 @@ export class Storage {
     this.commands += 1;
     if (x.status === 0) {
       sim.write(c + L.resp, pack('<IIII', ...x.resp));
-      if (x.data) sim.write(buf, x.data.subarray(0, Math.min(x.data.length, count * bsize || x.data.length)));
+      // (the host's DMA takes a bus address: a pool of MM's below the DRAM's views, where a High Res Shot's file is made,
+      // docs/hle-gaps/4.3.md 4.3.97, is there for it and not for the CPU)
+      const bus = buf < CPU_VIEWS ? sim.m?.devices.bus : null, pool = (n) => !!bus?.span(buf, n);
+      if (x.data) { const b = x.data.subarray(0, Math.min(x.data.length, count * bsize || x.data.length)); if (pool(b.length)) bus.write(buf, b); else sim.write(buf, b); }
       if (x.write) {
-        const b = sim.read(buf, count * SECTOR);
+        const n = count * SECTOR, b = pool(n) ? new Uint8Array(n) : sim.read(buf, n);
+        if (pool(n)) bus.read(buf, b);
         for (let i = 0; i < count; i++) card.writeSector(arg + i, b.subarray(SECTOR * i, SECTOR * (i + 1)));
       }
     }

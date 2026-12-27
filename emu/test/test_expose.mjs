@@ -16,7 +16,7 @@
 //                   the lab calls, reads back from its eleven objects as given; after a plan the seven BVs are the
 //                   scene's, the limit 0 and no face. Control: the mutant no-aewriter, the lab's three property writes
 //                   until 2026-12-24, leaves the other four BVs as the start did and makes the same plans at each EV
-//                   E144 and E118, whose metering job is not read, refuse a scene with meter=frame
+//                   A scene with meter=frame is taken on each
 //   exposeMeterSession  S-METER (the same section), on E143, E146 or E147 (OM_EMU_MODEL): the firmware's metering job on
 //                   a scene, the metering mode chosen in the camera's menu (Camera menu 1, page 5: ESP, centre-weighted,
 //                   spot), each checked by the object the plan reads. A window 2 EV above the scene's level in a wall
@@ -24,7 +24,22 @@
 //                   as the menu closes. A grey card gives the plan S-EXPOSE's one BV gives, at EV 6, 12 and 16, but in
 //                   ESP at EV 16, where the firmware's ESP takes a quarter off what lies above BV 9 (E143 0x50558c0b,
 //                   D). Control: with the scene's meter back at ev the three modes plan the window alike
-//   node emu/test/test_expose.mjs [--session | --settings | --result | --meter]
+//   exposeMeterOldSession  S-METER on a body with the older metering job (OM_EMU_MODEL; fact ae_meter_old,
+//                   docs/model-survey.md 201; bin/test.mjs runs one or two bodies of each of its forms). A grey card at
+//                   EV 5, 7 and 9 gives a record within 8 of BV 0, 512 and 1024 in the spot, ESP, the centre-weighted
+//                   average and the average, and the plan of meter=ev; at EV 16 ESP a quarter less above BV 9. In the
+//                   window the spot is above the centre-weighted BV and that above the average, and the plan takes the
+//                   BV of the camera's metering mode. A black and a very bright frame give the job's own limits, std -
+//                   921 (E145 - 1280, E129 and E132 - 1049) and std + 691 (reached at the TGs' target). The job's
+//                   statics are as before after each call. Controls: a frame twice as bright gives 256 more in each BV
+//                   (so the BVs are read from the frame), and with the scene's meter back at ev the window plans as its
+//                   level
+//   exposeMovieSession  S-METER in a movie (4.3.95), on E143, E146 or E147: 14 rows of the frame's middle over the 18 of
+//                   the firmware's BV table, an even scene and one with a bright top row, at the movie position and
+//                   while recording. Control: the mutant meter-stillgrid, the still's grid
+//   exposeSpotSession   the spot's place (4.3.95), on the same bodies: the spot follows the AF target moved with
+//                   the multi-selector (E147: the arrow keys), stays in the middle with its link off. Control: the mutant meter-centrespot
+//   node emu/test/test_expose.mjs [--session | --settings | --result | --meter | --meter-old | --movie | --spot]
 import zlib from 'node:zlib';
 
 const CALC = 0x50597E82;      // take_expose_calculate (E143's; A() on another body)
@@ -147,7 +162,7 @@ export async function exposeSetSession() {
 }
 
 // The AE result's objects (E143's ids, the same on every body) by the record's fields
-const OBJECT_GET = 0x500417DA, NO_FACE = 2560;
+const OBJECT_GET = 0x500417DA, PROPERTY_SET = 0x5004188B, NO_FACE = 2560;
 async function results(mutant) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
@@ -176,10 +191,10 @@ async function results(mutant) {
     for (const [k, v] of Object.entries(out.given)) if (k === 'faces') rec.setUint8(at[k], v); else rec.setInt16(at[k], v, true);
     cam.ae_write(lab.alloc(new Uint8Array(rec.buffer), 32));
     out.got = read();
-    if (!cam.can_meter()) {
-      pl.apply({ type: 'scene', change: { meter: 'frame' }, t_wall: pl.wall(), seq: ++seq });
-      out.refused = pl.input_error ?? 'accepted';
-    }
+    const before = cam.metered;
+    pl.apply({ type: 'scene', change: { meter: 'frame' }, t_wall: pl.wall(), seq: ++seq });
+    out.refused = pl.input_error ?? null;
+    out.metered = cam.metered - before;
   }
   pl.close_session();
   return out;
@@ -198,8 +213,7 @@ export async function exposeResultSession() {
     ok(THREE.every((k) => m.objects[k] === bv) && BVS.filter((k) => !THREE.includes(k)).every((k) => m.objects[k] === 0), `${who}, EV ${ev}, the mutant no-aewriter: three BVs, the others as the start left them: ${J(m.objects)}`);
     ok(J(plan) === J(m.plan), `${who}, EV ${ev}: the plan is the one of the three writes: ${J(plan)}, ${J(m.plan)}`);
   }
-  const METERS = ['E143', 'E146', 'E147'].includes(who);
-  ok(METERS ? r.refused === null : /meter frame.*S-METER/.test(r.refused), `${who}: meter=frame ${METERS ? 'is taken' : 'refused'}: ${r.refused}`);
+  ok(r.refused === null && r.metered > 0, `${who}: meter=frame is taken: ${r.refused}, ${r.metered} frames metered`);
   return { checks, bad };
 }
 
@@ -262,13 +276,237 @@ export async function exposeMeterSession() {
   return { checks, bad };
 }
 
+// the lower limit of a cell below the exposure's BV where it is not 921 (docs/model-survey.md 201: the job's
+// `add imm,Dn` before the compare, D), and the upper one, the same on every body. A target of 644 or 161 leaves less than
+// that to the sensor's full scale, where the lab cuts the light: 256 x log2 of 4095 / 644 is 683. OLD_CENTRE: the value
+// the plan takes with the camera's metering at 0, on the TGs the inner zone's (X: E145, records with one value changed;
+// E129 and E132, this test's window), elsewhere the centre-weighted average
+const OLD_LOW = { E145: 1280, E129: 1049, E132: 1049 }, OLD_HIGH = 691, OLD_CENTRE = { E145: 'inner', E129: 'inner', E132: 'inner' };
+export async function exposeMeterOldSession() {
+  const bad = [];
+  let checks = 0;
+  const J = JSON.stringify, ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })),
+    wallClock: () => performance.now() / 1000 };
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+  pl.open_session();
+  const s = pl.session, lab = s.lab, cam = s.camapp, M = FACTS[MODEL].ae_meter_old, R = FACTS[MODEL].ae_result;
+  const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  let seq = 0;
+  const input = (inp, ms) => { pl.apply({ ...inp, t_wall: pl.wall(), seq: ++seq }); if (pl.input_error) throw new Error(`${MODEL}: ${J(inp)}: ${pl.input_error}`); idle(ms); };
+  const BVS = ['spot', 'esp', 'esp_alone', 'centre', 'mean', 'inner', 'outer'], FOUR = ['spot', 'esp', 'centre', 'mean'];
+  const s16 = (at) => { const b = lab.sim.read(at, 2); return (b[0] | b[1] << 8) << 16 >> 16; };
+  const record = (at) => Object.fromEntries([...BVS, 'face_max', 'face_min'].map((k) => [k, s16(at + R[k])]));
+  const statics = () => J([[M.kind, 8], [M.request, 16], [M.record, 236]].map(([at, n]) => [...lab.sim.read(at, n)]));
+  let records = [];
+  const write = cam.ae_write.bind(cam);
+  cam.ae_write = (at) => { records.push(record(at)); return write(at); };
+  const plan = () => [cam.plan.tv, cam.plan.av, cam.plan.sv, cam.plan.bv];
+  const scene = (change) => { records = []; input({ type: 'scene', change }, 50); return { plan: plan(), first: records[0], last: records.at(-1) }; };
+  const near = (r, keys, bv, by = 8) => r && keys.every((k) => Math.abs(r[k] - bv) <= by);
+  idle(2000);
+  // the prompt the TGs start with, answered as bin/modelcheck.mjs START_PROMPT does
+  if (!cam.exposes()) for (const id of MODEL === 'E132' ? new Array(5).fill(['up', 'ok']).flat() : ['menu']) { input({ type: 'key', id, action: 'down' }, 150); input({ type: 'key', id, action: 'up' }, 1500); }
+  ok(cam.exposes() && cam.can_meter(), `${MODEL}: on the shooting screen, with a metering job`);
+  const level = Object.fromEntries([5, 7, 9, 12].map((ev) => [ev, scene({ preset: 'grey', ev }).plan]));
+  ok(!pl.stand_ins_in_use().includes('S-METER'), `${MODEL}: no S-METER before a scene asks for it`);
+  const kept = statics();
+  for (const ev of [5, 7, 9]) {
+    const g = scene({ preset: 'grey', ev, meter: 'frame' }), bv = (ev - 5) * 256;
+    ok(near(g.first, FOUR, bv) && near(g.last, FOUR, bv) && near(g.last, BVS, bv), `${MODEL}, a grey card at EV ${ev}: each BV within 8 of ${bv}: ${J(g)}`);
+    ok(g.last.face_max === NO_FACE && g.last.face_min === -NO_FACE, `${MODEL}, EV ${ev}: no face: ${J(g.last)}`);
+    ok(g.plan.every((v, i) => Math.abs(v - level[ev][i]) <= 4), `${MODEL}, EV ${ev}: the plan of meter=ev: ${J(g.plan)}, ${J(level[ev])}`);
+  }
+  ok(pl.stand_ins_in_use().includes('S-METER'), `${MODEL}: S-METER among the stand-ins in use`);
+  const bright = scene({ ev: 16 });
+  ok(near(bright.first, ['spot', 'centre', 'mean'], 2816) && near(bright.first, ['esp'], 2816 - (2816 - 2304) / 4), `${MODEL}, EV 16: ESP takes a quarter off what is above 2304: ${J(bright.first)}`);
+  // the window, in each mode the camera's object can name
+  const w = scene({ preset: 'window', ev: 12 }).last, modes = {};
+  ok(w.spot > w.centre && w.centre > w.mean && w.inner > w.outer, `${MODEL}, the window: the spot, the centre-weighted BV and the average in this order: ${J(w)}`);
+  for (const [name, value] of MODES) {
+    lab.call(A(PROPERTY_SET), { d0: METERING, d1: 0, a0: 0, a1: value }, null, null, 2000000);
+    modes[name] = scene({ ev: 12 });
+    const takes = name === 'centre' ? OLD_CENTRE[MODEL] ?? name : name;
+    ok(Math.abs(modes[name].plan[3] - modes[name].last[takes]) <= 4, `${MODEL}, metering ${name}: the plan takes its BV: ${J(modes[name])}`);
+  }
+  ok(new Set(MODES.map(([n]) => modes[n].plan[3])).size === 3, `${MODEL}: three plans of the window: ${J(modes)}`);
+  const ev = scene({ meter: 'ev' });
+  ok(J(ev.plan) === J(level[12]), `${MODEL}, the control meter=ev: the window plans as its level: ${J(ev.plan)}, ${J(level[12])}`);
+  // the job on flat frames: twice the light, and the two limits of a cell about the exposure's BV
+  const flat = (l, std) => record(cam.meter_frame_old({ cells: new Array(324).fill(l), spot: l }, 512, std));
+  const one = flat(1, 512), two = flat(2, 512), black = flat(2 ** -12, 512), white = flat(2 ** 4, 512), low = OLD_LOW[MODEL] ?? 921;
+  const cut = 256 * Math.log2((M.linear ? 1023 : 4095) / M.target), high = Math.min(OLD_HIGH, Math.round(cut));
+  ok(near(one, FOUR, 512, 2) && near(two, FOUR, 768, 2), `${MODEL}, the control: twice the light, 256 more: ${J(one)}, ${J(two)}`);
+  ok(near(black, ['spot', 'centre', 'mean'], 512 - low, 0), `${MODEL}, black: the lower limit, ${512} - ${low}: ${J(black)}`);
+  ok(near(white, ['spot', 'centre', 'mean'], 512 + high, M.linear ? 2 : 0), `${MODEL}, white: ${512} + ${high}, the upper limit or the light's cut below it: ${J(white)}`);
+  ok(statics() === kept, `${MODEL}: the job's statics as before`);
+  pl.close_session();
+  if (process.env.OM_EXPOSE_SHOW) console.log(`${MODEL}: ${J({ w, modes, black, white })}`);
+  return { checks, bad };
+}
+
+// S-METER in a movie (docs/hle-gaps/4.3.md 4.3.95), on E143, E146 or E147 (OM_EMU_MODEL): the grid is the row the
+// firmware picks for the movie mode, 14 rows of the sensor's middle, which the job spreads over the BV table's 18. An
+// even scene is metered to its BV in each of them, and one with a bright top row shows it in the table's rows 0 to 2,
+// at the camera's movie position and while it records; back at P the still's 18 rows. Negative control:
+// meter-stillgrid, the still's grid in a movie, has the bright row, below the still's top, in the rows 2 and 3. FIELD:
+// the movie grid's field, by its row's numbers (X, E143 0x62ab2250: 18 x 14 cells of 272 x 200 pixels)
+export async function exposeMovieSession() {
+  const bad = [];
+  let checks = 0;
+  const J = JSON.stringify, ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const SC = await import('../src/lab/scene.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })),
+    wallClock: () => performance.now() / 1000 };
+  // the top row of the movie's grid 3 EV brighter than the rest: the pattern's Y is up from the middle, its width is
+  // the frame's at the layer (17.4 mm of sensor at the scene's focal length)
+  const FIELD = [272 * 18 / 5208, 200 * 14 / 3906];
+  const run = async (mutant) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}) }, env);
+    pl.open_session();
+    const s = pl.session, lab = s.lab, cam = s.camapp, tables = [], grids = [];
+    let seq = 0;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const input = (inp, ms) => { pl.apply({ ...inp, t_wall: pl.wall(), seq: ++seq }); idle(ms); if (pl.input_error) throw new Error(pl.input_error); };
+    const frame = cam.meter_frame.bind(cam), grid = cam.meter_grid.bind(cam);
+    cam.meter_grid = () => { const g = grid(); grids.push(g); return g; };
+    // the job's record points at its table of BVs at +116: 18 rows of 18 halfwords
+    cam.meter_frame = (...a) => { const at = frame(...a), d = new DataView(Uint8Array.from(lab.sim.read(lab.sim.u32(at + 116), 648)).buffer); tables.push(Array.from({ length: 324 }, (_, i) => d.getInt16(2 * i, true))); return at; };
+    // still or movie: E147's switch, the others' mode dial
+    const dial = (name) => input(MODEL === 'E147' ? { type: 'switch', id: 'still_movie', value: name === 'MOVIE' ? 1 : 2 }
+      : { type: 'switch', id: 'mode_dial', value: s.status().mode_dial_positions.findIndex((p) => p.name === name) }, 1500);
+    const rows = () => { const t = tables.at(-1); return Array.from({ length: 18 }, (_, r) => [...new Set(t.slice(18 * r, 18 * r + 18))]); };
+    const meter = (pattern) => {
+      SC.PATTERNS.meterrow = pattern;
+      input({ type: 'scene', change: { preset: 'grey', ev: 12, meter: 'frame' } }, 50);
+      s.scene.layers = [{ name: 'background', depth_m: 3, speed: 0, x_m: 0, pattern: 'meterrow' }];
+      SC.touchScene(s.scene);
+      input({ type: 'scene', change: { ev: 12, meter: 'frame' } }, 50);
+      return { plan: cam.plan.bv, rows: rows(), grid: grids.at(-1) };
+    };
+    const even = (X, Y, o) => { o[0] = o[1] = o[2] = 0.18; o[3] = 1; };
+    const top = (X, Y, o) => {
+      const [w, h] = s.lv_frame(), height = 17.4 * 3 / s.scene.lens.focal_mm * h / w;
+      const v = Y / height;
+      o[0] = o[1] = o[2] = v < FIELD[1] / 2 && v > FIELD[1] / 2 * (1 - 2 / 14) ? 1.44 : 0.18; o[3] = 1;
+    };
+    const both = () => ({ even: meter(even), top: meter(top) });
+    idle(2000);
+    const got = { still: both() };
+    dial('MOVIE');
+    got.movie = both();
+    if (!mutant) {
+      const rec = (ms) => { input({ type: 'key', id: 'rec', action: 'down' }, 150); input({ type: 'key', id: 'rec', action: 'up' }, ms); return cam.recording !== null || cam.movframes?.stopped === null; };
+      idle(1000);
+      got.recording = [rec(1600)];
+      got.rec = both();
+      got.recording.push(rec(1500));
+      dial('P');
+      got.back = both();
+    }
+    delete SC.PATTERNS.meterrow;
+    pl.close_session();
+    return got;
+  };
+  const level = 1792, r = await run(), c = await run('meter-stillgrid'), flat = (m) => m.even.rows.every((x) => J(x) === J([level]));
+  // which of the table's rows are above the scene's level, and by how much
+  const above = (m) => m.top.rows.flatMap((x, i) => (x.some((v) => v > level + 100) ? [i] : []));
+  ok(r.movie.even.grid.cols === 18 && r.movie.even.grid.rows === 14 && J(r.movie.even.grid.field) === J(FIELD), `${MODEL}: the movie's grid is 18 x 14 over ${J(FIELD)}: ${J(r.movie.even.grid)}`);
+  ok(flat(r.movie) && r.movie.even.plan === level, `${MODEL}: an even scene in a movie: ${level} in each cell and the plan: ${r.movie.even.plan}, ${J(r.movie.even.rows)}`);
+  ok(J(above(r.movie)) === '[0,1,2]' && J(r.movie.top.rows[0]) === J(r.movie.top.rows[2]) && r.movie.top.plan > level, `${MODEL}: a bright top row in the table's rows 0 to 2: ${J(r.movie.top)}`);
+  ok(J(r.recording) === '[true,false]', `${MODEL}: REC starts a movie and ends it: ${J(r.recording)}`);
+  ok(J(r.rec) === J(r.movie), `${MODEL}: the same while it records: ${J(r.rec)}`);
+  for (const k of ['still', 'back']) ok(r[k].even.grid.rows === 18 && flat(r[k]) && J(r[k]) === J(r.still), `${MODEL}, ${k}: a still's 18 rows: ${J(r[k])}`);
+  ok(c.movie.even.grid.rows === 18 && J(above(c.movie)) === '[2,3]', `${MODEL}, the control meter-stillgrid: the still's grid shows it in its rows 2 and 3: ${J(above(c.movie))}`);
+  if (process.env.OM_EXPOSE_SHOW) console.log(`${MODEL}: ${J(r)}\n control ${J(c)}`);
+  return { checks, bad };
+}
+
+// The spot's place (docs/hle-gaps/4.3.md 4.3.95), on E143, E146 or E147 (OM_EMU_MODEL), in spot metering, before a
+// scene whose upper right quarter is 2 EV brighter than the rest: with the AF target in the middle the spot sees a
+// quarter of it; moved with its keys into the bright quarter, 2 EV above the scene's level, and into a dark
+// one, the level. With the spot's link to the AF target off (its setting 0x9681 written by hand) it stays in the
+// middle wherever the target is, and a place of the user interface (`user`, written by hand: on, x, y) goes before the
+// target. Negative control: the mutant meter-centrespot, the middle's plan with the target in the bright quarter
+export async function exposeSpotSession() {
+  const bad = [];
+  let checks = 0;
+  const J = JSON.stringify, ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  const { AE_METER_E143 } = await import('../src/fw/facts-const.mjs');
+  const SC = await import('../src/lab/scene.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })),
+    wallClock: () => performance.now() / 1000 };
+  const V = (MODEL === 'E143' ? AE_METER_E143 : FACTS[MODEL].ae_meter).place, SPOT = 1, LINK = 0x9681, LEVEL = 1792;
+  const run = async (mutant) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}) }, env);
+    pl.open_session();
+    const s = pl.session, lab = s.lab, cam = s.camapp;
+    let seq = 0;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const input = (inp, ms) => { pl.apply({ ...inp, t_wall: pl.wall(), seq: ++seq }); idle(ms); if (pl.input_error) throw new Error(pl.input_error); };
+    const press = (id, n = 1) => { for (let i = 0; i < n; i++) { input({ type: 'key', id, action: 'down' }, 150); input({ type: 'key', id, action: 'up' }, 500); } };
+    // the multi-selector, or on E147, which has none, the arrow keys
+    const target = (dir) => (MODEL === 'E147' ? dir : `js_${dir}`);
+    const set = (id, v) => lab.call(A(0x5004188B), { d0: id, d1: 0, a0: 0, a1: v }, null, null, 2000000);
+    // the scene sent again, the plan's BV and the place with it
+    const plan = () => { input({ type: 'scene', change: { ev: 12 } }, 50); return { bv: cam.plan.bv, at: cam.meter_place() }; };
+    SC.PATTERNS.meterquarter = (X, Y, o) => { o[0] = o[1] = o[2] = X > 0 && Y > 0 ? 0.72 : 0.18; o[3] = 1; };
+    idle(2000);
+    set(METERING, SPOT);
+    input({ type: 'scene', change: { preset: 'grey', ev: 12, meter: 'frame' } }, 50);
+    s.scene.layers = [{ name: 'background', depth_m: 3, speed: 0, x_m: 0, pattern: 'meterquarter' }];
+    SC.touchScene(s.scene);
+    const got = { middle: plan() };
+    press(target('up'), 6); press(target('right'), 6);
+    got.pressed = cam.plan.bv;                       // before another input: the plan follows the target itself
+    got.bright = plan();
+    set(LINK, 0); got.unlinked = plan(); set(LINK, 1);
+    if (!mutant) {
+      press(target('left'), 12); got.dark = plan();
+      lab.sim.write(V.user, Uint8Array.of(1, 0, 50, 0, 0xCE, 0xFF, 0, 0)); got.user = plan();
+      set(LINK, 0); got.user_unlinked = plan(); set(LINK, 1);
+      lab.sim.write(V.user, new Uint8Array(8)); got.again = plan();
+      set(METERING, 2); got.esp = plan();
+    }
+    delete SC.PATTERNS.meterquarter;
+    pl.close_session();
+    return got;
+  };
+  const r = await run(), c = await run('meter-centrespot'), all = J(r), near = (p, v) => Math.abs(p.bv - v) <= 4;
+  const middle = LEVEL + Math.round(256 * Math.log2(1.75));                                  // three quarters at 1, one at 4
+  ok(near(r.middle, middle) && J(r.middle.at) === '[0,0]', `${MODEL}: the AF target in the middle, ${middle}: ${all}`);
+  ok(near(r.bright, LEVEL + 512) && r.pressed === r.bright.bv && r.bright.at[0] > 0.1 && r.bright.at[1] < -0.1, `${MODEL}: the target in the bright quarter, ${LEVEL + 512}, planned at its key: ${all}`);
+  ok(near(r.dark, LEVEL) && r.dark.at[0] < -0.1 && r.dark.at[1] < -0.1, `${MODEL}: the target in a dark quarter, ${LEVEL}: ${all}`);
+  ok(near(r.unlinked, middle) && r.unlinked.at === null, `${MODEL}: the link off, the middle again: ${all}`);
+  ok(near(r.user, LEVEL + 512) && J(r.user.at) === '[0.25,-0.25]' && near(r.user_unlinked, middle), `${MODEL}: the user interface's place before the target, with the link alone: ${all}`);
+  ok(J(r.again) === J(r.dark) && r.esp.at === null, `${MODEL}: without it the target's place, in ESP none: ${all}`);
+  ok(['middle', 'bright', 'unlinked'].every((k) => near(c[k], middle)), `${MODEL}, the control meter-centrespot: the middle at every target: ${J(c)}`);
+  if (process.env.OM_EXPOSE_SHOW) console.log(`${MODEL}: ${all}\n control ${J(c)}`);
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const argv = process.argv.slice(2), all = !argv.includes('--session') && !argv.includes('--settings') && !argv.includes('--result') && !argv.includes('--meter');
+  const argv = process.argv.slice(2), all = !argv.includes('--meter-old') && !argv.includes('--session') && !argv.includes('--settings') && !argv.includes('--result') && !argv.includes('--meter') && !argv.includes('--movie') && !argv.includes('--spot');
   let n = 0;
   for (const [flag, what, fn] of [['--session', 'the lens and S-EXPOSE', exposeSessions], ['--settings', 'the plan while a setting is made', exposeSetSession],
     ['--result', 'the AE result by the firmware\'s writer', exposeResultSession],
-    ['--meter', 'the metering modes on a scene', exposeMeterSession]]) {
-    if (!all && !argv.includes(flag)) continue;
+    ['--meter', 'the metering modes on a scene', exposeMeterSession], ['--meter-old', 'the older metering job on a scene', exposeMeterOldSession],
+    ['--movie', 'the metering in a movie', exposeMovieSession], ['--spot', 'the spot at the AF target', exposeSpotSession]]) {
+    if (!(all && flag !== '--meter-old') && !argv.includes(flag)) continue;              // (--meter-old: not on E143, the default body)
     const r = await fn();
     console.log(`${what}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

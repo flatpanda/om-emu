@@ -2,12 +2,55 @@
 import { insnLength } from '../core/cpu.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
+import { BODY_BYTES, bodyMatrix } from './compassbody.mjs';
 import { AE_RESULT_IDS, TOUCH_WALK } from './facts-const.mjs';
 import {
-  DETECT_TEST, EXIF_TAG_TYPES, LATER_SPAN, PLAY_START, PLAY_START_NAME, REC_TAG_SPAN, accelerometer, bytesAt,
+  DETECT_TEST, EXIF_TAG_TYPES, LATER_SPAN, PLAY_START, PLAY_START_NAME, REC_TAG_SPAN, accSteps, accTasks, accelerometer, bytesAt,
   callAt, callsTo, callsWhere, dialScale, entryOf, findBytes, findString, halfLoads, hasString, imageBase, isRet,
   le32, loadAt, loadsOf, objectNameId, oneAt, runsTo, taskRows, wordsOf,
 } from './facts-scan.mjs';
+
+// The SCPU init's two IRQ attaches, the event word's IRQ and then the alarm channels' (board scpu.events.irq and
+// scpu.timers.irq), side by side in the init: `mov IRQ,d0; mov L,d1; mov H,a0; call attach` twice (E143 0x5004de8e, the
+// IRQs 320 and 321; E144 0x50047a4a, 166 and 167; E122 0x5005c319, 117 and 118 as `mov imm8`, D). Returns {at, end: the
+// offsets they lie between, attach: the callee's offset, events and alarms: {level, handler: its run-time address}}, or
+// throws for none or two
+export function scpuAttachSites(img, irq, alarm) {
+  const load = (n) => (n < 0x80 ? [0x80, n] : [0x2c, n & 0xff, n >> 8]), found = [];
+  const site = (o, n) => {
+    const l = load(n), p = o + l.length, c = bytesAt(img, o, [...l, 0x85, null, 0xfc, 0xdc]) ? callAt(img, p + 8) : null;
+    return c && { end: p + 8 + c.len, to: c.to, level: img[p + 1], handler: u32(img, p + 4) };
+  };
+  for (const at of findBytes(img, [...load(irq), 0x85, null, 0xfc, 0xdc])) {
+    const e = site(at, irq), a = e && site(e.end, alarm);
+    if (a && a.to === e.to) found.push({ at, end: a.end, attach: e.to, events: { level: e.level, handler: e.handler }, alarms: { level: a.level, handler: a.handler } });
+  }
+  if (found.length !== 1) throw new Error(`scpuAttachSites: ${found.length} places attach IRQs ${irq} and ${alarm} in turn (${found.map((f) => h8(0x50000000 + f.at)).join(', ')}), want one`);
+  return found[0];
+}
+// UI_IN's group 0 through the SCPU interface's ports, for a body src/fw/models.mjs gives no scpu_port by hand (the same
+// shape: {irq: [handler, level], register, callback, old_state}, disassembly notation; src/lab/play.mjs H-SCPUIRQ,
+// H-UIINPORT; docs/model-survey.md finding 204). From the board's port words and its two IRQs:
+// - the port byte reader: the one `mov (PORTS),d0; lsr 31,d0` (E122 0x5005c41c, E143 0x5004df3f);
+// - old_state: the one place that calls it and stores the byte twice before its return, `movbu d0,(W); movbu d0,(OLD);
+//   ret` (E122 0x5017afc0, E143 0x5014e51e);
+// - callback: the function right behind it, which calls the reader too (E122 0x5017afd6, E143 0x5014e534);
+// - register: what the one `mov callback,a0` is followed by the call of (E122 0x5005c3af from 0x5017afb6, E143 0x5004ded1).
+// It gives E143's, E146's and E147's values as models.mjs has them (test/test_scpuold.mjs --images, X) and one answer
+// on each of the sixteen older bodies. Throws where a part is missing or found twice
+const PORT_OLD_STATE = [0xfc, 0x82, null, null, null, null, 0xfc, 0x82, null, null, null, null, 0xdf, 0x00, 0x04], PORT_CALLBACK_SPAN = 0x12;
+export function scpuPort(img, { ports, irq, alarm }) {
+  const rule = 'scpuPort', { base } = imageBase(img), D = (o) => 0x50000000 + o;
+  const one = (l, what) => { if (l.length !== 1) throw new Error(`${rule}: ${l.length} ${what} (${l.map((o) => h8(D(o))).join(', ')}), want one`); return l[0]; };
+  const { events } = scpuAttachSites(img, irq, alarm);
+  const reader = one(findBytes(img, [0xfc, 0xa4, ...le32(ports), 0xf8, 0xc4, 0x1f]), 'readers of the port words');
+  const calls = callsWhere(img, (t) => t === reader);
+  const old = one(calls.filter((c) => bytesAt(img, c.at + c.len, PORT_OLD_STATE)).map((c) => c.at), 'inits of the old state from the port byte');
+  const callback = old + calls.find((c) => c.at === old).len + PORT_OLD_STATE.length;
+  if (img[callback] !== 0xcf || !calls.some((c) => c.at > callback && c.at < callback + PORT_CALLBACK_SPAN)) throw new Error(`${rule}: ${h8(D(callback))}, behind the old state's init, is no callback that reads the ports`);
+  const regs = loadsOf(img, callback + base).map((p) => callAt(img, p + 6)).filter(Boolean).map((c) => c.to);
+  return { irq: [D(events.handler - base), events.level], register: D(one(regs, `registrations of the callback ${h8(D(callback))}`)), callback: D(callback), old_state: D(old) };
+}
 
 // The camera's own sleep (fact 'power.sleep', src/lab/sleep.mjs; docs/hle-gaps/4.7.md 4.7.59), read at the port's place
 // of E143's CPU 0 kcb and flash save, on the bodies whose power-off the rule above reads. E143's values
@@ -1357,9 +1400,18 @@ function gioPin(img, preload, mode, pin, rule) {
 // init sets, `mov 1000,d0; movhu d0,(S); movhu d0,(S + 2); movhu d0,(S + 4)`: the function that holds this one form
 // (E129 0x5004176f, the form at 0x500417e8, E132 0x5004174b and 0x500417c4), which the boot alone calls, before the
 // compass's init (E129 0x50176d9a, D). The compass's task divides by them (E129 0x50041ef3, D). E145 has no such form.
-// Returns {board: gioPin's, init, callback, gio_slots, id_word, ready} and acc_init where there is one, undefined where
+// matrix: the library's correction table (compassbody.mjs), the one address loaded in COMPASS_CODE bytes from the init on
+// whose 27 bytes pass its three checks (E145 0x600cfaac at 0x50047e3e, E129 0x604a3c4f at 0x50047747, E132 0x604a7b1f
+// at 0x50047723, D). turn: E145's task first puts the chip's three values in another order and negates some, by two
+// tables of three bytes in RAM, `mov A,a1; mov A + 3,d0` (0x615a2764, at 0x50047d04, D): the axes 0, 1, 2 and the flags
+// 1, 0, 1, X and Z negated. It is the pair with a store, COMPASS_CALL bytes on at most, to the second halfword of the
+// record the library gets (`mov R,a0` after the matrix's load; 0x61abe9b0 at 0x50047e98, the store at 0x50047d30): the
+// accelerometer's values have a pair of their own (0x500486d8). The TG-5s have none.
+// Returns {board: gioPin's, init, callback, gio_slots, id_word, ready, matrix} and, where there is one, turn, acc_init
+// and acc_board, the record of the accelerometer's own pin (accelerometerPin below); undefined where
 // no such string is loaded so; throws where a step finds none or two.
-const COMPASS_FAILED = 'Not success, per_compass_get_asas()', COMPASS_SPAN = 0x40, COMPASS_HEAD = 0x90, COMPASS_TASK = 'COMPASS_MAIN';
+const COMPASS_FAILED = 'Not success, per_compass_get_asas()', COMPASS_SPAN = 0x40, COMPASS_HEAD = 0x90, COMPASS_TASK = 'COMPASS_MAIN', COMPASS_CODE = 0x1000, COMPASS_CALL = 0x80;
+const ACC_TASK = 'ACC_MAIN', ACC_PIN_SPAN = 0x400;
 const ACC_SCALES = [0x2c, 0xe8, 0x03, 0xfc, 0x83, null, null, null, null, 0xfc, 0x83, null, null, null, null, 0xfc, 0x83], ACC_SPAN = 0x100;
 export function compassPin(img, preload) {
   const rule = 'compassPin', { base } = imageBase(img), sites = [];
@@ -1382,10 +1434,62 @@ export function compassPin(img, preload) {
   const cb = cbs[0] - base, words = halfLoads(img.subarray(cb, cb + COMPASS_SPAN), null).map((q) => u32(img, cb + q + 2)), at = words[0] - base;
   const id = objectNameId(img, COMPASS_TASK);
   if (words.length !== 1 || !(at >= 0 && at + 2 <= img.length) || id === null || (img[at] | img[at + 1] << 8) !== id) throw new Error(`${rule}: the callback ${h8(0x50000000 + cb)} loads ${words.map(h8).join(', ') || 'no halfword'}, not the id ${id} of ${COMPASS_TASK}`);
+  const acc = accInit(img, rule), line = acc && accPinSite(img, acc, rule);
+  return { ...gioPin(img, preload, mode, pin, rule), init: 0x50000000 + init, callback: 0x50000000 + cb, id_word: words[0], ready: type ? 0 : 1,
+    ...compassBody(img, base, init, rule), ...(acc && { acc_init: 0x50000000 + acc, acc_board: gioPin(img, preload, line.mode, line.pin, rule).board }) };
+}
+// matrix and turn (compassPin's list above)
+function compassBody(img, base, init, rule) {
+  const end = init + COMPASS_CODE, imm = (from, to, op, mask = 0xff) => { const out = []; for (let p = from; p < to; p++) if (img[p] === 0xfc && (img[p + 1] & mask) === op) out.push([p, u32(img, p + 2)]); return out; };
+  const at = imm(init, end, 0xcc, 0xfc).filter(([, v]) => v >= base && v - base + BODY_BYTES <= img.length && bodyMatrix(img.subarray(v - base, v - base + BODY_BYTES)));
+  if (at.length !== 1) throw new Error(`${rule}: correction tables ${at.map(([, v]) => h8(v)).join(', ') || 'none'} in the code from ${h8(0x50000000 + init)}, want one`);
+  const records = imm(at[0][0], at[0][0] + COMPASS_CALL, 0xdc).map(([, v]) => v + 2);
+  const turns = imm(init, end, 0xdd).filter(([p, v]) => bytesAt(img, p + 6, [0xfc, 0xcc]) && u32(img, p + 8) === v + 3 && imm(p, p + COMPASS_CALL, 0x83).some(([, to]) => records.includes(to)));
+  if (turns.length > 1) throw new Error(`${rule}: turns ${turns.map(([p, v]) => `${h8(v)} at ${h8(0x50000000 + p)}`).join(', ')}, want at most one`);
+  return { matrix: at[0][1], ...(turns.length && { turn: turns[0][1] }) };
+}
+// acc_init's offset (compassPin's list above), or undefined
+function accInit(img, rule) {
   const scales = findBytes(img, ACC_SCALES).filter((q) => u32(img, q + 11) === u32(img, q + 5) + 2 && u32(img, q + 17) === u32(img, q + 5) + 4);
   const acc = scales.map((q) => entryOf(img, q, ACC_SPAN));
   if (acc.length > 1 || (acc.length && (acc[0] === undefined || callsTo(img, acc[0]).length !== 1))) throw new Error(`${rule}: the accelerometer's scales set at ${scales.map((q) => h8(0x50000000 + q)).join(', ')}, want one place in a function called once`);
-  return { ...gioPin(img, preload, mode, pin, rule), init: 0x50000000 + init, callback: 0x50000000 + cb, id_word: words[0], ready: type ? 0 : 1, ...(acc.length && { acc_init: 0x50000000 + acc[0] }) };
+  return acc[0];
+}
+// the pin the accelerometer's init registers (accelerometerPin's list below): its number, the mode function and the
+// callback, offsets
+function accPinSite(img, start, rule) {
+  const { base } = imageBase(img), sites = [];
+  for (const f of new Set(accSteps(img, start, ACC_PIN_SPAN).map((p) => callAt(img, p)?.to).filter((t) => t !== undefined))) for (let p = f; p < f + ACC_SPAN; p++) {
+    const mode = img[p] === 0x80 && bytesAt(img, p + 2, [0x85, 0x05]) ? callAt(img, p + 4) : null, r = mode && p + 4 + mode.len;
+    if (mode && bytesAt(img, r, [0x00, 0x42, 0x04, 0x42, 0x08, 0xfc, 0xcc, null, null, null, null, 0x42, 0x0c, 0x00, 0x42, 0x10, 0x80, img[p + 1]])) sites.push({ p, pin: img[p + 1], mode: mode.to, cb: u32(img, r + 7) - base });
+  }
+  if (sites.length !== 1) throw new Error(`${rule}: ${sites.length} pins registered by the accelerometer's init ${h8(0x50000000 + start)} (${sites.map((x) => h8(0x50000000 + x.p)).join(', ')}), want one`);
+  return sites[0];
+}
+
+// The TG-5s' accelerometer (fact 'acc', form 'pin', and board fact acc_int, src/lab/acc.mjs PinAccelerometer;
+// docs/model-survey.md finding 202), from the module init that compassPin's acc_init gives. No code reads the sample
+// from a cache a task copies, as on the other bodies (accelerometer, src/fw/facts-scan.mjs): the chip's data-ready line
+// is a GIO pin, whose interrupt starts a task that reads one sample and ends, and PER_SLOPE, PER_ROTATE and the
+// compass each register with the module and read its last sample. E129's, D:
+// - one function the init calls sets the pin's mode, `mov P,d0; mov 5,d1; call M`, and registers a record on the
+//   stack, `clr d0; mov d0,(4,sp); mov d0,(8,sp); mov C,d0; mov d0,(12,sp); clr d0; mov d0,(16,sp); mov P,d0` (pin 105,
+//   0x50041f15..0x50041f30): type 0, the pin's high level, so ready is 1 (as compassPin's)
+// - the callback C (0x50042031) disables the pin and starts the task ACC_MAIN by its id word, the one halfword it
+//   loads, which holds the id of the object of that name; main is that task's entry (0x50041be9)
+// - slope and rotate as accelerometer's (accTasks), the objects PER_SLOPE and PER_ROTATE there
+// Read at the port's place of E143's CPU 0 kcb. Returns {form, init, callback, id_word, main, ready, slope, rotate}
+// (compassPin reads the pin's record, board fact acc_int), undefined on a body without a compass (no COMPASS_FAILED: E118,
+// E120, E122, E130 and E133 have the scales of compassPin's form too, X, and their pins' forms are not read) or without
+// such an init; throws where a step finds none or two.
+export function accelerometerPin(img, kcb) {
+  const rule = 'accelerometerPin', { base } = imageBase(img), init = hasString(img, COMPASS_FAILED) ? accInit(img, rule) : undefined;
+  if (init === undefined) return undefined;
+  const { cb } = accPinSite(img, init, rule), words = accSteps(img, cb, COMPASS_SPAN).filter((p) => bytesAt(img, p, [0xfc, 0xac])).map((p) => u32(img, p + 2)), at = words[0] - base, id = objectNameId(img, ACC_TASK);
+  if (words.length !== 1 || !(at >= 0 && at + 2 <= img.length) || id === null || (img[at] | img[at + 1] << 8) !== id) throw new Error(`${rule}: the callback ${h8(0x50000000 + cb)} loads ${words.map(h8).join(', ') || 'no halfword'}, not the id ${id} of ${ACC_TASK}`);
+  const rows = taskRows(img, kcb, rule).filter((r) => r.id === id);
+  if (rows.length !== 1) throw new Error(`${rule}: ${rows.length} static tasks ${id}, want one`);
+  return { form: 'pin', init: 0x50000000 + init, callback: 0x50000000 + cb, id_word: words[0], main: rows[0].entry, ready: 1, ...accTasks(img, kcb, rule, 'PER_SLOPE', 'PER_ROTATE', true) };
 }
 
 // Whether the build holds a touch-panel driver (fact 'touch_panel.driver'; src/lab/display.mjs HAS_TOUCH, which hooks
@@ -1961,16 +2065,45 @@ export function aeResult(img) {
 //   an area       the offsets of its sums, geometry rows (+20) and gains (E143 0x50583f06): 16 rows lie between the
 //                 rows' start and the gains, of 10 bytes on E143, 14 on E146 and E147, whose rows begin with the place
 // black: the selection of the optical black, 16 bytes after the grid's address (D: E143 0x5058434b, E146 0x505645e9).
-// Returns the offsets, or undefined where the body has no such job; throws where it has only a part of the four.
+// movie: how EXP picks a movie's row of its grid table (docs/hle-gaps/4.3.md 4.3.95), seven places on these three
+// bodies, each read by its bytes, once on each (X, a byte scan):
+//   on            whether the camera is at its movie position (E143 0x506e6475), as the reader of the metering mode asks it
+//                 (0x50599f20: the setting 0x8551, this, the setting 0x80a1)
+//   mode, size    the readers of the movie mode and of its resolution code, by their settings 0xf021 and 0xf031 (E143
+//                 0x5059a54a, 0x5059a579)
+//   pick          the capture mode of an exposure packet, its group word in `group` (E143 0x50569e4e, 0x62a91d30)
+//   kind, row     the table's kind of a capture mode (0x5056b7c9) and its row (0x5056c663)
+// place: how TAKE places the spot (the same section), read at the one filler of its exposure block and in it:
+//   fn, at        the filler (E143 0x5059880d, called at 0x50597815 with the metering mode and the spot's kind) and where
+//                 in its block the place's 16 bytes go (+20)
+//   mode, spot    the readers of the metering mode and of the spot's kind (0x50599f20, 0x50599f61)
+//   user          the place the user interface gives (0x62abdb38), as the placer 0x50599a99 loads it
+// Returns the offsets, or undefined where the body has no such job; throws where it has only a part of them.
 const METER_STATE = [0x70, 0xa0, 0x01, 0xc8, 0x05, 0xcc, null, null, 0x80, 0x02, 0x60];
 const METER_FILL = [0x9a, null, 0xf1, 0x6a, 0xf8, 0x62, null, 0x97, 0xf0, 0x73, 0xf8, 0x62, null, 0x95, 0x12, 0xf8, 0x73, 0x02, 0xf8, 0x02, null, 0xf1, 0x7d,
   0xf8, 0x13, 0x04, 0x00, 0xf8, 0x13, 0x08, 0x70, 0xfa, 0xd2, null, null, 0xf8, 0x13, 0x0c, 0xfa, 0x44, null, null, 0x90, 0x10, 0xf1, 0x7c, 0xcd, null, null, null, null,
   0xf1, 0xe8, 0x95, 0x14, 0xf1, 0x7d, 0x2c, 0xb8, 0x00, 0xe8, 0x61, 0x70, 0x23, 0x28, 0xf8, 0x11, 0x04, 0xf8, 0x60, null, 0x85, null, 0xf8, 0x71, 0x0a, 0xf8, 0x60, null, 0xf8, 0x71, 0x0c,
   0xfa, 0x00, null, null, 0xf8, 0x71, 0x08];
-// (after `mov FACES,a1`, the counts' place behind it an 8-bit or, on E147, a 16-bit immediate)
-const METER_SPOTS = [[0x90, null], [0x24, null, null]].map((n) => [0xf1, 0x69, 0xf0, 0x41, ...n, 0xfa, 0x53, null, null, 0xf1, 0x74, 0xf8, 0x40, 0x01]);
+// (after `mov FACES,a1`, the counts' place behind it an 8-bit or, on E147, a 16-bit immediate; the area the spot is
+// taken from follows the two counts at +4)
+const METER_SPOTS = [[0x90, null], [0x24, null, null]].map((n) => [0xf1, 0x69, 0xf0, 0x41, ...n, 0xfa, 0x53, null, null, 0xf1, 0x74, 0xf8, 0x40, 0x01,
+  0xfa, 0x53, null, null, 0xf0, 0x40, 0xfa, 0x53, null, null, 0xf8, 0x40, 0x04]);
 const METER_ZOOM = [0xfa, 0x62, null, null, 0x9c, 0xf8, 0x93, 0x0c];
 const METER_AREA = [0xf1, null, 0xfa, 0xc0, null, 0x00, 0x42, null, 0xf1, null, 0x28, 0x14, 0x42, null, 0xf1, null, 0xfa, 0xc0, null, 0x00, 0x42, null, 0xfa];
+const CALL32 = [0xdd, null, null, null, null, 0x00], METER_MODE = [0xfc, 0xcc, 0x51, 0x85, 0x00, 0x00, 0xfc, 0xa0, null, null, null, null, 0x04, 0xdd, null, null, null, null, 0xc0, 0x0c, 0x14, 0xa0, 0x01, 0xc8, 0x0e,
+  0xdd, null, null, null, null, 0x00, 0x04, 0x14, 0xa0, 0x00, 0xc9, 0x19, 0xfc, 0xcc, 0xa1, 0x80, 0x00, 0x00];
+const METER_MOVIE = {
+  mode: [...CALL32, 0x00, 0x14, 0xa0, 0x00, 0xc9, 0x1c, 0xfc, 0xcc, 0x21, 0xf0, 0x00, 0x00],
+  size: [0x82, ...CALL32, 0x00, 0x14, 0xa0, 0x00, 0xc9, 0x1d, 0xfc, 0xcc, 0x31, 0xf0, 0x00, 0x00],
+  pick: [0x92, 0x97, 0x3d, 0x51, 0xcd, null, null, 0xf0, 0x24, 0xf8, 0x02, 0x1c, 0xa0, 0x00, 0xc9, 0x0a, 0x58, 0x04, 0x63, 0xf8, 0xbc, 0x08, 0xca, 0x08, 0x58, 0x0c, 0x63, 0xf8, 0xbc, null,
+    0xf8, 0x73, 0x04, 0x00, 0xf8, 0x13, 0x08, 0xdf, 0x30, 0x1c, 0x93, 0x47, 0x0c, 0x43, 0x10, 0x23, 0x40, 0x73, 0xf0, 0x03, 0xfc, 0xa7, null, null, null, null, 0x9a, 0x08],
+  kind: [0x9a, 0x08, 0xf1, 0x72, 0xf8, 0x4e, 0x03, 0xf8, 0x4a, 0x21, 0x1d, 0xf1, 0xe9, 0xf8, 0x4a, 0x22, 0x4a, 0x04, 0xf8, 0x4a, null, 0x4a, 0x08],
+  row: [0x3c, 0x20, 0x0c, 0x74, 0x3c, 0x50, 0x64, 0xcd, 0x3e, 0x00, 0x00, 0x00, 0xdf, 0x00, 0x08] };
+// (the filler's call, the call of the placer in it, the two readers' calls, the placer's load of the user's place)
+const METER_PLACE = [0xf8, 0x41, 0x17, 0xf8, 0x45, 0x0e, 0xcd, null, null, 0xf0, 0x8c, 0xdf, 0x20, 0x08];
+const METER_PLACER = [0x5d, 0x04, 0x5c, 0x08, 0x21, null, 0x8c, 0xcd, null, null, 0xf0, 0x10];
+const METER_SPOT = [0xcd, null, null, 0x00, 0x04, 0x5c, 0x0c, 0xf8, 0x50, 0x0e, 0xcd, null, null, 0x00, 0x04, 0xca];
+const METER_USER = [0xfc, 0xdd, null, null, null, null, 0x3c, 0x20, 0x18, 0x85, 0xfc, 0xdb, 0xf0];
 export function aeMeter(img) {
   const u16 = (o) => img[o] | img[o + 1] << 8, one = (pat, what) => oneAt(img, pat, 'aeMeter', what);
   const at = { state: one(METER_STATE, 'metering jobs'), fill: one(METER_FILL, 'copies of the metering request'), zoom: one(METER_ZOOM, 'reads of the metered zoom'), area: one(METER_AREA, 'readers of the metered areas') };
@@ -1997,8 +2130,147 @@ export function aeMeter(img) {
   if (img[f + 12] !== img[f + 6] + 2 || spots === null) no('the request it copies');
   const gains = img[at.area + 18], sums = img[at.area + 4], row = (gains - 20) / 16;
   if (!Number.isInteger(row) || row < 10 || sums !== gains + 8) no('the areas it reads');
+  const movie = Object.fromEntries(Object.entries(METER_MOVIE).map(([k, pat]) => { const o = one(pat, `${k} functions of the movie's grid`); return o === null ? no(`the movie's ${k}`) : [k, 0x50000000 + o]; }));
+  const mode = one(METER_MODE, 'readers of the metering mode') ?? no('its mode\'s reader');
+  movie.on = 0x50000000 + callAt(img, mode + 25).to;
+  const filler = callAt(img, (one(METER_PLACE, 'calls of the exposure block\'s filler') ?? no('its spot\'s place')) + 6).to;
+  const placer = oneAt(img, METER_PLACER, 'aeMeter', 'placers of the spot', filler, filler + 0x140) ?? no('its spot\'s placer');
+  const reads = one(METER_SPOT, 'readers of the spot\'s kind') ?? no('its spot\'s kind'), into = callAt(img, placer + 7).to;
+  const user = oneAt(img, METER_USER, 'aeMeter', 'loads of the user\'s place', into, into + 0x40) ?? no('the user\'s place');
+  if (callAt(img, reads + 10).to !== mode) no('one reader of its mode');
+  const place = { fn: 0x50000000 + filler, at: img[placer + 5], mode: 0x50000000 + mode, spot: 0x50000000 + callAt(img, reads).to, user: u32(img, user + 2) };
+  movie.group = u32(img, movie.pick - 0x50000000 + METER_MOVIE.pick.indexOf(0xa7) + 1);
   return { job: 0x50000000 + entry, state, record, buffers, std: img[f + std], cells, grid, black: grid + 16, areas: win + u16(f + 33), area: { row, gains, sums },
-    zoom: u16(at.zoom + 2), offset: u16(f + METER_FILL.length - 5), spots };
+    zoom: u16(at.zoom + 2), offset: u16(f + METER_FILL.length - 5), spots, movie, place };
+}
+
+// The metering job of the 16 bodies aeMeter knows nothing of (fact 'ae_meter_old', src/lab/camapp.mjs S-METER;
+// docs/model-survey.md 201). They have no request ring and no job address in a message: a task waits on an event flag
+// and calls the job, which takes no argument and reads its request through pointers in uncached statics. Read in this
+// order, each part from the one before (D, E144's addresses unless another is named):
+//   loop      the task, `mov sp,a2; add n,a2; ..; mov -1,d0; mov d0,(4,sp); movhu (FLAG),d0; mov a2,a0; exth d0; mov
+//             MASK,d1; mov 1,a1; call OlyEvWt` (0x504232b1): the mask is 0xff000000, for two jobs on the bits 0x01000000
+//             and 0x02000000, or 1 for the one job of E118 (0x5059f738) and E120
+//   job, kind the first function the loop calls whose head loads a word of the uncached statics and tests it for 0 and
+//             1 (0x5042f11b); that word is stored 0 and 1 by the request's two fillers (0x5042f077, 0x5042f0ff)
+//   request   the four pointers to its blocks, the last of them the first word loaded on the branch of kind 0: the
+//             grid's block, the settings (on the frame form two bytes), the areas, the exposure
+//   record    the record's static: its two grid pointers are the first pair of words the job loads after that, at +112
+//             of the record or, where it keeps a second ESP at +2 (aeResult), at +116; the record's own address is a
+//             literal of the job. The job keeps the pointers, puts CPU 2's buffers in their place and copies both grids
+//             back at the end (not on E118 and E120, which have the pointers alone)
+//   frame     true where the exposure's block holds a pointer to the frame's own block (`mov (428,a1),a1`, 0x5042f19a:
+//             E139, E140, E142, E144, E148), whose +50 (E148 +48) is the zoom, +172 the correction, +212 the cell
+//             reference, +224 the number of areas and +410 the use of an area; else the settings' and the exposure's
+//             blocks have them
+//   mode, areas_used, std, std2   in the exposure's block: the capture mode (a word), the number of areas (a byte; in
+//             the frame's block where there is one), std and the one the lower limits are taken from (null on E129,
+//             E132 and E145, which use std); use: the use of an area in the settings (+208 or +200;
+//             null on E120, whose job loads none, 0x50584860 on)
+//   zoom      in the frame's block, or behind the exposure's first pointer (E137 0x50416a68 +16, E118 0x505adb85 +26)
+//   areas     the areas' offset in the grid's block; the gain is at areas - 4 and its enable at areas - 2
+//   state     the state kept from one evaluation to the next, the state_size bytes before the gain
+//   rows14, frames2   the capture modes read as 14 rows of 18 instead of 18, and the one read from two frames (null
+//             where the reader has none, E129, E132 and E145)
+//   low       how far below std a cell's lower limit lies (`add -921,d0`, 0x5040ae94; a positive number, as the port's
+//             table keeps no sign); the upper one is std + 691 everywhere (0x5040ae75)
+//   linear    true where a plane's word is linear and the job takes the logarithm (E118, E120, E122): they do not have
+//             the function `BV = word - reference + std + correction` (0x5040b32f)
+//   target    the level the exposure aims at, of 4095, or of 1023 where it is 161: the factor of the shutter ratio
+//             (0x5041ea11, E118 0x5059c218)
+// Returns the values, or undefined where no such loop calls such a job (E143, E146, E147); throws where a part is
+// missing or found twice.
+const OLD_WAIT = [0x80, 0xff, 0x42, 0x04, 0xfc, 0xac, null, null, null, null, null, 0x18];
+const OLD_TARGETS = [[0x1d, 0xf6, 0x07, 0xea, 0xf1, 0x0b, 0x8e, 0xf8, 0xc6, 0x02, 0xfb, 0x16, null, null, 0xcd], [0x1d, 0xf6, 0x07, 0xf2, 0xd3, 0xe0, 0x85, 0x04, 0xf2, 0x67, 0xfb, 0x03, null, null, 0xf1, 0x03],
+  [0xef, 0xf6, 0x04, 0xf2, 0xd0, 0x85, 0x04, 0xf2, 0x64, 0xfb, 0x00, null, null, 0xf1, 0xe2]];
+const OLD_LOG = [0xf1, 0x11, 0xe1, 0xf1, 0xd4, 0xe4, 0x18, 0xde, 0x80, 0x04];           // the function `linear` is told by
+const OLD_JOB_SPAN = 0xe00, OLD_CELLS_SPAN = 0x40000;                                     // the job with its helpers; the cells' library lies before it
+export function aeMeterOld(img) {
+  const rule = 'aeMeterOld', u16 = (o) => img[o] | img[o + 1] << 8, D = (o) => h8(0x50000000 + o), s16 = (o) => u16(o) << 16 >> 16;
+  const uncached = (v) => v >>> 28 === 0xa, bit = (o) => (bytesAt(img, o, [0x85, 0x01, 0x95, 0x01]) ? 1 : bytesAt(img, o, [0xfc, 0xcd, 0, 0, 0, 0xff, 0x95, 0x01]) ? 0x01000000 : null);
+  // the kind word a function's head tests, or null
+  const kindOf = (f) => {
+    for (let o = f; o < f + 0x40; o++) {
+      if (img[o] !== 0xfc || img[o + 1] !== 0xa4 || !uncached(u32(img, o + 2))) continue;
+      const q = o + 6 + (bytesAt(img, o + 6, [0x9f, 0x00, 0x4f]) ? 4 : 0);                       // (F, E: `mov 0,a3; mov a3,(n,sp)`)
+      if (bytesAt(img, q, [0xa0, 0x00, 0xc8, null, 0xa0, 0x01])) return { at: o, word: u32(img, o + 2) };
+    }
+    return null;
+  };
+  const found = new Map();
+  for (const w of findBytes(img, OLD_WAIT)) {
+    const mask = bit(w + OLD_WAIT.length);
+    if (mask === null) continue;
+    for (let p = w + 0x20; p < w + 0x120; p++) {
+      const c = callAt(img, p), k = c && c.to > 0 && c.to < img.length ? kindOf(c.to) : null;
+      if (k) { found.set(c.to, { w, mask, k }); break; }
+    }
+  }
+  if (!found.size) return undefined;
+  if (found.size > 1) throw new Error(`${rule}: ${found.size} metering jobs (${[...found.keys()].map(D).join(', ')}), want one`);
+  const [[job, { w, mask, k }]] = found, no = (what) => { throw new Error(`${rule}: the metering job at ${D(job)} without ${what}`); };
+  let loop = null;
+  for (let p = w - 0x10; p < w; p++) if (bytesAt(img, p, [0x3e, 0x22]) && isRet(img, p - 3)) loop = p;
+  if (loop === null) no("its task's entry");
+  for (const head of [[0x00], [0x80, 0x01]]) if (!findBytes(img, [...head, 0xfc, 0x81, ...le32(k.word)]).length) no(`a filler that stores its kind ${head.length - 1}`);
+  // the job's instructions, with its helpers behind it
+  const ins = [];
+  for (let p = job; p < job + OLD_JOB_SPAN;) { ins.push(p); p += insnLength(img[p], img[p + 1]); }
+  const from = ins.indexOf(k.at) + 1, first = (pat, a = job, b = job + OLD_JOB_SPAN) => ins.find((p) => p >= a && p < b && bytesAt(img, p, pat)) ?? null;
+  const one = (pats, what, a, b) => {
+    const at = ins.filter((p) => p >= (a ?? job) && p < (b ?? job + OLD_JOB_SPAN) && pats.some((x) => bytesAt(img, p, x)));
+    if (at.length !== 1) no(`one ${what} (${at.length})`);
+    return at[0];
+  };
+  // absolute loads and literals of the job's own code
+  const loads = ins.slice(from).filter((p) => p < job + 0x300 && img[p] === 0xfc && img[p + 1] >= 0xa0 && img[p + 1] <= 0xa7 && uncached(u32(img, p + 2)));
+  if (!loads.length) no('its request');
+  const request = u32(img, loads[0] + 2) - 12, words = new Set(loads.map((p) => u32(img, p + 2)));
+  if (![0, 4, 8].every((n) => words.has(request + n))) no('the four pointers of its request');
+  const pair = loads.map((p) => u32(img, p + 2)).find((v) => (v < request || v > request + 0x40) && v !== k.word && words.has(v + 4));
+  const literal = (v) => ins.some((p) => img[p] === 0xfc && [0xcc, 0xcd, 0xce, 0xcf, 0xdc, 0xdd, 0xde, 0xdf].includes(img[p + 1]) && u32(img, p + 2) === v >>> 0);
+  const grids = pair === undefined ? [] : [112, 116].filter((n) => literal(pair - n));
+  if (grids.length !== 1) no('its record');
+  const frame = first([0xfa, 0x25, 0xac, 0x01]) !== null, end = job + 0x300, out = {};
+  if (frame) {
+    out.mode = img[one([[0xf8, 0x01, null, 0x42, 0x2c]], 'capture mode', job, end) + 2];
+    out.std = img[one([[0xf8, 0x61, null, 0xf8, 0x73, 0x0a]], 'std', job, end) + 2];
+    out.std2 = img[one([[0xf8, 0x61, null, 0xf8, 0x73, 0x0c]], 'std of the first grid', job, end) + 2];
+    // the face part's block begins at +8 (`mov 8,An`); the zoom is its one halfword kept as it is, `movhu (n,a0),d0; movhu
+    // d0,(abs)`, on E148 `mov n,a0; ..; movhu (a0),d0; movhu d0,(abs)` (0x50434eb2)
+    const block = ins.find((p) => p < end && [0x90, 0x95].includes(img[p]) && img[p + 1] === 8) ?? no('its zoom');
+    const kept = ins.find((p) => p > block && p < end && (bytesAt(img, p, [0xf8, 0x60, null, 0xfc, 0x83]) || bytesAt(img, p, [0xf0, 0x60, 0xfc, 0x83]))) ?? no('its zoom');
+    out.zoom = 8 + (img[kept] === 0xf8 ? img[kept + 2] : img[(ins.findLast((p) => p > block && p < kept && img[p] === 0x90) ?? no('its zoom')) + 1]);
+  } else {
+    const use = ins.find((p) => p < end && img[p] === 0xfa && (img[p + 1] & 0xfc) === 0x48 && img[p + 3] === 0);
+    out.use = use === undefined ? null : u16(use + 2);
+    out.areas_used = img[(first([0xf8, 0x44], job, end) ?? no('its number of areas')) + 2];
+    out.mode = img[(first([0xf8, 0x00], job, end) ?? first([0xf8, 0x0c], job, end) ?? no('its capture mode')) + 2];
+    const std = first([0xf8, 0x68], job, end) ?? no('its std'), second = first([0xf8, 0x68], std + 1, std + 0x18);
+    out.std = img[std + 2];
+    out.std2 = second === null ? null : img[second + 2];
+    out.zoom = img[one([0, 1, 2, 3].flatMap((a) => [1, 2, 3].map((b) => [0xf8, 0x68 | a, null, 0xf8, 0x78 | b, 0x0e])), 'zoom') + 2];
+  }
+  const areas = u16(one([[0x24, null, 0x02, 0xf1, 0x74, 0x43, null, 0xf0], [0x24, null, 0x02, 0xf1, 0x78, 0x43, null, 0xf0], [0xfa, 0xc0, null, 0x02, 0x63]], 'offset of the areas') + (frame ? 2 : 1));
+  const state_size = u16(one([[0x9c, 0x2c, null, 0x02, 0xdd]], 'copy of the kept state') + 2);
+  // the capture modes: one or three `cmp MODE,Dn; beq` to one place with a jump behind them, then the one with `bne`
+  const test = (p, cond) => (img[p] >> 4 === 0xa && (img[p] & 3) === (img[p] >> 2 & 3) && img[p + 2] === cond ? { reg: img[p] & 3, mode: img[p + 1], to: p + 2 + (img[p + 3] << 24 >> 24) } : null);
+  const chains = ins.filter((p) => !test(p - 4, 0xc8)).map((p) => { const c = []; for (let q = p, t; (t = test(q, 0xc8)) && (!c.length || t.to === c[0].to && t.reg === c[0].reg); q += 4) c.push(t); return { p, c, q: p + 4 * c.length }; })
+    .filter(({ c, q, p }) => (c.length === 1 || c.length === 3) && p > job + 0x40 && c.every((t) => t.mode > 0) && (img[q] === 0xcc || img[q] === 0xdc) && ins.some((r) => r > q && r < q + 0x18 && test(r, 0xc8)?.mode === 1));
+  if (chains.length !== 1) no(`one test of the modes with 14 rows (${chains.length})`);
+  const { q, c } = chains[0], two = ins.filter((p) => p > q && p < q + 0x200).map((p) => test(p, 0xc9)).filter((t) => t && t.reg === c[0].reg && t.mode > 1);
+  if (two.length > 1) no(`one mode of two frames (${two.length})`);
+  // the limits: `add 691,Dn` and, within 0x20 bytes, `add LOW,Dm`
+  const cells = Math.max(0, job - OLD_CELLS_SPAN), low = new Set();
+  for (const p of findBytes(img, [0xfa, null, 0xb3, 0x02])) {
+    if (p < cells || p > job || (img[p + 1] & 0xfc) !== 0xc0) continue;
+    for (let r = p + 4; r < p + 0x20; r++) if (img[r] === 0xfa && (img[r + 1] & 0xfc) === 0xc0 && s16(r + 2) < -0x100) low.add(-s16(r + 2));
+  }
+  if (low.size !== 1) no(`one lower limit (${[...low].join(', ') || 'none'})`);
+  const targets = OLD_TARGETS.flatMap((pat) => findBytes(img, pat).map((p) => u16(p + pat.indexOf(null))));
+  if (targets.length !== 1) no(`one target level (${targets.length})`);
+  return { loop: 0x50000000 + loop, job: 0x50000000 + job, flag: u32(img, w + 6), bit: mask, kind: k.word, request, record: pair - grids[0], grids: grids[0], frame, ...out,
+    areas, state: areas - 4 - state_size, state_size, rows14: c.map((t) => t.mode), frames2: two[0]?.mode ?? null, low: [...low][0], linear: !findBytes(img, OLD_LOG).some((p) => p > cells && p < job), target: targets[0] };
 }
 
 // The event that ends a GUI animation (fact 'gui_events.animation_end', src/lab/camapp.mjs S-ANIMATION; docs/hle-gaps/

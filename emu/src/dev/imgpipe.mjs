@@ -274,6 +274,15 @@
 //           source's part is the destination's size and there is no cross term (0x50478395..0x504783dc), so the picture
 //           passes 1:1 from +0xb550's first pixel (A-IMGPIPE-6). +0xb548 is the source buffer's size (X: 608 x 416
 //           around the 600 x 400), which may pass the destination's
+//           A source of the image format 3079 (docs/hle-gaps/4.8.md 4.8.57; X, E143, E146 and E147: Play Movie's scale of
+//           each decoded picture to the player's own buffer, 1280 x 720 to 900 x 506 with the prefilter): the packing's
+//           case for the format's class 3 and its low five bits 7 (0x50479a5d..0x50479a75 -> 0x50479c83) writes
+//           +0x470 = 0, +0x47c = 23, +0x480 = 2, +0x484 = 0x20001 (two planes) and +0xb554 the second address less the
+//           first >> 4 (0x50479cb2..c4), and the pitch is in units of 128 pixels (+0x46c, the packing's division by the
+//           record's byte +61, 0x504798fe..0x50479912; X: 11 for 1408). A-IMGPIPE-25 (I): the second plane has half the
+//           rows at the same pitch, Cb Cr pairs as the output's (A-IMGPIPE-7), and each of its rows serves two of the
+//           luma (as A-IMGPIPE-20). Bit 16 of +0x47c, which the format's bit 8 sets (0x50479cf3..0x50479d08), is
+//           refused (none seen)
 // The full-size decode and its scale (docs/hle-gaps/4.3.md 4.3.38; X, E143 under camapp 3: OK in single playback, before
 // the playback wizard is drawn): the decode's go and words with masks A 0x80001, B 0x100001, C 0x107 (A bits 8 and 9
 // clear: the set-up writes neither the prefilter's nor the map's page), the destination the source's size (+0xb5a0 =
@@ -544,6 +553,8 @@ const MEM_A_FULL = 0x80001;
 const MEM_PF_NEED = [P.pf, P.pfx, P.pfx2, P.pfy, P.pfy2, P.pf_b, P.pfx_b, P.pfx2_b, P.pfy_b, P.pfy2_b];
 const MEM_GO = [[0x034, 0x100001], [0x03c, 0], [0x0cc, 0], [0x024, 0x80000], [0x220, 1], [0x13c, END_BIT], [0x0e8, 0x100000]];
 const MEM_INPUT = [[0x470, 0x10000], [0x474, 0x76543210], [0x47c, 4], [0x480, 1], [0x484, 0x10000]];
+// (the image format 3079 as a source: the input code 23 of two planes, 0x50479c83..0x50479cde; A-IMGPIPE-25)
+const PLANAR_INPUT = [[0x470, 0], [0x474, 0x76543210], [0x47c, 23], [0x480, 2], [0x484, 0x20001]];
 const MEM_PITCH = 0x46c, MEM_HALF = 0xb554;
 // the development programs (docs/hle-gaps/4.3.md 4.3.85): the mask A's bit for the page +0x3400 (0x50481d6a ->
 // 0x504825de), which only the programs of a Bayer source have (the still's 0x80051, High Res Shot's 0x803d1; X)
@@ -716,6 +727,7 @@ export class ImgPipe {
     this.waiting = false;              // the codec stopped at the stream's limit
     this.mm_bank0 = null;              // () => {base, block, count} of MM's bank 0, or null (src/lab/playmod.mjs)
     this.runs = 0; this.touched = false;
+    this.planar_sources = 0;           // the memory program's runs from a source of the image format 3079 (A-IMGPIPE-25)
     this.direct_runs = 0; this.memory_runs = 0; this.full_runs = 0;   // the direct and the memory program's runs (A-IMGPIPE-3, A-IMGPIPE-4), those without the map (A-IMGPIPE-6)
     this.planar_runs = 0;              // the runs into the image format 3079's two planes (A-IMGPIPE-7)
     this.luma_runs = 0;                // the runs into the image format 3076's one plane (A-IMGPIPE-22)
@@ -1293,8 +1305,8 @@ export class ImgPipe {
   }
   // The memory program's go (0x5048198b with the mask C 0: no codec; the job's byte +182 0, so +0x220 = 1 at
   // 0x50481b83, and +0x0f4 = 0, a3 set only with the codec's start): the input unit reads a picture of the image format
-  // 3074 from memory and the resizer scales it into the destination (A-IMGPIPE-4). coded: the scaled encode's half
-  // (startEncode checked its go)
+  // 3074 (or 3079, A-IMGPIPE-25) from memory and the resizer scales it into the destination (A-IMGPIPE-4). coded: the
+  // scaled encode's half (startEncode checked its go)
   startMemory(coded = false) {
     const r = (o) => this.r(o);
     const bad = coded ? [] : MEM_GO.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
@@ -1304,12 +1316,14 @@ export class ImgPipe {
     const need = [...MEM_NEED.filter((o) => !(copy && MAP_PF.has(o))), ...(pfon ? MEM_PF_NEED : []), ...(pre ? Object.values(PRE) : [])].filter((o) => !this.written.has(o));
     if (need.length) return `the memory program's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
     if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
-    const ibad = MEM_INPUT.filter(([o, v]) => r(o) !== v);
-    if (ibad.length) return `the input unit's ${ibad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}: only a 3074 picture from memory is modelled`;
-    const w = r(P.src_size) & 0xffff, h = r(P.src_size) >>> 16, ppx = ((r(MEM_PITCH) >>> 3) & 0x3fff) * PITCH_UNIT, src = (r(P.src) << 4) >>> 0;
-    if (!w || !h || (w & 1) || ppx < w) return `the source's ${w} x ${h} at a pitch of ${ppx} pixels`;
-    if (r(MEM_HALF) !== (ppx * h) >>> 4) return `the source's +0xb554 ${hex8(r(MEM_HALF))} is not its pitch times its height / 16 (${hex8((ppx * h) >>> 4)})`;
-    const spitch = ppx * 2, sbytes = w * 2;
+    const planar = !coded && PLANAR_INPUT.every(([o, v]) => r(o) === v);
+    const ibad = planar ? [] : MEM_INPUT.filter(([o, v]) => r(o) !== v);
+    if (ibad.length) return `the input unit's ${ibad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}: only a picture of the image format 3074 or 3079 from memory is modelled`;
+    const w = r(P.src_size) & 0xffff, h = r(P.src_size) >>> 16, ppx = ((r(MEM_PITCH) >>> 3) & 0x3fff) * (planar ? PITCH_BYTES : PITCH_UNIT), src = (r(P.src) << 4) >>> 0;
+    if (!w || !h || (w & 1) || ppx < w || (planar && (h & 1))) return `the source's ${w} x ${h} at a pitch of ${ppx} pixels`;
+    if (planar ? r(MEM_HALF) < (ppx * h) >>> 4 : r(MEM_HALF) !== (ppx * h) >>> 4) return `the source's +0xb554 ${hex8(r(MEM_HALF))} is not its pitch times its height / 16 (${hex8((ppx * h) >>> 4)})${planar ? ' or more' : ''}`;
+    const spitch = planar ? ppx : ppx * 2, sbytes = planar ? w : w * 2, src2 = planar ? (src + (r(MEM_HALF) << 4)) >>> 0 : null;
+    if (planar && !this.bus.span(src2, (h / 2 - 1) * spitch + w)) return `the source's ${h / 2} chroma rows of ${w} bytes from ${hex8(src2)} (pitch ${spitch}) are not on the bus's memory`;
     if (!this.bus.span(src, (h - 1) * spitch + sbytes)) return `the source's ${h} rows of ${sbytes} bytes from ${hex8(src)} (pitch ${spitch}) are not on the bus's memory`;
     // (a still's codec buffer, E143 0xfacc8b80, 0x5054bdf6, is not on the bus: the codec's picture stays inside the model)
     const output = (dw, dh) => this.output(dw, dh, !(coded && this.still));
@@ -1327,8 +1341,8 @@ export class ImgPipe {
     const m = fx || fy ? 2 : 0;
     const c0 = pre ? 0 : 2 * Math.max(0, (map.x0 >>> 13) - m), r0 = pre ? 0 : Math.max(0, (map.y0 >>> 12) - m);
     const pw = pre ? w : Math.min(w, 2 * ((map.x1 >>> 13) + 2 + m)) - c0, ph = pre ? h : Math.min(h, (map.y1 >>> 12) + 2 + m) - r0;
-    // the 3074 pairs Y Cb Y Cr into planes at their own resolution
-    let cw = pw >> 1, [sy, sb, sr] = this.pairs(src + r0 * spitch + 2 * c0, spitch, pw, ph);
+    // the 3074 pairs Y Cb Y Cr, or the 3079 planes, into planes at their own resolution
+    let cw = pw >> 1, [sy, sb, sr] = planar ? this.planes(src, src2, spitch, c0, r0, pw, ph) : this.pairs(src + r0 * spitch + 2 * c0, spitch, pw, ph);
     // the reduction unit (A-IMGPIPE-8), the map's source the reduced picture, as in the decode
     const pic = { components: [[pw, sy], [cw, sb], [cw, sr]].map(([width, samples]) => ({ width, height: ph, samples })) };
     const red = pre ? this.reduce(pic) : null;
@@ -1349,9 +1363,10 @@ export class ImgPipe {
     this.runs += 1;
     this.memory_runs += 1;
     if (copy) this.full_runs += 1;
+    if (planar) this.planar_sources += 1;
     if (red) this.reduced_runs += 1;
     if (red?.partial) this.partial_runs += 1;
-    this.pend({ n: this.runs, t_ns: this.clock.t, memory: true, ...(copy ? { full: true } : {}), src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
+    this.pend({ n: this.runs, t_ns: this.clock.t, memory: true, ...(copy ? { full: true } : {}), ...(planar ? { src_format: 3079, src2 } : {}), src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
       step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy], ...(red ? { reduction: red.codes, reduced: red.size } : {}), ...(whole ? {} : { part: true }) }, resample(sy, sb, sr, rw, cw, at), map);
     this.due = this.clock.t + RUN_NS;
     return null;
@@ -1379,6 +1394,18 @@ export class ImgPipe {
         const o = 2 * x, c = y * cw + (x >> 1);
         sy[y * w + x] = row[o]; sb[c] = row[o + 1]; sy[y * w + x + 1] = row[o + 2]; sr[c] = row[o + 3];
       }
+    }
+    return [sy, sb, sr];
+  }
+  // the part of w x h from (x0, y0) of a 3079 picture in memory (luma at y, the Cb Cr pairs at c, one pitch) as the planes
+  // of a 4:2:2 picture, each chroma row for its two luma rows (A-IMGPIPE-25)
+  planes(y, c, pitch, x0, y0, w, h) {
+    const cw = w >> 1, row = new Uint8Array(w), sy = new Uint8Array(w * h), sb = new Uint8Array(cw * h), sr = new Uint8Array(cw * h);
+    for (let j = 0; j < h; j++) {
+      this.bus.read(y + (y0 + j) * pitch + x0, row);
+      sy.set(row, j * w);
+      this.bus.read(c + ((y0 + j) >> 1) * pitch + x0, row);
+      for (let i = 0; i < cw; i++) { sb[j * cw + i] = row[2 * i]; sr[j * cw + i] = row[2 * i + 1]; }
     }
     return [sy, sb, sr];
   }

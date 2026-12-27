@@ -5,13 +5,15 @@
 //   the input   {type: 'sound', source: null} (silence) or {type: 'sound', source: {tone, level}}: tone in Hz and level
 //               in dB below full scale of the sine's peak, each a number for both channels or [left, right]; a level
 //               null is a silent channel. The session token sound:tone=1000,level=-12 is the same (host/session.mjs)
-//   the level   is the level of the samples the port records, after the codec: A-SOUNDIN-1. The codec's gains are
-//               S-WM8946's registers, kept and not applied. MODE_MIC_LEVEL (650) at 0, 5 and 10 before the input
-//               opens gives the same register writes there (0x15 and 0x16, the ADC volume, 0x1c0) and the same meters
-//               (X, the setting written through its setter); where the firmware applies it is not read (?)
+//   the level   on the built-in microphone is the level of the samples E143 records with its sound recording level
+//               (MODE_MIC_LEVEL, 650) at 0: A-SOUNDIN-2. The sound IC's input gains are applied against that point
+//               (codecgain.mjs micGain): the setting's -10 to +10 are -30 to +7.5 dB there, a muted input is silent,
+//               and what passes full scale is clipped. On another input (the microphone jack) it is the level of the
+//               recorded samples whatever the registers have: A-SOUNDIN-1. There the driver also switches a stage in
+//               front of the chip with the level (0x50aaf8e7, D), whose gain is not known
 //   the time    a sample is the sine at its own lab time (phase 0 at lab time 0), so slots join without a step, and a
 //               replay whose input runs some microseconds later records the same samples but for one slot at most
-//   the slot    takes the source there is when the slot ends (at most 4 ms after the input)
+//   the slot    takes the source there is when the slot ends (at most 4 ms after the input), and the gains then
 export const TONE_HZ = [20, 20000], LEVEL_DB = [-96, 0];
 export const TONE_DEFAULT = 1000, LEVEL_DEFAULT = -20;
 
@@ -39,20 +41,24 @@ export function soundSource(source) {
 
 // the source on the port: fill() writes a slot's samples (signed, little-endian, left then right)
 export class SoundIn {
-  constructor(source) { this.source = soundSource(source); this.slots = 0; }
-  fill(bytes, t0_ns, { rate, channels, bytes: width }) {
+  // gain(): what the sound IC adds to each side's level in dB (null: silence), or null where that is not known
+  constructor(source, gain = () => null) { this.source = soundSource(source); this.gain = gain; this.slots = 0; this.ungained = 0; }
+  // chip false: a recording the port's RX does not hear (S-MOVFILE), whose input the lab's sound IC has not opened: the
+  // source at its own level, as with the recording level at 0
+  fill(bytes, t0_ns, { rate, channels, bytes: width }, chip = true) {
     if (this.source === null) return;
-    const full = 2 ** (8 * width - 1) - 1, frame = channels * width;
+    const gain = chip ? this.gain() : null, full = 2 ** (8 * width - 1) - 1, frame = channels * width;
     for (let ch = 0; ch < 2; ch++) {
       const db = this.source.level[ch], hz = this.source.tone[ch];
-      if (db === null) continue;
-      const peak = full * 10 ** (db / 20), turns0 = (hz * (t0_ns / 1e9)) % 1;
+      if (db === null || gain?.[ch] === null) continue;
+      const peak = full * 10 ** ((db + (gain?.[ch] ?? 0)) / 20), turns0 = (hz * (t0_ns / 1e9)) % 1;
       for (let i = 0, at = ch * width; at < bytes.length; i++, at += frame) {
-        const v = Math.round(peak * Math.sin(2 * Math.PI * (turns0 + hz * i / rate)));
+        const v = Math.max(-full - 1, Math.min(full, Math.round(peak * Math.sin(2 * Math.PI * (turns0 + hz * i / rate)))));
         for (let k = 0; k < width; k++) bytes[at + k] = (v >> (8 * k)) & 0xff;
       }
     }
     this.slots += 1;
+    if (chip && gain === null) this.ungained += 1;
   }
   report() { return { source: this.source, slots: this.slots }; }
 }

@@ -809,7 +809,7 @@ export function main(argv) {
       console.log(`G1 bus map and window: ${n} checks (table 0x602c2d61 = ${text}; 0x50036da4 return and 0x98100058 by `
         + 'the spec formulas, restore 0x17161514; segments 0x14/0x15/0x16 = CPU 0xa0/0xa8/0xb0 DRAM; bus-only '
         + 'RAM at 0x98d4d800 not aliased to DRAM; unbacked segment 0x17, offset 0x5c, byte 0 changed, '
-        + '0x9810004c all fault)');
+        + 'a 0 to 0x9810004c all fault)');
     }
     if (run('G2')) console.log('G2 VSC DMA map: ' + g2_dma_map(seed).join('; '));
     if (run('G3')) {

@@ -157,7 +157,10 @@
 // PH1, level 0 (X). E143's and E146's drivers write that port where the board byte is 6 or more and a pin of the body
 // expander below, the lab's (S-IOEXP, 4.1.25). The pin's level is kept and nothing else follows (X: the image's own
 // firmware on the M4 machine drives PH1 low after it, and the session goes on the same); what the pin drives is ?
-// (I, from its writer: a switch of the audio input). Another port, and a body whose image has no gio entry in
+// (I, from its writer: a switch of the audio input). The ports 21, 17 and 40 (PB5, PB1 and PC8, rows of the same
+// table, D) are E147's wireless module's: its supply on and off writes the first two (E147 0x518043cb, 0x518043e1,
+// 0x5180444c, 0x51804458), the Bluetooth's the third (0x51804401, 0x518044fb, 0x5180442f, 0x51804538;
+// docs/hle-gaps/4.10.md 4.10.15). Another port, and a body whose image has no gio entry in
 // SCPU_IMAGES, is refused.
 import { FirmwareError } from './hle.mjs';
 import { bytesHex } from '../util/bytes.mjs';
@@ -199,7 +202,7 @@ export const SCPU_IMAGES = new Map([
     wakes: { handler: 0x801665a, ports: ['PA0', 'PC13', 'PC5'] } }],
   ['9a9e7abef58daf72da495f8e18140043ecf2632b0ae5ea820e83be2ae2d0e377', { body: 'E147',
     battery: { handler: 0x8014349, task: 0x80185b1 }, sources: { handler: 0x80145e9, message: 0x80256c4, slots: 0x2000a67c, pbh: null },
-    gio: { handler: 0x800c511, ports: { 50: 'PH1' } }, wakes: { handler: 0x801585e, ports: ['PA0', 'PC13'] } }],
+    gio: { handler: 0x800c511, ports: { 17: 'PB1', 21: 'PB5', 40: 'PC8', 50: 'PH1' } }, wakes: { handler: 0x801585e, ports: ['PA0', 'PC13'] } }],
   ['dbe849ba727d546f2cb56f3d3b05a3d8d046090caf8a7375328a3510f7d473f0', { body: 'E134', joystick: { handler: 0x801195a, selectors: 2 } }],
   ['0f0f90933d52df1e7fccc410b5b3f3a34ebfcebd385c94a4f960d599b43a0d09', { body: 'E139', joystick: { handler: 0x800d0fc, selectors: 1 } }],
 ]);

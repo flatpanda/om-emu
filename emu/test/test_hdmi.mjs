@@ -13,7 +13,10 @@
 //                bit 7 sets 0x96 bit 7, the PHY words beside the lane word are storage and the page's other words
 //                refused; the Dynamic Range and Mastering infoframe's 31 registers are storage and the words on either side of
 //                them refused; 0x38, 0x22c, 0x230 and 0x2a0..0x2a8 storage, the recorder sink's words refused; each
-//                sink's EDID (src/lab/edid.mjs SINKS): its sums, its timing's rate, the HDMI vendor block but for dvi; the unplug drops the lines and the pin and sets 0x92 bits 0..3, an unplug without the
+//                sink's EDID (src/lab/edid.mjs SINKS): its sums, its timing's rate, the HDMI vendor block but for dvi; a
+//                block the sink refuses and a read with the cable out: 0x94 bits 7 and 6, the buffer as it was
+//                (A-HDMINACK); one line dropped and raised with the cable in: its bit of 0x08, its bits of 0x92, the pin
+//                with detect; the unplug drops the lines and the pin and sets 0x92 bits 0 and 2, an unplug without the
 //                cable is refused
 //   hdmiSession  (firmware; the model of OM_EMU_MODEL, E143 by default) a control camapp 1 play session with --hdmi on lists H-GIOSLOTS,
 //                S-HDMISINK and A-HDMI-1, has the pin's IRQ 109 attached at level 5 by the display init and IRQ 239
@@ -39,6 +42,8 @@
 //                without A15 (CTRL3 0x41) and, with it, the GUI's three OSD planes at 1920 x 1080 and its pixels; the
 //                unplug back to the TFT (TRA 588, property 1, cmd 45, no errlog) and the TFT's GUI; control: with
 //                S-PROP held at the panel's value setOutputType takes its other branch and channel 0 has no plane.
+//                The plug's step ends with both output changes done (play.mjs hdmi_rest), also as a session's first
+//                input; control: the mutant no-chain-rest ends it between them, the TFT's frame refused.
 //                Under the default K-DISPTASK (since 2026-12-03; OM_EMU_DISPLAY=lab before): the SCDC write's poll ends on
 //                the DISPLAY task at PSW 0xf00 with 0x94's bits 7, 6, IRQ 239 taken after its read (A-HDMIDDCW); control:
 //                the write's bits set at its command, the handler takes them and the poll spins
@@ -63,11 +68,20 @@
 //                with the output open; then the live view on 480p (the whole 4:3 scene) and 720p, and no request once
 //                the cable is out. Controls: with 0x38 refused the 480p open ends the session, with the AVI words
 //                refused the colorimetry change does
-//   node emu/test/test_hdmi.mjs [--session] [--camapp3] [--menu] [--live] [--sinks]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
+//   hdmiLossSession  (firmware, E143, E146 or E147; docs/hle-gaps/4.9.md 4.9.14) the default control: the sink noddc, whose
+//                DDC acknowledges nothing: on E143 and E146 a command each 1000 ticks for as long as the lab looks, with no
+//                errlog, no report and no "DDC RETRY", the cable out or in; on E147 six in one go, 0x37009108, 0x37008206
+//                and the report; an extension alone refused; after a failed EDID the open gives up after 50 waits with
+//                0x37008201 and writes no format register; the wait's out word of a second plug's first read is 3; the
+//                lines one at a time with the output open: receiver sense out for 500 ms does nothing, detect for 100 ms
+//                is reported on E143 alone, for 300 ms on the three, and sense for good posts 0x04020201 on the check's
+//                22nd pass. Control (E146, E147): with the other bit of 0x92 for the rise the short drop leaves a
+//                second check
+//   node emu/test/test_hdmi.mjs [--session] [--camapp3] [--menu] [--live] [--sinks] [--loss]   (OM_EMU_MODEL=E146 node emu/test/test_hdmi.mjs --session: another body)
 import { createMachine, HDMI_WINDOW, HDMI_DOORBELL } from '../src/machine.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
-import { PLUG, UNPLUG, EDID, W_EDID_LEN, W_DDC_READS, W_SCDC_WRITES } from '../src/dev/hdmi.mjs';
+import { PLUG, UNPLUG, LINES, HPD, RX_SENSE, EDID, W_EDID_LEN, W_DDC_READS, W_SCDC_WRITES, W_DDC_REFUSE, W_DDC_REFUSED } from '../src/dev/hdmi.mjs';
 import { sinkEdid, sinkByName, SINKS, SINK_NAME, SINK_VICS } from '../src/lab/edid.mjs';
 import { EXPECTED_ERRLOG, OPENED_WORD } from '../src/lab/display.mjs';
 
@@ -117,7 +131,7 @@ function deviceTests(ok) {
   hdmi.hpdWrite('status', hpd.bit, 4, false);
   ok(intc.line[hpd.irq] === 0 && hdmi.hpdRead('status', 4, false) === 0 && hdmi.hpdRead('level', 4, false) === hpd.level_bit, 'a write clears the status bit it names, the IRQ drops, the level stays');
   ok(throwsAs(() => hdmi.hpdWrite('level', 0, 4, false), BUS) && throwsAs(() => hdmi.hpdRead('status', 2, false), BUS), 'a write to the level word and a halfword read are bus errors');
-  ok(throwsAs(() => bell((PLUG << 24) >>> 0), BUS) && throwsAs(() => hdmi.doorbell(HDMI_DOORBELL, 3 << 24, 4, false), BUS), 'a second plug and another doorbell store are bus errors');
+  ok(throwsAs(() => bell((PLUG << 24) >>> 0), BUS) && throwsAs(() => hdmi.doorbell(HDMI_DOORBELL, 4 << 24, 4, false), BUS), 'a second plug and another doorbell store are bus errors');
   set(0x99, 0x57);
   ok(hdmi.reg[0x98] === 0 && hdmi.reg[0x99] === 0x57, 'the lane word keeps the lanes it names: only 0x99 is written');
   set(0x9c, 0xe0); set(0xa80, 0); set(0xa81, 128); set(0xa82, 127);
@@ -130,6 +144,14 @@ function deviceTests(ok) {
   set(0x94, 0xa0);
   ok(hdmi.reg[0x94] === 0 && (rd(0x90) & 0xff) === 0 && intc.line[irq] === 0, 'a write of 1s clears 0x94 and the IRQ drops');
   ok(rd(0xc00, 1) === edid[128] && rd(0xc04) === (edid[132] | edid[133] << 8 | edid[134] << 16 | edid[135] << 24) >>> 0, 'the buffer reads by bytes and words');
+  // block 0 refused (A-HDMINACK): done and failure, the buffer block 1's still, counted apart
+  m.dbgWrite(HDMI_WINDOW + W_DDC_REFUSE, le32(1));
+  set(0xa81, 0); set(0xa83, 130);
+  ok(hdmi.reg[0x94] === 0xc0 && intc.line[irq] === 1 && [...hdmi.reg.subarray(0xc00, 0xc80)].every((b, i) => b === edid[128 + i]) && m.dbgRead(HDMI_WINDOW + W_DDC_REFUSED, 4)[0] === 1 && m.dbgRead(HDMI_WINDOW + W_DDC_READS, 4)[0] === 1,
+    `a block the sink refuses: 0x94 bits 7 and 6 (0x${hdmi.reg[0x94].toString(16)}), IRQ 239, the buffer as it was`);
+  set(0x94, 0xff); set(0xa81, 128); set(0xa83, 130);
+  ok(hdmi.reg[0x94] === 0xa0 && hdmi.ddcRefused() === 1, 'the block beside it is sent');
+  set(0x94, 0xff);
   set(0xa80, 1); set(0xa81, 0);
   ok(throwsAs(() => set(0xa83, 130), BUS), 'a read past the sink\'s EDID is a bus error');
   ok(throwsAs(() => set(0xa83, 128), BUS), 'another DDC command is a bus error');
@@ -173,11 +195,24 @@ function deviceTests(ok) {
   ok(kept.every((r, i) => ((rd(r & ~3) >>> (8 * (r & 3))) & 0xff) === 0x51 + i), 'TMDSCPT_05, AVIINF_0C..11 and VSINF_00..0B are storage');
   ok([0x34, 0x3c, 0x214, 0x234, 0x240, 0x25c, 0x29c, 0x2ac, 0x2bc].every((o) => throwsAs(() => set(o, 1), BUS) && throwsAs(() => rd(o), BUS)),
     'the words beside them and the recorder sink\'s (VSIPAGE, SPDINF, VSINF_0C on) are bus errors');
-  // the unplug: the sink's lines and the pin fall, 0x92 bits 0..3 (A-HDMI-1)
-  set(0x9a, 0x0f);
+  // one line at a time, the cable in (A-HDMI-1): its pair's low bit where it falls, its high bit where it rises; the pin
+  // and its status bit go with detect
+  set(0x9a, 0x0f); set(0x92, 0xff); hdmi.hpdWrite('status', hpd.bit, 4, false);
+  const lines = (l) => {
+    bell(((LINES << 24) | l) >>> 0);
+    const r = [rd(0x08), hdmi.reg[0x92], hdmi.hpdRead('level', 4, false) ? 1 : 0, hdmi.hpdRead('status', 4, false) ? 1 : 0, intc.line[irq]];
+    set(0x92, 0xff);
+    return r;
+  };
+  const moved = [lines(HPD), lines(HPD | RX_SENSE), lines(RX_SENSE), lines(HPD | RX_SENSE)];
+  ok(JSON.stringify(moved) === JSON.stringify([[8, 4, 1, 0, 1], [0x18, 8, 1, 0, 1], [0x10, 1, 0, 0, 1], [0x18, 2, 1, 1, 1]]), `sense out and in, detect out and in: ${JSON.stringify(moved)}`);
+  ok([LINES << 24 | 0x18, LINES << 24 | 0x04, LINES << 24 | 0x100].every((v) => throwsAs(() => bell(v >>> 0), BUS)), 'LINES that change nothing or name another bit are bus errors');
+  // the unplug: the sink's lines and the pin fall, 0x92 bits 0 and 2 (A-HDMI-1)
   bell((UNPLUG << 24) >>> 0);
-  ok(rd(0x08) === 0 && hdmi.hpdRead('level', 4, false) === 0 && hdmi.reg[0x92] === 0x0f && (rd(0x90) & 0x04), `the unplug drops the sink's lines and the pin and sets 0x92 bits 0..3 (0x${hdmi.reg[0x92].toString(16)})`);
-  ok(throwsAs(() => bell((UNPLUG << 24) >>> 0), BUS), 'an unplug without the cable is a bus error');
+  ok(rd(0x08) === 0 && hdmi.hpdRead('level', 4, false) === 0 && hdmi.reg[0x92] === 0x05 && (rd(0x90) & 0x04), `the unplug drops the sink's lines and the pin and sets 0x92 bits 0 and 2 (0x${hdmi.reg[0x92].toString(16)})`);
+  ok(throwsAs(() => bell((UNPLUG << 24) >>> 0), BUS) && throwsAs(() => bell(((LINES << 24) | HPD) >>> 0), BUS), 'an unplug and LINES without the cable are bus errors');
+  set(0xa80, 0); set(0xa81, 128); set(0xa83, 130);
+  ok(hdmi.reg[0x94] === 0xc0 && hdmi.ddcRefused() === 2, 'with the cable out no one acknowledges an E-DDC read');
 }
 
 export function hdmiUnits() {
@@ -363,7 +398,7 @@ async function camapp3Body(ok, bad) {
   // the default display mode (K-DISPTASK on E143): the HDMI open runs on the DISPLAY task with IRQ 239 acceptable and
   // its SCDC write's poll ends at its first read (A-HDMIDDCW; docs/hle-gaps/4.1.md 4.1.22)
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, camapp: '1', hdmi: 'on' }, env);
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', hdmi: 'on' }, env);
   pl.camapp_components = true; pl.camapp_native_tra = true;
   pl.open_session();
   const s = pl.session, lab = s.lab, ca = s.camapp;
@@ -381,12 +416,11 @@ async function camapp3Body(ok, bad) {
   // the plug; then 2 s, past the display's 1 s guard between two device changes (0x62a3541c, set by the open at
   // 0x501c3d17, cleared by its 1000 ms timer's handler 0x501c5075, X), which a DISPLAY run in the lab waits out in
   // vain (errlog 0x37003119, 0x501c3cc1)
-  // (with the headphone jack empty, as a session starts, the plug's step ends before the second change, X: what comes
-  // after the step is in the next input's record)
-  const plug = pl.run_input({ type: 'hdmi', action: 'plug' });
+  // (the step ends with the second of its two output changes done, play.mjs hdmi_rest)
+  const rec = pl.run_input({ type: 'hdmi', action: 'plug' });
+  ok(rec.output_rest?.both === true && lab.sim.u32(OPENED_WORD) === (HDMI_CODE | 1) >>> 0 && pl.stand_ins_in_use().includes('H-CHAINREST'),
+    `the plug's step ends with the HDMI device and the TFT open: 0x${lab.sim.u32(OPENED_WORD).toString(16)} ${JSON.stringify(rec.output_rest)}`);
   idle(2000);
-  const rest = pl.run_input({ type: 'token', token: 'WAIT:50' });
-  const rec = { camapp: [...(plug.camapp ?? []), ...(rest.camapp ?? [])], dispq: [...(plug.dispq ?? []), ...(rest.dispq ?? [])] };
   ok(scdc.length === 1 && scdc[0].psw === 0xf00 && scdc[0].d0 === 0xc0 && scdc[0].task === true && scdc[0].handlers === 3 && irq239.length === 4 && irq239.every((p) => p === 0xd00),
     `the SCDC write's poll ends on the DISPLAY task at PSW 0xf00 with 0x94's bits 7 and 6, IRQ 239's handler taken (at IM 5) after its read and before its end, the third after the two E-DDC reads, the fourth the update's: ${JSON.stringify({ scdc, irq239 })}`);
   const dt = lab.display_task;
@@ -469,6 +503,18 @@ async function camapp3Body(ok, bad) {
       `control, the write's bits at its command: the handler clears them (0x94 0x${dev.reg[0x94].toString(16)}) and the poll spins: ${err?.slice(0, 200)}`);
   }
   cw.close_session();
+  // the plug as a session's first input (the default control): its step ends with the TFT's frame composed; the control,
+  // the mutant no-chain-rest: between the two output changes, the HDMI device alone open and the TFT's frame refused
+  for (const x_mutant of [undefined, 'no-chain-rest']) {
+    const cf = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, hdmi: 'on', ...(x_mutant ? { x_mutant } : {}) }, env);
+    cf.open_session();
+    const r = cf.run_input({ type: 'hdmi', action: 'plug' }), opened = cf.session.lab.sim.u32(OPENED_WORD) >>> 0;
+    let err = null;
+    try { cf.session.frame('boundary', true); } catch (e) { err = e.message; }
+    ok(x_mutant ? opened === HDMI_CODE >>> 0 && !r.output_rest && /FEATURE_UNOBSERVED/.test(err ?? '') : opened === (HDMI_CODE | 1) >>> 0 && r.output_rest?.both === true && err === null,
+      `the plug as the first input${x_mutant ? `, the mutant ${x_mutant} (control)` : ''}: opened 0x${opened.toString(16)}, ${JSON.stringify(r.output_rest ?? null)}, the TFT's frame ${err?.slice(0, 200) ?? 'composed'}`);
+    cf.close_session();
+  }
 }
 
 // The keys with the cable in, on each body with the port (docs/hle-gaps/4.9.md 4.9.9)
@@ -494,13 +540,14 @@ async function menuBody(ok, bad) {
   const idle = (pl, ms) => { const { session: s } = pl, { lab } = s, to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
   const key = (pl, id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(pl, 150); pl.run_input({ type: 'key', id, action: 'up' }); idle(pl, 400); };
   // the plug, then 2 s: past the display's guard between two device changes (hdmiCamapp3Session)
-  const plug = (pl) => { pl.run_input({ type: 'hdmi', action: 'plug' }); idle(pl, 2000); };
+  const plug = (pl) => { const r = pl.run_input({ type: 'hdmi', action: 'plug' }); idle(pl, 2000); return r; };
   const pl = open(), s = pl.session, lab = s.lab, dev = lab.sim.m.devices.hdmi;
   // the infoframe's writes, by the step that made them (the checksum is stored last)
   const packets = [], write0 = dev.write.bind(dev);
   let step = 'plug';
   dev.write = (off, v, w, dbg) => { write0(off, v, w, dbg); if (off === DRM && !((dev.lanes >>> 16) & 8)) packets.push(step); };
-  plug(pl);
+  const { output_rest } = plug(pl);
+  ok(output_rest?.both === true, `${MODEL}: the plug's step ends with the HDMI device and the TFT open: ${JSON.stringify(output_rest)}`);
   lab.vsc.set_assume(0, lab.vsc.assumed(0) | 1);                       // A15, as hdmiCamapp3Session
   const bg = lab.vsc.bank(0, true).get('BG') >>> 0;
   const shown = (c) => c.status === 'NONE' && c.header.width === 1920 && c.header.height === 1080 && c.errors.every((e) => e.name === 'PAL_UNWRITTEN');
@@ -815,6 +862,163 @@ async function sinkBody(ok) {
   try { cl.close_session(); } catch { /* the session stopped at the refusal */ }
 }
 
+// The driver's places the loss session looks at, each body's (D: the same functions by their code; docs/hle-gaps/4.9.md
+// 4.9.14): after the EDID read's wait, whose out word is at sp + 28; its "DDC RETRY" branch; the head of the connect
+// check's pass; the check's post of 0x04020201; the open's wait for the EDID, 20 ms at a time; the detect samples of
+// E146's and E147's check and their clear of 0x92 bit 1
+const LOSS_AT = {
+  E143: { waited: 0x501D31A3, retry: 0x501D31C2, pass: 0x501D6569, post: 0x501D664E, openWait: 0x501D5C40 },
+  E146: { waited: 0x501D86F4, retry: 0x501D8711, pass: 0x501DC612, post: 0x501DC78D, openWait: 0x501DBCF8, sample: 0x501DC6E4, clear: 0x501D8A16 },
+  E147: { waited: 0x501E0837, retry: 0x501E0854, pass: 0x501E3F74, post: 0x501E40EF, openWait: 0x501E3655, sample: 0x501E4046, clear: 0x501E0B59 },
+};
+const EDID_GAVE_UP = 0x37009108, CHECK_FAILED = 0x37008206, OPEN_NO_EDID = 0x37008201, SINK_LOST = 0x04020201, HDMI_REPORT = 0x02020501;
+const VIDEOFMT = 0x70;             // the format's first word (VIDEOFMT_L), written once the open has an EDID
+export async function hdmiLossSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  try { await lossBody(ok); } catch (e) { ok(false, `${(await import('../src/fw/model.mjs')).MODEL}: session: ${e.message.slice(0, 600)}`); }
+  return { checks, bad };
+}
+async function lossBody(ok) {
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
+  const at = LOSS_AT[MODEL], retries = MODEL === 'E147', waitsOutDrops = MODEL !== 'E143';
+  const J = JSON.stringify, hex = (v) => `0x${(v >>> 0).toString(16)}`;
+  // a session with what the driver did since the last mark: counts and times in ms by the names of LOSS_AT, and
+  // `command`, `format`, `post`'s argument
+  const open = () => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: 'auto', hdmi: 'on' }, env);
+    pl.open_session();
+    const s = pl.session, { lab } = s, dev = lab.sim.m.devices.hdmi, x = { pl, s, lab, dev };
+    const now = () => (lab.lab_time() - x.t0) / 1e6;
+    const mark = () => {
+      Object.assign(x, { t0: lab.lab_time(), e0: lab.kernel.errors.length, u0: lab.uiin_codes.length, outs: [], command: [], format: 0, posted: [] });
+      for (const k of Object.keys(at)) x[k] = [];
+    };
+    mark();
+    for (const [k, a] of Object.entries(at)) {
+      lab.observe(a, (l, r) => {
+        x[k].push(now());
+        if (k === 'waited') x.outs.push(lab.sim.u32(r.sp + 28));
+        if (k === 'post') x.posted.push(r.d0 >>> 0);
+      }, `test: the HDMI driver's ${k}`);
+    }
+    const read0 = dev.ddcRead.bind(dev), write0 = dev.write.bind(dev);
+    dev.ddcRead = () => { read0(); x.command.push(now()); };
+    dev.write = (off, v, w, dbg) => { write0(off, v, w, dbg); if (off === VIDEOFMT) x.format++; };
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const errs = () => lab.kernel.errors.slice(x.e0).filter(([c]) => !EXPECTED_ERRLOG.has(c)).map(([c]) => c >>> 0);
+    const reports = () => lab.uiin_codes.slice(x.u0).filter(([, c]) => c === HDMI_REPORT).length;
+    // the plug as the input makes it, but for its step's end (hdmi_rest, up to 2 s): the checks look at times of their
+    // own, ms behind the settle; edit: the sink's window changed before the cable goes in
+    s.hdmi_rest = () => ({ ns: 0, slices: 0 });
+    const plug = (sink, ms, edit = null) => {
+      const bell0 = dev.doorbell;
+      if (edit) dev.doorbell = (...a) => { edit(); return bell0.apply(dev, a); };
+      try { pl.run_input({ type: 'hdmi', action: 'plug', ...(sink ? { sink } : {}) }); } finally { dev.doorbell = bell0; }
+      idle(ms);
+    };
+    const lines = (l) => lab.cpu_store(HDMI_DOORBELL, ((LINES << 24) | l) >>> 0);
+    return Object.assign(x, { mark, idle, errs, reports, plug, lines, opened: () => lab.sim.u32(OPENED_WORD) });
+  };
+  const apart = (t) => t.slice(1).map((v, i) => v - t[i]);
+  const ticks = (d) => d >= 1000 && d < 1020;                        // 1000 ticks, to the next tick or frame
+
+  // a sink that acknowledges no E-DDC read
+  let x = open();
+  x.plug('noddc', 3400);
+  let st = x.s.hdmi_status();
+  ok(x.pl.stand_ins_in_use().includes('A-HDMINACK') && st.sink === 'noddc' && st.ddc_reads === 0 && st.ddc_refused === x.command.length, `${MODEL} noddc: A-HDMINACK in use, every read refused: ${J(st)}, ${x.command.length}`);
+  if (retries) {
+    ok(x.command.length === 6 && x.command[5] - x.command[0] < 1 && x.outs.every((v) => v === 2) && x.retry.length === 6,
+      `${MODEL} noddc: six commands in one go, each wait ended by pattern 2 and "DDC RETRY": ${J(x.command)}, out ${x.outs}, ${x.retry.length}`);
+    ok(J(x.errs().slice(0, 2)) === J([EDID_GAVE_UP, CHECK_FAILED]) && x.reports() === 1, `${MODEL} noddc: the read's errlog, the check's and the connect report: ${x.errs().map(hex)}, ${x.reports()}`);
+  } else {
+    ok(x.command.length === 4 && apart(x.command).every(ticks) && x.outs.length === 3 && x.outs.every((v) => v === x.outs[0] && ![1, 2, 3].includes(v)) && x.retry.length === 0,
+      `${MODEL} noddc: a command each 1000 ticks, the out word never written, no "DDC RETRY": ${J(x.command)}, out ${x.outs.map(hex)}, ${x.retry.length}`);
+    ok(x.errs().length === 0 && x.reports() === 0 && x.pass.length === 1 && st.edid_state === '0x0' && x.opened() === 1 && x.format === 0,
+      `${MODEL} noddc: no errlog, no report, the check in its first pass still: ${x.errs().map(hex)}, ${x.reports()}, ${x.pass.length}, ${J(st)}, ${hex(x.opened())}`);
+    // the check's task does not look at the cable: with it out the commands go on, and the unplug is not reported
+    x.mark();
+    x.pl.run_input({ type: 'hdmi', action: 'unplug' });
+    x.idle(2100);
+    ok(x.command.length === 2 && x.reports() === 0 && x.pass.length === 0, `${MODEL} noddc: with the cable out the same: ${J(x.command)}, ${x.reports()} reports, ${x.pass.length} passes`);
+  }
+  x.pl.close_session();
+
+  // the extension alone refused: E143 and E146 take the base block, still in the buffer, for it
+  x = open();
+  x.plug(null, 1100, () => { x.dev.win[W_DDC_REFUSE >> 2] = 2; });
+  st = x.s.hdmi_status();
+  if (retries) ok(x.command.length === 7 && J(x.outs) === J([1, 2, 2, 2, 2, 2, 2]) && st.edid_state !== '0xf0' && J(x.errs().slice(0, 2)) === J([EDID_GAVE_UP, CHECK_FAILED]), `${MODEL}: block 1 refused: six tries of it: out ${x.outs}, ${J(st)}, ${x.errs().map(hex)}`);
+  else ok(x.command.length === 2 && J(x.outs) === '[1,1]' && ticks(x.waited[1] - x.waited[0]) && st.edid_state === '0xf0' && x.reports() === 1 && x.errs().length === 0, `${MODEL}: block 1 refused: after 1000 ticks the base block in the buffer passes for it: ${J(x.waited)}, out ${x.outs}, ${J(st)}, ${x.errs().map(hex)}`);
+  x.pl.close_session();
+
+  // the open after a failed EDID (a base block whose sum is wrong)
+  x = open();
+  x.plug(null, 2400, () => { x.dev.winBytes.set(sinkEdid({ checksum: false }), EDID); });
+  const at50 = x.openWait;
+  ok(J(x.errs().slice(0, 3)) === J([EDID_GAVE_UP, CHECK_FAILED, OPEN_NO_EDID]) && x.command.length === 6 && x.reports() === 1, `${MODEL}: a bad checksum: the read's, the check's and the open's errlog: ${x.errs().map(hex)}, ${x.command.length} reads, ${x.reports()}`);
+  ok(at50.length === 50 && at50[49] - at50[0] >= 49 * 20 && at50[49] - at50[0] < 49 * 22 && x.format === 0 && x.lab.sim.u32(HDMI_WINDOW + W_SCDC_WRITES) === 0,
+    `${MODEL}: the open waits 50 times 20 ms for an EDID and writes no format: ${at50.length}, ${at50[49] - at50[0]} ms, ${x.format}`);
+  x.pl.close_session();
+
+  // the lines one at a time, with the output open
+  const HDMI_AND_TFT = (HDMI_CODE | 1) >>> 0;
+  x = open();
+  x.plug(null, 2000);
+  ok(J(x.outs) === '[1,1]' && x.opened() === HDMI_AND_TFT && x.format > 0 && x.openWait.length === 0, `${MODEL}: the first plug's two waits: out ${x.outs}, ${hex(x.opened())}`);
+  x.mark();
+  x.lines(HPD);
+  x.idle(500);
+  x.lines(HPD | RX_SENSE);
+  x.idle(500);
+  ok(x.pass.length === 7 && x.posted.length === 0 && x.reports() === 0 && x.errs().length === 0 && x.opened() === HDMI_AND_TFT, `${MODEL}: sense out for 500 ms: five passes 100 ms apart, one with both lines up and the rise's own check, nothing posted: ${J(x.pass)}`);
+  x.mark();
+  x.lines(RX_SENSE);
+  x.idle(100);
+  x.lines(HPD | RX_SENSE);
+  x.idle(1500);
+  if (waitsOutDrops) {
+    ok(x.sample.length === 5 && x.clear.length === 1 && x.pass.length === 1 && x.reports() === 0 && x.opened() === HDMI_AND_TFT, `${MODEL}: detect out for 100 ms: five samples 25 ms apart, no report: ${J(x.sample)}, ${x.pass.length} passes, ${x.reports()}`);
+    // the control: the rise in the pair's other bit, which the driver does not clear
+    const set0 = x.dev.setLines.bind(x.dev);
+    x.dev.setLines = (l) => { const rise = l & ~x.dev.lines & HPD; set0(l); if (rise) { x.dev.reg[0x92] = (x.dev.reg[0x92] & ~2) | 1; x.dev.update(); } };
+    x.mark();
+    x.lines(RX_SENSE);
+    x.idle(100);
+    x.lines(HPD | RX_SENSE);
+    x.idle(500);
+    x.dev.setLines = set0;
+    ok(x.clear.length === 1 && x.pass.length === 2 && x.reports() === 0, `${MODEL}: control, the rise in 0x92 bit 0: a second check after the clear of bit 1: ${J(x.pass)}`);
+  } else {
+    ok(x.pass[0] < 1 && x.reports() === 2 && x.lab.sim.u32(OPENED_WORD) !== HDMI_AND_TFT, `${MODEL}: detect out for 100 ms: the disconnect report at once, the TFT, then a new connect report: ${J(x.pass)}, ${x.reports()}, ${hex(x.opened())}`);
+  }
+  x.idle(2500);
+  ok(x.opened() === HDMI_AND_TFT, `${MODEL}: the output open again: ${hex(x.opened())}`);
+  x.mark();
+  x.lines(RX_SENSE);
+  x.idle(300);
+  x.lines(HPD | RX_SENSE);
+  x.idle(3500);
+  if (waitsOutDrops) ok(x.sample.length === 6, `${MODEL}: detect out for 300 ms: six samples: ${J(x.sample)}`);
+  ok(x.reports() === 2 && x.outs[0] === 3 && x.opened() === HDMI_AND_TFT, `${MODEL}: detect out for 300 ms: a disconnect and a connect report and the output again: ${x.reports()}, out ${x.outs}, ${hex(x.opened())}`);
+  x.pl.run_input({ type: 'hdmi', action: 'unplug' });
+  x.idle(1500);
+  x.mark();
+  x.plug(null, 2000);
+  ok(J(x.outs) === '[3,1,1]' && x.command.length === 3 && x.retry.length === 0, `${MODEL}: the next plug's first wait finds the pattern 2 of the open's SCDC write too, out 3, and the block is read again: ${x.outs}`);
+  x.mark();
+  x.lines(HPD);
+  x.idle(2400);
+  ok(x.pass.length === 22 && J(x.posted) === J([SINK_LOST]) && x.post[0] > 2200 && x.post[0] < 2240 && x.reports() === 0, `${MODEL}: sense out for good: ${hex(x.posted[0] ?? 0)} after ${x.post[0]} ms, on pass ${x.pass.length}, no disconnect report (${x.reports()})`);
+  x.pl.close_session();
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const u = hdmiUnits();
   console.log(`HDMI port units: ${u.checks - u.bad.length}/${u.checks}`);
@@ -847,6 +1051,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--sinks')) {
     const r = await hdmiSinkSession();
     console.log(`the HDMI sinks: ${r.checks - r.bad.length}/${r.checks}`);
+    r.bad.forEach((x) => console.log('  ', x));
+    n += r.bad.length;
+  }
+  if (process.argv.includes('--loss')) {
+    const r = await hdmiLossSession();
+    console.log(`the HDMI sink's failure and loss: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));
     n += r.bad.length;
   }

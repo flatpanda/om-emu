@@ -33,12 +33,22 @@ export function placeOf(G, w, h) {
   return { qx: (G.width - 2 * qw) >> 2, qy: (G.height - 2 * qh) >> 2, qw, qh };
 }
 
-// the frame [w, h, rows of Y Cb Y Cr] as the packed Bayer frame of G; black and white in its 12-bit pixels, wb the four
-// sites' gains (128: 1.0)
-export function sceneRaw([w, h, rows], G, { black, white, wb }) {
+// the four sites' values of a row of Y Cb Y Cr, into site; black and white in the frame's 12-bit pixels, wb the sites'
+// gains (128: 1.0)
+function sitesOf({ black, white, wb }) {
+  const scale = wb.map((g) => (white - black) * WB_ONE / g), value = (l, s) => Math.min(RAW_MAX, Math.round(black + l * scale[s]));
+  return (r, w, site) => {
+    for (let x = 0; x < w; x++) {
+      const l = r[2 * x], pair = 4 * (x >> 1), cb = r[pair + 1] - 128, cr = r[pair + 3] - 128, g = light(l - 0.344136 * cb - 0.714136 * cr);
+      site[0][x] = value(light(l + 1.402 * cr), 0); site[1][x] = value(g, 1); site[2][x] = value(g, 2); site[3][x] = value(light(l + 1.772 * cb), 3);
+    }
+  };
+}
+// the packed Bayer frame of G whose picture part, w x h, has the site values row_of(p, site) writes for its row p; black
+// around it
+function placed(G, w, h, black, row_of) {
   const { qx, qy, qw, qh } = placeOf(G, w, h), bytes = G.stride / 10 * 16, out = new Uint8Array(bytes * G.height);
   const from = Uint16Array.from({ length: qw }, (_, q) => Math.floor((q + 0.5) * w / qw)), row = new Uint16Array(G.stride).fill(black, 0, G.width);
-  const scale = wb.map((g) => (white - black) * WB_ONE / g), value = (l, s) => Math.min(RAW_MAX, Math.round(black + l * scale[s]));
   packRow(row, out);
   for (let y = 1; y < G.height; y++) out.copyWithin(y * bytes, 0, bytes);
   const site = [0, 1, 2, 3].map(() => new Uint16Array(w));
@@ -46,11 +56,7 @@ export function sceneRaw([w, h, rows], G, { black, white, wb }) {
     const p = Math.floor((q + 0.5) * h / qh), at = 2 * (qy + q) * bytes;
     if (p === done) { out.copyWithin(at, at - 2 * bytes, at); continue; }
     done = p;
-    const r = rows[p];
-    for (let x = 0; x < w; x++) {
-      const l = r[2 * x], pair = 4 * (x >> 1), cb = r[pair + 1] - 128, cr = r[pair + 3] - 128, g = light(l - 0.344136 * cb - 0.714136 * cr);
-      site[0][x] = value(light(l + 1.402 * cr), 0); site[1][x] = value(g, 1); site[2][x] = value(g, 2); site[3][x] = value(light(l + 1.772 * cb), 3);
-    }
+    row_of(p, site);
     for (let k = 0; k < 2; k++) {
       for (let c = 0; c < qw; c++) { row[2 * (qx + c)] = site[2 * k][from[c]]; row[2 * (qx + c) + 1] = site[2 * k + 1][from[c]]; }
       packRow(row, out, at + k * bytes);
@@ -59,14 +65,41 @@ export function sceneRaw([w, h, rows], G, { black, white, wb }) {
   return out;
 }
 
-// the packed Bayer frame `data` of G as a w x h picture [w, h, rows of Y Cb Y Cr]
+// the frame [w, h, rows of Y Cb Y Cr] as the packed Bayer frame of G, by levels {black, white, wb} (sitesOf)
+export function sceneRaw([w, h, rows], G, levels) {
+  const sites = sitesOf(levels);
+  return placed(G, w, h, levels.black, (p, site) => sites(rows[p], w, site));
+}
+// The mean of n such frames, rounded a half up (A-NDSUM-1, src/lab/dspeng.mjs), as one packed Bayer frame of G: frame(k)
+// is the k-th, asked for once and in order, so that only one is held
+export function meanRaw(n, frame, G, levels) {
+  const sites = sitesOf(levels);
+  let size = null, sum = null, one = null;
+  for (let k = 0; k < n; k++) {
+    const [w, h, rows] = frame(k);
+    if (!size) { size = [w, h]; sum = [0, 1, 2, 3].map(() => new Uint32Array(w * h)); one = [0, 1, 2, 3].map(() => new Uint16Array(w)); }
+    if (w !== size[0] || h !== size[1]) throw new RangeError(`S-NDSUM: the frame ${k} is ${w} x ${h}, the first ${size.join(' x ')}`);
+    for (let y = 0; y < h; y++) {
+      sites(rows[y], w, one);
+      for (let s = 0; s < 4; s++) { const to = sum[s], from = one[s]; for (let x = 0, at = y * w; x < w; x++, at++) to[at] += from[x]; }
+    }
+  }
+  const [w, h] = size, half = n >> 1;
+  return placed(G, w, h, levels.black, (p, site) => {
+    for (let s = 0; s < 4; s++) { const from = sum[s], to = site[s]; for (let x = 0, at = p * w; x < w; x++, at++) to[x] = Math.floor((from[at] + half) / n); }
+  });
+}
+
+// the packed Bayer frame `data` of G (its bytes, or a function of a row's number that gives that row's) as a w x h picture
+// [w, h, rows of Y Cb Y Cr]
 export function rawPicture(data, G, [w, h], { black, white, wb }) {
   const { qx, qy, qw, qh } = placeOf(G, w, h), bytes = G.stride / 10 * 16, two = [0, 1].map(() => new Uint16Array(G.stride));
+  const line = typeof data === 'function' ? data : (y) => data.subarray(y * bytes, (y + 1) * bytes);
   const at = Uint16Array.from({ length: w }, (_, x) => 2 * (qx + Math.floor((x + 0.5) * qw / w)));
   const curve = wb.map((g) => Float64Array.from({ length: RAW_MAX + 1 }, (_, v) => (v - black) * g / WB_ONE / (white - black)));
   const rows = Array.from({ length: h }, (_, y) => {
     const top = 2 * (qy + Math.floor((y + 0.5) * qh / h)), row = new Uint8Array(2 * w);
-    for (let k = 0; k < 2; k++) unpackRow(data.subarray((top + k) * bytes, (top + k + 1) * bytes), two[k]);
+    for (let k = 0; k < 2; k++) unpackRow(line(top + k), two[k]);
     for (let x = 0; x < w; x += 2) {
       let cb = 0, cr = 0;
       for (let p = 0; p < 2; p++) {

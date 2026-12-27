@@ -83,6 +83,8 @@ export function sessionUnits() {
     ['call:0x10:space=notation', '{"kind":"call","fn":16,"regs":{},"limit":null,"space":"notation"}'],
     ['setting:MODE_MOVIE', '{"kind":"setting","setting":"MODE_MOVIE"}'], ['setting:44', '{"kind":"setting","setting":44}'], ['setting:0x2c', '{"kind":"setting","setting":44}'],
     ['setting:269:bank=5', '{"kind":"setting","setting":269,"bank":5,"row":0}'], ['setting:MODE_MOVIE:bank=0,row=1', '{"kind":"setting","setting":"MODE_MOVIE","bank":0,"row":1}'],
+    ['settings-save:a/s.txt', '{"kind":"settings-save","save":["current"],"file":"a/s.txt"}'], ['settings-save:current,c1=s.txt', '{"kind":"settings-save","save":["current","c1"],"file":"s.txt"}'],
+    ['settings-save:all=s.txt', '{"kind":"settings-save","save":["all"],"file":"s.txt"}'], ['settings-load:s.txt', '{"kind":"settings-load","file":"s.txt"}'],
     ['expect:setting:MODE_MOVIE=1', '{"kind":"expect","expect":{"what":"setting","setting":"MODE_MOVIE","op":"=","value":1}}'],
     ['expect:setting:2!=-256', '{"kind":"expect","expect":{"what":"setting","setting":2,"op":"!=","value":-256}}'],
     ['card-ls', '{"kind":"card-ls"}'], ['card-get:\\DCIM\\X.JPG=x.jpg', '{"kind":"card-get","path":"DCIM/X.JPG","local":"x.jpg"}'], ['exif:DCIM/100OMSYS/*.JPG', '{"kind":"exif","path":"DCIM/100OMSYS/*.JPG"}'],
@@ -98,7 +100,7 @@ export function sessionUnits() {
   for (const [x, want] of forms) { const got = thrown(() => p(x)) ?? p(x); ok(got === want, `${x}: ${got}`); }
   const refusals = ['', 'OK', 'ok:sideways', 'main_dial:+9', 'main_dial:+0', 'wait:-1', 'wait:1.5', 'read:0x10:0', 'read:0x10:70000', 'read:zz:4', 'write:0x10=abc',
     'write:0x1ffffffff=00', 'call:0x10:sp=1', 'call:0x10:d0', 'call:0x10:d0=0x100000000', 'call:0x10:space=flash', 'shot:a.jpg', 'card-get:A.JPG', 'card-put:A.JPG', 'card-put:DCIM/*.JPG=a.jpg', 'card-photo', 'card-photo:', 'exif:DCIM/*/A.JPG',
-    'expect:gui', 'expect:mem:0x10=a', 'setting', 'setting:', 'setting:mode_movie', 'setting:-1', 'setting:MODE MOVIE', 'setting:44:bank=', 'setting:44:bank=-1', 'setting:44:row=1', 'setting:44:bank=1,row=2', 'expect:setting:44:bank=1=0', 'expect:setting:MODE_MOVIE', 'expect:setting:MODE_MOVIE=x', 'expect:exif:A.JPG:Nope=1', 'expect:standin:lower', 'expect:nothing', 'switch:creative_dial', 'hold:ok:x', 'restart:x', 'a-b'];
+    'expect:gui', 'expect:mem:0x10=a', 'setting', 'setting:', 'setting:mode_movie', 'setting:-1', 'setting:MODE MOVIE', 'setting:44:bank=', 'setting:44:bank=-1', 'setting:44:row=1', 'setting:44:bank=1,row=2', 'expect:setting:44:bank=1=0', 'settings-save', 'settings-save:', 'settings-save:c6=s.txt', 'settings-save:all,c1=s.txt', 'settings-save:=s.txt', 'settings-load', 'settings-load:', 'expect:setting:MODE_MOVIE', 'expect:setting:MODE_MOVIE=x', 'expect:exif:A.JPG:Nope=1', 'expect:standin:lower', 'expect:nothing', 'switch:creative_dial', 'hold:ok:x', 'restart:x', 'a-b'];
   for (const x of refusals) ok(thrown(() => parseToken(x)) instanceof TokenError, `refused: ${JSON.stringify(x)} -> ${thrown(() => parseToken(x))?.message ?? 'taken'}`);
   // the Player inputs
   const inp = (x, settle) => JSON.stringify(stepInputs(parseToken(x), settle));
@@ -120,6 +122,8 @@ export function sessionUnits() {
   // a setting by id or by name: the live route's setting op (openSession resolves a name to its id first)
   ok(inp('setting:44') === '[{"type":"debug","op":"setting","setting":44}]' && JSON.stringify(stepInputs({ ...parseToken('setting:MODE_MOVIE'), id: 44 })) === '[{"type":"debug","op":"setting","setting":44}]',
     `a setting: ${inp('setting:44')}`);
+  ok(inp('settings-save:c1,c2=s.txt') === '[{"type":"debug","op":"settext","save":["c1","c2"]}]' && JSON.stringify(stepInputs({ ...parseToken('settings-load:s.txt'), data: '3\r\n' })) === '[{"type":"debug","op":"settext","load":"3\\r\\n"}]',
+    `the settings text: ${inp('settings-save:c1,c2=s.txt')}`);
   ok(inp('setting:269:bank=5,row=1') === '[{"type":"debug","op":"setting","setting":269,"bank":5,"row":1}]', `a setting in a bank: ${inp('setting:269:bank=5,row=1')}`);
   // the expects on fakes: each passes on its match and fails (with what it found) on a mismatch
   const card = new Set(['OM3MOD/LOOKS.BIN']);
@@ -182,9 +186,13 @@ export function sessionUnits() {
     ['scene:on', 'scene:on', 'scene'], ['scene:off', 'scene:off', 'scene'], ['scene:KEY=VALUE[,KEY=VALUE]', 'scene:preset=moving,ev=3', 'scene'], ['preset=moving', 'scene:preset=moving', 'scene'], ['ev=3', 'scene:ev=3', 'scene'],
     ['shutter_s=1/125', 'scene:shutter_s=1/125', 'scene'], ['af_point=X/Y', 'scene:af_point=0.5/0.5', 'scene'], ['layer.0.speed=2', 'scene:layer.0.speed=2', 'scene'], ['photo=FILE.jpg', 'scene:photo=a.jpg', 'scene'],
     ['sound:tone=HZ[,level=DB]', 'sound:tone=1000,level=-12', 'sound'], ['sound:off', 'sound:off', 'sound'], ['level=off', 'sound:tone=1000,level=-12/off', 'sound'],
+    ['flash:on', 'flash:on', 'flash'], ['flash:off', 'flash:off', 'flash'], ['flash:KEY=VALUE[,KEY=VALUE]', 'flash:mode=manual,code=3', 'flash'],
+    ['mode=manual', 'flash:mode=manual', 'flash'], ['charge=camera', 'flash:charge=camera', 'flash'], ['ready=0', 'flash:ready=0', 'flash'], ['code=20', 'flash:code=20', 'flash'],
+    ['position:lat=DEG,lon=DEG', 'position:lat=35.5,lon=-139.25', 'position'], ['position:search', 'position:search', 'position'], ['position:off', 'position:off', 'position'],
     ['usb:plug', 'usb:plug', 'cable'], ['usb:unplug', 'usb:unplug', 'cable'], ['hdmi:plug', 'hdmi:plug', 'cable'], ['hdmi:plug:SINK', 'hdmi:plug:720p60', 'cable'], ['hdmi:unplug', 'hdmi:unplug', 'cable'],
     ['usb:eject', 'usb:eject', 'usbhost'], ['usb:put:DOS/PATH=LOCAL', 'usb:put:OMKIT/A.BIN=a.bin', 'usbhost'], ['usb:mkdir:DOS/PATH', 'usb:mkdir:OMKIT', 'usbhost'],
     ['usb:rm:DOS/PATH', 'usb:rm:A.TXT', 'usbhost'], ['usb:rmtree:DOS/PATH', 'usb:rmtree:OMKIT', 'usbhost'],
+    ['settings-save:FILE', 'settings-save:s.txt', 'settings-save'], ['settings-save:SECTION[,SECTION...]=FILE', 'settings-save:current,c1=s.txt', 'settings-save'], ['settings-load:FILE', 'settings-load:s.txt', 'settings-load'],
     ['shot:hdmi:FILE.png', 'shot:hdmi:h.png', 'shot'], ['card:in:2:size=GIB', 'card:in:2:size=64', 'card'],
   ];
   const flat = head.replace(/\n\/\/ ?/g, ' ');       // the header's lines joined: a form may run over a line's end

@@ -83,6 +83,15 @@ export async function evfFieldsUnits() {
   two.bell(2);
   ok(same(two.compose().words, pc.words) && two.v.ch[C].field !== undefined, 'the composite in the other field');
 
+  // SYNC4 with SYNC2's total under a progressive SYNC1, as a panel's period setter leaves it (0x501def57, D; the TFT at
+  // 20 ms while a movie plays, X, docs/hle-gaps/4.8.md 4.8.57): the progressive picture, one field, every frame
+  const same4 = fresh({ two: false, regs: { SYNC4: 115 } }), frames = [0, 1, 2].map(() => {
+    const c = same4.compose(), r = [c.status, c.errs.length, same(c.words, pc.words), same4.v.ch[C].field, same4.v.ch[C].curLen, same4.v.moni3(C) >>> 16];
+    same4.bell(2);
+    return r;
+  });
+  ok(frames.every((r) => r.join() === '0,0,true,0,115,1'), `progressive with both totals the same: ${JSON.stringify(frames)}`);
+
   // what stays refused
   const refused = (what, code, offName, over, status = true) => {
     const r = fresh(over).compose();
@@ -90,7 +99,7 @@ export async function evfFieldsUnits() {
   };
   refused('without the opt-in', 'FIELD_MODE', 'SYNC1', { fieldsOn: false });
   refused('no second field', 'FIELD_MODE', 'SYNC1', { regs: { SYNC4: 0 } });
-  refused('a second field under a progressive SYNC1', 'FIELD_MODE', 'SYNC1', { regs: { SYNC1: 1 << 24 } });
+  refused('another second total under a progressive SYNC1', 'FIELD_MODE', 'SYNC1', { regs: { SYNC1: 1 << 24 } });
   refused('the second field\'s window on another line', 'FIELD_MODE', 'SYNC1', { regs: { VIDEOAREA3: OY + 1 } });
   refused('a plane\'s second field on another line', 'FIELD_MODE', 'OSD1AREA3', { regs: { OSD1AREA3: OY + 6 } }, false);
   refused('a plane past the window\'s end', 'WINDOW', 'OSD1AREA1', { regs: { OSD1AREA2: (OY + 5) << 16 | 20 } }, false);

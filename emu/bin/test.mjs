@@ -129,6 +129,7 @@ import { labTests, trimTests } from '../test/test_lab.mjs';
 import { checksTests } from '../test/test_checks.mjs';
 import { argsTests } from '../test/test_args.mjs';
 import { watchUnits, snapshotUnits, protocolUnits, limitUnits, attachUnits, traceRuleUnits } from '../test/test_debug.mjs';
+import { vscTraceUnits } from '../test/test_vsctrace.mjs';
 import { unpackTests } from '../test/test_unpack.mjs';
 import { shaTests, yccTests, controlsTests, hostApiTests, pageInputsTests, driverTests, bodyTests, resultBoxTests, pageTests, cardTests, setnamesBinTests, workerTests } from '../test/test_web.mjs';
 import { shardGate, spawnPool, verdict, isNotRun, JOBS } from '../test/testrun.mjs';
@@ -246,6 +247,18 @@ if (take("debug API units")) {
   console.log(`debug API: watch units ${dw.checks - dw.bad.length}/${dw.checks}, snapshot units ${dsn.checks - dsn.bad.length}/${dsn.checks}, protocol units ${dp.checks - dp.bad.length}/${dp.checks}, trace-file, watch-log and stderr limits ${dl.checks - dl.bad.length}/${dl.checks}, lab-session and disasm units ${dat.checks - dat.bad.length}/${dat.checks}, trace rules and edge cases ${dtr.checks - dtr.bad.length}/${dtr.checks}`);
   [...dw.bad, ...dsn.bad, ...dp.bad, ...dl.bad, ...dat.bad, ...dtr.bad].forEach((x) => console.log('  ', x));
   bad += dw.bad.length + dsn.bad.length + dp.bad.length + dl.bad.length + dat.bad.length + dtr.bad.length;
+}
+// the VSC register-write trace (test_vsctrace.mjs): the units here (kind 1), on E144 (kind 2) and on E118 (kind 3);
+// a session on each of six bodies
+if (take("VSC register-write trace")) {
+  const file = new URL('../test/test_vsctrace.mjs', import.meta.url).pathname;
+  const runs = [['E144', '--units'], ['E118', '--units'], ...['E143', 'E146', 'E147', 'E137', 'E144', 'E148'].map((m) => [m, '--session'])];
+  const u = await vscTraceUnits();
+  console.log(`VSC register-write trace, units: ${u.checks - u.bad.length}/${u.checks}`);
+  u.bad.forEach((x) => console.log('  ', x));
+  bad += u.bad.length;
+  const res = await Promise.all(runs.map(([m, part]) => spawnPool(process.execPath, [file, part], { env: { ...process.env, OM_EMU_MODEL: m } })));
+  for (const r of res) { console.log((r.stdout + (r.status === 0 ? '' : r.stderr)).trimEnd()); if (r.status !== 0) bad++; }
 }
 if (take("browser player units")) {
   const up = await unpackTests(), sh = shaTests(), yc = yccTests(), ct = controlsTests(), dr = await driverTests(), ap = await hostApiTests(), pi = await pageInputsTests();

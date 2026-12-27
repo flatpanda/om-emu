@@ -74,7 +74,7 @@
 // forms (callTokenUnits), the machine's second core
 // on a blank image (test_cpu2.mjs coresUnits; its stopping watchpoints: coresWatchUnits), the third (test_cpu3.mjs cores3Units), core 1 beside them (test_cpu1.mjs cores1Units), machine-owned time (test_mtime.mjs), its trace rules and edge
 // cases (test_debug.mjs traceRuleUnits: halfword device accesses, code on the lab stub, the bus window, code-fetch
-// faults, a watch hit in an interrupt entry), the watch of the stretches with interrupts masked (test_maskwin.mjs
+// faults, a watch hit in an interrupt entry), its VSC register-write trace (test_vsctrace.mjs vscTraceUnits), the watch of the stretches with interrupts masked (test_maskwin.mjs
 // maskUnits) and the publication
 // audit's rules on a throwaway repository (test_pubaudit.mjs), and the SCPU's Cortex-M4 core: its decoder, executor and
 // exception model on hand-written vectors and the QEMU-recorded differential vectors (test_m4.mjs), and the SCPU's STM32L4
@@ -225,6 +225,7 @@ import { mtimeUnits } from '../test/test_mtime.mjs';
 import { cores3Units } from '../test/test_cpu3.mjs';
 import { cores1Units } from '../test/test_cpu1.mjs';
 import { traceRuleUnits } from '../test/test_debug.mjs';
+import { vscTraceUnits } from '../test/test_vsctrace.mjs';
 import { pubauditTests } from '../test/test_pubaudit.mjs';
 import { m4Units, m4Vectors } from '../test/test_m4.mjs';
 import { stm32Units } from '../test/test_stm32l4.mjs';
@@ -500,6 +501,7 @@ report('machine-owned time: the device event scheduler, the timer units on it, i
 report('the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units());
 report('the machine\'s core 1: core numbers, a turn each, bank 1\'s request (src/core/cores.mjs, src/dev/intc.mjs)', await cores1Units());
 report('debug API: trace rules and edge cases (halfword device accesses, stub code, bus window, fetch faults, interrupt entry)', traceRuleUnits());
+report('debug API: the VSC register-write trace: records, cores, filters, requests, --vsc-trace, controls (src/debug/debugger.mjs traceVsc)', await vscTraceUnits());
 report('publication audit (throwaway repository, made-up firmware)', await pubauditTests());
 report('Cortex-M4 core: decoder, executor, exceptions (hand-written)', m4Units());
 { const v = m4Vectors(); report(`Cortex-M4 core against QEMU's recorded vectors (${v.cases} cases)`, v); }

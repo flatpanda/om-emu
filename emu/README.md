@@ -1185,7 +1185,7 @@ module, and `test/test_fwmap.mjs` fails until both are empty. Only E143 is suppo
 block and the patches in `artifacts/nd128/manifest.json` as a patch overlay, below; `--patch FILE` runs the stock main
 block with a patch file's patches instead). It also has
 `--watch ADDR:LEN[:r|w|rw]`, `--exec-trace PATH` with `--trace-mode native|one-insn`, `--mmio-trace PATH`,
-`--irq-trace PATH`, `--disasm ADDR:LEN` (through `tools/mn10300-objdump` or `$OM_OBJDUMP`), `--max-ms N` and
+`--irq-trace PATH`, `--vsc-trace PATH`, `--disasm ADDR:LEN` (through `tools/mn10300-objdump` or `$OM_OBJDUMP`), `--max-ms N` and
 `--cpu-faults strict|lenient` (strict, this tool's default unlike the lab's: a run stops where the firmware relies on
 an unspecified result; CPU strictness faults below).
 `node emu/bin/debug.mjs --serve` reads one JSON request per line and answers one per line, for scripts, for
@@ -1200,8 +1200,8 @@ example:
 
 The ops are in `src/debug/protocol.mjs`. The library behind both, `src/debug/debugger.mjs`, is Worker-safe: a standalone
 machine or a running lab session's Simulator, registers and memory, continues with a budget or a wall-time limit, single
-steps, watchpoints per virtual address (stop or log), exec, MMIO and interrupt traces, lab time, and in-memory
-snapshots. The exec trace has two modes: `one-insn` runs every instruction as its own one-instruction block (the
+steps, watchpoints per virtual address (stop or log), exec, MMIO, interrupt and VSC register-write traces, lab
+time, and in-memory snapshots. The exec trace has two modes: `one-insn` runs every instruction as its own one-instruction block (the
 machine option `oneInsn`), `native` (the default) keeps the untraced run's interrupt timing; both write the line format
 of QEMU's `-d exec` log (the protocol's trace format `qemu`; `jsonl` is its other). The QEMU line has pc, op, sp, d0-d2
 and psw; a `jsonl` record has d3, a0-a3, mdr and the instruction count besides (the record the library hands its sink:
@@ -1215,7 +1215,7 @@ or `maxMs` continue is paused, every op that would change the machine or its run
 or `abort`: `break`,
 `step`, `cont`, `watch`, `snapshot`, `restore`, `reset`, `setRegs`, `setReg`, `write`, `cpuStore`, `lab` other than
 `time`, an `exec` trace and `trace {off}` (which turns the exec trace off too); the reads (`regs`, `reg`, `read`,
-`stack`, `stderr`, `watchLog`, `stats`, `disasm`, `lab {time}`) and `mmio` and `irq` traces are allowed.
+`stack`, `stderr`, `watchLog`, `stats`, `disasm`, `lab {time}`) and `mmio`, `irq` and `vsc` traces are allowed.
 
 Requests are handled one at a time: a `cont` or `resume` without `budget` or `maxMs` runs until a stop, a fault or the
 insn limit, and no later request, `abort` included, is read meanwhile, so give `maxMs` to keep control. `stack` dumps
@@ -1235,12 +1235,29 @@ wrong shape is a `BadRequest`, never a JS error or a silent truncation: an addre
 stored value outside 32 bits (signed or unsigned), a count that is not a non-negative integer (`step`'s `n`, `disasm`'s
 `n`, a watch's `len` and a `budget` positive), a list field (`stops`, `pcs`, `list`) that is not a list, `regs` or a
 watch entry that is not an object. A trace's `filter` keeps fewer lines: `{exec: {from, to, pcs}, mmio: {from, to, dir},
-irq: {kind, irqs}}` (a pc range or list; accesses overlapping an address range, one direction; one kind of interrupt
-event, or the presentations of some IRQ numbers); the top-level `from` and `to` are the exec filter's. On a lab
+irq: {kind, irqs}, vsc: {changed, channels, regs}}` (a pc range or list; accesses overlapping an address range, one direction; one kind of interrupt
+event, or the presentations of some IRQ numbers; the VSC stores that changed the register, of some channels, of some
+registers by name or offset); the top-level `from` and `to` are the exec filter's. On a lab
 session's Simulator (`Debugger.attach(sim, {lab})`) breakpoints are refused, because the harness owns the breakpoint
 list and takes any stop as its own, and so are stopping watchpoints unless a host routes the stops (the live route
 below); the watch log's entries there also carry `lab_ns` (the lab clock at the hit) and `n` (the hit's number since
 attach, dropped hits counted).
+
+The VSC trace (`--vsc-trace PATH`, the `trace` op's `vsc`, `Debugger.traceVsc`) writes a line per CPU store the display
+controller's model took, with the firmware's own name of the register, the word stored, the word before it, and the word
+the register holds after it where that differs (a write-1-to-clear store):
+`vsc core 0 of 0,2,3 ch 1 +0x000c NAME = 00000005 was 00000000 pc PC insns N`.
+The pc is as run: for the main code block, less the model's image base plus `0x50000000` is the disassembly's address
+(`src/fw/model.mjs` IMAGE_BASE). `insns` is that core's own count, so lines of different cores are in order in the file,
+not by `insns`. It works on the three VSC kinds; kind 1's output block is channel 3. A register or table word the firmware gives no name says `(no name)`, and so does every register of
+a kind-3 VSC, whose firmware has no name table. `core 0 of 0,2,3` is the core that ran the store, of the cores the session
+runs: work of a CPU that is not listed (one the lab stands in for) shows on the core that ran it, and the trace cannot
+tell it from that core's own; a store the lab makes through a code stub of its own has the stub's pc. No line for a store
+the model refuses (it faults, and is in the VSC's error ring), for what the controller changes by itself (a status bit it
+raises) or for a register the lab sets without a CPU (S-K3IMG): the next line's `was` has the word they left. The filter's `changed` compares the word before the store with
+the word after it, so it leaves out a store whose bits clear themselves at once, as kind 2's serial start (+0x3214). A register or
+offset that takes no store in any channel asked for (a hole, a read-only word) is refused, and so are
+an empty list and a `filter.vsc` without a `vsc` file.
 
 What the traces and stops show at the edges (`test/test_debug.mjs` traceRuleUnits, firmware-free, 2026-10-29): an
 instruction whose code fetch faults writes no exec line in either mode (the fault is 2 at its pc, with the first byte
@@ -2629,6 +2646,7 @@ firmware the run warns and skips that rule. `--explain N` prints what each firmw
 | `node emu/test/test_expose.mjs [--session] [--settings] [--result] [--meter] [--movie] [--spot] [--meter-old]` (`OM_EMU_MODEL=...`) | also in `bin/test.mjs`: the exposure plan and the metering of a scene (S-EXPOSE, S-METER, `docs/hle-gaps/4.3.md` 4.3.88): `--movie` the grid of a movie and `--spot` the spot at the AF target on E143, E146 and E147 (4.3.95), `--meter-old` the older job on the 16 bodies before the OM-1 (`docs/model-survey.md` finding 201) | the body's firmware |
 | `[OM_EMU_MODEL=E146\|E147] node emu/test/test_livepic.mjs` | also in `bin/test.mjs`: the picture of a release is its own scene (three presets, a touch release, the self-timer), its size by the image aspect, Trim and Aspect by keys, camapp 1's view of it (`docs/hle-gaps/4.3.md` 4.3.69); on another body the last alone | the body's firmware |
 | `[OM_EMU_MODEL=E118\|...] node emu/test/test_playfile.mjs [--units] [--out DIR]` | also in `bin/test.mjs`: playback's picture without the native play module is its file: one of an earlier session and six copied onto the card, in INFO before PLAY's walk (its size) and in PLAY, against an independent decode, and shots with the camera rolled on the bodies with PER_ROTATE; `--out DIR` writes the frames (`docs/hle-gaps/4.8.md` 4.8.53) | nothing for the units; the body's firmware |
+| `[OM_EMU_MODEL=E146\|E147\|E137\|E144\|E148\|E118] node emu/test/test_vsctrace.mjs [--units \| --session]` | also in `bin/test.mjs`, the units in `bin/test-pure.mjs`: the VSC register-write trace: records, cores, filters, requests and `--vsc-trace` on a made-up image, with controls for a missed, a repeated and a wrongly credited store; in a session, against the MMIO trace and each core's own number | none for the units, the body's firmware for the session |
 | `node emu/test/test_hilight.mjs [--units] [--session] [--evf]` (`OM_EMU_MODEL=E146` or `E147`) | also in `bin/test.mjs` (the sessions on E143, E146 and E147, each in a process of its own): the highlight and shadow warning (`docs/hle-gaps/4.2.md` 4.2.10): the VSC unit's pixels against ones computed by hand, its blink and each register out of form (`--units`); the live view of a clipped chart, the playback detail view and a new frame at each step after it (`--session`); the detail view on the EVF (`--evf`) | the body's firmware blocks |
 | `node emu/test/test_hilight2.mjs [--units] [--session] [--evf]` (`OM_EMU_MODEL=E148`, `E139`, `E140`, `E142` or `E122`; E144 by default) | also in `bin/test.mjs`, the units in `bin/test-pure.mjs`: the same warning on VSC kinds 2 and 3 (A-HILIGHT-3, `docs/model-survey.md` finding 181): the unit's pixels by hand, the live view of a clipped chart and playback's detail view, steady on kind 3 | nothing for the units; the body's firmware |
 | `node emu/test/test_evflevel2.mjs [--units] [--session]` (`OM_EMU_MODEL=E144`; E122 by default) | also in `bin/test.mjs`, the units in `bin/test-pure.mjs`: an OSD plane's level below `0x100` on kinds 2 and 3 as its brightness (A-EVFLEVEL-2, finding 181), the menu on the EVF (mutant `menu-keeps-evf`) against the same planes at the full level, and MENU from the EVF to the monitor and back | nothing for the units; the body's firmware |

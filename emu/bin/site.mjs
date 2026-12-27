@@ -7,8 +7,9 @@
 // nothing of emu/out/: a reference outside emu/, into out/, to a dotfile, to a type other than SITE_TYPES, an absolute
 // path (it would leave the site's sub-path) or a bare specifier (no npm packages) stops the build with its referrer.
 // The firmware reaches the player only from the visitor's own file, in their browser (README "The browser player").
-//   node emu/bin/site.mjs DIR        (DIR must be missing or empty; prints the file count and size)
+//   node emu/bin/site.mjs DIR        (DIR must be missing or empty; prints the file count, the size and the version)
 //   node emu/bin/site.mjs --list     (the files, one per line, relative to emu/)
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -73,15 +74,43 @@ export function siteFiles(root = EMU, roots = SITE_ROOTS) {
   return [...seen].sort();
 }
 
-// Copies the site into dir (missing or empty). {files, bytes}
-export function buildSite(dir, root = EMU) {
+// Which version a site is, for the line both pages show in place of VERSION_MARK: the newest release's tag (vYYYY.MM.DD,
+// a second one of a day .2) reached from the commit, how many commits follow it, the commit and its day (UTC). described
+// is `git describe --tags --long` or null (no tag yet, or a clone without them). repo: the repository's address, for the
+// links to the release's notes and to the commit (in a new tab: a running player is left alone); null: text alone.
+export const VERSION_MARK = '<!--version-->', REPO_URL = /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+$/;
+export function versionHtml({ commit, day, described = null, dirty = false }, repo = null) {
+  if (!/^[0-9a-f]{40}$/.test(commit) || !/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error(`the version's commit or day: ${commit} ${day}`);
+  if (repo !== null && !REPO_URL.test(repo)) throw new Error(`the repository's address: ${repo}`);
+  const link = (to, text) => (repo === null ? text : `<a href="${repo}/${to}" target="_blank" rel="noopener">${text}</a>`);
+  const m = described === null ? null : /^(v\d{4}\.\d\d\.\d\d(?:\.\d+)?)-(\d+)-g[0-9a-f]+$/.exec(described);
+  if (described !== null && m === null) throw new Error(`git describe's answer: ${described}`);
+  const at = link(`commit/${commit}`, commit.slice(0, 8)), tag = m && link(`releases/tag/${m[1]}`, m[1]), n = m ? +m[2] : 0;
+  const text = m === null ? `${at} of ${day}` : n === 0 ? tag : `${tag} and ${n} commit${n === 1 ? '' : 's'} after it, ${at} of ${day}`;
+  return `Version ${text}${dirty ? ', with local changes' : ''}.`;
+}
+// The version of the checkout root is in, or null where git does not know it (a source archive).
+export function siteVersion(root = EMU) {
+  const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, TZ: 'UTC' } }).trim();
+  let commit, day;
+  try { [commit, day] = git('log', '-1', '--format=%H %cd', '--date=format-local:%Y-%m-%d').split(' '); } catch { return null; }
+  let described = null;
+  try { described = git('describe', '--tags', '--long', '--match', 'v[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]*'); } catch { /* no release yet */ }
+  return { commit, day, described, dirty: git('status', '--porcelain', '--untracked-files=no') !== '' };
+}
+
+// Copies the site into dir (missing or empty). version: the HTML that replaces VERSION_MARK in the pages (versionHtml), ''
+// for none. {files, bytes}
+export function buildSite(dir, root = EMU, version = '') {
   const files = siteFiles(root);
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new Error(`${dir} is not empty`);
   let bytes = 0;
   for (const f of files) {
     const to = path.join(dir, f);
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(path.join(root, f), to);
+    const page = f.endsWith('.html') ? fs.readFileSync(path.join(root, f), 'utf8') : null;
+    if (page?.includes(VERSION_MARK)) fs.writeFileSync(to, page.replace(VERSION_MARK, () => version));
+    else fs.copyFileSync(path.join(root, f), to);
     bytes += fs.statSync(to).size;
   }
   return { files: files.length, bytes };
@@ -125,8 +154,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try {
     if (a[0] === '--list' && a.length === 1) console.log(siteFiles().join('\n'));
     else if (a.length === 1 && !a[0].startsWith('-')) {
-      const r = buildSite(path.resolve(a[0]));
-      console.log(`site.mjs: ${r.files} files, ${(r.bytes / 2 ** 20).toFixed(2)} MiB in ${a[0]}`);
+      // on GitHub the links go to the repository the workflow runs in, a fork's own
+      const { GITHUB_SERVER_URL: host, GITHUB_REPOSITORY: name } = process.env, v = siteVersion();
+      const version = v === null ? '' : versionHtml(v, host && name ? `${host}/${name}` : null);
+      const r = buildSite(path.resolve(a[0]), EMU, version);
+      console.log(`site.mjs: ${r.files} files, ${(r.bytes / 2 ** 20).toFixed(2)} MiB in ${a[0]}; ${version.replace(/<[^>]*>/g, '') || 'no version: not a git checkout'}`);
     } else { console.error('usage: node emu/bin/site.mjs DIR | --list'); process.exit(2); }
   } catch (e) { console.error(`site.mjs: ${e.message}`); process.exit(1); }
 }

@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MODEL, MODEL_INFO, LAB_MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
-import { buildSite, serveSite } from './site.mjs';
+import { buildSite, serveSite, siteVersion, versionHtml } from './site.mjs';
 import { defaultChrome, CHROME_PATHS, startChrome, openPage as openTarget } from '../host/chrome.mjs';
 import { parseArgs } from '../checks/lib/args.mjs';
 import { exitFor } from '../checks/lib/env.mjs';
@@ -50,7 +50,8 @@ fs.mkdirSync(PNG, { recursive: true });
 fs.mkdirSync(TMP_ROOT, { recursive: true });
 const TMP = fs.mkdtempSync(path.join(TMP_ROOT, 'sitegate-')), SITE = path.join(TMP, 'site'), PROF = path.join(TMP, 'chrome');
 fs.mkdirSync(PROF);
-const built = buildSite(SITE);
+const VERSION = siteVersion(), LINE = VERSION === null ? '' : versionHtml(VERSION, 'https://github.com/flatpanda/om-emu');
+const built = buildSite(SITE, undefined, LINE);
 log(`site: ${built.files} files, ${(built.bytes / 2 ** 20).toFixed(2)} MiB (bin/site.mjs), served under ${PREFIX}`);
 
 // ---- the static server: the tree under PREFIX, as GitHub Pages serves a project site (bin/site.mjs serveSite)
@@ -96,9 +97,13 @@ const landing = await page.until(`document.readyState === 'complete' && location
 if (!landing) fail(`the landing page did not load at ${BASE}`);
 else if (landing.href !== BASE + 'web/index.html') fail(`the landing page's player link is ${landing.href}, not under ${BASE}`);
 else log(`landing: '${landing.title}' at ${BASE}, player link ${landing.href}`);
+const versionLine = () => page.ev(`document.getElementById('version').innerHTML`);
+if (await versionLine() !== LINE) fail(`the landing page's version: ${await versionLine()}, not ${LINE}`);
 await page.shot('landing');
 await page.ev(`document.getElementById('player').click(), true`);
 if (!await page.until(`location.pathname === ${JSON.stringify(PREFIX + 'web/index.html')} && ${READY}`, 60000)) fail('the player did not load from the landing page\'s link');
+if (await versionLine() !== LINE) fail(`the player's version: ${await versionLine()}, not ${LINE}`);
+else log(`version, on both pages: ${LINE.replace(/<[^>]*>/g, '')}`);
 const help = await page.ev(`({ name: document.getElementById('fwname').textContent, cmd: document.getElementById('fwcmd').textContent, open: document.getElementById('fwhelp').open })`);
 if (help.name !== MODEL_INFO.bin || !help.cmd.includes(`OLY${MODEL}000000000`) || !help.cmd.includes('https://fw01.om-digitalsolutions.net/') || !help.open) fail(`the firmware help: ${JSON.stringify(help).slice(0, 400)}`);
 else log(`firmware help: ${help.name}, a ${help.cmd.length}-character command for OLY${MODEL}000000000, open with no cached firmware`);

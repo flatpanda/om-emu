@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { references, siteFiles, buildSite, SITE_TYPES, EMU } from '../bin/site.mjs';
+import { references, siteFiles, buildSite, versionHtml, siteVersion, VERSION_MARK, SITE_TYPES, EMU } from '../bin/site.mjs';
 import { demand, fetchCommand, UPDATER_API } from '../src/fw/updater.mjs';
 
 export function siteTests() {
@@ -51,6 +51,11 @@ export function siteTests() {
     ok(r.files === 5 && fs.readFileSync(path.join(out, 'web/a.mjs'), 'utf8').startsWith("import '../src/b.mjs'"), `buildSite: ${JSON.stringify(r)}`);
     throwsWith(() => buildSite(out, T), /is not empty/, 'buildSite into a non-empty directory');
     fs.rmSync(out, { recursive: true, force: true });
+    // the version goes where the mark is, as it is, and into no other file
+    put('web/index.html', `<script type="module">import './a.mjs';</script><p>${VERSION_MARK}</p>`);
+    buildSite(out, T, "Version $& $'.");
+    ok(fs.readFileSync(path.join(out, 'web/index.html'), 'utf8').endsWith("<p>Version $& $'.</p>") && fs.readFileSync(path.join(out, 'index.html'), 'utf8') === '<a href="web/">player</a>', 'the version in the built pages');
+    fs.rmSync(out, { recursive: true, force: true });
     const refused = [
       ["import '/src/b.mjs';", /web\/a\.mjs:1: \/src\/b\.mjs is an absolute path/, 'an absolute path'],
       ["import 'lodash';", /is a bare specifier/, 'a bare specifier'],
@@ -62,6 +67,20 @@ export function siteTests() {
     ];
     for (const [code, re, what] of refused) { put('web/a.mjs', code); throwsWith(() => siteFiles(T), re, `refuses ${what}`); }
   } finally { fs.rmSync(T, { recursive: true, force: true }); }
+
+  // the version's line: a release's own commit, commits after it, no release, local changes; what is not git's is refused
+  const c = '0123456789abcdef0123456789abcdef01234567', day = '2026-12-26', repo = 'https://github.com/o/r';
+  const vh = (o, r = null) => versionHtml({ commit: c, day, ...o }, r);
+  ok(vh({ described: 'v2026.12.26-0-g01234567' }) === 'Version v2026.12.26.', 'the version of a release');
+  ok(vh({ described: 'v2026.12.26.2-1-g01234567' }) === 'Version v2026.12.26.2 and 1 commit after it, 01234567 of 2026-12-26.', 'the version one commit after a day\'s second release');
+  ok(vh({}) === 'Version 01234567 of 2026-12-26.' && vh({ dirty: true }) === 'Version 01234567 of 2026-12-26, with local changes.', 'the version without a release');
+  ok(vh({ described: 'v2026.12.26-5-g01234567' }, repo) === `Version <a href="${repo}/releases/tag/v2026.12.26" target="_blank" rel="noopener">v2026.12.26</a> and 5 commits after it, <a href="${repo}/commit/${c}" target="_blank" rel="noopener">01234567</a> of 2026-12-26.`, 'the version\'s links');
+  throwsWith(() => vh({ described: 'v1"><b>-0-g01234567' }), /git describe's answer/, 'a tag of another form');
+  throwsWith(() => vh({}, 'https://x.org/"><b>/r'), /the repository's address/, 'an address of another form');
+  throwsWith(() => vh({ day: 'today' }), /commit or day/, 'a day of another form');
+  for (const f of ['index.html', 'web/index.html']) ok(fs.readFileSync(path.join(EMU, f), 'utf8').split(VERSION_MARK).length === 2, `${f} has not one place for the version`);
+  const now = siteVersion();
+  ok(now === null || versionHtml(now).startsWith('Version '), `this checkout's version: ${JSON.stringify(now)}`);
 
   // the real site: the landing page, the player and its Worker, and nothing a visitor does not load
   const site = siteFiles();

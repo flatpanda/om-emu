@@ -150,7 +150,7 @@ td code, .mono { font: 11px ui-monospace, monospace; }
 .fwhelp { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
 .fwhelp summary { cursor: pointer; font-weight: 600; }
 .fwhelp p { margin: 6px 0; max-width: 980px; }
-.fwhelp a { color: var(--accent); }
+.fwhelp a, #version a { color: var(--accent); }
 .fwhelp pre { font: 11px/1.45 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; background: #111316;
               border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 6px 0; max-height: 9em; overflow: auto; }
 body.dropping .wrap { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }

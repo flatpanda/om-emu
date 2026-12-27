@@ -2349,6 +2349,10 @@ repository's branch, or by hand: it runs `test/test_site.mjs`, builds the site a
 `actions/upload-pages-artifact` and `actions/deploy-pages` to the repository's project site,
 `https://<owner>.github.io/<repo>/`. For the public repository that is `https://flatpanda.github.io/om-emu/`. The
 repository's Pages source must be set to "GitHub Actions".
+Both pages end with the site's version: the newest release's tag (`v2026.12.26`, a second one of a day
+`v2026.12.26.2`), how many commits follow it, and the commit, with links to the release's notes and the commit. The site
+follows `main`, not the releases. A release made after its commit was published shows on the pages at the next push, or
+when `pages.yml` is run by hand.
 `OM_FW_DIR=fw node emu/bin/sitegate.mjs` builds the site and serves it under `/om-emu/` from a plain static server
 (GitHub Pages' content types, nothing else). In headless Chrome it then opens the landing page, follows its link,
 checks the firmware panel, chooses the `.BIN` through the file input and waits for the shooting screen (GUI `0x0108`).

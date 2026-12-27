@@ -57,7 +57,8 @@
 //               (X: the table writer's runs stop, no frame drawn after the aspect's change). So TAKE's calls of the
 //               setter go on natively with the tracking sources' bits (take.laf_sources) cleared, the rest of the
 //               mode as TAKE gives it (the mutant takemdet-laf lets them through); take_serve, a test's, sets them as
-//               before
+//               before. With the through image's own frames (--lv-frames on: take.mjs S-THRSRC, H-EMS1INIT) TAKE_MOV
+//               gets those events, the bits pass, and LAF's chase cycle runs natively beside the offers here (X)
 //   S-MDETDL    CPU 3's MDET tasks on the lab CPU: MDET_DL_REQ and MDET_DL_LDL as below, and MDET_E_SEND_CPU3 and
 //               MDET_CALC_MAIN_CPU3 when S-CPU3 serves one of LAF's event setters (mdet.events): the setter runs in
 //               interrupt context and sets MDET_E_SEND's flag, whose turn forwards the event to MDET_CALC_MAIN's queue
@@ -183,10 +184,11 @@ const LIMIT = 2000000;
 // S-TAKEMDET's YC frame: 640 x 480, a Y plane then a C plane (dml_set_control_reg's +307200, spec 5.2), 128-byte
 // aligned (the engine's input address registers hold (address >> 7) << 3); its buffer id: bank 0x77, element 1 (the
 // manager refuses banks of 119 and up)
-const YC_W = 640, YC_H = 480, YC_ID = 0x7701;
+export const YC_W = 640, YC_H = 480, YC_ID = 0x7701;
 // the buffer's address: in the lab stub's range, past every lab region (src/dev/stub.mjs refuses a load or store there)
-const YC_AT = 0x8A400000;
-const STILL = 0, NO_ZOOM = 100;
+export const YC_AT = 0x8A400000;
+export const NO_ZOOM = 100;
+const STILL = 0;
 // S-TAKEMDET's pace: an offer per 1/15 s of lab time, S-SCENE's frame step (play.mjs SCENE_STEP_NS), still scene or
 // moving (I: take_mov offers each live-view frame; the lab's live view moves at that step)
 export const OFFER_NS = 1e9 / 15;
@@ -194,10 +196,36 @@ export const OFFER_NS = 1e9 / 15;
 // 0x0d00..0x1000); the 10-bit centre's bounds (the clamp at 639 / 479, spec 5.2). PART: the class within the group,
 // 3g + PART, of each part S-SCENE names (scene.mjs SUBJECTS): the helmet is part 2, the larger of the two parts, into
 // which MDET pairs part 1 and which it offers alone before part 1 (I from judge_comb's order and calc_offer_data's,
-// spec 5.6; no string names a part). AIRPLANE: the kind whose network writes classes 7 and 8 the other way round
+// spec 5.6; no string names a part); so are the head, the cockpit and the driver's cab, and the eye in a head is part 1
+// (I; for a head: E147's LAF gives the birds', animals' and humans' list record part 2's box where there is one, and no
+// other kind's, 0x5084e98d..0x5084e9ce, D). AIRPLANE: the kind whose network writes classes 7 and 8 the other way round
 // (change_parts_data swaps them, D: spec 5.2)
 const GROUP = 0, SCORE = 0x0E00, MAX_X = 639, MAX_Y = 479;
-const PART = { helmet: 2 }, AIRPLANE = 2;
+const PART = { helmet: 2, head: 2, cockpit: 2, cab: 2, face: 2, eye: 1, eye_1: 1, eye_2: 1 }, AIRPLANE = 2, HUMAN = 6;
+// HUMAN's classes (E146's and E147's sixth kind; docs/hle-gaps/4.6.md 4.6.37) are the same three: the bodies 0, the eyes 1
+// and the faces 2. D, from its own combination and its functions' names in MDET's trace: a face from class 2, for each up
+// to two eyes from class 1, a body from class 0 and one box from class 3, whose meaning is not known (?), and none is
+// written. So a person is a body, and where the live view shows the face, that and two eyes (scene.mjs subjectsAt)
+const even = (v) => v & ~1;
+const record = (cls, [x0, y0, x1, y1]) => ({ cls, score: SCORE, h: even(y1 - y0), w: even(x1 - x0),
+  cy: Math.min((y0 + y1) >> 1, MAX_Y), cx: Math.min((x0 + x1) >> 1, MAX_X) });
+
+// S-TAKEMDET's answers of the YC buffer manager for the lab's buffer, on CPU 0 and, with CPU 3 native, for core 3's own
+// calls: once a session, by whichever detector is offered an image first (face.mjs S-TAKEFACE has the same buffer). yc:
+// the manager's three functions (src/fw/models.mjs mdet.yc). The lock is the offer's, which CPU 0 makes
+export function ycAnswers(s, yc) {
+  if (s.yc_answers) return;
+  s.yc_answers = true;
+  const lab = s.lab, on = (v) => (h, r) => ((r.d0 & 0xFFFF) === YC_ID ? h.finish(r, { d0: v }) : lab.passthrough(r));
+  lab.hook(yc.lock, on(0), 'S-TAKEMDET lock');
+  if (s.cpu3) {
+    const on3 = (v) => (api) => ((api.R[0] & 0xFFFF) === YC_ID ? s.cpu3.finish(api, v) : 'step');
+    s.cpu3.add_stops([[runtime(yc.address), 'S-TAKEMDET address', on3(YC_AT)], [runtime(yc.release), 'S-TAKEMDET release', on3(0)]]);
+    return;
+  }
+  lab.hook(yc.address, on(YC_AT), 'S-TAKEMDET address');
+  lab.hook(yc.release, on(0), 'S-TAKEMDET release');
+}
 
 export class MdetDl {
   // session: the PlaySession; camapp: its CamApp (S-CPU3's drain, S-SUBJECT's setting and conditions); f: the model's
@@ -225,6 +253,7 @@ export class MdetDl {
     this.yc = null;            // S-TAKEMDET's YC buffer address
     this.boxes = [];           // S-DML: the bodies' boxes of the last offer's records (MDET's frame)
     this.parts = [];           // S-DML: per body, its parts' boxes {name: box} in the last offer's records
+    this.depths = [];          // S-DML: per body, its distance in S-SCENE (main_depth)
     this.offer_t = null;       // the scene time (s) of the last offer's records
     this.table_writes = 0;     // runs of MDET's frame table writer (mdet.table_writer), observed
     this.queues = new Map();   // S-MDETDL: CPU 3's message queues MDET_CALC_MAIN reads, by id -> [message bytes]
@@ -256,7 +285,8 @@ export class MdetDl {
       }, `obs-take-mdet-${name}`);
     }
     const T = this.f.take;
-    if (this.s.opts.mutant === 'takemdet-laf') return;
+    // with the through image's own frames (--lv-frames on) the chase cycle has its frame events and the bits pass
+    if (this.s.opts.mutant === 'takemdet-laf' || this.s.opts.through_frames) return;
     lab.hook(T.mode_set, (h, r) => {
       const bits = (r.d0 & r.d1 & T.laf_sources) >>> 0;
       if (!this.serving && bits) {
@@ -331,10 +361,7 @@ export class MdetDl {
     lab.hook(f.learning.read, (h, r) => this.learning_read(h, r), 'S-LEARNDATA');
     // S-TAKEMDET: the YC buffer
     this.yc = YC_AT;
-    const yc = (answer) => (h, r) => ((r.d0 & 0xFFFF) === YC_ID ? h.finish(r, { d0: answer() }) : lab.passthrough(r));
-    lab.hook(f.yc.lock, yc(() => 0), 'S-TAKEMDET lock');
-    lab.hook(f.yc.address, yc(() => this.yc), 'S-TAKEMDET address');
-    lab.hook(f.yc.release, yc(() => 0), 'S-TAKEMDET release');
+    ycAnswers(this.s, f.yc);
     this.installed = true;
     this.fcs_init();                                                                 // H-FCSAF
     this.mdet_init();                                                                // H-MDETINIT
@@ -363,19 +390,15 @@ export class MdetDl {
     this.yc = YC_AT;
     this.learn_rec = this.heap_block(8, 4);
     lab.sim.write(this.learn_rec, pack('<II', f.learning.dest, f.learning.size));
-    const yc = (answer) => (h, r) => ((r.d0 & 0xFFFF) === YC_ID ? h.finish(r, { d0: answer() }) : lab.passthrough(r));
-    lab.hook(f.yc.lock, yc(() => 0), 'S-TAKEMDET lock');
+    ycAnswers(this.s, f.yc);
     const count = (fn) => () => { fn(); return 'step'; };
-    const yc3 = (answer) => (api) => ((api.R[0] & 0xFFFF) === YC_ID ? c3.finish(api, answer()) : 'step');
     c3.add_stops([
       [runtime(f.dml.irq_handler), 'obs-dml-irq', count(() => { this.irqs += 1; })],
       [runtime(f.dml.callback), 'obs-dml-callback', count(() => { this.callbacks += 1; })],
       [runtime(f.table_writer), 'obs-mdet-table', count(() => { this.table_writes += 1; })],
       ...Object.entries(f.laf.observe).map(([name, at]) => [runtime(at), `obs-mdet-${name}`, count(() => { this.counts[name] = (this.counts[name] ?? 0) + 1; })]),
       [runtime(f.learning.read), 'S-LEARNDATA', (api) => this.learning_read3(api)],
-      [runtime(NAND_ACCESS()), 'S-RESNAND', (api) => this.nand_access3(api)],
-      [runtime(f.yc.address), 'S-TAKEMDET address', yc3(() => this.yc)],
-      [runtime(f.yc.release), 'S-TAKEMDET release', yc3(() => 0)]]);
+      [runtime(NAND_ACCESS()), 'S-RESNAND', (api) => this.nand_access3(api)]]);
     this.installed = true;
     this.fcs_init();                                                                 // H-FCSAF
     this.mdet_init();                                                                // H-MDETINIT
@@ -766,13 +789,12 @@ export class MdetDl {
   // AIRPLANE, MDET's classes 7 and 8 are the network's 8 and 7). MDET pairs a part with the body whose box it overlaps
   // and whose centre and size are nearest (judge_comb, spec 5.6): the scene's own geometry, no placement for it
   records() {
-    const sub = this.camapp.subject, { t } = this.s.scene_step(), even = (v) => v & ~1;
-    const fr = sub.frames(this.kind, t);
-    this.boxes = fr.boxes; this.parts = fr.parts;
+    const sub = this.camapp.subject, { t } = this.s.scene_step();
     this.offer_t = t;
+    const fr = sub.frames(this.kind, t), none = this.kind === HUMAN && this.s.opts.mutant === 'face-none';   // (a control: nobody found)
+    this.boxes = none ? [] : fr.boxes; this.parts = none ? [] : fr.parts; this.depths = none ? [] : fr.depths;
     const net = (cls) => (this.kind === AIRPLANE && (cls === 7 || cls === 8) ? 15 - cls : cls);
-    const rec = (cls, [x0, y0, x1, y1]) => ({ cls: net(cls), score: SCORE, h: even(y1 - y0), w: even(x1 - x0),
-      cy: Math.min((y0 + y1) >> 1, MAX_Y), cx: Math.min((x0 + x1) >> 1, MAX_X) });
+    const rec = (cls, box) => record(net(cls), box);
     const out = this.boxes.map((b) => rec(3 * GROUP, b));
     this.parts.forEach((ps) => {
       for (const [name, b] of Object.entries(ps)) {
@@ -800,6 +822,21 @@ export class MdetDl {
       if (kind && [body, ...parts].some((x) => x[5])) out.push({ sbj_kind: kind, body, parts });
     }
     return out;
+  }
+  // The distance (m) of the subject LAF has chosen, for S-SCENE's focus at S1, or null without one. LAF marks a subject
+  // that reaches into the AF target's area as its main-subject candidate and keeps it in slot 0 (D, spec 5.6, 5.7), and
+  // the table's list has slot 0's box first (table_writer's loop, D); S-SCENE's subject is the one whose box holds that
+  // box's middle, the nearest middle of several. That the AF then takes the subject is I: LAF's result does not reach the
+  // AF library in the lab (spec U9), and S1's focus is S-SCENE's own.
+  main_depth() {
+    const sub = this.camapp.subject;
+    if (!this.installed || this.kind === null || !sub?.live()) return null;
+    if (this.lab().sim.read(this.f.laf.candidates, 1)[0] !== 1) return null;
+    const [box] = this.frames_status().boxes;
+    if (!box) return null;
+    const mid = ([x0, y0, x1, y1]) => [(x0 + x1) / 2, (y0 + y1) / 2], [x, y] = mid(box), far = (b) => Math.hypot(mid(b)[0] - x, mid(b)[1] - y);
+    const in_ = this.boxes.map((b, i) => [b, this.depths[i]]).filter(([b]) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]);
+    return in_.length ? in_.reduce((a, b) => (far(b[0]) < far(a[0]) ? b : a))[1] : null;
   }
   // The subject frames MDET's table holds as the getter would give them to DISP_FRAME (src/fw/models.mjs subject): the
   // kind, the device, the aspect code of the getter's pair, the scene time of the last offer, the list records as

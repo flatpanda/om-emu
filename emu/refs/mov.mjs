@@ -7,9 +7,9 @@
 //                     {count, time (the sum of the time table), sync, at(i) -> [offset, length]}, entry the sample
 //                     description's own fields, chunks [[offset, samples], ...]; an inconsistent table, or a sample
 //                     outside every mdat, is an error
-//   readAvc(bytes, track) -> {sps, pps, pictures: [{type: 'pcm' or 'skip', frame_num}], sample(x, y) -> [Y, Cb, Cr]} of
-//                     a track whose first picture is I_PCM throughout and whose others skip every macroblock; any other
-//                     coding is an error
+//   readAvc(bytes, track) -> {sps, pps, pictures: [{type: 'pcm' or 'skip', frame_num}], sample(x, y, i) -> [Y, Cb, Cr]
+//                     of picture i (none given: the first)} of a track whose sync samples are IDR pictures, I_PCM
+//                     throughout, and whose others skip every macroblock; any other coding is an error
 const W32 = (b, o) => b[o] * 0x1000000 + (b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]), W16 = (b, o) => b[o] << 8 | b[o + 1];
 const text = (b, o, n) => String.fromCharCode(...b.subarray(o, o + n));
 export function atoms(b, at = 0, end = b.length) {
@@ -129,8 +129,8 @@ export function readAvc(b, track) {
   pps.deblocking = p.u(1); p.u(1);
   if (p.u(1)) throw new Error('readAvc: redundant pictures');
   p.end();
-  const total = sps.mbs[0] * sps.mbs[1], pictures = [];
-  let pcm = null;
+  const total = sps.mbs[0] * sps.mbs[1], pictures = [], shows = [], syncs = new Set(track.samples.sync ?? []);
+  let pcm = null, behind = 0, last = null;                          // (behind: pictures since the last IDR one, last: its idr_pic_id)
   for (let i = 0; i < track.samples.count; i++) {
     const [o, n] = track.samples.at(i);
     if (W32(b, o) !== n - 4) throw new Error(`readAvc: sample ${i} is not one NAL unit`);
@@ -139,11 +139,13 @@ export function readAvc(b, track) {
     if (r.ue() !== 0) throw new Error(`readAvc: sample ${i} starts at a later macroblock`);
     const type = r.ue() % 5; r.ue();
     const frame_num = r.u(sps.frame_num_bits);
-    if (idr !== (i === 0) || type !== (idr ? 2 : 0) || frame_num !== i % 2 ** sps.frame_num_bits) throw new Error(`readAvc: sample ${i}: slice type ${type}, frame_num ${frame_num}`);
-    if (idr) { r.ue(); r.u(2); } else if (r.u(3)) throw new Error(`readAvc: sample ${i} changes its references`);
+    behind = idr ? 0 : behind + 1;
+    if (idr !== syncs.has(i + 1) || (i === 0 && !idr) || type !== (idr ? 2 : 0) || frame_num !== behind % 2 ** sps.frame_num_bits) throw new Error(`readAvc: sample ${i}: slice type ${type}, frame_num ${frame_num}`);
+    if (idr) { const id = r.ue(); if (id === last) throw new Error(`readAvc: sample ${i}: two IDR pictures in a row with idr_pic_id ${id}`); last = id; r.u(2); } else if (r.u(3)) throw new Error(`readAvc: sample ${i} changes its references`);
     r.se();
     if (pps.deblocking && r.ue() !== 1) throw new Error(`readAvc: sample ${i} is deblocked`);
     if (idr) {
+      const before = pcm;
       pcm = new Uint8Array(384 * total);
       for (let m = 0; m < total; m++) {
         const mb = r.ue();
@@ -153,12 +155,14 @@ export function readAvc(b, track) {
         pcm.set(raw.subarray(k, k + 384), 384 * m);
         r.n += 8 * 384;
       }
+      if (before && before.every((v, k) => v === pcm[k])) pcm = before;                        // (kept once)
     } else { const run = r.ue(); if (run !== total) throw new Error(`readAvc: sample ${i} skips ${run} of ${total} macroblocks`); }
     r.end();
     pictures.push({ type: idr ? 'pcm' : 'skip', frame_num });
+    shows.push(pcm);
   }
-  const sample = (x, y) => {
-    const m = 384 * ((y >> 4) * sps.mbs[0] + (x >> 4)), cx = x >> 1 & 7, cy = y >> 1 & 7;
+  const sample = (x, y, i = 0) => {
+    const pcm = shows[i], m = 384 * ((y >> 4) * sps.mbs[0] + (x >> 4)), cx = x >> 1 & 7, cy = y >> 1 & 7;
     return [pcm[m + 16 * (y & 15) + (x & 15)], pcm[m + 256 + 8 * cy + cx], pcm[m + 320 + 8 * cy + cx]];
   };
   return { sps, pps, pictures, sample };

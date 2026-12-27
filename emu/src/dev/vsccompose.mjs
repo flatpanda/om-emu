@@ -90,7 +90,7 @@ const fieldsFeature = (off, x, lit) => {
   return off === 0x004 ? set === 1 : off === 0x008 && (set === 1 || set === 8);
 };
 // the opt-ins of channel c, both bytes
-const optIns = (v, c) => v.dbg[chanDbg(c, CH.ASSUME)] | v.dbg[chanDbg(c, CH.ASSUME2)] << 8;
+export const optIns = (v, c) => v.dbg[chanDbg(c, CH.ASSUME)] | v.dbg[chanDbg(c, CH.ASSUME2)] << 8;
 const P_IMG1 = 0, P_IMG2 = 1, P_IMG3 = 2, P_OSD1 = 3, PLANES = 6;
 const UNAPPLIED = BOARD.vsc.unapplied;
 // The highlight and shadow unit (docs/hle-gaps/4.2.md 4.2.10; D, E143's addresses): the window HIAREA1 {x, width},
@@ -144,11 +144,50 @@ const A_HILIGHT_ON_BIT = 128, HI_LAYER_PLANE = 0, HI_DELAY = 0x580, HI_LEAD = 46
 // back the same two lines and the same 2 pixels in each field (0x501e265a..0x501e266d, 0x501e269e..0x501e26b6, D), so
 // the filter is taken to see one field's lines, those two rows apart in the picture (I). ?: the chip's rounding, and
 // whether it widens the line
-const A_PEAK_BIT = 0x800, PEAKAREA1 = 0x480, PEAK_LINES = 2, PEAK_EDGE = 2;
+export const A_PEAK_BIT = 0x800, PEAK_LINES = 2;
+const PEAKAREA1 = 0x480, PEAK_EDGE = 2;
 const PEAK_ORDER = [[0, 0], [0, 1], [1, 0], [0, 2], [1, 1], [2, 0], [1, 2], [2, 1], [2, 2]];
 const PEAK_OFFS = new Set([0, 4, 8].map((o) => PEAKAREA1 + o));
 for (let i = 0; i < 14; i++) PEAK_OFFS.add(R.PEAK1 + 4 * i);
-const signed = (x, bits) => x << 32 - bits >> 32 - bits;
+export const signed = (x, bits) => x << 32 - bits >> 32 - bits;
+// PEAK6-8 and PEAK10-14 (P(n) the word of PEAKn; kind 2's are the same words, vsccompose2.mjs) as taps, [column, row,
+// weight] of the filter, and curve, 256 values
+export function peakFilter(P) {
+  const taps = [], curve = new Int32Array(256);
+  PEAK_ORDER.forEach(([dy, dx], i) => {
+    const k = signed(P(6 + (i >> 2)) >>> 8 * (i & 3) & 0xFF, 8);
+    if (k) for (const r of dy ? [-dy, dy] : [0]) for (const c of dx ? [-dx, dx] : [0]) taps.push([c, r, k]);
+  });
+  const knees = [11, 12, 13, 14].map((n) => ({ y: P(n) >>> 24, x: P(n) >>> 16 & 0xFF, slope: P(n) >>> 1 & 0x3FF }));
+  for (let v = 0; v < 256; v++) {
+    let at = { x: 0, y: 0, slope: P(10) >>> 1 & 0x3FF };
+    for (const n of knees) if (v >= n.x) at = n;
+    curve[v] = at.y + ((v - at.x) * at.slope >> 7);
+  }
+  return { taps, curve };
+}
+// A-PEAK-1 and A-PEAK-2: IMG1, the plane pl, with the unit u on, from out (vw words a row) as drawn: luma its Y of
+// before (and before the highlight unit), lines the picture's rows per line of the scan
+export function peakPlane(u, pl, luma, out, vw, lines = 1) {
+  const { w, h } = pl, lum = new Int32Array(w * h);
+  const at = new Int32Array(u.taps.length), k = new Int32Array(u.taps.length), edge = PEAK_EDGE * lines;
+  for (let i = 0; i < lum.length; i++) lum[i] = u.curve[luma[i]];
+  u.taps.forEach(([c, r, weight], n) => { at[n] = r * lines * w + c; k[n] = weight; });
+  for (let j = 0; j < h; j++) {
+    const inside = j >= edge && j < h - edge, d0 = (pl.y0 + j) * vw + pl.x0;
+    for (let i = 0; i < w; i++) {
+      const p = j * w + i;
+      if (inside && i >= PEAK_EDGE && i < w - PEAK_EDGE) {
+        let sum = 0;
+        for (let n = 0; n < at.length; n++) sum += k[n] * lum[p + at[n]];
+        if (sum > u.above) { out[d0 + i] = u.upColour; continue; }
+        if (sum < u.below) { out[d0 + i] = u.downColour; continue; }
+      }
+      const word = out[d0 + i], y = word & 0xFF;
+      if (u.offset && y === luma[p]) out[d0 + i] = word - y + Math.max(0, Math.min(255, y + u.offset));
+    }
+  }
+}
 export const blinkOn = (frames, half) => Math.floor(frames / half) % 2 === 0;
 // Whether channel c's latched bank blinks and, if so, whether its frame shows the colours (true, false), else null: a
 // frame of the same planes differs from the last at each turn, which the player publishes (src/lab/player.mjs)
@@ -156,6 +195,17 @@ export function hilightBlink(v, c) {
   const ch = v.ch[c], mf = v.mFlags(c), modes = ch.m[HILIGHT1 / 4], half = ch.m[HI.HIBC / 4];
   if (!ch.latched || !(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_ON_BIT) || !v.dbg[mf + HILIGHT1 / 4] || !v.dbg[mf + HI.HIBC / 4]) return null;
   return half && ((modes >>> 8 & 3) === 2 || (modes >>> 4 & 3) === 2) ? blinkOn(ch.frames, half) : null;
+}
+// A-OSDBLINK-1 (opt-in, bit 4 of CH_ASSUME2, bit 12 of the header's ASSUMED; docs/hle-gaps/4.10.md 4.10.19): bit 7 of
+// an OSD plane's pixel is a blink. The palettes hold 128 entries and nothing fills an index above (0x501dc54b, D), yet
+// the GUI draws the empty battery's sign in 0x81..0x86, whose low seven bits are its orange and black in the palette
+// on show (X), and each OSD plane has a blink's half period of its own, O1BC..O3BC [7:0] (0x501e195f, D). So such a
+// pixel takes entry index & 127 for the half period and nothing for the next (I: the pixel's bit, and that the shown
+// half comes first)
+const A_OSDBLINK_BIT = 0x1000, OSD_BLINK_PIXEL = 128;
+export function osdBlink(v, c) {
+  const half = v.osdBlinkHalf?.[c] ?? 0;
+  return half && v.ch[c].latched ? blinkOn(v.ch[c].frames, half) : null;
 }
 // A19's PLANC values: bit 12, the per-pixel alpha flag the format setter 0x501e1e95 sets for format 2, with the level
 // field [8:1] at 0 (an EVF or TFT start: planc[2] never set) or at 128, A7's full level (after a cmd 28 or a re-open),
@@ -271,8 +321,8 @@ export function argbRow(row, w, perPixel, out, at) {
 export const osdCol = (i, sh) => Math.floor((i * sh + 2048) / 4096);
 // What a source byte of an OSD plane does to the pixel under it, by its palette word: tra 0 leaves it (blend: (31 b +
 // 15) / 31 is b), tra 31 replaces it, else blend; the last three are not drawn and are counted: a word never written, a
-// word with bits 31..29 set, a byte past the palette (kind 3)
-export const OSD = { CLEAR: 0, SOLID: 1, BLEND: 2, UNWRITTEN: 3, FIELD: 4, OUTSIDE: 5 };
+// word with bits 31..29 set, a byte past the palette (kind 3). HIDDEN: a blinking pixel in its other half (A-OSDBLINK-1)
+export const OSD = { CLEAR: 0, SOLID: 1, BLEND: 2, UNWRITTEN: 3, FIELD: 4, OUTSIDE: 5, HIDDEN: 6 };
 export function osdClass(word, written) {
   if (!written) return OSD.UNWRITTEN;
   if (word >>> 29) return OSD.FIELD;
@@ -282,17 +332,18 @@ export function osdClass(word, written) {
 // drawOsdPlane: the plane pl (its area w x h at (x0, y0), source base and stride, steps sh, sv / uv) of 8-bit pixels
 // mixed into out, vw words a row: output pixel (i, j) takes the byte at column osdCol(i, sh) of row j * sv / uv, whose
 // palette word is words[byte] and whose class (osdClass) is cls[byte]. Returns the output pixels of each class not drawn
-// (count) and the byte of the first one (first). Most of a plane is one transparent byte: where a row begins with one,
-// only the pixels from the first other byte to the last are looked at.
+// (count), the byte of the first one (first) and the pixels with bit 7 set that have a colour (blinks: A-OSDBLINK-1).
+// Most of a plane is one transparent byte: where a row begins with one, only the pixels from the first other byte to the
+// last are looked at.
 export function drawOsdPlane(bus, out, vw, pl, words, cls) {
-  const { w, h, x0, y0, base, stride, sh, sv, uv } = pl, L = blendLut(), count = new Uint32Array(6), first = new Uint8Array(6);
+  const { w, h, x0, y0, base, stride, sh, sv, uv } = pl, L = blendLut(), count = new Uint32Array(7), first = new Uint8Array(7);
   const cols = new Int32Array(w);
   for (let i = 0; i < w; i++) cols[i] = osdCol(i, sh);
   const n = cols[w - 1] + 1, quads = new Uint32Array(n + 3 >>> 2), row = new Uint8Array(quads.buffer);
   const from = new Int32Array(n + 1);                 // the first output pixel at source column s or after it
   for (let i = 0, s = 0; i < w; i++) while (s <= cols[i]) from[s++] = i;
   from[n] = w;
-  let held = -1, i0 = 0, i1 = w;                      // the source row in row, its output pixels to look at
+  let blinks = 0, held = -1, i0 = 0, i1 = w;          // the source row in row, its output pixels to look at
   for (let j = 0; j < h; j++) {
     const r = udiv(j * sv, uv) % 4294967296;
     if (r !== held) {
@@ -311,6 +362,7 @@ export function drawOsdPlane(bus, out, vw, pl, words, cls) {
     for (let i = i0, d = (y0 + j) * vw + x0 + i0; i < i1; i++, d++) {
       const x = row[cols[i]], c = cls[x];
       if (c === OSD.CLEAR) continue;
+      if (x >= OSD_BLINK_PIXEL && (c === OSD.SOLID || c === OSD.BLEND || c === OSD.HIDDEN)) blinks++;
       const word = words[x];
       if (c === OSD.SOLID) { out[d] = word & 0xFFFFFF; continue; }
       if (c !== OSD.BLEND) { if (!count[c]++) first[c] = x; continue; }
@@ -319,7 +371,7 @@ export function drawOsdPlane(bus, out, vw, pl, words, cls) {
         | L[t | (word >>> 16 & 0xFF) << 8 | (dst >>> 16 & 0xFF)] << 16;
     }
   }
-  return { count, first };
+  return { count, first, blinks };
 }
 // imgRow: a row b of YC 4:2:2 bytes (Y of pixel x at byte 2x, Cb and Cr of its pair at 4 (x >> 1) + 1 and + 3) as w
 // words Cr << 16 | Cb << 8 | Y: output pixel i from source column s = i * sh >> 12 and the fraction f = i * sh & 4095
@@ -375,7 +427,7 @@ export function imgRows(bus, pl, j0, j1, put) {
 class Compose {
   constructor(v, c) {
     this.v = v; this.c = c; this.m = v.ch[c].m; this.mf = v.mFlags(c); this.out = v.out;
-    this.ox = 0; this.oy = 0; this.vw = 0; this.vh = 0; this.errors = 0; this.palUnwritten = 0; this.face = false; this.argb = false;
+    this.ox = 0; this.oy = 0; this.vw = 0; this.vh = 0; this.errors = 0; this.palUnwritten = 0; this.blinkHalf = 0; this.face = false; this.argb = false;
     this.fieldsOn = !!(optIns(v, c) & A_FIELDS_BIT); this.lines = 1;     // A-EVFFIELDS-1; 2 in two fields (scanForm)
     this.evfLevel = false; this.levelPlanes = 0;    // A-EVFLEVEL-1: the opt-in on this channel, the planes it drew
     // quiet (histMeasure): the geometry's errors and notes are counted and returned, not recorded: the unit's
@@ -475,41 +527,8 @@ class Compose {
     if (m(PEAKAREA1 + 8) !== y + 2) return null;
     if (P(3) !== ((P(2) ^ 0x1FFFFF) >>> 0) || P(2) >>> 20 || P(4) >>> 30 || P(5) >>> 30) return null;
     if (P(7) >>> 24 || P(8) >>> 16 || P(9) >>> 11) return null;
-    const word = (c) => (c >>> 22 & 0xFF) << 16 | (c >>> 12 & 0xFF) << 8 | c >>> 2 & 0xFF, taps = [];
-    PEAK_ORDER.forEach(([dy, dx], i) => {
-      const k = signed(P(6 + (i >> 2)) >>> 8 * (i & 3) & 0xFF, 8);
-      if (k) for (const r of dy ? [-dy, dy] : [0]) for (const c of dx ? [-dx, dx] : [0]) taps.push([c, r, k]);
-    });
-    const knees = [11, 12, 13, 14].map((n) => ({ y: P(n) >>> 24, x: P(n) >>> 16 & 0xFF, slope: P(n) >>> 1 & 0x3FF }));
-    const curve = new Int32Array(256);
-    for (let v = 0; v < 256; v++) {
-      let at = { x: 0, y: 0, slope: P(10) >>> 1 & 0x3FF };
-      for (const n of knees) if (v >= n.x) at = n;
-      curve[v] = at.y + ((v - at.x) * at.slope >> 7);
-    }
-    return { above: P(2), below: signed(P(3), 21), upColour: word(P(4)), downColour: word(P(5)), taps, curve,
-      offset: signed(P(9), 11) >> 2 };
-  }
-  // A-PEAK-1: IMG1 with the unit on, from out as drawn: luma its Y of before (and before the highlight unit)
-  peakPlane(u, pl, luma) {
-    const { w, h } = pl, out = this.out, lum = new Int32Array(w * h);
-    const at = new Int32Array(u.taps.length), k = new Int32Array(u.taps.length), edge = PEAK_EDGE * this.lines;
-    for (let i = 0; i < lum.length; i++) lum[i] = u.curve[luma[i]];
-    u.taps.forEach(([c, r, weight], n) => { at[n] = r * this.lines * w + c; k[n] = weight; });
-    for (let j = 0; j < h; j++) {
-      const inside = j >= edge && j < h - edge, d0 = (pl.y0 + j) * this.vw + pl.x0;
-      for (let i = 0; i < w; i++) {
-        const p = j * w + i;
-        if (inside && i >= PEAK_EDGE && i < w - PEAK_EDGE) {
-          let sum = 0;
-          for (let n = 0; n < at.length; n++) sum += k[n] * lum[p + at[n]];
-          if (sum > u.above) { out[d0 + i] = u.upColour; continue; }
-          if (sum < u.below) { out[d0 + i] = u.downColour; continue; }
-        }
-        const word = out[d0 + i], y = word & 0xFF;
-        if (u.offset && y === luma[p]) out[d0 + i] = word - y + Math.max(0, Math.min(255, y + u.offset));
-      }
-    }
+    const word = (c) => (c >>> 22 & 0xFF) << 16 | (c >>> 12 & 0xFF) << 8 | c >>> 2 & 0xFF;
+    return { above: P(2), below: signed(P(3), 21), upColour: word(P(4)), downColour: word(P(5)), ...peakFilter(P), offset: signed(P(9), 11) >> 2 };
   }
   // Returns 0, PLANE_NOT_DRAWN or an error code; fills pl.
   planeGeometry(pl) {
@@ -625,7 +644,7 @@ class Compose {
       if (luma) luma.set(row, j * pl.w);                             // (each word's low byte, Y)
       if (u) this.hilightRow(u, pl, j, out.subarray(at, at + pl.w));   // (in the output: imgRows takes its row again)
     });
-    if (peak) this.peakPlane(peak, pl, luma);
+    if (peak) peakPlane(peak, pl, luma, out, vw, this.lines);
   }
   // A-IMGARGB-1: the plane at 1:1 through argbRow (true); a scaled one is not drawn while it is transparent throughout
   // (false), else refused (null)
@@ -669,13 +688,17 @@ class Compose {
     const bank = (0x800 * q + (((osdcp2 >>> (4 * q)) & 1) ? 0x400 : 0)) / 4, pal = ch.pal, pf = v.palFlags(this.c) + bank;
     v.dset(D.PLANE + 32 * pl.p + 28, PAL_BASE + 4 * bank);
     const words = new Uint32Array(256), cls = new Uint8Array(256);
+    // A-OSDBLINK-1: the blinking pixels' entries, and whether this frame shows them (planeGeometry has read OnBC)
+    const half = optIns(v, this.c) & A_OSDBLINK_BIT ? this.m[(R.O1BC + 4 * q) / 4] & 0xFF : 0, on = half && blinkOn(ch.frames, half);
     for (let i = 0; i < 256; i++) {
-      const word = pal[bank + i];
-      cls[i] = osdClass(word, v.dbg[pf + i]);
+      const blinks = half && i >= OSD_BLINK_PIXEL, e = blinks ? i - OSD_BLINK_PIXEL : i, word = pal[bank + e];
+      cls[i] = osdClass(word, v.dbg[pf + e]);
+      if (blinks && !on && (cls[i] === OSD.SOLID || cls[i] === OSD.BLEND)) cls[i] = OSD.HIDDEN;
       words[i] = pl.level ? evfLevelWord(word, pl.level) : word;    // A-EVFLEVEL-1 (the tra byte stays)
     }
-    const { count, first } = drawOsdPlane(v.bus, this.out, this.vw, pl, words, cls);
+    const { count, first, blinks } = drawOsdPlane(v.bus, this.out, this.vw, pl, words, cls);
     const unwritten = count[OSD.UNWRITTEN], field = count[OSD.FIELD];
+    if (half && blinks) this.blinkHalf = half;
     if (unwritten) {
       this.cerror(E.PAL_UNWRITTEN, PAL_BASE + 4 * bank, unwritten, pl.p, first[OSD.UNWRITTEN], 0);
       this.palUnwritten = (this.palUnwritten + unwritten) >>> 0;
@@ -854,6 +877,8 @@ export function compose(v, c) {
     }
     // A-EVFLEVEL-1: the composites that drew a plane at an EVF table level (the player's list)
     if (k.levelPlanes) { hdr[HDR.ASSUMED] |= A_EVFLEVEL_BIT; v.dset(D.LEVEL_ASSUMED, v.dget(D.LEVEL_ASSUMED) + 1); }
+    v.osdBlinkHalf[c] = k.blinkHalf;                                 // A-OSDBLINK-1: its turns are new frames (osdBlink)
+    if (k.blinkHalf) { hdr[HDR.ASSUMED] |= A_OSDBLINK_BIT; v.dset(D.OSD_BLINK, v.dget(D.OSD_BLINK) + 1); }
     if (k.imgLevelDrawn) { hdr[HDR.ASSUMED] |= A_IMGLEVEL_BIT; v.dset(D.IMG_LEVEL, v.dget(D.IMG_LEVEL) + 1); }   // A-IMGLEVEL-1
   }
   hdr[HDR.ERRORS] = k.errors;

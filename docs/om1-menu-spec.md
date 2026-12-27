@@ -262,7 +262,7 @@ Default matrix (native store since M6): pages 1-6 en (U1 A), page 6 ja (A), page
 | B2 | EVF shows the TFT layout (display mode 1) | done with two labelled inputs (M8, section 14: S-TAKEOVER, H-CONNECT); the composite rests on A15; the normal-boot route, the 0x9601 sender and a photo are open |
 | B3 | U1: A and B composites differ on some pages | open (hardware) |
 | B4 | background JPEG 607, finder-style request | open (no server task) |
-| B5 | U16: OSD index 255 never uploaded | partly (M8): no v1.9 path uploads indices >= 128, and palettes 85/86/87 give tra 0 at entries 127 and 255 (text spec U16); what the pixel shows needs hardware |
+| B5 | U16: OSD index 255 never uploaded | partly (M8): no v1.9 path uploads indices >= 128, and palettes 85/86/87 give tra 0 at entries 127 and 255 (text spec U16); 255 shows entry 127, transparent, under A-OSDBLINK-1 (hle-gaps/4.10.md 4.10.19); hardware not asked |
 | B6 | values are the empty store's or a seed's | closed (M6): firmware defaults from the native store init |
 | B7 | after a value-popup OK the GUI awaits EVT_10MS_WIZARD_MENU 0x9ac6 from Genifa timer 522 and re-posts every other event | done with lab time (M9): the event arrives at the predicted time and closes the popup (section 13.7, check_nav N3T) |
 | R1 | image placement in the rect | read (section 5) |

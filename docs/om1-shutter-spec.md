@@ -180,7 +180,7 @@ IBM Rhapsody OXF-generated classes (`./../../../../base_framework/include/rhapso
 | Exposure calc | EXP / TAKE_EXPOSE (software; TAKE_EXPOSE region 0x50570000..0x505a0000 has ~no MMIO), cam_expcal/cam_ev; flags EXP_APERT, EXP_EXPOSE, EXP_START, EXP_UPDATE, TAKE_EXPOSE_SYNC | D names | not run (H-AEINIT runs only the interpolation table init) |
 | Lens | LENS_MAIN/COMMAND/ASKDATA on CPU 0; lens record (L_ID, L_FT_VERSION, FuncFlag[], L_VERSION +0x488, MAG_CNG, L_PRIVATE_ID_DATA; cmd 0x50 page/item requests, analysis/lens-gates); the lens serial device 0x9b980000 (IRQ 14) and the IRQ-60 edge unit 0x9b883e40..0x9b883e6c in the pin block, both driven by the lens serial and sync layers, not LENS_COMMAND (2.5); flags LENS, LENS_APERTURE, LENS_FOCUS, FCS_IP_LENS, EXP_LENS sem | D | not run; no lens attached (lens record empty, ?) |
 | Mechanical shutter | `SHUTTER_MOTOR_ON/OFF/CLOSE_CHARGE_CONDITION_A`, `SHUTTER_MAGNET_*`, `INITIAL_SHUTTER_READY` (0x6020ddfd..0x6020e21a), debug tags `mec`, `sht`, `mot`; driver block 0x9b900000 (271 registers), IRQs 11-13 | D; the block, its driver and the `mec` shell in `docs/hle-gaps/7.md` section 7 | the words the lab's runs write, as storage (`src/dev/mec.mjs`, `docs/hle-gaps/4.1.md` 4.1.33); the driver not run |
-| Capture sequence | ISEQ_* (`iseq_*.c`), ISEQ_ASIC (flags ISEQ_ASIC_WAIT_PIXSHIFT, ISEQ_MAIN_WAIT), `cam_still_seq.c` (`0x5085fb13..`) | D | the four tasks start and wait; a High Res Shot's first frame reaches ISEQ_PROC (hle-gaps/4.3.md 4.3.85) |
+| Capture sequence | ISEQ_* (`iseq_*.c`), ISEQ_ASIC (flags ISEQ_ASIC_WAIT_PIXSHIFT, ISEQ_MAIN_WAIT), `cam_still_seq.c` (`0x5085fb13..`) | D | the four tasks start and wait; a handheld High Res Shot's twelve frames go through them (hle-gaps/4.3.md 4.3.85, 4.3.104) |
 | Record | REC_* CPU 0 + REC_*_CPU2 / STLNML on CPU 2; DCF/file (`dcffnode.c`), card (UHS-II strings, `SD Card Media 1st SLOT`), EV_MEDIA_MOUNT_REC | D | no card, no CPU 2 (S-CPU2 serves one GUI post only) |
 | Movie | TAKE_MOV, EXP_MOVIE (CPU 0); MVR_* on CPU 2; AV encode on CPU 1 (AVPI VEN BACD) | cores spec §4 | not modelled |
 | Display of the result | DISPLAY TH API for live view and rec view (rec_misc `0x5054c1ad` builds the 1:1 rec-view request) | vsc spec §10 | TH API runs natively in check_liveview, not in play |
@@ -409,18 +409,19 @@ is unchanged.
   device. The composite needs A15 (CTRL3 0x41 on the TH path); the player's default `--a15 auto` assumes it, because the
   TH call leaves the 0x501e04b7 brackets closed (X), and the status line says so. With `--a15 off` the frame is refused
   with FEATURE_UNOBSERVED, as check_liveview shows.
-- **The model (harness's own, not firmware evidence).** Three layers (sky and hills at 200 m, trees or a cyclist at
-  8 m, a signpost or a ball at 1.5 m; or a test chart), a thin lens on the 17.4 mm wide Four Thirds sensor, defocus
-  blur from the circle of confusion, motion smear over the exposure time, exposure 2^EV * t * (ISO / 100) / N^2 against
-  mid-grey with auto (shutter priority on the set aperture and ISO, held to 1/8000..1/30 s) or manual, ISO noise,
-  gamma 2.2 and full-range BT.601 YCbCr 4:2:2. Rendered at half resolution and doubled (about 150 ms a frame).
-- **S1, S2 and REC (harness's own).** With the live view on, S1 down focuses on the nearest layer under the AF point
-  (AF ok) or reports AF ng, S2 down records a capture (shutter, aperture, ISO, exposure offset, focus) in the status,
-  and REC down starts a clip, the next REC down ends it (its lab-time length in the status). The keys still go to the
-  firmware exactly as before (UI_IN, the GUI's indices); the camera application's own AF and release and movie
-  recording (sections 2 and 5, Tier 1) are not run, so the GUI does not show the focus confirmation, the black-out,
-  the rec view or the recording display, and the OSD's shutter, aperture and ISO values are the GUI's, not the
-  scene's.
+- **The model (harness's own, not firmware evidence).** Three layers (sky, hills, a lake and a meadow at 200 m, trees or
+  a cyclist at 8 m, a signpost or a ball at 1.5 m, drawn by `emu/src/lab/scenepark.mjs`; or a test chart), a thin lens
+  on the 17.4 mm wide Four Thirds sensor, defocus blur from the circle of confusion, motion smear over the exposure
+  time, exposure 2^EV * t * (ISO / 100) / N^2 against mid-grey with auto (shutter priority on the set aperture and ISO,
+  held to 1/8000..1/30 s) or manual, a sensor's noise (A-SCENENOISE-1, emu/README.md), gamma 2.2 and full-range BT.601
+  YCbCr 4:2:2. Rendered at half resolution and doubled (about 150 ms a frame).
+- **S1, S2 and REC (harness's own).** With the live view on, S1 down focuses on the nearest layer under the AF point, or
+  on the detected subject LAF has chosen (`docs/om1-subject-spec.md` 8) (AF ok) or reports AF ng, S2 down records a
+  capture (shutter, aperture, ISO, exposure offset, focus) in the status, and REC down starts a clip, the next REC down
+  ends it (its lab-time length in the status). The keys still go to the firmware exactly as before (UI_IN, the GUI's
+  indices); the camera application's own AF and release and movie recording (sections 2 and 5, Tier 1) are not run, so
+  the GUI does not show the focus confirmation, the black-out, the rec view or the recording display, and the OSD's
+  shutter, aperture and ISO values are the GUI's, not the scene's.
 - **Replay.** Scene inputs are session-log inputs: `--replay` of a session renders the same frames (test_scene.mjs).
 - **Open.** Whether the camera keeps the live view under the menu (the GUI's menu layers are drawn over IMG1 here) is
   not known. The live view's real geometry and frame cadence on the camera (the mvr request builders, DISP_SYNC) are
@@ -1169,10 +1170,11 @@ would set; the REC mark (item 35) and the lens record's layout (item 37).
    in the display properties: with no BV set (0) it showed 1/60 F2.8 ISO 1600, shutter and aperture blinking (I: the
    ISO-auto ceiling's warning); for EV 12 it shows 1/250 F5.6 ISO 200. S-EXPOSE gives the writer a record with the
    scene's BV in each place (until 2026-12-24 it set the three objects itself; `docs/hle-gaps/4.3.md` 4.3.88) and runs
-   the plan natively once the application has started and after each input on the shooting screen; S-SCENE's auto
-   exposure is the plan. On the camera EXP calls `0x50596187` back through TAKE_EXPOSE's callbacks (EXP_MOVIE for the
-   through start's request, D; `docs/hle-gaps/4.2.md` 4.2.2). `0xc12a` is spot metering's and `0xc0ca` centre-weighted's
-   (X, 4.3.88). Open: what fixes the ISO-auto range (base 200, ceiling 1600 in the lab).
+   the plan natively once the application has started, after each input on the shooting screen and as the light changes
+   between inputs (`docs/hle-gaps/4.3.md` 4.3.110); S-SCENE's auto exposure is the plan. On the camera EXP calls
+   `0x50596187` back through TAKE_EXPOSE's callbacks (EXP_MOVIE for the through start's request, D;
+   `docs/hle-gaps/4.2.md` 4.2.2). `0xc12a` is spot metering's and `0xc0ca` centre-weighted's (X, 4.3.88). Open: what
+   fixes the ISO-auto range (base 200, ceiling 1600 in the lab).
 61. **The shutter's sound (I, X, D, S-SHUTTERSND; 2026-11-02).** The stock firmware plays no sound at a release (I). The
    evidence is the third-party patch tool azqeurio/om-c-firmware (no licence; read, not run), whose OM-1 1.9 base images
    are byte-identical to the lab's: to get an "electronic shutter sound" it has to add both the sound and the call. It
@@ -1230,5 +1232,5 @@ would set; the REC mark (item 35) and the lens record's layout (item 37).
    types (`docs/hle-gaps/7.md` 7.3) are not traced. The lab's SH1 takes a burst since 2026-12-23 (`docs/hle-gaps/4.3.md`
    4.3.72), and since 2026-12-24 SH2 and Pro Capture SH1 and SH2 take theirs (4.3.78), a mechanical sequential (drive
    11), silent Sequential (32) and Pro Capture (39) too (`docs/hle-gaps/4.6.md` 4.6.29). Drive 34 records a picture
-   within 14 s of S2's release (4.3.71; drives 5, 4 and 24 were not run there). Only the single drives' silence is
-   pinned; whether the mechanism's count (H-MECCOUNT) steps at an electronic release is ?.
+   within 14 s of S2's release (4.3.71), and drives 5, 4 and 24 take theirs (4.3.111). Only the single drives' silence
+   is pinned; whether the mechanism's count (H-MECCOUNT) steps at an electronic release is ?.

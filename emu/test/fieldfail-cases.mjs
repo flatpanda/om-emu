@@ -20,9 +20,11 @@
 // run_needs [capability...] (optional: needs without which the builds are not run, their run saying nothing), mark
 // (the detector marked-code's: {pc, with, what}, disassembly addresses both traced from the open on: pc, the
 // firmware's own branch for the failure, and with, the code that decides it, which must run on the fixed build too), bad,
-// fixed}; a build: {kind: 'release', project, tag, commit, files {name: sha256}, patch (the file given as
+// fixed, control (optional, a synthetic case's: {session, what}, the bad build under other session options, which must
+// pass)}; a build: {kind: 'release', project, tag, commit, files {name: sha256}, patch (the file given as
 // --patch)} | {kind: 'source', project, commit, path (under $OM_THIRDPARTY), sha256_prefix, sha256_suffix, build
-// (the command), main: true (given as --main)} | {kind: 'synthetic', make, ...its parameters}.
+// (the command), main: true (given as --main)} | {kind: 'synthetic', make, ...its parameters} (test_fieldfail.mjs
+// syntheticPatch).
 
 const CAD3 = 'https://github.com/androidfanman/caduceus-om3';
 
@@ -55,8 +57,10 @@ export const CAPABILITIES = {
     sample: { components: ['0x100'], edits: [{ kind: '0x100', addr: '0x60021020', expect: '00', new: '01' }] } },
   'mods-json': { kind: 'loader', what: "E-M1-Miii's mods.json format 1 ({firmware, mods: [{id, edits: [[block, addr, hex]]}]})",
     sample: { format: 1, firmware: { name: 'x', sha256: '0'.repeat(64), size: 1 }, mods: [{ id: 'x', stock_sha256: '0'.repeat(64), edits: [[0, '0x60021020', '01']] }] } },
-  // ---- lab features no branch is building
-  'staged-load': { kind: 'lab', what: "the camera's staged section loading run in the lab (CPU 2's copies and per-section stage steps in the camera's order, stale RAM before a section's copy), so that patched code reaching a section before its load fails as on the camera. Without it --sec-ready's findings are a list to review, not a verdict: the camera-tested fixed builds have them too (X, 2026-11-23: 19 on v0.40-alpha, 20 on v0.40.3-beta3 against beta2's 22)",
+  // ---- lab features
+  'staged-load': { kind: 'lab', what: "the camera's staged section loading run in the lab: CPU 2 copies the ten sections in order beside CPU 0's start, whose steps wait for the stages the camera's start tasks wait for, and an instruction in a section before its load ended is refused (--loader native, src/lab/loader.mjs)",
+    now: true },
+  'staged-storage': { kind: 'lab', what: "the storage's bring-up and the card's mount run beside the loads of sections 5 to 7, as far as the camera's USTART2 and USTART3 come before USTART4's waits (--loader native loads them beside the display's start and the settings store, and the lab mounts the card after)",
     probe: null },
 };
 
@@ -78,6 +82,27 @@ export const CASES = [
     bad: { kind: 'synthetic', make: 'hook', site: 0xb4e88a, site_bytes: '6200df2008', to: 0x30000000 },
     fixed: { kind: 'synthetic', make: 'hook-cave', site: 0xb4e88a, site_bytes: '6200df2008', cave: 0x1a70c40 },
   },
+  // ---- the self-control of the sections' load order (--loader native, src/lab/loader.mjs): code in a section the boot has
+  // not loaded yet when a hook reaches it
+  {
+    id: 'self-staged-load',
+    body: 'E147',
+    title: 'Self-control: a hook in the display synchronizer\'s init jumping into a cave at section 8\'s end, fixed by the same cave at section 2\'s end',
+    sources: [],
+    camera: 'none (synthetic): the case checks the staged loads, not a camera report',
+    cause: "USTART3 calls the init (0x50806fe0, section 4) after its waits for stages 3 and 4, while CPU 2 still copies sections 5 to 10: the cave in section 8 is stale RAM then, the one in section 2 is in",
+    detector: 'lab-error',
+    needs: ['staged-load'],
+    run_needs: ['staged-load'],
+    scenario: ['wait:1000', 'menu', 'expect:gui~MENU'],
+    session: { loader: 'native' },
+    // the bad build with the whole image in RAM from the start, as every session has without --loader native: it must
+    // pass, so what the case catches is the order alone and not the hook
+    control: { session: { loader: 'stand-in' }, what: 'the default session, the image in RAM from the start' },
+    // the init's movbu d0,(abs32) at block offset 0x806fe1 moves into the cave; the section's end word is raised over it
+    bad: { kind: 'synthetic', make: 'hook-section', site: 0x806fe1, site_bytes: 'fc827c03b162', section: 8 },
+    fixed: { kind: 'synthetic', make: 'hook-section', site: 0x806fe1, site_bytes: 'fc827c03b162', section: 2 },
+  },
   // ---- caduceus-om3 (E147)
   {
     id: 'cad3-crop-round-7',
@@ -87,9 +112,10 @@ export const CASES = [
     camera: "2026-11-17, the owner's OM-3: a boot loop at every start ('it went into a bootloop and never could even load the camera'); the package was renamed BOOTLOOP-do-not-flash (NOTES 'Crop round 7: the boot loop')",
     cause: "analysis (theirs, not seen on the camera): .hook_crp at 0x6057fb1b (section 2, the play app's copy of the photo info's ratio code) jumps to cr_pbi in .ext12 (section 6); the loader copies sections 1..10 in order while the camera starts and the play app can fill a photo's info (the newest photo at the card's mount) before section 6 is in. om-emu passed the build: every section is in place from the reset (FIDELITY-NOTES 7.18). Round 7b removed the hook and gated the section-1 store hooks on section 6's ready bit (cr_g1, cr_g2); v0.40-alpha is the first release with it",
     detector: 'section-ready',
-    // --sec-ready lists ungated branches on the camera-tested fixed build too (staged-load), so the builds wait for it
-    needs: ['section-ready', 'staged-load'],
-    run_needs: ['staged-load'],
+    // --sec-ready lists ungated branches on the camera-tested fixed build too, and --loader native does not bring the
+    // card's mount before section 6's load, so the builds wait for that
+    needs: ['section-ready', 'staged-storage'],
+    run_needs: ['staged-storage'],
     // a picture on the card, then a power-on with it there (the play app's info fill at the mount) and playback
     scenario: ['wait:4500', 's1', 's2:down', 'wait:300', 's2:up', 'wait:5000', 'expect:card:DCIM/100OMSYS/*.JPG', 'power:off', 'restart', 'wait:4500', 'play', 'wait:1500', 'play', 'wait:1000', 's1', 'wait:1200'],
     session: {},
@@ -127,15 +153,16 @@ export const CASES = [
     sources: [`${CAD3}/issues/97#issuecomment-7054752208`, `${CAD3}/commit/94cd8c4fba0f3b40fbca46825ea63a695fbe91fe`, `${CAD3}/commit/d6dc2b2147b90719811b4291c41876148cebcf8f`, `${CAD3}/tree/42ec22c6ca5fa9e5b1b5ec7460e4a4ae6309c1f5/releases/v0.40.3-beta2`],
     camera: "2026-11-21, the owner's OM-3: beta2 (their test build fixes2) passed its camera test, then boot-looped later with the card unchanged; CADLOG.TXT was not written again; flashing v0.40.3-beta brought it back. The release was taken down (its folder stays in the tag's tree)",
     cause: "analysis and their om-emu trace, not seen on the camera (NOTES 'The fixes2 boot loop', commit 94cd8c4): fix99-1 put sl_set0's branch for setting 897 (the Creative Dial family) in section 6's ext11, jumping to fw_897j in .ext8 = section 8; the settings task writes 897 three times while the camera starts, once sections 6 and 7 are in and 8..10 may not be. Their om-emu run saw fw_897j run three times before the first look and flagged nothing. beta3 (fw_g8 in section 3's tail) branches to fw_897j only once cm_init is set, after the films load with all ten sections in",
-    detector: 'section-ready',
-    // as crop round 7: beta3 has 20 --sec-ready findings, beta2 22 (its added 6 -> 8 jump among them), so the
-    // detector alone cannot tell the builds apart (staged-load)
-    needs: ['section-ready', 'staged-load'],
+    // not section-ready: beta3 has 20 --sec-ready findings, beta2 22 (its added 6 -> 8 jump among them), which cannot
+    // tell the builds apart. With the loads run beside the start, beta2 is refused at fw_897j's first run, in section 8
+    // before its load ended, and beta3 goes through
+    detector: 'lab-error',
+    needs: ['staged-load'],
     run_needs: ['staged-load'],
     // the start (the three 897 writes), the first look at S1, a Creative Dial turn (fw_897j's own path), Picture
     // Mode, and a second start on the same camera
     scenario: ['wait:4500', 's1', 'wait:1200', 'switch:creative_dial+1', 'wait:1000', 'ok', 'ok', 'wait:1000', 'power:off', 'restart', 'wait:4500', 's1', 'wait:1200', 'expect:gui~CA_REQ_DISP'],
-    session: {},
+    session: { loader: 'native' },
     bad: { kind: 'release', project: 'caduceus-om3', tag: 'v0.40.3-beta2', commit: '42ec22c6ca5fa9e5b1b5ec7460e4a4ae6309c1f5', files: { 'patch.json': '0ff3e33b3bbedcc814f5ccc19a4abb697d15f264d91bc87b02075faf2837f288' }, patch: 'patch.json' },
     fixed: { kind: 'release', project: 'caduceus-om3', tag: 'v0.40.3-beta3', commit: '5a74a6074a96488dbf2ce03e13a370586a93ff6d', files: { 'patch.json': '28fc07609605c9a7e9a77e9d775b824c1e8b902d42cdc20d93183953e5802922' }, patch: 'patch.json' },
   },

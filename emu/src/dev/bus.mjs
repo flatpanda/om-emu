@@ -30,6 +30,7 @@ import { hex8Digits } from '../util/hex.mjs';
 import { cpuFaults } from '../core/cpufaults.mjs';
 
 const BUS_DRAM = 0xA0000000;
+const dramEnd = () => BUS_DRAM + DRAM_SIZE;
 const LV = [[0x95F6C000, 0xA0000000], [0xEE087000, 0xF533A000]];
 const PAGE4K = 0x1000;
 
@@ -54,9 +55,13 @@ let watches = 0;                              // (not the bus's: a machine resto
 //   raw_bank    [first, end): MM's bank 0, the shots' Bayer blocks, from the bus DRAM's end to the end of the eighth, which a
 //               High Res Shot on a tripod takes (4.3.97). The CPU's view of the DRAM ends before it; the DSP's and the
 //               image library's addresses do not (I). On E143 the play banks lie over its last two blocks
+//   gnd_pool    [first, end): MM's pool of Live GND's two composed frames after the noise reduction (E146, E147;
+//               4.3.106). It lies over hires_pool, on E146 past its end
+//   text_buffer [first, end): the start of the buffer of the settings' text, where it lies past the bus DRAM (E134, E139,
+//               E144, E148; docs/hle-gaps/4.7.md 4.7.69). The CPU takes it by its own address: a region of its own (Bus)
 //   learning    [first, end): the learning data of MDET's kind, which CPU 3 loads from the NAND (src/lab/mdet.mjs;
 //               docs/hle-gaps/4.3.md 4.3.99); it meets no other range
-export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, work_pool = null, hires_pool = null, still_pool = null, raw_bank = null, learning = null } = {}) {
+export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, work_pool = null, hires_pool = null, still_pool = null, raw_bank = null, gnd_pool = null, text_buffer = null, learning = null } = {}) {
   const ranges = [[BUS_DRAM, BUS_DRAM + dram, 'bus DRAM'], [...LV[0], 'live-view banks'], [...LV[1], 'live-view banks']], top = BUS_DRAM + dram;
   const add = (first, end, name, holds, where) => {
     const lo = Math.floor(first / PAGE4K) * PAGE4K, hi = Math.ceil(end / PAGE4K) * PAGE4K;
@@ -75,7 +80,9 @@ export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank =
   if (hires_pool) add(...hires_pool, 'High Res pool', below, 'below the live-view banks');
   const clear = (lo, hi) => below(lo, hi) && ranges.every(([a, b]) => hi <= a || lo >= b);
   if (still_pool) add(...still_pool, 'still pool', clear, 'below the live-view banks and clear of the other ranges');
+  if (gnd_pool) add(...gnd_pool, 'Live GND pool', below, 'below the live-view banks');
   if (raw_bank) add(...raw_bank, 'Bayer bank', above, 'above the bus DRAM');
+  if (text_buffer) add(...text_buffer, 'settings text buffer', (lo, hi) => above(lo, hi) && hi <= WINDOW && lo === text_buffer[0] && hi === text_buffer[1], 'whole pages between the bus DRAM and the bus window');
   if (learning) add(...learning, 'learning data', clear, 'below the live-view banks and clear of the other ranges');
   return ranges;
 }
@@ -102,6 +109,17 @@ export class Bus {
       fetch: (a) => this.windowFetch(a),
       fetchByte: (a) => this.windowFetchByte(a),
     };
+    if (board.text_buffer) {
+      const [base, end] = board.text_buffer;
+      addRegion({ base, size: end - base, kind: K_MMIO, ram: true, name: 'om1.text-buffer', dev: {
+        read: (a, w, dbg) => this.windowRead(a, w, dbg, a),
+        write: (a, v, w, dbg) => this.windowWrite(a, v, w, dbg, a),
+        dbgRead: (a, n) => this.windowDbgRead(a, n, a),
+        dbgWrite: (a, bytes) => this.windowDbgWrite(a, bytes, a),
+        fetch: (a) => this.windowFetch(a, a),
+        fetchByte: (a) => this.windowFetchByte(a, a),
+      } });
+    }
     this.remap();
   }
   // the window register's read and write
@@ -149,22 +167,20 @@ export class Bus {
   // 0x20..0xff: unbacked)
   segBase() { return (this.winreg >>> 24) * SEGMENT; }
   busOf(a) { return this.segBase() + ((a >>> 0) - WINDOW); }
-  windowRead(a, w, dbg) {
-    const b = this.busOf(a);
+  // the accesses of a region that shows the bus: b, the bus address (the window's by default)
+  windowRead(a, w, dbg, b = this.busOf(a)) {
     if (!(b < 2 ** 32 && this.span(b, w))) { if (!dbg) ioMark(); throw BUS; }      // unassigned: an I/O access, fault 2
     WIN_BUF.fill(0);
     this.read(b, WIN_BUF, 0, w);
     return (WIN_BUF[0] | WIN_BUF[1] << 8 | WIN_BUF[2] << 16 | WIN_BUF[3] << 24) >>> 0;
   }
-  windowWrite(a, v, w, dbg) {
-    const b = this.busOf(a);
+  windowWrite(a, v, w, dbg, b = this.busOf(a)) {
     if (dbg || !(b < 2 ** 32 && this.span(b, w))) { if (!dbg) ioMark(); throw BUS; }
     WIN_BUF[0] = v & 0xff; WIN_BUF[1] = (v >>> 8) & 0xff; WIN_BUF[2] = (v >>> 16) & 0xff; WIN_BUF[3] = (v >>> 24) & 0xff;
     this.write(b, WIN_BUF, 0, w);
   }
   // cpu_memory_rw_debug, per 4 KiB page: a read fails (E14) when any byte lies on an unbacked bus range
-  windowDbgRead(a, n) {
-    const b = this.busOf(a);
+  windowDbgRead(a, n, b = this.busOf(a)) {
     if (!(b + n <= 2 ** 32)) return null;
     for (let i = 0; i < n;) {
       const k = Math.min(n - i, 4096 - ((b + i) % 4096));
@@ -176,8 +192,7 @@ export class Bus {
     return out;
   }
   // address_space_write_rom: the backed pieces are stored, the rest skipped
-  windowDbgWrite(a, bytes) {
-    const b = this.busOf(a);
+  windowDbgWrite(a, bytes, b = this.busOf(a)) {
     for (let i = 0; i < bytes.length;) {
       const k = Math.min(bytes.length - i, 4096 - ((b + i) % 4096));
       if (b + i + k <= 2 ** 32 && this.span(b + i, k)) this.write(b + i, bytes, i, k);
@@ -186,24 +201,26 @@ export class Bus {
   }
   // a code fetch through the window outside bus DRAM: a live-view range is not modelled in the strict mode (Unported);
   // under --cpu-faults lenient mem.mjs cbIo reads its bytes through windowFetchByte (A-LVFETCH, FIDELITY 3.6)
-  windowFetch(a) {
-    const b = this.busOf(a);
+  windowFetch(a, b = this.busOf(a)) {
     if (b < 2 ** 32 && this.span(b, 1) && cpuFaults() !== 'lenient') throw new Unported(`bus window: code fetch onto a live-view range (CPU 0x${hex8Digits(a)}, bus 0x${hex8Digits(b)})`);
     return -1;
   }
   // the byte a live-view range holds at CPU address a, or -1 (unbacked: the fetch faults 2)
-  windowFetchByte(a) {
-    const b = this.busOf(a);
+  windowFetchByte(a, b = this.busOf(a)) {
     if (!(b < 2 ** 32 && this.span(b, 1)) || cpuFaults() !== 'lenient') return -1;
     this.read(b, WIN_BUF, 0, 1);
     return WIN_BUF[0];
   }
-  // addr .. addr + len - 1 inside one backed range
+  // addr .. addr + len - 1 inside one backed range, or from the bus DRAM on into the range that goes on at its end (the
+  // raw bank's: MM's bank 0 has a shot's Bayer block across it)
   span(addr, len) {
     addr >>>= 0;
     for (let i = 0; i < this.base.length; i++) if (addr >= this.base[i] && (addr - this.base[i]) + len <= this.size[i]) return true;
-    return false;
+    const n = this.past(addr, len);
+    return n > 0 && this.span(dramEnd(), n);
   }
+  // how many of the len bytes from addr, in the bus DRAM, lie past its end
+  past(addr, len) { return this.dram(addr) ? Math.max(0, addr + len - dramEnd()) : 0; }
   // addr in the bus DRAM (the CPU's uncached view of the lab DRAM)
   dram(addr) { addr >>>= 0; return addr >= BUS_DRAM && addr - BUS_DRAM < DRAM_SIZE; }
   left(addr) {
@@ -223,7 +240,7 @@ export class Bus {
   seenBy(seen) {
     const bus = this, v = Object.create(this);
     Object.defineProperty(v, 'shown', { value: true });
-    v.took = (addr, len) => { if (len > 0 && bus.dram(addr)) seen(DRAM_OFF + ((addr >>> 0) - BUS_DRAM), len); };
+    v.took = (addr, len) => { if (len > 0 && bus.dram(addr)) seen(DRAM_OFF + ((addr >>> 0) - BUS_DRAM), len - bus.past(addr >>> 0, len)); };
     v.read = (addr, out, at = 0, len = out.length - at) => {
       v.took(addr, len);
       bus.read(addr, out, at, len);
@@ -234,8 +251,9 @@ export class Bus {
   read(addr, out, at = 0, len = out.length - at) {
     addr >>>= 0;
     if (addr >= BUS_DRAM && addr - BUS_DRAM < DRAM_SIZE) {
-      const o = DRAM_OFF + (addr - BUS_DRAM);
-      out.set(U8.subarray(o, o + len), at);
+      const o = DRAM_OFF + (addr - BUS_DRAM), n = this.past(addr, len);
+      out.set(U8.subarray(o, o + len - n), at);
+      if (n) Bus.prototype.read.call(this, dramEnd(), out, at + len - n, n);
       return;
     }
     for (let i = 0; i < len; ) {
@@ -257,10 +275,11 @@ export class Bus {
   write(addr, data, at = 0, len = data.length - at) {
     addr >>>= 0;
     if (addr >= BUS_DRAM && addr - BUS_DRAM < DRAM_SIZE) {
-      const o = DRAM_OFF + (addr - BUS_DRAM);
-      U8.set(data.subarray(at, at + len), o);
-      markDirty(o, len);
-      invalidateRange(o, len);
+      const o = DRAM_OFF + (addr - BUS_DRAM), n = this.past(addr, len);
+      U8.set(data.subarray(at, at + len - n), o);
+      markDirty(o, len - n);
+      invalidateRange(o, len - n);
+      if (n) this.write(dramEnd(), data, at + len - n, n);
       return;
     }
     if (this.watched !== null && addr < this.watched.hi && addr + len > this.watched.lo) this.watched.touched = true;

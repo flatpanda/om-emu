@@ -6,7 +6,9 @@
 // is wrong for whoever reads that output, a start is taken only for a program the lab has named with allow()
 // (src/lab/dspeng.mjs says which and why); any other is a bus error that names the program. A program whose output is
 // needed can be allowed with a function that gives it: job 8, High Res Shot's composition (S-HIRESCOMP,
-// docs/hle-gaps/4.3.md 4.3.97), and job 9, Live ND's sum of frames (S-NDSUM, 4.3.100). Evidence D unless tagged; addresses E143's.
+// docs/hle-gaps/4.3.md 4.3.97), job 9, Live ND's sum of frames (S-NDSUM, 4.3.100), jobs 19 and 18, Live GND's
+// (S-GNDSUM, 4.3.106), and job 2, LIVE COMP's merge of two frames (S-LIVECOMP, 4.3.107). Evidence D unless tagged;
+// addresses E143's.
 //
 //   +0x000  the init 0x504273f4 and the start 0x5042746d write 2, the init and the stop 0x50427522 then 1; 16 the go,
 //           the start's last write (0x5042751e); 8192 the timeout's (0x504275e0, I: abort)
@@ -52,7 +54,8 @@ export class DspEngine {
   }
   // The program at a DRAM address may run from now on: with no output, or with output's. output(channel, window), called
   // at the end of a channel's run with a copy of its parameters, returns the [address, bytes] the run wrote, or null where
-  // it wrote nothing or has put its bytes there itself.
+  // it wrote nothing or has put its bytes there itself; a third value {at, bytes} is what it left in its window, where the
+  // driver reads a result (job 2's black levels).
   // ends false: a run that never ends, so that the driver's own limit ends it (a control)
   allow(program, name, output = null, ends = true) { this.allowed.set(program >>> 0, { name, output, ends }); }
   unknown(kind, off, size, value, dbg, why = '') {
@@ -100,6 +103,7 @@ export class DspEngine {
       if (e.due > at) continue;
       const out = this.allowed.get(e.pending.program)?.output?.(c, e.window.slice()) ?? null;
       if (out) this.bus.write(out[0], out[1]);
+      if (out?.[2]) e.window.set(out[2].bytes, out[2].at);
       e.due = Infinity;
       this.log.push(e.pending);
       e.pending = null;

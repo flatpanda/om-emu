@@ -16,6 +16,11 @@ import { MODEL } from './model.mjs';
 
 export const UNKNOWN = Symbol('unknown board fact');
 
+// the kind-3 display controller's scaler words of its image planes 2 and 3, by index in the writers: the control, 70 and
+// 76, the horizontal step, 71 and 77 (E122 0x50308412, E118 0x502e08bf, E120 0x502d5901), and the vertical one, 73 and 79
+// (0x50308516, 0x502e09c3, 0x502d5a05, D). Plane 1's, 65, 66 and 68, lie in the run before
+const IMG_SCALERS_3 = [[0x118, 0x118], [0x11C, 0x11C], [0x124, 0x124], [0x130, 0x134], [0x13C, 0x13C]];
+
 // the two alarm channels of the SCPU interface before the OM-1 (FAMILIES.E144 and E118 scpu.timers, src/dev/scpu.mjs): the
 // status word, each channel's words and the control word its alarm's handler leaves (E143's clears it)
 const ALARMS_OLD = {
@@ -146,6 +151,12 @@ export const FAMILIES = {
     // bit 0x200000 (D, the tables' bytes); E146 and E147: the same registration (E146's at 0x501eb3a5, E147's at
     // 0x501f2fd6), slot, words, bits and IRQ (D)
     tp_int: { pin: 110, word: 0x9B883F00, status: 0x9B883094, enable: 0x9B8831D4, bits: [0x100000, 0x200000], irq: 132, shared: true },
+    // the eye sensor's output (src/dev/gio.mjs; src/lab/eye.mjs H-EYEPIN; docs/hle-gaps/4.7.md 4.7.70): GIO pin 112, which
+    // its driver's init sets up (0x500514be), reads (0x50050fb6) and arms; its word (0x60025ff8)[112] and its record
+    // (slot (0x60026788)[112] = 321): a group's slot with the touch INT's status and enable words and IRQ 132, the
+    // type-0 bit 0x1000000 and the type-1 bit 0x2000000 (X: the tables' words in a session). E146 the same in its own
+    // tables (X); E147's driver reads the pin and does not arm it (0x5005277e, D)
+    eye_int: { pin: 112, word: 0x9B883F80, status: 0x9B883094, enable: 0x9B8831D4, bits: [0x1000000, 0x2000000], irq: 132, shared: true },
     hdmi: { tx: 0x99C07000, lanes: 0x99C08000, irq: 239, hpd: { level: 0x9B881540, level_bit: 0x10, status: 0x9B883038, enable: 0x9B883178, bit: 0x40, irq: 109 } },
     // the audio serial port and the SCA (src/dev/audio.mjs, built only with the machine's audio option;
     // docs/hle-gaps/4.5.md 4.5): the port's registers (the audio driver's TX path 0x50aa8ce9..0x50aa9715) and IRQ 43
@@ -427,7 +438,7 @@ export const FAMILIES = {
     // src/fw/facts.mjs touchIntPin (src/fw/ports.mjs FACTS; docs/hle-gaps/4.4.md 4.4.7), unknown on E145, E129, E132
     // compass_int, the pin of the compass's data-ready line: read per body by compassPin there, E145, E129 and E132;
     // acc_int, the accelerometer's: by the same, E129 and E132
-    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, compass_int: UNKNOWN, acc_int: UNKNOWN,
+    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, eye_int: UNKNOWN, compass_int: UNKNOWN, acc_int: UNKNOWN,
     // the dial encoder block: per body, read by src/fw/facts.mjs encoderInit: 0x9bd00000 and IRQ 165 on E144, E148, E137,
     // E142, E140, E145, E133, E130, E129 and E132 (X; docs/model-survey.md finding 182), where the device takes the
     // block's first 0x100 bytes before the stub's page below, and E125 (its init in two parts, finding 194); unknown on
@@ -547,8 +558,8 @@ export const FAMILIES = {
     // ISR's status read 0x5030a80e); no name table in the image (no "INTEN1" string, X), so the register file is the
     // offsets the family's code names: the census of every `fc xx` 32-bit load in 0x9c000000..0x9c004000 on all three
     // bodies (X), and the scaler words the OSD scaler writers index (0x50308314, 0x50308389: words 82..85, 88..91 and
-    // 94..97 for the three planes, D). The roles named are the ones the code shows: INTEN1 / INTST1 (W1C) from the ISRs,
-    // SYNC2 0x22c from the timing writers 0x50308ed9 and 0x50309ab5 (the vertical total in its low half, I: the
+    // 94..97 for the three planes, D) and the image planes' writers do (IMG_SCALERS_3). The roles named are the ones the
+    // code shows: INTEN1 / INTST1 (W1C) from the ISRs, SYNC2 0x22c from the timing writers 0x50308ed9 and 0x50309ab5 (the vertical total in its low half, I: the
     // latched copy's low 11 bits are compared with MONI3's, 0x503090cf..0x503090e4), MONI3 0x2bc, whose every reader
     // masks 0x7ff (0x502f94b2, 0x50308ec5, 0x503090d5). Latched copies at +0x1c00 (0x1c38 / 0x38 at 0x50308d92..d99,
     // 0x1c3c / 0x3c, 0x1c40, 0x1e2c / 0x22c, D; that they are the latched values is I, by E144's *_VL); palettes and
@@ -565,7 +576,7 @@ export const FAMILIES = {
     // (+0x2e0..+0x2e8; read per body by src/fw/facts.mjs vscLevels: E122 and E120 do, E118 does not, X)
     vsc: {
       kind: 3, base: 0x9C000000, size: 0x4000, channels: 2, stride: 0x2000, reg_end: 0x314,
-      registers: words([0x000, 0x020], [0x030, 0x088], [0x0A4, 0x118], [0x130, 0x130], [0x148, 0x154], [0x160, 0x16C],
+      registers: words([0x000, 0x020], [0x030, 0x088], [0x0A4, 0x114], ...IMG_SCALERS_3, [0x148, 0x154], [0x160, 0x16C],
         [0x178, 0x184], [0x190, 0x1C8], [0x1FC, 0x27C], [0x288, 0x2B0], [0x2BC, 0x2BC], [0x2C4, 0x2C8], [0x2E0, 0x2E8],
         [0x304, 0x310]),
       regs: { INTEN1: 0x00C, INTST1: 0x014, SYNC2: 0x22C, MONI3: 0x2BC },
@@ -590,7 +601,7 @@ export const FAMILIES = {
     // tp_int: read per body by src/fw/facts.mjs touchIntPin (docs/hle-gaps/4.4.md 4.4.7)
     // encoder: per body, read by src/fw/facts.mjs encoderInit: the E144 family's block 0x9bd00000 on IRQ 116 on all three
     // (D; docs/model-survey.md finding 194), before the stub's page below
-    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
+    scpu_link: UNKNOWN, is_link: UNKNOWN, gio_keys: UNKNOWN, tp_int: UNKNOWN, eye_int: UNKNOWN, hdmi: UNKNOWN, usb: UNKNOWN, audio: UNKNOWN, lens: UNKNOWN, dpc: UNKNOWN, dml: UNKNOWN, pdt: UNKNOWN, ems1: UNKNOWN, encoder: UNKNOWN,
     imgpro: UNKNOWN, imgpro11: UNKNOWN, imgpro12: UNKNOWN, imgsat: UNKNOWN, snor: UNKNOWN, nand: UNKNOWN, dspeng: UNKNOWN, uart: UNKNOWN, vdec: UNKNOWN, imgpipe: UNKNOWN,
     imgpipeold: UNKNOWN, pwrdom: UNKNOWN, ca53: UNKNOWN,
     // the RAW codec CIC: the E144 family's unit, but IRQ 96 (E118's init 0x50a92bed attaches it at level 5; its start

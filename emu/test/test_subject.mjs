@@ -101,7 +101,7 @@ export function subjectUnits() {
     const px = subs.length ? subs[0].box.map((v, i) => v * (i % 2 ? H : W)) : null;
     ok(px !== null && near(px, drawn, 1.5), `speed ${speed}, t ${t}: the subject box ${JSON.stringify(px?.map((v) => +v.toFixed(1)))} is the rider renderFrame draws ${JSON.stringify(drawn)}`);
   }
-  ok(SC.subjectsAt(SC.defaultScene()).length === 0, 'the static preset has no subject');
+  ok(SC.subjectsAt(SC.applySceneChange(SC.defaultScene(), { preset: 'chart' })).length === 0, 'the chart has no subject');
   // the race preset: each racer alone, its subject box and its helmet's (the brightest pixels: white, Y above 225)
   // against what renderFrame draws; both racers in one scene are two subjects with a helmet each, apart
   for (const name of ['far', 'near']) {

@@ -5,7 +5,10 @@
 // - 0x70, the E143 family's: the data at register 2 (d1), 11 bytes as the driver's report parser takes them: the
 //   number of touches, event << 6 | x >> 8, x, id << 4 | y >> 8, y, then 0, 0, 0xcf, 0xff, 0xff, 0xff, the event 0
 //   down, 1 up, 2 contact (move), y counted from the panel's bottom edge (as before: E143's TP read 0x501e4f2a from
-//   0x501e4fd9; docs/hle-gaps/4.4.md 4.4.2);
+//   0x501e4fd9; docs/hle-gaps/4.4.md 4.4.2). Its register 0xa5 is its power mode: the driver writes 3 there under its
+//   own name sleep_in (0x501e4413, "[TP] SLEEP IN") and 0 under sleep_out (0x501e4459), D. Asleep it gives no INT for a
+//   touch (I: the driver enables the pin again with no read while the panel is closed, 0x501e3f1a, so an INT held low
+//   there would never end);
 // - 0x48, the E144 family's and the E118 family's: 16-bit register addresses, the high byte in d1 and the low in a1
 //   (src/fw/facts.mjs touchArgs read_addr). After the INT (E144's touch task, its flag's bit 1 -> 0x5018af22 -> the
 //   report read 0x5018b4d7, D) the driver reads 10 bytes at 0x0000 and takes byte 0's low nibble as the number of
@@ -41,20 +44,29 @@
 //   through the lab's plain read, and E122's and E144's not at all, X). Every other register reads 0.
 // The controllers' names are not in the images (?), nor their other registers but E118's, which the program its
 // driver downloads sets (finding 117) and the model does not follow beyond 0x1c14.
-const SLAVE_E143 = 0x70, SLAVE_48 = 0x48;
+// The 0x48 controller's register 0x1c00 (docs/model-survey.md finding 212): its drivers write 0 there before they set the
+// controller up and 2 after, before they arm themselves for the INT (E118's lists, ops 12 and 11, D), and E118's
+// display code writes 0 as it powers the TFT down (D; the addresses are in the finding). With the EVF on, the other
+// drivers end on 2 and read the taps (E120, E122, E125, E130, E134, X); E118's ends on 0, with the driver left waiting,
+// whose callback stores its word and leaves the pin armed (D): an INT held low would then interrupt without end. So 0
+// stops the controller: no sample, no INT (I)
+const SLAVE_E143 = 0x70, SLAVE_48 = 0x48, CONTROL_48 = 0x1C00;
 const EVENT_E143 = { down: 0, move: 2, up: 1 }, EVENT_48 = { down: 2, move: 3, up: 0 }, EVENT_48_TAP = 1;
+const POWER_E143 = 0xA5, POWER_SLEEP = 3;
 const REPORT_48 = 0x0000, STATUS_48 = 0x1C0A, STATUS_RELEASE = 0x02, TAP_NS = 150e6;
 const VERSION_48 = 0x1C14, VERSION_48_VALUE = [0xC4, 0x00];
 
 // The controller's data at a register for a touch {action, x, y, held_ns: an up's lab time since its down} on a panel h
 // pixels high (flip: E143's y counted from the bottom; the player's mutant no-flip serves it unflipped), or null for a
-// register it does not model
+// register it does not model; sleeps: whether a write puts the controller to sleep (true) or wakes it (false), null for
+// one that does neither
 export const TOUCH_CONTROLLERS = new Map([
   [SLAVE_E143, {
     report(t, h, flip = true) {
       const ry = flip ? h - 1 - t.y : t.y, count = t.action === 'up' ? 0 : 1;
       return new Uint8Array([count, (EVENT_E143[t.action] << 6) | (t.x >> 8), t.x & 0xFF, (0 << 4) | (ry >> 8), ry & 0xFF, 0, 0, 0xC0 | 0x0F, 0xFF, 0xFF, 0xFF]);
     },
+    sleeps(addr, data) { return addr === POWER_E143 && data.length === 1 ? data[0] === POWER_SLEEP : null; },
     read(addr, n, t, h, flip) { return addr === 2 && n <= 11 ? this.report(t, h, flip).slice(0, n) : null; },
   }],
   [SLAVE_48, {
@@ -67,6 +79,7 @@ export const TOUCH_CONTROLLERS = new Map([
       }
       return b;
     },
+    sleeps(addr, data) { return addr === CONTROL_48 && data.length === 1 ? data[0] === 0 : null; },
     read(addr, n, t) {
       if (addr === REPORT_48 && n <= 10) return this.report(t).slice(0, n);
       if (addr === STATUS_48 && n === 1) return Uint8Array.of(t.action === 'up' && this.report(t)[1] === EVENT_48.up ? STATUS_RELEASE : 0);

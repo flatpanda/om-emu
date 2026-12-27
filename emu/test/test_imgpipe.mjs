@@ -55,7 +55,8 @@
 //   4.8.41: +0x8c4 1 to 3, scaled and without the map, against the test's own turns, and the refusals); S-PIPETEX's texture program (E147's Grainy Film
 //   texture build, docs/hle-gaps/4.3.md 4.3.49): a run with no pixel written and the memory program's end, and its
 //   refusals (the stages' page under another mask A, the memory program's input code, another destination size, a
-//   source off the bus's memory, a word not written); the colour program (playback's Black & White, Sepia and
+//   source off the bus's memory, a word not written), i-Enhance's picture of the raw thumbnail (no pixel written) and
+//   Vintage II's texture, a 3076 plane copied in columns, with their refusals; the colour program (playback's Black & White, Sepia and
 //   Saturation, docs/hle-gaps/4.8.md 4.8.42): five pictures against the test's own arithmetic (A-IMGPIPE-18,
 //   A-IMGPIPE-19) and its refusals; the memory program through the reduction unit and the encode
 //   program (an edit's save in playback, docs/hle-gaps/4.3.md 4.3.62): the measure (its length, IRQ 302, no byte
@@ -361,6 +362,26 @@ export function imgpipeUnits() {
     const go = throwsAs(() => wr(0x0f4, 0), BUS), WANT = /a development on the pipeline block \(masks A 0x000803d1, B 0x01101001, C 0x00000000; from 0x08000000, 5208 x 3912, to 0xab0bd800, 1296 x 972, format word 0x01000001\): not modelled/;
     ok(control && kept, `a development's pages are storage under its own mask A alone: control ${control}, kept ${kept}`);
     ok(go && WANT.test(said) && u.runs === runs && u.development() === null && closed(), `its go is refused by name, nothing ran and the pages are closed again: ${said}`);
+    // S-HANDLUMA (4.3.104): the same job let through by the lab, whole; over: words written in place of the job's
+    const job = (over = {}) => {
+      const pitch = (n) => n / 128 << 3, words = { 0x004: 0x803d1, 0x014: 0x1101001, 0x01c: 0, [P.src]: 0x800000, [P.src_size]: 0xf481458, [P.dst]: 0xab0bd80, [P.dst_size]: 0x3cc0510, [P.format]: 0x1000001,
+        0x46c: pitch(8576), [P.pitch]: pitch(1408), 0x034: 0x1100001, 0x03c: 0, 0x0cc: 0, 0x024: 0x80000, 0x220: 1, 0x13c: 0x100000, 0x0e8: 0x100000, ...over };
+      for (const [o, v] of Object.entries(words).sort(([a], [b]) => (+b === 4) - (+a === 4))) if (v !== null) wr(+o, v);
+      const L = u.lumaJob();
+      u.luma_go = true; said = '';
+      const refused = throwsAs(() => wr(0x0f4, 0), BUS);
+      return { L, refused, said };
+    };
+    for (const [what, over, why] of [['another size', { [P.dst_size]: 0x3cc0511 }, /not the read job's/], ['another pitch', { 0x46c: 8704 / 128 << 3 }, /rows of/], ['another go', { 0x024: 0 }, /its go .*0x24/]]) {
+      const j = job(over);
+      ok(j.refused && why.test(j.said) && u.runs === runs && !u.luma_go, `let through with ${what}: refused: ${j.said}`);
+    }
+    const mark = mem(0xab0bd800, 64), j = job();
+    ok(!j.refused && j.L.src === 0x08000000 && j.L.dst === 0xab0bd800 && u.runs === runs + 1 && u.luma_runs === 1 && u.busy() && !u.luma_go && intc.line[irq] === 0, `let through it runs: ${JSON.stringify(j)}, ${j.said}`);
+    clock.advance(clock.t + 10 * RUN_NS, false);
+    ok(!u.busy() && intc.line[irq] === 1 && mem(0xab0bd800, 64).join() === mark.join(), 'it ends with the block\'s interrupt and writes no pixel');
+    wr(0x120, 0x100000);
+    ok(intc.line[irq] === 0, 'and its interrupt drops with the end bit written back');
   }
   wr(0x2f8, 0x2611);
   ok(rd(0x2f8) === 0x2600, `the commit word's low byte reads 0 at once: 0x${rd(0x2f8).toString(16)}`);
@@ -944,6 +965,43 @@ export function imgpipeUnits() {
   texture({}, { skip: [0x484] });
   ok(refused(/texture program's \+0x484 not written/, mgo), `the texture program: an input word not written since the last run is refused: ${said.slice(said.indexOf('('))}`);
   ok(u.texture_runs === truns + 1, `none of the refused texture programs ran (${u.texture_runs - truns})`);
+  // the same with the prefilter's bit (E143's Vintage II, 5184 x 3904; X), and what two stills more ask before their own
+  // picture: i-Enhance's development of the raw thumbnail (X, E143: 86 x 62 to 80 x 60 pairs, masks 0x803c1, its input
+  // unit's words), with no pixel written, and Vintage II's texture put down in columns: a plane of a byte a pixel copied
+  // to one from the pixel +0xb564 on (X: 1536 at 0, 1536 and 3072 and 576 at 4608, in rows of 5248 bytes)
+  {
+    t0 = clock.t;
+    texture({}, { masks: [0x80141, 0x100001, 0] }); mgo(); clock.advance(t0 + RUN_NS);
+    ok(u.texture_runs === truns + 2 && u.last().texture === true && rd(0x120) === 0x100000, `the texture program with the prefilter's bit runs: ${JSON.stringify(u.last())}`);
+    ack(); end();
+    const SDST = 0xA0500000, small = (over = {}) => texture({ 0x46c: 0x10, 0x47c: 0x1000d00, 0x480: 4, 0x484: 0x40001, [P.pitch]: 0x10, [P.src_size]: 62 << 16 | 86, [P.src]: 0x0B53CDF8, [P.dst]: SDST >>> 4,
+      [P.dst_size]: 60 << 16 | 80, [P.dst_last]: 59 << 16 | 79, ...over }, { masks: [0x803c1, 0x100001, 0] });
+    bus.write(SDST, tsent);
+    t0 = clock.t;
+    small(); mgo();
+    const busy = u.busy();
+    clock.advance(t0 + RUN_NS);
+    const last = u.last();
+    ok(busy && !u.busy() && last.small === true && last.width === 86 && last.dst === SDST && last.dst_width === 80 && u.texture_runs === truns + 3 && rd(0x120) === 0x100000 && mem(SDST, tsent.length).every((b) => b === 0x5a),
+      `i-Enhance's picture of the thumbnail: a run, its end, nothing written: ${JSON.stringify(last)}`);
+    ack(); end();
+    for (const [name, re, over] of [['the texture\'s input code', /\+0x47c 0x00000000/, { 0x47c: 0 }], ['the image format 3076', /\+0x8b8 0x01000001/, { [P.format]: 0x1000001 }], ['a destination off the bus\'s memory', /not on the bus's memory/, { [P.dst]: 0x90000000 >>> 4 }]]) {
+      small(over);
+      ok(refused(re, mgo), `i-Enhance's picture: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    }
+    const CW = 128, CH = 24, CP = 384, plane = Uint8Array.from({ length: CW * CH }, (_, i) => (i * 7 + (i >> 5)) & 0xff), blank = new Uint8Array(CP * CH).fill(0x5a);
+    const column = (x, over = {}) => texture({ 0x46c: (CW / 128) << 3, 0xb554: 0, [P.pitch]: (CP / 128) << 3, [P.format]: 0x1000001, 0x8c0: 0, 0xb574: 0, [P.src_size]: CH << 16 | CW, [P.dst]: SDST >>> 4, [P.dst_x]: x, [P.x0]: 0, [P.y0]: 0,
+      [P.dcx]: -((CW - 1) << 11), [P.dcy]: -((CH - 1) << 11), [P.dst_size]: CH << 16 | CW, [P.dst_last]: (CH - 1) << 16 | (CW - 1), ...over }, { masks: [0x80001, 0x100001, 0], skip: [0x1014, 0x1018, 0x1080, 0x1084] });
+    bus.write(TSRC, plane); bus.write(SDST, blank);
+    for (const x of [0, 2 * CW]) { t0 = clock.t; column(x); mgo(); clock.advance(t0 + RUN_NS); ack(); end(); }
+    const got = mem(SDST, blank.length), want = blank.map((b, i) => { const x = i % CP, y = Math.floor(i / CP), c = x < CW ? x : x - 2 * CW; return c >= 0 ? plane[y * CW + c] : b; });
+    ok(got.every((b, i) => b === want[i]) && u.last().src_format === 3076 && u.last().format === 3076 && u.last().dst === SDST + 2 * CW, `a plane copied to the columns 0 and 2 of three: ${got.reduce((n, b, i) => n + (b !== want[i]), 0)} bytes differ: ${JSON.stringify(u.last())}`);
+    for (const [name, re, x, over] of [['a column past the row', /rows of 128 bytes from pixel 384/, CP, {}], ['a plane into the image format 3074', /input unit's/, 0, { [P.format]: 0x1000002 }], ['a second address of the source', /\+0xb554/, 0, { 0xb554: 1 }]]) {
+      column(x, over);
+      ok(refused(re, mgo), `the plane's copy: ${name} is refused at the go: ${said.slice(said.indexOf('(')) || 'no bus error'}`);
+    }
+    wr(P.dst_x, 0);
+  }
 
   // ---- the colour program (docs/hle-gaps/4.8.md 4.8.42), as playback's Black & White, Sepia and Saturation write it (X,
   // E143): the texture program's masks, the memory program's input words, the stages' page with every stage off but the
@@ -1000,7 +1058,7 @@ export function imgpipeUnits() {
     results.push(got.join());
     ack(); end();
   }
-  ok(new Set(results).size === 5 && results[5] === results[3] && u.colour_runs === cruns + 6 && u.matrix_runs === mruns + 3 && u.texture_runs === truns + 1, `the colour program: six runs, three with a matrix, five different pictures (${new Set(results).size})`);
+  ok(new Set(results).size === 5 && results[5] === results[3] && u.colour_runs === cruns + 6 && u.matrix_runs === mruns + 3 && u.texture_runs === truns + 3, `the colour program: six runs, three with a matrix, five different pictures (${new Set(results).size})`);
   // controls: any stage that is not off, a table's segment copied to the page, other chain or input words, the pair's
   // words apart, a value of no whole 8 bits, a matrix that moves grey, a matrix with a tone, a scale, a word unwritten
   for (const [name, re, q] of [['the gamma tables on (O+0 bit 20 clear)', /stage words \+0x1080 0x01013104/, { over: { 0x1080: 0x1013104 } }], ['the tone step on', /stage words \+0x1084/, { over: { 0x1084: 0 } }],
@@ -1281,7 +1339,7 @@ export function imgpipeUnits() {
       `the memory program into the image format 3076: the luma of the test's own computation (${wrong} bytes differ, ${apart} from the 3074 rows'), nothing beside it (${spilled} bytes)`);
     ack(); end();
   }
-  for (const [name, re, over] of [['a destination\'s x', /destination's x 0x00000008 in the image format 3076/, { [P.dst_x]: 8 }], ['a turn', /in the image format 3076: only the turns/, { [TURN.dir]: 2 }],
+  for (const [name, re, over] of [['an odd x', /destination's x 0x00000007 in the image format 3076/, { [P.dst_x]: 7 }], ['a turn', /in the image format 3076: only the turns/, { [TURN.dir]: 2 }],
     ['another subtype word +0x8c0', /luma plane's words \+0x8c0 0x00000001/, { 0x8c0: 1 }], ['a second address', /\+0xb574 0x098d4d80/, { 0xb574: MDST >>> 4 }], ['a pitch narrower than the row', /at a pitch of 0/, { [P.pitch]: 0 }]]) {
     pmem({ ...LUMA, [TURN.dir]: 0, ...over });
     ok(refused(re, mgo), `the image format 3076: ${name} is refused: ${said.slice(said.indexOf('(')) || 'no bus error'}`);

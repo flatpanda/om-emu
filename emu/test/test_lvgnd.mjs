@@ -11,8 +11,8 @@
 //                  to Live GND: with it on the player keeps publishing new frames, a dial changes the GND's mark at
 //                  the top left and nothing refuses, S-C3DDRAW and A-IMGARGB-1 are in the session's list and not before; the
 //                  plane shows START's two buffers in turn, and its line goes through the middle, turned as asked;
-//                  the key again takes the plane off (the GND stays set); S2 with the screen open stops at a message
-//                  that names Live GND. Control: without the opt-in the composite is refused and the published frame
+//                  the key again takes the plane off (the GND stays set); S2 with the screen open takes
+//                  one picture (4.3.106). Control: without the opt-in the composite is refused and the published frame
 //                  stays. The same key and dial on the EVF, whose plane is scaled and
 //                  stays empty, S-C3DREQ
 //   lvgndAfterShot (the same) Live GND after a still, whose pipe used the plane's memory: the plane is transparent but
@@ -173,8 +173,9 @@ export async function lvgndSession(device = 'tft') {
     if (!evf) {
       key(button);
       let stop = null;
+      const files = s.camapp.images.length;
       try { s.key('s1', 'down'); s.camapp.pump(); idle(600); key('s2', 700, 100); idle(3000); } catch (e) { stop = e.message; }
-      ok(/Live GND: TAKE_MAIN hands a frame to the composition of its exposures \(ISEQ_MAIN/.test(stop ?? '') && !/High Res Shot/.test(stop ?? ''), `S2 with it on: ${stop?.slice(0, 300) ?? 'no stop'}`);
+      ok(stop === null && s.camapp.images.length === files + 1 && s.cpu1.dsp.gnd_jobs.length === 1, `S2 with it on takes one picture (test_livegnd.mjs has what is in it): ${stop?.slice(0, 300) ?? ''} ${s.camapp.images.length - files}`);
     }
   } catch (e) { t.bad.push(`${MODEL}: ${e.stack.slice(0, 600)}`); }
   finally { try { pl.close_session(); } catch { /* the session stopped */ } }

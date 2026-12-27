@@ -126,7 +126,7 @@ async function firmware(file, { cache = true } = {}) {
   }
   const c = await OPFS.load(createHash);
   lap('opfs_read');
-  if (!c) throw new Error(`no firmware: choose the camera's .BIN file (${MODEL_INFO.bin}); it is read here and never uploaded`);
+  if (!c) throw new Error(await OPFS.outdated() ?? `no firmware: choose the camera's .BIN file (${MODEL_INFO.bin}); it is read here and never uploaded`);
   return { rom: c.rom, romTail: c.romTail, res: c.res, nand: c.nand, from: 'cache', manifest: c.manifest, T, names: null,
     namesError: `the firmware came from the cache in this browser, which keeps no block 2: choose ${MODEL_INFO.bin} to have the setting names (they are read from its block 2)` };
 }
@@ -316,7 +316,7 @@ onmessage = (e) => {
     else if (msg.type === 'frame-ack') { if (msg.seq !== undefined) framePending = false; sendFrame(); }
     else if (msg.type === 'gate') gate(msg).catch(fail);
     else if (msg.type === 'clear-cache') OPFS.clear().then(() => post({ type: 'progress', stage: 'cache-cleared' }), fail);
-    else if (msg.type === 'cache-info') Promise.all([OPFS.info(), OPFS.refused()]).then(([m, opfs]) => post({ type: 'progress', stage: 'cache', manifest: m, opfs }), fail);
+    else if (msg.type === 'cache-info') Promise.all([OPFS.info(), OPFS.refused(), OPFS.outdated()]).then(([m, opfs, outdated]) => post({ type: 'progress', stage: 'cache', manifest: m, opfs, ...(outdated ? { outdated } : {}) }), fail);
     else if (msg.type === 'clear-nvram') OPFS.clearNvram().then((dirs) => post({ type: 'progress', stage: 'nvram-cleared', dirs }), fail);
     else if (msg.type === 'kept-cards') keptCards(msg.dir ?? null).catch(fail);
     else if (msg.type === 'clear-card') OPFS.clearCard().then((dirs) => post({ type: 'progress', stage: 'card-cleared', dirs }), fail);

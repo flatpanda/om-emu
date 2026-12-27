@@ -6,7 +6,8 @@ export const RESET_HEAD = 0x400, BASE_PAGE_OFFSET = 0x020;
 export const cached = (a) => (a >= 0xA0000000 && a < 0xC0000000 ? a - 0x40000000 : a) >>> 0;
 export const alias = (a) => (a >= 0xA0000000 ? a - 0x40000000 : a + 0x40000000) >>> 0;
 export const HEAD_COPY_MODE = 0x10200, FLASH_VIEW = 0x50000000;
-export const RES_TABLES_SPAN = 0x180, RES_SUB_SPAN = 0x60;   // E143: the last table store 0x149 bytes past the entry, the count 0x4a past the sizes
+// E143: the last table store 0x149 bytes past the entry, the count 0x4a past the sizes; E144's 0x1cb, E134's 0x1d2 (D)
+export const RES_TABLES_SPAN = 0x1e0, RES_SUB_SPAN = 0x60;
 export const INDEX_READ = 0x800, LOADER_SPAN = 0x800;   // the span: E143's string limit is 0x3d0 bytes after the index read
 export const GUI_TAKE_E143 = 0x510C2A2E;
 export const GUICALLER_E143 = 0x60368B88;
@@ -122,6 +123,7 @@ export const AE_METER_E143 = { job: 0x5058391C, state: 2620, record: 2060, buffe
   areas: 1296, area: { row: 10, gains: 180, sums: 188 }, zoom: 1762, offset: 1772, spots: 1964,
   movie: { mode: 0x5059A54A, size: 0x5059A579, pick: 0x50569E4E, kind: 0x5056B7C9, row: 0x5056C663, on: 0x506E6475, group: 0x62A91D30 },
   place: { fn: 0x5059880D, at: 20, mode: 0x50599F20, spot: 0x50599F61, user: 0x62ABDB38 } };
+export const AE_LOOP_E143 = { state: 0x62ABD78A, lock: 0x62ABD9C0 };
 export const ANIMATION_END_E143 = 0x9AC9;
 export const IIC_WAITS_E143 = [0x5004CBF6];
 export const TOUCH_ARGS_E143 = { write_len: { sp: 20 }, read_len: { reg: 'a1' }, read_addr: ['d1'] };
@@ -256,6 +258,9 @@ export const MOVIE_FRAMES_E143 = { copy: 0xA32ED128, size: 728, copy_out: 0x5045
   kinds: [[1, 0xA32EC6D0], [2, 0xA32EC6D4], [3, 0xA32EC6D8], [4, 0xA32EC6DC], [7, 0xA32EC6E0], [8, 0xA32EC6E4]],
   kind_form: 'getter', speed: { at: 716, words: [[1, 0xA32EC6E8], [2, 0xA32EC6EC], [3, 0xA32EC6F0], [4, 0xA32EC6F4], [7, 0xA32EC6F8], [8, 0xA32EC6FC]] },
   started: 0x503F1AB8, stop: 0x503F1B80 };
+// TAKE_FUNC's wait for a frame of the movie mode's live view as S-MOVZOOM ends it (fact 'movie_zoom', src/fw/facts.mjs
+// movieZoom, which has the evidence): E143's values (the return of the wait's 1 ms delay, the byte it waits on)
+export const MOVIE_ZOOM_E143 = { back: 0x503A7C4D, flag: 0x62A484A4 };
 export const MOVIE_SETUP_E143 = 0x5045C3FD, MOVIE_COPY_OUT_E143 = 0x5045C4BB, MOVIE_RATE_GETTER_E143 = 0x5044D53E;
 export const MOVIE_RATE_CODES_E143 = 0x5044949B, MOVIE_RATE_TABLE_E143 = 0x50447CA1;
 // (the count's increment at each take job, 1 for every kind but 100, 4.3.47)

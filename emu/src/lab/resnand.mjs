@@ -1,5 +1,6 @@
-// The resource tables, natively (docs/hle-gaps/4.5.md 4.5 "The resource tables"; MODELS res_nand: E143, E146, E147): the
-// firmware's resource API (res_size 0x501a976d, res_version 0x501a971e, res_read 0x501a921f) looks a resource up in
+// The resource tables, natively (docs/hle-gaps/4.5.md 4.5 "The resource tables"; MODELS res_nand: E143, E146, E147, and
+// E134, E139, E144 and E148 at the end of this): the firmware's resource API (res_size 0x501a976d, res_version
+// 0x501a971e, res_read 0x501a921f) looks a resource up in
 // tables that USTART_L's loader 0x501a8ca0 (its call at 0x500241d8) reads from the NAND: the sound index (type 2,
 // RES_MODE_SOUND) at 0x4e420000, the images block's (type 3) at 0x4e1e0000, the large-data block's (type 0x8000) at 0x458c0000 and
 // twelve sub-indexes it names (types 0x8001..0x800f through the byte map 0x602a49e3), and the resource block's (types
@@ -41,11 +42,18 @@
 // 0x4e1a0000 and eleven sub-indexes (their byte map has no 0x800a); E147's table pointers elsewhere. X (2026-11-22):
 // 15 reads; E146 res_size(0, 0) = 0xe7000, E147 0x11ae00; res_version(3) on E147 0x10000000 (its images head's
 // version 0x1000); the lens data lookup reads the same 13824-byte record at 0x4709de00.
+// E134, E139, E144 and E148 (docs/hle-gaps/4.7.md 4.7.69, D unless tagged): the same reads with eleven sub-indexes, and
+// two more between the images' index and the large data's: one of no bytes (the type 17's, which reads nothing) and
+// 1024 bytes of an area the firmware writes itself (the type 18's, resTables' user). No update carries that area, and
+// it is read as a camera that never wrote it has it: erased, or on E139, where it starts at the file system's area, as
+// that is (S-FSNAND). The loader then takes the ROM's default in its place (X). A write to it, or a read past those
+// 1024 bytes, goes on to the layers below, which stop the session.
 import { fact, A } from '../fw/model.mjs';
 import { STORAGE_E143 } from '../fw/facts-const.mjs';
 import { resTables } from '../fw/facts-ui.mjs';
 import { withBody, NandError } from '../fw/nand.mjs';
 import { loadAddress } from './resources.mjs';
+import { nandReads } from './lens.mjs';
 import { runtime, where, FirmwareError } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
@@ -79,6 +87,7 @@ export class ResNand {
     this.host = nand;
     this.held = null;       // {address, bytes}: the record learning() read, for the access that asks for it
     this.f = fact('storage', STORAGE_E143).nand;
+    this.read_ops = nandReads(this.f.read);
     if (!nand || typeof nand.read !== 'function' || !Array.isArray(nand.areas)) throw new ResNandError('S-RESNAND: env.nand gives no NAND view ({areas, read(addr, n)}, src/fw/nand.mjs)');
     this.nand = ResNand.source({ nand, resBlock: session.env.resBlock });
     const { load, guard, end } = info.sound;
@@ -213,17 +222,24 @@ export class ResNand {
     if (this.serve(op, n, mem, at, r.mdr)) return h.finish(r, { d0: 0 });
     if (at >= load && at + n <= this.sound_end && n > 0) {
       const inGuard = at >= guard[0] && at + n <= guard[1];
-      if (op === this.f.read) sim.write(mem, this.sound_bytes(at, n));
+      if (this.read_ops.includes(op)) sim.write(mem, this.sound_bytes(at, n));
       else if ((op === this.f.write || op === this.info.erase) && inGuard) {
         if (op === this.f.write) { this.window.set(sim.read(mem, n), at - guard[0]); this.writes += 1; } else { this.window.fill(0xFF, at - guard[0], at - guard[0] + n); this.erases += 1; }
       } else throw new ResNandError(`S-RESNAND: NAND access 0x${op.toString(16)} of ${n} bytes at ${h8(at)} from ${where(r.mdr)}: the sound area takes reads, and writes and erases inside ${h8(guard[0])}..${h8(guard[1])}`);
-      this.log.push(['sound', `${op === this.f.read ? 'read' : op === this.f.write ? 'write' : 'erase'} ${n} bytes at ${h8(at)} from ${where(r.mdr)}`]);
+      this.log.push(['sound', `${this.read_ops.includes(op) ? 'read' : op === this.f.write ? 'write' : 'erase'} ${n} bytes at ${h8(at)} from ${where(r.mdr)}`]);
       return h.finish(r, { d0: 0 });
     }
     // an access across the area's start or its end at the RAM log is neither the area's nor the layers' below (S-FSNAND
     // would stop the session with a message that does not name it); the firmware's own are 512-aligned and inside (X)
     if (n > 0 && at < this.sound_end && at + n > load) throw new ResNandError(`S-RESNAND: NAND access 0x${op.toString(16)} of ${n} bytes at ${h8(at)} from ${where(r.mdr)} crosses the sound area's bounds ${h8(load)}..${h8(this.sound_end)}`);
-    if (op === this.f.read && n > 0) {
+    const { none = null, user = null } = this.layout ?? {};
+    if (none && n === 0 && at === none.nand && this.read_ops.includes(op)) { this.log.push(['none', `read 0 bytes at ${h8(at)} from ${where(r.mdr)}`]); return h.finish(r, { d0: 0 }); }
+    if (user && n > 0 && at >= user.nand && at + n <= user.nand + user.len && this.read_ops.includes(op) && op !== this.f.read) {
+      sim.write(mem, this.user_bytes(at, n));
+      this.log.push(['user', `read ${n} bytes at ${h8(at)} from ${where(r.mdr)}`]);
+      return h.finish(r, { d0: 0 });
+    }
+    if (this.read_ops.includes(op) && n > 0) {
       let b;
       try { b = this.nand.read(at, n); } catch (e) {
         if (e instanceof NandError) throw new ResNandError(`S-RESNAND: a read of ${n} bytes at ${h8(at)} from ${where(r.mdr)}: ${e.message}`);
@@ -237,6 +253,11 @@ export class ResNand {
       }
     }
     return prev(h, r);
+  }
+  // the type 18's area [at, at + n): the file system's bytes where it lies in its area (S-FSNAND), else erased
+  user_bytes(at, n) {
+    const st = this.s.storage, [base, size] = this.f.area;
+    return st?.nand && at >= base && at + n <= base + size ? st.nand.slice(at - base, at - base + n) : new Uint8Array(n).fill(0xFF);
   }
   // the sound area's bytes [at, at + n): the guard window as the session left it, the host's image past it, erased
   // past that

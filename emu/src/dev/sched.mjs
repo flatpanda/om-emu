@@ -34,6 +34,7 @@
 // doorbells (ADVANCE, RUN_TO_FRAME, RUN_TO_EVENT) still move the clock too; the lab time is their jumps plus the
 // instructions' time.
 import { CLOCK_NONE } from './timer.mjs';
+import { LOCK } from '../core/mem.mjs';
 
 export class Scheduler {
   constructor(clock) {
@@ -106,6 +107,7 @@ export class MachineTime {
   // commit the instructions since the mark: advance the clock by their time, firing what falls due (publishing the
   // devices' windows only then; publish() does it at a run's end)
   sync() {
+    LOCK[0] = 0;
     if (this.inSync) return;
     const now = this.insns(), n = now - this.mark;
     this.mark = now;
@@ -127,6 +129,8 @@ export class MachineTime {
   }
   // the instructions of the next slice: to the first at or past the next event, at most quantum, at most max
   budget(max) {
+    // until the slice's first commit no event can fall due before its end, so a semaphore's access need not commit
+    LOCK[0] = 1;
     if (this.held) return Math.min(this.quantum, max);
     const next = this.clock.next();
     let k = this.quantum;

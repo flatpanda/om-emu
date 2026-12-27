@@ -35,7 +35,7 @@
 // goes on at once and the next continue ends with the hit (late).
 import { R, S, PC, PSW, admits, execInterrupt, trapLines } from './cpu.mjs';
 import { run, cutRun, coreInterp, setCoreInterp, setLocalPage, stepAny, probeStep, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
-import { Fault, K_RAM, U8, WHIT, clearWatchHit, addRegion, allocWindow, markDirty, pageState, setPageState, dbgRead, dbgWrite } from './mem.mjs';
+import { Fault, K_RAM, U8, WHIT, clearWatchHit, addRegion, allocWindow, markDirty, pageState, setPageState, dbgRead, dbgWrite, runningCore } from './mem.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 const CORE_S = ['insns', 'irqReq', 'irqWait', 'kick', 'limit', 'fault'];
@@ -102,6 +102,17 @@ export class Cores {
     setLocalPage(LOCAL_PAGE);
     intc.setIrq = (req) => this._request(0, req);
     for (const n of others) intc.enableSecond(n, (req) => this._request(n, req));
+    intc.onKick = (b) => this._kicked(b);
+  }
+  // The kernel's kick of another core (+0x810, 0x50010b6d) while the lab holds time (H-LABWAIT): the lab's own wait code
+  // makes no other core's task ready, so this is the firmware's work, which an interrupt began before the wait reached
+  // its idle point (the UI_IN interrupt of a dial's detent). CPU 0's next kernel lock then waits until the kicked core
+  // has taken the entry from its queue kcb[332] (0x50010c71, D), and the other cores take no turn in a hold: it waited
+  // for good (playback's step from a picture to a movie, X). The hold ends here; core 0's slice ends after the kick
+  _kicked(b) {
+    if (this.cur !== 0 || b === 0 || !this.interleave || this.time === null || !this.time.held) return;
+    this.time.hold(false);
+    cutRun();
   }
   // a core's request line (the controller's callbacks): the running core's S, else its saved fields
   _request(n, req) {
@@ -178,6 +189,7 @@ export class Cores {
     this.statsOf[n === 0 ? this.cur : n].switches += 1;   // the other core's count
     this.intc.cur = n;
     this.cur = n;
+    runningCore(n);
   }
   // The second core out of reset at pc with psw (A-CPU2RESET: every other register 0), its stops and halt pcs.
   // polls: [[pc, address, length, when]]; when(bytes), if given, says whether an unchanged range may sleep there

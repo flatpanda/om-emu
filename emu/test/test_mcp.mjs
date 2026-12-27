@@ -261,7 +261,7 @@ export async function mcpSession() {
     ok(early.bad && !early.png, `control: the HDMI output's picture before the cable is in: ${early.text.slice(0, 200)}`);
     const h = await s.tool('om_step', { tokens: ['restart', 'wait:1500', 'card:in', 'wait:2000', 'hdmi:plug', 'wait:2000'] }), p = await s.tool('om_screenshot', { output: 'hdmi' });
     ok(!h.bad && !p.bad && isPng(p.png) && J([p.png.readUInt32BE(16), p.png.readUInt32BE(20)]) === '[1920,1080]' && p.doc?.device === 'hdmi', `the HDMI output's picture: ${h.text.slice(0, 400)} ${p.text.slice(0, 300)}`);
-    const u = await s.tool('om_step', { tokens: ['hdmi:unplug', 'wait:1000', 'scene:on', 'wait:500', 's2', 'wait:1500', 'card-ls'] }), ls = u.doc?.steps.at(-1)?.card ?? [], jpg = ls.filter((f) => /\.JPG$/.test(f.path)).at(-1)?.path;
+    const u = await s.tool('om_step', { tokens: ['hdmi:unplug', 'wait:1000', 'scene:preset=chart,liveview=1', 'wait:500', 's2', 'wait:1500', 'card-ls'] }), ls = u.doc?.steps.at(-1)?.card ?? [], jpg = ls.filter((f) => /\.JPG$/.test(f.path)).at(-1)?.path;
     const file = path.join(tmp, 'card.png'), c = await s.tool('om_screenshot', { card: jpg ?? 'none', file });
     ok(!c.bad && isPng(c.png) && c.png.equals(fs.readFileSync(file)) && c.doc?.card === jpg && Math.max(...c.doc.size) === Math.min(1600, Math.max(...c.doc.picture)), `a picture on the card: ${u.text.slice(0, 600)} ${c.text.slice(0, 300)}`);
     const px = c.png ? idat(c.png) : [], mean = px.length ? px.reduce((x, y) => x + y, 0) / px.length : 0;

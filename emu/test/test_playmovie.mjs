@@ -29,13 +29,20 @@
 //                      error not reached. Then Play Movie again in the same session, to the end and stopped by MENU: the
 //                      driver's next header job is 0x300. The control: an answer without the three bits the codec
 //                      wants ends in the camera's warning, the main half not started
+//   playMovieControls  the controls while a movie plays, by the keys (4.8.58), on a movie whose pictures and sound samples
+//                      tell their number: to the end, the sound with its picture within a frame; OK pauses and goes on
+//                      with the next picture; RIGHT, LEFT, the main dial, UP and DOWN in a pause step by intra
+//                      pictures; RIGHT and LEFT in a play search, without sound, to the end and the start; UP and DOWN
+//                      the volume, at the sound IC's output; MENU stops; 14 pictures at 23.976 a second play 13. The
+//                      controls: the same file with one time code, whose step does not end, and the lab's time held
+//                      over a dial's interrupt (src/lab/kernel.mjs), after which the session stops
 //   playMovieForm      a file whose video track has no edit list: its view is shown, Play Movie ends in the camera's
 //                      warning and the decoder is not touched (the control of the file's form)
 //   playMovieControl   the mutant no-movpstart (the lab before): the same card, No Picture and no request answered
-//   node emu/test/test_playmovie.mjs [--session]          (OM_EMU_MODEL=E146 or E147 for the other two)
+//   node emu/test/test_playmovie.mjs [--session | --controls]          (OM_EMU_MODEL=E146 or E147 for the other two)
 import { fileURLToPath } from 'node:url';
 import { jpegSegments } from '../refs/exif.mjs';
-import { readMov, readAvc } from '../refs/mov.mjs';
+import { readMov, readAvc, atoms as boxes } from '../refs/mov.mjs';
 import { encodeJpeg as encodeOneTable } from './test_imgpipe.mjs';
 import { createMachine } from '../src/machine.mjs';
 import { movFile, spsOf, PPS, pcmPicture, skipPicture } from '../src/lab/movfile.mjs';
@@ -242,8 +249,8 @@ export function vdecJobUnits() {
 // The main half's jobs: a movie of the lab's own of 64 x 40, its samples as the demuxer writes them, the driver's words
 // in its order (X, docs/hle-gaps/4.8.md 4.8.57)
 const C12 = Array.from({ length: 12 }, () => [128, 128, 128]);
-const movieOf = ([w, h], frames, { sound = null, rows = colourRows(w, h), code = 25 } = {}) => {
-  const f = movFile({ code, frames, frame: [w, h, rows], sound, tc: { seconds: 61, frame: 7, drop: false, first: null }, clock: [2026, 12, 25, 10, 0, 0], model: 'om-emu', thumb: { size: [160, 120], jpeg: patches(160, 120, C12) }, screen: { size: [640, 480], jpeg: patches(640, 480, C12) } });
+const movieOf = ([w, h], frames, { sound = null, rows = colourRows(w, h), code = 25, later = [] } = {}) => {
+  const f = movFile({ code, frames, frame: [w, h, rows], later, sound, tc: { seconds: 61, frame: 7, drop: false, first: null }, clock: [2026, 12, 25, 10, 0, 0], model: 'om-emu', thumb: { size: [160, 120], jpeg: patches(160, 120, C12) }, screen: { size: [640, 480], jpeg: patches(640, 480, C12) } });
   return cat(...f.runs.map((r) => (typeof r === 'number' ? zeros(r) : r)));
 };
 // pairs Y Cb Y Cr whose luma and chroma change along both axes
@@ -514,6 +521,157 @@ export async function playMovieDecode() {
   });
   return { checks: t.checks, bad: t.bad };
 }
+// The controls in a play, by the keys a user presses. The movie tells what it shows and plays: the first macroblock of
+// chunk k is 20 + 10 k, so a picture's number is the chunk's first and the job's frame_num, and a sound sample is its own
+// number. The lab's file has an intra picture and a time code every half second (src/lab/movfile.mjs)
+const PAUSE = 'SS_PLAY_MOVIE_SLIDE/ID_ST_MOVIE_PAUSE', FORWARD = 'SS_PLAY_MOVIE_SLIDE/ID_ST_MOVIE_FORWARD', REWIND = 'SS_PLAY_MOVIE_SLIDE/ID_ST_MOVIE_REWIND', VOLUME = 'SS_PLAY_MOVIE_SLIDE/ID_ST_MOVIE_VOL';
+const CHUNK = 13;                                // pictures in a chunk at 25 a second
+const marked = (w, h, k) => { const rows = patchRows(w, h, COLOURS); for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) rows[y][2 * x] = 20 + 10 * k; return rows; };
+const counted = (n) => { const b = new Uint8Array(4 * n), v = new DataView(b.buffer); for (let i = 0; i < n; i++) { v.setInt16(4 * i, i & 0x7fff, true); v.setInt16(4 * i + 2, i >> 15, true); } return { rate: 48000, channels: 2, bytes: 2, runs: [b] }; };
+async function controlled(x, chunk) {
+  const { s, lab, ca, idle, press } = x, dev = lab.sim.m.devices, v = dev.vdec, port = dev.audio, seen = { pictures: [], sound: [], states: [] }, now = () => lab.lab_time() / 1e6;
+  await probed(lab, (k, q) => {
+    if (k !== 'PICTURE') return;
+    const y = lab.sim.u32((q.a0 + 4) >>> 0) >>> 0, b = new Uint8Array(1), job = v.shown.findLast((p) => p.y >>> 0 === y);
+    dev.bus.read(y, b);
+    seen.pictures.push([now(), Math.round((b[0] - 20) / 10) * chunk + (job?.slice.frame_num ?? NaN)]);
+  });
+  const play = port.play.bind(port);
+  port.play = (t) => { const r = play(t), p = port.playing; if (p) { const d = new DataView(p.bytes.buffer, p.bytes.byteOffset), n = p.bytes.length / 4; seen.sound.push([t / 1e6, n, d.getInt16(0, true) + 32768 * d.getInt16(2, true), d.getInt16(4 * n - 4, true) + 32768 * d.getInt16(4 * n - 2, true)]); } return r; };
+  const gui = () => s.status().gui_name, look = () => { const g = gui(); if (g !== seen.states.at(-1)) seen.states.push(g); return g; };
+  const until = (cond, ms) => { for (let t = 0; t < ms; t += 10) { look(); if (cond()) return true; idle(10); } return false; };
+  const wait = (ms) => until(() => false, ms), key = (k) => { s.key(k, 'down'); ca.pump(); wait(100); s.key(k, 'up'); ca.pump(); };
+  const clear = () => { seen.pictures.length = 0; seen.sound.length = 0; seen.states.length = 0; }, numbers = () => seen.pictures.map((p) => p[1]);
+  // from the movie's view; a turned dial or a key and what is shown behind it; the sound's level at the output in dB
+  const start = () => { const m = press('ok', MENU); clear(); key('ok'); return m === MENU && until(() => gui() === PLAYING, 2000); };
+  const after = (act, ms) => { clear(); typeof act === 'string' ? key(act) : (s.dial_input(...act), ca.pump()); wait(ms); return numbers(); };
+  const { outputGain } = await import('../src/lab/codecgain.mjs'), level = () => outputGain(s.audio_hw.codec.chip).left;
+  return { ...x, v, seen, gui, until, wait, key, clear, numbers, start, after, level };
+}
+// The file (three whole chunks, no sound) with the first time code alone, as the lab wrote it before: the other two are
+// cut out, and their two places in the track's table
+function oneCode(b) {
+  const v = new DataView(b.buffer), of = (box, type) => boxes(b, box.data, box.end).filter((x) => x.type === type).at(-1), sub = (at, n) => v.setUint32(at, v.getUint32(at) - n);
+  const line = (box, ...path) => path.reduce((l, type) => [...l, of(l.at(-1), type)], [box]), moov = boxes(b).find((x) => x.type === 'moov'), stbl = ['mdia', 'minf', 'stbl'];
+  const up = line(moov, 'trak', ...stbl, 'stco'), [stts, stsz] = ['stts', 'stsz'].map((k) => of(up.at(-2), k).data + 4), codes = readMov(b).tracks.at(-1).samples, at = [0, 1, 2].map((i) => codes.at(i)[0]);
+  const first = boxes(b, moov.data, moov.end).find((x) => x.type === 'trak'), places = line(first, ...stbl, 'stco').at(-1).data + 4, own = up.at(-1).data + 4, mdat = boxes(b).at(-1);
+  if (codes.count !== 3 || v.getUint32(stts) !== 1) throw new Error(`oneCode: ${codes.count} time codes`);
+  [1, 1, codes.time].forEach((w, i) => v.setUint32(stts + 4 * i, w)); v.setUint32(stsz + 4, 1); v.setUint32(own, 1);
+  for (const box of up) sub(box.data - 8, 8);
+  sub(own + 4, 8); sub(mdat.data - 8, 8);
+  for (let i = 0; i < 3; i++) sub(places + 4 + 4 * i, 8 + 4 * i);
+  return Uint8Array.from(Buffer.concat([[0, own + 8], [own + 16, at[1]], [at[1] + 4, at[2]], [at[2] + 4, b.length]].map(([p, q]) => b.subarray(p, q))));
+}
+const inStep = (l, d) => l.length > 1 && l.slice(1).every((n, i) => n - l[i] === d), firsts = (l) => l.every((n) => n % CHUNK === 0);
+export async function playMovieControls() {
+  const t = tester(), { ok } = t, J = JSON.stringify;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const [w, h] = [1280, 720], N = 100, frames = Array.from({ length: Math.ceil(N / CHUNK) }, (_, k) => [w, h, marked(w, h, k)]);
+  const file = (n, code, sound) => movieOf([w, h], n, { rows: frames[0][2], later: frames.slice(1), code, sound });
+  const session = async (bytes, chunk, f) => {
+    let x = null;
+    try { x = await openCard([bytes]); const c = await controlled(x, chunk); if (x.press('play', MOVIE) !== MOVIE) throw new Error('no movie view'); await f(c); } catch (e) { t.bad.push(`${MODEL}: ${e.message.slice(0, 900)}`); }
+    finally { try { x?.pl.close_session(); } catch { /* stopped */ } }
+  };
+  await session(file(N, 25, counted(4 * 48000)), CHUNK, async (c) => {
+    const { seen, after, numbers, gui, until, wait, key, start, level, v } = c, tag = `${MODEL}, ${N} pictures at 25 with sound`;
+    // to the end: each picture in its turn, and the sound of picture n's time against the hand-over of n, which the
+    // display shows a period later
+    let on = start();
+    until(() => gui() === MOVIE, 6000);
+    let l = numbers();
+    ok(on && l.length === N && l[0] === 0 && inStep(l, 1), `${tag}: played to the end: ${J(l)}`);
+    const heard = seen.sound.filter(([, , a, b]) => b > a), at = (n) => { const k = heard.find(([, , a, b]) => a <= n * 1920 && n * 1920 <= b); return k ? k[0] + (n * 1920 - k[2]) / 48 : NaN; };
+    const lead = seen.pictures.map(([q, n]) => at(n) - (q + 40)), last = heard.at(-1), end = last[0] + last[1] / 48, off = end - (seen.pictures.at(-1)[0] + 80);
+    ok(lead.slice(2).every((q) => q > -5 && q < 40) && last[3] === 4 * 48000 - 1 && Math.abs(off) <= 40, `${tag}: picture and sound: the sound of a picture's time comes ${Math.min(...lead).toFixed(1)} to ${Math.max(...lead).toFixed(1)} ms behind the picture's showing, the last sample ${off.toFixed(1)} ms behind the last picture's period`);
+    // OK pauses, the picture stays and the sound stops; OK goes on with the next picture
+    on = start(); until(() => numbers().at(-1) >= 30, 3000);
+    key('ok'); until(() => gui() === PAUSE, 500);
+    const held = numbers().at(-1);
+    wait(100);
+    c.clear(); wait(400);
+    ok(on && gui() === PAUSE && seen.pictures.length === 0 && seen.sound.length === 0, `${tag}: OK pauses at picture ${held}: ${gui()}, then ${numbers()}, ${seen.sound.length} slots of sound`);
+    l = after('ok', 400);
+    ok(gui() === PLAYING && l[0] === held + 1 && inStep(l, 1) && l.length > 5 && seen.sound.some(([, , a, b]) => b > a), `${tag}: OK goes on: ${gui()}, ${J(l)}`);
+    // in a pause RIGHT, LEFT and the main dial step to the next and the last intra picture, UP and DOWN to the ends
+    key('ok'); wait(300);
+    const from = Math.floor(numbers().at(-1) / CHUNK) * CHUNK, steps = [];
+    for (const act of ['right', 'right', 'left', ['main', 1], ['main', -1], 'down', 'left', 'up']) steps.push(after(act, 300));
+    const want = [from + 13, from + 26, from + 13, from + 26, from + 13, 91, 78, 0];
+    ok(gui() === PAUSE && J(steps) === J(want.map((n) => [n])), `${tag}: the steps in a pause from chunk ${from / CHUNK}: ${J(steps)}, not ${J(want)}`);
+    l = after('ok', 500);
+    ok(gui() === PLAYING && l[0] === 1 && inStep(l, 1), `${tag}: on from the first picture: ${J(l)}`);
+    // RIGHT searches forward by intra pictures, once more faster; OK pauses there; LEFT searches back to the start
+    const slow = after('right', 900).slice(-4), t1 = seen.pictures.slice(-3).map((p) => p[0]), g1 = gui(), quiet = seen.sound.at(-1)?.[0] < t1[0];
+    ok(g1 === FORWARD && slow.length > 2 && firsts(slow.slice(1)) && inStep(slow.slice(1), CHUNK) && quiet, `${tag}: RIGHT in a play: ${g1}, ${J(slow)}, ${quiet ? 'without' : 'with'} sound`);
+    const paused = after('ok', 300), g2 = gui(), again = after('ok', 200), g3 = gui();
+    ok(g2 === PAUSE && g3 === PLAYING && inStep(again, 1), `${tag}: OK in the search: ${g2}, ${J(paused)}, once more ${g3}, ${J(again)}`);
+    const back = after('left', 900).slice(-3), g4 = gui();
+    ok(g4 === REWIND && firsts(back) && back.length > 0 && back.at(-1) < again.at(-1), `${tag}: LEFT in a play: ${g4}, ${J(back)}`);
+    key('left'); until(() => gui() === MOVIE, 4000);
+    ok(gui() === MOVIE && numbers().at(-1) === 0, `${tag}: LEFT once more, to the start and the view: ${gui()}, ${J(numbers())}`);
+    // twice RIGHT: chunks left out, to the end and the view
+    on = start(); wait(200); key('right'); wait(200);
+    l = after('right', 0); until(() => gui() === MOVIE, 3000); l = numbers();
+    ok(on && gui() === MOVIE && firsts(l) && l.length > 1 && l.slice(1).every((n, i) => n - l[i] >= 2 * CHUNK), `${tag}: RIGHT twice: ${gui()}, ${J(l)}`);
+    // UP and DOWN: the volume, at the sound IC's output; then MENU stops, in a play, a pause and a search
+    on = start(); wait(300);
+    const levels = [level()], bars = [];
+    for (const k of ['up', 'down', 'down', 'up']) { key(k); wait(150); bars.push(gui()); levels.push(level()); }
+    ok(on && bars.every((g) => g === VOLUME) && levels[1] > levels[0] && levels[2] === levels[0] && levels[3] < levels[0] && levels[4] === levels[0] && until(() => gui() === PLAYING, 1500), `${tag}: UP, DOWN, DOWN, UP: ${bars}, ${J(levels)} dB, then ${gui()}`);
+    const stops = [];
+    for (const first of [null, 'ok', 'right']) {
+      if (first) { on = start() && on; wait(200); key(first); wait(200); }
+      const g = gui();
+      key('menu'); until(() => gui() === MOVIE, 2000); c.clear(); wait(200);
+      stops.push([g, gui(), seen.pictures.length]);
+    }
+    ok(on && J(stops) === J([[PLAYING, MOVIE, 0], [PAUSE, MOVIE, 0], [FORWARD, MOVIE, 0]]) && !v.refused && !c.s.cpu1.problem() && !c.s.cpu2.problem(), `${tag}: MENU in a play, a pause and a search: ${J(stops)}, ${J(v.refused)}`);
+  });
+  // three detents at once: the GUI waits for the step the first asked for, reads the two others behind it and takes no
+  // step for them. A detent that comes then is a step again
+  await session(file(N, 25, counted(4 * 48000)), CHUNK, async (c) => {
+    const on = c.start(); c.until(() => c.numbers().at(-1) >= 4, 2000); c.key('ok'); c.wait(300);
+    const turn = (which, n) => { const l = c.after([which, n], 300), e = c.s.steps.at(-1); return [l, e.dial_unread, [...c.lab.sim.read(Number(e.dial.word), 2)]]; };
+    const got = [turn('main', 3), turn('main', 1), turn('sub', 3), turn('sub', -3)], want = [13, 26, 13, 26].map((n) => [[n], null, [0, 0]]);
+    ok(on && c.gui() === PAUSE && J(got) === J(want), `${MODEL}: turns of 3 detents in a pause: ${J(got)}, not ${J(want)}`);
+  });
+  // 12 s at 4K, whose intra pictures would be more than 64 MiB with one in every third chunk: one in every fourth, for with
+  // one in every fifth the second step is never answered, nor MENU behind it
+  const [W4, H4] = [3840, 2160], big = Array.from({ length: 6 }, (_, k) => [W4, H4, marked(W4, H4, k)]);
+  await session(movieOf([W4, H4], 300, { rows: big[0][2], later: big.slice(1), code: 25, sound: counted(12 * 48000) }), 4 * CHUNK, async (c) => {
+    const on = c.start(); c.until(() => c.numbers().at(-1) >= 4, 3000); c.key('ok'); c.wait(300);
+    const steps = ['right', 'right', 'right', 'up'].map((k) => c.after(k, 900));
+    c.key('menu'); c.until(() => c.gui() === MOVIE, 2000);
+    ok(on && J(steps) === J([[52], [104], [156], [0]]) && c.gui() === MOVIE, `${MODEL}: 12 s at 4K: the steps ${J(steps)}, then MENU: ${c.gui()}`);
+  });
+  // a period that is no whole 1/90000 s: the player leaves the last picture out (docs/hle-gaps/4.8.md 4.8.58)
+  await session(file(14, 23, null), 12, async (c) => {
+    const on = c.start();
+    c.until(() => c.gui() === MOVIE, 2500);
+    const l = c.numbers();
+    ok(on && l.length === 13 && l[0] === 0 && inStep(l, 1), `${MODEL}: 14 pictures at 23.976 a second play 13: ${J(l)}`);
+  });
+  // the controls: the same pictures behind one time code for the whole movie, as the lab wrote it before: they play, and
+  // at a step core 1 looks for the picture without end; and a dial's detent whose interrupt waits while the lab holds the time
+  // (kernel.mjs _wait_untouched) does not come back
+  const lost = oneCode(file(39, 25, null));
+  await session(lost, CHUNK, async (c) => {
+    const on = c.start(); c.until(() => c.numbers().at(-1) >= 4, 2000); c.key('ok'); c.wait(300);
+    const g = c.gui();
+    let stop = '';
+    try { c.after('right', 1000); } catch (e) { stop = e.message; }
+    ok(on && g === PAUSE && /core 1 ran \d+ turns at one idle point.*recorded with om-emu v2026\.12\.27 or earlier cannot be stepped or searched/s.test(stop), `${MODEL}: the control, a file with one time code: ${g}, then RIGHT: ${stop.slice(0, 300) || c.gui()}`);
+  });
+  await session(file(39, 25, null), CHUNK, async (c) => {
+    const on = c.start(); c.until(() => c.numbers().at(-1) >= 4, 2000); c.key('ok'); c.wait(300);
+    c.lab.lt._irq_waits = () => false; c.lab.sim.m.devices.intc.onKick = null;          // (a kick of another core ends the hold too)
+    let stop = '';
+    try { c.after(['main', 1], 300); } catch (e) { stop = e.message; }
+    ok(on && /^dial main detent: stopped at .* fault=7/.test(stop), `${MODEL}: the control, the time held over the dial's interrupt: ${stop.slice(0, 200) || J(c.numbers())}`);
+  });
+  return { checks: t.checks, bad: t.bad };
+}
 export async function playMovieForm() {
   const t = tester(), { ok } = t;
   let x = null;
@@ -540,6 +698,7 @@ export async function playMovieControl() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const rows = [['the built file', movieUnits()], ['the decoder\'s registers', vdecUnits()], ['its header job', vdecJobUnits()], ['its pictures', vdecPictureUnits()]];
   if (process.argv.includes('--session')) rows.push(['in play', await playMovieSession()], ['the lab\'s own movie', await playMovieDecode()], ['a file of another form', await playMovieForm()], ['the control', await playMovieControl()]);
+  if (process.argv.includes('--controls')) rows.push(['the controls in a play', await playMovieControls()]);
   console.log(`a movie file in playback: ${rows.map(([n, r]) => `${n} ${r.checks - r.bad.length}/${r.checks}`).join('; ')}`);
   rows.flatMap(([, r]) => r.bad).forEach((b) => console.log('  ', b));
   process.exit(rows.some(([, r]) => r.bad.length) ? 1 : 0);

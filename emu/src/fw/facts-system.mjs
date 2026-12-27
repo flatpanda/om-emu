@@ -9,6 +9,53 @@ import {
   loadsOf, oneAt, runsTo, s32, sectionLoader,
 } from './facts-scan.mjs';
 
+// The display module's step timer on E120 and E122 (src/lab/display.mjs EXPECTED_ERRLOG): the module arms it for its next
+// step with a kind by the delay, 0 below 100 ms and 2 above (`cmp 100,d1; bcc; clr d0; bra; mov 2,d0; exthu d1; mov
+// <callback>,a0`, E122 0x502f5d3d, E120 0x502c374d) and keeps the handle it gets (E122 word 0xa1c5a7c4), and the next
+// step cancels it as kind 1 (`mov (handle),d1 .. mov 1,d0; exthu d1; call`, E122 0x502f5bcd). The cancel of kinds 1
+// and 2 (E122 0x50066413) looks in another table than kind 0's arming (0x50065f4b), so while a short step's timer runs
+// it finds another handle in the slot, logs 0x19001806 and returns (0x50066483..0x50066498): the firmware's own log.
+// Returns {word, short, cancels} (cancels: how many steps cancel it as kind 1), or null where no module arms so (the
+// other 17 bodies)
+const STEP_TIMER_ARM = [0xa5, 100, 0xc6, 5, 0x00, 0xca, 4, 0x80, 2, 0x1d, 0xfc, 0xdc], STEP_TIMER_SPAN = 0x20;
+export function stepTimer(img) {
+  const rule = 'stepTimer', at = findBytes(img, STEP_TIMER_ARM);
+  if (!at.length) return null;
+  if (at.length !== 1) throw new Error(`${rule}: ${at.length} armings of the form, want one`);
+  let word = null;
+  for (let k = at[0] + STEP_TIMER_ARM.length; k < at[0] + STEP_TIMER_ARM.length + STEP_TIMER_SPAN && word === null; k++) if (bytesAt(img, k, [0x1c, 0xfc, 0x81])) word = u32(img, k + 3);
+  if (word === null) throw new Error(`${rule}: the arming at ${h8(0x50000000 + at[0])} stores no handle`);
+  const cancels = findBytes(img, [0xfc, 0xa5, ...le32(word)]).filter((o) => {
+    for (let k = o + 6; k < o + 6 + STEP_TIMER_SPAN; k++) if (bytesAt(img, k, [0x80, 1, 0x1d, 0xdd])) return true;
+    return false;
+  });
+  return { word, short: 100, cancels: cancels.length };
+}
+
+// The erase all's second step in the application's media control process (mediaHls's handler; src/lab/media.mjs
+// S-MDAEND, docs/model-survey.md finding 212; D at E122's addresses, E125's in brackets): on nine bodies the handler
+// takes one more event than the file module's progress, `cmp 0x041e0002,d0` (0x506a7d82, [0x507a04e0]) within ALBUM_SPAN
+// bytes after its compare with the progress 0x04020011. After an erase without an error the command 3 alone goes on
+// (0x506a7e6d): it asks the album manager to rebuild its list, api_album's Reconst_Album, `clr d0; call; exthu d0; cmp
+// 0,d0; bne; mov (n,sp),a0` (0x506a7ea5 -> 0x502bd7c9, [0x507a0686 -> 0x502c9002]), and waits in state 3 for that event,
+// whose status 0, 5 or 6 is the end and any other an error (0x506a7f05.., [0x507a06e7..]). The manager's status is 6
+// where its file counts no album (E122 0x5058ab12..0x5058ab1b). Returns {call, event}, or null where the handler takes no
+// such event (E129, E132, E134, E139, E144 and E145, and the four bodies without the process)
+const ALBUM_EVENT = 0x041e0002, ALBUM_SPAN = 0x180, ALBUM_ASK_SPAN = 0x280, FILE_PROGRESS = 0x04020011;
+export function eraseAlbum(img) {
+  const rule = 'eraseAlbum', near = (o) => findBytes(img, [0xfc, 0xc8, ...le32(FILE_PROGRESS)]).some((p) => p < o && o - p < ALBUM_SPAN);
+  const at = findBytes(img, [0xfc, 0xc8, ...le32(ALBUM_EVENT)]).filter(near);
+  if (!at.length) return null;
+  if (at.length !== 1) throw new Error(`${rule}: ${at.length} compares with the album manager's event, want one`);
+  const calls = [];
+  for (let o = at[0]; o < at[0] + ALBUM_ASK_SPAN; o++) {
+    const c = img[o] === 0x00 ? callAt(img, o + 1) : null, k = c ? o + 1 + c.len : 0;
+    if (c && img[k] === 0x1c && [0xa8, 0xac].includes(img[k + 1]) && img[k + 2] === 0xc9 && img[k + 4] === 0x5c) calls.push(c.to);
+  }
+  if (calls.length !== 1) throw new Error(`${rule}: ${calls.length} requests to the album manager after ${h8(0x50000000 + at[0])}, want one`);
+  return { call: 0x50000000 + calls[0], event: ALBUM_EVENT };
+}
+
 const SLOT_SHOTS_SPAN = 0x100, SLOT_SHOTS_IDS = 3;
 export function cardSlots(img, command, { drives = 2, shots = null } = {}) {
   const rule = 'cardSlots', D = (o) => h8(0x50000000 + o);
@@ -427,6 +474,46 @@ export function liveMagnify(img) {
   return { ...out, instance: { ...func('the getter', inst), word: u32(img, inst + 2) }, create: func('createLiveViewParts', create + 1), mode: func('mode', mode), state: u32(img, one('setCapThrState', places(MAGNIFY_STATE, last - 48, last)) + 8) };
 }
 
+// The shooting component's part in the Peaking button (S-LVPEAKING, src/lab/lvpeaking.mjs; docs/hle-gaps/4.2.md
+// 4.2.22; D, the addresses E144's). OlyHfwOpeShoot sends two requests, startMfAssist's (960) and endMfAssist's (959),
+// each built by a constructor of its own (`mov ID,d0; movhu d0,(4,a0)`, 0x508403c5) that is called between the
+// function's traces "start" and "end"; the first's stores the colour, its stack argument, last: `mov (16,sp),d0; mov
+// d0,(40,a0); ret` (0x508403d1). The component's start stores the colour in the through
+// image's capability and has the live view's command sent again (0x50a34a4e): `mov (a3),d1; mov (36,a2),d0; mov d1,a0;
+// call SET; mov (a3),a0; call SEND`, SET `mov d0,(388,a0); retf` (0x50950ba9), SEND 0x509515d6; its end stores 0 the
+// same way (0x50a34bb2). The capability is the getter's in the application's own wrapper of SET (0x50843117): `mov
+// d0,d2; mov 0,a0; call GET; mov d2,d0; call SET; ret [d2],8`.
+// {ids: {start, end}, arg: the colour's offset in the request, colour: its word's in the capability, get, set, send:
+// {fn, mask, size}}; undefined where the image has no trace of startMfAssist, a throw for anything else.
+const PEAKING_TRACES = { start: 'OlyHfwOpeShoot::startMfAssist start', end: 'OlyHfwOpeShoot::endMfAssist start' };
+const PEAKING_START = [0x77, 0xf8, 0x02, 0x24, 0xf1, 0xe4];
+export function livePeaking(img) {
+  const rule = 'livePeaking', D = (o) => h8(0x50000000 + o), step = (o) => insnLength(img[o], img[o + 1]);
+  const one = (what, list) => { if (list.length !== 1) throw new Error(`${rule}: ${list.length} places of ${what}${list.length ? ` (${list.slice(0, 8).map(D)})` : ''}, want one`); return list[0]; };
+  const fn = (p) => { const c = callAt(img, p); return c && c.len >= 5 ? { fn: 0x50000000 + c.to, mask: img[p + c.len - 2], size: img[p + c.len - 1], next: p + c.len } : null; };
+  if (!hasString(img, PEAKING_TRACES.start)) return undefined;
+  const { base } = imageBase(img), ids = {};
+  let arg = null;
+  const load = (trace) => one(`${trace}'s load`, loadsOf(img, base + one(`the trace ${trace}`, findString(img, trace, { after: true }))));
+  for (const [name, trace] of Object.entries(PEAKING_TRACES)) {
+    const from = load(trace), to = load(trace.replace(/start$/, 'end')), found = new Set();
+    for (let p = from; p < to; p += step(p)) { const c = callAt(img, p); if (!c) continue;
+      for (let q = c.to; q < c.to + 24; q++) if (bytesAt(img, q, [0x2c, null, null, 0xf8, 0x70, 0x04])) found.add(q); }
+    const id = one(`the id in ${trace}'s request`, [...found]);
+    ids[name] = img[id + 1] | img[id + 2] << 8;
+    if (name === 'start') for (let q = id + 6, e = id + 24; q < e && img[q] !== 0xdf; q += step(q)) if (bytesAt(img, q, [0x58, null, 0xf8, 0x10, null, 0xdf])) arg = img[q + 4];
+  }
+  if (arg === null) throw new Error(`${rule}: startMfAssist's request does not store its stack argument last`);
+  const pick = (f) => f && { fn: f.fn, mask: f.mask, size: f.size };
+  const starts = findBytes(img, PEAKING_START).map((p) => { const set = fn(p + PEAKING_START.length), send = set && bytesAt(img, set.next, [0xf0, 0x03]) ? fn(set.next + 2) : null;
+    return send && bytesAt(img, set.fn - 0x50000000, [0xfa, 0x10, null, null, 0xde, 0x00, 0x00]) ? { at: p, set, send } : null; }).filter((x) => x);
+  one('the component\'s start', starts.map((x) => x.at));
+  const { set, send } = starts[0], to = set.fn - 0x50000000;
+  const gets = callsTo(img, to).map((p) => { for (const len of [5, 7]) { const q = p - 1 - len - 3, get = q >= 0 && bytesAt(img, q, [0x82, 0x90, 0x00]) && img[p - 1] === 0x88 ? fn(q + 3) : null; if (get?.next === p - 1) return { at: q, get }; } return null; }).filter((x) => x);
+  one('the wrapper that stores the colour', gets.map((x) => x.at));
+  return { ids, arg, colour: img[to + 2] | img[to + 3] << 8, get: pick(gets[0].get), set: pick(set), send: pick(send) };
+}
+
 // The other calls of the boot's stage 0_3..0_l, next to the queue bind tables' init (H-STAGE0, src/lab/display.mjs
 // boot_time; docs/hle-gaps/4.6.md 4.6.22). The stage is a row of marks, `mov MARK,a0; call LOG` with MARK the run-time
 // address of a string of its own ("0_3", "0_5", "0_7", "0_9", "0_c", "0_j", "0_k", "QIS", "QIE", "0_l"), each followed
@@ -564,9 +651,13 @@ export function taskStarts(img, taSt) {
 // 0x505201eb..0x50520f36, IRQ 287 (0x50524c5a), its handler 0x50520e84 with the acknowledge 0x50520e7b; 0x99a00000's
 // 0x50524ff7..0x50525480, IRQ 286 (0x50524cfb), 0x5052554e with 0x5052548f. The init between the two starts, 0x50510afd
 // at 0x501e96a0, is SDET's row's (src/lab/cpu2.mjs)
-// Returns {fd, main: {site, word}, init, call, loads: [the two calls of res_read], queues: {exec, fd, flag}}, or null
-// for a build that starts neither task (E146 and E147: X, and none of the names is in their blocks). Throws where one
-// of the parts is there without the others, twice, or in another form
+// offer: the entry TAKE_MOV's frame step gives a live-view image to (0x5052183d, a0 its record of 48 bytes) and the
+// mode byte it tests first (0xa32f3e06, 1 while a face mode is on; else it only counts the image), by the entry's
+// opening (FACE_OFFER). Null on a build that opens it another way: every one before E143's (their images are not
+// studied)
+// Returns {fd, main: {site, word}, init, call, loads: [the two calls of res_read], queues: {exec, fd, flag}, offer:
+// {entry, mode}}, or null for a build that starts neither task (E146 and E147: X, and none of the names is in their
+// blocks). Throws where one of the parts is there without the others, twice, or in another form
 const FACE_CALL = (regs, size) => [0xdd, null, null, null, null, regs, size], FACE_RES = [0xfc, 0xcc, 0x0b, 0x80, 0, 0], FACE_A0 = [0xfc, 0xdc, null, null, null, null];
 const FACE_INIT_FORM = [...FACE_RES, 0x85, 1, ...FACE_CALL(0xe0, 0x10), 0x2e, 0, 4, 0xe8, 0x42, 4,
   ...FACE_RES, 0x85, 1, ...FACE_A0, 0x95, 0, ...FACE_CALL(0xf0, 0x28),
@@ -574,6 +665,10 @@ const FACE_INIT_FORM = [...FACE_RES, 0x85, 1, ...FACE_CALL(0xe0, 0x10), 0x2e, 0,
   ...FACE_RES, 0x04, ...FACE_A0, 0x95, 0, ...FACE_CALL(0xf0, 0x28),
   ...FACE_A0, ...FACE_CALL(0, 4), ...FACE_CALL(0xc0, 0x0c), 0xdf, 0x80, 0x0c];
 const FACE_LOADS = [0x25, 0x4c], FACE_BIND = 0x60;
+// movbu (MODE),d1; mov a0,a2; clr d2; cmp 1,d1; bne ..; mov (COUNT),d1; mov 32,a0; inc d1; mov d1,(COUNT); add a2,a0;
+// movhu (a0),d0
+const FACE_OFFER = [0xfc, 0xa9, null, null, null, null, 0x92, 0x08, 0xa5, 0x01, 0xc9, null, 0xfc, 0xa5, null, null, null, null,
+  0x90, 0x20, 0x44, 0xfc, 0x85, null, null, null, null, 0xf1, 0x78, 0xf0, 0x60];
 export function faceTasks(img, starts) {
   const rule = 'faceTasks', { base } = imageBase(img), D = (o) => 0x50000000 + o;
   const one = (hits, what) => { if (hits.length !== 1) throw new Error(`${rule}: ${what}: ${hits.length} of them (${hits.slice(0, 4).map((x) => h8(x)).join(', ') || 'none'}), want one`); return hits[0]; };
@@ -597,7 +692,11 @@ export function faceTasks(img, starts) {
   }
   const exec = one(words.FACE_EXEC, 'the creates of the queue FACE_EXEC'), queue = one(words.FACE_FD, 'the creates of the queue FACE_FD');
   if (u32(img, bind + 2) !== queue) throw new Error(`${rule}: ${h8(D(bind))} binds the queue at ${h8(u32(img, bind + 2))}, not FACE_FD's ${h8(queue)}`);
-  return { fd, main, init: D(init), call, loads: FACE_LOADS.map((o) => D(init + o)), queues: { exec, fd: queue, flag: u32(img, bind + 8) } };
+  const offers = [];
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) if (img[p + 1] === 0xa9 && bytesAt(img, p, FACE_OFFER)) offers.push(p);
+  const offer = offers.length ? one(offers.map(D), 'the entries of a live-view image') - 0x50000000 : null;
+  return { fd, main, init: D(init), call, loads: FACE_LOADS.map((o) => D(init + o)), queues: { exec, fd: queue, flag: u32(img, bind + 8) },
+    offer: offer === null ? null : { entry: D(offer), mode: u32(img, offer + 2) } };
 }
 
 // The boot stage of the OM-1 generation's four ISEQ tasks (src/lab/take.mjs H-ISEQ; docs/hle-gaps/4.3.md 4.3.85): the
@@ -616,6 +715,17 @@ export function iseqTasks(img, starts) {
   const at = four[0].site - 0x50000000 - 7, c = callAt(img, at);
   if (!c || c.len !== 7 || img[at + 5] !== 0 || img[at + 6] !== 4) throw new Error(`${rule}: ${D(at)}, before ISEQ_MAIN's start, is not call INIT,[],4`);
   return { init: 0x50000000 + c.to, tasks: four.map(({ name, word }) => ({ name, word })) };
+}
+// The EMS1 driver's init (src/lab/take.mjs H-EMS1INIT; docs/hle-gaps/4.2.md 4.2.21), from the boot stage that calls it:
+// `call INIT,[],4; mov TEXT,a0; call TRACE,[],4; call TAKE_MOV's init,[],8; call TAKE_MAIN's init,[],4` (E143 0x501e8f60,
+// D, the same form on E146 and E147). main: TAKE_MAIN's init. Throws unless exactly one place has it.
+export function ems1Init(img, main) {
+  const at = [], call = (o, room) => { const c = callAt(img, o); return c?.len === 7 && img[o] === 0xdd && img[o + 5] === 0 && img[o + 6] === room ? c.to : null; };
+  for (let p = img.indexOf(0xdd, 27); p >= 0; p = img.indexOf(0xdd, p + 1)) {
+    if (call(p, 4) === main - 0x50000000 && call(p - 7, 8) !== null && call(p - 14, 4) !== null && bytesAt(img, p - 20, [0xfc, 0xdc]) && call(p - 27, 4) !== null) at.push(p - 27);
+  }
+  if (at.length !== 1) throw new Error(`ems1Init: ${at.length} boot stages call an init before TAKE_MOV's and TAKE_MAIN's ${h8(main)}: ${at.map((o) => h8(0x50000000 + o)).join(', ')}`);
+  return 0x50000000 + call(at[0], 4);
 }
 // The two functions a frame of the pixel-shift merge goes through, from the tasks' entries (disassembly notation):
 // main_frame, ISEQ_MAIN's for its message 2 with the kind 1 (E143 0x50867d4f), and proc_frame, ISEQ_PROC's for its own
@@ -655,27 +765,90 @@ export function imageLibrary(img) {
 }
 
 // The DSP driver's function of a job whose program it loads at its first call: job 8, a High Res Shot's composition on a
-// tripod (src/lab/hirescomp.mjs S-HIRESCOMP; docs/hle-gaps/4.3.md 4.3.93), and job 9, the sum of Live ND's frames
-// (src/lab/dspeng.mjs S-NDSUM; 4.3.100). D, the same bytes but the addresses on E143 (0x504264ad and 0x504264f4), E146
-// (0x50421eaa and 0x50421ef1) and E147 (0x5043017f and 0x504301c6): `mov (CONTROL),d0; mov a0,a2; btst 1 << JOB,d0; beq`
-// over `clr d0; mov d0,(4,sp); mov 0x8007,d0; mov JOB,d1; mov PROGRAM,a0; mov 0,a1; call LOAD`, the program's load, to `mov
+// tripod (src/lab/hirescomp.mjs S-HIRESCOMP; docs/hle-gaps/4.3.md 4.3.93), job 9, the sum of Live ND's frames
+// (src/lab/dspeng.mjs S-NDSUM; 4.3.100), and job 2, LIVE COMP's merge (S-LIVECOMP; 4.3.107), whose btst has the short form
+// and whose SIZE is `clr d1`. D, the same bytes but the addresses on E143 (0x504264ad, 0x504264f4 and 0x504262fc), E146
+// (0x50421eaa, 0x50421ef1 and 0x50421cf9) and E147 (0x5043017f, 0x504301c6 and 0x5042ffce): `mov (CONTROL),d0; mov a0,a2;
+// btst 1 << JOB,d0; beq` over `clr d0; mov d0,(4,sp); mov 0x8007,d0; mov JOB,d1; mov PROGRAM,a0; mov 0,a1; call LOAD`, the program's load, to `mov
 // JOB,d0; mov SIZE,d1; mov a2,a0; call SUBMIT`, a0 the job's record. Returns {at, load, program}: the function, its call of
 // LOAD and PROGRAM; undefined where there is none; throws on two
-const DSP_JOB = (job, size) => ({ job, head: [0xfc, 0xa4, null, null, null, null, 0x92, 0xfa, 0xec, 1 << job & 0xff, 1 << job >> 8, 0xc8, null, 0x00, 0x42, 0x04, 0xfc, 0xcc, 0x07, 0x80, 0x00, 0x00,
-  0x85, job, 0xfc, 0xdc, null, null, null, null, 0x95, 0x00, 0xdd], submit: [0x80, job, 0x85, size, 0x98] });
-const DSP_JOB8 = DSP_JOB(8, 0x20), DSP_JOB9 = DSP_JOB(9, 0x10), DSP_JOB_PROGRAM = 26, DSP_JOB_LOAD = 32;
-function dspJob(img, { job, head, submit }) {
+const DSP_JOB = (job, size) => {
+  const bit = 1 << job, test = job < 8 ? [0xf8, 0xec, bit] : job < 16 ? [0xfa, 0xec, bit & 0xff, bit >> 8] : [0xfc, 0xec, 0, 0, bit >> 16, 0], a = test.length;   // (btst of 8 bits, 16 or 32)
+  return { job, head: [0xfc, 0xa4, null, null, null, null, 0x92, ...test, 0xc8, null, 0x00, 0x42, 0x04, 0xfc, 0xcc, 0x07, 0x80, 0x00, 0x00, 0x85, job, 0xfc, 0xdc, null, null, null, null, 0x95, 0x00, 0xdd],
+    submit: [0x80, job, ...(size ? [0x85, size] : [0x04]), 0x98], skip: a + 7, program: a + 22, load: a + 28 };
+};
+const DSP_JOB2 = DSP_JOB(2, 0), DSP_JOB8 = DSP_JOB(8, 0x20), DSP_JOB9 = DSP_JOB(9, 0x10), DSP_JOB18 = DSP_JOB(18, 0x10), DSP_JOB19 = DSP_JOB(19, 0x10);
+function dspJob(img, { job, head, submit, skip, program, load }) {
   const r = [];
   for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) {
     if (img[p + 1] !== 0xa4 || !bytesAt(img, p, head)) continue;
-    const q = p + 11 + img[p + 12];                                                // (the beq's target)
-    if (bytesAt(img, q, submit) && callAt(img, q + 5)) r.push(p);
+    const q = p + skip + img[p + skip + 1];                                        // (the beq's target)
+    if (bytesAt(img, q, submit) && callAt(img, q + submit.length)) r.push(p);
   }
   if (r.length > 1) throw new Error(`dspJob${job}: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
   if (!r.length) return undefined;
-  return { at: 0x50000000 + r[0], load: 0x50000000 + r[0] + DSP_JOB_LOAD, program: u32(img, r[0] + DSP_JOB_PROGRAM) };
+  return { at: 0x50000000 + r[0], load: 0x50000000 + r[0] + load, program: u32(img, r[0] + program) };
 }
+export const dspJob2 = (img) => dspJob(img, DSP_JOB2);
 export const dspJob8 = (img) => dspJob(img, DSP_JOB8), dspJob9 = (img) => dspJob(img, DSP_JOB9);
+// Live GND's two, the composition of its frames and the blend after it (src/lab/gndsum.mjs; 4.3.106); E143 has neither
+export const dspJob18 = (img) => dspJob(img, DSP_JOB18), dspJob19 = (img) => dspJob(img, DSP_JOB19);
+
+// Live GND in TAKE_MAIN (src/lab/take.mjs; docs/hle-gaps/4.3.md 4.3.106; D, one place each and the same bytes on E146 and
+// E147, none on E143):
+//   state  its state DigitalGnd's number, by the states' table, records of {number, name, entry, two tokens' tables}: the
+//          one record that names the string, whose neighbours have the numbers beside it
+//   black  where the sensor's four black levels of a frame lie in the driver's result, the 0x500 slot's packet, by the
+//          state's own function at the plane's end (E147 0x503b4a10): `mov (24,d3),a1; mov (BLACK,a1),d0; mov d0,(28,a2)`
+//   list   where that packet keeps the list of the frames on their way, by the slot's end (E147 0x503b9087): `mov (LIST,a1),a3;
+//          mov a3,a0; inc4 a0; mov (a0),d0; or 0x40000,d0`; an entry's first word is the frame's record, whose first is the shot
+// Returns {state, black, list}, or undefined where there is none
+const GND_STATE = 'DigitalGnd', STATE_RECORD = 20;
+const GND_BLACK = [0xcf, 0xf0, 0xf8, 0xfe, 0xfc, 0xf1, 0xd3, 0xf1, 0xd6, 0xdd, null, null, null, null, 0, 0, 0xaa, 0, 0xc8, 0x2c, 0x9f, 0x18, 0xf1, 0x6f, 0xf0, 0x07, 0x9a, 0x1c, 0xfa, 0x01, null, null, 0xf1, 0x6a, 0x62];
+const GND_LIST = [0xf1, 0xd3, 0x9a, 0x18, 0xf1, 0x6e, 0xf0, 0x06, 0x82, 0xfa, 0x2d, null, null, 0x9c, 0x50, 0x70, 0xfc, 0xe4, 0, 0, 4, 0];
+export function liveGnd(img) {
+  const rule = 'liveGnd', { base } = imageBase(img), all = (form) => {
+    const r = [];
+    for (let p = img.indexOf(form[0]); p >= 0; p = img.indexOf(form[0], p + 1)) if (bytesAt(img, p, form)) r.push(p);
+    return r;
+  };
+  const one = (r, what) => { if (r.length !== 1) throw new Error(`${rule}: ${what}: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`); return r[0]; };
+  const text = all([0, ...[...GND_STATE].map((c) => c.charCodeAt(0)), 0]);
+  if (!text.length) return undefined;
+  const v = base + one(text, `the name ${GND_STATE}`) + 1, word = [v, v >>> 8, v >>> 16, v >>> 24].map((x) => x & 0xff);
+  const row = one(all(word).filter((p) => p >= STATE_RECORD + 4 && [-1, 0, 1].every((k) => u32(img, p - 4 + k * STATE_RECORD) === u32(img, p - 4) + k)), `the states' record of ${GND_STATE}`);
+  const half = (p) => img[p] | img[p + 1] << 8;
+  return { state: u32(img, row - 4), black: half(one(all(GND_BLACK), "the frame's black levels") + 30), list: half(one(all(GND_LIST), 'the frames\' list') + 11) };
+}
+// What the merge of a handheld High Res Shot asks of units the lab stands in for (src/lab/hireshand.mjs; docs/hle-gaps/4.3.md
+// 4.3.104; D, the same bytes but the addresses on E143, E146 and E147):
+//   jobs   the DSP driver's functions of the jobs 11 to 14, in dspJob8's form (E143 0x50426547, 0x5042658e, 0x504265d5 and
+//          0x5042661c, one after the other)
+//   ask    the function that asks the A53 for a frame's transform (0x50484f39): `mov (W),d1; mov a0,a2; add -24,sp; call;
+//          cmp 0,d0; bne; mov 100,d0; mov d0,(4,sp); mov 4,d0; mov 30,d1; mov sp,a1; mov 48,a0 ..; mov 30,d0; call`, a0 the request
+//   ems1   the init of EMS1's driver (0x501a6827), which the boot calls: three halfwords and a word of its queue cleared, the
+//          queue's 92 bytes, then the engine's own, `mov 276,d0; mov 5,d1; mov HANDLER,a0`, which attaches its interrupt
+// Returns {jobs: {11: {at, load, program}, ..}, ask, ems1}; undefined where there is none of them; throws on some, or on two
+// places of one
+const HAND_JOBS = [11, 12, 13, 14].map((job) => DSP_JOB(job, 0x20));
+const HAND_ASK = [0xfc, 0xac, null, null, null, null, 0x92, 0x18, 0xdd, null, null, null, null, null, null, 0x82, 0xaa, 0x00, 0xc9, null,
+  0x80, 0x64, 0x42, 0x04, 0x80, 0x04, 0x85, 0x1e, 0x98, 0x95, 0x30, 0xdd];
+const HAND_EMS1 = [0x00, 0xfc, 0x81, null, null, null, null, 0xfc, 0x83, null, null, null, null, 0xfc, 0x83, null, null, null, null, 0xfc, 0x83, null, null, null, null,
+  0xfc, 0xdc, null, null, null, null, 0x85, 0x5c, 0xdd, null, null, null, null, null, null, 0xcd], HAND_EMS1_IRQ = [0x2c, 0x14, 0x01, 0x85, 0x05, 0xfc, 0xdc];
+export function handMerge(img) {
+  const at = (r, what) => { if (r.length > 1) throw new Error(`handMerge: ${r.length} places of ${what} (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`); return r.length ? 0x50000000 + r[0] : undefined; };
+  const jobs = Object.fromEntries(HAND_JOBS.map((J) => [J.job, dspJob(img, J)])), ask = [], init = [];
+  for (let p = img.indexOf(0xfc); p >= 0; p = img.indexOf(0xfc, p + 1)) {
+    if (img[p + 1] === 0xac && bytesAt(img, p, HAND_ASK)) ask.push(p);
+    if (img[p + 1] !== 0x81 || !bytesAt(img, p - 1, HAND_EMS1)) continue;
+    const c = callAt(img, p + HAND_EMS1.length - 2);
+    if (c && bytesAt(img, c.to, HAND_EMS1_IRQ)) init.push(p - 1);
+  }
+  const H = { jobs, ask: at(ask, "the A53's request"), ems1: at(init, "EMS1's init") }, all = [...Object.values(jobs), H.ask, H.ems1], n = all.filter((v) => v === undefined).length;
+  if (n === all.length) return undefined;
+  if (n) throw new Error(`handMerge: jobs ${Object.keys(jobs).filter((k) => jobs[k])}, the A53's request ${H.ask && h8(H.ask)}, EMS1's init ${H.ems1 && h8(H.ems1)}: want all`);
+  return H;
+}
 
 // The image library's function for a request of kind 18, by which REC runs one more pass over a composed frame on E146 and
 // E147 (src/lab/hirescomp.mjs; docs/hle-gaps/4.3.md 4.3.97; D, the same bytes on both, E146's at 0x482c95 of the block, E147's
@@ -687,6 +860,29 @@ export function composedPass(img) {
   for (let p = img.indexOf(0xfa); p >= 0; p = img.indexOf(0xfa, p + 1)) if (img[p + 1] === 0xfe && bytesAt(img, p, COMPOSED_PASS)) r.push(p);
   if (r.length > 1) throw new Error(`composedPass: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
   return r.length ? 0x50000000 + r[0] : undefined;
+}
+// How the body IS moves the sensor for the eight frames of a High Res Shot on a tripod (src/lab/hirescomp.mjs;
+// docs/hle-gaps/4.3.md 4.3.102; D, the same bytes on E143, E146, E147 and ten other bodies). After each frame
+// HsContTake sends BC_EXEC command 2, whose handler (E143 0x5014009f) asks, in the stage mode 4, for the record of the
+// next frame's number (0x5014010d): `cmp 8,d2; beq; exthu d0; udfu01 6,d0; mov d0,a1; add TABLE,a1; movhu (4,a1),d0;
+// mov 1,d3; movhu d0,(4,a0); movhu (a1),d0; movhu d0,(a0); movhu (2,a1),d0; movhu d0,(2,a0)` (0x50149fa0), a row of
+// three halfwords a frame. The controller's command 0x23 ("super-resolution drive" by its own debug text, amount_x and
+// amount_y) gets the first and the third (0x50149e52); the second is the first again. Returns the rows' [x, y], signed,
+// from the first frame's to the eighth's, in the command's own unit; undefined where there is no such function; throws
+// on two, and on a table that is not of this form or does not start at the centre
+const STAGE_ROW = [0xaa, 0x08, 0xc8, 0x20, 0x1c, 0xf9, 0x14, 0x06, 0xf1, 0xe1, 0xfc, 0xd1, null, null, null, null, 0xf8, 0x61, 0x04, 0x8f, 0x01, 0xf8, 0x70, 0x04,
+  0xf0, 0x61, 0xf0, 0x70, 0xf8, 0x61, 0x02, 0xf8, 0x70, 0x02];
+const STAGE_TABLE = 12, STAGE_FRAMES = 8;
+export function stageShifts(img) {
+  const r = [];
+  for (let p = img.indexOf(0xaa); p >= 0; p = img.indexOf(0xaa, p + 1)) if (img[p + 1] === 0x08 && bytesAt(img, p, STAGE_ROW)) r.push(p);
+  if (r.length > 1) throw new Error(`stageShifts: ${r.length} places (${r.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  if (!r.length) return undefined;
+  const at = u32(img, r[0] + STAGE_TABLE) - imageBase(img).base, half = (o) => (img[o] | img[o + 1] << 8) << 16 >> 16;
+  if (at < 0 || at + 6 * STAGE_FRAMES > img.length) throw new Error(`stageShifts: the table of ${h8(0x50000000 + r[0])} lies outside the block`);
+  const rows = Array.from({ length: STAGE_FRAMES }, (_, k) => [0, 2, 4].map((o) => half(at + 6 * k + o)));
+  if (rows.some(([x, again]) => x !== again) || rows[0].some(Boolean)) throw new Error(`stageShifts: the table of ${h8(0x50000000 + r[0])} is not eight rows of x, x and y from the centre on`);
+  return rows.map(([x, , y]) => [x, y]);
 }
 // The returns of the data-cache flush in the two functions that move the CPU's bus window for REC, to a buffer outside the
 // DRAM and back (src/dev/bus.mjs; docs/hle-gaps/4.3.md 4.3.97; D, the same bytes on E143, 0x4e871 and 0x4edf3 of the block,

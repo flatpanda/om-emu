@@ -21,7 +21,9 @@
 //           write 1 to clear; which bit is ?); the IRQ is high while a bit is set
 //   +0x00c  written 1 before each start (I: a clear), +0x010 and +0x014 the close's and the open's words (PDT 3, 3;
 //           TRC 1 and bits 0 and 1): storage
-//   +0x018  start: a write with bit 0 set starts a run (TRC's open sets bit 1 alone, storage); the parameter registers
+//   +0x018  start: a write with bit 0 set starts a run, and the bit then reads 0 (I: TRC's open reads the word, sets
+//           bit 1 and writes it back, 0x507faa5e..0x507faa65, so a bit left over from before the last close would
+//           start a run with no parameters); the other bits are storage; the parameter registers
 //           written since the last start are kept as the run's image (the debug API's pdt op), the result registers
 //           take the lab's source's words, and the run completes after RUN_NS of lab time (A-PDT-1)
 //   parameters: PDT +0x201c..+0x21fc; TRC +0x301c..+0x3334 and +0x35c0..+0x362c (storage)
@@ -108,7 +110,7 @@ export class Pdt {
       if (r === E_START && (value & 1)) {
         if (this.regs[RESET >> 2] || this.regs[HOLD >> 2] || this.regs[E.page >> 2]) return this.unknown('write', off, size, value, dbg, `a start of ${name} while the unit or the engine is held in reset`);
         if (this.busy(name)) return this.unknown('write', off, size, value, dbg, `a start of ${name} while its run is in progress`);
-        this.regs[off >> 2] = value;
+        this.regs[off >> 2] = (value & ~1) >>> 0;
         return this.start(name, E);
       }
       if (inRanges(off, E.params)) x.written.set(off, value);

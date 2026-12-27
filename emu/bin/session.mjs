@@ -6,7 +6,7 @@
 //   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card] [--card-locked]
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--lens KEY|none|list] [--nand extract|bin] [--a15 auto|off|on] [--device tft|evf]
-//                            [--hdmi off|on] [--usb cable|host|storage] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--wifi stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
+//                            [--hdmi off|on] [--usb cable|host|storage|charger] [--battery PERCENT[:RATE]|silent|empty] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--lv-frames off|on] [--wifi stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
 //                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE] [--sleep off|on]
 //                            [--osd-errors fail|report] [--on-reset fail|restart] [--frame-errors fail|report] [--mask-report]
 //                            [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
@@ -19,7 +19,10 @@
 // after power:off (restart, or a key, wakes it). On E144 and E148 the camera sleeps inside the session: any input wakes
 // it, and after 300 s asleep it powers itself off. Off, the default, keeps it awake (H-AWAKE).
 // --loader native (E143, E146, E147; off by default): CPU 2 reads the boot's sections from the serial NOR flash itself and
-// their constructors run natively (src/lab/loader.mjs).
+// their constructors run natively beside CPU 0's start (src/lab/loader.mjs): a patched build whose code runs in a section
+// that is not loaded yet, as on a camera that then crashes, stops there with the section named.
+// --lv-frames on (E143, E146, E147 with TAKE native; off by default): the live view's frames run through the firmware's
+// frame sequencer, and with subject detection the camera's own tracking runs on them (src/lab/take.mjs S-THRSRC); slower.
 // --lens KEY puts a lens on the mount (play's --lens: a key of --lens list, or a part only one has); --nand bin reads the
 // whole NAND from the model's .BIN, for a record the unpacked extract does not keep (src/fw/nand.mjs).
 // --irq any, the default and the only choice, accepts interrupts at every instruction boundary where PSW IE and IM
@@ -51,12 +54,17 @@
 // touch:X,Y[:MS] (a tap, or a press held MS, at a pixel of the TFT panel), touch:X,Y-X2,Y2[:MS] (a drag),
 // touch:down:X,Y, touch:move:X,Y, touch:up:X,Y (one sample), scene:on, scene:off (S-SCENE's live view) and
 // scene:KEY=VALUE[,KEY=VALUE] (the scene before the lens, preset=moving, ev=3, shutter_s=1/125, af_point=X/Y,
-// layer.0.speed=2, photo=FILE.jpg (a picture of your own, a baseline JPEG, as the scene), ...), sound:tone=HZ[,level=DB], sound:off (S-SOUNDIN, a tone at the sound input; L/R for the two
+// layer.0.speed=2, photo=FILE.jpg (a picture of your own, a baseline JPEG, as the scene), subject=person (one more
+// subject: car, airplane, train, bird, dog, cat or person, for the subject detection and, the person, for Face & Eye
+// Priority; with subject.depth_m=1.6, subject.at=X/Y the middle of a face too near to show the whole person;
+// subject=none takes them away), ...),
+// sound:tone=HZ[,level=DB], sound:off (S-SOUNDIN, a tone at the sound input; L/R for the two
 // channels, level=off a silent one), flash:on, flash:off and flash:KEY=VALUE[,KEY=VALUE]
 // (S-SHOEFLASH, an invented flash on the hot shoe of E143, E146 and E147, which the camera finds within half a second or
 // so; mode=manual, or ttl, auto, fp-ttl, fp-manual, charge=camera (the camera switches its charge), ready=0, code=20),
 // position:lat=DEG,lon=DEG (S-PHONEPOS, the position a phone sends, a minus for
-// south and west; E143, E146, E147), position:search (switched on, none yet), position:off, usb:plug,
+// south and west; E143, E146, E147), position:search (switched on, none yet), position:off,
+// battery:PERCENT (with --battery), usb:plug,
 // usb:unplug (the USB cable; with --usb host a host answers and the camera shows its USB select screen), with --usb storage usb:eject,
 // usb:put:DOS/PATH=LOCAL (a file, or a directory with all it holds), usb:mkdir:DOS/PATH, usb:rm:DOS/PATH and
 // usb:rmtree:DOS/PATH (the computer that has the card), hdmi:plug, hdmi:unplug (the HDMI cable, with --hdmi on),
@@ -125,10 +133,12 @@ export const SPEC = [
   { opt: '--lens', type: 'str', metavar: 'KEY|none|list' },
   { opt: '--nand', type: 'str', choices: ['extract', 'bin'], default: 'extract' },
   { opt: '--hdmi', type: 'str', choices: ['off', 'on'], default: 'off' },
-  { opt: '--usb', type: 'str', choices: ['cable', 'host', 'storage'], default: 'cable' },   // host: a USB host behind the cable, the select screen at usb:plug; storage: a computer that takes the card as a drive (src/lab/usbstore.mjs)
+  { opt: '--usb', type: 'str', choices: ['cable', 'host', 'storage', 'charger'], default: 'cable' },   // host: a USB host behind the cable, the select screen at usb:plug; storage: a computer that takes the card as a drive (src/lab/usbstore.mjs)
+  { opt: '--battery', type: 'str', metavar: 'PERCENT[:RATE]|silent|empty' },   // the body's battery, RATE percent a minute of lab time lost; the token battery:PERCENT sets it (src/lab/battery.mjs)
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
+  { opt: '--lv-frames', type: 'str', choices: ['off', 'on'], default: 'off' },   // the through image's own frames (src/lab/take.mjs S-THRSRC)
   { opt: '--loader', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the section loads by the firmware (src/lab/loader.mjs)
   { opt: '--wifi', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the wireless manager on CPU 1 (src/lab/wifimgr.mjs)
   { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },
@@ -169,7 +179,7 @@ async function main(argv) {
   let s;
   try {
     s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardLocked: a.card_locked, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
-      creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, wifi: a.wifi, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, onReset: a.on_reset, frameErrors: a.frame_errors, maskReport: a.mask_report, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
+      creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, battery: a.battery, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, lvFrames: a.lv_frames, wifi: a.wifi, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, onReset: a.on_reset, frameErrors: a.frame_errors, maskReport: a.mask_report, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
     err(e.message);

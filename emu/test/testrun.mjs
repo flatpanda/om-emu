@@ -15,6 +15,8 @@
 //               `   NOT RUN <name> -- <why>`; never: true for what nobody can supply (a build never published),
 //               `   NEVER RUN ...`. A test module run as a child prints the same line: spawnPool finds it in the
 //               child's standard output, whether or not the block prints the rest of it
+//   partOf      a long block's work in n parts, each a block of its own named `<what>, i of n`: every n-th item of its
+//               list from the i-th on, so each item is in one part; end() fails when a part of a name has no block
 //   verdict     the last lines: the ledger of what did not run, by block and reason, then `all passed`,
 //               `all passed; k not run` or `FAILED (n)`; under --strict-skips each NOT RUN counts as a failure (a
 //               NEVER RUN does not: no machine could pass). left: what test-all --changed left out, at the line's end
@@ -104,6 +106,18 @@ export function blockNames(src) {
   return [...src.matchAll(/^\s*if \(take\("([^"]+)"\)\) \{$/gm)].map((m) => m[1]);
 }
 
+// part: [i, n], i from 1; null: the whole list
+export const partOf = (list, part) => (part === null ? [...list] : list.filter((_, k) => k % part[1] === part[0] - 1));
+// the names `<what>, i of n` whose parts are not 1 to n, each once: ['<what>: 1, 3 of 3', ...]
+export function partsMissing(names) {
+  const by = new Map();
+  for (const x of names) {
+    const m = /^(.+), (\d+) of (\d+)$/.exec(x);
+    if (m) by.set(m[1], [...by.get(m[1]) ?? [], [+m[2], +m[3]]]);
+  }
+  return [...by].filter(([, l]) => l.some(([, n]) => n !== l.length) || l.some(([i], k) => i !== k + 1)).map(([what, l]) => `${what}: ${l.map(([i, n]) => `${i} of ${n}`).join(', ')}`);
+}
+
 export function readTimes() {
   try { return JSON.parse(fs.readFileSync(TIMES_FILE, 'utf8')); } catch { return {}; }
 }
@@ -175,6 +189,8 @@ export function shardGate(file, argv = process.argv) {
       if (block1) { process.stdout.write(`${MARK}end\n`); return bad; }      // the first block's process says it for all
       const dup = names.filter((x, i) => names.indexOf(x) !== i);
       if (dup.length) bad.push(`blocks named twice: ${[...new Set(dup)].join(', ')}`);
+      const parts = partsMissing(names);
+      if (parts.length) bad.push(`blocks in parts, not 1 to n in order: ${parts.join('; ')}`);
       if (seen.length !== names.length || seen.some((x, i) => x !== names[i])) bad.push(`blocks reached ${seen.length} of ${names.length} (the take("...") lines of bin/test.mjs)`);
       if (only !== null && mine.size < names.length) notRun(`${names.length - mine.size} other blocks`, `--only ${only}`);
       if (part) process.stdout.write(`${MARK}end\n`);

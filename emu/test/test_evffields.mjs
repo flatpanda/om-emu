@@ -162,7 +162,7 @@ export async function evfFieldsSession() {
   const { MODEL } = await import('../src/fw/model.mjs');
   const t = tester(`${MODEL} EVF Frame Rate`), { ok } = t;
   const steps = [
-    ['the live view', ({ idle, key, send }) => { send({ type: 'scene', change: { liveview: true } }); key('s1'); send({ type: 'switch', id: 'eye', value: 1 }); idle(500); }],
+    ['the live view', ({ idle, key, send }) => { send({ type: 'scene', change: { liveview: true, preset: 'chart' } }); key('s1'); send({ type: 'switch', id: 'eye', value: 1 }); idle(500); }],
     ['the menu', ({ key }) => key('menu')],
     ['the menu closed', ({ key }) => key('menu')],
     ['playback', ({ idle, key }) => { key('s2', 700, 1500); key('play'); idle(300); }],

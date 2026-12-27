@@ -79,8 +79,8 @@ const centre = (i) => [(i % COLS + 0.5) / COLS, (Math.floor(i / COLS) + 0.5) / R
 // the largest error of a patch, each at its own place
 const patchError = (frame, want = PATCHES) => Math.max(...want.map((p, i) => worst(near(frame, ...centre(i)), p)));
 
-// the frame's codes against the picture's: its noise is added to the light, before the curve, so a dark patch's mean reads
-// lower (X: code 30 as 27.8 at ISO 200, the other patches within 1); the light drawn before the noise is exact
+// the frame's codes against the picture's, with the noise of ISO 200 (A-SCENENOISE-1: X, a flat card of code 30 reads
+// 29.97 in the mean; with the noise until 2026-12-27 it read 29.1); the light drawn before the noise is exact
 const NOISY = 3;
 export async function scenePhotoUnits() {
   const t = tester(), { ok } = t;
@@ -203,7 +203,7 @@ export async function scenePhotoUnits() {
     ok(carried.layers[0].photo.sha256 === doc.sha256 && carried.layers[0].depth_m === 6 && patchError(render({ ...carried, lens: { ...carried.lens, focus_m: 6 } })) < NOISY, `a lens change carries it by its digest, filling the frame at the new focal length: ${J(carry[0].photo)}`);
     for (const page of ['play.html', 'index.html']) {
       const h = fs.readFileSync(path.join(EMU, 'web', page), 'utf8');
-      ok(['id="sc-photo"', 'id="sc-photofile"', 'id="sc-photonote"', '<option value="photo" disabled>', 'no subjects for subject detection', 'only\n  its size and digests'].every((x) => h.split(x).length === 2) && !/after the LLPSW firmware key/.test(h), `${page} has the picture's controls and what they do`);
+      ok(['id="sc-photo"', 'id="sc-photofile"', 'id="sc-photonote"', '<option value="photo" disabled>', 'Nothing looks for subjects in it', 'only\n  its size and digests'].every((x) => h.split(x).length === 2) && !/after the LLPSW firmware key/.test(h), `${page} has the picture's controls and what they do`);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); PH.dropPhotos(); }
   return t;
@@ -375,7 +375,22 @@ export async function scenePhotoBrowser(host) {
     await focus(3);
     await drawn(`${host}: the file input`);
     await until(`document.getElementById('sc-preset').value === 'photo'`, 'the menu shows the picture');
-    ok(/no subjects/.test(await p.ev(`document.getElementById('sc-subject').textContent`)), 'the panel says that it has no subjects');
+    const unmarked = () => p.ev(`document.getElementById('sc-subject').textContent.includes('no subject is marked')`);
+    ok(await unmarked(), 'the panel says that no subject is marked in it');
+    // a subject added by the panel's controls, and a box drawn on the small copy: both taken, and taken away again
+    const click = (id) => p.ev(`(() => { document.getElementById('${id}').click(); return true; })()`), layersText = () => p.ev(`document.getElementById('sc-layers').textContent`);
+    const mark = () => p.ev(`(() => { const c = document.getElementById('sc-mark'), r = c.getBoundingClientRect(), at = (type, u, v) => c.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, clientX: r.left + u * r.width, clientY: r.top + v * r.height }));
+      c.setPointerCapture = () => {}; at('pointerdown', 0.7, 0.6); at('pointermove', 0.5, 0.5); at('pointerup', 0.4, 0.3); return [r.width, r.height]; })()`);
+    ok(await p.ev(`document.getElementById('sc-subnone').disabled`), 'control: nothing to take away yet');
+    await click('sc-subadd');
+    await until(`document.getElementById('sc-layers').textContent.includes('dog')`, 'the dog added');
+    await click('sc-subnone');
+    await until(`!document.getElementById('sc-layers').textContent.includes('dog')`, 'the dog taken away');
+    const size = await mark();
+    await until(`!document.getElementById('sc-subject').textContent.includes('no subject is marked')`, 'the mark taken');
+    ok(size[0] > 100 && Math.abs(size[0] / size[1] - 4 / 3) < 0.02 && await p.ev(`document.getElementById('sc-subnote').textContent`) === '' && !/dog/.test(await layersText()), `a box drawn on the copy (${size}) is a mark, no layer`);
+    await click('sc-subnone');
+    await until(`document.getElementById('sc-subject').textContent.includes('no subject is marked')`, 'the mark taken away');
     // the chart and back by the menu, without the pixels
     const pick = (v) => p.ev(`(() => { const e = document.getElementById('sc-preset'); e.value = ${J(v)}; e.dispatchEvent(new Event('change')); return true; })()`);
     await pick('chart');
@@ -413,9 +428,12 @@ export async function scenePhotoBrowser(host) {
     await until(`document.getElementById('sc-photonote').textContent === 'my-holiday.jpg: 640 x 480'`, 'the file taken again');
     await focus(3);
     await drawn(`${host}: before the lens change`);
+    await mark();
+    await until(`!document.getElementById('sc-subject').textContent.includes('no subject is marked')`, 'the mark before the lens change');
     for (const key of ['olympus-12-50-3.5-6.3', 'olympus-12-40-2.8']) {
       await lens(key, key);
       await drawn(`${host}: after the change to ${key}`);
+      ok(!await unmarked(), `${key}: the mark is carried`);
       ok(await note() === '' && J(await p.ev(`caches.keys()`)) === '[]', `${key}: no word of a missing picture, and nothing left in the Cache: ${await note()} ${J(await p.ev(`caches.keys()`))}`);
     }
     await p.ev(`(() => { caches.open = () => Promise.reject(new Error('a test')); return true; })()`);

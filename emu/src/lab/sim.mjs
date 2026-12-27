@@ -15,6 +15,7 @@ export const REGS = ['d0', 'd1', 'd2', 'd3', 'a0', 'a1', 'a2', 'a3', 'sp', 'pc',
 export const BASE = 0x50000000;
 export const LAND = A(0xA2021000), OUT = A(0xA2022000), STRUCT = A(0xA2023000), SP = A(0xA2200000);
 export const MAX_READ = 0x800, MAX_WRITE = 0x400;
+const BP_CHANGE = 8;               // _bpChange: more pcs than this are set as a whole
 export class Stats {
   constructor(createHash) {
     this.packets = new Map(); this.stops = 0; this.insns = 0; this.g_count = 0; this.probes = 0;
@@ -46,19 +47,22 @@ export class Simulator {
   // machine? (the machine options passed to createMachine: mutant, a negative control's number, oneInsn, the
   // one-instruction mode, coverage, an execution-coverage collector, hdmi, the HDMI port's devices, usb, the
   // USB device controller, touchInt, the touch INT's pin (src/lab/play.mjs A-TPINT), compassInt, the compass's
-  // data-ready pin's level at reset (src/lab/tgsensors.mjs), accInt, the TG-5s' accelerometer's, isPins, the IS controller's link
+  // data-ready pin's level at reset (src/lab/tgsensors.mjs), accInt, the TG-5s' accelerometer's, eyeInt, the eye sensor's, isPins, the IS controller's link
   // pins (src/dev/ispins.mjs), and time, machine-owned time, src/dev/sched.mjs: absent, the machine's default (machine
   // time since 2026-12-03); null, lab time) };
   // insnLimit: None keeps 1,000,000, 0 disables. keepStderr: every stderr line is kept (stderrLines()).
   constructor(env, insnLimit = null, keepStderr = false) {
     this.env = env;
-    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, compassInt = null, accInt = null, isPins = false, cores = null, snor = null, time } = env.machine ?? {};   // time undefined: createMachine's default
+    const { mutant = 0, oneInsn = false, coverage = null, hdmi = false, usb = false, audio = false, touchInt = false, compassInt = null, accInt = null, eyeInt = null, isPins = false, cores = null, snor = null, time } = env.machine ?? {};   // time undefined: createMachine's default
     // S-STALERAM (loadedRanges): the unloaded ranges and those not shown loaded filled, an instruction there refused
     // with its range named; unloaded: that option (src/debug/call.mjs checks a call's target against it), or null
     this.loads = loadedRanges(env);
     const f = this.loads ? sectionsFact() : null;
     this.unloaded = this.loads ? { gaps: [...this.loads.gaps, ...this.loads.unshown], fill: POISON, message: (g, pc) => rangeMessage(g, pc, IMAGE_BASE, f) } : null;
     const unloaded = this.unloaded;
+    // --loader native (env.staged, src/lab/loader.mjs H-LOADPHASE): the sections whose load has not ended, an instruction
+    // there refused; null: none
+    const staged = env.staged ?? null;
     // --sec-ready (env.secReady, src/lab/secready.mjs): the patched instructions run in a section whose stage bit is
     // clear, recorded by a fetch audit; null without the option (no guard, nothing changes)
     this.secReady = env.secReady ? secReadyWatch(env) : null;
@@ -69,7 +73,7 @@ export class Simulator {
     this.strict = env.strict instanceof StrictLog ? env.strict : strictOn(env.strict) ? new StrictLog({ model: MODEL, cache: strictCache(env.strict) }) : null;
     if (this.strict?.cacheOpts && cores) throw new Error('strict cache: the data-cache model is CPU 0\'s; a second core (--cpu2 native) is not modelled with it');
     const strict = this.strict?.arm({ rom: env.rom, base: IMAGE_BASE, end: IMAGE_END, preload: BOARD.preload ?? [], loads: this.loads, patchRanges: env.patchRanges ?? null, stock: env.stockRom ?? null, dram: BOARD.dram_size, nsPerInsn: time?.nsPerInsn }) ?? null;
-    this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, usb, audio, touchInt, compassInt, accInt, isPins, cores, ...(snor ? { snor } : {}), unloaded,
+    this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, usb, audio, touchInt, compassInt, accInt, eyeInt, isPins, cores, ...(snor ? { snor } : {}), unloaded, staged,
       fetchAudit: this.secReady?.guard ?? null, strict, time, cpuFaults: env.cpuFaults ?? 'lenient' });   // --cpu-faults (src/core/cpufaults.mjs)
     this.breakpoints = new Set();
     this._bpRef = null;
@@ -239,7 +243,7 @@ export class Simulator {
       }
     } catch (e) {
       if (e instanceof RspError) throw new RuntimeError(`GDB ${text.slice(0, 80)}: ${e.code}`);
-      if (e instanceof UnloadedCode) throw new FirmwareError(e.message);       // S-STALERAM: the firmware ran there
+      if (e instanceof UnloadedCode) throw new FirmwareError(e.message);       // S-STALERAM, H-LOADPHASE: the firmware ran there
       throw e;
     }
   }
@@ -330,11 +334,27 @@ export class Simulator {
     if (this.debug === null) this.m.setBreakpoints(this.breakpoints);
     else this.rearm();
   }
-  // immutable: caller guarantees the stops array is a fresh immutable snapshot (safe to skip by ref)
+  // break_at(stops) where stops, a list run() may keep, differs from the armed one in a few pcs that stand together (the
+  // lab's loop: a hook set or taken out since, or another return address at the end): only those change. False: not so
+  _bpChange(stops) {
+    const old = this._bpRef;
+    if (old === null || this.debug !== null || this._bpDebug !== null) return false;
+    const most = Math.min(old.length, stops.length);
+    let i = 0, j = 0;
+    while (i < most && old[i] === stops[i]) i++;
+    while (j < most - i && old[old.length - 1 - j] === stops[stops.length - 1 - j]) j++;
+    if (old.length - i - j > BP_CHANGE || stops.length - i - j > BP_CHANGE) return false;
+    const del = old.slice(i, old.length - j), add = stops.slice(i, stops.length - j);
+    for (const pc of del) this.breakpoints.delete(pc);
+    for (const pc of add) this.breakpoints.add(pc);
+    this.m.changeBreakpoints(add, del);
+    return true;
+  }
+  // immutable: caller guarantees the stops array is a fresh immutable snapshot (safe to skip by ref), without a pc twice
   run(stops = [], step = false, on_stop = null, immutable = false) {
     if (!step) {
       if (!(immutable && stops === this._bpRef && this.debug === this._bpDebug)) {
-        this.break_at(stops);
+        if (!(immutable && this._bpChange(stops))) this.break_at(stops);
         if (immutable) { this._bpRef = stops; this._bpDebug = this.debug; }
       }
     }

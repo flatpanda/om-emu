@@ -9,14 +9,15 @@
 //               S-RELSEQ nor S-TRAACK in the session's stand-ins. Then MENU opens and closes, S1 in S-AF has
 //               S-AFRESULT's result (the sequence posts START_FOCUS and END_FOCUS itself; on the bodies before E139
 //               only with MODE_LOCK_SAF at 0 or 1, not at 2, E134's blank store's, where their test asks for no AF:
-//               finding 200), a shot with MODE_RECVIEW 30 has its rec view's image, and a
-//               sequential drive with the electronic shutter stops by name at S2 (the mechanical ones, the AE bracket
-//               and BULB: test_takeseries.mjs). The 2 s and the 12 s self timer take one picture each, the 12 s one
-//               not before its time, and the custom one stops by name. S-HISTWAIT is in use on E148 alone.
-//               Controls: with TAKE_MAIN's reply left out S2 stays in 106 and S1 takes no second picture; without
-//               SERV_MAIN (the mutant no-servstart) the session stops at the AF events' full queue; on E148, whose
-//               shooting screen starts the VSC's histogram, MENU stops it by name without S-HISTWAIT (no-histwait);
-//               and E145's first S1 without H-DEFERHOLD (no-deferhold).
+//               finding 200), a shot with MODE_RECVIEW 30 has its rec view's image (the sequential drives, the AE
+//               bracket and BULB: test_takeseries.mjs). The 2 s and the 12 s self timer take one picture each, the 12 s
+//               one not before its time, and the custom one its three, the interval apart, and no fourth (finding 210);
+//               E125's stops by name while its own setting has it focus at the timer's end. S-HISTWAIT is in use on
+//               E148 alone. Controls: without TAKE's exposure events (takepic-no-exposure; E144 and E142) the custom
+//               timer's pictures do not end; with TAKE_MAIN's reply left out S2 stays in 106 and S1 takes no second
+//               picture; without SERV_MAIN (the mutant no-servstart) the session stops at the AF events' full queue; on
+//               E148, whose shooting screen starts the VSC's histogram, MENU stops it by name without S-HISTWAIT
+//               (no-histwait); and E145's first S1 without H-DEFERHOLD (no-deferhold).
 //   node emu/test/test_takeold.mjs [--forms]      (the session: OM_EMU_MODEL a body of TAKEOLD_BODIES)
 const J = JSON.stringify, h8 = (v) => '0x' + (v >>> 0).toString(16);
 export const TAKEOLD_BODIES = ['E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E145', 'E133', 'E130', 'E129', 'E132'];
@@ -56,6 +57,8 @@ const START_KEYS = { E145: ['menu'], E129: ['menu'], E132: ['up', 'ok', 'up', 'o
 // E132's after a shot's rec view (X). E145's S1 without the hold ends the session, the control no-deferhold
 const DEFERS = ['E145', 'E132'];
 const SHOTS = 6;
+// the setting with which the custom self timer focuses once more as it runs out (X, D: camapp.mjs TIMER_FOCUS)
+const TIMER_FOCUS = { E125: 678 };
 // the shooting phase at rest, at S1, with S2 held and while TAKE's reply is out: the sequence controller's numbers, or
 // the word's that the parts of a body without one store (the fact shooting_end; D: E137's setter 0x507a4914, "SEQ=%d")
 const PHASES = { controller: [101, 103, 109, 106], word: [1, 4, 10, 7] };
@@ -168,26 +171,20 @@ export async function takeOldSession() {
       `${MODEL}: a shot with the rec view on: ${J(shot)}, its view ${ca.recview_native_holds - views[0]}, its image ${ca.recview_images - views[1]}`);
     set(MODE_RECVIEW, 0);
     ok(ca.defer.held === null && ca.defer.given === ca.defer.holds, `${MODEL}: H-DEFERHOLD at rest: the event held ${J(ca.defer.held)}, ${ca.defer.given} given back of ${ca.defer.holds} held`);
-    // a sequential drive with the electronic shutter (31; 1 on E129, E132 and E145): command 18
-    const quiet = driveIds(lab.image);
-    setGroup(s, quiet.drive, [...quiet.records].find(([, r]) => r.take && r.silent && !r.procap)[0]);
-    idle(300);
-    key('s1', 'down'); idle(400);
-    let stop = 'none';
-    try { key('s2', 'down'); idle(300); } catch (e) { stop = e.message; }
-    ok(/S-TAKEPIC: a High Res Shot or a sequential drive with the electronic shutter: TAKE_EXEC \(\d+\) cmd 18 .* is not modelled on E1/.test(stop), `${MODEL}: a silent sequential drive's S2 stops by name: ${stop.slice(0, 300)}`);
+    key('s1', 'down'); idle(400); key('s1', 'up'); idle(500);                      // (E132's hold: the S1 after a rec view)
     ok((ca.defer.holds > 0) === DEFERS.includes(MODEL), `${MODEL}: H-DEFERHOLD's holds: ${ca.defer.holds}`);
     x.close();
     if (MODEL === 'E145') {
       x = await open({ mutant: 'no-deferhold' });
-      stop = 'none';
+      let stop = 'none';
       try { x.key('s1', 'down'); x.idle(400); } catch (e) { stop = e.message; }
       ok(/more than \d+ stub calls/.test(stop), `${MODEL}, the control no-deferhold: S1 runs to the settle's limit: ${stop.slice(0, 300)}`);
       x.close();
     }
-    // the self timers: 2 s and 12 s take one picture each, the custom one stops by name
+    // the self timers: 2 s and 12 s take one picture each, the custom one three
     x = await open();
-    const drives = driveIds(x.lab.image), timer = (kind) => [...drives.records].find(([, r]) => r.drive === kind && (kind === DRIVE_CUSTOM || r.seconds === 2))[0];
+    const drives = driveIds(x.lab.image);
+    const timer = (kind) => [...drives.records].find(([, r]) => r.drive === kind && (kind === DRIVE_CUSTOM || r.seconds === 2))[0];
     setGroup(x.s, drives.drive, timer(DRIVE_SELF));
     x.idle(300);
     x.shoot(); x.idle(3000);
@@ -199,11 +196,34 @@ export async function takeOldSession() {
     const early = x.s.storage.files.length;
     x.idle(3000);
     ok(early === 1 && x.s.storage.files.length === 2 && x.phase() === STANDBY, `${MODEL}: the 12 s self timer (drive ${twelve}): ${early - 1} new files 10.8 s after S2, ${x.s.storage.files.length - 1} 3 s later, phase ${x.phase()}`);
-    setGroup(x.s, drives.drive, timer(DRIVE_CUSTOM));
-    x.idle(300);
-    stop = 'none';
-    try { x.shoot(); x.idle(4000); } catch (e) { stop = e.message; }
-    ok(/^S-TAKEPIC: .*: the custom self timer \(setting \d+ at \d+\) is not modelled under control camapp 3/.test(stop) && x.s.storage.files.length === 2, `${MODEL}: the custom self timer stops by name: ${stop.slice(0, 300)}, ${x.s.storage.files.length} files`);
+    // three frames 0.5 s apart, 1 s after S2, and time for more: the pictures' lab ms after S1. E148 starts the next
+    // timer some 150 ms after a picture, the others after 15 to 20 (X)
+    const custom = (y) => {
+      const at = [], record = y.ca.record_picture, n = y.s.storage.files.length;
+      y.ca.record_picture = function (...a) { at.push(y.lab.lab_time() / 1e6); return record.apply(this, a); };
+      setGroup(y.s, drives.drive, timer(DRIVE_CUSTOM));
+      [3, 5, 1].forEach((v, k) => y.s.set(drives.custom + k, v));
+      y.idle(300);
+      const s2 = y.lab.lab_time() / 1e6;
+      y.shoot(); y.idle(5000);
+      return { at: at.map((v) => Math.round(v - s2)), files: y.s.storage.files.length - n };
+    };
+    if (TIMER_FOCUS[MODEL]) {
+      let stop = 'none';
+      try { custom(x); } catch (e) { stop = e.message; }
+      ok(/^S-TAKEPIC: the sequence's START_SELF_TIMER: the custom self timer \(setting \d+ at \d+\) with an AF at its end \(setting 678 at 1\) is not modelled/.test(stop) && x.s.storage.files.length === 2, `${MODEL}: the custom self timer with an AF at its end stops by name: ${stop.slice(0, 300)}`);
+      x.close();
+      x = await open();
+      x.s.set(TIMER_FOCUS[MODEL], 0);
+    }
+    const three = custom(x), gaps = three.at.slice(1).map((v, k) => v - three.at[k]);
+    ok(three.files === 3 && three.at[0] >= 1000 && gaps.every((g) => g >= 500 && g < 900) && x.phase() === STANDBY && x.ca.takepic_shots.size === 0, `${MODEL}: the custom self timer, 3 frames: ${three.files} files, the pictures ${three.at} ms on, phase ${x.phase()}`);
+    if (['E144', 'E142'].includes(MODEL)) {
+      x.close();
+      x = await open({ mutant: 'takepic-no-exposure' });
+      const more = custom(x);
+      ok(more.files > 4, `${MODEL}, the mutant takepic-no-exposure: the custom self timer's pictures do not end: ${more.files} files in 5 s`);
+    }
   } catch (e) { ok(false, `${MODEL}: ${String(e?.stack ?? e).slice(0, 900)}`); }
   x?.close(); x = null;
   try {

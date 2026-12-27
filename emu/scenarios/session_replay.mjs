@@ -170,7 +170,9 @@ export const CALLS2_FORMAT = 'om-emu-player-inputs/1';
 // lab time, the same frames, GUI state and hook log; with OM_IOEXP_TASK=off it is cf9eb1905dbc982a, these two alone
 // 2026-12-26: the sound IC's transfers end on the core the driver names (docs/hle-gaps/4.5.md 4.5.9): 0.3 us more lab
 // time, one of the 148 frames, the same GUI state and number of hook stops, other last entries of the hook log
-export const WORKLOAD_DIGEST = 'd19c2c78f277d7f7';
+// (d19c2c78f277d7f7). 2026-12-27: the eye sensor's driver at the start (H-EYESTART; docs/hle-gaps/4.7.md 4.7.70): 33.4 ms
+// more lab time, one of the 148 frames, the same GUI state and number of hook stops
+export const WORKLOAD_DIGEST = 'cb46d6081dc89399';
 // The play parser's defaults and the keys the recording adds: the ctor's kwargs must have exactly
 // these keys.
 export const PLAYER_PARSER = { lang: 'en', device: 'tft', evf_layout: false, a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall',
@@ -180,7 +182,7 @@ export const PLAYER_EXTRA_KEYS = ['no_wait_on_error'];
 // keys a later option added: a recording made before it lacks them, and the Player takes the option's default (irq,
 // play's --irq of 2026-12-02, too: the recordings hold inputs only, so one made under the TB-layout model replays on
 // the default, any, and its outcomes are golden's)
-export const PLAYER_ADDED_KEYS = ['hdmi', 'usb', 'audio', 'rotate', 'take', 'cpu2', 'irq', 'cpu3', 'cpu1', 'mvr', 'c3d', 'time', 'insn_ns', 'camapp', 'play_native', 'creative_dial', 'sleep', 'loader'];
+export const PLAYER_ADDED_KEYS = ['hdmi', 'usb', 'audio', 'rotate', 'take', 'cpu2', 'irq', 'cpu3', 'cpu1', 'mvr', 'c3d', 'time', 'insn_ns', 'camapp', 'play_native', 'creative_dial', 'sleep', 'loader', 'lv_frames'];
 export const OUT_PLACEHOLDER = '<out>', REPLAY_PLACEHOLDER = '<replay>';
 export const WALL_PATHS = {
   step: [['seconds']],

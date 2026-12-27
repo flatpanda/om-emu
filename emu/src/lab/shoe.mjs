@@ -51,7 +51,7 @@ import { A, fact } from '../fw/model.mjs';
 import { SIO_E143 } from '../fw/facts-const.mjs';
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, where } from './hle.mjs';
 import { STUB } from './display.mjs';
-import { ShoeFlash } from './shoeflash.mjs';
+import { ShoeFlash, lightOf } from './shoeflash.mjs';
 import * as K from './kernel.mjs';
 import * as N from './nav.mjs';
 import { pack, bytesHex } from '../util/bytes.mjs';
@@ -122,6 +122,7 @@ export class HotShoe {
     this.flash_used = false;   // the input has put one on in this session
     this.arriving = null;      // a flash's reply on its way {t, bytes, kept}
     this.replies = 0;          // replies delivered
+    this.lights = [];          // the light commands no exposure has taken yet {pre, gv} (shoeflash.mjs)
   }
   // the input's flash (shoeflash.mjs flashSource's fields), or null: the shoe empty. A flash put on is a new one
   set_flash(flash) {
@@ -130,6 +131,7 @@ export class HotShoe {
     this.flash = f;
     if (f) this.flash_used = true;
     else this.arriving = null;
+    this.lights = [];
   }
   // the first-byte event's tables [flag, bits, count] of the running body, from its registration (SHOE_E143.event)
   event_tables() {
@@ -163,6 +165,18 @@ export class HotShoe {
     lab.observe(S.close, (l, r) => { if ((r.d0 & 0xFF) === S.index) this._close(); }, 'S-HOTSHOE close');
     lab.lt.idle_steps.push(() => this.idle_step());
   }
+  // The flash's light for an exposure, {gv} (scene.mjs A-FLASHLIGHT), or null without a light command for it: the next
+  // pre-flash of the metering (take.mjs S-STBCAM), in the commands' order; and the picture's, of the last main command,
+  // which leaves no command behind
+  preflash() {
+    const k = this.lights.findIndex((l) => l.pre);
+    return k < 0 ? null : { gv: this.lights.splice(k, 1)[0].gv };
+  }
+  mainflash() {
+    const l = this.lights.findLast((x) => !x.pre);
+    this.lights = [];
+    return l ? { gv: l.gv } : null;
+  }
   fail(r, what) { throw new ShoeError(`S-HOTSHOE: ${what} from ${where(r.mdr)}`); }
   record_byte(index, at) { return this.lab.sim.read(SHOE_E143.records + RECORD * index + at, 1)[0]; }
   _tx(h, r) {
@@ -182,6 +196,8 @@ export class HotShoe {
       try { bytes = this.flash.answer(this.lab.sim.read(r.a0 >>> 0, n), t.rx ?? 0); } catch (e) { if (!(e instanceof RangeError)) throw e; this.fail(r, `S-SHOEFLASH: ${e.message}`); }
       if (bytes) this.arriving = { t, bytes, kept: this.kept };
       t.reply = bytes && bytesHex(bytes);
+      const l = lightOf(this.lab.sim.read(r.a0 >>> 0, n));
+      if (l) this.lights.push(l);
     }
     if (this.kept) this.kept.taken = true;
     this.ends.push(t);

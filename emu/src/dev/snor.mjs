@@ -52,6 +52,8 @@ export class Snor {
     this.due = Infinity; this.pending = null;
     this.runs = 0; this.blank = 0;
     this.log = [];                     // the newest reads: {n, offset, ram, len, t0_ns, t1_ns, pc}
+    this.onEnd = null;                 // the lab's fn(read) at a read's end, before its bytes are written (src/lab/loader.mjs)
+    this.held = null;                  // the lab's fn(read) at a read's start: true, the chip is busy until release()
     intc.drive(this.cfg.irq);
     const base = cfg.base;
     addRegion({ base: base + FIRST, size: SIZE, kind: K_MMIO, name: 'om1.snor',
@@ -66,7 +68,7 @@ export class Snor {
   update() { this.intc.setLine(this.cfg.irq, this.done !== 0); }
   read(off, size, dbg) {
     if (size !== 4 || !KNOWN.has(off)) return this.unknown('read', off, size, 0, dbg);
-    return off === START ? (this.due !== Infinity ? 1 : 0) : off === DONE ? this.done : off === COMMAND ? 0 : this.r(off);
+    return off === START ? (this.pending !== null ? 1 : 0) : off === DONE ? this.done : off === COMMAND ? 0 : this.r(off);
   }
   write(off, value, size, dbg) {
     value >>>= 0;
@@ -74,7 +76,7 @@ export class Snor {
     if (off === DONE) { if (value & 1) { this.done = 0; this.update(); } return; }
     let why = null;
     if (off === START) { why = value === 1 ? this.start() : 'not the start\'s 1'; if (why === null) return; }
-    else if (this.due !== Infinity) why = 'a write to the set-up in a read';
+    else if (this.pending !== null) why = 'a write to the set-up in a read';
     else if (off === COMMAND && value !== COMMAND_START && value !== 0) why = 'the command unit is not modelled';
     else if (off === UNIT && value > 1) why = 'neither on nor off';
     if (why !== null) return this.unknown('write', off, size, value, dbg, why);
@@ -83,7 +85,7 @@ export class Snor {
   }
   // a read's start: null, or the reason it is refused
   start() {
-    if (this.due !== Infinity) return 'a start while a read is in progress';
+    if (this.pending !== null) return 'a start while a read is in progress';
     if (this.r(UNIT) !== 1) return 'the unit is off';
     const need = NEED.filter((o) => !this.written.has(o));
     if (need.length) return `${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last start`;
@@ -94,10 +96,20 @@ export class Snor {
     if (offset + len > SNOR_SIZE) return `0x${offset.toString(16)}+0x${len.toString(16)} is outside the chip`;
     if (ram % 16 || !this.bus.dram(ram) || !this.bus.dram(ram + len - 1)) return `the RAM address ${hex8(ram)}+0x${len.toString(16)}`;
     this.runs += 1;
-    this.pending = { n: this.runs, offset, ram, len, t0_ns: this.clock.t, t1_ns: this.clock.t + Math.max(1, Math.ceil(len * 1e9 / this.rate)), pc: ctx.pc() };
-    this.due = this.pending.t1_ns;
+    this.pending = { n: this.runs, offset, ram, len, t0_ns: this.clock.t, t1_ns: null, pc: ctx.pc() };
+    if (!this.held?.(this.pending)) this.go();
     this.written.clear();
     return null;
+  }
+  go() {
+    const p = this.pending;
+    p.t0_ns = this.clock.t;
+    this.due = p.t1_ns = p.t0_ns + Math.max(1, Math.ceil(p.len * 1e9 / this.rate));
+  }
+  // the lab: a read held at its start begins now, where held() no longer holds it (src/lab/loader.mjs H-LOADHOLD)
+  release() {
+    if (this.pending === null || this.due !== Infinity || this.held?.(this.pending)) return;
+    this.go();
   }
   // the chip's bytes offset .. offset + len - 1 (the caller checked the range)
   bytes(offset, len) {
@@ -116,6 +128,7 @@ export class Snor {
     if (this.due > at) return;
     const p = this.pending;
     this.due = Infinity; this.pending = null;
+    this.onEnd?.(p);
     this.bus.write(p.ram, this.bytes(p.offset, p.len));
     this.log.push(p);
     if (this.log.length > RUNS_KEPT) this.log.shift();

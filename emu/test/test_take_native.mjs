@@ -861,9 +861,9 @@ export async function nativeControl() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const which = process.argv[2] ?? 'all';
+  const which = process.argv.slice(2);                       // some of the parts, or none for all
   const parts = { session: nativeSession, through: throughSession, rec: recSession, recp: recAtPSession, power: powerSession, still: stillSession, control: nativeControl };
-  const run = which === 'all' ? Object.keys(parts) : [which];
+  const run = which.length ? which : Object.keys(parts);
   let failed = 0;
   for (const k of run) {
     if (!parts[k]) { console.error(`test_take_native.mjs: ${k}: not session, through, rec, recp, power, still or control`); process.exit(2); }

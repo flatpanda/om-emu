@@ -308,6 +308,13 @@
 // program's end (+0x120 bit 20, the resizer's +0xb47c bit 0) A-IMGPIPE-1's time after the go, which the go enables
 // (+0x13c = 0x100000) and whose wait otherwise gives up after 1 s of lab time (X). The page +0x1000..+0x1600 is
 // storage only after the set-up wrote this program's mask A (+0x004, its first write, E147 0x50481b81; X).
+// Two stills more ask for such a program before their own picture (X, E143 and E146; a random walk of the body met them):
+//   Picture Mode ART's Vintage II (the picture mode 49; E143 0x504ad2ea and on): its texture is the resource's plane
+//     copied beside itself, 1536 x 1536 at x 0, 1536 and 3072 and 576 x 1536 at 4608, by the memory program without the
+//     map (A 0x80001) with the texture program's input unit words and the image format 3076 on both sides: computed, a
+//     byte a pixel (A-IMGPIPE-22). Then the texture program of the whole, 5184 x 3904, with the prefilter's bit too
+//     (A 0x80141, the stage 0xf003, 0x504ad3c7), accepted as Grainy Film's
+//   Picture Mode i-Enhance (7; E143 0x505427b9 -> 0x50548012): SMALL_A below
 // The colour program (docs/hle-gaps/4.8.md 4.8.42; X, E143: the preview and the save of playback's Black & White, Sepia
 // and Saturation, a request of kind 3 with the stage 0xf001, its key 5, 5 and 0): the texture program's masks and the memory
 // program's go and input unit (a 3074 source), 1:1 into a 3074 destination. The packer for a kind-3 request of an image
@@ -412,9 +419,12 @@
 // merge, ISEQ_PROC's request of kind 0): masks A 0x803d1, B 0x1101001, C 0, the pages of the still's set-up besides the
 // memory program's, its go, and as source (+0xb550, +0xb548) the captured Bayer frame, 5208 x 3912 at 0x08000000. The
 // set-up's words are storage, as in still mode, so that the go can be refused with what was asked (development()): what
-// its units compute (I: from Bayer to a luma picture) is not modelled
-// The raw programs (the library's request kinds 1 and 11; docs/hle-gaps/4.3.md 4.3.89) are imgraw.mjs's: a Bayer frame of
-// the image format 1031 brought to a common black and white balance, and the sum of two with their gains.
+// its units compute (I: from Bayer to a luma picture) is not modelled. S-HANDLUMA (docs/hle-gaps/4.3.md 4.3.104): a go that
+// the lab has let through (luma_go, src/lab/take.mjs) and whose words are those of that job (lumaJob()) runs and writes no
+// pixel; the lab answers for the picture's readers (src/lab/hireshand.mjs)
+// The raw programs (the library's request kinds 1, 11 and 2; docs/hle-gaps/4.3.md 4.3.89, 4.3.108) are imgraw.mjs's: a
+// Bayer frame of the image format 1031 brought to a common black and white balance, the sum of two with their gains,
+// and an exposure less its dark frame.
 // A width other than 4, an unaligned access, an address outside the map, a read of a word the driver does not read,
 // a write of a block word the decode does not write, a debugger write and a start while a run is in progress are
 // UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpipe
@@ -422,7 +432,7 @@
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { JpegStream, encodeJpeg } from '../lab/jpeg.mjs';
 import { hex8 } from '../util/hex.mjs';
-import { rawProgram, RAW_INPUT, RAW_CODE, SUM_A, SUM_PAGE } from './imgraw.mjs';
+import { rawProgram, RAW_INPUT, RAW_CODE, SUM_A, SUM_PAGE, SUM_MODE, PAIR_B as RAW_PAIR_B, OUT2_PAGE } from './imgraw.mjs';
 
 // the block's map: the library's operand range (D); the register file's array covers the decode's +0x000..+0x25000,
 // the still's words past it (the resizers' programs at +0x30000 and +0x40000) are kept in a map
@@ -559,10 +569,19 @@ const MEM_PITCH = 0x46c, MEM_HALF = 0xb554;
 // the development programs (docs/hle-gaps/4.3.md 4.3.85): the mask A's bit for the page +0x3400 (0x50481d6a ->
 // 0x504825de), which only the programs of a Bayer source have (the still's 0x80051, High Res Shot's 0x803d1; X)
 const DEVELOP_BIT = 0x10;
+// S-HANDLUMA: High Res Shot's first job, its masks, its go (the memory program's but for +0x034) and its two pictures
+const LUMA_MASKS = [[0x004, 0x803d1], [0x014, 0x1101001], [0x01c, 0]], LUMA_GO = MEM_GO.map(([o, v]) => [o, o === 0x034 ? 0x1100001 : v]);
+const LUMA_JOB = { from: [5208, 3912, 5360 / 10 * 16], to: [1296, 972, 1408], format: 0x1000001 };
 // S-PIPETEX: the texture program's mask A (the input unit, the stages' block, bit 19), its input unit's words, the
 // stages' block's page (STILL_RANGES' first) and the words it needs written since the last run (X, E147's build)
-const TEX_A = 0x80041, TEX_PAGE = [0x1000, 0x1600], TEX_PITCH_BYTES = 128;
+// or with the prefilter too (X, E143: Vintage II's texture, the stage 0xf003, 0x504ad3c7)
+const TEX_A = 0x80041, TEX_A_PF = TEX_A | MEM_PF, TEX_PAGE = [0x1000, 0x1600], TEX_PITCH_BYTES = 128;
 const TEX_INPUT = [[0x470, 0], [0x474, 0x76543210], [0x47c, 0], [0x480, 1], [0x484, 0x10000]];
+// A still with Picture Mode i-Enhance (E143 0x505427b9: the record's byte +38037, the picture mode, is 7) develops the raw
+// frame's thumbnail before the picture itself, 86 x 62 to 80 x 60 pairs of the image format 3074, for its scene reading
+// (0x50548012, whose analysis is 0x5048e47c), X: this mask A, B 0x100001, C 0, the input unit's words below, the stages'
+// pages and the memory program's go. What its units compute is not modelled: accepted as the texture program is
+const SMALL_A = 0x803c1, SMALL_INPUT = [[0x470, 0], [0x474, 0x76543210], [0x47c, 0x1000d00], [0x480, 4], [0x484, 0x40001]];
 const TEX_NEED = [P.src, P.src_size, P.dst_size, P.dst_last, P.dst, P.format, P.pitch, MEM_PITCH, RSZ_ENABLE, ...TEX_INPUT.map(([o]) => o)];
 // the colour program (above): the stages' page as the off functions leave it, every word the set-up writes there (O at
 // +0x80: O+0..+192, O+452..+464, O+1124 and O+1188), 0 but for STAGE_OFF's; the chroma control's and the matrix's words;
@@ -740,9 +759,12 @@ export class ImgPipe {
     this.limited_runs = 0;             // the decodes started on a part of the stream (A-IMGPIPE-10)
     this.part_runs = 0;                // the memory program's runs from a part of their source (the index view's copies)
     this.texture_runs = 0;             // S-PIPETEX: the texture program's runs (no pixel written)
+    this.luma_go = false;              // S-HANDLUMA: the next go of a development may run, set by the lab for one
+    this.luma_runs = 0;                // and those that ran (no pixel written)
     this.colour_runs = 0;              // the colour program's runs (A-IMGPIPE-18)
     this.matrix_runs = 0;              // those with a matrix that is not the identity (A-IMGPIPE-19)
     this.raw_runs = 0;                 // the raw programs' runs, kinds 1 and 11 (A-IMGRAW-1, imgraw.mjs)
+    this.dark_runs = 0;                // and kind 2's (A-IMGRAW-2)
     this.v420_runs = 0;                // the decodes of a 4:2:0 stream (A-IMGPIPE-20)
     this.odd_runs = 0;                 // the decodes of a picture of an odd width or height, and the scales of such block means (A-IMGPIPE-21)
     this.means_runs = 0;               // Shadow Adj's block means into the image format 4101 (A-IMGPIPE-23, A-IMGPIPE-24)
@@ -781,8 +803,9 @@ export class ImgPipe {
     if (off < 0x300) return OWN.has(off) || (this.still && STILL_OWN.has(off)) || (off === ENC_FULL && (this.encodeMasks() || this.scaledMasks()));
     return RANGES.some(([lo, hi]) => off >= lo && off < hi) || (this.still && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi))
       || (this.texture() && off >= TEX_PAGE[0] && off < TEX_PAGE[1])
-      || (this.develops() && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi))
+      || ((this.develops() || this.small()) && this.still_ranges.some(([lo, hi]) => off >= lo && off < hi))
       || (off >= SUM_PAGE[0] && off < SUM_PAGE[1] && this.written.has(0x004) && this.r(0x004) === SUM_A)
+      || (off >= OUT2_PAGE[0] && off < OUT2_PAGE[1] && this.rawPair())
       || (this.satMasks() && SAT_TABLES.some(([lo, hi]) => off >= lo && off < hi));
   }
   // the set-up of a development in progress, outside still mode (its mask A written since the last go)
@@ -793,16 +816,33 @@ export class ImgPipe {
     const r = (o) => this.r(o), at = (o) => hex8((r(o) << 4) >>> 0), size = (o) => `${r(o) & 0xffff} x ${r(o) >>> 16}`;
     return `a development on the pipeline block (masks A ${hex8(r(0x004))}, B ${hex8(r(0x014))}, C ${hex8(r(0x01c))}; from ${at(P.src)}, ${size(P.src_size)}, to ${at(P.dst)}, ${size(P.dst_size)}, format word ${hex8(r(P.format))})`;
   }
+  // S-HANDLUMA: the development in progress as High Res Shot's first job, {src, dst: bus addresses}, or {skip: why it is not}
+  lumaJob() {
+    const r = (o) => this.r(o), { from, to, format } = LUMA_JOB, src = (r(P.src) << 4) >>> 0, dst = (r(P.dst) << 4) >>> 0;
+    const bad = [...LUMA_MASKS, [P.src_size, from[1] << 16 | from[0]], [P.dst_size, to[1] << 16 | to[0]], [P.format, format]].filter(([o, v]) => !this.written.has(o) || r(o) !== v >>> 0).map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`);
+    const pitch = [MEM_PITCH, P.pitch].map((o) => ((r(o) >>> 3) & 0x3fff) * PITCH_BYTES);
+    if (bad.length) return { skip: `its words ${bad.join(', ')} are not the read job's` };
+    if (pitch[0] !== from[2] || pitch[1] !== to[2]) return { skip: `its rows of ${pitch.join(' and ')} bytes are not ${from[2]} and ${to[2]}` };
+    if (!this.bus.span(src, from[1] * from[2])) return { skip: `its source ${hex8(src)} is not on the bus's memory` };
+    return { src, dst };
+  }
   // S-SATMAP: the set-up of Shadow Adj's last request in progress (its masks written since the last go)
   satMasks() { return this.texture() && this.written.has(0x01c) && this.r(0x01c) === SAT_C; }
   // S-PIPETEX: the set-up of the texture program in progress (its mask A written since the last go)
-  texture() { return this.written.has(0x004) && this.r(0x004) === TEX_A; }
-  // the raw program whose go is due (imgraw.mjs): its request kind, 11 by the mask A's bit 1, 1 by the raw input alone
+  texture() { return this.written.has(0x004) && (this.r(0x004) === TEX_A || this.r(0x004) === TEX_A_PF); }
+  // i-Enhance's development of the thumbnail in progress (its mask A written since the last go)
+  small() { return !this.still && this.written.has(0x004) && this.r(0x004) === SMALL_A; }
+  // the raw program whose go is due (imgraw.mjs): its request kind, 11 by the mask A's bit 1, or 2 with the sum unit's
+  // first word 0, 1 by the raw input alone
   rawKind() {
     const is = (o, v) => this.written.has(o) && this.r(o) === v;
-    if (!is(0x014, MEM_B[0]) || !is(0x01c, 0)) return 0;
-    return is(0x004, SUM_A) ? 11 : is(0x004, MEM_A_FULL) && is(RAW_INPUT, RAW_CODE) ? 1 : 0;
+    if (!is(0x01c, 0)) return 0;
+    if (this.rawPair()) return 11;
+    if (!is(0x014, MEM_B[0])) return 0;
+    return is(0x004, SUM_A) ? is(SUM_MODE, 0) ? 2 : 11 : is(0x004, MEM_A_FULL) && is(RAW_INPUT, RAW_CODE) ? 1 : 0;
   }
+  // that of kind 11 with two outputs (imgraw.mjs): the masks A and B
+  rawPair() { return this.written.has(0x004) && this.r(0x004) === SUM_A && this.written.has(0x014) && this.r(0x014) === RAW_PAIR_B; }
   // the set-up of the encode program in progress (its masks written since the last go)
   encodeMasks() { return ENC_MASKS.every(([o, v]) => this.written.has(o) && this.r(o) === v); }
   // the set-up of the scaled encode in progress: the memory program's masks with C 0x107, the codec's picture words the
@@ -873,9 +913,19 @@ export class ImgPipe {
       if (off >= 0x300 && off !== P.limit0) return no('a unit\'s word written while the codec waits for the rest of its stream');
     }
     if (off === GO.at(-1)[0] && this.develops()) {
-      const job = this.development();
+      const why = this.luma_go ? this.startLuma(value) : 'not modelled', job = this.development();
+      this.written.clear(); this.jwritten.clear(); this.started = false; this.luma_go = false;
+      if (why !== null) return no(`${job}: ${why}`);
+      this.regs[off >> 2] = value;
+      return;
+    }
+    if (off === GO.at(-1)[0] && this.small()) {
+      if (this.busy()) return no('a start while a run is in progress');
+      const why = value !== 0 ? 'its last word is not 0' : this.startSmall(), job = `i-Enhance's picture of the thumbnail (mask A ${hex8(SMALL_A)})`;
       this.written.clear(); this.jwritten.clear(); this.started = false;
-      return no(`${job}: not modelled`);
+      if (why) return no(`${job}: ${why}`);
+      this.regs[off >> 2] = value;
+      return;
     }
     if (off === GO.at(-1)[0] && value === 0 && this.rawKind()) {
       if (this.busy()) return no('a start while a run is in progress');
@@ -1209,9 +1259,10 @@ export class ImgPipe {
     if (fmt !== FORMAT_3074 && fmt !== FORMAT_3079 && fmt !== FORMAT_LUMA) return `the output's format word ${hex8(r(P.format))}: only the image formats 3074, 3076 and 3079 are modelled`;
     const luma = fmt === FORMAT_LUMA, named = fmt === FORMAT_3074 ? '' : ` in the image format ${luma ? 3076 : 3079}`;
     if (luma && (!this.written.has(LUMA_KIND) || r(LUMA_KIND) !== 0 || !this.written.has(DST2) || r(DST2) !== 0)) return `the luma plane's words +0x8c0 ${hex8(r(LUMA_KIND))}, +0xb574 ${hex8(r(DST2))}: only the image format 3076's 0 and 0 are modelled`;
-    // A-IMGPIPE-9: the row starts x pixels on
-    const x = r(P.dst_x);
-    if (x >>> 16 || (x & 1) || (x && fmt !== FORMAT_3074)) return `the destination's x ${hex8(x)}${named}: only an even pixel of the image format 3074's rows is modelled`;
+    // A-IMGPIPE-9: the row starts x pixels on, in the image format 3076 as many bytes (I: Vintage II's texture is put down in
+    // columns of 1536 at x 0, 1536 and on, X, in rows of 5248 bytes, which two bytes a pixel would leave)
+    const x = r(P.dst_x), xb = luma ? x : 2 * x;
+    if (x >>> 16 || (x & 1) || (x && fmt === FORMAT_3079)) return `the destination's x ${hex8(x)}${named}: only an even pixel of the image formats 3074's and 3076's rows is modelled`;
     const dir = r(TURN.dir), pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES, bytes = dw * 2;
     if (dir > HALF || r(TURN.mirror) !== 0 || (dir && fmt !== FORMAT_3074)) return `the output's direction ${hex8(dir)} and mirror ${hex8(r(TURN.mirror))}${named}: only the turns 0 to 3 of the image format 3074 are modelled`;
     if (dir) {
@@ -1222,11 +1273,11 @@ export class ImgPipe {
       if (!this.bus.span(dst, (th - 1) * pitch + used)) return `the turned destination's ${th} rows of ${used} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
       return { dw, dh, dst, pitch, bytes, x, dir, rounded: (end & 15) !== 0 || (dir === HALF && x !== 0) };
     }
-    const dst = ((r(P.dst) << 4) + 2 * x) >>> 0;
+    const dst = ((r(P.dst) << 4) + xb) >>> 0;
     // the bytes a row of a plane takes: 3074's pairs, 3076's and 3079's luma (and 3079's chroma's Cb Cr pairs) a byte a pixel
     const used = fmt === FORMAT_3074 ? bytes : dw;
     const fits = (a, rows) => { const last = a + (rows - 1) * pitch; return this.bus.span(a, used) && this.bus.span(last, used) && this.bus.span(a, last + used - a); };
-    if (pitch < used + 2 * x) return `rows of ${used} bytes${x ? ` from pixel ${x}` : ''} at a pitch of ${pitch}`;
+    if (pitch < used + xb) return `rows of ${used} bytes${x ? ` from pixel ${x}` : ''} at a pitch of ${pitch}`;
     if (stored && !fits(dst, dh)) return `the destination's ${dh} rows of ${used} bytes from ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
     if (fmt === FORMAT_3074) return { dw, dh, dst, pitch, bytes, x };
     if (luma) return { dw, dh, dst, pitch, bytes, luma };
@@ -1317,12 +1368,15 @@ export class ImgPipe {
     if (need.length) return `the memory program's ${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
     if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
     const planar = !coded && PLANAR_INPUT.every(([o, v]) => r(o) === v);
-    const ibad = planar ? [] : MEM_INPUT.filter(([o, v]) => r(o) !== v);
-    if (ibad.length) return `the input unit's ${ibad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}: only a picture of the image format 3074 or 3079 from memory is modelled`;
-    const w = r(P.src_size) & 0xffff, h = r(P.src_size) >>> 16, ppx = ((r(MEM_PITCH) >>> 3) & 0x3fff) * (planar ? PITCH_BYTES : PITCH_UNIT), src = (r(P.src) << 4) >>> 0;
+    // one plane of a byte a pixel copied to one (the texture program's input unit without the stages; X: Vintage II's
+    // texture, 1536 x 1536 from the flash, on E143), A-IMGPIPE-22
+    const plane = !coded && copy && (r(P.format) & 0x10f) === FORMAT_LUMA && TEX_INPUT.every(([o, v]) => r(o) === v);
+    const ibad = planar || plane ? [] : MEM_INPUT.filter(([o, v]) => r(o) !== v);
+    if (ibad.length) return `the input unit's ${ibad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}: only a picture of the image format 3074 or 3079 from memory, or 3076's one plane copied to one, is modelled`;
+    const w = r(P.src_size) & 0xffff, h = r(P.src_size) >>> 16, ppx = ((r(MEM_PITCH) >>> 3) & 0x3fff) * (planar || plane ? PITCH_BYTES : PITCH_UNIT), src = (r(P.src) << 4) >>> 0;
     if (!w || !h || (w & 1) || ppx < w || (planar && (h & 1))) return `the source's ${w} x ${h} at a pitch of ${ppx} pixels`;
-    if (planar ? r(MEM_HALF) < (ppx * h) >>> 4 : r(MEM_HALF) !== (ppx * h) >>> 4) return `the source's +0xb554 ${hex8(r(MEM_HALF))} is not its pitch times its height / 16 (${hex8((ppx * h) >>> 4)})${planar ? ' or more' : ''}`;
-    const spitch = planar ? ppx : ppx * 2, sbytes = planar ? w : w * 2, src2 = planar ? (src + (r(MEM_HALF) << 4)) >>> 0 : null;
+    if (planar ? r(MEM_HALF) < (ppx * h) >>> 4 : r(MEM_HALF) !== (plane ? 0 : (ppx * h) >>> 4)) return `the source's +0xb554 ${hex8(r(MEM_HALF))} is not its pitch times its height / 16 (${hex8((ppx * h) >>> 4)})${planar ? ' or more' : ''}`;
+    const spitch = planar || plane ? ppx : ppx * 2, sbytes = planar || plane ? w : w * 2, src2 = planar ? (src + (r(MEM_HALF) << 4)) >>> 0 : null;
     if (planar && !this.bus.span(src2, (h / 2 - 1) * spitch + w)) return `the source's ${h / 2} chroma rows of ${w} bytes from ${hex8(src2)} (pitch ${spitch}) are not on the bus's memory`;
     if (!this.bus.span(src, (h - 1) * spitch + sbytes)) return `the source's ${h} rows of ${sbytes} bytes from ${hex8(src)} (pitch ${spitch}) are not on the bus's memory`;
     // (a still's codec buffer, E143 0xfacc8b80, 0x5054bdf6, is not on the bus: the codec's picture stays inside the model)
@@ -1342,7 +1396,7 @@ export class ImgPipe {
     const c0 = pre ? 0 : 2 * Math.max(0, (map.x0 >>> 13) - m), r0 = pre ? 0 : Math.max(0, (map.y0 >>> 12) - m);
     const pw = pre ? w : Math.min(w, 2 * ((map.x1 >>> 13) + 2 + m)) - c0, ph = pre ? h : Math.min(h, (map.y1 >>> 12) + 2 + m) - r0;
     // the 3074 pairs Y Cb Y Cr, or the 3079 planes, into planes at their own resolution
-    let cw = pw >> 1, [sy, sb, sr] = planar ? this.planes(src, src2, spitch, c0, r0, pw, ph) : this.pairs(src + r0 * spitch + 2 * c0, spitch, pw, ph);
+    let cw = pw >> 1, [sy, sb, sr] = plane ? this.plane(src, spitch, w, h) : planar ? this.planes(src, src2, spitch, c0, r0, pw, ph) : this.pairs(src + r0 * spitch + 2 * c0, spitch, pw, ph);
     // the reduction unit (A-IMGPIPE-8), the map's source the reduced picture, as in the decode
     const pic = { components: [[pw, sy], [cw, sb], [cw, sr]].map(([width, samples]) => ({ width, height: ph, samples })) };
     const red = pre ? this.reduce(pic) : null;
@@ -1366,21 +1420,22 @@ export class ImgPipe {
     if (planar) this.planar_sources += 1;
     if (red) this.reduced_runs += 1;
     if (red?.partial) this.partial_runs += 1;
-    this.pend({ n: this.runs, t_ns: this.clock.t, memory: true, ...(copy ? { full: true } : {}), ...(planar ? { src_format: 3079, src2 } : {}), src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
+    this.pend({ n: this.runs, t_ns: this.clock.t, memory: true, ...(copy ? { full: true } : {}), ...(planar ? { src_format: 3079, src2 } : plane ? { src_format: 3076 } : {}), src, src_pitch: spitch, width: w, height: h, work: null, dst: map.dst, pitch: map.pitch, dst_width: map.dw, dst_height: map.dh,
       step: [map.ax, map.ay], from: [map.x0, map.y0], taps: [fx, fy], ...(red ? { reduction: red.codes, reduced: red.size } : {}), ...(whole ? {} : { part: true }) }, resample(sy, sb, sr, rw, cw, at), map);
     this.due = this.clock.t + RUN_NS;
     return null;
   }
-  // A raw program's go (imgraw.mjs, the request kinds 1 and 11; docs/hle-gaps/4.3.md 4.3.89): the memory program's go words
+  // A raw program's go (imgraw.mjs, the request kinds 1, 2 and 11; docs/hle-gaps/4.3.md 4.3.89, 4.3.108): the memory
+  // program's go words
   startRaw(kind) {
-    const r = (o) => this.r(o), bad = MEM_GO.filter(([o, v]) => !this.written.has(o) || r(o) !== v);
+    const r = (o) => this.r(o), pair = this.rawPair(), bad = MEM_GO.filter(([o, v]) => !this.written.has(o) || r(o) !== (pair && o === 0x034 ? RAW_PAIR_B : v));
     if (bad.length || this.written.has(0x0c8)) return `the raw program's go ${bad.map(([o]) => `+0x${o.toString(16)} ${hex8(r(o))}`).join(', ')}${this.written.has(0x0c8) ? ', +0xc8 written' : ''}: only 0x5048198b's go without the codec is modelled`;
     if (this.started) return 'the codec\'s start in a program without the codec';
     if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
-    const run = rawProgram(this, kind);
+    const run = rawProgram(this, kind, pair);
     if (typeof run === 'string') return run;
     this.runs += 1;
-    this.raw_runs += 1;
+    if (kind === 2) this.dark_runs += 1; else this.raw_runs += 1;
     this.pending = { ...run, rec: { n: this.runs, t_ns: this.clock.t, ...run.rec } };
     this.due = this.clock.t + RUN_NS;
     return null;
@@ -1408,6 +1463,12 @@ export class ImgPipe {
       for (let i = 0; i < cw; i++) { sb[j * cw + i] = row[2 * i]; sr[j * cw + i] = row[2 * i + 1]; }
     }
     return [sy, sb, sr];
+  }
+  // one plane of a byte a pixel in memory, with no chroma
+  plane(src, pitch, w, h) {
+    const sy = new Uint8Array(w * h), row = new Uint8Array(w);
+    for (let y = 0; y < h; y++) { this.bus.read(src + y * pitch, row); sy.set(row, y * w); }
+    return [sy, new Uint8Array((w >> 1) * h).fill(128), new Uint8Array((w >> 1) * h).fill(128)];
   }
   // what every program of Shadow Adj needs of its go and its set-up: the go's words (go), the words `need` written, the
   // resizer's end enabled and the words `fixed` with the values the driver gives them; the reason it is refused, or null
@@ -1535,6 +1596,19 @@ export class ImgPipe {
     this.due = this.clock.t + RUN_NS;
     return null;
   }
+  // S-HANDLUMA: that job's go, its last word's value given: the words checked, nothing computed, the end raised after
+  // A-IMGPIPE-1's time. null, or why it does not run
+  startLuma(value) {
+    const J = this.lumaJob(), bad = LUMA_GO.filter(([o, v]) => !this.written.has(o) || this.r(o) !== v).map(([o]) => `+0x${o.toString(16)} ${hex8(this.r(o))}`);
+    if (J.skip) return J.skip;
+    if (bad.length || value !== 0) return `its go ${bad.join(', ')}, the last word ${hex8(value)}: not the read job's`;
+    if (this.busy()) return 'a start while a run is in progress';
+    this.runs += 1;
+    this.luma_runs += 1;
+    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, luma: true, ...J }, out: null, row: 0 };
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
   // S-PIPETEX: the texture program's go (the memory program's, with the mask A 0x80041): its words checked, nothing
   // computed (what the stages' unit makes of the source is not read), the end raised after A-IMGPIPE-1's time
   startTexture() {
@@ -1562,6 +1636,25 @@ export class ImgPipe {
     this.texture_runs += 1;
     // no rows: the destination keeps its bytes
     this.pending = { rec: { n: this.runs, t_ns: this.clock.t, texture: true, src, src_pitch: spitch, width: w, height: h, work: null, dst, pitch, dst_width: w, dst_height: h, o80: r(TEX_PAGE[0] + 0x80) >>> 0 }, out: null, row: 0 };
+    this.due = this.clock.t + RUN_NS;
+    return null;
+  }
+  // S-PIPETEX: i-Enhance's picture of the raw thumbnail (SMALL_A): its words checked, nothing computed, the end raised as
+  // the texture's. The destination keeps its bytes, so what the camera reads of the scene there is not the scene
+  startSmall() {
+    const r = (o) => this.r(o), at = (o) => `+0x${o.toString(16)} ${hex8(r(o))}`;
+    const bad = [[0x014, MEM_B[0]], [0x01c, 0], ...MEM_GO, ...SMALL_INPUT].filter(([o, v]) => !this.written.has(o) || r(o) !== v).map(([o]) => at(o));
+    if (bad.length || this.written.has(0x0c8) || this.started) return `${bad.join(', ')}${this.written.has(0x0c8) || this.started ? ' the codec\'s start' : ''}: only the words of the picture mode's own request are modelled`;
+    const need = TEX_NEED.filter((o) => !this.written.has(o));
+    if (need.length) return `${need.map((o) => '+0x' + o.toString(16)).join(', ')} not written since the last run`;
+    if (!(r(RSZ_ENABLE) & RSZ_END)) return 'the resizer\'s end is not enabled (+0xb478 bit 0)';
+    const [w, h, dw, dh] = [P.src_size, P.dst_size].flatMap((o) => [r(o) & 0xffff, r(o) >>> 16]), dst = (r(P.dst) << 4) >>> 0, src = (r(P.src) << 4) >>> 0;
+    const pitch = ((r(P.pitch) >>> 3) & 0x3fff) * PITCH_BYTES;
+    if (!w || !h || !dw || !dh || (r(P.format) & 0x10f) !== FORMAT_3074 || pitch < 2 * dw) return `${w} x ${h} to ${dw} x ${dh} at a pitch of ${pitch}, ${at(P.format)}`;
+    if (!this.bus.span(dst, (dh - 1) * pitch + 2 * dw)) return `the destination's ${dh} rows from ${hex8(dst)} are not on the bus's memory`;
+    this.runs += 1;
+    this.texture_runs += 1;
+    this.pending = { rec: { n: this.runs, t_ns: this.clock.t, small: true, src, width: w, height: h, work: null, dst, pitch, dst_width: dw, dst_height: dh }, out: null, row: 0 };
     this.due = this.clock.t + RUN_NS;
     return null;
   }
@@ -1826,10 +1919,11 @@ export class ImgPipe {
       return;
     }
     if (this.pending.rec.encode) { this.completeEncode(); return; }
-    const { rec, out, row, c, codec } = this.pending;
+    const { rec, out, row, c, codec, second } = this.pending;
     this.due = Infinity; this.pending = null;
     if (codec) for (let y = 0; y < codec.rows; y++) this.bus.write(codec.dst + y * codec.pitch, codec.out, y * codec.row, codec.row);
     if (out) for (let y = 0; y < rec.dst_height; y++) this.bus.write(rec.dst + y * rec.pitch, out, y * row, row);
+    if (second) for (let y = 0; y < rec.dst_height; y++) this.bus.write(second.dst + y * second.pitch, out, y * row, row);
     if (c) for (let y = 0; y < c.rows; y++) this.bus.write(c.dst + y * rec.pitch, c.out, y * row, row);
     this.keep(rec);
     if (rec.direct) this.regs[DIRECT_STATUS >> 2] = (this.regs[DIRECT_STATUS >> 2] | DIRECT_END) >>> 0;

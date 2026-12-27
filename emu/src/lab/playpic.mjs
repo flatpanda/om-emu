@@ -12,10 +12,11 @@
 // Pure JS. A frame is [w, h, rows of YC 4:2:2] as the live-view bank's: Y Cb Y Cr.
 import { decodeJpeg } from './jpeg.mjs';
 import { cardFile, CardFsError } from './cardfs.mjs';
+import { MovieError, readMovie } from './playmovie.mjs';
 
 // the quarter turns clockwise that show a picture of an Orientation upright (CP-3451; the native module's, X)
 export const QUARTERS = new Map([[1, 0], [6, 1], [3, 2], [8, 3]]);
-const ORIENTATION = 0x112, SHORT = 3;
+const ORIENTATION = 0x112, SHORT = 3, MOVIE = 4;                                     // (MOVIE: the DCF kind of a .MOV)
 
 // The Orientation of a JPEG's Exif header (its first Exif APP1, wherever it is before the scan; IFD0), or 1 for a file
 // without the header or the tag
@@ -100,7 +101,7 @@ const same = (a, b) => { if (a.length !== b.length) return false; for (let i = 0
 export class PlayPictures {
   // decodes: the files decoded so far; kept: the last one, decoded once while its bytes on the card stay the same;
   // cells: the index view's and the calendar's small frames by path (cell), until the play service ends
-  constructor(session) { this.s = session; this.kept = null; this.decodes = 0; this.cells = new Map(); }
+  constructor(session) { this.s = session; this.kept = null; this.reel = null; this.decodes = 0; this.cells = new Map(); }
   // a file's bytes, or null without a card's file system
   read(path) { const card = this.s.storage?.card; return card ? cardFile(card, path) : null; }
   // the file of img: { path, bytes } or { path, why }
@@ -110,9 +111,26 @@ export class PlayPictures {
     try { bytes = path && this.read(path); } catch (e) { if (!(e instanceof CardFsError)) throw e; return { path, why: e.message }; }
     return bytes ? { path, bytes } : { path, why: 'no file on a card the lab reads' };
   }
+  // S-MOVPLAY: a movie's file: { path, bytes, movie (playmovie.mjs readMovie) } or { path, why }
+  movie(img) {
+    const { path, bytes, why } = this.bytes(img);
+    if (why) return { path, why };
+    if (this.reel?.path === path && same(this.reel.bytes, bytes)) return this.reel;
+    let r;
+    try { r = { path, bytes, movie: readMovie(bytes) }; } catch (e) { if (!(e instanceof MovieError)) throw e; r = { path, bytes, why: e.message }; }
+    return this.reel = r;
+  }
+  // the small picture its view shows, the vendor data's first (X on E143: docs/hle-gaps/4.8.md 4.8.46), not turned: its
+  // file has no Orientation
+  still(img) {
+    const { path, movie, why } = this.movie(img);
+    if (!movie?.thumb) return { path, why: why ?? 'a movie without the camera\'s small picture in its file' };
+    try { return { path, size: movie.size, orientation: null, frame: jpegFrame(decodeJpeg(movie.thumb)) }; } catch (e) { if (!(e instanceof RangeError)) throw e; return { path, why: `its small picture: ${e.message}` }; }
+  }
   // the picture img (camapp.mjs shown()) from its file: { path, size: [w, h] of the JPEG, orientation, frame } or
   // { path, why } where there is none to show
   file(img) {
+    if (img.kind === MOVIE) return this.still(img);
     const { path, bytes, why } = this.bytes(img);
     if (why) return { path, why };
     if (this.kept?.path === path && same(this.kept.bytes, bytes)) return this.kept.picture;
@@ -135,7 +153,7 @@ export class PlayPictures {
   shown(img, view, pose = null) {
     const p = this.file(img);
     if (p.frame) {
-      const q = pose === null ? 0 : (QUARTERS.get(p.orientation) - (QUARTERS.get(pose) ?? 0) + 4) & 3;
+      const q = pose === null || p.orientation === null ? 0 : (QUARTERS.get(p.orientation) - (QUARTERS.get(pose) ?? 0) + 4) & 3;
       if (p.turned?.q !== q) p.turned = { q, frame: turnFrame(p.frame, q) };
       return { path: p.path, size: p.size, frame: p.turned.frame, quarters: q };
     }

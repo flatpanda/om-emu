@@ -55,9 +55,9 @@ The full suite and `modelcheck.mjs` use all 19 bodies (2.3 GB of `.BIN` files an
     done
     export OM_FW_DIR="$PWD/fw"                    # the unpacker, browser and site checks read the .BIN files from here
 
-`fetch-fw.mjs` writes only the two blocks the lab reads and, for E143, E146 and E147, an extract of the NAND blocks
-(`.nand5.bin`), and keeps the main block's 32-byte tail (`.blk00000000.tail.bin`), which holds the version the camera
-shows. The full suite also needs E143's SCPU block and block 2 of E143 and E146, and counts them as failures when they
+`fetch-fw.mjs` writes only the two blocks the lab reads and, for E134, E139, E143, E144, E146, E147 and E148, an extract
+of the NAND blocks (`.nand5.bin`), and keeps the main block's 32-byte tail (`.blk00000000.tail.bin`), which holds the
+version the camera shows. The full suite also needs E143's SCPU block and block 2 of E143 and E146, and counts them as failures when they
 are missing. This writes all the blocks of both:
 
     (cd unpacked/E143 && python3 ../../tools/olyfw.py ../../fw/OLY_E_143_1900_0000_0000.BIN --dump)
@@ -108,8 +108,9 @@ Commands run from the repository's root. emu/README.md, "Tests", says what each 
 ### Running them
 
 - One session keeps a core busy and takes about 1 GB. Count every job of every command running at once: `--jobs`
-  (`test-all.mjs`, by default half the cores and at most 8, `golden.mjs`, `checks.mjs`) and `OM_CADUCEUS_JOBS`,
-  `OM_STRICT_JOBS`, `OM_FIELDFAIL_JOBS`. Past the number of cores everything slows down, and tests that wait may fail.
+  (`test-all.mjs`, by default half the cores and at most 8, `golden.mjs`, `checks.mjs`). `test-all.mjs` keeps up to
+  jobs x (`--pool` + 1) processes busy, `--pool` being 4 by default. A test run alone takes its jobs from
+  `OM_CADUCEUS_JOBS`, `OM_STRICT_JOBS` or `OM_FIELDFAIL_JOBS`. Past the number of cores everything slows down, and tests that wait may fail.
 - `port.mjs all` takes minutes with its maps cached and over half an hour without. A new worktree starts with an empty
   cache: set `OM_PORT_CACHE` to another checkout's `emu/out/port-cache`. `modelcheck.mjs` runs it too. Never run two in
   one checkout: both rewrite ports.mjs.

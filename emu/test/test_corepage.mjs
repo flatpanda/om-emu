@@ -1,5 +1,5 @@
 // The page another core has of its own beside its system registers, at 0x47000000 (createMachine's cores option local:
-// 0x4700; src/core/cores.mjs, A-COREPAGE; docs/hle-gaps/4.6.md 4.6.37), on a blank image, without firmware:
+// 0x4700; src/core/cores.mjs, A-COREPAGE; docs/hle-gaps/4.6.md 4.6.39), on a blank image, without firmware:
 //   both cores run code at the same address 0x47000800 with a counter at the same address 0x47000700, core 1's code
 //   written there by core 1 itself, as its firmware does: each sees its own, through many turns; a snapshot taken
 //   between them and restored after core 1 has run other code there gives the same run again; without the option the

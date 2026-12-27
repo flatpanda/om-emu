@@ -27,7 +27,7 @@ the server's rights: the card, settings and picture files a call names, and the 
 
 | Tool | What it does |
 |---|---|
-| `om_start` | boots a camera: `model`, `patch` or `main` for modified firmware, `card`, `no_card`, `card_locked`, `nvram`, `lens`, `hdmi`, `usb`, `rotate`, `sleep`, `device`, `held`, `creative_dial`, `lang`, `strict`, `loader`, `cpu_faults`, `nand` and others, which mean what `bin/session.mjs`'s options of the same names do (`nvram` also takes `default`, the player's own file, a patched build's own with `patch` or `main`). One camera at a time: a running one is closed first. An unknown `lens` is answered with the list, and the running camera stays |
+| `om_start` | boots a camera: `model`, `patch` or `main` for modified firmware, `card`, `no_card`, `card_locked`, `nvram`, `lens`, `hdmi`, `usb`, `battery`, `rotate`, `sleep`, `device`, `held`, `creative_dial`, `lang`, `strict`, `loader`, `cpu_faults`, `nand` and others, which mean what `bin/session.mjs`'s options of the same names do (`nvram` also takes `default`, the player's own file, a patched build's own with `patch` or `main`). One camera at a time: a running one is closed first. An unknown `lens` is answered with the list, and the running camera stays |
 | `om_step` | runs `tokens` in order and returns each one's record and the camera's status; with `screenshot` also the picture after the last |
 | `om_screenshot` | the display as a PNG picture, kept in `file` if given. `output` `hdmi`: the HDMI output's, after the token `hdmi:plug` in a camera started with `hdmi` `on`. `card`: a JPEG on the card by its path, as `DCIM/100OMSYS/*.JPG` (the last match), at most 1600 pixels a side. `stale` in the answer: the display's composite was refused and the picture is an older frame |
 | `om_status` | the model, the GUI state, the panels, the texts drawn, the errors so far, the stand-ins in use |
@@ -56,7 +56,7 @@ The tokens are those of `bin/session.mjs` (`emu/README.md`, "Scripted sessions")
 | `wait:1000` | lab time, in ms |
 | `power:off`, `restart` | a power cycle |
 | `expect:gui~MENU`, `setting:MODE_MOVIE`, `read:0xa32de590:4` | a check, a setting, memory |
-| `settings-save:all=mine.txt`, `settings-load:mine.txt` | the camera's settings to a text file and back (E143, E146, E147) |
+| `settings-save:all=mine.txt`, `settings-load:mine.txt` | the camera's settings to a text file and back (E143, E146, E147, E134, E139, E144, E148) |
 
 What to know when reading the answers:
 
@@ -86,7 +86,11 @@ held between the calls, for as long as you like, until a `resume`:
 
 `break:mem:ADDR:LEN:w` stops at a write to memory by any core (`watch.core`), and `trace:PC` or `trace:mem:ADDR:LEN`
 records the hits in the later steps without stopping. What is armed stays armed over a `restart`. The ops of `om_debug`
-are the live debug route's (`emu/README.md`, "The debug API"), and their fields go in `args`. Its `disasm` needs
+are the live debug route's (`emu/README.md`, "The debug API"), and their fields go in `args`: `trace` with `{"vsc":
+"vsc.log"}` writes the stores to the display controller's registers to a file, whose path is taken from the directory
+the server was started in, not from `om_start`'s `out`. The file is buffered, so read it once the trace is off (`trace`
+with `{"off": true}`). Unlike a breakpoint, a `trace` file ends with the session too (a `restart`, a power cycle, an
+error that stops the camera, `om_stop`); arm it again after, which empties a file of the same name. `disasm` needs
 `tools/mn10300-objdump`.
 
 A code address is taken in the disassembly's notation (`0x5.......`) or as run, and comes back in the notation as `pc`; in

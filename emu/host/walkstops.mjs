@@ -6,16 +6,28 @@
 //   kind    as sortRecord names it: stop, refusal, blocked, osd, frame or frozen
 //   script  bin/session.mjs's tokens that show it on a blank camera (--nvram off --settle 400); word*n is n times word:
 //           node emu/bin/walk.mjs MODEL --walk known replays them
-//   owner   the task of the round of 2026-12-24, or the document's section, that owns it
+//   owner   the task of a round, or the document's section, that owns it
 //   text    a part of the message's signature that names the stop (its addresses are the body's). An event storm's names no
 //           place: such a row holds for a finding whose tokens end in its script alone (host/walk.mjs knownRow)
 //   row('E145', 'stop', 'play down', 'who owns it', 'S-PLAYSEQ: a part of the message')
 export const row = (model, kind, script, owner, text) => ({ model, kind, owner, text,
   script: script.split(' ').flatMap((x) => { const [t, n = 1] = x.split('*'); return Array(Number(n)).fill(t); }) });
-// Device Connection's setup under control camapp 1: its Bluetooth start goes on to Wi-Fi's, which is not modelled
-const setup = (model, script) => row(model, 'stop', script, '4.10.12', "is not the pairing's start: the lab has no wireless module");
 export const STOPS = [
-  setup('E148', 'menu right*3 down*3 ok*4'),
-  ...['E145', 'E144', 'E142', 'E140', 'E137'].map((m) => setup(m, `${m === 'E145' ? 'menu*2' : 'menu'} down*3 right down${m === 'E144' ? '*5' : ''} ok*${m === 'E144' ? 4 : 3}`)),
-  setup('E139', 'menu down*3 right up ok*4'),
+  // Level Adjust's Adjust waits for the accelerometer's samples, which the lab does not have on these bodies
+  ...[['E118', 3], ['E120', 2], ['E122', 2]].map(([m, n]) => row(m, 'frozen', `menu down*3 right down*10 ok down*${n} ok down ok wait:1000 menu s1`,
+    'model-survey.md finding 212', 'MENU and S1 leave SS_MENU/ID_ST_MENU')),
+  // the display changed (LV or the eye) on the ART or SCN selection or in Live Guide: the GUI takes no connect message
+  // in these states, and what the application does there on the camera is not read
+  ...[['E118', 'lv switch:mode_dial=5 wait:300 lv'], ['E120', 'lv switch:mode_dial=1 wait:300 lv'], ['E122', 'switch:mode_dial+1 ok lv'],
+    ['E125', 'lv switch:mode_dial=3 wait:300 lv'], ...['E137', 'E144', 'E148'].map((m) => [m, 'lv switch:mode_dial=2 wait:300 lv'])]
+    .map(([m, script]) => row(m, 'stop', script, 'model-survey.md finding 212', 'ConnectChangePlay did not run')),
+  // LV within 300 ms of a turn of E137's mode dial: the GUI's ConnectChangePlay runs and sets no connect state in the step
+  row('E137', 'stop', 'switch:mode_dial=0 lv', 'model-survey.md finding 212', 'on evf: SetConnectState []'),
+  // E120's screen of the |o| button (panel 27) after two turns of the mode dial and OK: the switch ends on panel 10
+  row('E120', 'stop', 'lvkey switch:mode_dial+1*2 ok lv', 'model-survey.md finding 212', 'the re-entry landed on GUI state 0x0108 panel 10'),
+  // High Res Shot, chosen with the arrows, the button of a shortcut or the function of one: S-RELSEQ does not take it
+  ...[['E134', 'down left play play s2'], ['E144', 'shortcut main_dial:-1 s2'], ['E148', 'exp s2']]
+    .map(([m, script]) => row(m, 'stop', script, 'model-survey.md finding 209', 'High Res Shot (MODE_PIXSHIFT_SR)')),
+  // E137: MENU after a touch on the shortcut button's screen on the finder jumps to an address that is no code
+  row('E137', 'stop', 'touch:585,40 right lv info shortcut touch:135,40 s1 down ok menu', 'model-survey.md finding 212', 'stopped at 0x00008940'),
 ];

@@ -21,8 +21,8 @@ import { NativeLens, lockLens } from './lens.mjs';
 import { lensOf, builtinLens, BUILTIN_LENSES, BUILTIN_RANGE, MAX_ZOOM_STEPS } from './lenses.mjs';
 import { ResNand } from './resnand.mjs';
 import { NandCtl } from './nandctl.mjs';
-import { IoExpanders, PowerOff, PowerError, POWER_OFF, POWER_CUT, SupplyCut, startPowerManager, laterInits, laterReady, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
-import { SCAN_IDLE } from './scpudev.mjs';
+import { IoExpanders, PowerOff, PowerError, POWER_OFF, POWER_CUT, SHUTDOWN_REASONS, SupplyCut, startPowerManager, laterInits, laterReady, ioexpKeyPath, ioexpPbhInit } from './power.mjs';
+import { PD_SUPPLY, SCAN_IDLE } from './scpudev.mjs';
 import { SysWatchdog } from './syswdt.mjs';
 import { PORT_EXPANDER_CHANNEL, portExpanderStart } from './portexp.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
@@ -32,6 +32,7 @@ import { BodyExpanderChip, IOEXP_CHANNEL } from './ioexpchip.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { flashSource } from './shoeflash.mjs';
 import { isMcuBringUp } from './ismcu.mjs';
+import { EyeSensor, eyeFact } from './eye.mjs';
 import { UsbDevice } from './usbdev.mjs';
 import { PtpHost, PtpHostError } from './ptphost.mjs';
 import { HostView, hostRecordFacts } from './ptpview.mjs';
@@ -67,8 +68,9 @@ import { displayed_windows } from './windows.mjs';
 import { SettingsIds } from './settings_ids.mjs';
 import * as SC from './scene.mjs';
 import * as LV from './lvarea.mjs';
+import { askedFrames, framesOf } from './ndlive.mjs';
 import { resized } from './rawscene.mjs';
-import { CamApp, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_NONE, OUTPUT_OF, TRA_OUTPUT_DEVICE } from './camapp.mjs';
+import { CamApp, movSecond, movSound, LENS_MOUNT, LENS_FOCAL, MODULE_EVENT_PUBLISH, CA_MODULE9_READERS, CA_TASK_ENTRIES, pcPdQueue, OUTPUT_DISPLAY, OUTPUT_NONE, OUTPUT_OF, TRA_OUTPUT_DEVICE } from './camapp.mjs';
 import { CameraSleep, sleepRefusal } from './sleep.mjs';
 import { fit } from './playhist.mjs';
 import { squareView } from './playzoom.mjs';
@@ -78,10 +80,11 @@ import { AudioHw } from './audiohw.mjs';
 import { SoundIn } from './soundin.mjs';
 import { micGain } from './codecgain.mjs';
 import { PhonePosition, positionOf } from './phonepos.mjs';
+import { Battery, batteryOf, installBatteryChecks } from './battery.mjs';
 import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
 import { Cpu3 } from './cpu3.mjs';
 import { Cpu1, Cpu1Alone, CPU1_ALONE } from './cpu1.mjs';
-import { BootLoader } from './loader.mjs';
+import { BootLoader, stagedSections } from './loader.mjs';
 import { C3dNative, c3dRefusal } from './c3dnative.mjs';
 import { INSN_NS_DEFAULT } from '../dev/sched.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
@@ -188,16 +191,6 @@ export function usbIdle(o, env = null) {
   if (v === 'out' && (uiinInit() === null || o?.mutant === 'no-uiininit')) throw new ValueError(`usb_idle out: ${MODEL} does not run UI_IN's module init natively here (H-UIININIT, src/fw/models.mjs uiin_init${o?.mutant === 'no-uiininit' ? '; the mutant no-uiininit' : ''}), so its idle image holds the USB switch 0x0400 at a cable in`);
   return v;
 }
-// S-BATTERY (docs/hle-gaps/4.7.md 4.7.62): the body's battery, env.battery or OM_BATTERY: its pack's percent (0 to
-// 100; '100' by default), which S-SCPUDEV answers the battery check's 0x11 with, and the voltage the power manager's
-// A/D channel 1 reads (below, BATTERY_VOLTS); 'silent': the voltage, and a pack that does not answer; 'empty': neither,
-// the lab before 2026-12-24
-export function batteryStart(env = null) {
-  const v = String(envVar(env, 'battery', 'OM_BATTERY', '100'));
-  if (v === 'silent' || v === 'empty') return { percent: null, volts: v === 'silent' };
-  if (!/^\d{1,3}$/.test(v) || Number(v) > 100) throw new ValueError(`battery ${show(v)}: a percent 0 to 100, silent or empty`);
-  return { percent: Number(v), volts: true };
-}
 // H-UIININIT (src/fw/models.mjs uiin_init; docs/hle-gaps/4.7.md 4.7.17): on a body that gives it, UI_IN's module init
 // runs natively at the bring-up in place of H-UIINRING, S-BOOTKEY and H-UIINSCAN: its calls, read from its bytes, in its
 // order, but for the ones the body's entry leaves out (E143's and E146's key read, ioexp_keys, where no IO expander
@@ -260,6 +253,7 @@ export const WAKE_POWER_BUTTON = 1;
 //   4.7.36). E143's and E146's reference read asks for channel 13, which their tables do not hold
 // Any other channel has no value: its conversion's start is UNKNOWN (src/dev/adc.mjs)
 const AD_POWER_CHANNELS = [1, 2, 3, 4, 5], AD_POWER_VALUE = 0, AD_FULL_SCALE = 0x1000;
+const USB_HOLDS_POWER = 8130;                                  // the settings item of the lever's off with the cable in
 const BATTERY_CHANNEL = 1, BATTERY_VOLTS = AD_FULL_SCALE - 1;   // S-BATTERY
 // ad_poll_group's slice and bound (H-UIINSTART): the polls' period is the record's 10 (X: below 4.7.30's measure)
 const AD_POLL_SLICE_NS = 5e6, AD_POLL_LIMIT_NS = 500e6;
@@ -492,7 +486,7 @@ const MODULE9_BODY_READERS = fact('app.module9_switch', []);
 // FLICK (0x1f1) through the same HFW mask builder the GUI's screen build uses (0x11f1)
 const TP_MASK_START = 0x01F1, SCREEN_LIVE_VIEW = 1;           // and the GUI's screen index of the live view
 export const TP_MASK_WORD = A(0x62A3EBC0);
-const TP_FLAG = A(0x6004306C), OLYEVST = A(0x5002BD01);
+const TP_FLAG = A(0x6004306C), TP_PANEL_OPEN = A(0x62A3EBBC), OLYEVST = A(0x5002BD01);
 // A-TPINT (docs/hle-gaps/4.4.md 4.4.6): the touch panel controller's INT on GIO pin 110 (board tp_int,
 // src/dev/gio.mjs), which the touch init registers (0x501e4d54: type 1, the pin's low level by A-LINKPINS-1) with
 // the callback 0x501e5233 and enables; IRQ 132's group handler calls it, it disables the pin's interrupt (0x501e4fbc)
@@ -527,11 +521,16 @@ export const BGDRAW = A(0x50B3DCCA);
 const BGDRAW_CALLERS = [A(0x510C9A07), A(0x510C9CF5)];
 const CA_CALL = A(0x51084994);                       // its touch event: src/fw/facts.mjs caTouchEvent (E143 35)
 // (called with it from PostEventToCA, return address 0x5124F6AE, and sendEvent's touch branch, 0x5124F5CC)
-export const B7_GATE = A(0x603710F8), STATE_SHOOTING = 0x0108;
+export const B7_GATE = A(0x603710F8), STATE_SHOOTING = 0x0108, STATE_MODE_NAME = 0x0109;
 const STATE_BLACK_SCREEN = 0x0104, GUI_TO_SHOOTING = 0x9052;    // the application's return to the shooting screen (live_switch)
 const SHOOT_PANEL = 10, DATE_PROMPT_PANEL = MODEL_INFO.date_prompt_panel ?? 324;   // 324 on E143, E146 and E147; 206 on the bodies that name it
 const CONNECT_INDEX = MM.CONNECT_EVENT;
 const LOUTPUT = { tft: 2, evf: 7 }, CONNECT_STATE = { tft: 2, evf: 5 };
+// ... and with the HDMI output open beside the panel: the connect state, and that output's bit of the output-device
+// property (X: E143, E146 and E147, the same after a plug on that panel; docs/hle-gaps/4.9.md 4.9.9)
+const HDMI_CONNECT_STATE = { tft: 0x8003, evf: 0x8006 }, HDMI_PROP = 16;
+// the components' refusal of a transaction (X: of the output change, TRA 588, while a series or a bulb exposure runs)
+const TRA_REFUSED = 0xF0000058;
 const CTRL_OR = N.CTRL_OR;
 const XCPU_POST_RETURN = A(0x50AA9D55), XCPU_WAIT_RETURN = A(0x50AA9D6E), XCPU_FUNC = A(0x50AAA173);
 const XCPU_REPLY_SITE = A(0x50AAAD56), XCPU_REPLY_FUNC = A(0x50AAAF97);
@@ -567,8 +566,11 @@ const USB_MODULE9_READERS = [A(0x50ABB01D), A(0x50B7A2DE)], USB_SETTLE_MS = 1500
 // the further module-9 readers a plug reaches under control camapp 3, where module 9 is the components' 0 and the
 // code goes past the first read (X, E143 2026-11-23/24: docs/hle-gaps/4.10.md 4.10.2, 4.10.4): the code filter's
 // second read 0x50abb028, 0x50b7a2c4's second 0x50b7a2ee, the two of 0x50d78440.. (0x50d78459, 0x50d78469) and, once
-// CA_MAIN's OLY_USB_CONNECTED handler issues PC_START_PC_USB_SELECT (S-USBHOST), 0x50abe6f0
-export const USB_CMP_MODULE9_READERS = [A(0x50ABB028), A(0x50B7A2EE), A(0x50D78459), A(0x50D78469), A(0x50ABE6F0)];
+// CA_MAIN's OLY_USB_CONNECTED handler issues PC_START_PC_USB_SELECT (S-USBHOST), 0x50abe6f0. In playback, on the empty
+// battery's warning and at the PC application's select screen a plug and an unplug reach the components'
+// 0x50d778bd..0x50d778d8 in place of the third pair, a 2 and a 1 as there (0x50d778c6, 0x50d778d6; X, E143 2026-12-27:
+// docs/hle-gaps/4.10.md 4.10.5)
+export const USB_CMP_MODULE9_READERS = [A(0x50ABB028), A(0x50B7A2EE), A(0x50D78459), A(0x50D78469), A(0x50D778C6), A(0x50D778D6), A(0x50ABE6F0)];
 // Why the body takes no usb input (S-USBCABLE), or null where it does: the cable's level reaches UI_IN by the sub-CPU's
 // port scan alone, so a body without the sub-CPU's model, or whose UI_IN asks for no scan (E139, E134: fact
 // scpu.port_scan false), has no way in for it. Asked before a session too (host/session.mjs, the Player's ports)
@@ -630,12 +632,12 @@ export function usbModeChoice(image) {
 // test/test_usbselect.mjs; 13 is E146's and E147's, whose screen has a sixth row): what each connects as
 export const USB_PC_MODES = new Map([[1, 'Storage'], [2, 'MTP'], [3, 'USB PD'], [6, 'Exit'], [10, 'RAW/Control'], [13, 'Webcam']]);
 const USB_MODE_EXIT = 6, USB_MENU_STATE = 'SS_USB/USB_MENU', USB_WAIT_STATE = 'SS_COMMON/ID_ST_WARNING';
-// the module-9 readers an unplug reaches once the PC application is at the select screen (X, E143, control camapp 3): the
-// components' 0x50d778bd..0x50d778d8, a 2 and a 1 as at 0x50d78459, and, past the application's shutDown, 0x50ce6f8b,
-// which acts on a 2 only (docs/hle-gaps/4.3.md 4.3.43); each reads the components' 0. The last is not in E146's and
-// E147's code (their function makes its two calls and returns, D), where the map's place for it is another function's:
-// only a place that returns from the state's getter asked for module 9 is let through
-const USB_PC_MODULE9_READERS = [A(0x50D778C6), A(0x50D778D6), A(0x50CE6F8B)];
+// the further module-9 reader an unplug reaches once the PC application is at the select screen (X, E143, control
+// camapp 3): past the application's shutDown, 0x50ce6f8b, which acts on a 2 only (docs/hle-gaps/4.3.md 4.3.43) and
+// reads the components' 0. It is not in E146's and E147's code (their function makes its two calls and returns, D),
+// where the map's place for it is another function's: only a place that returns from the state's getter asked for
+// module 9 is let through
+const USB_PC_MODULE9_READERS = [A(0x50CE6F8B)];
 const readsModule9 = (image, a) => {
   const o = a - 0x50000000;
   return [5, 7].some((n) => { const c = callAt(image, o - n); return c?.len === n && c.to === MM.MODULE_STATE_GET - 0x50000000 && image[o - n - 2] === 0x80 && image[o - n - 1] === MM.TAKEOVER_MODULE; });
@@ -643,11 +645,26 @@ const readsModule9 = (image, a) => {
 // Why the body has no USB host behind the cable (--usb host: S-USBHOST and A-SHIPDPS), or null where it does. native:
 // whether control camapp 3 runs (at S-TAKEOVER's module 9 = 2 the application's filter drops the cable's code before
 // any handler, docs/hle-gaps/4.10.md 4.10.2). Asked before a session too (host/session.mjs)
+// what --usb puts behind the cable, and S-USBCHARGER's adapter: 9 V 3 A, one of the offers the sub-CPU's choice prefers
+// (0x801bdb0, D)
+export const USB_ENDS = ['cable', 'host', 'storage', 'charger'], USB_CHARGER = { mv: 9000, ma: 3000 };
 export function usbHostRefusal(native = true) {
   const why = usbRefusal(), gone = [USB_STATE_CALL, USB_STATE_QUEUE_WORD, USB_STATE_WORD].find((a) => isUnmapped(a));
   if (why !== null) return why;
   if (gone !== undefined) return `${MODEL} does not place the USB driver's state query, ${h8(gone)} (S-USBHOST)`;
   return native ? null : 'the USB host needs control camapp 3 (--camapp 3): under 1 and 2 the application drops the cable\'s code (S-TAKEOVER)';
+}
+// Why the body's battery cannot be set (--battery or OM_BATTERY, text; null: not given), or null: no power manager runs
+// to ask for it, or a percent's checks would not come. Those are the application's requests under control camapp 3:
+// under 1 and 2 it sends none (X, E143: no 0x11 after the start's, and at 0 percent no warning). native: as
+// usbHostRefusal's.
+// later: H-PWRLATER not switched off. Asked before a session too (host/session.mjs)
+export function batteryRefusal(text, native = true, later = true) {
+  if (text === null) return null;
+  if (!MODEL_INFO.power_native) return `${MODEL}'s power manager does not run in the lab (src/fw/models.mjs power_native), so nothing would ask for the battery`;
+  if (!batteryOf(text).given) return null;
+  if (!native) return 'a percent needs control camapp 3 (--camapp 3): under 1 and 2 the camera checks its battery at the start alone';
+  return later ? null : 'a percent needs the power manager\'s later inits, which OM_POWER_LATER=off leaves out (H-PWRLATER)';
 }
 // S-TOUCHMAP: HFW status -> GUI touch kind, by name (I)
 export const TOUCHMAP = new Map([[225, [1, 'TOUCH']], [226, [2, 'LONG TOUCH']], [227, [3, 'RELEASE']], [228, [4, 'TAP']],
@@ -678,6 +695,7 @@ const YIELD_TICK_NS = 1000000, YIELD_LIMIT_NS = 200000000;
 const WAIT_SEMAPHORE = 4;
 const EYE_SET = A(0x50050EFD), EYE_STATE = { evf: 2, tft: 1 }, EYE_WORD = A(0xA32C1F44), EYE_CALLBACK = A(0xA32C1F48), EYE_TIMER = A(0xA32C1F4C);
 const EYE_EVENT = 0x02022301;
+const PALETTE_AGAIN = 0x3700140C;    // the DISPLAY task's note of a palette set twice (native_switch)
 // the property the eye callback's registration reads for the EVF's burn-in timer (docs/om1-vsc-spec.md section 9 item
 // 10: armed only at 0) and, under control camapp 3, the one at whose 0 the application's eye handler asks for no
 // output (X, native_switch; I: the EVF auto switch)
@@ -1432,6 +1450,7 @@ export class PlayLab extends N.NavLab {
     this.tp_flip = true;
     this.tp_slave = null;                              // the slave of the controller the driver last read
     this.tp_reads = [];
+    this.tp_asleep = false;                            // the touch panel controller's sleep (_i2c_write)
     this.tp_int = null;                                // A-TPINT: {gio, pin, raised, released, taken, unread} (tp_int_check)
     this.status_gesture = new Map();
     this.observe(UI_IN_POST, (lab, r) => lab.uiin_decoded.push([lab.step_tag, r.d0]), 'obs-uiin-post');
@@ -1764,6 +1783,19 @@ export class PlayLab extends N.NavLab {
     this.i2c.push(['R', slave, addr, n]);
     hle.finish(r, { d0: 0 });
   }
+  // the touch driver's I2C write: the controller's sleep and wake among them (S-TPREG; an INT it holds goes with it)
+  _i2c_write(hle, r) {
+    const n = D.tpLength(this, r, 'write'), data = n ? this.sim.read(r.a0, n) : new Uint8Array(0);
+    this.tp_asleep = TOUCH_CONTROLLERS.get(r.d0 & 0xFF)?.sleeps?.(D.tpAddr(r), data) ?? this.tp_asleep;
+    if (this.tp_asleep && this.tp_int) this.tp_int.gio.setLevel(this.tp_int.pin, 1);
+    super._i2c_write(hle, r);
+  }
+  // whether the touch driver reads no report of a touch now: its controller sleeps (Touchscreen Settings Off, the picture
+  // in the EVF; the E118 family's is stopped, as with the eye at E118's finder), or, on the E143 family, it has the
+  // panel closed ((0x62a3ebbc) not 1: the touch task enables the pin again with no read, 0x501e3f1a, D), as for half a
+  // second after the camera is turned (E146 and E147, X) and with E147's monitor folded after that (X). The camera then
+  // takes no notice of a finger whatever its controller does with the INT
+  tp_deaf() { return this.tp_asleep || (E143_FAMILY.includes(MODEL) && this.sim.read(TP_PANEL_OPEN, 1)[0] !== 1); }
   _hfw(lab, r) {
     const a = r.a0, code = this.sim.u32(a), p = this.sim.u32(a + 4);
     const [x, y] = p ? unpack('<HH', this.sim.read(p, 4)) : [null, null];
@@ -1868,7 +1900,7 @@ const SCENE_BANK = 0x0A;
 const LENS_REPORT_NS = 150000000;
 const VSC_DMAEN = 0x060, IMG1_DMASADR = 0x390;     // kind 1's channel registers scene_covered reads
 // S-SCENE's frame step for a moving scene: 1/15 s of lab time (player.mjs scene_moved publishes a frame per step)
-const SCENE_STEP_NS = 1e9 / 15;
+const SCENE_STEP_NS = 1e9 / 15, ND_FRAMES_A_STEP = 2;     // (EXP counts Live ND's frames as 1/30 s each, ndlive.mjs)
 // hist_message: DISPLAY's commands for the histogram (api_histogram.c's set, start and stop; docs/om1-vsc-spec.md section
 // 13, D), and the set's mode byte for the live view's runs
 const HIST_SET = 13, HIST_START = 14, HIST_STOP = 15, HIST_LIVE = 1;
@@ -1887,10 +1919,13 @@ export class PlaySession extends N.NavSession {
       env = { ...env, machine: { ...(env.machine ?? {}), hdmi: true } };
       k.hdmi = true;
     }
-    // the USB cable's other end (--usb cable|host|storage): host puts S-USBHOST and A-SHIPDPS behind an usb plug,
-    // storage a computer that takes the card (usb_storage_input)
+    // the USB cable's other end (--usb cable|host|storage|charger): host puts S-USBHOST and A-SHIPDPS behind an usb plug,
+    // storage a computer that takes the card (usb_storage_input), charger a power adapter (S-USBCHARGER)
     const usb = opts.usb ?? 'cable';
-    if (!['cable', 'host', 'storage'].includes(usb)) throw new ValueError(`usb ${show(usb)}: cable, host or storage`);
+    if (!USB_ENDS.includes(usb)) throw new ValueError(`usb ${show(usb)}: one of ${USB_ENDS.join(', ')}`);
+    if (usb === 'charger') { const why = usbHostRefusal(!!opts.camapp_native_tra); if (why !== null) throw new ValueError(`--usb charger: ${why}`); }
+    const battery = envVar(env, 'battery', 'OM_BATTERY', null), noBattery = batteryRefusal(battery, !!opts.camapp_native_tra, (opts.power_later ?? envVar(env, 'power_later', 'OM_POWER_LATER')) !== 'off');
+    if (noBattery !== null) throw new ValueError(`--battery ${battery}: ${noBattery}`);
     if (usb === 'host') {
       const why = usbHostRefusal(!!opts.camapp_native_tra);
       if (why !== null) throw new ValueError(`--usb host: ${why}`);
@@ -1952,7 +1987,7 @@ export class PlaySession extends N.NavSession {
     // docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27): a further core beside CPU 2's (and CPU 3's), which it needs native;
     // auto (the default since 2026-12-02) is native where CPU 2 is native on E143_FAMILY and stand-in otherwise
     // the bodies of CPU1_ALONE have it only where asked for (native, or --c3d model above, which sets it), without a native
-    // CPU 2 (H-CPU1ALONE, 4.6.37)
+    // CPU 2 (H-CPU1ALONE, 4.6.39)
     const cpu1 = opts.cpu1 ?? 'auto';
     if (!['auto', 'stand-in', 'native'].includes(cpu1)) throw new ValueError(`cpu1 ${show(cpu1)}: auto, stand-in or native`);
     const cpu1Alone = CPU1_ALONE.includes(MODEL) && cpu1 === 'native';
@@ -1981,14 +2016,17 @@ export class PlaySession extends N.NavSession {
     const take = takeAsked !== 'auto' ? takeAsked
       : E143_FAMILY.includes(MODEL) && cpu2Native && cpu3Native && (cpu1Native || !ON_LAB_MODEL) && opts.camapp_components && opts.camapp_native_tra && opts.camapp_take_reply ? 'native' : 'stand-in';
     if (take === 'stand-in') delete opts.take; else opts.take = take;
-    // TAKE's MOV_COMMAND 1, 2 and 16 at MVR_MAIN on CPU 2 (--mvr native, off by default; src/lab/mvrec.mjs,
-    // docs/hle-gaps/4.3.md 4.3.90): TAKE sends them on its native route, and the recorder's tasks run on a native CPU 2
+    // TAKE's MOV_COMMAND at MVR_MAIN on CPU 2 (--mvr native, off by default; src/lab/mvrec.mjs,
+    // docs/hle-gaps/4.3.md 4.3.90, 4.3.112): TAKE sends them on its native route, and the recorder's tasks run on a
+    // native CPU 2
     const mvr = opts.mvr ?? 'stand-in';
     if (!['stand-in', 'native'].includes(mvr)) throw new ValueError(`mvr ${show(mvr)}: stand-in or native`);
     if (mvr === 'native' && !(take === 'native' && cpu2Native)) throw new ValueError('--mvr native: needs TAKE and CPU 2 native (E143, E146 and E147, their default)');
+    // the through image's own frames (--lv-frames on; take.mjs S-THRSRC): the driver's side of TAKE_FUNC's request 7
+    if (opts.through_frames && take !== 'native') throw new ValueError('--lv-frames on: needs TAKE native (E143, E146 and E147; --take auto or native)');
     // (H-MVRFRAME makes the through image's frames for MVR_MAIN; S-THRSRC's come from the through request itself, and what
     // MVR_MAIN does with both is not read)
-    if (mvr === 'native' && opts.through_frames) throw new ValueError('--mvr native with through_frames: H-MVRFRAME and S-THRSRC would each bring the through image\'s frames to MVR_MAIN; use one of them');
+    if (mvr === 'native' && opts.through_frames) throw new ValueError('--mvr native with --lv-frames on: H-MVRFRAME and S-THRSRC would each bring the through image\'s frames to MVR_MAIN; use one of them');
     // the native route's boot take-over (takeover_bring_up, 4.1.30, 4.1.31): kind 0's state and no S-THRTAKEOVER, so
     // the power-on's through start reaches TAKE natively
     const nativeBootThrough = take === 'native' && opts.mutant !== 'takeover-2';
@@ -2018,7 +2056,7 @@ export class PlaySession extends N.NavSession {
     if (loader === 'native') {
       if (!cpu2Native || !cpu1Native) throw new ValueError('--loader native: needs CPUs 2 and 1 native (E143, E146 and E147; --cpu2 and --cpu1 auto or native)');
       if (env.secReady) throw new ValueError('--loader native: not with --sec-ready, whose watch is on the lab\'s own stages (S-BOOTSTAGE)');
-      env = { ...env, nativeLoader: true, machine: { ...(env.machine ?? {}), ...(opts.mutant === 'loader-nosnor' ? {} : { snor: { tail: env.romTail ?? null } }) } };
+      env = { ...env, nativeLoader: true, staged: stagedSections(), machine: { ...(env.machine ?? {}), ...(opts.mutant === 'loader-nosnor' ? {} : { snor: { tail: env.romTail ?? null } }) } };
     }
     if (time === 'machine') env = { ...env, machine: { ...(env.machine ?? {}), time: { ...(env.machine?.time ?? {}), nsPerInsn: insnNs ?? env.machine?.time?.nsPerInsn ?? INSN_NS_DEFAULT } } };
     else env = { ...env, machine: { ...(env.machine ?? {}), time: null } };   // null: createMachine's lab time
@@ -2030,6 +2068,8 @@ export class PlaySession extends N.NavSession {
     if ((opts.touch ?? 'gui') !== 'off' && MODEL_INFO.touch !== false && D.HAS_TOUCH && tpIntModelled()) env = { ...env, machine: { ...(env.machine ?? {}), touchInt: true } };
     // the compass's data-ready pin and the TG-5s' accelerometer's (src/lab/tgsensors.mjs), not ready at reset
     if (MODEL_INFO.field_sensors && opts.mutant !== 'no-pressinit') env = { ...env, machine: { ...(env.machine ?? {}), compassInt: 1 - fact('compass').ready, ...(accOf()?.form === 'pin' && { accInt: 1 - accOf().ready }) } };
+    // the eye sensor's output pin (src/lab/eye.mjs H-EYEPIN), at reset at the display the session starts on
+    if (opts.mutant !== 'no-eyedriver' && boardKnows('eye_int')) env = { ...env, machine: { ...(env.machine ?? {}), eyeInt: k.device === 'evf' ? 0 : 1 } };
     const isMcu = isMcuWanted(opts, env);
     if (isMcu) env = { ...env, machine: { ...(env.machine ?? {}), isPins: true } };   // S-ISMCU's lines (src/dev/ispins.mjs)
     // defaults for the keys kw does not give (a key given as null keeps it)
@@ -2150,6 +2190,8 @@ export class PlaySession extends N.NavSession {
     this.zoom_drive = null;        // S-ZOOMDRV while the zoom lever is held: { dir, from_ns, from_mm } (zoomdrv.mjs)
     this.zoom_driven = false;      // S-ZOOMDRV ran in this session
     this.lv_zoomed = false;        // A-LVZOOM: the live view showed a part of the sensor's frame (lvarea.mjs)
+    this.lv_nd = null;             // Live ND's live view: { count asked for, first frame, frames in the picture, kept } (nd_frame)
+    this.lv_nd_shown = false;      // A-NDLV-1: the live view showed the mean of more than one frame
     this.lv_tele = null;           // the converter's settings, {on, ratio in percent, magnify: magnify's where it has any} (tele_read)
     this.zoom_replan = null;       // the lab time a native lens has told the camera its new zoom step by (lens_moved)
     this.lv = null;                // the live view's attach: { device, address, start, geometry, area (its registers), key, step }
@@ -2165,6 +2207,7 @@ export class PlaySession extends N.NavSession {
     this.peak_flag = false;        // the application's last through command had the peaking's flag (through_command)
     this.peak = null;              // the peaking of H-REQ's next request (egpk_now), null for none
     this.peak_levels = new Map();  // device -> the level its last request with the peaking had (lv_request)
+    this.live_frame = null;                                 // S-LIVEEXP: the live exposure's picture the plane holds
     this.capture_frame = null; this.recview_hold = false;   // S-RECVIEW: the last capture's frame, held during the rec view
     this.playview_hold = false;    // S-PLAYVIEW: a card image's frame shown; attached: once without S-SCENE's live view
     this.playview_attached = false;
@@ -2180,6 +2223,7 @@ export class PlaySession extends N.NavSession {
     // the session's sound for the host (audio.mjs): only where the host plays it (env.onAudio, the players' pages)
     this.audio = typeof env.onAudio === 'function' ? new AudioOut() : null;
     this.sleep = null;             // the camera's own sleep (sleep.mjs) with opts.sleep on
+    this.own_off = null;           // the application's own power-off (own_off_watch), once it has called shutDown
     this.acc = null;               // the accelerometer (acc.mjs) on a body that runs it (models.mjs acc_native)
     this.storage = null;           // the card and the file system (storage.mjs) on a body that runs them (models.mjs card_fs)
     this.resnand = null;           // H-RESINIT, S-RESNAND (resnand.mjs) on a body that gives res_nand, with the host's NAND
@@ -2354,7 +2398,7 @@ export class PlaySession extends N.NavSession {
     if (lab.mutant === 'no-taskpsw') lab.lt.task_psw = 0;   // H-TASKPSW off from here (test_moviedial.mjs's control)
     this.usb_idle = usbIdle(this.opts, this.env);    // USB_IDLE: the sub-CPU's PC13 at the start (menu.mjs store_init)
     lab.scan_idle = { ...SCAN_IDLE, PC13: USB_IDLE[this.usb_idle] };
-    this.battery = batteryStart(this.env);          // S-BATTERY
+    this.battery = new Battery(envVar(this.env, 'battery', 'OM_BATTERY', null));   // S-BATTERY
     lab.battery = this.battery.percent;
     // H-TPINIT before the start's display open (PlayLab.kernel_display) where the driver waits for the INT
     lab.touch_init_early = this.touch_on && (fact('touch_int', null) ?? null) !== null;
@@ -2403,6 +2447,7 @@ export class PlaySession extends N.NavSession {
     // off): UI_IN's module init's key read (ioexp_keys) asks
     // the body IO expander, whose init the boot runs at stage 1_b, before UI_IN's module init at 1_l (4.6.5's table)
     if (lab.scpu_link && POWER_OFF?.ioexp) this.ioexp_bring_up();
+    this.eye_bring_up();                               // H-EYESTART, the boot's 1_f
     if (native) this.uiin_init_bring_up(uiinInit());   // H-UIININIT, S-WAKEFACTOR
     else {
       lab.call(UI_IN_RING_INIT, null, null, null, 10);
@@ -2440,6 +2485,7 @@ export class PlaySession extends N.NavSession {
     if ((o.take || !E143_FAMILY.includes(MODEL)) && o.mutant !== 'no-stbcharge') this.stb_charge_bring_up();   // H-STBCHARGE (1_H, 2_g)
     this.takeover_bring_up();
     if (!this.loader) this.ipi_bring_up();               // (--loader native: before the loads)
+    this.loader?.reach(1, 'the other cores\' tasks');     // (those of USTART2 and USTART3: src/lab/loader.mjs split)
     if (this.cpu2_native) this.cpu2_bring_up();          // --cpu2 native: core 2 from its entry to its idle loop
     if (this.cpu3_native) this.cpu3_bring_up();          // --cpu3 native: core 3 the same, after core 2
     if (this.cpu1_native) this.cpu1_bring_up();          // --cpu1 native: core 1 the same, after cores 2 and 3
@@ -2481,6 +2527,7 @@ export class PlaySession extends N.NavSession {
     // with the native lens in its bring-up just above), as the boot runs them after the lens init (power.mjs)
     const later = o.power_later ?? envVar(this.env, 'power_later', 'OM_POWER_LATER');
     if (this.power_manager && (later === 'on' || (later !== 'off' && laterReady(lab)))) this.power_manager.later = laterInits(this, this.power_manager.tid);
+    if (this.power_manager?.later && (this.battery.given || o.usb === 'charger')) installBatteryChecks(this);   // H-PWRCHECK
     this.end('play-bring-up', 'bring-up', [], [], { idle_codes: this.idle_codes.map(h8), ...(this.uiin_init && { uiin_init: this.uiin_init }), ...(this.uiin_start && { uiin_start: this.uiin_start }), ...(this.storage && { storage: { ...this.storage.status(), log: this.storage.take_log() } }),
       ...(this.nand_ctl && { nand_ctl: { ...this.nand_ctl.status(), log: this.nand_ctl.take_log() } }),
       ...(this.c3d && { c3d: this.c3d.status() }),
@@ -2492,17 +2539,21 @@ export class PlaySession extends N.NavSession {
     // start (S-OUTDISP: its own 131 with lOutput 7); start 'menu' then presses MENU
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-CAMAPP start`);
     this.camapp = new CamApp(this);
+    this.loader?.begin(2);                             // H-LOADHOLD: sections 8 to 10 load beside USTART4's steps
     this.camapp.start();
-    this.sleep?.install();                           // H-SLEEP
+    this.own_off_watch();                            // H-POWER: the application's own power-off
+    this.sleep?.install(MODULE_EVENT_PUBLISH);       // H-SLEEP
     lab.gui_adopt();                                 // H-GUIBYAPP
     const chain = this.chain_rest('S-CAMAPP start');   // H-CHAINREST: the start's sleeps
     if (chain.slices) this.camapp.expose();            // S-EXPOSE: the plan on the screen the start reached
     this.end('S-CAMAPP start', 'camapp', [], [], { camapp: this.camapp.status(), ...(chain.slices ? { chain_rest: chain } : {}) });
+    if (this.loader) { this.cpu2.late_tasks(); this.cpu1.late_tasks(); }   // USTART5's starts, after the last wait (camapp.mjs start)
     this.start_key_bring_up();
     if (o.usb_host) this.usb_dev_bring_up();           // H-USBSTART, USTART5's 5_m and 5_n
     this.mec = new MecCount(this);                     // H-MECCOUNT: the mechanism driver's count read (mec.mjs)
     this.mec.bring_up();
     for (const id of this.held) this.key(id, 'up');    // released once the start is done (opts.held)
+    this.loader?.screen();                             // --loader native: until the application has left its power-on state
     if ((o.start ?? 'shooting') === 'menu') { this.key('menu', 'down'); this.key('menu', 'up'); }
     this.cpu1?.confirm?.();                            // CPU 1 alone: in its command loop by now (cpu1.mjs Cpu1Alone)
   }
@@ -2638,7 +2689,7 @@ export class PlaySession extends N.NavSession {
   // gives it; null where the lab has none
   ad_value(k) {
     const c = this.ad_channels?.get(k);
-    if (c === BATTERY_CHANNEL && this.battery.volts) return BATTERY_VOLTS;   // S-BATTERY
+    if (c === BATTERY_CHANNEL && this.battery.volts) return this.battery_now() === 0 ? 0 : BATTERY_VOLTS;   // S-BATTERY, A-BATTERY-1
     if (AD_POWER_CHANNELS.includes(c)) return AD_POWER_VALUE;   // A-ADC-4
     if (c !== undefined && c === MODEL_INFO.ad_reference?.channel) return AD_REFERENCE_VALUE;   // A-ADC-6
     const u = (MODEL_INFO.uiin_init?.ad ?? []).find(([ch]) => ch === c);
@@ -3285,7 +3336,7 @@ export class PlaySession extends N.NavSession {
   }
   // H-RESINIT and S-RESNAND (resnand.mjs): the resource tables loaded natively from the NAND the host gives (env.nand:
   // the update's blocks at their load addresses; env.soundArea: an image of the sound area), on a body whose MODELS
-  // entry gives res_nand (E143). Without env.soundArea the sound area is the lab-made one where the audio hardware runs
+  // entry gives res_nand. Without env.soundArea the sound area is the lab-made one where the audio hardware runs
   // (--audio auto or on: S-SOUNDRES, soundres.mjs, so the operation sounds have data to play), else erased. A host
   // without env.nand keeps the tables at 0, as the lab did before (the lens data lookup then reads nothing,
   // src/lab/lens.mjs), and the bring-up's record says so (resnand.skipped)
@@ -3304,7 +3355,9 @@ export class PlaySession extends N.NavSession {
     const v = this.opts.nand_ctl ?? envVar(this.env, 'nand_ctl', 'OM_NAND_CTL');
     if (v === undefined || v === 'off') return false;
     if (v !== 'native') throw new ValueError(`nand_ctl ${show(v)}: only 'native' or 'off'`);
-    if (!this.resnand_runs() || !this.storage_runs()) throw new ValueError(`nand_ctl native: ${MODEL} needs MODELS res_nand (E143, E146, E147), the host's NAND (env.nand) and the card's file system`);
+    // the driver nandctl.mjs reads is the E143 family's; the older bodies' is another (docs/hle-gaps/4.7.md 4.7.69)
+    if (MODEL_INFO.board.family !== 'E143') throw new ValueError(`nand_ctl native: ${MODEL}'s NAND driver is not modelled (E143, E146 and E147 alone)`);
+    if (!this.resnand_runs() || !this.storage_runs()) throw new ValueError(`nand_ctl native: ${MODEL} needs MODELS res_nand, the host's NAND (env.nand) and the card's file system`);
     return true;
   }
   nand_ctl_bring_up() {
@@ -3649,7 +3702,10 @@ export class PlaySession extends N.NavSession {
     // 0x9622, and on E137, E125, E140 and E130 (X; docs/hle-gaps/4.9.md 4.9.4, docs/model-survey.md finding 170; the
     // mutant k3-connect-131 sends E143's index on every body)
     const index = mut !== 'k3-connect-131' ? this.connect_index() : CONNECT_INDEX;
+    const served = new Map();
+    if (this.camapp) this.camapp.play_served = served;
     if (mut !== 'no-connect') this.event(index, lout);     // :1790
+    if (this.camapp) this.camapp.play_served = null;
     const trace = lab.b2_trace.slice(n0);
     const names = trace.map((t) => t[1]);
     const vt20 = trace.filter((t) => t[1] === 'vt+20 ret').map((t) => t[2]);
@@ -3661,11 +3717,13 @@ export class PlaySession extends N.NavSession {
     if (vt20.length && vt20[vt20.length - 1] !== 0) problems.push(`ChangeOutline vt+20 returned ${show(vt20)}`);
     // In playback the GUI redraws the picture for the new display within the 131: the single frame's updateImage, one
     // asynchronous play request (13; docs/hle-gaps/4.9.md 4.9.10), whose RSB is sent through S-RPC's second entry before
-    // S-PLAYSEQ takes it. Such a pair is a request the lab answers by name, and live_switch finishes it. Any other
-    // request here is one whose answer, S-RPC's 0, nothing stands behind. The mutant play-rpc-refused leaves the pair out
+    // S-PLAYSEQ takes it; from the enlarged view it asks for the part shown first (getEnlargeInfo, 19 and
+    // setEnlargeViewArea; docs/model-survey.md finding 212). Each send followed by a play request the lab answers by
+    // name is taken, and live_switch finishes the asynchronous one. Any other request here is one whose answer,
+    // S-RPC's 0, nothing stands behind. The mutant play-rpc-refused takes none
     const plays = mut === 'play-rpc-refused' ? [] : (this.camapp?.play_pending ?? []).slice(p0).filter((x) => x.rsb !== undefined);
     if (plays.length) info.play_requests = plays.map((x) => x.id);
-    const paired = plays.length === info.rpc && lab.rpc_log.slice(r0).every((x) => MM.RPC_ENTRIES[1].some((e) => h8(e) === x.entry));
+    const paired = mut !== 'play-rpc-refused' && lab.rpc_log.slice(r0).every((x, k) => served.get(r0 + k + 1) === true && MM.RPC_ENTRIES[1].some((e) => h8(e) === x.entry));
     if (info.rpc && !paired) {
       const rpcs = lab.rpc_log.slice(r0).map((x) => `${x.entry} from ${x.caller}` + (x.origin ? ` (${x.origin})` : ''));
       problems.push(`${info.rpc} RPC request(s) during the 131 (vt+20 returned ${show(vt20)}): ${show(rpcs.slice(0, 6))}`);
@@ -3718,12 +3776,12 @@ export class PlaySession extends N.NavSession {
     const zoomed = this.zoom_tick();                    // S-ZOOMDRV
     if (zoomed && this.on_idle_tick !== null) this.on_idle_tick(target);
     if (this.camapp !== null && this.camapp.started) {
-      const ca = this.camapp, t0 = lab.lab_time(), n0 = ca.delivered, l0 = ca.log.length, p0 = ca.plans_followed;
+      const ca = this.camapp, t0 = lab.lab_time(), n0 = ca.delivered, l0 = ca.log.length, p0 = ca.plans_followed + ca.plans_looped;
       const due = this.usb_store?.pending();
       this.usb_store?.tick();                       // S-USBMSC's connection, S-USBMEDIA's requests
       ca.tick();
       const followed = this.follow_output();
-      if (!zoomed && this.on_idle_tick !== null && (followed || lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0 || ca.plans_followed !== p0 || this.usb_store?.pending() !== due)) this.on_idle_tick(target);
+      if (!zoomed && this.on_idle_tick !== null && (followed || lab.lab_time() !== t0 || ca.delivered !== n0 || ca.log.length !== l0 || ca.plans_followed + ca.plans_looped !== p0 || this.usb_store?.pending() !== due)) this.on_idle_tick(target);
     }
     this.audio_hw?.drain();
     this.check_sends(`an idle slice to ${target} ns`);
@@ -3745,6 +3803,12 @@ export class PlaySession extends N.NavSession {
   osd_steps() { return this.lab.vsc.osd_steps(lookup(D.DEVICE, this.device).channel); }
   // The highlight unit's blink on the shown device (true, false; null: nothing blinks; src/dev/vsccompose.mjs)
   hilight_blink() { return this.lab.sim.m.devices.vsc.hilightBlink(lookup(D.DEVICE, this.device).channel); }
+  // the same of the GUI's blinking pixels, and both as one value for the player (null: nothing blinks)
+  osd_blink() { return this.lab.sim.m.devices.vsc.osdBlink(lookup(D.DEVICE, this.device).channel); }
+  blinks() {
+    const h = this.hilight_blink(), o = this.osd_blink();
+    return h === null && o === null ? null : `${h}/${o}`;
+  }
   // Composite of the shown device: [width, height, words or raw bytes] or raises. policy: 'boundary' at its next frame
   // boundary, 'here' as it stands (--replay, whose slice ran to the boundary), else the next frame.
   frame(policy = 'boundary', raw = false) {
@@ -3919,7 +3983,7 @@ export class PlaySession extends N.NavSession {
     const rec = this.end(`switch ${cid} ${value}`, 'switch', posted, [], extra);
     // S-RELSEQ: the lever's off ends a recording (with the cable in and the power-off native the application takes the
     // lever as on: power_kept_on, shutdown_stands_in)
-    if (c.kind === 'power' && this.lever_off() && !(this.power_runs() && this.usb_cable_in())) this.camapp?.lever_off();
+    if (c.kind === 'power' && this.lever_off() && !(this.power_runs() && (this.camapp?.native_tra ? this.usb_holds_power() : this.usb_cable_in()))) this.camapp?.lever_off();
     return rec;
   }
   // H-POWER after the power lever's off (src/lab/power.mjs): on a body that gives power_native and runs PER_SCPU over
@@ -3932,7 +3996,14 @@ export class PlaySession extends N.NavSession {
   // S-SHUTDOWN's forced shutDown stands in there under camapp 1 and 2 only (shutdown_stands_in)
   power_runs() { return !!(POWER_OFF && this.lab.scpu_link && this.power_manager); }
   usb_cable_in() { return this.usb_plugged ?? this.usb_idle === 'in'; }   // USB_IDLE at the start, then S-USBCABLE's steps
-  power_kept_on() { return this.power_runs() && this.usb_cable_in() && !!this.camapp?.native_tra; }
+  // the lever's off taken for an on: the cable in, and the settings item 8130 at 0xA55A, its default (E143 0x5014c0b8,
+  // D). What a camera holds there is ?; with another value in it the lever's off powers the camera off with the cable in
+  // too, and with a charger on it the sub-CPU then charges (4.10.19)
+  usb_holds_power() {
+    if (!this.usb_cable_in()) return false;
+    return isUnmapped(STATE_READ) || (this.lab.call(STATE_READ, { d0: USB_HOLDS_POWER, d1: 0, a0: 0 }, null, null, 200000).d0 & 0xFFFF) === 0xA55A;
+  }
+  power_kept_on() { return this.power_runs() && this.usb_holds_power() && !!this.camapp?.native_tra; }
   shutdown_stands_in() { return this.power_runs() && this.usb_cable_in() && !this.camapp?.native_tra; }
   // the power lever off: its bit away from the idle images' (every session starts at the lever's on, a power-on; only
   // a session kept on, power_kept_on, has the lever off past its step)
@@ -3951,11 +4022,31 @@ export class PlaySession extends N.NavSession {
   // unplug: the unplug with the lever off from a session kept on (unplug_power_watch); the follow armed once stays
   // armed for the session (a later lever's off with the cable out takes it, its marks taken again)
   power_arm(unplug = false) {
+    if (!unplug) this.lever_asked = true;
     if (POWER_CUT && !unplug) { this.supply_cut.arm(); return null; }
-    if (!this.power_runs() || (!unplug && this.usb_cable_in())) return null;
+    if (!this.power_runs() || (!unplug && (this.camapp?.native_tra ? this.usb_holds_power() : this.usb_cable_in()))) return null;
     if (!this.power_off?.follow) this.power_off = new PowerOff(this, POWER_OFF, { follow: true });
     this.power_off.arm(true);
     return this.power_off;
+  }
+  // The application's own power-off (docs/hle-gaps/4.9.md 4.9.15), from the start on: a shutDown it calls with neither
+  // the power lever's off nor an unplug under way is followed to its last write as the lever's is, armed at the call,
+  // and the Player closes the session there (own_end). X: MENU on the "No Connection" warning, which the application
+  // shows when it could not open the HDMI output (E146, E147), is a request for a power-off with the reason FORCE,
+  // shutDown(1, 6); the sleep with an empty battery is another (sleep.mjs), an empty battery in use a third, the reason
+  // NOBATTERY (battery.mjs). Before, the session stopped with an error at the RAM log's save
+  own_off_watch() {
+    if (!this.power_runs()) return;
+    const lab = this.lab, entry = POWER_OFF.shutdown.entry;
+    const watch = (r) => {
+      if (this.own_off || this.lever_asked || this.unplugging || this.powering_down) return;
+      const reason = r.d1 >>> 0;
+      this.own_off = { mode: r.d0 >>> 0, reason, name: SHUTDOWN_REASONS[reason] || String(reason), from: where(r.mdr), lab_ns: lab.lab_time() };
+      if (this.power_off?.follow) this.power_off.arm(true);      // (armed at an unplug before: its observer counts the call)
+      else (this.power_off = new PowerOff(this, POWER_OFF, { follow: true })).arm_at(r);
+    };
+    if (lab.hooks.has(runtime(entry))) lab.wrap(entry, (prev) => (h, r) => { watch(r); return prev(h, r); });
+    else lab.observe(entry, (l, r) => watch(r), 'obs-own-shutdown');
   }
   // the application's shutDown made in the last step and followed by the armed follow, which power_down runs to the
   // last write (the Player then closes the session, as at the lever's off)
@@ -4004,6 +4095,7 @@ export class PlaySession extends N.NavSession {
     if (!this.power_runs()) return null;
     const lab = this.lab, n0 = lab.log.length;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-power off`);
+    this.powering_down = true;                       // (S-SHUTDOWN's own call of shutDown: not the application's)
     const off = (this.power_off ?? new PowerOff(this, POWER_OFF)).run();
     this.end('power off', 'power', [], [[0, lab.log.length - n0]], { power_off: off });
     return off;
@@ -4035,6 +4127,7 @@ export class PlaySession extends N.NavSession {
     for (const x of USB_MODULE9_READERS) lab.takeover_allowed.add(x);   // the unplug's code reads 0x50abb01d too (X)
     if (this.camapp?.native_tra) for (const x of USB_CMP_MODULE9_READERS) lab.takeover_allowed.add(x);
     if (this.opts.usb_host && !this.usb_host) this.usb_host_install();   // S-USBHOST
+    if (this.opts.usb === 'charger' && !this.usb_charger) this.usb_charger_install();
     if (this.usb_dps) for (const x of USB_PC_MODULE9_READERS) if (readsModule9(lab.image, x)) lab.takeover_allowed.add(x);
     const c0 = lab.uiin_codes.length, f0 = dev.frames.length, m0 = lab.module9_reads?.length ?? 0, state0 = lab.state();
     if (!plug && this.power_runs()) this.unplug_power_watch();
@@ -4084,6 +4177,7 @@ export class PlaySession extends N.NavSession {
         if (!plug && this.power_runs()) {
           this.power_arm(true);
           this.unplug_cancelled = !this.lever_off();
+          this.unplugging = true;
         }
         lab.scpu_dev.port('PC13', plug ? 0 : 1);
       } else {                                                   // S-USBSWITCH
@@ -4099,6 +4193,7 @@ export class PlaySession extends N.NavSession {
       uiin_codes: lab.uiin_codes.slice(c0).map(([, x]) => '0x' + (x >>> 0).toString(16)),
       events: store.log.slice(n0).map(([, what, v]) => (v === null ? what : `${what} ${v}`)),
       module9: (lab.module9_reads ?? []).slice(m0).map(([, x]) => h8(x)), ...(done ? { file: done } : {}) } }) });
+    this.unplugging = false;
     if (this.unplug_cancelled) { this.power_off.calls.length = 0; this.unplug_cancelled = false; }   // a later lever's off counts its own
     return rec;
   }
@@ -4170,6 +4265,20 @@ export class PlaySession extends N.NavSession {
       return prev(h, r);
     };
   }
+  // S-USBCHARGER (docs/hle-gaps/4.10.md 4.10.19): a USB PD adapter behind the cable. At the plug the application asks for
+  // the USB power (0x50abb52f(camera, communication) -> 0x5102b37f, X), a synchronous command 3 to PC_PD_CMD_EXEC whose
+  // task only passes it to the sub-CPU (0x5102b779, D); the request goes to the sub-CPU's model as it is
+  usb_charger_install() {
+    const lab = this.lab, dev = lab.scpu_dev, q = pcPdQueue(), prev = lab._sync_send.bind(lab);
+    if (typeof dev.pdSupply !== 'function') throw new ValueError('--usb charger: the sub-CPU\'s own firmware runs (OM_EMU_SCPU=native), and the lab has no PD controller for it');
+    dev.adapter = { ...USB_CHARGER };
+    this.usb_charger = true;
+    lab._sync_send = (h, r) => {
+      if ((r.d0 & 0xFFFF) !== q || r.d1 !== PD_SUPPLY) return prev(h, r);
+      dev.pdSupply(lab.sim.read(r.a0 >>> 0, 4));
+      h.finish(r, { d0: 0 });
+    };
+  }
   // H-USBSTART (src/lab/usbdev.mjs): the USB device side's tasks, after the application's start as USTART5 starts them
   usb_dev_bring_up() {
     const why = usbHostRefusal();
@@ -4195,6 +4304,12 @@ export class PlaySession extends N.NavSession {
   // starts the connection (startPc), its USB tasks start the controller (S-DWC3) and the GUI stays at "One Moment":
   // no host resets the bus, and after three waits of 5 s the firmware asks for a reboot, which the lab refuses
   // (docs/hle-gaps/4.10.md 4.10.8)
+  // The same of a power adapter ({cable, power}; null without S-USBCHARGER): 'supplies the camera', 'charges' or 'off'
+  usb_power_doc() {
+    if (this.opts.usb !== 'charger') return null;
+    const dev = this.lab.scpu_dev;
+    return { cable: this.usb_cable_in() ? 'in' : 'out', power: dev?.supply ? 'supplies the camera' : dev?.charging ? 'charges' : 'off' };
+  }
   usb_host_doc() {
     if (!this.opts.usb_host) return null;
     const lab = this.lab, gui = lab.state_names.get(lab.state()), cable = this.usb_cable_in() ? 'in' : 'out', h = this.usb_host;
@@ -4321,14 +4436,22 @@ export class PlaySession extends N.NavSession {
     this.begin(`${String(this.steps.length).padStart(2, '0')}-${tag}`);
     return this.input_wait(lab.lab_time() + (this.acc.rotate || this.acc.chip ? ROTATE_TILT_MS : TILT_MS) * 1000000, tag, { kind: 'tilt', extra: () => ({ acc: this.acc.status(), gauge: this.acc.gauge() }) });
   }
+  // a sound input reaches a movie's file without the audio hardware (docs/model-survey.md finding 205)
+  movie_sound() { return this.audio_hw === null && !!this.lab && !!this.camapp && !!this.storage && movSound(this.lab.image) !== null; }
+  // a plug in a jack (JACK_CODES), its switch at the entry's polarity; false on a body whose tables have none
+  jack_in(code) {
+    const c = BY_ID.get(`fw_${fx(code, 4)}`);
+    return c.status !== 'not-wired' && this.bit_of(c.id) === c.uiin[5];
+  }
   // The sound at the camera's sound input (S-SOUNDIN, soundin.mjs): a tone on each channel, or null for silence, from
-  // the audio port's slot under way on; no lab time of its own
+  // the audio port's slot under way on; no lab time of its own. Without the audio hardware it is a movie recording's
+  // sound alone, on the bodies whose file S-MOVFILE makes from it (movie_sound, camapp.mjs movsound)
   sound_input(source) {
-    if (this.audio_hw === null) throw new ValueError(`sound: this session has no audio hardware (--audio on, or auto where the body runs it: ${MODEL}, src/fw/models.mjs audio)`);
-    const chip = this.audio_hw.codec.chip, on = new SoundIn(source, () => micGain(chip)), src = on.source;
+    if (this.audio_hw === null && !this.movie_sound()) throw new ValueError(`sound: this session has no audio hardware (--audio on, or auto where the body runs it: ${MODEL}, src/fw/models.mjs audio)${movSecond() && this.camapp && this.storage ? `, and the sound path of a movie recording is not found in ${MODEL}'s image (movieSound, src/fw/facts-audio.mjs)` : ''}`);
+    const chip = this.audio_hw?.codec.chip, on = new SoundIn(source, () => (chip ? micGain(chip) : this.camapp.movsound_gain)), src = on.source;
     const tag = src === null ? 'sound off' : `sound tone ${src.tone.join('/')} Hz level ${src.level.map((v) => v ?? 'off').join('/')} dB`;
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SOUNDIN`);
-    this.audio_hw.port.sound = src === null ? null : on;
+    if (this.audio_hw) this.audio_hw.port.sound = src === null ? null : on;
     this.sound_in = on;
     return this.end(tag, 'sound', [], [], { sound: src });
   }
@@ -4342,6 +4465,17 @@ export class PlaySession extends N.NavSession {
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SHOEFLASH`);
     take.shoe.set_flash(src);
     return this.end(src === null ? 'flash off' : `flash ${Object.entries(src).map(([k, v]) => `${k} ${v}`).join(' ')}`, 'flash', [], [], { flash: src });
+  }
+  // The percent of the body's pack now (S-BATTERY, battery.mjs): one that drains does not while the USB supply feeds
+  // the camera
+  battery_now() { return this.battery.now(this.lab.lab_time(), !!this.lab.scpu_dev?.supply); }
+  // ... and as the play input battery sets it, for the power manager's next check to find; no lab time of its own
+  battery_input(percent) {
+    if (!this.battery.checks || this.battery.percent === null) throw new ValueError('battery: this session\'s power manager checks its battery at the start alone; start it with a battery (--battery PERCENT, OM_BATTERY)');
+    if (!Number.isInteger(percent) || percent < 0 || percent > 100) throw new ValueError(`battery ${show(percent)}: a percent 0 to 100`);
+    this.begin(`${String(this.steps.length).padStart(2, '0')}-S-BATTERY`);
+    this.battery.set(percent, this.lab.lab_time());
+    return this.end(`battery ${percent}`, 'battery', [], [], { battery: { percent } });
   }
   // The phone's position (S-PHONEPOS, phonepos.mjs), on the bodies whose TAKE makes its own fills of the shot; no lab
   // time of its own
@@ -4483,7 +4617,9 @@ export class PlaySession extends N.NavSession {
   // A dial's detents: with H-ENCINIT (this.encoder, src/lab/encoder.mjs) each a turn of the dial's encoder channel
   // (A-ENC-1), the block's IRQ's handler and the encoder reader natively; else (H-DIALSTEP) per detent the
   // firmware's counter writer 0x5014bae6(dial id, +1 / -1). UI_IN's dial step posts the dial id natively, and the camera
-  // application turns it into the GUI's input. A detent whose counter word the GUI does not read ends the input (dial_unread).
+  // application turns it into the GUI's input. A detent whose counter word the GUI does not read ends the input
+  // (dial_unread), but not where the GUI is in a timed wait (gui_busy: a step of a paused movie, about 0.1 s): it comes
+  // to the message then and reads what the detents have counted so far (X, docs/hle-gaps/4.8.md 4.8.58).
   dial_input(which, detents) {
     const c = typeof which === 'string' ? BY_ID.get(`${which.toLowerCase()}_dial`) : undefined;
     if (c?.kind !== 'dial') throw new ValueError(`dial ${show(which)}: ${CONTROLS.filter((x) => x.kind === 'dial').map((x) => x.id.replace(/_dial$/, '')).join(', ')}`);
@@ -4521,7 +4657,7 @@ export class PlaySession extends N.NavSession {
         if (idx !== null && this.opts.mutant !== 'dial-unread') { this.event(idx); posted.push(idx); }
       }
       const left = lab.sim.read(words, 4);
-      if (left.some((x) => x)) {
+      if (left.some((x) => x) && !this.gui_busy()) {
         lab.sim.write(words, new Uint8Array(4));
         unread = `dial ${which}: the GUI did not read the counter word ${h8(words)} (${bytesHex(left)}) after detent ${k + 1} of ${nabs} ` +
           `(UI_IN posted ${show(got.map(h8))}); the words are cleared, the input not taken`;
@@ -4647,9 +4783,18 @@ export class PlaySession extends N.NavSession {
   // is at the finder from the application's start. With the state at 0 PLAY fixes the monitor; S-OUTDISP then answers
   // for the EVF only until that
   eye_at_start() { this.set_eye(EYE_STATE.evf); }
-  // H-EYESTATE or S-EYEWORD: the eye sensor's state (EYE_STATE's), as the switch sets it
+  // H-EYESTART (src/lab/eye.mjs; E143, E146): the eye sensor's driver, where its pin set-up and its chip's bus are there
+  // (the bus and the deferred calls come with the body IO expander's task, H-IOEXPTASK); else H-EYESTATE's setter
+  eye_bring_up() {
+    const f = this.opts.mutant !== 'no-eyedriver' && this.ioexp_task ? eyeFact(this.lab.image) : null;
+    if (!f) return;
+    this.eye_sensor = new EyeSensor(this, f, EYE_WORD, EYE_STATE);
+    this.eye_sensor.bring_up();
+  }
+  // H-EYEPIN, H-EYESTATE or S-EYEWORD: the eye sensor's state (EYE_STATE's), as the switch sets it
   set_eye(state) {
     const lab = this.lab;
+    if (this.eye_sensor) return this.eye_sensor.set(state);        // H-EYEPIN
     if (isUnmapped(EYE_SET)) {
       // S-EYEWORD (kind 3, and E140 and E130): the eye-state setter is not placed on these bodies, so the lab writes
       // the state word the setter writes on E143 (EYE_WORD, placed); nothing native to check it against
@@ -4683,6 +4828,11 @@ export class PlaySession extends N.NavSession {
   chain_sleepers() {
     const lab = this.lab, timed = lab.nk.timed_waiters();
     return [lab.gui_tid, ...(this.camapp?.event_tids() ?? [])].filter((t) => t !== null && timed.includes(t));
+  }
+  // what those tasks wait for: the wait's kind and object of each control block (D: src/lab/appwait.mjs)
+  chain_waits() {
+    const { sim, nk, gui_tid } = this.lab, at = (t, o) => sim.u32(nk.tcb(t) + K.TCB_STATE + o) >>> 16;
+    return [gui_tid, ...(this.camapp?.event_tids() ?? [])].filter((t) => t !== null).map((t) => `${t}:${at(t, 0)}:${at(t, 4)}`).join();
   }
   // H-CHAINREST (a body whose touch wake sleeps, chain_sleeps, src/lab/nav.mjs: E146, E147): inside a step whose post-condition is
   // the end of a chain those tasks run (the display switch's re-entry, under control camapp 3 the application's own
@@ -4722,8 +4872,13 @@ export class PlaySession extends N.NavSession {
   // CHAIN_LIMIT_NS; a change that has not come by then fails the switch's check. seen: the transactions before the
   // step; changed: () => the output change is there. Returns {ns, slices}. The mutant no-chain-rest leaves it out
   // (test/test_eyeplay.mjs)
-  tra_rest(label, seen, changed) {
-    const lab = this.lab, t0 = lab.lab_time(), waiting = () => this.camapp.tra_native.some((x) => x[2] === null && !seen.has(x));
+  // It runs too where the change has not been made and one of the chain's tasks stands in another wait than before the
+  // step (stood: chain_waits() then): within a second of a movie recording's start, with the menu opened and closed, the
+  // GUI's task of E146 waits for the DISPLAY task's answer (its receive from queue 0x109 below 0x508000cc), and the
+  // DISPLAY task for its device (flag 0x103, 1 s at most), when the settle returns (X; test/test_walkfound.mjs)
+  tra_rest(label, seen, changed, stood = null) {
+    const lab = this.lab, t0 = lab.lab_time();
+    const waiting = () => this.camapp.tra_native.some((x) => x[2] === null && !seen.has(x)) || (stood !== null && !changed() && this.chain_waits() !== stood);
     let slices = 0;
     if (changed() || !waiting() || this.opts.mutant === 'no-chain-rest') return { ns: 0, slices };
     while ((!changed() || waiting()) && lab.lab_time() - t0 < CHAIN_LIMIT_NS) {
@@ -4798,8 +4953,11 @@ export class PlaySession extends N.NavSession {
     if (this.opts.mutant === 'wait-one-slice') return super.wait(ms, tag);
     if (tag === null) this.begin(`${String(this.steps.length).padStart(2, '0')}-WAIT:${ms}`);
     return this.wait_until(this.lab.lab_time() + Math.trunc(ms * 1000000), tag || `WAIT:${ms}`, true, { slice_ms: WAIT_SLICE_MS, between: () => this.wait_tick(),
-      ...(this.sleep || this.camapp?.sleeper ? { stop: () => this.sleep_due() !== null || this.sleep_over() } : {}) });     // (the camera's own sleep ends it)
+      ...(this.sleep || this.camapp?.sleeper ? { stop: () => this.power_off_due() || this.sleep_due() !== null || this.sleep_over() } : {}) });     // (the camera's own sleep ends it)
   }
+  // Every wait of lab time ends where the application has called for a power-off of its own (own_off_watch): the follow
+  // (power_down) runs on from there. (NavSession's, which the inputs' settles and WAIT_UNTIL come through)
+  wait_until(t_ns, tag, begun, opts = {}) { return super.wait_until(t_ns, tag, begun, { ...opts, stop: opts.stop ?? (() => this.own_off !== null && this.power_off_due()) }); }
   // S-STANDBY's time limit passed (standby.mjs): the application powers the camera off. The step ends there and the
   // Player follows the power-off to its last write (power_down), as at the lever's off
   sleep_over() { return !!this.camapp?.sleeper?.over; }
@@ -4921,7 +5079,7 @@ export class PlaySession extends N.NavSession {
     const screen = u32(object + 12) & 0xFFFF, flags = u32(u32(GUI_TOUCH.table + 4 * screen) + 12);
     return { screen, mask: SCREEN_FLAG_BITS.reduce((m, bit, k) => (u32(flags + 4 * k) === 1 ? m | bit : m), 0) };
   }
-  tp_mask_check(watch, problems, off = false) {
+  tp_mask_check(watch, problems, off = false, hdmi = false) {
     if (watch === null) return null;
     watch.stop();
     if (off) return null;                                          // no display: no screen is built
@@ -4930,6 +5088,9 @@ export class PlaySession extends N.NavSession {
     // the touch panel switched off (MODE_TOUCH_PANEL_ONOFF not 1): the GUI's set returns at once and nothing writes the mask,
     // which the driver's start left 0 (D: E143 0x5126dcf2; X)
     if (mask === 0 && log.length === 0 && this.get(GUI_TOUCH.setting) !== 1 && this.opts.mutant !== 'touch-off-unread') return { screen: up?.screen ?? null, mask: h8(mask), writes, touch_setting: 0 };
+    // the HDMI output open too: the GUI sets no mask, and the touch module's stands as after a plug on the TFT (X:
+    // E143, E146 and E147; docs/hle-gaps/4.9.md 4.9.9)
+    if (hdmi && mask === TP_MASK_START && log.every(([v]) => v === TP_MASK_START)) return { screen: up?.screen ?? null, mask: h8(mask), writes };
     if (up !== null && mask === up.mask) return up.screen === SCREEN_LIVE_VIEW ? null : { screen: up.screen, mask: h8(mask), writes };
     const g = up === null ? -1 : log.map(([v]) => v).lastIndexOf(up.mask), after = g < 0 ? [] : log.slice(g + 1);
     if (mask === TP_MASK_START && after.length && after.every(([v, t]) => v === TP_MASK_START && t !== log[g][1])) return { mask: h8(mask), writes };
@@ -4963,13 +5124,13 @@ export class PlaySession extends N.NavSession {
     // the mutant resend-return expects a return address no send has (test/test_eyeswitch.mjs's control)
     const sends = D.K3 ? [] : lab.resend_palettes(want, this.opts.mutant === 'resend-return' ? 0 : undefined);
     let eye = null;
-    // H-EYESTATE on every switch (fix3; LV too): the eye state follows the shown device (lv-no-eyestate
+    const np0 = lab.panels.length;
+    this.device = this.asked = want;       // S-OUTDISP's answer from here on: with H-EYEPIN the event is taken inside set_eye
+    // H-EYEPIN or H-EYESTATE on every switch (fix3; LV too): the eye state follows the shown device (lv-no-eyestate
     // skips it for LV; eye-inverted swaps the states)
     if (cause === 'eye' || this.opts.mutant !== 'lv-no-eyestate') {
       eye = this.set_eye(this.opts.mutant !== 'eye-inverted' ? lookup(EYE_STATE, want) : 3 - lookup(EYE_STATE, want));
     }
-    this.device = this.asked = want;
-    const np0 = lab.panels.length;
     const info = this.connect(want);
     // S-PLAYSEQ's answer to the redraw the 131 asked for: until the single frame's callback posts its end the GUI is in
     // 0x0106 (SS_COMMON/ID_ST_CHANGE_OUTLINE), from which it goes back to the screen it left (docs/hle-gaps/4.9.md 4.9.10)
@@ -5022,9 +5183,16 @@ export class PlaySession extends N.NavSession {
     // app-return-unheld leaves the rule out
     const returned = state0 !== STATE_SHOOTING && lab.state() === STATE_SHOOTING && panel1 === SHOOT_PANEL && this.opts.mutant !== 'app-return-unheld'
       && lab.events.slice(ev0).some(([k, msg, from, to]) => k === 'state' && msg === h4(GUI_TO_SHOOTING) && from.startsWith(h4(state0)) && to.startsWith(h4(STATE_BLACK_SCREEN)));
+    // The GUI may itself leave its screen for the shooting screen in the switch: the ART, SCN and movie selections of
+    // E130 and E140 on the connect message, by its own state log, and the mode's name that a turn of the mode dial shows
+    // for about two seconds on E118, E120, E130 and E140 (0x0109, SS_COMMON/ID_ST_CA_REQ_DISP_RES; X,
+    // docs/model-survey.md finding 212). The switch then holds the re-entry to the shooting screen with the mode's panel
+    // on it (10, 11 for a movie, 165). The mutant connect-return-unheld leaves the rule out
+    const back = lab.state() === STATE_SHOOTING && !!panel1 && this.opts.mutant !== 'connect-return-unheld' && (state0 === STATE_MODE_NAME
+      || (state0 !== STATE_SHOOTING && lab.events.slice(ev0).some(([k, msg, from, to]) => k === 'state' && msg === h4(N.CONNECT_MESSAGE) && from.startsWith(h4(state0)) && to.startsWith(h4(STATE_SHOOTING)))));
     const same = state0 === 0x0401 ? SCP_STATES.includes(lab.state())
       : recview ? lab.state() === STATE_SHOOTING && panel1 === SHOOT_PANEL
-        : prompt || returned || (lab.state() === state0 && panel1 === panel0);
+        : prompt || returned || back || (lab.state() === state0 && panel1 === panel0);
     if (!same) {
       const left = recview ? `the shooting screen the application re-enters from S2's rec view (${h4(STATE_SHOOTING)} panel ${SHOOT_PANEL})` : `the screen the switch left (${h4(state0)} panel ${panel0})`;
       problems.push(`the re-entry landed on GUI state ${h4(lab.state())} panel ${panel1}, not ${left}` +
@@ -5088,7 +5256,7 @@ export class PlaySession extends N.NavSession {
     // monpins-selfie, lvstate-default and lvstate-prop-only are the start's, A-MONPINS-2's and H-LVSTATE's; wait-one-slice a WAIT's,
     // input-one-slice an input's settle's; lv-scaled is H-REQ's fixed layout, lv_geometry; hist-unfollowed hist_message's;
     // change-standin K-CHGTASK's, kernel_display)
-    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed', 'sequence-reader-2', 'output-unfollowed', 'touch-off-unread', 'change-standin'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
+    if (this.opts.mutant && !['through-no-resend', 'bgdraw-stand-in', 'no-chain-rest', 'monpins-selfie', 'lvstate-default', 'lvstate-prop-only', 'wait-one-slice', 'input-one-slice', 'lv-scaled', 'hist-unfollowed', 'sequence-reader-2', 'output-unfollowed', 'touch-off-unread', 'change-standin', 'no-eyedriver', 'refused-unread'].includes(this.opts.mutant)) throw new ValueError(`display switch: the mutant ${show(this.opts.mutant)} is the lab's own switch's, which control camapp 3 does not make`);
     if (BOARD.vsc.kind === 3) throw new ValueError(`display switch under control camapp 3 on ${MODEL} (VSC kind 3): the channel's line time at the firmware's own open is not set`);
     const state0 = lab.state();
     const panel0 = lab.panels.length ? lab.panels[lab.panels.length - 1][1] : null;
@@ -5100,21 +5268,25 @@ export class PlaySession extends N.NavSession {
     const layout0 = lab.b2_snapshot(), opened0 = lab.sim.u32(D.OPENED_WORD) >>> 0, prop0 = lab.props.get(lab.prop_device);
     const seq9 = this.sequence_reader_watch();
     lab.native_open_begin(want);
-    const seen = new Set(this.camapp.tra_native);
+    const seen = new Set(this.camapp.tra_native), stood = this.chain_waits();
     this.device = this.asked = want;                               // S-OUTDISP's answer from here on (off the normal position)
     const state = lookup(EYE_STATE, want), eye0 = lab.sim.read(EYE_WORD, 1)[0];
     const eye = this.set_eye(state);                               // H-EYESTATE
     this.settle(`SWITCH:${want}`);                                 // S-PROP follows CapIod's write (camapp.mjs prop_follow)
     this.camapp.pump();
     const chain = this.chain_rest(`SWITCH:${want}`);              // H-CHAINREST: the output change's sleeps
-    const waited = this.tra_rest(`SWITCH:${want}`, seen, () => lab.sim.u32(D.OPENED_WORD) >>> 0 !== opened0 && lab.props.get(lab.prop_device) !== prop0);
+    const refused = () => this.camapp.tra_native.some((x) => x[0] === TRA_OUTPUT_DEVICE && !seen.has(x) && x[2] !== null && x[2] >>> 0 === TRA_REFUSED);
+    const waited = this.tra_rest(`SWITCH:${want}`, seen, () => refused() || (lab.sim.u32(D.OPENED_WORD) >>> 0 !== opened0 && lab.props.get(lab.prop_device) !== prop0), stood);
     seq9.stop();
     lab.harvest();
     const trace = lab.b2_trace.slice(b0), names = trace.map((t) => t[1]);
     const vt20 = trace.filter((t) => t[1] === 'vt+20 ret').map((t) => t[2]);
     const states = trace.filter((t) => t[1] === 'SetConnectState').map((t) => t[2]);
     const layout = lab.b2_snapshot(), opened = lab.sim.u32(D.OPENED_WORD) >>> 0, prop = lab.props.get(lab.prop_device);
-    const errlog = lab.kernel.errors.slice(err0).filter(([c]) => !D.EXPECTED_ERRLOG.has(c));
+    // where nothing was on (the monitor turned to the body, the eye away), the firmware sets the EVF's two palettes once
+    // more as it opens it, and notes each as set already, at level 3 (D: 0x501dc785..0x501dc7a7; X: the same two lines
+    // where a press of MENU opens the EVF there)
+    const errlog = lab.kernel.errors.slice(err0).filter(([c]) => !D.EXPECTED_ERRLOG.has(c) && !(c === PALETTE_AGAIN && opened0 === 0));
     const reads = lab.module9_reads.slice(m9).map(([, site]) => site);
     const shown = trace.map((t) => [t[1], '0x' + t[2].toString(16), typeof t[3] === 'number' ? '0x' + t[3].toString(16) : t[3]]).slice(0, 24);
     const problems = [];
@@ -5128,6 +5300,15 @@ export class PlaySession extends N.NavSession {
     const base = { cause, native: true, ...(chain.slices ? { chain_rest: chain } : {}), ...(waited.slices ? { tra_rest: waited } : {}), opened: [h8(opened0), h8(opened)], property: prop, layout_before: layout0, layout_after: layout,
       screen: { from: [h4(state0), panel0], to: [h4(lab.state()), panel1] },
       connect_trace: shown, module9_reads: reads.map(h8), eye, engine: lab.exec_history.length - e0, panels_on_connect: lab.panels.slice(np0).map(([, p]) => p) };
+    // The components refuse the output change while a release runs (TRA 588 answers TRA_REFUSED); the application asks
+    // again at the release's end, and follow_output follows it there (X: E143, E146, E147; docs/hle-gaps/4.7.md
+    // 4.7.70). The mutant refused-unread takes the refusal for a change gone wrong, as the lab did
+    if (refused() && opened === opened0 && prop === prop0 && layout.connect === layout0.connect && !this.camapp.end_rest() && this.opts.mutant !== 'refused-unread') {
+      if (problems.length) throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): ` + problems.join('; '));
+      this.device = from;                                          // (asked stays the display the user looks at)
+      return this.end(`${cause} -> SWITCH:${want} (not yet)`, 'display', [], [], { device: from, switch: { ...base, changed: false, problems }, state_from: h4(state0),
+        switch_unmade: `${cause}: the camera keeps its display, the ${from}, until the exposure under way is done` });
+    }
     if (!names.includes('ConnectChangePlay') && opened === opened0 && prop === prop0 && layout.connect === layout0.connect) {
       // the application made no output change on the eye sensor's event
       if (problems.length) throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): ` + problems.join('; '));
@@ -5151,15 +5332,16 @@ export class PlaySession extends N.NavSession {
     }
     // the eye off the finder with the monitor turned to the body: no output, the application's own answer (D, its
     // no-output branch at position 5)
-    const off = want === 'tft' && prop === 0 && opened === 0 && this.output_choice() === 'none', connect = off ? 0 : lookup(CONNECT_STATE, want);
+    const off = want === 'tft' && prop === 0 && opened === 0 && this.output_choice() === 'none', hdmi = (opened0 & D.HDMI_MASK) >>> 0;
+    const connect = off ? 0 : lookup(hdmi ? HDMI_CONNECT_STATE : CONNECT_STATE, want), mask = (hdmi | d.mask) >>> 0, of = d.prop | (hdmi ? HDMI_PROP : 0);
     if (off) base.output = 'none';
-    if (!off && opened !== d.mask) problems.push(`the firmware's output change left the opened word ${h8(opened)} (${h8(opened0)} before), not the ${want}'s ${h8(d.mask)}`);
-    if (!off && prop !== d.prop) problems.push(`the output-device property is ${show(prop)}, not the ${want}'s ${d.prop}`);
+    if (!off && opened !== mask) problems.push(`the firmware's output change left the opened word ${h8(opened)} (${h8(opened0)} before), not the ${want}'s ${h8(mask)}`);
+    if (!off && prop !== of) problems.push(`the output-device property is ${show(prop)}, not the ${want}'s ${of}`);
     if (!names.includes('ConnectChangePlay')) problems.push('ConnectChangePlay did not run (the application sent the GUI no 131)');
     if (vt20.length && vt20[vt20.length - 1] !== 0) problems.push(`ChangeOutline vt+20 returned ${show(vt20)}`);
     if (!states.length || states[states.length - 1] !== connect) problems.push(`SetConnectState ${show(states)}, expected ${connect}`);
     if (layout.connect !== connect) problems.push(`connect state ${show(layout.connect)}, expected ${connect}`);
-    const tp_mask = this.tp_mask_check(tp_watch, problems, off);
+    const tp_mask = this.tp_mask_check(tp_watch, problems, off, hdmi !== 0);
     if (tp_mask) base[tp_mask.screen ? 'tp_mask_screen' : 'tp_mask_race'] = tp_mask;
     if (problems.length) throw new PlayError(`SWITCH:${want} (the firmware's own, control camapp 3): ` + problems.join('; ') + `; trace ${show(shown)}`);
     if (!off) lab.device = want;
@@ -5188,7 +5370,10 @@ export class PlaySession extends N.NavSession {
     lab.tp_touch = { action, x, y, held_ns: now - (lab.tp_down_ns ?? now) };
     lab.tp_flip = this.opts.mutant !== 'no-flip';                    // no-flip: E143's raw y served unflipped
     const g0 = lab.gestures.length, s0 = lab.tp_status.length, r0 = lab.tp_reads.length;
-    if (lab.tp_int) {                                  // A-TPINT: the controller's INT low; IRQ 132 sets the flag
+    // A-TPINT: the controller's INT low; IRQ 132 sets the flag. No sample and no INT from a controller the driver has put
+    // to sleep or while it has the panel closed (tp_deaf; the mutant tp-never-stops: all the same)
+    if (lab.tp_deaf() && this.opts.mutant !== 'tp-never-stops') lab.tp_slave = null;
+    else if (lab.tp_int) {
       lab.tp_int.gio.setLevel(lab.tp_int.pin, 0);
       lab.tp_int.raised++;
     } else {                                           // S-TPINT
@@ -5438,9 +5623,10 @@ export class PlaySession extends N.NavSession {
     const base = this.scene ?? this.new_scene();
     const no = drive ? zoomDriveRefusal(base.lens.mount) : null;
     if (no !== null) throw new ValueError(no);
-    const next = { ...SC.applySceneChange(this.zoom_now(base) ?? base, c), liveview: base.liveview, captures: base.captures, clips: base.clips, frame_no: base.frame_no };
+    const next = { ...SC.applySceneChange(this.zoom_now(base) ?? base, c, lab.lab_time() / 1e9), liveview: base.liveview, captures: base.captures, clips: base.clips, frame_no: base.frame_no };
     if (want !== null) next.liveview = want;
     if (next.meter === 'frame' && !this.camapp?.can_meter()) throw new ValueError(`scene: meter frame: ${this.camapp ? `the metering job of ${MODEL} is not read (S-METER)` : 'the camera application does not run'}`);
+    if (next.hot_pixels && !this.camapp?.take?.still) throw new ValueError(`scene: hot_pixels on: the lab makes a still's Bayer frame only where TAKE_MAIN's still states run (${this.camapp ? `not on ${MODEL}` : 'the camera application does not run'}; docs/hle-gaps/4.3.md 4.3.108)`);
     this.begin(`${String(this.steps.length).padStart(2, '0')}-S-SCENE`);
     this.scene = next;
     if (drive !== null) this.zoom_run(drive);
@@ -5476,7 +5662,7 @@ export class PlaySession extends N.NavSession {
     const d = this.zoom_drive;
     if (!d || !sc?.lens.mount) return null;
     const { focal_mm } = zoomDriveAt(sc.lens.mount, d, this.lab.lab_time());
-    return focal_mm === sc.lens.focal_mm ? null : SC.zoomTo(sc, focal_mm);
+    return focal_mm === sc.lens.focal_mm ? null : SC.zoomTo(sc, focal_mm, this.lab.lab_time() / 1e9);
   }
   // The native lens (lens.mjs) moved to another zoom step, which it tells the camera in its next state reply, up to 100 ms
   // after: the exposure is planned again then (zoom_tick), as the plan made at the move is the step before's (X, E143
@@ -5505,20 +5691,25 @@ export class PlaySession extends N.NavSession {
     if (zoomDriveAt(this.scene.lens.mount, this.zoom_drive, this.lab.lab_time()).end) this.zoom_drive = null;
     return due || next !== null;
   }
-  // S1 down: focus on the layer under the AF point (AF OK), or AF NG, or, where the release's S1 runs no AF (the camera
-  // application's focus mode, camapp.mjs HALF_AF), nothing: the lens stays where it is; S2 down: a capture with the
+  // S-SCENE's autofocus: on the person whose face or eye the AF library aims at (face.mjs aim), or on the detected
+  // subject LAF has chosen, where the camera's subject detection has one (mdet.mjs main_depth), else on the layer under
+  // the AF point (AF OK), or AF NG. At S1, and at the AF the AFL button asks (take.mjs fcs_report)
+  scene_focus() {
+    const sc = this.scene;
+    if (sc === null || !sc.liveview) return null;
+    const [w, h] = this.lv_frame(), z = this.cpu3?.face?.aim()?.depth_m ?? this.camapp?.mdet?.main_depth() ?? SC.focusAt(sc, this.lab.lab_time() / 1e9, h / w, this.lv_window());
+    if (z === null) sc.af = 'ng';
+    else { sc.lens.focus_m = z; sc.af = 'ok'; SC.touchScene(sc); }
+    return { af: sc.af, focus_m: sc.lens.focus_m };
+  }
+  // S1 down: that focus, or, where the release's S1 runs no AF (the camera application's focus mode, camapp.mjs HALF_AF),
+  // nothing: the lens stays where it is; S2 down: a capture with the
   // exposure in use (on S-TAKEPIC's native route at the capture's start instead); REC down: a clip starts or ends.
   scene_key(cid, action) {
     const sc = this.scene;
     if (sc === null || !sc.liveview || action !== 'down') return null;
-    const t = this.lab.lab_time() / 1e9;
     if (cid === 's1' && this.camapp?.s1_af === false) return { af: sc.af, focus_m: sc.lens.focus_m, half_af: false };
-    if (cid === 's1') {
-      const [w, h] = this.lv_frame(), z = SC.focusAt(sc, t, h / w, this.lv_window());
-      if (z === null) sc.af = 'ng';
-      else { sc.lens.focus_m = z; sc.af = 'ok'; SC.touchScene(sc); }
-      return { af: sc.af, focus_m: sc.lens.focus_m };
-    }
+    if (cid === 's1') return this.scene_focus();
     if (cid === 's2') {
       // S-TAKEPIC's native route: the release takes the scene when its capture starts (camapp.mjs takepic_start), which
       // is after this press (50 ms on E143, X; the self-timer's delay) or has none (a touch release), and a press that
@@ -5541,18 +5732,32 @@ export class PlaySession extends N.NavSession {
   // S-SCENE's capture now, with the exposure in use: recorded, its frame held for the rec view (S-RECVIEW), and the view
   // S-CARD keeps with the picture; null without the live view. noise: the seed of the picture's noise, else the capture's
   // number: not the count of the frames rendered so far, which a --replay has lower. camera: the exposure the picture is
-  // taken with, else S-EXPOSE's plan (a scene whose exposure is set by hand keeps its own)
-  scene_capture(noise = null, camera = null) {
+  // taken with, else S-EXPOSE's plan (a scene whose exposure is set by hand keeps its own). lab_ns: the time of the scene,
+  // now but for Live ND's frames (camapp.mjs takepic_nd_expose). flash: the light {gv} the flash on the shoe gives to it
+  // (scene.mjs A-FLASHLIGHT), null without one
+  scene_capture(noise = null, camera = null, lab_ns = this.lab.lab_time(), flash = null) {
     if (this.scene === null || !this.scene.liveview) return null;
-    const sc = camera ? { ...this.scene, exposure: { ...this.scene.exposure, camera } } : this.scene;
-    const e = SC.exposureOf(sc), lab_ns = this.lab.lab_time();
-    const cap = { n: sc.captures.length + 1, lab_ns, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, ev_offset: +e.ev_offset.toFixed(2), focus_m: sc.lens.focus_m, af: sc.af };
+    const { open, ...plan } = this.scene.exposure.camera ?? {}, taken = camera ?? (this.scene.exposure.camera ? plan : null);
+    // (open: the live view's aperture alone)
+    const sc = taken || flash ? { ...this.scene, ...(taken && { exposure: { ...this.scene.exposure, camera: taken } }), ...(flash && { flash }) } : this.scene;
+    const e = SC.exposureOf(sc);
+    const cap = { n: sc.captures.length + 1, lab_ns, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, ev_offset: +e.ev_offset.toFixed(2), focus_m: sc.lens.focus_m, af: sc.af, ...(flash && { flash }) };
     sc.captures.push(cap);
     // window: the Digital Tele-converter's (record_picture takes the shot record's ratio where TAKE filled one); magnify
     // is the live view's alone
     const view = { scene: structuredClone({ ...sc, captures: [], clips: [] }), t: lab_ns / 1e9, frame_no: noise ?? cap.n, capture: cap, window: this.tele_window() };
     this.capture_frame = this.scene_render(lab_ns / 1e9, sc, view.window, null, view.frame_no);
     return view;
+  }
+  // S-LIVEEXP: the view of the scene over a part of a long exposure, from one lab time to another, at the camera's aperture
+  // and ISO: the light of that time alone, a moving layer smeared over it. A scene whose exposure is set by hand keeps its
+  // aperture and ISO. flash: as scene_capture's. No capture of its own; null without the live view
+  scene_span(from_ns, to_ns, { aperture, iso }, noise, flash = null) {
+    const sc = this.scene;
+    if (sc === null || !sc.liveview) return null;
+    const own = sc.exposure.mode === 'auto' ? { aperture, iso } : { aperture: sc.lens.aperture, iso: sc.exposure.iso };
+    const exposure = { ...sc.exposure, mode: 'auto', camera: { ...own, shutter_s: (to_ns - from_ns) / 1e9 } };
+    return { scene: structuredClone({ ...sc, exposure, captures: [], clips: [], ...(flash && { flash }) }), t: (from_ns + to_ns) / 2e9, frame_no: noise, window: this.tele_window() };
   }
   // window: the part of the frame drawn (lvarea.mjs), by default the live view's now; into: a buffer for the rows
   // (SC.frameBuffer), else the frame has one of its own; noise: its seed (a capture's), else a still scene's own
@@ -5566,16 +5771,22 @@ export class PlaySession extends N.NavSession {
   // The part of the sensor the live view shows now (lvarea.mjs: magnify's area, else the Digital Tele-converter's), null
   // for all of it, without a call of the firmware. The mutant lv-unzoomed ignores magnify and tele-unzoomed the converter,
   // as the lab did before (test/test_lvloupe.mjs's controls)
-  lv_window() {
-    const magnify = this.opts.mutant === 'lv-unzoomed' ? null : LV.magnifyWindow(this.lab.sim, LV.zoomFns(this.lab.image).magnify, this.lv_tele?.magnify);
-    return magnify ?? this.tele_window();
+  lv_window() { return this.lv_magnify() ?? this.tele_window(); }
+  // magnify's part alone, null while it shows no enlarged picture; with one H-REQ's rectangle is the whole view
+  // (lv_geometry)
+  lv_magnify() {
+    if (this.opts.mutant === 'lv-unzoomed') return null;
+    const g = this.lv?.full ? this.lv.geometry : null;
+    return LV.magnifyWindow(this.lab.sim, LV.zoomFns(this.lab.image).magnify, this.lv_tele?.magnify, g?.src.map((n, i) => n / g.frame[i]));
   }
+  // (the mutant magnify-in-aspect keeps the aspect ratio's rectangle, as the lab did before 4.2.22)
+  lv_full() { return this.opts.mutant !== 'magnify-in-aspect' && this.lv_native() && this.lv_magnify() !== null; }
   tele_window() { return this.lv_tele === null || this.opts.mutant === 'tele-unzoomed' ? null : LV.teleWindow(this.lv_tele.on, this.lv_tele.ratio); }
-  // a picture's view (an HDR merge's: its captures' views) with the converter's ratio (percent) TAKE left in the shot's
+  // a picture's view (an HDR merge's, a focus stack's: its captures' views) with the converter's ratio (percent) TAKE left in the shot's
   // record, null where none is read
   view_tele(view, ratio) {
     if (ratio === null || this.opts.mutant === 'tele-unzoomed') return;
-    for (const v of [view, ...(view.merge ?? [])]) v.window = LV.teleWindow(1, ratio);
+    for (const v of [view, ...(view.merge ?? view.stack ?? [])]) v.window = LV.teleWindow(1, ratio);
   }
   // The converter's two settings and, on the bodies that keep magnify in settings (E118, E120, E122: facts.mjs
   // liveZoom, docs/model-survey.md finding 187), its three: read with the application's getter at each attach, then
@@ -5604,12 +5815,15 @@ export class PlaySession extends N.NavSession {
   lv_frame() { return this.lv_native() ? LV.SENSOR_FRAME : D.LV_SCALED[this.device][0]; }
   lv_native() { return this.opts.mutant !== 'lv-scaled' && LV.areaFns(this.lab.image) !== undefined; }
   // H-REQ's geometry on the lab's device now: the frame, the crop of it shown ([x, y], [w, h]) and the rectangle of the
-  // display it fills ([w, h], [x, y]); pixel where the panel's are not square (lvarea.mjs pixelShape)
+  // display it fills ([w, h], [x, y]); pixel where the panel's are not square (lvarea.mjs pixelShape). While magnify
+  // shows its picture the rectangle is the whole view, or with the HDMI output open the whole panel (D, E143
+  // 0x50452c05..0x50452c2f; docs/hle-gaps/4.2.md 4.2.22): the application's histogram lies inside either
   lv_geometry() {
-    const frame = this.lv_frame();
-    let area = this.lv_native() ? this.hist_area(D.DEVICE[this.device].mask) : null;
+    const frame = this.lv_frame(), full = this.lv_full(), panel = MODEL_INFO.panels[this.device];
+    let area = this.lv_native() && !full ? this.hist_area(D.DEVICE[this.device].mask) : null;
     if (area === null && this.lv_native()) area = LV.lvArea(this.lab, this.device);
-    if (area !== null && !area.asked && this.hdmi_view?.open()) area = LV.areaOn(area, MODEL_INFO.panels[this.device]);   // (the area is the HDMI output's)
+    if (area !== null && !area.asked && this.hdmi_view?.open()) area = full ? { size: panel, at: [0, 0] } : LV.areaOn(area, panel);   // (the area is the HDMI output's)
+    else if (full && area !== null) area = { ...area.full, pixel: area.pixel };
     if (area === null) { const [src, size, at] = this.lab.lv_scaled(this.device); return { frame, crop: [0, 0], src, size, at }; }
     const { size, at, pixel = 1 } = area, [crop, src] = LV.sensorCrop([size[0] * pixel, size[1]], frame);
     return { frame, crop, src, size, at, ...(pixel !== 1 && { pixel }) };
@@ -5633,20 +5847,56 @@ export class PlaySession extends N.NavSession {
     if (D.K3 && !in_event && lv.device === this.device && this.opts.mutant !== 'k3-no-img1' && !this.lab.k3_attached(this.device, lv.start)) {
       this.k3_attach(lv.geometry);
     }
-    if (this.recview_hold || this.playview_hold) return;   // S-RECVIEW / S-PLAYVIEW: the shown capture stays
+    if (this.recview_hold || this.playview_hold || this.live_frame) return;   // S-RECVIEW / S-PLAYVIEW / S-LIVEEXP: the shown capture stays
     const direct = in_event ? lv.address : null;
     if (this.through_off) {                        // S-THROUGH: black until the application starts the through image
       if (lv.key !== 'through off') { lv.key = 'through off'; this.lv_load(this.black_frame(), direct); }
       return;
     }
     const { step, t } = this.scene_step();
+    this.aperture_follow();
     const key = SC.sceneKey(sc), window = this.lv_window();   // the scene's fields (recomputed only after a change), the step
-    if (key === lv.key && step === lv.step && deepEqual(window, lv.window)) return;
-    lv.key = key; lv.step = step; lv.window = window;
+    const fresh = key !== lv.key || !deepEqual(window, lv.window), asked = this.nd_asked(sc, in_event);
+    if (!fresh && step === lv.step && asked === lv.asked) return;
+    lv.key = key; lv.step = step; lv.window = window; lv.asked = asked;
     if (window !== null) this.lv_zoomed = true;
     // each of these frames is in the bank before the next is rendered, so they share one buffer
     this.lv_bytes = SC.frameBuffer(...this.lv_frame(), undefined, this.lv_bytes);
-    this.lv_load(this.scene_render(t, sc, window, this.lv_bytes), direct);
+    this.lv_load(this.nd_frame(step, sc, window, asked, fresh) ?? this.scene_render(t, sc, window, this.lv_bytes), direct);
+  }
+  // Live ND with LV Simulation (ndlive.mjs, A-NDLV-1; docs/hle-gaps/4.2.md 4.2.20): how many of its frames the firmware
+  // asks a moving scene's live view to be made of, 0 for none. Inside a device event, where the firmware may not be
+  // called, the last answer. The mutant nd-lvsharp does not ask (test/test_ndlive.mjs's control)
+  nd_asked(sc, in_event) {
+    if (!SC.moves(sc) || this.opts.mutant === 'nd-lvsharp') return 0;
+    return in_event ? this.lv.asked ?? 0 : askedFrames(this.lab);
+  }
+  // ... and the mean of them; null where it is one frame alone. fresh: the scene, its exposure or its window changed, or
+  // another picture was shown: the frames are counted from here
+  nd_frame(step, sc, window, count, fresh) {
+    const now = step * ND_FRAMES_A_STEP;
+    if (count < 2) { this.lv_nd = null; return null; }
+    if (fresh || this.lv_nd?.count !== count) this.lv_nd = { count, first: now, kept: fresh ? null : this.lv_nd?.kept ?? null, frames: 1 };
+    const nd = this.lv_nd, numbers = framesOf(now, count, nd.first);
+    nd.frames = numbers.length;
+    if (numbers.length < 2) return null;
+    this.scene.frame_no += 1;
+    this.lv_nd_shown = true;
+    const { kept, picture } = SC.meanFrame(nd.kept, sc, ...this.lv_frame(), numbers, SCENE_STEP_NS / ND_FRAMES_A_STEP / 1e9, this.scene.frame_no, 2, window, this.lv_bytes);
+    nd.kept = kept;
+    return picture;
+  }
+  // The live view's blur follows the lens's aperture where the body's lens driver runs (lens.mjs, lensmcu.mjs stopTo;
+  // docs/hle-gaps/4.7.md 4.7.70): wide open, the plan's f-number while PREVIEW holds it closed. A movie keeps the
+  // plan's: the firmware sends the lens no aperture drive for it in the lab (X), where a camera films at the set
+  // aperture (I). The mutant preview-ignored has the plan's all the time, the picture before
+  aperture_follow() {
+    const cam = this.scene?.exposure.camera;
+    if (!cam) return;
+    const open = this.lens && !this.movie_shooting() && this.opts.mutant !== 'preview-ignored' ? this.lens.mcu.fnumber() : null;
+    if ((cam.open ?? null) === open) return;
+    if (open === null) delete cam.open; else cam.open = open;
+    SC.touchScene(this.scene);
   }
   // What the live-view plane shows in place of the scene, in words, or null while it shows the scene: a capture or a card
   // image held (S-RECVIEW, S-PLAYVIEW; the frame's sha), black (S-THROUGH), or, on kind 1, IMG1 off or at another buffer
@@ -5655,7 +5905,7 @@ export class PlaySession extends N.NavSession {
   // back at the next composite (scene_frame), so it counts as the scene
   scene_covered() {
     const { lab, lv } = this, img = lab.img;
-    if (this.recview_hold || this.playview_hold) return `held ${img?.sha256}`;
+    if (this.recview_hold || this.playview_hold || this.live_frame) return `held ${img?.sha256}`;
     if (this.through_off) return 'black';
     if (BOARD.vsc.kind !== 1 || lv === null || lv.device !== this.device || !img?.bus) return null;
     const m = lab.sim.m.devices.vsc.ch[lookup(D.DEVICE, lv.device).channel].m, at = (m[IMG1_DMASADR / 4] << 4) >>> 0;
@@ -5672,6 +5922,18 @@ export class PlaySession extends N.NavSession {
     if (sc === null || !sc.liveview || lv === null || !this.capture_frame) return;
     this.lv_load(this.capture_frame);
     this.recview_hold = true;
+  }
+  // S-LIVEEXP: the picture ([w, h, rows]) of LIVE TIME or LIVE COMP so far in the live view's plane, in place of the scene until
+  // null. On the camera REC_PREPRO's development, which the lab does not run, goes to the same plane (IMG1) by the TH API
+  scene_liveexp(picture) {
+    const lv = this.lv;
+    if (picture === null) {
+      if (this.live_frame && lv) lv.key = null;
+      this.live_frame = null;
+    } else if (this.scene?.liveview && lv !== null && !lv.play) {
+      this.live_frame = this.fit_frame(picture, lv.geometry);
+      if (!this.through_off && !this.recview_hold && !this.playview_hold) this.lv_load(this.live_frame);
+    }
   }
   // S-RECVIEW on S-TAKEPIC's native route (camapp.mjs recview_draw; docs/hle-gaps/4.1.md 4.1.53): the picture ([w, h,
   // rows]) into the element the application's request names, reduced to the size and at the place the request gives, as
@@ -5800,19 +6062,26 @@ export class PlaySession extends N.NavSession {
   // fills the plane with (Y 0x0b, X). Where the plane shows a part of the display only (playview_geometry without the TH
   // API), the pictures' parts in it
   scene_playindex(cells) {
-    if (cells.length > 0 && this.output_pending()) { this.playview_hold = true; return; }
-    const attach = this.playview_attach(cells.length > 0);
+    this.scene_page(cells.length > 0, ([pw, ph]) => {
+      const [, , rows] = this.black_frame([pw, ph]), page = rows.map((r) => r.map((v, k) => (k & 1 ? v : INDEX_GREY)));
+      for (const { x, y, w, h, frame } of cells) {
+        if (!frame) continue;
+        const [fw, fh, cell] = frame, x0 = (x + ((w - fw) >> 1)) & ~1, y0 = y + ((h - fh) >> 1);
+        if (x0 < 0 || y0 < 0 || x0 + fw > pw || y0 + fh > ph) throw new FirmwareError(`S-PLAYVIEW: the index view's cell ${w} x ${h} at (${x}, ${y}) is not on the ${pw} x ${ph} display`);
+        cell.forEach((r, n) => page[y0 + n].set(r, 2 * x0));
+      }
+      return page;
+    });
+  }
+  // a page over the whole display in the live view's plane (S-PLAYVIEW's index view, S-QRPAGE), held until
+  // scene_playview(null): paint gives its lines for the display's size and a pixel's width by its height; some: whether
+  // anything is to be shown (playview_attach)
+  scene_page(some, paint) {
+    if (some && this.output_pending()) { this.playview_hold = true; return; }
+    const attach = this.playview_attach(some);
     if (attach === null) return;
-    const lv = this.lv;
-    const { size: [pw, ph] } = this.lab.panel_view(lv.device), pixel = this.panel_pixel();
-    const g = this.playview_geometry([pw * pixel, ph]), same = !attach && deepEqual(g, lv.geometry);
-    const [, , rows] = this.black_frame([pw, ph]), page = rows.map((r) => r.map((v, k) => (k & 1 ? v : INDEX_GREY)));
-    for (const { x, y, w, h, frame } of cells) {
-      if (!frame) continue;
-      const [fw, fh, cell] = frame, x0 = (x + ((w - fw) >> 1)) & ~1, y0 = y + ((h - fh) >> 1);
-      if (x0 < 0 || y0 < 0 || x0 + fw > pw || y0 + fh > ph) throw new FirmwareError(`S-PLAYVIEW: the index view's cell ${w} x ${h} at (${x}, ${y}) is not on the ${pw} x ${ph} display`);
-      cell.forEach((r, n) => page[y0 + n].set(r, 2 * x0));
-    }
+    const lv = this.lv, { size: [pw, ph] } = this.lab.panel_view(lv.device), pixel = this.panel_pixel();
+    const g = this.playview_geometry([pw * pixel, ph]), same = !attach && deepEqual(g, lv.geometry), page = paint([pw, ph], pixel);
     const { size: [w, h], at: [x, y] } = g;
     // (kind 3: the request is always the page's own, for the whole view)
     const part = D.K3 || g !== lv.geometry ? [pw, ph, page] : [w, h, page.slice(y, y + h).map((r) => r.subarray(2 * x, 2 * (x + w)))];
@@ -5959,6 +6228,10 @@ export class PlaySession extends N.NavSession {
   through_resend() {
     const lab = this.lab, lv = this.lv, sc = this.scene, by_permit = lab.bgdraw_native && !D.K3;
     if (this.playview_hold) this.playview_kept();
+    if (lv !== null && !lv.play && lv.full !== this.lv_full()) {   // magnify's picture came or went: another rectangle
+      this.lv_area_due = true;
+      if (this.hdmi_view) this.hdmi_view.due = true;
+    }
     if (!this.through_restart && !this.lv_area_due && !by_permit) return false;
     if (['through-no-resend', 'k3-no-img1'].includes(this.opts.mutant) || lv === null || sc === null || !sc.liveview) {
       this.through_restart = this.lv_area_due = false;
@@ -5974,6 +6247,7 @@ export class PlaySession extends N.NavSession {
       this.through_restart = false;
       // while the application's histogram runs IMG1 keeps its area (hist_message), and the setting's waits for its stop
       this.lv_area_due &&= this.lv_native() && this.hist_area(D.DEVICE[lv.device].mask) !== null;
+      lv.full = this.lv_full();
       if (deepEqual(this.lv_geometry(), lv.geometry)) return false;
     } else if (!this.through_restart && !(by_permit && this.lv_area_kept())) return false;   // (IMG1 is playback's)
     this.through_restart = false;
@@ -5995,18 +6269,19 @@ export class PlaySession extends N.NavSession {
   // API's threshold table 0x602c16e4: 1280 for ISO 100). A held picture and a stopped through image have none (D:
   // rec_misc's request leaves the field 0). The mutant peaking-unsent leaves the request as it was before (the control)
   egpk_now() {
-    const lab = this.lab;
-    if (!this.peak_flag || BOARD.vsc.kind !== 1 || this.opts.mutant === 'peaking-unsent' || !this.scene?.liveview || this.through_off || this.recview_hold || this.playview_hold) return null;
-    const read = (kind) => lab.call(STATE_READ, { d0: kind, d1: 0, a0: 0 }, null, null, 200000).d0 & 0xFF;
+    if (!this.peak_flag || D.K3 || this.opts.mutant === 'peaking-unsent' || !this.scene?.liveview || this.through_off || this.recview_hold || this.playview_hold) return null;
     const sv = this.camapp?.plan?.sv ?? Math.round(256 * Math.log2(SC.exposureOf(this.scene).iso / 3.125));
-    return { sv, level: read(PEAKING_KINDS.level), colour: read(PEAKING_KINDS.colour), highlight: read(PEAKING_KINDS.highlight) };
+    const [level, colour, highlight] = ['level', 'colour', 'highlight'].map((n) => this.state_of(PEAKING_KINDS[n]));
+    return { sv, level, colour, highlight };
   }
+  // the camera state of a setting's kind (its low byte), as MVR reads the ones above
+  state_of(kind) { return this.lab.call(STATE_READ, { d0: kind, d1: 0, a0: 0 }, null, null, 200000).d0 & 0xFF; }
   // H-REQ's request again where the peaking changed (the key, a setting, the ISO): on the camera the next frame's
   // request has it. Called at a step's end (CamApp.pump); true when it sent
   peak_resend() {
     const { lab, lv } = this;
     if (lv === null || lv.start === null || lv.device !== this.device || (!this.peak_flag && !lv.egpk)) return false;
-    if (BOARD.vsc.kind !== 1 || !lab.through_permitted(lv.device) || !this.lv_held()) return false;
+    if (D.K3 || !lab.through_permitted(lv.device) || !this.lv_held()) return false;
     this.peak = this.egpk_now();
     if (deepEqual(this.peak, lv.egpk)) return false;
     this.lv_request(lv.geometry);
@@ -6023,8 +6298,8 @@ export class PlaySession extends N.NavSession {
     if (view.picture) return view.picture[0] === w && view.picture[1] === h ? view.picture : resized(view.picture, [w, h]);   // a multiple exposure's sum (rec.mjs multi_sum)
     const src = this.lv_frame(), full = Math.max(w, 2 * Math.round(h * src[0] / src[1] / 2));
     const x = (full - w) >> 2 << 1;
-    // (an HDR merge's: the lab's picture of its captures, A-HDRMERGE-1)
-    const [, , rows] = view.merge ? SC.mergeFrame(view.merge, full, h, view.frame_no) : SC.renderFrame(view.scene, full, h, view.t, view.frame_no, 2, view.window);
+    // (an HDR merge's: the lab's picture of its captures, A-HDRMERGE-1; a focus stack's: S-FOCUSMERGE)
+    const [, , rows] = view.stack ? SC.stackFrame(view.stack, full, h, view.frame_no, 2, this.opts.mutant === 'stack-one') : view.merge ? SC.mergeFrame(view.merge, full, h, view.frame_no) : SC.renderFrame(view.scene, full, h, view.t, view.frame_no, 2, view.window);
     return [w, h, full === w ? rows : rows.map((r) => r.subarray(2 * x, 2 * (x + w)))];
   }
   black_frame([w, h] = this.lv_frame(), luma = 0) {
@@ -6036,9 +6311,10 @@ export class PlaySession extends N.NavSession {
     const lab = this.lab, dev = this.device;
     lab.through_permit(dev, 1);
     this.tele_read();
-    const frame = this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.scene_render(), g = this.lv_geometry();
+    this.aperture_follow();
+    const frame = this.through_off ? this.black_frame() : this.recview_hold ? this.capture_frame : this.live_frame ?? this.scene_render(), g = this.lv_geometry();
     const address = this.lv_load(frame, null, g);
-    this.lv = { device: dev, address, start: null, geometry: null, area: null, egpk: null, key: this.through_off ? 'through off' : null, step: null, window: null };
+    this.lv = { device: dev, address, start: null, geometry: null, full: this.lv_full(), area: null, egpk: null, key: this.through_off ? 'through off' : null, step: null, window: null };
     this.peak = this.egpk_now();
     this.lv_request(g);
     // a write of the aspect ratio or of the EVF's style (the super control panel's too, which stops no through image):
@@ -6095,7 +6371,11 @@ export class PlaySession extends N.NavSession {
     this.lv = null;
     if (this.lv_element !== null) { this.lab.lv_free(SCENE_BANK, this.lv_element); this.lv_element = null; }
   }
-  // the mode dial at the position the build names MOVIE
+  // the body set to film (the mode dial at MOVIE, E147's still / movie switch off still), or a movie being recorded
+  movie_shooting() {
+    const at = this.posswitch_at.get('still_movie'), sw = at === undefined ? null : BY_ID.get('still_movie');
+    return this.dial_at_movie() || !!this.camapp?.filming() || (sw?.status === 'wired' && !/still/i.test(sw.labels[at]));
+  }
   dial_at_movie() { return MODE_DIAL.names[this.mode_index]?.name === 'MOVIE'; }
   // (asked: the display the eye sensor and the LV button ask for, which is not device where the application shows its own)
   status() {
@@ -6135,6 +6415,7 @@ export class PlaySession extends N.NavSession {
       ...(this.lens_mount !== null ? { lens_mount: this.lens_mount } : {}),
       ...(this.acc?.tilt.some((deg) => deg !== 0) ? { tilt: this.acc.tilt.slice() } : {}),       // [roll, pitch], while the camera is not level
       ...(this.sensors?.heading ? { heading: this.sensors.heading } : {}),
+      ...(this.camapp?.take?.shoe?.flash_used ? { flash: this.camapp.take.shoe.flash?.flash ?? null } : {}),       // S-SHOEFLASH, once one was on the shoe
       ...(this.scene !== null ? { scene: { ...SC.sceneReport(this.scene), liveview: this.scene.liveview, captures: this.scene.captures.slice(-5), clips: this.scene.clips.slice(-5) } } : {}) };
   }
   // The page's A15 line: the text while the shown frame rests on A15, else the guard's verdict.

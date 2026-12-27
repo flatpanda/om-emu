@@ -22,7 +22,11 @@
 //                  command 3, which no sender posts, through the API's direct post from the lab) stays: ZOOM_EXEC
 //                  holds one message, the second send waits, and the guard names the queue and the two posts with
 //                  their sender
-//   node emu/test/test_modpost.mjs [units|session]
+//   modpostZoomSession  the zoom requests on another body (modpost_zoom, src/fw/facts-rec.mjs zoomPosts; docs/model-survey.md
+//                  finding 212): a button given the power zoom's function and pressed four times posts one at each press
+//                  (E125 and E137: from the third on, X), taken, ZOOM_EXEC holding none, and S2 takes its picture. The control, with the list emptied: the
+//                  second press fills the queue and the guard stops the session
+//   node emu/test/test_modpost.mjs [units|session|zoom]    (zoom: OM_EMU_MODEL=E120, E118, E125, E130 or E137)
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // TAKE's queue count (0x502ce6ae, d0 the queue: ref_dtq's message count, D; test_take_release.mjs uses it for
 // TAKE_EXEC); TAKE_EXEC and TAKE_FUNC (src/fw/facts.mjs API_TARGETS_E143's targets 6 and 25); the senders' wrappers'
@@ -218,11 +222,40 @@ export async function modpostSession() {
   return { checks, bad };
 }
 
+const POWER_ZOOM = 15130;                       // the function's id in a button's list (X: the values its setting takes)
+export async function modpostZoomSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { openSession } = await import('../host/session.mjs');
+  const { functionButton } = await import('../host/walk.mjs');
+  const { FACTS } = await import('../src/fw/ports.mjs');
+  for (const control of [false, true]) {
+    const s = await openSession({ model: MODEL, nvram: 'off', settle: 400, goOn: true });
+    try {
+      const button = await functionButton(s), ses = s.player.session, ca = ses.camapp, q = FACTS[MODEL].api.queues.ZOOM_EXEC, posts = () => [...ses.steps.flatMap((x) => x.camapp ?? []), ...ca.log].filter(([k, d]) => k === 'modpost' && d.startsWith('ZOOM_EXEC'));
+      s.step('scene:preset=chart');
+      if (control) ca.zoom_posts = [];
+      s.step(`SET:${button.setting}=${POWER_ZOOM}`);
+      let r = null, n = 0;
+      for (; n < 4 && (r = s.step(button.key)).ok; n++);
+      if (control) { ok(!r.ok && n < 4 && /waits on a full queue: queue \d+ .*S-MODPOST passed on \d+ direct posts to it: .*ZOOM_EXEC/.test(r.error ?? ''), `${MODEL}, control, no zoom post taken: ${n} presses, ${r.error?.slice(0, 300)}`); continue; }
+      const taken = posts(), left = ca.modpost_left.get(q) ?? [];
+      ok(r.ok && taken.length >= 2 && taken.length <= 4 && taken.every(([, d]) => /cmd [12] .*: taken as ZOOM/.test(d)) && !left.length, `${MODEL}: ${button.key} pressed ${n} times: ${JSON.stringify(taken).slice(0, 400)}, ${left.length} left, ${r.error?.slice(0, 200)}`);
+      const files = () => ca.images.length, before = files(), shot = s.step('s2');
+      ok(shot.ok && s.step('wait:1500').ok && files() === before + 1, `${MODEL}: S2 after them: ${files() - before} pictures, ${shot.error?.slice(0, 200)}`);
+    } catch (e) { bad.push(`${MODEL}${control ? ', control' : ''}: ${e.message.slice(0, 600)}`); } finally { s.close(); }
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2];
   const u = !only || only === 'units' ? await modpostUnits() : { checks: 0, bad: [] };
-  const s = !only || only === 'session' ? await modpostSession() : { checks: 0, bad: [] };
-  console.log(`S-MODPOST units: ${u.checks - u.bad.length}/${u.checks}; in play: ${s.checks - s.bad.length}/${s.checks}`);
+  const s = only === 'zoom' ? await modpostZoomSession() : !only || only === 'session' ? await modpostSession() : { checks: 0, bad: [] };
+  if (only === 'zoom') console.log(`S-MODPOST's zoom requests (${process.env.OM_EMU_MODEL}): ${s.checks - s.bad.length}/${s.checks}`);
+  else console.log(`S-MODPOST units: ${u.checks - u.bad.length}/${u.checks}; in play: ${s.checks - s.bad.length}/${s.checks}`);
   [...u.bad, ...s.bad].forEach((x) => console.log('  ', x));
   process.exit(u.bad.length || s.bad.length ? 1 : 0);
 }

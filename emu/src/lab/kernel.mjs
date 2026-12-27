@@ -361,11 +361,22 @@ export class LabTask {
   // wait left them, so the lab task is the only task ready), its call of twai_sem up to the idle point, move no lab
   // time; so a wait the lab cuts into slices ends where one long wait would, and a --replay that waits once to an
   // input's lab time meets it where the session's waits did. Nothing changes without machine time.
+  // An interrupt CPU 0 is presented with at the call is no such wait: its handler and the tasks it wakes run before the
+  // idle point. A dial's detent (H-ENCINIT) is one, raised with no instruction run. Held, neither time nor the other
+  // CPUs moved while they ran, and the second wake of a task on another CPU spun in the kernel's cross-CPU wait
+  // (0x50017bdd: CPU 1 empties its list at its tick) up to the instruction limit (X: the main dial in a paused movie,
+  // docs/hle-gaps/4.8.md 4.8.58)
   _wait_mark() {
     const st = this.sim.m.timeState?.() ?? null;
     return st === null ? null : `${st.retired},${st.t}`;
   }
-  _wait_untouched() { return this._wait_left !== null && this._wait_left !== undefined && this._wait_left === this._wait_mark(); }
+  _wait_untouched() { return this._wait_left !== null && this._wait_left !== undefined && this._wait_left === this._wait_mark() && !this._irq_waits(); }
+  _irq_waits() {
+    const intc = this.nk.intc;
+    if (intc === null) return false;
+    intc.sync();
+    return intc.level_mask() !== 0;
+  }
   _wait_hold(on) { if (this.sim.m.machineTime) this.sim.m.timeHold(on); }
   _wait_end() {
     if (!this.sim.m.machineTime) return;

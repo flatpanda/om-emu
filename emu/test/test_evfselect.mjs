@@ -11,7 +11,18 @@
 //                     session names the missing drawing. The still pipe left bytes in the plane's memory (X, but on
 //                     E130), which the START clears. Control: a pixel of alpha 1 in the plane's buffer is refused,
 //                     RSZ_UNMODELLED at the plane's scaler, and the player keeps the frame before
-//   node emu/test/test_evfselect.mjs [--units] [--session]       (OM_EMU_MODEL=E130, ... for the session)
+//   evfColourSession  (E122) its picture function lever in the viewfinder: for the colour screen the display's code sets
+//                     an IMG plane up in the same format, scaled the same way, by the scaler words of planes 2 and 3
+//                     that the E118 family's register list lacked (src/fw/board.mjs IMG_SCALERS_3; docs/model-survey.md
+//                     finding 212). Control: without the word 0x11c in the list the lever stops the session there
+//   evfTimerSession   (E120, E122) the eye at the viewfinder within 100 ms of a step of the monitor's: the display module
+//                     cancels its step timer as another kind than it armed, the firmware logs 0x19001806 and the EVF
+//                     opens (stepTimer, docs/model-survey.md finding 212). Control: with the log not expected the same
+//                     change ends the session, so the log was made
+//   evfTimerUnits     stepTimer on the bodies' images: E120's and E122's, none on the others; control: the cancel
+//                     as kind 2 is none
+//   node emu/test/test_evfselect.mjs [--units] [--session] [--colour] [--timer]       (OM_EMU_MODEL=E130, ... for the session, E122 for --colour, E120 or
+//   E122 for --timer)
 import { c3dTableEnd } from '../src/lab/c3d.mjs';
 
 const h = (x) => '0x' + (x >>> 0).toString(16);
@@ -91,11 +102,77 @@ export async function evfSelectSession() {
   return { checks: t.checks, bad: t.bad, seen: [...seen] };
 }
 
+export async function evfColourSession() {
+  process.env.OM_EMU_CARD = 'off';
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { openSession } = await import('../host/session.mjs');
+  const { FAMILIES } = await import('../src/fw/board.mjs');
+  const t = tester(`${MODEL}: `), { check } = t;
+  const steps = ['wait:1500', 's2', 'wait:1500', 's1', 'wait:300', 'switch:eye=1', 'wait:300'], words = FAMILIES.E118.vsc.registers;
+  for (const whole of [true, false]) {
+    if (!whole) words.splice(words.indexOf(0x11C), 1);
+    const s = await openSession({ nvram: 'off', osdErrors: 'report', goOn: true });
+    try {
+      for (const k of steps) { const r = s.step(k); if (!r.ok) throw new Error(`${k}: ${r.error}`); }
+      const pl = s.player, lab = pl.session.lab, c = lab.sim.m.devices.vsc.ch[0].m, seq = pl.frame_seq, r = s.step('picfn_right');
+      if (!whole) { check(!r.ok && /0x5030846c/.test(r.error ?? ''), `control: without the word 0x11c: ${r.error ?? 'the step passes'}`); continue; }
+      check(r.ok && r.gui === 'SS_REC/ID_ST_SETVAL' && !r.frame_error && pl.frame_seq > seq, `the lever: ${r.gui}, ${r.error ?? r.frame_error ?? 'no refusal'}, ${pl.frame_seq - seq} new frames`);
+      // (the steps X: about 640 x 480 onto 1024 x 768)
+      const p = [0, 1, 2].filter((q) => (c[(0x194 + 4 * q) / 4] >>> 20 & 15) === 3), at = RSZ[p[0]] / 4;
+      check(p.length === 1 && c[at] === 0x11 && c[at + 1] === 0x9F9 && c[at + 3] === 0x9F4, `the planes in format 3 ${p}, scaler ${[0, 1, 2, 3].map((k) => h(c[at + k]))}`);
+      const after = ['main_dial:+1', 'left', 's1', 'switch:eye=0'].map((k) => s.step(k));
+      check(after.every((x) => x.ok && !x.frame_error), `after it: ${after.map((x) => x.error ?? x.frame_error ?? 'ok')}`);
+    } catch (e) { t.bad.push(`${MODEL}: ${String(e.stack).slice(0, 600)}`); }
+    finally { try { s.close(); } catch { /* the session stopped */ } }
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
+export async function evfTimerUnits() {
+  const t = tester(), { check } = t;
+  const { stepTimer } = await import('../src/fw/facts.mjs'), { MODELS } = await import('../src/fw/models.mjs');
+  const { mainBlock } = await import('../host/setnames.mjs');
+  for (const m of Object.keys(MODELS)) {
+    const img = mainBlock(m);
+    if (!img) continue;
+    const r = stepTimer(img), old = ['E120', 'E122'].includes(m);
+    check(old ? r?.cancels === 2 : r === null, `${m}: ${JSON.stringify(r)}`);
+    if (m !== 'E122' || !r) continue;
+    const other = img.slice(), le = [0, 8, 16, 24].map((k) => r.word >>> k & 255);
+    for (let o = 0; o < 0x1000000; o++) if (other[o] === 0xfc && other[o + 1] === 0xa5 && le.every((x, k) => other[o + 2 + k] === x)) for (let k = o + 6; k < o + 0x26; k++) if (other[k] === 0x80 && other[k + 1] === 1 && other[k + 2] === 0x1d) other[k + 1] = 2;
+    check(stepTimer(other).cancels === 0, `control: cancelled as kind 2: ${JSON.stringify(stepTimer(other))}`);
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
+export async function evfTimerSession() {
+  process.env.OM_EMU_CARD = 'off';
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { openSession } = await import('../host/session.mjs');
+  const { EXPECTED_ERRLOG, STEP_TIMER_LOG } = await import('../src/lab/display.mjs');
+  const t = tester(`${MODEL}: `), { check } = t;
+  for (const expected of [true, false]) {
+    const s = await openSession({ nvram: 'off', osdErrors: 'report', goOn: true });
+    try {
+      for (const k of ['wait:1500', 's2', 'wait:1500', 's1']) { const r = s.step(k); if (!r.ok) throw new Error(`${k}: ${r.error}`); }
+      if (!expected) EXPECTED_ERRLOG.delete(STEP_TIMER_LOG);
+      const pl = s.player, errors = pl.session.lab.kernel.errors, n = errors.length, r = s.step('switch:eye=1');
+      if (!expected) { check(!r.ok && /0x19001806/.test(r.error ?? ''), `control: the log not expected: ${r.error ?? 'the step passes'}`); continue; }
+      check(r.ok && errors.slice(n).some(([c]) => c === STEP_TIMER_LOG), `the eye: ${r.error ?? 'passes'}, ${errors.length - n} logs`);
+      const seq = pl.frame_seq, after = ['wait:300', 'menu', 'menu', 'switch:eye=0', 's1'].map((k) => s.step(k));
+      check(after.every((x) => x.ok) && pl.frame_seq > seq, `after it: ${after.map((x) => x.error ?? 'ok')}`);
+    } catch (e) { t.bad.push(`${MODEL}: ${String(e.stack).slice(0, 600)}`); }
+    finally { try { s.close(); } catch { /* the session stopped */ } }
+  }
+  return { checks: t.checks, bad: t.bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv.slice(2);
   let bad = 0;
-  for (const [flag, what, run] of [['--units', "C3D's commands", evfSelectUnits], ['--session', "the EVF's mode selections", evfSelectSession]]) {
-    if (only.length && !only.includes(flag)) continue;
+  for (const [flag, what, run] of [['--units', "C3D's commands", evfSelectUnits], ['--session', "the EVF's mode selections", evfSelectSession], ['--colour', "the lever's screen in the EVF", evfColourSession],
+    ['--timer', "the display's step timer", evfTimerSession], ['--timer-units', 'the step timer of the images', evfTimerUnits]]) {
+    if (only.length ? !only.includes(flag) : ['--colour', '--timer', '--timer-units'].includes(flag)) continue;
     const r = await run();
     console.log(`${what}: ${r.checks - r.bad.length}/${r.checks}${r.seen ? ` (${r.seen.join(', ')})` : ''}`);
     r.bad.forEach((x) => console.log('  ', x));

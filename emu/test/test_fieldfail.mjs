@@ -12,7 +12,10 @@
 // Third-party builds are read from $OM_THIRDPARTY (default ~/.om-emu/thirdparty)/<project>/<tag>/, each file against
 // its sha256 pin; nothing is fetched unless asked (--fetch). The self-control (case self-unmapped-hook, E143) needs no
 // download: its bad build is a hook the test writes from the stock block jumping to an unmapped address, its fix the
-// same hook into a cave holding the moved instructions.
+// same hook into a cave holding the moved instructions. So does the self-control of the sections' load order (case
+// self-staged-load, E147, --loader native): the same hook into a cave at the end of section 8, which the boot has not
+// loaded when the hook runs, and of section 2, which it has; its control runs the bad build with the image in RAM from
+// the start, where it must pass.
 //   fieldfailUnits    (firmware-free) the error classifier on the lab's messages; the detectors on made-up
 //                     observations; the rule's verdicts (caught, missed, fixed-fails, xfail with and without builds,
 //                     skip); the pins against made-up files (missing, a changed digest, a source build's prefix and
@@ -79,14 +82,14 @@ export const CASES = [...OM3_CASES, ...EP7_E139_CASES.map(adaptExtCase)];
 // ---- what a run saw -----------------------------------------------------------------------------------------------
 // A failed step's error text (and its token) -> its kind: the CPU's trap by its reason ('pc0', 'illegal', 'bus-error'
 // (an unmapped access), 'misaligned', 'undefined', 'hang', else 'trap'), 'firmware-reset' (the firmware asked for the
-// camera's reset, src/lab/verdicts.mjs), 'unloaded-code' (S-STALERAM: code the boot does not load), 'patched-hook' (the
+// camera's reset, src/lab/verdicts.mjs), 'unloaded-code' (S-STALERAM: code the boot does not load; H-LOADPHASE: not yet), 'patched-hook' (the
 // hook rule), 'hang' (a budget ran out, or the camera application blocked for good, src/lab/appwait.mjs), 'expect' (a failed expect: token), 'refused' (an input the lab did not take), else 'error'
 export function classifyError(msg, token = '') {
   const m = String(msg ?? '');
   if (/^expect:/.test(token)) return 'expect';
   if (/the firmware asked for a reset of the camera/.test(m)) return 'firmware-reset';
   if (/^the camera application is blocked: /.test(m)) return 'hang';
-  if (/runs code the boot does not load|UnloadedCode/.test(m)) return 'unloaded-code';
+  if (/runs code the boot does not load|before the boot has loaded it|UnloadedCode/.test(m)) return 'unloaded-code';
   if (/lab hook .* on bytes the patch overlay changed|PatchHooked/.test(m)) return 'patched-hook';
   if (/more than \d+ stub calls|insn-limit|fault=7\b|instruction limit/.test(m)) return 'hang';
   // the CPU's trap line (src/core/cpu.mjs trapLines) and its reason (src/core/mem.mjs, interp.mjs, cpu.mjs Fault
@@ -237,6 +240,18 @@ async function syntheticPatch(b, tmp) {
     const cave = main.subarray(b.cave, b.cave + 5);
     if (!cave.every((x) => x === 0xff)) throw new Error(`synthetic hook-cave: 0x${b.cave.toString(16)} is not 0xFF padding`);
     list = [{ block: 0, offset: b.site, old: b64(site), new: b64(jmp(b.cave)), label: 'hook to the cave' }, { block: 0, offset: b.cave, old: b64(cave), new: b64(site), label: 'the moved instructions' }];
+  } else if (b.make === 'hook-section') {
+    // the site's instructions moved to a cave right after section b.section's loaded end, in the 0xFF padding before the
+    // next section, with the section's end word raised over it: the boot then loads the cave with the section
+    const { bootLoads } = await import('../src/fw/sections.mjs'), { sectionsFact } = await import('../src/lab/sim.mjs');
+    const base = MODEL_INFO.image_base, secs = bootLoads(main, base, sectionsFact()).sections, s = secs[b.section - 1];
+    const at = s.end - base, moved = main.subarray(b.site, b.site + b.site_bytes.length / 2), cave = main.subarray(at, at + 0x20), word = s.word - base;
+    if (s.end + 0x20 > secs[b.section].start || !cave.every((x) => x === 0xff)) throw new Error(`synthetic hook-section: no 0xFF padding after section ${b.section}'s end 0x${s.end.toString(16)}`);
+    const body = Buffer.alloc(0x20, 0xcb), back = Buffer.alloc(5), end = Buffer.alloc(4), hook = Buffer.alloc(moved.length, 0xcb);
+    back[0] = 0xdc; back.writeInt32LE((b.site + moved.length - at - moved.length) | 0, 1);
+    body.set(moved); body.set(back, moved.length); hook.set(jmp(at)); end.writeUInt32LE(s.end + 0x20);
+    list = [{ block: 0, offset: b.site, old: b64(moved), new: b64(hook), label: `hook to the cave after section ${b.section}` }, { block: 0, offset: at, old: b64(cave), new: b64(body), label: 'the moved instruction and the way back' },
+      { block: 0, offset: word, old: b64(main.subarray(word, word + 4)), new: b64(end), label: `section ${b.section}'s end` }];
   } else throw new Error(`synthetic make ${b.make}`);
   const file = path.join(tmp, `synthetic-${b.make}.json`);
   fs.writeFileSync(file, JSON.stringify(list));
@@ -244,7 +259,7 @@ async function syntheticPatch(b, tmp) {
 }
 export async function runBuild(c, which, tmp) {
   const t0 = Date.now();
-  const b = c[which];
+  const b = c[which === 'control' ? 'bad' : which];
   const { openSession } = await import('../host/session.mjs');
   const out = path.join(tmp, `${c.id}-${which}`);
   fs.rmSync(out, { recursive: true, force: true });
@@ -257,7 +272,7 @@ export async function runBuild(c, which, tmp) {
     local.card = path.join(out, 'card.omsd');
     fileCard(local.card).save((await formatCard()).card);
   }
-  const s = await openSession({ model: c.body, ...c.session, ...(CAPABILITIES[c.detector]?.session ?? {}), ...local, out });
+  const s = await openSession({ model: c.body, ...c.session, ...(which === 'control' ? c.control.session : {}), ...(CAPABILITIES[c.detector]?.session ?? {}), ...local, out });
   if (s.first.ok) for (const t of [...(c.mark ? [`trace:${c.mark.with},${c.mark.pc}`] : []), ...c.scenario]) { const r = s.step(t); if (!r.ok) break; }
   const sum = s.close();
   return { obs: observe(sum, s.records, c.mark), seconds: (Date.now() - t0) / 1000 };
@@ -277,8 +292,8 @@ export async function fieldfailSession({ only = null } = {}) {
     const plan = cases.map((c) => {
       const p = { c, runs: {} };
       const cannot = (c.run_needs ?? []).filter((n) => !caps[n]?.ok);
-      for (const which of ['bad', 'fixed']) {
-        const f = buildFiles(c[which], root, readOrNull);
+      for (const which of ['bad', 'fixed', ...(c.control ? ['control'] : [])]) {
+        const f = buildFiles(c[which === 'control' ? 'bad' : which], root, readOrNull);
         if (!f.ok) p.runs[which] = { skip: f.why };
         else if (cannot.length) p.runs[which] = { skip: `cannot run without ${cannot.join(', ')}` };
         else jobs.push([p, which]);
@@ -305,6 +320,11 @@ export async function fieldfailSession({ only = null } = {}) {
       for (const s of v.seen) notes.push(`  ${c.id} ${s}`);
       if (v.unexpected) notes.push(`  ${c.id}: ${v.unexpected} (a present detector caught it: check whether the case still needs ${v.needs.join(', ')})`);
       ok(!['missed', 'fixed-fails', 'crash'].includes(v.verdict), `${c.id}: ${verdictLabel(v)}: ${v.why}`);
+      if (c.control) {
+        const r = runs.control, fired = r?.obs ? Object.keys(firedDetectors(r.obs)) : [];
+        ok(r?.obs?.ok && !fired.length, `${c.id}: the control (${c.control.what}): the bad build ${r?.obs ? `fired ${fired.join(', ') || 'nothing'}, failed ${JSON.stringify(r.obs.failed)}` : r?.skip ?? r?.crash ?? 'was not run'}`);
+        if (r?.obs?.ok && !fired.length) notes.push(`  ${c.id} control: the bad build passes in ${c.control.what} [${r.seconds.toFixed(1)} s]`);
+      }
       if (c.bad.kind === 'synthetic') ok(v.verdict === 'caught', `${c.id}: the self-control is ${v.verdict}, not caught`);
     }
   } finally {
@@ -320,6 +340,7 @@ export function fieldfailUnits() {
   const trapMsg = 'NavError: S-CAMAPP CA_MAIN: stopped at 0x00008940 (disasm 0xeffe7920) fault=3: om-emu: scpu\nom-emu: MN10300 trap reason=3 pc=0x00008940 address=0x00000001';
   const RESET_MSG = 'FirmwareError: the firmware asked for a reset of the camera: it set the sub-CPU\'s watchdog to 1 s from 0x6005dc7d (disasm 0x5003cc5d)';
   const kinds = [[trapMsg, 'misaligned'], ['stopped at 0x60aa0000 (disasm 0x50a7efe0) fault=2: om-emu: MN10300 trap reason=2 pc=0x60aa0000 address=0xe0000000', 'bus-error'], ['FirmwareError: stopped at 0x00000000 (disasm 0x00000000) fault=3: x', 'pc0'], ['stopped at 0x6012abcd (disasm 0x5001) fault=1: om-emu: MN10300 trap reason=1 pc=0x6012abcd address=0x6012abcd', 'illegal'], ['stopped at 0x6012abcd (disasm 0x5001) fault=9: no trap line', 'trap'],
+    ['NavError: S-CAMAPP CA_MAIN: pc 0x617e4708 runs code of section 8 (0x6169e800..0x617e4800) before the boot has loaded it: x', 'unloaded-code'],
     ['--patch: runs code the boot does not load: 0x60f49800..0x6103f000 lies past section 6\'s loaded end', 'unloaded-code'],
     ['error: lab hook malloc reached at 0x50002fdc (disasm 0x50002fdc), on bytes the patch overlay changed (body 0x00002fdd+1)', 'patched-hook'],
     ['FirmwareError: more than 200000 stub calls', 'hang'],
@@ -430,7 +451,7 @@ export async function fieldfailTableUnits() {
   ok(!(await probeCapability('edits-json', fake({}))).ok, 'probe: a reader that refuses the sample as it refuses anything: no loader');
   const knows = (text) => { const d = JSON.parse(text); if (d.edits) throw new Error('probe.json: edit 0: expect 00 is not the stock byte'); throw new Error('probe.json: not a list of patches'); };
   ok((await probeCapability('edits-json', fake({}, knows))).ok, 'probe: a reader that refuses the sample for its content: the loader exists');
-  ok(!(await probeCapability('staged-load', fake({}))).ok && (await probeCapability('lab-error', fake({}))).ok, 'probe: a lab feature not built; a present detector');
+  ok(!(await probeCapability('staged-storage', fake({}))).ok && (await probeCapability('staged-load', fake({}))).ok && (await probeCapability('lab-error', fake({}))).ok, 'probe: a lab feature not built; a present detector');
   // the table
   const ids = CASES.map((c) => c.id);
   ok(new Set(ids).size === ids.length, `cases: duplicate ids ${ids}`);
@@ -450,6 +471,7 @@ export async function fieldfailTableUnits() {
       else ok(b.kind === 'synthetic', `${c.id} ${w}: kind ${b.kind}`);
     }
   }
+  for (const c of CASES.filter((x) => x.control)) ok(c.bad.kind === 'synthetic' && c.control.session && c.control.what, `${c.id}: a control is a synthetic case's, with its session and what it is`);
   const self = CASES.find((c) => c.bad.kind === 'synthetic');
   ok(self && !self.needs.length && CAPABILITIES[self.detector].now, 'cases: a live self-control');
   return t;

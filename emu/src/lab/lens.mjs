@@ -57,6 +57,7 @@ const LENS_CAMERA_ON = 1;
 // The E144 family's flash access reads with 0x100, 0x101 and 0x102 alike (one compare for each before the one read call,
 // D: docs/hle-gaps/4.4.md 4.4.21); the lens cache's load asks 0x101 there, the file system 0x102, fact storage's read
 const READS_E144 = [0x100, 0x101, 0x102];
+export const nandReads = (read) => (READS_E144.includes(read) ? READS_E144 : [read]);
 const AREA_WRITE = 0x10108;            // the flash area driver's write (S-LENSNAND below)
 
 // The idle image's LLPSW released, its bit at the other level than the entry's polarity (E143's bit 0 reads as
@@ -76,7 +77,7 @@ export class NativeLens {
     this.rails = ON_LAB_MODEL ? null : FACTS[MODEL]?.rail_control ?? null;   // (the E143 family's lens has a power pin)
     this.dpc_init = fact('dpc', DPC_E143).init;
     ({ read: this.nand_read, write: this.nand_write } = fact('storage', STORAGE_E143).nand);
-    this.nand_reads = READS_E144.includes(this.nand_read) ? READS_E144 : [this.nand_read];
+    this.nand_reads = nandReads(this.nand_read);
     this.nand_erase = MODEL_INFO.res_nand?.erase ?? null;   // the flash area driver's erase (S-RESNAND's too)
     this.llpsw = llpsw;
     this.mcu = new LensMcu(session.lens_model);
@@ -152,8 +153,10 @@ export class NativeLens {
   // the controller's far end: S-LENSMCU (an unknown frame throws a LensError, which the controller reports on its
   // line and turns into a bus error: the session stops there, naming the frame)
   // a frame that moves the focus group moves the scene's focus with it: the picture is rendered where the lens stands
+  // (and the live view's blur follows its aperture: play.mjs aperture_follow)
   frame(fr) {
-    const from = this.mcu.position, reply = this.mcu.frame(fr), to = this.mcu.position;
+    const from = this.mcu.position, av = this.mcu.stopped, reply = this.mcu.frame(fr), to = this.mcu.position;
+    if (this.mcu.stopped !== av) this.log.push(['aperture', `${this.mcu.stopped === null ? 'open' : `F${this.mcu.fnumber().toFixed(1)}`} by ${frameName(fr)}`]);
     if (to !== from) {
       const sc = this.s.scene, m = this.mcu.focus_m();
       this.log.push(['focus', `position ${from} -> ${to} (${+m.toFixed(3)} m) by ${frameName(fr)}`]);
@@ -165,8 +168,7 @@ export class NativeLens {
   _nand(h, r, prev) {
     const [base, size] = this.f.cache_area, flash = r.a1 >>> 0, n = r.d0 >>> 0, op = r.d1 >>> 0;
     const lab = this.s.lab;
-    // a read of no bytes reads nothing: without H-RESINIT (a host without env.nand, a body without MODELS res_nand;
-    // E143, E146 and E147 give it) the resource loader 0x501a8ca0 does not run and its tables stay 0, so the lens data
+    // a read of no bytes reads nothing: without H-RESINIT (a host without env.nand, a body without MODELS res_nand) the resource loader 0x501a8ca0 does not run and its tables stay 0, so the lens data
     // lookup 0x502ae5d9, whose types 0x8002..0x8005 res_read serves at 0x501a9633 (the sub-tables (0xa32db1f4 + 4k)), reads 0
     // bytes at 0 and logs the lens as not found (X); with H-RESINIT it reads the lens's record from the large-data
     // block (src/lab/resnand.mjs, X: 13824 bytes at 0x4709de00 for S-LENSMCU's lens, on E146 and E147 too)

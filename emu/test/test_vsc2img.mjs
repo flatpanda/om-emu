@@ -169,6 +169,10 @@ async function child() {
   ycRefused('a start off the 64-byte boundary', { 0x038: BUF + 8 }, V.E.SPOS_UNMODELLED, 0x080);
   ycRefused('another scaler bit', { 0x104: 0x13 }, V.E.RSZ_UNMODELLED, 0x104);
   ycRefused('RSZ3 set', { 0x10C: 1 }, V.E.RSZ_UNMODELLED, 0x10C);
+  // the word after IMG1's block is IMG2's control: IMG2 scaled at the same time (the ART selection in the finder,
+  // straight from playback) is no reason to refuse IMG1. Control: the block's own fifth word is
+  drawn('format 0 scaled, with IMG2 scaled too', runYc(16, 8, { ...SCALED, 0x118: 0x11 }), 16, 8, RSZ2, RSZ4);
+  ycRefused("the block's fifth word set", { 0x114: 1, 0x118: 0x11 }, V.E.RSZ_UNMODELLED, 0x114);
   ycRefused('a buffer the bus does not hold', { 0x038: 0x10000000 }, V.E.DMA_RANGE, 0x038);
   return { checks, bad };
 }

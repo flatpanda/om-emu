@@ -89,7 +89,7 @@ async function run(mutant, steps, options = {}) {
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const press = (id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(60); pl.run_input({ type: 'key', id, action: 'up' }); idle(400); };
     const act = { wait: (ms) => idle(+ms), eye: (v) => { pl.run_input({ type: 'switch', id: 'eye', value: +v }); idle(500); },
-      lv: () => { pl.run_input({ type: 'scene', change: { preset: 'static', liveview: true } }); idle(300); },
+      lv: () => { pl.run_input({ type: 'scene', change: { preset: 'chart', liveview: true } }); idle(300); },
       set: (v) => { pl.run_input({ type: 'token', token: `SET:${v}` }); idle(100); },
       dial: (n) => { pl.run_input({ type: 'dial', id: 'main', detents: +n }); idle(300); }, key: press,
       sub: (n) => { for (let i = 0; i < +n; i++) { pl.run_input({ type: 'dial', id: 'sub', detents: 1 }); idle(300); } },

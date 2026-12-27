@@ -10,11 +10,12 @@
 //           returns a JPEG of 1024 x 768, of the length in the shot's record, showing that picture and not the other. The
 //           control's end sends no C102 again. A third picture at the aspect 3:2: 1008 x 672
 //   tetherControl()  (E143; controls) without H-FADDSTART the C102s come at the control's end; with the mutant
-//           recview-unfilled 9485 returns no data; with Rec View on the request names the screen's element too: refused
+//           recview-unfilled 9485 returns no data (Rec View on and more pictures: test_tetherqueue.mjs)
 //   pressStates()    (E146) 9481's press states: each parameter in each state, its answer, the next state and the codes
 //           posted to the application, without the shooting control; then a 9481 sent before D052 = 1
 //   node emu/test/test_tether.mjs [units|rules|session|control|press]
 import { open } from './test_ptphost.mjs';
+import { showScene } from './testscene.mjs';
 import { notRun } from './testrun.mjs';
 
 const h = (v) => '0x' + (v >>> 0).toString(16);
@@ -25,7 +26,7 @@ const tester = () => {
   return { bad, ok: (cond, what) => { checks++; if (!cond) bad.push(what); }, get checks() { return checks; } };
 };
 const OK = 0x2001, BAD_PARAMETER = 0x201d, ADDED = 0xc102, VIEW_READY = 0xc101, CONTROL_ENDED = 0xc105;
-const RECVIEW = 19, ASPECT = 269;                                    // MODE_RECVIEW and MODE_ASPECT_RATIO
+const ASPECT = 269;                                                  // MODE_ASPECT_RATIO
 
 export async function tetherUnits() {
   const t = tester(), { ok } = t;
@@ -115,7 +116,7 @@ const begun = (host, code) => host.events.filter((e) => e.code === code).map((e)
 const LENGTH_READ = { E143: 0x503f80ae, E146: 0x503f43c2 };
 // a press and its release by 9481: the parameters, each with its wait in lab ms
 const press = (x, list) => { const got = list.map(([v, ms]) => { const r = x.host.transact(0x9481, [v]).response; x.idle(ms); return r; }); return got.every((r) => r === OK) ? '' : got.map(h).join(); };
-const TAKE = [[1, 900], [2, 3000]], scene = (x) => { const r = x.pl.run_input({ type: 'scene', change: { preset: 'moving', liveview: true } }); if (r.error) throw new Error(r.error); };
+const TAKE = [[1, 900], [2, 3000]], scene = (x) => { const r = x.pl.run_input({ type: 'scene', change: { liveview: true } }); if (r.error) throw new Error(r.error); showScene(x.s, 'moving'); };
 
 export async function tetherSession() {
   const t = tester(), { ok } = t, x = await open(), { pl, s, lab, host, idle, control, MODEL } = x, tag = `tether (${MODEL})`, lengths = [];
@@ -158,7 +159,7 @@ export async function tetherSession() {
 }
 
 export async function tetherControl() {
-  const t = tester(), { ok } = t, x = await open({ fadd: false, mutant: 'recview-unfilled' }), { pl, s, host, idle, control, MODEL } = x;
+  const t = tester(), { ok } = t, x = await open({ fadd: false, mutant: 'recview-unfilled' }), { pl, host, idle, control, MODEL } = x;
   host.transact(0x1002, [1]);
   scene(x);
   control(1); idle(1500);
@@ -167,12 +168,6 @@ export async function tetherControl() {
   ok(r.response === OK && !r.data?.length, `control (${MODEL}), the JPEG not made: 9485 gives ${r.data?.length} bytes`);
   control(2); idle(1500);
   ok(!during.length && begun(host, ADDED).join() === '1,2,3' && !pl.stand_ins_in_use().includes('H-FADDSTART'), `control (${MODEL}), without TPC_CAMC_FADD: ObjectAdded ${during.length} times during the control, ${begun(host, ADDED)} at its end`);
-  // with Rec View on the application asks for the screen's picture and the JPEG in one request
-  control(1); idle(1500);
-  s.step(`SET:${RECVIEW}=20`);
-  let why = 'taken';
-  try { press(x, [...TAKE, [4, 900], [5, 900]]); } catch (e) { why = e.message.split('\n')[0]; }
-  ok(/S-RECVIEW: .*bits 0x2000, the element 0xe01 at \+86 and the buffer 0x7f01 at \+90: only/.test(why), `Rec View on (${MODEL}): ${why}`);
   pl.close_session();
   return t;
 }

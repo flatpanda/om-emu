@@ -20,6 +20,8 @@
 // A-PTPLINK: PC_USB gives a host 5 s, three times, and only a connect done ends the wait (0x510245e3). connect() posts
 // it the two messages its IRQ path makes of a bus reset and a connect done (0x03070011, 0x03070012), after which it is
 // in state 3 with its own code; the speed it reads is the model's, high speed. The class state stays 0, not set.
+// The camera ends the connection by stopping its controller (as the card is taken out: docs/hle-gaps/4.10.md 4.10.16):
+// the host sees the device gone. An operation is then refused by name until a row is chosen again and connect() called.
 // H-CAMCSTART: TPC_CAMC (task 4), the shooting control, which USTART5 starts (0x501ea0bd) and the lab did not: act_tsk
 // natively; its own entry runs its init (0x518846d5). Its queue's synchronous sends go to it instead of S-MODACK.
 // H-FADDSTART (docs/hle-gaps/4.10.md 4.10.13): TPC_CAMC_FADD, the next one, the same way: ObjectAdded for each file during
@@ -75,6 +77,8 @@ export function deviceInfo(b) {
 // One transaction at a time against a memory {read(address, n), write(address, bytes)}: the host's side of the messages
 export class PtpTransport {
   constructor(mem) { this.mem = mem; this.next = 0; this.now = null; }
+  // a new link: no operation of the last one is under way, and its transactions count from 0
+  reset() { this.next = 0; this.now = null; }
   // the command container is ready; data: what the host sends, or null where it sends none
   begin(code, params = [], data = null) {
     if (this.now && !this.now.done) throw new PtpHostError(`S-PTPHOST: operation ${h4(code)} while ${h4(this.now.code)} is under way (${this.now.phase})`);
@@ -204,17 +208,22 @@ export class PtpHost {
   connect() {
     if (!this.usb.dev.running) throw new PtpHostError('A-PTPLINK: the USB controller does not run: no row of the select screen was chosen');
     for (const [code, what] of [[BUS_RESET, 'bus reset'], [CONNECT_DONE, 'connect done']]) this.post(this.queues.PC_USB, pack('<4I', 0, 0, code, 0), what);
+    this.transport.reset();
     this.linked = true;
   }
+  // whether the camera's controller still runs; a stopped one ends the link
+  attached() { return (this.linked &&= this.usb.dev.running); }
   // one operation to its end; {response, params, data, aborted}: aborted the code of message 0x08000018 in place of a
   // response. The camera's application gets its deliveries between the slices of lab time
   transact(code, params = [], { data = null, limit_ms = LIMIT_MS } = {}) {
     const { lab, session } = this;
+    if (this.linked && !this.attached()) throw new PtpHostError(`S-PTPHOST: operation ${h4(code)}: the camera has stopped its USB controller, the connection has ended`);
     if (!this.linked) throw new PtpHostError('S-PTPHOST: an operation before connect()');
     if (code === LIVE_VIEW) this.view?.frame();                                    // S-HOSTVIEW
     const t = this.transport.begin(code, params, data), to = lab.lab_time() + limit_ms * 1e6;
     this.post(this.queues.TPC_REQUEST, pack('<I', this.queues.PC_USB), `operation ${h4(code)}`);
-    while (!t.done && lab.lab_time() < to) session.idle_slice(Math.min(to, lab.lab_time() + SLICE_NS));
+    while (!t.done && lab.lab_time() < to && this.attached()) session.idle_slice(Math.min(to, lab.lab_time() + SLICE_NS));
+    if (!t.done && !this.linked) throw new PtpHostError(`S-PTPHOST: operation ${h4(code)}: the camera has stopped its USB controller before the answer (${t.phase})`);
     if (!t.done) throw new PtpHostError(`S-PTPHOST: operation ${h4(code)} had no answer in ${limit_ms} ms of lab time (${t.phase})`);
     return { response: t.response, params: t.params, data: t.data, aborted: t.aborted, messages: t.messages };
   }

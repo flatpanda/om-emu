@@ -64,6 +64,10 @@ export async function sourcesUnits() {
   // a RAW + JPEG picture where the body makes no .ORF: said after the JPEG's sentence, and only there
   const noOrf = pictureSource([...INPUTS, 'S-NOORF']);
   ok(noOrf === `${pictureSource(INPUTS)} ${SOURCES.no_orf}` && /makes no \.ORF on this body/.test(noOrf) && !/\.ORF/.test(pictureSource(INPUTS)) && pictureSource(['S-NOORF']) === '', `a RAW + JPEG picture without its .ORF: ${noOrf.slice(-90)}`);
+  // a High Res Shot in a session with a RAW picture: what its .ORF and .ORI hold, said after the .ORF's sentence and not for
+  // a JPEG alone
+  const high = pictureSource([...RAW, 'S-HIRESCOMP']);
+  ok(high === `${pictureSource(RAW)} ${SOURCES.highres}` && /the \.ORF the lab's composition of them \(S-HIRESCOMP\), not the camera's\.$/.test(high) && pictureSource([...NATIVE, 'S-HIRESCOMP']) === pictureSource(NATIVE), `a High Res Shot's RAW files: ${high.slice(-260)}`);
   // Shadow Adj ran (S-SATMAP): both sentences say that its tone correction is not applied, after what they say without it
   // and alone where no picture was taken; without it neither does
   ok(/THE LAB DOES NOT APPLY ITS TONE CORRECTION \(S-SATMAP\)/.test(SOURCES.shadow) && /preview and the file it saves have their source's tones unchanged, not the camera's$/.test(SOURCES.shadow), `Shadow Adj's sentence: ${SOURCES.shadow}`);

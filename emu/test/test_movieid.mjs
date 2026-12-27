@@ -114,6 +114,8 @@ export async function movieCounterSession(mutant = null) {
       ok(d.every((px) => !px.some(in_box)), `${tag}: the counter's box as it was: ${say}`);
       ok(!pl.stand_ins_in_use().includes('S-MOVLEFT'), `${tag}: no S-MOVLEFT`);
     }
+    const said = [], take = ca.take_log.bind(ca);
+    ca.take_log = () => { const out = take(); said.push(...out); return out; };
     press('rec', 1500);
     const w1 = word(), g1 = frame();
     ok(ca.recording === null, `${tag}: REC again ends the recording`);
@@ -121,9 +123,12 @@ export async function movieCounterSession(mutant = null) {
     idle(2500);                                                                     // (the time left the card's again, less the movie's file, S-MOVFILE)
     ok(byte() === 0, `${tag}: the recording byte ${byte()} after the stop`);
     const g2 = frame();
-    ok(word() === w1 && left() <= standby && left() >= standby - 2, `${tag}: 2.5 s later the recorded time ${w1} -> ${word()}, the time left ${left()} of ${standby}`);
+    // what the file takes off the card at the mode's rate, which is no more than an 8 GiB card over its time left; a tenth
+    // for what the card holds beside the free space, and a second for the rounding on each side
+    const size = Number([...said, ...ca.log].map(([, t]) => / (\d+) bytes: \d+ frames of /.exec(t)?.[1]).filter(Boolean).at(-1) ?? 0), took = Math.ceil(1.1 * size * standby / 2 ** 33) + 2;
+    ok(word() === w1 && left() <= standby && left() >= standby - took, `${tag}: 2.5 s later the recorded time ${w1} -> ${word()}, the time left ${left()} of ${standby}, a file of ${size} bytes (${took} s at the most)`);
     ok(!changed(g1, g2).some(in_box), `${tag}: the counter's box does not change after the stop`);
-    return { checks, bad, say: `${say}; ${polls} queries in 4 s, time left ${lefts} then ${left()}` };
+    return { checks, bad, say: `${say}; ${polls} queries in 4 s, time left ${lefts} then ${left()}, ${size} bytes, ${took} s at the most` };
   } catch (e) {
     bad.push(`${tag} movie counter session: ${e.stack ?? e}`);
   } finally {

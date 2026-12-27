@@ -7,9 +7,11 @@
 // (no caduceus-om3 checkout, a release absent from it, no Chrome), by block and reason; the last line is then "all
 // passed; k not run". Same blocks, same checks: each block runs exactly once.
 //   node emu/bin/test-all.mjs [--jobs n] [--pool k] [--strict-skips] [--write-times] [--tests FILE]
-//                             [--changed [BASE] [--dry]] [--record]
+//                             [--changed [BASE] [--dry]] [--record] [--progress s]
 //     --jobs n       blocks at once (default: half the cores, at most 8)
-//     --pool k       each block's OM_TEST_JOBS, the child processes it runs at once (default 4)
+//     --pool k       each block's OM_TEST_JOBS, the child processes it runs at once (default 4); the tests with their own
+//                    number (OWN_JOBS) run no more than k either, unless their variable is set. So about
+//                    jobs x (pool + 1) processes are busy at once at the most, a block's own beside its children
 //     --strict-skips each part not run is a failure (testrun.mjs verdict)
 //     --tests FILE   another file of blocks than bin/test.mjs (test/test_ledger.mjs: made-up ones)
 //     --changed [BASE]  only the blocks that a change needs, by the record of what each block ran (test/changed.mjs: how
@@ -20,6 +22,9 @@
 //     --record       make the record, test/blockcode.json: every block under V8's coverage. With --changed: the record
 //                    of the blocks that ran is renewed, the others' kept. A block that failed leaves the record.
 //                    OM_TEST_DIGESTS=DIR keeps what each block ran there as DIR/K.json, with its processes
+//     --progress s   seconds between two lines on stderr while the blocks run (default 30; 0: none): how many blocks are
+//                    done, running and failed so far, and the one that runs longest. A block that failed is named there
+//                    as it ends
 //     --write-times  rewrite test/blocktimes.json with this run's block times (after a run that passed)
 // Each block gets an OM_CHECK_OUT of its own. The wall time, the blocks' sum and the last ones to end go to stderr.
 import fs from 'node:fs';
@@ -34,17 +39,17 @@ const argv = process.argv.slice(2);
 const opt = (name, dflt) => { const i = argv.indexOf(name); return i < 0 ? dflt : Number(argv[i + 1]); };
 const cores = os.availableParallelism?.() ?? os.cpus().length;
 const N = opt('--jobs', Math.max(1, Math.min(8, Math.floor(cores / 2))));
-const POOL = opt('--pool', 4);
+const POOL = opt('--pool', 4), PROGRESS = opt('--progress', 30);
 const writeTimes = argv.includes('--write-times'), strict = argv.includes('--strict-skips');
 const recording = argv.includes('--record'), changed = argv.indexOf('--changed'), dry = argv.includes('--dry');
 const BASE = changed >= 0 && argv[changed + 1] !== undefined && !argv[changed + 1].startsWith('--') ? argv[changed + 1] : null;
-const known = argv.every((x, i) => ['--jobs', '--pool', '--tests', '--write-times', '--strict-skips', '--record', '--changed', '--dry'].includes(x) || ['--jobs', '--pool', '--tests'].includes(argv[i - 1]) || (BASE !== null && i === changed + 1));
-const why = !Number.isInteger(N) || N < 1 || !Number.isInteger(POOL) || POOL < 1 ? '--jobs and --pool take a whole number from 1' : dry && changed < 0 ? '--dry goes with --changed'
+const known = argv.every((x, i) => ['--jobs', '--pool', '--tests', '--write-times', '--strict-skips', '--record', '--changed', '--dry', '--progress'].includes(x) || ['--jobs', '--pool', '--tests', '--progress'].includes(argv[i - 1]) || (BASE !== null && i === changed + 1));
+const why = !Number.isInteger(N) || N < 1 || !Number.isInteger(POOL) || POOL < 1 ? '--jobs and --pool take a whole number from 1' : !(PROGRESS >= 0) ? '--progress takes seconds' : dry && changed < 0 ? '--dry goes with --changed'
   : writeTimes && changed >= 0 ? '--write-times is of the whole suite, not of --changed' : recording && BASE !== null ? '--record goes with --changed without BASE: the record\'s own blocks must be those left out'
     : recording && dry ? '--dry records nothing' : (recording || changed >= 0) && argv.includes('--tests') ? '--record and --changed are of bin/test.mjs' : null;
 if (!known || why) {
   if (known) console.error(`test-all.mjs: ${why}`);
-  console.error('usage: node emu/bin/test-all.mjs [--jobs n] [--pool k] [--strict-skips] [--write-times] [--tests FILE] [--changed [BASE] [--dry]] [--record]');
+  console.error('usage: node emu/bin/test-all.mjs [--jobs n] [--pool k] [--strict-skips] [--write-times] [--tests FILE] [--changed [BASE] [--dry]] [--record] [--progress s]');
   process.exit(2);
 }
 
@@ -77,6 +82,8 @@ if (recording) {
   fs.mkdirSync(cover, { recursive: true });
   fs.writeFileSync(path.join(cover, 'index.json'), JSON.stringify(indexOf(tree)));
 }
+// the tests that take their number of children from a variable of their own, and their defaults
+const OWN_JOBS = { OM_CADUCEUS_JOBS: 3, OM_STRICT_JOBS: 4, OM_FIELDFAIL_JOBS: 3 };
 const HOOK = fileURLToPath(new URL('../test/coverhook.cjs', import.meta.url));
 const t0 = performance.now(), since = () => (performance.now() - t0) / 1000;
 
@@ -86,6 +93,7 @@ const runs = new Array(names.length).fill(null);
 function start(k, done) {
   const file = path.join(tmp, `block-${k}.out`), fd = fs.openSync(file, 'w');
   const env = { ...process.env, OM_TEST_JOBS: String(POOL), OM_CHECK_OUT: path.join(tmp, `check-${k}`), OM_TEST_BLOCK_TIMES: path.join(tmp, `times-${k}.tsv`) };
+  for (const [name, n] of Object.entries(OWN_JOBS)) env[name] ||= String(Math.min(n, POOL));
   if (process.env.OM_TEST_TIMES) env.OM_TEST_TIMES = path.join(tmp, `lines-${k}.tsv`);
   fs.mkdirSync(env.OM_CHECK_OUT);
   const cov = recording ? path.join(cover, String(k)) : null;
@@ -101,6 +109,7 @@ function start(k, done) {
     const [prelude, block, end] = fs.readFileSync(file, 'utf8').split(MARK), body = (p) => p.slice(p.indexOf('\n') + 1);
     if (block !== undefined) run.text = prelude + body(block); else run.prelude = prelude;
     if (end !== undefined) run.end = body(end);
+    if (status !== 0) console.error(`test-all: block "${names[k]}" failed (exit status ${status}, signal ${signal})`);
     fs.rmSync(env.OM_CHECK_OUT, { recursive: true, force: true });
     if (cov) digestBlock(k, cov, done); else done();
   };
@@ -147,6 +156,11 @@ function flush() {
     else if (r.exit.status !== 0) { failed++; write(`test-all: block "${names[r.k]}" passed but exited with status ${r.exit.status}`); }
   }
 }
+// the progress line (--progress)
+const tell = PROGRESS === 0 ? null : setInterval(() => {
+  const begun = runs.filter(Boolean), ended = begun.filter((r) => r.exit), on = begun.filter((r) => !r.exit).sort((a, b) => a.start - b.start), s = (t) => (since() - t).toFixed(0);
+  console.error(`test-all: ${s(0)} s: ${ended.length} of ${mine.length} blocks done, ${on.length} running, ${ended.filter((r) => r.exit.status !== 0).length} failed${on.length ? `; the longest running: ${names[on[0].k]}, ${s(on[0].start)} s` : ''}`);
+}, 1000 * PROGRESS);
 const todo = queue(names).map(([k]) => k).filter((k) => mine.includes(k));
 await Promise.all(Array.from({ length: N }, async () => {
   while (todo.length) {
@@ -155,6 +169,7 @@ await Promise.all(Array.from({ length: N }, async () => {
     flush();
   }
 }));
+clearInterval(tell);
 
 const wall = since(), say = (r) => `${names[r.k]} ${r.secs.toFixed(0)} s, ended at ${(r.start + r.secs).toFixed(0)}`;
 const ran = mine.map((k) => runs[k]), last = [...ran].sort((a, b) => b.start + b.secs - a.start - a.secs).slice(0, 3);

@@ -883,7 +883,7 @@ export class MenuLab extends T.TextDisplayLab {
       const err = new MenuError(`${label}: ${e.message}`);
       throw err;
     } finally {
-      rec.prints = this.kernel.events.slice(ev0).filter((e) => e[0] === 'print').map((e) => e[2].trim());
+      rec.prints = this.kernel.prints_since(ev0);
       rec.errlog = this.kernel.errors.slice(err0).map(([c, , , caller]) => [h8(c), caller]);
       rec.seconds = Math.round((performance.now() - t0) / 100) / 10;
       this.store_log.phases.push(rec);
@@ -1412,6 +1412,13 @@ export class MenuLab extends T.TextDisplayLab {
   _sync_send(hle, r) {
     const q = r.d0 & 0xFFFF, cmd = r.d1, site = disasm(r.mdr);
     if (q === this._queue(D.DISPLAY_QUEUE)) return super._sync_send(hle, r);
+    // H-PWRCHECK (src/lab/battery.mjs): the application's requests to the power manager go to its task
+    if (this.power_checks && q === this._queue(DROPPED_SENDS[0][0]) && this.pwr_main_tid != null && this.nk.state(this.pwr_main_tid) !== TTS_DMT) {
+      this.kernel.events.push(['send', `queue ${q} cmd ${cmd} (H-PWRCHECK, native)`, `param 0x${r.a0.toString(16)}`, where(r.mdr)]);
+      this.power_checks.push([cmd, h8(site)]);
+      this.passthrough(r);
+      return;
+    }
     for (const [qa, c, ra] of DROPPED_SENDS) {
       if (q === this._queue(qa) && cmd === c && site === ra) {
         // H-PWRSEND: where the power manager runs (H-PWRSTART, src/lab/power.mjs), its queue's send goes to it

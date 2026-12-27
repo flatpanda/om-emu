@@ -281,8 +281,17 @@ export class Cpu2 {
       strictCacheFlush();                               // (the data-cache model's, as every caller menu.mjs answers)
       return h.finish(r);
     }, 'K-CFLUSH');
-    this.start_tasks();
+    const { loader } = this.s;
+    this.start_tasks(loader?.split(CPU2_STARTS)[0]);
     this.take_route();
+    if (!loader) this.late_routes();
+  }
+  // --loader native: USTART5's starts, once every section is loaded (src/lab/play.mjs, after the application's start)
+  late_tasks() {
+    this.start_tasks(this.s.loader.split(CPU2_STARTS)[1]);
+    this.late_routes();
+  }
+  late_routes() {
     if (this.s.opts.mvr === 'native') this.mvrec = new MvRec(this);
     this.osd_route();
   }
@@ -337,11 +346,11 @@ export class Cpu2 {
       if (!e) this.run_devices.set(key, e = { n: 0, first: [] });
       e.n += 1;
       if (e.first.length < TASK_DEVICES) e.first.push([dir ? 'W' : 'R', h8(a), h8(v), w, name, h8(disasm(cores.regs()[9])), err]);
-    });
+    }, true);
   }
   // H-CPU2TASKS: each CPU 2 task of CPU2_STARTS started as its CPU 0 boot stage starts it, OlyTaSt(id) from CPU 0 (the
   // lab task, which waits while the start goes to core 2 natively: cpu_conn kind 9, CPUCONN2's proxy, act_tsk there)
-  start_tasks() { for (const row of CPU2_STARTS) this.start_task(row); }
+  start_tasks(rows = CPU2_STARTS) { for (const row of rows) this.start_task(row); }
   // one row [id word, start site, entry, name, init site]: the module init the start site's stage calls before it (the
   // `call d32` at the init site, its target and frame read there; or null) natively on CPU 0, then OlyTaSt(id)
   start_task([word, site, entry, name, initSite = null]) {

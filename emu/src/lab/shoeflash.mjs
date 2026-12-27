@@ -47,6 +47,11 @@ const be = (v, n) => [...Array(n).keys()].map((k) => (v >>> 8 * (n - 1 - k)) & 0
 const ACK = 0x5a;                                    // "accepted" (0x501b85f0, 0x501b874b, 0x501b738c)
 const LIGHT = { 0x02: 4, 0x03: 4, 0x04: 4, 0xe0: 6 };   // the light commands to a flash of the old form (0x501b6ffe): their lengths
 
+// The light a request asks for, or null: {pre, gv} of a light command of the old form (0x501b6ffe, D): 0x02 a pre-flash
+// of the metering, the others the picture's; the guide value in bits 0..6 of its data, eighths of an EV (bit 7: super
+// FP, X in the mode fp-ttl). What 0xe0 asks for is not read: no light
+export const lightOf = (tx) => (tx[0] === 0x55 && [0x02, 0x03, 0x04].includes(tx[1]) ? { pre: tx[1] === 0x02, gv: tx[2] & 0x7f } : null);
+
 export class ShoeFlash {
   constructor(flash) {
     this.flash = flashSource(flash);

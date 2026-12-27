@@ -19,8 +19,20 @@
 //           storage; the parameter registers written since the last start are kept as the run's image
 //   +0x010  written 1 by the handler on an error bit (I: an acknowledge); storage
 //   +0x014  control1 (the job's +8), read back by the channel callback's path (0x501a66ec: bits 0..9); storage
-//   +0x018  the block trigger (0x501a5de9: four bits per channel from the job's request): 0 is storage; a nonzero
-//           write is UNKNOWN (what a block is, and how a triggered block completes, is not read)
+//   +0x018  the block trigger (0x501a5de9: four bits per channel k at 4k, packed from the request's five per channel,
+//           whose bits 5k..5k+3 are the status's of the same block, D: the handler clears the blocks in progress,
+//           0x62a28bcc, with the status word, 0x501a6611..0x501a661b; EMS1_DRV_INTk_BL1..4 names them); 0 is storage.
+//           Two kinds of run take one:
+//           - take_mov's kick block 1 of each channel they run right after the start (0 for MDET, 0x503a72e1, 1 and 2 or
+//             1 to 3 for LAF: 0x1, 0x110, 0x1110, X), each channel's start field being 1 there (X). A channel has as many
+//             blocks as its start field says, 1 to 4 (I: the job check allows the field 1 to 4, 0x501a71a8). A write with
+//             blocks a running channel has is storage: the run's one completion stands for its blocks', and no block bit
+//             is set in the status (A-EMS1-1)
+//           - a handheld High Res Shot's, whose channels control3 (+0x01c) names in its bits 8 and on (X: 0x303), waits
+//             for it, while the lab has said what it leaves (`blocks` and `waits`, S-HANDVEC, src/lab/hireshand.mjs;
+//             docs/hle-gaps/4.3.md 4.3.104): it then completes as another. LAF's runs name theirs there too (X: 0x101)
+//             and are of the first kind
+//           Any other nonzero write is UNKNOWN
 //   +0x01c, +0x020  control3 (the job's +12) and a per-channel bit word (set and cleared by 0x501a8ba5 / 0x501a8bec
 //           around MDET's frame-vector read); storage
 //   common parameters (0x501a5ec9: the job's +16..+0x128, "cb1_5".."dma1_17"): +0x0d4..+0x0f8, +0x104..+0x170,
@@ -47,7 +59,7 @@ import { hex8 } from '../util/hex.mjs';
 
 const EMS1_SIZE = 0xC000;
 export const STATE = 0x000, STATUS = 0x004, START = 0x008, ERR_ACK = 0x010, CONTROL1 = 0x014, TRIGGER = 0x018;
-const CHANNELS = 5;
+const CONTROL3 = 0x01c, CHANNELS = 5;
 // a channel's completion bit in the status and its run bit in the start word: 5k + 4 (D: the handler's mask 0x01084210
 // and the start's 0x10, 0x200, 0x4000, 0x80000, 0x1000000)
 export const chBit = (k) => (1 << (5 * k + 4)) >>> 0;
@@ -83,6 +95,10 @@ export class Ems1 {
     this.touched = false;         // a CPU write made (the player's stand-in list)
     this.written = new Map(); this.images = []; this.dropped = 0;
     this.source = null;           // the lab's result words: (channel, params) -> {word index: value}
+    this.blocks = null;           // the lab's output of a run by blocks, at its end: (the channels, params)
+    this.waits = () => true;      // whether the lab expects such a run now
+    this.by_blocks = false;       // the newest run is one
+    this.armed = 0;               // the channels of such a run that waits for its trigger
     intc.drive(this.cfg.irq);
     addRegion({ base: cfg.base, size: EMS1_SIZE, kind: K_MMIO, name: 'om1.ems1',
       dev: { read: (a, w, dbg) => this.read(a - cfg.base, w, dbg), write: (a, v, w, dbg) => this.write(a - cfg.base, v, w, dbg) } });
@@ -110,11 +126,18 @@ export class Ems1 {
     this.touched = true;
     if (off === STATUS) { this.status = (this.status & ~value) >>> 0; this.update(); return; }
     if (this.result(off)) return this.unknown('write', off, size, value, dbg, 'the result RAMs are the engine\'s');
-    if (off === TRIGGER && value) return this.unknown('write', off, size, value, dbg, 'a block trigger: not modelled');
+    if (off === TRIGGER && value && this.armed) {
+      for (let k = 0; k < CHANNELS; k++) if (((this.armed >>> k) & 1) !== ((value >>> (4 * k)) & 0xF ? 1 : 0)) return this.unknown('write', off, size, value, dbg, `a block trigger with the channels 0x${this.armed.toString(16)} waiting: not modelled`);
+      this.armed = 0;
+      this.regs[off >> 2] = value;
+      this.due = this.clock.t + RUN_NS;
+      return;
+    }
+    if (off === TRIGGER && value & ~this.trigger_bits()) return this.unknown('write', off, size, value, dbg, 'a trigger of a block no running channel has');
     if (off === START) {
       const ch = this.channels(value);
       if (ch) {
-        if (this.busy()) return this.unknown('write', off, size, value, dbg, 'a start while a run is in progress');
+        if (this.busy() || this.armed) return this.unknown('write', off, size, value, dbg, 'a start while a run is in progress');
         if (this.regs[STATE >> 2] !== 0) return this.unknown('write', off, size, value, dbg, `a start with the state word ${this.regs[STATE >> 2]}, not 0`);
         this.regs[off >> 2] = value;
         return this.start(ch, value);
@@ -125,6 +148,14 @@ export class Ems1 {
   }
   // the channels a start word runs (a mask of k < 5)
   channels(word) { let m = 0; for (let k = 0; k < CHANNELS; k++) if (word & chBit(k)) m |= 1 << k; return m; }
+  // whether control3 names all these channels in its bits 8 and on: a run by blocks (the trigger's second kind above)
+  named(ch) { return ch !== 0 && ((this.regs[CONTROL3 >> 2] >>> 8) & ch) === ch; }
+  // the trigger bits of the blocks the running channels have (each its start field's number of them, from bit 4k)
+  trigger_bits() {
+    let m = 0;
+    for (let k = 0; k < CHANNELS; k++) if (this.running & (1 << k)) m |= ((1 << Math.min(4, (this.regs[START >> 2] >>> (5 * k)) & 7)) - 1) << (4 * k);
+    return m;
+  }
   // A start: the parameters written since the last one kept, the result RAMs of its channels set from the lab's source
   // (its words by index, the rest 0), the completion due after RUN_NS
   start(ch, word) {
@@ -145,7 +176,9 @@ export class Ems1 {
     this.images.push({ n: this.runs, t_ns: this.clock.t, start: word, channels: ch, params: [...this.written].sort((a, b) => a[0] - b[0]) });
     if (this.images.length > IMAGES_KEPT) { this.images.shift(); this.dropped += 1; }
     this.written.clear();
-    this.due = this.clock.t + RUN_NS;
+    this.by_blocks = this.blocks !== null && this.waits() && this.named(ch);
+    if (this.by_blocks) this.armed = ch;
+    else this.due = this.clock.t + RUN_NS;
   }
   // the parameter registers as they stand (offset -> value), what the source may read
   params() {
@@ -158,6 +191,7 @@ export class Ems1 {
   complete(at) {
     if (this.due > at) return;
     this.due = Infinity;
+    if (this.by_blocks) this.blocks(this.running, this.params());
     for (let k = 0; k < CHANNELS; k++) if (this.running & (1 << k)) this.status = (this.status | chBit(k)) >>> 0;
     this.running = 0;
     this.update();

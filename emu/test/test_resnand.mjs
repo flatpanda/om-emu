@@ -14,7 +14,7 @@
 //                   writes and erases kept inside the guard window and refused past it, reads past the window or the
 //                   image served erased up to the RAM log and passed down from there, an access across the area's
 //                   bounds refused, a container read served, anything else passed down)
-//   resnandSession  (firmware: E143, E146, E147) play sessions with env.nand (the provisioned extract): the loader's
+//   resnandSession  (firmware: E143, E146, E147, E134, E139, E144, E148) play sessions with env.nand (the provisioned extract): the loader's
 //                   tables as src/fw/facts.mjs resTables reads them (E143's the constants resnand.mjs keeps),
 //                   H-RESINIT's table pointers and the resource API's answers natively (E143: res_size(0, 0) =
 //                   0xe2800, res_size(3, 0) = 0x2800, res_size(0x8000, 0) = 0x167fc00, res_version 0x01000000; E146's
@@ -131,25 +131,38 @@ export async function resnandUnits() {
       const xI = N.extractSource(N.decodeExtract(N.encodeExtract(await N.nandExtract(srcI.areas, srcI.read))));
       ok(same(xI.read(big, 0x18000), srcI.read(big, 0x18000)) && same(xI.read(rec, 0x300), srcI.read(rec, 0x300)), `the extract of the images block (flags 0x${N.IMAGES_FLAGS.toString(16)}): its record above ${N.RECORD_MAX} bytes kept`);
     }
+    // a read over two spans that join (the index area and the first small record right after it) answered as one; one
+    // that runs on into what is not kept refused
+    ok(kept(sub, 0x500) && x.spans.some(([a]) => a === sub + 0x400) && throwsAs(() => back.read(sub, 0x501), N.NandError, /not in this host's extract/), 'the extract: a read over two adjoining spans served, one past them refused');
+    // the main code block in the NAND's window (CODE_FLAGS; E134, E139, E144, E148): no index, so its head and tail only
+    {
+      const binC = stored(N.CODE_FLAGS, noise(0x800), L), readC = (off, len) => binC.slice(off, off + len), srcC = N.nandSource(readC, (await walk(readC, binC.length)).blocks);
+      const xC = await N.nandExtract(srcC.areas, srcC.read);
+      ok(xC.spans.length === 2 && xC.spans.every(([, b]) => b.length === 32), `the extract of the code block (flags 0x${N.CODE_FLAGS.toString(16)}): its head and tail only: ${xC.spans.map(([a, b]) => `${h8(a)}+${b.length}`)}`);
+    }
     const xs = await N.nandExtract(src2.areas, src2.read, { skip: [L] });
     ok(xs.spans.length === 2 && xs.spans.every(([, b]) => b.length === 32), 'the extract of a skipped block: its head and tail only');
     ok(throwsAs(() => N.decodeExtract(new Uint8Array(12)), N.NandError, /not a NAND extract/), 'the extract: other bytes refused');
     // an extract made before it kept the images: the file has another name (nandPath), so it counts as missing and is made
     // again, and its digest is refused by name (E143's of 2026-12-23, .nand2.bin)
     const paths = Object.values(MODELS).filter((m) => m.res_nand).map(nandPath);
-    ok(paths.length === 3 && paths.every((p) => p.endsWith('.BIN.nand5.bin')), `the extracts' names: ${paths}`);
+    ok(paths.length === 7 && paths.every((p) => p.endsWith('.BIN.nand5.bin')), `the extracts' names: ${paths}`);
     ok(throwsAs(() => checkNand('d1bb5199e8621fc3dcbfd8393519393f75c4f7cbd723e7a493c9858d5cda6fa5'), Error, /the NAND extract is not/), 'an older extract\'s digest is refused');
     ok(throwsAs(() => checkNand('68729adf'.padEnd(64, '0')), Error, /the NAND extract is not/), 'the extract without the setting names (.nand4.bin) is refused too');
-    // the setting names' sub-index from the image's own type map (subIndexOf): res_size's load at +0x66, a map of 15
-    // bytes; refused with no load there, with 0xff in the map and for a type the map does not have
+    // the setting names' sub-index from the image's own type map (subIndexOf): res_size's load of it, a map of 15
+    // bytes; refused with no load in the function or two, with 0xff in the map and for a type the map does not have
     {
       const base = 0x60021020, rom = new Uint8Array(0x400), size = 0x50000100;
-      rom.set([0xfc, 0xd0, 0x20, 0x12, 0x02, 0x60, 0xf0, 0x40], 0x166);              // the map at base + 0x200
+      const load = [0xaa, 15, 0xc2, 0x18, 0x1c, 0xf1, 0xe0, 0xfc, 0xd0, 0x20, 0x12, 0x02, 0x60, 0xf0, 0x40];
+      rom.set(load, 0x15f);                                                          // the map at base + 0x200
       rom.set([0, 1, 0xff, 2, 0xff, 5, 6, 0xff, 0xff, 3, 4, 9, 7, 0xff, 0xff], 0x200);
       const k = N.keptResources(rom, base, size);
       ok(N.subIndexOf(rom, base, size, 0x8006) === 5 && k.length === N.KEPT_RESOURCES.length + 1 && JSON.stringify(k.at(-1)) === JSON.stringify({ type: 0x800d, id: 0, sub: 7 }), `keptResources: the setting names at the map's sub-index: ${JSON.stringify(k.at(-1))}`);
       ok(throwsAs(() => N.subIndexOf(rom, base, size, 0x8003), N.NandError, /names no sub-index/) && throwsAs(() => N.subIndexOf(rom, base, size, 0x8010), N.NandError, /0x8001/) &&
-        throwsAs(() => N.keptResources(rom, base, size + 1), N.NandError, /no load/), 'subIndexOf: 0xff in the map, a type past it, no load of the map there: refused');
+        throwsAs(() => N.keptResources(rom, base, size + 0x60), N.NandError, /: 0 loads/), 'subIndexOf: 0xff in the map, a type past it, no load of the map there: refused');
+      ok(JSON.stringify(N.keptResources(rom, base, size, false)) === JSON.stringify([N.KEPT_RESOURCES[0], k.at(-1)]), 'keptResources without the sprites: the grain and the names');
+      const two = rom.slice(); two.set(load, 0x180);
+      ok(throwsAs(() => N.subIndexOf(two, base, size, 0x8006), N.NandError, /: 2 loads/), 'subIndexOf: two loads: refused');
     }
     soundUnits(ok);
     resnandLayer(ok);
@@ -188,8 +201,8 @@ function resnandLayer(ok) {
   const h = { finish: (r, out) => log.push(['finish', out.d0]) };
   const prev = () => log.push(['prev']);
   const acc = (r, op, at, n, mem0 = 0xA0000000) => r._nand(h, { a0: mem0, a1: at, d0: n, d1: op, mdr: 0x60000000 }, prev);
-  const R = 0x10200, W = 0x10100, E = info.erase, S = info.sound.load;
   let r = mk();
+  const { read: R, write: W } = r.f, E = info.erase, S = info.sound.load;     // the running body's operations
   acc(r, R, S, 1024);
   ok(sim.read(0xA0000000, 1024).every((b) => b === 0xff) && log.at(-1)[0] === 'finish', 'S-RESNAND: the sound area reads erased');
   sim.write(0xA1000000, Uint8Array.of(1, 2, 3, 4));
@@ -227,6 +240,19 @@ function resnandLayer(ok) {
   acc(r, R, 0x41000100, 16);
   acc(r, W, 0x41000010, 16);
   ok(sim.read(0xA0000000, 16).every((b) => b === 0x5a) && JSON.stringify(log.slice(n0)) === JSON.stringify([['finish', 0], ['prev'], ['prev']]), `S-RESNAND: a container read served, a read outside it and a write passed down: ${JSON.stringify(log.slice(n0))}`);
+  // the older bodies' two reads (4.7.69): the type 17's of no bytes, and the type 18's 1024 bytes by the resource
+  // reader's operation 0x101, erased, or the file system's bytes where it lies in that area. The file system's own
+  // operation, a write, a read past them, and either on a body without them go down
+  r = mk();
+  const U = 0x40600000, down = (...a) => { const k = log.length; acc(r, ...a); return log[k][0] === 'prev'; };
+  r.f = { ...r.f, read: 0x102, write: 0, area: [U + 0x100000, 0x1000] }; r.read_ops = [0x100, 0x101, 0x102];
+  ok(down(0x101, U, 1024) && down(0x101, 0x45a40000, 0), 'S-RESNAND: a body without the types 17 and 18: their reads passed down');
+  r.layout = { none: { nand: 0x45a40000 }, user: { nand: U, len: 1024 } };
+  sim.write(0xA0000000, new Uint8Array(1024));
+  ok(!down(0x101, 0x45a40000, 0) && !down(0x101, U, 1024) && sim.read(0xA0000000, 1024).every((b) => b === 0xff), 'S-RESNAND: the type 17\'s read of no bytes answered, the type 18\'s area erased');
+  ok(down(0x102, U, 1024) && down(0, U, 1024) && down(0x101, U, 1028) && down(0x101, U + 1024, 4), 'S-RESNAND: the file system\'s operation, a write and a read past the 1024 bytes passed down');
+  r.layout.user.nand = U + 0x100000; r.s.storage = { nand: Uint8Array.from({ length: 0x1000 }, (_, i) => i & 0x7f) };
+  ok(!down(0x101, U + 0x100000, 1024) && same(sim.read(0xA0000000, 1024), r.s.storage.nand.subarray(0, 1024)), 'S-RESNAND: the type 18\'s area in the file system\'s: its bytes');
 }
 
 // per body: res_version (E143 0x501a971e; E146's 0x501ae4e3 and E147's 0x501b64d7 the same instructions, D), the
@@ -234,11 +260,17 @@ function resnandLayer(ok) {
 // res_size(0, 0), (0, 37), (3, 0), (0x8000, 0), (0x8002, 0) and res_version(0, 1, 3, 0x8000) (X: the heads' versions,
 // E147's images block's 0x1000), and the lens data lookup's read of S-LENSMCU's lens record [NAND address, bytes] (X:
 // the same record on the three); names: the setting names' reader (D, the same instructions); images: the images
-// block's records above RECORD_MAX (X)
+// block's records above RECORD_MAX (X); records: its records, 611 where not given; sub: the names' sub-index; items: how
+// many sprites (type 0x8006) the body has; mapAt: where in res_size the type map's address is (D). user: the type 18's
+// area on the four older bodies (docs/hle-gaps/4.7.md 4.7.69), and what its 1024 bytes are there
 const BODY = {
-  E143: { version: 0x501A971E, write: 0x501A98C8, sizes: [0xE2800, 0x1D7400, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x01000000, 0x01000000], lens: [0x4709DE00, 13824], names: 0x503F8C56, images: 7 },
-  E146: { version: 0x501AE4E3, write: 0x501AE68D, sizes: [0xE7000, 0x1DD600, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x01000000, 0x01000000], lens: [0x4709DE00, 13824], names: 0x503F4E1D, images: 4 },
-  E147: { version: 0x501B64D7, write: 0x501B6681, sizes: [0x11AE00, 0x193A00, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x10000000, 0x01000000], lens: [0x4709DE00, 13824], names: 0x50402BC9, images: 7 },
+  E143: { version: 0x501A971E, write: 0x501A98C8, sizes: [0xE2800, 0x1D7400, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x01000000, 0x01000000], lens: [0x4709DE00, 13824], names: 0x503F8C56, images: 7, sub: 8, items: 1 },
+  E146: { version: 0x501AE4E3, write: 0x501AE68D, sizes: [0xE7000, 0x1DD600, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x01000000, 0x01000000], lens: [0x4709DE00, 13824], names: 0x503F4E1D, images: 4, sub: 7, items: 2 },
+  E147: { version: 0x501B64D7, write: 0x501B6681, sizes: [0x11AE00, 0x193A00, 0x2800, 0x167FC00, 0x800], versions: [0x01000000, 0x01000000, 0x10000000, 0x01000000], lens: [0x4709DE00, 13824], names: 0x50402BC9, images: 7, sub: 7, items: 15 },
+  E134: { version: 0x50151D64, sizes: [0x5B8400, 0x5D400, 0x4600, 0xEFFC00, 0x800], versions: [0x01000000, 0x01000000, 0x10000000, 0x01000000], lens: null, names: 0x502F4854, images: 3, records: 606, sub: 8, items: 1, mapAt: 0xA7, user: 0x40620000 },
+  E139: { version: 0x501594B2, sizes: [0xC9E00, 0x5C800, 0x2600, 0xEFFC00, 0x800], versions: [0x01000000, 0x01000000, 0x10000000, 0x01000000], lens: null, names: 0x502D834C, images: 3, records: 606, sub: 8, items: 1, mapAt: 0x80, user: 0x40660000 },
+  E144: { version: 0x501580B4, sizes: [0xD7C00, 0x16E400, 0x2600, 0xEFFC00, 0x800], versions: [0x01000000, 0x01000000, 0x10000000, 0x01000000], lens: [0x43EFDE00, 13824], names: 0x502DACD6, images: 14, records: 664, sub: 8, items: 3, mapAt: 0x80, user: 0x40600000 },
+  E148: { version: 0x50158998, sizes: [0xBAC00, 0x107C00, 0x1A00, 0xAFFC00, 0x800], versions: [0x01000000, 0x01000000, 0x01000000, 0x01000000], lens: [0x4399DE00, 13824], names: 0x502DE5E0, images: 49, records: 711, sub: 8, items: 3, mapAt: 0x80, user: 0x40600000 },
 };
 export async function resnandSession() {
   const bad = [];
@@ -268,7 +300,7 @@ export async function resnandSession() {
   // the NAND extract provisioning keeps in unpacked/<code>
   let pl = open({ nand: loadNand() });
   let s = pl.session, lab = s.lab;
-  const L = layoutTables(s.resnand.layout), TAB = L.tables;
+  const LAY = s.resnand.layout, L = layoutTables(LAY), TAB = L.tables;
   const tables = (lab) => [...Object.values(TAB).flat(), ...Array.from({ length: L.count }, (_, i) => L.sub[1] + 4 * i)].map((a) => lab.sim.u32(a));
   // the rule's tables: E143's the constants (D); E146's and E147's eleven sub-indexes (D, their loaders)
   ok(MODEL === 'E143' ? JSON.stringify([TAB, L.sub, L.count]) === JSON.stringify([TABLES, SUB_TABLES, SUB_COUNT]) : L.count === 11,
@@ -282,32 +314,39 @@ export async function resnandSession() {
     `H-RESINIT's tables: ${JSON.stringify(bring?.tables)}`);
   const reads = (bring?.log ?? []).filter(([k]) => k === 'nand' || k === 'sound'), nLoader = 4 + L.count;
   ok(reads.length >= nLoader && reads[0][1].startsWith(`read 1024 bytes at ${h8(info.sound.load)}`) && reads[0][0] === 'sound' && reads.slice(1, nLoader).every(([k]) => k === 'nand') &&
-    reads.some(([, t]) => t.startsWith('read 2048 bytes at 0x41ec0000')) && reads.some(([, t]) => t.startsWith('read 1024 bytes at 0x458c0000')),
+    reads.some(([, t]) => t.startsWith(`read 2048 bytes at ${h8(LAY.resource.nand)}`)) && reads.some(([, t]) => t.startsWith(`read 1024 bytes at ${h8(LAY.large.nand)}`)) &&
+    (MODEL !== 'E143' || (LAY.resource.nand === 0x41EC0000 && LAY.large.nand === 0x458C0000)),
     `the loader's ${nLoader} reads served, the sound index first, the rest from the extract: ${reads.length} (${reads.slice(0, 3).map(([, t]) => t.split(' from')[0])})`);
+  // the older bodies' two more reads: the type 17's of no bytes, and the type 18's area, which no update carries: read
+  // erased (on E139 as the file system's area), so the loader puts the ROM's default at its buffer: it tests the seven
+  // bytes at +1017 against the default's own (D), LENSDAT (X)
+  const extra = (bring?.log ?? []).filter(([k]) => k === 'none' || k === 'user').map(([k, t]) => `${k} ${t.split(' from')[0]}`), ub = LAY.user && lab.sim.u32(LAY.user.buffer);
+  ok(JSON.stringify(extra) === JSON.stringify(body.user ? [`none read 0 bytes at ${h8(LAY.none.nand)}`, `user read 1024 bytes at ${h8(body.user)}`] : []) && !!body.user === !!LAY.user, `the reads past E143's: ${extra}`);
+  if (ub) ok(String.fromCharCode(...lab.sim.read(ub + 1017, 7)) === 'LENSDAT' && !same(s.resnand.user_bytes(body.user, 1024), lab.sim.read(ub, 1024)), `the type 18's buffer ${h8(ub)}: the ROM's default, not the area's bytes: ${lab.sim.read(ub + 1017, 7)}`);
   const A = api(lab);
   const sz = [[0, 0], [0, 37], [3, 0], [0x8000, 0], [0x8002, 0], [2, 0]].map(([t, i]) => A.size(t, i));
   ok(same(sz, [...body.sizes, 0xFFFFFFFF]), `res_size(0, 0), (0, 37), (3, 0), (0x8000, 0), (0x8002, 0), (2, 0): ${sz.map(h8)}`);
   const vs = [0, 1, 3, 0x8000, 2].map((t) => A.version(t));
   ok(same(vs, [...body.versions, 0xFFFF0000]), `res_version(0, 1, 3, 0x8000, 2): ${vs.map(h8)}`);
   // the large record the extract keeps (src/fw/nand.mjs KEPT_RESOURCES): the firmware's own type map names its
-  // sub-index (the byte table res_size's `add <map>,a0; movbu (a0),d0` reads at +0x66, D on the three), its res_size
+  // sub-index (the byte table res_size's `add <map>,a0; movbu (a0),d0` reads, D), its res_size
   // answers the grain's 1536 x 1536 bytes, and the record is in the extract; the next record of the same index is not
-  const map = lab.sim.u32(info.size + 0x68), kr = N.KEPT_RESOURCES[0], xsrc = loadNand();
+  const mapAt = body.mapAt ?? 0x68, map = lab.sim.u32(info.size + mapAt), kr = N.KEPT_RESOURCES[0], xsrc = loadNand();
   const subIx = N.nandIndex(lab.sim.read(lab.sim.u32(L.sub[1] + 4 * kr.sub) - 32, 1024)), [e0k, e1k] = [subIx.entries[kr.id], subIx.entries[kr.id + 1]];
-  ok(same(lab.sim.read(info.size + 0x66, 2), [0xfc, 0xd0]) && lab.sim.read(map + (kr.type & 0xff) - 1, 1)[0] === kr.sub && A.size(kr.type, kr.id) === 1536 * 1536 && e0k.size === 1536 * 1536,
+  ok(same(lab.sim.read(info.size + mapAt - 2, 2), [0xfc, 0xd0]) && lab.sim.read(map + (kr.type & 0xff) - 1, 1)[0] === kr.sub && A.size(kr.type, kr.id) === 1536 * 1536 && e0k.size === 1536 * 1536,
     `the kept resource (0x${kr.type.toString(16)}, ${kr.id}): the firmware's map at ${h8(map)} gives sub-index ${lab.sim.read(map + (kr.type & 0xff) - 1, 1)[0]}, res_size ${A.size(kr.type, kr.id)}`);
   ok(xsrc.read(e0k.address, e0k.size).length === e0k.size && e1k.size > N.RECORD_MAX && throwsAs(() => xsrc.read(e1k.address, 16), N.NandError, /not in this host's extract/),
     `the extract holds it (${h8(e0k.address)}, ${e0k.size} bytes) and not the index's next record (${h8(e1k.address)}, ${e1k.size})`);
   // and C3D's sprites (type 0x8006; docs/hle-gaps/4.2.md 4.2.19): the map gives resnand.mjs's sub-index, and each kept
   // one the body has is the size res_size answers and in the extract; an item past the last is none
   const spr = N.KEPT_RESOURCES.filter((k) => k.type === 0x8006), items = N.nandIndex(lab.sim.read(lab.sim.u32(L.sub[1] + 4 * SPRITE_SUB) - 32, 1024)).entries;
-  const wrong = spr.filter(({ id }) => id < items.length && !(items[id].size === A.size(0x8006, id) && s.resnand.sprites(id)?.length === items[id].size && same(s.resnand.sprites(id).subarray(0, 64), xsrc.read(items[id].address, 64))));
-  ok(lab.sim.read(map + 5, 1)[0] === SPRITE_SUB && spr.every((k) => k.sub === SPRITE_SUB) && items.length === { E143: 1, E146: 2, E147: 15 }[MODEL] && !wrong.length && s.resnand.sprites(items.length) === null,
+  const wrong = spr.filter(({ id }) => info.sprites !== false && id < items.length && !(items[id].size === A.size(0x8006, id) && s.resnand.sprites(id)?.length === items[id].size && same(s.resnand.sprites(id).subarray(0, 64), xsrc.read(items[id].address, 64))));
+  ok(lab.sim.read(map + 5, 1)[0] === SPRITE_SUB && spr.every((k) => k.sub === SPRITE_SUB) && items.length === body.items && !wrong.length && s.resnand.sprites(items.length) === null,
     `C3D's sprites: the map gives sub-index ${lab.sim.read(map + 5, 1)[0]}, ${items.length} items of ${items.map((x) => x.size)} bytes, not as asked: ${wrong.map((k) => k.id)}`);
   // the setting names (type 0x800d; docs/hle-gaps/4.7.md 4.7.67): the record is the size res_size answers and in the
   // extract, and the firmware's reader returns with the first name 16 bytes into its buffer (the a0 of its res_read)
   const nk = N.keptResources(loadImage(), MODEL_INFO.image_base, info.size).at(-1), nrec = N.nandIndex(lab.sim.read(lab.sim.u32(L.sub[1] + 4 * nk.sub) - 32, 1024)).entries[0];
-  ok(nk.sub === { E143: 8, E146: 7, E147: 7 }[MODEL] && lab.sim.read(map + 0xc, 1)[0] === nk.sub && nrec.size === A.size(0x800d, 0) && nrec.size > N.RECORD_MAX && xsrc.read(nrec.address, nrec.size).length === nrec.size,
+  ok(nk.sub === body.sub && lab.sim.read(map + 0xc, 1)[0] === nk.sub && nrec.size === A.size(0x800d, 0) && nrec.size > N.RECORD_MAX && xsrc.read(nrec.address, nrec.size).length === nrec.size,
     `the setting names: sub-index ${nk.sub}, ${nrec?.size} bytes in the extract, res_size ${A.size(0x800d, 0)}`);
   const nbuf = lab.sim.u32(body.names + 0x7f), text = (a) => { let t = ''; for (let c; t.length < 64 && (c = lab.sim.read(a + t.length, 1)[0]) > 0;) t += String.fromCharCode(c); return t; };
   const before = text(nbuf + 16);
@@ -317,8 +356,8 @@ export async function resnandSession() {
   ok(JSON.stringify(bring?.sound0) === JSON.stringify([h8(0), h8(0)]) && lab.kernel.errors.filter(([c]) => c === 0x1F000003).length === 1 && JSON.stringify(soundStep?.errlog?.map(([c]) => c)) === JSON.stringify([h8(0x1F000003)]),
     `the erased area: USTART_L's sound 0 load takes its error path, descriptor ${JSON.stringify(bring?.sound0)}, its step's log ${JSON.stringify(soundStep?.errlog ?? null)}`);
   ok(lab.sim.u32(SOUND_LAST) === lab.sim.u32(TAB[2][1]), `the erased area: res_read's last entry ${h8(lab.sim.u32(SOUND_LAST))} is the table's entry 0, as the firmware leaves it`);
-  const lensRead = reads.find(([, t]) => t.startsWith(`read ${body.lens[1]} bytes at ${h8(body.lens[0])} `));
-  ok(!!lensRead && (s.steps.find((x) => x.lens)?.lens?.log ?? []).every(([k, t]) => k !== 'nand' || !/read 0 bytes/.test(t)), `the lens data lookup reads its record (type 0x8002) instead of 0 bytes: ${lensRead?.[1] ?? reads.slice(nLoader).map(([, t]) => t).join('; ')}`);
+  const lensRead = body.lens && reads.find(([, t]) => t.startsWith(`read ${body.lens[1]} bytes at ${h8(body.lens[0])} `));
+  if (body.lens) ok(!!lensRead && (s.steps.find((x) => x.lens)?.lens?.log ?? []).every(([k, t]) => k !== 'nand' || !/read 0 bytes/.test(t)), `the lens data lookup reads its record (type 0x8002) instead of 0 bytes: ${lensRead?.[1] ?? reads.slice(nLoader).map(([, t]) => t).join('; ')}`);
   const t0 = tables(lab);
   // a later sound 0 load into the slot (the UI_OUT handler's) answers the descriptor the bring-up's left, without a
   // read or a log (0x501a9333..47)
@@ -348,7 +387,7 @@ export async function resnandSession() {
       // the images block: every record its index names, the large ones too, is in the extract with the .BIN's bytes
       const im = whole.areas.filter((a) => a.flags === N.IMAGES_FLAGS), recs = im.length === 1 ? N.nandIndex(whole.read(im[0].load, im[0].size)).entries : [];
       const missing = recs.filter(({ address, size: n }) => { try { return !same(xsrc.read(address, n), whole.read(address, n)); } catch (e) { if (!(e instanceof N.NandError)) throw e; return true; } });
-      ok(recs.length === 611 && missing.length === 0 && recs.filter((r) => r.size > N.RECORD_MAX).length === body.images,
+      ok(recs.length === (body.records ?? 611) && missing.length === 0 && recs.filter((r) => r.size > N.RECORD_MAX).length === body.images,
         `the images block's ${recs.length} records in the extract, ${recs.filter((r) => r.size > N.RECORD_MAX).length} above ${N.RECORD_MAX} bytes (want ${body.images}): ${missing.length} missing or different (${missing.slice(0, 3).map((r) => h8(r.address))})`);
       pl.close_session();
       fs.closeSync(fd);
@@ -366,6 +405,9 @@ export async function resnandSession() {
   const d = B.read(2, 1, p.sounds[1].size + 1024);
   ok(d[0] === info.slot && d[1] === p.sounds[1].size + 1024 && same(lab.sim.read(info.slot, w1.length), w1), `res_read(2, 1): descriptor {${d.map(h8)}}, the WAVE file at the pointer`);
   ok(!lab.kernel.errors.some(([c]) => c === 0x1F000003), 'no 0x1f000003 log with the area');
+  // not on the older bodies, whose write flushes the cache in a call the lab does not answer (K-CFLUSH stops it, X); no
+  // session writes a sound
+  if (body.user) { pl.close_session(); return { checks, bad }; }
   // the firmware's type-2 write 0x501a98c8 (d0 type, d1 id, a0 data, a1 size; 0x501a9a1e): sound 0 rewritten with
   // another lab-made tone of its length, an erase up to entry 1 and the index and data writes kept in the guard
   // window, then read back by res_read (the write clears the last entry, 0x501a9ad4)
@@ -381,7 +423,7 @@ export async function resnandSession() {
   // an area larger than the guard window (a short sound 0 and a 2 s sound 1): res_read(2, 1) reads the entry's size +
   // 1024 bytes, past the image's end, which S-RESNAND serves erased; read into UI_OUT's buffer for sounds above 512 KiB
   // (0xb5a0b780, 0x5014f7e0, D): at 0xa4000000 a sound of more than 0x3d000 bytes would run into the GUI's icons record
-  // at 0xa403d000 (X: a 2 s tone as sound 0 stopped the application's start)
+  // at 0xa403d000 (X: a 2 s tone as sound 0 stopped the application's start). E143, E146 and E147, whose buffer that is
   const wl = tone(1000, 2000), big = N.soundArea([{ id: 0, wav: w0 }, { id: 1, wav: wl }], LOAD), pb = N.parseSoundArea(big, info.sound.load), BIG_AT = 0xB5A0B780;
   pl = open({ nand: loadNand(), soundArea: big });
   lab = pl.session.lab;

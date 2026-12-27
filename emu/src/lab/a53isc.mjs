@@ -1,11 +1,11 @@
-// S-A53ISC (not wired): the Cortex-A53's half of ISC node 4 as a JS service, for the records whose replies were
+// S-A53ISC: the Cortex-A53's half of ISC node 4 as a JS service, for the records whose replies were
 // observed live in the QEMU oracle (tools/a53-oracle; docs/a53-spec.md 9, 9.1 and 10; docs/hle-gaps/4.11.md 4.11). It
 // answers what CPU 1 sends to node 4 as the A53's daemons do, and plays isc_cgi's client role for an HTTP request
 // the lab injects, isc_file's client role for an HTTP file GET, isc_olnet's request framing, and the records of
-// wifi_upnp, wifi_mdns, wifi_remocon (with its RTP datagrams) and blebridge. Nothing in a session
-// builds it yet: CPU 1 is a stand-in, so there is no MN side to talk to
-// (ROADMAP item 7). The transport (FIFOs, doorbells, the hardware lock) is not here; the caller hands in each
-// MN -> node 4 message and takes each reply through send().
+// wifi_upnp, wifi_mdns, wifi_remocon (with its RTP datagrams) and blebridge. A session with
+// --wifi native builds it (src/lab/a53node.mjs) with the back ends of isc_olnet (src/lab/a53ap.mjs) and blebridge; the
+// others are tested alone (test/test_a53isc.mjs). The transport (FIFOs, doorbells, the hardware lock) is not here; the
+// caller hands in each MN -> node 4 message and takes each reply through send().
 //
 //   new A53Isc({ send, mem, net, pool, hhhr, olnet, upnp, mdns, remocon, ble })
 //     send(node, port, bytes)   a node-4 -> MN message (Uint8Array)

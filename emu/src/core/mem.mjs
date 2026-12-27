@@ -46,6 +46,27 @@ export function table(Type, n) {
 export let buf = null, U8 = null, U16 = null, I32 = null;
 export let TOTAL = 0, DRAM_SIZE = 0;
 export const RP = table(Int32Array, 65536), WP = table(Int32Array, 65536);   // 64 KiB page -> physical offset or -1
+// A RAM region smaller than a 64 KiB page has no page entry, so each access takes slowLd / slowSt. partRegion() names one
+// (the on-chip SRAM, which the kernel's tables make the busiest of all) for wcore.mjs's loop: [0] its base, [1] the
+// bytes a load may take there and [2] a store, 0 for none, [3] what its addresses add to be physical offsets.
+export const PART = table(Int32Array, 4);
+let PARTR = null;
+// The hardware semaphores' bytes (machine.mjs isc: one byte register per group, stride apart, that holds what was stored),
+// for the loop's bit operations on them, which the kernel takes and gives each of its locks with. LOCK: [0] whether the
+// time an access commits first (ctx.io) can wait for the slice's end (src/dev/sched.mjs), [1] the registers' base, [2]
+// the bytes they span, 0 where an access has to be seen (the MMIO trace, a watched page, the interrupt-hold watch),
+// [3] the stride - 1 and [4] its shift. LOCKS: the bytes.
+export const LOCK = table(Int32Array, 5), LOCKS = table(Uint8Array, 64);
+let lockSpan = 0, CORE0 = true;                                         // CORE0: core 0 runs (runningCore)
+export function runningCore(n) { CORE0 = n === 0; lockSeen(); }             // src/core/cores.mjs select
+export function lockRegion(base, groups, stride) {
+  if (groups > LOCKS.length || stride !== 1 << (31 - Math.clz32(stride)) || base >>> 16 !== (base + groups * stride - 1) >>> 16) throw new RangeError(`lockRegion: ${groups} groups ${stride} apart`);
+  lockSpan = groups * stride;
+  LOCK[0] = 1; LOCK[1] = base; LOCK[3] = stride - 1; LOCK[4] = 31 - Math.clz32(stride);
+  lockSeen();
+  return LOCKS.subarray(0, groups).fill(0);
+}
+function lockSeen() { LOCK[2] = (MT !== null && !(MTO && CORE0)) || SLOW !== null || WPG[LOCK[1] >>> 16] !== 0 ? 0 : lockSpan; }
 const WPL = new Int32Array(65536);                                      // RAM page -> its WP offset, enabled lazily
 let DIRTY = null;                                                        // 64 KiB physical page possibly written
 let ROM_PG = null, WRIT_PG = null, ROM_MUT = null;                       // read-only K_ROM pages, writable pages, mutated K_ROM pages
@@ -85,8 +106,9 @@ export const ctx = { pc: () => 0, insns: () => 0, mdr: () => 0, sp: () => 0, io:
 // The memory_region_ops_read/write lines: a read after the device returned (a bus error with value
 // 0), a write before the device takes it, only for regions accessed as I/O
 // (devices, the lab stub, ROM-device writes; never RAM, ROM, ROM-device reads, unassigned memory or debugger writes).
-let MT = null;
-export function setMmioTrace(f) { MT = f; }
+// MTO: the trace ignores core 0's accesses (the lab's logs of the other cores), so the loop may do those it can itself.
+let MT = null, MTO = false;
+export function setMmioTrace(f, others = false) { MT = f; MTO = others; lockSeen(); }
 // Watchpoints, per CPU virtual address as GDB's (0x6xxxxxxx and its uncached alias 0xAxxxxxxx are separate
 // ranges): a 64 KiB page holding a watched byte loses its RP/WP fast entries (WPG), so only slowLd/slowSt see it and
 // check it (WON). Only CPU data accesses hit; debugger accesses, device-side accesses and code fetches never do. A
@@ -110,6 +132,22 @@ export function setWatchpoints(list, hooks = WHOOK) {
 function maskWatchedPages() {
   if (WON) for (let p = 0; p < 65536; p++) if (WPG[p] !== 0) { RP[p] = -1; WP[p] = -1; }
   if (SON) for (let p = 0; p < 65536; p++) { if (SPR[p] !== 0) RP[p] = -1; if (SPW[p] !== 0) WP[p] = -1; }
+  partSizes(); lockSeen();
+}
+// The part region's fast accesses are off where slowLd / slowSt has more to do there: a watched page, a strict range on
+// it, the data-cache model (it is shown every RAM access).
+function partSizes() {
+  if (PARTR === null) { PART.fill(0); return; }
+  const p = PARTR.base >>> 16, off = WPG[p] !== 0 || SDC !== null;
+  PART[0] = PARTR.base; PART[1] = off || SPR[p] !== 0 ? 0 : PARTR.size; PART[2] = off || SPW[p] !== 0 ? 0 : PARTR.size; PART[3] = PARTR.off - PARTR.base;
+}
+// r: a K_RAM region (addRegion) of whole 4 KiB pages inside one 64 KiB page, its physical pages marked DIRTY and
+// writable already (allocWindow), as a store of the loop marks nothing
+export function partRegion(r) {
+  if (r.kind !== K_RAM || ((r.base | r.size | r.off) & 0xfff) !== 0 || r.base >>> 16 !== (r.end - 1) >>> 16) throw new RangeError(`partRegion: ${r.name}: not RAM of whole 4 KiB pages in one 64 KiB page`);
+  if (DIRTY[r.off >>> 16] === 0 || WRIT_PG[r.off >>> 16] === 0) throw new RangeError(`partRegion: ${r.name}: its physical page is not a window's`);
+  PARTR = r;
+  partSizes();
 }
 function restorePage(p) {             // addRegion's fast entries for a page (its RAM store entry stays lazy)
   RP[p] = -1; WP[p] = -1;
@@ -201,8 +239,9 @@ export function initMemory(dramBytes) {
   romOrig.clear();
   RP.fill(-1); WP.fill(-1); WPL.fill(-1);
   PAGES = new Array(65536).fill(null);
-  MT = null; WON = false; WL = []; WPG.fill(0); WHIT = null; WHOOK = { stop() {}, log() {} };
+  MT = null; MTO = false; CORE0 = true; WON = false; WL = []; WPG.fill(0); WHIT = null; WHOOK = { stop() {}, log() {} };
   SON = false; SSTORE = []; SREAD = []; SREP = null; SPW.fill(0); SPR.fill(0); SDC = null; SLOW = null;
+  PARTR = null; PART.fill(0); lockSpan = 0; LOCK.fill(0);
   CODEPG.fill(0);
   winNext = DRAM_OFF + dramBytes;
   stub = null;
@@ -557,7 +596,7 @@ export function phys(a) { return codePhys(a); }
 // ROM page mutated since, zeroes every page dirtied since (dirty now, absent from the snapshot) and sets DIRTY to the
 // snapshot's set. The page tables (RP, WP, WPL, PAGES, a shallow copy: the region objects are shared), the code-page
 // marks (CODEPG) and the window allocator go with it. Watched
-// pages keep their fast entries off after a restore.
+// pages keep their fast entries off after a restore. The part region (PART) is the machine's and stays.
 export function memSnapshot() {
   const pages = [], romClean = [];
   for (let p = 0; p < DIRTY.length; p++) {

@@ -222,7 +222,7 @@ export class Cpu3 {
         r = cores.turn(CPU2_QUANTUM * 50, CORE);
         if (r.kind !== 'limit') break;
       }
-    } finally { m.setMmioTrace(prev); }
+    } finally { m.setMmioTrace(prev, true); }
     const st = cores.state(CORE);
     this.boot_result = { kind: r.kind, pc: h8(disasm(r.pc)), turns: turns + 1, insns: st.insns, polling: st.polling };
     if (st.parked) throw new FirmwareError(`--cpu3 native: core 3's boot stopped: ${st.parked}`);
@@ -233,7 +233,7 @@ export class Cpu3 {
     this.display_route();
     const run = (...x) => { if (prev) prev(...x); this.trace_run(...x); };
     cpu2.run_trace = run;
-    m.setMmioTrace(run);
+    m.setMmioTrace(run, true);
     this.face = new FaceLab(this);
     this.face.start();                                                  // H-CPU3FACE
   }

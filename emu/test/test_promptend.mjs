@@ -19,6 +19,10 @@
 //                     rule, camapp 1's (the Player's camapp '1'). On E143 under control camapp 3, its default, the
 //                     application's own switch from the prompt lands on the shooting screen within its step too, 198
 //                     dispatched in it
+//                     The lab's switch gives the event through the setter here (H-EYESTATE: the mutant no-eyedriver on
+//                     E143 and E146). With the sensor's driver (H-EYEPIN) the event comes before the switch asks the
+//                     application anything, the event task takes it at its wait and not from the ring, and the prompt
+//                     ends at once, the ring's size zeroed too (X)
 //   node emu/test/test_promptend.mjs              (OM_EMU_MODEL=E146 or E147 for those bodies)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,15 +74,15 @@ export async function promptendSession() {
     if (DISPATCH === undefined) return { checks, bad };
   }
   // camapp: the Player's ('1' for the lab's own switch; null: the body's default, on E143 control camapp 3)
-  const open = (more = {}, camapp = '1') => {
-    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'auto', out: '<out>', no_wait_on_error: true, ...(camapp ? { camapp } : {}) }, { ...env, ...more });
+  const open = (more = {}, camapp = '1', mutant = null) => {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'auto', out: '<out>', no_wait_on_error: true, ...(camapp ? { camapp } : {}), ...(mutant ? { x_mutant: mutant } : {}) }, { ...env, ...more });
     pl.open_session();
     return pl;
   };
   const size = (lab) => lab.sim.u32(ring.size_at) & 0xFFFF;
   const idle = (pl, ms) => { const s = pl.session, lab = s.lab; for (let t = lab.lab_time() + ms * 1e6; lab.lab_time() < t;) s.idle_slice(Math.min(t, lab.lab_time() + 50e6)); };
-  const run = (zero, camapp = '1') => {
-    const pl = open({}, camapp), s = pl.session, lab = s.lab, seen = [], order = [];
+  const run = (zero, camapp = '1', mutant = 'no-eyedriver') => {
+    const pl = open({}, camapp, mutant), s = pl.session, lab = s.lab, seen = [], order = [];
     const at = { state: lab.state(), panel: lab.panels.at(-1)?.[1], size: size(lab) };
     const np0 = lab.panels.length;
     {
@@ -113,9 +117,16 @@ export async function promptendSession() {
       `${MODEL} control, the ring's size zeroed: the switch builds the prompt again, which gives way to panel 10 after the next event, 176 (in the step or at idle): ${r.e ?? JSON.stringify({ prompt_ended: sw?.prompt_ended, panels: r.panels, step: r.step.panel, events_before_10: r.before10, after: r.after })}`);
     ok(![...r.step.seen, ...r.after.seen].includes(EV_EYESENSOR_STATUS), `${MODEL} control: no EV_EYESENSOR_STATUS: ${JSON.stringify([r.step.seen, r.after.seen])}`);
   }
+  // the eye sensor's driver of its own (H-EYEPIN, docs/hle-gaps/4.7.md 4.7.70): it publishes the event while the switch
+  // has asked nothing of the application yet, so the event task takes it at its wait (0x503ea303), past the ring
+  if (E143 || MODEL === 'E146') {
+    const r = run(true, '1', null), sw = r.rec?.switch;
+    ok(r.e === null && sw && r.step.seen.includes(EV_EYESENSOR_STATUS) && r.panels[0] === 10 && !r.panels.includes(324) && r.step.panel === 10,
+      `${MODEL}, the sensor's driver, the ring's size zeroed: the event ends the prompt before the switch builds the screen again: ${r.e ?? JSON.stringify({ panels: r.panels, seen: r.step.seen, panel: r.step.panel })}`);
+  }
   // E143's default, control camapp 3: the application's own switch (native) from the date prompt
   if (E143) {
-    const r = run(false, null), sw = r.rec?.switch;
+    const r = run(false, null, null), sw = r.rec?.switch;
     ok(r.at.state === 0x0108 && r.at.panel === 324 && r.e === null && sw?.native === true && r.device === 'evf' && r.step.panel === 10
       && r.step.seen.includes(EV_EYESENSOR_STATUS),
       `E143 camapp 3: the application's switch on the prompt lands on the shooting screen within its step, 198 dispatched: ${r.e ?? JSON.stringify({ at: r.at, native: sw?.native, device: r.device, panel: r.step.panel, seen: r.step.seen })}`);

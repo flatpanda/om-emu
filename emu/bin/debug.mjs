@@ -35,6 +35,7 @@
 //                               default: the untraced run's interrupt timing) or one-insn (one-instruction TBs)
 //   --mmio-trace PATH           every MMIO access as QEMU's memory_region_ops line plus the pc
 //   --irq-trace PATH            every interrupt presentation and acceptance
+//   --vsc-trace PATH            every store of a display controller (VSC) register: the core, the register, the word before and after
 //   --disasm ADDR:LEN           disassembly at the stop (tools/mn10300-objdump, or $OM_OBJDUMP), added as "disasm"
 //   --max-ms N                  pause the continue after N ms of wall time (adds "paused": true)
 //   --cpu-faults strict|lenient the CPU's strictness faults (src/core/cpufaults.mjs): strict, this tool's default (a
@@ -52,7 +53,7 @@ import { Simulator, SP } from '../src/lab/sim.mjs';
 import { RuntimeError } from '../src/lab/errors.mjs';
 import { Debugger } from '../src/debug/debugger.mjs';
 import { Protocol } from '../src/debug/protocol.mjs';
-import { execLine, mmioPcLine, irqLine } from '../src/debug/trace.mjs';
+import { execLine, mmioPcLine, irqLine, vscLine } from '../src/debug/trace.mjs';
 import { regsHex } from '../src/debug/regs.mjs';
 import { openSink, disasm } from '../host/debughost.mjs';
 
@@ -80,6 +81,7 @@ const ACTIONS = [
   { opt: '--trace-mode', type: 'str', choices: ['native', 'one-insn'], default: 'native' },
   { opt: '--mmio-trace', type: 'path', metavar: 'PATH' },
   { opt: '--irq-trace', type: 'path', metavar: 'PATH' },
+  { opt: '--vsc-trace', type: 'path', metavar: 'PATH' },
   { opt: '--disasm', type: 'str', repeat: true, metavar: 'ADDR:LEN' },
   { opt: '--max-ms', type: 'int', metavar: 'N' },
   { opt: '--cpu-faults', type: 'str', choices: ['strict', 'lenient'], default: 'strict' },
@@ -174,6 +176,7 @@ function main(argv) {
     }
     if (args.mmio_trace !== undefined) { const s = openSink(args.mmio_trace); sinks.push(s); dbg.traceMmio((r) => s.write(mmioPcLine(r))); }
     if (args.irq_trace !== undefined) { const s = openSink(args.irq_trace); sinks.push(s); dbg.traceIrq((r) => s.write(irqLine(r))); }
+    if (args.vsc_trace !== undefined) { const s = openSink(args.vsc_trace); sinks.push(s); dbg.traceVsc((r) => s.write(vscLine(r))); }
     const initial = new Map(regs);
     initial.set('pc', args.entry);
     sim.reset(Object.fromEntries(initial));

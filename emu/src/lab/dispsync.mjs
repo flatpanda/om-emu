@@ -31,9 +31,12 @@ export function observeDispsync(lab, sync, add, name = 'S-DISPSYNC') {
 export function releaseDispsync(lab, sync, code) {
   const { sync_set: set, image_sync: image, kind, panels, record: rec } = sync;
   for (const panel of panels) lab.call(set, { d0: DISPSYNC_OFF, d1: panel }, null, null, 2000);
+  const b = rec ? new Uint8Array(DISPSYNC_RECORD) : null, task = lab.display_task ?? null;
   if (rec) {
-    const b = new Uint8Array(DISPSYNC_RECORD), dv = new DataView(b.buffer);
+    const dv = new DataView(b.buffer);
     dv.setUint16(rec.code_at, rec.code, true); dv.setUint32(rec.device_at, code, true);
-    lab.call(image, { a0: lab.alloc(b, 4) }, null, null, 2000000);
-  } else lab.call(image, { d0: kind, d1: code, a0: DISPSYNC_IMAGE }, null, null, 2000000);
+  }
+  const regs = rec ? { a0: lab.alloc(b, 4) } : { d0: kind, d1: code, a0: DISPSYNC_IMAGE };
+  if (task) task.release = lab.lab_time();            // (the DISPLAY task may need lab time to answer: disptask.mjs idle_time)
+  try { lab.call(image, regs, null, null, 2000000); } finally { if (task) task.release = null; }
 }

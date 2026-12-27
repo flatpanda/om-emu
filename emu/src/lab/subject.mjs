@@ -48,8 +48,8 @@ import { hex8 as h8 } from '../util/hex.mjs';
 class SubjectError extends FirmwareError {}
 
 // MDET's kinds (0x50338100: 0 OFF, 1 MOTOR_SPORTS, 2 AIRPLANE, 3 TRAIN, 4 BIRD, 5 ANIMAL, D) for scene.mjs's classes;
-// 6 HUMAN on E146 and E147 alone (docs/om1-subject-spec.md 3.5; mdet.kinds, the number a body takes, bounds them):
-// scene.mjs names no subject so, and S-DML finds none at it (I: whether that network would report a rider is not known)
+// 6 HUMAN on E146 and E147 alone (docs/om1-subject-spec.md 3.5; mdet.kinds, the number a body takes, bounds them): the
+// person of scenesubjects.mjs. The riders of scene.mjs's presets are none of its (whether that network would report one is ?)
 export const KINDS = { 1: 'motorsports', 2: 'airplanes', 3: 'trains', 4: 'birds', 5: 'animals', 6: 'humans' };
 // The boxes [x0, y0, x1, y1] of frame-table records by their size (src/fw/models.mjs subject.table): E143's 16 bytes are
 // four corners (corners below); E146's and E147's 24 give the box as {cx, cy, w, h} at +16, which their writer copies
@@ -123,28 +123,34 @@ export class SubjectFrames {
   }
   // The frames for the subjects of the kind at time t (s): their boxes in MDET's coordinates, the larger first, the
   // boxes of their parts placed the same way ({name: box} per subject, a part with nothing inside the clip left out;
-  // S-DML writes them, S-SUBJECT does not), and the aspect code DISP_FRAME computes for the frame
+  // S-DML writes them, S-SUBJECT does not), the subjects' distances and the aspect code DISP_FRAME computes for the frame
   frames(kind, t) {
-    const s = this.s, { frame, crop, src, size, at } = s.lv?.device === s.device ? s.lv.geometry : s.lv_geometry(), scale = PLANE_SCALE[s.device];
-    const aspect = this.call(this.f.aspect_code).d0 & 0xFF;
+    const { aspect, height, place } = this.placer();
     const pair = this.f.aspect_pairs[aspect];
     if (!pair) throw new SubjectError(`S-SUBJECT: DISP_FRAME's aspect code ${aspect} has no pair in MDET's getter (0x5083a368..0x5083a3f8)`);
-    const tr = this.transform(aspect);
-    const subjects = SC.subjectsAt(s.scene, t, frame[1] / frame[0]).filter((x) => x.subject === KINDS[kind]).sort((a, b) => b.area - a.area);
-    const boxes = [], parts = [];
-    const on = (u, k) => at[k] + ((u * frame[k] - crop[k]) * size[k]) / src[k];       // a fraction of the frame, on the panel
-    const window = s.lv_window();                                                     // (magnified: of the part it shows)
-    const place = (box) => {
-      const b = inWindow(box, window);
-      return b && toMdet([on(b[0], 0), on(b[1], 1), on(b[2], 0), on(b[3], 1)].map((v) => v / scale), tr);
-    };
+    const subjects = SC.subjectsAt(this.s.scene, t, height).filter((x) => x.subject === KINDS[kind]).sort((a, b) => b.area - a.area);
+    const boxes = [], parts = [], depths = [];
     for (const sub of subjects) {
       const m = place(sub.box);
       if (m === null || boxes.length >= this.f.table.max) continue;
-      boxes.push(m);
+      boxes.push(m); depths.push(sub.depth_m);
       parts.push(Object.fromEntries(Object.entries(sub.parts ?? {}).map(([name, b]) => [name, place(b)]).filter(([, b]) => b !== null)));
     }
-    return { t, aspect, pair, boxes, parts };
+    return { t, aspect, pair, boxes, parts, depths };
+  }
+  // Where a part of the scene's frame lies in the 640 x 480 frame a detector works in, by the way DISP_FRAME draws that
+  // frame's places on the panel, taken back: {aspect: its aspect code, height: the frame's over its width, place([u0,
+  // v0, u1, v1], fractions of the frame): the box, or null where nothing of it is inside the clip}. Used by face.mjs
+  // too
+  placer() {
+    const s = this.s, { frame, crop, src, size, at } = s.lv?.device === s.device ? s.lv.geometry : s.lv_geometry(), scale = PLANE_SCALE[s.device];
+    const aspect = this.call(this.f.aspect_code).d0 & 0xFF, tr = this.transform(aspect);
+    const on = (u, k) => at[k] + ((u * frame[k] - crop[k]) * size[k]) / src[k];       // a fraction of the frame, on the panel
+    const window = s.lv_window();                                                     // (magnified: of the part it shows)
+    return { aspect, height: frame[1] / frame[0], place: (box) => {
+      const b = inWindow(box, window);
+      return b && toMdet([on(b[0], 0), on(b[1], 1), on(b[2], 0), on(b[3], 1)].map((v) => v / scale), tr);
+    } };
   }
   // DISP_FRAME's transform for the output it draws on and the aspect code: the table's pointer by the firmware's index
   // function, its row by the row function (src/fw/models.mjs subject.transform)

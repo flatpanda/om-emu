@@ -22,7 +22,8 @@
 //   the firmware's header, the lab's JPEG only as its preview and thumbnail, and S-RAWFRAME's pattern as the image
 //   data, coded as the camera's RAW codec does (src/lab/rec.mjs image_native; docs/hle-gaps/4.8.md 4.8.36, 4.3.md 4.3.91).
 //   Where the body makes no .ORF a RAW + JPEG picture's JPEG is recorded alone (S-NOORF), which a sentence after
-//   the picture's says from then on.
+//   the picture's says from then on. A High Res Shot's RAW files do not hold that pattern (S-HIRESCOMP listed with S-CIC:
+//   docs/hle-gaps/4.3.md 4.3.103): a sentence after the .ORF's says what they hold.
 //   Before the session's first picture there is nothing to say.
 // - once playback's JPEG Edit, Shadow Adj, has run (S-SATMAP listed, which the player keeps over a power cycle) both say
 //   that the lab copies the picture where the camera corrects its tones: its preview is a frame, the file it saves lies
@@ -54,6 +55,7 @@ export const SOURCES = {
     file: `A picture taken in this session is S-RECFILE's file, a JPEG the lab encodes, with no EXIF: ${PIXELS}. ${ELSEWHERE}`,
   },
   raw: { take: rawHeader(EXIF.take), fills: rawHeader(EXIF.fills), exifprm: rawHeader(EXIF.exifprm) },
+  highres: 'A High Res Shot\'s RAW files hold the lab\'s scene instead of that pattern: the .ORI the first of the shot\'s eight frames, the .ORF the lab\'s composition of them (S-HIRESCOMP), not the camera\'s.',
   no_orf: 'The lab makes no .ORF on this body: a RAW + JPEG picture is its JPEG alone (S-NOORF).',
 };
 // The frame of a device ('tft' or 'evf', or 'hdmi', the HDMI output's channel, which takes S-SCENE's live view too:
@@ -67,7 +69,7 @@ export function frameSource(device, scene, shadow = false) {
 export function pictureSource(standIns) {
   const used = new Set(standIns ?? []);
   if (used.delete('S-SATMAP')) return [pictureSource(used), `${SHADOW}.`].filter(Boolean).join(' ');
-  const without = used.has('S-NOORF') ? ` ${SOURCES.no_orf}` : '';
+  const without = (used.has('S-CIC') && used.has('S-HIRESCOMP') ? ` ${SOURCES.highres}` : '') + (used.has('S-NOORF') ? ` ${SOURCES.no_orf}` : '');
   if (used.has('S-JPEGENC')) return SOURCES[used.has('S-CIC') ? 'raw' : 'picture'][used.has('H-TAKEFILLS') ? 'fills' : used.has('S-EXIFPRM') ? 'exifprm' : 'take'] + without;
   return used.has('S-RECFILE') ? SOURCES.picture.file : '';
 }

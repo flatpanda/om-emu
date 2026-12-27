@@ -33,8 +33,8 @@
 //   movfileOldSession (the 16 bodies of the fact movie_second_file; docs/model-survey.md finding 203) REC, 3 s, REC on a
 //                  blank card of 4 GiB (at 8 the time left is 1740 s, 29 minutes, on six bodies whatever the movies take,
 //                  X; the firmware's longest movie, I) at the start's dial position: P1010001.MOV in the body's folder,
-//                  read independently: its frames the recording's, its sound a silence as long (no audio port there), its picture S-SCENE's
-//                  frame at the mode's size, its time code the raw count of movtc_run, 0 on a body without one; the
+//                  read independently: its frames the recording's, its sound a silence as long (no sound input came),
+//                  its picture S-SCENE's frame at the mode's size, its time code the raw count of movtc_run, 0 on a body without one; the
 //                  body's own parser (E143's 0x5052afc4 there) takes it and reads its rate, frames, sound rate and the
 //                  model name; short movies until the module's time left is below the standby's; a write that falls
 //                  short leaves no file, and its number is not given again; the next still has the next number. The
@@ -42,8 +42,16 @@
 //   movfileFilmSession (FILM_BODIES: one for each form of the fact movie_second_rate's true24) the movie mode's rate code
 //                  24 at 1920 x 1080 and at 4096 x 2160: the file's pictures come 23.976 or 24.00 a second by the
 //                  independent reader, as FILM_BODIES has it from the code
-//   node emu/test/test_movfile.mjs [units|session|sound|old [MUTANT]|film]   (OM_EMU_MODEL=E146 or E147 for session and
-//                  sound, one of the 16 for old, one of FILM_BODIES for film)
+//                  Also the sound path's places in the image as OLD_SOUND pins them (finding 205), a part away or
+//                  doubled refused
+//   movfileOldSoundSession (the same 16, in bin/test.mjs OLD_SOUND_BODIES; docs/model-survey.md finding 205) short movies
+//                  with a tone at the sound input, each sample of the file the tone's own at its lab time within its
+//                  rounding: at the recording level 0 as stated, at -10 and +10 with the body's gain (clipped where it
+//                  passes full scale), with a plug in the microphone jack as stated again, and at 96 kHz and 24 bits
+//                  where the body's setting asks for it. Controls: before the input, with MODE_MOVIE_RECORD_SOUND off
+//                  and after sound:off the track is a silence, and with the path away from the image the input is refused
+//   node emu/test/test_movfile.mjs [units|session|sound|old [MUTANT]|oldsound|film]   (OM_EMU_MODEL=E146 or E147 for
+//                  session and sound, one of the 16 for old and oldsound, one of FILM_BODIES for film)
 import { fileURLToPath } from 'node:url';
 import { readMov, readAvc, atoms } from '../refs/mov.mjs';
 import { RETURNS, RECORD, MOVIE, MENU } from './test_playmovie.mjs';
@@ -91,7 +99,7 @@ export async function movfileUnits() {
     ok(f.size === b.length && m.top.join() === 'ftyp,moov,mdat,mdat' && m.brand === 'qt  ' && m.tracks.map((x) => x.type).join() === 'vide,soun,tmcd', `${tag}: ${b.length} bytes of ${f.size}, ${m.top}, ${m.tracks.map((x) => x.type)}`);
     const moov = atoms(b).find((x) => x.type === 'moov');
     ok(unknown(b, moov).length === 0, `${tag}: atoms in moov the firmware's parser does not know: ${unknown(b, moov)}`);
-    ok(v.width === w && v.height === h && v.samples.count === 40 && Math.abs(secondsOf(v) - 40 / FPS[code]) < 1e-9 && m.timescale === v.timescale && v.samples.sync?.join() === '1', `${tag}: the picture track ${v.width} x ${v.height}, ${v.samples.count} frames in ${secondsOf(v)} s, sync ${v.samples.sync}`);
+    ok(v.width === w && v.height === h && v.samples.count === 40 && Math.abs(secondsOf(v) - 40 / FPS[code]) < 1e-9 && m.timescale === v.timescale && v.samples.sync?.join() === v.samples.chunks.flatMap((_, i) => (i % (w > 3000 ? 3 : 1) ? [] : [1 + i * Math.round(FPS[code] / 2)])).join(), `${tag}: the picture track ${v.width} x ${v.height}, ${v.samples.count} frames in ${secondsOf(v)} s, sync ${v.samples.sync}`);
     const pic = readAvc(b, v), off = [];
     for (let y = 0; y < h; y += 23) for (let x = 0; x < w; x += 29) {
       const y0 = y & ~1, want = [Y(x, y) || 1, ...[0, 1].map((k) => (C(x, y0, k) + C(x, y0 + 1, k) + 1) >> 1 || 1)], got = pic.sample(x, y);
@@ -99,19 +107,34 @@ export async function movfileUnits() {
     }
     ok(off.length === 0, `${tag}: the first picture is not the frame at ${off.length} places, ${JSON.stringify(off[0])}`);
     ok(pic.sps.size.join() === `${w},${h}` && pic.sps.full_range === 1 && pic.sps.matrix === 6 && Math.abs(pic.sps.time_scale / pic.sps.tick / 2 - FPS[code]) < 1e-9
-      && pic.pictures.filter((p) => p.type === 'skip').length === 39 && pic.pictures[0].type === 'pcm', `${tag}: ${JSON.stringify(pic.sps)}, ${pic.pictures.length} pictures`);
+      && pic.pictures.filter((p) => p.type === 'skip').length === 40 - v.samples.sync.length && pic.pictures[0].type === 'pcm', `${tag}: ${JSON.stringify(pic.sps)}, ${pic.pictures.length} pictures`);
     const want = join(sound.runs.map((r) => (typeof r === 'number' ? new Uint8Array(r) : r)));
     ok(same(soundOf(b, a), want) && a.entry.rate === sound.rate && a.entry.channels === 2 && a.entry.bits === 8 * sound.bytes && a.format === (hi ? 'lpcm' : 'sowt') && a.samples.count === want.length / (2 * sound.bytes),
       `${tag}: the sound ${a.format} ${JSON.stringify(a.entry)}, ${a.samples.count} samples`);
     // the chunks take turns, a picture chunk of half a second at most and behind it the sound of its time, in the
     // demuxer's whole packets of 1/25 s: less than one behind the pictures
     const [vc, ac] = [v.samples.chunks, a.samples.chunks], half = Math.round(FPS[code] / 2), all = [...vc.map((k) => [...k, 0]), ...ac.map((k) => [...k, 1])].sort((p, q) => p[0] - q[0]);
-    ok(vc.length === Math.ceil(40 / half) && vc.every(([, k], i) => k === Math.min(half, 40 - half * i)) && ac.every(([o, k], i) => o > vc[i][0] && (i + 1 >= vc.length || o + k * 2 * sound.bytes === vc[i + 1][0])) && all.at(-1)[2] === (ac.length === vc.length ? 1 : 0)
+    ok(vc.length === Math.ceil(40 / half) && vc.every(([, k], i) => k === Math.min(half, 40 - half * i)) && ac.every(([o, k], i) => o > vc[i][0] && (i + 1 >= vc.length || o + k * 2 * sound.bytes === vc[i + 1][0] - 4)) && all.at(-1)[2] === (ac.length === vc.length ? 1 : 0)
       && ac.slice(0, -1).every(([, k], i) => { const late = half * (i + 1) / FPS[code] - ac.slice(0, i + 1).reduce((n, q) => n + q[1], 0) / sound.rate; return k % (sound.rate / 25) === 0 && late > -1e-9 && late < 1 / 25; }), `${tag}: the chunks ${JSON.stringify(vc)}, ${JSON.stringify(ac)}`);
     const [at] = c.samples.at(0), first = new DataView(b.buffer).getUint32(at), nominal = { 23: 24, 24: 24, 25: 25, 30: 30, 50: 25, 60: 30 }[code];
     // drop frame: 2 numbers left out in each of the hour's minutes but six, and in the two past it
     ok(c.entry.frames === nominal && (c.entry.flags & 1) === (drop ? 1 : 0) && first === 3723 * nominal + 5 - (drop ? 2 * (62 - 6) : 0) && at === atoms(b).findLast((x) => x.type === 'mdat').data,
       `${tag}: the time code ${first} at ${at}, ${JSON.stringify(c.entry)}`);
+    // the time code track: a sample right before each picture chunk, its number the chunk's first frame's (at 50 and
+    // 60 a second one for two frames)
+    const codes = Array.from({ length: c.samples.count }, (_, i) => c.samples.at(i)), word = (o) => new DataView(b.buffer).getUint32(o);
+    ok(codes.length === vc.length && codes.every(([o, n], i) => n === 4 && o === vc[i][0] - 4 && word(o) === first + Math.floor(half * i / (code >= 50 ? 2 : 1))) && Math.abs(secondsOf(c) - secondsOf(v)) < 1e-9, `${tag}: the time codes ${JSON.stringify(codes.map(([o]) => [o, word(o)]))}, ${secondsOf(c)} s`);
+    // a long movie's intra pictures stay within 256 MiB, and each of them starts a chunk; up to there none lies more than
+    // four chunks behind the last
+    const long = movFile({ ...base, code: Number(code), frames: 36000, frame }), lm = long.runs[0], bytes = v.samples.at(0)[1];
+    const sync = lm.findIndex((_, i) => i > 8 && lm[i] === 0x73 && lm[i + 1] === 0x74 && lm[i + 2] === 0x73 && lm[i + 3] === 0x73), lv = new DataView(lm.buffer, lm.byteOffset), kept = lv.getUint32(sync + 8), second = lv.getUint32(sync + 16) - 1;
+    ok(kept > 2 && kept * bytes <= 256 * 2 ** 20 && kept * bytes > 128 * 2 ** 20 && second % half === 0 && long.size < 264 * 2 ** 20, `${tag}: 36000 frames: ${long.size} bytes, ${kept} intra pictures, the second at ${second}`);
+    const gaps = [2, 8, 12, 20, 40, 80].map((n) => n * half).filter((n) => Math.ceil(n / half / 4) * bytes <= 256 * 2 ** 20).map((n) => {
+      const r = movFile({ ...base, code: Number(code), frames: n, frame }).runs[0], i = Buffer.from(r.buffer, r.byteOffset, r.length).indexOf('stss', 0, 'latin1'), d = new DataView(r.buffer, r.byteOffset);
+      const l = [...Array.from({ length: d.getUint32(i + 8) }, (_, k) => d.getUint32(i + 12 + 4 * k) - 1), n];
+      return Math.max(...l.slice(1).map((v, k) => v - l[k])) / half;
+    });
+    ok(gaps.length > 4 && gaps.every((g) => g <= 4), `${tag}: the chunks between two intra pictures, by the movie's length: ${gaps}`);
     // the form CPU 1's check asks for
     const top = atoms(b), traks = atoms(b, moov.data, moov.end).filter((x) => x.type === 'trak'), tags = Buffer.from(b.buffer, b.byteOffset, b.length).indexOf('TAGS', 0, 'latin1') + 4;
     const lists = traks.map((x) => atoms(b, x.data, x.end).map((y) => y.type).join()), udta = [...b.subarray(tags + 4, tags + 12)];
@@ -405,6 +428,7 @@ export async function movfileOldSession(mutant = null) {
     pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, ...(mutant ? { x_mutant: mutant } : {}) }, env);
     pl.open_session();
     const s = pl.session, lab = s.lab, sim = lab.sim, ca = s.camapp;
+    if (!mutant) await soundPath(ok, lab.image, MODEL);
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
     const key = (k, d) => { s.key(k, d); ca.pump(); }, press = (k, ms) => { key(k, 'down'); idle(100); key(k, 'up'); idle(ms); };
     const files = () => {
@@ -478,6 +502,138 @@ export async function movfileOldSession(mutant = null) {
   return { checks: t.checks, bad: t.bad };
 }
 
+// The sound path of a recording on those bodies, as read in each body's code (D; src/fw/facts-audio.mjs movieSound): the
+// sound's record in the movie module, the reader of MODE_MOVIE_RECORD_SOUND, the audio port's receive start and the
+// built-in microphone's input volume; the formats' count (2: 96 kHz and 24 bits too); and the gain in dB of the
+// recording level -10, by the codes the firmware's own settings gave (X): 0.75 dB a code from level 0's
+export const OLD_SOUND = {
+  E144: [0x50312A27, 0x50312EA5, 0x5082858B, 0x5082F3A0, 2, -30], E148: [0x50316F86, 0x50317404, 0x5082858B, 0x5082F3E2, 2, -30],
+  E139: [0x5030FC2C, 0x5030FFE0, 0x507E451E, 0x507EB332, 2, -30], E134: [0x5032B22D, 0x5032B5E1, 0x50808D1E, 0x5080FAC6, 2, -30],
+  E137: [0x50300989, 0x50300D3D, 0x50797D8B, 0x5079E9ED, 2, -30], E142: [0x502E6447, 0x502E67FB, 0x5073E475, 0x5074495C, 2, -15],
+  E140: [0x502F486E, 0x502F4C22, 0x5073E475, 0x5074495C, 2, -15], E125: [0x5031C3FB, 0x5031C7B2, 0x5077E5EB, 0x5077B9C9, 1, -30],
+  E145: [0x502F19C7, 0x502F1DC3, 0x50696C63, 0x5068B8F4, 1, -15], E133: [0x502FB3BF, 0x502FB7BD, 0x506D0432, 0x506D67B2, 1, -15],
+  E130: [0x503092CF, 0x503096A6, 0x506E05A6, 0x506E68DD, 1, -15], E129: [0x502DD939, 0x502DDCD5, 0x50668AFF, 0x5065D093, 1, -15],
+  E132: [0x502DFD99, 0x502E0170, 0x50668AFF, 0x5065D093, 1, -15], E118: [0x5051FBE4, 0x5051FF6A, 0x50B0A991, 0x50AFC4DE, 1, -15],
+  E120: [0x504F8D98, 0x504F90E0, 0x50E64AF3, 0x50E56BA7, 1, -15], E122: [0x50530C7F, 0x50530FD6, 0x50ACBDA2, 0x50ABDE9B, 1, -15],
+};
+// (bin/test.mjs runs the session on one body of each form: the families, the codecs, the formats, the settings' ids)
+export const OLD_SOUND_BODIES = ['E144', 'E139', 'E142', 'E145', 'E125', 'E118'];
+// the rule: the places pinned; a part twice, or away
+async function soundPath(ok, image, MODEL) {
+  const { movieSound } = await import('../src/fw/facts-audio.mjs');
+  const [record, gate, receive, volume, formats] = OLD_SOUND[MODEL], got = movieSound(image), hex = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' && x > 1e6 ? `0x${x.toString(16)}` : x));
+  ok(got !== null && [got.record, got.gate, got.receive, got.level].join() === [record, gate, receive, volume].join() && got.port === 0x9BF00000 &&
+    got.formats.map((f) => `${f.rate}/${f.channels}/${f.bytes}`).join() === ['48000/2/2', '96000/2/3'].slice(0, formats).join(), `${MODEL}: the sound path ${hex(got)}`);
+  const changed = (edit) => { const b = image.slice(); edit(b); try { const r = movieSound(b); return r === null ? 'null' : 'found'; } catch (e) { return e.message; } }, off = (a) => a - 0x50000000, END = image.length - 0x400;
+  for (const [name, at] of [['record', record], ['gate', gate], ['receive', receive], ['level', volume]]) {
+    const lost = changed((b) => b.fill(0xFF, off(at), off(at) + 6)), twice = changed((b) => b.copyWithin(END, off(at) - 0x80, off(at) + 0x80));
+    ok(lost === 'null' && /^movieSound: 2 .*, want one$/.test(twice), `${MODEL}: the ${name} away: ${lost}; twice: ${twice}`);
+  }
+}
+export async function movfileOldSoundSession() {
+  const t = tester(), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { formatCard } = await import('../host/card.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  const { MODEL, A } = await import('../src/fw/model.mjs');
+  const { BY_ID } = await import('../src/lab/play.mjs');
+  let pl = null;
+  try {
+    const { card } = await formatCard();
+    const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } };
+    pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true }, env);
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp, low = OLD_SOUND[MODEL][5];
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const press = (k, ms) => { s.key(k, 'down'); ca.pump(); idle(100); s.key(k, 'up'); ca.pump(); idle(ms); };
+    const read = (id, d1 = 0) => { const v = lab.call(A(0x500417DA), { d0: id, d1, a0: 0 }, null, null, 2000000).d0 & 0xFFFF; s.settle('test: a setting'); return v; };
+    const set = (id, v) => { lab.call(A(0x5004188B), { d0: id, d1: 0, a0: 0, a1: v & 0xFFFF }, null, null, 2000000); s.settle('test: a setting'); ca.pump(); idle(100); };
+    const sound = (source) => { pl.submit({ type: 'sound', source }); pl.tick(); };
+    // the recording level: the menu's Recording Volume where test_recvolume.mjs has its id, else the driver's own object,
+    // which that setting changes with it (X on E139, E142 and E145)
+    const level = (v) => {
+      const id = { E142: 652, E140: 652, E130: 652, E133: 652, E145: 653, E139: 650 }[MODEL];
+      if (id) { pl.run_input({ type: 'token', token: `SET:${id}=${v & 0xFF}` }); ca.pump(); idle(100); } else set(60665, v);
+      ok(read(60665) << 16 >> 16 === v, `${MODEL}: the recording level ${v}: ${read(60665) << 16 >> 16}`);
+    };
+    let n = 0;
+    // one movie: its sound track, and the recording's start and length
+    const movie = () => {
+      press('rec', 500);
+      const m = ca.movframes;
+      press('rec', 1500);
+      n += 1;
+      const v = openVolume((lba, k) => card.read(lba, k)), dir = v.list(v.find('DCIM')).find((e) => e.dir && /^100/.test(e.name)), f = v.list(dir).find((e) => e.name === `P10100${String(n).padStart(2, '0')}.MOV`);
+      if (!f) throw new Error(`no movie ${n}: ${v.list(dir).map((e) => e.name)}`);
+      const b = Uint8Array.from(v.data(f)), a = readMov(b).tracks.find((x) => x.type === 'soun');
+      return { a, pcm: soundOf(b, a), t0: m.t0, seconds: (m.stopped - m.t0) / 1e9, frame: 1 / m.fps };
+    };
+    const TONE = [1000, 440];
+    // the samples against the tone's own: the most any is off by, for levels in dB (null: silence)
+    const against = ({ a, pcm, t0 }, db) => {
+      const width = a.entry.bits / 8, full = 2 ** (a.entry.bits - 1) - 1, d = new DataView(pcm.buffer, pcm.byteOffset, pcm.length);
+      let most = 0;
+      for (let i = 0; i < pcm.length / (2 * width); i++) for (let ch = 0; ch < 2; ch++) {
+        const o = (2 * i + ch) * width, x = width === 2 ? d.getInt16(o, true) : d.getInt16(o + 1, true) * 256 + d.getUint8(o);
+        const want = db === null ? 0 : Math.max(-full - 1, Math.min(full, full * 10 ** (db[ch] / 20) * Math.sin(2 * Math.PI * TONE[ch] * (t0 / 1e9 + i / a.entry.rate))));
+        most = Math.max(most, Math.abs(x - want));
+      }
+      return most;
+    };
+    // (16 bits: half a step of rounding; at 24 the sine's own argument, some 1e-6 of a turn at these times, is a few steps)
+    const check = (what, db, rate = 48000) => {
+      const x = movie(), most = against(x, db);
+      ok(x.a.entry.rate === rate && x.a.entry.bits === (rate === 96000 ? 24 : 16) && x.a.entry.channels === 2 && most < (rate === 96000 ? 40 : db === null ? 0.1 : 0.6) && Math.abs(secondsOf(x.a) - x.seconds) <= x.frame,
+        `${MODEL}: ${what}: ${x.a.entry.rate} Hz x ${x.a.entry.bits} bits, ${secondsOf(x.a).toFixed(4)} s of ${x.seconds.toFixed(4)}, a sample is off by up to ${most.toFixed(2)}`);
+      return pl.stand_ins_in_use();
+    };
+    idle(1500);
+    for (const k of START_PROMPT[MODEL] ?? []) press(k, 600);
+    const none = check('before a sound input', null);
+    ok(!none.includes('S-SOUNDIN') && pl.status_doc.movie_sound?.source === null, `${MODEL}: before the input: ${none.filter((x) => /SOUND/.test(x))}, ${JSON.stringify(pl.status_doc.movie_sound)}`);
+    sound({ tone: TONE, level: [-12, -20] });
+    ok(pl.input_error == null && pl.status_doc.movie_sound?.source.level.join() === '-12,-20', `${MODEL}: the input: ${pl.input_error}, ${JSON.stringify(pl.status_doc.movie_sound)}`);
+    const used = check('the tone at the recording level 0', [-12, -20]);
+    ok(['S-SOUNDIN', 'A-SOUNDIN-3', 'S-MOVFILE'].every((x) => used.includes(x)) && !used.includes('A-SOUNDIN-1') && !used.includes('A-SOUNDIN-2'), `${MODEL}: listed ${used.filter((x) => /SOUND|MOVFILE/.test(x))}`);
+    level(-10);
+    check('at the recording level -10', [-12 + low, -20 + low]);
+    const jack = BY_ID.get('fw_1712');
+    if (jack.status !== 'not-wired') {
+      s.switch_input('fw_1712', jack.uiin[5]); idle(300);
+      ok(check('with a plug in the microphone jack', [-12, -20]).includes('A-SOUNDIN-1'), `${MODEL}: A-SOUNDIN-1 is not listed`);
+      s.switch_input('fw_1712', 1 - jack.uiin[5]); idle(300);
+    }
+    level(10);
+    check('at the recording level +10', [-12 + 7.5, -20 + 7.5]);
+    sound({ tone: TONE, level: [-3, -20] });
+    check('past full scale', [-3 + 7.5, -20 + 7.5]);
+    level(0);
+    if (['E144', 'E148', 'E139', 'E134', 'E137'].includes(MODEL)) { set(7521, 1); check('at 96 kHz', [-3, -20], 96000); set(7521, 0); }
+    // (five bodies refuse the property's 2 and take the setting's 0, the others the other way round)
+    set(35729, 2);
+    const own = read(35729) === 1;
+    if (own) { pl.run_input({ type: 'token', token: 'SET:102=0' }); ca.pump(); idle(100); }
+    ok(read(35729) === (own ? 0 : 2), `${MODEL}: MODE_MOVIE_RECORD_SOUND off: ${read(35729)}`);
+    check('with MODE_MOVIE_RECORD_SOUND off', null);
+    if (own) { pl.run_input({ type: 'token', token: 'SET:102=1' }); ca.pump(); idle(100); } else set(35729, 1);
+    check('and on again', [-3, -20]);
+    sound(null);
+    check('after sound:off', null);
+    // an image without the receive start: the input refused by name
+    const image = lab.image, gone = image.slice(), at = OLD_SOUND[MODEL][2] - 0x50000000;
+    let why = null;
+    gone.fill(0xFF, at, at + 6);
+    lab.image = gone;
+    try { s.sound_input({ tone: 1000, level: -12 }); } catch (e) { why = e.message; }
+    lab.image = image;
+    ok(/sound path of a movie recording is not found/.test(why) && s.movie_sound(), `${MODEL}: without the path the input is refused: ${why}`);
+    ok(pl.phase === 'running', `${MODEL}: the session runs on: ${pl.phase}`);
+  } catch (e) { ok(false, `${MODEL}: ${(e.stack ?? String(e)).slice(0, 1200)}`); } finally { try { pl?.close_session(); } catch { /* closed */ } }
+  return { checks: t.checks, bad: t.bad };
+}
+
 // the pictures a second of a movie at the rate code 24, by its size: E144 has 24.00 at 4096 x 2160 alone, E148 always,
 // the E118 family never (docs/model-survey.md finding 203)
 const FILM = 24000 / 1001;
@@ -494,7 +650,7 @@ export async function movfileFilmSession() {
   try {
     const { card } = await formatCard();
     const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, card: { open: () => card, save() {} } };
-    pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, env);
+    pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true }, env);
     pl.open_session();
     const s = pl.session, lab = s.lab, ca = s.camapp;
     const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
@@ -517,11 +673,11 @@ export async function movfileFilmSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const parts = { units: movfileUnits, session: movfileSession, sound: movfileSoundSession, old: () => movfileOldSession(process.argv[3] ?? null), film: movfileFilmSession };
+  const parts = { units: movfileUnits, session: movfileSession, sound: movfileSoundSession, oldsound: movfileOldSoundSession, old: () => movfileOldSession(process.argv[3] ?? null), film: movfileFilmSession };
   const which = process.argv[2] ? [process.argv[2]] : ['units', 'session', 'sound'];
   let failed = 0;
   for (const k of which) {
-    if (!parts[k]) { console.error(`test_movfile.mjs: ${k}: not units, session, sound, old or film`); process.exit(2); }
+    if (!parts[k]) { console.error(`test_movfile.mjs: ${k}: not units, session, sound, old, oldsound or film`); process.exit(2); }
     const r = await parts[k]();
     console.log(`a movie recording's file (${k}): ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

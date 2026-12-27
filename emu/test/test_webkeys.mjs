@@ -214,6 +214,15 @@ export async function webkeysBrowser() {
     ok(J(snd.audio?.sound_in?.source) === J({ tone: [1000, 1000], level: [-12, null] }) && snd.stand_ins.includes('S-SOUNDIN'), `the session has it: ${J(snd.audio?.sound_in)}`);
     await soundSet('sn-tone', '');
     is(await sources(), [null], 'the tone off');
+    // the flash on the shoe (S-SHOEFLASH; docs/hle-gaps/4.7.md 4.7.68): put on, its mode switched, taken off
+    const flashes = async () => { await sleep(400); return p.ev('SENT.splice(0).map((x) => (x.type === \'flash\' ? x.flash : x))'); };
+    await soundSet('fl-mode', 'ttl'); await soundSet('fl-mode', 'manual');
+    is(await flashes(), [{ mode: 'ttl' }, { mode: 'manual' }], 'a flash put on, then its switch');
+    const fl = await until((s) => s.flash?.mode === 'manual', 20000);
+    ok(fl.flash?.mode === 'manual' && fl.stand_ins.includes('S-SHOEFLASH') && await p.ev(`document.getElementById('fl-mode').value`) === 'manual', `the session has it: ${J(fl.flash)}`);
+    await soundSet('fl-mode', '');
+    is(await flashes(), [null], 'the flash off');
+    ok((await until((s) => s.flash === null, 20000)).flash === null && await p.ev(`document.getElementById('fl-mode').value`) === '', 'the shoe is empty again');
     await p.ev(`document.getElementById('scene').open = false; document.querySelector('#scene summary').focus(); 0`);
     await tap('Enter');
     ok(await p.ev(`document.getElementById('scene').open`) && !(await sent()).length, 'Enter on the Scene summary opens it and sends nothing');

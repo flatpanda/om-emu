@@ -70,7 +70,7 @@ export async function labFirmware(read, size, createHash, { onBlock = null } = {
 export async function labNand(read, blocks, createHash, res_load, rom) {
   if (!MODEL_INFO.res_nand) return null;
   const src = nandSourceAsync(read, blocks);
-  const bytes = encodeExtract(await nandExtract(src.areas, src.read, { skip: [res_load], keep: keptResources(rom, MODEL_INFO.image_base, MODEL_INFO.res_nand.size) }));
+  const bytes = encodeExtract(await nandExtract(src.areas, src.read, { skip: [res_load], keep: keptResources(rom, MODEL_INFO.image_base, MODEL_INFO.res_nand.size, MODEL_INFO.res_nand.sprites) }));
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   checkNand(sha256);
   return { bytes, sha256 };

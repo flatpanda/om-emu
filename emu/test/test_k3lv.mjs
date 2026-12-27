@@ -48,7 +48,7 @@ const mainSteps = (r, { s, pl, idle, step }) => {
   idle(5000);                                    // past the start's panel 206 to the shooting screen (panel 10)
   r.panel = s.lab.panels.at(-1)?.[1];
   step('tft', () => {});
-  step('lv on', () => { pl.run_input({ type: 'scene', change: { liveview: true } }); idle(500); });
+  step('lv on', () => { pl.run_input({ type: 'scene', change: { liveview: true, preset: 'grey' } }); idle(500); });
   step('evf', () => { pl.run_input({ type: 'switch', id: 'eye', value: 1 }); idle(800); });
   step('tft again', () => { pl.run_input({ type: 'switch', id: 'eye', value: 0 }); idle(800); });
   step('lv off', () => { pl.run_input({ type: 'scene', change: { liveview: false } }); idle(500); });
@@ -58,7 +58,7 @@ const mainSteps = (r, { s, pl, idle, step }) => {
 // Image Aspect on each display with the live view on; the frames kept
 const aspectSteps = (r, { s, pl, idle, step, set, fns }) => {
   idle(5000);
-  pl.run_input({ type: 'scene', change: { liveview: true } }); idle(500);
+  pl.run_input({ type: 'scene', change: { liveview: true, preset: 'grey' } }); idle(500);
   for (const device of ['tft', 'evf']) {
     if (device === 'evf') { pl.run_input({ type: 'switch', id: 'eye', value: 1 }); idle(800); }
     for (const [name, v] of ASPECTS) step(`${device} ${name}`, () => set(fns.aspect, v));

@@ -10,11 +10,19 @@
 //                   fixed. Five of them (ENDS_PLAYBACK) end playback at the eye there too, so LV is not tried on INFO's
 //                   screen. Controls: sequence-reader-2 on E143, play-rpc-refused and play-unfinished on the other bodies,
 //                   app-return-unheld on those five
+//     enlarged      PLAY in the viewfinder, three times and RIGHT, LV to the monitor: the enlarged view is there with
+//                   its part, and LV again gives the picture the viewfinder had, but for the GUI's own drawing over it
+//                   (E143's native module too, X; ENDS_PLAYBACK: the shooting screen).
+//                   In it the GUI asks for the part within the connect (docs/model-survey.md finding 212). Control:
+//                   play-rpc-refused on the bodies without the native play module
 //     touch off     MODE_TOUCH_PANEL_ONOFF 0: no gestures on the TFT after the eye and LV, those of the screen again at 1.
 //                   Control: touch-off-unread
 //     recording     REC (E143 and E146: at the dial's Movie), the eye twice, LV twice, REC, PLAY: the recording runs on,
 //                   and the GUI's recording screen and its gesture mask are those of REC with no switch. Control: a mask
 //                   that is not the screen's stops the switch
+//     a release     on the bodies with the components' own release (NATIVE): the eye at the finder in a series and in a
+//                   bulb exposure, S2 held: the components refuse the output change, the display stays, the pictures go
+//                   on, and at the end the application makes the change itself. Control: refused-unread
 //   eyeplayStart    the ten of FIXES_OUTPUT started on the EVF (docs/hle-gaps/4.9.md 4.9.13), with a scene: the eye is
 //                   at the finder from the start, so PLAY stays there; MENU goes to the monitor, and PLAY in the menu
 //                   to playback in the viewfinder, or on four bodies (MENU_PLAY_ENDS) to the shooting screen there.
@@ -131,6 +139,27 @@ async function playback(ok, MODEL, panels) {
   ok(s.out !== undefined && dev(s.out, 'tft') && same(s.out, s.shooting), `${MODEL}: PLAY ends on the shooting screen: ${all}`);
   close(o);
 }
+const OVERLAY = 0.03;                           // (X: 0 to 2.05% of the frame)
+async function enlarged(ok, MODEL, panels, mutant = null) {
+  const o = await open(mutant ? { x_mutant: mutant } : {}), at = [], native = NATIVE.includes(MODEL);
+  const frames = {}, err = message(() => {
+    const ca = o.s.camapp, step = (name, f) => { f(); at.push([name, { ...o.look(), zoom: native ? null : J(ca.play_zoom) }]); frames[name] = Uint32Array.from(o.s.frame('boundary')[2]); };
+    const plus = () => { o.pl.run_input({ type: 'dial', id: 'main', detents: 1 }); o.idle(700); };
+    o.photos(); o.lv();
+    step('play', () => o.press('play'));
+    step('three', () => { plus(); plus(); });
+    step('right', () => o.press('right'));
+    step('tft', o.lv);
+    step('evf', o.lv);
+  });
+  close(o);
+  if (mutant) { ok(/RPC request\(s\) during the/.test(err ?? ''), `${MODEL}, the mutant ${mutant}: the switch in the enlarged view stops: ${err}`); return; }
+  const differ = (a, b) => (frames[a] && frames[b] ? frames[a].reduce((n, v, k) => n + (v !== frames[b][k]), 0) / frames[a].length : 1);
+  const s = Object.fromEntries(at), all = err ?? J(at), dev = (l, d) => l?.device === d && J(l.size) === J(panels[d]), same = (a, b) => a && b && a.state === b.state && a.zoom === b.zoom;
+  ok(err === null && dev(s.right, 'evf') && s.three.state !== s.play.state && s.right.sha !== s.three.sha && (native || s.right.zoom === J({ mag: 3, pos: [1, 0] })), `${MODEL}: three times and RIGHT in the viewfinder: ${all}`);
+  ok(dev(s.tft, 'tft') && same(s.tft, s.right), `${MODEL}: the same enlarged view on the monitor: ${all}`);
+  ok(dev(s.evf, 'evf') && (ENDS_PLAYBACK.includes(MODEL) ? s.evf.state === 0x0108 : same(s.evf, s.right) && differ('right', 'evf') < OVERLAY && s.evf.sha !== s.three.sha), `${MODEL}: and in the viewfinder again, ${differ('right', 'evf')} of its pixels others: ${all}`);
+}
 // E146 and E147 do not reach the reader at this switch (X), so the control has nothing to change there
 const PLAY_CONTROLS = (m) => (m === 'E143' ? [['sequence-reader-2', /module 9 read from/]] : NATIVE.includes(m) ? []
   : ENDS_PLAYBACK.includes(m) ? [['app-return-unheld', /re-entry landed on GUI state 0x0108 panel 10, not the screen the switch left \(0x0608 panel 33\)/]]
@@ -216,6 +245,39 @@ async function touchOff(ok, MODEL) {
   }
 }
 
+// The eye at the finder while S2 is held in a series and in a bulb exposure (docs/hle-gaps/4.7.md 4.7.70)
+const SERIES_DRIVE = 11;
+async function releases(ok, MODEL, panels) {
+  const { driveIds } = await import('../src/lab/drive.mjs');
+  // a drive mode as its menu row sets it: the setting's group, at the row whose first setting is the drive's value
+  const drive = (o, v) => {
+    const u32 = (a) => o.lab.sim.u32(a) >>> 0, id = driveIds(o.lab.image).drive, d = o.lab.descriptor(id).address, row = u32(d + 12) >>> 16, n = (u32(d + 12) & 0xffff) / row, S = o.s.constructor, hooks = S.SET_HOOKS;
+    const k = Array.from({ length: n }, (_, j) => u32(u32(d + 8) + 4 * j)).indexOf(v);
+    if (k < 0) throw new Error(`setting ${id} has no value ${v}`);
+    S.SET_HOOKS = 1000000;
+    try { o.s.set_group(id, Array.from({ length: row / 4 }, (_, j) => u32(u32(d + 4) + row * k + 4 * j))); } finally { S.SET_HOOKS = hooks; }
+    o.s.camapp.pump(); o.idle(500);
+  };
+  const run = (o, what, at) => message(() => {
+    const step = (name) => at.push([name, { device: o.s.device, asked: o.s.asked, size: o.s.frame('boundary').slice(0, 2), files: o.s.storage.files.length }]);
+    const hold = (id, action, ms) => { o.pl.run_input({ type: 'key', id, action }); o.idle(ms); };
+    o.idle(1000); o.press('s1');
+    if (what === 'bulb') { o.pl.run_input({ type: 'switch', id: 'mode_dial', value: o.s.status().mode_dial_positions.findIndex((p) => p.name === 'B') }); o.idle(1500); } else drive(o, SERIES_DRIVE);
+    hold('s1', 'down', 500); hold('s2', 'down', 500);
+    o.eye(1); step('held');
+    hold('s2', 'up', 0); hold('s1', 'up', 4000); step('done');
+    o.eye(0); step('away'); o.eye(1); step('again');
+  });
+  for (const what of ['series', 'bulb']) {
+    const o = await open(), at = [], err = run(o, what, at), s = Object.fromEntries(at), on = (l, d, asked = d) => l?.device === d && l.asked === asked && J(l.size) === J(panels[d]);
+    ok(err === null && on(s.held, 'tft', 'evf') && on(s.done, 'evf') && s.done.files > (what === 'series' ? 2 : 0) && on(s.away, 'tft') && on(s.again, 'evf'), `${MODEL}: the eye at the finder in a ${what}: the display changes at its end: ${err ?? J(at)}`);
+    close(o);
+  }
+  const c = await open({ x_mutant: 'refused-unread' }), m = run(c, 'bulb', []);
+  ok(/ChangeOutline vt\+20 returned/.test(m ?? ''), `${MODEL}, the mutant refused-unread: the switch in the exposure stops: ${m}`);
+  close(c);
+}
+
 export async function eyeplaySession() {
   const bad = [];
   let checks = 0;
@@ -230,8 +292,11 @@ export async function eyeplaySession() {
     ok(stop.test(m ?? ''), `${MODEL}, the mutant ${mutant}: the switch in playback stops: ${m}`);
     close(o);
   }
+  await enlarged(ok, MODEL, MODEL_INFO.panels);
+  if (!NATIVE.includes(MODEL)) await enlarged(ok, MODEL, MODEL_INFO.panels, 'play-rpc-refused');
   await touchOff(ok, MODEL);
   await recording(ok, MODEL, MODEL_INFO.panels);
+  if (NATIVE.includes(MODEL)) await releases(ok, MODEL, MODEL_INFO.panels);
   return { checks, bad };
 }
 

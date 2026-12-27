@@ -107,7 +107,7 @@ async function settings(mutant) {
   const input = (inp, ms) => { runs = 0; pl.apply({ ...inp, t_wall: pl.wall(), seq: ++seq }); const r = runs; idle(ms); return { ...now(), runs: r }; };
   const key = (id) => { input({ type: 'key', id, action: 'down' }, 150); return input({ type: 'key', id, action: 'up' }, 600); };
   idle(3000);
-  input({ type: 'scene', change: { liveview: true, preset: 'static' } }, 300);
+  input({ type: 'scene', change: { liveview: true, preset: 'chart' } }, 300);
   const out = { MODEL, screens: [] };
   for (const sc of SCREENS[MODEL] ?? []) {
     const start = now();

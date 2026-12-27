@@ -35,7 +35,8 @@ export const TOOLS = [
     card_locked: bool('Start with the lock switch of the card set (E143, E146, E147): needs card with a card the firmware formatted, or no_card. The tokens card:lock and card:unlock move it while the card is out.'),
     lens: str('The lens on the mount: a key such as "olympus-12-100-4", or a part only one has. "none": the default 12-40mm, its focal length and aperture free. Not on a body with a built-in lens.'),
     hdmi: str('"on" gives the camera its HDMI port (E143, E146, E147), which hdmi:plug, shot:hdmi: and om_screenshot\'s output "hdmi" need.', { enum: ['off', 'on'] }),
-    usb: str('What the token usb:plug plugs in: "cable" (the default), or "host", a USB host behind the cable: the camera shows its USB select screen (E143, E146, E147); "storage", a computer that takes the card as a drive (the tokens usb:put, usb:eject and so on; E143, E144, E146, E147, E148).', { enum: ['cable', 'host', 'storage'] }),
+    usb: str('What the token usb:plug plugs in: "cable" (the default), or "host", a USB host behind the cable: the camera shows its USB select screen (E143, E146, E147); "storage", a computer that takes the card as a drive (the tokens usb:put, usb:eject and so on; E143, E144, E146, E147, E148); "charger", a USB PD power adapter, which supplies the camera while it is on and charges its battery when it goes off (E143, E146, E147).', { enum: ['cable', 'host', 'storage', 'charger'] }),
+    battery: str('The body\'s battery: a percent 0 to 100, or "60:5", 60 percent and 5 less each minute of lab time. The camera then checks it by itself: it shows the sign, warns and switches itself off when it is empty (E143, E146, E147). The token battery:N sets it later. Default: a full battery, checked at the start only.'),
     device: str('The display in use at the start.', { enum: ['tft', 'evf'] }),
     rotate: str('Whether the camera follows its orientation (the token tilt:). auto: where the body can.', { enum: ['auto', 'off', 'on'] }),
     sleep: str('"on" lets the camera switch itself off after its sleep time without a key (E143, E146, E147), or sleep until an input (E144, E148). Default: off, it stays awake.', { enum: ['off', 'on'] }),
@@ -81,7 +82,7 @@ export const TOOLS = [
   }, ['address']),
   tool('om_debug', 'The debugger: registers, single steps, stack, tasks. Breakpoints are om_step tokens: break:PC or break:mem:ADDR:LEN:w arms one, and the step that meets it returns with status.paused; '
     + 'the firmware stays held between calls while you look with om_debug, om_mem and om_screenshot, until om_step resume. break:off disarms. '
-    + 'Ops: regs; reg {name}; setReg {name, value}; setRegs {regs}; step {n} (at a stop); stack {words}; tasks; state; disasm {addr, n}; trace; standins {limit}; cpu2; stderr; stats.', {
+    + 'Ops: regs; reg {name}; setReg {name, value}; setRegs {regs}; step {n} (at a stop); stack {words}; tasks; state; disasm {addr, n}; trace {vsc: FILE, filter: {vsc: {changed: true, channels: [N], regs: [NAME or offset]}}} (the stores to the display controller\'s registers; also exec, mmio, irq; {off: true} ends them and completes the files); standins {limit}; cpu2; stderr; stats.', {
     op: str('The op.'), args: { type: 'object', description: 'The op\'s fields, such as {"n": 4} for step.' },
   }, ['op']),
   tool('om_port', 'Translate OM-1 (E143) firmware addresses that om-emu uses to the running model.', { addresses: list('E143 addresses, such as ["0x502d00f1"].') }, ['addresses']),
@@ -98,6 +99,7 @@ export const SESSION_ONLY = {
   '--camapp': 'as --a15',
   '--play-native': 'as --a15',
   '--wifi': 'as --a15',
+  '--lv-frames': 'as --a15',
   '--irq': 'one choice only',
   '--time': 'the lab\'s clock, which only a comparison of the lab with itself changes',
   '--insn-ns': 'as --time',

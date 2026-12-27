@@ -31,41 +31,48 @@ const is = (b, o, pat) => pat.every((x, k) => b[o + k] === x);
 export const NAMES = ['ifd0', 'exif', 'ifd1', 'gps', 'interop', 'main', 'equip', 'cam', 'raw', 'img', 'foc'], SIX = ['exif', 'equip', 'cam', 'raw', 'img', 'foc'];
 // a tag whose value is another IFD's place: the tag and the list it points to, from its own IFD's base
 const POINTERS = { ifd0: { 0x8769: 'exif', 0x8825: 'gps' }, exif: { 0xa005: 'interop' }, main: { 0x2010: 'equip', 0x2020: 'cam', 0x2030: 'raw', 0x2040: 'img', 0x2050: 'foc' } };
-const NOTE_TAG = 0x927c, NOTE_HEAD = 16, SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 13: 4 };
+// NOTE_HEADS: the maker note's bytes before its list: "OM SYSTEM" 0 0 0 II and a version, or "OLYMPUS" 0 II and one
+const NOTE_TAG = 0x927c, NOTE_HEADS = [16, 12], SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 13: 4 };
 
 // The lists of kind 0, the JPEG. The serializer is the one function with `mov 0x4949,d0; movhu d0,(a2)` whose next
 // 64 bytes have `mov 0x4f52,d0` (the RAW file's magic). `movhu (a3),d0; cmp d2,d0; beq` after `mov 8,d0; mov d0,(a2)` is
-// kind 0's branch. From there each call of the list writer takes d0 the entries, a1 the place in the block (d3 its
+// kind 0's branch. On the bodies before E144's line a1 holds the block and the kind is tested from a0, against d3 or 0
+// (E122 0x5052b52e), and the constant may come by d2 (MAGIC_TO, KIND_0; D: one of the forms on each of
+// the 19 images). From there each call of the list writer takes d0 the entries, a1 the place in the block (d3 its
 // start), (4,sp) the list and (8,sp) the constant from a record offset to a file offset; a `bra` to a call is the same
 // list's other form (Adobe RGB, or a GPS IFD with fewer tags); the last call stands behind a jmp. Returns {entry,
 // writer, lists: {name: {at, delta, forms: [{count, table}]}}}, undefined without a serializer; throws on two
+const MAGIC_TO = [0x72, 0x71];
+const KIND_0 = [[0x80, 0x08, 0x62, 0xf0, 0x63, 0xa8, 0xc8], [0x80, 0x08, 0x61, 0xf0, 0x60, 0xac, 0xc8], [0x80, 0x08, 0x61, 0xf0, 0x60, 0xa0, 0x00, 0xc8]];
 export function exifLists(img) {
   const at = [];
   for (let p = img.indexOf(0x2c); p >= 0; p = img.indexOf(0x2c, p + 1)) {
-    if (!is(img, p, [0x2c, 0x49, 0x49, 0xf0, 0x72])) continue;
+    if (!is(img, p, [0x2c, 0x49, 0x49, 0xf0]) || !MAGIC_TO.includes(img[p + 4])) continue;
     for (let q = p + 5; q < p + 64; q++) if (is(img, q, [0x2c, 0x52, 0x4f])) { at.push(p); break; }
   }
   if (!at.length) return undefined;
   if (at.length > 1) throw new Error(`exifLists: ${at.length} serializers (${at.map((o) => hex(BASE + o, 8)).join(', ')}), want one`);
   let p = at[0];
   const end = p + 0x100;
-  while (p < end && !(is(img, p, [0x80, 0x08, 0x62, 0xf0, 0x63, 0xa8, 0xc8]))) p += insnLength(img[p], img[p + 1]);
+  while (p < end && !KIND_0.some((f) => is(img, p, f))) p += insnLength(img[p], img[p + 1]);
   if (p >= end) throw new Error('exifLists: no branch of kind 0');
-  p += 6 + s8(img[p + 7]);
-  const R = { d0: null, d1: null, a1: null, a2: null, s4: null, s8: null }, calls = [];
+  p += KIND_0.find((f) => is(img, p, f)).length - 1;
+  p += s8(img[p + 1]);
+  const R = { d0: null, d1: null, d2: null, a1: null, a2: null, s4: null, s8: null }, calls = [];
   let writer = null, jumped = false, others = [];
   for (let n = 0; n < 400; n++) {
     const b0 = img[p], b1 = img[p + 1], call = callAt(img, p);
     let len = insnLength(img[p], img[p + 1]);
     if (b0 === 0xfc && b1 === 0xcc) R.d0 = u32(img, p + 2);
     else if (b0 === 0x2c || b0 === 0x2d) R[b0 === 0x2c ? 'd0' : 'd1'] = s16(u16(img, p + 1));
+    else if (b0 === 0x2e) R.d2 = s16(u16(img, p + 1));
     else if (b0 === 0x80) R.d0 = s8(b1);
     else if (b0 === 0x00) R.d0 = 0;
     else if (b0 === 0x95) R.a1 = b1;
     else if (b0 === 0x25 || b0 === 0x26) R[b0 === 0x25 ? 'a1' : 'a2'] = u16(img, p + 1);
     else if (b0 === 0x99) R.a1 = R.a2;                                             // mov a2,a1
     else if (b0 === 0x42 && b1 === 4) R.s4 = R.d0;
-    else if (b0 === 0x42 && b1 === 8) R.s8 = R.d0;
+    else if ((b0 === 0x42 || b0 === 0x4a) && b1 === 8) R.s8 = b0 === 0x42 ? R.d0 : R.d2;
     else if (b0 === 0xca && R.s4 !== null) { others.push({ count: R.d0, table: R.s4 }); R.s4 = null; }
     else if (call && R.s4 !== null) {
       if (writer !== null && call.to !== writer) throw new Error(`exifLists: a list to ${hex(BASE + call.to, 8)}, not the writer ${hex(BASE + writer, 8)}`);
@@ -95,7 +102,7 @@ export function entriesOf(img, { count, table }) {
 // entries}, own: the tags with a function of their own, wrong: [text], at: [`list tag` of each wrong value]}
 export function compare(block, record, L, img) {
   const wrong = [], at = [], own = [], tags = {};
-  const note = L.lists.main.at - NOTE_HEAD;
+  const note = L.lists.main.at - NOTE_HEADS.find((n) => 'IM'.includes(String.fromCharCode(block[L.lists.main.at - 4])) && block[L.lists.main.at - n] === 0x4f);
   for (const [name, l] of Object.entries(L.lists)) {
     const base = NAMES.indexOf(name) >= NAMES.indexOf('main') ? note : 0, n = u16(block, l.at), form = l.forms.find((f) => f.count === n);
     if (!form) { wrong.push(`${name} at ${l.at}: ${n} entries, the lists have ${l.forms.map((f) => f.count).join(', ')}`); at.push(name); continue; }

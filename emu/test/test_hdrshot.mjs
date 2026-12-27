@@ -10,19 +10,25 @@
 //   mergeSession    values 30 (HDR1) and 31 (HDR2), two presses each: four frames captured, one file at the merge's
 //                   record request (REC_EXEC_MAIN 16, Mode 4108), its packet REC_MAIN's own, TAKE_MAIN back in Idle and
 //                   the four shots freed; the file's exposure is the frames' mean and its maker note's StackedImage the
-//                   merge's. The scene gets 1.5 EV brighter between S1 and S2: where a single still of it is white, the
-//                   merged file keeps the sky's shades. A request of another Mode and a merge of RAW + JPEG
-//                   stop by name; without a card the application asks for no merge
+//                   merge's. The scene gets 1 EV brighter between S1 and S2: where a single still of the chart is
+//                   white, the merged file keeps its shades. A request of another Mode stops by name; without a card the
+//                   application asks for no merge
+//   rawSession      HDR1 and HDR2 at RAW + JPEG (docs/hle-gaps/4.3.md 4.3.109): a .JPG and an .ORF of one number, the
+//                   .JPG the merge; the RAW codec runs once, on the second shot's Bayer frame, and the .ORF's preview is
+//                   that shot's own picture. Control: RAW alone, which the camera's menu does not offer with them,
+//                   stops by name
 //   controlSession  the mutant no-recprepro: without REC's pre-process answers the three frames are captured but none
 //                   is replied to: no file, TAKE_MAIN waits in HsContWait. MODE_BRACKET_HDR at its off value: one
 //                   picture, no command 12, none of the series' stand-ins
-//   node emu/test/test_hdrshot.mjs [series|merge|control]       (OM_EMU_MODEL=E146 or E147)
+//   node emu/test/test_hdrshot.mjs [series|merge|raw|control]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
 import { A, MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { settingNames } from '../host/setnames.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { readExif } from '../refs/exif.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
+import { ifd, preview } from './test_raw.mjs';
+import { bayerAt, geometry } from '../src/lab/rawframe.mjs';
 
 const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'native' };       // (test_take_native.mjs's)
 const MAIN_STATE = A(0x62A3F018), MAIN_STATES = A(0x605BFBC8);
@@ -82,7 +88,7 @@ export async function seriesSession() {
     let x = null;
     try {
       x = await open(value);
-      x.pl.run_input({ type: 'scene', change: { liveview: true } });
+      x.pl.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } });
       x.idle(300);
       const { pl, ca, take, state } = x, stop = press(x, 1200), c = commands(take);
       ok(stop === null, `${tag}: the session goes on: ${(stop ?? '').slice(0, 300)}`);
@@ -106,7 +112,7 @@ export async function seriesSession() {
 }
 
 // S1 held, the scene made EV_UP brighter, S2: a picture whose exposure was metered before the change
-const EV_UP = 1.5, WHITE = 254;
+const EV_UP = 1, WHITE = 254;
 function bright_press(x, hold) {
   const { s, pl, ca, idle } = x, key = (k, d) => { s.key(k, d); ca.pump(); };
   try {
@@ -116,7 +122,7 @@ function bright_press(x, hold) {
   } catch (e) { return e.message; }
   return null;
 }
-const live = (x) => { x.pl.run_input({ type: 'scene', change: { liveview: true } }); x.idle(300); };
+const live = (x) => { x.pl.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } }); x.idle(300); };
 // the maker note mn's StackedImage (CameraSettings' tag 0x0804, two LONGs at an offset in the note: the kind, the
 // frames), found by its directory entry's first eight bytes, or null
 const STACKED_ENTRY = [0x04, 0x08, 4, 0, 2, 0, 0, 0];
@@ -131,7 +137,7 @@ export async function mergeSession() {
   const bad = [];
   let checks = 0, x = null, white = [];
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
-  // the control picture: one still of the brighter scene, whose sky is white
+  // the control picture: one still of the brighter scene, the chart's light squares and half its ramp white
   try {
     x = await open(0); live(x);
     const stop = bright_press(x, 400), y = files(x)[0]?.y ?? [];
@@ -163,8 +169,8 @@ export async function mergeSession() {
       ok(out.length === 2 && out.every((f) => Math.abs(Math.log2(f.e[0] / metered.shutter_s) + (metered.ev_offset - EV_UP)) < 0.2 && f.e[1] !== null), `${tag}: the files' ExposureTime is the frames' mean: ${out.map((f) => f.e)} (last frame ${metered.shutter_s} s at ${metered.ev_offset} EV)`);
       ok(out.every((f) => f.stacked?.[0] === kind && f.stacked[1] === 4), `${tag}: StackedImage ${kind}, 4 frames: ${out.map((f) => f.stacked)}`);
       // the pixels a single still of the brighter scene has white: shades below white in the merged file
-      const sky = white.map((i) => out[1].y[i]), { mean, sd } = spread(sky);
-      ok(sky.length > 0 && mean < 240 && sd > 5, `${tag}: detail where the single still is white: mean ${mean.toFixed(1)}, deviation ${sd.toFixed(2)}`);
+      const light = white.map((i) => out[1].y[i]), { mean, sd } = spread(light);
+      ok(light.length > 0 && mean < 240 && sd > 5, `${tag}: detail where the single still is white: mean ${mean.toFixed(1)}, deviation ${sd.toFixed(2)}`);
       ok(['A-HDRMERGE-1', 'S-RECREQ', ...SERIES_STANDINS].every((l) => pl.stand_ins_in_use().includes(l)), `${tag}: A-HDRMERGE-1 in use`);
     } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); checks++; }
     x?.pl.close_session();
@@ -184,10 +190,44 @@ export async function mergeSession() {
     const free = ca.take_free.bind(ca);
     ca.take_free = (q, w, ...r) => { if (ca.takepic_merge.size === 4 && w[2] === 16) s.lab.sim.write(w[3] + 72, Uint8Array.of(0x01, 0x10)); return free(q, w, ...r); };
   }, (stop, { ca }) => /S-TAKEPIC: the HDR merge: .*4 frames .*Mode 4097\): not the request of Mode 4108/.test(stop ?? '') && ca.images.length === 0);
-  await control('at RAW + JPEG', ({ s, idle }) => { s.set_group(settingNames(MODEL).id('MODE_QUALITY'), [1, 1]); idle(500); },
-    (stop) => /S-RECREQ: an HDR merge of the file type 5 \(RAW \+ JPEG\)/.test(stop ?? ''));
   await control('without a card', ({ pl, idle }) => { pl.run_input({ type: 'card', action: 'remove' }); idle(800); },
     (stop, { ca, s, state }) => stop === null && ca.takepic_replies === 4 && ca.images.length === 0 && ca.takepic_merges === 0 && s.storage.rec.request_packets === 0 && state() === 'Idle');
+  return { checks, bad };
+}
+
+export async function rawSession() {
+  const bad = [];
+  let checks = 0, x = null;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); }, quality = ({ s, idle }, v) => { s.set_group(settingNames(MODEL).id('MODE_QUALITY'), v); idle(500); };
+  const mean = (v) => v.reduce((a, b) => a + b, 0) / v.length;
+  for (const [value, name, kind] of [[30, 'HDR1', 5], [31, 'HDR2', 6]]) {
+    const tag = `${name} at RAW + JPEG`;
+    x = null;
+    try {
+      x = await open(value); quality(x, [1, 1]); live(x);
+      const { s, ca, lab, state } = x, rec = s.storage.rec, own = ca.takepic_merge_picture.bind(ca), at = (id) => bayerAt(lab, { id }, geometry(lab.sim)).address;
+      let m = null;
+      ca.takepic_merge_picture = (q) => { m = { shots: q.shots, bayer: q.shots.map(at), second: ca.views.get(ca.takepic_merge.get(q.shots[1]).release) }; own(q); };
+      const stop = bright_press(x, 1200), im = rec.images.at(-1), card = s.storage.card, v = openVolume((lba, n) => card.read(lba, n)), dir = v.list(v.find('DCIM/100OMSYS')).filter((e) => !e.dir);
+      ok(stop === null && ca.takepic_replies === 4 && ca.takepic_merges === 1 && ca.takepic_merge.size === 0 && state() === 'Idle', `${tag}: four frames, one merge, TAKE_MAIN in Idle: ${ca.takepic_replies} ${ca.takepic_merges} ${state()} ${(stop ?? '').slice(0, 300)}`);
+      ok(dir.map((e) => e.name).sort().join() === 'P1010001.JPG,P1010001.ORF' && ca.images.length === 1, `${tag}: the card holds ${dir.map((e) => e.name)}, ${ca.images.length} picture`);
+      ok(im.encodes.map((e) => e.kind).join() === 'jpeg,orf' && im.codec.length === 1 && im.codec[0].src === m.bayer[1] && new Set(m.bayer).size === 4, `${tag}: one codec run, on the second shot's Bayer frame: ${im.codec.map((c) => c.src.toString(16))} of ${m.bayer.map((a) => a.toString(16))}`);
+      const b = v.data(dir.find((e) => /ORF$/.test(e.name))), i0 = ifd(b, new DataView(b.buffer, b.byteOffset).getUint32(4, true)), ex = ifd(b, i0[0x8769].v), mn = ex[MAKER_NOTE], pv = preview(b);
+      const y = decodeJpeg(b.subarray(pv.at, pv.at + pv.n)).components[0].samples, one = s.picture_frame(m.second), lum = mean(one[2].map((r) => mean(r.filter((_, k) => k % 2 === 0)))), [jpg] = files(x);
+      ok(Math.abs(mean(y) - lum) < 2 && Math.abs(jpg.luma - lum) > 5, `${tag}: the .ORF's preview is the second shot's picture, not the merge: mean luma ${mean(y).toFixed(1)}, the shot's ${lum.toFixed(1)}, the merge's ${jpg.luma.toFixed(1)}`);
+      const mark = stackedImage(b.subarray(mn.at, mn.at + mn.n)), [n, d] = [0, 4].map((o) => new DataView(b.buffer, b.byteOffset).getUint32(ex[EXPOSURE_TIME].at + o, true));
+      ok(jpg.stacked?.[0] === kind && jpg.stacked[1] === 4 && mark?.[0] === 0, `${tag}: StackedImage ${kind}, 4 frames in the .JPG, 0 in the .ORF: ${jpg.stacked}; ${mark}`);
+      ok(Math.abs(Math.log2(n / d / jpg.e[0]) + 0.5) < 0.2, `${tag}: the .ORF's ExposureTime is the second shot's, half an EV below the .JPG's mean: ${n}/${d}, ${jpg.e[0]}`);
+    } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); checks++; }
+    x?.pl.close_session();
+  }
+  x = null;
+  try {
+    x = await open(30); quality(x, [4, 1]); live(x);
+    const stop = press(x, 1200);
+    ok(/S-RECREQ: an HDR merge of the file type 2 \(RAW\)/.test(stop ?? '') && x.ca.images.every((im) => !im.file), `HDR1 at RAW alone: ${(stop ?? 'no stop').slice(0, 300)}`);
+  } catch (e) { bad.push(`HDR1 at RAW alone: ${e.message.slice(0, 600)}`); checks++; }
+  x?.pl.close_session();
   return { checks, bad };
 }
 
@@ -214,8 +254,8 @@ export async function controlSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const parts = { series: seriesSession, merge: mergeSession, control: controlSession }, which = process.argv[2] ?? 'all';
-  if (which !== 'all' && !parts[which]) { console.error(`test_hdrshot.mjs: ${which}: not series, merge or control`); process.exit(2); }
+  const parts = { series: seriesSession, merge: mergeSession, raw: rawSession, control: controlSession }, which = process.argv[2] ?? 'all';
+  if (which !== 'all' && !parts[which]) { console.error(`test_hdrshot.mjs: ${which}: not series, merge, raw or control`); process.exit(2); }
   let failed = 0;
   for (const k of which === 'all' ? Object.keys(parts) : [which]) {
     const r = await parts[k]();

@@ -319,11 +319,11 @@ tagged "+shmem".
 
 **Without Wi-Fi / BT hardware (I, from the daemon code + §6).** `mn-mmc` returns "no card", so `isc_olnet` fails to
 insmod `bcmdhd`/`mn-sdmmc`, `/etc/init.d/wifi` cannot bring an interface up, and `isc_olnet` answers its ISC ports with
-a "not available" status rather than crashing; `blebridge`/`bsa_server` find no `/dev/ttyS1` BT, and blebridge's start
-answers -102 (X since 2026-12-13, §9.3). `sccore`'s port-26 kind-1 "wifi start" still runs the init script (which then
-fails internally). HHHR and the socket/CGI/file relays are **radio-independent** and would answer normally — they are
-the endpoints the emulator actually needs. This matches the MN-side seam in `docs/hle-gaps/4.11.md` §4.11 (network tasks
-report "not available").
+a "not available" status rather than crashing (OPEN: the insmod's status or the errno 19, D, hle-gaps/4.10.md 4.10.18);
+`blebridge`/`bsa_server` find no `/dev/ttyS1` BT, and blebridge's start answers -102 (X since 2026-12-13, §9.3).
+`sccore`'s port-26 kind-1 "wifi start" still runs the init script (which then fails internally). HHHR and the
+socket/CGI/file relays are **radio-independent** and would answer normally — they are the endpoints the emulator
+actually needs. This matches the MN-side seam in `docs/hle-gaps/4.11.md` §4.11 (network tasks report "not available").
 
 **Live, with the console captured (X, `run-isc.sh` + the oracle's `mn_sio_uart` model).** The A53 boots to userspace
 and runs its boot daemons: `Starting OLYMPUS APP...`, then `sccore start!!` and `dbgterm server start!!` (S99oly starts
@@ -532,12 +532,13 @@ data), `+8` the data, more than 16 bytes refused (`0x11770`); the senders `0x11f
 requests and answers (the header kept between requests) and hands the cmd to a back end, as for hhhr; `olnetEvent` sends
 an event with its sender's length. No event was seen live (no radio).
 
-**Open.** The commands' own behaviour is the back end's: with no radio the Wi-Fi ones answer as above (X) and nothing
-here stands for a radio. Which MN code sends which `isc_olnet` cmd, and what the MN does with each event are not read.
-`isc_file`'s other 34 cmds (directory, write, rename, ... by the builders from `0x13408` up to `0x154f0`, none called
-from the GET) are decoded only as far as the table above; size's `+0xc` is ?; FILEISCAM's kind-2 sender `0x5089b5e1` has
-no caller read. Not exercised live: a read over SDRW_BUF_SIZE, a fopen or fread failure, a directory, a slot other than
-0, SCAN_RESULTS / AP_INFO's 1446 bytes. `blebridge`, `wifi_remocon`, `wifi_upnp` and `wifi_mdns` follow in §9.3.
+**Open.** The commands' own behaviour is the back end's: with no radio the Wi-Fi ones answer as above (X). With `--wifi
+native` S-A53AP stands for a working module whose access point nobody joins; which commands the MN sends for it is in
+hle-gaps/4.10.md 4.10.18. What the MN does with each event is not read. `isc_file`'s other 34 cmds (directory, write,
+rename, ... by the builders from `0x13408` up to `0x154f0`, none called from the GET) are decoded only as far as the
+table above; size's `+0xc` is ?; FILEISCAM's kind-2 sender `0x5089b5e1` has no caller read. Not exercised live: a read
+over SDRW_BUF_SIZE, a fopen or fread failure, a directory, a slot other than 0, SCAN_RESULTS / AP_INFO's 1446 bytes.
+`blebridge`, `wifi_remocon`, `wifi_upnp` and `wifi_mdns` follow in §9.3.
 
 ### 9.3 `wifi_upnp`, `wifi_mdns`, `wifi_remocon` and `blebridge`: ports 24, 25, 1/2 and 28/29 (2026-12-13; D, X)
 

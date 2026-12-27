@@ -1,16 +1,20 @@
 // The wireless manager natively on CPU 1 (--wifi native: src/lab/wifimgr.mjs, src/lab/a53node.mjs, src/dev/ca53.mjs;
-// docs/hle-gaps/4.10.md 4.10.15), sessions with no kept state on the process's model (bin/test.mjs: E143 here, E146 and
+// docs/hle-gaps/4.10.md 4.10.15, 4.10.18), sessions with no kept state on the process's model (bin/test.mjs: E143 here, E146 and
 // E147 in children):
 //   wifimgrUnits  (firmware-free) the A53's power words: the domain on and off in the driver's order, the A53 out of
 //                 reset with the last write alone, a release with the domain off and a request out of order refused;
 //                 the doorbells: bank 1's bits raise core 1's request alone and the acknowledge drops them, the A53's words
-//                 of every bank and the second of bank 0 alone; a FIFO's messages over its end, and a full one
+//                 of every bank and the second of bank 0 alone; a FIFO's messages over its end, and a full one;
+//                 S-A53AP's answers and what it refuses
 //   pairNative    Start Pairing: the manager sets its ready byte itself, SYS_CA53_start ends after the start-complete
 //                 and SYS_CA53_stop after the stop doorbell; blebridge's -102 after 5 s ends the page as the stand-in's
 //                 does (the same frames), MENU opens the menu, and a second pairing starts and stops the A53 again
 //   offNative     the power lever's off in the 5 s: the A53 stops, then the camera's off ends
 //   silentA53     control: without the start-complete the start's 10 s timer asks for the camera's restart, by its name
-//   setupNative   Device Connection's setup gets past the Bluetooth start and stops by name at isc_olnet's request
+//   setupNative   Device Connection's setup reaches its last page, whose QR code, read from the picture, has the network
+//                 name and the password the manager gave the A53's Wi-Fi daemon (S-A53AP); it stays over a heartbeat;
+//                 MENU ends the access point and the A53; a second visit does the same, and the lever's off from the page
+//   setupControl  control: with no wlan0 (OPEN's 19) the last page never comes, and the A53 stops
 //   permitControl control: without A-WIFIPERMIT no Bluetooth start reaches the A53's daemon
 //   nativeRefused the option under control camapp 1, where S-TRAACK answers the transactions: refused at the start
 //   node emu/test/test_wifimgr.mjs   (OM_EMU_MODEL=E146 or E147 for those; exit 1 on a failure)
@@ -72,6 +76,15 @@ export async function wifimgrUnits() {
   const sent = [f.push(27, Uint8Array.of(1, 0, 0, 0)), f.push(28, Uint8Array.from({ length: 14 }, (_, i) => i)), f.push(5, Uint8Array.of(9)), f.push(6, new Uint8Array(0))];
   const got = [f.pop(), f.pop(), f.pop()].map((x) => x && [x.port, [...x.data]]);
   ok(f.runs && JSON.stringify([sent, got]) === JSON.stringify([[true, true, false, false], [[27, [1, 0, 0, 0]], [28, [...Array(14).keys()]], null]]), `a FIFO's messages: ${JSON.stringify([sent, got])}`);
+  // S-A53AP: a configuration, the access point up and down, and what it refuses by name
+  const { AccessPoint } = await import('../src/lab/a53ap.mjs'), said = [], ap = new AccessPoint((t) => said.push(t));
+  const cfg = (mode, channel, n = 352) => { const b = new Uint8Array(n); b[0] = mode; b.set(Buffer.from('NET'), 0x24); b.set(Buffer.from('12345678'), 0x48); b[0xcc] = channel; return b; };
+  const none = new Uint8Array(0), ask = (cmd, d = none) => { try { const x = ap.command(cmd, d); return x.data ? [x.result, x.data.length] : x.result; } catch (e) { return /^S-A53AP: /.test(e.message) ? 'refused' : String(e); } };
+  const first = [ask(2), ask(1, cfg(2, 1, 351)), ask(1, cfg(2, 1)), ask(3), ask(0x65), ask(0x131), ask(2), ask(0x65), ask(3), ask(0x131), ask(0x67), ask(4), ask(5), ask(4)];
+  const other = [ask(1, cfg(1, 1)), ask(2), ask(3), ask(1, cfg(2, 0)), ask(3), ask(3), ask(6), ask(0x66)], none2 = new AccessPoint();
+  none2.mutant = 'no-wlan'; none2.command(1, cfg(2, 1));
+  ok(JSON.stringify([first, other, none2.command(2, none).result, none2.open]) === JSON.stringify([['refused', 'refused', 0, 'refused', 'refused', 1, 0, [0, 6], 0, 0, [0, 4], 'refused', 0, 0], [0, 0, 'refused', 0, 0, 'refused', 'refused', 'refused'], 19, false])
+    && ap.config.ssid === 'NET' && ap.config.pass === '12345678' && said.includes('the access point "NET", channel 1: nothing is sent, nobody joins'), `S-A53AP: ${JSON.stringify([first, other, ap.config, said])}`);
   return r;
 }
 
@@ -137,11 +150,71 @@ export async function silentA53() {
   } finally { S.s.close(); }
   return r;
 }
+// isc_olnet's requests in a session's log: 1 CONFIG, 2 OPEN, 0x65 GET_MAC, 3 START; 5 STOP, 4 CLOSE; the heartbeat has none
+const olnet = (log) => log.map((t) => /^A53 Wi-Fi: (\w+) = (-?\d+)/.exec(t)).filter(Boolean).map((m) => `${m[1]} ${m[2]}`).join(', ');
+const AP_UP = 'CONFIG 0, OPEN 0, GET_MAC 0, START 0, GET_MAC 0', AP_DOWN = 'STOP 0, CLOSE 0';
+
+// The text of a QR code (ISO/IEC 18004) of version 4 and level L in byte mode, the one the page draws, in the part of a
+// picture given; null where there is none. dark(x, y) reads the picture; the error correction words are not checked.
+export function qrText(dark, [x0, y0, x1, y1]) {
+  const N = 33, WORDS = 80;
+  let l = x1, r = -1, t = y1, b = -1;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (dark(x, y)) { l = Math.min(l, x); r = Math.max(r, x + 1); t = Math.min(t, y); b = Math.max(b, y + 1); }
+  const u = (r - l) / N, at = (row, col) => (dark(Math.floor(l + (col + 0.5) * u), Math.floor(t + (row + 0.5) * u)) ? 1 : 0);
+  if (!(u >= 2) || Math.abs((b - t) / N - u) > 0.1) return null;
+  // the three finder patterns: a 7 x 7 ring round a 3 x 3 square
+  for (const [r0, c0] of [[0, 0], [0, N - 7], [N - 7, 0]]) for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) {
+    const d = Math.max(Math.abs(i - 3), Math.abs(j - 3));
+    if (at(r0 + i, c0 + j) !== (d === 2 ? 0 : 1)) return null;
+  }
+  const format = [0, 1, 2, 3, 4, 5, 7, 8].reduce((v, c) => v << 1 | at(8, c), 0), info = (format << 7 ^ 0x5412) >> 10;
+  if (info >> 3 !== 1) return null;                    // level L
+  const MASKS = [(i, j) => (i + j) % 2, (i) => i % 2, (i, j) => j % 3, (i, j) => (i + j) % 3, (i, j) => ((i >> 1) + Math.floor(j / 3)) % 2,
+    (i, j) => (i * j) % 2 + (i * j) % 3, (i, j) => ((i * j) % 2 + (i * j) % 3) % 2, (i, j) => ((i + j) % 2 + (i * j) % 3) % 2], mask = MASKS[info & 7];
+  const fixed = (i, j) => (i < 9 && (j < 9 || j >= N - 8)) || (i >= N - 8 && j < 9) || i === 6 || j === 6 || (Math.abs(i - 26) <= 2 && Math.abs(j - 26) <= 2);
+  const bits = [];
+  for (let j = N - 1, up = true; j > 0; j -= 2, up = !up) {
+    if (j === 6) j--;
+    for (let k = 0; k < N; k++) for (const c of [j, j - 1]) { const i = up ? N - 1 - k : k; if (!fixed(i, c)) bits.push(at(i, c) ^ (mask(i, c) === 0 ? 1 : 0)); }
+  }
+  const num = (o, n) => bits.slice(o, o + n).reduce((v, x) => v << 1 | x, 0), n = num(4, 8);
+  if (num(0, 4) !== 4 || n > WORDS - 2) return null;   // byte mode
+  return String.fromCharCode(...Array.from({ length: n }, (_, k) => num(12 + 8 * k, 8)));
+}
+// the page's code: "OIS3,3,2," and the network's name and password, the Bluetooth name and passcode, each character
+// changed for the one as far from the other end of this list (X)
+const OIS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ$%*+-/', plain = (t) => [...t].map((c) => OIS[OIS.length - 1 - OIS.indexOf(c)]).join('');
 export async function setupNative() {
-  const { MODEL, ok, r } = await tester(), S = await open(`${MODEL}-setup`);
+  const { MODEL, ok, r } = await tester(), S = await open(`${MODEL}-setup`), { words_to_rgb } = await import('../src/lab/display.mjs');
+  const code = () => {
+    const c = S.play.lab.compose('tft'), w = c.header.width, h = c.header.height, rgb = words_to_rgb(c.words);
+    return qrText((x, y) => rgb[3 * (y * w + x)] < 128, [0.65, 0.18, 1, 0.62].map((f, k) => Math.floor(f * (k % 2 ? h : w))));
+  };
+  const says = (text) => { const f = text?.split(',') ?? []; return { head: f.slice(0, 3).join(), ssid: plain(f[3] ?? ''), pass: plain(f[4] ?? '') }; };
   try {
-    const x = S.run(...SETUP, 'wait:3000');
-    ok(!x.rec.ok && /S-A53ISC: a request to isc_olnet \(port 20\)/.test(x.rec.error) && S.w.node.starts === 1, `Device Connection stops by name at isc_olnet's request (${short(x.rec)})`);
+    const none = code(), x = S.run(...SETUP, 'wait:500'), c = S.w.node.ap?.config, qr = code(), q = says(qr), up = [S.w.a53(), S.w.node.ap?.up];
+    ok(x.rec.ok && none === null && olnet(x.wifi) === AP_UP && c?.ssid.length > 8 && c.pass.length >= 8 && q.head === 'OIS3,3,2' && q.ssid === c.ssid && q.pass === c.pass && JSON.stringify(up) === '[[1,1],true]',
+      `Device Connection's QR code has the network and the password the A53 was given (${short(x.rec)}; ${JSON.stringify([none, qr, c, up])}; ${olnet(x.wifi)})`);
+    // the -102 of the Bluetooth start changes nothing here, and WIFI_MNGR_REBOOT's heartbeat, every 10 s, is content
+    const stay = S.run('wait:12000'), beats = S.w.node.ap?.beats;
+    ok(stay.rec.ok && stay.rec.frame === x.rec.frame && beats >= 1, `the page stays (${short(stay.rec)}; frames ${x.rec.frame} ${stay.rec.frame}; heartbeats ${beats})`);
+    const y = S.run('menu', 'wait:2000'), down = [S.w.a53(), S.w.node.ap, S.w.node.stops];
+    ok(y.rec.ok && olnet(y.wifi) === AP_DOWN && JSON.stringify(down) === '[[0,0],null,1]' && code() === null, `MENU ends it (${short(y.rec)}; ${olnet(y.wifi)}; ${JSON.stringify(down)})`);
+    const again = S.run('menu', 'ok', 'ok', 'ok', 'ok', 'wait:500'), q2 = says(code());
+    ok(again.rec.ok && olnet(again.wifi) === AP_UP && q2.ssid === c?.ssid && S.w.node.starts === 2 && S.play.cpu1.problem() === null, `a second visit shows it again (${short(again.rec)}; ${JSON.stringify(q2)}; ${olnet(again.wifi)}; starts ${S.w.node.starts})`);
+    ok(S.s.summary().stand_ins.includes('S-A53AP'), 'the session names S-A53AP');
+    const off = S.run('power:off');
+    ok(off.rec.ok && S.s.player.session === null && S.w.node.stops === 2, `the lever's off from the page: off after the A53's stop (${short(off.rec)}; stops ${S.w.node.stops})`);
+  } finally { S.s.close(); }
+  return r;
+}
+export async function setupControl() {
+  const { MODEL, ok, r } = await tester(), S = await open(`${MODEL}-setup-nowlan`, { a53: 'no-wlan' });
+  try {
+    const x = S.run(...SETUP, 'wait:8000'), down = [S.w.a53(), S.w.node.stops];
+    ok(x.rec.ok && olnet(x.wifi) === 'CONFIG 0, OPEN 19, CLOSE 0' && JSON.stringify(down) === '[[0,0],1]', `control: with no wlan0 the page ends as with S-WIFIMNGR and the A53 stops (${short(x.rec)}; ${olnet(x.wifi)}; ${JSON.stringify(down)})`);
+    const menu = S.run('menu', 'wait:500');
+    ok(menu.rec.ok && menu.rec.gui === MENU, `control: MENU opens the menu then (${short(menu.rec)})`);
   } finally { S.s.close(); }
   return r;
 }
@@ -163,7 +236,7 @@ export async function nativeRefused() {
 }
 export async function wifiManagerNative() {
   const out = { checks: 0, bad: [] };
-  for (const f of [wifimgrUnits, pairNative, offNative, silentA53, setupNative, permitControl, nativeRefused]) { const r = await f(); out.checks += r.checks; out.bad.push(...r.bad); }
+  for (const f of [wifimgrUnits, pairNative, offNative, silentA53, setupNative, setupControl, permitControl, nativeRefused]) { const r = await f(); out.checks += r.checks; out.bad.push(...r.bad); }
   return out;
 }
 

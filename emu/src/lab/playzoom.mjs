@@ -53,9 +53,13 @@ export function zoomTo(zoom, limit, mag, to) {
   return { mag, pos: zoom.pos.map((p, k) => (zoom.mag === 1 ? 0 : Math.trunc(p * to[k] / limit[k]))) };
 }
 
-// scrollImage's direction (1 up, 2 down, 3 left, 4 right): one step, not past the limit. null: another direction
+// the directions of scrollImage and moveZoomFrame, in steps: 1 up, 2 down, 3 left, 4 right, and the diagonals the
+// joystick sends, 20 up and right, 21 up and left, 22 down and right, 23 down and left (X on E143's module)
+const DIRECTIONS = { 1: [0, -1], 2: [0, 1], 3: [-1, 0], 4: [1, 0], 20: [1, -1], 21: [-1, -1], 22: [1, 1], 23: [-1, 1] };
+
+// one step in a direction, no axis past its limit. null: another direction
 export function zoomMove({ mag, pos: [x, y] }, limit, direction) {
-  const d = { 1: [0, -1], 2: [0, 1], 3: [-1, 0], 4: [1, 0] }[direction];
+  const d = DIRECTIONS[direction];
   if (d === undefined) return null;
   return { mag, pos: [x + d[0], y + d[1]].map((p, k) => Math.max(-limit[k], Math.min(limit[k], p))) };
 }

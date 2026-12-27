@@ -65,6 +65,11 @@ export function pdtUnits() {
   // the close (trc_drv_close 0x507faac9, trac_drv_close 0x507fa60d): resets held
   wr(0x3004, 1); wr(0x004, 1); wr(0x3000, 1); wr(0x000, 1);
   ok(throwsAs(() => wr(0x3018, 1), BUS), 'a start after the close is a bus error');
+  // the next open: TRC's reads +0x018 and writes it back with bit 1, which must not start the run of before the close
+  for (const o of [0x000, 0x3000, 0x2000, 0x004, 0x3004]) wr(o, 0);
+  const n = pdt.e.trc.runs;
+  wr(0x3018, rd(0x3018) | 2);
+  ok(rd(0x3018) === 2 && !pdt.busy('trc') && pdt.e.trc.runs === n, `an open after runs starts nothing: the start bit reads 0 (${rd(0x3018)})`);
   ok(throwsAs(() => wr(0x2020, 1, 2), BUS) && throwsAs(() => rd(0x2022), BUS) && throwsAs(() => pdt.write(0x2020, 1, 4, true), BUS) && throwsAs(() => rd(0x3338, 1), BUS),
     'a halfword, an unaligned word, a debugger write and a byte read are bus errors');
   ok(Object.keys(ENGINES).join() === 'pdt,trc', 'two engines');

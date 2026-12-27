@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Walks of stock bodies that press what nobody thought of, and the shortest script of each stop they meet
 // (host/walk.mjs; the stops known, each with who owns it, host/walkstops.mjs):
-//   node emu/bin/walk.mjs MODEL...|all [--walk keys|menu|functions|known] [--seed N] [--legs N] [--first N] [--steps N]
-//                         [--pages K,...] [--depth N] [--values V,...] [--parts N [--part I]] [--jobs N]
+//   node emu/bin/walk.mjs MODEL...|all [--walk keys|menu|functions|known] [--start still|movie|play] [--seed N] [--legs N]
+//                         [--first N] [--steps N] [--pages K,...] [--depth N] [--values V,...] [--parts N [--part I]] [--jobs N]
 //                         [--shrink new|all|none] [--runs N] [--json] [--verbose]
 //   keys (the default)  a seeded random walk of the body's own controls: --legs (2) legs from --first (0) of --steps (25)
 //                       tokens, each on a session of its own; the same seed gives the same tokens
 //   menu                OK on every row of every menu page and of what it opens (--depth 2), a change below that; --pages
 //                       the pages alone, from 0
 //   functions           every function the setting of a button may take, set and pressed; --values those alone
+//   --start             where each session starts: still (the default) at the start's dial position, movie with the dial at
+//                       Movie, play in playback with two pictures and a movie on the card (host/walk.mjs STARTS)
 //   known               the table's rows for these bodies, each script replayed: a row that no longer ends as it says
 //                       fails by its name (its fix takes the row out)
 // One line per body: the steps, the inputs not taken, the findings (a stop, a refusal by name, a blocked application, a
@@ -24,12 +26,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { STOPS } from '../host/walkstops.mjs';
-import { command, joinParts, signature, verdictOf } from '../host/walk.mjs';
+import { STARTS, command, joinParts, signature, verdictOf } from '../host/walk.mjs';
 
 const PROG = 'walk.mjs', SELF = fileURLToPath(import.meta.url);
 const SPEC = [
   { name: 'models', positional: true, rest: true, metavar: 'MODEL|all' },
-  { opt: '--walk', type: 'str', choices: ['keys', 'menu', 'functions', 'known'], default: 'keys' },
+  { opt: '--walk', type: 'str', choices: ['keys', 'menu', 'functions', 'known'], default: 'keys' }, { opt: '--start', type: 'str', choices: STARTS, default: 'still' },
   { opt: '--seed', type: 'int', default: 1 }, { opt: '--legs', type: 'int', default: 2 }, { opt: '--first', type: 'int', default: 0 }, { opt: '--steps', type: 'int', default: 25 },
   { opt: '--pages', type: 'str', metavar: 'K,...' }, { opt: '--depth', type: 'int', default: 2 }, { opt: '--values', type: 'str', metavar: 'V,...' },
   { opt: '--parts', type: 'int', default: 1 }, { opt: '--part', type: 'int' }, { opt: '--jobs', type: 'int', default: 1 },
@@ -44,14 +46,14 @@ async function child(a) {
   const { model } = a;
   const W = await import('../host/walk.mjs');
   const known = STOPS.filter((k) => k.model === model), w = new W.Walk({ model, known, limit: a.runs, say: (l) => a.verbose && console.log(l) });
-  const doc = { model, walk: a.walk, part: a.part };
+  const doc = { model, walk: a.walk, start: a.start, part: a.part };
   if (a.walk === 'known') {
     doc.rows = [];
     for (const [i, k] of known.entries()) if (i % a.parts === a.part - 1) doc.rows.push(await w.held(k));
   } else {
-    if (a.walk === 'keys') await W.keysWalk(w, { seed: a.seed, legs: a.legs, steps: a.steps, first: a.first });
-    if (a.walk === 'functions') doc.functions = await W.functionsWalk(w, { part: a.part, parts: a.parts, only: a.values });
-    if (a.walk === 'menu') doc.menu = await W.menuWalk(w, { pages: a.pages, part: a.part, parts: a.parts, depth: a.depth });
+    if (a.walk === 'keys') await W.keysWalk(w, { seed: a.seed, legs: a.legs, steps: a.steps, first: a.first, start: a.start });
+    if (a.walk === 'functions') doc.functions = await W.functionsWalk(w, { part: a.part, parts: a.parts, only: a.values, start: a.start });
+    if (a.walk === 'menu') doc.menu = await W.menuWalk(w, { pages: a.pages, part: a.part, parts: a.parts, depth: a.depth, start: a.start });
     doc.walk_s = cpu();
     if (a.shrink === 'none') { w.close(); for (const f of w.findings) { f.known = W.knownRow(known, model, f); f.script = f.known?.script ?? f.tokens; } } else await w.settle({ all: a.shrink === 'all' });
     doc.findings = w.findings;
@@ -64,7 +66,7 @@ function print(doc) {
   const { model, counts: c } = doc, fresh = doc.findings.filter((f) => !f.known).length;
   const what = doc.walk === 'known' ? `${doc.rows.filter((r) => r.held).length} of ${doc.rows.length} known stops still there`
     : `${c.steps} steps, ${c.input} inputs not taken, ${doc.findings.length} finding(s), ${fresh} new`;
-  console.log(`${model} ${doc.walk}${doc.walk === 'keys' ? ` seed ${doc.seed}` : ''}: ${what} (${c.sessions} sessions, ${doc.cpu_s} s CPU)`);
+  console.log(`${model} ${doc.walk}${(doc.start ?? 'still') === 'still' ? '' : ` from ${doc.start}`}${doc.walk === 'keys' ? ` seed ${doc.seed}` : ''}: ${what} (${c.sessions} sessions, ${doc.cpu_s} s CPU)`);
   for (const e of doc.errors) console.log(`   FAILED ${e}`);
   for (const f of doc.findings) {
     console.log(`   ${f.known ? `known (${f.known.owner})` : 'NEW'} ${f.kind} at ${f.at.slice(0, 6).join(', ')}${f.at.length > 6 ? ', ...' : ''}, ${f.times} time(s): ${signature(f.text)}`);

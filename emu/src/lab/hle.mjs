@@ -24,6 +24,8 @@ export { FirmwareError, REGS, SP, BASE };
 
 const bytes = (...xs) => new Uint8Array(xs);
 export const i32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, v, true); return b; };
+// what leaves v in d0: `clr d0`, or `mov v,d0`
+const moveD0 = (v) => (v === 0 ? bytes(0x00) : cat(bytes(0xfc, 0xcc), u32le(v)));
 const u32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); return b; };
 export { cat, bytes };
 
@@ -54,12 +56,28 @@ export function disasm(address) { return (address - IMAGE_BASE + BASE) >>> 0; }
 export function where(address) { return `0x${fx(address >>> 0, 8)} (disasm 0x${fx(disasm(address), 8)})`; }
 const sortedPairs = (m) => [...m.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
-// Versioned Map for HLE.hooks so direct .set/.delete/.clear mutations invalidate the cached breakpoint list.
-class HookMap extends Map {
-  constructor(entries) { super(entries); this._ver = 0; }
-  set(k, v) { this._ver++; return super.set(k, v); }
-  delete(k) { const ok = super.delete(k); if (ok) this._ver++; return ok; }
-  clear() { if (this.size) { this._ver++; super.clear(); } }
+// Versioned Map for HLE.hooks so direct .set/.delete/.clear mutations invalidate the cached breakpoint list. _keys: the
+// pcs put in or taken out since the list was made (_syncHooks), or null: too many, or not known.
+const HOOK_CHANGES = 16;
+export class HookMap extends Map {
+  constructor(entries) { super(entries); this._ver = 0; this._keys = null; }
+  _changed(k) { if (this._keys && this._keys.push(k) > HOOK_CHANGES) this._keys = null; }
+  set(k, v) { this._ver++; if (!this.has(k)) this._changed(k); return super.set(k, v); }
+  delete(k) { const ok = super.delete(k); if (ok) { this._ver++; this._changed(k); } return ok; }
+  clear() { if (this.size) { this._ver++; this._keys = null; super.clear(); } }
+}
+// the sorted list with the pcs of keys in it or not, as the hooks have them now; the list itself where none changes
+export function changedList(list, keys, hooks) {
+  let out = list;
+  for (const k of keys) {
+    let lo = 0, hi = out.length;
+    while (lo < hi) { const m = (lo + hi) >>> 1; if (out[m] < k) lo = m + 1; else hi = m; }
+    const there = out[lo] === k, want = hooks.has(k);
+    if (there === want) continue;
+    if (out === list) out = list.slice();
+    if (want) out.splice(lo, 0, k); else out.splice(lo, 1);
+  }
+  return out;
 }
 
 export class HLE {
@@ -163,10 +181,10 @@ export class HLE {
     this.sim.set_registers({ ...regs, pc: RETURN, fault: 0 });
   }
   // finish() that first calls fn (disassembly notation) natively with the registers args ({d0: result} or {a0:
-  // argument}) through `calls`, as a task calls a completion callback, then returns 0 in d0 from the hooked function
+  // argument}) through `calls`, as a task calls a completion callback, then returns result in d0 from the hooked function
   // frame: null, or [register mask, frame size] of a function the firmware reaches by CALL, whose entry builds no frame
   // of its own (frame(fn) reads it from the call sites): it is then called with a CALL of that frame
-  finish_after(regs, fn, args, frame = null) {
+  finish_after(regs, fn, args, frame = null, result = 0) {
     const ra = regs.mdr, here = regs.pc;
     const longCall = this.sim.read(ra - 7, 7), shortCall = longCall.subarray(2);
     let mask, size;
@@ -175,7 +193,7 @@ export class HLE {
     else throw new FirmwareError(`stub at ${where(here)} not reached by CALL (mdr ${where(ra)})`);
     refuseUnmapped(fn, 'finish_after');
     const call = frame ? cat(bytes(0xdd), u32le(runtime(fn) - RETURN), bytes(...frame)) : cat(bytes(0xfc, 0xff), u32le(runtime(fn) - RETURN));
-    this.sim.write(RETURN, cat(call, bytes(0x00, 0xDF, mask, size)));
+    this.sim.write(RETURN, cat(call, moveD0(result), bytes(0xDF, mask, size)));
     const r = { ...regs, pc: RETURN, fault: 0 };
     for (const [name, value] of Object.entries(args)) r[name] = value >>> 0;
     this.sim.set_registers(r);
@@ -189,11 +207,11 @@ export class HLE {
   }
   // finish_after() for a function reached by `calls`: fn(args) through `calls` from a frame of CALLS_AFTER_FRAME bytes
   // below the return address the hooked function's `calls` left at (sp), which fn's own `calls` would overwrite, then
-  // 0 in d0 and `rets` to that address
-  finish_calls_after(regs, fn, args) {
+  // result in d0 and `rets` to that address
+  finish_calls_after(regs, fn, args, result = 0) {
     this._reached_by_calls(regs);
     refuseUnmapped(fn, 'finish_calls_after');
-    this.sim.write(RETURN, cat(bytes(0xfc, 0xff), u32le(runtime(fn) - RETURN), bytes(0xf8, 0xfe, CALLS_AFTER_FRAME, 0x00, 0xf0, 0xfc)));
+    this.sim.write(RETURN, cat(bytes(0xfc, 0xff), u32le(runtime(fn) - RETURN), bytes(0xf8, 0xfe, CALLS_AFTER_FRAME), moveD0(result), bytes(0xf0, 0xfc)));
     const r = { ...regs, pc: RETURN, fault: 0, sp: (regs.sp - CALLS_AFTER_FRAME) >>> 0 };
     for (const [name, value] of Object.entries(args)) r[name] = value >>> 0;
     this.sim.set_registers(r);
@@ -248,6 +266,7 @@ export class HLE {
   get hooks() { return this._hooks; }
   set hooks(m) {
     this._hooks = m instanceof HookMap ? m : new HookMap(m);
+    this._hooks._keys = null;                        // the list is the last map's
     this._hooksGen += 1;
     this._hooksVer = -1;
     this._loopCache = null;
@@ -258,7 +277,8 @@ export class HLE {
     const ver = isHM ? this._hooksGen * 4294967296 + this._hooks._ver : -1;
     if (isHM && ver === this._hooksVer) return ver;
     this._hooksVer = ver;
-    this._hooksArr = [...this._hooks.keys()].sort((a, b) => a - b);
+    this._hooksArr = isHM && this._hooks._keys !== null ? changedList(this._hooksArr, this._hooks._keys, this._hooks) : [...this._hooks.keys()].sort((a, b) => a - b);
+    if (isHM) this._hooks._keys = [];
     return ver;
   }
   _loop1(done, sp, limit, regs = null, ends = null) {
@@ -275,14 +295,17 @@ export class HLE {
           const synced = this._syncHooks();
           localVer = synced;
           if (ends === null) {
-            stops = this._hooks.has(done) ? this._hooksArr : this._hooksArr.concat(done);
+            // the same list where only a stub changed, so that the machine's breakpoints stay (sim.run)
+            const c = this._loopCache;
+            if (c !== null && c.arr === this._hooksArr && c.done === done) stops = c.stops;
+            else stops = this._hooks.has(done) ? this._hooksArr : this._hooksArr.concat(done);
           } else {
             const s = new Set(this._hooksArr);
             s.add(done);
             for (const pc of ends) s.add(pc);
             stops = [...s].sort((a, b) => a - b);
           }
-          if (isHM && ends === null) this._loopCache = { ver: synced, done, stops };
+          if (isHM && ends === null) this._loopCache = { ver: synced, done, stops, arr: this._hooksArr };
         }
       }
       let result = this.sim.run(stops, false, null, true);
@@ -309,7 +332,8 @@ export class HLE {
         }
         if (this.patch !== null) this.patch.refuseHook(pc, name, pass);
         if (this.probeHook !== null && !pass) this.probeHook(pc, name, result);
-        used += 1;
+        // (the GUI's own wait for an awaited event is bounded by lab time, not by these: src/lab/nav.mjs deferring)
+        if (this.await_since == null || !this.deferring()) used += 1;
         if (this.coverage !== null) this.coverage.stub(pc, name);
         this.on_stub(name);
         stub(this, result);

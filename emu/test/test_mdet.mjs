@@ -168,7 +168,7 @@ export async function mdetSession() {
     const s = pl.session, lab = s.lab, dml = lab.sim.m.devices.dml;
     const idle = (ms) => s.idle_slice(lab.lab_time() + ms * 1e6);
     const ask = (q) => { const i = { seq: ++seq, t_wall: 0, type: 'debug', ...q }; pl.apply(i); return results.get(i.seq)?.debug; };
-    s.scene_input({ liveview: true });                                           // the default scene: no subject
+    s.scene_input({ liveview: true, preset: 'chart' });                          // no subject
     idle(100);
     s.key('s1', 'down'); s.camapp.pump(); idle(100); s.key('s1', 'up'); s.camapp.pump();   // the date prompt goes
     idle(300);
@@ -283,7 +283,7 @@ export async function mdetSession() {
     // the next one two subjects, each the combination of a body with its own helmet, and LAF writes both bodies as
     // list records (main and part flags 0: spec U9)
     const LOST = lab.call(PROP_READ, { d0: OBJ_MDET, a0: data61, d1: LOST_PASSES }, null, null, 2000000).d0;
-    s.scene_input({ preset: 'static' });
+    s.scene_input({ preset: 'chart' });
     for (let i = 0; i < LOST + 2; i++) idle(70);
     // The race scene is three inputs (the preset, then each racer held), and each input's step ends with the
     // application's tick, which makes an offer where lab time has crossed an offer's step (OFFER_NS, 1/15 s): an

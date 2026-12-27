@@ -15,7 +15,8 @@
 //               unplugOffSessions)
 //   usbIdleSessions  (below) sessions started with no cable (USB_IDLE 'out'): the lever's off followed from the
 //               application's own shutdown, plug and unplug from there, and the 'in' control
-//   node emu/test/test_usbcable.mjs
+//   usbPlaySession  (below; E143, E146 or E147) the plug and the unplug in playback and in playback's menu
+//   node emu/test/test_usbcable.mjs [--play]
 const throwsAs = (fn, cls) => { try { fn(); return false; } catch (e) { if (e instanceof cls) return true; throw e; } };
 
 export async function usbSession() {
@@ -254,9 +255,56 @@ export async function unplugOffSessions() {
   return { checks, bad };
 }
 
+// (firmware; E143, E146 or E147, control camapp 3) the cable plugged in and pulled out while a picture is played back and
+// in playback's menu: in playback the switch's code reaches the components' two reads of module 9 at E143's 0x50d778c6
+// and 0x50d778d6, in the menu the two at 0x50d78459 and 0x50d78469 (the listed readers of S-TAKEOVER's guard, play.mjs
+// USB_CMP_MODULE9_READERS), each the components' 0; the GUI stays where it was, and MENU then closes the menu. The
+// control, control camapp 1 on E143: the same plug reads S-TAKEOVER's own 2 there, and the guard stops it
+export async function usbPlaySession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  const { openSession } = await import('../host/session.mjs');
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { A } = await import('../src/fw/model.mjs');
+  const open = (opts) => openSession({ model: MODEL, nvram: 'off', out: null, ...opts, say: () => {} });
+  const step = (s, tok) => {
+    const n = s.player.session.lab.module9_reads.length, r = s.step(tok), { lab } = s.player.session;
+    ok(r.ok, `${MODEL}: ${tok}: ${r.error}`);
+    return { state: lab.state(), reads: lab.module9_reads.slice(n).map(([, x]) => x) };
+  };
+  const PLAY = [A(0x50D778C6), A(0x50D778D6)], MENU = [A(0x50D78459), A(0x50D78469)];
+  const s = await open({});
+  try {
+    for (const tok of ['scene:on', 's2', 'wait:2500']) step(s, tok);
+    for (const [key, want, not] of [['play', PLAY, MENU], ['menu', MENU, PLAY]]) {
+      step(s, key);
+      const at = step(s, 'wait:900').state;
+      for (const tok of ['usb:plug', 'usb:unplug']) {
+        const r = step(s, tok);
+        ok(want.every((x) => r.reads.includes(x)) && !not.some((x) => r.reads.includes(x)) && r.state === at,
+          `${MODEL}: ${tok} after ${key}: module 9 read at ${want.map((x) => '0x' + x.toString(16))}, the GUI at 0x${at.toString(16)}: ${r.reads.map((x) => '0x' + x.toString(16))}, 0x${r.state.toString(16)}`);
+      }
+    }
+    step(s, 'menu');
+    const shut = step(s, 'wait:900').state;
+    ok(shut === 0x0108, `${MODEL}: MENU then goes back to shooting: 0x${shut.toString(16)}`);
+  } finally { s.close(); }
+  if (MODEL === 'E143') {
+    const c = await open({ camapp: '1' });
+    try {
+      step(c, 'play');
+      const r = c.step('usb:plug');
+      ok(!r.ok && /S-TAKEOVER scope: module 9 state read from .*0x50d778c6/.test(r.error ?? ''), `E143, control: under control camapp 1 the read of S-TAKEOVER's 2 stops: ${r.error}`);
+    } finally { c.close(); }
+  }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   let n = 0;
-  for (const [name, fn] of [['USB cable', usbSession], ['USB idle out', usbIdleSessions], ['USB unplug power-off', unplugOffSessions]]) {
+  const all = [['USB cable', usbSession], ['USB idle out', usbIdleSessions], ['USB unplug power-off', unplugOffSessions], ['USB cable in playback', usbPlaySession]];
+  for (const [name, fn] of process.argv.includes('--play') ? all.slice(-1) : all) {
     const r = await fn();
     for (const b of r.bad) console.log('FAIL', b);
     console.log(`${name}: ${r.checks - r.bad.length}/${r.checks} ok${r.skipped?.length ? ` (skipped: ${r.skipped.join('; ')})` : ''}`);

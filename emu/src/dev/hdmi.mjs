@@ -83,12 +83,15 @@
 //
 // The hot-plug pin (D: the GIO driver's pin read, its group handler and the HPD pin's record in the GIO table; the same
 // words, bit and IRQ on E143, E146 and E147): the pin's level is bit hpd.level_bit of its level word (read-only; its
-// other bits read 0). The group's status word has the pin's bit hpd.bit set when the pin rises (I: the HPD pin's
-// interrupt is set up with type 0, whose bit that is, and the firmware's plug handler acts on a high level); a write
-// clears the bits it names (I: the group handler writes back the bit it handled). The enable word is storage. IRQ
-// hpd.irq is high while status & enable is not 0. A falling pin sets nothing (A-HDMI-1: the edge type's other bit is
-// not read; D: the hot-plug handler turns the pin's interrupt off once the cable is in, 0x501d6949, so an unplug is
-// seen through the transmitter, below).
+// other bits read 0). The group's status word has the pin's bit hpd.bit set while the pin is high: the interrupt is
+// set up with type 0, whose bit that is, and type 0 is the high level (A-LINKPINS-1, linkpins.mjs, the same GIO unit
+// and functions; docs/hle-gaps/4.9.md 4.9.15). A write clears the bits it names where the pin is low by then. The
+// enable word is storage. IRQ hpd.irq is high while status & enable is not 0. That it is a level (I), from D: the
+// GIO enable writes the bit back before it enables (0x500523e2..0x500523ec), so a rise that came before is dropped;
+// the HDMI close turns the pin's interrupt on with the cable in (0x501d5fa0), then looks at the pin and acts on a low
+// one alone (0x501d5fa5..0x501d5fb2), leaving a high one to the interrupt; and the handler turns the interrupt off
+// before it returns (0x501d6949), as a level needs. A low pin sets nothing (A-HDMI-1: type 1's bit is not read; an
+// unplug is seen through the transmitter, below).
 //
 // The unplug (A-HDMI-1, I): the sink's lines (0x08 bits 3, 4) and the pin fall, and the transmitter sets 0x92 bits 0
 // and 2, one of the hot-plug detect pair (0..1) and one of the receiver sense pair (2..3). A line that changes with
@@ -276,6 +279,7 @@ export class Hdmi {
     if (dbg || size !== 4 || word === 'level') return this.unknown(`om1.hdmi-hpd-${word}`, 'write', this.cfg.hpd[word], size, value, dbg);
     if (word === 'status') this.status = (this.status & ~value) >>> 0;
     else this.enable = value >>> 0;
+    this.hold();
     this.update();
   }
   phyRead(off, size, dbg) {
@@ -312,11 +316,12 @@ export class Hdmi {
     this.setPin(true);
     this.update();
   }
-  // the pin at the detect line's level; its status bit is set where it rises
+  // the pin at the detect line's level; its status bit is set while it is high (A-LINKPINS-1)
   setPin(high) {
-    if (high && !this.pin) this.status = (this.status | this.cfg.hpd.bit) >>> 0;
     this.pin = high ? this.cfg.hpd.level_bit : 0;
+    this.hold();
   }
+  hold() { if (this.pin) this.status = (this.status | this.cfg.hpd.bit) >>> 0; }
   // the sink's lines to levels, 0x92's bits for each that changes (A-HDMI-1), the pin with detect
   setLines(levels) {
     for (const [line, fell, rose] of LINE_CHANGES) {

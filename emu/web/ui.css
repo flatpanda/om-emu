@@ -173,6 +173,13 @@ body.dropping .wrap { outline: 2px dashed var(--accent); outline-offset: 4px; bo
 .ports .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .ports .row .lbl { min-width: 44px; }
 .ports .row .note { margin: 0; }
+.ports label.tb { display: inline-flex; gap: 6px; color: var(--text); white-space: nowrap; }
+.ports label.tb[hidden] { display: none; }
+.ports label:has(input[type=number]) { display: inline-flex; }
+.ports input[type=number] { width: 104px; }
+.ports .more { margin: 8px 0; }
+.ports .more summary { font-weight: 400; color: var(--dim); }
+.ports .more .lbl { min-width: 56px; }
 /* the HDMI output's picture, whole in itself: as wide as fits, or (full) pixel for pixel in a box that scrolls */
 .hdmiview { max-width: 960px; margin: 8px 0; }
 .hdmiview .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 6px; }
@@ -184,6 +191,7 @@ body.dropping .wrap { outline: 2px dashed var(--accent); outline-offset: 4px; bo
 .hdmiview.full canvas { width: auto; }
 .hdmiview .tb[aria-pressed="true"] { border-color: var(--accent); }
 .tb:disabled, .tb[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.cardfiles { overflow-x: auto; }
 .cardfiles td { vertical-align: middle; }
 canvas.thumb { width: 96px; height: auto; background: #000; border-radius: 3px; display: block; }
 .cardview canvas { max-width: 100%; height: auto; background: #000; border-radius: 6px; display: block; margin-top: 6px; }

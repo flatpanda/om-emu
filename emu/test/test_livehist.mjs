@@ -148,7 +148,7 @@ export async function livehistSession() {
       const off = wrong(columns(frame()), [own, own], how);
       ok(got[0] === 1 && J(got.slice(1)) === J([own, own]) && !off.length, `${who}: without a live view the driver's own bins, drawn: ${J(got)}, columns ${J(off.slice(0, 5))}`);
       const seen = [];
-      for (const [name, change] of [['metered', { liveview: true }], ['dark', { mode: 'manual', shutter_s: 1 / 125, ev: 8 }], ['bright', { ev: 10 }]]) {
+      for (const [name, change] of [['metered', { liveview: true, preset: 'window' }], ['dark', { mode: 'manual', shutter_s: 1 / 125, ev: 8 }], ['bright', { ev: 10 }]]) {
         t.scene(change);
         const want = counted(t, D), f = frame(), off_ = wrong(columns(f), want, how);
         ok(got[0] === 1 && J(got.slice(1)) === J(want), `${who}, ${name}: the struct holds the picture's bins: ${J(got.slice(1))}, counted ${J(want)}`);
@@ -181,7 +181,7 @@ export async function livehistNative() {
     t.lab.observe(RETURN, () => { if (out) got = t.words(out, 1 + 2 * BINS); }, 'obs-test-hist-return');
     t.idle(3000);
     const off = got;
-    t.scene({ preset: 'static', liveview: true }); t.idle(1000);
+    t.scene({ preset: 'chart', liveview: true }); t.idle(1000);
     seen[camapp] = [off, got];
     t.pl.close_session();
   }

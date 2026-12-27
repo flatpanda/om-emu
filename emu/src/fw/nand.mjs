@@ -8,7 +8,8 @@
 // whose load range lies in NAND_WINDOW, the logical space of the loader's, the file system's (0x41a00000) and the lens
 // caches' (0x416e0000) areas: E143's resources (0x0101), large data (0x0106) and images (0x0102). The code block
 // (0x50000000), the miscellaneous block (load 0) and the SCPU's image (0x08000000) are not served: no read of them
-// through the NAND access is known (?).
+// through the NAND access is known (?). On E134, E139, E144 and E148 the code block's load address is in the window too
+// (E144 0x40780000): it is an area like the others, of which an extract keeps the head and the tail (CODE_FLAGS).
 //
 // The camera's own sound resources (RES_MODE_SOUND, type 2) are not in the update (D: no block's load range covers the
 // loader's first read 0x4e420000 on E143). Their format is the one the TG-7's update ships in its block of flags
@@ -167,6 +168,7 @@ export const RECORD_MAX = 0x10000;
 // 88576 bytes, E147 0x4e1e8a00, 76288 bytes, X; E146's is below RECORD_MAX; docs/hle-gaps/4.4.md 4.4.18).
 export const IMAGES_FLAGS = 0x0102;
 const INDEX_MAX = 0x10000, LARGE_DATA_FLAGS = 0x0106;
+export const CODE_FLAGS = 0x0100;   // the main code block, which has no index
 // The records above RECORD_MAX the extract keeps, by the resource id the firmware asks with, wherever the body's index
 // puts them: type 0x8000 + k is the large-data block's sub-index the firmware's byte map gives for k - 1 (E143
 // 0x602a49e3, res_size 0x501a97bd..0x501a97e5, D), sub here (test_resnand.mjs checks it against that map); id: the
@@ -181,21 +183,27 @@ const INDEX_MAX = 0x10000, LARGE_DATA_FLAGS = 0x0106;
 //              Its sub-index is 8 on E143 and 7 on E146 and E147, so keptResources reads it from the image's map
 export const KEPT_RESOURCES = [{ type: 0x8001, id: 0, sub: 0 }, ...[0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((id) => ({ type: 0x8006, id, sub: 5 }))];
 export const SETTING_NAMES = { type: 0x800d, id: 0 };
-// The map's answer for type 0x8001..0x800f, from res_size's own load of the map (`add <map>,a0; movbu (a0),d0` at
-// res_size + 0x66: E143 0x501a97d3, D): the sub-index's number. rom: the main code block; base: its run-time address
-// (MODELS image_base); size: res_size (disassembly notation, MODELS res_nand.size). Refused where the load is not there
-// or the map names no sub-index (0xff, res_size's own test at 0x501a97db).
-const MAP_LOAD = 0x66, MAP_TYPES = 15;
+// The map's answer for type 0x8001..0x800f, from res_size's own load of the map: the sub-index's number. The load is
+// `cmp <types>,d2; bge ..; exthu d0; mov d0,a0; add <map>,a0; movbu (a0),d0` (E143 0x501a97cc, 15 types, the map's
+// address at +0x68; E144 0x50158186, 14 types, as E139's and E148's; E134 0x50151e69, 14; D), once in the function.
+// rom: the main code block; base: its run-time address (MODELS image_base); size: res_size (disassembly notation,
+// MODELS res_nand.size). Refused where there is not one such load, for a type past the map's end (res_size's own
+// bound), or where the map names no sub-index (0xff, res_size's own test at 0x501a97db).
+const MAP_LOAD = [0xaa, null, 0xc2, null, 0x1c, 0xf1, 0xe0, 0xfc, 0xd0, null, null, null, null, 0xf0, 0x40], MAP_SPAN = 0xc0;
 export function subIndexOf(rom, base, size, type) {
-  const at = size - 0x50000000 + MAP_LOAD, k = type - 0x8001;
-  if (!(k >= 0 && k < MAP_TYPES)) throw new NandError(`resource type 0x${type.toString(16)}: the large-data block's map has the types 0x8001..0x800f`);
-  if (![0xfc, 0xd0, null, null, null, null, 0xf0, 0x40].every((b, i) => b === null || rom[at + i] === b)) throw new NandError(`res_size ${h8(size)}: no load of the large-data block's type map at ${h8(size + MAP_LOAD)}`);
-  const sub = rom[u32(rom, at + 2) - base + k];
-  if (sub === undefined || sub === 0xff) throw new NandError(`resource type 0x${type.toString(16)}: the map at ${h8(u32(rom, at + 2))} names no sub-index`);
+  const o = size - 0x50000000, k = type - 0x8001, loads = [];
+  for (let at = o; at < o + MAP_SPAN; at++) if (MAP_LOAD.every((b, i) => b === null || rom[at + i] === b)) loads.push(at);
+  if (loads.length !== 1) throw new NandError(`res_size ${h8(size)}: ${loads.length} loads of the large-data block's type map, want one`);
+  const [at] = loads, types = rom[at + 1];
+  if (!(k >= 0 && k < types)) throw new NandError(`resource type 0x${type.toString(16)}: the large-data block's map has the types 0x8001..0x${(0x8000 + types).toString(16)}`);
+  const map = u32(rom, at + 9), sub = rom[map - base + k];
+  if (sub === undefined || sub === 0xff) throw new NandError(`resource type 0x${type.toString(16)}: the map at ${h8(map)} names no sub-index`);
   return sub;
 }
-// what a body's extract keeps: KEPT_RESOURCES and the setting names at the image's sub-index
-export const keptResources = (rom, base, size) => [...KEPT_RESOURCES, { ...SETTING_NAMES, sub: subIndexOf(rom, base, size, SETTING_NAMES.type) }];
+// what a body's extract keeps: KEPT_RESOURCES and the setting names at the image's sub-index. sprites false (MODELS
+// res_nand.sprites: E134, E139, E144, E148, whose GPU drawings the lab does not make): without the type 0x8006's, 1 to
+// 7 MB there
+export const keptResources = (rom, base, size, sprites = true) => [...KEPT_RESOURCES.filter((k) => sprites || k.type !== 0x8006), { ...SETTING_NAMES, sub: subIndexOf(rom, base, size, SETTING_NAMES.type) }];
 export async function nandExtract(areas, read, { skip = [], keep = KEPT_RESOURCES } = {}) {
   const ranges = [];
   const add = (a, n) => { if (n > 0) ranges.push([a, a + n]); };
@@ -221,7 +229,7 @@ export async function nandExtract(areas, read, { skip = [], keep = KEPT_RESOURCE
   for (const a of areas) {
     add(a.load, NAND_HEAD);
     add(a.load + a.size - NAND_HEAD, NAND_HEAD);
-    if (!skip.includes(a.load)) await walkIndex(a.load, a.load + a.size, true, (n, id) => a.flags === IMAGES_FLAGS ||
+    if (!skip.includes(a.load) && a.flags !== CODE_FLAGS) await walkIndex(a.load, a.load + a.size, true, (n, id) => a.flags === IMAGES_FLAGS ||
       (a.flags === LARGE_DATA_FLAGS && keep.some((k) => k.sub === n && k.id === id)));
   }
   ranges.sort((x, y) => x[0] - y[0]);
@@ -262,11 +270,11 @@ export function decodeExtract(bytes) {
   return { areas: meta.areas, spans };
 }
 // The NAND view of an extract: {areas, read(addr, n), kept(addr, n)}, as nandSource's, a read inside an area but outside
-// the kept spans refused (NandError: the record is not in the extract); kept: the parts of a range the spans hold,
-// [[addr, n]] in address order (the NAND controller reads whole pages, src/lab/nandctl.mjs).
+// the kept spans refused (NandError: the record is not in the extract), one over spans that join answered (E134's
+// loader reads its images' index as 12288 bytes, past the 10240 of the index into the first images; D); kept: the parts
+// of a range the spans hold, [[addr, n]] in address order (the NAND controller reads whole pages, src/lab/nandctl.mjs).
 export function extractSource(x) {
-  const { areas, spans } = x;
-  return {
+  const { areas, spans } = x, source = {
     areas,
     kept(addr, n) {
       addr >>>= 0;
@@ -288,13 +296,18 @@ export function extractSource(x) {
         if (addr < a) hi = m - 1;
         else if (addr >= a + b.length) lo = m + 1;
         else {
-          if (addr + n > a + b.length) break;
-          return b.slice(addr - a, addr - a + n);
+          if (addr + n <= a + b.length) return b.slice(addr - a, addr - a + n);
+          const parts = source.kept(addr, n);
+          if (parts.reduce((t, [, k]) => t + k, 0) !== n) break;
+          const out = new Uint8Array(n);
+          for (const [p, k] of parts) out.set(source.read(p, k), p - addr);
+          return out;
         }
       }
       throw new NandError(`NAND: ${h8(addr)}+${n} is not in this host's extract of the NAND (src/fw/nand.mjs nandExtract: the heads, the indexes, the images, the other records of at most ${RECORD_MAX} bytes and keptResources)`);
     },
   };
+  return source;
 }
 
 // An index the resource API reads (res_size 0x501a976d, res_version 0x501a971e, res_read 0x501a921f, D): the block's

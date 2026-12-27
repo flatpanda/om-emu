@@ -45,7 +45,7 @@ export const SYNC_SEND = A(0x5002E39D);
 const TTS_RDY = 2, TTS_WAI = 4, MESSAGE_SIZE = 16;
 // K-DISPVSYNC: the lab time one wait of the DISPLAY task for a frame may take before it is an error (a frame is 16.7 ms
 // on the TFT and the EVF, 20 ms at the slowest of display.mjs PERIODS_US)
-const VSYNC_WAIT_LIMIT_NS = 200000000;
+const VSYNC_WAIT_LIMIT_NS = 200000000, RELEASE_LIMIT_NS = 1000000000;   // (and the image sync's: the harness's bound)
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // the option's value (play.mjs: env.display_task, else OM_EMU_DISPLAY): 'auto' (the default, also for none), 'task' or
@@ -153,6 +153,7 @@ export class DisplayTask extends KernelTask {
     this.receives = 0;             // the task's calls of its receive
     this.buffer = null;            // the message's buffer, as the last call of its receive names it
     this.hdmi_opens = [];          // --hdmi on: the HDMI channel's line time set at a command's end {step, cmd, ...line}
+    this.release = null;           // S-DISPSYNC's image sync on the lab task: since when (releaseDispsync)
     this.idle_moves = 0;           // the idle point's moves of lab time while one of its waits was open (idle_time)
     this.sleep = null;             // K-CHGTASK: its open sleep in the kernel {at, ms} (sleeps_natively)
     this.sleeps = 0;               // K-CHGTASK: the sleeps it made there
@@ -276,6 +277,14 @@ export class DisplayTask extends KernelTask {
     const w = this.vsync_waiting, lab = this.lab;
     if (!lab.lt.time_mode) return false;
     if (w === null) {
+      // S-DISPSYNC's image sync (releaseDispsync): on E120 and E122 its command may wait in the DISPLAY task for the
+      // display's second task, which sleeps 40 ms at a time; with the lab task waiting for the reply nothing else
+      // would run the time (docs/model-survey.md finding 212, with the addresses)
+      if (this.release !== null && lab.nk.state(lab.lt.tid) === TTS_WAI && lab.lab_time() < this.release + RELEASE_LIMIT_NS) {
+        lab.run_to_event(this.release + RELEASE_LIMIT_NS);
+        this.idle_moves += 1;
+        return true;
+      }
       // K-CHGTASK: its sleep while the CHANGE task has a message, to the next kernel tick's or device's event
       if (!this.sleeping()) return false;
       lab.run_to_event(this.sleep.at + this.sleep.ms * 1e6 + VSYNC_WAIT_LIMIT_NS);

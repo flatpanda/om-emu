@@ -25,6 +25,10 @@
 //                 reaches HFW (a press at the pixel and CLICK, on E120 the first one LIFTOFF: PAD_FIRST_END), one left
 //                 of the area (EVF_PAD's x0) nothing; no tap changes the frame or the GUI's
 //                 state; a later tap inside the pad ends as CLICK on every body
+//   eyeSession    E118, whose driver stops the panel's controller as the eye comes to the finder (docs/model-survey.md
+//                 finding 212): a tap before, one with the eye there, which raises no INT and reads nothing, and one
+//                 after it, which is read again; control: a controller that never stops, whose INT the closed driver
+//                 takes again and again (refused)
 //   node emu/test/test_touch.mjs   (with OM_EMU_MODEL=E144 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -216,10 +220,36 @@ export async function evfSession() {
   return { checks, bad };
 }
 
+export async function eyeSession() {
+  const bad = [];
+  let checks = 0;
+  const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
+  process.env.OM_EMU_CARD = 'off';
+  const { openSession } = await import('../host/session.mjs');
+  const s = await openSession({ nvram: 'off', settle: 400, goOn: true });
+  try {
+    const { session } = s.player, { lab } = session, [x, y] = PAD_IN;
+    const tap = () => { const [n, r] = [lab.tp_int.raised, lab.tp_reads.length], step = s.step(`touch:${x},${y}`); return [step.ok, lab.tp_int.raised - n, lab.tp_reads.length - r, step.error ?? '']; };
+    const eye = (on) => { const r = s.step(`switch:eye=${on}`); ok(r.ok && lab.device === (on ? 'evf' : 'tft'), `the eye ${on}: ${r.error ?? lab.device}`); s.step('wait:500'); };
+    const is = (got, want, what) => ok(JSON.stringify(got.slice(0, 3)) === JSON.stringify(want), `${what}: passes, INTs, reads ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+    is(tap(), [true, 2, 2], 'a tap on the monitor');
+    eye(1);
+    is(tap(), [true, 0, 0], 'a tap with the eye at the finder');
+    eye(0);
+    is(tap(), [true, 2, 2], 'a tap on the monitor again');
+    eye(1);
+    session.opts.mutant = 'tp-never-stops';
+    const c = tap();
+    ok(!c[0] && /A-TPINT/.test(c[3]), `control: a controller that never stops: ${JSON.stringify(c)}`);
+  } finally { try { s.close(); } catch { /* the control stopped it */ } }
+  return { checks, bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { MODEL } = await import('../src/fw/model.mjs');
   const r = await touchSession();
   if (EVF_BODIES.includes(MODEL)) { const e = await evfSession(); r.checks += e.checks; r.bad.push(...e.bad); }
+  if (MODEL === 'E118') { const e = await eyeSession(); r.checks += e.checks; r.bad.push(...e.bad); }
   console.log(`touch in play: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length ? 1 : 0);

@@ -1,8 +1,8 @@
 // The interpreter's inner loop in WebAssembly (prototype): the decoded forms of interp.mjs run on the guest memory, the
 // registers and the decode slots, which all live in one WebAssembly.Memory (mem.mjs). The module's bytes are written here;
 // no toolchain is needed. It is an accelerator and never a second model: the loop runs an instruction only when the whole
-// of it is a register operation or a RAM / ROM access of the page tables' fast entries, and leaves before any other one
-// with nothing of that one done. interp.mjs's own loop then runs it, so faults, devices, HLE stops, breakpoints, probes,
+// of it is a register operation or a RAM / ROM access of the page tables' fast entries or of the on-chip SRAM (mem.mjs
+// PART), and leaves before any other one with nothing of that one done. interp.mjs's own loop then runs it, so faults, devices, HLE stops, breakpoints, probes,
 // watchpoints, interrupt looks, self-modifying code and every hook stay where they were.
 //
 // A slot (32 bytes, one per decode slot of interp.mjs): +0 the pc, +4 the handler (H; 0: leave), +5 the length, +6 and
@@ -72,16 +72,19 @@ function flags(b, x, cc, v) {              // x: a local; cc, v: 0 / 1 expressio
   if (v) f = or(f, shl(v, c(3)));
   b.e(set(PSW, or(and(get(PSW), c(~15)), f)), set(UND, and(get(UND), c(~15))));
 }
-// the physical address of a readable (RP) / writable (WP, no decoded code) access at the address in A, into B
-function readable(b, w, a = A, d = B) {
+// the physical address of a readable (RP) / writable (WP, no decoded code) access at the address in A, into B: by the
+// page's entry, or in the part region (mem.mjs PART: size the word with its bytes), whose size is a multiple of w
+function physical(b, w, a, d, table, size) {
   if (w > 1) b.brIf(and(get(a), c(w - 1)), 'leave');
-  b.brIf(lts(tee(d, l32(shl(shru(get(a), c(16)), c(2)), b.t.RP)), c(0)), 'leave');
-  b.e(set(d, add(get(d), and(get(a), c(0xffff)))));
+  b.iff(lts(tee(d, l32(shl(shru(get(a), c(16)), c(2)), table)), c(0)));
+  b.brIf(eqz(ltu(sub(get(a), l32(c(0), b.t.PART)), l32(c(0), b.t.PART + size))), 'leave');
+  b.e(set(d, add(get(a), l32(c(0), b.t.PART + 12))));
+  b.els().e(set(d, add(get(d), and(get(a), c(0xffff))))).end();
 }
+function readable(b, w, a = A, d = B) { physical(b, w, a, d, b.t.RP, 4); }
 function writable(b, w, a = A, d = B) {
-  if (w > 1) b.brIf(and(get(a), c(w - 1)), 'leave');
-  b.brIf(lts(tee(d, l32(shl(shru(get(a), c(16)), c(2)), b.t.WP)), c(0)), 'leave');
-  b.brIf(l8(shru(tee(d, add(get(d), and(get(a), c(0xffff)))), c(12)), b.t.CODEPG), 'leave');
+  physical(b, w, a, d, b.t.WP, 8);
+  b.brIf(l8(shru(get(d), c(12)), b.t.CODEPG), 'leave');
 }
 const LOAD = { 4: l32, 2: l16, 1: l8 }, STORE = { 4: s32, 2: s16, 1: s8 };
 
@@ -149,7 +152,13 @@ function handlers(t) {
     b.e(set(X, next), s32(get(B), get(X)), setReg(t, rMDR, get(X))); go(b, target);
   };
   const bit = (kind, bits = o.ex) => (b) => {
-    b.e(set(A, add(o.y, o.imm))); if (kind === 0) readable(b, 1); else { readable(b, 1, A, T); writable(b, 1); }
+    b.e(set(A, add(o.y, o.imm)));
+    b.iff(ltu(tee(M, sub(get(A), l32(c(0), t.LOCK + 4))), l32(c(0), t.LOCK + 8)));            // a hardware semaphore (mem.mjs LOCK)
+    b.brIf(or(eqz(l32(c(0), t.LOCK)), and(get(M), l32(c(0), t.LOCK + 12))), 'leave');
+    b.e(set(B, tee(T, add(shru(get(M), l32(c(0), t.LOCK + 16)), c(t.LOCKS)))));
+    b.els();
+    if (kind === 0) readable(b, 1); else { readable(b, 1, A, T); writable(b, 1); }
+    b.end();
     b.e(set(L, l8(get(kind === 0 ? B : T))), set(Rr, and(bits, c(255))));
     if (kind === 1) b.e(s8(get(B), or(get(L), get(Rr))));
     if (kind === 2) b.e(s8(get(B), and(get(L), xor(get(Rr), c(-1)))));
@@ -226,7 +235,7 @@ export function buildLoop(t) {
   b.brIf(eqz(and(get(UND), c(WIN))), 'leave');
   b.e(set(UND, and(get(UND), c(~WIN))), set(N, get(HS))).end();
   b.brIf(l8(and(get(PC), c(0xffff)), t.BPH), 'leave');
-  b.e(set(SL, shl(and(xor(get(PC), shru(get(PC), c(13))), c((1 << t.bits) - 1)), c(5))), set(SL, add(get(SL), c(t.SLOTS))));
+  b.e(set(SL, shl(and(xor(get(PC), shru(get(PC), c(t.shift))), c((1 << t.bits) - 1)), c(5))), set(SL, add(get(SL), c(t.SLOTS))));
   b.brIf(ne(l32(get(SL), 0), get(PC)), 'leave');
   b.brIf(ne(l32(l32(get(SL), 12)), l32(get(SL), 16)), 'leave');
   b.brIf(ne(l32(l32(get(SL), 20)), l32(get(SL), 24)), 'leave');

@@ -40,7 +40,7 @@ async function session(tag, setup, body) {
   return { checks, bad };
 }
 
-const PICTURE = ['wait:1500', 'scene:on', 'wait:300', 's1:down', 's2', 's1:up', 'wait:2000'];
+const PICTURE = ['wait:1500', 'scene:preset=chart,liveview=1', 'wait:300', 's1:down', 's2', 's1:up', 'wait:2000'];
 
 export const indexEvfSession = () => session('the index view on the EVF', [...PICTURE, 'switch:eye=1', 'wait:300', 'play', 'wait:900'],
   async ({ s, step, check, lab, read, imgpro, refusals, plane }) => {

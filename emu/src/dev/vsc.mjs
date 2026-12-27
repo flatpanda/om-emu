@@ -10,9 +10,9 @@ import { BOARD } from '../fw/board.mjs';
 import { BUS, K_MMIO, K_ROMD, addRegion, allocWindow, buf, U8, ctx } from '../core/mem.mjs';
 import { CLOCK_NONE } from './timer.mjs';
 import { IRQ_VSC } from './intc.mjs';
-import { vscTables } from './vscregs.mjs';
+import { vscTables, vscNames } from './vscregs.mjs';
 import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, chanDbg, udiv } from './vscdefs.mjs';
-import { compose, histMeasure, hilightBlink, imgPlane } from './vsccompose.mjs';
+import { compose, histMeasure, hilightBlink, imgPlane, osdBlink } from './vsccompose.mjs';
 import { compose2, imgPlane2, hilightBlink2 } from './vsccompose2.mjs';
 import { hex8, hexU32 as hex } from '../util/hex.mjs';
 
@@ -77,8 +77,16 @@ const BINS_NONE = 0, BINS_NO_SOURCE = 1, BINS_UNKNOWN = 2, BINS_MEASURED = 3;
 const histDiscards = (w) => !(w[DMAEN / 4] & 0x20) && ((w[HIST2 / 4] >>> 16) & 3) === 0;
 const liveRegister = (off) => off === R.INTEN1 || off === R.INTST1 || off === R.MONI3 || off === R.INTEN2 || off === R.INTST2;
 
+// The debugger's register-write trace (src/debug/): VT(channel, offset, value, old, now) after a CPU store the model
+// took, with the word the register or storage cell held before it and holds after it (an INTST1 store clears bits, a
+// kind-2 serial start clears itself). A refused store is in the error ring instead. null: off.
+let VT = null;
+export function setVscTrace(f) { VT = f; }
+
 export class Vsc {
   constructor(machine, clock, intc, bus, image) {
+    this.osdBlinkHalf = [0, 0, 0];                    // A-OSDBLINK-1, by channel (vsccompose.mjs osdBlink)
+    VT = null;
     this.m = machine; this.clock = clock; this.intc = intc; this.bus = bus;
     for (let c = 0; c < CHANNELS; c++) intc.drive(IRQ_VSC(c));
     this.ch = [];
@@ -117,7 +125,7 @@ export class Vsc {
       dev: { read: (a, w, dbg) => { if (!dbg) this.recordError(E.DOORBELL, 0, a - DOORBELL_BASE, 0, 0, 0, 0); throw BUS; },
              write: (a, v, w, dbg) => this.doorbell(a - DOORBELL_BASE, v, w, dbg) } });
     addRegion({ base: VSC_BASE, size: VSC_SIZE, kind: K_MMIO, name: 'om1.vsc',
-      dev: { read: (a, w, dbg) => this.read(a - VSC_BASE, w, dbg), write: (a, v, w, dbg) => this.write(a - VSC_BASE, v, w, dbg) } });
+      dev: { read: (a, w, dbg) => this.read(a - VSC_BASE, w, dbg), write: (a, v, w, dbg) => this.busWrite(a - VSC_BASE, v, w, dbg) } });
     clock.add({ next: () => this.clockNext(), fire: (at) => this.clockFire(at), publish: () => this.publish() });
     this.publish();
   }
@@ -258,7 +266,7 @@ export class Vsc {
   hilightOff() { return this.dget(D.HILIGHT_OFF); }
   // the composites with the unit on, drawn (A-HILIGHT-2, vsccompose.mjs; A-HILIGHT-3, vsccompose2.mjs)
   hilightOn() { return this.dget(D.HILIGHT_ON); }
-  // the composites with the peaking unit set up, on or off (A-PEAK-1, vsccompose.mjs)
+  // the composites with the peaking unit set up, on or off (A-PEAK-1, vsccompose.mjs; A-PEAK-2, vsccompose2.mjs, on)
   peakingAssumed() { return this.dget(D.PEAKING); }
   // the composites that drew IMG2 at a level below 128 (A-IMGLEVEL-1)
   imgLevelAssumed() { return this.dget(D.IMG_LEVEL); }
@@ -268,6 +276,10 @@ export class Vsc {
   fieldsAssumed() { return this.dget(D.FIELDS_ASSUMED); }
   // channel c's blink: true or false as its frame shows the unit's colours, null where nothing blinks
   hilightBlink(c) { return LATER ? hilightBlink2(this, c) : hilightBlink(this, c); }
+  // the composites that drew or left out a blinking OSD pixel (A-OSDBLINK-1, vsccompose.mjs), and channel c's: true or
+  // false as its frame shows them, null where the last composite had none
+  osdBlinkAssumed() { return this.dget(D.OSD_BLINK); }
+  osdBlink(c) { return LATER ? null : osdBlink(this, c); }
   // channel c's IMG1 as its latched bank shows it, for a count of its picture (vsccompose.mjs imgPlane; on: kinds 2 and
   // 3, whether it must be on), null where there is none
   img1(c, on = true) { return LATER ? imgPlane2(this, c, on) : imgPlane(this, c); }
@@ -435,6 +447,39 @@ export class Vsc {
     const data = s[0][s[1]];
     if (!dbg && s[2] >= 0 && !this.dbg[s[2]]) this.note(NOTE.SRAM_RESET_READ, c, local, 0);
     return data;
+  }
+  // the word a CPU store to this channel and offset lands in, [array, index], or null (a refused address)
+  cell(c, local) {
+    if (c === 3 && !LATER) {
+      if (local < 4 * REG_WORDS) return [this.ow, local / 4];
+      return local >= OUT_SRAM && local < OUT_SRAM + 4 * OSRAM_WORDS ? [this.osram, (local - OUT_SRAM) / 4] : null;
+    }
+    if (local < 4 * REG_WORDS) return [this.ch[c].w, local / 4];
+    return this.sramWord(c, local);
+  }
+  // whether write() takes a CPU store to this channel and offset (a multiple of 4): a register that is not read-only, or
+  // a storage word
+  takesStore(c, local) {
+    this.tables();
+    if (c === 3 && !LATER) return local < 4 * REG_WORDS ? this.outValid[local / 4] !== 0 : this.cell(c, local) !== null;
+    if (local < (LATER ? STORE[0] : 0x2000)) return local < 4 * REG_WORDS && this.chanValid[local / 4] === 1 && local !== R.MONI3;
+    return !((local < 0x4000 && !LATER) || (K3 && local >= LATCH)) && this.sramWord(c, local) !== null;
+  }
+  // the firmware's name of a channel's register (the output block's for channel 3 of kind 1), or null: a storage word,
+  // a register its name table lacks, and all of a kind-3 VSC, whose firmware has no name table
+  regName(c, off) {
+    const t = vscNames(this.image);
+    return (c === 3 && !LATER ? t.out : t.chan).get(off) ?? null;
+  }
+  // the offsets of a name in a channel's table
+  offsetsOf(c, name) { const t = vscNames(this.image); return [...(c === 3 && !LATER ? t.out : t.chan)].filter(([, n]) => n === name).map(([off]) => off); }
+  allNames() { const t = vscNames(this.image); return [...t.chan.values(), ...t.out.values()]; }
+  // a store from the bus: write(), and the trace's record of it (the lab's own calls of write() are no CPU's: S-K3IMG)
+  busWrite(addr, value, size, dbg) {
+    if (VT === null || dbg || size !== 4 || (addr & 3)) { this.write(addr, value, size, dbg); return; }
+    const c = Math.floor(addr / CHAN_STRIDE), local = addr % CHAN_STRIDE, at = this.cell(c, local), old = at ? at[0][at[1]] : 0;
+    this.write(addr, value, size, dbg);
+    VT(c, local, value >>> 0, old, at[0][at[1]]);
   }
   write(addr, value, size, dbg) {
     this.tables();

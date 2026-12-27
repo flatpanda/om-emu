@@ -429,6 +429,8 @@ function sourceTests(ok, now) {
 // asks slot 0's pack, which on the lab board does not answer, and posts the message 0x11 of 57 bytes {0, slot, kind,
 // 1, 0x33, result 1, the cleared record's 51 bytes} (X: the image's answer to the battery check's request)
 const BAT_ANSWER = '3b11' + '000000013301' + '00'.repeat(51);
+// S-BATTERY's pack, the record's bytes 17..34: its date 2022-01-01, its number 1 and its name BLX-1 (4.10.19)
+const PACK = '21540100' + '00'.repeat(9) + '424c582d31';
 function batteryTests(ok, on) {
   const [dev, mn] = on();
   ok(mn.send(0x11, [0, 0, 0, 0]) === null && dev.frames.at(-1).reply === null && mn.st.message === 0,
@@ -446,14 +448,14 @@ function batteryTests(ok, on) {
   const [pack, mp] = on();
   pack.battery = 37;
   mp.send(0x11, [0, 0, 0, 0]);
-  ok(mp.send(0x8f, [], true) === '3b11' + '000000013300' + '00'.repeat(6) + '25' + '00'.repeat(44), `a pack of 37 percent: result 0, the record's byte 6: ${pack.frames.at(-1).reply}`);
+  ok(mp.send(0x8f, [], true) === '3b11' + '000000013300' + '00'.repeat(6) + '25' + '00'.repeat(10) + PACK + '00'.repeat(16), `a pack of 37 percent: result 0, the record's byte 6, its date, number and name: ${pack.frames.at(-1).reply}`);
   ok([-1, 101, 1.5].every((battery) => throwsAs(() => new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [], battery }), ScpuError)), 'a pack outside 0 to 100 percent is refused');
   // the MN's count of shots to the pack (0x8019c44): 8 bytes with the same u16, the record's bytes 41 and 42 after it
   mp.send(0x11, [0, 0, 3, 0, 0x34, 0x12]);
   const count = mp.send(0x8f, [], true);
   mp.send(0x11, [0, 0, 0, 0]);
   const record = mp.send(0x8f, [], true);
-  ok(count === '0a11' + '0000030102003412' && record === '3b11' + '000000013300' + '00'.repeat(6) + '25' + '00'.repeat(34) + '3412' + '00'.repeat(8), `kind 3, 0x1234 shots: ${count}, then the record ${record}`);
+  ok(count === '0a11' + '0000030102003412' && record === '3b11' + '000000013300' + '00'.repeat(6) + '25' + '00'.repeat(10) + PACK + '00'.repeat(6) + '3412' + '00'.repeat(8), `kind 3, 0x1234 shots: ${count}, then the record ${record}`);
   mp.send(0x11, [0, 0, 4, 0, 1, 0]);
   ok(mp.send(0x8f, [], true) === '0a11' + '0000040102000100', `kind 4 alike: ${pack.frames.at(-1).reply}`);
   const [none, m2] = on();

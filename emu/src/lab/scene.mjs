@@ -12,7 +12,8 @@
 // circle of confusion c = f^2 / (N (s - f)) * |z - s| / z on the sensor. The exposure is the exposure triangle:
 // a mid-grey surface of a scene at EV100 e reaches mid-grey on the sensor when N^2 / t = 2^e * ISO / 100; the
 // relative exposure is 2^e * t * (ISO / 100) / N^2. A moving layer is also smeared over the distance it travels in
-// the exposure time. Noise grows with the square root of ISO; it is seeded by the frame number. In auto, once the
+// the exposure time. The noise is a sensor's, shot and read noise by the light and the ISO, in each colour by itself
+// (A-SCENENOISE-1, scenenoise.mjs), seeded by the frame number; noise 'off' leaves it out. In auto, once the
 // camera has planned (camapp.mjs S-EXPOSE sets exposure.camera), the shutter time, f-number and ISO are the camera's:
 // the firmware's own exposure plan for the scene's EV, and the scene's aperture, ISO and compensation are not used.
 // With a lens asked for (mountLens: the lens model option's, lenses.mjs) the thin lens keeps to that lens: its focal
@@ -21,9 +22,17 @@
 // A picture of the user's own can be the scene instead of the patterns (a change's photo, the preset 'photo';
 // scenephoto.mjs): one opaque layer at PHOTO_M metres, the picture on a mid-grey wall, as wide as fills the frame at the
 // focal length the lens then has (or photo_mm). The scene holds its digest and size, never its pixels.
+// Any scene can be given subjects of its own (a change's subject; scenesubjects.mjs: a racing car, an airliner, a
+// locomotive, a bird, a dog, a cat, a person), each a layer more, at a distance, a place in the frame and a speed; in the
+// user's picture a box can be marked instead, as holding a subject of a kind. The added layers come after the scene's
+// own, whose numbers stay, and once there is one the layers are drawn, metered and focused on by their distances.
 
 import { stepOf } from './lenses.mjs';
+import { NORMAL, rootNoise, blotches } from './scenenoise.mjs';
+import { PARK, PARK_EXTENTS, isPark, parkStrip } from './scenepark.mjs';
+import { FocusMerge, stackWindow } from './focusstack.mjs';
 import { SURROUND, photoDoc, photoKept, photoKey, drawPhoto } from './scenephoto.mjs';
+import { DRAWN, drawnFor } from './scenesubjects.mjs';
 
 const SENSOR_MM = [17.4, 13.0];                  // Four Thirds image area (17.4 x 13.0 mm)
 const sensorOf = (scene) => scene.lens.mount?.sensor_mm ?? SENSOR_MM;   // (a built-in lens's body: its own)
@@ -33,7 +42,7 @@ export const LIVE_VIEW_SHUTTER = [1 / 8000, 1 / 30];    // the auto exposure's s
 const PHOTO_M = 3;                               // the user's picture stands where the test chart does
 
 const PRESETS = {
-  // a park: sky and hills far away, a tree line in the middle, a signpost close by
+  // a park (scenepark.mjs): a lake under hills far away, trees in the middle, a signpost close by
   static: [
     { name: 'background', depth_m: 200, speed: 0, pattern: 'sky' },
     { name: 'midground', depth_m: 8, speed: 0, pattern: 'trees' },
@@ -71,7 +80,9 @@ export function defaultScene() {
     preset: 'static',
     layers: PRESETS.static.map((l) => ({ ...l })),
     ev: 12,                                   // scene brightness, EV100 (12: overcast daylight)
+    // (exposure.noise: 'off': frames without the sensor's noise; absent: with it)
     // (meter: 'frame': the camera meters the frame itself, S-METER; without it, 'ev', it reads the scene's EV)
+    // (hot_pixels: true: a still has the lab's hot pixels, A-HOTPIX-1, hotpix.mjs)
     lens: { focal_mm: 25, aperture: 2.8, focus_m: 8, max_aperture: 1.2, min_aperture: 22 },
     exposure: { mode: 'auto', shutter_s: 1 / 125, iso: 200, comp_ev: 0 },
     af_point: [0.5, 0.5],                     // where S1's focus stand-in measures, as a fraction of the frame
@@ -119,17 +130,18 @@ export function startScene(lens) {
   if (lens.builtin) s.lens.focal_mm = lens.zoom[0];
   return mountLens(s, lens);
 }
-// The scene with its mounted lens at focal_mm, as S-ZOOMDRV moves it (play.mjs zoom_tick): a new scene, so that the one a
-// step has recorded keeps its focal length
-export function zoomTo(scene, focal_mm) {
-  return mountFollow({ ...scene, lens: { ...scene.lens, focal_mm, mount: { ...scene.lens.mount } }, exposure: { ...scene.exposure } });
+// The scene with its mounted lens at focal_mm at lab time t_s, as S-ZOOMDRV moves it (play.mjs zoom_tick): a new scene, so
+// that the one a step has recorded keeps its focal length
+export function zoomTo(scene, focal_mm, t_s = 0) {
+  return goOn(mountFollow({ ...scene, lens: { ...scene.lens, focal_mm, mount: { ...scene.lens.mount } }, exposure: { ...scene.exposure } }), scene, t_s);
 }
 const num = (v, lo, hi, what) => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) throw new RangeError(`scene: ${what} ${JSON.stringify(v)}: a number from ${lo} to ${hi}`);
   return v;
 };
-// A copy of scene with the changes of `change` applied, every value checked (an input from the page).
-export function applySceneChange(scene, change) {
+// A copy of scene with the changes of `change` applied, every value checked (an input from the page). t_s: the lab time
+// of the change (s), where an added subject that moves is at the place asked for.
+export function applySceneChange(scene, change, t_s = 0) {
   if (change === null || typeof change !== 'object' || Array.isArray(change)) throw new RangeError('scene: a change is an object');
   const s = structuredClone(scene);
   for (const [k, v] of Object.entries(change)) {
@@ -138,6 +150,7 @@ export function applySceneChange(scene, change) {
       s.preset = 'photo';
       s.layers = [{ name: 'picture', depth_m: PHOTO_M, speed: 0, pattern: 'photo', photo: { ...photo, ...(photoKept(photo) ? {} : { missing: true }) }, width_m: 0 }];
     } else if (k === 'photo_mm') num(v, 1, 2000, 'photo_mm');              // (the picture's width: after the loop)
+    else if (k === 'subject') subjectDoc(v);                                 // (added after the loop: at the lens's focal length)
     else if (k === 'preset' && v === 'photo') throw new RangeError('scene: preset "photo": the user\'s picture comes with its own field, photo');
     else if (k === 'preset') {
       if (!Object.hasOwn(PRESETS, v)) throw new RangeError(`scene: preset ${JSON.stringify(v)}: one of ${Object.keys(PRESETS).join(', ')}`);
@@ -146,11 +159,13 @@ export function applySceneChange(scene, change) {
     else if (k === 'focal_mm') s.lens.focal_mm = s.lens.mount ? num(v, 1, 2000, 'focal_mm') : num(v, 7, 400, 'focal_mm');   // (a mounted lens: held to its range below)
     else if (k === 'aperture') s.lens.aperture = s.lens.mount ? num(v, 0.7, 64, 'aperture') : num(v, s.lens.max_aperture, s.lens.min_aperture, 'aperture');
     else if (k === 'focus_m') { s.lens.focus_m = num(v, MIN_FOCUS_M, 10000, 'focus_m'); s.af = 'idle'; }
+    else if (k === 'hot_pixels') { if (v !== 'on' && v !== 'off' && typeof v !== 'boolean') throw new RangeError(`scene: hot_pixels ${JSON.stringify(v)}: on or off`); if (v === 'on' || v === true) s.hot_pixels = true; else delete s.hot_pixels; }
     else if (k === 'meter') { if (v !== 'ev' && v !== 'frame') throw new RangeError(`scene: meter ${JSON.stringify(v)}: ev or frame`); if (v === 'ev') delete s.meter; else s.meter = v; }
     else if (k === 'mode') { if (v !== 'auto' && v !== 'manual') throw new RangeError(`scene: mode ${JSON.stringify(v)}: auto or manual`); s.exposure.mode = v; }
     else if (k === 'shutter_s') s.exposure.shutter_s = num(v, 1 / 32000, 60, 'shutter_s');
     else if (k === 'iso') s.exposure.iso = num(v, 64, 102400, 'iso');
     else if (k === 'comp_ev') s.exposure.comp_ev = num(v, -5, 5, 'comp_ev');
+    else if (k === 'noise') { if (v !== 'on' && v !== 'off') throw new RangeError(`scene: noise ${JSON.stringify(v)}: on or off`); if (v === 'on') delete s.exposure.noise; else s.exposure.noise = v; }
     else if (k === 'af_point') {
       if (!Array.isArray(v) || v.length !== 2) throw new RangeError('scene: af_point is [x, y]');
       s.af_point = [num(v[0], 0, 1, 'af_point x'), num(v[1], 0, 1, 'af_point y')];
@@ -160,14 +175,89 @@ export function applySceneChange(scene, change) {
       for (const [lk, lv] of Object.entries(f)) {
         if (lk === 'depth_m') s.layers[index].depth_m = num(lv, MIN_FOCUS_M, 10000, 'depth_m');
         else if (lk === 'speed') s.layers[index].speed = num(lv, -50, 50, 'speed');
+        else if ((lk === 'x_m' || lk === 'y_m') && s.layers[index].subject) s.layers[index][lk] = num(lv, -1e6, 1e6, lk);
         else throw new RangeError(`scene: layer field ${JSON.stringify(lk)}`);
       }
     } else throw new RangeError(`scene: unknown field ${JSON.stringify(k)}`);
   }
   mountFollow(s, Object.hasOwn(change, 'aperture') ? s.lens.aperture : undefined);
+  goOn(s, scene, t_s);
   if (Object.hasOwn(change, 'photo') || Object.hasOwn(change, 'photo_mm')) fitPhoto(s, change.photo_mm ?? s.lens.focal_mm);
+  if (Object.hasOwn(change, 'subject')) putSubject(s, change.subject, t_s);
   return s;
 }
+// A change's subject, checked: null or 'none' (takes the added ones and the marks away), or { kind (scenesubjects.mjs
+// DRAWN), depth_m (without it: as far as shows it in SUBJECT_SHARE of the frame), speed (m/s, 0), at: [u, v] (its middle
+// in fractions of the frame, v down: SUBJECT_AT; the middle of its face where it has one and is higher than the frame) or
+// in its place x_m, y_m (m from the frame's middle on its plane, at lab time 0) }; or, where the scene is the user's
+// picture, { kind, box: [u0, v0, u1, v1] } in fractions of the picture: a subject of that kind which the picture shows
+const SUBJECT_SHARE = 0.45, SUBJECTS_MAX = 8;    // (8: the subjects MDET keeps, src/fw/models.mjs subject.table)
+export const SUBJECT_AT = [0.25, 0.7];           // on the park's meadow: the signpost stands in the middle (the pages' sliders start there too)
+function subjectDoc(v) {
+  if (v === null || v === 'none') return null;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new RangeError('scene: subject is an object {kind, ...} or none');
+  const { kind, ...f } = v, pair = (a, n, what) => { if (!Array.isArray(a) || a.length !== n) throw new RangeError(`scene: ${what}`); a.forEach((x) => num(x, 0, 1, what)); };
+  drawnFor(kind);
+  for (const [k, x] of Object.entries(f)) {
+    if (k === 'depth_m') num(x, MIN_FOCUS_M, 10000, 'subject depth_m');
+    else if (k === 'speed') num(x, -50, 50, 'subject speed');
+    else if (k === 'x_m' || k === 'y_m') num(x, -1e6, 1e6, `subject ${k}`);
+    else if (k === 'at') pair(x, 2, 'subject at is [x, y], fractions of the frame');
+    else if (k === 'box') {
+      pair(x, 4, 'subject box is [x0, y0, x1, y1], fractions of the picture');
+      if (!(x[2] > x[0] && x[3] > x[1])) throw new RangeError(`scene: subject box ${JSON.stringify(x)}: left, top, right, bottom`);
+    } else throw new RangeError(`scene: subject field ${JSON.stringify(k)}`);
+  }
+  if (f.at && (f.x_m !== undefined || f.y_m !== undefined)) throw new RangeError('scene: subject at and x_m, y_m: one of the two');
+  if (f.box && Object.keys(f).length > 1) throw new RangeError('scene: subject box: a mark in the picture has no other field than its kind');
+  return v;
+}
+function putSubject(s, change, t_s) {
+  const v = subjectDoc(change), photo = s.layers.find((l) => l.photo);
+  if (v === null) {
+    s.layers = s.layers.filter((l) => !l.subject);
+    if (photo) delete photo.marks;
+    return;
+  }
+  const n = s.layers.filter((l) => l.subject).length + (photo?.marks?.length ?? 0), { kind, speed = 0 } = v;
+  if (n >= SUBJECTS_MAX) throw new RangeError(`scene: ${n} subjects: no more than ${SUBJECTS_MAX}`);
+  if (v.box) {
+    if (!photo) throw new RangeError('scene: subject box: the scene is no picture (photo)');
+    photo.marks = [...(photo.marks ?? []), { kind, box: [...v.box] }];
+    return;
+  }
+  const [X0, Y0, X1, Y1] = DRAWN[kind].extent, [sw] = sensorOf(s), mm = (m) => Math.round(m * 1000) / 1000;
+  const depth_m = v.depth_m ?? clamp(+(Math.max(X1 - X0, (Y1 - Y0) / 0.75) * s.lens.focal_mm / (sw * SUBJECT_SHARE)).toPrecision(3), MIN_FOCUS_M, 10000);
+  const width = sw * depth_m / s.lens.focal_mm, [u, w] = v.at ?? SUBJECT_AT;
+  const same = s.layers.filter((l) => l.subject === kind).length, { face } = DRAWN[kind], [mx, my] = face && Y1 - Y0 > width * 0.75 ? face.middle : [0, 0];
+  s.layers.push({ name: same ? `${kind} ${same + 1}` : kind, depth_m, speed, pattern: kind, subject: kind,
+    x_m: v.x_m ?? mm((u - 0.5) * width - mx - speed * t_s), y_m: v.y_m ?? mm((0.5 - w) * width * 0.75 - my) });
+}
+// The layers from the farthest to the nearest: as they are listed, until the scene has a subject of its own; then by
+// their distances, the first (the background, which fills the frame) at the bottom
+export function layersByDepth({ layers }) {
+  if (!layers.some((l) => l.subject)) return layers;
+  return [layers[0], ...layers.slice(1).sort((a, b) => b.depth_m - a.depth_m)];
+}
+// How far a moving layer goes until it comes round again (m), where the frame is `width` m wide on it: 1.25 frame widths,
+// and an added subject at least the frame's width and its own, so that it is never cut nor there twice. A copy is drawn from half of
+// that before the pattern's middle to half of it after (onRound, a place X m to the right of the middle)
+const roundOf = (layer, width) => (layer.subject ? Math.max(width * 1.25, width + 2 * Math.max(-DRAWN[layer.subject].extent[0], DRAWN[layer.subject].extent[2])) : width * 1.25);
+const onRound = (X, span) => ((X % span) + span * 1.5) % span - span / 2;
+// After a change of the speed, the distance or the focal length: an added subject that moves or moved goes on from where
+// the scene before, `from`, showed it at lab time t_s, however often it had gone round
+function goOn(s, from, t_s) {
+  s.layers = s.layers.map((l, i) => {
+    const was = from.layers[i];
+    if (!l.subject || !was?.subject || l.x_m !== was.x_m || !(l.speed || was.speed)) return l;
+    if (l.speed === was.speed && l.depth_m === was.depth_m && s.lens.focal_mm === from.lens.focal_mm) return l;
+    const x = was.speed ? onRound(was.speed * t_s + was.x_m, roundOf(was, sensorOf(from)[0] * was.depth_m / from.lens.focal_mm)) : was.x_m;
+    return { ...l, x_m: x - l.speed * t_s };
+  });
+  return s;
+}
+// The way a layer's drawing looks: an added subject that moves to the left is drawn mirrored (-1)
+const facing = (layer) => (layer.subject && layer.speed < 0 ? -1 : 1);
 // The picture as wide as fills the 4:3 frame at a focal length from where its layer stands, its aspect kept: what is
 // longer than the frame is cut
 function fitPhoto(s, focal_mm) {
@@ -193,6 +283,15 @@ export function sceneKey(scene, kind = 'frame') {
   return c[kind] ??= JSON.stringify(kind === 'subject' ? [scene.preset, scene.layers, scene.lens] : [scene.preset, scene.layers, scene.ev, scene.lens, scene.exposure]);
 }
 
+// A capture's view ({scene, frame_no, ..}, play.mjs scene_capture) for a Bayer frame, where each photosite has its own
+// noise (rawscene.mjs): { view: the same without the picture's noise, noise: { iso, seed }, null with noise off }
+export function rawView(view) {
+  if (!view) return { view, noise: null };
+  const { exposure } = view.scene;
+  return { view: { ...view, scene: { ...view.scene, exposure: { ...exposure, noise: 'off' } } },
+    noise: exposure.noise === 'off' ? null : { iso: exposureOf(view.scene).iso, seed: view.frame_no } };
+}
+
 // The noise seed of a scene that stands still: its frame key's own (FNV-1a), in 20 bits, so that develop's product with it
 // is exact. Not a count of the frames rendered, which follows the composites taken, and a --replay takes fewer.
 export const moves = (scene) => scene.layers.some((l) => l.speed);
@@ -212,7 +311,7 @@ export function exposureOf(scene) {
   const t = cam ? cam.shutter_s : mode === 'auto' ? clamp(ideal, ...LIVE_VIEW_SHUTTER) : scene.exposure.shutter_s;
   const exposure = 2 ** scene.ev * t * (iso / 100) / (N * N);
   const ev = Math.log2(exposure);
-  return { shutter_s: t, aperture: N, iso, exposure, ev_offset: ev, clipped: ev < -2 ? 'under' : ev > 2 ? 'over' : null };
+  return { shutter_s: t, aperture: N, iso, exposure, ev_offset: ev, clipped: ev < -2 ? 'under' : ev > 2 ? 'over' : null, ...(scene.exposure.noise ? { noise: scene.exposure.noise } : {}) };
 }
 
 // An exposure from the camera's APEX codes (Tv and Sv in 1/256, Av in 1/256 of a step of F^2): { shutter_s, aperture, iso }
@@ -221,8 +320,14 @@ export const apexExposure = (tv, av, sv) => ({ shutter_s: 2 ** (-tv / 256), aper
 // The shutter time that puts mid-grey at mid-grey at an aperture and ISO, held to the live view's range
 export const meteredShutter = (scene, N, iso) => clamp(N * N / (2 ** scene.ev * iso / 100), ...LIVE_VIEW_SHUTTER);
 
-// The lens as it is used: the f-number of the exposure in use (the camera's in auto once it has planned).
-const lensInUse = (scene) => ({ ...scene.lens, aperture: exposureOf(scene).aperture });
+// The lens as it is used: the f-number of the exposure in use (the camera's in auto once it has planned), or where the
+// body's lens driver runs the one the aperture stands at (exposure.camera.open, play.mjs aperture_follow: wide open in
+// the live view until the driver stops it down, docs/hle-gaps/4.7.md 4.7.70). The brightness stays the plan's: the live
+// view's gain makes up for the open aperture (I).
+const lensInUse = (scene) => {
+  const { mode, camera } = scene.exposure;
+  return { ...scene.lens, aperture: (mode === 'auto' && camera?.open) || exposureOf(scene).aperture };
+};
 // The circle of confusion of a layer at z (m), in mm on the sensor.
 export function cocMm(lens, z) {
   const f = lens.focal_mm, s = Math.max(lens.focus_m * 1000, f + 1), zz = z * 1000;
@@ -231,47 +336,15 @@ export function cocMm(lens, z) {
 
 // ---- patterns: reflectance [r, g, b] in 0..1 and opacity, at world coordinates (m) on the layer's plane, written
 // into o[0..3] (r, g, b, opacity; a transparent point writes 0, 0, 0, 0). They write into a caller's buffer rather
-// than return arrays: renderFrame calls them once per pixel per layer.
+// than return arrays: renderFrame calls them once per pixel per layer, and the park's a row at a time (parkStrip, the
+// same result). A fourth argument, the size of a pixel there (m; none: a point), is for those that draw finer than that.
 const MID_GREY = 0.18;                           // the reflectance of the scene's level: what EV100 is measured on
-const hash = (x) => { let h = Math.imul(x | 0, 0x9E3779B1) ^ 0x85EBCA6B; h = Math.imul(h ^ (h >>> 15), 0x2C1B3C6D); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; };
 const put = (o, r, g, b, a) => { o[0] = r; o[1] = g; o[2] = b; o[3] = a; };
 // (Math.hypot, slow, only inside the circle's square: a hypotenuse is no shorter than a side)
 const disc = (dx, dy, r) => Math.abs(dx) < r && Math.abs(dy) < r && Math.hypot(dx, dy) < r;
 const ring = (X, Y, cx, cy, r0, r1) => { const dx = X - cx, dy = Y - cy; return disc(dx, dy, r1) && Math.hypot(dx, dy) > r0; };
 export const PATTERNS = {
-  sky(X, Y, o) {
-    const hill = 18 * Math.sin(X / 37) + 9 * Math.sin(X / 13 + 1.7) - 6;
-    if (Y < hill) return put(o, 0.18, 0.32 + 0.06 * Math.sin(X / 5), 0.12, 1);
-    const k = clamp((Y - hill) / 120, 0, 1);
-    put(o, 0.45 - 0.2 * k, 0.6 - 0.15 * k, 0.85, 1);
-  },
-  trees(X, Y, o) {
-    const cell = Math.floor(X / 2.2), cx = (cell + 0.5) * 2.2 + (hash(cell) - 0.5);
-    const h = 1.4 + 1.6 * hash(cell + 77), r = 0.7 + 0.5 * hash(cell + 13);
-    const trunk = Math.abs(X - cx) < 0.15 && Y > -1.6 && Y < h - r;
-    const dx = X - cx, dy = Y - (h - r * 0.4);
-    const crown = dx * dx + dy * dy < r * r;
-    if (!(trunk || crown) || Y < -1.6) return put(o, 0, 0, 0, 0);
-    if (trunk && !crown) return put(o, 0.25, 0.17, 0.1, 1);
-    const leaf = 0.5 + 0.5 * Math.sin(X * 9 + Y * 7) * Math.sin(X * 5 - Y * 11);
-    put(o, 0.08 + 0.06 * leaf, 0.28 + 0.15 * leaf, 0.07, 1);
-  },
-  post(X, Y, o) {
-    if (Math.abs(X - 0.35) < 0.04 && Y > -1 && Y < 0.25) return put(o, 0.35, 0.3, 0.28, 1);
-    if (Math.abs(X - 0.35) < 0.22 && Y >= 0.1 && Y < 0.3) {
-      const stripe = Math.floor((X + 1) * 30) % 2;
-      return stripe ? put(o, 0.85, 0.85, 0.82, 1) : put(o, 0.7, 0.12, 0.1, 1);
-    }
-    put(o, 0, 0, 0, 0);
-  },
-  rider(X, Y, o) {
-    if (ring(X, Y, -0.55, -1.25, 0.29, 0.35) || ring(X, Y, 0.55, -1.25, 0.29, 0.35)) return put(o, 0.08, 0.08, 0.08, 1);   // the wheels
-    if (Math.abs(Y + 0.85) < 0.04 && Math.abs(X) < 0.55) return put(o, 0.75, 0.15, 0.1, 1);
-    if (disc(X - 0.05, Y - 0.15, 0.14)) return put(o, 0.85, 0.7, 0.55, 1);
-    if (Math.abs(X + 0.05) < 0.17 && Y > -0.85 && Y < 0.02) return put(o, 0.15, 0.35, 0.75, 1);
-    if (Y < -1.6) return put(o, 0.32, 0.3, 0.28, 1);
-    put(o, 0, 0, 0, 0);
-  },
+  ...PARK,                                       // sky, trees, post, rider, ball (scenepark.mjs)
   // a motorcycle with its rider, side on: two tyres, the fairing, the rider's suit and helmet (its visor dark)
   racer(X, Y, o) {
     if (ring(X, Y, -0.7, -1.28, 0.2, 0.32) || ring(X, Y, 0.7, -1.28, 0.2, 0.32)) return put(o, 0.06, 0.06, 0.06, 1);      // the tyres
@@ -280,12 +353,6 @@ export const PATTERNS = {
     if (Math.abs(X + 0.05) < 0.2 && Y > -0.85 && Y < -0.26) return put(o, 0.12, 0.15, 0.4, 1);
     if (Y < -1.6) return put(o, 0.32, 0.3, 0.28, 1);
     put(o, 0, 0, 0, 0);
-  },
-  ball(X, Y, o) {
-    const d = Math.hypot(X, Y + 0.2);
-    if (d > 0.11) return put(o, 0, 0, 0, 0);
-    const seam = Math.abs(Math.sin((X + Y) * 40)) < 0.2;
-    seam ? put(o, 0.1, 0.1, 0.1, 1) : put(o, 0.9, 0.8, 0.2, 1);
   },
   chart(X, Y, o) {
     const sq = (Math.floor(X * 10 + 100) + Math.floor(Y * 10 + 100)) % 2;
@@ -298,23 +365,23 @@ export const PATTERNS = {
   photo(X, Y, o) { put(o, SURROUND, SURROUND, SURROUND, 1); },
   grey(X, Y, o) { put(o, MID_GREY, MID_GREY, MID_GREY, 1); },
   window(X, Y, o) { const v = Math.abs(X) < 0.35 && Math.abs(Y) < 0.26 ? 0.72 : 0.045; put(o, v, v, v, 1); },
+  ...Object.fromEntries(Object.entries(DRAWN).map(([k, d]) => [k, d.pattern])),     // the added subjects' (scenesubjects.mjs)
 };
 
 // Where a pattern can be opaque: rectangles [X0, Y0, X1, Y1] (m, the pattern's coordinates, a centimetre wider than the
 // shapes above) outside which it is transparent, so renderFrame does not ask it there. None: opaque everywhere.
 const INF = Infinity, GROUND = [-INF, -INF, INF, -1.6];
 export const EXTENTS = {
-  trees: [[-INF, -1.61, INF, 3.73]],
-  post: [[0.12, -1.01, 0.58, 0.31]],
-  rider: [[-0.91, -1.61, 0.91, 0.3], GROUND],
+  ...PARK_EXTENTS,
   racer: [[-1.03, -1.61, 1.03, 0.04], GROUND],
-  ball: [[-0.12, -0.32, 0.12, -0.08]],
+  ...Object.fromEntries(Object.entries(DRAWN).map(([k, { extent: e }]) => [k, [[e[0] - 0.01, e[1] - 0.01, e[2] + 0.01, e[3] + 0.01]]])),
 };
 
 // Separable box blur of radius r >= 0.5 (pixels, fractional by blending) of a w x h float plane, src into dst: along x
 // (blurX) or y (blurY), the edge pixels repeated. Per line: sum the running sum over [i - ri, i + ri], plus frac of the
-// two next ones. A line's operations and their order are fixed (the frames are pinned by their bytes); blurY keeps one
-// sum per column and goes row by row, for the cache.
+// two next ones. A line's operations and their order are fixed (the frames are pinned by their bytes). blurY keeps one
+// sum per column and goes row by row, for the cache, four rows at a time, so that a column's sum is read and written once
+// for the four; past the last row it writes that row again, the right one last.
 function blurX(src, dst, w, h, r) {
   const ri = Math.floor(r), frac = r - ri, norm = 1 / (2 * r + 1), last = w - 1;
   const lo = Math.min(ri, w), hi = Math.max(lo, w - ri - 1);      // between them both taps lie inside the line
@@ -344,25 +411,29 @@ function blurY(src, dst, w, h, r, sums) {
   const row = (y) => (y < 0 ? 0 : y > last ? last : y) * w;
   sums.fill(0, 0, w);
   for (let k = -ri; k <= ri; k++) { const o = row(k); for (let x = 0; x < w; x++) sums[x] += src[o + x]; }
-  for (let y = 0, o = 0; y < h; y++, o += w) {
-    const a = row(y - ri - 1), b = row(y + ri + 1), c = row(y - ri);
+  for (let y = 0; y < h; y += 4) {
+    const o0 = y * w, o1 = row(y + 1), o2 = row(y + 2), o3 = row(y + 3), a = row(y - ri - 1), p0 = row(y - ri), p1 = row(y - ri + 1), p2 = row(y - ri + 2), p3 = row(y - ri + 3);
+    const q0 = row(y + ri + 1), q1 = row(y + ri + 2), q2 = row(y + ri + 3), q3 = row(y + ri + 4);
     for (let x = 0; x < w; x++) {
-      const vb = src[b + x], sum = sums[x];
-      dst[o + x] = (sum + frac * (src[a + x] + vb)) * norm;
-      sums[x] = sum + (vb - src[c + x]);
+      const b0 = src[q0 + x], b1 = src[q1 + x], b2 = src[q2 + x], b3 = src[q3 + x], c0 = src[p0 + x], c1 = src[p1 + x], c2 = src[p2 + x];
+      const s0 = sums[x], s1 = s0 + (b0 - c0), s2 = s1 + (b1 - c1), s3 = s2 + (b2 - c2);
+      dst[o3 + x] = (s3 + frac * (c2 + b3)) * norm; dst[o2 + x] = (s2 + frac * (c1 + b2)) * norm;
+      dst[o1 + x] = (s1 + frac * (c0 + b1)) * norm; dst[o0 + x] = (s0 + frac * (src[a + x] + b0)) * norm;
+      sums[x] = s3 + (b3 - src[p3 + x]);
     }
   }
 }
 
 // renderFrame's buffers, kept between frames: the composite R, G, B, five planes (a layer's r, g, b, opacity and the
-// blur's other side), a line of sums, columns and noise. And the blurred planes of the layers that stand still, by the
+// blur's other side), a line of sums and columns. And the blurred planes of the layers that stand still, by the
 // layer's place in the stack: such a layer is drawn again only when its key (all it is drawn from) changes.
 let buf = null;
 const still = [];
+let seen = null;            // seenOf of those layers, by their keys
 function buffers(w, h) {
   if (buf === null || buf.w !== w || buf.h !== h) {
     const f32 = () => new Float32Array(w * h);
-    buf = { w, h, R: f32(), G: f32(), B: f32(), planes: [f32(), f32(), f32(), f32(), f32()], line: new Float64Array(w), noise: new Float64Array(w) };
+    buf = { w, h, R: f32(), G: f32(), B: f32(), planes: [f32(), f32(), f32(), f32(), f32()], line: new Float64Array(w) };
   }
   return buf;
 }
@@ -374,14 +445,16 @@ function buffers(w, h) {
 // whole frame, bit for bit. The bottom layer (whole: true) takes the whole frame.
 // [ox, oy, part]: the middle of the picture on the layer's plane (m) and the share of the frame's width it shows
 // (renderFrame's window); a blurred thing that lies outside the window by less than its blur leaves no halo in it.
-function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR, [ox, oy, part]) {
-  const { planes, line } = buf, pat = PATTERNS[layer.pattern], px = new Float64Array(4);
+// core, for the bottom layer: the part [x0, y0, x1, y1] of the frame that is asked for (seenOf). It is drawn with the
+// blur's reach round it, and only the part itself is right then.
+function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR, [ox, oy, part], core = null) {
+  const { planes, line } = buf, pat = PATTERNS[layer.pattern], park = isPark(layer.pattern) && pat === PARK[layer.pattern], px = new Float64Array(4);
   // wrap moving layers so they keep crossing the frame
-  const span = w * mPerPx / part * 1.25;
+  const span = roundOf(layer, w * mPerPx / part), face = facing(layer);
   for (let x = 0; x < w; x++) {
     let X = (x - w / 2) * mPerPx + ox - shift;
-    if (layer.speed) X = ((X % span) + span * 1.5) % span - span / 2;
-    line[x] = X;
+    if (layer.speed) X = onRound(X, span);
+    line[x] = face < 0 ? -X : X;
   }
   const boxes = [];
   let x0 = w, y0 = h, x1 = 0, y1 = 0;
@@ -395,29 +468,58 @@ function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR, [ox, oy, pa
     boxes.push([xa, ya, xb, yb]);
     x0 = Math.min(x0, xa); y0 = Math.min(y0, ya); x1 = Math.max(x1, xb); y1 = Math.max(y1, yb);
   }
-  if (whole) { x0 = y0 = 0; x1 = w; y1 = h; }
+  if (whole) [x0, y0, x1, y1] = core ?? [0, 0, w, h];
   if (x0 >= x1) return null;
   const reach = (r) => (r < 0.5 ? 0 : Math.floor(r) + 1), my = 3 * reach(blurR) + 1, mx = my + reach(smearR);
   x0 = Math.max(0, x0 - mx); y0 = Math.max(0, y0 - my); x1 = Math.min(w, x1 + mx); y1 = Math.min(h, y1 + my);
   const cw = x1 - x0, ch = y1 - y0, [lr, lg, lb, la] = planes;
   for (const p of [lr, lg, lb, la]) p.fill(0, 0, cw * ch);
   if (layer.photo) drawPhoto(layer, w, h, mPerPx, line, planes, oy);      // (the bottom layer: the whole frame)
-  else for (const [xa, ya, xb, yb] of boxes) {
+  else for (const box of boxes) {
+    const xa = Math.max(box[0], x0), ya = Math.max(box[1], y0), xb = Math.min(box[2], x1), yb = Math.min(box[3], y1);
+    if (xa >= xb) continue;
     for (let y = ya; y < yb; y++) {
       const Y = (h / 2 - y) * mPerPx + oy, o = (y - y0) * cw - x0;
+      if (park) { parkStrip(layer.pattern, line, xa, xb, Y, mPerPx, planes, o, y > ya); continue; }
       for (let x = xa; x < xb; x++) {
-        pat(line[x], Y, px);
+        pat(line[x], Y, px, mPerPx);
         const a = px[3], i = o + x;
         lr[i] = px[0] * a; lg[i] = px[1] * a; lb[i] = px[2] * a; la[i] = a;
       }
     }
   }
-  // defocus (box blur x3 ~ a Gaussian of the circle of confusion's radius) and motion smear over the exposure
-  for (let p = 0; p < 4; p++) {
+  // defocus (box blur x3 ~ a Gaussian of the circle of confusion's radius) and motion smear over the exposure (the bottom
+  // layer's opacity: nobody asks for it)
+  for (let p = 0; p < (whole ? 3 : 4); p++) {
     if (blurR >= 0.5) for (let k = 0; k < 3; k++) { blurX(planes[p], planes[4], cw, ch, blurR); blurY(planes[4], planes[p], cw, ch, blurR, line); }
     if (smearR >= 0.5) { blurX(planes[p], planes[4], cw, ch, smearR); [planes[p], planes[4]] = [planes[4], planes[p]]; }
   }
   return { x0, y0, cw, ch, planes: planes.slice(0, 4) };
+}
+// What the layers that stand still, drawn[n] with the nearest last, leave to see: { from, parts }. The layers below `from`
+// are hidden whole. parts: the parts of the frame where something of the bottom layer is seen, or null for all of it. A
+// pixel is hidden where a nearer layer's opacity is 1: overlay takes nothing of what is under it then, bit for bit. A
+// part is a run of rows with something to see, as wide as that is; runs nearer than `apart` rows are one, as each is drawn
+// with the blur's reach round it.
+function seenOf(drawn, w, h, apart) {
+  const hidden = new Uint8Array(w * h), parts = [];
+  let left = w * h, from = drawn.length - 1;
+  for (; from > 0 && left > 0; from--) {
+    const d = drawn[from];
+    if (!d) continue;
+    for (let y = 0; y < d.ch; y++) for (let i = y * d.cw, j = (d.y0 + y) * w + d.x0, end = i + d.cw; i < end; i++, j++) if (d.planes[3][i] === 1 && hidden[j] === 0) { hidden[j] = 1; left--; }
+  }
+  if (left === 0) return { from: from + 1, parts: [] };
+  for (let y = 0; y < h; y++) {
+    const at = y * w;
+    let a = 0, b = w;
+    while (a < w && hidden[at + a]) a++;
+    if (a === w) continue;
+    while (hidden[at + b - 1]) b--;
+    const run = parts.at(-1);
+    if (run && y - run[3] < apart) { run[0] = Math.min(run[0], a); run[2] = Math.max(run[2], b); run[3] = y + 1; } else parts.push([a, y, b, y + 1]);
+  }
+  return { from: 0, parts: parts.reduce((n, [a, c, b, d]) => n + (b - a) * (d - c), 0) > 0.7 * w * h ? null : parts };
 }
 // The layer over the composite so far. A pixel past the box takes the box's last column's and row's value (drawLayer);
 // where that is 0 the composite stays.
@@ -438,17 +540,28 @@ function overlay({ x0, y0, cw, ch, planes: [lr, lg, lb, la] }) {
   }
 }
 
-// The transfer curve 255 v^(1/2.2) for v in 0..1, exactly (enc) and from a table over sqrt(v) in GAMMA_N cells with
-// linear interpolation. Over s = sqrt(v) it is 255 s^(1/1.1), concave, so the table is never above it, and in cell j
-// below it by no more than 255 / 8 GAMMA_N^-2 (1/1.1) (1 - 1/1.1) (j / GAMMA_N)^(1/1.1 - 2) = 0.0014 j^-1.09: under
-// 7e-5 from cell GAMMA_LOW on; the cells before it take enc. A pixel's Y is a mean of its three values and its Cb and Cr
-// weigh them with 0.5 at most on each side, so each is off by less than GAMMA_ERR, which also covers the float32 the
-// plain form holds Cb and Cr in (2^-17). develop rounds what the table gives and takes the exact value where a rounding
-// boundary is that near, so its bytes are the exact curve's.
-const GAMMA_N = 4096, GAMMA_LOW = 16, GAMMA_ERR = 1e-4;
-let gamma = null;
-const enc = (v) => 255 * Math.pow(clamp(v, 0, 1), 1 / 2.2);
-const gammaTable = () => Float64Array.from({ length: GAMMA_N + 2 }, (_, i) => 255 * Math.pow((i / GAMMA_N) ** 2, 1 / 2.2));
+// The transfer curve 255 v^(1/2.2), held to 0..1, for the light v = s^2 - lift by its root s with the noise on it
+// (scenenoise.mjs rootNoise): a table over s in LEVELS steps of one, to white, each value in single precision. The step is a
+// tenth of a code at the most. The colours' tables at the ISO of the last frame are kept.
+export const LEVELS = 4096;
+let kept = null;
+function curves(iso) {
+  if (kept?.iso === iso) return kept;
+  const noise = rootNoise(iso);
+  return kept = { iso, noise, tables: noise.map(({ lift }) => Float32Array.from({ length: Math.ceil(LEVELS * Math.sqrt(1 + lift)) + 1 }, (_, j) => 255 * Math.pow(clamp((j / LEVELS) ** 2 - lift, 0, 1), 1 / 2.2))) };
+}
+
+// A-FLASHLIGHT (docs/hle-gaps/4.7.md 4.7.68; the lab's own arithmetic, no firmware evidence): the light of a flash at the
+// camera, for a scene with `flash` {gv}, the guide value of the light command in eighths of an EV (shoeflash.mjs). In
+// APEX a guide value is Av + Dv at ISO 100, so the guide number (m, ISO 100) is GN = 2^(gv / 16): 80 is 32. A layer at
+// d metres takes GN^2 (ISO / 100) / (N d)^2 of mid-grey from it, the inverse square law, whatever the shutter time.
+// flashGain: that over the ambient light's exposure, for each layer in layersByDepth's order; null without a flash
+export const guideNumber = (gv) => 2 ** (gv / 16);
+export function flashGain(scene, exp = exposureOf(scene)) {
+  if (!scene.flash) return null;
+  const at1m = guideNumber(scene.flash.gv) ** 2 * (exp.iso / 100) / exp.aperture ** 2;
+  return layersByDepth(scene).map((l) => at1m / l.depth_m ** 2 / exp.exposure);
+}
 
 // Render the scene at lab time t_s (seconds) and frame number `frame` (the noise seed) as width x height linear RGB
 // floats (premultiplied composite of the layers), then expose, add noise, apply the transfer curve and return
@@ -465,32 +578,67 @@ export function renderFrame(scene, width, height, t_s, frame, scale = 2, window 
   return [width, height, develop(exp, frame, width, height, scale, frameBuffer(width, height, scale, into))];
 }
 // The scene's layers at lab time t_s, or the window of them, into the buffers' linear R, G, B (w x h); returns the
-// exposure they take
-function composite(scene, w, h, t_s, window = null) {
+// exposure they take. longest: the time (s) a moving layer is smeared over at most. With a flash (A-FLASHLIGHT) its light
+// is a second stack of the same layers, each by its gain and without the motion's smear, on top of the ambient one
+function composite(scene, w, h, t_s, window = null, longest = Infinity) {
+  const exp = exposureOf(scene), gains = flashGain(scene, exp);
+  stack(scene, exp, w, h, t_s, window, longest);
+  if (gains) {
+    const { R, G, B } = buf, ambient = [R, G, B].map((p) => p.slice());
+    stack(scene, exp, w, h, t_s, window, longest, gains);
+    [R, G, B].forEach((p, c) => { for (let i = 0; i < p.length; i++) p[i] += ambient[c][i]; });
+  }
+  return exp;
+}
+function stack(scene, exp, w, h, t_s, window, longest, gains = null) {
   const { R, G, B } = buffers(w, h);
-  const { focal_mm: f } = scene.lens, exp = exposureOf(scene), lens = { ...scene.lens, aperture: exp.aperture };
+  const { focal_mm: f } = scene.lens, lens = lensInUse(scene);
   const { at: [u, v], part } = window ?? { at: [0.5, 0.5], part: 1 };
   const mmPerPx = sensorOf(scene)[0] * part / w;
-  scene.layers.forEach((layer, n) => {
+  const layers = layersByDepth(scene).map((layer, n) => {
     const z = layer.depth_m, shift = layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s;
     // world metres per pixel at this layer's distance (pinhole projection)
     const mPerPx = mmPerPx * z / f;
     const blurPx = cocMm(lens, z) / mmPerPx / 2;
-    const smearPx = Math.abs(layer.speed * exp.shutter_s) / mPerPx;
-    const origin = [(u - 0.5) * (w / part) * mPerPx, (0.5 - v) * (h / part) * mPerPx, part];
+    const smearPx = gains ? 0 : Math.abs(layer.speed * Math.min(exp.shutter_s, longest)) / mPerPx;
+    const origin = [(u - 0.5) * (w / part) * mPerPx, (0.5 - v) * (h / part) * mPerPx - (layer.y_m ?? 0), part];
     const key = layer.speed ? null : [layer.pattern, w, h, mPerPx, shift, blurPx, n === 0, ...origin, ...(layer.photo ? [photoKey(layer)] : [])].join();
-    let drawn;
-    if (key !== null && still[n]?.key === key) drawn = still[n].drawn;
-    else {
-      drawn = drawLayer(layer, n === 0, w, h, mPerPx, shift, blurPx / Math.sqrt(3), smearPx / 2, origin);
-      if (key !== null && drawn) drawn.planes = drawn.planes.map((p) => p.slice(0, drawn.cw * drawn.ch));
-      still[n] = key === null ? null : { key, drawn };
-    }
-    if (n === 0) [R, G, B].forEach((p, c) => p.set(drawn.planes[c]));
-    else if (drawn) overlay(drawn);
+    return { key, blurPx, draw: (core = null) => drawLayer(layer, n === 0, w, h, mPerPx, shift, blurPx / Math.sqrt(3), smearPx / 2, origin, core), all: !!layer.photo };
   });
-  return exp;
+  const keep = (d) => { if (d) d.planes = d.planes.map((p) => p.slice(0, d.cw * d.ch)); return d; };
+  // the layers that stand still, the nearest first, then what they leave to see of the bottom one
+  const keys = layers.map((l) => l.key).join(';');
+  if (seen?.keys !== keys) {
+    for (let n = layers.length - 1; n > 0; n--) {
+      const { key, draw } = layers[n];
+      if (key === null) still[n] = null;
+      else if (still[n]?.key !== key) still[n] = { key, drawn: keep(draw()) };
+    }
+    still.length = layers.length;
+    const { key, blurPx, draw, all } = layers[0];
+    seen = { keys, ...seenOf(layers.map((l, n) => (n > 0 && still[n]?.drawn) || null), w, h, 6 * (blurPx / Math.sqrt(3) + 1) + 2) };
+    if (all || key === null) seen.parts = null;
+    const cores = seen.parts ?? [[0, 0, w, h]], bottom = `${key}|${cores.join()}`;
+    if (key === null) still[0] = null;
+    else if (still[0]?.key !== bottom) still[0] = { key: bottom, drawn: cores.map((core) => ({ core, ...keep(draw(core)) })) };
+  }
+  layers.forEach(({ key, draw }, n) => {
+    if (n < seen.from) return;
+    const drawn = key === null ? draw() : still[n].drawn;
+    if (n > 0) { if (drawn) overlay(gains ? lit(drawn, gains[n]) : drawn); return; }
+    for (const d of key === null ? [{ core: [0, 0, w, h], ...drawn }] : drawn) {
+      const [xa, ya, xb, yb] = d.core, gain = gains ? gains[0] : 1;
+      [R, G, B].forEach((p, c) => {
+        for (let y = ya; y < yb; y++) {
+          const o = (y - d.y0) * d.cw - d.x0, line = d.planes[c].subarray(o + xa, o + xb);
+          p.set(gain === 1 ? line : line.map((v) => v * gain), y * w + xa);
+        }
+      });
+    }
+  });
 }
+// a drawn layer with its light times `gain`, its opacity as it is
+const lit = (drawn, gain) => ({ ...drawn, planes: drawn.planes.map((p, c) => (c < 3 ? p.map((v) => v * gain) : p)) });
 // A-HDRMERGE-1 (docs/hle-gaps/4.3.md 4.3.79; the lab's own arithmetic, no firmware evidence): one picture of a merge's
 // captures views ({scene, t, window}: the scene at the capture's exposure, its lab time, the part of the frame taken, the
 // Digital Tele-converter's, null: all of it), as renderFrame's result. Each capture
@@ -498,7 +646,7 @@ function composite(scene, w, h, t_s, window = null) {
 // sum of their exposures (a clipped capture has a channel at 1 or more; the shortest always counts, held at 1), times
 // the captures' mean exposure in EV. That reaches past 1 by mean / shortest at most, M, and the brightest channel v
 // goes through v (1 + v / M^2) / (1 + v), which is v near 0 and 1 at M, the other two with it. Then renderFrame's noise (one
-// frame's, at the ISO of the first) and transfer curve
+// frame's, by the merged light and the ISO of the first) and transfer curve
 export function mergeFrame(views, width, height, frame, scale = 2) {
   const w = Math.ceil(width / scale), h = Math.ceil(height / scale), n = w * h;
   const sum = [0, 1, 2].map(() => new Float32Array(n)), weight = new Float32Array(n);
@@ -520,62 +668,80 @@ export function mergeFrame(views, width, height, frame, scale = 2) {
   }
   return [width, height, develop({ ...exps[0], exposure: 1 }, frame, width, height, scale, frameBuffer(width, height, scale))];
 }
+// S-FOCUSMERGE (focusstack.mjs; docs/hle-gaps/4.3.md 4.3.105): one picture of a Focus Stacking's captures views ({scene,
+// t, window}: the scene focused where the frame's lens stood), as renderFrame's result: each composited over the middle
+// of the frame that the merge keeps and merged by its pixels' local contrast, the first capture first, at its exposure.
+// one: the first capture alone, cropped alike (the control of test/test_focusbkt.mjs)
+export function stackFrame(views, width, height, frame, scale = 2, one = false) {
+  const w = Math.ceil(width / scale), h = Math.ceil(height / scale), M = new FocusMerge(w, h), first = exposureOf(views[0].scene);
+  for (const v of one ? views.slice(0, 1) : views) {
+    const g = composite(v.scene, w, h, v.t, stackWindow(v.window)).exposure / first.exposure;
+    M.add([buf.R, buf.G, buf.B].map((p) => p.subarray(0, w * h)), g);
+  }
+  [buf.R, buf.G, buf.B].forEach((p, c) => p.set(M.planes[c]));
+  return [width, height, develop(first, frame, width, height, scale, frameBuffer(width, height, scale))];
+}
+// A-NDLV-1 (ndlive.mjs; docs/hle-gaps/4.2.md 4.2.20): the mean of the scene's frames `numbers`, the frame k at the lab time
+// k period (s), as renderFrame's result: each is composited, smeared over the period at most, exposed and held to the
+// sensor's range in 16 bits, and the noise is one frame's. kept: what the last call returned as kept, or null: with the
+// same scene, window and size only the frames that came and went since are composited. The sums are whole numbers, so the
+// picture is the same without it
+const MEAN_ONE = 65535;
+export function meanFrame(kept, scene, width, height, numbers, period, frame, scale = 2, window = null, into = null) {
+  const w = Math.ceil(width / scale), h = Math.ceil(height / scale), n = w * h, key = JSON.stringify([w, h, window, sceneKey(scene)]);
+  let { sum, has } = kept?.key === key ? kept : { sum: null, has: [] };
+  const wanted = new Set(numbers), had = new Set(has);
+  let gone = has.filter((k) => !wanted.has(k)), come = numbers.filter((k) => !had.has(k));
+  if (sum === null || gone.length + come.length > numbers.length) { sum = [0, 1, 2].map(() => new Uint32Array(n)); gone = []; come = numbers; }
+  const exp = exposureOf(scene), g = exp.exposure * MEAN_ONE;
+  for (const [list, sign] of [[gone, -1], [come, 1]]) for (const k of list) {
+    composite(scene, w, h, k * period, window, period);
+    [buf.R, buf.G, buf.B].forEach((from, c) => { const to = sum[c]; for (let i = 0; i < n; i++) to[i] += sign * Math.round(Math.min(Math.max(from[i] * g, 0), MEAN_ONE)); });
+  }
+  const { R, G, B } = buffers(w, h), one = 1 / (numbers.length * MEAN_ONE);
+  [R, G, B].forEach((to, c) => { const from = sum[c]; for (let i = 0; i < n; i++) to[i] = from[i] * one; });
+  return { kept: { key, sum, has: [...numbers] }, picture: [width, height, develop({ ...exp, exposure: 1 }, frame, width, height, scale, frameBuffer(width, height, scale, into))] };
+}
 // the buffer of a width x height frame's rows: kept, where it is one of that size, else a new one
 export function frameBuffer(width, height, scale = 2, kept = null) {
   const bytes = 2 * width * Math.ceil(height / scale);
   return kept?.length === bytes ? kept : new Uint8Array(bytes);
 }
-// The composite's exposure, noise, transfer curve (gamma 1/2.2) and full-range BT.601, a row at a time: the output rows.
-const luma = (r, g, b) => clamp(Math.round(0.299 * r + 0.587 * g + 0.114 * b), 0, 255);
-const cbOf = (r, g, b) => 128 - 0.168736 * r - 0.331264 * g + 0.5 * b, crOf = (r, g, b) => 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-const exact = (i, gain, n, of) => of(enc(buf.R[i] * gain + n), enc(buf.G[i] * gain + n), enc(buf.B[i] * gain + n));
+// The composite's exposure, noise (A-SCENENOISE-1), transfer curve (gamma 1/2.2) and full-range BT.601, a row at a time:
+// the output rows. The three colours' grain is one 32-bit draw a pixel, ten bits each.
 function develop(exp, frame, width, height, scale, bytes) {
-  const { w, h, R, G, B, noise } = buf, T = gamma ??= gammaTable(), near = GAMMA_ERR, far = 1 - GAMMA_ERR;
-  const sigma = 0.002 + 0.004 * Math.sqrt(exp.iso / 100), gain = exp.exposure;
+  const { w, h, R, G, B } = buf, gain = exp.exposure, N = NORMAL, L = LEVELS;
+  const { noise, tables: [TR, TG, TB] } = curves(exp.noise === 'off' ? null : exp.iso), slow = blotches(w, h, frame, noise), [red, green, blue] = slow.lines;
+  const [{ root: kr, floor: fr }, { root: kg, floor: fg }, { root: kb, floor: fb }] = noise, mr = TR.length - 1, mg = TG.length - 1, mb = TB.length - 1;
   const Yp = new Uint8Array(w), Cb = new Float64Array(w), Cr = new Float64Array(w);
   const col = Int32Array.from({ length: width + 1 }, (_, x) => Math.min(w - 1, Math.floor(x / scale)));
   const rows = [], paired = scale === 2 && width % 2 === 0;       // paired: the two pixels of an output pair are one
-  let seed = (frame * 2654435761) | 0 || 1;           // xorshift32, three draws a pixel
+  let seed = (frame * 2654435761) | 0 || 1;           // xorshift32
   for (let sy = 0, y = 0; sy < h; sy++) {
     const o = sy * w, row = bytes.subarray(2 * width * sy, 2 * width * (sy + 1));
+    if (!(sy & 1)) slow.next(sy);
     for (let x = 0; x < w; x++) {
       seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
-      let sum = seed >>> 0;
-      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
-      sum += seed >>> 0;
-      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
-      sum += seed >>> 0;
-      const n = (sum / 4294967296 - 1.5) * sigma, i = o + x;     // (the sum of three 32-bit draws is exact)
-      noise[x] = n;
-      const vr = R[i] * gain + n, vg = G[i] * gain + n, vb = B[i] * gain + n;
-      const sr = vr <= 0 ? 0 : vr >= 1 ? GAMMA_N : Math.sqrt(vr) * GAMMA_N, jr = sr | 0;
-      const sg = vg <= 0 ? 0 : vg >= 1 ? GAMMA_N : Math.sqrt(vg) * GAMMA_N, jg = sg | 0;
-      const sb = vb <= 0 ? 0 : vb >= 1 ? GAMMA_N : Math.sqrt(vb) * GAMMA_N, jb = sb | 0;
-      const r = jr >= GAMMA_LOW || sr === 0 ? T[jr] + (T[jr + 1] - T[jr]) * (sr - jr) : enc(vr);
-      const g = jg >= GAMMA_LOW || sg === 0 ? T[jg] + (T[jg + 1] - T[jg]) * (sg - jg) : enc(vg);
-      const b = jb >= GAMMA_LOW || sb === 0 ? T[jb] + (T[jb + 1] - T[jb]) * (sb - jb) : enc(vb);
-      const l = 0.299 * r + 0.587 * g + 0.114 * b + 0.5, li = l | 0, lf = l - li;
-      const luminance = lf > near && lf < far ? li : exact(i, gain, n, luma);
-      const u = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b, v = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-      if (!paired) { Yp[x] = luminance; Cb[x] = u; Cr[x] = v; continue; }
-      const cb = u + 0.5, bi = cb | 0, bf = cb - bi, cr = v + 0.5, ri = cr | 0, rf = cr - ri;
-      row[4 * x] = row[4 * x + 2] = luminance;
-      row[4 * x + 1] = bf > near && bf < far ? bi : exactMean(i, i, gain, n, n, cbOf);
-      row[4 * x + 3] = rf > near && rf < far ? ri : exactMean(i, i, gain, n, n, crOf);
+      const i = o + x, k = x >> 1;
+      const sr = (Math.sqrt(R[i] * gain + fr) + (kr * N[seed & 1023] + red[k])) * L + 0.5;
+      const sg = (Math.sqrt(G[i] * gain + fg) + (kg * N[seed >>> 10 & 1023] + green[k])) * L + 0.5;
+      const sb = (Math.sqrt(B[i] * gain + fb) + (kb * N[seed >>> 20 & 1023] + blue[k])) * L + 0.5;
+      const r = TR[sr > 0 ? sr < mr ? sr | 0 : mr : 0], g = TG[sg > 0 ? sg < mg ? sg | 0 : mg : 0], b = TB[sb > 0 ? sb < mb ? sb | 0 : mb : 0];
+      const l = 0.299 * r + 0.587 * g + 0.114 * b + 0.5 | 0, u = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b, v = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+      if (!paired) { Yp[x] = l; Cb[x] = u; Cr[x] = v; continue; }
+      row[4 * x] = row[4 * x + 2] = l;
+      row[4 * x + 1] = u + 0.5 > 255 ? 255 : u + 0.5;
+      row[4 * x + 3] = v + 0.5 > 255 ? 255 : v + 0.5;
     }
     if (!paired) for (let x = 0; x < width; x += 2) {
       const x0 = col[x], x1 = col[x + 1];
-      const cb = (Cb[x0] + Cb[x1]) / 2 + 0.5, bi = cb | 0, bf = cb - bi, cr = (Cr[x0] + Cr[x1]) / 2 + 0.5, ri = cr | 0, rf = cr - ri;
-      row[2 * x] = Yp[x0];
-      row[2 * x + 1] = bf > near && bf < far ? bi : exactMean(o + x0, o + x1, gain, noise[x0], noise[x1], cbOf);
-      row[2 * x + 2] = Yp[x1];
-      row[2 * x + 3] = rf > near && rf < far ? ri : exactMean(o + x0, o + x1, gain, noise[x0], noise[x1], crOf);
+      row[2 * x] = Yp[x0]; row[2 * x + 2] = Yp[x1];
+      row[2 * x + 1] = clamp(Math.floor((Cb[x0] + Cb[x1]) / 2 + 0.5), 0, 255); row[2 * x + 3] = clamp(Math.floor((Cr[x0] + Cr[x1]) / 2 + 0.5), 0, 255);
     }
     for (; y < height && Math.min(h - 1, Math.floor(y / scale)) === sy; y++) rows.push(row);     // its output rows
   }
   return rows;
 }
-const exactMean = (i0, i1, gain, n0, n1, of) => clamp(Math.round((Math.fround(exact(i0, gain, n0, of)) + Math.fround(exact(i1, gain, n1, of))) / 2), 0, 255);
 
 // a picture's layer as a pattern: its light where drawPhoto puts it in a frame `width` m wide
 function photoLight(layer, width, aspect) {
@@ -595,52 +761,62 @@ function photoLight(layer, width, aspect) {
 // width. The layers' patterns are sampled METER_TAPS x METER_TAPS times a cell and SPOT_TAPS x SPOT_TAPS times the
 // spot, without the blur, which moves no light at this scale, and without exposure or noise. The three colours count as
 // in the AE unit's Y: its gains for R, Gr, Gb and B, 119, 117, 117 and 41 (E143 0x50554f20..0x50554f37, D). The user's
-// picture is drawn once, PHOTO_COLS columns over the frame, and read there.
+// picture is drawn once, PHOTO_COLS columns over the frame, and read there. A flash's light (scene.flash) counts by its
+// gain over the ambient light at the exposure in use.
 const METER_TAPS = 6, SPOT_TAPS = 24, PHOTO_COLS = 640, Y_GAIN = [119, 234, 41].map((g) => g / 394);
 export function sceneLight(scene, t_s, aspect, { cols, rows, field, spot, at: place = null }) {
-  const px = new Float64Array(4), layers = [...scene.layers].reverse().map((l) => {
+  const gains = flashGain(scene), px = new Float64Array(4), layers = layersByDepth(scene).map((l, n) => {
     const width = sensorOf(scene)[0] * l.depth_m / scene.lens.focal_mm;          // the frame's width on this layer, m
-    return { pat: l.photo ? photoLight(l, width, aspect) : PATTERNS[l.pattern], moves: !!l.speed, width, span: width * 1.25, shift: l.x_m ? l.speed * t_s + l.x_m : l.speed * t_s };
-  });
-  const at = (u, v) => {                                                          // u to the right, v down, from the frame's middle
-    let sum = 0, through = 1;
-    for (const { pat, moves, width, span, shift } of layers) {
-      let X = u * width - shift;
-      if (moves) X = ((X % span) + span * 1.5) % span - span / 2;
-      pat(X, -v * width * aspect, px);
-      sum += through * px[3] * (Y_GAIN[0] * px[0] + Y_GAIN[1] * px[1] + Y_GAIN[2] * px[2]);
-      through *= 1 - px[3];
-      if (through <= 0) break;
+    return { gain: gains ? 1 + gains[n] : 1, pattern: l.pattern, pat: l.photo ? photoLight(l, width, aspect) : PATTERNS[l.pattern], moves: !!l.speed, face: facing(l), y: l.y_m ?? 0, width, span: roundOf(l, width), shift: l.x_m ? l.speed * t_s + l.x_m : l.speed * t_s };
+  }).reverse();
+  // the light at each u (to the right, from the frame's middle) of a row v (down), the layers from the front to the back
+  const rowAt = (us, v) => {
+    const n = us.length, sum = new Float64Array(n), through = new Float64Array(n).fill(1), xs = new Float64Array(n), planes = Array.from({ length: 4 }, () => new Float64Array(n));
+    for (const { gain, pattern, pat, moves, face, y, width, span, shift } of layers) {
+      for (let i = 0; i < n; i++) { xs[i] = us[i] * width - shift; if (moves) xs[i] = onRound(xs[i], span); xs[i] *= face; }
+      const Y = -v * width * aspect - y, park = pat === PARK[pattern];
+      if (park) parkStrip(pattern, xs, 0, n, Y, 0, planes, 0);
+      for (let i = 0; i < n; i++) {
+        if (through[i] <= 0) continue;
+        if (park) { sum[i] += gain * through[i] * (Y_GAIN[0] * planes[0][i] + Y_GAIN[1] * planes[1][i] + Y_GAIN[2] * planes[2][i]); through[i] *= 1 - planes[3][i]; continue; }
+        pat(xs[i], Y, px);
+        sum[i] += gain * through[i] * px[3] * (Y_GAIN[0] * px[0] + Y_GAIN[1] * px[1] + Y_GAIN[2] * px[2]);
+        through[i] *= 1 - px[3];
+      }
     }
     return sum;
   };
-  const mean = (u0, v0, w, h, n) => {
-    let sum = 0;
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) sum += at(u0 + w * (i + 0.5) / n, v0 + h * (j + 0.5) / n);
-    return sum / (n * n) / MID_GREY;
+  // the means of nx x ny areas of w x h side by side from u0, v0 on, n x n points each
+  const means = (u0, v0, w, h, n, nx = 1, ny = 1) => {
+    const us = Float64Array.from({ length: nx * n }, (_, i) => u0 + w * Math.floor(i / n) + w * (i % n + 0.5) / n), out = new Float64Array(nx * ny);
+    for (let j = 0; j < ny * n; j++) {
+      const light = rowAt(us, v0 + h * Math.floor(j / n) + h * (j % n + 0.5) / n), o = Math.floor(j / n) * nx;
+      for (let i = 0; i < us.length; i++) out[o + Math.floor(i / n)] += light[i];
+    }
+    return out.map((sum) => sum / (n * n) / MID_GREY);
   };
   const [w, h] = [field[0] / cols, field[1] / rows];
-  const cells = Float64Array.from({ length: rows * cols }, (_, k) => mean(-field[0] / 2 + w * (k % cols), -field[1] / 2 + h * Math.floor(k / cols), w, h, METER_TAPS));
-  const area = (at) => mean(...at.map((c, i) => clamp(c - spot[i] / 2, -0.5, 0.5 - spot[i])), spot[0], spot[1], SPOT_TAPS);
+  const cells = means(-field[0] / 2, -field[1] / 2, w, h, METER_TAPS, cols, rows);
+  const area = (at) => means(...at.map((c, i) => clamp(c - spot[i] / 2, -0.5, 0.5 - spot[i])), spot[0], spot[1], SPOT_TAPS)[0];
   return { cells, spot: area([0, 0]), linked: place && area(place) };
 }
 
+// Whether a layer is opaque at a place of the frame [u, v] (fractions of it) at lab time t_s; aspect as below
+const spotOf = new Float64Array(4);
+function opaqueAt(scene, layer, [u, v], t_s, aspect) {
+  const width = sensorOf(scene)[0] * layer.depth_m / scene.lens.focal_mm;      // the frame's width on this layer, m
+  let X = (u - 0.5) * width - (layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s);
+  if (layer.speed) X = onRound(X, roundOf(layer, width));
+  PATTERNS[layer.pattern](facing(layer) * X, (0.5 - v) * width * aspect - (layer.y_m ?? 0), spotOf);
+  return spotOf[3] > 0.5;
+}
 // The S1 stand-in's focus at lab time t_s: the nearest opaque layer under the AF point (its distance), or null when
 // nothing is there closer than infinity that the lens can focus on (nearer than the minimum focus distance). aspect:
 // the rendered frame's height over its width. window: renderFrame's; the AF point is a fraction of what it shows.
 export function focusAt(scene, t_s = 0, aspect = 2 / 3, window = null) {
-  const [fx, fy] = window === null ? scene.af_point : scene.af_point.map((c, i) => window.at[i] + (c - 0.5) * window.part);
-  const px = new Float64Array(4);
-  for (const layer of [...scene.layers].reverse()) {
-    const width = sensorOf(scene)[0] * layer.depth_m / scene.lens.focal_mm;      // the frame's width on this layer, m
-    let X = (fx - 0.5) * width - (layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s);
-    const span = width * 1.25;
-    if (layer.speed) X = ((X % span) + span * 1.5) % span - span / 2;
-    const Y = (0.5 - fy) * width * aspect;
-    PATTERNS[layer.pattern](X, Y, px);
-    if (px[3] > 0.5) return layer.depth_m >= MIN_FOCUS_M ? layer.depth_m : null;
-  }
-  return null;
+  const at = window === null ? scene.af_point : scene.af_point.map((c, i) => window.at[i] + (c - 0.5) * window.part);
+  const layer = [...layersByDepth(scene)].reverse().find((l) => opaqueAt(scene, l, at, t_s, aspect));
+  return layer && layer.depth_m >= MIN_FOCUS_M ? layer.depth_m : null;
 }
 
 // The subjects of the patterns, for subject.mjs (S-DML's records, S-SUBJECT): the class a camera's subject detection
@@ -649,56 +825,78 @@ export function focusAt(scene, t_s = 0, aspect = 2 / 3, window = null) {
 // the scene is synthetic); its extent runs from the wheels' outer edges and their bottom to the top of the head,
 // without the ground strip; it has no part. The racer is a motorcycle with its rider, a motorsport subject too, from
 // the tyres' outer edges and bottom to the helmet's top, with the helmet as its part. The ball is no class's.
-// The user's picture has none: nothing looks for one in it.
+// The added subjects are scenesubjects.mjs's drawings, with their parts there. The user's picture has those marked in it
+// (its layer's marks), and nothing looks for another.
 export const SUBJECTS = {
+  ...DRAWN,
   rider: { subject: 'motorsports', extent: [-0.9, -1.6, 0.9, 0.29] },
   racer: { subject: 'motorsports', extent: [-1.02, -1.6, 1.02, 0.03], parts: { helmet: [0.07, -0.27, 0.37, 0.03] } },
 };
+const mirrored = ([X0, Y0, X1, Y1]) => [-X1, Y0, -X0, Y1];
+function subjectsOf(layer) {
+  if (layer.photo) {
+    const w = layer.width_m, h = w * layer.photo.h / layer.photo.w;
+    return (layer.marks ?? []).map(({ kind, box: [u0, v0, u1, v1] }) => ({ subject: DRAWN[kind].subject, extent: [(u0 - 0.5) * w, (0.5 - v1) * h, (u1 - 0.5) * w, (0.5 - v0) * h] }));
+  }
+  const sub = SUBJECTS[layer.pattern];
+  if (!sub || facing(layer) > 0) return sub ? [sub] : [];
+  // (a face looks at the camera, the same from both sides)
+  return [{ subject: sub.subject, face: sub.face, extent: mirrored(sub.extent), parts: Object.fromEntries(Object.entries(sub.parts).map(([k, e]) => [k, mirrored(e)])) }];
+}
 // The subjects visible at lab time t_s: for each layer whose pattern is a subject, each copy of it (a moving layer
-// wraps around, so two copies can be in the frame at once) that overlaps the frame, as { layer, subject, box, area,
-// parts } with box [u0, v0, u1, v1] in fractions of the frame (u to the right, v down), clipped to it, area its clipped
+// wraps around, so two copies can be in the frame at once) that overlaps the frame, as { layer, depth_m, subject, box,
+// area, parts } with box [u0, v0, u1, v1] in fractions of the frame (u to the right, v down), clipped to it, area its clipped
 // area, and parts {name: box} of the parts that overlap the frame, each clipped the same way (none: {}).
+// A subject with a face (scenesubjects.mjs) has `face` besides where the face's middle is in the frame and nothing nearer
+// covers it, facesAt's; without that its face and its eyes are no parts of it, and it is a body alone.
 // aspect: the rendered frame's height over its width. The projection is renderFrame's and focusAt's.
 export function subjectsAt(scene, t_s = 0, aspect = 2 / 3) {
-  const out = [];
-  for (const layer of scene.layers) {
-    const sub = SUBJECTS[layer.pattern];
-    if (!sub) continue;
+  const out = [], order = layersByDepth(scene), nearer = (layer) => order.slice(order.indexOf(layer) + 1);
+  for (const layer of scene.layers) for (const sub of subjectsOf(layer)) {
+    const y = layer.y_m ?? 0;
     const width = sensorOf(scene)[0] * layer.depth_m / scene.lens.focal_mm, height = width * aspect;   // the frame on this layer, m
-    const shift = layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s, span = width * 1.25;
+    const shift = layer.x_m ? layer.speed * t_s + layer.x_m : layer.speed * t_s, span = roundOf(layer, width);
     // the pattern at X shows at frame X + shift + k span for the k that wrap it into view (k = 0 for a still layer)
     const ks = layer.speed ? [-1, 0, 1].map((d) => Math.round(-shift / span) + d) : [0];
     // a copy is drawn from -span / 2 to span / 2 of its own coordinates alone (drawLayer's wrap): what of the pattern
-    // lies past that, once the frame is narrower on the layer than about its extent, is not in the picture
+    // lies past that, once the frame is narrower on the layer than about its extent, is not in the picture (a rider's: an
+    // added subject never does, roundOf)
     const half = layer.speed ? span / 2 : Infinity;
     for (const k of ks) {
       const off = shift + k * span;
       const place = ([X0, Y0, X1, Y1]) => {
         const u0 = 0.5 + (Math.max(X0, -half) + off) / width, u1 = 0.5 + (Math.min(X1, half) + off) / width;
-        const v0 = 0.5 - Y1 / height, v1 = 0.5 - Y0 / height;
+        const v0 = 0.5 - (Y1 + y) / height, v1 = 0.5 - (Y0 + y) / height;
         return [clamp(u0, 0, 1), clamp(v0, 0, 1), clamp(u1, 0, 1), clamp(v1, 0, 1)];
       };
       const box = place(sub.extent), area = (box[2] - box[0]) * (box[3] - box[1]);
       if (!(area > 0)) continue;
-      const parts = {};
-      for (const [name, extent] of Object.entries(sub.parts ?? {})) {
+      const on = ([X, Y]) => [0.5 + (X + off) / width, 0.5 - (Y + y) / height], middle = sub.face && on(sub.face.middle), parts = {};
+      const seen = !!middle && middle.every((c) => c > 0 && c < 1) && !nearer(layer).some((l) => opaqueAt(scene, l, middle, t_s, aspect));
+      const face = seen ? { layer: layer.name, depth_m: layer.depth_m, middle, size: [sub.face.size / width, sub.face.size / height], eyes: sub.face.eyes.map((e) => e.map(on)) } : null;
+      if (seen || !sub.face) for (const [name, extent] of Object.entries(sub.parts ?? {})) {
         const p = place(extent);
         if (p[2] > p[0] && p[3] > p[1]) parts[name] = p;
       }
-      out.push({ layer: layer.name, subject: sub.subject, box, area, parts });
+      out.push({ layer: layer.name, depth_m: layer.depth_m, subject: sub.subject, box, area, parts, ...(face ? { face } : {}) });
     }
   }
   return out;
 }
 
+// The faces to be seen at lab time t_s, for face.mjs (S-FACEENG): { layer, depth_m, middle: [u, v], size: [w, h], eyes },
+// in fractions of the frame (u to the right, v down; not clipped), eyes the two points of each eye.
+export const facesAt = (scene, t_s = 0, aspect = 2 / 3) => subjectsAt(scene, t_s, aspect).flatMap((x) => x.face ?? []);
+
 // What the page shows next to the frame: the exposure in use and the circle of confusion of each layer.
 export function sceneReport(scene) {
-  const e = exposureOf(scene), lens = { ...scene.lens, aperture: e.aperture };
+  const e = exposureOf(scene), lens = lensInUse(scene);
   return {
-    preset: scene.preset, ev: scene.ev, ...(scene.meter ? { meter: scene.meter } : {}), af: scene.af, af_point: scene.af_point,
+    preset: scene.preset, ev: scene.ev, ...(scene.meter ? { meter: scene.meter } : {}), ...(scene.hot_pixels ? { hot_pixels: true } : {}), af: scene.af, af_point: scene.af_point,
     ...(scene.layers[0]?.photo ? { photo: { ...scene.layers[0].photo } } : {}),       // the user's picture: its digest and size
     lens: { ...scene.lens },
-    exposure: { mode: scene.exposure.mode, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, comp_ev: scene.exposure.comp_ev, ev_offset: +e.ev_offset.toFixed(2), clipped: e.clipped },
-    layers: scene.layers.map((l) => ({ name: l.name, depth_m: l.depth_m, speed: l.speed, coc_mm: +cocMm(lens, l.depth_m).toFixed(4) })),
+    exposure: { mode: scene.exposure.mode, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, comp_ev: scene.exposure.comp_ev, ev_offset: +e.ev_offset.toFixed(2), clipped: e.clipped, ...(e.noise ? { noise: e.noise } : {}) },
+    layers: scene.layers.map((l) => ({ name: l.name, depth_m: l.depth_m, speed: l.speed, coc_mm: +cocMm(lens, l.depth_m).toFixed(4),
+      ...(l.subject ? { subject: l.subject, x_m: l.x_m, y_m: l.y_m } : {}), ...(l.marks ? { marks: l.marks } : {}) })),
   };
 }

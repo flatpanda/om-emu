@@ -21,7 +21,7 @@ import { show } from '../util/show.mjs';
 export const SESSION_FORMAT = 'om-emu session', SESSION_VERSION = 1;
 // the play options a session depends on, with their defaults (host/playcli.mjs ACTIONS; test_sessionlog.mjs compares)
 export const SAVED_ARGS = Object.freeze({ lang: 'en', device: 'tft', a15: 'auto', start: 'shooting', tab: '7,1,1', idle: 'wall', touch: 'gui',
-  us_clock: 'lab', hdmi: 'off', usb: 'cable', audio: 'auto', rotate: 'auto', sleep: 'off', take: 'auto', cpu2: 'auto', irq: 'any', cpu3: 'auto', cpu1: 'auto', mvr: 'stand-in', wifi: 'stand-in', loader: 'stand-in', time: 'machine',
+  us_clock: 'lab', hdmi: 'off', usb: 'cable', audio: 'auto', rotate: 'auto', sleep: 'off', take: 'auto', cpu2: 'auto', irq: 'any', cpu3: 'auto', cpu1: 'auto', mvr: 'stand-in', wifi: 'stand-in', c3d: 'stand-in', loader: 'stand-in', time: 'machine',
   insn_ns: null, camapp: 'auto', play_native: 'auto', creative_dial: null, held: Object.freeze([]), no_bgdraw: false, compose: 'boundary', debug_api: false,
   x_mutant: null });
 const PAGE_FIELDS = ['client', 'cseq', 't_client'];
@@ -29,6 +29,10 @@ const PAGE_FIELDS = ['client', 'cseq', 't_client'];
 const AS_IS = ['model', 'firmware', 'stand_ins', 'assumptions_in_use', 'lens_model', 'patch_audit', 'nvram', 'carried', 'card_out', 'card_locked', 'card', 'card2', 'inputs_dropped', 'cpu_faults'];
 const NOT_COMPARED = ['idle', 'time', 'camapp', 'debug_api'];     // a replay's own (idle), player.mjs's refusals, one-sided
 
+// --c3d native is an option of another om-emu (xulfr's fork: the OpenVG library replaced in software), under the same
+// name in its logs' args: the reason to refuse such a log under either --c3d of this one, or null
+export const replayOtherC3d = (file, doc) => (doc?.args?.c3d === 'native'
+  ? `--replay ${file}: the session ran with --c3d native, another om-emu's drawing of the C3D screens, which this one does not have (--c3d stand-in or model): refused` : null);
 const isDict = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 const fileName = (p) => String(p).split(/[/\\]/).at(-1);
@@ -112,6 +116,8 @@ export function replayFileRefusal(file, text, a, lens) {
   if (doc.inputs_dropped) return `--replay ${file}: the first ${show(doc.inputs_dropped)} inputs of the session are not in it (the player keeps the last 20,000): refused, the rest does not repeat the session (its session.jsonl, where the play server wrote one, has them all)`;
   if (doc.format !== SESSION_FORMAT) return null;
   if (doc.version !== SESSION_VERSION) return `--replay ${file}: a saved session of version ${show(doc.version)}, not ${SESSION_VERSION}: refused`;
+  const otherC3d = replayOtherC3d(file, doc);
+  if (otherC3d !== null) return otherC3d;
   const run = savedArgs(a), args = savedArgs(isDict(doc.args) ? doc.args : {});
   const other = Object.keys(SAVED_ARGS).filter((k) => !NOT_COMPARED.includes(k) && !same(args[k], run[k]));
   if (args.debug_api && !run.debug_api) other.push('debug_api');

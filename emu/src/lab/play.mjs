@@ -82,6 +82,7 @@ import { Cpu2, CPU2_QUANTUM } from './cpu2.mjs';
 import { Cpu3 } from './cpu3.mjs';
 import { Cpu1, Cpu1Alone, CPU1_ALONE } from './cpu1.mjs';
 import { BootLoader } from './loader.mjs';
+import { C3dNative, c3dRefusal } from './c3dnative.mjs';
 import { INSN_NS_DEFAULT } from '../dev/sched.mjs';
 import { labSoundArea, STAND_IN as SOUNDRES } from './soundres.mjs';
 import { DisplayQueue } from './dispq.mjs';
@@ -1939,10 +1940,19 @@ export class PlaySession extends N.NavSession {
     if (cpu3 === 'native' && !E143_FAMILY.includes(MODEL)) throw new ValueError(`--cpu3 native: ${MODEL}'s CPU 3 addresses are not read (E143, E146 and E147 only, src/lab/cpu3.mjs)`);
     if (cpu3 === 'native' && !cpu2Native) throw new ValueError('--cpu3 native: needs CPU 2 native (--cpu2 auto or native, not under --strict cache)');
     const cpu3Native = cpu3 === 'native' || (cpu3 === 'auto' && E143_FAMILY.includes(MODEL) && cpu2Native);
+    // the C3D driver's own tasks and library on the C3D core's model (--c3d stand-in|model, off by default; src/lab/
+    // c3dnative.mjs, docs/hle-gaps/4.12.md 4.12.2): two of its tasks are CPU 1's, so model asks for a native CPU 1 too
+    const c3d = opts.c3d ?? 'stand-in', whyC3d = c3dRefusal(c3d, opts.cpu1);
+    if (whyC3d !== null) throw new ValueError(whyC3d);
+    if (c3d === 'model') {
+      if (!env.nand) throw new ValueError('--c3d model: the drawing\'s pictures are read from the camera\'s whole NAND, which this host does not give (env.nand: the .BIN, checks/lib/env.mjs loadNandBin; bin/play.mjs does)');
+      opts.cpu1 = 'native';
+    }
     // CPU 1 natively (--cpu1 auto|stand-in|native; E143, and E146 and E147 since 2026-12-23; src/lab/cpu1.mjs,
     // docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27): a further core beside CPU 2's (and CPU 3's), which it needs native;
     // auto (the default since 2026-12-02) is native where CPU 2 is native on E143_FAMILY and stand-in otherwise
-    // the bodies of CPU1_ALONE have it only where asked for (native), without a native CPU 2 (H-CPU1ALONE, 4.6.37)
+    // the bodies of CPU1_ALONE have it only where asked for (native, or --c3d model above, which sets it), without a native
+    // CPU 2 (H-CPU1ALONE, 4.6.37)
     const cpu1 = opts.cpu1 ?? 'auto';
     if (!['auto', 'stand-in', 'native'].includes(cpu1)) throw new ValueError(`cpu1 ${show(cpu1)}: auto, stand-in or native`);
     const cpu1Alone = CPU1_ALONE.includes(MODEL) && cpu1 === 'native';
@@ -2163,6 +2173,8 @@ export class PlaySession extends N.NavSession {
     this.cpu2 = null;              // --cpu2 native (cpu2.mjs): CPU 2 on the machine's second core, from the bring-up on
     this.cpu3_native = cpu3Native;
     this.cpu3 = null;              // --cpu3 native (cpu3.mjs): CPU 3 on a third core, from the bring-up on
+    this.c3d_native = c3d === 'model';
+    this.c3d = null;               // --c3d model (c3dnative.mjs): the C3D driver's tasks, from the bring-up on
     this.cpu1_native = cpu1Native;
     this.cpu1 = null;              // --cpu1 native (cpu1.mjs): CPU 1 on a further core, from the bring-up on
     // the session's sound for the host (audio.mjs): only where the host plays it (env.onAudio, the players' pages)
@@ -2448,6 +2460,7 @@ export class PlaySession extends N.NavSession {
     if (fact('power.task', null) != null) this.power_task_bring_up();     // (null or undefined: no power task)
     if (MODEL_INFO.field_sensors && o.mutant !== 'no-pressinit') this.sensors_bring_up();   // H-PRESSINIT (E129, E132, E145)
     if (this.resnand_runs()) this.resnand_bring_up();      // USTART_L's loader, before its lens data cache load
+    if (this.c3d_native) { this.c3d = new C3dNative(this); this.c3d.bring_up(); }   // the boot's stage 2 starts; the application starts after
     const resnandSkipped = MODEL_INFO.res_nand && !this.resnand ? 'H-RESINIT not run: the host gives no env.nand, the resource tables stay 0' : null;
     // H-AUDSTART before the lens's start (lens.mjs: its inits, then H-LENSON and lab time until the lens is ready):
     // the boot starts AUD_MAIN in USTART3 (0x501e950b), and the lens's camera-on is TAKE_FUNC_CP's request to
@@ -2470,6 +2483,7 @@ export class PlaySession extends N.NavSession {
     if (this.power_manager && (later === 'on' || (later !== 'off' && laterReady(lab)))) this.power_manager.later = laterInits(this, this.power_manager.tid);
     this.end('play-bring-up', 'bring-up', [], [], { idle_codes: this.idle_codes.map(h8), ...(this.uiin_init && { uiin_init: this.uiin_init }), ...(this.uiin_start && { uiin_start: this.uiin_start }), ...(this.storage && { storage: { ...this.storage.status(), log: this.storage.take_log() } }),
       ...(this.nand_ctl && { nand_ctl: { ...this.nand_ctl.status(), log: this.nand_ctl.take_log() } }),
+      ...(this.c3d && { c3d: this.c3d.status() }),
       ...(this.resnand && { resnand: { ...this.resnand.status(), log: this.resnand.take_log() } }), ...(resnandSkipped && { resnand: { skipped: resnandSkipped } }),
       ...(lab.fw_version === undefined && { fw_version: { skipped: 'S-FWVERSION not run: the host gives no env.romTail, the firmware version stays 0' } }),
       ...(this.lens && { lens: { ...this.lens.status(), log: this.lens.take_log() } }),

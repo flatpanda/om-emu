@@ -4,9 +4,14 @@
 // and the refusals: an unknown register, byte mask, value, blend mode, copy flag, path segment and query, each by name.
 // Then the machine's own device through its registers (c3dBoardUnits, per model): what is at 0x9c200000 on E137, E144,
 // E148 and E143, the interrupts' lines, a machine snapshot restored twice at each stage of a frame, the stop after a
-// refusal. No list, table or image of a camera is in here, and no firmware runs.
-//   [OM_EMU_MODEL=E137] node emu/test/test_c3dcore.mjs
-//   OM_EMU_MODEL=E137|E144|E148 node emu/test/test_c3dcore.mjs --default   (a default session writes nothing to the model)
+// refusal. No list, table or image of a camera is in here, and no firmware runs in those two.
+// Then a play session (c3dSession, E137, E144, E148; the model's .BIN is needed, for the drawing's pictures): --c3d
+// model (src/lab/c3dnative.mjs), Color Creator opened by the camera's keys and drawn by the firmware's own tasks and
+// library on the model, in the frame the display shows, over the live view and over none. Controls, each of which must
+// lose what the check looks for: the drawing's tasks not started, its pictures not read, and the default session. And what
+// the option refuses, on another body (E143) that alone.
+//   [OM_EMU_MODEL=E137] node emu/test/test_c3dcore.mjs [--default | --session | --again | --repeat] [--frames DIR]
+//   (--default: a default session with the menu, playback, a picture and the mode dial, which writes nothing to the model)
 import { createMachine } from '../src/machine.mjs';
 import { BUS, ld32, st32 } from '../src/core/mem.mjs';
 import { BOARD, boardKnows } from '../src/fw/board.mjs';
@@ -14,6 +19,7 @@ import { MODEL } from '../src/fw/model.mjs';
 import { Player } from '../src/lab/player.mjs';
 import { PLAYER_PARSER } from '../scenarios/session_replay.mjs';
 import { C3d, RUN_NS } from '../src/dev/c3d.mjs';
+import { hex8 as h8 } from '../src/util/hex.mjs';
 import { Core, f24, wordOf24, wordOf, texelAt } from '../src/dev/c3dcore.mjs';
 
 const tester = () => { const bad = []; let checks = 0; return { bad, get checks() { return checks; }, ok: (c, what) => { checks++; if (!c) bad.push(what); } }; };
@@ -587,6 +593,459 @@ export async function c3dDefault() {
   return { checks: t.checks, bad: t.bad, said: t.said };
 }
 
+// ---- Color Creator in a play session
+// the keys from the shooting screen to it, and where its wheel's centre is on the 720 x 480 screen (X: each body's frame)
+// (E144's and E148's keys are those of emu/test/test_c3dvg.mjs in xulfr's fork, xulfr/om-emu at 45867e50)
+const SCREEN = {
+  E137: { keys: ['ok', 'right', 'right', 'right', 'ok', ...Array(7).fill('right'), 'info'], at: [560, 240] },
+  E144: { keys: ['ok', 1500, 'right', 'right', 'right', 600, 'ok', 900, ...Array(7).fill('right'), 'info', 900], at: [560, 240] },
+  E148: { keys: ['ok', 'ok', 1500, ...Array(7).fill('right'), 900, 'down', 900], at: [550, 240] },
+};
+// the places the start rules read (src/fw/facts-c3d.mjs c3dStart, resLoaderEntry), read by hand from each body's block (D):
+// the module inits in the boot's order, the four starts, DMP_RD_MGR's entry, the resource loader
+const PLACES = {
+  E137: [[0x50c07a04, 0x50c06978, 0x50c04aed, 0x50c076f0, 0x50c05055], [0x5017c9c7, 0x5017c9e2, 0x5017c9fd, 0x5017ca18], 0x511a5070, 0x50145a44],
+  E144: [[0x50cb0210, 0x50caf5c8, 0x50cada54, 0x50cafefc, 0x50cadeef], [0x501901b7, 0x501901d2, 0x501901ed, 0x50190208], 0x513c3870, 0x50157432],
+  E148: [[0x50cafeed, 0x50caf2a5, 0x50cad913, 0x50cafbd9, 0x50caddae], [0x50191867, 0x50191882, 0x5019189d, 0x501918b8], 0x513c3870, 0x50157d16],
+};
+// the loader's two flash reads that no update holds, [address, bytes], read by hand from each body's loader (D)
+const ERASED = { E137: [['0x47a80000', 1024], ['0x40600000', 1024]], E144: [['0x463c0000', 1024], ['0x40600000', 1024]], E148: [['0x46620000', 1024], ['0x40600000', 1024]] };
+// the keys that open it again, which the menu does at the item it was left at (X)
+const AGAIN = { E137: ['ok', 900, 'ok', 900, 'info', 900], E144: ['ok', 900, 'ok', 900, 'info', 900], E148: ['ok', 900, 'ok', 900] };
+// C3D_EXE's queue, read by hand in each body's object-name table (D)
+const EXE_QUEUE = { E137: 0x100f, E144: 0x100f, E148: 0x100f };
+// the library's allocator (D, by hand): its two heaps' block lists (12 bytes each; a block's next at +4, size at +24, free
+// at +28) and the count of its users, which the drawing's start raises and its end lowers. A start that finds no user makes
+// the heaps anew, so only their state before that, after an end, shows whether all of it was given back
+const HEAP = { E137: [0x6241bab8, 0x61ec7c48], E144: [0x624382bc, 0x61e6f1cc], E148: [0x6248683c, 0x61e6f1cc] };
+const OPENINGS = 22, OFF_AFTER = 11;                  // --repeat: how often it is opened, and the camera off and on after
+const LISTS = 18, ENDS = 16;                          // a frame's command lists and those that end a run (X, the three)
+const RIM = 110, HOLE = 50, BETWEEN = 41, BAND = 92, DISC = 118;    // radii in the picture: its coloured edge, its clear middle, that between the circles of Vivid -1 (49) and -2 (33), the shaded band, its outside
+
+// The dials: one step at a time with `gap` ms of lab time after each; with fast every dial's steps in one turn, which the
+// lab gives no time between. r.unread: the steps the lab took back because the GUI had not read them (play.mjs dial_input)
+const STEP_MS = 500, QUICK_MS = 40;
+async function creator({ c3d = 'model', mutant = null, live = true, gap = STEP_MS, fast = false }) {
+  const { loadImage, loadBlock, loadNand, loadNandBin, createHash } = await import('../checks/lib/env.mjs');
+  const { memoryCard } = await import('../src/lab/sdcard.mjs');
+  const { C3dStandIn } = await import('../src/lab/c3d.mjs');
+  const { ycc_to_rgb } = await import('../src/lab/display.mjs');
+  const nand = c3d === 'model' ? await loadNandBin({ any: true }) : loadNand();
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, c3d, x_mutant: mutant },
+    { rom: loadImage(), resBlock: loadBlock(), nand, createHash, wallClock: () => performance.now() / 1000, card: memoryCard({}) });
+  const r = { frames: {}, asked: 0, unread: [], error: null }, { sync, started } = C3dStandIn.prototype;
+  C3dStandIn.prototype.sync = function (...a) { r.asked += 1; return sync.apply(this, a); };       // S-C3D
+  C3dStandIn.prototype.started = function (...a) { r.asked += 1; return started.apply(this, a); }; // S-C3DREQ
+  try {
+    pl.open_session();
+    const s = pl.session, idle = (ms) => s.idle_slice(s.lab.lab_time() + ms * 1e6);
+    const press = (id) => { for (const [edge, ms] of [['down', 150], ['up', 500]]) { s.key(id, edge); s.camapp.pump(); idle(ms); } };
+    const dial = (name, n) => {
+      for (const step of fast ? [n] : Array(n).fill(1)) { const u = s.dial_input(name, step).dial_unread; if (u) r.unread.push(u); s.camapp.pump(); idle(fast ? STEP_MS : gap); }
+      if (gap < STEP_MS) idle(STEP_MS);
+    };
+    const shot = (name) => { const [w, h, ycc] = s.frame('boundary'); r.frames[name] = [w, h, Uint32Array.from(ycc, (v) => { const [R, G, B] = ycc_to_rgb(v & 0xffffff); return (R << 16 | G << 8 | B) >>> 0; })]; };
+    idle(1500);
+    if (live) { pl.run_input({ type: 'scene', change: { liveview: true } }); idle(500); }
+    try {
+      for (const k of SCREEN[MODEL].keys) if (typeof k === 'number') idle(k); else press(k);
+      shot('open');
+      dial('main', 2); shot('hue');
+      dial('sub', 3); shot('vivid');
+    } catch (e) { r.error = e.message.slice(0, 300); }
+    const dev = s.lab.sim.m.devices.c3d;
+    Object.assign(r, { counts: { ...dev.counts }, touched: dev.clockRegs.size + dev.regs.size, refused: dev.refused ?? null, standIn: s.camapp.c3d ? s.camapp.c3d.draws : null, used: pl.stand_ins_in_use(),
+      native: s.c3d?.status() ?? null, core1: !!s.cpu1 });
+  } finally { Object.assign(C3dStandIn.prototype, { sync, started }); try { pl.close_session(); } catch { /* closed */ } }
+  return r;
+}
+
+// what --c3d model refuses, each by name: [[what, the error or null]]
+async function creatorRefusals() {
+  const { loadImage, loadBlock, createHash } = await import('../checks/lib/env.mjs'), out = [];
+  const cases = SCREEN[MODEL] ? [['--cpu1 stand-in', { cpu1: 'stand-in' }, /two of the C3D tasks are CPU 1's/], ['no NAND', {}, /whole NAND/]] : [[MODEL, {}, new RegExp(`${MODEL}'s C3D core is not modelled`)]];
+  for (const [what, opts, want] of cases) {
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', c3d: 'model', ...opts }, { rom: loadImage(), resBlock: loadBlock(), nand: null, createHash, wallClock: () => performance.now() / 1000 });
+    let e = null;
+    try { pl.open_session(); } catch (x) { e = x.message; } finally { try { pl.close_session(); } catch { /* not open */ } }
+    out.push([what, want.test(e ?? ''), e]);
+  }
+  // bin/play.mjs says it in one line before its server starts
+  const { spawnSync } = await import('node:child_process'), [what, opts, want] = cases[0];
+  const r = spawnSync(process.execPath, [new URL('../bin/play.mjs', import.meta.url).pathname, '--no-browser', '--nvram', 'off', '--card', 'off', '--c3d', 'model', ...(opts.cpu1 ? ['--cpu1', opts.cpu1] : [])], { encoding: 'utf8', timeout: 60000 });
+  out.push([`${what} on play.mjs's command line`, r.status === 1 && r.stdout === '' && r.stderr.trim().split('\n').length === 1 && want.test(r.stderr), `${r.status} ${r.stderr.trim()}`]);
+  return out;
+}
+
+// reading a frame around the wheel's centre
+function lookAt() {
+  const [cx, cy] = SCREEN[MODEL].at;
+  const rgb = (f, x, y) => { const v = f[2][y * f[0] + x]; return [v >>> 16 & 255, v >>> 8 & 255, v & 255]; };
+  const ring = (rad, turns) => turns.map((d) => [Math.round(cx + rad * Math.sin(d * Math.PI / 180)), Math.round(cy - rad * Math.cos(d * Math.PI / 180))]);
+  // twelve directions between the picture's marks (each 60 degrees) and clear of the line of dots, which is near 0
+  const DIRS = Array.from({ length: 12 }, (_, k) => 15 + 30 * k);
+  const far = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+  const hue = ([r, g, b]) => { const m = Math.max(r, g, b), d = m - Math.min(r, g, b); return d < 60 ? null : (60 * (m === r ? (g - b) / d : m === g ? 2 + (b - r) / d : 4 + (r - g) / d) + 360) % 360; };
+  // the picture's edge: every direction coloured, and the hue going round once. under: how many directions may lie under
+  // the handle, which the dials take to the edge: it is smaller than the space between two, so the edge 15 degrees to
+  // one side of it at least is coloured
+  const wheel = (f, under = 0) => {
+    const all = ring(RIM, DIRS).map(([x, y]) => hue(rgb(f, x, y))), hs = all.filter((h) => h !== null);
+    const bare = DIRS.filter((d, k) => all[k] === null && ring(RIM, [d - 15, d + 15]).every(([x, y]) => hue(rgb(f, x, y)) === null));
+    if (hs.length < all.length - under || bare.length) return { hs: all, ok: false };
+    const steps = hs.map((h, i) => { const d = (hs[(i + 1) % hs.length] - h + 540) % 360 - 180; return d; }), way = Math.sign(steps.reduce((a, b) => a + b, 0));
+    return { hs: hs.map(Math.round), ok: Math.abs(Math.abs(steps.reduce((a, b) => a + b, 0)) - 360) < 1e-6 && steps.every((d) => d * way > 0) };
+  };
+  return { cx, cy, rgb, ring, DIRS, far, wheel };
+}
+
+export async function c3dSession(dir = null) {
+  const t = tester(), { ok } = t, notes = [], J = JSON.stringify;
+  for (const [what, good, e] of await creatorRefusals()) ok(good, `--c3d model with ${what} is refused by name: ${e}`);
+  if (!SCREEN[MODEL]) return { checks: t.checks, bad: t.bad, notes };
+  const { c3dStart, resLoaderEntry } = await import('../src/fw/facts-c3d.mjs'), { A } = await import('../src/fw/model.mjs');
+  const { loadAddress } = await import('../src/lab/resources.mjs'), { loadImage, loadBlock } = await import('../checks/lib/env.mjs');
+  const got = c3dStart(loadImage(), A(0x5002C546));
+  ok(J([got.inits, got.tasks.map((x) => x.site), got.manager, resLoaderEntry(loadImage(), loadAddress(loadBlock()))]) === J(PLACES[MODEL]), `the start's places: ${J(got)}`);
+  const { cx, cy, rgb, ring, DIRS, far, wheel } = lookAt();
+  const within = (f, g, rad) => { let n = 0; for (let y = cy - rad; y <= cy + rad; y++) for (let x = cx - rad; x <= cx + rad; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= rad * rad && far(rgb(f, x, y), rgb(g, x, y))) n++; return n; };
+  const R = { native: await creator({}), dark: await creator({ live: false }), 'no-c3dstart': await creator({ mutant: 'no-c3dstart' }), 'no-c3dsheet': await creator({ mutant: 'no-c3dsheet' }), default: await creator({ c3d: 'stand-in' }) };
+  for (const [k, r] of Object.entries(R)) for (const [n, f] of Object.entries(r.frames)) await save(dir, `${k}-${n}`, f);
+  const quick = await creator({ gap: QUICK_MS }), turned = await creator({ fast: true }), stockTurned = await creator({ c3d: 'stand-in', fast: true });
+  const { native, dark } = R, bare = R['no-c3dstart'], plain = R['no-c3dsheet'], stock = R.default;
+  for (const [k, r] of [['native', native], ['dark', dark]]) {
+    ok(!r.error && !r.refused && Object.keys(r.frames).length === 3, `${k}: Color Creator opens and both dials turn: ${r.error ?? r.refused}`);
+    const n = r.counts.copies;
+    ok(n >= 3 && r.counts.fills === n && r.counts.lists === LISTS * n && r.counts.ends === ENDS * n, `${k}: ${n} whole frames on the core: ${J(r.counts)}`);
+    for (const [name, f] of Object.entries(r.frames)) { const c = wheel(f); ok(c.ok, `${k} ${name}: the hues go round the wheel's edge once: ${J(c.hs)}`); }
+  }
+  if (t.bad.length) return { checks: t.checks, bad: t.bad, notes: [J(Object.fromEntries(Object.entries(R).map(([k, r]) => [k, { ...r, frames: Object.keys(r.frames) }])))] };
+  // the same drawing over the live view and over none
+  const a = native.frames.vivid, b = dark.frames.vivid, spots = (rad) => ring(rad, DIRS);
+  ok(spots(RIM).every(([x, y]) => far(rgb(a, x, y), rgb(b, x, y)) <= 2), `the wheel's edge covers what is behind it: ${J(spots(RIM).map(([x, y]) => far(rgb(a, x, y), rgb(b, x, y))))}`);
+  // the default session is on the same screen with no drawing (with no-c3dstart the application waits and stays on the one before)
+  const c = stock.frames.vivid;
+  const clear = spots(HOLE);
+  if (c) {
+    ok(clear.every(([x, y]) => !far(rgb(a, x, y), rgb(c, x, y))) && clear.some(([x, y]) => far(rgb(a, x, y), rgb(b, x, y)) > 20), 'the live view shows through its middle unchanged');
+    // what the scene adds to the drawing's pixel over that over black: one share of it in red, green and blue
+    const shares = spots(BAND).map(([x, y]) => { const n = rgb(a, x, y), d = rgb(b, x, y), l = rgb(c, x, y), o = rgb(b, ...clear[0]); return n.map((v, i) => (v - d[i]) / (l[i] - o[i])); });
+    ok(shares.every((q) => q.every((v) => v > 0.05 && v < 0.95) && Math.max(...q) - Math.min(...q) < 0.06), `and in part through the shaded band, the same share of each colour: ${J(shares.map((q) => q.map((v) => +v.toFixed(3))))}`);
+  } else ok(false, `the default session's screen: ${stock.error}`);
+  ok(within(native.frames.open, native.frames.hue, DISC) > 100 && within(native.frames.hue, native.frames.vivid, DISC) > 100, 'each dial moves the handle');
+  // every step arrives: the application's own labels, colour and Vivid, are the default session's after each dial. They
+  // are outside the drawing's 256 x 256 pixels, and so is all else that must be the same
+  const outside = (f, g) => { let n = 0; for (let y = 0; y < f[1]; y++) for (let x = 0; x < f[0]; x++) if ((Math.abs(x - cx) > 128 || Math.abs(y - cy) > 128) && far(rgb(f, x, y), rgb(g, x, y))) n++; return n; };
+  const names = ['open', 'hue', 'vivid'], offBy = (r, to) => names.map((n) => (r.frames[n] && to.frames[n] ? outside(r.frames[n], to.frames[n]) : null));
+  ok([native, dark, stock].every((r) => r.unread.length === 0), `every single step of the dials is read: ${J([native, dark, stock].map((r) => r.unread))}`);
+  ok(J(offBy(native, stock)) === '[0,0,0]', `the labels are the default session's when it opens and after each dial: ${J(offBy(native, stock))} pixels differ`);
+  ok(outside(stock.frames.open, stock.frames.hue) > 20 && outside(stock.frames.hue, stock.frames.vivid) > 20, 'and each dial changes them');
+  ok(!quick.error && quick.unread.length === 0 && quick.frames.vivid[2].every((v, i) => v === a[2][i]), `steps ${QUICK_MS} ms apart end in the same picture: ${quick.error ?? J(quick.unread)}`);
+  // the limit: steps with no time between them. The GUI waits for its drawing, and the lab takes back the step it has not
+  // read, and says so. The default session's drawing is answered at once, and all steps count
+  ok(!stockTurned.error && stockTurned.unread.length === 0 && J(offBy(stockTurned, stock)) === '[0,0,0]', `2 and 3 steps at once, the default session: ${stockTurned.error ?? J(offBy(stockTurned, stock))}`);
+  ok(!turned.error && turned.unread.length === 2 && turned.unread.every((u) => /after detent 2 of /.test(u)) && offBy(turned, stock)[2] > 20, `the same with the model: one step of each is taken and the rest reported: ${turned.error ?? J(turned.unread)}`);
+  // one of the two answers in a session, never both: with the driver's tasks S-C3D and S-C3DREQ are not there, and are
+  // asked nothing; without them (stock, below) they are asked, and the tasks and the core are not there
+  ok(native.standIn === null && native.asked === 0 && !native.used.some((x) => /^S-C3D(REQ|EXE|DRAW)?$|^H-C3DSTART$/.test(x)) && ['H-C3DBOOT', 'S-C3DSHEET', 'S-SMAPHF', 'H-CPU1ALONE'].every((x) => native.used.includes(x)), `the lab's stand-ins for C3D are not in a session with the driver's tasks: ${J([native.standIn, native.asked, native.used.filter((x) => /C3D/.test(x))])}`);
+  ok(native.native.tasks.length === 4 && native.native.flash_reads[1] >= 1, `the four tasks, a picture read on CPU 1: ${J(native.native)}`);
+  ok(J(native.native.erased) === J(ERASED[MODEL]), `the loader's reads of erased flash are the two known ones: ${J(native.native.erased)}`);
+  const assumed = Object.entries(R).filter(([, r]) => r.used.includes('A-C3DERASED')).map(([k]) => k);
+  ok(J(assumed) === J(['native', 'dark', 'no-c3dstart']), `A-C3DERASED is in use where the loader ran, and in no other session: ${J(assumed)}`);
+  // the controls
+  const whole = (r) => !r.error && Object.keys(r.frames).length === 3;      // a control that stopped would have no wheel either
+  ok(whole(bare) && bare.counts.lists === 0 && bare.counts.copies === 0 && Object.values(bare.frames).every((f) => !wheel(f).ok), `no-c3dstart draws no wheel: ${J([bare.counts, bare.error])}`);
+  ok(whole(plain) && plain.counts.copies > 0 && Object.values(plain.frames).every((f) => !wheel(f).ok), `no-c3dsheet draws, and no wheel: ${J([plain.counts, plain.error])}`);
+  ok(stock.standIn !== null && stock.asked > 0 && stock.touched === 0 && !stock.core1 && stock.native === null && !stock.used.some((x) => /C3DBOOT|C3DSHEET|SMAPHF/.test(x)), `the default session: S-C3D is asked, the core and CPU 1 are not there: ${J([stock.standIn, stock.asked, stock.touched, stock.core1])}`);
+  ok(Object.values(stock.frames).every((f) => !wheel(f).ok), 'and has no wheel of this drawing');
+  notes.push(J(Object.fromEntries(Object.entries(R).map(([k, r]) => [k, { counts: r.counts, asked: r.asked, standIn: r.standIn, error: r.error }]))));
+  return { checks: t.checks, bad: t.bad, notes };
+}
+
+// a player with the driver's tasks, and its inputs given through the player, so that its log has them
+// --frames DIR: a frame as a PNG
+async function save(dir, name, [w, h, px]) {
+  if (!dir) return;
+  const { pngRgba } = await import('../host/server.mjs'), { writeFileSync } = await import('node:fs');
+  writeFileSync(`${dir}/${MODEL}-${name}.png`, pngRgba(w, h, Uint8Array.from({ length: 4 * w * h }, (_, i) => (px[i >> 2] >>> [16, 8, 0, 24][i & 3]) & 255)));
+}
+async function driver() {
+  const { loadImage, loadBlock, loadNandBin, createHash } = await import('../checks/lib/env.mjs'), { memoryCard } = await import('../src/lab/sdcard.mjs');
+  const { ycc_to_rgb } = await import('../src/lab/display.mjs');
+  const nand = await loadNandBin({ any: true });
+  const player = (a = {}, env = {}) => new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, c3d: 'model', ...a },
+    { rom: loadImage(), resBlock: loadBlock(), nand, createHash, wallClock: () => performance.now() / 1000, card: memoryCard({}), ...env });
+  const shot = (pl) => { const [w, h, ycc] = pl.session.frame('boundary'); return [w, h, Uint32Array.from(ycc, (v) => { const [R, G, B] = ycc_to_rgb(v & 0xffffff); return (R << 16 | G << 8 | B) >>> 0; })]; };
+  const copies = (pl) => pl.session.lab.sim.m.devices.c3d.counts.copies;
+  let seq = 0;
+  const idle = (pl, ms) => pl.session.idle_slice(pl.session.lab.lab_time() + ms * 1e6);
+  const give = (pl, inp, ms) => { pl.apply({ ...inp, seq: seq++, t_wall: 0 }); if (pl.phase === 'error') throw new Error(pl.error); idle(pl, ms); };
+  const keys = (pl, list) => { for (const k of list) if (typeof k === 'number') idle(pl, k); else { give(pl, { type: 'key', id: k, action: 'down' }, 150); give(pl, { type: 'key', id: k, action: 'up' }, 500); } };
+  // n steps, one at a time; a step the GUI has not read is an error
+  const dial = (pl, id, n) => { for (let k = 0; k < Math.abs(n); k++) { give(pl, { type: 'dial', id, detents: Math.sign(n) }, STEP_MS); if (pl.input_error) throw new Error(pl.input_error); } };
+  return { player, shot, copies, idle, give, keys, dial };
+}
+
+// Color Creator left and opened again, playback, the camera off and on, the whole of it replayed from its log, and a
+// screen whose lists the core's model refuses
+export async function c3dAgain(dir = null) {
+  const t = tester(), { ok } = t, J = JSON.stringify, notes = [];
+  const { player, shot, copies, idle, give, keys, dial } = await driver(), { wheel } = lookAt();
+  const pl = player(), shots = {}, drawn = {};
+  const note = (name) => { shots[name] = shot(pl); drawn[name] = copies(pl); };
+  let last = null, log = null, error = null, count = 0, until = 0;
+  try {
+    pl.open_session();
+    idle(pl, 1500);
+    keys(pl, SCREEN[MODEL].keys); dial(pl, 'main', 2); note('open');
+    keys(pl, ['s1', 900]); note('left');
+    keys(pl, AGAIN[MODEL]); note('again');
+    dial(pl, 'main', 1); note('turned');
+    keys(pl, ['play', 1500]); note('play');
+    keys(pl, ['s1', 900]);
+    for (const value of [0, 1]) pl.apply({ type: 'control', op: 'power', value, seq: 1e6 + value, t_wall: 0 });
+    idle(pl, 1500);
+    keys(pl, SCREEN[MODEL].keys); dial(pl, 'main', 1); note('power');   // the settings are not kept here (no S-NVRAM): the first opening's keys
+    last = shots.power; count = copies(pl); until = pl.session.lab.lab_time();
+    log = J(pl.session_doc());
+  } catch (e) { error = e.message.slice(0, 400); } finally { try { pl.close_session(); } catch { /* closed */ } }
+  const wheels = Object.fromEntries(Object.entries(shots).map(([k, f]) => [k, wheel(f).ok]));
+  for (const [n, f] of Object.entries(shots)) await save(dir, `again-${n}`, f);
+  notes.push(J([wheels, drawn]));
+  ok(error === null && J(wheels) === J({ open: true, left: false, again: true, turned: true, play: false, power: true }), `opened, left, opened again, a dial, playback, the camera off and on: ${error ?? J(wheels)}`);
+  ok(drawn.left === drawn.open && drawn.again > drawn.left && drawn.turned > drawn.again && drawn.play === drawn.turned, `frames drawn only while it is open: ${J(drawn)}`);
+  ok(!error && shots.again[2].some((v, i) => v !== shots.turned[2][i]), 'the dial moves the handle after it was opened again');
+  if (error) return { checks: t.checks, bad: t.bad, notes };
+  // the same from the log
+  const re = player({ replay: 'd/session.json' }, { readReplay: () => log });
+  let same = null, why = null;
+  re.stopping = () => { if (re.session && same === null) { re.session.idle_slice(until); same = [shot(re), copies(re)]; } return true; };   // the time after the last input is not in a log
+  try { re.run(); } catch (e) { why = e.message.slice(0, 400); }
+  ok(why === null && same !== null && same[1] === count && same[0][2].every((v, i) => v === last[2][i]), `its log replayed ends in the same picture: ${why ?? re.error ?? J([same?.[1], count])}`);
+  // the mode dial at ART: the Art Filter's lists are not modelled
+  const art = player();
+  let said = null;
+  // the model's refusal parks core 1. The session raises it at once from an idle turn of core 1, else at the next step's
+  // end: so its own state is waited for, then a key pressed where nothing was raised yet
+  try {
+    art.open_session(); idle(art, 1500); art.session.switch_input('mode_dial', 2);
+    for (let k = 0; k < 30 && !art.session.cpu1.problem(); k++) idle(art, 100);
+    art.session.key('menu', 'down');
+  } catch (e) { said = e.message; }
+  const refused = art.session?.lab.sim.m.devices.c3d.refused ?? null;
+  try { art.close_session(); } catch { /* closed */ }
+  ok(refused !== null && said?.includes(refused), `a screen the model refuses ends the session with the model's reason: ${said}`);
+  return { checks: t.checks, bad: t.bad, notes };
+}
+
+// a long session: Color Creator opened OPENINGS times, with its dials, the menu, playback, a dial on the shooting screen and
+// a picture between, and the camera off and on in the middle; the library's memory the same at every opening
+// What the library holds while it is open: as much as at the first opening, or ONE_LESS where the screen was opened at
+// Vivid +3, its highest, and has shown no other since (X, the three). The drawing has a circle fewer at +3 (X); that
+// the library makes it at the first frame that needs it and then keeps it is inferred (I). at: [the memory, whether every
+// frame since the opening was at +3, which the test knows from its own dial steps]
+const ONE_LESS = [[2, 1, -124], [0, 0, -144]];         // of each heap: blocks, those in use, free bytes
+const VIVID = [-4, 3];                                 // its range (X, the three)
+function held(usual, at) {
+  const J = JSON.stringify, less = { users: 1, heaps: usual.heaps.map((h, i) => h && h.map((v, k) => v - ONE_LESS[i][k])) };
+  const off = at.flatMap(([m, top], i) => (J(m) === J(top ? less : usual) ? [] : [[i, top, m]]));
+  return { ok: usual.users === 1 && usual.heaps.every((h) => h?.[1] > 0) && off.length === 0, usual, off, at_top: at.filter(([, top]) => top).length };
+}
+
+export async function c3dRepeat(dir = null) {
+  const t = tester(), { ok } = t, J = JSON.stringify, notes = [];
+  const { player, shot, copies, idle, give, keys, dial } = await driver(), { wheel, ring, rgb, far, DIRS } = lookAt();
+  // [blocks, those in use, free bytes] of each heap, and the users; null for a list that is not one
+  const memory = (pl) => {
+    const sim = pl.session.lab.sim, [heads, users] = HEAP[MODEL];
+    const heap = (head) => { let n = 0, used = 0, free = 0; for (let b = sim.u32(head + 4); b !== head; b = sim.u32(b + 4)) { if (++n > 10000 || !b) return null; if (sim.u32(b + 28) === 1) free += sim.u32(b + 24); else used++; } return [n, used, free]; };
+    return { users: sim.u32(users), heaps: [heap(heads), heap(heads + 12)] };
+  };
+  const between = [(pl) => { keys(pl, ['menu', 900, 'down', 'menu', 900]); }, (pl) => { keys(pl, ['play', 1500, 'play', 900]); }, (pl) => { dial(pl, 'main', 1); dial(pl, 'sub', -1); }, (pl) => { keys(pl, ['s1', 's2', 2500]); }];
+  const run = async (pl, times) => {
+    const r = { open: [], drawn: [], closed: [], wheels: 0, opened: 0, missing: [], late: [], top: [], middle: [], sends: [], steps: 0, error: null };
+    let vivid = 0;                                     // where the dial has it, by its steps on this screen
+    try {
+      pl.open_session();
+      idle(pl, 1500);
+      const scene = () => give(pl, { type: 'scene', change: { liveview: true } }, 500);
+      scene();
+      for (let i = 0; i < times; i++) {
+        const before = copies(pl);
+        keys(pl, i % OFF_AFTER ? AGAIN[MODEL] : SCREEN[MODEL].keys);   // the settings are not kept over the power cycle (no S-NVRAM)
+        // between two frames, the first one out: within a frame the library gives blocks back and takes them again (X)
+        let late = 0;
+        while ((copies(pl) === before || pl.session.lab.sim.m.devices.c3d.counts.fills !== copies(pl)) && late < 200) { idle(pl, 10); late++; }
+        r.late.push(late); r.open.push(memory(pl)); r.top.push([vivid === VIVID[1]]);
+        const now = shot(pl), o = wheel(now, 1);
+        r.opened += o.ok;
+        if (!o.ok) { r.missing.push([i, o]); await save(dir, `repeat-open-${i}`, now); }
+        const turn = i % 5 - 2 || 3;
+        dial(pl, 'main', turn); dial(pl, 'sub', i % 2 ? 1 : -1);
+        vivid = Math.max(VIVID[0], Math.min(VIVID[1], vivid + turn)); r.top[i].push(r.top[i][0] && turn > 0);
+        const f = shot(pl), w = wheel(f, 1);
+        r.wheels += w.ok;
+        if (!w.ok) { r.missing.push([i, w]); await save(dir, `repeat-${i}`, f); }
+        r.drawn.push([memory(pl), copies(pl) - before]);
+        keys(pl, ['s1', 900]);
+        r.closed.push(memory(pl));
+        // the live view through the drawing's middle, against the screen it closes to: whole, or one even share of it where
+        // the wheel is the grey colour's, which has a shade there (0.8, X). [the share, how many points have it (the dots
+        // and the handle may cover a few), the brightest value there without the drawing]
+        const bare = shot(pl), at = ring(BETWEEN, DIRS).map(([x, y]) => [rgb(f, x, y), rgb(bare, x, y)]);
+        const shares = at.flatMap(([a, b]) => a.map((v, k) => v / b[k])).sort((a, b) => a - b), share = shares[shares.length >> 1];
+        r.middle.push([+share.toFixed(2), at.filter(([a, b]) => a.every((v, k) => Math.abs(v - share * b[k]) <= 3)).length, Math.max(...at.flatMap(([, b]) => b))]);
+        between[i % between.length](pl);
+        if (i === OFF_AFTER - 1) { r.sends.push(pl.session.c3d.status().sends); for (const value of [0, 1]) pl.apply({ type: 'control', op: 'power', value, seq: 1e6 + value, t_wall: 0 }); idle(pl, 1500); scene(); vivid = 0; }
+      }
+      r.sends.push(pl.session.c3d.status().sends);
+      r.lab_s = Math.round(pl.session.lab.lab_time() / 1e9);   // the second session's
+    } catch (e) { r.error = `opening ${r.open.length}: ${e.message.slice(0, 400)}`; } finally { r.inputs = pl.log_count; try { pl.close_session(); } catch { /* closed */ } }
+    return r;
+  };
+  const r = await run(player(), OPENINGS), same = (a) => a.length > 0 && a.every((x) => J(x) === J(a[0]));
+  notes.push(J({ ...r, open: [...new Set(r.open.map(J))].map((x) => [x, r.open.flatMap((o, i) => J(o) === x ? [i] : [])]), drawn: [...new Set(r.drawn.map(J))], closed: [...new Set(r.closed.map(J))] }));
+  ok(r.error === null && r.open.length === OPENINGS && r.opened === OPENINGS && r.wheels === OPENINGS, `opened ${r.open.length} times, the wheel there ${r.opened} times, and after the dials ${r.wheels} times: ${r.error}`);
+  ok(r.middle.length === OPENINGS && r.middle.every(([share, n, v]) => share > 0.75 && share < 1.02 && n >= 8 && v > 100), `the live view shows evenly through the drawing's middle at every opening, after a picture too: ${J(r.middle)}, of ${DIRS.length} points`);
+  const kept = held(r.open[0], r.open.map((m, i) => [m, r.top[i]?.[0]])), after = held(r.open[0], r.drawn.map(([m], i) => [m, r.top[i]?.[1]]));
+  ok(kept.ok && kept.at_top > 0, `the drawing takes the same memory of the library at every opening, but the known less where it opens at Vivid +3: ${J(kept)}`);
+  ok(after.ok && after.at_top > 0 && r.drawn.length === r.open.length && r.drawn.every(([, n]) => n >= 3), `and after the dials, the less only where it stayed at +3: ${J(after)}, ${J(r.drawn.map(([, n]) => n))} frames`);
+  ok(r.closed.length === OPENINGS && same(r.closed) && r.closed[0].users === 0 && r.closed[0].heaps.every((h) => h && h[1] === 0 && h[2] > 0), `and all of it is given back at every close, no block in use: ${J([...new Set(r.closed.map(J))])}`);
+  ok(r.sends.length === 2 && r.sends.every((s) => J(Object.keys(s)) === J([`0x${EXE_QUEUE[MODEL].toString(16)} command 2`])) && r.sends.reduce((n, s) => n + Object.values(s)[0], 0) === OPENINGS, `the driver's own synchronous sends are its ends alone, one a close: ${J(r.sends)}`);
+  // the control: the lab answers the end, and the memory stays taken
+  const c = await run(player({ x_mutant: 'no-c3dend' }), 2);
+  notes.push(J(c));
+  ok(c.error === null && c.wheels === 1 && c.closed[0].users > 0 && c.closed[0].heaps.some((h) => h?.[1] > 0) && !same(c.open), `no-c3dend: the memory is not given back and the second opening has no wheel: ${c.error ?? J([c.wheels, c.closed, c.open])}`);
+  return { checks: t.checks, bad: t.bad, notes };
+}
+
+// the start's and the loader's rules (src/fw/facts-c3d.mjs c3dStart, resLoaderEntry, resLoaderOutside), the option's and the
+// flash reads' refusals (src/lab/c3dnative.mjs), firmware-free: a block with their forms, and one edit per refusal
+// the flash layer's two sides with nothing below them, for one 8-byte access at 0x1000: 'N bytes' or the refusal's text
+function flashSides(c, C3dNative, below = null) {
+  let hook = null, stop = null;
+  const got = [], write = (a, b) => { got.push(`${b.length} bytes`); }, lab = { hooks: { has: () => below !== null }, hook: (a, f) => { hook = f; }, wrap: (a, make) => { hook = make(below); }, sim: { write } };
+  const n = Object.assign(Object.create(C3dNative.prototype), c, { access: { access: 0x5003b76c }, lab, reads: [0, 0], s: { cpu1: { add_stop: (a, f) => { stop = f; }, finish: () => null } } });
+  n.serve_flash();
+  const one = (run) => { got.length = 0; try { return run() ?? got[0]; } catch (e) { return `${e.constructor.name}: ${e.message}`; } };
+  return { cpu0: (op) => one(() => hook({ finish: () => null }, { a0: 0, a1: 0x1000, d0: 8, d1: op, mdr: 0x50000000 })),
+    cpu1: (op) => one(() => stop({ R: Object.assign(Array(16).fill(0), { 0: 8, 1: op, 5: 0x1000, 11: 0x50000000 }), write, park: (why) => why })) };
+}
+export async function c3dStartUnits() {
+  const t = tester(), { ok } = t, J = JSON.stringify;
+  const { c3dStart, c3dExeQueue, resLoaderEntry, resLoaderOutside } = await import('../src/fw/facts-c3d.mjs'), { C3dNative, c3dRefusal, placed } = await import('../src/lab/c3dnative.mjs');
+  const { FirmwareError } = await import('../src/lab/errors.mjs');
+  const BASE = 0x60021020, TAST = 0x5100, L = 0x2000, LOAD = 0x44000000, NAMES = { C3D: 0x7001, C3D_EXE_BRIDGE: 0x7011, C3D_EXE: 0x7031, C3D_UPDATE: 0x7041, DMP_RD_MGR: 0x7061 }, S = 0x4100, INITS = [0x5200, 0x5210, 0x5220, 0x5230, 0x5240], WORDS = BASE + 0x7100;
+  const D = (o) => 0x50000000 + o;
+  const made = (edit = () => {}) => {
+    const g = new Uint8Array(0x10000).fill(0xff), le = (v) => [v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24];
+    const put = (o, ...b) => { g.set(b.flat(), o); return o + b.flat().length; }, call = (o, to, a, b) => put(o, 0xdd, le(to - o), a, b);
+    put(0xb6, 0xfc, 0xdc, le(0x600210f9), 0xf0, 0xf4);
+    for (const [n, o] of Object.entries(NAMES)) put(o - 1, 0, [...n].map((c) => c.charCodeAt(0)), 0);
+    for (const o of [...INITS, 0x6000, L]) put(o - 3, 0xdf, 0, 0);      // each function comes after a return
+    // a log mark with its argument, the five inits, the four starts
+    let o = call(put(S - 48, 0xfc, 0xdc, le(BASE + 0x7061)), 0x5180, 0x00, 0x04);
+    for (const i of INITS) o = call(o, i, 0x00, 0x04);
+    Object.keys(NAMES).slice(0, 4).forEach((n, i) => { o = call(put(o, 0xfc, 0xac, le(WORDS + 2 * i), 0x18), TAST, 0xff, 0x00); o = call(put(o, 0xfc, 0xdc, le(BASE + NAMES[n])), 0x5180, 0x80, 0x08); });
+    put(0x4800, 0xfc, 0xdc, le(BASE + NAMES.DMP_RD_MGR), 0x80, 0x02, 0x04, 0xfc, 0xdd, le(BASE + 0x6000));
+    // the resource loader: its opening and a call of it, its two reads outside the update, the index read, its slots
+    call(0x1800, L, 0x00, 0x04);
+    put(L, 0x00, 0xfc, 0x81, le(0xa2000000), 0xfc, 0x81, le(0xa2000004), 0xfc, 0x81, le(0xa2000008));
+    const read = (o, at, n) => call(put(o, 0xfc, 0xdc, le(at), 0xf1, 0xe1, 0x2c, n & 255, n >> 8, 0x2d, 0x01, 0x01), 0x5300, 0xff, 0x00);
+    read(L + 0x20, 0x47a80000, 1024);
+    put(read(L + 0x60, 0x40600000, 1024), 0xfc, 0x80, le(0xa2000010), 0x2d, 0xf9, 0x03);
+    put(L + 0x300, 0xfc, 0xdc, le(LOAD), 0x2c, 0x00, 0x08);
+    const slot = (o, at) => put(o, 0xfc, 0xcc, le(at), 0xdd, le(0x5400 - o - 6), 0, 0, 0xfc, 0x81, le(0xa2000020), 0xfc, 0xa4, le(0xa2000024), 0xfc, 0xc8, le(0x1000));
+    slot(L + 0x340, 0xa4000000);
+    put(L + 0x380, 0xa0, 0x00, 0xc9, 0x0b, 0xcb, 0xfc, 0xcc, le(0xa4100000), 0xca, 0x0a, 0xcb, 0xcb, 0xfc, 0xcc, le(0xa4200000));
+    slot(L + 0x3c0, 0xa4300000);
+    edit(g, put);
+    return g;
+  };
+  const why = (fn) => { try { return J(fn()) ?? 'undefined'; } catch (e) { return `${e.constructor.name}: ${e.message}`; } };
+  const start = (edit) => why(() => c3dStart(made(edit), D(TAST))), entry = (edit) => why(() => resLoaderEntry(made(edit), LOAD)), outside = (edit) => why(() => resLoaderOutside(made(edit), D(L)));
+  const at = (k) => S - 48 + 13 + 35 + 27 * k;           // the k-th start
+  const le = (v) => [v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24], to = (k, o) => (g) => { const c = at(0) - 7 * (INITS.length + 1 - k); g.set(le(o - c), c + 1); };   // the k-th init's call goes to o
+  ok(start() === J({ inits: INITS.map(D), tasks: ['C3D', 'C3D_EXE_BRIDGE', 'C3D_EXE', 'C3D_UPDATE'].map((name, i) => ({ name, site: D(at(i)), word: WORDS + 2 * i })), manager: D(0x6000) }), `the inits, the starts and the manager are read: ${start()}`);
+  ok(start((g) => { for (const n of ['C3D', 'C3D_EXE_BRIDGE', 'C3D_EXE', 'C3D_UPDATE']) g[NAMES[n]] = 0x58; }) === 'undefined', 'a block that starts none of the four gives nothing');
+  for (const [what, edit, want] of [['another task in the third place', (g) => { g[NAMES.C3D_EXE] = 0x58; }, /c3dStart: the starts from .* are C3D, C3D_EXE_BRIDGE, X3D_EXE/],
+    ['no C3D before the other three', (g) => { g[NAMES.C3D] = 0x58; }, /c3dStart: C3D_EXE_BRIDGE, C3D_EXE, C3D_UPDATE started from \S+, and no C3D before/],
+    ['a gap between two starts', (g) => { g.copyWithin(at(3) + 1, at(3), at(4)); g[at(3)] = 0xcb; }, /c3dStart: the starts from/],
+    ...INITS.map((_, k) => [`the ${k + 1}. init's call gone`, (g) => { g[at(0) - 7 * (INITS.length - k)] = 0xcb; }, new RegExp(`c3dStart: ${INITS.length - 1 - k} module inits right before the start at ${h8(D(at(0)))}, with no log mark before them, want 5`)]),
+    ['a sixth init', (g) => { const o = at(0) - 42; g.copyWithin(o - 13, o - 6, o + 7); g.copyWithin(o, at(0) - 7, at(0)); }, new RegExp(`c3dStart: 6 module inits right before the start at ${h8(D(at(0)))}, want 5`)],
+    ['a log mark without its argument', (g) => { g[at(0) - 48] = 0xcb; }, /c3dStart: 6 module inits .*, with no log mark before them, want 5/],
+    ['an init after the block\'s end', to(3, 0x10010), /c3dStart: module init 3, 0x50010010, .*: outside the block/],
+    ['an init before the block\'s start', to(3, -0x10), /c3dStart: module init 3, 0x4ffffff0, .*: outside the block/],
+    ...INITS.map((_, k) => [`init ${k + 1} calling itself`, to(k + 1, at(0) - 7 * (INITS.length - k)), new RegExp(`c3dStart: module init ${k + 1}, .*: inside the calls it is read from`)]),
+    ['an init at the log mark\'s argument', to(1, S - 48), /c3dStart: module init 1, .*: inside the calls it is read from/],
+    ['an init at the last start\'s mark', to(5, at(3) + 26), /c3dStart: module init 5, .*: inside the calls it is read from/],
+    ['an init at the manager\'s creation', to(2, 0x4800), /c3dStart: module init 2, .*: inside the calls it is read from/],
+    ['an init in the middle of a function', to(2, 0x5211), /c3dStart: module init 2, 0x50005211, .*: not after a return/],
+    ['one init twice', to(2, INITS[0]), /c3dStart: the module inits, DMP_RD_MGR's entry and OlyTaSt are not 7 places/],
+    ...[['zero', 0, 'outside the block'], ['past the end', BASE + 0x10000, 'outside the block'], ['at its own creation', BASE + 0x4800, 'inside the calls it is read from'], ['in the middle of a function', BASE + 0x6001, 'not after a return']].map(([what, v, reason]) => [`a manager's entry ${what}`, (g) => { g.set(le(v), 0x480b); }, new RegExp(`c3dStart: DMP_RD_MGR's entry, .*: ${reason}`)]),
+    ['a manager\'s creation cut off by the block\'s end', (g) => { g.copyWithin(0xfff4, 0x4800, 0x480c); g[0x4806] = 0xcb; }, /c3dStart: 0 creations of DMP_RD_MGR/],
+    ...[['zero', 0], ['past the run-time copy', BASE + 0xffff], ['inside the starts', BASE + S], ['of the next task', WORDS + 2], ['at an odd address', WORDS + 1]].map(([what, v]) => [`an id word ${what}`, (g) => { g.set(le(v), at(0) + 2); }, /c3dStart: the id words of the starts from \S+ are not 4 even places/]),
+    ['no creation of the manager', (g) => { g[0x4806] = 0xcb; }, /c3dStart: 0 creations of DMP_RD_MGR/],
+    ['two creations of the manager', (g) => { g.copyWithin(0x4900, 0x4800, 0x4810); }, /c3dStart: 2 creations of DMP_RD_MGR/]]) ok(want.test(start(edit)), `${what} is refused by name: ${start(edit)}`);
+  ok(entry() === J(D(L)) && outside() === J([{ at: 0x47a80000, n: 1024 }, { at: 0x40600000, n: 1024 }]), `the resource loader and its two reads outside the update: ${entry()}, ${outside()}`);
+  const again = (g, to) => { g.set([0xdd, to - 0x1820 & 255, to - 0x1820 >> 8, 0, 0, 0x00, 0x04], 0x1820); };
+  ok(entry((g) => { again(g, L); }) === J(D(L)), `two calls of the one loader are fine: ${entry((g) => { again(g, L); })}`);
+  const two = entry((g) => { g.copyWithin(L + 0x100, L, L + 0x90); again(g, L + 0x100); });
+  ok(two.includes('resLoaderEntry: calls go to 2 openings') && two.endsWith(`want 1: ${h8(D(L))}, ${h8(D(L + 0x100))}`), `two loaders are refused, both named: ${two}`);
+  ok(/resLoaderEntry: no call goes to a loader's opening/.test(entry((g) => { g[0x1800] = 0xcb; })), 'a loader nothing calls is refused by name');
+  for (const [what, edit, want] of [['that returns right after its opening', (g) => { g.set([0xdf, 0x00, 0x04], L + 19); }, 'its instructions do not run to that read'],
+    ['that returns right before the read', (g) => { g.set([0xdf, 0x00, 0x04], L + 0x2f0); }, 'its instructions do not run to that read'],
+    ['that is not after a return', (g) => { g[L - 3] = 0xcb; }, 'not after a return']]) {
+    const x = entry(edit); ok(x.includes(`resLoaderEntry: the loader's opening at ${h8(D(L))} before the index read at ${h8(D(L + 0x300))}: ${want}`), `a loader ${what} is refused by name: ${x}`);
+  }
+  ok(/resLoader: 0 index reads/.test(entry((g) => { g[L + 0x300] = 0xcb; })), 'and one without its index read');
+  ok(/resLoaderOutside: of the 2 reads .*, 0 look for a tag/.test(outside((g) => { g[L + 0x60 + 21] = 0xcb; })) && /resLoaderOutside: of the 1 reads/.test(outside((g) => { g[L + 0x20] = 0xcb; })), 'and one whose tagged read, or the read before it, is not there');
+  for (const [what, edit, want] of [['after a return', (g) => { g.set([0xdf, 0x00, 0x04], L + 0x50); }, /of the 1 reads .*, 0 look for a tag/], ['of nothing', (g) => { g.set([0, 0], L + 0x29); }, /are not two places of the flash/],
+    ['outside the flash', (g) => { g.set(le(0x48000000), L + 0x22); }, /are not two places of the flash/], ['of one place twice', (g) => { g.set(le(0x47a80000), L + 0x62); }, /are not two places of the flash/],
+    ['too short for its tag', (g) => { g.set([0xf9, 0x03], L + 0x69); }, /are not two places of the flash/]]) ok(want.test(outside(edit)), `a read ${what} is refused by name: ${outside(edit)}`);
+  // the lab's own errors of them
+  const rule = (m) => () => { throw m; };
+  ok(why(() => placed(rule(new Error('x: y')))) === 'FirmwareError: --c3d model: x: y' && why(() => placed(rule(new TypeError('z')))) === 'TypeError: z', 'a rule\'s refusal is a FirmwareError, a bug stays one');
+  ok(/^FirmwareError: --c3d model: /.test(why(() => new C3dNative({ lab: { image: made() } }))), 'and so is that of a block the start is not in');
+  // --repeat's rule of the memory at the openings
+  const full = { users: 1, heaps: [[4, 2, 1000], [2, 1, 2000]] }, less = { users: 1, heaps: [[2, 1, 1124], [2, 1, 2144]] }, leak = { users: 1, heaps: [[5, 3, 876], [2, 1, 2000]] };
+  ok(held(full, [[full, false], [full, false], [less, true]]).ok && ![[[leak, false]], [[less, false]], [[full, true]], [[{ users: 2, heaps: full.heaps }, false]]].some((m) => held(full, m).ok), 'the memory held: a block more, less where it did not open at +3, no less where it did, and a second user are each found');
+  // C3D_EXE's queue: the block's task table, C3D's queue, and CPU 1's run of queues by id from 1
+  const names = (edit = () => {}) => {
+    const g = new Uint8Array(0x1000), rec = (o, n, id) => { g.set([...n].map((c) => c.charCodeAt(0)), o); g[o + 24] = id & 255; g[o + 25] = id >> 8; };
+    rec(0x100, 'C3D', 0x43); rec(0x11a, 'C3D_EXE', 2); rec(0x200, 'C3D', 158);
+    ['A_ONE', 'C3D_UPDATE', 'C3D_EXE', 'A_FOUR'].forEach((n, i) => rec(0x300 + 26 * i, n, i + 1));
+    edit(g, rec);
+    return why(() => c3dExeQueue(g, 158));
+  };
+  ok(names() === J(0x1003) && /c3dExeQueue: 0 records of C3D's queue 158/.test(names((g) => { g[0x200] = 0x58; })) && /and no C3D_EXE after it/.test(names((g) => { g[0x334] = 0x58; })) && [(g) => { g[0x318] = 9; }, (g) => { g[0x34c] = 0; }].every((e) => /not in a run by id from 1/.test(names(e))), `C3D_EXE's queue by its name: ${names()}`);
+  for (const [what, edit, want] of [['a second C3D_EXE after C3D\'s record', (g, rec) => rec(0x500, 'C3D_EXE', 1), /1 records of C3D's queue 158, want 1, and 2 C3D_EXE after it/], ['a run that begins before C3D\'s record', (g, rec) => { rec(0x200, 'X', 1); rec(0x21a, 'C3D', 158); rec(0x234, 'C3D_EXE', 3); g[0x334] = 0x58; }, /not in a run by id from 1 after C3D's/],
+    ['a record of the run without a name', (g) => g.fill(0, 0x300, 0x318), /not in a run by id from 1/], ['a name with bytes after its end', (g) => { g[0x310] = 1; }, /not in a run by id from 1/], ['an id of more than 12 bits', (g) => { g[0x34d] = 0x10; }, /\(id 4099\) is not in a run by id from 1/]]) ok(want.test(names(edit)), `${what} is refused by name: ${names(edit)}`);
+  // the driver's own synchronous sends: to C3D_EXE's queue alone, from its tasks alone
+  const lt = { tid: 1, tcb: (id) => 0x1000 + id, current: () => 0x1043 }, n = Object.assign(Object.create(C3dNative.prototype), { s: { opts: {}, lab: { lt } }, own: [0x43], sends: {}, exe_queue: 0x100f });
+  ok(n.own_send(0x100f, 2) === true && J(n.sends) === J({ '0x100f command 2': 1 }) && /^FirmwareError: H-C3DBOOT: a synchronous send of the C3D driver's to queue 0x1d command 6: only C3D_EXE's, 0x100f, is known/.test(why(() => n.own_send(0x1d, 6))) && J(n.sends) === J({ '0x100f command 2': 1 }), `the driver's send to another queue is refused by name: ${why(() => n.own_send(0x1d, 6))}`);
+  lt.current = () => 0x1099;
+  ok(n.own_send(0x100f, 2) === false && n.own_send(0x1d, 6) === false, 'another task\'s sends are not the driver\'s');
+  // the option
+  const body = c3dRefusal('model', 'auto');
+  ok(c3dRefusal('stand-in', 'auto') === null && /c3d "native": stand-in or model/.test(c3dRefusal('native', 'auto')) && (SCREEN[MODEL] ? body === null && /CPU 1's/.test(c3dRefusal('model', 'stand-in')) : new RegExp(`${MODEL}'s C3D core is not modelled`).test(body)), `the option's refusals: ${body}`);
+  // the flash reads: erased flash for the two known reads while the loader runs, and for nothing else
+  const c = Object.assign(Object.create(C3dNative.prototype), { nand: { read: (a, n) => (a === 0x1000 ? new Uint8Array(n).fill(7) : null) }, outside: [{ at: 0x47a80000, n: 1024 }, { at: 0x40600000, n: 1024 }], loading: true, erased: [] });
+  const flash = (a, n, op = 0x101) => why(() => { const b = c.flash(a, n, op); return b === null ? null : [b.length, b[0]]; });
+  ok(flash(0x1000, 8) === '[8,7]' && flash(0x47a80000, 1024) === '[1024,255]' && flash(0x40600000, 1024) === '[1024,255]' && J(c.erased) === J([['0x47a80000', 1024], ['0x40600000', 1024]]), `the update's bytes, and erased flash at the two reads: ${J(c.erased)}`);
+  ok([[0x47a80000, 512], [0x47a80400, 1024], [0x50000000, 1024]].every(([a, n]) => new RegExp(`^FirmwareError: S-C3DSHEET: the resource loader reads ${n} bytes at 0x${a.toString(16)}, which the update does not hold`).test(flash(a, n))) && c.erased.length === 2, `another length or place is refused by name: ${flash(0x47a80400, 1024)}`);
+  c.loading = false;
+  ok(flash(0x47a80000, 1024) === 'null' && flash(0x9999, 0) === '[0,null]', 'after the loader neither is erased flash, and a read of nothing is answered');
+  // the access's other operations, each left to what is below, at an address the update holds, on both CPUs
+  const other = [0x100, 0x102, 0x1ff, 0x200, 0x201, 0, 0x10100, 0x10101, 0xdead0101];
+  ok(other.every((op) => flash(0x1000, 8, op) === 'null' && flash(0x1000, 0, op) === 'null'), `no operation but 0x101 is answered: ${other.map((op) => flash(0x1000, 8, op))}`);
+  const sides = flashSides(c, C3dNative), withFs = flashSides(c, C3dNative, (h, r) => `below: 0x${r.d1.toString(16)}`);
+  ok(sides.cpu0(0x101) === '8 bytes' && sides.cpu1(0x101) === '8 bytes' && other.every((op) => [sides.cpu0(op), sides.cpu1(op)].every((x) => x.includes(`S-C3DSHEET: flash access 0x${op.toString(16)} of 8 bytes at 0x00001000`))) && sides.cpu1(0x1ff).includes('only its read 0x101 is answered'),
+    `and each is refused by name on CPU 0 and on CPU 1: ${sides.cpu0(0xdead0101)}; ${sides.cpu1(0x10100)}`);
+  ok(withFs.cpu0(0x101) === '8 bytes' && withFs.cpu0(0x102) === 'below: 0x102', 'and where the file layer\'s stand-in is below, it gets them');
+  return { checks: t.checks, bad: t.bad };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--default')) {
     const r = await c3dDefault();
@@ -594,7 +1053,22 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`the default session and ${MODEL}'s C3D core: ${r.checks - r.bad.length}/${r.checks} checks${r.said ? `; asked of C3D: ${r.said}` : ''}`);
     process.exit(r.bad.length ? 1 : 0);
   }
-  const sets = [['c3d', c3dUnits()], [`c3d on ${MODEL}'s machine`, c3dBoardUnits()]];
+  const argv = process.argv.slice(2);
+  if (argv.includes('--again') || argv.includes('--repeat')) {
+    const k = argv.indexOf('--frames'), r = await (argv.includes('--repeat') ? c3dRepeat : c3dAgain)(k < 0 ? null : argv[k + 1]);
+    for (const x of r.notes) console.log('  ', x);
+    for (const x of r.bad) console.log('  FAIL', x);
+    console.log(`Color Creator ${argv.includes('--repeat') ? 'many times' : 'again'} on ${MODEL}'s C3D core: ${r.checks - r.bad.length}/${r.checks} checks`);
+    process.exit(r.bad.length ? 1 : 0);
+  }
+  if (argv.includes('--session')) {
+    const k = argv.indexOf('--frames'), r = await c3dSession(k < 0 ? null : argv[k + 1]);
+    for (const x of r.notes) console.log('  ', x);
+    for (const x of r.bad) console.log('  FAIL', x);
+    console.log(`Color Creator on ${MODEL}'s C3D core: ${r.checks - r.bad.length}/${r.checks} checks`);
+    process.exit(r.bad.length ? 1 : 0);
+  }
+  const sets = [['c3d', c3dUnits()], [`c3d on ${MODEL}'s machine`, c3dBoardUnits()], ['its start\'s rules', await c3dStartUnits()]];
   for (const [name, { checks, bad }] of sets) { for (const b of bad) console.log('  FAIL', b); console.log(`${name}: ${checks - bad.length}/${checks} checks`); }
   process.exit(sets.some(([, r]) => r.bad.length) ? 1 : 0);
 }

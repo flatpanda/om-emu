@@ -11,7 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Worker, MessageChannel } from 'node:worker_threads';
-import { REPO, loadImage, createHash, scpuEnv, exitFor, overlayPatches, patchedFirmware } from '../checks/lib/env.mjs';
+import { REPO, loadImage, loadNandBin, createHash, scpuEnv, exitFor, overlayPatches, patchedFirmware } from '../checks/lib/env.mjs';
 import { PatchRefused, patchLine } from '../src/fw/patch.mjs';
 import { startUnloaded, unloadedLine, startSecReady } from '../src/lab/patchaudit.mjs';
 import { secReadyLine, secReadyReport } from '../src/lab/secready.mjs';
@@ -20,10 +20,11 @@ import { RuntimeError, ValueError } from '../src/lab/errors.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
-import { Player, replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayLensRefusal, lensAsked, lensOption, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
+import { Player, replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayC3dRefusal, replayLensRefusal, lensAsked, lensOption, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
 import { replayModelRefusal, replayFileRefusal, replayCards, replayPhotos } from '../src/lab/sessionfile.mjs';
 import { readScenePhoto } from './scenephoto.mjs';
 import { photoDoc } from '../src/lab/scenephoto.mjs';
+import { c3dRefusal } from '../src/lab/c3dnative.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
@@ -82,6 +83,7 @@ export const ACTIONS = [
   { opt: '--mvr', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // MOV_COMMAND 1, 2 and 16 (src/lab/mvrec.mjs)
   { opt: '--wifi', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the wireless manager on CPU 1 (src/lab/wifimgr.mjs)
   { opt: '--loader', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the section loads by the firmware (src/lab/loader.mjs)
+  { opt: '--c3d', type: 'str', choices: ['stand-in', 'model'], default: 'stand-in' },   // the C3D driver's own tasks and library (src/lab/c3dnative.mjs)
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine-owned time (src/dev/sched.mjs; the default since 2026-12-03)
   { opt: '--insn-ns', type: 'int', default: null, metavar: 'NS' },                 // --time machine's rate (A-INSNTIME)
   { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)
@@ -255,6 +257,22 @@ export async function main(argv) {
   if (whyCamapp !== null) {
     report(`${PROG}: ${whyCamapp}`);
     return 1;
+  }
+  // and of a session whose session.json names another --c3d (replayC3dRefusal, the Player's too)
+  const whyC3d = replayText === null ? null : replayC3dRefusal(a.replay, replayText, a.c3d);
+  if (whyC3d !== null) {
+    report(`${PROG}: ${whyC3d}`);
+    return 1;
+  }
+  // --c3d model on a body, with a --cpu1 or without a .BIN that does not do: the session would refuse it (PlaySession,
+  // the lab worker's loadNandBin), after the server's start
+  if (a.c3d === 'model') {
+    let why = c3dRefusal(a.c3d, a.cpu1);
+    if (why === null) try { await loadNandBin({ any: true }); } catch (e) { why = `--c3d model: ${e.message}`; }
+    if (why !== null) {
+      report(`${PROG}: ${why}`);
+      return 1;
+    }
   }
   // and of a session whose session.json names another lens, or none (replayLensRefusal, the Player's too)
   const whyLens = replayText === null ? null : replayLensRefusal(a.replay, replayText, lensAsked({}));

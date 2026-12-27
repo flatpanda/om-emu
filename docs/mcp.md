@@ -86,7 +86,11 @@ held between the calls, for as long as you like, until a `resume`:
 
 `break:mem:ADDR:LEN:w` stops at a write to memory by any core (`watch.core`), and `trace:PC` or `trace:mem:ADDR:LEN`
 records the hits in the later steps without stopping. What is armed stays armed over a `restart`. The ops of `om_debug`
-are the live debug route's (`emu/README.md`, "The debug API"), and their fields go in `args`. Its `disasm` needs
+are the live debug route's (`emu/README.md`, "The debug API"), and their fields go in `args`: `trace` with `{"vsc":
+"vsc.log"}` writes the stores to the display controller's registers to a file, whose path is taken from the directory
+the server was started in, not from `om_start`'s `out`. The file is buffered, so read it once the trace is off (`trace`
+with `{"off": true}`). Unlike a breakpoint, a `trace` file ends with the session too (a `restart`, a power cycle, an
+error that stops the camera, `om_stop`); arm it again after, which empties a file of the same name. `disasm` needs
 `tools/mn10300-objdump`.
 
 A code address is taken in the disassembly's notation (`0x5.......`) or as run, and comes back in the notation as `pc`; in

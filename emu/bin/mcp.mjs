@@ -82,7 +82,7 @@ export const TOOLS = [
   }, ['address']),
   tool('om_debug', 'The debugger: registers, single steps, stack, tasks. Breakpoints are om_step tokens: break:PC or break:mem:ADDR:LEN:w arms one, and the step that meets it returns with status.paused; '
     + 'the firmware stays held between calls while you look with om_debug, om_mem and om_screenshot, until om_step resume. break:off disarms. '
-    + 'Ops: regs; reg {name}; setReg {name, value}; setRegs {regs}; step {n} (at a stop); stack {words}; tasks; state; disasm {addr, n}; trace; standins {limit}; cpu2; stderr; stats.', {
+    + 'Ops: regs; reg {name}; setReg {name, value}; setRegs {regs}; step {n} (at a stop); stack {words}; tasks; state; disasm {addr, n}; trace {vsc: FILE, filter: {vsc: {changed: true, channels: [N], regs: [NAME or offset]}}} (the stores to the display controller\'s registers; also exec, mmio, irq; {off: true} ends them and completes the files); standins {limit}; cpu2; stderr; stats.', {
     op: str('The op.'), args: { type: 'object', description: 'The op\'s fields, such as {"n": 4} for step.' },
   }, ['op']),
   tool('om_port', 'Translate OM-1 (E143) firmware addresses that om-emu uses to the running model.', { addresses: list('E143 addresses, such as ["0x502d00f1"].') }, ['addresses']),

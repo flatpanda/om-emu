@@ -13,7 +13,7 @@ import { Intc, setIrqTrace } from './dev/intc.mjs';
 import { snapshotDevices, restoreDevices, devicesBytes } from './debug/snapshot.mjs';
 import { Clock, Timer } from './dev/timer.mjs';
 import { Scheduler, MachineTime, CoreWake } from './dev/sched.mjs';
-import { Vsc } from './dev/vsc.mjs';
+import { Vsc, setVscTrace } from './dev/vsc.mjs';
 import { Bus } from './dev/bus.mjs';
 import { Engine } from './dev/engine.mjs';
 import { Stub } from './dev/stub.mjs';
@@ -709,6 +709,8 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
     setMmioTrace(fn, others = false) { live(); mem.setMmioTrace(fn, others); },   // others: fn ignores core 0's accesses
     // Interrupt trace: fn(0, irq, level, pc, insns) per presentation, fn(1, level, pc, insns) per acceptance.
     setIrqTrace(fn) { live(); setIrqTrace(fn); },
+    // VSC register-write trace: fn(channel, offset, value, old, now) per CPU store the VSC took (dev/vsc.mjs).
+    setVscTrace(fn) { live(); setVscTrace(fn); },
     // Watchpoints: [{id, lo, hi (exclusive), kind: 1 read, 2 write, 3 access, stop}] (per virtual address; [] clears).
     // A stopping hit inside a continue ends it with 'watch' after the accessing instruction (watchHit()); a logging hit
     // is appended to the watch log (drainWatchLog(), or onLog(record) when given) and changes nothing else. With the

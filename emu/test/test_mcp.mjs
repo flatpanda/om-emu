@@ -6,7 +6,8 @@
 //   mcpSession  (firmware, E143) a camera through the server: the boot's picture, a menu and its texts, a failed expect
 //               and a refused control with the next call going on, a lab error with nothing but restart after it, a
 //               second om_start, om_stop; settings, memory and om_port (on E147 too: an address left in place, a moved
-//               one, one with no place and one the lab does not name); a breakpoint held over several calls (registers, single
+//               one, one with no place and one the lab does not name); the VSC register-write
+//               trace of a key's screen; a breakpoint held over several calls (registers, single
 //               steps, a refused key), let go with the same picture as a run without it, om_stop at one; a start with a
 //               lens and the HDMI port, the HDMI output's picture, a picture taken and looked at on the card, an empty
 //               slot; nvram "default" on a patched build and on the stock one, each its own file; a client that
@@ -201,6 +202,12 @@ export async function mcpSession() {
     ok(w0.doc?.hex === 'ffffffff' && w1.doc?.hex === '0102a304' && w2.doc?.hex === '0102a304ffff', `om_mem: ${w0.text} ${w1.text} ${w2.text}`);
     const wb = await s.tool('om_mem', { address: 'here' }), po = await s.tool('om_port', { addresses: ['0x502d00f1'] });
     ok(wb.bad && /address: a number/.test(wb.text) && po.doc?.addresses[0].address === '0x502d00f1', `om_mem, a bad address; om_port on E143: ${wb.text} ${po.text}`);
+
+    // the VSC register-write trace through om_debug: its lines in the file once it is off
+    const log = path.join(tmp, 'vsc.log'), t0 = await s.tool('om_debug', { op: 'trace', args: { vsc: log, filter: { vsc: { changed: true } } } });
+    const t1 = await s.tool('om_step', { tokens: ['menu'] }), t2 = await s.tool('om_debug', { op: 'trace', args: { off: true } }), lines = fs.readFileSync(log, 'utf8').trimEnd().split('\n');
+    ok(!t0.bad && !t1.bad && !t2.bad && lines.every((l) => /^vsc core [0-3] of 0,1,2,3 ch [0-3] \+0x[0-9a-f]{4} (\w+|\(no name\)) = [0-9a-f]{8} was [0-9a-f]{8} (holds [0-9a-f]{8} )?pc [0-9a-f]{8} insns \d+$/.test(l)),
+      `om_debug trace {vsc}: ${lines.length} lines, ${lines[0]}; ${t0.text.slice(0, 200)} ${t1.text.slice(0, 200)}`);
 
     // a second om_start closes the first camera
     const b = await s.tool('om_start', { wait_ms: 0 });

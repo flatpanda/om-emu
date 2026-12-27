@@ -105,7 +105,7 @@ export async function liveUnits() {
     bad({ op: 'trace', exec: 'x.log', from: 1, filter: { exec: { from: 2 } } }, /both/, 'from given twice');
     bad({ op: 'trace', mmio: 'x.log', filter: { mmio: { dir: 'x' } } }, /dir/, 'mmio filter dir x');
     bad({ op: 'trace', irq: 'x.log', filter: { irq: { irqs: 7 } } }, /irqs: a list/, 'irq filter irqs as a number');
-    bad({ op: 'trace', irq: 'x.log', filter: { dma: {} } }, /not exec, mmio or irq/, 'a filter of no trace');
+    bad({ op: 'trace', irq: 'x.log', filter: { dma: {} } }, /not exec, mmio, irq or vsc/, 'a filter of no trace');
     // an attached Debugger: a lab's watch log carries lab_ns and n; the attached Protocol's refusals
     const lab = Debugger.attach(d.sim, { lab: {} });
     lab.watch([{ lo: 0xa2100000, len: 4, kind: 'w', action: 'log' }]);

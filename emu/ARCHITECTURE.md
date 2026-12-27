@@ -55,6 +55,7 @@ harness  Simulator  (in-process gdbstub text: 'g'/'G'/'c'/'s'; Stats + HarnessDi
 machine  createMachine(): board address map, device wiring, cont/resume/step, snapshot/restore, generation guard
            |
 core     cpu.mjs (R, S, step)   interp.mjs (decode cache, run, TB-look irq timing)   mem.mjs (page tables, buffer, DIRTY)
+         wcore.mjs (run()'s inner loop in WebAssembly)   warm.mjs (every form run once before the first machine)
 dev      intc  timer(+Clock)  vsc/vsccompose  engine  bus  stub  scpu   (debug windows + doorbell MMIO in guest space)
            by board: img*, pwrdom, cic (ciccodec), encoder, uart, vdec (h264), nand   by option: hdmi, dwc3 (usb), audio, ispins, snor
 sub-CPU  core/m4/ (Cortex-M4; reference and decode-cache tiers)  core/m4/periph/ (STM32L4 peripherals, board, Stm32l4 machine)   apart from the lab: bin/m4smoke, bin/scpu
@@ -194,6 +195,20 @@ In order of authority:
   the same with a version per 256-byte page of each backing buffer (flash and its boot alias share theirs): a write
   makes a code page's version new, and a decoded instruction hits only at the version it was decoded at
   (`src/core/m4/dcache.mjs`, `bus.mjs`).
+- **One inner loop in WebAssembly, and nothing else.** `src/core/wcore.mjs` writes the bytes of a small module by hand:
+  it runs decoded instructions that are register operations or fast-path RAM and ROM accesses, on the same registers,
+  page tables and decode cache (views of one `WebAssembly.Memory`, `src/core/mem.mjs`). It leaves before anything else
+  (a device, a fault, a breakpoint, a due interrupt look, the budget's end) and `run()`'s JavaScript loop does that
+  instruction, so no other part of the lab knows of it. In an E143 start 98.9 % of the instructions run in it (X,
+  2026-12-26). It is a second implementation of 69 forms: `test/test_wcore.mjs` holds each to `step()`, and a change to
+  `step()` or to a form must keep it passing. A machine with a mutant stays in the JavaScript loop, and so do calls,
+  returns and PSW writes under a strict fetch guard, which has to see each of them run.
+- **Warm-up.** V8 compiles `step()` and `run()` for the forms it has met and discards the code at the next new one.
+  `src/core/warm.mjs` runs every form on a scratch memory before a realm's first machine (about 50 ms).
+- **The image rules' answers are kept.** A start asks about 20 rules that scan the whole image. On node `ruleOf()`
+  (`src/fw/rules.mjs`) keeps their answers in `emu/out/rules/` (`host/rulestore.mjs`), under the digest of the image, of
+  V8's version and of all of `src/fw`, `src/lab`, `src/util` and `src/core`, for the stock image alone. A key must name
+  every argument of its rule. `OM_RULES=off` runs every rule.
 - **Precise faults.** Every instruction completes all its memory accesses before it writes registers, with a defined
   count rule, so the state after a fault is well defined and a retry is reliable (`src/core/cpu.mjs`). A 400,000-state
   `step()` against `run(1)` differential found no divergence and caught an injected mutant (`test/test_core.mjs`).

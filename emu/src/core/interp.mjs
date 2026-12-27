@@ -14,9 +14,9 @@
 // visits a translation-block executor's main loop would make, refusals a-e) was removed on 2026-12-14.
 import { Fault, CODEPG, RP, WP, WMEM, PAGES64, BUF_SIZE, table, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
 import { assume, A_UNDEF } from './cpufaults.mjs';
-import { buildLoop, H, ZERO } from './wcore.mjs';
+import { buildLoop, H, ZERO, WIN } from './wcore.mjs';
 import { R, S, D0, A0, SP, PC, PSW, MDR, savedRegs, LIR, LAR, FAULT, UNDEF, HAZ, Z, N, C, V, CC_USES, ccEval, cv, s8, s16, insnLength,
-  step, CV, FG } from './cpu.mjs';
+  step, CV, FG, PT } from './cpu.mjs';
 
 export const RUN_BP = 1, RUN_FAULT = 2, RUN_LIMIT = 3, RUN_VISIT = 4;
 const NEAR_LIMIT = 64;   // within this many instructions of insn-limit every instruction runs on its own
@@ -396,7 +396,15 @@ const CCT = CC_USES.map((_, cc) => { let t = 0; for (let f = 0; f < 16; f++) if 
 let HELPERS = true;                                               // step()'s own forms in the loop too (setLoopHelpers)
 export function setLoopHelpers(on) { HELPERS = on; }
 const LOOP = new WebAssembly.Instance(new WebAssembly.Module(buildLoop({ R: R.byteOffset, RP: RP.byteOffset, WP: WP.byteOffset,
-  BPH: BPH.byteOffset, CODEPG: CODEPG.byteOffset, SLOTS: SLOT.byteOffset, LISTS: LISTS.byteOffset, pages: PAGES64 })), { e: { m: WMEM } }).exports.run;
+  BPH: BPH.byteOffset, CODEPG: CODEPG.byteOffset, SLOTS: SLOT.byteOffset, LISTS: LISTS.byteOffset, bits: CBITS, pages: PAGES64 })), { e: { m: WMEM } }).exports.run;
+// An instruction in a PSW write window gets its slot too (the loop runs the window): step() fetches the same bytes next and
+// meets the same fault, so only a fetch from a device is its own.
+function slotOf(pc) {
+  const i = (pc ^ (pc >>> 13)) & CMASK;
+  if (ctag[i] === pc && cver0[i] === chunkVer[cch0[i]] && (cch1[i] < 0 || cver1[i] === chunkVer[cch1[i]])) return;
+  decode(pc, i);
+  MMIO = false;
+}
 function fillSlot(i, pc, op, p, k, x, y, imm, len) {
   const D = (n) => 4 * (D0 + n), A = (n) => 4 * (A0 + n), sp = 4 * SP;
   let h = 0, rx = 0, ry = 0, v = imm, ex = 0;
@@ -428,14 +436,14 @@ function fillSlot(i, pc, op, p, k, x, y, imm, len) {
     case K.SUBI32_D: f('SUBI', D(x)); break; case K.SUBI32_A: f('SUBI', A(x)); break;
     case K.AND_DD: f('AND', D(x), D(y)); break; case K.OR_DD: f('OR', D(x), D(y)); break; case K.XOR_DD: f('XOR', D(x), D(y)); break;
     case K.ANDI_D: f('ANDI', D(x)); break; case K.ORI_D: f('ORI', D(x)); break; case K.XORI_D: f('XORI', D(x)); break; case K.BTSTI: f('BTSTI', D(x)); break; case K.NOT_D: f('NOT', D(x)); break;
-    case K.BCC: f('BCC', CC_USES[x]); ex = CCT[x]; break; case K.LCC: f('LCC', CC_USES[x]); ex = CCT[x]; break; case K.BRA: f('BRA', 0); break;
+    case K.BCC: f('BCC', CC_USES[x] | WIN); ex = CCT[x]; break; case K.LCC: f('LCC', CC_USES[x] | WIN); ex = CCT[x]; break; case K.BRA: f('BRA', 0); break;
     case K.SETLB: f('SETLB', 0); v = cv(pc + 1, 4); break;
     case K.UDFMULI: f('MULQI', D(x)); break;
     case K.SHIFTI: f(y === 0 ? 'SHLI' : y === 1 ? 'LSRI' : 'ASRI', D(x)); break; case K.SHIFTR: f(imm === 0 ? 'SHL' : imm === 1 ? 'LSR' : 'ASR', D(x), D(y)); break;
     case K.LDX_W: idx('LDX32', D(x)); break; case K.STX_W: idx('STX32', D(x)); break; case K.LDX_A: idx('LDX32', A(x)); break; case K.STX_A: idx('STX32', A(x)); break;
     case K.LDX_B: idx('LDX8', D(x)); break; case K.STX_B: idx('STX8', D(x)); break; case K.LDX_H: idx('LDX16', D(x)); break; case K.STX_H: idx('STX16', D(x)); break;
     case K.JMP_A: f('JMP', A(x)); break; case K.RETS: f('RETS', 0); break;
-    case K.FB: if (HELPERS && !FORCE_FB) helper(); break;
+    case K.FB: case K.FBM: if (HELPERS && !FORCE_FB) helper(); break;
   }
   function helper() {                                             // step()'s forms (cpu.mjs), the frequent ones
     const s = (p >> 2) & 3, d = p & 3;
@@ -454,10 +462,11 @@ function fillSlot(i, pc, op, p, k, x, y, imm, len) {
     } else if (op === 0xf2) {
       if (p >> 4 === 4) f('MULS', D(d), D(s)); else if (p >> 4 === 5) f('MULU', D(d), D(s));
       else if (p >= 0xe0 && p < 0xe4) f('MOV', D(d), 4 * MDR); else if (p >= 0xe4 && p < 0xe8) f('GETPSW', D(d));
-      else if ((p & 0xf3) === 0xf2) f('MOV', 4 * MDR, D(s));
+      else if ((p & 0xf3) === 0xf2) f('MOV', 4 * MDR, D(s)); else if ((p & 0xf3) === 0xf3) f('SETPSW', D(s));
     } else if (op === 0xf6 && p < 0x20) f(p < 0x10 ? 'UMULH' : 'UMUL', D(d), D(s));
     else if (op === 0xfa && p >= 0xf0 && p <= 0xfb) { f(p < 0xf4 ? 'BITSET' : p < 0xf8 ? 'BITCLR' : 'BTST8', 0, A(d)); v = s8(cb(pc + 2)); ex = cb(pc + 3); }
     else if ((op === 0xfa || op === 0xfc) && p === 0xff) { f('BSR', 0); v = op === 0xfa ? s16(cv(pc + 2, 2)) : cv(pc + 2, 4); }
+    else if (op === 0xfa && (p === 0xfc || p === 0xfd)) { f(p === 0xfc ? 'ANDPSW' : 'ORPSW', 0); v = cv(pc + 2, 2) & 0xffff; }
     else if (op === 0xfe && (p & 0x7f) <= 2) {
       const w = p & 0x80 ? 2 : 4;
       f((p & 3) === 0 ? 'BITSET' : (p & 3) === 1 ? 'BITCLR' : 'BTST8', 0, ZERO); v = w === 2 ? cv(pc + 2, 2) & 0xffff : cv(pc + 2, 4); ex = cb(pc + 2 + w);
@@ -528,7 +537,7 @@ export function run(budget = Infinity, resumed = false, kick = false) {
     for (;;) {
       if (loop !== null && R[HAZ] === 0 && !S.irqWait && !S.kick && !CUT) {
         const room = most - S.insns;
-        if (room >= 1) { const n = loop(room > 0x7ffffffe ? 0x7ffffffe : room); if (n !== 0) S.insns += n; }
+        if (room >= 1) { const n = loop(room > 0x7ffffffe ? 0x7ffffffe : room, !S.irqReq && PT === null ? 1 : 0); if (n !== 0) S.insns += n; }
       }
       const pc = R[PC];
       if (BPH[pc & 0xffff] !== 0) {
@@ -538,6 +547,7 @@ export function run(budget = Infinity, resumed = false, kick = false) {
       }
       if ((S.insns >= lim || CUT) && !(MUT === 4 && S.insns < bud && inlineAt(pc))) { CUT = false; return RUN_LIMIT; }
       if (((R[HAZ] !== 0 || S.irqWait) && MUT !== 5) || S.insns > near) {    // one instruction on its own
+        if (loop !== null && HELPERS && R[HAZ] !== 0) slotOf(pc);
         stepAny();
         S.kick = false;                                       // it looks after itself
         if (WHIT !== null) return RUN_VISIT;                  // a debugger watchpoint (machine.mjs: a stop, no visit)

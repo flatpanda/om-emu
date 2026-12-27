@@ -201,7 +201,7 @@ export function setFetchGuard(f) { FG = f; }
 // instruction that writes the whole PSW (rti, mov Dm,PSW, and / or imm16,PSW), once nothing of it can fault, and at each accepted interrupt (its
 // level; null for an instruction). interp.mjs runs those instructions through step() and never inline. null (the
 // default): one test per PSW write, none per other instruction.
-let PT = null;
+export let PT = null;
 export function setPswTrace(f) { PT = f; }
 
 // ---- step: one instruction, all memory accesses before register writes

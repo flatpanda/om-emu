@@ -32,14 +32,17 @@ export const H = {};
 ['LEAVE', 'NOP', 'MOVI', 'MOV', 'EXTB', 'EXTBU', 'EXTH', 'EXTHU', 'ADDI', 'ADD', 'ADDQ', 'ASL2', 'SUB', 'SUBI', 'CMP', 'CMPI',
   'AND', 'OR', 'XOR', 'ANDI', 'ORI', 'XORI', 'BTSTI', 'NOT', 'CLR', 'BCC', 'BRA', 'LCC', 'SETLB', 'LD32', 'LD16', 'LD8', 'ST32', 'ST16',
   'ST8', 'LDX32', 'LDX16', 'LDX8', 'STX32', 'STX16', 'STX8', 'JMP', 'RETS', 'MULQI', 'SHL', 'LSR', 'ASR', 'SHLI', 'LSRI', 'ASRI',
-  'CALL', 'RET', 'RETF', 'MOVMST', 'MOVMLD', 'CALLA', 'BSR', 'BITSET', 'BITCLR', 'BTST8', 'BITSETR', 'BITCLRR', 'MULS', 'MULU', 'UMULH', 'UMUL', 'GETPSW'].forEach((n, i) => { H[n] = i; });
+  'CALL', 'RET', 'RETF', 'MOVMST', 'MOVMLD', 'CALLA', 'BSR', 'BITSET', 'BITCLR', 'BTST8', 'BITSETR', 'BITCLRR', 'MULS', 'MULU', 'UMULH', 'UMUL', 'GETPSW', 'SETPSW', 'ANDPSW', 'ORPSW'].forEach((n, i) => { H[n] = i; });
 
 // Byte offsets of the registers in R (cpu.mjs)
-const rSP = 32, rPC = 36, rPSW = 40, rMDR = 44, rLIR = 48, rLAR = 52, rUND = 64, rHI = 72;
+const rSP = 32, rPC = 36, rPSW = 40, rMDR = 44, rLIR = 48, rLAR = 52, rUND = 64, rHAZ = 68, rHI = 72;
 export const ZERO = 92;                    // R[23]: never written, 0 (the base of an absolute address)
 
-// locals of the loop: the parameter is the most instructions to run
-const N = 0, PC = 1, PSW = 2, UND = 3, SL = 4, A = 5, B = 6, X = 7, L = 8, Rr = 9, T = 10, U = 11, M = 12, Q = 13;
+// locals of the loop: the parameters are the most instructions to run, and whether a PSW write may run here (no request
+// pending, no PSW hook). HS: while the write window of one is open (WIN set in UND), the count left after the window;
+// N counts the window then, so the loop pays nothing for it. A form that reads a flag or the PSW leaves in the window.
+const N = 0, OK = 1, PC = 2, PSW = 3, UND = 4, SL = 5, A = 6, B = 7, X = 8, L = 9, Rr = 10, T = 11, U = 12, M = 13, Q = 14, W64 = 15, N0 = 16, HS = 17;
+export const WIN = 16;
 
 class Body {
   constructor(t) { this.t = t; this.o = []; this.d = []; }
@@ -154,6 +157,12 @@ function handlers(t) {
     else b.e(set(PSW, or(and(get(PSW), c(~3)), or(eqz(get(X)), shl(shru(get(X), c(31)), c(1))))), set(UND, or(and(get(UND), c(~15)), c(12))));
     adv(b);
   };
+  // a PSW write: not with a reserved bit, inside another's window or within three instructions of the count's end
+  const psw = (value, und) => (b) => {
+    b.brIf(or(or(eqz(get(OK)), and(get(UND), c(WIN))), lts(get(N), c(4))), 'leave');
+    b.brIf(and(tee(X, value), c(0xc0f0)), 'leave');
+    b.e(set(UND, or(und, c(WIN))), set(PSW, get(X)), set(HS, sub(get(N), c(3))), set(N, c(3))); adv(b);
+  };
   return {
     NOP: adv, MOVI: mv(o.imm), MOV: mv(o.y), EXTB: mv(ext8(o.x)), EXTBU: mv(and(o.x, c(255))), EXTH: mv(ext16(o.x)), EXTHU: mv(and(o.x, c(0xffff))),
     ADDI: addF(o.x, o.imm, true), ADD: addF(o.x, o.y, true), ADDQ: mv(add(o.x, o.imm)),
@@ -195,21 +204,24 @@ function handlers(t) {
     BTST8: bit(0), BITSET: bit(1), BITCLR: bit(2), BITSETR: bit(1, o.z), BITCLRR: bit(2, o.z),
     MULS: wide(extS, rMDR, false), MULU: wide(extU, rMDR, false), UMULH: wide(extS, rHI, true),
     UMUL: (b) => { b.e(o.setX(mul(o.x, o.y)), set(UND, or(get(UND), c(15)))); adv(b); },
-    GETPSW: mv(and(get(PSW), c(0xffff))),
+    GETPSW: (b) => { b.brIf(and(get(UND), c(WIN)), 'leave'); b.e(o.setX(and(get(PSW), c(0xffff)))); adv(b); },
+    SETPSW: psw(and(o.x, c(0xffff)), c(0)), ANDPSW: psw(and(get(PSW), o.imm), and(get(UND), o.imm)), ORPSW: psw(or(get(PSW), o.imm), and(get(UND), xor(o.imm, c(-1)))),
   };
 }
 
-// The module: run(n) runs at most n instructions from R[PC] and returns how many it ran. Before each: a count left, no
+// The module: run(n, ok) runs at most n instructions from R[PC] and returns how many it ran. Before each: a count left, no
 // filter hit (BPH: breakpoints, the watched gate pc, probes), a slot that is pc's and current.
 export function buildLoop(t) {
-  t = { ...t, w: 14 };
+  t = { ...t, w: W64 };
   const b = new Body(t), hs = handlers(t), names = Object.keys(H);
-  b.e(set(PC, reg(t, rPC)), set(PSW, reg(t, rPSW)), set(UND, reg(t, rUND)), set(15, get(N)), set(N, add(get(N), c(1))));
+  b.e(set(PC, reg(t, rPC)), set(PSW, reg(t, rPSW)), set(UND, reg(t, rUND)), set(N0, get(N)), set(N, add(get(N), c(1))));
   b.block('leave').loop('next');
   // (N is counted at the head: an instruction that leaves is counted back at the end)
-  b.brIf(eqz(tee(N, sub(get(N), c(1)))), 'leave');
+  b.iff(eqz(tee(N, sub(get(N), c(1)))));
+  b.brIf(eqz(and(get(UND), c(WIN))), 'leave');
+  b.e(set(UND, and(get(UND), c(~WIN))), set(N, get(HS))).end();
   b.brIf(l8(and(get(PC), c(0xffff)), t.BPH), 'leave');
-  b.e(set(SL, shl(and(xor(get(PC), shru(get(PC), c(13))), c(0xffff)), c(5))), set(SL, add(get(SL), c(t.SLOTS))));
+  b.e(set(SL, shl(and(xor(get(PC), shru(get(PC), c(13))), c((1 << t.bits) - 1)), c(5))), set(SL, add(get(SL), c(t.SLOTS))));
   b.brIf(ne(l32(get(SL), 0), get(PC)), 'leave');
   b.brIf(ne(l32(l32(get(SL), 12)), l32(get(SL), 16)), 'leave');
   b.brIf(ne(l32(l32(get(SL), 20)), l32(get(SL), 24)), 'leave');
@@ -222,10 +234,12 @@ export function buildLoop(t) {
   for (let i = 1; i < names.length; i++) { hs[names[i]](b); b.end(); }
   b.e([0x00]);                               // unreachable: every handler branches
   b.end().end();
-  b.e(setReg(t, rPC, get(PC)), setReg(t, rPSW, get(PSW)), setReg(t, rUND, get(UND)), sub(get(15), get(N)));
-  const code = [...vec([[...uleb(13), I32], [1, I64], [1, I32]]), ...b.o, 0x0b];
+  b.iff(and(get(UND), c(WIN)));
+  b.e(setReg(t, rHAZ, get(N)), set(N, add(get(N), get(HS))), set(UND, and(get(UND), c(~WIN)))).end();
+  b.e(setReg(t, rPC, get(PC)), setReg(t, rPSW, get(PSW)), setReg(t, rUND, get(UND)), sub(get(N0), get(N)));
+  const code = [...vec([[...uleb(13), I32], [1, I64], [2, I32]]), ...b.o, 0x0b];
   return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
-    ...section(1, vec([[0x60, 1, I32, 1, I32]])),
+    ...section(1, vec([[0x60, 2, I32, I32, 1, I32]])),
     ...section(2, vec([[...str('e'), ...str('m'), 2, 1, ...uleb(t.pages), ...uleb(t.pages)]])),
     ...section(3, vec([[0]])),
     ...section(7, vec([[...str('run'), 0, 0]])),

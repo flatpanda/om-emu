@@ -18,6 +18,7 @@
 // E146 and E147 have neither task (X, the rule: their blocks start none and hold none of the names), so nothing is done
 // there. The mutant no-cpu3face leaves all of it out: S-TAKEREQ then answers FACE_FD and refuses FACE_EXEC, as before.
 import { faceTasks } from '../fw/facts-system.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { runtime } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
@@ -28,7 +29,7 @@ import { hex8 as h8 } from '../util/hex.mjs';
 const CORE = 3, INIT_LIMIT = 200000;
 // the block's face tasks, read once per block
 const facts = new WeakMap();
-const factsFor = (img) => { if (!facts.has(img)) facts.set(img, faceTasks(img, startsFor(img))); return facts.get(img); };
+const factsFor = (img) => { if (!facts.has(img)) facts.set(img, ruleOf(img, 'faceTasks', () => faceTasks(img, startsFor(img)))); return facts.get(img); };
 
 export class FaceLab {
   constructor(cpu3) {

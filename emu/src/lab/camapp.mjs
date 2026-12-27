@@ -245,6 +245,7 @@ import * as K from './kernel.mjs';
 import { RECVIEW_E143, ZOOM_STEPS_E143, ENLARGE_STATUS_E143, CBS_E143, RELEASE_E143, TOUCH_SHOOT_E143, LENS_ZOOM_TABLE_E143, LENS_FOCUS_E143, LENS_DRIVER_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, ANIMATION_END_E143, CARD_DETECT_E143, STILL_E143, INDEX_RECORD_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, PC_PD_NAME, TAKE_REQUESTS_E143, TAKE_COMPLETE_E143, MOVIE_FRAMES_E143, MOVIE_LEFT_E143, MOVIE_TIMECODE_E143, MOVIE_FILE_E143, MOVIE_RATE_CODES, MOVIE_RATES, AF_RESULT_E143, HALF_AF_E143, TAKE_FREE_E143, SOUND_LEVEL_E143, valueAt, WIFI_MANAGER_E143 } from '../fw/facts-const.mjs';
 import { outputDeviceRequest, fixedOutput } from '../fw/facts-controls.mjs';
 import { objectNameId } from '../fw/facts-scan.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { C3dStandIn } from './c3d.mjs';
 import { BOARD } from '../fw/board.mjs';
@@ -1355,6 +1356,7 @@ const METER_FRAMES = 8, PLAN_BV = 2;
 // over ones (X, E118, E130, E144 and E148; D, E143 0x5059801f)
 const AEBKT_AUTO = { kind: 34289, count: 33409, step: 33002, at: 33425 }, AEBKT_AE = { at: 25841 };
 const AEBKT_EXPOSE = 1;
+const driveIdsOf = (image) => ruleOf(image, 'driveIds', () => driveIds(image));
 // S-EXPOSE at iAUTO: the plan's program is there the one of the scene the camera has recognized (D, E118: with the
 // setting 0x4501 at 1 and no scene mode set, the byte +8 of the current row of a ring of three 24-byte rows). A task of
 // its own evaluates it, which the lab does not run (?: its inputs are the live view's), and before anything it takes the
@@ -1956,7 +1958,7 @@ export class CamApp {
     this.frame_mode(FRAME_MODE_AF);                                                 // S-TAKEFRAME
     this.started = true;
     if (s.opts.mutant !== 'no-scenestart') {                                        // S-EXPOSE at iAUTO
-      const c = sceneStart(lab.image);
+      const c = ruleOf(lab.image, 'sceneStart', () => sceneStart(lab.image));
       lab.call(c.init, { d0: c.scene }, null, c.save, 200000);
     }
     this.expose_deferred = this.expose() === null;                                  // S-EXPOSE (or at the screen, pump)
@@ -2480,7 +2482,7 @@ export class CamApp {
   takepic_single() {
     const what = this.takepic_held.check;
     this.takepic_held.check = null;
-    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), drive = lab.get(ids.drive);
+    const lab = this.s.lab, ids = this.drive_ids ??= driveIdsOf(lab.image), drive = lab.get(ids.drive);
     let why = null;
     try {
       this.release_refused();
@@ -2569,7 +2571,7 @@ export class CamApp {
     // 43 (take.mjs uhs_request): it asks REC for a frame's file before the lab has its picture, frees no shot, and PLAY
     // takes its work buffer from MM's bank 0 (X; docs/hle-gaps/4.8.md 4.8.51; the mutant procap-setting: not refused, the
     // test of that buffer, test_playswipe.mjs)
-    const drive = held.captured || held.highres || this.s.opts.mutant === 'procap-setting' ? null : (this.drive_ids ??= driveIds(this.s.lab.image)).drive;
+    const drive = held.captured || held.highres || this.s.opts.mutant === 'procap-setting' ? null : (this.drive_ids ??= driveIdsOf(this.s.lab.image)).drive;
     if (drive !== null && this.s.lab.get(drive) === PRO_CAPTURE) throw new FirmwareError(`S-TAKEPIC: Pro Capture (the drive's setting ${drive} at ${PRO_CAPTURE}) with TAKE_EXEC ${held.w[2]}: ${BASE_SEQUENCE} (docs/hle-gaps/4.6.md 4.6.29)`);
     // a series: TAKE_MAIN calls REC's pre-process request itself after the first frame (take.mjs S-RECPREPRO),
     // before the lab's first picture, so REC's inits (H-RECINIT, H-RECSHARED: the packet ring it takes a slot of) come
@@ -4663,7 +4665,7 @@ export class CamApp {
   // image). REFUSED_AS (drive.mjs): what the message calls a setting
   release_refused() {
     if (this.s.opts.mutant === 'series-single') return;
-    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), { menu, auto } = ids.bracket;
+    const lab = this.s.lab, ids = this.drive_ids ??= driveIdsOf(lab.image), { menu, auto } = ids.bracket;
     const rec = !!this.s.storage?.rec?.image, on = menu !== null && lab.get(menu) === 1;
     for (const [name, id, row] of ids.others) {
       const v = lab.get(id), what = REFUSED_AS[name];
@@ -4686,7 +4688,7 @@ export class CamApp {
   // Bracketing: X, E130, E133, E140 and E142), whose values below HDR's are MODE_BRACKET_AE's with the kind 1 (D, both
   // groups' records). One the lab wrote there from MODE_BRACKET_AE (aebkt.lent) ends with it
   aebkt_set() {
-    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), { ae, menu, auto, frames } = ids.bracket, v = lab.get(ae);
+    const lab = this.s.lab, ids = this.drive_ids ??= driveIdsOf(lab.image), { ae, menu, auto, frames } = ids.bracket, v = lab.get(ae);
     if (menu !== null && lab.get(menu) !== 1) return null;
     if (v === 0) return auto === null || this.aebkt?.lent ? null : frames.get(lab.get(auto)) ?? null;
     if (!frames.has(v)) throw new FirmwareError(`S-AEBKT: MODE_BRACKET_AE (setting ${ae}) ${v} has no record in its descriptor`);
@@ -4732,7 +4734,7 @@ export class CamApp {
   // E143: 100 ms at MODE_CONTINUE_TAKE_SPEED_LOW 100, 500 ms at 20), and the frame limiter's count where it is on
   release_series() {
     if (this.s.opts.mutant === 'series-single') return null;
-    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), drive = lab.get(ids.drive), rec = ids.records.get(drive);
+    const lab = this.s.lab, ids = this.drive_ids ??= driveIdsOf(lab.image), drive = lab.get(ids.drive), rec = ids.records.get(drive);
     if (!rec?.take) return null;
     const no = rec.highres ? 'High Res Shot (MODE_PIXSHIFT_SR)' : rec.procap ? 'Pro Capture (MODE_ZERO_TIME_LAG)' : ![CONTINUE_LOW, CONTINUE_HIGH].includes(rec.cont) ? `MODE_CONTINUE_TAKE ${rec.cont}` : null;
     if (no !== null) throw new FirmwareError(`S-RELSEQ: ${no} (the drive's setting ${ids.drive} at ${drive}) is not modelled`);
@@ -4795,7 +4797,7 @@ export class CamApp {
   // The self timer of the drive in use, or null: 12 s, 2 s, or the custom one's three settings (src/lab/drive.mjs)
   release_timer() {
     if (this.s.opts.mutant === 'no-selftimer') return null;
-    const lab = this.s.lab, ids = this.drive_ids ??= driveIds(lab.image), value = lab.get(ids.drive), rec = ids.records.get(value);
+    const lab = this.s.lab, ids = this.drive_ids ??= driveIdsOf(lab.image), value = lab.get(ids.drive), rec = ids.records.get(value);
     if (!rec) throw new FirmwareError(`S-RELSEQ: the drive (setting ${ids.drive}) ${value} has no record in its descriptor`);
     if (rec.drive === DRIVE_NORMAL) return null;
     if (rec.drive === DRIVE_SELF) return { left: 1, ms: 1000 * rec.seconds, interval: 0, t0: 0, due: 0 };

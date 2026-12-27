@@ -7,6 +7,7 @@
 import { A, MODEL, ON_LAB_MODEL, fact, isUnmapped, refuseUnmapped } from '../fw/model.mjs';
 import { TOUCH_E143, OLYTASS_E143 } from '../fw/facts-const.mjs';
 import { dialRows, dialCounters, touchWake, menuRecords, menuViewerRecord } from '../fw/facts-controls.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import * as D from './display.mjs';
 import * as K from './kernel.mjs';
 import * as MM from './menu.mjs';
@@ -131,7 +132,7 @@ const zstr = (b) => utf16.decode(b).split('\0')[0];
 let SLOTS;
 export function dialSlots(image) {
   if (SLOTS !== undefined) return SLOTS;
-  const sel = MM.dialSelect(), got = dialRows(image, sel.table_ptr, sel.table0), f = got && dialCounters(image, got.lookup);
+  const sel = MM.dialSelect(), got = ruleOf(image, `dialRows ${sel.table_ptr} ${sel.table0}`, () => dialRows(image, sel.table_ptr, sel.table0)), f = got && ruleOf(image, `dialCounters ${got.lookup}`, () => dialCounters(image, got.lookup));
   if (!f) return SLOTS = null;
   if (f.base !== MM.DIAL_COUNTERS || f.down !== f.up + 2) throw new NavError(`the dial slots: ${h8(f.writer)} counts in ${h8(f.base)} +${f.up} / +${f.down}, the map's slots are ${h8(MM.DIAL_COUNTERS)}`);
   return SLOTS = { table: sel.table0, ...got, ...f, slot: (code) => got.rows.findIndex((r) => r.code === code), words: (slot) => f.base + f.stride * slot + f.up };
@@ -668,7 +669,7 @@ export class NavSession {
     if (this.chain_wake === undefined) {
       const write = A(TOUCH_E143.i2c_write), sleep = A(OLYTASS_E143);
       if (!isUnmapped(write)) refuseUnmapped(sleep, 'chain_sleeps: OlyTaSS');
-      const wake = isUnmapped(write) ? undefined : touchWake(this.lab.image, write, sleep);
+      const wake = isUnmapped(write) ? undefined : ruleOf(this.lab.image, `touchWake ${write} ${sleep}`, () => touchWake(this.lab.image, write, sleep));
       this.chain_wake = wake?.sleeps.length ? wake : null;
     }
     return this.chain_wake;

@@ -42,6 +42,7 @@ export function warmCore() {
       for (let k = 0; k < 4; k++) { R[k] = pass === 0 ? k : rnd(); R[A0 + k] = DATA + 0x100 * k; }
       R[SP] = STACK + 0x4000; R[PC] = CODE; R[PSW] = pass === 0 ? 0 : 15; R[UNDEF] = 0; R[HAZ] = pass & op & 1; R[FAULT] = 0;
       R[MDR] = -pass; S.insns = 0; S.limit = pass * 1000;
+      S.mutant = 1;                            // keeps run() in its JavaScript loop: the WebAssembly one needs no warm-up
       if (engine === 0) { try { step(); } catch (e) { if (!(e instanceof Fault)) throw e; } } else run(1);
     }
   };

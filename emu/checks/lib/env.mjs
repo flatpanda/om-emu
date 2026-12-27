@@ -19,6 +19,7 @@ import { identifyBytes } from '../../src/fw/identify.mjs';
 import { parseHead, decodeBlock, isTailOf } from '../../src/fw/olyfw.mjs';
 import { ScpuM4 } from '../../src/lab/scpum4.mjs';
 import { binPin } from '../../host/blobs.mjs';
+import { armRules } from '../../host/rulestore.mjs';
 
 export const REPO = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 // the checks' own fixtures: their pinned notes, the VSC register header and class tables, check_perf's P7 address list
@@ -85,7 +86,10 @@ export function overlayPatches({ patch = [], main }, { resource = true } = {}) {
 export const BLOCK = path.join(REPO, resPath(MODEL_INFO));
 export { createHash };
 export const sha256 = (b) => createHash('sha256').update(b).digest('hex');
-export const readBytes = (p) => new Uint8Array(fs.readFileSync(p));
+export function readBytes(p) {
+  const b = fs.readFileSync(p);
+  return b.length === b.buffer.byteLength ? new Uint8Array(b.buffer) : new Uint8Array(b);   // (a small file's is a piece of node's pool)
+}
 // The node entry points load the firmware from fixed paths; like the browser's labFirmware, they refuse an image or
 // resource block that is not the model's at load time, not deep inside a hook.
 export function checkImage(b, file = ORIGINAL) {
@@ -99,7 +103,10 @@ export function checkBlock(b, file = BLOCK) {
   return b;
 }
 let image = null, block = null;
-export function loadImage() { return image ??= expandImage(checkImage(readBytes(ORIGINAL))); }   // the run-time image (src/fw/expand.mjs)
+export function loadImage() {
+  if (image === null) { image = expandImage(checkImage(readBytes(ORIGINAL))); armRules(image, MODEL_INFO.rom_sha256, MODEL); }
+  return image;
+}   // the run-time image (src/fw/expand.mjs)
 export function loadBlock() { return block ??= checkBlock(readBytes(BLOCK)); }
 // The NAND the play bring-up loads the resource tables from (env.nand; src/lab/resnand.mjs H-RESINIT, S-RESNAND), on a
 // body whose MODELS entry gives res_nand (else null): the model's NAND extract in unpacked/<code> (src/fw/models.mjs

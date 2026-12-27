@@ -41,6 +41,7 @@ import { dialPost, joystickInit, lvStateSetting, evfRefused } from '../fw/facts-
 import { heapBlocks, caTouchEvent, loggerFlag, heapMemory } from '../fw/facts-play.mjs';
 import { callAt } from '../fw/facts-scan.mjs';
 import { outputHolds } from '../fw/facts-ui.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { FACTS } from '../fw/ports.mjs';
 import { GUI_TOUCH_E143, TAKE_FILLS_E143, UI_OUT_START_E143, valueAt } from '../fw/facts-const.mjs';
 import * as D from './display.mjs';
@@ -1439,7 +1440,7 @@ export class PlayLab extends N.NavLab {
     this.heap_fill = heapFill(opts.heap_fill ?? envVar(this.env, 'heap_fill', 'OM_HEAP_FILL'));
     const blocks = opts.heap_blocks ?? envVar(this.env, 'heap_blocks', 'OM_HEAP_BLOCKS') ?? 'own';
     this.heap_pools = heapPools(blocks, this.image);
-    const memory = heapMemory(this.image, HLE.MALLOC, HLE.FREE);
+    const memory = ruleOf(this.image, `heapMemory ${HLE.MALLOC} ${HLE.FREE}`, () => heapMemory(this.image, HLE.MALLOC, HLE.FREE));
     // 'own': CPU 0's share of each pool, and the bump pointers of the pools whose memory is not S-HEAP's from the
     // bring-up on (pool 2's is this.heap)
     this.heap_own = blocks === 'own' ? memory.map(({ lo, cpu0 }) => ({ lo, hi: cpu0, next: lo })) : null;
@@ -3153,7 +3154,7 @@ export class PlaySession extends N.NavSession {
   // (0x50054292..0x5005429c) and the task ends each request without the chip. Checked: the task waiting on its
   // queue, no transfer beside channel 10's and no errlog
   ioexp_pbh_bring_up(init) {
-    const lab = this.lab, sim = lab.sim, p = ioexpPbhInit(lab.image, IMAGE_BASE, init), w = sim.read(p.task, 2), tid = w[0] | w[1] << 8;
+    const lab = this.lab, sim = lab.sim, p = ruleOf(lab.image, `ioexpPbhInit ${IMAGE_BASE} ${init}`, () => ioexpPbhInit(lab.image, IMAGE_BASE, init)), w = sim.read(p.task, 2), tid = w[0] | w[1] << 8;
     const entry = new Map(lab.nk.tasks()).get(tid)?.[0], e0 = lab.kernel.errors.length, n0 = this.sio.transfers.length;
     if (entry === undefined || lab.nk.state(tid) !== 0x10) throw new PlayError(`H-IOEXPPBH: the PBH expander's task ${tid} (the id word ${h8(p.task)}) is no dormant static task`);
     lab.lt.allow.add(entry);

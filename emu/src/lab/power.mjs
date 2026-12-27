@@ -75,6 +75,7 @@
 import { BOARD } from '../fw/board.mjs';
 import { MODEL, MODEL_INFO, fact } from '../fw/model.mjs';
 import { POWER_OFF_E143, POWER_OFF_LIB, POWER_LATER_E143 } from '../fw/facts-const.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import * as IRQ from './irq.mjs';
 import { FirmwareError, ISR_CALLER, ISR_SP, disasm, runtime, where } from './hle.mjs';
 import * as K from './kernel.mjs';
@@ -356,7 +357,7 @@ export function startPowerManager(session, f) {
   if (lab.nk.state(tid) !== 0x4 || unanswered.length || errlog.length) {
     throw new PowerError(`H-PWRSTART: after the power manager's start: task ${tid} state 0x${lab.nk.state(tid).toString(16)}, frames ${JSON.stringify(frames)}, errlog ${JSON.stringify(errlog)}: not waiting with its requests answered`);
   }
-  const s = scpuSleepOf(lab.image, lab.sim.m.devices.linkpins.cfg.ready.pin);
+  const { pin } = lab.sim.m.devices.linkpins.cfg.ready, s = ruleOf(lab.image, `scpuSleepOf ${pin}`, () => scpuSleepOf(lab.image, pin));
   pollTurn(lab, s.wake, 1); pollTurn(lab, s.sleep, 0);
   lab.pwr_main_tid = tid;                                                         // H-PWRSEND (menu.mjs): its queue's sends go to it
   return { tid, frames, later: null };

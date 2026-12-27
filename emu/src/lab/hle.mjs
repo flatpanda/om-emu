@@ -6,6 +6,7 @@ import { FirmwareError } from './errors.mjs';
 import { show } from '../util/show.mjs';
 import { hexDigits as fx } from '../util/hex.mjs';
 import { A, refuseUnmapped, MODEL_INFO, IMAGE_BASE } from '../fw/model.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { BOARD } from '../fw/board.mjs';
 import { PatchRanges } from './patchaudit.mjs';
 import { i32 as le32, i16 as le16s, cat } from '../util/bytes.mjs';
@@ -119,7 +120,7 @@ export class HLE {
   }
   frame(fn) {
     if (this.frames.has(fn)) return this.frames.get(fn);
-    const found = callFrames(this.image).get((fn - BASE) >>> 0) ?? new Map();
+    const at = (fn - BASE) >>> 0, found = ruleOf(this.image, `callFrames ${at}`, () => callFrames(this.image).get(at) ?? new Map());
     if (found.size !== 1) throw new FirmwareError(`0x${fx(fn >>> 0, 8)}: call-site frames ${show(sortedPairs(found))}; pass frame=`);
     const f = [...found.values()][0];
     this.frames.set(fn, f);

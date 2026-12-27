@@ -19,6 +19,7 @@
 import { MODEL_INFO, fact } from '../fw/model.mjs';
 import { objectNameId } from '../fw/facts-scan.mjs';
 import { SLEEP_E143 } from '../fw/facts-ui.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { SYNC_SEND, OLYQEWR } from './display.mjs';
 import { FirmwareError, disasm, where } from './hle.mjs';
 import { pack, unpack } from '../util/bytes.mjs';
@@ -32,7 +33,7 @@ export class Standby {
   static of(s) { return MODEL_INFO.sleeps && s.opts.sleep === 'on' ? new Standby(s) : null; }
   constructor(session) {
     this.s = session;
-    this.queue = objectNameId(session.lab.image, STANDBY_QUEUE);
+    this.queue = ruleOf(session.lab.image, `objectNameId ${STANDBY_QUEUE}`, () => objectNameId(session.lab.image, STANDBY_QUEUE));
     if (this.queue === null) throw new FirmwareError(`S-STANDBY: no queue named ${STANDBY_QUEUE} in the object-name table`);
     this.asleep = null;        // {reply, token, limit_ms, t0, due} while the camera sleeps
     this.sleeps = [];          // {t0, ms, why, answer} of each sleep that ended

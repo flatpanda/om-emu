@@ -26,6 +26,7 @@ import { BOOT_E143, PROP_STORE_E143, CTORS_E143, STATE_PARENTS_E143, SETTINGS_CH
 import { moreModuleQueues } from '../fw/facts-play.mjs';
 import { sectionEnds, objectNameId } from '../fw/facts-scan.mjs';
 import { cacheRange, settingsChain, exposureParams, EXPOSURE_PARAMS_E143, versionStore, VERSION_STORE_E143, VERSION_KIND, eventSlot } from '../fw/facts-ui.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { bootLoads } from '../fw/sections.mjs';
 import { parseHead } from '../fw/olyfw.mjs';
 import { dpcInit, sioStart, powerTaskStart } from './bodystart.mjs';
@@ -99,21 +100,21 @@ export const propStoreInit = () => fact('prop_store', PROP_STORE_E143);
 // image by src/fw/facts.mjs settingsChain from the property store's init (E143, E146, E147, E144, E148, E139: one;
 // the other bodies: none, X); on E143 the rule's reading is checked against E143's own
 export function settingsChainOf(rom) {
-  const chain = settingsChain(rom, propStoreInit().init);
+  const { init } = propStoreInit(), chain = ruleOf(rom, `settingsChain ${init}`, () => settingsChain(rom, init));
   if (ON_LAB_MODEL && JSON.stringify(chain) !== JSON.stringify(SETTINGS_CHAIN_E143)) throw new MenuError(`settingsChain: E143's chain read as ${show(chain)}, not ${show(SETTINGS_CHAIN_E143)}`);
   return chain ?? null;
 }
 // the exposure module's parameter init, the boot's next call after that chain (E143's 0x502d03a7 at 0x501e9067;
 // docs/hle-gaps/4.3.md 4.3.76), read from the body's image by src/fw/facts.mjs exposureParams; null where it reads none
 export function exposureParamsOf(rom) {
-  const f = exposureParams(rom);
+  const f = ruleOf(rom, 'exposureParams', () => exposureParams(rom));
   if (ON_LAB_MODEL && JSON.stringify(f) !== JSON.stringify(EXPOSURE_PARAMS_E143)) throw new MenuError(`exposureParams: E143's init read as ${show(f)}, not ${show(EXPOSURE_PARAMS_E143)}`);
   return f ?? null;
 }
 // the boot's firmware version step (S-FWVERSION, version_store below), read from the body's image by src/fw/facts.mjs
 // versionStore; null where it reads none
 export function versionStoreOf(rom) {
-  const f = versionStore(rom);
+  const f = ruleOf(rom, 'versionStore', () => versionStore(rom));
   if (ON_LAB_MODEL && JSON.stringify(f) !== JSON.stringify(VERSION_STORE_E143)) throw new MenuError(`versionStore: E143's step read as ${show(f)}, not ${show(VERSION_STORE_E143)}`);
   return f ?? null;
 }
@@ -897,7 +898,7 @@ export class MenuLab extends T.TextDisplayLab {
     this.hook(K_CFLUSH, (h, r) => this._k_cflush(h, r), 'K-CFLUSH');
     // K-CRANGE: the kernel's cache maintenance of an address range (src/fw/facts.mjs cacheRange) returns its 0 at once, as
     // K-CFLUSH; the strict mode's checks see the range
-    const range = cacheRange(this.image);
+    const range = ruleOf(this.image, 'cacheRange', () => cacheRange(this.image));
     for (const op of ['cleanInvalidate', 'clean', 'invalidate']) if (range?.[op]) this.hook(disasm(range[op]), (h, r) => this._k_crange(h, r, op), 'K-CRANGE');
     this.hook(K_CRT_134D, (h, r) => this._k_crt_134d(h, r), 'K-CRT-134D');
     // S-NVRAM: the kept state, then the host's local time, read once per session (the clock below advances from it
@@ -1452,7 +1453,7 @@ export class MenuLab extends T.TextDisplayLab {
   // neither; read once, at the first send no other path takes
   sasic_ids() {
     if (this._sasic !== undefined) return this._sasic;
-    const [queue, task] = SASIC_SLAVE_NAMES.map((n) => objectNameId(this.image, n));
+    const [queue, task] = SASIC_SLAVE_NAMES.map((n) => ruleOf(this.image, `objectNameId ${n}`, () => objectNameId(this.image, n)));
     if ((queue === null) !== (task === null)) throw new MenuError(`S-SASIC: the object-name table names ${queue === null ? 'the task and not the queue' : 'the queue and not the task'} (${SASIC_SLAVE_NAMES.join(', ')})`);
     return (this._sasic = queue === null ? null : { queue, task });
   }

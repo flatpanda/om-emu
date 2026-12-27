@@ -22,6 +22,7 @@ import { hex, hexDigits as fx, hex8 as h8 } from '../util/hex.mjs';
 import { gui_palette } from './osdfmt.mjs';
 import { TOUCH_ARGS_E143, DISPLAY_START_E143 } from '../fw/facts-const.mjs';
 import { queueBindInit, stageZeroCalls } from '../fw/facts-system.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 
 // the model's VSC (src/fw/board.mjs; E143: 0x9bb80000, channels of 0x8000, the output block 0x9bb98000)
 // kinds 2 and 3 (LATER): the TFT and the EVF on channel 0, no output block; kind 3 has one timing bank for both
@@ -156,11 +157,11 @@ export const TICK_INIT = A(0x5003121C), HW_TIMER_INIT = A(0x500642DD), TICK_ISR 
 export const DEFER_INIT = A(0x5005304D), DEFER_TASK = A(0x500530F7);
 // H-QUEUEBIND's init, read once per block (the rule scans the whole block)
 const queueBinds = new WeakMap();
-const queueBindFor = (img) => { if (!queueBinds.has(img)) queueBinds.set(img, queueBindInit(img)); return queueBinds.get(img); };
+const queueBindFor = (img) => { if (!queueBinds.has(img)) queueBinds.set(img, ruleOf(img, 'queueBindInit', () => queueBindInit(img))); return queueBinds.get(img); };
 // H-STAGE0's calls, read once per block (src/fw/facts.mjs stageZeroCalls), and the bodies it runs on: the E143 family,
 // whose stage 0_3..0_l the rule reads with the same forms (D, docs/hle-gaps/4.6.md 4.6.22)
 const stageZeros = new WeakMap();
-const stageZeroFor = (img) => { if (!stageZeros.has(img)) stageZeros.set(img, stageZeroCalls(img)); return stageZeros.get(img); };
+const stageZeroFor = (img) => { if (!stageZeros.has(img)) stageZeros.set(img, ruleOf(img, 'stageZeroCalls', () => stageZeroCalls(img))); return stageZeros.get(img); };
 const STAGE0_BODIES = ['E143', 'E146', 'E147'];
 export const TIMER_TABLE = A(0xA32C5620), TIMER_SLOTS = 32, HW_TIMER_TABLE = A(0xA32C5500), HW_TIMER_SLOTS = 12;
 export const TICK_HANDLE = A(0xA32C5930), TICK_CALLBACK = A(0x50058FFC), EVF_TIMER_HANDLE = A(0xA32C1F4C), TIMER_DELETE = A(0x500589D7);

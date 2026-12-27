@@ -28,9 +28,24 @@ export const LOW_OFF = 0, LOW_SIZE = 0x40000;
 export const ROM_OFF = 0x40000, ROM_SIZE = 0x2000000;
 export const DRAM_OFF = 0x2040000;
 
+// The physical memory and the CPU core's tables are one WebAssembly.Memory of fixed size (its pages are committed as they
+// are touched), so that wcore.mjs's loop reaches both: [0, BUF_SIZE) is the guest's, the tables follow (table()).
+const WIN_SPACE = 0x1000000;         // room for the ROM-device windows (VSC output 8 MiB, stub window 1 MiB, ...)
+export const DRAM_MAX = 512 << 20;    // the largest machine's DRAM (src/fw/board.mjs dram_size)
+export const BUF_SIZE = DRAM_OFF + DRAM_MAX + WIN_SPACE;
+const TABLES = 16 << 20;
+export const WMEM = new WebAssembly.Memory({ initial: (BUF_SIZE + TABLES) >>> 16, maximum: (BUF_SIZE + TABLES) >>> 16 });
+export const PAGES64 = (BUF_SIZE + TABLES) >>> 16;
+let tableNext = BUF_SIZE;
+export function table(Type, n) {
+  const v = new Type(WMEM.buffer, tableNext, n);
+  tableNext += (v.byteLength + 63) & ~63;
+  if (tableNext > BUF_SIZE + TABLES) throw new Error('mem.mjs: the table space is exhausted');
+  return v;
+}
 export let buf = null, U8 = null, U16 = null, I32 = null;
 export let TOTAL = 0, DRAM_SIZE = 0;
-export const RP = new Int32Array(65536), WP = new Int32Array(65536);   // 64 KiB page -> physical offset or -1
+export const RP = table(Int32Array, 65536), WP = table(Int32Array, 65536);   // 64 KiB page -> physical offset or -1
 const WPL = new Int32Array(65536);                                      // RAM page -> its WP offset, enabled lazily
 let DIRTY = null;                                                        // 64 KiB physical page possibly written
 let ROM_PG = null, WRIT_PG = null, ROM_MUT = null;                       // read-only K_ROM pages, writable pages, mutated K_ROM pages
@@ -57,7 +72,7 @@ function touchRomMut(o, len) {
   }
 }
 let PAGES = new Array(65536).fill(null);                                // 64 KiB page -> regions overlapping it
-export let CODEPG = null;                                                // 4 KiB physical page holds decoded code
+export const CODEPG = table(Uint8Array, (BUF_SIZE >>> 12) + 1);           // 4 KiB physical page holds decoded code
 let winNext = 0;
 let stub = null;                                                         // the lab stub (src/dev/stub.mjs)
 let smcHook = (o) => {};
@@ -169,16 +184,12 @@ export function ioMark() { ioAccess(); }
 // The CPU's stores into a 4 KiB page with decoded code: the decode cache's invalidation (smcHook, precise SMC).
 function cpuStore(o) { smcHook(o); }
 
-const WIN_SPACE = 0x1000000;         // room for the ROM-device windows (VSC output 8 MiB, stub window 1 MiB, ...)
-export const DRAM_MAX = 512 << 20;    // the largest machine's DRAM (src/fw/board.mjs dram_size)
-export const BUF_SIZE = DRAM_OFF + DRAM_MAX + WIN_SPACE;
-
 export function initMemory(dramBytes) {
   DRAM_SIZE = dramBytes;
   TOTAL = DRAM_OFF + dramBytes + WIN_SPACE;
   if (buf === null) {
-    buf = new ArrayBuffer(BUF_SIZE);
-    U8 = new Uint8Array(buf); U16 = new Uint16Array(buf); I32 = new Int32Array(buf);
+    buf = WMEM.buffer;
+    U8 = new Uint8Array(buf, 0, BUF_SIZE); U16 = new Uint16Array(buf, 0, BUF_SIZE >>> 1); I32 = new Int32Array(buf, 0, BUF_SIZE >>> 2);
     DIRTY = new Uint8Array(BUF_SIZE >>> 16);
     ROM_PG = new Uint8Array(BUF_SIZE >>> 16);
     WRIT_PG = new Uint8Array(BUF_SIZE >>> 16);
@@ -192,7 +203,7 @@ export function initMemory(dramBytes) {
   PAGES = new Array(65536).fill(null);
   MT = null; WON = false; WL = []; WPG.fill(0); WHIT = null; WHOOK = { stop() {}, log() {} };
   SON = false; SSTORE = []; SREAD = []; SREP = null; SPW.fill(0); SPR.fill(0); SDC = null; SLOW = null;
-  CODEPG = new Uint8Array((TOTAL >>> 12) + 1);
+  CODEPG.fill(0);
   winNext = DRAM_OFF + dramBytes;
   stub = null;
   LV.pc = -1; LV.n = -1;

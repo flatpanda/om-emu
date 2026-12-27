@@ -12,9 +12,10 @@
 // admitted request visits; an instruction fetched from the lab stub's MMIO is looked at before it runs (when a request
 // is pending) and after; and a pc whose fetch faults is looked at before the fetch. The TB-layout look model (the
 // visits a translation-block executor's main loop would make, refusals a-e) was removed on 2026-12-14.
-import { Fault, CODEPG, TOTAL, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
+import { Fault, CODEPG, RP, WP, WMEM, PAGES64, BUF_SIZE, table, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
 import { assume, A_UNDEF } from './cpufaults.mjs';
-import { R, S, D0, A0, SP, PC, PSW, LIR, LAR, FAULT, UNDEF, HAZ, Z, N, C, V, CC_USES, ccEval, cv, s8, s16, insnLength,
+import { buildLoop, H, ZERO } from './wcore.mjs';
+import { R, S, D0, A0, SP, PC, PSW, MDR, savedRegs, LIR, LAR, FAULT, UNDEF, HAZ, Z, N, C, V, CC_USES, ccEval, cv, s8, s16, insnLength,
   step, CV, FG } from './cpu.mjs';
 
 export const RUN_BP = 1, RUN_FAULT = 2, RUN_LIMIT = 3, RUN_VISIT = 4;
@@ -34,7 +35,7 @@ let FORCE_FB = false;
 export function setForceHelper(on) { if (FORCE_FB !== !!on) { FORCE_FB = !!on; flushDecode(); } }
 // Drop every decoded slot (snapshot restore, setForceHelper): the next lookup of any pc decodes it again from memory.
 export function flushDecode() {
-  ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1);
+  ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); SLOT.fill(0);
 }
 // The window segments shown so far (mutant 9), for a snapshot.
 export function interpState() { return { SEGS: [...SEGS] }; }
@@ -43,7 +44,7 @@ export function setInterpState(s) { SEGS = new Set(s.SEGS); }
 // Breakpoints: a stop before any instruction at these pcs (the Z0 set). BPH is a hash filter over BP and
 // the watched pc (a gate-1 pc that is not a breakpoint), so a watch costs no per-instruction test.
 export let BP = new Set();
-export const BPH = new Uint8Array(65536);
+export const BPH = table(Uint8Array, 65536);
 let WATCH = -1;                                      // the watched gate pc, or -1
 // The debugger's exec probes (setProbes): PROBE_FN(pc) right before the instruction at a pc of PROBE runs, with
 // nothing else changed: no stop, no TB end, no look, no decode kind (the probe pcs join BPH, the filter the run loop
@@ -149,12 +150,14 @@ const CHUNK = 8;                                   // 256-byte physical chunks
 // Each slot records the chunk(s) its instruction bytes span (at most two: cch0/cch1) and their versions at decode
 // time (cver0/cver1). A write to a chunk bumps chunkVer[ch], instantly invalidating every slot referencing it with no
 // per-chunk reverse lists or allocations.
-let chunkVer = new Uint32Array(1);
+const chunkVer = table(Uint32Array, (BUF_SIZE >>> CHUNK) + 1);
+const verUsed = [];                                // the chunks with a version, for resetInterp
 chunkVer[0] = 1;
 export function resetInterp() {
-  chunkVer = new Uint32Array((TOTAL >>> CHUNK) + 1);
+  for (const ch of verUsed) chunkVer[ch] = 0;
+  verUsed.length = 0; HELPERS = true;
   chunkVer[0] = 1;
-  ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); ownBreakpoints(); BPH.fill(0);
+  flushDecode(); ownBreakpoints(); BPH.fill(0);
   PROBE.clear(); PROBE_FN = null; P_PC = -1; P_N = -1;
   WATCH = -1; MUT = 0; ONE = false; SEGS = new Set([0x17]); FORCE_FB = false;
   MMIO = false; LOOKED_PC = -1; LOOKED_N = -1;
@@ -178,7 +181,7 @@ export function windowRemapped(seg) {
 // Empty a slot. ctag -1 is also the int32 form of pc 0xFFFFFFFF (slot 0), so an empty slot also sets ckind to K.FB
 // and cch0/cver0 to 0/0 (which never matches chunkVer[0] >= 1).
 function dropSlot(i) {
-  ctag[i] = -1; ckind[i] = K.FB; cch0[i] = 0; cver0[i] = 0; cch1[i] = -1;
+  ctag[i] = -1; ckind[i] = K.FB; cch0[i] = 0; cver0[i] = 0; cch1[i] = -1; SLOT[i << 3] = 0; SLOT[(i << 3) + 1] = 0;
 }
 function invalidateChunk(o) {
   const ch = o >>> CHUNK;
@@ -366,7 +369,7 @@ function decode(pc, i) {
   const ch0 = o0 >>> CHUNK;
   CODEPG[ch0 >>> 4] = 1;
   let v0 = chunkVer[ch0];
-  if (v0 === 0) chunkVer[ch0] = v0 = 1;
+  if (v0 === 0) { chunkVer[ch0] = v0 = 1; verUsed.push(ch0); }
   cch0[i] = ch0; cver0[i] = v0;
   if (len > 1) {
     const o1 = codePhys((pc + len - 1) | 0);
@@ -374,7 +377,7 @@ function decode(pc, i) {
     if (ch1 !== ch0) {
       CODEPG[ch1 >>> 4] = 1;
       let v1 = chunkVer[ch1];
-      if (v1 === 0) chunkVer[ch1] = v1 = 1;
+      if (v1 === 0) { chunkVer[ch1] = v1 = 1; verUsed.push(ch1); }
       cch1[i] = ch1; cver1[i] = v1;
     } else {
       cch1[i] = -1;
@@ -382,6 +385,88 @@ function decode(pc, i) {
   } else {
     cch1[i] = -1;
   }
+  fillSlot(i, pc, op, p, k, x, y, imm, len);
+}
+
+// ---- the WebAssembly loop (wcore.mjs): its slots, one per decode slot, and its instance
+const SLOT = table(Int32Array, 8 << CBITS), SLOT8 = new Uint8Array(SLOT.buffer, SLOT.byteOffset, SLOT.byteLength);
+const LISTS = table(Uint8Array, 512);                             // savedRegs of each mask: the count, then the registers' offsets
+for (let m = 0; m < 32; m++) { const r = savedRegs(m << 3); LISTS[m * 16] = r.length; r.forEach((n, j) => { LISTS[m * 16 + 1 + j] = n * 4; }); }
+const CCT = CC_USES.map((_, cc) => { let t = 0; for (let f = 0; f < 16; f++) if (ccEval(cc, f)) t |= 1 << f; return t; });
+let HELPERS = true;                                               // step()'s own forms in the loop too (setLoopHelpers)
+export function setLoopHelpers(on) { HELPERS = on; }
+const LOOP = new WebAssembly.Instance(new WebAssembly.Module(buildLoop({ R: R.byteOffset, RP: RP.byteOffset, WP: WP.byteOffset,
+  BPH: BPH.byteOffset, CODEPG: CODEPG.byteOffset, SLOTS: SLOT.byteOffset, LISTS: LISTS.byteOffset, pages: PAGES64 })), { e: { m: WMEM } }).exports.run;
+function fillSlot(i, pc, op, p, k, x, y, imm, len) {
+  const D = (n) => 4 * (D0 + n), A = (n) => 4 * (A0 + n), sp = 4 * SP;
+  let h = 0, rx = 0, ry = 0, v = imm, ex = 0;
+  const f = (name, a, b = 0) => { h = H[name]; rx = a; ry = b; }, idx = (name, a) => { f(name, a, A(y & 3)); ex = D(y >> 2); v = 0; };
+  switch (k) {
+    case K.CLR: f('CLR', D(x)); break; case K.NOP: f('NOP', 0); break;
+    case K.EXTB: f('EXTB', D(x)); break; case K.EXTBU: f('EXTBU', D(x)); break; case K.EXTH: f('EXTH', D(x)); break; case K.EXTHU: f('EXTHU', D(x)); break;
+    case K.ADDI_A: case K.ADDI32_A: f('ADDI', A(x)); break; case K.ADDI_D: case K.ADDI32_D: f('ADDI', D(x)); break;
+    case K.MOVI_A: case K.MOVI8_A: case K.MOVI32_A: f('MOVI', A(x)); break; case K.MOVI_D: case K.MOVI32_D: f('MOVI', D(x)); break;
+    case K.MOVI_AA: f('MOV', A(x), sp); break;
+    case K.LDSP_D: f('LD32', D(x), sp); break; case K.LDSP_A: f('LD32', A(x), sp); break; case K.STSP_D: f('ST32', D(x), sp); break; case K.STSP_A: f('ST32', A(x), sp); break;
+    case K.INC_D: f('ADDI', D(x)); v = 1; break; case K.INC_A: f('ADDQ', A(x)); v = 1; break; case K.INC4: f('ADDQ', A(x)); v = 4; break; case K.ADD_SP: f('ADDQ', sp); break;
+    case K.ASL2: f('ASL2', D(x)); break;
+    case K.ST_DA: f('ST32', D(x), A(y)); v = 0; break; case K.LD_DA: f('LD32', D(x), A(y)); v = 0; break;
+    case K.LDA_A: f('LD32', A(x), A(y)); v = 0; break; case K.STA_A: f('ST32', A(x), A(y)); v = 0; break;
+    case K.LDBU_A: f('LD8', D(x), A(y)); v = 0; break; case K.STB_A: f('ST8', D(x), A(y)); v = 0; break;
+    case K.LDHU_A: f('LD16', D(x), A(y)); v = 0; break; case K.STH_A: f('ST16', D(x), A(y)); v = 0; break;
+    case K.LDD_W: f('LD32', D(x), A(y)); break; case K.LDD_B: f('LD8', D(x), A(y)); break; case K.LDD_H: f('LD16', D(x), A(y)); break;
+    case K.STD_W: f('ST32', D(x), A(y)); break; case K.STD_B: f('ST8', D(x), A(y)); break; case K.STD_H: f('ST16', D(x), A(y)); break;
+    case K.LDDA: f('LD32', A(x), A(y)); break; case K.STDA: f('ST32', A(x), A(y)); break;
+    case K.STABS: case K.STSP16: f(y < 2 ? 'ST32' : y === 2 ? 'ST8' : 'ST16', y === 0 ? A(x) : D(x), k === K.STABS ? ZERO : sp); break;
+    case K.LDABS: f(y < 2 ? 'LD32' : y === 2 ? 'LD8' : 'LD16', y === 0 ? A(x) : D(x), ZERO); break;
+    case K.LDSP16: f(y < 0xb8 ? 'LD32' : y < 0xbc ? 'LD8' : 'LD16', y < 0xb4 ? A(x) : D(x), sp); break;
+    case K.MOV_DD: f('MOV', D(x), D(y)); break; case K.MOV_AA: f('MOV', A(x), A(y)); break; case K.MOV_DA: f('MOV', D(x), A(y)); break; case K.MOV_AD: f('MOV', A(x), D(y)); break;
+    case K.CMP_DD: f('CMP', D(x), D(y)); break; case K.CMP_AA: f('CMP', A(x), A(y)); break; case K.CMP_DA: f('CMP', D(x), A(y)); break; case K.CMP_AD: f('CMP', A(x), D(y)); break;
+    case K.CMPI_D: case K.CMPI32_D: f('CMPI', D(x)); break; case K.CMPI_A: case K.CMPI_A32: f('CMPI', A(x)); break;
+    case K.ADD_DD: f('ADD', D(x), D(y)); break; case K.ADD_DA: f('ADD', D(x), A(y)); break; case K.ADD_AD: f('ADD', A(x), D(y)); break; case K.ADD_AA: f('ADD', A(x), A(y)); break;
+    case K.SUB_DD: f('SUB', D(x), D(y)); break; case K.SUB_DA: f('SUB', D(x), A(y)); break; case K.SUB_AD: f('SUB', A(x), D(y)); break; case K.SUB_AA: f('SUB', A(x), A(y)); break;
+    case K.SUBI32_D: f('SUBI', D(x)); break; case K.SUBI32_A: f('SUBI', A(x)); break;
+    case K.AND_DD: f('AND', D(x), D(y)); break; case K.OR_DD: f('OR', D(x), D(y)); break; case K.XOR_DD: f('XOR', D(x), D(y)); break;
+    case K.ANDI_D: f('ANDI', D(x)); break; case K.ORI_D: f('ORI', D(x)); break; case K.XORI_D: f('XORI', D(x)); break; case K.BTSTI: f('BTSTI', D(x)); break; case K.NOT_D: f('NOT', D(x)); break;
+    case K.BCC: f('BCC', CC_USES[x]); ex = CCT[x]; break; case K.LCC: f('LCC', CC_USES[x]); ex = CCT[x]; break; case K.BRA: f('BRA', 0); break;
+    case K.SETLB: f('SETLB', 0); v = cv(pc + 1, 4); break;
+    case K.UDFMULI: f('MULQI', D(x)); break;
+    case K.SHIFTI: f(y === 0 ? 'SHLI' : y === 1 ? 'LSRI' : 'ASRI', D(x)); break; case K.SHIFTR: f(imm === 0 ? 'SHL' : imm === 1 ? 'LSR' : 'ASR', D(x), D(y)); break;
+    case K.LDX_W: idx('LDX32', D(x)); break; case K.STX_W: idx('STX32', D(x)); break; case K.LDX_A: idx('LDX32', A(x)); break; case K.STX_A: idx('STX32', A(x)); break;
+    case K.LDX_B: idx('LDX8', D(x)); break; case K.STX_B: idx('STX8', D(x)); break; case K.LDX_H: idx('LDX16', D(x)); break; case K.STX_H: idx('STX16', D(x)); break;
+    case K.JMP_A: f('JMP', A(x)); break; case K.RETS: f('RETS', 0); break;
+    case K.FB: if (HELPERS && !FORCE_FB) helper(); break;
+  }
+  function helper() {                                             // step()'s forms (cpu.mjs), the frequent ones
+    const s = (p >> 2) & 3, d = p & 3;
+    if (op === 0xcd || op === 0xdd) {
+      const w = op === 0xcd ? 2 : 4, mask = cb(pc + 1 + w);
+      if (mask & 7) return;
+      f('CALL', mask >> 3); v = w === 2 ? s16(cv(pc + 1, 2)) : cv(pc + 1, 4); ex = cb(pc + 2 + w);
+    } else if (op === 0xde || op === 0xdf || op === 0xce || op === 0xcf) {
+      const mask = cb(pc + 1);
+      if (mask & 7) return;
+      f(op === 0xde ? 'RETF' : op === 0xdf ? 'RET' : op === 0xce ? 'MOVMLD' : 'MOVMST', mask >> 3);
+      v = op >= 0xde ? cb(pc + 2) : 4 * (LISTS[(mask >> 3) * 16] + ((mask & 8) !== 0 ? 1 : 0));
+    } else if (op === 0xf0) {
+      if (p >= 0x80 && p < 0xa0) { f(p < 0x90 ? 'BITSETR' : 'BITCLRR', 0, A(d)); v = 0; ex = D(s); }
+      else if (p >= 0xf0 && p < 0xf4) f('CALLA', A(d));
+    } else if (op === 0xf2) {
+      if (p >> 4 === 4) f('MULS', D(d), D(s)); else if (p >> 4 === 5) f('MULU', D(d), D(s));
+      else if (p >= 0xe0 && p < 0xe4) f('MOV', D(d), 4 * MDR); else if (p >= 0xe4 && p < 0xe8) f('GETPSW', D(d));
+      else if ((p & 0xf3) === 0xf2) f('MOV', 4 * MDR, D(s));
+    } else if (op === 0xf6 && p < 0x20) f(p < 0x10 ? 'UMULH' : 'UMUL', D(d), D(s));
+    else if (op === 0xfa && p >= 0xf0 && p <= 0xfb) { f(p < 0xf4 ? 'BITSET' : p < 0xf8 ? 'BITCLR' : 'BTST8', 0, A(d)); v = s8(cb(pc + 2)); ex = cb(pc + 3); }
+    else if ((op === 0xfa || op === 0xfc) && p === 0xff) { f('BSR', 0); v = op === 0xfa ? s16(cv(pc + 2, 2)) : cv(pc + 2, 4); }
+    else if (op === 0xfe && (p & 0x7f) <= 2) {
+      const w = p & 0x80 ? 2 : 4;
+      f((p & 3) === 0 ? 'BITSET' : (p & 3) === 1 ? 'BITCLR' : 'BTST8', 0, ZERO); v = w === 2 ? cv(pc + 2, 2) & 0xffff : cv(pc + 2, 4); ex = cb(pc + 2 + w);
+    } else if (op === 0xf8 && p >= 0xf4 && p <= 0xf7) { f('ST32', sp, A(d)); v = s8(cb(pc + 2)); }
+  }
+  const o = i << 3, b = i << 5, a0 = chunkVer.byteOffset + 4 * cch0[i], one = cch1[i] < 0;
+  SLOT[o] = pc; SLOT8[b + 4] = h; SLOT8[b + 5] = len; SLOT8[b + 6] = rx; SLOT8[b + 7] = ry; SLOT[o + 2] = v;
+  SLOT[o + 3] = a0; SLOT[o + 4] = cver0[i];
+  SLOT[o + 5] = one ? a0 : chunkVer.byteOffset + 4 * cch1[i]; SLOT[o + 6] = one ? cver0[i] : cver1[i]; SLOT[o + 7] = ex;
 }
 
 // mutant 8 (a later instruction of a TB may cross a page, so its second page is fetched when the TB
@@ -437,8 +522,14 @@ export function run(budget = Infinity, resumed = false, kick = false) {
   const ver = chunkVer;
   S.kick = kick;
   if (!resumed) { LOOKED_PC = R[PC]; LOOKED_N = S.insns; }
+  // the WebAssembly loop runs what it can; the instruction it leaves at is this loop's
+  const loop = MUT === 0 && !ONE && !FORCE_FB && S.mutant === 0 ? LOOP : null, most = Math.min(lim, near + 1);
   try {
     for (;;) {
+      if (loop !== null && R[HAZ] === 0 && !S.irqWait && !S.kick && !CUT) {
+        const room = most - S.insns;
+        if (room >= 1) { const n = loop(room > 0x7ffffffe ? 0x7ffffffe : room); if (n !== 0) S.insns += n; }
+      }
       const pc = R[PC];
       if (BPH[pc & 0xffff] !== 0) {
         if (BP.has(pc)) return RUN_BP;

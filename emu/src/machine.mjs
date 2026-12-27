@@ -8,7 +8,7 @@ import { FACTS } from './fw/ports.mjs';
 import * as mem from './core/mem.mjs';
 import { Fault, Unported, K_RAM, K_ROM, K_ROMD, K_MMIO, BUS, addRegion, allocWindow } from './core/mem.mjs';
 import { R, S, SP, PC, PSW, MDR, UNDEF, HAZ, HI, UC, UD, UV, resetCpu, execInterrupt, getRegs, setRegs, limitFault, trapLines, admits, setExecTrace, setCoverage, setFetchGuard, setPswTrace } from './core/cpu.mjs';
-import { run, resetInterp, configureInterp, setBreakpoints, setWatch, windowRemapped, stepAny, setForceHelper, flushDecode, interpState, setInterpState, setProbes, probeStep, probeForget, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './core/interp.mjs';
+import { run, resetInterp, configureInterp, setLoopHelpers, setBreakpoints, setWatch, windowRemapped, stepAny, setForceHelper, flushDecode, interpState, setInterpState, setProbes, probeStep, probeForget, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './core/interp.mjs';
 import { Intc, setIrqTrace } from './dev/intc.mjs';
 import { snapshotDevices, restoreDevices, devicesBytes } from './debug/snapshot.mjs';
 import { Clock, Timer } from './dev/timer.mjs';
@@ -361,6 +361,7 @@ export function createMachine({ rom, dramBytes = BOARD.dram_size, insnLimit = 10
   mem.markDirty(copy, rom.length);
   const stale = unloaded?.gaps.length ? fetchGuard(unloaded) : null;
   const guards = [stale, fetchAudit, strict?.fetch ?? null].filter((g) => g !== null);
+  setLoopHelpers(guards.length === (stale === null ? 0 : 1));   // a guard that answers by more than the pc is asked at each step
   setFetchGuard(guards.length > 1 ? (pc, len) => { for (const g of guards) g(pc, len); } : guards[0] ?? null);
   // the strict mode's interrupt-hold watch (src/core/irqhold.mjs), CPU 0's
   const hold = strict?.hold ?? null;

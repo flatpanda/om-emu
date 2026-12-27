@@ -2,7 +2,7 @@
 // and instruction lengths. Every instruction does all of its
 // memory accesses before it writes a register, so a fault leaves the registers as they were; a faulting
 // instruction counts in insns, a code-fetch fault does not.
-import { Fault, MmioFetch, FETCH, cb, ld8, ld16, ld32, st8, st16, st32 } from './mem.mjs';
+import { Fault, MmioFetch, FETCH, table, cb, ld8, ld16, ld32, st8, st16, st32 } from './mem.mjs';
 import { hex8 as hx } from '../util/hex.mjs';
 import { assume, cpuFaults as cpuFaultsMode, A_UNDEF, A_PSWDELAY, A_PSWRSV, A_DIV0, A_DIVOVF, A_UDF_IEEE, A_UDF_FCMP, A_UDF_F2I } from './cpufaults.mjs';
 export { Fault };
@@ -10,7 +10,7 @@ export { Fault };
 export const Z = 1, N = 2, C = 4, V = 8;
 export const D0 = 0, A0 = 4, SP = 8, PC = 9, PSW = 10, MDR = 11, LIR = 12, LAR = 13, FAULT = 14,
   UNDEF = 16, HAZ = 17, HI = 18, UC = 19, UD = 20, UV = 21;
-export const R = new Int32Array(24);
+export const R = table(Int32Array, 24);
 // insns: the 64-bit instruction counter (a Number); irqReq: the hard interrupt request; irqWait: the irq_wait flag;
 // limit: the insn-limit property (0 = none); intc: { level(), accepted(level, pc, insns), held() } (src/dev/intc.mjs,
 // src/machine.mjs).

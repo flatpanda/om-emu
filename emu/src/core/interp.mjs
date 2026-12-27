@@ -405,6 +405,8 @@ function slotOf(pc) {
   decode(pc, i);
   MMIO = false;
 }
+// test aid (test_wcore.mjs): the loop alone, for at most n instructions from R[PC], and the handler its first slot names
+export function loopAlone(n, ok = true) { const pc = R[PC]; slotOf(pc); return { ran: LOOP(n, ok ? 1 : 0), handler: SLOT8[(((pc ^ (pc >>> 13)) & CMASK) << 5) + 4] }; }
 function fillSlot(i, pc, op, p, k, x, y, imm, len) {
   const D = (n) => 4 * (D0 + n), A = (n) => 4 * (A0 + n), sp = 4 * SP;
   let h = 0, rx = 0, ry = 0, v = imm, ex = 0;

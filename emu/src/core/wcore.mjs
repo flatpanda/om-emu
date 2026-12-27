@@ -87,7 +87,12 @@ const LOAD = { 4: l32, 2: l16, 1: l8 }, STORE = { 4: s32, 2: s16, 1: s8 };
 
 function handlers(t) {
   const o = slotOperands(t);
-  const adv = (b) => b.e(set(PC, add(get(PC), o.len))).br('next');
+  // the next pc by a branch on the length, not by adding it: the next slot's address then waits for no load
+  const adv = (b) => {
+    b.e(set(M, o.len));
+    for (const n of [1, 2]) b.iff(eq(get(M), c(n))).e(set(PC, add(get(PC), c(n)))).br('next').end();
+    b.e(set(PC, add(get(PC), get(M)))).br('next');
+  };
   const go = (b, e) => b.e(set(PC, e)).br('next');
   const addF = (l, r, store) => (b) => {
     b.e(set(L, l), set(Rr, r), set(X, add(get(L), get(Rr))));

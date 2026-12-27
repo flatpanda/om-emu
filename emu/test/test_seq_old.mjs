@@ -86,11 +86,11 @@ export async function seqOldUnits() {
 
   // the settings: ids 7 the drive, 41.. the speeds, 51.. the limiter, 30 and 31 the AE bracket, 60 and 61 another one
   const rec = (more) => ({ take: 1, drive: 0, seconds: 2, cont: 0, silent: 0, highres: 0, procap: 0, ...more });
-  const ids = { drive: 7, records: new Map([[0, rec({ take: 0 })], [11, rec()], [1, rec({ cont: 2 })], [32, rec({ silent: 1 })], [36, rec({ cont: 2, highres: 1 })], [39, rec({ procap: 1 })], [37, rec({ cont: 3 })]]),
+  const ids = { drive: 7, highres: 8, records: new Map([[0, rec({ take: 0 })], [11, rec()], [1, rec({ cont: 2 })], [32, rec({ silent: 1 })], [36, rec({ cont: 2, highres: 1 })], [37, rec({ cont: 3 })]]),
     speed: { low: [41, 42], high: [43, 44] }, limit: { low: [[51, 52], null], high: [null, null] },
     bracket: { ae: 30, menu: 31, auto: 5, frames: new Map([[4, { count: 3, step: 85 }]]) }, others: [['MODE_BRACKET_WB', 60, 61]] };
   const at = (v, opts = {}, more = {}) => {
-    const c = stub({ drive_ids: ids, ...more }), all = { 7: 0, 41: 50, 42: 100, 43: 100, 44: 200, 51: 0, 52: 25, 30: 0, 31: 0, 5: 0, 60: 0, 61: 0, ...v };
+    const c = stub({ drive_ids: ids, ...more }), all = { 7: 0, 8: 0, 41: 50, 42: 100, 43: 100, 44: 200, 51: 0, 52: 25, 30: 0, 31: 0, 5: 0, 60: 0, 61: 0, ...v };
     c.wrote = [];
     Object.assign(c.s, { opts, storage: opts.rec ? { rec: { image: {} } } : null });
     Object.assign(c.s.lab, { get: (id) => all[id], call: (_f, r) => { c.wrote.push([r.d0, r.a1]); } });
@@ -102,8 +102,9 @@ export async function seqOldUnits() {
   const series = (v, opts) => tried(() => at(v, opts).release_series());
   ok(series({}) === null && series({ 7: 11 }).ms === 200 && series({ 7: 1 }).ms === 100 && series({ 7: 32 }).ms === 100 && series({ 7: 11 }).left === Infinity, `the interval by the drive and its speed: ${J([series({}), series({ 7: 11 }), series({ 7: 1 }), series({ 7: 32 })])}`);
   ok(series({ 7: 11, 51: 1 }).left === 25 && series({ 7: 32, 51: 1 }).left === Infinity && series({ 7: 11 }, { mutant: 'series-single' }) === null, 'the frame limiter where it is on; the mutant series-single');
-  ok(/High Res Shot .* is not modelled$/.test(series({ 7: 36 })) && /Pro Capture .* is not modelled$/.test(series({ 7: 39 })) && /MODE_CONTINUE_TAKE 3 .* is not modelled$/.test(series({ 7: 37 })) && /no rate$/.test(series({ 7: 11, 41: 0 })),
-    `what is refused: ${J([series({ 7: 36 }), series({ 7: 39 }), series({ 7: 37 }), series({ 7: 11, 41: 0 })])}`);
+  ok(/High Res Shot .* is not modelled$/.test(series({ 7: 36 })) && /MODE_CONTINUE_TAKE 3 .* is not modelled$/.test(series({ 7: 37 })) && /no rate$/.test(series({ 7: 11, 41: 0 })),
+    `what is refused: ${J([series({ 7: 36 }), series({ 7: 37 }), series({ 7: 11, 41: 0 })])}`);
+  ok(/High Res Shot \(MODE_PIXSHIFT_SR\) \(setting 8 at 1\) is not modelled$/.test(series({ 8: 1 })), `High Res Shot in effect without its drive (E148): ${J(series({ 8: 1 }))}`);
   const refused = (v, opts) => tried(() => at(v, opts).release_refused());
   ok(refused({}) === null && refused({ 30: 4, 31: 1, 5: 4 }) === null && refused({ 61: 2 }) === null, 'an AE bracket, and a menu row with the switch off, are not refused');
   ok(/MODE_AUTOBKT, setting 5, at 30\) is not modelled/.test(refused({ 5: 30 })) && /MODE_BRACKET_WB \(setting 60\) at 1/.test(refused({ 60: 1 })) && /MODE_BRACKET_WB in the bracket menu \(setting 61\) at 2/.test(refused({ 61: 2, 31: 1 })),

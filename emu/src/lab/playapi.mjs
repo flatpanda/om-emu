@@ -73,8 +73,13 @@
 // - GET /api/session-log: the session so far as one file for --replay (src/lab/player.mjs session_log,
 //   src/lab/sessionfile.mjs: what is in it), a {type: 'sessionlog'} input on the queue, answered once it ran
 //   (?timeout=S, default 60; none: 504; 409 once the session has stopped).
-// - GET /api/ports: the USB cable and the second card slot, or the reason the body has none in the lab (the Card
-//   panel's rows): a {type: 'ports'} input (src/lab/player.mjs ports), answered as /api/card is.
+// - GET /api/ports: the USB cable, the second card slot, the cards' lock switches, the settings file and the position, or
+//   the reason the body has none in the lab (the Card panel's rows): a {type: 'ports'} input (src/lab/player.mjs
+//   ports), answered as /api/card is.
+// - GET /api/settings-text: every section of the camera's settings as the firmware's own text (src/lab/player.mjs
+//   settings_file, H-SETTEXT; the bodies with res_nand): {text (bytes, one a character), sections}. POST
+//   /api/settings-text {text} gives one back: {result, not_taken: the camera's lines on what it left out, other_camera?, sections}. 409
+//   {error} for a refusal: nothing was loaded (?timeout=S, default 300; none: 504).
 // - GET /api/hdmi-frame?after=SHA: the HDMI output's picture as it stands when the input runs, 1920 x 1080 (a session
 //   with --hdmi on, the cable in and the output open): a {type: 'hdmiframe'} input (src/lab/player.mjs hdmi_picture;
 //   ?timeout=S as /api/card), so no lab time passes for it and the session log does not hold it. PNG or raw RGBA as
@@ -269,6 +274,7 @@ export class PlayApi {
     if (path === '/api/session') return this.send(200, this.sessionDoc());
     if (path === '/api/session-log') return this.sessionLog(args);
     if (path === '/api/ports') return this.ports(args);
+    if (path === '/api/settings-text') return this.settingsText(args);
     if (path === '/api/hdmi-frame') return this.hdmiFrame(args);
     if (path === '/api/card/save') return this.saveCard(args);
     if (path === '/api/card' || path === '/api/card/file' || path === '/api/card/image') return this.card(path, args);
@@ -318,6 +324,19 @@ export class PlayApi {
     this.opts.onSubmit?.(seq);
     return pl.wait_result(seq, timeout).then((res) => (res === null ? this.send(504, { error: `no answer in ${timeout} s` })
       : res.error !== null ? this.send(409, { error: res.error }) : this.send(200, res.ports)));
+  }
+  // GET and POST /api/settings-text (text: the POST's)
+  settingsText(args, text = null) {
+    const pl = this.player, timeout = Object.hasOwn(args, 'timeout') ? decimalNumber(args.timeout) : 300;
+    if (timeout === null) return this.send(400, { error: 'timeout' });
+    const seq = pl.submit({ type: 'settingstext', ...(text !== null ? { load: text } : {}) });
+    this.opts.onSubmit?.(seq);
+    return pl.wait_result(seq, timeout).then((res) => {
+      if (res === null) return this.send(504, { error: `no answer in ${timeout} s` });
+      if (res.error !== null) return this.send(409, { error: res.error.replace(/^ValueError: /, '') });
+      const { steps: _, ...doc } = text === null ? res.settings : res.record.settings_text;
+      return this.send(200, doc);
+    });
   }
   // GET /api/hdmi-frame (the header says what it answers)
   hdmiFrame(args) {
@@ -434,6 +453,10 @@ export class PlayApi {
       this.opts.onSubmit?.(seq);
       return pl.wait_result(seq, timeout).then((res) => (res === null ? this.send(504, { error: `no answer in ${timeout} s` })
         : res.error !== null ? this.send(409, { error: res.error.replace(/^ValueError: (cardput: )?/, '') }) : this.send(200, res.record.cardput)));
+    }
+    if (path === '/api/settings-text') {
+      if (!isDict(body) || typeof body.text !== 'string') return this.send(400, { error: 'text: the settings file\'s text' });
+      return this.settingsText(args, body.text);
     }
     if (path === '/api/debug') {
       // the live debug route (src/debug/live.mjs): the body is one JSON-lines request, queued as a debug input; the

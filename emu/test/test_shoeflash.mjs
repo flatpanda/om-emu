@@ -19,18 +19,30 @@
 //                       MODE_STB_ONOFF 0. The control: a flash whose status has a wrong sum is not found
 //   shoeChargeSession   a TTL flash the camera charges: STB_CHARGE switches it on (55 08 01) through STB_EXTERNAL, the
 //                       next status is charged, MENU opens and closes (the live view's restart pauses the charge and
-//                       switches it on again), a picture is recorded although the pre-flash's exposure never comes
-//                       (0x23000112, the modelled part's end); the same flash with the mutant no-stbcharge stops the
+//                       switches it on again), a TTL picture has its pre-flashes, its main light and no error of the
+//                       metering's; the same flash with the mutant no-stbcharge stops the
 //                       application at its strobe set. The control: a flash that has no answer to the mode set stops the session, by name
-//   node emu/test/test_shoeflash.mjs [units|charge|flash|camera]     (all; OM_EMU_MODEL=E143 | E146 | E147)
+//   flashLightUnits     (no firmware; bin/test-pure.mjs too) A-FLASHLIGHT (src/lab/scene.mjs; docs/hle-gaps/4.7.md
+//                       4.7.68) against this file's own arithmetic, on scenes of its own: a card near and a card far, by
+//                       the guide value, the distance, the aperture and the ISO; a moving layer without the smear; the
+//                       meter's cells; the light commands' bytes. Without a flash the frame's bytes are as before
+//   flashSceneSession   (firmware) the flash lights the scene: a grey card near on a far grey wall, in the dark: M at 1/1
+//                       and at 1/16 (MODE_STB_QUANTITY) light the card by the inverse square law, more and less, the
+//                       wall not; a wall alone at 1.5, 3 and 6 m with a TTL flash comes out mid-grey each time, by the
+//                       firmware's own metering of the lab's frames (S-STBCAM); the bright scene's shutter, faster than
+//                       the sync without a flash, is 1/250 with one. The control no-stbcam, the frames as before 4.7.68:
+//                       the wait runs out (0x23000112) and the main flash is at full power
+//   node emu/test/test_shoeflash.mjs [units|charge|flash|camera|light]     (all; OM_EMU_MODEL=E143 | E146 | E147)
 import { fileURLToPath } from 'node:url';
-import { ShoeFlash, flashSource, FLASH_MODES } from '../src/lab/shoeflash.mjs';
+import { ShoeFlash, flashSource, FLASH_MODES, lightOf } from '../src/lab/shoeflash.mjs';
+import { PATTERNS, defaultScene, renderFrame, sceneLight, touchScene } from '../src/lab/scene.mjs';
 import { parseToken, TokenError } from '../host/session.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { readExif } from '../refs/exif.mjs';
+import { decodeJpeg } from '../refs/jpeg.mjs';
 
 export const SHOEFLASH_BODIES = ['E143', 'E146', 'E147'];
-const CHARGE_ON = 257, CHARGE_OFF = 256, MODE_STROBE = 16, PREFLASH_LOG = 0x23000112;
+const CHARGE_ON = 257, CHARGE_OFF = 256, MODE_STROBE = 16, PREFLASH_LOG = 0x23000112, STB_QUANTITY = 104;
 // MODE_STB_ONOFF and MODE_STB_ONOFF_MODE by the firmware's setting names (block 2)
 const STB_IDS = { E143: [1701, 1766], E146: [1701, 1766], E147: [1729, 1794] };
 // another aperture at the mode dial's A, then another ISO: by the ISO key, on E147, which has none, in OK's panel
@@ -111,6 +123,51 @@ function flashTags(jpeg) {
     fnumber: f[0] / f[1], iso: one(x.exif.get(0x8827)) };
 }
 
+// Two cards of mid-grey for A-FLASHLIGHT, this file's own: a wall over the whole frame and a square of 0.4 m before it
+PATTERNS.flashwall = (X, Y, o) => { o[0] = o[1] = o[2] = 0.18; o[3] = 1; };
+PATTERNS.flashcard = (X, Y, o) => { o.fill(Math.abs(X) < 0.2 && Math.abs(Y) < 0.2 ? 0.18 : 0); o[3] = o[0] ? 1 : 0; };
+const WALL = (depth_m) => ({ name: 'background', depth_m, speed: 0, pattern: 'flashwall' });
+const CARD = (depth_m, speed = 0) => ({ name: 'foreground', depth_m, speed, pattern: 'flashcard' });
+// the display value of mid-grey at an exposure, and the exposure a guide value gives at d metres, both again here
+const shown = (k) => 255 * Math.min(1, 0.18 * k) ** (1 / 2.2), flashed = (gv, d, N, iso) => 2 ** (gv / 8) * iso / 100 / (N * d) ** 2;
+// the mean luma of a part of a frame's rows Y Cb Y Cr, in fractions of it
+function lumaOf(rows, w, [x0, y0, x1, y1]) {
+  let sum = 0, n = 0;
+  for (let y = Math.floor(y0 * rows.length); y < y1 * rows.length; y++) for (let x = Math.floor(x0 * w); x < x1 * w; x++) { sum += rows[y][2 * x]; n++; }
+  return sum / n;
+}
+const MIDDLE = [0.49, 0.49, 0.51, 0.51], CORNER = [0, 0, 0.15, 0.15];
+
+export function flashLightUnits() {
+  const t = tester(), { ok } = t, W = 480, H = 320;
+  const scene = (layers, ev, camera, flash) => { const s = defaultScene(); return { ...s, layers, ev, lens: { ...s.lens, focal_mm: 25, focus_m: 2 }, exposure: { ...s.exposure, camera }, ...(flash === undefined ? {} : { flash }) }; };
+  const frame = (s) => renderFrame(s, W, H, 0, 7)[2], near = (a, b, tol) => Math.abs(a - b) <= tol;
+  const cam = (aperture, iso, shutter_s = 1 / 128) => ({ aperture, iso, shutter_s });
+  const ambient = (ev, c) => 2 ** ev * c.shutter_s * c.iso / 100 / c.aperture ** 2;
+  for (const [gv, d, c] of [[80, 2, cam(8, 100)], [80, 4, cam(8, 100)], [48, 2, cam(8, 100)], [64, 2, cam(8, 100)], [64, 2, cam(4, 100)], [64, 4, cam(8, 400)]]) {
+    const rows = frame(scene([WALL(200), CARD(d)], 5, c, { gv })), k = ambient(5, c);
+    const card = lumaOf(rows, W, MIDDLE), wall = lumaOf(rows, W, CORNER), want = [k + flashed(gv, d, c.aperture, c.iso), k + flashed(gv, 200, c.aperture, c.iso)].map(shown);
+    ok(near(card, want[0], 2) && near(wall, want[1], 4), `the light of ${gv} at ${d} m, F${c.aperture} ISO ${c.iso}: the card ${card.toFixed(1)}, the wall ${wall.toFixed(1)}, want ${want.map((v) => v.toFixed(1))}`);
+  }
+  const c = cam(8, 100), two = [WALL(200), CARD(2)], flat = (s) => Buffer.concat(frame(s).map((r) => Buffer.from(r)));
+  ok(flat(scene(two, 5, c)).equals(flat(scene(two, 5, c, null))) && !flat(scene(two, 5, c)).equals(flat(scene(two, 5, c, { gv: 80 }))), 'without a flash the frame is as before');
+  // the light goes by each layer's own distance where an added subject has them drawn by distance, not as they are listed
+  const added = lumaOf(frame(scene([WALL(200), { ...CARD(2), subject: 'dog' }, { ...CARD(20), subject: 'cat' }], 5, c, { gv: 80 })), W, MIDDLE), alone = lumaOf(frame(scene([WALL(200), CARD(2)], 5, c, { gv: 80 })), W, MIDDLE);
+  ok(near(added, alone, 1), `the near card listed before a far one: ${added.toFixed(1)}, alone ${alone.toFixed(1)}`);
+  // a card crossing at 4 m/s in 1/8 s, 2 m away: half a metre of smear in the ambient light, none in the flash's
+  const run = [WALL(200), CARD(2, 4)], slow = cam(8, 100, 1 / 8);
+  const wide = (s, v) => { const row = frame(s)[H / 2]; let n = 0; for (let x = 0; x < W; x++) n += row[2 * x] > v; return n; };
+  const px = 0.4 / (17.4 / 25 * 2) * W, lit = wide(scene(run, -8, slow, { gv: 64 }), 40);
+  ok(near(lit, px, 6), `the moving card in the flash's light is ${lit} pixels wide, not smeared: ${px.toFixed(0)}`);
+  // the meter's cells: the wall alone is mid-grey under the scene's EV, 1; the flash adds its own light by its share
+  const grid = { cols: 18, rows: 18, field: [0.94, 0.94], spot: [0.1, 0.1] }, cells = sceneLight(scene([WALL(3)], 5, c, { gv: 64 }), 0, 2 / 3, grid);
+  const share = 1 + flashed(64, 3, 8, 100) / ambient(5, c);
+  ok([...cells.cells, cells.spot].every((v) => near(v / share, 1, 1e-6)) && near(sceneLight(scene([WALL(3)], 5, c), 0, 2 / 3, grid).cells[0], 1, 1e-6), `the meter's cells under the flash: ${cells.cells[0]}, want ${share}`);
+  const of = (hexed) => J(lightOf(Buffer.from(hexed, 'hex')));
+  ok(of('5502282a') === J({ pre: true, gv: 40 }) && of('55033033') === J({ pre: false, gv: 48 }) && of('5503b9bc') === J({ pre: false, gv: 57 }) && of('5582') === 'null' && of('00') === 'null', `the light commands' bytes: ${of('5502282a')} ${of('55033033')} ${of('5503b9bc')}`);
+  return t;
+}
+
 async function open(mutant = null) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
@@ -134,12 +191,13 @@ async function open(mutant = null) {
   const word = at.filter((a) => a >>> 24 === 0x62);
   if (word.length !== 1) throw new Error(`${M}: ${word.length} functions read a word against 2: ${word.map((a) => a.toString(16))}`);
   const run = (inp) => { pl.run_input(inp); if (pl.error) throw pl.error; };
+  const last = () => { const f = s.storage.files.at(-1), v = openVolume((lba, k) => card.read(lba, k)), e = v.find(f.path.slice(3).replaceAll('\\', '/')); return v.data(e).subarray(0, e.size); };
   const idle = (ms) => run({ type: 'token', token: `WAIT:${ms}` });
   const key = (id, action) => run({ type: 'key', id, action });
   const press = (id) => { key(id, 'down'); idle(150); key(id, 'up'); idle(600); return s.status().gui; };
   const debug = (q) => { const seq = pl.submit({ type: 'debug', ...q }); pl.tick(); return pl.pop_result(seq).debug; };
   return {
-    pl, s, lab, shoe, M, run, idle, press, debug, request: 0x50000000 + r + 3,
+    pl, s, lab, shoe, M, run, idle, press, debug, last, request: 0x50000000 + r + 3,
     state: () => { const x = lab.sim.read(word[0], 2); return x[0] | x[1] << 8; },
     setting: () => debug({ op: 'setting', setting: STB_IDS[M][0] }).setting?.value,
     put: (flash) => run({ type: 'flash', flash }),
@@ -251,7 +309,7 @@ export async function shoeChargeSession() {
     const c0 = x.shoe.transfers_n, m = [x.press('menu'), x.press('menu')], ch = ofCmd(x.shoe.transfers.slice(-(x.shoe.transfers_n - c0)), '08').map((g) => g.tx);
     ok(m[0] !== '0x0108' && m[1] === '0x0108' && ch.join() === '5508020a,55080109', `${M}: MENU and back ${m}, the charge ${ch}`);
     const e = x.lab.kernel.errors.length, p = x.shoot(), { sent, before, ...tags } = p, logs = x.lab.kernel.errors.slice(e).filter(([c]) => c >>> 0 === PREFLASH_LOG).length;
-    ok((p.flash & 7) === 1 && p.type === 4 && ofCmd(sent, '02').length > 0 && ofCmd(sent, '03').length === 1 && logs === 1, `${M}: a TTL picture: ${J(tags)}, ${sent.map((g) => g.tx).filter((g) => /^550[2-48]/.test(g))}, the pre-flash's wait given up ${logs}`);
+    ok((p.flash & 7) === 1 && p.type === 4 && ofCmd(sent, '02').length === 2 && ofCmd(sent, '03').length === 1 && logs === 0, `${M}: a TTL picture: ${J(tags)}, ${sent.map((g) => g.tx).filter((g) => /^550[2-48]/.test(g))}, the pre-flash's wait given up ${logs}`);
     // the control: no answer to the mode set
     const own = x.shoe.flash._body.bind(x.shoe.flash);
     x.shoe.flash._body = (c, tx, no) => (c === 0x87 ? no('the test takes it away') : own(c, tx, no));
@@ -270,10 +328,72 @@ export async function shoeChargeSession() {
   return t;
 }
 
+export async function flashSceneSession() {
+  const t = tester(), { ok } = t, near = (a, b, tol) => Math.abs(a - b) <= tol, notes = [];
+  const setup = async (mutant) => {
+    const x = await open(mutant), S = x.s;
+    // the scene's layers are this test's; the plan follows the scene and the settings as it does after a page's input
+    const scene = (layers, ev) => { x.run({ type: 'scene', change: { preset: 'grey', ev, liveview: true } }); S.scene.layers = layers; touchScene(S.scene); S.camapp.expose(); x.idle(400); };
+    const flash = (f) => { x.put(f); x.idle(1600); S.camapp.expose(); x.idle(300); };
+    const shoot = (what) => {
+      const e = x.lab.kernel.errors.length, p = x.shoot(), jpeg = x.last(), d = decodeJpeg(jpeg), Y = d.components[0], one = readExif(jpeg).exif.get(0x829A).flat(2);
+      const mean = ([x0, y0, x1, y1]) => { let sum = 0, n = 0; for (let y = Math.floor(y0 * d.height); y < y1 * d.height; y++) for (let k = Math.floor(x0 * d.width); k < x1 * d.width; k++) { sum += Y.samples[y * Y.width + k]; n++; } return sum / n; };
+      const r = { card: mean(MIDDLE), wall: mean(CORNER), time: one[0] / one[1], N: p.fnumber, iso: p.iso, fired: p.flash & 1, light: p.sent.map((g) => lightOf(Buffer.from(g.tx, 'hex'))).filter((l) => l), logs: x.lab.kernel.errors.slice(e).filter(([c]) => c >>> 0 === PREFLASH_LOG).length };
+      notes.push(`${what}: ${r.card.toFixed(0)}/${r.wall.toFixed(0)}, 1/${(1 / r.time).toFixed(0)} F${r.N} ISO ${r.iso}, light ${r.light.map((l) => (l.pre ? 'pre ' : '') + l.gv)}`);
+      return r;
+    };
+    const dial = (name) => { x.run({ type: 'switch', id: 'mode_dial', value: S.status().mode_dial_positions.findIndex((d) => d.name === name) }); x.idle(800); };
+    return { ...x, scene, flash, shoot, dial };
+  };
+  const x = await setup(null), M = x.M;
+  try {
+    // M as it stands, 1/250 F5.6 and the ISO on auto, in the dark
+    x.dial('M');
+    x.scene([WALL(200), CARD(3)], 2);
+    const dark = x.shoot('no flash');
+    x.flash({ mode: 'manual' });
+    const full = x.shoot('M 1/1');
+    x.run({ type: 'token', token: `SET:${STB_QUANTITY}=160` });
+    x.idle(600);
+    const part = x.shoot('M 1/16');
+    // (the camera's ISO is on auto: 25600 without a flash, 200 with one)
+    const EV = 2, own = (r) => 2 ** EV * r.time * r.iso / 100 / r.N ** 2, want = (r) => shown(own(r) + flashed(r.light.at(-1).gv, 3, r.N, r.iso));
+    ok(full.light.length === 1 && full.light[0].gv === 80 && part.light.length === 1 && part.light[0].gv === 48, `${M}: the main light commands of 1/1 and 1/16: ${J([full.light, part.light])}, four stops of eighths apart`);
+    ok(dark.fired === 0 && full.fired === 1 && near(dark.card, dark.wall, 4) && part.card > part.wall + 40 && full.card > part.card + 40, `${M}: the card without a flash, at 1/16 and at 1/1: ${[dark, part, full].map((r) => r.card.toFixed(1))}`);
+    ok([full, part].every((r) => near(r.card, want(r), 4)), `${M}: the card by the inverse square law: ${[full, part].map((r) => `${r.card.toFixed(1)} want ${want(r).toFixed(1)}`)}`);
+    ok([dark, full, part].every((r) => near(r.wall, shown(own(r)), 7)) && full.wall < 20, `${M}: the wall at 200 m has the ambient light alone: ${[dark, part, full].map((r) => `${r.wall.toFixed(1)} want ${shown(own(r)).toFixed(1)}`)}`);
+    ok(near(full.time, dark.time, 1e-4) && full.time >= 1 / 260, `${M}: the shutter time in M with the flash: ${full.time}, ${dark.time} without`);
+    // TTL: the wall alone, at three distances
+    x.flash({ mode: 'ttl' });
+    const ttl = [1.5, 3, 6].map((d) => { x.scene([WALL(d)], 2); return { d, ...x.shoot(`TTL ${d} m`) }; }), main = ttl.map((r) => r.light.at(-1).gv);
+    ok(ttl.every((r) => near(r.card, shown(1), 6) && r.logs === 0 && r.light.filter((l) => l.pre).length === 2), `${M}: TTL gives mid-grey (${shown(1).toFixed(0)}) at 1.5, 3 and 6 m: ${ttl.map((r) => r.card.toFixed(1))}, waits given up ${ttl.map((r) => r.logs)}`);
+    ok(near(main[1] - main[0], 16, 1) && near(main[2] - main[1], 16, 1), `${M}: TTL's main light, two stops more for twice the distance: ${main}`);
+    ok(x.pl.stand_ins_in_use().filter((k) => ['S-STBCAM', 'A-STBCAM-1', 'A-FLASHLIGHT'].includes(k)).length === 3, `${M}: the metering's stand-ins are listed`);
+    // S, bright, the shutter dialled to faster than the sync
+    x.flash(null);
+    x.dial('S');
+    x.scene([WALL(3)], 14);
+    for (const n of [9, -18]) { if (1 / x.s.camapp.plan.shutter_s > 900) break; x.run({ type: 'dial', id: 'main', detents: n }); x.idle(600); x.s.camapp.expose(); }
+    const fast = x.shoot('S, no flash');
+    x.flash({ mode: 'ttl' });
+    const held = x.shoot('S, TTL');
+    ok(fast.time < 1 / 800 && held.fired === 1 && held.time >= 1 / 260 && held.time <= 1 / 240, `${M}: the shutter in S, 1/${(1 / fast.time).toFixed(0)} without a flash, 1/${(1 / held.time).toFixed(0)} with one`);
+  } finally { x.pl.close_session(); }
+  const y = await setup('no-stbcam');
+  try {
+    y.scene([WALL(3)], 2);
+    y.flash({ mode: 'ttl' });
+    const r = y.shoot('no-stbcam');
+    ok(r.logs === 1 && r.light.at(-1).gv === 80 && r.card > 200, `${M} no-stbcam: the control, no frame for the metering: ${J(r)}`);
+  } finally { y.pl.close_session(); }
+  t.note = notes.join('; ');
+  return t;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const M = process.env.OM_EMU_MODEL ?? 'E143', what = process.argv[2] ?? null;
   let bad = 0;
-  for (const [k, f] of [['units', shoeFlashUnits], ['charge', chargeSession], ['flash', shoeFlashSession], ['camera', shoeChargeSession]].filter(([n]) => what === null || n === what)) {
+  for (const [k, f] of [['units', shoeFlashUnits], ['lightunits', flashLightUnits], ['charge', chargeSession], ['flash', shoeFlashSession], ['camera', shoeChargeSession], ['light', flashSceneSession]].filter(([n]) => what === null || n === what || (what === 'units' && n === 'lightunits'))) {
     const r = await f();
     console.log(`a flash on the hot shoe (${M} ${k}): ${r.checks - r.bad.length}/${r.checks}${r.note ? ` (${r.note})` : ''}`);
     r.bad.forEach((l) => console.log('  ', l));

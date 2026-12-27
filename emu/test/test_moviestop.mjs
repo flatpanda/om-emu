@@ -4,9 +4,8 @@
 //                      caller sends apart, found once in its table; the caller's opening is in the image once, at the
 //                      port's place; another place, a table with no such row and one with two are thrown
 //   movieSession       (E133 or E145, bin/test.mjs runs each in a child with OM_EMU_MODEL) REC, REC, PLAY, PLAY: a
-//                      movie starts and stops (the application's recording state), PLAY enters playback (No Picture: the
-//                      movie's file is on the card, S-MOVFILE, but S-PLAYSEQ has no view of it and the status counts it as
-//                      hidden) and leaves it, and MENU opens and closes the menu after. On E133 the mode dial goes to the
+//                      movie starts and stops (the application's recording state), PLAY enters playback, at the movie's
+//                      view (S-MOVFILE's file, S-MOVPLAY), and leaves it, and MENU opens and closes the menu after. On E133 the mode dial goes to the
 //                      movie position first, where REC opens the Movie choice and OK takes it; on E145 S1 leaves the start's screen
 //                      first (REC on it closes the dial's guide or does nothing, and is no movie). Control on E133:
 //                      with the event 35 answered in the application's place, as S-CAFWD did until 2026-12-23 (mutant
@@ -21,7 +20,7 @@ const EMU = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CALLER = 0x51084994;                                  // E143's, as src/lab/play.mjs names it (CA_CALL)
 const EVENTS = { E143: 35, E146: 35, E147: 35, E148: 35, E144: 33, E139: 32, E142: 32, E140: 32, E134: 31, E137: 30, E125: 30, E130: 30, E133: 30,
   E145: 38, E129: 36, E132: 37, E118: 28, E122: 28, E120: 28 };
-const SHOOTING = 'SS_COMMON/ID_ST_CA_REQ_DISP', PLAYBACK = 'SS_PLAY_SINGLE/ID_ST_NO_PICTURE', MENU = 'SS_MENU/ID_ST_MENU';
+const SHOOTING = 'SS_COMMON/ID_ST_CA_REQ_DISP', PLAYBACK = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE_MOVIE', MENU = 'SS_MENU/ID_ST_MENU';
 const CHOICE = 'SS_MENU_LV/ID_ST_MOVIE_SELECT_MODE_START', BLACK = 'SS_COMMON/ID_ST_BLACK_SCREEN', MOVIE_DIAL = 5;
 export const MOVIE_BODIES = ['E133', 'E145'];
 
@@ -75,9 +74,9 @@ export async function movieSession(model) {
     const key = (k) => { for (const [action, ms] of [['down', 150], ['up', 600]]) { s.key(k, action); s.camapp.pump(); idle(ms); } return s.status().gui_name; };
     const dial = (value) => { pl.run_input({ type: 'switch', id: 'mode_dial', value }); idle(600); };
     idle(1000);
-    try { f({ key, dial, idle, recording: () => s.camapp.status().recording_s, hidden: () => s.camapp.status().movies_hidden }); } finally { pl.close_session(); }
+    try { f({ key, dial, idle, recording: () => s.camapp.status().recording_s, shown: () => s.camapp.shown()?.path }); } finally { pl.close_session(); }
   };
-  run(undefined, ({ key, dial, idle, recording, hidden }) => {
+  run(undefined, ({ key, dial, idle, recording, shown }) => {
     let g;
     if (model === 'E133') {
       dial(MOVIE_DIAL);
@@ -92,7 +91,7 @@ export async function movieSession(model) {
     idle(1500);
     ok(g === SHOOTING && recording() === null, `REC stops it: ${g}, ${recording()}`);
     ok((g = key('play')) === PLAYBACK, `PLAY after the movie: ${g}`);
-    ok(hidden() === 1, `the status counts the movie that is not shown there: ${hidden()}`);
+    ok(/P1010001\.MOV$/.test(shown()), `the movie is shown there: ${shown()}`);
     ok((g = key('play')) === SHOOTING, `PLAY leaves playback: ${g}`);
     ok((g = key('menu')) === MENU, `MENU after it: ${g}`);
     ok((g = key('menu')) === SHOOTING, `MENU closes the menu: ${g}`);

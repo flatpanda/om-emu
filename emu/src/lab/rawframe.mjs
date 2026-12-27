@@ -172,22 +172,42 @@ export function bayerAt(lab, shot, G, wide = null) {
   if (!handle || !(address || high) || lab.kernel.errors.length !== e0) throw new RawFrameError(`S-RAWFRAME: the shot ${shot.id}'s Bayer handle 0x${handle.toString(16)}, MM's address ${h8(address)} (error logs: ${lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(' ') || 'none'})`);
   return { handle, address, high };
 }
-// S-RAWFRAME on a shot {id}: TAKE's Bayer handle and MM's address natively, MM's block from the handle's pool, the
-// pattern written. Returns {handle, address, size, block, base, geometry}; throws where the buffer is missing or the
-// frame does not fit MM's block. A block past the bus's 0xc0000000 (bank 0's fifth on: a series' fifth frame, a burst's
-// fifth shot) is outside the CPU's view of the DRAM (docs/hle-gaps/4.3.md 4.3.17), where the lab has no memory: nothing
-// written, the record has outside true, and the caller refuses what reads the frame (a RAW file)
-// data: another packed frame in place of the pattern (S-RAWSCENE), or null: the buffer keeps what it holds (a multiple
-// exposure's sum, docs/hle-gaps/4.3.md 4.3.89)
-// bus: om1.bus (src/dev/bus.mjs), where the caller's frame is read by its bus address alone (a High Res Shot's eight, the
-// DSP's sources; docs/hle-gaps/4.3.md 4.3.97): a block past the view is then written there, where the bus has memory
-export function rawFrame(lab, shot, G, data = pattern(G), bus = null) {
-  const sim = lab.sim, { handle, address } = bayerAt(lab, shot, G);
+// The pool of a Bayer handle as MM's memory has it: {n: the handle's block, count, block: a block's bytes, base: the first
+// region's address}, with no call of the firmware; of the two classes whose address is base + block x (n - 1)
+function poolOf(sim, handle, G) {
   const pool = sim.u32(G.banks + 8 * (handle >>> 8) + 4) >>> 0, method = pool ? sim.u32(sim.u32(pool) + 8) >>> 0 : 0;
   const count_at = !pool ? null : method === G.pool_addr ? G.pool_count : has(sim.read(method, POOL_SPAN), PLAIN_ADDR) ? PLAIN_COUNT : null;
   if (count_at === null) throw new RawFrameError(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)}'s pool ${h8(pool)} has the address method ${h8(method)}, neither bank 0's class's ${h8(G.pool_addr)} nor the plain one's`);
-  const n = handle & 0xFF, count = sim.read(pool + count_at, 2), block = sim.u32(pool + POOL_BLOCK) >>> 0, base = sim.u32(pool + POOL_BASE) >>> 0;
-  if (n > u16(count, 0) || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${u16(count, 0)} blocks)`);
+  return { n: handle & 0xFF, count: u16(sim.read(pool + count_at, 2), 0), block: sim.u32(pool + POOL_BLOCK) >>> 0, base: sim.u32(pool + POOL_BASE) >>> 0 };
+}
+// the address of a Bayer handle's block in its pool's first region, where no call of the firmware may be made (S-LIVEEXP).
+// Bank 0x7f, which LIVE TIME's and LIVE COMP's frames come from, is one object outside the banks' table (`mov OBJECT,a0`
+// after MM's test of 0x7f00): +4 a bit for each block handed out, +64 their addresses (its method 0x50536dc0)
+const OWN_BANK = { bank: 0x7F, object: 0x50534E3F, given: 4, addresses: 64, blocks: 32 };
+export function handleAddress(sim, handle, G) {
+  if (handle >>> 8 === OWN_BANK.bank) {
+    const c = sim.read(A(OWN_BANK.object), 6), at = u32le(c, 2), k = (handle & 0xFF) - 1;
+    if (c[0] !== 0xFC || c[1] !== 0xDC) throw new RawFrameError(`S-RAWFRAME: MM's lookup of the bank 0x7f at ${h8(A(OWN_BANK.object))} is not the one read`);
+    if (k < 0 || k >= OWN_BANK.blocks || !(sim.u32(at + OWN_BANK.given) >>> k & 1)) throw new RawFrameError(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)} is no block MM's bank 0x7f handed out`);
+    return sim.u32(at + OWN_BANK.addresses + 4 * k) >>> 0;
+  }
+  const { n, count, block, base } = poolOf(sim, handle, G);
+  if (n < 1 || n > count) throw new RawFrameError(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)} is not one of the ${count} blocks of its pool's first region`);
+  return (base + block * (n - 1)) >>> 0;
+}
+// S-RAWFRAME on a shot {id}: TAKE's Bayer handle and MM's address natively, MM's block from the handle's pool, the
+// pattern written. Returns {handle, address, size, block, base, geometry}; throws where the buffer is missing or the
+// frame does not fit MM's block. A block past the bus's 0xc0000000 (bank 0's fifth on: a series' fifth frame, a burst's
+// fifth shot) is outside the CPU's view of the DRAM (docs/hle-gaps/4.3.md 4.3.17): without a bus nothing is written,
+// the record has outside true, and the caller refuses what reads the frame (a RAW file)
+// data: another packed frame in place of the pattern (S-RAWSCENE), or null: the buffer keeps what it holds (a multiple
+// exposure's sum, docs/hle-gaps/4.3.md 4.3.89)
+// bus: om1.bus (src/dev/bus.mjs), where the frame is read by its bus address alone (the DSP's sources, 4.3.97; the RAW
+// codec's, 4.3.105): a block past the view is then written there, where the bus has memory (the board's raw_bank)
+export function rawFrame(lab, shot, G, data = pattern(G), bus = null) {
+  const sim = lab.sim, { handle, address } = bayerAt(lab, shot, G);
+  const { n, count, block, base } = poolOf(sim, handle, G);
+  if (n > count || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${u16(count, 0)} blocks)`);
   const size = frameBytes(G);
   if (data !== null && data.length !== size) throw new RangeError(`S-RAWFRAME: a frame of ${data.length} bytes, want ${size}`);
   if (address + size > DRAM_VIEW_END) {

@@ -12,7 +12,7 @@
 // admitted request visits; an instruction fetched from the lab stub's MMIO is looked at before it runs (when a request
 // is pending) and after; and a pc whose fetch faults is looked at before the fetch. The TB-layout look model (the
 // visits a translation-block executor's main loop would make, refusals a-e) was removed on 2026-12-14.
-import { Fault, CODEPG, RP, WP, WMEM, PAGES64, BUF_SIZE, table, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
+import { Fault, CODEPG, RP, WP, PART, LOCK, LOCKS, WMEM, PAGES64, BUF_SIZE, table, MmioFetch, FETCH, codePhys, cb, setSmcHook, ld8, ld16, ld32, st8, st16, st32, WHIT } from './mem.mjs';
 import { assume, A_UNDEF } from './cpufaults.mjs';
 import { buildLoop, H, ZERO, WIN } from './wcore.mjs';
 import { R, S, D0, A0, SP, PC, PSW, MDR, savedRegs, LIR, LAR, FAULT, UNDEF, HAZ, Z, N, C, V, CC_USES, ccEval, cv, s8, s16, insnLength,
@@ -35,6 +35,8 @@ let FORCE_FB = false;
 export function setForceHelper(on) { if (FORCE_FB !== !!on) { FORCE_FB = !!on; flushDecode(); } }
 // Drop every decoded slot (snapshot restore, setForceHelper): the next lookup of any pc decodes it again from memory.
 export function flushDecode() {
+  if (!FILLED) return;                        // (a machine that never ran left every slot empty)
+  FILLED = false;
   ctag.fill(-1); ckind.fill(K.FB); cch0.fill(0); cver0.fill(0); cch1.fill(-1); SLOT.fill(0);
 }
 // The window segments shown so far (mutant 9), for a snapshot.
@@ -84,6 +86,17 @@ export function setBreakpoints(list) {
   if (WATCH !== -1) BPH[WATCH & 0xffff] = 1;
   markProbes();
 }
+// The breakpoints with the pcs of del taken out, then those of add put in: setBreakpoints() of that set, for the lab's
+// loop, which hooks one return address and takes it out again thousands of times a second
+export function changeBreakpoints(add, del) {
+  if (bpList !== null) { bpSets.delete(bpList); bpList = null; }          // (the list's holder makes its Set again)
+  for (const pc of del) { BP.delete(pc | 0); BPH[pc & 0xffff] = 0; }
+  for (const pc of add) { BP.add(pc | 0); BPH[pc & 0xffff] = 1; }
+  if (del.length === 0) return;
+  for (const b of BP) BPH[b & 0xffff] = 1;                                // another stop may share a mark that went
+  if (WATCH !== -1) BPH[WATCH & 0xffff] = 1;
+  markProbes();
+}
 // At the start of every continue: the gate-1 pc to watch (-1: none).
 export function setWatch(pc) {
   pc = pc === -1 || BP.has(pc | 0) ? -1 : pc | 0;
@@ -103,7 +116,7 @@ let LOCAL_PAGE = -1;
 const localSlots = [];
 export function setLocalPage(p) { LOCAL_PAGE = p; localSlots.length = 0; }
 // A core's list keeps its Set (bpSets), so that a switch (two at each core's turn) builds neither again: while bpList is
-// not null, BP is the Set of that list and is not to be changed.
+// not null, BP is the Set of that list and is not to be changed (changeBreakpoints takes it from the list first).
 let bpList = null;
 const bpSets = new WeakMap();
 function ownBreakpoints() { if (bpList === null) BP.clear(); else { BP = new Set(); bpList = null; } }
@@ -138,7 +151,7 @@ export function transfers(op, p) {
 }
 // analog 4 (no near-limit fallback): past the limit, inline forms run on; the next helper form stops
 function inlineAt(pc) {
-  const i = (pc ^ (pc >>> 13)) & CMASK;
+  const i = slotIndex(pc);
   if (ctag[i] !== pc || cver0[i] !== chunkVer[cch0[i]] || (cch1[i] >= 0 && cver1[i] !== chunkVer[cch1[i]])) {
     decode(pc, i); if (MMIO) { MMIO = false; return false; }
   }
@@ -161,7 +174,7 @@ export function resetInterp() {
   PROBE.clear(); PROBE_FN = null; P_PC = -1; P_N = -1;
   WATCH = -1; MUT = 0; ONE = false; SEGS = new Set([0x17]); FORCE_FB = false;
   MMIO = false; LOOKED_PC = -1; LOOKED_N = -1;
-  LOCAL_PAGE = -1; localSlots.length = 0;
+  LOCAL_PAGE = -1; localSlots.length = 0; windowSlots.length = 0;
   cacheMisses = 0;
   setSmcHook(invalidateChunk);
 }
@@ -170,11 +183,13 @@ export function resetInterp() {
 // this interpreter checks them per instruction). The next boundary looks (S.kick). check_perf's mutants: 6 keeps the slots at every remap, 9 when the window maps
 // back to a segment it showed before (the reset segment 0x17 included).
 let SEGS = new Set([0x17]);
+const windowSlots = [];                              // the slots that took a window pc since the last remap that emptied them
 export function windowRemapped(seg) {
   const back = SEGS.has(seg);
   SEGS.add(seg);
   if (!(MUT === 6 || (MUT === 9 && back))) {
-    for (let i = 0; i < ctag.length; i++) { const pc = ctag[i] >>> 0; if (pc >= 0xB8000000 && pc < 0xC0000000) dropSlot(i); }
+    for (const i of windowSlots) if ((ctag[i] & 0xF8000000) === (0xB8000000 | 0)) dropSlot(i);
+    windowSlots.length = 0;
   }
   S.kick = true;
 }
@@ -203,8 +218,12 @@ export function cacheStats() {     // test aid: live slots and decode misses (ve
   return { live, chunks: 0, refs: 0, maxList: 0, misses: cacheMisses };
 }
 
-let cacheMisses = 0;
-const CBITS = 16, CMASK = (1 << CBITS) - 1;
+let cacheMisses = 0, FILLED = false;                // FILLED: a decode since the slots were last emptied
+// 2^18 slots: a start, a menu, a picture and a movie fill 223,000 of them, and with 2^16 the live view at rest decoded
+// 400,000 instructions a lab second, nearly all of them again after another pc took their slot (X, E143, 2026-12-27;
+// 128,000 with 2^18). The shift folds the pages in: other shifts, two of them and a multiplied page number put out as many or more.
+const CBITS = 18, CMASK = (1 << CBITS) - 1, CSHIFT = 13;
+function slotIndex(pc) { return (pc ^ (pc >>> CSHIFT)) & CMASK; }
 const ctag = new Int32Array(1 << CBITS).fill(-1);
 const ckind = new Uint8Array(1 << CBITS), cx = new Uint8Array(1 << CBITS), cy = new Uint8Array(1 << CBITS);
 const cimm = new Int32Array(1 << CBITS), clen = new Uint8Array(1 << CBITS);
@@ -239,7 +258,7 @@ function shiftf(value, count, kind) {
 // An undefined flag read: fault 6, or in the lenient mode A-CPU-UNDEF (cpufaults.mjs), as step()'s readFlags
 function cond(cc, pc) { if ((R[UNDEF] & CC_USES[cc]) && MUT !== 2 && !assume(A_UNDEF, pc)) throw new Fault(6, pc); return ccEval(cc, R[PSW]); }
 function decode(pc, i) {
-  cacheMisses++;
+  cacheMisses++; FILLED = true;
   let op, p = 0, len;
   try {
     op = cb(pc);
@@ -365,6 +384,7 @@ function decode(pc, i) {
   if (FORCE_FB && k !== K.FBM) k = K.FB;
   ctag[i] = pc; ckind[i] = k; cx[i] = x; cy[i] = y; cimm[i] = imm; clen[i] = len;
   if (LOCAL_PAGE >= 0 && (pc >>> 16) === LOCAL_PAGE) localSlots.push(i);   // a core's own page (setLocalPage)
+  if ((pc & 0xF8000000) === (0xB8000000 | 0)) windowSlots.push(i);              // the bus window's (windowRemapped)
   const o0 = codePhys(pc);
   const ch0 = o0 >>> CHUNK;
   CODEPG[ch0 >>> 4] = 1;
@@ -396,17 +416,17 @@ const CCT = CC_USES.map((_, cc) => { let t = 0; for (let f = 0; f < 16; f++) if 
 let HELPERS = true;                                               // step()'s own forms in the loop too (setLoopHelpers)
 export function setLoopHelpers(on) { HELPERS = on; }
 const LOOP = new WebAssembly.Instance(new WebAssembly.Module(buildLoop({ R: R.byteOffset, RP: RP.byteOffset, WP: WP.byteOffset,
-  BPH: BPH.byteOffset, CODEPG: CODEPG.byteOffset, SLOTS: SLOT.byteOffset, LISTS: LISTS.byteOffset, bits: CBITS, pages: PAGES64 })), { e: { m: WMEM } }).exports.run;
+  BPH: BPH.byteOffset, CODEPG: CODEPG.byteOffset, SLOTS: SLOT.byteOffset, LISTS: LISTS.byteOffset, PART: PART.byteOffset, LOCK: LOCK.byteOffset, LOCKS: LOCKS.byteOffset, bits: CBITS, shift: CSHIFT, pages: PAGES64 })), { e: { m: WMEM } }).exports.run;
 // An instruction in a PSW write window gets its slot too (the loop runs the window): step() fetches the same bytes next and
 // meets the same fault, so only a fetch from a device is its own.
 function slotOf(pc) {
-  const i = (pc ^ (pc >>> 13)) & CMASK;
+  const i = slotIndex(pc);
   if (ctag[i] === pc && cver0[i] === chunkVer[cch0[i]] && (cch1[i] < 0 || cver1[i] === chunkVer[cch1[i]])) return;
   decode(pc, i);
   MMIO = false;
 }
 // test aid (test_wcore.mjs): the loop alone, for at most n instructions from R[PC], and the handler its first slot names
-export function loopAlone(n, ok = true) { const pc = R[PC]; slotOf(pc); return { ran: LOOP(n, ok ? 1 : 0), handler: SLOT8[(((pc ^ (pc >>> 13)) & CMASK) << 5) + 4] }; }
+export function loopAlone(n, ok = true) { const pc = R[PC]; slotOf(pc); return { ran: LOOP(n, ok ? 1 : 0), handler: SLOT8[(slotIndex(pc) << 5) + 4] }; }
 function fillSlot(i, pc, op, p, k, x, y, imm, len) {
   const D = (n) => 4 * (D0 + n), A = (n) => 4 * (A0 + n), sp = 4 * SP;
   let h = 0, rx = 0, ry = 0, v = imm, ex = 0;
@@ -556,7 +576,7 @@ export function run(budget = Infinity, resumed = false, kick = false) {
         if (S.irqReq) return RUN_VISIT;
         continue;
       }
-      const i = (pc ^ (pc >>> 13)) & CMASK;
+      const i = slotIndex(pc);
       if (ctag[i] !== pc || cver0[i] !== ver[cch0[i]] || (cch1[i] >= 0 && cver1[i] !== ver[cch1[i]])) {
         if (MUT === 8 && crossFault(pc)) { const f = new Fault(2, pc); f.done = true; R[FAULT] = 2; S.fault = f; return RUN_FAULT; }
         const fault0 = R[FAULT];

@@ -1,14 +1,17 @@
 // The wireless manager natively (--wifi native; docs/hle-gaps/4.10.md 4.10.15; E143, E146 and E147, where CPUs 1, 2 and
 // 3 are native). WIFI_MNGR, BLE_MAIN_HDLR and SYS_CA53_PWR_MNG run on CPU 1; the A53 they start is the lab's node 4
-// (src/lab/a53node.mjs), which has no radio.
+// (src/lab/a53node.mjs), which has no Bluetooth controller.
 //   H-WIFISTART  USTART5's start of the wireless side, made when the application first waits for the manager's ready
 //                byte (S-WIFIMNGR's wait, wifi_mngr_start 0x50a6bf22) instead of at the boot, from the lab task: the
-//                doorbells' handlers (IRQ 323, the boot's call 0x5002cd53 of 0x50039e4b), then the calls at 0x501ea63c
-//                (BLE_HDLR's init 0x518f353e, which starts BLE_MAIN_HDLR), 0x501ea6b6 (0x50a6be6f) and 0x501ea6bd
-//                (0x517e8142: the module's supply and clocks on and off again, PTPIP's three tasks and TSK_WIFI_MNGR
-//                started, the manager's queue made). WIFI_MNGR then sets the ready byte itself (0x517eb20d). The other
-//                starts of that stretch (WIFI_REMP, WIFI_REMO, WIFI_PUSH, WIFI_CGI and its two, 0x51802a1d's three)
-//                are not made. The init's pin writes and waits run while lab time does
+//                doorbells' handlers (IRQ 323, the boot's call 0x5002cd53 of 0x50039e4b), then the stretch
+//                0x501ea63c..0x501ea70e in the boot's order, its log marks left out: BLE_HDLR's init 0x518f353e, which
+//                starts BLE_MAIN_HDLR; WIFI_REMP; 0x517fd4ec and WIFI_REMO (CPU 0's); 0x517f5da1 and WIFI_PUSH;
+//                0x51802a1d, which starts WIFI_S_M, WIFI_S_P and WIFI_S_S; 0x50a6be6f; 0x517e8142 (the module's supply
+//                and clocks on and off again, PTPIP's three tasks and TSK_WIFI_MNGR started, the manager's queue made);
+//                WIFI_CGI, WIFI_CGI_MAIN and WIFI_CGI_TX. WIFI_MNGR then sets the ready byte itself (0x517eb20d). The
+//                manager posts to WIFI_S_M, WIFI_PUSH and WIFI_REMO and waits for each one's answer once an access
+//                point is up (0x517ecc0a..0x517ecc22, D; without them it never came back, X; docs/hle-gaps/4.10.md
+//                4.10.18). The init's pin writes and waits run while lab time does
 //   A-WIFIPERMIT setting 449 reads 1 where the wireless side asks for its permit (after 0x518f394d for the Bluetooth,
 //                after 0x517eb3e1 and 0x517eb4de for the access point). The code also permits a camera whose setting
 //                3505 is 1 and whose destination area, property 4508, is not 0 (0x518f3922..0x518f3941, D): factory
@@ -24,7 +27,7 @@ import { SIO_E143 } from '../fw/facts-const.mjs';
 import { FirmwareError } from './errors.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { NativeKernel } from './kernel.mjs';
-import { startsFor } from './cpu1.mjs';
+import { startsFor, OLY_TA_ST } from './cpu1.mjs';
 import { A53Node } from './a53node.mjs';
 import { allowIndexPage } from './shoe.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -46,14 +49,21 @@ const places = () => ({
   ca53_load: A(0x5003B819),
   setting_get: A(0x500417DA), permit_from: [A(0x518F3954), A(0x517EB3E8), A(0x517EB4E5)],
 });
-// USTART5's calls by the starts beside them: BLE_HDLR's init 0x14 bytes before WIFI_REMP's start (0x501ea63c), the
-// other two right before WIFI_CGI's (0x501ea6b6, 0x501ea6bd), the same on E146 and E147 (D)
-const USTART5 = [['WIFI_REMP', 0x14], ['WIFI_CGI', 2 * CALL_LEN], ['WIFI_CGI', CALL_LEN]];
-// the tasks the wireless side starts on CPU 1, by the log names of their starts (cpu1.mjs startsFor)
+// USTART5's stretch: a start by its log name, or a call by its place beside a start's id load: BLE_HDLR's init 0x14
+// bytes before WIFI_REMP's (0x501ea63c), 0x501ea66b, 0x501ea68d and 0x501ea6af right after a start's log mark, the other
+// two right before WIFI_CGI's (0x501ea6b6, 0x501ea6bd); the same on E146 and E147 (D)
+const AFTER_MARK = 0x1b;
+const USTART5 = [['WIFI_REMP', -0x14], 'WIFI_REMP', ['WIFI_REMP', AFTER_MARK], 'WIFI_REMO', ['WIFI_REMO', AFTER_MARK], 'WIFI_PUSH', ['WIFI_PUSH', AFTER_MARK],
+  ['WIFI_CGI', -2 * CALL_LEN], ['WIFI_CGI', -CALL_LEN], 'WIFI_CGI', 'WIFI_CGI_MAIN', 'WIFI_CGI_TX'];
+// the tasks the wireless side starts, WIFI_REMO on CPU 0 and the others on CPU 1, by the log names of their starts
+// (cpu1.mjs startsFor)
 export const WIFI_TASKS = ['TSK_BLE_MAIN_HDLR', 'BLE_HANDLER_MAIN', 'PTPIP', 'PTPIP_CDC', 'PTPIP_EVC', 'TSK_WIFI_MNGR',
+  'WIFI_REMP', 'WIFI_REMO', 'WIFI_PUSH', 'WIFI_S_M', 'WIFI_S_P', 'WIFI_S_S', 'WIFI_CGI', 'WIFI_CGI_MAIN', 'WIFI_CGI_TX',
   'WIFI_MNGR_REC_MAIN', 'WIFI_REMO2', 'WIFI_BRX', 'WIFI_BTX', 'ISCCGI_RX', 'WIFI_MNGR_REBOOT', 'ASH_REC_SHELL', 'FILEISCAM'];
-const FIRST_TASKS = ['TSK_BLE_MAIN_HDLR', 'PTPIP', 'PTPIP_CDC', 'PTPIP_EVC', 'TSK_WIFI_MNGR'];
-export const WIFI_NATIVE_STAND_INS = ['H-WIFISTART', 'A-WIFIPERMIT', 'S-WIFISIO', 'S-CA53LOAD', 'S-A53ISC', 'A-A53NORADIO'];
+const FIRST_TASKS = ['TSK_BLE_MAIN_HDLR', 'PTPIP', 'PTPIP_CDC', 'PTPIP_EVC', 'TSK_WIFI_MNGR', 'WIFI_REMP', 'WIFI_REMO', 'WIFI_PUSH', 'WIFI_S_M', 'WIFI_S_P', 'WIFI_S_S',
+  'WIFI_CGI', 'WIFI_CGI_MAIN', 'WIFI_CGI_TX'];
+const CPU0_TASKS = ['WIFI_REMO'];
+export const WIFI_NATIVE_STAND_INS = ['H-WIFISTART', 'A-WIFIPERMIT', 'S-WIFISIO', 'S-CA53LOAD', 'S-A53ISC', 'A-A53NORADIO', 'S-A53AP'];
 
 export class WifiManager {
   // facts: S-WIFIMNGR's reads (camapp.mjs wifiManager)
@@ -63,6 +73,7 @@ export class WifiManager {
     this.asked = false;            // the application waits for the ready byte
     this.started = false;
     this.tasks = [];               // [id, name] of WIFI_TASKS
+    this.kernels = [0, 1].map((cpu) => new NativeKernel(session.lab, cpu));
     this.permits = 0; this.loads = 0; this.flushes = 0;
     this.start_ns = 0;             // the lab time the start took
     this.node = new A53Node(session);
@@ -78,17 +89,18 @@ export class WifiManager {
     return [disasm((runtime(at) + (c[1] | c[2] << 8 | c[3] << 16 | c[4] << 24)) >>> 0), [c[5], c[6]]];
   }
   install() {
-    const { cpu1, cpu2, cpu3 } = this.s, lab = this.lab, starts = startsFor(lab.image), k1 = new NativeKernel(lab, 1);
-    this.calls = USTART5.map(([name, before]) => {
-      const hits = starts.filter((x) => x.name === name);
+    const { cpu1, cpu2, cpu3 } = this.s, lab = this.lab, starts = startsFor(lab.image);
+    this.steps = USTART5.map((row) => {
+      const [name, off] = typeof row === 'string' ? [row, null] : row, hits = starts.filter((x) => x.name === name);
       if (hits.length !== 1) throw new FirmwareError(`H-WIFISTART: ${hits.length} starts of ${name}`);
-      return this.site(hits[0].site - before);
+      return off === null ? { name } : { call: this.site(hits[0].site + off) };
     });
     for (const name of WIFI_TASKS) {
       const ids = new Set(starts.filter((x) => x.name === name).map((x) => { if (x.word === null) return x.id; const b = lab.sim.read(x.word, 2); return b[0] | b[1] << 8; }));
-      const [id] = ids, entry = ids.size === 1 && ((id >> 12) & 3) === 1 ? k1.entry(id) : null;
-      if (entry === null || k1.state(id) !== DORMANT) throw new FirmwareError(`H-WIFISTART: ${name}: ${ids.size} ids (${[...ids].map((x) => '0x' + x.toString(16)).join(', ')}), not one dormant task of CPU 1`);
-      cpu1.on_demand.set(entry, name);
+      const cpu = CPU0_TASKS.includes(name) ? 0 : 1, k = this.kernels[cpu];
+      const [id] = ids, entry = ids.size === 1 && ((id >> 12) & 3) === cpu ? k.entry(id) : null;
+      if (entry === null || k.state(id) !== DORMANT) throw new FirmwareError(`H-WIFISTART: ${name}: ${ids.size} ids (${[...ids].map((x) => '0x' + x.toString(16)).join(', ')}), not one dormant task of CPU ${cpu}`);
+      if (cpu === 0) lab.lt.allow.add(entry); else cpu1.on_demand.set(entry, name);
       this.tasks.push([id, name]);
     }
     const map = lab.sim.u32(fact('sio', SIO_E143).channels) >>> 0;
@@ -122,20 +134,26 @@ export class WifiManager {
     };
     try { return lab.call(fn, null, null, frame, 50000000); } finally { lt.on_idle = prev; }
   }
+  state(id) { return this.kernels[(id >> 12) & 3].state(id); }
   start() {
-    const lab = this.lab, t = lab.lab_time(), k1 = new NativeKernel(lab, 1);
+    const lab = this.lab, t = lab.lab_time();
     this.started = true;
     if (this.ready()) throw new FirmwareError(`H-WIFISTART: the ready byte ${h8(this.facts.ready)} is set before the start`);
-    for (const [fn, frame, what] of [[this.at.bell_init, null, 'the doorbells\' init'], ...this.calls.map((c) => [...c, 'the init'])]) {
-      this.call(fn, frame, what);
-      this.s.settle(`H-WIFISTART ${h8(fn)}`);
+    for (const { call, name } of [{ call: [this.at.bell_init, null] }, ...this.steps]) {
+      const what = name ?? `the init ${h8(call[0])}`;
+      if (call) this.call(call[0], call[1], 'the init');
+      else {
+        const [id] = this.tasks.find(([, n]) => n === name), r = lab.call(OLY_TA_ST, { d0: id }, null, null, 200000);
+        if ((r.d0 | 0) !== 0) throw new FirmwareError(`H-WIFISTART: ${name}: OlyTaSt(0x${id.toString(16)}) = ${r.d0 | 0}`);
+      }
+      this.s.settle(`H-WIFISTART ${what}`);
       const p = this.s.cpu1.problem();
-      if (p) throw new FirmwareError(`H-WIFISTART: ${what} ${h8(fn)}: ${p}`);
+      if (p) throw new FirmwareError(`H-WIFISTART: ${what}: ${p}`);
     }
-    const bad = this.tasks.filter(([id, name]) => FIRST_TASKS.includes(name) && (k1.state(id) & 0xF) !== WAI);
-    if (bad.length || this.ready() !== 1) throw new FirmwareError(`H-WIFISTART: after the start the ready byte is ${this.ready()}, not waiting: ${bad.map(([id, n]) => `${n} (state 0x${k1.state(id).toString(16)})`).join(', ') || 'none'}`);
+    const bad = this.tasks.filter(([id, name]) => FIRST_TASKS.includes(name) && (this.state(id) & 0xF) !== WAI);
+    if (bad.length || this.ready() !== 1) throw new FirmwareError(`H-WIFISTART: after the start the ready byte is ${this.ready()}, not waiting: ${bad.map(([id, n]) => `${n} (state 0x${this.state(id).toString(16)})`).join(', ') || 'none'}`);
     this.start_ns = lab.lab_time() - t;
-    this.note(`H-WIFISTART: ${this.calls.map(([fn]) => h8(fn)).join(', ')} in ${(this.start_ns / 1e6).toFixed(1)} ms; WIFI_MNGR waits, its ready byte set by itself`);
+    this.note(`H-WIFISTART: ${this.steps.map(({ call, name }) => name ?? h8(call[0])).join(', ')} in ${(this.start_ns / 1e6).toFixed(1)} ms; WIFI_MNGR waits, its ready byte set by itself`);
   }
   // between steps, on the lab task (camapp.mjs tick)
   tick() {

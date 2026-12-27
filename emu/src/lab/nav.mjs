@@ -292,6 +292,10 @@ export class NavLab extends MM.MenuLab {
     this.await_since[2] += 1;
     return true;
   }
+  // The same for the hook stops a wait or a settle may take (hle.mjs _loop1): the task spins some 900 of them per ms
+  // (X, E120's movie mute screen, whose OK waits 330 ms for 0x9ac6: 290000 stops, more than one slice has), so while
+  // the event is awaited they are not counted, for as long as awaiting lets it
+  deferring() { const [w, t] = this.await_since; return this.sim.u32(AWAITED) >>> 0 === w >>> 0 && this.lab_time() - t <= DEFER_LIMIT_NS; }
   native_init() {
     super.native_init();
     this.observe(SHOW_PANEL, (lab, r) => lab.panels.push([lab.step_tag, r.d0 & 0xFFFF]), 'obs-showpanel');

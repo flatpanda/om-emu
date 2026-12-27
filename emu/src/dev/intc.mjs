@@ -51,6 +51,7 @@ export class Intc {
     this.presentedMask = 0;
     this.act = new Uint32Array(LEVELS * W);  // bank 0's presentable IRQs per level (W above)
     this.setIrq = null;                      // the machine's set_irq callback
+    this.onKick = null;                      // onKick(bank) at each kick (src/core/cores.mjs)
     // The other cores (src/core/cores.mjs, createMachine's cores option; none, the default: bank 0 alone presents):
     // each one's bank b presents to it as bank 0 to CPU 0, with IRQ 324's line its own pending bits and IRQ 325's line
     // its own kick (A-KICK: +0x810 = 1 raises it, +0x814 = 1 clears it); cur names the core the CPU model runs (0 or
@@ -275,7 +276,7 @@ export class Intc {
       }
       if (off === KICK) {
         this.r810[b] = value; this.dset(D.IPI_WRITES, this.dget(D.IPI_WRITES) + 1);
-        if (this.secs.length && value === 1) { this.kick[b] = 1; this.kicks.push([b, ctx.pc() >>> 0, ctx.insns()]); this.kickUpdate(b); }
+        if (this.secs.length && value === 1) { this.kick[b] = 1; this.kicks.push([b, ctx.pc() >>> 0, ctx.insns()]); this.kickUpdate(b); this.onKick?.(b); }
         return;
       }
       if (off === KICK + 4 && this.secs.length && value === 1) { this.kick[b] = 0; this.kickUpdate(b); return; }

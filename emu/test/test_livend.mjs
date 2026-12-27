@@ -3,24 +3,32 @@
 // (job 9), and the picture is developed from that
 //   ndUnits     (firmware-free) the mean of frames as a packed Bayer frame (rawscene.mjs meanRaw): of one frame that
 //               frame, of two values their mean, half up, of ten frames ten different values', each asked for once; and
-//               job 9's window by its setter's two forms (ndLayout, ndWindow), with refusals
-//   ndRules     (the blocks of E143, E146 and E147) facts-system.mjs dspJob9 and mmAddr64, with controls on a changed copy
+//               job 9's window by its setter's two forms (ndLayout, ndWindow), with refusals; the frames' period
+//               (take.mjs ndPeriod, 4.3.101) over a made-up mode: the read-out, an exposure past it, one past a frame
+//   ndRules     (the blocks of E143, E146 and E147) facts-system.mjs dspJob9 and mmAddr64, and facts-sensor.mjs ndTiming
+//               with the periods it makes, with controls on a changed copy
 //   ndSession   the setting MODE_DIGITAL_ND on at the step 3 (ND8) in mode S, S1 and S2 as a finger holds them: eight
 //               frames, one job 9 of eight frames, one file, whose maker note says StackedImage 3 and 8 frames and
-//               whose brightness is that of the picture with the setting off (S-SCENE's live view on) and whose exposure
-//               time is the frames' together; the stand-ins by name; TAKE_MAIN back in state 0. A second press with frames
+//               whose brightness is that of the picture with the setting off (S-SCENE's live view on), whose exposure
+//               time is the frames' together and the time they span: each frame's scene is the driver's period after
+//               the last one's; the stand-ins by name; TAKE_MAIN back in state 0. A second press with frames
 //               put in, four black and four of grey 200: the second file has the grey of half their light. On E143 ISEQ_MAIN's flag is 16, the job done, in the job's callback
 //   ndSteps     the largest step (E143 and E147 ND64, E146 ND128, whose buffers lie past 4 GB): one file of as many
 //   ndControls  the mutant ndsum-hang (the run of job 9 never ends): the driver gives up after 1000 ms, the callback has the
 //               status 39946 (ISEQ_MAIN's flag is 32), and the picture is refused by name, no file. The mutant
 //               ndsum-refused (the driver has no memory for the request): ISEQ_MAIN logs 39946, there is no callback, no
-//               picture and no stop, and TAKE_MAIN stays in the state DigitalNd. The setting off: one picture, no DSP run
+//               picture and no stop, and TAKE_MAIN stays in the state DigitalNd. The mutant nd-lab-time (each frame's scene at
+//               the lab's own time): the frames are not the period apart. The setting off: one picture, no DSP run
 //               and none of the stand-ins
 //   node emu/test/test_livend.mjs [units|rules|session|steps|controls]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { sceneRaw, meanRaw } from '../src/lab/rawscene.mjs';
 import { ndLayout, ndWindow } from '../src/lab/dspeng.mjs';
+import { ndPeriod } from '../src/lab/take.mjs';
+import { ndTiming } from '../src/fw/facts-sensor.mjs';
+import { imageBase } from '../src/fw/facts-scan.mjs';
+import { u32 } from '../src/util/bytes.mjs';
 import { unpackRow } from '../src/dev/imgraw.mjs';
 import { settingNames } from '../host/setnames.mjs';
 import { openVolume } from '../refs/volume.mjs';
@@ -67,6 +75,15 @@ export function ndUnits() {
     ok(ndWindow(w, L).frames === null, `more than ${max} frames: none read`);
   }
   ok(ndLayout(Uint8Array.of(0xFA, 0xD2, 0, 5, 0, 0)) === null && ndLayout(new Uint8Array(9)) === null && ndLayout(Uint8Array.of(0xFA, 0xD2, 0, 3, 0xFA, 0xD2, 0, 3)) === null, 'another form, none, two: refused');
+  // the frames' period: a mode of 1000 lines of 2 us, or of 2000 lines of 4 us with the flag, 10 lines blank, whose tables
+  // give (address - column) / 8, the step of 1/16 EV down from 10 EV, this many lines
+  const T = { top: 2560, low: -1536, blank: 10, columns: [0x1000, 0x9000], frame: [{ lines: 1000, line: 512 }, { lines: 2000, line: 1024 }] };
+  const period = (n, tv = 2560, flag = 0) => { const at = [], p = ndPeriod(T, tv, flag, (a) => { at.push(a); return n; }); return p && [p.ns / 1e6, p.lines, p.frames, p.exposure_ns / 1e6, ...at.map((a) => (a - T.columns[flag]) / 8)].join(); };
+  for (const [what, got, want2] of [
+    ['a short exposure: the read-out', period(4), '2,1000,1,0.008,0'], ['one that just fits', period(990), '2,1000,1,1.98,0'], ['one line more, up to a multiple of 4', period(991), '2.008,1004,1,1.982,0'],
+    ['the longest frame', period(32756), '65.536,32768,1,65.512,0'], ['two frames of the sensor', period(32757), '65.536,16384,2,65.514,0'], ['four', period(100000), '200.032,25004,4,200,0'],
+    ['the flag\'s mode and table', period(4, 2560, 1), '8,2000,1,0.016,0'], ['7 / 256 EV down: the same step', period(4, 2553), '2,1000,1,0.008,0'], ['8 / 256: the next', period(4, 2552), '2,1000,1,0.008,1'],
+    ['1 s', period(4, 0), '2,1000,1,0.008,160'], ['shorter than the mode\'s', period(4, 2561), null], ['longer', period(4, -1537), null], ['no such flag', period(4, 0, 2), null]]) ok(got === want2, `the frames' period: ${what}: ${got}, want ${want2}`);
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -80,6 +97,7 @@ export async function ndRules() {
     E143: [{ at: 0x504264f4, load: 0x50426514, program: 0xa5160280 }, undefined],
     E146: [{ at: 0x50421ef1, load: 0x50421f11, program: 0xa5162680 }, { addr64: 0x50515182, bayer: 0x503afa8a, mm_addr: 0x50511fc1 }],
     E147: [{ at: 0x504301c6, load: 0x504301e6, program: 0xa525c600 }, { addr64: 0x5052428a, bayer: 0x503b9d21, mm_addr: 0x50521145 }] };
+  const SENSOR = { E143: [0x5018cf28, 0x5016d8a1, 29], E146: [0x501918c5, 0x50171da6, 30], E147: [0x5019950d, 0x5017981b, 30] };
   for (const [m, [job, wide]] of Object.entries(WANT)) {
     const file = path.join(new URL('../../', import.meta.url).pathname, romPath(MODELS[m]));
     if (!fs.existsSync(file)) { notRun(`Live ND's rules on ${m}`, 'its main block is not unpacked'); continue; }
@@ -91,6 +109,20 @@ export async function ndRules() {
       const other = img.slice(); other[off(0x504264f4) + 23] = 8;
       ok(dspJob9(other) === undefined, 'control: no function of job 9 where its number is another');
       ok(/dspJob9: 2 places/.test(thrown(() => dspJob9(copy(0x504264f4, 0x47, 0x50426400)))), 'control: two functions of job 9 are refused');
+    }
+    // the sensor's timing: the function, the calculation and the mode, and the period in ms of frames of 1/8192, 1/128, 1/60
+    // (a step of 1/16 EV: 17.03 ms) and 1 s, at the flag 0 and 1 (all but the addresses and the mode the same on the three)
+    const base = imageBase(img).base, T = ndTiming(img), ms = (tv, flag) => +(ndPeriod(T, tv, flag, (a) => u32(img, a - base)).ns / 1e6).toFixed(2);
+    ok(hs([T.pick, T.calc, T.mode]) === hs(SENSOR[m]), `${m}: the sensor's timing ${hs([T.pick, T.calc, T.mode])}`);
+    ok([3328, 1792, 1512, 0].map((tv) => ms(tv, 0)).join() === '8.33,8.33,17.05,999.69' && [3328, 1792, 1512].map((tv) => ms(tv, 1)).join() === '16.67,16.67,17.08', `${m}: the frames' periods ${[3328, 1792, 1512, 0].map((tv) => ms(tv, 0))} ms, with the flag ${[3328, 1792, 1512].map((tv) => ms(tv, 1))} ms`);
+    if (m === 'E143') {
+      const [pick, calc] = SENSOR.E143, gone = img.slice(), slow = img.slice(); gone[off(pick)] = 0; gone[off(calc)] = 0;
+      ok(ndTiming(gone) === undefined, 'control: no timing where the function that picks a rate is not there');
+      gone[off(pick)] = img[off(pick)];
+      ok(/ndTiming: 0 calculations/.test(thrown(() => ndTiming(gone))), 'control: no calculation is refused');
+      ok(/ndTiming: 2 functions/.test(thrown(() => ndTiming(copy(pick, 16, 0x50000400)))), 'control: two functions that pick a rate are refused');
+      slow[off(0x5018ca50) + 11] = 0;       // (a table of variants with another compare)
+      ok(/ndTiming: /.test(thrown(() => ndTiming(slow))), 'control: another form of the variants\' table is refused');
     }
     // (the copy's calls must agree with each other: the two of BAYER move by the same distance, so it is a second place)
     if (m === 'E146') ok(/mmAddr64: 2 places/.test(thrown(() => mmAddr64(copy(0x5052af73, 0x2a, 0x5052ae00)))), 'control: two lookups are refused');
@@ -110,7 +142,7 @@ const set = async (x, on, step) => {
 // a session with Live ND at step (0: off), and what it holds
 async function start(step, extra = {}) {
   const x = await open(extra);
-  x.pl.run_input({ type: 'scene', change: { liveview: true } }); x.ca.pump(); x.idle(300);   // (without it every picture is black)
+  x.pl.run_input({ type: 'scene', change: { liveview: true, preset: 'grey' } }); x.ca.pump(); x.idle(300);   // (without it every picture is black)
   await set(x, step ? 1 : 0, step || 1);
   const { s, lab, ca, take } = x, unit = lab.sim.m.devices.dspeng;
   x.flags = [];
@@ -126,6 +158,12 @@ async function start(step, extra = {}) {
   });
   return x;
 }
+// the times between the scenes of Live ND's frames, and the driver's period for their exposure (4.3.101)
+const spanOf = (x) => {
+  const t = ndTiming(x.lab.image), c = x.s.scene.captures;
+  return { gaps: c.slice(1).map((v, k) => v.lab_ns - c[k].lab_ns), period: ndPeriod(t, Math.round(-256 * Math.log2(c[0].shutter_s)), 0, (a) => x.lab.sim.u32(a) >>> 0).ns };
+};
+const spaced = ({ gaps, period }) => gaps.length > 0 && gaps.every((g) => Math.abs(g - period) <= 1);
 const close = (x) => { try { x?.pl.close_session(); } catch { /* the session has stopped */ } };
 const part = async (what, run) => { const t = tester(); try { await run(t.ok); } catch (e) { t.ok(false, `${what}: ${String(e?.stack ?? e).slice(0, 900)}`); } return { checks: t.checks, bad: t.bad }; };
 
@@ -145,6 +183,10 @@ export const ndSession = () => part('Live ND at ND8', async (ok) => {
   ok(still.luma > 50 && Math.abs(p.luma - still.luma) < 3, `as bright as the picture with the setting off, which is not black: ${p.luma.toFixed(2)}, ${still.luma.toFixed(2)}`);
   const frame_s = x.s.scene.captures.at(-1).shutter_s;
   ok(x.s.scene.captures.length === 8 && Math.abs(Math.log2(p.seconds / (8 * frame_s))) < 0.1, `eight captures, whose times make the file's: ${x.s.scene.captures.length} of ${frame_s} s, ${p.seconds} s`);
+  // each frame's scene the driver's period after the last one's, so that the frames span the file's exposure time (1/15 s)
+  const span = spanOf(x), all = span.gaps.length * span.period + frame_s * 1e9;
+  ok(span.period > frame_s * 1e9 && span.period < 1.1 * frame_s * 1e9 && spaced(span), `the frames ${Math.min(...span.gaps) / 1e6} to ${Math.max(...span.gaps) / 1e6} ms apart, want ${span.period / 1e6}, the exposure ${frame_s * 1e3} ms`);
+  ok(Math.abs(Math.log2(p.seconds * 1e9 / all)) < 0.05, `the file's exposure time ${p.seconds} s, the frames span ${all / 1e9} s`);
   ok(x.callbacks().join() === '0', `the job's callback has the status 0: ${x.callbacks()}`);
   if (ON_LAB_MODEL) ok(x.flags.join() === '16', `ISEQ_MAIN's flag: ${x.flags}, want the bit 16`);
   ok(NAMES.every((n) => x.used().includes(n)), `the stand-ins in use: ${NAMES.filter((n) => !x.used().includes(n))} missing`);
@@ -163,15 +205,20 @@ export const ndSteps = () => part('Live ND at its largest step', async (ok) => {
   ok(stop === null && x.main().every((v) => v === 0) && x.ca.card_images() === 1, `ND${n}: one picture: ${stop?.slice(0, 500) ?? x.main()} ${x.ca.card_images()}`);
   ok(job?.count === n && new Set(job.frames.map((f) => `${f.high}:${f.address}`)).size === n && (TOP < 7 || job.frames.some((f) => f.high)), `ND${n}: a job of ${job?.count} frames${TOP < 7 ? '' : ', some past 4 GB'}`);
   ok(x.pictures()[0]?.stacked?.join() === `${STACKED_ND},${n}`, `ND${n}: StackedImage ${x.pictures()[0]?.stacked}`);
+  const span = spanOf(x), all = (span.gaps.length * span.period) / 1e9 + x.s.scene.captures.at(-1).shutter_s, seconds = x.pictures()[0]?.seconds;
+  ok(span.gaps.length === n - 1 && spaced(span) && Math.abs(Math.log2(seconds / all)) < 0.12, `ND${n}: the frames ${span.period / 1e6} ms apart span ${all} s, the file's exposure time ${seconds} s`);
   close(x);
 });
 
 export const ndControls = () => part('Live ND\'s controls', async (ok) => {
   const h = await start(3, { x_mutant: 'ndsum-hang' }), stop = h.press();
-  ok(/S-NDSUM: TAKE_MAIN tells the application of Live ND's picture, the shot \d+, with no sum of its frames made/.test(stop ?? '') && h.ca.card_images() === 0, `ndsum-hang: the picture is refused by name, no file: ${stop?.slice(0, 400)} ${h.ca.card_images()}`);
+  ok(/S-NDSUM: TAKE_MAIN tells the application of Live ND's picture, the shot \d+, with no frame made of its frames by the DSP/.test(stop ?? '') && h.ca.card_images() === 0, `ndsum-hang: the picture is refused by name, no file: ${stop?.slice(0, 400)} ${h.ca.card_images()}`);
   ok(h.callbacks().join() === `${REFUSED}` && h.runs() === 2, `ndsum-hang: the callback's status ${h.callbacks()}, want ${REFUSED}`);
   if (ON_LAB_MODEL) ok(h.flags.join() === '32', `ndsum-hang: ISEQ_MAIN's flag ${h.flags}, want the bit 32`);
   close(h);
+  const l = await start(3, { x_mutant: 'nd-lab-time' }), late = l.press(), wide = spanOf(l);
+  ok(late === null && l.ca.card_images() === 1 && wide.gaps.length === 7 && !spaced(wide), `nd-lab-time: the frames are not the driver's period apart: ${late?.slice(0, 300) ?? ''} ${wide.gaps.map((g) => (g / 1e6).toFixed(1))} ms, the period ${(wide.period / 1e6).toFixed(2)}`);
+  close(l);
   const r = await start(3, { x_mutant: 'ndsum-refused' }), none = r.press(2000), log = r.lab.kernel.errors.find(([c]) => c === SUBMIT_LOG);
   ok(none === null && r.main()[0] === STATE && r.ca.card_images() === 0 && r.runs() === 0, `ndsum-refused: no stop, no picture, TAKE_MAIN in state ${r.main()[0]}, want ${STATE}: ${none?.slice(0, 300) ?? ''}`);
   ok(r.callbacks().length === 0 && r.flags.length === 0 && JSON.stringify(log ?? null).includes(`${REFUSED}`), `ndsum-refused: ISEQ_MAIN logs ${REFUSED} and there is no callback: ${JSON.stringify(log)} ${r.callbacks()}`);

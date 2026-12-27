@@ -1,9 +1,11 @@
 // The pipeline block's raw programs (src/dev/imgraw.mjs, S-IMGPIPE; docs/hle-gaps/4.3.md 4.3.89) on a bare machine: the
-// words the image library writes for its request kinds 1 and 11 (X, E143, a pair of a multiple exposure), on a Bayer
+// words the image library writes for its request kinds 1 and 11 (X, E143, a pair of a multiple exposure) and 2 (X,
+// E143, a still of 8 s less its dark frame; 4.3.108), on a Bayer
 // frame of 40 x 6 pixels, against the results worked out here by hand from A-IMGRAW-1's formula:
 //   kind 1    each site's black level and gain, the added 1024, the limit and the lower end; in place of its source too
 //   kind 11   two frames with their gains, black levels and the added offset, clipped at both ends; the sum of a frame
-//             and itself, two halves of it
+//             and itself, two halves of it; with two outputs, both units in one run (docs/hle-gaps/4.3.md 4.3.107)
+//   kind 2    an exposure less its dark frame by A-IMGRAW-2's formula, the black level kept, clipped at both ends
 //   control   the sum with 4096 for 1.0 (each gain half of what it is) fails the same comparison, and so does one
 //             without the black level
 //   refusals  a word not written since the last run, another input format, Bayer phase, chain or go word, blacks that
@@ -39,21 +41,24 @@ export function imgrawUnits() {
   const A = 0xA0100000, B = 0xA0110000, OUT = BOARD.work_pool[0], OUT2 = OUT + 0x10000;
   // the words of a run as the library writes them. q: {kind, a, b, dst, ob, w, limit, ga, gb, oa, ob11, add}
   const set = (q, over = {}, skip = []) => {
-    const two = q.kind === 11, size = H << 16 | W, zero = (from, to) => Object.fromEntries(span(from, to).map((o) => [o, 0]));
-    const masks = [two ? 0x80003 : 0x80001, 0x100001, 0];
+    const two = q.kind !== 1, dark = q.kind === 2, size = H << 16 | W, zero = (from, to) => Object.fromEntries(span(from, to).map((o) => [o, 0]));
+    const masks = [two ? 0x80003 : 0x80001, q.dst2 ? 0x100003 : 0x100001, 0];
     const words = { 0x2d8: 0x400001, 0x2f8: 0x2611, 0x004: masks[0], 0x014: masks[1], 0x01c: 0,
       ...zero(0x470, 0x4d8), 0x46c: PITCH / 128 << 3, 0x474: 0x76543210, 0x47c: two ? 0x1000700 : 0x700, 0x480: two ? 2 : 1, 0x484: two ? 0x20001 : 0x10000,
       0x8ac: PITCH / 128 << 3, 0x8b4: 0, 0x8b8: 1, 0x8bc: 0, 0x8c0: 7, 0x8c4: 0, ...zero(0xccc, 0xd00), 0xcd0: two ? 0x100 : 0x10000, 0xcf0: two ? 0x105 : 0x106, ...zero(0xd60, 0xefc), 0xd7c: 0x10000, 0xd80: 0x400040, 0xda0: 3,
-      ...(two ? { 0x292c: 0x10, ...zero(0x2930, 0x2940), 0x2944: q.ga * 8, 0x2948: q.gb * 8, 0x294c: q.oa * 0x10001, 0x2950: q.oa * 0x10001, 0x2954: q.oy * 0x10001, 0x2958: q.oy * 0x10001, 0x295c: q.add }
-        : { 0xd88: q.ob[1] << 16 | q.ob[0], 0xd8c: q.ob[3] << 16 | q.ob[2], 0xd90: q.w[1] << 16 | q.w[0], 0xd94: q.w[3] << 16 | q.w[2], 0xd98: q.add, 0xd9c: q.limit << 16 }),
+      ...(dark ? { 0x292c: 0, 0x2930: 2000 << 16 | 15800, 0x2934: 2000, 0x2938: 1, 0x293c: q.gain << 16 | q.base, ...zero(0x2940, 0x295c) }
+        : two ? { 0x292c: 0x10, ...zero(0x2930, 0x2940), 0x2944: q.ga * 8, 0x2948: q.gb * 8, 0x294c: q.oa * 0x10001, 0x2950: q.oa * 0x10001, 0x2954: q.oy * 0x10001, 0x2958: q.oy * 0x10001, 0x295c: q.add }
+        : {}),
+      ...(q.ob ? { 0xd88: q.ob[1] << 16 | q.ob[0], 0xd8c: q.ob[3] << 16 | q.ob[2], 0xd90: q.w[1] << 16 | q.w[0], 0xd94: q.w[3] << 16 | q.w[2], 0xd98: q.add, 0xd9c: q.limit << 16 } : {}),
+      ...(q.dst2 ? { 0xcd0: 0x50100, 0xcf0: 0x1060106, 0x80b4: 0, 0x80b8: 1, 0x80bc: 0, 0x80c0: 7, 0x80c4: 0, 0x80ac: PITCH / 128 << 3, 0xb564: q.dst2 >>> 4, 0xb5b0: -((W - 1) << 11), 0xb5b4: -((H - 1) << 11), 0xb5b8: size } : {}),
       0xb470: 0x47f, 0xb478: 0x1a40003, 0xb47c: 0, 0xb548: size, 0xb550: q.a >>> 4, 0xb554: two ? (q.b - q.a) >> 4 : 0, 0xb560: q.dst >>> 4, 0xb588: 0, 0xb598: -((W - 1) << 11), 0xb59c: -((H - 1) << 11), 0xb5a0: size, 0xb5ac: (H - 1) << 16 | (W - 1),
       0x034: masks[1], 0x03c: 0, 0x0cc: 0, 0x024: 0x80000, 0x220: 1, 0x13c: 0x100000, 0x0e8: 0x100000 };
     // (the masks before the units' pages, as the set-up writes them)
     for (const k of [0x004, 0x014, 0x01c]) wr(k, words[k]);
     for (const [k, v] of Object.entries({ ...words, ...over })) if (!skip.includes(+k)) wr(+k, v);
   };
-  const run = (q) => {
-    set(q); wr(0x0f4, 0);
+  const run = (q, over = {}) => {
+    set(q, over); wr(0x0f4, 0);
     const busy = u.busy() && !intc.high(irq);
     clock.advance(clock.t + RUN_NS);
     const end = !u.busy() && intc.high(irq) && rd(0x120) === 0x100000 && rd(0xb47c) === 1;
@@ -98,6 +103,33 @@ export function imgrawUnits() {
   put(A, fa);
   const halves = run({ ...sum, b: A, ga: 1024, gb: 1024 }), twice = run({ ...sum, b: A, gb: 2048 });
   ok(wrong(halves, fa) === 0 && wrong(twice, (x, y) => cut(2 * (fa(x, y) - 256) + 256)) === 0, `kind 11: two halves of a frame, and twice it: ${halves?.[1].slice(0, 2)}; ${twice?.[1].slice(0, 2)}`);
+  // with two outputs (LIVE TIME's sum, 4.3.107): gains of a quarter, then the balance unit's 4 less a black of 256 each:
+  // a + b - 256 in both places, clipped at white; the control: one output with the same figures leaves the second alone
+  const OUT3 = OUT2 + 0x10000, pair = { kind: 11, a: A, b: B, dst: OUT2, dst2: OUT3, ga: 512, gb: 512, oa: 0, oy: 0, add: 0, ob: [256, 256, 256, 256], w: [512, 512, 512, 512], limit: 16380 };
+  const both = (x, y) => cut(fa(x, y) + fb(x, y) - 256);
+  put(B, fb); put(OUT3, () => 9);
+  const alone = run({ ...sum, gb: 2048 });
+  ok(alone !== null && wrong(get(OUT3), () => 9) === 0, 'control: the sum with one output writes one');
+  const p1 = run(pair);
+  ok(wrong(p1, both) === 0 && wrong(get(OUT3), both) === 0 && u.last().second?.dst === OUT3, `kind 11 with two outputs: ${wrong(p1, both)} and ${wrong(get(OUT3), both)} pixels off; ${p1?.[0].slice(0, 3)}`);
+  put(B, (x) => (x < 20 ? 2000 : 50));
+  // kind 2, by hand: at the gain 269 and the base 975 (the words of a black level of 1024: 1024 x 256 / 269), (4a - 4b
+  // + 975) x 269 / 256 / 4, so 256 (1024.5 / 4) where the two are alike; at 256 and 1024 a - b + 256
+  const less = { kind: 2, a: A, b: B, dst: OUT2, gain: 256, base: 1024 }, d = (x, y) => 256 + (x * 7 + y) % 90;
+  put(A, (x, y) => fa(x, y) + d(x, y) - 256); put(B, d);
+  const n2 = [u.raw_runs, u.dark_runs], plain = run(less), rec2 = u.last();
+  ok(wrong(plain, fa) === 0 && rec2.kind === 2 && rec2.src === A && rec2.src2 === B && rec2.levels.join() === '15800,2000,2000' && rec2.over.join() === '0,0' && u.dark_runs === n2[1] + 1 && u.raw_runs === n2[0], `kind 2: what the dark frame had is gone, the black level kept: ${wrong(plain, fa)} pixels off; ${JSON.stringify(rec2)}`);
+  ok(wrong(run({ ...less, gain: 269, base: 975 }), (x, y) => cut((4 * (fa(x, y) - 256) + 975) * 269 / 1024)) === 0 && wrong(run({ ...less, gain: 269, base: 975, a: B }), () => 256) === 0, 'kind 2: the gain 269, and two frames alike the black level');
+  ok(wrong(run({ ...less, a: B, b: A }), (x, y) => cut(512 - fa(x, y))) === 0 && wrong(run({ ...less, base: 0x3fff }), (x, y) => cut(fa(x, y) - 256 + 0x3fff / 4)) === 0, 'kind 2: clipped at 0 and at 4095');
+  put(A, () => 3950); put(B, (x) => (x ? 499 : 500)); run(less);
+  ok(u.last().over.join() === `${W * H},${H}`, `kind 2: the pixels at the levels are counted: ${u.last().over}, want ${W * H},${H}`);
+  // the words of the other kind, as a run of it left them (the library keeps the unit's 13 words from run to run)
+  const dark = { 0x2930: 2000 << 16 | 15800, 0x2934: 2000, 0x2938: 1, 0x293c: 256 << 16 | 1024 }, sums = { 0x2944: 0x4000, 0x2948: 0x2000, 0x294c: 1024 * 0x10001, 0x2950: 1024 * 0x10001, 0x2954: 1024 * 0x10001, 0x2958: 1024 * 0x10001, 0x295c: 1024 };
+  put(A, fa); put(B, fb);
+  ok(wrong(run(sum, dark), want) === 0 && wrong(run(pair, dark), both) === 0, 'kind 11 with the words of a dark frame\'s job left in the unit: the same sum');
+  put(A, (x, y) => fa(x, y) + d(x, y) - 256); put(B, d);
+  ok(wrong(run(less, sums), fa) === 0, 'kind 2 with the words of a sum left in the unit: the same difference');
+  put(A, fa); put(B, (x) => (x < 20 ? 2000 : 50));
   // the refusals: each a bus error with its reason, no run started
   const refused = (re, q, over, skip) => { said = ''; const n = u.raw_runs, r = throwsAs(() => { set(q, over, skip); wr(0x0f4, 0); }, BUS); const yes = r && re.test(said) && u.raw_runs === n && !u.busy(); u.written.clear(); return yes; };
   for (const [what, re, q, over, skip] of [
@@ -111,7 +143,14 @@ export function imgrawUnits() {
     ['a lower limit', /the black and white-balance unit's/, k1, { 0xd9c: 12000 << 16 | 1 }],
     ['a scale', /is not its source's 40 x 6/, k1, { 0xb5a0: 3 << 16 | 20 }],
     ['a source off the bus\'s memory', /the source's 6 rows of 64 bytes from 0x01000000/, k1, { 0xb550: 0x100000 }],
+    ['a level not written', /\+0x2934 not written since the last run/, less, {}, [0x2934]],
+    ['another word of the dark frame\'s unit', /\+0x2938 0x00000002/, less, { 0x2938: 2 }],
+    ['a word of neither kind', /\+0x2940 0x00300000/, sum, { 0x2940: 0x300000 }],
+    ['no gain', /the unit's/, less, { 0x293c: 1024 }],
     ['a go word', /the raw program's go \+0x24/, sum, { 0x024: 0 }],
+    ['a second output of another size', /the second output's \+0xb5b8/, pair, { 0xb5b8: 3 << 16 | 20 }],
+    ['a second output off the bus\'s memory', /the second destination's 6 rows of 64 bytes from 0x01000000/, pair, { 0xb564: 0x100000 }],
+    ['a second output without its address', /\+0xb564 not written since the last run/, pair, {}, [0xb564]],
   ]) ok(refused(re, q, over, skip), `refused: ${what}: ${said}`);
   ok(throwsAs(() => { wr(0x004, 0x80001); wr(0x2944, 0x4000); }, BUS), 'the sum unit\'s page outside its program is a bus error');
   u.written.clear();

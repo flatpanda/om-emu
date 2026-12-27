@@ -13,7 +13,8 @@
 // (test_scpu.mjs) and its events and alarms before the OM-1 (test_scpuold.mjs, a child per board), the HDMI port's device
 // and sink (test_hdmi.mjs), the kind-3 VSC's COMPOSE on E122's and E118's boards (a
 // child per board, test_vsc3.mjs), kind 2's IMG planes on E137's board (test_vsc2img.mjs), both kinds' highlight unit
-// (test_hilight2.mjs hilight2Units, A-HILIGHT-3) and OSD level (test_evflevel2.mjs evfLevel2Units, A-EVFLEVEL-2), the accelerometer stand-in's sample
+// (test_hilight2.mjs hilight2Units, A-HILIGHT-3), its peaking unit (test_peaking2.mjs peaking2Units, A-PEAK-2) and
+// OSD level (test_evflevel2.mjs evfLevel2Units, A-EVFLEVEL-2), the accelerometer stand-in's sample
 // (test_acc.mjs), the SD card model (SDHC and SDXC) and the FAT and exFAT readers (test_storage.mjs), the host's
 // writer of the card's FAT32 and exFAT volumes read back by those readers, and bin/card.mjs on a card the test makes
 // (test_cardfs.mjs cardfsUnits, cardCliTests), the header put before a plain JPEG for playback (test_playphoto.mjs),
@@ -22,7 +23,8 @@
 // S-SUBJECT's subject boxes and transform (test_subject.mjs), the DML engine's register file (test_mdet.mjs dmlUnits,
 // S-DML), the PDT / TRC unit's register file (test_pdt.mjs pdtUnits, S-PDT),
 // the A53's ISC node-4 service against the oracle's recorded exchanges (test_a53isc.mjs a53iscUnits, S-A53ISC),
-// the EMS1 engine's register file (test_ems1.mjs ems1Units, S-EMS1),
+// the EMS1 engine's register file (test_ems1.mjs ems1Units, S-EMS1), a handheld High Res Shot's merge (test_hireshand.mjs
+// handUnits),
 // the IS controller's six GIO pins and their interrupt group, the controller's
 // side of the link (test_ismcu.mjs isPinsUnits, isMcuUnits),
 // the dial encoder block's registers and IRQ 318 (test_encoder.mjs encoderUnits, A-ENC-1),
@@ -32,10 +34,13 @@
 // the RAW codec's register file (test_raw.mjs cicUnits, S-CIC; the older boards', test_cic_old.mjs cicOldUnits),
 // its stream (test_ciccodec.mjs),
 // the pipeline block, its codec and domain switch on the older boards (test_imgpipeold.mjs imgpipeOldUnits),
-// the serial NOR flash's read DMA (test_snor.mjs snorUnits, S-SNOR),
+// the serial NOR flash's read DMA (test_snor.mjs snorUnits, S-SNOR) and the fetch guard of the sections still to load
+// (stagedUnits),
 // the image engine's register file (test_dspeng.mjs dspengUnits, S-DSPENG), the mean of Live ND's frames and its job's
-// window (test_livend.mjs ndUnits, S-NDSUM), the debug UART's
-// (test_uart.mjs uartUnits), the face detector's engines' refusals (test_face.mjs faceUnits),
+// window (test_livend.mjs ndUnits, S-NDSUM), Live GND's filter and its jobs' windows
+// (test_livegnd.mjs gndUnits, S-GNDSUM), the brightest of LIVE COMP's and its job's (test_livecomp.mjs compUnits), the
+// lab's hot pixels (test_darkframe.mjs dfUnits, A-HOTPIX-1), the debug UART's
+// (test_uart.mjs uartUnits), the face detector's engines and the scene's person (test_face.mjs faceUnits, personUnits),
 // unit 11's register file (test_imgpro11.mjs imgpro11Units, S-IMGPRO11),
 // the local tone correction unit's register file (test_imgsat.mjs imgsatUnits, S-IMGSAT),
 // the image engine's emulator on the words fenykl's own Python ran (test_fenykl.mjs fenyklWordUnits)
@@ -46,7 +51,7 @@
 // the lab's baseline JPEG decoder and the pipeline block's register file (test_imgpipe.mjs jpegUnits, imgpipeUnits,
 // S-IMGPIPE), the IMG edge guard's frames over a decode (decodedFitUnits), its raw programs (test_imgraw.mjs imgrawUnits),
 // S-MODPOST's rule, the guard's report of it and the object-name table's rule (test_modpost.mjs modpostUnits),
-// S-WIFIMNGR's answers and its stop by name (test_wifistuck.mjs wifiUnits),
+// S-WIFIMNGR's answers and its stop by name (test_wifistuck.mjs wifiUnits), the QR code's page (qrUnits, S-QRPAGE),
 // S-TAKERDY's rule (test_take_ready.mjs takeReadyUnits), the touch shutter's release (test_touchshot.mjs
 // touchshotUnits),
 // the Setup menu's cursor-memory rule (test_menurow.mjs menuRowUnits),
@@ -55,8 +60,11 @@
 // S-DISPQ's queue discipline (test_dispq.mjs dispqUnits), K-DISPTASK's option (test_disptask.mjs disptaskUnits),
 // S-HEAP's fill option's forms (test_heapfill.mjs heapFillUnits),
 // S-RELSEQ's S1 rule by the focus mode and S-SEQSTANDBY's rest test (test_fnlever.mjs fnLeverUnits),
-// S-RELSEQ's release by the camera's settings (test_relseq.mjs relseqUnits), its sequential drive and AE bracket
-// (test_seq_old.mjs seqOldUnits), S-TAKEPIC's list of a series' requests (test_takeseries.mjs takeSeriesUnits),
+// S-RELSEQ's release by the camera's settings (test_relseq.mjs relseqUnits), its LIVE TIME and LIVE COMP
+// (test_liveshot.mjs liveshotUnits), its sequential drive and AE bracket (test_seq_old.mjs seqOldUnits), its HDR
+// bracketing (test_hdrbkt_old.mjs hdrOldUnits), Focus BKT (test_focusbkt_old.mjs focusOldUnits, with
+// src/fw/facts-focus.mjs) and Pro Capture (test_procapold.mjs procapOldUnits),
+// S-TAKEPIC's list of a series' requests (test_takeseries.mjs takeSeriesUnits),
 // H-DEFERHOLD's rule (test_firstshot.mjs firstshotUnits),
 // the camera front end's control plane as cam.c's second init programs it, with the clock enables of the sensor's
 // power-on (test_camfe.mjs camFeUnits, S-CAMFE),
@@ -66,7 +74,7 @@
 // the lens models on the mount, S-SCENE's mount and S-LENSMCU's apertures per zoom step (test_lensmodel.mjs),
 // the page's lens part: the focal length slider, the lens line, the aperture menu and a lens change
 // (test_lenspage.mjs), the zoom motor of a power zoom (test_zoom.mjs), a session saved as a file (test_sessionlog.mjs),
-// a picture of the user's own as the scene (test_scenephoto.mjs),
+// a picture of the user's own as the scene (test_scenephoto.mjs), the park of the scene (test_park.mjs),
 // PER_SIO's served IIC transfers and the TG-5's charger (test_sio.mjs), the TG bodies' sensor chips (test_tgsensors.mjs),
 // the debug API's argument checks, halt,
 // trace filters and live-route units (test_live.mjs liveUnits: a machine on a blank image), the call op's argument
@@ -128,12 +136,15 @@
 import { vectors } from '../test/test_vectors.mjs';
 import { coreTests } from '../test/test_core.mjs';
 import { wcoreTests } from '../test/test_wcore.mjs';
+import { stopTests } from '../test/test_stops.mjs';
 import { ruleStoreUnits } from '../test/test_rulestore.mjs';
 import { cpuFaultUnits, heldFaultUnits } from '../test/test_cpufaults.mjs';
 import { purity } from '../test/test_pure.mjs';
 import { cache } from '../test/test_regress.mjs';
 import { shaTests, bodyTests, driverTests, resultBoxTests, pageTests, cardTests, setnamesBinTests } from '../test/test_web.mjs';
 import { sceneUnits, renderUnits } from '../test/test_scene.mjs';
+import { parkUnits } from '../test/test_parkfree.mjs';
+import { noiseUnits } from '../test/test_scenenoise.mjs';
 import { multiUnits } from '../test/test_multiexp.mjs';
 import { starUnits } from '../test/test_afmodes.mjs';
 import { sceneStartUnits } from '../test/test_iauto.mjs';
@@ -142,6 +153,7 @@ import { artUnits } from '../test/test_artbkt.mjs';
 import { zoomArithmetic } from '../test/test_playzoom1.mjs';
 import { lvLoupeUnits } from '../test/test_lvloupe.mjs';
 import { scenePhotoUnits } from '../test/test_scenephoto.mjs';
+import { parkDrawingUnits } from '../test/test_park.mjs';
 import { composeUnits, movedUnits } from '../test/test_composefast.mjs';
 import { recviewUnits } from '../test/test_recview.mjs';
 import { factsTests } from '../test/test_facts.mjs';
@@ -164,17 +176,21 @@ import { hdmiUnits } from '../test/test_hdmi.mjs';
 import { vsc3Units } from '../test/test_vsc3.mjs';
 import { vsc2ImgUnits } from '../test/test_vsc2img.mjs';
 import { osdPlaneUnits } from '../test/test_osdplane.mjs';
+import { batteryUnits } from '../test/test_battery.mjs';
 import { hilight2Units } from '../test/test_hilight2.mjs';
+import { peaking2Units } from '../test/test_peaking2.mjs';
 import { evfLevel2Units } from '../test/test_evflevel2.mjs';
 import { evfSelectUnits } from '../test/test_evfselect.mjs';
 import { shownFrameUnits } from '../test/test_shownframe.mjs';
 import { accUnits } from '../test/test_acc.mjs';
 import { storageUnits } from '../test/test_storage.mjs';
 import { subjectUnits } from '../test/test_subject.mjs';
+import { sceneSubjectUnits } from '../test/test_scenesubjects.mjs';
 import { dmlUnits } from '../test/test_mdet.mjs';
 import { pdtUnits } from '../test/test_pdt.mjs';
 import { a53iscUnits } from '../test/test_a53isc.mjs';
 import { ems1Units } from '../test/test_ems1.mjs';
+import { handUnits } from '../test/test_hireshand.mjs';
 import { encoderUnits } from '../test/test_encoder.mjs';
 import { isMcuUnits, isPinsUnits } from '../test/test_ismcu.mjs';
 import { osdWrapUnits } from '../test/test_osdwrap.mjs';
@@ -183,18 +199,22 @@ import { cicUnits } from '../test/test_raw.mjs';
 import { cicOldUnits } from '../test/test_cic_old.mjs';
 import { ciccodecUnits } from '../test/test_ciccodec.mjs';
 import { imgpipeOldUnits } from '../test/test_imgpipeold.mjs';
-import { snorUnits } from '../test/test_snor.mjs';
+import { snorUnits, stagedUnits } from '../test/test_snor.mjs';
 import { dspengUnits } from '../test/test_dspeng.mjs';
 import { ndUnits } from '../test/test_livend.mjs';
+import { ndLiveUnits } from '../test/test_ndlive.mjs';
+import { gndUnits } from '../test/test_livegnd.mjs';
+import { compUnits } from '../test/test_livecomp.mjs';
+import { dfUnits } from '../test/test_darkframe.mjs';
 import { uartUnits } from '../test/test_uart.mjs';
-import { faceUnits } from '../test/test_face.mjs';
+import { faceUnits, personUnits } from '../test/test_face.mjs';
 import { imgpro11Units, requestUnits, stillEncodeUnits, stillUnits } from '../test/test_imgpro11.mjs';
 import { imgsatUnits } from '../test/test_imgsat.mjs';
 import { fenyklDevice, fenyklWordUnits } from '../test/test_fenykl.mjs';
 import { jpegUnits, imgpipeUnits, decodedFitUnits } from '../test/test_imgpipe.mjs';
 import { touchshotUnits } from '../test/test_touchshot.mjs';
 import { modpostUnits } from '../test/test_modpost.mjs';
-import { wifiUnits } from '../test/test_wifistuck.mjs';
+import { wifiUnits, qrUnits } from '../test/test_wifistuck.mjs';
 import { wifimgrUnits } from '../test/test_wifimgr.mjs';
 import { takeReadyUnits } from '../test/test_take_ready.mjs';
 import { menuRowUnits } from '../test/test_menurow.mjs';
@@ -205,8 +225,12 @@ import { disptaskUnits } from '../test/test_disptask.mjs';
 import { heapFillUnits } from '../test/test_heapfill.mjs';
 import { fnLeverUnits } from '../test/test_fnlever.mjs';
 import { relseqUnits } from '../test/test_relseq.mjs';
+import { liveshotUnits } from '../test/test_liveshot.mjs';
 import { firstshotUnits } from '../test/test_firstshot.mjs';
 import { seqOldUnits } from '../test/test_seq_old.mjs';
+import { hdrOldUnits } from '../test/test_hdrbkt_old.mjs';
+import { focusOldUnits } from '../test/test_focusbkt_old.mjs';
+import { procapOldUnits } from '../test/test_procapold.mjs';
 import { takeSeriesUnits } from '../test/test_takeseries.mjs';
 import { camFeUnits } from '../test/test_camfe.mjs';
 import { lensUnits } from '../test/test_lens.mjs';
@@ -245,12 +269,14 @@ import { photoUnits } from '../test/test_playphoto.mjs';
 import { playIndexUnits } from '../test/test_playold.mjs';
 import { playSweepUnits } from '../test/test_playsweep.mjs';
 import { photoputUnits, addphotoUnits, cardmoveUnits } from '../test/test_photoput.mjs';
+import { movieFileUnits, moviePlayerUnits } from '../test/test_playoldmovie.mjs';
 import { movieUnits, vdecUnits, vdecJobUnits, vdecPictureUnits } from '../test/test_playmovie.mjs';
 import { sessionUnits } from '../test/test_session.mjs';
 import { setnamesUnits } from '../test/test_setnames.mjs';
 import { settextUnits } from '../test/test_setbackup.mjs';
 import { mcpUnits } from '../test/test_mcp.mjs';
 import { walkUnits } from '../test/test_walk.mjs';
+import { walkFoundUnits } from '../test/test_walkfound.mjs';
 import { skipLines } from '../test/test_ledger.mjs';
 import { pathspaceUnits } from '../test/test_pathspace.mjs';
 import { traceUnits } from '../test/test_trace.mjs';
@@ -279,6 +305,7 @@ import { webkeysUnits } from '../test/test_webkeys.mjs';
 import { hdmipageUnits } from '../test/test_hdmipage.mjs';
 import { startUnits } from '../test/test_playapi_start.mjs';
 import { pagectlUnits } from '../test/test_pagectl.mjs';
+import { weboptsUnits } from '../test/test_webopts.mjs';
 import { slot2StatusUnits } from '../test/test_slot2_status.mjs';
 import { panelDoneUnits } from '../test/test_paneldone.mjs';
 import { maskUnits } from '../test/test_maskwin.mjs';
@@ -289,7 +316,7 @@ import { itemUnits, recordUnits, changedUnits } from '../test/test_changed.mjs';
 import { magnifyUnits } from '../test/test_magnify.mjs';
 import { sessionCliUnits } from '../test/test_session_cli.mjs';
 import { sessTokenUnits } from '../test/test_sesstokens.mjs';
-import { shoeFlashUnits } from '../test/test_shoeflash.mjs';
+import { shoeFlashUnits, flashLightUnits } from '../test/test_shoeflash.mjs';
 import { positionUnits } from '../test/test_position.mjs';
 import { livehistUnits } from '../test/test_livehist.mjs';
 import { playHistUnits } from '../test/test_playinfo.mjs';
@@ -300,7 +327,10 @@ import { playFileUnits } from '../test/test_playfile.mjs';
 import { usbDevUnits } from '../test/test_usbdev.mjs';
 import { ptpHostUnits } from '../test/test_ptphost.mjs';
 import { tetherUnits } from '../test/test_tether.mjs';
+import { eyeUnits } from '../test/test_eyedrv.mjs';
+import { previewUnits } from '../test/test_preview.mjs';
 import { ptpPictureUnits } from '../test/test_ptppicture.mjs';
+import { queueUnits } from '../test/test_tetherqueue.mjs';
 import { sleepRuleUnits } from '../test/test_pwrlater.mjs';
 import { usbStoreUnits } from '../test/test_usbstore.mjs';
 import { resPatchUnits } from '../test/test_respatch.mjs';
@@ -346,6 +376,7 @@ console.log(`the WebAssembly loop against step() (src/core/wcore.mjs): ${wc.case
 [...wc.bad, ...wc.never.map((h) => `${h} never ran`)].slice(0, 20).forEach((x) => console.log('  ', x));
 bad += wc.bad.length + wc.never.length;
 report('the image rules\' kept answers (host/rulestore.mjs)', ruleStoreUnits());
+report('the hooks\' stops changed by their differences (src/lab/hle.mjs, src/lab/sim.mjs)', stopTests());
 report('CPU strictness faults as named assumptions, strict and lenient (src/core/cpufaults.mjs)', cpuFaultUnits());
 report('modelcheck\'s rule for a run\'s assumption hits (checks/lib/heldfaults.mjs)', heldFaultUnits());
 const ca = cache();
@@ -362,12 +393,16 @@ report('scene stand-in (S-SCENE)', sceneUnits());
 report('Multiple Exposure\'s gains and its frames as Bayer frames (S-RAWSCENE)', multiUnits());
 report('the starry sky AF\'s NAND area by rule (S-FSNAND)', starUnits());
 report('iAUTO\'s start scene by rule (S-EXPOSE)', sceneStartUnits());
-report('the pipeline block\'s raw programs: a Bayer frame levelled and two added (test_imgraw.mjs, A-IMGRAW-1)', imgrawUnits());
+report('the pipeline block\'s raw programs: a Bayer frame levelled, two added, one less its dark frame (test_imgraw.mjs, A-IMGRAW-1, A-IMGRAW-2)', imgrawUnits());
 report('the ART bracket\'s list of modes (src/lab/artbkt.mjs)', artUnits());
 report('scene stand-in: renderFrame\'s bytes against its plain form (test/scene_ref.mjs)', renderUnits());
+report('no test depends on what the park looks like (test_parkfree.mjs)', parkUnits());
+report('scene stand-in: a sensor\'s noise, in the picture and in a Bayer frame (A-SCENENOISE-1)', noiseUnits());
+report('the park of S-SCENE: its patterns\' extents, crowns, light and strips (src/lab/scenepark.mjs)', parkDrawingUnits());
 report('the part of the sensor the live view shows: the renderer\'s window, the rule (A-LVZOOM)', await lvLoupeUnits());
 report('a picture of the user\'s own as the scene (src/lab/scenephoto.mjs)', await scenePhotoUnits());
 report('the live view\'s plane in a composite against its old form (vsccompose.mjs imgRow, imgRows)', composeUnits());
+report('the battery option, a pack that drains, the sub-CPU model\'s USB supply (test_battery.mjs)', await batteryUnits());
 report('the OSD planes in a composite against their old form on the boards of E143, E137, E122 and E118, the debugger\'s word read, the bus\'s watch (test_osdplane.mjs)', osdPlaneUnits());
 report('the frames a moving scene publishes (Player.scene_moved, PlaySession.scene_covered)', movedUnits());
 report('the rec view\'s picture: its reduction, its place, the request (S-RECVIEW)', await recviewUnits());
@@ -418,6 +453,7 @@ report('HDMI port: transmitter, hot-plug pin, sink (S-HDMISINK)', hdmiUnits());
 report('kind-3 VSC COMPOSE on E122\'s and E118\'s boards (planes, palette groups, order codes, scaler, levels, refusals, the line compare)', vsc3Units());
 report('kind-2 IMG planes on E137\'s board (format 3 decode and blend, alpha off, the refusals: format 0, scaled, level, window, unwritten)', vsc2ImgUnits());
 report('the kind-2 and kind-3 highlight unit on E144\'s and E122\'s boards (A-HILIGHT-3: off, on by hand, the blink, the refusals)', hilight2Units());
+report('the kind-2 peaking unit on E144\'s board (A-PEAK-2: on by hand, the threshold\'s edge, the offset, off, the refusals)', peaking2Units());
 report('the kind-2 and kind-3 OSD level on E144\'s and E122\'s boards (A-EVFLEVEL-2: by hand, full, the refusals)', evfLevel2Units());
 report('the shown frame\'s boundary on E144\'s, E143\'s and E118\'s boards: the running bank\'s line time, and A15 read from the composite on kind 1 alone (test_shownframe.mjs)', shownFrameUnits());
 report('accelerometer sample (S-ACCSAMPLE)', accUnits());
@@ -435,10 +471,12 @@ report('the movie decoder\'s register file (A-VDEC-1) and the NACH flush (A-NACH
 report('the movie decoder\'s header job on the lab\'s own stream (src/dev/vdec.mjs, h264.mjs; S-VDEC)', vdecJobUnits());
 report('the movie decoder\'s pictures against an independent reader (src/dev/vdec.mjs, h264.mjs, refs/mov.mjs; S-VDEC)', vdecPictureUnits());
 report('subject frames: the scene\'s subject boxes, DISP_FRAME\'s transform taken back (S-SUBJECT)', subjectUnits());
+report('the scene\'s own subjects: the drawings, their boxes and order, the marks in a picture (scenesubjects.mjs)', sceneSubjectUnits());
 report('the DML engine\'s register file: images, output area, completion, refusals (S-DML)', dmlUnits());
 report('the PDT / TRC unit\'s register file: resets, images, results, completions, refusals (S-PDT)', pdtUnits());
 report('the A53\'s ISC node-4 service against the oracle\'s recorded sccore, socket and CGI exchanges (S-A53ISC)', a53iscUnits());
 report('the EMS1 engine\'s register file: tables, images, results, completions, refusals (S-EMS1)', ems1Units());
+report('a handheld High Res Shot\'s merge: the DSP jobs\' records, the frames\' mean, the steps\' order (S-HANDCOMP)', await handUnits());
 report('the IS controller\'s six GIO pins: reset levels, directions, the group\'s interrupt on IRQ 131, refusals', isPinsUnits());
 report('the IS controller on its link (S-ISMCU): chunks, RDY and RQ, replies, refusals by name', isMcuUnits());
 report('the dial encoder block: the driver\'s words, the counters\' turns, the pending bits and IRQ 318, refusals (A-ENC-1)', encoderUnits());
@@ -450,10 +488,16 @@ report('the RAW codec\'s register file: a frame coded and decoded, the output li
 report('the RAW codec\'s register file on the older boards: E142\'s start, handler and end, refusals (S-CIC)', cicOldUnits());
 report('the pipeline block, its codec and domain switch on the older boards: E144\'s decode, its bytes and end, refusals (S-IMGPIPEOLD)', imgpipeOldUnits());
 report('the serial NOR flash\'s read DMA: the driver\'s ten registers, the time, the bytes, IRQ 238, refusals (S-SNOR)', snorUnits());
+report('the fetch guard of the sections still to load (--loader native, H-LOADPHASE)', stagedUnits());
 report('the image engine\'s register file: an allowed run\'s end, an abort, refusals (S-DSPENG)', dspengUnits());
 report('Live ND: the mean of its frames and the window of the DSP\'s job 9 (S-NDSUM)', ndUnits());
+report('Live ND in the live view: which frames, their mean, the sums kept (A-NDLV-1)', ndLiveUnits());
+report('Live GND: its filter, the frames behind it and the windows of the DSP\'s jobs 19 and 18 (S-GNDSUM)', gndUnits());
+report('LIVE COMP: the brightest of its frames and the window of the DSP\'s job 2 (S-LIVECOMP)', compUnits());
+report('Noise Reduction\'s dark frame: the lab\'s hot pixels and their Bayer frames (A-HOTPIX-1)', dfUnits());
 report('the debug UART: a core\'s characters as lines, the free count, refusals (A-UARTFREE)', uartUnits());
-report('the face detector\'s engines: refused by name', faceUnits());
+report('the face detector\'s engines: refusals, runs and records', faceUnits());
+report('the face of the scene\'s person, for the face detector', personUnits());
 report('unit 11\'s register file: the start pair, the end and its IRQ, refusals (S-IMGPRO11)', imgpro11Units());
 report('the local tone correction unit\'s register file: two runs, no map written, refusals (S-IMGSAT)', imgsatUnits());
 report('the image engine\'s emulator (src/dev/fenykl/) on fenykl\'s recorded words: notes and states as the Python\'s', fenyklWordUnits());
@@ -466,6 +510,7 @@ report('the pipeline block\'s and the JPEG codec\'s register file: a decode, its
 report('the IMG edge guard\'s frames over a decode: the fill\'s frame around it, and the controls (display.mjs decoded_fit)', await decodedFitUnits());
 report('S-MODPOST: the posts it takes, the guard\'s report, the object-name table (src/lab/camapp.mjs, src/fw/facts.mjs objectNameId)', await modpostUnits());
 report('S-WIFIMNGR: the wireless manager\'s commands it answers, the stop by name at the others, the ends under S-TRAACK (src/lab/camapp.mjs wifi_rule, ble_rule)', await wifiUnits());
+report('S-QRPAGE: what a background draw asks, the page and the code\'s place on it (src/lab/qrpage.mjs)', await qrUnits());
 report('--wifi native: the A53\'s power words, the doorbells and the ISC\'s FIFO (src/dev/ca53.mjs, src/dev/intc.mjs, src/lab/a53node.mjs)', await wifimgrUnits());
 report('S-TAKERDY: the take requests it follows with TAKE\'s event or leaves unanswered (src/lab/camapp.mjs take_ready_rule)', await takeReadyUnits());
 report('the Setup menu\'s cursor row for a cursor memory: the builder 0x51170a91\'s end (refs/menuref.mjs cursor_row)', menuRowUnits());
@@ -477,8 +522,12 @@ report('S-HEAP\'s fill option: off, a hex word, refusals (src/lab/play.mjs heapF
 report('the touch shutter under camapp 1: the fact on every body, S-RELSEQ\'s release from the application\'s gestures (src/lab/camapp.mjs)', await touchshotUnits());
 report('S-RELSEQ\'s S1 by the focus mode (HALF_AF) and S-SEQSTANDBY\'s rest test (src/lab/camapp.mjs)', await fnLeverUnits());
 report('S-RELSEQ\'s release by the settings: the rec view, the self timer (src/lab/camapp.mjs, src/lab/drive.mjs)', await relseqUnits());
+report('S-RELSEQ\'s LIVE TIME and LIVE COMP before the OM-1: the settings, the presses, the updates, the limit (src/lab/liveshot.mjs)', await liveshotUnits());
 report('H-DEFERHOLD: an event the application defers into itself, held and given back (src/lab/camapp.mjs DeferHold)', await firstshotUnits());
 report('S-RELSEQ\'s sequential drive and AE bracket (src/lab/camapp.mjs, src/lab/drive.mjs)', await seqOldUnits());
+report('S-RELSEQ\'s HDR bracketing (src/lab/camapp.mjs, src/lab/drive.mjs)', await hdrOldUnits());
+report('Focus BKT before the OM-1 (src/lab/focusbkt.mjs, src/lab/camapp.mjs, src/fw/facts-focus.mjs)', await focusOldUnits());
+report('S-RELSEQ\'s Pro Capture before the OM-1 (src/lab/camapp.mjs procap_start)', await procapOldUnits());
 report('S-TAKEPIC\'s series, AE bracket and BULB before the OM-1 (src/lab/camapp.mjs)', await takeSeriesUnits());
 report('the camera front end\'s control plane: the second init\'s program, A-CAMFE-1 / 2, SSG1\'s command unit (A-CAMFE-3 / 4), refusals (S-CAMFE)', camFeUnits());
 report('the lens serial controller, deferred-call triggers and the lens (S-LENSMCU)', lensUnits());
@@ -522,6 +571,7 @@ report('playback\'s enlarged view: the stand-ins\' arithmetic against the native
 report('the HDMI output\'s picture on the pages: its route, the node host\'s messages, when the page asks (test_hdmipage.mjs)', await hdmipageUnits());
 report('the start options the node page changes: requests, refusals, restarts\' arguments (host/startopts.mjs)', await startUnits());
 report('the page\'s mouse wheel as a dial (web/ui.mjs)', pagectlUnits());
+report('the pages\' lock switch, settings file, position, metering and camapp 3: what each may do, the settings route (test_webopts.mjs)', await weboptsUnits());
 report('second card slot HLS media status word under camapp 1 (units)', slot2StatusUnits());
 report('S-PANELDONE gate flag-satisfaction checks (src/lab/menu.mjs)', panelDoneUnits());
 report('masked stretches: the PSW hook on a blank image and the watch (src/core/maskwin.mjs)', maskUnits());
@@ -535,11 +585,14 @@ report('E147 AEL/AFL (0x120b) control wiring, H-ADINIT on E143, E146 and E147, a
 report('session CLI --cpu2 / --camapp / --play-native options (bin/session.mjs, host/session.mjs)', sessionCliUnits());
 report('the session\'s touch:, scene:, usb:, hdmi: and second-slot tokens, the pages\' rows of the two ports (test_sesstokens.mjs)', sessTokenUnits());
 report('a flash on the hot shoe: its replies, its description, the flash: tokens (test_shoeflash.mjs)', shoeFlashUnits());
+report('the flash\'s light on a scene of its own: the guide value, the inverse square law, the meter\'s cells (test_shoeflash.mjs)', flashLightUnits());
 report('a phone\'s position: the packet and the refused inputs (src/lab/phonepos.mjs; test_position.mjs)', positionUnits());
 report('the live view\'s histogram: its scale and bins (src/dev/vsccompose.mjs; test_livehist.mjs)', await livehistUnits());
 report('playback\'s histogram: the picture in the box, the request (src/lab/playhist.mjs; test_playinfo.mjs)', await playHistUnits());
 report('the scene: tokens before the boot, by the body\'s lens (test_scenetokens.mjs)', await sceneTokenUnits());
 report('a touch\'s pixel on the page and the panel (test_touchpixel.mjs)', touchPixelUnits());
+report('a movie\'s file read for playback, against an independent reader (src/lab/playmovie.mjs, refs/mov.mjs; S-MOVPLAY)', movieFileUnits());
+report('a movie\'s clock and states against E143\'s native module\'s (src/lab/playmovie.mjs; test_playoldmovie.mjs)', moviePlayerUnits());
 report('playback\'s picture from its file: Orientation, frame, turns, reasons (src/lab/playpic.mjs; test_playfile.mjs)', playFileUnits());
 report('USB Storage: the cable\'s switch and the session tokens (test_usbstore.mjs)', usbStoreUnits());
 report('resource-block (0101) patch extraction, diff and summary (src/fw/respatch.mjs)', resPatchUnits());
@@ -552,6 +605,9 @@ report('the USB device controller\'s model on the start\'s register order, the U
 report('the scripted PTP host\'s containers, DeviceInfo reader and transport (test_ptphost.mjs)', await ptpHostUnits());
 report('the JPEG of a shot for a computer: its places in the image, its size, buffer and length (test_tether.mjs)', await tetherUnits());
 report('where a picture goes under the PC\'s control, the live view\'s buffers for it (src/fw/facts-tether.mjs)', await ptpPictureUnits());
+report('the eye sensor\'s driver found by its pin set-up, its chip\'s registers (src/fw/facts-eye.mjs, src/lab/eye.mjs)', await eyeUnits());
+report('the lens\'s aperture drives and the live view\'s blur by them (src/lab/lensmcu.mjs stopTo, src/lab/scene.mjs)', previewUnits());
+report('pictures for the PC behind one another: whose answer REC_FILE gives, their ends, the link\'s end (test_tetherqueue.mjs)', await queueUnits());
 report('whose sleeps are the lab clock\'s in a lab call (src/lab/menu.mjs, test_pwrlater.mjs)', await sleepRuleUnits());
 report('browser player cpu2 / camapp / play_native URL args and session text (web/args.mjs, web/ui.mjs)', webArgsUnits());
 report('the C3D task\'s jump table of five commands a kind (src/lab/c3d.mjs c3dTableEnd)', evfSelectUnits());
@@ -562,6 +618,7 @@ if (runFacts) {
   report(`firmware facts (${fa.models} unpacked main blocks)`, fa);
 }
 report('walks: kinds, signatures, the seeded choice, the shrinking, the table of known stops (host/walk.mjs, host/walkstops.mjs)', await walkUnits());
+report('the touch controller\'s sleep and wake (src/lab/touchpanel.mjs, test_walkfound.mjs)', walkFoundUnits());
 report('a body a test leaves out is named as NOT RUN (test/*.mjs, test_ledger.mjs)', skipLines());
 report('MCP server: the protocol, the tools\' arguments, docs/mcp.md (bin/mcp.mjs)', await mcpUnits());
 report('a checkout with a space in its path: the tools find their files, no path by hand from a file URL', pathspaceUnits());

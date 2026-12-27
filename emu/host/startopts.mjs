@@ -5,7 +5,8 @@
 //
 // START_OPTIONS, one row an option, in the page's order. A switch, the option of bin/play.mjs it sets:
 //   {key, label, help, opt, on, off (the two values of opt), now(c) (whether it is on), refused(c) (why this session
-//   cannot change it, or null), model(m) (whether a MODELS entry's body takes `on`; absent: every body does)}
+//   cannot change it, or null), model(m) (whether a MODELS entry's body takes `on`; absent: every body does), only (true:
+//   shown on the bodies of model alone)}
 // c is host/playcli.mjs's session: {a (the options), base (parsePlayArgs of the user's own command line), nv, cd (keptStart's
 // choices), patched (its patch is a file of this module)}. Another switch is a row like hdmi's.
 // Node-only (host/).
@@ -13,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
+import { ownSteps } from '../src/fw/modeldoc.mjs';
 import { STORAGE } from '../src/lab/storage.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { SdCard, cardGiB, cardSectors } from '../src/lab/sdcard.mjs';
@@ -36,6 +38,8 @@ export const START_OPTIONS = [
     now: (c) => rotateOn(c.a.rotate), refused: () => (accOf()?.rotate ? null : `${MODEL}'s orientation task does not run in the lab (src/fw/models.mjs acc_native)`) },
   { key: 'sleep', label: 'Sleep', help: 'The camera switches itself off after its sleep time without a key (H-SLEEP, S-STANDBY). Off: it stays awake (H-AWAKE)', opt: '--sleep', on: 'on', off: 'off',
     now: (c) => c.a.sleep === 'on', model: (m) => nativeApp(m) || !!m.sleeps, refused: (c) => sleepRefusal(camappOf(c.a.camapp) === 3) },
+  { key: 'camapp', label: 'Camera\'s own shooting steps', help: 'Each shot goes through the camera\'s own shooting steps, as on the OM-1. In exchange playback shows No Picture, and HDR1, HDR2, focus bracketing, Live Time, Live Composite, Pro Capture and High Res Shot stop the session (--camapp 3)', opt: '--camapp', on: '3', off: 'auto',
+    now: (c) => camappOf(c.a.camapp) === 3, model: ownSteps, only: true, refused: () => (ownSteps(MODEL_INFO) ? null : `no choice on ${MODEL}`) },
   { key: 'nvram', label: 'Keep the settings', help: 'The camera\'s settings and clock kept between sessions (S-NVRAM). Off: a blank camera, which asks for the date; the kept file stays as it is', opt: '--nvram', on: 'on', off: 'off',
     now: (c) => c.nv.file !== null, refused: () => nvramUnsupported() },
   { key: 'card', label: 'Keep the card', help: 'The card in the first slot kept between sessions. Off: a blank card, in memory; the kept file stays as it is', opt: '--card', on: 'on', off: 'off',
@@ -50,7 +54,7 @@ const patchRefused = (c) => (c.base.main !== null ? 'the session was started wit
 // choices; the patch's the name this module gave its file, or null
 export function startOptions(c) {
   const now = sizeNow();
-  return [...START_OPTIONS.map((o) => ({ key: o.key, kind: 'switch', label: o.label, help: o.help, value: o.now(c), refused: o.refused(c) })),
+  return [...START_OPTIONS.filter((o) => !o.only || o.model(MODEL_INFO)).map((o) => ({ key: o.key, kind: 'switch', label: o.label, help: o.help, value: o.now(c), refused: o.refused(c) })),
     { key: 'card_size', kind: 'size', label: 'Card size', help: 'The capacity of a new card (S-SDCARD). A kept card of another size is refused, not replaced', value: now,
       choices: [null, ...new Set([...SIZES, ...(now === null ? [] : [now])])], refused: noCard(c) },
     { key: 'patch', kind: 'patch', label: 'Patch', help: 'A JSON patch file (emu/README.md "Patch overlays"), checked against the stock firmware before the restart', value: c.patched, refused: patchRefused(c) }];

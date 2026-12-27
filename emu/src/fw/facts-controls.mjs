@@ -2144,6 +2144,24 @@ export function aeMeter(img) {
     zoom: u16(at.zoom + 2), offset: u16(f + METER_FILL.length - 5), spots, movie, place };
 }
 
+// What TAKE_EXPOSE keeps of the live view's AE (fact 'ae_loop', src/lab/camapp.mjs S-AELOOP; docs/hle-gaps/4.3.md
+// 4.3.110): state, its phase byte, which the callback of EXP's live view AE tests (E143 0x5059757f: bit 0x20 at
+// 0x505975c6, 7 at 0x505975d8), and lock, the word that tells EXP to hold the AE result (its request's +28). The
+// launcher of an AE request (E143 0x505964e7) makes the word from the lock byte, 4 behind the phase:
+//   movbu (state + 4),d0; cmp 2,d0; bne; mov Dn,(lock) [Dn 1]; bra; cmp 1,d0; bne; clr d0; mov d0,(lock); mov (lock),d0
+// Once on E139, E140, E142, E143, E144, E146, E147 and E148 (X, a byte scan; read on E143, D). The other bodies have
+// another form: undefined. Throws where the callback's test of the phase is not found behind it.
+const AE_LOCK = [0xfc, 0xa8, null, null, null, null, 0xa0, 0x02, 0xc9, 0x0a, 0xfc, null, null, null, null, null, 0xca, 0x0d,
+  0xa0, 0x01, 0xc9, 0x09, 0x00, 0xfc, 0x81, null, null, null, null, 0xfc, 0xa4, null, null, null, null];
+export function aeLoop(img) {
+  const o = oneAt(img, AE_LOCK, 'aeLoop', 'launchers of an AE request');
+  if (o === null) return undefined;
+  const state = u32(img, o + 2) - 4, lock = u32(img, o + 12), le = [0, 8, 16, 24].map((n) => state >>> n & 0xff);
+  if (u32(img, o + 25) !== lock || u32(img, o + 31) !== lock) throw new Error('aeLoop: the lock is not one word');
+  if (oneAt(img, [0xfe, 0x02, ...le, 0x20, 0xc8, 0x05, 0xcc, null, null, 0xfc, 0xa8, ...le, 0xa0, 0x07], 'aeLoop', 'callbacks of the live view\'s AE') === null) throw new Error('aeLoop: no callback tests the phase');
+  return { state, lock };
+}
+
 // The metering job of the 16 bodies aeMeter knows nothing of (fact 'ae_meter_old', src/lab/camapp.mjs S-METER;
 // docs/model-survey.md 201). They have no request ring and no job address in a message: a task waits on an event flag
 // and calls the job, which takes no argument and reads its request through pointers in uncached statics. Read in this

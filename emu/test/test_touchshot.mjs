@@ -130,7 +130,7 @@ export async function tapsceneSession() {
     const name = mutant ? `${MODEL}, the mutant ${mutant}` : MODEL, x = await openRelease(mutant, { touch: 'gui' });
     try {
       x.press('s1');                                              // closes the start's date prompt
-      x.pl.run_input({ type: 'scene', change: { liveview: true } });
+      x.pl.run_input({ type: 'scene', change: { liveview: true, preset: 'grey' } });
       x.idle(800);
       const light = () => {                                       // each JPEG's mean Y
         const v = openVolume((lba, n) => x.s.storage.card.read(lba, n)), dcim = v.find('DCIM');

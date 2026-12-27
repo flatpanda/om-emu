@@ -46,8 +46,30 @@ export function portRows(d, live, usbHow = '') {
         : usb.computer ? `cable ${usb.cable} · the computer behind it ${usb.computer} (--usb storage, S-USBMSC)`
         : `cable ${usb.cable} (S-USBCABLE: the level at the sub-CPU's pin; no host answers behind it${usbHow ? `, so the screen stays: ${usbHow}` : ''})` },
     card2: c.refused ? { ...none, text: c.refused } : { ...none, remove: on && c.present, insert: on && !c.present, size: on && !had,
-      text: [had ? (c.present ? 'in the slot' : 'out of the slot') : 'the slot is empty; Put in puts a new blank card in', had ? `a ${+(c.sectors / 2097152).toFixed(2)} GiB ${c.kind} card` : '', had && c.file ? `kept in ${c.file}` : ''].filter(Boolean).join(' · ') },
+      text: [had ? (c.present ? 'in the slot' : 'out of the slot') + (c.locked ? ', write-protected' : '') : 'the slot is empty; Put in puts a new blank card in', had ? `a ${+(c.sectors / 2097152).toFixed(2)} GiB ${c.kind} card` : '', had && c.file ? `kept in ${c.file}` : ''].filter(Boolean).join(' · ') },
   };
+}
+// The same panel's lock switches and Advanced part, from the same document (null or {error}: nothing to use) and the first
+// slot (GET /api/card's slot): locks, one a slot: {hidden, on, use, title}, a card's switch, which moves while the card is
+// out of the slot; settings and position: {use, text, why (the lab's reason, for the title)}. busy: an input of this
+// panel is under way
+export function advancedRows(d, live, slot1, busy = false) {
+  const ready = !!d && !d.error && !!d.session && live && !busy, none = { use: false, text: '', why: '' }, gone = (why) => ({ use: false, text: 'not on this camera in OM-Emu', why });
+  const lock = (refused, c, had) => ({ hidden: refused !== null, on: !!c?.locked, use: ready && had && !c.present,
+    title: !had ? 'The slot has had no card' : c.present ? 'The switch on the side of the card: take the card out to move it' : 'The switch on the side of the card: with it set the camera reads the card and writes nothing' });
+  if (!d || d.error) return { locks: [0, 1].map(() => ({ hidden: true, on: false, use: false, title: '' })), settings: none, position: { ...none, on: false } };
+  const p = d.position, on = p.state === 'fix' || p.state === 'search';
+  return { locks: [lock(d.lock[0], slot1, !!slot1), lock(d.lock[1], d.card2, !d.card2.refused && d.card2.kind !== null)],
+    settings: d.settings !== null ? gone(d.settings) : { ...none, use: ready },
+    position: p.refused ? { ...gone(p.refused), on: false } : { use: ready, on: ready && on, why: '',
+      text: p.state === 'fix' ? `new pictures carry ${p.lat}, ${p.lon}` : p.state === 'search' ? 'waiting for a place' : p.state === 'off' ? 'off: pictures carry no place' : '' } };
+}
+// What a settings file's load did, from POST /api/settings-text's answer
+export function settingsLoaded(r, name) {
+  const n = r.sections.reduce((t, x) => t + x.settings, 0), left = r.not_taken.length;
+  return [`Loaded ${name}: ${n} settings in ${r.sections.length} part${r.sections.length === 1 ? '' : 's'}. The camera keeps them once you switch it off with its power lever.`,
+    r.other_camera ? 'The file is from another camera model or firmware version, so some settings may not fit.' : '',
+    left ? `The camera did not take ${left}${left >= 50 ? ' or more' : ''}: ${r.not_taken.slice(0, 3).join(' | ')}${left > 3 ? ' …' : ''}` : ''].filter(Boolean).join('\n');
 }
 // The Card panel: open it, wait for the initial read (refs/volume.mjs), exercise Read the card and Take out / Put in
 // (leaving the card back in the slot), and restore the panel and tab state.
@@ -130,7 +152,7 @@ export const hdmiShown = (port, live) => !!(live && port && port.cable === 'in' 
 
 // What a saved session holds (Save session; src/lab/sessionfile.mjs makes the file), the line under the buttons
 export const SAVE_NOTE = 'Save session writes a file for a report: every input to the camera with its time, the start options, the lens and the camera model and firmware version; '
-  + 'the camera\'s kept settings as they were when the session began, with anything entered in its menus, and this computer\'s date and time then; '
+  + 'the camera\'s kept settings as they were when the session began, with anything entered in its menus, a settings file loaded since (without its serial number), and this computer\'s date and time then; '
   + 'a patch\'s file name and digests, not the patch. It holds no pictures and no other card files (of pictures you added, their names on the card, sizes and digests; of a picture of yours used as the scene, only its size and digests), no firmware, and no paths or account names of this computer. Nothing is sent: the file goes to your downloads.';
 // The name of a saved file: kind-MODEL-YYYYMMDD-HHMMSS.ext, in local time
 export function saveName(kind, model, ext, d = new Date()) {
@@ -377,15 +399,17 @@ export function rgbBase64(rgba) {
 // scene's own 25 mm, "f/4.5 at 25 mm" on the 12-60 at 12 mm). Without start_mm (no lens asked for, a free thin lens)
 // the focal length is kept, held to the page's own slider ([] without a scene). A picture of the user's own goes by its
 // digest (the new server does not have it: the panel asks for the file again), and fills the frame at the focal length.
+// The subjects added to the scene and the marks in a picture are added again, in their order.
 const FREE_FOCAL = [8, 150];                            // (#sc-focal's range in the pages)
 export function sceneCarry(sc, start_mm) {
   if (!sc) return start_mm === undefined ? [] : [{ focal_mm: start_mm, aperture: AP_DEFAULT }];
   const aperture = sc.lens.mount?.set_aperture ?? sc.lens.aperture;
   const e = sc.exposure, focal_mm = start_mm ?? Math.min(FREE_FOCAL[1], Math.max(FREE_FOCAL[0], sc.lens.focal_mm));
   return [
-    { ...(sc.photo ? { photo: photoRef(sc.photo) } : { preset: sc.preset }), ev: sc.ev, focal_mm, aperture, focus_m: sc.lens.focus_m, mode: e.mode, shutter_s: e.shutter_s,
-      iso: e.iso, comp_ev: e.comp_ev, af_point: [...sc.af_point], liveview: !!sc.liveview },
-    ...sc.layers.map((l, index) => ({ layer: { index, depth_m: l.depth_m, speed: l.speed } })),
+    { ...(sc.photo ? { photo: photoRef(sc.photo) } : { preset: sc.preset }), ev: sc.ev, ...(sc.hot_pixels ? { hot_pixels: true } : {}), focal_mm, aperture, focus_m: sc.lens.focus_m, mode: e.mode, shutter_s: e.shutter_s,
+      iso: e.iso, comp_ev: e.comp_ev, ...(e.noise ? { noise: e.noise } : {}), ...(sc.meter ? { meter: sc.meter } : {}), af_point: [...sc.af_point], liveview: !!sc.liveview },
+    ...sc.layers.flatMap((l, index) => (l.subject ? [{ subject: { kind: l.subject, depth_m: l.depth_m, speed: l.speed, x_m: l.x_m, y_m: l.y_m } }]
+      : [{ layer: { index, depth_m: l.depth_m, speed: l.speed } }, ...(l.marks ?? []).map((m) => ({ subject: { kind: m.kind, box: [...m.box] } }))])),
     ...(sc.photo ? [{ photo_mm: focal_mm }] : []),
   ];
 }
@@ -900,7 +924,7 @@ export function createPlayerUI(host) {
     const ov = $('ovl'), mod = host.getModel ? host.getModel() : null;
     if (s.phase === 'starting' || s.phase === 'off' || s.phase === 'stopped' || s.phase === 'error') { latch.resetLocal(); sentDown.clear(); }
     if (s.phase === 'starting') { ov.textContent = 'starting the lab… (3-5 s)'; $('screen').classList.add('show-ovl'); }
-    else if (s.phase === 'off') { ov.textContent = `${s.slept ? `the camera switched itself off (H-SLEEP)\nafter ${s.slept.after_s} s without a key, its Sleep setting\npress a key or the power button to wake it` : 'power off (H-POWER)\npress O or the power button to start a new session'}${s.settings_not_saved ? `\n${s.settings_not_saved}` : ''}`; $('screen').classList.add('show-ovl'); }
+    else if (s.phase === 'off') { ov.textContent = `${s.slept ? `the camera switched itself off (H-SLEEP)\nafter ${s.slept.after_s} s without a key, its Sleep setting\npress a key or the power button to wake it` : s.own_off ? `${s.own_off.text} (H-POWER)\npress O or the power button to start a new session` : 'power off (H-POWER)\npress O or the power button to start a new session'}${s.settings_not_saved ? `\n${s.settings_not_saved}` : ''}`; $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'stopped') { $('screen').classList.add('show-ovl'); }
     else if (s.phase === 'error') { ov.textContent = `lab error on ${mod ? mod.label : 'this model'}: its session stopped (see below)\nRestart starts a new session; the model menu above switches to another body`; $('screen').classList.add('show-ovl'); }
     else $('screen').classList.remove('show-ovl');
@@ -911,6 +935,7 @@ export function createPlayerUI(host) {
     if (s.dropped && Object.keys(s.dropped).length) $('s-last').title = 'dropped: ' + JSON.stringify(s.dropped);
     showScene(s.scene, s.lens_mount ?? picked);
     soundSync(s);
+    flashSync(s);
     showSubject(s);
     showPorts(s);
     showStandIns(s);
@@ -1058,6 +1083,7 @@ export function createPlayerUI(host) {
   sceneWire('sc-mode', 'mode', (v) => v, () => '');
   sceneWire('sc-sh', 'shutter_s', Number, shutterText);
   sceneWire('sc-iso', 'iso', Number, (v) => `ISO ${v}`);
+  sceneWire('sc-meter', 'meter', (v) => v, () => '');
   sceneWire('sc-comp', 'comp_ev', Number, (v) => `${v > 0 ? '+' : ''}${v} EV`);
   for (const ax of ['x', 'y']) {
     const el = $(`sc-af${ax}`), out = el.parentElement.querySelector('output');
@@ -1065,6 +1091,60 @@ export function createPlayerUI(host) {
     el.addEventListener('input', () => upd(false)); el.addEventListener('change', () => upd(true));
     out.textContent = el.value;
   }
+  // A subject to add (src/lab/scenesubjects.mjs): its distance (the slider's lowest step: as far as shows it well), place
+  // and speed; and in the user's own picture, a box drawn on a small copy of it. The copy is made of the pixels this page
+  // sent (photoSent): without them there is none
+  const subDepth = (v) => (Number(v) < 0 ? null : focusOf(Number(v)));
+  for (const [id, show] of [['sc-subm', (v) => (subDepth(v) === null ? 'to fit' : `${subDepth(v)} m`)], ['sc-subx', String], ['sc-suby', String], ['sc-subs', (v) => `${v} m/s`]]) sceneWire(id, null, (v) => v, show);
+  const subjectSend = async (subject) => {
+    const r = await sendWait({ type: 'scene', change: { subject } });
+    $('sc-subnote').textContent = r?.error ?? '';
+  };
+  $('sc-subadd').onclick = () => {
+    const depth_m = subDepth($('sc-subm').value);
+    subjectSend({ kind: $('sc-sub').value, ...(depth_m === null ? {} : { depth_m }), at: [Number($('sc-subx').value), Number($('sc-suby').value)], speed: Number($('sc-subs').value) });
+  };
+  $('sc-subnone').onclick = () => subjectSend(null);
+  let markPhoto = null, markCopy = null, markFrom = null, markTo = null, marks = [];
+  function markDraw() {
+    const c = $('sc-mark'), x = c.getContext('2d'), box = ([u0, v0, u1, v1], colour) => { x.strokeStyle = colour; x.strokeRect(u0 * c.width, v0 * c.height, (u1 - u0) * c.width, (v1 - v0) * c.height); };
+    x.drawImage(markCopy, 0, 0, c.width, c.height);
+    x.lineWidth = 2;
+    for (const m of marks) box(m.box, '#fff');
+    if (markFrom) box([...markFrom, ...markTo], '#fc0');
+  }
+  function markSync(sc) {
+    const mine = samePhoto(sc?.photo, photoSent);
+    $('sc-markbox').hidden = !mine;
+    $('sc-subnone').disabled = !sc?.layers.some((l) => l.subject || l.marks?.length);
+    if (!mine) return;
+    const now = sc.layers[0].marks ?? [];
+    if (markPhoto === photoSent && JSON.stringify(now) === JSON.stringify(marks)) return;
+    marks = now;
+    if (markPhoto !== photoSent) {
+      markPhoto = photoSent;
+      const { w, h, rgb } = photoSent, bin = atob(rgb), px = new ImageData(w, h);
+      for (let i = 0, o = 0; i < bin.length; o++) px.data[o] = o % 4 === 3 ? 255 : bin.charCodeAt(i++);
+      px.data[4 * w * h - 1] = 255;                                                // (the last pixel's opacity, after the last byte)
+      markCopy = document.createElement('canvas');
+      markCopy.width = w; markCopy.height = h;
+      markCopy.getContext('2d').putImageData(px, 0, 0);
+      const k = 360 / Math.max(w, h), c = $('sc-mark');
+      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    }
+    markDraw();
+  }
+  const markAt = (e) => { const r = $('sc-mark').getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height].map((v) => +Math.min(1, Math.max(0, v)).toFixed(3)); };
+  $('sc-mark').addEventListener('pointerdown', (e) => { markFrom = markTo = markAt(e); $('sc-mark').setPointerCapture(e.pointerId); e.preventDefault(); });
+  $('sc-mark').addEventListener('pointermove', (e) => { if (markFrom) { markTo = markAt(e); markDraw(); } });
+  $('sc-mark').addEventListener('pointercancel', () => { markFrom = null; markDraw(); });
+  $('sc-mark').addEventListener('pointerup', (e) => {
+    if (!markFrom) return;
+    const a = markFrom, b = markAt(e), box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+    markFrom = null;
+    markDraw();
+    if (box[2] - box[0] > 0.01 && box[3] - box[1] > 0.01) subjectSend({ kind: $('sc-sub').value, box });       // (a click draws none)
+  });
   // the sound input (S-SOUNDIN): a tone and its level on each channel; the slider's lowest step is a silent channel. A
   // level alone, with the tone off, sends nothing
   const soundDb = (v) => (Number(v) < -60 ? null : Number(v)), soundText = (db) => (db === null ? 'off' : `${db} dB`);
@@ -1077,15 +1157,26 @@ export function createPlayerUI(host) {
     show();
   }
   // the controls follow the source the server reports when that changes (another page, a new session: silent), and are off
-  // in a session without the audio hardware. A tone the menu does not have shows as none chosen
+  // in a session that has no use for them (no audio hardware, and no movie that takes them). A tone the menu does not have shows as none chosen
   let soundKey = 'null';
   function soundSync(s) {
-    for (const id of ['sn-tone', 'sn-left', 'sn-right']) $(id).disabled = !s.audio;
-    const src = s.audio?.sound_in?.source ?? null, key = JSON.stringify(src);
+    for (const id of ['sn-tone', 'sn-left', 'sn-right']) $(id).disabled = !s.audio && !s.movie_sound;
+    const src = (s.audio?.sound_in ?? s.movie_sound)?.source ?? null, key = JSON.stringify(src);
     if (key === soundKey) return;
     soundKey = key;
     $('sn-tone').value = src ? String(src.tone[0]) : '';
     if (src) [['sn-left', 0], ['sn-right', 1]].forEach(([id, ch]) => { $(id).value = String(src.level[ch] ?? -61); $(id).parentElement.querySelector('output').textContent = soundText(src.level[ch]); });
+  }
+  // the flash on the hot shoe (S-SHOEFLASH): the mode of its switch, or none; off in a session whose camera polls no shoe.
+  // The menu follows the flash the server reports when that changes, as the sound's controls do
+  $('fl-mode').addEventListener('change', () => send({ type: 'flash', flash: $('fl-mode').value === '' ? null : { mode: $('fl-mode').value } }));
+  let flashKey = '';
+  function flashSync(s) {
+    $('fl-mode').disabled = !(s.stand_ins ?? []).includes('S-HOTSHOE');
+    const mode = s.flash?.mode ?? '';
+    if (mode === flashKey) return;
+    flashKey = mode;
+    $('fl-mode').value = mode;
   }
   // The slider a pointer holds, until its change event, which comes with the pointer's up: a status does not move it
   // (Safari gives a clicked slider no focus)
@@ -1150,6 +1241,7 @@ export function createPlayerUI(host) {
     put('sc-sh', sh.value, sh.text, sh.disabled);
     const iso = isoSync(sc.exposure);
     put('sc-iso', iso.value, iso.text, iso.disabled);
+    put('sc-meter', sc.meter ?? 'ev', '');
     put('sc-comp', sc.exposure.comp_ev, `${sc.exposure.comp_ev > 0 ? '+' : ''}${sc.exposure.comp_ev} EV`);
   }
   // The focal length on its two controls (zoomControl), and the lens's line under the scene panel's (lensText), shown from
@@ -1191,6 +1283,7 @@ export function createPlayerUI(host) {
       $('sc-ap').value = String(ap.value); $('sc-ap').disabled = ap.disabled; $('sc-apnote').hidden = !ap.disabled;
       $('sc-ap').parentElement.querySelector('output').textContent = ap.text;
     }
+    markSync(sc);
     if (!sc) { sceneSync(null); $('sc-read').textContent = 'live view off: turn it on above (a scene input; it stays in the session log, --replay repeats it)'; return; }
     sceneSync(sc);
     sceneLayers(sc.layers);
@@ -1212,7 +1305,7 @@ export function createPlayerUI(host) {
     const src = sub && sub.source === 'mdet' ? "MDET's table" : 'S-SUBJECT';
     $('sc-subject').textContent = !sub ? 'subject frames: none in this session'
       : `subject frames (${src}): ${sub.frames}${sub.frames ? ` on the ${sub.device}, setting 1682${nm1682()} = ${sub.kind} (${SUBJECT_KINDS[sub.kind] || '?'})` : ' now'}`;
-    if (s.scene?.photo) $('sc-subject').textContent += ' · your picture has no subjects for the detection';
+    if (s.scene?.photo && !s.scene.layers.some((l) => l.subject || l.marks?.length)) $('sc-subject').textContent += ' · no subject is marked in your picture';
   }
 
   // ---- the card, the HDMI port and the session's options (GET /api/session, /api/card, /api/card/file, /api/card/image) --
@@ -1246,7 +1339,10 @@ export function createPlayerUI(host) {
     if (HDMI.why !== null) text += ` · no picture: ${HDMI.why}`;
     const cable = port && LIVE.has(s.phase) ? port.cable : null;
     offer([['hdmi-plug', cable !== null && cable !== 'in'], ['hdmi-unplug', cable === 'in']]);
-    plug.title = port ? 'S-HDMISINK: a 1080p60 sink with the lab\'s EDID on the port; the firmware takes the hot-plug interrupt and reads the EDID over the DDC itself' : text;
+    const sink = $('hdmi-sink');                       // (the one plugged in while it is; else the choice for Plug in)
+    sink.disabled = cable !== 'out';
+    if (cable === 'in' && [...sink.options].some((o) => o.value === (port.sink ?? '1080p60'))) sink.value = port.sink ?? '1080p60';
+    plug.title = port ? 'S-HDMISINK: the display chosen, with the lab\'s EDID on the port; the firmware takes the hot-plug interrupt and reads the EDID over the DDC itself' : text;
     un.title = port ? UNPLUG_WHY : text;
     $('hdmi-state').textContent = text;
     showHdmi(s);
@@ -1360,6 +1456,26 @@ export function createPlayerUI(host) {
     offer([['card2-remove', rows.card2.remove && !portBusy], ['card2-insert', rows.card2.insert && !portBusy]]);
     $('card2-size').disabled = !rows.card2.size || portBusy;
     $('usb-state').textContent = rows.usb.text; $('card2-state').textContent = rows.card2.text;
+    showAdvanced();
+  }
+  // the lock switches and the Advanced part (advancedRows); their notes last until the next one's
+  const SETTINGS_MAX = 2 << 20;        // (a camera's is 0.6 MB at most; docs/hle-gaps/4.7.md 4.7.67)
+  let settingsNote = null, posNote = null;
+  function showAdvanced() {
+    if (!LIVE.has(STATUS.phase) && !portBusy) settingsNote = posNote = null;
+    const { locks, settings, position } = advancedRows(PORTS, LIVE.has(STATUS.phase), CARD?.slot, portBusy);
+    ['card', 'card2'].forEach((id, i) => { const l = locks[i], box = $(`${id}-lockbox`), el = $(`${id}-lock`); box.hidden = l.hidden; box.title = l.title; if (!portBusy) el.checked = l.on; el.disabled = !l.use; });
+    for (const id of ['settings-save', 'settings-load']) $(id).disabled = !settings.use;
+    $('settings-state').textContent = settingsNote ?? settings.text; $('settings-state').title = settings.why;
+    for (const id of ['pos-lat', 'pos-lon', 'pos-set']) $(id).disabled = !position.use;
+    $('pos-off').disabled = !position.on;
+    $('pos-state').textContent = posNote ?? position.text; $('pos-state').title = position.why;
+  }
+  async function settingsFile(doing, fn) {
+    portBusy = true; settingsNote = doing; showPortRows(STATUS);
+    try { settingsNote = await fn(); } catch (e) { settingsNote = `not done: ${e.message}`; }
+    portBusy = false;
+    await portsRefresh();
   }
   async function portsRefresh() {
     try {
@@ -1379,6 +1495,7 @@ export function createPlayerUI(host) {
     const slot = CARD && CARD.slot, live = LIVE.has(s.phase);
     offer([['card-remove', !!(slot && slot.session && slot.present && live)], ['card-insert', !!(slot && slot.session && !slot.present && live)]]);
     offer([['card-add', live && !cardBusy], ['card-zip', live && !cardBusy], ['card-save', live && !cardBusy]]);
+    showAdvanced();
   }
   // GET /api/card: the card's document, then the list and the thumbnails; one read at a time (a call meanwhile reads
   // again after it)
@@ -1396,7 +1513,7 @@ export function createPlayerUI(host) {
   }
   function showCard() {
     const c = CARD, slot = c.slot, files = c.files || [];
-    const where = !slot ? '' : (slot.present ? 'in the slot' : 'out of the slot') +
+    const where = !slot ? '' : (slot.present ? 'in the slot' : 'out of the slot') + (slot.locked ? ', write-protected' : '') +
       (!slot.session ? ' (no session: the kept card)' : slot.present ? (slot.mounted ? ', mounted by the firmware' : ', not mounted') : '');
     const vol = c.volume ? `${c.volume.type} "${c.volume.label}" · ${files.filter((f) => !f.dir).length} files` +
       (c.volume.free_bytes != null ? ` · ${fmtBytes(c.volume.free_bytes)} free (${c.volume.type === 'exFAT' ? 'the allocation bitmap' : 'FSInfo'})` : '') + (c.truncated ? ' · the list is cut' : '') : `not read: ${c.error}`;
@@ -1590,7 +1707,7 @@ export function createPlayerUI(host) {
     $('cardpanel').open = true;
     addPictures([...e.dataTransfer.files]);
   });
-  onPress('hdmi-plug', () => send({ type: 'hdmi', action: 'plug' }));
+  onPress('hdmi-plug', () => send({ type: 'hdmi', action: 'plug', ...($('hdmi-sink').value !== '1080p60' ? { sink: $('hdmi-sink').value } : {}) }));
   onPress('hdmi-unplug', () => send({ type: 'hdmi', action: 'unplug' }));       // the transmitter's side A-HDMI-1
   onPress('usb-plug', () => portInput({ type: 'usb', action: 'plug' }));
   onPress('usb-unplug', () => portInput({ type: 'usb', action: 'unplug' }));
@@ -1599,6 +1716,40 @@ export function createPlayerUI(host) {
   onPress('card-remove', () => cardInput('remove'));
   onPress('card-insert', () => cardInput('insert'));
   $('card-read').onclick = () => cardRefresh();
+  $('card-lock').onchange = async (e) => {
+    portBusy = true; showPortRows(STATUS);
+    await cardInput(e.target.checked ? 'lock' : 'unlock');
+    portBusy = false; showPortRows(STATUS);
+  };
+  $('card2-lock').onchange = (e) => portInput({ type: 'card', action: e.target.checked ? 'lock' : 'unlock', slot: 2 });
+  // the camera's settings as a file (GET and POST /api/settings-text, H-SETTEXT): bytes, one a character both ways
+  $('settings-save').onclick = () => settingsFile('saving the settings…', async () => {
+    const r = await host.api('/api/settings-text'), d = await r.json();
+    if (r.status !== 200) return `not saved: ${d.error}`;
+    const name = saveName('settings', modelCode(), 'txt');
+    download(new Blob([Uint8Array.from(d.text, (c) => c.charCodeAt(0))]), name);
+    return `Saved ${name}: ${d.sections.reduce((t, x) => t + x.settings, 0)} settings, the custom modes' too.`;
+  });
+  $('settings-load').onclick = () => $('settings-file').click();
+  $('settings-file').onchange = (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    settingsFile(`loading ${f.name}: this takes a while…`, async () => {
+      if (f.size > SETTINGS_MAX) return `not loaded: ${f.name} is no settings file of a camera (${fmtBytes(f.size)})`;
+      let text = '';
+      for (const b of new Uint8Array(await f.arrayBuffer())) text += String.fromCharCode(b);
+      const r = await host.api('/api/settings-text', { text }), d = await r.json();
+      return r.status === 200 ? settingsLoaded(d, f.name) : `not loaded, and nothing was changed: ${d.error}`;
+    });
+  };
+  // the position the phone app would give (S-PHONEPOS)
+  $('pos-set').onclick = () => {
+    const [lat, lon] = ['pos-lat', 'pos-lon'].map((id) => ($(id).value.trim() === '' || !$(id).checkValidity() ? NaN : Number($(id).value)));
+    if (Number.isNaN(lat) || Number.isNaN(lon)) { posNote = 'a latitude from -90 to 90 and a longitude from -180 to 180, in degrees'; showAdvanced(); return; }
+    posNote = null;
+    portInput({ type: 'position', lat, lon });
+  };
+  $('pos-off').onclick = () => { posNote = null; portInput({ type: 'position', state: 'off' }); };
   // The tilt sliders show the camera's tilt, which the status gives while it is not level (a new session starts level),
   // but not under the pointer, nor before the answer to a tilt sent: a status from before it would pull them back
   const TILTS = ['tilt-roll', 'tilt-pitch'];

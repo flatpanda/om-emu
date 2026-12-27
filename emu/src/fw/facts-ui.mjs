@@ -235,8 +235,28 @@ export function vectorPage(img) {
 // third and the fourth, the loop over the large-data index's sub-indexes: `mov (<0x8000 table>),a0` .. `mov
 // <sizes>,a0; mov (d0,a0),d3` (the read lengths, words) .. `mov <buffers>,a1; mov a0,(d0,a1)` .. `mov <tables>,a0;
 // mov d0,(d1,a0)` .. `cmp <count>,d0; blt` (E143: 12 sub-indexes, sizes at 0x602a49f4; E146 and E147: 11, at
-// 0x602b9f58 and 0x602cb264; D). Returns {last, read, sound, images, large, resource: {nand, len, buffer, table, at},
-// sub: {count, sizes, buffers, tables, at}} (at: disassembly addresses). Throws unless the span holds exactly that.
+// 0x602b9f58 and 0x602cb264; D). The loaders of E139 (0x50158830), E144 (0x50157432), E148 (0x50157d16) and E134
+// (0x50151018, whose reads pass `mov 257,d1` where the others pass 1) read two more between the images and the large
+// data (D): the type 17's index with a length of 0 (`clr d0`; the read then has nothing to read), and the type 18's,
+// 1024 bytes whose buffer is stored and no table (E144 0x40600000: an area the firmware writes itself, 0x501583f0; the
+// ROM's default takes its place where 7 bytes at +1017 differ from the default's, 0x501574fc..0x50157524); their
+// sub-index loop holds the counter in d1 (`mov (d1,a0),d3` .. `cmp 11,d1`). Returns {last, read, sound, images, large,
+// resource: {nand, len, buffer, table, at}, sub: {count, sizes, buffers, tables, at}, none (the type 17's) and user
+// (the type 18's, no table), null where the loader has not the read} (at: disassembly addresses). Throws unless the
+// span holds exactly that.
+const RES_READ_TAIL = [0xf1, 0xd0, 0x28, 0x20, 0xfc, 0x81];
+// an index read at offset o: {nand, len, fn (its offset), buffer, table (null: none stored), at}, or null
+function indexRead(img, o) {
+  if (!bytesAt(img, o, [0xfc, 0xdc]) || !bytesAt(img, o + 6, [0xf1, 0xe1])) return null;
+  let q = o + 8, len = 0;
+  if (img[q] === 0x2c) { len = img[q + 1] | img[q + 2] << 8; q += 3; } else if (img[q] === 0x00) q += 1; else return null;
+  if (bytesAt(img, q, [0x85, 0x01])) q += 2; else if (bytesAt(img, q, [0x2d, 0x01, 0x01])) q += 3; else return null;
+  const call = callAt(img, q);
+  if (!call) return null;
+  q += call.len;
+  if (!bytesAt(img, q, [0xfc, 0x80])) return null;
+  return { nand: u32(img, o + 2), len, fn: call.to, buffer: u32(img, q + 2), table: bytesAt(img, q + 6, RES_READ_TAIL) ? u32(img, q + 12) : null, at: 0x50000000 + o };
+}
 export function resTables(img, loader) {
   const at = (loader - 0x50000000) >>> 0, end = Math.min(at + RES_TABLES_SPAN, img.length - 40);
   if (!bytesAt(img, at, [0x00, 0xfc, 0x81]) || !bytesAt(img, at + 7, [0xfc, 0x81]) || !bytesAt(img, at + 13, [0xfc, 0x81])) {
@@ -245,28 +265,30 @@ export function resTables(img, loader) {
   const reads = [], subs = [];
   let read = null;
   for (let o = at; o < end; o++) {
-    if (bytesAt(img, o, [0xfc, 0xdc]) && bytesAt(img, o + 6, [0xf1, 0xe1, 0x2c]) && bytesAt(img, o + 11, [0x85, 0x01, 0xcd]) &&
-        bytesAt(img, o + 18, [0xfc, 0x80]) && bytesAt(img, o + 24, [0xf1, 0xd0, 0x28, 0x20, 0xfc, 0x81])) {
-      const fn = (0x50000000 + o + 13 + ((img[o + 14] | img[o + 15] << 8) << 16 >> 16)) >>> 0;
+    const r = indexRead(img, o);
+    if (r) {
+      const fn = (0x50000000 + r.fn) >>> 0;
       if (read !== null && fn !== read) throw new Error(`resTables: the index reads at ${h8(loader)} call ${h8(read)} and ${h8(fn)}, want one function`);
       read = fn;
-      reads.push({ nand: u32(img, o + 2), len: img[o + 9] | img[o + 10] << 8, buffer: u32(img, o + 20), table: u32(img, o + 30), at: 0x50000000 + o });
+      reads.push({ nand: r.nand, len: r.len, buffer: r.buffer, table: r.table, at: r.at });
     }
-    if (bytesAt(img, o, [0xfc, 0xdc]) && bytesAt(img, o + 6, [0xf3, 0x30])) {
+    if (bytesAt(img, o, [0xfc, 0xdc]) && img[o + 6] === 0xf3 && (img[o + 7] === 0x30 || img[o + 7] === 0x34)) {
       const s = { sizes: u32(img, o + 2), at: 0x50000000 + o };
       for (let q = o; q < Math.min(o + RES_SUB_SPAN, end); q++) {
         if (bytesAt(img, q, [0xfc, 0xdd]) && bytesAt(img, q + 6, [0xf3, 0xc1])) s.buffers = u32(img, q + 2);
         if (bytesAt(img, q, [0xfc, 0xdc]) && bytesAt(img, q + 6, [0xf3, 0x44])) s.tables = u32(img, q + 2);
-        if (img[q] === 0xa0 && img[q + 2] === 0xc0 && s.count === undefined && s.tables !== undefined) s.count = img[q + 1];
+        if (img[q] === (img[o + 7] === 0x30 ? 0xa0 : 0xa5) && img[q + 2] === 0xc0 && s.count === undefined && s.tables !== undefined) s.count = img[q + 1];
       }
       subs.push(s);
     }
   }
-  const [sound, images, large, resource] = reads, sub = subs[0];
-  if (reads.length !== 4 || subs.length !== 1 || sub.buffers === undefined || sub.tables === undefined || sub.count === undefined || !(large.at < sub.at && sub.at < resource.at)) {
-    throw new Error(`resTables: at ${h8(loader)}: ${reads.length} index reads (want 4) and ${subs.length} sub-index loops (want 1, with its buffers, tables and count, between the third read and the fourth)`);
+  const one = (list) => (list.length === 0 ? null : list.length === 1 ? list[0] : undefined);
+  const none = one(reads.filter((r) => r.len === 0)), user = one(reads.filter((r) => r.len !== 0 && r.table === null));
+  const [sound, images, large, resource, ...more] = reads.filter((r) => r.len !== 0 && r.table !== null), sub = subs[0];
+  if (!resource || more.length || none === undefined || user === undefined || subs.length !== 1 || sub.buffers === undefined || sub.tables === undefined || sub.count === undefined || !(large.at < sub.at && sub.at < resource.at)) {
+    throw new Error(`resTables: at ${h8(loader)}: ${reads.length} index reads (want 4, or with one of no bytes and one without a table 6) and ${subs.length} sub-index loops (want 1, with its buffers, tables and count, between the third read and the fourth)`);
   }
-  return { last: u32(img, at + 9), read, sound, images, large, resource, sub };
+  return { last: u32(img, at + 9), read, sound, images, large, resource, sub, none, user };
 }
 
 // The NAND driver's bad-block table and controller (src/lab/nandctl.mjs H-NANDBBM, S-NANDCTL; docs/hle-gaps/4.6.md
@@ -1038,8 +1060,8 @@ export function displaySync(img) {
 // 0x5096dc3b..0x5096dc50, request 593; the view 0x50867d9e, its clears 0x5086805f, 0x5086808c, 0x50868239, 0x50868297).
 // One place on each of the 19 bodies, the word +20 on all: request 12968 on E118, E120, E122, E125, E129, E130, E132,
 // E133 and E134, 593 on the ten others (X, the rule on the expanded images).
-// Returns {request, sync_at: the word in the request, panels: the setter's d1 for the TFT and the EVF, words: the two
-// words it stores to (`mov d0,(abs32)`, E118 0x506a6b1b and 0x506a6b13)}, or null where neither form is held; throws
+// Returns {request, args: where they start in it, sync_at: the word in the request, panels: the setter's d1 for the TFT
+// and the EVF, words: the two words it stores to (`mov d0,(abs32)`, E118 0x506a6b1b and 0x506a6b13)}, or null where neither form is held; throws
 // for two, a view that does not clear both panels' words by four calls, a setter of other than two words, or an answer
 // that builds no request of the form.
 const GROUND_ASK = [0xf8, 0x00, null, 0xa0, 0x01, 0xc9, null, 0x5c, null];
@@ -1066,7 +1088,81 @@ export function backgroundSync(img, syncSet) {
     for (let q = c?.to ?? 0; c && c.to >= 0 && q < c.to + GROUND_NEW_HEAD; q++) if (bytesAt(img, q, GROUND_NEW)) ids.add(img[q + 1] | img[q + 2] << 8);
   }
   if (ids.size !== 1) throw new Error(`backgroundSync: ${ids.size} requests built after the view's call at ${h8(0x50000000 + at + len)}, want one`);
-  return { request: [...ids][0], sync_at: GROUND_ARGS + img[at + 2], panels: [0, 1], words: [...words].sort((a, b) => a - b) };
+  return { request: [...ids][0], args: GROUND_ARGS, sync_at: GROUND_ARGS + img[at + 2], panels: [0, 1], words: [...words].sort((a, b) => a - b) };
+}
+
+// The QR code of Device Connection's page, as the shooting component makes it for a background draw whose arguments'
+// word +16 is 1 (S-QRPAGE, src/lab/qrpage.mjs; D, E148's addresses, docs/hle-gaps/4.10.md 4.10.17). The painter's block
+// (0x50926cdc..0x50926ecb) clears and fills four strings, each `clr d0; mov SIZE,d1; call MEMSET`, then a getter with
+// the string in a0: the password (17 bytes, on E137 to E142 9; 0x502db2e9), the SSID (34, 0x502db1e8), both with the
+// set's number in d0, the Bluetooth name (9, 0x502e081c) and the passcode (24, 0x502e0714). It copies them into one
+// structure, the SSID at 0 and the others at `mov AT,dn|an` (34, 51 for the passcode, 75 for the name; E137 to E142 43
+// and 67), ends the passcode after 9 characters and the name after 6, and where the structure has a byte for it puts
+// the encryption at +84: 2 where a property (`mov 3035,d0; call GET; cmp 1,d0`) is 1, else 4. TEXT (0x502e05b6; a0 the
+// text, a1 the structure) writes the code's text, and the renderer (0x502ed920, the one function with the trace
+// 0x00030060 at its start) draws it by five words, {1, VERSION, 0 or 1, LEVEL, the pixels of a module}. The renderer's
+// library makes the modules first: `mov dn,a0; mov d0,(92,sp); call MODULES; mov d0,(n,sp); mov (88,sp),d0`
+// (0x513fe42a), whose structure is {the first word, the version, the level, the third word, the text's length, the
+// text, the modules on a side (written), a work area of 16 KiB, a byte a module, 0 white}. E145 draws the bitmap at 1 /
+// 1.5 of its size (`mov 0x3ff80000,a1`, the divide 0x500d2f7f).
+// Returns {password, ssid, name, passcode, sizes, at, encryption: {at, prop, get} or null, text, words, modules, scale},
+// one on each of E137 to E148 (X); undefined on a body without the renderer or without such strings before its call
+// (E118 to E133: X); throws where they are there and another form is not (E134, whose library is called another way: X.
+// It has no transaction of the setup's, bluetoothEnds)
+const QR_TRACE = [0x60, 0x00, 0x03, 0x00], QR_BLOCK = 0x280, QR_LIBRARY = 0x100, QR_PASSWORDS = [17, 9], QR_STRINGS = [34, 9, 24];
+const QR_ENCRYPTION = [0xa0, 0x01, 0xc9, 0x06, 0x80, 0x02, 0xca, 0x04, 0x80, 0x04], QR_MODULES = [0xf1, null, 0x42, 0x5c];
+export function pairingCode(img) {
+  const rule = 'pairingCode', D = (o) => h8(0x50000000 + o), fail = (what) => { throw new Error(`${rule}: ${what}`); };
+  const isCall = (o) => (img[o] === 0xdd || img[o] === 0xcd ? callAt(img, o) : null);
+  const heads = [[0xfc, 0xcc], [0xfc, 0xdc]].flatMap((op) => findBytes(img, [...op, ...QR_TRACE])).sort((a, b) => a - b);
+  if (!heads.length) return undefined;
+  // the renderer: from its entry (a `ret` before it) to the first trace
+  let render = heads[0];
+  while (heads[0] - render < 0x10 && !isRet(img, render - 3)) render--;
+  const calls = callsTo(img, render);
+  if (!isRet(img, render - 3) || calls.length !== 1) fail(`the renderer before ${D(heads[0])} has ${calls.length} callers, want one`);
+  const [call] = calls;
+  // every instruction of the block from the first string's clear on
+  const blocks = [];
+  for (const n of QR_PASSWORDS) for (const q of findBytes(img.subarray(call - QR_BLOCK, call), [0x00, 0x85, n])) {
+    const from = q + call - QR_BLOCK, memset = isCall(from + 3)?.to, code = [], clears = [];
+    if (memset === undefined) continue;
+    for (let p = from; p < call; p += insnLength(img[p], img[p + 1])) code.push(p);
+    code.forEach((p, k) => { if (img[p] === 0x85 && isCall(code[k + 1])?.to === memset) clears.push({ k: k + 2, size: img[p + 1] }); });
+    if (clears.length === 6 && QR_STRINGS.every((size, k) => clears[k + 1].size === size)) blocks.push({ code, clears });
+  }
+  if (!blocks.length) return undefined;
+  if (blocks.length > 1) fail(`${blocks.length} blocks of strings before ${D(call)}, want one`);
+  const [{ code, clears }] = blocks;
+  const nextCall = (k) => { const p = code.slice(k).find((q) => isCall(q)); return p === undefined ? fail(`no call after ${D(code[k])}`) : 0x50000000 + callAt(img, p).to; };
+  // the constants an 8-bit `mov` loads into a register (80, 85, 8a, 8f a dn, 90, 95, 9a, 9f an an)
+  const bytes = (from, to) => code.slice(from, to).filter((p) => (img[p] & 0xe0) === 0x80 && (img[p] & 3) === (img[p] >> 2 & 3)).map((p) => ({ p, v: img[p + 1] }));
+  const [pass, ssid, name, code24] = clears.map((c) => nextCall(c.k)), made = clears[4], text = clears[5];
+  const at = bytes(made.k, text.k).map((x) => x.v).slice(0, 3), words = bytes(text.k, code.length).slice(-3);
+  if (at[0] !== QR_STRINGS[0] || at[1] !== at[0] + clears[0].size || !(at[2] > at[1] && at[2] < made.size)) fail(`the structure's fields at ${at.join(', ')} of ${made.size} bytes`);
+  const enc = findBytes(img.subarray(code[made.k], code[text.k]), QR_ENCRYPTION).map((o) => o + code[made.k]);
+  let encryption = null;
+  if (enc.length) {
+    const len = [7, 5].find((n) => isCall(enc[0] - n)?.len === n && img[enc[0] - n - 3] === 0x2c);
+    if (enc.length > 1 || !len) fail(`the encryption's property before ${D(enc[0])}`);
+    encryption = { at: made.size - 1, prop: img[enc[0] - len - 2] | img[enc[0] - len - 1] << 8, get: 0x50000000 + callAt(img, enc[0] - len).to };
+  }
+  if (words.length !== 3) fail(`the renderer's words before ${D(call)}`);
+  // the third word is 0 where a `clr d0` stands between the version and the level, else the first's 1
+  const third = code.some((p) => p > words[0].p && p < words[1].p && img[p] === 0x00) ? 0 : 1;
+  const library = [];
+  for (let o = render; o < render + 0x400 && library.length === 0; o++) {
+    const c = isCall(o);
+    if (!c || c.to < 0 || c.to + QR_LIBRARY > img.length) continue;
+    for (const q of findBytes(img.subarray(c.to, c.to + QR_LIBRARY), QR_MODULES)) {
+      const m = isCall(c.to + q + 4), e = m && c.to + q + 4 + m.len;
+      if (m && bytesAt(img, e, [0x42, null, 0x58, 0x58])) library.push(0x50000000 + m.to);
+    }
+  }
+  if (library.length !== 1) fail(`${library.length} calls that make the modules under the renderer ${D(render)}`);
+  const scale = findBytes(img.subarray(call, call + 0x60), [0xfc, 0xdd, 0x00, 0x00, 0xf8, 0x3f]).length ? 1.5 : 1;
+  return { password: pass, ssid, name, passcode: code24, sizes: { password: clears[0].size, made: made.size, text: text.size }, at: { password: at[0], passcode: at[1], name: at[2] }, encryption,
+    text: nextCall(text.k), words: [1, words[0].v, third, words[1].v, words[2].v], modules: library[0], scale };
 }
 
 // The kind-3 VSC's OSD level words (fact 'board.vsc.levels', src/dev/vsccompose2.mjs): channel 0's OSD7..OSD9
@@ -1144,10 +1240,11 @@ export function recViewStandby(img) {
 // table of [code - 2, case] (0x60f6bd24) and posts nothing for a code it does not hold (D). On E142, E140 and E133
 // CBS_END_SHOOTING_PICTURE is 369 where it is 211 on E143 and the 14 other bodies, and E142's handler table holds no
 // 211: S2's END_SHOOTING_PICTURE reached no state, the still state stayed in 0x5101 and PLAY found no key to take (X).
-// Every other name S-RELSEQ posts has E143's code on all 18 expanded images (X, a scan of each). Returns {NAME: code} for the names of CBS_E143, or undefined where the build holds no such table; throws for
-// two tables or a name the table lacks.
+// Every other name S-RELSEQ posts has E143's code on all 18 expanded images (X, a scan of each). Returns {NAME: code}
+// for the names (CBS_E143's, or those asked for), or undefined where the build holds no such table; throws for two
+// tables or a name the table lacks.
 const CBS_TABLE_MIN = 200, CBS_PREFIX = [0x43, 0x42, 0x53, 0x5f];                          // "CBS_"
-export function cbsIds(img) {
+export function cbsIds(img, names = Object.keys(CBS_E143)) {
   const { base } = imageBase(img);
   const nameAt = (o) => { const a = u32(img, o + 4) - base; return a >= 0 && a + 4 < img.length && bytesAt(img, a, CBS_PREFIX) ? a : -1; };
   const tables = [];
@@ -1167,7 +1264,7 @@ export function cbsIds(img) {
     codes.set(name, u32(img, o + 8 * k));
   }
   const out = {};
-  for (const name of Object.keys(CBS_E143)) {
+  for (const name of names) {
     if (!codes.has(name)) throw new Error(`cbsIds: the CBS name table at ${h8(base + o)} holds no CBS_${name}`);
     out[name] = codes.get(name);
   }
@@ -1518,13 +1615,18 @@ export function settingBanks(img) {
 //     "Current" first: E143 0x519c894a, nine at 0x603574d4; E147 eleven, with no DialMyset): another ends its reading
 // X, a run on the 19 bodies: E143, E146, E147, E134, E139, E144 and E148 answer; E118, E122 and E125 have the request
 // function but no names' load before its calls, and the other nine no such function. The lab has the NAND the names are
-// in for the first three alone. Returns {names, backup, restore (disassembly notation), kind, mode, order (the words),
-// buffer: [address, size], errors: [address, size], kinds, sections}; throws where the form is not there.
+// in for those seven. Returns {names, backup, restore (disassembly notation), kind, mode, order (the words), buffer:
+// [address, size], errors: [address, size], kinds, sections, titles (whether its reader takes a custom mode's title,
+// TEXT_LINE below)}; throws where the form is not there.
 const TEXT_REQUEST = [0xfc, 0xcc, ...N4, 0x62, 0xfc, 0xcc, ...N4, 0xf8, 0x12, 0x04, 0xfc, 0xa5, ...N4, 0x00, 0xf8, 0x16, 0x08, 0xfc, 0xa5, ...N4,
   0xf8, 0x16, 0x0c, 0xca, null, 0xfc, 0xcc, ...N4, 0x62, 0xfc, 0xcc, ...N4, 0xf8, 0x12, 0x04, 0x00, 0xf8, 0x12, 0x08, 0xfc, 0xa5, ...N4,
   0xf8, 0x16, 0x0c, 0xf8, 0x12, 0x10, 0xfc, 0xcc, ...N4, 0xf8, 0x12, 0x14, 0xfc, 0xcc, ...N4, 0xf8, 0x12, 0x18];
 const TEXT_REQUEST_SPAN = 0x80, TEXT_ENTRY_SPAN = 0x100, TEXT_WRITER_SPAN = 0x80, TEXT_CALL_SPAN = 0x200;
 const TEXT_WRITER_CALL = [0x4a, 0x04, 0x5d, null, 0x9c];
+// The reader's tests of a line's first two bytes, `cmp '4',d0; bne ..; movbu (a3),d0; cmp ',',d0; bne ..` (E143
+// 0x519c8763), the last of its line kinds on every body that has the text, and the same of '5', a custom mode's title,
+// on the bodies whose modes have one (E147 0x519dc7f4, E148 0x515e9006; D), before it in the same function
+const TEXT_LINE = (c) => [0xa0, c, 0xc9, null, 0xf0, 0x43, 0xa0, 0x2c, 0xc9, null], TEXT_READER_SPAN = 0x180;
 export function settingsText(img) {
   const no = (why) => new Error(`settingsText: ${why}`), D = (o) => h8(0x50000000 + o);
   const at = oneAt(img, TEXT_REQUEST, 'settingsText', 'request functions of the settings text');
@@ -1559,7 +1661,9 @@ export function settingsText(img) {
     if (t >= 0 && t + 8 * n <= img.length && u32(img, t) === 0x100 && str(u32(img, t + 4)) === 'Current') lists.push(Array.from({ length: n }, (_, i) => str(u32(img, t + 8 * i + 4))));
   }
   if (lists.length !== 1) throw no(`${lists.length} readers of a section's name, want one`);
-  return { names: 0x50000000 + b.names, backup: 0x50000000 + b.entry, restore: 0x50000000 + r.entry, kind: w(18), mode: w(28), order: w(59), buffer, errors, kinds, sections: lists[0] };
+  const logs = findBytes(img, TEXT_LINE(0x34)), titles = findBytes(img, TEXT_LINE(0x35));
+  if (logs.length !== 1 || titles.length > 1 || (titles.length && !(titles[0] < logs[0] && titles[0] >= logs[0] - TEXT_READER_SPAN))) throw no(`the reader's tests of an error-log line at ${logs.map(D).join(', ') || 'no place'} and of a title at ${titles.map(D).join(', ') || 'none'}, want one, and at most one right before it`);
+  return { names: 0x50000000 + b.names, backup: 0x50000000 + b.entry, restore: 0x50000000 + r.entry, kind: w(18), mode: w(28), order: w(59), buffer, errors, kinds, sections: lists[0], titles: titles.length === 1 };
 }
 
 // The modules' static constructor tables (fact 'ctors', src/lab/osd.mjs MM_CTOR_TABLE and src/lab/menu.mjs

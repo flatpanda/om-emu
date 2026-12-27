@@ -132,6 +132,17 @@
     <label><span>Your picture</span><button type="button" class="tb" id="sc-photo" title="A picture file of your own as the scene: any image this browser shows">Choose a file…</button><output></output></label>
     <input type="file" id="sc-photofile" accept="image/*" hidden>
     <div class="lensinfo" id="sc-photonote" role="status"></div>
+    <h4>Add a subject</h4>
+    <label><span>Subject</span><select id="sc-sub"><option value="car">racing car</option><option value="airplane">airliner</option><option value="train">locomotive</option><option value="bird">bird</option><option value="dog" selected>dog</option><option value="cat">cat</option><option value="person">person</option></select><output></output></label>
+    <label><span>Distance</span><input id="sc-subm" type="range" min="-1" max="100" step="1" value="-1"><output></output></label>
+    <label><span>Place across</span><input id="sc-subx" type="range" min="0" max="1" step="0.01" value="0.25"><output></output></label>
+    <label><span>Place down</span><input id="sc-suby" type="range" min="0" max="1" step="0.01" value="0.7"><output></output></label>
+    <label><span>Speed</span><input id="sc-subs" type="range" min="-10" max="10" step="0.5" value="0"><output></output></label>
+    <label><span></span><button type="button" class="tb" id="sc-subadd" aria-label="Add the subject to the scene" title="Put this subject into the scene, at most 8: each is a layer more, with its own distance and speed below">Add it to the scene</button><output></output></label>
+    <label><span></span><button type="button" class="tb" id="sc-subnone" aria-label="Remove all added subjects" title="Take the added subjects and the marks in your picture away" disabled>Remove them all</button><output></output></label>
+    <div class="lensinfo" id="sc-subnote" role="status"></div>
+    <div id="sc-markbox" style="grid-column:1/-1" hidden><canvas id="sc-mark" style="max-width:100%;cursor:crosshair;touch-action:none" aria-label="your picture: draw a box round a subject"></canvas>
+      <p class="note">Draw a box round a subject in your picture: the detection is given it as the kind chosen above.</p></div>
     <label><span>Brightness</span><input id="sc-ev" type="range" min="-2" max="18" step="0.5" value="12"><output></output></label>
     <h4>Lens</h4>
     <label><span>Focal length</span><input id="sc-focal" type="range" min="8" max="150" step="1" value="25"><output></output></label>
@@ -146,6 +157,9 @@
     <label><span>Shutter</span><select id="sc-sh"></select><output></output></label>
     <label><span>ISO</span><select id="sc-iso"></select><output></output></label>
     <label><span>Compensation</span><input id="sc-comp" type="range" min="-3" max="3" step="0.3" value="0"><output></output></label>
+    <label title="What the camera's light meter reads: the brightness set above, wherever it points, or the picture in the frame, by the camera's metering mode"><span>Metering</span><select id="sc-meter"><option value="ev">by brightness</option><option value="frame">by the picture</option></select><output></output></label>
+    <h4>Flash</h4>
+    <label><span>On the shoe</span><select id="fl-mode" title="An invented flash on the hot shoe (S-SHOEFLASH; E143, E146, E147), in the mode of its own switch. Its light is in the pictures, not in the live view (A-FLASHLIGHT)"><option value="">none</option><option value="ttl">TTL</option><option value="manual">manual</option><option value="auto">auto</option><option value="fp-ttl">TTL, super FP</option><option value="fp-manual">manual, super FP</option></select><output></output></label>
     <h4>Sound input</h4>
     <label><span>Tone</span><select id="sn-tone"><option value="">off (silence)</option><option value="100">100 Hz</option><option value="440">440 Hz</option><option value="1000">1 kHz</option><option value="4000">4 kHz</option><option value="10000">10 kHz</option></select><output></output></label>
     <label><span>Level left</span><input id="sn-left" type="range" min="-61" max="0" step="1" value="-20"><output></output></label>
@@ -156,27 +170,30 @@
   <div class="read" id="sc-read"></div>
   <p class="note">Your picture: choose a file above or drop it on this panel. The page decodes it and hands the pixels to the player on this computer; a saved session has only
   its size and digests. It stands 3 m away and fills the frame at the focal length the lens has when you choose it, so zoom, focus,
-  exposure and noise act on it. Pictures over 1600 pixels a side are scaled down. It has no subjects for subject detection.</p>
+  exposure and noise act on it. Pictures over 1600 pixels a side are scaled down. Nothing looks for subjects in it: draw a box round one
+  above to give it to the subject detection.</p>
   <p class="note">Sound input: a tone in place of the microphones (S-SOUNDIN), which the audio port records while the
-  camera has its sound input open (Movie); the camera's level meters show it. The level is that of the recorded samples: the
-  camera's own sound level setting does not change it here (A-SOUNDIN-1).</p>
-  <p class="note">Subject detection: the scene's subjects are its patterns' (the moving scene's rider and the race
-  scene's two motorcycles stand for motorsport subjects, the motorcycles' helmets for their parts); the scene takes no
-  subjects of its own at run time. The camera's own setting chooses the kind (id 1682, 1
-  motorsports to 5 animals: its menu, or the debug API's token SET:1682=1), and while it names the kind of a subject the
+  camera has its sound input open (Movie); the camera's level meters show it. The level is that of the recorded samples at the
+  camera's sound recording level 0, which changes it from there (A-SOUNDIN-2). The bodies before the OM-1 take it for a movie's
+  file alone (A-SOUNDIN-3).</p>
+  <p class="note">Subject detection: the scene's subjects are those added above and its patterns' (the moving scene's rider
+  and the race scene's two motorcycles stand for motorsport subjects). The network itself does not run: the lab hands the
+  camera's code their boxes. The camera's own setting chooses the kind (id 1682 on the OM-1, 1
+  motorsports to 5 animals, and 6 humans on the OM-1 Mark II and OM-3: its menu, or the debug API's token SET:1682=1), and while it names the kind of a subject the
   live view shows, DISP_FRAME draws the frames natively from MDET's own frame table: on the OM-1, CPU 3's MDET runs
   natively on the scene's subjects as the engine's records and reports a subject from its seventh frame (elsewhere
   S-SUBJECT writes the table where MDET would).</p>
   <div class="read" id="sc-subject"></div>
 </details>
 <details class="scene ports" id="cardpanel">
-  <summary>Card, HDMI, USB, tilt and the session's options</summary>
+  <summary>Card, HDMI, USB, tilt, settings file, position and the session's options</summary>
   <p class="note" id="sess-line">reading the session…</p>
   <div class="row" id="start-row"><span class="lbl">Start options</span><span id="start-opts" style="display:contents"></span>
     <button class="tb" id="start-go" title="Ends this session and restarts the play server with these options, at the same address" disabled>Restart with these</button>
     <span class="note" id="start-state" role="status"></span></div>
   <div class="row"><span class="lbl">HDMI</span>
     <button class="tb" id="hdmi-plug" disabled>Plug in</button><button class="tb" id="hdmi-unplug" disabled>Unplug</button>
+    <select id="hdmi-sink" style="width:auto" aria-label="the display to plug in" title="The display Plug in connects; the camera picks its HDMI output by it" disabled><option value="1080p60">Full HD display, 60 Hz</option><option value="1080p50">Full HD display, 50 Hz</option><option value="720p60">HD display, 720p</option><option value="480p60">Old TV, 480p</option><option value="dvi">DVI monitor, no sound</option></select>
     <span class="note" id="hdmi-state"></span></div>
   <div class="hdmiview" id="hdmi-view" hidden>
     <div class="bar"><button class="tb" id="hdmi-save">Save HDMI picture</button><button class="tb" id="hdmi-full" aria-pressed="false" title="The picture pixel for pixel, to scroll, or fitted to the page">Full size</button>
@@ -193,17 +210,32 @@
     <button class="tb" id="card-add" disabled title="Your own pictures on the card, for the camera's playback: a JPEG it shows as it is, any other picture this browser reads converted to one. The card goes out of the slot and in again. Pictures can be dropped on the page too">Add pictures…</button>
     <button class="tb" id="card-zip" disabled title="Every file of the card in one .zip">Download all</button>
     <button class="tb" id="card-save" disabled title="The whole card as one file (.omsd), for the browser player's Card file option, bin/play.mjs --card and bin/card.mjs">Save the card</button>
+    <label class="tb" id="card-lockbox" hidden><input type="checkbox" id="card-lock" disabled> Write-protected</label>
     <input type="file" id="card-addfile" accept="image/*" multiple hidden>
     <span class="note" id="card-state"></span></div>
   <p class="note" id="card-added" role="status" style="white-space:pre-line"></p>
   <div class="row"><span class="lbl">Card 2</span>
     <button class="tb" id="card2-remove" disabled>Take out</button><button class="tb" id="card2-insert" disabled>Put in</button>
     <select id="card2-size" style="width:auto" title="the capacity of the new blank card the first Put in puts into the empty second slot" disabled><option value="8">8 GiB</option><option value="64">64 GiB</option><option value="128">128 GiB</option></select>
+    <label class="tb" id="card2-lockbox" hidden><input type="checkbox" id="card2-lock" disabled> Write-protected</label>
     <span class="note" id="card2-state"></span></div>
   <div class="row"><span class="lbl">Tilt</span>
     <label class="note">roll <input type="range" id="tilt-roll" min="-45" max="45" step="1" value="0"> <output id="tilt-roll-v">0°</output></label>
     <label class="note">pitch <input type="range" id="tilt-pitch" min="-45" max="45" step="1" value="0"> <output id="tilt-pitch-v">0°</output></label>
     <span class="note">the tilt input: the accelerometer's sample (S-ACCSAMPLE; E143, E146, E147, E148, E144, E139, E137, E142, E140, E145; on E129 and E132 the chip's own, S-ACCCHIP), which the level gauge follows; which way each sign turns the camera is not known (A-ACC-3). All the way round with PER_ROTATE (the default, H-ROTINIT), which turns the gauge for portrait; within 45 degrees with rotate off</span></div>
+  <details class="more" id="advanced">
+    <summary>Advanced: settings file, position</summary>
+    <div class="row"><span class="lbl">Settings</span>
+      <button class="tb" id="settings-save" disabled title="All the camera's settings, its custom modes among them, as one text file">Save to a file</button>
+      <button class="tb" id="settings-load" disabled title="Gives the camera the settings of a file saved here">Load a file…</button>
+      <input type="file" id="settings-file" accept=".txt,text/plain" hidden>
+      <span class="note" id="settings-state" role="status" style="white-space:pre-line"></span></div>
+    <div class="row"><span class="lbl">Position</span>
+      <label class="note">latitude <input type="number" id="pos-lat" min="-90" max="90" step="any" placeholder="35.6895" disabled></label>
+      <label class="note">longitude <input type="number" id="pos-lon" min="-180" max="180" step="any" placeholder="139.6917" disabled></label>
+      <button class="tb" id="pos-set" disabled title="As the phone app gives it to the camera: the next pictures carry it. South and west are negative">Use this place</button><button class="tb" id="pos-off" disabled>Turn off</button>
+      <span class="note" id="pos-state" role="status"></span></div>
+  </details>
   <p class="note">Take out and Put in are the card inputs (S-MEDIA: the card switch changes as a body's does, UI_IN decodes it
   and the firmware unmounts and mounts the card; E143). The list is the card's sectors read between the lab's steps with
   the independent FAT and exFAT readers (refs/fat.mjs, refs/exfat.mjs: refs/volume.mjs picks one by the card's boot

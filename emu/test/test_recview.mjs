@@ -11,6 +11,8 @@
 //                  image is in the request's place and black beside it; at the selfie position it is PLAY's view
 //                  mirrored. Control: the mutant recview-unfilled leaves the application's fill, a black view, as before
 //   node emu/test/test_recview.mjs [--units | --session]      (OM_EMU_MODEL=E146 or E147 for those bodies)
+import { showScene } from './testscene.mjs';
+
 const IMG1 = 0x20, IMG2 = 0x10, MOVING = 10;
 // where each view has a 4:3 picture on the display (x, y, w, h): the rec view's as the application's request says (X on
 // the three bodies; E147's EVF has 1024 x 768 pixels), PLAY's the whole panel's height
@@ -80,12 +82,16 @@ export async function recviewUnits() {
     ok(ask(16) === null && ask(R.command, q + 1) === null, 'another command or queue is none');
     put(R.form_at, 0x4000); ok(ask()?.mirrored === true, 'the format bit 0x4000: mirrored');
     for (const v of [3, 0x8000]) { put(R.form_at, v); refused(ask, new RegExp(`the display form and format bits 0x${v.toString(16)} `), `the form and format bits 0x${v.toString(16)}`); }
-    // for a remote host (docs/hle-gaps/4.10.md 4.10.13): the JPEG's buffer alone
+    // for a remote host (docs/hle-gaps/4.10.md 4.10.13, 4.10.16): the JPEG's buffer, beside the element with Rec View on or alone
     put(R.form_at, 0x2000); put(R.jpeg_at, 0x7f01);
-    refused(ask, /bits 0x2000, the element 0xe01 at \+86 and the buffer 0x7f01 at \+90: only 0x2000 with no element/, 'a JPEG beside the element');
+    const both = { release: 9, shot: 3, jpeg: 0x7f01, handle: 0xe01, view: [900, 600], centre: [450, 300], size: [800, 600], mirrored: false };
+    ok(JSON.stringify(ask()) === JSON.stringify(both), `the format bit 0x2000 with an element: ${JSON.stringify(ask())}`);
+    put(R.form_at, 0x6000); ok(JSON.stringify(ask()) === JSON.stringify({ ...both, mirrored: true }), `and the element mirrored: ${JSON.stringify(ask())}`);
+    for (const v of [0xa000, 0x2001]) { put(R.form_at, v); refused(ask, /only 0x2000, with 0x4000 for an element/, `0x${v.toString(16)} with an element`); }
+    put(R.form_at, 0x2000); put(R.first_at, 0xa01); refused(ask, /only 0x2000/, 'a JPEG, an element and another handle first'); put(R.first_at, 0);
     put(R.handle_at, 0);
     ok(JSON.stringify(ask()) === JSON.stringify({ release: 9, shot: 3, jpeg: 0x7f01 }), `the format bit 0x2000 without an element: ${JSON.stringify(ask())}`);
-    for (const v of [0, 0xffff]) { put(R.jpeg_at, v); refused(ask, /only 0x2000 with no element and a buffer/, `the JPEG's buffer ${v}`); }
+    for (const v of [0, 0xffff]) { put(R.jpeg_at, v); refused(ask, /only 0x2000, .*and a buffer of the memory manager's/, `the JPEG's buffer ${v}`); }
     put(R.jpeg_at, 0x7f01);
     for (const v of [0x6000, 0xa000, 0x2001]) { put(R.form_at, v); refused(ask, /only 0x2000/, `0x${v.toString(16)}`); }
     put(R.form_at, 0x2000); put(R.shot_at, 4); refused(ask, /no picture of the lab's for the shot/, 'a JPEG of a shot without a picture'); put(R.shot_at, 3);
@@ -170,7 +176,8 @@ export async function recviewSession() {
         ok(n >= MOVING && planes() === IMG1, `${name}, ${what}: the live view moves: ${n} composites in a lab second, IMG1 and IMG2 0x${planes().toString(16)}`);
       };
       idle(500);
-      go({ type: 'scene', change: { preset: 'moving', liveview: true } });
+      go({ type: 'scene', change: { liveview: true } });
+      showScene(s, 'moving');
       idle(300);
       body({ s, press, shot, moves, shown, idle, name });
     } catch (e) { ok(false, `${name}: ${e.message.split('\n')[0]}`); }

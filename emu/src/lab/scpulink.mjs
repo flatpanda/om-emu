@@ -84,7 +84,7 @@ export class ScpuLink {
     const [rc] = lab.nk.svc('act_tsk', { d0: this.tid });
     if (rc !== K.E_OK) throw new LinkError(`H-SCPUSTART: act_tsk(${this.tid}) = ${rc}`);
     lab.settle('H-SCPUSTART');
-    this.prints = lab.kernel.events.slice(ev0).filter((e) => e[0] === 'print').map((e) => e[2].trim());   // the task start's "SCPU RST!"
+    this.prints = lab.kernel.prints_since(ev0);   // the task start's "SCPU RST!"
     const frames = this.dev.frames.map((f) => [f.cmd, f.data]);
     if (lab.nk.state(this.tid) !== 0x4 || !this.dev.powered || JSON.stringify(frames) !== JSON.stringify([['0x85', '020000']]) || this.open || this.ends.length || this.dev.pending()) {
       throw new LinkError(`H-SCPUSTART: after PER_SCPU's start: task ${this.tid} state 0x${lab.nk.state(this.tid).toString(16)}, the sub-CPU's gate ${this.dev.powered ? 'open' : 'closed'} in state ${this.dev.state}, frames ${JSON.stringify(frames)}, channel ${this.open ? 'open' : 'closed'}, ${this.ends.length} transfer ends pending: not waiting after 0x85 {2}`);

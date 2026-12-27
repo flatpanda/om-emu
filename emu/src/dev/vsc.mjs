@@ -12,7 +12,7 @@ import { CLOCK_NONE } from './timer.mjs';
 import { IRQ_VSC } from './intc.mjs';
 import { vscTables } from './vscregs.mjs';
 import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, chanDbg, udiv } from './vscdefs.mjs';
-import { compose, histMeasure, hilightBlink, imgPlane } from './vsccompose.mjs';
+import { compose, histMeasure, hilightBlink, imgPlane, osdBlink } from './vsccompose.mjs';
 import { compose2, imgPlane2, hilightBlink2 } from './vsccompose2.mjs';
 import { hex8, hexU32 as hex } from '../util/hex.mjs';
 
@@ -79,6 +79,7 @@ const liveRegister = (off) => off === R.INTEN1 || off === R.INTST1 || off === R.
 
 export class Vsc {
   constructor(machine, clock, intc, bus, image) {
+    this.osdBlinkHalf = [0, 0, 0];                    // A-OSDBLINK-1, by channel (vsccompose.mjs osdBlink)
     this.m = machine; this.clock = clock; this.intc = intc; this.bus = bus;
     for (let c = 0; c < CHANNELS; c++) intc.drive(IRQ_VSC(c));
     this.ch = [];
@@ -258,7 +259,7 @@ export class Vsc {
   hilightOff() { return this.dget(D.HILIGHT_OFF); }
   // the composites with the unit on, drawn (A-HILIGHT-2, vsccompose.mjs; A-HILIGHT-3, vsccompose2.mjs)
   hilightOn() { return this.dget(D.HILIGHT_ON); }
-  // the composites with the peaking unit set up, on or off (A-PEAK-1, vsccompose.mjs)
+  // the composites with the peaking unit set up, on or off (A-PEAK-1, vsccompose.mjs; A-PEAK-2, vsccompose2.mjs, on)
   peakingAssumed() { return this.dget(D.PEAKING); }
   // the composites that drew IMG2 at a level below 128 (A-IMGLEVEL-1)
   imgLevelAssumed() { return this.dget(D.IMG_LEVEL); }
@@ -268,6 +269,10 @@ export class Vsc {
   fieldsAssumed() { return this.dget(D.FIELDS_ASSUMED); }
   // channel c's blink: true or false as its frame shows the unit's colours, null where nothing blinks
   hilightBlink(c) { return LATER ? hilightBlink2(this, c) : hilightBlink(this, c); }
+  // the composites that drew or left out a blinking OSD pixel (A-OSDBLINK-1, vsccompose.mjs), and channel c's: true or
+  // false as its frame shows them, null where the last composite had none
+  osdBlinkAssumed() { return this.dget(D.OSD_BLINK); }
+  osdBlink(c) { return LATER ? null : osdBlink(this, c); }
   // channel c's IMG1 as its latched bank shows it, for a count of its picture (vsccompose.mjs imgPlane; on: kinds 2 and
   // 3, whether it must be on), null where there is none
   img1(c, on = true) { return LATER ? imgPlane2(this, c, on) : imgPlane(this, c); }

@@ -50,14 +50,15 @@ export function frozen(records) {
 }
 
 // What of a message is the same however the session came to it: its first line without the error's class, the step's
-// name, the counts and times that follow from the script, a blocked task's stack, and the address of an illegal
-// instruction (fault 7), where a jump to a wrong address ends (E148's second popup: another one after every other script,
-// X), so a body's illegal instructions are one finding, whose places say which; every other address stays
+// name, the counts and times that follow from the script, a blocked task's stack, and the address of a stop at the
+// lab's own bound on one call's instructions (fault 7, src/core/cpu.mjs limitFault: a loop that does not end), which is
+// another one of the loop's after every other script (X), so a body's endless loops are one finding, whose places say
+// which; every other address stays
 export const signature = (text) => String(text).split('\n')[0].replace(/^(?:[A-Z]\w*(?:Error|Refused): )+/, '')
   .replace(/^UI_IN group \d+(?:'s GIO pins)?: /, '').replace(/^(?:(?:step (?:key|dial|switch) .*?|WAIT:\d+|tick|idle slice to \d+ ns): )+/, '')
   .replace(/\bstep \d+-[^:;,)]*/g, 'step').replace(/\b\d+ sets meanwhile\b/g, 'sets meanwhile')
   .replace(/ for [\d.]+ s of lab time \(since [\d.]+ s\)/, '').replace(/; return addresses .*/, '')
-  .replace(/stopped at 0x[0-9a-f]{8} \(disasm 0x[0-9a-f]{8}\) fault=7: .*/, 'stopped at an illegal instruction (fault=7)').replace(/#\d+/g, '#').trim().slice(0, 400);
+  .replace(/stopped at 0x[0-9a-f]{8} \(disasm 0x[0-9a-f]{8}\) fault=7: .*/, 'stopped in a loop without an end (fault=7)').replace(/#\d+/g, '#').trim().slice(0, 400);
 
 // 32 bits of a string (FNV-1a and a final mix)
 function hash(s) {
@@ -258,12 +259,32 @@ export async function keyBag() {
 }
 // a leg's start: the shooting screen at rest, on every second leg with a picture on the card
 export const legStart = (leg) => (leg % 2 ? ['wait:1500'] : ['wait:1500', 's2', 'wait:1500']);
-export async function keysWalk(w, { seed = 1, legs = 2, steps = 25, first = 0 } = {}) {
+// Where a walk starts (bin/walk.mjs --start):
+//   still   the shooting screen at the start's dial position (legStart)
+//   movie   the dial (or the still / movie switch) at Movie, on every second leg with a movie on the card
+//   play    two stills and a movie of 3 s on the card, and PLAY
+export const STARTS = ['still', 'movie', 'play'];
+// Before each: the keys that leave the date and time setting the TG-5s start in on an unset clock (test_storage.mjs
+// START_PROMPT has them for its tests), then a half press, which passes the clock's warning
+export const PROMPT = { E145: ['menu', 's1'], E129: ['menu', 's1'], E132: [...Array(5).fill(['up', 'ok']).flat(), 's1'] };
+const MOVIE = ['rec', 'wait:3000', 'rec', 'wait:1500'];
+export async function startTokens(model, start, leg = 1) {
+  const rest = ['wait:1500', ...PROMPT[model] ?? []];
+  if (start === 'still') return [...rest, ...legStart(leg).slice(1)];
+  const { BY_ID, MODE_DIAL } = await import('../src/lab/play.mjs'), k = MODE_DIAL.names.findIndex((n) => n.name === 'MOVIE');
+  if (start === 'play') return [...rest, 's2', 'wait:1500', 's2', 'wait:1500', ...MOVIE, 'play', 'wait:1500'];
+  const movie = BY_ID.get('still_movie')?.status === 'wired' ? 'switch:still_movie=1' : k >= 0 ? `switch:mode_dial=${k}` : null;
+  if (movie === null) throw new Error(`${model}: no dial position and no switch for movies`);
+  return [...rest, movie, 'wait:1500', ...leg % 2 ? [] : MOVIE];
+}
+// in playback the shutter's keys and REC leave the view a walk is to stay in
+const PLAY_LESS = { s1: 0.5, s2: 0.25, rec: 0.25, play: 2 };
+export async function keysWalk(w, { seed = 1, legs = 2, steps = 25, first = 0, start = 'still' } = {}) {
   for (let leg = first; leg < first + legs; leg++) {
-    const at = `seed ${seed} leg ${leg}`;
+    const at = `${start === 'still' ? '' : `${start} `}seed ${seed} leg ${leg}`;
     if (!await w.open()) continue;
-    const bag = await keyBag();
-    for (const t of legStart(leg)) w.step(t, at);
+    const bag = (await keyBag()).map(([t, x]) => [t, start === 'play' ? PLAY_LESS[t] ?? x : x]);
+    for (const t of await startTokens(w.model, start, leg)) w.step(t, at);
     for (let i = 0; i < steps && w.alive; i++) w.step(pickToken(bag, seed, leg, i), at);
   }
 }
@@ -292,7 +313,7 @@ export async function functionButton(s) {
   return best;
 }
 export const PER_SESSION = 8;          // the values tried on one session at most: a stop's script stays short
-export async function functionsWalk(w, { part = 1, parts = 1, only = null } = {}) {
+export async function functionsWalk(w, { part = 1, parts = 1, only = null, start = 'still' } = {}) {
   if (!await w.open()) return { button: null, tried: [], other: [] };
   const button = await functionButton(w.s), { BY_ID } = await import('../src/lab/play.mjs');
   w.close();
@@ -307,7 +328,7 @@ export async function functionsWalk(w, { part = 1, parts = 1, only = null } = {}
     if (!w.alive) {
       if (!await w.open()) break;
       if (other) w.s.player.session.lab.observe(step, (l, r) => reads.push(r.d0 >>> 0), 'T-WALKFN');
-      rest = w.step('wait:1500');
+      for (const t of await startTokens(w.model, start)) rest = w.step(t, 'the start');
       here = 0;
     }
     const at = `${button.key} ${button.setting}=${v}`, set = w.step(`SET:${button.setting}=${v}`, at);
@@ -327,22 +348,23 @@ export async function functionsWalk(w, { part = 1, parts = 1, only = null } = {}
 
 // ---- menu
 
-const REASON = /following reason/, ROWS_MAX = 12, PAGES_MAX = 60;
-export async function menuWalk(w, { pages = null, part = 1, parts = 1, depth = 2 } = {}) {
-  const { MenuWalk, screenTexts } = await import('../src/lab/menuwalk.mjs');
+const REASON = /following reason/, ROWS_MAX = 12, PAGES_MAX = 60, SCAN_MAX = 30;
+export async function menuWalk(w, { pages = null, part = 1, parts = 1, depth = 2, start = 'still' } = {}) {
+  const { MenuWalk } = await import('../src/lab/menuwalk.mjs');
   const { SETTING_SET } = await import('../src/lab/menu.mjs');
   const { STATE_SHOOTING } = await import('../src/lab/play.mjs');
-  let sets = [];
+  let sets = [], begin = null;
   const play = () => w.s.player.session, shooting = () => play().lab.state() === STATE_SHOOTING;
-  const reader = new MenuWalk({ press() {}, frame: () => play().frame('boundary'), draws: () => play().lab.draw_log });
+  const reader = new MenuWalk({ press() {}, frame: () => play().frame('boundary'), draws: () => play().lab.draw_log, steps: () => play().osd_steps() ?? [4096, 4096] });
   // the screen: its texts (page numbers and single letters left out) and its list's rows and cursor (null: not read)
   const screen = () => {
-    let texts = [];
-    try { texts = screenTexts(play().lab.draw_log, play().frame('boundary')); } catch { return { texts: [], rows: 1, cursor: null, names: [] }; }
-    const list = reader.longest({ texts });
+    let scr;
+    try { scr = reader.read(); } catch { return { texts: [], rows: 1, cursor: null, names: [], left: null, title: null }; }
+    const { texts } = scr, list = reader.longest(scr);
     let cursor = null;
-    if (list.length) { try { cursor = reader.list({ texts, frame: play().frame('boundary'), box: (b) => b }, list[0]).cursor; } catch { /* a screen whose list has no bar */ } }
-    return { texts: texts.map((t) => t.text).filter((x) => x.length > 1 && !/^\d+\.$/.test(x)), rows: Math.min(ROWS_MAX, Math.max(1, list.length)), cursor, names: list.map((t) => t.text) };
+    if (list.length) { try { cursor = reader.list(scr, list[0]).cursor; } catch { /* a screen whose list has no bar */ } }
+    return { texts: texts.map((t) => t.text).filter((x) => x.length > 1 && !/^\d+\.$/.test(x)), rows: Math.min(ROWS_MAX, Math.max(1, list.length)), cursor, names: list.map((t) => t.text),
+      title: [...texts].sort((a, b) => a.box[1] - b.box[1])[0]?.text ?? null, left: list.length ? scr.box(list[0].box)[0] - 6 : null };
   };
   // two screens are the same page: their texts but the value column's, a refusal's box apart
   const same = (a, b) => {
@@ -351,58 +373,89 @@ export async function menuWalk(w, { pages = null, part = 1, parts = 1, depth = 2
     const B = new Set(b.texts);
     return a.texts.filter((x) => B.has(x)).length >= 0.6 * Math.max(a.texts.length, b.texts.length);
   };
-  const press = (k, at) => w.step(k, at).alive;
+  let frame = null, column = null;
+  const press = (k, at) => { const x = w.step(k, at); frame = x.frame; return x.alive; };
   const go = async (path) => {
     if (!await w.open()) return false;
+    begin ??= await startTokens(w.model, start);
     play().lab.observe(SETTING_SET, (l, r) => sets.push(r.d0), 'T-WALKSET');
-    return ['wait:1500', ...path].every((t) => press(t, 'the way'));
+    return [...begin, ...path].every((t) => press(t, 'the way'));
   };
   const out = { pages: null, rows: [] };
-  // the pages: RIGHT from the first until its texts come back
+  // the pages: RIGHT from the first until its texts come back. On the bodies whose menu opens on a column of tabs, with
+  // no row under the cursor (all before the OM-5 Mark II, X), DOWN from the first tab, and RIGHT goes into a tab's list
   let todo = pages;
+  if (!await go(['menu'])) return out;
+  const first = screen(), next = (column = first.cursor === null) ? 'down' : 'right';
   if (todo === null) {
-    if (!await go(['menu'])) return out;
-    const first = screen();
     let n = 1;
-    for (; n < PAGES_MAX && press('right', `P${n}`); n++) if (same(screen(), first)) break;
+    for (; n < PAGES_MAX && press(next, `P${n}`); n++) if (same(screen(), first)) break;
     out.pages = n;
     todo = Array.from({ length: n }, (_, k) => k).filter((k) => k % parts === part - 1);
   }
   const row = (at, name, what) => { out.rows.push({ at, name, what }); w.say(`   ${at} ${name ?? '?'}: ${what}`); };
   const show = (x) => x.texts.join('|'), changed = () => (sets.length ? `changed ${[...new Set(sets)].join(', ')}` : 'nothing');
+  // which row of a list has the cursor, whatever its rows are drawn with (text, icons, a text that runs through): the
+  // screen's texts, and the frame's column in the strip left of the list's, where the cursor's bar shows
+  const stand = (x) => {
+    const [width, height, words] = play().frame('boundary');
+    return `${screen().texts.sort().join('|')} ${x === null || x < 0 ? frame : Array.from({ length: height }, (_, y) => words[y * width + x]).join()}`;
+  };
+  // the rows of a list behind a column of tabs: DOWN goes on over the list's pages and then to the next tab's list (X),
+  // past the rows not to be had now. DOWN until the screen has another title, or a stand comes back; then to the row the
+  // list opened on. rows: the screen at each, by DOWNs from there; one row where none comes back (a slider), null where
+  // the session ended
+  const scan = (at) => {
+    const rows = [screen()], x = rows[0].left, seen = [stand(x)];
+    for (;;) {
+      if (!press('down', at)) return null;
+      const now = stand(x), k = seen.indexOf(now), round = seen.length - k;
+      if (k >= 0 && round > 1) {
+        for (let n = (round - k % round) % round; n > 0; n--) if (!press('down', at)) return null;
+        return rows.slice(0, round);
+      }
+      const there = screen(), over = there.title !== rows[0].title;
+      if (k >= 0 || over || rows.length === SCAN_MAX) {          // no way round: back to where it opened
+        for (let n = rows.length - (k >= 0 ? 1 : 0); n > 0; n--) if (!press('up', at)) return null;
+        return k >= 0 || over ? rows : rows.slice(0, 1);
+      }
+      seen.push(now); rows.push(there);
+    }
+  };
   for (const p of todo) {
-    const path = ['menu', ...Array(p).fill('right')], seen = new Set();
+    const path = ['menu', ...Array(p).fill(next), ...column ? ['right'] : []], seen = new Set();
     // the cursor to row n of the screen shown; from: where it is if the frame does not say
     const move = (n, from, at) => {
-      const c = screen().cursor ?? from;
+      const c = column ? from : screen().cursor ?? from;
       for (let k = Math.abs(n - c); k > 0; k--) press(n > c ? 'down' : 'up', at);
       return w.alive;
     };
     // the cursor on row idx.at(-1) of the screen homes.at(-1), which OK on row idx[k] of homes[k] opens: back by MENU
     // where that ends there, else from the page (the menu opened again keeps it), else on a new session
     const reach = async (homes, idx, at) => {
-      const last = homes.at(-1), n = idx.at(-1);
+      const n = idx.at(-1), last = homes.at(-1).scan?.[n - 1] ?? homes.at(-1);
       for (let b = 0; w.alive && b < homes.length + 3 && !shooting() && !same(last, screen()); b++) press('menu', at);
       if (w.alive && same(last, screen()) && !shooting()) return move(n, Math.max(0, n - 1), at);
       if (w.alive && !shooting()) w.hint = [...w.hint, 'menu', 's1'];
       if (w.alive && !shooting()) press('s1', at);       // MENU did not lead back: a half press leaves the menu, or it is frozen
-      if (w.alive) press('menu', at);
-      for (const fresh of [false, true]) {
+      if (w.alive && !column) press('menu', at);
+      for (const fresh of column ? [true] : [false, true]) {
         if (fresh ? !await go(path) : !w.alive) continue;
         let there = true;
-        for (let k = 0; there && k < homes.length; k++) there = same(homes[k], screen()) && move(idx[k], 0, at) && (k === homes.length - 1 || press('ok', at));
+        for (let k = 0; there && k < homes.length; k++) there = (column || same(homes[k], screen())) && move(idx[k], 0, at) && (k === homes.length - 1 || press('ok', at));
         if (there) return true;
       }
       return false;
     };
     const explore = async (homes, idx, name) => {
       const home = homes.at(-1);
+      if (column) { w.hint = null; home.scan = scan(`${name}.rows`); if (home.scan === null) return; home.rows = home.scan.length; }
       for (let r = 0; r < home.rows; r++) {
         const at = `${name}.${r}`;
         if (r > 0 && !await reach(homes, [...idx, r], at)) { row(at, home.names[r] ?? null, 'not reached'); continue; }
-        const here = screen(), label = here.names[here.cursor] ?? home.names[r] ?? null;
+        const here = screen(), label = here.names[here.cursor] ?? (column ? null : home.names[r]) ?? null;
         sets = [];
-        w.hint = [...path, ...[...idx, r].flatMap((n) => [...Array(n).fill('down'), 'ok'])];
+        w.hint = [...begin.slice(1), ...path, ...[...idx, r].flatMap((n) => [...Array(n).fill('down'), 'ok'])];
         if (!press('ok', at)) { row(at, label, 'stopped'); continue; }
         const t = screen();
         if (t.texts.some((x) => REASON.test(x))) { row(at, label, `refused: ${t.texts.at(-1).replace(/\s+/g, ' ')}`); continue; }

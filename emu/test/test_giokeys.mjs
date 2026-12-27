@@ -288,8 +288,9 @@ export async function gioKeysSession() {
   const { init: KEY_INIT } = body;
   const IRQ = await import('../src/lab/irq.mjs');
   const { BOARD } = await import('../src/fw/board.mjs');
-  // UI_IN's pins: the device's but the touch INT (board tp_int, which the touch init arms)
-  const keyPins = (gio) => gio.pins.map((p, i) => i).filter((i) => gio.pins[i].pin !== BOARD.tp_int.pin);
+  // UI_IN's pins: the device's but the touch INT (board tp_int, which the touch init arms) and the eye sensor's (eye_int,
+  // which E143's and E146's driver arms and E147's does not)
+  const keyPins = (gio) => gio.pins.map((p, i) => i).filter((i) => ![BOARD.tp_int.pin, BOARD.eye_int.pin].includes(gio.pins[i].pin));
   const armed = (gio) => keyPins(gio).map((i) => gio.pinArmed(i));
   await session(null, (pl, s, lab) => {
     const gio = lab.sim.m.devices.gio_keys, k = s.uiin_init?.keys;
@@ -298,7 +299,8 @@ export async function gioKeysSession() {
     ok(JSON.stringify(k?.pins) === JSON.stringify(want) && k.old === body.state,
       `the pins [bit, table pin, pin, level] ${JSON.stringify(k?.pins)}, the old state ${k?.old}`);
     ok(armed(gio).every(Boolean) && gio.pins.every((p, i) => !gio.pinPending(i)), `every pin armed, none pending: ${gio.pins.map((p, i) => `${p.pin} ${h8(gio.pinStatus(i))}/${h8(gio.pinEnable(i))}`).join(', ')}`);
-    ok(gio.pins.length === BOARD.gio_keys.pins.length + 1 && gio.has(BOARD.tp_int.pin), `the key pins and the touch INT modelled: ${gio.pins.map((p) => p.pin).join(' ')}`);
+    ok(gio.pinArmed(gio.pins.findIndex((p) => p.pin === BOARD.eye_int.pin)) === (MODEL !== 'E147'), 'the eye sensor\'s pin: armed where its driver takes its interrupt');
+    ok(gio.pins.length === BOARD.gio_keys.pins.length + 2 && gio.has(BOARD.tp_int.pin) && gio.has(BOARD.eye_int.pin), `the key pins, the touch INT and the eye sensor's pin modelled: ${gio.pins.map((p) => p.pin).join(' ')}`);
     ok(gio.pins.every((p) => lab.nk.intc.level(p.irq) === 1 << 5 && lab.sim.u32(IRQ.HANDLER_TABLE + 4 * p.irq) !== 0), `the pins' IRQs attached at level 5: ${gio.pins.map((p) => `${p.irq}:${lab.nk.intc.level(p.irq).toString(16)}`).join(' ')}`);
     // a tap: the touch driver accepts it at the pins' levels
     const g0 = lab.gestures.length;

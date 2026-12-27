@@ -16,18 +16,23 @@
 //                    refused by the unit's registers
 //   peakingFields    the EVF at Frame Rate High, its two-field scan: the unit's registers as the firmware writes them there
 //                    (y and height halved, the 2 lines and 2 pixels not), and IMG1 with each field's own outline
-//   node emu/test/test_peaking.mjs [--units] [--session] [--evf] [--fields] [--control]       (OM_EMU_MODEL=E146, E147)
+//   peakingHdmi      an HDMI monitor plugged in, the live view on it and on the TFT: the key puts the same unit on channel 0
+//                    (src/lab/hdmilv.mjs), with the monitor's own IMG1 outlined as by hand and each new level sent; the
+//                    second press ends it; with MODE_HDMI_OUTPUT 1 channel 0 has no peaking (docs/hle-gaps/4.2.md 4.2.22).
+//                    Control: without A-PEAK-1 on channel 0 its composite is refused
+//   node emu/test/test_peaking.mjs [--units] [--session] [--evf] [--fields] [--hdmi] [--control]       (OM_EMU_MODEL=E146, E147)
 const PEAKAREA1 = 0x480, PEAK1 = 0x5E0, IMG1AREA2 = 0x430, A_PEAK = 0x800;
 const peak = (n) => PEAK1 + 4 * (n - 1);
 const ALL = [0, 4, 8].map((o) => PEAKAREA1 + o).concat(Array.from({ length: 14 }, (_, i) => peak(i + 1)));
 const STORED = ALL.filter((o) => o !== PEAK1);            // (PEAK1 is a register the model reads)
 // [CapThr's colour, PEAK4 and PEAK5, PEAK9 with the brightness adjustment on] by the setting's value
-const COLOURS = { 1: [2, 0x200803FC, 0x760], 2: [1, 0x20080000, 0x0A0], 3: [3, 0x3FC54130, 0x0A0], 4: [4, 0x25000384, 0x760] };
-const FILTER = { 6: 0xFEFAFA24, 7: 0x00FEFF, 8: 0 };      // 36, -6, -6, -2 | -1, -2, 0 | 0, 0
-const CURVE = { 10: 0x9A, 11: 0x7ED1002C, 12: 0x86FF0086, 13: 0x86FF0086, 14: 0x86FF0086 };
+export const COLOURS = { 1: [2, 0x200803FC, 0x760], 2: [1, 0x20080000, 0x0A0], 3: [3, 0x3FC54130, 0x0A0], 4: [4, 0x25000384, 0x760] };
+export const FILTER = { 6: 0xFEFAFA24, 7: 0x00FEFF, 8: 0 };      // 36, -6, -6, -2 | -1, -2, 0 | 0, 0
+export const CURVE = { 10: 0x9A, 11: 0x7ED1002C, 12: 0x86FF0086, 13: 0x86FF0086, 14: 0x86FF0086 };
 // the button given the peaking, and its setting: the front one; the OM-3 has none (its 571 takes no value), its +/- does
 const BUTTONS = { E147: ['exp', 'MODE_CUSTOM_SW_1'] }, FRONT = ['front1', 'MODE_CUSTOM_SW_6'];
-const THRESHOLDS = { 1: 518, 2: 389, 3: 259 };            // by the level's value, at ISO 100 to 800
+export const THRESHOLDS = { 1: 518, 2: 389, 3: 259 };            // by the level's value, at ISO 100 to 800
+const HDMI_THRESHOLDS = { 1: 432, 2: 324, 3: 216 };       // those of the monitor's 1440 x 1080 (X)
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const h = (x) => '0x' + (x >>> 0).toString(16);
 // PEAKAREA1's x for a plane at x: 2 pixels in, less the channel's lead (46 where IMG1HDLY, 0x580, is 0: E147's EVF)
@@ -42,7 +47,7 @@ const tester = (tag) => {
 // -2, the four diagonal ones -1, of the Y through the curve; true where |sum| is past the threshold, with its sign
 const curved = (y) => (y < 209 ? y * 77 >> 7 : y < 255 ? 126 + ((y - 209) * 22 >> 7) : 134);
 // (fields 2: each field's lines by themselves, put back together)
-function outline(ys, w, H, threshold, fields = 1) {
+export function outline(ys, w, H, threshold, fields = 1) {
   if (fields === 2) {
     const out = new Int8Array(w * H);
     for (const f of [0, 1]) {
@@ -174,12 +179,12 @@ const env = async () => {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   return { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
 };
-async function open(device, mutant = null) {
+async function open(device, mutant = null, hdmi = false) {
   const { MODEL } = await import('../src/fw/model.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { settingNames } = await import('../host/setnames.mjs');
-  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device, x_mutant: mutant }, await env());
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, device, x_mutant: mutant, ...(hdmi ? { hdmi: 'on' } : {}) }, await env());
   pl.open_session();
   const s = pl.session, lab = s.lab, C = device === 'tft' ? 2 : 1, vsc = lab.sim.m.devices.vsc, m = vsc.ch[C].m;
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
@@ -302,6 +307,45 @@ export async function peakingFields() {
   return { checks: t.checks, bad: t.bad };
 }
 
+export async function peakingHdmi() {
+  const { MODEL, pl, s, lab, button, idle, key, set } = await open('tft', null, true);
+  const t = tester(`${MODEL} peaking on HDMI`), { ok } = t, vsc = lab.sim.m.devices.vsc, m = vsc.ch[0].m;
+  const reg = (off) => (vsc.dbg[vsc.mFlags(0) + off / 4] ? m[off / 4] : null), text = (x) => (x === null ? 'unwritten' : h(x));
+  const compose = () => { s.scene_frame(); const c = lab.compose('hdmi', false, false); return { good: c.status === 'NONE' && c.errors.every((e) => e.name === 'PAL_UNWRITTEN'), words: c.words, why: `${c.status} ${JSON.stringify(c.errors.slice(0, 2))}` }; };
+  const img1 = () => { s.scene_frame(); lab.vsc.set_view(0, 1); try { return lab.compose('hdmi', false, false).words; } finally { lab.vsc.set_view(0, 0x3F); } };
+  pl.run_input({ type: 'hdmi', action: 'plug' });
+  if (pl.error) throw pl.error;
+  idle(2000);
+  lab.vsc.set_assume(0, lab.vsc.assumed(0) | 1);                         // A15 on the output's channel, as test_hdmi.mjs
+  const c0 = compose(), chart = img1(), area = reg(IMG1AREA2), x1 = reg(0x42C), view = [reg(0x420), reg(0x424)];
+  const W = x1 & 0xFFFF, H = area & 0xFFFF, X = x1 >>> 16, Y = area >>> 16, vw = view[0] & 0xFFFF, at = (k) => (Y - (view[1] >>> 16) + Math.floor(k / W)) * vw + X - (view[0] >>> 16) + k % W;
+  ok(c0.good && W >= 640 && ALL.every((o) => reg(o) === null), `the live view on channel 0 before the key: ${c0.why}, IMG1 ${W} x ${H}, PEAK1 ${text(reg(PEAK1))}`);
+  const ys = Uint8Array.from({ length: W * H }, (_, k) => chart[at(k)]);
+  const wrong = (level) => [[PEAKAREA1, peakX(X, reg(0x580)) << 16 | W - 4], [PEAKAREA1 + 4, Y + 2 << 16 | H - 4], [PEAKAREA1 + 8, Y + 2], [IMG1AREA2, Y - 2 << 16 | H + 2], [PEAK1, 1], [peak(2), HDMI_THRESHOLDS[level]], [peak(3), HDMI_THRESHOLDS[level] ^ 0x1FFFFF],
+    [peak(4), COLOURS[3][1]], [peak(5), COLOURS[3][1]], [peak(9), 0], ...Object.entries({ ...FILTER, ...CURVE }).map(([n, x]) => [peak(+n), x])].filter(([o, x]) => reg(o) !== x).map(([o, x]) => `${h(o)} ${text(reg(o))} not ${h(x)}`);
+  key(button);
+  const on = compose(), bad = wrong(2), words = Array.from(chart), now = img1();
+  let n = 0;
+  outline(ys, W, H, HDMI_THRESHOLDS[2]).forEach((k, i) => { if (k) { n++; words[at(i)] = word(COLOURS[3][1]); } });
+  ok(!bad.length && on.good, `the key: ${bad.join(', ') || 'the registers'}, ${on.why}`);
+  ok(n > 5000 && same(now, words), `IMG1 with its outline as by hand: ${n} pixels marked, ${now.filter((x, k) => x !== words[k]).length} wrong`);
+  lab.assume('A-PEAK-1', false, [0]);
+  const off = compose();
+  lab.assume('A-PEAK-1', true, [0]);
+  ok(!off.good, `without A-PEAK-1 channel 0's composite is refused: ${off.why}`);
+  for (const level of [1, 2]) { set('MODE_PEAKING_LEVEL', level); s.scene_frame(); const b = wrong(level); ok(!b.length, `level ${level}: ${b.join(', ')}`); }
+  set('MODE_HDMI_OUTPUT', 1);
+  compose();
+  ok(reg(PEAK1) === 0 && same(img1(), chart), `with MODE_HDMI_OUTPUT 1 channel 0 has none: PEAK1 ${text(reg(PEAK1))}`);
+  set('MODE_HDMI_OUTPUT', 2);
+  compose();
+  ok(reg(PEAK1) === 1 && same(img1(), words), `and with 2 again it has: PEAK1 ${text(reg(PEAK1))}`);
+  key(button);
+  const back = compose();
+  ok(back.good && reg(PEAK1) === 0 && reg(IMG1AREA2) === area && same(img1(), chart), `the second press ends it: PEAK1 ${text(reg(PEAK1))}, ${back.why}`);
+  return { checks: t.checks, bad: t.bad };
+}
+
 // H-REQ as it was: the application's half alone
 export async function peakingControl() {
   const { MODEL, s, colours, button, key, frame, reg } = await open('tft', 'peaking-unsent');
@@ -320,6 +364,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (all || args.includes('--session')) add(await peakingSession('tft'));
   if (all || args.includes('--evf')) add(await peakingSession('evf'));
   if (all || args.includes('--fields')) add(await peakingFields());
+  if (all || args.includes('--hdmi')) add(await peakingHdmi());
   if (all || args.includes('--control')) add(await peakingControl());
   console.log(`peaking: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));

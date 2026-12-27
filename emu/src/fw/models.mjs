@@ -54,6 +54,17 @@ const G4SET_UNCHECKED = false;
 // time code conversion finds the movie info's frame rate 0, which the movie module's set-up fills only at a movie take
 // (docs/model-survey.md finding 60), so the camera logs it too before its first one (I)
 const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0: the movie module\'s info is set up at a movie take, none yet (the time left is the card\'s)'];
+// A movie's album queries (E143 0x503dc9ca, 0x503dd346, 0x503dd43e, 0x503dd6e6, 0x503ddd40, the code's only sites, D):
+// the album manager answers 255 while its state byte (0xa33b0060) is not 2 ("[ALBM]yet init", 0x508b7548..0x508b756c, D),
+// and it is never 2 here, since S-ALBM returns from its init; the query logs this code and goes on without the movie's
+// album. LV to the EVF on a movie in playback asks three times (E143, E146, E147, X)
+const ALBUM_ERRLOG = [0x0410800C, 'a movie\'s album is asked for: the album manager does not run (S-ALBM)'];
+
+// The start of the buffer the settings' text is written in and read from on E134, E139, E144 and E148 (the request
+// function's word, src/fw/facts-ui.mjs settingsText: 0xb0000000, 0xa754880 bytes; D), which is past the DRAM the lab
+// gives them (src/dev/bus.mjs busRanges; docs/hle-gaps/4.7.md 4.7.69). 4 MiB of it, a harness choice: the bodies' whole
+// texts are under 1 MiB (X); a longer one stops the session at the first byte past it
+const TEXT_BUFFER = [0xB0000000, 0xB0400000];
 
 // The lens's controller and the mechanism's unit on E144 and E148 (docs/hle-gaps/4.4.md 4.4.21; E148's code, run-time
 // addresses, D; X: both bodies' sessions run on them and touch no other register): the serial controller 0x9bb00000 with
@@ -177,7 +188,8 @@ const LEARNING_SHA256 = [
 // NAND (env.nand; src/lab/resnand.mjs H-RESINIT, S-RESNAND): loader, USTART_L's resource loader; size and read,
 // res_size and res_read; slot, where USTART_L loads sound 0; erase, the NAND access's erase operation; sound {load,
 // guard, end}, the sound area's address, the flash access guard's window for its writes, and the most of it a host's
-// image may cover; extract_sha256, the digest of the NAND extract the hosts keep (src/fw/labfw.mjs labNand; on node
+// image may cover; sprites, false where the extract does without the GPU's sprites (src/fw/nand.mjs keptResources);
+// extract_sha256, the digest of the NAND extract the hosts keep (src/fw/labfw.mjs labNand; on node
 // unpacked/<code>/<bin>.nand5.bin, nandPath). A body without it (or a host without env.nand) keeps the tables at 0
 // `power_native`: the power manager starts at the play bring-up and the power lever's off runs the firmware's own
 // power-off to its last write (src/lab/power.mjs H-PWRSTART, S-IOEXP, S-SHUTDOWN, H-POWER; docs/hle-gaps/4.7.md 4.7.4), at
@@ -321,7 +333,7 @@ export const MODELS = {
     // the time left is computed before it (0x5045ada2)
     card_fs: {
       native: true,
-      errlog: [MOVIE_TIME_ERRLOG],
+      errlog: [MOVIE_TIME_ERRLOG, ALBUM_ERRLOG],
       // the second card slot (X: test_storage's --slot2 sessions, docs/hle-gaps/4.8.md 4.8.12)
       second_slot: true,
       // The HLS side of the card (src/lab/media.mjs; docs/hle-gaps/4.8.md 4.8.3). D unless tagged.
@@ -596,10 +608,11 @@ export const MODELS = {
     // E143's; each record's +0 is the pin's word) hold E143's values for them (D, emu/test/test_giokeys.mjs units)
     // work_pool: the pool of REC's work buffers (its construction's words, 0x50512f29 and 0x50512f2f, D);
     // still_pool: the image library's pictures between a still's requests (0x505132ad, D);
-    // hires_pool: that of a High Res Shot's composition (0x50513138 and 0x5051313e, D)
+    // hires_pool: that of a High Res Shot's composition (0x50513138 and 0x5051313e, D);
+    // gnd_pool: that of Live GND's two frames after the noise reduction (0x50512fe8 and 0x50512fee, D)
     board: { family: 'E143', vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000],
       work_pool: [0x47FD8000, 0x47FD8000 + 0x2DFE3400], still_pool: [0x832F1080, 0x832F1080 + 0x19C2000], gio_keys: GIO_KEYS_E143,
-      hires_pool: [0x08000000, 0x08000000 + 0x6E000000] },
+      hires_pool: [0x08000000, 0x08000000 + 0x6E000000], gnd_pool: [0x75FBB400, 0x75FBB400 + 0x4000000] },
     vsc_extra: [0x6800, 0x1400],
     // the touch panel runs (no touch: false) since 2026-11-14, as E147's: E143's driver and controller with a close
     // that waits for the touch task before its release (0x501ea754: OlyEvSt of pattern 4 on its flag at 0x501ea77d,
@@ -696,7 +709,7 @@ export const MODELS = {
     // lens (X)
     card_fs: {
       native: true,
-      errlog: [MOVIE_TIME_ERRLOG],
+      errlog: [MOVIE_TIME_ERRLOG, ALBUM_ERRLOG],
       // the second card slot at the forms the rule reads in its image (X: test_storage's --slot2 sessions)
       second_slot: true,
       hls: {
@@ -866,7 +879,7 @@ export const MODELS = {
     // 0x1235, 0x200f, 0x1234 and 0x200e; D)
     card_fs: {
       native: true,
-      errlog: [[0x19001004, 'the file system\'s first call of the SCPU clock\'s API finds its state not yet set (the clock\'s first wait sets it)'], MOVIE_TIME_ERRLOG],
+      errlog: [[0x19001004, 'the file system\'s first call of the SCPU clock\'s API finds its state not yet set (the clock\'s first wait sets it)'], MOVIE_TIME_ERRLOG, ALBUM_ERRLOG],
       hls: {
         reception: 0x50AD0628, sync_slot: 2, new: 0x50DB82B6,
         events: { result: [0x50ADD60E, 44], media: [0x50ADD2F9, 36], mount: [0x50ADD571, 40] },
@@ -958,11 +971,12 @@ export const MODELS = {
     // (D, the tables' bytes; emu/test/test_giokeys.mjs units)
     // work_pool: the pool of REC's work buffers (its construction's words, 0x505220ad and 0x505220b3, D);
     // still_pool: the image library's pictures between a still's requests (0x505223d4, D);
-    // hires_pool: that of a High Res Shot's composition (0x505222bc and 0x505222c2, D)
+    // hires_pool: that of a High Res Shot's composition (0x505222bc and 0x505222c2, D);
+    // gnd_pool: that of Live GND's two frames after the noise reduction (0x5052216c and 0x50522172, D)
     board: {
       family: 'E143', library: { base: 0x3FFD0000, size: 0x30000, image: [0, 0x30000 - 0xEFE0, 0xEFE0] },
       vsc: { unapplied: VSC_UNAPPLIED }, play_banks: [0xC917E480, 0xD2B44480 + 4 * 0x99C6000], work_pool: [0x4DFD4400, 0x4DFD4400 + 0x31FE0C00], still_pool: [0x8C7D1800, 0x8C7D1800 + 0x19C2000],
-      hires_pool: [0x08000000, 0x08000000 + 0x7D800000],
+      hires_pool: [0x08000000, 0x08000000 + 0x7D800000], gnd_pool: [0x7FFB5000, 0x7FFB5000 + 0x4000000],
       gio_keys: { pins: [
         { pin: 18, word: 0x9B880680, status: 0x9B882F8C, enable: 0x9B8830CC, bits: [0x1, 0x2], irq: 66, shared: false },
         { pin: 20, word: 0x9B880700, status: 0x9B882F94, enable: 0x9B8830D4, bits: [0x1, 0x2], irq: 68, shared: false },
@@ -1009,6 +1023,18 @@ export const MODELS = {
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'OM-5')
     rec_native: true,
+    // The resource tables natively, as E143's (src/lab/resnand.mjs H-RESINIT, S-RESNAND; docs/hle-gaps/4.7.md 4.7.69,
+    // D): the boot's stage calls the loader 0x50157432 at 0x50024771 and loads sound 0 into 0xa3000000
+    // (0x500248ca..0x500248e2); res_size and res_read are the names' reader's calls (0x502dacfc, 0x502dad5b); erase, the
+    // type-2 write's (0x501584d7); guard, the flash access guard's window from the sound area (0x5000073e:
+    // 0x463c0000..0x469e0000), whose end is the next window's start (0x500007c9: 0x469e0000..0x50000000), taken as the
+    // most a host's image may cover, as on E143 (I). sprites false: the extract does without the GPU's
+    // (src/fw/nand.mjs keptResources). The extract: 697 spans, 12,188,104 bytes (X)
+    res_nand: {
+      loader: 0x50157432, size: 0x5015810F, read: 0x50157A46, slot: 0xA3000000, erase: 0x200, sprites: false,
+      sound: { load: 0x463C0000, guard: [0x463C0000, 0x469E0000], end: 0x469E0000 },
+      extract_sha256: '6b9862eb057c5a3a3295d248cebbe0fbea319371ebd7cbf246ad0e659c883ee4',
+    },
     g4set: G4SET_UNCHECKED,
     // the menus are the older Menu_Viewer / Cursor_2CNL framework, not ListMenu (src/fw/ports.mjs FACTS menu.list_menu,
     // read by src/fw/facts.mjs listMenu): no tab/page tables, variable 226 a 382-byte publish (D, the menu-entry chain
@@ -1041,7 +1067,7 @@ export const MODELS = {
     // run (src/lab/standby.mjs); both reach two register pages the family's others do not (0x98300000, 0x99E00000: kept
     // as written)
     power_to_cut: true, sleeps: true,
-    board: { family: 'E144', ...LENS_BOARD_E144, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
   },
   E148: {
     name: 'OM-5 II', bin: 'OLY_E_148_1100_0000_0000.BIN', version: '1.1', res_block: 'blk017c0000.OE.0101.bin', checked: true,
@@ -1085,6 +1111,14 @@ export const MODELS = {
     // REC_FILE natively, at the addresses src/fw/facts.mjs recFileQueue reads (X: test_storage's S2 file, its Exif
     // Model 'OM-5MarkII')
     rec_native: true,
+    // The resource tables natively, as E144's, its notes with these addresses (D; docs/hle-gaps/4.7.md 4.7.69): the
+    // loader's call 0x50024826, sound 0's load 0x50024997, the guard's windows 0x5000073e and 0x500007c9.
+    // The extract: 662 spans, 13,538,636 bytes (X)
+    res_nand: {
+      loader: 0x50157D16, size: 0x501589F3, read: 0x5015832A, slot: 0xA3000000, erase: 0x200, sprites: false,
+      sound: { load: 0x46620000, guard: [0x46620000, 0x46C40000], end: 0x46C40000 },
+      extract_sha256: '5420958d9aee6b87db5bd1202dc70a8e25e466f96d5ed59fe6b1822cade4e4ef',
+    },
     // its family's group-4 stand-in (H-G4SET not applied; the producer, the port's place of E143's, is not checked on
     // E144 either, and its start and S1 run so; X: modelcheck)
     g4set: G4SET_UNCHECKED,
@@ -1098,11 +1132,19 @@ export const MODELS = {
     // VSC 0x9c000000, engine 0x9c100000), as E144's, with the lens on the mount natively (X: test/test_lens.mjs;
     // docs/hle-gaps/4.4.md 4.4.21)
     lens_native: true,
-    board: { family: 'E144', ...LENS_BOARD_E144, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
     // through E144 (port_via): the map from E144 pairs 9.50M instructions with 41 conflicts, the one from E143 2.47M
     // with 66 (X: port.json port_via.map and map, bin/port.mjs), and the OM-5 it succeeds has the same main block size
     // and its resource block at the same file offset
     port_via: 'E144',
+    // USTART's first inits: the map alone can pair the camera driver's and the lens module's with the two calls before
+    // them, which have their shape (a call, then the error log 0x500031a3 with a string)
+    overrides: {
+      '0x50024aa2': { to: '0x50024fe2', why: 'USTART\'s call of cam.c\'s first init (D)' },
+      '0x502a49ec': { to: '0x501efc03', why: 'cam.c\'s first init: seven inits called one after the other, as E143\'s (D)' },
+      '0x50024ab6': { to: '0x50024ff6', why: 'USTART\'s call of the lens module\'s init, `call 0x501f5548,[],8` (D)' },
+      '0x502a5d10': { to: '0x501f5548', why: 'the lens module\'s init: two calls, then the three state words cleared, as E143\'s (D)' },
+    },
     // E144's knobs this body takes through that map (src/fw/knobs.mjs; src/fw/ports.mjs KNOBS): its state block's save
     // 0x50003c39 has E144's 0x50003a64 line for line (its first read 0x50003c3d is of 0x61e5d500 where E144's 0x50003a66
     // reads 0x61e635f4, and its cache flush 0x50048f9f returns to 0x50003c75 as E144's 0x5004821b does to 0x50003aa0; D)
@@ -1148,6 +1190,7 @@ export const MODELS = {
     // (the port byte reader 0x50048fbd reads bit 31 of 0x58..0x68, D)
     board: {
       family: 'E144', scpu: { ticks: true, events: { pending: 0x50, ports: 0x58, count: 5, irq: 166, message: 3 } },
+      text_buffer: TEXT_BUFFER,
       scpu_link: {
         ready: { pin: 77, word: 0x9B800BAC, status: 0x9B801E4C, enable: 0x9B801F28, bits: [0x40, 0x80], irq: 40, shared: true },
         request: { pin: 76, word: 0x9B800B8C },
@@ -1159,6 +1202,14 @@ export const MODELS = {
     port_via: 'E144',
     // E144's knobs this body takes through that map (src/fw/knobs.mjs; src/fw/ports.mjs KNOBS)
     carry: ['cflush_returns', 'block_save'],
+    // The resource tables natively, as E144's, its notes with these addresses (D; docs/hle-gaps/4.7.md 4.7.69): the
+    // loader's call 0x50024a0d, sound 0's load 0x50024b7e, the guard's windows 0x5000073e and 0x500007c9.
+    // The extract: 561 spans, 6,474,672 bytes (X)
+    res_nand: {
+      loader: 0x50158830, size: 0x5015950D, read: 0x50158E44, slot: 0xA3000000, erase: 0x200, sprites: false,
+      sound: { load: 0x47600000, guard: [0x47600000, 0x47C20000], end: 0x47C20000 },
+      extract_sha256: '8329170dafeec5c61091a743578a5645d9e2aef70b44831b713d010290473ead',
+    },
     // the device open's interrupt wait (its timeout's errlog 0x37005206 expected, src/lab/display.mjs
     // EXPECTED_ERRLOG): IRQ 88 (0x5018b4dc), called at 0x501827eb, the code at 0x50182800 (D)
     g4set: G4SET_UNCHECKED,
@@ -1246,6 +1297,7 @@ export const MODELS = {
     // (the port byte reader 0x500486b8 reads bit 31 of 0x58..0x68, D)
     board: {
       family: 'E144', scpu: { ticks: true, events: { pending: 0x50, ports: 0x58, count: 5, irq: 166, message: 3 } },
+      text_buffer: TEXT_BUFFER,
       scpu_link: {
         ready: { pin: 77, word: 0x9B800BAC, status: 0x9B801E4C, enable: 0x9B801F28, bits: [0x40, 0x80], irq: 40, shared: true },
         request: { pin: 76, word: 0x9B800B8C },
@@ -1259,6 +1311,14 @@ export const MODELS = {
     // function and the calls before the cache flush's and the DISPLAY send's returns are not paired (carryKnob, X; the
     // DISPLAY sends are read by a rule since, src/fw/facts.mjs displaySends)
     port_via: 'E139',
+    // The resource tables natively, as E144's, its notes with these addresses (D; docs/hle-gaps/4.7.md 4.7.69): the
+    // loader's call 0x50021a22, sound 0's load 0x50021bb5, the guard's windows 0x500b1719 and 0x500b17a4.
+    // The extract: 561 spans, 6,558,131 bytes (X)
+    res_nand: {
+      loader: 0x50151018, size: 0x50151DCB, read: 0x5015163F, slot: 0xA3000000, erase: 0x200, sprites: false,
+      sound: { load: 0x47560000, guard: [0x47560000, 0x47B80000], end: 0x47B80000 },
+      extract_sha256: '807316da1a209956641d95d45cb62e12fe2024c50d7db0e1c59259077aa6a1cc',
+    },
     g4set: G4SET_UNCHECKED,
     // the SCPU's backed-up words the firmware writes and reads, [index, byte], and its writes without data or an
     // answer (src/lab/scpudev.mjs S-SCPUDEV; E143's [2, 0] and none): the time-zone record's write and read wrappers

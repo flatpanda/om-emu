@@ -14,20 +14,29 @@
 //                     (L_OBJdst) is that one, to 5 mm (4.4.19); each file's maker note gives its own frame's focus
 //                     (FocusInfo's FocusStepCount and FocusDistance, from the driver's capture snapshot): its control
 //                     takes the snapshot before the frame's lens drive as well, and every file but the first has the
-//                     frame before's. Then the scene's far background: the first drive ends
+//                     frame before's. Then the chart 200 m away: the first drive ends
 //                     at the far end (position 0) and the firmware's end test 0x508c21d7 ends the series after two
 //                     pictures of the three. The controls: the mutant no-bkt62 stops at the BC_EXEC request, as before
 //                     4.3.74, and never makes the next still request; with lens-stuck (the lens takes the drive and
 //                     does not move) and with no-focusplan (this test's own hook: the plan 0x508c23f9 not run, no step) the session stops by
 //                     name before the second picture
-//   focusStackSession Focus Stacking on by the menu (8 shots, its default): two targets nearer than the first focus and
-//                     five farther, a step apart, eight pictures, and the merge's record request (Mode 4108) stops
-//                     the session by name
+//   focusStackSession Focus Stacking on by the menu with its default 8 shots, then in a session of its own with 5, the
+//                     differential at 10, over a scene of this test's: a strip at 3 m between a near field at 2.2 m and a
+//                     far one at 60 m (docs/hle-gaps/4.3.md 4.3.105). The lens goes a step apart to targets nearer and
+//                     farther than the first focus, and back; each frame has a file, none sharp in all three depths; then
+//                     the merge's one (Mode 4108, REC_MAIN's own packet) is, shows the middle 4480 / 5184 of the frames
+//                     and has StackedImage 9 with the count. The control: a second press with the mutant stack-one, whose
+//                     merge keeps the first frame alone: not sharp in all three. At RAW + JPEG each frame has both files, the
+//                     fifth's .ORF with the first's image data, though its Bayer frame lies across the end of the CPU's view
+//                     of the DRAM (4.3.73), and the merge a JPEG alone; the same five with hot pixels. With 3 shots and S2
+//                     let go in the first frame the merge follows the last by itself; with the mutant stack-early, which
+//                     answers the last frame's record request ahead of TAKE's take-complete event, it does not
 // Run alone: node emu/test/test_focusbkt.mjs [unit|bkt|stack] (OM_EMU_MODEL for another body; exit 1 on a failure).
 import { LensMcu, LensError } from '../src/lab/lensmcu.mjs';
 import { lensOf } from '../src/lab/lenses.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { readExif } from '../refs/exif.mjs';
+import { ifd } from './test_raw.mjs';
 
 const CAMERA2 = ['wait:1500', 'menu', 'wait:400', 'sub_dial:-1', 'sub_dial:-1', 'sub_dial:-1', 'wait:300'];
 const SHOTS = 3, DIGIT_FROM = 9;   // the number's last digit from 99, one DOWN each
@@ -35,8 +44,10 @@ const LEAVE = ['menu', 'wait:400', 'menu', 'wait:500'];
 // Camera2's page 3, Focus BKT on, then its number of shots 099 -> 003
 const FOCUS_BKT = [...CAMERA2, 'right', 'wait:300', 'right', 'wait:300', ...Array(5).fill('down'), 'ok', 'wait:300', 'ok', 'wait:300', 'down', 'ok', 'wait:300',
   'down', 'ok', 'wait:300', 'right', 'up', 'right', ...Array(DIGIT_FROM - SHOTS).fill('down'), 'ok', 'wait:300', ...LEAVE];
-// Camera2's page 1, Focus Stacking on: its row, the third on E143, the fourth on E146 and E147 (X)
-const focusStack = (row) => [...CAMERA2, ...Array(row).fill('down'), 'ok', 'wait:300', 'ok', 'wait:300', 'down', 'ok', 'wait:300', ...LEAVE];
+// Camera2's page 1, Focus Stacking on: its row, the third on E143, the fourth on E146 and E147 (X); the number of shots
+// from its 8 down to n; the focus differential from its 5 up to 10
+const focusStack = (row, n) => [...CAMERA2, ...Array(row).fill('down'), 'ok', 'wait:300', 'ok', 'wait:300', 'down', 'ok', 'wait:300',
+  'down', 'ok', 'wait:300', ...Array(8 - n).fill('down'), 'ok', 'wait:300', 'down', 'ok', 'wait:300', ...Array(5).fill('up'), 'ok', 'wait:300', ...LEAVE];
 const SHOOT = ['s1:down', 'wait:700', 's2:down', 'wait:1000'], UP = ['s2:up', 's1:up'];
 
 const frame = (cls, code, v) => ({ cls, code, p1: v & 0xFF, p2: (v >> 8) & 0xFF, tx: new Uint8Array(0), mode: 0, count: 0, dma: false });
@@ -171,8 +182,8 @@ export async function focusBktSession(cases = CASES) {
       ok(objdst.length === SHOTS && objdst.every((v, k) => Math.abs(v - foci[k] * 1000) <= 2.5), `the stills' L_OBJdst ${objdst.join(', ')} mm, not the captures' focus`);
       const vol = openVolume((lba, k) => p.storage.card.read(lba, k)), notes = files.map((f) => focusInfo(vol.data(vol.find(f.split('\\').slice(1).join('/')))));
       ok(notes.every((v, k) => v && v.step === [p0, p1, p2][k] && Math.abs(v.mm - foci[k] * 1000) <= 2.5), `the files' maker notes ${JSON.stringify(notes)}, not the captures' focus at ${p0}, ${p1}, ${p2}`);
-      // from the far background: the end of the lens's range after one step
-      const log1 = lens.log.length, end = steps([...UP, 'wait:1000', 'scene:preset=static', 'wait:300', ...SHOOT, ...UP, 'wait:1000']), far = moves(log1);
+      // from far away: the end of the lens's range after one step
+      const log1 = lens.log.length, end = steps([...UP, 'wait:1000', 'scene:layer.0.depth_m=200', 'wait:300', ...SHOOT, ...UP, 'wait:1000']), far = moves(log1);
       const last = far.findIndex((v) => v.frame === 'a0 b9' && v.to === 0);
       ok(end === null && ca.images.length === SHOTS + 2, `at infinity's end: ${end ?? 'no stop'}, ${ca.images.length - SHOTS} pictures, not 2`);
       ok(last >= 0 && far.filter((v) => v.frame === 'a0 b9').length === 1 && far[last + 1]?.frame === 'b1 a2' && far[last + 1].to === far[last - 1]?.to, `the focus moves ${JSON.stringify(far)}, not one to 0 and back`);
@@ -185,17 +196,101 @@ export async function focusBktSession(cases = CASES) {
   return { checks, bad };
 }
 
-export async function focusStackSession() {
-  const { MODEL } = await import('../src/fw/model.mjs');
-  const x = await session(`${MODEL}, Focus Stacking`, focusStack(MODEL === 'E143' ? 2 : 3), [['MODE_FOCUS_STACKING_ONOFF', 1], ['MODE_FOCUS_STACKING_NUMBER', 8]], null);
-  const { s, ca, lens, steps, ok, moves } = x;
+// The stack's scene, made here: far columns at 60 m, a strip in the middle at 3 m, where the AF point is, and a near one on
+// the left at 2.2 m, each of small checks, 4 pixels of a file's rendered frame a side at 25 mm, with a light of its own.
+// [name, depth, the fractions of the frame's width it covers, the checks' two reflectances]
+const STACK_LAYERS = [['far', 60, [-9, 9], [0.1, 0.5]], ['middle', 3, [0.4, 0.6], [0.02, 0.1]], ['near', 2.2, [-9, 0.35], [0.1, 0.5]]];
+const WIDTH = 17.4 / 25, CHECK = 4 * WIDTH / 800;      // the frame's width and a check's side, in distances
+// where a file's columns show one layer alone, in a whole frame and in its middle 86 %
+const ZONES = { near: [0.05, 0.25], middle: [0.43, 0.57], far: [0.75, 0.95] };
+function stackScene(SC, scene) {
+  scene.layers = STACK_LAYERS.map(([name, z, [from, to], v]) => {
+    const key = `test-stack-${name}`, side = CHECK * z, x0 = (from - 0.5) * WIDTH * z, x1 = (to - 0.5) * WIDTH * z;
+    SC.PATTERNS[key] = (X, Y, o) => {
+      const c = v[(Math.floor(X / side) + Math.floor(Y / side)) & 1];
+      if (X < x0 || X >= x1) o.fill(0); else o.fill(c, 0, 3), o[3] = 1;
+    };
+    return { name, depth_m: z, speed: 0, pattern: key };
+  });
+  SC.touchScene(scene);
+}
+// a file on the card: each zone's spread of the luma (its checks' contrast, whatever their size), the width of the dark strip
+// in the middle as a share of the picture's, its size and its maker note's StackedImage
+async function stackFile(b) {
+  const { decodeJpeg } = await import('../refs/jpeg.mjs'), { stackedImage } = await import('./test_hdrshot.mjs');
+  const { components: [{ samples: y, width: w, height: h }] } = decodeJpeg(b), sd = {}, r0 = Math.floor(0.4 * h), r1 = Math.floor(0.6 * h);
+  for (const [k, [from, to]] of Object.entries(ZONES)) {
+    let n = 0, sum = 0, sq = 0;
+    for (let r = r0; r < r1; r++) for (let x = Math.floor(from * w); x < to * w; x++) { const v = y[r * w + x]; n++; sum += v; sq += v * v; }
+    sd[k] = Math.sqrt(sq / n - (sum / n) ** 2);
+  }
+  let dark = 0;
+  const mean = Float64Array.from({ length: w }, (_, x) => { let s = 0; for (let r = r0; r < r1; r++) s += y[r * w + x]; return s / (r1 - r0); }), at = (u) => mean.slice(Math.floor((u - 0.03) * w), Math.floor((u + 0.03) * w)).reduce((p, q) => p + q, 0) / Math.floor(0.06 * w);
+  const half = (at(0.5) + at(0.85)) / 2, box = 24;
+  for (let x = box; x < w - box; x++) dark += mean.slice(x - box, x + box).reduce((p, q) => p + q, 0) / (2 * box) < half;
+  return { sd, strip: dark / w, size: [w, h], stacked: stackedImage(readExif(b)?.exif?.get(0x927C) ?? []) };
+}
+const KEPT = 4480 / 5184;              // of a frame's width and height, in the merged picture (0x5049eaa0)
+
+// counts: [the number of shots the menu sets, the presses: null, a mutant, 'raw', at RAW + JPEG, 'hot', with hot pixels, or
+// 'short', S2 let go in the first frame (stack-early: too)]
+export async function focusStackSession(counts = [[8, [null]], [5, [null, 'stack-one', 'raw', 'hot']], [3, ['short', 'stack-early']]]) {
+  const bad = [];
+  let checks = 0;
+  for (const c of counts) { const r = await stackCount(...c); checks += r.checks; bad.push(...r.bad); }
+  return { checks, bad };
+}
+// S1, then S2 for 0.05 s, in the first frame (the session's own s2:down goes on until the frames are taken); the stop's text or null
+function shortPress(p) {
+  const lab = p.lab, idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) p.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+  try { for (const [k, dir, ms] of [['s1', 'down', 700], ['s2', 'down', 50], ['s2', 'up', 0], ['s1', 'up', 5000]]) { p.key(k, dir); p.camapp.pump(); idle(ms); } } catch (e) { return e.message; }
+  return null;
+}
+async function stackCount(n, presses) {
+  const { MODEL, A } = await import('../src/fw/model.mjs'), SC = await import('../src/lab/scene.mjs'), { recStandIns } = await import('../src/lab/rec.mjs'), { settingNames } = await import('../host/setnames.mjs');
+  const x = await session(`${MODEL}, Focus Stacking`, focusStack(MODEL === 'E143' ? 2 : 3, n), [['MODE_FOCUS_STACKING_ONOFF', 1], ['MODE_FOCUS_STACKING_NUMBER', n]], null);
+  const { p, s, ca, lens, steps, ok, moves } = x;
   try {
-    ok(steps(['scene:preset=chart']) === null, 'the chart');
-    const log0 = lens.log.length, stop = steps([...SHOOT, 'wait:1000', ...UP, 'wait:500']);
-    const [first, ...drives] = moves(log0), to = drives.filter((v) => v.frame === 'a0 b9').map((v) => v.to - first.to), step = to[0] - to[1];
-    ok(step > 0 && to.join() === [2, 1, -1, -2, -3, -4, -5].map((k) => k * step).join() && drives.at(-1).frame === 'b1 a2' && drives.at(-1).to === first.to, `the lens's targets from ${first.to}: ${to}, not two nearer, five farther, a step apart, and back`);
-    ok(ca.images.length === 8, `${ca.images.length} pictures, not 8`);
-    ok(/the Focus Stacking merge: the application asks REC for one file of the 8 frames 1, 2, 3, 4, 5, 6, 7, 8 .*Mode 4108/.test(stop ?? ''), `the stop is ${stop}, not the merge`);
+    stackScene(SC, p.scene);
+    ok(steps(['scene:ev=7', 'wait:500']) === null, 'the scene');        // (the program's widest aperture)
+    const events = [];
+    p.lab.observe(A(0x50025095), (l, r) => { if ((r.d0 >>> 0) === 0x040800F0) events.push(r.d1 >>> 0); }, 'test: take-free');
+    for (const press of presses) {
+      const raw = press === 'raw', hot = press === 'hot', early = press === 'stack-early', short = early || press === 'short', mutant = raw || hot || press === 'short' ? null : press;
+      const t = `${n} shots${raw ? ' at RAW + JPEG' : hot ? ' with hot pixels' : press === 'short' ? ', S2 let go in the first' : mutant ? ` (mutant ${mutant})` : ''}`;
+      p.opts.mutant = mutant;
+      if (raw || hot) { p.set_group(settingNames(MODEL).id('MODE_QUALITY'), [1, raw ? 1 : 0]); ok(steps(['wait:500', ...(hot ? ['scene:hot_pixels=on'] : [])]) === null, `${t}: the quality, the scene`); }
+      const log0 = lens.log.length, had = ca.images.length, merges = ca.takepic_merges, packets = p.storage.rec.request_packets, freed = events.length, kept = p.storage.files.length;
+      const stop = short ? shortPress(p) : steps([...SHOOT, 'wait:1000', ...UP, 'wait:1500']);
+      ok(stop === null, `${t}: the session goes on: ${(stop ?? '').slice(0, 400)}`);
+      // (S1 moves the lens on the first press alone: it stands there still on the next)
+      const seen = moves(log0), back = seen.at(-1), drives = seen.filter((v) => v.frame === 'a0 b9').map((v) => v.to - back?.to), step = (drives[0] - drives.at(-1)) / (n - 1);
+      const plan = { 8: [2, 1, -1, -2, -3, -4, -5], 5: [1, -1, -2, -3], 3: [1, -1] }[n];
+      ok(step > 0 && drives.join() === plan.map((k) => k * step).join() && back.frame === 'b1 a2' && (seen[0].frame !== null || seen[0].to === back.to), `${t}: the lens's targets from ${back?.to}: ${drives}, not ${plan} steps, and back`);
+      const images = ca.images.slice(had), names = images.map((i) => i.file?.path);
+      if (early) { ok(images.length === n && ca.takepic_merges === merges, `${t}: ${images.length} files, not the ${n} frames' alone; merges ${ca.takepic_merges - merges}`); continue; }
+      ok(images.length === n + 1 && new Set(names).size === n + 1 && ca.takepic_merges === merges + 1 && p.storage.rec.request_packets === packets + 1, `${t}: ${images.length} files, not the ${n} frames' and the merged one: ${names}; merges ${ca.takepic_merges - merges}, REC_MAIN's packets ${p.storage.rec.request_packets - packets}`);
+      const vol = openVolume((lba, k) => p.storage.card.read(lba, k)), files = [], written = p.storage.files.slice(kept).map((f) => f.path.slice(-3)).join();
+      ok(written === [...Array(n).fill(raw ? 'JPG,ORF' : 'JPG'), 'JPG'].join(), `${t}: the files written: ${written}`);
+      if (raw) {
+        const strips = p.storage.files.slice(kept).filter((f) => /ORF$/.test(f.path)).map((f) => { const b = vol.data(vol.find(f.path.split('\\').slice(1).join('/'))), i0 = ifd(b, new DataView(b.buffer, b.byteOffset).getUint32(4, true)); return Buffer.from(b.subarray(i0[0x111].v, i0[0x111].v + i0[0x117].v)); });
+        ok(strips.length === n && strips.every((b) => b.length > 1e6 && b.equals(strips[0])), `${t}: the .ORF files' image data, S-RAWFRAME's one frame: ${strips.map((b) => b.length)} bytes, like the first's ${strips.map((b) => b.equals(strips[0]))}`);
+      }
+      if (raw || hot || short) continue;                                       // (the pixels: as before)
+      for (const f of names) files.push(await stackFile(vol.data(vol.find(f.split('\\').slice(1).join('/')))));
+      const frames = files.slice(0, n), m = files.at(-1), say = (f) => Object.entries(f.sd).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', ');
+      const best = Object.fromEntries(Object.keys(ZONES).map((k) => [k, Math.max(...frames.map((f) => f.sd[k]))]));
+      // (the merged picture's checks are larger and lie across the JPEG's blocks, which costs some of their contrast)
+      const sharp = (f) => Object.keys(ZONES).every((k) => f.sd[k] > 0.65 * best[k]);
+      ok(!frames.some(sharp), `${t}: a frame alone is sharp near and far: ${frames.map(say).join('; ')}`);
+      ok(sharp(m) === (mutant === null), `${t}: the merged file (${say(m)}) of frames whose best are ${say({ sd: best })}`);
+      ok(m.size.join() === frames[0].size.join() && frames.every((f) => Math.abs(f.strip - 0.2) < 0.01) && Math.abs(m.strip - 0.2 / KEPT) < 0.01, `${t}: the strip of a fifth of the frame: ${files.map((f) => f.strip.toFixed(3))}, the last not ${(0.2 / KEPT).toFixed(3)} (sizes ${files.map((f) => f.size.join('x'))})`);
+      ok(m.stacked?.join() === `9,${n}` && frames.every((f) => f.stacked?.join() === '0,0'), `${t}: StackedImage 9, ${n} in the merged file alone: ${files.map((f) => f.stacked)}`);
+      // a take-free event a frame's file (S-TAKEFREE), then REC_IMAGE's own for the merge's first shot
+      const e = events.slice(freed);
+      ok(e.length === n + 1 && new Set(e.slice(0, n)).size === n && e[n] === e[0] && ca.takepic_shots.size === 0, `${t}: the take-free events ${e}, left ${[...ca.takepic_shots]}`);
+      ok(recStandIns(p.storage.rec).includes('S-FOCUSMERGE') && !recStandIns(p.storage.rec).includes('A-HDRMERGE-1'), `${t}: S-FOCUSMERGE in use: ${recStandIns(p.storage.rec)}`);
+    }
   } catch (e) { ok(false, `threw ${e.stack ?? e}`); } finally { s.close(); }
   return x.done();
 }

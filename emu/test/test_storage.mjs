@@ -94,6 +94,7 @@ import { openVolume } from '../refs/volume.mjs';
 import { jpegOfFrame } from '../src/lab/jpeg.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { readExif, jpegSegments } from '../refs/exif.mjs';
+import { recordOf, foldFile } from './test_exifold.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { FACTS } from '../src/fw/ports.mjs';
 import { screenTexts, rowsOf, bandColour, cursorOf, canvasOf, MenuWalk, TEXT_LAYER, CLEAR_COLOUR } from '../src/lab/menuwalk.mjs';
@@ -715,6 +716,7 @@ export async function storageSession() {
       // E132 stays in its start's date and time setting, where S-EXPOSE does not plan, until its fields are answered
       if (MODEL === 'E132') familyStart(pl.session, MODEL);
       const rec = pl.session.storage.rec, DATE = [2026, 11, 8, 12, 34, 56], HEADER = rec?.header, body = EXIF_BODY[MODEL], setRuns = [], stamps = Object.assign([], { harness: [] });
+      let fold = null;
       let clockSet = null;
       const still = rec?.image?.encode && STILL_PATH[MODEL] ? { ...STILL_PATH[MODEL], runs: new Map(), requests: [] } : null;
       // the DCF name: the file letter, the month in hex and the day of the capture's stamp (docs/hle-gaps/4.8.md 4.8.9)
@@ -746,6 +748,7 @@ export async function storageSession() {
         }, 'test: the clock read');
         // the EXIF set's runs, seen at its entry (where the rule reads it: S-EXIFPRM runs it natively)
         if (rec.exif_set()) lab.observe(rec.R.exif.set, (l, r) => setRuns.push(r.a0 >>> 0), 'obs-exif-set');
+        else fold = recordOf(lab, rec.R.exif.size);        // (the shot's record as the serializer is given it: test_exifold.mjs)
         // the still path's landmarks (STILL_PATH), counted through the shot; the request's copy at the stage-table fill
         if (still) {
           for (const [what, at] of still.at) { still.runs.set(what, 0); lab.observe(at, () => still.runs.set(what, still.runs.get(what) + 1), 'obs-still'); }
@@ -946,6 +949,8 @@ export async function storageSession() {
           let none;
           try { none = block(); } finally { FACTS[MODEL].exif_shot = E; }
           ok(J(none) === '[[0,100],[0,10],0,[0,10]]' && rec.exif_shot === null, `the control: without the rule's fact the four values stay the template's: ${J(none)}`);
+          // every tag of the file against the shot's record, by the body's own lists (test_exifold.mjs, finding 211)
+          foldFile(ok, { model: MODEL, lab, rec, block: data.subarray(12), seen: fold });
         }
         // the REC version before the family's (src/fw/facts.mjs recFileInline: E130, E133, E129, E132): REC_FILE's reply to
         // the requester taken with status 0, and the file's context, on rec_make_file's stack, read at the

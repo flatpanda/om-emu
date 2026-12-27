@@ -7,7 +7,8 @@
 //                                    strict option; IrqHold alone: an interrupt handler at IM 0 counted, a stand-in's
 //                                    return (the same PSW) going on, a hold still open named so in the doc
 //                       torn-code    an instruction over two lines whose bytes on both sides were stored; controls: one
-//                                    within a line, a store on one side alone, a store of the bytes already there
+//                                    within a line, a store on one side alone, a store of the bytes already there; the
+//                                    same of a ret, which the core's WebAssembly loop held decoded before the stores
 //                       cache-range  a range that is no multiple of 128 by address or by size; control: one that is
 //                       kind-swap    a mode's word changed between the reads of its start and its end function;
 //                                    controls: before, after, another mode's, the same word again
@@ -69,6 +70,9 @@ export async function strictOpsUnits() {
   for (const o of [CROSS, WITHIN]) put(o, [...D0(0x11223344), ...RET]);
   const torn = (at, o, bytes) => put(at, [...bytes.flatMap(([k, v]) => [...D0(v), ...STB(B + o + k)]), ...JMP(at + 12 * bytes.length, o)]);
   const both = torn(0x3000, CROSS, [[3, 0x55], [4, 0x66]]), one = torn(0x3080, CROSS, [[3, 0x55]]), same = torn(0x3100, CROSS, [[3, 0x33], [4, 0x22]]), within = torn(0x3180, WITHIN, [[3, 0x55], [4, 0x66]]);
+  // a ret over the line's end at +0x2210, its register list before it and its frame size behind: stored as ret [d2],4
+  const CROSS_RET = 0x220e, ret0 = put(CROSS_RET, RET);
+  const retBoth = torn(0x3200, CROSS_RET, [[1, 0x80], [2, 0x04]]), retOne = torn(0x3280, CROSS_RET, [[1, 0x80]]);
   const read = (at, a) => put(at, [...LDW(a), ...RET]), write = (at, a, v) => put(at, [...D0(v), ...STW(a), ...RET]);
   const start = read(0x4000, word(1, 1)), end = read(0x4010, word(4, 1)), swap = write(0x4020, word(2, 1), 0x60001234), other = write(0x4040, word(2, 5), 0x60001234), again = write(0x4060, word(2, 1), fnOf(2, 1));
 
@@ -80,7 +84,7 @@ export async function strictOpsUnits() {
     const run = (pc, psw = 0x0f00) => {   // as a function a task calls: IE on, IM 7
       const r = m.getRegs();
       r[9] = pc; r[10] = psw; r[8] = DATA + 0x1000; r[11] = DONE;
-      m.dbgWrite(DATA + 0x1000, new Uint8Array(le(DONE)));
+      m.dbgWrite(DATA + 0x1000, new Uint8Array([...le(DONE), ...le(DONE)]));   // (the second: ret's with a frame of 4)
       m.setRegs(r);
       m.cont();
       if (m.getRegs()[9] >>> 0 !== DONE) bad.push(`the routine at ${h8(pc)} ended at ${h8(m.getRegs()[9])}`);
@@ -124,6 +128,10 @@ export async function strictOpsUnits() {
     const f = by(both);
     ok(f.length === 1 && f[0].disasm === h8(code(CROSS)) && f[0].addr === h8(B + 0x2010) && f[0].size === 6, `an instruction stored on both sides of a line: ${JSON.stringify(f)}`);
     for (const [routine, what] of [[one, 'one side alone'], [same, 'the bytes already there'], [within, 'an instruction within a line']]) ok(by(routine).length === 0, `torn-code control: ${what}: ${JSON.stringify(by(routine))}`);
+    const after = (routine) => { const x = machine(); x.run(ret0); x.run(ret0); const n = found(x.log).length; x.run(routine); return [n, ...found(x.log, 'torn-code')]; };
+    const g = after(retBoth);
+    ok(g.length === 2 && g[0] === 0 && g[1].disasm === h8(code(CROSS_RET)) && g[1].addr === h8(B + 0x2210) && g[1].size === 3, `a ret run before and then stored on both sides of a line: ${JSON.stringify(g)}`);
+    ok(after(retOne).length === 1, `torn-code control: the ret stored on one side alone: ${JSON.stringify(after(retOne))}`);
   }
   // kind-swap
   {

@@ -15,7 +15,7 @@
 import { createMachine } from '../src/machine.mjs';
 import { BUS, ld32, st32 } from '../src/core/mem.mjs';
 import { BOARD, boardKnows } from '../src/fw/board.mjs';
-import { MODEL } from '../src/fw/model.mjs';
+import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { Player } from '../src/lab/player.mjs';
 import { PLAYER_PARSER } from '../scenarios/session_replay.mjs';
 import { C3d, RUN_NS } from '../src/dev/c3d.mjs';
@@ -749,9 +749,11 @@ export async function c3dSession(dir = null) {
   // asked nothing; without them (stock, below) they are asked, and the tasks and the core are not there
   ok(native.standIn === null && native.asked === 0 && !native.used.some((x) => /^S-C3D(REQ|EXE|DRAW)?$|^H-C3DSTART$/.test(x)) && ['H-C3DBOOT', 'S-C3DSHEET', 'S-SMAPHF', 'H-CPU1ALONE'].every((x) => native.used.includes(x)), `the lab's stand-ins for C3D are not in a session with the driver's tasks: ${J([native.standIn, native.asked, native.used.filter((x) => /C3D/.test(x))])}`);
   ok(native.native.tasks.length === 4 && native.native.flash_reads[1] >= 1, `the four tasks, a picture read on CPU 1: ${J(native.native)}`);
-  ok(J(native.native.erased) === J(ERASED[MODEL]), `the loader's reads of erased flash are the two known ones: ${J(native.native.erased)}`);
+  // E144 and E148 have their tables from H-RESINIT, so the loader is not run a second time there
+  const loaded = !!MODEL_INFO.res_nand, own = loaded ? [] : ERASED[MODEL];
+  ok(J(native.native.erased) === J(own) && native.used.includes('H-RESINIT') === loaded, `the loader's reads of erased flash are the two known ones, and none where H-RESINIT ran it: ${J(native.native.erased)}`);
   const assumed = Object.entries(R).filter(([, r]) => r.used.includes('A-C3DERASED')).map(([k]) => k);
-  ok(J(assumed) === J(['native', 'dark', 'no-c3dstart']), `A-C3DERASED is in use where the loader ran, and in no other session: ${J(assumed)}`);
+  ok(J(assumed) === J(loaded ? [] : ['native', 'dark', 'no-c3dstart']), `A-C3DERASED is in use where this ran the loader, and in no other session: ${J(assumed)}`);
   // the controls
   const whole = (r) => !r.error && Object.keys(r.frames).length === 3;      // a control that stopped would have no wheel either
   ok(whole(bare) && bare.counts.lists === 0 && bare.counts.copies === 0 && Object.values(bare.frames).every((f) => !wheel(f).ok), `no-c3dstart draws no wheel: ${J([bare.counts, bare.error])}`);
@@ -868,7 +870,9 @@ export async function c3dRepeat(dir = null) {
     try {
       pl.open_session();
       idle(pl, 1500);
-      const scene = () => give(pl, { type: 'scene', change: { liveview: true } }, 500);
+      // with the lens focused once: the first S1's focus changes the scene's blur, and each opening is compared with the
+      // screen after an S1
+      const scene = () => { give(pl, { type: 'scene', change: { liveview: true } }, 500); keys(pl, ['s1', 900]); };
       scene();
       for (let i = 0; i < times; i++) {
         const before = copies(pl);

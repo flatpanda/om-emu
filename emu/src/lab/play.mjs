@@ -2505,7 +2505,7 @@ export class PlaySession extends N.NavSession {
     if (MODEL_INFO.sio_devices) this.sio_bring_up();
     if (fact('power.task', null) != null) this.power_task_bring_up();     // (null or undefined: no power task)
     if (MODEL_INFO.field_sensors && o.mutant !== 'no-pressinit') this.sensors_bring_up();   // H-PRESSINIT (E129, E132, E145)
-    if (this.resnand_runs()) this.resnand_bring_up();      // USTART_L's loader, before its lens data cache load
+    if (this.resnand_runs() && o.mutant !== 'no-c3dsheet') this.resnand_bring_up();      // USTART_L's loader, before its lens data cache load (the control: c3dnative.mjs)
     if (this.c3d_native) { this.c3d = new C3dNative(this); this.c3d.bring_up(); }   // the boot's stage 2 starts; the application starts after
     const resnandSkipped = MODEL_INFO.res_nand && !this.resnand ? 'H-RESINIT not run: the host gives no env.nand, the resource tables stay 0' : null;
     // H-AUDSTART before the lens's start (lens.mjs: its inits, then H-LENSON and lab time until the lens is ready):

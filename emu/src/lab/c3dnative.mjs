@@ -20,7 +20,9 @@
 //               from env.resBlock). While the loader runs, its two reads that no update holds (resLoaderOutside: the
 //               factory's sound area, and a table, D) are answered as A-C3DERASED. Any other read outside the update stops the
 //               loader; after it such a read goes to the layers below on CPU 0, and on CPU 1 stops the session. The
-//               time a read takes is not modelled
+//               time a read takes is not modelled. On a body whose tables H-RESINIT has loaded already (MODELS res_nand:
+//               E144 and E148; src/lab/resnand.mjs) the loader is not run again, and CPU 0's reads stay S-RESNAND's: only
+//               C3D_EXE's, on CPU 1, are answered here
 //   A-C3DERASED  what those two places hold on a camera is not known: erased flash, 0xff, is assumed (I). The sounds of
 //               type 2 then have no table, as in a session without this, and the loader puts its own copy in the
 //               other table's place (D)
@@ -86,7 +88,7 @@ export class C3dNative {
   bring_up() {
     const { s, lab, f } = this, cpu1 = s.cpu1, mutant = s.opts.mutant;
     this.serve_flash();
-    if (mutant !== 'no-c3dsheet') {               // the control: the tables stay empty and no picture is read
+    if (mutant !== 'no-c3dsheet' && !s.resnand) { // the control: the tables stay empty and no picture is read (play.mjs leaves H-RESINIT out too)
       this.loading = true;
       try { lab.step(`S-C3DSHEET the resource loader ${h8(this.loader)}`, () => lab.call(this.loader, null, null, null, LOADER_LIMIT)); } finally { this.loading = false; }
       this.check('the resource loader');
@@ -150,7 +152,8 @@ export class C3dNative {
       this.reads[0] += 1;
       return h.finish(r, { d0: 0 });
     };
-    if (lab.hooks.has(runtime(access))) lab.wrap(access, layer, 'S-FSNAND, S-C3DSHEET');
+    if (this.s.resnand) { /* S-RESNAND answers CPU 0 */ }
+    else if (lab.hooks.has(runtime(access))) lab.wrap(access, layer, 'S-FSNAND, S-C3DSHEET');
     else lab.hook(access, layer((h, r) => { throw new FirmwareError(`S-C3DSHEET: flash access 0x${(r.d1 >>> 0).toString(16)} of ${r.d0 >>> 0} bytes at ${h8(r.a1)} from ${where(r.mdr)}`); }), 'S-C3DSHEET');
     const cpu1 = this.s.cpu1;
     cpu1.add_stop(runtime(access), (api) => {

@@ -118,6 +118,7 @@ import { stopTests } from '../test/test_stops.mjs';
 import { ruleStoreUnits } from '../test/test_rulestore.mjs';
 import { purity } from '../test/test_pure.mjs';
 import { factsTests } from '../test/test_facts.mjs';
+import { coreStartUnits, coreStartBodies } from '../test/test_corestart.mjs';
 import { cache } from '../test/test_regress.mjs';
 import { cli, cli2, cli3, cli4, cli5, cli6 } from '../test/test_cli.mjs';
 import { vscClasses, vscRegsHeader, blendTable, vscHistUnits, vscEvfLevel } from '../test/test_dev.mjs';
@@ -5663,6 +5664,13 @@ if (take("bin/test-pure.mjs's suites run here too")) {
   console.log(`bin/test-pure.mjs's suites run here too: ${checks - miss.length}/${checks}`);
   miss.forEach((n) => console.log('   not called in bin/test.mjs:', n));
   bad += miss.length;
+}
+if (take("the other cores' reset entries")) {
+  const u = coreStartUnits(), b = coreStartBodies();
+  console.log(`the other cores' reset entries (${b.models} unpacked main blocks): ${u.checks - u.bad.length + b.checks - b.bad.length}/${u.checks + b.checks}`);
+  [...u.bad, ...b.bad].forEach((x) => console.log('  ', x));
+  parts(b);
+  bad += u.bad.length + b.bad.length;
 }
 const factsPart = (part) => {
   const fa = factsTests(part);

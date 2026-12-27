@@ -28,6 +28,7 @@
 // the IS controller's six GIO pins and their interrupt group, the controller's
 // side of the link (test_ismcu.mjs isPinsUnits, isMcuUnits),
 // the dial encoder block's registers and IRQ 318 (test_encoder.mjs encoderUnits, A-ENC-1),
+// the other cores' reset entries in synthetic heads (test_corestart.mjs coreStartUnits, src/fw/facts-cores.mjs coreStarts),
 // the OSD engine's picture runs across a row end (test_osdwrap.mjs osdWrapUnits, A-BMPWRAP),
 // the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO) and the older boards' layout of it
 // (imgproOldUnits),
@@ -193,6 +194,7 @@ import { ems1Units } from '../test/test_ems1.mjs';
 import { handUnits } from '../test/test_hireshand.mjs';
 import { encoderUnits } from '../test/test_encoder.mjs';
 import { isMcuUnits, isPinsUnits } from '../test/test_ismcu.mjs';
+import { coreStartUnits } from '../test/test_corestart.mjs';
 import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits, imgproOldUnits } from '../test/test_imgpro.mjs';
 import { cicUnits } from '../test/test_raw.mjs';
@@ -481,6 +483,7 @@ report('a handheld High Res Shot\'s merge: the DSP jobs\' records, the frames\' 
 report('the IS controller\'s six GIO pins: reset levels, directions, the group\'s interrupt on IRQ 131, refusals', isPinsUnits());
 report('the IS controller on its link (S-ISMCU): chunks, RDY and RQ, replies, refusals by name', isMcuUnits());
 report('the dial encoder block: the driver\'s words, the counters\' turns, the pending bits and IRQ 318, refusals (A-ENC-1)', encoderUnits());
+report('the other cores\' reset entries: the start-address stores of synthetic heads, the kernel\'s count, controls and refusals (coreStarts)', coreStartUnits());
 report('the OSD engine\'s picture runs across a row end: drawn as one stream, counted, the refusals kept (A-BMPWRAP)', osdWrapUnits());
 report('the imgpro unit\'s register file: the fills, their bytes and ends, refusals (S-IMGPRO)', imgproUnits());
 report('the older boards\' imgpro unit: the fills and the linear copy by E144\'s words, refusals (S-IMGPRO)', imgproOldUnits());

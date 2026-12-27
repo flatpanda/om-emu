@@ -72,6 +72,7 @@ export * from './facts-rec.mjs';
 export * from './facts-play.mjs';
 export * from './facts-sensor.mjs';
 export * from './facts-focus.mjs';
+export * from './facts-cores.mjs';
 
 // What the rules that read code relative to an E143 function read from one body (src/fw/ports.mjs FACTS[code], with
 // readFacts'; bin/port.mjs): img its run-time image, at(address) the build's address of an E143 one (the port's

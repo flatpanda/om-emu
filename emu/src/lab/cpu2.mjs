@@ -264,21 +264,7 @@ export class Cpu2 {
   // H-CPUCONN0: CPU 0's CPUCONN_CPU0 and CPUCALL_CPU0 started with act_tsk as CPU 0's init task starts them, and
   // CPUCONN's proxy for CPU 2 allowed; both then wait (CPUCONN_CPU0 on its flag, CPUCALL_CPU0 in its receive)
   cpu0_link() {
-    const lab = this.lab, tasks = new Map([...lab.nk.tasks()].map(([t, [e]]) => [t, e]));
-    const tids = CPU0_LINK.map(([word, entry, name]) => {
-      const b = lab.sim.read(word, 2), tid = b[0] | b[1] << 8;
-      if (tasks.get(tid) !== entry || lab.nk.state(tid) !== 0x10) {
-        throw new FirmwareError(`H-CPUCONN0: ${name}'s task ${tid} (the id word ${h8(word)}): entry ${h8(tasks.get(tid) ?? 0)}, state 0x${lab.nk.state(tid).toString(16)}: not ${h8(entry)}, dormant`);
-      }
-      lab.lt.allow.add(entry);
-      const [rc] = lab.nk.svc('act_tsk', { d0: tid });
-      if (rc !== 0) throw new FirmwareError(`H-CPUCONN0: act_tsk(${tid}) = ${rc}`);
-      return [tid, name];
-    });
-    lab.lt.allow.add(CPU0_PROXY2);
-    this.s.settle('H-CPUCONN0');
-    const waiting = tids.filter(([t]) => (lab.nk.state(t) & 0xF) !== 4);
-    if (waiting.length) throw new FirmwareError(`H-CPUCONN0: ${waiting.map(([, n]) => n).join(', ')} not waiting after the start`);
+    const tids = startCpuLink(this.s, CPU0_LINK, CPU0_PROXY2);
     this.cpu0_tids = tids;
     this.note('start', `CPU 0: ${tids.map(([t, n]) => `${n} ${t}`).join(', ')}`);
   }
@@ -457,4 +443,24 @@ export class Cpu2 {
       presented: intc.log2.presented, accepted: intc.log2.accepted, kicks: intc.kicks.length, polled: this.polled, cpu0_link: this.cpu0_tids, tasks: this.tasks_started,
       osd: this.osd && { routed: this.osd.routed, sent: this.osd.sent, taken: this.osd.taken_n, replies: this.osd.replies_n } };
   }
+}
+
+// Bring up the CPU 0 end using this body's task table and proxy.
+export function startCpuLink(session, entries, proxy) {
+  const { lab } = session, tasks = new Map([...lab.nk.tasks()].map(([t, [e]]) => [t, e]));
+  const tids = entries.map(([word, entry, name]) => {
+    const b = lab.sim.read(word, 2), tid = b[0] | b[1] << 8;
+    if (tasks.get(tid) !== entry || lab.nk.state(tid) !== 0x10) {
+      throw new FirmwareError(`H-CPUCONN0: ${name}'s task ${tid} (the id word ${h8(word)}): entry ${h8(tasks.get(tid) ?? 0)}, state 0x${lab.nk.state(tid).toString(16)}: not ${h8(entry)}, dormant`);
+    }
+    lab.lt.allow.add(entry);
+    const [rc] = lab.nk.svc('act_tsk', { d0: tid });
+    if (rc !== 0) throw new FirmwareError(`H-CPUCONN0: act_tsk(${tid}) = ${rc}`);
+    return [tid, name];
+  });
+  lab.lt.allow.add(proxy);
+  session.settle('H-CPUCONN0');
+  const waiting = tids.filter(([t]) => (lab.nk.state(t) & 0xF) !== 4);
+  if (waiting.length) throw new FirmwareError(`H-CPUCONN0: ${waiting.map(([, n]) => n).join(', ')} not waiting after the start`);
+  return tids;
 }

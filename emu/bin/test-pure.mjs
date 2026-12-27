@@ -27,6 +27,7 @@
 // side of the link (test_ismcu.mjs isPinsUnits, isMcuUnits),
 // the dial encoder block's registers and IRQ 318 (test_encoder.mjs encoderUnits, A-ENC-1),
 // the other cores' reset entries in synthetic heads (test_corestart.mjs coreStartUnits, src/fw/facts-cores.mjs coreStarts),
+// CPU 1's start up to its command loop in a synthetic block (test_cpu1boot.mjs cpu1BootUnits, src/fw/facts-cores.mjs cpu1Boot),
 // the OSD engine's picture runs across a row end (test_osdwrap.mjs osdWrapUnits, A-BMPWRAP),
 // the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO) and the older boards' layout of it
 // (imgproOldUnits),
@@ -73,7 +74,7 @@
 // trace filters and live-route units (test_live.mjs liveUnits: a machine on a blank image), the call op's argument
 // checks and the exec trace's registers (test_call.mjs callUnits) and the session tool's call token's mid-function
 // forms (callTokenUnits), the machine's second core
-// on a blank image (test_cpu2.mjs coresUnits; its stopping watchpoints: coresWatchUnits), the third (test_cpu3.mjs cores3Units), core 1 beside them (test_cpu1.mjs cores1Units), machine-owned time (test_mtime.mjs), its trace rules and edge
+// on a blank image (test_cpu2.mjs coresUnits; its stopping watchpoints: coresWatchUnits), the third (test_cpu3.mjs cores3Units), core 1 beside them (test_cpu1.mjs cores1Units), a core's own page at 0x47000000 (test_corepage.mjs), machine-owned time (test_mtime.mjs), its trace rules and edge
 // cases (test_debug.mjs traceRuleUnits: halfword device accesses, code on the lab stub, the bus window, code-fetch
 // faults, a watch hit in an interrupt entry), the watch of the stretches with interrupts masked (test_maskwin.mjs
 // maskUnits) and the publication
@@ -179,6 +180,7 @@ import { ems1Units } from '../test/test_ems1.mjs';
 import { encoderUnits } from '../test/test_encoder.mjs';
 import { isMcuUnits, isPinsUnits } from '../test/test_ismcu.mjs';
 import { coreStartUnits } from '../test/test_corestart.mjs';
+import { cpu1BootUnits } from '../test/test_cpu1boot.mjs';
 import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits, imgproOldUnits } from '../test/test_imgpro.mjs';
 import { cicUnits } from '../test/test_raw.mjs';
@@ -223,6 +225,7 @@ import { sensorUnits } from '../test/test_tgsensors.mjs';
 import { liveUnits } from '../test/test_live.mjs';
 import { callUnits, callTokenUnits } from '../test/test_call.mjs';
 import { coresUnits, coresWatchUnits } from '../test/test_cpu2.mjs';
+import { corePageUnits } from '../test/test_corepage.mjs';
 import { mtimeUnits } from '../test/test_mtime.mjs';
 import { cores3Units } from '../test/test_cpu3.mjs';
 import { cores1Units } from '../test/test_cpu1.mjs';
@@ -445,6 +448,7 @@ report('the IS controller\'s six GIO pins: reset levels, directions, the group\'
 report('the IS controller on its link (S-ISMCU): chunks, RDY and RQ, replies, refusals by name', isMcuUnits());
 report('the dial encoder block: the driver\'s words, the counters\' turns, the pending bits and IRQ 318, refusals (A-ENC-1)', encoderUnits());
 report('the other cores\' reset entries: the start-address stores of synthetic heads, the kernel\'s count, controls and refusals (coreStarts)', coreStartUnits());
+report('CPU 1\'s start up to its command loop in a synthetic block: the places, and a refusal per form (cpu1Boot)', cpu1BootUnits());
 report('the OSD engine\'s picture runs across a row end: drawn as one stream, counted, the refusals kept (A-BMPWRAP)', osdWrapUnits());
 report('the imgpro unit\'s register file: the fills, their bytes and ends, refusals (S-IMGPRO)', imgproUnits());
 report('the older boards\' imgpro unit: the fills and the linear copy by E144\'s words, refusals (S-IMGPRO)', imgproOldUnits());
@@ -502,6 +506,7 @@ report('a stopping watchpoint hit by any core: the order of the stops, the owed 
 report('machine-owned time: the device event scheduler, the timer units on it, instructions moving the lab clock (src/dev/sched.mjs)', await mtimeUnits());
 report('the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units());
 report('the machine\'s core 1: core numbers, a turn each, bank 1\'s request (src/core/cores.mjs, src/dev/intc.mjs)', await cores1Units());
+report('a core\'s own page at 0x47000000: data, code, snapshot, the default (src/core/cores.mjs)', await corePageUnits());
 report('debug API: trace rules and edge cases (halfword device accesses, stub code, bus window, fetch faults, interrupt entry)', traceRuleUnits());
 report('publication audit (throwaway repository, made-up firmware)', await pubauditTests());
 report('Cortex-M4 core: decoder, executor, exceptions (hand-written)', m4Units());

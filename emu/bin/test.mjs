@@ -118,6 +118,7 @@ import { ruleStoreUnits } from '../test/test_rulestore.mjs';
 import { purity } from '../test/test_pure.mjs';
 import { factsTests } from '../test/test_facts.mjs';
 import { coreStartUnits, coreStartBodies } from '../test/test_corestart.mjs';
+import { cpu1BootUnits, cpu1BootBodies } from '../test/test_cpu1boot.mjs';
 import { cache } from '../test/test_regress.mjs';
 import { cli, cli2, cli3, cli4, cli5, cli6 } from '../test/test_cli.mjs';
 import { vscClasses, vscRegsHeader, blendTable, vscHistUnits, vscEvfLevel } from '../test/test_dev.mjs';
@@ -933,6 +934,31 @@ if (take("the one-slot image engine's copy (E122, E118, E120)")) {
     console.log(lines.find((l) => l.startsWith(`${m}'s image engine copy`)) ?? `${m}'s image engine copy: FAILED`);
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || /Error/.test(l)).slice(0, 12).forEach((l) => console.log('  ', l.trim())); bad += 1; }
   }
+}
+// CPU 1 natively without a native CPU 2 (--cpu1 native, H-CPU1ALONE) on E137, E144 and E148: its start, the command
+// loop, calls posted to it with the menu key beside it, and the refusals (test_cpu1_alone.mjs, a process per body)
+// E139 and E142: refused by name
+const cpu1Alone = async (code) => {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_cpu1_alone.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: code } });
+  const lines = (r.stdout + r.stderr).trim().split('\n');
+  console.log(lines.find((l) => l.startsWith(`${code}'s CPU 1:`)) ?? `${code}'s CPU 1: FAILED`);
+  if (r.status !== 0) lines.slice(-12).forEach((l) => console.log('  ', `cpu1: ${l.trim()}`));
+  return r.status === 0 ? 0 : 1;
+};
+if (take("E137's CPU 1")) {
+  bad += await cpu1Alone('E137');
+}
+if (take("E144's CPU 1")) {
+  bad += await cpu1Alone('E144');
+}
+if (take("E148's CPU 1")) {
+  bad += await cpu1Alone('E148');
+}
+if (take("E139's CPU 1")) {
+  bad += await cpu1Alone('E139');
+}
+if (take("E142's CPU 1")) {
+  bad += await cpu1Alone('E142');
 }
 // the pipeline block's and the JPEG codec's model (S-IMGPIPE) on a bare machine and the lab's baseline JPEG decoder
 // against the independent one; the firmware's driver on the model runs in playDecodeSession above
@@ -5056,6 +5082,7 @@ if (take("test-pure's firmware-free halves")) {
   const { cores3Units } = await import('../test/test_cpu3.mjs');
   const { disptaskUnits } = await import('../test/test_disptask.mjs');
   const { cores1Units } = await import('../test/test_cpu1.mjs');
+  const { corePageUnits } = await import('../test/test_corepage.mjs');
   const { cicUnits } = await import('../test/test_raw.mjs');
   const { cicOldUnits } = await import('../test/test_cic_old.mjs');
   const { ciccodecUnits } = await import('../test/test_ciccodec.mjs');
@@ -5074,6 +5101,7 @@ if (take("test-pure's firmware-free halves")) {
     ['the machine\'s third core: core numbers, a turn each, bank 3\'s request, snapshot (src/core/cores.mjs, src/dev/intc.mjs)', await cores3Units()],
     ['machine-owned time: the device event scheduler, the timer units on it, the cores on it (src/dev/sched.mjs)', await mtimeUnits()],
     ['the machine\'s core 1: core numbers, a turn each, bank 1\'s request (src/core/cores.mjs, src/dev/intc.mjs)', await cores1Units()],
+    ['a core\'s own page at 0x47000000: data, code, snapshot, the default (src/core/cores.mjs)', await corePageUnits()],
     ['K-DISPTASK\'s option (src/lab/disptask.mjs)', await disptaskUnits()],
     ['S-RELSEQ / S-SEQSTANDBY units (HALF_AF)', await fnLeverUnits()],
     ['session CLI --cpu2 / --camapp / --play-native units', sessionCliUnits()],
@@ -5119,6 +5147,13 @@ if (take("the other cores' reset entries")) {
   [...u.bad, ...b.bad].forEach((x) => console.log('  ', x));
   parts(b);
   bad += u.bad.length + b.bad.length;
+}
+if (take("CPU 1's start by rule")) {
+  const u = cpu1BootUnits(), b = cpu1BootBodies(), r = { checks: u.checks + b.checks, bad: [...u.bad, ...b.bad] };
+  console.log(`CPU 1's start by rule (read on ${b.reads} bodies): ${r.checks - r.bad.length}/${r.checks}${b.missing.length ? `, no block here: ${b.missing.join(', ')}` : ''}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  parts(b);
+  bad += r.bad.length;
 }
 if (take("firmware facts")) {
   const fa = factsTests();

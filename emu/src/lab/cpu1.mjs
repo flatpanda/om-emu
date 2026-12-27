@@ -62,12 +62,15 @@
 // Core 1's task starts are guarded (CPU1_TASKS; any other entry parks it), its cross-core calls recorded and run
 // natively, its device accesses recorded by context, as core 2's and core 3's.
 import { A, IMAGE_BASE, MODEL, isUnmapped } from '../fw/model.mjs';
+import { BOARD } from '../fw/board.mjs';
 import { taskStarts } from '../fw/facts-system.mjs';
+import { kernelCpus } from '../fw/facts-ui.mjs';
+import { coreStarts, coreRelease, cpu1Boot } from '../fw/facts-cores.mjs';
 import { ruleOf } from '../fw/rules.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { FirmwareError } from './errors.mjs';
 import { NativeKernel } from './kernel.mjs';
-import { Cpu2, CPU2_QUANTUM, CPU2_TASKS, cpu0_serve } from './cpu2.mjs';
+import { startCpuLink, Cpu2, CPU2_QUANTUM, CPU2_TASKS, cpu0_serve } from './cpu2.mjs';
 import { STUB } from './display.mjs';
 import { DspLab } from './dspeng.mjs';
 import { coreResetWatch } from './verdicts.mjs';
@@ -207,7 +210,7 @@ export class Cpu1 {
   constructor(session) {
     this.s = session; this.lab = session.lab; this.m = session.lab.sim.m; this.cores = this.m.cores;
     if (!this.cores || !this.cores.others.includes(CORE)) throw new FirmwareError('--cpu1 native: the machine has no core 1 (createMachine cores more)');
-    if (!session.cpu2) throw new FirmwareError('--cpu1 native: CPU 2 is not native (--cpu2 native): CPU 1\'s release and its link to CPU 0 follow CPU 2\'s');
+    if (!session.cpu2 && new.target !== Cpu1Alone) throw new FirmwareError('--cpu1 native: CPU 2 is not native (--cpu2 native): CPU 1\'s release and its link to CPU 0 follow CPU 2\'s');
     this.log = [];                   // [kind, detail]
     this.started = [];               // core 1's task starts [entry, name]
     this.posts = [];                 // core 1's cross-core calls (sys_callrequest, CREQ, cpu_conn)
@@ -555,5 +558,148 @@ export class Cpu1 {
     const st = this.cores.state(CORE), e = this.lab.sim.m.devices.intc.secOf(CORE);
     return { ...st, pc: h8(disasm(st.pc)), boot: this.boot_result, started: this.started, posts: this.posts.length, idle_runs: this.idle_runs,
       presented: e.log.presented, accepted: e.log.accepted, polled: this.polled, seg8: this.seg8.length, tasks: this.tasks_started, av_tasks: this.av_tasks.length, flushes: this.flushes.length };
+  }
+}
+
+// CPU 1 on its own, without a native CPU 2 (--cpu1 native on E137 1.7, E144 1.2 and E148 1.1; docs/hle-gaps/4.6.md
+// 4.6.37). Its places are the block's own, read by rules (src/fw/facts-cores.mjs), and the
+// kernel's come through the port.
+//   H-CPU1ALONE    CPU 0's side as its boot leaves it for CPU 1: its two link tasks started (H-CPUCONN0), its three
+//                  ready words in the shared SRAM, and the head's release word where CPU 1's entry waits for it (E144
+//                  and E148; E137's does not read it). On core 1 stepped over: the entry's cache control, the UART
+//                  marks, and the fill of the static data, which in the lab holds what CPU 0's start has already
+//                  written: only that one fill, over that range, once. CPU 2 stays stood in (S-CPU2): CPU 1 sets the
+//                  word it waits for by itself, and the lab never does
+// Core 1's own page is 0x47000000 here (the cores option local, play.mjs), CPU 1's early stack and the code it copies
+// there (A-COREPAGE's row). Set by hand, the same on the three: the offsets in the shared SRAM (BOARD.sram) of CPU 0's
+// ready words, of CPU 2's and of the kernel's words, and that page
+export const CPU1_ALONE = ['E137', 'E144', 'E148'];
+export const CPU1_ALONE_STAND_INS = ['H-CPU1ALONE', 'H-CPUCONN0', 'K-BOOTSYNC1', 'K-STARTBITS', 'K-CFLUSH1', 'A-CPU2RESET', 'A-COREPAGE', 'A-COREID',
+  'A-INTERLEAVE', 'H-CPU2GATE'];
+const SHARED = BOARD.sram, CPU2_READY = SHARED + 0x48;
+// CPU 0's ready words: BOOT_CPU1 waits for each (D)
+const CPU0_READY = [[SHARED + 0x44, MAGIC], [SHARED + 0x6fc, MAGIC], [SHARED + 0x4c, 1]];
+// the DRAM's cached view, and what its uncached one is above it (src/machine.mjs)
+const DRAM = 0x60000000, UNCACHED = 0x40000000;
+const BOOT_ORDER = 'BOOT_CPU1 CPUCONN1 CPUCALL1 CONTEST_CPU1';
+const CPUCONN = A(0x5002CED4);          // every CPU's CPUCONN task
+// The word to set to 1 for a CPU whose entry waits on the reset head's release word (src/fw/facts-cores.mjs coreRelease), or null
+// where that entry does not read it. A 1 lets go only an entry that waits until the word is not 0; the other way round (CPU
+// 2 of E118, E120 and E122) it would hold it there, so any other wait is refused
+export function releaseBy1(release, cpu) {
+  const row = release.waits.find((w) => w.cpu === cpu);
+  if (!row) return null;
+  if (row.until !== 'nonzero') throw new FirmwareError(`H-CPU1ALONE: CPU ${cpu}'s entry waits on ${h8(release.word)} until it is ${row.until === 'zero' ? '0' : row.until}, and the lab sets it to 1`);
+  return release.word;
+}
+export class Cpu1Alone extends Cpu1 {
+  // the names of the tasks core 1's kernel may start, by entry: BOOT_CPU1 and the three it starts, their entries from
+  // its kernel's task table, each the one the rules or the port name for it: CPUCONN, CPU 1's CPUCALL task by its queue's
+  // name, and the first of the two contest tasks
+  own_tasks() {
+    const { at, lab } = this, k = new NativeKernel(lab, CORE), names = ['CPUCONN1', 'CPUCALL1', 'CONTEST_CPU1'];
+    const out = new Map([[at.boot, 'BOOT_CPU1']]);
+    at.tasks.forEach((word, i) => {
+      const b = lab.sim.read(word, 2), id = b[0] | b[1] << 8, entry = k.entry(id);
+      const want = [CPUCONN, at.call_tasks[CORE], at.contest[0]][i];
+      if (((id >> 12) & 3) !== CORE) throw new FirmwareError(`H-CPU1ALONE: ${names[i]}'s task 0x${id.toString(16)} (the id word ${h8(word)}), a task of CPU ${(id >> 12) & 3}`);
+      if (!entry || entry !== want || out.has(entry)) throw new FirmwareError(`H-CPU1ALONE: ${names[i]}'s task 0x${id.toString(16)} (the id word ${h8(word)}): entry ${h8(entry ?? 0)}, not CPU 1's ${h8(want)}`);
+      out.set(entry, names[i]);
+    });
+    return out;
+  }
+  stops() {
+    const stops = new Map(), P = this.at;
+    const at = (pc, fn) => stops.set(runtime(pc), fn);
+    at(P.cache_control, ({ R }) => { R[9] += 4; return 'go'; });
+    at(P.uart, (api) => this.finish(api));
+    at(P.clear, (api) => {
+      const [from, to] = api.R;
+      if (from >>> 0 !== P.cleared[0] || to >>> 0 !== P.cleared[1] || this.clears !== 0) return api.park(`unexpected CPU 1 clear ${h8(from >>> 0)}..${h8(to >>> 0)}`);
+      this.clears++;
+      return this.finish(api);
+    });
+    at(A(0x50015A61), (api) => this.finish(api)); // kernel boot barrier
+    at(A(0x50012367), (api) => {
+      const bits = api.read(SHARED, 2);
+      api.write(SHARED, Uint8Array.of(bits[0] | 5, bits[1])); // CPUs 0 and 2
+      return 'step';
+    });
+    at(A(0x50017B86), (api) => api.park('CPU 1 kernel break'));
+    at(A(0x5001258B), (api) => api.park('unexpected CPU 1 cross-core wait'));
+    at(K_CFLUSH, (api) => { this.flushes.push(api.R[11]); return this.finish(api); });
+    at(A(0x50011825), (api) => {
+      const entry = disasm(api.R[6]), name = (this.tasks ??= this.own_tasks()).get(entry);
+      if (!name) return api.park('unknown CPU 1 task ' + h8(entry));
+      this.started.push([h8(entry), name]);
+      return 'step';
+    });
+    at(P.loop, () => { this.entered = true; return 'step'; });
+    at(P.pass, () => { this.passes++; return 'step'; });
+    // the reset request, as on every other native core: its table has [name, handler] rows, this one handlers
+    const watch = new Map();
+    coreResetWatch(this.lab, CORE, watch);
+    for (const [pc, [, fn]] of watch) stops.set(pc, fn);
+    return stops;
+  }
+  boot() {
+    const { lab, cores } = this, sim = lab.sim;
+    if (!CPU1_ALONE.includes(MODEL)) throw new FirmwareError(`H-CPU1ALONE: not run on ${MODEL} (${CPU1_ALONE.join(', ')})`);
+    const img = lab.image, cpus = ruleOf(img, 'kernelCpus', () => kernelCpus(img)), starts = ruleOf(img, `coreStarts ${cpus}`, () => coreStarts(img, cpus));
+    const release = ruleOf(img, `coreRelease ${cpus}`, () => coreRelease(img, starts));
+    if (!release) throw new FirmwareError('H-CPU1ALONE: the reset head has no release word (src/fw/facts-cores.mjs coreRelease)');
+    const P = this.at = ruleOf(img, `cpu1Boot ${cpus}`, () => cpu1Boot(img, starts, cpus));
+    if (P.ready !== CPU2_READY) throw new FirmwareError(`H-CPU1ALONE: BOOT_CPU1 sets ${h8(P.ready)}, not ${h8(CPU2_READY)}`);
+    this.standIns = [...CPU1_ALONE_STAND_INS];       // the session's own: what it runs later adds rows
+    this.clears = this.passes = 0;
+    this.entered = false;
+    // what can be refused before anything of CPU 0's is started or written
+    if (!lab.queue_bind) throw new FirmwareError('--cpu1 native: the queue bind tables are not set (H-QUEUEBIND, the mutant no-queuebind)');
+    // the fill to step over is all in this body's DRAM, and the command loop's word is in the uncached DRAM after the
+    // image, and not one the lab writes itself (the release word, by either address)
+    const end = DRAM + BOARD.dram_size, idle = P.idle - UNCACHED;
+    if (P.cleared[0] < DRAM || P.cleared[1] > end) throw new FirmwareError(`H-CPU1ALONE: init's fill ${h8(P.cleared[0])}..${h8(P.cleared[1])} is not inside the DRAM (to ${h8(end)})`);
+    if (idle < IMAGE_BASE + lab.image.length || idle + 4 > end || [release.word, release.word - UNCACHED].includes(idle)) {
+      throw new FirmwareError(`H-CPU1ALONE: the command loop's word ${h8(P.idle)} is not one of the uncached DRAM's that only CPU 1 sets`);
+    }
+    if (sim.u32(P.ready) || sim.u32(P.idle)) throw new FirmwareError('CPU 1 startup markers already set');
+    // the release word only where CPU 1's entry spins on it: 1, as the head's second store writes
+    this.released = releaseBy1(release, CORE);
+    const inputs = [...CPU0_READY, ...(this.released === null ? [] : [[this.released, 1]])];
+    const check = () => { for (const [a, value] of inputs) if (sim.u32(a) && sim.u32(a) !== value) throw new FirmwareError('unexpected CPU 0 input at ' + h8(a)); };
+    check();
+    this.cpu0_tids = startCpuLink(this.s, [[P.link[0], CPUCONN, 'CPUCONN_CPU0'], [P.link[1], P.call_tasks[0], 'CPUCALL_CPU0']], CPU0_PROXY1);
+    check();
+    for (const [a, value] of inputs) sim.word(a, value);
+    const stops = this.stops();
+    cores.onStops[CORE] = (pc, api) => stops.get(pc)?.(api) ?? api.park('unknown CPU 1 stop');
+    cores.start(starts[0].entry, 0, { stops: [...stops.keys()],
+      halts: [D(0x5002C75B), ...P.halts.map(runtime), D(0x500159F3), D(0x50015A0B)] }, CORE);
+    for (let i = 0; i < BOOT_TURNS; i++) {
+      const r = cores.turn(CPU2_QUANTUM * 50, CORE);
+      if (r.kind !== 'limit') break;
+    }
+    const st = cores.state(CORE);
+    // The first kernel sleep precedes the idle command loop. Only a later
+    // turn (after CPU 0 has progressed) can confirm that loop's announcement.
+    this.boot_result = { pc: h8(disasm(st.pc)), insns: st.insns, released: sim.u32(P.ready), idle: sim.u32(P.idle),
+      kcb: sim.u32(SHARED + 8), started: this.started.slice(), passes: this.passes, clears: this.clears };
+    // the kernel's idle spin (0x500159f3), after BOOT_CPU1 and its three starts in their order
+    const ran = this.started.map(([, name]) => name).join(' ');
+    if (st.parked || !st.halted || (st.pc >>> 0) !== D(0x500159F3) || ran !== BOOT_ORDER || this.clears !== 1 ||
+        sim.u32(P.ready) !== MAGIC || !sim.u32(SHARED + 8)) {
+      throw new FirmwareError('CPU 1 boot incomplete: ' + (st.parked ?? '') + JSON.stringify(this.boot_result));
+    }
+    cores.interleave = true;
+    lab.lt.idle_steps.push(() => this.idle_step());
+  }
+  // at the end of CPU 0's start (play.mjs play_bring_up), whose turns take core 1 on from its first idle halt: it is in
+  // its command loop, which has set its word and gone round at least once
+  confirm() {
+    const why = this.problem(), idle = this.lab.sim.u32(this.at.idle);
+    if (why) throw new FirmwareError(why);
+    if (!this.entered || this.passes < 1 || idle !== MAGIC) {
+      throw new FirmwareError(`H-CPU1ALONE: CPU 1 did not reach its command loop in the start: ${this.passes} passes, its word ${h8(this.at.idle)} = ${h8(idle)}, at ${this.status().pc}`);
+    }
   }
 }

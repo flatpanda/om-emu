@@ -987,7 +987,10 @@ node emu/bin/play.mjs --cpu1 native              # CPU 1 on a further core besid
                                                  # stand-in leaves it out): its kernel and idle loop, segment 8's
                                                  # step, its boot-stage tasks, the A53's power manager (A53 off)
                                                  # and the AV middleware init with its tasks waiting
-                                                 # (docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27)
+                                                 # (docs/hle-gaps/4.6.md 4.6.16, 4.6.17, 4.6.27). On E137,
+                                                 # E144 and E148 only with --cpu1 native, and without CPU 2:
+                                                 # its kernel, command loop and the calls CPU 0 posts to it, no
+                                                 # boot-stage tasks (4.6.37)
 node emu/bin/play.mjs --mvr native               # TAKE's MOV_COMMAND 1, 2 and 16 at the movie recorder's
                                                  # MVR_MAIN on CPU 2, with stand-ins for the through's frames
                                                  # and its image stages (H-MVRFRAME, S-MVRIMG); off by

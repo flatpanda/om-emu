@@ -6,6 +6,9 @@
 //     the halt word 0x8040, IAGR 0x8a00; cores spec 3.2, I); the lab maps the whole 64 KiB page per core (A-COREPAGE);
 //   - page 0x5000: the second core's local RAM at 0x50000000 (its early stack 0x500027fc and the 4 KiB window it copies
 //     to 0x50002000, cores spec 3.4, I); core 0 keeps the flash view there, as the lab always had it (A-COREPAGE).
+//     The option local: 0x4700 makes it page 0x47000000 instead, where the bodies without that window have it (E137,
+//     E144, E148: the early stack 0x470007fc and 6 KiB copied to 0x47000800, D; that it is per core is I, 4.6.37);
+//     core 0 keeps the board's library window there, and page 0x5000 stays shared.
 // Everything else (DRAM, the on-chip SRAM 0x97f00000, the ISC locks, every device) is one bus both cores share.
 // The interrupt controller presents the second core's bank to it (src/dev/intc.mjs enableSecond; H-CPU2GATE: at any
 // instruction).
@@ -58,7 +61,7 @@ class Ctx {
 }
 
 export class Cores {
-  constructor(m, intc, { second = 2, more = [], quantum = 2000 } = {}) {
+  constructor(m, intc, { second = 2, more = [], quantum = 2000, local = LOCAL_PAGE } = {}) {
     if (!Number.isInteger(quantum) || quantum < 1) throw new RangeError(`cores: quantum ${quantum}: a positive instruction count`);
     const others = [second, ...more];
     if (others.some((n) => !Number.isInteger(n) || n < 1) || new Set(others).size !== others.length) throw new RangeError(`cores: cores ${others}: distinct core numbers above 0`);
@@ -86,11 +89,12 @@ export class Cores {
     this.problems = [];
     this.faultNote = null;             // (address) -> what the lab knows of a faulting address, for the trap line, or null
     const c0 = this.ctx[0];
-    for (const p of [CORE_PAGE, LOCAL_PAGE]) c0.pages.set(p, pageState(p));
+    if (local !== LOCAL_PAGE && local !== 0x4700) throw new RangeError("cores: unsupported local RAM page");
+    for (const p of [CORE_PAGE, local]) c0.pages.set(p, pageState(p));
     // each other core's own pages: RAM, zero but for its core number (the hardware's register, which no code writes,
     // cores spec 2; A-COREID)
     for (const n of others) {
-      for (const [p, name] of [[CORE_PAGE, `om1.cpu${n}-sysregs`], [LOCAL_PAGE, `om1.cpu${n}-local-ram`]]) {
+      for (const [p, name] of [[CORE_PAGE, `om1.cpu${n}-sysregs`], [local, `om1.cpu${n}-local-ram`]]) {
         const keep = pageState(p), off = allocWindow(0x10000);
         setPageState(p, { list: null, rp: -1, wp: -1, wpl: -1 });
         addRegion({ base: p * 0x10000, size: 0x10000, kind: K_RAM, off, name });
@@ -99,7 +103,7 @@ export class Cores {
         if (p === CORE_PAGE) { U8[off + CORE_ID] = n; markDirty(off, 0x10000); }
       }
     }
-    setLocalPage(LOCAL_PAGE);
+    setLocalPage(local);
     intc.setIrq = (req) => this._request(0, req);
     for (const n of others) intc.enableSecond(n, (req) => this._request(n, req));
   }

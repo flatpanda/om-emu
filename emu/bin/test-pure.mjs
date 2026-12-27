@@ -121,6 +121,8 @@
 //   node emu/bin/test-pure.mjs [--facts | --no-facts]
 import { vectors } from '../test/test_vectors.mjs';
 import { coreTests } from '../test/test_core.mjs';
+import { wcoreTests } from '../test/test_wcore.mjs';
+import { ruleStoreUnits } from '../test/test_rulestore.mjs';
 import { cpuFaultUnits, heldFaultUnits } from '../test/test_cpufaults.mjs';
 import { purity } from '../test/test_pure.mjs';
 import { cache } from '../test/test_regress.mjs';
@@ -320,6 +322,11 @@ const co = coreTests();
 console.log(`core: lockstep step() vs run(1) ${co.lockstep.cases - co.lockstep.bad.length}/${co.lockstep.cases} (${co.lockstep.faults} faulting), mutant 7 caught: ${co.mutant.bad.length ? 'yes' : 'NO'}; lengths over ${co.lengths.pairs} (op, p) pairs; udf07 ${co.bsch.checks - co.bsch.bad.length}/${co.bsch.checks}`);
 co.bad.forEach((x) => console.log('  ', x));
 bad += co.bad.length;
+const wc = wcoreTests();
+console.log(`the WebAssembly loop against step() (src/core/wcore.mjs): ${wc.cases + wc.runs - wc.bad.length}/${wc.cases + wc.runs}, ${wc.ran} handlers ran`);
+[...wc.bad, ...wc.never.map((h) => `${h} never ran`)].slice(0, 20).forEach((x) => console.log('  ', x));
+bad += wc.bad.length + wc.never.length;
+report('the image rules\' kept answers (host/rulestore.mjs)', ruleStoreUnits());
 report('CPU strictness faults as named assumptions, strict and lenient (src/core/cpufaults.mjs)', cpuFaultUnits());
 report('modelcheck\'s rule for a run\'s assumption hits (checks/lib/heldfaults.mjs)', heldFaultUnits());
 const ca = cache();

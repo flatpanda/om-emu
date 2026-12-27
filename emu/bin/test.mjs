@@ -113,6 +113,8 @@
 import fs from 'node:fs';
 import { vectors } from '../test/test_vectors.mjs';
 import { coreTests } from '../test/test_core.mjs';
+import { wcoreTests } from '../test/test_wcore.mjs';
+import { ruleStoreUnits } from '../test/test_rulestore.mjs';
 import { purity } from '../test/test_pure.mjs';
 import { factsTests } from '../test/test_facts.mjs';
 import { cache } from '../test/test_regress.mjs';
@@ -181,6 +183,12 @@ if (take("core (test_core.mjs)")) {
   console.log(`core (test_core.mjs): lockstep step() vs run(1) ${co.lockstep.cases - co.lockstep.bad.length}/${co.lockstep.cases}, mutant 7 caught: ${co.mutant.bad.length ? 'yes' : 'NO'}; lengths over ${co.lengths.pairs} (op, p) pairs`);
   co.bad.forEach((x) => console.log('  ', x));
   bad += co.bad.length;
+}
+if (take("the WebAssembly loop, the rules' kept answers")) {
+  const wc = wcoreTests(), rs = ruleStoreUnits();
+  console.log(`the WebAssembly loop against step() (test_wcore.mjs): ${wc.cases + wc.runs - wc.bad.length}/${wc.cases + wc.runs}, ${wc.ran} handlers ran; the rules' kept answers (test_rulestore.mjs): ${rs.checks - rs.bad.length}/${rs.checks}`);
+  [...wc.bad, ...wc.never.map((h) => `${h} never ran`), ...rs.bad].forEach((x) => console.log('  ', x));
+  bad += wc.bad.length + wc.never.length + rs.bad.length;
 }
 if (take("decode-cache and command-line checks")) {
   const ca = cache(), cl = cli(), c2 = cli2();

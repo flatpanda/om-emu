@@ -18,13 +18,14 @@ const SOURCES = ['src/fw', 'src/lab', 'src/util', 'src/core'], KEEP = 3;
 export const ruleSources = () => SOURCES.flatMap((d) => fs.readdirSync(path.join(EMU, d)).filter((f) => f.endsWith('.mjs')).sort().map((f) => `${d}/${f}`));
 export const rulesDir = () => path.join(EMU, 'out', 'rules');
 
-export function armRules(image, imageSha, model) {
-  if (process.env.OM_RULES === 'off') return;
+// (sources, dir: a test's own; the answer's save is what the process's exit calls)
+export function armRules(image, imageSha, model, { sources = ruleSources().map((f) => path.join(EMU, f)), dir = rulesDir() } = {}) {
+  if (process.env.OM_RULES === 'off') return null;
   let map = null, file = null, fresh = false;
   const open = () => {
     const h = createHash('sha256').update(`${imageSha} ${image.length} ${process.versions.v8}\n`);
-    for (const f of ruleSources()) h.update(`${f}\n`).update(fs.readFileSync(path.join(EMU, f)));
-    file = path.join(rulesDir(), `${model}-${h.digest('hex').slice(0, 16)}.bin`);
+    for (const f of sources) h.update(`${path.basename(f)}\n`).update(fs.readFileSync(f));
+    file = path.join(dir, `${model}-${h.digest('hex').slice(0, 16)}.bin`);
     try { map = v8.deserialize(fs.readFileSync(file)); } catch { map = new Map(); }        // none yet, or half a file
     if (!(map instanceof Map)) map = new Map();
     process.on('exit', save);
@@ -32,13 +33,13 @@ export function armRules(image, imageSha, model) {
   const save = () => {
     if (!fresh) return;
     try {
-      fs.mkdirSync(rulesDir(), { recursive: true });
+      fs.mkdirSync(dir, { recursive: true });
       const tmp = `${file}.tmp-${process.pid}${isMainThread ? '' : 'w'}`;
       fs.writeFileSync(tmp, v8.serialize(map));
       fs.renameSync(tmp, file);
-      const age = (f) => fs.statSync(path.join(rulesDir(), f)).mtimeMs;
-      const old = fs.readdirSync(rulesDir()).filter((f) => f.startsWith(`${model}-`) && f.endsWith('.bin')).sort((a, b) => age(b) - age(a));
-      for (const f of old.slice(KEEP)) fs.rmSync(path.join(rulesDir(), f), { force: true });
+      const age = (f) => fs.statSync(path.join(dir, f)).mtimeMs;
+      const old = fs.readdirSync(dir).filter((f) => f.startsWith(`${model}-`) && f.endsWith('.bin')).sort((a, b) => age(b) - age(a));
+      for (const f of old.slice(KEEP)) fs.rmSync(path.join(dir, f), { force: true });
     } catch { /* no place to keep them: the next process scans again */ }
   };
   keepRules({
@@ -52,4 +53,5 @@ export function armRules(image, imageSha, model) {
       return value;
     },
   });
+  return save;
 }

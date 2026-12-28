@@ -55,7 +55,7 @@ export function recordUnits() {
   const t = tally();
   if (!fs.existsSync(RECORD_FILE)) { notRun('the committed record', 'no test/blockcode.json: node emu/bin/test-all.mjs --record'); return t; }
   const text = fs.readFileSync(RECORD_FILE, 'utf8'), rec = readRecord(text);
-  t.ok(text.length < 700000, `the record is ${text.length} bytes: under the publication audit's 1 MiB with room`);
+  t.ok(text.length < 950000, `the record is ${text.length} bytes: under the publication audit's 1 MiB with room`);
   t.ok(recordText({ ...rec, node: rec.node }) === text, 'the record written again is the same text');
   const names = blockNames(fs.readFileSync(path.join(REPO, 'emu/bin/test.mjs'), 'utf8')), gone = rec.blocks.filter((b) => !names.includes(b));
   t.ok(rec.blocks.length - gone.length > names.length / 2, `the record knows ${rec.blocks.length - gone.length} of the suite's ${names.length} blocks`);

@@ -11,7 +11,9 @@
 //                   ran on the controller, no error logged that the default does not log, and the firmware's own write,
 //                   erase and interrupt mode through the access; the bad-block replacement on a block the test marks.
 //                   Controls: a table that sends the resource block to a spare (the mutant nand-badblock) changes the
-//                   loader's table, and the sum's word off by one stops the write in the firmware's own reboot
+//                   loader's type 0 table alone; and with the sum's word off by one the firmware's check refuses a write
+//                   and reads the chip over, which stops at a page the host's extract does not hold: nothing is
+//                   programmed or erased
 //   node emu/test/test_nandctl.mjs [--session]        (OM_EMU_MODEL=E146, E147)
 import { NandController, PAGE, SPARE_BYTES, READ_NS, PAGE_NS, PROGRAM_NS, ERASE_NS, BLOCK_PAGES } from '../src/dev/nand.mjs';
 import { Clock } from '../src/dev/timer.mjs';
@@ -145,7 +147,7 @@ export async function nandctlSession() {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL_INFO, MODEL } = await import('../src/fw/model.mjs');
   const { nandDriver } = await import('../src/fw/facts.mjs');
-  if (!MODEL_INFO.res_nand) return { checks: 1, bad: ['the session tests run on a body with MODELS res_nand (E143, E146, E147)'] };
+  if (!MODEL_INFO.res_nand) return { checks: 1, bad: ['the session tests run on a body with MODELS res_nand (E143, E146, E147, E134, E139, E144, E148)'] };
   // (no nvram and no card kept: neither is in the environment the Player gets)
   const open = (nand_ctl, mutant = null) => {
     const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, audio: 'off', x_mutant: mutant },
@@ -220,11 +222,24 @@ export async function nandctlSession() {
   ok(throwsAs(() => go(0x10300, BLOCK, 0, 0x41ec0000), Error, /reset of the camera/) && JSON.stringify(nc.dev.counts) === c0, 'an erase of the resource block: the firmware asks for a reset, no command');
   try { pl.close_session(); } catch { /* the session ended in the reset */ }
 
+  // control: the table and its word no longer sum to 0. The check before a write (E143 0x50000b6e) then calls the
+  // chip's search (0x50000bf2), which reads pages the extract does not hold (X); on a whole chip the firmware would
+  // stop the camera after it and never reach the write (0x5003cc5c(1), then 0x50000bca branches to itself, D)
+  pl = open('native');
+  {
+    const c = pl.session, m = c.lab.sim, { dev, f } = c.nand_ctl, sent = () => ['program', 'erase', 'mark'].map((k) => dev.counts[k]).join(), before = sent();
+    m.write(D.sum, Uint8Array.of(...[0, 8, 16, 24].map((k) => ((m.u32(D.sum) + 1) >>> 0) >>> k)));
+    let why = null;
+    try { why = `returned ${h8(code(c.lab.call(f.access, { d0: BLOCK, d1: 0x10100, a0: buf, a1: f.area[0] }, null, null, 2000000)))}`; } catch (e) { why = `${e.constructor.name}: ${e.message}`; }
+    ok(/^NandError: NAND: 0x[0-9a-f]{8}\+2048 is not in this host's extract/.test(why) && sent() === before, `the control, the sum's word off by one: a write is refused and the chip read over: ${why.slice(0, 200)}; programs, erases and marks ${before} then ${sent()}`);
+  }
+  try { pl.close_session(); } catch { /* the session ended in the refused read */ }
+
   // control: a table that sends the resource block to a spare
   pl = null;
   let text = null;
   try { pl = open('native', 'nand-badblock'); const m = left(pl); text = m.buffers.filter(([, b], i) => !same(b, d.buffers[i][1])).map(([k]) => k).join(); pl.close_session(); } catch (e) { text = `stop: ${e.message.slice(0, 200)}`; }
-  ok(text.length > 0, `the control nand-badblock: the loader's buffers that differ, or its stop: ${text}`);
+  ok(text === 'type 0', `the control nand-badblock: the loader's type 0 table alone differs: ${text}`);
   t.control = text;
   // the option's other values
   ok(throwsAs(() => open('on'), Error, /only 'native' or 'off'/), 'nand_ctl takes native and off only');

@@ -16,7 +16,9 @@
 //   E143 SCPU block; skipped without it).
 //   node emu/test/test_stm32l4.mjs
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { Scheduler } from '../src/core/m4/periph/sched.mjs';
 import { Unmodelled } from '../src/core/m4/periph/regs.mjs';
 import { Rcc } from '../src/core/m4/periph/rcc.mjs';
@@ -66,11 +68,40 @@ function tinyImage(wait = 0xbf30) {
   return img;
 }
 
+// a synthetic image that sends the prompt on LPUART1 (CR1 UE and TE, TXE and TC polled) and, when its last frame has left,
+// reads the register at `off` of it, then branches to itself
+function promptImage(off) {
+  const img = new Uint8Array(0x400), dv = new DataView(img.buffer);
+  dv.setUint32(0, 0x20010000, true);
+  for (let n = 1; n < 99; n++) dv.setUint32(4 * n, 0x08000301, true);
+  [0x480f, 0x21ff, 0x60c1, 0x2109, 0x6001, 0xa20e,          // ldr r0,=LPUART1; BRR = 0xff; CR1 = 9; adr r2,text
+    0x7811, 0x2900, 0xd005,                                  // 30c: ldrb r1,[r2]; cmp r1,#0; beq 31e
+    0x69c3, 0x061b, 0xd5fc, 0x6281, 0x3201, 0xe7f6,          // 312: until ISR.TXE; TDR = r1; adds r2,#1; b 30c
+    0x69c3, 0x065b, 0xd5fc, 0x6803 | (off >> 2) << 6, 0xe7fe,  // 31e: until ISR.TC; ldr r3,[r0,#off]; b .
+  ].forEach((w, i) => dv.setUint16(0x300 + 2 * i, w, true));
+  dv.setUint32(0x340, 0x40008000, true);
+  img.set([...'SUB> '].map((c) => c.charCodeAt(0)), 0x344);
+  return img;
+}
+// bin/scpu.mjs: a stop in the settle time after the prompt is named (control: a register the model has)
+function scpuTool(check) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-scpu-')), file = path.join(dir, 'made-up.bin');
+  try {
+    for (const [off, status, want] of [[0x10, 1, /\[scpu\] settle: stop \(.*, pc 0x8000324\)/], [0x0c, 0, /\[scpu\] ok in/]]) {
+      fs.writeFileSync(file, promptImage(off));
+      const r = spawnSync(process.execPath, [path.join(ROOT, 'emu/bin/scpu.mjs'), file], { encoding: 'utf8', timeout: 60000 });
+      check(`scpu.mjs, LPUART1 + ${hex(off)} read after the prompt`, r.status === status && want.test(r.stderr) && r.stdout === 'SUB> \n', `exit ${r.status} ${JSON.stringify(r.stdout)} ${r.stderr.slice(0, 400)}`);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 export function stm32Units() {
   const bad = [];
   let checks = 0;
   const eq = (what, got, want) => { checks++; if (got !== want) bad.push(`${what}: ${typeof got === 'number' ? hex(got) : got} != ${typeof want === 'number' ? hex(want) : want}`); };
   const throws = (what, f, cls = Unmodelled) => { checks++; try { f(); bad.push(`${what}: no ${cls.name}`); } catch (e) { if (!(e instanceof cls)) bad.push(`${what}: ${e.message}`); } };
+
+  scpuTool((what, ok, detail) => { checks++; if (!ok) bad.push(`${what}: ${detail}`); });
 
   // ---- RCC: reset values, ready flags, the system clock switch and the clock tree
   {
@@ -123,6 +154,14 @@ export function stm32Units() {
     const c = clock(), irq = lines(), array = new Uint8Array(8 * PAGE).fill(0x5a), changes = [];
     const f = new FlashInterface({ array, sched: c.sched, irq: irq.set, hclkHz: () => 16e6, changed: (o, n) => changes.push(`${o}+${n}`) });
     const sr = () => f.read(0x10, 4) >>> 0, cr = (v) => f.write(0x14, 4, v), IE = (1 << 24) | (1 << 25);   // EOPIE ERRIE
+    // an operation just started lasts its whole time: busy without EOP one cycle before the end, EOP without BSY at it
+    const lasts = (what, seconds) => {
+      const look = () => [(sr() >>> 16) & 1, sr() & 1].join();
+      c.pass(Math.round(seconds * 16e6) - 1);
+      const before = look();
+      c.pass(1);
+      eq(`FLASH ${what}: BSY,EOP a cycle before ${seconds} s and at it`, `${before} ${look()}`, '1,0 0,1');
+    };
     eq('FLASH CR locked after reset', f.read(0x14, 4) >>> 0, 0xc0000000);
     cr(1);
     eq('FLASH CR ignores writes while locked', f.read(0x14, 4) & 1, 0);
@@ -150,8 +189,7 @@ export function stm32Units() {
     cr(IE | 1);                                                            // PG
     f.arrayWrite(3 * PAGE, 4, 0x11223344); f.arrayWrite(3 * PAGE + 4, 4, 0x55667788);
     eq('FLASH a double word programmed', [...array.subarray(3 * PAGE, 3 * PAGE + 8)].map(hex).join(' '), '0x44 0x33 0x22 0x11 0x88 0x77 0x66 0x55');
-    c.pass(Math.round(82e-6 * 16e6));
-    eq('FLASH EOP after tPROG', sr() & 1, 1);
+    lasts('a double word', 82e-6);
     f.write(0x10, 4, 1);
     f.arrayWrite(3 * PAGE, 4, 1); f.arrayWrite(3 * PAGE + 4, 4, 0);
     eq('FLASH PROGERR on a double word not erased, OPERR with ERRIE', sr() & 0xff, 8 | 2);
@@ -181,15 +219,13 @@ export function stm32Units() {
     f.write(0x10, 4, 0xc3fb);
     cr(IE | 4); cr(IE | 4 | (1 << 16));                                    // MER1, STRT
     eq('FLASH mass erase: the whole array', array.every((b) => b === 0xff), true);
-    c.pass(Math.round(22.1e-3 * 16e6));
-    eq('FLASH mass erase: EOP', sr() & 1, 1);
+    lasts('mass erase', 22.1e-3);
     f.write(0x10, 4, 1);
     cr(IE | (1 << 18));
     for (let i = 0; i < 64; i++) f.arrayWrite(ROW + 4 * i, 4, 0x01010101 * (i + 1));
     eq('FLASH fast programming: a row of 64 words', [array[ROW], array[ROW + 255]].join(), '1,64');
     eq('FLASH fast programming: BSY for the row', (sr() >>> 16) & 1, 1);
-    c.pass(Math.round(1.9e-3 * 16e6));
-    eq('FLASH fast programming: EOP', sr() & 1, 1);
+    lasts('fast programming', 1.9e-3);
     // write protection, the option registers, the lock
     const g = new FlashInterface({ array: new Uint8Array(4 * PAGE).fill(0xff), optionBytes: { [WRP1AR]: 0x00010001 } });
     g.write(0x08, 4, 0x45670123); g.write(0x08, 4, 0xcdef89ab);
@@ -208,6 +244,20 @@ export function stm32Units() {
     eq('FLASH CR.LOCK set by a write', g.read(0x14, 4) >>> 31, 1);
     g.write(0x14, 4, 1);
     eq('FLASH a locked CR ignores writes', g.read(0x14, 4) & 1, 0);
+    // a wrong key sequence: no key pair unlocks until a reset
+    const keys = (off, ...ks) => { for (const k of ks) g.write(off, 4, k); }, bit = (n) => (g.read(0x14, 4) >>> n) & 1;
+    keys(0x08, 0x45670123, 0xcdef89ab);
+    eq('FLASH CR unlocked again after a software lock', bit(31), 0);
+    keys(0x0c, 0x08192a3b, 0x08192a3b, 0x08192a3b, 0x4c5d6e7f);
+    eq('FLASH a wrong OPTKEYR sequence: OPTLOCK stays set', [bit(30), bit(31)].join(), '1,0');
+    keys(0x08, 0x12345678, 0x45670123, 0xcdef89ab);
+    eq('FLASH a wrong KEYR sequence: LOCK stays set', bit(31), 1);
+    g.write(0x10, 4, 0xc3fb);
+    g.array[0] = 0; g.write(0x14, 4, 2); g.write(0x14, 4, 2 | (1 << 16));
+    eq('FLASH a page erase after it is ignored', g.array[0], 0);
+    g.reset();
+    keys(0x08, 0x45670123, 0xcdef89ab); keys(0x0c, 0x08192a3b, 0x4c5d6e7f);
+    eq('FLASH after a reset both unlock', [bit(31), bit(30)].join(), '0,0');
   }
 
   // ---- the bus: a ROM region's writes through its handler; a change reported at one address is seen at both, the
@@ -234,8 +284,12 @@ export function stm32Units() {
     gpio.onChange((port, pin, level) => exti.gpio(port, pin, level));
     const outs = [];
     gpio.onOutput((port, pin, level) => outs.push(`${port}:${pin}=${level}`));
-    eq('GPIOC analog after reset: IDR reads 0', pc.read(0x10, 4), 0);
+    gpio.drive('PC13', 1);
+    eq('GPIOC analog after reset: a driven pin reads 0', pc.read(0x10, 4), 0);
     pc.write(0x00, 4, 0xffffffff & ~(3 << 26));                          // PC13 input
+    eq('GPIO the same pin as an input reads its level', (pc.read(0x10, 4) >>> 13) & 1, 1);
+    gpio.drive('PC13', -1);
+    eq('GPIO an input neither driven nor pulled reads 0', (pc.read(0x10, 4) >>> 13) & 1, 0);
     pc.write(0x0c, 4, 1 << 26);                                          // pull-up
     eq('GPIO input with pull-up reads 1', (pc.read(0x10, 4) >>> 13) & 1, 1);
     pc.write(0x00, 4, (pc.read(0x00, 4) & ~(3 << 4)) | (1 << 4));        // PC2 output
@@ -294,22 +348,28 @@ export function stm32Units() {
     eq('LPUART second byte out', out[1], 0x42);
     eq('LPUART TC after the last frame', (u.read(0x1c, 4) >>> 6) & 1, 1);
     u.receive([0x68, 0x69]);
-    c.pass(1389);
+    c.pass(1388);
+    eq('LPUART RXNE clear before one frame', (u.read(0x1c, 4) >>> 5) & 1, 0);
+    c.pass(1);
     eq('LPUART RXNE after one frame', (u.read(0x1c, 4) >>> 5) & 1, 1);
     eq('LPUART IRQ 70 with RXNEIE', irq.get(70), true);
     eq('LPUART RDR', u.read(0x24, 4), 0x68);
     eq('LPUART reading RDR clears RXNE', (u.read(0x1c, 4) >>> 5) & 1, 0);
     c.pass(1389);
     eq('LPUART the next byte', u.read(0x24, 4), 0x69);
-    c.pass(1389);
+    c.pass(1388);
+    eq('LPUART IDLE clear before a frame has passed', (u.read(0x1c, 4) >>> 4) & 1, 0);
+    c.pass(1);
     eq('LPUART IDLE a frame after the last byte', (u.read(0x1c, 4) >>> 4) & 1, 1);
     throws('LPUART hardware flow control', () => u.write(0x08, 4, 1 << 9));
+    throws('LPUART character match interrupt', () => u.write(0x00, 4, (1 << 14) | 0x0d));
     const usart = new Usart({ name: 'USART2', sched: c.sched, irq: irq.set, irqn: 38, kernelHz: () => 16e6, hclkHz: () => 16e6, onTx: (b) => out.push(b) });
     usart.write(0x0c, 4, 1667);                                          // 9600
     usart.write(0x00, 4, 0x140d);                                        // UE RE TE, PCE even, M0: 9-bit words (the image's)
     usart.write(0x28, 4, 0x07); usart.write(0x28, 4, 0x35);
     c.pass(2 * 11 * 1667 + 10);
     eq('USART 9-bit words with even parity on the line', out.slice(-2).map(hex).join(' '), '0x107 0x35');
+    throws('USART receiver timeout', () => usart.write(0x04, 4, 1 << 23));
   }
 
   // ---- DMA: memory to memory, and a peripheral's request
@@ -422,6 +482,11 @@ export function stm32Units() {
     eq('I2C slave: the byte written ahead stays in TXDR (TXE 0)', isr() & 1, 0);
     i2c.write(0x18, 4, 1);
     eq('I2C slave: ISR.TXE flushes it', isr() & 1, 1);
+    { const t = new I2c({ name: 'I2C2', sched: c.sched, irq: irq.set, irqs: [33, 34], kernelHz: () => 16e6, hclkHz: () => 16e6 });
+      t.write(0x14, 4, 0x0fff0fff);
+      eq('I2C TIMEOUTR with no timeout enabled', t.read(0x14, 4), 0x0fff0fff);
+      throws('I2C bus timeouts: TIMOUTEN', () => t.write(0x14, 4, 1 << 15));
+      throws('I2C bus timeouts: TEXTEN', () => t.write(0x14, 4, 1 << 31)); }
     throws('I2C slave: a 10-bit own address', () => { i2c.write(0x08, 4, (1 << 15) | (1 << 10) | 0x42); i2c.masterTransfer({ addr: 0x21 }); c.pass(2000); });
   }
 
@@ -434,8 +499,12 @@ export function stm32Units() {
     spi.write(0x0c, 1, 0xa1); spi.write(0x0c, 1, 0xa2); spi.write(0x0c, 1, 0xa3);
     eq('SPI TXE clear with the FIFO more than half full', (spi.read(0x08, 4) >>> 1) & 1, 0);
     eq('SPI the master shifts the FIFO out in order', [spi.exchange(1), spi.exchange(2)].join(','), '161,162');
-    eq('SPI RXNE with one byte (FRXTH)', spi.read(0x08, 4) & 1, 1);
+    eq('SPI RXNE with two bytes', spi.read(0x08, 4) & 1, 1);
     eq('SPI DR byte read', spi.read(0x0c, 1), 1);
+    eq('SPI RXNE with one byte (FRXTH 1)', spi.read(0x08, 4) & 1, 1);
+    spi.write(0x04, 4, 0x0700);
+    eq('SPI RXNE clear with one byte (FRXTH 0)', spi.read(0x08, 4) & 1, 0);
+    spi.write(0x04, 4, 0x1700);
     for (const b of [3, 4, 5, 6]) spi.exchange(b);                        // the receive FIFO full with 2..5: 6 is lost
     eq('SPI OVR with the receive FIFO full', (spi.read(0x08, 4) >>> 6) & 1, 1);
     eq('SPI OVR kept by an SR read alone', (spi.read(0x08, 4) >>> 6) & 1, 1);
@@ -448,20 +517,23 @@ export function stm32Units() {
   // ---- a timer: the update rate from PSC / ARR, a compare at CCR1 0
   {
     const c = clock(), irq = lines();
-    let ups = 0;
     const t = new Timer({ name: 'TIM15', bits: 16, channels: 2, sched: c.sched, irq: (n, h) => { irq.set(n, h); }, irqs: { up: 24, cc: 24 }, clockHz: () => 16e6, hclkHz: () => 16e6 });
     t.write(0x28, 4, 15); t.write(0x2c, 4, 999); t.write(0x14, 4, 1);    // 1 MHz, 1000 ticks: 1 kHz; UG loads PSC
     t.write(0x10, 4, 0);
     t.write(0x0c, 4, 1 | 2);                                              // UIE CC1IE
     t.write(0x00, 4, 1);
-    for (let i = 0; i < 10; i++) {
-      c.pass(16000);
-      if (t.read(0x10, 4) & 1) { ups++; t.write(0x10, 4, ~1); }
+    const seen = [], sr = () => t.read(0x10, 4) & 3;
+    for (let i = 0; i < 10; i++) {                                         // SR (CC1IF UIF) and the IRQ a cycle before each period's end, at it, and cleared
+      c.pass(15999);
+      const before = `${sr()}${+irq.get(24)}`;
+      c.pass(1);
+      const at = `${sr()}${+irq.get(24)}`;
+      t.write(0x10, 4, ~3);
+      seen.push(`${before} ${at} ${sr()}${+irq.get(24)}`);
     }
-    eq('TIM update every 1 ms at 16 MHz with PSC 15, ARR 999', ups, 10);
-    eq('TIM CC1IF at CCR1 0 each period', (t.read(0x10, 4) >>> 1) & 1, 1);
-    eq('TIM IRQ 24', irq.get(24), true);
-    eq('TIM CNT runs', t.read(0x24, 4) < 1000, true);
+    eq('TIM update, CC1IF at CCR1 0 and IRQ 24 every 1 ms at 16 MHz with PSC 15, ARR 999, and not before', [...new Set(seen)].join(), '00 31 00');
+    c.pass(8000);
+    eq('TIM CNT half way through the period', t.read(0x24, 4), 500);
     throws('TIM centre-aligned counting', () => t.write(0x00, 4, 1 | (1 << 5)));
   }
   // ---- timer slave modes: gated on TI1FP1, trigger on TI2FP2, external clock 1 from another timer's TRGO, encoder
@@ -561,6 +633,30 @@ export function stm32Units() {
     eq('RTC wake-up: the next period ends 1 s later', (rtc.read(0x0c, 4) >>> 10) & 1, 1);
   }
 
+  // ---- RTC: an alarm on one second is raised once, however the calendar is read in between (each read leaves a fraction of
+  // a clock period behind, and the second's event may come one rounding error early)
+  {
+    let x = 12345, twice = 0, missed = 0, late = 0;
+    const rnd = (n) => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return (x >>> 8) % n; };
+    for (let i = 0; i < 200; i++) {
+      const c = clock(), rises = [];
+      let level = false;
+      const exti = { line: (n, l) => { if (n === 18) { if (l && !level) rises.push(c.sched.now()); level = l; } } };
+      const rtc = new Rtc({ sched: c.sched, exti, rtcHz: () => 32768, hclkHz: () => 16e6, dbp: () => true });
+      rtc.write(0x24, 4, 0xca); rtc.write(0x24, 4, 0x53);
+      rtc.write(0x1c, 4, 0x80000003);                                     // ALRMAR 00:00:03, any date
+      rtc.write(0x08, 4, (1 << 8) | (1 << 12));                           // ALRAE ALRAIE
+      for (let s = 0; s < 6; s++) {
+        const at = [rnd(16e6), rnd(16e6), rnd(16e6), 16e6].sort((a, b) => a - b);
+        let t = 0;
+        for (const k of at) { c.pass(k - t); t = k; rtc.read(0x00, 4); if (level) rtc.write(0x0c, 4, ~((1 << 8) | (1 << 7))); }   // ALRAF cleared, as a handler does
+      }
+      if (rises.length > 1) twice++;
+      if (rises.length === 0) missed++; else if (Math.abs(rises[0] - 48e6) > 2) late++;
+    }
+    eq('RTC alarm A raised once, at its second, over 200 runs with reads at any cycle (twice, missed, late)', [twice, missed, late].join(), '0,0,0');
+  }
+
   // ---- ADC: the power-up sequence and a single conversion
   {
     const c = clock(), irq = lines();
@@ -571,11 +667,20 @@ export function stm32Units() {
     adc.write(0x30, 4, 9 << 6);                                           // one conversion: channel 9
     adc.write(0x04, 4, 4);                                                // EOCIE
     adc.write(0x08, 4, 0x10000005);                                       // ADSTART
-    c.pass(1000);
+    c.pass(199);
+    eq('ADC no EOC before the conversion time (200 cycles)', adc.read(0x00, 4) & 0xc, 0);
+    c.pass(1);
     eq('ADC EOC and EOS', adc.read(0x00, 4) & 0xc, 0xc);
     eq('ADC IRQ 18', irq.get(18), true);
     eq('ADC DR the channel\'s value', adc.read(0x40, 4), 0x7ab);
     eq('ADC ADSTART clear after a single sequence', (adc.read(0x08, 4) >>> 2) & 1, 0);
+    // what would give another result than this model's conversion is refused at the start; E143's CFGR is not
+    const start = (off, v) => { const a = new Adc({ sched: c.sched, irq: irq.set }); a.write(0x08, 4, 0x10000001); a.write(off, 4, v); a.write(0x08, 4, 0x10000005); return a; };
+    for (const [what, off, v] of [['auto-delay', 0x0c, 1 << 14], ['discontinuous mode', 0x0c, 1 << 16], ['analog watchdog 1', 0x0c, 1 << 23], ['automatic injection', 0x0c, 1 << 25],
+      ['a hardware trigger', 0x0c, 1 << 10], ['oversampling', 0x10, 1], ['analog watchdog 2', 0xa0, 2], ['analog watchdog 3', 0xa4, 2], ['a channel offset', 0x6c, 1 << 31], ['a differential input', 0xb0, 2]]) throws(`ADC ${what}`, () => start(off, v));
+    const run = start(0x0c, 0x80002000);
+    eq('ADC continuous mode starts', (run.read(0x08, 4) >>> 2) & 1, 1);
+    throws('ADC a watchdog enabled while converting', () => run.write(0x0c, 4, 0x80802000));
   }
 
   // ---- the machine on a synthetic image: the low-power modes and flash programming (register sequences as the

@@ -172,10 +172,12 @@ export class Timer {
   }
   // The us clock (channel 33 on E143): a down-counter from its reload, one count per lab microsecond since its load
   // (A-USLAB, USMODE 1, the default from the reset: A-TMR-2, the hardware's free-running counter at 1 MHz), and at
-  // least one count past the last CPU read (H-USCOUNT's rule): CPU execution takes no lab time, so a busy wait on the
-  // clock inside one lab instant still ends, after as many reads as its microseconds, and the counts it ran ahead are
-  // not counted again once lab time passes them. USMODE 0 is H-USCOUNT alone (one count per CPU read, lab time
-  // ignored); mutant 30 ignores lab time in USMODE 1 too. Returns the count the next CPU read gets.
+  // least one count past the last CPU read (H-USCOUNT's rule). On lab time (time null, the default until 2026-12-03)
+  // CPU execution takes no lab time, so without that rule a busy wait on the clock inside one lab instant would not
+  // end; with it, it ends after as many reads as its microseconds, and the counts it ran ahead are not counted again
+  // once lab time passes them. On machine time, the default since, each instruction moves the lab clock too.
+  // USMODE 0 is H-USCOUNT alone (one count per CPU read, lab time ignored); mutant 30 ignores lab time in
+  // USMODE 1 too. Returns the count the next CPU read gets.
   usCount() {
     const lab = this.dget(D.USMODE) === 1 && this.m.mutant !== MUT_USLAB_NO_TIME ? Math.floor((this.clock.t - this.usBase) / 1000) : 0;
     return Math.max(lab, this.usLast + 1);

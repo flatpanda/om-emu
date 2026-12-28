@@ -6,6 +6,8 @@
 //                                    cached view, the loop with interrupts on, a context the harness made with PSW 0, no
 //                                    strict option; IrqHold alone: an interrupt handler at IM 0 counted, a stand-in's
 //                                    return (the same PSW) going on, a hold still open named so in the doc
+//                       restore      what irq-held, torn-code, kind-swap and the cache's model follow goes back with a
+//                                    snapshot, the hold also with a nested run's context (cpuContext)
 //                       torn-code    an instruction over two lines whose bytes on both sides were stored; controls: one
 //                                    within a line, a store on one side alone, a store of the bytes already there; the
 //                                    same of a ret, which the core's WebAssembly loop held decoded before the stores
@@ -76,17 +78,19 @@ export async function strictOpsUnits() {
   const read = (at, a) => put(at, [...LDW(a), ...RET]), write = (at, a, v) => put(at, [...D0(v), ...STW(a), ...RET]);
   const start = read(0x4000, word(1, 1)), end = read(0x4010, word(4, 1)), swap = write(0x4020, word(2, 1), 0x60001234), other = write(0x4040, word(2, 5), 0x60001234), again = write(0x4060, word(2, 1), fnOf(2, 1));
 
+  const fill = read(0x4080, DATA + 0x200), behind = write(0x4090, U(DATA + 0x200), 0x12345678);
+
   const DONE = B + 0x100;                 // the return address: a nop the machine breaks at
-  const machine = (strict = true) => {
-    const log = strict ? new StrictLog({ model: 'T', allow: { T: [] } }) : null;
+  const machine = (strict = true, cache = null) => {
+    const log = strict ? new StrictLog({ model: 'T', allow: { T: [] }, cache }) : null;
     const m = createMachine({ rom, insnLimit: 0, time: null, strict: log?.arm({ rom, base: B, end: B + SIZE, dram: 0x10000000 }) ?? null });
     m.setBreakpoints([DONE]);
-    const run = (pc, psw = 0x0f00) => {   // as a function a task calls: IE on, IM 7
+    const run = (pc, psw = 0x0f00, budget = Infinity) => {   // as a function a task calls: IE on, IM 7; budget: halted after it
       const r = m.getRegs();
       r[9] = pc; r[10] = psw; r[8] = DATA + 0x1000; r[11] = DONE;
       m.dbgWrite(DATA + 0x1000, new Uint8Array([...le(DONE), ...le(DONE)]));   // (the second: ret's with a frame of 4)
       m.setRegs(r);
-      m.cont();
+      if (m.cont({ budget }) === 'paused') { m.halt(); return; }
       if (m.getRegs()[9] >>> 0 !== DONE) bad.push(`the routine at ${h8(pc)} ended at ${h8(m.getRegs()[9])}`);
     };
     return { m, log, run };
@@ -121,6 +125,47 @@ export async function strictOpsUnits() {
     ok(got.length === 1, `IrqHold: a PSW the harness set drops the hold: ${JSON.stringify(got)}`);
     w.hook(0x0700, 0x50, 9000, 0);
     ok(w.open(9600)?.ns === 1200 && w.open(9600).end === undefined, 'IrqHold: a hold not ended is read as open');
+  }
+  // what the watches follow goes back with the machine: a restore, and a nested run's context (src/debug/call.mjs)
+  {
+    const n = (l, cls) => found(l, cls).map((f) => f.n).join(), us = (l) => found(l, 'irq-held').every((f) => f.us >= 1000 && f.us < 1100);
+    const psw = (m) => m.getRegs()[10];   // the PSW as it stands, flags included: another one written drops a hold (IrqHold.set)
+    const a = machine();
+    a.run(short);
+    const s0 = a.m.snapshot();
+    a.run(open); a.run(long, 0x0f00, LONG);
+    a.m.restore(s0);
+    ok(found(a.log).length === 0, `irq-held: nothing found before the restore: ${JSON.stringify(found(a.log))}`);
+    a.run(long, psw(a.m));
+    ok(n(a.log, 'irq-held') === '1' && us(a.log), `irq-held after a restore from inside a later hold: its own length: ${JSON.stringify(found(a.log))}`);
+    const b = machine();
+    b.run(short); b.run(long, 0x0f00, LONG);
+    const s1 = b.m.snapshot();
+    b.m.cont(); b.m.restore(s1); b.m.cont();
+    ok(n(b.log, 'irq-held') === '2' && us(b.log), `irq-held: a hold open in the snapshot goes on after the restore: ${JSON.stringify(found(b.log))}`);
+    const nested = (m) => { const c = m.cpuContext(), r = m.getRegs(); r[10] = 0; m.setRegs(r); m.setCpuContext(c); };
+    const c = machine();
+    c.run(short); nested(c.m); c.run(long, psw(c.m));
+    ok(n(c.log, 'irq-held') === '1' && us(c.log), `irq-held: the first hold after a nested run with PSW 0: ${JSON.stringify(found(c.log))}`);
+    c.run(long, 0x0f00, LONG); nested(c.m); c.m.cont();
+    ok(n(c.log, 'irq-held') === '2' && us(c.log), `irq-held: a nested run inside a hold: ${JSON.stringify(found(c.log))}`);
+    const d = machine(), s2 = d.m.snapshot();
+    d.run(both);
+    const s3 = d.m.snapshot(), first = n(d.log, 'torn-code');
+    d.m.restore(s2); d.run(B + CROSS);
+    ok(first === '1' && n(d.log, 'torn-code') === '1', `torn-code: the stores a restore took back are not counted: ${JSON.stringify(found(d.log))}`);
+    d.m.restore(s3); d.run(B + CROSS);
+    ok(n(d.log, 'torn-code') === '2', `torn-code: those in the snapshot are: ${JSON.stringify(found(d.log))}`);
+    const e = machine(), s4 = e.m.snapshot();
+    e.run(start); e.m.restore(s4); e.run(swap);
+    ok(found(e.log, 'kind-swap').length === 0, `kind-swap: a start a restore took back: ${JSON.stringify(found(e.log))}`);
+    const f = machine(true, true);
+    f.run(fill); f.run(behind);
+    const s5 = f.m.snapshot();
+    f.run(fill); f.run(fill);
+    const once = n(f.log, 'cache-stale-read');
+    f.m.restore(s5); f.run(fill);
+    ok(once === '1' && n(f.log, 'cache-stale-read') === '2', `cache-stale-read: the cache's lines go back with the memory: ${once} ${JSON.stringify(found(f.log))}`);
   }
   // torn-code
   {

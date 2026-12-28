@@ -27,7 +27,7 @@
 //     W (0x000b, EV_PRESS_ZOOMDOWN_KEY) back to 4.5 mm; a focal length asked between two steps, the nearest
 //     the getter at every zoom step: the 21 focal lengths the session read from the firmware's table (play.mjs builtinSteps)
 //     the lens's lever refused as a scene input: the zoom is the keys'; the exposure plan's aperture and the live view at
-//     either end; the log replayed
+//     either end, the test chart's squares four times the size; the log replayed
 //   zoomNative (E118, E143 and E148, the 12-50 on the native lens, S-LENSMCU): the plan after the zoom is the one an input made later
 //     gives, by the lever and by the slider, at either end (the lens tells its step up to 100 ms late); the log replayed
 //   zoomAway (E118, E143 and E148, the 12-50 on the native lens): the start's plan, whose run moves the lens to the scene's focal length,
@@ -38,6 +38,8 @@
 //   node emu/test/test_zoom.mjs [--units] [--session] [--manual] [--builtin] [--native] [--away]     (OM_EMU_MODEL: E118 for
 //       the first two sessions, one of the three for --builtin, E143 or E148 for --native and --away; without an option, the units
 //       and every session, a process each)
+import { partNamed, spawnPool } from './testrun.mjs';
+
 const J = (v, f) => JSON.stringify(v, f);
 const round = (_, v) => (typeof v === 'number' ? +v.toFixed(9) : v);
 const POWER = ['olympus-12-50-3.5-6.3', 'olympus-14-42-3.5-5.6-ez', 'panasonic-14-42-3.5-5.6-pz', 'panasonic-45-175-4-5.6-pz'];
@@ -90,13 +92,13 @@ async function player(over = {}, lens = undefined) {
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
   // seen: at each input's log entry, before its frame (which ends at a boundary a replay may put off)
-  const card = new SdCard(), clock = { t: 1000 }, seen = [], errors = [];
+  const card = new SdCard(), clock = { t: 1000 }, seen = [], errors = [], shown = {};      // shown: the newest composite
   const state = (pl) => { const s = pl.session; return [s.lab.lab_time(), s.scene?.lens.focal_mm ?? null, s.camapp.zoom ?? null, s.camapp.plan?.av ?? null]; };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'wall', a15: 'on', out: '<out>', no_wait_on_error: true, ...over },
     { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => clock.t, card: { open: () => card, save() {} }, ...(lens ? { lens } : {}),
-      onLogEntry: (e) => seen.push([e.input, e.lab_ns, ...state(pl)]), onResult: (r) => { if (r?.error) errors.push(r.error); } });
+      onFrame: (w, h, px) => Object.assign(shown, { w, h, px: px.slice() }), onLogEntry: (e) => seen.push([e.input, e.lab_ns, ...state(pl)]), onResult: (r) => { if (r?.error) errors.push(r.error); } });
   let seq = 0;
-  const h = { pl, seen, errors, state: () => state(pl), path: [],
+  const h = { pl, seen, errors, shown, state: () => state(pl), path: [],
     tick() { clock.t += 0.05; pl.tick(); h.path.push(state(pl)); },
     run(ms) { for (const end = clock.t + ms / 1000; clock.t < end;) h.tick(); },
     input(inp) { pl.enqueue({ ...inp, seq: ++seq, t_wall: clock.t }); h.tick(); } };
@@ -104,6 +106,22 @@ async function player(over = {}, lens = undefined) {
   return h;
 }
 const scene = (change) => ({ type: 'scene', change });
+// The steps between dark and light along a row of a composite, the median of rows in the test chart's squares, between
+// the icons at the left and the AF frame (0 there with the live view off): the smaller the squares, the more
+const chartSteps = ({ w, h, px }) => {
+  const counts = [];
+  for (let y = Math.round(0.42 * h); y < 0.56 * h; y += 3) {
+    const luma = Array.from({ length: Math.round(0.33 * w) }, (_, i) => px[4 * (y * w + Math.round(0.1 * w) + i)]), lo = Math.min(...luma), hi = Math.max(...luma);
+    let light = null, n = 0;
+    for (const v of hi - lo > 20 ? luma : []) {
+      const now = v > lo + 0.65 * (hi - lo) ? true : v < lo + 0.35 * (hi - lo) ? false : light;
+      if (light !== null && now !== light) n++;
+      light = now;
+    }
+    counts.push(n);
+  }
+  return counts.sort((a, b) => a - b)[counts.length >> 1];
+};
 // a process each: the option, the model, the lens asked for
 export const SESSIONS = [['--session', 'E118', 'olympus-12-50-3.5-6.3'], ['--manual', 'E118', 'olympus-12-40-2.8'], ['--builtin', 'E145'], ['--builtin', 'E129'], ['--builtin', 'E132'], ['--native', 'E143', 'olympus-12-50-3.5-6.3'],
   ['--away', 'E143', 'olympus-12-50-3.5-6.3'],
@@ -198,10 +216,14 @@ export async function zoomBuiltin() {
   h.input(scene({ zoom_drive: 1 }));
   ok(/own keys/.test(h.pl.input_error ?? '') && focal() === L.zoom[11], `the lever as a scene input refused: ${J(h.pl.input_error)}`);
   // the firmware's plan follows the zoom (docs/model-survey.md findings 168 and 175), and so does the live view's frame
-  h.input(scene({ liveview: true, ev: 8, focal_mm: 4.5 })); h.run(100);
-  const wide = [cam.plan.av, h.pl.frame?.[3]];
-  h.input(scene({ focal_mm: 18 })); h.run(100);
-  ok(wide[0] === 530 && cam.plan.av === 1198 && wide[1] && h.pl.frame[3] !== wide[1], `EV 8, 4.5 and 18 mm: the plan's Av 530 and 1198, another frame: ${J([wide, cam.plan.av, h.pl.frame?.[3]])}`);
+  h.input(scene({ liveview: true, ev: 8, focal_mm: 4.5, preset: 'chart' })); h.run(300);
+  const wide = [cam.plan.av, chartSteps(h.shown)];
+  h.input(scene({ focal_mm: 18 })); h.run(300);
+  const tele = [cam.plan.av, chartSteps(h.shown)];
+  h.input(scene({ liveview: false })); h.run(300);
+  const none = chartSteps(h.shown);
+  ok(wide[0] === 530 && tele[0] === 1198, `EV 8, 4.5 and 18 mm: the plan's Av 530 and 1198: ${J([wide[0], tele[0]])}`);
+  ok(wide[1] >= 10 && tele[1] >= 2 && Math.abs(wide[1] / tele[1] - 4) <= 1 && none === 0, `the chart's squares in the live view four times as large at 18 mm: ${wide[1]} and ${tele[1]} steps along a row, ${none} with the live view off`);
   h.run(100);
   ok(h.pl.phase === 'running', `the session running: ${h.pl.phase} ${J(h.pl.error)}`);
   const log = JSON.parse(J(h.pl.log)), live = h.seen.map(([inp, ...v]) => [inp.type, inp.id ?? null, ...v]);
@@ -279,23 +301,20 @@ export async function zoomManual() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const { spawn } = await import('node:child_process');
   const argv = process.argv.slice(2), all = argv.length === 0, model = process.env.OM_EMU_MODEL ?? 'E118';
+  const parts = { '--units': ['the zoom motor', zoomUnits], '--session': [`the zoom motor on ${model}, the 12-50`, zoomSession], '--manual': [`the zoom motor on ${model}, the 12-40`, zoomManual],
+    '--builtin': [`the zoom motor on ${model}, its built-in lens`, zoomBuiltin], '--native': [`the zoom motor on ${model}, the native lens`, zoomNative],
+    '--away': [`the zoom off the shooting screen on ${model}, the native lens`, zoomAway] };
+  partNamed(argv, Object.keys(parts));
   let n = 0;
   const say = (what, t) => { console.log(`${what}: ${t.checks - t.bad.length}/${t.checks}`); t.bad.forEach((x) => console.log('  ', x)); n += t.bad.length; };
-  if (all || argv.includes('--units')) say('the zoom motor', await zoomUnits());
-  if (argv.includes('--session')) say(`the zoom motor on ${model}, the 12-50`, await zoomSession());
-  if (argv.includes('--manual')) say(`the zoom motor on ${model}, the 12-40`, await zoomManual());
-  if (argv.includes('--builtin')) say(`the zoom motor on ${model}, its built-in lens`, await zoomBuiltin());
-  if (argv.includes('--native')) say(`the zoom motor on ${model}, the native lens`, await zoomNative());
-  if (argv.includes('--away')) say(`the zoom off the shooting screen on ${model}, the native lens`, await zoomAway());
+  for (const [flag, [what, run]] of Object.entries(parts)) if (all ? flag === '--units' : argv.includes(flag)) say(what, await run());
   if (all) {                                             // each session in a process of its own: the model and the lens are fixed at the start
-    const one = ([flag, model, lens = '']) => new Promise((res) => {
-      const c = spawn(process.execPath, [new URL(import.meta.url).pathname, flag], { env: { ...process.env, OM_EMU_MODEL: model, OM_EMU_LENS_MODEL: lens } });
-      let out = '';
-      c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
-      c.on('close', (code) => { process.stdout.write(out); if (code) n += 1; res(); });
-    });
+    const one = async ([flag, model, lens = '']) => {
+      const r = await spawnPool(process.execPath, [new URL(import.meta.url).pathname, flag], { env: { ...process.env, OM_EMU_MODEL: model, OM_EMU_LENS_MODEL: lens } });
+      process.stdout.write(r.stdout + r.stderr);
+      if (r.status !== 0) { n += 1; console.log(`${flag} ${model}: exit status ${r.status}, signal ${r.signal}`); }
+    };
     await Promise.all(SESSIONS.map(one));
   }
   process.exit(n ? 1 : 0);

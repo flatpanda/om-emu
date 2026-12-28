@@ -3,10 +3,13 @@
 // a callback; PER_PCNT's task (its queue is named QPERPCONT) counts each channel's users, drives the channel's pin with
 // the waits its table gives and calls back. The lens's power-on waits for that callback. Both run natively here:
 //   H-RAILSTART  the task's init, which the boot calls, and the static task started, as the boot's task start would
-//   S-PWRIC      the power IC at the far end of PER_SIO's channel 11 (behind S-SIOIIC, src/lab/sio.mjs), to which the
-//                task writes a table of registers when it starts. The model keeps what is written, one register and one
-//                byte a write; a read, another address or another length stops the session. What the registers do is not
-//                read (?), and no rail's voltage is modelled: a channel that is on is a pin that is high
+//   S-PWRIC      the power IC at the far end of PER_SIO's channel for it (fact rail_control.channel, behind S-SIOIIC,
+//                src/lab/sio.mjs), to which the task writes a table of registers when it starts. The model keeps what is
+//                written, one register and one byte a write; a read, another address or another length stops the
+//                session. What the registers do is not read (?), and no rail's voltage is modelled: a channel that is on
+//                is a pin that is high
+// On E134 the IC and three of the channels are its sub-CPU's, asked with commands 0x10 and 0x91 (S-SCPUDEV,
+// src/lab/scpudev.mjs; docs/model-survey.md finding 220): no S-PWRIC there
 import { FirmwareError, disasm } from './hle.mjs';
 import { SioBus } from './sio.mjs';
 import { indexPages, allowPage } from './shoe.mjs';
@@ -15,7 +18,7 @@ import { bytesHex } from '../util/bytes.mjs';
 
 export class RailError extends FirmwareError {}
 
-export const PWRIC_ADDRESS = 0x30, PWRIC_CHANNEL = 11;
+export const PWRIC_ADDRESS = 0x30;
 
 export class PowerIc {
   constructor() { this.label = 'S-PWRIC'; this.address = PWRIC_ADDRESS; this.regs = new Map(); }
@@ -30,29 +33,32 @@ export class PowerIc {
 }
 
 // s: the PlaySession, its deferred calls and PER_SIO's channel map set (H-SIOMAP), its S-SIOIIC bus up where the body has
-// sio_devices; f: fact rail_control {init, task, sio_regs}; start(entry, label): starts the static task with that entry
+// sio_devices; f: fact rail_control {init, task, sio_regs, channel}; start(entry, label): starts the static task with that entry
 // and gives its id. Returns {tid, chip}
 export function startRails(s, f, start) {
   if (!s.sio && !s.sio_map) throw new RailError('H-RAILSTART: PER_SIO\'s channel map is not set (H-SIOMAP)');
-  const chip = new PowerIc(), { lab } = s, e0 = lab.kernel.errors.length;
-  if (s.sio) s.sio.attach(PWRIC_CHANNEL, chip);            // the bus of the body's own sio_devices (sio_bring_up)
-  else { s.sio = new SioBus(lab, [{ channel: PWRIC_CHANNEL, device: chip }]); s.sio.bring_up(true); }
+  const { lab } = s, e0 = lab.kernel.errors.length, own = f.channel === null, chip = own ? null : new PowerIc();
+  // E134's IC is its sub-CPU's (fact rail_control.channel null), which the task asks for it (S-SCPUDEV's 0x10 and 0x91)
+  if (own) { if (!lab.scpu_dev) throw new RailError('H-RAILSTART: the rails are the sub-CPU\'s, and no sub-CPU runs'); }
+  else if (s.sio) s.sio.attach(f.channel, chip);            // the bus of the body's own sio_devices (sio_bring_up)
+  else { s.sio = new SioBus(lab, [{ channel: f.channel, device: chip }]); s.sio.bring_up(true); }
   // the channel's controller index's registers, which PER_SIO's IIC configuration writes, allowed in the lab stub: on the
   // E144 family's board a row holds two pages, the channel's own and its port's
-  const { pages } = indexPages(lab.sim, ...f.sio_regs, s.sio.indices[PWRIC_CHANNEL]);
-  if (!pages.length) throw new RailError(`H-RAILSTART: no registers for channel ${PWRIC_CHANNEL}`);
+  const { pages } = own ? { pages: [] } : indexPages(lab.sim, ...f.sio_regs, s.sio.indices[f.channel]);
+  if (!own && !pages.length) throw new RailError(`H-RAILSTART: no registers for channel ${f.channel}`);
   for (const page of pages) allowPage(lab.sim, page, (what) => new RailError(`H-RAILSTART: ${what}`));
   lab.step(`H-RAILSTART PER_PCNT's init ${h8(f.init)}`, () => lab.call(f.init, null, null, null, 200000));
   const tid = start(f.task, 'H-RAILSTART');
   s.settle('H-RAILSTART');
   const errlog = lab.kernel.errors.slice(e0).map(([c, , , at]) => `${h8(c)} from ${at}`);
-  if (lab.nk.state(tid) !== 0x4 || !chip.regs.size || errlog.length) {
-    throw new RailError(`H-RAILSTART: after the start: task ${tid} in state 0x${lab.nk.state(tid).toString(16)} (want waiting), the power IC's registers ${JSON.stringify(chip.status().registers)}, error logs ${errlog.join(', ') || 'none'}`);
+  const up = own ? lab.scpu_dev.railIc === 'start' : chip.regs.size > 0;
+  if (lab.nk.state(tid) !== 0x4 || !up || errlog.length) {
+    throw new RailError(`H-RAILSTART: after the start: task ${tid} in state 0x${lab.nk.state(tid).toString(16)} (want waiting), the power IC ${own ? lab.scpu_dev.railIc ?? 'not asked for' : JSON.stringify(chip.status().registers)}, error logs ${errlog.join(', ') || 'none'}`);
   }
   return { tid, chip };
 }
 
-// S-PWRSIO, E118's power chip (docs/hle-gaps/4.4.md 4.4.23; D, E118 4.1): PER_PCNT there reaches it by a serial transfer
+// S-PWRSIO, E118's power chip (docs/hle-gaps/4.4.md 4.4.26; D, E118 4.1): PER_PCNT there reaches it by a serial transfer
 // of its own (f.transfer) with a packet: +1 the operation, +4 the chip's word, +12 the data's address, +24 the
 // completion (run time), +32 the status. A write is kept and completes at once; what the words do is not read (?), and
 // any other transfer stops the session. f: models.mjs lens_driver's power {init, task, transfer}; start as startRails'

@@ -4,7 +4,8 @@
 //   ndLiveUnits    (firmware-free) which frames a picture is made of (framesOf); the mean of one frame that frame, of the
 //                  twelve one grey, the level of the squares' mean light; the same bytes with the last picture's sums kept
 //                  and without; a frame smeared over its own 1/30 s at most; and no answer of the rule in made-up bytes
-//   ndLiveRules    (the blocks of E143, E146 and E147) facts-livend.mjs liveNdView, with controls on changed copies
+//   ndLiveRules    (the blocks of E143, E146 and E147) facts-livend.mjs liveNdView, with controls on changed copies;
+//                  none on E134, E139, E144 and E148, whose code asks in another form
 //   ndLiveSession  mode S, Live ND at ND8, the shot's frames at 1/20 s: EXP's count is the shot's whole time in frames of
 //                  1/30 s; the live view, in the bank and on the display, loses the squares within that many frames and
 //                  has them again with LV Simulation off, with Live ND off, and in mode P, where the setting is on and
@@ -14,6 +15,7 @@
 import { fileURLToPath } from 'node:url';
 import { MODEL } from '../src/fw/model.mjs';
 import { liveNdView } from '../src/fw/facts-livend.mjs';
+import { bytesAt } from '../src/fw/facts-scan.mjs';
 import { framesOf, MOST } from '../src/lab/ndlive.mjs';
 import * as SC from '../src/lab/scene.mjs';
 import { settingNames } from '../host/setnames.mjs';
@@ -69,19 +71,27 @@ export async function ndLiveRules() {
     E143: [0x505891eb, { get: 0x500417da, nd: 0x1e41, lv: 0x1e61, live: 0x5059ac71, tv: 0x5059a195, whole: 0x502d014f, count: 0x502d0238 }],
     E146: [0x50569a32, { get: 0x500423e1, nd: 0x1e41, lv: 0x1e61, live: 0x5057bbfa, tv: 0x5057b118, whole: 0x502e7f5b, count: 0x502e8044 }],
     E147: [0x50579d66, { get: 0x50042360, nd: 0x1e41, lv: 0x1e61, live: 0x5058c1e5, tv: 0x5058b556, whole: 0x502f986d, count: 0x502f9956 }],
-    E144: [0, undefined] };
-  for (const [m, [ask, want]] of Object.entries(WANT)) {
+    // (these have Live ND's live view too, in a form the rule does not read: where the settings take the two properties,
+    // `mov 7745,d0` and `mov 7777,d0`, and the request tests their fields, N and N + 1, D)
+    E134: [0x50447493, undefined, 0x504559f7, 119], E139: [0x50431d70, undefined, 0x5043e4ed, 122],
+    E144: [0x5043454b, undefined, 0x50440f1b, 122], E148: [0x5043a075, undefined, 0x50446958, 118] };
+  for (const [m, [ask, want, fill, field]] of Object.entries(WANT)) {
     const file = path.join(new URL('../../', import.meta.url).pathname, romPath(MODELS[m]));
     if (!fs.existsSync(file)) { notRun(`Live ND's live view, the rule on ${m}`, 'its main block is not unpacked'); continue; }
     const img = new Uint8Array(fs.readFileSync(file)), at = ask - 0x50000000;
     ok(hs(liveNdView(img)) === hs(want), `${m}: ${hs(liveNdView(img))}`);
-    if (!want) continue;
-    const none = img.slice(), two = img.slice(), field = img.slice();
-    none[at + 5] = 2; field[at + 10] += 1;
+    if (!want) {
+      const at0 = fill - 0x50000000, lv = [...Array(0x30).keys()].some((k) => bytesAt(img, at0 + k, [0x2c, 0x61, 0x1e]));
+      const test = [0xf8, null, field, 0xa0, 1, 0xc9, null, 0xf8, null, field + 1, 0xa0, 1, 0xc9];
+      ok(bytesAt(img, at0, [0x2c, 0x41, 0x1e]) && lv && bytesAt(img, at, test), `${m}: the settings and the request's test in the other form`);
+      continue;
+    }
+    const none = img.slice(), two = img.slice(), other = img.slice();
+    none[at + 5] = 2; other[at + 10] += 1;
     two.set(img.subarray(at, at + 0x20), at - 0x1000);
     ok(/liveNdView: 1 of settings, 0 of request/.test(thrown(() => liveNdView(none))), `${m}, control: the request's test gone: ${thrown(() => liveNdView(none))}`);
     ok(/2 of request/.test(thrown(() => liveNdView(two))), `${m}, control: two of them are refused`);
-    ok(/do not name the same fields/.test(thrown(() => liveNdView(field))), `${m}, control: another field in the request's test is refused`);
+    ok(/do not name the same fields/.test(thrown(() => liveNdView(other))), `${m}, control: another field in the request's test is refused`);
   }
   return { checks: t.checks, bad: t.bad };
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The kept answers of the image rules (host/rulestore.mjs, src/fw/rules.mjs), no firmware needed: an answer is computed
 // once and comes back equal and new at each ask, in the next process too; another image, a changed source or a file cut
-// short starts again; every file with a rule is a source; of a model's files the newest three stay.
+// short starts again; every file with a rule is a source; of a model's files the newest three stay; a save with nothing
+// new writes nothing.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +20,7 @@ export function ruleStoreUnits() {
   const ask = (img = image, key = 'a') => ruleOf(img, key, () => { runs++; return answer(); });
   const arm = (sha = 's1', model = 'T1') => armRules(image, sha, model, { sources: [src], dir: out });
   const count = (what, n, f) => { runs = 0; const v = f(); ok(runs === n, `${what}: the rule ran ${runs} times, not ${n}`); return v; };
+  const kept = () => fs.readdirSync(out), date = (f, t) => fs.utimesSync(path.join(out, f), t, t), listeners = process.listeners('exit');
   try {
     delete process.env.OM_RULES;
     fs.writeFileSync(src, 'one');
@@ -40,14 +42,30 @@ export function ruleStoreUnits() {
     let threw = 0;
     for (let i = 0; i < 2; i++) try { ruleOf(image, 'throws', () => { runs++; throw new Error('no'); }); } catch { threw++; }
     ok(threw === 2, 'a rule that throws was kept');
-    for (let i = 0; i < 5; i++) { fs.writeFileSync(src, `v${i}`); save = arm(); ask(); save(); }
-    ok(fs.readdirSync(out).length === 3, `${fs.readdirSync(out).length} files kept for a model, not 3`);
+    // (each file dated by hand, a second apart and in the past, so that the one being written is always the newest)
+    const past = Date.now() / 1000 - 100;
+    for (const f of kept()) date(f, past - 1);
+    for (let i = 0; i < 5; i++) {
+      const old = new Set(kept());
+      fs.writeFileSync(src, `v${i}`); save = arm(); ask(); save();
+      for (const f of kept()) if (!old.has(f)) date(f, past + i);
+    }
+    ok(kept().length === 3, `${kept().length} files kept for a model, not 3`);
+    for (const v of ['v2', 'v3', 'v4']) { fs.writeFileSync(src, v); arm(); count(`${v}, one of the newest three`, 0, () => ask()); }
+    fs.writeFileSync(src, 'v1'); arm(); count('v1, older than the newest three', 1, () => ask());
     save = arm('s1', 'T10'); ask(); save();
-    ok(fs.readdirSync(out).filter((f) => f.startsWith('T1-')).length === 3, 'another model\'s file removed one of T1');
+    ok(kept().filter((f) => f.startsWith('T1-')).length === 3, 'another model\'s file removed one of T1');
+    // what the process's exit calls after a save: nothing to write, until there is a new answer
+    const t10 = () => kept().filter((f) => f.startsWith('T10-')).length;
+    for (const f of kept()) if (f.startsWith('T10-')) fs.rmSync(path.join(out, f));
+    save(); ok(t10() === 0, 'a save without a new answer wrote a file');
+    ask(image, 'b'); save(); ok(t10() === 1, 'a new answer after a save was not kept');
+    arm('s1', 'T10'); count('both answers of the two saves', 0, () => { ask(); ask(image, 'b'); });
     process.env.OM_RULES = 'off'; keepRules(null);
     ok(arm() === null, 'OM_RULES=off arms a keeper'); count('OM_RULES=off', 2, () => { ask(); ask(); });
   } finally {
     keepRules(null); if (was === undefined) delete process.env.OM_RULES; else process.env.OM_RULES = was;
+    for (const l of process.listeners('exit')) if (!listeners.includes(l)) process.off('exit', l);      // else it makes dir again
     fs.rmSync(dir, { recursive: true, force: true });
   }
   // the sources: every module a file with a ruleOf() call reaches inside src/fw, src/lab, src/util and src/core

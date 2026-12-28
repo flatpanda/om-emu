@@ -9,7 +9,6 @@
 // env.rec (the recorder of checks/lib/osdcalls.mjs, optional): ctor(make) around the OsdLab constructor, mark(label,
 // lab, result, end) at every group boundary (capture.Capture.install's group wrapper), logClear() before
 // hle.log.clear().
-import { pathToFileURL } from 'node:url';
 import { labEnv, readBytes, ORIGINAL, runMain, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -27,6 +26,7 @@ import { isValueError } from './lib/errors.mjs';
 import { deepEqual } from '../src/util/equal.mjs';
 import { show, asText } from '../src/util/show.mjs';
 import { pack, unpack, hexBytes } from '../src/util/bytes.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const SCRATCH = 0xA2030000;
 const STRIDE = fmt.STRIDE, WIDTH = fmt.WIDTH, HEIGHT = fmt.HEIGHT;
@@ -577,7 +577,8 @@ function registers(s) {
     [[0, 0xFF], ['OPCODE_UNKNOWN']],
     [[0xFF, 0x10], ['SEQUENCE']],
     [fill, ['SEQUENCE']],
-    [[((fill[0] & ~0xFF00) | 0x500) >>> 0, ...fill.slice(1), 0xFF], ['DEPTH']],
+    [[((fill[0] & ~0xFF00) | 0x400) >>> 0, ...fill.slice(1), 0xFF], ['DEPTH']],
+    [[((fill[0] & ~0x13FF00) | 0x500) >>> 0, 1, ...fill.slice(2), 0xFF], ['COLOR_HIGH']],   // (depth 5, the reset head's clear, fills with 0 alone)
     [[fill[0], 0x105, ...fill.slice(2), 0xFF], ['COLOR_HIGH']],
     [[(fill[0] | 1 << 22) >>> 0, ...fill.slice(1), 0xFF], ['WORD_BITS']],
     [[...fill.slice(0, 3), (fill[3] | 0x7FF) >>> 0, 0xFF], ['GUARD']],
@@ -827,4 +828,4 @@ function main(argv) {
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_osd.mjs', main);
+if (import.meta.url === mainUrl()) runMain('check_osd.mjs', main);

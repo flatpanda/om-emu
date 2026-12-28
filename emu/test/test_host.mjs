@@ -1,6 +1,6 @@
 // Gate G-host: the node host of the player over real HTTP, each case a fresh
-// bin/play.mjs process: the queue under load (one WAIT:1500, then 20 main-dial sends from a synchronous client while it
-// runs: 8 ran, 12 dropped; 200 touch moves during one step: 1 sample), the status answered within 100 ms during a
+// bin/play.mjs process: the queue under load (one WAIT:10000, then 20 main-dial sends from a synchronous client while
+// it runs: 8 ran, 12 dropped; 200 touch moves during one step: 1 sample), the status answered within 100 ms during a
 // WAIT:10000 (about 2.5 s here), the main thread's t_wall and the worker's wall() on one clock (latency_ms against the client's round trip),
 // SIGTERM, SIGINT, SIGHUP and /api/quit (exit 0, the stopped line, session.json), a second signal (exit 130, no
 // session.json), long polls and a ?sync=1 waiter answered at the stop, the status a stop publishes (seq, phase and
@@ -20,6 +20,8 @@ import http from 'node:http';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { MessageChannel } from 'node:worker_threads';
+import { testCards } from '../checks/lib/cardenv.mjs';
+import { partNamed } from './testrun.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const REPO = path.dirname(EMU);
@@ -30,12 +32,12 @@ const STOPPED = 'play: stopped; session log ';                 // the stopped li
 
 // One play.mjs child: the URL from its first lines, a urllib-like client (a connection per request). A blank camera
 // at each start (--nvram off: the host's kept state, host/nvram.mjs, never enters a test) unless args name --nvram or
-// --replay (whose log decides); a blank card too (OM_EMU_CARD=off, host/card.mjs), unless env names one.
+// --replay (whose log decides); a blank card too, unless env names one of the test's own (checks/lib/cardenv.mjs).
 export async function startPlay(tag, args, { env = process.env } = {}) {
   const out = path.join(TMP, tag);
   fs.rmSync(out, { recursive: true, force: true });
   const p = spawn(process.execPath, [PLAY, '--no-browser', '--debug-api', '--out', out, '--a15', 'off', ...(args.includes('--nvram') || args.includes('--replay') ? [] : ['--nvram', 'off']), ...args],
-    { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'], env: env.OM_EMU_CARD && env !== process.env ? env : { ...env, OM_EMU_CARD: 'off' } });
+    { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'], env: testCards(env) });
   const lines = [], errs = [];
   let buf = '';
   p.stderr.on('data', (d) => errs.push(String(d)));
@@ -48,9 +50,9 @@ export async function startPlay(tag, args, { env = process.env } = {}) {
       const u = lines.map((l) => /(http:\/\/127\.0\.0\.1:(\d+))\/\?t=(\S+)/.exec(l)).find(Boolean);
       if (u) { clearTimeout(t); resolve(u); }
     });
-    p.on('exit', (c) => reject(new Error(`${tag}: exited ${c} before its URL: ${errs.join('').slice(-800)}`)));
+    p.on('close', (c) => reject(new Error(`${tag}: exited ${c} before its URL: ${errs.join('').slice(-800)}`)));
   });
-  const exit = new Promise((r) => p.on('exit', (code, sig) => r(code ?? sig)));
+  const exit = new Promise((r) => p.on('close', (code, sig) => r(code ?? sig)));
   const pl = { p, out, lines, errs, exit, base: m[1], port: Number(m[2]), token: m[3] };
   pl.req = (method, pth, body, headers = {}) => new Promise((resolve, reject) => {
     const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
@@ -84,23 +86,36 @@ export async function startPlay(tag, args, { env = process.env } = {}) {
   return pl;
 }
 
+// A case that needs its sends queued while one WAIT runs: send() after a WAIT of 10000 ms (about 2.5 s here), done again
+// behind a longer one where the WAIT had ended by the last send, on a busy computer (its log entry comes at its end).
+// judge(the log's entries of that time, the inputs dropped before it) is asked once all of it has run; null: no WAIT was
+// long enough
+async function duringWait(pl, send, judge) {
+  for (const ms of [10000, 40000, 160000]) {
+    const { dropped } = await pl.status(), n = (await pl.json('GET', '/api/log')).inputs.length;
+    await pl.send({ type: 'token', token: `WAIT:${ms}` });
+    await pl.waitPhase((s) => s.phase === 'busy');
+    await send();
+    const held = (await pl.status()).phase === 'busy' && (await pl.json('GET', '/api/log')).inputs.length === n;
+    await sleep(200);
+    await pl.input({ type: 'token', token: 'WAIT:1' });
+    if (held) return judge((await pl.json('GET', '/api/log')).inputs.slice(n), dropped);
+  }
+  return null;
+}
+
 async function pl8b(bad) {
   const pl = await startPlay('pl8b', ['--idle', 'off']);
   try {
-    await pl.send({ type: 'token', token: 'WAIT:1500' });
-    for (let i = 0; i < 20; i++) await pl.send({ type: 'dial', id: 'main', detents: 1 });
-    await sleep(200);
-    await pl.input({ type: 'token', token: 'WAIT:1' });
-    let lg = (await pl.json('GET', '/api/log')).inputs;
-    const ran = lg.filter((e) => e.input.type === 'dial').length, dropped = (await pl.status()).dropped['dial main'] ?? 0;
-    if (ran !== 8 || dropped !== 12) bad.push(`queue under load: 20 queued detents: ${ran} ran, ${dropped} dropped (want 8, 12)`);
+    const dials = await duringWait(pl, async () => { for (let i = 0; i < 20; i++) await pl.send({ type: 'dial', id: 'main', detents: 1 }); },
+      async (lg, before) => [lg.filter((e) => e.input.type === 'dial').length, ((await pl.status()).dropped['dial main'] ?? 0) - (before['dial main'] ?? 0)]);
+    const [ran, dropped] = dials ?? [];
+    if (ran !== 8 || dropped !== 12) bad.push(`queue under load: 20 queued detents: ${dials ? `${ran} ran, ${dropped} dropped` : 'not sent within a WAIT'} (want 8, 12)`);
     await pl.input({ type: 'touch', action: 'down', x: 300, y: 200 });
-    await pl.send({ type: 'token', token: 'WAIT:1500' });
-    for (let i = 0; i < 200; i++) await pl.send({ type: 'touch', action: 'move', x: 300 + (i % 50), y: 200 });
+    const moves = await duringWait(pl, async () => { for (let i = 0; i < 200; i++) await pl.send({ type: 'touch', action: 'move', x: 300 + (i % 50), y: 200 }); },
+      (lg) => lg.filter((e) => e.input.type === 'touch' && e.input.action === 'move').length);
     await pl.input({ type: 'touch', action: 'up', x: 349, y: 200 });
-    lg = (await pl.json('GET', '/api/log')).inputs;
-    const moves = lg.filter((e) => e.input.type === 'touch' && e.input.action === 'move').length;
-    if (moves !== 1) bad.push(`queue under load: 200 touch moves during one step: ${moves} samples (want 1)`);
+    if (moves !== 1) bad.push(`queue under load: 200 touch moves during one step: ${moves === null ? 'not sent within a WAIT' : `${moves} samples`} (want 1)`);
     return `queue under load: ${ran} ran, ${dropped} dropped; ${moves} move sample`;
   } finally { await pl.close(); }
 }
@@ -147,19 +162,21 @@ async function stops(bad) {
     const st0 = await pl.status();
     const poll = pl.json('GET', `/api/status?after=${st0.seq + 1000}`).catch((e) => ({ err: e.message }));
     const fpoll = pl.req('GET', '/api/frame?after=999999').catch((e) => ({ err: e.message }));
-    await pl.send({ type: 'token', token: 'WAIT:1500' });
+    await pl.send({ type: 'token', token: 'WAIT:10000' });
     const sync = pl.json('POST', '/api/input?sync=1&timeout=600', { type: 'token', token: 'GET:1881' }).catch((e) => ({ err: e.message }));
+    // the WAIT (about 2.5 s) runs, with the waiter's input queued behind it; the stop then takes the WAIT's rest
+    await pl.waitPhase((s) => s.phase === 'busy');
     await sleep(150);
     const t0 = performance.now();
     if (how === 'quit') await pl.req('POST', '/api/quit', {}); else pl.p.kill(how);
-    const timer = setTimeout(() => pl.p.kill('SIGKILL'), 10000);
+    const timer = setTimeout(() => pl.p.kill('SIGKILL'), 30000);
     const rc = await pl.exit;
     clearTimeout(timer);
     const dt = (performance.now() - t0) / 1000;
     const [ps, fs_, sy] = await Promise.all([poll, fpoll, sync]);
     const log = fs.existsSync(path.join(pl.out, 'session.json'));
     const stopped = pl.lines.some((l) => l === `${STOPPED}${path.join(pl.out, 'session.json')}`);
-    if (rc !== 0 || !log || !stopped || dt > 10) bad.push(`${how}: exit ${rc} after ${dt.toFixed(1)} s, session.json ${log}, stopped line ${stopped}; stderr ${pl.errs.join('').slice(-300)}`);
+    if (rc !== 0 || !log || !stopped || dt > 30) bad.push(`${how}: exit ${rc} after ${dt.toFixed(1)} s, session.json ${log}, stopped line ${stopped}; stderr ${pl.errs.join('').slice(-300)}`);
     // a signal leaves stop clear until main's finally (the 'stopped' status answers the poll); the quit control sets
     // stop in the loop and publishes a status, which answers the poll
     if (how !== 'quit' ? ps.phase !== 'stopped' : typeof ps.phase !== 'string') bad.push(`${how}: the status long poll answered ${JSON.stringify(ps).slice(0, 120)}`);
@@ -328,7 +345,7 @@ async function httpFront(bad) {
     });
     if (!twoWrites.startsWith('HTTP/1.1 403 ') || !twoWrites.includes('{"error":"token"}')) bad.push(`a header block in two writes with 'X-Token: <token> ': ${JSON.stringify(twoWrites.slice(0, 80))} (want 403 token)`);
     const crlf = await rawRequest(pl.port, `\r\nGET /api/screens HTTP/1.1\r\nHost: 127.0.0.1:${pl.port}\r\nX-Token: ${pl.token}\r\nConnection: close\r\n\r\n`);
-    if (!crlf.got.startsWith('HTTP/1.1 ')) bad.push(`a request after an empty line: ${JSON.stringify(crlf.got.slice(0, 60))}`);
+    if (!crlf.got.startsWith('HTTP/1.1 200 ')) bad.push(`a request after an empty line: ${JSON.stringify(crlf.got.slice(0, 60))} (want 200)`);
     const chunked = await new Promise((resolve) => {
       const sock = net.createConnection({ host: '127.0.0.1', port: pl.port });
       let got = '';
@@ -339,7 +356,7 @@ async function httpFront(bad) {
       setTimeout(() => sock.write('2\r\n{}\r\n0\r\n\r\n'), 100);
     });
     const after = await pl.req('GET', '/api/screens');
-    if (!chunked.startsWith('HTTP/1.1 ') || after.status !== 200) bad.push(`a chunked POST: ${JSON.stringify(chunked.slice(0, 60))}, then GET ${after.status}`);
+    if (!chunked.startsWith('HTTP/1.1 200 ') || !/"seq": ?\d+/.test(chunked) || after.status !== 200) bad.push(`a chunked POST: ${JSON.stringify(chunked.slice(0, 200))}, then GET ${after.status} (want 200 with a seq, then 200)`);
     fs.rmSync(pl.out, { recursive: true, force: true });
     let err = null;
     try { await pl.req('POST', '/api/pagetest', { ok: true }); } catch (e) { err = e; }
@@ -410,6 +427,8 @@ async function audioRoute(bad) {
       bad.push(`GET /api/audio after S2: ${JSON.stringify(ev.map(({ pcm, ...e }) => e))}, pcm sizes ${sizes}`);
     }
     if (beep.reduce((n, e) => n + e.frames, 0) !== 6144 || !beep.every((e) => e.rate === 48000 && e.channels === 2)) bad.push(`GET /api/audio: the AF beep's events: ${JSON.stringify(beep.map(({ pcm, ...e }) => e))}`);
+    const dn = await pl.json('GET', '/api/audio?after=-1');
+    if (!(dn.seq >= all.seq && all.seq > 0) || dn.dropped !== 0 || dn.events.length !== 0) bad.push(`GET /api/audio?after=-1 after S2: ${JSON.stringify(dn).slice(0, 200)}, want seq ${all.seq} and no old event`);
     const st = await pl.status();
     if (!st.stand_ins.includes('S-SHUTTERSND')) bad.push(`the status does not list S-SHUTTERSND: ${st.stand_ins}`);
     const page = await pl.req('GET', `/?t=${pl.token}`);
@@ -432,11 +451,11 @@ async function busyPort(bad) {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
   try {
-    const p = spawn(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--card', 'off', '--port', String(port), '--out', path.join(TMP, 'port')], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, [PLAY, '--no-browser', '--nvram', 'off', '--card', 'off', '--port', String(port), '--out', path.join(TMP, 'port')], { cwd: REPO, env: testCards(), stdio: ['ignore', 'pipe', 'pipe'] });
     const out = [], err = [];
     p.stdout.on('data', (d) => out.push(String(d)));
     p.stderr.on('data', (d) => err.push(String(d)));
-    const rc = await new Promise((r) => p.on('exit', (c) => r(c)));
+    const rc = await new Promise((r) => p.on('close', (c) => r(c)));
     const last = err.join('').trimEnd().split('\n').at(-1);
     if (rc !== 1 || out.join('') !== '' || last !== `play.mjs: cannot listen on 127.0.0.1:${port}: listen EADDRINUSE: address already in use 127.0.0.1:${port}`) bad.push(`busy --port: rc ${rc}, stdout ${JSON.stringify(out.join('').slice(0, 80))}, last stderr line ${JSON.stringify(last)}`);
     return `busy port: ${last}`;
@@ -447,6 +466,7 @@ export async function hostTests({ only = null } = {}) {
   const bad = [], notes = [];
   const cases = { order: (b) => orderWait(b), ordercontrol: orderWaitControl, pl8b, busy: busyStatus, stops, stopped: stoppedSeq, labkill: labKill, front: httpFront, port: busyPort, dotdot, card: cardRoutes, audio: audioRoute };
   let checks = 0;
+  if (only) partNamed(only, Object.keys(cases));
   try {
     for (const [name, f] of Object.entries(cases)) {
       if (only && !only.includes(name)) continue;

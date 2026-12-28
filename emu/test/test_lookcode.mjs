@@ -39,11 +39,13 @@
 //                      main DRAM goes through the firmware's window mapper, whose own flush the lab does not list
 //                      (that call is refused, naming the stock caller, and the session goes on). One in the bus
 //                      window's present segment is read through the window's cached view, DRAM of the lab's since the
-//                      E143 family's 512 MiB (src/fw/facts.mjs mmDramSize), with no mapper: the call returns
-//                    Pokes: only the calls' writes into their own scratch, put back. What the called code wrote stays,
-//                    as after any call: their state bytes in their code block (the texture flag, the request and the
-//                    context they remember, which point into the scratch) are left as the last call set them, and the
-//                    control ends inside their pass, before it frees its three blocks. No shot follows them here.
+//                      E143 family's 512 MiB (src/fw/facts.mjs mmDramSize), with no mapper: the glowing frame put
+//                      there is halate's after the call
+//                    Pokes: only the calls' writes into their own scratch and that frame, put back. What the called
+//                    code wrote stays, as after any call: their state bytes in their code block (the texture flag, the
+//                    request and the context they remember, which point into the scratch) are left as the last call set
+//                    them, and the control ends inside their pass, before it frees its three blocks. No shot follows
+//                    them here.
 //   node emu/test/test_lookcode.mjs [--units] [--session]   (OM_EMU_MODEL=E147 OM_CADUCEUS=CHECKOUT for the session)
 //
 // E147 facts used (D, the stock block; notation; run-time = notation + 0x10021020): the work-list builder 0x50497cd7
@@ -338,6 +340,7 @@ export async function lookcodeSession() {
   const said = [];
   const s = await openSession({ model: 'E147', patch: [patchFile], card: P('card.omsd'), cardPut: [`OM3MOD/LOOKS.BIN=${P('LOOKS.BIN')}`], nvram: P('nv.json'), out: P('out'), say: (l) => said.push(l) });
   t.values = {};
+  let seen_at = null;                                   // the frame a call puts at the bus window's cached view
   try {
     let failed = null;
     const st = (tok) => { if (failed) return {}; const r = s.step(tok); if (!r.ok) { failed = `${tok}: ${r.error}`; ok(false, `step ${r.step} ${failed}`); } return r; };
@@ -488,18 +491,25 @@ export async function lookcodeSession() {
       // cached view, 0x40000000 below the window, DRAM of the lab's (an access fault until 2026-11-23, when the lab's
       // DRAM ended at 0xb8000000)
       const seg = parseInt(rd(WINREG, 4).slice(6, 8), 16), bus = ((seg << 27) + 0x07000000) >>> 0, view = (bus - 0x40000000) >>> 0;
-      const near = call('hl_run on a buffer in the bus window\'s segment', { fn: HL, frame: B.hlFrame, regs: { a0: 'scratch', d0: 3 }, scratch: 64, limit: 20000000, mem: record(hex([bus & 0xff, (bus >> 8) & 0xff, (bus >> 16) & 0xff, bus >>> 24]), 64, 64, 64) }, true);
-      ok(seg === 0x17 && near?.ok && near.end === 'return',
-        `a buffer in the window's present segment (${h8(seg << 27)}, bus ${h8(bus)}) is read through the window's cached view (${h8(view)}), and the call returns: ${JSON.stringify(near?.error?.message ?? near?.end)} ${JSON.stringify(near?.stubs)}`);
+      const img = frame(1984, 64, 3968, SPOT);
+      seen_at = [view, view + img.length];
+      const near = call('hl_run on a buffer in the bus window\'s segment', { fn: HL, frame: B.hlFrame, regs: { a0: 'scratch', d0: 5 }, scratch: 64, limit: 20000000,
+        mem: [...record(hex([bus & 0xff, (bus >> 8) & 0xff, (bus >> 16) & 0xff, bus >>> 24]), 1984, 1984, 64), [h8(view), hex(img)]], read: [[h8(view), img.length]] }, true);
+      const shown = near?.ok ? Uint8Array.from(near.reads[0].hex.match(/../g).map((x) => parseInt(x, 16))) : new Uint8Array(0), glow = halate(img, 1984, 64, 3968, 5, N);
+      // (a row through the window is flushed before the lock goes: every second row at the cells' sums, each row at the
+      // glow, then the one flush at the end)
+      const off = glow.out.findIndex((v, i) => v !== shown[i]), flushes = (near?.stubs ?? []).filter(([n]) => n === 'K-CFLUSH').reduce((n, [, c]) => n + c, 0);
+      ok(seg === 0x17 && near?.ok && near.end === 'return' && glow.state === 'done' && off < 0 && flushes === 32 + 64 + 1,
+        `a buffer in the window's present segment (${h8(seg << 27)}, bus ${h8(bus)}) is read and written through the window's cached view (${h8(view)}): the bright spot there at level 5 is their definition's: ${JSON.stringify(near?.error?.message ?? near?.end)}, ${off < 0 ? 'equal' : `byte ${off}: lab ${shown[off]}, their definition ${glow.out[off]}, before ${img[off]}`}, flushes ${flushes} (want one a row read or written, and the last)`);
       // the cache flushes hl_run made are listed as the patch's own
       const e = failed ? null : s.step('expect:standin:H-PATCHFLUSH');
       if (e) ok(e.ok, `the stand-ins in use list H-PATCHFLUSH after their halation pass's flushes: ${e.error ?? 'listed'}`);
     }
   } finally {
     const sum = s.close();
-    const own = (p) => p.token === 'input' && p.input?.op === 'call' && p.input.restore === true && p.input.mem.every(([a, v]) => /^scratch/.test(a) && (!String(v).startsWith('=') || /^=(?:scratch|0x|\d)/.test(v)));
+    const own = (p) => p.token === 'input' && p.input?.op === 'call' && p.input.restore === true && p.input.mem.every(([a, v]) => (/^scratch/.test(a) || (seen_at !== null && Number(a) >= seen_at[0] && Number(a) + v.length / 2 <= seen_at[1])) && (!String(v).startsWith('=') || /^=(?:scratch|0x|\d)/.test(v)));
     ok(sum.pokes.every(own) && sum.harness_inputs.length === 0 && (sum.patch_audit?.hooks ?? []).length === 0,
-      `pokes only the calls' writes into their own scratch, put back; no harness input, no lab hook on patched bytes: ${JSON.stringify({ pokes: sum.pokes.filter((p) => !own(p)).length, harness: sum.harness_inputs, audit: sum.patch_audit?.hooks })}`);
+      `pokes only the calls' writes into their own scratch and the frame at the window's view, put back; no harness input, no lab hook on patched bytes: ${JSON.stringify({ pokes: sum.pokes.filter((p) => !own(p)).length, harness: sum.harness_inputs, audit: sum.patch_audit?.hooks })}`);
     ok(said.some((l) => /patched firmware: \d+ patches/.test(l)), `the release taken as --patch: ${said[0]}`);
     fs.rmSync(tmp, { recursive: true, force: true });
   }

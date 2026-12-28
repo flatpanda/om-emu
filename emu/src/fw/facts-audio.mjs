@@ -2,13 +2,14 @@
 // ruleOf); a subject of its own, as facts.mjs asks for. Addresses are E143's.
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u32 } from '../util/bytes.mjs';
-import { N4, bytesAt, findBytes, imageBase } from './facts-scan.mjs';
+import { N4, bytesAt, callAt, findBytes, imageBase } from './facts-scan.mjs';
 
 // The sound IC's reset values and the driver's shadow of its registers (docs/hle-gaps/4.5.md 4.5.9): the driver's init
 // (the copy at 0x50a63660) and its power-off, after the list (0x50a63840), copy halfwords from a table of the image to
 // the shadow (D): `mov TABLE,a1; mov SHADOW,a0; mov -(COUNT + 1),d1; setlb; movhu (a1),d0; add 2,a1; movhu d0,(a0);
-// add 2,a0; inc d1; lne`. With COUNT 768 E143, E146, E147, E134, E137, E139, E144 and E148 have such copies, all of a
-// body with one table and one shadow, and the other bodies have none (X): their sound IC is another (I). Null for them.
+// add 2,a0; inc d1; lne`, COUNT + 1 halfwords. With COUNT 768 E143, E146, E147, E134, E137, E139, E144 and E148 have
+// such copies, all of a body with one table and one shadow, and the other bodies have none (X): their sound IC is
+// another (I). Null for them. The lab uses the first 768, R0 to R767; the one more, R768's place, is 0 on E143 (D).
 const RESET_COPY = [0xfc, 0xdd, ...N4, 0xfc, 0xdc, ...N4, 0x2d, 0xff, 0xfc, 0xdb, 0xf0, 0x61, 0x21, 0x02, 0xf0, 0x70, 0x20, 0x02, 0x44, 0xd9];
 export const SOUND_IC_REGS = 768;
 export function soundIcReset(img) {
@@ -16,7 +17,7 @@ export function soundIcReset(img) {
   for (let o = img.indexOf(RESET_COPY[0]); o >= 0; o = img.indexOf(RESET_COPY[0], o + 1)) if (bytesAt(img, o, RESET_COPY)) at.push(o);
   if (!at.length) return null;
   const [table, shadow] = [2, 8].map((k) => u32(img, at[0] + k)), off = table - imageBase(img).base;
-  if (at.some((o) => u32(img, o + 2) !== table || u32(img, o + 8) !== shadow)) throw new Error(`${rule}: the copies of ${SOUND_IC_REGS} halfwords at ${at.map((o) => h8(0x50000000 + o)).join(', ')} are not all of one table to one place`);
+  if (at.some((o) => u32(img, o + 2) !== table || u32(img, o + 8) !== shadow)) throw new Error(`${rule}: the copies of ${SOUND_IC_REGS + 1} halfwords at ${at.map((o) => h8(0x50000000 + o)).join(', ')} are not all of one table to one place`);
   if (off < 0 || off + 2 * SOUND_IC_REGS > img.length) throw new Error(`${rule}: the table ${h8(table)} is not in the image`);
   return { table, shadow };
 }
@@ -24,6 +25,63 @@ export function soundIcReset(img) {
 export function soundIcResetValues(img, { table }) {
   const o = table - imageBase(img).base;
   return Uint16Array.from({ length: SOUND_IC_REGS }, (_, i) => img[o + 2 * i] | img[o + 2 * i + 1] << 8);
+}
+
+// PER_SIO's channel of the sound IC (E143's addresses, D): the driver's register access exec_data 0x50a632c5 opens it
+// near its start, `mov CHANNEL,d0; mov CALLBACK,a0; mov a2,a1; call 0x5005f0f7`. at and open: the body's places of the
+// two (0x5... notation). 14 on E143 and E146, 13 on E147, 3 on E134, E137, E139, E144 and E148 (X)
+const CHANNEL_OPEN = [0x80, null, 0xfc, 0xdc, ...N4, 0x99], CHANNEL_SPAN = 0x60;
+export function soundIcChannel(img, at, open) {
+  const from = at - 0x50000000, found = [];
+  for (let o = from; o < from + CHANNEL_SPAN; o++) if (bytesAt(img, o, CHANNEL_OPEN) && callAt(img, o + CHANNEL_OPEN.length)?.to === open - 0x50000000) found.push(img[o + 1]);
+  if (found.length !== 1) throw new Error(`soundIcChannel: ${found.length} opens of a PER_SIO channel in ${h8(at)}, want one`);
+  return found[0];
+}
+// The stage of the image AUD_MAIN waits for (E143's addresses, D): its entry 0x50a62a05 calls 0x50024de8, the wait for
+// a stage's bit, once, `mov STAGE,d0` right before. 6 on E143, E146, E147, E139, E144 and E148, 5 on E134 and E137 (X)
+const STAGE_SPAN = 0x80;
+export function audioStage(img, main, wait) {
+  const from = main - 0x50000000, found = [];
+  for (let o = from; o < from + STAGE_SPAN; o++) if (img[o] === 0x80 && callAt(img, o + 2)?.to === wait - 0x50000000) found.push(img[o + 1]);
+  if (found.length !== 1 || found[0] < 1 || found[0] > 32) throw new Error(`audioStage: ${h8(main)} waits for the stages ${found.join(', ') || 'none'}, want one`);
+  return found[0];
+}
+
+// What the play module's record component asks of REC for a sound memo (docs/hle-gaps/4.5.md 4.5.11; E143's addresses,
+// D; E134, E137, E139, E144, E146, E147 and E148 have the same forms, X; the five older ones in test_audioold.mjs), as
+// 0x5... addresses:
+// - can: the API that says whether the picture shown can have one (0x50c168f1: d0 the drive, d1 the picture's index)
+// - record, quality: the start (0x50c1484f: a0 the record {u16 30 (the longest time in s), u8 1, u8, u16 2 where the
+//   setting `quality` is 1, else 1}); the setting is 1608 on E143, 1610 on the bodies before it
+// - save: 0x50c149e0, d0 the drive, d1 the index; abort: 0x50c1617b, the stop (REC's command 26)
+// - steps: the progress bar's nine limits in ms and their values, u16 (0x50c147ad)
+// null where a form is missing (the other 11 bodies); throws for two of one.
+const MEMO = {
+  record: [0x80, 0x01, 0xf8, 0x92, 0x12, 0x2c, null, null, 0xdd, ...N4, null, null, 0x1c, 0xa0, 0x01, 0xc9, 0x06, 0x80, 0x02, 0xca, 0x04, 0x80, 0x01, 0xf8, 0x93, 0x14, 0x98, 0xdd],
+  // E137's: no exthu, and two more calls before the start's (0x5085f3ec, 0x5085f506), which pass the format to the API
+  // 0x502c0904 where the output devices are 16 and another at once (0x507a4ab9 answers 16; what for is ?)
+  record_137: [0x80, 0x01, 0xf8, 0x92, 0x12, 0x2c, null, null, 0xdd, ...N4, null, null, 0xa0, 0x01, 0xc9, 0x06, 0x80, 0x02, 0xca, 0x04, 0x80, 0x01, 0xf8, 0x93, 0x14, 0xdd, ...N4, null, null, 0xdd, ...N4, null, null, 0xdd, ...N4, null, null, 0x98, 0xdd],
+  can: [0x88, 0x1c, 0x59, 0x10, 0xdd, ...N4, null, null, 0xa0, 0x00, 0xc9, 0x04, 0x42, 0x18],
+  save: [0x8c, 0x89, 0xdd, ...N4, null, null, 0x82, 0xfc, 0xdf, ...N4, 0x9c, 0x80, 0x2c],
+  abort: [0xa5, 0x4b, 0xc9, 0x04, 0x80, 0x01, 0xa0, 0x00, 0xc8, 0x0b, 0xdd],
+  steps: [0x8e, 0xdb, 0xfc, 0xdc, ...N4, 0xf4, 0x98, 0xa1, 0xc5, 0x10, 0xfc, 0xdc, ...N4, 0xf4, 0x98, 0xfc, 0x87],
+};
+const MEMO_CALL = { record: 30, record_137: 50, can: 4, save: 2, abort: 10 }, MEMO_STEPS = 9;
+export function soundMemo(img) {
+  const at = {};
+  for (const [name, form] of Object.entries(MEMO)) {
+    const found = findBytes(img, form);
+    if (found.length > 1) throw new Error(`soundMemo: ${found.length} places of the form '${name}' (${found.map((o) => h8(0x50000000 + o))}), want one`);
+    if (found.length) at[name] = found[0];
+  }
+  const start = ['record', 'record_137'].filter((name) => at[name] !== undefined);
+  if (start.length > 1) throw new Error('soundMemo: both forms of the record\'s start');
+  if (!start.length || ['can', 'save', 'abort', 'steps'].some((name) => at[name] === undefined)) return null;
+  const { base } = imageBase(img), u16 = (o) => img[o] | img[o + 1] << 8;
+  const row = (k) => { const o = u32(img, at.steps + k) - base; return Array.from({ length: MEMO_STEPS }, (_, i) => u16(o + 2 * i)); };
+  const calls = [start[0], 'can', 'save', 'abort'].map((name) => [name === start[0] ? 'record' : name, 0x50000000 + callAt(img, at[name] + MEMO_CALL[name]).to]);
+  const limits = row(4), values = row(15);
+  return { ...Object.fromEntries(calls), quality: u16(at[start[0]] + 6), steps: limits.map((ms, i) => [ms, values[i]]) };
 }
 
 // The end interrupt of a PER_SIO channel (docs/hle-gaps/4.5.md 4.5.9; E143's addresses, D): the channel's unit is the
@@ -116,4 +174,22 @@ export function movieSound(img) {
   }), 'input volumes of the built-in microphone');
   if (gate === undefined || receive === undefined || level === undefined) return null;
   return { record: D(at), choice, formats, gate: D(gate), receive: D(receive), port: (u32(img, receive + 2) - 0x0c) >>> 0, level: D(level) };
+}
+
+// The microphone jack's stage in front of the sound IC (docs/hle-gaps/4.5.md 4.5.10; E143's addresses, D). The driver's
+// input volume (0x50aaf769) takes for the jack a level from the property 7297 at the recording level + 10 (0x50aaf8ac:
+// `mov 7297,d0; mov 0,a0; call`) and keeps it as a byte, (0xa33dd379); where the recording level is above the last one,
+// (0xa33dd374), a second byte, (0xa33dd378), says that the pin takes it only after the transfer (0x50a63e53). As
+// {level, pending, last}, the three words' addresses. E143, E146 and E147 have the code once, and E134 has it too (X);
+// null where the image has it not.
+const JACK_LEVEL = [0x2c, 0x81, 0x1c, 0x90, 0x00, 0xdd, ...N4, 0xc0, 0x0c, 0xfc, 0x82, ...N4, 0xfc, 0xa4, ...N4, 0xac, 0xc0];
+const JACK_PENDING = [0x80, 0x01, 0xfc, 0x82, ...N4, 0xfc, 0x8d, ...N4], JACK_SPAN = 0x60;
+export function jackStage(img) {
+  const rule = 'jackStage', at = findBytes(img, JACK_LEVEL);
+  if (!at.length) return null;
+  if (at.length > 1) throw new Error(`${rule}: ${at.length} places read the jack's level (${at.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
+  const level = u32(img, at[0] + 14), last = u32(img, at[0] + 20), ends = [];
+  for (let o = at[0] + JACK_LEVEL.length; o < at[0] + JACK_SPAN; o++) if (bytesAt(img, o, JACK_PENDING) && u32(img, o + 10) === last) ends.push(o);
+  if (ends.length !== 1) throw new Error(`${rule}: ${ends.length} places behind ${h8(0x50000000 + at[0])} keep the level and what is to be done, want one`);
+  return { level, pending: u32(img, ends[0] + 4), last };
 }

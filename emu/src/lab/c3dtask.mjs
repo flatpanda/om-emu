@@ -9,17 +9,19 @@
 //   S-C3DEXE    the work C3D hands to CPU 1 is done in the lab at the send: C3D_EXE's drawing, a picture at once, and
 //               C3D_UPDATE's message UPDATE_POST that it is finished
 //   S-C3DDRAW   the picture, by the firmware's formulas and sprites (src/lab/c3ddraw.mjs)
-//   S-C3DREQ    a picture the lab does not draw: a kind c3ddraw.mjs has no drawing of, one whose sprites the host's NAND
-//               extract lacks, or a plane the display controller scales (the EVF's), whose mix of pixels with an alpha
-//               is not known (A-IMGARGB-1). Its buffer is cleared, as every drawing of the firmware begins (D), so the
-//               plane is transparent and the live view shows under it: the still pipe uses the same memory, and after
-//               a picture it holds that picture's bytes (X; the mutant c3d-uncleared leaves them). A kind C3D's gate
-//               refuses (D; ART_FILTER, which the mode dial's ART selection asks for on all three bodies, X) gets no
-//               drawing on the camera either, but the GUI shows its plane all the same (X), so the buffers of a START
-//               are cleared too while no drawing is on. What the camera's memory holds there is not known (?)
+//   S-C3DREQ    a picture the lab does not draw: a kind c3ddraw.mjs has no drawing of (PROFILE_SELECT on HDMI), or one
+//               whose sprites the host's NAND extract lacks. A plane the display controller scales (the EVF's) is drawn
+//               as the others, and how it is mixed is A-IMGARGB-2. A missing one's buffer is cleared, as every drawing
+//               of the firmware begins (D), so the plane is transparent and the live view shows under it: the still
+//               pipe uses the same memory, and after a picture it holds that picture's bytes (X; the mutant
+//               c3d-uncleared leaves them). A kind C3D's gate refuses (D; ART_FILTER, which the mode dial's ART
+//               selection asks for on all three bodies, X) gets no drawing on the camera either, but the GUI shows its
+//               plane all the same (X), so the buffers of a START are cleared too while no drawing is on. What the
+//               camera's memory holds there is not known (?)
 import { C3D_KINDS, clearStart } from './c3d.mjs';
 import { Sprites, drawPicture, parameterBytes } from './c3ddraw.mjs';
 import { c3dModule, c3dSprites } from '../fw/facts-system.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { SVC } from './kernel.mjs';
 import { startsFor } from './cpu1.mjs';
 import { packRegs } from './sim.mjs';
@@ -59,7 +61,7 @@ export class C3dTask {
   start(r) {
     const lab = this.lab, hits = startsFor(lab.image).filter((x) => x.name === 'C3D');
     if (hits.length !== 1 || hits[0].word === null) throw new FirmwareError(`H-C3DSTART: the block starts "C3D" at ${hits.map((x) => h8(x.site)).join(', ') || 'no site'}, want one by an id word`);
-    const b = lab.sim.read(hits[0].word, 2), tid = b[0] | b[1] << 8, entry = tid ? lab.nk.entry(tid) : null, words = c3dModule(lab.image);
+    const b = lab.sim.read(hits[0].word, 2), tid = b[0] | b[1] << 8, entry = tid ? lab.nk.entry(tid) : null, words = ruleOf(lab.image, 'c3dModule', () => c3dModule(lab.image));
     if (entry === null || lab.nk.state(tid) !== DORMANT || !words) throw new FirmwareError(`H-C3DSTART: the id word ${h8(hits[0].word)} names task ${tid} (${entry === null ? 'no entry' : `${h8(entry)}, state 0x${lab.nk.state(tid).toString(16)}`}), not a dormant one, or the block has no C3D words`);
     const saved = { ...r };
     lab.lt.allow.add(entry);
@@ -137,8 +139,8 @@ export class C3dTask {
   // four zeros, D) and the kind's drawing on it (S-C3DDRAW), or nothing (S-C3DREQ)
   draw(kind, param, buffer) {
     const sim = this.lab.sim, [w, h] = this.size, layer = this.layer();
-    const whole = layer.w === layer.shown[0] && layer.h === layer.shown[1] && layer.w <= w && layer.h <= h && layer.jump === w;
-    const n = parameterBytes(kind), px = whole && n ? drawPicture(kind, sim.read(param, n), w, h, layer, this.tables()) : null;
+    const fits = layer.w <= w && layer.h <= h && layer.jump === w;
+    const n = parameterBytes(kind), px = fits && n ? drawPicture(kind, sim.read(param, n), w, h, layer, this.tables()) : null;
     const out = px ?? new Uint8Array(4 * w * h);
     if (this.mutant === 'c3d-uncleared') {      // (the control: what the memory held shows where nothing is drawn)
       const held = sim.read(buffer, out.length);
@@ -149,18 +151,18 @@ export class C3dTask {
     const name = C3D_KINDS[kind] ?? `kind ${kind}`;
     if (!this.undrawn.includes(name)) {
       this.undrawn.push(name);
-      this.note(`C3D is asked to draw ${name}${n && !whole ? ` for a plane of ${layer.w} x ${layer.h} shown as ${layer.shown.join(' x ')}` : ''}: not drawn, its plane stays empty (S-C3DREQ)`);
+      this.note(`C3D is asked to draw ${name}${n && !fits ? ` for a plane of ${layer.w} x ${layer.h}, ${layer.jump} a row, on a surface of ${w} x ${h}` : ''}: not drawn, its plane stays empty (S-C3DREQ)`);
     }
   }
   // the layer the GUI last asked the module about, for its plane: {w, h: the part of the surface it shows, jump: the
-  // surface's row in pixels, shown: its size on the screen} (D: the layer info function's record)
+  // surface's row in pixels, device: the display's kind} (D: the layer info function's record and argument)
   layer() {
-    const b = this.lab.sim.read(this.words.layer, 12);
-    return { w: u16(b, 0), h: u16(b, 2), jump: u16(b, 4), shown: [u16(b, 8), u16(b, 10)] };
+    const b = this.lab.sim.read(this.words.layer, 6);
+    return { w: u16(b, 0), h: u16(b, 2), jump: u16(b, 4), device: this.lab.sim.u32(this.words.device) };
   }
   tables() {
     if (this.sprites === null) {
-      const t = c3dSprites(this.lab.image);
+      const { image } = this.lab, t = ruleOf(image, 'c3dSprites', () => c3dSprites(image));
       this.sprites = t ? new Sprites(t, (a, n) => this.lab.sim.read(a, n), this.record) : false;
     }
     return this.sprites || null;

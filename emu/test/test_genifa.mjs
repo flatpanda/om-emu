@@ -198,10 +198,11 @@ export function genifaBlinkSession() {
 // alone makes it 0 and high again 1; nothing is posted (the request ring's write index 0xa32c3f94 stays 0). The key
 // s2, which goes through pin 47 since 2026-12-14 (H-GIOKEYS' inputs; the callback runs at each edge,
 // genifaBlinkSession), presses S1 first: UI_IN decodes both edges, nothing is posted and the word reads 1 after the
-// press's step and after the release's (X; what the callback does to it with S1 held is not read). Control (the
-// mutant no-giopress, S-KEYBITS' pushes of group 1): the key s2 pushed leaves the word 1, and the pin there behaves as
-// above. The word is read as the callback returns (0x506eacb9): the pin's S2 is a full press to the application too,
-// whose take has TAKE_FOCUS (task 104, 0x509a8445) set the word to 1 again about 100 ms on, as for the key s2 (X).
+// press's step and after the release's, though the callback made it 0 at the press (X). So the word is read as the
+// callback returns (0x506eacb9), once an edge: S2 is a full press to the application too, whose take has TAKE_FOCUS
+// (task 104, 0x509a8445) set the word to 1 again about 100 ms on, for the key s2 as for the pin alone (X). Control (the
+// mutant no-giopress, S-KEYBITS' pushes of group 1): at the key s2 pushed the callback does not run, and the pin there
+// behaves as above.
 // Until H-IOEXPTASK was the default that did not follow, since the mutant's pin push also carried the expanders' bits
 // as changed (0x1518, 0x121c, 0x2004, 0x2005, 0x1519 pressed with S2); now S2's code comes alone (docs/hle-gaps/4.7.md
 // 4.7.60). In-process Players as test_giokeys.mjs's session.
@@ -219,11 +220,14 @@ export async function genifaS2PinSession() {
     try {
       const s = pl.session, lab = s.lab;
       const state = () => [lab.sim.u32(0xa33d97c8), lab.sim.u32(0xa33d97c4), lab.sim.u32(0xa32c3f94) & 0xffff];
-      const run = (fn) => { const n0 = lab.uiin_decoded.length; fn(); s.step('WAIT:100'); return { codes: lab.uiin_decoded.slice(n0).map(([, c]) => c), st: state() }; };
+      const at = [];
+      lab.observe(0x506eacb9, () => at.push(state()), 'test-s2-callback');
+      const run = (fn) => { const n0 = lab.uiin_decoded.length; fn(); s.step('WAIT:100'); return { codes: lab.uiin_decoded.slice(n0).map(([, c]) => c), st: state(), cb: at.splice(0) }; };
       const kd = run(() => { pl.submit({ type: 'key', id: 's2', action: 'down' }); pl.tick(); });
       const ku = run(() => { pl.submit({ type: 'key', id: 's2', action: 'up' }); pl.tick(); });
       ok(s.gio_route?.pins.some((p) => p.bit === 1 && p.pin === 47) && kd.codes.includes(0x02000101) && ku.codes.includes(0x02010101) && JSON.stringify([kd.st, ku.st]) === '[[1,0,0],[1,0,0]]',
         `the key s2 through pin 47 (S1 held): codes ${kd.codes.map((c) => c.toString(16))} / ${ku.codes.map((c) => c.toString(16))}, state ${JSON.stringify([kd.st, ku.st])} ([[1,0,0],[1,0,0]]: no post)`);
+      ok(JSON.stringify([kd.cb, ku.cb]) === '[[[0,0,0]],[[1,0,0]]]', `the key s2 through pin 47: the state at the callback's returns ${JSON.stringify([kd.cb, ku.cb])} (one an edge, the word 0 at the press and 1 at the release)`);
     } finally { pl.close_session(); }
   }
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, x_mutant: 'no-giopress' }, env);
@@ -231,7 +235,9 @@ export async function genifaS2PinSession() {
   try {
     const s = pl.session, lab = s.lab, gio = lab.sim.m.devices.gio_keys;
     const state = () => [lab.sim.u32(0xa33d97c8), lab.sim.u32(0xa33d97c4), lab.sim.u32(0xa32c3f94) & 0xffff];
-    const run = (fn) => { const n0 = lab.uiin_decoded.length; fn(); s.step('WAIT:100'); return { codes: lab.uiin_decoded.slice(n0).map(([, c]) => c), st: state() }; };
+    const at = [];
+    lab.observe(0x506eacb9, () => at.push(state()), 'test-s2-callback');
+    const run = (fn) => { const n0 = lab.uiin_decoded.length; fn(); s.step('WAIT:100'); return { codes: lab.uiin_decoded.slice(n0).map(([, c]) => c), st: state(), cb: at.splice(0) }; };
     const s2 = s.uiin_init?.keys?.pins?.find(([bit]) => bit === 1);
     ok(pl.stand_ins_in_use().includes('H-GIOKEYS') && pl.stand_ins_in_use().includes('H-TAKEFOCUS') && s2 && s2[1] === 47 && gio?.has(s2[2]),
       `H-GIOKEYS and H-TAKEFOCUS in use, group 1's bit 1 on table pin 47: ${JSON.stringify(s2)}`);
@@ -239,13 +245,11 @@ export async function genifaS2PinSession() {
     ok(JSON.stringify(state()) === '[1,0,0]', `at the start: S2 word, lock word, ring index ${JSON.stringify(state())} ([1,0,0])`);
     const kd = run(() => { pl.submit({ type: 'key', id: 's2', action: 'down' }); pl.tick(); });
     const ku = run(() => { pl.submit({ type: 'key', id: 's2', action: 'up' }); pl.tick(); });
-    ok(kd.codes.includes(0x02000101) && ku.codes.includes(0x02010101) && JSON.stringify([kd.st, ku.st]) === '[[1,0,0],[1,0,0]]',
-      `control, the key s2 pushed: codes ${kd.codes.map((c) => c.toString(16))} / ${ku.codes.map((c) => c.toString(16))}, state ${JSON.stringify([kd.st, ku.st])} (the S2 word stays 1)`);
-    const at = [];
-    lab.observe(0x506eacb9, () => at.push(state()), 'test-s2-callback');
-    const pd = run(() => gio.setLevel(s2[2], 0)), down = at.splice(0);
+    ok(kd.codes.includes(0x02000101) && ku.codes.includes(0x02010101) && JSON.stringify([kd.st, ku.st]) === '[[1,0,0],[1,0,0]]' && !kd.cb.length && !ku.cb.length,
+      `control, the key s2 pushed: codes ${kd.codes.map((c) => c.toString(16))} / ${ku.codes.map((c) => c.toString(16))}, state ${JSON.stringify([kd.st, ku.st])}, the callback's returns ${JSON.stringify([kd.cb, ku.cb])} (none: the S2 word stays 1)`);
+    const pd = run(() => gio.setLevel(s2[2], 0)), down = pd.cb;
     run(() => {});   // the take's frames, before the release
-    const pu = run(() => gio.setLevel(s2[2], 1)), up = at.splice(0);
+    const pu = run(() => gio.setLevel(s2[2], 1)), up = pu.cb;
     ok(JSON.stringify(pd.codes) === JSON.stringify([0x02000101]) && JSON.stringify(down) === '[[0,0,0]]' && pd.st[2] === 0,
       `pin ${s2[2]} low: codes ${pd.codes.map((c) => c.toString(16))}, state at the callback's return ${JSON.stringify(down)} ([[0,0,0]]: it ran once, no post), after the step ${JSON.stringify(pd.st)}`);
     ok(pu.codes.includes(0x02010101) && JSON.stringify([up, pu.st]) === '[[[1,0,0]],[1,0,0]]', `pin ${s2[2]} high: codes ${pu.codes.map((c) => c.toString(16))}, state ${JSON.stringify(up)}, after the step ${JSON.stringify(pu.st)} ([1,0,0])`);

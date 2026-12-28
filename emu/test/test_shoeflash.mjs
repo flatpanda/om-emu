@@ -7,7 +7,7 @@
 //   chargeSession       (firmware; the body of OM_EMU_MODEL: E143 by default, E146, E147) the empty shoe: the charge
 //                       request (the function behind the charge module's init; E143 0x501af586) with 257 and with 256
 //                       returns, so STB_CHARGE answered each. The control no-stbcharge, the lab before 4.7.66: the
-//                       same call with 257 does not come back
+//                       same call with 257 does not come back: every task blocked
 //   shoeFlashSession    a manual flash: a picture before it (Exif Flash 0x9209 says not fired: 8, the mode of
 //                       the default settings alone; the maker note's FlashType 0x1000 0 and FlashMode 0x400 bit 0
 //                       clear), then the flash on the shoe: the strobe unit's state word
@@ -20,8 +20,8 @@
 //   shoeChargeSession   a TTL flash the camera charges: STB_CHARGE switches it on (55 08 01) through STB_EXTERNAL, the
 //                       next status is charged, MENU opens and closes (the live view's restart pauses the charge and
 //                       switches it on again), a TTL picture has its pre-flashes, its main light and no error of the
-//                       metering's; the same flash with the mutant no-stbcharge stops the
-//                       application at its strobe set. The control: a flash that has no answer to the mode set stops the session, by name
+//                       metering's; the same flash with the mutant no-stbcharge is found, but MENU no longer
+//                       answers. The control: a flash that has no answer to the mode set stops the session, by name
 //   flashLightUnits     (no firmware; bin/test-pure.mjs too) A-FLASHLIGHT (src/lab/scene.mjs; docs/hle-gaps/4.7.md
 //                       4.7.68) against this file's own arithmetic, on scenes of its own: a card near and a card far, by
 //                       the guide value, the distance, the aperture and the ISO; a moving layer without the smear; the
@@ -40,6 +40,7 @@ import { parseToken, TokenError } from '../host/session.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { readExif } from '../refs/exif.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
+import { partNamed } from './testrun.mjs';
 
 export const SHOEFLASH_BODIES = ['E143', 'E146', 'E147'];
 const CHARGE_ON = 257, CHARGE_OFF = 256, MODE_STROBE = 16, PREFLASH_LOG = 0x23000112, STB_QUANTITY = 104;
@@ -182,8 +183,10 @@ async function open(mutant = null) {
   pl.open_session();
   const s = pl.session, lab = s.lab, shoe = s.camapp.take.shoe, M = process.env.OM_EMU_MODEL ?? 'E143';
   // the charge request: the function right after the charge module's init, which ends `ret [],4` (df 00 04)
-  let r = fact('strobe_charge', STROBE_CHARGE_E143).init - 0x50000000;
-  while (!(rom[r] === 0xdf && rom[r + 1] === 0 && rom[r + 2] === 4)) r++;
+  const { init } = fact('strobe_charge', STROBE_CHARGE_E143), from = init - 0x50000000;
+  let r = from;
+  while (r < from + 0x400 && !(rom[r] === 0xdf && rom[r + 1] === 0 && rom[r + 2] === 4)) r++;
+  if (!(r < from + 0x400)) throw new Error(`${M}: no ret [],4 within 1 KiB of the charge module's init 0x${init?.toString(16)}`);
   // the strobe unit's state word (1 no flash, 2 a flash): the one function that answers "is it 2",
   // `movhu (W),d1; mov 1,d0; cmp 2,d1; beq; clr d0; exthu d0; retf [],0` (E143 0x501ba67e, W 0x62a29ad4)
   const tail = Buffer.from('8001a502c803001cde0000', 'hex'), at = [], b = Buffer.from(rom.buffer, rom.byteOffset, rom.length);
@@ -233,7 +236,7 @@ export async function chargeSession() {
   };
   const a = await ask(null, [CHARGE_ON, CHARGE_OFF]), c = await ask('no-stbcharge', [CHARGE_ON]);
   ok(J(a.r) === J(['returned', 'returned']), `${a.M}: the charge request 0x${a.at.toString(16)} with 257 and 256: ${J(a.r)}`);
-  ok(c.r[0] !== 'returned', `${c.M} no-stbcharge: 257 came back: ${J(c.r)}`);
+  ok(/all tasks blocked \(lab task \d+ state WAI\)/.test(c.r[0]), `${c.M} no-stbcharge: 257 does not leave every task blocked: ${J(c.r)}`);
   t.note = `the control: ${c.r[0].slice(0, 140)}`;
   return t;
 }
@@ -320,10 +323,12 @@ export async function shoeChargeSession() {
   const y = await open('no-stbcharge');
   try {
     y.idle(1500);
-    let r = null, m = null;
-    try { y.put(FLASH); y.idle(1600); m = [y.press('menu'), y.press('menu')]; } catch (err) { r = err.message; }
-    ok(!y.shoe.transfers.some((g) => g.tx.startsWith('5508')) && (r !== null || m[0] === m[1]), `${M} no-stbcharge: MENU answers although nothing charged the flash: ${J({ r, m })}`);
-    t.note = `no-stbcharge: ${J({ r: r?.slice(0, 160), m })}`;
+    y.put(FLASH);
+    y.idle(1600);
+    ok(y.state() === 2 && y.shoe.transfers.some((g) => g.tx === '5586' && g.reply), `${M} no-stbcharge: the flash is found all the same: state ${y.state()}, ${y.shoe.transfers.slice(-20).map((g) => g.tx).join(' ')}`);
+    const m = [y.press('menu'), y.press('menu')];
+    ok(!y.shoe.transfers.some((g) => g.tx.startsWith('5508')) && m.every((g) => g === '0x0108'), `${M} no-stbcharge: MENU answers although nothing charged the flash: ${J(m)}`);
+    t.note = `no-stbcharge: MENU twice ${m.join(' ')}`;
   } finally { y.pl.close_session(); }
   return t;
 }
@@ -392,8 +397,11 @@ export async function flashSceneSession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const M = process.env.OM_EMU_MODEL ?? 'E143', what = process.argv[2] ?? null;
+  partNamed(what, ['units', 'lightunits', 'charge', 'flash', 'camera', 'light']);
   let bad = 0;
-  for (const [k, f] of [['units', shoeFlashUnits], ['lightunits', flashLightUnits], ['charge', chargeSession], ['flash', shoeFlashSession], ['camera', shoeChargeSession], ['light', flashSceneSession]].filter(([n]) => what === null || n === what || (what === 'units' && n === 'lightunits'))) {
+  const parts = [['units', shoeFlashUnits], ['lightunits', flashLightUnits], ['charge', chargeSession], ['flash', shoeFlashSession], ['camera', shoeChargeSession], ['light', flashSceneSession]].filter(([n]) => what === null || n === what || (what === 'units' && n === 'lightunits'));
+  if (!parts.length) { console.error(`test_shoeflash.mjs: ${what}: not one of units, lightunits, charge, flash, camera, light`); process.exit(2); }
+  for (const [k, f] of parts) {
     const r = await f();
     console.log(`a flash on the hot shoe (${M} ${k}): ${r.checks - r.bad.length}/${r.checks}${r.note ? ` (${r.note})` : ''}`);
     r.bad.forEach((l) => console.log('  ', l));

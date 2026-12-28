@@ -6,15 +6,16 @@
 //   a moving light    with meter=frame a bright window that goes through the frame changes the plan with no input, no two
 //                     plans less than 250 ms apart; with meter=ev, or standing still, it makes no plan
 //   a still scene     the calls of the firmware and the lab time after 5 s are those of the mutant no-aeloop
-//   the lock          (E143, E146, E147, whose TAKE_EXPOSE runs) under S1 the plan stays as the light changes, after an
-//                     input too, and follows once S1 is up. Control: the mutant no-aelock plans under S1
+//   the lock          under S1 the plan stays as the light changes, after an input too, and follows once S1 is up: by
+//                     TAKE_EXPOSE's word on E143, E146 and E147, on the others by A-AELOCKOLD, which the session then
+//                     names. Control: the mutant no-aelock plans under S1
 //   the replay        the log of the session replayed gives the same plans at the same lab times, and the same figures
 //   controls          the mutant no-aeloop keeps the plan until an input
 //   node emu/test/test_aeloop.mjs
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 
-const LOCKS = ['E143', 'E146', 'E147'];
+const TAKES = ['E143', 'E146', 'E147'];              // TAKE_EXPOSE runs
 const J = JSON.stringify;
 
 export async function aeLoopSession() {
@@ -66,6 +67,7 @@ export async function aeLoopSession() {
     out.s1ev = r.now();
     r.key('s1', 'up', 1000);
     out.s1up = r.now();
+    out.assumed = r.pl.stand_ins_in_use().includes('A-AELOCKOLD');
     out.phase = r.pl.phase;
     out.used = cam.plans_looped;
     r.pl.close_session();
@@ -77,8 +79,9 @@ export async function aeLoopSession() {
   ok(a.unasked[0] === a.at12[0] && a.unasked[1] === a.at12[1], `an EV back at 12 with no input: the plan and the screen of EV 12 within 300 ms: ${J([a.unasked, a.at12])}`);
   ok(c.unasked[0] === c.at7[0] && c.unasked[1] === c.at7[1], `no-aeloop: neither changes: ${J([c.unasked, c.at7])}`);
   ok(a.still[2] === 0 && J(a.still) === J(c.still), `5 s of a still scene: calls, lab time and plans as without the loop: ${J(a.still)}, ${J(c.still)}`);
-  if (LOCKS.includes(MODEL)) {
+  {
     const m = run('no-aelock');
+    ok(a.assumed === !TAKES.includes(MODEL) && !m.assumed, `the lock is A-AELOCKOLD's on a body before E143 alone: ${a.assumed}, ${m.assumed}`);
     ok(a.s1 === a.at12[0] && a.s1ev === a.s1, `S1 down: the plan stays as the light changes: ${J([a.at12[0], a.s1, a.s1ev])}`);
     ok(a.s1up === a.at7[0], `S1 up: the plan of EV 7: ${a.s1up}, ${a.at7[0]}`);
     ok(m.s1ev === a.at7[0], `no-aelock: the plan follows under S1: ${m.s1ev}, want ${a.at7[0]}`);

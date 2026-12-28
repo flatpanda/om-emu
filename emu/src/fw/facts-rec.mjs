@@ -204,7 +204,7 @@ function recDump(img) {
 }
 export function recFile(img, kcb) {
   const rule = 'recFile', { base } = imageBase(img), D = (o) => h8(0x50000000 + o), s16 = (o) => (img[o] | img[o + 1] << 8) << 16 >> 16;
-  const u16 = (o) => img[o] | img[o + 1] << 8, text = (o) => { let e = o; while (img[e]) e++; return String.fromCharCode(...img.subarray(o, e)); };
+  const u16 = (o) => img[o] | img[o + 1] << 8;
   const step = (p) => p + (callAt(img, p)?.len ?? insnLength(img[p], img[p + 1]));
   // REC's trace table and the functions that hold its traces
   const scan = recTraceScan(img, rule);
@@ -746,8 +746,8 @@ export function recImageQueue(img, kcb, rec) {
 //   word that points at it, +180, rec.jpeg.image.record.at; rec_jpeg_exec's d3 is the packet + 180, E146 0x50527887);
 //   the SlotNo read above at the dump's offset, in the record's form (`mov d3,a0; mov (a0),a0`) where the dump's is
 //   the record's; after it, up to rec_jpeg_exec's `jmp`, its two stores `mov Dm,(d16,An)` at the dump's
-//   BuffAddrDoubleSlot and BuffSizeDoubleSlot (E143 0x505499a9, 0x505499ad: +172, +168; E146 0x50527a72, 0x50527a78:
-//   +160, +156)
+//   BuffSizeDoubleSlot and BuffAddrDoubleSlot, in this order (E143 0x505499a9, 0x505499ad: +172, +168; E146 0x50527a72,
+//   0x50527a78: +160, +156)
 // Returns the parts in DUAL_SLOT_E143's shape; throws where a part is not found in its shape or is found twice.
 const DUAL_COPY = [0x24, null, null, 0xf1, 0x78, 0xf0, 0x60, 0x2f, null, null, 0xeb, 0xf1, 0xed, 0xf0, 0x71, 0xf0, 0x60, 0xfc, 0x72, null, null, null, null,
   0xf0, 0x60, 0xfc, 0x83, null, null, null, null,
@@ -1183,7 +1183,8 @@ export function movieFrames(img, at) {
 // - the wait (E143 0x503a7c3c): `mov 1,d0; movbu d0,(F)`, then `mov 1,d0; call delay; movbu (F),d0; cmp 0,d0; bne` back
 //   to the delay, `ret`. back is the delay's return, flag is F
 // - the end of TAKE_MOV's take job (E143 0x506e4832): `clr d0; movhu d0,(F + 2); movbu d0,(F)`, F + 2 the halfword the
-//   job sets at its begin where its frame has the new area: the wait ends with the first such frame and by nothing else
+//   job sets at its begin where its frame has the new area: the wait ends with the first such frame and by nothing
+//   else (the init of TAKE_MOV's state at boot clears the byte too, 0x506e4235)
 // Throws where either is not there once
 const MOVIE_ZOOM_WAIT = [0x80, 0x01, 0xfc, 0x82, null, null, null, null, 0x80, 0x01, 0xdd, null, null, null, null, 0x80, 0x08, 0xfc, 0xa8, null, null, null, null, 0xa0, 0x00, 0xc9, 0xef, 0xdf, 0x00, 0x04];
 export function movieZoom(img) {
@@ -1444,6 +1445,8 @@ export function movieFile(img, at) {
 //   which takes the result's kind by its first byte: 1 in focus (0x50598a17), 2, 3 and others not (0x50598b12)
 // and TAKE_FOCUS's result callback, where it has no place, is the one function `mov (P),a0; mov (OFF,a0),a0; cmp 0,a0;
 // beq; clr d0; mov 'result:0',a0` (E129 0x505987cc, E132 0x5059c857, E145 0x505c818a)
+// - on E120 and E122 AF_RESULT_SPAN reaches a second function with the traces, the same two codes and no call of that
+//   callback (E122 0x504750a1), so the call is looked for from the first `iafng` on (docs/model-survey.md finding 216)
 // Throws where a form is missing or a call goes elsewhere
 const AF_RESULT_SPAN = 0x600, AF_TRACED_STEPS = 24;
 const AF_PUBLISH_FORM = [0xfc, 0xcc, null, null, null, null, 0x04];
@@ -1476,7 +1479,7 @@ function afTraced(img, at, publish) {
     if (!got.length || got.includes(null) || new Set(got.map((g) => g.code)).size !== 1) {
       throw new Error(`${rule}: the ${sites.length} traces ${stem}N: (${sites.map(D).join(', ')}) lead to ${got.map((g) => (g ? h8(g.code) : 'no publish')).join(', ') || 'nothing'}, want one ${what} code`);
     }
-    return got.at(-1);
+    return got[0];
   };
   const ok = one('iafok:', 'in-focus'), ng = one('iafng:', 'not-in-focus');
   let take = at(AF_TAKE_CB_E143);
@@ -2098,6 +2101,9 @@ export function takeExposure(img, at) {
 // E133, E129, E132 and E145 (finding 198; D) each branch of the kind's choice traces its call first, `mov d3,d0; clr d1;
 // mov 1|2,a0; call` (E125 0x502fbca9 and 0x502fbcb8, E129 0x502bd3f9: SHOT_KIND_TRACED), and E130, E133, E129 and E132
 // have other stack frames (the free's and the lookup's last bytes, left open)
+// On E118 and E120 api_rec does not trace its APIs' numbers (finding 216; D): the allocation (E118 0x502c36eb, E120
+// 0x502b8399) opens with its own trace, SHOT_BARE_HEAD, before the kind's setting, and the free is the function after
+// it (0x502c3738, 0x502b83e6), `mov d0,d2` and the same (shotApiBare)
 // Throws where a form is missing or found twice
 const TAKE_SHOT_SPAN = 0x60, API_SHOT_ALLOC = 0x20019, API_SHOT_FREE = 0x2001A;
 const SHOT_KIND_FORM = [0xfc, 0xcc, null, null, null, null, 0x90, 0x00, 0x04, 0xdd, null, null, null, null, 0x00, 0x04, 0xa0, null, 0xc9, 0x06, 0x80, 0x01,
@@ -2108,6 +2114,15 @@ const SHOT_FREE_FORM = [0x88, 0xdd, null, null, null, null, 0x80, null];
 const SHOT_LOOK_FORM = [0x81, 0xf8, 0xc1, null, 0xf1, 0xe4, 0xfc, 0xd0, null, null, null, null, 0xf0, 0x64, 0xf8, 0xed, 0x04, 0xc9];
 const SHOT_LOOK_OLD_FORM = [0x81, 0xf9, 0x15, ...SHOT_LOOK_FORM.slice(3)];
 const SHOT_LOOK_END = [0xf8, 0x20, null, 0xdf, 0x00, null];
+const SHOT_BARE_HEAD = [0x80, 0x01, 0xfc, 0xdc, null, null, null, null, 0xdd, null, null, null, null, null, null];
+// {alloc, free} of the untraced form, or null where the kind's selection does not follow that head
+function shotApiBare(img, rule) {
+  const kind = oneAt(img, [...SHOT_BARE_HEAD, ...SHOT_KIND_FORM], rule, 'untraced allocations of a take buffer');
+  if (kind === null) return null;
+  const free = oneAt(img, [0xdf, null, null, 0x82, ...SHOT_BARE_HEAD], rule, 'frees after the untraced allocation', kind, kind + TAKE_SHOT_SPAN + SHOT_BARE_HEAD.length);
+  if (free === null) throw new Error(`${rule}: no free of a take buffer follows the untraced allocation ${h8(0x50000000 + kind)}`);
+  return { alloc: kind, free: free + 3 };
+}
 export function takeShot(img) {
   const rule = 'takeShot', D = (o) => h8(0x50000000 + o);
   const api = (id, head, what) => {
@@ -2115,7 +2130,7 @@ export function takeShot(img) {
     if (o === null) throw new Error(`${rule}: no ${what} (API ${h8(id)}: no function opens with its trace's entry)`);
     return o;
   };
-  const alloc = api(API_SHOT_ALLOC, [], 'api_rec allocations of a take buffer'), free = api(API_SHOT_FREE, [0x82], 'api_rec frees of a take buffer');
+  const bare = shotApiBare(img, rule), alloc = bare?.alloc ?? api(API_SHOT_ALLOC, [], 'api_rec allocations of a take buffer'), free = bare?.free ?? api(API_SHOT_FREE, [0x82], 'api_rec frees of a take buffer');
   const kinds = [SHOT_KIND_FORM, SHOT_KIND_TRACED].map((f) => [oneAt(img, f, rule, 'kind selections in the allocation', alloc, alloc + TAKE_SHOT_SPAN + f.length), f.length - 1]);
   const [kind, give] = kinds.find(([o]) => o !== null) ?? [null];
   if (kind === null) throw new Error(`${rule}: api_rec's allocation ${D(alloc)} selects no kind by a setting in its first 0x${TAKE_SHOT_SPAN.toString(16)} bytes`);
@@ -2388,51 +2403,24 @@ export function recFileQueue(img, kcb) {
   const step = (p) => p + (callAt(img, p)?.len ?? insnLength(img[p], img[p + 1]));
   // the instructions of the function from `from` to its first return (calls stepped over)
   const walk = (from, span = REC_DUMP_SPAN) => { const v = []; for (let p = from; p < from + span && !isRet(img, p); p = step(p)) v.push(p); return v; };
-  const heads = findString(img, REC_TRACE_HEAD, { nul: true }).flatMap((o) => wordsOf(img, (base + o) >>> 0))
-    .filter((p) => u32(img, p + 4) === 1 && text(u32(img, p + 8) - base) === REC_TRACE_NEXT && u32(img, p + 12) === 2);
-  if (heads.length > 1) throw new Error(`${rule}: ${heads.length} trace tables (${heads.map(D).join(', ')}), want one`);
-  if (!heads.length) return undefined;
-  const ids = new Map();
-  for (let p = heads[0]; ; p += 8) {
-    const a = u32(img, p) - base, id = u32(img, p + 4);
-    if (a < 0 || a >= img.length || id === 0 || id > 0xffff || !/^[ -~]+$/.test(text(a))) break;
-    ids.set(text(a), id);
-  }
-  // the trace calls by kind and code, as recFile finds them
-  const traces = new Map();
-  for (let o = img.indexOf(0xe4); o >= 0; o = img.indexOf(0xe4, o + 1)) {
-    const t = o - 1;
-    if (img[t] !== 0xfc || img[t + 2] || img[t + 3]) continue;
-    for (let q = t + 6; q < t + REC_TRACE_GAP; q++) {
-      if (img[q] !== 0xfc || img[q + 1] !== 0xcd) continue;
-      const key = `${u16(t + 4)}:${u16(q + 4)}`;
-      traces.set(key, [...(traces.get(key) ?? []), t]);
-      break;
-    }
-  }
-  const traceAt = (kind, code) => traces.get(`${kind}:${code}`) ?? [];
-  // the trace calls `or K,d0; ...; mov code << 16 | line,d1` of a name: the function that holds them, one or none
-  const traced = (name, kind) => {
-    const id = ids.get(name);
-    if (id === undefined) return undefined;
-    const fns = new Set(traceAt(kind, id - 1).map((t) => entryOf(img, t, REC_FN_SPAN)));
-    if (fns.size > 1 || fns.has(undefined)) throw new Error(`${rule}: the trace of "${name}" in ${fns.size} functions, want one`);
-    return fns.size ? [...fns][0] : undefined;
-  };
+  const scan = recTraceScan(img, rule);
+  if (scan === null) return undefined;
+  // the function that holds a name's trace, one or none
+  const traced = (name, kind) => recTraced(img, scan, rule, name, kind);
   // the task: the static task whose loop calls the receive, a trace, the start, the free, the record, the finish
   // (a start or finish whose one trace lies in no function a walk back finds, inlined into a longer one, is not this
   // form's: E130's, in its REC_FILE loop; nor is a table that names no post: E118's loop has the form, its "REC
   // post_msg" holds no trace, the post's 0x1002 trace's code naming the name before it, X); any other set of its
   // traces that is not in one function throws (traced)
   const one = (name, kind = REC_ENTRY_TRACE) => {
-    const id = ids.get(name), at = id === undefined ? [] : traceAt(kind, id - 1);
+    const at = recTraceSites(img, scan, name, kind);
     return at.length === 1 && entryOf(img, at[0], REC_FN_SPAN) === undefined ? undefined : traced(name, kind);
   };
   const start = one('rec_file_start_process'), finish = one('rec_file_finish_process'), post = one('REC post_msg', REC_POST_TRACE);
   if (post === undefined) return undefined;
   // the loop that inlines the start and the finish (E145's), where each has one trace in no function a walk back
   // finds, in this version alone (the packet dump's string; recFileInline reads the version without it)
-  const sites = (name) => { const id = ids.get(name); return id === undefined ? [] : traceAt(REC_ENTRY_TRACE, id - 1); };
+  const sites = (name) => recTraceSites(img, scan, name, REC_ENTRY_TRACE);
   const inlined = start === undefined && finish === undefined && sites('rec_file_start_process').length === 1 && sites('rec_file_finish_process').length === 1 && hasString(img, REC_DUMP_FIELD);
   if (!inlined && (start === undefined || finish === undefined)) return undefined;
   const tasks = [];
@@ -2480,7 +2468,7 @@ export function recFileQueue(img, kcb) {
   });
   if (!posts.length) throw new Error(`${rule}: no post of REC_FILE's queue ${h8(Q)} through ${D(post)} outside its task`);
   // REC's module init: `mov 8191,d0; ret` right before the function of the "rec_main" trace
-  const mainTrace = traceAt(0x1000, (ids.get(REC_TRACE_NEXT) ?? 0) - 1);
+  const mainTrace = recTraceSites(img, scan, REC_TRACE_NEXT, 0x1000);
   let init;
   for (const t of mainTrace) for (let p = t; p > t - REC_FN_SPAN && init === undefined; p--) if (bytesAt(img, p - 6, [0x2c, 0xff, 0x1f]) && isRet(img, p - 3) && runsTo(img, p, t)) init = entryOf(img, p - 6, REC_FN_SPAN);
   if (mainTrace.length !== 1 || init === undefined) throw new Error(`${rule}: ${mainTrace.length} "rec_main" traces, no REC module init ending right before its function`);
@@ -2708,7 +2696,7 @@ export function recFileInline(img, kcb) {
   if (hasString(img, REC_DUMP_FIELD)) return undefined;
   const scan = recTraceScan(img, rule);
   if (scan === null) return undefined;
-  const sites = (name, kind) => { const id = scan.ids.get(name); return id === undefined ? [] : scan.traces.get(`${kind}:${id - 1}`) ?? []; };
+  const sites = (name, kind) => recTraceSites(img, scan, name, kind);
   const traced = (name, kind) => {
     const fn = recTraced(img, scan, rule, name, kind);
     if (fn === undefined) throw new Error(`${rule}: no function holds the trace of "${name}" (kind 0x${kind.toString(16)})`);
@@ -2881,9 +2869,9 @@ export function recFileInline(img, kcb) {
 //   0x5061cde8, 165 names; a trace `or 0x31000000,d0; ...; mov (id - 1) << 16 | line,d1`): exec, the traced
 //   rec_jpeg_exec that calls the traced rec_jpeg_make_image (E122 0x50515ab1, its call 0x50515b4f to 0x50515c18);
 //   make_header, the traced rec_jpeg_make_header that exec calls (0x50515b67 -> 0x50515cbb, where the encode left the
-//   packet's +14 0). E118 traces rec_jpeg_make_header in two functions and E120 rec_jpeg_exec and rec_jpeg_make_header
-//   in two each; the second of each traces to another trace function, with a string in a0 (E120 0x504c15d8 ->
-//   0x504b9a22, E118 0x504e732e; what they are, ?), so the calls tell them apart, not the traces (X)
+//   packet's +14 0). Another function has the key of rec_jpeg_make_header's trace on E118, and of its and
+//   rec_jpeg_exec's on E120 (X): it traces through iseq's own trace function, with a string in a0 (E118 0x504e732e ->
+//   0x504df25f; E120 0x504c15d8 -> 0x504b9a22, whose first 48 bytes are the same, D), and recTraceSites leaves it out
 // - packet.fields: rec_jpeg_exec opens `mov a0,a3; mov (P,a3),d3; mov M,a2; add a0,a2; movhu (a2),d0`, pExifParam P,
 //   the shot's EXIF parameter block (124 on E122, 188 on E118 and E120), and Mode M (68), which rec_make_image
 //   dispatches on (0x50510ca8: 4097 to rec_make_image_exec 0x50510d0e, which calls rec_jpeg_exec at 0x50510da6); it
@@ -2921,27 +2909,9 @@ export function recHeader(img) {
   const body = (fn, span = REC_HDR_SPAN) => { const at = []; for (let p = fn; p < fn + span && !isRet(img, p); p = step(p)) at.push(p); return at; };
   const calls = (fn) => body(fn).map((p) => callAt(img, p) && { at: p, to: callAt(img, p).to }).filter(Boolean);
   // REC's trace table, and the functions that hold each name's trace of a kind
-  const heads = findString(img, REC_TRACE_HEAD, { nul: true }).flatMap((o) => wordsOf(img, (base + o) >>> 0))
-    .filter((p) => u32(img, p + 4) === 1 && text(u32(img, p + 8) - base) === REC_TRACE_NEXT && u32(img, p + 12) === 2);
-  if (heads.length > 1) throw new Error(`${rule}: ${heads.length} trace tables (${heads.map(D).join(', ')}), want one`);
-  if (!heads.length) return undefined;
-  const ids = new Map();
-  for (let p = heads[0]; ; p += 8) {
-    const a = u32(img, p) - base, id = u32(img, p + 4);
-    if (a < 0 || a >= img.length || id === 0 || id > 0xffff || !/^[ -~]+$/.test(text(a))) break;
-    ids.set(text(a), id);
-  }
-  const traced = (name, kind) => {
-    const id = ids.get(name), out = new Set();
-    if (id === undefined) return out;
-    const pat = [0xfc, 0xcd, (id - 1) & 0xff, (id - 1) >> 8];
-    for (let o = img.indexOf(0xe4); o >= 0; o = img.indexOf(0xe4, o + 1)) {
-      const t = o - 1;
-      if (img[t] !== 0xfc || img[t + 2] || img[t + 3] || u16(t + 4) !== kind) continue;
-      for (let q = t + 6; q < t + REC_TRACE_GAP; q++) if (img[q] === 0xfc && img[q + 1] === 0xcd) { if (bytesAt(img, q + 4, pat.slice(2))) out.add(entryOf(img, t, REC_FN_SPAN)); break; }
-    }
-    return out;
-  };
+  const scan = recTraceScan(img, rule);
+  if (scan === null) return undefined;
+  const traced = (name, kind) => new Set(recTraceSites(img, scan, name, kind).map((t) => entryOf(img, t, REC_FN_SPAN)));
   const makes = [...traced('rec_jpeg_make_image', REC_ENTRY_TRACE)].filter((e) => e !== undefined);
   const execs = [...traced('rec_jpeg_exec', REC_ENTRY_TRACE)].filter((e) => e !== undefined && REC_HDR_OPEN.some((o) => bytesAt(img, e, o))
     && calls(e).some((c) => makes.includes(c.to)));
@@ -3219,8 +3189,9 @@ export function recFileFrame(img, kcb) {
   };
   const entry = sender(C.entry, 'directory entry'), register = sender(C.register, 'registration');
   // REC's module init: `mov 8191,d0; ret` right before the function of the "rec_main" trace
-  const scan = need(recTraceScan(img, rule), 'no REC trace table'), mainId = need(scan.ids.get(REC_TRACE_NEXT), 'the trace table names no "rec_main"') - 1;
-  const mainTrace = [0x1000, 0x1001].flatMap((k) => scan.traces.get(`${k}:${mainId}`) ?? []);
+  const scan = need(recTraceScan(img, rule), 'no REC trace table');
+  need(scan.ids.get(REC_TRACE_NEXT), 'the trace table names no "rec_main"');
+  const mainTrace = [0x1000, 0x1001].flatMap((k) => recTraceSites(img, scan, REC_TRACE_NEXT, k));
   let init;
   for (const tr of mainTrace) for (let p = tr; p > tr - REC_FN_SPAN && init === undefined; p--) if (bytesAt(img, p - 6, [0x2c, 0xff, 0x1f]) && isRet(img, p - 3) && runsTo(img, p, tr)) init = entryOf(img, p - 6, REC_FN_SPAN);
   if (mainTrace.length !== 1 || init === undefined) throw new Error(`${rule}: ${mainTrace.length} "rec_main" traces, no REC module init ending right before its function`);
@@ -3305,6 +3276,38 @@ export function rawEditMode(img) {
   }
   if (found.length !== 1) throw new Error(`rawEditMode: ${found.length} requests of a RAW edit for the screen (${found.map((o) => h8(0x50000000 + o)).join(', ')}), want one`);
   return img[found[0] + 5];
+}
+
+// REC's tasks by their names in the image's table of task names, rows of TASK_ROW bytes {24-byte name, u16 id}, where
+// REC_FILE, REC_IMAGE, REC_MAIN and REC_PREPRO follow each other (src/lab/rawedit.mjs; docs/hle-gaps/4.8.md 4.8.60). D:
+// ids 27 to 30 on E143 (0x51a1ba20), E146 (0x51a2b0a0) and E147 (0x51a35c80); rawnr: REC_RAWNR's, two rows on (32 on
+// E146 and E147), null where the body has none. Returns {main, prepro, rawnr} or {skip}
+const TASK_ROW = 26, TASK_NAME = 24;
+export function recTaskIds(img) {
+  const name = (o) => { let s = ''; for (let k = 0; k < TASK_NAME && img[o + k]; k++) s += String.fromCharCode(img[o + k]); return s; };
+  const first = [...'REC_FILE\0'].map((c) => c.charCodeAt(0)), found = [];
+  for (let o = img.indexOf(first[0]); o >= 0; o = img.indexOf(first[0], o + 1)) {
+    if (bytesAt(img, o, first) && ['REC_IMAGE', 'REC_MAIN', 'REC_PREPRO'].every((n, k) => name(o + TASK_ROW * (k + 1)) === n)) found.push(o);
+  }
+  if (found.length !== 1) return { skip: `${found.length} tables of REC's task names, want one` };
+  const id = (k) => u16(found[0] + TASK_ROW * k + TASK_NAME), u16 = (o) => img[o] | img[o + 1] << 8;
+  return { main: id(2), prepro: id(3), rawnr: name(found[0] + TASK_ROW * 5) === 'REC_RAWNR' ? id(5) : null };
+}
+
+// REC's white-balance cache, as the restore REC_PREPRO's step asks first reads it (src/lab/rawedit.mjs; docs/hle-gaps/4.8.md
+// 4.8.60): the low half of the record's key against the key of each slot, `mov (RECORD,a0),d2; clr d1; and 65535,d2;
+// setlb; mov d1,d3; exthu d3; mov d3,d0; mulu STRIDE,d0; mov d0,a2; add BASE,a2; mov (KEY,a2),d0; cmp d0,d2; bne`, and
+// `exthu d1; inc d1; mov d1,d0; exthu d0; cmp SLOTS,d0; llt` at the branch. D: E143 0x50538812 {38532, 0xa332065c, 336,
+// 320, 33}, E146 0x50515b81 {38184, 0xa3319060, 404, 388, 33}, E147 0x50524c69 (the same, 0xa33180d0). Returns {record:
+// the key's offset in the shot's record, base, stride, key, slots} or {skip}
+const WB_CACHE = [0xfc, 0x08, null, null, null, null, 0x04, 0xfa, 0xe2, 0xff, 0xff, 0xdb, 0x87, 0x1f, 0x8c, 0xfb, 0x14, null, null, 0xf1, 0xe2, 0xfc, 0xd2, null, null, null, null,
+  0xfa, 0x02, null, null, 0xa2, 0xc9, null], WB_CACHE_NEXT = [0x1d, 0x44, 0x84, 0x1c, 0xa0, null, 0xd0];
+export function recWbCache(img) {
+  const next = (o) => o + WB_CACHE.length - 2 + img[o + WB_CACHE.length - 1], u16 = (o) => img[o] | img[o + 1] << 8, u32 = (o) => (u16(o) | u16(o + 2) << 16) >>> 0, found = [];
+  for (let o = img.indexOf(WB_CACHE[0]); o >= 0; o = img.indexOf(WB_CACHE[0], o + 1)) if (bytesAt(img, o, WB_CACHE) && bytesAt(img, next(o), WB_CACHE_NEXT)) found.push(o);
+  if (found.length !== 1) return { skip: `${found.length} places compare a record's key with REC's white-balance cache, want one` };
+  const [o] = found;
+  return { record: u32(o + 2), base: u32(o + 23), stride: u16(o + 17), key: u16(o + 29), slots: img[next(o) + 5] };
 }
 
 // Where TAKE_MOV puts the format of a through's frame into its record, before the movie recorder's begin (src/lab/mvrec.mjs

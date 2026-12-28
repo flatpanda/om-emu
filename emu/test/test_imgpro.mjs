@@ -13,7 +13,7 @@
 // nothing beside them; also to the columns beside its source, 4.8.51) and its refusals. The firmware's own driver on the
 // model runs in test_camapp.mjs (traRoutingSession, control camapp 3).
 // imgproOldUnits: the older boards' layout (board imgpro.layout 2; docs/model-survey.md finding 188) by the words E144's
-// driver writes: the linear fill, the rectangle fill and the linear copy with their bytes, the end and IRQ 152, and each
+// driver writes: the linear fill, the rectangle fill, the linear and the rectangle copy with their bytes, the end and IRQ 152, and each
 // refusal; the control: E143's words on this layout and this layout's on E143's.
 // imgproImages (the firmware): on each body of the E144 family's boards the operands at 0x9cb00000 are the layout's
 // offsets, no more and no fewer, and its go enables the board's IRQ; none at that base on the E118 family.
@@ -249,7 +249,25 @@ export function imgproOldUnits() {
   begin(COPY); copy(D + 0x801, D + 0x90b, 80);
   ok(run() && u.last().moved && mem(D + 0x90b, 80).every((b, i) => b === i + 1) && mem(D + 0x90a, 1)[0] === 0xee && mem(D + 0x95b, 1)[0] === 0xee, 'the linear copy moves its 80 bytes between two unaligned addresses and no other');
   finish();
-  ok(u.runs === 3 && !e143.touched, 'three runs, none on E143\'s unit');
+  // 0x5034ffa7: the rectangle copy, by the words of E144's index view (X, its page into the plane; docs/model-survey.md
+  // finding 213), and one from and to column 6: one column word for both rectangles
+  const rcopy = (words) => { wr(0x108, 3); wr(0x368, 1); for (const [o, v] of words) wr(o, v); };
+  const P = 0xA0200000, T = 0xA0800000, page = [[0x080, P + 0x100], [0x084, T + 0xc0], [0x0b4, 0xf00], [0x0b8, 0x5c0], [0x378, 0], [0x37c, 0x1ae05a0]];
+  const shows = (col, from, to, spitch, pitch, bytes, rows) => {
+    let wrong = 0;
+    const src = mem(from, spitch * rows), dst = mem(to, pitch * rows);
+    for (let y = 0; y < rows; y++) for (let x = 0; x < pitch; x++) wrong += dst[y * pitch + x] !== (x >= col && x < col + bytes ? src[y * spitch + x] : 0xee);
+    return wrong;
+  };
+  bus.write(P, Uint8Array.from({ length: 0xf00 * 432 }, (_, i) => (i * 31 + (i >> 8)) % 233)); bus.write(T, new Uint8Array(0x5c0 * 432).fill(0xee));
+  begin(COPY); rcopy(page);
+  ok(run() && u.rect_copies === 1 && u.last().rows === 430 && u.last().bytes === 1440 && shows(0, P + 0x100, T + 0xc0, 0xf00, 0x5c0, 1440, 430) === 0, `the rectangle copy moves the page's 430 rows of 720 pixels and nothing beside them: ${J(u.last())}`);
+  finish();
+  bus.write(T, new Uint8Array(0x5c0 * 432).fill(0xee));
+  begin(COPY); rcopy([...page.slice(0, 4), [0x378, 12], [0x37c, (3 << 16 | 40) >>> 0]]);
+  ok(run() && shows(12, P + 0x100, T + 0xc0, 0xf00, 0x5c0, 40, 3) === 0, 'with a column both rectangles start at it');
+  finish();
+  ok(u.runs === 5 && !e143.touched, 'five runs, none on E143\'s unit');
   // refusals, each for its own reason
   const refused = (what, why, extra, program) => { begin(extra); program(); said = ''; ok(throwsAs(go, BUS) && said.includes(why), `${what}: ${said || 'no refusal'}`); };
   refused('a second copy without its operation and mode written again is refused (no chained tail here)', '+0x108', COPY, () => { wr(0x080, D); wr(0x084, D + 64); wr(0x36c, 8); });
@@ -260,8 +278,10 @@ export function imgproOldUnits() {
   refused('two different bytes at a column off a 4-byte boundary are refused', 'its phase off a 4-byte boundary', FILL, () => rect({ ...image, x: 5 }, 0x810C800B));
   refused('a linear fill with a column is refused', 'name different addresses', FILL, () => { linear(D, 8, 0); wr(0x378, 4); });
   refused('a fill without its count is refused', '+0x36c not written', FILL, () => { wr(0x108, 3); wr(0x380, 0); wr(0x084, D); wr(0x368, 4); wr(0x378, 0); });
-  refused('the rectangle copy is refused by name', 'source column is not read', COPY, () => { copy(D, D + 64, 8); wr(0x368, 1); });
-  ok(u.runs === 3 && !u.busy(), `none of the refused starts ran (${u.runs} runs)`);
+  refused('a rectangle copy without its own words is refused', '+0x378, +0x37c not written', COPY, () => { copy(D, D + 64, 8); wr(0x368, 1); });
+  refused('a rectangle copy past its pitch is refused', 'at the pitches 3840 and 1472', COPY, () => rcopy([...page.slice(0, 4), [0x378, 0x24], [0x37c, 0x1ae05a0]]));
+  refused('a rectangle copy onto itself is refused', 'overlap', COPY, () => rcopy([[0x080, P], [0x084, P + 8], ...page.slice(2)]));
+  ok(u.runs === 5 && !u.busy(), `none of the refused starts ran (${u.runs} runs)`);
   // controls: the layouts do not take each other's words
   ok([0x0fc, 0x090, 0x0c4, 0x398, 0x3b0].every((o) => throwsAs(() => wr(o, 1), BUS)) && [0x0f8, 0x368, 0x37c].every((o) => throwsAs(() => e143.write(o, 1, 4, false), BUS)),
     'E143\'s own offsets are unknown to the older layout, and its own to E143\'s');

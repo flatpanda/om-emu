@@ -9,12 +9,15 @@
 > to match, and each edited line says so:
 > 1. Fault codes. A poisoned-flag read (2.3), a flag read inside the PSW-write window (2.4), a divide
 >    by zero or quotient overflow (4.6) and a reserved PSW bit (4.11) raise `MN_FAULT_UNDEF` (6), not
->    `MN_FAULT_OPCODE` (1). Code 1 stays reserved for encodings whose semantics are unknown.
+>    `MN_FAULT_OPCODE` (1). Code 1 stays reserved for encodings whose semantics are unknown. Since
+>    2026-12-02 these faults are the strict mode's (`--cpu-faults strict`); the default, lenient,
+>    completes the instruction with a named assumption (section 8, last paragraph).
 > 2. `and/or imm16,PSW` clear in `psw_undef` only the bits the immediate forces (AND: bits where the
 >    immediate is 0; OR: bits where it is 1). The original text cleared all of `psw_undef`.
 > 3. The 2.4 window also faults `and/or imm16,PSW` (they read PSW). `mov Dm,PSW` inside the window
 >    does not fault: it reads no flags.
-> 4. Section 9 expectations follow from 1: `f2 61` with d0=0 and `fa fd 10 00` give fault 6.
+> 4. Section 9 expectations follow from 1: `f2 61` with d0=0 and `fa fd 10 00` give fault 6 (in the
+>    strict mode).
 >
 > Status columns. The section 3 opcode map has been relabelled to the implemented state: every row
 > that read `MISSING (n)` now reads `OK (n)`, B1-B3 rows read `OK (Bx fixed)` and B4 rows read
@@ -88,7 +91,8 @@ so that firmware never silently consumes a guessed bit:
 - a mask `psw_undef` beside PSW (internal, not one of the debugger's registers; `cpu.mjs` `R[UNDEF]`).
 - every flag-writing instruction: `psw_undef = (psw_undef & ~written_or_undefined) | undefined_bits`.
 - consumers FAULT (MN_FAULT_UNDEF, code 6; originally written as MN_FAULT_OPCODE) if any bit they read
-  is in `psw_undef`:
+  is in `psw_undef` (since 2026-12-02 in the strict mode only; the default, lenient, reads the value the
+  flag kept and counts it, A-CPU-UNDEF, section 8):
   Bcc/Lcc (only the bits of their condition: EQ/NE Z; LT/GE N,V; GT/LE Z,N,V; CS/CC C; HI/LS C,Z;
   VC/VS V; NC/NS N), ADDC/SUBC/ROL/ROR (C).
 - `mov PSW,Dn` does not fault (firmware saves/restores PSW around IE manipulation, 0x50017cxx); it copies
@@ -113,7 +117,8 @@ Check against firmware (a scan of the reachable set): no reachable site consumes
 - Explicit PSW writes (`mov Dm,PSW`, `and/or imm16,PSW`): M says "delayed for two instructions at most",
   so a flag read within that window is nondeterministic on hardware. Optional detector: count executed
   instructions since the last explicit PSW write and FAULT (code 6) if a flag consumer (2.3 list plus
-  `mov PSW,Dn`, and as implemented also `and/or imm16,PSW`) executes within the next 2 instructions.
+  `mov PSW,Dn`, and as implemented also `and/or imm16,PSW`) executes within the next 2 instructions
+  (since 2026-12-02 in the strict mode only; lenient reads the PSW as written, A-CPU-PSWDELAY, section 8).
   No reachable site trips it. (Originally written as "the firmware always pads"; that is not true.)
   Most of the 39 reachable writes are followed by NOPs (`mov d0,psw; nop; retf` at 0x5002ac18, nop;nop
   elsewhere), but six are followed directly by a control transfer, so the second instruction of the
@@ -123,6 +128,12 @@ Check against firmware (a scan of the reachable set): no reachable site consumes
   always `clr`, `ret`, `call`, `mov (d8,sp),An`, `mov Dm,Dn` or `mov imm32,Dn`, none of which reads
   flags. None of these functions has its address stored as a literal in the image, so no indirect
   caller was found; one built at run time would not be seen by this scan.
+  Four more sites, not in the list above, have the same shape (D): in the interrupt exit's tick loop
+  `mov d0,psw; call` at 0x50017dfa (target 0x500156c5 begins `mov sp,a3`) and `mov d0,psw; bra` at
+  0x50017e0a (target 0x50017ddd begins `mov (20,a2),a0`); in the kernel's default level handler
+  0x50017cee `or 0x800,psw; call` at 0x50017d33 (target 0x50010ae9 begins `mov d1,a1`); and
+  `or 0x800,psw; rets` at 0x50053fc7 (its one direct caller goes on with `mov (8,sp),d0` at
+  0x500500b2). None of these second instructions reads flags.
 
 ### 2.5 Faults and commit order
 
@@ -185,7 +196,7 @@ Status: OK = implemented and matches M; FAULT = must fault. At M1 the column als
 | D0-D9 | 1 | Lcc (LLT LGT LGE LLE LCS LHI LCC LLS LEQ LNE) | if cc: PC=LAR-4 else PC+1 | - | OK (B3 fixed) |
 | DA | 1 | LRA | PC=LAR-4 | - | OK (86) |
 | DB | 1 | SETLB | LIR=mem32code[PC+1]; LAR=PC+5 | - | OK (B3 fixed) |
-| DC d32 | 5 | JMP (d32,PC) | PC+=d32 | - | OK (0) |
+| DC d32 | 5 | JMP (d32,PC) | PC+=d32 | - | OK (0; the interrupt path's sites not counted, section 6) |
 | DD d32 regs imm8 | 7 | CALL (d32,PC),regs,imm8 | see 4.10 | - | OK |
 | DE regs imm8 | 3 | RETF regs,imm8 | see 4.10 | - | OK |
 | DF regs imm8 | 3 | RET regs,imm8 | see 4.10 | - | OK |
@@ -289,7 +300,7 @@ Bcc condition coding (low nibble) is shared by C0-C9 and D0-D9:
 |---|---|---|
 | F5 p | 2 | UDF20-35 Dm,Dn (p>>4 = nn-20), no write-back, flags unchanged per M |
 | F6 p | 2 | UDF00-15 Dm,Dn |
-| F9 p imm8 | 3 | p&0xC0: 00 UDFnn sx imm8; 04 UDFUnn zx; 08 UDF2x; 0C UDFU2x (nn = p>>4) |
+| F9 p imm8 | 3 | p&0x0C: 00 UDFnn sx imm8; 04 UDFUnn zx; 08 UDF2x; 0C UDFU2x (nn = p>>4) |
 | FB p imm16 | 4 | same layout with imm16 |
 | FD p imm32 | 6 | same layout with imm32 |
 
@@ -457,7 +468,8 @@ DIVU: dd = ((uint64)MDR << 32) | Dn; dv = Dm;
       Dn = q; MDR = r; N=Dn>>31; Z=(Dn==0); C undefined;
       V = 0 if q <= 0x7FFFFFFF, else poison V (see below)
 ```
-Every FAULT above is MN_FAULT_UNDEF (code 6) in the implementation.
+Every FAULT above is MN_FAULT_UNDEF (code 6) in the implementation's strict mode; the default (lenient)
+sets V = 1, keeps Dn and MDR and marks N, Z and C undefined (A-CPU-DIV0, A-CPU-DIVOVF, section 8).
 The usual compiler pairs are present in the firmware: `ext Dn; div` (signed) and `clr dX; mov dX,mdr; divu` (unsigned).
 
 Resolutions and residual doubt:
@@ -495,8 +507,9 @@ BSET: store8(addr, t | x)
 BCLR: store8(addr, t & ~x)
 then  V=0; C=0; N=0; Z=((t & x)==0)     // Z tests the OLD byte, before the set/clear
 ```
-Byte access, so no alignment check. The hardware bus lock and interrupt disable (M p.7) do not matter in a
-single-CPU emulator. Do the store before writing PSW (2.5) so a ROM-write fault leaves the flags untouched.
+Byte access, so no alignment check. The hardware bus lock and interrupt disable (M p.7) do not matter in the
+emulator: the cores take turns at instruction boundaries (`emu/src/core/cores.mjs`) and interrupts are taken
+between instructions. Do the store before writing PSW (2.5) so a ROM-write fault leaves the flags untouched.
 FAF0 byte layout is `FA, F0|n, d8, imm8`; FE00 is `FE, 00, abs32 (LE), imm8`.
 
 ### 4.9 Shifts (existing, verified)
@@ -523,13 +536,15 @@ MOV Dm,PSW  (F2 F3|m<<2): v = Dm & 0xFFFF;            if (v & 0xC0F0) FAULT; PSW
 AND imm16,PSW (FA FC):    PSW = PSW & imm16;                                        psw_undef &= imm16
 OR  imm16,PSW (FA FD):    v = PSW | imm16;           if (v & 0xC0F0) FAULT; PSW = v; psw_undef &= ~imm16
 ```
-As implemented: the reserved-bit FAULT is code 6 (MN_FAULT_UNDEF), and the psw_undef updates of AND/OR
-replace the original `psw_undef = 0` (see header).
+As implemented: the reserved-bit FAULT is code 6 (MN_FAULT_UNDEF) in the strict mode, while the default
+(lenient) leaves the reserved bits 0 (A-CPU-PSWRSV, section 8); and the psw_undef updates of AND/OR replace
+the original `psw_undef = 0` (see header).
 V, C, N, Z come from bits 3..0 of the result (M p.26, 60, 62). Bits that matter: flags (0-3); IE (11),
-IM (8-10) and S0/S1 (12-13) are stored only, since there are no interrupts. The FAULT on reserved bits is
-recommended because M draws them as 0 without saying whether they are writable. Firmware values:
-`and 0xF7FF,psw` (clear IE), `and 0xF0FF,psw` (clear IE and IM, at reset 0x50000000),
-`or 0x0800,psw` (set IE), and `mov dX,psw` restoring a value previously read with `mov psw,dX`.
+and IM (8-10), which decide interrupt acceptance since M9 (section 11.2); S0/S1 (12-13) are stored only.
+The FAULT on reserved bits is recommended because M draws them as 0 without saying whether they are
+writable. Firmware values: `and 0xF7FF,psw` (clear IE), `and 0xF0FF,psw` (clear IE and IM, at reset
+0x50000000), `or 0x0800,psw` (set IE), and `mov dX,psw` restoring a value previously read with
+`mov psw,dX`.
 
 ### 4.12 Loop and other control flow
 
@@ -621,7 +636,7 @@ opcode" probe (fault 1); since UDF00 is implemented they use the still-undefined
 | - | BVC / BVS | F8 E8 / E9 | 0 |
 | - | BSET/BCLR/BTST imm8,(d8,An) | FA F0-FB | 0 |
 | - | BSET/BCLR/BTST imm8,(abs16) | FE 80-82 | 0 |
-| - | JMP (d32,PC) | DC | 0 |
+| - | JMP (d32,PC) | DC | 0 (its sites in the interrupt path, the level slots `0x5000f038`..`0x5000f060`, the entry `0x50017d4c` and the exit `0x50017e79`, were not in this static count) |
 | - | RTI, TRAP | F0 FD, F0 FE | 0 (TRAP keeps FAULT; RTI implemented in M9, section 11.1: its site `0x50017e83` in the interrupt exit was not in this static count) |
 
 `break` (FF, 1 site at 0x50017b86) already faults with MN_FAULT_BREAK. A scan of reachable code
@@ -665,25 +680,25 @@ counts each hit (`emu/src/core/cpufaults.mjs`, `emu/FIDELITY-NOTES.md` 3.2).
 - `db cb cb cb cb da` from PROGRAM: after SETLB, LAR=PROGRAM+5; LRA lands on PROGRAM+1.
 - `f2 d0` with d0=0x80000000 -> mdr=0xffffffff, psw unchanged.
 - `f2 61` (div d0,d1) with mdr=0xffffffff, d1=-7, d0=2 -> d1=-3, mdr=-1, V=0, N=1.
-- `f2 61` with d0=0 -> fault 6 (originally written as fault 1).
+- `f2 61` with d0=0 -> fault 6 in the strict mode (originally written as fault 1).
 - `f2 71` (divu) with mdr=0, d1=0xffffffff, d0=1 -> d1=0xffffffff, mdr=0.
 - `f1 41` (addc d0,d1) with C=1, d0=0xffffffff, d1=0 -> d1=0, C=1, Z=1 (plain Z).
 - `f2 84` (ror d0) with C=1, d0=1 -> d0=0x80000000, C=1, V=0, N=1.
 - `fe 02 <abs32> 01` / `fe 00 ...` on a RAM byte: Z from the old byte, byte updated.
 - `f8 90 04` -> fault 1 (B4).
-- `fa fd 00 01` (or 0x0100,psw) works; `fa fd 10 00` (reserved bit 4) -> fault 6 (originally written as fault 1).
+- `fa fd 00 01` (or 0x0100,psw) works; `fa fd 10 00` (reserved bit 4) -> fault 6 in the strict mode (originally written as fault 1).
 
 ## 10. The interpreter (PERF)
 
-Status: `emu/src/core/interp.mjs` (`run()`: the decoded-instruction cache, the inline forms and the interrupt looks) over `emu/src/core/cpu.mjs` (`step()`); `emu/src/core/mem.mjs` (code invalidation, the I/O and code-store records); `emu/src/machine.mjs` (the continue loop and its visits, breakpoints, the machine options of 10.7). Every rule below is checked by `emu/checks/check_perf.mjs`; the group that checks it is named in brackets. The reference is the same program run one instruction at a time (`step()`, the debugger's single step) or in the forced one-instruction mode (10.7).
+Status: `emu/src/core/interp.mjs` (`run()`: the decoded-instruction cache, the inline forms and the interrupt looks) over `emu/src/core/cpu.mjs` (`step()`); `emu/src/core/wcore.mjs` (the WebAssembly loop in front of both, 10.1); `emu/src/core/mem.mjs` (code invalidation, the I/O and code-store records); `emu/src/machine.mjs` (the continue loop and its visits, breakpoints, the machine options of 10.7). Every rule below is checked by `emu/checks/check_perf.mjs`; the group that checks it is named in brackets. The reference is the same program run one instruction at a time (`step()`, the debugger's single step) or in the forced one-instruction mode (10.7).
 
 ### 10.1 Decoded forms
 
-`run()` decodes an instruction once per pc into a direct-mapped cache (65536 slots tagged by pc). The length comes only from `insnLength`: decoding fetches exactly that many bytes, each once and in order, and a code-fetch fault there is fault 2 at the instruction's pc and does not count.
+`run()` decodes an instruction once per pc into a direct-mapped cache (2^18 slots tagged by pc, indexed by the low 18 bits of `pc ^ (pc >>> 13)`; 65536 slots until 2026-12-27). The length comes only from `insnLength`: decoding fetches exactly that many bytes, each once and in order, and a code-fetch fault there is fault 2 at the instruction's pc and does not count.
 
-These forms run inline from their slot, each following its case in `step()`: CLR; EXTB/EXTBU/EXTH/EXTHU; ADD imm8,An/Dn; MOV imm16,An/Dn; MOV SP,An; INC Dn/An; INC4; ASL2; MOV Rm,(d8,SP) and (d8,SP),Rn; MOV Dm,(An) and (An),Dm; MOV Dm,Dn/Am,An and imm8; CMP (all register and imm8 forms); Bcc and BRA (C0-CA); NOP; Lcc (D0-D9); SETLB; ADD Dm,Dn; F0 loads and stores through (An); F1 SUB/ADD/CMP/MOV between D and A registers (not ADDC/SUBC); F2 AND/OR/XOR Dm,Dn; F8/FA/FC (d,An) loads and stores, (d,SP) loads and stores, AND/OR/XOR/BTST imm, ADD/CMP imm to Dn/An, FC SUB imm32 and MOV imm32, ADD imm,SP; the UDF multiplies by an immediate (udf00 and udfu01 imm). Everything else runs `step()` from the slot: ADDC/SUBC, ROL/ROR, MUL/MULU/DIV/DIVU, shifts other than ASL2, bit operations, MOVM, CALL/CALLS/RET/RETF/RETS, JMP, LRA, the other UDF forms, every PSW and MDR access, the F8 BVC/BVS/BNC/BNS branches and every faulting encoding.
+These forms run inline from their slot, each following its case in `step()`: CLR; EXTB/EXTBU/EXTH/EXTHU; ADD imm8,An/Dn; MOV imm16,An/Dn; MOV SP,An; INC Dn/An; INC4; ASL2; MOV Rm,(d8,SP) and (d8,SP),Rn; MOV Dm,(An) and (An),Dm; MOV Dm,Dn/Am,An and imm8; CMP (all register and imm8 forms); Bcc and BRA (C0-CA); NOP; Lcc (D0-D9); SETLB; ADD Dm,Dn; F0 loads and stores through (An); F1 SUB/ADD/CMP/MOV between D and A registers (not ADDC/SUBC); F2 AND/OR/XOR Dm,Dn; F8/FA/FC (d,An) loads and stores, (d,SP) loads and stores, AND/OR/XOR/BTST imm, ADD/CMP imm to Dn/An, FC SUB imm32 and MOV imm32, ADD imm,SP; loads and stores at (abs16) and (abs32); the F3/F4 indexed loads and stores; NOT; the ASL/LSR/ASR shifts by a register or imm8; JMP (d16,PC), (d32,PC) and (An); RETS; BVC/BVS/BNC/BNS; the UDF multiplies by an immediate (udf00 and udfu01 imm). Everything else runs `step()` from the slot: ADDC/SUBC, ROL/ROR, MUL/MULU/DIV/DIVU, bit operations, MOVM, CALL/CALLS/RET/RETF, RTI, LRA, the other UDF forms, every PSW and MDR access, MOV Am,SP, MOV (d8,An),SP and MOV SP,(d8,An), and every faulting encoding. In front of both, a WebAssembly loop (`emu/src/core/wcore.mjs`) runs the inline forms and the frequent ones of `step()` (CALL/CALLS/RET/RETF, MOVM, the bit operations, MUL/MULU, udf00 and udf01 Dm,Dn, the MDR moves, MOV SP,(d8,An), and the PSW reads and writes, the writes only while no request is pending) as long as they touch only registers, RAM, ROM, the on-chip SRAM or, for a bit operation, a hardware semaphore. It leaves before any other instruction with nothing of that one done. It is off with a mutant, in the forced one-instruction mode, in the near-limit zone (10.3) and under the debugger's exec trace.
 
-Inline forms write `psw` and `psw_undef` exactly as `step()`: ADD/SUB/CMP set all four flags, logic forms set C = V = 0, ASL2 writes Z and N and marks V and C undefined (2.3). Bcc and Lcc read their flags through the same table as `step()` (`CC_USES`) and fault 6 on an undefined one. Memory accesses keep `step()`'s order: alignment (fault 3), then the flash-view store check (fault 2), then the access; the pc register holds the instruction's own pc during its accesses, because the lab devices log the accessing pc. A fault of an inline form counts, as in `step()`. [P1, P2, P4; analogs 1, 2, 7]
+Inline forms write `psw` and `psw_undef` exactly as `step()`: ADD/SUB/CMP set all four flags, logic forms set C = V = 0, ASL2 writes Z and N and marks V and C undefined (2.3). Bcc and Lcc read their flags through the same table as `step()` (`CC_USES`) and on an undefined one fault 6 in the strict mode; lenient reads the value it kept (A-CPU-UNDEF, section 8). Memory accesses keep `step()`'s order: alignment (fault 3), then the flash-view store check (fault 2), then the access; the pc register holds the instruction's own pc during its accesses, because the lab devices log the accessing pc. A fault of an inline form counts, as in `step()`. [P1, P2, P4; analogs 1, 2, 7]
 
 ### 10.2 Code writes, the bus window and MMIO code
 
@@ -693,7 +708,7 @@ An instruction with a byte on readable MMIO (a lab-stub allow range) gets no slo
 
 ### 10.3 insns and insn-limit
 
-With limit N, N instructions complete, then instruction N+1 faults with code 7 at its own pc, and `insns` reads N+1; every instruction that faults after its bytes were fetched counts. A code-fetch fault does not count and comes before the limit test, as fault 2 at the instruction's pc: with limit 1000 and `insns` preset to 998, `mov 0x40000,a0; jmp (a0)` stops with fault 2 at pc 0x40000 and `insns` 1000, in the default and the forced one-instruction mode alike. The fetch reads every byte of the instruction once, in order, byte 1 of a non-prefix form too, and a fault there names the first byte it cannot read (until 2026-10-29 byte 1 of a non-prefix form was left to the execution, `emu/FIDELITY-NOTES.md` 3.3); an instruction with a byte on readable MMIO is fetched through the device, as the translator fetches it (until 2026-10-29 that fetch stopped the machine with a host error). The debug API reports a stop at the limit whose fetch faults as that fault, not as the limit. `step()` counts its instruction when it completes or faults, never twice. The last 64 instructions before the limit (the near-limit zone) run in one-instruction mode (10.4). [P3, P6; analogs 3, 4]
+With limit N, N instructions complete, then instruction N+1 faults with code 7 at its own pc, and `insns` reads N+1; every instruction that faults after its bytes were fetched counts. A code-fetch fault does not count and comes before the limit test, as fault 2 at the instruction's pc: with limit 1000 and `insns` preset to 998, `mov 0x40000,a0; jmp (a0)` stops with fault 2 at pc 0x40000 and `insns` 1000, in the default and the forced one-instruction mode alike. The fetch reads every byte of the instruction once, in order, byte 1 of a non-prefix form too, and a fault there names the first byte it cannot read (until 2026-10-29 byte 1 of a non-prefix form was left to the execution, `emu/FIDELITY-NOTES.md` 3.3); an instruction with a byte on readable MMIO is fetched through the device, as the translator fetches it (until 2026-10-29 that fetch stopped the machine with a host error). The debug API reports a stop at the limit whose fetch faults as that fault, not as the limit. `step()` counts its instruction when it completes or faults, never twice. The last 64 instructions before the limit (the near-limit zone) run in one-instruction mode (10.7, 11.6; 10.4 until 2026-12-02). [P3, P6; analogs 3, 4]
 
 ### 10.4 Interrupt looks
 
@@ -729,37 +744,37 @@ The memset and memcpy stubs run on the harness's stub path (`emu/src/lab/hle.mjs
 
 ## 11. Exceptions and interrupts (M9)
 
-Status: `emu/src/core/cpu.mjs` (`execInterrupt`, `admits`, RTI in `step()`), `emu/src/core/interp.mjs` (the visits, 10.4), `emu/src/machine.mjs` (the continue loop; the controller's request line); the controller and its gate in `emu/src/dev/intc.mjs` (`om1-intc-timer-spec.md`). Checked by `emu/checks/check_irq.mjs` I1-I4, `check_perf.mjs` P9, `check_isa.mjs` (RTI vectors); the `acceptAny` option (11.6) by `emu/test/test_irqany.mjs`.
+Status: `emu/src/core/cpu.mjs` (`execInterrupt`, `admits`, RTI in `step()`), `emu/src/core/interp.mjs` (the visits, 11.6; 10.4 until 2026-12-02), `emu/src/machine.mjs` (the continue loop; the controller's request line); the controller and its gate in `emu/src/dev/intc.mjs` (`om1-intc-timer-spec.md`). Checked by `emu/checks/check_irq.mjs` I1-I4, `check_perf.mjs` P9, `check_isa.mjs` (RTI vectors); the `acceptAny` option (11.6) by `emu/test/test_irqany.mjs`.
 
 ### 11.1 RTI (`F0 FD`)
 
-Manual p.95: PSW = mem16[SP], PC = mem32[SP+4], SP += 8. Both loads come first (restartable, 10.5; a misaligned word faults 3 in that order: the PSW halfword needs SP even, the PC word SP + 4 aligned). A popped PSW with a reserved bit (`0xC0F0`) faults 6, as `mov Dm,PSW` does. The popped PSW is fully defined (`psw_undef` = 0) and opens no PSW write window (A-RTI-WINDOW, I: the interrupted code may sit between a flag producer and its consumer, and an interrupt must be transparent to it). The frame layout is the one the CPU pushes (11.2) and the firmware pops at `0x50017e83` (X). TRAP (`F0 FE`), `F0 C0`, `F0 FF` and the other `F0 F8..FF` encodings keep faulting 1: TRAP has no reachable site and the manual's TRAP target `0x40000010` is unmapped in the lab.
+Manual p.95: PSW = mem16[SP], PC = mem32[SP+4], SP += 8. Both loads come first (restartable, 10.5; a misaligned word faults 3 in that order: the PSW halfword needs SP even, the PC word SP + 4 aligned). A popped PSW with a reserved bit (`0xC0F0`) faults 6 in the strict mode, as `mov Dm,PSW` does; lenient leaves the bit 0 (A-CPU-PSWRSV, section 8). The popped PSW is fully defined (`psw_undef` = 0) and opens no PSW write window (A-RTI-WINDOW, I: the interrupted code may sit between a flag producer and its consumer, and an interrupt must be transparent to it). The frame layout is the one the CPU pushes (11.2) and the firmware pops at `0x50017e83` (X). TRAP (`F0 FE`), `F0 C0`, `F0 FF` and the other `F0 F8..FF` encodings keep faulting 1: TRAP has no reachable site and the manual's TRAP target `0x40000010` is unmapped in the lab.
 
 ### 11.2 Acceptance (A-ACCEPT, A-ENTRY)
 
-The CPU looks at a visit (10.4), between instructions, before the breakpoint check, and never during a debugger single step. The controller names the level L (its highest-priority presented level that its gate admits, `irq_level`). The CPU accepts iff PSW.IE = 1 and L < PSW.IM (manual p.5), no PSW write window is open (manual ch.3 2.2: IE/IM take effect late; the lab refuses inside the window rather than modelling which setting applies), and every flag is defined (a lab limit: undefinedness cannot travel through a memory frame). Entry:
+The CPU looks at a visit (11.6; 10.4 until 2026-12-02), between instructions, before the breakpoint check, and never during a debugger single step. The controller names the level L (its highest-priority presented level that its gate admits, `irq_level`). The CPU accepts iff PSW.IE = 1 and L < PSW.IM (manual p.5), no PSW write window is open (manual ch.3 2.2: IE/IM take effect late; the lab refuses inside the window rather than modelling which setting applies), and every flag is defined (a lab limit: undefinedness cannot travel through a memory frame). Entry:
 
 1. SP must be word aligned, else fault 3 at the interrupted pc.
-2. mem32[SP - 8] = PSW zero-extended, mem32[SP - 4] = PC, SP -= 8. The PSW halfword at SP - 8, the PC word and SP -= 8 agree with the manual's pop (RTI, p.95) and with the GDB 15.2 sim; the zero upper half of the PSW word is a lab choice (part of A-ENTRY): the manual defines only the pop, mem16, and the sim stores a halfword and leaves the upper half untouched (`store_half (SP - 8, PSW)` in `sim/mn10300/dv-mn103cpu.c` lines 237 (NMI) and 250 (level interrupt) at tag `gdb-15.2-release`). The upper half is never read on a modelled path: the kernel exit reads the saved PSW with `movhu (56,..)` (`0x50017df5..fa` `mov (4,sp),a0; movhu (56,a0),d0; mov d0,psw` in the tick loop, and `0x50017e64` `movhu (56,sp),d1` before `0x500136aa`; kernel spec 9.1), and RTI reads mem16. The unmodelled level-0 slot and the NMI path read the whole word (`mov (sp),d0` at `0x5000f00c` and `0x5000f16e`, stored to ROM `0x50000008`); they also read PC at `(4,sp)` (`0x5000f014`, `0x5000f176`), more evidence for the frame layout {PSW at (sp), PC at (4,sp)}.
+2. mem32[SP - 8] = PSW zero-extended, mem32[SP - 4] = PC, SP -= 8. The PSW halfword at SP - 8, the PC word and SP -= 8 agree with the manual's pop (RTI, p.95) and with the GDB 15.2 sim; the zero upper half of the PSW word is a lab choice (part of A-ENTRY): the manual defines only the pop, mem16, and the sim stores a halfword and leaves the upper half untouched (`store_half (SP - 8, PSW)` in `sim/mn10300/dv-mn103cpu.c` lines 237 (NMI) and 250 (level interrupt) at tag `gdb-15.2-release`). The upper half is never read on a modelled path: the kernel exit reads the saved PSW with `movhu (56,..)` (`0x50017df5..fa` `mov (4,sp),a0; movhu (56,a0),d0; mov d0,psw` in the tick loop, and `0x50017e64` `movhu (56,sp),d1` before `0x500136aa`; kernel spec 9.1), and RTI reads mem16. The unmodelled level-0 slot and the NMI path read the whole word (`mov (sp),d0` at `0x5000f00c` and `0x5000f16e`, stored to `0x50000008`, which the lab takes as CPU 0's local RAM (A-FLASHRAM, `emu/FIDELITY-NOTES.md` 3.6; fault 2 in the strict mode)); they also read PC at `(4,sp)` (`0x5000f014`, `0x5000f176`), more evidence for the frame layout {PSW at (sp), PC at (4,sp)}.
 3. PSW: IE 0, IM L, S bits and flag values kept; every flag marked undefined (the manual does not state them). One PSW read on the entry path does see undefined flags: from acceptance to `0x5000f25e` the path is the slot's `jmp`, `movm` at `0x50017d41`, `add 4,sp` at `0x50017d43` (ADD to SP leaves PSW alone), `mov imm32,a3`, `jmp`, `add -16,sp` at `0x5000f259` and `udf13 d0,d0` at `0x5000f25c`, which defines V and marks Z/N/C undefined (A-UNIT, udf spec 2a). So `mov psw,d1` at `0x5000f25e` copies Z/N/C undefined into the frame word it stores at `0x5000f260`; the restore reads back only V from that word (`0x5000f26e` `mov (sp),d0; and 8,d0`, then ORed into PSW at `0x5000f274..78`), so the undefined bits never reach a result. The model allows that copy (MOV PSW,Dn, 2.3). The other PSW reads on the entry path follow a flag producer (`cmp 0,d0` at `0x50017d67` and `0x50017d7e`).
 4. u16 (0x8a00) = (16 + L) * 4 (A-IAGR).
-5. PC = `0x60030000 | mem16[0x8000 + 4L]` (A-VEC); an IVAR of 0 faults 1 ("vector not initialised") with nothing pushed.
+5. PC = `vector_page | mem16[0x8000 + 4L]` (A-VEC; `vector_page` is the board's, `emu/src/fw/board.mjs`: `0x60030000` on E143 and every body at the bases `0x60021020` and `0x60020020`, `0x60410000` on those at `0x60400020`); an IVAR of 0 faults 1 ("vector not initialised") with nothing pushed.
 
 Acceptance is not an instruction: `insns` and insn-limit are unaffected. A bus fault while pushing stops with fault 2 at the interrupted pc. The pushes skip the flash view (0x50000000..0x51ffffff) in the strict mode, as QEMU discarded them; under `--cpu-faults lenient` they are stores as `step()`'s, CPU 0's page 0x5000 taking them as local RAM (A-FLASHRAM) and the rest of the flash view faulting 2 (`emu/FIDELITY-NOTES.md` 3.6). The accepted ring of the controller's lab window logs {level, pc, insns}.
 
 ### 11.3 Waiting requests
 
-A request the CPU refuses stays raised, and the CPU sees it again only at a visit (10.4). Therefore the PSW writes and RTI end with a visit, the PSW write window runs in one-instruction mode, and when a request is refused only because a flag is undefined the CPU sets `irq_wait`, which keeps one-instruction mode, with a visit after every instruction, until the request is accepted or dropped (the controller dropping its line clears it). The default and the forced one-instruction mode then accept at the same instruction boundary (P9). A refusal by the gate (pc not the gate pc) or by IE/IM sets nothing, so the lab's normal runs with a line held high pay only the controller's check at each visit.
+A request the CPU refuses stays raised, and the CPU sees it again only at a visit (11.6; 10.4 until 2026-12-02). Therefore the PSW writes and RTI end with a visit, the PSW write window runs in one-instruction mode, and when a request is refused only because a flag is undefined the CPU sets `irq_wait`, which keeps one-instruction mode, with a visit after every instruction, until the request is accepted or dropped (the controller dropping its line clears it). The default and the forced one-instruction mode then accept at the same instruction boundary (P9). A refusal by the gate (pc not the gate pc) or by IE/IM sets nothing, so the lab's normal runs with a line held high pay only the controller's check at each visit.
 
 ### 11.4 The gate (H-IRQGATE)
 
 Since 2026-12-02 the K-native labs set mode 2 (11.6), and mode 1 at `IDLE_DONE` (H-IRQGATE, below) was selectable with `--irq tb` until 2026-12-14, when it was removed; mode 1 stays a controller mode the checks set themselves (check_irq I1, `emu/test/test_irqany.mjs`).
 
-The lab accepts interrupts only where its gate admits them: mode 0 never (kernel-less labs), mode 1 only while pc is the gate pc, mode 2 anywhere (check_irq, check_perf P9). K-native labs set mode 1 at `IDLE_DONE`, the point where the idle context returns to the harness; that address always carries a harness breakpoint. An RTI returning there ends with a visit (11.3), so a further presented IRQ is accepted at once; any other arrival stops at the breakpoint, and the harness continues from it with the idle PSW (IE 1, IM 7), which accepts before the breakpoint check (`emu/src/lab/kernel.mjs` `LabTask._idle`). The reason for the gate is that CPU execution takes no lab time, so the lab does not define the instruction at which a device line is seen; on a menu session with mode 2 the OSD engine's interrupts are taken inside the GUI task at `0x5101141d` instead of at the idle point (X, check_irq harness mutant).
+The lab accepts interrupts only where its gate admits them: mode 0 never (kernel-less labs), mode 1 only while pc is the gate pc, mode 2 anywhere (check_irq, check_perf P9). K-native labs set mode 1 at `IDLE_DONE`, the point where the idle context returns to the harness; that address always carries a harness breakpoint. An RTI returning there ends with a visit (11.3), so a further presented IRQ is accepted at once; any other arrival stops at the breakpoint, and the harness continues from it with the idle PSW (IE 1, IM 7), which accepts before the breakpoint check (`emu/src/lab/kernel.mjs` `LabTask._idle`). The reason for the gate was that on lab time (`--time lab`, the default until 2026-12-03) CPU execution takes no lab time, so the lab does not define the instruction at which a device line is seen (on machine time, the default since, each instruction moves the lab clock); on a menu session with mode 2 the OSD engine's interrupts are taken inside the GUI task at `0x5101141d` instead of at the idle point (X, check_irq's harness mutant until 2026-12-14; mode 2 is the default since 2026-12-02, and the mutant is now mode 1).
 
 ### 11.5 Negative controls (mutant)
 
-20 RTI pops PC and PSW swapped (I1); 21 acceptance ignores IM (I2); 22 the vector ignores IVAR (I2); 23 the controller picks the highest level number (I3); 24 RTI opens a PSW write window (I3); 25 udf21 swaps Dm and Dn (I5); 26 udf13 leaves V undefined (I5); 27 the controller presents the highest IRQ first (I6); 28 timer period = reload (I7); 29 timer status writes ignored (I7).
+20 RTI pops PC and PSW swapped (I1); 21 acceptance ignores IM (I2); 22 the vector ignores IVAR (I2); 23 the controller picks the highest level number (I3); 24 RTI opens a PSW write window (I3); 25 udf21 swaps Dm and Dn (I5); 26 udf13 leaves V undefined (I5); 27 the controller presents the highest IRQ first (I6); 28 timer period = reload (I7); 29 timer status writes ignored (I7); 30 A-USLAB ignores lab time (I9); 31 `+0x80c` does not clear the pending bits (I10).
 
 ### 11.6 Acceptance at any instruction boundary (`acceptAny`, phase 3)
 
@@ -767,9 +782,9 @@ Status: opt-in 2026-12-01, the default since 2026-12-02, the only model since 20
 
 The three assumptions, from the manual where it speaks (as cited in 11.1, 11.2 and 2.4; the manual was not re-read for this round):
 
-- A-ACCEPT. Manual p.5: accepted iff PSW.IE = 1 and L < PSW.IM, between instructions; implemented as stated. Manual ch.3 2.2: an explicit PSW write (`mov Dm,PSW`, `and/or imm16,PSW`) takes effect up to two instructions late; the lab accepts nothing inside that window and looks at each of its instructions and at the first boundary after it. That is one of the outcomes the manual's bound allows, the new value taking effect at once for a write that clears IE or lowers IM and at the window's end for one that sets IE or raises IM (lab choice inside the manual's range). Undefined flags (2.3) are a lab limit the manual has no counterpart for: the request waits (`irq_wait`) until every flag is defined, because a frame pushed with undefined flags would come back defined from RTI (11.1) and a later consumer would read a guessed bit without fault 6. The wait equals the line being seen that many instructions later, which the lab does not define while CPU execution takes no lab time (I); on the E143 session of `test_irqany.mjs` no acceptance waited for it (X).
+- A-ACCEPT. Manual p.5: accepted iff PSW.IE = 1 and L < PSW.IM, between instructions; implemented as stated. Manual ch.3 2.2: an explicit PSW write (`mov Dm,PSW`, `and/or imm16,PSW`) takes effect up to two instructions late; the lab accepts nothing inside that window and looks at each of its instructions and at the first boundary after it. That is one of the outcomes the manual's bound allows, the new value taking effect at once for a write that clears IE or lowers IM and at the window's end for one that sets IE or raises IM (lab choice inside the manual's range). Undefined flags (2.3) are a lab limit the manual has no counterpart for: the request waits (`irq_wait`) until every flag is defined, because a frame pushed with undefined flags would come back defined from RTI (11.1) and a later consumer would read a guessed bit without fault 6. The wait equals the line being seen that many instructions later, which the lab does not define on lab time (`--time lab`, the default until 2026-12-03), where CPU execution takes no lab time (I); on machine time, the default since, each instruction moves the lab clock, so the wait delays the acceptance by the time of those instructions; on the E143 session of `test_irqany.mjs` no acceptance waited for it (X).
 - A-ENTRY: unchanged (11.2). The frame {PSW halfword at (sp), PC at (4,sp)} is the manual's RTI pop (p.95), the GDB sim's push and the firmware's own reads; the zero upper half and the undefined flags at entry are lab choices no modelled path reads. Under `acceptAny` the entry runs from task contexts (E143: 181 acceptances at 8 task pcs on the session, all returned through the firmware's exit, X).
 - A-RTI-WINDOW: unchanged (11.1). The manual's two-instruction delay names the explicit PSW writes; it does not say whether RTI's popped PSW is delayed, so the lab opens no window after RTI and looks at its return boundary: a request still presented is taken again before an instruction of the interrupted code runs (I, kept as an assumption).
 
-H-IRQSTUB (lab choice; `emu/src/machine.mjs` setStubCode, set by `emu/src/lab/kernel.mjs` with gate mode 2): no interrupt is accepted at a pc of the code the harness writes for its stand-ins, the call and return stubs from `CALLER` (`emu/src/lab/hle.mjs`, `0xA2100000` on E143) for `0x800` bytes and the idle point's call, dispatch and lab-home code beside `IDLE_DONE` (the idle point itself accepts); the request waits as for undefined flags (`execInterrupt`: `irq_wait`, a look after every instruction) until pc leaves the stub. A stand-in stands for firmware code taken as one step, and a hook reached inside the handler rewrites the shared return stub (`hle.mjs` RETURN), so the interrupted context would resume on other bytes: without H-IRQSTUB the E143 open stops with fault 3 at `0x8940` (X, the test's control nc-stub). On the E143 session 37 acceptances waited one instruction each, all at the return stub (X). Interrupts accepted inside firmware code that a harness call (`hle.call`, PSW 0 at its start) runs after that code set IE itself are not excluded; none was seen (X); one that dispatched away from the call would leave the call's loop without its return, which the loop reports as an error rather than going on (I).
+H-IRQSTUB (lab choice; `emu/src/machine.mjs` setStubCode, set by `emu/src/lab/kernel.mjs` with gate mode 2): no interrupt is accepted at a pc of the code the harness writes for its stand-ins, the call and return stubs from `CALLER` (`emu/src/lab/hle.mjs`, `0xA2100000` on E143) for `0x800` bytes and the idle point's call, dispatch and lab-home code beside `IDLE_DONE` (the idle point itself accepts); the request waits as for undefined flags (`execInterrupt`: `irq_wait`, a look after every instruction) until pc leaves the stub. A stand-in stands for firmware code taken as one step, and a hook reached inside the handler rewrites the shared return stub (`hle.mjs` RETURN), so the interrupted context would resume on other bytes: without H-IRQSTUB the E143 open stopped with fault 3 at `0x8940` while the lab ran the DISPLAY side itself (`OM_EMU_DISPLAY=lab`, X); with the DISPLAY task (K-DISPTASK, the default since 2026-12-02) that session passes (X, 2026-12-03), so the test's control nc-stub counts the acceptances inside the stub code instead. On the E143 session 37 acceptances waited one instruction each, all at the return stub (X). Interrupts accepted inside firmware code that a harness call (`hle.call`, PSW 0 at its start) runs after that code set IE itself are not excluded; none was seen (X); one that dispatched away from the call would leave the call's loop without its return, which the loop reports as an error rather than going on (I).
 

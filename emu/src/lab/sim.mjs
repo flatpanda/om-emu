@@ -42,6 +42,10 @@ const le4 = (v) => new Uint8Array([v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff
 
 export { sectionsFact, loadedRanges };
 
+// what reset() starts from; its keys are the registers it takes
+const RESET = { d0: 0, d1: 0, d2: 0, d3: 0, a0: 0, a1: 0, a2: 0, a3: 0, sp: SP, pc: BASE, psw: 0, mdr: 0, lir: 0, lar: 0, fault: 0, insns: 0 };
+export const REGISTERS = Object.keys(RESET);
+
 export class Simulator {
   // env: { rom, createHash, clock?, stats? (a Stats or null), slice? (instructions per continue slice), onSlice?,
   // machine? (the machine options passed to createMachine: mutant, a negative control's number, oneInsn, the
@@ -66,10 +70,11 @@ export class Simulator {
     // --sec-ready (env.secReady, src/lab/secready.mjs): the patched instructions run in a section whose stage bit is
     // clear, recorded by a fetch audit; null without the option (no guard, nothing changes)
     this.secReady = env.secReady ? secReadyWatch(env) : null;
-    // the strict mode (src/lab/strict.mjs): env.strict, the host's StrictLog for the run (or 'on' / 'off'), else
-    // OM_STRICT; this.strict the log (null: off). env.stockRom, the stock run-time image beside an overlay, gives the
-    // ranges the patch made the boot load (cave-store). Its data-cache model (--strict cache) is CPU 0's: with a second
-    // core running it is refused (--cpu2 native asked for; under it play.mjs makes --cpu2 auto stand-in)
+    // the strict mode (src/lab/strict.mjs): env.strict, the host's StrictLog for the run (or 'on' / 'cache' / 'off'),
+    // which it makes from its option or OM_STRICT; this.strict the log (null: off). env.stockRom, the stock run-time
+    // image beside an overlay, gives the ranges the patch made the boot load (cave-store). Its data-cache model
+    // (--strict cache) is CPU 0's: with a second core running it is refused (--cpu2 native asked for; under it play.mjs
+    // makes --cpu2 auto stand-in)
     this.strict = env.strict instanceof StrictLog ? env.strict : strictOn(env.strict) ? new StrictLog({ model: MODEL, cache: strictCache(env.strict) }) : null;
     if (this.strict?.cacheOpts && cores) throw new Error('strict cache: the data-cache model is CPU 0\'s; a second core (--cpu2 native) is not modelled with it');
     const strict = this.strict?.arm({ rom: env.rom, base: IMAGE_BASE, end: IMAGE_END, preload: BOARD.preload ?? [], loads: this.loads, patchRanges: env.patchRanges ?? null, stock: env.stockRom ?? null, dram: BOARD.dram_size, nsPerInsn: time?.nsPerInsn }) ?? null;
@@ -213,8 +218,9 @@ export class Simulator {
           if (this.observer) this.observer.beforeRun();
           m.step();
           if (this.debug !== null && m.lastStop()?.kind === 'watch') {      // a stopping watchpoint the step hit
-            this.debug.stopped({ kind: 'watch', pc: m.getRegs()[9] >>> 0, watch: m.watchHit(), during: 'step' });
-            m.dropPendingStop();
+            const watch = m.watchHit();
+            m.dropPendingStop();                          // reported here, so that the debugger's own step or call runs
+            this.debug.stopped({ kind: 'watch', pc: m.getRegs()[9] >>> 0, watch, during: 'step' });
           }
           return 'T05thread:01;';
         }
@@ -286,11 +292,16 @@ export class Simulator {
     this.known_insns = r[15];
     this.ran = false;
   }
+  // the registers put back whole, as the packet 'G' does it, without its text where nobody reads that
+  put_registers(regs) {
+    if (this.observer === null && this.stats === null) { this.set_registers(regs); return; }
+    if (this.packet('G' + packRegs(regs)) !== 'OK') throw new RuntimeError('GDB G: refused');
+  }
   reset(values = {}) {
-    const regs = { d0: 0, d1: 0, d2: 0, d3: 0, a0: 0, a1: 0, a2: 0, a3: 0, sp: SP, pc: BASE, psw: 0, mdr: 0, lir: 0, lar: 0, fault: 0, insns: 0 };
-    for (const [name, value] of Object.entries(values)) {
+    const regs = { ...RESET };
+    for (const name of Object.keys(values)) {
       if (!Object.hasOwn(regs, name)) throw new ValueError(`Unknown register: ${name}`);
-      regs[name] = value >>> 0;
+      regs[name] = values[name] >>> 0;
     }
     this.set_registers(regs);
   }
@@ -298,7 +309,7 @@ export class Simulator {
     this._alive();
     if (this.observer && data.length) this.observer.onWrite(address, data);
     for (let offset = 0; offset < data.length; offset += MAX_WRITE) {
-      const chunk = data.subarray(offset, offset + MAX_WRITE), a = address + offset;
+      const chunk = data.length <= MAX_WRITE ? data : data.subarray(offset, offset + MAX_WRITE), a = address + offset;
       try { this.m.dbgWrite(a >>> 0, chunk); } catch (e) {
         if (e instanceof RspError) throw new RuntimeError(`GDB M${signedHex(a)},${chunk.length.toString(16)}: ${e.code}`);
         throw e;
@@ -325,6 +336,11 @@ export class Simulator {
     this._alive();
     const word = this.m.dbgWord(address);
     return word >= 0 ? word : u32le(this.read(address, 4), 0);
+  }
+  u8(address) {
+    this._alive();
+    const b = this.m.dbgByte(address);
+    return b >= 0 ? b : this.read(address, 1)[0];
   }
   word(address, value) { this.write(address, le4(value >>> 0)); }
   break_at(addresses) {

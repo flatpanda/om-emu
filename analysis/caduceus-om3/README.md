@@ -372,10 +372,10 @@ Each option, its stand-in and its status are in `emu/README.md`; where the lab d
 - **S-SECLOADED** (FIDELITY 7.17): the copied mask (2.2) set as the loader leaves it, one bit per case of the image's
   own end switch. Replaces their mask write.
 - **The loaded-ranges mode** (`--loaded auto|on|off`, S-STALERAM, FIDELITY 4.8; `auto`, the default, is on with a
-  patch overlay on E143, E146 and E147). DRAM gets only what the reset head and the loader copy (2.1), by the patched
-  image's own end words; the rest holds `0xA5`. What it does, checked on the round's final tree with made-up patches
-  through `bin/debug.mjs` on E147 (X; a call at `0x60f49700`, in section 6's loaded tail, to a routine
-  `mov 0x12345678,d0; ret` placed in the stock `0xff` padding):
+  patch overlay on every body but E118, E120 and E122, whose section loader the lab does not read). DRAM gets
+  only what the reset head and the loader copy (2.1), by the patched image's own end words; the rest holds `0xA5`.
+  What it does, checked on the round's final tree with made-up patches through `bin/debug.mjs` on E147 (X; a call at
+  `0x60f49700`, in section 6's loaded tail, to a routine `mov 0x12345678,d0; ret` placed in the stock `0xff` padding):
 
   | The routine at | Result |
   |---|---|
@@ -574,7 +574,9 @@ OM_CADUCEUS=$C OM_EMU_MODEL=E147 node emu/test/test_caduceus.mjs --pin v0.30 [--
 
 Each folder's `patch.json` and the card files the flow puts must have their pinned sha256 (a change fails: upstream
 changed a published release), and the reader must give the pinned `main_sha256_before` and `_after`; a folder with no
-pin is reported as unpinned and the others still run. The flow: the release's card files on a card `bin/card.mjs` made
+pin is reported as unpinned and the others still run. Under `--strict`, as `bin/test.mjs` runs it, such a folder runs
+too, on its default flow, and needs its pin in `caduceus-strict.json`. The flow: the release's
+card files on a card `bin/card.mjs` made
 (v0.29 on: `LOOKS.BIN` alone; v0.24.1, which ships none, gets v0.25's); the open under the loaded-ranges mode with the
 pinned patch audit; the copied mask; their state word 0 at 4.5 s and set after S1; the Picture Mode page; from v0.24.1
 the names of FILM 1, 2 and 20 as their string getter gives them for the list's title ids (`0x7f10` + j, their source),

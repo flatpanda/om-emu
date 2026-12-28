@@ -24,7 +24,8 @@
 //     caller check passed by an mdr at its listed return and refused without it (the control), a frame with no room
 //     below sp refused; at the watchpoint's stop the kernel's prints, errlog and clk_ctrl answering (their entries in
 //     the answer, the kernel's logs as before them; a print between ticks stays: the control), malloc and S-HEAP free
-//     still CallHooked, the getter with sp in its scratch;
+//     still CallHooked, the getter with sp in its scratch, psw 0 at the entry (0x0f00
+//     between ticks);
 //   callTokenUnits (firmware-free): host/session.mjs's call token with entry=, stop=, frame=, mdr= and call:@FILE;
 //   callScripted (firmware, bin/session.mjs; E143, or E147 under OM_EMU_MODEL=E147): the same forms end to end.
 //   node emu/test/test_call.mjs [--units | --session | --token-units | --scripted]
@@ -34,6 +35,7 @@ import { CALLER, RETURN } from '../src/lab/hle.mjs';
 import { parseToken, stepInputs, callFileRequest, TokenError } from '../host/session.mjs';
 import { Protocol } from '../src/debug/protocol.mjs';
 import { execLine, jsonLine } from '../src/debug/trace.mjs';
+import { partNamed } from './testrun.mjs';
 
 const tester = (tag) => {
   const bad = [];
@@ -298,7 +300,7 @@ export async function callSession() {
       ['clk', { op: 'call', fn: hookAt('clk_ctrl'), space: 'runtime', frame: [0, 0], regs: { d0: 1 } }],
       ['malloc', { op: 'call', fn: hookAt('S-HEAP malloc'), space: 'runtime', frame: [0, 0], regs: { d0: 16 } }],
       ['free', { op: 'call', fn: hookAt('S-HEAP free'), space: 'runtime', frame: [0, 0], regs: { a0: 0 } }],
-      ['spg', { ...getter, scratch: 256, sp: 'scratch+128' }], ['logs', { op: 'regs' }],
+      ['psw', { ...getter, stops: [h8(GETTER)] }], ['spg', { ...getter, scratch: 256, sp: 'scratch+128' }], ['logs', { op: 'regs' }],
       ['r1', { op: 'regs' }], ['sw', { op: 'state' }], ['dt', { op: 'detach' }]];
     const script = named.slice(), held = new Map(), logs = new Map();
     A.q.feed = (q) => {
@@ -321,6 +323,9 @@ export async function callSession() {
     }
     ok(R.spg?.ok && Number(R.spg.regs.d0) === P && R.spg.regs.sp === h8(Number(R.spg.scratch) + 128), `the getter with sp in its scratch at the stop: ${JSON.stringify(R.spg).slice(0, 300)}`);
     ok(JSON.stringify(logs.get('puts')) === JSON.stringify(logs.get('logs')), `the kernel's event and error logs as before the calls at the stop: ${JSON.stringify([logs.get('puts'), logs.get('logs')])}`);
+    // the call's psw: 0 at the stop (no interrupt taken in it), the lab task's between ticks (H-TASKPSW)
+    const pswT = ask({ ...getter, stops: [h8(GETTER)] });
+    ok(R.psw?.ok && Number(R.psw.regs.psw) === 0 && pswT?.ok && Number(pswT.regs.psw) === 0x0f00, `psw at the entry: at the stop ${R.psw?.regs?.psw}, between ticks ${pswT?.regs?.psw}`);
     // the control: between ticks a print stays in the kernel's event log (the at-stop cut is not vacuous)
     const ev1 = kl.events.length, pt = ask(putsQ);
     ok(pt?.ok && kl.events.length === ev1 + 1 && kl.events.at(-1)[2] === 'at-stop', `a print between ticks stays: ${ev1} -> ${kl.events.length}`);
@@ -495,6 +500,7 @@ export async function callScripted() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2];
+  partNamed(which, ['--units', '--session', '--token-units', '--scripted']);
   for (const [name, f] of [['--units', callUnits], ['--session', callSession], ['--token-units', callTokenUnits], ['--scripted', callScripted]]) {
     if (which && which !== name) continue;
     const r = await f();

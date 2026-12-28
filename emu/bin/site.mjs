@@ -12,7 +12,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { mainUrl } from '../host/ismain.mjs';
 
 export const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const SITE_ROOTS = ['index.html'];
@@ -149,7 +150,7 @@ export async function serveSite(dir, prefix, host = '127.0.0.1') {
   return { server, origin, base: origin + prefix, served };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.url === mainUrl()) {
   const a = process.argv.slice(2);
   try {
     if (a[0] === '--list' && a.length === 1) console.log(siteFiles().join('\n'));

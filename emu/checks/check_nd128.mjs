@@ -6,7 +6,6 @@
 //   node emu/checks/check_nd128.mjs [--report PATH]
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { REPO, ORIGINAL, createHash, labEnv, readBytes, readPatched, runMain } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { Simulator, BASE, LAND, OUT, SP, STRUCT } from '../src/lab/sim.mjs';
@@ -14,6 +13,7 @@ import { Unported } from '../src/core/mem.mjs';
 import { AssertionError } from '../src/lab/errors.mjs';
 import { asText } from '../src/util/show.mjs';
 import { unpack, pack, hexBytes } from '../src/util/bytes.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const ORIGINAL_SHA = '7f791611580925f3550d394baa9e8cca4e8f4c38e427ccd498170e8d1feb67e9';
 const PATCHED_SHA = '8a7e8d2ca9feea8aa0478a197d17d1943f39b2c761d7bbf8c9dad4cb9649e29d';
@@ -191,4 +191,4 @@ function main(argv) {
   return checkMain(a.report !== undefined ? path.normalize(a.report) : path.join(REPO, 'emu/out/checks/nd128-report.json'));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_nd128.mjs', main);
+if (import.meta.url === mainUrl()) runMain('check_nd128.mjs', main);

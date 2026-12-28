@@ -200,6 +200,7 @@ export class LensSsc {
   }
   unitAccess(k, kind, a, value, size, dbg) {
     const u = this.units[k], off = a - u.base;
+    if (u.device) return kind === 'read' ? u.device.read(off, size, dbg) : u.device.write(off, value, size, dbg);   // (dev/pfc.mjs connect)
     if (kind === 'write' && !dbg && size === 4 && u.words.has(off)) { u.words.set(off, value >>> 0); return; }
     if (kind === 'read' && size === 4 && u.words.has(off) && dbg) return u.words.get(off);
     return this.unknown(`om1.${u.name}-unit`, kind, a, size, value, dbg);

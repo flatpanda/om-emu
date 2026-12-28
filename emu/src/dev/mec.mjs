@@ -17,6 +17,8 @@
 //           0x501bd625 -> 0x501c16e0: the mechanism's power-on 0x501090e9(0), 0x5010a019(4), the power-off
 //           0x5010912c(0) (D), so the field reads 4 after it. No instruction of the image reads 0x9b90002c (D: the
 //           one occurrence of the address is that store). What the field selects is not read (?)
+//   +0x010, +0x01c, +0x540..+0x634  the pulse channels, only once the camera front end attaches them (attachWaves:
+//           src/dev/mecwave.mjs, A-MECWAVE-1)
 //
 // The strobe's control unit (the strobe module's STB_REG_* block, docs/hle-gaps/10.md item 5; on E143 no other device
 // sits on its page): STB_SEQ's init opens it, writes +0x024 and closes it (0x501c16fb -> 0x501b3ab9, 0x501c1702 ->
@@ -40,6 +42,7 @@ export class MecUnit {
   constructor(machine, cfg) {
     this.m = machine;
     this.cfg = cfg;
+    this.waves = null;                // the pulse channels (attachWaves)
     this.units = [
       { name: 'om1.mec-unit', base: cfg.base, size: cfg.size, regs: cfg.regs ?? MEC_REGS, words: new Map(), writes: 0 },
       ...(!cfg.stb ? [] : [{ name: 'om1.stb-unit', base: cfg.stb.base, size: cfg.stb.size, regs: STB_REGS, words: new Map(), writes: 0 }]),
@@ -50,6 +53,7 @@ export class MecUnit {
         dev: { read: (a, w, dbg) => this.read(u, a - u.base, w, dbg), write: (a, v, w, dbg) => this.write(u, a - u.base, v, w, dbg) } });
     }
   }
+  attachWaves(waves) { this.waves = waves; }
   get mec() { return this.units[0]; }
   get stb() { return this.units[1]; }
   unknown(u, kind, off, size, value, dbg) {
@@ -59,9 +63,11 @@ export class MecUnit {
   // a CPU read of these registers is UNKNOWN (the firmware never reads them back, D); the debugger reads the last write
   read(u, off, size, dbg) {
     if (dbg && size === 4 && u.words.has(off)) return u.words.get(off);
+    if (this.waves && u === this.mec && size === 4) { const v = this.waves.read(off, dbg); if (v !== undefined) return v; }
     return this.unknown(u, 'read', off, size, 0, dbg);
   }
   write(u, off, value, size, dbg) {
+    if (this.waves && u === this.mec && !dbg && size === 4 && this.waves.write(off, value >>> 0)) { u.writes += 1; return; }
     if (dbg || size !== 4 || !u.words.has(off)) return this.unknown(u, 'write', off, size, value, dbg);
     u.words.set(off, value >>> 0);
     u.writes += 1;

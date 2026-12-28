@@ -17,8 +17,8 @@
 // after it, as the TG-7's index is padded (X). No lab input asks for another id (X: docs/hle-gaps/4.5.md 4.5).
 // The WAV carries the AF sound's key in its INFO chunk (BEEP_KEY), as the TG-7's AF sound does, and the driver then
 // plays it directly from its buffer (infoWav's comment); its samples start 16-byte but not 128-byte aligned, so that a
-// play through the copy task would take the memcpy converter 0x50aa7439, not the SCA, which the lab does not model
-// (src/dev/audio.mjs). Deterministic and worker-safe; no audio asset.
+// play through the copy task would take the memcpy converter 0x50aa7439, not the SCA, of which the lab models the
+// plain copy alone (A-SCA-1, src/dev/audio.mjs). Deterministic and worker-safe; no audio asset.
 import { soundArea, SOUND_LOAD_E143 } from '../fw/nand.mjs';
 
 export const STAND_IN = 'S-SOUNDRES';

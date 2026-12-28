@@ -3,15 +3,16 @@
 // waits for the answer; the camera then wakes, or goes on to its power-off (startShutDown, D), which the lab follows to
 // the supply cut (src/lab/power.mjs SupplyCut) and then closes the session, as at the power lever's off. Only with the
 // option sleep on (--sleep on), on E144 and E148; without it the camera stays awake (H-AWAKE, camapp.mjs), as on every
-// other body. E143, E146 and E147 sleep through src/lab/sleep.mjs, whose session ends at the sleep
+// other body. E143, E146 and E147 sleep through src/lab/sleep.mjs and suspend.mjs
 //
 //   S-STANDBY    PWR_STANDBY's answer. The task does not run in the lab: its routine in the on-chip library hands the
 //                other cores over through their mailboxes, waits for the chip's own state and then polls the wake pins
 //                and the RTC with the interrupts off (D, E148 and E144). The lab takes the request, leaves the asking
 //                task waiting for its reply in lab time, as the camera's is, and replies 0 at the session's next input
 //                (a wake by a pin) or 1 once the request's limit has passed (the routine's own two answers, D).
-//                A-STANDBY-1: any key, dial, switch or touch wakes the camera; on the camera the pins the routine
-//                polls do, and which control drives each is ? (the input itself is delivered after the wake).
+//                A-STANDBY-1: any key, dial, switch, touch or the eye sensor wakes the camera; on the camera the pins
+//                the routine polls do, and which control drives each is ? (the input itself is delivered after the
+//                wake, but LV's press, which wakes alone).
 //                Not modelled: the clocks and the kernel's tick that stop on the camera while it sleeps (the lab's
 //                timers run on), and what the sleep takes from the battery
 //   S-SLEEPFILL  the black frames the application has the image unit fill before the sleep: the API's fill returns

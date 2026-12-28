@@ -35,7 +35,7 @@
 //   navCli      (firmware) bin/nav.mjs without --time or --no-time: rc 0, OPEN at the menu's state, DOWN at row 1 where
 //               the body has ListMenu fields (on the Menu_Viewer bodies OPEN at tab #0, DOWN at tab #1 row null), MENU,
 //               MENU at 0x0104, session.json's time mode nav's default; the control on
-//               the bodies that stop without time mode (NO_TIME_STOPS), --no-time: rc 1
+//               the bodies that stop without time mode (NO_TIME_STOPS), --no-time: rc 1 and the stop's reason
 //   node emu/test/test_nav.mjs   (with OM_EMU_MODEL=E146 etc.; exit 1 on a failure)
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -76,11 +76,22 @@ export const LIST_BODIES = ['E122', 'E118', 'E120'];
 // the last sub-tab the test walks to: the ninth, or the body's last (E145: eight, A to H, X)
 const SUB_TABS = { E145: 7 };
 export const NO_TIME_STOPS = ['E146', 'E147', 'E125', 'E122', 'E145', 'E129', 'E132', 'E118', 'E120'];
+// the ListMenu bodies' store ids a Setup row reads (src/lab/menudata.mjs store_reads): some that an alias or a getter
+// gives, and row ids that a handler of their own answers, so that a seed under them says nothing (D: the two tables of
+// src/fw/facts-ui.mjs menuTables; the counts are theirs)
+const STORE_READS = {
+  E143: { handlers: 36, aliases: 14, reads: [], not: [3269] },
+  E146: { handlers: 37, aliases: 15, reads: [773], not: [5356, 3269] },
+  E147: { handlers: 39, aliases: 15, reads: [360, 1108, 774], not: [3356, 5072, 5380, 3269] },
+  E148: { handlers: 39, aliases: 15, reads: [774], not: [5357, 5122, 3269] },
+};
+// (what --no-time says there, X: a timed wait on these three, H-TIMER's table pointer unplaced on the other six)
+const TIMED_WAIT = ['E146', 'E147', 'E145'];
 const OPEN_MESSAGE = 0x9624, CLOSED = 0x0104;
 
 async function labEnv() {
   const { loadImage, loadBlock } = await import('../checks/lib/env.mjs');
-  return { rom: loadImage(), resBlock: loadBlock(), createHash, loaded: 'auto' };
+  return { rom: loadImage(), resBlock: loadBlock(), createHash, loaded: 'auto', writeOutputs: () => [null] };
 }
 
 export async function navSession() {
@@ -94,6 +105,20 @@ export async function navSession() {
   const MM = await import('../src/lab/menu.mjs');
   const { words_to_rgb } = await import('../src/lab/display.mjs');
   const env = await labEnv();
+  const lists = STORE_READS[MODEL];
+  if (lists) {
+    const M = await import('../src/lab/menudata.mjs'), { A } = await import('../src/fw/model.mjs');
+    const img = new M.Image(env.rom), pages = M.tab_entry(img, MM.SETUP_TAB).pages, ids = new Set(pages.flatMap((p) => [...M.store_reads(img, p).keys()]));
+    ok(A(0x6152D6C0) === A(0x6152D6B8) + 8, `${MODEL}: the custom-value handlers ${show(A(0x6152D6C0))} lie behind the group list ${show(A(0x6152D6B8))}`);
+    ok(M.custom_value_handlers(img).size === lists.handlers && M.mode_alias(img).size === lists.aliases, `${MODEL}: ${M.custom_value_handlers(img).size} handlers and ${M.mode_alias(img).size} aliases, want ${lists.handlers} and ${lists.aliases}`);
+    ok(lists.reads.every((v) => ids.has(v)) && !lists.not.some((v) => ids.has(v)), `${MODEL}: the Setup rows read ${show([...ids])}, want ${lists.reads} among them and none of ${lists.not}`);
+    // a seed under the first id is taken, with one of its row's own values; under the row's own id it is refused
+    const [read] = lists.reads, [row] = lists.not, page = pages.find((p) => M.store_reads(img, p).has(read));
+    if (page !== undefined) {
+      const v = M.store_reads(img, page).get(read).keys[0], refused = (id) => { try { MM.validate_seed(img, page, new Map([[id, v]])); return false; } catch (e) { return /not read through the getter/.test(e.message); } };
+      ok(!refused(read) && refused(row), `${MODEL}: a seed of ${read} is ${refused(read) ? 'refused' : 'taken'}, of ${row} ${refused(row) ? 'refused' : 'taken'}`);
+    }
+  }
   const h4 = (v) => '0x' + v.toString(16).padStart(4, '0');
   const TIME = N.NAV_TIME_DEFAULT;          // nav's default (bin/nav.mjs without --time or --no-time)
   ok(TIME === (MODEL !== 'E143'), `${MODEL}: nav's default time mode is ${TIME}`);
@@ -181,6 +206,15 @@ export async function navSession() {
     const rel = nav.dispsync_released;
     ok(held ? rel.length > 0 && nav.steps.some((x) => x.dispsync?.length) : rel.length === 0,
       `${MODEL}: S-DISPSYNC ${held ? 'released the GUI\'s synced updates' : 'released nothing'} (${show(rel.slice(0, 6))})`);
+    // the finder: on VSC kind 3 no resend of the palettes runs (H-RESEND, play.mjs too), and the switch ends; the way back,
+    // whose open waits for the touch task, is refused by name with the finder still shown
+    if (MODEL === 'E118') {
+      const x = nav.step('SWITCH:evf'), c = nav.lab.compose('evf');
+      ok(nav.device === 'evf' && c.status === 'NONE' && new Set(c.words).size > 1 && x.resend.length === 0, `${MODEL}: SWITCH:evf: ${show([nav.device, c.status, new Set(c.words).size, x.resend])}`);
+      let back = null;
+      try { nav.step('SWITCH:tft'); } catch (e) { back = e.message; }
+      ok(/SWITCH:tft: .*S-TPSEND/.test(back ?? '') && nav.device === 'evf' && nav.lab.device === 'evf', `${MODEL}: SWITCH:tft is refused (${back}), the display ${nav.lab.device}`);
+    }
     nav.step('MENU');
     if (nav.lab.state() !== CLOSED) nav.step('MENU');
     ok(nav.lab.state() === CLOSED, `${MODEL}: MENU, MENU close the menu (${h4(nav.lab.state())})`);
@@ -286,7 +320,8 @@ export async function navCli() {
     ok(doc !== null && (doc.time !== null) === N.NAV_TIME_DEFAULT && !doc.error, `${MODEL}: its session.json has time mode ${N.NAV_TIME_DEFAULT} (time ${doc && (doc.time === null ? 'null' : 'set')}, error ${doc?.error?.slice(0, 200)})`);
     if (NO_TIME_STOPS.includes(MODEL)) {
       const c = run(['--no-time'], 'no-time');
-      ok(c.status !== 0, `${MODEL}: control: bin/nav.mjs --no-time stops (rc ${c.status}, ${(c.stderr.match(/(error|Error): .{0,160}/) ?? [''])[0]})`);
+      const why = TIMED_WAIT.includes(MODEL) ? /in a timed wait .*time model needed/ : /H-TIMER: the E143 address 0xa32ca47c has no place in/;
+      ok(c.status === 1 && why.test(c.stderr), `${MODEL}: control: bin/nav.mjs --no-time stops for want of time mode (rc ${c.status}, ${(c.stderr.match(/(error|Error): .{0,160}/) ?? [c.stderr.slice(-200)])[0]})`);
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   return { checks, bad };

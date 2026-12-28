@@ -78,8 +78,9 @@ function missingCard(w, h) {
   }
   return cards.get(key);
 }
-// What a layer's drawing depends on beside its geometry (scene.mjs renderFrame's key of a layer that stands still)
-export const photoKey = (layer) => `${photoKept(layer.photo)?.sha256 ?? 'missing'} ${layer.width_m}`;
+// What a layer's drawing depends on beside its geometry (scene.mjs renderFrame's key of a layer that stands still):
+// the document's shape too, which the grey card and the picture's height on the layer are drawn by
+export const photoKey = ({ photo, width_m }) => `${photoKept(photo)?.sha256 ?? 'missing'} ${photo.w}x${photo.h} ${width_m}`;
 
 // How the output pixels of one axis take the texels: for pixel i the first texel, the number, their weights (sum 1) and
 // the share of the pixel the picture covers. at(i): the pixel's two edges in texels. The window is the pixel, and no

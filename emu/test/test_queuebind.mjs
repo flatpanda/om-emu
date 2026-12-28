@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hex8 as h8 } from '../src/util/hex.mjs';
+import { notRun, partNamed } from './testrun.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const tester = () => {
@@ -32,6 +33,7 @@ const mainBlock = (model) => {
 
 export async function queueBindUnits() {
   const t = tester(), { ok } = t;
+  t.not_run = [];
   const { queueBindInit } = await import('../src/fw/facts.mjs');
   const { MODELS } = await import('../src/fw/models.mjs');
   const { PORTS } = await import('../src/fw/ports.mjs');
@@ -44,7 +46,7 @@ export async function queueBindUnits() {
   for (const m of Object.keys(MODELS)) {
     if (m === 'E143') continue;
     const img = mainBlock(m);
-    if (!img) continue;
+    if (!img) { notRun(`the queue bind init's rule on ${m}`, 'its main block is not unpacked'); continue; }
     let r;
     try { r = queueBindInit(img); } catch (e) { ok(false, `${m}: ${e.message}`); continue; }
     const placed = PORTS[m]?.[0x5002BFB9];
@@ -121,6 +123,7 @@ export async function queueBindSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session']);
   let failed = 0;
   for (const [name, fn] of [['units', queueBindUnits], ['session', queueBindSession]]) {
     if (which !== 'all' && which !== name) continue;

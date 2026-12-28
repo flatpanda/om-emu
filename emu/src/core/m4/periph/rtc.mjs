@@ -206,11 +206,14 @@ export class Rtc extends Regs {
     this.wu = { at: this.sched.now(), cycles, left, hclk: this.hclkHz(), rtc: this.rtcHz() };
     this.wuEv = this.sched.after(Math.max(1, Math.round(cycles * left)), () => { this.wuEv = null; this.wu = null; this.isr |= WUTF; this.lines(); this.wakeTimer(); }, 'RTC wake-up');
   }
-  // the alarms are checked at each second while one is enabled
+  // The alarms are checked at each second while one is enabled. The event may come one rounding error before the
+  // calendar's second ends (advance's fractions of a clock period): the old second is not compared again then, and the
+  // next event, a cycle later, finds the new one.
   schedule() {
     this.secEv = this.sched.cancel(this.secEv);
     if (!(this.cr & (3 << 8)) || !this.running()) return;
-    this.secEv = this.sched.after(this.toNextSecond(), () => { this.secEv = null; this.advance(); this.alarms(); this.schedule(); }, 'RTC second');
+    const from = this.secs;
+    this.secEv = this.sched.after(this.toNextSecond(), () => { this.secEv = null; this.advance(); if (this.secs !== from) this.alarms(); this.schedule(); }, 'RTC second');
   }
   alarms() {
     for (let k = 0; k < 2; k++) {

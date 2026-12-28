@@ -25,9 +25,15 @@
 //               after the slave's answer;
 //               then (4.8.33) commands 8 and 9's gates in drive 1's record closed, their senders silent, and with each
 //               gate opened its command refused by S-SASICFILE with the gate named. E139 and E125 refuse card:out:2
+//   the second card's format  from the menu's Card Setup, with a picture of the session on the first card: first the
+//               card with the pictures above in slot 2, then a blank one: the application's start names media 1, S-MDAEND
+//               mounts drive 1 after it, so the second card counts from file 1 again and its media status is OK, and the
+//               first card keeps its file, its next number and the lab's record of its picture; S2 at slot 2 then writes
+//               file 1 there, and All Erase of that card leaves the lab's record of the first card's picture alone
 //   node emu/test/test_slot2_rule.mjs        (OM_EMU_MODEL=E139|E134|E125; exit 1 on a failed check)
 import { SdCard } from '../src/lab/sdcard.mjs';
 import { openVolume } from '../refs/volume.mjs';
+import { MenuWalk } from '../src/lab/menuwalk.mjs';
 
 const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
 const { Player } = await import('../src/lab/player.mjs');
@@ -35,6 +41,7 @@ const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
 const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
 const { STORAGE: F, SECOND, DRIVE_NO_CARD } = await import('../src/lab/storage.mjs');
 const { MEDIA_NOT_PRESENT, MEDIA_OK } = await import('../src/lab/media.mjs');
+const { cardStatusAddr, CARD_STATUS } = await import('../src/lab/camapp.mjs');
 const { SASIC_SLAVE_NAMES, MenuLab } = await import('../src/lab/menu.mjs');
 const { objectNameId } = await import('../src/fw/facts.mjs');
 
@@ -141,16 +148,18 @@ try {
   }
   const ports = x.ports[SECOND], writes = () => (slave?.requests ?? []).filter(([c]) => c === WRITE).length;
   s.set(SAVE, 1); idle(s, 300);
+  const wB = cardB.writes;
   shoot(s);
-  const d = store.files[0], f2 = has(cardA, 2);
-  ok(store.files.length === 1 && d.path.startsWith(`${second}:`) && d.number === 2 && f2?.size === d.size && has(cardA, 1) && !has(cardB, 1) && (want ? writes() > 0 && store.port_commands[SECOND] === ports : true),
-    `two cards, the save slot at slot 2: S2's file ${d?.path} on the second card (${f2?.size} bytes beside its first picture, read independently), none on the first${want ? `; ${writes()} writes through S-SASICFILE, port 1 ${store.port_commands[SECOND]} commands` : ''}`);
+  const d = store.files[0], f2 = has(cardA, 2), stray = cardB.writes - wB;
+  ok(store.files.length === 1 && d.path.startsWith(`${second}:`) && d.number === 2 && f2?.size === d.size && has(cardA, 1) && stray === 0 && vol(cardB) && !has(cardB, d.number) && (want ? writes() > 0 && store.port_commands[SECOND] === ports : true),
+    `two cards, the save slot at slot 2: S2's file ${d?.path} on the second card (${f2?.size} bytes beside its first picture, read independently), none on the first (${stray} sectors written)${want ? `; ${writes()} writes through S-SASICFILE, port 1 ${store.port_commands[SECOND]} commands` : ''}`);
   const w2 = writes();
   s.set(SAVE, 0); idle(s, 300);
+  const wA = cardA.writes;
   shoot(s);
   const c = store.files[1], f1 = has(cardB, 1);
-  ok(store.files.length === 2 && c.path.startsWith(`${names.drive}:`) && f1?.size === c.size && !has(cardA, 3) && writes() === w2,
-    `two cards, the save slot at slot 1: S2's file ${c?.path} on the first card (${f1?.size} bytes), the second card got none`);
+  ok(store.files.length === 2 && c.path.startsWith(`${names.drive}:`) && f1?.size === c.size && cardA.writes === wA && writes() === w2,
+    `two cards, the save slot at slot 1: S2's file ${c?.path} on the first card (${f1?.size} bytes), the second card got none (${cardA.writes - wA} sectors written)`);
   if (want) {
     // E134 (docs/hle-gaps/4.8.md 4.8.34): the second card out and in at run time by the Player's card input, the
     // firmware's own path: the slot's card switch (S-KEYBITS' bit), which UI_IN decodes and publishes natively, the
@@ -236,6 +245,46 @@ try {
   }
 } catch (e) { bad.push(`two cards: ${e.message.slice(0, 600)}`); }
 try { pl?.close_session(); } catch { /* closed */ }
+
+// ---- the second card formatted from the menu (S-MDAEND's end with media 1)
+const goals = (what) => [{ row: ['Card Setup'] }, { pass: ['Select Card to Set Up'], key: 'ok' }, { row: [what] }, { row: ['Yes'] }];
+for (const [what, card2] of [['with pictures', cardA], ['blank', new SdCard()]]) {
+  const tag = `the second card (${what}) formatted`;
+  try {
+    for (const c of [cardB, card2]) { c.state = 'idle'; c.selected = false; c.bus4 = false; }
+    pl = player(cardB, card2);
+    const s = pl.session, store = s.storage, media = s.camapp.media, status2 = () => s.lab.sim.u32(cardStatusAddr(CARD_STATUS, 1)) >>> 0;
+    idle(s, 1500);
+    s.set(SAVE, 0); idle(s, 300);
+    shoot(s);
+    const { number } = store.files[0], first = [store.next_file, store.dcf.file], before = [store.second.mounted, store.second.next_file];
+    ok(before[0] === (what !== 'blank') && s.camapp.images.length === 1 && has(cardB, number), `${tag}: before it: drive 1 mounted ${before[0]}, next file ${before[1]}; the session's picture ${number} on the first card`);
+    const press = (k) => { s.key(k, 'down'); s.camapp.pump(); idle(s, 150); s.key(k, 'up'); s.camapp.pump(); idle(s, 600); };
+    // (the card choice's cursor starts on the first card: DOWN before its OK)
+    const walk = new MenuWalk({ press: (k) => { if (/the screen "Select Card/.test(walk.log.at(-1))) press('down'); press(k); }, frame: () => s.frame('boundary'), draws: () => s.lab.draw_log, steps: () => s.osd_steps() });
+    press('menu');
+    walk.to(goals('Format'));
+    for (let i = 0; i < 200 && media.formats === 0; i++) idle(s, 50);
+    const { dcf, next_file, mounted } = store.second;
+    ok(media.formats === 1 && media.ended === 1 && media.started.media === SECOND && mounted && dcf.file === 1 && next_file === 1 && status2() === MEDIA_OK && vol(card2)?.list().length === 0,
+      `${tag}: the start ${J(media.started)}, drive 1 mounted ${mounted}, its next file ${next_file} (${dcf.file}), media status ${hx(status2())}, the root ${J(vol(card2)?.list().map((e) => e.name))}`);
+    ok(J([store.next_file, store.dcf.file]) === J(first) && has(cardB, number) && s.camapp.images.length === 1 && s.camapp.images[0].number === number && s.camapp.images[0].drive === 0,
+      `${tag}: the first card keeps its picture ${number}, its next file ${store.next_file} (${first[0]}) and the lab's ${s.camapp.images.length} record(s)`);
+    press('menu'); idle(s, 1000); press('s1');
+    s.set(SAVE, 1); idle(s, 300);
+    shoot(s);
+    const f = store.files[1];
+    ok(store.files.length === 2 && f.path.startsWith(`${second}:`) && f.number === 1 && has(card2, 1)?.size === f.size && s.camapp.images.length === 2, `${tag}: S2 at slot 2 after it: ${f?.path}, ${has(card2, 1)?.size} bytes read back`);
+    if (what !== 'blank') {
+      press('menu');
+      walk.to(goals('All Erase'));
+      for (let i = 0; i < 200 && media.erases === 0; i++) idle(s, 50);
+      ok(media.erases === 1 && media.started.media === SECOND && has(card2, 1) === null && has(cardB, number) && s.camapp.images.length === 1 && s.camapp.images[0].file.path === store.files[0].path,
+        `${tag}, then All Erase of it: the start ${J(media.started)}, its file ${has(card2, 1) ? 'there' : 'gone'}, the first card's ${has(cardB, number) ? 'there' : 'gone'}, the lab's records ${J(s.camapp.images.map((im) => im.file?.path))}`);
+    }
+  } catch (e) { bad.push(`${tag}: ${e.message.slice(0, 600)}`); }
+  try { pl?.close_session(); } catch { /* closed */ }
+}
 
 console.log(`${MODEL}'s second card slot by the rule: ${checks - bad.length}/${checks}`);
 bad.forEach((t) => console.log('  ', t));

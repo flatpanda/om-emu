@@ -5,7 +5,8 @@
 //   - page 0x0000: each core's system-register page (0x8000..0x8fff: IVAR, GxICR, the core number 0x8050, 0x8070,
 //     the halt word 0x8040, IAGR 0x8a00; cores spec 3.2, I); the lab maps the whole 64 KiB page per core (A-COREPAGE);
 //   - page 0x5000: the second core's local RAM at 0x50000000 (its early stack 0x500027fc and the 4 KiB window it copies
-//     to 0x50002000, cores spec 3.4, I); core 0 keeps the flash view there, as the lab always had it (A-COREPAGE).
+//     to 0x50002000, cores spec 3.4, I); core 0 keeps the flash view there, as the lab always had it (A-COREPAGE), but
+//     for that window where the camera is to sleep (window0; src/lab/suspend.mjs).
 //     The option local: 0x4700 makes it page 0x47000000 instead, where the bodies without that window have it (E137,
 //     E144, E148: the early stack 0x470007fc and 6 KiB copied to 0x47000800, D; that it is per core is I, 4.6.39);
 //     core 0 keeps the board's library window there, and page 0x5000 stays shared.
@@ -37,8 +38,8 @@
 // onWatch holds it (src/lab/sim.mjs) and the turn then goes on; with none, or one that does not take the hit, the turn
 // goes on at once and the next continue ends with the hit (late).
 import { R, S, PC, PSW, admits, execInterrupt, trapLines } from './cpu.mjs';
-import { run, cutRun, coreInterp, setCoreInterp, setLocalPage, stepAny, probeStep, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
-import { Fault, K_RAM, U8, WHIT, clearWatchHit, addRegion, allocWindow, markDirty, pageState, setPageState, dbgRead, dbgWrite, runningCore } from './mem.mjs';
+import { run, cutRun, coreInterp, setCoreInterp, setLocalPage, flushDecode, stepAny, probeStep, RUN_VISIT, RUN_LIMIT, RUN_FAULT, RUN_BP } from './interp.mjs';
+import { Fault, K_RAM, K_ROM, ROM_OFF, U8, WHIT, clearWatchHit, addRegion, allocWindow, markDirty, pageState, setPageState, dbgRead, dbgWrite, runningCore } from './mem.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 const CORE_S = ['insns', 'irqReq', 'irqWait', 'kick', 'limit', 'fault'];
@@ -61,11 +62,13 @@ class Ctx {
 }
 
 export class Cores {
-  constructor(m, intc, { second = 2, more = [], quantum = 2000, local = LOCAL_PAGE } = {}) {
+  constructor(m, intc, { second = 2, more = [], quantum = 2000, local = LOCAL_PAGE, own0 = false } = {}) {
     if (!Number.isInteger(quantum) || quantum < 1) throw new RangeError(`cores: quantum ${quantum}: a positive instruction count`);
     const others = [second, ...more];
     if (others.some((n) => !Number.isInteger(n) || n < 1) || new Set(others).size !== others.length) throw new RangeError(`cores: cores ${others}: distinct core numbers above 0`);
     this.m = m; this.intc = intc; this.second = second; this.others = others; this.ids = [0, ...others]; this.quantum = quantum;
+    // runnable0(what) / hostStop(e): the machine's refusal to run after a host error, and a host error of a turn
+    this.runnable0 = null; this.hostStop = null;
     // the machine's time option (machine.mjs): its MachineTime (budget, sync), the wake event's scheduling and the
     // woken cores (CoreWake.due, the machine's device); null / [] without it
     this.time = null; this.wakeAt = null; this.wakeDue = []; this.evWakes = {};   // evWakes: core -> its woken turns
@@ -90,6 +93,13 @@ export class Cores {
     this.faultNote = null;             // (address) -> what the lab knows of a faulting address, for the trap line, or null
     const c0 = this.ctx[0];
     if (local !== LOCAL_PAGE && local !== 0x4700) throw new RangeError("cores: unsupported local RAM page");
+    // own0 (a boot, src/dev/bootreg.mjs; docs/hle-gaps/4.6.md 4.6.40): core 0 has its local RAM too, zero at the reset,
+    // in place of the flash's view there. The reset head puts its stack and the window image in it (0x50000080,
+    // 0x500001fe), and the kernel its stubs at 0x5000e000 and 0x5000fe40 (E143, D)
+    if (own0) {
+      setPageState(local, { list: null, rp: -1, wp: -1, wpl: -1 });
+      addRegion({ base: local * 0x10000, size: 0x10000, kind: K_RAM, off: allocWindow(0x10000), name: 'om1.cpu0-local-ram' });
+    }
     for (const p of [CORE_PAGE, local]) c0.pages.set(p, pageState(p));
     // each other core's own pages: RAM, zero but for its core number (the hardware's register, which no code writes,
     // cores spec 2; A-COREID)
@@ -113,7 +123,12 @@ export class Cores {
   // its idle point (the UI_IN interrupt of a dial's detent). CPU 0's next kernel lock then waits until the kicked core
   // has taken the entry from its queue kcb[332] (0x50010c71, D), and the other cores take no turn in a hold: it waited
   // for good (playback's step from a picture to a movie, X). The hold ends here; core 0's slice ends after the kick
+  // The kick that ends the camera's sleep (E143 0x51a7000f..0x51a7001f, D): it finds each other core in its halt with 1 in
+  // its word intc.sleepMask and IRQ 325's level register 0, so no interrupt can be what wakes it: the kick itself does,
+  // and the core goes on after the halt (A-SUSPEND-3, src/lab/suspend.mjs)
   _kicked(b) {
+    const c = b === 0 ? undefined : this.ctx[b];
+    if (c?.halted && this.intc.sleepMask?.[b] === 1) { c.halted = false; c.woken.add(c.R[PC] >>> 0); }
     if (this.cur !== 0 || b === 0 || !this.interleave || this.time === null || !this.time.held) return;
     this.time.hold(false);
     cutRun();
@@ -213,6 +228,31 @@ export class Cores {
     for (const pc of pcs) if (!c.stops.includes(pc >>> 0)) c.stops.push(pc >>> 0);
     c.interp.bp = [...c.stops, ...c.halts, ...c.polls.keys()];
   }
+  // More halt pcs for core n, likewise (src/lab/suspend.mjs: the halt of the camera's sleep)
+  addHalts(pcs, n = this.second) {
+    const c = this._ctx(n);
+    if (this.cur === n) throw new Error(`cores: addHalts while core ${n} runs`);
+    for (const pc of pcs) c.halts.add(pc >>> 0);
+    c.interp.bp = [...c.stops, ...c.halts, ...c.polls.keys()];
+  }
+  // The bytes core n's own page 0x5000 holds at [at, at + size)
+  localBytes(at, size, n = this.second) {
+    const page = this.ctx[n].pages.get(LOCAL_PAGE);
+    if (page === undefined || page.list?.length !== 1) throw new Error(`cores: core ${n} has no local page 0x5000`);
+    return U8.slice(page.list[0].off + at, page.list[0].off + at + size);
+  }
+  // Core 0's own copy of the boot library's window, which the lab leaves out (A-COREPAGE): bytes become RAM of core 0's at
+  // page 0x5000's [at, at + their length), the rest of its page the flash view as before
+  window0(at, bytes) {
+    if (this.cur !== 0) throw new Error('cores: window0 must be on core 0');
+    const size = bytes.length, base = LOCAL_PAGE * 0x10000, end = at + size, off = allocWindow(size);
+    U8.set(bytes, off); markDirty(off, size);
+    setPageState(LOCAL_PAGE, { list: null, rp: -1, wp: -1, wpl: -1 });
+    addRegion({ base, size: at, kind: K_ROM, off: ROM_OFF, name: 'om1.code' });
+    addRegion({ base: base + at, size, kind: K_RAM, off, name: 'om1.cpu0-window' });
+    addRegion({ base: base + end, size: 0x10000 - end, kind: K_ROM, off: ROM_OFF + end, name: 'om1.code' });
+    flushDecode();
+  }
   _ctx(n) {
     const c = n === 0 ? undefined : this.ctx[n];
     if (c === undefined) throw new RangeError(`cores: no core ${n} (the machine's other cores: ${this.others})`);
@@ -272,7 +312,16 @@ export class Cores {
   // is spent), says whether the turn raised a request for core 0. False when a watchpoint's hit cut the turns (_turns)
   _turn0() {
     this.q0 = 0; S.kick = false;
-    const whole = this._turns(this.others.map((n) => [n, this.quantum]), false);
+    const all = this.others;
+    let whole = true;
+    for (let k = 0; k < all.length && whole; k++) {                 // (_turns, without its list while nothing cuts them)
+      const r = this._piece(this.quantum, all[k]);
+      if (WHIT === null) continue;
+      const rest = all.slice(k + 1).map((n) => [n, this.quantum]);
+      if (r.kind === 'watch') rest.unshift([all[k], r.left]);
+      this.rest = { turns: rest, woken: false };
+      whole = false;
+    }
     if (S.kick) { this.kick0 = true; S.kick = false; }
     return whole;
   }
@@ -289,9 +338,13 @@ export class Cores {
   // One turn of the second core: up to budget instructions, ending at its stop, halt, fault or park. Returns
   // {kind: 'limit' | 'halt' | 'halted' (asleep, skipped) | 'parked' | 'idle' (not started), pc}. For a caller outside a
   // continue: a stopping watchpoint's hit is given to onWatch, else kept for the next continue (late), and the turn
-  // goes on.
+  // goes on. A host error in it stops the machine as one in a continue does (machine.mjs HostStopped).
   turn(budget, n = this.second) {
+    this.runnable0?.('cores.turn');
     for (;;) {
+      // the lab's code ran since the last run (an idle step may have raised this core's request: a wake event), or
+      // onWatch did: the clock is asked again (MachineTime.next)
+      if (this.time !== null) this.time.forget();
       const r = this._piece(budget, n), hit = WHIT;
       if (hit !== null) {
         clearWatchHit();
@@ -312,11 +365,13 @@ export class Cores {
     if (c.cut === null) st.turns += 1;
     const i0 = S.insns;
     let res;
-    try { res = this._turn(c, budget, st); }
-    finally { st.insns += S.insns - i0; this.select(0); }
-    // machine time: the turn's instructions committed at its end, also for a turn the lab runs outside core 0's runs
-    // (the bring-up's), whose uncommitted rest the next run's start would drop
-    if (this.time !== null) this.time.sync();
+    try {
+      try { res = this._turn(c, budget, st); }
+      finally { st.insns += S.insns - i0; this.select(0); }
+      // machine time: the turn's instructions committed at its end, also for a turn the lab runs outside core 0's runs
+      // (the bring-up's), whose uncommitted rest the next run's start would drop
+      if (this.time !== null) this.time.sync();
+    } catch (e) { this.hostStop?.(e); throw e; }           // (a CPU fault of the core has parked it: _fault)
     return res;
   }
   _turn(c, budget, st) {
@@ -397,11 +452,12 @@ export class Cores {
       }
       let act;
       const h = this.onStops[c.n] ?? this.onStop, answered = this.probeHook === null ? null : this.probeHook(pc, c.n);
+      if (this.time !== null) this.time.forget();           // (the lab's code: it may move the next event)
       try { act = h ? h(pc, api) : 'park'; } catch (e) {
         if (answered !== null) answered();
         this.problems.push(e); c.parked = `core ${c.n} at ${h8(pc)}: ${e.message}`;
         return { kind: 'parked', pc };
-      }
+      } finally { if (this.time !== null) this.time.forget(); }
       if (answered !== null && act !== 'step') answered();
       if (act === 'go') { visit = true; continue; }
       if (act === 'step') {

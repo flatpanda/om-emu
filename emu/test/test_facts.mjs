@@ -51,27 +51,30 @@
 //   node emu/test/test_facts.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { accelerometer, accelerometerPin, compassPin, lensLock, reactive, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, playTasks, playDht, displaySync, backgroundSync, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143, wifiManager, outputHolds } from '../src/fw/facts.mjs';
+import { lensPort } from '../src/fw/facts-lens.mjs';
+import { accelerometer, accelerometerPin, compassPin, lensLock, reactive, modeDial, pictureErase, pictureEdit, nvramStores, queueIds, moreModuleQueues, loggerFlag, menuRecords, menuViewerRecord, eventSlot, playDecode, playTasks, playDht, displaySync, backgroundSync, dialRows, dialCounters, dialPost, encoderInit, ENCODER_E143, wifiManager, outputHolds, smoothMetering } from '../src/fw/facts.mjs';
 import { LENS_STATE_E143, REACTIVE_VT_E143, ACC_E143, PIXEL_MAP_E143, PLAY_ISSUE_E143, NVRAM_E143, REGISTRY_INIT_E143, STORE_SAVE_E143, NAND_WRITE_E143, K_CFLUSH_E143, DB_INIT_E143, SHOOT_HIST_E143, UI_OUT_START_E143, WIFI_MANAGER_E143, STROBE_CHARGE_E143 } from '../src/fw/facts-const.mjs';
 import { imageBase, funcMovie, movieSecond, movieSecondFile, movieSecondRate, movieSecondTimecode, touchShoot, TOUCH_SHOOT_E143, ipiTables, resLoader, readFacts, readPlacedFacts, callAt, INDEX_READ, TOUCH_ARGS_E143, DISPLAY_START_E143,
-  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, AE_LOOP_E143, ANIMATION_END_E143, aePlanCommit, aeResult, aeMeter, aeMeterOld, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
+  TOUCH_TASK_QUEUE_E143, TP_FLAG_E143, WATCHDOG_E143, CBS_E143, RELEASE_E143, LENS_ZOOM_TABLE_E143, LENS_APERTURE_E143, LENS_FOCUS_E143, AE_PLAN_E143, AE_PLAN_FIELDS_E143, AE_RESULT_E143, AE_METER_E143, AE_LOOP_E143, AE_SMOOTH_E143, ANIMATION_END_E143, aePlanCommit, aeSmooth, aeResult, aeMeter, aeMeterOld, exifShot, lensWords, lensAperture, lensFocus, aePlan, animationEnd, STORAGE_E143, RECORDER_E143, DCF_COUNTS_E143, ERASE_E143, PICTURE_EDIT_E143, MEDIA_STATUS_E143, MOUNT_STATE_E143, SIO_E143, LENS_DRIVER_E143, POWER_OFF_E143, POWER_LATER_E143, MODE_DIAL_E143,
   PIC_SIZES_E143, PROP_STORE_E143, CTORS_E143, REC_FILE_E143, REC_IMAGE_E143, recImage, recImageQueue, recFileQueue, recFileInline, recHeader, recFileFrame, strobeCharge, KCB0_E143, SECTIONS_E143, SECTION_TIERS_E143,
   TAKE_REQUESTS_E143, takeRequests, TAKE_COMPLETE_E143, takeComplete, AF_RESULT_E143, afResult, HALF_AF_E143, halfAf, TAKE_FREE_E143, takeFree, REC_REQUEST_E143, recRequest, MOVIE_ZOOM_E143, movieZoom, objectAfWait, MOVIE_FRAMES_E143, movieFrames, MDET_E143, mdetFacts, MOVIE_LEFT_E143, movieLeft, MOVIE_TIMECODE_E143, movieTimecode, MOVIE_FILE_E143, movieFile, OLYQEWR_E143, TAKE_EXPOSURE_E143, takeExposure, TAKE_SHOT_E143, takeShot,
   TAKE_FILLS_E143, takeFills, mmBank0, lvBank, throughApi, AD_E143, TOUCH_E143, OLYTASS_E143, touchWake, onSearch, exposureParams, EXPOSURE_PARAMS_E143, objectNameId } from '../src/fw/facts.mjs';
 import { bluetoothEnds, rawEditMode, wifiSetup } from '../src/fw/facts-rec.mjs';
-import { pairingCode } from '../src/fw/facts-ui.mjs';
+import { menuTables, pairingCode } from '../src/fw/facts-ui.mjs';
 import { loadAddress } from '../src/lab/resources.mjs';
+import { SettingsIds, customCount } from '../src/lab/settings_ids.mjs';
 import { af_getter } from '../src/lab/camapp.mjs';
+import { PLANE_BODIES, NO_AF_UPLOAD } from './test_camapp.mjs';
 import { imageView, ImageRangeError } from '../src/fw/image.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { FAMILIES, UNKNOWN, mergeBoard, boardOf } from '../src/fw/board.mjs';
 import { MODELS, romPath, resPath } from '../src/fw/models.mjs';
-import { PORTS, FACTS } from '../src/fw/ports.mjs';
+import { PORTS, SAME, KEPT, FACTS } from '../src/fw/ports.mjs';
 import { KNOBS } from '../src/fw/knobs.mjs';
 import { nameTable, readNames, records72, checkIds72, descriptorLists, defaultValues, SettingNameError, DESCRIPTORS_E143, DEFAULTS_E143 } from '../src/fw/setnames.mjs';
 import { block2, mainBlock, settingNames } from '../host/setnames.mjs';
 import { buttonMap, eventTable, evEventTable, defaultsTable, ButtonMapError } from '../src/fw/buttons.mjs';
-import { partOf } from './testrun.mjs';
+import { notRun, partOf } from './testrun.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const head = (file, n = 0x400) => {
@@ -82,6 +85,8 @@ const jump = (b, at, target) => b.set([0xfc, 0xdc, target & 0xff, target >>> 8 &
 const throws = (f, cls = Error) => { try { f(); return false; } catch (e) { return e instanceof cls; } };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const thrown = (f) => { try { f(); return null; } catch (e) { return e; } };
+// the first place of the bytes (null: any) within 1 KiB from an offset, or -1
+const bytesFrom = (b, from, ...want) => { for (let p = from; p < from + 0x400; p++) if (want.every((x, k) => x === null || b[p + k] === x)) return p; return -1; };
 const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 // whether a 7-byte call to `to` is at `at` (disassembly notation) of a run-time image
 const is7call = (img, at, to) => { const c = callAt(img, at - 0x50000000); return c?.len === 7 && 0x50000000 + c.to === to; };
@@ -146,12 +151,15 @@ const BOARD_FOUND = {
 // loader rule existed (src/fw/ports.mjs as the survey left it; E146's all E143's), their limits as src/fw/models.mjs gave them by
 // hand (D: the cmp at E146 0x501adcfa/0x501adf5c, E147 0x501b5cee/0x501b5f50, E144 0x5015775c/0x501579be). The tier
 // A-C bodies' as the step-1 resource survey read them (D: its own slot scan from the index read at the address given;
-// E118/E120's last record and E122's font and image records it did not find).
+// E118/E120's last record and E122's font and image records it did not find). E148's as read in its loader (D: the
+// font's slot 0x50158027 and limit 0x50158040, the image records 0x501580ed and 0x501580f7, the string's slot
+// 0x50158289 and limit 0x501582a2).
 const E143_LOADER = { font: [0xA4F63680, 0xC7C00], images: [0xA403D000, 0xA45FD000], string: [0xA502B680, 0x5FC00] };
 const LOADER_FOUND = {
   E143: E143_LOADER, E146: E143_LOADER,
   E147: { font: [0xA505D600, 0xC7C00], images: [0xA403D000, 0xA46DD000], string: [0xA5125600, 0x5FC00] },
   E144: { font: [0xA3FDF540, 0x9FC00], images: [0xA3091000, 0xA3791000], string: [0xA407F540, 0x5FC00] },
+  E148: { font: [0xA3FDF540, 0x9FC00], images: [0xA3091000, 0xA3791000], string: [0xA407F540, 0x5FC00] },
   E139: { font: [0xA3F63540, 0xC7C00], images: [0xA303D000, 0xA373D000], string: [0xA402B540, null] },       // 0x501589df
   E134: { font: [0xA402F540, 0xC7C00], images: [0xA3109000, 0xA3809000], string: [0xA40F7540, 0x5FC00] },    // 0x501511cd
   E137: { font: [0xA3FDF540, 0x9FC00], images: [0xA3091000, 0xA3801000], string: [0xA407F540, 0x5FC00] },    // 0x50145bf9
@@ -170,17 +178,17 @@ const LOADER_FOUND = {
 // The kernel's CPUs, the SCPU's backup requests, the display's change task and the timer start's reload,
 // [kernel.cpus, scpu.backup, display.change_task, timer.reload_less_one]: the kernel-entry stubs (24 00 02 fc d0 imm32
 // f2 f0) counted over each expanded image, whether it holds "ScpuBkupW" and "[CHG] CHG MAIN S" (X, a byte scan and a
-// string count; the stubs' runs D on E143 0x5001184c and E144 0x50011676), and whether the timer start takes one off
-// the period after its errlog 0x19000401 (D on E143 0x500644bb, E139 0x50058c47 and E144 0x50055f4d, X elsewhere by a
-// byte scan; null: the E118 family has no such errlog). E143's change task is DISPLAY_CHANGE, static task 143 (D);
-// E144 has none, its DISPLAY task logs the changes (D 0x501711a4); nor has E125, whose static tasks hold none of its
-// priority and stack (D)
+// string count; the stubs' runs D on E143 0x5001184c, E144 and E148 0x50011676), and whether the timer start takes one
+// off the period after its errlog 0x19000401 (D on E143 0x500644bb, E139 0x50058c47, E144 0x50055f4d and E148
+// 0x50056835, X elsewhere by a byte scan; null: the E118 family has no such errlog). E143's change task is
+// DISPLAY_CHANGE, static task 143 (D); E144 has none, its DISPLAY task logs the changes (D 0x501711a4); nor has E125,
+// whose static tasks hold none of its priority and stack (D)
 const TRAITS_FOUND = {
   E143: [4, true, true, false], E146: [4, true, true, true], E147: [4, true, true, true], E144: [3, false, false, true],
   E139: [3, true, false, false], E134: [3, true, false, false], E137: [3, false, false, false], E142: [3, false, false, false],
   E140: [3, false, false, false], E125: [3, false, false, false], E145: [3, false, false, true], E133: [3, false, false, false],
   E130: [3, false, false, false], E129: [3, false, false, false], E132: [3, false, false, false],
-  E118: [3, false, false, null], E122: [3, false, false, null], E120: [3, false, false, null],
+  E118: [3, false, false, null], E122: [3, false, false, null], E120: [3, false, false, null], E148: [3, false, false, true],
 };
 // The dial-table select where it is not the map's pairing of E143's dial init 0x5014b7c7, and board 0's id table
 // where it was found without the rule: E143's (D: 0x5014b7d2 indexes 0x60223e3c, whose first word it is), E144's and
@@ -531,13 +539,20 @@ const E143_MODULE9_LISTED = [0x50ABE026, 0x50AF63F3, 0x50ABB039, 0x50ABA912, 0x5
 // The language's settings-store id (text.lang_setting): E143's (D: mov 3009,d0 at 0x51257c0b in its language
 // loader), E147's and E144's as src/lab/text.mjs gave them by hand before the rule (E147: X, the paired loads of the id
 // read 3011 at 6 of 9 sites; E144: D, its language getter), E129's and E118's as read at the load (D: 0x50db2655,
-// 0x50cd5a8b) and the others' as a walk of each expanded image from the port's place of the loader found them (X)
+// 0x50cd5a8b), E148's at its loader's 0x50ef8d43 (D) and the others' as a walk of each expanded image from the port's
+// place of the loader found them (X)
 const LANG_FOUND = {
   E143: 3009, E146: 3009, E147: 3011, E144: 3009, E139: 3009, E134: 3009, E137: 3009, E142: 3009, E140: 3009,
   E145: 3009, E125: 1709, E129: 1709, E130: 1709, E132: 1709, E133: 1709, E118: 1509, E120: 1509, E122: 1509,
+  E148: 3011,
+};
+// The ListMenu pages' custom-value handlers and mode aliases (menu.custom_values, menu.mode_alias), [table, count] each as
+// read at the look-up loops (D: src/fw/facts-ui.mjs menuTables); the other bodies have none
+const MENU_TABLES_FOUND = {
+  E143: [0x6152D6C0, 36, 0x60373F64, 14], E146: [0x6154DEE4, 37, 0x60372EC0, 15], E147: [0x615881D0, 39, 0x6037CDE8, 15], E148: [0x611EB354, 39, 0x61E57708, 15],
 };
 // The ListMenu open's tab and page memories (menu.tab_memory, menu.page_memory) as read at the loads (D: E143
-// 0x511bd163/0x511bd183, E146 0x511cbf5e/0x511cbf7e, E147 0x511ddac2/0x511ddae2, E148 0x50e77adb/0x50e77afb, whose
+// 0x511bd163/0x511bd183, E146 0x511cbf5e/0x511cbf7e, E147 0x511ddac2/0x511ddae2, E148 0x50e56ac1/0x50e56ae1, whose
 // getter is read at the settings object's vtable slot 8 rather than 12); the other 16 bodies have none (X)
 const MEMORY_FOUND = { E143: [1881, 1882], E146: [1881, 1882], E147: [1909, 1910], E148: [1909, 1910] };
 // The bodies without a touch-panel driver (touch_panel.driver false; src/fw/facts.mjs touchDriver): E145, whose image
@@ -588,6 +603,10 @@ const AE_METER_FOUND = { E143: AE_METER_E143,
 const AE_LOOP_FOUND = { E143: AE_LOOP_E143, E146: { state: 0x62B123EA, lock: 0x62B1261C }, E147: { state: 0x62B0FC9E, lock: 0x62B0FED8 },
   E139: { state: 0x621729C2, lock: 0x62172BF4 }, E140: { state: 0x6229F006, lock: 0x6229F208 }, E142: { state: 0x622A063E, lock: 0x622A0840 },
   E144: { state: 0x62134A96, lock: 0x62134CCC }, E148: { state: 0x6213874A, lock: 0x62138990 } };
+// EXP's smoothing of the exposure (ae_smooth; aeSmooth), read in the disassembly of each (D); the other 16 have another
+const AE_SMOOTH_FOUND = { E143: AE_SMOOTH_E143,
+  E146: { filter: 0x5056B336, reset: 0x5056B23F, set: 0x5056B30B, state: 0x62B11CFC, ctx: 0x50569154, ctx_size: 144, fill: 0x50577BB3, movie: 70, mode: 13, other: 0x5056908D, other_at: 21, same: 389 },
+  E147: { filter: 0x5057B671, reset: 0x5057B57A, set: 0x5057B646, state: 0x62B0F5B0, ctx: 0x5057947C, ctx_size: 148, fill: 0x50587FF9, movie: 72, mode: 13, other: 0x505793B5, other_at: 21, same: 597 } };
 // The metering job of the other 16 (ae_meter_old; aeMeterOld), read in the disassembly of each body (D): loop, job, flag,
 // kind and record by body, the rest by the form of the request
 const OLD_FORM = {
@@ -597,6 +616,31 @@ const OLD_FORM = {
   E: { bit: 0x01000000, frame: false, use: 200, areas_used: 8, mode: 4, std: 10, std2: null, zoom: 14, areas: 692, state: 24, state_size: 664, rows14: [1, 2, 12], frames2: null, low: 1049, linear: false, target: 560, grids: 112 },
   F: { bit: 1, frame: false, use: 208, areas_used: 9, mode: 4, std: 10, std2: 12, zoom: 26, areas: 688, state: 24, state_size: 660, rows14: [3], frames2: 7, low: 921, linear: true, target: 161, grids: 112 },
 };
+// Where TAKE of these bodies places the spot, and the read-outs of their movies (docs/model-survey.md 222), read in each
+// body's disassembly (D): [on, mode, spot] alone where nothing places it, else with [fn, at, user] and the AF points'
+// [table, stride, at, count]; the sizes are the constants before `mov 18,d0 ... mov 14,d0` in each read-out's function
+const OLD_PLACE_FOUND = Object.fromEntries(Object.entries({
+  E118: [0x50225FD4, 0x505BC43C, 0x505BC47D, 0x505BBE5E, 0, 0x618ACE3A, 0x605E54B4, 4, 0, 81],
+  E120: [0x5021D655, 0x50593633, 0x50593674],
+  E122: [0x5023A7CB, 0x505BDC79, 0x505BDCBA, 0x505BD68B, 0, 0x618D2A34, 0x605E6E8C, 4, 0, 81],
+  E125: [0x50556A73, 0x50445E0A, 0x50445E4B, 0x50444B16, 144, 0x6227F754, 0x60748410, 16, 8, 121],
+  E129: [0x504B4805, 0x503DAF84, 0x503DAFC5],
+  E130: [0x5052C3D9, 0x50417411, 0x50417452, 0x50416DFF, 0, 0x626AEE20, 0x60AA2650, 24, 8, 121],
+  E132: [0x504C11A8, 0x503DF58F, 0x503DF5D0],
+  E133: [0x50525AEA, 0x5040BF9C, 0x5040BFDD, 0x5040B973, 0, 0x6267720C, 0x60A93F44, 24, 8, 121],
+  E134: [0x50560D1F, 0x50458060, 0x504580A1, 0x50456B87, 144, 0x6238A164, 0x607A3038, 16, 8, 121],
+  E137: [0x5054257C, 0x5042A716, 0x5042A757, 0x50429425, 144, 0x62170C14, 0x6074DBC0, 16, 8, 121],
+  E139: [0x50549910, 0x50440C5B, 0x50440C9C, 0x5043F6A1, 144, 0x62172D0C, 0x6079F39C, 16, 8, 121],
+  E140: [0x50532D3F, 0x50415800, 0x50415841, 0x504144A9, 144, 0x6229F314, 0x60716FB4, 16, 8, 121],
+  E142: [0x50535C60, 0x50409265, 0x504092A6, 0x50407F0E, 144, 0x622A094C, 0x6071760C, 16, 8, 121],
+  E144: [0x50579CEC, 0x5044374B, 0x5044378C, 0x5044216E, 144, 0x62134DE8, 0x607D81D8, 12, 8, 121],
+  E145: [0x504EDA67, 0x50404F03, 0x50404F44],
+  E148: [0x505817A2, 0x5044927A, 0x504492BB, 0x50447C12, 144, 0x62138AB0, 0x607D6698, 12, 8, 121],
+}).map(([m, [on, mode, spot, fn = null, at = null, user = null, table, stride, from, count]]) => [m, { on, mode, spot, fn, at, user, points: fn === null ? null : { table, stride, at: from, count } }]));
+const OLD_LATE = [[2296, 1326], [4088, 2348], [5192, 2800]], OLD_TG = { full: [4016, 3016], grids: [[1894, 1080], [3788, 2156]] }, OLD_EM10 = { full: [4624, 3472], grids: [[2312, 1330], [4088, 2348]] };
+const OLD_MOVIE_FOUND = { E118: { full: [4624, 3472], grids: [[1952, 1104]] }, E120: { full: [4624, 3472], grids: [[1952, 1104]] }, E122: { full: [5200, 3904], grids: [[1926, 1126]] },
+  E129: OLD_TG, E132: OLD_TG, E145: OLD_TG, E130: OLD_EM10, E133: OLD_EM10, E140: { full: [5200, 3904], grids: OLD_LATE }, E142: { full: [5200, 3904], grids: OLD_LATE },
+  ...Object.fromEntries(['E125', 'E134', 'E137', 'E139', 'E144', 'E148'].map((m) => [m, { full: [5208, 3912], grids: OLD_LATE }])) };
 const AE_METER_OLD_FOUND = Object.fromEntries(Object.entries({
   E118: ['F', 0x5059F738, 0x505AD07F, 0x60041392, 0xA1C49BF4, 0xA1C48F80, 0xA1C494E8],
   E120: ['F', 0x505771C4, 0x50584860, 0x600412F4, 0xA1C48FC4, 0xA1C48350, 0xA1C488B8, { use: null }],
@@ -615,8 +659,8 @@ const AE_METER_OLD_FOUND = Object.fromEntries(Object.entries({
   E145: ['E', 0x503F1546, 0x503F90D2, 0x600419D2, 0xA2201F50, 0xA22012CC, 0xA2201824, { low: 1280 }],
   E148: ['B', 0x50428CDC, 0x50434CA1, 0x60041BB4, 0xA26FF9C0, 0xA26FEC34, 0xA26FF260, { std: 22, std2: 24, zoom: 48, grids: 116, rows14: [4, 6, 7], frames2: 18 }],
 }).map(([m, [form, loop, job, flag, kind, request, record, own]]) => {
-  const v = { loop, job, flag, kind, request, record, ...OLD_FORM[form], ...own };
-  return [m, Object.fromEntries(['loop', 'job', 'flag', 'bit', 'kind', 'request', 'record', 'grids', 'frame', 'use', 'areas_used', 'mode', 'std', 'std2', 'zoom', 'areas', 'state', 'state_size', 'rows14', 'frames2', 'low', 'linear', 'target'].filter((k) => k in v).map((k) => [k, v[k]]))];
+  const v = { loop, job, flag, kind, request, record, ...OLD_FORM[form], ...own, place: OLD_PLACE_FOUND[m], movie: OLD_MOVIE_FOUND[m] };
+  return [m, Object.fromEntries(['loop', 'job', 'flag', 'bit', 'kind', 'request', 'record', 'grids', 'frame', 'use', 'areas_used', 'mode', 'std', 'std2', 'zoom', 'areas', 'state', 'state_size', 'rows14', 'frames2', 'low', 'linear', 'target', 'place', 'movie'].filter((k) => k in v).map((k) => [k, v[k]]))];
 }));
 // The AE result's writer and its record's fields (ae_result; aeResult), read in the disassembly of each body's writer (D)
 const aeRecord = (esp, esp_alone, centre, faces, writer) => ({ writer, spot: 0, esp, esp_alone, centre, mean: centre + 2, inner: centre + 4, outer: centre + 6, limit: centre + 8,
@@ -633,8 +677,9 @@ const AE_RESULT_FOUND = { E143: AE_RESULT_E143,
 // at E146 0x50115a2a and E147 0x5011f84f; the flags' accessors from E146 0x50126cbf and E147 0x50130ae4; the ready
 // byte's store after the state poll at E146 0x502db176 and E147 0x502eca36; the lens-cache tables E146 0x602b9f84 and
 // E147 0x602cb290, E143's rows); E148's as read in its code and run (D, X: docs/hle-gaps/4.4.md 4.4.21), E144's run (X),
-// E139's and E137's as the rule reads them (X, their sessions keep S-LENS); none on the other 11 bodies (X: the rule's
-// shapes are not all there, or E129's, E132's and E145's more than once)
+// E139's, E137's, E134's, E125's, E142's and E140's as the rule reads them and run with OM_EMU_LENS=native (X, docs/model-
+// survey.md finding 220); none on the other 11 bodies (X: the rule's shapes are not all there, or E129's, E132's and
+// E145's more than once)
 const LENS_DRIVER_FOUND = {
   E143: LENS_DRIVER_E143,
   E146: { module_init: 0x502BCFA8, cache_init: 0x502BD609, task_vars: 0x502BD097, tasks: [0x502BD0CF, 0x50115A08, 0x502BF42B],
@@ -649,16 +694,35 @@ const LENS_DRIVER_FOUND = {
     exec_queue: 0x6004162A, flags: { valid: 0xA26CE084, attach: 0xA26CE086, ready: 0x620A1830, lock: 0x620A1366 }, cache_area: [0x40340000, 0x1C0000] },
   E137: { module_init: 0x501E13B4, cache_init: 0x501E1A46, task_vars: 0x501E1496, tasks: [0x501E14CE, 0x500CE41F, 0x501E3497],
     exec_queue: 0x60040F7A, flags: { valid: 0xA264DD88, attach: 0xA264DD8A, ready: 0x620A7C44, lock: 0x620A779A }, cache_area: [0x40300000, 0x1C0000] },
+  E134: { module_init: 0x501E9610, cache_init: 0x501E9CA4, task_vars: 0x501E96F4, tasks: [0x501E972C, 0x500D6EE7, 0x501EB7FB],
+    exec_queue: 0x600418A6, flags: { valid: 0xA28B5068, attach: 0xA28B506A, ready: 0x622BE554, lock: 0x622BE06E }, cache_area: [0x40320000, 0x1C0000] },
+  E125: { module_init: 0x502043B0, cache_init: 0x50204A32, task_vars: 0x50204492, tasks: [0x502044CA, 0x500D19B7, 0x50206483],
+    exec_queue: 0x6004104A, flags: { valid: 0xA275F4D0, attach: 0xA275F4D2, ready: 0x621E3558, lock: 0x621E3102 }, cache_area: [0x46F20000, 0x1C0000] },
+  E142: { module_init: 0x501CCD5C, cache_init: 0x501CD3BD, task_vars: 0x501CCE4B, tasks: [0x501CCE83, 0x500C823F, 0x501CECB1],
+    exec_queue: 0x60040D3C, flags: { valid: 0xA2726B60, attach: 0xA2726B62, ready: 0x621D098C, lock: 0x621D04C6 }, cache_area: [0x40300000, 0xE0000] },
+  E140: { module_init: 0x501CCA08, cache_init: 0x501CD069, task_vars: 0x501CCAF7, tasks: [0x501CCB2F, 0x500C8265, 0x501CE95D],
+    exec_queue: 0x60040D0E, flags: { valid: 0xA2726BB4, attach: 0xA2726BB6, ready: 0x621D0998, lock: 0x621D04EA }, cache_area: [0x40300000, 0xE0000] },
 };
 // the peripheral rails' task that powers the lens (src/fw/facts.mjs railControl, on the bodies with a lens driver): E148's
-// as read in its code and run (D, X: docs/hle-gaps/4.4.md 4.4.21), E144's run (X), E139's and E137's as the rule reads
-// them; none on the E143 family, whose lens has a power pin of its own (4.4.2)
+// as read in its code and run (D, X: docs/hle-gaps/4.4.md 4.4.21), the others' run (X), with PER_SIO's channel of the
+// power IC (null: E134's is its sub-CPU's); none on the E143 family, whose lens has a power pin of its own (4.4.2)
 const RAIL_CONTROL_FOUND = {
-  E144: { init: 0x5004F39A, task: 0x5004F552, sio_regs: [0x600CDD88, 132] },
-  E148: { init: 0x5004FC66, task: 0x5004FE1E, sio_regs: [0x600D7E5C, 132] },
-  E139: { init: 0x5004F3EA, task: 0x5004F5A2, sio_regs: [0x600CFE38, 132] },
-  E137: { init: 0x5004BAEF, task: 0x5004BCAD, sio_regs: [0x600C1EE8, 132] },
+  E144: { init: 0x5004F39A, task: 0x5004F552, sio_regs: [0x600CDD88, 132], channel: 11 },
+  E148: { init: 0x5004FC66, task: 0x5004FE1E, sio_regs: [0x600D7E5C, 132], channel: 11 },
+  E139: { init: 0x5004F3EA, task: 0x5004F5A2, sio_regs: [0x600CFE38, 132], channel: 11 },
+  E137: { init: 0x5004BAEF, task: 0x5004BCAD, sio_regs: [0x600C1EE8, 132], channel: 11 },
+  E134: { init: 0x50050123, task: 0x50050311, sio_regs: [0x600D0B50, 132], channel: null },
+  E125: { init: 0x500507FE, task: 0x500509BC, sio_regs: [0x600CAAC8, 132], channel: 6 },
+  E142: { init: 0x5004BC93, task: 0x5004BE4B, sio_regs: [0x600C27D0, 132], channel: 10 },
+  E140: { init: 0x5004BCA3, task: 0x5004BE5B, sio_regs: [0x600BF738, 132], channel: 11 },
 };
+// the lens's controller and detect pin on the E144 family's board (src/fw/facts-lens.mjs lensPort): E148's as read in its
+// code by hand before the rule (D), one form with another pin on the other seven (X)
+const lensPortAt = (pin, word) => ({ ssc: 0x9BB00000, irq: 3, dma: 'address', detect: { pin, word }, units: [{ name: 'fcs', base: 0x9BF00000, size: 0x770, words: [0x000, 0x068] }] });
+// the open's first instruction in a body's image, by its last two stores
+const lensOpenAt = (img) => Buffer.from(img.buffer, img.byteOffset, img.length).indexOf(Buffer.from([0xfc, 0x81, 0x00, 0x00, 0xb0, 0x9b, 0xfc, 0x81, 0x04, 0x00, 0xb0, 0x9b])) - 13;
+const LENS_PORT_FOUND = Object.fromEntries([...['E144', 'E148', 'E137'].map((m) => [m, lensPortAt(77, 0x9B800BAC)]), ...['E139', 'E134'].map((m) => [m, lensPortAt(80, 0x9B800C0C)]),
+  ...['E142', 'E140'].map((m) => [m, lensPortAt(182, 0x9B801A8C)]), ['E125', lensPortAt(64, 0x9B800A0C)]]);
 // The lens lock halfword (lens_lock; src/fw/facts.mjs lensLock) and the two reactives S-BOOTDONE watches (reactives;
 // reactive), as [lock, camera, still]; a reactive as [its container, its offset there], the container's address where it
 // is static and [the word that holds it] where it is allocated (docs/model-survey.md finding 188; D, read before the
@@ -1033,9 +1097,15 @@ const TAKE_REQUESTS_FOUND = {
   E130: { api_post: 0x502C8957, take_send: 0x50208FFF, control_post: 5, func29: { command: 29, param: 0x6264CEE6 }, kind_at: 8, queue_at: 4, event: 0x04080032 },
   E129: { api_post: 0x50298BB3, take_send: 0x501F1A26, control_post: 5, func29: { command: 29, param: 0x626193DE }, kind_at: 8, queue_at: 4, event: 0x04080032 },
   E132: { api_post: 0x5029924D, take_send: 0x501F1ADE, control_post: 5, func29: { command: 29, param: 0x6261B4FA }, kind_at: 8, queue_at: 4, event: 0x04080032 },
+  // (the E118 family by takeProtocolOld, facts-takeask.mjs: the take API's packet has its queue at +4 and its kind at +8,
+  // E122 0x502ed569, 0x502ed661, and TAKE_FUNC 29 has no sender; docs/model-survey.md finding 216)
+  ...Object.fromEntries([['E118', 0x502B4A70], ['E120', 0x502A93E9], ['E122', 0x502CDD23]].map(([code, api_post]) => [code,
+    { api_post, take_send: null, control_post: 5, func29: null, kind_at: 8, queue_at: 4, event: 0x04080032 }])),
 };
 // the bodies before the OM-1 with TAKE's whole protocol
 const OLD_TAKE = ['E144', 'E148', 'E139', 'E134', 'E137', 'E142', 'E140', 'E125', 'E145', 'E133', 'E130', 'E129', 'E132'];
+// and those whose TAKE has forms of its own (facts-takeask.mjs)
+const FAMILY_TAKE = ['E118', 'E120', 'E122'];
 // TAKE's take-complete event (take_complete; src/fw/facts.mjs takeComplete) where recFile reads: E143's as S-TAKECMPL's
 // E143 value (src/lab/camapp.mjs TAKECMPL_E143; D, docs/hle-gaps/4.1.md 4.1.17), E146's and E147's as read in their code
 // by hand (D, 2026-12-02, docs/hle-gaps/4.1.md 4.1.19): StlEnd2's post `mov 0,a0; mov (W),d0; mov 0x04080033,d1; call`
@@ -1045,7 +1115,7 @@ const TAKE_COMPLETE_FOUND = {
   E143: TAKE_COMPLETE_E143,
   E146: { event: 0x04080033, queue_at: 4 },
   E147: { event: 0x04080033, queue_at: 4 },
-  ...Object.fromEntries(OLD_TAKE.map((code) => [code, { event: 0x04080033, queue_at: 4 }])),
+  ...Object.fromEntries([...OLD_TAKE, ...FAMILY_TAKE].map((code) => [code, { event: 0x04080033, queue_at: 4 }])),
 };
 // TAKE_FOCUS's AF result (af_result; src/fw/facts.mjs afResult) and REC_IMAGE's take-free event (take_free;
 // takeFree) where recFile reads: E143's as S-AFRESULT's and S-TAKEFREE's E143 values (docs/hle-gaps/4.1.md 4.1.18,
@@ -1056,7 +1126,7 @@ const TAKE_COMPLETE_FOUND = {
 // (E146 0x505171eb..0x505171f9, E147 the same form) and +86 to the packet's +196 (E146 0x50517291..0x50517296), the
 // still handler sets HandleTarget +100 from +40 (E146 0x5051782f, E147 0x50526915), and REC_IMAGE publishes
 // 0x040800f0 with HandleTarget where +196 is set (E146 0x5051f3e2..0x5051f465, E147 0x5052e4d2..0x5052e555)
-const AF_RESULT_FOUND = { E143: AF_RESULT_E143, ...Object.fromEntries(['E146', 'E147', ...OLD_TAKE].map((code) => [code, { ok: 0x04040024, ng: 0x04040025 }])) };
+const AF_RESULT_FOUND = { E143: AF_RESULT_E143, ...Object.fromEntries(['E146', 'E147', ...OLD_TAKE, ...FAMILY_TAKE].map((code) => [code, { ok: 0x04040024, ng: 0x04040025 }])) };
 // the ids of the sequence parts' focus-mode test (half_af; src/fw/facts.mjs halfAf) on every body: E143's as
 // HALF_AF's values (docs/hle-gaps/4.3.md 4.3.8), E146's and E147's as read in their code by hand (D, 2026-12-03,
 // docs/hle-gaps/4.1.md 4.1.24): the test E146 0x50cddf7b / E147 0x50ce91e3 reads the property 25 through E146
@@ -1076,18 +1146,40 @@ const HALF_AF_FOUND = { E143: HALF_AF_E143, E146: { prop: 25, store: 25, star: [
 // E139 0x503ee9ae, whose flag goes through a stack slot filled from +86 at 0x503ee6dd; D. The four whose block has 9
 // handles have the flag at +62)
 const TAKE_FREE_FOUND = { E143: TAKE_FREE_E143, ...Object.fromEntries(['E146', 'E147', ...OLD_TAKE].map((code) => [code,
-  { command: 16, handle_at: 8, flag_at: ['E133', 'E130', 'E129', 'E132'].includes(code) ? 62 : 86, event: 0x040800F0 }])) };
-// what comes with that protocol: MM's bank 0x0e (view_bank; viewBank; D: E144 0x503ec045, E139 0x503e918a) and
+  { command: 16, handle_at: 8, flag_at: ['E133', 'E130', 'E129', 'E132'].includes(code) ? 62 : 86, event: 0x040800F0 }])),
+  // (the E118 family's nine handles at +4 and its other fields, by the names in REC_MAIN's trace: finding 216; its
+    // publish E118 0x504f7af5, E120 0x504d166f, E122 0x50510de4)
+  ...Object.fromEntries(FAMILY_TAKE.map((code) => [code, { command: 16, handle_at: 4, flag_at: 50, event: 0x040800F0,
+    block: [[72, 40], [84, 48], [86, 50], [88, 52], [90, 54], [94, 56], [98, 60], [102, 64], [124, 74]] }])) };
+// what comes with that protocol: MM's bank 0x0e (view_bank; viewBank; D: E144 0x503ec045, E139 0x503e918a, E118 0x50510081,
+  // E120 0x504e931b, E122 0x50526fa0) and
 // SERV_MAIN (serv_main; servMain; D: E144 0x50779b3f, E139 0x50740f8c)
 const VIEW_BANK_FOUND = { ...Object.fromEntries(['E144', 'E148', 'E137', 'E142', 'E140', 'E145'].map((code) => [code, { base: 0xDE450800, size: 0x3F4800, count: 2 }])),
   ...Object.fromEntries(['E139', 'E134', 'E125'].map((code) => [code, { base: 0xF88F3C00, size: 0x1101C00, count: 2 }])),
-  ...Object.fromEntries([['E133', 0xBDB543C0], ['E130', 0xBDB543C0], ['E129', 0xBDAC23C0], ['E132', 0xBDA8E3C0]].map(([code, base]) => [code, { base, size: 0x3F4800, count: 2 }])) };
+  ...Object.fromEntries([['E133', 0xBDB543C0], ['E130', 0xBDB543C0], ['E129', 0xBDAC23C0], ['E132', 0xBDA8E3C0], ['E118', 0xBDC943C0], ['E120', 0xBDC943C0], ['E122', 0xADC943C0]].map(([code, base]) => [code, { base, size: 0x3F4800, count: 2 }])) };
 const SERV_MAIN_FOUND = { E144: { init: 0x50779B3F, task: 0x50779B5D }, E148: { init: 0x50775AEB, task: 0x50775B09 },
   E139: { init: 0x50740F8C, task: 0x50740FAA }, E134: { init: 0x5074AA04, task: 0x5074AA22 }, E137: { init: 0x506F8FF4, task: 0x506F9012 },
   E142: { init: 0x506B769F, task: 0x506B76BD }, E140: { init: 0x506B70FF, task: 0x506B711D },
   E125: { init: 0x506F22C5, task: 0x506F22E3 }, E145: { init: 0x505C9A7F, task: 0x505C9A9D },
   E133: { init: 0x5066354E, task: 0x5066356C }, E130: { init: 0x50670FE2, task: 0x50671000 },
-  E129: { init: 0x5059A0C9, task: 0x5059A0E7 }, E132: { init: 0x5059E154, task: 0x5059E172 } };
+  E129: { init: 0x5059A0C9, task: 0x5059A0E7 }, E132: { init: 0x5059E154, task: 0x5059E172 },
+  E118: { init: 0x504F042F, task: 0x504F044D }, E120: { init: 0x50DF8BED, task: 0x50DF8C0B }, E122: { init: 0x50591050, task: 0x5059106E } };
+// ... on the bodies with PLAY_DECODE playback's banks (play_spans; playSpans; D: E144 0x503ec186), the older boards' pool of its work buffers off the DRAM
+// (edit_pool; editPool) and the setter that ends the through image's vertical scaling where the attach of a still picture
+// does not (play_rows; imgRows; D: E139 0x50188c1f; none on E144 and E148, whose attach does)
+const PLAY_SPANS_FOUND = Object.fromEntries([[['E144', 'E137', 'E148'], [[0xB5F40600, 0xBBE80C00], [0xC9F40600, 0xDBD01800], [0xC4000000, 0xC9F40600]]],
+  [['E129', 'E132'], [[0xA781B940, 0xADADD540]]],
+  [['E139'], [[0xC33C6000, 0xE9ADE000], [0xE9ADE000, 0xF34A4000]]],
+  [['E134'], [[0xBBEC0600, 0xF1803C00], [0xEB8C3600, 0xF1803C00]]],
+  [['E125'], [[0xB5F40600, 0xEB883C00], [0xEB883C00, 0xF17C4200]]],
+  [['E145'], [[0xB0000000, 0xB62C1C00]]],
+  [['E130'], [[0xAEBA0740, 0xB6520740]]],
+  [['E142', 'E140'], [[0xC6F76000, 0xD2565000]]],
+  [['E133'], [[0xB0C22AC0, 0xB85A2AC0]]]]
+  .flatMap(([codes, spans]) => codes.map((code) => [code, spans])));
+const EDIT_POOL_FOUND = { E139: [0x84000000, 0x87000000], E134: [0x84000000, 0x87000000], E125: [0x84000000, 0x87000000] };
+const PLAY_ROWS_FOUND = { E129: 0x5016117E, E139: 0x50188C1F, E134: 0x5017A7BA, E125: 0x5018385B, E145: 0x50170227, E130: 0x5016A936,
+  E142: 0x50169C98, E132: 0x5016116C, E140: 0x50169C0A, E133: 0x501646D7, E137: 0x5017456B };
 // REC_MAIN's receive of a request, which S-RECREQ runs for an HDR merge (rec_request; src/fw/facts.mjs recRequest):
 // E143's as the constants, E146's and E147's as read in their code by hand (D, docs/hle-gaps/4.3.md 4.3.79): the function that
 // opens with the receive of 16 bytes from REC_EXEC_MAIN's queue, the call at its +30
@@ -1137,16 +1229,19 @@ const MOVIE_LEFT_FOUND = { E143: MOVIE_LEFT_E143,
   E147: { rec_at: 743, rec: 3, second: 0x5043BAFD, record: 0xA32E1704, words: [0xA32E8DEC, 0xA32E8DF0], file_to: 60 } };
 // MDET_DL and the subject frames (subject, mdet; src/fw/facts.mjs mdetFacts; docs/hle-gaps/4.6.md 4.6.31): E143's rule
 // gives the MODELS entry back (but subject.face_mode, which nothing reads), E146's and E147's parts that differ from it
-// or that the map does not give as found (D; X: the session of test_mdetmk2.mjs runs on them)
+// or that the map does not give as found (D; X: the session of test_mdetmk2.mjs runs on them); bits: the events each
+// task waits for, MDET_E_SEND_CPU3's 0xe037fffe on both (E146 0x5080b117, E147 0x50815125) for E143's 0xfe77003e
 const MDET_PARTS = (S, M) => ({ setting: S.setting, table: S.table, active: S.active, aspect: S.aspect, kinds: M.kinds, start: M.api.start, end: M.api.end, offer: M.api.offer, record: M.record,
-  fn: M.post.fn, slot: M.post.slot, result: M.result, mask: M.take.mask, laf_sources: M.take.laf_sources, callback: M.dml.callback, done: M.dml_done[0], writer: M.table_writer });
+  fn: M.post.fn, slot: M.post.slot, result: M.result, mask: M.take.mask, laf_sources: M.take.laf_sources, callback: M.dml.callback, done: M.dml_done[0], writer: M.table_writer,
+  bits: M.tasks.map((t) => t.bit ?? null), group: M.learning.group });
+const MDET_BITS_MK2 = [1, 2, 0xE037FFFE, null, 1, 0x100];
 const MDET_FOUND = {
   E146: { setting: 0x1E71, table: { main: [0xA33B0141, 0xA33B0142], part: [0xA33B015A, 0xA33B015C], count: 0xA33B0174, list: 0xA33B0176, max: 8, size: 24 }, active: 0xA33B0284, aspect: [0xA33A8875, 0xA33A8876],
     kinds: 6, start: 0x50814F58, end: 0x50815056, offer: 0x50815294, record: { size: 112, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail: [[108, 0x62A6C390, 1], [109, 0x62A6C4C6, null]] },
-    fn: 0x50818609, slot: 0xA33A5CC4, result: { word: 0xA33A6CA4, records: 0xA33A6CA8, count: 8, size: 42, body: 2, parts: [12, 22, 32] }, mask: 0x550, laf_sources: 0x510, callback: 0x5081DFD3, done: 0x6004370E, writer: 0x508494F7 },
+    fn: 0x50818609, slot: 0xA33A5CC4, result: { word: 0xA33A6CA4, records: 0xA33A6CA8, count: 8, size: 42, body: 2, parts: [12, 22, 32] }, mask: 0x550, laf_sources: 0x510, callback: 0x5081DFD3, done: 0x6004370E, writer: 0x508494F7, bits: MDET_BITS_MK2, group: 0x800F },
   E147: { setting: 0x1E71, table: { main: [0xA33AC395, 0xA33AC396], part: [0xA33AC3AE, 0xA33AC3B0], count: 0xA33AC3C8, list: 0xA33AC3CA, max: 8, size: 24 }, active: 0xA33AC4D8, aspect: [0xA33A4A01, 0xA33A4A02],
     kinds: 6, start: 0x5081F18F, end: 0x5081F28D, offer: 0x5081F4CB, record: { size: 112, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail: [[108, 0x62A6A0E4, 1], [109, 0x62A6A21A, null]] },
-    fn: 0x508208DE, slot: 0xA33A1C18, result: { word: 0xA33A2BF8, records: 0xA33A2BFC, count: 8, size: 42, body: 2, parts: [12, 22, 32] }, mask: 0x550, laf_sources: 0x510, callback: 0x508254BA, done: 0x60043680, writer: 0x50851AF4 } };
+    fn: 0x508208DE, slot: 0xA33A1C18, result: { word: 0xA33A2BF8, records: 0xA33A2BFC, count: 8, size: 42, body: 2, parts: [12, 22, 32] }, mask: 0x550, laf_sources: 0x510, callback: 0x508254BA, done: 0x60043680, writer: 0x50851AF4, bits: MDET_BITS_MK2, group: 0x800F } };
 // The time code of a recording as S-MOVFRAMES runs it (movie_timecode; src/fw/facts.mjs movieTimecode) where recFile
 // reads: E143's as read for docs/hle-gaps/4.3.md 4.3.82, E146's and E147's as read in their code by hand (D, 2026-12-24):
 // the start E146 0x5044431c / E147 0x5045298a, called at 0x50458784 / 0x50466f36 with the copy's +14; the frame
@@ -1206,6 +1301,10 @@ const TAKE_SHOT_FOUND = {
   E130: { alloc: 0x502EB165, free: 0x502EB24A, kind: SHOT_KIND, take: { alloc: 0x50298F65, free: 0x502990FF }, record: { fn: 0x5029940C, table: 0x62654A24, entry: 20, ids: 26, flag: 4, at: 12 } },
   E129: { alloc: 0x502BD3C6, free: 0x502BD4AB, kind: SHOT_KIND, take: { alloc: 0x50269FB3, free: 0x5026A12D }, record: { fn: 0x5026A44A, table: 0x62621AC4, entry: 20, ids: 187, flag: 4, at: 12 } },
   E132: { alloc: 0x502BEDDC, free: 0x502BEEC1, kind: SHOT_KIND, take: { alloc: 0x5026A07E, free: 0x5026A1F8 }, record: { fn: 0x5026A59B, table: 0x62623C00, entry: 20, ids: 187, flag: 4, at: 12 } },
+  // (the E118 family's, D: the settings' `cmp 2,d0` E118 0x502c370a, E120 0x502b83b8, E122 0x502e49a4, the lookup's table 0x50215b10, 0x5020d495, 0x50228c10)
+  E118: { alloc: 0x502C36EB, free: 0x502C3738, kind: SHOT_KIND, take: { alloc: 0x502155F8, free: 0x5021580A }, record: { fn: 0x50215B02, table: 0x6184782C, entry: 20, ids: 29, flag: 4, at: 12 } },
+  E120: { alloc: 0x502B8399, free: 0x502B83E6, kind: SHOT_KIND, take: { alloc: 0x5020CF7D, free: 0x5020D18F }, record: { fn: 0x5020D487, table: 0x618471A8, entry: 20, ids: 29, flag: 4, at: 12 } },
+  E122: { alloc: 0x502E4977, free: 0x502E4A13, kind: SHOT_KIND, take: { alloc: 0x502286F8, free: 0x5022890A }, record: { fn: 0x50228C02, table: 0x618689B8, entry: 20, ids: 41, flag: 4, at: 12 } },
 };
 // TAKE's own fills of a still's shot (take_fills; src/fw/facts.mjs takeFills) where recFile reads: E143's as
 // H-TAKEFILLS runs them, E146's and E147's as read in their code by hand (D, 2026-11-16: StlTake's entry E146
@@ -1351,11 +1450,12 @@ const TAKE_FOUND = { E143: 0x510C2A2E, E144: 0x50D1C54D, E139: 0x50CC49A6, E134:
 const CALLER_FOUND = { E143: 0x60368B88, E122: 0x6160C04C, E118: 0x615E9970, E120: 0x615E81D4 };
 // The kernel's interrupt handler tables (kernel.handlers; src/fw/facts.mjs handlerTables): E143's as the lab gives it
 // (src/lab/irq.mjs HANDLER_TABLE), the others' where their ports placed E143's before the rule (E146 and E147 at E143's
-// own address, kept), each the first of the attach's stores (D: E144 0x5003408b, E122 0x5004c82e); E118's and E120's,
-// which their ports had kept at E143's address, at their attach's stores (D: E118 0x5004c80f, E120 0x5004c7bf)
+// own address, kept), each the first of the attach's stores (D: E144 and E148 0x5003408b, E122 0x5004c82e); E118's and
+// E120's, which their ports had kept at E143's address, at their attach's stores (D: E118 0x5004c80f, E120 0x5004c7bf)
 const HANDLERS_FOUND = { E143: 0xA32600C0, E146: 0xA32600C0, E147: 0xA32600C0, E144: 0xA262EAD8, E139: 0xA266EAD8,
   E134: 0xA2853C1C, E137: 0xA25F08B8, E142: 0xA26CA7BC, E140: 0xA26CA7BC, E125: 0xA2701C0C, E145: 0xA216ADD8,
-  E133: 0xA2A8770C, E130: 0xA2ADEF0C, E129: 0xA2ACAF0C, E132: 0xA2ACAF0C, E122: 0xA1BF3984, E118: 0xA1BB3994, E120: 0xA1BB3994 };
+  E133: 0xA2A8770C, E130: 0xA2ADEF0C, E129: 0xA2ACAF0C, E132: 0xA2ACAF0C, E122: 0xA1BF3984, E118: 0xA1BB3994, E120: 0xA1BB3994,
+  E148: 0xA267D058 };
 // The inter-CPU post's ring descriptors and, after them, its doorbell registers (kernel.ipi; src/fw/facts.mjs
 // ipiTables): E143's as the lab gives them (src/lab/irq.mjs IPI_DESC), the others' as each post's `add imm32,a0` names
 // them (D: E144 0x50035377, E125 0x5003707f, E130 0x50037fcc, E118 0x500507e5), whose rows hold the rings' addresses
@@ -1630,10 +1730,10 @@ const SHOTS_FOUND = {
 };
 // CPU 0's init task and OlyTaWu (rtos.init_task, rtos.ta_wu; src/fw/facts.mjs initTask, taWu) at the port's places of
 // the kcb and wup_tsk: E143's as the lab gives them (src/lab/kernel.mjs INIT_TASK_ENTRY, src/lab/rtos.mjs; D: the
-// cores spec's BOOT_CPU0), E144's as its hand overrides gave them before the rules (D: task 1 at 0x60038b78, the
-// wrapper's call 0x5003099e), the places the maps or the carry gave on E146, E147, E139, E134, E137 and (OlyTaWu)
-// E142, E140 and E145 (X), and the others as a separate read of each table's rows and of each wup_tsk caller's
-// opening found them (X)
+// cores spec's BOOT_CPU0), E148's as read there (D: the entry 0x5003112e, the wrapper's call 0x5003099e), E144's as its
+// hand overrides gave them before the rules (D: task 1 at 0x60038b78, the wrapper's call 0x5003099e), the places the
+// maps or the carry gave on E146, E147, E139, E134, E137 and (OlyTaWu) E142, E140 and E145 (X), and the others as a
+// separate read of each table's rows and of each wup_tsk caller's opening found them (X)
 const rt = (init_task, ta_wu) => ({ init_task, ta_wu });
 const RTOS_FOUND = {
   E143: rt(0x5002CCA5, 0x5002C6A7), E146: rt(0x5002CD1F, 0x5002C721), E147: rt(0x5002CCA5, 0x5002C6A7),
@@ -1642,12 +1742,13 @@ const RTOS_FOUND = {
   E125: rt(0x500311BA, 0x500309BE), E145: rt(0x50031198, 0x5003099B), E133: rt(0x50032177, 0x50031992),
   E130: rt(0x500321A3, 0x500319BE), E129: rt(0x500321A6, 0x500319BE), E132: rt(0x500321A3, 0x500319BE),
   E118: rt(0x50049D7F, 0x500488B7), E122: rt(0x50049D77, 0x500488AF), E120: rt(0x50049D7F, 0x500488B7),
+  E148: rt(0x5003112E, 0x5003099B),
 };
 // The calls of tsnd_dtq (rtos.tsnd_sites; src/fw/facts.mjs tsndSites): how many each body has (X, a byte scan at the
 // port's place of tsnd_dtq); E143's are the lab's list (src/lab/play.mjs TSND_SITES, D)
 const TSND_COUNT = {
   E143: 11, E146: 11, E147: 11, E144: 11, E139: 11, E134: 11, E137: 11, E142: 11, E140: 11, E125: 11, E145: 9, E133: 8,
-  E130: 8, E129: 8, E132: 8, E118: 8, E122: 8, E120: 8,
+  E130: 8, E129: 8, E132: 8, E118: 8, E122: 8, E120: 8, E148: 11,
 };
 const E143_TSND = [0x5002C187, 0x5002C1F1, 0x5002D516, 0x50031662, 0x509B242A, 0x509B2473, 0x5100B7EC, 0x5100B880, 0x518013FA,
   0x5180A529, 0x518919FA];
@@ -1667,7 +1768,7 @@ const APP_SAVES_FOUND = {
 };
 const APP_SAVES_COUNT = {
   E143: 3, E147: 3, E146: 3, E144: 3, E139: 3, E134: 3, E125: 5, E137: 5, E142: 5, E140: 5, E145: 5, E133: 5, E130: 5,
-  E129: 5, E132: 5, E118: 5, E122: 5, E120: 5,
+  E129: 5, E132: 5, E118: 5, E122: 5, E120: 5, E148: 3,
 };
 // The settings stores as S-NVRAM keeps them (nvram; src/fw/facts.mjs nvramStores): E143's and E118's as
 // src/lab/menu.mjs and src/fw/models.mjs gave them by hand before the rule (D, X), B's format of E146 and E147
@@ -1725,19 +1826,21 @@ const STROBE_CHARGE_FOUND = {
 // gave them by hand before the rule; E137's `mov 7,d0; mov a2,a0; call 0x50c3b781`, which E137's start reaches, X),
 // none on E118, which holds no "startPowerOff"
 // The change task the EVF's first open creates (display.change_entry; src/fw/facts.mjs displayChangeEntry), the entry
-// as the creation loads it (D: E144 0x501747f4, E142 0x50157e7b, E139's packet store 0x50175bde) and as the EVF starts
-// of E144, E139, E134, E137, E140 and E130 ask the kernel to start (X); none where the change task is static or the
-// name is not held
+// as the creation loads it (D: E144 0x501747f4, E148 0x50175345, E142 0x50157e7b, E139's packet store 0x50175bde) and
+// as the EVF starts of E144, E139, E134, E137, E140 and E130 ask the kernel to start (X); none where the change task is
+// static or the name is not held, or held and loaded nowhere (E118, E120 and E122, X)
 const CHANGE_ENTRY_FOUND = {
   E143: null, E146: null, E147: null, E144: 0x50173B55, E139: 0x50174F55, E134: 0x5021007A, E137: 0x5016187E,
   E142: 0x50157137, E140: 0x5015713E, E125: null, E145: null, E130: 0x50200556, E133: 0x501F123F, E129: null, E132: null,
+  E148: 0x501746A6, E118: null, E122: null, E120: null,
 };
 const POWER_OFF_FOUND = {
   E143: 0x510617BD, E144: 0x50CF0E21, E139: 0x50C9BDCC, E137: 0x50C3EF76, E118: undefined,
 };
 // The play component's wrappers (play.wrappers; src/fw/facts.mjs componentWrappers) at the port's place of the getter:
 // E143's the lab's PLAY_COMPONENT (D, in its order), E137's ten as read at their getter calls (D), and how many the
-// others have (X); where the map placed all sixteen of E143's (E146, E147, E144, E139, E134, E125) the port's places
+// others have (X; E148's as many as its getter 0x50af557a has calls; none on E118, E120 and E122, whose ports place no
+// getter); where the map placed all sixteen of E143's (E146, E147, E144, E139, E134, E125) the port's places
 // are among the rule's (X)
 const WRAPPERS_FOUND = {
   E143: [0x50ACF156, 0x50ACF174, 0x50ACF18E, 0x50ACF1A8, 0x50ACF1E0, 0x50ACF1FA, 0x50ACF217, 0x50ACF233, 0x50ACF251,
@@ -1745,7 +1848,7 @@ const WRAPPERS_FOUND = {
   E137: [0x507BC059, 0x507BC077, 0x507BC091, 0x507BC0AB, 0x507BC0C7, 0x507BC0FF, 0x507BC119, 0x507BC13F, 0x507BC15C,
     0x507BC178],
   E146: 16, E147: 16, E144: 16, E139: 16, E134: 18, E125: 17, E142: 10, E140: 10, E132: 9, E133: 9, E129: 8, E130: 8,
-  E145: 8,
+  E145: 8, E148: 16, E118: 0, E122: 0, E120: 0,
 };
 // The GUI canvas, its OSD banks and the kind-3 area (gui; src/fw/facts.mjs guiCanvas): E144's and E139's as
 // src/fw/models.mjs gave them by hand before the rule (D: E144 the record creator 0x50ca4d4d..84 and 0x50ca4dd8..e1,
@@ -2134,14 +2237,14 @@ const SLEEP_FOUND = {
 const E143_FACTS = {
   board: { vector_page: 0x60030000, dpc: { triggers: 0x9B880044, irqs: [53, 54, 55, 56, 57, 58] }, encoder: { base: 0x9BA80000, irq: 318 }, dram_size: 512 << 20, lv_bank: LV_BANK_FOUND.E143 },
   res: { font_limit: E143_LOADER.font[1], string_limit: E143_LOADER.string[1] },
-  menu: { list_menu: true, tab_memory: 1881, page_memory: 1882, take: 0x510C2A2E, caller: CALLER_FOUND.E143, task: GUI_TASK_FOUND.E143 },
+  menu: { list_menu: true, tab_memory: 1881, page_memory: 1882, custom_values: { table: 0x6152D6C0, count: 36 }, mode_alias: { table: 0x60373F64, count: 14 }, take: 0x510C2A2E, caller: CALLER_FOUND.E143, task: GUI_TASK_FOUND.E143 },
   kernel: { cpus: 4, handlers: HANDLERS_FOUND.E143, ipi: ipiFound('E143') }, mutex: { loc: 0x500112F2, unl: 0x500168FB }, errlog: { entry: ERRLOG_FOUND.E143 },
   api_methods: { write: 0x50B4F28B, draw: 0x50B3DCCA }, font_attrs: 0x62B3E3BC, scpu: { backup: true, watchdog: WATCHDOG_E143 },
   sleep: { fill: 0x504223A4 },
   display: { change_task: true, change_entry: null, queue_word: 0x600432D4, queue_id: 0x88, task_init: 0x501C2F13, init_2nd: null, frame_wait: 0x60043088, timer_sleep: 0x501C2E94,
     sync: { request: 0x503E4DD5, image_sync: 0x503E50EC, sync_set: 0x50AB43CD, kind: 1, panels: [2] }, through: null },
   timer: { reload_less_one: false }, dial: { select: 0x5014B7C7, select_end: 0x1A, table_ptr: 0xA32DAAB0, table0: 0x60223DBC },
-  touch_panel: { driver: true }, lens: { mount: true, focal: null, ...LENS_PARTS_FOUND.E143 }, ae_plan: AE_PLAN_FIELDS_E143, ae_result: AE_RESULT_E143, ae_meter: AE_METER_E143, ae_loop: AE_LOOP_E143, gui_events: { animation_end: ANIMATION_END_E143 }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
+  touch_panel: { driver: true }, lens: { mount: true, focal: null, ...LENS_PARTS_FOUND.E143 }, ae_plan: AE_PLAN_FIELDS_E143, ae_result: AE_RESULT_E143, ae_meter: AE_METER_E143, ae_loop: AE_LOOP_E143, ae_smooth: AE_SMOOTH_E143, gui_events: { animation_end: ANIMATION_END_E143 }, iic: { waits: IIC_FOUND.E143 }, touch_api: { open: TP_OPEN_FOUND.E143 }, shooting: { start: 0x50AE1124, end: 0x50AD7E8A, auto_through: 0x50ABD373 },
   release: RELEASE_FOUND.E143,
   func_direct: { run: 0x51068E37, id: { sp: 28 } }, func_movie: MOVIE_FOUND.E143, touch_shoot: TOUCH_SHOOT_E143,
   sound_level: { request: 671, end: 0x50B8398E },
@@ -2150,6 +2253,15 @@ const E143_FACTS = {
   cbs: CBS_FOUND.E143, mode_dial: MODE_DIAL_FOUND.E143, prop_store: PROP_STORE_FOUND.E143, ctors: CTORS_E143,
   hdmi: { calib: null }, strobe_charge: STROBE_CHARGE_FOUND.E143, pic_sizes: PIC_SIZES_FOUND.E143,
   shoot_hist: SHOOT_HIST_E143,
+};
+
+// The settings' custom objects on E143, and what the STORE token's id list reads on each body: [records of the
+// descriptor DB, custom objects, ids] (X, a count over the image with the rules of src/lab/settings_ids.mjs)
+const CUSTOM_E143 = 0x605c4680, STORE_IDS = {
+  E118: [774, 316, 643], E120: [753, 311, 622], E122: [968, 460, 829], E125: [1215, 384, 1037], E129: [1230, 272, 1046],
+  E130: [1193, 311, 1011], E132: [1231, 273, 1047], E133: [1200, 311, 1018], E134: [1401, 329, 1198], E137: [1215, 386, 1036],
+  E139: [1422, 324, 1217], E140: [1214, 314, 1028], E142: [1333, 439, 1143], E143: [1607, 262, 1412], E144: [1439, 327, 1233],
+  E145: [1264, 286, 1078], E146: [1622, 262, 1427], E147: [1712, 393, 1508], E148: [1589, 262, 1373],
 };
 
 // The setting-name table in block 2 (src/fw/setnames.mjs nameTable): {offset in the body, count of MODE_ names}, as a
@@ -2194,7 +2306,16 @@ export function factsTests(part = null) {
   if (first) models = factsUnits(ok, not_run);
   const ran = factsRules(ok, not_run, part);
   if (first) factsLast(ok);
-  return { checks, bad, models: first ? models : ran, not_run };
+  return { checks, bad, models: first ? models : ran, ran, not_run };
+}
+// the models of a part with both blocks unpacked, [code, model, main block, resource block]; the others in not_run
+function factsBodies(not_run, part, has = fs.existsSync) {
+  const out = [];
+  for (const [code, m] of partOf(Object.entries(MODELS), part)) {
+    const file = path.join(REPO, romPath(m)), resFile = path.join(REPO, resPath(m)), lack = !has(file) ? 'main' : !has(resFile) ? 'resource' : null;
+    if (lack) not_run.push([`the rules on ${code}`, `its ${lack} block is not unpacked`]); else out.push([code, m, file, resFile]);
+  }
+  return out;
 }
 // the units, the tables of MODELS; the number of unpacked main blocks
 function factsUnits(ok, not_run) {
@@ -2256,7 +2377,7 @@ function factsUnits(ok, not_run) {
   // every model whose main block is unpacked: the rule gives its MODELS image_base
   for (const [code, m] of Object.entries(MODELS)) {
     const file = path.join(REPO, romPath(m));
-    if (!fs.existsSync(file)) { not_run.push([`the rules on ${code}`, 'its main block is not unpacked']); continue; }
+    if (!fs.existsSync(file)) { not_run.push([`the image base of ${code}`, 'its main block is not unpacked']); continue; }
     models++;
     let got;
     try { got = imageBase(head(file)).base; } catch (e) { got = e.message; }
@@ -2265,19 +2386,30 @@ function factsUnits(ok, not_run) {
   // every model whose block 2 is here (unpacked and pinned, or in its .BIN): the name table's offset and count, or the
   // rule's refusal (host/setnames.mjs block2; a body whose firmware is not here is named as not run)
   ok(Object.keys(NAMES_FOUND).length === Object.keys(MODELS).length && Object.keys(MODELS).every((c) => Object.hasOwn(NAMES_FOUND, c)), 'NAMES_FOUND names every MODELS body');
+  // the tables whose checks run only on a body with a row
+  for (const [n, t] of Object.entries({ LOADER_FOUND, TRAITS_FOUND, LANG_FOUND, HANDLERS_FOUND, RTOS_FOUND, TSND_COUNT, APP_SAVES_COUNT, CHANGE_ENTRY_FOUND, WRAPPERS_FOUND })) {
+    const none = Object.keys(MODELS).filter((c) => !Object.hasOwn(t, c));
+    ok(!none.length, `${n} names every MODELS body: none for ${none.join(', ')}`);
+  }
+  // a body with a block missing is named in the part that holds it (made-up answers of what is unpacked)
+  for (const [what, has, lack] of [['no block', () => false, 'main'], ['no resource block', (f) => Object.values(MODELS).some((m) => f.endsWith(romPath(m))), 'resource'], ['all blocks', () => true, null]]) {
+    const named = [1, 2, 3].map((i) => { const l = [], run = factsBodies(l, [i, 3], has).map(([c]) => c); return [run, l]; }), codes = partOf(Object.keys(MODELS), null);
+    ok(named.every(([run, l], i) => { const mine = partOf(codes, [i + 1, 3]); return same(run, lack ? [] : mine) && same(l, lack ? mine.map((c) => [`the rules on ${c}`, `its ${lack} block is not unpacked`]) : []); }), `the bodies left out, with ${what}: ${JSON.stringify(named)}`);
+  }
   for (const code of Object.keys(MODELS)) {
-    let blk;
-    try { blk = block2(code).body; } catch (e) { if (e instanceof SettingNameError && / is here: /.test(e.message)) { not_run.push([`the setting name table of ${code}`, 'neither its block 2 nor its .BIN is here']); continue; } throw e; }
+    let block;
+    try { block = block2(code); } catch (e) { if (e instanceof SettingNameError && / is here: /.test(e.message)) { not_run.push([`the setting name table of ${code}`, 'neither its block 2 nor its .BIN is here']); continue; } throw e; }
+    const blk = block.body;
     let got;
     try { got = nameTable(blk); } catch (e) { if (!(e instanceof SettingNameError)) throw e; got = null; }
     const { ids, defaults, values, placed, checked, ...want } = NAMES_FOUND[code] ?? {};
     ok(same(got, NAMES_FOUND[code] === null ? null : want), `${code}: nameTable ${hx(got)}, found ${hx(NAMES_FOUND[code])}`);
     if (values !== undefined) {
-      const n = settingNames(code);
+      const n = settingNames(code, { block });
       ok((n.values?.size ?? null) === values && n.valueName(24, 3) === (values === null ? null : 'MODE_EXPOSE_PROGRAM') && n.valueName(24, 0x7fff) === null, `${code}: value names of ${n.values?.size} settings (${n.valuesError}), want ${values}; MODE_EXPOSE 3 ${n.valueName(24, 3)}`);
     }
     if (checked !== undefined) {
-      const n = settingNames(code), at = [...n.names.keys()].filter((i) => n.names[i] !== null), lang = FACTS[code].text.lang_setting;
+      const n = settingNames(code, { block }), at = [...n.names.keys()].filter((i) => n.names[i] !== null), lang = FACTS[code].text.lang_setting;
       ok(same([at.length, at.at(-1), n.unplaced.size], checked) && n.id('MODE_LANGUAGE') === lang && lang === 1709 && n.name(1616) === null,
         `${code}: names checked ${JSON.stringify([at.length, at.at(-1), n.unplaced.size])}, want ${JSON.stringify(checked)}; MODE_LANGUAGE ${n.id('MODE_LANGUAGE')}, the loader's ${lang}, 1616 ${n.name(1616)}`);
     }
@@ -2285,7 +2417,7 @@ function factsUnits(ok, not_run) {
       // the ids past the first range: MODE_ANTI_SHAKE_ORIGINALLY 13 after MODE_THROUGH_CAMERA_CONTROL_PC, EXPOSE_TV
       // 4000; every setting with value names has a name; E134's record 1840 at 1839, its record 1839 with no id; the
       // language, not in the list, refused by name (control: its record's index is not the id the loader reads)
-      const n = settingNames(code), at = [...n.names.keys()].filter((i) => n.names[i] !== null), lang = thrown(() => n.id('MODE_LANGUAGE'));
+      const n = settingNames(code, { block }), at = [...n.names.keys()].filter((i) => n.names[i] !== null), lang = thrown(() => n.id('MODE_LANGUAGE'));
       ok(same([at.length, at.at(-1), n.unplaced.size], placed), `${code}: names placed ${JSON.stringify([at.length, at.at(-1), n.unplaced.size])}, want ${JSON.stringify(placed)}`);
       ok(n.id('MODE_ANTI_SHAKE_ORIGINALLY') === n.id('MODE_THROUGH_CAMERA_CONTROL_PC') + 13 && n.id('EXPOSE_TV') === 4000 && [...n.values.keys()].every((i) => n.name(i) !== null)
         && (code !== 'E134' || (n.name(1839) === 'MODE_MF_ASSIST_FOCUS_INDICATOR' && thrown(() => n.id('MODE_TAKE_DRIVE_EXIF')) instanceof SettingNameError)),
@@ -2303,7 +2435,7 @@ function factsUnits(ok, not_run) {
     // MODE_DRIVE 0, MODE_EXPOSE 24 and MODE_SLEEP 32 named and MODE_RESET_TYPE refused as not confirmed at 10003
     let took;
     try {
-      const n = settingNames(code), at = [...n.names.keys()].filter((i) => n.names[i] !== null), rt = thrown(() => n.id('MODE_RESET_TYPE'));
+      const n = settingNames(code, { block }), at = [...n.names.keys()].filter((i) => n.names[i] !== null), rt = thrown(() => n.id('MODE_RESET_TYPE'));
       took = [at.length, at.at(-1)];
       if (n.name(0) !== 'MODE_DRIVE' || n.name(24) !== 'MODE_EXPOSE' || n.name(32) !== 'MODE_SLEEP') took = `0 ${n.name(0)}, 24 ${n.name(24)}, 32 ${n.name(32)}`;
       else if (!(rt instanceof SettingNameError && /names MODE_RESET_TYPE at id 10003, which its descriptor DB does not confirm there/.test(rt.message))) took = `MODE_RESET_TYPE ${rt?.message ?? n.id('MODE_RESET_TYPE')}`;
@@ -2312,6 +2444,23 @@ function factsUnits(ok, not_run) {
       took = e.message;
     }
     ok(same(took, ids), `${code}: the 72-byte table ${JSON.stringify(took)}, want ${ids[0]} names taken, to id ${ids[1]}`);
+  }
+  // the STORE token's ids (src/lab/settings_ids.mjs): [descriptor records, custom objects, ids], each table to its own
+  // end; E122's third key selector (its setting 6) keeps its id out as the two others do. Control: an image without
+  // the loop over the custom objects, and one with two, are refused
+  for (const [code, want] of Object.entries(STORE_IDS)) {
+    if (!fs.existsSync(path.join(REPO, romPath(MODELS[code])))) { not_run.push([`the STORE ids of ${code}`, 'its main block is not unpacked']); continue; }
+    const img = mainBlock(code), at_ = (a) => (code === 'E143' ? a : PORTS[code][a]), custom = at_(CUSTOM_E143), s = new SettingsIds(img, { base: MODELS[code].image_base, descriptors: at_(DESCRIPTORS_E143), custom });
+    const ids = s.store_ids(), kept = ids.filter((i) => s.getters.get(i));
+    ok(same([s.records, customCount(img, custom), ids.length], want) && !kept.length && (code !== 'E122' || (s.scalar(6) && s.getters.get(6) !== 0 && !ids.includes(6))), `${code}: the STORE ids ${JSON.stringify([s.records, customCount(img, custom), ids.length])}, want ${JSON.stringify(want)}`);
+  }
+  {
+    const loop = [0xfc, 0xdf, 0x80, 0x46, 0x5c, 0x60, 0x23, 60, 0xfa, 0xc9, 0x06, 0x01, 0xc4, 0xcb], img = new Uint8Array(0x200);
+    ok(throws(() => customCount(img, CUSTOM_E143)), 'customCount: no loop is refused');
+    img.set(loop, 0x20);
+    ok(customCount(img, CUSTOM_E143) === 262, 'customCount: the loop\'s bound');
+    img.set(loop, 0x120);
+    ok(throws(() => customCount(img, CUSTOM_E143)), 'customCount: two loops are refused');
   }
   // mergeBoard: one level deep, hand over family, a fact given both ways refused, UNKNOWN reads throw
   const fam = { a: 1, t: { x: 1, y: 2 }, u: UNKNOWN, v: { w: UNKNOWN, z: 3 } };
@@ -2344,24 +2493,30 @@ function factsUnits(ok, not_run) {
   // rule finds the accelerometer's probe and Level Adjust was seen to run (fact acc), and engine, the image engine's
   // job facts, read in each body's own firmware where they were checked (E137, host/dspjob.mjs), and lens_native, given
   // where the board's lens values were read and its lens was seen to start (E144, E148; docs/hle-gaps/4.4.md 4.4.21):
-  // E139, E137 and E142 keep S-LENS
+  // E139, E137 and E142 keep S-LENS, and audio, the audio driver's hardware, given where its port and SCA were read and
+  // AUD_MAIN was seen to start (docs/hle-gaps/4.5.md 4.5.11): E142 and E125, which port through E144 and E134, have none
   const OWN = new Set(['name', 'bin', 'version', 'res_block', 'rom_len', 'rom_sha256', 'image_base', 'res_len', 'res_sha256',
     'scpu_sha256', 'panels', 'card_fs', 'board', 'port_via', 'overrides', 'carry', 'checked', 'return_stubs', 'call_skips', 'power_to_cut', 'sleeps', 'sio_devices',
-    'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', 'acc_native', 'engine', 'lens_native', ...Object.keys(KNOBS)]);
+    'vsync_alias_flags', 'ui_out', 'serv_main', 'res_nand', 'rec_native', 'acc_native', 'engine', 'lens_native', 'audio', ...Object.keys(KNOBS)]);
   for (const [code, m] of Object.entries(MODELS)) {
     if (!m.port_via) continue;
     const open = Object.keys(MODELS[m.port_via]).filter((k) => !OWN.has(k) && !Object.hasOwn(m, k) && !Object.hasOwn(FACTS[code] ?? {}, k));
     ok(!open.length, `${code}: ${m.port_via}'s (port_via) ${open.join(', ')}: neither given in ${code}'s MODELS entry nor read (FACTS)`);
   }
   // A model's own hand overrides are what src/fw/ports.mjs gives for the addresses the lab names (bin/port.mjs: an
-  // override wins over the map), so a hand pin that the table does not carry, a re-port missing after it, is caught;
+  // override wins over the map; SAME: at E143's own value), so a hand pin that the table does not carry, a re-port
+  // missing after it, is caught (control: one made up for an address of E118 that the port left at E143's value);
   // E125's three IMG_PRECON callees pinned against c1e2e0c's seed-set move are named so they cannot drop out of the table
   const hexTo = (o) => (o.to === null ? null : parseInt(o.to, 16) >>> 0);
+  const portGives = (code, k) => { const a = parseInt(k, 16) >>> 0; return PORTS[code][a] !== undefined ? PORTS[code][a] : SAME[code]?.includes(a) ? a : undefined; };
+  const overridesOff = (code, by = {}) => Object.entries(by).filter(([k, o]) => portGives(code, k) !== hexTo(o));
   for (const [code, m] of Object.entries(MODELS)) {
     if (!PORTS[code]) continue;
-    const off = Object.entries(m.overrides ?? {}).filter(([k, o]) => { const v = PORTS[code][parseInt(k, 16) >>> 0]; return v !== undefined && v !== hexTo(o); });
-    ok(!off.length, `${code}: hand overrides src/fw/ports.mjs does not give: ${off.map(([k, o]) => `${k} -> ${o.to} (table ${hx(PORTS[code][parseInt(k, 16) >>> 0])})`).join(', ')}`);
+    const off = overridesOff(code, m.overrides);
+    ok(!off.length, `${code}: hand overrides src/fw/ports.mjs does not give: ${off.map(([k, o]) => `${k} -> ${o.to} (table ${hx(portGives(code, k))})`).join(', ')}`);
   }
+  const left = `0x${KEPT.E118.find((a) => !Object.keys(MODELS.E118.overrides ?? {}).some((k) => parseInt(k, 16) === a)).toString(16)}`;
+  ok(overridesOff('E118', { [left]: { to: '0x50001234' } }).length === 1 && overridesOff('E118', { [left]: { to: left } }).length === 0, `control: E118's ${left} given another place by hand, not ported`);
   ok(['0x50154704', '0x50152f4c', '0x50152495'].every((k) => MODELS.E125.overrides?.[k] && PORTS.E125?.[parseInt(k, 16)] === hexTo(MODELS.E125.overrides[k])),
     `E125: the IMG_PRECON callees pinned in the table: ${['0x50154704', '0x50152f4c', '0x50152495'].map((k) => hx(PORTS.E125?.[parseInt(k, 16)])).join(', ')}`);
   return models;
@@ -2369,10 +2524,7 @@ function factsUnits(ok, not_run) {
 // the rules on every model of the part with both blocks unpacked; how many those are
 function factsRules(ok, not_run, part) {
   let ran = 0;
-  for (const [code, m] of partOf(Object.entries(MODELS), part)) {
-    const file = path.join(REPO, romPath(m)), resFile = path.join(REPO, resPath(m));
-    if (fs.existsSync(file) && !fs.existsSync(resFile)) not_run.push([`the resource rules on ${code}`, 'its resource block is not unpacked']);
-    if (!fs.existsSync(file) || !fs.existsSync(resFile)) continue;
+  for (const [code, m, file, resFile] of factsBodies(not_run, part)) {
     ran++;
     const raw = new Uint8Array(fs.readFileSync(file)), img = expandImage(raw, { base: m.image_base, preload: [] });
     // the block's load address, from its index area (src/lab/resources.mjs)
@@ -2427,7 +2579,8 @@ function factsRules(ok, not_run, part) {
       ok(same([e?.driver, e?.init, e?.irq, e?.count, e?.selects, ...two], ef) && (two.length > 0 || e?.positions === undefined) && e.slots === DIAL_SLOTS_FOUND[code][1] && e.table === (d ?? MODELS[code].dial)?.table_ptr && (e.fixed_table ?? null) === (e.table === null ? MODELS[code].dial.table0 : null) && same(got.board.encoder, { base: ef[2] === 318 ? 0x9BA80000 : 0x9BD00000, irq: ef[2] }),
         `${code}: encoderInit ${hx(e)}, board.encoder ${hx(got.board?.encoder)}, found ${hx(ef)}`);
     }
-    if (ef && ['E143', 'E133'].includes(code)) {
+    const enc = e && !e.refused;                 // (without one the check above has failed already)
+    if (enc && ['E143', 'E133'].includes(code)) {
       const o = (v) => v - 0x50000000, step = o(e.step), wrong = (edit) => { const c = img.slice(); edit(c); try { return encoderInit(c).refused ?? 'read'; } catch (x) { return `throws: ${x.message}`; } };
       const loop = o(e.init) + (e.selects ? 0x33 : 0x2e), len = step + 10;
       const no = [wrong((c) => { c[loop] ^= 1; }), wrong((c) => { c[len] = 0; }), wrong((c) => { c.set(c.subarray(o(e.driver), o(e.driver) + 0x30), 0); })];
@@ -2435,10 +2588,11 @@ function factsRules(ok, not_run, part) {
     }
     // on E122 and E118 (one of each spelling of the form of two parts) a changed byte of the init's set-up of a channel
     // (the kind's test), of its count, of the positions' row size or of a step's return refuses it
-    if (ef && ['E122', 'E118'].includes(code)) {
+    if (enc && ['E122', 'E118'].includes(code)) {
       const o = (v) => v - 0x50000000, wrong = (at, v) => { const c = img.slice(); c[at] = v; return encoderInit(c).refused ?? 'read'; };
-      const find = (from, ...b) => { let p = o(from); while (!b.every((x, k) => x === null || img[p + k] === x)) p++; return p; };
-      const no = [wrong(find(e.init, 0xa0, 0x00, 0xc9) + 1, 1), wrong(find(e.init, 0xaa, e.count, 0xc6, 0x05, 0xcc) + 1, e.count + 1), wrong(find(e.positions, 0x2b, 0x24) + 1, 0x20), wrong(o(e.step) + 5, 0)];
+      const at = [bytesFrom(img, o(e.init), 0xa0, 0x00, 0xc9), bytesFrom(img, o(e.init), 0xaa, e.count, 0xc6, 0x05, 0xcc), bytesFrom(img, o(e.positions), 0x2b, 0x24)];
+      ok(at.every((p) => p >= 0), `${code}: the bytes to change are in the encoder's code: ${at}`);
+      const no = [wrong(at[0] + 1, 1), wrong(at[1] + 1, e.count + 1), wrong(at[2] + 1, 0x20), wrong(o(e.step) + 5, 0)];
       const want = [/no one set-up of a channel/, /do not end at one count/, /steps by .*not 28 and a row/, /called once each by a step/];
       ok(want.every((x, k) => x.test(no[k])), `${code}: encoderInit's form of two parts with a byte changed: ${hx(no)}`);
     }
@@ -2764,6 +2918,11 @@ function factsRules(ok, not_run, part) {
         why((m) => reactive(m, vt, 'still'), (m) => { m[o(0x50B1A049)] = 0xcb; }), why((m) => reactive(m, vt + 4, 'still'), () => {})];
       ok(/does not ask it again for 0/.test(got3[0]) && got3[1] === 'null' && /2 constructions of still/.test(got3[2]) && /0 getters of still/.test(got3[3]) && /0 constructions of still/.test(got3[4]), `E144's changed lens state and singletons: ${hx(got3)}`);
     }
+    if (code === 'E143' || PORTS[code]) ok(same(got.board?.lens, LENS_PORT_FOUND[code]), `${code}: board.lens ${hx(got.board?.lens ?? 'none')}, found ${hx(LENS_PORT_FOUND[code] ?? 'none')}`);
+    if (code === 'E148') {                                  // (0x5020dbb4: the open's last store; 0x5020e7fa: a DMA word's)
+      const why = (o, b) => { const m = img.slice(); m[o] = b; try { return lensPort(m, got.board.preload)?.ssc ?? 'none'; } catch (e) { return e.message; } }, open = lensOpenAt(img);
+      ok(why(open + 21, 0x08) === 'none' && /no attach of the handler/.test(why(open - 0x28, 0)), `E148's changed lens open: ${why(open + 21, 0x08)}, ${why(open - 0x28, 0)}`);
+    }
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rail_control, RAIL_CONTROL_FOUND[code]), `${code}: rail_control ${hx(placed?.rail_control ?? placed)}, found ${hx(RAIL_CONTROL_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_file, REC_FILE_FOUND[code]), `${code}: rec_file ${hx(placed?.rec_file ?? placed)}, found ${hx(REC_FILE_FOUND[code] ?? 'none')}`);
     const es = placed?.exif_shot, xf = EXIF_SHOT_FOUND[code];
@@ -2887,6 +3046,9 @@ function factsRules(ok, not_run, part) {
     if (code === 'E143' || PORTS[code]) ok(same(placed?.af_result, AF_RESULT_FOUND[code]), `${code}: af_result ${hx(placed?.af_result ?? placed)}, found ${hx(AF_RESULT_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.take_free, TAKE_FREE_FOUND[code]), `${code}: take_free ${hx(placed?.take_free ?? placed)}, found ${hx(TAKE_FREE_FOUND[code] ?? 'none')}`);
     if (PORTS[code]) ok(same(placed?.view_bank, VIEW_BANK_FOUND[code]) && same(placed?.serv_main, SERV_MAIN_FOUND[code]), `${code}: view_bank ${hx(placed?.view_bank ?? 'none')}, serv_main ${hx(placed?.serv_main ?? 'none')}, found ${hx(VIEW_BANK_FOUND[code] ?? 'none')}, ${hx(SERV_MAIN_FOUND[code] ?? 'none')}`);
+    const held = Object.hasOwn(PLAY_SPANS_FOUND, code);
+    if (PORTS[code]) ok(same(placed?.play_spans, PLAY_SPANS_FOUND[code]) && (!held || same(placed?.edit_pool, EDIT_POOL_FOUND[code])) && same(placed?.play_rows, PLAY_ROWS_FOUND[code]),
+      `${code}: play_spans ${hx(placed?.play_spans ?? 'none')}, edit_pool ${hx(placed?.edit_pool ?? 'none')}, play_rows ${hx(placed?.play_rows ?? 'none')}, found ${hx(PLAY_SPANS_FOUND[code] ?? 'none')}, ${hx(EDIT_POOL_FOUND[code] ?? 'none')}, ${hx(PLAY_ROWS_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.rec_request, REC_REQUEST_FOUND[code]), `${code}: rec_request ${hx(placed?.rec_request ?? placed)}, found ${hx(REC_REQUEST_FOUND[code] ?? 'none')}`);
     if (code === 'E143' || PORTS[code]) ok(same(placed?.half_af, HALF_AF_FOUND[code]), `${code}: half_af ${hx(placed?.half_af ?? placed)}, found ${hx(HALF_AF_FOUND[code] ?? 'none')}`);
     // and refuses a form it does not know: E143's image with the test's S-AF compare made `cmp 2,d1` (0x50ccef6e:
@@ -2973,10 +3135,15 @@ function factsRules(ok, not_run, part) {
         try { mdetFacts(m, at); return 'read'; } catch (e) { return re.test(e.message) || e.message; }
       };
       const setting = refused(MDET_E143.setting, 0x2d, /TAKE's read of the setting at .* is not E143's form/), post = refused(MDET_E143.post_fn, 0xfd, /the poster's post at .* is not E143's form/);
-      let loop = MDET_E143.api.offer - 0x50000000;
-      while (!(run[loop] === 0x85 && run[loop + 2] === 0xdb)) loop++;
+      const loop = bytesFrom(run, MDET_E143.api.offer - 0x50000000, 0x85, null, 0xdb);
       const copy = refused(0x50000000 + loop, 0x84, /no copy of the offer's record/);
       ok(setting === true && post === true && copy === true, `mdetFacts: the setting's other read, another post and the record's other copy refused: ${setting}, ${post}, ${copy}`);
+      // a task's mask is its own code's (MDET_E_SEND_CPU3's `mov 0xfe77003e,d1` at 0x50801005: another one, and one
+      // into d0)
+      const other = run.slice();
+      other[0x801007] = 0x3c;
+      const bit = mdetFacts(other, at).mdet.tasks[2].bit, none = refused(0x50801006, 0xcc, /no mask before MDET_E_SEND_CPU3's wait/);
+      ok(bit === 0xFE77003C && none === true, `mdetFacts: the mask read where the task loads it, refused where it loads none: ${hx(bit)}, ${none}`);
     } else if (PORTS[code]) {
       ok(MDET_FOUND[code] ? placed?.mdet && placed.subject && same(MDET_PARTS(placed.subject, placed.mdet), MDET_FOUND[code]) : !placed?.mdet && !placed?.subject,
         `${code}: subject and mdet ${placed?.mdet ? hx(MDET_PARTS(placed.subject, placed.mdet)) : 'none'}, found ${hx(MDET_FOUND[code] ?? 'none')}`);
@@ -3203,12 +3370,33 @@ function factsRules(ok, not_run, part) {
     ok(same(got.ae_result, AE_RESULT_FOUND[code]), `${code}: ae_result ${hx(got.ae_result ?? got)}, found ${hx(AE_RESULT_FOUND[code])}`);
     ok(same(got.ae_meter, AE_METER_FOUND[code]), `${code}: ae_meter ${hx(got.ae_meter ?? 'none')}, found ${hx(AE_METER_FOUND[code] ?? 'none')}`);
     ok(same(got.ae_loop, AE_LOOP_FOUND[code]), `${code}: ae_loop ${hx(got.ae_loop ?? 'none')}, found ${hx(AE_LOOP_FOUND[code] ?? 'none')}`);
+    ok(same(got.ae_smooth, AE_SMOOTH_FOUND[code]), `${code}: ae_smooth ${hx(got.ae_smooth ?? 'none')}, found ${hx(AE_SMOOTH_FOUND[code] ?? 'none')}`);
+    if (AE_SMOOTH_FOUND[code]) {
+      const { filter } = AE_SMOOTH_FOUND[code], n = smoothMetering(img, filter), m = img.slice(0, filter - 0x50000000 + 0x200);
+      m.fill(0xcb, filter - 0x50000000 + 0x70, filter - 0x50000000 + 0x90);
+      let e = null; try { smoothMetering(m, filter); } catch (x) { e = x; }
+      ok(n === (code === 'E143' ? 8 : 12) && /keeps no kind/.test(e?.message ?? ''), `${code}: the filter takes the metering's kind at ${n} of its caller's stack; without the store: ${e?.message ?? 'taken'}`);
+    }
+    // (each part of it changed or doubled: the filter's loads, its head, reset, the record's test, the mode's, the filler, its phase, the setter)
+    if (code === 'E143') {
+      const tried = [[0x5058A8B4, /^undefined$/], [0x5058A892, /^undefined$/], [0x5058A8E9, /its reset/], [0x5058A925, /record's test/], [0x5058ED82, /exposure mode/], [0x50596D1D, /context's filler/],
+        [0x50596D27, /phase aeLoop reads/], [0x5058A867, /state's setter/], [0x50588914, /context's size/]].map(([at, re]) => {
+        const m = img.slice();
+        m[at - 0x50000000] ^= 0x01;
+        try { const r = aeSmooth(m); return re.test(String(r)) || JSON.stringify(r); } catch (e) { return re.test(e.message) || e.message; }
+      });
+      const two = img.slice(); two.copyWithin(0x1000, 0x58A8AE, 0x58A8C6);
+      let e = null; try { aeSmooth(two); } catch (x) { e = x; }
+      ok(tried.every((x) => x === true) && /2 loads of the filter's state/.test(e?.message ?? ''), `E143's changed filter refused: ${JSON.stringify(tried)}, two of its loads: ${e?.message ?? 'taken'}`);
+    }
     ok(same(got.ae_meter_old, AE_METER_OLD_FOUND[code]), `${code}: ae_meter_old ${hx(got.ae_meter_old ?? 'none')}, found ${hx(AE_METER_OLD_FOUND[code] ?? 'none')}`);
     // and so is E144's: the filler's kind 1, an exposure loaded from elsewhere, std's place, the copy of the kept state,
-    // a mode's test, a lower limit of its own, the target's factor; with the job's test of its kind changed there is none
+    // a mode's test, a lower limit of its own, the target's factor, the readers of the metering mode and the spot's kind,
+    // the user's place, the placer's call, a read-out's size; with the job's test of its kind changed there is none
     if (code === 'E144') {
       const tried = [[0x5042F103, /stores its kind 1/], [0x5042F131, /four pointers/], [0x5042F1ED, /one std/], [0x5042F684, /copy of the kept state/], [0x5042F816, /14 rows/],
-        [0x5040AE94, /one lower limit/], [0x5041EA0E, /one target level/], [0x5042F122, /^undefined$/]].map(([at, re]) => {
+        [0x5040AE94, /one lower limit/], [0x5041EA0E, /one target level/], [0x5044374B, /the reader of its mode/], [0x5044378C, /the reader of its kind/],
+        [0x50442FEC, /the user's place/], [0x50442290, /one caller/], [0x5041D781, /its size/], [0x5042F122, /^undefined$/]].map(([at, re]) => {
         const m = img.slice();
         m[at - 0x50000000] ^= 0x01;
         try { const r = aeMeterOld(m); return re.test(String(r)) || JSON.stringify(r); } catch (e) { return re.test(e.message) || e.message; }
@@ -3247,6 +3435,12 @@ function factsRules(ok, not_run, part) {
     ok(same(tp, TOUCH_FOUND[code]), `${code}: touch ${hx(tp ?? got)}, found ${hx(TOUCH_FOUND[code] ?? 'none')}`);
     const mem = got.menu && [got.menu.tab_memory, got.menu.page_memory];
     ok(same(mem, MEMORY_FOUND[code] ?? [undefined, undefined]), `${code}: menu memories ${hx(mem ?? got)}, found ${hx(MEMORY_FOUND[code] ?? 'none')}`);
+    const mt = got.menu && [got.menu.custom_values?.table, got.menu.custom_values?.count, got.menu.mode_alias?.table, got.menu.mode_alias?.count];
+    ok(same(mt, MENU_TABLES_FOUND[code] ?? [undefined, undefined, undefined, undefined]), `${code}: menu tables ${hx(mt ?? got)}, found ${hx(MENU_TABLES_FOUND[code] ?? 'none')}`);
+    if (code === 'E147') {                    // (the controls: the last handler no pointer, the alias loop's default another)
+      const refused = (o, v) => { const c = img.slice(); c.fill(v, o, o + 1); try { return menuTables(c); } catch (e) { return e.message; } };
+      ok(/0 look-ups of the custom-value/.test(refused(0x615881D0 - m.image_base + 8 * 38 + 7, 0)) && /0 look-ups of the mode aliases/.test(refused(0x11DFBE0 - 10, 0x81)), 'E147: menuTables with a handler that is no pointer, or another default, is refused');
+    }
     if (SHOOTING_FOUND[code]) ok(same(got.shooting, SHOOTING_FOUND[code]), `${code}: shooting ${hx(got.shooting ?? got)}, found ${hx(SHOOTING_FOUND[code])}`);
     if (got.shooting) {
       const e = got.shooting_end, want = SHOOTING_END_FOUND[code];
@@ -3421,10 +3615,17 @@ function factsRules(ok, not_run, part) {
     if (got.menu?.take !== undefined && PORTS[code]) ok(PORTS[code][0x60368B88] === got.menu.caller, `${code}: A(GUICALLER) ${hx(PORTS[code][0x60368B88])}, the rule's ${hx(got.menu.caller)}`);
     if (Object.hasOwn(HANDLERS_FOUND, code)) ok(got.kernel?.handlers === HANDLERS_FOUND[code], `${code}: kernel.handlers ${hx(got.kernel ?? got)}, found ${hx(HANDLERS_FOUND[code])}`);
     // the inter-CPU post's descriptors and doorbell registers, and the port's places of E143's at the rule's (how
-    // 'post-index'); control: where the map had misplaced the table, its place is not the rule's
+    // 'post-index'); control: where the map had misplaced the table, the rule refuses an image whose post loads it there
     ok(IPI_FOUND[code] !== undefined && same(got.kernel?.ipi, ipiFound(code)), `${code}: kernel.ipi ${hx(got.kernel ?? got)}, found ${hx(ipiFound(code))}`);
     if (PORTS[code]) ok(same([PORTS[code][0x60092CD4], PORTS[code][0x60092DD4]], [got.kernel?.ipi?.desc, got.kernel?.ipi?.regs]), `${code}: A() of the ring descriptors and doorbell registers ${hx([PORTS[code][0x60092CD4], PORTS[code][0x60092DD4]])}, the rule's ${hx(got.kernel?.ipi)}`);
-    if (MAP_IPI[code]) ok(got.kernel?.ipi?.desc !== MAP_IPI[code], `${code} control: kernel.ipi.desc is not the map's ${hx(MAP_IPI[code])}`);
+    if (MAP_IPI[code]) {
+      const p = [];
+      for (let o = 2; o < img.length - 6; o++) if (img[o] === 0xfc && img[o + 1] === 0xd0 && img[o - 2] === 0xf1 && img[o - 1] === 0xe4 && u32(img, o + 2) === IPI_FOUND[code]) p.push(o + 2);
+      const x = img.slice();
+      if (p.length === 1) for (let k = 0; k < 4; k++) x[p[0] + k] = MAP_IPI[code] >>> 8 * k & 0xff;
+      const e = thrown(() => ipiTables(x, got.kernel.cpus))?.message;
+      ok(p.length === 1 && /not word-aligned|has the bit/.test(e), `${code} control: the post's load (${p.length} places) at the map's ${hx(MAP_IPI[code])}: ${e ?? 'taken'}`);
+    }
     // the function the audio level's request posts to CPU 2, and the port's place of E143's at it ('post-load')
     if (code === 'E143' || PORTS[code]) ok(LEVEL_FUNC_FOUND[code] !== undefined && placed?.xcpu?.level_func === LEVEL_FUNC_FOUND[code] && at(0x50AAA173) === LEVEL_FUNC_FOUND[code], `${code}: xcpu ${hx(placed?.xcpu ?? placed)}, A() ${hx(at(0x50AAA173))}, found ${hx(LEVEL_FUNC_FOUND[code])}`);
     // the frame period words at the port's places of the vtotal functions, and the port's A() of E143's words
@@ -3456,6 +3657,9 @@ function factsRules(ok, not_run, part) {
       ok(same(placed?.frame_plane, fp), `${code}: frame_plane ${hx(placed?.frame_plane ?? placed)}, found ${hx(fp)}`);
       if (PORTS[code]) ok(PORTS[code][0x500257CE] === fp.uploads[2], `${code}: A() of the AF upload ${hx(PORTS[code][0x500257CE])}, the rule's ${hx(fp.uploads[2])}`);
     }
+    // which bodies have it, and which of those have no AF upload: test_camapp.mjs framePlaneSession runs on those
+    if (code === 'E143' || PORTS[code]) ok(!!placed?.frame_plane === PLANE_BODIES.includes(code) && (!placed?.frame_plane || (placed.frame_plane.uploads[2] === null) === NO_AF_UPLOAD.includes(code)),
+      `${code}: frame_plane ${hx(placed?.frame_plane ?? placed)}; the clamp-form bodies ${PLANE_BODIES.join(' ')}, with no AF upload ${NO_AF_UPLOAD.join(' ')}`);
     const pd = PROP_DEVICE_FOUND[code];
     if (pd && (code === 'E143' || PORTS[code])) ok(placed?.prop?.device === pd, `${code}: prop.device ${hx(placed?.prop ?? placed)}, found ${pd}`);
     const ec = EVF_CODE_FOUND[code];
@@ -3558,7 +3762,8 @@ function buttonFacts(ok) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const r = factsTests();
-  console.log(`facts: ${r.checks - r.bad.length}/${r.checks} (${r.models} unpacked main blocks)`);
+  console.log(`facts: ${r.checks - r.bad.length}/${r.checks} (${r.models} unpacked main blocks, the rules on ${r.ran})`);
   r.bad.forEach((x) => console.log('  ', x));
+  r.not_run.forEach(([what, why]) => notRun(what, why));
   process.exit(r.bad.length ? 1 : 0);
 }

@@ -11,8 +11,9 @@
 //                 (4.8.43)
 // Pure JS. A frame is [w, h, rows of YC 4:2:2] as the live-view bank's: Y Cb Y Cr.
 import { decodeJpeg } from './jpeg.mjs';
-import { cardFile, CardFsError } from './cardfs.mjs';
+import { cardFile, openCardFs, cardDevice, CardFsError } from './cardfs.mjs';
 import { MovieError, readMovie } from './playmovie.mjs';
+import { drawnSize } from './stillrows.mjs';
 
 // the quarter turns clockwise that show a picture of an Orientation upright (CP-3451; the native module's, X)
 export const QUARTERS = new Map([[1, 0], [6, 1], [3, 2], [8, 3]]);
@@ -20,24 +21,37 @@ const ORIENTATION = 0x112, SHORT = 3, MOVIE = 4;                                
 
 // The Orientation of a JPEG's Exif header (its first Exif APP1, wherever it is before the scan; IFD0), or 1 for a file
 // without the header or the tag
-export function exifOrientation(b) {
+export const exifOrientation = (b) => { const x = exifOf(b), at = x && x.entry(x.ifd0, ORIENTATION, SHORT); return at ? x.u16(at + 8) : 1; };
+// The exposure in the Exif IFD of the same header, as still information: { time, f_number: [numerator, denominator], bias:
+// the same, signed, iso }, each null where the file has none (no tag, another type, a denominator, time, f-number or ISO of 0)
+const EXIF_IFD = 0x8769, LONG = 4, RATIONAL = 5, SRATIONAL = 10, TIME = 0x829a, F_NUMBER = 0x829d, BIAS = 0x9204, ISO = 0x8827;
+export function exifExposure(b) {
+  const x = exifOf(b), sub = x && x.entry(x.ifd0, EXIF_IFD, LONG), none = { time: null, f_number: null, bias: null, iso: null };
+  if (!sub) return none;
+  const ifd = x.base + x.u32(sub + 8), iso = x.entry(ifd, ISO, SHORT);
+  const pair = (tag, type) => { const at = x.entry(ifd, tag, type), v = at ? x.base + x.u32(at + 8) : 0; return v ? [x.u32(v), x.u32(v + 4)] : [0, 0]; };
+  const above = (p) => (p[0] && p[1] ? p : null), bias = pair(BIAS, SRATIONAL);
+  return { time: above(pair(TIME, RATIONAL)), f_number: above(pair(F_NUMBER, RATIONAL)), bias: bias[1] ? bias.map((v) => v | 0) : null, iso: (iso && x.u16(iso + 8)) || null };
+}
+// The header: { base: the TIFF header's place, ifd0, u16, u32: numbers in its byte order, 0 past its end, entry(ifd, tag,
+// type): the place of a tag's entry of that type, or 0 }; null for a file without one
+function exifOf(b) {
   for (let at = 2; at + 4 <= b.length && b[at] === 0xff && b[at + 1] !== 0xda;) {
     if (b[at + 1] === 0xff) { at += 1; continue; }                                 // T.81 B.1.1.2: a fill byte before the marker
     const end = Math.min(b.length, at + 2 + (b[at + 2] << 8 | b[at + 3])), t = at + 10;
-    if (end < at + 4) return 1;
+    if (end < at + 4) return null;
     if (b[at + 1] === 0xe1 && String.fromCharCode(...b.subarray(at + 4, t)) === 'Exif\0\0') {
       const le = b[t] === 0x49, u16 = (o) => (o + 2 > end ? 0 : le ? b[o] | b[o + 1] << 8 : b[o] << 8 | b[o + 1]);
       const u32 = (o) => (le ? u16(o) + u16(o + 2) * 65536 : u16(o) * 65536 + u16(o + 2));
-      const ifd = t + u32(t + 4);
-      for (let k = 0, n = u16(ifd); k < n && ifd + 14 + 12 * k <= end; k++) {
-        const e = ifd + 2 + 12 * k;
-        if (u16(e) === ORIENTATION && u16(e + 2) === SHORT) return u16(e + 8);
-      }
-      return 1;
+      const entry = (ifd, tag, type) => {
+        for (let k = 0, n = u16(ifd); k < n && ifd + 14 + 12 * k <= end; k++) { const e = ifd + 2 + 12 * k; if (u16(e) === tag && u16(e + 2) === type) return e; }
+        return 0;
+      };
+      return { base: t, ifd0: t + u32(t + 4), u16, u32, entry };
     }
     at = end;
   }
-  return 1;
+  return null;
 }
 
 // A decoded JPEG (jpeg.mjs decodeJpeg) as a frame; RangeError for one of other than 1 or 3 components
@@ -96,28 +110,49 @@ function print(b) {
   return `${b.length} ${n >>> 0}`;
 }
 
-const same = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+const same = (a, b) => { if (a === b) return true; if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+
+// the path of img's file from the card's root, or null
+const pathOf = (img) => (img.path ?? img.file?.path)?.replace(/^[A-Z]:/i, '').replaceAll('\\', '/').replace(/^\//, '') ?? null;
 
 export class PlayPictures {
   // decodes: the files decoded so far; kept: the last one, decoded once while its bytes on the card stay the same;
-  // cells: the index view's and the calendar's small frames by path (cell), until the play service ends
-  constructor(session) { this.s = session; this.kept = null; this.reel = null; this.decodes = 0; this.cells = new Map(); }
+  // cells: the index view's and the calendar's small frames by path (cell), until the play service ends. Each of them has
+  // the card and its version (sdcard.mjs) its file's bytes were read or compared at: at the same version the bytes are
+  // the same, and a movie of some 100 MB is not read again to learn it
+  constructor(session) { this.s = session; this.kept = null; this.reel = null; this.last = null; this.decodes = 0; this.cells = new Map(); }
   // a file's bytes, or null without a card's file system
   read(path) { const card = this.s.storage?.card; return card ? cardFile(card, path) : null; }
+  // what tells whether a file read before is still the card's: { card, version }, card null where the lab has none
+  now() { const card = this.s.storage?.card ?? null; return { card, version: card?.version }; }
+  current(held) { const { card, version } = this.now(); return card !== null && held?.card === card && held.version === version; }
   // the file of img: { path, bytes } or { path, why }
   bytes(img) {
-    const path = (img.path ?? img.file?.path)?.replace(/^[A-Z]:/i, '').replaceAll('\\', '/').replace(/^\//, '') ?? null;
+    const path = pathOf(img);
+    const held = [this.last, this.reel, this.kept].find((f) => f && f.path === path && this.current(f));
+    if (held) return { path, bytes: held.bytes };
     let bytes;
     try { bytes = path && this.read(path); } catch (e) { if (!(e instanceof CardFsError)) throw e; return { path, why: e.message }; }
-    return bytes ? { path, bytes } : { path, why: 'no file on a card the lab reads' };
+    if (!bytes) return { path, why: 'no file on a card the lab reads' };
+    this.last = { ...this.now(), path, bytes };
+    return { path, bytes };
   }
+  // whether the card in the slot of img's drive has its file, by the card's own sectors and in no lab time; null where
+  // there is no card to read
+  on_card(img) {
+    const card = this.s.storage?.card_of(img.drive), path = pathOf(img);
+    if (!card?.present || path === null) return null;
+    try { return openCardFs(cardDevice(card), { read: true }).head(path) !== null; } catch (e) { if (!(e instanceof CardFsError)) throw e; return null; }
+  }
+  // the exposure in the file of img (exifExposure), or null without a file
+  exposure(img) { const { bytes } = this.bytes(img); return bytes ? exifExposure(bytes) : null; }
   // S-MOVPLAY: a movie's file: { path, bytes, movie (playmovie.mjs readMovie) } or { path, why }
   movie(img) {
     const { path, bytes, why } = this.bytes(img);
     if (why) return { path, why };
-    if (this.reel?.path === path && same(this.reel.bytes, bytes)) return this.reel;
+    if (this.reel?.path === path && same(this.reel.bytes, bytes)) return Object.assign(this.reel, this.now());
     let r;
-    try { r = { path, bytes, movie: readMovie(bytes) }; } catch (e) { if (!(e instanceof MovieError)) throw e; r = { path, bytes, why: e.message }; }
+    try { r = { ...this.now(), path, bytes, movie: readMovie(bytes) }; } catch (e) { if (!(e instanceof MovieError)) throw e; r = { ...this.now(), path, bytes, why: e.message }; }
     return this.reel = r;
   }
   // the small picture its view shows, the vendor data's first (X on E143: docs/hle-gaps/4.8.md 4.8.46), not turned: its
@@ -133,7 +168,7 @@ export class PlayPictures {
     if (img.kind === MOVIE) return this.still(img);
     const { path, bytes, why } = this.bytes(img);
     if (why) return { path, why };
-    if (this.kept?.path === path && same(this.kept.bytes, bytes)) return this.kept.picture;
+    if (this.kept?.path === path && same(this.kept.bytes, bytes)) return Object.assign(this.kept, this.now()).picture;
     let picture;
     try {
       const d = decodeJpeg(bytes), orientation = exifOrientation(bytes);
@@ -143,7 +178,7 @@ export class PlayPictures {
       // (jpegFrame's 1 pixel wide, on its side: no whole pair of pixels is left of it)
       if (picture.frame && picture.orientation > 3 && d.height < 2) throw new RangeError('1 pixel high, on its side');
     } catch (e) { if (!(e instanceof RangeError)) throw e; picture = { path, why: e.message }; }
-    this.kept = { path, bytes, picture };
+    this.kept = { ...this.now(), path, bytes, picture };
     return picture;
   }
   // what is shown for img, turned for a camera whose own shots would have the Orientation `pose` (null: no turning):
@@ -157,13 +192,15 @@ export class PlayPictures {
       if (p.turned?.q !== q) p.turned = { q, frame: turnFrame(p.frame, q) };
       return { path: p.path, size: p.size, frame: p.turned.frame, quarters: q };
     }
-    return img.release === undefined ? p : { ...p, size: img.size, frame: this.s.picture_frame(view, img.size) };
+    return img.release === undefined ? p : { ...p, size: img.size, frame: this.s.picture_frame(view, drawnSize(img.size, this.s.jpeg_full)) };
   }
   // shown's picture in a cell of the display, [cw, ch], as { path, size, frame } or { path, why }: each file decoded once
   // for its cell while the card has the same bytes, however often the page is drawn
   cell(img, view, pose, box, pixel) {
-    const { path, bytes } = this.bytes(img), key = bytes && [print(bytes), pose, box, pixel].join();
-    if (key && this.cells.get(path)?.key === key) return this.cells.get(path).cell;
+    const form = [pose, box, pixel].join(), had = this.cells.get(pathOf(img));
+    if (had?.form === form && this.current(had)) return had.cell;
+    const { path, bytes } = this.bytes(img), key = bytes && print(bytes);
+    if (key && had?.key === key && had.form === form) { this.last = null; return Object.assign(had, this.now()).cell; }
     let cell;
     if (!bytes && view && img.size) {             // no file: the scene's frame, made at the cell's size
       cell = { path, size: img.size, frame: this.s.picture_frame(view, cellSize(img.size, box, pixel)) };
@@ -171,7 +208,8 @@ export class PlayPictures {
       const { size = img.size, frame, why } = this.shown(img, view, pose);
       cell = frame && (view || !why) ? { path, size, frame: scaleFrame(frame, ...cellSize(frame, box, pixel)) } : { path, size, why };
     }
-    if (key) this.cells.set(path, { key, cell });
+    if (key) this.cells.set(path, { ...this.now(), key, form, cell });
+    this.last = null;                             // (a page's files are not held; the movie's and the picture's shown are)
     return cell;
   }
 }

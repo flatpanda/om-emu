@@ -21,6 +21,9 @@ export const LAB_MODEL = 'E143';
 export const MODEL = envModel || LAB_MODEL, ON_LAB_MODEL = MODEL === LAB_MODEL;
 if (!Object.hasOwn(MODELS, MODEL)) throw new Error(`unknown model ${JSON.stringify(MODEL)} (choose from ${Object.keys(MODELS).join(', ')})`);
 export const MODEL_INFO = MODELS[MODEL];
+// the lens option a session has where none is given (src/lab/play.mjs lens_option): S-LENS on a body whose native lens is
+// an option (models.mjs lens_native)
+export const LENS_DEFAULT = MODEL_INFO?.lens_native === 'option' ? 'stand-in' : 'native';
 // The run-time copy of the main block (MODELS image_base): byte 0 of the run-time image at IMAGE_BASE, the block's
 // code up to IMAGE_END (E143: 0x60021020..0x62020FE0); the disassembly notation is 0x50000000 + the same offset.
 if (!Number.isInteger(MODEL_INFO.image_base)) throw new Error(`${MODEL}: src/fw/models.mjs gives no image_base (src/fw/facts.mjs imageBase reads it from the block)`);

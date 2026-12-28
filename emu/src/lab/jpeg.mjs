@@ -8,13 +8,13 @@
 // play module native, src/lab/playmod.mjs A-JPEGDHT-1; docs/hle-gaps/4.8.md 4.8.11). Without it the output is as before.
 
 // T.81 Annex K.3's DC tables (code lengths 1..16 and the categories), and an AC table with its one symbol, EOB
-const DC_LUMA = [[0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]];
-const DC_CHROMA = [[0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]];
+export const DC_LUMA = [[0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]];
+export const DC_CHROMA = [[0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]];
 const AC_EOB = [[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0]];
 const Q = 8;                                     // every entry of the quantization table: a DC of 8 x (mean - 128)
 
 // T.81 Annex C: the codes of a table, symbol -> [code, length]
-function codes([bits, vals]) {
+export function codes([bits, vals]) {
   const out = new Map();
   let code = 0, k = 0;
   for (let len = 1; len <= 16; len++) {
@@ -35,7 +35,7 @@ class Bits {
   flush() { while (this.n) this.put(1, 1); return this.out; }
 }
 
-const seg = (marker, body) => [0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255, ...body];
+export const seg = (marker, body) => [0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255, ...body];
 const dht = (cls, id, [bits, vals]) => seg(0xc4, [cls << 4 | id, ...bits, ...vals]);
 // a DHT segment's tables: (class << 4 | id) -> [bits, vals]; throws on anything but one segment of whole tables
 export function dhtTables(segment) {
@@ -110,7 +110,7 @@ export function jpegOfFrame([w, h, rows], { dht: given = null } = {}) {
 //   new JpegStream().push(bytes) -> the picture, or null while the data ends before EOI (short: that message)
 // takes the same stream in pieces, each once: a segment or a block that a piece cuts is read again with the next one,
 // and nothing before it, so a file in many parts costs what it does in one. The first piece is kept, not copied.
-const NATURAL = (() => {                         // zigzag index -> natural (row-major) index, T.81 Figure A.6
+export const NATURAL = (() => {                         // zigzag index -> natural (row-major) index, T.81 Figure A.6
   const out = new Uint8Array(64);
   let k = 0;
   for (let s = 0; s < 15; s++) {
@@ -311,13 +311,13 @@ export function encodeJpeg(w, h, [ys, cbs, crs], { quant, huff }) {
 // next(y, cb, cr) puts the next row's samples (w, and half of w) into the arrays it is given, h times in order; the
 // edges are repeated to whole MCUs. dht: a DHT segment as jpegOfFrame's, which must have a code for every run and size
 // of a baseline JPEG; without it the DC tables are T.81 K.3's and both AC tables ROW_AC, a plain one of its own
-const ROW_AC = (() => {                          // the end of a block in 2 bits, its commonest values in 3 and 4, the rest in 9
+export const ROW_AC = (() => {                          // the end of a block in 2 bits, its commonest values in 3 and 4, the rest in 9
   const all = [0xf0, ...Array.from({ length: 160 }, (_, i) => (i / 10 << 4) | (i % 10 + 1))], short = [0x01, 0x11, 0x02], rest = all.filter((v) => !short.includes(v));
   return [[0, 1, 1, 2, 0, 0, 0, 0, rest.length, 0, 0, 0, 0, 0, 0, 0], [0x00, ...short, ...rest]];
 })();
 const COS = Array.from({ length: 8 }, (_, k) => Math.cos(k * Math.PI / 16) / 2);
 // A.3.3's forward DCT of 8 values of v, step apart from o on, in place, by its even and odd halves
-function fdct8(v, o, step) {
+export function fdct8(v, o, step) {
   const a0 = v[o], a1 = v[o + step], a2 = v[o + 2 * step], a3 = v[o + 3 * step], a4 = v[o + 4 * step], a5 = v[o + 5 * step], a6 = v[o + 6 * step], a7 = v[o + 7 * step];
   const s0 = a0 + a7, s1 = a1 + a6, s2 = a2 + a5, s3 = a3 + a4, d0 = a0 - a7, d1 = a1 - a6, d2 = a2 - a5, d3 = a3 - a4;
   const e0 = s0 + s3, e1 = s1 + s2, f0 = s0 - s3, f1 = s1 - s2;

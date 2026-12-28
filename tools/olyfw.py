@@ -17,6 +17,8 @@ head/tail struct (LE, packed):
 Scramble (flags!=0): per aligned 16 bytes decoded[k]=encoded[PERM[k]], then ^0xFF.
 Head and tail hold the same first 28 bytes (all but the checksum); a block whose ends differ is reported (ends_ok).
 Checksum: sum of all u32 LE over head+UNSCRAMBLED body+tail (the 4 cksum bytes as 0) == 0.
+Exit 1 for a damaged file: a block cut short, a checksum that is not 0, ends that differ (--dump does not write such a
+block), bytes after the last block that are no block head and not all 0x00 / 0xff, or no block at all (an empty file).
 """
 import sys, struct
 
@@ -92,7 +94,7 @@ if __name__ == '__main__':
     f = open(path, 'rb').read()
     blocks, end = walk(f)
     print(f"file={path} size={len(f)} parsed_to={end:#x} blocks={len(blocks)}")
-    cut = False
+    cut = bad = False
     for off, hd, dbody in blocks:
         print(f"  @{off:#010x} {hd['typ'].decode(errors='replace'):2s} model={hd['model']} "
               f"load={hd['load']:#010x} len={hd['len']:#x} ver={hd['ver']:#06x} "
@@ -100,7 +102,14 @@ if __name__ == '__main__':
         if 'error' in hd:
             cut = True
             print(f"      {hd['error']}: the head gives {hd['len']} bytes, the file has {max(0, len(f) - off - 32)} after it (cut short?)")
-        if dump and dbody is not None:
+        damaged = dbody is not None and not (hd['cksum_ok'] and hd['ends_ok'])
+        if damaged:
+            bad = True
+            why = [] if hd['cksum_ok'] else [f"the checksum total is {hd['cksum_tot']:#010x}, not 0"]
+            if not hd['ends_ok']:
+                why.append('the head and the tail differ')
+            print(f"      damaged: {', '.join(why)}{'; not written' if dump else ''}")
+        if dump and dbody is not None and not damaged:
             base = path.rsplit('/',1)[-1]
             out = f"{base}.blk{off:08x}.{hd['typ'].decode(errors='replace')}.{hd['flags']:04x}.bin"
             open(out, 'wb').write(dbody)
@@ -108,5 +117,11 @@ if __name__ == '__main__':
     if end < len(f) and not cut:
         tail_pad = f[end:end+16]
         print(f"  trailing @ {end:#x}: {tail_pad.hex()} (remaining {len(f)-end} bytes)")
-    if cut:
+        if f[end:].strip(b'\0\xff'):
+            bad = True
+            print('      not a block head: the walk stopped here')
+    if not blocks:
+        bad = True
+        print('  no block in this file')
+    if cut or bad:
         sys.exit(1)

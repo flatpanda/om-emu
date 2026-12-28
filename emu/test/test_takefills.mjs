@@ -16,9 +16,10 @@
 //                     answered by S-AFMKNT once with the crop areas the full frame; on E143 the lens fill sets the
 //                     lens flag's bit 12 (+37982) and the focal length +38792 (250: 25 mm, S-LENSMCU's lens at
 //                     S-SCENE's focal length, by the capture's snapshot, camapp.mjs lens_snapshot), and takepic the
-//                     white-balance mode +37992 and +37988 from settings 33057 and 33073 (the frame count 1). Last
-//                     (E143), the control for S-AFMKNT: takepic run natively without it on the third picture's shot
-//                     reaches its AF maker-note fill's `calls (a1)` (0x508c9cdd) with a1 0,
+//                     white-balance mode +37992 and +37988 from settings 33057 and 33073 (the frame count 1):
+//                     0, as without takepic, and 8 on the start's auto white balance, 1 and 4 in a third picture
+//                     with MODE_WB (setting 9) at 3. Last (E143), the control for S-AFMKNT: takepic run natively
+//                     without it on one more shot reaches its AF maker-note fill's `calls (a1)` (0x508c9cdd) with a1 0,
 //                     the word 0xa33b262c TAKE_FOCUS's release-take start sets (0x509a847a -> 0x508ca329), which the
 //                     default session does not run. Since 2026-11-22 StlRdy1's request to the strobe sequence runs
 //                     too (once, after H-STBPROP's fill of the strobe module's property table, which leaves no row
@@ -41,13 +42,16 @@ const h8 = (v) => `0x${(v >>> 0).toString(16).padStart(8, '0')}`;
 // the wide end, camapp.mjs lens_snapshot, the lens fill has another value there, the zoom step I). Eleven more from the
 // same day (X, E143): the AE result's writer (S-EXPOSE) sets objects that the lab left 0, the scene's BV 1792 at +10558,
 // +10560, +13572, +38192 and +38194; and the state at the capture has the focus group's values (A-LENSMCU-4: with those
-// 0 the six are gone), +10390, +10392, +14624, +14628, +14630 and +14632
-const DIFFS = { E143: 131, E146: 131, E147: 131 }, KEY = 38532, AE_SETTING = 41082, AE_AT = 38190, COUNTER = 25380, CTX_TIMER = 3128, COUNT = 3088;
+// 0 the six are gone), +10390, +10392, +14624, +14628, +14630 and +14632. Two fewer since 2026-12-28 (X): +10390 and
+// +14628 hold the position of infinity, LAF_DIS_M[1], which S-LENSMCU now sends as 0 (docs/hle-gaps/4.4.md 4.4.25)
+const DIFFS = { E143: 129, E146: 129, E147: 129 }, KEY = 38532, AE_SETTING = 41082, AE_AT = 38190, COUNTER = 25380, CTX_TIMER = 3128, COUNT = 3088;
 const AF_CALLS = 0x508C9CDD, AF_WORD = 0xA33B262C, TAKEPIC = 0x503BCD51;
 // Sv in the record (takepic's copy of TAKE's context's Sv, D) and the setting the strobe decision answers it from
 // without a flash mode (docs/hle-gaps/4.3.md 4.3.13)
 const SV = { E143: 38174, E146: 37826, E147: 37826 }, SV_SETTING = 50522;
-const LENS_FLAG = 37982, LENS_BIT = 0x1000, FOCAL = 38792, FOCAL_25MM = 250, WB = [[37992, 33057], [37988, 33073]];
+const LENS_FLAG = 37982, LENS_BIT = 0x1000, FOCAL = 38792, FOCAL_25MM = 250;
+// takepic's two white-balance words, the settings it copies them from, their values at MODE_WB 0 (auto) and at 3 (X)
+const WB = [[37992, 33057], [37988, 33073]], MODE_WB = 9, WB_AUTO = [0, 8], WB_SET = 3, WB_MODES = [1, 4];
 
 export async function takeFillsSession() {
   const t = tester(), { ok } = t;
@@ -74,7 +78,7 @@ export async function takeFillsSession() {
     run({ type: 'scene', change: { liveview: true } });
     run({ type: 'token', token: 'WAIT:300' });
     const size = rec.R.exif.size, snaps = [], orig = rec.exif_param.bind(rec);
-    rec.exif_param = (shot) => { const out = orig(shot); snaps.push({ rec: sim.read(shot.record, size), count: u16(F.take.count), ctx: sim.u32(F.context + CTX_TIMER) >>> 0, counter: setting(COUNTER) }); return out; };
+    const snap = rec.exif_param = (shot) => { const out = orig(shot); snaps.push({ rec: sim.read(shot.record, size), count: u16(F.take.count), ctx: sim.u32(F.context + CTX_TIMER) >>> 0, counter: setting(COUNTER) }); return out; };
     // the runs of takepic, the lens fill, the third fill and the AF maker-note fill's stand-in, in the second picture
     const P = F.pic, runs = { pic: 0, lens: 0, third: 0, af: 0, strobe: 0, props: 0 }, call0 = lab.call.bind(lab);
     lab.call = (fn, ...a) => {
@@ -107,7 +111,7 @@ export async function takeFillsSession() {
     const X = rec.R.exif, clock = (r) => Array.from(r.slice(X.time, X.time + 10)).join(','), date = (r) => String.fromCharCode(...r.slice(X.date.original, X.date.original + 19));
     t.note = `${diffs.length} halfwords of the record differ: ${diffs.map((o) => `+${o}`).join(' ')}`;
     ok(diffs.length > 0 && diffs.every((o) => o < X.time || o >= X.time + 10), `the fills change the record beyond the clock (${t.note})`);
-    ok(diffs.length === DIFFS[MODEL], `${DIFFS[MODEL]} halfwords differ (X, 2026-12-24, on E143, E146 and E147; E146's and E147's TAKE fields 348 bytes lower): ${diffs.length}`);
+    ok(diffs.length === DIFFS[MODEL], `${DIFFS[MODEL]} halfwords differ (X, 2026-12-28, on E143, E146 and E147; E146's and E147's TAKE fields 348 bytes lower): ${diffs.length}`);
     // StlRdy1's strobe request: once, after H-STBPROP's fill; Sv the decision's answer, setting 50522
     const h16r = (r, at) => r[at] | r[at + 1] << 8, S = F.strobe;
     const empty = Array.from({ length: S.props.count }, (_, k) => k).filter((k) => !sim.u32(S.props.table + 8 * k + 4));
@@ -132,8 +136,19 @@ export async function takeFillsSession() {
       const h16 = (r, at) => r[at] | r[at + 1] << 8;
       ok((h16(b.rec, LENS_FLAG) & LENS_BIT) && !(h16(a.rec, LENS_FLAG) & LENS_BIT) && h16(b.rec, FOCAL) === FOCAL_25MM,
         `the lens fill's lens step: the lens flag +${LENS_FLAG} 0x${h16(b.rec, LENS_FLAG).toString(16)} (0x${h16(a.rec, LENS_FLAG).toString(16)} without it), the focal length +${FOCAL} ${h16(b.rec, FOCAL)}`);
-      ok(WB.every(([at, id]) => h16(b.rec, at) === setting(id)), `takepic's white-balance mode: ${WB.map(([at, id]) => `+${at} ${h16(b.rec, at)} (setting ${id} ${setting(id)})`).join(', ')}`);
-      // the control for S-AFMKNT: takepic natively without it on a third shot, to its AF maker-note fill's call through
+      const wbIs = (r, want) => WB.every(([at, id], k) => h16(r, at) === want[k] && setting(id) === want[k]);
+      const wbText = (r) => WB.map(([at, id]) => `+${at} ${h16(r, at)} (setting ${id} ${setting(id)})`).join(', ');
+      ok(wbIs(b.rec, WB_AUTO) && WB.every(([at]) => h16(a.rec, at) === 0), `takepic's white-balance mode, auto: ${wbText(b.rec)}, without it ${WB.map(([at]) => h16(a.rec, at))}`);
+      // auto's +37992 is 0 with and without takepic: a third picture at another mode, where neither word is
+      const { setGroup } = await import('./test_seqframes.mjs');
+      setGroup(s, MODE_WB, WB_SET);
+      s.camapp.pump();
+      run({ type: 'token', token: 'WAIT:200' });
+      rec.exif_param = snap;
+      shoot();
+      rec.exif_param = orig;
+      ok(snaps.length === 3 && wbIs(snaps[2].rec, WB_MODES), `takepic's white-balance mode at MODE_WB ${WB_SET}: ${snaps.length} records, ${wbText(snaps.at(-1).rec)}`);
+      // the control for S-AFMKNT: takepic natively without it on one more shot, to its AF maker-note fill's call through
       // the word TAKE_FOCUS sets
       const shot = rec.shot_alloc(), pk = lab.alloc(new Uint8Array(64), 4);
       sim.write(pk, Uint8Array.of(shot.id, 0, 0, 0));

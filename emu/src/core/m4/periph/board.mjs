@@ -11,7 +11,8 @@
 //   are not modelled, section 4.2).
 // - USART1 / USART2 (the battery packs, section 4.2): nothing is ever received (I).
 // - SPI2 (the MN link, section 3.1): no master clocks it (in the lab, step 6, the MN does: src/lab/scpum4.mjs, whose
-//   board, S-SCPUBOARD, is this one with the port scan's inputs PC13 and PC5 held low and the link's lines wired).
+//   board, S-SCPUBOARD, is this one with the port scan's input PC5 held low, PC13 at the session's USB level (high with
+//   no cable, low with one), and the link's lines wired).
 // - no master on I2C1 / I2C2 addresses the chip, and no timer input (TI1, TI2, ETR) is driven (I).
 // A board object may override any of: drive {pin name: level}, analog(channel) -> 12-bit value, i2c(bus, address7)
 // -> a device (i2c.mjs) or null, uartTx(name, byte) (a hook on what the firmware sends), hse, lse. What a board does

@@ -1,8 +1,8 @@
 // S-PDT: the PDT / TRC unit (board pdt; docs/om1-subject-spec.md 2.2 and 5.8), the two engines LAF's tracking on CPU 3
 // drives: PDT (page +0x2000, IRQ pdt) and TRC, the colour tracker (page +0x3000, IRQ trc). A register file at the
 // board's base with the behaviour the firmware's drivers rely on; neither engine's computation is modelled: what a run
-// writes to its result registers is the lab's (source, below), zeros without it. The drivers' addresses and their
-// evidence are in src/fw/board.mjs pdt's comment and the spec's 2.2.
+// writes to its result registers is the lab's (source, below; TRC's in a session: src/lab/trcsrc.mjs), zeros without it.
+// The drivers' addresses and their evidence are in src/fw/board.mjs pdt's comment and the spec's 2.2.
 //
 //   common page (trac_drv_*: 0x507fa1e9..0x507fa937)
 //   +0x000  the unit's reset (I): 0 at the first open, 1 at the last close (storage); a start while it is 1 is UNKNOWN

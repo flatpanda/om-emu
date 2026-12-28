@@ -8,9 +8,10 @@
 //   the level   on the built-in microphone is the level of the samples E143 records with its sound recording level
 //               (MODE_MIC_LEVEL, 650) at 0: A-SOUNDIN-2. The sound IC's input gains are applied against that point
 //               (codecgain.mjs micGain): the setting's -10 to +10 are -30 to +7.5 dB there, a muted input is silent,
-//               and what passes full scale is clipped. On another input (the microphone jack) it is the level of the
-//               recorded samples whatever the registers have: A-SOUNDIN-1. There the driver also switches a stage in
-//               front of the chip with the level (0x50aaf8e7, D), whose gain is not known
+//               and what passes full scale is clipped. On the microphone jack it is the level recorded with the jack's
+//               own level (MODE_MIC_LEVEL_LINE_IN, 652) at 0, and the setting is -30 to +7.5 dB there too: the driver
+//               also switches a stage in front of the chip (0x50aaf8e7, D), 15 dB by its tables (A-SOUNDIN-1). On the
+//               IC recorder's input it is the level of the recorded samples whatever the registers have (A-SOUNDIN-1)
 //   the time    a sample is the sine at its own lab time (phase 0 at lab time 0), so slots join without a step, and a
 //               replay whose input runs some microseconds later records the same samples but for one slot at most
 //   the slot    takes the source there is when the slot ends (at most 4 ms after the input), and the gains then
@@ -44,10 +45,11 @@ export class SoundIn {
   // gain(): what the sound IC adds to each side's level in dB (null: silence), or null where that is not known
   constructor(source, gain = () => null) { this.source = soundSource(source); this.gain = gain; this.slots = 0; this.ungained = 0; }
   // chip false: a recording the port's RX does not hear (S-MOVFILE), whose input the lab's sound IC has not opened: the
-  // source at its own level, as with the recording level at 0
+  // source at its own level, as with the recording level at 0. chip {gain}: such a one with a gain() of its own (camapp.mjs
+  // movsound)
   fill(bytes, t0_ns, { rate, channels, bytes: width }, chip = true) {
     if (this.source === null) return;
-    const gain = chip ? this.gain() : null, full = 2 ** (8 * width - 1) - 1, frame = channels * width;
+    const gain = chip === true ? this.gain() : chip ? chip.gain() : null, full = 2 ** (8 * width - 1) - 1, frame = channels * width;
     for (let ch = 0; ch < 2; ch++) {
       const db = this.source.level[ch], hz = this.source.tone[ch];
       if (db === null || gain?.[ch] === null) continue;

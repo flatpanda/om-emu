@@ -171,7 +171,7 @@ export class Dwc3 {
   }
   topRead(off) { return off === 0x74 ? (this.top.get(0) === RELEASED ? 1 : 0) : undefined; }
   topWrite(off, v) {
-    const ok = off === 0 ? RESET_WORDS.includes(v) : off === 4 ? VBUS_WORDS.includes(v) : off === 0x30 ? true : off === 0x74 && v === 2;
+    const ok = off === 0 ? RESET_WORDS.includes(v) : off === 4 ? VBUS_WORDS.includes(v) : off === 0x30 ? v === 0xcd033333 : off === 0x74 && v === 2;
     if (ok) this.top.set(off, v);
     return ok;
   }

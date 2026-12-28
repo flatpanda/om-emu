@@ -20,10 +20,9 @@
 //                 the edits' saves (finding 141's fifteen), with nothing taken.
 //                 On E122 the dialog's Yes waits on a GUI timer, which counts on the second timer unit
 //                 (src/dev/timer2.mjs, finding 155): the erase goes through the dialog as on E143.
-//                 On a body without the native erase (the rule reads no calls, or its DCF database does not hold the
-//                 pictures in the session: ERASE_NATIVE has the others) the session takes two pictures and checks that
-//                 eraseCurrent is refused at its execute and both files stay. On every body outside ERASE_DIALOG
-//                 Delete is pressed in playback and must open no dialog.
+//                 No body is without the native erase (ERASE_NATIVE), so S-PLAYSEQ's refusal of eraseCurrent where the
+//                 rule reads no calls or the DCF database does not hold the pictures is asked of playRequestKind alone.
+//                 On every body outside ERASE_DIALOG Delete is pressed in playback and must open no dialog.
 //                 The session is camapp 1's (the Player's camapp '1'): S-PLAYSEQ and S-PLAYCOMP are its stand-ins, and
 //                 under control camapp 3 (E143's default) the play module erases natively and installs neither
 //                 (docs/hle-gaps/4.3.md 4.3.39). On E143 a camapp 3 session follows (nativeEraseSession): the same
@@ -81,6 +80,7 @@ export async function eraseSession() {
   const { MODEL } = await import('../src/fw/model.mjs');
   const { pack } = await import('../src/util/bytes.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
+  const { playRequestKind } = await import('../src/lab/camapp.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000,
     deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)) };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '1' }, env);
@@ -89,6 +89,8 @@ export async function eraseSession() {
   const press = (k) => { s.key(k, 'down'); cam.pump(); s.idle_slice(lab.lab_time() + 150e6); s.key(k, 'up'); cam.pump(); s.idle_slice(lab.lab_time() + 1200e6); };
   const name = () => lab.state_names.get(lab.state());
   const sha = (b) => createHash('sha256').update(b).digest('hex');
+  const erases = playRequestKind(21, null), kept = playRequestKind(21, 'why it cannot');
+  ok(erases?.erase === true && !erases.refuse && !kept?.erase && /play request 21 \(PlaySingleFrame::eraseCurrent\) erases from the card; why it cannot, /.test(kept?.refuse ?? ''), `eraseCurrent runs, or is refused by name with the reason: ${JSON.stringify([erases, kept])}`);
   const native = ERASE_NATIVE.has(MODEL), dialog = ERASE_DIALOG.has(MODEL);
   ok(cam.erase_native() === native, `${MODEL}: eraseCurrent ${cam.erase_native() ? 'runs natively' : 'is refused'}, ${native ? 'native' : 'refused'} expected (ERASE_NATIVE)`);
   if (!st) return { checks, bad: [...bad, `${MODEL}: no file system in the session`] };
@@ -112,20 +114,6 @@ export async function eraseSession() {
     } else { noDialog(); cam.play_erase({ id: 21 }); press('play'); press('play'); }
   };
   s.idle_slice(lab.lab_time() + 1500e6);
-  if (!native) {
-    for (const k of [...(START_KEYS[MODEL] ?? []), 's1', 's2', 's1', 's2']) press(k);
-    const before = card();
-    press('play');
-    if (!dialog) noDialog();
-    const rsb = lab.alloc(new Uint8Array(RSB_REQUEST + 8), 4), req = lab.alloc(pack('<IIIII', 21, 0, 0, 0, 0), 4);
-    lab.sim.write(rsb + RSB_REQUEST, pack('<I', req));
-    let refusal = null;
-    try { cam.play_execute(rsb, 0); } catch (e) { refusal = e; }
-    ok(refusal !== null && /S-PLAYSEQ: play request 21 \(PlaySingleFrame::eraseCurrent\) erases from the card/.test(refusal.message), `${MODEL}: eraseCurrent at its execute: ${refusal ? refusal.message.slice(0, 200) : 'no refusal'}`);
-    const after = card();
-    ok(before.files.size === 2 && after.files.size === 2 && cam.play_pending.length === 0, `${MODEL}: after the refusal ${after.files.size} of ${before.files.size} files on the card, ${cam.play_pending.length} request(s) taken`);
-    return { checks, bad };
-  }
   for (const k of [...(START_KEYS[MODEL] ?? []), 's1', 's2', 's1', 's2', 's1', 's2']) press(k);
   const shooting = lab.state();
   ok(cam.card_images() === 3 && cam.images.length === 3, `${MODEL}: three pictures on the card (${cam.card_images()} counted, ${cam.images.length} taken)`);
@@ -238,7 +226,7 @@ export async function eraseSession() {
 // byte-identical here, so the decode's stream cannot tell them), the DCF database's count and list one fewer, and the
 // card read back by the independent reader as eraseSession reads it. Delete on the protected picture opens no dialog
 // and keeps it; unlocked, PLAY out and in, the last erased: No Picture and the emptied folder removed. PLAY back to
-// the shooting screen, S1 and S2: 100-0001 again
+// the shooting screen, S1 and S2: 100-0001 again, and the lab's records of the erased three are gone with their views
 const SETTLE_NS = 1500e6;
 async function nativeEraseSession(Player, PLAYER_PARSER, env) {
   const bad = [];
@@ -327,8 +315,12 @@ async function nativeEraseSession(Player, PLAYER_PARSER, env) {
     }
     press('play');
     ok(lab.state() === shooting, `E143 camapp 3: PLAY back to 0x${lab.state().toString(16)} ${name()}, the shooting screen's 0x${shooting.toString(16)}`);
+    // (the lab's records of the three, whose developed pictures, as Live ND's or a long exposure's, would else stay held)
+    const olds = cam.images.map((im) => im.release);
+    for (const r of olds) cam.views.set(r, { ...cam.views.get(r), picture: [2, 1, [new Uint8Array(4)]] });
     press('s1'); press('s2');
     const c = card();
+    ok(olds.length === 3 && cam.images.length === 1 && !olds.some((r) => cam.views.has(r)), `E143 camapp 3: the erased pictures' views go with their records at the next picture: ${olds.length} before, ${cam.images.length} after, views ${[...cam.views.keys()].join(' ')}`);
     ok(cam.card_images() === 1 && numbers() === '100-0001' && c.files.size === 1, `E143 camapp 3: the next picture: ${cam.card_images()} counted [${numbers()}], ${[...c.files.keys()].join(' ')} on the card`);
   } catch (e) { bad.push(`E143 camapp 3: ${e.message.slice(0, 300)} (${name()})`); }
   return { checks, bad };

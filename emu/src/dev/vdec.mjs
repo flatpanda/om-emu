@@ -42,7 +42,9 @@
 //             reset (0x51744a03.., 0x517454e7..): storage
 //     +0x004  the operation: the driver writes it last (BACD 0x51754521, main 0x51751b1a), so a job runs from this
 //             write (I). Both header jobs are 0x100 in group 13 with bit 3 without bits 0 and 1 in +0x00c (BACD:
-//             command 0x2220, 0x5175438e); the main half's picture job is 0x700 with +0x00c 0x1800 (X). The driver
+//             command 0x2220, 0x5175438e); the main half's picture job is 0x700 with +0x00c 0x1800 (X), and 0xf00
+//             for a B picture with one picture held for reference, the intra one before it (X; that this is what
+//             the bit says is I; it is bit 11 of the driver's record's +8, 0x51751a4d..0x51751a63). The driver
 //             sends every picture that way, a P picture without a BACD job before it (X). The driver changes bits of
 //             the word it reads: for the header command it clears bits 11 and 10 and sets bit 8 (0x51751994..
 //             0x517519ae), and leaves bit 9 as the last picture job set it, so a second movie's header job is 0x300
@@ -69,18 +71,21 @@
 // and 1, and +0x1c's bits 0 leave the interrupts on: the only values the driver writes; others are refused), A-VDECDONE
 // (a job ends with status bit 0; nothing in the firmware tests which), A-VDECTIME (JOB_NS after its last word),
 // A-VDECCODE, A-VDECPATH, A-VDECREF (a P picture refers to the unit's own copy of the last picture that is kept for
-// reference).
+// reference; a B picture to the last two, which are the same planes here: in the streams read every picture between
+// two intra ones repeats the first).
 // The C plane holds Cb Cr pairs, Cb first, as the pipeline block's A-IMGPIPE-7.
 // Refused by name: any operation but the header jobs and the picture job, a job on units 1 and 2 (their interrupts have
 // no handler), a picture job whose frame does not fit its stream, a P picture that does not follow the last picture,
-// and a stream of another form than the lab's movie files have (src/dev/h264.mjs: I_PCM or skipped macroblocks), with
+// and a stream of another form than the lab writes (src/dev/h264.mjs: Intra_16x16, I_PCM or skipped macroblocks), with
 // what it has. The BACD job writes nothing at +0xb8: with bit 7 clear the driver does not take it. An offset not
 // listed, a width other than 4, an answer read before a job's end and a debugger write are UNKNOWN too: a bus error,
 // printed for a CPU access.
+// The unit encodes too, by operations of group 9 (src/dev/venc.mjs S-VENC): only with this.encoder set, which --mvr avm
+// does; without it such an operation and its registers are refused as any other.
 // A-VDEC-1 (I): a word reads 0 before the first write, and the two resets are over at once.
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
-import { SLICE_P, StreamError, readPicture, readSliceData } from './h264.mjs';
+import { SLICE_B, SLICE_I, SLICE_P, StreamError, readPicture, readSliceData } from './h264.mjs';
 
 const UNITS = 3, STRIDE = 0x10000;
 const range = (lo, hi) => Array.from({ length: (hi - lo) / 4 + 1 }, (_, i) => lo + 4 * i);
@@ -95,7 +100,7 @@ const STORAGE = new Set([0x00004, 0x0000c, 0x00010, 0x00014, 0x00018, IE, ...ran
 const ANSWER = [0x8010, 0x8014, 0x8024, 0x8104, 0x813c, 0x81b8], ANSWER_M = [0x4010, 0x4014, 0x4024, 0x4108, 0x41bc, 0x45b0, 0x45b4];
 const S_DONE = 1, S_ENABLED = 3, NONE = 0xFFFFFFFF;
 const NO_PITCH = 0x0FFF0FFF, NO_SIZE = 0xFFFF7FFF;               // a header job's strides and size: all ones in their fields
-const GROUP = 13, HEADER_JOB = 0x100, HEADER_LEFT = 0x200, PICTURE_JOB = 0x700, CODE_GOOD = 35;      // (A-VDECCODE)
+const GROUP = 13, HEADER_JOB = 0x100, HEADER_LEFT = 0x200, PICTURE_JOB = 0x700, PICTURE_ONE = 0x800, CODE_GOOD = 35;      // (A-VDECCODE)
 // A-VDECTIME: 1 ms of lab time a job (I: the unit's time is not known; a picture's jobs have to fit its 1/60 s)
 export const JOB_NS = 1e6;
 // the stream's part that is read for its headers: an access unit delimiter, the parameter sets and six SEI units of 64
@@ -104,8 +109,8 @@ export const HEAD_BYTES = 4096;
 const JOBS_KEPT = 16;
 
 // the picture's type as both halves' results give it: +0x014 bit 21 an IDR picture, else +0x024 bits 6..7, 0 an I
-// picture, 1 a P picture (2 a B picture)
-const idr_bit = (slice) => (slice.nal === 5 ? 1 << 21 : 0), type_bits = (slice) => (slice.type === SLICE_P ? 1 << 6 : 0);
+// picture, 1 a P picture, 2 a B picture
+const idr_bit = (slice) => (slice.nal === 5 ? 1 << 21 : 0), type_bits = (slice) => ({ [SLICE_P]: 1, [SLICE_B]: 2 }[slice.type] ?? 0) << 6;
 
 export class Vdec {
   // cfg: the board's vdec {base, irq_bacd, irq_main}
@@ -125,6 +130,7 @@ export class Vdec {
     this.jobs = 0;                     // S-VDEC's BACD header jobs so far, and the main half's
     this.main_headers = 0;
     this.log = [];                     // the newest ones: {n, t_ns, end_ns, stream, types, slice, mbs}
+    this.encoder = null;               // S-VENC (venc.mjs), or null
     intc.drive(cfg.irq_bacd);
     intc.drive(cfg.irq_main);
     addRegion({ base: cfg.base, size: UNITS * STRIDE, kind: K_MMIO, name: 'om1.vdec',
@@ -150,6 +156,8 @@ export class Vdec {
     const r = off % STRIDE;
     if (size !== 4) return this.unknown('read', off, size, 0, dbg);
     if (r === IDLE_M || r === RESET_B || off === ERROR_M) return 0;
+    const coded = this.encoder?.read(off) ?? null;
+    if (coded !== null) return coded;
     if (off === STATUS_B) return this.status;
     if (off === STATUS_M) return this.status_m;
     if (off === UPPER_NOW) return 0;
@@ -163,6 +171,7 @@ export class Vdec {
     value >>>= 0;
     if (dbg || size !== 4) return this.unknown('write', off, size, value, dbg);
     this.touched = true;
+    if (this.encoder?.write(off, value)) return undefined;
     if (r === MAIN + OP) return this.main_job(off, value);
     if (r === BACD + OP) return this.header_job(off, value);
     if (r === IDLE_M && value === 2) return undefined;
@@ -174,12 +183,15 @@ export class Vdec {
     if (off === ENABLE || off === ENABLE_M) this.update();
     return undefined;
   }
+  // the operation's bits the driver leaves as the encoder's last job set them (X: after a recording the header jobs are
+  // 0x3300 and a P picture's 0x3700), once there was one: not looked at
+  left(bits) { return this.encoder?.jobs ? bits : 0; }
   // The BACD half's operation (+0x8004, the last word of one): the header job, everything it rests on checked first
   header_job(off, value) {
     const unit = Math.floor(off / STRIDE), at = (o) => this.regs.get(o) ?? 0;
     const no = (why) => this.refuse(off, value, 'BACD', `the movie decoder's BACD half, unit ${unit}: ${why}`);
     if (unit) return no('only unit 0\'s interrupts have a handler');
-    if (value !== HEADER_JOB || (at(BACD) >>> 8 & 15) !== GROUP || (at(BACD + PARAM) & 11) !== 8) return no(`the operation ${hex8(value)}, control ${hex8(at(BACD))}, parameter ${hex8(at(BACD + PARAM))}: only the header job is modelled`);
+    if ((value & ~this.left(0x3000 | HEADER_LEFT)) !== HEADER_JOB || (at(BACD) >>> 8 & 15) !== GROUP || (at(BACD + PARAM) & 11) !== 8) return no(`the operation ${hex8(value)}, control ${hex8(at(BACD))}, parameter ${hex8(at(BACD + PARAM))}: only the header job is modelled`);
     if (this.due !== Infinity) return no('a job while one runs');
     if (at(START_B) !== 1) return no('an operation without the start +0xa0 = 1');
     if (at(GIVEN) !== 3 || LIMITS.some((o) => at(o) !== NONE)) return no(`addresses given ${at(GIVEN)}, limits ${LIMITS.map((o) => hex8(at(o)))}: only both and none are modelled`);
@@ -207,8 +219,8 @@ export class Vdec {
     const unit = Math.floor(off / STRIDE), at = (o) => this.regs.get(o) ?? 0;
     const no = (why) => this.refuse(off, value, 'the main half', `the movie decoder's main half, unit ${unit}: ${why}`);
     if (unit) return no('only unit 0\'s interrupts have a handler');
-    const header = value === HEADER_JOB || value === HEADER_JOB + HEADER_LEFT;
-    if (!(header || value === PICTURE_JOB) || (at(MAIN) >>> 8 & 15) !== GROUP || (at(MAIN + PARAM) & 11) !== (header ? 8 : 0)) return no(`the operation ${hex8(value)}, control ${hex8(at(MAIN))}, parameter ${hex8(at(MAIN + PARAM))}: only the header job and the picture job are modelled`);
+    const job = value & ~this.left(0x3000), header = (job & ~HEADER_LEFT) === HEADER_JOB;
+    if (!(header || (job & ~PICTURE_ONE) === PICTURE_JOB) || (at(MAIN) >>> 8 & 15) !== GROUP || (at(MAIN + PARAM) & 11) !== (header ? 8 : 0)) return no(`the operation ${hex8(value)}, control ${hex8(at(MAIN))}, parameter ${hex8(at(MAIN + PARAM))}: only the header job and the picture job are modelled`);
     if (this.due !== Infinity) return no('a job while one runs');
     if (at(START_M) !== 1) return no('an operation without the start +0x00 = 1');
     if (at(ENABLE_M) !== S_ENABLED || at(IE) & 0x3F) return no(`interrupt control ${hex8(at(ENABLE_M))}, ${hex8(at(IE))} (A-VDECIE)`);
@@ -221,10 +233,15 @@ export class Vdec {
     try {
       pic = readPicture(head, this.held);
       if (!header) {
+        // (an intra picture is the only one held until a P picture follows it)
+        const one = pic.slice.type === SLICE_B && this.ref?.held === 1;
+        if (((job & PICTURE_ONE) !== 0) !== one) return no(`the operation ${hex8(value)} for a picture of the type ${pic.slice.type} with ${this.ref?.held ?? 0} pictures held`);
         frame = this.frame_of(pic.sps, at);
         if (typeof frame === 'string') return no(frame);
-        // (an I_PCM macroblock takes 386 bytes at most here, and an emulation prevention byte for each two)
-        const all = new Uint8Array(Math.min(this.bus.left(stream) - pic.at, HEAD_BYTES + pic.sps.mbs[0] * pic.sps.mbs[1] * 580));
+        // (a P or B picture is its slice's header and one skip run. An I_PCM macroblock takes 386 bytes at most here, a coded
+        // one 400 [A.3.1], and an emulation prevention byte for each two)
+        const most = HEAD_BYTES + (pic.slice.type === SLICE_I ? pic.sps.mbs[0] * pic.sps.mbs[1] * 600 : 0);
+        const all = new Uint8Array(Math.min(this.bus.left(stream) - pic.at, most));
         this.bus.ahead(stream + pic.at, all);
         out = readSliceData(all, pic);
         if (!out.idr && !this.ref) return no('a P picture without a picture before it');
@@ -258,7 +275,7 @@ export class Vdec {
   put({ frame, out, slice }) {
     const { y, c, pitch, size: [w, h] } = frame, planes = out.planes ?? this.ref.planes;
     for (const [to, from, rows] of [[y, planes[0], h], [c, planes[1], h / 2]]) for (let i = 0; i < rows; i++) this.bus.write((to + i * pitch) >>> 0, from, i * w, w);
-    if (out.ref) this.ref = { planes, size: frame.size, frame_num: slice.frame_num };
+    if (out.ref) this.ref = { planes, size: frame.size, frame_num: slice.frame_num, held: out.idr ? 1 : this.ref.held + 1 };
   }
   complete_main(p) {
     const [left, right, top, bottom] = p.crop ?? [0, 0, 0, 0];

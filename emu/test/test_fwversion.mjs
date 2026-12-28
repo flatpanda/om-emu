@@ -19,6 +19,7 @@ import { isTailOf, sum32 } from '../src/fw/olyfw.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { REPO, binPin } from '../host/blobs.mjs';
+import { notRun } from './testrun.mjs';
 
 const tester = () => {
   const bad = [];
@@ -160,7 +161,7 @@ export async function fwversionSession() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const pick = ['--units', '--images', '--session'].filter((x) => process.argv.includes(x)), on = (x) => !pick.length || pick.includes(x);
   let bad = 0;
-  const report = (name, r) => { console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); (r.not_run ?? []).forEach(([w, y]) => console.log(`   NOT RUN: ${w}: ${y}`)); bad += r.bad.length; };
+  const report = (name, r) => { console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); (r.not_run ?? []).forEach(([w, y]) => notRun(w, y)); bad += r.bad.length; };
   if (on('--units')) report('firmware version: the rule and the tail', fwversionUnits());
   if (on('--images')) report('firmware version: the bodies', fwversionImages());
   if (on('--session')) report(`firmware version in a session (${process.env.OM_EMU_MODEL ?? 'E143'})`, await fwversionSession());

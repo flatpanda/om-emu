@@ -38,8 +38,8 @@
 //               the expanders' pins do is not modelled; any other request stops the session. A body whose power-off
 //               sends no expander a command (E147) has none in the lab
 //   S-SHUTDOWN  with the USB cable in under camapp 1 or 2 (E146's and E147's idle, E143's with usb_idle in or after a
-//               plug; play.mjs usbIdle, shutdown_stands_in; under control camapp 3, E143's default, the lab makes no
-//               power-off there, as the firmware makes none: play.mjs power_kept_on, docs/hle-gaps/4.3.md 4.3.32) the lever's off reaches the application as OLY_POWER_SW_ON: UI_IN's level getter 0x5014c015 answers the
+//               plug; play.mjs usbIdle, shutdown_stands_in; under control camapp 3, the default of E143, E146
+//               and E147, the lab makes no power-off there, as the firmware makes none: play.mjs power_kept_on, docs/hle-gaps/4.3.md 4.3.32) the lever's off reaches the application as OLY_POWER_SW_ON: UI_IN's level getter 0x5014c015 answers the
 //               power switch with the USB switch's level while the settings item 8130 holds its default 0xA55A, and
 //               no handler of the shooting state takes it, so the application makes no shutdown of its own (D, X;
 //               docs/hle-gaps/4.3.md 4.3.19, which corrects the camera-common component named here before). In its
@@ -369,16 +369,16 @@ export function startPowerManager(session, f) {
 // H-PWRLATER (by default where the deferred calls' handlers are attached, laterReady; power_later or OM_POWER_LATER off
 // leaves it out, on refuses a start without them; docs/hle-gaps/4.7.md 4.7.6, 4.7.10, 4.7.16 and 4.7.62): the
 // boot's two later inits of the power manager (fact 'power.later', src/fw/facts.mjs powerLater; E143's 0x50044ed7,
-// called from 0x50024d43: the source check {0x10, 2} through the task's handler, then UI_IN's and the timer API's
-// calls; and 0x50044f7d, from 0x501e9943: {0x10, 2} again, event 9 posted to queue 10, 0x5002cdb7(0x61125841), then
-// the setters of C and A) on the lab task. The play bring-up runs them after H-DPCINIT (with the native lens, after
-// the lens's bring-up), as the boot runs them after its head's deferred-call init and the lens init (4.6.5's table,
-// 1_J): the source check reads the body's temperature through the A/D driver, whose request completes through a
-// deferred call (0x500503d4, IRQ 53) both through the converter (H-ADINIT, src/lab/play.mjs; 4.7.20) and, without the
-// driver's init (the mutant no-adinit), on its 'no channel' path, so without the deferred calls' handlers the lab task
-// waits for good (4.7.16, X). The second init's battery
-// check sends the sub-CPU 0x11, which S-SCPUDEV answers at once and the sub-CPU's own firmware (OM_EMU_SCPU=native)
-// about 0.5 s later (4.7.19; E147's image so too, 4.7.45). With S-BATTERY's pack its answer sets the battery level the
+// called from 0x50024d43: the source check {0x10, 2} through the task's handler, then UI_IN's calls and the GIO
+// driver's configuration, handler registration and enable of pin 8; and 0x50044f7d, from 0x501e9943: {0x10, 2} again,
+// event 9 posted to queue 10, 0x5002cdb7(0x60115841), then the setters of C and A) on the lab task. The play bring-up
+// runs them after H-DPCINIT (with the native lens, after the lens's bring-up), as the boot runs them after its head's
+// deferred-call init and the lens init (4.6.5's table, 1_J): the source check reads the body's temperature through the
+// A/D driver, whose request completes through a deferred call (0x500503d4, IRQ 53) both through the converter
+// (H-ADINIT, src/lab/play.mjs; 4.7.20) and, without the driver's init (the mutant no-adinit), on its 'no channel' path,
+// so without the deferred calls' handlers the lab task waits for good (4.7.16, X). The second init's battery check
+// sends the sub-CPU 0x11, which S-SCPUDEV answers at once and the sub-CPU's own firmware (OM_EMU_SCPU=native) about 0.5
+// s later (4.7.19; E147's image so too, 4.7.45). With S-BATTERY's pack its answer sets the battery level the
 // application reads (0x5041fe53: 111 at 100 percent), which without these inits stays 0, an empty battery (4.7.62).
 // Checked: each init returns, PWR_MAIN waits again, no errlog in the inits' window, and after the second A and C are 1.
 // tid: PWR_MAIN's task
@@ -404,7 +404,6 @@ export function laterInits(session, tid) {
   }
   const a = lab.sim.read(f.a, 1)[0], c = lab.sim.read(f.c, 1)[0];
   if (a !== 1 || c !== 1) throw new PowerError(`H-PWRLATER: after ${h8(f.late)}: A (${h8(f.a)}) ${a}, C (${h8(f.c)}) ${c}, not both 1`);
-  if (lab.env?.power_later_log) console.error('H-PWRLATER', JSON.stringify(out));
   return out;
 }
 
@@ -511,7 +510,14 @@ export class PowerOff {
     if (!follow) { lt.on_idle = () => this.idle(deadline); lt.settling = true; }
     try {
       // (ended: the last write came while the application's shutDown was waited for)
-      if (follow && !ended) lt.elapse_until(deadline, () => lab.lab_time(), (t) => lab.run_to_event(t), limit);
+      if (follow && !ended && this.s.sleep?.suspend?.sleeps.length) {
+        // the camera slept in this session (H-SUSPEND): the shutDown may come while the application still wakes, which
+        // waits for the stand-ins' replies
+        while (lab.lab_time() < deadline) {
+          lt.elapse_until(Math.min(deadline, lab.lab_time() + SHUTDOWN_SLICE_MS * 1e6), () => lab.lab_time(), (t) => lab.run_to_event(t), limit);
+          if (this.s.camapp?.started) this.s.camapp.tick();
+        }
+      } else if (follow && !ended) lt.elapse_until(deadline, () => lab.lab_time(), (t) => lab.run_to_event(t), limit);
       else if (!follow) lab.calls(fn, { a0: obj, d0: sd.mode, d1: sd.reason }, undefined, undefined, limit);
     } catch (e) {
       if (!(e instanceof SequenceEnd)) throw e;

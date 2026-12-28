@@ -15,7 +15,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { REPO, FIXTURES, labEnv, loadImage, loadBlock, runMain, SystemExit, resultHook } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { flushCoverage } from './lib/coverage.mjs';
@@ -39,6 +39,7 @@ import { disasm_of as K_disasm } from '../src/lab/kernel.mjs';
 import { PER_SCPU_TASK } from '../src/lab/scpulink.mjs';
 import { deepEqual } from '../src/util/equal.mjs';
 import { show } from '../src/util/show.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 export const NOTES_FILE = path.join(FIXTURES, 'check_menu_notes.txt');
 export const LANGS = ['en', 'ja', 'zh-CN'];
@@ -172,9 +173,9 @@ export function run_lab(spec, mutant = null) {
     for (const e of pass1) {
       const c = e.command;
       if (e.result && c.name === 'BITMAP') {
-        const idx = lab.surfaces.findIndex((s) => s.base <= c.dst && c.dst < s.base + 1664 * s.height);
+        const idx = lab.surfaces.findIndex((s) => s.base <= c.dst && c.dst < s.base + s.stride * s.height);
         const off = idx >= 0 ? c.dst - lab.surfaces[idx].base : null;
-        refused.push([c.src, idx >= 0 && idx < 6 ? layer_of(idx) : 'kind3', off !== null ? off % 1664 : null, off !== null ? Math.floor(off / 1664) : null]);
+        refused.push([c.src, idx >= 0 && idx < 6 ? layer_of(idx) : 'kind3', off !== null ? off % lab.surfaces[idx].stride : null, off !== null ? Math.floor(off / lab.surfaces[idx].stride) : null]);
       }
     }
     const comp = r.comp;
@@ -289,6 +290,7 @@ const MUTANT_HOOKS = new Map([
 ]);
 import { where as MM_where } from '../src/lab/hle.mjs';
 import { naming } from './lib/procs.mjs';
+import { atEnd } from '../host/atend.mjs';
 
 // ---- reference side
 // The reference's store: refs/settings.mjs's blank-store defaults (native) or 0 (empty), overlaid with the session's
@@ -965,13 +967,19 @@ function negative_controls(refs, by, models, rasters) {
 
 // ---- --mutants
 // Run a check as a child in its own session (process group) with a private TMPDIR. On timeout the whole process group
-// is killed (group_kill) or only the child; the TMPDIR is removed either way. Returns [returncode or null, output, tmp].
+// is killed (group_kill) or only the child; the TMPDIR is removed either way. When this process ends first (Ctrl-C and
+// a SIGTERM do not reach the child's group), the group is killed and the TMPDIR removed.
+// Returns [returncode or null, output, tmp].
 // cmd is an argv, or a function of the TMPDIR path returning one (timeout_cleanup's child names it in its argv).
 export function run_child(cmd, envv, timeout, group_kill = true) {
   const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'om-emu-check-child-'));
   if (typeof cmd === 'function') cmd = cmd(tmp);
   return new Promise((resolve) => {
     const p = spawn(cmd[0], cmd.slice(1), { env: { ...envv, TMPDIR: tmp }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const off = atEnd(() => {
+      try { process.kill(-p.pid, 'SIGKILL'); } catch { /* gone */ }
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    });
     let out = '', timedOut = false;
     p.stdout.on('data', (d) => { out += d; });
     p.stderr.on('data', (d) => { out += d; });
@@ -981,6 +989,7 @@ export function run_child(cmd, envv, timeout, group_kill = true) {
     }, timeout * 1000);
     p.on('close', (code) => {
       clearTimeout(timer);
+      off();
       fs.rmSync(tmp, { recursive: true, force: true });
       resolve([timedOut ? null : code, out, tmp]);
     });
@@ -1030,17 +1039,18 @@ export async function timeout_cleanup(timeout = 8) {
   }
   return problems;
 }
-async function run_mutants() {
+// jobs: the children's --jobs
+async function run_mutants(jobs) {
   let bad = 0;
   const problems = await timeout_cleanup();
   const clean = eq(problems.length, 0);
   bad += clean ? 0 : 1;
-  console.log(`[${clean ? 'ok' : 'FAIL'}] a child spinning the guest on bra . killed on timeout leaves no child and no temporary directory (process-group kill, and child-only kill with the parent-death signal)`);
+  console.log(`[${clean ? 'ok' : 'FAIL'}] a child spinning the guest on bra . killed on timeout leaves no child and no temporary directory (process-group kill, and child-only kill)`);
   for (const p of problems) console.log('      ' + p);
   for (const [name, what] of MUTANTS) {
     const envv = { ...process.env, OM_MENU_MUTANT: name };
     delete envv.OM_RNG_TAPE; delete envv.OM_CHECK_RESULTS;
-    const [rc, text] = await run_child([process.execPath, fileURLToPath(import.meta.url), '--quick'], envv, 900);
+    const [rc, text] = await run_child([process.execPath, fileURLToPath(import.meta.url), '--quick', ...(jobs > 1 ? ['--jobs', String(jobs)] : [])], envv, 900);
     const out = splitlines(text.trim());
     const fails = out.filter((line) => line.startsWith('[FAIL]'));
     const ok = eq(!!(rc === 1 && !hasStack(out) && out.length && out.at(-1).startsWith('FAILED') && fails.length), true);
@@ -1075,7 +1085,8 @@ export async function main(argv) {
   STORE = a.store ?? STORE;
   process.env.OM_MENU_STORE = STORE;
   if (a.write_notes && (a.quick || a.full || a.mutants)) a.error('--write-notes pins the default matrix: not with --quick, --full or --mutants');
-  if (a.mutants) return run_mutants();
+  if (a.mutants && a.full) a.error('--mutants runs the quick matrix under each mutant: not with --full');
+  if (a.mutants) return run_mutants(jobs);
   if (a.write_notes && !process.env.OM_NOTES_DIR) a.error('--write-notes: needs OM_NOTES_DIR (the directory to write check_menu_notes.txt in)');
   try {
     return await check(a.quick ? 'quick' : a.full ? 'full' : 'default', !!a.write_notes);
@@ -1086,4 +1097,4 @@ export async function main(argv) {
 }
 
 if (!isMainThread && workerData?.entry === 'check_menu') workerMain();
-else if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_menu.mjs', main);
+else if (import.meta.url === mainUrl()) runMain('check_menu.mjs', main);

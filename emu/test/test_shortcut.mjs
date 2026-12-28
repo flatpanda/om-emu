@@ -4,7 +4,9 @@
 //                    entry for 0x1224 (group 1 byte 0 bit 6, type 2, polarity 0); after the start and a half press the
 //                    GUI is not on the Colour Profile page, and a press of shortcut takes it to
 //                    SS_MENU_LV/ID_ST_PROFILE_SELECT_MENU (the page Caduceus E-P7's FILM_DOWN_CRASH.md opens with the
-//                    Shortcut button). E143 (bin/test.mjs's process): the row is not wired and a press is refused
+//                    Shortcut button); with the Profile Control switch (control profile_control) at 1 the same press
+//                    opens another page, and the creative dial's input is refused with the switch's name; the switch
+//                    keeps its place over a power-off. E143 (bin/test.mjs's process): the row is not wired and a press is refused
 //                    with its reason.
 //   node emu/test/test_shortcut.mjs           (OM_EMU_MODEL=E142 for the E-P7)
 export const PROFILE_PAGE = 'SS_MENU_LV/ID_ST_PROFILE_SELECT_MENU';
@@ -34,6 +36,17 @@ export async function shortcutSession() {
     ok(before?.ok && before.gui !== PROFILE_PAGE, `${MODEL} control: before the press the GUI is ${before?.gui} (${before?.error ?? 'ok'})`);
     const r = s.step('shortcut');
     ok(r.ok && r.gui === PROFILE_PAGE, `${MODEL}: shortcut -> ${r.gui} (want ${PROFILE_PAGE}; ${r.error ?? 'ok'})`);
+    let no = null;                                  // (not a step of the script, which a refused one ends)
+    try { s.player.run_input({ type: 'switch', id: 'creative_dial', value: 1 }); } catch (e) { no = e.message; }
+    ok(/0x1906 is one two-state switch on E142, not a dial \(control profile_control\)/.test(no ?? ''), `${MODEL}: the creative dial's input: ${no}`);
+    s.run(['menu', 'wait:1000', 's1', 'wait:1000']);
+    const turned = s.step('switch:profile_control=1');
+    s.run(['wait:1000', 's1', 'wait:1000']);
+    const other = s.step('shortcut');
+    ok(turned.ok && other.ok && other.gui !== PROFILE_PAGE && other.gui !== before.gui, `${MODEL}: shortcut with the Profile Control switch at 1 -> ${other.gui} (${turned.error ?? other.error ?? 'ok'})`);
+    s.step('power:off');
+    const on = s.step('restart');
+    ok(on.ok && on.carried?.profile_control === 1, `${MODEL}: the switch over a power-off: ${JSON.stringify(on.carried)} ${on.error ?? ''}`);
   } finally {
     s.close();
   }

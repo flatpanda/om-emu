@@ -48,6 +48,7 @@
 // +0x76c..+0x778 too and is refused there. Any other register, width or value, a debugger write, a start while powered
 // down or while a run is in progress are UNKNOWN as well. Built by the machine on a board that gives imgsat
 // (src/machine.mjs); passive until the firmware writes it.
+import { asked } from './imgreq.mjs';
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
@@ -85,7 +86,7 @@ export class ImgSat {
     clock.add({ next: () => this.due, fire: (at) => this.complete(at) });
   }
   unknown(kind, off, size, value, dbg, why = '') {
-    if (!dbg) this.m.stderr(`om-emu: om1.imgsat UNKNOWN ${kind} ${hex8(this.cfg.base + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}`);
+    if (!dbg) this.m.stderr(`om-emu: om1.imgsat UNKNOWN ${kind} ${hex8(this.cfg.base + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}${asked(this.m)}`);
     throw BUS;
   }
   busy() { return this.due !== Infinity; }

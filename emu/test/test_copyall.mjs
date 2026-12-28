@@ -87,7 +87,7 @@ export async function copyAllSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL, openVolume, SdCard, player, files, off, desk } = await bench();
-  if (!COPY_ALL.has(MODEL)) return { checks, bad, notes };
+  if (!COPY_ALL.has(MODEL)) { ok(false, `${MODEL}: not a body of this test (${[...COPY_ALL].join(', ')})`); return { checks, bad, notes }; }
   // a blank card formatted by the lab in a first session's slot 1 (the lab formats slot 1's card alone)
   const card2 = new SdCard(), card1 = new SdCard();
   let pl = player(card2);
@@ -178,7 +178,7 @@ export async function copyBackSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL, openVolume, SdCard, player, files, off, desk } = await bench();
-  if (!COPY_ALL.has(MODEL)) return { checks, bad, notes };
+  if (!COPY_ALL.has(MODEL)) { ok(false, `${MODEL}: not a body of this test (${[...COPY_ALL].join(', ')})`); return { checks, bad, notes }; }
   const { openCardFs, cardDevice } = await import('../src/lab/cardfs.mjs');
   const same = (a, b) => a.size === b.size && [...a].every(([n, h]) => b.get(n) === h);
   // (3 GiB each: one FILL.BIN takes such a card's whole space, and S-SASICFILE wants the two cards of one capacity)

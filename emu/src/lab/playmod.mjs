@@ -1,9 +1,11 @@
-// The play module natively under control camapp 3 (docs/hle-gaps/4.8.md 4.8.11, 4.8.13, 4.8.18; E143, E146 and E147, the
-// Player's camapp_play_native, off by default): segment 9's PLAY tasks take the HLS play components' requests on
-// PLAY_EXEC themselves, load the picture's file from the card, parse its Exif and JPEG headers and ask the image
-// library for the view's decode, which runs natively on the pipeline block's model (src/dev/imgpipe.mjs). Addresses
-// are E143's (D unless tagged); on E146 and E147 the tasks' id words and the decode's calls and request layout are the
-// rules' (src/fw/facts.mjs playTasks, playDecode: fact 'play.tasks', 'play.decode'), the data the port's (A()).
+// The play module natively under control camapp 3 (docs/hle-gaps/4.8.md 4.8.11, 4.8.13, 4.8.18; E143, E146, E147 and,
+// since docs/model-survey.md finding 213, the thirteen bodies of the E144 family's boards, whose block is
+// src/dev/imgpipeold.mjs; the Player's camapp_play_native, on there with camapp 3 unless told otherwise): segment 9's PLAY tasks take the HLS play components'
+// requests on PLAY_EXEC themselves, load the picture's file from the card, parse its Exif and JPEG headers and ask the
+// image library for the view's decode, which runs natively on the pipeline block's model (src/dev/imgpipe.mjs).
+// Addresses are E143's (D unless tagged); on E146 and E147 the tasks' id words and the decode's calls and request
+// layout are the rules' (src/fw/facts.mjs playTasks, playDecode: fact 'play.tasks', 'play.decode'), the data the port's
+// (A()).
 //
 //   H-PLAYSTART  the play module's six tasks started with act_tsk in USTART5's order (task 39, 0x501e9e94: after its
 //                waits for the stages 8, 9 and 10, 0x501e9ec0..0x501e9ef2, and its calls 0x518f724a and 0x50155412,
@@ -25,26 +27,31 @@
 //                stop 0x518be87b with its fade in ms (kept at 0x62ce0818), 4 an abort, 8 progress (0x518bee04). A stop
 //                sends command 70 with a fade of 0 or 1000 ms (0x518bed3d) and waits for bit 1 too; then command 73
 //                (0x518bed9a) and the player's close. Bit 1 needs the driver's own end of a sound (A-AUDIO-3)
+//   H-MOVESTART  the movie editor behind it (MoviePlayer; docs/hle-gaps/4.8.md 4.8.59): USTART5's call of its init and
+//                its starts of MOVE_MAIN, MOVE_VIDEO, MOVE_AUDIO, MOVE_TRIM, MOVE_FILEREAD, MOVE_FILEWRITE and
+//                MOVE_TIMELAPSE, between H-MOVPSTART's two groups, each then waiting. The synchronous sends to
+//                MOVE_MAIN's queue, and those one of these tasks makes to another's, go to them (owns). The mutant
+//                no-movestart leaves them out (test_playmovie.mjs's control)
 //   H-MOVPSTART  the movie player (MoviePlayer below; docs/hle-gaps/4.8.md 4.8.46), with CPUs 1 and 2 native: USTART5's
 //                call of its init (0x501ea271 -> 0x518ccee0) and its starts through OlyTaSt, MOVP_MAIN (71, entry
 //                0x518ccf32), MOVP_VIDEO (72), MOVP_AUDIO (73) and, on CPU 2, MOVP_ASB (0x2014) at 0x501ea278..
 //                0x501ea2e3, and the six AV middleware starts right behind the AV init's call (H-CPU1AVM), AVM_COM0
 //                (0x8096), AVM_COM2, AVM_A0, AVM_V0, AVM_A2 and AVM_V2 at 0x501ea3c9..0x501ea46a: movp_open's second
 //                half asks AVM_COM0 (queue word 0x60042d0e) and waits for its answer without a timeout (X). Made from
-//                the lab task after H-PLAYSTART, each then waiting; what USTART5 does between them (the MOVE_* starts)
-//                is not run. The API's requests (the synchronous send 0x518d8f9e to the queue of the word 0x6004331c)
-//                go to MOVP_MAIN and are recorded; the player's own synchronous sends to MOVP_AUDIO (the word 0x60043318:
+//                the lab task after H-PLAYSTART, each then waiting; between them the MOVE_* starts (H-MOVESTART).
+//                The API's requests (the synchronous send 0x518d8f9e to the queue of the word 0x6004331c) go to
+//                MOVP_MAIN and are recorded; the player's own synchronous sends to MOVP_AUDIO (the word 0x60043318:
 //                0x518d4be4, and 0x518c1150 at the sound's first data, whose callback starts the output) and to
-//                MOVP_ASB (0x60043696, 0x518c101c) go to those tasks. The AV framework's thread pool (AVMDL_THREAD00..20,
-//                cpu1.mjs AV_ON_DEMAND), which AVM_CPUSW starts for the open, and the sinks' clock (task 0x1040, entry
-//                0x5166a26d: its loop 0x5167c90b waits for the cyclic handler's wake-ups and calls the sinks back) are
-//                allowed on CPU 1. The view needs no picture
-//                of the stream: the file's own thumbnail is shown. Play Movie (movp_run, command 5) flushes a
-//                cache at 0x50528cf8 (called at 0x5175164e; src/dev/bus.mjs, A-NACH-1), checks the file's form (a
-//                file it does not take ends in ID_ST_MOVIE_WARNING; docs/hle-gaps/4.8.md 4.8.54), has the
-//                decoder read the first picture's headers and make each picture (src/dev/vdec.mjs S-VDEC), scales it
-//                (src/dev/imgpipe.mjs, A-IMGPIPE-25), shows one at each tick of its own timer (0x518c2941) and is back
-//                at the movie's view after the last (X; 4.8.57)
+//                MOVP_ASB (0x60043696, 0x518c101c) go to those tasks. The AV framework's thread pool
+//                (AVMDL_THREAD00..20, cpu1.mjs AV_ON_DEMAND), which AVM_CPUSW starts for the open, and the sinks' clock
+//                (task 0x1040, entry 0x5166a26d: its loop 0x5167c90b waits for the cyclic handler's wake-ups and calls
+//                the sinks back) are allowed on CPU 1. The view needs no picture of the stream: the file's own
+//                thumbnail is shown. Play Movie (movp_run, command 5) flushes a cache at 0x50528cf8 (called at
+//                0x5175164e; src/dev/bus.mjs, A-NACH-1), checks the file's form (a file it does not take ends in
+//                ID_ST_MOVIE_WARNING; docs/hle-gaps/4.8.md 4.8.54), has the decoder read the first picture's headers
+//                and make each picture (src/dev/vdec.mjs S-VDEC), scales it (src/dev/imgpipe.mjs, A-IMGPIPE-25), shows
+//                one at each tick of its own timer (0x518c2941) and is back at the movie's view after the last (X;
+//                4.8.57)
 //   S-IMGPIPE    the view's decode, the image library's request the play module makes: the library's issue
 //                0x5048f331 and its wait 0x5048f6e4, called only by the play module, from
 //                play_img_make_view_division (0x518b44fc: 0x518b478b, 0x518b4799) and the decode before it
@@ -119,23 +126,24 @@ const playModule = (tasks, d, dht) => ({
 });
 const CIC_INIT = 0x51017051;     // the RAW codec's module init (src/lab/rec.mjs RECRAW_E143)
 const WAI = 4;
+const PLAY_OPEN = 6, OPEN_IMG1 = 8;   // DISPLAY's command that opens playback, and its request's place for IMG1 (display_message)
 // the play module runs natively where the rules read its start and its decode and the board has the pipeline block the
-// decode runs on: E143, E146 and E147. The rules read both on the E144 family too, and the start on the E118 family
-// (docs/model-survey.md finding 193); their blocks are others (the E144 family's: src/dev/imgpipeold.mjs), and what the
-// session needs besides is not there yet
-export const PLAY_NATIVE = ON_LAB_MODEL || (boardKnows('imgpipe') && valueAt(FACTS[MODEL], 'play.tasks') !== undefined && valueAt(FACTS[MODEL], 'play.decode') !== undefined);
+// decode runs on: E143, E146 and E147, and the thirteen bodies with src/dev/imgpipeold.mjs (docs/model-survey.md
+// findings 193 and 213). On the E118 family the rules read four tasks' starts and no decode
+export const PLAY_NATIVE = ON_LAB_MODEL || ((boardKnows('imgpipe') || boardKnows('imgpipeold')) && valueAt(FACTS[MODEL], 'play.tasks') !== undefined && valueAt(FACTS[MODEL], 'play.decode') !== undefined);
 
 export class PlayModule {
   // session: the play session; camapp: its camera application (src/lab/camapp.mjs), under control camapp 3
   constructor(session, camapp) {
-    if (!PLAY_NATIVE) throw new PlayModError(`the play module natively (camapp_play_native): ${MODEL}'s rules read no play.tasks or play.decode (src/fw/facts.mjs playTasks, playDecode), or its board has no pipeline block (src/fw/board.mjs imgpipe)`);
+    if (!PLAY_NATIVE) throw new PlayModError(`the play module natively (camapp_play_native): ${MODEL}'s rules read no play.tasks or play.decode (src/fw/facts.mjs playTasks, playDecode), or its board has no pipeline block (src/fw/board.mjs imgpipe, imgpipeold)`);
     this.s = session; this.lab = session.lab; this.ca = camapp;
     this.P = playModule(fact('play.tasks', PLAY_TASKS_E143), fact('play.decode', PLAY_DECODE_E143), fact('play.dht', PLAY_DHT_E143));
-    this.unit = this.lab.sim.m.devices.imgpipe ?? null;      // S-IMGPIPE (src/dev/imgpipe.mjs)
-    if (!this.unit) throw new PlayModError('the play module natively: the board has no pipeline block (src/fw/board.mjs imgpipe)');
+    this.unit = this.lab.sim.m.devices.imgpipe ?? this.lab.sim.m.devices.imgpipeold ?? null;      // S-IMGPIPE, or S-IMGPIPEOLD on the older boards
+    if (!this.unit) throw new PlayModError('the play module natively: the board has no pipeline block (src/fw/board.mjs imgpipe, imgpipeold)');
     this.tids = [];                // H-PLAYSTART: [tid, name] as started
     this.decodes = [];             // each request at the issue {from, src, format, width, height, dst, ...}
     this.waits = 0;
+    this.rows_off = 0;             // H-REQEND: the through image's vertical scaler taken off at playback's opening
     this.movie = null;             // H-MOVPSTART: the movie player, once started
     this._dht = null;
   }
@@ -169,6 +177,18 @@ export class PlayModule {
     };
     const x = axis(rec.area_width, rec.dst_width), y = axis(rec.area_height, rec.dst_height);
     return { ratio: [x[0], y[0]], codes: [x[1], y[1]] };
+  }
+  // H-REQEND. A message DISPLAY takes, before its handler runs (play.mjs on_display_message): with command 6 the
+  // application opens planes on the display, playback's picture among them: its request's +8 then names IMG1's (X; the
+  // AF frame's plane alone, which E130 opens at its first S1, has only +16). H-REQ's request, the harness's own size for the scene's frame, may
+  // have IMG1 scaled vertically. On the bodies whose attach of a still picture leaves that scaler alone (fact
+  // 'play_rows', D) the picture would be drawn through it, so the harness ends its request with the firmware's own
+  // setter; that the camera's through image does not scale there, or ends so, is I. True when it called the firmware
+  display_message([, , cmd, block]) {
+    const { s, lab } = this, fn = valueAt(FACTS[MODEL], 'play_rows') ?? null;
+    if (cmd !== PLAY_OPEN || fn === null || s.lv === null || !(lab.sim.u32((block >>> 0) + OPEN_IMG1) >>> 0) || !lab.img_rows_off(s.lv.device, fn)) return false;
+    this.rows_off += 1;
+    return true;
   }
   // The decode's requests at the issue and the wait: recorded, and run natively on the block's model (S-IMGPIPE).
   // The frames the block's runs wrote are those the display may show unscaled (src/lab/display.mjs img_edge)
@@ -241,12 +261,16 @@ export class PlayModule {
 // cpu1.mjs startsFor): each name once, each group's starts one after the other as USTART5 has them, MOVP_MAIN's right
 // behind the init's `call d32` (E143 0x501ea271) and AVM_COM0's right behind the AV init's (AV_INIT_SITE), so no
 // address of theirs is given here; MOVP_QUEUE is the id word MOVP_MAIN receives by (0x518ccfcc, 0x518ccfed, D)
-const MOVP_STARTS = ['MOVP_MAIN', 'MOVP_VIDEO', 'MOVP_AUDIO', 'MOVP_ASB'], AVM_STARTS = ['AVM_COM0', 'AVM_COM2', 'AVM_A0', 'AVM_V0', 'AVM_A2', 'AVM_V2'];
+const MOVP_STARTS = ['MOVP_MAIN', 'MOVP_VIDEO', 'MOVP_AUDIO', 'MOVP_ASB'];
+const MOVE_STARTS = ['MOVE_MAIN', 'MOVE_VIDEO', 'MOVE_AUDIO', 'MOVE_TRIM', 'MOVE_FILEREAD', 'MOVE_FILEWRITE', 'MOVE_TIMELAPSE'];
+const AVM_STARTS = ['AVM_COM0', 'AVM_COM2', 'AVM_A0', 'AVM_V0', 'AVM_A2', 'AVM_V2'];
 const MOVP_QUEUE = A(0x6004331C), CALL_D32 = 0xDD, CALL_LEN = 7;
 export class MoviePlayer {
   constructor(pm) {
     this.s = pm.s; this.lab = pm.lab; this.ca = pm.ca;
     this.queue = null;             // MOVP_MAIN's request queue
+    this.move = null;              // MOVE_MAIN's, once its tasks are started
+    this.editors = new Set();      // the entries of the movie editor's tasks (MOVE_*)
     this.sender = null;            // where the player's synchronous send returns to, learned from the API's first request
     this.tids = [];                // [id, name] as started
     this.requests = [];            // the API's requests {cmd, from, lab_ns}
@@ -270,12 +294,14 @@ export class MoviePlayer {
     const lab = this.lab, sim = lab.sim, s = this.s, id16 = (a) => { const b = sim.read(a, 2); return b[0] | b[1] << 8; };
     const movp = this.group(MOVP_STARTS, "the movie player's init"), avm = this.group(AVM_STARTS, "the AV middleware's init");
     if (avm.at !== AV_INIT_SITE) throw new PlayModError(`H-MOVPSTART: ${AVM_STARTS[0]}'s start is behind ${h8(avm.at)}, not the AV init's call ${h8(AV_INIT_SITE)}`);
-    lab.call(movp.init, null, null, movp.frame, 2000000);
-    s.settle('H-MOVPSTART init');
-    for (const { word, name } of [...movp.rows, ...avm.rows]) {
+    const move = s.opts.mutant === 'no-movestart' ? null : this.group(MOVE_STARTS, "the movie editor's init");
+    for (const [g, what] of [[movp, 'H-MOVPSTART'], [move, 'H-MOVESTART']]) if (g) { lab.call(g.init, null, null, g.frame, 2000000); s.settle(`${what} init`); }
+    if (move) this.ca.module_queues.delete(this.move = this.ca.move_queue);
+    for (const { word, name } of [...movp.rows, ...(move?.rows ?? []), ...avm.rows]) {
       const id = id16(word), core = (id >> 12) & 3, k = this.kernel(core), entry = k.entry(id);
       if (![0, 2].includes(core) || entry === null || k.state(id) !== 0x10) throw new PlayModError(`H-MOVPSTART: ${name}'s id word ${h8(word)} names task 0x${id.toString(16)}, which is not a dormant task of CPU 0 or 2`);
       const known = core === 0 || CPU2_TASKS.has(entry);
+      if (move?.rows.some((x) => x.name === name)) this.editors.add(entry);
       if (core === 0) lab.lt.allow.add(entry);
       else if (!known) CPU2_TASKS.set(entry, name);
       try {
@@ -300,7 +326,12 @@ export class MoviePlayer {
   }
   // whether a synchronous send is the player's: the API's to MOVP_MAIN, or one to MOVP_AUDIO or MOVP_ASB, which its code
   // makes through the same function 0x518d8f49 (D), so it returns to the same address
-  owns(q, r) { return q === this.queue || (this.sender !== null && r.mdr >>> 0 === this.sender); }
+  owns(q, r) {
+    if (q === this.queue || (this.sender !== null && r.mdr >>> 0 === this.sender)) return true;
+    if (this.move === null) return false;
+    // (the editor's own: MOVE_MAIN's requests, and what one of its tasks sends to another task's queue)
+    return q === this.move || (!this.ca.module_queues.has(q) && this.editors.has(this.lab.nk.running_entry()));
+  }
   // one request of the API (d1 the command, 0 open, 1 close, 2 file information, D) on its way to MOVP_MAIN, or one of
   // the player's own to its sound tasks
   request(q, r) {
@@ -312,8 +343,9 @@ export class MoviePlayer {
   endless() {
     if (![10, 11, 12].includes(this.requests.at(-1)?.cmd)) return null;
     return '. The movie player looks for a picture of the movie shown and finds none. A movie recorded with om-emu v2026.12.27 or earlier cannot be stepped or searched: '
-      + 'record it again, or only play it from start to end. A movie longer than about 40 s at 4K, or 2 min 40 s at 1920 x 1080, can stop here too';
+      + 'record it again, or only play it from start to end';
   }
 }
-// the stand-ins the native play module uses, in place of S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW (src/lab/player.mjs)
-export const PLAY_NATIVE_STAND_INS = ['H-PLAYSTART', 'S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2', 'A-JPEGDHT-1'];
+// the stand-ins the native play module uses, in place of S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW (src/lab/player.mjs,
+// which lists the older boards' block by its runs)
+export const PLAY_NATIVE_STAND_INS = ['H-PLAYSTART', ...(boardKnows('imgpipeold') ? [] : ['S-IMGPIPE', 'A-IMGPIPE-1', 'A-IMGPIPE-2']), 'A-JPEGDHT-1'];

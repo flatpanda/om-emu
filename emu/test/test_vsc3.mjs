@@ -12,11 +12,14 @@
 //     refused (ORDER), an unwritten one too (UNWRITTEN)
 //   each of the six order codes: which plane shows where all three, and where OSD2 and OSD3, hold an opaque pixel
 //   the EVF's scaler (0x11, 0x9fc, 0, 0x9fc): the canvas's corners at the area's, a scaler word +8 refused
+//   IMG2 in format 3 (Color Creator's) at 1:1; scaled it is refused with a pixel that is not transparent
+//     (RSZ_UNMODELLED), and with the opt-in A-IMGARGB-2 drawn, each stored byte half-way (docs/hle-gaps/4.2.md 4.2.28)
 //   the format words 0x1b0 / 0x111 and 0x1b4 / 0x11 (MIX_UNOBSERVED otherwise), a level 0 not drawn (PLANC_ZERO), the
 //     EVF's level 0xb2 drawn, nothing composed before the first frame (NOT_LATCHED), a plane whose level word is
 //     unwritten skipped (UNWRITTEN)
 // and on E118's board (BOARD.vsc.levels false: its code names no level word, src/fw/facts.mjs vscLevels) a plane drawn
-// at the full level with no level word written, its ASSUMED bit set and noted. On both boards the line compare
+// at the full level with no level word written, its ASSUMED bit set and noted, and Color Creator's IMG2 with its
+// control word's level 0 too (on E122 drawn at the level the word has). On both boards the line compare
 // (BOARD.vsc.line_irq): INTST1 bit 4 and the channel's IRQ as the scan reaches the line in +0x260, once a frame, none
 // while INTEN1 does not hold the bit or for a line past the frame's end.
 // The model is fixed when src/ is imported, so the cases run in a child per board: OM_EMU_MODEL=E122, then E118.
@@ -129,6 +132,34 @@ async function child() {
     reg(0x260, 600); reg(0x00C, 0x10);
     at(2 * 495 * 1000);
     ok(!st(), 'line 600: raised past the frame of 495 lines');
+  }
+  // IMG2 format 3 (Color Creator): 0x301000 on E118 (levels false -> full level + ASSUMED bit 1 << 1), 0x301100 on E122
+  {
+    const t = fresh(), BUF = 0xA1080000, STRIDE = 1024;
+    tft(t, BOARD.vsc.levels);
+    const px = new Uint8Array(STRIDE * 4);
+    px.set([255, 0, 0, 255], 0); px.set([0, 0, 255, 0], 4);
+    t.m.dbgWrite(BUF, px);
+    t.reg(0x030, 0x10); t.reg(0x03C, BUF); t.reg(0x054, STRIDE / 64);
+    t.reg(0x0B0, (40 << 16) | 4); t.reg(0x0B4, (18 << 16) | 18); t.reg(0x0B8, 4);
+    t.reg(0x198, BOARD.vsc.levels ? 0x301100 : 0x301000);
+    const r = t.compose();
+    const RED_BT601 = ((128 + ((32768 * 255) >> 16)) & 0xFF) << 16 | ((128 + ((-11056 * 255) >> 16)) & 0xFF) << 8 | ((19595 * 255) >> 16) & 0xFF;
+    ok(r.status === 0 && r.drawn === (1 << 1) && !r.errors.length, `IMG2 format 3: status ${r.status} drawn ${hex(r.drawn)} ${JSON.stringify(r.errors)}`);
+    ok(r.px(10, 10) === RED_BT601 && r.px(11, 10) === BG, `IMG2 pixels: ${hex(r.px(10, 10))} ${hex(r.px(11, 10))}`);
+    ok(Boolean(r.assumed & (1 << 1)) === !BOARD.vsc.levels, `IMG2 assumed: ${hex(r.assumed)}`);
+    ok(r.notes.some((n) => n.kind === V.NOTE.ASSUMED && n.off === 0x198) === !BOARD.vsc.levels, `IMG2 assumed, noted: ${JSON.stringify(r.notes)}`);
+    // twice its size: half-way from the red pixel to the cleared one, whose green counts too (each byte on its own)
+    t.reg(0x118, 0x11); t.reg(0x11C, 0x800); t.reg(0x124, 0x800);
+    const no = t.compose();
+    ok(no.skipped === 1 << 1 && no.errors.some((e) => e.code === V.E.RSZ_UNMODELLED && e.off === 0x118), `scaled: skipped ${hex(no.skipped)} ${JSON.stringify(no.errors)}`);
+    t.v.dbg[V.chanDbg(0, V.CH.ASSUME2)] = 4;
+    const yes = t.compose(), half = [16, 8, 0].reduce((x, sh) => {
+      const top = [((19595 + 38470) * 128) >> 16, 128 + (((-11056 - 21712) * 128) >> 16), 128 + (((32768 - 27440) * 128) >> 16)][sh / 8];
+      return x | ((top * 128 + (BG >>> sh & 0xFF) * 127 + 127) / 255 | 0) << sh;
+    }, 0);
+    ok(yes.status === 0 && yes.drawn === 1 << 1 && !yes.errors.length && t.v.argbScaled() === 1, `scaled with A-IMGARGB-2: status ${yes.status} drawn ${hex(yes.drawn)}, counted ${t.v.argbScaled()}, ${JSON.stringify(yes.errors)}`);
+    ok(yes.px(10, 10) === RED_BT601 && yes.px(11, 10) === half && yes.px(12, 10) === BG && yes.px(10, 12) === BG, `its pixels ${[[10, 10], [11, 10], [12, 10], [10, 12]].map(([x, y]) => hex(yes.px(x, y)))}, want ${hex(RED_BT601)}, ${hex(half)}, ${hex(BG)}`);
   }
   if (!BOARD.vsc.levels) {
     const r = unleveled();
@@ -272,22 +303,9 @@ async function child() {
     t.reg(0x2E8, 0xB2); t.reg(0x1B0, 0x111111);
     r = t.compose();
     ok(r.mix === 1 && r.errors.some((e) => e.code === V.E.MIX_UNOBSERVED && e.off === 0x1B0 && e.value === 0x111111) && r.drawn === 1 << 5, `0x1b0 0x111111: mix ${r.mix} ${JSON.stringify(r.errors)}`);
-  }
-  // IMG2 format 3 (Color Creator): 0x301000 on E118 (levels false -> full level + ASSUMED bit 1 << 1), 0x301100 on E122
-  {
-    const t = fresh(), BUF = 0xA1080000, STRIDE = 1024;
-    tft(t);
-    const px = new Uint8Array(STRIDE * 4);
-    px.set([255, 0, 0, 255], 0); px.set([0, 0, 255, 0], 4);
-    t.m.dbgWrite(BUF, px);
-    t.reg(0x030, 0x10); t.reg(0x03C, BUF); t.reg(0x054, STRIDE / 64);
-    t.reg(0x0B0, (40 << 16) | 4); t.reg(0x0B4, (18 << 16) | 18); t.reg(0x0B8, 4);
-    t.reg(0x198, BOARD.vsc.levels ? 0x301100 : 0x301000);
-    const r = t.compose();
-    const RED_BT601 = ((128 + ((32768 * 255) >> 16)) & 0xFF) << 16 | ((128 + ((-11056 * 255) >> 16)) & 0xFF) << 8 | ((19595 * 255) >> 16) & 0xFF;
-    ok(r.status === 0 && r.drawn === (1 << 1) && !r.errors.length, `IMG2 format 3: status ${r.status} drawn ${hex(r.drawn)} ${JSON.stringify(r.errors)}`);
-    ok(r.px(10, 10) === RED_BT601 && r.px(11, 10) === BG, `IMG2 pixels: ${hex(r.px(10, 10))} ${hex(r.px(11, 10))}`);
-    ok(Boolean(r.assumed & (1 << 1)) === !BOARD.vsc.levels, `IMG2 assumed: ${hex(r.assumed)}`);
+    t.reg(0x1B0, 0x111); t.reg(0x1B4, 0x10);
+    r = t.compose();
+    ok(r.mix === 2 && r.errors.some((e) => e.code === V.E.MIX_UNOBSERVED && e.off === 0x1B4 && e.value === 0x10) && r.drawn === 1 << 5, `0x1b4 0x10: mix ${r.mix} ${JSON.stringify(r.errors)}`);
   }
   return { checks, bad };
 }

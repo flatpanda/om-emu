@@ -7,8 +7,10 @@
 // the port map (src/fw/model.mjs A, fact) for the string getter, the SD medium word and section 6's end, and the stock
 // block (checks/lib/env.mjs) for the reader and the broken-sec6 control.
 //   caduceusUnits   (firmware-free) the pin checks on made-up folders: a file whose digest differs from its pin, a
-//                   pinned file missing, a release folder with no pin (reported, not failed), an observation that
-//                   differs from its pin in one field
+//                   pinned file missing, a release folder with no pin in caduceus-releases.json (reported, not
+//                   failed; under --strict it runs too and needs its pin in caduceus-strict.json), an observation
+//                   that differs from its pin in one field, a flow without a pin that stopped, a folder without its
+//                   patch.json
 //   caduceusSession (E147: bin/test.mjs runs it in a child with OM_EMU_MODEL=E147) per release folder of
 //                   $OM_CADUCEUS/releases: its files against the pins (test/fixtures/caduceus-releases.json: each
 //                   file's sha256, no bytes), the reader's main_sha256 before and after and its counts, then its flow
@@ -35,8 +37,8 @@
 //                   open after it, its observations against the same pins, and its strict findings against
 //                   test/fixtures/caduceus-strict.json (strictPin: per release the sites by class, how many lie on
 //                   patched bytes, their address span, the sites not on patched bytes in full and a digest of the
-//                   whole list); the folders without a flow pin run too, on their default flow, their strict
-//                   findings alone checked
+//                   whole list); the folders without a flow pin run too, on their default flow: it must reach its
+//                   end, and their strict findings are checked
 //   caduceusSession with part [i, n] (--part i/n; bin/test.mjs runs n blocks): every n-th release folder from the i-th
 //                   on, in release order: its files, its reader and its flow; what is of all of them (the folders
 //                   without a pin or absent, a pin with one digit changed) in part 1, the broken-sec6 control in
@@ -103,6 +105,19 @@ export function observationFindings(version, want, got) {
   return out;
 }
 
+// A flow's observations: against its pin, or without one that the flow ran to its end (flowRun returns what it had
+// observed when a step failed, with the step's error)
+export function flowFindings(version, pin, observed) {
+  if (pin) return observationFindings(version, pin.expect, observed);
+  return observed.error || observed.open !== 'ok' ? [`${version}: the default flow stopped: ${observed.error ?? 'not opened'}`] : [];
+}
+// The folders without a flow pin under strict: {run: [...], missing: [...] pinned there and without their patch.json,
+// not_run: [...] with no pin there either}. has(version): the folder has a patch.json
+export function strictPlan(unpinned, pins, has) {
+  const without = unpinned.filter((v) => !has(v));
+  return { run: unpinned.filter(has), missing: without.filter((v) => Object.hasOwn(pins, v)), not_run: without.filter((v) => !Object.hasOwn(pins, v)) };
+}
+
 export function caduceusUnits() {
   const t = tester(), { ok } = t;
   const files = { 'v1/patch.json': sha(new TextEncoder().encode('one')), 'v1/LOOKS.BIN': sha(new TextEncoder().encode('two')) };
@@ -141,6 +156,14 @@ export function caduceusUnits() {
   const recount = strictPin(strictSites({ ...doc, findings: doc.findings.map((f) => ({ ...f, n: f.n + 1 })) }));
   const moved = strictPin(strictSites({ ...doc, findings: doc.findings.map((f, i) => (i ? f : { ...f, addr: '0xa0f4b988' })) }));
   ok(recount.digest === sp.digest && moved.digest !== sp.digest, `strictPin's digest: counts left out (${recount.digest}), an address moved told apart (${moved.digest} vs ${sp.digest})`);
+  // a release without a flow pin: its default flow must reach the end; with a pin the pin alone decides
+  const ran = { open: 'ok', title: 'x' }, cut = { ...ran, error: 'step 9 (card-ls): no card' };
+  ok(flowFindings('v2', undefined, ran).length === 0 && same(flowFindings('v2', undefined, cut), ['v2: the default flow stopped: step 9 (card-ls): no card'])
+    && flowFindings('v2', undefined, {}).length === 1 && flowFindings('v2', { expect: ran }, ran).length === 0 && flowFindings('v2', { expect: ran }, cut).length === 1 && flowFindings('v2', { expect: cut }, cut).length === 0,
+    `flowFindings: ${JSON.stringify([flowFindings('v2', undefined, cut), flowFindings('v2', undefined, {}), flowFindings('v2', { expect: ran }, cut)])}`);
+  // the folders without a flow pin under strict: one without its patch.json fails when pinned there, else is not run
+  const plan2 = strictPlan(['v1', 'v2', 'v3', 'v4'], { v1: {}, v2: {} }, (v) => v === 'v1' || v === 'v3');
+  ok(same(plan2, { run: ['v1', 'v3'], missing: ['v2'], not_run: ['v4'] }), `strictPlan: ${JSON.stringify(plan2)}`);
   return t;
 }
 
@@ -357,10 +380,15 @@ export async function caduceusSession({ strict = false, part = null } = {}) {
     const r = spawnSync(process.execPath, [path.join(EMU, 'bin/card.mjs'), 'new', path.join(tmp, 'blank.omsd'), '--model', 'E147'], { encoding: 'utf8', timeout: 120000 });
     ok(r.status === 0, `card.mjs new: rc ${r.status} ${r.stderr.slice(0, 300)}`);
     const jobs = Math.max(1, Number(process.env.OM_CADUCEUS_JOBS) || 3);
-    // with strict, the folders without a pin too (their default flow; the strict findings alone are checked)
+    // with strict, the folders without a pin too (their default flow: that it ends, and the strict findings)
     const strictPins = strict ? JSON.parse(fs.readFileSync(STRICT_PINS, 'utf8')).releases : null;
     if (strict && first) for (const v of folderPlan(fs.readdirSync(dir), strictPins).absent) if (!plan.absent.includes(v)) not_run.push([`${v} strict`, `pinned, but not in ${dir}`]);
-    if (strict) runnable.push(...plan.unpinned.filter((v) => mine.has(v) && fs.existsSync(path.join(dir, v, 'patch.json'))));
+    if (strict) {
+      const sp = strictPlan(plan.unpinned.filter((v) => mine.has(v)), strictPins, (v) => fs.existsSync(path.join(dir, v, 'patch.json')));
+      runnable.push(...sp.run);
+      sp.missing.forEach((v) => ok(false, `${v} strict: ${v}/patch.json is pinned but missing`));
+      sp.not_run.forEach((v) => not_run.push([`${v} strict`, `no patch.json in ${path.join(dir, v)}`]));
+    }
     const one = (v) => new Promise((done) => {
       const c = spawn(process.execPath, [SELF, '--release', v, '--tmp', tmp, ...(strict ? ['--strict'] : [])], { env: { ...process.env, OM_EMU_MODEL: 'E147' } });
       let o = '', e = '';
@@ -374,7 +402,7 @@ export async function caduceusSession({ strict = false, part = null } = {}) {
       let res = null;
       try { res = JSON.parse(o.trim().split('\n').at(-1)); } catch { /* reported below */ }
       if (rc !== 0 || !res) { ok(false, `${v}: the flow's process exited ${rc}: ${(o + e).trim().split('\n').slice(-5).join(' | ')}`); continue; }
-      const f = pins[v] ? observationFindings(v, pins[v].expect, res.observed) : [];
+      const f = flowFindings(v, pins[v], res.observed);
       if (strict) {
         const got = strictPin(res.strict), want = strictPins[v];
         if (!want) f.push(`${v} strict: no pin in ${path.basename(STRICT_PINS)}; the run's: ${JSON.stringify(got)}`);

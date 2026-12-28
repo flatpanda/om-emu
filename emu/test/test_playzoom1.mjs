@@ -50,6 +50,8 @@ const START_KEYS = { E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up'
 // the functions of a button that show the zoom frame in playback (D: the ids of a button's list, X in the frame), the
 // newer bodies' and the older ones'; the bodies whose OK in the enlarged view asks for the next face
 const FRAME_FUNCTIONS = [3352, 2274], FACE_KEY = new Set(['E118', 'E120', 'E122']);
+// the bodies on which no button has either function (the frame's part is not run there, and must be on the others)
+const NO_FRAME = new Set(['E118', 'E120', 'E122', 'E129', 'E132', 'E145', 'E133', 'E140', 'E142']), PRESSES = 8;
 // getZoomFrame's answers of E143's native module (camapp 3, X) at each key: the frame's part in the picture, and its
 // place on a 900 x 600 display; then the enlarged view's record at that place
 const FRAMES = [[null, [800, 600, 900, 600, 450, 300, 450, 300]], ['right', [835, 600, 900, 600, 467, 300, 450, 300]], ['right', [870, 600, 900, 600, 485, 300, 450, 300]],
@@ -123,6 +125,12 @@ export async function playZoomStandInSession() {
     s = await openSession({ model: MODEL, nvram: 'off', camapp: '1', goOn: true, tokens: [], say() {}, onRecord(r) { last = r; } });
     const ses = (s.player ?? s.pl).session, lab = ses.lab, sim = lab.sim, ca = ses.camapp;
     const step = async (...tokens) => { let r; for (const t of tokens) { r = (await s.step(t)) ?? last; if (r.ok === false) throw new Error(`${t}: ${r.error}`); } return r.gui; };
+    // the key pressed until the GUI is in the enlarged view, or out of it
+    const until = async (token, want) => {
+      let gui = await step('wait:100');
+      for (let k = 0; k < PRESSES && gui.includes('ZOOM_MODE') !== want; k++) { await step(token); gui = await step('wait:100'); }
+      if (gui.includes('ZOOM_MODE') !== want) throw new Error(`${token} pressed ${PRESSES} times: ${gui}, ${want ? 'not' : 'still'} in the enlarged view`);
+    };
     const frame = testFrame(PICTURE);
     ses.picture_frame = () => frame;                                                  // H-TESTFRAME
     const records = [];
@@ -208,8 +216,9 @@ export async function playZoomStandInSession() {
     }
     // the zoom frame
     const { functionButton } = await import('../host/walk.mjs'), button = LEVER.has(MODEL) || minus === 'ok' ? null : await functionButton(s), fn = FRAME_FUNCTIONS.find((v) => button?.values.includes(v));
+    ok((fn !== undefined) === !NO_FRAME.has(MODEL), `${MODEL}: the zoom frame's function on a button: ${button ? `${button.key}, setting ${button.setting}, ${button.values.length} values` : 'no button'}, ${fn ?? 'none'}`);
     if (fn !== undefined) {
-      while ((await step('wait:100')).includes('ZOOM_MODE')) await step(minus);
+      await until(minus, false);
       ses.picture_frame = () => frame;
       const answers = [], answer = ca.zoom_answer.bind(ca), RES = A(0x60360C88), FRAME = 'SS_PLAY_SINGLE/ID_ST_ZOOM_FRAME', scale = ca.play_view[0] / 900;
       ca.zoom_answer = (p) => { const r = answer(p); if (p.sync === 342 && r) answers.push(u16s(sim.read(sim.u32(RES) >>> 0, 20))); return r; };
@@ -231,7 +240,7 @@ export async function playZoomStandInSession() {
       await step('ok', plus, plus);
     }
     if (FACE_KEY.has(MODEL)) {
-      while (!(await step('wait:100')).includes('ZOOM_MODE')) await step(plus);
+      await until(plus, true);
       const place = () => ca.play_zoom.pos.join(), at = place(), face = await step('ok'), stays = place(), moved = await step('right');
       ok(face === ZOOM && stays === at && moved === ZOOM && place() !== at, `${MODEL}: OK asks for a face in a picture without one: ${face} at ${stays} (${at}), then RIGHT ${moved} to ${place()}`);
       const refuse = ca.scroll_face;

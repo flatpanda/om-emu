@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MODEL } from '../src/fw/model.mjs';
-import { REPO, loadImage, loadBlock, loadRomTail, createHash, exitFor, overlayPatches, patchedFirmware, envMachine } from '../checks/lib/env.mjs';
+import { REPO, loadImage, loadBlock, loadRomTail, createHash, exitFor, overlayPatches, patchedFirmware, envMachine, strictEnv } from '../checks/lib/env.mjs';
 import { PatchRefused, patchLine } from '../src/fw/patch.mjs';
 import { patchAudit, auditLine, startUnloaded, unloadedLine, startSecReady } from '../src/lab/patchaudit.mjs';
 import { secReadyLine, secReadyReport } from '../src/lab/secready.mjs';
@@ -28,6 +28,7 @@ import { decimalInt } from '../src/util/parse.mjs';
 import { installChildTrace } from '../checks/lib/childtrace.mjs';
 import { provision } from './firmware.mjs';
 import { STAND_INS } from '../src/lab/playui.mjs';
+import { K3 } from '../src/lab/display.mjs';
 
 export const PROG = 'nav.mjs';
 const OUT = path.join(REPO, 'emu/out/nav', MODEL);
@@ -141,7 +142,7 @@ function run(a) {
   if (trace) process.on('exit', (code) => trace.finish(code));
   // machine: OM_MACHINE's options, as for the checks (time=lab: the lab clock alone; machine time is the default)
   const env = { rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), romTail: loadRomTail(), createHash, machine: envMachine(), ...(trace?.fields ?? {}),
-    ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}), loaded: a.loaded, ...(secReady ? { secReady } : {}),
+    ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}), loaded: a.loaded, ...(secReady ? { secReady } : {}), ...strictEnv(),
     writeOutputs: (lab, name, device, comp, dump, dir) => write_outputs(lab, name, device, comp, dump, dir) };
   const nav = new N.NavSession(env, { lang: a.lang, device: a.device, u1: a.u1, start, seed, open_menu: false, out, tag: a.tag,
     store_first: a.store_first, evf_layout: a.evf_layout, a15: a.a15, time: a.time });
@@ -193,7 +194,7 @@ function run(a) {
         ...(nav.dispsync_released.length ? ['S-DISPSYNC'] : []), ...(nav.gui_rests.length ? ['H-CHAINREST'] : []),
         ...(lab.modack_sends.length ? ['S-MODACK'] : [])];
       const used = [...(a.time ? ['H-BOOTTIME', 'H-DEFER', 'ELAPSE'] : ['H-TIMER']), ...(a.store_first ? ['store-first'] : []),
-        ...(a.evf_layout ? ['S-TAKEOVER', 'H-CONNECT'] : []), ...(tokens.some((t) => t.startsWith('SWITCH')) ? ['H-RESEND', 'H-UPDATE'] : []), ...body];
+        ...(a.evf_layout ? ['S-TAKEOVER', 'H-CONNECT'] : []), ...(tokens.some((t) => t.startsWith('SWITCH')) ? [...(K3 ? [] : ['H-RESEND']), 'H-UPDATE'] : []), ...body];
       doc.m8_inputs = {};
       for (const k of used) doc.m8_inputs[k] = M8_TEXTS[k] ?? STAND_INS[k];
       doc.h_timer = lab.timer_log;

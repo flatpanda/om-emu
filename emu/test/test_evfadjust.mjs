@@ -62,7 +62,7 @@ async function tools() {
     if (mutant) play.opts.mutant = mutant;                        // from the row on: the start is the default's
     return { s, play, lab, go };
   };
-  return { MODEL, size: MODEL_INFO.panels, mask: { tft: D.DEVICE.tft.mask, evf: D.DEVICE.evf.mask }, ok, open, r };
+  return { MODEL, size: MODEL_INFO.panels, mask: { tft: D.DEVICE.tft.mask, evf: D.DEVICE.evf.mask }, k3: D.K3, ok, open, r };
 }
 // the longest run of the menu's pink in one row of the frame's upper quarter, in pixels: the title bar's line
 function widest(w, h, raw, rgb) {
@@ -133,9 +133,9 @@ export async function adjustControls() {
 }
 
 export async function olderSession() {
-  const { MODEL, mask, ok, open, r } = await tools();
+  const { MODEL, mask, k3, ok, open, r } = await tools();
   const row = OLDER[MODEL], stays = KEEPS_PAGE.includes(MODEL);
-  const on = (x, dev) => x.ok && x.device === dev && (x.opened === 0 || x.opened === mask[dev]);      // (E118's family keeps no such word)
+  const on = (x, dev) => x.ok && x.device === dev && x.opened === (k3 ? 0 : mask[dev]);      // (E118's family, kind 3, keeps no such word)
   const S = await open({ row });
   try {
     const p = S.go('wait:100');

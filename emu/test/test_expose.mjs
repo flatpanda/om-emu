@@ -424,7 +424,9 @@ export async function exposeMovieSession() {
   ok(flat(r.movie) && r.movie.even.plan === level, `${MODEL}: an even scene in a movie: ${level} in each cell and the plan: ${r.movie.even.plan}, ${J(r.movie.even.rows)}`);
   ok(J(above(r.movie)) === '[0,1,2]' && J(r.movie.top.rows[0]) === J(r.movie.top.rows[2]) && r.movie.top.plan > level, `${MODEL}: a bright top row in the table's rows 0 to 2: ${J(r.movie.top)}`);
   ok(J(r.recording) === '[true,false]', `${MODEL}: REC starts a movie and ends it: ${J(r.recording)}`);
-  ok(J(r.rec) === J(r.movie), `${MODEL}: the same while it records: ${J(r.rec)}`);
+  // (a recording's plan stays as it was at REC, the bright row's: docs/hle-gaps/4.3.md 4.3.116; the light meter's job goes on)
+  const cells = (m) => J([m.even.rows, m.even.grid, m.top.rows, m.top.grid]);
+  ok(cells(r.rec) === cells(r.movie) && r.rec.even.plan === r.movie.top.plan && r.rec.top.plan === r.movie.top.plan, `${MODEL}: the same cells while it records, under the plan it began with: ${J(r.rec)}`);
   for (const k of ['still', 'back']) ok(r[k].even.grid.rows === 18 && flat(r[k]) && J(r[k]) === J(r.still), `${MODEL}, ${k}: a still's 18 rows: ${J(r[k])}`);
   ok(c.movie.even.grid.rows === 18 && J(above(c.movie)) === '[2,3]', `${MODEL}, the control meter-stillgrid: the still's grid shows it in its rows 2 and 3: ${J(above(c.movie))}`);
   if (process.env.OM_EXPOSE_SHOW) console.log(`${MODEL}: ${J(r)}\n control ${J(c)}`);

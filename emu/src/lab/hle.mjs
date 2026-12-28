@@ -22,11 +22,11 @@ export const CORE_INDEX = 0x8050;
 const CALLS_AFTER_FRAME = 16;
 export { FirmwareError, REGS, SP, BASE };
 
-const bytes = (...xs) => new Uint8Array(xs);
-export const i32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, v, true); return b; };
+const bytes = (...xs) => { const b = new Uint8Array(xs.length); for (let k = 0; k < xs.length; k++) b[k] = xs[k]; return b; };
+export const i32le = (v) => { const b = new Uint8Array(4); b[0] = v; b[1] = v >> 8; b[2] = v >> 16; b[3] = v >> 24; return b; };
 // what leaves v in d0: `clr d0`, or `mov v,d0`
 const moveD0 = (v) => (v === 0 ? bytes(0x00) : cat(bytes(0xfc, 0xcc), u32le(v)));
-const u32le = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); return b; };
+const u32le = i32le;
 export { cat, bytes };
 
 const FRAMES = new WeakMap();      // image -> Map(body offset of a CALL target -> Map("mask,size" -> [mask, size]))
@@ -98,6 +98,7 @@ export class HLE {
     this.heap = HEAP;
     this.frames = new Map();
     this.stubObserver = null;          // capture's on_stub patch (tracer)
+    this.asleep = null;                // CPU 0 stands in the camera's sleep (kernel.mjs Parked): no call of the lab's may run
     this.fault_report = null;          // _stopped's second text, or null (--cpu-faults report)
     // the debugger's exec probes (src/debug/debugger.mjs probes): (pc, name, regs) at a hook that answers in place of
     // the firmware (not a pass-through observer, whose single step meets the machine's probe), or null
@@ -158,14 +159,13 @@ export class HLE {
   }
   finish(regs, results = {}) {
     const ra = regs.mdr, here = regs.pc;
-    const longCall = this.sim.read(ra - 7, 7), shortCall = longCall.subarray(2);
-    let mask, size;
-    if (longCall[0] === 0xDD && ((ra - 7 + le32(longCall, 1)) >>> 0) === here) { mask = longCall[5]; size = longCall[6]; }
-    else if (shortCall[0] === 0xCD && ((ra - 5 + le16s(shortCall, 1)) >>> 0) === here) { mask = shortCall[3]; size = shortCall[4]; }
-    else throw new FirmwareError(`stub at ${where(here)} not reached by CALL (mdr ${where(ra)})`);
-    this.sim.write(RETURN, bytes(0xDF, mask, size));
+    const call = this.sim.read(ra - 7, 7);                // a call d32, or a call d16 in its last five
+    if (!(call[0] === 0xDD && ((ra - 7 + le32(call, 1)) >>> 0) === here) && !(call[2] === 0xCD && ((ra - 5 + le16s(call, 3)) >>> 0) === here)) {
+      throw new FirmwareError(`stub at ${where(here)} not reached by CALL (mdr ${where(ra)})`);
+    }
+    this.sim.write(RETURN, bytes(0xDF, call[5], call[6]));
     const r = { ...regs, pc: RETURN, fault: 0 };
-    for (const [name, value] of Object.entries(results)) r[name] = value >>> 0;
+    for (const name in results) r[name] = results[name] >>> 0;
     this.sim.set_registers(r);
   }
   // From a hook on a CALL instruction: go on after it without running the callee (its registers stay as they are)
@@ -236,6 +236,7 @@ export class HLE {
   // entry: null, or registers ({mdr}) set after the trampoline's CALL ran, at fn's first instruction
   // (src/debug/call.mjs's given mdr: the CALL itself writes the return address there)
   call(fn, regs = null, stack = null, frame = null, limit = 5000, ends = null, at = null, entry = null) {
+    if (this.asleep != null && at === null) throw new FirmwareError(`the lab's call of 0x${fx(fn, 8)}: CPU 0 sleeps (H-SUSPEND)`);
     refuseUnmapped(fn, 'call');
     const [mask, size] = frame ?? this.frame(fn);
     const [caller, sp] = at ?? [CALLER, SP];
@@ -252,7 +253,10 @@ export class HLE {
     }
     return this._loop(caller + 7, sp, limit, regs, ends);
   }
+  // the lab task's last call, stopped in the middle by Parked (kernel.mjs), goes on at the registers set since
+  call_on(limit) { return this._loop(CALLER + 7, SP, limit); }
   calls(fn, regs = null, sp = SP, trampoline = CALLER, limit = 5000) {
+    if (this.asleep != null) throw new FirmwareError(`the lab's call of 0x${fx(fn, 8)}: CPU 0 sleeps (H-SUSPEND)`);
     refuseUnmapped(fn, 'calls');
     this.sim.write(trampoline, cat(bytes(0xfc, 0xff), u32le(runtime(fn) - trampoline), bytes(0xff)));
     this.sim.reset({ pc: trampoline, sp, psw: this.call_psw(), ...SAVED, ...(regs ?? {}) });
@@ -311,7 +315,8 @@ export class HLE {
       let result = this.sim.run(stops, false, null, true);
       const pc = result.pc;
       if (pc === done && !result.fault) {
-        if (result.sp !== sp || Object.entries(SAVED).some(([k, v]) => result[k] !== (regs?.[k] ?? v) >>> 0)) {
+        if (result.sp !== sp || result.d2 !== (regs?.d2 ?? SAVED.d2) >>> 0 || result.d3 !== (regs?.d3 ?? SAVED.d3) >>> 0
+          || result.a2 !== (regs?.a2 ?? SAVED.a2) >>> 0 || result.a3 !== (regs?.a3 ?? SAVED.a3) >>> 0) {
           throw new FirmwareError(`bad return state: ${show(result)}`);
         }
         return result;

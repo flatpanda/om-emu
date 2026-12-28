@@ -50,6 +50,8 @@
 //                   board (no touch panel) gives no tp_int, a pin 110 not given a level starts low, its type-1 bit
 //                   held, and a store to +0 of a pin not given config0 is refused
 //   node emu/test/test_giokeys.mjs [units|groups|touchint|session|touchpins|press]
+import { partNamed } from './testrun.mjs';
+
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
 // E143's (D): the GIO driver's pin table, its slot table and interrupt records (the port's places of them on the
@@ -424,6 +426,7 @@ const bytesHexOf = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'groups', 'touchint', 'session', 'touchpins', 'press']);
   let failed = 0;
   for (const [name, fn] of [['units', gioKeysUnits], ['groups', gioGroupUnits], ['touchint', gioTouchIntUnits], ['session', gioKeysSession], ['touchpins', gioTouchPins], ['press', gioPressSession]]) {
     if (which !== 'all' && which !== name) continue;

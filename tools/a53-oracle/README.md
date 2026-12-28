@@ -65,12 +65,12 @@ path/offset as below.
 | File | What it does |
 |---|---|
 | `qrun.sh` | boot the A53 `Image` + `rootfs.sqfs` on `qemu-system-aarch64 -M virt`, dump RAM |
-| `qdts.mjs` | turn the camera DT (`nep1.dts`) into a virt variant (GIC/RAM/SPI fixups) |
+| `qdts.mjs` | turn the camera DT (`nep1.dts`) into a virt variant (GIC/RAM/SPI fixups); refuses a tree that does not hold each text it edits exactly once |
 | `mon.py` | tiny QEMU monitor client (used by `qrun.sh`) |
 | `dmesg.mjs` | read the Linux 4.14 printk ring out of a RAM dump |
 | `dis-daemons.sh` | disassemble `iscdrv.ko` + the ISC daemons and print each port's ISC calls |
-| `iscports.mjs` | helper: list `ISC_*` calls with their node/port immediates |
-| `iscpeer.mjs` | **the MN half of ISC outside QEMU**: control block + FIFOs + doorbell + the `alloc_mem` pool + socket/CGI records, with a `selftest` and a `live` mode (`scenario=socket`: a TCP server; `scenario=cgi`: the CGI server; `scenario=udp`: select and recvfrom; `scenario=file`: FILEISCAM for `isc_file`; `scenario=olnet`: `isc_olnet` requests; `scenario=wifi`: `wifi_upnp`, `wifi_mdns`, `wifi_remocon` (its datagrams caught by a raw socket through `isc_socket`) and `blebridge`; `rec=PATH`: a JSON log of every message) |
+| `iscports.mjs` | helper: list `ISC_*` calls with their node/port immediates (`?` where the register's last write is no immediate) |
+| `iscpeer.mjs` | **the MN half of ISC outside QEMU**: control block + FIFOs + doorbell + the `alloc_mem` pool + socket/CGI records, with a `selftest` and a `live` mode (`scenario=socket`: a TCP server; `scenario=cgi`: the CGI server; `scenario=udp`: select and recvfrom; `scenario=file`: FILEISCAM for `isc_file`; `scenario=olnet`: `isc_olnet` requests; `scenario=wifi`: `wifi_upnp`, `wifi_mdns`, `wifi_remocon` (its datagrams caught by a raw socket through `isc_socket`) and `blebridge`; `rec=PATH`: a JSON log of every message; a send waits while the node's FIFO is full, and one that never went is logged with `sent: false`) |
 | `uartsh.mjs` | types timed commands into the A53's console shell (`SHCMDS=` for `run-isc.sh`) |
 | `om-isc.c` | the QEMU sysbus device: backs the ISC windows (one backing for both pool views, and `isc_file`'s window) + irqcon banks, bridges doorbells, models the `mn_sio_uart` console (TX to stderr, RX from a chardev, both interrupts) |
 | `om-isc-qemu.patch` | the board hook (`hw/arm/virt.c`) + `hw/misc/meson.build` line for the device |
@@ -187,7 +187,7 @@ SHCMDS=$PWD/sh.txt IMG=$IMG bash run-isc.sh 170 7000:4:26:0100000000000000 scena
 # (SOCK, MON, UART and OUT may be set to run two oracles side by side)
 
 # (run-isc.sh leaves the vCPUs' registers in $OUT/regs.txt; RAMDUMP=1 also saves
-# the guest's RAM as $OUT/ram.bin)
+# the kernel's RAM, as qrun.sh does: read its log with node dmesg.mjs $OUT/ram.bin)
 
 # the MN-side transport also self-checks with no QEMU at all:
 node iscpeer.mjs selftest     # cb magic + FIFO + the alloc_mem pool round-trip

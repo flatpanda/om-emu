@@ -1,11 +1,14 @@
 // What a crash of the camera looks like in the lab: the ends the firmware itself gives a run, named (emu/FIDELITY-NOTES.md
-// 8.4). Reports only: each ends a step that could not have gone on, or that the camera would have ended.
+// 8.4). Reports only: each ends a step that could not have gone on, or that the camera would have ended (but after a reset
+// request with --on-reset restart, which starts the camera again within the step: host/session.mjs, docs/hle-gaps/4.7.md
+// 4.7.64).
 //
 // The reset request. The firmware restarts the camera through the sub-CPU's watchdog: it gives it a time (fact
-// 'scpu.watchdog', src/fw/facts.mjs scpuWatchdog: set(n seconds)) and branches to itself until the time is over. The lab
-// models no expiry (the window's word is storage, or on E143's map unknown: src/dev/scpu.mjs), so without this the step
-// ended at the unknown word on E143, E146 and E147 and as a hang elsewhere. resetWatch observes the set's entry and the
-// inline requests, and ends the step with a FirmwareError that says so where the set is a reset:
+// 'scpu.watchdog', src/fw/facts.mjs scpuWatchdog: set(n seconds)) and branches to itself until the time is over. The
+// lab models its expiry only with OM_WATCHDOG=on (H-SYSWDT, src/lab/syswdt.mjs; E143, E146 and E147): else the window's
+// word is storage, or on E143's map unknown (src/dev/scpu.mjs), so without this the step ended at the unknown word on
+// E143, E146 and E147 and as a hang elsewhere. resetWatch observes the set's entry and the inline requests, and ends
+// the step with a FirmwareError that says so where the set is a reset:
 //   - n = 1, whoever calls: every caller that gives 1 branches to itself after it (D, the 19 ported bodies);
 //   - any other n but 0 whose caller goes on to a branch to itself (E130 gives 2 in one place, E118 10, D: scpuWatchdog).
 // Every other set (0 stops the watchdog, 10 is the running system's, 15 an update's) is the firmware's housekeeping: it
@@ -51,7 +54,7 @@ export function lastCall(img, base, ra) {
 // the last one goes on to, or null}. regs at the entry; word(address) reads memory.
 export function resetCallers(img, base, regs, word) {
   const calls = [];
-  let ra = regs.mdr >>> 0, sp = regs.sp >>> 0;
+  let ra = regs.mdr >>> 0, sp = regs.sp >>> 0;           // sp: after the set's own CALL, then each caller's own
   for (let k = 0; k < CHAIN_MAX; k++) {
     const o = ra - base, len = [7, 5].find((n) => callAt(img, o - n)?.len === n);
     if (len === undefined) break;                        // a call from outside the image (the lab's own)
@@ -59,7 +62,9 @@ export function resetCallers(img, base, regs, word) {
     const next = afterCall(img, o);
     if (next?.spin !== undefined) return { calls, spin: (base + next.spin) >>> 0 };
     if (next === null) break;
-    sp = (sp + img[o - 1] + next.ret) >>> 0;              // the CALL's frame, then the return's
+    // the caller's return reads its word at its own SP + the bytes it pops, and leaves SP there: the next caller's own, its
+    // CALL's frame gone (src/core/cpu.mjs CALL, RET). The set's CALL frame alone is still on the stack here
+    sp = (sp + (k === 0 ? img[o - 1] : 0) + next.ret) >>> 0;
     try { ra = word(sp) >>> 0; } catch { break; }
   }
   return { calls, spin: null };

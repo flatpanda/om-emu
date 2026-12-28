@@ -11,6 +11,7 @@
 //      time in slices capped at SLICE_NS (50 ms); pace_ratio() tracks 1.0 and pace history is bounded at 200;
 //      periodic status (every 10 slices) and trim (every TRIM_EVERY slices) run on cadence; control pause/resume
 //      stops idle stepping and re-anchors on resume without a spurious re-anchor drop.
+//      A new session starts the pace history again (its lab time starts from 0).
 //   4. Negative controls: broken threshold (never re-anchors / re-anchors at <= BEHIND_NS), broken queue wait cap
 //      (waits the full lead instead of 20 ms), and broken --idle wall cadence (spins while ahead / ignores SLICE_NS
 //      cap / fails to advance) each cause their gate assertions to fail.
@@ -90,6 +91,7 @@ function makeHarness({ idle = 'wall', wall0 = 10.0, lab0 = 0, mutate = null } = 
   const args = {
     idle,
     out: '<out>',
+    tab: '0,0,0',
     us_clock: 'lab',
     touch: 'off',
     x_mutant: null,
@@ -317,6 +319,21 @@ function checkIdleWallCadence(mutate = null) {
       `210 slices: pace history capped at 200 (slices=${h.pl.slices}, pace.length=${h.pl.pace.length})`);
     ok(h.statuses === 21 && h.s.trims.length === Math.floor(210 / TRIM_EVERY),
       `210 slices: status published every 10 slices (${h.statuses}) and trim every ${TRIM_EVERY} (${h.s.trims.length})`);
+  }
+
+  // 3f. A restart: the new session's lab time starts again, and so does the pace, which stays 1.0 (Player.open_session).
+  {
+    const h = makeHarness({ wall0: 0, lab0: 300_000_000_000, mutate });
+    const slice = () => { h.wall += 0.015625; h.pl.tick(); };
+    slice(); slice();
+    const next = Object.assign(makeFakeSession(0), { enter() {}, frame: () => [1, 1, new Uint8Array(4)] });
+    Object.assign(next.lab, { nk: { tasks: () => [] }, hooks: new Map() });
+    h.pl.new_session = () => next;
+    h.pl.submit({ type: 'control', op: 'restart' });
+    h.pl.tick();
+    slice(); slice();
+    ok(h.pl.session === next && h.pl.pace.length === 2 && h.pl.pace_ratio() === 1,
+      `a restart: the pace is the new session's alone (${h.pl.pace.length} samples, ratio ${h.pl.pace_ratio()}, ${h.pl.phase} ${h.pl.error?.message})`);
   }
 
   return { checks, bad };

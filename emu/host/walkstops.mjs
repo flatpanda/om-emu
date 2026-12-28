@@ -14,7 +14,7 @@ export const row = (model, kind, script, owner, text) => ({ model, kind, owner, 
   script: script.split(' ').flatMap((x) => { const [t, n = 1] = x.split('*'); return Array(Number(n)).fill(t); }) });
 export const STOPS = [
   // Level Adjust's Adjust waits for the accelerometer's samples, which the lab does not have on these bodies (E118 with
-  // the native lens: one DOWN more to reach it than with S-LENS, X)
+  // the native lens: one DOWN more to reach it than with S-LENS, where Pixel Mapping is grey, X)
   ...[['E118', 4], ['E120', 2], ['E122', 2]].map(([m, n]) => row(m, 'frozen', `menu down*3 right down*10 ok down*${n} ok down ok wait:1000 menu s1`,
     'model-survey.md finding 212', 'MENU and S1 leave SS_MENU/ID_ST_MENU')),
   // the display changed (LV or the eye) on the ART or SCN selection or in Live Guide: the GUI takes no connect message
@@ -26,9 +26,10 @@ export const STOPS = [
   row('E137', 'stop', 'switch:mode_dial=0 lv', 'model-survey.md finding 212', 'on evf: SetConnectState []'),
   // E120's screen of the |o| button (panel 27) after two turns of the mode dial and OK: the switch ends on panel 10
   row('E120', 'stop', 'lvkey switch:mode_dial+1*2 ok lv', 'model-survey.md finding 212', 'the re-entry landed on GUI state 0x0108 panel 10'),
-  // High Res Shot, chosen with the arrows, the button of a shortcut or the function of one: S-RELSEQ does not take it
-  ...[['E134', 'down left play play s2'], ['E144', 'shortcut main_dial:-1 s2'], ['E148', 'exp s2']]
-    .map(([m, script]) => row(m, 'stop', script, 'model-survey.md finding 209', 'High Res Shot (MODE_PIXSHIFT_SR)')),
+  // High Res Shot in its handheld form, as the button of a shortcut or the function of one chooses it here: S-RELSEQ takes
+  // the tripod's alone (E134's arrows choose that one)
+  ...[['E144', 'shortcut main_dial:-1 s2'], ['E148', 'exp s2']]
+    .map(([m, script]) => row(m, 'stop', script, 'model-survey.md finding 218', 'is not modelled in its handheld form')),
   // E137: MENU after a touch on the shortcut button's screen on the finder jumps to an address that is no code
   row('E137', 'stop', 'touch:585,40 right lv info shortcut touch:135,40 s1 down ok menu', 'model-survey.md finding 212', 'stopped at 0x00008940'),
 ];

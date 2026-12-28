@@ -8,7 +8,8 @@
 // Boot.run on the written window bytes (the request) and DRAM read from the lab's memory page by page; the bytes the
 // job wrote (known) go back to the lab's memory, and E+0x200000 bit 5 is set. The run's record (flow end, lapses,
 // estimate, bytes written back, why it refused) is kept in `jobs`. Strict by default: a word the rules do not cover
-// ends the run with its reason and writes nothing back.
+// ends the run with its reason and writes nothing back, and so does a run that left bytes the port does not know or
+// whose end it does not know (Stop.OPEN_END); that one's record keeps its flow end and the count of those bytes.
 //
 // The control word E+0x200000 is a register but for bit 5, the end, which the engine sets and a write of 1 clears (I: the
 // status reads bit 5 alone, E122 0x504791ca, and nothing clears it by name; the finisher and the start write back the
@@ -22,7 +23,7 @@
 // The emulator is a port of atx's fenykl (https://github.com/atx/fenykl, master branch), MIT License, Copyright (c)
 // 2026 Josef Gajdusek: see ./LICENSE-fenykl.
 import { Program, Bytes, PAGE, V } from './core.mjs';
-import { Boot } from './emu.mjs';
+import { Boot, Stop } from './emu.mjs';
 import * as MEM from '../../core/mem.mjs';
 
 // a device-side write into the lab's DRAM (as the bus's DMA writes: the bytes, their dirty marks, the decode cache);
@@ -125,21 +126,30 @@ export class EngineSlots {
       this.log(`engine slot ${s}: job refused: ${rec.refused}`);
       return;
     }
-    // write back what the job wrote: known bytes not from the lab's own memory
-    let wrote = 0, unknown = 0; const spans = [], uspans = [];
+    // what the job wrote, not from the lab's own memory: the known runs, to write back, and the unknown ones, counted
+    const known = [], spans = [], uspans = [], join = (l, a, n) => { const last = l.at(-1); if (last && last[1] === a) last[1] = a + n; else l.push([a, a + n]); };
+    const named = (l) => l.slice(0, 16).map(([a, b]) => `0x${(a >>> 0).toString(16)}+${b - a}`);
+    let wrote = 0, unknown = 0;
     for (const [number, p] of dram.pages) {
       const b = p.bytes;
       for (let i = 0; i < PAGE;) {
         if (b.src[i] === labSrc || b.src[i] === dram.unwritten) { i++; continue; }
-        let j = i; while (j < PAGE && b.src[j] !== labSrc && b.src[j] !== dram.unwritten) j++;
-        const run = b.slice(i, j);
-        if (!run.allKnown()) { unknown += j - i; const ua = labAddr(number * PAGE + i), ul = uspans.at(-1); if (ul && ul[1] === ua) ul[1] = ua + (j - i); else uspans.push([ua, ua + (j - i)]); i = j; continue; }
-        const la = labAddr(number * PAGE + i); (this.sim.dma ?? dmaWrite)(la, run.data); wrote += j - i;
-        const last = spans.at(-1); if (last && last[1] === la) last[1] = la + (j - i); else spans.push([la, la + (j - i)]); i = j;
+        let j = i + 1; while (j < PAGE && b.src[j] !== labSrc && b.src[j] !== dram.unwritten && b.known[j] === b.known[i]) j++;
+        const at = labAddr(number * PAGE + i);
+        if (b.known[i]) known.push([at, b.slice(i, j).data]); else { unknown += j - i; join(uspans, at, j - i); }
+        i = j;
       }
     }
-    rec.wrote = wrote; if (unknown) { rec.unknownBytes = unknown; rec.unknownSpans = uspans.slice(0, 16).map(([a, b]) => `0x${(a >>> 0).toString(16)}+${b - a}`); }
-    rec.spans = spans.slice(0, 16).map(([a, b]) => `0x${(a >>> 0).toString(16)}+${b - a}`);
+    if (unknown) { rec.unknownBytes = unknown; rec.unknownSpans = named(uspans); }
+    if (this.strict && (unknown || rec.stop === Stop.OPEN_END)) {
+      rec.wrote = 0;
+      rec.refused = unknown ? `${unknown} bytes of the job's output are not known` : rec.stop;
+      rec.ms = +(performance.now() - t0).toFixed(1);
+      this.log(`engine slot ${s}: job refused: ${rec.refused}`);
+      return;
+    }
+    for (const [at, data] of known) { (this.sim.dma ?? dmaWrite)(at, data); wrote += data.length; join(spans, at, data.length); }
+    rec.wrote = wrote; rec.spans = named(spans);
     rec.ms = +(performance.now() - t0).toFixed(1);
     this.control(s, (sl.regs.get(CONTROL) ?? 0) | ENDED);
     this.log(`engine slot ${s}: ${rec.words} words, ${rec.stop}, ${rec.steps} steps, ${wrote} bytes written back, ${rec.ms} ms`);

@@ -304,10 +304,14 @@ export function remapPages(base, size, regions) {
   maskWatchedPages();                                   // the remap's pages too: a watched page stays on the slow path
 }
 // The page-table state of one 64 KiB page (src/core/cores.mjs: a page each core maps to its own RAM), taken and put
-// back at a core switch; a watched page keeps its fast entries off.
+// back at a core switch; a watched page keeps its fast entries off. A state taken while a watchpoint or the strict mode
+// masked the page has no read entry: it is made again from the regions, as the mask may be gone by now (the store entry
+// comes back by itself, slowSt).
 export function pageState(p) { return { list: PAGES[p], rp: RP[p], wp: WP[p], wpl: WPL[p] }; }
 export function setPageState(p, s) {
-  PAGES[p] = s.list; RP[p] = s.rp; WP[p] = s.wp; WPL[p] = s.wpl;
+  PAGES[p] = s.list;
+  if (s.rp < 0) restorePage(p); else RP[p] = s.rp;
+  WP[p] = s.wp; WPL[p] = s.wpl;
   if (WPG[p] !== 0) { RP[p] = -1; WP[p] = -1; }
   if (SPR[p] !== 0) RP[p] = -1;
   if (SPW[p] !== 0) WP[p] = -1;
@@ -317,6 +321,12 @@ export function findRegion(a) {
   const list = PAGES[a >>> 16];
   if (list !== null) for (let i = 0; i < list.length; i++) { const r = list[i]; if (a >= r.base && a < r.end) return r; }
   return null;
+}
+// The device regions between two addresses (src/dev/bootreg.mjs)
+export function deviceRegions(lo, hi) {
+  const out = new Set();
+  for (let p = lo >>> 16; p < hi / 0x10000; p++) for (const r of PAGES[p] ?? []) if (r.kind === K_MMIO && r.base < hi && r.end > lo) out.add(r);
+  return [...out];
 }
 const inStub = (a) => (a >>> 0) >= 0x80000000 && (a >>> 0) < 0xA0000000;
 
@@ -500,6 +510,7 @@ function accessSize(len, addr) {
   if (len > max) len = max;
   return len >= 4 ? 4 : len >= 2 ? 2 : 1;
 }
+const SMALL = 64;                // so few bytes are copied one by one: a view of them costs more than the copy
 // Returns the bytes, or null where the debug stub answers E14 (a device or stub read error, unassigned memory).
 export function dbgRead(a, n) {
   const out = new Uint8Array(n);
@@ -508,7 +519,7 @@ export function dbgRead(a, n) {
     const r = findRegion(pos);
     if (r !== null && r.kind !== K_MMIO) {
       const len = Math.min(n - i, r.end - pos), o = r.off + (pos - r.base);
-      out.set(U8.subarray(o, o + len), i);
+      if (len <= SMALL) for (let k = 0; k < len; k++) out[i + k] = U8[o + k]; else out.set(U8.subarray(o, o + len), i);
       i += len; pos = (pos + len) >>> 0; continue;
     }
     let end = r !== null ? r.end : nextRegionStart(pos);
@@ -548,10 +559,22 @@ function nextRegionStart(a) {      // the first region base above a within its 6
 // The little-endian word at a as dbgRead gives it where a RAM or ROM region holds all of it, else -1 (ask dbgRead)
 export function dbgWord(a) {
   a >>>= 0;
-  const r = findRegion(a);
-  if (r === null || r.kind === K_MMIO || a + 4 > r.end) return -1;
-  const o = r.off + (a - r.base);
+  let o = RP[a >>> 16];
+  if (o >= 0 && (a & 0xffff) <= 0xfffc) o += a & 0xffff;               // (a page of RAM or ROM throughout)
+  else {
+    const r = findRegion(a);
+    if (r === null || r.kind === K_MMIO || a + 4 > r.end) return -1;
+    o = r.off + (a - r.base);
+  }
   return (U8[o] | U8[o + 1] << 8 | U8[o + 2] << 16 | U8[o + 3] << 24) >>> 0;
+}
+// The byte at a the same way
+export function dbgByte(a) {
+  a >>>= 0;
+  const b = RP[a >>> 16];
+  if (b >= 0) return U8[b + (a & 0xffff)];
+  const r = findRegion(a);
+  return r === null || r.kind === K_MMIO ? -1 : U8[r.off + (a - r.base)];
 }
 // address_space_write_rom: RAM, ROM and ROM-device RAM are stored (code invalidated), anything else is skipped.
 export function dbgWrite(a, bytes) {
@@ -562,9 +585,11 @@ export function dbgWrite(a, bytes) {
     if (r !== null && r.kind !== K_MMIO) {
       const len = Math.min(n - i, r.end - pos), o = r.off + (pos - r.base);
       touchRomMut(o, len);
-      U8.set(bytes.subarray(i, i + len), o);
+      // the bytes that are there already leave the code there as it was decoded (the lab writes its stub at each answer)
+      let same = len <= SMALL;
+      if (same) for (let k = 0; k < len; k++) { if (U8[o + k] !== bytes[i + k]) { same = false; U8[o + k] = bytes[i + k]; } } else U8.set(bytes.subarray(i, i + len), o);
       markDirty(o, len);
-      invalidateRange(o, len);
+      if (!same) invalidateRange(o, len); else if (SDC !== null) SDC.wrote(o, len);
       if (r.kind === K_ROMD && r.dev.dbgWritten) r.dev.dbgWritten();      // a window its device writes only at a change
       i += len; pos = (pos + len) >>> 0; continue;
     }
@@ -595,8 +620,8 @@ export function phys(a) { return codePhys(a); }
 // which case their pre-mutation bytes are restored from romOrig). Restore copies the snapshot's pages back, restores any
 // ROM page mutated since, zeroes every page dirtied since (dirty now, absent from the snapshot) and sets DIRTY to the
 // snapshot's set. The page tables (RP, WP, WPL, PAGES, a shallow copy: the region objects are shared), the code-page
-// marks (CODEPG) and the window allocator go with it. Watched
-// pages keep their fast entries off after a restore. The part region (PART) is the machine's and stays.
+// marks (CODEPG) and the window allocator go with it. Watched pages keep their fast entries off after a restore; a page
+// watched only at the snapshot gets its own back. The part region (PART) is the machine's and stays.
 export function memSnapshot() {
   const pages = [], romClean = [];
   for (let p = 0; p < DIRTY.length; p++) {
@@ -640,6 +665,8 @@ export function memRestore(s) {
   PAGES = s.PAGES.map((l) => l === null ? null : l.slice());
   CODEPG.set(s.CODEPG);
   winNext = s.winNext; stub = s.stub;
+  // a page masked at the snapshot (setPageState)
+  for (let p = 0; p < 65536; p++) if (RP[p] < 0 && PAGES[p] !== null) restorePage(p);
   maskWatchedPages();
 }
 export function memSnapshotBytes(s) { return s.data.length; }

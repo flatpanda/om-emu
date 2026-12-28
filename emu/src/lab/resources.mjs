@@ -74,8 +74,9 @@ const MAGIC = new TextEncoder().encode('olycompress');
 
 // The block's index area: the firmware reads the block's 32-byte head and the index together, INDEX_READ bytes from
 // the block's load address (E143 0x501a8dc7: mov <load>,a0; mov 2048,d0; D; the same read on every body,
-// src/fw/facts.mjs resLoader), and record 0 follows the area (index entry 0 = load + INDEX_READ on all 32 bodies the
-// update server serves, X). Byte 0 of the unpacked block is the first byte after the head (src/fw/olyfw.mjs).
+// src/fw/facts.mjs resLoader), and record 0 follows the area (index entry 0 = load + INDEX_READ on all 33 bodies the
+// update server serves, X; E148 since 2026-10-28). Byte 0 of the unpacked block is the first byte after the head
+// (src/fw/olyfw.mjs).
 const HEAD = 0x20;
 export const INDEX_AREA = INDEX_READ - HEAD;
 // [[address, size], ...] of the block's index, at most the area's 126 entries
@@ -128,7 +129,7 @@ export function record(entry, block) {
 // languages; images: icons, bitmaps), as the loader's last-record test reads it (E143 `cmp 37,d2` at 0x501a9005, E134
 // `cmp 69,d2` at block offset 0x151428, D). Refused unless records 1..n are string tables: a header {first, end} whose
 // (end - first) / 4 strings are the same count in every language (they are on the 38-, 70- and 80-entry indexes of
-// all 32 bodies the update server serves, X).
+// all 33 bodies the update server serves, X).
 export function layout(block) {
   const o = indexOf(block);
   if (o.layout) return o.layout;

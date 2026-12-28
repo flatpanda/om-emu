@@ -22,8 +22,9 @@
 //               1..4, 7 and 10, sections 5 to 7 load beside the display's start and the settings store, 8 to 10 from the
 //               application's start on, and the play application starts after them; cores 1's and 3's accesses are still
 //               recorded after the debug block's window, open over the loads, is shut. Controls: with the mutant loader-all the display's start
-//               waits for the ten; with loader-soon the open of E143 and E147 ends in the application's power-on state, where
-//               the display has no picture (E146's passes it by where its frame falls); the default session has no such device and lists the
+//               waits for the ten; with loader-soon the open of E143 ends in the application's power-on state, where
+//               the display has no picture (E146's passes it by where its frame falls, and E147's since the eye sensor's
+//               driver polls at the start, docs/hle-gaps/4.7.md 4.7.72); the default session has no such device and lists the
 //               replaced stand-ins; without the device (the mutant loader-nosnor) core 2 stops at the read's first
 //               register; --cpu1 stand-in is refused
 //   node emu/test/test_snor.mjs [--units | --session]
@@ -272,7 +273,7 @@ export async function loaderSession() {
     const W = all.session.loader.waits, lg = all.session.lab.sim.m.devices.snor.log;
     ok(W.length === 1 && W[0].stages === 10 && lg.at(-1).t1_ns < W[0].t1, `${MODEL}: control: loader-all: the display's start waits for ${W.map((w) => w.stages)}`);
   } finally { all.close_session(); }
-  if (MODEL !== 'E146') {
+  if (MODEL === 'E143') {
     const soon = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, loader: 'native', x_mutant: 'loader-soon' }, env);
     try {
       soon.open_session();

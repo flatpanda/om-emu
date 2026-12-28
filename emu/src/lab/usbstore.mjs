@@ -24,9 +24,11 @@
 //   S-LEVERCHECK (a body without the native power-off) the power-off sequence's question whether a wake key is at its
 //               active level, asked of tables UI_IN's init (not run) fills: answered with the power switch's code 12
 //               while the lever is on, 0 while it is off, as the ports' levels would (D)
-import { where } from './hle.mjs';
+import { where, FirmwareError } from './hle.mjs';
 import { usbStorageSites } from '../fw/facts-system.mjs';
-import { openCardFs, cardDevice } from './cardfs.mjs';
+import { openCardFs, cardDevice, CardFsError } from './cardfs.mjs';
+import { SdCard } from './sdcard.mjs';
+import { ValueError } from './errors.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { pack } from '../util/bytes.mjs';
 
@@ -40,11 +42,16 @@ const MEDIA_REQUESTS = {
   mount: { ms: 750, label: 'usb mount' },                        // 0x31: the storage's own numbering mount
 };
 export const FILE_OPS = ['put', 'mkdir', 'rm', 'rmtree'];
-export class UsbStorageError extends Error { constructor(m) { super(m); this.name = 'UsbStorageError'; } }
+// a visit that does not go as the lab knows it (S-USBMEDIA, S-LEVERCHECK): a failure of the session. A request the
+// computer cannot make now, or that the card's file system refuses, is a ValueError: the input is refused, the session
+// goes on (src/lab/player.mjs _apply)
+export class UsbStorageError extends FirmwareError {}
 
 export function fromBase64(t) {
-  if (typeof t !== 'string') throw new UsbStorageError('usb put: data is not base64 text');
-  return Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+  if (typeof t !== 'string') throw new ValueError('usb put: data is not base64 text');
+  let s;
+  try { s = atob(t); } catch { throw new ValueError('usb put: data is not base64 text'); }
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
 }
 // the cable's switch in UI_IN's groups: [group, byte, bit, polarity], or null
 export function cableSwitch(groups) {
@@ -121,8 +128,14 @@ export class UsbStorage {
     this.note('connected');
     this.post(EV_CONNECTED);
   }
+  // refuses what the computer cannot do now (a ValueError), before a step begins: the card not lent, no card
+  want(op, path = null) {
+    const what = `usb ${op}${path === null ? '' : ` ${path}`}`;
+    if (!this.lent()) throw new ValueError(`${what}: ${this.why()}`);
+    if (op !== 'eject' && !this.s.storage.card?.present) throw new ValueError(`${what}: no card in the slot`);
+  }
   eject() {
-    if (!this.lent()) throw new UsbStorageError(`usb eject: ${this.why()}`);
+    this.want('eject');
     this.ejected = true;
     this.note('eject');
     this.post(EV_EJECT);
@@ -132,13 +145,21 @@ export class UsbStorage {
     if (this.ejected) return 'the computer has ejected the card already';
     return this.link === null ? 'the camera is not in USB Storage (no cable, or its application has not started it)' : `the link is type ${this.link}, not yet connected as Storage`;
   }
-  // one change the computer makes to the card's files: {op, path, bytes}
+  change(card, op, path, bytes) {
+    const w = openCardFs(cardDevice(card));
+    return op === 'put' ? w.put(path, bytes) : w[op](path);
+  }
+  // one change the computer makes to the card's files: {op, path, bytes}. Tried on a copy first (as play.mjs card_put): a
+  // name refused, a file that is not there or a full card is a ValueError and leaves the card as it was
   files({ op, path, bytes = null }) {
-    if (!FILE_OPS.includes(op)) throw new UsbStorageError(`usb: file operation ${op} (${FILE_OPS.join(', ')})`);
-    if (!this.lent()) throw new UsbStorageError(`usb ${op} ${path}: ${this.why()}`);
+    if (!FILE_OPS.includes(op)) throw new ValueError(`usb: file operation ${op} (${FILE_OPS.join(', ')})`);
+    this.want(op, path);
     const card = this.s.storage.card;
-    if (!card?.present) throw new UsbStorageError(`usb ${op} ${path}: no card in the slot`);
-    const w = openCardFs(cardDevice(card)), r = op === 'put' ? w.put(path, bytes) : w[op](path);
+    try { this.change(new SdCard({ sectors: card.sectors, data: new Map(card.data) }), op, path, bytes); } catch (e) {
+      if (!(e instanceof CardFsError)) throw e;
+      throw new ValueError(`usb ${op} ${path}: ${e.message}`);
+    }
+    const r = this.change(card, op, path, bytes);
     this.ops += 1;
     this.note(op, path);
     return r;

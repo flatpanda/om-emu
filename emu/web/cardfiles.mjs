@@ -80,6 +80,10 @@ export function cardList(read) {
 export function keptCardOf(bytes, where, sectors = null, what = 'the kept card') {
   let card;
   try { card = cardFromImage(bytes); } catch (e) { throw new Error(`${what} ${where} is damaged: ${e.message}`); }
+  return keptCardChecked(card, where, sectors, what);
+}
+// the same of a card made of its image already
+export function keptCardChecked(card, where, sectors = null, what = 'the kept card') {
   const gib = (n) => `${+(n / cardSectors(1)).toFixed(2)} GiB`;
   if (sectors !== null && card.sectors !== sectors) throw new Error(`${what} ${where} is a card of ${gib(card.sectors)}, and the size asked for is ${gib(sectors)}`);
   if (card.data.size) {

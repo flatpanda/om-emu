@@ -8,9 +8,11 @@
 //               second om_start, om_stop; settings, memory and om_port (on E147 too: an address left in place, a moved
 //               one, one with no place and one the lab does not name); the VSC register-write
 //               trace of a key's screen; a breakpoint held over several calls (registers, single
-//               steps, a refused key), let go with the same picture as a run without it, om_stop at one; a start with a
+//               steps, a refused key), let go with the same picture as a run without it, om_stop at one; om_setting's
+//               write refused while one is armed, held by om_step's SET: at the setter; a start with a
 //               lens and the HDMI port, the HDMI output's picture, a picture taken and looked at on the card, an empty
-//               slot; nvram "default" on a patched build and on the stock one, each its own file; a client that
+//               slot; a card file changed under a camera, told by the next om_start, its failure and the server's end; a
+//               picture that cannot be had; nvram "default" on a patched build and on the stock one, each its own file; a client that
 //               ends during a step, whose card is written; the control: openSession
 //               without goOn refuses the step after a failure
 import fs from 'node:fs';
@@ -39,7 +41,7 @@ function server(env = {}) {
     try { m = JSON.parse(l); } catch { /* not the protocol's: kept below */ }
     if (m && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); } else unasked.push(l);
   });
-  const exit = new Promise((resolve) => p.on('exit', (code) => { waiting.forEach((r) => r({ exited: code, err })); resolve(code); }));
+  const exit = new Promise((resolve) => p.on('close', (code) => { waiting.forEach((r) => r({ exited: code, err })); resolve(code); }));
   const raw = (id, text) => new Promise((resolve) => { waiting.set(id, resolve); p.stdin.write(`${text}\n`); });
   const request = (method, params) => { const id = ++n; return raw(id, J({ jsonrpc: '2.0', id, method, params })); };
   const tool = async (name, args) => {
@@ -101,6 +103,10 @@ export async function mcpUnits() {
   ok(model.bad && /unknown model "E999"/.test(model.text), `an unknown model: ${model.text}`);
   const lens = await s.tool('om_start', { lens: 'no-such-lens' });
   ok(lens.bad && /^om_start: lens no-such-lens: no such lens\. The lenses:\n[^]*olympus-12-100-4 /.test(lens.text), `an unknown lens, refused with the list and no camera started: ${lens.text.slice(0, 200)}`);
+  const none = await s.tool('om_start', { model: 'E999', lens: '', device: '', nvram: '' }), blank = await s.tool('om_start', { model: '', lens: 'no-such-lens' });
+  ok(none.bad && /unknown model "E999"/.test(none.text) && blank.bad && /^om_start: lens no-such-lens/.test(blank.text), `empty texts are arguments not given: ${none.text.slice(0, 200)} ${blank.text.slice(0, 200)}`);
+  const empty = await s.tool('om_screenshot', { card: '', output: '' });
+  ok(empty.bad && /call om_start first/.test(empty.text), `om_screenshot with empty texts: ${empty.text}`);
   const wrong = await s.tool('om_step', { token: 'menu' });
   ok(wrong.bad && /tokens is missing/.test(wrong.text), `a refused argument: ${wrong.text}`);
   ok(await s.end() === 0 && s.unasked.length === 0, `the end of stdin: exit 0, nothing unasked for on stdout: ${J(s.unasked)} ${s.stderr()}`);
@@ -206,8 +212,12 @@ export async function mcpSession() {
     // the VSC register-write trace through om_debug: its lines in the file once it is off
     const log = path.join(tmp, 'vsc.log'), t0 = await s.tool('om_debug', { op: 'trace', args: { vsc: log, filter: { vsc: { changed: true } } } });
     const t1 = await s.tool('om_step', { tokens: ['menu'] }), t2 = await s.tool('om_debug', { op: 'trace', args: { off: true } }), lines = fs.readFileSync(log, 'utf8').trimEnd().split('\n');
-    ok(!t0.bad && !t1.bad && !t2.bad && lines.every((l) => /^vsc core [0-3] of 0,1,2,3 ch [0-3] \+0x[0-9a-f]{4} (\w+|\(no name\)) = [0-9a-f]{8} was [0-9a-f]{8} (holds [0-9a-f]{8} )?pc [0-9a-f]{8} insns \d+$/.test(l)),
-      `om_debug trace {vsc}: ${lines.length} lines, ${lines[0]}; ${t0.text.slice(0, 200)} ${t1.text.slice(0, 200)}`);
+    // (a line's word, what the register holds where that is another, and what it held: a store that changes nothing is
+    // left out)
+    const re = /^vsc core [0-3] of 0,1,2,3 ch [0-3] \+0x[0-9a-f]{4} (?:\w+|\(no name\)) = ([0-9a-f]{8}) was ([0-9a-f]{8}) (?:holds ([0-9a-f]{8}) )?pc [0-9a-f]{8} insns \d+$/;
+    const odd = lines.filter((l) => { const x = re.exec(l); return !x || (x[3] ?? x[1]) === x[2]; });
+    ok(!t0.bad && !t1.bad && !t2.bad && lines.length > 0 && !odd.length,
+      `om_debug trace {vsc}, changed registers alone: ${lines.length} lines, ${lines[0]}, ${odd.length} others, ${odd[0]}; ${t0.text.slice(0, 200)} ${t1.text.slice(0, 200)}`);
 
     // a second om_start closes the first camera
     const b = await s.tool('om_start', { wait_ms: 0 });
@@ -250,6 +260,13 @@ export async function mcpSession() {
     const g = await s.tool('om_step', { tokens: ['break:off', 'resume', 'expect:gui~MENU', 'down'] });
     heldFrame = g.doc?.steps[1]?.frame ?? null;
     ok(!g.bad && g.doc?.steps.length === 4 && !g.doc.status.paused, `break:off, resume and on: ${g.text.slice(0, 600)}`);
+    // a breakpoint on the setter (E143's API_SET): om_setting has no tokens to go on with there
+    const SETTER = '0x50ac4afe', was = await s.tool('om_setting', { setting: 'MODE_SLEEP' }), to = was.doc?.value === 60 ? 180 : 60;
+    await s.tool('om_step', { tokens: ['menu', `break:${SETTER}`] });       // (out of the menu)
+    const no = await s.tool('om_setting', { setting: 'MODE_SLEEP', value: to }), still = await s.tool('om_setting', { setting: 'MODE_SLEEP' });
+    ok(no.bad && /a breakpoint is armed, and only om_step can be held at one/.test(no.text) && still.doc?.value === was.doc?.value, `om_setting with a breakpoint armed: ${no.text} ${still.text}`);
+    const at = await s.tool('om_step', { tokens: [`SET:MODE_SLEEP=${to}`] }), on = await s.tool('om_step', { tokens: ['break:off', 'resume'] });
+    ok(at.doc?.status.paused?.pc === SETTER && on.doc?.steps.at(-1).setting?.value === to, `the same by om_step, held at the setter, and what resume's record has: ${at.text.slice(0, 300)} ${on.text.slice(0, 600)}`);
     const h = await s.tool('om_step', { tokens: [`break:${PC}`, 'menu', 'menu'] }), z = await s.tool('om_stop'), o = await s.tool('om_status');
     ok(h.doc?.status.paused && !z.bad && z.doc?.stopped && o.doc?.running === false, `om_stop with the firmware held: ${h.text.slice(0, 300)} ${z.text.slice(0, 300)}`);
   });
@@ -281,17 +298,47 @@ export async function mcpSession() {
     const b = await s.tool('om_start', { nvram: 'default', wait_ms: 0 });
     ok(!b.bad && J(b.doc?.status.nvram?.loaded) === '[]' && kept().includes('nvram-E143.json') && kept().length === 2, `control: nvram default, stock, starts blank in its own: ${J(kept())} ${b.text.slice(0, 400)}`);
   }, { HOME: home });
+  // a second om_start says what became of the first camera's card: its file changed meanwhile, the card kept beside it;
+  // so does a start that fails, and the end of the client on stderr
+  const closed = withServer(async (s) => {
+    const card = path.join(tmp, 'mine.omsd'), other = path.join(tmp, 'mine-2.omsd'), changed = () => fs.writeFileSync(card, `not ${card}`);
+    await s.tool('om_start', { card, wait_ms: 0 });
+    changed();
+    const b = await s.tool('om_start', { card: '', nvram: '', lens: '', wait_ms: 0 });
+    ok(!b.bad && b.doc?.closed?.card === other && /mine-2\.omsd/.test(b.doc.closed.card_notes?.join()) && fs.existsSync(other), `a second om_start, the first's card diverted: ${b.text.slice(0, 900)}`);
+    const c = await s.tool('om_start', { wait_ms: 0 });
+    ok(!c.bad && c.doc && !('closed' in c.doc), `control: a camera with nothing to say: ${c.text.slice(0, 300)}`);
+    const card3 = path.join(tmp, 'three.omsd');
+    await s.tool('om_start', { card: card3, wait_ms: 0 });
+    fs.writeFileSync(card3, 'changed');
+    const d = await s.tool('om_start', { nvram: tmp, held: ['no-such-key'] });
+    ok(d.bad && /\nclosed: .*three-2\.omsd/.test(d.text), `a start that fails after it: ${d.text.slice(0, 900)}`);
+    const card4 = path.join(tmp, 'four.omsd');
+    await s.tool('om_start', { card: card4, wait_ms: 0 });
+    fs.writeFileSync(card4, 'changed');
+    await s.end();
+    ok(/mcp\.mjs: closed: .*four-2\.omsd/.test(s.stderr()), `the client gone, the card diverted: ${s.stderr().slice(-600)}`);
+  });
+  // a picture that cannot be had (no temporary directory) does not end the camera, nor take the steps' place
+  const noPicture = withServer(async (s) => {
+    const a = await s.tool('om_start', { screenshot: true, wait_ms: 0 }), v = await s.tool('om_status');
+    ok(!a.bad && a.doc?.ok && /ENOENT/.test(a.doc.screenshot_error) && !a.png && v.doc?.running === true, `om_start without its picture: ${a.text.slice(0, 600)}`);
+    const b = await s.tool('om_step', { tokens: ['wait:10'], screenshot: true });
+    ok(!b.bad && b.doc?.steps.length === 1 && /ENOENT/.test(b.doc.screenshot_error) && b.doc.status.running, `om_step without its picture: ${b.text.slice(0, 600)}`);
+  }, { TMPDIR: path.join(tmp, 'no-such-directory') });
   // the client's process ends during a step: that call's answer has no reader, and the card file is still written
   const left = (async () => {
     const card = path.join(tmp, 'left.omsd'), s = server(), b = await s.tool('om_start', { card, wait_ms: 0 });
     ok(!b.bad && !fs.existsSync(card), `om_start with a card file, not written yet: ${b.text.slice(0, 300)}`);
-    s.tool('om_step', { tokens: ['wait:2000'] });
+    let answered = false;
+    s.tool('om_step', { tokens: ['wait:2000'] }).then(() => { answered = true; });
     await new Promise((r) => setTimeout(r, 200));
+    const during = !answered;                     // (before gone(): the server's end answers the promise too)
     s.gone();
     const code = await s.exit;
-    ok(code === 0 && fs.existsSync(card), `the client gone during a step: exit ${code}, the card file ${fs.existsSync(card) ? 'written' : 'missing'}`);
+    ok(during && code === 0 && fs.existsSync(card), `the client gone during a step${during ? '' : ' (the step was over already)'}: exit ${code}, the card file ${fs.existsSync(card) ? 'written' : 'missing'}`);
   })();
-  await Promise.all([flow, stopped, ported, debug, options, defaults, left]);
+  await Promise.all([flow, stopped, ported, debug, options, defaults, closed, noPicture, left]);
   ok(menuFrame !== null && menuFrame === heldFrame, `the menu's picture after the stops is the unstopped run's: ${heldFrame}, ${menuFrame}`);
 
   // the control: without goOn the session takes no step after a failure (the scripting contract)

@@ -25,6 +25,10 @@ const IRQ_KICK = B.irq_ipi + 1;
 export const IRQ_VSC = (c) => B.irq_vsc0 + 2 * c, IRQ_TIMER = timerIrq;
 const BANK_BASE = B.banks;
 const PRESENTED = B.presented, IPI_SET = B.ipi_set, IPI_CLEAR = B.ipi_clear, KICK = B.kick, CTL = B.ctl, BELL = B.bell ?? null;   // bell: the E143 board's only
+// A core's word around its halt in the camera's sleep (E143 0x50038739, 0x50038784, D): 1 before it, 127 after. While it is
+// 1 a kick ends the core's halt (cores.mjs _kicked; A-SUSPEND-3, src/lab/suspend.mjs); it may be a mask of the seven
+// interrupt levels (?), which the lab does not apply. The E143 board's only
+const SLEEP_MASK = B.sleep_mask ?? null;
 // The presentable IRQs per level as bitsets (W words of 32 IRQs per level): bit irq of level l's set is up while the
 // bank's level register for irq is 1 << l and its request is high, so the presented IRQ of a level is its set's
 // lowest bit (the highest under MUT_HIGHEST_IRQ), as a scan of the IRQs in order would find it.
@@ -42,6 +46,7 @@ export class Intc {
     IT = null;
     this.m = machine;
     this.level = BANK_BASE.map(() => new Uint32Array(IRQS));
+    this.sleepMask = new Uint32Array(BANKS);
     this.r884 = new Uint32Array(BANKS); this.r810 = new Uint32Array(BANKS); this.pending = new Uint32Array(BANKS);
     // A-BELL: each bank's doorbell word (src/fw/board.mjs intc.bell): a write sets its bits, the acknowledge clears
     // them, and its IRQ is high while one is set; far: the words the A53 is rung by, all banks' as one, kept until the
@@ -246,6 +251,7 @@ export class Intc {
       if (BELL !== null && off === BELL.set) return this.bell[b];
       if (BELL !== null && (off === BELL.far || (b === 0 && off === BELL.far0))) return this.far;
       if (off === KICK) return this.r810[b];
+      if (off === SLEEP_MASK && SLEEP_MASK !== null) return this.sleepMask[b];
       if (off === IPI_SET) return this.pending[b];
     }
     if (!dbg) this.recordError(ERR_UNKNOWN, BANK_BASE[b] + off, 0, `UNKNOWN read size ${size}`);
@@ -269,6 +275,7 @@ export class Intc {
         return;
       }
       if (off === CTL) { this.r884[b] = value; return; }
+      if (off === SLEEP_MASK && b !== 0 && (value === 1 || value === 127)) { this.sleepMask[b] = value; return; }
       if (BELL !== null) {
         if (off === BELL.set) { this.ring(b, value); return; }
         if (off === BELL.ack) { this.bell[b] &= ~value; this.bellUpdate(b); return; }

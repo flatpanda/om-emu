@@ -7,9 +7,13 @@
 //                  to an input, a direction change of RDY and CS, a bit outside the group, mosi read as the SIO's
 //   isMcuUnits     (no firmware) a scripted MN on the lines, as the driver makes a transaction: a command of one
 //                  chunk, one of 37 bytes (15, then 22) with RDY's rises and falls, a 30-byte reply, a command answered
-//                  through RQ and a0, byte by byte, and the words written by 82 read back by 83. Refused by name: an
+//                  through RQ and a0, byte by byte, the words written by 82 read back by 83, and the steps of 27 in the
+//                  next reply and in 83's (A-ISMCU-2; its control reports none). Refused by name: an
 //                  opcode the table does not have, a wrong length, CS high in the middle, a transfer in the reset, the
 //                  reset released with mosi low, an a0 with no answer
+//   isMcuOptics    (S-ISMCU and the native lens) the focal length and the magnification the body sends of the lens's
+//                  reply c2 f3, by the lens's own place, and the same two in the picture's maker note (4.7.73); the
+//                  control lens-noopt: a lens that answers zeros
 //   isMcuShapes    (the firmware's bytes, the process's model) isMcuCode's places and the driver's own completion
 //                  tables (rawDone); with one byte of a form changed refused
 //   isMcuSession   (a play session with is_mcu native on the process's model) BC_MAIN in state 1 with the link ready,
@@ -23,12 +27,15 @@
 //                  control: the mutant no-lensevent, without the lens event BC's command 7 waits for: no picture
 //   node emu/test/test_ismcu.mjs [pins|units|shapes|session|shots]
 import { fileURLToPath } from 'node:url';
+import { openVolume } from '../refs/volume.mjs';
+import { isRecord, readIsRecord } from '../refs/isnote.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { createMachine } from '../src/machine.mjs';
 import { BOARD, boardKnows } from '../src/fw/board.mjs';
 import { bytesHex } from '../src/util/bytes.mjs';
 import { IsMcu, isMcuCode } from '../src/lab/ismcu.mjs';
 import { rawDone } from '../src/lab/sio.mjs';
+import { partNamed } from './testrun.mjs';
 
 function checker() {
   const r = { checks: 0, bad: [] };
@@ -131,6 +138,24 @@ export function isMcuUnits() {
     const back = run(t, Uint8Array.of(0x83, 0x2b, 0x20, 0x3a), 6);
     ok(bytesHex(back.rx) === '060b4b00400000', `83 reads two of them back, 0x3a 0: ${bytesHex(back.rx)}`);
     ok(bytesHex(run(t, Uint8Array.of(0x81, 0x20), 2).rx) === '020000', 'and 81 reads another set');
+  }
+  {
+    // the handheld High Res Shot's moves (A-ISMCU-2): each reply to 27, and 83 after the last frame, holds the step
+    // that led to the frame just taken; the control: a controller that reports none, and the order a frame early
+    const START = Uint8Array.of(0x24, 3, 0x1f, 0, 0, 0, 0, 0x80, 0x80, 0, 0), s16 = (b, at) => (b[at] | b[at + 1] << 8) << 16 >> 16;
+    const moves = (t) => {
+      const step = (x, y) => { const { rx } = run(t, Uint8Array.of(0x27, x & 0xFF, y & 0xFF), 40); return [s16(rx, 37), s16(rx, 39), rx.subarray(1, 37).some(Boolean)].join(); };
+      run(t, START);
+      const r = [step(10, 0), step(-5, 10)], last = run(t, Uint8Array.of(0x83, 72, 73, 74, 81, 82), 10).rx;
+      return [...r, `${s16(last, 7)},${s16(last, 9)},${last.subarray(1, 7).some(Boolean)}`].join(' ');
+    };
+    const t = boot(), got = moves(t), again = moves(t), want = '0,0,false 10,0,false -5,10,false';
+    ok(got === want && again === want, `27 with (10, 0) and (-5, 10), then 83: ${got}; after another start: ${again}`);
+    const p = lines(), c = new IsMcu(p, { noStep: true });
+    p.set('reset', 1); while (c.step());
+    ok(moves({ p, c }) === '0,0,false 0,0,false 0,0,false', `control: a controller that reports no step: ${moves({ p, c })}`);
+    run(t, Uint8Array.of(0x82, 81, 7, 0));
+    ok(bytesHex(run(t, Uint8Array.of(0x83, 81, 82), 4).rx) === '0407000a00', 'a word the MN wrote with 82 stays the MN\'s');
   }
   {
     const t = boot(), s = run(t, Uint8Array.of(0x25), 30), log = t.p.log.join(' '), a = run(t, Uint8Array.of(0xa0), 2);
@@ -280,8 +305,50 @@ export async function isMcuShots() {
   return r;
 }
 
+// What the body gives the controller of the lens (A-LENSMCU-5; docs/hle-gaps/4.7.md 4.7.73): StartCorr's opt_param and
+// image_mag, computed natively from the lens's reply c2 f3, are 32 f (1 + b) and 2048 b of the focus group's own place,
+// at two focal lengths, near and at infinity, and `40` has them too; the control, the mutant lens-noopt: a lens that
+// answers zeros has the focal length 0
+export async function isMcuOptics() {
+  const { r, ok } = checker();
+  const { MODEL } = await import('../src/fw/model.mjs');
+  // E146 and E147 take a figure of a table of their own off the focal length for the 12-40 (E146 0x5013ce57): here the
+  // formula's own result, where they give it to that function
+  const RAW = { E146: 0x5013DC63, E147: 0x50147AE6 }[MODEL];
+  const u16 = (hex, at) => parseInt(hex.substr(2 * at + 2, 2) + hex.substr(2 * at, 2), 16);
+  for (const mutant of [null, 'lens-noopt']) {
+    const pl = await open(mutant);
+    try {
+      const s = pl.session, log = s.is_mcu.mcu.log, hand = hands(pl), lens = s.lens.mcu;
+      let raw = null;
+      if (RAW) s.lab.observe(RAW, (l, x) => { raw = x.d0 & 0xFFFF; }, 'test: the formula\'s opt_param');
+      const scene = (change) => { pl.run_input({ type: 'scene', change }); s.camapp.expose(); hand.idle(1000); };
+      const half = () => { const n = log.length; hand.s1(); s.key('s1', 'up'); s.camapp.pump(); hand.idle(2500); return log.slice(n).map((x) => x.command); };
+      hand.idle(1500);
+      scene({ liveview: true, preset: 'chart' });
+      for (const [f, far] of mutant ? [[25, false]] : [[25, false], [40, false], [40, true], [25, true]]) {
+        scene({ focal_mm: f });
+        if (far) lens.focusTo({ p1: 0, p2: 0 });                       // (a manual focus at infinity: the next poll has it)
+        else half();                                                   // (the AF puts the lens on the chart)
+        hand.idle(600);
+        const at = lens.position, b = at * lens.um / 1000 / f, sent = half(), corr = sent.find((x) => x.startsWith('24')) ?? '', par = sent.find((x) => x.startsWith('40')) ?? '';
+        const got = [u16(corr, 3), u16(corr, 5)], want = mutant ? [0, 0] : [32 * f * (1 + b), 2048 * b];
+        const formula = [raw ?? got[0], got[1]];
+        ok(far === (at === 0) && formula.every((v, k) => Math.abs(v - want[k]) <= 1) && (raw ? got[0] < raw && got[0] > 0.97 * raw : formula[0] === got[0]) && u16(par, 3) === got[0] && u16(par, 5) === got[1], `${MODEL}${mutant ? ` control, ${mutant}` : ''}: ${f} mm, the lens at ${at}: opt_param and image_mag ${got}, the formula's ${formula}, want ${want}; ${sent}`);
+      }
+      // a picture's own record of it, which the driver writes into the maker note (tag 0x1600; refs/isnote.mjs)
+      hand.s1();
+      const n = hand.shot(), still = log.findLast((x) => x.command.startsWith('2401')).command, file = s.camapp.images.at(-1)?.file?.path, vol = openVolume((lba, k) => s.storage.card.read(lba, k));
+      const rec = isRecord(vol.data(vol.find(file.split('\\').slice(1).join('/')))), note = readIsRecord(rec.bytes, rec.model), of = (name) => note.fields.find(([k]) => k === name)[1];
+      ok(n === 1 && note.kind === 'ordinary' && of('OPT_PARAM') === u16(still, 3) && of('OBJ_MAG') === u16(still, 5) && (of('OPT_PARAM') === 0) === (mutant !== null), `${MODEL}${mutant ? ` control, ${mutant}` : ''}: the file's record, version ${note.version}: OPT_PARAM ${of('OPT_PARAM')}, OBJ_MAG ${of('OBJ_MAG')}, the wire ${still}`);
+    } finally { if (pl.session) pl.close_session(); }
+  }
+  return r;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const what = process.argv[2] ?? 'all', runs = { pins: isPinsUnits, units: isMcuUnits, shapes: isMcuShapes, session: isMcuSession, shots: isMcuShots };
+  const what = process.argv[2] ?? 'all', runs = { pins: isPinsUnits, units: isMcuUnits, shapes: isMcuShapes, session: isMcuSession, shots: isMcuShots, optics: isMcuOptics };
+  partNamed(what, ['all', ...Object.keys(runs)]);
   let bad = 0;
   for (const [name, fn] of Object.entries(runs)) {
     if (what !== 'all' && what !== name) continue;

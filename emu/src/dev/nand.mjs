@@ -161,9 +161,10 @@ export class NandController {
     if (this.words.length < 3) return;
     const [w, ram] = this.words, n = w & 0xff, write = (w & 0x100) !== 0;
     this.words = [];
-    // the DRAM through either of the CPU's views (the driver hands on its caller's pointer)
-    const at = ((ram & 0x1fffffff) | 0xa0000000) >>> 0, top = ram >>> 29;
-    if ((top !== 3 && top !== 5) || (ram & 3) || !this.bus.span(at, n * PAGE)) return no(`a DMA of ${n} pages at ${hex8(ram)}`);
+    // the DRAM through either of the CPU's views (the driver hands on its caller's pointer), or in a boot memory that has
+    // only its bus address (src/dev/bus.mjs direct)
+    const direct = this.bus.direct?.(ram, n * PAGE) === true, at = direct ? ram : ((ram & 0x1fffffff) | 0xa0000000) >>> 0, top = ram >>> 29;
+    if ((!direct && top !== 3 && top !== 5) || (ram & 3) || !this.bus.span(at, n * PAGE)) return no(`a DMA of ${n} pages at ${hex8(ram)}`);
     const bytes = new Uint8Array(n * PAGE);
     if (write) this.bus.read(at, bytes);
     else for (let i = 0; i < n; i++) { this.buffer = this.page(page + i).slice(); bytes.set(this.buffer.subarray(0, PAGE), i * PAGE); }

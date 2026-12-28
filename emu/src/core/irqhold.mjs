@@ -15,6 +15,8 @@
 //                              changes nothing. Another one is a context the harness made: the hold is dropped, and a
 //                              masked PSW it chose (its calls outside a task's context run with PSW 0) is not the
 //                              firmware's doing, so no hold starts until the CPU has been open once
+//   save() / back(state)       a snapshot or a nested run's context, and its restore (src/machine.mjs): the hold goes
+//                              back with the registers and the instruction count it is measured by
 //   load()                     a slow load (src/core/mem.mjs)
 import { masked } from './maskwin.mjs';
 
@@ -41,6 +43,8 @@ export class IrqHold {
     if (before === psw) return;
     this.on = false; this.lent = masked(psw);
   }
+  save() { const { on, lent, pc, ret, at, loads } = this; return { on, lent, pc, ret, at, loads }; }
+  back(state) { Object.assign(this, state); }
   load() { this.loads += 1; }
   // a hold still open when the run is read (a freeze with interrupts off never ends its own)
   open(insns) { return this.on ? this._measure(insns) : null; }

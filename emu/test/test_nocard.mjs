@@ -141,7 +141,7 @@ export async function nocardSession() {
     ok(doc(1).card_out === true && doc(2).card_out === true && companion(1) === '{"out":true}' && companion(2) === '{"out":true}',
       `the logs: session-1 and session-2 started with the slot empty: ${J([doc(1).card_out, doc(2).card_out, companion(1), companion(2)])}`);
     const replay = (file) => {
-      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, replay: file },
+      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, lv_frames: 'auto', replay: file },
         { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000,
           readReplay: (f) => fs.readFileSync(path.isAbsolute(f) ? f : path.join(tmp, f), 'utf8') });
       let got = null;

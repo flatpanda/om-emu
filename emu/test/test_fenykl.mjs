@@ -7,12 +7,13 @@
 // is tools/fenykl/README.md's, run against a fenykl checkout.
 //
 // --jobs (E137, the .BIN in fw/ or fw/old/ or $OM_FW_DIR): the jobs run through the firmware's own wrapper, setter,
-// status, finisher and stop (host/dspjob.mjs), the programs read from the .BIN: job 8 copies 4 KiB and 64 KiB, job 6's
+// status, end, finisher and stop (host/dspjob.mjs), the programs read from the .BIN: job 8 copies 4 KiB and 64 KiB, job 6's
 // mode 1 blends two images by a per-pixel weight, job 1 halts with its timing; and what the model does not cover yet
-// is held as it is, so a change shows: job 10's output bytes unknown (s0 head 0x49 has no lane rule), job 4 refused
+// is held as it is, so a change shows: job 10 refused for its unknown output bytes (s0 head 0x49 has no lane rule), job 4
 // (the stream engine's grammar lost on its transfers).
 // fenyklDevice (firmware-free): the device's slots without a program: one slot refuses a second's address, the stop's
-// word, the interrupt line by the control word's bits 5 and 10, no end and no interrupt for a refused run.
+// word, the interrupt line by the control word's bits 5 and 10, no end and no interrupt for a refused run, nor for one
+// that left unknown bytes or whose end is not known, which writes nothing; opts.strict false writes the known ones.
 //
 // --copy (OM_EMU_MODEL: E122, E118, E120; docs/model-survey.md finding 204): the copy, job 15 of the one-slot engine, through
 // the firmware's own wrapper, setter, start and IRQ 106 handler, taken by the CPU and then called directly: 64 KiB, and an unaligned destination, whose ends
@@ -23,9 +24,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { Word, Bytes } from '../src/dev/fenykl/core.mjs';
+import { Word, Bytes, PAGE } from '../src/dev/fenykl/core.mjs';
 import { Machine, Sv, Vec, Kept } from '../src/dev/fenykl/machine.mjs';
-import { Boot } from '../src/dev/fenykl/emu.mjs';
+import { Boot, Stop } from '../src/dev/fenykl/emu.mjs';
 import { Engine } from '../src/dev/fenykl/stream.mjs';
 import { EngineSlots, ENGINE_BASE, SLOT_SPAN } from '../src/dev/fenykl/device.mjs';
 
@@ -71,7 +72,7 @@ export function fenyklWordUnits() {
     run.regs[1] = memory.map(([k, i]) => [k, pool[i]]);
     run.regs[2] = latched.map(([u, i]) => [u, pool[i]]);
   }
-  let words = 0, raised = 0, first = null;
+  let words = 0, raised = 0, first = null, held = 0, stale = 0;
   for (const [r, run] of runs.entries()) {
     const m = new Machine(new Boot(), null, new Engine());
     restore(m, run.regs, run.boot);
@@ -79,13 +80,17 @@ export function fenyklWordUnits() {
     for (const [i, hexw] of run.words.entries()) {
       const want = run.after[i];
       let got;
-      try { const note = m.execute(i, Word.fromBytes(Uint8Array.from(Buffer.from(hexw, 'hex'))), i); got = [note, digest(m, note)]; }
+      try {
+        const note = m.execute(i, Word.fromBytes(Uint8Array.from(Buffer.from(hexw, 'hex'))), i); got = [note, digest(m, note)];
+        held += m.reductions.size; stale += [...m.reductions.keys()].filter((due) => due <= i).length;
+      }
       catch (e) { got = [[EXC[e.constructor.name] ?? e.constructor.name, e.message], null]; raised++; }
       words++;
       if (pyJson(got) !== pyJson(want)) { first ??= `run ${r} (${run.unit}, ${run.strict ? 'strict' : 'lenient'}) word ${i}: py ${pyJson(want).slice(0, 200)} js ${pyJson(got).slice(0, 200)}`; break; }
     }
   }
   ok(first === null, `every recorded word gives the Python's note and state (${runs.length} runs, ${words} words, ${raised} raised): ${first}`);
+  ok(held > 0 && stale === 0, `a reduction is kept until the word it is due at, no longer (${held} waiting after the words, ${stale} past theirs)`);
   ok(runs.length >= 100 && raised > 0 && raised < words, `the fixture holds runs that finish and runs that raise (${runs.length} runs, ${raised} raised)`);
   return t;
 }
@@ -107,6 +112,26 @@ export function fenyklDevice() {
   ok(moves.join() === '0,1,0,0' && rd(0x200000) === 0x0a, `the finisher's write drops the line and the end: ${moves.join()}`);
   wr(0x200000, 0x40a); wr(0x800004, 1);
   ok(d.jobs[0].refused !== undefined && rd(0x200000) === 0x40a && moves.length === 2, `a refused run ends nothing: ${JSON.stringify(d.jobs[0])}, control ${rd(0x200000).toString(16)}, line ${moves.join()}`);
+  // runs of a stand-in for the port, which writes a page with 16 bytes it does not know, a page it knows, or ends openly
+  const run = Boot.prototype.run, AT = 0x2e000000, sent = [];
+  const go = (strict, stop, gap) => {
+    const e = new EngineSlots({ read: (a, n) => new Uint8Array(n), write() {}, dma: (a, b) => sent.push([a, b.length, b[0]]) }, { slots: 1, strict, irq: (s, level) => moves.push([s, level]) });
+    e.program = () => ({ words: [] });
+    Boot.prototype.run = function () {
+      const b = Bytes.of(new Uint8Array(PAGE + 32).fill(7), this.source('job'));
+      if (gap) b.known.fill(0, 256, 272);
+      this.dram.write(AT, b);
+      return { flow: { stop, steps: [] }, lapses: [], machine: {}, estimate: { us: 1 } };
+    };
+    sent.length = moves.length = 0;
+    try { e.write(ENGINE_BASE + 0x200000, 0x400, 4); e.write(ENGINE_BASE + 0x800004, 1, 4); } finally { Boot.prototype.run = run; }
+    return { j: e.jobs[0], end: e.read(ENGINE_BASE + 0x200000, 4) & 0x20, sent: sent.map(([a, n]) => `${a.toString(16)}+${n}`).join(), line: moves.join() };
+  };
+  const good = go(true, Stop.HALT, false), part = go(true, Stop.HALT, true), open = go(true, Stop.OPEN_END, false), loose = go(false, Stop.OPEN_END, true);
+  ok(good.end && good.line === '0,1' && good.sent === 'ae000000+4096,ae001000+32' && good.j.wrote === PAGE + 32 && good.j.spans.join() === `0xae000000+${PAGE + 32}` && !good.j.refused, `a run with its output known: written, its end and its interrupt: ${JSON.stringify(good)}`);
+  ok(!part.end && !part.line && !part.sent && part.j.wrote === 0 && part.j.unknownBytes === 16 && part.j.unknownSpans.join() === '0xae000100+16' && part.j.stop === Stop.HALT && /^16 bytes/.test(part.j.refused), `16 unknown bytes: no byte written, no end, no interrupt: ${JSON.stringify(part)}`);
+  ok(!open.end && !open.line && !open.sent && open.j.wrote === 0 && open.j.refused === Stop.OPEN_END && open.j.stop === Stop.OPEN_END, `an end that is not known: the same: ${JSON.stringify(open)}`);
+  ok(loose.end && loose.line === '0,1' && loose.sent === 'ae000000+256,ae000110+3824,ae001000+32' && loose.j.unknownBytes === 16 && loose.j.wrote === PAGE + 16, `not strict: what is known beside them is written: ${JSON.stringify(loose)}`);
   return t;
 }
 
@@ -153,11 +178,13 @@ export async function fenyklJobs() {
   // what the model does not cover yet, as it is now
   d.put(0xae200000, fill(0x400000, (i) => i & 255));
   const r10 = d.run(10, record([[8, 0xae200000], [12, 0xae601000]]));
-  ok(r10.jobs[0]?.stop === 'halt' && r10.jobs[0].unknownBytes > 0 && r10.jobs[0].wrote === 0 && r10.jobs[0].trace?.some((l) => l.includes('s0 0x49 has no lane rule')),
-    `job 10 halts with its output unknown: s0 head 0x49 has no lane rule (${r10.jobs[0]?.unknownBytes} bytes unknown)`);
+  ok(r10.jobs[0]?.stop === 'halt' && r10.jobs[0].unknownBytes > 0 && r10.jobs[0].wrote === 0 && /are not known/.test(r10.jobs[0].refused) && r10.jobs[0].trace?.some((l) => l.includes('s0 0x49 has no lane rule')),
+    `job 10 halts with its output unknown, so it is refused: s0 head 0x49 has no lane rule (${r10.jobs[0]?.refused})`);
   const r4 = d.run(4, record([[8, 0xa8000000], [12, 0xa8000000 + 17125376], [16, 0xab000000], [20, 0xab000000 + 15052800], [24, 0xab000000 + 18816000],
     [28, 0xad000000], [32, 4736, true], [34, 4736, true], [36, 3616, true], [38, 4480, true], [40, 2240, true], [42, 4480, true], [44, 3360, true]]));
   ok(/^UnknownSemantics: .*stream/.test(r4.jobs[0]?.refused ?? ''), `job 4 is refused at its stream transfers (${r4.jobs[0]?.refused?.slice(0, 120)})`);
+  // the status is the engine's end: 1 for each job that ended, 0 for the two refused, whose finisher is not called
+  ok(r6.status === 1 && r1.status === 1 && r10.status === 0 && r4.status === 0, `the status by job: 6 and 1 ended (${[r6, r1].map((r) => r.status)}), 10 and 4 did not (${[r10, r4].map((r) => r.status)})`);
   s.close();
   return t;
 }
@@ -197,7 +224,8 @@ export async function fenyklCopy() {
   ok(c.status === 1 && r.status === 0 && c.handled === 1 && c.ended === 1 && c.line === 0 && c.jobs[0]?.wrote === N && same(d.get(DST, N), src), `${MODEL}: the setter, the start and the handler called directly: status ${c.status} before the handler (${r.status} after the interrupt), handled ${c.handled}, wrote ${c.jobs[0]?.wrote}`);
   d.direct = false;
   const u = copy(DST + 5);
-  ok(/whether the job ends is not known/.test(u.jobs[0]?.stop ?? '') || u.jobs[0]?.refused, `${MODEL}: an unaligned destination: the program's end is not known to the port: ${u.jobs[0]?.stop ?? u.jobs[0]?.refused}`);
+  ok(u.jobs.length === 1 && u.jobs[0].refused && /whether the job ends is not known/.test(u.jobs[0].stop ?? u.jobs[0].refused), `${MODEL}: an unaligned destination: the program's end is not known to the port: ${u.jobs.map((x) => `${x.stop} ${x.refused}`).join(' | ')}`);
+  ok(u.jobs[0]?.refused && !u.jobs[0].wrote && !u.ended && !u.handled && u.status === 0, `${MODEL}: so it writes nothing and gives no interrupt: ${u.jobs[0]?.refused}, wrote ${u.jobs[0]?.wrote}, raised ${u.ended}, handled ${u.handled}, status ${u.status}`);
   ok(same(d.get(DST + 5, 11), src.subarray(0, 11)) && same(d.get(DST, 5), blank.subarray(0, 5)) && same(d.get(DST + N, 5), src.subarray(N - 5)) && same(d.get(DST + 5 + N, 32), blank.subarray(0, 32)), `${MODEL}: the ends outside whole 16-byte lines are the wrapper's own`);
   // controls
   const z = copy(DST, 0);
@@ -210,6 +238,7 @@ export async function fenyklCopy() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--jobs', '--copy']);
   const rs = [['the port on fenykl\'s recorded words', fenyklWordUnits()], ['the engine device\'s slots, stop and interrupt line', fenyklDevice()]];
   if (process.argv.includes('--jobs')) rs.push(['E137\'s image engine jobs through the firmware', await fenyklJobs()]);
   if (process.argv.includes('--copy')) rs.push([`${process.env.OM_EMU_MODEL}'s image engine copy through the firmware`, await fenyklCopy()]);

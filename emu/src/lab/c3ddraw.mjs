@@ -1,12 +1,13 @@
 // S-C3DDRAW: the pictures C3D_EXE draws with OpenVG on the camera's GPU, drawn by a small painter of the lab's from the
-// firmware's own formulas and sprites (docs/hle-gaps/4.2.md 4.2.19; src/lab/c3dtask.mjs calls it at each drawing). Pure
-// functions of the request's parameter, the layer's size and a reader of the firmware's sprite tables and atlases; no
-// table or picture of the firmware is kept here.
+// firmware's own formulas and sprites (docs/hle-gaps/4.2.md 4.2.19, 4.2.28; src/lab/c3dtask.mjs calls it at each
+// drawing). Pure functions of the request's parameter, the layer's size and a reader of the firmware's sprite tables
+// and atlases; no table or picture of the firmware is kept here.
 //   A surface holds 4 bytes a pixel, alpha, B, G, R, not premultiplied (X: the atlases'; I: the buffer's, by the
 // library's default). Coordinates are OpenVG's: the origin at the lower left, pixel centres at one half, and memory row
 // 0 the top row (I). A sprite's atlas has its rows bottom first (X), so its first row is drawn lowest. Drawing is
 // source-over. A stroke's edge is the pixel's distance from it, a line 1 pixel wide unless the firmware sets a width
-// (I: OpenVG's default; how the GPU smooths an edge is ?).
+// (I: OpenVG's default; how the GPU smooths an edge is ?). A polygon and the strokes along its sides are covered by 4 x 4
+// samples a pixel instead (Shape; I, the grid A-C3D-SAMPLE has for the older boards' core).
 import { u16, u32 } from '../util/bytes.mjs';
 
 export class Surface {
@@ -32,6 +33,55 @@ export class Surface {
       if (a > 0) this.blend(x, y, r, g, b, Math.min(1, a));
     }
   }
+  // a Shape of this surface's size in one colour and alpha
+  paint(shape, [r, g, b], alpha) {
+    for (let k = 0; k < shape.bits.length; k++) {
+      let n = 0;
+      for (let v = shape.bits[k]; v; v &= v - 1) n++;
+      if (n) this.blend(k % this.w, Math.floor(k / this.w), r, g, b, alpha * n / 16);
+    }
+  }
+}
+
+// What a drawing covers of w x h pixels: per pixel, row 0 the lowest, a bit for each of its 4 x 4 sample centres inside
+// one of the polygons added, so that where two of them meet nothing is laid twice
+export class Shape {
+  constructor(w, h) { this.w = w; this.h = h; this.bits = new Uint16Array(w * h); }
+  // a polygon [[x, y], ..], closed, its inside by the even-odd rule
+  add(points) {
+    const ys = points.map(([, y]) => y), first = Math.max(0, Math.floor(4 * Math.min(...ys))), last = Math.min(4 * this.h, Math.ceil(4 * Math.max(...ys)));
+    for (let j = first; j < last; j++) {
+      const y = (j + 0.5) / 4, at = [];
+      points.forEach(([x0, y0], k) => {
+        const [x1, y1] = points[(k + 1) % points.length];
+        if ((y0 <= y) !== (y1 <= y)) at.push(x0 + (y - y0) * (x1 - x0) / (y1 - y0));
+      });
+      at.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < at.length; k += 2) {
+        const to = Math.min(4 * this.w, Math.ceil(4 * at[k + 1] - 0.5));
+        for (let i = Math.max(0, Math.ceil(4 * at[k] - 0.5)); i < to; i++) this.bits[(j >> 2) * this.w + (i >> 2)] |= 1 << 4 * (j & 3) + (i & 3);
+      }
+    }
+    return this;
+  }
+}
+// The polygons a stroke of `width` along the open path of straight parts through `points` covers: a rectangle a part,
+// ended square at its ends (butt), and at each point between two parts the corner outside them, to its tip where that is
+// at most `limit` widths long (mitre), else cut off (bevel): OpenVG's defaults
+export function strokeParts(points, width, limit = 4) {
+  const parts = [], half = width / 2, way = points.slice(1).map(([x, y], k) => { const [dx, dy] = [x - points[k][0], y - points[k][1]], n = Math.hypot(dx, dy); return [dx / n, dy / n]; });
+  way.forEach(([dx, dy], k) => {
+    const [[x0, y0], [x1, y1]] = [points[k], points[k + 1]], a = -dy * half, b = dx * half;
+    parts.push([[x0 + a, y0 + b], [x1 + a, y1 + b], [x1 - a, y1 - b], [x0 - a, y0 - b]]);
+    if (!k) return;
+    const [ex, ey] = way[k - 1], turn = ex * dy - ey * dx, straight = ex * dx + ey * dy;
+    if (!turn) return;
+    const side = turn > 0 ? -half : half, u = [-ey * side, ex * side], v = [-dy * side, dx * side], corner = [[x0, y0], [x0 + u[0], y0 + u[1]]];
+    // the corner's length over the width is 1 / sin(half the angle between the parts)
+    if (2 <= limit * limit * (1 + straight)) corner.push([x0 + (u[0] + v[0]) / (1 + straight), y0 + (u[1] + v[1]) / (1 + straight)]);
+    parts.push([...corner, [x0 + v[0], y0 + v[1]]]);
+  });
+  return parts;
 }
 
 // The sprites of a build. tables: src/fw/facts.mjs c3dSprites; read(address, n): the image's bytes at a run-time address;
@@ -132,12 +182,69 @@ function partColor(surface, p, layer, sprites) {
   return true;
 }
 
+// PROFILE_SELECT (D: E147's kind 10, its addresses in docs/hle-gaps/4.2.md 4.2.28): the parameter {twelve bytes: a
+// colour profile's saturations -5..+5 as 0..10, or monochrome's {level 0..3, filter 0..8}; the chosen hue 0..11, 255 for
+// none; 1 colour, 2 monochrome; more the drawing does not read} on 928 x 600, of which the plane shows 900 columns on
+// the monitor and the device kinds 4 and 5 and 800 on the others, the picture's middle (cx, 300) by the same question.
+// On HDMI the middle and a factor on x go by the output's format: not drawn
+const PROFILE = { hdmi: 9, wide: [0, 4, 5], cx: [614, 694], cy: 300, wheel: [156, 144], hues: 12, none: 255, colour: 1, mono: 2 };
+const COLOUR = { set: 2, list: 11, wheel: 350, corner: 351, chosen: 363, dot: 375, steps: 11, inner: 30, step: Math.fround(11.4), fill: 0.5, line: { width: 2, rgb: [0, 0, 0], alpha: 0.8 }, idle: { width: 3, rgb: [229, 255, 0], alpha: 1 } };
+const MONO = { set: 3, list: 12, wheel: [376, 377], ring: 378, filters: 9, marker: 387, markers: 10, radius: [0, 48, 94, 140], levels: { 1: GREY, 2: WHITE } };
+// The point `up` above (cx, cy) in the plane turned clockwise by `degrees`, in the library's single precision
+// (vgTranslate, vgRotate, vgTranslate) and rounded as the drawing rounds a positive number, a half up: at the settings'
+// 0 the sines and cosines of 30 and 60 degrees put eight of the twelve corners on a half
+const F = Math.fround, PI = F(Math.PI);
+export function turnedPlace(cx, cy, up, degrees) {
+  const a = F(F(-degrees * PI) / 180), to = (m, c) => { const v = F(F(m * up) + c), n = Math.trunc(v); return v - n >= 0.5 ? n + 1 : n; };
+  return [to(-F(Math.sin(a)), cx), to(F(Math.cos(a)), cy)];
+}
+export const profileMiddle = (device) => PROFILE.cx[PROFILE.wide.includes(device) ? 1 : 0];
+// the place of saturation v (0..10) on hue i's spoke
+export const huePlace = (cx, i, v) => turnedPlace(cx, PROFILE.cy, F(F(v * COLOUR.step) + COLOUR.inner), 30 * i);
+// a monochrome filter's marker: its lower left corner at the level's radius (94 for a level past the table)
+export const filterPlace = (cx, level, filter) => turnedPlace(cx, PROFILE.cy, MONO.radius[level] ?? 94, 40 * filter).map((v) => v - 20);
+function profileColour(surface, p, cx, sprites) {
+  const C = COLOUR, get = (id) => sprites.get(C.set, id, C.list), vivid = [...p.subarray(0, PROFILE.hues)], hue = p[12], chosen = hue !== PROFILE.none;
+  if (vivid.some((v) => v >= C.steps) || (chosen && hue >= PROFILE.hues)) return false;
+  const wheel = get(C.wheel), dot = get(C.dot), corners = vivid.map((_, i) => get(C.corner + i)), marker = chosen ? get(C.chosen + hue) : wheel;
+  if (![wheel, dot, marker, ...corners].every(Boolean)) return false;
+  surface.sprite(wheel, cx - PROFILE.wheel[0], PROFILE.wheel[1]);
+  // the profile: twelve corners and back to the first, filled, then stroked, the path not closed (D)
+  const places = vivid.map((v, i) => huePlace(cx, i, v)), line = chosen ? C.line : C.idle, stroke = new Shape(surface.w, surface.h);
+  surface.paint(new Shape(surface.w, surface.h).add(places), WHITE, C.fill);
+  for (const part of strokeParts([...places, places[0]], line.width)) stroke.add(part);
+  surface.paint(stroke, line.rgb, line.alpha);
+  places.forEach(([x, y], i) => surface.sprite(corners[i], x - 10, y - 14));
+  if (!chosen) return true;
+  // the chosen hue's eleven steps and its marker (the firmware asks the library for these points along a line, D)
+  for (let k = 0; k < C.steps; k++) { const [x, y] = huePlace(cx, hue, k); surface.sprite(dot, x - 5, y - 11); }
+  surface.sprite(marker, places[hue][0] - 10, places[hue][1] - 14);
+  return true;
+}
+function profileMono(surface, p, cx, sprites) {
+  const M = MONO, [level, filter] = p, get = (id, list = M.list + filter) => sprites.get(M.set, id, list);
+  if (filter >= M.filters) return false;
+  const wheel = get(M.wheel[filter ? 1 : 0]), ring = get(M.ring + filter), marker = get(M.marker, M.markers), at = [cx - PROFILE.wheel[0], PROFILE.wheel[1]];
+  if (!wheel || !ring || !marker) return false;
+  surface.sprite(wheel, ...at);
+  // the circle: one arc to 0.01 beside its start (D), drawn whole
+  if (M.levels[level]) surface.stroke((x, y) => Math.hypot(x - cx, y - PROFILE.cy) - M.radius[level], 1, M.levels[level]);
+  surface.sprite(ring, ...at);
+  surface.sprite(marker, ...filterPlace(cx, level, filter));
+  return true;
+}
+function profileSelect(surface, p, layer, sprites) {
+  if (layer.device === PROFILE.hdmi) return false;
+  const draw = { [PROFILE.colour]: profileColour, [PROFILE.mono]: profileMono }[p[13]];
+  return draw ? draw(surface, p, profileMiddle(layer.device), sprites) : false;
+}
+
 // the kinds drawn, by kind: the parameter's bytes read and the drawing (surface, parameter, layer, sprites), which
-// answers false where the host has not the kind's sprites
-const DRAWINGS = { 0: [4, partColor], 1: [4, colorCreator], 9: [6, liveGnd] };
+// answers false where the host has not the kind's sprites or the lab no drawing of the parameter
+const DRAWINGS = { 0: [4, partColor], 1: [4, colorCreator], 9: [6, liveGnd], 10: [14, profileSelect] };
 export const parameterBytes = (kind) => DRAWINGS[kind]?.[0] ?? 0;
-// One picture of w x h pixels for a layer that shows layer.w x layer.h of it: the surface's bytes, or null where the lab
-// has no drawing of the kind or not its sprites
+// One picture of w x h pixels for a layer that shows layer.w x layer.h of it on the device kind layer.device: the
+// surface's bytes, or null where the lab has no drawing of the kind or not its sprites
 export function drawPicture(kind, param, w, h, layer, sprites) {
   const surface = new Surface(w, h);
   return DRAWINGS[kind] && sprites && DRAWINGS[kind][1](surface, param, layer, sprites) ? surface.px : null;

@@ -11,6 +11,7 @@
 import { descramble, sum32, endsDiffer, endsText } from '../src/fw/olyfw.mjs';
 import { bodyNames, SettingNameError, NAMES_BLOCK_FLAGS } from '../src/fw/setnames.mjs';
 import { hexDigits as hex } from '../src/util/hex.mjs';
+import { giveBack } from '../src/util/bytes.mjs';
 
 const CHUNK = 8 << 20;               // a multiple of 16: every chunk but the last descrambles whole groups
 
@@ -34,5 +35,6 @@ export async function readBlock2(read, blocks, source = 'the .BIN') {
 // The model's names (SettingNames) from the .BIN's block 2, with `main` its main code block as bodyNames takes it;
 // SettingNameError as readBlock2 and bodyNames throw
 export async function binSettingNames(read, blocks, { model = null, source = 'the .BIN', main = null } = {}) {
-  return bodyNames(await readBlock2(read, blocks, source), main, { model, source });
+  const body = await readBlock2(read, blocks, source);
+  try { return bodyNames(body, main, { model, source }); } finally { giveBack(body); }
 }

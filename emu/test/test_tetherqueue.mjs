@@ -60,6 +60,13 @@ export async function queueUnits() {
   waits.add(FILE);
   ok(rec.host_done() === 'end 7' && rec.host === null, 'then it ends');
 
+  // a multiple exposure's combination would take the reply a held picture waits for: refused, the hook as it was
+  add(8);
+  const held = hooks.get(runtime(FN)), sum = why(() => rec.multi_sum([16, 0, 4098, 0], 9, [{ id: 1 }, { id: 2 }]));
+  ok(/combination of 2 frames in the shot 9 while REC_FILE holds 1 for the PC: not read/.test(sum) && hooks.get(runtime(FN)) === held, `a combination with a picture held: ${sum}`);
+  reply(8);
+  ok(rec.host_done() === 'end 8' && !/while REC_FILE holds/.test(why(() => rec.multi_sum([16, 0, 4098, 0], 9, [{ id: 1 }, { id: 2 }]))), 'and the held one ends; with none held it is not refused so');
+
   // the link
   const dev = { running: true }, host = Object.assign(Object.create(PtpHost.prototype), { usb: { dev }, linked: true, view: null, transport: new PtpTransport({}), lab: { lab_time: () => 0 }, session: { idle_slice: () => { dev.running = false; } }, queues: { PC_USB: 1 }, post: () => {} });
   host.transport.next = 4;
@@ -235,6 +242,8 @@ export async function goneSession() {
 export const TETHER_QUEUE = { units: queueUnits, card: cardSession, queue: queueSession, burst: burstSession, bracket: bracketSession, raw: rawSession, full: fullSession, gone: goneSession };
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv.slice(2);
+  const { partNamed } = await import('./testrun.mjs');
+  partNamed(which, Object.keys(TETHER_QUEUE));
   let checks = 0, bad = [];
   for (const [name, fn] of Object.entries(TETHER_QUEUE)) {
     if (which.length ? !which.includes(name) : name === 'full' && process.env.OM_EMU_MODEL === 'E146') continue;

@@ -10,9 +10,10 @@
 //                        seventh run, the firmware's delay), then DISP_FRAME draws a frame in its colour 3 along the
 //                        rider's box as the panel shows it, from MDET's own frame table (the status's source, its
 //                        writer's runs counted, S-SUBJECT not listed); at 16:9 and 3:4 the frame follows the aspect
-//                        (LAF's pair from the offer's aspect code, the letterbox's clip); on the EVF it lands on the
-//                        rider too; at 4 (BIRD) the frame goes; the rider moving, each frame drawn lies on the rider at
-//                        the scene time of the offer whose result the table holds, and the frame moves with it (on
+//                        (LAF's pair from the offer's aspect code) and, with the rider so near that its box crosses
+//                        the letterbox's clip, is cut there; on the EVF it lands on the rider too; at 4 (BIRD) the
+//                        frame goes; the rider moving, each frame drawn lies on the rider at the scene time of the
+//                        offer whose result the table holds, and the frame moves with it (on
 //                        E143's default, TAKE's native route at the monitor's normal position, A-MONPINS-2, on the
 //                        rider itself); at 0 it goes; --replay of the session log ends on the same frame
 //   subjectEvfSession    a headless Player on E143 started on the EVF (E143's default, control camapp 3): MDET's
@@ -73,6 +74,8 @@ const AREA = { tft: [[800, 600], [50, 0]], evf: [[1440, 1080], [80, 4]] };
 export const onPanel = (box, dev) => box.map((u, i) => AREA[dev][1][i % 2] + u * AREA[dev][0][i % 2]);
 const mirrored = (b) => [PANEL_W - b[2], b[1], PANEL_W - b[0], b[3]];
 
+// (renderFrame keeps a still layer's drawing by its pattern's name: a frame of another scene takes its place)
+const forget = () => { SC.renderFrame(SC.applySceneChange(SC.defaultScene(), { preset: 'grey' }), 8, 6, 0, 1, 1); };
 // The bounding box [x0, y0, x1, y1] (pixels, x1 / y1 exclusive) of the rider renderFrame draws: its pixels brighter
 // than the empty layer's black (than min: a brighter part of it), above the ground strip (the rows whose first pixel
 // is bright)
@@ -83,7 +86,7 @@ function drawnBox(frame, min = 50) {
     if (Y(0, y) > 50) { ground = Math.min(ground, y); continue; }
     for (let x = 0; x < w; x++) if (Y(x, y) > min) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = y; }
   }
-  return [x0, y0, x1 + 1, min === 50 ? ground : y1 + 1];
+  return [x0, y0, x1 + 1, min === 50 && ground < h ? ground : y1 + 1];
 }
 
 export function subjectUnits() {
@@ -102,13 +105,21 @@ export function subjectUnits() {
     ok(px !== null && near(px, drawn, 1.5), `speed ${speed}, t ${t}: the subject box ${JSON.stringify(px?.map((v) => +v.toFixed(1)))} is the rider renderFrame draws ${JSON.stringify(drawn)}`);
   }
   ok(SC.subjectsAt(SC.applySceneChange(SC.defaultScene(), { preset: 'chart' })).length === 0, 'the chart has no subject');
-  // the race preset: each racer alone, its subject box and its helmet's (the brightest pixels: white, Y above 225)
-  // against what renderFrame draws; both racers in one scene are two subjects with a helmet each, apart
+  // the race preset: each racer alone, its subject box and its helmet's against what renderFrame draws, with white in the
+  // place of all of the racer that is no shadow, or of its helmet alone, whatever their colours are; the control: a helmet
+  // half its height lower. Both racers in one scene are two subjects with a helmet each, apart
+  const white = (name, part, run) => {
+    const own = SC.PATTERNS[name], o = [0, 0, 0, 0];
+    SC.PATTERNS[name] = (X, Y, p) => { own(X, Y, o); const v = o[3] > 0.9 && (part === null || own.partAt(X, Y) === part) ? 1 : 0; p[0] = p[1] = p[2] = p[3] = v; };
+    try { return run(); } finally { SC.PATTERNS[name] = own; }
+  };
   for (const name of ['far', 'near']) {
-    const sc = raceScene(name), [sub] = SC.subjectsAt(sc, 0, H / W), f = SC.renderFrame(sc, W, H, 0, 1, 1);
+    const sc = raceScene(name), [sub] = SC.subjectsAt(sc, 0, H / W), { pattern } = sc.layers[0];
+    const [all, helmet] = [null, 'helmet'].map((part) => { forget(); return drawnBox(white(pattern, part, () => SC.renderFrame(sc, W, H, 0, 1, 1))); });
+    forget();
     const px = (b) => b.map((v, i) => v * (i % 2 ? H : W));
-    ok(sub?.subject === 'motorsports' && sub.layer === name && near(px(sub.box), drawnBox(f), 1.5) && sub.parts.helmet && near(px(sub.parts.helmet), drawnBox(f, 225), 1.5),
-      `race, ${name}: the subject box ${JSON.stringify(sub && px(sub.box).map(Math.round))} and its helmet ${JSON.stringify(sub?.parts?.helmet && px(sub.parts.helmet).map(Math.round))} are the racer and helmet drawn ${JSON.stringify(drawnBox(f))} ${JSON.stringify(drawnBox(f, 225))}`);
+    ok(sub?.subject === 'motorsports' && sub.layer === name && near(px(sub.box), all, 1.5) && sub.parts.helmet && near(px(sub.parts.helmet), helmet, 1.5) && !near(px(sub.parts.helmet).map((v, i) => (i & 1 ? v + (helmet[3] - helmet[1]) / 2 : v)), helmet, 1.5),
+      `race, ${name}: the subject box ${JSON.stringify(sub && px(sub.box).map(Math.round))} and its helmet ${JSON.stringify(sub?.parts?.helmet && px(sub.parts.helmet).map(Math.round))} are the racer and helmet drawn ${JSON.stringify(all)} ${JSON.stringify(helmet)}`);
   }
   const both = SC.subjectsAt(raceScene(), 0, H / W);
   ok(both.length === 2 && both.every((x) => x.parts.helmet) && (both[0].box[2] <= both[1].box[0] || both[1].box[2] <= both[0].box[0]),
@@ -166,6 +177,18 @@ export function edgeCoverBy(is, box, tol = 4, clip = [50, 0, 850, 600]) {
   return [band(b[0], [b[1], b[3]], true), band(b[1], [b[0], b[2]], false), band(b[2], [b[1], b[3]], true), band(b[3], [b[0], b[2]], false)];
 }
 
+// The outline of the panel box beyond the clip rectangle (more than 2 * tol past it, on a w x h panel): the share of its
+// pixels with a frame pixel within tol, and their number
+function beyondClip(png, box, rgb, clip, tol = 4) {
+  const [w, h, rows] = png, [x0, y0, x1, y1] = box.map(Math.round), pts = [];
+  for (let x = x0; x <= x1; x++) pts.push([x, y0], [x, y1]);
+  for (let y = y0; y <= y1; y++) pts.push([x0, y], [x1, y]);
+  const past = pts.filter(([x, y]) => x >= tol && y >= tol && x < w - tol && y < h - tol && (x < clip[0] - 2 * tol || y < clip[1] - 2 * tol || x > clip[2] + 2 * tol || y > clip[3] + 2 * tol));
+  const is = (x, y) => rgb.every((v, k) => rows[y][3 * x + k] === v);
+  const hit = ([x, y]) => { for (let d = -tol; d <= tol; d++) if (is(x + d, y) || is(x, y + d)) return true; return false; };
+  return { share: past.length ? past.filter(hit).length / past.length : 0, n: past.length };
+}
+
 export async function subjectSession() {
   const bad = [];
   let checks = 0;
@@ -182,8 +205,10 @@ export async function subjectSession() {
   const GREY = [170, 170, 170];
   // the rider's box on the TFT at scene time t (the larger copy, while the moving layer wraps): S-SCENE's frame is
   // shown in the application's area (onPanel)
-  const panelBox = (speed, t) => {
-    const [s] = SC.subjectsAt(riderScene(speed), t, SENSOR_FRAME[1] / SENSOR_FRAME[0]).sort((a, b) => b.area - a.area);
+  const panelBox = (speed, t, depth_m = null) => {
+    const scene = riderScene(speed);
+    if (depth_m !== null) scene.layers[0].depth_m = depth_m;
+    const [s] = SC.subjectsAt(scene, t, SENSOR_FRAME[1] / SENSOR_FRAME[0]).sort((a, b) => b.area - a.area);
     return s ? onPanel(s.box, 'tft') : null;
   };
   // S-SCENE's frame step (play.mjs SCENE_STEP_NS), S-TAKEMDET's offer pace, rounded up to whole milliseconds
@@ -193,7 +218,9 @@ export async function subjectSession() {
   const fmt = (c) => c.map((v) => v.toFixed(2)).join(' ');
   let last = null, dir = null;
   try {
-    await withPlay('subject', ['--idle', 'off', '--a15', 'on', '--debug-api'], async (pl) => {
+    // (--lv-frames off: the list's frames, colour 3. With the frames the rider under the AF target is LAF's main subject,
+    // drawn as the main frame, colour 4: test_afsubject.mjs, test_thrframes.mjs)
+    await withPlay('subject', ['--idle', 'off', '--a15', 'on', '--debug-api', '--lv-frames', 'off'], async (pl) => {
       dir = pl.out;
       await pl.input({ type: 'scene', change: { liveview: true, preset: 'moving', layer: { index: 1, speed: 0 } } });
       await pl.input({ type: 'token', token: 'WAIT:100' });
@@ -235,14 +262,29 @@ export async function subjectSession() {
       // the still aspects 16:9 and 3:4 (settings id 269: DISP_FRAME's aspect codes 3 and 9): LAF's pair follows the
       // offers' code, while the image keeps its area under the running histogram (play.mjs hist_quiet), and the frame the
       // letterbox's clip (the TFT's rows: 16:9 clip y 47..553, 3:4 clip x 225..675)
-      for (const [value, clip] of [[3, [0, 47, 900, 553]], [9, [225, 0, 675, 600]]]) {
+      // The rider at 8 m lies inside both clips, so at each aspect it comes nearer too, to where its box crosses the
+      // clip: the frame is cut there (S-DML's boxes are taken back through DISP_FRAME's transform, whose clip cuts
+      // them), with nothing of its outline drawn beyond. The step is a large one: over a small one MDET keeps the
+      // track's centre or its whole box (X: at 16:9 from 8 m to 6.8 m the frame lies 8 pixels above the rider's box)
+      const DEPTH = riderScene(0).layers[0].depth_m, depth = async (m) => {
+        await pl.input({ type: 'scene', change: { layer: { index: 1, depth_m: m } } });
+        await offer(8);                            // (a new track is registered at MDET's seventh run)
+      };
+      for (const [value, clip, near] of [[3, [0, 47, 900, 553], 5], [9, [225, 0, 675, 600], 4]]) {
         await pl.input({ type: 'token', token: `SET:269=${value}` });
         await offer(2);
         [f] = await pl.frame();
         s = await pl.status();
         const cover = edgeCover(png(f), still, GREY, 4, clip);
         ok(s.camapp?.subject?.aspect === value && s.camapp.subject.frames === 1 && drawn(cover),
-          `aspect code ${value}: the frame on the rider within the clip ${JSON.stringify(clip)}: edges ${fmt(cover)}, ${JSON.stringify(s.camapp?.subject ?? null)}`);
+          `aspect code ${value}: the frame on the rider: edges ${fmt(cover)}, ${JSON.stringify(s.camapp?.subject ?? null)}`);
+        await depth(near);
+        [f] = await pl.frame();
+        s = await pl.status();
+        const box = panelBox(0, 0, near), cut = edgeCover(png(f), box, GREY, 4, clip), past = beyondClip(png(f), box, GREY, clip);
+        ok(s.camapp?.subject?.frames === 1 && drawn(cut) && past.n > 60 && past.share < 0.1,
+          `aspect code ${value}, the rider at ${near} m, its box ${JSON.stringify(box.map(Math.round))}: the frame cut at the clip ${JSON.stringify(clip)}: edges ${fmt(cut)}, ${past.share.toFixed(2)} of the ${past.n} outline pixels beyond it drawn, ${JSON.stringify(s.camapp?.subject ?? null)}`);
+        await depth(DEPTH);
       }
       await pl.input({ type: 'token', token: 'SET:269=1' });
       await offer(1);
@@ -291,7 +333,7 @@ export async function subjectSession() {
         s = await pl.status();
         const t = s.camapp?.subject?.t ?? null;
         if (!s.camapp?.subject?.frames || t === null) continue;
-        const cand = [t, t - 1 / 15, t - 2 / 15].map((u) => [u, panelBox(3, u)]).filter(([, b]) => b && b[0] >= 50 && b[2] <= 850)
+        const cand = [t, t - 1 / 15, t - 2 / 15].map((u) => [u, panelBox(3, u)]).filter(([, b]) => b && b[0] > 50 && b[2] < 850)   // (a box cut at the area's edge ends on it)
           .map(([u, b]) => [u, mirror ? mirrored(b) : b]);
         // a sample whose newest candidate (the offer's own time) lies outside the 4:3 area cannot be judged: with DISP_FRAME
         // on core 3 (the default since 2026-12-02) the frame drawn is most often that offer's
@@ -310,7 +352,7 @@ export async function subjectSession() {
       [last] = await pl.frame();
     });
     const log = path.join(dir, 'session.json');
-    await withPlay('subject-replay', ['--a15', 'on', '--debug-api', '--replay', log], async (pl) => {
+    await withPlay('subject-replay', ['--a15', 'on', '--debug-api', '--lv-frames', 'off', '--replay', log], async (pl) => {
       await pl.wait_phase((st) => st.phase === 'stopped' || st.phase === 'running', 120);
       const [f] = await pl.frame();
       ok(sha(f) === sha(last), 'the replay ends on the same frame');

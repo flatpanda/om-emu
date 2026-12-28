@@ -3,14 +3,15 @@
 //   peakingUnits     (no session; the firmware image alone, for the machine) the composite of an IMG1 plane with the
 //                    unit's registers as the firmware leaves them (X, E143's TFT): shown at its place, though its
 //                    area starts two lines earlier; both signs of the filter, each with its own colour; the
-//                    threshold's edge; the 2-pixel border; the brightness offset both ways; off, the registers it was
-//                    left with. Controls: without the opt-in both are refused, and so is each register outside its
-//                    writers' form. The same picture on the EVF's channel in the two-field scan (A-EVFFIELDS-1), each
-//                    field with its own outline
+//                    threshold's edge; the 2-pixel border; the brightness offset both ways; an OSD plane's
+//                    pixel over a marked one; off, the registers it was left with. Controls: without the opt-in both
+//                    are refused, and so is each register outside its writers' form. The same picture on the EVF's
+//                    channel in the two-field scan (A-EVFFIELDS-1), each field with its own outline
 //   peakingSession   the body's own: a button set to Peaking, pressed in the live view. CapThr's colour (+388, at its
 //                    setter's entry) and PEAK1-14, PEAKAREA1-3 and IMG1AREA2 pinned for each colour, the threshold
 //                    for each level, the offset with 'Image Brightness Adj.' on; the live view composes with the
-//                    outline and the frame's other pixels as before; the second press gives the frame of before.
+//                    outline, the frame's other pixels as before but for the GUI's own changes (underGui); the second
+//                    press gives the frame of before.
 //                    Controls: the mutant peaking-unsent (H-REQ without the peaking, the lab before 4.2.16) leaves
 //                    PEAK1 unwritten while the application has its colour set, and without A-PEAK-1 the frame is
 //                    refused by the unit's registers
@@ -67,13 +68,33 @@ export function outline(ys, w, H, threshold, fields = 1) {
   }
   return out;
 }
+// The whole frame f with the unit on, against before (the frame without it) and IMG1 alone without it and with it
+// (chart, now): the marks lie under the GUI's planes. Where before is the bare picture f is the outlined one (but for a
+// few pixels of the GUI's that look like the picture); elsewhere the GUI's pixel is as before, or gone (the TFT's and
+// HDMI's histogram while the peaking is on, X; at most 575 pixels show another line of the GUI's that it covered, X),
+// or blended over a mark, and never the bare mark. back, the frame after the unit's end, is before but for what the GUI
+// changed meanwhile, which f has as well (E144's TFT, X). white: the marks are white, as pixels of the GUI's are.
+// overlap: a mark lies under the GUI (E148's screen and E146's viewfinder have none there, X; the units have it on both
+// kinds of VSC). A line on what is wrong, or null
+export function underGui(before, chart, f, now, { back = null, white = false, overlap = true } = {}) {
+  const n = { picture: 0, gui: 0, bare: 0, back: 0, over: 0 };
+  for (let k = 0; k < f.length; k++) {
+    const mark = now[k] !== chart[k], bare = mark && f[k] === now[k];
+    if (back && back[k] !== before[k] && (back[k] !== f[k] || bare)) n.back++;
+    if (before[k] === chart[k]) { if (f[k] !== now[k]) n.picture++; continue; }
+    if (mark) { n.over++; if (bare && !white) n.bare++; continue; }
+    if (f[k] !== before[k] && f[k] !== now[k] && f[k] !== back?.[k]) n.gui++;
+  }
+  const good = f.length === before.length && f.length === chart.length && n.picture <= 8 && n.gui <= 600 && !n.bare && !n.back && (n.over > 0) === overlap;
+  return good ? null : `of ${f.length} pixels ${n.picture} of the picture and ${n.gui} of the GUI differ, ${n.bare} of ${n.over} of the GUI over a mark show the mark, ${n.back} are not back`;
+}
 
 export async function peakingUnits() {
   const t = tester('peaking unit'), { ok } = t;
   const { createMachine } = await import('../src/machine.mjs');
   const V = await import('../src/dev/vsc.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
-  const IMG = 0xA0100000, BG = 0x00808010, CB = 0x40, CR = 0xC0, W = 24, H = 16, X0 = 4, Y0 = 6, VW = 64, VH = 32;
+  const IMG = 0xA0100000, OSD = 0xA0200000, BG = 0x00808010, CB = 0x40, CR = 0xC0, W = 24, H = 16, X0 = 4, Y0 = 6, VW = 64, VH = 32;
   const rom = (await import('../checks/lib/env.mjs')).loadImage();
   // the picture: grey 60 with a bright and a dark pixel, a bright block at a border and a step
   const ys = new Uint8Array(W * H).fill(60);
@@ -83,6 +104,9 @@ export async function peakingUnits() {
   const ON = { [IMG1AREA2]: 4 + Y0 - 2 << 16 | H + 2, [PEAKAREA1]: 40 + X0 + 2 << 16 | W - 4, [PEAKAREA1 + 4]: 4 + Y0 + 2 << 16 | H - 4, [PEAKAREA1 + 8]: 4 + Y0 + 2,
     [PEAK1]: 1, [peak(2)]: 389, [peak(3)]: 389 ^ 0x1FFFFF, [peak(4)]: COLOURS[3][1], [peak(5)]: COLOURS[4][1], [peak(9)]: 0,
     ...Object.fromEntries(Object.entries({ ...FILTER, ...CURVE }).map(([n, x]) => [peak(+n), x])) };
+  // OSD1 over the whole of IMG1, on the TFT's channel, with two opaque pixels: on a marked pixel and on a plain one
+  const SOLID = [[5, 5], [0, 0]], GUI = 0x112233;
+  const osd1 = { 0x060: 0x24, 0x39C: OSD >>> 4, 0x3B4: 8, 0x3CC: 8, 0x450: 40 + X0 << 16 | W, 0x454: 4 + Y0 << 16 | H, 0x4D0: 0x10F, 0x534: 0, 0x62C: 0x100, 0x4400: 0x00808010, 0x4404: 0x1F000000 | GUI };
   const compose = (regs, assume, C = 2) => {
     const v = createMachine({ rom }).devices.vsc, reg = (off, x) => v.write(C * V.CHAN_STRIDE + off, x, 4, false);
     v.dset(V.chanDbg(C, V.CH.LINE_NS), 1000);
@@ -95,6 +119,9 @@ export async function peakingUnits() {
     const img = new Uint8Array(128 * (H + 2));
     for (let j = 0; j < H + 2; j++) for (let i = 0; i < W; i++) { img[128 * j + 2 * i] = j < H ? ys[j * W + i] : 255; img[128 * j + 2 * i + 1] = i & 1 ? CR : CB; }
     v.bus.write(IMG, img);
+    const gui = new Uint8Array(128 * H);                                     // (OSD1's picture, shown where regs turn it on)
+    for (const [x, y] of SOLID) gui[128 * y + x] = 1;
+    v.bus.write(OSD, gui);
     for (const [off, x] of Object.entries(regs)) if (x !== null) reg(+off, x);
     v.dbg[V.chanDbg(C, V.CH.ASSUME2)] = assume >>> 8;
     const bell = (cmd) => { v.doorbell(0, cmd | C << 8, 4, false); return v.dget(V.D.LAST_RESULT); };
@@ -136,6 +163,13 @@ export async function peakingUnits() {
   }
   drawn('the brightness offset down (0x760)', { [peak(9)]: 0x760 }, 389, -40);
   drawn('the brightness offset up (0x0a0)', { [peak(9)]: 0x0A0 }, 389, 40);
+  {
+    // under the GUI's planes: OSD1's opaque pixels stay their own, its transparent ones show the marks
+    const c = compose({ ...ON, ...osd1 }, A_PEAK), words = normal.words.slice(), p = (x, y) => (Y0 + y) * VW + X0 + x;
+    for (const [x, y] of SOLID) words[p(x, y)] = GUI;
+    ok(c.status === 0 && !c.errs.length && c.count === 1 && same(c.words, words) && c.words[p(10, 5)] === word(COLOURS[4][1]),
+      `under an OSD plane: status ${c.status}, ${JSON.stringify(c.errs)}, ${c.words.filter((x, k) => x !== words[k]).length} pixels wrong; ${[p(5, 5), p(10, 5), p(0, 0)].map((k) => h(c.words[k]))}`);
+  }
   // off: PEAK1 and the areas 0, IMG1's area the request's, the others as they were
   const off = { ...ON, [IMG1AREA2]: 4 + Y0 << 16 | H, [PEAK1]: 0, [PEAKAREA1]: 0, [PEAKAREA1 + 4]: 0, [PEAKAREA1 + 8]: 0 }, o = compose(off, A_PEAK);
   ok(o.status === 0 && !o.errs.length && same(o.words, base.words) && o.assumed === A_PEAK, `off is the composite without the unit: ${o.status}`);
@@ -167,10 +201,15 @@ export async function peakingUnits() {
     const c = compose(regs, 0);
     ok(c.status === V.E.FEATURE_UNOBSERVED && same(c.refused, STORED) && c.count === 0, `${what} without A-PEAK-1 is refused at the unit's registers: ${c.status}, ${c.refused.map(h)}`);
   }
-  for (const [off2, x] of [[PEAK1, 0x11], [PEAK1, 0x10], [peak(3), 389], [peak(2), 1 << 20], [peak(4), 1 << 30], [peak(7), 1 << 24], [peak(8), 1 << 16], [peak(9), 0x800],
+  for (const [off2, x] of [[PEAK1, 0x11], [PEAK1, 0x10], [peak(3), 389], [peak(4), 1 << 30], [peak(7), 1 << 24], [peak(8), 1 << 16], [peak(9), 0x800],
     [PEAKAREA1, 40 + X0 << 16 | W], [PEAKAREA1 + 8, 4 + Y0], [IMG1AREA2, 4 + Y0 << 16 | H], [peak(14), null]]) {
     const c = compose({ ...ON, [off2]: x }, A_PEAK);
     ok(c.status === V.E.FEATURE_UNOBSERVED && c.refused.length >= STORED.length - 1 && c.count === 0, `${h(off2)} ${x === null ? 'never written' : h(x)} is refused: ${c.status}, ${c.refused.length} registers`);
+  }
+  {
+    // (with its own complement in PEAK3, so that its width alone is wrong)
+    const c = compose({ ...ON, ...at(1 << 20) }, A_PEAK);
+    ok(c.status === V.E.FEATURE_UNOBSERVED && same(c.refused, STORED) && c.count === 0, `a threshold of 21 bits with its complement is refused: ${c.status}, ${c.refused.length} registers`);
   }
   return { checks: t.checks, bad: t.bad };
 }
@@ -247,8 +286,9 @@ export async function peakingSession(device = 'tft') {
     ok(colours.at(-1) === COLOURS[colour][0], `colour ${colour}: the key gives CapThr ${COLOURS[colour][0]}: ${JSON.stringify(colours)}`);
     ok(!bad.length, `colour ${colour}: the unit's registers: ${bad.join(', ')}`);
     ok(typeof f !== 'string', `colour ${colour}: the live view composes: ${typeof f === 'string' ? f.slice(0, 300) : 'yes'}`);
+    const now = img1();
     if (colour === 3) {
-      const w = shown(THRESHOLDS[2], 3, 0), i = img1();
+      const w = shown(THRESHOLDS[2], 3, 0), i = now;
       ok(w.n > 5000 && same(i, w.words), `IMG1 with its outline as by hand: ${w.n} pixels marked, ${i.filter((x, k) => x !== w.words[k]).length} wrong`);
       ok(pl.stand_ins_in_use().includes('A-PEAK-1'), 'A-PEAK-1 is in the list');
       for (const level of [1, 3]) {
@@ -272,6 +312,8 @@ export async function peakingSession(device = 'tft') {
     const back = frame();
     ok(colours.at(-1) === 0 && reg(PEAK1) === 0 && reg(IMG1AREA2) === area && reg(PEAKAREA1) === (reg(0x580) === 0 ? 0 - 46 & 0x1FFF : 0) << 16 && typeof back !== 'string' && same(img1(), chart),
       `colour ${colour}: the second press ends it: CapThr ${JSON.stringify(colours)}, PEAK1 ${h(reg(PEAK1))}, IMG1AREA2 ${h(reg(IMG1AREA2))}, PEAKAREA1 ${h(reg(PEAKAREA1))}, ${typeof back === 'string' ? back.slice(0, 200) : 'composes'}`);
+    const off = underGui(before, chart, f, now, { back, white: colour === 2, overlap: !(MODEL === 'E146' && device === 'evf') });
+    ok(off === null, `colour ${colour}: the whole frame, with the outline under the GUI, and after the second press: ${off}`);
   }
   ok(s.peak === null && s.lv.egpk === null, 'H-REQ has no peaking after the end');
   return { checks: t.checks, bad: t.bad };
@@ -300,10 +342,19 @@ export async function peakingFields() {
   const marks = outline(ys, W, 2 * H, reg(peak(2)), 2), words = Array.from(chart), now = img1();
   let n = 0;
   marks.forEach((m, k) => { if (m) { n++; words[at(k)] = word(colour); } });
+  const over = underGui(before, chart, f, now, { overlap: MODEL !== 'E146' });
+  ok(over === null, `the whole frame, with the outline under the GUI: ${over}`);
   ok(n > 1000 && same(now, words), `IMG1 with each field's outline as by hand: ${n} pixels marked, ${now.filter((x, k) => x !== words[k]).length} wrong`);
   ok(['A-PEAK-1', 'A-EVFFIELDS-1'].every((x) => pl.stand_ins_in_use().includes(x)), 'both opt-ins are in the list');
   key(button);
   ok(reg(PEAK1) === 0 && reg(IMG1AREA2) === area && same(img1(), chart), `the second press ends it: PEAK1 ${h(reg(PEAK1))}`);
+  // back to Normal and to High once more, the live view on: E146 leaves the highlight's empty window at another y each time
+  for (const v of [0, 1]) {
+    set('MODE_FRAME_RATE_LIVEVIEW', v);
+    idle(800);
+    const g = frame();
+    ok(typeof g !== 'string' && !!(reg(0x720) & 1 << 24) === !v, `Frame Rate ${v ? 'High' : 'Normal'} again: SYNC1 ${h(reg(0x720))}, ${typeof g === 'string' ? g.slice(0, 300) : 'composes'}`);
+  }
   return { checks: t.checks, bad: t.bad };
 }
 
@@ -328,6 +379,8 @@ export async function peakingHdmi() {
   let n = 0;
   outline(ys, W, H, HDMI_THRESHOLDS[2]).forEach((k, i) => { if (k) { n++; words[at(i)] = word(COLOURS[3][1]); } });
   ok(!bad.length && on.good, `the key: ${bad.join(', ') || 'the registers'}, ${on.why}`);
+  const over = underGui(c0.words, chart, on.words, now);
+  ok(over === null, `the whole frame, with the outline under the GUI: ${over}`);
   ok(n > 5000 && same(now, words), `IMG1 with its outline as by hand: ${n} pixels marked, ${now.filter((x, k) => x !== words[k]).length} wrong`);
   lab.assume('A-PEAK-1', false, [0]);
   const off = compose();

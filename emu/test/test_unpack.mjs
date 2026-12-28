@@ -162,13 +162,14 @@ export async function unpackTests({ all = false } = {}) {
   if (!block) skipped.push('resource prefix: no resource block');
   else {
     checks++;
-    const { end, entries } = resExtent(block);
+    const { end, entries, origin } = resExtent(block);
     const p = resPrefix(block);
     if (p.length !== end || end > block.length || entries.length === 0) bad.push(`resource prefix: ${p.length} bytes, extent ${end}, ${entries.length} entries`);
-    try { resPrefix(block, { cut: end - 1 }); bad.push('resource prefix: a cut inside the last entry was not refused'); } catch { /* refused */ }
+    try { resPrefix(block, { cut: end - 1 }); bad.push('resource prefix: a cut inside the last entry was not refused'); } catch (e) { if (!/would cut the index's last entry/.test(e.message)) bad.push(`resource prefix: the cut refused for another reason: ${e.message}`); }
     let last = 0;
     for (const [a, s] of entries) last = Math.max(last, a + s);
-    if (!entries.some(([a, s]) => a + s === last)) bad.push('resource prefix: no entry ends at the extent');
+    if (last - origin !== end) bad.push(`resource prefix: the last entry ends at ${last - origin}, the extent is ${end}`);
+    if (end !== MODELS.E143.res_len) bad.push(`resource prefix: the extent is ${end}, models.mjs gives ${MODELS.E143.res_len}`);
   }
   const id = await identityTests(dir);
   checks += id.checks; bad.push(...id.bad); skipped.push(...id.skipped);

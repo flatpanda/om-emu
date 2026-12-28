@@ -151,7 +151,7 @@ async function levelRun(mutant) {
     const end = (lab.lab_time() - t0) / 1e6, there = back();
     s.wait(500);                                   // both at rest: the application starts its histogram after its way back
     const [, , words] = s.frame('boundary');
-    const frame = createHash('sha256').update(Buffer.from(words.buffer ?? words)).digest('hex');
+    const frame = createHash('sha256').update(Uint32Array.from(words)).digest('hex');
     return { panel, at, ticks, end, back: there, frame, rest: rec?.yield_rest ?? null };
   } finally { pl.close_session(); }
 }
@@ -179,7 +179,7 @@ async function replayRun() {
     const replay = (mutant) => {
       frames.clear();
       doc = null;
-      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, replay: 'log/session.json', ...(mutant ? { x_mutant: mutant } : {}) }, env);
+      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, lv_frames: 'auto', replay: 'log/session.json', ...(mutant ? { x_mutant: mutant } : {}) }, env);
       p.submit({ type: 'control', op: 'quit' });
       p.run();
       return { got: doc ? keys(doc) : [], frames: new Set(frames), error: p.error?.message ?? null };
@@ -206,7 +206,7 @@ export async function waitSliceSession() {
     ok(!r.error && JSON.stringify(r.got) === JSON.stringify(r.want), `its --replay: the key inputs at their logged lab times with the same GUI states (${JSON.stringify(r.got)}, the session's ${JSON.stringify(r.want)}) ${r.error ?? ''}`);
     ok(r.recs.every((x) => !x.frame || r.frames.has(x.frame)), `its --replay publishes each of the session's frames (${r.recs.map((x) => x.frame)})`);
     const c = r.control, same = JSON.stringify(c.got) === JSON.stringify(r.want) && r.recs.every((x) => !x.frame || c.frames.has(x.frame));
-    ok(!same, `control: the --replay under the mutant wait-one-slice differs from the session (${JSON.stringify(c.got)}) ${c.error ?? ''}`);
+    ok(!c.error && c.got.length === r.want.length && !same, `control: the --replay under the mutant wait-one-slice differs from the session (${JSON.stringify(c.got)}) ${c.error ?? ''}`);
   }
   return { checks, bad };
 }
@@ -259,7 +259,7 @@ export async function waitSliceInputs() {
   const [sl, one] = [await inputsRun(null), await inputsRun('input-one-slice')];
   const at = (r, re) => r.ticks.find((x) => x.log.some((l) => re.test(l))) ?? null;
   const show = (x) => (x ? `${x.at} ms${x.inside ? ', inside' : ''}` : 'none');
-  for (const [name, kind, ms] of [['tilt', 'tilt', null], ['card insert', 'card', 300], ['usb plug', 'usb', 1500], ['hdmi plug', 'hdmi', 100]]) {
+  for (const [name, kind, ms] of [['tilt', 'tilt', null], ['card remove', 'card', 300], ['card insert', 'card', 300], ['usb plug', 'usb', 1500], ['hdmi plug', 'hdmi', 100]]) {
     const a = sl[name], b = one[name];
     ok(a.kind === kind && b.kind === kind && (ms === null || (a.target === ms && b.target === ms)), `${name}: a ${kind} step with its ${a.target} ms settle (${a.kind}, ${b.kind}, ${b.target} ms)`);
     ok(b.slices === 1 && b.ticks.every((x) => !x.inside), `${name}, the mutant input-one-slice (control): one slice, no delivery inside the settle (${b.slices}, ${JSON.stringify(b.ticks.map((x) => x.at))})`);

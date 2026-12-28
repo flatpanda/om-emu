@@ -18,7 +18,7 @@
 //   node emu/test/test_lensgui.mjs [E118|E143 ...]          (each walk in a process of its own; bin/test.mjs runs both)
 //   node emu/test/test_lensgui.mjs --walk LENS|none         one walk on OM_EMU_MODEL, its JSON
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawnPool } from './testrun.mjs';
 
 const J = JSON.stringify, SELF = new URL(import.meta.url).pathname;
 export const LENSGUI_MODELS = ['E118', 'E143'];
@@ -81,14 +81,12 @@ export async function walk(lens, keep = false) {
   return r;
 }
 
-const child = (model, lens) => new Promise((resolve) => {
+const child = async (model, lens) => {
   const env = { ...process.env, OM_EMU_MODEL: model };
   delete env.OM_EMU_LENS_MODEL;
-  const p = spawn(process.execPath, [SELF, '--walk', lens], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let o = '', e = '';
-  p.stdout.on('data', (d) => { o += d; }); p.stderr.on('data', (d) => { e += d; });
-  p.on('close', () => { try { resolve(JSON.parse(o)); } catch { resolve({ lens, steps: [], error: (e || o).slice(-300) }); } });
-});
+  const r = await spawnPool(process.execPath, [SELF, '--walk', lens], { env });
+  try { return JSON.parse(r.stdout); } catch { return { lens, steps: [], error: (r.stderr || r.stdout || `ended with status ${r.status}, signal ${r.signal}`).slice(-300) }; }
+};
 
 export async function lensguiSession(model) {
   const bad = [];

@@ -23,16 +23,13 @@
 //   node emu/test/test_playswipe.mjs [--case NAME]
 import { fileURLToPath } from 'node:url';
 import { A, MODEL } from '../src/fw/model.mjs';
-import { openVolume } from '../refs/volume.mjs';
-import { decodeJpeg } from '../refs/jpeg.mjs';
 import { expectedView } from './test_imgpipe.mjs';
-import { open, consecutive, DRIVE } from './test_seqframes.mjs';
+import { open, consecutive, ownFrames, viewer, DRIVE, PLAY_SINGLE as SINGLE, VIEW } from './test_seqframes.mjs';
 
-const SINGLE = 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE', SWIPING = 'SS_PLAY_SINGLE/ID_ST_T_PREV_NEXT', TFT = 2, VIEW = [900, 600];
-const PICTURE = [1620, 1080], BLOCK = 8, PRO_CAPTURE = 39, IDLE = 0;
+const SWIPING = 'SS_PLAY_SINGLE/ID_ST_T_PREV_NEXT';
+const PRO_CAPTURE = 39, IDLE = 0;
 const BANK0 = 0xB8000000;                      // MM's bank 0 on the three bodies (X)
 const SLOT = 1940, SLOTS = 5, PLANE = 9856;    // the scroll plane (X): 970 pixels a slot, 4928 a row
-const VIEW_IMG = 1, VIEW_ALL = 0x3f;
 
 export const CASES = {
   swipe: { drag: [200, 300, 700, 300], shows: 0 }, vert: { drag: [450, 150, 450, 450], shows: 1 },
@@ -40,19 +37,6 @@ export const CASES = {
   'no-copy': { drag: [200, 300, 700, 300], control: true }, 'no-bank0': { menu: false, control: true, mutant: 'procap-setting' }, displaced: { menu: true, control: true, env: { OM_IOEXP_TASK: 'off' } },
 };
 export const casesOf = (model) => Object.keys(CASES).filter((c) => model === 'E143' || !CASES[c].control);
-
-// H-TESTFRAME: frame k, each 8 x 8 block's Y, Cb and Cr from its place and k (the lab's stream keeps block means)
-function testFrame(k) {
-  const [w, h] = PICTURE;
-  return [w, h, Array.from({ length: h }, (_, y) => {
-    const r = new Uint8Array(2 * w), v = Math.floor(y / BLOCK);
-    for (let x = 0; x < w; x++) {
-      const u = Math.floor(x / BLOCK), c = u >> 1;
-      r[2 * x] = 30 + ((u * (37 + 6 * k) + v * 59) % 190); r[2 * x + 1] = x & 1 ? 70 + ((c * 13 + v * (29 + 4 * k)) % 110) : 70 + ((c * (31 + 2 * k) + v * 17) % 110);
-    }
-    return r;
-  })];
-}
 
 export async function swipeSession(name) {
   const bad = [], c = CASES[name], tag = `${MODEL} ${name}`;
@@ -62,35 +46,10 @@ export async function swipeSession(name) {
     Object.assign(process.env, c.env);
     x = await open([DRIVE, c.drag ? 0 : PRO_CAPTURE], c.mutant ?? null);
     for (const k of Object.keys(c.env ?? {})) delete process.env[k];
-    const { pl, s, lab, ca, sim } = x, { imgpipe, imgpro, bus } = sim.m.devices;
-    let shots = 0;
-    s.picture_frame = () => testFrame(shots++ % 7);                                   // H-TESTFRAME
+    const { pl, s, lab, ca, sim } = x, { imgpipe, imgpro } = sim.m.devices;
+    ownFrames(x);
     const press = (k) => { x.key(k, 'down'); x.idle(150); x.key(k, 'up'); x.idle(1500); };
-    const read = (at, pitch, w, h) => { const o = new Uint8Array(2 * w * h); for (let y = 0; y < h; y++) bus.read(at + y * pitch, o, 2 * w * y, 2 * w); return o; };
-    const differ = (a, b) => a.reduce((n, v, i) => n + (v !== b[i] ? 1 : 0), 0);
-    // the card's pictures, each decoded by the independent decoder
-    const picture = (n) => {
-      const card = s.storage.card, vol = openVolume((lba, k) => card.read(lba, k)), dir = vol.find('DCIM/100OMSYS');
-      const e = vol.list(dir).find((f) => new RegExp(`${String(n).padStart(4, '0')}\\.JPG$`).test(f.name));
-      return decodeJpeg(vol.data(vol.find(`DCIM/100OMSYS/${e.name}`)));
-    };
-    // the picture IMG1 shows: the bank of the decode there against the test's scale of the file n, and the composite's
-    // rows (the plane alone, the lab's view mask) against that bank
-    const compose = () => {
-      lab.vsc.set_view(TFT, VIEW_IMG);
-      const e = lab.compose('tft', false, false);
-      lab.vsc.set_view(TFT, VIEW_ALL);
-      return e;
-    };
-    const views = (n) => {
-      const e = compose(), img1 = e.planes?.IMG1 ?? {}, run = imgpipe.log.findLast((r) => r.dst === img1.base);
-      if (!run) return { ok: false, status: e.status, errors: e.errors, img1 };
-      const bank = read(run.dst, run.pitch, ...VIEW), want = expectedView(picture(n), ...VIEW, run.taps[0], run.reduction ?? null).out, top = img1.y0 ?? 0;
-      let off = 0;
-      for (let y = 0; y < VIEW[1]; y++) for (let q = 0; q < VIEW[0]; q++) if ((e.words[(y + top) * e.header.width + q] & 0xff) !== bank[2 * (y * VIEW[0] + q)]) off++;
-      const wrong = differ(bank, want);
-      return { ok: e.status === 'NONE' && wrong === 0 && off === 0, status: e.status, wrong, off, work: run.work };
-    };
+    const { read, differ, picture, compose, views } = await viewer(x);
 
     if (c.drag) {
       x.shoot(60); x.shoot(60);
@@ -103,7 +62,7 @@ export async function swipeSession(name) {
         const q = pl.submit({ type: 'touch', action, x: Math.round(px), y: Math.round(py) });
         pl.tick();
         const r = pl.pop_result(q);
-        if (r?.ok === false) throw new Error(JSON.stringify(r).slice(0, 600));
+        if (!r || r.ok === false) throw new Error(r ? JSON.stringify(r).slice(0, 600) : `touch ${action}: no result after its tick`);
       };
       const settle = (ms) => { for (let t = 0; t < ms; t += 20) { x.idle(20); if (s.pending_touch()) pl.after_lab_time(pl.marks()); } };
       const [x0, y0, x1, y1] = c.drag, N = 6;

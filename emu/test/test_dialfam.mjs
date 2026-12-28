@@ -9,7 +9,7 @@
 //            dial) turns by the writer, and a start without the second part is refused (the control)
 //   writer   the control, the same inputs with the Player's dial_writer: the writer once a detent, the handler and the
 //            reader never. Every step's codes, posted indexes, setting (at P), GUI state and shown frame are the native
-//            run's
+//            run's. The word the lab reads after a detent, in both runs, is one the writer raises by one
 //   refused  on the other bodies: the rule's reason, by the name of what it refused; H-DIALSTEP in use and the writer
 //            runs once a detent
 //   node emu/test/test_dialfam.mjs MODEL
@@ -50,7 +50,7 @@ async function open(writer, model, mutant) {
   for (const k of START_KEYS[model] ?? []) { s.key(k, 'down'); idle(100); s.key(k, 'up'); idle(900); }
   for (const d of ['down', 'up']) { s.key('s1', d); idle(500); }        // S1 leaves the start's clock warning (test_dials.mjs)
   const crc = () => { const [w, h, b] = s.frame(); return `${w}x${h} ${createHash('sha256').update(new Uint8Array(Uint32Array.from(b).buffer)).digest('hex').slice(0, 16)}`; };
-  return { pl, s, lab, n, idle, f, crc, dials: Object.keys(CODES).filter((w) => BY_ID.get(`${w}_dial`).status === 'wired'),
+  return { pl, s, lab, n, idle, f, crc, writer: A(WRITER), dials: Object.keys(CODES).filter((w) => BY_ID.get(`${w}_dial`).status === 'wired'),
     raw: (id) => lab.call(A(RAW_GET), { d0: id }, null, null, 200000).d0 | 0,
     key: (k) => { s.key(k, 'down'); idle(100); s.key(k, 'up'); idle(1500); return lab.state(); } };
 }
@@ -62,7 +62,7 @@ function run(t) {
     Object.assign(n, { isr: 0, reader: 0, writer: 0 });
     const before = J([lab.state(), crc()]), r = s.dial_input(w, d);
     idle(700);
-    out.push({ at: `${where} ${w}${d > 0 ? '+' : ''}${d}`, calls: [n.isr, n.reader, n.writer], path: r.dial.path, unread: r.dial_unread,
+    out.push({ at: `${where} ${w}${d > 0 ? '+' : ''}${d}`, calls: [n.isr, n.reader, n.writer], path: r.dial.path, unread: r.dial_unread, word: r.dial.word, turn: `${w}${d}`,
       same: { codes: r.uiin.map((x) => x.code), posted: r.indices, sets: where === 'shooting' ? SETTINGS.map(raw) : null, state: lab.state(), frame: crc() }, moved: J([lab.state(), crc()]) !== before, want: hx(CODES[w]) });
   };
   // the sub dial first: in playback it selects the picture, and the main dial's "-" goes to the index
@@ -83,6 +83,7 @@ function run(t) {
 }
 
 export async function dialFamily(model) {
+  const { dialSlots } = await import('../src/lab/nav.mjs');
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
@@ -142,6 +143,16 @@ export async function dialFamily(model) {
     ok(same(x.calls, [0, 0, 1]) && x.path === 'writer', `dial_writer ${x.at}: the handler, the reader and the writer run ${x.calls} times (want 0,0,1)`);
     ok(same(x.same, a.out[i]?.same), `${x.at}: the writer's ${J(x.same)}, native ${J(a.out[i]?.same)}`);
   });
+  // the word the lab reads is the one the counter writer raises by one: read at a wrong word, which stays 0, a detent the
+  // GUI did not take would not be seen
+  const slots = dialSlots(c.lab.image), size = slots.stride * slots.rows.length, words = () => { const b = c.lab.sim.read(slots.base, size); return Array.from({ length: size / 2 }, (_, i) => b[2 * i] | b[2 * i + 1] << 8); };
+  for (const w of c.dials) for (const d of [1, -1]) {
+    const was = words();
+    c.lab.call(c.writer, { d0: CODES[w], d1: d >>> 0 }, null, null, 200000);
+    const up = words().flatMap((x, i) => (x === was[i] + 1 ? [hx(slots.base + 2 * i)] : [])), read = [...new Set([...a.out, ...b.out].filter((x) => x.turn === `${w}${d}`).map((x) => x.word))];
+    ok(up.length > 0 && read.length === 1 && up.includes(read[0]), `${w}${d > 0 ? '+' : ''}${d}: the lab reads ${read}, the writer raises ${up}`);
+    c.idle(500);
+  }
   if (process.env.OM_DIALFAM_SHOW) for (const x of a.out) console.log(J(x));
   return { checks, bad };
 }

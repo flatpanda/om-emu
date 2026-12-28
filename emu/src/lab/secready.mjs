@@ -18,8 +18,9 @@
 //                    a call of patched code that does. caduceus-om3's static:section-order rule is the model (their
 //                    hooks in sections 1-5, their report). A heuristic (I): a linear decode can misread data inside a
 //                    run, a gate is taken to protect all that follows it on the path, and code reached through a
-//                    pointer the patch stores is not followed. A branch into a section no start task names (E143's and
-//                    E139's 5) from an earlier section is listed apart, `unread`: its order is not read
+//                    pointer the patch stores is not followed. A branch into a section no start task names (5 on
+//                    E143, E146, E147, E139, E144 and E148) from an earlier section is listed apart,
+//                    `unread`: its order is not read
 //   SecReadyAudit    the run-time watch (the machine's fetch guard, src/core/cpu.mjs FG, which the interpreter calls
 //                    when it decodes a pc into its cache, so at the first run of each pc; the stage bits only grow,
 //                    so the first run is the earliest): an instruction on bytes the overlay changed, inside section n,
@@ -30,11 +31,12 @@
 //                    (up to 8); kind 'before-bootstage', 'never-readied' (a bit S-BOOTSTAGE does not set) or
 //                    'cleared'. The lab's stage word is S-BOOTSTAGE's (src/lab/menu.mjs): clear
 //                    until the settings store's start, then sections 1 to 7 on E143, E146 and E147 and section 1 alone
-//                    on the other bodies, where every other section is 'never-readied'; bits 7 to 9 stay clear
-//                    (4.6.4), but where CPU 1 is native (E143_FAMILY's default) its segment 8 step sets bit 7 at the
-//                    bring-up (4.6.17), so a record in section 8 is one made before it. So a record before S-BOOTSTAGE
+//                    on the other bodies, where every other section is 'never-readied'. Bits 7 to 9 stay clear
+//                    (4.6.4) but where CPU 1 is native (E143_FAMILY's default): its segment 8 step sets bit 7
+//                    (4.6.17) and H-SEG910 bits 8 and 9 (FIDELITY-NOTES.md 7.19) at the play bring-up, so a record
+//                    in sections 8 to 10 is one made before that. So a record before S-BOOTSTAGE
 //                    is code the lab runs ahead of its stage steps (its start's order is not the camera's), and a
-//                    record in sections 8 to 10 after it is code in a section whose step the lab never stands in for;
+//                    'never-readied' one is code in a section whose step the lab does not stand in for, or not yet;
 //                    neither is a camera failure by itself
 // Nothing is refused: the findings are the audit's. Without the flag no guard is installed (zero cost).
 import { R, MDR, insnLength } from '../core/cpu.mjs';
@@ -408,6 +410,6 @@ export function secReadyLine(s) {
     unread.slice(0, 8).map((x) => `${x.at} ${x.kind} -> ${x.target} (section ${x.from} -> ${x.to})`).join(', ') + (unread.length > 8 ? `, and ${unread.length - 8} more` : '');
   const run = !s.watched ? '' : !runs.length ? '; no patched instruction ran in a section whose stage bit was clear'
     : `; patched code ran in ${runs.length} section(s) and phase(s) whose stage bit was clear: ` +
-      runs.slice(0, 8).map((x) => `${x.site} (section ${x.section}, ${x.insns} instruction(s) in ${x.pieces} piece(s), word ${x.word}, caller ${x.caller}, ${x.phase === 'before-bootstage' ? 'before S-BOOTSTAGE' : x.phase === 'never-readied' ? 'a stage the lab never readies' : 'its bit cleared since S-BOOTSTAGE'})`).join(', ') + (runs.length > 8 ? `, and ${runs.length - 8} more` : '');
+      runs.slice(0, 8).map((x) => `${x.site} (section ${x.section}, ${x.insns} instruction(s) in ${x.pieces} piece(s), word ${x.word}, caller ${x.caller}, ${x.phase === 'before-bootstage' ? 'before S-BOOTSTAGE' : x.phase === 'never-readied' ? 'a stage S-BOOTSTAGE does not ready' : 'its bit cleared since S-BOOTSTAGE'})`).join(', ') + (runs.length > 8 ? `, and ${runs.length - 8} more` : '');
   return `sec-ready: ${stat}${order}${run}`;
 }

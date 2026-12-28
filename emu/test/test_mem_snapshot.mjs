@@ -4,6 +4,7 @@
 //                      restores its original ROM bytes cleanly; mutating a K_ROM page via dbgWrite before a snapshot
 //                      captures the modified page while still excluding unmutated ROM pages; initMemory resets all
 //                      ROM/dirty tracking cleanly.
+//                      A page watched at the snapshot is fast again after a restore without the watch.
 //   node emu/test/test_mem_snapshot.mjs
 import * as mem from '../src/core/mem.mjs';
 
@@ -91,6 +92,19 @@ export function memSnapshotUnits() {
   ok(ld8(romAddr2) === 0x99, 'second dbgWrite detour on ROM page 2');
   memRestore(s0);
   ok(ld8(romAddr2) === 0x13, 'second restore on ROM page 2 brings back original byte');
+
+  // A snapshot taken with a page watched, restored once the watch is gone: the page's fast read entry is back; restored
+  // while another page is watched, that one's stays off
+  const P1 = RAM_BASE >>> 16, rp = (p) => mem.pageState(p).rp >= 0, wasFast = rp(P1);
+  mem.setWatchpoints([{ id: 0, lo: RAM_BASE + 8, hi: RAM_BASE + 12, kind: 3, stop: false }]);
+  const sWatched = memSnapshot(), masked = !rp(P1);
+  mem.setWatchpoints([]);
+  memRestore(sWatched);
+  ok(wasFast && masked && rp(P1), `a page watched at the snapshot has its fast read entry after a restore without the watch: ${[wasFast, masked, rp(P1)]}`);
+  mem.setWatchpoints([{ id: 0, lo: RAM_BASE + PAGE, hi: RAM_BASE + PAGE + 4, kind: 3, stop: false }]);
+  memRestore(sWatched);
+  ok(rp(P1) && !rp(P1 + 1), 'a page watched at the restore keeps it off');
+  mem.setWatchpoints([]);
 
   // 4. Mutating a ROM page BEFORE snapshot captures the modified page (and excludes unmutated ROM pages)
   const romAddr5 = ROM_BASE + 5 * PAGE + 0x100;

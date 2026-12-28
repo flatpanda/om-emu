@@ -14,7 +14,7 @@ const BUDGET = 2000000;
 export class FocusSeries {
   constructor(s, av) {
     const f = ruleOf(s.lab.image, 'focusSeries', () => focusSeries(s.lab.image));
-    if (!f || !s.lens) throw new FirmwareError(`S-RELSEQ: Focus BKT ${f ? 'with S-LENS, which has no focus group,' : 'without the AF library\'s plan of the series'} is not modelled`);
+    if (!f || !s.lens) throw new FirmwareError(`S-RELSEQ: Focus BKT ${f ? 'with S-LENS, which has no focus group (OM_EMU_LENS=native has, on a body with a native lens),' : 'without the AF library\'s plan of the series'} is not modelled`);
     this.s = s;
     this.f = f;
     this.block = new Uint8Array(FOCUS_SERIES.block);                               // kind 0, no completion
@@ -35,22 +35,36 @@ export class FocusSeries {
   // whose two fields go to the shot's record there: it takes the lens's f-number as it stands (X, E144 and E148: a
   // step of 5 in place of 40 where the lens had not been stopped down before)
   first() {
-    const { lab } = this.s, out = lab.alloc(new Uint8Array(4), 4);
     this.call('begin');
     this.call('reset');
     this.drive();
+    this.step = this.plan();
+  }
+  // The plan of a frame, once a frame, as the capture request's fill calls it (E143 0x508c9d04, E142 0x5068493f; D). The
+  // first makes the step, or the list of the frames' targets of a body that has one for this series (E142's and E140's
+  // Focus Bracketing: up to 15 of them, nearer than the first focus and farther; its flag E142 0x622beb00), and each
+  // counts the frame up (E142 0x506402a2), by which target takes its entry of the list (0x5063fbfa)
+  // Returns the step
+  plan() {
+    const { lab } = this.s, out = lab.alloc(new Uint8Array(4), 4);
     this.call('plan', { a0: out, a1: out + 2 });
-    this.step = lab.sim.read(out, 2)[0] | lab.sim.read(out, 2)[1] << 8;
+    const [lo, hi] = lab.sim.read(out, 2);
+    return lo | hi << 8;
   }
   // a further frame: TAKE_FOCUS's target, one step farther, and the drive; the end test after it: at the range's end the
-  // frame is the series' last (X, E143: 3, 0 and no more)
+  // frame is the series' last (X, E143: 3, 0 and no more; docs/hle-gaps/4.3.md 4.3.74). From infinity, or for the list
+  // from the near end, the first target is where the lens stands: a second file of the same focus (X; E143's own
+  // sequence too), and at infinity the last. lensmcu.mjs took
   next() {
     const mcu = this.s.lens.mcu, from = mcu.position;
+    mcu.driven = null;
     this.call('target');
     this.drive();
-    if (mcu.position === from) throw new FirmwareError(`S-RELSEQ: Focus BKT: the lens did not move for the next frame (at ${from}, the plan's step ${this.step})`);
+    if (!mcu.took(from)) throw new FirmwareError(`S-RELSEQ: Focus BKT: the lens did not move for the next frame (at ${from}, ${mcu.driven === null ? 'no drive' : `driven to ${mcu.driven}`}, the plan's step ${this.step})`);
     this.positions.push(mcu.position);
+    this.plan();
     this.last = (this.call('end').d0 & 0xFF) === 1;
+    if (from === 0 && mcu.position === from && !this.last) throw new FirmwareError(`S-RELSEQ: Focus BKT: the lens did not move for the next frame (at ${from}, the plan's step ${this.step}), and the series goes on`);
     return this.last;
   }
   // the series is over: the lens back where it stood

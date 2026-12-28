@@ -6,8 +6,8 @@
 //                  a walk (still, movie, play)
 //   walkGate       the table held: every row's script replayed on its body ends as the row says (a row whose stop is
 //                  gone fails by its name: take it out); and one short leg of the key walk at a fixed seed on a body of
-//                  each lineage, which may meet nothing that is not in the table; the same seed twice on E122 gives the
-//                  same tokens, GUI states and frames
+//                  each lineage, which may meet nothing that is not in the table, takes its inputs and is in more
+//                  than one GUI state; the same seed twice on E122 gives the same tokens, GUI states and frames
 //   walkControls   the negative controls on E122: a stop planted in the lab (the setter of a setting, by an observer
 //                  that throws) is met by the walk, is not in the table, is cut to a script that still meets it, and
 //                  fails the verdict; a made-up row whose script passes is not held, and fails it too; the function sweep
@@ -15,10 +15,11 @@
 //   functionsGate  every function a button can take, on E143, E146 and E147: every value tried, nothing met but the
 //                  table's (part [i, n]: every n-th body from the i-th on)
 //   menuGate       a page of the menu on each of E143, E146, E147 and E148, and a tab's list on E142, whose menu opens on
-//                  a column of tabs: its rows and what they open, nothing met but the table's (all pages: node emu/bin/walk.mjs E143 --walk menu --parts 8 --jobs 4)
+//                  a column of tabs: its rows and what they open, each reached, nothing met but the table's (all pages: node emu/bin/walk.mjs E143 --walk menu --parts 8 --jobs 4)
 //   node emu/test/test_walk.mjs [--units | --gate | --controls | --functions | --menu]
-import { partOf, spawnPool } from './testrun.mjs';
-import { FINDINGS, SETTLE, Walk, command, frozen, joinParts, knownRow, legStart, pickToken, shrink, signature, sortRecord, startTokens, verdictOf } from '../host/walk.mjs';
+import { spawnSync } from 'node:child_process';
+import { partNamed, partOf, spawnPool } from './testrun.mjs';
+import { FINDINGS, SETTLE, Walk, WalkError, command, frozen, joinParts, knownRow, leftOut, legStart, pickToken, shrink, signature, sortRecord, startTokens, verdictOf } from '../host/walk.mjs';
 import { STOPS } from '../host/walkstops.mjs';
 import { parseToken } from '../host/session.mjs';
 import { MODELS } from '../src/fw/models.mjs';
@@ -27,6 +28,10 @@ const WALK = new URL('../bin/walk.mjs', import.meta.url).pathname, SELF = new UR
 // a body of each lineage (docs/model-survey.md): E143's family, E144's, the E-P7's, the TGs', E118's
 export const LINEAGES = ['E143', 'E148', 'E142', 'E129', 'E122'];
 export const GATE = ['--seed', '1', '--legs', '1', '--first', '1', '--steps', '15'];
+// the inputs of that leg that the camera does not take, at the most (X): the front dial right after the mode dial. On
+// E142 and E129 its step only closes the screen that turn opened (ID_ST_CA_REQ_DISP_RES), 1.5 s later too; on E148 it is
+// taken 1.5 s later
+const INPUTS_LOST = { E143: 0, E148: 1, E142: 1, E129: 1, E122: 0 };
 export const FUNCTION_BODIES = ['E143', 'E146', 'E147'], FUNCTION_PARTS = 3;
 // the least number of functions each button's list holds on the three bodies (X): a sweep that tried fewer is no sweep
 export const FUNCTIONS_MIN = 40;
@@ -117,6 +122,21 @@ export async function walkUnits() {
   t.ok(verdictOf(joinParts([part({ findings: [f('new', { known: null })] })])) === 1, 'a finding with no row passes');
   t.ok(verdictOf(joinParts([part({ rows: [{ row: rows[0], held: false, got: null }] })])) === 1 && verdictOf(joinParts([part({ rows: [{ row: rows[0], held: true }] })])) === 0, 'a row whose stop is gone passes, or one still there fails');
   t.ok(verdictOf(joinParts([part({}), { model: 'E143', error: 'part 2: exit 1' }])) === 1, 'a part that did not end passes');
+  // a function whose press took another one fails, and is named; so are the menu's rows not reached, which do not fail
+  const swept = (other, tried) => part({ walk: 'functions', functions: { button: { key: 'fn', setting: 7, values: [1, 2, 3] }, tried, other } });
+  const odd = joinParts([swept([], [1, 3]), swept([2], [2])]), sound = joinParts([swept([], [1, 3]), swept([], [2])]), unread = joinParts([swept(null, [1, 2, 3])]);
+  t.ok(verdictOf(odd) === 1 && leftOut(odd).some((l) => /^FAILED fn 7=2: /.test(l)), `a press that takes another function passes: ${JSON.stringify(leftOut(odd))}`);
+  t.ok(verdictOf(sound) === 0 && leftOut(sound).join() === 'fn, setting 7: 3 of its 3 functions set and pressed', `control: ${JSON.stringify(leftOut(sound))}`);
+  t.ok(verdictOf(unread) === 0 && /not checked on this body$/.test(leftOut(unread)[0]), `a body without the function step: ${JSON.stringify(leftOut(unread))}`);
+  const late = joinParts([part({ walk: 'functions', functions: { button: null, tried: [], other: [] } }), swept([2], [2])]);
+  t.ok(verdictOf(late) === 1 && leftOut(late).some((l) => /^FAILED fn 7=2: /.test(l)), `a first part whose session did not start hides the others' button: ${JSON.stringify(leftOut(late))}`);
+  const menu = joinParts([part({ walk: 'menu', menu: { pages: 1, rows: [{ at: 'P0.1', name: null, what: 'not reached' }, { at: 'P0.2', name: null, what: 'opened' }] } })]);
+  t.ok(verdictOf(menu) === 0 && leftOut(menu).join() === '1 menu row(s) not reached: P0.1' && leftOut(part({})).length === 0, `the menu's rows not reached: ${JSON.stringify(leftOut(menu))}`);
+  // a keys walk has no parts: with them no session would start
+  for (const a of ['--parts 4 --part 2', '--parts 2', '--part 1']) {
+    const r = spawnSync(process.execPath, [WALK, 'E143', '--legs', '1', '--steps', '1', ...a.split(' ')], { encoding: 'utf8', timeout: 60000 });
+    t.ok(r.status === 2 && /^walk\.mjs: --parts and --part split a /.test(r.stderr) && r.stdout === '', `walk.mjs E143 ${a}: exit ${r.status} ${r.stderr.slice(0, 200)}`);
+  }
   t.ok(command('E143', ['menu', 'ok']) === `node emu/bin/session.mjs --model E143 --nvram off --settle ${SETTLE} menu ok`, command('E143', ['menu', 'ok']));
   // the starts of a walk
   const starts = async (m, s, leg) => (await startTokens(m, s, leg)).join(' '), dial = /switch:mode_dial=1\b/;
@@ -173,12 +193,17 @@ export async function walkGate() {
     clean(t, w, `${m}, keys ${GATE.join(' ')}`);
     const steps = legStart(1).length + 15;
     t.ok(w.doc?.findings.length || w.doc?.counts.steps >= steps, `${m}: ${w.doc?.counts.steps} steps, want ${steps}`);
+    // a walk that is not cut short presses something: the camera takes its inputs, and its screens change
+    if (w.doc && !w.doc.findings.length) {
+      const lost = w.doc.trace.filter((x) => x[3] === 'input').map((x) => x[0]), states = new Set(w.doc.trace.map((x) => x[1]));
+      t.ok(lost.length === w.doc.counts.input && lost.length <= INPUTS_LOST[m], `${m}: ${w.doc.counts.input} inputs not taken, at most ${INPUTS_LOST[m]}: ${lost.join(' ')}`);
+      t.ok(states.size > 1, `${m}: the walk stays in one GUI state: ${[...states]}`);
+    }
     return w.doc;
   });
   const again = await walk('E122', GATE), docs = await Promise.all(legs), first = docs[LINEAGES.indexOf('E122')];
   await Promise.all(known);
   t.ok(first?.trace.length > 10 && JSON.stringify(first.trace) === JSON.stringify(again.doc?.trace), `E122: the same seed gives two walks: ${JSON.stringify(first?.trace)} and ${JSON.stringify(again.doc?.trace)}`);
-  t.ok(new Set(first?.trace.map((x) => x[1])).size > 1, 'control: the walk on E122 stays in one GUI state');
   t.rows = STOPS.length;
   return t;
 }
@@ -193,11 +218,16 @@ export async function walkControls() {
   const plant = (s) => s.player.session.lab.observe(SETTING_SET, () => { throw new LabError(PLANT); }, 'T-WALKPLANT');
   // the function sweep, one value of the button's list: met with the plant, clean without it
   for (const [p, want] of [[plant, 1], [null, 0]]) {
-    const w = new Walk({ model: 'E122', known: STOPS, plant: p }), { button, tried } = await functionsWalk(w, { part: 2, parts: 99 });
+    const w = new Walk({ model: 'E122', known: STOPS, plant: p }), { button, tried, other } = await functionsWalk(w, { part: 2, parts: 99 });
     w.close();
     const met = w.findings.filter((x) => signature(x.text).includes(PLANT) && x.at.join() === `${button?.key} ${button?.setting}=${tried[0]}`);
     t.ok(tried.length === 1 && w.findings.length === want && met.length === want, `the function sweep ${want ? 'misses the planted stop' : 'with no plant is not clean'}: ${JSON.stringify([button, tried, w.findings])}`);
+    t.ok(!other?.length, `the function sweep ${want ? 'with the planted stop counts it again' : 'with no plant'}: other ${JSON.stringify(other)}`);
   }
+  // a value that is not in the button's list
+  const none = new Walk({ model: 'E122', known: STOPS }), refused = await functionsWalk(none, { only: [99999] }).then(() => null, (e) => e);
+  none.close();
+  t.ok(refused instanceof WalkError && /^E122: 99999 not in the functions of /.test(refused.message), `the function sweep of 99999: ${refused}`);
   const w = new Walk({ model: 'E122', known: STOPS, plant, limit: 12 });
   await keysWalk(w, { seed: 1, legs: 1, first: 1, steps: 40 });
   await w.settle();
@@ -260,14 +290,17 @@ export async function menuGate() {
   await Promise.all(Object.entries(MENU_PAGES).map(async ([m, page]) => {
     const w = await walk(m, ['--walk', 'menu', '--pages', String(page)]), rows = w.doc?.menu?.rows ?? [];
     clean(t, w, `${m}, menu page ${page}`);
+    const lost = rows.filter((r) => r.what === 'not reached').map((r) => r.at);
+    t.ok(!lost.length, `${m}, menu page ${page}: rows not reached: ${lost.join()}`);
     t.ok(rows.filter((r) => r.what === 'opened').length >= 2 && rows.some((r) => r.what.startsWith('changed')), `${m}, menu page ${page}: ${rows.length} rows, none opened or changed: ${JSON.stringify(rows).slice(0, 600)}`);
-    if (TAB_ROWS[m]) t.ok(rows.filter((r) => /^P\d+\.\d+$/.test(r.at)).length === TAB_ROWS[m], `${m}, menu tab ${page}: not its ${TAB_ROWS[m]} rows: ${rows.map((r) => r.at).join()}`);
+    if (TAB_ROWS[m]) t.ok(rows.filter((r) => r.what !== 'not reached' && /^P\d+\.\d+$/.test(r.at)).length === TAB_ROWS[m], `${m}, menu tab ${page}: not its ${TAB_ROWS[m]} rows: ${rows.map((r) => r.at).join()}`);
   }));
   return t;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? null;
+  partNamed(which, ['--units', '--gate', '--controls', '--functions', '--menu']);
   if (which === '--controls') console.log(JSON.stringify(await walkControls()));
   else {
     let bad = 0;

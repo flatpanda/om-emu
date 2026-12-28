@@ -14,13 +14,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 import { loadImage, loadBlock, loadNand, loadRomTail } from './run.mjs';
 import { WORKLOAD_DIGEST } from '../scenarios/session_replay.mjs';
 import { playWorkload } from '../scenarios/play_workload.mjs';
+import { strictEnv } from '../checks/lib/env.mjs';
 import { coverageEnv } from '../checks/lib/coverage.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.url === mainUrl()) {
   const argv = process.argv.slice(2);
   let slice, dump = null;
   const usage = (why) => { console.error(`playperf.mjs: ${why}\nusage: node emu/bin/playperf.mjs [--slice N] [--dump FILE]`); process.exit(2); };
@@ -35,7 +36,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   }
   const load = os.loadavg()[0];
   const t0 = performance.now();
-  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), romTail: loadRomTail(), createHash, ...(slice !== undefined ? { slice } : {}), ...coverageEnv() };
+  const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), romTail: loadRomTail(), createHash, ...(slice !== undefined ? { slice } : {}), ...coverageEnv(), ...strictEnv() };
   const res = playWorkload(env);
   const { hashed, ...shown } = res;
   if (dump) fs.writeFileSync(dump, hashed);

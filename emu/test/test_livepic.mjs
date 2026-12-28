@@ -3,7 +3,7 @@
 //   livePictureSession  the live view on; three presets each taken by S1 and S2, a scene of the tests' own (testscene.mjs)
 //                    by a touch release, their moving one by the 2 s self-timer. Each file on the card, read by the
 //                    independent decoder, is the frame of the scene S-CARD kept for its own release, and that scene is the
-//                    one set for it, at the capture's start (the self-timer's: 2 s and more after the press; the control: a
+//                    one set for it, at the capture's start (the self-timer's: 2 to 2.5 s after S2; the control: a
 //                    frame of the scene at the press is another picture). As many scenes and captures are kept as releases
 //                    ran. Controls: each file differs from every other release's frame, and none is black. Before the
 //                    self-timer PLAY shows the picture just taken: the composite's IMG1 is nearer to its frame than to any
@@ -45,7 +45,8 @@ async function open(options = {}) {
   const run = (inp) => { const r = pl.run_input(inp); ca.pump(); return r; };
   const key = (id, action) => run({ type: 'key', id, action });
   const press = (id, ms = 900) => { key(id, 'down'); idle(100); key(id, 'up'); idle(ms); };
-  const shot = (ms = 2000) => { key('s1', 'down'); idle(600); key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(ms); };
+  // S1 held, then S2: the lab time S2 goes down at, in s
+  const shot = (ms = 2000) => { key('s1', 'down'); idle(600); const t = lab.lab_time() / 1e9; key('s2', 'down'); idle(700); key('s2', 'up'); key('s1', 'up'); idle(ms); return t; };
   return { MODEL, pl, s, lab, ca, idle, run, key, press, shot };
 }
 
@@ -98,12 +99,12 @@ export async function livePictureSession() {
       idle(500);
     }
     const drive = lab.get(MODE_DRIVE), t0 = lab.lab_time() / 1e9;
-    shot(4500);
+    const s2 = shot(4500);
     want.push(`test-${TIMED}`);
     const images = ca.images, views = images.map((im) => ca.views.get(im.release) ?? null), timed = views.at(-1);
     ok([images.length, ca.release, ca.views.size, s.scene.captures.length].every((n) => n === want.length) && views.every((v, i) => v?.scene.preset === want[i]),
       `${MODEL}: ${images.length} pictures, ${ca.release} releases, ${ca.views.size} scenes kept, ${s.scene.captures.length} captures (want ${want.length} each), the scenes ${views.map((v) => v?.scene.preset)}, want ${want}`);
-    ok(drive === DRIVE_SELF_2S && timed && timed.t - t0 > 2, `${MODEL}: the self-timer's drive ${drive}, its scene is that of the capture's start, ${timed && (timed.t - t0).toFixed(3)} s after S1`);
+    ok(drive === DRIVE_SELF_2S && timed && timed.t - s2 >= 2 && timed.t - s2 < 2.5, `${MODEL}: the self-timer's drive ${drive}, its scene is that of the capture's start, ${timed && (timed.t - s2).toFixed(3)} s after S2`);
     const st = s.storage, vol = openVolume((lba, n) => st.card.read(lba, n));
     const files = images.map((im) => decodeJpeg(vol.data(vol.find(im.file.path.slice(3).replaceAll('\\', '/')))));
     const frames = framesOf(), black = s.picture_frame(null);
@@ -245,7 +246,7 @@ export async function standinViewSession() {
     const own = near(s.picture_frame(view, im.size)), wide = near(s.picture_frame(view, [1620, 1080]));
     ok(own < 2 * NEAR && wide > FAR * own, `${MODEL} camapp 1: PLAY (${s.status().gui_name}, ${W} x ${H}): the luma error against the file's frame between bars ${own.toFixed(2)}, against the live view's frame ${wide.toFixed(2)}`);
     press('play', 1500);
-    ok(held === JSON.stringify(s.lab.panel_fit('tft', im.size, s.lv.geometry.pixel)) && held !== live && area() === live && s.playview_hold === false, `${MODEL} camapp 1: the live view's area ${live}, PLAY's ${held}, afterwards ${area()}`);
+    ok(held === JSON.stringify([[W, H], [0, 0]]) && held !== live && area() === live && s.playview_hold === false, `${MODEL} camapp 1: the live view's area ${live}, PLAY's ${held} of ${W} x ${H}, afterwards ${area()}`);
   } catch (e) { bad.push(`${MODEL} camapp 1: ${e.message.slice(0, 800)}`); }
   finally { pl.close_session(); }
   return { checks, bad };

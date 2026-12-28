@@ -17,6 +17,8 @@
 //                 no entry for the event, so the switch back from there (the eye sensor, device 2) sets it and sends
 //                 no 0x9734 (the control).
 // Run alone: node emu/test/test_c3ends.mjs [menu|scp] (exit 1 on a failed check).
+import { partNamed } from './testrun.mjs';
+
 const h = (v) => '0x' + (v >>> 0).toString(16);
 const h4 = (v) => '0x' + (v >>> 0).toString(16).padStart(4, '0');
 // the GUI's camera request wait with no timeout, in 1000 ms rounds (`mov 1000,d0` before 0x50ab2c1d; D)
@@ -127,6 +129,7 @@ export async function scpSwitchSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all', out = [];
+  partNamed(which, ['all', 'menu', 'scp']);
   if (which === 'all' || which === 'menu') out.push(['camapp 3\'s menu entry against camapp 1\'s (tokens)', await menuEntrySession()]);
   if (which === 'all' || which === 'scp') out.push(['camapp 3\'s switch from the Super Control Panel', await scpSwitchSession()]);
   let n = 0;

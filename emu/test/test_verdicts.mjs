@@ -74,8 +74,14 @@ export async function verdictUnits() {
   at(img, 0x600, [...call(0x600, SET, 16), 0xca, 0x10]);
   ok(chain(img, 0x600, 16).spin === null, 'control: a jump elsewhere is not a branch to itself');
   at(img, 0x700, [...call(0x700, WRAP, 4), 0x00, 0xdf, 0x00, 0x04]);
-  const kick = chain(img, WRAP, 16, { [0x1014]: BASE + 0x705, [0x101c]: 0xa2100007 });
+  const kick = chain(img, WRAP, 16, { [0x1014]: BASE + 0x705, [0x1018]: 0xa2100007 });
   ok(kick.spin === null && kick.calls.length === 2, `control: callers that return: ${JSON.stringify(kick)}`);
+  // three callers up: the second wrapper's return address is at the SP the first one's return leaves, + its own ret's bytes
+  // (frames 16, 8 and 4, returns of 4 and 12: no wrong sum meets another word)
+  at(img, 0x720, [...call(0x720, WRAP, 8), 0x00, 0xdf, 0x00, 0x0c]);
+  at(img, 0x740, [...call(0x740, 0x720, 4), 0xca, 0x00]);
+  const third = chain(img, WRAP, 16, { [0x1014]: BASE + 0x725, [0x1020]: BASE + 0x745 });
+  ok(third.calls.join() === [BASE + WRAP, BASE + 0x720, BASE + 0x740].join() && third.spin === BASE + 0x745, `a caller through two wrappers: ${JSON.stringify(third)}`);
   ok(resetCallers(img, BASE, { mdr: 0xa2100007, sp: 0x1000 }, () => 0).calls.length === 0, 'a call from outside the image names no caller');
 
   // the rule: E144's form behind a ret, called once
@@ -192,6 +198,18 @@ async function ownPowerOff(s, step, ok) {
   const off = step('wait:4000');
   ok(off.phase === 'off' && off.supply_cut?.why === "the firmware's own power-off" && off.supply_cut.alarm_s === undefined && !off.reset, `${MODEL}: the factory reset's power-off: ${off.phase} ${JSON.stringify(off.supply_cut)}`);
   step('restart');
+  // the same between inputs, in the live player's idle slices: off, no error, the log says when, and the power-on starts
+  // from the controls' positions
+  step('switch:mode_dial+1');
+  step(post);
+  const pl = s.player, at0 = pl.session.positions(), end = Date.now() + 60000;
+  pl.idle = 'wall'; pl.anchor();
+  while (pl.session && Date.now() < end) pl.tick();
+  pl.idle = 'off';
+  const last = pl.log.at(-1);
+  ok(pl.phase === 'off' && pl.error === null && last.input.what === 'supply cut' && last.lab_ns > 0, `${MODEL}: the power-off in an idle slice: ${pl.phase} ${JSON.stringify([last.input, last.lab_ns])} ${pl.error?.message}`);
+  step('restart');
+  ok(at0.mode_dial > 0 && s.player.session.mode_index === at0.mode_dial, `${MODEL}: the mode dial after it ${s.player.session.mode_index}, before ${JSON.stringify(at0)}`);
   step(`write:${hx(rt + 6)}=0b`);
   step(post);
   const on = step('wait:4000');
@@ -235,10 +253,15 @@ export async function restartSession() {
     }
     step('menu');
     if (MODEL_INFO.power_to_cut) await ownPowerOff(s, step, ok);
+    // in a card-put: step: passed, with the new session, and no files put said
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
+    { const p = s.player.session, set = fact('scpu.watchdog', WATCHDOG_E143).set; p.idle_slice = () => p.lab.call(set, { d0: 1 }); }
+    const put = step(`card-put:A.TXT=${path.join(dir, 'a.txt')}`), again = step(`card-put:B.TXT=${path.join(dir, 'a.txt')}`);
+    ok(put.reset?.seconds === 1 && !('put' in put) && again.put?.length === 1, `${MODEL}: a reset in a card-put: ${JSON.stringify(put)}; control: the next one ${JSON.stringify(again.put)}`);
     const bad = s.step('call:0xe0000000');
     ok(!bad.ok && !bad.reset, `${MODEL} control: a call outside the memory is no reset: ${bad.error}`);
     const sum = s.close();
-    ok(sum.resets.length === (MODEL_INFO.power_to_cut ? 3 : 2) && sum.stand_ins.includes('A-RESET-1'), `${MODEL}: the summary: ${JSON.stringify(sum.resets)}`);
+    ok(sum.resets.length === (MODEL_INFO.power_to_cut ? 4 : 3) && sum.stand_ins.includes('A-RESET-1'), `${MODEL}: the summary: ${JSON.stringify(sum.resets)}`);
     const c = await openSession(o), r = c.step(ask);
     ok(!r.ok && !r.reset && /asked for a reset/.test(r.error), `${MODEL} control: the default fails: ${r.error ?? 'ok'}`);
     c.close();

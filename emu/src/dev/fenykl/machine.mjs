@@ -139,7 +139,7 @@ export class Machine {
     this.chains = {};
     this.laneDue = new Map();
     this.heldDue = new Map();
-    this.reductions = [];
+    this.reductions = new Map();       // the S3 reductions: the word that reads each -> its value
     this.latched = { s0: new Vec(new Array(LANE_COUNT).fill(0), V), s1: new Vec(new Array(LANE_COUNT).fill(0), V) };
     this.wordHeads = new Map();
     this.headsRun = new Map();
@@ -241,7 +241,7 @@ export class Machine {
       const [file, reg] = key.split(':');
       this.file(file)[+reg] = cap(value, this.ceiling);
     }
-    for (const due of [this.busDue, this.x1Due, this.loadDue, this.laneDue, this.heldDue, this.openM, this.openNext, this.whyDue]) due.delete(t);
+    for (const due of [this.busDue, this.x1Due, this.loadDue, this.laneDue, this.heldDue, this.reductions, this.openM, this.openNext, this.whyDue]) due.delete(t);
     return notes.join('; ');
   }
 
@@ -510,7 +510,7 @@ export class Machine {
         if (!(e instanceof UnknownInput)) throw e;
         value = new Sv(null, tier);
       }
-      if (rule.held) this.reductions.push([t + rule.lag, value]);
+      if (rule.held) this.reductions.set(t + rule.lag, value);
       else if (rule.lag === 0) own[unit] = value;
       else getMap(this.heldDue, t + rule.lag, () => ({}))[unit] = value;
     }
@@ -673,8 +673,7 @@ export class Machine {
     const sel = M_UNITS[word.get('f274_275')];
     const pair = [this.wordHeads.get(t - 1) ?? NO_HEADS, this.wordHeads.get(t) ?? NO_HEADS];
     const held = { ...(this.heldDue.get(t) ?? {}) };
-    let fresh = null;
-    for (let i = this.reductions.length - 1; i >= 0; i--) if (this.reductions[i][0] === t) { fresh = this.reductions[i][1]; break; }
+    const fresh = this.reductions.get(t) ?? null;
     if (fresh !== null) held.s3 = fresh;
     const others = Object.keys(held).some((u) => u !== sel && u !== 's3') && !(!pair[1].size && this.together(sel, t));
     const tier = others && !(sel === 's3' && fresh !== null) ? I : V;

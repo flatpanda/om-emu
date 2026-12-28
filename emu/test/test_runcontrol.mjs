@@ -275,7 +275,8 @@ export async function coreWatchSession() {
   ok(off.length === 0, `the stop names the core that wrote: ${js(off[0])?.slice(0, 600)}`);
   const diff = [...br.ends].findIndex((c, i) => c !== tr.ends[i]);
   ok(br.ends === tr.ends, `the flow after the stops is the traced one: ${br.ends.slice(Math.max(0, diff - 200), diff + 200)} | ${tr.ends.slice(Math.max(0, diff - 200), diff + 200)}`);
-  ok(longer.ends !== tr.ends, 'control: a flow 10 ms longer is told apart');
+  const column = (r, k) => js(JSON.parse(r.ends).map((x) => x[k]));             // (the token differs by itself, a still screen's frames do not)
+  for (const [what, k] of [['lab times', 2], ['core records', 4]]) ok(column(longer, k) !== column(tr, k), `control: the ${what} tell a flow 10 ms longer apart`);
   return t;
 }
 

@@ -11,8 +11,9 @@
 //                      every block handed out lies in CPU 0's share of its pool on a block's bound, live blocks never overlap,
 //                      and each pool's own get gives a block nobody holds, which its release takes back; the frames of
 //                      the start, the menu, S1, S2 and playback are those of OM_HEAP_BLOCKS=16. Controls: 'pool', whose
-//                      small blocks are not in their pools' memory; and pool 2's get run natively, which gives a
-//                      block of the memory S-HEAP hands out from, unknown to S-HEAP
+//                      small blocks are not in their pools' memory; pool 2's get run natively, which gives a block
+//                      of the memory S-HEAP hands out from, unknown to S-HEAP; and a live block put on the free list,
+//                      whose second hand-out is found
 //   scpOkSession       (E125, bin/test.mjs runs it in a child with OM_EMU_MODEL) the panel opened with OK, then on each
 //                      of its 28 cells OK, an arrow and OK: OK opens the cell's own screen (but on the two the panel
 //                      shows as "--", where OK does nothing), the arrow (right, or up where right moves nothing: the
@@ -27,8 +28,9 @@
 //   heapShareSession   (E143, after afTargetSession) shooting, playback and the menu with subject detection on, where
 //                      CPUs 2 and 3 take blocks with the firmware's own malloc, traced: theirs lie past CPU 0's share of
 //                      the pool, every one of S-HEAP's in it. Control: OM_HEAP_BLOCKS=pool, S-HEAP's past the share
-//   OM_EMU_MODEL=E125 node emu/test/test_scpok.mjs      (E143, E146, E147: afTargetSession, E143 heapShareSession too; another body:
-//                                                       heapOwnSession; no model: the units alone)
+//   OM_EMU_MODEL=E125 node emu/test/test_scpok.mjs      (the units and scpOkSession; E143, E146, E147: afTargetSession, E143
+//                                                       heapShareSession too; another body: heapOwnSession; no model:
+//                                                       the units alone)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -267,12 +269,16 @@ export async function heapOwnSession() {
   const { heapMemory } = await import('../src/fw/facts.mjs');
   const HLE = await import('../src/lab/hle.mjs');
   const init = PlayLab.prototype.play_init, malloc = PlayLab.prototype._s_malloc, was = process.env.OM_HEAP_BLOCKS;
-  let lab = null, mem = null, given = [];
-  PlayLab.prototype.play_init = function (...a) { lab = this; given = []; mem = heapMemory(this.image, HLE.MALLOC, HLE.FREE); return init.apply(this, a); };
+  let lab = null, mem = null, given = [], shared = [];     // (shared: a block handed out over one that is live, itself among them)
+  PlayLab.prototype.play_init = function (...a) { lab = this; given = []; shared = []; mem = heapMemory(this.image, HLE.MALLOC, HLE.FREE); return init.apply(this, a); };
   PlayLab.prototype._s_malloc = function (hle, r, regs = r) {
-    const held = new Set(this.heap_sizes.keys());
-    malloc.call(this, hle, r, regs);
-    for (const [a, size] of this.heap_sizes) if (!held.has(a)) given.push([a, size, r.d0]);
+    const held = new Map(this.heap_sizes);
+    let a = null;                                          // (null: a request over the last pool, the firmware's own)
+    malloc.call(this, { finish: (q, o) => { a = o.a0; hle.finish(q, o); } }, r, regs);
+    if (a === null) return;
+    const size = this.heap_sizes.get(a);
+    given.push([a, size, r.d0]);
+    for (const [b, n] of held) if (a < b + n && b < a + size) shared.push([a, b]);
   };
   const run = async (blocks) => {
     if (blocks === undefined) delete process.env.OM_HEAP_BLOCKS; else process.env.OM_HEAP_BLOCKS = blocks;
@@ -283,11 +289,10 @@ export async function heapOwnSession() {
   // the blocks handed out that do not lie in their request's pool, on a bound of its blocks (pool 2's memory holds the
   // bring-up's packed blocks first, so its bound is not the block's)
   const astray = () => given.filter(([a, size, n]) => { const k = mem.findIndex((m) => n <= m.limit), m = mem[k]; return !m || size !== m.block || a < m.lo || a + size > m.cpu0 || (k < 2 && (a - m.lo) % size); });
-  const overlaps = () => { const l = [...lab.heap_sizes].sort((x, y) => x[0] - y[0]); return l.filter(([a], k) => k && l[k - 1][0] + l[k - 1][1] > a).length; };
   const pairCall = (fn, regs) => lab.call(fn, regs, null, null, 2000000);
   try {
     const [s, steps] = await run(undefined);
-    ok(given.length > 100 && astray().length === 0 && overlaps() === 0, `${code}: ${astray().length} of ${given.length} blocks outside their pools, ${overlaps()} overlaps`);
+    ok(given.length > 100 && astray().length === 0 && shared.length === 0, `${code}: ${astray().length} of ${given.length} blocks outside their pools, ${shared.length} handed out over a live one`);
     for (const [k, m] of mem.entries()) {
       const held = new Set(lab.heap_sizes.keys()), a = pairCall(m.get, {}).a0 >>> 0, taken = lab.heap_sizes.get(a);
       pairCall(m.put, { a0: a });
@@ -299,6 +304,11 @@ export async function heapOwnSession() {
     const native = pairCall(mem[2].get, {}).a0 >>> 0;
     lab.hooks.set(key, hook);
     ok(hook && native >= HLE.HEAP && native < HLE.HEAP_END && !lab.heap_sizes.has(native), `${code}: pool 2's get natively: 0x${native.toString(16)}, in S-HEAP's memory and not S-HEAP's own (up to 0x${lab.heap.toString(16)})`);
+    // the control: a live block on the free list is handed out a second time
+    const n0 = shared.length, [live] = [...lab.heap_sizes].find(([, n]) => n === mem[2].block);
+    lab.heap_free.set(mem[2].block, [...lab.heap_free.get(mem[2].block) ?? [], live]);
+    const again = pairCall(mem[2].get, {}).a0 >>> 0;
+    ok(again === live && shared.length === n0 + 1, `${code}: (control) the live block 0x${live.toString(16)} handed out again: 0x${again.toString(16)}, ${shared.length - n0} found`);
     s.close();
     const [p, packed] = await run('16');
     ok(JSON.stringify(steps) === JSON.stringify(packed), `${code}: the frames with 16-byte packing: ${steps.filter((x, k) => x !== packed[k]).join('; ')}`);
@@ -314,10 +324,11 @@ export async function heapOwnSession() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const model = process.env.OM_EMU_MODEL, u = await heapBlocksUnits(), name = model === 'E125' ? "E125's panel at OK" : AF_TARGET[model] ? `${model}'s AF target screen` : `${model}'s pools in their own memory`;
+  // the units read every body whatever the model: once, with E125's session or alone
+  const model = process.env.OM_EMU_MODEL, u = !model || model === 'E125' ? await heapBlocksUnits() : null, name = model === 'E125' ? "E125's panel at OK" : AF_TARGET[model] ? `${model}'s AF target screen` : `${model}'s pools in their own memory`;
   const s = model === 'E125' ? await scpOkSession() : AF_TARGET[model] ? await afTargetSession() : model ? await heapOwnSession() : null;
   if (model === 'E143') { const h = await heapShareSession(); s.checks += h.checks; s.bad.push(...h.bad); }
-  console.log(`S-HEAP's block sizes: ${u.checks - u.bad.length}/${u.checks} (${u.bodies} bodies)${s ? `; ${name} ${s.checks - s.bad.length}/${s.checks}` : ''}`);
-  [...u.bad, ...(s?.bad ?? [])].forEach((x) => console.log('  ', x));
-  process.exitCode = u.bad.length + (s?.bad.length ?? 0) ? 1 : 0;
+  console.log([...(u ? [`S-HEAP's block sizes: ${u.checks - u.bad.length}/${u.checks} (${u.bodies} bodies)`] : []), ...(s ? [`${name} ${s.checks - s.bad.length}/${s.checks}`] : [])].join('; '));
+  [...(u?.bad ?? []), ...(s?.bad ?? [])].forEach((x) => console.log('  ', x));
+  process.exitCode = (u?.bad.length ?? 0) + (s?.bad.length ?? 0) ? 1 : 0;
 }

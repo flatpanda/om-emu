@@ -123,7 +123,7 @@ export function joinParts(parts) {
     for (const k of Object.keys(doc.counts)) doc.counts[k] += p.counts[k];
     doc.cpu_s += p.cpu_s;
     doc.rows.push(...p.rows ?? []);
-    if (p.functions && p !== parts[0]) { (doc.functions ??= { ...p.functions, tried: [], other: p.functions.other && [] }).tried.push(...p.functions.tried); doc.functions.other?.push(...p.functions.other ?? []); }
+    if (p.functions && p !== parts[0]) { (doc.functions ??= { ...p.functions, tried: [], other: p.functions.other && [] }).tried.push(...p.functions.tried); doc.functions.other?.push(...p.functions.other ?? []); doc.functions.button ??= p.functions.button; }
     if (p.menu && p !== parts[0]) (doc.menu ??= { pages: p.menu.pages, rows: [] }).rows.push(...p.menu.rows);
     for (const f of p.findings ?? []) {
       const old = doc.findings.find((x) => x.kind === f.kind && signature(x.text) === signature(f.text) && rowName(x.known) === rowName(f.known));
@@ -135,8 +135,22 @@ export function joinParts(parts) {
   }
   return doc;
 }
-// what of a result is a failure: a part that did not end, a finding with no row, a row that is not held
-export const verdictOf = (doc) => doc.errors.length + doc.findings.filter((f) => !f.known).length + doc.rows.filter((r) => !r.held).length;
+// what of a result is a failure: a part that did not end, a finding with no row, a row that is not held, a function whose
+// press took another one
+export const verdictOf = (doc) => doc.errors.length + doc.findings.filter((f) => !f.known).length + doc.rows.filter((r) => !r.held).length + (doc.functions?.other?.length ?? 0);
+// what a result did not exercise, as lines for bin/walk.mjs: the functions, and the menu's rows it did not come to
+export function leftOut(doc) {
+  const out = [], { button, tried, other } = doc.functions ?? {};
+  if (button) {
+    out.push(`${button.key}, setting ${button.setting}: ${tried.length} of its ${button.values.length} functions set and pressed${other === null ? '; which function a press took is not checked on this body' : ''}`);
+    for (const v of other ?? []) out.push(`FAILED ${button.key} ${button.setting}=${v}: the press takes another function than the one set`);
+  }
+  const rows = (doc.menu?.rows ?? []).filter((r) => r.what === 'not reached').map((r) => r.at);
+  if (rows.length) out.push(`${rows.length} menu row(s) not reached: ${rows.join(', ')}`);
+  return out;
+}
+// a walk that cannot do what it was asked for
+export class WalkError extends Error {}
 
 // ---- the driver: one session at a time, each step sorted
 
@@ -317,11 +331,14 @@ export async function functionsWalk(w, { part = 1, parts = 1, only = null, start
   if (!await w.open()) return { button: null, tried: [], other: [] };
   const button = await functionButton(w.s), { BY_ID } = await import('../src/lab/play.mjs');
   w.close();
-  if (button === null) return { button, tried: [], other: [] };
+  if (button === null) throw new WalkError(`${w.model}: no function button found: nothing to walk`);
+  const odd = (only ?? []).filter((v) => !button.values.includes(v));
+  if (odd.length) throw new WalkError(`${w.model}: ${odd.join(', ')} not in the functions of ${button.key} (setting ${button.setting}): ${button.values.join(', ')}`);
   const { A, isUnmapped } = await import('../src/fw/model.mjs'), step = A(0x5104BE42);
   const dial = BY_ID.get('main_dial')?.status === 'wired' ? ['main_dial:+1', 'main_dial:-1'] : [];
   // reads: the values the application's value-to-function step takes at the first press; other: the values it did not
-  // take there (the sweep would have pressed something else); null on a body whose build has no place for the step
+  // take there (the sweep has pressed something else; not where the press ended the session, which is a finding
+  // already); null on a body whose build has no place for the step
   const mine = button.values.filter((v) => only === null || only.includes(v)).filter((_, i) => i % parts === part - 1), tried = [], other = isUnmapped(step) ? null : [], reads = [];
   let rest = null, here = 0;
   for (const v of mine) {
@@ -335,7 +352,7 @@ export async function functionsWalk(w, { part = 1, parts = 1, only = null, start
     if (set.ok && set.setting?.value !== v) w.find({ kind: 'stop', text: `${at} reads ${set.setting?.value} back` }, at);
     reads.length = 0;
     w.step(button.key, at);
-    if (other && !reads.includes(v)) other.push(v);
+    if (other && w.alive && !reads.includes(v)) other.push(v);
     for (const t of [...dial, button.key, 's1']) w.step(t, at);
     const end = w.step('wait:1000', at);
     tried.push(v);

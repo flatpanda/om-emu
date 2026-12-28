@@ -17,7 +17,9 @@
 //              patched build's hook rule (PatchHooked) is not reached there either. A stop counts at the call's own
 //              level only (a stand-in's own native calls do not stop at it)
 //     regs     {d0, d1, d2, d3, a0, a1, a2, a3}: the entry registers (the others are the harness's: sp, pc, mdr the
-//              CALL's, psw 0 so no interrupt is taken, d2 d3 a2 a3 default to the lab's markers 0x22222222 ...)
+//              CALL's, d2 d3 a2 a3 default to the lab's markers 0x22222222 ..., psw at a debug stop 0, so that no
+//              interrupt is taken, and between ticks the lab task's 0x0f00 (H-TASKPSW, src/lab/kernel.mjs), as for
+//              the lab's own calls: a pending interrupt can be taken inside the call there)
 //     sp       "scratch+OFF": the CALL's sp in the call's own scratch (a frame the call allocates in the lab's data
 //              ring and puts back), in place of the harness stack top: word-aligned, OFF at least the frame's size
 //              (the CALL's stores below it) and room above it for the return address and the stack words; the
@@ -135,7 +137,7 @@ export function callSpec(q) {
   if (scratch > SCRATCH_MAX) throw new BadRequest(`scratch: ${scratch} bytes is over ${SCRATCH_MAX} (the lab's data ring is shared with the session's own messages)`);
   const regs = {};
   for (const [k, v] of Object.entries(absent(q.regs) ? {} : dict(q.regs, 'regs'))) {
-    if (!CALL_REGS.includes(k)) throw new BadRequest(`regs: ${JSON.stringify(k)} is not one of ${CALL_REGS.join(', ')} (pc is the trampoline's, psw 0; sp and mdr are fields of their own)`);
+    if (!CALL_REGS.includes(k)) throw new BadRequest(`regs: ${JSON.stringify(k)} is not one of ${CALL_REGS.join(', ')} (pc is the trampoline's, psw the harness's; sp and mdr are fields of their own)`);
     regs[k] = valueOrRef(v, `regs.${k}`, 'word');
   }
   const stack = absent(q.stack) ? [] : list(q.stack, 'stack').map((v, i) => valueOrRef(v, `stack[${i}]`, 'word'));
@@ -185,9 +187,9 @@ const toHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(
 
 // Run spec (callSpec's) on the session's lab between ticks; dbg: the live route's attached Debugger. atStop: at a
 // debug stop inside a tick (live.mjs: a breakpoint's or a watchpoint's), where the lab is inside calls of its own: the
-// CPU's whole context (machine cpuContext, a pending debug stop among it, off during the call) and the harness stack
-// under SP_TOP, which holds the lab's own live frames there, are put back too, and the call ends before any lab hook but the builtins memset and memcpy and AT_STOP_HOOKS answers (CallHooked): a stand-in's
-// state is in the middle of the tick, so none may run.
+// CPU's whole context (machine cpuContext) and the harness stack under SP_TOP, which holds the lab's own live frames
+// there, are put back too, and the call ends before any lab hook but the builtins memset and memcpy and AT_STOP_HOOKS
+// answers (CallHooked): a stand-in's state is in the middle of the tick, so none may run.
 // cap: a caller of this module's own (src/debug/settext.mjs) may give the machine a higher insn limit for the call.
 export function runCall(lab, dbg, spec, { atStop = false, cap: raised = null } = {}) {
   const sim = lab.sim, m = sim.m, { target, limit } = spec, fn = target.notation;
@@ -232,9 +234,6 @@ export function runCall(lab, dbg, spec, { atStop = false, cap: raised = null } =
   const callEnds = guard ? new Set([...(ends ?? []), ...guard]) : ends;
   sim.stats = null; sim.observer = null; lab.stubObserver = null; sim.debug = null;
   if (cap !== own) m.setInsnLimit(cap);
-  // at a watchpoint's stop in a single step (the harness's 's', src/lab/sim.mjs) the step left a debug stop pending,
-  // which the call's first continue would take at once: off for the call, back with the context (setCpuContext)
-  if (ctx) m.dropPendingStop();
   let failure = null, result = null, thrown = null;
   try {
     if (spec.scratch) {                                // OsdLab.alloc's placement, its bytes kept first
@@ -253,11 +252,14 @@ export function runCall(lab, dbg, spec, { atStop = false, cap: raised = null } =
     const regs = Object.fromEntries(Object.entries(spec.regs).map(([k, v]) => [k, val(v)]));
     const stack = spec.stack.length ? new Uint8Array(4 * spec.stack.length) : null;
     spec.stack.forEach((v, i) => stack.set(le4(val(v)), 4 * i));
+    // at a stop the firmware may stand in a section it runs with interrupts off (the kernel's lock) with a request
+    // pending: psw 0, or the call would take it there and leave its handler's work behind. Between ticks the psw is
+    // HLE.call_psw's: a call that wakes a task hands its PSW to it (H-TASKPSW).
     // under machine time the call's instructions move no lab time (H-LABWAIT, src/lab/kernel.mjs): a debugger's probe
     // stands outside the session's timeline, so the run after it is the run without it (its writes aside)
     const held = m.machineTime ? m.timeHold(true) : false;
     const callAt = spec.sp ? [CALLER, val(spec.sp)] : null, after = spec.mdr !== null ? { mdr: val(spec.mdr) } : null;
-    try { result = lab.call(spec.entry?.notation ?? fn, { ...regs, insns: start }, stack, frame, limit, callEnds, callAt, after); } catch (e) {
+    try { result = lab.call(spec.entry?.notation ?? fn, { ...regs, ...(atStop ? { psw: 0 } : {}), insns: start }, stack, frame, limit, callEnds, callAt, after); } catch (e) {
       if (!(e instanceof LabError)) throw e;
       failure = e;
     } finally { if (m.machineTime) m.timeHold(held); }

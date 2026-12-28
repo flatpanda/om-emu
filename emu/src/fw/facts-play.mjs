@@ -574,8 +574,9 @@ export function mmBank0(img) {
 // The lab's DRAM on the E143 family (board fact 'dram_size' where the family's dram_rule is 'mm-bank0'): the bus DRAM
 // from 0xa0000000 to the end of the 128 MiB bus segment holding MM's bank 0's first block. The CPU reaches bus
 // 0xb8000000.. through its window, which shows one segment of 2^27 bytes (src/dev/bus.mjs, A17), at reset segment 0x17
-// (bus 0xb8000000..0xc0000000); MM's own address classifier splits the bus at the same places (0x50533a98: below
-// 0xb8000000 class 0, below 0xc0000000 class 1, then one class per 0x08000000 up to 0xf0000000, D). E143, E146 and E147:
+// (bus 0xb8000000..0xc0000000); MM's own address classifier splits the bus at the same places (0x50533a98:
+// classes 9, 10 and 11 below 0xa0000000, 0 from there to 0xb8000000, 1 below 0xc0000000, then 2 to 7, one per
+// 0x08000000, up to 0xf0000000, and 8 above, D). E143, E146 and E147:
 // bank 0 at 0xb8000000, so 0xa0000000..0xc0000000, 512 MiB, the end of the DRAM's uncached view (cached(), the lab's
 // largest DRAM, src/core/mem.mjs DRAM_MAX). It holds bank 0's first four blocks (the shot's handles 1..3 end at
 // 0xbdffc400, X) and the play module's buffer 0xbc857f00 on E146 and E147 (X, docs/hle-gaps/4.8.md 4.8.18). MM's banks
@@ -628,6 +629,81 @@ export function viewBank(img) {
   if (hits.length !== 1) return undefined;
   const [p] = hits, base = u32(img, p + 28), size = u32(img, p + 34), count = img[p + 1];
   return count && size === 2 * (img[p + 8] | img[p + 9] << 8) * (img[p + 13] | img[p + 14] << 8) ? { base, size, count } : undefined;
+}
+
+// The banks playback decodes into and reads its work from (fact 'play_spans': src/dev/bus.mjs backs them;
+// docs/model-survey.md finding 213): MM's bank 0x22, the decoded pictures, and the codec's own, one element of the same
+// size, which has the number 0x5a on E144, E148, E139 and E134 and the OM-1 family, 0x56 on E125 (X: its index view's
+// thumbnails, 0xeb883c00) and E137; the other bodies construct none so. Each is constructed as bank 0x0a is
+// (LV_BANK_CALL), with no bytes a pixel, the handle the number << 8; E144's, E148's and E137's bank 0x22 lies in two
+// pieces, the first element at the base and `mov BASE2,d0; mov d0,(24,sp); mov 3,d0; mov d0,(28,sp); mov 32,d0; mov
+// d0,(32,sp)` before the pool's load give the place and the number of the rest (D: E144 0x503ec188, one of 0x5f40600
+// bytes at 0xb5f40600 and three at 0xc9f40600; X: its index view's thumbnails lie at 0xb5f40600 and 0xcfe80c00, the
+// first and the third). Returns [[first, end], ...], a bank's pieces and the banks in that order; undefined where bank
+// 0x22 has not one site
+const PLAY_BANK_HEAD = [0x80, null, 0x42, 0x04, 0x00, 0x42, 0x08, 0x2c, null, null, 0x42, 0x0c, 0x2c, null, null, 0x42, 0x10, 0x00, 0x42, 0x14];
+const PLAY_BANK_REST = [0xfc, 0xcc, null, null, null, null, 0x42, 0x18, 0x80, null, 0x42, 0x1c, 0x80, null, 0x42, 0x20];
+const PLAY_BANK_POOL = [0xfc, 0xdc, null, null, null, null, 0xfc, 0xcc, null, null, null, null, 0xfc, 0xcd, null, null, null, null, 0x25, 0x00];
+export function playSpans(img) {
+  const sites = [], work = [];
+  for (let p = img.indexOf(0x80); p >= 0 && p + 64 < img.length; p = img.indexOf(0x80, p + 1)) {
+    if (!bytesAt(img, p, PLAY_BANK_HEAD)) continue;
+    const q = p + PLAY_BANK_HEAD.length, split = bytesAt(img, q, PLAY_BANK_REST), at = q + (split ? PLAY_BANK_REST.length : 0);
+    if (!bytesAt(img, at, PLAY_BANK_POOL)) continue;
+    const base = u32(img, at + 8), size = u32(img, at + 14), count = img[p + 1], rest = split ? img[q + 9] : 0;
+    if (rest >= count) throw new Error(`playSpans: ${h8(0x50000000 + p)} constructs ${count} elements, ${rest} of them elsewhere`);
+    const bank = img[at + PLAY_BANK_POOL.length], at0 = [base, base + (count - rest) * size];
+    if (bank === 0x22) sites.push({ size, spans: [at0, ...(split ? [[u32(img, q + 2), u32(img, q + 2) + rest * size]] : [])] });
+    else if ([0x56, 0x5a].includes(bank) && count === 1) work.push({ size, at0 });
+  }
+  if (sites.length !== 1) return undefined;
+  const own = work.filter((b) => b.size === sites[0].size);
+  return own.length > 1 ? undefined : [...sites[0].spans, ...own.map((b) => b.at0)];
+}
+
+// MM's variable pool of kind 0x25 (E125: 0x1b) below the bus DRAM (fact 'edit_pool', the board's name for E143's:
+// src/fw/board.mjs), the work buffers of the play module: `mov 4096,d0; mov d0,(4,sp); mov POOL,a0; mov BASE,d0; mov
+// SIZE,d1; mov 0x301,a1` (D: E143 0x505360c0, E139 0x503eb582, E125 0x503f0c08) with the entry {0x25, POOL} in the
+// kinds' table (E139 0x505251bc; E125's numbers its kinds otherwise, {0x1b, POOL} at 0x50532494). On E125, E134 and
+// E139 0x84000000, 0x3000000 bytes: the picture of a thumbnail or of the navigator between its two scales, and on E125
+// INFO's view of a file of 4000 x 3000 (X). The others before the OM-1 construct none so; E144, E148 and E137 take
+// that buffer in the DRAM (X). [base, end), or undefined
+const EDIT_POOL_AT = [0x2c, 0x00, 0x10, 0x42, 0x04, 0xfc, 0xdc, null, null, null, null, 0xfc, 0xcc, null, null, null, null, 0xfc, 0xcd, null, null, null, null, 0x25, 0x01, 0x03], EDIT_POOL_KINDS = [0x25, 0x1b];
+export function editPool(img) {
+  const found = [];
+  for (let p = img.indexOf(0x2c); p >= 0 && p + EDIT_POOL_AT.length < img.length; p = img.indexOf(0x2c, p + 1)) {
+    if (!bytesAt(img, p, EDIT_POOL_AT)) continue;
+    const pool = img.subarray(p + 7, p + 11), base = u32(img, p + 13);
+    if (base >= 0xa0000000) continue;
+    const listed = (kind) => { for (let q = img.indexOf(kind); q >= 0; q = img.indexOf(kind, q + 1)) if (q % 4 === 0 && bytesAt(img, q, [kind, 0, 0, 0, ...pool])) return true; return false; };
+    if (EDIT_POOL_KINDS.some(listed)) found.push([base, base + u32(img, p + 19)]);
+  }
+  return found.length === 1 ? found[0] : undefined;
+}
+
+// The display driver's setter of IMG1's vertical scaler for a through image (fact 'play_rows', src/lab/playmod.mjs
+// display_message; docs/model-survey.md finding 213): `mov a0,a2; call CHANNEL; mov (4,a2),a0; movhu (2,a0),d1; mov
+// (12,a2),a0; movhu (2,a0),d3; cmp d3,d1; bne; asl 12,d0; asl2 d0; mov 0x9c000104,a0`: d0 the device mask, +4 and +12
+// of the record (a0) the source's and the area's {width, height}; two equal heights clear RSZ1's bit 4 (D: E139
+// 0x50188c1f, the bit at 0x50188c43; one such function in each of the 13 images). On E144 and E148 the attach of a
+// still picture clears it too: it calls the planes' setter of RSZ1 and RSZ4 (the words 65 and 68 for plane 0, with the
+// same `and -17,d0`) for plane 0 as for the planes 1 and 2, `mov (4,a0),a0; mov (12,a1),a1; mov (n,sp),d0; clr d1;
+// call` (E144 0x50183661 -> 0x50023ee5, E148 0x50184750). E139's attach does so for the planes 1 and 2 alone
+// (0x501841f1; plane 0's part ends at 0x50184190), and no other body has the call. Returns the function where there is
+// none, else undefined
+const ROWS_OPEN = [0x92, 0xdd, null, null, null, null, null, null, 0xf8, 0x22, 0x04, 0xf8, 0x64, 0x02, 0xf8, 0x22, 0x0c, 0xf8, 0x6c, 0x02, 0xad, 0xc9, null,
+  0xf8, 0xc0, 0x0c, 0x54, 0xfc, 0xdc, 0x04, 0x01, 0x00, 0x9c];
+const ROWS_CALL = [0xf8, 0x20, 0x04, 0xf8, 0x25, 0x0c, 0x58, null, 0x04], ROWS_SPAN = 0x40;
+export function imgRows(img) {
+  const at = [];
+  for (let p = img.indexOf(0x92); p >= 0; p = img.indexOf(0x92, p + 1)) if (bytesAt(img, p, ROWS_OPEN)) at.push(p);
+  for (let p = img.indexOf(0xf8); p >= 0; p = img.indexOf(0xf8, p + 1)) {
+    const c = bytesAt(img, p, ROWS_CALL) ? callAt(img, p + ROWS_CALL.length) : null;
+    if (!c) continue;
+    const sets = (n) => { for (let q = c.to; q < c.to + ROWS_SPAN; q++) if ([0x80, 0x85, 0x8a, 0x8f].includes(img[q]) && img[q + 1] === n) return true; return false; };
+    if (sets(65) && sets(68)) return undefined;               // (mov 65,dn; mov 68,dm: the words RSZ1 and RSZ4)
+  }
+  return at.length === 1 ? 0x50000000 + at[0] : undefined;
 }
 
 // The through-image API of the bodies with the kind-2 VSC (fact 'display.through', src/lab/display.mjs live_view): the
@@ -1682,6 +1758,11 @@ export function playDht(img) {
 //   from the packer's last instructions before its call of offer: `movbu (A),d0; movbu (B),d1; movbu d0,(N + 1,sp); clr
 //   d0; cmp 1,d1; bne; mov d1,d0; movbu d0,(N,sp); mov (8,sp),a0`, the record at sp + R (`mov sp,a1; add R,a1; mov
 //   a1,(8,sp)`)
+// - tasks: the events each task waits for (bit), from its opening: `movhu (FLAG),d0; ..; mov MASK,d1; ..; call WAIT`.
+//   MDET_E_SEND_CPU3's differ (E143 0x50801005: 0xfe77003e, E146 0x5080b117 and E147 0x50815125: 0xe037fffe), the other
+//   tasks' do not
+// - learning.group: `mov GROUP,d0; mov d2,d1` before the read's destination. size is E143's, each item's length in the
+//   resource block, which the rule does not have
 // - dml.callback: word 9 of the request image, `mov IMAGE,a1; mov REQUEST,a0; mov -11,d1; setlb; mov (a1),d0`
 //   between the poster and MDET_DL_REQ's entry; its set
 //   of the flag the offer waits on, `movhu (W),d0; mov 4,d1`, gives dml_done
@@ -1761,6 +1842,7 @@ export function mdetFacts(img, at) {
   const lafSources = bits(s0 + 1), mask = lafSources | bits(s1);
   // learning_data_load's read
   const ln = need(off(K.learn), [0xfc, 0xdc, N, N, N, N, 0x95, 0x00, 0xdd], 'learning_data_load\'s read');
+  const group = u32(img, need(ln - 7, [0xfc, 0xcc, N, N, N, N, 0x89], 'learning_data_load\'s group') + 2);
   // the frame table
   const writer = off(K.writer), t = first(writer, 0x140, [0x80, 0x01, 0xfc, 0x82, N, N, N, N, 0x00, 0xfc, 0x82, N, N, N, N, 0xfc, 0x82, N, N, N, N, 0xfc, 0x82], 'clear of the frame table');
   const [main, part, count] = [11, 17, 23].map((k) => u32(img, t + k)), rec = part - main - 1;
@@ -1779,6 +1861,17 @@ export function mdetFacts(img, at) {
   const obj = need(off(K.object), [0xfc, 0xcc, N, N, N, N, 0xdd, N, N, N, N, N, N, 0xfc, 0x80], 'DISP_FRAME\'s object');
   const active = need(off(K.active), [0xfc, 0xa8, N, N, N, N, 0xde], 'the active byte\'s getter');
   const [req, ldl, send, calc, pdt, trc] = K.tasks.map(([name, e]) => ({ name, entry: fn(e) }));
+  // the mask in d1 at a task's wait for its flag: `mov imm8,d1`, `mov imm16,d1` or `mov imm32,d1` before the first call
+  const mask1 = ({ name, entry }, flag) => {
+    const from = 6 + first(entry - 0x50000000, 0x40, [0xfc, 0xac, ...le32(flag)], `read of ${name}'s flag`);
+    for (let o = from; o < from + 0x20 && !callAt(img, o); o += insnLength(img[o], img[o + 1])) {
+      if (img[o] === 0x85) return img[o + 1] << 24 >> 24 >>> 0;
+      if (img[o] === 0x2d) return (img[o + 1] | img[o + 2] << 8) << 16 >> 16 >>> 0;
+      if (img[o] === 0xfc && img[o + 1] === 0xcd) return u32(img, o + 2);
+    }
+    return fail(`no mask before ${name}'s wait, from ${D(from)}`);
+  };
+  const waits = (task, flag) => ({ ...task, flag, bit: mask1(task, flag) });
   return {
     subject: {
       setting: img[set + 1] | img[set + 2] << 8, prop_read: fn(K.prop_read),
@@ -1790,8 +1883,8 @@ export function mdetFacts(img, at) {
       kinds, api,
       record: { size: bytes, buff_id: 4, w: 6, h: 8, movie: 13, zoom: 32, aspect: 34, tail },
       post,
-      tasks: [{ ...req, flag: w.req, bit: 1 }, { ...ldl, flag: w.ldl, bit: 2 }, { ...send, flag: w.e_send, bit: 0xFE77003E }, { ...calc, queue: w.queue },
-        { ...pdt, flag: w.pdt, bit: 1, core3: true }, { ...trc, flag: w.trc, bit: 0x100, core3: true }],
+      tasks: [waits(req, w.req), waits(ldl, w.ldl), waits(send, w.e_send), { ...calc, queue: w.queue },
+        { ...waits(pdt, w.pdt), core3: true }, { ...waits(trc, w.trc), core3: true }],
       flags: [w.req, w.ldl, w.dml_free, done, w.e_send, w.pdt, w.trc, w.nested],
       nested_wait: w.nested, queue_message: 16, events: all(K.events), posts: all(K.posts), init: all(K.init),
       cpu3_deferred: w.cpu3_deferred, cpu3_handlers: w.cpu3_handlers,
@@ -1801,7 +1894,7 @@ export function mdetFacts(img, at) {
         mask, laf_sources: lafSources, lv_kind: fn(K.lv_kind), mode_set: fn(K.mode_set), laf_mode: w.laf_mode, laf_wait: w.laf_wait },
       fcs: { init: all(K.fcs_init), target: w.target },
       dml_done: [done, 4], deferred: 53, dml: { irq_handler: fn(K.irq_handler), callback },
-      learning: { read: callee(ln + 8, 'learning_data_load\'s read'), group: 0x800F, dest: u32(img, ln + 2), size: 0x8F3000 },
+      learning: { read: callee(ln + 8, 'learning_data_load\'s read'), group, dest: u32(img, ln + 2), size: 0x8F3000 },
       yc: { lock: callee(lock, 'the lock'), address: fn(K.address), release: callee(release, 'the release') },
       result: { word, records: word + 4, count: 8, size, body: 2, parts: size === 32 ? [12, 22] : [12, 22, 32] },
       table_writer: 0x50000000 + writer,

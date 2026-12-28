@@ -2,7 +2,7 @@
 // the register file (the firmware's name tables, read from the image by vscregs.mjs, plus FACE 0xD00..0xD1C), the
 // mirror bank +0x2000, palettes +0x4400 and LUT +0x5C00, the output block, the written/latched/palette flags in the
 // debug window, notes and errors, the channel clock on the lab clock (frame boundaries, RUN_TO_FRAME,
-// RUN_TO_EVENT), kind 1's histogram unit (its runs and end, its bins counted from the source plane: vsccompose.mjs
+// RUN_TO_EVENT), kinds 1 and 2's histogram unit (its runs and end, its bins counted from the source plane: vsccompose.mjs
 // histMeasure), the doorbell with its error paths, and COMPOSE with its IMG planes (vsccompose.mjs, draw_img included;
 // kinds 2 and 3: vsccompose2.mjs).
 import { MODEL_INFO } from '../fw/model.mjs';
@@ -13,7 +13,7 @@ import { IRQ_VSC } from './intc.mjs';
 import { vscTables, vscNames } from './vscregs.mjs';
 import { E, NOTE, D, CH, FACE_FIRST, FACE_LAST, PAL_BASE, OUTPUT_SIZE, chanDbg, udiv } from './vscdefs.mjs';
 import { compose, histMeasure, hilightBlink, imgPlane, osdBlink } from './vsccompose.mjs';
-import { compose2, imgPlane2, hilightBlink2 } from './vsccompose2.mjs';
+import { HIST_REGS2, compose2, hilightBlink2, histMeasure2, imgPlane2 } from './vsccompose2.mjs';
 import { hex8, hexU32 as hex } from '../util/hex.mjs';
 
 export { E, NOTE, D, CH, chanDbg };
@@ -52,12 +52,12 @@ const STORE_FLAGGED = K3 ? (V.store[1] - V.store[0]) / 4 : 0xC00, VL = 0x400;
 // kind 3's latched copies: [first local offset, the registers that have one]
 const LATCH = K3 ? V.latch : null, LATCHED = new Set(K3 ? V.latched : []);
 const SERIAL_START = 0x3214, SERIAL_DONE = 0x8000;
-// Kind 1's histogram unit (docs/om1-vsc-spec.md section 13): a write of HIST1 with bit 0 set starts a run (the start
-// 0x501e14a4 writes HIST1 = 1 after INTEN1 |= 0x100; the set-up before it clears HIST1[3:0], 0x501e142b / 0x501e145e,
-// D). A-VSCHIST-1: the run measures the frame that begins at the channel's next boundary and ends at the boundary
-// after it, where INTST1 bit 8 is set (also while masked, as bit 0); a run is one-shot. Nothing stops a run: the
-// firmware's stop (DISPLAY cmd 15, 0x501d709f) writes no register and waits for the end, and its ISR acknowledges the
-// end with INTST1 = 0x100 (0x501e14fc, D).
+// Kind 1's histogram unit, kind 2's below (docs/om1-vsc-spec.md section 13): a write of HIST1 with bit 0 set starts a
+// run (the start 0x501e14a4 writes HIST1 = 1 after INTEN1 |= 0x100; the set-up before it clears HIST1[3:0], 0x501e142b
+// / 0x501e145e, D). A-VSCHIST-1: the run measures the frame that begins at the channel's next boundary and ends at the
+// boundary after it, where INTST1 bit 8 is set (also while masked, as bit 0); a run is one-shot. Nothing stops a run:
+// the firmware's stop (DISPLAY cmd 15, 0x501d709f) writes no register and waits for the end, and its ISR acknowledges
+// the end with INTST1 = 0x100 (0x501e14fc, D).
 // The bins are words at +0x4000, two 16-bit bins each, the low half first, read 0x501e150e (count / 2 words, the
 // count at most 128 by the clamp at 0x501d6aa6..cb, D). What they hold is histMeasure's (vsccompose.mjs, A-VSCHIST-4),
 // counted at the run's end from the bank latched for the frame measured and the source plane's rows in memory then
@@ -70,7 +70,11 @@ const SERIAL_START = 0x3214, SERIAL_DONE = 0x8000;
 // (HIST_ZERO_READS, of which HIST_KEPT_READS are A-VSCHIST-5's). Bins histMeasure does not know (BINS_UNKNOWN), a read
 // with no run ended since the last began and a word past the run's bins are HIST_UNMODELLED and a bus error.
 const SYNC1 = 0x720, PROGRESSIVE = 1 << 24;           // (kind 1's)
-const HIST1 = 0x04C, HIST2 = 0x748, DMAEN = 0x060, HIST_DONE = 0x100, HIST_BINS = 0x4000, HIST_BIN_WORDS = 64;
+// Kind 2 has the unit too (HISTS; vsccompose2.mjs histMeasure2 has its registers), driven alike (E144's addresses, D):
+// the start 0x50181465 -> 0x501871c2 (INTEN1 |= 0x100, HIST1 = 1), the end acknowledged 0x50187228, the bins read
+// 0x50187241 at +0x2c00, the discard 0x501818c5..e6. Kind 3's is not modelled: a run started there does not end
+const HISTS = !K3, HIST1 = GEN2 ? HIST_REGS2.HIST1 : 0x04C, HIST2 = GEN2 ? HIST_REGS2.HIST2 : 0x748, DMAEN = GEN2 ? 0x030 : 0x060;
+const HIST_DONE = 0x100, HIST_BINS = GEN2 ? 0x2C00 : 0x4000, HIST_BIN_WORDS = 64;
 const HIST_IDLE = 0, HIST_ARMED = 1, HIST_RUNNING = 2;
 const BINS_NONE = 0, BINS_NO_SOURCE = 1, BINS_UNKNOWN = 2, BINS_MEASURED = 3;
 // the read's discard condition (A-VSCHIST-2): the written bank's DMAEN bit 5 (IMG1) clear and HIST2[17:16] 0
@@ -93,13 +97,14 @@ export class Vsc {
     for (let c = 0; c < CHANNELS; c++) {
       this.ch.push({ w: new Uint32Array(REG_WORDS), m: new Uint32Array(REG_WORDS), pal: new Uint32Array(PAL_WORDS),
         lut: new Uint32Array(LUT_WORDS), running: false, latched: false, field: 0, curLen: 0, curLineNs: 0, frames: 0, frameStart: 0,
-        bank: 0, lineFrame: -1, hist: HIST_IDLE, histRuns: 0, histMeasured: 0, histColour: 0,
+        bank: 0, lineFrame: -1, hist: HIST_IDLE, histRuns: 0, histMeasured: 0, histColour: 0, histParts: 0,
         // the last ended run's bins (BINS_*): their count and values, or why they are not known (HIST_WHY, two words)
         bins: BINS_NONE, binCount: 0, binValues: new Uint16Array(2 * HIST_BIN_WORDS), binWhy: 0, binA0: 0, binA1: 0 });
     }
     this.ow = new Uint32Array(REG_WORDS); this.osram = new Uint32Array(OSRAM_WORDS);
     this.chanValid = null; this.outValid = null; this.chanRegs = null; this.image = image;
     this.noted = new Set();
+    this.lineOf = null;
     // the lab's hook at the end of a histogram run, before its bins are counted: a lab that fills a source plane's
     // memory only when asked (S-SCENE's live view, src/lab/play.mjs scene_frame) fills it here. Always a function,
     // so a machine snapshot leaves it as it is (src/debug/snapshot.mjs skips functions)
@@ -172,7 +177,11 @@ export class Vsc {
   }
 
   // ---- lab clock
-  lineNs(c) { return this.dget(chanDbg(c, GEN2 && this.ch[c].bank === 1 ? CH.LINE_NS_EVF : CH.LINE_NS)); }
+  // The line time the harness wrote; without one, in a boot, lineOf(channel, lines) (bin/boot.mjs, A-LINETIME): ns or 0
+  lineNs(c) {
+    const ns = this.dget(chanDbg(c, GEN2 && this.ch[c].bank === 1 ? CH.LINE_NS_EVF : CH.LINE_NS));
+    return ns || this.lineOf === null ? ns : this.lineOf(c, this.ch[c].w[this.vreg(c) / 4] & LINE_MASK);
+  }
   moni3(c) {
     const ch = this.ch[c];
     if (!ch.running || !this.lineNs(c) || !ch.curLineNs) return 0;
@@ -199,7 +208,7 @@ export class Vsc {
       this.dset(chanDbg(c, CH.LEN), ch.curLen);
       this.dset(chanDbg(c, CH.LATCHED), ch.latched ? 1 : 0);
       if (GEN2) this.dbg[chanDbg(c, CH.TIMING)] = ch.bank;
-      if (!LATER) { this.dbg[chanDbg(c, CH.HIST)] = ch.hist; this.dset(chanDbg(c, CH.HIST_RUNS), ch.histRuns); }
+      if (HISTS) { this.dbg[chanDbg(c, CH.HIST)] = ch.hist; this.dset(chanDbg(c, CH.HIST_RUNS), ch.histRuns); }
     }
   }
   // A channel starts running at the current lab time once it has a line time (harness) and a written vertical total.
@@ -233,13 +242,13 @@ export class Vsc {
   boundary(c, at) {
     this.tables();
     const ch = this.ch[c], wf = this.wFlags(c), mf = this.mFlags(c);
-    if (!LATER && ch.hist === HIST_RUNNING) this.histEnd(c);        // from the bank the frame was shown with
+    if (HISTS && ch.hist === HIST_RUNNING) this.histEnd(c);        // from the bank the frame was shown with
     for (let i = 0; i < REG_WORDS; i++) {
       if (this.chanValid[i] === 1 && !liveRegister(4 * i)) { ch.m[i] = ch.w[i]; this.dbg[mf + i] = this.dbg[wf + i]; }
     }
     ch.latched = true;
     ch.w[R.INTST1 / 4] |= 1;
-    if (!LATER && ch.hist === HIST_ARMED) { ch.hist = HIST_RUNNING; ch.bins = BINS_NONE; }
+    if (HISTS && ch.hist === HIST_ARMED) { ch.hist = HIST_RUNNING; ch.bins = BINS_NONE; }
     ch.frames = (ch.frames + 1) >>> 0;
     ch.frameStart = at;
     // kind 2 has no second-field register (progressive, I)
@@ -255,6 +264,7 @@ export class Vsc {
   histRuns() { return this.ch.reduce((n, ch) => n + ch.histRuns, 0); }
   histMeasured() { return this.ch.reduce((n, ch) => n + ch.histMeasured, 0); }
   histColour() { return this.ch.reduce((n, ch) => n + ch.histColour, 0); }       // of those, R, G or B (A-VSCHIST-6)
+  histParts() { return this.ch.reduce((n, ch) => n + ch.histParts, 0); }         // or of a part of the area (A-VSCHIST-7)
   histZeroReads() { return this.dget(D.HIST_ZERO_READS); }
   histKeptReads() { return this.dget(D.HIST_KEPT_READS); }
   // the composites that applied A-VSCHIST-3 (vsccompose.mjs histForm)
@@ -268,10 +278,14 @@ export class Vsc {
   hilightOn() { return this.dget(D.HILIGHT_ON); }
   // the composites with the peaking unit set up, on or off (A-PEAK-1, vsccompose.mjs; A-PEAK-2, vsccompose2.mjs, on)
   peakingAssumed() { return this.dget(D.PEAKING); }
+  // the composites with the AF frame's plane on kind 2 (A-AFPLANE-2, vsccompose2.mjs)
+  framePlaneAssumed() { return this.dget(D.FRAME_PLANE); }
   // the composites that drew IMG2 at a level below 128 (A-IMGLEVEL-1)
   imgLevelAssumed() { return this.dget(D.IMG_LEVEL); }
   // the composites with IMG2 as the plane C3D draws into (A-IMGARGB-1, vsccompose.mjs)
   argbAssumed() { return this.dget(D.ARGB_ASSUMED); }
+  // and those that show it, not transparent throughout, through the scaler (A-IMGARGB-2; kind 2 too)
+  argbScaled() { return this.dget(D.ARGB_SCALED); }
   // the composites of a two-field scan, or with the registers it left (A-EVFFIELDS-1, vsccompose.mjs)
   fieldsAssumed() { return this.dget(D.FIELDS_ASSUMED); }
   // channel c's blink: true or false as its frame shows the unit's colours, null where nothing blinks
@@ -295,7 +309,7 @@ export class Vsc {
   // latched: the run ends, its bins histMeasure's
   histEnd(c) {
     this.histSource(c);
-    const ch = this.ch[c], r = histMeasure(this, c);
+    const ch = this.ch[c], r = GEN2 ? histMeasure2(this, c) : histMeasure(this, c);
     ch.hist = HIST_IDLE;
     ch.histRuns = (ch.histRuns + 1) >>> 0;
     ch.w[R.INTST1 / 4] |= HIST_DONE;
@@ -305,6 +319,7 @@ export class Vsc {
       ch.bins = BINS_MEASURED; ch.binCount = r.n; ch.binValues.set(r.bins);
       ch.histMeasured = (ch.histMeasured + 1) >>> 0;
       if (r.comp) ch.histColour = (ch.histColour + 1) >>> 0;
+      if (r.part) ch.histParts = (ch.histParts + 1) >>> 0;
     } else { ch.bins = BINS_UNKNOWN; ch.binWhy = r.why; ch.binA0 = r.a0; ch.binA1 = r.a1; }
   }
   clockNext() {
@@ -422,7 +437,7 @@ export class Vsc {
     // the histogram's bins (HIST1's comment): the last ended run's, two to a word, the low half first. HIST_UNMODELLED
     // (value: 0 no run ended since the last began, args the unit's state; 1 its bins are not known, args histMeasure's
     // reason; 2 a word past the run's bins, args the word and the run's bin count)
-    if (!LATER && local >= HIST_BINS && local < HIST_BINS + 4 * HIST_BIN_WORDS) {
+    if (HISTS && local >= HIST_BINS && local < HIST_BINS + 4 * HIST_BIN_WORDS) {
       const i = (local - HIST_BINS) / 4;
       if (ch.bins === BINS_NONE || ch.bins === BINS_UNKNOWN || 2 * i >= ch.binCount) {
         if (!dbg) {
@@ -503,7 +518,7 @@ export class Vsc {
       if (this.chanValid[local / 4] === 2) { this.recordError(E.MIRROR_WRITE, c, local, value, 0, 0, 0); throw BUS; }
       // a start while a run is armed or runs: what the unit does then is ? (the firmware waits for the end, D: the
       // done callback's word 0x62a3eaf8, polled by 0x501d6c28..63 before a start)
-      const histStart = !LATER && local === HIST1 && (value & 1) !== 0;
+      const histStart = HISTS && local === HIST1 && (value & 1) !== 0;
       if (histStart && ch.hist !== HIST_IDLE) { this.recordError(E.HIST_UNMODELLED, c, local, value, 3, ch.hist, 0); throw BUS; }
       if (local === R.INTST1 || local === R.INTST2) ch.w[local / 4] &= ~value;          // write-1-to-clear
       else ch.w[local / 4] = value;

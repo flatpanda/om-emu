@@ -9,6 +9,8 @@ import * as P from '../src/lab/play.mjs';
 import { canonJson } from '../src/util/tracejson.mjs';
 import { replay, CALLS1_FORMAT } from '../scenarios/session_replay.mjs';
 import * as SR from '../scenarios/session_replay.mjs';
+import { TakeProbe } from '../src/lab/take.mjs';
+import { MvRec } from '../src/lab/mvrec.mjs';
 import { labEnv, loadBlock, loadNand } from '../checks/lib/env.mjs';
 import { bind, MISSING } from '../scenarios/bind.mjs';
 import * as PL from '../src/lab/player.mjs';
@@ -153,9 +155,43 @@ export function trimTests() {
       idle(3);                                     // presentations nobody has read through kernel.delivered yet
       const unread = intc.sync().slice(lab.kernel._native_seen).slice(-50);
       s.trim(50);
-      const got = lab.kernel.delivered.slice(-unread.length);
+      // (from the array itself: kernel.delivered reads the log, and sets the index right, whatever the trim left there)
+      const cut = intc.log.length, had = lab.kernel._delivered.length, got = lab.kernel._delivered.slice(-unread.length);
       checks++;
       if (!unread.length || JSON.stringify(got) !== JSON.stringify(unread)) bad.push(`trim: the ${unread.length} native presentations unread at the trim are not the last deliveries after it (${JSON.stringify(got.slice(-8))} != ${JSON.stringify(unread.slice(-8))})`);
+      idle(3);                                     // presentations after the cut, before anybody reads
+      const fresh = intc.sync().slice(cut), all = lab.kernel.delivered;
+      checks++;
+      if (!fresh.length || all.length - had !== fresh.length || JSON.stringify(all.slice(-fresh.length)) !== JSON.stringify(fresh)) bad.push(`trim: ${fresh.length} native presentations after the cut, kernel.delivered grew by ${all.length - had} or ends in others`);
+    }
+    // the records of the native cores, of MDET's requests and of TAKE's, which grow with what the camera does and not
+    // while it idles
+    // (this session has no camapp: one with these two in its place)
+    const cam = { log: [], mdet: { requests: [] }, take: { requests: [] } }, all = Object.create(s, { camapp: { value: cam } });
+    for (const [k, o, names] of [['cpu3', s.cpu3, ['started', 'posts', 'df_turns', 'display_msgs']], ['cpu1', s.cpu1, ['started', 'posts']], ['camapp.mdet', cam.mdet, ['requests']], ['camapp.take', cam.take, ['requests']]]) {
+      for (const n of names) {
+        checks++;
+        if (!Array.isArray(o[n]) || !all.trim_lists().some(([obj, x]) => obj === o && x === n)) bad.push(`trim: trim_lists does not have ${k}.${n}`);
+      }
+      if (!names.includes('posts')) continue;
+      checks++;
+      const total = o.status().posts, held = o.posts;
+      o.posts = [...held, ...Array(60).fill({})];
+      s.trim(50);
+      if (o.posts.length !== 50 || o.status().posts !== total || total < held.length) bad.push(`trim: ${k}'s posts: ${o.posts.length} kept, the status says ${o.status().posts} of ${total}`);
+    }
+    {
+      // MVR_MAIN's last command of TAKE's outlives the list of the requests (mvrec.mjs last_command)
+      const eq = (label, got, want) => { checks++; if (got !== want) bad.push(`trim: ${label}: ${got}, not ${want}`); };
+      const take = Object.assign(Object.create(TakeProbe.prototype), { requests: [], last_sent: new Map(), log: [] }), Q = 0x2001;
+      const last = () => MvRec.prototype.last_command.call({ take, queues: { commands: Q } });
+      const send = (command, queue = Q, answer = 'native') => take.record({ task: 'TAKE_MOV', queue, name: 'a queue', command, parameter: 0, from: 0, answer });
+      eq('no command of the recorder yet', last(), null);
+      send(16); send(26); send(16); send(18); send(3, 0x2002);
+      take.requests.splice(0);
+      eq('the recorder\'s last command after a trim, not the words\' (18)', last(), 16);
+      send(17, Q, 'S-TAKEREQ');
+      eq('and none where the lab answered it', last(), null);
     }
   } finally { s.close(); }
   return { checks, bad };

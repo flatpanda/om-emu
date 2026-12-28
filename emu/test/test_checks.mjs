@@ -4,7 +4,8 @@
 //   NC-ENV   a run env naming a variable outside the whitelist: refused, exit 2
 //   NC-LEAK  a run variable inherited from the caller: the child env refuses it, exit 2
 //   Each control below plants one edit in a copy of emu and requires bin/golden.mjs check to report the named
-//   sessions DIFFERENT (the output layer of a run/<id>: its rc, stdout, stderr and declared files):
+//   sessions DIFFERENT (the output layer of a run/<id>: its rc, stdout, stderr and declared files), and in the copy's
+//   output what the edit does (a check that only fails to load there differs too):
 //   NC-RUN1  check_kernel's last line with one changed character: run/kernel
 //   NC-USAGE the usage line dropped from a usage error: run/irq-usage
 //   NC-IMG1  img_row's + 2048 -> + 2047 (src/dev/vsccompose.mjs): run/display (its composites)
@@ -13,19 +14,25 @@
 //   HELP     --help is an unknown option: exit 2, the message and the usage line (there is no help text)
 //   SHOW     check_isa --show N prints the first N failures (a negative N: all but the last |N|)
 //   NC-P1    the interpreter's inline SUB Am,An (F1 3x) removed: check_perf P1's guard (mutant 1)
-//            changes another number of the 392 cmp/sub/asl2 cases than 22
+//            changes 13 of the 392 cmp/sub/asl2 cases and not 22: each of the 22 but the nine sub Am,An
 //   NOTES    (D11) check_display, check_liveview, check_text, check_menu and check_nav --write-notes with
 //            OM_NOTES_DIR: the notes files are byte-identical to the pinned emu/checks/fixtures/check_*_notes.txt
 //   FAULT    (D17) per check one JS-only fault point (OM_FAULT) that trips a comparison (exit 1; the results file,
 //            OM_CHECK_RESULTS, records its failing got and want at that site), and the tautology at that site
 //            (OM_EQ_MUT) that turns it into a pass (exit 0)
+//   USAGE    check_irq and check_level --mutants with --only: a group without a mutant is refused, the named ones run;
+//            check_text, check_nav and check_menu refuse with --mutants what the children do not take, and check_text's
+//            children get --seed and --kernel
+//   NC-START check_level --mutants with no NAND extract, or with a JS error in every session: exit 1 and the error, not
+//            'all mutants detected'; with a LabError before every session has started: each pair MISSED
+//   WHY      check_perf P6 names what a failed check_menu child wrote on its stderr
 //   OSD-IN   the osd scenario's inputs generated from check_osd (checks/lib/osdcalls.mjs): consecutive actions, every
 //            call one the replay has an adapter for, its keywords bound as the replay binds them.
 // Needs emu/golden.json. Writes under emu/out/test-checks/ and removes it.
 //   node emu/test/test_checks.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const J = path.join(REPO, 'emu');
@@ -51,11 +58,16 @@ function tripped(file, site) {
   return !!(s?.fail && s.first.length && s.first.every((x) => Object.hasOwn(x, 'got') && Object.hasOwn(x, 'want')));
 }
 const runner = (d, ...a) => sh('node', [path.join(d, 'emu/bin/checks.mjs'), ...a], d);
-// bin/golden.mjs check of the sessions in copy d: null when it reports each of them DIFFERENT (exit 1), else what it did
-function goldenCatches(d, sessions, env = process.env) {
-  const r = spawnSync('node', [path.join(d, 'emu/bin/golden.mjs'), 'check', ...sessions], { cwd: d, encoding: 'utf8', env, maxBuffer: 1 << 28 });
-  const missed = sessions.filter((s) => !new RegExp(`^${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: DIFFERENT`, 'm').test(r.stdout));
-  return r.status === 1 && !missed.length ? null : `golden exit ${r.status}, not DIFFERENT: ${missed.join(', ')}\n${r.stdout.slice(-400)}${r.stderr.slice(-300)}`;
+// bin/golden.mjs check of the run/<id> session in copy d: null when it reports it DIFFERENT (exit 1) and the run shows
+// what the edit does, else what it did. shows: the run's rc, stdout and stderr (both as text) -> true for the edit's own
+// effect, since a check that cannot even load in the copy differs from golden.json as well
+function goldenCatches(d, session, shows) {
+  const r = spawnSync('node', [path.join(d, 'emu/bin/golden.mjs'), 'check', session], { cwd: d, encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (r.status !== 1 || !r.stdout.split('\n').some((l) => l.startsWith(`${session}: DIFFERENT`))) return `golden exit ${r.status}, not DIFFERENT: ${session}\n${r.stdout.slice(-400)}${r.stderr.slice(-300)}`;
+  const file = path.join(d, 'emu/out/golden/current', `${session}.json`), run = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+  if (!run) return `${session}: DIFFERENT, with no trace at ${file}`;
+  const [out, err] = [run.stdout.join('\n'), run.stderr.join('\n')];
+  return shows(run.rc, out, err) ? null : `${session}: DIFFERENT, but not by the edit: rc ${run.rc}\n${out.slice(-300)}${err.slice(0, 400)}`;
 }
 
 export async function checksTests() {
@@ -65,7 +77,7 @@ export async function checksTests() {
   fs.mkdirSync(root, { recursive: true });
   // NC-RUN1: one changed character in check_kernel's last line
   let d = mutant(root, 'run1', [['checks/check_kernel.mjs', "line.slice(0, -7)} (", "line.slice(0, -7).replace('passed', 'passeD')} ("]]);
-  let r = { status: 0 }, why = goldenCatches(d, ['run/kernel']);
+  let r = { status: 0 }, why = goldenCatches(d, 'run/kernel', (rc, out, err) => rc === 0 && err === '' && /^all groups passeD \(/m.test(out));
   if (why) bad.push(`NC-RUN1: ${why}`);
   // NC-RC: a run declaring another rc than the check's
   const runs = JSON.parse(fs.readFileSync(path.join(J, 'checks/runs.json'), 'utf8'));
@@ -99,7 +111,7 @@ export async function checksTests() {
   }
   // NC-USAGE: the usage line dropped from a usage error
   d = mutant(root, 'usage', [['checks/lib/env.mjs', "${e.usage ? `${e.usage}\\n` : ''}", '']]);
-  why = goldenCatches(d, ['run/irq-usage']);
+  why = goldenCatches(d, 'run/irq-usage', (rc, out, err) => rc === 2 && out === '' && err === 'check_irq.mjs: --only needs a value\n');
   if (why) bad.push(`NC-USAGE: ${why}`);
   // HELP: --help is an unknown option, exit 2 with the usage line
   r = sh('node', [path.join(J, 'checks/gen_vsc_regs.mjs'), '--help']);
@@ -108,13 +120,16 @@ export async function checksTests() {
   const guard = (dd) => {
     const code = `const P = await import(${JSON.stringify(path.join(dd, 'emu/checks/check_perf.mjs'))});
       const cases = P.p1Cases().filter((c) => P.continuePlan(c)[0] && /^(cmp|sub|asl2)/.test(c.form));
-      console.log(P.p1({ mutant: 1 }, cases)[0].length + ' of ' + cases.length);`;
+      console.log(JSON.stringify({ of: cases.length, changed: P.p1({ mutant: 1 }, cases)[0].map((x) => x.split(' code=')[0]) }));`;
     const g = spawnSync('node', ['--input-type=module', '-e', code], { cwd: dd, encoding: 'utf8' });
-    return g.status === 0 ? g.stdout.trim() : `exit ${g.status}: ${g.stderr.slice(-300)}`;
+    return g.status === 0 ? JSON.parse(g.stdout) : { of: 0, changed: [], why: `exit ${g.status}: ${g.stderr.slice(-300)}` };
   };
   d = mutant(root, 'p1', [['src/core/interp.mjs', '      case 0x30: k = K.SUB_AA; break; case 0x50: k = K.ADD_DA; break;', '      case 0x50: k = K.ADD_DA; break;']]);
   const [gReal, gMut] = [guard(path.join(root, '..', '..', '..')), guard(d)];
-  if (gReal !== '22 of 392' || !/^\d+ of 392$/.test(gMut) || gMut === '22 of 392') bad.push(`NC-P1: the guard changes ${gReal} on the tree (want 22 of 392) and ${gMut} without F1 3x (want another count)`);
+  const rest = gReal.changed.filter((x) => !x.endsWith(' sub Am,An')), said = (g) => g.why ?? `${g.changed.length} of ${g.of}`;
+  if (gReal.of !== 392 || gReal.changed.length !== 22 || rest.length !== 13 || gMut.of !== 392 || JSON.stringify(gMut.changed) !== JSON.stringify(rest)) {
+    bad.push(`NC-P1: the guard changes ${said(gReal)} on the tree (want 22 of 392) and ${said(gMut)} without F1 3x (want those but the nine sub Am,An: ${rest.length})`);
+  }
   // ---- check_display, check_liveview, check_text ----
   // NOTES (D11): --write-notes into OM_NOTES_DIR, byte-identical to the pinned fixtures
   const notesDir = path.join(root, 'notes');
@@ -141,7 +156,7 @@ export async function checksTests() {
   if (r.status !== 1 || !/^FAIL liveview-g3s4 .*declared file .*planted\.json not written$/m.test(r.stdout)) bad.push(`NC-FILE: exit ${r.status}\n${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
   // NC-IMG1: IMG's rounding off by one
   d = mutant(root, 'img1', [['src/dev/vsccompose.mjs', 'const IMG_HALF = 2048;', 'const IMG_HALF = 2047;']]);
-  why = goldenCatches(d, ['run/display']);
+  why = goldenCatches(d, 'run/display', (rc, out, err) => rc === 1 && /^AssertionError: .*: model and reference differ at x=\d+ y=\d+: model 0x[0-9a-f]+ reference 0x[0-9a-f]+$/m.test(err));
   if (why) bad.push(`NC-IMG1: ${why}`);
   // FAULT: one fault point per check, then the tautology mutant at the comparison it trips
   for (const [c, name, text] of [['check_display', 'display-stub-preset', 'check(cpu(lab, LOAD, 0x9A900474).d0 === 0x15);'],
@@ -177,6 +192,34 @@ export async function checksTests() {
     else if (!tripped(res, `${c}.mjs:${at + 1}`)) bad.push(`FAULT ${c} (${name}): ${res} records no failing got/want at ${c}.mjs:${at + 1}`);
     if (t.status !== 0) bad.push(`FAULT ${c} (${name}) with the tautology at ${c}.mjs:${at + 1}: exit ${t.status}, want 0\n${t.stdout.slice(-300)}${t.stderr.slice(-300)}`);
   }
+  // USAGE
+  const chk = (c, ...a) => sh('node', [path.join(J, `checks/check_${c}.mjs`), ...a]);
+  for (const [c, args, re] of [['irq', ['--mutants', '--only', 'I99'], /unknown group\(s\) I99/], ['irq', ['--mutants', '--only', 'I10,I8'], /no mutant for group\(s\) I8/],
+    ['level', ['--mutants', '--only', 'L1'], /no mutant for group\(s\) L1/], ['text', ['--mutants', '--write-notes'], /not with --mutants/],
+    ['nav', ['--mutants', '--write-notes'], /not with --mutants/], ['menu', ['--mutants', '--full'], /not with --full/]]) {
+    r = chk(c, ...args);
+    if (r.status !== 2 || r.stdout !== '' || !re.test(r.stderr)) bad.push(`USAGE check_${c} ${args.join(' ')}: exit ${r.status}: ${r.stdout.slice(0, 200)}${r.stderr.slice(0, 300)}`);
+  }
+  r = chk('irq', '--mutants', '--only', 'I10');
+  if (r.status !== 0 || !/^\[ok\] mutant 31 [^\n]*\nall mutants detected \(\d+ s\)\n$/.test(r.stdout)) bad.push(`USAGE check_irq --mutants --only I10: exit ${r.status}: ${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
+  d = mutant(root, 'textargs', [['checks/check_text.mjs', '  apply_mutant(process.env.OM_TEXT_MUTANT || null);', "  throw new SystemExit(`seed ${seed} kernel ${OSD_DEFAULTS.kernel}`);"]]);
+  r = sh('node', [path.join(d, 'emu/checks/check_text.mjs'), '--mutants', '--seed', '7', '--kernel', 'none'], d);
+  if (r.status !== 1 || (r.stdout.match(/^ {6}seed 7 kernel none$/gm) ?? []).length !== 2) bad.push(`USAGE check_text --mutants --seed 7 --kernel none: exit ${r.status}: ${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
+  // NC-START
+  for (const [name, edit, re] of [['nonand', ['checks/lib/env.mjs', 'if (!fs.existsSync(NAND)) throw', 'if (NAND) throw'], /no NAND extract/],
+    ['nostart', ['checks/check_level.mjs', '  pl.open_session();', "  throw new TypeError('planted');"], /TypeError: planted/]]) {
+    d = mutant(root, name, [edit]);
+    r = sh('node', [path.join(d, 'emu/checks/check_level.mjs'), '--mutants'], d);
+    if (r.status !== 1 || r.stdout !== '' || !re.test(r.stderr)) bad.push(`NC-START ${name}: exit ${r.status}: ${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
+  }
+  // a refusal of the lab's own before the shooting screen: a problem of the group, and no detection
+  d = mutant(root, 'refused', [['checks/check_level.mjs', '  pl.open_session();', "  throw new LabError('planted');"]]);
+  r = sh('node', [path.join(d, 'emu/checks/check_level.mjs'), '--mutants'], d);
+  if (r.status !== 1 || (r.stdout.match(/^\[FAIL\] mutant \S+ -> L\d: 1 problem\(s\): stopped: planted$/gm) ?? []).length !== 4 || !/^MISSED /m.test(r.stdout)) bad.push(`NC-START refused: exit ${r.status}: ${r.stdout.slice(0, 400)}${r.stderr.slice(0, 300)}`);
+  // WHY
+  d = mutant(root, 'why', [['checks/check_menu.mjs', '  JOBS = jobs;', "  throw new TypeError('planted');"]]);
+  r = sh('node', ['--input-type=module', '-e', `const P = await import(${JSON.stringify(path.join(d, 'emu/checks/check_perf.mjs'))}); console.log(P.p6()[0].filter((x) => /exit 1: [^]*TypeError: planted/.test(x)).length);`], d);
+  if (r.status !== 0 || r.stdout.trim() !== '2') bad.push(`WHY: exit ${r.status}: ${r.stdout.slice(0, 300)}${r.stderr.slice(-300)}`);
   // OSD-IN
   const oi = await osdInputsBind();
   if (oi) bad.push(`OSD-IN: ${oi}`);
@@ -184,7 +227,7 @@ export async function checksTests() {
     bad.push(...await fixRound1(root));
     bad.push(...await fixRound2(root));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
-  return { checks: 11 + 15 + 10 + FIX1_CHECKS + FIX2_CHECKS + 1, bad };
+  return { checks: 11 + 15 + 10 + 8 + 3 + 1 + FIX1_CHECKS + FIX2_CHECKS + 1, bad };
 }
 
 // ---- fixRound1: regression checks for the first set of fixes to the menu and nav port ------------------------------
@@ -200,8 +243,9 @@ export async function checksTests() {
 //             a zero-width rect changes nothing
 //   CLEANUP   timeout_cleanup: without a fault no problem; with the JS-only fault menu-cleanup-survivor (a grandchild in
 //             its own session naming the child's TMPDIR) 'processes left' for both kills (before the fix the child's argv
-//             named the literal 'TMPDIR', so leftover() could not find any survivor)
-const FIX1_CHECKS = 9;
+//             named the literal 'TMPDIR', so leftover() could not find any survivor); a SIGTERM to the parent while the
+//             child spins (exit 143): the child, in a session of its own, is gone, and its TMPDIR
+const FIX1_CHECKS = 10;
 export async function fixRound1(root) {
   const bad = [];
   let r;
@@ -258,6 +302,18 @@ export async function fixRound1(root) {
   try { left = JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { /* reported below */ }
   if (r.status !== 0 || !Array.isArray(left) || left.length !== 2 || !/^group_kill=true: processes left \[\d+\]$/.test(left[0]) || !/^group_kill=false: processes left \[\d+\]$/.test(left[1])) {
     bad.push(`CLEANUP with menu-cleanup-survivor: exit ${r.status} ${r.stdout.slice(0, 300)}${r.stderr.slice(-300)}`);
+  }
+  {
+    const { naming } = await import('../checks/lib/procs.mjs'), dir = path.join(root, 'cleanup-signal');
+    fs.mkdirSync(dir);
+    const until = async (fn, s) => { for (const t0 = Date.now(); Date.now() - t0 < s * 1000;) { if (fn()) return true; await new Promise((res) => setTimeout(res, 200)); } return false; };
+    const p = spawn('node', ['--input-type=module', '-e', `const CM = await import(${JSON.stringify(path.join(J, 'checks/check_menu.mjs'))}); await CM.timeout_cleanup(60);`], { cwd: REPO, stdio: 'ignore', env: { ...process.env, TMPDIR: dir } });
+    const ended = new Promise((res) => p.on('exit', (code, sig) => res(code ?? sig)));
+    const seen = await until(() => naming(dir).length > 0, 30);
+    p.kill('SIGTERM');
+    const how = await ended, gone = await until(() => naming(dir).length === 0, 5), rest = fs.readdirSync(dir);
+    for (const pid of naming(dir)) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+    if (!seen || how !== 143 || !gone || rest.length) bad.push(`CLEANUP on a SIGTERM: child seen ${seen}, exit ${how}, child gone ${gone}, left ${rest.join(' ')}`);
   }
   return bad;
 }

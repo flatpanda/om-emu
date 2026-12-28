@@ -26,12 +26,13 @@ export function hotSites(G) {
 // what a site has gained in 12-bit steps after an exposure of `seconds` at `iso`
 export const hotGain = (rate, { seconds, iso }) => Math.min(LIMIT, Math.round(rate * seconds * iso / 200));
 
-// the packed Bayer frame `data` of G (A-RAWFRAME-1) with the hot pixels of that exposure in it, in place; null: none
-export function addHot(data, G, exposure) {
+// the packed Bayer frame `data` of G (A-RAWFRAME-1) with the hot pixels of that exposure in it, in place; null: none.
+// scale(x, y): how many times a frame of several has a site's light (Live GND's: rec.mjs gnd_sum), one if not given
+export function addHot(data, G, exposure, scale = null) {
   if (!exposure) return data;
   const row = G.stride / 10 * 16;
   for (const { x, y, rate } of hotSites(G)) {
-    const q = y * row + Math.floor(x / 10) * 16 + (x % 10 >> 1) * 3, gain = hotGain(rate, exposure);
+    const q = y * row + Math.floor(x / 10) * 16 + (x % 10 >> 1) * 3, one = hotGain(rate, exposure), gain = scale ? Math.round(one * scale(x, y)) : one;
     if (x & 1) {
       const v = Math.min(RAW_MAX, (data[q + 1] >> 4 | data[q + 2] << 4) + gain);
       data[q + 1] = data[q + 1] & 0xF | (v & 0xF) << 4; data[q + 2] = v >> 4;

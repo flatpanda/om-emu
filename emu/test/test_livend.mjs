@@ -1,10 +1,12 @@
 // Live ND's still (src/lab/take.mjs nd_request, nd_tick; src/lab/camapp.mjs takepic_nd_*; src/lab/dspeng.mjs S-NDSUM;
 // docs/hle-gaps/4.3.md 4.3.100): the camera takes 1 << step frames, ISEQ_MAIN has the DSP make one Bayer frame of them
 // (job 9), and the picture is developed from that
-//   ndUnits     (firmware-free) the mean of frames as a packed Bayer frame (rawscene.mjs meanRaw): of one frame that
-//               frame, of two values their mean, half up, of ten frames ten different values', each asked for once; and
-//               job 9's window by its setter's two forms (ndLayout, ndWindow), with refusals; the frames' period
-//               (take.mjs ndPeriod, 4.3.101) over a made-up mode: the read-out, an exposure past it, one past a frame
+//   ndUnits     (firmware-free) the mean of frames as a packed Bayer frame (rawscene.mjs meanRaw), as job 9 makes it
+//               (docs/hle-gaps/4.3.md 4.3.119): of equal frames, 2 to 128, that frame, of two values their mean, half
+//               down, of ten frames ten different values', each asked for once; with the frames' own black levels, the
+//               target's and the clip levels; and job 9's window by its setter's two forms (ndLayout, ndWindow), with
+//               refusals; the frames' period (take.mjs ndPeriod, 4.3.101) over a made-up mode: the read-out, an exposure
+//               past it, one past a frame
 //   ndRules     (the blocks of E143, E146 and E147) facts-system.mjs dspJob9 and mmAddr64, and facts-sensor.mjs ndTiming
 //               with the periods it makes, with controls on a changed copy
 //   ndSession   the setting MODE_DIGITAL_ND on at the step 3 (ND8) in mode S, S1 and S2 as a finger holds them: eight
@@ -23,7 +25,7 @@
 //   node emu/test/test_livend.mjs [units|rules|session|steps|controls]       (OM_EMU_MODEL=E146 or E147)
 import { fileURLToPath } from 'node:url';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
-import { sceneRaw, meanRaw } from '../src/lab/rawscene.mjs';
+import { sceneRaw, meanRaw, meanBlack, siteWords } from '../src/lab/rawscene.mjs';
 import { ndLayout, ndWindow } from '../src/lab/dspeng.mjs';
 import { ndPeriod } from '../src/lab/take.mjs';
 import { ndTiming } from '../src/fw/facts-sensor.mjs';
@@ -53,12 +55,31 @@ export function ndUnits() {
   const ramp = grey((x, y) => 40 + 20 * x + 5 * y), one = sceneRaw(ramp, G, P);
   ok([1, 2, 7].every((n) => { const [m] = mean(Array.from({ length: n }, () => ramp)); return m.length === one.length && m.every((v, i) => v === one[i]); }), 'the mean of the same frame, 1, 2 and 7 times: the frame');
   const list = Array.from({ length: 10 }, (_, k) => grey(20 * k + 30)), [ten, asked] = mean(list), sites = [[6, 4], [7, 4], [6, 5], [7, 5]];
-  const singles = list.map((f) => sceneRaw(f, G, P)), want = sites.map(([x, y]) => Math.floor((singles.reduce((s, d) => s + at(d, x, y), 0) + 5) / 10));
+  const singles = list.map((f) => sceneRaw(f, G, P)), want = sites.map(([x, y]) => Math.floor((singles.reduce((s, d) => s + at(d, x, y) - 256, 0)) / 10) + 256);
   ok(sites.map(([x, y]) => at(ten, x, y)).join() === want.join() && asked.join() === '0,1,2,3,4,5,6,7,8,9', `ten frames: ${sites.map(([x, y]) => at(ten, x, y))}, want ${want}; asked for ${asked}`);
   ok(at(ten, 4, 4) === 256 && at(ten, 6, 2) === 256, 'around the picture: black');
-  // (two frames whose values differ by an odd number at some site: the half goes up)
+  // (two frames whose values differ by an odd number at some site: the half goes down, A-NDSUM-1)
   const [half] = mean([grey(100), grey(101)]), [a, b] = [grey(100), grey(101)].map((f) => sceneRaw(f, G, P)), odd = sites.filter(([x, y]) => (at(a, x, y) + at(b, x, y)) % 2);
-  ok(odd.length > 0 && odd.every(([x, y]) => at(half, x, y) === (at(a, x, y) + at(b, x, y) + 1) / 2), `a half goes up: ${odd.map(([x, y]) => [at(a, x, y), at(b, x, y), at(half, x, y)])}`);
+  ok(odd.length > 0 && odd.every(([x, y]) => at(half, x, y) === (at(a, x, y) + at(b, x, y) - 1) / 2), `a half goes down: ${odd.map(([x, y]) => [at(a, x, y), at(b, x, y), at(half, x, y)])}`);
+  const grey100 = grey(100), base = sceneRaw(grey100, G, P), equal = Array.from({ length: 127 }, (_, k) => k + 2).filter((n) => { const m = meanRaw(n, () => grey100, G, P); return m.some((v, i) => v !== base[i]); });
+  ok(equal.length === 0, `2 to 128 equal frames: the frame; not so for ${equal}`);
+  // the window's levels: each frame less its own black, held to its site's clip, and the target's black: the light at the
+  // four sites (6, 4), (7, 4), (6, 5), (7, 5) of the picture's first quad
+  const light = sites.map(([x, y]) => at(base, x, y) - 256), by = (blacks, clips, target) => { const m = meanRaw(blacks.length, () => grey100, G, P, null, { blacks: blacks.map((b) => new Array(4).fill(b)), clips, target }); return sites.map(([x, y]) => at(m, x, y)); }, OPEN = [4095, 4095, 4095, 4095], AIM = [262, 262, 262, 262];
+  ok(by([250, 262], OPEN, AIM).join() === light.map((v) => 262 + v).join(), `frames of the black levels 250 and 262, the target's 262: the light on it: ${by([250, 262], OPEN, AIM)}, the light ${light}`);
+  const cut = [light[0] - 9, light[1] - 5, 4095, light[3] - 1];
+  ok(by([256, 256], cut, [256, 257, 258, 259]).join() === [cut[0] + 256, cut[1] + 257, light[2] + 258, cut[3] + 259].join(), `each site's own clip level and target: ${by([256, 256], cut, [256, 257, 258, 259])}`);
+  // the camera's own clip words change next to nothing on the lab's frames, whose sites stop at the same quotient, the range
+  // over the colour's gain: a level at the most (docs/hle-gaps/4.3.md 4.3.119)
+  const W = { black: 256, white: 4095, wb: [264, 128, 128, 225] }, full = grey((x) => 200 + 7 * x + 6 * (x > 6)), E143_CLIPS = [0x745, 0xEFF, 0xEFF, 0x887];
+  const [cutTo, free] = [E143_CLIPS, OPEN].map((clips) => { const m = meanRaw(4, () => full, G, W, null, { blacks: Array(4).fill([256, 256, 256, 256]), clips, target: [256, 256, 256, 256] }); return Array.from({ length: 44 }, (_, y) => Array.from({ length: 60 }, (_, x) => at(m, x, y))).flat(); });
+  const by_clip = free.map((v, i) => v - cutTo[i]);
+  ok(Math.max(...free) === 4095 && by_clip.every((v) => v === 0 || v === 1), `E143's clip words on a ramp up to white: at most a level less: ${[...new Set(by_clip)]}, the brightest ${Math.max(...free)}`);
+  // one frame of four over the clip, the others under it: the clip acts on each frame, not on the mean
+  const one4 = (clips) => { const m = meanRaw(4, (k) => (k ? grey(20) : grey(200)), G, P, null, { blacks: Array(4).fill([256, 256, 256, 256]), clips, target: [256, 256, 256, 256] }); return at(m, 7, 4) - 256; };
+  const [low, high] = [20, 200].map((l) => at(sceneRaw(grey(l), G, P), 7, 4) - 256);
+  ok(one4([4095, 1000, 4095, 4095]) === Math.floor((1000 + 3 * low) / 4) && one4(OPEN) === Math.floor((high + 3 * low) / 4) && high > 1000, `one frame of four over the clip level: ${one4([4095, 1000, 4095, 4095])}, control: without it ${one4(OPEN)}`);
+  ok(siteWords([0x887_0745, 0xEFF_0123]).join() === [0x745, 0x887, 0x123, 0xEFF].join() && meanBlack(3, P).join() === '256,256,256,256' && meanBlack(2, P, { blacks: [[250, 256, 256, 256], [256, 256, 256, 256]], clips: OPEN, target: AIM }).join() === '265,262,262,262', 'the words of the window by site; dark frames: the target\'s black, and what is over a frame\'s own');
   let threw = '';
   try { mean([grey(1), [4, 6, ramp[2]]]); } catch (e) { threw = e.message; }
   ok(/S-NDSUM: the frame 1 is 4 x 6, the first 8 x 6/.test(threw), `a frame of another size: ${threw}`);
@@ -70,7 +91,7 @@ export function ndUnits() {
     [0x2180, 5208, 3912, 2, 1, 2, 0xEFF0745, 0x8870EFF].forEach((x, k) => v.setUint32(head + entry + 4 * k, x, true));
     const j = ndWindow(w, L);
     ok(L.max === max && j.frames.map((f) => f.address).join() === [0xB8000000, 0xBBFFD800].join() && j.frames.every((f) => f.high === (more ? 5 : 0) && f.black.join() === [0x1000100, 0x1000101].join()) && j.target.address === 0xB9FFEC00
-      && [j.line, j.width, j.height, j.count, j.channel, j.mode, ...j.clip].join() === [0x2180, 5208, 3912, 2, 1, 2, 0xEFF0745, 0x8870EFF].join(), `the window of ${entry} bytes a frame: ${JSON.stringify([L, j])}`);
+      && [j.line, j.width, j.height, j.count, j.channel, j.row_step, ...j.clip].join() === [0x2180, 5208, 3912, 2, 1, 2, 0xEFF0745, 0x8870EFF].join(), `the window of ${entry} bytes a frame: ${JSON.stringify([L, j])}`);
     v.setUint32(head + entry + 12, max + 1, true);
     ok(ndWindow(w, L).frames === null, `more than ${max} frames: none read`);
   }
@@ -225,6 +246,7 @@ export const ndControls = () => part('Live ND\'s controls', async (ok) => {
   close(r);
 });
 
+export { start as ndStart };          // (test_ndsp.mjs's sessions)
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const parts = { units: ndUnits, rules: ndRules, session: ndSession, steps: ndSteps, controls: ndControls }, which = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts);
   const none = which.find((k) => !parts[k]);

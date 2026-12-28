@@ -6,7 +6,8 @@
 //   k2lvSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs one of each layout and bank, each in a process
 //                of its own), from the start on the TFT: live view on puts the scene in the frame, with the state's
 //                first word and the channel's DMA9 at the request's start and IMG1 on; a frame composes in each of S1,
-//                S2, INFO, MENU and PLAY, open and closed again; live view off takes the scene away. With an EVF, the
+//                S2, INFO, MENU and PLAY, open and closed again, and the image plane holds the scene's many colours in
+//                each step outside the menu and playback; live view off leaves it one colour. With an EVF, the
 //                same on and off from a start on it. Image Aspect at 3:2, 16:9, 1:1, 3:4 and 4:3 (docs/hle-gaps/4.2.md
 //                4.2.13): the scene's pixels fill the rectangle of that ratio in the middle of the display and none
 //                lies outside it (by the image plane alone), 1:1 and 3:4 with a crop that starts off the 64-byte
@@ -33,6 +34,14 @@ export function changedBox([W, H, a], [, , b]) {
   let x0 = W, y0 = H, x1 = -1, y1 = -1;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (a[y * W + x] !== b[y * W + x]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   return x1 < 0 ? null : [x0, y0, x1 - x0 + 1, y1 - y0 + 1];
+}
+// how many values the pixels of an image plane's frame have inside a rectangle: a black bank has one, the scene dozens.
+// (A comparison with the frame of th-no-request does not tell the two: IMG1 on a black bank, 0x808000, is not
+// the backdrop 0x80800b)
+export function colours([W, , p], [x, y, w, h]) {
+  const n = new Set();
+  for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) n.add(p[j * W + i]);
+  return n.size;
 }
 // the columns nearly all of one colour that the columns three to each side do not have (the GUI's vertical lines)
 function lines([W, H, p]) {
@@ -92,7 +101,7 @@ async function run(device, mutant) {
         const f = s.frame('boundary');
         r.frames[name] = f;
         r.images[name] = image();
-        r.steps.push({ name, gui: s.lab.state(), size: [f[0], f[1]], sha: createHash('sha256').update(Uint32Array.from(f[2])).digest('hex').slice(0, 16),
+        r.steps.push({ name, gui: s.lab.state(), files: s.storage.files.length, size: [f[0], f[1]], sha: createHash('sha256').update(Uint32Array.from(f[2])).digest('hex').slice(0, 16),
           // the state's word, DMA9 (the plane's address) and IMG1's bit of DMA7, all of the request's start
           held: s.lv ? s.lab.sim.u32(D.IMG_STATE + D.IMG_STATE_STRIDE * c) === s.lv.start && ch.m[0x038 / 4] >>> 0 === s.lv.start && !!(ch.m[0x030 / 4] & 0x20) : null });
       } catch (e) { r.steps.push({ name, error: e.message.slice(0, 300) }); }
@@ -131,6 +140,8 @@ export async function k2lvSession() {
     const boxes = (x) => Object.fromEntries(ASPECTS.map(([n]) => [n, x.images[n] && m.images[n] ? changedBox(x.images[n], m.images[n]) : null]));
     const want = r.frames.on ? Object.fromEntries(ASPECTS.map(([n]) => [n, fitted(device, r.frames.on, n)])) : null, got = boxes(r), fixed = boxes(l);
     ok(J(got) === J(want), `${who}: the scene fills the rectangle of each aspect ratio and nothing else: ${J(got)}, want ${J(want)}`);
+    // the image plane's colours inside the rectangle of a step's aspect ratio (4:3 but in those steps), null without a frame
+    const seen = (name) => (r.images[name] && r.frames.on ? colours(r.images[name], fitted(device, r.frames.on, ASPECTS.some(([n]) => n === name) ? name : '4:3')) : null);
     ok(!l.error && fixed['3:2'] && new Set(Object.values(fixed).map((b) => J(b))).size === 1, `${who}, the mutant lv-scaled: one rectangle at every ratio: ${l.error ?? J(fixed)}`);
     if (device === 'evf') {
       const b = r.images.style && m.images.style ? changedBox(r.images.style, m.images.style) : null, [W, H] = r.frames.on ?? [0, 0];
@@ -140,14 +151,18 @@ export async function k2lvSession() {
       const [x, , w] = want['1:1'], g = m.frames['1:1'] ? lines(m.frames['1:1']) : [];
       ok(J(g) === J([x - 1, x, x + w - 1, x + w]), `${who}: the GUI's own lines at 1:1 are at the picture's sides: ${J(g)}, the picture from ${x} to ${x + w}`);
     }
+    // (the picture S2 takes: the steps after it look at a live view a shot has interrupted)
+    if (device === 'tft') for (const [x, n] of [[r, ''], [m, ', th-no-request']]) ok(at(x, 's1').files === 0 && at(x, 's2').files === 1, `${who}${n}: S2 puts one picture on the card: ${at(x, 's1').files}, then ${at(x, 's2').files}`);
     const lost = r.steps.filter((t) => t.held === false);
     ok(!lost.length, `${who}: IMG1 keeps the request's start in every step: ${J(lost)}`);
-    ok(at(r, 'gone').sha !== at(r, 'on').sha && at(r, 'gone').held === null, `${who}: live view off takes the scene away: ${J([at(r, 'on'), at(r, 'gone')])}`);
+    ok(seen('gone') === 1 && at(r, 'gone').held === null, `${who}: live view off takes the scene away: ${seen('gone')} colours of the image plane left, ${J(at(r, 'gone'))}`);
     ok(r.used?.includes('S-SCENE') && r.used.includes('H-REQ') && !r.used.includes('S-K3IMG'), `${who}: S-SCENE and H-REQ listed in use: ${J(r.used)}`);
     ok(at(m, 'on').sha === at(m, 'off').sha && at(m, 'on').sha === at(r, 'off').sha && at(m, 'on').held === false,
       `${who}, the mutant th-no-request: live view on leaves the frame as it was: ${J([at(m, 'off'), at(m, 'on')])}`);
-    const scene = ['on', 's1', 's2', 'info', 'info again', 'menu again', 'play again'].filter((n) => at(r, n).sha && at(r, n).sha === at(m, n).sha);
-    ok(!scene.length, `${who}: the scene is in the frame of each step outside the menu and playback (as the mutant's in ${J(scene)})`);
+    // (the EVF's session has no key steps)
+    const scene = ['on', ...ASPECTS.map(([n]) => n), ...(device === 'tft' ? ['s1', 's2', 'info', 'info again', 'menu again', 'play again'] : [])].map((n) => [n, seen(n)]);
+    ok(scene.every(([, n]) => n > 20), `${who}: the scene is in the image plane in each step outside the menu and playback: its colours ${J(scene)}`);
+    notes.push(`${who}: the image plane's colours ${J(scene)}`);
     notes.push(`${who}: ${J(r.steps)}`, `${who}, th-no-request: ${J(m.steps)}`);
   }
   return { checks, bad, notes };

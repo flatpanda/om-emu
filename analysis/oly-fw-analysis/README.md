@@ -637,4 +637,4 @@ kernel's prints recorded, its cache flush returning at once; no session and no s
 - The camera descrambles a block when byte `0x15` is 1, our readers when the flags word is not 0. All pinned blocks have
   byte `0x15` = 1, so no known file tells the two apart.
 - With exactly 32 blocks or more the splitter's end mark lands on its caller's saved `d3` (X). No vendor file has more
-  than six.
+  than eight (E134; the others six or fewer).

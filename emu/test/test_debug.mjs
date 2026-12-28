@@ -394,10 +394,24 @@ export function traceRuleUnits() {
   const bad = [];
   let n = 0;
   const check = (what, ok, detail = '') => { n++; if (!ok) bad.push(`trace rules: ${what}${detail ? ` (${detail})` : ''}`); };
-  for (const [name, f] of [['halfwordSession', halfwordSession], ['stubFetch', stubFetch], ['busWindow', busWindow], ['fetchFault', fetchFault], ['entryWatch', entryWatch]]) {
+  for (const [name, f] of [['halfwordSession', halfwordSession], ['stubFetch', stubFetch], ['busWindow', busWindow], ['fetchFault', fetchFault], ['entryWatch', entryWatch], ['commandLine', commandLine]]) {
     try { f(check); } catch (e) { check(`${name} threw ${e.name}: ${e.message}`, false); }
   }
   return { checks: n, bad };
+}
+// bin/debug.mjs: a malformed item is a usage error before a trace file is emptied (control: a kind it takes goes on to the
+// image, which is not there)
+function commandLine(check) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-emu-debug-')), log = path.join(dir, 'old.log'), none = path.join(dir, 'none.bin');
+  try {
+    fs.writeFileSync(log, 'kept');
+    for (const [item, want] of [[['--watch', '0xa3000000:4:x'], /KIND is r, w or rw\nusage: /], [['--reg', 'd9=1'], /no register d9 \(d0, .*\nusage: /], [['--reg', 'constructor=1'], /no register constructor/]]) {
+      const r = spawnSync(process.execPath, [path.join(REPO, 'emu/bin/debug.mjs'), '--entry', '0xa3000000', '--image', ORIG, ...item, '--exec-trace', log], { encoding: 'utf8', timeout: 60000 });
+      check(`debug.mjs ${item.join(' ')}`, r.status === 2 && want.test(r.stderr) && fs.readFileSync(log, 'utf8') === 'kept', `exit ${r.status} ${r.stderr.slice(0, 300)}`);
+    }
+    const r = spawnSync(process.execPath, [path.join(REPO, 'emu/bin/debug.mjs'), '--entry', '0xa3000000', '--image', none, '--watch', '0xa3000000:4:rw', '--reg', 'd0=1'], { encoding: 'utf8', timeout: 60000 });
+    check('control: debug.mjs with good items', r.status !== 2 && /cannot read the image/.test(r.stderr), `exit ${r.status} ${r.stderr.slice(0, 300)}`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 const fresh = (opts = {}) => Debugger.create({ rom: BLANK, createHash }, opts);
 const h8 = (v) => (v >>> 0).toString(16).padStart(8, '0');

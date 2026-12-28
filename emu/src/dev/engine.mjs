@@ -37,6 +37,8 @@ export class Engine {
     this.fifo = new Uint32Array(32); this.fifoCount = 0;
     this.lut = new Uint8Array(256); this.lutValid = false;
     this.failArg = 0; this.failValue = 0;
+    this.unguarded = false;               // a boot's engine: no guard slots, which are the lab's (docs/hle-gaps/4.6.md 4.6.40)
+    this.eager = true;                    // A-ENGLIST (runList); false, a test's control: each command read as it is run
     this.wraps = 0;                       // runs drawn across a row end (A-BMPWRAP)
     this.failures = {};                   // error name -> count since the machine was made (the debug window's ring is cleared)
     const off = allocWindow(DEBUG_SIZE);
@@ -78,7 +80,10 @@ export class Engine {
     this.intc.setLine(IRQ_OSD_ENGINE, line);
   }
   // ---- bus master
+  // Whether a command's rectangle lies in one of the lab's guard slots. Without them (unguarded) the whole of the bus
+  // is open to it; what a slot also ensures, that a rectangle's rows do not overlap, still holds: the commands rest on it
   guarded(addr, stride, w, h) {
+    if (this.unguarded) return h === 1 || w <= stride;
     addr >>>= 0;
     for (let g = 0; g < D.GUARDS; g++) {
       const off = g < 8 ? D.GUARD + 16 * g : D.GUARD_HI + 16 * (g - 8);
@@ -93,8 +98,9 @@ export class Engine {
   cmdFill(w) {
     const extra = (w[0] & ~(0xFFFF | 1 << 16 | 1 << 17 | 1 << 20 | (ENC2 ? 3 << 29 : 7 << 24))) >>> 0;
     if (extra) return this.fail(E.WORD_BITS, 0, extra);
-    if (w[3] & (1 << 22)) return this.fail(E.WORD_BITS, 3, w[3]);
     const depth = (w[0] >>> 8) & 0xff;
+    if (depth === 5 && !ENC2) return this.cmdFill32(w);
+    if (w[3] & (1 << 22)) return this.fail(E.WORD_BITS, 3, w[3]);
     if (depth !== 3 || (w[2] & 7)) return this.fail(E.DEPTH, depth, w[2] & 7);
     if (w[1] > 0xff) return this.fail(E.COLOR_HIGH, 0, w[1]);
     const wm1 = sizeM1(w[3] >>> 11, w[0], 17), hm1 = sizeM1(w[3], w[0], 16);
@@ -105,6 +111,23 @@ export class Engine {
     if (!this.guarded(dst, stride, width, height)) return this.fail(E.GUARD, dst, stride);
     if (!this.bus.span(dst, rectSpan(stride, width, height))) return this.fail(E.DMA_RANGE, dst, stride);
     const row = new Uint8Array(width).fill(w[1]);
+    for (let y = 0; y < height; y++) this.bus.write(dst + y * stride, row);
+    return 0;
+  }
+  // The fill of depth 5, 4 bytes a pixel: the reset head clears the BSS with it (E143 0x500004c3..0x500005a8, D;
+  // docs/hle-gaps/4.6.md 4.6.40). The pitch is word 3's bits 31:22 in units of 64 bytes: the head's first list has
+  // 128 of them for 2048 pixels (D), so bit 22 is a bit of it. A pitch below the row's bytes is taken for a single
+  // row, which has no use for it (its second list, D), and refused for more
+  cmdFill32(w) {
+    if (w[0] & (1 << 16 | 1 << 17 | 1 << 20)) return this.fail(E.WORD_BITS, 0, w[0]);
+    if (w[1] !== 0) return this.fail(E.COLOR_HIGH, 0, w[1]);
+    if (w[2] & 7) return this.fail(E.DEPTH, 5, w[2] & 7);
+    const width = 4 * (((w[3] >>> 11) & 0x7ff) + 1), height = (w[3] & 0x7ff) + 1, stride = (w[3] >>> 22) << 6;
+    const dst = bus(hiDst(w[0], 24) | (w[2] >>> 3));
+    if (height > 1 && stride < width) return this.fail(E.WORD_BITS, 3, w[3]);
+    if (!this.guarded(dst, stride, width, height)) return this.fail(E.GUARD, dst, stride);
+    if (!this.bus.span(dst, rectSpan(stride, width, height))) return this.fail(E.DMA_RANGE, dst, stride);
+    const row = new Uint8Array(width);
     for (let y = 0; y < height; y++) this.bus.write(dst + y * stride, row);
     return 0;
   }
@@ -287,26 +310,32 @@ export class Engine {
     else this.dinc(D.CMDS_EXECUTED);
     this.recordExec(source, w, n, code);
   }
+  // A-ENGLIST (I): the engine has the whole list before it runs the first command. The reset head puts its list at the
+  // first bytes of the range that list clears (E143 0x500004c3..0x500004f5, D), whose end mark and second word the fill
+  // would otherwise have zeroed before they are read
   runList() {
-    const base = (this.regs[0x18 / 4] << BE.list_shift) >>> 0, words = new Uint32Array(9), b = new Uint8Array(36);
-    for (let off = 0; off < LIST_LIMIT;) {
+    const base = (this.regs[0x18 / 4] << BE.list_shift) >>> 0, b = new Uint8Array(36), list = [];
+    let bad = null;                       // what ends the list but its end mark: the error, recorded after its commands
+    const flush = () => { for (const [at, w] of list.splice(0)) this.execute(at, w, w.length); };
+    for (let off = 0; ;) {
+      if (off >= LIST_LIMIT) { bad = [E.LIST_NO_END, base, LIST_LIMIT, null, 0]; break; }
       const at = (base + off) >>> 0;
-      if (!this.bus.span(at, 4)) { this.recordError(E.DMA_RANGE, at, base, null, 0); return; }
+      if (!this.bus.span(at, 4)) { bad = [E.DMA_RANGE, at, base, null, 0]; break; }
       this.bus.read(at, b, 0, 4);
-      words[0] = le32(b, 0);
-      const n = commandLength(words[0]);
-      if (!n) { this.recordError(E.OPCODE_UNKNOWN, at, words[0], words, 1); return; }
-      if ((words[0] & 0xff) === 0xff) {
-        if (words[0] !== END_WORD) this.recordError(E.WORD_BITS, at, words[0], words, 1);
-        return;
+      const first = le32(b, 0), n = commandLength(first);
+      if (!n) { bad = [E.OPCODE_UNKNOWN, at, first, [first], 1]; break; }
+      if ((first & 0xff) === 0xff) {
+        if (first !== END_WORD) bad = [E.WORD_BITS, at, first, [first], 1];
+        break;
       }
-      if (off + 4 * n > LIST_LIMIT || !this.bus.span(at, 4 * n)) { this.recordError(E.DMA_RANGE, at, n, words, 1); return; }
+      if (off + 4 * n > LIST_LIMIT || !this.bus.span(at, 4 * n)) { bad = [E.DMA_RANGE, at, n, [first], 1]; break; }
       this.bus.read(at, b, 0, 4 * n);
-      for (let i = 0; i < n; i++) words[i] = le32(b, 4 * i);
-      this.execute(at, words, n);
+      list.push([at, Uint32Array.from({ length: n }, (_, i) => le32(b, 4 * i))]);
       off += 4 * n;
+      if (!this.eager) flush();
     }
-    this.recordError(E.LIST_NO_END, base, LIST_LIMIT, null, 0);
+    flush();
+    if (bad !== null) this.recordError(...bad);
   }
   runFifo() {
     const f = Uint32Array.from(this.fifo), count = this.fifoCount;

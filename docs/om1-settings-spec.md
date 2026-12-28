@@ -15,13 +15,13 @@ cited address, **I** inference that a check tests, **?** unknown.
 ## 1. Result
 
 The lab builds the camera's settings store the way a camera with blank backup memory and blank flash does: the
-data-object registry bootstrap `0x50040aeb`, the property store's module init `0x503ee2d6` (since 2026-10-30) and the
-settings-DB init `0x503c5473` run natively on K-native, after DISPLAY OPEN and before the GUI task exists (X). The DB
-init takes its blank-store path, which resets every id to the firmware's default table. A mode change recalls and
-commits the mode's settings natively (section 2.2). Every settings read afterwards (the GUI's 0x50b7b618 included) is the firmware getter
-on that store; the harness answers no settings read except S-PROP's property 4513 at its listed return sites
-(section 4), two of which are in the store itself. Menu writes go through the user-setting manager natively
-(section 5).
+data-object registry bootstrap `0x50040aeb`, the property store's module init `0x503ee2d6` (since 2026-10-30; since
+2026-11-23 as a step of the whole settings init chain `0x503dae30`, hle-gaps/4.6.md 4.6.9) and the settings-DB init
+`0x503c5473` run natively on K-native, after DISPLAY OPEN and before the GUI task exists (X). The DB init takes its
+blank-store path, which resets every id to the firmware's default table. A mode change recalls and commits the mode's
+settings natively (section 2.2). Every settings read afterwards (the GUI's 0x50b7b618 included) is the firmware getter
+on that store; the harness answers no settings read except S-PROP's property 4513 at its listed return sites (section
+4), two of which are in the store itself. Menu writes go through the user-setting manager natively (section 5).
 
 `check_nav` group 2b: the native getter equals the settings reference's (`emu/refs/settings.mjs`) prediction for all 27 ids the Setup pages read
 (X, blank camera). Store init costs about 14 s per session (registry 0.4 s, DB init 13-14 s, with the GUI path's
@@ -133,12 +133,12 @@ defaults first, then the bank by `0x503d9f70`, D), sets the staged-write flag (`
 it is 1 the raw write `0x503ee412` leaves the property alone), stages B from the working copy (`0x503eeba1`: B cleared,
 then `0x3ffe18ea(B, (0x62a65e14), 8516)`, the 3000s, 4000s, 4500s and 15000s from their properties), copies B into A
 (`0x503eec88`), runs the setting rules, commits A (`0x503eecf7`: every property of ids 0..2128, 3000..3035 and
-15000..15287 that differs from A is written and listed), copies B back into the working copy (`0x503eedcf`) and clears
-the flag. `0x3ffe18ea` is taken as `memcpy(a0 destination, a1 source, d0 bytes)` (I: the directions of `0x503eeba1` and
-`0x503eedcf` are opposite, and the run below agrees).
+15000..15287 is written from A, and those that differ from it are listed), copies B back into the working copy
+(`0x503eedcf`) and clears the flag. `0x3ffe18ea` is taken as `memcpy(a0 destination, a1 source, d0 bytes)` (I: the
+directions of `0x503eeba1` and `0x503eedcf` are opposite, and the run below agrees).
 
-**What the lab lacked (X).** The three pointer words are set by the store's own module init `0x503ee2d6`, the fifth of
-the settings init chain `0x503dae30`, which the boot calls at `0x501e9060`, before the DB init (`0x501eac35` at
+**What the lab lacked (X).** The three pointer words are set by the store's own module init `0x503ee2d6`, the sixth call
+of the settings init chain `0x503dae30`, which the boot calls at `0x501e9060`, before the DB init (`0x501eac35` at
 `0x501e907b`); it reads the data pointers with the registry's `0x500417b0(kind)`, sets id 6000's cell from the word at
 `0x60624052`, reads its cache switch (kind 3505, element 0: 0 in the lab, so the per-id object caches stay off) and
 clears the staged-write flag. The lab ran none of the chain, so the words were 0: the element accessors, given the
@@ -149,7 +149,9 @@ was not 0: 612 of the 632 settings the first change away from P changed (12 1 ->
 layer of 12, 18, 107, 820, 51, 24, 112 before and after the change). Run post hoc, the init made the next changes
 behave. Since 2026-10-30 the lab runs it natively between the registry bootstrap and the DB init (H-STOREINIT,
 `emu/src/lab/menu.mjs` store_init; its address and the three words on each body by `emu/src/fw/facts.mjs` propStore,
-which finds it on all 18 unpacked bodies). The chain's other sixteen inits still do not run.
+which finds it on all 18 unpacked bodies). Since 2026-11-23 the whole chain runs in its place on E143, E146, E147, E144,
+E148 and E139 (hle-gaps/4.6.md 4.6.8, 4.6.9; `OM_EMU_SETTINGS_CHAIN=0` gives the one init again); the other bodies keep
+H-STOREINIT.
 
 **A change, measured (X; `emu/test/test_camapp.mjs` modeDialSession).** On the blank store each position's change sets
 its mode: MODE_EXPOSE (setting 24; the names are the firmware's, section 10) 3 at P, 4 at
@@ -178,7 +180,9 @@ the same block "retained registers"; both views are one device. Every firmware a
 | 0xa0..0xb8 (E143 board) | port k at 0xa0 + 4k: bit 31 the level the lab sets through its doorbell, the other bits 0; a write keeps the configuration word, which changes nothing (A-SCPU-4; a bus error before 2026-10-29) | the port byte reader `0x5004df3f`; the port setter `0x5004e3fc` and the SCPU init write configuration words | UI_IN's callback and old-state init; UI_IN's power-off writes the ports (`0x5014c7fe`) |
 | 0x94, 0xbc..0xd8 (E143 board) | the two alarm channels: compare, count, control, done, and their status bits; whole seconds of lab time, IRQ 321 (since 2026-12-23, hle-gaps/4.7.md 4.7.56; A-SCPU-5) | set, start, stop, count and handler `0x5004e03e..0x5004e334` | Interval Shooting |
 | 0x50, 0x58..0x68, 0x4c, 0x6c..0x88 (the boards before the OM-1) | the same words, five ports; an alarm's handler leaves control 1 | docs/model-survey.md finding 204 | the same |
-| any other offset, width or alignment | UNKNOWN: bus error, `om-emu: scpu UNKNOWN ...` | 0x04 (`0x5004e4f3`, callers `0x5014e4f4`/`0x5014e864`), 0x58, 0x80..0x8c, 0xdc, 0xe0, 0xe4, 0xf0, 0xf8: driver init, TX/RX `0x5004e000..0x5004e2ff`, boot `0x50002770..d8`, standby | never reached |
+| 0x04 (E143 board) | 32-bit storage, reset 0 | a key code word of UI_IN's (`emu/src/fw/board.mjs` scpu.storage): read by `0x5004e501` from `0x5014e4d6`, cleared by `0x5004e4f3(0)` at `0x5014e4f4`, 0x01000006 written at `0x5014e864` (hle-gaps/4.7.md 4.7.17) | UI_IN's key step |
+| 0xdc, 0xe0, 0xe4 (E143 board) | the watchdog's time and its two kick words, taken with their keys alone (A-SCPU-6, hle-gaps/4.7.md 4.7.62) | the SCPU init writes 0x12800 to 0xdc (`0x5004dd8f`); the kicks from `0x51a70285` | the watchdog's tasks, where the lab runs them |
+| any other offset, width or alignment | UNKNOWN: bus error, `om-emu: scpu UNKNOWN ...` | on the E143 board 0x58, 0x80..0x8c, 0xf0, 0xf8: driver init, TX/RX `0x5004e000..0x5004e2ff`, boot `0x50002770..d8`, standby | never reached |
 
 Lab assumptions: **A-SCPU-1** a command completes before the first poll (the poll loop's exit value, like the
 panel-stub presets); **A-SCPU-2** reset 0 everywhere = a camera whose backup memory is blank, matching the zero flash
@@ -208,8 +212,9 @@ The display path reads four kinds through the camera-state read `0x500417da`; th
 
 1. Registry bootstrap `0x50040aeb`: prints `FlD.` `BlD.` `ElD.` `MlD.` (every store built from its image template,
    "l D"), no errlog.
-2. The property store's module init `0x503ee2d6` (H-STOREINIT, since 2026-10-30; section 2.2): returns 0, prints
-   nothing, sets the mode store's three pointer words.
+2. The property store's module init `0x503ee2d6` (since 2026-10-30 alone, H-STOREINIT; since 2026-11-23 as the sixth
+   step of the whole chain `0x503dae30`, hle-gaps/4.6.md 4.6.9; section 2.2): returns 0, prints nothing, sets the mode
+   store's three pointer words.
 3. Settings-DB init `0x503c5473` returns (blank path, `0x503eefdf` != 0): steps 1-3 as in the STORE report (reset
    `0x503d9cdd` -> `0x503d9bf3`, region overrides); step 4 `0x504205d2` -> `0x5012b78c` fills a date struct
    (status 10501, `0x5012b91f`), sends it to the SCPU task (`0x5012c7d9` -> request `0x5005cd17`, wait flag 0xf7;
@@ -221,13 +226,13 @@ The display path reads four kinds through the camera-state read `0x500417da`; th
 
 | stand-in | what | evidence |
 |---|---|---|
-| K-CFLUSH | `0x5004e68a` returns at once; only from the call at `0x50040863` (return `0x5004086a`) and the store save's (return `0x5003f67e`; without S-NVRAM too since 2026-12-24, hle-gaps/4.4.md 4.4.17), others raise; 4 calls per session from the first (check_nav group 2) | cache maintenance with a cross-core handshake: clears bit 1 (mask 2) of low-RAM `(0x8070)` (`0x5004e693..9a`), then loops while bit 3 (`btst 8` = mask 8) of it is set (`0x5004e69d..ac`); reads 1024 words each at `0x28a00000`/`0x28a80000`; sets bit 4 (mask 16) of a per-core register picked by `(0x8050)`: `0x98100000` for 0, `+ 0x400` for 1, `+ 0x800` for 2, `+ 0x1000` for any other value (`0x5004e6ce..0x5004e70e`, unmapped), and polls until that bit is clear again (`0x5004e716..27` for 0). Who clears bit 3 of `(0x8070)` and the register bit is not shown by this code (?) |
+| K-CFLUSH | `0x5004e68a` returns at once; only from the call at `0x50040863` (return `0x5004086a`) and the store save's (return `0x5003f67e`; without S-NVRAM too since 2026-12-24, hle-gaps/4.4.md 4.4.17), also the returns a body's model entry lists (knob `cflush_returns`), those a stand-in answers for code it starts (H-WIFISTART's, the card's and the EXIF init's) and a patch's own flush (H-PATCHFLUSH); others raise; 4 calls per session from the first (check_nav group 2) | cache maintenance with a cross-core handshake: clears bit 1 (mask 2) of low-RAM `(0x8070)` (`0x5004e693..9a`), then loops while bit 3 (`btst 8` = mask 8) of it is set (`0x5004e69d..ac`); reads 1024 words each at `0x28a00000`/`0x28a80000`; sets bit 4 (mask 16) of a per-core register picked by `(0x8050)`: `0x98100000` for 0, `+ 0x400` for 1, `+ 0x800` for 2, `+ 0x1000` for any other value (`0x5004e6ce..0x5004e70e`, unmapped), and polls until that bit is clear again (`0x5004e716..27` for 0). Who clears bit 3 of `(0x8070)` and the register bit is not shown by this code (?) |
 | K-CRT-134D | `0x3ffe134d` returns the board's SCPU counter (`menu.mjs` `SCPU_CLOCK`: `0x98e000e8`; `0x98e00098` on the E144 family, whose window reads it: E144 `0x516824a1`, E137 `0x51462486`, D), as the window code does; from any caller | `call 0x3ffe134d; mov d0,(0x62965138)`; no other abs32 reference to `0x62965138`; per-core C-runtime window (lands mid-instruction at `0x5000236d`); the window code at `0x51a7034d` is `mov (0x98e000e8),d0; retf`, so the real call returns SCPU register `0xe8` (D, cores spec 8). E137 also reads it in an operating-time count that E143 and E144 stub out with a `retf` (E143 `0x5005a6db`, E144 `0x50050dc9`): `0x5004d531` adds the time since the start (`0x61f275f4`, kept by `0x5004d521`) to a NAND record at `0x40680000` through `0x50039157` when the counter has advanced, logs `0x19001003` when it went back and does nothing when it is equal; on the E144 family's board the lab's counter stands still (`emu/src/fw/board.mjs` scpu.ticks), so the start's count writes nothing (D; X, a probe of `0x50039157`); with a ticking counter E137's and E130's starts reach the NAND controller and stop there (X, 2026-10-23), so a NAND model comes first. S-NVRAM does not reach it: it sets the clock with its signature and runs the keeper `0x5004d521`, so the count finds no time gone (model-survey finding 173) |
 | S-SCPUDEV | the sub-CPU at the far end of PER_SCPU's link (`emu/src/lab/scpudev.mjs`, since 2026-10-23 in place of S-SCPU, which answered at the request API `0x5005cd17`, itself in place of S-SCPU-MSG): PER_SCPU runs natively (H-SCPUSTART) and carries each request as a frame over PER_SIO channel 2 (S-SIO2) and pins 102 / 103; the model answers per its firmware's handlers: `0x06` writes backup register 2, `0x86` reads it, `0x01` with status 0 sets the RTC and its valid flag (register 1) and with another status clears the flag, `0x81` answers the RTC or, without the flag, 2019-01-01 with status 10501. The requests' waits on the four SCPU flags `(0x6004315a/5c/5e/60)` run natively and return E_OK (observed at `0x5005a7f9`, `0x5005a85f`, `0x5012c87d`, `0x5012c8d3`). Any other command or word stops the session. Per session: `0x85 {2}` (PER_SCPU's start), `0x06 {2, 0x8000021c, 0}`, `0x01` with the reset date, `0x86 {2, 0}`, whose reply `1c020080` the reader `0x5005a86c` takes (X, `check_nav` STORE notes) | the transport and the handlers are D on both ends (hle-gaps/4.7.md 4.7.1, scpu spec 3); the sub-CPU acting at the MN's idle points (A-SCPUDEV-1), the zeros it shifts out while receiving, and its state across a reset are I |
 | S-FLASHSAVE | `0x503eee94` returns 0, as its own end does (`clr d0`, D; until 2026-12-26 d0 unchanged); only from the call at `0x503c5530` (return `0x503c5537`) and, where the lab follows them, the power-off's save (`power.mjs`) and the sleep's (`sleep.mjs`, `play.mjs`); others raise | a save of stores E and M to flash: it builds the request {mode 1, B 0, F 0, E 1, M 1, 0} (`0x503eeec3..d5`) for `0x50041f56`, whose mode 1 (`0x50041f7a..0x500420b6`) is the save path (success prints `FS.` `F1S.` `BS.` `ES.` `MS.`, strings `0x601151a4..b9`; loads print `lD`/`lR`). Per flagged store `0x5003f5dd` returns 0 if the RAM object equals the current flash slot (`0x50003881`), else picks the next slot (`0x5003f4ba`), copies, calls K-CFLUSH and programs the flash controller `0x98d01800` (unmapped; `0x5003d9da`/`0x5003d95c`). The DB init's last call on the blank path, its d0 discarded (`0x503c5537 mov a2,d0; ret`); skipping it loses nothing while persistence is not modelled |
 | S-PROP (extended) | property 4513 answered with the display device at return sites `0x503d72c5` and `0x503d2551` too, reached once the descriptor hash exists; the native value after init is 0 (pinned in `check_nav_notes.txt`) | `0x503d72c5` is a bit-4 test (`and 16,d0; cmp 16` at `0x503d72c5..cd`). `0x503d2551` is the raw property read in the setting-rule evaluator `0x503d23e7..0x503d25a6`: it compares exth(value) with the rule entry's s16 at (2,a2) (`0x503d2568..72`) and ANDs the entries of a group. All 11 rule entries for 4513 (`0x605c9e84`, `0x605c9eac`, `0x605c9ed4`, `0x605c9fdc`, `0x605c9ffc`, `0x605ca01c`, `0x605cce70..0x605ccee8`) require 4513 == 8, next to terms on 44, 1417, 453 (finder style) and 451. TFT (1) gives the same outcome as the native 0; EVF (8) makes the term true: in a 13-step EVF navigation run 2 of the 10 groups that read 4513 there evaluated true (TFT: 0 of 10; X, rule result a2 at `0x503d2585`). Which rules those are and what they change is ? |
 | S-PERSIST | experiment inputs written raw with `0x503ee412(id, value)` after the DB init and before GUI creation; each read back through the getter | stands in for a persisted store M (the store S-FLASHSAVE would save) that the lab cannot load: every listed id and every seed id checked has its data object in the M list (layout `0x600e6034`): 3009 kind 0x85e1, 1881 0x3e91, 1882 0x3ef1, 1883..1924 0x3f01..0x44a1, seeds 32 0x81d2, 21 0x8211, 115 0x9502 (`Settings.slot`); ids 3009 (one of the 18 language setting values), 1881, 1882, the cursor memories (the union of the tab table's +8 lists, 1883..1924, My Menu's 1920..1924 included; `persist_ids` in `menu.mjs`) and validated seeds; scalar descriptor ids only (the firmware's own lookup `0x503da999`, type != 6, value in the allowed list, no key selector at custom object +20, section 2); a raw set sends no notifications |
-| S-DIAL | `NavSession`: before a dial event the u16 counter at `0xa32daab4 + 16 * slot + 8` (+) or `+ 10` (-) is set to 1 | the reader `0x5014ba55..78` returns `(+10) - (+8)` and clears both; who increments them on a camera (the UI_IN scan) is ? |
+| S-DIAL | `NavSession`: before a dial event the u16 counter at `0xa32daab4 + 16 * slot + 8` (+) or `+ 10` (-) is set to 1 | the reader `0x5014ba55..78` returns `(+10) - (+8)` and clears both; on a camera the counter writer `0x5014bae6(dial id, signed delta)` increments them (D), called by the encoder reader `0x5014bd60` on IRQ 318; the player runs that path natively (H-ENCINIT, hle-gaps/4.7.md 4.7.41; input spec section 2) |
 | S-SCPU-CLOCK | the nav token `CLOCK:epoch`: one CPU store of 0xe8, from which the counter ticks on with lab time | a date on the page without the menu's date entry, which the firmware's own clock setting (`0x5012b7a7`) needs |
 
 The dial-table init `0x5014b7c7` runs natively (`(0xa32daab0) = 0x60223e3c[8 * movbu (0x97f00254)]`). Its input,
@@ -331,7 +336,7 @@ the clock cell; the counter ticks on from the epoch, and N4's page is drawn befo
 | C3 | step 5 reloads store F, the run's stop (STORE 2) | it saves stores E and M to flash (mode 1 of `0x50041f56`, the "S" prints); it is the blank path's last call and its result is unused: skipped (S-FLASHSAVE, named S-FLASHRELOAD in the design), the init returns |
 | C4 | the dial table is a harness assumption (EVENTS 4.3) | `0x5014b7c7` is self-contained and runs natively |
 | C5 | the SCPU model needs presets (B1B2) | the firmware writes reg0 = 0xa8 and e8 = 0 itself; a preset is only the clock input |
-| C6 | +4 is a retained flags register (STORE 3) | `0x5004e4f3` touches it, never reached in the lab: UNKNOWN |
+| C6 | +4 is a retained flags register (STORE 3) | UI_IN's key code word: read at `0x5004e501` (only for a boot key `0x01000003`), written at `0x5004e4f3` (0 by the key step, `0x01000006` by the key list copy); storage on the E143 board since UI_IN's module init runs natively (hle-gaps/4.7.md 4.7.17) |
 | C7 | element sign extension by kind bit 8 (STORE 1.3) | `btst 8,d3` tests mask 8 = kind bit 3 (`0x50041e84`); with bit 8, 161 (default 255, kind 0x9991) would read -1 |
 | C8 | S-FLASHRELOAD (now S-FLASHSAVE) return address `0x503c5534` (design) | the call at `0x503c5530` is 7 bytes: return `0x503c5537` |
 | C9 | descriptor type at +19 (design) | +17 (`0x503da6a5`) |

@@ -20,11 +20,12 @@ import { RuntimeError, ValueError } from '../src/lab/errors.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { Tables } from '../src/lab/play.mjs';
-import { Player, replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayC3dRefusal, replayLensRefusal, lensAsked, lensOption, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
-import { replayModelRefusal, replayFileRefusal, replayCards, replayPhotos } from '../src/lab/sessionfile.mjs';
+import { Player, replayPatchRefusal, replayTimeRefusal, replayCamappRefusal, replayC3dRefusal, replayDspRefusal, replayLvFramesRefusal, replayLensRefusal, lensAsked, lensOption, lensShown, batteryAsked, replayNvramRecord, replayCardKept } from '../src/lab/player.mjs';
+import { replayModelRefusal, replayFileRefusal, replayBatteryRefusal, replayCards, replayJpeg, replayJpegRefusal, replayPhotos } from '../src/lab/sessionfile.mjs';
 import { readScenePhoto } from './scenephoto.mjs';
 import { photoDoc } from '../src/lab/scenephoto.mjs';
 import { c3dRefusal } from '../src/lab/c3dnative.mjs';
+import { dspRefusal } from '../src/lab/dspmodel.mjs';
 import { nvramUnsupported } from '../src/lab/menu.mjs';
 import { nvramChoice, fileNvram } from './nvram.mjs';
 import { PlayApi } from '../src/lab/playapi.mjs';
@@ -44,7 +45,7 @@ import { installMemProbe } from './memprobe.mjs';
 import { stackOf } from '../checks/lib/errors.mjs';
 import { provision } from './firmware.mjs';
 import { blocksPresent } from './blobs.mjs';
-import { startOptions, startChange, patchFile, overFor, startArgv, startEnv } from './startopts.mjs';
+import { startOptions, startChange, patchFile, overFor, startArgv, startEnv, labAsked } from './startopts.mjs';
 
 export const PROG = 'play.mjs';
 const STARTED = Date.now();                // this start of the server: a restart by execve keeps the process id
@@ -81,14 +82,18 @@ export const ACTIONS = [
   { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },     // interrupt acceptance (src/lab/play.mjs)
   { opt: '--cpu3', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
   { opt: '--cpu1', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
-  { opt: '--mvr', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // MOV_COMMAND 1, 2 and 16 (src/lab/mvrec.mjs)
+  { opt: '--mvr', type: 'str', choices: ['stand-in', 'native', 'avm'], default: 'stand-in' },   // MOV_COMMAND 1, 2 and 16; avm: the AV middleware too (src/lab/mvrec.mjs)
   { opt: '--wifi', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the wireless manager on CPU 1 (src/lab/wifimgr.mjs)
-  { opt: '--lv-frames', type: 'str', choices: ['off', 'on'], default: 'off' },   // the through image's own frames (src/lab/take.mjs S-THRSRC)
+  { opt: '--lv-frames', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },   // the through image's own frames (src/lab/take.mjs S-THRSRC)
+  { opt: '--jpeg', type: 'str', choices: ['full', 'blocks'], default: 'full' },   // a picture's file: all its detail, or each 8 x 8 block its mean (src/lab/rec.mjs S-JPEGENC)
+  { opt: '--speaker-drc', type: 'str', choices: ['off', 'on'], default: 'off' },   // the sound IC's DRC on the speaker (src/lab/codecfx.mjs A-WM8946-4)
   { opt: '--loader', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the section loads by the firmware (src/lab/loader.mjs)
   { opt: '--c3d', type: 'str', choices: ['stand-in', 'model'], default: 'stand-in' },   // the C3D driver's own tasks and library (src/lab/c3dnative.mjs)
+  { opt: '--dsp', type: 'str', choices: ['stand-in', 'model'], default: 'stand-in' },   // Live ND's, Live GND's and LIVE COMP's DSP jobs by their own programs (src/lab/dspmodel.mjs)
+  { opt: '--af', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the phase AF's task on the lab's frames (src/lab/afnative.mjs)
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine-owned time (src/dev/sched.mjs; the default since 2026-12-03)
   { opt: '--insn-ns', type: 'int', default: null, metavar: 'NS' },                 // --time machine's rate (A-INSNTIME)
-  { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)
+  { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, E146 and E147, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
   { opt: '--creative-dial', type: 'int', default: null, metavar: 'K' },
   { opt: '--held', type: 'str', repeat: true, metavar: 'KEY' },
@@ -141,9 +146,13 @@ const CPU_FAULTS = { opt: '--cpu-faults', type: 'str', choices: ['strict', 'leni
 // lens asked for; list prints them and exits), OM_EMU_LENS_MODEL's value, over which it wins; the lab's env too, not
 // among session.json's args but its lens_model, which --replay asks for again (src/lab/player.mjs replayLensRefusal)
 const LENS = { opt: '--lens', type: 'str', metavar: 'KEY|none|list' };
-// --battery: the body's battery (src/lab/battery.mjs), OM_BATTERY's value, over which it wins; the lab's env too, not among
-// session.json's args (give it again with --replay)
-const BATTERY = { opt: '--battery', type: 'str', metavar: 'PERCENT[:RATE]|silent|empty' };
+// --battery: the body's battery (src/lab/battery.mjs), OM_BATTERY's value, over which it wins; the lab's env too, not
+// among session.json's args but its battery, which --replay asks for again (src/lab/sessionfile.mjs
+// replayBatteryRefusal). none: no battery given, whatever OM_BATTERY is. ownBattery: OM_BATTERY as the user has it,
+// which a restart finds again (batteryEnv)
+const BATTERY = { opt: '--battery', type: 'str', metavar: 'PERCENT[:RATE]|silent|empty|none' };
+let ownBattery;
+const batteryEnv = (env, value) => { const e = { ...env }; if ((value ?? null) === null) delete e.OM_BATTERY; else e.OM_BATTERY = value; return e; };
 // --scene-photo FILE (repeatable, with --replay): the user's picture a log's scene was (src/lab/scenephoto.mjs), which
 // the log names by its digests and does not hold; the lab's env too, not among session.json's args
 const SCENE_PHOTO = { opt: '--scene-photo', type: 'path', repeat: true, metavar: 'FILE' };
@@ -151,7 +160,7 @@ const SCENE_PHOTO = { opt: '--scene-photo', type: 'path', repeat: true, metavar:
 // non-enumerable patch, --main's file (null when not given) as the non-enumerable main, --nvram's value (null when
 // not given) as the non-enumerable nvram, --card's as card, the --card-put items as the non-enumerable card_put ([]
 // when none) and --loaded's as loaded, --sec-ready's as sec_ready, --cpu-faults' as cpu_faults, --lens's key ('' for none, null when
-// not given) as lens, the --scene-photo files as scene_photo.
+// not given) as lens, the --scene-photo files as scene_photo, whether --jpeg was given as jpeg_asked.
 export function parsePlayArgs(argv) {
   const r = parseArgs(PROG, argv, [...ACTIONS, PATCH, MAIN, NVRAM, CARD, CARD_PUT, LOADED, SEC_READY, CPU_FAULTS, LENS, BATTERY, SCENE_PHOTO]);
   if (r.scene_photo.length && r.replay === null) r.error('--scene-photo goes with --replay (in the page, the scene panel takes a picture)');
@@ -170,10 +179,11 @@ export function parsePlayArgs(argv) {
   Object.defineProperty(a, 'sec_ready', { value: r.sec_ready });
   Object.defineProperty(a, 'cpu_faults', { value: r.cpu_faults });
   Object.defineProperty(a, 'scene_photo', { value: r.scene_photo });
+  Object.defineProperty(a, 'jpeg_asked', { value: argv.some((v) => /^--jpeg(=|$)/.test(v)) });
   let lens = null;
   if (r.lens !== undefined && r.lens !== null) try { lens = r.lens === 'list' ? r.lens : lensKeyOf(r.lens); } catch (e) { r.error(`--lens ${e.message}`); }
   Object.defineProperty(a, 'lens', { value: lens });
-  if (r.battery !== undefined && r.battery !== null) try { batteryOf(r.battery); } catch (e) { r.error(`--${e.message}`); }
+  if (r.battery !== undefined && r.battery !== null && r.battery !== 'none') try { batteryOf(r.battery); } catch (e) { r.error(`--${e.message}`); }
   Object.defineProperty(a, 'battery', { value: r.battery ?? null });
   for (const x of ACTIONS) {
     const k = x.opt.slice(2).replaceAll('-', '_');
@@ -182,6 +192,12 @@ export function parsePlayArgs(argv) {
   a.no_wait_on_error = false;
   if (a.replay) a.idle = 'off';
   return a;
+}
+// --jpeg under --replay: the log's own where the user names none, put into the options a; the reason to refuse the one
+// the user gave where the log has another, or null (src/lab/sessionfile.mjs)
+export function takeReplayJpeg(a, text) {
+  if (!a.jpeg_asked) a.jpeg = replayJpeg(a.replay, text) ?? a.jpeg;
+  return replayJpegRefusal(a.replay, text, a.jpeg);
 }
 const strftime = (d) => {
   const p = (n) => String(n).padStart(2, '0');
@@ -207,7 +223,8 @@ export async function main(argv) {
     return 0;
   }
   if (a.lens !== null) process.env.OM_EMU_LENS_MODEL = a.lens;
-  if (a.battery !== null) process.env.OM_BATTERY = a.battery;
+  ownBattery = process.env.OM_BATTERY;
+  if (a.battery === 'none') delete process.env.OM_BATTERY; else if (a.battery !== null) process.env.OM_BATTERY = a.battery;
   const fw = await provision(PROG);     // the model's firmware on first use; nothing printed when it is there
   if (fw) return fw;
   // --patch (or --main): read, parsed and verified against the stock blocks here, before the server starts; the lab
@@ -240,11 +257,16 @@ export async function main(argv) {
   if (a.replay) {
     try { replayText = fs.readFileSync(a.replay, 'utf8'); } catch { /* the Player's read raises it */ }
   }
+  const whyJpeg = replayText === null ? null : takeReplayJpeg(a, replayText);      // (before the Player's own check of it)
   // a log of another model or firmware release, one without its first inputs, and a saved session under other options
   // (src/lab/sessionfile.mjs, the Player's too)
   const whyFile = replayText === null ? null : replayModelRefusal(a.replay, replayText) ?? replayFileRefusal(a.replay, replayText, a, lensOption({}));
   if (whyFile !== null) {
     report(`${PROG}: ${whyFile}`);
+    return 1;
+  }
+  if (whyJpeg !== null) {
+    report(`${PROG}: ${whyJpeg}`);
     return 1;
   }
   if (a.replay && !patches) {
@@ -272,11 +294,22 @@ export async function main(argv) {
     report(`${PROG}: ${whyC3d}`);
     return 1;
   }
+  // and of a session whose session.json names another --lv-frames (replayLvFramesRefusal, the Player's too)
+  const whyLvFrames = replayText === null ? null : replayLvFramesRefusal(a.replay, replayText, a.lv_frames);
+  if (whyLvFrames !== null) {
+    report(`${PROG}: ${whyLvFrames}`);
+    return 1;
+  }
+  // and of a session whose session.json names another --dsp; and --dsp model on a body or with a --cpu1, --cpu2 or --take that does not do
+  const whyDsp = (replayText === null ? null : replayDspRefusal(a.replay, replayText, a.dsp)) ?? dspRefusal(a.dsp, a.cpu1, a.cpu2, a.take);
+  if (whyDsp !== null) {
+    report(`${PROG}: ${whyDsp}`);
+    return 1;
+  }
   // --c3d model on a body, with a --cpu1 or without a .BIN that does not do: the session would refuse it (PlaySession,
   // the lab worker's loadNandBin), after the server's start
   if (a.c3d === 'model') {
-    let why = c3dRefusal(a.c3d, a.cpu1);
-    if (why === null) try { await loadNandBin({ any: true }); } catch (e) { why = `--c3d model: ${e.message}`; }
+    const why = c3dRefusal(a.c3d, a.cpu1) ?? (await wholeNand(a)).why ?? null;
     if (why !== null) {
       report(`${PROG}: ${why}`);
       return 1;
@@ -286,6 +319,12 @@ export async function main(argv) {
   const whyLens = replayText === null ? null : replayLensRefusal(a.replay, replayText, lensAsked({}));
   if (whyLens !== null) {
     report(`${PROG}: ${whyLens}`);
+    return 1;
+  }
+  // and of one that names another battery, or none (replayBatteryRefusal, the Player's too)
+  const whyBattery = replayText === null ? null : replayBatteryRefusal(a.replay, replayText, batteryAsked({}));
+  if (whyBattery !== null) {
+    report(`${PROG}: ${whyBattery}`);
     return 1;
   }
   // the user's pictures the log's scenes were: what the log says of them, and the files given for them, each of which
@@ -418,12 +457,13 @@ export async function main(argv) {
   };
   // GET and POST /api/start: the start options a restart on the same model changes (startopts.mjs), checked as a start
   // checks them before this session stops: the patch against the stock blocks, the kept settings and card with
-  // keptStart, the card's size against the card in use too (its file may not have been written yet). --out and --replay
+  // keptStart, the card's size against the card in use too (its file may not have been written yet), and an option the lab
+  // itself may refuse beside the session's others (startopts.mjs lab) in a process of its own. --out and --replay
   // refuse them as they refuse a lens. {bad}, {reason}, {same: true} for the session's own, or {} (taken)
   const own = { a, base: parsePlayArgs(ownArgv), nv, cd, patched: over['--patch'] ? path.basename(over['--patch']) : null };
   const startDoc = () => ({ started: STARTED, options: startOptions(own), refused: typeof process.execve !== 'function' ? 'this node cannot restart the play server (process.execve: not on Windows): stop it and start it with other options'
     : a.out !== null || a.replay !== null ? `a session with ${a.out !== null ? '--out' : '--replay'} keeps its start options: start ${PROG} again` : null });
-  const onStart = (body) => {
+  const onStart = async (body) => {
     if (pending() !== null) return { reason: `already switching to ${pending()}` };
     const { refused } = startDoc(), ch = startChange(body, own, over);
     if (ch.bad) return ch;
@@ -454,14 +494,22 @@ export async function main(argv) {
     if (body.card && !k.cd.file) return no(k.cd.line.replace(/^play: /, ''));
     if (size && k.cd.file && k.cd.file === cd.file && cardSectors(size) !== cardNow) return no(`the kept card ${cd.file} is a card of ${cardNow / cardSectors(1)} GiB, and the size asked for is ${cardGiB(size)} GiB (keep no card, for a blank one of that size)`);
     if (a.card_put.length && k.cd.file !== cd.file) return no(`the session was started with --card-put, whose files are on ${cd.file}, and with that patch the card is ${k.cd.file}`);
+    if (labAsked(ch.changed)) {
+      trying = 'with other start options';
+      const why = await labLoads(MODEL, next, { env: startEnv(ch.over), build: sum });
+      trying = null;
+      if (why) return no(why);
+    }
     startTo = ch.over;
     stays = [k.nv.file, k.cd.file];
     return {};
   };
   // the options the lab worker's environment gives it (labworker.mjs, src/lab/play.mjs lens_option), for the page's
-  // session line (GET /api/session): fixed for the process, set in the environment before the start
-  const lensModel = process.env.OM_EMU_LENS_MODEL ? lensOf(process.env.OM_EMU_LENS_MODEL) : null;     // (an unknown key stops the start)
-  const session = { host: 'node', lens: process.env.OM_EMU_LENS || 'native', lens_model: lensModel?.key ?? null, lens_name: lensModel?.name ?? null, nvram: replayNvram ? `the log ${a.replay}` : nv.file,
+  // session line (GET /api/session): fixed for the process, set in the environment before the start. A lens asked for on
+  // a body with its lens built in is not on it (lensAsked: null); the environment keeps it for a switch back
+  const lensKey = lensAsked({}), lensModel = lensKey !== null ? lensOf(lensKey) : null;     // (an unknown key stops the start)
+  const session = { host: 'node', lens: lensShown(process.env.OM_EMU_LENS), lens_model: lensModel?.key ?? null, lens_name: lensModel?.name ?? null, nvram: replayNvram ? `the log ${a.replay}` : nv.file,
+    ...(process.env.OM_BATTERY !== undefined ? { battery: process.env.OM_BATTERY } : {}),
     card: cd.file, card_size: process.env.OM_EMU_CARD_SIZE ? cardGiB(process.env.OM_EMU_CARD_SIZE) : null,
     ...(overlay ? { patch: overlay.summary } : {}) };
   overlay = null;                      // the worker makes its own blocks (patches)
@@ -603,13 +651,15 @@ export function keptStart(a, { build = null, own = null, size = process.env.OM_E
 // that asks before it restarts on this model. What it keeps (keptStart), then what the lab worker would meet before a
 // lab is made: the second slot's card, the Player's and the session's own refusals of an option this body does not take
 // (--device evf, --hdmi on, OM_EMU_CARD2 and the others), which there end the worker or leave the page without a session
-export function startRefusal(a, own) {
-  const { refuse, cd } = keptStart(a, { own });
+// more: what else the lab worker would give the session (labLoads: the whole NAND for --c3d model). build: the patched
+// build's name for its kept files (buildOf), null without a patch
+export function startRefusal(a, own, more = {}, build = null) {
+  const { refuse, cd } = keptStart(a, { own, build });
   if (refuse) return refuse;
   try {
     const second = secondCard(process.env.OM_EMU_CARD2, process.env.OM_EMU_CARD2_SIZE, cd.file);
     second.card2?.open();
-    new Player(a, { rom: loadImage(), createHash, ...second, ...scpuEnv() }).new_session();
+    new Player(a, { rom: loadImage(), createHash, ...second, ...scpuEnv(), ...more }).new_session();
   } catch (e) {
     if (e instanceof TypeError || e instanceof ReferenceError) throw e;     // a bug, not a refusal
     return e.message;
@@ -617,17 +667,24 @@ export function startRefusal(a, own) {
   return null;
 }
 
+// The .BIN's whole NAND for --c3d model: {nand}, or {why} (no .BIN, or not the pinned one); {} for a session without it
+export async function wholeNand(a) {
+  if (a.c3d !== 'model' || c3dRefusal(a.c3d, a.cpu1) !== null) return {};
+  try { return { nand: await loadNandBin({ any: true }) }; } catch (e) { return { why: `--c3d model: ${e.message}` }; }
+}
+
 // Whether a start on a model would come up: a child node imports this module and the worker's Player there as
 // bin/play.mjs does (host/modelarg.mjs importLab), so a model that throws at import (src/fw/board.mjs: a board fact its family
 // lacks) is refused while this session runs instead of killing the re-executed server; so is one that a start with
-// these options would refuse (startRefusal). null, or the child's refusal.
-function labLoads(code, a) {
+// these options would refuse (startRefusal). null, or the child's refusal. env: what the restart puts over this process's
+// environment (startEnv: the card's size); build: startRefusal's. Both as the restart has them, or another start is tried
+function labLoads(code, a, { env = {}, build = null } = {}) {
   const lab = (u) => `await importLab(${JSON.stringify(PROG)}, ${JSON.stringify(new URL(u, import.meta.url).href)})`;
   const src = `import { importLab } from ${JSON.stringify(new URL('./modelarg.mjs', import.meta.url).href)};` +
-    `const { startRefusal } = ${lab('./playcli.mjs')};` +
-    `const refuse = startRefusal(${JSON.stringify({ ...a, nvram: a.nvram, card: a.card })}, ${process.pid}); if (refuse) { process.stderr.write(refuse.replaceAll('\\n', ' ')); process.exitCode = 1; }`;
+    `const { startRefusal, wholeNand } = ${lab('./playcli.mjs')};` +
+    `const a = ${JSON.stringify({ ...a, nvram: a.nvram, card: a.card })}, whole = await wholeNand(a), refuse = whole.why ?? startRefusal(a, ${process.pid}, whole, ${JSON.stringify(build)}); if (refuse) { process.stderr.write(refuse.replaceAll('\\n', ' ')); process.exitCode = 1; }`;
   return new Promise((resolve) => {
-    const c = spawn(process.execPath, ['--input-type=module', '-e', src], { env: { ...process.env, OM_EMU_MODEL: code }, stdio: ['ignore', 'ignore', 'pipe'] });
+    const c = spawn(process.execPath, ['--input-type=module', '-e', src], { env: { ...batteryEnv(process.env, a.battery === 'none' ? null : a.battery ?? ownBattery), ...env, OM_EMU_MODEL: code }, stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';
     c.stderr.on('data', (d) => { err += d; });
     c.on('error', (e) => resolve(`${code}: ${e.message}`));
@@ -649,5 +706,5 @@ async function restart(srv, argv, code, over, token, what, cardPut = null) {
   say(`play: ${what}`);
   await new Promise((resolve) => process.stdout.write('', resolve));
   process.execve(process.execPath, [process.execPath, ...process.execArgv, process.argv[1], ...startArgv(argv, over), '--model', code],
-    { ...process.env, ...startEnv(over), OM_EMU_PLAY_TOKEN: token, OM_EMU_PLAY_OVER: JSON.stringify({ argv, over }), ...(cardPut ? { OM_EMU_CARD_PUT_DONE: cardPut } : {}) });
+    { ...batteryEnv(process.env, ownBattery), ...startEnv(over), OM_EMU_PLAY_TOKEN: token, OM_EMU_PLAY_OVER: JSON.stringify({ argv, over }), ...(cardPut ? { OM_EMU_CARD_PUT_DONE: cardPut } : {}) });
 }

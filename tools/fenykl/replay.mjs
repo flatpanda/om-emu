@@ -1,6 +1,6 @@
 // Differential replay: rec_plugin.py's recording of fenykl's own runs (log.jsonl) on the JS port in
 // emu/src/dev/fenykl/: every call from the same state must give the Python's result and state. Usage: node
-// tools/fenykl/replay.mjs log.jsonl [max-report]
+// tools/fenykl/replay.mjs log.jsonl [max-report]. Exits 1 when a call differs or the log holds none.
 import fs from 'node:fs';
 import readline from 'node:readline';
 const P = new URL('../../emu/src/dev/fenykl/', import.meta.url).href;
@@ -121,3 +121,5 @@ for await (const line of rl) {
 console.log(stats);
 let n = 0; for (const [t, d] of bad) { if (n++ >= MAXREP) break; console.log(`- ${t}\n    ${d}`); }
 console.log(`${bad.size} tests with a mismatch`);
+if (!stats.ok && !stats.bad) console.log('nothing was replayed: the log holds no call');
+if (stats.bad || !stats.ok) process.exitCode = 1;

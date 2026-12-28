@@ -128,17 +128,18 @@ function digestBlock(k, dir, done) {
     done();
   });
 }
-let stopping = false;
-const stop = (sig) => {
-  if (stopping) return;
-  stopping = true;
+// The blocks run in sessions of their own, which neither a signal to this process nor its terminal's hangup reaches: every
+// way this process ends stops those still running. Node ends on SIGTERM and SIGHUP without 'exit' unless they are handled
+let stopped = false;
+const stop = () => {
+  if (stopped) return;
+  stopped = true;
   for (const r of runs) if (r && !r.exit && r.child.pid) { try { process.kill(-r.child.pid, 'SIGTERM'); } catch { /* gone */ } }
-  fs.rmSync(tmp, { recursive: true, force: true });
-  if (cover) fs.rmSync(cover, { recursive: true, force: true });
-  process.exit(sig === 'SIGINT' ? 130 : 143);
+  // (a block may still write there while it ends)
+  for (const dir of [tmp, cover]) if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 };
-process.on('SIGINT', () => stop('SIGINT'));
-process.on('SIGTERM', () => stop('SIGTERM'));
+process.on('exit', stop);
+for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { stop(); process.exit(code); });
 
 const write = (s) => { if (s) process.stdout.write(s.endsWith('\n') ? s : s + '\n'); };
 let next = 0, failed = 0;
@@ -188,7 +189,7 @@ if (writeTimes) {
     }
     const table = Object.fromEntries(names.filter((x) => x in t).map((x) => [x, t[x]]));
     fs.writeFileSync(TIMES_FILE, JSON.stringify(table, null, 1) + '\n');
-    console.error(`test-all: ${Object.keys(table).length} block times written to ${path.relative(process.cwd(), TIMES_FILE.pathname)}`);
+    console.error(`test-all: ${Object.keys(table).length} block times written to ${path.relative(process.cwd(), fileURLToPath(TIMES_FILE))}`);
   }
 }
 if (recording) {
@@ -198,7 +199,7 @@ if (recording) {
     const old = changed >= 0 ? readRecord(fs.readFileSync(RECORD_FILE, 'utf8')) : null, rec = makeRecord(names, digests, tree, old);
     fs.writeFileSync(RECORD_FILE, recordText(rec));
     const out = [...digests].filter(([, d]) => !d).map(([b]) => b);
-    console.error(`test-all: the record of ${rec.blocks.length} blocks written to ${path.relative(process.cwd(), RECORD_FILE.pathname)}, ${digests.size} of them of this run${out.length ? `; without those that failed: ${out.join(', ')}` : ''}`);
+    console.error(`test-all: the record of ${rec.blocks.length} blocks written to ${path.relative(process.cwd(), fileURLToPath(RECORD_FILE))}, ${digests.size} of them of this run${out.length ? `; without those that failed: ${out.join(', ')}` : ''}`);
   }
   fs.rmSync(cover, { recursive: true, force: true });
 }

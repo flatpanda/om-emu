@@ -9,6 +9,7 @@
 //   orb -m om-emu node tools/m4-oracle/oracle.mjs --case SEED      (one case's two results in full)
 // --record writes QEMU's results of the compared cases as test/fixtures/m4_vectors.json's format (test_m4.mjs).
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -22,10 +23,21 @@ const N = Number(opt('--cases', '2000')), SEED = Number(opt('--seed', '1')), SHO
 const RECORD = opt('--record', null), PORT = Number(opt('--port', String(12000 + (process.pid % 2000))));
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'm4oracle-'));
-process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+// QEMU goes with this process however it ends (a request that throws, a signal), or it would keep the port
+let qemu;
+process.on('exit', () => { qemu?.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => process.exit(128 + os.constants.signals[s]));
+const fail = (why) => { console.error(`oracle.mjs: ${why}`); process.exit(2); };
+// the port must be free: the client would else talk to whatever listens there, an older QEMU for one
+await new Promise((res) => {
+  const probe = net.createServer().once('error', (e) => fail(`port ${PORT}: ${e.message}`));
+  probe.listen(PORT, '127.0.0.1', () => probe.close(res));
+});
 fs.writeFileSync(path.join(dir, 'boot.bin'), bootImage());
-const qemu = spawn('qemu-system-arm', ['-M', 'mps2-an386', '-cpu', 'cortex-m4', '-nographic', '-monitor', 'none', '-serial', 'none',
+qemu = spawn('qemu-system-arm', ['-M', 'mps2-an386', '-cpu', 'cortex-m4', '-nographic', '-monitor', 'none', '-serial', 'none',
   '-S', '-gdb', `tcp:127.0.0.1:${PORT}`, '-kernel', path.join(dir, 'boot.bin')], { stdio: ['ignore', 'ignore', 'inherit'] });
+qemu.on('error', (e) => fail(e.message));
+qemu.on('exit', (code, signal) => fail(`qemu-system-arm ended early (${signal ?? code})`));
 const version = execFileSync('qemu-system-arm', ['--version'], { encoding: 'utf8' }).split('\n')[0];
 const rsp = await Rsp.connect(PORT);
 
@@ -53,6 +65,7 @@ await monitor('system_reset');
 await prologue({ psp: WINDOW + 0x800, basepri: 0xff, primask: 0, control: 0, msp: WINDOW + 0x1000 });
 const basepriFF = await rsp.readReg(47) & 0xff;
 const prioBits = 8 - Math.log2((~basepriFF & 0xff) + 1);
+if (!Number.isInteger(prioBits) || prioBits < 1) throw new Error(`BASEPRI reads ${hex(basepriFF)} after 0xff: no number of priority bits gives it`);
 
 async function runQemu(kase) {
   const st = initialState(kase.seed);
@@ -64,7 +77,7 @@ async function runQemu(kase) {
   await prologue(st);
   const r = Int32Array.from(st.r); r[15] = CODE;
   await rsp.writeAll(regsHex(r, st.xpsr));
-  for (let i = 0; i < 16; i++) await rsp.request(`P${(26 + i).toString(16)}=${hexBytes(new Uint8Array(new Int32Array([st.s[2 * i], st.s[2 * i + 1]]).buffer))}`);
+  for (let i = 0; i < 16; i++) await rsp.writeHex(26 + i, hexBytes(new Uint8Array(new Int32Array([st.s[2 * i], st.s[2 * i + 1]]).buffer)));
   await rsp.writeReg(42, st.fpscr);
   const end = endOf(kase);
   await rsp.breakAt(end);
@@ -74,7 +87,7 @@ async function runQemu(kase) {
   const regs = []; for (let k = 0; k < 17; k++) regs.push(le32(g.slice(8 * k, 8 * k + 8)));
   const sys = []; for (const n of [43, 44, 45, 46, 47, 48]) sys.push(await rsp.readReg(n));
   const s = [];
-  for (let i = 0; i < 16; i++) { const h = await rsp.request(`p${(26 + i).toString(16)}`); s.push(le32(h.slice(0, 8)), le32(h.slice(8, 16))); }
+  for (let i = 0; i < 16; i++) { const h = await rsp.readHex(26 + i, 16); s.push(le32(h.slice(0, 8)), le32(h.slice(8, 16))); }
   const fpscr = await rsp.readReg(42);
   const win = await rsp.readMem(WINDOW, WSIZE);
   const fsr = await rsp.readMem(0xe000ed28, 8);
@@ -98,7 +111,7 @@ if (ONE !== null) {                          // one case's two results in full
     console.log('QEMU', JSON.stringify(view(q)));
     console.log(differ(q, js));
   }
-  rsp.close(); qemu.kill(); process.exit(0);
+  rsp.close(); process.exit(0);
 }
 const drops = new Map(), perEnc = new Map(), bad = [], recorded = [];
 let compared = 0;
@@ -127,7 +140,7 @@ if (RECORD) {
   fs.writeFileSync(RECORD, JSON.stringify({ about: 'Cortex-M4 differential vectors: generated cases (tools/m4-oracle/gen.mjs; initial state from emu/test/m4cases.mjs initialState(seed)) and QEMU\'s end state for each', qemu: version, machine: 'mps2-an386', prioBits, cases: recorded }) + '\n');
   console.log(`recorded ${recorded.length} cases to ${RECORD}`);
 }
-rsp.close(); qemu.kill();
+rsp.close();
 process.exit(bad.length ? 1 : 0);
 
 // the fixture's form of a result: the changed r0..r14 and S registers as [index, value], pc, the system registers, the

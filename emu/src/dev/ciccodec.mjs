@@ -141,3 +141,34 @@ export function packRow(px, from, data, at, width) {
     data[at + 15] = 0;
   }
 }
+// The same at 14 bits: nine pixels in 16 bytes, two bits unused (the unit's 18 pixels in 32 bytes, E146 0x51021063, D;
+// nine a 16-byte line by REC's own division 128 / 14, E146 0x5052eb08..0x5052eb0d, D), from bit 0 on, the first pixel
+// lowest.
+//   A-RAWFRAME-2 (I) that order: the 12-bit frame's (A-RAWFRAME-1) with nine for ten, and what the image engine of the
+//                body before takes as its format of nine a line, as atx measured it on a camera (fenykl/tables.mjs
+//                LOAD_FORMATS 9). Who writes and who reads such a frame are the DSP and this unit, both the lab's: no CPU
+//                code unpacks one, and no file shows the order (docs/hle-gaps/4.3.md 4.3.118)
+export const PACK14 = { pixels: 9, bytes: 16 };
+export function unpackRow14(data, at, px, to, width) {
+  for (let x = 0; x < width; at += PACK14.bytes) {
+    for (let k = 0, o = at, acc = 0, have = 0; k < 9; k++, x++) {
+      while (have < 14) { acc |= data[o++] << have; have += 8; }
+      px[to++] = acc & 0x3FFF; acc >>>= 14; have -= 14;
+    }
+  }
+}
+export function packRow14(px, from, data, at, width) {
+  for (let x = 0; x < width; at += PACK14.bytes) {
+    let o = at, acc = 0, have = 0;
+    for (let k = 0; k < 9; k++, x++) {
+      acc |= px[from++] << have; have += 14;
+      while (have >= 8) { data[o++] = acc; acc >>>= 8; have -= 8; }
+    }
+    data[o] = acc;
+  }
+}
+// a frame's packing by its depth, of whole rows: {pixels and bytes of a line, unpack(data, px), pack(px, data)}
+export const packing = (bits) => bits === 14
+  ? { ...PACK14, unpack: (data, px) => unpackRow14(data, 0, px, 0, px.length), pack: (px, data) => packRow14(px, 0, data, 0, px.length) }
+  : { ...PACK12, unpack: (data, px) => unpackRow(data, 0, px, 0, px.length), pack: (px, data) => packRow(px, 0, data, 0, px.length) };
+export const rowBytes = ({ stride, bits = 12 }) => { const P = bits === 14 ? PACK14 : PACK12; return stride / P.pixels * P.bytes; };

@@ -61,7 +61,8 @@ export async function sysWdtSession(seconds = 13) {
   {
     const pl = open('off'), wd = pl.session.lab.sim.m.devices.scpu.watchdog;
     try {
-      ok(wd.word === 0 && wd.last === null && !pl.stand_ins_in_use().includes('H-SYSWDT'), `without the option: the time word ${wd.word}, no kick`);
+      const r = run(pl, 11);                       // past the 10 s after which a watchdog started at the boot would end it
+      ok(r.error === null && r.kicks.length === 0 && wd.word === 0 && wd.last === null && wd.out === null && !pl.stand_ins_in_use().includes('H-SYSWDT'), `without the option, 11 s: the time word ${wd.word}, ${r.kicks.length} kicks, ${r.error ?? 'no end'}`);
     } finally { pl.close_session(); }
   }
   return { checks, bad };

@@ -82,15 +82,28 @@ export class Rsp {
       if (r !== 'OK') throw new Error(`gdbstub: write 0x${(addr + o).toString(16)}: ${r}`);
     }
   }
-  async readReg(n) { return le32(await this.request(`p${n.toString(16)}`)); }
-  async writeReg(n, v) {
-    const r = await this.request(`P${n.toString(16)}=${hexBytes(u32bytes(v))}`);
-    if (r !== 'OK') throw new Error(`gdbstub: write register ${n}: ${r}`);
+  // one register's value as the stub's hex digits. A refusal (`E14`) or an empty reply (not supported) is an error: le32
+  // would make a value of either (0x4e1, 0)
+  async readHex(n, digits) {
+    const r = await this.request(`p${n.toString(16)}`);
+    if (r.length !== digits || !/^[0-9a-f]+$/i.test(r)) throw new Error(`gdbstub: read register ${n}: ${r || 'not supported'}`);
+    return r;
   }
-  async readAll() { return await this.request('g'); }
+  async readReg(n) { return le32(await this.readHex(n, 8)); }
+  async writeHex(n, digits) {
+    const r = await this.request(`P${n.toString(16)}=${digits}`);
+    if (r !== 'OK') throw new Error(`gdbstub: write register ${n}: ${r || 'not supported'}`);
+  }
+  async writeReg(n, v) { await this.writeHex(n, hexBytes(u32bytes(v))); }
+  // `g`: r0..r15 and xPSR at least
+  async readAll() {
+    const r = await this.request('g');
+    if (r.length < 17 * 8 || !/^[0-9a-f]+$/i.test(r)) throw new Error(`gdbstub: g: ${r.slice(0, 8) || 'not supported'}`);
+    return r;
+  }
   async writeAll(hex) { const r = await this.request(`G${hex}`); if (r !== 'OK') throw new Error(`gdbstub: G: ${r}`); }
   async breakAt(a) { const r = await this.request(`Z0,${a.toString(16)},2`); if (r !== 'OK') throw new Error(`gdbstub: Z0 0x${a.toString(16)}: ${r}`); }
-  async unbreak(a) { await this.request(`z0,${a.toString(16)},2`); }
+  async unbreak(a) { const r = await this.request(`z0,${a.toString(16)},2`); if (r !== 'OK') throw new Error(`gdbstub: z0 0x${a.toString(16)}: ${r}`); }
   close() { this.sock.destroy(); }
 }
 

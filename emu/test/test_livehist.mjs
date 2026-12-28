@@ -6,9 +6,11 @@
 //                    camapp 1, on the TFT, at INFO's histogram view: without a live view the driver's own bins and no
 //                    other column; with S-SCENE's the struct the GUI reads back holds the bins counted here from the
 //                    composite of IMG1 alone, over the picture and over an eighth of it in the middle, and each column
-//                    of the box has their height; a darker and a brighter scene at a fixed exposure move them, with no
-//                    key pressed. Negative control: the mutant hist-unfilled (S-TRAACK's answer as it was) leaves the
-//                    words the GUI's stack had, and the box solid, or empty where OSD_DRAW_CPU2's code draws it
+//                    of the box has their height (on E143 as the GUI's own layer holds it; on E146, E147 and E148 the
+//                    box is blended over the picture and only that it was drawn is checked); a darker and a brighter scene
+//                    at a fixed exposure move them, with no key pressed. Negative control: the mutant hist-unfilled
+//                    (S-TRAACK's answer as it was) leaves the words the GUI's stack had, and the box solid, or empty
+//                    where OSD_DRAW_CPU2's code draws it
 //   livehistNative   (firmware, E143) the bins of control camapp 1 are the ones the firmware reads from the VSC's
 //                    histogram unit under control camapp 3, for the same scene and for none
 //   node emu/test/test_livehist.mjs [--units] [--session] [--native]      (OM_EMU_MODEL=a body for the session)
@@ -31,8 +33,10 @@ const HEIGHTS = {
   })),
 };
 // These have the box on the first screen, elsewhere and blended over the picture (E143 at 4, 110, E148 at 4, 90), so its
-// columns are not read here (test_hist.mjs has the same code's on CPU 2)
+// columns are not read from the composite: E143's are read from the GUI's own layer (planeColumns), the others' are not
 const BLENDED = new Set(['E143', 'E146', 'E147', 'E148']);
+// E143: the GUI's copy of its drawHistogram request and the layer's plane (test_hist.mjs has where they are read)
+const DRAW_REQ = 0xA33EB558, OSD2_SADR = 0x3A0, OSD_STRIDE = 1664;
 const WHITE = 0x8080FE, GREEN = 0x152B95;
 // the bodies that start under a first screen the keys leave (the TGs' card and clock ones)
 const CLOCK = ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'];
@@ -102,6 +106,24 @@ function columns([W, , px]) {
   }
   return out;
 }
+// E143's box in the GUI's layer, where OSD_DRAW_CPU2 drew it: [the box's columns that are not the two series' heights
+// and colours, [column, row from the bottom, value] of the first pixel that is not, and the pixels of its bars]
+function planeColumns({ lab }, D, [main, second]) {
+  const r = lab.sim.read(DRAW_REQ, 36), q = (o) => r[o] | r[o + 1] << 8, [x0, y0, w, h, n] = [4, 6, 8, 10, 24].map(q), limits = [q(26), q(28)];
+  const base = (lab.sim.m.devices.vsc.ch[D.DEVICE.tft.channel].m[OSD2_SADR / 4] << 4) >>> 0, px = lab.sim.read(base + OSD_STRIDE * y0, OSD_STRIDE * h), wrong = [], above = new Set();
+  let bars = 0;
+  for (let x = 0; x < w; x++) {
+    const b = Math.floor(x * n / w), top = Math.floor(second[b] * h / FULL), all = Math.max(top, Math.floor(main[b] * h / FULL)), c = r[b < limits[0] ? 31 : b < limits[1] ? 32 : 33];
+    let first = null;
+    for (let k = 0; k < h; k++) {
+      const v = px[OSD_STRIDE * (h - 1 - k) + x0 + x];
+      if (k >= all) above.add(v); else { bars += 1; if (v !== (k < top ? r[34] : c)) first ??= [x, k, v]; }
+    }
+    if (first) wrong.push(first);
+  }
+  if (above.size !== 1 || [31, 32, 33, 34].some((o) => above.has(r[o])) || w !== 256 || h !== 63 || n !== BINS) wrong.push(['above the bars', [...above], 'the box', w, h, n]);
+  return { wrong, bars };
+}
 // the columns that are not the two series' heights. The first and the last bin's are left out: they have warning
 // colours of their own in some views (E143 0x5101601a, 0x5101602f, D)
 const wrongColumns = (cols, [main, second], how) => cols.map(([n, green], k) => {
@@ -140,19 +162,34 @@ export async function livehistSession() {
       if (mutant) {
         const stack = got.slice(1).flat().filter((x) => x > FULL).length;
         ok(J(got) === J(before) && stack > BINS, `${who}: the struct keeps the words of the caller's stack: ${stack} are no bins, ${J(got[1].slice(0, 8).map((x) => x.toString(16)))}`);
-        const n = BLENDED.has(MODEL) ? 0 : columns(frame()).filter(([k]) => k === 48).length;
-        ok(n === (SHOOT_HIST.osd ? 0 : BOX.w) && (lh.unfilled > 0) === !!SHOOT_HIST.osd, `${who}: ${n} of the box's ${BOX.w} columns are solid, ${lh.unfilled} draws not made`);
+        if (MODEL === 'E143') {
+          const { wrong } = planeColumns(t, D, [own, own].map((x) => x.map(() => 0)));
+          ok(!wrong.length && lh.unfilled > 0, `${who}: the box is empty, ${lh.unfilled} draws not made: ${J(wrong.slice(0, 5))}`);
+        } else if (BLENDED.has(MODEL)) ok(lh.unfilled > 0, `${who}: ${lh.unfilled} draws not made`);
+        else {
+          const n = columns(frame()).filter(([k]) => k === 48).length;
+          ok(n === (SHOOT_HIST.osd ? 0 : BOX.w) && (lh.unfilled > 0) === !!SHOOT_HIST.osd, `${who}: ${n} of the box's ${BOX.w} columns are solid, ${lh.unfilled} draws not made`);
+        }
         continue;
       }
-      const wrong = BLENDED.has(MODEL) ? () => [] : wrongColumns;
-      const off = wrong(columns(frame()), [own, own], how);
-      ok(got[0] === 1 && J(got.slice(1)) === J([own, own]) && !off.length, `${who}: without a live view the driver's own bins, drawn: ${J(got)}, columns ${J(off.slice(0, 5))}`);
+      // the box against two series, where this body's can be read
+      const box = (series, f, what) => {
+        if (MODEL === 'E143') {
+          const { wrong, bars } = planeColumns(t, D, series);
+          ok(!wrong.length && bars > 0, `${who}, ${what}: ${wrong.length} of the box's columns in the GUI's layer are not the bins' heights (${bars} pixels of bars): ${J(wrong.slice(0, 5))}`);
+        } else if (!BLENDED.has(MODEL)) {
+          const wrong = wrongColumns(columns(f), series, how);
+          ok(!wrong.length, `${who}, ${what}: ${wrong.length} of the box's columns are not the bins' heights: ${J(wrong.slice(0, 5))}`);
+        }
+      };
+      ok(got[0] === 1 && J(got.slice(1)) === J([own, own]), `${who}: without a live view the driver's own bins: ${J(got)}`);
+      box([own, own], frame(), 'without a live view');
       const seen = [];
       for (const [name, change] of [['metered', { liveview: true, preset: 'window' }], ['dark', { mode: 'manual', shutter_s: 1 / 125, ev: 8 }], ['bright', { ev: 10 }]]) {
         t.scene(change);
-        const want = counted(t, D), f = frame(), off_ = wrong(columns(f), want, how);
+        const want = counted(t, D), f = frame();
         ok(got[0] === 1 && J(got.slice(1)) === J(want), `${who}, ${name}: the struct holds the picture's bins: ${J(got.slice(1))}, counted ${J(want)}`);
-        ok(!off_.length, `${who}, ${name}: ${off_.length} of the box's columns are not the bins' heights: ${J(off_.slice(0, 5))}`);
+        box(want, f, name);
         seen.push(J(want));
         notes.push(`${who}, ${name}: sums ${want.map((b) => b.reduce((a, x) => a + x))}, mean bin ${(want[0].reduce((a, x, i) => a + i * x, 0) / want[0].reduce((a, x) => a + x)).toFixed(1)}`);
       }

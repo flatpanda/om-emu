@@ -44,18 +44,18 @@
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
-import { pathToFileURL } from 'node:url';
-import { PATCHED, createHash, envMachine, runMain, readBytes, readPatched, overlayPatches, patchedFirmware, SystemExit } from '../checks/lib/env.mjs';
+import { PATCHED, createHash, envMachine, strictEnv, runMain, readBytes, readPatched, overlayPatches, patchedFirmware, SystemExit } from '../checks/lib/env.mjs';
 import { PatchRefused, patchLine } from '../src/fw/patch.mjs';
 import { startUnloaded, unloadedLine } from '../src/lab/patchaudit.mjs';
 import { parseArgs, intValue } from '../checks/lib/args.mjs';
-import { Simulator, SP } from '../src/lab/sim.mjs';
+import { Simulator, SP, REGISTERS } from '../src/lab/sim.mjs';
 import { RuntimeError } from '../src/lab/errors.mjs';
-import { Debugger } from '../src/debug/debugger.mjs';
+import { Debugger, KINDS } from '../src/debug/debugger.mjs';
 import { Protocol } from '../src/debug/protocol.mjs';
 import { execLine, mmioPcLine, irqLine, vscLine } from '../src/debug/trace.mjs';
 import { regsHex } from '../src/debug/regs.mjs';
 import { openSink, disasm } from '../host/debughost.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 export { openSink, disasm };
 
@@ -124,7 +124,11 @@ function items(args) {
     if (v !== undefined && (v < 0 || v > 0xffffffff)) args.error(`${opt} ${v}: not a 32-bit address`);
   }
   return {
-    regs: args.reg.map((x) => { const [k, v] = split('--reg', x, '=', 2, 'NAME=VALUE'); return [k, value('--reg', x, v)]; }),
+    regs: args.reg.map((x) => {
+      const [k, v] = split('--reg', x, '=', 2, 'NAME=VALUE');
+      if (!REGISTERS.includes(k)) args.error(`--reg ${x}: no register ${k} (${REGISTERS.join(', ')})`);
+      return [k, value('--reg', x, v)];
+    }),
     writes: args.write.map((x) => {
       const [a, h] = split('--write', x, '=', 2, 'ADDR=HEX');
       if (!/^([0-9a-f]{2})*$/i.test(h)) args.error(`--write ${x}: HEX is pairs of hex digits`);
@@ -135,6 +139,7 @@ function items(args) {
       const [a, l, kind = 'w'] = split('--watch', x, ':', 3, 'ADDR:LEN[:KIND]');
       const len = size('--watch', x, l);
       if (len < 1) args.error(`--watch ${x}: LEN is at least 1`);
+      if (!Object.hasOwn(KINDS, kind)) args.error(`--watch ${x}: KIND is r, w or rw`);
       return { id: k, lo: address('--watch', x, a), len, kind, action: 'stop' };
     }),
     disasms: args.disasm.map((x) => { const [a, n] = split('--disasm', x, ':', 2, 'ADDR:LEN'); return [address('--disasm', x, a), size('--disasm', x, n)]; }),
@@ -161,7 +166,7 @@ function main(argv) {
   const { regs, writes, reads, watches, disasms } = items(args);       // all checked before the machine starts
   const oneInsn = args.trace !== undefined || args.trace_mode === 'one-insn' && args.exec_trace !== undefined;
   const env = { rom: loadImage(overlay?.label ?? args.image ?? PATCHED), createHash, machine: { ...envMachine(), ...(oneInsn ? { oneInsn } : {}) },
-    ...(overlay ? { patch: overlay.summary } : {}), loaded: args.loaded, cpuFaults: args.cpu_faults };
+    ...(overlay ? { patch: overlay.summary } : {}), ...strictEnv(), loaded: args.loaded, cpuFaults: args.cpu_faults };
   const sim = new Simulator(env, args.insn_limit ?? null);
   const dbg = Debugger.attach(sim, { disasm });
   const sinks = [];
@@ -215,7 +220,7 @@ function main(argv) {
 }
 
 function startServe(loaded, cpuFaults) {
-  const proto = new Protocol({ env: { createHash, machine: envMachine(), ...(overlay ? { patch: overlay.summary } : {}), loaded, cpuFaults }, defaultImage: overlay?.label ?? PATCHED, loadImage, openSink, disasm, resolvePath: (p) => path.resolve(p) });
+  const proto = new Protocol({ env: { createHash, machine: envMachine(), ...(overlay ? { patch: overlay.summary } : {}), ...strictEnv(), loaded, cpuFaults }, defaultImage: overlay?.label ?? PATCHED, loadImage, openSink, disasm, resolvePath: (p) => path.resolve(p) });
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
   rl.on('line', (line) => {
     if (proto.done || !line.trim()) return;
@@ -268,4 +273,4 @@ function startAttach(url) {
   rl.on('line', (line) => { if (line.trim() && process.exitCode !== 1) { lines.push(line); next(); } });
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain(PROG, main);
+if (import.meta.url === mainUrl()) runMain(PROG, main);

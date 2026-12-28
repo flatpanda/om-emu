@@ -2,7 +2,8 @@
 //   canExecUnits    the evaluation alone, on the image: the Setup rows it restricts with the blank-store defaults are
 //                   refs/menuref.mjs RESTRICTED_DEFAULTS; a missing camera state, an unknown state name, an undecoded
 //                   handler (3265), a state id among the settings and a value outside a setting's list are refused by
-//                   name; the controls: a changed state word and a changed rule value change the answers
+//                   name, and so are the rule terms of camera functions (3255, 3271, 3326, 3393, 3397, 3407) when only
+//                   properties are given; the controls: a changed state word and a changed rule value change the answers
 //   canExecSession  one K-native menu session (src/lab/menu.mjs): the lab's camera state is refs/restrict.mjs
 //                   menu_state's; the firmware's canExecute (0x50b01314) called for every row item of tabs 1..7 with the
 //                   blank-store defaults, after each of CHANGES written by the setting write 0x503c49b4, with
@@ -59,11 +60,17 @@ export async function canExecUnits() {
   // the state is an input: no state, the image's own, one name taken away
   refused(() => new Restrictions(S).has(5341), 'camera state', '5341 without a state');
   refused(() => new Restrictions(S, { state: blank_state(S) }).has(5341), '3008', "5341 with the image's own state");
-  for (const [item, name] of [[5341, 'api_5041fdff'], [5319, 'media_bits'], [5319, 'busy'], [5319, 'mount_state'], [5228, 'media_status'], [5243, 'api_503efc6d'], [111, 'api_50424ff1']]) {
+  for (const [item, name] of [[5341, 'api_5041fdff'], [5319, 'media_bits'], [5319, 'busy'], [5319, 'mount_state'], [5228, 'media_status'], [5243, 'api_503efc6d'], [111, 'api_50424ff1'], [5220, 'term_3255']]) {
     const { [name]: gone, ...rest } = menu_state(S);
     ok(gone !== undefined && name in CAMERA_STATE, `${name}: not in menu_state and CAMERA_STATE`);
     refused(() => new Restrictions(S, { state: rest }).has(item), name, `${item} without ${name}`);
   }
+  // the rule terms from camera functions are inputs of their own: a property read that answers 0 for their ids, as
+  // 0x503ee3bf does, is not taken for them; term_3255 = 1 moves the evaluation of 5220 on to term 3397
+  const zeros = { get: (id) => menu_state(S).properties.get(id) ?? 0 };
+  for (const id of [3255, 3271, 3326, 3393, 3397, 3407]) refused(() => new Restrictions(S, { state: { properties: { get: () => 0 } } }).term(id), `term_${id}`, `rule term ${id} with properties alone`);
+  ok(!q.has(5220), '5220 is restricted with term_3255 = 0');
+  refused(() => new Restrictions(S, { state: { ...menu_state(S), properties: zeros, term_3255: 1 } }).has(5220), 'term_3397', '5220 with term_3255 = 1');
   refused(() => new Restrictions(S, { state: { weather: 1 } }), 'weather', 'an unknown state name');
   refused(() => q.has(3265), '3265', 'the undecoded handler');
   refused(() => q.has(5093), '5093', 'the per-medium item');
@@ -101,9 +108,11 @@ export async function canExecSession() {
     const native = (item) => call(0x50B01314, item, 0, [0, 0]);
     const write = (id, v) => lab.call(MM.SETTING_SET, { d0: id, d1: v }, null, null, 60000);
     const word = (a) => lab.sim.u32(a) >>> 0;
-    // the camera state (a property 4513 is S-PROP's, 3255 and 3271 are computed ids: 0x5040f75d, 0x504159af)
-    const prop = (id) => (id === 4513 ? lab.props.get(4513) : id === 3255 ? call(0x5040F75D) & 0xFFFF : id === 3271 ? call(0x504159AF) & 0xFFFF : call(0x503EE3BF, id));
+    // the camera state (property 4513 is S-PROP's)
+    const prop = (id) => (id === 4513 ? lab.props.get(4513) : call(0x503EE3BF, id));
     const same = (name, got) => ok(JSON.stringify(got) === JSON.stringify(state[name]), `camera state ${name}: lab ${JSON.stringify(got)}, menu_state ${JSON.stringify(state[name])}`);
+    same('term_3255', call(0x5040F75D) & 0xFFFF);
+    same('term_3271', call(0x504159AF) & 0xFFFF);
     same('busy', word(0x6035E8A0));
     same('play_word', word(0x6035E9D4));
     ok(word(0x60360BF0) === 0xFFFF, `the media status override is ${word(0x60360BF0)}`);

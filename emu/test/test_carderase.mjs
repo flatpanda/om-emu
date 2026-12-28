@@ -9,6 +9,9 @@
 //   eraseAlbumUnits   eraseAlbum on the bodies' images: read on nine, none on the others; control: the request taken
 //                     out of the handler
 //   node emu/test/test_carderase.mjs [--units] [--controls]   (exit 1 on a failure)
+import { SettingNameError } from '../src/fw/setnames.mjs';
+import { notRun } from './testrun.mjs';
+
 export const CARD_ERASE_BODIES = ['E118', 'E120', 'E122', 'E125', 'E129', 'E130', 'E132', 'E133', 'E134', 'E137', 'E139', 'E140', 'E142', 'E144', 'E145'];
 const ALBUM_BODIES = ['E118', 'E120', 'E122', 'E125', 'E130', 'E133', 'E137', 'E140', 'E142'];
 // the menu's way to Card Setup's page with the cursor on its first row, All Erase
@@ -68,13 +71,13 @@ export async function cardEraseControls(model, ok) {
 }
 
 export async function eraseAlbumUnits() {
-  const bad = [];
+  const bad = [], not_run = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { eraseAlbum } = await import('../src/fw/facts.mjs'), { MODELS } = await import('../src/fw/models.mjs'), { mainBlock } = await import('../host/setnames.mjs');
   for (const m of Object.keys(MODELS)) {
-    const img = mainBlock(m);
-    if (!img) continue;
+    let img;
+    try { img = mainBlock(m); } catch (e) { if (!(e instanceof SettingNameError)) throw e; notRun(`the album request's rule on ${m}`, e.message); continue; }
     const r = eraseAlbum(img), asks = ALBUM_BODIES.includes(m);
     ok(asks ? r?.event === 0x041e0002 && r.call > 0x50000000 : r === null, `${m}: ${JSON.stringify(r)}, ${asks ? 'the request' : 'none'} expected`);
     if (m !== 'E122') continue;
@@ -85,14 +88,14 @@ export async function eraseAlbumUnits() {
     try { eraseAlbum(other); } catch (e) { error = e.message; }
     ok(/0 requests to the album manager/.test(error ?? ''), `control, no request in the handler: ${error ?? 'read'}`);
   }
-  return { checks, bad };
+  return { checks, bad, not_run };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2), bad = [], { MODEL } = await import('../src/fw/model.mjs');
   let n = 0;
   const ok = (cond, what) => { n++; if (!cond) bad.push(what); };
-  if (args.includes('--units')) { const u = await eraseAlbumUnits(); n += u.checks; bad.push(...u.bad); } else if (!CARD_ERASE_BODIES.includes(MODEL)) ok(false, `not a body of the test (${CARD_ERASE_BODIES})`);
+  if (args.includes('--units')) { const u = await eraseAlbumUnits(); u.not_run.forEach(([what, why]) => notRun(what, why)); n += u.checks; bad.push(...u.bad); } else if (!CARD_ERASE_BODIES.includes(MODEL)) ok(false, `not a body of the test (${CARD_ERASE_BODIES})`);
   else {
     try {
       await cardEraseSession(MODEL, ok);

@@ -60,6 +60,7 @@
 //                  takes 791 in phase 106 and the session stops in the rec view controller's divide (0x50bdb830)
 //   node emu/test/test_take_ready.mjs [units|session|probe]
 import { fileURLToPath } from 'node:url';
+import { partNamed } from './testrun.mjs';
 
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // TAKE_MAIN (test_take_release.mjs): its state, state table (20 bytes a state: +4 the name, +12 its TAKE_EXEC command
@@ -442,6 +443,7 @@ export async function takeReadySession() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session', 'probe']);
   let failed = 0;
   const report = (name, r) => {
     console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`);

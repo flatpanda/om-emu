@@ -81,6 +81,7 @@ export async function recviewUnits() {
     ok(JSON.stringify(ask()) === JSON.stringify({ release: 9, handle: 0xe01, view: [900, 600], centre: [450, 300], size: [800, 600], mirrored: false }), `the request's fields: ${JSON.stringify(ask())}`);
     ok(ask(16) === null && ask(R.command, q + 1) === null, 'another command or queue is none');
     put(R.form_at, 0x4000); ok(ask()?.mirrored === true, 'the format bit 0x4000: mirrored');
+    put(R.form_at, 1); refused(ask, /format bits 0x1 .*the rec view with playback's INFO display at Detail/, 'the form 1');
     for (const v of [3, 0x8000]) { put(R.form_at, v); refused(ask, new RegExp(`the display form and format bits 0x${v.toString(16)} `), `the form and format bits 0x${v.toString(16)}`); }
     // for a remote host (docs/hle-gaps/4.10.md 4.10.13, 4.10.16): the JPEG's buffer, beside the element with Rec View on or alone
     put(R.form_at, 0x2000); put(R.jpeg_at, 0x7f01);
@@ -137,10 +138,10 @@ export async function recviewSession() {
 
   const run = (device, mutant, body) => {
     const name = `${MODEL} ${device}${mutant ? `, mutant ${mutant}` : ''}`;
-    let frames = [];
+    let last = null, shas = [], pl = null;           // the newest composite, and each one's digest since moves() began
     try {
-      const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'auto', out: '<out>', no_wait_on_error: true, device, x_mutant: mutant },
-        { ...env, onFrame: (w, h, raw, meta) => { frames.push({ w, h, raw: raw.slice(), sha: meta.sha16 }); if (frames.length > 80) frames.shift(); } });
+      pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'auto', out: '<out>', no_wait_on_error: true, device, x_mutant: mutant },
+        { ...env, onFrame: (w, h, raw, meta) => { last = { w, h, raw: raw.slice(), sha: meta.sha16 }; shas.push(meta.sha16); } });
       pl.open_session();
       const s = pl.session;
       const idle = (ms) => { for (let t = 0; t < ms; t += 50) { const m = pl.marks(); s.idle_slice(s.lab.lab_time() + 50e6); pl.after_lab_time(m); } };
@@ -151,28 +152,28 @@ export async function recviewSession() {
       };
       const press = (id, settle) => { go({ type: 'key', id, action: 'down' }); idle(150); go({ type: 'key', id, action: 'up' }); idle(settle); };
       const planes = () => s.lab.vsc.bank(DEVICE[device].channel, true).get('DMAEN') & (IMG1 | IMG2);
-      const shown = () => frames.at(-1);
+      const shown = () => last;
       // a shot with the rec view at `value` tenths of a second: the last composite with IMG2 on, the distinct ones from
       // 100 ms after IMG2 came on, and the lab ms it was on; null where it never was
       const shot = (value) => {
         s.step(`SET:${RECVIEW}=${value}`);
         go({ type: 'key', id: 's2', action: 'down' }); idle(100); go({ type: 'key', id: 's2', action: 'up' });
-        let on = null, off = null, last = null;
+        let on = null, off = null, view = null;
         const seen = new Set();
         for (let k = 0; k < 80 && off === null; k++) {
           if (planes() & IMG2) {
             on ??= s.lab.lab_time();
-            last = shown();
-            if (s.lab.lab_time() - on >= 100e6) seen.add(last.sha);
+            view = shown();
+            if (s.lab.lab_time() - on >= 100e6) seen.add(view.sha);
           } else if (on !== null) off = s.lab.lab_time();
           if (off === null) idle(50);
         }
-        return on === null ? null : { last, n: seen.size, ms: Math.round((off - on) / 1e6) };
+        return on === null ? null : { last: view, n: seen.size, ms: Math.round((off - on) / 1e6) };
       };
       const moves = (what) => {
-        frames = [];
+        shas = [];
         idle(1000);
-        const n = new Set(frames.map((f) => f.sha)).size;
+        const n = new Set(shas).size;
         ok(n >= MOVING && planes() === IMG1, `${name}, ${what}: the live view moves: ${n} composites in a lab second, IMG1 and IMG2 0x${planes().toString(16)}`);
       };
       idle(500);
@@ -180,7 +181,7 @@ export async function recviewSession() {
       showScene(s, 'moving');
       idle(300);
       body({ s, press, shot, moves, shown, idle, name });
-    } catch (e) { ok(false, `${name}: ${e.message.split('\n')[0]}`); }
+    } catch (e) { ok(false, `${name}: ${e.message.split('\n')[0]}`); } finally { try { pl?.close_session(); } catch { /* the session stopped */ } }
   };
 
   for (const device of ['tft', 'evf']) {

@@ -19,7 +19,8 @@
 //                 moves nothing (H-RUNTOPAST) where without the option it is refused
 //   eventErrorUnits  a device whose event throws the bus error (BUS): no CPU access takes it, not even the store or load
 //                 of another device that commits the event's time: a host error of the clock, after which every run
-//                 is HostStopped; a thrown value that is not an Error is named by HostStopped too
+//                 is HostStopped; a thrown value that is not an Error is named by HostStopped too; the same where a
+//                 single step or another core's turn outside a continue commits the time
 //   coresTimeUnits  the cores option with machine time (A-CORETIME, A-COREWAKE; below)
 //   holdUnits     the two things that end a hold of lab time (H-LABWAIT) at the firmware's own work, each with the
 //                 other out: a kick of another core (cores.mjs _kicked), an interrupt at the wait's start (kernel.mjs
@@ -73,9 +74,9 @@ export function schedUnits() {
   return { checks: t.checks, bad: t.bad };
 }
 
-// the timer block's scenario on a fresh machine, with the time option (its scheduler) or without (the pull source)
+// the timer block's scenario on a fresh machine, on machine time (its scheduler) or on lab time (the pull source)
 async function timerScenario(createMachine, time) {
-  const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, ...(time ? { time: { nsPerInsn: 2 } } : {}) });
+  const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, time: time ? { nsPerInsn: 2 } : null });
   const clock = m.devices.clock, intc = m.devices.intc, tm = m.devices.timer;
   const w = (off, v) => { try { tm.write(off, v, 4, false); return 'ok'; } catch (e) { if (e === BUS) return 'BUS'; throw e; } };
   const out = [];
@@ -95,7 +96,7 @@ async function timerScenario(createMachine, time) {
   w(0x008, 0x00); clock.advance(9000000, false); snap();   // channel 2 stopped: no more expiries
   w(0x008, 0x80); clock.advance(11000000, false); snap();  // restarted at 9 ms: due 11 ms
   const queue = time ? m.devices.sched.q.map((e) => [e.key, e.at]) : null;
-  return { out, queue, fired: time ? m.devices.sched.fired : null };
+  return { out, queue, sched: 'sched' in m.devices, fired: time ? m.devices.sched.fired : null };
 }
 
 export async function timerUnits() {
@@ -111,7 +112,7 @@ export async function timerUnits() {
   const last = ev.out[ev.out.length - 1];
   ok(last.ch[1][2] === 3 && last.ch[1][1] === 13000000, `channel 2 stopped from 9 ms and restarted: ${JSON.stringify(last.ch[1])}`);
   ok(JSON.stringify(ev.queue) === JSON.stringify([[1, 12000000], [21, 12006000], [2, 13000000]]), `the scheduler's queue at the end: ${JSON.stringify(ev.queue)}`);
-  ok(pull.queue === null && ev.fired > 0, `events fired on the scheduler: ${ev.fired}`);
+  ok(!pull.sched && ev.sched && ev.fired > 0, `a scheduler in the one machine alone (${pull.sched}, ${ev.sched}), events fired on it: ${ev.fired}`);
   // the second unit (src/dev/timer2.mjs) on a scheduler against its own source: the same expiries and line
   const CFG = { ctl: 0x10, stride: 12, channels: 10, status: 0xC4, ie: 0xDC, irq: 24,
     clock: { select: 0x9880004C, slow: [32768, 0x98800004], fast: [24000000, 0x98800008] } };
@@ -245,6 +246,9 @@ export async function machineUnits() {
 //     instructions after its time; the control (the turn not sliced: Cores.time null) takes it a turn later
 //   - an IPI core 0 raises for a halted core 2 wakes it at that instant (the scheduler's event): its handler runs
 //     before core 0's next instructions; the control (no wake events: Cores.wakeAt null) waits for core 0's quantum
+//   - what the lab's own code does to the events between two runs counts in a turn it then runs itself (Cores.idleTurn)
+//     and at a hold: a halted core's request, an event scheduled there or in onWatch; the control (the clock's kept next
+//     event not dropped: MachineTime.forget out) moves the clock past it
 //   - a snapshot and restore bring the wake device and the clock back
 const BANK0 = 0x99200000, BANK2 = 0x99B00000, IVAR2 = 0x8008, H2 = 0x60030400;
 export async function eventErrorUnits() {
@@ -267,6 +271,24 @@ export async function eventErrorUnits() {
       let n = null;
       try { m.step(); } catch (x) { n = x; }
       ok(n instanceof HostStopped && n.cause === e, `${what}: the next step is HostStopped: ${n?.name} ${n?.message}`);
+    }
+  }
+  // the same event where a single step commits its instruction's time, and where another core's turn outside a continue
+  // does (inside the turn, at its end)
+  const P2 = 0xA3000100;
+  for (const [what, cores, go] of [['a step', undefined, (m) => m.step()], ['a turn of core 2', { second: 2, quantum: 1000 }, (m) => m.cores.turn(1000)],
+    ["a turn of core 2 of one instruction", { second: 2, quantum: 1000 }, (m) => m.cores.turn(1)]]) {
+    for (const bus of [false, true]) {
+      const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores, time: { nsPerInsn: 2 } });
+      load(m, LOOP);
+      if (cores) { m.dbgWrite(P2, Uint8Array.from([0x48, 0xCA, 0xFF])); m.cores.start(P2, 0); }
+      const { sched, clock } = m.devices, owner = { fired: 0, onEvent() { owner.fired++; if (bus) throw BUS; } };
+      sched.at(clock.t + 1, owner, 1);
+      const caught = (fn) => { try { fn(); } catch (x) { return x; } return null; };
+      const e = caught(() => go(m)), later = [() => go(m), () => m.step(), () => m.cont({ budget: 10 }), () => m.snapshot()].map(caught);
+      if (!bus) { ok(e === null && owner.fired === 1 && later[0] === null && later[1] === null, `${what}: the control event passes (${e}, fired ${owner.fired}, ${later})`); continue; }
+      ok(e instanceof Error && /event at \d+ ns ended in a bus error/.test(e.message) && owner.fired === 1 && m.failed() === e, `${what}: a bus error in the event it commits is a host error: ${e?.name} ${e?.message}, failed ${m.failed()}`);
+      ok(later.every((x) => x instanceof HostStopped && x.cause === e), `${what}: every later run and the snapshot are HostStopped: ${later}`);
     }
   }
   // a thrown value that is no Error, from a hook of the run
@@ -346,6 +368,44 @@ export async function coresTimeUnits() {
       m.restore(snap);
       ok(clock.t === t1 && JSON.stringify(m.timeState()) === st0 && m.devices.corewake.due.length === 0 && m.cores.evWakes[2] === 1,
         `restore with the wake device: t ${clock.t} (${t1}), ${JSON.stringify(m.timeState())} (${st0})`);
+    }
+  }
+  // the lab's code moves the next event outside a run: [what, core 2's code after its set-up, does it halt, the lab's
+  // code (m, the event's owner)]. Each puts an event at most 5 ns on; it must fire at its time
+  const WORD = 0xA3000400, soon = (m, owner) => m.devices.sched.at(m.devices.clock.t + 5, owner, 1);
+  for (const [what, code, lab] of [
+    ['a request for the halted core 2, then its idle turn', [0xCB, 0xCA, 0xFF], (m) => {
+      m.devices.intc.bankWrite(2, 0x510, 4, 4, false); m.devices.intc.ipiSet(2, 8);
+      m.cores.idleTurn(200, 2);
+    }],
+    ['an event scheduled, then an idle turn', LOOP, (m, owner) => { soon(m, owner); m.cores.idleTurn(200, 2); }],
+    ['an event scheduled in onWatch, inside an idle turn', [...ST(WORD), 0xCA, 0xFA], (m, owner) => {
+      m.setWatchpoints([{ id: 1, lo: WORD, hi: WORD + 4, kind: 2, stop: true }]);
+      m.cores.onWatch = () => { m.setWatchpoints([]); soon(m, owner); return true; };
+      m.cores.idleTurn(200, 2);
+    }],
+    ['an event scheduled and register 15 moved on, then a hold', LOOP, (m, owner) => {
+      soon(m, owner); m.setReg(15, m.getRegs()[15] + 10); m.timeHold(true); m.timeHold(false);
+    }],
+  ]) {
+    for (const kept of [false, true]) {
+      const m = mk({ nsPerInsn: 1 }), { clock, time } = m.devices, wakes = code[0] === 0xCB;
+      if (kept) time.forget = () => {};
+      load(m, LOOP);
+      m.dbgWrite(P2, Uint8Array.from([...IMM(0x400), ...ST(IVAR2), ...code]));
+      m.dbgWrite(H2, new Uint8Array(10).fill(0xCB));                   // the handler: ten nops up to its stop
+      let handler = 0, fired = null, error = null;
+      m.cores.onStop = (pc, api) => { handler = pc; return api.park('core 2 in its handler'); };
+      m.cores.start(P2, 0xF00, { stops: [H2 + 10], halts: wakes ? [P2 + 12] : [] });
+      m.cores.regs()[8] = 0x50002800;
+      m.cores.interleave = true;
+      m.cont({ budget: 1000 }); m.halt();
+      const halted = m.cores.state().halted, n2 = m.cores.state().insns, keeps = time.next();   // (as a run's last commit leaves it)
+      try { lab(m, { onEvent(key, at) { fired = at === clock.t; } }); m.cont({ budget: 100 }); m.halt(); } catch (e) { error = e.message; }
+      if (wakes) fired = m.timeState().wakes === 1;
+      const good = error === null && fired === true && (!wakes || handler === H2 + 10);
+      ok(halted === wakes && keeps === Infinity && (kept ? !good && /an event in the past/.test(error ?? '') : good),
+        `${what}${kept ? ' (control, the kept event not dropped)' : ''}: halted ${halted}, kept ${keeps}, fired ${fired}, handler 0x${handler.toString(16)}, core 2 +${m.cores.state().insns - n2}, ${error}`);
     }
   }
   ok(throws(() => createMachine({ rom: new Uint8Array(0x1000), time: { cores: 'some' } })), 'an unknown cores rule is refused');
@@ -506,7 +566,7 @@ export async function mtimeReplay() {
       let doc = null;
       const env = { rom: E.loadImage(), resBlock: E.loadBlock(), nand: E.loadNand(), createHash: E.createHash, ...E.scpuEnv(), wallClock: () => performance.now() / 1000,
         readReplay: () => log, logSink: (name, body) => { if (name === 'session.json') doc = JSON.parse(body); }, onFrame: (w, h, raw, meta) => { frames.add(meta.sha16); } };
-      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, replay: 'log/session.json', ...(time !== null ? { time } : {}), ...(mutant ? { x_mutant: mutant } : {}) }, env);
+      const p = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', out: '<out>', no_wait_on_error: true, lv_frames: 'auto', replay: 'log/session.json', ...(time !== null ? { time } : {}), ...(mutant ? { x_mutant: mutant } : {}) }, env);
       let used = [];
       const close = p.close_session.bind(p);
       p.close_session = () => { if (p.session?.lab && !used.length) used = p.stand_ins_in_use(); close(); };

@@ -8,7 +8,7 @@
 //
 // The card object lives as long as the player, as memoryCard's does (src/lab/sdcard.mjs): a power cycle or a session
 // that failed goes on with the card in the slot, whatever was kept of it so far.
-import { cardImage, cardParts } from './sdcard.mjs';
+import { cardImage, cardParts, cardFrozen } from './sdcard.mjs';
 
 export const QUIET_NS = 1e9;          // H: lab time without a write before the card is saved
 export const STILL_MS = 1000;         // H: or, with lab time standing still (the player paused), the time it has stood
@@ -19,7 +19,7 @@ export const REST = 20, RETRY_MS = 10000;
 
 // card: the SdCard, as loaded or new; place: {file (its name for the user), put(bytes)}, put a write that is whole or
 // not at all: undefined once done, or a promise (parts true: put takes the image in parts, sdcard.mjs cardParts, and is
-// done when it returns); note(text): a line for the user; now(): ms.
+// done when it returns; frozen true: put takes sdcard.mjs cardFrozen's {length, parts()}, in its own time); note(text): a line for the user; now(): ms.
 export function keptCard({ card, place, note = () => {}, now = () => performance.now() }) {
   let seen = -1, since = 0, last = 0, still = 0, next = 0, writing = null, queued = null, saved = false, torn = false, asked = false, told = null, failed = null;
   const tell = (text) => { if (text !== told) note(told = text); };
@@ -45,11 +45,12 @@ export function keptCard({ card, place, note = () => {}, now = () => performance
     const t0 = now();
     torn = asked = false;
     card.take_dirty();
-    const bytes = place.parts ? cardParts(card) : cardImage(card);
+    let bytes;
+    try { bytes = place.parts ? cardParts(card) : place.frozen ? cardFrozen(card) : cardImage(card); } catch (e) { ended(t0, e); return; }   // (no memory for the copy)
     if (writing !== null) queued = bytes; else write(bytes, t0);
   };
   return {
-    kept: true,                                      // Storage.close and insert ask for it
+    kept: true,                                      // the player's own card (src/lab/player.mjs card_kept_record)
     get file() { return place.file; },
     get torn() { return torn; },                     // the last session ended in the middle of a write
     get saved() { return saved; },                   // a save of this run is in place

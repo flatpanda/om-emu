@@ -101,7 +101,7 @@ const bodies = new Map();
 function body(c) {
   if (bodies.has(c)) return bodies.get(c);
   const m = MODELS[c], raw = fs.readFileSync(path.join(REPO, romPath(m)));
-  if (sha(raw) !== m.rom_sha256) throw new Error(`${romPath(m)} is not ${c}'s main code block (BLOBS.sha256)`);
+  if (sha(raw) !== m.rom_sha256) throw new Error(`${romPath(m)} is not ${c}'s main code block (its digest in src/fw/models.mjs, rom_sha256)`);
   checkBase(c, raw, m.image_base);
   const res = fs.readFileSync(path.join(REPO, resPath(m))), board = boardOf(c);
   const img0 = expandImage(new Uint8Array(raw), { base: m.image_base, preload: [] });

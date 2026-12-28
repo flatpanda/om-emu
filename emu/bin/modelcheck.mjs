@@ -217,6 +217,7 @@ const J = process.argv[1], DEVICE = process.argv[2], PROBE_NS = ${PROBE_NS}, PRO
 const { createHash } = await import('node:crypto');
 const zlib = await import('node:zlib');
 const { loadImage, loadBlock, loadNand, loadRomTail } = await import(J + '/bin/run.mjs');
+const { strictEnv } = await import(J + '/checks/lib/env.mjs');
 const { Player } = await import(J + '/src/lab/player.mjs');
 const { PLAYER_PARSER } = await import(J + '/scenarios/session_replay.mjs');
 const { A } = await import(J + '/src/fw/model.mjs');
@@ -238,7 +239,7 @@ if (OVERLAY) {
   }
 }
 const env = { rom: fw?.rom ?? loadImage(), resBlock: fw?.resBlock ?? loadBlock(), nand: loadNand(), romTail: loadRomTail(), createHash, ...(SECTORS === null ? {} : { card: memoryCard({ sectors: SECTORS }) }), deflate: (b, l) => new Uint8Array(zlib.deflateSync(b, { level: l })), inflate: (b) => new Uint8Array(zlib.inflateSync(b)),
-  ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}) };
+  ...strictEnv(), ...(fw ? { patch: fw.summary, patchRanges: fw.changed, stockRom: loadImage() } : {}) };
 const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: DEVICE }, { ...env, wallClock: () => performance.now() / 1000 });
 pl.open_session();
 const s = pl.session, lab = s.lab, out = [];
@@ -364,6 +365,7 @@ for (const m of models) {
   const wantFaults = (CPU_FAULTS[m] ?? []).filter((e) => e.card === 'any' || (e.card === 'sdxc' && SDXC));
   const r = spawnSync(process.execPath, ['--max-old-space-size=6144', '--input-type=module', '-e', CHILD, path.join(REPO, 'emu'), device, JSON.stringify(path_.slice(1).map((p) => p[0])), PROBE_REDRAW[m] ?? '', JSON.stringify(OVERLAY), JSON.stringify(wantFaults)], { encoding: 'utf8', env: { ...process.env, OM_EMU_MODEL: m }, maxBuffer: 1 << 26 });
   const line = r.stdout.trim().split('\n').pop();
+  for (const l of r.stderr.split('\n').filter((x) => x.startsWith('strict: '))) console.log(`${m} (${MODELS[m].name}) ${device}: ${l}`);   // OM_STRICT
   let steps, probe, card, refused, patch, audit, faults;
   try { ({ steps, probe, card, refused, patch, audit, faults } = JSON.parse(line)); } catch { console.log(`${m} (${MODELS[m].name}) ${device}: FAILED ${(r.stderr || r.stdout).split('\n').filter(Boolean).slice(-3).join(' | ').slice(0, 600)}`); bad++; continue; }
   if (refused) { console.log(`${m} (${MODELS[m].name}): FAILED ${OVERLAY.main ? '--main' : '--patch'} refused: ${refused}`); bad++; break; }

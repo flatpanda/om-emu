@@ -1,7 +1,8 @@
 // The generic device-state walker of the machine snapshot (machine.mjs snapshot/restore). It copies every field of each
 // device object, so that no device file needs a snapshot method and a field a later stage adds is either covered or
 // refused loudly, never skipped:
-//   primitives are copied; functions are skipped (they are code, not state);
+//   primitives are copied; functions are code, not state: one in a live object is left alone, and an object or a Map
+//   entry built afresh at the restore gets the same function back;
 //   typed arrays are copied, except views of the machine buffer (guest memory covers them, and they must stay the
 //   same views); arrays, plain objects, Map and Set are deep-copied;
 //   wiring references (the machine, the other devices, the lab clock, the firmware image) are kept by identity;
@@ -14,11 +15,11 @@ import { Unported } from '../core/mem.mjs';
 const isPlain = (v) => { const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; };
 
 // A snapshot node: { t: 'p', v } primitive; { t: 'ta', v } typed-array copy; { t: 'mem' } a view of guest memory;
-// { t: 'ref', v } a wiring reference; { t: 'fn' } a function; { t: 'a', v: [nodes] }; { t: 'o', v: { key: node } };
+// { t: 'ref', v } a wiring reference; { t: 'fn', v } a function; { t: 'a', v: [nodes] }; { t: 'o', v: { key: node } };
 // { t: 'map', v: [[key, node]] }; { t: 'set', v: [values] }.
 function take(v, ctx, where) {
   if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return { t: 'p', v };
-  if (typeof v === 'function') return { t: 'fn' };
+  if (typeof v === 'function') return { t: 'fn', v };
   if (ctx.refs.has(v)) return { t: 'ref', v };
   if (ArrayBuffer.isView(v)) return v.buffer === ctx.buffer ? { t: 'mem' } : { t: 'ta', v: v.slice() };
   if (Array.isArray(v)) return { t: 'a', v: v.map((x, i) => take(x, ctx, `${where}[${i}]`)) };
@@ -45,10 +46,10 @@ function fields(obj, ctx, where) {
 // A fresh value from a node (for a slot whose current value cannot be written in place).
 function make(n) {
   switch (n.t) {
-    case 'p': case 'ref': return n.v;
+    case 'p': case 'ref': case 'fn': return n.v;
     case 'ta': return n.v.slice();
     case 'a': return n.v.map(make);
-    case 'o': { const o = {}; for (const [k, x] of Object.entries(n.v)) if (x.t !== 'fn' && x.t !== 'mem') o[k] = make(x); return o; }
+    case 'o': { const o = {}; for (const [k, x] of Object.entries(n.v)) if (x.t !== 'mem') o[k] = make(x); return o; }
     case 'map': return new Map(n.v.map(([k, x]) => [k, make(x)]));
     case 'set': return new Set(n.v);
     default: throw new Error(`machine snapshot: cannot rebuild a ${n.t} node`);

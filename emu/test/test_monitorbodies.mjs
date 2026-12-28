@@ -15,6 +15,7 @@
 //                       S-OUTDISP answers; menu-keeps-evf (its answer until 4.9.13): the menu stays on the EVF
 //   node emu/test/test_monitorbodies.mjs [units|session]
 import fs from 'node:fs';
+import { partNamed } from './testrun.mjs';
 
 // what the rules read (D) and the start gives (X): refused, the states of [0x2403, 0x2402, 0x2401] (null: the body has
 // no such switch), MODE_LV_STATE's id; evf: the body has a finder; keys: |o| is wired; af: the target is mirrored
@@ -78,10 +79,12 @@ export async function monitorBodyUnits() {
   let name = null;
   try { name = lv === null ? null : settingNames(MODEL).name(lv); } catch (e) { if (!/no table/.test(e.message)) throw e; }   // a build without the names
   ok(name === null || name === 'MODE_LV_STATE', `${MODEL}: setting ${lv} is ${name}`);
-  // the getter and the setting write are the same wrapper, `exthu d0; call d32; ret [],4`, one after the other
-  const wrap = (a) => { const o = a - 0x50000000; return image[o + 1] === 0xDD && image[o + 6] === 0xDF; };
+  // the getter and the setting write are each a wrapper `exthu d0; call d16; ret [],4`, told apart by the call's registers
+  // and frame size: f0 14 at the getter, e0 10 at the write. The wrapper 18 bytes before the getter, which finding 180 took
+  // for the write once, has others
+  const wrap = (a, regs, size) => { const o = a - 0x50000000; return image[o] === 0x1C && image[o + 1] === 0xCD && image[o + 4] === regs && image[o + 5] === size && image[o + 6] === 0xDF; };
   const near = (a) => { const o = a - 0x50000000; return [...image.subarray(o, o + 18)].map((x) => x.toString(16).padStart(2, '0')).join(' '); };
-  ok(wrap(M.GETTER) === wrap(M.SETTING_SET) && image[M.GETTER - 0x50000000] === image[M.SETTING_SET - 0x50000000], `${MODEL}: the setting getter and write: ${near(M.GETTER)}`);
+  ok(wrap(M.GETTER, 0xF0, 0x14) && wrap(M.SETTING_SET, 0xE0, 0x10) && !wrap(M.GETTER - 18, 0xE0, 0x10), `${MODEL}: the setting getter and write: ${near(M.GETTER)}`);
   return t;
 }
 
@@ -102,7 +105,7 @@ async function open(mutant) {
       const seq = pl.submit(x.type === 'wait' ? { type: 'token', token: `WAIT:${x.ms}` } : x);
       pl.tick();
       const r = pl.pop_result(seq);
-      if (r?.error) throw new Error(`${token}: ${r.error}`);
+      if (!r || r.error) throw new Error(`${token}: ${r?.error ?? 'no result after its tick'}`);
     }
     return createHash('sha256').update(Buffer.from(Uint32Array.from(s().frame('boundary', false)[2]).buffer)).digest('hex').slice(0, 16);
   };
@@ -195,6 +198,7 @@ export async function monitorBodySession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session']);
   let failed = 0;
   for (const [name, fn] of [['units', monitorBodyUnits], ['session', monitorBodySession]]) {
     if (which !== 'all' && which !== name) continue;

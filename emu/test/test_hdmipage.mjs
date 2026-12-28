@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { notRun } from './testrun.mjs';
 import { rgbaOf } from '../web/frame.mjs';
 import { hdmiDue, hdmiShown, HDMI_POLL, HDMI_SLOW } from '../web/ui.mjs';
+import { testCards } from '../checks/lib/cardenv.mjs';
 
 const EMU = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const J = JSON.stringify;
@@ -163,9 +164,10 @@ async function unseen(args, sent) {
   return out;
 }
 async function replayed(args, text) {
-  const { Player } = await import('../src/lab/player.mjs');
+  const { Player } = await import('../src/lab/player.mjs'), { replayJpeg } = await import('../src/lab/sessionfile.mjs');
   let last = null;
-  const pl = new Player({ ...args, replay: 'saved.json' }, { ...await nodeEnv(), readReplay: () => text, onFrame: (w, h, raw, meta) => { last = meta.sha16; } });
+  // (the pages' sessions run with --jpeg full, which the document names)
+  const pl = new Player({ ...args, jpeg: replayJpeg('saved.json', text), replay: 'saved.json' }, { ...await nodeEnv(), readReplay: () => text, onFrame: (w, h, raw, meta) => { last = meta.sha16; } });
   pl.submit({ type: 'control', op: 'quit' });
   pl.run();
   return { last, error: pl.error?.message ?? null };
@@ -190,7 +192,7 @@ export async function hdmipageBrowser(host, pngDir = null) {
     let url, log = '';
     if (host === 'play') {
       play = spawn(process.execPath, [path.join(EMU, 'bin/play.mjs'), '--model', MODEL, '--no-browser', '--hdmi', 'on', '--idle', 'off', '--debug-api', '--nvram', 'off', '--card', 'off', '--out', path.join(tmp, 'play')],
-        { env: { ...process.env, OM_EMU_NVRAM: '', OM_EMU_CARD: 'off' }, stdio: ['ignore', 'pipe', 'pipe'] });
+        { env: { ...testCards(), OM_EMU_NVRAM: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
       play.stdout.on('data', (d) => { log += d; }); play.stderr.on('data', (d) => { log += d; });
       for (let i = 0; i < 1200 && !url && play.exitCode === null; i++) { await sleep(100); url = /play: (http:\/\/127\.0\.0\.1:\d+\/\?t=[\w-]+)/.exec(log)?.[1]; }
       if (!url) throw new Error(`play.mjs gave no address: ${log.slice(-600)}`);
@@ -272,7 +274,7 @@ export async function hdmipageBrowser(host, pngDir = null) {
     seen.push(['menu, the panel closed', await settled('the panel open again')]);
     ok(n1 === n2 && seen.at(-1)[1].sha !== shas[0] && await asks() > n2, `the panel closed: no request (${n1}, ${n2}), and the picture of MENU once it is open: ${seen.at(-1)[1].sha}`);
     await key('menu');
-    const sent = await p.ev('T.sent'), base = { ...PLAYER_PARSER, no_browser: true, out: '<out>', no_wait_on_error: true, debug_api: true, hdmi: 'on', idle: 'off' };
+    const sent = await p.ev('T.sent'), base = { ...PLAYER_PARSER, no_browser: true, out: '<out>', no_wait_on_error: true, debug_api: true, hdmi: 'on', idle: 'off', lv_frames: 'auto' };
     const ref = await unseen(base, sent);
     ok(ref.every((x, i) => x.refused === undefined || sent[i].type === 'hdmi'), `a picture not ready yet at the plug alone: ${J(ref.map((x, i) => [sent[i], x.refused]).filter(([, w]) => w))}`);
     for (const [name, v] of seen) {
@@ -306,7 +308,7 @@ export async function hdmipageBrowser(host, pngDir = null) {
     const doc = await p.ev(`T.api('/api/session-log').then((r) => r.json())`), saved = doc.inputs.at(-1).frame;
     const again = await replayed(base, J(doc)), ctl = await replayed(base, J({ ...doc, inputs: doc.inputs.filter((e) => e.input.type !== 'hdmi') }));
     ok(!doc.inputs.some((e) => e.input.type === 'hdmiframe') && again.error === null && again.last === saved, `the saved session, ${doc.inputs.length} inputs, replays to its last frame: ${J(again)}, ${saved}`);
-    ok(ctl.last !== saved, `control: without the plug the replay ends on another frame: ${J(ctl)}`);
+    ok(ctl.error === null && ctl.last !== null && ctl.last !== saved, `control: without the plug the replay ends on another frame: ${J(ctl)}`);
 
     await p.ev(`document.getElementById('hdmi-unplug').click(), 0`);
     await until(`document.getElementById('hdmi-view').hidden && !document.getElementById('hdmi-plug').disabled`, 'the picture gone after Unplug', 60000);

@@ -12,6 +12,7 @@ export const INDEX_READ = 0x800, LOADER_SPAN = 0x800;   // the span: E143's stri
 export const GUI_TAKE_E143 = 0x510C2A2E;
 export const GUICALLER_E143 = 0x60368B88;
 export const GUI_TASK_E143 = 0x5115BA0C;
+export const MENU_TABLES_E143 = { custom_values: 0x6152D6C0, mode_alias: 0x60373F64 };
 export const STATE_LOG_E143 = 0x5124BA59;
 export const SET_CONNECT_E143 = 0x510C4946, MODULE9_OUTLINE_E143 = 0x50ABCFD7, MODULE9_PAIR_E143 = 0x50ABB039;
 export const PALETTE_RESEND_E143 = 0x503E52C7, DISPLAY_SYNC_SEND_E143 = 0x503EC094, SYNC_SEND_E143 = 0x5002E39D;
@@ -124,6 +125,8 @@ export const AE_METER_E143 = { job: 0x5058391C, state: 2620, record: 2060, buffe
   movie: { mode: 0x5059A54A, size: 0x5059A579, pick: 0x50569E4E, kind: 0x5056B7C9, row: 0x5056C663, on: 0x506E6475, group: 0x62A91D30 },
   place: { fn: 0x5059880D, at: 20, mode: 0x50599F20, spot: 0x50599F61, user: 0x62ABDB38 } };
 export const AE_LOOP_E143 = { state: 0x62ABD78A, lock: 0x62ABD9C0 };
+export const AE_SMOOTH_E143 = { filter: 0x5058A892, reset: 0x5058A79C, set: 0x5058A867, state: 0x62ABD0A4, ctx: 0x5058890E, ctx_size: 140, fill: 0x50596D19,
+  movie: 70, mode: 13, other: 0x50588847, other_at: 21, same: 501 };
 export const ANIMATION_END_E143 = 0x9AC9;
 export const IIC_WAITS_E143 = [0x5004CBF6];
 export const TOUCH_ARGS_E143 = { write_len: { sp: 20 }, read_len: { reg: 'a1' }, read_addr: ['d1'] };
@@ -282,9 +285,9 @@ export const MOVIE_FRAME_FILE_E143 = 0x50449C20;
 export const MOVIE_SECOND_E143 = 0x50431C01, MOVIE_REC_SET_E143 = 0x5044BE0F;
 // The movie recorder's file as S-MOVFILE makes it (fact 'movie_file', src/fw/facts.mjs movieFile, which has the
 // evidence; src/lab/camapp.mjs movfile_run; docs/hle-gaps/4.3.md 4.3.81): E143's values, and the sites the rule reads
-// at (the file's opening is open's; the drive byte's store 0x5052d06f; the stop's completion from its frames' minimum
-// on, 0x5052d47a; the fnode's fill; the settings the movie module collects, 0x504648aa; the time code's
-// store as it is copied, 0x5044f290, and the drop frame byte's getter 0x5044d6ad)
+// at (the file's opening is open's; the start's byte stores from 0x5052d06f on, the drive's 12 bytes on; the stop's
+// completion from its frames' minimum on, 0x5052d47a; the fnode's fill; the settings the movie module collects,
+// 0x504648aa; the time code's store as it is copied, 0x5044f290, and the drop frame byte's getter 0x5044d6ad)
 export const MOVIE_FILE_E143 = { open: 0x5052EF51, index: 0xA32FC102, drive: 0xA32FC103, block: 0xA32F7600, fill: 0x50876993, remove: 0x50895796, kind: 4,
   least: [[23, 27, 5], [24, 27, 27], [25, 27, 5], [30, 33, 6], [50, 51, 9], [60, 63, 11]],
   tc: { store: 0xA32EC7C0, drop: 0xA32EC704 }, settings: { mode: 61473, size: 61489, slot: 21201 } };

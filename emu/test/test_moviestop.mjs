@@ -10,7 +10,7 @@
 //                      first (REC on it closes the dial's guide or does nothing, and is no movie). Control on E133:
 //                      with the event 35 answered in the application's place, as S-CAFWD did until 2026-12-23 (mutant
 //                      cafwd-35), OK on the Movie choice leaves the black screen, and PLAY and MENU change nothing
-//   OM_EMU_MODEL=E133 node emu/test/test_moviestop.mjs      (another model: the units alone)
+//   OM_EMU_MODEL=E133 node emu/test/test_moviestop.mjs [session]   (another model: the units alone; session: no units)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -105,8 +105,10 @@ export async function movieSession(model) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const model = process.env.OM_EMU_MODEL, u = await touchEventUnits(), s = MOVIE_BODIES.includes(model) ? await movieSession(model) : null;
-  console.log(`the GUI's touch event: ${u.checks - u.bad.length}/${u.checks} (${u.bodies} bodies)${s ? `; ${model}'s playback after a movie ${s.checks - s.bad.length}/${s.checks}` : ''}`);
-  [...u.bad, ...(s?.bad ?? [])].forEach((x) => console.log('  ', x));
-  process.exitCode = u.bad.length + (s?.bad.length ?? 0) ? 1 : 0;
+  const model = process.env.OM_EMU_MODEL, alone = process.argv[2] === 'session';
+  if (alone && !MOVIE_BODIES.includes(model)) throw new Error(`session: ${MOVIE_BODIES.join(' or ')}, not ${model}`);
+  const u = alone ? null : await touchEventUnits(), s = MOVIE_BODIES.includes(model) ? await movieSession(model) : null, bad = [...(u?.bad ?? []), ...(s?.bad ?? [])];
+  console.log([u && `the GUI's touch event: ${u.checks - u.bad.length}/${u.checks} (${u.bodies} bodies)`, s && `${model}'s playback after a movie ${s.checks - s.bad.length}/${s.checks}`].filter(Boolean).join('; '));
+  bad.forEach((x) => console.log('  ', x));
+  process.exitCode = bad.length ? 1 : 0;
 }

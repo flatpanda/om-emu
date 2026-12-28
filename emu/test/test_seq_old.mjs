@@ -5,13 +5,14 @@
 //   seqOldSession  (firmware: OM_EMU_MODEL, E144 by default) with the drive at sequential S2 held for 1 s writes the
 //                  files the speed setting gives, numbered one after the other, a short press one, in E143's order of
 //                  callbacks; S2 again with S1 kept goes on in the same START_SHOOTING_PICTURE; half the speed, half
-//                  the files. An AE bracket of 3 frames, S2 held: three files, 0, -1 and +1 EV by their Exif and by the
-//                  scene's capture, and no more; three short presses take the same three; then a single picture at the
-//                  plan's own exposure and PLAY; a MODE_AUTOBKT left at the bracket with the switch off takes one
-//                  picture; on the bodies of AP the bracket chosen by the camera's own keys takes the three, and one
-//                  with the dial off AP. The white-balance and ISO brackets (where REC_IMAGE's task does not run) and the others stop
-//                  by name with no picture. Controls: the mutant no-aebkt (the properties not written) takes the
-//                  bracket's S2 at one exposure and on past 3; the mutant series-single takes one picture
+//                  the files; the speed settings are the ones of their names (speedsNamed). An AE bracket of 3 frames,
+//                  S2 held: three files, 0, -1 and +1 EV by their Exif and by the scene's capture, and no more; three
+//                  short presses take the same three; then a single picture at the plan's own exposure and PLAY; a
+//                  MODE_AUTOBKT left at the bracket with the switch off takes one picture; on the bodies of AP the
+//                  bracket chosen by the camera's own keys takes the three, and one with the dial off AP. (The
+//                  white-balance and ISO brackets are REC_IMAGE's: test_recimage_old.mjs.) Controls: the mutant
+//                  no-aebkt (the properties not written) takes the bracket's S2 at one exposure and on past 3; the
+//                  mutant series-single takes one picture
 //   node emu/test/test_seq_old.mjs [--units]          (exit 1 on a failure)
 if (import.meta.url === `file://${process.argv[1]}`) process.env.OM_EMU_MODEL ??= 'E144';
 process.env.OM_EMU_CARD ??= 'off';
@@ -25,6 +26,18 @@ const AP = { E130: 2, E133: 7, E140: 2, E142: 8 };
 // the date and time setting at the start, which S1 does not leave
 const START_PROMPT = { E145: ['menu'], E129: ['menu'], E132: ['up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok', 'up', 'ok'] };
 const START = 'START_SHOOTING_PICTURE,START_EXPOSE', SHUT = 'START_THROUGH_IMAGE_PROCESS,END_EXPOSE', END = 'END_SHOOTING_PICTURE';
+
+// The four speed settings of driveIds, which finds them by their properties, against the body's own names (block 2), on
+// the bodies whose names tell them: E145, E142 and E140 have no name table, E129's and E132's lack these, and E137's
+// gives ids its descriptor DB does not confirm
+export const SPEEDS_NAMED = ['E144', 'E148', 'E139', 'E134', 'E125', 'E133', 'E130', 'E118'];
+const SPEED_NAMES = { low: ['MODE_CONTINUE_TAKE_SPEED_LOW', 'MODE_ELECTRIC_SHUTTER_SPEED_LOW'], high: ['MODE_CONTINUE_TAKE_SPEED_HIGH', 'MODE_ELECTRIC_SHUTTER_SPEED_HIGH'] };
+export async function speedsNamed(ids, model, ok) {
+  if (!SPEEDS_NAMED.includes(model)) return;
+  const { settingNames } = await import('../host/setnames.mjs'), names = settingNames(model);
+  const want = Object.fromEntries(Object.entries(SPEED_NAMES).map(([row, l]) => [row, l.map((n) => names.id(n))]));
+  ok(J(ids.speed) === J(want), `${model}: the speed settings ${J(ids.speed)}, by their names ${J(want)}`);
+}
 
 export async function seqOldUnits() {
   const { checker } = await import('./test_relseq.mjs');
@@ -102,9 +115,9 @@ export async function seqOldUnits() {
   const series = (v, opts) => tried(() => at(v, opts).release_series());
   ok(series({}) === null && series({ 7: 11 }).ms === 200 && series({ 7: 1 }).ms === 100 && series({ 7: 32 }).ms === 100 && series({ 7: 11 }).left === Infinity, `the interval by the drive and its speed: ${J([series({}), series({ 7: 11 }), series({ 7: 1 }), series({ 7: 32 })])}`);
   ok(series({ 7: 11, 51: 1 }).left === 25 && series({ 7: 32, 51: 1 }).left === Infinity && series({ 7: 11 }, { mutant: 'series-single' }) === null, 'the frame limiter where it is on; the mutant series-single');
-  ok(/High Res Shot .* is not modelled$/.test(series({ 7: 36 })) && /MODE_CONTINUE_TAKE 3 .* is not modelled$/.test(series({ 7: 37 })) && /no rate$/.test(series({ 7: 11, 41: 0 })),
+  ok(/High Res Shot .* is not modelled(: no card model.*)?$/.test(series({ 7: 36 })) && /MODE_CONTINUE_TAKE 3 .* is not modelled$/.test(series({ 7: 37 })) && /no rate$/.test(series({ 7: 11, 41: 0 })),
     `what is refused: ${J([series({ 7: 36 }), series({ 7: 37 }), series({ 7: 11, 41: 0 })])}`);
-  ok(/High Res Shot \(MODE_PIXSHIFT_SR\) \(setting 8 at 1\) is not modelled$/.test(series({ 8: 1 })), `High Res Shot in effect without its drive (E148): ${J(series({ 8: 1 }))}`);
+  ok(/High Res Shot \(MODE_PIXSHIFT_SR\) \(setting 8 at 1\) is not modelled(: no card model.*)?$/.test(series({ 8: 1 })), `High Res Shot in effect without its drive (E148): ${J(series({ 8: 1 }))}`);
   const refused = (v, opts) => tried(() => at(v, opts).release_refused());
   ok(refused({}) === null && refused({ 30: 4, 31: 1, 5: 4 }) === null && refused({ 61: 2 }) === null, 'an AE bracket, and a menu row with the switch off, are not refused');
   ok(/MODE_AUTOBKT, setting 5, at 30\) is not modelled/.test(refused({ 5: 30 })) && /MODE_BRACKET_WB \(setting 60\) at 1/.test(refused({ 60: 1 })) && /MODE_BRACKET_WB in the bracket menu \(setting 61\) at 2/.test(refused({ 61: 2, 31: 1 })),
@@ -189,6 +202,7 @@ export async function seqOldSession() {
     const x = await open(undefined, true);
     try {
       ok(x.s.scene?.liveview === true, `${MODEL}: the live view on`);
+      await speedsNamed(x.ids, MODEL, ok);
       ok(x.s.lab.get(x.ids.bracket.menu ?? x.ids.bracket.ae) === 0, `${MODEL}: the bracket off at the start (${J(x.ids.bracket.menu)})`);
       group(x, x.ids.drive, SEQUENTIAL);
       const r = x.ids.records.get(SEQUENTIAL), id = x.ids.speed[r.cont === 0 ? 'low' : 'high'][r.silent], speed = x.s.lab.get(id);
@@ -197,6 +211,14 @@ export async function seqOldSession() {
       const many = press(x, 1000), want = speed / 10;
       ok(many.length > 2 && Math.abs(many.length - want) <= 1 && consecutive(many) && many[0].number === one[0].number + 1, `${MODEL}: S2 held 1 s at ${speed / 10} frames a second (setting ${id}): ${list(many)}`);
       ok(many.every((f) => f.t === one[0].t && f.N === one[0].N) && seen(x) === [START, SHUT, END].join() && SHOOTING.test(x.state()), `${MODEL}: one exposure, one START_EXPOSE: ${seen(x)}; ${x.state()}`);
+      // the same at half the speed, by the allowed value nearest to it; where the list has none so low (E145: 5 a second at
+      // the start, 10 the least that can be set) at twice. (E130's 4.8 at the start is not in its list either)
+      const keys = x.s.lab.descriptor(id).keys, nearest = (v) => keys.reduce((a, k) => (Math.abs(k - v) < Math.abs(a - v) ? k : a));
+      const half = nearest(speed / 2), other = half < 0.7 * speed ? half : nearest(2 * speed), ratio = other / speed;
+      wide(x, () => x.s.set(id, other));
+      const again = press(x, 1000);
+      ok((ratio < 0.7 || ratio > 1.4) && again.length > 1 && Math.abs(again.length - other / 10) <= 1 && consecutive(again) && (ratio < 1 ? again.length < many.length : again.length > many.length), `${MODEL}: S2 held 1 s at ${other / 10} frames a second: ${list(again)}, ${many.length} files at ${speed / 10}`);
+      wide(x, () => x.s.set(id, nearest(speed)));
       // S1 kept between two presses of S2; then the rec view after the series
       const n = files(x);
       x.edge('s1', 'down', 200); x.posts.length = 0;
@@ -247,20 +269,6 @@ export async function seqOldSession() {
       x.press('play', 1500);
       ok(/^SS_PLAY_/.test(x.state()), `${MODEL}: PLAY after it: ${x.state()}`);
     } catch (e) { ok(false, `${MODEL}: ${String(e.stack).slice(0, 700)}`); }
-    x.close();
-  }
-  // the brackets nothing makes here: a session each, since the refusal ends it
-  const rec = (x) => !!x.s.storage?.rec?.image;
-  for (const name of ['MODE_BRACKET_WB', 'MODE_BRACKET_ISO']) {
-    const x = await open(undefined);
-    let e = null, id = null;
-    try {
-      id = x.ids.others.find(([n]) => n === name)[1];
-      if (rec(x)) { ok(true, ''); x.close(); continue; }
-      group(x, id, 1);
-      x.shoot(400);
-    } catch (err) { e = err.message; }
-    ok((e ?? '').startsWith(`S-RELSEQ: ${name} (setting ${id}) at 1`) && files(x) === 0 && x.posts.length === 0, `${MODEL}: ${name} stops by name: ${String(e).slice(0, 160)}, ${files(x)} picture(s)`);
     x.close();
   }
   for (const [mutant, what, check] of [['no-aebkt', 'the bracket\'s S2 at one exposure, on past its 3 frames', (l) => l.length > 3 && l.every((f) => f.t === l[0].t && f.N === l[0].N)],

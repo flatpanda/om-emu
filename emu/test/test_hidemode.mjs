@@ -13,7 +13,8 @@
 //                    0x8344, PAGE 2's MS row); and under S-NVRAM on a file of its own two shots and the power-off,
 //                    then a restart: the init's read finds 2 (store E saved by the native power-off), where two shots
 //                    without the power-off keep nothing (the control: the session closed, the next one reads 0).
-//   node emu/test/test_hidemode.mjs [--session] [--mec]   (exit 1 on a failure; --mec: the sites alone)
+//   node emu/test/test_hidemode.mjs [--session] [--mec]   (exit 1 on a failure; --mec: H-MECCOUNT's sites alone,
+//   all there is to run with OM_EMU_MODEL=E146 or E147: the rest is E143's and fails on another body)
 const h8 = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const HIDE = 'SS_MENU_MAIN/ID_ST_HIDE_MODE', MENU = 'SS_MENU/ID_ST_MENU';
 // MENU, two pages right to the Setup tab's page 3, DOWN to Monitor Adjust, OK, INFO (the colour page), OK
@@ -25,7 +26,7 @@ export async function hideModeSite() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL, IMAGE_BASE } = await import('../src/fw/model.mjs');
-  if (MODEL !== 'E143') return { checks, bad };
+  if (MODEL !== 'E143') { ok(false, `this site is E143's, not ${MODEL}'s`); return { checks, bad }; }
   const { loadImage } = await import('../bin/run.mjs');
   const { imageView } = await import('../src/fw/image.mjs');
   const { startKeySite, START_KEY_SITE } = await import('../src/lab/play.mjs');
@@ -45,7 +46,7 @@ export async function hideModeSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL } = await import('../src/fw/model.mjs');
-  if (MODEL !== 'E143') return { checks, bad };
+  if (MODEL !== 'E143') { ok(false, `this session is E143's, not ${MODEL}'s`); return { checks, bad }; }
   const { openSession } = await import('../host/session.mjs');
   for (const held of [true, false]) {
     const tag = held ? '--held menu' : 'no hold';
@@ -62,7 +63,8 @@ export async function hideModeSession() {
         const after = CODE.map((t) => step(t).gui);
         ok(after.every((g) => g === HIDE), `${tag}: the code's keys and RIGHT stay in ${HIDE} (${after.join(', ')})`);
       }
-      ok(s.pokes === undefined || s.pokes.length === 0, `${tag}: no poke`);
+      const { pokes } = s.summary();
+      ok(Array.isArray(pokes) && pokes.length === 0, `${tag}: no poke: ${JSON.stringify(pokes)}`);
     } catch (e) { checks++; bad.push(`${tag}: ${e.message.slice(0, 800)}`); } finally { s.close?.(); }
   }
   return { checks, bad };
@@ -80,7 +82,7 @@ export async function mecCountSites() {
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL, IMAGE_BASE } = await import('../src/fw/model.mjs');
   const want = MEC_SITES[MODEL];
-  if (!want) return { checks, bad };
+  if (!want) { ok(false, `the MS counter's sites are pinned for ${Object.keys(MEC_SITES).join(', ')}, not ${MODEL}`); return { checks, bad }; }
   const { loadImage } = await import('../bin/run.mjs');
   const { imageView } = await import('../src/fw/image.mjs');
   const { mecCountSite, MEC_COUNT_STEP } = await import('../src/lab/mec.mjs');
@@ -102,7 +104,7 @@ export async function mecCountSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL } = await import('../src/fw/model.mjs');
-  if (MODEL !== 'E143') return { checks, bad };
+  if (MODEL !== 'E143') { ok(false, `this session is E143's, not ${MODEL}'s`); return { checks, bad }; }
   const { openSession } = await import('../host/session.mjs');
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
   const kind = (s) => { const r = s.step('call:0x500417da:d0=0x8344'); return r.ok ? Number(r.d0) : `refused: ${r.error}`; };
@@ -153,6 +155,7 @@ export async function mecCountSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--session', '--mec']);
   if (process.argv.includes('--mec')) {
     const { MODEL } = await import('../src/fw/model.mjs');
     const m = await mecCountSites();

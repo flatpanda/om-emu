@@ -23,6 +23,7 @@ import { kernelCpus } from '../src/fw/facts-ui.mjs';
 import { coreStarts, coreRelease, CORE_START } from '../src/fw/facts-cores.mjs';
 import { MODELS, romPath } from '../src/fw/models.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
+import { notRun } from './testrun.mjs';
 
 const REPO = path.resolve(new URL('../../', import.meta.url).pathname);
 const BASE = 0x60021020, SIZE = 0x10000;
@@ -185,5 +186,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const r of b.rows) console.log(`  ${r}`);
   for (const m of [...u.bad, ...b.bad]) console.log(`FAIL ${m}`);
   console.log(`corestart: units ${u.checks - u.bad.length}/${u.checks}, bodies ${b.checks - b.bad.length}/${b.checks} (${b.models} main blocks)`);
+  b.not_run.forEach(([what, why]) => notRun(what, why));
   process.exit(u.bad.length || b.bad.length ? 1 : 0);
 }

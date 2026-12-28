@@ -27,6 +27,8 @@
 //                  (E125 and E137: from the third on, X), taken, ZOOM_EXEC holding none, and S2 takes its picture. The control, with the list emptied: the
 //                  second press fills the queue and the guard stops the session
 //   node emu/test/test_modpost.mjs [units|session|zoom]    (zoom: OM_EMU_MODEL=E120, E118, E125, E130 or E137)
+import { partNamed } from './testrun.mjs';
+
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // TAKE's queue count (0x502ce6ae, d0 the queue: ref_dtq's message count, D; test_take_release.mjs uses it for
 // TAKE_EXEC); TAKE_EXEC and TAKE_FUNC (src/fw/facts.mjs API_TARGETS_E143's targets 6 and 25); the senders' wrappers'
@@ -241,8 +243,9 @@ export async function modpostZoomSession() {
       let r = null, n = 0;
       for (; n < 4 && (r = s.step(button.key)).ok; n++);
       if (control) { ok(!r.ok && n < 4 && /waits on a full queue: queue \d+ .*S-MODPOST passed on \d+ direct posts to it: .*ZOOM_EXEC/.test(r.error ?? ''), `${MODEL}, control, no zoom post taken: ${n} presses, ${r.error?.slice(0, 300)}`); continue; }
-      const taken = posts(), left = ca.modpost_left.get(q) ?? [];
-      ok(r.ok && taken.length >= 2 && taken.length <= 4 && taken.every(([, d]) => /cmd [12] .*: taken as ZOOM/.test(d)) && !left.length, `${MODEL}: ${button.key} pressed ${n} times: ${JSON.stringify(taken).slice(0, 400)}, ${left.length} left, ${r.error?.slice(0, 200)}`);
+      // one post a press, in and out by turns (X; E125 and E137 from the third press on)
+      const taken = posts(), left = ca.modpost_left.get(q) ?? [], want = ['E125', 'E137'].includes(MODEL) ? [2, 1] : [2, 1, 2, 1];
+      ok(r.ok && n === 4 && taken.length === want.length && taken.every(([, d], i) => new RegExp(`cmd ${want[i]} .*: taken as ZOOM`).test(d)) && !left.length, `${MODEL}: ${button.key} pressed ${n} times: ${JSON.stringify(taken).slice(0, 400)}, ${left.length} left, ${r.error?.slice(0, 200)}`);
       const files = () => ca.images.length, before = files(), shot = s.step('s2');
       ok(shot.ok && s.step('wait:1500').ok && files() === before + 1, `${MODEL}: S2 after them: ${files() - before} pictures, ${shot.error?.slice(0, 200)}`);
     } catch (e) { bad.push(`${MODEL}${control ? ', control' : ''}: ${e.message.slice(0, 600)}`); } finally { s.close(); }
@@ -252,6 +255,7 @@ export async function modpostZoomSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2];
+  partNamed(only, ['units', 'session', 'zoom']);
   const u = !only || only === 'units' ? await modpostUnits() : { checks: 0, bad: [] };
   const s = only === 'zoom' ? await modpostZoomSession() : !only || only === 'session' ? await modpostSession() : { checks: 0, bad: [] };
   if (only === 'zoom') console.log(`S-MODPOST's zoom requests (${process.env.OM_EMU_MODEL}): ${s.checks - s.bad.length}/${s.checks}`);

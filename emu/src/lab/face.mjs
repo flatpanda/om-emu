@@ -47,6 +47,9 @@ const CORE = 3, INIT_LIMIT = 200000, OFFER_LIMIT = 200000;
 const AIMED = new Map([[3, 'face'], [5, 'eye']]), AREA_X = 16, AREA_Y = 20;
 // what S-FACEENG says of a face it finds (I: high enough for the firmware to take it; upright, not turned aside)
 const SURE = 9, EYE_SURE = 999, UPRIGHT = new Set([0, 4]);
+// the smallest width, in pixels of the frame, of a face S-FACEENG finds (A: below it the frame has no face at all; the
+// camera's detector stops at some larger one, which is not known)
+const FACE_MIN = 1;
 // the block's face tasks, read once per block
 const facts = new WeakMap();
 const factsFor = (img) => { if (!facts.has(img)) facts.set(img, ruleOf(img, 'faceTasks', () => faceTasks(img, startsFor(img)))); return facts.get(img); };
@@ -95,15 +98,17 @@ export class FaceLab {
     lab.call(f.offer.entry, { a0: lab.alloc(pack('<IHHIHHIHHHHIHHIII', YC_AT, YC_W, YC_H, 0, YC_W, YC_H, 0, 0, aspect, NO_ZOOM, 0, 0, YC_ID, 0, 0, 0, 0), 4) }, null, null, OFFER_LIMIT);
     this.c3.s.settle('S-TAKEFACE');
   }
-  // the scene's people in the detector's frame (whole numbers), kept for aim: those whose face reaches out of it left
-  // out (I)
+  // the scene's people in the detector's frame (whole numbers), kept for aim: those whose face reaches out of it (I) or
+  // is smaller than FACE_MIN left out
   see(height, place) {
     const s = this.c3.s, D = 0.002, out = [];
     const spot = ([u, v]) => { const b = place([u - D, v - D, u + D, v + D]); return b && [(b[0] + b[2]) >> 1, (b[1] + b[3]) >> 1]; };
     for (const { middle, size, eyes, depth_m } of SC.facesAt(s.scene, s.scene_step().t, height)) {
       const [at, from, to] = [0, -0.5, 0.5].map((k) => spot(middle.map((c, i) => c + k * size[i]))), points = eyes.map((e) => e.map(spot));
       if (!(at && from && to && points.flat().every((p) => p))) continue;
-      out.push({ x: at[0], y: at[1], size: to[0] - from[0], eyes: points, depth_m });
+      const w = to[0] - from[0];
+      if (w < FACE_MIN) continue;
+      out.push({ x: at[0], y: at[1], size: w, eyes: points, depth_m });
     }
     this.seen = out;
   }

@@ -3,8 +3,8 @@
 // which follows it (src/lab/play.mjs aperture_follow, S-SCENE):
 //   previewUnits    (firmware-free, in test-pure.mjs) the lens's drives: 0xd1 with the plan's Av closes it, held at
 //                   its narrowest, with the widest or bit 15 set, or 0xd7, it is open; the state frame gives the
-//                   aperture; a scene drawn with the aperture open: its blur the open lens's, its exposure the
-//                   plan's
+//                   aperture, no wider than the lens's widest where the ring is turned to; a scene drawn with the
+//                   aperture open: its blur the open lens's, its exposure the plan's
 //   previewSession  (the process's model: E143, E146, E147) on the chart, the focus in front of it: the live view
 //                   is drawn wide open; the button down stops the lens down to the plan's Av and the frame changes;
 //                   up, the frame before is back; a picture is taken at the plan's aperture; a movie recorded where
@@ -18,7 +18,7 @@
 //   node emu/test/test_preview.mjs [--units]           (OM_EMU_MODEL=E146, E147)
 import * as SC from '../src/lab/scene.mjs';
 import { LensMcu } from '../src/lab/lensmcu.mjs';
-import { apertures, fnumberOf } from '../src/lab/lenses.mjs';
+import { apertures, fnumberOf, lensOf } from '../src/lab/lenses.mjs';
 
 const BODIES = new Set(['E143', 'E146', 'E147']), PREVIEW = 106, REC_MOVIE = 44, EXP_SID = 47;
 const tester = () => {
@@ -37,6 +37,14 @@ export function previewUnits() {
   ok(got(0xd2, 900) === '1276,1276', `another code leaves it: ${m.apact()}`);
   ok(got(0xd7, 0) === `${wide},${wide}`, `0xd7 opens it: ${m.apact()}`);
   ok(got(0xd1, 5000, 0xb0) === `${narrow},${narrow}` && got(0xd1, wide | 0x8000) === `${wide},${wide}` && got(0xd1, wide - 50) === `${wide},${wide}`, `held to its range, bit 15 opens it: ${m.apact()}`);
+  // the 12-50 (F3.5 to F6.3) closed to F5.6 at 12 mm, then the ring at 50 mm and back
+  const z = new LensMcu(lensOf('olympus-12-50-3.5-6.3')), avs = [];
+  const ring = (mm) => { z.setFocal(mm); const b = z.frame({ cls: 0xc1, code: 0x80, p1: 0, p2: 6, mode: 0, tx: [] }); avs.push(z.apact(), b[8] | b[9] << 8); };
+  z.setFocal(12); z.frame({ cls: 0xb1, code: 0xd1, p1: 1276 & 0xff, p2: 1276 >> 8, mode: 0, tx: [] });
+  ring(12); ring(50);
+  const far = apertures(z.lens, z.zoom)[0];
+  ring(12);
+  ok(far > 1276 && avs.join() === [1276, 1276, far, far, 1276, 1276].join(), `closed at 12 mm, then at 50 mm no wider than its widest, ${far}: ${avs}`);
   const sc = SC.applySceneChange(SC.defaultScene(), { preset: 'chart', focus_m: 0.8 }), plan = { shutter_s: 1 / 250, aperture: 8, iso: 200 };
   const at = (camera) => { sc.exposure.camera = camera; SC.touchScene(sc); return { coc: SC.sceneReport(sc).layers[0].coc_mm, exp: SC.exposureOf(sc), frame: SC.renderFrame(sc, 640, 480, 0, 1), key: SC.sceneKey(sc) }; };
   const shut = at(plan), open = at({ ...plan, open: 2 }), same = at({ ...plan, open: 8 });
@@ -101,7 +109,7 @@ async function afl(mutant = null) {
 export async function aflSession() {
   const t = tester(), { ok } = t, J = JSON.stringify;
   const { MODEL } = await import('../src/fw/model.mjs');
-  if (!BODIES.has(MODEL)) return t;
+  if (!BODIES.has(MODEL)) { ok(false, `${MODEL}: not a body of this test (${[...BODIES].join(', ')})`); return t; }
   const [before, held, up] = await afl();
   ok(before.focus === 0.8 && before.afs === 0 && held.afs === 1 && held.focus === 3 && held.af === 'ok' && held.frame !== before.frame, `${MODEL}: AF-ON held: an AF, the scene in focus: ${J([before, held])}`);
   ok(up.focus === 3 && up.frame === held.frame && up.afs === 1, `${MODEL}: AF-ON up: it stays: ${J(up)}`);
@@ -113,7 +121,7 @@ export async function aflSession() {
 export async function previewSession() {
   const t = tester(), { ok } = t, J = JSON.stringify;
   const { MODEL } = await import('../src/fw/model.mjs');
-  if (!BODIES.has(MODEL)) return t;
+  if (!BODIES.has(MODEL)) { ok(false, `${MODEL}: not a body of this test (${[...BODIES].join(', ')})`); return t; }
   const n = await run(), { before, held, after } = n, F = fnumberOf;
   ok(before.av === n.wide && before.open === F(n.wide) && before.plan > n.wide && before.frame, `${MODEL}: the live view wide open: ${J(before)}`);
   ok(held.av === before.plan && held.open === F(before.plan) && held.frame !== before.frame && held.log === 1, `${MODEL}: PREVIEW held: the lens at the plan's Av, another frame: ${J(held)}`);

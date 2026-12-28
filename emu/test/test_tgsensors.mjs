@@ -170,6 +170,7 @@ export async function sensorSession() {
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { MODEL, fact } = await import('../src/fw/model.mjs');
+  const { BOARD, boardKnows } = await import('../src/fw/board.mjs');
   const { cpuFaultsDoc, resetCpuFaultHits } = await import('../src/core/cpufaults.mjs');
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const open = (mutant) => {
@@ -254,6 +255,8 @@ export async function sensorSession() {
     const m = chip.measurements - n.m, r = chip.reads - n.r, a = taken(s) - n.a, still = bearing(s);
     ok(m === 100 && near(r, 100, 1), `${MODEL}: ${r} reads of ${m} measurements in 2 s`);
     ok(near(a, TG5 ? 200 : 25, 1), `${MODEL}: ${a} accelerometer samples in 2 s`);
+    const pins = ['compass_int', 'acc_int'].filter(boardKnows).map((k) => BOARD[k].pin), kept = s.lab.sim.m.devices.gio_keys.log.filter(([pin]) => pins.includes(pin)).length;
+    ok(pins.length === (TG5 ? 2 : 1) && kept === 0, `${MODEL}: the pins ${pins} of the chips' data-ready lines leave no record: ${kept} kept`);
     const at = level(s);
     ok(at.join() === (TG5 ? '0,1000,0' : '0,-16384,0'), `${MODEL}: the level sample ${at}`);
     ok(still.valid === 0 && still.again === 0 && Math.abs((still.tenths / 10 + 180) % 360 - 180) < 5 && Math.floor(still.tenths / 10) === still.deg, `${MODEL}: a constant field's bearing ${JSON.stringify(still)}`);

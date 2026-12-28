@@ -49,6 +49,8 @@
 //                  and A-EVFLEVEL-1 in the stand-ins in use (4.3.29). Control: the opt-in turned off on the EVF's
 //                  channel after the open, the EVF's first WINDOWS stops with the PLANC_UNOBSERVED composite as before
 //   node emu/test/test_c3power.mjs [power|lever|evf|standby|nocable|tokens3b]
+import { partNamed } from './testrun.mjs';
+
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 
 // the objects, by their vtables (run-time addresses; D): the shooting component CmpSht_ShootingComponent_NEW, the
@@ -90,7 +92,8 @@ const PROP_TFT = 1, PROP_EVF = 8, OPEN_TFT = 1, TRA_HIST_START = 938, GUI_SHOOTI
 // A-EVFLEVEL-1 (header ASSUMED bit 5, display.mjs A_EVFLEVEL_BIT) and refuses it without
 const EVF_PLANC = 0xCA, A_EVFLEVEL_BIT = 32;
 // the property at whose 0 the application's eye handler asks for no output (play.mjs EYE_SWITCH_PROPERTY)
-const EYE_SWITCH_PROPERTY = 1947;
+// and the eye sensor's state, which its driver keeps (play.mjs EYE_WORD; EYE_STATE)
+const EYE_SWITCH_PROPERTY = 1947, EYE_STATE_WORD = 0xA32C1F44;
 // the lever's off in the components: CmpSqp_SequencePartsBase's APPEVENT_CAMST_POWER handler; in its method at +4980
 // (0x50cbf5c3) the branch of a sequence word other than 1 and 6 and the power code's return after the method at +4736
 // (0x50cbc194) answered 0; the error sequence step's return at its +216 test (D); the sequence word (D: 0x50c8cea2);
@@ -236,13 +239,27 @@ export async function evfSwitchSession() {
       ok(eye.switch.native && eye.switch.changed === false && /property 1947 reads 0/.test(eye.switch_unmade ?? '') && s.device === 'tft'
         && lab.sim.u32(OPENED) === OPEN_TFT && !tras(eye).includes(TRA_OUTPUT),
         `camapp 3: the eye sensor with property ${EYE_SWITCH_PROPERTY} at 0 makes no output change: ${JSON.stringify(eye.switch_unmade)}, device ${s.device}, opened ${h8(lab.sim.u32(OPENED))}, TRAs ${tras(eye).filter((x) => x !== 944)}`);
-      // 1947 back at 1: the eye state is still the EVF's, the setter publishes nothing and nothing changes, which has
-      // no reason read and stops the step (not recorded as not made)
+      // the eye taken away again reaches the sensor, though the display is the TFT all along, by its value and by the toggle;
+      // an LV press ignored there moves no eye
+      const word = () => lab.sim.read(EYE_STATE_WORD, 1)[0], look = (value) => { pl.run_input({ type: 'switch', id: 'eye', value }); return word(); };
+      const words = [word(), look(0), look(1)];
+      pl.run_input({ type: 'key', id: 'eye', action: 'down' });
+      words.push(word());
+      const lvNo = pl.run_input({ type: 'key', id: 'lv', action: 'down' });
+      words.push(word());
+      ok(words.join() === '2,1,2,1,1' && s.device === 'tft' && s.asked === 'tft' && lvNo.switch_unmade, `camapp 3: the eye sensor's state after the ignored eye, eye 0, eye 1, the toggle and LV: ${words}; the ${s.device}`);
+      // 1947 back at 1 with an ignored eye still at the finder: nothing would tell the application, so LV is refused by
+      // name and the session goes on; with the eye away and back the application changes its output
+      look(1);
       s.set(EYE_SWITCH_PROPERTY, 1);
+      const steps = s.steps.length;
       let stop = null;
       try { pl.run_input({ type: 'key', id: 'lv', action: 'down' }); } catch (e) { stop = e; }
-      ok(stop?.constructor.name === 'PlayError' && /state 2 -> 2\) with property 1947 at 1: no reason read/.test(stop.message),
-        `camapp 3: LV with property ${EYE_SWITCH_PROPERTY} back at 1 after the eye sensor's unmade switch stops: ${stop?.constructor.name} ${stop?.message.slice(0, 240)}`);
+      ok(stop?.constructor.name === 'ValueError' && /in the evf's state already/.test(stop.message) && s.steps.length === steps,
+        `camapp 3: LV with property ${EYE_SWITCH_PROPERTY} back at 1 after the eye sensor's unmade switch is refused: ${stop?.constructor.name} ${stop?.message.slice(0, 240)}`);
+      look(0);
+      const again = pl.run_input({ type: 'switch', id: 'eye', value: 1 });
+      ok(again.switch?.changed && s.device === 'evf' && lab.sim.u32(OPENED) === OPEN_EVF, `camapp 3: the eye away and at the finder again: the ${s.device}`);
     } catch (e) { bad.push(`camapp 3: ${e.message.slice(0, 600)}`); }
     try { pl.close_session(); } catch { /* the session stopped */ }
   }
@@ -455,8 +472,9 @@ export async function tokens3bSession() {
         const r = pl.pop_result(seq);
         // the session as the input left it (an error closes it: no_wait_on_error)
         if (pl.session) { device = pl.session.device; plancs = [1, 2, 3].map((n) => lab.vsc.bank(1).get(`OSD${n}PLANC`)); drawn = lab.vsc.level_assumed(); }
-        results.push([name(inp), device, r?.error ?? null]);
-        if (r?.error) break;
+        const error = r ? r.error ?? null : 'no result after its tick';
+        results.push([name(inp), device, error]);
+        if (error) break;
       }
       const err = results.find(([, , e]) => e), evf = results.filter(([, d]) => d === 'evf');
       const shown = results.map(([n, d, e]) => `${n}@${d}${e ? `: ${String(e).slice(0, 160)}` : ''}`).join('; ');
@@ -476,6 +494,7 @@ export async function tokens3bSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2];
+  partNamed(only, ['power', 'lever', 'evf', 'standby', 'nocable', 'tokens3b']);
   const run = async (name, fn) => (!only || only === name ? fn() : { checks: 0, bad: [] });
   const p = await run('power', powerOffSession), l = await run('lever', leverSession), e = await run('evf', evfSwitchSession), b = await run('standby', standbySession);
   const n = await run('nocable', noCableSession), t = await run('tokens3b', tokens3bSession);

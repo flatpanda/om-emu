@@ -6,8 +6,9 @@
 //            (0x9c0a with the list full) and the one before the composite starts (1 to the list's length)
 //   ring     iseq_ndlv's ring of past frames (live view): 960 entries on both, its length from the Tv's frame_max
 //            table (960 at most), not from step
-//   copies   the still set-up's copy of number to the exposure request, the picture parameters' {tv, number, step} and
-//            the EXIF block's number and stop value: plain copies on both, 128 and 7 unchanged
+//   copies   the still set-up's copy of number to the exposure request and the EXIF block's number and stop value on
+//            both, and the picture parameters' {tv, number, step} on E143 alone (E146's copy is not run): plain copies,
+//            128 and 7 unchanged
 //   gain     the level adjustment by step: E143 takes steps 6 and 7 as 5 (-960), E146 has -1152 and -1344
 // The control: the same readings held to the other body's list length and gains must fail.
 //   node emu/test/test_ndinfo.mjs

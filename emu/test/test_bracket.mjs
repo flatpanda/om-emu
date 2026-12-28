@@ -7,7 +7,8 @@
 //               3F 4Step, three with that tag 0 0, -4 0 and 4 0 and one ISO; the camera's count of pictures follows,
 //               its remaining shots are the count without a bracket over the frames (the lab's small files do not move
 //               it), and PLAY steps through the last three. E143 also: A-B and G-M, nine;
-//               RAW + JPEG with the ISO bracket, three pictures of two files each; two cards at Dual Independent with
+//               RAW + JPEG with the ISO bracket, three pictures of two files each, and with all three brackets, 27 of them
+//               (more .ORFs than the RAW codec's log once kept); two cards at Dual Independent with
 //               the slots' qualities different and the WB bracket, REC_IMAGE's two images a frame and three files a
 //               card. Controls: the frame count forced to 1 under a bracket stops the session (S-RECREQ's check); the
 //               bracket's counts 0 are refused
@@ -94,6 +95,10 @@ export async function bracketSession() {
       ok(raw.map((f) => f.path.slice(-3)).join() === 'JPG,ORF,JPG,ORF,JPG,ORF' && raw.every((f, i) => f.number === raw[0].number + (i >> 1)) && cam.images.length === n + 3 && rec.codec.length === 3,
         `RAW + JPEG, ISO 3F: ${raw.map((f) => f.path)}, ${rec.codec?.length} codec runs, ${cam.images.length - n} pictures`);
       ok(J(raw.filter((f) => /JPG$/.test(f.path)).map((f) => tags(read(f))?.iso)) === '[200,160,250]' && raw.every((f) => read(f)?.length === f.size), 'RAW + JPEG, ISO 3F: the files read back, the JPEGs ISO 200, 160, 250');
+      group(WB, [1, 3, 4]); group(WB_G, [1, 3, 2]);
+      const all = shoot(), made = s.storage.rec.images.at(-1);
+      ok(all.length === 54 && made.frames === 27 && made.codec.length === 27 && all.every((f, i) => f.path.endsWith(i & 1 ? 'ORF' : 'JPG') && f.number === all[0].number + (i >> 1) && read(f)?.length === f.size), `RAW + JPEG, all three brackets: ${all.length} files, ${made.frames} frames, ${made.codec?.length} codec runs`);
+      group(WB, [0, 1, 0]); group(WB_G, [0, 1, 0]);
       group(QUALITY, [1, 0]); group(ISO, [1, 0]);
     }
     group(WB, [1, 3, 4]);

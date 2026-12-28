@@ -22,7 +22,7 @@
 //                bin 5's column (the firmware's bins with IMG1 off) in both histogram buffers and answers each through
 //                CPU 0's CPUCONN (the reply's cross-core send its only device accesses besides the kernel's lock),
 //                where a camapp 3 session with --cpu2 stand-in leaves the background; the control cpu2-loader
-//                (USTART_L2 natively) stops the session at the flash DMA 0x98d00200
+//                (USTART_L2 natively) stops the open; the same options without it open, H-CPU2LOADER skipping USTART_L2
 //   coresUnits   (no firmware) the machine's second core on a blank image: each core reads its own core number at
 //                0x8050, core 2 stores into its local RAM at 0x50000000 while core 0's store there is its own page's
 //                (A-FLASHRAM, the default --cpu-faults lenient) and its flash view past that page refuses one, the
@@ -38,6 +38,7 @@ import { cpuFaultCounts, resetCpuFaultHits } from '../src/core/cpufaults.mjs';
 
 // MN10300 code: mov (0x8050),d0; mov d0,(abs32); mov imm32,d0; inc d1 / d2; bra to the inc
 const MOV_ID = [0x30, 0x50, 0x80], ST = (a) => [0xFC, 0x81, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];
+const LD = (a) => [0xFC, 0xA4, a & 0xff, (a >>> 8) & 0xff, (a >>> 16) & 0xff, a >>> 24];   // mov (abs32),d0
 const IMM = (v) => [0xFC, 0xCC, v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24];
 // A stopping watchpoint hit by any core ends core 0's continue after the access (machine.mjs watchHooks, Cores._turns), on
 // a blank image, with the lab clock's two forms, cores 2 and 3 and a quantum of 200. Each core stores its number + 1 to one
@@ -57,7 +58,7 @@ export async function coresWatchUnits() {
   // core 0: 600 nops (its value set with its registers), the store, 1000 more, then the breakpoint
   const END = P0 + 600 + 6 + 1000;
   const mk = ({ time, oneInsn = false, stop = null }) => {
-    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, oneInsn, cores: { second: 2, more: [3], quantum: 200 }, ...(time ? { time: { nsPerInsn: 1 } } : {}) });
+    const m = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, oneInsn, cores: { second: 2, more: [3], quantum: 200 }, time: time ? { nsPerInsn: 1 } : null });
     m.dbgWrite(P0, Uint8Array.from([...nops(600), ...ST(W), ...nops(1010)]));
     m.dbgWrite(P2, Uint8Array.from([...nops(100), ...ST(W), ...LOOP]));
     m.dbgWrite(P3, Uint8Array.from([...nops(50), ...ST(W), ...LOOP]));
@@ -76,12 +77,13 @@ export async function coresWatchUnits() {
   const FINAL = 'break null at 1601,1600,1600';
   for (const time of [false, true]) {
     for (const oneInsn of [false, true]) {
-      const what = `${time ? 'machine time' : 'no time option'}${oneInsn ? ', one-instruction mode' : ''}`;
+      const what = `${time ? 'machine time' : 'lab time'}${oneInsn ? ', one-instruction mode' : ''}`;
       const m = mk({ time, oneInsn, stop: true }), got = [];
       let snap = null;
       for (let k = 0; k < 4; k++) { m.cont(); got.push(at(m)); if (k === 0) snap = m.snapshot(); }
       ok(JSON.stringify(got) === JSON.stringify([...WANT, FINAL]), `${what}: the stops ${JSON.stringify(got)}, want ${JSON.stringify([...WANT, FINAL])}`);
       const t = m.devices.clock.t;
+      ok(('sched' in m.devices) === time && (t > 0) === time, `${what}: a scheduler ${'sched' in m.devices}, the lab clock at ${t}`);
       m.restore(snap);
       m.cont();
       ok(at(m) === WANT[1], `${what}: after a restore of the first stop: ${at(m)}, want ${WANT[1]}`);
@@ -147,8 +149,6 @@ export function coresUnits() {
     ok(!st.parked && st.turns >= 9 && st.insns >= 9000 && st.insns <= 11000, `core 2's turns ${st.turns}, instructions ${st.insns}, parked ${st.parked}`);
     ok(st.irqReq === true && m.devices.intc.presentedMask === 0, `bank 2's doorbell: core 2's request ${st.irqReq}, bank 0's mask ${m.devices.intc.presentedMask}`);
     ok(m.dbgRead(0x50002000, 4).every((b) => b === 0), 'core 0 sees its flash view at 0x50002000 (the blank image), not core 2\'s RAM');
-    // snapshot / restore with a second core: core 2's registers, local RAM and stats round-trip cleanly
-    const snap = m.snapshot();
     // core 0's store into its page 0x5000 is A-FLASHRAM's (the default --cpu-faults lenient: counted, no fault); one
     // past that page is still fault 2 (FIDELITY 3.6)
     const st0 = [...ST(0x50002000), ...ST(0x50012000)], at = 0xA3000200;
@@ -159,11 +159,27 @@ export function coresUnits() {
     ok(m.lastStop().kind !== 'fault' && JSON.stringify(cpuFaultCounts()) === '{"A-FLASHRAM":1}', `core 0's store into its page 0x5000: ${JSON.stringify(m.lastStop())}, hits ${JSON.stringify(cpuFaultCounts())}`);
     m.step();
     ok(m.lastStop().kind === 'fault' && m.lastStop().code === 2, `core 0's store into the flash view past that page: ${JSON.stringify(m.lastStop())}`);
-    const beforeInsns = st.insns;
-    m.restore(snap);
-    const stAfter = m.cores.state();
-    ok(stAfter.insns === beforeInsns && stAfter.turns === st.turns && stAfter.irqReq === true && m.getRegs()[9] === r2[9] - 0 || stAfter.insns === beforeInsns && stAfter.turns === st.turns && stAfter.irqReq === true,
-      `snapshot/restore preserves core 2 state: insns ${stAfter.insns} (want ${beforeInsns}), turns ${stAfter.turns} (want ${st.turns})`);
+    // snapshot / restore with a second core: core 2's counts, registers and local RAM. It counts in a word of its local
+    // RAM and copies the count to OUT + 8; a turn of its own after the snapshot moves all of them, the restore brings
+    // them back, and the same turn again ends where the first did
+    {
+      const mc = createMachine({ rom: new Uint8Array(0x1000), insnLimit: 0, cores: { second: 2, quantum: 1000 } });
+      mc.dbgWrite(P0, Uint8Array.from([0x44, 0xCA, 0xFF]));
+      mc.dbgWrite(P2, Uint8Array.from([...LD(0x50002000), 0x40, ...ST(0x50002000), ...ST(OUT + 8), 0xCA, 0xED]));
+      const rc = mc.getRegs(); rc[9] = P0; rc[10] = 0; rc[15] = 0; mc.setRegs(rc);
+      mc.cores.start(P2, 0);
+      mc.cores.interleave = true;
+      mc.cont({ budget: 10000 }); mc.halt();
+      const see = () => { const s = mc.cores.state(); return JSON.stringify([s.insns, s.turns, [...mc.cores.regs(2)].slice(0, 10), u32(mc.dbgRead(OUT + 8, 4), 0)]); };
+      const snap = mc.snapshot(), before = see();
+      mc.cores.turn(1000);
+      const moved = see();
+      mc.restore(snap);
+      const back = see();
+      mc.cores.turn(1000);
+      const again = see();
+      ok(before !== moved && back === before && again === moved, `snapshot / restore keeps core 2's counts, registers and local RAM: ${before}, a turn ${moved}, restored ${back}, the turn again ${again}`);
+    }
     // a request core 2 raises for core 0 in its turn (bank 0's IPI bit; IRQ 324 at level 2 on bank 0, gate mode 2):
     // core 0, in an inline loop that never looks by itself, takes it after its next instruction (Cores.run0's kick0),
     // as the one-instruction mode does; slices of 1000 put the turn at a budget pause, 997 inside a resumed slice
@@ -470,13 +486,21 @@ export async function cpu2Histogram() {
     pl.close_session();
   }
   // the control cpu2-loader: USTART_L2 natively gets FLASH_CS1 through CPU 0's CPUCONN, and its copy of segment 1
-  // stops at the flash DMA (0x50001c4c, a bus error): the session stops. On lab time (pinned here); on machine time
-  // (the default since 2026-12-03) the open stops before that, every CPU 0 task blocked with no interrupt to make one
-  // ready (X, 2026-12-03, also with H-LABWAIT off: machine time's own order of the cores' work, not examined further)
-  {
-    const pl = new Player({ ...args, cpu2: 'native', x_mutant: 'cpu2-loader', time: 'lab' }, env);
+  // stops at the flash DMA (0x50001c4c, a bus error): the session stops. The same options without it open, which shows
+  // that the stop, a message of the kernel's for any such block, is the loader's. On lab time (pinned here); on
+  // machine time (the default since 2026-12-03) the open stops before that, every CPU 0 task blocked with no interrupt
+  // to make one ready (X, 2026-12-03, also with H-LABWAIT off: machine time's own order of the cores' work, not
+  // examined further)
+  for (const mutant of [undefined, 'cpu2-loader']) {
+    const pl = new Player({ ...args, cpu2: 'native', ...(mutant && { x_mutant: mutant }), time: 'lab' }, env);
     let err = null;
     try { pl.open_session(); } catch (e) { err = e.message; }
+    if (!mutant) {
+      const skipped = (pl.session?.steps ?? []).flatMap((x) => x.cpu2 ?? []).filter(([k, d]) => k === 'skip' && d.startsWith('H-CPU2LOADER')).length;
+      ok(err === null && skipped === 1, `the same options without cpu2-loader open, USTART_L2 skipped ${skipped} times (${err?.slice(0, 300) ?? 'no error'})`);
+      pl.close_session();
+      continue;
+    }
     // since H-TASKPSW (docs/hle-gaps/4.1.md 4.1.27) the open on lab time stops before the DMA too, as on machine time
     // (every CPU 0 task blocked); either stop is the loader's
     ok(err !== null && /core 2 fault 2 at 0x60022c6c address 0x98d00200|all tasks blocked \(lab task \d+ state WAI\) and no interrupt made one ready/.test(err), `control cpu2-loader: USTART_L2 stops the open (${err?.slice(0, 300)})`);

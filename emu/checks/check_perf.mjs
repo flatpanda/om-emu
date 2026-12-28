@@ -34,7 +34,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { FIXTURES, ISA_VECTORS, labEnv, envMachine, formatMachine, loadImage, loadBlock, loadNand, loadRomTail, createHash, runMain } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { eq, fault } from './lib/eq.mjs';
@@ -49,6 +49,7 @@ import { deepEqual } from '../src/util/equal.mjs';
 import { show, asText } from '../src/util/show.mjs';
 import { pack, unpack, hexBytes, bytesHex } from '../src/util/bytes.mjs';
 import { playWorkload } from '../scenarios/play_workload.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const CODE = I.CODE, SP0 = I.SP0;
 const LOW_END = 0x40000;
@@ -768,8 +769,11 @@ function p10aPin() {
 // module's parameter init ran before the DB init (src/lab/menu.mjs, 2026-12-23): 11,785 more (X)
 const FIXED_INSNS = 124_074_028;
 const CHECK_MENU = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check_menu.mjs');
+// why a child failed: what the spawn says (a timeout, an output too long), the signal, and the end of its output
+const childWhy = (p) => [p.error?.message, p.signal, (p.stderr || p.stdout || '').trim().slice(-1500)].filter(Boolean).join(': ');
 // check_menu --quick in a child with OM_STATS and OM_COMPOSITES, these machine options added to the run's:
-// [exit code, stdout without timings, stats, {session label: sha256 of its composite words}].
+// [exit code, stdout without timings, stats, {session label: sha256 of its composite words}, why it failed ('': it
+// did not)].
 function fixed_run(machine = {}) {
   const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'om-emu-perf-'));
   try {
@@ -780,15 +784,15 @@ function fixed_run(machine = {}) {
     const p = spawnSync(process.execPath, [CHECK_MENU, '--quick'], { env, encoding: 'utf8', timeout: 1200 * 1000, maxBuffer: 1 << 26 });
     const data = fs.existsSync(stats) ? JSON.parse(fs.readFileSync(stats, 'utf8')) : {};
     const drawn = fs.existsSync(comps) ? JSON.parse(fs.readFileSync(comps, 'utf8')) : {};
-    return [p.status, (p.stdout ?? '').replace(/\d+(\.\d+)? s\b/g, 'T s'), data, drawn];
+    return [p.status, (p.stdout ?? '').replace(/\d+(\.\d+)? s\b/g, 'T s'), data, drawn, p.status === 0 ? '' : childWhy(p)];
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 function p6() {
   const problems = [], runs = new Map();
   for (const [name, machine] of [['default', {}], ['one-insn', { oneInsn: true }]]) {
-    const [rc, text, stats, drawn] = fixed_run(machine);
+    const [rc, text, stats, drawn, why] = fixed_run(machine);
     runs.set(name, [rc, text, stats.g_digest ?? null, stats.insns ?? null, drawn, stats]);
-    if (rc !== 0) problems.push(`${name}: check_menu --quick exit ${rc}`);
+    if (rc !== 0) problems.push(`${name}: check_menu --quick exit ${rc}${why ? `: ${why}` : ''}`);
     if (stats.insns !== FIXED_INSNS) problems.push(`${name}: ${stats.insns ?? null} instructions, want ${commas(FIXED_INSNS)}`);
     if (!Object.keys(drawn).length || !Object.values(drawn).every(Boolean)) problems.push(`${name}: sessions without a composite: ${show(drawn)}`);
   }
@@ -808,28 +812,28 @@ function playRun(stale = false) {
   const env = labEnv({ resBlock: loadBlock(), nand: loadNand(), romTail: loadRomTail(), ...(process.env.OM_SLICE ? { slice: Number(process.env.OM_SLICE) } : {}),
     beginSession: () => ({ stats, attach(hle) { lab = hle; }, close(hle, closeSim) { closeSim(); } }) });
   const seen = new Set();
-  let pngs = 0, last = null;
+  let compared = 0, last = null;
   const problems = [];
   const check = (pl) => {
     if (!pl.frame || seen.has(pl.frame[3])) return;
     seen.add(pl.frame[3]);
     const hdr = lab.vsc.header();
-    const words = stale && last ? last : lab.sim.read(OUTPUT, 4 * hdr.width * hdr.height);
-    last = words;
-    pngs += 1;
+    const now = lab.sim.read(OUTPUT, 4 * hdr.width * hdr.height), words = stale && last ? last : now;
+    last = now;
+    compared += 1;
     if (createHash('sha256').update(words).digest('hex').slice(0, 16) !== pl.frame[3]) problems.push(`frame ${pl.frame[3]}: sha != sha256 of the VSC output words`);
   };
   const res = playWorkload(env, P10B_SCRIPT, { onPublish: check, detail: true });
   return { frames: res.frames, lab_ns: res.lab_ns, log: res.log, stub_hits: res.stub_hits, elapse_log: res.elapse_log, settle_log: res.settle_log,
     idle_events: res.idle_events, digest: res.digest, stats: [stats.g_count, stats.digest.copy().digest('hex'), stats.insns],
-    pngs_checked: pngs, png_problems: problems };
+    frames_compared: compared, frame_problems: problems };
 }
 function playChild(env) {
   const childEnv = { ...process.env, ...env };
   delete childEnv.OM_RNG_TAPE; delete childEnv.OM_CHECK_RESULTS;      // the parent's tape and results only
   const p = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--play-run', '--detail'], { env: childEnv, encoding: 'utf8', maxBuffer: 1 << 28 });
   const lines = (p.stdout ?? '').split('\n').filter((l) => l.startsWith('{'));
-  if (p.status || !lines.length) throw new Error(`play workload child exit ${p.status}: ${(p.stderr || p.stdout || '').slice(-1500)}`);
+  if (p.status || !lines.length) throw new Error(`play workload child exit ${p.status}: ${childWhy(p)}`);
   return JSON.parse(lines.at(-1));
 }
 function p10b(stale = false) {
@@ -843,11 +847,11 @@ function p10b(stale = false) {
   const problems = [];
   for (const [name, r] of runs) {
     for (const k of keys) if (JSON.stringify(r[k]) !== JSON.stringify(ref[k])) problems.push(`${name}: ${k} differs from the default`);
-    problems.push(...r.png_problems.slice(0, 3));
-    if (!r.pngs_checked) problems.push(`${name}: no frame checked`);
+    problems.push(...r.frame_problems.slice(0, 3));
+    if (!r.frames_compared) problems.push(`${name}: no frame checked`);
   }
   const info = { frames: ref.frames.length, distinct: new Set(ref.frames).size, log: ref.log.length, lab_ms: Math.floor(ref.lab_ns / 1e6),
-    pngs: ref.pngs_checked, digest: ref.stats[1].slice(0, 16), g: ref.stats[0], insns: ref.stats[2] };
+    compared: ref.frames_compared, digest: ref.stats[1].slice(0, 16), g: ref.stats[0], insns: ref.stats[2] };
   return [problems, info];
 }
 
@@ -957,7 +961,7 @@ function main(argv) {
   report(!probs.length, `P10a HLE builtins (PERF2): ${n} cases (memset and memcpy at 0, 1, 0x3ff, 0x401 and 3000 bytes, overlapping and unmapped copies, a call with undefined flags, a call site that is not a CALL, chains of 5 and 400 calls under limits that raise or return, doorbell and faulting CPU stores): == the pinned outcome (fixtures/perf-p10a.json) on memory, registers, hook log, stderr, result and register digest`, probs);
   let info;
   [probs, info] = p10b();
-  report(!probs.length, `P10b play workload (PERF2): default == one-insn == sliced (OM_SLICE=997) on ${info.frames} frames (${info.distinct} distinct, ${info.pngs} PNGs == png_bytes), ${info.lab_ms} ms lab time, a hook log of ${info.log}, stub_hits, idle / elapse / settle logs, register digest ${info.digest} (${info.g} reads, ${info.insns} instructions)`, probs);
+  report(!probs.length, `P10b play workload (PERF2): default == one-insn == sliced (OM_SLICE=997) on ${info.frames} frames (${info.distinct} distinct, ${info.compared} == the sha256 of the VSC output words), ${info.lab_ms} ms lab time, a hook log of ${info.log}, stub_hits, idle / elapse / settle logs, register digest ${info.digest} (${info.g} reads, ${info.insns} instructions)`, probs);
   const c10 = p10c();
   const missed10 = c10.filter(([, , , k]) => !k).map(([w, g, r]) => `${w}: ${r}`);
   report(!missed10.length, 'P10c negative controls (the JS stub path), each detected: ' + c10.map(([w, g, r]) => `${w} -> ${g} ${r}`).join('; '), missed10);
@@ -966,6 +970,6 @@ function main(argv) {
 }
 
 // test_checks.mjs NC-P1 runs P1's guard on a patched copy
-export { p1, p1Cases, continuePlan, p10a, p10aPin, p5, p5Pin };
+export { p1, p1Cases, continuePlan, p10a, p10aPin, p5, p5Pin, p6 };
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_perf.mjs', main);
+if (import.meta.url === mainUrl()) runMain('check_perf.mjs', main);

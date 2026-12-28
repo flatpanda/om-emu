@@ -18,7 +18,7 @@ export async function menuAdjustSession() {
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
   const { MODEL } = await import('../src/fw/model.mjs');
-  if (MODEL !== 'E143') return { checks, bad };
+  if (MODEL !== 'E143') { ok(false, `this session is E143's, not ${MODEL}'s`); return { checks, bad }; }
   const { openSession } = await import('../host/session.mjs');
   const { loadImage, loadBlock } = await import('../checks/lib/env.mjs');
   const M = await import('../src/lab/menudata.mjs'), R = await import('../src/lab/resources.mjs');

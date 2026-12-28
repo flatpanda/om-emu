@@ -22,7 +22,8 @@
 //                     suffix); the capability probes on made-up modules (an export found, a strict mode named, a loader
 //                     that recognises its sample and one that refuses it as the reader refuses anything); the cases
 //                     table well formed (unique ids, known capabilities, the detector a detector, pins 64 hex digits,
-//                     commits 40, a URL maker per project, the self-control live)
+//                     commits 40, a URL maker per project, the self-control live); the cases that wait for a capability
+//                     are the listed ones (XFAIL); --fetch asks for every pinned file of every build
 //   fieldfailSession  every case: the capabilities probed, the files checked, each build's scenario in a process of
 //                     its own with OM_EMU_MODEL the case's body (OM_FIELDFAIL_JOBS at once, default 3), the verdicts;
 //                     fails on missed, fixed-fails, a self-control that is not caught, or a child that crashed
@@ -36,7 +37,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { notRun } from './testrun.mjs';
 import { CASES as OM3_CASES, CAPABILITIES as FRAME_CAPABILITIES, RELEASE_URL as FRAME_RELEASE_URL } from './fieldfail-cases.mjs';
-import { CASES as EP7_E139_CASES, capabilityPresent as ep7CapabilityPresent } from './fieldfail-cases-ep7-e139.mjs';
+import { CASES as EP7_E139_CASES, buildPins as ep7BuildPins, buildPath as ep7BuildPath, capabilityPresent as ep7CapabilityPresent } from './fieldfail-cases-ep7-e139.mjs';
 
 const EMU = path.resolve(new URL('..', import.meta.url).pathname);
 const SELF = new URL(import.meta.url).pathname;
@@ -46,7 +47,8 @@ const tester = () => {
   return { bad, notes, ok: (cond, what) => { checks++; if (!cond) bad.push(what); }, get checks() { return checks; } };
 };
 const sha = (b) => createHash('sha256').update(b).digest('hex');
-export const thirdpartyRoot = (env = process.env) => env.OM_THIRDPARTY || path.join(os.homedir(), '.om-emu/thirdparty');
+// (the same root as fieldfail-cases-ep7-e139.mjs's, or --fetch would fill another one than the pins are read from)
+export const thirdpartyRoot = (env = process.env) => env.OM_THIRDPARTY || env.OM_EMU_THIRDPARTY || path.join(os.homedir(), '.om-emu/thirdparty');
 const FETCH = 'node emu/test/test_fieldfail.mjs --fetch';
 
 // ---- the E-P7 and E-M1 III cases (test/fieldfail-cases-ep7-e139.mjs) in this runner's shape ----------------------
@@ -54,7 +56,7 @@ const FETCH = 'node emu/test/test_fieldfail.mjs --fetch';
 // lab features of its own (key:shortcut, e139-still-chain) and the detector 'crash' (the lab-error detector here: a
 // CPU trap, pc 0 included, stops the session). A case whose loader or lab feature is missing does not run its builds:
 // the loader would refuse the file and a pending token (shortcut) would be refused, so the run would say nothing about
-// the build. Its also_fixed build is pinned there (test_fieldfail_cases.mjs) and not run here.
+// the build. Its also_fixed build is pinned there (test_fieldfail_cases.mjs), fetched here with the others and not run.
 const EXT_REPO = { 'caduceus-ep7': 'cakelesscoder/caduceus-ep7', 'E-M1-Miii': 'dfeldt91-blip/E-M1-Miii' };
 export const CAPABILITIES = {
   ...FRAME_CAPABILITIES,
@@ -75,9 +77,16 @@ export function adaptExtCase(c) {
   const needs = c.needs.filter((n) => n !== 'crash');
   return { id: c.id, body: c.body, title: c.title, sources: c.links, camera: c.expect?.camera_bad ?? '', cause: '', detector, needs,
     run_needs: needs.filter((n) => CAPABILITIES[n] && CAPABILITIES[n].kind !== 'detector'), scenario: c.scenario, session: {},
-    bad: extBuild(c.bad, c.card_put), fixed: extBuild(c.fixed, c.card_put), ...(c.blocked ? { blocked: c.blocked } : {}) };
+    bad: extBuild(c.bad, c.card_put), fixed: extBuild(c.fixed, c.card_put), ...(c.also_fixed ? { also_fixed: extBuild(c.also_fixed, c.card_put) } : {}), ...(c.blocked ? { blocked: c.blocked } : {}) };
 }
 export const CASES = [...OM3_CASES, ...EP7_E139_CASES.map(adaptExtCase)];
+// The cases that wait for a capability, and which: the known misses. Any other case whose capability is not found is a
+// probe that lost it, not a miss, and one of these whose capability is found is live: take it off the list
+const XFAIL = { 'cad3-crop-round-7': 'staged-storage', 'e139-test1727-art-chain': 'e139-still-chain' };
+// caps {name: {ok}} -> [`${id}: ${its missing capabilities}`] of the cases that differ from XFAIL
+export function xfailDiffers(caps, cases = CASES) {
+  return cases.map((c) => [c.id, c.needs.filter((n) => !caps[n]?.ok).join()]).filter(([id, missing]) => missing !== (XFAIL[id] ?? '')).map(([id, missing]) => `${id}: ${missing || 'nothing'}`);
+}
 
 // ---- what a run saw -----------------------------------------------------------------------------------------------
 // A failed step's error text (and its token) -> its kind: the CPU's trap by its reason ('pc0', 'illegal', 'bus-error'
@@ -161,6 +170,8 @@ export function verdict(c, caps, bad, fixed) {
   if (missing.length) return { verdict: 'xfail', needs: missing, why: missing.map((n) => `needs ${n}${caps[n]?.why ? ` (${caps[n].why})` : ''}`).join('; ') + (c.blocked ? `; blocked: ${c.blocked}` : ''), seen, unexpected: fb && fb[c.detector] ? `the bad build fired ${c.detector} anyway` : null };
   for (const [k, r] of [['bad', bad], ['fixed', fixed]]) if (!r?.obs) return { verdict: 'skip', why: `${k} build: ${r?.skip ?? 'not run'}`, seen };
   if (!fb[c.detector]) return { verdict: 'missed', why: `${c.detector} did not fire on the bad build${Object.keys(fb).length ? ` (fired: ${Object.keys(fb).join(', ')})` : ''}`, seen };
+  // the case names the failure: another one (a lab error, a trap further on) is not the catch it stands for
+  if (c.kind && bad.obs.failed?.kind !== c.kind) return { verdict: 'missed', why: `${c.detector} fired by another failure, ${bad.obs.failed?.kind}, not ${c.kind}: ${fb[c.detector]}`, seen };
   return { verdict: 'caught', why: `${c.detector}: ${fb[c.detector]}`, seen };
 }
 export const verdictLabel = (v) => (v.verdict === 'xfail' ? `xfail(${v.needs.map((n) => `needs ${n}`).join(', ')})` : v.verdict);
@@ -393,6 +404,11 @@ export function fieldfailUnits() {
   ok(verdict(C, caps, F, F).verdict === 'missed', 'verdict: the bad build passes: missed');
   ok(verdict({ ...C, detector: 'audit' }, caps, B, F).verdict === 'missed', 'verdict: another detector fired, not the case\'s: missed');
   ok(verdict(C, caps, B, B).verdict === 'fixed-fails', 'verdict: the fixed build caught too: fixed-fails');
+  // a case that names its failure's kind: that one is the catch, a trap or a lab error of another kind is not
+  for (const [kind, want] of [['unloaded-code', 'caught'], ['illegal', 'missed'], ['error', 'missed']]) {
+    const v = verdict({ ...C, kind: 'unloaded-code' }, caps, { obs: obs(failedAt(kind, 'x')) }, F);
+    ok(v.verdict === want, `verdict: a case of kind unloaded-code stopped by ${kind}: ${JSON.stringify(v)}`);
+  }
   const sk = verdict(C, caps, { skip: 'not here (fetch)' }, F);
   ok(sk.verdict === 'skip' && /not here/.test(sk.why), `verdict: a missing build is skip, never caught: ${JSON.stringify(sk)}`);
   const xf = verdict({ ...C, detector: 'section-ready', needs: ['section-ready'] }, caps, F, F);
@@ -444,7 +460,7 @@ export async function fieldfailTableUnits() {
     'probe: strict classes by the names its export lists');
   // the real tree: every report detector and loader the patch-audit work built is present
   const real = { importer: (m) => import(new URL(m, import.meta.url).href), readPatchText: (await import('../src/fw/patch.mjs')).readPatchText };
-  for (const n of ['section-ready', 'strict-misaligned', 'strict-image-write', 'strict-flash-init', 'edits-json', 'mods-json']) {
+  for (const n of ['section-ready', 'strict-misaligned', 'strict-image-write', 'strict-flash-init', 'edits-json', 'mods-json', 'key:shortcut']) {
     const p = await probeCapability(n, real);
     ok(p.ok, `probe in this tree: ${n}: ${p.why}`);
   }
@@ -452,6 +468,17 @@ export async function fieldfailTableUnits() {
   const knows = (text) => { const d = JSON.parse(text); if (d.edits) throw new Error('probe.json: edit 0: expect 00 is not the stock byte'); throw new Error('probe.json: not a list of patches'); };
   ok((await probeCapability('edits-json', fake({}, knows))).ok, 'probe: a reader that refuses the sample for its content: the loader exists');
   ok(!(await probeCapability('staged-storage', fake({}))).ok && (await probeCapability('staged-load', fake({}))).ok && (await probeCapability('lab-error', fake({}))).ok, 'probe: a lab feature not built; a present detector');
+  // which cases wait for a capability: the listed ones, and a probe that loses its feature is seen
+  const now = Object.fromEntries(await Promise.all([...new Set(CASES.flatMap((c) => c.needs))].map(async (n) => [n, await probeCapability(n, real)])));
+  ok(xfailDiffers(now).length === 0, `cases: the ones that wait for a capability are not the list XFAIL: ${xfailDiffers(now).join('; ')}`);
+  const listed = Object.fromEntries(Object.keys(now).map((n) => [n, { ok: !Object.values(XFAIL).includes(n) }]));
+  const lost = xfailDiffers({ ...listed, 'key:shortcut': { ok: false } }), landed = xfailDiffers({ ...listed, 'staged-storage': { ok: true } });
+  ok(lost.includes('ep7-48-flash-init-word: key:shortcut') && landed.join() === 'cad3-crop-round-7: nothing', `xfailDiffers: a lost capability and one that landed: ${lost.join('; ')} / ${landed.join('; ')}`);
+  // --fetch: every file test_fieldfail_cases.mjs looks for, at the path it looks at
+  const fetched = new Map(fetchList(thirdpartyRoot()).map((x) => [x.p, x.want]));
+  const pinned = EP7_E139_CASES.flatMap((c) => BUILDS.filter((w) => c[w] && !c[w].unpublished).flatMap((w) => ep7BuildPins(c[w]).map(([rel, want]) => [c, w, rel, want])));
+  ok(pinned.length > 0, 'the E139 cases pin no file');
+  for (const [c, w, rel, want] of pinned) ok(fetched.get(ep7BuildPath(c[w], rel)) === want, `--fetch does not ask for ${c.id}'s ${w} file ${c[w].tag}/${rel}`);
   // the table
   const ids = CASES.map((c) => c.id);
   ok(new Set(ids).size === ids.length, `cases: duplicate ids ${ids}`);
@@ -460,6 +487,7 @@ export async function fieldfailTableUnits() {
     for (const n of c.needs) ok(CAPABILITIES[n], `${c.id}: needs ${n}, not in CAPABILITIES`);
     for (const n of c.run_needs ?? []) ok(c.needs.includes(n) && CAPABILITIES[n]?.kind !== 'detector', `${c.id}: run_needs ${n} is not a non-detector need`);
     ok(CAPABILITIES[c.detector].now || c.needs.includes(c.detector), `${c.id}: its detector ${c.detector} is not present and not among its needs`);
+    ok(!c.kind || (c.detector === 'lab-error' && ['pc0', 'illegal', 'bus-error', 'misaligned', 'undefined', 'unloaded-code', 'patched-hook'].includes(c.kind)), `${c.id}: kind ${c.kind} is no failure of the lab-error detector`);
     ok(Array.isArray(c.scenario) && c.scenario.length > 0 && typeof c.body === 'string', `${c.id}: no scenario or body`);
     ok((c.detector === 'marked-code') === Boolean(c.mark) && (!c.mark || ([c.mark.pc, c.mark.with].every((x) => /^0x5[0-9a-f]{7}$/.test(x)) && c.mark.what)), `${c.id}: detector marked-code and a mark of two disassembly addresses go together`);
     for (const w of ['bad', 'fixed']) {
@@ -474,34 +502,40 @@ export async function fieldfailTableUnits() {
   for (const c of CASES.filter((x) => x.control)) ok(c.bad.kind === 'synthetic' && c.control.session && c.control.what, `${c.id}: a control is a synthetic case's, with its session and what it is`);
   const self = CASES.find((c) => c.bad.kind === 'synthetic');
   ok(self && !self.needs.length && CAPABILITIES[self.detector].now, 'cases: a live self-control');
+  for (const c of CASES) ok(c.bad.kind !== 'synthetic' || c.kind, `${c.id}: a self-control names the failure it makes`);
   return t;
 }
 
 // ---- fetch --------------------------------------------------------------------------------------------------------
+const BUILDS = ['bad', 'fixed', 'also_fixed'];
+// every published file of every build, once: [{p (where it goes), url, want (its pin)}]
+export function fetchList(root) {
+  const out = new Map();
+  for (const c of CASES) for (const w of BUILDS) {
+    const b = c[w];
+    if (b?.kind !== 'release') continue;
+    for (const [name, want] of Object.entries(b.files)) {
+      const p = path.join(root, b.project, b.tag, name);
+      if (!out.has(p)) out.set(p, { p, url: RELEASE_URL[b.project](b, name), want });
+    }
+  }
+  return [...out.values()];
+}
 async function fetchAll() {
   const root = thirdpartyRoot();
   let fail = 0;
-  const seen = new Set();
-  for (const c of CASES) {
-    for (const w of ['bad', 'fixed']) {
-      const b = c[w];
-      if (b.kind === 'source') { const f = buildFiles(b, root, readOrNull); if (!f.ok) console.log(`${c.id} ${w}: ${f.why}`); continue; }
-      if (b.kind !== 'release') continue;
-      for (const [name, want] of Object.entries(b.files)) {
-        const p = path.join(root, b.project, b.tag, name);
-        if (seen.has(p)) continue;
-        seen.add(p);
-        const have = readOrNull(p);
-        if (have && sha(have) === want) { console.log(`${p}: as pinned`); continue; }
-        const url = RELEASE_URL[b.project](b, name);
-        const r = await fetch(url);
-        const bytes = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
-        if (!bytes || sha(bytes) !== want) { console.log(`${p}: ${url}: ${bytes ? `sha256 ${sha(bytes).slice(0, 16)}... is not its pin` : `HTTP ${r.status}`}`); fail++; continue; }
-        fs.mkdirSync(path.dirname(p), { recursive: true });
-        fs.writeFileSync(p, bytes);
-        console.log(`${p}: fetched (${bytes.length} bytes, as pinned)`);
-      }
-    }
+  for (const c of CASES) for (const w of BUILDS) {
+    if (c[w]?.kind === 'source') { const f = buildFiles(c[w], root, readOrNull); if (!f.ok) console.log(`${c.id} ${w}: ${f.why}`); }
+  }
+  for (const { p, url, want } of fetchList(root)) {
+    const have = readOrNull(p);
+    if (have && sha(have) === want) { console.log(`${p}: as pinned`); continue; }
+    const r = await fetch(url);
+    const bytes = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+    if (!bytes || sha(bytes) !== want) { console.log(`${p}: ${url}: ${bytes ? `sha256 ${sha(bytes).slice(0, 16)}... is not its pin` : `HTTP ${r.status}`}`); fail++; continue; }
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, bytes);
+    console.log(`${p}: fetched (${bytes.length} bytes, as pinned)`);
   }
   return fail;
 }

@@ -123,8 +123,11 @@ export async function audioUnits() {
   ok(s1 === 200 && d1.seq === 1 && d1.events[0]?.t_lab_ns === 77 && typeof d1.events[0]?.pcm === 'string', `the long poll answers the next event: ${JSON.stringify(d1)}`);
   const t1 = performance.now(), [, d2] = await get('/api/audio?after=1');
   ok(d2.events.length === 0 && performance.now() - t1 >= 400, `with nothing new it answers at its timeout with no events (${Math.round(performance.now() - t1)} ms)`);
-  const [, d3] = await get('/api/audio?after=9');
-  ok(d3.seq === 1 && d3.events.length === 0, 'an after past the newest (an earlier server\'s page) answers at once with the newest seq');
+  const [, dn] = await get('/api/audio?after=-1');
+  ok(dn.seq === 1 && dn.dropped === 0 && dn.events.length === 0, `after=-1 with an event kept: the newest seq and no old event: ${JSON.stringify(dn)}`);
+  // a request that has to wait stands in the router's waiters as soon as it is made
+  const p9 = get('/api/audio?after=9'), waits9 = api.waiters.length, [, d3] = await p9;
+  ok(waits9 === 0 && d3.seq === 1 && d3.events.length === 0, `an after past the newest (an earlier server's page) answers at once with the newest seq: ${waits9} waiting, ${JSON.stringify(d3)}`);
   // the browser page's answer (web/page.mjs)
   const { PagePlayer } = await import('../web/page.mjs');
   const PP = new PagePlayer();
@@ -135,6 +138,12 @@ export async function audioUnits() {
   const ppr = await ppPoll, ppd = await ppr.json();
   ok(pp0.seq === 0 && ppd.seq === 1 && ppd.events[0].t_lab_ns === 5 && ppd.events[0].samples === undefined && ppr.audio?.[0]?.samples instanceof Int16Array,
     `the page answers /api/audio from the Worker's events, the samples in its audio field: ${JSON.stringify(ppd)}`);
+  const ppn = await (await PP.api('/api/audio?after=-1')).json();
+  ok(ppn.seq === 1 && ppn.dropped === 0 && ppn.events.length === 0, `the page's after=-1 with an event kept: the newest seq and no old event: ${JSON.stringify(ppn)}`);
+  const pp9 = PP.api('/api/audio?after=9'), ppWaits = PP.waiters.length;
+  if (ppWaits) PP.message({ type: 'audio', events: [{ ...audioEvent(ev()), seq: 2 }] });      // else its poll takes 25 s
+  const ppd9 = await (await pp9).json();
+  ok(ppWaits === 0 && ppd9.seq === 1 && ppd9.events.length === 0, `the page answers an after past the newest at once: ${ppWaits} waiting, ${JSON.stringify(ppd9)}`);
   // the clicks
   for (const kind of ['open', 'close']) {
     const c = shutterClick(kind), c2 = shutterClick(kind), c44 = shutterClick(kind, 44100);
@@ -169,6 +178,18 @@ export async function audioUnits() {
   ok(mech.n === 2 && mech.g.opened === 1 && mech.g.closed === 1 && mech.g.last_mode === 0 && mech.g.standby === 0, `shutter mode 0 (mechanical): both clicks: ${mech.n}`);
   ok(elec.n === 0 && elec.g.opened === 0 && elec.g.closed === 0 && elec.g.silent === 1 && elec.g.last_mode === 2, `shutter mode 2 (electronic): no click: ${elec.n}`);
   ok(none.n === 2 && none.g.unread === 1 && none.g.last_mode === null, `no Standby in the release: the mechanical shutter, the mode unread: ${none.n}`);
+  // a series: one Standby, then two captures of the still states: the mode read at both; the control: the second open
+  // not the still states' (S-RELSEQ's) is unread, and so mechanical
+  const series = (m, native) => {
+    const o = new AudioOut(), g = new ShutterSound(o, null, { site, read: () => m });
+    let stand = null;
+    g.attach({ observe: (_a, f) => { stand = f; } });
+    stand();
+    for (const t of [1000, 20000000]) { g.open(t, native); g.close(t + 8000000); }
+    return [(o.take() ?? []).length, g.silent, g.opened, g.unread];
+  };
+  ok(String(series(2, true)) === '0,2,0,0' && String(series(0, true)) === '4,0,2,0' && String(series(2, false)) === '2,1,1,1',
+    `a series' further frame reads the take's shutter mode: ${series(2, true)}; ${series(0, true)}; control ${series(2, false)}`);
   ok(throwsAs(() => gated(1), FirmwareError), 'shutter mode 1 (not decoded) is refused');
   // shutterModeSite on a made-up Standby: its head, then copies of the record's bytes +2 and +9 into words
   const head = [0xcf, 0xa0, 0xf8, 0xfe, 0xfc, 0xf1, 0xe5, 0xf0, 0x09, 0xf8, 0x25, 0x04];
@@ -345,7 +366,7 @@ export async function afBeepSession() {
   pl.submit({ type: 'token', token: 'SET:1037=0' }); pl.tick();
   ok(lab.get(1037) === 0 && lab.get(18) === 0, `SET:1037=0 leaves 18 at ${lab.get(18)}`);
   const off = press();
-  ok(off.sound.length === 0 && off.native.length === 0, `beep Off: no sound request and no sound: ${JSON.stringify([off.sound, off.native])}`);
+  ok(off.held.join() === '6,1' && off.sound.length === 0 && off.native.length === 0, `beep Off, in focus: no sound request and no sound: ${JSON.stringify([off.held, off.sound, off.native])}`);
   pl.submit({ type: 'token', token: 'SET:1037=60' }); pl.tick();
   // S2: S-SHUTTERSND's two clicks, and the AF beep of the half press before it
   const e0 = events.length;
@@ -443,7 +464,10 @@ export async function afBeepNativeSession() {
   s.opts.mutant = null;
   pl.submit({ type: 'token', token: `SET:${BEEP_MENU}=0` }); pl.tick();
   const off = press();
-  ok(off.sound.length === 0 && off.frames === 0, `beep Off: no sound request and no sound: ${JSON.stringify(off)}`);
+  ok(lab.get(18) === 0 && off.held.join() === '6,1,1' && off.sound.length === 0 && off.frames === 0, `beep Off (setting 18 at ${lab.get(18)}), in focus: no sound request and no sound: ${JSON.stringify(off)}`);
+  pl.submit({ type: 'token', token: `SET:${BEEP_MENU}=60` }); pl.tick();
+  const on = press();                                // the control: the silence was the setting's
+  ok(on.held.join() === '6,1,1' && on.sound.length === 1 && on.sound[0].join() === '0,0,60' && on.frames === BEEP_FRAMES, `the beep on again (setting 18 at ${lab.get(18)}): the request and the beep are back: ${JSON.stringify(on)}`);
   const used = pl.stand_ins_in_use();
   ok(used.includes('S-FCSREQ') && !used.includes('S-AFRESULT') && !used.includes('S-AFLOCK') && pl.phase === 'running', `S-FCSREQ listed, S-AFRESULT and S-AFLOCK not, the session runs on (${pl.phase} ${pl.error?.message ?? ''})`);
   pl.close_session();

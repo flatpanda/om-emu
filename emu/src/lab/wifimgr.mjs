@@ -19,17 +19,23 @@
 //   S-WIFISIO    the registers of PER_SIO's channel 1 (controller index 1, 0x98300000), which the end of the Bluetooth
 //                supply stops and closes on CPU 0 (0x517eed04..0x517eed0f), keep what is written: nothing is sent on it
 //   S-CA53LOAD   the load of the A53's images 0x5003b819 returns at once: no A53 runs them here
+//   The tasks' own synchronous sends (0x5002e39d) run: WIFI_REMO's to WIFI_REMP, which connects, opens and closes the
+//   live view for a station (0x517fce4b), and the application's to WIFI_PUSH, WIFI_S_M and PTPIP. S-MODACK answered
+//   those with 0 without sending them (owns; docs/hle-gaps/4.10.md 4.10.20)
 //   K-CFLUSH1..3 the ISC library's four data-cache operations (all of it 0x50aa495f, a range 0x50aa497f, 0x50aa49de and
 //                0x50aa4a33: the tag windows 0x28900000..0x28bfffff and the second level's 0x98100000) return 0 at
 //                once: the lab has no caches
 import { A, fact } from '../fw/model.mjs';
 import { SIO_E143 } from '../fw/facts-const.mjs';
+import { windowFlushReturns, wirelessQueues } from '../fw/facts-wireless.mjs';
+import { ruleOf } from '../fw/rules.mjs';
 import { FirmwareError } from './errors.mjs';
 import { runtime, disasm } from './hle.mjs';
 import { NativeKernel } from './kernel.mjs';
 import { startsFor, OLY_TA_ST } from './cpu1.mjs';
 import { A53Node } from './a53node.mjs';
 import { allowIndexPage } from './shoe.mjs';
+import { RemoteView } from './ptpview.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 const CALL_D32 = 0xDD, CALL_LEN = 7, WAIT_MS = 5000, WAI = 4, DORMANT = 0x10;
@@ -42,6 +48,7 @@ const WIFI_IDLE_TURNS = 20000;
 const places = () => ({
   proxy1: A(0x5002CF4D),           // CPUCONN's proxy for a call from CPU 1 (cores spec 5.1), on cores 2 and 3
   bell_init: A(0x50039E4B),
+  kernel_cflush: A(0x5004E68A),    // K-CFLUSH's function (menu.mjs)
   // CPU 0's doorbell handler's cache flush (bit 0x100): the power-off rings it on every CPU (0x50039def)
   bell_flush_return: A(0x50039CF2),
   cflush: [A(0x50AA495F), A(0x50AA497F), A(0x50AA49DE), A(0x50AA4A33)],
@@ -63,6 +70,8 @@ export const WIFI_TASKS = ['TSK_BLE_MAIN_HDLR', 'BLE_HANDLER_MAIN', 'PTPIP', 'PT
 const FIRST_TASKS = ['TSK_BLE_MAIN_HDLR', 'PTPIP', 'PTPIP_CDC', 'PTPIP_EVC', 'TSK_WIFI_MNGR', 'WIFI_REMP', 'WIFI_REMO', 'WIFI_PUSH', 'WIFI_S_M', 'WIFI_S_P', 'WIFI_S_S',
   'WIFI_CGI', 'WIFI_CGI_MAIN', 'WIFI_CGI_TX'];
 const CPU0_TASKS = ['WIFI_REMO'];
+// the tasks that take a synchronous send on their queue
+const SYNC_TASKS = ['WIFI_REMP', 'WIFI_PUSH', 'WIFI_CGI', 'WIFI_S_M', 'WIFI_S_S', 'WIFI_S_P', 'PTPIP', 'PTPIP_CDC', 'PTPIP_EVC'];
 export const WIFI_NATIVE_STAND_INS = ['H-WIFISTART', 'A-WIFIPERMIT', 'S-WIFISIO', 'S-CA53LOAD', 'S-A53ISC', 'A-A53NORADIO', 'S-A53AP'];
 
 export class WifiManager {
@@ -74,9 +83,14 @@ export class WifiManager {
     this.started = false;
     this.tasks = [];               // [id, name] of WIFI_TASKS
     this.kernels = [0, 1].map((cpu) => new NativeKernel(session.lab, cpu));
+    this.queues = new Map();       // SYNC_TASKS' queue ids and names, once started
     this.permits = 0; this.loads = 0; this.flushes = 0;
     this.start_ns = 0;             // the lab time the start took
     this.node = new A53Node(session);
+    this.view = new RemoteView(session);   // S-HOSTVIEW for the station (ptpview.mjs)
+    // the window that the body's own wifi_remocon maps begins at the page of the first of the three buffers (the
+    // daemons of E143, E146 and E147, D; src/lab/a53isc.mjs REMO_WIN)
+    this.node.remo_window = (this.view.F.buffers[0] & ~0xFFF) >>> 0;
   }
   ready() { return this.lab.sim.read(this.facts.ready, 1)[0]; }
   // the A53 as the firmware holds it: [its receiver runs (set by the start-complete, cleared by the stop's doorbell),
@@ -95,6 +109,7 @@ export class WifiManager {
       if (hits.length !== 1) throw new FirmwareError(`H-WIFISTART: ${hits.length} starts of ${name}`);
       return off === null ? { name } : { call: this.site(hits[0].site + off) };
     });
+    const entries = {};
     for (const name of WIFI_TASKS) {
       const ids = new Set(starts.filter((x) => x.name === name).map((x) => { if (x.word === null) return x.id; const b = lab.sim.read(x.word, 2); return b[0] | b[1] << 8; }));
       const cpu = CPU0_TASKS.includes(name) ? 0 : 1, k = this.kernels[cpu];
@@ -102,7 +117,9 @@ export class WifiManager {
       if (entry === null || k.state(id) !== DORMANT) throw new FirmwareError(`H-WIFISTART: ${name}: ${ids.size} ids (${[...ids].map((x) => '0x' + x.toString(16)).join(', ')}), not one dormant task of CPU ${cpu}`);
       if (cpu === 0) lab.lt.allow.add(entry); else cpu1.on_demand.set(entry, name);
       this.tasks.push([id, name]);
+      if (SYNC_TASKS.includes(name)) entries[name] = entry;
     }
+    this.queue_words = ruleOf(lab.image, `wirelessQueues:${JSON.stringify(entries)}`, () => wirelessQueues(lab.image, entries));
     const map = lab.sim.u32(fact('sio', SIO_E143).channels) >>> 0;
     if (!map) throw new FirmwareError('S-WIFISIO: PER_SIO\'s channel map is not made');
     this.sio_page = allowIndexPage(lab.sim, lab.sim.read(map + 2 * WIFI_CHANNEL, 1)[0], (what) => new FirmwareError(`S-WIFISIO: ${what}`));
@@ -116,7 +133,11 @@ export class WifiManager {
         return cpu1.finish(api, 1);
       }]]);
     cpu1.idle_turns = Math.max(cpu1.idle_turns, WIFI_IDLE_TURNS);
-    (lab.cflush_listed ??= new Set()).add(this.at.bell_flush_return);
+    // and the two of the memory window that get_resizeimg opens and ends (X); CPU 1's own window, which it needs next,
+    // is not modelled (0x98100458, src/dev/bus.mjs): the request ends in that fault
+    const { kernel_cflush } = this.at, windows = ruleOf(lab.image, `windowFlushReturns:${kernel_cflush}`, () => windowFlushReturns(lab.image, kernel_cflush));
+    lab.cflush_listed ??= new Set();
+    for (const at of [this.at.bell_flush_return, ...windows]) lab.cflush_listed.add(at);
     cpu2.add_stops(flush(2)); cpu3.add_stops(flush(3));
     lab.lt.idle_steps.push(() => (this.node.step() ? 'again' : false));
     return this;
@@ -152,14 +173,22 @@ export class WifiManager {
     }
     const bad = this.tasks.filter(([id, name]) => FIRST_TASKS.includes(name) && (this.state(id) & 0xF) !== WAI);
     if (bad.length || this.ready() !== 1) throw new FirmwareError(`H-WIFISTART: after the start the ready byte is ${this.ready()}, not waiting: ${bad.map(([id, n]) => `${n} (state 0x${this.state(id).toString(16)})`).join(', ') || 'none'}`);
+    for (const [name, word] of Object.entries(this.queue_words)) {
+      const b = lab.sim.read(word, 2), q = b[0] | b[1] << 8;
+      if (!q || this.queues.has(q)) throw new FirmwareError(`H-WIFISTART: ${name}'s queue word ${h8(word)} holds ${q}${q ? `, ${this.queues.get(q)}'s` : ''}`);
+      this.queues.set(q, name);
+    }
     this.start_ns = lab.lab_time() - t;
     this.note(`H-WIFISTART: ${this.steps.map(({ call, name }) => name ?? h8(call[0])).join(', ')} in ${(this.start_ns / 1e6).toFixed(1)} ms; WIFI_MNGR waits, its ready byte set by itself`);
   }
+  // whether queue q is a started task's, which takes a synchronous send itself (camapp.mjs _sync_send)
+  owns(q) { return this.queues.has(q) && this.lab.mutant !== 'wifisync-swallowed'; }
   // between steps, on the lab task (camapp.mjs tick)
   tick() {
     if (this.asked && !this.started) this.start();
     const log = this.node.log;
     for (const [kind, detail] of log.splice(0)) this.note(`A53 ${kind}: ${detail}`);
+    if (this.node.peer.stream.open) this.view.tick();
   }
 }
 // whether this session can run it: null, or why not

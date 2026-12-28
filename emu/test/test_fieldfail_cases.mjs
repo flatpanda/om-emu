@@ -2,8 +2,8 @@
 // shape (the fields test_fieldfail reads, the builds' pins, the scenario's tokens through the session's own parser, the
 // loader, detector and needs among the named capabilities), and, for each pinned file present under
 // ~/.om-emu/thirdparty (OM_EMU_THIRDPARTY), that its sha256 is its pin. A file that is not there is listed, not failed:
-// the release files live outside the tree and are fetched by hand (the case file's header has the URL pattern).
-// Each case's run-time status (live, or xfail with what it needs) is printed.
+// the release files live outside the tree and are fetched by test_fieldfail.mjs --fetch.
+// Each case's run-time status (live, or xfail with what it needs) is printed, and the live ones are the listed ones (LIVE).
 //   node emu/test/test_fieldfail_cases.mjs
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -89,6 +89,10 @@ for (const c of CASES) {
   }
 }
 
+// a probe that no longer finds its feature in the sources would turn a case off
+const LIVE = ['ep7-48-flash-init-word', 'ep7-test7a-section3-store'];
+const live = CASES.filter((c) => caseStatus(c).live).map((c) => c.id);
+ok(live.join() === LIVE.join(), `the live cases are ${live.join(', ') || 'none'}, want ${LIVE.join(', ')}`);
 for (const c of CASES) console.log(`  ${c.id}: ${caseStatus(c).reason ?? 'live'}`);
 for (const f of new Set(absent)) notRun(`the pin of ${f}`, 'not fetched (node emu/test/test_fieldfail.mjs --fetch)');
 if (bad.length) {

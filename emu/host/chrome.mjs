@@ -6,6 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
+// For the gates that compare the canvas with the frame the Worker sent: the page gives a drawn frame's RGBA back
+// (web/page.mjs ackFrame), so its digest is taken just before. Evaluated once in a page whose window.__player is there
+// and has no session yet; the digest is then `window.__player.frame.rgba_sha`.
+export const KEEP_SENT = `(() => { const p = window.__player, ack = p.ackFrame; p.ackFrame = function (seq) { const f = this.frame; if (f && f.seq === seq && f.rgba) f.rgba_sha = this.constructor.sha16(f.rgba); return ack.call(this, seq); }; return true; })()`;
+
 // the usual places of Chrome and Chromium on Linux and macOS; OM_CHROME=PATH names another (a path that does not exist:
 // no Chrome, as on a machine without one)
 export const CHROME_PATHS = ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
@@ -74,17 +79,20 @@ export function downloadsOutside(downloads, dir) {
   return downloads.filter((d) => !(d.state === 'completed' && d.file && fs.existsSync(d.file) && fs.realpathSync(d.file).startsWith(root))).map((d) => `${d.name}: ${d.state}, ${d.file}`);
 }
 
+const thrownText = (d) => `${d.exception?.description ?? `${d.text} ${JSON.stringify(d.exception?.value ?? null)}`} (${d.url ?? 'no file'}:${d.lineNumber + 1})`.slice(0, 800);
+
 // A page target on url with its Workers auto-attached (each paused at start until its Network, Runtime and auto-attach
 // are enabled); the Network, Runtime and Page domains enabled on the page. onEvent(m, fromPage) gets every event
 // message of the page's sessions (fromPage: the page's own, not a Worker's). waitLoad: return after the page's load
 // event. Returns {S(method, params) (a command to the page's session), ev(expr, timeout) (the value of a
 // Runtime.evaluate, awaiting a promise; an exception throws), screenshot(file) (a PNG), detach() (onEvent no longer
-// called), close() (the target closed), sessionId, targetId}.
+// called), close() (the target closed), sessionId, targetId, thrown (what the page and its Workers have thrown so far
+// that nothing caught, a rejected promise too, as text: a harness fails on each)}.
 export async function openPage({ send, listeners }, url, { onEvent = () => {}, waitLoad = false } = {}) {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   const S = (m, p) => send(m, p, sessionId);
-  const sessions = new Set([sessionId]);
+  const sessions = new Set([sessionId]), thrown = [], ids = [];       // ids: thrown's, by session
   const onMsg = async (m) => {
     if (m.method === 'Target.attachedToTarget' && sessions.has(m.sessionId)) {
       const w = m.params.sessionId;
@@ -98,6 +106,11 @@ export async function openPage({ send, listeners }, url, { onEvent = () => {}, w
       } finally { await send('Runtime.runIfWaitingForDebugger', {}, w).catch(() => {}); }
     }
     if (!sessions.has(m.sessionId)) return;
+    if (m.method === 'Runtime.exceptionThrown') { thrown.push(thrownText(m.params.exceptionDetails)); ids.push(`${m.sessionId} ${m.params.exceptionDetails.exceptionId}`); }
+    if (m.method === 'Runtime.exceptionRevoked') {       // a rejection that was handled after all
+      const i = ids.indexOf(`${m.sessionId} ${m.params.exceptionId}`);
+      if (i >= 0) { ids.splice(i, 1); thrown.splice(i, 1); }
+    }
     onEvent(m, m.sessionId === sessionId);
   };
   listeners.add(onMsg);
@@ -116,5 +129,5 @@ export async function openPage({ send, listeners }, url, { onEvent = () => {}, w
   const screenshot = async (file) => { const { data } = await S('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(file, Buffer.from(data, 'base64')); };
   const detach = () => { listeners.delete(onMsg); };
   const close = () => send('Target.closeTarget', { targetId });
-  return { S, ev, screenshot, detach, close, sessionId, targetId };
+  return { S, ev, screenshot, detach, close, sessionId, targetId, thrown };
 }

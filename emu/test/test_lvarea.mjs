@@ -11,8 +11,9 @@
 //                  token under the running histogram before a shot: the image has the area the application's histogram
 //                  starts on, from its first run (play.mjs hist_message); control: the mutant hist-unfollowed stops at
 //                  the write (HIST_UNMODELLED). On E143 the same write and shot with the HDMI cable in, where the
-//                  histogram runs on channel 0. Negative control: the mutant lv-scaled (the fixed layout LV_SCALED) stops, E143 and E146 at
-//                  INFO on the EVF (HIST_UNMODELLED), E147 at the switch to the EVF (the same, IMG1 not shown: HIST_WHY.PLANE)
+//                  histogram runs on channel 0, and there each run's area against the request sent to it. Negative
+//                  control: the mutant lv-scaled (the fixed layout LV_SCALED) stops, E143 and E146 at INFO on the EVF
+//                  (HIST_UNMODELLED), E147 at the switch to the EVF (the same, IMG1 not shown: HIST_WHY.PLANE)
 //   node emu/test/test_lvarea.mjs [--units] [--session]        (OM_EMU_MODEL=E143, E146 or E147 for the session)
 const J = JSON.stringify;
 
@@ -80,9 +81,10 @@ async function run(mutant, steps, options = {}) {
     const vsc = lab.sim.m.devices.vsc, end = vsc.histEnd;
     vsc.histEnd = function (c) {
       const m = this.ch[c].m, at = (n) => m[lab.vsc.offsets.get(n) / 4] >>> 0, rect = (a, b) => [a >>> 16, b >>> 16, a & 0xFFFF, b & 0xFFFF];
-      const device = Object.keys(DEVICE).find((d) => DEVICE[d].channel === c), g = s.lv?.device === device ? s.lv.geometry : null;
+      const device = c === 0 ? 'hdmi' : Object.keys(DEVICE).find((d) => DEVICE[d].channel === c);
+      const g = c === 0 ? s.hdmi_view?.sent ?? null : s.lv?.device === device ? s.lv.geometry : null;
       const origin = [m[0x420 / 4] >>> 16, m[0x424 / 4] >>> 16];
-      r.runs.push({ step: now, device, hist: rect(m[0x474 / 4] >>> 0, m[0x478 / 4] >>> 0), img: rect(at('IMG1AREA1'), at('IMG1AREA2')),
+      r.runs.push({ step: now, index: r.steps.length, device, hist: rect(m[0x474 / 4] >>> 0, m[0x478 / 4] >>> 0), img: rect(at('IMG1AREA1'), at('IMG1AREA2')),
         want: g && [origin[0] + g.at[0], origin[1] + g.at[1], ...g.size] });
       return end.call(this, c);
     };
@@ -122,12 +124,15 @@ export async function lvAreaSession() {
   if (!WANT[MODEL]) return { checks: 1, bad: [`${MODEL}: run with OM_EMU_MODEL=E143, E146 or E147`], notes };
   const inside = ([x, y, w, h], [X, Y, W, H]) => x >= X && y >= Y && x + w <= X + W && y + h <= Y + H;
   // every run of the unit on the device inside IMG1; its area H-REQ's rectangle, or the spot's in its middle (an eighth
-  // of each side); both seen
+  // of each side); both seen. After the live view's start one run may end with no request on its display (the TFT's, as
+  // the eye switches away or back)
+  const middle = ({ hist, want }) => [0, 1].every((k) => Math.abs(hist[k] - want[k] - (want[k + 2] - hist[k + 2]) / 2) <= 1);
   const areas = (r, device, only = () => true) => {
+    const lv = r.steps.findIndex((t) => t.name === 'lv'), all = r.runs.filter((x) => x.device === device && x.index > lv && only(x)), lost = all.filter((x) => !x.want).length;
     const runs = r.runs.filter((x) => x.device === device && x.want && only(x)), out = runs.filter((x) => !inside(x.hist, x.img));
-    const full = runs.filter((x) => J(x.hist) === J(x.want)), spot = runs.filter((x) => J(x.hist.slice(2)) === J(x.want.slice(2).map((v) => v >> 3)));
-    ok(!out.length && full.length > 0 && spot.length > 0 && full.length + spot.length === runs.length,
-      `${MODEL}, ${device}: ${runs.length} histogram runs, all inside IMG1, ${full.length} of H-REQ's rectangle and ${spot.length} of the spot; outside ${J(out[0] ?? null)}, neither ${J(runs.find((x) => !full.includes(x) && !spot.includes(x)) ?? null)}`);
+    const full = runs.filter((x) => J(x.hist) === J(x.want)), spot = runs.filter((x) => J(x.hist.slice(2)) === J(x.want.slice(2).map((v) => v >> 3)) && middle(x));
+    ok(!out.length && lost <= 1 && full.length > 0 && spot.length > 0 && full.length + spot.length === runs.length,
+      `${MODEL}, ${device}: ${runs.length} histogram runs, all inside IMG1, ${full.length} of H-REQ's rectangle and ${spot.length} of the spot, ${lost} more with no request to compare; outside ${J(out[0] ?? null)}, neither ${J(runs.find((x) => !full.includes(x) && !spot.includes(x)) ?? null)}`);
   };
   const r = await run(undefined, ['wait:1500', 'lv', ...CYCLE, 'eye:1', ...CYCLE, ...AROUND, 'eye:0', 'info', 'info', 'info', ...AROUND]);
   const errs = r.steps.filter((t) => t.error);
@@ -136,6 +141,7 @@ export async function lvAreaSession() {
   ok(J(at('lv').area) === J({ size: [800, 600], at: [50, 0] }), `${MODEL}: the TFT's area: ${J(at('lv').area)}`);
   ok(J(at('eye:1').area) === J(WANT[MODEL]), `${MODEL}: the EVF's area: ${J(at('eye:1').area)}, want ${J(WANT[MODEL])}`);
   for (const d of ['tft', 'evf']) areas(r, d);
+  areas(r, 'tft', (x) => x.index > r.steps.findIndex((t) => t.name === 'eye:0'));
   // Image Aspect in the menu: the application starts its histogram on the new area within the step that closes the menu
   const WALK = ['wait:1500', 'lv', 'menu', 'sub:6', 'down', 'down', 'down', 'ok', 'down', 'ok', 'menu', 'wait:500'];
   const w = await run(undefined, [...WALK, 'menu', 'ok', 'down', 'ok', 'menu', 'wait:500', 'info', 'info', 'info']), ws = w.steps.filter((t) => t.name === 'wait:500').map((t) => t.area);
@@ -152,6 +158,7 @@ export async function lvAreaSession() {
   if (MODEL === 'E143') {
     const c = await run(undefined, ['wait:1500', 'lv', 'plug', 'set:269=4', 'wait:500', 'shot'], { hdmi: 'on' }), cs = c.steps.map((t) => t.hdmi);
     ok(!c.error && !c.steps.some((t) => t.error) && J([cs[2], cs[4], cs[5]]) === J([[1440, 1080], [1440, 1080], [1080, 1080]]), `${MODEL}, the cable in: 1:1 written before a shot: ${c.error ?? J(c.steps)}`);
+    areas(c, 'hdmi');
     // the super control panel's 4:3 to 16:9: IMG1 follows at once, the application's next request too (0x50bb6092)
     const p = await run(undefined, ['wait:1500', 'lv', 'key:ok', 'wait:500', 'key:down', 'key:down', 'key:down', 'key:up', 'key:right', 'key:right', 'dial:1', 'key:s1', 'wait:500', ...CYCLE]);
     const pe = p.steps.filter((t) => t.error), last = p.steps.at(-1);

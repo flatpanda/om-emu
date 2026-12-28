@@ -345,7 +345,7 @@
  "the older boards' pipeline block (S-IMGPIPEOLD, 13 bodies)": 36,
  "the RAW codec in REC's picture (E142)": 2.3,
  "the Exif size and thumbnail without REC_IMAGE (E144, E148, E139)": 12.6,
- "S-JPEGENC's points on the ten older bodies": 12.9,
+ "S-JPEGENC's points on the older bodies": 12.9,
  "the WB and ISO brackets (E143, E146, E147)": 56.3,
  "REC_IMAGE's task on the E144 family (E144, E148, E139, E145, E129, E132)": 32.5,
  "REC_IMAGE's task on the older bodies (E134, E137, E142, E140, E125, E130, E133, E118, E120, E122)": 42.8,

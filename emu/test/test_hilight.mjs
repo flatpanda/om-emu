@@ -7,8 +7,8 @@
 //                    it. Controls: without the opt-in, and with HILIGHT1 never written, each is FEATURE_UNOBSERVED
 //                    On (A-HILIGHT-2): the pixels at or above the highlight's level and at or below the shadow's in the two
 //                    colours, by hand, at three pairs of levels, each mode alone, a window over a part of the picture,
-//                    the EVF's channel; blinking, over 12 frames. Controls: each register outside its writers' form,
-//                    and the unit on without the opt-in, are FEATURE_UNOBSERVED
+//                    an OSD plane's pixel over a marked one, the EVF's channel; blinking, over 12 frames. Controls:
+//                    each register outside its writers' form, and the unit on without the opt-in, are FEATURE_UNOBSERVED
 //   hilightSession   (the process's model, E143 by default; E146 and E147) the camera's own warning in a play session.
 //                    The live view of a clipped test chart with 'Highlight & Shadow' on in an information view: INFO
 //                    reaches the view, IMG1 is the chart with its pixels at 255 and 0 in HILIGHT3's and HILIGHT4's
@@ -40,12 +40,16 @@ export async function hilightUnits() {
   const { createMachine } = await import('../src/machine.mjs');
   const V = await import('../src/dev/vsc.mjs');
   const { MODEL_INFO } = await import('../src/fw/model.mjs');
-  const IMG = 0xA0100000, BG = 0x00808010, CB = 0x40, CR = 0xC0, rom = (await import('../checks/lib/env.mjs')).loadImage();
+  const IMG = 0xA0100000, OSD = 0xA0200000, BG = 0x00808010, CB = 0x40, CR = 0xC0, rom = (await import('../checks/lib/env.mjs')).loadImage();
   // the Y of IMG1's pixel (i, j): 16 values a row, both ends of the range and each side of the thresholds used below
   const YS = [0, 1, 4, 5, 6, 63, 64, 100, 128, 191, 192, 249, 250, 251, 254, 255];
   // the unit as playback's INFO leaves it (X, E143's TFT: 0x220, 0x0000fc00, 0x00d33289, 0x006ee54a, HIBC 0x1f), its
   // window this one's
   const RUN = { HIAREA1: 40 << 16 | 64, HIAREA2: 4 << 16 | 32, HIAREA3: 4, HIBC: 0x1F, HILIGHT1: 0x220, HILIGHT2: 0xFC00, HILIGHT3: 0x00D33289, HILIGHT4: 0x006EE54A };
+  // OSD1 over the whole of IMG1, an opaque pixel of Y 255 at its first row's last place (which the
+  // unit would mark if it looked at the planes above)
+  const GUI = 0x1122FF, osd1 = { 0x060: 0x24, 0x39C: OSD >>> 4, 0x3B4: 8, 0x3CC: 8, 0x450: (40 + 4) << 16 | 16, 0x454: (4 + 2) << 16 | 8, 0x4D0: 0x10F, 0x534: 0, 0x62C: 0x100, 0x4400: 0x00808010, 0x4404: 0x1F000000 | GUI };
+  const OSD1 = Object.keys(osd1).map(Number);
   const fresh = (regs = {}, assume = 0, C = 2, open = {}) => {
     const v = createMachine({ rom }).devices.vsc, CH = C * V.CHAN_STRIDE;
     v.dset(V.chanDbg(C, V.CH.LINE_NS), 1000);
@@ -60,6 +64,8 @@ export async function hilightUnits() {
     const img = new Uint8Array(128 * 8);
     for (let j = 0; j < 8; j++) for (let i = 0; i < 16; i++) { img[128 * j + 2 * i] = YS[i]; img[128 * j + 2 * i + 1] = i & 1 ? CR : CB; }
     v.bus.write(IMG, img);
+    v.bus.write(OSD, Uint8Array.from({ length: 128 * 8 }, (_, i) => (i === 15 ? 1 : 0)));      // (OSD1's, where open turns it on)
+    if (open[0x4400] !== undefined) for (const off of OSD1) reg(off, open[off]);
     for (const [n, x] of Object.entries(regs)) if (x !== null) reg(HI[n], x);
     v.dbg[V.chanDbg(C, V.CH.ASSUME)] = assume;
     const bell = (cmd) => { v.doorbell(0, cmd | C << 8, 4, false); return v.dget(V.D.LAST_RESULT); };
@@ -118,6 +124,13 @@ export async function hilightUnits() {
     ok(b.status === 0 && c.status === 0 && want.filter((w, k) => w !== b.words[k]).length === 14 * YS.filter((y) => y >= 192 || y <= 63).length && same(c.words, want),
       `twice the height: ${b.status} ${c.status}, ${c.words.filter((w, k) => w !== want[k]).length} pixels wrong of ${want.filter((w, k) => w !== b.words[k]).length} marked`);
   }
+  {
+    // under the GUI's planes: OSD1's opaque pixel stays its own, its transparent ones show the marks
+    const c = fresh({ ...RUN, HILIGHT1: 0x110 }, A_ON, 2, osd1).compose(), at = 2 * 64 + 4, want = marked(base.words, 255, 0);
+    want[at + 15] = GUI;
+    ok(c.status === 0 && c.errs === 0 && c.on === 1 && same(c.words, want) && want[at + 64 + 15] === RUN.HILIGHT3,
+      `under an OSD plane: ${c.status}, ${c.errs} errors, ${c.words.filter((w, k) => w !== want[k]).length} pixels wrong; ${[15, 79, 0].map((k) => h(c.words[at + k]))}`);
+  }
   // the EVF's channel, its open the model's: E147's pairs 0x580..0x58c = 0 with a lead of 46 taken off the window's x (the
   // values its board accepts), a negative x in 13 bits here
   const lead = MODEL_INFO.vsc_features?.[0x580]?.[0] === 0 ? 46 : 0;
@@ -141,7 +154,10 @@ export async function hilightUnits() {
     ok(!wrong.length && seen.filter(Boolean).length === 6 && seen.join().includes('true,true,true,false,false,false'), `the blink over 12 frames: wrong at ${wrong.join(' ') || 'none'}, shown ${seen.map(Number).join('')}`);
     const still = fresh({ ...RUN, HILIGHT1: 0x110 }, A_ON);
     still.compose();
-    ok(still.v.hilightBlink(2) === null && fresh(RUN, 0).v.hilightBlink(2) === null, 'nothing blinks in the steady modes, nor without the opt-in');
+    // (composed: before its first frame a channel blinks in no mode)
+    const none = fresh(RUN, 0);
+    none.compose();
+    ok(none.v.ch[2].latched && still.v.hilightBlink(2) === null && none.v.hilightBlink(2) === null, 'nothing blinks in the steady modes, nor without the opt-in');
   }
   // outside the writers' forms, one register at a time, and without the opt-in: refused at the eight
   for (const [n, x] of [['HILIGHT1', 0x111], ['HILIGHT1', 0x330], ['HILIGHT1', 0x130], ['HILIGHT1', 0x1110], ['HILIGHT2', 0x1FC00], ['HILIGHT2', 0xFD00], ['HILIGHT2', 0xFC02],
@@ -313,7 +329,8 @@ export async function hilightEvfLiveSession() {
     // styles 1 and 2 have the finder's own information settings, style 3 the monitor's
     for (const style of [1, 2, 3]) {
       const [own1, other] = style === 3 ? [NAMES[0], EVF_NAME] : [EVF_NAME, NAMES[0]];
-      while (reg('HILIGHT1') !== 0) { info(); frame(); }
+      for (let k = 0; k < 8 && reg('HILIGHT1') !== 0; k++) { info(); frame(); }
+      if (reg('HILIGHT1') !== 0) throw new Error(`style ${style}: 8 INFO and the highlight warning is still on, HILIGHT1 ${h(reg('HILIGHT1'))}`);
       set(STYLE, style); set(own1, 0); set(other, 1); idle(500);
       const none = toWarn();
       ok(none === 4 && reg('HILIGHT1') === 0, `style ${style}, control: ${other} turns nothing on here: HILIGHT1 ${h(reg('HILIGHT1'))} after ${none} INFO`);
@@ -337,6 +354,7 @@ export async function hilightEvfLiveSession() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (await import('./testrun.mjs')).partNamed(process.argv.slice(2), ['--units', '--session', '--evf', '--evf-live']);
   const only = process.argv.slice(2), runs = [['--units', 'the VSC\'s highlight unit', hilightUnits], ['--session', 'the highlight warning in play', hilightSession],
     ['--evf', 'the highlight warning on the EVF', hilightEvfSession], ['--evf-live', 'the highlight warning in the EVF\'s live view', hilightEvfLiveSession]];
   let bad = 0;

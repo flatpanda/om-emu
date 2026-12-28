@@ -16,7 +16,9 @@
 //                              power-off as the lever's (src/lab/power.mjs, its follow). The level is the power
 //                              manager's battery check's: 0 until one runs, so with OM_BATTERY=empty or without
 //                              H-PWRLATER this way, with S-BATTERY's pack the sleep (docs/hle-gaps/4.7.md 4.7.62)
-//   H-SLEEP   the session ends there: at the sleep's command, taken off the queue and not answered (the low-power
+//   H-SUSPEND (src/lab/suspend.mjs) with CPUs 1, 2 and 3 native, the default: that task and the function run, and the camera
+//             sleeps and wakes within the session (docs/hle-gaps/4.7.md 4.7.71)
+//   H-SLEEP   without them the session ends there: at the sleep's command, taken off the queue and not answered (the low-power
 //             function and the resume from it are not run), or at the followed power-off's last write. The Player then
 //             closes the session as at the lever's off, says that the camera switched itself off, and a key's press or
 //             the power lever wakes it as a new session from the controls' positions (player.mjs sleep_end, wake). On
@@ -30,6 +32,7 @@ import { disasm, runtime, where } from './hle.mjs';
 import { OLYQEWR } from './display.mjs';
 import { FLASH_SAVE } from './menu.mjs';
 import { PowerError, POWER_OFF } from './power.mjs';
+import { Suspend } from './suspend.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 
 // (the reason FORCE is not the sleep's alone: MENU on the "No Connection" warning gives it too, docs/hle-gaps/4.9.md
@@ -54,6 +57,7 @@ export class CameraSleep {
     this.asleep = null;            // the sleep's command {q, ms, lab_ns, from}, once sent
     this.taken = false;            // ... and taken off the queue
     this.timer_ns = null;          // the lab time of the sleep timer's last event
+    this.suspend = null;           // H-SUSPEND: the camera sleeps and wakes within the session
   }
   // H-TTIMER, in the play bring-up
   bring_up() {
@@ -67,6 +71,11 @@ export class CameraSleep {
     if (lab.nk.state(ids[0]) !== 4) throw new PowerError(`H-TTIMER: SC_TTIMER's task ${ids[0]} is ${JSON.stringify([...lab.task_states()])} after its start, not waiting`);
     this.tid = ids[0];
   }
+  // H-SUSPEND, once the other cores run (null: the sleep ends the session, H-SLEEP)
+  suspend_bring_up() {
+    this.suspend = Suspend.of(this.s);
+    this.suspend?.bring_up(this.f.queue);
+  }
   // H-SLEEP's taps, once the application runs (its own take of the synchronous sends is then below this one). publish:
   // the event module's publisher (camapp.mjs MODULE_EVENT_PUBLISH), which SC_TTIMER's own entry to it calls
   install(publish) {
@@ -78,6 +87,12 @@ export class CameraSleep {
       return h.finish(r, { d0: 0 });
     }, 'S-FLASHSAVE (the sleep)');
     const own = lab._sync_send.bind(lab);
+    if (this.suspend) {                 // H-SUSPEND: the command goes to its task, which answers it, and the watchdog's stop
+      const to = [queue, ...(this.s.sys_wdt ? [this.s.sys_wdt.queue] : [])];   // and start to SYS_WDT where it runs (H-SYSWDT)
+      lab._sync_send = (h, r) => (to.some((q) => (r.d0 & 0xFFFF) === lab._queue(q)) ? lab.passthrough(r) : own(h, r));
+      if (this.s.opts.mutant !== 'no-precontask') this.suspend.start_precon();   // H-PRECONTASK
+      return;
+    }
     lab._sync_send = (h, r) => {
       const q = r.d0 & 0xFFFF;
       if (q !== lab._queue(queue)) return own(h, r);

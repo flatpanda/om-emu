@@ -7,21 +7,23 @@
 //   eyeswitchSession  (firmware) on the body of OM_EMU_MODEL (bin/test.mjs runs each in a process of its own). With an
 //                     EVF: from the shooting screen the eye sensor to the EVF, MENU and PLAY there and back, the eye
 //                     sensor to the TFT, LV both ways, every check of live_switch on: the device, the panel's size, the
-//                     screen and each display's frame kept, the palette request's return and the connect message at the
-//                     build's index; S-EYEWORD in use on E140 and E130 alone. Also from the start's clock
-//                     prompt (panel 206): to the shooting screen on E144 and E139, to the prompt built again on E134
-//                     and, by the application's timer (H-PROMPTREST), on E137, E125, E140 and E130, there with two
+//                     screen, the frame a session started on the EVF shows and each display's frame kept, the palette
+//                     request's return and the connect message at the build's index; the eye sensor's driver in use
+//                     (S-EYEPROX), S-EYEWORD on none. Also from the start's clock prompt (panel 206): to the shooting
+//                     screen, which the driver's event brings at once (docs/hle-gaps/4.7.md 4.7.72). With no-eyedriver,
+//                     the event inside the switch: to the shooting screen on E144 and E139, to the prompt built again on
+//                     E134 and, by the application's timer (H-PROMPTREST), on E137, E125, E140 and E130, there with two
 //                     controls: no-prompt-rest, and a prompt that never comes back. Controls, a session each:
-//                     resend-return (another return expected) stops
-//                     at H-RESEND; no-switch-readers stops at the module-9 check; on the four bodies whose index is not
-//                     131, k3-connect-131 stops at H-CONNECT. With no EVF (E142, E133, E145, E129, E132): the eye
-//                     sensor and LV refused by name, the session running on, and no start on the EVF
+//                     resend-return (another return expected) stops at H-RESEND; no-switch-readers stops at the module-9
+//                     check; on the four bodies whose index is not 131, k3-connect-131 stops at H-CONNECT. With no EVF
+//                     (E142, E133, E145, E129, E132): the eye sensor and LV refused by name, the session running on, and
+//                     no start on the EVF
 //   node emu/test/test_eyeswitch.mjs [--units] [--session]     (OM_EMU_MODEL=... for the session)
 const J = JSON.stringify;
 export const EYE_BODIES = ['E144', 'E139', 'E134', 'E137', 'E125', 'E140', 'E130'], NO_EVF = ['E142', 'E133', 'E145', 'E129', 'E132'];
-const NO_SETTER = ['E140', 'E130'], INDEX_129 = ['E137', 'E125', 'E140', 'E130'];
-// the panel a switch at the clock prompt ends on: the shooting screen, or the prompt (206) built again, on the four of
-// PROMPT_REST by the application's timer after the step (H-PROMPTREST)
+const INDEX_129 = ['E137', 'E125', 'E140', 'E130'];
+// the panel a switch at the clock prompt ends on without the eye sensor's driver (no-eyedriver): the shooting screen,
+// or the prompt (206) built again, on the four of PROMPT_REST by the application's timer after the step (H-PROMPTREST)
 const FROM_PROMPT = { E144: 10, E139: 10, E134: 206, E137: 206, E125: 206, E140: 206, E130: 206 }, PROMPT_REST = ['E137', 'E125', 'E140', 'E130'];
 
 export async function eyeswitchUnits() {
@@ -88,7 +90,16 @@ async function open(more = {}, lens = undefined) {
   const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
   const press = (id) => { pl.run_input({ type: 'key', id, action: 'down' }); idle(100); pl.run_input({ type: 'key', id, action: 'up' }); idle(700); };
   const look = () => { const f = s.frame('boundary'); return { device: s.device, size: [f[0], f[1]], state: lab.state(), sha: createHash('sha256').update(Uint32Array.from(f[2])).digest('hex').slice(0, 16) }; };
-  return { pl, s, lab, idle, press, look, panel: () => lab.panels.at(-1)?.[1] };
+  // the shooting screen after the start. The native lens (E144) ends the start's clock prompt itself, before the
+  // application's start is through, and the screen's last item comes later than with S-LENS: a frame that stays for
+  // 2 s of lab time
+  const shooting = () => {
+    idle(1000);
+    press('s1');
+    if (s.lens) for (let i = 0, still = 0, was = look().sha; i < 20 && still < 4; i++) { idle(500); const now = look().sha; still = now === was ? still + 1 : 0; was = now; }
+    return look();
+  };
+  return { pl, s, lab, idle, press, look, shooting, colours: () => new Set(s.frame('boundary')[2]).size, panel: () => lab.panels.at(-1)?.[1] };
 }
 const close = (o) => { try { o.pl.close_session(); } catch { /* closed */ } };
 const message = (f) => { try { f(); return null; } catch (e) { return `${e.constructor.name}: ${e.message}`.slice(0, 400); } };
@@ -108,6 +119,10 @@ export async function eyeswitchSession() {
     ok(J(o.look()) === J(before), `${MODEL}: nothing changed: ${J([before, o.look()])}`);
     const run = message(() => { o.press('s1'); });
     ok(run === null && o.s.device === 'tft', `${MODEL}: the session runs on: ${run}`);
+    // the black frame with no output (play.mjs dark_frame; nothing found turns a TG's output off, so it is asked for here)
+    // has the composite's size: 1440 x 480 and 960 x 480 on the TGs, whose entries' panel sizes are others or none
+    const dark = message(() => { const [w, h, words] = o.s.dark_frame('boundary', false); if (J([w, h]) !== J(before.size) || words.length !== w * h) throw new Error(`${w} x ${h}, ${words.length} words`); });
+    ok(dark === null, `${MODEL}: the black frame is the composite's ${before.size.join(' x ')}: ${dark}`);
     close(o);
     let evf = null;
     try { close(await open({ device: 'evf' })); } catch (e) { evf = `${e.constructor.name}: ${e.message}`; }
@@ -115,26 +130,22 @@ export async function eyeswitchSession() {
     return { checks, bad, notes };
   }
   if (!EYE_BODIES.includes(MODEL)) return { checks: 1, bad: [`${MODEL}: not a body of this test (${[...EYE_BODIES, ...NO_EVF].join(', ')})`], notes };
-  const o = await open();
-  o.idle(1000);
-  o.press('s1');
-  // the native lens (E144) ends the start's clock prompt itself, before the application's start is through, and the
-  // shooting screen's last item comes later than with S-LENS: wait for a frame that stays for 2 s of lab time
-  if (o.s.lens) for (let i = 0, still = 0, was = o.look().sha; i < 20 && still < 4; i++) { o.idle(500); const now = o.look().sha; still = now === was ? still + 1 : 0; was = now; }
-  const tft = o.look(), rec = [];
+  // what the EVF shows on a session started on it, more than a cleared screen's one or two colours (18 or 19, X)
+  const e = await open({ device: 'evf' }), evf = e.shooting(), colours = e.colours();
+  ok(evf.device === 'evf' && evf.state === 0x0108 && e.panel() === 10 && J(evf.size) === J(MODEL_INFO.panels.evf) && colours > 9, `${MODEL}: the shooting screen of a start on the EVF, ${colours} colours: ${J([evf, e.panel()])}`);
+  close(e);
+  const o = await open(), tft = o.shooting(), rec = [];
   ok(tft.state === 0x0108 && o.panel() === 10 && J(tft.size) === J(MODEL_INFO.panels.tft), `${MODEL}: the shooting screen on the TFT: ${J([tft, o.panel()])}`);
   const eye = (value) => () => rec.push(o.pl.run_input({ type: 'switch', id: 'eye', value })), lv = () => rec.push(o.pl.run_input({ type: 'key', id: 'lv', action: 'down' }));
-  let evf = null;
   for (const [name, fn, want] of [['eye 1', eye(1), 'evf'], ['MENU, MENU, PLAY, PLAY', () => { for (const k of ['menu', 'menu', 'play', 'play']) o.press(k); }, 'evf'],
     ['eye 0', eye(0), 'tft'], ['LV', lv, 'evf'], ['LV again', lv, 'tft']]) {
     const m = message(fn);
     if (m === null) o.idle(700);
     const l = m === null ? o.look() : null;
-    if (name === 'eye 1') evf = l;
     // the menu and playback on the way may leave another frame of the same screen (the battery's, the card's), so the
-    // frame is held to the first at the switches alone
-    const same = l !== null && (want === 'tft' ? l.sha === tft.sha : name === 'LV' ? l.sha === evf?.sha : l.sha !== tft.sha);
-    ok(m === null && l.device === want && J(l.size) === J(MODEL_INFO.panels[want]) && l.state === 0x0108 && o.panel() === 10 && same, `${MODEL}: ${name}: the ${want.toUpperCase()}, the shooting screen, its frame: ${m ?? J([l, o.panel(), tft.sha, evf?.sha])}`);
+    // frame is held to the start's at the switches alone
+    const same = l !== null && (want === 'tft' ? l.sha === tft.sha : !['eye 1', 'LV'].includes(name) || l.sha === evf.sha);
+    ok(m === null && l.device === want && J(l.size) === J(MODEL_INFO.panels[want]) && l.state === 0x0108 && o.panel() === 10 && same, `${MODEL}: ${name}: the ${want.toUpperCase()}, the shooting screen, its frame: ${m ?? J([l, o.panel(), tft.sha, evf.sha])}`);
     if (m !== null) break;
   }
   const sw = rec.map((r) => r.switch), hex = (v) => '0x' + v.toString(16).padStart(8, '0'), index = INDEX_129.includes(MODEL) ? 129 : 131;
@@ -142,27 +153,29 @@ export async function eyeswitchSession() {
   ok(rec.length === 4 && rec.every((r) => J(r.indices) === J([index])), `${MODEL}: the connect message at the build's index ${index}: ${J(rec.map((r) => r.indices))}`);
   const read = new Set(sw.flatMap((x) => x.module9_reads.map((a) => parseInt(a, 16)))), own = FACTS[MODEL].app.module9_switch;
   ok(read.has(own[0]), `${MODEL}: the switches read module 9 at the first of its own two readers: ${J([...read].map(hex))}`);
-  ok(o.pl.stand_ins_in_use().includes('S-EYEWORD') === NO_SETTER.includes(MODEL), `${MODEL}: S-EYEWORD in use on ${NO_SETTER.join(' and ')} alone`);
+  ok(o.pl.stand_ins_in_use().includes('S-EYEPROX') && !o.pl.stand_ins_in_use().includes('S-EYEWORD'), `${MODEL}: S-EYEPROX in use, S-EYEWORD not`);
   notes.push(`${MODEL}: module 9 read at ${[...read].map(hex).join(', ')}`);
   close(o);
-  {
-    const p = await open({}, 'stand-in'), rest = PROMPT_REST.includes(MODEL), sws = [];   // S-LENS, which sends no zoom event to end the prompt
+  for (const driver of [true, false]) {
+    // S-LENS, which sends no zoom event to end the prompt
+    const own = driver ? {} : { x_mutant: 'no-eyedriver' }, to = driver ? 10 : FROM_PROMPT[MODEL], by = driver ? 'the driver' : 'no-eyedriver';
+    const p = await open(own, 'stand-in'), rest = !driver && PROMPT_REST.includes(MODEL), sws = [];
     p.idle(500);
     const from = p.panel(), m = message(() => sws.push(p.pl.run_input({ type: 'switch', id: 'eye', value: 1 }).switch)), after = p.panel();
     p.idle(300);
     const back = m ?? message(() => sws.push(p.pl.run_input({ type: 'switch', id: 'eye', value: 0 }).switch)), at_back = p.panel();
     const rested = sws.map((x) => x.prompt_rest?.ns ?? 0), used = p.pl.stand_ins_in_use().includes('H-PROMPTREST');
-    ok(from === 206 && m === null && after === FROM_PROMPT[MODEL] && back === null && at_back === after && p.s.device === 'tft', `${MODEL}: from the clock prompt (panel 206) to panel ${FROM_PROMPT[MODEL]}, and back: ${J([from, m, after, back, at_back])}`);
-    ok(used === rest && rested.every((ns) => (rest ? ns > 0 && ns <= 217e6 : ns === 0)), `${MODEL}: H-PROMPTREST ran lab time on ${PROMPT_REST.join(', ')} alone, within the timer's period: ${J([used, rested])}`);
+    ok(from === 206 && m === null && after === to && back === null && at_back === after && p.s.device === 'tft', `${MODEL}, ${by}: from the clock prompt (panel 206) to panel ${to}, and back: ${J([from, m, after, back, at_back])}`);
+    ok(used === rest && rested.every((ns) => (rest ? ns > 0 && ns <= 217e6 : ns === 0)), `${MODEL}, ${by}: H-PROMPTREST ran lab time with no-eyedriver on ${PROMPT_REST.join(', ')} alone, within the timer's period: ${J([used, rested])}`);
     const end = message(() => { p.press('s1'); p.idle(300); });
-    ok(end === null && p.panel() === 10, `${MODEL}: S1 leaves the shooting screen up after it: ${J([end, p.panel()])}`);
+    ok(end === null && p.panel() === 10, `${MODEL}, ${by}: S1 leaves the shooting screen up after it: ${J([end, p.panel()])}`);
     close(p);
     // controls: without the rest the step ends between the two; and a prompt the application never asks for (its display
     // information, the GUI's message 0xf001, made another at the GUI's receive) fails the check after the bound
     if (rest) {
       const { SET_EVENT } = await import('../src/lab/menu.mjs');
       for (const [what, more, drop, stop] of [['the mutant no-prompt-rest', { x_mutant: 'no-prompt-rest' }, false, /re-entry landed on GUI state 0x0108 panel 0, not the screen the switch left \(0x0108 panel 206\)$/],
-        ['a prompt that never comes back', {}, true, /panel 0, not the screen the switch left \(0x0108 panel 206\); the clock prompt was not built again in 25\d ms of lab time/]]) {
+        ['a prompt that never comes back', own, true, /panel 0, not the screen the switch left \(0x0108 panel 206\); the clock prompt was not built again in 25\d ms of lab time/]]) {
         const c = await open(more, 'stand-in');
         c.idle(500);
         if (drop) c.lab.wrap(SET_EVENT, (prev) => (h, r) => { const at = (r.sp + 28) >>> 0; if (c.lab.sim.u32(at) >>> 0 === 0xF001) c.lab.sim.write(at, Uint8Array.of(1, 0, 0, 0)); return prev(h, r); });

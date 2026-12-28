@@ -1,6 +1,7 @@
-// S-PHONEPOS: the position a phone gives the camera over Bluetooth (docs/hle-gaps/4.3.md 4.3.98). The OM-1, OM-1 II and
-// OM-3 have no receiver of their own: the phone's app switches the position on, then sends packets, and TAKE's capture
-// fill puts the last one into the shot's record, from which the file's GPS IFD is written (D, E143):
+// S-PHONEPOS: the position a phone gives the camera over Bluetooth (docs/hle-gaps/4.3.md 4.3.98). The phone's app
+// switches the position on, then sends packets, and TAKE's capture fill puts the last one into the shot's record, from
+// which the file's GPS IFD is written (D, E143; E146, E147, E144, E148 and E145 have the same code,
+// docs/model-survey.md finding 221, the other 13 bodies none):
 //   0x518f5939  the app's command "on": ON = 1, the conversion with state 2, a position that is not there yet
 //   0x518f594b  "off", and the end of the connection (0x518f5500, ..): the conversion with state 0, which clears ON
 //   0x518f5982  a packet has come (11 bytes, copied by 0x518f5c4f): the range check 0x518f6115; where it answers 0 and

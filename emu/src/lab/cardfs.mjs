@@ -68,7 +68,7 @@ export function cardDevice(card) {
       // the whole range checked before anything is stored: a refused write leaves the card as it was, and clean
       const n = Math.ceil(bytes.length / SECTOR);
       if (!Number.isInteger(lba) || lba < 0 || lba + n > card.sectors) throw new CardFsError(`sectors ${lba}..${lba + n - 1} are outside the card's 0..${card.sectors - 1}`);
-      card.dirty = true;
+      card.dirty = true; card.version += 1;
       for (let i = 0; i < n; i++) {
         const s = bytes.slice(i * SECTOR, (i + 1) * SECTOR);
         if (s.every((v) => v === 0)) card.data.delete(lba + i); else card.data.set(lba + i, s);
@@ -110,7 +110,9 @@ export function openCardFs(dev, { read = false } = {}) {
   const s0 = dev.read(0, 1);
   if (s0.every((v) => v === 0)) throw new CardFsError('the card is blank (no partition table, no file system): the firmware formats a card, make one with node emu/bin/card.mjs new');
   let start = 0;
-  if (ascii(s0, 3, 8) !== 'EXFAT   ' && s0[510] === 0x55 && s0[511] === 0xaa && s0[446 + 4] !== 0 && u16(s0, 11) !== SECTOR) start = u32(s0, 446 + 8);
+  // (a boot sector at 0 starts with a jump and holds its own BPB: no partition table)
+  const bpb = u16(s0, 11) === SECTOR && (s0[0] === 0xeb || s0[0] === 0xe9);
+  if (ascii(s0, 3, 8) !== 'EXFAT   ' && s0[510] === 0x55 && s0[511] === 0xaa && s0[446 + 4] !== 0 && !bpb) start = u32(s0, 446 + 8);
   const b = start ? dev.read(start, 1) : s0;
   if (ascii(b, 3, 8) === 'EXFAT   ') return new ExfatWriter(dev, start, b, read);
   if (b[510] !== 0x55 || b[511] !== 0xaa) throw new CardFsError(`sector ${start} holds no boot sector (no 0x55aa): not a volume written here`);

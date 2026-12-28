@@ -94,11 +94,12 @@ export class SubjectFrames {
     this.last = null;           // the last table written: { kind, device, aspect, t, frames: [[x0, y0, x1, y1] ...] }
   }
   get used() { return this.posts > 0; }
-  // Whether the live scene is on the screen with the application on its shooting screen
-  live() {
+  // Whether the through image shows the live scene, and that with the application on its shooting screen
+  shown() {
     const s = this.s, sc = s.scene;
-    return !!(sc && sc.liveview && !s.through_off && !s.recview_hold && !s.playview_hold && s.lab.state() === STATE_SHOOTING);
+    return !!(sc && sc.liveview && !s.through_off && !s.recview_hold && !s.playview_hold);
   }
+  live() { return this.shown() && this.s.lab.state() === STATE_SHOOTING; }
   call(fn, regs = null) { return this.s.lab.call(fn, regs, null, null, 2000000); }
   // The setting's kind, through the firmware's property read as TAKE reads it
   kind() { return this.call(this.f.prop_read, { d0: this.f.setting, a0: 0, d1: 0 }).d0 & 0xFF; }
@@ -137,6 +138,11 @@ export class SubjectFrames {
       parts.push(Object.fromEntries(Object.entries(sub.parts ?? {}).map(([name, b]) => [name, place(b)]).filter(([, b]) => b !== null)));
     }
     return { t, aspect, pair, boxes, parts, depths };
+  }
+  // Every subject in view at time t (s), of any kind, as {layer, box} in the same frame (S-TRCRESULT, trcsrc.mjs)
+  things(t) {
+    const { height, place } = this.placer();
+    return SC.subjectsAt(this.s.scene, t, height).map((x) => ({ layer: x.layer, box: place(x.box) })).filter((x) => x.box !== null);
   }
   // Where a part of the scene's frame lies in the 640 x 480 frame a detector works in, by the way DISP_FRAME draws that
   // frame's places on the panel, taken back: {aspect: its aspect code, height: the frame's over its width, place([u0,

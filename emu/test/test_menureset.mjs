@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LabError } from '../src/lab/errors.mjs';
+import { partNamed } from './testrun.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 const tester = () => {
@@ -298,6 +299,7 @@ export async function menuResetCustom() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session', 'custom']);
   let failed = 0;
   for (const [name, fn] of [['units', menuResetUnits], ['session', menuResetSession], ['custom', menuResetCustom]]) {
     if (which !== 'all' && which !== name) continue;

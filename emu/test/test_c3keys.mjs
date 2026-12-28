@@ -20,6 +20,8 @@
 //                 (no function) into 50..53; under camapp 1 nothing calls it and 50..53 keep their defaults (3341, 9,
 //                 85, 88), and the same call made by hand there writes the same 3200 (the control: the store's rules)
 // Run alone: node emu/test/test_c3keys.mjs [hdmi|touch|arrows] (exit 1 on a failed check).
+import { partNamed } from './testrun.mjs';
+
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 // the application's event lookup (its d0 the event, a1 the state's table) and its handler call (a2); the GUI's CA
 // caller vt+4 (a1 -> {event, words}); the touch query's TRA exec return and its reply read's return (sp + 92)
@@ -137,7 +139,8 @@ export async function touchShutterSession() {
   ok(!c3.error && c3.replies[0] === 0 && c3.fwd[0] === FWD_AREA && ev3.includes(TOUCH_START_SHOOTING)
     && c3.lookups.some(([e, tb]) => e === TOUCH_START_SHOOTING && tb === SHOOT_TABLE),
     `camapp 3: TRA 988's reply read returns ${h8(c3.replies[0])}, the GUI forwards ${c3.fwd} and the application takes ${ev3.map(h8)} in the shooting table (${c3.error ?? 'no error'})`);
-  ok(dial3.length > 0 && dial3.every(([, tb], i) => tb === (i % 2 ? BASE_TABLE : TOUCH_RELEASE_TABLE)),
+  // two detents, each looked up in both tables
+  ok(dial3.length === 4 && dial3.every(([, tb], i) => tb === (i % 2 ? BASE_TABLE : TOUCH_RELEASE_TABLE)),
     `camapp 3: after the touch release the main dial is looked up in the touch-release table, then the base table: ${JSON.stringify(dial3.map(([, tb]) => h8(tb)))}`);
   const ev1 = c1.lookups.map(([e]) => e);
   ok(!c1.error && c1.replies[0] === 0 && c1.fwd[0] === FWD_AREA && c1.lookups.some(([e, tb]) => e === TOUCH_START_SHOOTING && tb === SHOOT_TABLE) && !ev1.includes(TOUCH_NONE),
@@ -188,6 +191,7 @@ export async function arrowRulesSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const only = process.argv[2];
+  partNamed(only, ['hdmi', 'touch', 'arrows']);
   const run = async (name, fn) => (!only || only === name ? fn() : { checks: 0, bad: [] });
   const h = await run('hdmi', hdmiSwitchSession), t = await run('touch', touchShutterSession), a = await run('arrows', arrowRulesSession);
   console.log(`camapp 3's raw HDMI report: ${h.checks - h.bad.length}/${h.checks}; queue's touch as a touch release: ${t.checks - t.bad.length}/${t.checks}; the arrow keys' functions after changeMode: ${a.checks - a.bad.length}/${a.checks}`);

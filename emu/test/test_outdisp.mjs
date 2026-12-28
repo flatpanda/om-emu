@@ -8,11 +8,11 @@
 //                   function answers 2 and the application makes no output change (shutter spec section 7 item 53),
 //                   which the step records as not made (play.mjs native_switch, output_choice);
 //                   an EVF start at the normal position: the eye sensor's driver has the eye at the finder from the
-//                   start (E143, E146: H-EYEPIN, 4.7.70), so S-OUTDISP does not answer; with the state not yet set
-//                   (E147, and E143 and E146 with the mutant no-eyedriver) it answers and is listed
+//                   start (E143, E146: H-EYEPIN, 4.7.70; E147: S-EYEPROX, 4.7.72), so S-OUTDISP does not answer; with
+//                   the state not yet set (the mutant no-eyedriver) it answers and is listed
 //   node emu/test/test_outdisp.mjs
 const BODIES = new Set(['E143', 'E146', 'E147']);
-const PIN_BODIES = new Set(['E143', 'E146']);   // (the eye sensor's driver runs: test_eyedrv.mjs)
+const EYE_LABEL = { E143: 'H-EYEPIN', E146: 'H-EYEPIN', E147: 'S-EYEPROX' };   // (the eye sensor's driver: test_eyedrv.mjs)
 const GETOUTPUT = 0x5104FD44, INTERNAL_EVF = 6, TFT = 2, PROP_EVF = 8, PROP_TFT = 1;
 
 const tester = () => {
@@ -64,7 +64,7 @@ async function eyeRound({ mutant = null, device = null, passOff = false } = {}) 
 export async function outdispSession() {
   const t = tester(), { ok } = t;
   const { MODEL } = await import('../src/fw/model.mjs');
-  if (!BODIES.has(MODEL)) return t;
+  if (!BODIES.has(MODEL)) { ok(false, `${MODEL}: not a body of this test (${[...BODIES].join(', ')})`); return t; }
   const show = (x) => JSON.stringify(x);
   // the default: the normal position, the firmware's own answer
   const n = await eyeRound();
@@ -73,9 +73,9 @@ export async function outdispSession() {
     `${MODEL}: the normal start's eye sensor to the EVF: ${show(to)}`);
   ok(to && to.answers.length > 0 && to.answers.every(([who, dev, v]) => who === 'own' && dev === 'evf' && v === INTERNAL_EVF),
     `${MODEL}: on the way to the EVF getOutputDisplay answers ${INTERNAL_EVF} itself: ${show(to?.answers)}`);
-  ok(back && !back.err && back.changed && back.device === 'tft' && back.property === PROP_TFT && back.answers.every(([who, , v]) => who === 'own' && v === TFT),
+  ok(back && !back.err && back.changed && back.device === 'tft' && back.property === PROP_TFT && back.answers.length > 0 && back.answers.every(([who, , v]) => who === 'own' && v === TFT),
     `${MODEL}: and back to the TFT, the function's own ${TFT}: ${show(back)}`);
-  ok(n.outdisp === 0 && !n.used.includes('S-OUTDISP') && !n.start.used.includes('S-OUTDISP') && n.used.includes(PIN_BODIES.has(MODEL) ? 'H-EYEPIN' : 'H-EYESTATE'),
+  ok(n.outdisp === 0 && !n.used.includes('S-OUTDISP') && !n.start.used.includes('S-OUTDISP') && n.used.includes(EYE_LABEL[MODEL]),
     `${MODEL}: S-OUTDISP answered ${n.outdisp} time(s) and is ${n.used.includes('S-OUTDISP') ? '' : 'not '}listed`);
   // control: the selfie position, where S-OUTDISP still answers
   const sl = await eyeRound({ mutant: 'monpins-selfie' });
@@ -88,13 +88,13 @@ export async function outdispSession() {
   ok(s0 && s0.err === null && s0.changed === false && s0.device === 'tft' && /keeps its output on the tft/.test(s0.unmade ?? '') && s0.answers.length > 0 && s0.answers.every(([who, , v]) => who === 'own' && v === TFT),
     `${MODEL}: control monpins-selfie, S-OUTDISP passed through: getOutputDisplay answers ${TFT} and no change: ${show(so.steps)}`);
   // an EVF start at the normal position with the eye at the finder from the driver's start: the function's own answer
-  if (PIN_BODIES.has(MODEL)) {
+  {
     const p = await eyeRound({ device: 'evf' });
     ok(p.position && p.start.device === 'evf' && p.outdisp === 0 && !p.used.includes('S-OUTDISP') && p.steps.length === 2 && p.steps.every((x) => !x.err && x.changed),
       `${MODEL}: the EVF start with the eye at the finder: S-OUTDISP answered ${p.outdisp} time(s): ${show(p.steps)}`);
   }
   // control: an EVF start at the normal position, the eye state not yet set: S-OUTDISP answers there
-  const e = await eyeRound({ device: 'evf', ...(PIN_BODIES.has(MODEL) && { mutant: 'no-eyedriver' }) });
+  const e = await eyeRound({ device: 'evf', mutant: 'no-eyedriver' });
   ok(e.position && e.start.device === 'evf' && e.start.answers0 > 0 && e.start.used.includes('S-OUTDISP') && e.steps.length === 2 && e.steps.every((x) => !x.err && x.changed),
     `${MODEL}: control the EVF start: S-OUTDISP answered ${e.start.answers0} time(s) at the start, listed ${e.start.used.includes('S-OUTDISP')}: ${show(e.steps)}`);
   ok(e.steps[1]?.answers.length > 0 && e.steps[1].answers.every(([who, dev, v]) => who === 'own' && dev === 'evf' && v === INTERNAL_EVF),

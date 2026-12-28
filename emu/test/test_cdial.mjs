@@ -21,8 +21,9 @@
 //                 E122 (a child with OM_EMU_MODEL=E122; docs/model-survey.md finding 174): wired with its five
 //                 labels, the start at 1; each position, turned to with no page open (OK closes the one before it),
 //                 sets setting 906 to the id the build names for the label (src/fw/setnames.mjs: _MONOCHROME_CREATOR,
-//                 _COLOR_CREATOR_2, _NEUTRAL, _ART, _COLOR_CREATOR; control: the names one position on fit none) and
-//                 opens a page but at 2; a turn while a page is open sets nothing until OK closes it (as observed)
+//                 _COLOR_CREATOR_2, _NEUTRAL, _ART, _COLOR_CREATOR; control: with cdial-reversed
+//                 position 0 sets the last one's) and opens a page but at 2; a turn while a page is open sets
+//                 nothing until OK closes it (as observed)
 //   node emu/test/test_cdial.mjs              (OM_EMU_MODEL=E147 for the OM-3, E122 for the PEN-F)
 
 const FAMILY = 897;                              // the picture-mode family the dial sets (src/fw/models.mjs creative_dial)
@@ -61,7 +62,7 @@ export async function cdialSession() {
     const md = (mode_start() + 3) % MODE_DIAL.positions.length, lever0 = s2().bit_of('lever');
     p2.run_input({ type: 'switch', id: 'mode_dial', value: md }); s2().idle_slice(s2().lab.lab_time() + 1000e6);
     p2.run_input({ type: 'switch', id: 'lever', value: 1 - lever0 }); s2().idle_slice(s2().lab.lab_time() + 1000e6);
-    const dialIndex = () => s2().lab.sim.u32(MODE_DIAL_INDEX), before = dialIndex();
+    const dialIndex = () => s2().lab.sim.read(MODE_DIAL_INDEX, 1)[0], before = dialIndex();
     p2.power('off');
     p2.control({ type: 'control', op: 'power', value: 1 });
     s2().idle_slice(s2().lab.lab_time() + 1500e6);
@@ -86,20 +87,28 @@ export async function cdialSession() {
     const close = () => { for (const action of ['down', 'up']) { pl.run_input({ type: 'key', id: 'ok', action }); idle(action === 'down' ? 100 : 1500); } };
     const family = () => s.get(FAMILY_E122), named = () => names[family()];
     ok(c.status === 'wired' && c.labels.join() === 'MONO,COLOR,NEUTRAL,ART,CRT' && s.status().creative_dial === 1 && named() === NAMES[1], `E122: the dial ${c.status} ${c.labels}, the start ${s.status().creative_dial} ${named()}`);
-    const got = [];
     for (const k of [0, 2, 3, 4, 1]) {
       turn(k);
-      got.push([k, named()]);
       ok(named() === NAMES[k] && (s.lab.state() !== SHOOT) === (k !== 2), `E122: position ${k} (${c.labels[k]}): setting 906 ${family()} ${named()}, want ${NAMES[k]}; the GUI ${s.lab.state().toString(16)}`);
       if (s.lab.state() !== SHOOT) close();
       ok(s.lab.state() === SHOOT, `E122: back on the shooting screen after ${c.labels[k]}: ${s.lab.state().toString(16)}`);
     }
-    ok(got.every(([k, n]) => n !== NAMES[(k + 1) % 5]), 'E122 control: the names one position on fit none');
     turn(0); turn(3);
     const held = named();
     close();
     ok(held === NAMES[0] && named() === NAMES[3], `E122: a turn to ART with MONO's page open: ${held} until the page closes, then ${named()}`);
+    // the mode dial's own index, the byte before the creative dial's (play.mjs MODE_DIAL_INDEX, E122 0xa1c5802c)
+    const at = [1, 2, 1].map((value) => { const r = pl.run_input({ type: 'switch', id: 'mode_dial', value }); idle(1500); return r?.mode_dial_index; });
+    ok(at.join() === '1,2,1', `E122: UI_IN's mode dial index after turns to 1, 2 and 1: ${at}`);
     pl.close_session();
+    // control: the dial's entries in reverse order (the mutant cdial-reversed): position 0 sets the last entry's name,
+    // which the check of position 0 above would refuse
+    const pm = open({ x_mutant: 'cdial-reversed' }), sm = pm.session;
+    sm.idle_slice(sm.lab.lab_time() + 2000e6);
+    pm.run_input({ type: 'switch', id: 'creative_dial', value: 0 });
+    sm.camapp.pump(); sm.idle_slice(sm.lab.lab_time() + 1500e6);
+    ok(names[sm.get(FAMILY_E122)] === NAMES[4], `E122 control: with cdial-reversed position 0 sets ${names[sm.get(FAMILY_E122)]}, want the last entry's ${NAMES[4]} (not ${NAMES[0]})`);
+    pm.close_session();
     return { checks, bad };
   }
   let pl = open();

@@ -28,6 +28,7 @@ export const DCACHE_LINE = 16;
 export const DCACHE_DEFAULT = { kib: 8, ways: 2 };    // the flush's loops (src/fw/facts.mjs dcacheFlush, D)
 
 const CACHED_LO = 0x60000000, CACHED_HI = 0x80000000, UNCACHED_LO = 0xA0000000, UNCACHED_HI = 0xC0000000;
+const LINES = ['tag', 'dirty', 'behind', 'data', 'base', 'by', 'ret', 'age'];    // DataCache's state per line or byte
 
 export class DataCache {
   // report(kind, a, w, dir, v, where, from): one finding (strict.mjs StrictLog.report's shape)
@@ -50,6 +51,10 @@ export class DataCache {
   }
   // the lab's memory (src/core/mem.mjs setStrict): U8 and the offset of the cached view's first byte
   attach(U8, dramOff) { this.U8 = U8; this.dramOff = dramOff; this.tag.fill(-1); this.dirty.fill(0); this.behind.fill(0); }
+  // a machine's snapshot and its restore: the lines go back with the memory they were filled from (counts, as the
+  // findings, go on)
+  save() { return { clock: this.clock, lines: LINES.map((k) => this[k].slice()) }; }
+  back({ clock, lines }) { this.clock = clock; LINES.forEach((k, i) => this[k].set(lines[i])); }
   static cached(a) { return a >= CACHED_LO && a < CACHED_HI; }
   static uncached(a) { return a >= UNCACHED_LO && a < UNCACHED_HI; }
   // byte b of a slot's line (m the line's memory offset): a cached store's byte that only the cache holds yet, so the

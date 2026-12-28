@@ -38,7 +38,7 @@ export function encodeJpeg(...a) {
   return out;
 }
 // the picture with noise of n levels in Y, so that its stream is long
-function noisy(w, h, n) {
+export function noisy(w, h, n) {
   const p = picture(w, h);
   let seed = 12345;
   for (let i = 0; i < p[0].length; i++) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; p[0][i] = Math.max(0, Math.min(255, p[0][i] + (seed >>> 24) % n - (n >> 1))); }

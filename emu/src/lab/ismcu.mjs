@@ -20,7 +20,18 @@
 // comes at an idle point of its own (A-SIOIIC-1's rule), so the MN's side of it runs first. miso's strap is high: the
 // 8 MHz link (0 is 1 MHz, 0x50141c20). Byte 0 of a reply is the payload's length (I: the driver does not read it).
 // The values are a camera at rest: every answer's status 0, every field 0 (versions, temperatures, angles, deflection),
-// but the words the MN wrote itself, which read back (opcode 81 what 80 wrote, 83 what 82 wrote).
+// but the words the MN wrote itself, which read back (opcode 81 what 80 wrote, 83 what 82 wrote), and the handheld High
+// Res Shot's moves.
+//
+// Those moves (docs/hle-gaps/4.7.md 4.7.73). After each of the twelve frames but the last the MN sends 27 with two
+// signed bytes, a relative step in thirds of a micrometre (0x50147036..0x501470b7, the table 0x6022299c). Its reply
+// carries the words 72, 73, 74, 81 and 82 of opcode 83 after StopCorr's (0x50142387..0x501423c6). The last two are how
+// far the frame just taken lies from the one before it, not the step just ordered (I: the MN throws the first reply's
+// away, 0x5014727d, adds up the later ones, 0x5014728c..0x501472a8, and reads them once more with 83 after the last
+// frame, where no 27 was sent, 0x501473ef). A-ISMCU-2 (A): an ideal stage at rest. It goes exactly where it is sent, so
+// 81 and 82 are the last step ordered before the frame, and no correction is left over: 72 to 74 (STAB_REM_COR) are 0.
+// A correction's start (24) clears the step (I). With a lens that shares the correction the MN sends the same 27 and 83
+// (0x50130b47..0x50130b6d, 0x50130d3e..0x50130d8a), and the lens a frame b1 0f, which S-LENSMCU refuses by name.
 // Not modelled, and stopping the session by name: an opcode the table does not have, a length other than the driver's
 // builder gives, the boot with mosi low (the controller's loader, I), an a0 with no answer waiting, a transfer with CS
 // high or the reset held, and a release in the middle of a command or a reply.
@@ -45,45 +56,52 @@ const op2 = (n) => n.toString(16).padStart(2, '0');
 // 0x501424d9, D): tx the command bytes with the opcode, rx the reply's payload (a number, or a function of the
 // command's length; for kind 3 the two bytes come with a0; 0a's length is the body's, isMcuCode status_rx); kinds: 1 a
 // write, 2 a write and a read, 3 a write answered through RQ, 4 a write and a read, then the answer through RQ. The
-// names are the driver's printer's (0x50143b50 on) or, in brackets, by use (I)
+// names are the driver's own: SetMode, StartCorr and StopCorr its log's (0x50143b50 on), the others the headings of its
+// request printer (0x50138f5f), translated; in brackets: not read
 const words = (n) => (n > 1 && (n - 1) % 3 === 0 ? 0 : null), addrs = (n) => (n > 1 ? 2 * (n - 1) : null);
 export const COMMANDS = new Map([
-  [0x02, { name: 'version', kind: 2, tx: 2, rx: 8 }],
-  [0x08, { name: '(link on/off)', kind: 1, tx: 2, rx: 0 }],
-  [0x0a, { name: '(status)', kind: 2, tx: 1, rx: 'status' }],
-  [0x10, { name: '(detection on)', kind: 1, tx: 1, rx: 0 }],
-  [0x11, { name: '(detection off)', kind: 1, tx: 1, rx: 0 }],
+  [0x02, { name: 'prototype phase', kind: 2, tx: 2, rx: 8 }],
+  [0x08, { name: 'analogue power control', kind: 1, tx: 2, rx: 0 }],
+  [0x09, { name: '(?, one byte)', kind: 1, tx: 2, rx: 0 }],
+  [0x0a, { name: 'hardware status', kind: 2, tx: 1, rx: 'status' }],
+  [0x10, { name: 'shake detection start', kind: 1, tx: 1, rx: 0 }],
+  [0x11, { name: 'shake detection end', kind: 1, tx: 1, rx: 0 }],
   [0x12, { name: 'SetMode', kind: 1, tx: 3, rx: 0 }],
-  [0x20, { name: '(stage set-up)', kind: 3, tx: 1, rx: 0 }],
-  [0x21, { name: '(stage off)', kind: 1, tx: 1, rx: 0 }],
-  [0x22, { name: '(stage move)', kind: 3, tx: 7, rx: 0 }],
-  [0x23, { name: '(stage position)', kind: 3, tx: 5, rx: 0 }],
+  [0x20, { name: 'centring drive', kind: 3, tx: 1, rx: 0 }],
+  [0x21, { name: 'drive stop', kind: 1, tx: 1, rx: 0 }],
+  [0x22, { name: 'target position drive', kind: 3, tx: 7, rx: 0 }],
+  [0x23, { name: 'super-resolution drive', kind: 3, tx: 5, rx: 0 }],
   [0x24, { name: 'StartCorr', kind: 1, tx: 11, rx: 0 }],
   [0x25, { name: 'StopCorr', kind: 4, tx: 1, rx: 30 }],
-  [0x26, { name: '(StopCorr and StartCorr)', kind: 2, tx: 11, rx: 30 }],
-  [0x27, { name: '(StopCorr in a sequence)', kind: 2, tx: 3, rx: 40 }],
-  [0x30, { name: '(correction state)', kind: 2, tx: 1, rx: 47 }],
-  [0x31, { name: '(panning state)', kind: 2, tx: 3, rx: 27 }],
-  [0x40, { name: '(movie correction)', kind: 1, tx: 37, rx: 0 }],
-  [0x80, { name: '(write words)', kind: 1, tx: words, rx: 0, write: 'adjust' }],
-  [0x81, { name: '(read words)', kind: 2, tx: addrs, read: 'adjust' }],
-  [0x82, { name: '(write words)', kind: 1, tx: words, rx: 0, write: 'state' }],
-  [0x83, { name: '(read words)', kind: 2, tx: addrs, read: 'state' }],
-  [0x8b, { name: '(zero table temperatures)', kind: 2, tx: 1, rx: 12 }],
-  [ANSWER, { name: '(RQ answer)', kind: 2, tx: 1, rx: 2 }],
-  [0xf6, { name: '(loader version)', kind: 2, tx: 1, rx: 1 }],
+  [0x26, { name: 'correction switch', kind: 2, tx: 11, rx: 30 }],
+  [0x27, { name: 'handheld super-resolution drive', kind: 2, tx: 3, rx: 40 }],
+  [0x30, { name: 'correction state, focus sensor sync', kind: 2, tx: 1, rx: 47 }],
+  [0x31, { name: 'correction state, centre of exposure', kind: 2, tx: 3, rx: 27 }],
+  [0x40, { name: 'correction parameters', kind: 1, tx: 37, rx: 0 }],
+  [0x80, { name: 'set', kind: 1, tx: words, rx: 0, write: 'adjust' }],
+  [0x81, { name: 'get', kind: 2, tx: addrs, read: 'adjust' }],
+  [0x82, { name: 'set 2', kind: 1, tx: words, rx: 0, write: 'state' }],
+  [0x83, { name: 'get 2', kind: 2, tx: addrs, read: 'state' }],
+  [0x8b, { name: 'zero-point table temperatures', kind: 2, tx: 1, rx: 12 }],
+  [ANSWER, { name: 'request communication', kind: 2, tx: 1, rx: 2 }],
+  [0xf6, { name: 'checksum error', kind: 2, tx: 1, rx: 1 }],
 ]);
+// the words 81 and 82 of opcode 83, the way from the frame before, and where 27's reply has them: behind StopCorr's 30
+// bytes and the three words 72 to 74 (0x501423ba, 0x501423c6)
+const STEP_TAGS = [81, 82], STEP_AT = 36;
+const s8 = (v) => v << 24 >> 24;
 
 export class IsMcu {
   // pins: the MN's side of the lines, src/dev/ispins.mjs (or a test's: {level: {mosi}, isOutput(name), setInput(name,
-  // level), connect(far)}); statusRx: 0a's reply (E143's and E146's 3, E147's 9); readyLow: the control, a controller
-  // that never raises RDY
-  constructor(pins, { statusRx = 3, readyLow = false } = {}) {
+  // level), connect(far)}); statusRx: 0a's reply (E143's and E146's 3, E147's 9); two controls: readyLow, a controller
+  // that never raises RDY, and noStep, one that reports no move of 27
+  constructor(pins, { statusRx = 3, readyLow = false, noStep = false } = {}) {
     this.label = 'S-ISMCU';
     this.rawLink = true;                 // src/lab/sio.mjs: transfers of plain bytes, not IIC segments
     this.pins = pins;
     this.statusRx = statusRx;
     this.readyLow = readyLow;
+    this.noStep = noStep;
     this.select = 1;
     this.reset = 0;
     this.resets = 0;                     // releases of the reset
@@ -98,6 +116,7 @@ export class IsMcu {
     this.words = { adjust: new Map(), state: new Map() };
     this.mode = null;                    // SetMode's last {drv_mode, det_mode} as sent
     this.corr = null;                    // StartCorr's last fields
+    this.step27 = [0, 0];                // the last step 27 ordered (A-ISMCU-2)
   }
   fail(what) { throw new IsMcuError(`S-ISMCU: ${what}`); }
   // the MN's outputs (IsPins connect)
@@ -166,18 +185,25 @@ export class IsMcu {
     const u16 = (at) => c[at] | c[at + 1] << 8;
     if (d.write) for (let i = 1; i < c.length; i += 3) this.words[d.write].set(c[i], u16(i + 1));
     if (op === 0x12) this.mode = [c[1], c[2]];
-    if (op === 0x24) this.corr = bytesHex(c.subarray(1));
+    if (op === 0x24) { this.corr = bytesHex(c.subarray(1)); this.step27 = [0, 0]; }
     if (!n) return;
     if (n > REPLY) this.fail(`a reply of ${n} bytes to ${op2(op)}: more than one read`);
     const p = new Uint8Array(1 + n);
     p[0] = n;
-    if (d.read) for (let i = 1; i < c.length; i++) { const v = this.words[d.read].get(c[i]) ?? 0; p[2 * i - 1] = v & 0xFF; p[2 * i] = v >> 8; }
+    const put = (at, v) => { p[1 + at] = v & 0xFF; p[2 + at] = v >> 8 & 0xFF; };
+    if (d.read) c.subarray(1).forEach((tag, i) => put(2 * i, this.words[d.read].get(tag) ?? (d.read === 'state' ? this._stepWord(tag) : 0)));
+    if (op === 0x27) {
+      STEP_TAGS.forEach((tag, k) => put(STEP_AT + 2 * k, this._stepWord(tag)));   // (the step before this one)
+      this.step27 = [s8(c[1]), s8(c[2])];
+    }
     if (op === ANSWER) {
       if (!this.answers.length) this.fail('opcode a0 with no answer waiting');
       p.set(this.answers[0], 1);
     }
     t.reply = p;
   }
+  // A-ISMCU-2: the word of a tag that 82 did not write
+  _stepWord(tag) { const k = STEP_TAGS.indexOf(tag); return k < 0 || this.noStep ? 0 : this.step27[k]; }
   _release() {
     const t = this.t;
     if (!t) return;
@@ -278,7 +304,8 @@ export function lensEvent(session) {
 //   the link, or it logs the failure and sets its error byte; lab time runs until one of the two, START_MS at most.
 //   With the controller the end is checked: state 1, link ready, no error byte, no errlog, the task waiting.
 // The mutant ismcu-ready-low is the control: a controller that never raises RDY, so the handshake gives 0x8284 after
-// its tries (0x50141afb, D) and the driver's error byte is set. BC_INDICATOR, the boot's other task there, does not run
+// its tries (0x50141afb, D) and the driver's error byte is set. (ismcu-no-step is A-ISMCU-2's: no step in 27's reply.)
+// BC_INDICATOR, the boot's other task there, does not run
 const START_MS = 3000, SLICE_MS = 5, WAITING = 0x4, DORMANT = 0x10, LIMIT = 4000000;
 export function isMcuBringUp(session) {
   const lab = session.lab, sim = lab.sim, pins = sim.m.devices.ispins;
@@ -286,7 +313,8 @@ export function isMcuBringUp(session) {
   if (!pins) fail('the machine has no IS controller pins (isPins)');
   if (!session.sio_map) fail('PER_SIO\'s channel map is not set (H-SIOMAP)');
   const readyLow = session.opts.mutant === 'ismcu-ready-low';
-  const code = isMcuCode(lab.image, BOARD.is_link.pins), mcu = new IsMcu(pins, { statusRx: code.status_rx, readyLow });
+  const code = isMcuCode(lab.image, BOARD.is_link.pins), noStep = session.opts.mutant === 'ismcu-no-step';
+  const mcu = new IsMcu(pins, { statusRx: code.status_rx, readyLow, noStep });
   if (session.sio) session.sio.attach(code.channel, mcu);
   else {
     session.sio = new SioBus(lab, [{ channel: code.channel, device: mcu }]);

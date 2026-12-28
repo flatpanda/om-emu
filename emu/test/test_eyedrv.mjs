@@ -8,9 +8,19 @@
 //                eye word, one EV_EYESENSOR_STATUS each with the state, the eye-state setter not called, and the
 //                application changes its output; the driver's 1 s check writes the chip again after its enable register
 //                is cleared here. An EVF start has the state 2 from the start. Control: the mutant no-eyedriver has no
-//                driver, the state 0 at the start and the setter called. E147: no such driver (eyeDriver null), H-EYESTATE
+//                driver, the state 0 at the start and the setter called
+//   pollUnits    (firmware-free, in test-pure.mjs) the chip of the polling bodies, S-EYEPROX (4.7.72): its interrupt at
+//                the two thresholds, held until its reset, the count, and what it refuses
+//   pollSession  E147, E144 and the seven others of POLL_BODIES: the rule eyePoll's pin and channel; at the start the
+//                state 1 and the chip's thresholds armed; the eye input's two changes and an LV one through the poll:
+//                the pin low, the chip read, the eye word, one EV_EYESENSOR_STATUS each, no setter, the output changed;
+//                an EVF start. Controls: no-eyedriver (the setter, or the lab's word where none is placed), and the pin
+//                held high while the count goes down and, from there, while it goes up: the driver sees the eye neither
+//                leave nor arrive until the pin is let go
 //   node emu/test/test_eyedrv.mjs [--units]          (OM_EMU_MODEL=E146)
-const PIN_BODIES = new Set(['E143', 'E146']), EYE_SET = 0x50050EFD, EYE_WORD = 0xA32C1F44, EYE_EVENT = 0x02022301;
+// pin and PER_SIO channel of each polling body
+export const POLL_BODIES = { E147: [112, 7], E144: [208, 5], E148: [208, 5], E137: [208, 5], E140: [2, 5], E139: [110, 10], E134: [72, 10], E130: [81, 5], E125: [63, 5] };
+const EYE_SET = 0x50050EFD, EYE_WORD = 0xA32C1F44, EYE_EVENT = 0x02022301;
 const EVF = 2, TFT = 1, ENABLE = 0x80, ENABLED = 0xa0;
 const tester = () => {
   const bad = [];
@@ -48,17 +58,55 @@ export async function eyeUnits() {
   return t;
 }
 
+export async function pollUnits() {
+  const t = tester(), { ok } = t;
+  const { ProxChip } = await import('../src/lab/eye.mjs');
+  const { eyePoll } = await import('../src/fw/facts-eye.mjs');
+  // the poll alone at `at`: `cmp 1,d0; bne; mov 77,d0; call; cmp 0,d0; bne; mov 4,d0; call`
+  const image = (...ats) => {
+    const img = new Uint8Array(0x1000);
+    for (const at of ats) img.set([0xa0, 1, 0xc9, 16, 0x80, 77, 0xcd, 0, 1, 0, 4, 0xa0, 0, 0xc9, 7, 0x80, 4, 0xcd, 0, 2, 0, 4], at);
+    return img;
+  };
+  ok(eyePoll(image()) === null, 'the rule: no poll of a pin gives null');
+  ok(throws(() => eyePoll(image(0x400, 0x600)), /2 polls of a pin/) && throws(() => eyePoll(image(0x400)), /no wait of a period/), 'the rule: two polls, or one with no period, throw');
+  const line = [], c = new ProxChip((v) => line.push(v)), w = (...b) => c.write(0x38, Uint8Array.from(b)), level = () => line.at(-1);
+  w(0x4a, 0x21); w(0x4b, 91); w(0x4c, 0); w(0x4d, 0); w(0x4e, 0);
+  c.set_near(true);
+  ok(level() === 1, 'the chip: no measurement before its mode register has the proximity bit');
+  c.set_near(false); w(0x41, 0x42);
+  ok(level() === 1, 'the chip: a count of 0 is inside {91, 0}');
+  c.set_near(true); w(0x44);
+  ok(level() === 0 && c.read(0x38, 2).join() === '255,15', 'the chip: the count above the high threshold: the output low, the count 0xfff');
+  w(0x4b, 0xff); w(0x4c, 0x0f); w(0x4d, 74);
+  ok(level() === 0, 'the chip: the interrupt is held with new thresholds');
+  w(0x40, 0x4a);
+  ok(level() === 1, 'the chip: its reset lets the output go, the count inside {0xfff, 74}');
+  c.set_near(false);
+  ok(level() === 0, 'the chip: the count under the low threshold: low');
+  w(0x40, 0x4a);
+  ok(level() === 0, 'the chip: a reset with the count still outside: low again');
+  w(0x40, 0xca);
+  ok(level() === 1, 'the chip: a software reset');
+  w(0x42);
+  ok(throws(() => c.read(0x38, 1), /0x42 read before/) && throws(() => c.read(0x38, 1), /no register/), 'the chip: a register not written, a read with no register');
+  ok(throws(() => w(0x55, 1), /0x55/) && throws(() => w(0x44, 1), /measurement/) && throws(() => c.write(0x39, Uint8Array.of(0x40)), /address/), 'the chip: a register outside its range, the count written, another address');
+  w(0x41, 0x42);
+  ok(throws(() => w(0x4a, 0x01), /interrupt register 0x1/), 'the chip: another interrupt mode');
+  return t;
+}
+
 async function run({ mutant = null, device = null, more = null } = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { A } = await import('../src/fw/model.mjs');
+  const { A, isUnmapped } = await import('../src/fw/model.mjs'), placed = (a) => !isUnmapped(A(a));
   const env = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, ...(mutant && { x_mutant: mutant }), ...(device && { device }) }, env);
   pl.open_session();
   const s = pl.session, lab = s.lab, word = () => lab.sim.read(A(EYE_WORD), 1)[0], events = [], setter = [];
   lab.observe(A(PUBLISH), (l, r) => { if (r.d0 >>> 0 === EYE_EVENT) events.push(r.d1 & 0xFF); }, 'test: the eye event');
-  lab.observe(A(EYE_SET), (l, r) => setter.push(r.d0 & 0xFF), 'test: the eye-state setter');
+  if (placed(EYE_SET)) lab.observe(A(EYE_SET), (l, r) => setter.push(r.d0 & 0xFF), 'test: the eye-state setter');
   const r = { device: s.device, state: word(), eye: s.eye_sensor?.status() ?? null, waiting: s.eye_sensor ? lab.nk.state(s.eye_sensor.tid) : null, steps: [] };
   pl.run_input({ type: 'token', token: 'WAIT:2000' });
   for (const id of ['eye', 'eye', 'lv']) {
@@ -74,24 +122,56 @@ async function run({ mutant = null, device = null, more = null } = {}) {
   return r;
 }
 const PUBLISH = 0x50025095;
+const switched = (r, first) => r.steps.length === 3 && r.steps.every((x, i) => !x.err && x.changed !== false && x.state === [first, 3 - first, first][i] && x.device === (x.state === EVF ? 'evf' : 'tft') && x.events.join() === String(x.state));
+const DRIVER = ['H-EYESTART', 'H-EYEPIN', 'S-EYECHIP', 'S-EYEPROX'];
+
+export async function pollSession() {
+  const t = tester(), { ok } = t, J = JSON.stringify;
+  const { MODEL, A, isUnmapped } = await import('../src/fw/model.mjs');
+  const { loadImage } = await import('../checks/lib/env.mjs');
+  const { eyeDriver, eyePoll } = await import('../src/fw/facts-eye.mjs');
+  const f = eyePoll(loadImage()), [pin, channel] = POLL_BODIES[MODEL], setter = !isUnmapped(A(EYE_SET));
+  ok(f && f.pin === pin && f.channel === channel && f.state === A(EYE_WORD) && eyeDriver(loadImage()) === null, `${MODEL}: the rule: ${J(f)}`);
+  // the control in the first session, which has the eye at the finder by then: the pin held at rest while the count goes
+  // down (the eye leaves), let go, and the same while it goes up (the eye arrives)
+  const n = await run({ more: (pl, s) => [false, true].map((near) => {
+    const e = s.eye_sensor, line = e.chip.line, reads = e.chip.reads, was = e.state(), from = e.chip.count;
+    e.chip.line = () => {};
+    e.chip.set_near(near);
+    s.lab.elapse(200, 'test: the pin held');
+    const held = { was, from, to: e.chip.count, state: e.state(), low: e.chip.low, counts: e.chip.reads - reads };
+    e.chip.line = line; e.chip.measure();
+    s.lab.elapse(200, 'test: the pin let go');
+    return { ...held, after: e.state() };
+  }) });
+  const th = (e) => [e?.chip.high_threshold, e?.chip.low_threshold];
+  ok(n.state === TFT && n.eye?.level === 1 && n.eye.chip.count === 0 && th(n.eye)[0] > 0 && th(n.eye)[0] < 0xfff && th(n.eye)[1] === 0, `${MODEL}: the start: ${J([n.state, n.eye])}`);
+  ok(switched(n, EVF), `${MODEL}: the eye, the eye and LV: ${J(n.steps)}`);
+  ok(n.setter.length === 0 && n.after?.changes.length === 3 && n.after.changes.every(([, ns]) => ns > 0) && n.after.level === 1, `${MODEL}: three changes by the chip, the setter not called: ${J([n.setter, n.after])}`);
+  ok(n.used.includes('H-EYESTART') && n.used.includes('S-EYEPROX') && !['H-EYESTATE', 'S-EYEWORD', 'H-EYEPIN', 'S-EYECHIP'].some((l) => n.used.includes(l)), `${MODEL}: in use ${n.used.filter((l) => /EYE/.test(l))}`);
+  for (const [i, what, was, then] of [[0, 'leaves', EVF, TFT], [1, 'arrives', TFT, EVF]]) {
+    const m = n.more?.[i];
+    ok(m && m.was === was && (then === EVF ? m.to > m.from : m.to < m.from) && m.state === was && m.low && m.after === then, `${MODEL}: control, the pin held high while the eye ${what}: the driver keeps its state, and takes the change with the pin let go: ${J(m)}`);
+  }
+  const e = await run({ device: 'evf' });
+  ok(e.device === 'evf' && e.state === EVF && th(e.eye)[0] === 0xfff && th(e.eye)[1] > 0 && switched(e, TFT) && e.setter.length === 0, `${MODEL}: an EVF start: ${J([e.state, e.eye, e.steps])}`);
+  const c = await run({ mutant: 'no-eyedriver' });
+  ok(c.eye === null && c.state === 0 && c.setter.join() === (setter ? '2,1,2' : '') && switched(c, EVF) && c.used.includes('S-EYEWORD') === !setter && !DRIVER.some((l) => c.used.includes(l)), `${MODEL}: control no-eyedriver: ${J([c.eye, c.state, c.setter, c.steps])}`);
+  return t;
+}
 
 export async function eyeSession() {
   const t = tester(), { ok } = t, J = JSON.stringify;
   const { MODEL } = await import('../src/fw/model.mjs');
-  const LABELS = ['H-EYESTART', 'H-EYEPIN', 'S-EYECHIP'], here = PIN_BODIES.has(MODEL);
-  const switched = (r, first) => r.steps.length === 3 && r.steps.every((x, i) => !x.err && x.changed && x.state === [first, 3 - first, first][i] && x.device === (x.state === EVF ? 'evf' : 'tft') && x.events.join() === String(x.state));
+  const LABELS = DRIVER.slice(0, 3);
   // the driver's check of its chip: its enable register cleared behind its back, 1.5 s
-  const n = await run({ more: here ? (pl, s) => {
+  const n = await run({ more: (pl, s) => {
     const chip = s.eye_sensor.chip, w0 = chip.writes;
     chip.regs.set(ENABLE, 0);
     pl.run_input({ type: 'token', token: 'WAIT:1500' });
     return { enable: chip.regs.get(ENABLE), writes: chip.writes - w0 };
-  } : null });
+  } });
   ok(switched(n, EVF), `${MODEL}: the eye, the eye and LV: ${J(n.steps)}`);
-  if (!here) {
-    ok(n.eye === null && n.state === 0 && n.setter.join() === '2,1,2' && n.used.includes('H-EYESTATE') && !LABELS.some((l) => n.used.includes(l)), `${MODEL}: no driver with the pin's interrupt: H-EYESTATE's setter: ${J([n.eye, n.state, n.setter])}`);
-    return t;
-  }
   ok(n.state === TFT && n.waiting === 0x4 && n.eye.level === 1 && n.eye.chip.regs['0x80'] === ENABLED, `${MODEL}: the start: ${J([n.state, n.waiting, n.eye])}`);
   ok(n.setter.length === 0 && n.after.changes.length === 3 && n.after.changes.every(([, ns]) => ns > 0), `${MODEL}: the pin's three changes, the setter not called: ${J([n.setter, n.after.changes])}`);
   ok(LABELS.every((l) => n.used.includes(l)) && !n.used.includes('H-EYESTATE'), `${MODEL}: in use ${n.used.filter((l) => /EYE/.test(l))}`);
@@ -106,7 +186,8 @@ export async function eyeSession() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const units = process.argv.includes('--units');
   let bad = 0;
-  for (const [name, f] of [['the eye sensor\'s rule and chip', eyeUnits], ...(units ? [] : [['the eye sensor\'s driver', eyeSession]])]) {
+  const polls = (process.env.OM_EMU_MODEL ?? 'E143') in POLL_BODIES;
+  for (const [name, f] of [['the eye sensor\'s rule and chip', eyeUnits], ['the polled chip', pollUnits], ...(units ? [] : [['the eye sensor\'s driver', polls ? pollSession : eyeSession]])]) {
     const r = await f();
     console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`);
     r.bad.forEach((x) => console.log('  ', x));

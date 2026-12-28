@@ -30,14 +30,15 @@ import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkImage, checkBlock, loadNand, loadRomTail, envMachine } from '../checks/lib/env.mjs';
+import { fileURLToPath } from 'node:url';
+import { checkImage, checkBlock, loadNand, loadRomTail, envMachine, strictEnv } from '../checks/lib/env.mjs';
 import { expandImage } from '../src/fw/expand.mjs';
 import { MODEL_INFO } from '../src/fw/model.mjs';
 import { romPath, resPath } from '../src/fw/models.mjs';
 import { Session, dump, logical, inventory, STAGE2_SCENARIOS, STAGE3_SCENARIOS } from '../src/trace/tracer.mjs';
 import * as K from '../scenarios/kernel.mjs';
 import { R, S, PC } from '../src/core/cpu.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const REPO = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const IMAGE = path.join(REPO, romPath(MODEL_INFO));
@@ -76,7 +77,7 @@ export async function runScenarios(names, { rom, resBlock, nand, romTail, trace 
   const stdout = [];
   let pending = null, current = null;
   const env = {
-    rom, createHash, ...(clock ? { clock } : {}), ...(replayStats ? { replayStats } : {}), ...(slice ? { slice } : {}),
+    rom, createHash, ...strictEnv(), ...(clock ? { clock } : {}), ...(replayStats ? { replayStats } : {}), ...(slice ? { slice } : {}),
     // OM_MACHINE (the checks' machine options, e.g. time=lab for the lab clock alone) and OM_COVERAGE (bin/fwmap.mjs
     // cover): the machine's coverage option
     machine: envMachine(),
@@ -333,4 +334,4 @@ export function firstDivergence(ref, tr, prefix = false) {
   return null;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
+if (import.meta.url === mainUrl()) await main();

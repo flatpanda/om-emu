@@ -12,7 +12,7 @@
 //                  first frame never ends, so the second picture's shot has no record of TAKE's and the session stops (at the
 //                  fill's check, on E147 at the shot's flags);
 //                  and the mutant no-uhsae (the AE planes' starts without the driver's result): S2 held 2.5 s, EXP finds no
-//                  frame to evaluate and EXP_MOVIE gives up after 2 s (its error record is where the lab stops)
+//                  frame to evaluate and EXP_MOVIE gives up after 2 s (the lab stops at its branch to itself after that)
 //   burstSh2Long   S2 held 2.5 s at SH2: EXP completes the evaluation of the frames, each once (4.3.87), the burst goes on past
 //                  the 2 s, each picture has its file and TAKE_MAIN ends in state 0; the same with Pro Capture SH2 (43),
 //                  whose request starts at S1: S1 held 2.5 s, then S2
@@ -34,6 +34,7 @@ const BODY_OPTS = ON_LAB_MODEL ? {} : { camapp: '3', cpu2: 'native', cpu3: 'nati
 const START = 0x80000000, SHOT = 0x80000007, PICTURE = 0x0408003B;
 const MAIN_STATE = A(0x62A3F018), MAIN_PENDING = MAIN_STATE + 0x24;     // and two more words (docs/hle-gaps/4.1.md 4.1.10)
 const AE_DONE = A(0x5056FB09), AE_GIVE_UP = A(0x5056BAC5);    // EXP: a frame's evaluation is complete; EXP_MOVIE's wait has ended without one
+const AE_HALT = A(0x5056C661);     // EXP_MOVIE's branch to itself after it gave up (docs/hle-gaps/4.3.md 4.3.87)
 const h8 = (v) => '0x' + (v >>> 0).toString(16);
 
 export async function open(extra = {}) {
@@ -155,7 +156,7 @@ export async function burstSh2Controls() {
   const t = tester(), { ok } = t;
   for (const [what, extra, held, re] of [
     ['uhs-all-slots', { x_mutant: 'uhs-all-slots' }, 400, /^S-TAKEPIC: (TAKE_MAIN's shot-record fill 0x[0-9a-f]+ left the record's|the application's shot \d+ has the flags 0x0, no record)/],
-    ['no-uhsae', { x_mutant: 'no-uhsae' }, 2500, /./]]) {
+    ['no-uhsae', { x_mutant: 'no-uhsae' }, 2500, new RegExp(`stopped at 0x[0-9a-f]{8} \\(disasm ${h8(AE_HALT)}\\) fault=7`)]]) {
     let x = null, stop = null;
     try {
       x = await open(extra);

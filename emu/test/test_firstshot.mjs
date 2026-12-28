@@ -1,7 +1,8 @@
 // The first shot of a session on the TGs (src/lab/camapp.mjs H-DEFERHOLD; docs/model-survey.md findings 22 and 179):
 //   firstshotUnits    (firmware-free) DeferHold's rule: an event that comes DEFER_PASSES times in a row from one caller
 //                     goes on, the next is held, and it is given back once, at the next post without an event from the
-//                     same caller; another event, another parameter or another caller between starts the count again
+//                     same caller; another event, another parameter or another caller between starts the count again,
+//                     and so does that caller's post without an event
 //   firstshotSession  (firmware) on the body of OM_EMU_MODEL (E145 by default), a session for each order of keys as the
 //                     first shot: S2 alone, S2 inside a held S1, OK and S2, and S2 after 1500 ms. Each puts one file on
 //                     the card (read by refs/volume.mjs) and PLAY then shows it. On E145 the date prompt closes in the
@@ -27,6 +28,7 @@ export async function firstshotUnits() {
   let d = new DeferHold();
   ok(spin(d, 100) === J([EV, 1]) && d.held === null, 'a hundred passes go on');
   ok(J(d.post(FROM, 0, 0)) === J([0, 0]) && d.holds === 0, 'a post without an event gives nothing back with none held');
+  ok(spin(d, 100) === J([EV, 1]) && d.holds === 0, 'and ends the row: a hundred more go on');
   ok(spin(d, 1) === J([0, 1]) && d.holds === 1 && d.held.event === EV, 'the next is held');
   ok(J(d.post(OTHER, 0, 0)) === J([0, 0]) && d.held !== null, 'another caller\'s post does not give it back');
   ok(J(d.post(FROM, 5, 6)) === J([5, 6]) && d.held !== null, 'nor does a pass with an event of its own, which goes on');

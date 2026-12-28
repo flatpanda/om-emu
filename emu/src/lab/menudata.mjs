@@ -5,7 +5,7 @@
 // play runtime and (injected, injected) refs/menuref.mjs use the same module.
 // Dicts keyed by an int are Maps; the resource block is an argument, not a file this module reads
 // (Strings, image_info, blob_read).
-import { A, IMAGE_BASE, refuseUnmapped } from '../fw/model.mjs';
+import { A, IMAGE_BASE, fact, refuseUnmapped } from '../fw/model.mjs';
 import { ValueError, KeyError, AssertionError } from './errors.mjs';
 import * as R from './resources.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
@@ -120,16 +120,23 @@ export function tabs(img) {
   TABS.set(img.d, out);
   return out;
 }
+// The lengths of the two tables below, as their look-up loops bound them (src/fw/facts-ui.mjs menuTables): 36 handlers
+// and 14 aliases on E143, more on the later ListMenu bodies.
+const custom_count = () => fact('menu.custom_values', { count: 36 }).count, alias_count = () => fact('menu.mode_alias', { count: 14 }).count;
 // menu mode -> handler (disassembly address).
 export function custom_value_handlers(img) {
   const out = new Map();
-  for (let i = 0; i < 36; i++) out.set(img.u16(CUSTOM_VALUE + 8 * i), dis(img.u32(CUSTOM_VALUE + 8 * i + 4)));
+  for (let i = 0, n = custom_count(); i < n; i++) {
+    const p = img.u32(CUSTOM_VALUE + 8 * i + 4);
+    if (!img.isptr(p)) throw new ValueError(`custom-value table ${h8(CUSTOM_VALUE)}: entry ${i}'s handler ${h8(p)} is outside the image`);
+    out.set(img.u16(CUSTOM_VALUE + 8 * i), dis(p));
+  }
   return out;
 }
-// Menu mode -> store mode for handler 0x511bf0a6 (14 entries).
+// Menu mode -> store mode for handler 0x511bf0a6.
 export function mode_alias(img) {
   const out = new Map();
-  for (let i = 0; i < 14; i++) out.set(img.u16(MODE_ALIAS + 4 * i), img.u16(MODE_ALIAS + 4 * i + 2));
+  for (let i = 0, n = alias_count(); i < n; i++) out.set(img.u16(MODE_ALIAS + 4 * i), img.u16(MODE_ALIAS + 4 * i + 2));
   return out;
 }
 export function tab_entry(img, tabId) {

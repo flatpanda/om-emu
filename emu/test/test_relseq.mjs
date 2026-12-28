@@ -14,9 +14,10 @@
 //   bulbSession    (firmware) E144 at the dial's B and E130 in M past 60 s, MODE_SHUTTER -32768: no file while S2 is
 //                  held, one after it goes up whose ExposureTime is the time held, for two times. Control: the mutant
 //                  bulb-default ends it at a shutter time (LIVE TIME and LIVE COMP: test/test_liveshot.mjs)
-//   seriesSession  (firmware) an ART or HDR bracket's and a multiple exposure's release stop by name with no picture, and
-//                  an ART bracket set but switched off takes one. Control: the mutant series-single takes one single
-//                  picture (the sequential drive and the AE bracket: test/test_seq_old.mjs)
+//   seriesSession  (firmware) a multiple exposure with an ART bracket stops by name with no picture, and an ART bracket
+//                  set but switched off takes one. Control: the mutant series-single takes one single picture (the
+//                  sequential drive and the AE bracket: test/test_seq_old.mjs; each of the two on its own and HDR1:
+//                  test/test_several_old.mjs)
 //   touchSession   (firmware) the same settings with the touch shutter's release (docs/hle-gaps/4.3.md 4.3.84), E144 and
 //                  E130: a tap at the 2 s self timer has its picture after it; the rec view lasts MODE_RECVIEW from the
 //                  finger's lift on, as E143's own does, and at its AUTO the playback opens after the lift; at BULB the
@@ -131,13 +132,14 @@ export async function relseqUnits() {
 
 // A session under control camapp 1 with a card in memory; posts: S-RELSEQ's callbacks [lab ms, name]; files(): the
 // pictures on the card, read by refs/volume.mjs
-export async function openRelease(mutant, more = {}) {
+// more: the player's options; env: what the host gives it beside the firmware (its cards)
+export async function openRelease(mutant, more = {}, env = {}) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { openVolume } = await import('../refs/volume.mjs');
   const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, camapp: '1', x_mutant: mutant, ...more },
-    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, ...env });
   pl.open_session();
   const s = pl.session, cam = s.camapp, posts = [], own = cam.post_all.bind(cam);
   cam.post_all = (l, ...more) => { for (const [n] of l) posts.push([s.lab.lab_time() / 1e6, n]); return own(l, ...more); };
@@ -271,13 +273,13 @@ export async function selftimerSession() {
         const n = x.files().length, f0 = frame(x);
         x.shoot(640);
         const f1 = frame(x), c1 = count(x);
-        x.press('s1', 0); x.press('play', 0);
-        x.idle(1000 * s - 1100);
+        x.press('s1', 0); x.press('s2', 0); x.press('play', 0);
+        x.idle(1000 * s - 1200);
         const early = x.files().length - n, before = seen(x), c2 = count(x), state = x.state();
         x.idle(500);
         ok(early === 0 && x.files().length === n + 1 && Math.abs(x.ms('START_EXPOSE', 'START_SELF_TIMER') - 1000 * s) <= FRAME_MS,
           `${MODEL}: the ${s} s timer: ${early} file(s) before it, ${x.files().length - n} after ${x.ms('START_EXPOSE', 'START_SELF_TIMER')} ms`);
-        ok(before === 'START_SHOOTING_PICTURE,START_SELF_TIMER' && seen(x) === TIMED && state === SHOOTING, `${MODEL}: its callbacks, S1 and PLAY in it none: ${before} | ${seen(x)}, ${state}`);
+        ok(before === 'START_SHOOTING_PICTURE,START_SELF_TIMER' && seen(x) === TIMED && state === SHOOTING, `${MODEL}: its callbacks, S1, S2 and PLAY in it none: ${before} | ${seen(x)}, ${state}`);
         ok(f1 !== f0 && c1 === 1000 * s && c2 === 1000 && count(x) === 0, `${MODEL}: its icon on the screen (${f1 !== f0}), the count ${c1}, ${c2}, ${count(x)}`);
       }
       setDrive(x, SELF_CUSTOM);
@@ -388,12 +390,11 @@ export async function seriesSession() {
   const { driveIds } = await import('../src/lab/drive.mjs');
   const open = async (mutant) => { const x = await openRelease(mutant); x.ids = driveIds(x.s.lab.image); return x; };
   const release = (x) => { try { x.shoot(400); return null; } catch (e) { return e.message; } };
-  for (const [what, set] of [['an ART bracket', (x) => art(x, 1)], ['HDR1', (x) => { setGroup(x, other(x, 'MODE_BRACKET_HDR'), 30); x.idle(300); }],
-    ['a multiple exposure', (x) => { x.s.set(other(x, 'MODE_MULTI_EXPOSURE_FRAME'), 2); x.idle(300); }]]) {
+  {
     const x = await open(undefined);
     let e = null;
-    try { set(x); e = release(x); } catch (err) { e = `not set: ${err.message}`; }
-    ok((e ?? '').startsWith(`S-RELSEQ: ${what} (`) && x.files().length === 0 && x.posts.length === 0, `${MODEL}: ${what} stops by name: ${String(e).slice(0, 200)}, ${x.files().length} file(s), ${x.posts.length} callback(s)`);
+    try { art(x, 1); x.s.set(other(x, 'MODE_MULTI_EXPOSURE_FRAME'), 2); x.idle(300); e = release(x); } catch (err) { e = `not set: ${err.message}`; }
+    ok(/^S-RELSEQ: a multiple exposure (with|\()/.test(e ?? '') && x.files().length === 0 && x.posts.length === 0, `${MODEL}: a multiple exposure with an ART bracket stops by name: ${String(e).slice(0, 200)}, ${x.files().length} file(s), ${x.posts.length} callback(s)`);
     x.close();
   }
   {

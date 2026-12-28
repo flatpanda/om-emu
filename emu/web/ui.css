@@ -173,11 +173,16 @@ body.dropping .wrap { outline: 2px dashed var(--accent); outline-offset: 4px; bo
 .ports .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .ports .row .lbl { min-width: 44px; }
 .ports .row .note { margin: 0; }
+.ports .row[hidden], .scene label[hidden] { display: none; }
 .ports label.tb { display: inline-flex; gap: 6px; color: var(--text); white-space: nowrap; }
 .ports label.tb[hidden] { display: none; }
 .ports label:has(input[type=number]) { display: inline-flex; }
 .ports input[type=number] { width: 104px; }
 .ports .more { margin: 8px 0; }
+.ports .row .more, .toolbar .more { flex: 1 1 100%; margin: 0; }
+.toolbar .more summary { cursor: pointer; color: var(--dim); }
+.toolbar label.tb[hidden] { display: none; }
+.more .opts { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; }
 .ports .more summary { font-weight: 400; color: var(--dim); }
 .ports .more .lbl { min-width: 56px; }
 /* the HDMI output's picture, whole in itself: as wide as fits, or (full) pixel for pixel in a box that scrolls */
@@ -208,6 +213,13 @@ canvas.thumb { width: 96px; height: auto; background: #000; border-radius: 3px; 
 @media (pointer: coarse) {
   .b kbd, .mousenote { display: none; }
   .touchnote { display: block; }
+  /* a held key is no long press on text, two quick presses no zoom, and a pull at the page's top no reload, which would
+     end the session; the page itself still zooms with two fingers beside the controls */
+  html { overscroll-behavior-y: contain; }
+  .cam { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+  .dial, .dial button { touch-action: none; }
+  .joy { grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 40px); }
+  .joy .b { min-width: 38px; height: 38px; }
 }
 /* wide and low, a laptop: the mode dial's steps beside it, the right column's controls two and three to a row */
 @media (min-width: 1000.02px) and (min-height: 560.02px) and (max-height: 860px) {

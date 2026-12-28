@@ -36,14 +36,19 @@
 //                     before, SUB-1 the one after, wrapping), the main dial magnifies (MAIN-1 the index view, MAIN+1
 //                     back), each through CPlaySingleFrame's function 0x510c7b64 of group 340 (24 by default); the
 //                     application's dial step is not called; with the group at 23 (the control) the two swap
-//   dialControls      (no session; --controls, OM_EMU_MODEL=E134 / E145) the dial controls' slots by the body's dial table
+//   dialControls      (no session; --controls, OM_EMU_MODEL=E134 / E137 / E145) the dial controls' slots by the body's dial
+//                     table, in GET /api/controls too, and its rows' sendEvent indices by the body's event map
+//   dialIndices       (no session; --indices, each other body) the rule those indices rest on: below playui.mjs
+//                     SHIFTED_FROM the body's event map has E143's messages
 //   dialFunctions     the dials in the menu, at Movie, with the Fn lever's second set, and the grip's (4.7.50; E143,
 //                     E146 and E147, --functions; below)
 //   node emu/test/test_dialcomp.mjs [--body | --controls | --functions]   (OM_EMU_MODEL=E146 / E147 with --body, E134 /
-//                     E145 with --controls, E146 / E147 with --functions)
+//                     E137 / E145 with --controls, E146 / E147 with --functions)
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 const RAW_GET = 0x503EE3BF, SET_UP = 0x5104DFF1, SET_DOWN = 0x5104E034, GUI_EXPREV_WRITE = 0x5118253C;
@@ -372,13 +377,49 @@ export async function dialPlaySession() {
 
 // 4.7.42, no session: the dial controls of the body of OM_EMU_MODEL after apply_uiin_layout (src/lab/play.mjs
 // apply_dial_rows): each dial wired at the index of its code's row in the body's dial table, the others not wired.
-// E143: main 2, sub 3, grip 2's main 0 and sub 1, the vertical dials and grip 1's not wired; E134: sub 0, main 1, vertical sub 2, vertical main 3; E145, whose
-// table holds the main dial alone: main 0, the sub dial not wired (and the vertical dials)
+// E143: main 2, sub 3, grip 2's main 0 and sub 1, the vertical dials and grip 1's not wired; E134: sub 0, main 1,
+// vertical sub 2, vertical main 3; E137: grip 1's sub 0, sub 1, main 2; E145, whose
+// table holds the main dial alone: main 0, the sub dial not wired (and the vertical dials). GET /api/controls gives the
+// same slots
 const DIAL_CONTROLS = {
   E143: { main_dial: 2, sub_dial: 3, vmain_dial: null, vsub_dial: null, grip1_sub_dial: null, grip2_main_dial: 0, grip2_sub_dial: 1 },
   E134: { main_dial: 1, sub_dial: 0, vmain_dial: 3, vsub_dial: 2, grip1_sub_dial: null, grip2_main_dial: null, grip2_sub_dial: null },
+  E137: { main_dial: 2, sub_dial: 1, vmain_dial: null, vsub_dial: null, grip1_sub_dial: 0, grip2_main_dial: null, grip2_sub_dial: null },
   E145: { main_dial: 0, sub_dial: null, vmain_dial: null, vsub_dial: null, grip1_sub_dial: null, grip2_main_dial: null, grip2_sub_dial: null },
 };
+// The sendEvent indices GET /api/controls gives, by the body's event map (playui.mjs GUI_MESSAGES): what differs from
+// E143's list. Where E143's 107 and 108 are missing (E137, E145) those after them sit two lower, on E145 not from the
+// lever's on; E137's map ends at 239, E134's at 306, where 305 is another input's and the multi-selector's release is 10
+const GUI_INDICES = {
+  E143: { last: 334, lever: [206, null, null], monitor: [207, null, null], main_dial: [59, null, null], js_up: [288, 245, 305], fw_0501: [121, null, null], fw_3001: [118, null, null] },
+  E134: { last: 306, lever: [206, null, null], monitor: [207, null, null], main_dial: [59, null, null], js_up: [288, 245, 10], fw_0501: [121, null, null], fw_3001: [118, null, null] },
+  E137: { last: 239, lever: [204, null, null], monitor: [205, null, null], main_dial: [59, null, null], fw_0501: [119, null, null], fw_3001: [116, null, null], fw_2403: [206, null, null], fw_1711: [207, null, null] },
+  E145: { last: 288, lever: [206, null, null], monitor: [207, null, null], main_dial: [59, null, null], fw_0501: [119, null, null], fw_3001: [116, null, null] },
+};
+// The rule the rows' indices rest on: below SHIFTED_FROM the body's event map has E143's messages, and GUI_MESSAGES'
+// numbers are E143's. E143's map is read by a child that prints it (--event-map). Gives E143's message of an index, a
+// name for the 0xf8xx
+function messageIndices(ok, tables, { MODEL, GUI_MESSAGES, SHIFTED_FROM }) {
+  let map = tables.index_msg;
+  if (MODEL !== 'E143') {
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--event-map'], { env: { ...process.env, OM_EMU_MODEL: 'E143' }, encoding: 'utf8' });
+    ok(r.status === 0, `E143's event map: exit ${r.status} ${r.stderr.slice(0, 200)}`);
+    map = new Map(r.status === 0 ? JSON.parse(r.stdout) : []);
+  }
+  const show = (x) => JSON.stringify(x);
+  const below = Array.from({ length: SHIFTED_FROM - 1 }, (_, k) => k + 1).filter((i) => !map.has(i) || tables.index_msg.get(i) !== map.get(i));
+  ok(!below.length, `${MODEL}: below ${SHIFTED_FROM} its messages are not E143's at ${show(below)}`);
+  const numbers = [...GUI_MESSAGES].filter(([i, m]) => typeof m === 'number' && m !== map.get(i));
+  ok(!numbers.length, `GUI_MESSAGES' numbers are not E143's at ${show(numbers)}`);
+  return (i) => (typeof GUI_MESSAGES.get(i) === 'string' ? GUI_MESSAGES.get(i) : map.get(i));
+}
+export async function dialIndices() {
+  const bad = [];
+  let checks = 0;
+  const { MODEL } = await import('../src/fw/model.mjs'), { loadImage } = await import('../checks/lib/env.mjs'), P = await import('../src/lab/play.mjs');
+  messageIndices((cond, what) => { checks++; if (!cond) bad.push(what); }, P.Tables.of(loadImage()), { MODEL, ...await import('../src/lab/playui.mjs') });
+  return { checks, bad };
+}
 export async function dialControls() {
   const bad = [];
   let checks = 0;
@@ -386,14 +427,31 @@ export async function dialControls() {
   const { MODEL } = await import('../src/fw/model.mjs');
   const { loadImage } = await import('../checks/lib/env.mjs');
   const P = await import('../src/lab/play.mjs');
-  P.apply_uiin_layout(loadImage());
+  const { PlayApi } = await import('../src/lab/playapi.mjs');
+  const { CONTROL_ROWS, GUI_MESSAGES, SHIFTED_FROM } = await import('../src/lab/playui.mjs');
+  const image = loadImage(), tables = P.Tables.of(image);
+  P.apply_uiin_layout(image);
+  const doc = JSON.parse(new TextDecoder().decode(new PlayApi({ a: {}, env: {} }, { tables }).get({ headers: {} }, '/api/controls', {}).body));
+  const api = new Map(doc.map((r) => [r.id, r])), show = (x) => JSON.stringify(x);
   const want = DIAL_CONTROLS[MODEL];
   ok(!!want, `${MODEL}: no dial controls pinned (${Object.keys(DIAL_CONTROLS)})`);
   for (const [id, slot] of Object.entries(want ?? {})) {
     const c = P.BY_ID.get(id);
     ok(c?.kind === 'dial' && (slot === null ? c.status === 'not-wired' && c.dial[1] === null && /dial table/.test(c.reason) : c.status === 'wired' && c.dial[1] === slot),
       `${MODEL}: ${id} ${JSON.stringify(c?.dial)} ${c?.status} (${c?.reason}), want slot ${slot}`);
+    // (E143's document is CONTROL_ROWS as they are)
+    ok(show(api.get(id)?.dial) === show(c?.dial) && api.get(id)?.status === c?.status, `${MODEL}: /api/controls' ${id} ${show(api.get(id)?.dial)} ${api.get(id)?.status}, want ${show(c?.dial)} ${c?.status}`);
   }
+  // the sendEvent indices: each names E143's message of its row in the body's own map, or the map has none
+  const { last, ...gui } = GUI_INDICES[MODEL] ?? {};
+  ok(tables.index_msg.size === last, `${MODEL}: the event map's last index ${tables.index_msg.size}, want ${last}`);
+  for (const [id, w] of Object.entries(gui)) ok(show(api.get(id)?.gui) === show(w), `${MODEL}: ${id} at ${show(api.get(id)?.gui)} ${show(api.get(id)?.gui_names)}, want ${show(w)}`);
+  const of143 = messageIndices(ok, tables, { MODEL, GUI_MESSAGES, SHIFTED_FROM });
+  const all = (m) => [...tables.index_msg.keys()].some((i) => tables.has_message(i, m));
+  const wrong = CONTROL_ROWS.flatMap((r) => r.gui.map((i, k) => [r.id, i, api.get(r.id).gui[k]])).filter(([, i, g]) => i !== null && (g === null ? all(of143(i)) : !tables.has_message(g, of143(i))));
+  ok(!wrong.length, `${MODEL}: rows at another message's index: ${show(wrong.slice(0, 8))}`);
+  if (MODEL === 'E143') ok(CONTROL_ROWS.every((r) => show(api.get(r.id).gui) === show(r.gui)), 'E143: the rows\' indices are its own');
+  else ok(CONTROL_ROWS.some((r) => r.gui.some((i) => i !== null && !tables.has_message(i, of143(i)))), `${MODEL} control: E143's indices name other messages in its map`);
   return { checks, bad };
 }
 
@@ -502,6 +560,7 @@ export async function dialFunctions() {
   const lever = BY_ID.get('lever').status === 'wired' && !!BY_ID.get('lever').uiin;
   // the Fn lever's second position (bit 0; the session starts at the first, bit 1)
   const TYPE = 'MODE_LEVER_SWITCH_TYPE', WB = 'MODE_WB_STILL', ISO = 'MODE_ISO_STILL', EXP = 'MODE_EXPREV';
+  ok(lever, `${MODEL}: the Fn lever is wired: ${BY_ID.get('lever').reason ?? 'yes'}`);          // (all three bodies have it)
   if (lever) {
     ok(get(TYPE) === 4, `${MODEL} ${TYPE} ${get(TYPE)}, want 4 on the blank store`);
     sw('lever', 0);
@@ -557,6 +616,17 @@ export async function dialFunctions() {
   return { checks, bad };
 }
 
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--event-map')) {
+  const { loadImage } = await import('../checks/lib/env.mjs'), { Tables } = await import('../src/lab/play.mjs');
+  console.log(JSON.stringify([...Tables.of(loadImage()).index_msg]));
+  process.exit(0);
+}
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--indices')) {
+  const r = await dialIndices();
+  console.log(`the event map below the shifted indices, ${process.env.OM_EMU_MODEL ?? 'E143'} against E143: ${r.checks - r.bad.length}/${r.checks}`);
+  r.bad.forEach((x) => console.log('  ', x));
+  process.exit(r.bad.length ? 1 : 0);
+}
 if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--functions')) {
   const r = await dialFunctions();
   const { MODEL } = await import('../src/fw/model.mjs');

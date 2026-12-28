@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // S-PLAYVIEW's picture without the native play module (src/lab/playpic.mjs, src/lab/camapp.mjs play_show, src/lab/play.mjs
 // scene_playview; docs/hle-gaps/4.8.md 4.8.53): a file of the card, decoded, whoever put it there.
-//   playFileUnits    (firmware-free) the Orientation read, the YC frame against refs/jpeg.mjs's decode in three
+//   playFileUnits    (firmware-free) the Orientation and the exposure read, the YC frame against refs/jpeg.mjs's decode in three
 //                    samplings, the turns, one decode while the file stays the same, the reasons for no picture
 //   playFileSession  control camapp 1 on the body of OM_EMU_MODEL, without S-SCENE's live view: a picture taken in an
 //                    earlier session on the same card and six copied onto it, each on the display in PLAY and in INFO's
@@ -18,8 +18,11 @@ import fs from 'node:fs';
 import { cameraPhoto } from '../web/photo.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { readExif, jpegSegments } from '../refs/exif.mjs';
-import { exifOrientation, jpegFrame, turnFrame, cellSize, PlayPictures } from '../src/lab/playpic.mjs';
+import { exifOrientation, exifExposure, jpegFrame, turnFrame, cellSize, PlayPictures } from '../src/lab/playpic.mjs';
 import { encodeJpeg } from './test_playphoto.mjs';
+import { buildMov, screenOf, thumbOf } from './test_playmovie.mjs';
+import { SdCard } from '../src/lab/sdcard.mjs';
+import { cardDevice } from '../src/lab/cardfs.mjs';
 
 // a picture no turn or mirror maps on itself: Y a ramp in x and y with a bright corner upper left and a dark one upper
 // right, on squares of 32 pixels; Cb a ramp in y, Cr one in x
@@ -46,6 +49,8 @@ const photo = (w, h, s) => cameraPhoto(encodeJpeg(w, h, cornerPicture(w, h), s, 
 // clockwise quarter turns that show an Orientation upright (CP-3451 4.6.4), and a decoded picture's pixel [Y, Cb, Cr]
 // at (u, v), each 0 .. 1 of the picture turned by q
 const UPRIGHT = { 1: 0, 6: 1, 3: 2, 8: 3 };
+// the bodies whose firmware has no PER_ROTATE for the lab to run (no fact acc): no camera on its side there
+const NO_ROTATE = new Set(['E118', 'E120', 'E122', 'E125', 'E130', 'E133', 'E134']);
 function pixelAt(d, q, u, v) {
   const [a, b] = q === 0 ? [u, v] : q === 1 ? [v, 1 - u] : q === 2 ? [1 - u, 1 - v] : [1 - v, u];
   return d.components.map((c) => c.samples[Math.min(c.height - 1, Math.floor(b * c.height)) * c.width + Math.min(c.width - 1, Math.floor(a * c.width))]);
@@ -65,6 +70,17 @@ export function playFileUnits() {
   const lead = (bytes, ...more) => Uint8Array.of(0xFF, 0xD8, ...more, ...bytes.subarray(2)), COM = [0xFF, 0xFE, 0, 5, 0x61, 0x62, 0x63], DQT = [0xFF, 0xDB, 0, 67, ...new Array(65).fill(1)];
   const behind = [[0xFF], [0xFF, 0xFF, 0xFF], COM, DQT, [0xFF, ...COM, 0xFF]].map((more) => lead(withOrientation(base, 6), ...more));
   ok(behind.every((b) => exifOrientation(b) === 6 && readExif(b).ifd0.get(0x112) === 6 && decodeJpeg(b).width === 96), `behind fill bytes, COM and DQT: ${J(behind.map(exifOrientation))}`);
+  // the exposure in the Exif IFD, in both byte orders; without the IFD, a zero denominator, a segment cut before the values
+  const exposed = (le, time = [8, 10]) => {
+    const n = (v, k) => { const b = Array.from({ length: k }, (_, i) => v >>> 8 * i & 255); return le ? b : b.reverse(); };
+    const entry = (tag, type, v) => [...n(tag, 2), ...n(type, 2), ...n(1, 4), ...(type === 3 ? [...n(v, 2), 0, 0] : n(v, 4))];
+    return app1([...(le ? [0x49, 0x49] : [0x4D, 0x4D]), ...n(42, 2), ...n(8, 4), ...n(1, 2), ...entry(0x8769, 4, 26), ...n(0, 4),
+      ...n(4, 2), ...entry(0x829A, 5, 80), ...entry(0x829D, 5, 88), ...entry(0x8827, 3, 250), ...entry(0x9204, 10, 96), ...n(0, 4), ...[...time, 56, 10, -7, 10].flatMap((v) => n(v, 4))]);
+  };
+  const full = J({ time: [8, 10], f_number: [56, 10], bias: [-7, 10], iso: 250 }), empty = J({ time: null, f_number: null, bias: null, iso: null });
+  const ex = [exposed(true), exposed(false), plain, app1(MM), exposed(true, [8, 0]), exposed(true).subarray(0, 95)].map((b) => J(exifExposure(b)));
+  ok(ex[0] === full && ex[1] === full && ex[2] === empty && ex[3] === empty && ex[4] === J({ ...JSON.parse(full), time: null }) && ex[5] === J({ ...JSON.parse(empty), iso: 250 })
+    && [true, false].every((le) => { const r = readExif(exposed(le)).exif; return J([r.get(0x829A), r.get(0x829D), r.get(0x9204), r.get(0x8827)]) === J([[8, 10], [56, 10], [-7, 10], 250]); }), `the exposures read: ${ex.join(' ')}`);
   // the frame: every pixel's Y, and the pair's Cb and Cr of its even pixel; an odd width
   for (const [w, h, s] of [[96, 64, [1, 1]], [96, 64, [2, 1]], [96, 64, [2, 2]], [97, 65, [2, 2]]]) {
     const d = decodeJpeg(encodeJpeg(w, h, cornerPicture(w, h), s, 4)), [fw, fh, rows] = jpegFrame(d), [Y, Cb, Cr] = d.components;
@@ -103,6 +119,24 @@ export function playFileUnits() {
   files.B = photo(64, 96, [2, 2]);
   const changed = cell('B'), scene = cell('C', { release: 1, size: [96, 64] }, 'own'), dark = cell('C', { release: 1, size: [96, 64] });
   ok(J(changed.frame.slice(0, 2)) === '[26,40]' && page.decodes === 3 && J(scene.frame) === '[60,40,"own"]' && !dark.frame && !!dark.why, `another file, a scene, none: ${J([changed.frame.slice(0, 2), scene, dark])}`);
+  // on a card: a page drawn again reads no file while no sector changed, a movie's neither; a sector written by the camera,
+  // by the lab's own writer or erased, and another card, make each read again, a file that is the same decoded no more
+  {
+    const grey12 = new Array(12).fill([90, 120, 130]), mov = buildMov({ thumb: thumbOf(grey12), screen: screenOf(grey12), frames: 30 }), kept = { A: base, M: mov }, card = new SdCard(), storage = { card };
+    const list = new PlayPictures({ storage, picture_frame: () => null }); let reads = 0;
+    list.read = (path) => { reads += 1; return kept[path]?.slice() ?? null; };
+    const page2 = () => { reads = 0; const c = [{ path: 'A' }, { path: 'M', kind: 4 }].map((i) => list.cell(i, false, 1, [60, 40], 1)); return [reads, c]; };
+    const [r1, first] = page2(), d1 = list.decodes, [r2, again] = page2();
+    ok(r1 === 2 && r2 === 0 && first.every((c, i) => c.frame && c === again[i]), `a page on a card drawn twice: ${r1}, then ${r2} files read (${first.map((c) => c.why ?? 'drawn')})`);
+    const sector = new Uint8Array(512).fill(1);
+    const after = [() => card.writeSector(9, sector), () => cardDevice(card).write(9, new Uint8Array(512).fill(2)), () => { card.state = 'tran'; for (const [c, a] of [[32, 9], [33, 9], [38, 0]]) card.exec(c, a); }, () => { storage.card = new SdCard(); }].map((f) => { f(); return [page2()[0], page2()[0]]; });
+    ok(J(after) === '[[2,0],[2,0],[2,0],[2,0]]' && list.decodes === d1, `after a sector written, one of the lab's writer, one erased, another card: ${J(after)} files read, ${list.decodes - d1} decoded again`);
+    kept.A = photo(64, 96, [2, 2]); storage.card.writeSector(9, sector);
+    ok(J(page2()[1][0].size) === '[64,96]' && list.decodes === d1 + 1, 'a file changed on the card is drawn new');
+    // the movie shown, asked for by the view and the player: read and parsed once
+    reads = 0; const [m1, m2] = [list.movie({ path: 'M' }), list.movie({ path: 'M' })];
+    ok(m1 === m2 && m1.movie && reads <= 1, `the movie shown, asked twice: ${reads} reads`);
+  }
   ok(J([cellSize([1600, 1200], [172, 129], 1), cellSize([1600, 1200], [344, 129], 0.5), cellSize([1200, 1600], [172, 129], 0.75)]) === '[[172,129],[344,129],[130,129]]', `cells on square, half and three quarter pixels: ${J([cellSize([1600, 1200], [172, 129], 1), cellSize([1600, 1200], [344, 129], 0.5), cellSize([1200, 1600], [172, 129], 0.75)])}`);
   // one pixel high: a frame as it lies, none on its side (no pair of pixels is left of its width)
   const line = cameraPhoto(encodeJpeg(16, 8, cornerPicture(16, 8), [2, 2], 4)).bytes, low = [1, 3, 6, 8].map((n) => {
@@ -208,6 +242,11 @@ export async function playFileSession(out = null) {
       if (out) { const { pngRaw } = await import('../host/server.mjs'); fs.writeFileSync(`${out}/${MODEL}-${label}.png`, pngRaw(...s.frame('boundary', true))); }
       return s.frame();
     };
+    // LEFT to the picture n of the seven
+    const leftTo = (n, ms) => {
+      for (let k = 0; k < 8 && cam.shown().number !== n; k++) press('left', ms);
+      if (cam.shown().number !== n) throw new Error(`LEFT pressed 8 times: ${name()} shows file ${cam.shown().number}, not ${n}`);
+    };
     press('s1');
     press('play', 1500);
     ok(cam.card_images() === 7 && s.scene === null, `${MODEL}: ${cam.card_images()} pictures in the second session, the scene ${s.scene}`);
@@ -221,7 +260,7 @@ export async function playFileSession(out = null) {
     const first = new Map(sizes.map(([n, b]) => [n, `${b[0] | b[1] << 8}x${b[2] | b[3] << 8}`]).reverse()), size_of = (n) => { if (n >= 6) return '0x0'; const d = decodeJpeg(files[n - 1] ?? card_file(n)); return `${d.width}x${d.height}`; };
     ok(first.size === 7 && [...first].every(([n, v]) => v === size_of(n)), `${MODEL}, INFO before PLAY's walk: ${JSON.stringify([...first])}`);
     for (let k = 0; k < 6 && !/DISP_SIMPLE/.test(name()); k++) press('info');
-    while (cam.shown().number !== 7) press('left', 600);
+    leftTo(7, 600);
     for (const info of [false, true]) {
       if (info) { press('info'); ok(/DISP_DETAIL/.test(name()), `${MODEL}: INFO: ${name()}`); }
       const box = info ? BOX[MODEL] ?? BOX_720 : null, where = info ? 'INFO' : 'PLAY';
@@ -257,7 +296,12 @@ export async function playFileSession(out = null) {
     images.forEach((i, k) => {
       if (i === null) return;
       const { x, y, w, h } = ix.cells[k], n = cam.play_list[i].number, cell = [x + w / 2, y + h / 2, w, h];
-      if (n >= 6) { const r = compare(page, decodeJpeg(files[1]), 0, cell); ok(wrong(r), `${MODEL}, the index view: file ${n} shows a picture: ${say(r)}`); return; }
+      if (n >= 6) {                                                        // (refused: the cell is the grey one without a picture)
+        let grey = 0, all = 0;
+        for (let v = Math.ceil(y) + 2; v < y + h - 2; v++) for (let u = Math.ceil(x) + 2; u < x + w - 2; u++) { all++; if ((page[2][v * page[0] + u] & 255) === GREY) grey++; }
+        ok(all > 1000 && grey / all > 0.9, `${MODEL}, the index view: file ${n} shows a picture: ${(100 * grey / all).toFixed(0)}% of its cell the grey`);
+        return;
+      }
       const bytes = files[n - 1] ?? card_file(n), d = decodeJpeg(bytes), q = UPRIGHT[readExif(bytes)?.ifd0.get(0x112) ?? 1], r = compare(page, d, q, cell), turned = compare(page, d, (q + 2) & 3, cell);
       console.log(`${MODEL} index view, file ${n}: ${say(r)}; turned over: ${say(turned)}`);
       ok(r.mean < 2 * NEAR && r.far < 0.2 && (n === 1 || wrong(turned)), `${MODEL}, the index view: file ${n}, ${q} quarter turns: ${say(r)}; turned over: ${say(turned)}`);
@@ -265,7 +309,7 @@ export async function playFileSession(out = null) {
     s.playview_again();
     ok(images.filter((i) => i !== null).length === 7 && at1 - at0 <= 6 && cam.pictures.decodes === at1, `${MODEL}, the index view: ${images} drawn with ${at1 - at0} decodes, again with ${cam.pictures.decodes - at1}`);
     press(back);
-    while (cam.shown().number !== 3) press('left', 900);
+    leftTo(3, 900);
     const six = decodeJpeg(files[2]), box = BOX[MODEL] ?? BOX_720, again = compare(await show('INFO-again'), six, 1, box);
     ok(/DISP_DETAIL/.test(name()) && good(again), `${MODEL}: ${name()} after the index view: file 3 in INFO's box: ${say(again)}`);
     press(plus);
@@ -285,8 +329,9 @@ export async function playFileSession(out = null) {
     ok(/DISP_SIMPLE/.test(name()), `${MODEL}: PLAY behind the enlarged view: ${name()}`);
     // PER_ROTATE's getter: the camera on its side (what a shot taken so would have, 8 or 6) turns the picture with it,
     // and setting 89, MODE_ORIENTATION_ROTATE_ONOFF, at 0 turns none
+    ok(!!s.acc?.rotate === !NO_ROTATE.has(MODEL), `${MODEL}: PER_ROTATE ${s.acc?.rotate ? 'runs' : 'does not run'}`);
     if (s.acc?.rotate) {
-      while (cam.shown().number !== 3) press('left', 900);
+      leftTo(3, 900);
       const d = decodeJpeg(files[2]);
       for (const [roll, pose, on, q] of [[52, 8, 1, 2], [-52, 6, 1, 0], [180, 3, 1, 3], [0, 1, 0, 0], [0, 1, 1, 1]]) {
         s.tilt_input(roll, 0); s.idle_slice(lab.lab_time() + 1200e6);

@@ -3,6 +3,7 @@
 // census (emu/src/core/m4/census.mjs) reaches must have objdump's length and a matching mnemonic. Runs inside the
 // om-emu VM only (objdump with the arm target; the firmware stays there as data, objdump's listing goes to a scratch
 // file and is never printed): it prints the counts and the (ours, objdump's) mnemonic pairs that differ, by encoding.
+// Exits 1 when an instruction is missing from objdump's listing or differs in length or mnemonic, or the census is empty.
 //   orb -m om-emu node tools/m4-oracle/objcheck.mjs IMAGE [--base 0x08000000] [--scratch DIR]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -108,3 +109,4 @@ for (const a of addrs) {
 console.log(`census instructions ${addrs.length} in ${runs.length} runs; objdump lines matched ${addrs.length - missing}; length mismatches ${lenBad}; objdump undefined ${undef}; mnemonic mismatches ${mnBad}`);
 for (const [k, e] of [...pairs.entries()].sort((a, b) => b[1].n - a[1].n)) console.log(`  ${String(e.n).padStart(5)}  ${k}  (first 0x${e.first.toString(16)})`);
 console.log(`objdump listing (scratch, not for the repo): ${listing}`);
+if (!addrs.length || missing || lenBad || mnBad) process.exitCode = 1;

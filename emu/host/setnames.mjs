@@ -104,10 +104,11 @@ function portOf(code, a) {
   return at;
 }
 
-// MODELS[code]'s names (SettingNames), kept per body for the process; SettingNameError as block2 and bodyNames throw
-export function settingNames(code) {
+// MODELS[code]'s names (SettingNames), kept per body for the process; SettingNameError as block2 and bodyNames throw.
+// block: block2(code)'s answer, where the caller has read it already
+export function settingNames(code, { block = null } = {}) {
   if (cache.has(code)) return cache.get(code);
-  const { body, source } = block2(code);
+  const { body, source } = block ?? block2(code);
   const main = { image: mainBlock(code), base: MODELS[code].image_base, descriptors: portOf(code, DESCRIPTORS_E143), defaults: portOf(code, DEFAULTS_E143), language: FACTS[code]?.text?.lang_setting ?? null };
   const names = bodyNames(body, main, { model: code, source });
   cache.set(code, names);

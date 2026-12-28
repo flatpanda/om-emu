@@ -1,6 +1,6 @@
-// Machine-owned time (createMachine's time option, off by default; emu/ARCHITECTURE.md F06, F26,
-// docs/om1-intc-timer-spec.md section 6): the device event scheduler and the instruction clock that moves the lab
-// clock (src/dev/timer.mjs Clock) as the CPU executes.
+// Machine-owned time (createMachine's time option, on by default since 2026-12-03; emu/ARCHITECTURE.md F06,
+// F26, docs/om1-intc-timer-spec.md section 6): the device event scheduler and the instruction clock that moves the
+// lab clock (src/dev/timer.mjs Clock) as the CPU executes.
 //
 // Scheduler: one source of the lab clock that holds the devices' own one-shot events, {at, owner, key}: a device
 // schedules an event at an absolute lab time in ns (at(), replacing its earlier event of that key) or cancels it
@@ -87,6 +87,11 @@ export class MachineTime {
     this.ns = 0;                                  // lab ns the instructions moved the clock by
     this.slices = 0;                              // continue slices the time model ended
     this.inSync = false;
+    // the clock's next event where it is known, else null: asking every source of the clock twice a slice was a tenth
+    // of the CPU time beside the firmware's own code. A source's answer changes at a device access (access()), at an event
+    // fired, and in the lab's code, which runs between two runs (begin()), before a turn of another core that it runs
+    // itself (Cores.turn: forget()) or a hold (hold()), and in the stop handlers of the other cores (forget())
+    this.known = null;
     // H-LABWAIT (the lab's own waits): while held, the instructions run move no time (sync drops them, counted in
     // held) and a slice is not cut at the next event (none can fall due on a clock that does not move); the lab holds
     // only around its own wait code (src/lab/kernel.mjs elapse_until and settle), the lab task's and the kernel's on
@@ -98,12 +103,17 @@ export class MachineTime {
   // counted (held or not)
   hold(on) {
     const was = this.held;
+    this.forget();
     this.sync();
     this.held = !!on;
     return was;
   }
   // a run or step begins: count from the counters as they are (a harness write of register 15 before it moves no time)
-  begin() { this.mark = this.insns(); }
+  begin() { this.mark = this.insns(); this.known = null; }
+  forget() { this.known = null; }
+  // a device access of any core: the time so far first, and what the device then does may move the next event
+  access() { this.sync(); this.known = null; }
+  next() { return this.known === null ? this.known = this.clock.next() : this.known; }
   // commit the instructions since the mark: advance the clock by their time, firing what falls due (publishing the
   // devices' windows only then; publish() does it at a run's end)
   sync() {
@@ -116,9 +126,9 @@ export class MachineTime {
     this.retired += n;
     const dt = n * this.nsPerInsn, target = this.clock.t + dt;
     this.ns += dt;
-    if (this.clock.next() > target) { this.clock.t = target; return; }
+    if (this.next() > target) { this.clock.t = target; return; }
     this.inSync = true;
-    try { this.clock.advance(target, false); } finally { this.inSync = false; }
+    try { this.clock.advance(target, false); } finally { this.inSync = false; this.known = null; }
   }
   // the lab time with the instructions since the mark counted, nothing committed: what sync() would set the clock to.
   // For an observer (the debugger's probes and log hits), whose sync() would fire an event that a device write
@@ -132,7 +142,7 @@ export class MachineTime {
     // until the slice's first commit no event can fall due before its end, so a semaphore's access need not commit
     LOCK[0] = 1;
     if (this.held) return Math.min(this.quantum, max);
-    const next = this.clock.next();
+    const next = this.next();
     let k = this.quantum;
     if (next !== CLOCK_NONE) k = Math.min(k, Math.max(1, Math.ceil((next - this.clock.t) / this.nsPerInsn)));
     return Math.min(k, max);

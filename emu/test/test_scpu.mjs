@@ -263,10 +263,11 @@ function memoryTests(ok) {
   mem.setDate(date(2022, 1, 1, 0, 0, 0, 0));
   now += 3725;
   ok(hexOf(mem.date()) === hexOf(date(2022, 1, 1, 1, 2, 5, 0)) && mem.reg(1) === 1, `a status-0 date sets the RTC, which advances, and register 1: ${hexOf(mem.date())}`);
+  const kept = saves.length;
+  mem.setDate(date(2022, 2, 30, 0, 0, 0, 0));
+  ok(mem.reg(1) === 1 && hexOf(mem.date()) === hexOf(date(2022, 1, 1, 1, 2, 5, 0)) && saves.length === kept, `a status-0 non-date changes nothing: register 1 = ${mem.reg(1)}, ${hexOf(mem.date())}`);
   mem.setDate(date(2023, 5, 5, 0, 0, 0, 5));
   ok(mem.reg(1) === 0 && hexOf(mem.date()) === hexOf(date(2019, 1, 1, 0, 0, 0, RTC_INVALID)), 'a nonzero status clears register 1: the default date');
-  mem.setDate(date(2022, 2, 30, 0, 0, 0, 0));
-  ok(mem.reg(1) === 0, 'a status-0 non-date changes nothing');
   mem.setDate(date(2018, 6, 1, 0, 0, 0, 0));
   ok(mem.reg(1) === 2 && hexOf(mem.date()) === hexOf(date(2018, 6, 1, 0, 0, 0, 0)), 'a date before 2019: register 1 = 2, the RTC answers it');
   mem.setReg(1, 1);
@@ -380,6 +381,27 @@ function devTests(ok) {
   ok(throwsAs(() => new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [0x81] }), ScpuError), 'a quiet command must be a write of its own');
   void d2; void d5;
   sourceTests(ok, now);
+  railTests(ok, now);
+}
+
+// E134's peripheral rails (docs/model-survey.md finding 220; its image's handlers 0x802002c and 0x8011f70, D): 0x10 the
+// power IC, a write (its start and stop post nothing, a register's write one message), 0x91 a channel on or off, whose reply
+// is the channel, the byte and the result
+function railTests(ok, now) {
+  const E134 = [...SCPU_IMAGES].find(([, e]) => e.body === 'E134')[0];
+  const on = (image = E134) => { const [d, m] = booted(now, [], image); m.send(0x85, [2, 0, 0]); return [d, m]; };
+  const refused = (cmd, data, image) => throwsAs(() => on(image)[1].send(cmd, data), ScpuError);
+  const [d] = on(), sw = (ch, v) => d.read(0x91, new Uint8Array([ch, v]))[2], ic = (...b) => { d.inbox.length = 0; d.write(0x10, new Uint8Array([...b, 0, 0, 0, 0, 0, 0, 0, 0].slice(0, 8))); return d.inbox.length; };
+  ok(ic(0) === 0 && d.railIc === 'start' && ic(1) === 0 && d.railIc === 'stop', `0x10 {0} and {1}: the IC's start and stop, no message: ${d.railIc}, ${d.inbox.length}`);
+  ok(ic(2, 1, 0x33, 0, 5) === 1, `0x10 {2}: a register's write, one message: ${JSON.stringify(d.inbox)}`);
+  const seven = [sw(7, 0), sw(7, 0xff), sw(7, 0xff), sw(7, 0), sw(7, 0), sw(7, 0)];
+  ok(JSON.stringify(seven) === '[4,0,0,0,0,4]' && d.rails[7] === 0, `channel 7 off at none, on twice, off twice, off: ${seven}`);
+  const eight = [sw(8, 0xff), d.rails[7], sw(8, 0xff), sw(8, 0xff), d.rails[7]];
+  ok(JSON.stringify(eight) === '[0,1,0,3,2]', `channel 8 holds channel 7, twice at most: ${eight}`);
+  ok(sw(10, 0xff) === 1 && sw(9, 7) === 2, `a channel past the tenth and another byte: results ${sw(10, 0xff)}, ${sw(9, 7)}`);
+  ok(refused(0x91, [3, 0xff]), 'a channel without a count in the sub-CPU\'s table is refused');
+  ok(refused(0x10, [4, 0, 0, 0, 0, 0, 0, 0]), 'a register\'s read by 0x10 is refused');
+  ok(refused(0x10, [0, 0, 0, 0, 0, 0, 0, 0], null) && refused(0x91, [7, 0xff], null), 'control: a body without a read image has both refused');
 }
 
 // The power manager's 0x14 (docs/hle-gaps/4.7.md 4.7.6): {x, inserted 0, inserted 1, recommend 0, recommend 1}, slot 0 the
@@ -655,6 +677,7 @@ export async function scpuSession() {
     ok(JSON.stringify(before) === JSON.stringify(['0x85', '0x06', '0x01', '0x86', '0x88']) && frames[3].reply === '06861c020080' && sl.scpu_replies[0]?.bytes === '1c020080', `E143: 0x06, 0x01, 0x86 with the word read back, then the port scan: ${JSON.stringify(frames)}`);
     ok(frames[2].data === 'e60701010000000500', `E143: the reset date's frame cut to 10 bytes, its status 10501 reaching the sub-CPU as 5: ${frames[2].data}`);
   }
+  ok(!!MODEL_INFO.power_native === ['E143', 'E146', 'E147'].includes(MODEL), `${MODEL}: models.mjs gives power_native: ${!!MODEL_INFO.power_native}`);
   if (MODEL_INFO.power_native) {
     ok(JSON.stringify(pm) === JSON.stringify([{ cmd: '0x82', data: '2d', reply: '04820000' }, { cmd: '0x12', data: '05', reply: null }, { cmd: '0x8f', data: '', reply: '04120500' }]),
       `${MODEL}: the power manager's start reads PC13 (0x82 {45}: 0) and syncs (0x12 {5}, answered by the message 0x12 {5} the MN polls): ${JSON.stringify(pm)}`);
@@ -681,8 +704,8 @@ export async function scpuSession() {
   if (MODEL_INFO.power_native) {
     const { POWER_OFF } = await import('../src/lab/power.mjs');
     const player = (e) => new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true }, e);
-    // the cable in (env's usb_idle 'in') under the body's default camapp: where that is control camapp 3 (E143) the
-    // lever's off makes no power-off (docs/hle-gaps/4.3.md 4.3.32)
+    // the cable in (env's usb_idle 'in') under the bodies' default, control camapp 3: the lever's off makes no
+    // power-off (docs/hle-gaps/4.3.md 4.3.32)
     keptOnSession(ok, player(env), MODEL);
     // the power-off at the body's own start: no cable on E143, E146 and E147 (the application's shutdown, followed;
     // docs/hle-gaps/4.7.md 4.7.23 for the bodies, which until then started with the cable in, S-SHUTDOWN's call)
@@ -692,15 +715,15 @@ export async function scpuSession() {
   return { checks, bad };
 }
 
-// (firmware) The power lever's off with the USB cable in under control camapp 3 (E143's default; play.mjs
+// (firmware) The power lever's off with the USB cable in under control camapp 3 (the default on E143, E146 and E147; play.mjs
 // power_kept_on; docs/hle-gaps/4.3.md 4.3.32): UI_IN's level getter answers the power switch as on while the cable is
 // in, so the application gets OLY_POWER_SW_ON, which neither it nor the components take (test_c3power.mjs
 // leverSession); the lab makes no power-off either: S-SHUTDOWN not listed, the lever's step only, no frame to the
-// sub-CPU, the session kept and its screen unchanged; the lever's on is a step of the same session. Elsewhere (camapp
-// 1, E146 and E147) nothing is checked here: S-SHUTDOWN's path is powerSession's
+// sub-CPU, the session kept and its screen unchanged; the lever's on is a step of the same session
 function keptOnSession(ok, pl, MODEL) {
   pl.open_session();
   const s = pl.session;
+  ok(s.power_kept_on(), `${MODEL}: the cable in: power_kept_on ${s.power_kept_on()}, control camapp 3 ${!!s.camapp?.native_tra}, the lever's off taken for an on ${s.usb_holds_power()}`);
   if (!s.power_kept_on()) { pl.close_session(); return; }
   const dev = s.lab.scpu_dev, f0 = dev.frames.length, screen = s.screen(), used = pl.stand_ins_in_use();
   const rec = pl.power('off');

@@ -1,17 +1,18 @@
 // The firmware the lab runs, from a .BIN: the two blocks (src/fw/olyfw.mjs labBlocks), the resource block cut to its
 // prefix (src/fw/resprefix.mjs), and both checked against the digests MODELS gives the run's model (src/fw/model.mjs
-// MODEL_INFO: rom_sha256, BLOBS.sha256's digest of the main code block, and res_sha256, the resource prefix's). The
-// lab runs one model's release (its addresses are translated for that build), so any other .BIN that unpacks cleanly (a
-// newer release, or another body's) is refused here, before anything is cached, with a message that names the .BIN the
-// model needs and, when the main code block is another body's of MODELS, that body; any other refused file is named
-// by what src/fw/identify.mjs finds it to be (another release, a modified container, a bare block, no container).
-// Worker-safe: the reader and the hash come in as arguments.
+// MODEL_INFO: rom_sha256, the main code block's, which BLOBS.sha256 has too for six bodies, and res_sha256, the
+// resource prefix's). The lab runs one model's release (its addresses are translated for that build), so any other .BIN
+// that unpacks cleanly (a newer release, or another body's) is refused here, before anything is cached, with a message
+// that names the .BIN the model needs and, when the main code block is another body's of MODELS, that body; any other
+// refused file is named by what src/fw/identify.mjs finds it to be (another release, a modified container, a bare
+// block, no container). Worker-safe: the reader and the hash come in as arguments.
 import { labBlocks, ContainerRefused } from './olyfw.mjs';
 import { bodyOfDigest, identifyFirmware } from './identify.mjs';
 import { nandSourceAsync, nandExtract, encodeExtract, keptResources } from './nand.mjs';
 import { resPrefix } from './resprefix.mjs';
 import { MODEL, MODEL_INFO } from './model.mjs';
 import { MODELS } from './models.mjs';
+import { giveBack } from '../util/bytes.mjs';
 
 // what a refusal of modified firmware adds: how the lab does run it
 const overlayHint = (id) => (id?.status === 'modified' ? ' (modified firmware runs as a patch overlay on the stock .BIN: the Patch option, node\'s --patch or --main)' : '');
@@ -56,9 +57,10 @@ export async function labFirmware(read, size, createHash, { onBlock = null } = {
   const rom_sha256 = hex(rom.data);
   if (rom_sha256 !== MODEL_INFO.rom_sha256) throw new WrongFirmware('the main code block', rom_sha256, bodyOfDigest(rom_sha256) ? null : await identifyFirmware(read, size, createHash));
   const prefix = resPrefix(res.data, { load: res.block.load });
-  const res_sha256 = hex(prefix);
+  const res_sha256 = hex(prefix), res_full = res.data.length;
+  giveBack(res.data);                                // (labBlocks' own copy, of which the prefix is one)
   checkFirmware(rom_sha256, res_sha256);
-  return { rom: rom.data, rom_tail: rom.tail, res: prefix, rom_sha256, res_sha256, res_full: res.data.length, blocks, res_load: res.block.load };
+  return { rom: rom.data, rom_tail: rom.tail, res: prefix, rom_sha256, res_sha256, res_full, blocks, res_load: res.block.load };
 }
 
 // The NAND the hosts keep for the play bring-up's resource tables (src/lab/resnand.mjs) in the .BIN's place (the

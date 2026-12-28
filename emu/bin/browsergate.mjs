@@ -33,6 +33,7 @@ import { MODEL, MODEL_INFO, LAB_MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs'
 import { MODELS } from '../src/fw/models.mjs';
 import { buildSite, serveSite } from './site.mjs';
 import { startBrowser, BROWSERS, KEYS } from '../host/webdriver.mjs';
+import { KEEP_SENT } from '../host/chrome.mjs';
 import { parseArgs } from '../checks/lib/args.mjs';
 import { exitFor } from '../checks/lib/env.mjs';
 
@@ -92,7 +93,7 @@ const READY = `!!window.__playPage && !!window.__player && document.readyState =
 const SHOOTING = `(() => { const p = window.__playPage, s = p && p.status, d = p && p.drawn; return s && d && s.phase === 'running' && s.gui_name === ${JSON.stringify(SHOOT_NAME)} && d.seq >= 1 ? { gui: s.gui, gui_name: s.gui_name, seq: d.seq, lab_s: s.lab_ns / 1e9, fwstatus: document.getElementById('fwstatus').textContent } : null; })()`;
 const STATE = `(() => { const p = window.__playPage, s = p && p.status, d = p && p.drawn, pl = window.__player; return { phase: s && s.phase, gui: s && s.gui, gui_name: s && s.gui_name, error: s && s.error, seq: d && d.seq, lab_s: s && s.lab_ns / 1e9, fw: document.getElementById('fwstatus').textContent, ovl: document.getElementById('ovl').textContent, events: pl ? pl.events.filter((e) => e.type === 'error' || e.type === 'boot-failed').map((e) => e.message) : null, sent: pl ? pl.sent.slice(-3) : null, log: pl ? pl.log.slice(-3) : null }; })()`;
 // the drawn canvas equals the RGBA the Worker sent for the frame it shows
-const CANVAS = `(() => { const p = window.__playPage, f = window.__player.frame, d = p.drawn; if (!d || !f || d.seq !== f.seq) return null; const c = p.canvasSha16(); return { seq: d.seq, canvas: c, sent: f.rgba_sha16, w: f.w, h: f.h }; })()`;
+const CANVAS = `(() => { const p = window.__playPage, f = window.__player.frame, d = p.drawn; if (!d || !f || d.seq !== f.seq || !f.rgba_sha) return null; const c = p.canvasSha16(); return { seq: d.seq, canvas: c, sent: f.rgba_sha, w: f.w, h: f.h }; })()`;
 const ERRORS = `window.__player ? window.__player.events.filter((e) => e.type === 'error').map((e) => e.message + (e.stack ? ' ' + e.stack.slice(0, 600) : '')) : []`;
 
 async function runBrowser(name) {
@@ -136,6 +137,7 @@ async function runBrowser(name) {
     await shot('player-help');
 
     // ---- the .BIN through the file input, to the shooting screen; the canvas against the frame the Worker sent
+    await S.exec(`return ${KEEP_SENT};`);
     await S.sendKeys(await S.find('#fwfile'), BIN);
     const first = await shooting('from the file input');
     if (!first) return;

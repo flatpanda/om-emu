@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto';
 import { ScpuDev, ScpuMemory } from '../src/lab/scpudev.mjs';
 import { ScpuM4, LINK_HZ } from '../src/lab/scpum4.mjs';
 import { bytesHex } from '../src/util/bytes.mjs';
+import { MODEL } from '../src/fw/model.mjs';
+import { notRun, partNamed } from './testrun.mjs';
 
 const J = JSON.stringify;
 // the system-control task's state byte in the images whose code was read (E143's and E146's are the same image; E147's
@@ -50,11 +52,11 @@ export async function scpuSleepWire() {
   const bad = [], skipped = [];
   let checks = 0;
   const { loadScpuImage } = await import('../checks/lib/env.mjs');
-  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { MODEL_INFO } = await import('../src/fw/model.mjs');
   const ok = (cond, what) => { checks++; if (!cond) bad.push(`${MODEL}: ${what}`); };
   let image = null;
   try { image = loadScpuImage(); } catch (e) { if (!/no SCPU block/.test(e.message)) throw e; skipped.push(e.message); }
-  if (!image) { skipped.push(`${MODEL}: no SCPU image`); return { checks, bad, skipped }; }
+  if (!image) { if (!skipped.length) skipped.push('no SCPU image'); return { checks, bad, skipped }; }
   const lle = MODEL_INFO.scpu_lle, at = STATE_AT.get(lle.sha256);
   const run = (native) => {
     const t = { ns: 0 };
@@ -110,14 +112,14 @@ export async function scpuSleepSession() {
   const { loadImage, loadBlock, loadNand, loadScpuImage } = await import('../checks/lib/env.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
-  const { MODEL, MODEL_INFO } = await import('../src/fw/model.mjs');
+  const { MODEL_INFO } = await import('../src/fw/model.mjs');
   const { BOARD } = await import('../src/fw/board.mjs');
   const { scpuSleepOf } = await import('../src/lab/power.mjs');
   const { EXPECTED_ERRLOG } = await import('../src/lab/display.mjs');
   const ok = (cond, what) => { checks++; if (!cond) bad.push(`${MODEL}: ${what}`); };
   let scpuImage = null;
   try { scpuImage = loadScpuImage(); } catch (e) { if (!/no SCPU block/.test(e.message)) throw e; skipped.push(e.message); }
-  if (!scpuImage) { skipped.push(`${MODEL}: no SCPU image`); return { checks, bad, skipped }; }
+  if (!scpuImage) { if (!skipped.length) skipped.push('no SCPU image'); return { checks, bad, skipped }; }
   const base = { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 };
   const f = scpuSleepOf(base.rom, BOARD.scpu_link.ready.pin);
   const run = (native) => {
@@ -172,12 +174,14 @@ export async function scpuSleepSession() {
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   const only = process.argv[2];
+  partNamed(only, ['wire', 'session']);
   let n = 0;
   for (const [name, fn, title] of [['wire', scpuSleepWire, 'the sub-CPU\'s sleep and wake on the link'], ['session', scpuSleepSession, 'the MN\'s sleep and wake of the sub-CPU']]) {
     if (only && only !== name) continue;
     const { checks, bad, skipped } = await fn();
     bad.forEach((x) => console.log('  ', x));
-    console.log(`${title}: ${checks - bad.length}/${checks}${skipped.length ? `, SKIPPED: ${skipped.join('; ')}` : ''}`);
+    console.log(`${title}: ${checks - bad.length}/${checks}`);
+    skipped.forEach((x) => notRun(`${title} on ${MODEL}`, x));
     n += bad.length;
   }
   process.exit(n ? 1 : 0);

@@ -45,6 +45,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
+import { partNamed } from './testrun.mjs';
+import { testCards } from '../checks/lib/cardenv.mjs';
 
 const J = path.resolve(new URL('..', import.meta.url).pathname);
 const REPO = path.dirname(J);
@@ -431,7 +433,7 @@ export async function nvramHost() {
   fs.mkdirSync(home, { recursive: true });
   process.env.OM_CHECK_OUT = out;
   const { Play } = await import('../checks/lib/playhttp.mjs');
-  const env = { ...process.env, HOME: home };
+  const env = { ...testCards(), HOME: home };
   delete env.OM_EMU_NVRAM;
   const file = path.join(home, '.om-emu/nvram-E143.json');
   const bytes = (f) => (fs.existsSync(f) ? fs.readFileSync(f).toString('base64') : null);
@@ -557,14 +559,17 @@ export async function nvramHost() {
 
   // 6. a settings file that cannot be written while the player runs: said once, the camera runs on, and the end's try
   // keeps what it set
-  const hard = path.join(out, 'hard/n.json');
+  // (a directory with something in it in the file's place, as fileUnits: root too cannot write there)
+  const hard = path.join(out, 'hard/n.json'), aside = `${hard}.aside`;
+  const block = () => { if (fs.existsSync(hard)) fs.renameSync(hard, aside); fs.mkdirSync(path.join(hard, 'x'), { recursive: true }); };
+  const unblock = () => { fs.rmSync(hard, { recursive: true, force: true }); if (fs.existsSync(aside)) fs.renameSync(aside, hard); };
   pl = await open('unwritable', ['--nvram', hard]);
   try {
-    if (process.getuid?.() !== 0) fs.chmodSync(path.dirname(hard), 0o500);
+    block();
     await visit(pl);
     const st = await pl.status(), said = pl.lines.filter((l) => l.startsWith(`play: the settings were not kept in ${hard}: `));
-    ok(st.phase === 'running' && (process.getuid?.() === 0 || said.length === 1), `a save that fails: ${st.phase}, ${JSON.stringify(said)}`);
-  } finally { fs.chmodSync(path.dirname(hard), 0o700); ok(await pl.close() === 0, 'the session with a failed save exits 0'); }
+    ok(st.phase === 'running' && said.length === 1, `a save that fails: ${st.phase}, ${JSON.stringify(said)}`);
+  } finally { unblock(); ok(await pl.close() === 0, 'the session with a failed save exits 0'); }
   pl = await open('unwritable-next', ['--nvram', hard]);
   try { ok(await store(pl) === d1, 'the settings of the failed save are kept at the end'); } finally { await pl.close(); }
 
@@ -572,12 +577,12 @@ export async function nvramHost() {
   const kept2 = bytes(hard);
   pl = await open('unwritable-end', ['--nvram', hard]);
   try {
-    if (process.getuid?.() !== 0) fs.chmodSync(path.dirname(hard), 0o500);
+    block();
     await pl.token_(`SET:${SID}=84`);
     await pl.key('menu'); await pl.token_('WAIT:1000'); await pl.key('menu'); await pl.token_('WAIT:1500');
-  } finally { await pl.close(); fs.chmodSync(path.dirname(hard), 0o700); }
+  } finally { await pl.close(); unblock(); }
   const lost = pl.lines.filter((l) => /^play: the settings were not kept in .*: what they were changed to since the last save is lost$/.test(l));
-  ok(process.getuid?.() === 0 || (lost.length === 1 && bytes(hard) === kept2), `a write that fails at the end too: ${JSON.stringify(pl.lines.slice(-3))}`);
+  ok(lost.length === 1 && kept2 !== null && bytes(hard) === kept2, `a write that fails at the end too: ${JSON.stringify(pl.lines.slice(-3))}`);
 
   // 7. an --out directory used again: the second run's log alone, and nothing of what the first one started from
   const again = path.join(out, 'again'), names = () => fs.readdirSync(again).sort().join();
@@ -592,6 +597,7 @@ export async function nvramHost() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'lab', 'power', 'shot', 'body', 'host']);
   let failed = 0;
   for (const [name, f] of [['units', nvramUnits], ['lab', nvramSessions], ['power', nvramPowerSession], ['shot', nvramShotSession], ['body', nvramBodySession], ['host', nvramHost]]) {
     if (which !== name && (which !== 'all' || name === 'body')) continue;

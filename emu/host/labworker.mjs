@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { workerData, parentPort } from 'node:worker_threads';
-import { loadImage, loadBlock, loadNand, loadNandBin, loadRomTail, createHash, scpuEnv, patchedFirmware } from '../checks/lib/env.mjs';
+import { strictLine } from '../src/lab/strict.mjs';
+import { loadImage, loadBlock, loadNand, loadNandBin, loadRomTail, createHash, scpuEnv, strictEnv, patchedFirmware } from '../checks/lib/env.mjs';
 import { boardKnows } from '../src/fw/board.mjs';
 import { Player } from '../src/lab/player.mjs';
 import { PortQueue, F_KILL } from './portqueue.mjs';
@@ -77,8 +78,10 @@ const env = {
   ...secondCard(process.env.OM_EMU_CARD2, process.env.OM_EMU_CARD2_SIZE, cardFile, note),
   // OM_EMU_SCPU=native: the sub-CPU's own firmware in S-SCPUDEV's place, on E143, E146 and E147 (menu.mjs scpu_native)
   ...scpuEnv(),
+  ...strictEnv(),                    // OM_STRICT=1 or cache: the strict mode, one log for the player's life (src/lab/strict.mjs)
   cardView: CARD_VIEW,               // the Card panel's reads of the card's files (web/cardfiles.mjs, refs/fat.mjs)
 };
+if (env.strict) note(`strict mode on (OM_STRICT=${process.env.OM_STRICT}): what it finds is under strict in the status, and said at the end`);
 const memSample = createMemSampler(process.env.OM_HOST_MEM, wallClock, { isolate: 'worker' });
 let pl = null;
 try {
@@ -90,6 +93,7 @@ try {
   }
   // what a file did not take is tried once more at the end; what is lost then is said (host/nvram.mjs, host/card.mjs)
   try { pl.run(); } finally {
+    if (env.strict) note(strictLine(env.strict.doc()));
     const why = nvram?.flush() ?? null;
     if (why !== null) note(`${why}: what they were changed to since the last save is lost`);
     for (const card of [env.card, env.card2]) {

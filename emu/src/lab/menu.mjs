@@ -16,8 +16,8 @@ import { EXEC_SLOTS, GUI_GUARDS, KIND3_RECORD, NRECORDS, REGISTRY, STRIDE, Engin
 import { RTOS } from './rtos.mjs';
 import { ScpuDev, ScpuMemory, SCAN_IDLE } from './scpudev.mjs';
 import { ScpuLink, PER_SCPU_TASK } from './scpulink.mjs';
-import { ValueError, RuntimeError, AssertionError } from './errors.mjs';
-import { packRegs, sectionsFact } from './sim.mjs';
+import { ValueError, RuntimeError } from './errors.mjs';
+import { sectionsFact } from './sim.mjs';
 import { show } from '../util/show.mjs';
 import { pack, unpack, unpackFrom, bytesHex } from '../util/bytes.mjs';
 import { hex, hexDigits as fx, hex8 as h8, hex4 as h4 } from '../util/hex.mjs';
@@ -270,6 +270,22 @@ export const SASIC_SLAVE_NAMES = ['SASIC_SLAVE', 'SYS_SASIC_SLAVE'];
 const TTS_DMT = 0x10;
 const RT = IMAGE_BASE;
 const u16i = (img, a) => img[a - RT] | img[a - RT + 1] << 8;
+// The last index sendEvent takes from the event map EV_MAP, read from its own bound: `cmp imm16,d0; ble` over a return,
+// then `cmp 1,d0; bge` over another (fa c8 lo hi, c3 05 df f0, a byte, a0 01 c2) before the lookup. E143 334, after
+// 0x5115b2a5; the other bodies' maps are shorter or longer (209 on E120 to 344 on E147 and E148; found once on each of
+// the 19, X), and what follows a map is other data, so nothing may be looked up past it.
+const EVENT_BOUND = [0xfa, 0xc8, null, null, 0xc3, 0x05, 0xdf, 0xf0, null, 0xa0, 0x01, 0xc2], EVENT_BOUND_SPAN = 0x60;
+const eventMapLasts = new WeakMap();
+export function eventMapLast(image) {
+  let last = eventMapLasts.get(image);
+  if (last !== undefined) return last;
+  const at = runtime(SEND_EVENT) - RT, found = [];
+  for (let o = at; o < at + EVENT_BOUND_SPAN; o++) if (EVENT_BOUND.every((b, k) => b === null || image[o + k] === b)) found.push(o);
+  if (found.length !== 1) throw new MenuError(`sendEvent ${h8(SEND_EVENT)}: ${found.length} bounds of its event map in its first ${EVENT_BOUND_SPAN} bytes, want one`);
+  last = image[found[0] + 2] | image[found[0] + 3] << 8;
+  eventMapLasts.set(image, last);
+  return last;
+}
 const u32i = (img, a) => { const o = a - RT; return (img[o] | img[o + 1] << 8 | img[o + 2] << 16 | img[o + 3] << 24) >>> 0; };
 const latin1 = (b) => { let s = ''; for (const c of b) s += String.fromCharCode(c); return s; };
 const cstrBytes = (b) => { const z = b.indexOf(0); return z < 0 ? b : b.subarray(0, z); };
@@ -377,7 +393,12 @@ export class MenuLab extends T.TextDisplayLab {
   // ---- hook helpers
   on_stub(name) {
     super.on_stub(name);
-    if (!name.startsWith('obs-')) this.stub_hits.add([this.phase, name, this.in_display_run() ? 'display' : 'gui']);
+    if (name.startsWith('obs-')) return;
+    if (this.hit_texts?.phase !== this.phase) this.hit_texts = { phase: this.phase, gui: new Map(), display: new Map() };
+    const run = this.in_display_run() ? 'display' : 'gui', key = [this.phase, name, run], texts = this.hit_texts[run];
+    let text = texts.get(name);
+    if (text === undefined) texts.set(name, text = JSON.stringify(key));
+    this.stub_hits.add(key, 1, text);
   }
   // Let the hooked instruction at r.pc run natively once (a step ignores breakpoints).
   passthrough(r) { this.sim.run([], true); }
@@ -466,10 +487,13 @@ export class MenuLab extends T.TextDisplayLab {
     const standIns = BOARD.display_wait_stand_ins;
     const frameWord = standIns ? fact('display.frame_wait', null) ?? null : null, frameFlag = frameWord === null ? null : this._queue(frameWord);
     this.vsync_ids = vsync;
-    const scoped = (name, stub, useStub) => (hle, r) => {
-      if (useStub(r)) { this.route_log.add([name, 'stand-in']); return stub(hle, r); }
-      this.route_log.add([name, 'native']);
-      this.passthrough(r);
+    const scoped = (name, stub, useStub) => {
+      const ours = [name, 'stand-in'], native = [name, 'native'], oursText = JSON.stringify(ours), nativeText = JSON.stringify(native);
+      return (hle, r) => {
+        if (useStub(r)) { this.route_log.add(ours, 1, oursText); return stub(hle, r); }
+        this.route_log.add(native, 1, nativeText);
+        this.passthrough(r);
+      };
     };
     for (const [address, name] of RTOS) {
       if (name === 'OlyEvWt') this.wrap(address, (stub) => {
@@ -515,8 +539,10 @@ export class MenuLab extends T.TextDisplayLab {
             return;
           }
           // S-IRQFIRST: a wait in a display run takes the interrupts the lab's devices present before it runs natively.
-          // The lab accepts a native interrupt only at the idle point (the gate at IDLE_DONE), where the camera takes it
-          // when presented: a device modelled as done at once (the VSC serial engine, src/dev/vsc.mjs) presents its
+          // The lab accepts a native interrupt at every instruction boundary PSW allows (since 2026-12-02; until then only
+          // at the idle point) but not in the harness's stub code (H-IRQSTUB), and inside a display run the harness still
+          // delivers what the camera takes when presented: a device modelled as done at once (the VSC serial engine,
+          // src/dev/vsc.mjs) presents its
           // completion before the wait for the flag its ISR sets, so on the camera the flag is set first (I). Natively
           // the wait would dispatch to a ready task first (E142's DISPLAY cmd 26 waits for the serial engine's flag,
           // which the VSC ISR's INTST1 bit-15 branch sets, D; the application task the sender had made ready then read
@@ -525,7 +551,7 @@ export class MenuLab extends T.TextDisplayLab {
             this.route_log.add([name, 'S-IRQFIRST']);
             const saved = { ...r };
             this.kernel.deliver();
-            if (this.sim.packet('G' + packRegs(saved)) !== 'OK') throw new AssertionError('');
+            this.sim.put_registers(saved);
             r = saved;
           }
           inner(hle, r);
@@ -1271,7 +1297,10 @@ export class MenuLab extends T.TextDisplayLab {
     }
     return d.keys;
   }
-  get(sid) { return this.call(GETTER, { d0: sid }, null, null, 20000).d0; }
+  get(sid) { return this.call(GETTER, { d0: sid }, null, null, 20000, null, this.asleep_at()).d0; }
+  // where a read of the settings runs while CPU 0 sleeps (H-SUSPEND): a nested run's free slot, as the sleep's own calls
+  // are open on the others; the interrupts are off then and stay so, and the readers use RAM alone. Else null
+  asleep_at() { return this.asleep != null ? [D.TASK_CALLERS[0], D.TASK_STACKS[0]] : null; }
   // S-PERSIST: raw property write 0x503ee412(id, value) before the GUI exists.
   persist(sid, value, why) {
     if (this.phase !== 'store' && this.phase !== 'persist') throw new MenuError(`S-PERSIST ${sid}=${value} in phase ${this.phase}: only before GUI creation`);
@@ -1350,6 +1379,12 @@ export class MenuLab extends T.TextDisplayLab {
   }
   state_name(s) { return `${h4(s)} ` + (this.state_names.get(s) ?? '?'); }
   message_for(index) { return u16i(this.image, EV_MAP + 8 * index + 4); }
+  // the last index of the build's event map, and the first index whose message is `message` (null: the map has none)
+  get event_last() { return eventMapLast(this.image); }
+  index_for(message) {
+    for (let i = 1; i <= this.event_last; i++) if (this.message_for(i) === message) return i;
+    return null;
+  }
   // ---- settings reads
   // The settings read behind API vtable +12: with the native store every read runs the firmware getter; with the empty
   // store (S-STORE) inputs and seeds are answered here, every other read runs the getter on the empty store.

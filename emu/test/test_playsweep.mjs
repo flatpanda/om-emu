@@ -4,9 +4,10 @@
 //                     presses, PLAY that does not leave playback, a stopped session; a known failure passes, a row of
 //                     KNOWN that no longer fails is a failure itself
 //   playSweepSession  (firmware) on the body of OM_EMU_MODEL, its default --camapp: two shots, then PATHS: LEFT, RIGHT
-//                     and INFO's round, the index view and back, the magnified view, OK and
-//                     MENU, Delete and back, each path left by PLAY; last the view behind the index view. After each key the GUI's state is one of LISTED. A
-//                     state whose frame and name stay for two presses in a row takes no key. The failures are KNOWN's, no more and no fewer. On the bodies with the play
+//                     and INFO's round, the index view and back, the magnified view, OK and MENU, Delete and back, each
+//                     path left by PLAY; last the view behind the index view. After each key the GUI's state is one of
+//                     LISTED. A state whose frame and name stay for two presses in a row takes no key. OPENED's views
+//                     have each opened. The failures are KNOWN's, no more and no fewer. On the bodies with the play
 //                     module native (E143, E146, E147) the session's record names no unanswered request
 //   playSweepControl  request 26 ended as before 4.8.47 (the mutant index-kind2): the sweep fails by the state's name
 //   node emu/test/test_playsweep.mjs [--units | --control]      (exit 1 on a failure)
@@ -20,6 +21,9 @@ const SHOOTING = /^SS_COMMON\/ID_ST_CA_REQ_DISP$/;
 // the states a key may leave the GUI in, by name
 export const LISTED = [SHOOTING, /^SS_PLAY_SINGLE\/ID_ST_(DISP_(SIMPLE|DETAIL|OFF|HISTOGRAM|HILIGHT_SHADOW)|ZOOM_MODE\d)$/, /^SS_PLAY_INDEX\/ID_ST_(INDEX|CALENDAR)_DISPLAY$/,
   /^SS_MENU_MAIN\/ID_ST_WIZARD_MENU_ENTRY$/, /^SS_MENU\/ID_ST_MENU$/];
+// the views PATHS opens on every body: a key that does nothing leaves the GUI in a listed state
+export const OPENED = [['the index view', /^SS_PLAY_INDEX\/ID_ST_INDEX_DISPLAY$/], ['the magnified view', /^SS_PLAY_SINGLE\/ID_ST_ZOOM_MODE\d$/],
+  ['the calendar', /^SS_PLAY_INDEX\/ID_ST_CALENDAR_DISPLAY$/]];
 // Known failures, exact (2026-12-24, X on the 19 bodies): body -> {the judge's words: why}. A request that a stand-in
 // answers later leaves its body's list below
 const WHY = {
@@ -109,11 +113,11 @@ async function sweep(mutant = undefined) {
 export async function playSweepSession({ verbose = false } = {}) {
   const { MODEL, steps, taken, unanswered, summary } = await sweep(), bad = held(judge(steps), KNOWN[MODEL]).map((x) => `${MODEL}: ${x}`);
   if (verbose) for (const x of steps) console.log(`   ${x.path} ${x.token}: ${x.gui} ${x.frame?.slice(0, 8)} ${x.error} ${JSON.stringify(x.unanswered)}`);
-  if (!steps.some((x) => x.gui === 'SS_PLAY_INDEX/ID_ST_INDEX_DISPLAY')) bad.push(`${MODEL}: the index view never opened`);
+  for (const [what, re] of OPENED) if (!steps.some((x) => re.test(x.gui ?? ''))) bad.push(`${MODEL}: ${what} never opened`);
   if (taken !== 2) bad.push(`${MODEL}: ${taken} pictures on the card, want 2`);
   if (JSON.stringify(unanswered) !== JSON.stringify(summary.play_unanswered ?? {})) bad.push(`${MODEL}: the status document's unanswered requests ${JSON.stringify(unanswered)}, the summary's ${JSON.stringify(summary.play_unanswered)}`);
   if (NATIVE.has(MODEL) && summary.play_unanswered !== undefined) bad.push(`${MODEL}: the play module is native and the summary names unanswered requests: ${JSON.stringify(summary.play_unanswered)}`);
-  return { checks: steps.length + 4, bad, model: MODEL, unanswered: summary.play_unanswered ?? {} };
+  return { checks: steps.length + 3 + OPENED.length, bad, model: MODEL, unanswered: summary.play_unanswered ?? {} };
 }
 export async function playSweepControl() {
   const { MODEL, steps } = await sweep('index-kind2'), found = judge(steps), want = 'SS_PLAY_INDEX/ID_ST_INDEX_PREPARE takes no key';

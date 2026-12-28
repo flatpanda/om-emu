@@ -90,6 +90,13 @@ export function playIndexUnits() {
   eq([c.start, c.end, c.date(0), c.date(c.position), c.image(c.position), c.image(6)], [1, 30, [2021, 10, 31], [2021, 11, 5], 1, null], "the calendar's month and a day's first picture");
   throws(() => c.move(5, 31), 'a position outside the month');
   throws(() => new CalendarPage([null], 0), 'no dates');
+  // a directory entry with the date 0, and 31 February: no date, so they make no month, and every control ends on a day
+  const odd = [[1980, 0, 0], [2022, 2, 31], [2022, 5, 9]];
+  for (const image of [0, 1, 2]) {
+    const p = new CalendarPage(odd, image), seen = [2, 3, 4, 0, 1, 4].map((k) => { p.move(k); return p.position; });
+    eq([p.months, new CalendarPage(odd, image).position, seen.every(Number.isInteger)], [[12 * 2022 + 4], 8, true], `the calendar opened at picture ${image + 1} of one with a date`);
+  }
+  throws(() => new CalendarPage(odd.slice(0, 2), 0), 'dates that are no days');
   return { checks, bad };
 }
 

@@ -7,7 +7,6 @@
 //   node emu/checks/check_liveview.mjs [--seed N] [--write-notes | --only G3,G5] [--kernel native|none]
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { REPO, FIXTURES, labEnv, loadImage, runMain, SystemExit } from './lib/env.mjs';
 import { parseArgs } from './lib/args.mjs';
 import { newRandom } from './lib/rngtape.mjs';
@@ -24,6 +23,7 @@ import { show, asText } from '../src/util/show.mjs';
 import { pack } from '../src/util/bytes.mjs';
 import { hex } from '../src/util/hex.mjs';
 import * as LV from '../refs/liveview.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const NOTES_FILE = path.join(FIXTURES, 'check_liveview_notes.txt');
 const OUT = process.env.OM_CHECK_OUT ? path.resolve(process.env.OM_CHECK_OUT) : path.join(REPO, 'emu/out/checks/js/manual');
@@ -808,7 +808,7 @@ export function main(argv) {
       const text = rows.map(([k, b, s]) => `${k} x 0x${hx(s)} at ${h8(b)}`).join(', ');
       console.log(`G1 bus map and window: ${n} checks (table 0x602c2d61 = ${text}; 0x50036da4 return and 0x98100058 by `
         + 'the spec formulas, restore 0x17161514; segments 0x14/0x15/0x16 = CPU 0xa0/0xa8/0xb0 DRAM; bus-only '
-        + 'RAM at 0x98d4d800 not aliased to DRAM; unbacked segment 0x17, offset 0x5c, byte 0 changed, '
+        + 'RAM at 0x98d4d800 not aliased to DRAM; the reset segment 0x17 is DRAM and loads; unbacked segment 0x12, offset 0x5c, byte 0 changed, '
         + 'a 0 to 0x9810004c all fault)');
     }
     if (run('G2')) console.log('G2 VSC DMA map: ' + g2_dma_map(seed).join('; '));
@@ -829,4 +829,4 @@ export function main(argv) {
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) runMain('check_liveview.mjs', main);
+if (import.meta.url === mainUrl()) runMain('check_liveview.mjs', main);

@@ -21,6 +21,7 @@ import { IMAGE_BASE } from '../fw/model.mjs';
 import { callAt } from '../fw/facts-scan.mjs';
 import { runtime } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
+import { u16, u32 } from '../util/bytes.mjs';
 
 export const BOUND_NS = 5e9;
 export const WAIT_KINDS = { 1: 'wake-up', 4: 'semaphore', 8: 'event flag', 0x40: 'message box', 0x80: 'mutex', 0x100: 'data queue (send)', 0x200: 'data queue' };
@@ -42,9 +43,9 @@ export class AppWait {
   wait(id) {
     const p = this.tcb(id);
     if (!p) return null;
-    const b = this.read(p, 40), v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-    if ((v.getUint16(TCB_STATE, true) & 0xf) !== WAI || v.getUint32(TCB_TICKS, true) !== 0) return null;
-    return { kind: v.getUint16(TCB_WAIT_KIND, true), id: v.getUint16(TCB_WAIT_ID, true), sp: v.getUint32(TCB_SP, true) };
+    const b = this.read(p, 40);
+    if ((b[TCB_STATE] & 0xf) !== WAI || u32(b, TCB_TICKS) !== 0) return null;
+    return { kind: u16(b, TCB_WAIT_KIND), id: u16(b, TCB_WAIT_ID), sp: u32(b, TCB_SP) };
   }
   look() {
     const at = this.now();

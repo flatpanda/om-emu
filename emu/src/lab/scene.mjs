@@ -29,7 +29,8 @@
 
 import { stepOf } from './lenses.mjs';
 import { NORMAL, rootNoise, blotches } from './scenenoise.mjs';
-import { PARK, PARK_EXTENTS, isPark, parkStrip } from './scenepark.mjs';
+import { PARK, PARK_EXTENTS } from './scenepark.mjs';
+import { RACE, RACE_EXTENTS, RACERS } from './scenerace.mjs';
 import { FocusMerge, stackWindow } from './focusstack.mjs';
 import { SURROUND, photoDoc, photoKept, photoKey, drawPhoto } from './scenephoto.mjs';
 import { DRAWN, drawnFor } from './scenesubjects.mjs';
@@ -59,11 +60,14 @@ const PRESETS = {
     { name: 'background', depth_m: 3, speed: 0, pattern: 'chart' },
   ],
   // two motorcycles with their riders, one farther away and to the left, both moving: several subjects of one kind,
-  // each with a part (the rider's helmet) for subject detection
+  // each with a part (the rider's helmet) for subject detection; the track is under both (layersByDepth), and last in the
+  // list, after the added subjects too (putSubject), so that every other layer has the number it had before there was a
+  // track: a session's log and a script change a layer by its number
   race: [
     { name: 'background', depth_m: 200, speed: 0, pattern: 'sky' },
-    { name: 'far', depth_m: 14, speed: 3, x_m: -2.4, pattern: 'racer' },
+    { name: 'far', depth_m: 14, speed: 3, x_m: -2.4, pattern: 'chaser' },
     { name: 'near', depth_m: 8, speed: 4, x_m: 1.2, pattern: 'racer' },
+    { name: 'track', depth_m: 12, speed: 0, pattern: 'track', ground: true },
   ],
   // a grey card over the whole frame, every part at the scene's level: each metering mode reads the same
   grey: [
@@ -83,6 +87,7 @@ export function defaultScene() {
     // (exposure.noise: 'off': frames without the sensor's noise; absent: with it)
     // (meter: 'frame': the camera meters the frame itself, S-METER; without it, 'ev', it reads the scene's EV)
     // (hot_pixels: true: a still has the lab's hot pixels, A-HOTPIX-1, hotpix.mjs)
+    // (light: the colour temperature of the scene's light in K, A-SCENELIGHT-1; absent: a picture has no cast)
     lens: { focal_mm: 25, aperture: 2.8, focus_m: 8, max_aperture: 1.2, min_aperture: 22 },
     exposure: { mode: 'auto', shutter_s: 1 / 125, iso: 200, comp_ev: 0 },
     af_point: [0.5, 0.5],                     // where S1's focus stand-in measures, as a fraction of the frame
@@ -160,6 +165,7 @@ export function applySceneChange(scene, change, t_s = 0) {
     else if (k === 'aperture') s.lens.aperture = s.lens.mount ? num(v, 0.7, 64, 'aperture') : num(v, s.lens.max_aperture, s.lens.min_aperture, 'aperture');
     else if (k === 'focus_m') { s.lens.focus_m = num(v, MIN_FOCUS_M, 10000, 'focus_m'); s.af = 'idle'; }
     else if (k === 'hot_pixels') { if (v !== 'on' && v !== 'off' && typeof v !== 'boolean') throw new RangeError(`scene: hot_pixels ${JSON.stringify(v)}: on or off`); if (v === 'on' || v === true) s.hot_pixels = true; else delete s.hot_pixels; }
+    else if (k === 'light') { const K = v === 'neutral' ? null : kelvinOf(v); if (K === null) delete s.light; else s.light = K; }
     else if (k === 'meter') { if (v !== 'ev' && v !== 'frame') throw new RangeError(`scene: meter ${JSON.stringify(v)}: ev or frame`); if (v === 'ev') delete s.meter; else s.meter = v; }
     else if (k === 'mode') { if (v !== 'auto' && v !== 'manual') throw new RangeError(`scene: mode ${JSON.stringify(v)}: auto or manual`); s.exposure.mode = v; }
     else if (k === 'shutter_s') s.exposure.shutter_s = num(v, 1 / 32000, 60, 'shutter_s');
@@ -230,19 +236,27 @@ function putSubject(s, change, t_s) {
   const depth_m = v.depth_m ?? clamp(+(Math.max(X1 - X0, (Y1 - Y0) / 0.75) * s.lens.focal_mm / (sw * SUBJECT_SHARE)).toPrecision(3), MIN_FOCUS_M, 10000);
   const width = sw * depth_m / s.lens.focal_mm, [u, w] = v.at ?? SUBJECT_AT;
   const same = s.layers.filter((l) => l.subject === kind).length, { face } = DRAWN[kind], [mx, my] = face && Y1 - Y0 > width * 0.75 ? face.middle : [0, 0];
-  s.layers.push({ name: same ? `${kind} ${same + 1}` : kind, depth_m, speed, pattern: kind, subject: kind,
+  // (before the ground, which stays the last of the list: PRESETS.race)
+  const ground = s.layers.findIndex((l) => l.ground);
+  s.layers.splice(ground < 0 ? s.layers.length : ground, 0, { name: same ? `${kind} ${same + 1}` : kind, depth_m, speed, pattern: kind, subject: kind,
     x_m: v.x_m ?? mm((u - 0.5) * width - mx - speed * t_s), y_m: v.y_m ?? mm((0.5 - w) * width * 0.75 - my) });
 }
 // The layers from the farthest to the nearest: as they are listed, until the scene has a subject of its own; then by
-// their distances, the first (the background, which fills the frame) at the bottom
+// their distances, the first (the background, which fills the frame) at the bottom. A layer that is the ground others
+// stand on (ground: true, the race's track) comes next after it, whatever its distance: it shows what lies nearer and
+// farther than that too
 export function layersByDepth({ layers }) {
-  if (!layers.some((l) => l.subject)) return layers;
-  return [layers[0], ...layers.slice(1).sort((a, b) => b.depth_m - a.depth_m)];
+  if (!layers.some((l) => l.subject || l.ground)) return layers;
+  const [under, over] = [true, false].map((is) => layers.slice(1).filter((l) => !!l.ground === is));
+  return [layers[0], ...under, ...(layers.some((l) => l.subject) ? over.sort((a, b) => b.depth_m - a.depth_m) : over)];
 }
 // How far a moving layer goes until it comes round again (m), where the frame is `width` m wide on it: 1.25 frame widths,
-// and an added subject at least the frame's width and its own, so that it is never cut nor there twice. A copy is drawn from half of
+// and an added subject, or one of the race's motorcycles, at least the frame's width and its own, so that it is never cut nor there twice. A copy is drawn from half of
 // that before the pattern's middle to half of it after (onRound, a place X m to the right of the middle)
-const roundOf = (layer, width) => (layer.subject ? Math.max(width * 1.25, width + 2 * Math.max(-DRAWN[layer.subject].extent[0], DRAWN[layer.subject].extent[2])) : width * 1.25);
+export const roundOf = (layer, width) => {
+  const own = layer.subject ? DRAWN[layer.subject].extent : Object.hasOwn(RACERS, layer.pattern) ? RACE_EXTENTS[layer.pattern][0] : null;
+  return own ? Math.max(width * 1.25, width + 2 * Math.max(-own[0], own[2])) : width * 1.25;
+};
 const onRound = (X, span) => ((X % span) + span * 1.5) % span - span / 2;
 // After a change of the speed, the distance or the focal length: an added subject that moves or moved goes on from where
 // the scene before, `from`, showed it at lab time t_s, however often it had gone round
@@ -309,7 +323,7 @@ export function exposureOf(scene) {
   const N = cam ? cam.aperture : scene.lens.aperture, iso = cam ? cam.iso : scene.exposure.iso;
   const ideal = N * N / (2 ** scene.ev * iso / 100) * 2 ** comp_ev;
   const t = cam ? cam.shutter_s : mode === 'auto' ? clamp(ideal, ...LIVE_VIEW_SHUTTER) : scene.exposure.shutter_s;
-  const exposure = 2 ** scene.ev * t * (iso / 100) / (N * N);
+  const exposure = 2 ** scene.ev * t * (iso / 100) / (N * N) * 2 ** (cam?.ease ?? 0);    // (ease: on its way to the plan's, S-AESMOOTH)
   const ev = Math.log2(exposure);
   return { shutter_s: t, aperture: N, iso, exposure, ev_offset: ev, clipped: ev < -2 ? 'under' : ev > 2 ? 'over' : null, ...(scene.exposure.noise ? { noise: scene.exposure.noise } : {}) };
 }
@@ -336,24 +350,16 @@ export function cocMm(lens, z) {
 
 // ---- patterns: reflectance [r, g, b] in 0..1 and opacity, at world coordinates (m) on the layer's plane, written
 // into o[0..3] (r, g, b, opacity; a transparent point writes 0, 0, 0, 0). They write into a caller's buffer rather
-// than return arrays: renderFrame calls them once per pixel per layer, and the park's a row at a time (parkStrip, the
+// than return arrays: renderFrame calls them once per pixel per layer, and one that has a `strip` a row at a time (the
 // same result). A fourth argument, the size of a pixel there (m; none: a point), is for those that draw finer than that.
-const MID_GREY = 0.18;                           // the reflectance of the scene's level: what EV100 is measured on
+export const MID_GREY = 0.18;                           // the reflectance of the scene's level: what EV100 is measured on
 const put = (o, r, g, b, a) => { o[0] = r; o[1] = g; o[2] = b; o[3] = a; };
 // (Math.hypot, slow, only inside the circle's square: a hypotenuse is no shorter than a side)
 const disc = (dx, dy, r) => Math.abs(dx) < r && Math.abs(dy) < r && Math.hypot(dx, dy) < r;
 const ring = (X, Y, cx, cy, r0, r1) => { const dx = X - cx, dy = Y - cy; return disc(dx, dy, r1) && Math.hypot(dx, dy) > r0; };
 export const PATTERNS = {
   ...PARK,                                       // sky, trees, post, rider, ball (scenepark.mjs)
-  // a motorcycle with its rider, side on: two tyres, the fairing, the rider's suit and helmet (its visor dark)
-  racer(X, Y, o) {
-    if (ring(X, Y, -0.7, -1.28, 0.2, 0.32) || ring(X, Y, 0.7, -1.28, 0.2, 0.32)) return put(o, 0.06, 0.06, 0.06, 1);      // the tyres
-    if (disc(X - 0.22, Y + 0.12, 0.15)) return Y > -0.15 && Y < -0.06 && X > 0.24 ? put(o, 0.08, 0.08, 0.1, 1) : put(o, 0.92, 0.92, 0.9, 1);
-    if ((X / 0.75) ** 2 + ((Y + 0.98) / 0.24) ** 2 < 1) return put(o, 0.9, 0.55, 0.08, 1);
-    if (Math.abs(X + 0.05) < 0.2 && Y > -0.85 && Y < -0.26) return put(o, 0.12, 0.15, 0.4, 1);
-    if (Y < -1.6) return put(o, 0.32, 0.3, 0.28, 1);
-    put(o, 0, 0, 0, 0);
-  },
+  ...RACE,                                       // racer, chaser, track (scenerace.mjs)
   chart(X, Y, o) {
     const sq = (Math.floor(X * 10 + 100) + Math.floor(Y * 10 + 100)) % 2;
     const ramp = clamp((X + 0.6) / 1.2, 0, 1);
@@ -370,11 +376,11 @@ export const PATTERNS = {
 
 // Where a pattern can be opaque: rectangles [X0, Y0, X1, Y1] (m, the pattern's coordinates, a centimetre wider than the
 // shapes above) outside which it is transparent, so renderFrame does not ask it there. None: opaque everywhere.
-const INF = Infinity, GROUND = [-INF, -INF, INF, -1.6];
+const INF = Infinity;
 export const EXTENTS = {
   ...PARK_EXTENTS,
-  racer: [[-1.03, -1.61, 1.03, 0.04], GROUND],
-  ...Object.fromEntries(Object.entries(DRAWN).map(([k, { extent: e }]) => [k, [[e[0] - 0.01, e[1] - 0.01, e[2] + 0.01, e[3] + 0.01]]])),
+  ...RACE_EXTENTS,
+  ...Object.fromEntries(Object.entries(DRAWN).map(([k, { extent, pattern: { reach } }]) => [k, [extent.map((v, i) => v + (i < 2 ? -reach : reach))]])),
 };
 
 // Separable box blur of radius r >= 0.5 (pixels, fractional by blending) of a w x h float plane, src into dst: along x
@@ -448,7 +454,7 @@ function buffers(w, h) {
 // core, for the bottom layer: the part [x0, y0, x1, y1] of the frame that is asked for (seenOf). It is drawn with the
 // blur's reach round it, and only the part itself is right then.
 function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR, [ox, oy, part], core = null) {
-  const { planes, line } = buf, pat = PATTERNS[layer.pattern], park = isPark(layer.pattern) && pat === PARK[layer.pattern], px = new Float64Array(4);
+  const { planes, line } = buf, pat = PATTERNS[layer.pattern], px = new Float64Array(4);
   // wrap moving layers so they keep crossing the frame
   const span = roundOf(layer, w * mPerPx / part), face = facing(layer);
   for (let x = 0; x < w; x++) {
@@ -480,7 +486,7 @@ function drawLayer(layer, whole, w, h, mPerPx, shift, blurR, smearR, [ox, oy, pa
     if (xa >= xb) continue;
     for (let y = ya; y < yb; y++) {
       const Y = (h / 2 - y) * mPerPx + oy, o = (y - y0) * cw - x0;
-      if (park) { parkStrip(layer.pattern, line, xa, xb, Y, mPerPx, planes, o, y > ya); continue; }
+      if (pat.strip) { pat.strip(line, xa, xb, Y, mPerPx, planes, o, y > ya); continue; }
       for (let x = xa; x < xb; x++) {
         pat(line[x], Y, px, mPerPx);
         const a = px[3], i = o + x;
@@ -573,19 +579,24 @@ export function flashGain(scene, exp = exposureOf(scene)) {
 // window: the part of the frame to draw, { at: [u, v], part } (its middle in fractions of the frame, v down; its width
 // and height as a share of the frame's), drawn at the full width x height, blur and smear enlarged with it (lvarea.mjs
 // lvWindow: magnify, the Digital Tele-converter); null: all of it.
-export function renderFrame(scene, width, height, t_s, frame, scale = 2, window = null, into = null) {
-  const exp = composite(scene, Math.ceil(width / scale), Math.ceil(height / scale), t_s, window);
+// light: the view's (A-SCENELIGHT-1), null or without gains: no cast
+export function renderFrame(scene, width, height, t_s, frame, scale = 2, window = null, into = null, light = null) {
+  const exp = composite(scene, Math.ceil(width / scale), Math.ceil(height / scale), t_s, window, Infinity, light);
   return [width, height, develop(exp, frame, width, height, scale, frameBuffer(width, height, scale, into))];
 }
 // The scene's layers at lab time t_s, or the window of them, into the buffers' linear R, G, B (w x h); returns the
 // exposure they take. longest: the time (s) a moving layer is smeared over at most. With a flash (A-FLASHLIGHT) its light
 // is a second stack of the same layers, each by its gain and without the motion's smear, on top of the ambient one
-function composite(scene, w, h, t_s, window = null, longest = Infinity) {
+// light: the view's, whose cast each stack gets for its own light (A-SCENELIGHT-1)
+function composite(scene, w, h, t_s, window = null, longest = Infinity, light = null) {
   const exp = exposureOf(scene), gains = flashGain(scene, exp);
+  const tint = (signal) => { if (light?.gains) castOf(signal, light.gains).forEach((f, c) => { const p = [buf.R, buf.G, buf.B][c]; if (f !== 1) for (let i = 0; i < w * h; i++) p[i] *= f; }); };
   stack(scene, exp, w, h, t_s, window, longest);
+  tint(light?.ambient);
   if (gains) {
     const { R, G, B } = buf, ambient = [R, G, B].map((p) => p.slice());
     stack(scene, exp, w, h, t_s, window, longest, gains);
+    tint(light?.flash);
     [R, G, B].forEach((p, c) => { for (let i = 0; i < p.length; i++) p[i] += ambient[c][i]; });
   }
   return exp;
@@ -647,14 +658,14 @@ const lit = (drawn, gain) => ({ ...drawn, planes: drawn.planes.map((p, c) => (c 
 // the captures' mean exposure in EV. That reaches past 1 by mean / shortest at most, M, and the brightest channel v
 // goes through v (1 + v / M^2) / (1 + v), which is v near 0 and 1 at M, the other two with it. Then renderFrame's noise (one
 // frame's, by the merged light and the ISO of the first) and transfer curve
-export function mergeFrame(views, width, height, frame, scale = 2) {
+export function mergeFrame(views, width, height, frame, scale = 2, window = null, into = null) {
   const w = Math.ceil(width / scale), h = Math.ceil(height / scale), n = w * h;
   const sum = [0, 1, 2].map(() => new Float32Array(n)), weight = new Float32Array(n);
   const exps = views.map((v) => exposureOf(v.scene)), low = Math.min(...exps.map((e) => e.exposure));
   const mean = 2 ** (exps.reduce((a, e) => a + Math.log2(e.exposure), 0) / exps.length), M = mean / low;
   const order = views.map((_, k) => k).sort((a, b) => exps[a].exposure - exps[b].exposure);
   for (const [j, k] of order.entries()) {
-    const g = composite(views[k].scene, w, h, views[k].t, views[k].window).exposure, { R, G, B } = buf;
+    const g = composite(views[k].scene, w, h, views[k].t, window ?? views[k].window, Infinity, views[k].light).exposure, { R, G, B } = buf;
     for (let i = 0; i < n; i++) {
       const r = R[i] * g, v = G[i] * g, b = B[i] * g;
       if (j && (r >= 1 || v >= 1 || b >= 1)) continue;
@@ -666,20 +677,20 @@ export function mergeFrame(views, width, height, frame, scale = 2) {
     const c = mean / weight[i], r = sum[0][i] * c, v = sum[1][i] * c, b = sum[2][i] * c, m = Math.max(r, v, b), k = (1 + m / (M * M)) / (1 + m);
     R[i] = r * k; G[i] = v * k; B[i] = b * k;
   }
-  return [width, height, develop({ ...exps[0], exposure: 1 }, frame, width, height, scale, frameBuffer(width, height, scale))];
+  return [width, height, develop({ ...exps[0], exposure: 1 }, frame, width, height, scale, frameBuffer(width, height, scale, into))];
 }
 // S-FOCUSMERGE (focusstack.mjs; docs/hle-gaps/4.3.md 4.3.105): one picture of a Focus Stacking's captures views ({scene,
 // t, window}: the scene focused where the frame's lens stood), as renderFrame's result: each composited over the middle
 // of the frame that the merge keeps and merged by its pixels' local contrast, the first capture first, at its exposure.
 // one: the first capture alone, cropped alike (the control of test/test_focusbkt.mjs)
-export function stackFrame(views, width, height, frame, scale = 2, one = false) {
-  const w = Math.ceil(width / scale), h = Math.ceil(height / scale), M = new FocusMerge(w, h), first = exposureOf(views[0].scene);
+export function stackFrame(views, width, height, frame, scale = 2, one = false, { window = null, into = null, block = undefined } = {}) {
+  const w = Math.ceil(width / scale), h = Math.ceil(height / scale), M = new FocusMerge(w, h, block), first = exposureOf(views[0].scene);
   for (const v of one ? views.slice(0, 1) : views) {
-    const g = composite(v.scene, w, h, v.t, stackWindow(v.window)).exposure / first.exposure;
+    const g = composite(v.scene, w, h, v.t, window ?? stackWindow(v.window), Infinity, v.light).exposure / first.exposure;
     M.add([buf.R, buf.G, buf.B].map((p) => p.subarray(0, w * h)), g);
   }
   [buf.R, buf.G, buf.B].forEach((p, c) => p.set(M.planes[c]));
-  return [width, height, develop(first, frame, width, height, scale, frameBuffer(width, height, scale))];
+  return [width, height, develop(first, frame, width, height, scale, frameBuffer(width, height, scale, into))];
 }
 // A-NDLV-1 (ndlive.mjs; docs/hle-gaps/4.2.md 4.2.20): the mean of the scene's frames `numbers`, the frame k at the lab time
 // k period (s), as renderFrame's result: each is composited, smeared over the period at most, exposed and held to the
@@ -753,6 +764,27 @@ function photoLight(layer, width, aspect) {
   };
 }
 
+// A-SCENELIGHT-1 (I; docs/hle-gaps/4.3.md 4.3.117): the scene's light has a colour temperature (scene:light=2850K; absent,
+// as before: no colour, and every picture as if balanced). The sensor's signal of a white surface under light of T is
+// R : G : B = 1 / gR(T) : 1 : 1 / gB(T), gR and gB the gains the camera's own white balance has for T (scenelight.mjs
+// signal), so a picture balanced for the light's own temperature is the one the lab drew before. The flash's light
+// is FLASH_K. A capture's view holds both signals and, once the firmware has found them, the shot's gains
+// (view.light = {K, ambient, flash, gains}, scenelight.mjs know and found): the colour of its picture
+export const LIGHT_K = [2000, 14000], FLASH_K = 5500;
+function kelvinOf(v) {
+  const m = typeof v === 'string' ? /^(\d+)K?$/i.exec(v) : null;
+  return num(m ? Number(m[1]) : v, ...LIGHT_K, 'light, a colour temperature in K or neutral:');
+}
+// the factors on the picture's linear R, G, B of light with the sensor signal [r, b] under the gains [r, b]
+const castOf = ([r, b], [gr, gb]) => [r * gr, 1, b * gb];
+// the sensor's linear signal of a capture's view ({scene, t, window, light}) in w x h cells: {R, G, B}, before any gain:
+// a grey of MID_GREY at the metered exposure has MID_GREY in G, nothing is held to a full scale
+export function sensorLight(view, w, h) {
+  const { exposure: g } = composite(view.scene, w, h, view.t, view.window, Infinity, view.light && { ...view.light, gains: [1, 1] });
+  const [R, G, B] = [buf.R, buf.G, buf.B].map((p) => Float64Array.from(p.subarray(0, w * h), (v) => v * g));
+  return { R, G, B };
+}
+
 // The light a meter sees at lab time t_s (camapp.mjs S-METER): {cells, spot, linked}, the mean linear light of rows x
 // cols cells over the middle `field` ([width, height], fractions of the frame), row by row from the top left, and of
 // the middle area `spot` (the same), each relative to the scene's level (1: mid-grey under the scene's EV). linked: an
@@ -767,18 +799,18 @@ const METER_TAPS = 6, SPOT_TAPS = 24, PHOTO_COLS = 640, Y_GAIN = [119, 234, 41].
 export function sceneLight(scene, t_s, aspect, { cols, rows, field, spot, at: place = null }) {
   const gains = flashGain(scene), px = new Float64Array(4), layers = layersByDepth(scene).map((l, n) => {
     const width = sensorOf(scene)[0] * l.depth_m / scene.lens.focal_mm;          // the frame's width on this layer, m
-    return { gain: gains ? 1 + gains[n] : 1, pattern: l.pattern, pat: l.photo ? photoLight(l, width, aspect) : PATTERNS[l.pattern], moves: !!l.speed, face: facing(l), y: l.y_m ?? 0, width, span: roundOf(l, width), shift: l.x_m ? l.speed * t_s + l.x_m : l.speed * t_s };
+    return { gain: gains ? 1 + gains[n] : 1, pat: l.photo ? photoLight(l, width, aspect) : PATTERNS[l.pattern], moves: !!l.speed, face: facing(l), y: l.y_m ?? 0, width, span: roundOf(l, width), shift: l.x_m ? l.speed * t_s + l.x_m : l.speed * t_s };
   }).reverse();
   // the light at each u (to the right, from the frame's middle) of a row v (down), the layers from the front to the back
   const rowAt = (us, v) => {
     const n = us.length, sum = new Float64Array(n), through = new Float64Array(n).fill(1), xs = new Float64Array(n), planes = Array.from({ length: 4 }, () => new Float64Array(n));
-    for (const { gain, pattern, pat, moves, face, y, width, span, shift } of layers) {
+    for (const { gain, pat, moves, face, y, width, span, shift } of layers) {
       for (let i = 0; i < n; i++) { xs[i] = us[i] * width - shift; if (moves) xs[i] = onRound(xs[i], span); xs[i] *= face; }
-      const Y = -v * width * aspect - y, park = pat === PARK[pattern];
-      if (park) parkStrip(pattern, xs, 0, n, Y, 0, planes, 0);
+      const Y = -v * width * aspect - y, strip = !!pat.strip;
+      if (strip) pat.strip(xs, 0, n, Y, 0, planes, 0);
       for (let i = 0; i < n; i++) {
         if (through[i] <= 0) continue;
-        if (park) { sum[i] += gain * through[i] * (Y_GAIN[0] * planes[0][i] + Y_GAIN[1] * planes[1][i] + Y_GAIN[2] * planes[2][i]); through[i] *= 1 - planes[3][i]; continue; }
+        if (strip) { sum[i] += gain * through[i] * (Y_GAIN[0] * planes[0][i] + Y_GAIN[1] * planes[1][i] + Y_GAIN[2] * planes[2][i]); through[i] *= 1 - planes[3][i]; continue; }
         pat(xs[i], Y, px);
         sum[i] += gain * through[i] * px[3] * (Y_GAIN[0] * px[0] + Y_GAIN[1] * px[1] + Y_GAIN[2] * px[2]);
         through[i] *= 1 - px[3];
@@ -810,12 +842,14 @@ function opaqueAt(scene, layer, [u, v], t_s, aspect) {
   PATTERNS[layer.pattern](facing(layer) * X, (0.5 - v) * width * aspect - (layer.y_m ?? 0), spotOf);
   return spotOf[3] > 0.5;
 }
+// the nearest opaque layer at a place of the frame, or undefined
+export const layerAt = (scene, at, t_s, aspect = 3 / 4) => [...layersByDepth(scene)].reverse().find((l) => opaqueAt(scene, l, at, t_s, aspect));
 // The S1 stand-in's focus at lab time t_s: the nearest opaque layer under the AF point (its distance), or null when
 // nothing is there closer than infinity that the lens can focus on (nearer than the minimum focus distance). aspect:
 // the rendered frame's height over its width. window: renderFrame's; the AF point is a fraction of what it shows.
 export function focusAt(scene, t_s = 0, aspect = 2 / 3, window = null) {
   const at = window === null ? scene.af_point : scene.af_point.map((c, i) => window.at[i] + (c - 0.5) * window.part);
-  const layer = [...layersByDepth(scene)].reverse().find((l) => opaqueAt(scene, l, at, t_s, aspect));
+  const layer = layerAt(scene, at, t_s, aspect);
   return layer && layer.depth_m >= MIN_FOCUS_M ? layer.depth_m : null;
 }
 
@@ -823,14 +857,15 @@ export function focusAt(scene, t_s = 0, aspect = 2 / 3, window = null) {
 // would put the pattern in and its extent on the layer's plane [X0, Y0, X1, Y1] (m, the pattern's own coordinates),
 // and the extents of its parts, by name. The rider's two-wheeler stands for a motorsport subject (the harness's choice:
 // the scene is synthetic); its extent runs from the wheels' outer edges and their bottom to the top of the head,
-// without the ground strip; it has no part. The racer is a motorcycle with its rider, a motorsport subject too, from
-// the tyres' outer edges and bottom to the helmet's top, with the helmet as its part. The ball is no class's.
+// without the ground strip; it has no part. The racer and the chaser are motorcycles with their riders, motorsport
+// subjects too, from the tyres' outer edges and bottom to the helmet's top, with the helmet as their part (their shapes'
+// own bounds, without the shadow: scenerace.mjs). The ball is no class's.
 // The added subjects are scenesubjects.mjs's drawings, with their parts there. The user's picture has those marked in it
 // (its layer's marks), and nothing looks for another.
 export const SUBJECTS = {
   ...DRAWN,
   rider: { subject: 'motorsports', extent: [-0.9, -1.6, 0.9, 0.29] },
-  racer: { subject: 'motorsports', extent: [-1.02, -1.6, 1.02, 0.03], parts: { helmet: [0.07, -0.27, 0.37, 0.03] } },
+  ...RACERS,
 };
 const mirrored = ([X0, Y0, X1, Y1]) => [-X1, Y0, -X0, Y1];
 function subjectsOf(layer) {
@@ -859,8 +894,8 @@ export function subjectsAt(scene, t_s = 0, aspect = 2 / 3) {
     // the pattern at X shows at frame X + shift + k span for the k that wrap it into view (k = 0 for a still layer)
     const ks = layer.speed ? [-1, 0, 1].map((d) => Math.round(-shift / span) + d) : [0];
     // a copy is drawn from -span / 2 to span / 2 of its own coordinates alone (drawLayer's wrap): what of the pattern
-    // lies past that, once the frame is narrower on the layer than about its extent, is not in the picture (a rider's: an
-    // added subject never does, roundOf)
+    // lies past that, once the frame is narrower on the layer than about its extent, is not in the picture (the park's
+    // rider's: an added subject and the race's never do, roundOf)
     const half = layer.speed ? span / 2 : Infinity;
     for (const k of ks) {
       const off = shift + k * span;
@@ -892,7 +927,7 @@ export const facesAt = (scene, t_s = 0, aspect = 2 / 3) => subjectsAt(scene, t_s
 export function sceneReport(scene) {
   const e = exposureOf(scene), lens = lensInUse(scene);
   return {
-    preset: scene.preset, ev: scene.ev, ...(scene.meter ? { meter: scene.meter } : {}), ...(scene.hot_pixels ? { hot_pixels: true } : {}), af: scene.af, af_point: scene.af_point,
+    preset: scene.preset, ev: scene.ev, ...(scene.meter ? { meter: scene.meter } : {}), ...(scene.hot_pixels ? { hot_pixels: true } : {}), ...(scene.light ? { light: scene.light } : {}), af: scene.af, af_point: scene.af_point,
     ...(scene.layers[0]?.photo ? { photo: { ...scene.layers[0].photo } } : {}),       // the user's picture: its digest and size
     lens: { ...scene.lens },
     exposure: { mode: scene.exposure.mode, shutter_s: e.shutter_s, aperture: e.aperture, iso: e.iso, comp_ev: scene.exposure.comp_ev, ev_offset: +e.ev_offset.toFixed(2), clipped: e.clipped, ...(e.noise ? { noise: e.noise } : {}) },

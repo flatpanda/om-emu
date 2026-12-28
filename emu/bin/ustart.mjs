@@ -50,7 +50,6 @@
 // without a timeout (the wrapper's call and the call chain), a timed wait that 5000 ticks do not end, a spin, or the
 // task's own end. The first condition granted is the task's first stop in the lab as it is. A known condition that
 // holds while the task sleeps on it for 5000 ticks is the probe's misreading, a StartProbeError, not a stop.
-import { fileURLToPath } from 'node:url';
 import { FirmwareError, disasm, runtime } from '../src/lab/hle.mjs';
 import * as K from '../src/lab/kernel.mjs';
 import { RTOS, ERRLOG, PRINTS } from '../src/lab/rtos.mjs';
@@ -58,6 +57,7 @@ import { PlayLab } from '../src/lab/play.mjs';
 import { STUB } from '../src/lab/display.mjs';
 import { MODEL, ON_LAB_MODEL } from '../src/fw/model.mjs';
 import { pack } from '../src/util/bytes.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 export class StartProbeError extends FirmwareError {}
 
@@ -340,7 +340,7 @@ export function recordLines(r) {
   return out;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.url === mainUrl()) {
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
   const args = process.argv.slice(2), names = [];
   let before = [], json = false;

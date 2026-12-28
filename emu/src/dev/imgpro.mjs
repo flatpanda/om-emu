@@ -89,11 +89,16 @@
 //           column's low 2 bits: the value's phase (I)
 //   mode 0, the linear copy (0x5034ff82..a4, the request the memcpy 0x50361c3d makes): +0x080, +0x084, +0x36c; the
 //           handler chains no tail
-//   mode 1, the rectangle copy (0x5034ffa7..50350031), is refused: its set-up computes the destination's column alone
-//           (+0x378), and how the unit takes the source's is not read
+//   mode 1, the rectangle copy (0x5034ffa7..50350031): +0x080 and +0x084 each image's address + its pitch * its y, the
+//           pitches, +0x378 the destination's x * 2 alone, +0x37c = width in bytes | rows << 16. One column for both
+//           rectangles (I): the set-up leaves the source's out, and the library's scale 0x503624f3 sends a copy here
+//           only where the source's left column is the destination's (0x50362526..34: +24 - (+16 >> 1) against +16), a
+//           test E143's 0x5048f7fc, whose unit has a column for each, does not make. X: E144's index view, the page
+//           into the plane, 720 x 430 pixels at column 0 (docs/model-survey.md finding 213)
 // A width other than 4, an unaligned access, an address outside the map, a debugger write and a start while a run is in
 // progress are UNKNOWN (a bus error, printed for a CPU access). Built by the machine on a board that gives imgpro
 // (src/machine.mjs); passive until the firmware writes it.
+import { asked } from './imgreq.mjs';
 import { BUS, K_MMIO, addRegion, ctx } from '../core/mem.mjs';
 import { hex8 } from '../util/hex.mjs';
 
@@ -111,21 +116,21 @@ const range = (from, to) => Array.from({ length: (to - from) / 4 + 1 }, (_, i) =
 // The register layouts (board imgpro.layout): params, every parameter word an absolute operand of the driver names (1:
 // 0x5050af26..0x5050b547 and the handler 0x5048bfe3; 2: E144 0x5034ff5e..0x5035f685); result, kind 16's; the words'
 // offsets; shift, by how much the addresses and pitches are shifted right; words, those each mode's set-up writes before
-// every start of it (1: 0x5050b118..b5, 0x5050af26, 0x5050b000..0x5050b0b3; 2: 0x50350091, 0x5034ff5c), null for a mode
-// that is refused; extra, the word a start writes before the set-up and its value by mode; chain, whether the handler
-// starts a copy's tail itself
+// every start of it (1: 0x5050b118..b5, 0x5050af26, 0x5050b000..0x5050b0b3; 2: 0x50350091, 0x5034ff5c, 0x5034ffa7);
+// extra, the word a start writes before the set-up and its value by mode; chain, whether the handler starts a copy's
+// tail itself; columns, whether a rectangle copy's column word holds the source's and the destination's or one for both
 export const LAYOUTS = {
   1: {
-    params: new Set([...range(0x080, 0x0c8), 0x0fc, OP, ...range(0x380, 0x3ac)]), result: 0x3b0, shift: 4, chain: true, extra: null,
+    params: new Set([...range(0x080, 0x0c8), 0x0fc, OP, ...range(0x380, 0x3ac)]), result: 0x3b0, shift: 4, chain: true, extra: null, columns: 2,
     mode: MODE, count: 0x384, column: 0x390, size: 0x394, value: 0x398, phase: 0x39c, area: null,
     words: { [COPY]: [SRC, DST, 0x384, 0x390], [RCOPY]: [SRC, DST, SRC_PITCH, DST_PITCH, 0x390, 0x394],
       [LINEAR]: [DST, 0x384, 0x390, 0x398], [RECT]: [DST, DST_PITCH, 0x390, 0x394, 0x398, 0x39c] },
   },
   2: {
     params: new Set([...range(0x080, 0x08c), ...range(0x0b4, 0x0c0), 0x0f8, OP, ...range(0x368, 0x394), ...range(0x3b8, 0x3c4)]),
-    result: null, shift: 0, chain: false, extra: { at: 0x0f8, value: { [COPY]: 228, [LINEAR]: 6628, [RECT]: 6628 } },
+    result: null, shift: 0, chain: false, columns: 1, extra: { at: 0x0f8, value: { [COPY]: 228, [RCOPY]: 228, [LINEAR]: 6628, [RECT]: 6628 } },
     mode: 0x368, count: 0x36c, column: 0x378, size: 0x37c, value: 0x380, phase: 0x384, area: 0x36c,
-    words: { [COPY]: [SRC, DST, 0x36c], [RCOPY]: null,
+    words: { [COPY]: [SRC, DST, 0x36c], [RCOPY]: [SRC, DST, SRC_PITCH, DST_PITCH, 0x378, 0x37c],
       [LINEAR]: [DST, 0x36c, 0x378, 0x380], [RECT]: [DST, DST_PITCH, 0x36c, 0x378, 0x37c, 0x380, 0x384] },
   },
 };
@@ -173,7 +178,7 @@ export class Imgpro {
     clock.add({ next: () => this.due, fire: (at) => this.complete(at) });
   }
   unknown(kind, off, size, value, dbg, why = '') {
-    if (!dbg) this.m.stderr(`om-emu: om1.imgpro UNKNOWN ${kind} ${hex8(this.cfg.base + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}`);
+    if (!dbg) this.m.stderr(`om-emu: om1.imgpro UNKNOWN ${kind} ${hex8(this.cfg.base + off)} size ${size} value ${hex8(value)} pc ${hex8(ctx.pc())}${why ? ` (${why})` : ''}${asked(this.m)}`);
     throw BUS;
   }
   known(off) { return off === OFF || off === ON || off === STOP || off === ARM || off === START || off === STATUS || off === ENABLE || CONTROLS.has(off) || this.L.params.has(off); }
@@ -230,7 +235,6 @@ export class Imgpro {
   start() {
     const { L } = this, op = this.r(OP), mode = this.r(L.mode);
     if (op !== OP_FILL || !Object.hasOwn(L.words, mode)) return `op ${op} mode ${mode}: only kind 14's fills (op 3, modes 4 and 5) and kind 13's copies (modes 0 and 1) are modelled`;
-    if (!L.words[mode]) return `op ${op} mode ${mode}: the rectangle copy's source column is not read in this board's layout`;
     if (mode === COPY) return this.startCopy();
     if (mode === RCOPY) return this.startRectCopy();
     const why = this.program(mode, 'fill', `kind 14's mode ${mode}`);
@@ -289,11 +293,11 @@ export class Imgpro {
   startRectCopy() {
     const { L } = this, bad = this.program(RCOPY, 'rectangle copy', 'kind 13\'s rectangle copy');
     if (bad) return bad;
-    const cols = this.r(L.column), span = this.r(L.size), bytes = span & 0xffff, rows = span >>> 16;
-    const src = (this.bytes(SRC) + (cols & 0xffff)) >>> 0, dst = (this.bytes(DST) + (cols >>> 16)) >>> 0;
+    const word = this.r(L.column), from = L.columns === 2 ? word & 0xffff : word, to = L.columns === 2 ? word >>> 16 : word, span = this.r(L.size), bytes = span & 0xffff, rows = span >>> 16;
+    const src = (this.bytes(SRC) + from) >>> 0, dst = (this.bytes(DST) + to) >>> 0;
     const spitch = this.bytes(SRC_PITCH), pitch = this.bytes(DST_PITCH);
     if (!bytes || !rows) return `an empty rectangle copy (${bytes} bytes, ${rows} rows)`;
-    if ((cols & 0xffff) + bytes > spitch || (cols >>> 16) + bytes > pitch) return `a rectangle copy of rows of ${bytes} bytes from ${cols & 0xffff} to ${cols >>> 16} at the pitches ${spitch} and ${pitch}`;
+    if (from + bytes > spitch || to + bytes > pitch) return `a rectangle copy of rows of ${bytes} bytes from ${from} to ${to} at the pitches ${spitch} and ${pitch}`;
     const ssize = (rows - 1) * spitch + bytes, dsize = (rows - 1) * pitch + bytes;
     if (!this.bus.span(src, ssize) || !this.bus.span(dst, dsize)) return `the rectangle copy's ${rows} rows of ${bytes} bytes from ${hex8(src)} (pitch ${spitch}) to ${hex8(dst)} (pitch ${pitch}) are not on the bus's memory`;
     if (rectsShare({ at: src, bytes, rows, pitch: spitch }, { at: dst, bytes, rows, pitch })) return `the rectangle copy's source ${hex8(src)} and destination ${hex8(dst)} overlap: the unit's order is not read`;

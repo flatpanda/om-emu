@@ -19,6 +19,8 @@
 // E143's 0x500260f7, 0x504260a6, 0x5014b6ef (the dial events' map's `ret`) and 0x5014b714 (the function after the
 // multi-selector's map) through emu/out/port/<body>/rev.bin, 2026-12-14); the lab names none of them, so
 // src/fw/ports.mjs does not carry them
+import { partNamed } from './testrun.mjs';
+
 const UIIN_STATE = 0x5014C015;
 const BODY_ADDR = {
   E143: { log: 0x500260F7, dir: 0x504260A6, dial_ret: 0x5014B6EF, next: 0x5014B714 },
@@ -99,7 +101,7 @@ export async function multiselSession() {
   try {
     const seq = pl.submit({ type: 'token', token: 'WAIT:2000' }); pl.tick();
     const res = pl.pop_result(seq);
-    ok(!res?.error, `${MODEL}: wait:2000: ${res?.error}`);
+    ok(res && !res.error, `${MODEL}: wait:2000: ${res?.error ?? 'no result after its tick'}`);
     const lab = pl.session.lab, ask = (code) => lab.call(A(UIIN_STATE), { d0: code }, null, null, 200000).d0 & 0xFFFF;
     const js = ask(JS_EVENT), dial = ask(0x02021901);
     if (BODIES[MODEL].js) ok(js === 8, `${MODEL}: UI_IN's state query answers 0x${js.toString(16)} to 0x02021234`);
@@ -111,6 +113,7 @@ export async function multiselSession() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const which = process.argv[2] ?? 'all';
+  partNamed(which, ['all', 'units', 'session']);
   let failed = 0;
   for (const [name, fn] of [['units', multiselUnits], ['session', multiselSession]]) {
     if (which !== 'all' && which !== name) continue;

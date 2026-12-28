@@ -18,6 +18,7 @@
 // ? unknown. All offsets below are D from iscdrv.ko unless tagged otherwise.
 
 import fs from 'node:fs';
+import { Memblock } from '../../emu/src/lab/memblock.mjs';
 
 // --- Configuration (D, iscdrv.ko .data + the MN table 0x6034d018) -------------
 // .data: drv_lock_id=7, mem_size=0x20000, mem_addr[5]={0x63fe0000 x4,
@@ -81,9 +82,12 @@ export class Fifo {
   get rd() { return this.m.getU16(this.base + 4); }
   get wr() { return this.m.getU16(this.base + 6); }
   // isc_send: write {port,len}+payload at wr with wrap; advance wr.
-  push(port, payload) {
+  static check(port, payload) {
     if (port >= CFG.channels) throw new Error(`port ${port} >= ${CFG.channels}`);
     if (payload.length > MSG_MAX) throw new Error(`len ${payload.length} > ${MSG_MAX}`);
+  }
+  push(port, payload) {
+    Fifo.check(port, payload);
     const need = payload.length + 2, cap = this.cap;
     let wr = this.wr, rd = this.rd;
     const used = (wr - rd + cap) % cap;
@@ -192,122 +196,20 @@ const FIFO_OFF = [0x20, 0xe0, 0x1a0, 0x260, 0x320]; // within cb (len 0x400)
 const FIFO_CAP = [0xc0, 0xc0, 0xc0, 0xc0, 0xc0];
 
 // The ISC_alloc_mem pool --------------------------------------------------------
-// The 128 KiB shared memory (base memAddr[0]) is a memblock allocator. Its header
-// and free-list live at the pool base and are read by both ends: the A53's
-// iscdrv `memblock_init` (0x34f8) only derives pointers from this header -- it
-// does NOT build the free list -- so the MN side must write a valid pool image
-// first, exactly as the MN library's builder does (0x50aa63c5 + the link helpers
-// 0x50aa5a64 / 0x50aa5a71), or every A53 ISC_alloc_mem/attach fails (the bug this
-// fixes). All offsets are D from those routines and from the allocator read side
-// `memblock_alloc` 0x3558 / `findrun` 0x3250 / `memblock_check` 0x3420.
-//
-// Layout at the pool base (block size = 1<<shift):
-//   +0  u16 shift            (12 -> 4 KiB blocks)
-//   +2  u16 nblocks          (size>>shift; = 0x20 for 128 KiB)
-//   +4  u16 head field       (builder writes ceil(nblocks/32)*4 here; state[4])
-//   +8  link[nblocks], each {u16 lo(prev), u16 hi(next)} -- the free-run list,
-//       a circular doubly-linked list whose sentinel is link[0]
-//   +8 + nblocks*4            bitmap1 (ceil(nblocks/32)*4 bytes): allocated blocks
-//   + bitmap1 + bm            bitmap2 (same size): single-block free-run markers
-// A free run that starts at block i with length L is in the list at link[i]; its
-// length is stored at link[i+1].lo and link[i+L-1].lo when L>1, else bitmap2
-// bit i is set (D, findrun 0x3284..0x32ac, 3358). The first `meta` blocks that
-// hold this header/link/bitmap area are reserved (not in the free list).
-export class Memblock {
-  constructor(mem, base, shift = 12) { this.m = mem; this.base = base; this.shift = shift; }
-  get nblocks() { return this.m.getU16(this.base + 2); }
-  _links() { return this.base + 8; }
-  _link(i) { return this.base + 8 + i * 4; }   // {lo@+0, hi@+2}
-  _lo(i) { return this.m.getU16(this._link(i)); }
-  _hi(i) { return this.m.getU16(this._link(i) + 2); }
-  _setLo(i, v) { this.m.setU16(this._link(i), v); }
-  _setHi(i, v) { this.m.setU16(this._link(i) + 2, v); }
-  _bm1() { return this.base + 8 + this.nblocks * 4; }
-  _bm2() { return this._bm1() + (((this.nblocks + 31) >> 5) << 2); }
-  _bmTest(bm, i) { return (this.m.getU32(bm + (i >> 5) * 4) >>> (i & 31)) & 1; }
-  _bmSet(bm, i) { this.m.setU32(bm + (i >> 5) * 4, this.m.getU32(bm + (i >> 5) * 4) | (1 << (i & 31))); }
-  _bmClr(bm, i) { this.m.setU32(bm + (i >> 5) * 4, this.m.getU32(bm + (i >> 5) * 4) & ~(1 << (i & 31))); }
-  // The run length of the free run that starts at block i (D, findrun 0x3284).
-  _runLen(i) { return this._bmTest(this._bm2(), i) ? 1 : this._lo(i + 1); }
-  // Record a free run [start, start+len) in the list and its length markers.
-  _markRun(start, len) {
-    const bm2 = this._bm2();
-    if (len === 1) { this._bmSet(bm2, start); }
-    else {
-      this._bmClr(bm2, start);
-      this._setLo(start + 1, len);
-      this._setLo(start + len - 1, len);
-    }
-  }
-  _listInsert(i) {                       // insert block i after sentinel link[0]
-    const next = this._hi(0);
-    this._setLo(i, 0); this._setHi(i, next);
-    this._setHi(0, i); this._setLo(next, i);
-  }
-  _listRemove(i) {
-    const prev = this._lo(i), next = this._hi(i);
-    this._setHi(prev, next); this._setLo(next, prev);
-    this._setLo(i, i); this._setHi(i, i);
-  }
-  // Build a fresh, fully-free pool (literal of the MN builder 0x50aa63c5), with
-  // the metadata blocks reserved and one free run over the rest.
-  init(size) {
-    const nblocks = size >> this.shift;
-    const bm = ((nblocks + 31) >> 5) << 2;
-    const hdr = bm + nblocks * 4 + 2 * bm + ((1 << this.shift) - 1) + 8;
-    const meta = hdr >> this.shift;                       // reserved leading blocks
-    for (let o = 0; o < (meta << this.shift); o += 4) this.m.setU32(this.base + o, 0);
-    this.m.setU16(this.base + 0, this.shift);
-    this.m.setU16(this.base + 2, nblocks);
-    this.m.setU16(this.base + 4, bm);
-    for (let i = 0; i < nblocks; i++) { this._setLo(i, i); this._setHi(i, i); } // self loops
-    this._markRun(meta, nblocks - meta);
-    this._listInsert(meta);
-    return meta;
-  }
-  // findrun + split: first free run with length >= need; returns the block index
-  // (D, memblock_alloc 0x3558). Returns -1 if none.
-  _alloc(need) {
-    for (let i = this._hi(0); i !== 0; i = this._hi(i)) {
-      const len = this._runLen(i);
-      if (len >= need) {
-        this._listRemove(i);
-        if (len > need) { const rest = i + need; this._markRun(rest, len - need); this._listInsert(rest); }
-        // the allocated run keeps its own length markers (memblock_alloc 0x361c/0x362c
-        // calls the marker 0x3358 on [i, need)): iscdrv's attach checks them
-        // (memblock_check 0x3420..0x34e4), so without this an A53 ISC_attach_mem of
-        // a block the MN allocated fails -1 (X: isc_socket's select, isc_olnet's port 20)
-        this._markRun(i, need);
-        for (let b = i; b < i + need; b++) this._bmSet(this._bm1(), b);
-        return i;
-      }
-    }
-    return -1;
-  }
-  // ISC_alloc_mem(size): returns {block, nblocks} or null. The A53 handle carries
-  // the block index (0..nblocks) and byte size; the physical address is
-  // poolbase + block*blocksize.
-  alloc(size) {
-    const need = (size + (1 << this.shift) - 1) >> this.shift;
-    const b = this._alloc(need);
-    return b < 0 ? null : { block: b, nblocks: need };
-  }
-  // ISC_free_mem: clear the allocated bits and return the run to the free list.
-  // (No neighbour coalescing -- a dev-oracle simplification; the A53's own
-  // memblock_free does coalesce, but the structures stay valid either way. I.)
-  free(block, nblocks) {
-    for (let b = block; b < block + nblocks; b++) this._bmClr(this._bm1(), b);
-    this._markRun(block, nblocks);
-    this._listInsert(block);
-  }
-}
+// The A53's iscdrv `memblock_init` (0x34f8) only derives pointers from the pool's
+// header -- it does NOT build the free list -- so the MN side must write a valid
+// pool image first, exactly as the MN library's builder does (0x50aa63c5), or every
+// A53 ISC_alloc_mem/attach fails. The structure and the allocator's rules are
+// emu/src/lab/memblock.mjs, which the lab's A53 allocates with too; iscdrv's own
+// side of them is `memblock_alloc` 0x3558, `findrun` 0x3250, `memblock_check` 0x3420.
+export { Memblock };
 
 // The MN peer: owns the control block and nodes 0..3; exchanges with node 4. ---
 export class MnPeer {
   constructor(mem, cfg = CFG) {
     this.m = mem; this.cfg = cfg; this.rxFifo = {};
     this.poolBase = Number(cfg.memAddr[0]);               // MN view of the pool
-    this.pool = new Memblock(mem, this.poolBase, 12);
+    this.pool = new Memblock(mem, this.poolBase);
   }
   // Publish the control block the A53's isc_start verifies, lay out each node's
   // receive FIFO, and initialise the ISC_alloc_mem pool so the A53's alloc/attach
@@ -429,6 +331,26 @@ export function cgiInfo(buf) {             // parse the A53's info block
   };
 }
 
+// Messages on their way to a node's FIFO, in order: one that finds it full (send answers -4) waits here, and the ones
+// behind it to the same node with it, until flush() finds room.
+export class SendQueue {
+  constructor(send) { this.send = send; this.waiting = []; }
+  // put m = {node, port, buf, ...} at the end; true when it went out at once
+  put(m) {
+    Fifo.check(m.port, m.buf);
+    this.waiting.push(m);
+    this.flush();
+    return !this.waiting.includes(m);
+  }
+  flush() {
+    const full = new Set();
+    this.waiting = this.waiting.filter((m) => {
+      if (!full.has(m.node) && this.send(m) < 0) full.add(m.node);
+      return full.has(m.node);
+    });
+  }
+}
+
 const hx = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join(' ');
 
 // Live mode: drive a running QEMU om-isc device over the shared file + doorbell
@@ -445,11 +367,19 @@ async function live(memPath, sockPath, opts = {}) {
   const t0 = Date.now(), log = [];
   const sock = net.connect(sockPath);
   const ring = () => sock.write(Buffer.from([0]));
-  const tx = (port, buf, why = '', node = 4) => {
-    const r = peer.send(node, port, buf, ring);
-    log.push({ t: Date.now() - t0, dir: 'mn>a53', node, port, hex: buf.toString('hex') });
-    console.log(`[peer] TX -> node ${node} port ${port} [${hx(buf)}] ret ${r}${why ? '  ' + why : ''}`);
+  // logged when the message is in the FIFO, not when it is asked for: a guest that has not drained the FIFO yet keeps
+  // it waiting (the wifi scenario's first sends are more than one FIFO holds)
+  const line = ({ node, port, buf, why }) => `node ${node} port ${port} [${hx(buf)}]${why ? '  ' + why : ''}`;
+  const out = new SendQueue((m) => {
+    const r = peer.send(m.node, m.port, m.buf, ring);
+    if (r < 0) return r;
+    log.push({ t: Date.now() - t0, dir: 'mn>a53', node: m.node, port: m.port, hex: m.buf.toString('hex') });
+    console.log(`[peer] TX -> ${line(m)}`);
     return r;
+  });
+  const tx = (port, buf, why = '', node = 4) => {
+    const m = { node, port, buf: Buffer.from(buf), why };
+    if (!out.put(m)) console.log(`[peer] waits, the FIFO is full: ${line(m)}`);
   };
   const waiters = [];                       // {port, res}
   const inbox = [];
@@ -478,10 +408,10 @@ async function live(memPath, sockPath, opts = {}) {
       waiters.push(w);
     });
   };
-  sock.on('data', () => drain('doorbell'));
+  sock.on('data', () => { drain('doorbell'); out.flush(); });
   sock.on('connect', () => console.log('[peer] doorbell socket connected'));
   sock.on('error', (e) => console.log('[peer] socket error', e.message));
-  const poll = setInterval(() => drain('poll'), 200);  // fallback if a doorbell raced
+  const poll = setInterval(() => { drain('poll'); out.flush(); }, 200);  // fallback if a doorbell raced
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Scripted MN->A53 sends: opts.send = [{afterMs, node, port, bytes}]
@@ -780,6 +710,10 @@ async function live(memPath, sockPath, opts = {}) {
 
   await new Promise((res) => setTimeout(res, opts.runMs ?? 8000));
   clearInterval(poll); sock.destroy();
+  for (const m of out.waiting) {
+    log.push({ t: Date.now() - t0, dir: 'mn>a53', node: m.node, port: m.port, hex: m.buf.toString('hex'), sent: false });
+    console.log(`[peer] not sent, the FIFO stayed full: ${line(m)}`);
+  }
   if (opts.rec) fs.writeFileSync(opts.rec, JSON.stringify(log, null, 1));
   console.log('[peer] done');
   process.exit(0);                          // a scenario still waiting must not keep run-isc.sh waiting

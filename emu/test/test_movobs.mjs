@@ -4,8 +4,10 @@
 //   the recorder facade's seven add-observer methods 0x50bf27d4..0x50bf286a (each: the impl at +4, its list at
 //     +536..+560 by the getters 0x50bf1c36..0x50bf1c8a, then the list add 0x50d7f472 with a1, the observer)
 //   api_movie's movie start 0x503f1a00 (API 0x5000c) and movie stop 0x503f1af9 (API 0x5000d)
-// The result is recorded, not asserted against an expectation the firmware has not shown: the checks are that the
-// session runs through REC twice; the counts are printed for 4.5.
+// Checked: the session runs through REC twice, and in it no add-observer method is called after the open and neither of
+// api_movie's two is reached (X, 4.5). The positive control for those two is movieRecSession's (test_moviedial.mjs), where
+// REC, REC on the default reaches each once. Of the seven add-observer methods the last, 0x50bf286a, is called once in
+// this same session on the default (X, 2026-12-28; no test holds it); the other six have no positive control.
 const ADDS = [0x50BF27D4, 0x50BF27ED, 0x50BF2806, 0x50BF281F, 0x50BF2838, 0x50BF2851, 0x50BF286A];
 const MOVIE_START = 0x503F1A00, MOVIE_STOP = 0x503F1AF9;
 export async function movieObserverSession() {
@@ -40,7 +42,9 @@ export async function movieObserverSession() {
     const rec = s.camapp.status().recording_s;
     press('rec'); idle(500);
     const st = s.camapp.status();
-    ok(st.components === true, `camapp 2: the HLS components run (${st.components})`);
+    ok(st.components === true, `camapp 2: the option reaches the session (${st.components})`);
+    ok(seen.adds.length === 0 && seen.start.length === 0 && seen.stop.length === 0,
+      `no add-observer method after the open, api_movie's start and stop not reached: ${seen.adds.length}, ${seen.start.length}, ${seen.stop.length}`);
     ok(rec >= 1.5 && st.recording_s === null, `REC starts a recording (${rec} s) and REC again ends it (${st.recording_s})`);
     console.log(`movie observers: add-observer calls ${JSON.stringify(seen.adds.map(([i, o, vt]) => [i, '0x' + o.toString(16), '0x' + vt.toString(16)]))}; api_movie start ${seen.start.length}, stop ${seen.stop.length}`);
   } catch (e) {

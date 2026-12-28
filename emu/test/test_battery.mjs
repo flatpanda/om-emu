@@ -3,7 +3,8 @@
 //   batteryUnits    (no firmware) the option's forms and the ones refused; a pack that drains by lab time, not while
 //                   the USB supply feeds the camera, and not below 0; the sub-CPU's model: the supply's message 0x13 at
 //                   the application's PD command 3 and its zeros at the unplug, the charging once the camera is off with
-//                   the cable in; controls: no adapter, no battery that answered, no cable: nothing
+//                   the cable in; the pack settled as the supply starts and stops; controls: no adapter, no
+//                   battery that answered, no cable: nothing
 //   batterySession  (firmware; the body of OM_EMU_MODEL: E143, E146 or E147) --battery 60: the shooting screen shows
 //                   the battery's white sign and its percent; at 5 percent the orange one, which blinks (without A-OSDBLINK-1, the
 //                   control, it is never shown); at 0 the camera warns over the whole screen and about 10 s later
@@ -50,11 +51,11 @@ export async function batteryUnits() {
   ok(still.now(1e6 * S) === 60, 'control: without a rate it does not drain');
   // the sub-CPU's model
   for (const model of ['E143', 'E147']) {
-    const make = (adapter, inserted = 1) => {
+    const make = (adapter, inserted = 1, cable = 1) => {
       const dev = new ScpuDev(new ScpuMemory(() => 0), { words: [], quiet: [], image: MODELS[model].scpu_lle.sha256, battery: 60 });
       dev.adapter = adapter;
       dev.sources[0].inserted = inserted; dev.sources[0].second = 0;
-      dev.port('PC13', 0);
+      dev.port('PC13', cable ? 0 : 1);
       dev.inbox.length = 0;
       dev.pdSupply([PD_SUPPLY, 0, 0, 1]);
       return dev;
@@ -65,8 +66,31 @@ export async function batteryUnits() {
     dev.inbox.length = 0;
     dev.port('PC13', 1);
     ok(!dev.supply && sent(dev) === '000000000000', `${model}: the unplug stops it with zeros: ${sent(dev)}`);
+    // a pack of 60 percent a minute, asked only by the supply's changes: 10 s before it, 10 s on it, 10 s after it
+    for (const [end, stop] of [['the unplug', (d) => d.port('PC13', 1)], ['the camera off, charging', (d) => { d.power = 'steady'; d.sysctrl(6); }]]) {
+      const pack = new Battery('90:60'), t = { ns: 0 };
+      let last = null;
+      pack.at = 0;
+      const d = make(null);
+      d.adapter = { mv: 9000, ma: 3000 };
+      d.batteryNow = () => (last = pack.now(t.ns, d.supply));
+      t.ns = 10 * S; d.pdSupply([PD_SUPPLY, 0, 0, 1]);
+      t.ns = 20 * S; stop(d);
+      const on = last;
+      t.ns = 30 * S; d.batteryNow();
+      ok(on === 80 && last === 70 && !d.supply, `${model}: drained before the supply and after ${end}, not on it: ${on}, ${last}`);
+    }
     ok(!make(null).supply && sent(make(null)) === '', `${model}, control: a cable without an adapter starts nothing`);
     ok(!make({ mv: 9000, ma: 3000 }, 0).supply, `${model}, control: no battery that answered, no supply`);
+    const bare = make({ mv: 9000, ma: 3000 }, 1, 0);
+    ok(!bare.supply && sent(bare) === '', `${model}, control: an adapter's request with no cable in starts nothing: ${sent(bare)}`);
+    // the camera switched off (the MN's system-control message 6)
+    const off = (d) => { d.sysctrl(6); return [d.power, d.charging, d.supply].join(); };
+    for (const [what, d, want] of [['on the charger it charges, the supply over', make({ mv: 9000, ma: 3000 }), 'bkground,true,false'], ['control, a cable without an adapter', make(null), 'bkground,false,false'],
+      ['control, no battery that answered', make({ mv: 9000, ma: 3000 }, 0), 'bkground,false,false'], ['control, no cable', bare, 'standby,false,false']]) {
+      const got = off(d);
+      ok(got === want, `${model}, switched off, ${what}: ${got}, want ${want}`);
+    }
   }
   return { checks: t.checks, bad: t.bad, skipped: [] };
 }

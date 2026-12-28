@@ -6,23 +6,31 @@
 //   node emu/bin/session.mjs [--model CODE] [--patch FILE... | --main FILE] [--card FILE] [--no-card] [--card-locked]
 //                            [--card-put DOS/PATH=LOCAL]... [--card-get DOS/PATH=LOCAL]... [--nvram off|FILE]
 //                            [--loaded auto|on|off] [--sec-ready] [--cpu-faults strict|lenient|report] [--strict on|cache|off] [--creative-dial K] [--held KEY]... [--lens KEY|none|list] [--nand extract|bin] [--a15 auto|off|on] [--device tft|evf]
-//                            [--hdmi off|on] [--usb cable|host|storage|charger] [--battery PERCENT[:RATE]|silent|empty] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--lv-frames off|on] [--wifi stand-in|native] [--irq any|tb] [--time lab|machine [--insn-ns NS]]
+//                            [--hdmi off|on] [--usb cable|host|storage|charger] [--battery PERCENT[:RATE]|silent|empty] [--rotate auto|off|on] [--cpu2 auto|stand-in|native] [--loader stand-in|native] [--jpeg blocks|full] [--lv-frames auto|off|on] [--speaker-drc off|on] [--af stand-in|native] [--wifi stand-in|native] [--irq any] [--time lab|machine [--insn-ns NS]]
 //                            [--camapp auto|1|2|3] [--play-native auto|on|off] [--lang CODE] [--sleep off|on]
-//                            [--osd-errors fail|report] [--on-reset fail|restart] [--frame-errors fail|report] [--mask-report]
+//                            [--osd-errors fail|report] [--on-reset fail|restart] [--frame-errors fail|report] [--mask-report] [--image-requests]
 //                            [--settle MS] [--out DIR] [--script FILE]... [TOKEN...]
 // --rotate runs PER_ROTATE natively (play's --rotate, H-ROTINIT; auto by default: on where the lab has the body's
 // accelerometer, src/fw/models.mjs acc_native; off keeps the orientation at 0), and tilt:roll=R[,pitch=P] is the play
 // input tilt (degrees), which waits its own lab time; on E129, E132 and E145 also heading=H, 0 to below 360: the way
 // the lens points for the camera's compass, north at the start.
-// --sleep on lets the camera sleep as its firmware does. On E143, E146 and E147, after MODE_SLEEP's time without a
-// key (a minute on a blank camera) the wait it happens in ends, its record's sleep says how, and the session is closed as
-// after power:off (restart, or a key, wakes it). On E144 and E148 the camera sleeps inside the session: any input wakes
-// it, and after 300 s asleep it powers itself off. Off, the default, keeps it awake (H-AWAKE).
+// --sleep on lets the camera sleep as its firmware does, inside the session, after MODE_SLEEP's time without a key (a minute
+// on a blank camera). On E143, E146 and E147 a half press, a key, a control dial or the power lever wakes it, and any other
+// input is refused while it sleeps; on E144 and E148 any input wakes it. After 300 s asleep it powers itself off, and the
+// session is closed as after power:off: restart (in the players also the power lever) starts it again, a key does not.
+// Off, the default, keeps it awake (H-AWAKE).
 // --loader native (E143, E146, E147; off by default): CPU 2 reads the boot's sections from the serial NOR flash itself and
 // their constructors run natively beside CPU 0's start (src/lab/loader.mjs): a patched build whose code runs in a section
 // that is not loaded yet, as on a camera that then crashes, stops there with the section named.
-// --lv-frames on (E143, E146, E147 with TAKE native; off by default): the live view's frames run through the firmware's
-// frame sequencer, and with subject detection the camera's own tracking runs on them (src/lab/take.mjs S-THRSRC); slower.
+// --jpeg full: a picture's file has all its detail, at the size and quality the camera is set to, as in the two players
+// (some seconds of CPU a picture); blocks, the default here: 1600 x 1200 with each 8 x 8 block its mean.
+// --lv-frames auto, the default (E143, E146, E147 with TAKE native): while subject detection is on and the scene is in the
+// live view (scene:), the live view's frames run through the firmware's frame sequencer, so that the camera's own
+// tracking runs and S1 focuses on the subject it chose (src/lab/take.mjs S-THRSRC); on runs them always, slower; off never.
+// --speaker-drc on (E143, E146, E147; off by default): the sound IC's level control on the speaker, which the camera
+// has on (src/lab/codecfx.mjs A-WM8946-4): quiet sounds up to 19.5 dB louder, loud ones held at one level.
+// --af native (E143, E146, E147 with TAKE and CPU 1 native; off by default): C-AF runs in the camera's own phase AF task,
+// on frames whose defocus follows from the scene's distance and the lens's position (src/lab/afnative.mjs); slower.
 // --lens KEY puts a lens on the mount (play's --lens: a key of --lens list, or a part only one has); --nand bin reads the
 // whole NAND from the model's .BIN, for a record the unpacked extract does not keep (src/fw/nand.mjs).
 // --irq any, the default and the only choice, accepts interrupts at every instruction boundary where PSW IE and IM
@@ -34,6 +42,9 @@
 // and marks a shot of such an older frame (stale); fail fails both steps.
 // --mask-report adds the longest stretches the firmware ran with interrupts masked to each record (masked) and the
 // longest of the run to the summary (masked_longest) and to a line of its own; it never fails a step.
+// --image-requests adds the image library's requests to each record (image_requests: kind, name, unit, stage, mode, first
+// source; src/lab/imgwatch.mjs) and names the newest one where a device refuses a run.
+// Refused on E118, E120 and E122, whose library has no dispatch of the form it reads.
 // --on-reset fail, the default, fails a step in which the firmware asks for the camera's reset (a crash's end, or a
 // card mod's own restart); restart starts the camera again within the step, with --card's card and --nvram's settings
 // (A-RESET-1), and lists each in the step's reset and the summary's resets: check there that only the wanted ones came.
@@ -63,12 +74,17 @@
 // (S-SHOEFLASH, an invented flash on the hot shoe of E143, E146 and E147, which the camera finds within half a second or
 // so; mode=manual, or ttl, auto, fp-ttl, fp-manual, charge=camera (the camera switches its charge), ready=0, code=20),
 // position:lat=DEG,lon=DEG (S-PHONEPOS, the position a phone sends, a minus for
-// south and west; E143, E146, E147), position:search (switched on, none yet), position:off,
+// south and west; E143, E146, E147, E144, E148, E145), position:search (switched on, none yet), position:off,
 // battery:PERCENT (with --battery), usb:plug,
 // usb:unplug (the USB cable; with --usb host a host answers and the camera shows its USB select screen), with --usb storage usb:eject,
 // usb:put:DOS/PATH=LOCAL (a file, or a directory with all it holds), usb:mkdir:DOS/PATH, usb:rm:DOS/PATH and
 // usb:rmtree:DOS/PATH (the computer that has the card), hdmi:plug, hdmi:unplug (the HDMI cable, with --hdmi on),
 // hdmi:plug:SINK (another sink on the cable, one of 720p60, 1080p50, 1080i60, 480p60, dvi, noddc, src/lab/edid.mjs SINKS),
+// with --wifi native, once Device Connection's last page is up (E143, E146, E147), wifi:join[:IP] and wifi:leave
+// (S-WIFIPEER, a station of the lab's on the camera's own access point, with nothing of the computer's network),
+// wifi:get:/NAME.cgi?QUERY and wifi:post:/NAME.cgi?QUERY=FILE (a request, the body from FILE: the record has the
+// status, the errorcode and the head, and --out gets the answer's body) and wifi:frame:FILE.jpg (the next picture of
+// the live view that the request exec_takemisc startliveview opens, its items in the record),
 // switch:ID=V,
 // switch:ID+N or switch:ID-N (creative_dial, mode_dial, still_movie, lever, ...), power:off, restart[:card=FILE] (a new session in this process
 // on the same nvram file and card, or the card FILE), shot:FILE.png (the last published frame, /api/frame's pixels),
@@ -84,8 +100,8 @@
 // software on a PC or a phone keeps), settings-save:SECTION[,SECTION...]=FILE (current, c1 to c4 for the custom modes,
 // on E147 also c5 and m1 to m5 for its movie modes, or all) and settings-load:FILE (such a text given back to the
 // camera; the record's settings_text.not_taken holds the lines it did not take, in its own words, and
-// other_camera says when the text names another model or version, which is loaded all the same), on E143, E146 and
-// E147, written and read by the firmware's own code (H-SETTEXT),
+// other_camera says when the text names another model or version, which is loaded all the same), on E134, E139,
+// E143, E144, E146, E147 and E148, written and read by the firmware's own code (H-SETTEXT),
 // card-ls, card-get:DOS/PATH=LOCAL, card-put:DOS/PATH=LOCAL (the file as it is on the first slot's card
 // while the camera runs, by taking the card out, writing it and putting it in again), card-photo:LOCAL (a JPEG put there
 // for playback, as bin/card.mjs put --photo makes it, under the next DCF name, which the record's put field gives),
@@ -103,11 +119,11 @@
 // or an --out it cannot make ('FILE: cannot write it (CODE)'), or a failed expect (the step named on stderr); 2 a usage
 // error.
 import fs from 'node:fs';
-import { pathToFileURL } from 'node:url';
 import { takeModel, importLab } from '../host/modelarg.mjs';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 import { openSession, splitScript, parseToken, SessionRefused } from '../host/session.mjs';      // the lab only inside openSession
 import { lensLines } from '../src/lab/lenses.mjs';
+import { mainUrl } from '../host/ismain.mjs';
 
 const PROG = 'session.mjs';
 // An option added here has its argument in the MCP server's om_start, or a line in SESSION_ONLY with the reason
@@ -138,18 +154,22 @@ export const SPEC = [
   { opt: '--rotate', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },
   { opt: '--sleep', type: 'str', choices: ['off', 'on'], default: 'off' },
   { opt: '--cpu2', type: 'str', choices: ['auto', 'stand-in', 'native'], default: 'auto' },
-  { opt: '--lv-frames', type: 'str', choices: ['off', 'on'], default: 'off' },   // the through image's own frames (src/lab/take.mjs S-THRSRC)
+  { opt: '--lv-frames', type: 'str', choices: ['auto', 'off', 'on'], default: 'auto' },   // the through image's own frames (src/lab/take.mjs S-THRSRC)
+  { opt: '--jpeg', type: 'str', choices: ['blocks', 'full'], default: 'blocks' },   // a picture's file: each 8 x 8 block its mean, or all its detail (src/lab/rec.mjs S-JPEGENC)
+  { opt: '--speaker-drc', type: 'str', choices: ['off', 'on'], default: 'off' },   // the sound IC's DRC on the speaker (src/lab/codecfx.mjs A-WM8946-4)
+  { opt: '--af', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the phase AF's own task (src/lab/afnative.mjs)
   { opt: '--loader', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the section loads by the firmware (src/lab/loader.mjs)
   { opt: '--wifi', type: 'str', choices: ['stand-in', 'native'], default: 'stand-in' },   // the wireless manager on CPU 1 (src/lab/wifimgr.mjs)
   { opt: '--irq', type: 'str', choices: ['any'], default: 'any' },
   { opt: '--time', type: 'str', choices: ['lab', 'machine'], default: 'machine' },   // machine (the default since 2026-12-03): src/dev/sched.mjs
   { opt: '--insn-ns', type: 'int', metavar: 'NS' },                               // --time machine's rate (A-INSNTIME)
-  { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)
+  { opt: '--camapp', type: 'str', choices: ['auto', '1', '2', '3'], default: 'auto' },   // auto: 3 on E143, E146 and E147, 1 elsewhere (src/lab/camapp.mjs CAMAPP_DEFAULT)
   { opt: '--play-native', type: 'str', choices: ['auto', 'on', 'off'], default: 'auto' },
   { opt: '--lang', type: 'str', default: 'en', metavar: 'CODE' },
   { opt: '--osd-errors', type: 'str', choices: ['fail', 'report'] },       // the default: openSession's, fail
   { opt: '--frame-errors', type: 'str', choices: ['fail', 'report'] },     // openSession's, report
   { opt: '--mask-report', type: 'flag', default: false },
+  { opt: '--image-requests', type: 'flag', default: false },
   { opt: '--on-reset', type: 'str', choices: ['fail', 'restart'] },        // the default: openSession's, fail
   { opt: '--settle', type: 'int', metavar: 'MS' },
   { opt: '--out', type: 'path', metavar: 'DIR' },
@@ -179,7 +199,7 @@ async function main(argv) {
   let s;
   try {
     s = await openSession({ patch: a.patch, main: a.main, card: a.card, noCard: a.no_card, cardLocked: a.card_locked, cardPut: a.card_put, cardGet: a.card_get, nvram: a.nvram, loaded: a.loaded, cpuFaults: a.cpu_faults, secReady: a.sec_ready, strict: a.strict ?? undefined,
-      creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, battery: a.battery, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, lvFrames: a.lv_frames, wifi: a.wifi, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, onReset: a.on_reset, frameErrors: a.frame_errors, maskReport: a.mask_report, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
+      creativeDial: a.creative_dial, held: a.held, lens: a.lens, nand: a.nand, a15: a.a15, device: a.device, hdmi: a.hdmi, usb: a.usb, battery: a.battery, rotate: a.rotate, sleep: a.sleep, cpu2: a.cpu2, loader: a.loader, jpeg: a.jpeg, lvFrames: a.lv_frames, speakerDrc: a.speaker_drc, af: a.af, wifi: a.wifi, irq: a.irq, time: a.time, insnNs: a.insn_ns ?? null, camapp: a.camapp, playNative: a.play_native, lang: a.lang, osdErrors: a.osd_errors, onReset: a.on_reset, frameErrors: a.frame_errors, maskReport: a.mask_report, imageRequests: a.image_requests, settle: a.settle, out: a.out, tokens, say: err, onRecord: line });
   } catch (e) {
     if (!(e instanceof SessionRefused)) throw e;
     err(e.message);
@@ -213,7 +233,7 @@ async function main(argv) {
   return f ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {      // not when a test imports SPEC
+if (import.meta.url === mainUrl()) {      // not when a test imports SPEC
   const argv = takeModel(PROG, process.argv.slice(2));
   main(argv).then((rc) => { process.exitCode = rc; }, async (e) => {
     if (e instanceof UsageError) { process.stderr.write(`${PROG}: ${e.message}\n${e.usage ? `${e.usage}\n` : ''}`); process.exitCode = 2; return; }

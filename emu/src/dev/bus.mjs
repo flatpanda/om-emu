@@ -18,6 +18,12 @@
 // read of each (0x5004e879..0x5004ed8a, D). What it moves is not known (?); the lab holds it, with the first one's value at
 // reset, and nothing in the lab depends on it (A-BUSWIN-1). A store that changes its bytes 0..2 is UNKNOWN. The other
 // cores' pairs (0x98100458, 0x98100858, 0x98101058) are not modelled.
+// The bodies before the OM-1 have another form of the two registers (halves(); D, the function that maps an address and
+// the one that maps it back, E144 0x500483a1 and 0x50048559, E139 0x50049864 and 0x50049b57, E137): the low halfword
+// has the 128 MiB from 0x80000000 on that each of the four windows from 0xA0000000 on shows, four bits each, and both
+// the third, 0xB0000000, and the fourth are moved: 0x76 is where they are at rest, 0x98 the third at 0xC0000000. The
+// firmware keeps the low byte, whose value on the camera is not known: the lab keeps E143's 0x14 there and moves
+// neither of its windows.
 // The same register page holds the command words of the four NACH units (n = 0..3 at 0x98100c00 + 4n; the name is the
 // firmware's: "NACH(n) is already enabled!!", its driver 0x500027e2, D; I: a cache of the uncached DRAM view
 // 0xa0000000..0xbfffffff), with each unit's range at 0x98100c10 + 4n and 0x98100c20 + 4n. Bit 4 is a flush, polled
@@ -25,7 +31,7 @@
 // 0x50528cf0 to unit 3 (D). The lab has no such cache, so a flush is over at once: a write of 16 is taken and the word
 // reads 0 (A-NACH-1). Any other value and the range words are UNKNOWN: the firmware's enable (unit 0, the reset head
 // 0x500000d5) is not run here.
-import { Unported, BUS, K_MMIO, K_RAM, addRegion, remapPages, ioMark, U8, DRAM_OFF, DRAM_SIZE, invalidateRange, markDirty, ctx } from '../core/mem.mjs';
+import { Unported, BUS, K_MMIO, K_RAM, addRegion, remapPages, pageState, setPageState, ioMark, U8, DRAM_OFF, DRAM_SIZE, invalidateRange, markDirty, ctx } from '../core/mem.mjs';
 import { hex8Digits } from '../util/hex.mjs';
 import { cpuFaults } from '../core/cpufaults.mjs';
 
@@ -35,7 +41,7 @@ const LV = [[0x95F6C000, 0xA0000000], [0xEE087000, 0xF533A000]];
 const PAGE4K = 0x1000;
 
 const WINREG = 0x98100000, WINREG_OFF = 0x58, WINREG_TWIN = 0x4C, WINREG_RESET = 0x17161514, WINDOW = 0xB8000000, WINDOW_SIZE = 0x08000000;
-const SEGMENT = 2 ** 27, PAGE = 0x10000;
+const SEGMENT = 2 ** 27, PAGE = 0x10000, THIRD = WINDOW - SEGMENT, HALVES_AT_REST = 0x76, HALVES_BUS = 0x80000000;
 const NACH_OFF = 0xC00, NACH_UNITS = 4, NACH_FLUSH = 0x10;
 const WIN_BUF = new Uint8Array(4);
 let watches = 0;                              // (not the bus's: a machine restored from a snapshot gives no id twice)
@@ -47,6 +53,8 @@ let watches = 0;                              // (not the bus's: a machine resto
 //               family's at 0xdec39800 or 0xfaaf7400, src/fw/facts.mjs lvBank; the others' lies in E143's ranges or the
 //               DRAM)
 //   view_bank   {base, size, count}: MM's bank 0x0e of the rec view's images, backed alike (facts.mjs viewBank)
+//   play_spans  [[first, end), ...]: MM's banks 0x22 and 0x5a on the bodies before the OM-1, backed alike
+//               (facts-play.mjs playSpans); two may cross
 //   work_pool   [first, end): MM's pool of REC's work buffers (4.3.89)
 //   hires_pool  [first, end): MM's pool for a High Res Shot on a tripod (4.3.93). It lies over edit_pool and work_pool,
 //               as MM lays its pools over one another for one mode at a time, and shares their pages
@@ -54,14 +62,17 @@ let watches = 0;                              // (not the bus's: a machine resto
 //               other range: what one request leaves there is the next one's source
 //   raw_bank    [first, end): MM's bank 0, the shots' Bayer blocks, from the bus DRAM's end to the end of the eighth, which a
 //               High Res Shot on a tripod takes (4.3.97). The CPU's view of the DRAM ends before it; the DSP's and the
-//               image library's addresses do not (I). On E143 the play banks lie over its last two blocks
+//               image library's addresses do not (I). On E143 the play banks lie over most of its last block
 //   gnd_pool    [first, end): MM's pool of Live GND's two composed frames after the noise reduction (E146, E147;
 //               4.3.106). It lies over hires_pool, on E146 past its end
+//   noise_pool  [first, end): REC's work buffer for the image library's noise reduction (E146, E147; 4.3.121), a fixed place
+//               right behind gnd_pool, whose second half two passes put the first one's output in. On E147 it lies over
+//               hires_pool, past its end. E143 takes the buffer from a pool of MM's (0x50544479, D)
 //   text_buffer [first, end): the start of the buffer of the settings' text, where it lies past the bus DRAM (E134, E139,
 //               E144, E148; docs/hle-gaps/4.7.md 4.7.69). The CPU takes it by its own address: a region of its own (Bus)
 //   learning    [first, end): the learning data of MDET's kind, which CPU 3 loads from the NAND (src/lab/mdet.mjs;
 //               docs/hle-gaps/4.3.md 4.3.99); it meets no other range
-export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, work_pool = null, hires_pool = null, still_pool = null, raw_bank = null, gnd_pool = null, text_buffer = null, learning = null } = {}) {
+export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, play_spans = null, work_pool = null, hires_pool = null, still_pool = null, raw_bank = null, gnd_pool = null, noise_pool = null, text_buffer = null, learning = null, dma_only = null } = {}) {
   const ranges = [[BUS_DRAM, BUS_DRAM + dram, 'bus DRAM'], [...LV[0], 'live-view banks'], [...LV[1], 'live-view banks']], top = BUS_DRAM + dram;
   const add = (first, end, name, holds, where) => {
     const lo = Math.floor(first / PAGE4K) * PAGE4K, hi = Math.ceil(end / PAGE4K) * PAGE4K;
@@ -76,14 +87,18 @@ export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank =
     const end = bank.base + bank.size * bank.count;
     if (!ranges.some(([lo, hi]) => bank.base >= lo && end <= hi)) add(bank.base, end, name, above, 'above the bus DRAM');
   }
+  for (const [first, end] of play_spans ?? []) if (!ranges.some(([lo, hi]) => first >= lo && end <= hi)) add(first, end, 'playback bank', above, 'above the bus DRAM');
   if (work_pool) add(...work_pool, 'work pool', (lo, hi) => below(lo, hi) && (!edit_pool || lo >= edit_pool[1]), 'between the edit pool and the live-view banks');
   if (hires_pool) add(...hires_pool, 'High Res pool', below, 'below the live-view banks');
+  if (noise_pool) add(...noise_pool, 'noise reduction pool', below, 'below the live-view banks');
   const clear = (lo, hi) => below(lo, hi) && ranges.every(([a, b]) => hi <= a || lo >= b);
   if (still_pool) add(...still_pool, 'still pool', clear, 'below the live-view banks and clear of the other ranges');
   if (gnd_pool) add(...gnd_pool, 'Live GND pool', below, 'below the live-view banks');
   if (raw_bank) add(...raw_bank, 'Bayer bank', above, 'above the bus DRAM');
   if (text_buffer) add(...text_buffer, 'settings text buffer', (lo, hi) => above(lo, hi) && hi <= WINDOW && lo === text_buffer[0] && hi === text_buffer[1], 'whole pages between the bus DRAM and the bus window');
   if (learning) add(...learning, 'learning data', clear, 'below the live-view banks and clear of the other ranges');
+  // a boot's (docs/hle-gaps/4.6.md 4.6.40): memory only DMA reaches, by bus addresses the CPU has no name for
+  for (const [lo, hi, name] of dma_only ?? []) add(lo, hi, name, (a, b) => a === lo && b === hi && ranges.every(([c, d]) => b <= c || a >= d), 'whole pages clear of the other ranges');
   return ranges;
 }
 export class Bus {
@@ -96,7 +111,10 @@ export class Bus {
     const ranges = busRanges(DRAM_SIZE, board);
     this.base = ranges.map(([lo]) => lo);
     this.size = ranges.map(([lo, hi]) => hi - lo);
+    this.dmaOnly = (board.dma_only ?? []).map(([lo, hi]) => [lo, hi]);
     this.lvPages = new Map();                 // 4 KiB page number -> Uint8Array
+    this.backed = new Map();                  // back()'s ranges by name
+    this.third = null;                        // halves()': {word, at: the third window's place, rest: its pages at rest}
     this.watched = null;                      // {id, lo, hi, touched}: the range last given to watch()
     this.onRemap = null;                      // the machine's: (segment) after every remap
     addRegion({ base: WINREG, size: 0x1000, kind: K_MMIO, name: 'om1.buswin',
@@ -122,6 +140,17 @@ export class Bus {
     }
     this.remap();
   }
+  // Memory of the bus that the lab finds in use only while it runs: [first, end) in whole 4 KiB pages, once per name.
+  // (MM's pool of a High Res Shot on a body before the OM-1: src/lab/rec.mjs hires_shot)
+  back([first, end], name) {
+    if (this.backed.has(name)) return;
+    const lo = Math.floor(first / PAGE4K) * PAGE4K, hi = Math.ceil(end / PAGE4K) * PAGE4K;
+    if (!(lo >= BUS_DRAM && lo < hi && hi <= 2 ** 32)) throw new Error(`om1.bus: the ${name} 0x${hex8Digits(first)}..0x${hex8Digits(end)} is not on the bus from its DRAM on`);
+    this.backed.set(name, [lo, hi]);
+    this.base.push(lo); this.size.push(hi - lo);
+  }
+  // whether addr lies in such memory
+  backs(addr) { return [...this.backed.values()].some(([lo, hi]) => addr >= lo && addr < hi); }
   // the window register's read and write
   unknown(kind, off, size, value, dbg, why = '') {
     if (!dbg && this.m) this.m.stderr(`om-emu: buswin UNKNOWN ${kind} 0x${hex8Digits(WINREG + off)} size ${size} value 0x${hex8Digits(value)} pc 0x${hex8Digits(ctx.pc())}${why}`);
@@ -132,6 +161,7 @@ export class Bus {
   winregRead(off, size, dbg) {
     if (this.nach(off, size)) return 0;
     if (size === 4 && off === WINREG_TWIN) return this.wintwin;
+    if (this.third && size === 4 && off === WINREG_OFF) return this.third.word;
     if (size !== 4 || off !== WINREG_OFF) this.unknown('read', off, size, 0, dbg);
     return this.winreg;
   }
@@ -139,6 +169,7 @@ export class Bus {
     if (dbg) throw BUS;
     if (this.nach(off, size) && value === NACH_FLUSH) { this.nach_flushes += 1; return; }
     if (size !== 4 || (off !== WINREG_OFF && off !== WINREG_TWIN)) this.unknown('write', off, size, value, dbg);
+    if (this.third) { this.halvesWrite(off, value, size, dbg); return; }
     if ((value & 0xFFFFFF) !== (WINREG_RESET & 0xFFFFFF)) this.unknown('write', off, size, value, dbg, ' (bytes 0..2 other than 14 15 16)');
     if (off === WINREG_TWIN) { this.wintwin = value >>> 0; this.twin_stores += 1; return; }
     const seg = this.winreg >>> 24;
@@ -148,20 +179,44 @@ export class Bus {
     this.remap();
     if (this.onRemap) this.onRemap(value >>> 24);
   }
+  // From now on the registers have the form of the bodies before the OM-1 (the file's head). At rest nothing is moved
+  halves() { this.third ??= { word: WINREG_RESET, at: HALVES_AT_REST & 15, rest: null }; }
+  halvesWrite(off, value, size, dbg) {
+    if ((value & ~0xFF00) >>> 0 !== (WINREG_RESET & 0xFF)) this.unknown('write', off, size, value, dbg, ' (another byte 0 than 14, or more than a halfword)');
+    if (off === WINREG_TWIN) { this.wintwin = value >>> 0; this.twin_stores += 1; return; }
+    const third = value >>> 8 & 15, seg = (HALVES_BUS + (value >>> 12) * SEGMENT) / SEGMENT, moved = seg !== this.winreg >>> 24, T = this.third;
+    T.word = value >>> 0;
+    if (third !== T.at) {
+      const pages = Array.from({ length: WINDOW_SIZE / PAGE }, (_, k) => (THIRD >>> 16) + k);
+      if (T.rest === null) T.rest = pages.map(pageState);
+      T.at = third;
+      if (third === (HALVES_AT_REST & 15)) { pages.forEach((p, k) => setPageState(p, T.rest[k])); T.rest = null; }
+      else {
+        const by = HALVES_BUS + third * SEGMENT - THIRD, b = (a) => (a >>> 0) + by;
+        this.remap(THIRD, THIRD + by, {
+          read: (a, w, d) => this.windowRead(a, w, d, b(a)), write: (a, v, w, d) => this.windowWrite(a, v, w, d, b(a)),
+          dbgRead: (a, n) => this.windowDbgRead(a, n, b(a)), dbgWrite: (a, bytes) => this.windowDbgWrite(a, bytes, b(a)),
+          fetch: (a) => this.windowFetch(a, b(a)), fetchByte: (a) => this.windowFetchByte(a, b(a)),
+        });
+      }
+    }
+    if (moved) { this.winreg = (seg << 24 | WINREG_RESET & 0xFFFFFF) >>> 0; this.remap(); }
+    if (moved && this.onRemap) this.onRemap(seg);
+  }
   // memory_region_set_alias_offset(window, segment << 27): the window's pages re-pointed
-  remap() {
-    const segBase = this.segBase(), n = WINDOW_SIZE / PAGE, regions = [];
+  remap(window = WINDOW, segBase = this.segBase(), dev = this.windowDev) {
+    const n = WINDOW_SIZE / PAGE, regions = [];
     const dramPage = (k) => { const b = segBase + k * PAGE; return b >= BUS_DRAM && b + PAGE <= BUS_DRAM + DRAM_SIZE; };
     for (let k = 0; k < n;) {
       const dram = dramPage(k);
       let j = k + 1;
       while (j < n && dramPage(j) === dram) j++;
-      const base = WINDOW + k * PAGE, size = (j - k) * PAGE;
+      const base = window + k * PAGE, size = (j - k) * PAGE;
       if (dram) regions.push({ base, size, kind: K_RAM, off: DRAM_OFF + (segBase + k * PAGE - BUS_DRAM), name: 'om1.bus-window (bus DRAM)' });
-      else regions.push({ base, size, kind: K_MMIO, ram: true, name: 'om1.bus-window', dev: this.windowDev });
+      else regions.push({ base, size, kind: K_MMIO, ram: true, name: 'om1.bus-window', dev });
       k = j;
     }
-    remapPages(WINDOW, WINDOW_SIZE, regions);
+    remapPages(window, WINDOW_SIZE, regions);
   }
   // the bus address of the window's first byte, and the one a CPU window address shows (beyond 4 GiB for segments
   // 0x20..0xff: unbacked)
@@ -219,6 +274,8 @@ export class Bus {
     const n = this.past(addr, len);
     return n > 0 && this.span(dramEnd(), n);
   }
+  // a bus address of a boot's memory that only DMA reaches (busRanges dma_only)
+  direct(addr, len) { return this.dmaOnly.some(([lo, hi]) => addr >= lo && addr + len <= hi); }
   // how many of the len bytes from addr, in the bus DRAM, lie past its end
   past(addr, len) { return this.dram(addr) ? Math.max(0, addr + len - dramEnd()) : 0; }
   // addr in the bus DRAM (the CPU's uncached view of the lab DRAM)

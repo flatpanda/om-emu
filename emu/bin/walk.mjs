@@ -17,16 +17,18 @@
 // picture refused by the OSD engine or by the compositor). Each finding is printed with who owns it, or as NEW, and with
 // a bin/session.mjs command that shows it, cut to the shortest found (--shrink new, the default: a known one has its
 // row's; --runs (40): at most so many sessions for each).
-// --parts N splits a body's pages, values or rows over N processes (--part I: the I-th alone); --jobs N (1) runs so many
-// at once, each a core and 1 GB. --json prints a line of JSON per body instead; --verbose adds each menu row.
-// Exit 0: nothing but known findings; 1: a new one, a known row that passes, or a child that failed; 2: a usage error.
+// --parts N splits a body's pages, values or rows over N processes (--part I: the I-th alone; a keys walk is split by
+// --first and --legs); --jobs N (1) runs so many at once, each a core and 1 GB. --json prints a line of JSON per body
+// instead; --verbose adds each menu row.
+// Exit 0: nothing but known findings; 1: a new one, a known row that passes, a function whose press took another one, or a
+// child that failed (also: no function button on the body, --values not of its list); 2: a usage error.
 // Every session has a blank camera and a card in memory: nothing of the user's is read or written.
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, UsageError } from '../checks/lib/args.mjs';
 import { MODELS } from '../src/fw/models.mjs';
 import { STOPS } from '../host/walkstops.mjs';
-import { STARTS, command, joinParts, signature, verdictOf } from '../host/walk.mjs';
+import { STARTS, WalkError, command, joinParts, leftOut, signature, verdictOf } from '../host/walk.mjs';
 
 const PROG = 'walk.mjs', SELF = fileURLToPath(import.meta.url);
 const SPEC = [
@@ -72,6 +74,7 @@ function print(doc) {
     console.log(`   ${f.known ? `known (${f.known.owner})` : 'NEW'} ${f.kind} at ${f.at.slice(0, 6).join(', ')}${f.at.length > 6 ? ', ...' : ''}, ${f.times} time(s): ${signature(f.text)}`);
     console.log(f.script ? `      ${command(model, f.script)}${f.shrunk === false ? '   # not the shortest: --runs ran out' : ''}` : `      not met again on a session of its own: ${f.tokens.join(' ')}`);
   }
+  for (const l of leftOut(doc)) console.log(`   ${l}`);
   for (const r of doc.rows) {
     if (r.held) console.log(`   still there (${r.row.owner}): ${r.row.kind} ${r.row.text}`);
     else console.log(`   NO LONGER (${r.row.owner}): ${r.row.kind} ${JSON.stringify(r.row.text)}: ${r.got ? `now ${r.got.kind} ${signature(r.got.text)}` : 'the script passes'}; take its row out of emu/host/walkstops.mjs\n      ${command(model, r.row.script)}`);
@@ -85,6 +88,7 @@ async function main(argv) {
   for (const m of models) if (!Object.hasOwn(MODELS, m)) a.error(`unknown model ${m} (choose from ${Object.keys(MODELS).join(', ')}, all)`);
   for (const k of ['legs', 'steps', 'depth', 'parts', 'jobs', 'runs']) if (a[k] < 1) a.error(`--${k} ${a[k]}: at least 1`);
   if (a.part !== undefined && (a.part < 1 || a.part > a.parts)) a.error(`--part ${a.part}: 1..${a.parts} (--parts)`);
+  if (a.walk === 'keys' && (a.parts > 1 || a.part !== undefined)) a.error('--parts and --part split a menu, functions or known walk; a keys walk is split by --first and --legs');
   const args = { ...a, pages: list(a, '--pages', a.pages), values: list(a, '--values', a.values) };
   const parts = a.walk === 'keys' ? 1 : a.parts, jobs = models.flatMap((m) => Array.from({ length: parts }, (_, i) => ({ m, i })).filter(({ i }) => a.part === undefined || i === a.part - 1)), got = new Map(models.map((m) => [m, []]));
   let bad = 0;
@@ -111,6 +115,6 @@ async function main(argv) {
 
 main(process.argv.slice(2)).then((rc) => { process.exitCode = rc; }, (e) => {
   if (e instanceof UsageError) { process.stderr.write(`${PROG}: ${e.message}\n${e.usage ? `${e.usage}\n` : ''}`); process.exitCode = 2; return; }
-  process.stderr.write(`${e.stack}\n`);
+  process.stderr.write(`${e instanceof WalkError ? `${PROG}: ${e.message}` : e.stack}\n`);
   process.exitCode = 1;
 });

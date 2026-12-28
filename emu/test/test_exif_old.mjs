@@ -85,7 +85,7 @@ const SMALL = ['E118'];
 export async function exifSession() {
   const t = tester(), { ok } = t;
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
-  const { settingNames } = await import('../host/setnames.mjs');
+  const { areaFns } = await import('../src/lab/lvarea.mjs');
   const { Player } = await import('../src/lab/player.mjs');
   const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
   const { SdCard } = await import('../src/lab/sdcard.mjs');
@@ -110,11 +110,11 @@ export async function exifSession() {
       return { left: rec.result, at: x.ifd1?.get(THUMB_AT), size: `${px.width} x ${px.height}`, exif: `${x.exif.get(WIDTH)} x ${x.exif.get(HEIGHT)}`, thumb, len: n };
     };
     idle(1500);
-    // (E142, E140, E137, E145 and E120 have no table of setting names in the block: 4:3 alone)
-    let id = -1;
-    try { id = settingNames(MODEL).names.indexOf('MODE_ASPECT_RATIO'); } catch { /* no table */ }
-    for (const [aspect, want] of [[1, '1600 x 1200'], ...(id < 0 ? [] : [[2, '1584 x 1056']])]) {
-      if (id >= 0) s.set(id, aspect);
+    // (the setting's id from the code that reads it: E142, E140, E137, E145 and E120 have no table of setting names)
+    const id = areaFns(lab.image)?.aspect;
+    ok(Number.isInteger(id), `${MODEL}: the aspect setting's id is read from the image: ${id}`);
+    for (const [aspect, want] of [[1, '1600 x 1200'], [2, '1584 x 1056']]) {
+      s.set(id, aspect);
       idle(300);
       const p = shoot(), L = p.left;
       ok(p.size === want && p.exif === want, `${MODEL}: the picture is ${p.size}, its Exif says ${p.exif}, want ${want}`);

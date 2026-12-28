@@ -81,10 +81,14 @@ const A_FIELDS_BIT = 256, VIDEOAREA3 = 0x428, BC_FIELDS = 0x11F;
 // The registers a change of the scan leaves otherwise than an open does, taken to change nothing under the opt-in, in
 // either scan (D, 0x501e298b): CTRL2 1, CTRL3 8 and VLFRM 0x1110 (0x501e29dd, 0x501e2bc7), CTRL2 and CTRL3 with the bits
 // 0x501e04b7 ORs in (0x40, or 0xc0 in two fields); a plane's AREA3, which the progressive setters do not write, so that a
-// two-field scan's stays; and, with HILIGHT1 never written (its reset 0 is both modes off), HIAREA1-3 0 and HIBC (X)
+// two-field scan's stays; and, with HILIGHT1 never written (its reset 0 is both modes off), HIBC and a highlight window
+// of no width and no height (X). E146 and E147 work that window out from the one they read, 0 while it was never written:
+// its y becomes (y - start) / 2 + start on the way in and (y - start) * 2 + start on the way back (E146 0x501e8dc7..
+// 0x501e8dfc and 0x501e9070..0x501e9095, start 41; E147 0x501f0958..0x501f098e, start 34, then 17), so E146 leaves y 20,
+// 0xffff and 0x8014 in turn and E147 0; E143 writes none. Where a window without rows stands is taken to change nothing
 const AREA3_REGS = new Set([0x434, 0x440, 0x44C, 0x458, 0x464, 0x470]), VLFRM = 0x02C;
 const fieldsFeature = (off, x, lit) => {
-  if (HI_OFFS.has(off)) return !lit && (off === HI.HIBC ? !(x & ~0xFF) : off !== HILIGHT1 && off <= HI.HIAREA3 && x === 0);
+  if (HI_OFFS.has(off)) return !lit && (off === HI.HIBC ? !(x & ~0xFF) : off === HI.HIAREA1 ? x === 0 : off === HI.HIAREA2 ? !(x & 0xFFFF) : off === HI.HIAREA3 && !(x >>> 16));
   if (off === VLFRM) return x === 0x1110;
   const set = x & ~0xC0;
   return off === 0x004 ? set === 1 : off === 0x008 && (set === 1 || set === 8);
@@ -223,7 +227,14 @@ const PLANE_NOT_DRAWN = 0x1000;
 // colour goes through the firmware's BT.601 and is blended by alpha / 255 over the planes below. Drawn at 1:1 alone:
 // how the scaler mixes pixels that have an alpha is ?, so a scaled plane (Live GND's on the EVF, 800 x 600 onto
 // 1024 x 768, X) is accepted while every pixel in it has alpha 0, which shows nothing under any mixing, and refused
-// with the first other one
+// with the first other one, unless A-IMGARGB-2 is on
+// A-IMGARGB-2 (opt-in, bit 2 of CH_ASSUME2, bit 10 of the header's ASSUMED; docs/hle-gaps/4.2.md 4.2.28): the scaled
+// plane, on kind 2 too (vsccompose2.mjs). I: the scaler takes two taps, linear, across and down, on each of the four
+// stored bytes alone, the alpha's as a colour's, by the steps the registers hold, as A6 has the YC planes; the result is
+// blended as a pixel of A-IMGARGB-1. The setters of the steps (0x501e0ef5, 0x501e1013) take no format and write
+// nothing that would choose another mix (D). A tap past the source's last column or row takes that one again (I): 800
+// onto 1024 ends at column 799.2, and the plane's bursts hold 800 pixels
+export const A_IMGSCALE_BIT = 0x400;
 const IMG2_PLANC = R.IMG_PLANC + 4, ARGB_FMT = 3, ARGB_PLANC = 0x1100;
 // A-VSCHIST-3 (opt-in, CH_ASSUME bit 4; docs/om1-vsc-spec.md section 13): the histogram unit's six registers, written
 // in the forms of their only writers (the set-up 0x501e127f, 0x501e1488 and the start 0x501e14a4, D), leave the mixer
@@ -267,12 +278,12 @@ const HIST_OFFS = new Set(Object.values(HIST));
 // 8), the source plane [17:16] and bit 20, which it always sets (0x501e12cb); the component [25:24], which 0x501e1488
 // stores (its mask ~0x03000000; 0 from the live start 0x501d6e01, the playback kind - 1 = 0..3 from 0x501d6fd8, D).
 // Bit 12 (two-field scan) is in the form in that scan alone (hist2Always)
-const HIST2_FIELDS = 0x3030113, HIST2_ALWAYS = 0x100000, HIST2_TWO = 0x1000;
+export const HIST2_FIELDS = 0x3030113, HIST2_ALWAYS = 0x100000, HIST2_TWO = 0x1000;
 // histMeasure (below): the bin counts HIST2[1:0] codes (0x501e12b1..cb: 3 for 256, 2 for 128, 1 for 64, else 0; the
 // request's count is clamped to 32..128, 0x501d6aa6..cb, so 3 is never written and 0 is 32 in every request read, D
 // for the codes, X for INFO's 32, I for the unit's count at code 0), and why a run's bins are not known (the
 // HIST_UNMODELLED record's first argument at a read of them)
-const HIST_BIN_COUNTS = [32, 64, 128];
+export const HIST_BIN_COUNTS = [32, 64, 128];
 export const HIST_WHY = { FORM: 1, UNWRITTEN: 2, FIELD_MODE: 3, WINDOW: 4, PLANE: 5, PLANE_KIND: 6, AREA: 7, OVERFLOW: 8 };
 // A-VSCHIST-6: the component HIST2[25:24] of a YC word (Cr << 16 | Cb << 8 | Y): 0 its Y; 1, 2, 3 the R, G, B of
 // A9's inverse full-range BT.601 (the JFIF integers the lab's PNG uses, src/lab/display.mjs ycc_to_rgb), clamped to
@@ -317,6 +328,38 @@ export function argbRow(row, w, perPixel, out, at) {
       (((cb * a + ((dst >>> 8) & 0xFF) * k + 127) / 255) | 0) << 8 |
       (((y * a + (dst & 0xFF) * k + 127) / 255) | 0);
   }
+}
+// A-IMGARGB-2: the last source column or row that the taps of n output pixels take at step / unit, and no further than
+// the source, whose size is n steps rounded up
+export const lastTap = (n, step, unit) => Math.min(Math.ceil((n - 1) * step / unit), Math.ceil(n * step / unit) - 1);
+// argbRows: the plane pl (base, stride, output size w x h, steps sh / 4096 across and sv / uv down) of 4-byte pixels
+// scaled so, put(j, row) for each output row that has a pixel of alpha above 0 (row is reused). Returns the count of
+// those rows
+export function argbRows(bus, pl, put) {
+  const { w, h, sh, sv, uv } = pl, cols = lastTap(w, sh, 4096), rows = lastTap(h, sv, uv), src = new Uint8Array(4 * (cols + 1)), mix = new Uint8Array(4 * w);
+  const seen = (row) => { for (let i = 0; i < row.length; i += 4) if (row[i]) return true; return false; };
+  const held = () => ({ r: -1, on: false, row: new Uint8Array(4 * w) });
+  let top = held(), bot = held(), shown = 0;
+  const take = (r, to) => {
+    bus.read((pl.base + r * pl.stride) >>> 0, src, 0, src.length);
+    to.r = r; to.on = seen(src);
+    if (!to.on && src.every((x) => x === 0)) { to.row.fill(0); return; }    // (the most of a plane)
+    for (let i = 0; i < w; i++) {
+      const pos = i * sh, s = Math.floor(pos / 4096), f = pos % 4096, a = 4 * s, b = 4 * Math.min(s + 1, cols);
+      for (let k = 0; k < 4; k++) to.row[4 * i + k] = src[a + k] * (4096 - f) + src[b + k] * f + 2048 >> 12;
+    }
+  };
+  for (let j = 0; j < h; j++) {
+    const pos = j * sv, r = Math.floor(pos / uv), g = pos % uv, next = g ? Math.min(r + 1, rows) : r;
+    if (r === bot.r) [top, bot] = [bot, top];
+    if (r !== top.r) take(r, top);
+    if (next !== r && next !== bot.r) take(next, bot);
+    const low = next === r ? top : bot;
+    if (!top.on && !low.on) continue;
+    for (let i = 0; i < mix.length; i++) mix[i] = Math.floor((top.row[i] * (uv - g) + low.row[i] * g + uv / 2) / uv);
+    if (seen(mix)) { put(j, mix); shown++; }
+  }
+  return shown;
 }
 export const osdCol = (i, sh) => Math.floor((i * sh + 2048) / 4096);
 // What a source byte of an OSD plane does to the pixel under it, by its palette word: tra 0 leaves it (blend: (31 b +
@@ -427,7 +470,7 @@ export function imgRows(bus, pl, j0, j1, put) {
 class Compose {
   constructor(v, c) {
     this.v = v; this.c = c; this.m = v.ch[c].m; this.mf = v.mFlags(c); this.out = v.out;
-    this.ox = 0; this.oy = 0; this.vw = 0; this.vh = 0; this.errors = 0; this.palUnwritten = 0; this.blinkHalf = 0; this.face = false; this.argb = false;
+    this.ox = 0; this.oy = 0; this.vw = 0; this.vh = 0; this.errors = 0; this.palUnwritten = 0; this.blinkHalf = 0; this.face = false; this.argb = false; this.argbScale = !!(optIns(v, c) & A_IMGSCALE_BIT);
     this.fieldsOn = !!(optIns(v, c) & A_FIELDS_BIT); this.lines = 1;     // A-EVFFIELDS-1; 2 in two fields (scanForm)
     this.evfLevel = false; this.levelPlanes = 0;    // A-EVFLEVEL-1: the opt-in on this channel, the planes it drew
     // quiet (histMeasure): the geometry's errors and notes are counted and returned, not recorded: the unit's
@@ -618,7 +661,10 @@ class Compose {
     else if (pl.fmt === FACE_FMT) {                                // A19: the indices nearest-neighbour scaled
       if (pl.sh > 4096 || pl.sv > pl.uv) { this.cerror(E.RSZ_UNMODELLED, rsz, pl.sh, pl.sv, p, 0); return E.RSZ_UNMODELLED; }
       bytes = lastCol + 1;
-    } else if (pl.fmt === ARGB_FMT) bytes = 4 * (lastCol + 1);
+    } else if (pl.fmt === ARGB_FMT) {
+      if (this.argbScale) { lastCol = lastTap(pl.w, pl.sh, 4096); lastRow = lastTap(pl.h, pl.sv, pl.uv); }   // A-IMGARGB-2
+      bytes = 4 * (lastCol + 1);
+    }
     else {
       lastCol += (hpos % 4096) ? 1 : 0;
       lastRow += (vpos % pl.uv) ? 1 : 0;
@@ -647,10 +693,11 @@ class Compose {
     if (peak) peakPlane(peak, pl, luma, out, vw, this.lines);
   }
   // A-IMGARGB-1: the plane at 1:1 through argbRow (true); a scaled one is not drawn while it is transparent throughout
-  // (false), else refused (null)
+  // (false), else scaled (A-IMGARGB-2, true) or refused (null)
   drawArgb(pl) {
     const scaled = pl.sh !== 4096 || pl.sv !== pl.uv, cols = Math.floor((pl.w - 1) * pl.sh / 4096) + 1;
     const rows = Math.floor((pl.h - 1) * pl.sv / pl.uv) + 1, row = new Uint8Array(4 * cols);
+    if (scaled && this.argbScale) return argbRows(this.v.bus, pl, (j, mix) => argbRow(mix, pl.w, true, this.out, (pl.y0 + j) * this.vw + pl.x0)) > 0;
     for (let j = 0; j < rows; j++) {
       this.v.bus.read((pl.base + j * pl.stride) >>> 0, row, 0, row.length);
       if (!scaled) { argbRow(row, pl.w, true, this.out, (pl.y0 + j) * this.vw + pl.x0); continue; }
@@ -747,10 +794,10 @@ export function compose(v, c) {
       }
     }
     if (k.mw(R.MIXODR1 / 4)) { hdr[HDR.MIX_FLAGS] |= 1 << 3; k.cerror(E.MIX_UNOBSERVED, R.MIXODR1, k.m[R.MIXODR1 / 4], 1, 0, 0); }
-    // A13 on channel 0 (E143's HDMI): the state the v1.9 HDMI open leaves the A13 registers in, the TFT's but for
-    // SRAM3 (FEATURES_HDMI; X, the opens of formats 0, 4, 13 and 14) and VIDEOAREA3, the window's first line;
-    // another body's channel 0 is not composed and
-    // stays FEATURE_UNOBSERVED
+    // A13 on channel 0 (the HDMI of E143, and since 2026-11-23 of E146 and E147): the state the HDMI open leaves the
+    // A13 registers in, the TFT's but for SRAM3 (FEATURES_HDMI; X, E143's opens of formats 0, 4, 13 and 14, the other
+    // two's of 13) and VIDEOAREA3, the window's first line; channel 0 of a body outside the E143 family is not
+    // composed and stays FEATURE_UNOBSERVED
     const hdmi = c === 0 && HDMI_A13;
     if (c !== 1 && c !== 2 && !hdmi) { k.cerror(E.FEATURE_UNOBSERVED, 0, c, 0, 0, 0); status = E.FEATURE_UNOBSERVED; break run; }
     const hiOff = !!(v.dbg[chanDbg(c, CH.ASSUME)] & A_HILIGHT_OFF_BIT) && !!k.mw(HILIGHT1 / 4) && k.m[HILIGHT1 / 4] === 0;
@@ -868,6 +915,10 @@ export function compose(v, c) {
         v.noteRecord(NOTE.ASSUMED, c, IMG2_PLANC, ARGB_PLANC);
         v.dset(D.ARGB_ASSUMED, v.dget(D.ARGB_ASSUMED) + 1);
         if (!drawn) { v.dset(info, 0x101); continue; }
+        if (pl.sh !== 4096 || pl.sv !== pl.uv) {                     // A-IMGARGB-2
+          hdr[HDR.ASSUMED] |= A_IMGSCALE_BIT;
+          v.dset(D.ARGB_SCALED, v.dget(D.ARGB_SCALED) + 1);
+        }
       }
       else {
         k.drawImg(pl);

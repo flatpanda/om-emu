@@ -7,10 +7,12 @@
 // The on-chip SRAM, smaller than a page, is among the operands, and by itself: each width at its ends, and not at all
 // where a watchpoint, a strict range or the data-cache model has to see the access. So are the hardware semaphores, whose
 // bit operations the loop does while no device access of the slice has committed the time (LOCK[0]).
+// Last the slots' table by itself: more instructions than it has slots, code written between two runs (by a store of the
+// code before it, by the lab, with the bytes that are there already), and a core's own page, whose slots go at each switch.
 import { fileURLToPath } from 'node:url';
 import { createMachine } from '../src/machine.mjs';
 import { R, S, PC, SP, PSW, UNDEF, HAZ, step } from '../src/core/cpu.mjs';
-import { loopAlone, flushDecode } from '../src/core/interp.mjs';
+import { loopAlone, flushDecode, run, loopLists, setLocalPage, coreInterp, setCoreInterp } from '../src/core/interp.mjs';
 import { H } from '../src/core/wcore.mjs';
 import { U8, Fault, codePhys, invalidateRange, findRegion, setWatchpoints, setStrict, setMmioTrace, runningCore, LOCK, LOCKS } from '../src/core/mem.mjs';
 import { BOARD } from '../src/fw/board.mjs';
@@ -126,6 +128,34 @@ export function wcoreTests(cases = 60000, runs = 6000) {
   const time = m.devices.time;
   if (!time) bad.push('the machine has no time of its own: the semaphores\' commit is not tested');
   else { time.sync(); const after = LOCK[0]; time.budget(10); if (after !== 0 || LOCK[0] !== 1) bad.push(`LOCK[0] is ${after} after a commit and ${LOCK[0]} at a slice's start, want 0 and 1`); }
+  // the slots' table: a run of nops with `inc d0` at some places
+  flushDecode();
+  const MANY = (1 << 18) + 5000, tab = (what, n, d0, pc = CODE) => {
+    R.fill(0); R[PC] = pc; R[SP] = DATA + 0x800; S.insns = 0; S.fault = null;
+    run(n);
+    if (S.insns !== n || R[PC] !== pc + n || R[0] !== d0) bad.push(`${what}: ${S.insns} instructions to ${(R[PC] >>> 0).toString(16)}, d0 ${R[0]}; want ${n}, ${(pc + n).toString(16)} and ${d0}`);
+  };
+  const lab = (o, ...v) => m.dbgWrite(CODE + o, Uint8Array.from(v));
+  U8.fill(0xcb, co, co + MANY + 16); U8[co + 1000] = 0x40; U8[co + MANY - 10] = 0x40; invalidateRange(co, MANY + 16);
+  tab('more instructions than slots', MANY, 1 + 1);
+  if (loopLists().slots >= MANY - 1) bad.push('the slots never ran out: that run tested nothing');
+  tab('and again', MANY, 2);
+  lab(1100, 0x40); tab('the lab writes an instruction', 2000, 2);
+  { const { slots, listed } = loopLists(); lab(1100, 0x40); tab('the lab writes the same byte', 2000, 2); const now = loopLists(); if (now.slots !== slots || now.listed !== listed) bad.push(`the same byte written: ${JSON.stringify(now)} slots, before it ${slots}, ${listed}`); }
+  lab(1100, 0xcb); tab('and takes it out', 2000, 1);
+  // `movbu d1,(a0)` in front of the byte it writes, run before with the old one
+  lab(1200, 0xf0, 0x54);
+  for (const [v, want] of [[0xcb, 1], [0x40, 2], [0xcb, 1]]) {
+    R.fill(0); R[PC] = CODE + 900; R[4] = CODE + 1300; R[1] = v; R[SP] = DATA + 0x800; S.insns = 0; run(600);
+    if (R[0] !== want || S.insns !== 600) bad.push(`the code writes ${v.toString(16)} before itself: d0 ${R[0]}, want ${want}, after ${S.insns}`);
+  }
+  // the page as a core's own: each switch puts its slots out, and the lists do not grow
+  flushDecode(); setLocalPage(CODE >>> 16);
+  let first = 0;
+  for (let k = 0; k < 6; k++) { tab(`a core's own page, turn ${k}`, 500, 0); setCoreInterp(coreInterp()); if (k === 0) first = loopLists().listed; }
+  if (first === 0 || loopLists().listed !== first) bad.push(`a core's own page: ${loopLists().listed} slots listed after six turns, ${first} after one`);
+  U8[co + 100] = 0x40; setCoreInterp(coreInterp()); tab("another core's page there", 500, 1);     // (as a switch maps it: no write)
+  setLocalPage(-1); U8.fill(0, co, co + MANY + 16); invalidateRange(co, MANY + 16);
   flushDecode();
   const never = Object.keys(H).filter((h) => h !== 'LEAVE' && !ran[h]);
   return { cases, bad, never, ran: Object.keys(ran).length, left: Object.values(left).reduce((a, b) => a + b, 0), runs, total, windows, part, locks };
